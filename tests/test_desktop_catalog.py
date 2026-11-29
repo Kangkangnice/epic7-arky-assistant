@@ -84,7 +84,7 @@ def test_survivor_explains_the_manual_entry_page():
     survivor = route_by_name("survivor")
 
     assert survivor.label == "活动"
-    assert survivor.display_label == "活动（已过期）"
+    assert survivor.display_label == "活动（已结束）"
     # 起点是用户人工停好的页面，必须写在界面上让人看得见。
     assert "选第一张卡" in survivor.description
     # 平台限制**不逐条写进路线说明**：放行范围由 ``PC_READY_ROUTES`` 决定、

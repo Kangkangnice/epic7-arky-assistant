@@ -76,7 +76,9 @@ class DesktopController:
             self.selected_backend = state.backend
         names = [
             mode for mode in state.selection
-            if mode in MODE_SPECS and route_by_name(mode).visible_on(self.selected_backend)
+            if mode in MODE_SPECS
+            and route_by_name(mode).visible_on(self.selected_backend)
+            and route_by_name(mode).selectable
         ]
         standalone = [mode for mode in names if route_by_name(mode).standalone_only]
         self.selection = standalone[:1] if standalone else names
@@ -121,7 +123,11 @@ class DesktopController:
             if mode in self.selection:
                 self.selection.remove(mode)
             return
-        if mode in self.selection or not route.visible_on(self.selected_backend):
+        if (
+            mode in self.selection
+            or not route.visible_on(self.selected_backend)
+            or not route.selectable
+        ):
             return
         if route.standalone_only:
             self.selection.clear()
@@ -153,7 +159,10 @@ class DesktopController:
         """
         if self.worker.running:
             raise RuntimeError("运行期间不能修改任务")
-        routes = routes_in_group(group, self.selected_backend)
+        routes = tuple(
+            route for route in routes_in_group(group, self.selected_backend)
+            if route.selectable
+        )
         if not routes:
             return
         if any(route.standalone_only for route in routes):
@@ -213,6 +222,20 @@ class DesktopController:
         plan = self.plan()
         if not plan:
             raise RuntimeError("至少要勾选一条路线")
+
+        # 已结束活动与暂缓任务即使残留在旧会话里也不许启动；按路线跳过并如实说明。
+        blocked = [mode for mode, _ in plan if not route_by_name(mode).selectable]
+        if blocked:
+            paused = [mode for mode in blocked if route_by_name(mode).paused]
+            expired = [mode for mode in blocked if not route_by_name(mode).paused]
+            for modes, reason in ((paused, "暂缓"), (expired, "已结束")):
+                if modes:
+                    names = "、".join(route_by_name(mode).display_label for mode in modes)
+                    self.worker.notice(f"已跳过 {len(modes)} 条{reason}的路线：{names}。")
+            plan = tuple((mode, cycles) for mode, cycles in plan if mode not in blocked)
+            if not plan:
+                reason = "暂缓" if paused and not expired else "已结束"
+                raise RuntimeError(f"所选路线{reason}；需改选其它路线。")
 
         if self.selected_backend == "pc":
             # PC 后端只放行通过验收的路线；没放行的在 PC 上必然失败，

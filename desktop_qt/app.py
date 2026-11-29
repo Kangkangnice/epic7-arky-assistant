@@ -625,10 +625,16 @@ class QtDesktopWindow(FluentWindow):
         tile.setSpacing(2)
         box = CheckBox("", card)
         box.setAccessibleName(route.display_label)
+        box.setEnabled(route.selectable)
+        if not route.selectable:
+            box.setToolTip(route.disabled_hint)
         box.toggled.connect(lambda checked: self._on_route_toggled(mode, checked))
         box.clicked.connect(lambda: self._show_route_detail(mode))
         icon = brand.route_emblem(mode, card, size=27)
         title = _RouteTitle(route.display_label, card)
+        if not route.selectable:
+            title.caption.setStyleSheet("color: #8ea2bb;")
+            title.setToolTip(route.disabled_hint)
         title.clicked.connect(lambda: self._show_route_detail(mode))
         counts = QWidget(card)
         counts_layout = QHBoxLayout(counts)
@@ -658,6 +664,7 @@ class QtDesktopWindow(FluentWindow):
             )
             spin.setFixedSize(44, 24)
             spin.setAccessibleName(f"{route.display_label}次数")
+            spin.setEnabled(route.selectable)
             spin.valueChanged.connect(lambda value: self._on_cycles_changed(mode, value))
             if mode == "shop_refresh":
                 spin.setToolTip("填 0 仍会扫描当前货架，只关闭付费刷新。")
@@ -679,6 +686,7 @@ class QtDesktopWindow(FluentWindow):
             settings.setContentsMargins(0, 0, 0, 0)
             settings.setAccessibleName(f"{route.display_label}设置")
             settings.setToolTip(f"{route.display_label}设置")
+            settings.setEnabled(route.selectable)
             settings.clicked.connect(lambda: self._on_route_options_clicked(mode))
             self._route_option_buttons[mode] = settings
         else:
@@ -1183,9 +1191,13 @@ class QtDesktopWindow(FluentWindow):
             total = 0
             for group, box in self._group_checks.items():
                 routes = routes_in_group(group, backend)
-                selected = sum(route.mode in selection for route in routes)
-                self.route_tabs.widget(group).setText(f"{group} {selected}/{len(routes)}")
-                box.setChecked(bool(routes) and selected == len(routes))
+                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选。
+                selectable = tuple(route for route in routes if route.selectable)
+                selected = sum(route.mode in selection for route in selectable)
+                self.route_tabs.widget(group).setText(
+                    f"{group} {selected}/{len(selectable)}"
+                )
+                box.setChecked(bool(selectable) and selected == len(selectable))
                 total += len(routes)
             self.route_total.setText(f"· {total} 条")
             for mode, spin in self._route_spins.items():
@@ -1229,12 +1241,14 @@ class QtDesktopWindow(FluentWindow):
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
-        for box in (*self._route_checks.values(), *self._group_checks.values()):
+        for mode, box in self._route_checks.items():
+            box.setEnabled(editable and route_by_name(mode).selectable)
+        for box in self._group_checks.values():
             box.setEnabled(editable)
-        for spin in self._route_spins.values():
-            spin.setEnabled(editable)
-        for button in self._route_option_buttons.values():
-            button.setEnabled(editable)
+        for mode, spin in self._route_spins.items():
+            spin.setEnabled(editable and route_by_name(mode).selectable)
+        for mode, button in self._route_option_buttons.items():
+            button.setEnabled(editable and route_by_name(mode).selectable)
         self.run_state_label.setText(
             "进行中" if running else
             f"已选 {len(self.controller.selection)} 项 · "

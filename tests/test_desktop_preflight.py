@@ -247,13 +247,13 @@ def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
     from auto_game_unified.desktop.worker import WorkerController
 
     controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
-    controller.toggle("story_star", True)
-    controller.toggle("arena", True)
+    # 模拟绕过界面写入的旧计划，确保复检仍会过滤暂缓的补星任务。
+    controller.selection = ["story_star", "arena"]
 
     runnable, skipped = validate_start_plan(controller, TEMPLATE_ROOT)
 
     assert [mode for mode, _ in runnable] == ["arena"]
-    assert skipped == ("story_star",)
+    assert skipped == ()
 
 
 def test_unfiltered_story_star_template_check_would_block_emulator():

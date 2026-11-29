@@ -365,6 +365,42 @@ def test_opted_in_shutdown_is_visible_on_strip_and_can_be_cancelled_from_logs(de
     assert not window.log_cancel_shutdown_button.isVisible()
 
 
+def test_expired_event_tile_is_greyed_and_unselectable(desktop_window):
+    window = desktop_window
+    checkbox = window._route_checks["survivor"]
+
+    assert not checkbox.isEnabled()
+    assert "已结束" in checkbox.accessibleName()
+    assert checkbox.toolTip() == "活动已结束，暂不可使用"
+    assert "已结束" in window._route_tile_controls["survivor"][1].caption.text()
+
+
+def test_paused_star_tile_is_greyed_and_unselectable_on_both_backends(desktop_window):
+    window = desktop_window
+    checkbox = window._route_checks["story_star"]
+    window.route_tabs.widget("按需").click()
+    caption = window._route_tile_controls["story_star"][1].caption
+
+    assert checkbox.isVisible()
+    assert not checkbox.isEnabled()
+    assert "暂缓" in checkbox.accessibleName()
+    assert "暂缓" in checkbox.toolTip() or "暂不可用" in checkbox.toolTip()
+    assert "暂缓" in caption.text()
+    settings = window._route_option_buttons["story_star"]
+    assert not settings.isEnabled()
+    assert window._route_checks["story"].isEnabled()
+
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    assert not settings.isEnabled()
+    assert checkbox.isVisible()
+    assert not checkbox.isEnabled()
+    assert "暂缓" in checkbox.accessibleName()
+    assert window._route_checks["story"].isEnabled()
+    checkbox.click()
+    assert not checkbox.isChecked()
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("emulator"))
+
+
 def test_arena_npc_keeps_refresh_and_flag_options_at_the_top(desktop_window):
     from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
 

@@ -239,9 +239,15 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         #   第 2 轮：完成一轮 cycles=1（四个分类都没角标，立刻收工）
         "achievement",
         # 2026-11-09：主线补星（同样只有 PC 素材）。
-        "story_star",
+        # ⛔ 2026-11-29 撤回放行：9 张模板全在 `story_star/pc/` 下、共享层一张没有，
+        #    PC 改成一律读共享素材之后整条路线构造期就缺图。素材收口后再放回。
     }
 )
+
+# 当前**两个后端都跑不了**的路线：素材还没从 `pc/` 收到共享层，两个后端都缺图。
+# 界面照常列出、说明卡照常写「暂不支持」，只是勾了会被跳过、不再拦在开跑前。
+# 必须在这里登记 —— `test_ui_copy_style` 用它兜住「一条路线被悄悄关死、谁也没发现」。
+PAUSED_ROUTES: frozenset[str] = frozenset({"story_star"})
 
 
 def visible_backends(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -314,13 +320,34 @@ class RouteInfo:
     def display_label(self) -> str:
         label = self.label
         if self.expired:
-            return f"{label}（已过期）"
+            return f"{label}（已结束）"
+        if self.paused:
+            return f"{label}（暂缓）"
         if self.cn_emulator_only:
             return f"{label}（国服）"
         return label
 
     def visible_on(self, backend: str) -> bool:
         return backend != "pc" or not self.cn_emulator_only
+
+    @property
+    def paused(self) -> bool:
+        """暂缓任务：卡片与实现保留，本轮不参与执行。"""
+        return self.mode in PAUSED_ROUTES
+
+    @property
+    def disabled_hint(self) -> str:
+        """卡片置灰时给用户的具体原因；可勾选时为空。"""
+        if self.expired:
+            return "活动已结束，暂不可使用"
+        if self.paused:
+            return "任务暂缓，暂不可使用"
+        return ""
+
+    @property
+    def selectable(self) -> bool:
+        """界面上还能不能勾选；已结束活动与暂缓任务保留说明与实现，但不参与执行。"""
+        return not self.expired and not self.paused
 
     @property
     def default_cycles(self) -> int:

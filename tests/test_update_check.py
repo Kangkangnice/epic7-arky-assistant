@@ -232,6 +232,26 @@ def test_fetch_reads_the_tag_and_the_page():
     )
 
 
+def test_fetch_ignores_asset_names_so_renaming_the_zip_is_safe():
+    """附件名从 portable-win64 换成 win-x64 后，版本提示仍只看 tag 与页面。"""
+    expected = ("v0.2.0", "https://example.test/release")
+    payloads = [
+        {
+            "tag_name": "v0.2.0",
+            "html_url": "https://example.test/release",
+            "assets": [
+                {"name": "ArkyAssistant-0.1.0-portable-win64.zip"},
+                {"name": "ArkyAssistant-v0.2.0-win-x64.zip"},
+                {"name": "SHA256SUMS.txt"},
+            ],
+        },
+        {"tag_name": "v0.2.0", "html_url": "https://example.test/release", "assets": []},
+    ]
+
+    for payload in payloads:
+        assert fetch_latest_release(opener=fake_opener(payload)) == expected
+
+
 def test_fetch_falls_back_to_the_releases_page_for_a_bad_url():
     opener = fake_opener({"tag_name": "v0.2.0", "html_url": "javascript:alert(1)"})
 

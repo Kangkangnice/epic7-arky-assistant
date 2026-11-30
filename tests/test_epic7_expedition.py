@@ -540,20 +540,8 @@ class ExpeditionStateMachineTests(unittest.TestCase):
                 self.assertIsNone(machine.next_action(screen))
                 self.assertIsNone(machine.preview(screen)[0])
 
-        live = cv2.cvtColor(
-            cv2.imread(
-                str(
-                    ROOT
-                    / "runtime_diagnostics"
-                    / "epic7_expedition"
-                    / "20261129_075238_422937_no_transition_enable-auto-battle"
-                    / "screen.png"
-                )
-            ),
-            cv2.COLOR_BGR2RGB,
-        )
-        if live is not None:
-            self.assertIsNone(machine.next_action(live))
+        live = recorded_screen("battle_auto_already_on_live")
+        self.assertIsNone(machine.next_action(live))
 
     def test_victory_popup_skips_public_recruitment(self):
         templates = build_expedition_templates(

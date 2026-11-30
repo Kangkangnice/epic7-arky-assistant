@@ -93,7 +93,7 @@ python packaging/build.py
 
 它会跑 PyInstaller 目录版打包 → 跑一次
 `ArkyAssistant.exe --self-check`（检查运行产物目录可写、模板在不在、全部路线
-能不能加载）→ 打免安装 ZIP 并写 `SHA256SUMS.txt`。另有一条 `check_pruned_binaries`
+能不能加载）→ 打免安装 ZIP 并写 `SHA256SUMS.txt`（仅本地与 CI 校验用，不作为发行附件）。另有一条 `check_pruned_binaries`
 守着 spec 剔掉的 videoio ffmpeg 二进制真没进产物。构建请走 `packaging/build.py`，
 它统一了产物目录、自检与 ZIP 文件名的规则。
 

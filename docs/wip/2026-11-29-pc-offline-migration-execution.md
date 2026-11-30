@@ -453,4 +453,5 @@ $run = Join-Path (Get-Location).Path ('auto_game_unified/runtime_logs/_pytest_b1
 - 接力、正常开战、连续两局三套旧用例继续保留。
 
 验证：`test_battle_safety_invariants.py` + `test_battle_supervisor.py` 等定向 478 passed；
-全量结果见最终回报。
+全量离线（`auto_game_unified/tests`，新 `--basetemp`）：**3783 passed、1 skipped、
+1347 subtests passed、0 failed**，退出码 0。`compileall` 与 `ruff` 退出码均为 0。

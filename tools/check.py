@@ -214,7 +214,7 @@ ROUTE_KEYWORDS = {
     "story_star": "story_star",
     # 宠物领养（2026-11-15）：主模块、证据、模板、测试文件名都带这个词。
     "pet_adoption": "pet_adoption",
-    # 企鹅批量购买（2026-11-15）：主模块、证据、模板、测试文件名都带这个词。
+    # 企鹅购买（2026-11-15）：主模块、证据、模板、测试文件名都带这个词。
     "penguin_purchase": "penguin_purchase",
     # 装备制作（2026-11-17）：主模块、证据、模板、测试文件名都带这个词。
     "craft_equipment": "craft_equipment",

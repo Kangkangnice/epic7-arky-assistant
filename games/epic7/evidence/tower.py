@@ -81,6 +81,12 @@ from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
 
+SHARED_TEXT_LABELS = {
+    "card_decide": "决定装置",
+    "card_hint": "请选择装置后按下决定装置按钮",
+    "team_battle_start": "战斗开始",
+}
+
 REGIONS = {
     # 赛季页：月塔卡片标题（白字 + 左侧徽标）
     "season_tower_title": (600, 250, 900, 200),

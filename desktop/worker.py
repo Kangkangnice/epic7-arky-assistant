@@ -48,6 +48,9 @@ class RunRequest:
     # 打包验证专用：不为 None 时子进程只跑「等停止信号」的离线探针，
     # 不装配任何路线、不截图、不点击。界面从不设置它。
     offline_probe_seconds: float | None = None
+    # 跑完是否读取支线倒计时与月光剧场免费状态（界面「游戏提醒」开关）。
+    # 关掉 ⇒ 整轮不触发收尾巡检，省掉重新组装窗口、走进支线的时间。
+    countdown_reminder: bool = True
 
 
 @dataclass(frozen=True)
@@ -191,6 +194,8 @@ class WorkerController:
                 "--pc-input-mode",
                 request.pc_input_mode,
             ]
+            if not request.countdown_reminder:
+                cli_args += ["--countdown-reminder", "off"]
             if params_file is not None:
                 cli_args += ["--params-file", str(params_file)]
         command = [

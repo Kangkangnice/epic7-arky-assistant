@@ -71,7 +71,10 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_observer,
 )
 from auto_game_unified.games.epic7.evidence.world_boss import (
+    KNIGHTS_ENTRY_REGION,
+    KNIGHTS_ENTRY_THRESHOLD,
     REGIONS as WORLD_BOSS_REGIONS,
+    SELECT_TEAM_TEXT,
     build_world_boss_evidence,
 )
 from auto_game_unified.games.epic7.evidence.sanctuary import (
@@ -84,6 +87,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
@@ -700,6 +704,7 @@ class NavigationTemplates:
     # 本套模板服务哪个后端。PC 专属的新增判据只在它为真时启用；
     # 普通 ``Path`` / 模拟器构造出来的模板一律是 False，走原来的判定路径。
     pc: bool = False
+    shared_only: bool = False
 
 
 def _load_optional_template(path) -> Optional[np.ndarray]:
@@ -958,6 +963,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         web_community=load_template(str(navigation / "web_community.png")),
         shop_refresh_observer=build_shop_refresh_observer(template_root),
         pc=is_pc(template_root),
+        shared_only=bool(getattr(template_root, "shared_only", False)),
     )
 
 
@@ -1132,7 +1138,7 @@ class Epic7Navigator:
         "craft_home_tab": (10, 160, 120, 120),
         # 骑士团主页的「世界首领战」入口图标（骷髅盾牌）。排他性实测：本页 0.9890，
         # 跨页最高 0.4210（远征海报）。
-        "worldboss_entry": (380, 620, 180, 140),
+        "worldboss_entry": KNIGHTS_ENTRY_REGION,
         # 世界首领战主页右下角「选择队伍」按钮。⚠️ 这里复用 evidence/world_boss.py
         # 的锚点图（不是 navigation 目录下的第二份），避免同一个控件维护两份模板。
         "lobby_worldboss_select_team": WORLD_BOSS_REGIONS["select_team_button"],
@@ -1231,7 +1237,7 @@ class Epic7Navigator:
                     missing.append(extra_name)
         for anchor in cls._REGIONS:
             # PC 专属的第二维：模拟器不加载这张图，别让它触发 fail-closed。
-            if anchor == "tower_home_title" and not templates.pc:
+            if anchor == "tower_home_title" and (not templates.pc or templates.shared_only):
                 continue
             value = getattr(templates, anchor, None)
             # None = 没加载；空元组 = 候选图一张都没有。两者都是「判据不存在」。
@@ -1389,6 +1395,7 @@ class Epic7Navigator:
             screen,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
+            shared_only=self.templates.shared_only,
         )
         if signin_close is not None:
             return PageObservation("knights_signin_popup", signin_close.score)
@@ -1444,6 +1451,7 @@ class Epic7Navigator:
             screen,
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
+            shared_only=self.templates.shared_only,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
@@ -1453,6 +1461,7 @@ class Epic7Navigator:
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
+            shared_only=self.templates.shared_only,
         )
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
@@ -1551,10 +1560,15 @@ class Epic7Navigator:
         #     0.4192），未开放/次数用完时换成「管理辅助队伍」（2026-11-09 实跑帧，
         #     旧图只有 0.5107）。两张候选任一过阈即认作 worldboss_home。
         # **两页顶部标题完全相同**（实测都是 1.0000），所以只能靠这两个按钮区分。
-        worldboss_entry = self._locate(screen, "worldboss_entry", 0.85)
+        worldboss_entry = self._locate(screen, "worldboss_entry", KNIGHTS_ENTRY_THRESHOLD)
         if worldboss_entry:
             return PageObservation("knights_home", worldboss_entry.score)
         select_team = self._locate(screen, "lobby_worldboss_select_team")
+        if select_team is None and self.templates.shared_only:
+            select_team = confirm_text_template(
+                screen, self.templates.lobby_worldboss_select_team[0],
+                self._REGIONS["lobby_worldboss_select_team"], SELECT_TEAM_TEXT, REFERENCE_SIZE,
+            )
         if select_team:
             return PageObservation("worldboss_home", select_team.score)
 
@@ -1602,11 +1616,17 @@ class Epic7Navigator:
         # ``NavigationTemplates.tower_home_title`` 字段说明）。全库扫描见
         # tests/test_tower_resume.py 与 tests/test_navigation.py。
         tower_home = self._locate(screen, "tower_home")
-        if tower_home and (
-            not self.templates.pc
-            or self._locate(screen, "tower_home_title") is not None
-        ):
-            return PageObservation("tower_home", tower_home.score)
+        if tower_home:
+            if self.templates.shared_only:
+                tower_title = find_exact_text(
+                    screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
+                )
+            elif self.templates.pc:
+                tower_title = self._locate(screen, "tower_home_title")
+            else:
+                tower_title = tower_home
+            if tower_title is not None:
+                return PageObservation("tower_home", tower_home.score)
 
         # ---- 社区签到路线的活动页三态（2026-10-06 立，2026-10-07 改判据）----
         #
@@ -1781,6 +1801,7 @@ class Epic7Navigator:
             self.templates.story_ready,
             self.templates.story_ready_updated,
             self._story_thresholds["prepare_battle"],
+            shared_only=self.templates.shared_only,
         )
         if story:
             return PageObservation("story_ready", story.score)
@@ -1818,6 +1839,7 @@ class Epic7Navigator:
                 self.templates.arena_rank_promotion_arrow,
                 self.templates.arena_rank_confirm,
                 ARENA_RANK_CONFIRM_THRESHOLD,
+                shared_only=self.templates.shared_only,
             )
             action = "确认竞技场段位提升"
         else:

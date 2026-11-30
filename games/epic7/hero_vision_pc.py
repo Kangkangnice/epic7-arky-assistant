@@ -52,6 +52,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 
 _REFERENCE_SIZE = (1982, 1132)
 # 比 _REDDOT_ZONE 外扩一圈：PC 静止态红点会顶到原框左上边界，
@@ -63,7 +64,8 @@ _TEMPLATE_NAME = "imprint_red_dot.png"
 
 def load_pc_red_dot_template(template_root) -> np.ndarray:
     """加载 PC 专属红点图。文件不在就抛错，不返回 None、不静默跳过。"""
-    path = Path(str(template_root)) / "hero" / "pc" / _TEMPLATE_NAME
+    root = template_root if isinstance(template_root, TemplateDir) else Path(template_root)
+    path = root / f"hero/pc/{_TEMPLATE_NAME}"
     return load_template(str(path))
 
 

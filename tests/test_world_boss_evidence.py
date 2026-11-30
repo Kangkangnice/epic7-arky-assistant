@@ -359,3 +359,58 @@ def test_shared_templates_cannot_recognize_the_pc_frames():
         )
     assert not machine.at_knights_home(_screen("knights_home_pc_live_20261103"))
     assert not machine.battle_visible(_screen("battle_pc_live_20261103"))
+
+
+def test_shared_pc_route_recognizes_business_pages_and_rejects_covered_titles(monkeypatch):
+    machine = _pc_machine("pc")
+
+    for name, expected in PC_FIXTURES.items():
+        assert machine.observe_page(_screen(name)) is expected, name
+    assert machine.at_knights_home(_screen("knights_home_pc_live_20261103"))
+    assert not machine.at_knights_home(_screen("knights_signin_popup_pc_live_20261108"))
+    assert not machine.at_knights_home(_screen("gift_support_popup"))
+    assert machine.observe_page(_screen("level_reward")) is WorldBossState.LEVEL_REWARD
+    assert machine.observe_page(_screen("stamina_popup")) is None
+    battle = _screen("battle_pc_live_20261103")
+    assert machine.battle_visible(battle)
+    skip = machine.observe_battle(battle, None).allowed_action
+    assert skip is not None and skip[0] == "skip-battle"
+    assert 1580 <= skip[1][0] <= 1700 and 70 <= skip[1][1] <= 125
+    assert not machine.battle_visible(_screen("battle_skill_anim"))
+
+
+def test_shared_pc_navigation_reaches_world_boss_home(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    navigator = Epic7Navigator(build_navigation_templates(root), MagicMock(), template_root=root)
+
+    assert navigator.observe(_screen("worldboss_home_pc_live_20261103")).name == "worldboss_home"
+    assert navigator.observe(_screen("team_select_pc_live_20261103")).name != "worldboss_home"
+    assert navigator.observe(_screen("knights_signin_popup_pc_live_20261108")).name == "knights_signin_popup"
+    assert navigator.observe(_screen("gift_support_popup")).name == "gift_support_popup"
+
+
+def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    navigator = Epic7Navigator(build_navigation_templates(root), MagicMock(), template_root=root)
+    fixtures = ROOT / "tests" / "fixtures"
+
+    assert navigator.observe(load_template(str(fixtures / "epic7_tower/home.png"))).name == "tower_home"
+    theater_path = next(fixtures.glob("*/theater_home_pc_20261104_073014.png"))
+    assert navigator.observe(load_template(str(theater_path))).name != "tower_home"

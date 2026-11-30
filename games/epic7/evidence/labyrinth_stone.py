@@ -104,6 +104,7 @@
 但抬高阈值能让「列表页 vs 详情页」这层更干净）。
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Optional
 
@@ -255,6 +256,12 @@ THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 THRESHOLDS["labyrinth_entry"] = 0.85
 THRESHOLDS["labyrinth_entry_alt"] = 0.85
 
+# 列表卡片的条目在右栏约 y=480；详情页右上角 y≈203 也会显示同名标题。
+SHARED_TEXT_ANCHORS = {
+    "labyrinth_entry": ((1400, 375, 582, 195), "混乱的提雷尔城"),
+    "select_team_button": (REGIONS["select_team_button"], "选择队伍"),
+}
+
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 # 这三张不是本路线的图，是**同一个商品**在秘密商店里的那份（不另存第二份，会漂移）。
 # 运行时由 ``build_labyrinth_stone_templates`` 从 shop_refresh/ 载入；这里把路径写对，
@@ -329,7 +336,8 @@ _PC_ONLY_KEYS = frozenset({"region1_completed", "labyrinth_entry_alt"})
 def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
     # 「1 区域完成探险」是 PC 上才观察到的新状态：图只放在 ``pc/`` 子目录，
     # 模拟器画像里不许出现这颗原子，否则它会去加载一张不存在的共享图。
-    pc = is_pc(template_dir)
+    shared_only = bool(getattr(template_dir, "shared_only", False))
+    pc_overlays = is_pc(template_dir) and not shared_only
     atoms = {
         key: AtomEvidence(
             key=key,
@@ -339,11 +347,19 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
-        if pc or key not in _PC_ONLY_KEYS
+        if pc_overlays or key not in _PC_ONLY_KEYS
     }
+    pages = tuple(
+        replace(page, any_of=(("labyrinth_entry",),))
+        if not pc_overlays and page.key == "labyrinth_stone.labyrinth_list"
+        else replace(page, required=(*page.required, "region_row1_label"))
+        if shared_only and page.key == "labyrinth_stone.labyrinth_detail"
+        else page
+        for page in _PAGES
+    )
     return EvidenceProfile(
         atoms=atoms,
-        pages=_PAGES,
+        pages=pages,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
     )

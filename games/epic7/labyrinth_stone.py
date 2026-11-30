@@ -127,6 +127,8 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     MAP_CANVAS,
     MERCHANT_PIN_TO_TARGET,
     REFERENCE_SIZE,
+    REGIONS,
+    SHARED_TEXT_ANCHORS,
     build_labyrinth_stone_evidence,
     button_white_pixels,
     map_button_blue_blob,
@@ -134,6 +136,7 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
 
@@ -358,6 +361,7 @@ class LabyrinthStoneTemplates:
     evidence: object = None
     # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
     pc: bool = False
+    shared_only: bool = False
 
 
 def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplates:
@@ -417,6 +421,7 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         quick_menu_button=load("quick_menu_button"),
         evidence=build_labyrinth_stone_evidence(template_dir),
         pc=is_pc(template_dir),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -490,17 +495,22 @@ class LabyrinthStoneStateMachine:
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
+        template = getattr(self.templates, name)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
-        return locate_with_fallback(
+        match = locate_with_fallback(
             name,
             screen,
-            getattr(self.templates, name),
+            template,
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
         )
+        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+            region, literal = SHARED_TEXT_ANCHORS[name]
+            return confirm_text_template(screen, template, region, literal, atom.reference_size)
+        return match
 
     def _best(self, screen: np.ndarray, name: str) -> Optional[Match]:
         """不打分的「最高分」：拿不到阈值也要看它到底几分（判淡入/过场用）。"""
@@ -598,13 +608,19 @@ class LabyrinthStoneStateMachine:
         全库 520 帧扫描：3 张真·完成探险帧 1.0000，非目标页最高 0.2995
         （阈值 0.80），「1 区域还可选」的模拟器详情页 0.2321。
         """
-        # 素材在哪个平台采到就只对哪个平台生效（模板根已经分平台挑图）：
-        # 没有这张图 ⇒ 判不了，按「没完成」走老路，绝不猜。
-        if self.templates.region1_completed is None:
+        if self.templates.region1_completed is None and not self.templates.shared_only:
             return False
-        done = self._locate(screen, "region1_completed")
         label = self._locate(screen, "region_row1_label")
-        if done is None or label is None:
+        if label is None:
+            return False
+        if self.templates.shared_only:
+            x, _, width, _ = REGIONS["region1_completed"]
+            row_y = round(label.center[1] * REFERENCE_SIZE[1] / screen.shape[0])
+            region = (x, row_y + 10, width, REGION1_COMPLETED_MAX_DY)
+            done = find_exact_text(screen, region, "完成探险", REFERENCE_SIZE)
+        else:
+            done = self._locate(screen, "region1_completed")
+        if done is None:
             return False
         dx = done.center[0] - label.center[0]
         dy = done.center[1] - label.center[1]
@@ -806,6 +822,16 @@ class LabyrinthStoneStateMachine:
                     f"从右上角快捷菜单回大厅（中心={menu.center}）",
                 )
             if not self._region1_selected(screen):
+                if self.templates.shared_only:
+                    self.blocked_reason = "无法确认 1 区域已选中或已完成探险"
+                    menu = self._required(screen, "quick_menu_button")
+                    return self._action(
+                        "open-quick-menu",
+                        point=menu.center,
+                        source_page=page,
+                        target_pages=(state_label(LabyrinthStoneState.QUICK_MENU),),
+                        reason=f"{self.blocked_reason}，从快捷菜单安全退回大厅",
+                    )
                 label = self._required(screen, "region_row1_label")
                 return self._action(
                     "select-region-1",

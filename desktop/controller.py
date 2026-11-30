@@ -49,6 +49,9 @@ class DesktopController:
         # PC 端输入通道。默认后台（2026-11-09 用户拍板，后台点击已实跑正常）。
         # 模拟器后端下这个值原样保留（用户切回 PC 还在），但不生效。
         self.pc_input_mode = PC_INPUT_BACKGROUND
+        # 跑完是否读取支线倒计时（「游戏提醒」开关），默认开。
+        # 关掉后整轮不做收尾巡检；开着时同账号 24 小时只读一次（见 core.countdown）。
+        self.countdown_reminder = True
         self.preflight_report: PreflightReport | None = None
         # 默认**一条都不勾**（用户 2026-09-29 拍板）：每次自己挑。顺带当一道
         # 「点开始前先想一下」的确认 —— 世界首领战会花体力、刷书签会花天空石。
@@ -74,6 +77,7 @@ class DesktopController:
             return
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
+        self.countdown_reminder = state.countdown_reminder
         names = [
             mode for mode in state.selection
             if mode in MODE_SPECS
@@ -279,6 +283,7 @@ class DesktopController:
                     else PC_INPUT_FOREGROUND
                 ),
                 params={mode: dict(values) for mode, values in self.options.items()},
+                countdown_reminder=self.countdown_reminder,
             )
         )
 

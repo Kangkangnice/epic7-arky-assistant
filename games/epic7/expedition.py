@@ -117,7 +117,6 @@ class ExpeditionTemplates:
     prepare_battle: np.ndarray
     battle_start: np.ndarray
     auto_off: np.ndarray
-    battle_anchor: np.ndarray
     result_confirm: np.ndarray
     victory_title: np.ndarray
     victory_close: np.ndarray
@@ -146,7 +145,6 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
         prepare_battle=load("prepare_battle"),
         battle_start=load("battle_start"),
         auto_off=load_template(str(template_dir.parent / "story" / "auto_off.png")),
-        battle_anchor=load("battle_anchor"),
         result_confirm=load("result_confirm"),
         victory_title=load("victory_title"),
         victory_close=load("victory_close"),
@@ -211,7 +209,6 @@ class ExpeditionStateMachine:
                 for key, atom in self.templates.evidence.atoms.items()
             }
         self.completed_cycles = 0
-        self.auto_click_attempted = False
         self._confirmed_page = ""
         # 「接力」进来的落点；None = 本轮是正常从远征主页开始的。
         self.resumed_from: Optional[ExpeditionState] = None
@@ -223,12 +220,11 @@ class ExpeditionStateMachine:
         从锚点自己推页面），所以接力必须把状态拨准，否则第一帧就会走到 ``_required``
         失败或点错按钮。
 
-        ``auto_click_attempted`` 必须复位：接力进来的这一局不是本进程点开的，
-        带着上一局的账本会让「开自动战斗」这一次点击被跳过。
+        拨到 ``BATTLE`` 时不需要额外复位什么：局内没有待补的动作，接上就直接交
+        战斗监督（见 ``next_action`` 战斗分支与 ``_SETTLED_BATTLE_STATE``）。
         """
         self.state = state
         self.resumed_from = state
-        self.auto_click_attempted = False
         self._confirmed_page = ""
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -344,10 +340,14 @@ class ExpeditionStateMachine:
             # 进不去，下面已有的「切回普通战斗」分支也就永远走不到 —— 死等到超时。
             return self.is_quick_battle_team_page(screen)
         if state == ExpeditionState.BATTLE:
-            return any(
-                self._locate(screen, name) is not None
-                for name in ("battle_anchor", "result_confirm")
-            ) or battle_scene_visible(screen)
+            # 2026-11-29：原先这里还认一张 `battle_anchor`（右上角整排图标）。
+            # 那张模板裁自一张白闪帧，带着整块背景，实测正常战斗帧只有 0.5080
+            # （阈值 0.88，白掩膜/平滑三档全过不去），等于一条永假判据；因为和
+            # `battle_scene_visible` 是「或」关系，坏了也一直被兜住、没人发现。
+            # 现在「在不在战斗」只留一处判据：`battle_scene_visible`。
+            return battle_scene_visible(screen) or (
+                self._locate(screen, "result_confirm") is not None
+            )
         if state == ExpeditionState.RESULT:
             return self._locate(screen, "result_confirm") is not None
         if state == ExpeditionState.OUTCOME:
@@ -411,6 +411,7 @@ class ExpeditionStateMachine:
         source_page: str,
         target_states: tuple[ExpeditionState, ...],
         reason: str,
+        starts_battle: bool = False,
     ) -> ExpeditionAction:
         return ExpeditionAction(
             name,
@@ -420,6 +421,7 @@ class ExpeditionStateMachine:
             reason=reason,
             source_state=self.state,
             target_states=target_states,
+            starts_battle=starts_battle,
         )
 
     def commit(self, action: ExpeditionAction, target: ExpeditionState) -> None:
@@ -430,14 +432,10 @@ class ExpeditionStateMachine:
         self.state = target
         if action.name == "return-to-expedition-home" and target is ExpeditionState.HOME:
             self.completed_cycles += 1
-        if target is ExpeditionState.BATTLE:
-            self.auto_click_attempted = False
 
     def action_source_visible(self, screen: np.ndarray, action: ExpeditionAction) -> bool:
         if action.name == "wake-campfire-ui":
             return self.is_campfire_idle(screen)
-        if action.name == "enable-auto-battle":
-            return self._locate(screen, "auto_off") is not None
         return (
             action.source_state is not None
             and self.is_in_state(screen, action.source_state)
@@ -451,10 +449,6 @@ class ExpeditionStateMachine:
                 return None
             if action.source_state is not None and self.is_in_state(screen, action.source_state):
                 return action.source_state
-            return None
-        if action.name == "enable-auto-battle":
-            if self._locate(screen, "auto_off") is None and self._locate(screen, "battle_anchor") is not None:
-                return ExpeditionState.BATTLE
             return None
         for target in action.target_states:
             if self.is_in_state(screen, target):
@@ -486,7 +480,6 @@ class ExpeditionStateMachine:
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
         if resolved is not controls:
             auto_evidence += " 来源=右上角自动关闭图标"
-        battle = self._locate(screen, "battle_anchor")
         result = self._locate(screen, "result_confirm")
         progressing = valid_game_frame(screen) and meaningful_change(
             previous_screen,
@@ -494,10 +487,7 @@ class ExpeditionStateMachine:
         )
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
-            battle_visible=(
-                battle is not None
-                or battle_scene_visible(screen)
-            ),
+            battle_visible=battle_scene_visible(screen),
             result_visible=result is not None,
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
@@ -614,6 +604,7 @@ class ExpeditionStateMachine:
                     "battle-start", pre_battle.switch_point,
                     source_page="队伍选择",
                     target_states=(ExpeditionState.BATTLE,),
+                    starts_battle=True,
                     reason="快速战斗，点击切换为普通战斗并开始",
                 )
             if pre_battle.mode is not PreBattleMode.NORMAL or match is None:
@@ -621,7 +612,13 @@ class ExpeditionStateMachine:
             return self._action(
                 "battle-start", match.center,
                 source_page="队伍选择",
+                # 2026-11-29 起游戏会在这一步插一道「战斗开始」确认弹窗。它由全局弹窗
+                # 守卫在等待转场期间点掉（点「不再显示」），所以这一下的落点仍然是
+                # 战斗中，出口不需要为它加一站。
                 target_states=(ExpeditionState.BATTLE,),
+                # 授权必须从**这一下点击**开始算：确认框在转场途中就弹出来了，
+                # 等识别成「战斗中」再授权已经卡死（2026-11-30 复验）。
+                starts_battle=True,
                 reason="普通战斗，点击开始战斗",
             )
 
@@ -634,18 +631,23 @@ class ExpeditionStateMachine:
                     target_states=(ExpeditionState.OUTCOME,),
                     reason="识别到结算确认，点击领取结果",
                 )
-            auto_off = self._locate(screen, "auto_off")
-            if auto_off is not None:
-                if self.auto_click_attempted:
-                    return None
-                self.auto_click_attempted = True
-                return self._action(
-                    "enable-auto-battle", auto_off.center,
-                    source_page="战斗结果",
-                    target_states=(ExpeditionState.BATTLE,),
-                    reason="识别到自动战斗关闭，开启自动战斗",
-                )
-            if self.state == ExpeditionState.BATTLE and self._locate(screen, "battle_anchor"):
+            # 2026-11-29：这里原先自己开自动战斗（`enable-auto-battle`），已整个删除。
+            #
+            # 它有两处硬伤，而且互相掩护：
+            #   1. 确认条件要求「自动关闭图标消失 **且** `battle_anchor` 命中」——那张
+            #      模板带着白闪背景，正常战斗帧只有 0.5080（阈值 0.88）⇒ 永远不成立；
+            #   2. 它走的是**页面转场**那套机制，45 秒绝对超时、来源离开后永久禁用重试，
+            #      而开自动战斗是**原地开关**，规范给的确认窗口是 15 秒
+            #      （`TRANSITION_CONTRACTS`「自动战斗开关的确认窗口」）。
+            #
+            # 全量日志复核：这条分支在历史上**只执行过 1 次**（2026-11-29 07:51:52，
+            # 也就是本次事故），成功 0 次；同期战斗监督自己开自动 306 次、确认成功
+            # 241 次。也就是说它不是「偶尔不灵」，是从来没跑通过 —— 以前所有战斗都
+            # 走「落点=战斗中 ⇒ 交监督」，根本到不了这里。
+            #
+            # ⇒ 开自动战斗只保留战斗监督那一份实现（判据唯一），本机在局内
+            #    「没事可干」时就交棒，不再产生任何自动战斗动作。
+            if self.state == ExpeditionState.BATTLE and battle_scene_visible(screen):
                 return None
             raise UnrecognizedScreen("远征战斗/结算画面未识别")
 
@@ -717,7 +719,6 @@ class ExpeditionStateMachine:
         snapshot = (
             self.state,
             self.completed_cycles,
-            self.auto_click_attempted,
             self._confirmed_page,
         )
         try:
@@ -727,7 +728,6 @@ class ExpeditionStateMachine:
             (
                 self.state,
                 self.completed_cycles,
-                self.auto_click_attempted,
                 self._confirmed_page,
             ) = snapshot
 
@@ -845,11 +845,10 @@ class ExpeditionRunner(TransactionalRunnerBase):
     _RESULT_STATE = ExpeditionState.RESULT
     # 停在局内、状态机又没有别的活要干 ⇒ 直接把这一局交给战斗监督等结算。
     _SETTLED_BATTLE_STATE = ExpeditionState.BATTLE
-    # 转场确认**落到战斗页** ⇒ 交战斗监督。
-    # ⚠️ 为什么要认两个动作名、而不是只认 ``battle-start``：``prepare-battle`` 也可能
-    # **直接**落到战斗页（游戏跳过队伍选择）。漏了它会让状态卡在 BATTLE 却没人驱动，
-    # 白等到状态超时再走恢复。
-    _HANDOFF_AFTER_TRANSITION_ACTIONS = frozenset({"battle-start", "prepare-battle"})
+    # 移交战斗监督不再按动作名登记：基类只看「转场落点是不是战斗中」。
+    # 2026-11-29 之前这里有一张白名单，新增一道入场门（战斗开始确认）漏登记，
+    # 那一局就绕过监督器、由状态机自己开自动战斗，当场失败。
+    # 理由见 `transactional_runner_base` 里 `_BATTLE_STATE` 上方的注释。
 
     def _battle_config(self) -> BattleConfig:
         """战斗看护的两条时限按远征的实际节奏放宽到 20 分钟。

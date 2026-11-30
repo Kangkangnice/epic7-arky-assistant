@@ -261,6 +261,8 @@ THRESHOLDS["panel_title"] = 0.85
 THRESHOLDS["flower_cell"] = 0.88
 THRESHOLDS["flower_cell_selected"] = 0.85
 
+REQUEST_SUPPORT_TEXT = "请求支援"
+
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 
 _PAGES = (

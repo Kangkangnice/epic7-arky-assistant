@@ -33,9 +33,10 @@ _BOTTOM_GAP = 26
 _BUBBLE_WIDTH = 96
 _BUBBLE_HEIGHT = 76
 _LOG_WIDTH = 328
-# 最小高度：5 行各占一行时的高度（28 标题区 + 5×16 行 + 12 内边距 + 12 尖角）。
-# 日志换行后按实际内容增高，不再截断。
+# 固定高度：5 行各占一行时的高度（28 标题区 + 5×16 行 + 12 内边距 + 12 尖角）。
+# 高度不随日志内容变化；超宽的行在行内用中间省略显示。
 _LOG_HEIGHT = 132
+_LOG_ROW_HEIGHT = 16
 _LOG_TAIL = 12
 _LOG_GAP = 6
 _LOG_ROWS = 5
@@ -289,36 +290,19 @@ class _LogBubble(_HoverBubble):
             label.setAttribute(Qt.WA_TransparentForMouseEvents)
         for label in self._rows:
             label.setStyleSheet("color: #eef4ff; font-size: 11px;")
-            # 长日志按气泡宽度折行显示完整内容，不再用 elidedText 截成省略号。
-            label.setWordWrap(True)
         self._lines: tuple[str, ...] = ()
         self._shape: tuple[str, int, int, int] | None = None
         self._placement: tuple[QRect, QRect, QRect, QRect] | None = None
 
-    def _row_heights(self, width: int) -> list[int]:
-        """每条日志折行后的像素高度；行不够五个时按空行补齐。"""
-        metrics = self._rows[0].fontMetrics()
-        # 两侧边框、尖角与内边距都占掉可用宽度，留得比 QLabel 实际稍窄一点，
-        # 保证测出来的行数不少于界面上的行数（宁可高一点，也不把字裁掉）。
+    def _render_rows(self) -> None:
+        """固定行高内单行显示：超宽的行用中间省略，气泡高度不随内容变化。"""
+        width = self._shape[2] if self._shape is not None else _LOG_WIDTH
         text_width = max(1, width - 32 - _LOG_TAIL)
-        heights: list[int] = []
-        for index in range(_LOG_ROWS):
+        metrics = self._rows[0].fontMetrics()
+        for index, row in enumerate(self._rows):
             line = self._lines[index] if index < len(self._lines) else ""
-            parts = line.split("\n") or [""]
-            heights.append(
-                max(
-                    16,
-                    sum(
-                        metrics.boundingRect(0, 0, text_width, 0, Qt.TextWordWrap, part).height()
-                        for part in parts
-                    ),
-                )
-            )
-        return heights
-
-    def _height_for(self, width: int) -> int:
-        """标题区 + 全部折行后的行高 + 下内边距 + 尖角。"""
-        return _LOG_TAIL + 28 + sum(self._row_heights(width)) + 12
+            row.setAccessibleName(line)
+            row.setText(metrics.elidedText(line, Qt.ElideMiddle, text_width))
 
     def open_at(self, plaque: QRect, overhang: QRect, action: QRect, area: QRect) -> None:
         self._placement = (plaque, overhang, action, area)
@@ -329,15 +313,12 @@ class _LogBubble(_HoverBubble):
         right = plaque.right() + _LOG_GAP + 1
         left_width = min(width, left - area.left())
         right_width = min(width, area.right() - right + 1)
-        top_height = self._height_for(width)
-        left_height = self._height_for(left_width)
-        right_height = self._height_for(right_width)
         center_y = plaque.center().y()
         candidates = (
-            ("top", QRect(x, plaque.bottom() + _LOG_GAP + 1, width, top_height)),
-            ("bottom", QRect(x, above - _LOG_GAP - top_height, width, top_height)),
-            ("right", QRect(left - left_width, center_y - left_height // 2, left_width, left_height)),
-            ("left", QRect(right, center_y - right_height // 2, right_width, right_height)),
+            ("top", QRect(x, plaque.bottom() + _LOG_GAP + 1, width, _LOG_HEIGHT)),
+            ("bottom", QRect(x, above - _LOG_GAP - _LOG_HEIGHT, width, _LOG_HEIGHT)),
+            ("right", QRect(left - left_width, center_y - _LOG_HEIGHT // 2, left_width, _LOG_HEIGHT)),
+            ("left", QRect(right, center_y - _LOG_HEIGHT // 2, right_width, _LOG_HEIGHT)),
         )
         for side, bounds in candidates:
             if bounds.width() < 148 or not area.contains(bounds) or bounds.intersects(action):
@@ -387,25 +368,14 @@ class _LogBubble(_HoverBubble):
             -_LOG_TAIL if side == "bottom" else 0,
         )
         y = body.y() + 28
-        for row, height in zip(self._rows, self._row_heights(self.width()), strict=True):
-            row.setGeometry(body.x() + 16, y, body.width() - 32, height)
-            y += height
+        for row in self._rows:
+            row.setGeometry(body.x() + 16, y, body.width() - 32, _LOG_ROW_HEIGHT)
+            y += _LOG_ROW_HEIGHT
+        self._render_rows()
 
     def set_lines(self, lines: Iterable[str]) -> None:
         self._lines = tuple(lines)
-        for index, row in enumerate(self._rows):
-            line = self._lines[index] if index < len(self._lines) else ""
-            row.setAccessibleName(line)
-            row.setText(line)
-        if self._shape is None:
-            return
-        self._layout_rows()
-        side, tail, width, height = self._shape
-        wanted = self._height_for(width)
-        if wanted != height:
-            self.setGeometry(self.x(), self.y(), width, wanted)
-            if self.isVisible() and self._placement is not None:
-                self.open_at(*self._placement)
+        self._render_rows()
 
     def _show_content(self, elapsed: int) -> None:
         visible = elapsed >= 170

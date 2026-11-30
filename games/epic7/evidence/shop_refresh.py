@@ -15,6 +15,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
 )
+from auto_game_unified.games.epic7.shared_text import find_exact_text
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
@@ -414,7 +415,8 @@ class ShopRefreshObserver:
     def __init__(self, profile: EvidenceProfile, template_root: Path) -> None:
         self.profile = profile
         self.template_root = template_root
-        self.live_transactions_verified = LIVE_TRANSACTIONS_VERIFIED
+        self.shared_only = bool(getattr(template_root, "shared_only", False))
+        self.live_transactions_verified = LIVE_TRANSACTIONS_VERIFIED and not self.shared_only
         self.templates = {
             key: load_template(str(template_root / atom.template_path))
             for key, atom in profile.atoms.items()
@@ -468,6 +470,7 @@ class ShopRefreshObserver:
         match = find_best_template(
             screen,
             self.templates["shop_title"],
+            region=REGIONS["shop_title"] if self.shared_only else None,
             reference_size=REFERENCE_SIZE,
             mode=MATCH_MODE_WHITE_MASK,
         )
@@ -671,7 +674,36 @@ class ShopRefreshObserver:
             friendship.score if friendship is not None else -1.0,
         )
 
+    def _observe_shared_shop(self, screen: np.ndarray) -> ShopObservation:
+        # Black/covered frames still contain readable background text. Require
+        # the bright title and the visible shelf before reading semantic labels.
+        if not self.frame_readable(screen):
+            return ShopObservation(page=ShopPage.UNKNOWN)
+        buy = find_best_template(
+            screen, self.templates["buy_button"], REGIONS["buy_button"],
+            REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK,
+        )
+        if buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD:
+            return ShopObservation(page=ShopPage.UNKNOWN)
+        title = find_exact_text(screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE)
+        refresh = find_exact_text(
+            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE
+        )
+        if title is None or refresh is None:
+            return ShopObservation(page=ShopPage.UNKNOWN)
+        return ShopObservation(
+            page=ShopPage.SHOP,
+            rows=self._rows(screen),
+            scores={
+                "shop_title": title.score,
+                "refresh_button_3": refresh.score,
+                "buy_button": buy.score,
+            },
+        )
+
     def observe(self, screen: np.ndarray) -> ShopObservation:
+        if self.shared_only:
+            return self._observe_shared_shop(screen)
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
         for key in (

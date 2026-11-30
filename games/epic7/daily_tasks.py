@@ -33,9 +33,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from auto_game_unified.core.countdown import ENDED_NOTE, ENDED_PREFIX, moonlight_suffix
+from auto_game_unified.core.countdown import (
+    COUNTDOWN_PREFIX,
+    ENDED_NOTE,
+    moonlight_suffix,
+    remaining_text,
+)
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
+from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
     PC_ONLY_ROUTES,
@@ -86,9 +92,12 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
     DailyTask(mode="arena"),
     # 月光剧场：**周的**内容、但放在日常里跑（用户 2026-10-17 拍板）。
     # 每天顺手看一眼是有意义的：免费额度是「存量」——别人先领完就没了，
-    # 所以越早跑越好。没有额度时它只走「大厅 → 支线故事 → 看见入口没绿 F」，
-    # 三秒收工，且出口是 ``ResourceExhausted``（汇总里记成 ``resource``，
-    # 不是 ✗ 失败）。有额度时才变成「看几幕剧情」的长流程，所以放整张表的最后。
+    # 所以越早跑越好。没有额度时它**也会**进剧场逐个探一遍（2026-11-06 改的口径：
+    # 有 F 没 F 都进去，手上已有的剧场门票也能接着看），撞到「购买剧场门票」就
+    # 退回换下一个；已完成的集不再重看（2026-11-29 补的判据 —— 已完成的集可以
+    # 免费重看，不拦就会把看过的剧情白看一遍）。出口仍是 ``ResourceExhausted``
+    # （汇总里记成 ``resource``，不是 ✗ 失败）。有额度时才变成「看几幕剧情」的
+    # 长流程，所以放整张表的最后。
     DailyTask(mode="moonlight_theater"),
     # 成就领取（2026-11-08）。它是「有就领、没有就走」的类型，
     # 没新成就时几秒收工，不会拖长整轮。
@@ -558,10 +567,8 @@ def run_daily_tasks(
                 )
             )
             break
-        except PurchaseReceiptUnclear as error:
-            # 不可逆购买回执未明：弹窗与当前页就是对账现场。段间回大厅、后续路线、
-            # 收尾巡检都必须停手，否则会把现场抹掉（2026-11-26 二次验收退回项）。
-            # 记 failed + aborted_reason：后者同时让 _should_inspect 跳过巡检。
+        except (PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed) as error:
+            # 保留购买对账现场或无法确认关闭点的前景弹窗。
             detail = f"{type(error).__name__}: {error}"
             record(
                 DailyOutcome(
@@ -572,7 +579,12 @@ def run_daily_tasks(
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
-            report.aborted_reason = f"{label} 购买回执未明，保留对账现场，整轮到此为止"
+            reason = (
+                "购买回执未明，保留对账现场，整轮到此为止"
+                if isinstance(error, PurchaseReceiptUnclear)
+                else str(error)
+            )
+            report.aborted_reason = f"{label} {reason}"
             break
         except Exception as error:  # noqa: BLE001 —— 单条失败不该带崩整轮
             record(
@@ -610,6 +622,9 @@ def run_daily_tasks(
         )
         if getattr(result, "stopped_during_closeout", False) is True:
             report.stopped_by_user = True
+            break
+        if getattr(result, "closeout_aborted", False) is True:
+            report.aborted_reason = f"{label} {closeout_warning}"
             break
 
     if inspect is not None and _should_inspect(report, dry_run=dry_run):
@@ -660,14 +675,12 @@ def _run_inspect(
         report.account_rank = str(payload.get("rank", "") or "")
     if isinstance(payload, dict) and payload.get("ended") is True:
         # 本期已到期（左下角「开启其他支线故事」）：这是正常结果，不是没读到。
-        return f"{ENDED_PREFIX}{ENDED_NOTE}"
-    if (
-        isinstance(payload, dict)
-        and isinstance(payload.get("days"), int)
-        and isinstance(payload.get("hours"), int)
-    ):
-        return (
-            f"支线刷新倒计时：剩余 {payload['days']} 天 {payload['hours']} 小时"
-            f"{moonlight_suffix(payload)}"
-        )
-    return "支线刷新倒计时：未读取（页面未显示倒计时信息）"
+        return f"{COUNTDOWN_PREFIX}{ENDED_NOTE}"
+    if isinstance(payload, dict) and isinstance(payload.get("skipped"), str):
+        # 同一账号 24 小时内已读过 ⇒ 这轮按用户要求不进游戏，直接报上次读数。
+        return f"{COUNTDOWN_PREFIX}{payload['skipped']}"
+    body_text = remaining_text(payload) if isinstance(payload, dict) else None
+    if body_text is not None:
+        # 「N分」读数走同一处文案（core.countdown.remaining_text），别在这层丢分钟。
+        return f"{COUNTDOWN_PREFIX}{body_text}{moonlight_suffix(payload)}"
+    return f"{COUNTDOWN_PREFIX}未读取（页面未显示倒计时信息）"

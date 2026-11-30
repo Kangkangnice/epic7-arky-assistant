@@ -27,7 +27,7 @@ from auto_game_unified.games.epic7.evidence.tower import REGIONS, build_tower_ev
 from auto_game_unified.games.epic7.evidence.world_boss import build_world_boss_evidence
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.navigation import Epic7Navigator
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.tower import (
     TowerState,
     TowerStateMachine,
@@ -147,7 +147,7 @@ def test_pc_card_page_is_recognized_and_nothing_else_matches():
     ``result_visible`` 恒为 False ⇒ 战斗监督干等 45 秒 ⇒ 报 ``battle_unrecognized``；
     接着回家流程在这页上连按 ESC 也没反应 ⇒ 整条每日任务以「无法回到首页」中止。
     """
-    root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", "pc")
+    root = TemplateDir(ROOT / "games" / "epic7" / "templates", "pc")
     profile = build_tower_evidence(root / "tower")
 
     for name in PC_FRAME_NAMES:
@@ -186,6 +186,29 @@ def test_the_shared_templates_cannot_recognize_the_pc_card_page():
             page for page, state in result.pages.items() if state is EvidenceState.SAFE
         ]
         assert safe == [], f"{name} 用共享图仍然判出了 {safe}"
+
+
+def test_shared_pc_card_and_team_pages_across_recorded_scales(monkeypatch):
+    from auto_game_unified.games.epic7.tower import TowerState, TowerStateMachine
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    machine = TowerStateMachine(root / "tower")
+
+    for name in (*PC_FRAME_NAMES, "card_pc_live_small_20261104", "card_after_instant_battle_pc"):
+        frame = _pc_frame(name)
+        assert machine.is_in_state(frame, TowerState.CARD), name
+        assert not machine.is_in_state(frame, TowerState.TEAM), name
+
+    for name in ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104"):
+        frame = _pc_frame(name)
+        assert machine.is_in_state(frame, TowerState.TEAM), name
+        assert not machine.is_in_state(frame, TowerState.CARD), name
+        machine.resume_from(TowerState.TEAM)
+        action = machine.next_action(frame)
+        assert action.name == "battle-start"
+        assert 1690 <= action.point[0] <= 1790 and 1000 <= action.point[1] <= 1100
+
+    assert not machine.is_in_state(_pc_frame("stamina_shortage_pc_20261104"), TowerState.TEAM)
 
 
 # ── UI 尺寸漂移（2026-11-04 彻夜实跑踩到）────────────────────────────────────
@@ -234,7 +257,7 @@ def test_the_small_scale_pc_card_frame_needs_the_sweep_and_gets_it():
     这是「同一页、两档尺寸」最硬的一组证据 —— 23:44 那帧在 ×1.00 才是 0.9998、
     在 ×0.98 只有 0.6661。**没有任何单一缩放能同时服务两档**，只能逐帧试。
     """
-    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    root = TemplateDir(TEMPLATES.parent, "pc")
     profile = build_tower_evidence(root / "tower")
     frame = _pc_frame("card_pc_live_small_20261104")
 
@@ -260,7 +283,7 @@ def test_both_ui_scales_of_the_prepare_page_are_recognized():
     这两帧是同一条路线、同一台机器、同一个客户端，UI 却画得不一样大 —— 不是
     「用户换了分辨率」，所以不能靠「让用户把客户端调回来」来收场。
     """
-    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    root = TemplateDir(TEMPLATES.parent, "pc")
     profile = build_tower_evidence(root / "tower")
 
     for name in ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104"):
@@ -314,7 +337,7 @@ def test_the_scale_sweep_is_off_for_anchors_that_are_not_on_the_whitelist():
 
 def _pc_tower_machine(state):
     """用 **PC 那套模板** 起状态机（夹具是 PC 帧 ⇒ 必须走同一个分辨率来源）。"""
-    root = resolve_template_dir(TEMPLATES.parent, "pc")
+    root = TemplateDir(TEMPLATES.parent, "pc")
     machine = TowerStateMachine(build_tower_templates(root / "tower"))
     machine.state = state
     return machine

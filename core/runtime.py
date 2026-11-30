@@ -123,6 +123,20 @@ class Runtime:
         # 中途点了 5 次 retry-network 没恢复，最终却只报「连按 2 次 ESC 没反应」）。
         # ⚠️ 只记事实、不改判据：不参与任何验收/重试决策，失败时读它拼文案而已。
         self.network_popup_clicks: int = 0
+        # 「本轮已经发出开战动作、正在等这一局的确认」窗口。
+        # 只有窗口内全局守卫才允许点「战斗开始」确认的「不再显示」——那颗按钮
+        # **点下去就是提交开战**，不属于任何路线的业务上下文。窗口由 Runner 在
+        # 移交战斗监督的那一小段里置位，见 ``note_battle_entry_committed``。
+        self.battle_entry_committed: bool = False
+        # 「允许守卫点掉未知弹窗」开关。默认放开；只有月光剧场在「门票已提交、
+        # 观览尚未确认」的窗口里关掉它 —— 那时点掉任何一层都可能掩盖「票已花掉」
+        # 这个事实，必须留给 ``PurchaseReceiptUnclear`` 对账（2026-11-30）。
+        self.unknown_popup_allowed: bool = False
+        # 「战斗开始」确认的提交记录按**本次开战操作**保存。由
+        # ``note_battle_entry_committed(True)`` 的开窗沿重置 —— 不依赖守卫恰好采到
+        # 「授权关闭」那一帧（上一局关、下一局开之间可能一帧都没有）。
+        self.battle_confirm_submitted: bool = False
+        self.battle_confirm_submitted_at: float = 0.0
         self.diagnostic_limit = diagnostic_limit
         self.max_log_bytes = max_log_bytes
         self.log_backups = log_backups
@@ -165,23 +179,35 @@ class Runtime:
     def set_capture_guard(self, guard: CaptureGuard) -> None:
         self._capture_guard = guard
 
-    def try_dismiss_unknown_popup(self, screen: np.ndarray) -> bool:
-        """卡死兜底：让全局守卫试着点掉画面上没登记过的「点击关闭」弹窗。
-
-        只有装配了支持该能力的守卫（``Epic7GlobalPopupGuard``）才会真正动手；
-        测试替身 / 别的守卫没有这个方法 ⇒ 原样返回 False，行为不变。
-        ⚠️ 调用方必须自己保证「已认不出画面、即将失败」且一条路线只调一次；
-        Runtime 不持有任何状态，也不参与判据。
-        """
-        guard = self._capture_guard
-        method = getattr(guard, "try_dismiss_unknown_popup", None)
-        if not callable(method):
-            return False
-        return bool(method(self, screen))
-
     def note_blocking_popup(self, label: str) -> None:
         """记下「这条弹窗出现后不能继续」的事实，由主循环转成正常收工。"""
         self.blocking_popup = label
+
+    def note_unknown_popup_allowed(self, allowed: bool) -> None:
+        """开关「守卫是否可以点掉未知弹窗」。
+
+        **默认关闭**：通用「点击关闭」那行灰字不排他，路线自己的奖励弹窗也会命中；
+        守卫在每帧取图时提前点掉，就会把「获得奖励」从路线手里抢走（2026-11-30 复验：
+        主线奖励帧被判成 unknown_popup）。需要这条兜底的路线显式打开，且必须在
+        需要路线自己读回执的窗口里关掉。
+        """
+        self.unknown_popup_allowed = bool(allowed)
+
+    def note_battle_entry_committed(self, committed: bool) -> None:
+        """进出「已承诺开战」窗口：本轮已经发出开战动作、正在等这一局的开战确认。
+
+        ⚠️ 这个窗口是全局守卫点「战斗开始」确认的**唯一**许可。那颗「不再显示」
+        点下去就等于提交开战，所以成就领取、倒计时巡检这类不开打的路线即使画面上
+        残留着这层确认，也不许碰它（否则会替用户白打一场）。
+
+        提交记录在**开窗沿**重置：上一局关、下一局开之间可能一帧都没抓到，
+        不能靠守卫看见「授权关闭」那一帧来判断是新的一局。
+        """
+        committed = bool(committed)
+        if committed and not self.battle_entry_committed:
+            self.battle_confirm_submitted = False
+            self.battle_confirm_submitted_at = 0.0
+        self.battle_entry_committed = committed
 
     def note_network_popup(self) -> None:
         """记下「本次运行又点了一次断网弹窗重试」的事实（只用于失败文案）。"""

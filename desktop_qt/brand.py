@@ -12,7 +12,7 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QLabel, QWidget
 
 APP_NAME = "亚卡助手"
-APP_SUBTITLE = "《第七史诗》任务自动化"
+APP_SUBTITLE = "《第七史诗》自动化助手"
 ASSETS = Path(__file__).with_name("assets")
 ICONS = ASSETS / "icons"
 MASCOT_ART = ASSETS / "mascot"

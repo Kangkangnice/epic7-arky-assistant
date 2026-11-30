@@ -63,6 +63,16 @@ from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
 REFERENCE_SIZE = (1982, 1132)
+KNIGHTS_ENTRY_REGION = (380, 620, 180, 140)
+KNIGHTS_ENTRY_THRESHOLD = 0.85
+SELECT_TEAM_TEXT = "选择队伍"
+
+SHARED_TEXT_ANCHORS = {
+    "select_team_button": SELECT_TEAM_TEXT,
+    "team_select_title": "选择辅助队伍",
+    "team_config_auto": "自动配置",
+    "result_title": "战斗结果",
+}
 
 DEFAULT_THRESHOLD = 0.80
 

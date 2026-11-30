@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 import platform
+import re
+import struct
 from typing import Any, Callable
 
 import numpy as np
@@ -38,20 +40,36 @@ class PreflightReport:
         return self.status is PreflightStatus.PASS
 
 
+def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
+    """将已知底层错误转换成操作提示，原始内容仍由调用方记录。"""
+    pc_count = re.search(r"实际找到 (\d+) 个", detail)
+    if "多个正在运行第七史诗的模拟器实例" in detail or (
+        pc_count and int(pc_count[1]) > 1
+    ):
+        return "检测到多个游戏实例，请关闭其他游戏实例后重新检测。"
+    if "未找到正在运行第七史诗" in detail or (pc_count and pc_count[1] == "0"):
+        return "未找到游戏，请确认游戏已启动后重新检测。"
+    if "模拟器画面尺寸异常" in detail:
+        return "请将模拟器分辨率设置为 1920 × 1080（横屏）后重新检测。"
+    if "管理员权限运行" in detail or "以管理员身份" in detail:
+        return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
+    if any(word in detail for word in ("黑屏", "截图", "最小化", "画布尺寸异常")):
+        return "暂时无法获取游戏画面，请确认游戏窗口正常显示且未最小化。"
+    if "未找到 adb.exe" in detail or "ADB 未连接" in detail:
+        return "无法连接模拟器，请确认模拟器已启动并开启 ADB 调试后重新检测。"
+    if "offline（离线）" in detail:
+        return "无法连接模拟器，请尝试重启模拟器后重新检测。"
+    if "64 位 Windows" in detail:
+        return "当前仅支持 64 位 Windows 系统。"
+    if recheck:
+        return "运行环境发生异常，暂时无法开始任务，请重新检测。"
+    return "请确认游戏窗口正常显示后重新检测。若仍失败，请查看运行日志。"
+
+
 def template_root_for_backend(
     template_root: Path, window_backend: str
 ) -> Path | TemplateDir:
-    """开始前复检必须使用与**实跑完全相同**的模板根。
-
-    ``main.py`` 实跑时是 ``resolve_template_dir(ROOT/templates, window_backend)``：
-    PC 后端下 ``root / "achievement" / "claim_all.png"`` 会自动优先取
-    ``achievement/pc/claim_all.png``。复检若直接传普通 ``Path``，``is_pc()``
-    恒为假，只会去找共享层的 ``achievement/claim_all.png`` —— 成就领取是第一条
-    **只有 PC 素材**的路线，于是被误报「缺图」（文件其实就在 pc/ 下）。
-
-    模拟器后端保持原样传 ``Path``：普通 Path 本来就是模拟器口径，也不会改动
-    现有桌面测试里对 template_root 的断言。
-    """
+    """复检和实跑使用同一共享素材策略，PC 保留后端身份。"""
     if window_backend == "pc":
         return resolve_template_dir(template_root, window_backend)
     return template_root
@@ -130,7 +148,7 @@ def run_preflight(
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
 ) -> PreflightReport:
-    if (platform_name or platform.system()) != "Windows":
+    if (platform_name or platform.system()) != "Windows" or struct.calcsize("P") != 8:
         return PreflightReport(PreflightStatus.BLOCK, "首版仅支持 64 位 Windows")
 
     if window_backend == "pc":

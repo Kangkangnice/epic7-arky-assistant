@@ -20,6 +20,9 @@ class ProjectLayoutTests(unittest.TestCase):
                 # 竞技场帧是同一句文案的又一种渲染；它钉住 global/pc 断线图不会
                 # 把「断线」误判成「重连成功」（两类弹窗按钮不同、不能串味）。
                 "network_disconnected_pc_hero_20261103.png",
+                # 2026-11-29 模拟器真机：队伍页点「开始战斗」后游戏新增的确认弹窗
+                # （全局弹窗守卫的唯一样本；「不再显示」= 当日不再弹并直接开打）。
+                "battle_start_confirm_emulator_live_20261129.png",
                 "network_reconnect.png",
                 "network_reconnect_navigation.png",
                 # 2026-11-01 PC 真机：同一句「网络连接异常，请重新连接。」在 PC 上

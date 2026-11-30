@@ -17,6 +17,7 @@
 
 import dataclasses
 from collections.abc import Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 
 import cv2
@@ -24,7 +25,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.games.epic7 import labyrinth_stone
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
     LabyrinthStoneRunner,
     LabyrinthStoneState,
@@ -958,11 +959,86 @@ def pc_lab_frame(name: str) -> np.ndarray:
 
 def pc_lab_machine(**flags):
     machine = labyrinth_stone.LabyrinthStoneStateMachine(
-        resolve_template_dir(TEMPLATE_ROOT, "pc") / "labyrinth_stone"
+        TemplateDir(TEMPLATE_ROOT, "pc") / "labyrinth_stone"
     )
     for key, value in flags.items():
         setattr(machine, key, value)
     return machine
+
+
+def shared_lab_machine(monkeypatch):
+    root = resolve_template_dir(TEMPLATE_ROOT, "pc")
+    return labyrinth_stone.LabyrinthStoneStateMachine(root / "labyrinth_stone")
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "labyrinth_list_pc_20261104",
+        "labyrinth_list_pc_20261104_toast",
+        "labyrinth_list_pc_20261106_live",
+        "labyrinth_list_pc_20261106_timeout",
+    ),
+)
+def test_shared_pc_enters_the_visible_labyrinth_card(name, monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    screen = pc_lab_frame(name)
+
+    assert machine.observe_page(screen) is LabyrinthStoneState.LABYRINTH_LIST
+    action = machine.next_action(screen)
+    assert action.name == "open-labyrinth-entry"
+    assert 1635 <= action.point[0] <= 1710
+    assert 460 <= action.point[1] <= 505
+
+
+def test_shared_pc_completed_first_region_takes_the_safe_exit(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    done = pc_lab_frame("region1_completed_pc_20261104")
+
+    assert machine.observe_page(done) is LabyrinthStoneState.LABYRINTH_DETAIL
+    assert machine.next_action(done).name == "open-quick-menu"
+    assert machine.already_explored
+    assert not machine.blocked_reason
+
+    # Active first row remains a positive condition for opening the team page.
+    active = shared_lab_machine(monkeypatch)
+    assert active.next_action(frame("labyrinth_detail")).name == "open-team"
+
+
+@pytest.mark.parametrize("completion_visible", (True, False))
+def test_shared_pc_runner_exits_completed_or_unconfirmed_first_region(
+    completion_visible, monkeypatch
+):
+    machine = shared_lab_machine(monkeypatch)
+    done = pc_lab_frame("region1_completed_pc_20261104")
+    runtime = FakeRuntime(chain((done, done), _script("quick_menu", "lobby")))
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+
+    if completion_visible:
+        assert runner.run(max_cycles=1) == 1
+        assert "完成探险" in machine.finish_reason
+    else:
+        monkeypatch.setattr(labyrinth_stone, "find_exact_text", lambda *args: None)
+        with pytest.raises(RuntimeError, match="无法确认 1 区域"):
+            runner.run(max_cycles=1)
+
+    assert [name for _, name in runtime.clicks] == ["open-quick-menu", "go-tavern"]
+
+
+def test_shared_pc_does_not_enter_when_first_row_status_is_unconfirmed(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    locate = machine._locate
+
+    def miss_selected_box(screen, name):
+        return None if name == "region_selected_box" else locate(screen, name)
+
+    monkeypatch.setattr(machine, "_locate", miss_selected_box)
+    action = machine.next_action(frame("labyrinth_detail"))
+
+    assert action.name == "open-quick-menu"
+    assert "1 区域" in machine.blocked_reason
+    assert not machine.already_explored
+    assert not machine.entered
 
 
 def test_pc_region1_completed_skips_the_dead_click_and_goes_home():

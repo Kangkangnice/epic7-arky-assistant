@@ -22,7 +22,7 @@
 
 ## 契约
 
-- 只支持**单开**：按游戏 PID 去重后若仍有多个实例，明确报错，不猜。
+- 只支持**单开**：按游戏 PID 和安卓启动标识去重后若仍有多个实例，明确报错，不猜。
 - 画布、点击坐标与 ``Epic7Window`` 完全一致（1982x1132 画布 / 减 52 顶栏），
   因为两者面向同一个游戏、同一套模板。
 """
@@ -197,13 +197,21 @@ def _probe_devices(
     adb: Path,
     game_package: str,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
-) -> tuple[dict[int, str], list[str], str, list[str]]:
-    """列一次设备，返回（游戏进程→设备号, offline设备, 原始输出, 在线设备）。"""
+) -> tuple[list[AdbDeviceSpec], list[str], str, list[str]]:
+    """列一次设备，返回（运行游戏的实例、离线设备、原始输出、在线设备）。"""
     listed = runner(adb, ["devices"])
     _raise_on_adb_error(listed, "设备发现")
     output = _output_bytes(listed).decode("utf-8", "replace")
 
-    by_pid: dict[int, str] = {}
+    devices: list[AdbDeviceSpec] = []
+    boot_ids: dict[str, bytes] = {}
+
+    def boot_id(serial: str) -> bytes:
+        if serial not in boot_ids:
+            result = runner(adb, ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"])
+            boot_ids[serial] = result.stdout.strip() if result.returncode == 0 else b""
+        return boot_ids[serial]
+
     offline: list[str] = []
     online: list[str] = []
     for line in output.splitlines():
@@ -221,9 +229,15 @@ def _probe_devices(
         pid_text = _output_bytes(pid_result).decode("utf-8", "replace").strip()
         # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
         pids = [int(token) for token in pid_text.split() if token.isdigit()]
-        if pids and pids[0] not in by_pid:
-            by_pid[pids[0]] = serial
-    return by_pid, offline, output, online
+        if not pids:
+            continue
+        same_pid = [device for device in devices if device.game_pid == pids[0]]
+        if same_pid and (identity := boot_id(serial)) and any(
+            boot_id(device.serial) == identity for device in same_pid
+        ):
+            continue
+        devices.append(AdbDeviceSpec(serial=serial, game_pid=pids[0]))
+    return devices, offline, output, online
 
 
 def _repair_adb(
@@ -239,6 +253,39 @@ def _repair_adb(
             pass
 
 
+def _local_emulator_ports() -> list[int]:
+    """只检查已知模拟器进程拥有的本机回环监听端口。"""
+    emulator_names = {
+        "mumunxdevice.exe",
+        "nemuheadless.exe",
+        "dnplayer.exe",
+        "ldvboxheadless.exe",
+        "hd-player.exe",
+        "nox.exe",
+        "noxvmhandle.exe",
+        "memu.exe",
+        "memuheadless.exe",
+    }
+    pids = {
+        process.pid
+        for process in psutil.process_iter(["name"])
+        if (process.info["name"] or "").casefold() in emulator_names
+    }
+    if not pids:
+        return []
+    try:
+        listeners = psutil.net_connections(kind="tcp4")
+    except (OSError, psutil.Error):
+        return []
+    return sorted({
+        connection.laddr.port
+        for connection in listeners
+        if connection.pid in pids
+        and connection.status == psutil.CONN_LISTEN
+        and connection.laddr.ip == "127.0.0.1"
+    })
+
+
 def discover_game_device(
     adb: Path,
     *,
@@ -249,44 +296,57 @@ def discover_game_device(
 
     MuMu 单实例会监听多个端口（7555 / 16384 / 5555 / emulator-5554），
     ``adb devices`` 因此列出多个设备号；它们指向同一个游戏进程（pidof 同 PID）。
-    这里按游戏 PID 去重，只保留每个 PID 的第一个设备号。
+    游戏 PID 相同时再比对安卓启动标识，避免把不同实例误当成同一个。
 
     设备 offline 或 adb 服务刚冷启动时，先有界自修连接（重连 → 重建服务）再判定；
-    两步都修不回来仍明确报错。只支持单开：去重后仍多于一个实例 ⇒ 明确报错，不猜用哪个。
+    没有在线设备时，尝试连接已知模拟器正在监听的本机端口。只支持单开。
     """
-    by_pid, offline, output, online = _probe_devices(adb, game_package, runner)
+    game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
     repairs = 0
 
-    if not by_pid and (
+    if not game_devices and (
         offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)
     ):
         _repair_adb(adb, runner, (["reconnect", "offline"],))
         repairs = 1
-        by_pid, offline, output, online = _probe_devices(adb, game_package, runner)
+        game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
 
         # 重连后设备已在线却没游戏进程 ⇒ 是「游戏没开」，不是连接故障，不再折腾服务。
-        if not by_pid and (not online or offline):
+        if not game_devices and (not online or offline):
             _repair_adb(adb, runner, (["kill-server"], ["start-server"]))
             repairs = 2
-            by_pid, offline, output, online = _probe_devices(adb, game_package, runner)
+            game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
 
-    if len(by_pid) > 1:
-        devices = ", ".join(sorted(by_pid.values()))
+    if not game_devices and not online:
+        commands = tuple(["connect", f"127.0.0.1:{port}"] for port in _local_emulator_ports())
+        if commands:
+            _repair_adb(adb, runner, commands)
+            repairs += 1
+            game_devices, offline, _, online = _probe_devices(adb, game_package, runner)
+
+    if len(game_devices) > 1:
+        devices = ", ".join(sorted(device.serial for device in game_devices))
         raise EmulatorNotFound(
             "检测到多个正在运行第七史诗的模拟器实例，当前只支持单开。"
             f"请只保留一个（在线设备：{devices}）后重试"
         )
-    if not by_pid:
-        hint = ""
+    if not game_devices:
+        if online:
+            raise EmulatorNotFound(
+                "ADB 已连接，但未找到正在运行第七史诗国服的安卓设备。"
+                "请在模拟器中打开国服游戏并进入大厅，再点「检测环境」。"
+            )
+        repaired = f"已自动修复 ADB 连接 {repairs} 次仍未恢复。" if repairs else ""
         if offline:
-            hint = f"（设备 {', '.join(offline)} 处于 offline，请重启模拟器）"
-        repaired = f"；已自动修复 ADB 连接 {repairs} 次仍未恢复" if repairs else ""
+            raise EmulatorNotFound(
+                f"ADB 设备 {', '.join(offline)} 处于 offline（离线）。"
+                f"{repaired}请重启模拟器后再点「检测环境」。"
+            )
         raise EmulatorNotFound(
-            "未找到正在运行第七史诗的安卓模拟器。"
-            "请先打开模拟器并让游戏停在大厅，再开始任务" + hint + repaired
+            f"ADB 未连接到安卓设备。{repaired}"
+            "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。"
         )
-    pid, serial = next(iter(by_pid.items()))
-    return AdbDeviceSpec(serial=serial, game_pid=pid)
+    return game_devices[0]
 
 
 class AdbEmulatorClient:

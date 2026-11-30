@@ -71,6 +71,9 @@ class SessionState:
     todos: tuple[str] = ("",)
     # 悬浮球最后停放的位置：``{"x", "y"}``（允许负坐标，多显示器）。None = 默认右上角。
     ball_pos: Mapping[str, int] | None = None
+    # 跑完是否读取支线倒计时 / 月光剧场免费状态（「游戏提醒」开关）。
+    # 默认开：老存档没有这个键时保持原来的行为。
+    countdown_reminder: bool = True
 
 
 def session_path(root: Path) -> Path:
@@ -190,6 +193,10 @@ def load(path: Path) -> SessionState | None:
         if candidate is not None and candidate["w"] > 200 and candidate["h"] > 150:
             window = candidate
 
+    # 开关只认真正的布尔值；手改坏的其它值退回默认「开启」。
+    raw_reminder = payload.get("countdown_reminder")
+    countdown_reminder = raw_reminder if isinstance(raw_reminder, bool) else True
+
     ball_pos: dict[str, int] | None = None
     raw_ball = payload.get("ball_pos")
     if isinstance(raw_ball, dict):
@@ -208,6 +215,7 @@ def load(path: Path) -> SessionState | None:
         window=window,
         todos=clean_todos(payload.get("todos")),
         ball_pos=ball_pos,
+        countdown_reminder=countdown_reminder,
     )
 
 
@@ -223,6 +231,7 @@ def save(path: Path, state: SessionState) -> None:
         "window": dict(state.window) if state.window is not None else None,
         "todos": list(state.todos),
         "ball_pos": dict(state.ball_pos) if state.ball_pos is not None else None,
+        "countdown_reminder": bool(state.countdown_reminder),
         "last_run": (
             None
             if state.last_run is None

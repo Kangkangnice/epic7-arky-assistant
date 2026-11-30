@@ -153,8 +153,10 @@ class DesktopControllerTest(unittest.TestCase):
         self.assertEqual(c.cycles["world_boss"], default)
 
     def test_cycles_below_minimum_are_rejected(self) -> None:
+        # ⚠️ 样例不能再用主线：2026-11-29 起主线次数固定为「自动执行」，
+        # set_cycles 会直接打回默认值、不抛错。用同样可调次数的远征。
         with self.assertRaises(ValueError):
-            self.controller.set_cycles("story", 0)
+            self.controller.set_cycles("expedition", 0)
 
     def test_pc_launch_uses_background_even_with_a_legacy_foreground_session(self) -> None:
         worker = _RecordingWorker()
@@ -165,6 +167,20 @@ class DesktopControllerTest(unittest.TestCase):
         controller.preflight_report = SimpleNamespace(can_start=True)
         controller.start()
         self.assertEqual(worker.requests[0].pc_input_mode, PC_INPUT_BACKGROUND)
+
+    def test_countdown_reminder_defaults_on_and_flows_into_the_request(self) -> None:
+        """「游戏提醒」默认开；存档里关掉以后，下一次开跑带的就是关。"""
+
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        self.assertTrue(c.countdown_reminder)
+
+        c.apply_session(SessionState(selection=("arena",), countdown_reminder=False))
+        self.assertFalse(c.countdown_reminder)
+
+        c.preflight_report = SimpleNamespace(can_start=True)
+        c.start()
+        self.assertFalse(worker.requests[0].countdown_reminder)
 
     def test_paused_star_does_not_block_normal_story_on_emulator(self) -> None:
         """新路线只影响它自己：补星暂缓后不可勾选，普通主线必须照常跑。"""
@@ -184,18 +200,18 @@ class DesktopControllerTest(unittest.TestCase):
         )
         self.assertEqual(worker.notices, [])
 
-    def test_pc_skips_unapproved_routes_but_runs_the_rest(self) -> None:
+    def test_pc_runs_story_and_expedition_in_selection_order(self) -> None:
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
         c.select_backend("pc")
-        c.toggle("story", True)  # 已放行
-        c.toggle("expedition", True)  # 未在 PC 放行
+        c.toggle("story", True)
+        c.toggle("expedition", True)
         c.preflight_report = SimpleNamespace(can_start=True)
 
         c.start()
 
-        self.assertEqual(worker.requests[0].modes, ("story",))
-        self.assertIn("远征", worker.notices[0])
+        self.assertEqual(worker.requests[0].modes, ("story", "expedition"))
+        self.assertEqual(worker.notices, [])
 
     def test_pc_cannot_restore_or_select_the_emulator_only_community_route(self) -> None:
         c = self.controller

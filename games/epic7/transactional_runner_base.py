@@ -107,8 +107,17 @@ class TransactionalRunnerBase:
     _RESULT_STATE = None
     # 无动作且停在该状态 ⇒ 直接移交战斗监督（局内接力的入口）。
     _SETTLED_BATTLE_STATE = None
-    # 转场确认**落到 _BATTLE_STATE** 且动作名在此集合 ⇒ 移交战斗监督。
-    _HANDOFF_AFTER_TRANSITION_ACTIONS: frozenset[str] = frozenset()
+    # ⚠️ 这里曾经有一张「哪些动作名允许移交战斗监督」的名单
+    # （``_HANDOFF_AFTER_TRANSITION_ACTIONS``），2026-11-29 删除。理由：
+    #
+    # 移交与否，问的是**这一局现在在哪**，不是**它从哪道门进来的**。用动作名代理
+    # 状态，游戏每加一道入场门就要记得补一次名单；漏一次就退化成「状态卡在战斗中、
+    # 却没有人接手」。2026-11-29 就是这么炸的：队伍页点「开始战斗」多了一道确认框，
+    # 点掉的动作用了新名字，于是那一局绕过监督器、掉进状态机自建的开自动战斗分支，
+    # 45 秒死等一张永假模板后判失败。
+    #
+    # ⇒ 现在的规则只有一条：**转场确认落到 ``_BATTLE_STATE`` 就移交**。加门、删门、
+    #    改门都不用动这里。
 
     # ---- 收尾 ----
     # 「收尾回首页」钩子：由 ``main.run_mode`` 在 ``runner.run()`` 返回前注入。
@@ -364,17 +373,46 @@ class TransactionalRunnerBase:
 
     # ---- 战斗移交 ----
 
-    def _run_committed_battle(self, *, cycle: int) -> None:
+    def _note_battle_window(self, committed: bool) -> None:
+        """开关「已承诺开战」窗口（``Runtime.note_battle_entry_committed`` 的薄包装）。
+
+        测试替身没有这个方法时等于窗口从不打开 —— 它们也没装守卫，行为不变。
+        """
+        note = getattr(self.runtime, "note_battle_entry_committed", None)
+        if callable(note):
+            note(committed)
+
+    def _action_starts_battle(self, action: Any) -> bool:
+        """这一下是不是**开战本身**（队伍页那颗「战斗开始」）。
+
+        只看路线自己声明的那一位（``RouteAction.starts_battle``）：用「目标里有战斗中」
+        推断会把「准备战斗 → 队伍页」那种中途站也算进来 —— 它不点开战，屏幕上不该
+        有开战确认，给了授权反而会让残留弹窗被点掉。
+        """
+        return bool(getattr(action, "starts_battle", False))
+
+    def _run_committed_battle(
+        self, *, cycle: int, authorize_battle_confirm: bool = True
+    ) -> None:
         """移交战斗监督并等它打完；把状态拨到「战斗中」或「战斗结果」。
 
         ⚠️ 只有 ``RESULT_REACHED`` 才算正常打完。``PRE_BATTLE_BUSINESS`` 是
         「战斗没打起来」（典型是买票 / 体力弹窗压住了队伍页）—— 状态照样拨到
         ``_BATTLE_STATE``，好让下一步的 ``next_action`` 在那一页上认出该点哪。
+
+        ``authorize_battle_confirm=False`` 用于**接管已有战斗**（开局接力落在局内）：
+        那一局不是本轮点开的，只监督、不给开战确认授权，否则残留的确认框会被点掉。
         """
-        outcome = self.battle_supervisor.run(
-            self.machine.observe_battle,
-            cycle=cycle,
-        )
+        if authorize_battle_confirm:
+            self._note_battle_window(True)
+        try:
+            outcome = self.battle_supervisor.run(
+                self.machine.observe_battle,
+                cycle=cycle,
+            )
+        finally:
+            # 总是收口：监督器若在真正的开战输入处自己开了窗，也由这里关掉。
+            self._note_battle_window(False)
         if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
             self.machine.state = self._BATTLE_STATE
             return
@@ -713,31 +751,42 @@ class TransactionalRunnerBase:
             retry_recovered(self.runtime, "页面识别异常")
             if action is None:
                 if self.machine.state is self._SETTLED_BATTLE_STATE:
-                    # 停在局内且状态机没有别的活要干 ⇒ 这一局交给战斗监督等结算。
+                    # 停在局内且状态机没有别的活要干 ⇒ 只监督这一局（开局接力），
+                    # **不给开战授权**：这一局不是本轮点开的，残留确认不许被点掉。
                     self._run_committed_battle(
-                        cycle=self.machine.completed_cycles + 1
+                        cycle=self.machine.completed_cycles + 1,
+                        authorize_battle_confirm=False,
                     )
                     state_started = self.now()
                     continue
                 self.sleep(self.poll_seconds)
                 continue
-            self._execute_transition(action)
-            state_started = self.now()
-            # 只要转场把状态落到了「战斗中」，就交给战斗监督 —— 不再只认某一个
-            # 动作名：``prepare-battle`` 也可能**直接**落到战斗页，漏了这一步会让
-            # 状态卡在 BATTLE 却没人驱动，白等到状态超时。
-            if (
-                action.name in self._HANDOFF_AFTER_TRANSITION_ACTIONS
-                and self.machine.state is self._BATTLE_STATE
-            ):
-                self.runtime.log(
-                    f"模式={self._MODE_LABEL} 动作={action.name} "
-                    "状态=直接进入战斗，移交战斗监督"
-                )
-                self._run_committed_battle(
-                    cycle=self.machine.completed_cycles + 1
-                )
+            # 「战斗开始」确认弹窗在本族路线里出现在**点击之后、落到战斗中之前**
+            # （2026-11-30 复验：原先等识别成「战斗中」才开授权 ⇒ 确认框把转场卡住，
+            # 授权永远等不到，只能超时）。授权要绑在这一下**实际发出的开战动作**上：
+            # 点之前打开窗口，转场（含守卫点掉确认）走完再关。
+            battle_entry = self._action_starts_battle(action)
+            if battle_entry:
+                self._note_battle_window(True)
+            try:
+                self._execute_transition(action)
                 state_started = self.now()
+                # 只要转场把状态落到了「战斗中」，就交给战斗监督 —— **只看落点，不看**
+                # **动作名**。动作名是「从哪道门进来的」，落点才是「这一局现在在哪」；
+                # 用动作名代理状态，游戏每加一道入场门就得记得补名单，漏一次就没人接手
+                # （2026-11-29 的事故，详见 ``_BATTLE_STATE`` 上面的注释）。
+                if self.machine.state is self._BATTLE_STATE:
+                    self.runtime.log(
+                        f"模式={self._MODE_LABEL} 动作={action.name} "
+                        "状态=直接进入战斗，移交战斗监督"
+                    )
+                    self._run_committed_battle(
+                        cycle=self.machine.completed_cycles + 1
+                    )
+                    state_started = self.now()
+            finally:
+                if battle_entry:
+                    self._note_battle_window(False)
             if self.machine.completed_cycles > cycles_before:
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 业务完成 cycles={self.machine.completed_cycles}"

@@ -75,6 +75,9 @@ _CHAIN_FIXTURES = frozenset(
         # 合法页面：巡检本来就要在列表上点「入场」，不在这条"不许动手"的护栏里。
         "sub_story_list_entry_decoration_20261127.png",
         "episode_countdown_live_20261112.png",
+        # 2026-11-29 模拟器实拍：剩余不足一天时游戏把「N小时」换成「N分」
+        # （「剩余 11天 51分」）。同属巡检链上的合法终点页。
+        "episode_countdown_minutes_live_20261129.png",
         # 结束态也是巡检链上的合法终点（读不到数字但能正常收工），不是"其他页"。
         # 它的断言单列在 ①b，不在这条"不许动手"的护栏里。
         "episode_countdown_ended_live_20261126.png",
@@ -90,13 +93,16 @@ def _pc_machine():
     """PC 模板根（`templates/side_story/pc/` 里才有期次主页那两颗判据图）。
 
     模拟器侧它们必须是空元组 ⇒ 本函数只在「PC 专属中间页」那一条用例里用。
+    离线回放按历史规则直接构造 ``TemplateDir`` 读 ``pc/`` 素材，不走
+    ``resolve_template_dir`` —— 正常入口的取图策略（共享/覆盖）归 PC 迁移管，
+    本用例只验「认不出落点时不补点」，不跟着它的口径变。
     """
 
-    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.games.epic7.template_paths import TemplateDir
 
     root = ROOT / "games" / "epic7" / "templates"
     return build_side_story_machine(
-        resolve_template_dir(root, "pc") / "side_story", countdown_only=True
+        TemplateDir(root / "side_story", "pc"), countdown_only=True
     )
 
 
@@ -436,3 +442,322 @@ def test_normal_entry_point_still_picks_the_plain_entry_on_the_old_list():
     x, y = point
     assert y == 767
     assert 1825 <= x <= 1850
+
+
+# --------------------------------------------------------------------------
+# ④ 2026-11-29 两处实跑故障的回归
+#
+# 模拟器 10:12：详情页已到达（adventure 0.9996）、OCR 读出「剩余 11天 51分」，
+#   但旧 _COUNTDOWN_PATTERN 只认「天＋小时」⇒ 读数 None ⇒ 巡检把「读不到」当成
+#   「转场未确认」，主循环按过期来源页（支线列表）补点旧「入场」坐标四次。
+# PC 13:46：点期次主页「故事」后落在「观看故事」列表（右下「观看」、无倒计时）。
+#   该页没有任何已登记判据（watch_story 原始分仅 0.34），巡检返回 (True, None)
+#   却不清来源确认 ⇒ 主循环差点按过期来源页（期次主页）补点 (1710,440)。
+# 共同根因：「已到达详情页」与「已读取倒计时」没有分开确认。
+# --------------------------------------------------------------------------
+
+
+def minutes_page() -> np.ndarray:
+    """2026-11-29 10:12 模拟器现场帧：左下角「剩余 11天 51分」。"""
+
+    return _load(FIXTURES / "episode_countdown_minutes_live_20261129.png")
+
+
+def pc_watch_story_page() -> np.ndarray:
+    """2026-11-29 13:46 PC 停止帧：「观看故事」章节列表，右下「观看」，无倒计时。"""
+
+    return _load(FIXTURES / "pc_watch_story_list_live_20261129.png")
+
+
+@_NEEDS_OCR
+def test_real_ocr_reads_the_minutes_format_without_dropping_it(countdown_ocr_model):
+    """剩余不足一天时游戏写「N分」而不是「N小时」：分钟必须原值带回。"""
+
+    payload = read_period_countdown(minutes_page())
+    assert payload is not None, "分钟格式的倒计时读不出来（2026-11-29 10:12 现场）"
+    assert payload["days"] == 11
+    assert payload["minutes"] == 51
+    assert "hours" not in payload, "分钟读数不许伪装成 0 小时"
+    assert "51分" in payload["raw"]
+
+
+@_NEEDS_OCR
+def test_real_ocr_still_reads_the_hours_format(countdown_ocr_model):
+    """反证：旧格式「剩余 13天 12小时」一个字都不许改坏。"""
+
+    payload = read_period_countdown(episode_page())
+    assert payload is not None
+    assert payload["days"] == 13
+    assert payload["hours"] == 12
+    assert "minutes" not in payload
+
+
+def test_minutes_reading_reaches_the_stop_message_and_the_ledger():
+    """分钟读数要原样进停止文案与账本（落盘/汇总/便签在各自文件里另验）。"""
+
+    payload = {"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}
+    machine = _machine()
+    with _StubOCR(payload):
+        with pytest.raises(SideStoryCountdownRead) as caught:
+            machine.next_action(minutes_page())
+
+    assert caught.value.payload == payload
+    assert "11" in str(caught.value) and "51 分" in str(caught.value)
+    assert machine.countdown_read == payload
+
+
+def test_episode_arrival_is_confirmed_even_when_ocr_reads_nothing():
+    """「已到达详情页」与「已读取倒计时」分开确认：读不到字也要认页。
+
+    不认页的话 `_confirmed_page` 停留在上一个动作的来源页（支线列表），
+    主循环会判「来源仍在」而补点旧「入场」坐标 —— 2026-11-29 10:12 实跑形态。
+    """
+
+    for frame in (episode_page(), minutes_page()):
+        machine = _machine()
+        with _StubOCR(None):
+            action = machine.next_action(frame)
+        assert action is None, "读不到字只许继续观察，不许产出动作"
+        assert machine._confirmed_page == "Episode详情"
+
+
+def test_runner_accepts_the_arrival_and_never_reclicks_the_entry():
+    """主循环验收口径：详情页确认之后，旧「入场」动作必须被判转场完成。"""
+
+    from auto_game_unified.games.epic7.side_story import SideStoryRunner
+
+    machine = _machine()
+    enter = machine.next_action(list_page())
+    assert enter.name == "enter_normal_sub_story"
+    runner = SideStoryRunner(machine, _ReplayRuntime(), sleep=lambda _: None)
+
+    with _StubOCR(None):
+        action = machine.next_action(minutes_page())
+
+    assert action is None
+    assert runner._transition_completed(enter, action, machine._confirmed_page)
+    assert machine._confirmed_page != enter.source_page, (
+        "来源页确认过期：主循环会据此补点旧坐标"
+    )
+
+
+def test_watch_story_list_frame_is_read_only_and_drops_the_stale_source():
+    """PC「观看故事」列表：不发观看/冒险/开战，也不许留着过期来源页等补点。
+
+    现有判据认不出这一页（也不许为它增图）：正确行为是清掉来源确认、只等待，
+    由状态超时失败关闭留证 —— 而不是拿「期次主页」的旧坐标再点一次。
+    """
+
+    from auto_game_unified.games.epic7.side_story import SideStoryRunner
+
+    machine = _pc_machine()
+    enter = machine.next_action(_load(FIXTURES / "event_home.png"))
+    assert enter.name == "enter_event_story"
+    assert machine._confirmed_page == "期次主页"
+
+    action = machine.next_action(pc_watch_story_page())
+    assert action is None, "观看故事列表上不许发出任何动作（观看=开始打图）"
+    assert machine._confirmed_page == "", (
+        "认不出的页面必须清掉来源确认，否则主循环按过期来源页补点旧坐标"
+    )
+    runner = SideStoryRunner(machine, _ReplayRuntime(), sleep=lambda _: None)
+    assert not runner._transition_completed(enter, action, machine._confirmed_page)
+    assert machine._confirmed_page != enter.source_page
+
+    # 模拟器口径同一帧也只读不动（反向护栏会再扫一遍全夹具）。
+    with _StubOCR(None):
+        assert _machine().next_action(pc_watch_story_page()) is None
+
+
+class _ReplayRuntime:
+    """够主循环跑的最小替身：抓帧按脚本、点击只记账、时钟手动拨。"""
+
+    diagnostic_dir = None
+    dry_run = False
+
+    def __init__(self, frames=(), clock=None):
+        self.frames = list(frames)
+        self.clicks: list[tuple[int, int]] = []
+        self.lines: list[str] = []
+        self.clock = clock if clock is not None else [0.0]
+
+    def capture(self):
+        if len(self.frames) > 1:
+            return self.frames.pop(0)
+        return self.frames[0]
+
+    def click(self, point, action=""):
+        self.clicks.append(point)
+
+    def log(self, message):
+        self.lines.append(message)
+
+    def save_diagnostic(self, label, screen=None):
+        return None
+
+    def now(self):
+        return self.clock[0]
+
+
+def _replay(machine, frames, monkeypatch=None):
+    """跑真主循环直到收工或超时；返回 (runtime, 异常或 None)。"""
+
+    from auto_game_unified.games.epic7.side_story import SideStoryRunner
+
+    runtime = _ReplayRuntime(frames)
+    runner = SideStoryRunner(
+        machine, runtime, sleep=lambda _: runtime.clock.__setitem__(0, runtime.clock[0] + 2.0),
+        poll_seconds=0.0,
+    )
+    try:
+        runner.run(max_cycles=1)
+    except RuntimeError as error:
+        return runtime, error
+    return runtime, None
+
+
+def test_main_loop_replay_emu_minutes_frame_clicks_entry_only_once():
+    """回放 2026-11-29 10:12：列表点一次入场 → 详情页读不到字只观察 → 超时留证。
+
+    旧行为在这里点四次旧「入场」坐标（日志 10:10:28 尝试=4/4）。
+    """
+
+    machine = _machine()
+    with _StubOCR(None):
+        runtime, error = _replay(machine, [list_page(), list_page(), minutes_page()])
+
+    assert len(runtime.clicks) == 1, f"补点了旧坐标：{runtime.clicks}"
+    assert any(
+        "完成=enter_normal_sub_story" in line and "Episode详情" in line
+        for line in runtime.lines
+    ), "详情页到达没有被确认为转场完成"
+    assert not any("重试=enter_normal_sub_story" in line for line in runtime.lines)
+    assert error is not None, "读不到字必须失败关闭留证，不许静默收工"
+
+
+def test_main_loop_replay_pc_watch_story_frame_never_reclicks_story_point():
+    """回放 2026-11-29 13:46：期次主页点一次「故事」→ 观看故事列表只等待 → 超时留证。
+
+    旧行为把过期来源页「期次主页」当成「来源仍在」，45 秒后会在观看故事列表上
+    补点 (1710,440)（落在章节列表行上）。用户 13:46:28 手动停止才没点上。
+    """
+
+    machine = _pc_machine()
+    runtime, error = _replay(
+        machine,
+        [_load(FIXTURES / "event_home.png"), _load(FIXTURES / "event_home.png"),
+         pc_watch_story_page()],
+    )
+
+    assert len(runtime.clicks) == 1, f"在观看故事列表上补点了旧坐标：{runtime.clicks}"
+    assert not any("重试=enter_event_story" in line for line in runtime.lines)
+    assert error is not None, "认不出的落点必须失败关闭留证"
+    assert "enter_event_story" in str(error)
+
+
+# --------------------------------------------------------------------------
+# ⑤ 巡检装配（main.inspect_side_story_countdown）：分钟落盘与读不到保留旧读数
+# --------------------------------------------------------------------------
+
+
+def _inspect_with_payload(monkeypatch, tmp_path, payload):
+    """替掉探针与 run_mode，只验巡检装配这一段：账本 → 落盘 → 返回。"""
+
+    from types import SimpleNamespace
+
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core import countdown
+
+    monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
+    probe = _ReplayRuntime([np.zeros((1132, 1982, 3), dtype=np.uint8)])
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, None))
+
+    def fake_run_mode(*, spec, **kwargs):
+        machine = spec.build_machine(ROOT / "games" / "epic7" / "templates", "stage")
+        machine.countdown_read = payload
+        return SimpleNamespace(stopped_during_closeout=False)
+
+    monkeypatch.setattr(main_module, "run_mode", fake_run_mode)
+    return main_module.inspect_side_story_countdown(
+        window_backend="emulator", stop_file=None
+    ), countdown
+
+
+def test_inspect_persists_minutes_without_losing_them(monkeypatch, tmp_path):
+    reported, countdown = _inspect_with_payload(
+        monkeypatch, tmp_path, {"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}
+    )
+
+    assert reported["minutes"] == 51
+    stored = countdown.load_countdown()
+    assert stored["days"] == 11
+    assert stored["minutes"] == 51
+    assert "hours" not in stored
+    assert stored["raw"] == "剩余 11天 51分"
+
+
+def test_inspect_persists_the_old_hours_format_unchanged(monkeypatch, tmp_path):
+    reported, countdown = _inspect_with_payload(
+        monkeypatch, tmp_path, {"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}
+    )
+
+    assert reported["hours"] == 12
+    stored = countdown.load_countdown()
+    assert stored["hours"] == 12
+    assert "minutes" not in stored
+
+
+def test_inspect_keeps_the_last_good_reading_and_its_stamp_when_unreadable(
+    monkeypatch, tmp_path
+):
+    """读不到（OCR 无结果）⇒ 不覆盖上一次成功读数，read_at 保留原时间。"""
+
+    from auto_game_unified.core import countdown
+
+    monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
+    countdown.save_countdown(13, 12, raw="剩余 13天 12小时")
+    path = countdown.countdown_path()
+    before = path.read_text(encoding="utf-8")
+
+    reported, _ = _inspect_with_payload(monkeypatch, tmp_path, None)
+
+    assert reported is None
+    assert path.read_text(encoding="utf-8") == before, "读不到时覆盖了上一次读数"
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend):
+    from auto_game_unified import main
+    from auto_game_unified.core.runtime import Runtime
+
+    screen = _load(
+        FIXTURES.parent / "epic7_global" / "battle_start_confirm_emulator_live_20261129.png"
+    )
+    clicks = []
+    captures = 0
+
+    class EndOfRecording(BaseException):
+        pass
+
+    def capture():
+        nonlocal captures
+        if captures == 2:
+            raise EndOfRecording
+        captures += 1
+        return screen.copy()
+
+    runtime = Runtime(capture, clicks.append, back=lambda: None)
+    probe = Runtime(lambda: screen.copy(), clicks.append)
+    monkeypatch.setattr(main, "_build_daily_probe", lambda **kwargs: (probe, None))
+    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(main, "read_account", lambda frame: None)
+
+    def capture_at_entry(_spec, _machine, _navigator, guarded_runtime, _home_return):
+        guarded_runtime.capture()
+        raise EndOfRecording
+
+    monkeypatch.setattr(main, "_enter_mode", capture_at_entry)
+
+    with pytest.raises(EndOfRecording):
+        main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
+
+    assert clicks == []

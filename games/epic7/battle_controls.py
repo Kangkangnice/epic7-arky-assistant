@@ -208,14 +208,46 @@ def resolve_auto_state(
 
 
 def battle_scene_visible(screen: np.ndarray) -> bool:
-    """Keep battle presence separate from whether skill controls are operable."""
+    """「这一帧是不是战斗画面」——全项目**唯一**的判据，分两层，谁也不能越权。
+
+    ## 两层的关系（2026-11-29 明确）
+
+    **第一层：右下角技能区的排版（强判据，唯一允许「肯定」的一层）**
+
+    - 四格英雄底座 ⇒ 自动战斗排版 ⇒ 在战斗；
+    - 三连技能按钮 ⇒ 手动战斗排版 ⇒ 在战斗。
+
+    它回答的是「游戏把技能区排成了哪一种」，这是游戏规则，不是美术：换场景、换章节、
+    换昼夜都不变。**它一开口就到此为止** —— 下面那层不许再来否决它。
+
+    ⚠️ 这里原来对 AUTO 还要求「右上控制区白占比落在 8%~85%」，那是**弱判据推翻强判据**：
+    暗色技能特效下右上那排图标几乎看不见，于是**明明认出了四格底座，却被判成不在战斗**。
+    2026-11-29 实跑就撞在这类吃亏上（事故帧右上白占比只有 0.130、左侧行动条 0.091，
+    两项都擦着门槛）。去掉这层否决的理由：`observe_battle_controls` 要求四个圆同时
+    落在固定槽位（容差 30px）且至少一格是蓝色活人底座 —— 全库 176 张夹具 + 187 张
+    实跑诊断图上，「圆 >= 3」只出现在真实战斗画面里，它自己就足够排他。
+
+    **第二层：版面结构（弱判据，只许「否定」和「排除不了」）**
+
+    只有第一层说不出话（技能演出盖住底座、转场、黑屏）时才上场：
+
+    - 左侧行动条 + 右上控制区**都没有** ⇒ 这不是战斗页（否定）；
+    - 两者都在 ⇒ **只能说「排除不了」**，按在战斗处理，因为此处的代价不对称：
+      误判成"不在战斗"会让正在打的这一局被当成陌生页而中断，误判成"在"只是多看护几秒。
+
+    ⚠️ 所以 `False` 的含义是「明确不是」，`True` 的含义是「是，或者排除不了」。
+    调用方拿它做**看护与识别**时可以直接用；要用它当"证明"（例如确认某个点击生效），
+    必须另有独立证据 —— 别把"排除不了"当"证明了"。
+    """
     frame = _reference_frame(screen)
     hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
     controls = observe_battle_controls(screen)
 
-    if controls is BattleControls.MANUAL_CONTROLS:
+    # ---- 第一层：强判据说话，弱判据不得否决 ----
+    if controls in (BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS):
         return True
 
+    # ---- 第二层：只有第一层瞎了才问版面 ----
     def white_ratio(region: tuple[int, int, int, int]) -> float:
         x1, y1, x2, y2 = region
         roi = hsv[y1:y2, x1:x2]
@@ -223,15 +255,9 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
         return float(np.mean(white))
 
     pause_controls = white_ratio((1780, 45, 1920, 165))
-    if controls is BattleControls.AUTO_CONTROLS:
-        # 自动布局偶尔会在暗色技能特效下让左侧行动顺序栏几乎不可见；
-        # 此时以右上战斗控制区作为独立的第二锚点，不能把有效战斗误判为未知。
-        return 0.08 <= pause_controls <= 0.85
-
     turn_order = white_ratio((0, 120, 140, 900))
+
+    # 两块版面都不亮 ⇒ 明确不是战斗页。上限排除纯白加载帧与整块白色非战斗面板。
     if turn_order < 0.12:
         return False
-
-    # 技能演出会暂时盖住底部技能槽，但右上战斗控制区和左侧行动顺序
-    # 仍保留高亮结构。上限排除纯白加载帧和整块白色非战斗面板。
-    return 0.08 <= pause_controls <= 0.85 and turn_order >= 0.12
+    return 0.08 <= pause_controls <= 0.85

@@ -23,6 +23,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -823,28 +824,28 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertIsNone(subject.pending_support_y)
         self.assertEqual(set(), subject.skipped_rows)
 
-    def test_a_row_that_shows_no_reward_is_skipped_and_the_next_button_is_tried(self):
-        """回到列表却没看到「获得奖励」⇒ 这一行吃不下，下一轮挑**别的**绿按钮。
+    def test_a_row_without_a_receipt_waits_instead_of_trying_the_next_button(self):
+        """回到列表却没看到「获得奖励」⇒ 记下这一笔，然后**只等回执**。
 
-        没有这一步就会在同一个按钮上白转 4 次、然后整条路线中止（实跑第一次的现场）。
-        ⚠️ 2026-09-25 起这是**兜底**路径：数字读得出时，材料不足的格子根本不会被点
-        （见 `test_a_row_that_is_short_of_material_is_never_clicked`）——
-        但**点击真丢了**的格子、以及数字读不出的格子仍然要靠它，所以必须留着。
+        ⚠️ 2026-11-30 返工：这条原先断言「点下一行」。回执没到时那条路会按 y
+        重新挑人，而成员行会重排/下移（复验：同一行下移 45px 又被选中）⇒ 重复提交。
+        现在只等回执，绝不挑下一行、也不下滑；一直没回执就由状态超时安全收尾。
         """
         subject = machine_without_digits()
         subject.request_done = True
         frame = screen(SUP_TWO)
-        first, second = support_candidates(frame)
+        first, _second = support_candidates(frame)
 
         self.assertEqual(first.center, subject.next_action(frame).point)
         self.assertEqual(first.center[1], subject.pending_support_y)
 
-        # 又回到列表页（没弹奖励）⇒ 上一行记进跳过表，这一轮点下一个按钮。
+        # 又回到列表页（没弹奖励）⇒ 记下这一笔，然后只等回执。
         again = subject.next_action(frame)
 
         self.assertEqual({first.center[1]}, subject.skipped_rows)
-        self.assertEqual("support-one", again.name)
-        self.assertEqual(second.center, again.point)
+        self.assertIsNone(again)
+        self.assertTrue(subject.support_receipt_pending)
+        self.assertIsNone(subject.next_action(frame))
 
     def test_a_row_that_is_short_of_material_is_never_clicked(self):
         """材料不足的格子**连点都不点**：读「持有 0 < 需求 1」直接跳过，去点下一格。
@@ -905,11 +906,12 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertEqual(set(), subject.skipped_rows)
         self.assertIn("持有 ? / 需求 ?", action.reason)
 
-    def test_when_every_visible_row_is_unreachable_it_scrolls_instead_of_repeating(self):
-        """两个绿按钮都吃不下 ⇒ 不再重复点，改为下滑（且跳过表必须清空）。
+    def test_an_unknown_receipt_never_scrolls_to_another_row(self):
+        """回执没到 ⇒ 不下滑，也不重复点任何行。
 
-        ⚠️ 清空是必需的：下滑会让整列位移，旧的 y 键就指到别人头上了。
-        这条走的是**兜底**路径（数字读不出）；全不足走数字判据那条见下一条。
+        ⚠️ 2026-11-30 返工：这条原先断言「下滑、清空跳过表」。下滑会让整列位移，
+        旧的 y 键指到别人身上；复验中把同一行下移 45px 后又被选中并重复提交。
+        回执未明时唯一安全动作是等。
         """
         subject = machine_without_digits()
         subject.request_done = True
@@ -917,12 +919,11 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
 
         self.assertEqual(2, len(support_candidates(frame)))
         subject.next_action(frame)  # 点第一行
-        subject.next_action(frame)  # 吃不下 → 跳过第一行、点第二行
-        action = subject.next_action(frame)  # 第二行也吃不下 → 不能重复点，下滑
+        self.assertIsNone(subject.next_action(frame))  # 没回执 ⇒ 只等
+        self.assertIsNone(subject.next_action(frame))
 
-        self.assertEqual("scroll-support", action.name)
-        self.assertEqual(1, subject.support_scrolls)
-        self.assertEqual(set(), subject.skipped_rows)
+        self.assertEqual(0, subject.support_scrolls)
+        self.assertTrue(subject.support_receipt_pending)
 
     def test_when_every_row_is_short_of_material_it_scrolls_instead_of_repeating(self):
         """**每一格**都材料不足 ⇒ 也是一个都不点，直接下滑（有界），绝不原地转圈。
@@ -981,6 +982,131 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
             },
             set(action.target_pages),
         )
+
+    def test_a_still_visible_confirm_dialog_is_submitted_only_once(self):
+        """确认框停在画面上不动时，第二帧不许再提交一次。
+
+        「支援1个」点一下就真的支援出去了（扣材料、不可逆）。服务器回执没回来之前
+        画面是不动的，主循环每 8 秒就允许重发同名动作 ⇒ 没有这条闸门就会连点。
+        """
+        subject = machine()
+
+        first = subject.next_action(screen(SCONF))
+        second = subject.next_action(screen(SCONF))
+        third = subject.next_action(screen(SCONF))
+
+        self.assertEqual("confirm-support", first.name)
+        self.assertIsNone(second)
+        self.assertIsNone(third)
+
+    def test_a_direct_support_is_booked_by_its_reward(self):
+        """有的行点「支援」直接发奖（不再弹确认框）：回执同样要入账。
+
+        2026-11-30 复验：这条路径只走 ``support-one`` → 「获得奖励」，
+        而当时只有二次确认才登记待回执 ⇒ 回执到了却记 0 笔。
+        """
+        subject = machine()
+
+        action = subject.next_action(screen(SUP_TWO))
+        self.assertEqual("support-one", action.name)
+        self.assertEqual(0, subject.supported_count, "点完还没回执就入账了")
+
+        subject.next_action(screen(REWARD))
+        self.assertEqual(1, subject.supported_count)
+
+    def test_a_full_limit_waits_for_the_pending_receipt_before_switching(self):
+        """提交支援 → 回执未到 → 上限 200/200：先处理待确认，不许切页领奖。
+
+        复验现场：两端都会切到每周任务并点领奖，下一笔奖励混进这笔支援的回执判断。
+        """
+        from auto_game_unified.core.matcher import Match
+
+        subject = machine()
+        subject.request_done = True
+        frame = screen(SUP_TWO)
+        self.assertEqual("support-one", subject.next_action(frame).name)
+
+        full = Match((1600, 190), 0.99)
+        with patch(
+            "auto_game_unified.games.epic7.knights_donation.support_limit_full",
+            return_value=full,
+        ):
+            action = subject.next_action(frame)
+            self.assertIsNone(action, "回执未明就切页了")
+            self.assertIsNone(subject.next_action(frame))
+            self.assertTrue(subject.support_receipt_pending)
+
+    def test_a_member_row_moved_by_45_pixels_is_not_submitted_again(self):
+        """同一成员行下移 45px（现有夹具的内存变体）：回执未明时不再选中它。
+
+        复验现场就是按屏幕 y 记「已提交」，行一移动就认不出来了；
+        现在回执未明时**完全不选行**，与行在哪个坐标无关。
+        """
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        subject = machine()
+        subject.request_done = True
+        frame = screen(SUP_TWO)
+        first = subject.next_action(frame)
+        self.assertEqual("support-one", first.name)
+
+        original = subject._support_candidates(frame)[0]
+        shifted = replace(
+            original, center=(original.center[0], original.center[1] + 45)
+        )
+        with patch.object(subject, "_support_candidates", return_value=[shifted]):
+            self.assertIsNone(subject.next_action(frame))
+            self.assertIsNone(subject.next_action(frame))
+
+        self.assertEqual(0, subject.supported_count)
+        self.assertTrue(subject.support_receipt_pending)
+
+    def test_an_unreceipted_support_never_clicks_the_same_row_twice(self):
+        """回执没来、列表也不动：同一行只许点一次，其余成员照常往下走。
+
+        老路径在这里会「跳过这一行 → 下滑（清空跳过表）→ 又点同一行」，
+        列表不动时就是无限循环地重复提交。
+        """
+        subject = machine()
+        frame = screen(SUP_TWO)
+        points: list[tuple[int, int]] = []
+
+        for _ in range(8):
+            action = subject.next_action(frame)
+            if action is not None and action.name == "support-one":
+                points.append(action.point)
+
+        self.assertEqual(len(points), len(set(points)), f"同一行被重复点了：{points}")
+        self.assertGreaterEqual(len(points), 1)
+
+    def test_a_confirmed_support_is_booked_only_by_the_reward(self):
+        """点过确认不算入账；只有「获得奖励」回执才 +1，而且只 +1 一次。"""
+        subject = machine()
+
+        subject.next_action(screen(SCONF))
+        self.assertEqual(0, subject.supported_count, "点完确认就入账了 —— 回执还没到")
+
+        subject.next_action(screen(REWARD))
+        self.assertEqual(1, subject.supported_count)
+
+        # 同一张回执帧再看一遍（画面还没换过去）：不能记成第二笔。
+        subject.next_action(screen(REWARD))
+        self.assertEqual(1, subject.supported_count)
+
+    def test_a_late_receipt_books_once_without_resubmitting(self):
+        """回列表没等到回执、下一帧回执才迟到：入账一次，且不会被记成两笔。"""
+        subject = machine()
+        subject.next_action(screen(SCONF))  # 提交
+        subject.next_action(screen(SUP))  # 回列表，没弹奖励 ⇒ 这一行进跳过表
+        self.assertEqual(0, subject.supported_count)
+
+        subject.next_action(screen(REWARD))  # 迟到回执
+        self.assertEqual(1, subject.supported_count)
+
+        # 同一张回执帧再看一遍（画面还没换过去）：不能记成第二笔。
+        subject.next_action(screen(REWARD))
+        self.assertEqual(1, subject.supported_count)
 
     def test_popup_picks_the_lower_grade_flower_then_confirms(self):
         subject = machine()
@@ -1388,6 +1514,65 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             "跳过请求这一步没写进日志，用户看不出为什么没请求",
         )
 
+    def test_the_support_confirm_is_submitted_once_by_the_real_runner(self):
+        """确认框持续可见超过重试窗口：真 Runner 也只能提交一次。
+
+        2026-11-29 现场：服务器回执慢，确认框在画面上停了十几秒，主循环每 8 秒
+        重发一次 ``confirm-support`` ⇒ 同一笔支援被提交了 4 次。这里把确认帧按住
+        16 个轮询周期（> 8 秒重试窗口），断言动作账本里只有一次。
+        """
+        frames = [
+            screen(SUP_TWO),  # 今天已请求过（右上按钮已灰）⇒ 直接挑行 → support-one
+            screen(SCONF),  # 「支援资源」确认框：提交一次后只等
+            screen(REWARD),  # 回执到 → 入账 → dismiss-reward
+            screen(WK_DONE),  # 收工
+        ]
+        clock = _Clock(frames, hold={0: 3, 1: 16, 2: 3, 3: 3})
+        runtime = _RecordingRuntime(
+            clock.capture,
+            lambda point: None,
+            emit=lambda _: None,
+            monotonic=lambda: clock.now,
+        )
+        subject = machine()
+        runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
+
+        completed = runner.run(max_cycles=1)
+
+        self.assertEqual(1, completed)
+        self.assertEqual(1, runtime.actions.count("confirm-support"))
+        self.assertEqual(1, runtime.actions.count("dismiss-reward"))
+        self.assertEqual(1, subject.supported_count)
+
+    def test_the_real_runner_never_submits_the_same_row_twice(self):
+        """回执没来、列表也不动：真 Runner 也不会对同一行补第二下。
+
+        复验现场（2026-11-30）：同一行被点了两三下，每一下都真扣材料 ——
+        因为「跳过这一行 → 下滑（清空跳过表）→ 又点回同一行」。
+        """
+        frames = [
+            screen(SUP_TWO),  # 两行可支援；点完什么都不变
+            screen(WK_DONE),  # 收工页
+        ]
+        clock = _Clock(frames, hold={0: 24, 1: 3})
+        runtime = _PairRecordingRuntime(
+            clock.capture,
+            lambda point: None,
+            emit=lambda _: None,
+            monotonic=lambda: clock.now,
+            # 支援这一节收尾会下滑找下一屏（这里不关心滑动本身）。
+            swipe=lambda *args, **kwargs: None,
+        )
+        subject = machine()
+        runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
+
+        completed = runner.run(max_cycles=1)
+
+        self.assertEqual(1, completed)
+        submitted = [point for name, point in runtime.pairs if name == "support-one"]
+        self.assertEqual(len(submitted), len(set(submitted)), f"同一行被重复提交：{submitted}")
+        self.assertEqual(0, subject.supported_count)
+
     def test_the_short_material_row_is_never_clicked_by_the_real_runner(self):
         """2026-09-25 事故帧走**真 Runner**：材料不足那一格一次都不许被点。
 
@@ -1478,82 +1663,61 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             f"日志里没有说明上限已满，用户看不出为什么没支援：{logs}",
         )
 
-    def test_the_four_futile_clicks_end_the_support_section_in_place(self):
-        """兜底防线走**真 Runner**：上限数字没读到、绿按钮点不动 ⇒ 4 次点击之后
-        **原地**掉头去做每周任务，**不做第 5 次点击**，当天这一轮照常走完。
+    def test_no_receipt_stops_with_one_submission_and_keeps_the_pending_state(self):
+        """绿按钮点不动、回执也不来：**只提交一次**，安全超时收尾，保留待确认状态。
 
-        ⚠️ 这条守的是 ``support_closed`` 那个兜底 —— 它是「路线自己换个办法」这套
-        自救机制**唯一**的真实用户，而它在状态机级根本测不出来：状态机只负责把标志
-        置上、返回 False，真正执行掉头的是主循环里那段自救分支。把自救整段删掉，
-        **任何一条现有用例都不会变红**（这正是 2026-09-26 补它的原因）。
-
-        ⚠️ 画面**跟着点击走**（``fake_game``）：点完「每周任务」页签才真的切过去。
-        这与实机一致，也正是「掉头是不是真的落到了每周任务页」能被验收的前提。
-
-        ⚠️ 4 次点击必须打在**同一格**上（``len(set(futile)) == 1``）：这一格才是
-        事故现场那格「点了什么都不发生」的绿按钮；要是 4 次打在 4 格上，那就是
-        「换着格子试」的另一样子，不是这条兜底要守的场景。
+        ⚠️ 2026-11-30 返工：这条用例原先守的是「连点同一格 4 次之后才掉头」。
+        那 4 次里第 2~4 下都是主循环把上一个动作**重发**回同一格（状态机已经挑了
+        下一行），每一下都真扣材料 —— 正是复验现场「同一行被点两三下」的来源。
+        现在回执未明就只等：不下滑、不新支援；等不到由状态超时失败关闭并留诊断。
         """
         incident = screen(SUP_TWO)  # 绿按钮照样是绿的，点它什么都不发生
-        weekly_ok = screen(WK_OK)  # 每周任务：还有一档点数可领
-        weekly_done = screen(WK_DONE)  # 每周任务：都没得领了 ⇒ 收工
-        clock = _Clock([incident], {})  # 只借它的假时间；画面由 fake_game 决定
-
+        clock = _Clock([incident], {})  # 只借它的假时间；画面始终不动
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
 
-        def fake_game() -> np.ndarray:
-            """点了什么就换什么画面（点之前画面一动不动）。"""
-            names = [name for name, _ in runtime.pairs]
-            if "claim-milestone" in names:
-                return weekly_done
-            if "open-weekly-tab" in names:
-                return weekly_ok
-            return incident
-
         with tempfile.TemporaryDirectory() as workspace:
             runtime = _PairRecordingRuntime(
-                fake_game,
+                clock.capture,
                 clicks.append,
                 emit=logs.append,
                 monotonic=lambda: clock.now,
-                # 走上「没自救成功」那条错路时会保存失败诊断，给个真目录
-                # 才能看到「动作 support-one 点击4次后画面未推进」这句人话。
+                swipe=lambda *args, **kwargs: None,
                 diagnostic_dir=Path(workspace),
             )
             subject = machine()
-            subject.request_done = True  # 事故发生在「请求支援」那一步之后
+            subject.request_done = True
             runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
 
-            completed = runner.run(max_cycles=1)
+            with self.assertRaises(RuntimeError):
+                runner.run(max_cycles=1)
 
-        self.assertEqual(1, completed)
-        self.assertFalse(runner.resource_exhausted)
-        self.assertEqual(
-            ["support-one"] * 4 + ["open-weekly-tab", "claim-milestone"],
-            runtime.actions,
-            f"兜底自救的动作序列不对（多点了一次 / 掉头没落到每周任务）："
-            f"实际={runtime.actions}",
-        )
-        futile = [point for name, point in runtime.pairs if name == "support-one"]
-        self.assertEqual(4, len(futile), "「4 次之后才退出来」是用户定的口径")
-        self.assertEqual(
-            1, len(set(futile)), "4 次重试必须打在同一格上（打不同格是另一回事）"
-        )
-        # 自救与掉头都必须在日志里看得见 —— 用户要能从日志看出「为什么没支援」。
+        self.assertEqual(["support-one"], runtime.actions, "回执未明时又点了别的动作")
+        self.assertTrue(subject.support_receipt_pending, "待确认状态被清掉了")
+        self.assertEqual(0, subject.supported_count, "没回执却入账了")
         self.assertTrue(
-            any("交给路线自己换个办法" in line for line in logs),
-            f"日志里看不出发生过自救：{logs}",
+            any("超时" in line or "停止" in line for line in logs),
+            f"安全停止没有留日志：{logs}",
         )
-        self.assertTrue(
-            any("支援=连点 4 次没能推进" in line for line in logs),
-            f"日志里看不出支援这一节为什么收工：{logs}",
+
+    def test_exhausted_support_action_ends_the_section_in_place(self):
+        """4 个以上候选全推不动时，``_on_action_exhausted`` 仍然负责原地掉头。
+
+        这是 ``support_closed`` 兜底的合同：置标志、返回 False（交给主循环原地
+        重新决策），**不是**粗暴收工 —— 否则当天的每周任务会跟着丢掉。
+        """
+        runtime = _RecordingRuntime(
+            lambda: screen(SUP_TWO),
+            lambda point: None,
+            emit=lambda _: None,
         )
-        # 这一天没有白跑：支援那一段掉头之后，每周任务**照做**、并且收工在每周任务那一段。
-        self.assertTrue(
-            any("结论=" in line and "每周任务" in line for line in logs),
-            f"掉头之后没走到每周任务：{logs}",
-        )
+        subject = machine()
+        runner = KnightsDonationRunner(subject, runtime, sleep=lambda _: None)
+        action = subject.next_action(screen(SUP_TWO))
+
+        self.assertEqual("support-one", action.name)
+        self.assertFalse(runner._on_action_exhausted(action, screen(SUP_TWO)))
+        self.assertTrue(subject.support_closed)
 
 
 class KnightsDonationClosedSupportTests(unittest.TestCase):
@@ -1674,5 +1838,44 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
         self.assertNotIn("得分", symptom_reason)
 
 
+def test_shared_pc_distinguishes_request_button_from_request_popup(monkeypatch):
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    assets = resolve_template_dir(TEMPLATES, "pc")
+    subject = KnightsDonationStateMachine(build_knights_donation_templates(assets))
+    fixtures = ROOT / "tests" / "fixtures" / "epic7_knights_donation_pc"
+    panel = load_template(str(fixtures / "resource_support_pc_live_20261102.png"))
+    popup = load_template(str(fixtures / "request_popup_pc_live_20261108.png"))
+
+    assert subject.observe_page(panel) is KnightsDonationState.RESOURCE_SUPPORT
+    assert subject.observe_page(popup) is KnightsDonationState.REQUEST_POPUP
+    action = subject.next_action(popup)
+    assert action.name == "select-flower"
+    assert 1500 <= action.point[0] <= 1750 and 560 <= action.point[1] <= 780
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_shared_support_reward_clears_pending_without_resubmitting():
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    assert not get_mode("knights_donation").reward_notice_guard
+    for backend in ("emulator", "pc"):
+        root = resolve_template_dir(TEMPLATES, backend)
+        subject = KnightsDonationStateMachine(
+            replace(build_knights_donation_templates(root), digit_glyphs={})
+        )
+        subject.request_done = True
+        subject.next_action(screen(SUP_TWO))
+        subject.next_action(screen(SCONF))
+        assert subject.pending_support_y is not None
+
+        action = subject.next_action(screen(REWARD))
+        assert action.name == "dismiss-reward"
+        assert state_label(KnightsDonationState.RESOURCE_SUPPORT) in action.target_pages
+        assert subject.pending_support_y is None
+        assert subject.completed_cycles == 0

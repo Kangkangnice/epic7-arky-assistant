@@ -4,6 +4,7 @@ from auto_game_unified.desktop import catalog
 from auto_game_unified.desktop.catalog import (
     BACKENDS,
     GROUPS,
+    NOTE_HEADING,
     PC_READY_ROUTES,
     PRODUCT_NAME,
     ROUTES,
@@ -60,38 +61,28 @@ def test_catalog_lists_every_route_in_menu_order():
     assert all(not hasattr(route, "experimental") for route in ROUTES)
 
 
-def test_community_warns_about_daily_limits():
-    """社区签到：界面上必须写清两件事。
-
-    ① 这条路线有一半在**竖屏**（用户得知道点下去画面会转过去）；
-    ② 它点的东西**多数一天只能点一次**（签到 / 三条任务 / 三样兑换各有每日上限），
-       所以**不能拿它当冒烟测试反复跑** —— 重复跑不报错、但什么也领不到，
-       用户会以为程序坏了。界面上得先把这个预期讲明白。
-
-    （2026-10-07 之前这条断言写的是「必须说明现在只能空跑」，
-    那天真机数据采齐、实跑闸门放开，断言随之改成上面的两句。）
-    """
+def test_community_explains_daily_exchange_and_limits():
+    """社区签到：确认稿要求写清不点赞、可调整兑换项，并标明国服。"""
     community = route_by_name("community")
 
     assert community.label == "社区签到"
     assert community.display_label == "社区签到（国服）"
     assert community.cycles_editable is False
-    assert "竖屏" in community.description
-    assert "每日上限" in community.description
+    assert "不执行点赞任务" in community.description
+    assert "可在设置中调整兑换项目" in community.description
+    assert "仅支持国服" in community.description
 
 
-def test_survivor_explains_the_manual_entry_page():
+def test_survivor_keeps_a_short_history_and_ended_notice():
     survivor = route_by_name("survivor")
 
     assert survivor.label == "活动"
     assert survivor.display_label == "活动（已结束）"
-    # 起点是用户人工停好的页面，必须写在界面上让人看得见。
-    assert "选第一张卡" in survivor.description
-    # 平台限制**不逐条写进路线说明**：放行范围由 ``PC_READY_ROUTES`` 决定、
-    # 启动时由 ``STARTUP_HINTS`` 统一说明。逐条写「只支持模拟器」正是这里历史上
-    # 反复过期的原因（PC 放行后没人回来改文案）。改为校验真正的业务前提：
-    # 这条不从大厅导航进入，因此不能与别的路线一起勾。
-    assert "不可与其它路线同时勾选" in survivor.description
+    # 确认稿只保留简短历史与结束状态；旧的启动页、玩法细节不再重复。
+    assert "夏日活动" in survivor.description
+    assert "当前活动已结束，暂不可使用" in survivor.description
+    assert "选第一张卡" not in survivor.description
+    assert survivor.selectable is False
 
 
 def test_shop_refresh_explains_cycle_semantics():
@@ -119,15 +110,15 @@ def test_hero_synthesis_is_fixed_to_one_cycle():
     assert hero.cycles_editable is False
 
 
-def test_world_boss_explains_the_resource_boundary():
+def test_world_boss_explains_current_support_team_and_auto_team():
+    """说明游戏当前选中的辅助队伍和自动编队，不重复次数与体力单价。"""
     world_boss = route_by_name("world_boss")
 
     assert world_boss.label == "世界首领战"
-    # 「每次 20 体力」和「不会用钻石」是用户定的红线，必须写在界面上让人看得见。
-    assert "20 体力" in world_boss.description
-    # 生命之叶是游戏内的正式名称（``StaminaExhausted.stop_label`` 同此），
-    # 2026-11-13 统一文案时把旧的简写「树叶」改回正式名称。
-    assert "生命之叶" in world_boss.description
+    assert "沿用游戏当前选中的辅助队伍" in world_boss.description
+    assert "自动配置功能编队" in world_boss.description
+    assert "20 体力" not in world_boss.description
+    assert "2 次" not in world_boss.description
 
 
 def test_world_boss_is_fixed_to_two_cycles():
@@ -136,8 +127,6 @@ def test_world_boss_is_fixed_to_two_cycles():
 
     assert world_boss.default_cycles == 2
     assert world_boss.cycles_editable is False
-    # 用户看得见的说明里要写清「每天 2 次」，否则置灰的输入框会被当成坏了。
-    assert "2 次" in world_boss.description
 
 
 def test_knights_donation_is_fixed_to_one_pass():
@@ -153,8 +142,8 @@ def test_knights_donation_is_fixed_to_one_pass():
     assert "每周任务" in donation.description
     # ⚠️ 用户 2026-09-24 更正：有没有红点都要进 ⇒ 界面上不许再写「没红点就结束」。
     assert "红点" not in donation.description
-    # 一天只能请求一次支援是用户定的红线，必须写在界面上。
-    assert "每日请求一次" in donation.description
+    # 确认稿写的是「请求下级精灵之花」；不再重复「每日请求一次」。
+    assert "请求下级精灵之花" in donation.description
 
 
 # --------------------------------------------------------------------------
@@ -163,31 +152,33 @@ def test_knights_donation_is_fixed_to_one_pass():
 
 
 def test_every_route_description_explains_itself():
-    """每条说明都要讲清「干什么 / 你能决定什么 / 注意什么」。
+    """每条说明都要讲清「干什么 / 哪些可调整」，注意事项只给需要的任务。
 
-    用户原话（2026-10-20）：「用户不关心你是靠什么识别的…他只关心这个运行的时候
-    他在做什么事儿…我能不能自己挑对手啊，我能不能根据战斗力识别对手，我能不能
-    调整队伍阵容」。所以第 2 段必须交代「哪些我能定、哪些它替我决定了」。
+    确认稿对简单任务允许只写一句概括，也允许不写注意事项；其余分点仍须统一。
     """
     for route in ROUTES:
         text = route.description
         where = f"路线 {route.mode} 的说明"
 
-        # 2026-11-22 分点式：首句干什么，中间「· 」分点写一轮与可调整项，
-        # 末段「注意：」+ 分点写消耗与前提。
-        assert text.count("\n") >= 2, f"{where}没分行，至少要有首句、分点与注意段"
-        # 「一轮到哪儿」这件事必须写清。2026-11-13 改说明体后多出两种等价表述
-        # （「一次运行完成…」「每日执行一次即结束」），断言接受这四种，但要求
-        # 至少命中一个 —— 不许一条都不写。
-        assert any(word in text for word in ("一轮", "一遍", "一次运行", "执行一次")), (
-            f"{where}没写清一轮跑到哪儿"
-        )
-        assert "注意：" in text, f"{where}缺「注意：」那一段"
+        lines = text.split("\n")
+        assert all(line.strip() for line in lines), f"{where}有空白行"
+        assert not lines[0].startswith("· "), f"{where}首句应是概括，不是分点"
 
-        # ⚠️ 这段文字直接进 tk 的 Label，写 `**重点**` 会原样显示成星号。
+        if NOTE_HEADING in lines:
+            note_at = lines.index(NOTE_HEADING)
+            body = lines[1:note_at]
+            cautions = lines[note_at + 1 :]
+            assert cautions, f"{where}的「{NOTE_HEADING}」后没有分点"
+            assert all(line.startswith("· ") for line in cautions)
+        else:
+            body = lines[1:]
+
+        assert all(line.startswith("· ") for line in body), f"{where}的分点格式不对"
+
+        # 这段文字直接进界面 Label，写 `**重点**` 会原样显示成星号。
         assert "**" not in text, f"{where}里混进了 Markdown 星号"
 
-        # 「几行」但「不能太多字」：上限按 200 字控住，再长就该搬进维护手册。
+        # 上限按 200 字控住，再长就该搬进维护手册。
         assert len(text) <= 200, f"{where}有 {len(text)} 字，用户要求简明"
 
 
@@ -247,16 +238,13 @@ def test_the_interface_text_never_leaks_code_jargon():
 def test_every_group_explains_what_ticking_it_does():
     """分组说明：这一组是什么节奏 + 点这个框会发生什么。
 
-    ⚠️ 用户 2026-10-20 要的就是这一段 —— 点「每日 / 按需 / 赛季」前面的框时，
-    说明区要给这几组各自的说明，不是组里路线的说明。
+    2026-11-28 确认稿不再在说明里罗列组内路线，只保留节奏与勾选规则。
     """
     for group in GROUPS:
         text = group_description(group)
         where = f"分组 {group} 的说明"
 
         assert text, f"{where}是空的"
-        assert text.count("\n") >= 2, f"{where}没分段"
-        assert "勾选「全选」" in text, f"{where}没写清分组的全选操作"
         assert "**" not in text, f"{where}里混进了 Markdown 星号"
         assert len(text) <= 160, f"{where}有 {len(text)} 字，太长了"
 

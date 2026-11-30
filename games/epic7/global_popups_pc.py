@@ -137,7 +137,7 @@ def install_pc_only_popups(
 
     original_find_popup = guard._find_popup
 
-    def _find_popup_with_pc_only(screen: np.ndarray):
+    def _find_popup_with_pc_only(screen: np.ndarray, **kwargs):
         match = find_relationship_unlock_ok(screen, templates)
         if match is not None:
             return (
@@ -147,7 +147,9 @@ def install_pc_only_popups(
                 "relationship_unlock_failed",
                 f"「解锁缘分」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
             )
-        return original_find_popup(screen)
+        # 关键字原样透传：``allow_battle_start`` 是「战斗开始」确认的许可窗口，
+        # 包装层不能替它做决定（漏传会让守卫按默认值放行或直接 TypeError）。
+        return original_find_popup(screen, **kwargs)
 
     guard._find_popup = _find_popup_with_pc_only
     guard._pc_only_popups_installed = True

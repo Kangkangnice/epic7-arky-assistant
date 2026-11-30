@@ -24,12 +24,18 @@
   **这是单号用户的完整退路**：不点头、不选号，行为与加账号之前逐字相同。
 * 界面要看「最近一次是谁」，所以另有一个 ``last_account.json`` 指针（由
   ``core.account`` 管）。它和读数分开，因为读数可能读不到，而「这次是谁」依然成立。
+
+## 多久读一次（2026-11-30 用户要求）
+
+界面「游戏提醒」开关可整个关掉；关掉后整轮**不做收尾巡检**，省掉重新组装窗口与
+走进支线的时间。开着时同一账号 **24 小时内只读一次**（``recent_reading_note``）：
+上次读数不满 24 小时，这一轮直接用上次结果，不再进游戏。
 """
 
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +59,12 @@ MOONLIGHT_FREE_OFF = "月光剧场免费已用"
 # 本期到期、可开启新一期（2026-11-26 结束态）。便签汇总行和每日任务汇总行共用，
 # 文案只写这一处；读数是 ``{"ended": True, "raw": "开启其他支线故事"}``，没有数字。
 ENDED_NOTE = "本期已到期、可开启新支线"
-ENDED_PREFIX = "支线刷新倒计时："
+# 便签、每日汇总与「本次跳过」三处共用的前缀，改口径只改这里。
+COUNTDOWN_PREFIX = "支线刷新倒计时："
+
+# 同一账号两次巡检的最小间隔（用户 2026-11-30 要求）：上次读数不满 24 小时，
+# 这一轮就不再为看一眼倒计时重新组装窗口、走进支线。
+INSPECT_INTERVAL_HOURS = 24
 
 
 def countdown_path(account: str = "") -> Path:
@@ -68,13 +79,17 @@ def countdown_path(account: str = "") -> Path:
 
 def save_countdown(
     days: int,
-    hours: int,
+    hours: int | None = None,
     raw: str = "",
     moonlight_free: bool | None = None,
     account: str | None = None,
     rank: str | None = None,
+    minutes: int | None = None,
 ) -> Path:
     """写一次读数。``read_at`` 用本机时间，界面直接展示，便于判断是不是今天的。
+
+    ``hours`` / ``minutes`` 二选一：剩余不足一天时游戏写「N分」（2026-11-29 实拍），
+    分钟原值落盘，**不折算成小时**。旧调用方只传 ``hours``，行为不变。
 
     ``account`` / ``rank`` 只用于「这份读数属于谁」，不参与任何业务判断；
     等级随时会变，所以**不**进目录名、也不进文件名。
@@ -83,6 +98,8 @@ def save_countdown(
     调用方不必为「我这条路线怎么拿到账号」发愁 —— 那是进程级上下文，不是路线参数。
     """
 
+    if hours is None and minutes is None:
+        raise ValueError("倒计时读数必须带小时或分钟之一，不写假读数")
     account = current_account() if account is None else account
     rank = current_rank() if rank is None else rank
     path = countdown_path(account)
@@ -90,11 +107,18 @@ def save_countdown(
         "account": account,
         "rank": rank,
         "days": int(days),
-        "hours": int(hours),
-        "raw": raw or f"剩余 {days}天 {hours}小时",
-        "moonlight_free": moonlight_free,
-        "read_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
     }
+    if hours is not None:
+        payload["hours"] = int(hours)
+    if minutes is not None:
+        payload["minutes"] = int(minutes)
+    payload["raw"] = raw or (
+        f"剩余 {days}天 {hours}小时"
+        if hours is not None
+        else f"剩余 {days}天 {minutes}分"
+    )
+    payload["moonlight_free"] = moonlight_free
+    payload["read_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     if account:
         # 老文件里没有 accounts 目录，第一次写账号才建；建不出来就让异常照旧冒出去，
         # 由调用方兜住（``main._read_period_countdown`` 的契约是「失败不影响整轮」）。
@@ -119,6 +143,107 @@ def load_countdown(account: str = "") -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
+def save_ended(
+    *,
+    account: str | None = None,
+    rank: str | None = None,
+    raw: str = "",
+    moonlight_free: bool | None = None,
+) -> Path:
+    """本期已到期：存一个**没有天数**的标记（``ended``），供便签与底部提醒显示。
+
+    和「读不到」不同：这是读到的正常结论（左下角是「开启其他支线故事」）。
+    也不能写成 0 天 0 小时 —— 那是假读数，会盖掉上一份真实倒计时。
+    """
+
+    account = current_account() if account is None else account
+    rank = current_rank() if rank is None else rank
+    path = countdown_path(account)
+    payload = {
+        "account": account,
+        "rank": rank,
+        "ended": True,
+        "raw": raw or "开启其他支线故事",
+        "moonlight_free": moonlight_free,
+        "read_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    }
+    if account:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    save_last(account, rank)
+    return path
+
+
+def compact_reminder() -> tuple[str, bool]:
+    """底部操作栏那一行：``支线 13天12时 · 月光有免费次数``；返回 ``(文案, 是否高亮)``。
+
+    用户 2026-11-30 要求：表述尽量短，「月光剧场」只回答还有没有免费次数；
+    **只有**支线倒计时结束（本期到期）才加粗高亮 —— 还有免费次数、新一期已开
+    这些正常状态用户自己一眼就看得见，不需要额外强调。
+    """
+
+    last = load_last() or {}
+    account = str(last.get("account", "") or "")
+    payload = load_countdown(account)
+    if payload is None:
+        return "支线未读取", False
+    ended = payload.get("ended") is True
+    if ended:
+        side = "支线已到期"
+    else:
+        days = payload.get("days")
+        hours = payload.get("hours")
+        minutes = payload.get("minutes")
+        if isinstance(days, int) and isinstance(hours, int):
+            side = f"支线 {days}天{hours}时"
+        elif isinstance(days, int) and isinstance(minutes, int):
+            side = f"支线 {days}天{minutes}分"
+        else:
+            return "支线读数异常", False
+    if payload.get("moonlight_free") is True:
+        side = f"{side} · 月光有免费次数"
+    elif payload.get("moonlight_free") is False:
+        side = f"{side} · 月光无免费次数"
+    return side, ended
+
+
+def recent_reading_note(account: str = "", now: datetime | None = None) -> str | None:
+    """同一账号距上次读取不足 24 小时 ⇒ 返回一句「本次跳过」，否则 ``None``。
+
+    收尾巡检要重新组装窗口、从大厅走进支线，代价不小；用户 2026-11-30 要求
+    同一账号 24 小时内只读一次 —— 例如上次是 12 小时前读的，这轮跑完就不再进游戏。
+
+    ⚠️ ``read_at`` 缺失或认不出格式一律当作过期：坏时间不能冒充「刚读过」，
+    否则读数会永远停在不知道多旧的值上。
+    """
+
+    payload = load_countdown(account)
+    if not payload:
+        return None
+    stamp_source = str(payload.get("read_at", ""))
+    read_at = _parse_read_at(stamp_source)
+    body = remaining_text(payload)
+    if read_at is None or body is None:
+        return None
+    if (now or datetime.now()) - read_at >= timedelta(hours=INSPECT_INTERVAL_HOURS):
+        return None
+    stamp = _short_stamp(stamp_source)
+    return f"{body}（{stamp} 已读取，本次跳过）{moonlight_suffix(payload)}"
+
+
+def _parse_read_at(raw: object) -> datetime | None:
+    """``YYYY-MM-DD HH:MM`` → ``datetime``；认不出就 ``None``（不猜）。"""
+
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None
+
+
 def countdown_text() -> str:
     """界面那一行的文案。
 
@@ -136,18 +261,46 @@ def countdown_text() -> str:
     rank = str(last.get("rank", "") or "")
     payload = load_countdown(account)
     if not payload:
-        return "支线刷新倒计时：尚未读取"
-    days = payload.get("days")
-    hours = payload.get("hours")
+        return f"{COUNTDOWN_PREFIX}尚未读取"
     read_at = str(payload.get("read_at", ""))
-    if isinstance(days, int) and isinstance(hours, int):
+    if payload.get("ended") is True:
+        stamp = f"（读取时间 {_short_stamp(read_at)}）" if read_at else ""
+        return (
+            f"{_owner_prefix(account, rank)}{COUNTDOWN_PREFIX}{ENDED_NOTE}"
+            f"{stamp}{moonlight_suffix(payload)}"
+        )
+    body_text = remaining_text(payload)
+    if body_text is not None:
         stamp = f"（读取时间 {_short_stamp(read_at)}）" if read_at else ""
         body = (
-            f"支线刷新倒计时：剩余 {days} 天 {hours} 小时{stamp}"
+            f"{COUNTDOWN_PREFIX}{body_text}{stamp}"
             f"{moonlight_suffix(payload)}"
         )
         return f"{_owner_prefix(account, rank)}{body}"
-    return "支线刷新倒计时：读数异常"
+    return f"{COUNTDOWN_PREFIX}读数异常"
+
+
+def remaining_text(payload: dict[str, Any] | None) -> str | None:
+    """「剩余 N 天 N 小时」/「剩余 N 天 N 分」那半句；读不出数字返回 ``None``。
+
+    分钟与小时**各保留原值**（2026-11-29：剩余不足一天时游戏写「N分」）。
+    停止文案（``SideStoryCountdownRead``）、便签（``countdown_text``）与每日汇总
+    （``daily_tasks._run_inspect``）共用这一处，避免某一层把分钟丢掉。
+    旧缓存只有 ``hours``，走原来那半句，一个字不变。
+    """
+
+    if not isinstance(payload, dict):
+        return None
+    days = payload.get("days")
+    if not isinstance(days, int):
+        return None
+    hours = payload.get("hours")
+    if isinstance(hours, int):
+        return f"剩余 {days} 天 {hours} 小时"
+    minutes = payload.get("minutes")
+    if isinstance(minutes, int):
+        return f"剩余 {days} 天 {minutes} 分"
+    return None
 
 
 def _owner_prefix(account: str, rank: str) -> str:

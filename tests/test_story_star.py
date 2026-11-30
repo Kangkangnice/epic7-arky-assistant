@@ -34,7 +34,7 @@ from auto_game_unified.games.epic7.story_star import (
     build_story_star_templates,
     detect_story_star_resume_point,
 )
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "epic7_story_star_pc"
 TEMPLATES = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates"
@@ -49,7 +49,7 @@ def load(name: str):
 @pytest.fixture(scope="module")
 def machine() -> StoryStarStateMachine:
     return StoryStarStateMachine(
-        build_story_star_templates(resolve_template_dir(TEMPLATES, "pc"))
+        build_story_star_templates(TemplateDir(TEMPLATES, "pc"))
     )
 
 
@@ -57,7 +57,7 @@ def machine() -> StoryStarStateMachine:
 def startup_machine() -> StoryStarStateMachine:
     """Runner 开跑那一刻的状态机：开场两步开关已打开。"""
     started = StoryStarStateMachine(
-        build_story_star_templates(resolve_template_dir(TEMPLATES, "pc"))
+        build_story_star_templates(TemplateDir(TEMPLATES, "pc"))
     )
     started.begin()
     return started
@@ -284,7 +284,7 @@ def test_prepare_and_results_are_not_resumable():
     assert StoryStarState.PREPARE not in _RESUMABLE_STATES
     assert StoryStarState.RESULTS not in _RESUMABLE_STATES
     machine = StoryStarStateMachine(
-        build_story_star_templates(resolve_template_dir(TEMPLATES, "pc"))
+        build_story_star_templates(TemplateDir(TEMPLATES, "pc"))
     )
     assert detect_story_star_resume_point(machine, load("34_prepare2.png")) is None
 
@@ -385,7 +385,7 @@ def load_story(name: str):
 def fresh_machine() -> StoryStarStateMachine:
     """每个用例都拿一台干净的状态机，避免模块级 fixture 的账本串台。"""
     return StoryStarStateMachine(
-        build_story_star_templates(resolve_template_dir(TEMPLATES, "pc"))
+        build_story_star_templates(TemplateDir(TEMPLATES, "pc"))
     )
 
 

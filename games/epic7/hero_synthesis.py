@@ -301,6 +301,30 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _SIMULATOR_DETAIL_FP_ZONE = (150, 180, 550, 170)
     _LIST_FP_ZONE = (1450, 200, 532, 780)
     _HERO_IDENTITY_ZONE = (145, 165, 280, 145)
+    # ---- 星级判据（2026-11-29：传送后筛选被清空，列表混入非三星）----
+    # 只框「名称 + 星级」那一行。上边界刻意压到 y=230，把名称行上方的
+    # 属性/职业/星座图标整排留在框外（那排里也有高饱和色块，会冒充星星）。
+    _STAR_STRIP_ZONE = (130, 230, 660, 55)
+    # 星星是高饱和高亮的暖色（三星/四星 H≈22 S≈184 V≈251，六星偏橙红）。
+    # 取满色相区间，因为不同品阶的星星颜色会变；靠 S/V 排除白字（名称，S 很低）
+    # 和星空背景（V 不够亮）。
+    _STAR_HSV_LOWER = (0, 110, 150)
+    _STAR_HSV_UPPER = (179, 255, 255)
+    # 单颗星实测 28~39 宽、36 高；把「太小的噪点」和「立绘/头像那种大块高亮」挡掉。
+    _STAR_BLOB_MIN_AREA = 200
+    _STAR_BLOB_MIN_WIDTH = 12
+    _STAR_BLOB_HEIGHT = (18, 45)
+    # 同一颗星被文字间隙切开的容差，以及「是不是同一行」的容差。
+    _STAR_RUN_GAP = 6
+    _STAR_ROW_TOLERANCE = 12
+    # 星距与单星宽度（参考尺寸实测）：三星 94~96 宽、四星 124、六星 180。
+    # 换算公式为「跨度 = (星数-1) × 星距 + 单星宽」，所以四星与三星差一个星距。
+    _STAR_PITCH = 28.5
+    _STAR_GLYPH_WIDTH = 30
+    _STAR_GRADE_MIN = 1
+    _STAR_GRADE_MAX = 6
+    # 这条路线只合成三星英雄（四星及以上是玩家资产，不许拿来当材料）。
+    _STAR_REQUIRED_GRADE = 3
 
     # 点击点（参考尺寸坐标）
     _FUNNEL_POINT = (1540, 191)
@@ -659,7 +683,42 @@ class HeroSynthStateMachine(HeroVisionMixin):
             return
         self._previous_card_context = (action.in_page_evidence, SafetyClass.SSS)
 
-    def _advance_or_finish(self, screen: np.ndarray) -> Optional[HeroAction]:
+    def _open_imprint_action(
+        self, screen: np.ndarray, point: tuple[int, int]
+    ) -> Optional[HeroAction]:
+        """进刻印前的最后一道门：**先确认这张卡是三星**，再点。
+
+        2026-11-29 现场：传送流程结束回到列表后，游戏把列表筛选清空 ⇒ 列表里
+        混进四星、五星。原逻辑默认「列表只剩三星」，于是一张带红点的四星英雄
+        也会被拿去刻印合成 —— 合成吃材料、不可逆。
+
+        星级读不出来（``None``）时**不点、也不翻卡**：返回 ``None`` 让上层等下一帧，
+        等不到就按等待超时留证收工。这里不许「认不出就放行」——
+        放行的代价是吃掉玩家一张四星卡。
+        """
+        grade = self._star_grade(screen)
+        self.prev_card_grey = False
+        if grade is None:
+            return None
+        if grade != self._STAR_REQUIRED_GRADE:
+            return self._advance_or_finish(
+                screen,
+                skip_reason=f"当前英雄为{grade}星（不是三星），跳过，不拿它刻印合成",
+            )
+        self._previous_card_context = None
+        self._imprint_empty_observations = 0
+        return HeroAction(
+            "open_imprint",
+            point,
+            source_page="英雄列表",
+            target_pages=("刻印加材料", "刻印SSS材料"),
+            reason="当前英雄非SSS且刻印按钮红点存在",
+            in_page_evidence=self._hero_identity_fingerprint(screen),
+        )
+
+    def _advance_or_finish(
+        self, screen: np.ndarray, *, skip_reason: str = ""
+    ) -> Optional[HeroAction]:
         self._current_card_observation = self._detail_fingerprint(screen)
         if not self._hero_list_ready(screen):
             self._current_card_observation = None
@@ -696,11 +755,12 @@ class HeroSynthStateMachine(HeroVisionMixin):
         # 动作名保留动态详情指纹用于诊断；重试契约只使用静态英雄身份，
         # 避免立绘动画变化后在错误英雄上重试旧动作。
         sig = fp
-        skip_reason = (
-            "当前英雄为SSS，跳过"
-            if rating == "S"
-            else "当前英雄非SSS但刻印按钮无红点，跳过"
-        )
+        if not skip_reason:
+            skip_reason = (
+                "当前英雄为SSS，跳过"
+                if rating == "S"
+                else "当前英雄非SSS但刻印按钮无红点，跳过"
+            )
         return HeroAction(
             f"next_card_{sig}",
             self._scaled_point(
@@ -1387,17 +1447,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             if hero_class is SafetyClass.UNKNOWN:
                 return None
             if self._red_dot_present(screen):
-                self.prev_card_grey = False
-                self._previous_card_context = None
-                self._imprint_empty_observations = 0
-                return HeroAction(
-                    "open_imprint",
-                    best.center,
-                    source_page="英雄列表",
-                    target_pages=("刻印加材料", "刻印SSS材料"),
-                    reason="当前英雄非SSS且刻印按钮红点存在",
-                    in_page_evidence=self._hero_identity_fingerprint(screen),
-                )
+                return self._open_imprint_action(screen, best.center)
             transmit = self._adjacent_sss_duplicate_transmit_action(screen)
             if transmit is not None:
                 return transmit
@@ -1435,16 +1485,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 return transmit
             self.prev_card_grey = False
             return self._advance_or_finish(screen)
-        self.prev_card_grey = False
-        self._previous_card_context = None
-        self._imprint_empty_observations = 0
-        return HeroAction(
-            "open_imprint",
-            self._scaled_point(screen, self._IMPRINT_BUTTON_POINT),
-            source_page="英雄列表",
-            target_pages=("刻印加材料", "刻印SSS材料"),
-            reason="当前英雄非SSS且刻印按钮红点存在",
-            in_page_evidence=self._hero_identity_fingerprint(screen),
+        return self._open_imprint_action(
+            screen, self._scaled_point(screen, self._IMPRINT_BUTTON_POINT)
         )
 
     def preview(self, screen: np.ndarray):

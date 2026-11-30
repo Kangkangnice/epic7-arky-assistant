@@ -459,13 +459,13 @@ def test_hover_log_fits_by_the_plaque_and_stays_open_across_the_gap(qt_app, monk
         runner.animation.stop()
 
 
-def test_hover_log_wraps_long_lines_in_full(qt_app, monkeypatch):
+def test_hover_log_keeps_fixed_height_and_elides_long_lines(qt_app, monkeypatch):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLabel, QWidget
 
     from auto_game_unified.desktop_qt import brand
-    from auto_game_unified.desktop_qt.floating import FloatingRunner
+    from auto_game_unified.desktop_qt.floating import _LOG_HEIGHT, FloatingRunner
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
     start = qt_app.primaryScreen().availableGeometry().topLeft() + QPoint(240, 100)
@@ -473,18 +473,22 @@ def test_hover_log_wraps_long_lines_in_full(qt_app, monkeypatch):
     long_line = "12:00:00  " + "路线设置保存成功并且日志很长" * 4
     try:
         runner.start_run(ROUTES)
-        runner.append_log(long_line)
+        runner.append_log("12:00:00  短日志")
         runner.show_strip()
         QTest.mouseMove(runner.panel, QPoint(61, 44))
         qt_app.processEvents()
         logs = runner.panel.findChild(QWidget, "runStripLogBubble")
-        row = logs.findChild(QLabel, "runStripLogLine")
+        rows = logs.findChildren(QLabel, "runStripLogLine")
         assert logs.isVisible()
-        assert row.wordWrap()
-        assert row.text() == long_line
-        assert "…" not in row.text()
-        assert logs.height() > 132
-        assert row.height() > 16
+        assert logs.height() == _LOG_HEIGHT
+
+        runner.append_log(long_line)
+        qt_app.processEvents()
+        assert logs.height() == _LOG_HEIGHT
+        long_row = next(row for row in rows if row.accessibleName() == long_line)
+        assert not long_row.wordWrap()
+        assert "…" in long_row.text()
+        assert long_row.height() == 16
     finally:
         runner.hide_all()
         runner.animation.stop()

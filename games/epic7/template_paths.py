@@ -1,29 +1,7 @@
-"""模板路径解析：把「平台差异」收敛到**图片**这一个维度。
+"""模板路径解析。正常运行的 PC 与模拟器从同一共享目录取图。
 
-背景
-----
-PC 客户端与雷电模拟器跑的是**同一套业务代码**：同一个状态机、同一片搜索区域、
-同一组点击坐标（两边都先进入 1982x1132 兼容画布）。真正不一样的是**同一块 UI
-在两个客户端上的渲染**——字体、抗锯齿、亮度不同，导致同一张模板在另一个客户端上
-「长得像但不像到过阈」。
-
-所以正确的做法不是把平台差异写进业务代码（历史包袱：7 个证据模块各有一张
-`PC_THRESHOLD_OVERRIDES`，竞技场 / 导航 / 英雄合成里还有就地写死的
-`0.85 if backend == "pc" else 0.90`），而是**只换图片**。
-
-本模块就是那个唯一的入口。约定：
-
-    templates/<路线>/xxx.png        ← 模拟器用（也是 PC 的默认）
-    templates/<路线>/pc/xxx.png     ← 存在则在 PC 上优先用它
-
-通则是「**当前目录 / pc / 同一段相对路径**」。刷书签 / 幸存者的锚点路径自带前缀
-（`shop_refresh/xxx.png`，模板根就是 `templates`），所以它们的 PC 图落在
-`templates/pc/shop_refresh/xxx.png` —— 规则一致，只是拼的地方不同。
-
-**没有 `pc/` 里的同名图就自动回落共享图**，所以：
-- 绝大多数锚点两边通用，不需要复制；
-- 模拟器模板以后改了，PC 不会「忘记同步」——因为它压根没有副本；
-- 以后要开发 PC 路线，唯一动作就是往 `pc/` 丢一张同名图，**代码一行都不用动**。
+PC 保留窗口后端身份，识别模块仍可处理两端的渲染与布局差异。
+离线回放旧流程时可以直接构造 ``TemplateDir``，按历史规则读取 ``pc/`` 素材。
 
 为什么要一个包装类而不是纯函数
 ------------------------------
@@ -47,25 +25,27 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# PC 专属图的子目录名。放在共享目录**内部**而不是另开一个镜像根，
-# 就是为了「没放图 = 自动跟随共享图」，不产生第二份需要维护的副本。
+# 历史 PC 专属图的子目录名。
 PC_SUBDIR = "pc"
 
 
 class TemplateDir:
-    """一个模板目录的包装：``dir / "x.png"`` 在 PC 后端下优先取 ``dir/pc/x.png``。
+    """保留窗口后端和共享素材策略的模板目录包装。
 
     除了 ``/`` 之外的所有属性（``.name``、``.parent``、``.is_dir()``、``str()``…）
     一律还原到**原目录**，保证它对所有既有代码表现得像一个普通 ``Path``。
     """
 
-    __slots__ = ("_base", "_backend")
+    __slots__ = ("_base", "_backend", "_shared_only")
 
-    def __init__(self, base, backend: str = "emulator") -> None:
+    def __init__(self, base, backend: str = "emulator", *, shared_only: bool = False) -> None:
         # 防止 base 已经是 TemplateDir 时 ``Path(base)`` 触发未初始化的 __getattr__。
         source = base.base if isinstance(base, TemplateDir) else base
         self._base = Path(source)
         self._backend = backend
+        self._shared_only = shared_only or (
+            isinstance(base, TemplateDir) and base.shared_only
+        )
 
     @property
     def base(self) -> Path:
@@ -76,6 +56,10 @@ class TemplateDir:
     def backend(self) -> str:
         return self._backend
 
+    @property
+    def shared_only(self) -> bool:
+        return self._shared_only
+
     def __truediv__(self, name):
         # ⚠️ 目录**不切换**，只有叶子（图片文件）才走覆盖。
         # 早期版本会把 ``root / "hero"`` 解析成 ``root/pc/hero``（当那个目录存在时），
@@ -84,12 +68,14 @@ class TemplateDir:
         # 于是「没放 PC 图就用共享图」这条最基本的约定被悄悄破坏。
         # 正确做法是**始终记住共享路径**，每一步都在共享路径上找 ``pc/`` 同名图。
         target = self._base / name
-        if self._backend == "pc":
+        if self._shared_only and PC_SUBDIR in (part.casefold() for part in Path(name).parts):
+            raise FileNotFoundError(f"PC 运行只使用共享素材，无法读取覆盖图：{target}")
+        if self._backend == "pc" and not self._shared_only:
             candidate = self._base / PC_SUBDIR / name
             if candidate.is_file():
                 return candidate
         if target.is_dir():
-            return TemplateDir(target, self._backend)
+            return TemplateDir(target, self._backend, shared_only=self._shared_only)
         return target
 
     def __getattr__(self, item: str):
@@ -100,7 +86,7 @@ class TemplateDir:
         # ``.parent`` 必须继续带覆盖能力：狗粮 / 世界首领战 / 战前页都会
         # ``template_dir.parent`` 之后再往下拼子目录，退回纯 Path 就把覆盖断掉了。
         if item == "parent":
-            return TemplateDir(value, self._backend)
+            return TemplateDir(value, self._backend, shared_only=self._shared_only)
         return value
 
     def __fspath__(self) -> str:
@@ -114,7 +100,11 @@ class TemplateDir:
 
     def __eq__(self, other) -> bool:
         if isinstance(other, TemplateDir):
-            return self._base == other._base and self._backend == other._backend
+            return (
+                self._base == other._base
+                and self._backend == other._backend
+                and self._shared_only == other._shared_only
+            )
         try:
             return self._base == Path(other)
         except TypeError:
@@ -150,23 +140,10 @@ def is_pc(template_dir) -> bool:
 
 
 def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
-    """把一个模板目录包成「会按平台挑图」的目录。
-
-    工厂入口用法（一行）：
-        ``template_dir = resolve_template_dir(template_dir, backend)``
-    之后函数体里所有 ``template_dir / "x.png"`` 自动生效，不用再改。
-    """
-    return TemplateDir(base, backend)
+    """为正常入口保留窗口后端，并在 PC 上禁用所有覆盖图。"""
+    return TemplateDir(base, backend, shared_only=backend == "pc")
 
 
 def resolve_template(base, relative_path: str, backend: str = "emulator") -> Path:
-    """解析单张模板：``base/pc/<相对路径>`` 存在就用它，否则用 ``base/<相对路径>``。
-
-    给「手上只有目录 + 相对路径」的场合用（例如 ``AtomEvidence.template_path``
-    的拼接点），不需要包装对象。
-    """
-    shared = Path(base) / relative_path
-    if backend != "pc":
-        return shared
-    override = Path(base) / PC_SUBDIR / relative_path
-    return override if override.is_file() else shared
+    """按正常入口的策略解析单张模板。"""
+    return Path(resolve_template_dir(base, backend) / relative_path)

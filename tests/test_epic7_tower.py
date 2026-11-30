@@ -22,7 +22,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
 from auto_game_unified.games.epic7.stamina import StaminaBudget
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.tower import (
     FloorTooHard,
     FloorsConquered,
@@ -166,7 +166,7 @@ def real_machine(state: TowerState = TowerState.HOME) -> TowerStateMachine:
 def pc_machine_at(state: TowerState = TowerState.HOME) -> TowerStateMachine:
     """PC 后端专用：真模板 + PC 覆盖图，PC 专属的新增分支从这里才生效。"""
     return TowerStateMachine(
-        build_tower_templates(resolve_template_dir(TEMPLATES_DIR, "pc")),
+        build_tower_templates(TemplateDir(TEMPLATES_DIR, "pc")),
         initial_state=state,
     )
 
@@ -1458,7 +1458,7 @@ class StaminaShortageTests(unittest.TestCase):
         self, state=TowerState.TEAM, *, stamina_enabled=True, stamina_limit=None
     ) -> TowerStateMachine:
         """按**路线选项的参数名**构造（与 Runner 关键字一致，不暴露预算类字段）。"""
-        root = resolve_template_dir(TEMPLATES_DIR.parent, "pc")
+        root = TemplateDir(TEMPLATES_DIR.parent, "pc")
         machine = TowerStateMachine(
             build_tower_templates(root / "tower"), initial_state=state
         )
@@ -1737,7 +1737,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
         return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
 
     def pc_machine(self) -> TowerStateMachine:
-        root = resolve_template_dir(TEMPLATES_DIR.parent, "pc")
+        root = TemplateDir(TEMPLATES_DIR.parent, "pc")
         return TowerStateMachine(
             build_tower_templates(root / "tower"), initial_state=TowerState.BATTLE
         )
@@ -1853,7 +1853,7 @@ class ConqueredFloorListTests(unittest.TestCase):
         return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
 
     def pc_machine(self, state: TowerState = TowerState.FLOOR_LIST):
-        root = resolve_template_dir(TEMPLATES_DIR.parent, "pc")
+        root = TemplateDir(TEMPLATES_DIR.parent, "pc")
         return TowerStateMachine(
             build_tower_templates(root / "tower"), initial_state=state
         )

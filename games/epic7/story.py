@@ -17,9 +17,11 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_SMOOTH,
     MATCH_MODE_WHITE_MASK,
     Match,
     find_all_templates,
+    find_best_template,
     find_template,
     load_template,
     locate_with_fallback,
@@ -166,6 +168,8 @@ def find_prepare_battle_button(
     primary_template: np.ndarray,
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
+    *,
+    shared_only: bool = False,
 ) -> Optional[Match]:
     """Find the stable white button glyph without depending on stage artwork.
 
@@ -205,10 +209,26 @@ def find_prepare_battle_button(
         )
         if match is not None:
             matches.append(match)
-    if not matches:
-        return None
-    best = max(matches, key=lambda candidate: candidate.score)
-    return Match((x + best.center[0], y + best.center[1]), best.score)
+    if matches:
+        best = max(matches, key=lambda candidate: candidate.score)
+        return Match((x + best.center[0], y + best.center[1]), best.score)
+    if shared_only:
+        # Smoothing also exposes a covered button. Require its bright strokes
+        # at the same location before using the smoothed match.
+        for template in updated:
+            foreground = find_best_template(
+                screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+                mode=MATCH_MODE_WHITE_MASK,
+            )
+            if foreground is None or foreground.score < 0.80:
+                continue
+            candidate = find_template(
+                screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+                mode=MATCH_MODE_SMOOTH,
+            )
+            if candidate is not None and candidate.center == foreground.center:
+                return candidate
+    return None
 
 
 def find_start_mission_button(
@@ -420,6 +440,7 @@ class StoryTemplates:
     stamina_confirm: Optional[np.ndarray] = None
     quick_battle: QuickBattleDetector | None = None
     evidence: EvidenceProfile | None = None
+    shared_only: bool = False
 
 
 def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
@@ -507,6 +528,7 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         quick_battle=load_simulator_quick_battle_detector(template_dir),
         threshold=evidence.atom("start_mission").threshold,
         evidence=evidence,
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -686,6 +708,7 @@ class StoryStateMachine:
                 self.templates.prepare_battle,
                 self.templates.prepare_battle_updated,
                 self._THRESHOLDS["prepare_battle"],
+                shared_only=self.templates.shared_only,
             )
         if name == "start_mission":
             return find_start_mission_button(

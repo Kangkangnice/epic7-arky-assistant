@@ -64,7 +64,12 @@ from auto_game_unified.core.battle_supervisor import (
 )
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import ResourceExhausted, Runtime
+from auto_game_unified.core.runtime import (
+    ManualStop,
+    PurchaseReceiptUnclear,
+    ResourceExhausted,
+    Runtime,
+)
 from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -76,6 +81,10 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REFERENCE_SIZE,
     BATTLE_ANCHORS,
     BATTLE_ANCHOR_VOTES,
+    EPISODE_DONE_MIN_GREEN_PIXELS,
+    EPISODE_FRAME_HEIGHT,
+    EPISODE_FRAME_LINE_MIN_PIXELS,
+    EPISODE_PANEL_REGION,
     MAX_SWEEP_LEFT_STEPS,
     REWARD_BUTTON_POINT,
     REWARD_DOT_MIN_ORANGE_PIXELS,
@@ -88,10 +97,12 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     THEATER_NEXT_POINT,
     THEATER_POSTER_REGION,
     THEATER_PREV_POINT,
+    WATCH_TEXT_REGION,
     build_moonlight_evidence,
 )
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
@@ -195,6 +206,7 @@ class MoonlightTemplates:
     evidence: object = None
     # PC 专属判据只在这项为真时启用；模拟器走改动前的判定路径。
     pc: bool = False
+    shared_only: bool = False
 
 
 def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:
@@ -215,6 +227,7 @@ def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:
         )},
         evidence=evidence,
         pc=is_pc(template_dir),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -333,15 +346,27 @@ class MoonlightStateMachine:
             region = self._PC_REGION_OVERRIDES.get(name, region)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
-        return locate_with_fallback(
+        template = getattr(self.templates, name)
+        match = locate_with_fallback(
             name,
             screen,
-            getattr(self.templates, name),
+            template,
             atom.threshold,
             region=region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
         )
+        if self.templates.shared_only and name == "watch_button":
+            if self._locate(screen, "back_button") is None:
+                return None
+            return match or confirm_text_template(
+                screen, template, WATCH_TEXT_REGION, "进行观览", atom.reference_size,
+            )
+        if self.templates.shared_only and name == "use_ticket_title" and match is None:
+            return confirm_text_template(
+                screen, template, region, "使用剧场门票", atom.reference_size,
+            )
+        return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -436,6 +461,61 @@ class MoonlightStateMachine:
             & (hsv[:, :, 2] > 120)
         )
         return int(np.count_nonzero(mask))
+
+    def _episode_done_report(self, screen: np.ndarray) -> tuple[bool, str]:
+        """分集页上**选中的这一集**是不是已经完成（看过了）。返回 (结论, 凭什么)。
+
+        为什么要这一颗：已完成的集可以**免费重看**。既没免费额度又没剧场门票时，
+        点「进行观览」不会弹任何门票框，而是直接进剧情 ⇒ 把看过的剧情再点一遍字幕，
+        每个剧场烧几分钟，最后还被记成「完成观览 1 幕」。2026-11-29 06:48 真机实测
+        就是这个形态（剧场「没落大地」第 9~15 集全部完成）。
+
+        判据读的是**选中框里有没有绿色对勾**，不读文字（文字有「可观览 / 3天后可观览
+        / 无法观览」三种，模板匹配会把「3天后可观览」也当成「可观览」，实测 0.71）。
+        实测分离度见 ``EPISODE_PANEL_REGION`` 上面那张表：完成 838~865、其余 0~11。
+
+        ⚠️ 找不到选中框时返回 **False（不拦）**：这一颗只负责「别再看已完成的」，
+        拦错了会让本该看的剧集被跳过 —— 那个代价比多看一遍大。凭什么要写进 reason，
+        让日志能看出这趟到底量到了什么。
+        """
+        panel = self._crop(screen, EPISODE_PANEL_REGION)
+        if panel.size == 0:
+            return False, "目录面板取不到，按未完成处理"
+        hsv = cv2.cvtColor(panel, cv2.COLOR_RGB2HSV)
+        line = (
+            (hsv[:, :, 0] >= 18)
+            & (hsv[:, :, 0] <= 36)
+            & (hsv[:, :, 1] >= 8)
+            & (hsv[:, :, 1] <= 80)
+            & (hsv[:, :, 2] >= 185)
+        )
+        rows = line.sum(axis=1)
+        ys = [i for i in range(rows.shape[0]) if rows[i] >= EPISODE_FRAME_LINE_MIN_PIXELS]
+        if not ys:
+            return False, "没找到选中框，按未完成处理"
+
+        # 框的上下边框各是一条淡金横线；两条之间有可能夹着别的行，所以按 20px 断开分组。
+        groups: list[list[int]] = [[ys[0], ys[0]]]
+        for y in ys[1:]:
+            if y - groups[-1][1] > 20:
+                groups.append([y, y])
+            else:
+                groups[-1][1] = y
+        top = groups[0][0]
+        bottom = groups[-1][1] if len(groups) > 1 else top + EPISODE_FRAME_HEIGHT
+
+        inner = hsv[top + 6 : bottom - 6]
+        green = (
+            (inner[:, :, 0] >= 45)
+            & (inner[:, :, 0] <= 85)
+            & (inner[:, :, 1] > 110)
+            & (inner[:, :, 2] > 110)
+        )
+        count = int(green.sum())
+        return (
+            count >= EPISODE_DONE_MIN_GREEN_PIXELS,
+            f"选中框内绿勾像素 {count}",
+        )
 
     def _probe_free(self, screen: np.ndarray) -> bool:
         """当前剧场左上角有没有绿色 Free 全称角标。"""
@@ -826,6 +906,35 @@ class MoonlightStateMachine:
                 ),
             )
 
+        # ⚠️⚠️ 还有第三种「不该点观览」：**这一集在本周早前就已经看完了**。
+        #
+        # 已完成的集可以**免费重看** ⇒ 点下去既不弹观览指南以外的任何门票框、
+        # 也不消耗任何东西，而是直接进剧情，把看过的剧情再点一遍字幕。
+        # 2026-11-29 06:48 真机：剧场「没落大地」第 9~15 集全部完成、本周免费额度
+        # 与门票都没有，程序照样入场 → 点观览 → 看了几分钟剧情，回到分集页还把它
+        # 记成「完成观览 1 幕」。跨运行尤其明显：`watched_current` 是内存账，
+        # 上一趟看过的那一集，这一趟在它眼里就是「没进去过」。
+        #
+        # 判据只读**选中框里有没有绿勾**，不读文字 —— 文字有「可观览 / 3天后可观览
+        # / 无法观览」三种，模板匹配会把「3天后可观览」当成「可观览」（实测 0.71）。
+        done, done_why = self._episode_done_report(screen)
+        if done:
+            back = self._required(screen, "back_button")
+            # 与「看完撤离」同一个登记口径：这个剧场本趟不再进（否则回列表又入场）。
+            # 但**不算完成一幕** —— 这一趟什么都没看，`completed_cycles` 不能加。
+            self._skip_posters.add(self._current_poster)
+            self.must_leave = False
+            return self._action(
+                "skip-finished-episode",
+                point=back.center,
+                source_page=state_label(MoonlightState.EPISODE),
+                target_pages=(state_label(MoonlightState.LIST),),
+                reason=(
+                    f"这一幕本周早前已经看完（{done_why}），"
+                    "不再点观览白看一遍，返回剧场选择页"
+                ),
+            )
+
         # 只有「这一集还没进去过」才走到这儿 ⇒ 点观览是安全的。
         #
         # ⚠️ 出口有**三个**，必须写全：正常是「观览指南弹窗」；这一集的免费额度
@@ -846,7 +955,7 @@ class MoonlightStateMachine:
                 state_label(MoonlightState.BATTLE),
                 state_label(MoonlightState.STORY),
             ),
-            reason="点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗）",
+            reason=f"点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；{done_why}）",
         )
 
     def _at_guide(self, screen: np.ndarray) -> Optional[MoonlightAction]:
@@ -998,7 +1107,9 @@ class MoonlightStateMachine:
         if self.must_leave:
             return self._cancel_ticket(screen)
         confirm = self._locate(screen, "ticket_confirm")
-        if confirm is not None:
+        if confirm is not None and (
+            not self.templates.shared_only or self._ticket_confirm_is_blue(screen, confirm)
+        ):
             return self._action(
                 "accept-ticket",
                 point=confirm.center,
@@ -1012,6 +1123,19 @@ class MoonlightStateMachine:
                 reason="本集免费额度已用完，用户拍板花掉一张剧场门票继续观览",
             )
         return self._cancel_ticket(screen)
+
+    def _ticket_confirm_is_blue(self, screen: np.ndarray, confirm: Match) -> bool:
+        height, width = self.templates.ticket_confirm.shape[:2]
+        _, _, width, height = self._scaled_box(screen, (0, 0, width, height))
+        x, y = confirm.center
+        left, top = x - width // 2, y - height // 2
+        button = screen[top:top + height, left:left + width]
+        if not button.size:
+            return False
+        hsv = cv2.cvtColor(button, cv2.COLOR_RGB2HSV)
+        blue = cv2.inRange(hsv, (95, 80, 45), (135, 255, 255))
+        # 两端已知可用按钮均有约 89% 蓝底，灰按钮的字形仍可能通过原样模板。
+        return cv2.countNonZero(blue) > blue.size / 2
 
     def _cancel_ticket(self, screen: np.ndarray) -> MoonlightAction:
         """点「取消」并放弃这个剧场。**已经决定不花之后，任何情况下都走这条。**"""
@@ -1243,6 +1367,47 @@ class MoonlightRunner(ModeRunnerBase):
             now=self.now,
             sleep=sleep,
         )
+        self._ticket_submitted_at: float | None = None
+
+    def _perform_action(self, action: MoonlightAction) -> None:
+        if self.machine.templates.shared_only and action.name == "accept-ticket":
+            if self._ticket_submitted_at is not None:
+                raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始，停止等待核对")
+            self._ticket_submitted_at = self.now()
+            # 票已提交 ⇒ 关掉守卫的「未知弹窗」兜底。这段窗口里点掉任何一层都可能
+            # 把「票已花掉、但没进观览」掩盖成「正常推进」；宁可让 ``_capture_frame``
+            # 的超时保护抛 ``PurchaseReceiptUnclear`` 交给人工对账（2026-11-30）。
+            # ⚠️ 用 getattr 取：各路线测试的 ``FakeRuntime`` 只实现取图与点击，
+            # 直接调会让所有剧场用例一开跑就 AttributeError。
+            note = getattr(self.runtime, "note_unknown_popup_allowed", None)
+            if callable(note):
+                note(False)
+        super()._perform_action(action)
+
+    def _transition_completed(self, previous_action, current_action, confirmed_page) -> bool:
+        completed = super()._transition_completed(previous_action, current_action, confirmed_page)
+        if completed and previous_action.name == "accept-ticket":
+            self._ticket_submitted_at = None
+            note = getattr(self.runtime, "note_unknown_popup_allowed", None)
+            if callable(note):
+                note(True)
+        return completed
+
+    def _capture_frame(self) -> np.ndarray:
+        try:
+            screen = super()._capture_frame()
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except Exception as error:
+            if self._ticket_submitted_at is not None:
+                raise PurchaseReceiptUnclear("剧场门票使用已提交，观览回执未明") from error
+            raise
+        if (
+            self._ticket_submitted_at is not None
+            and self.now() - self._ticket_submitted_at >= self._timeout_for(MoonlightState.USE_TICKET)
+        ):
+            raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始")
+        return screen
 
     # ---- 同名重复动作的两个钩子（本路线必须覆盖，理由见下）----
 
@@ -1324,6 +1489,8 @@ class MoonlightRunner(ModeRunnerBase):
         ⚠️ 只处理**正常收尾**。异常退出走 ``main`` 那条路，那里拿不到本路线的
         状态机，管不了这件事（那一侧靠 ``_try_return_home_after_failure`` 吞异常）。
         """
+        if self._ticket_submitted_at is not None:
+            raise PurchaseReceiptUnclear("剧场门票使用已提交，收尾前仍未确认观览开始")
         try:
             self._leave_story_before_home()
         except Exception as error:  # noqa: BLE001 —— 收尾绝不能再抛

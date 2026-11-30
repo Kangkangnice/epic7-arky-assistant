@@ -73,8 +73,11 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_SMOOTH,
+    MATCH_MODE_WHITE_MASK,
     MATCH_MODE_RAW,
     Match,
+    find_best_template,
     find_template,
     load_template,
     locate_with_fallback,
@@ -95,6 +98,7 @@ from auto_game_unified.games.epic7.battle_controls import (
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.tower import (
+    SHARED_TEXT_LABELS,
     MATCH_MODES as TOWER_MATCH_MODES,
     REFERENCE_SIZE as TOWER_REFERENCE_SIZE,
     REGIONS as TOWER_REGIONS,
@@ -103,6 +107,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -239,6 +244,7 @@ class TowerTemplates:
     evidence: EvidenceProfile | None = None
     # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
     pc: bool = False
+    shared_only: bool = False
 
 
 def _load_floor_team_edit(template_dir) -> Optional[np.ndarray]:
@@ -289,6 +295,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         floor_team_edit=_load_floor_team_edit(template_dir),
         evidence=build_tower_evidence(template_dir),
         pc=is_pc(template_dir),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -427,17 +434,40 @@ class TowerStateMachine:
         # 按 ``SCALE_FALLBACK_ANCHORS`` 扫尺寸。从前这里直连 ``find_template``，
         # 两个兜底都对月塔不生效 —— 2026-11-04 00:05 就是因为「PC 客户端把
         # 同一块 UI 画小了」而卡死在「准备战斗」页。
-        return locate_with_fallback(
+        region = self._REGIONS[name]
+        if self.templates.shared_only and name in ("prepare_title", "team_battle_start"):
+            # Both controls remain visible through a dialog in the smooth image.
+            # Their white strokes disappear in the recorded covered states.
+            foreground = find_best_template(
+                screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK
+            )
+            if foreground is None or foreground.score < 0.55:
+                return None
+        match = locate_with_fallback(
             name,
             screen,
             template,
             self._THRESHOLDS.get(name, self._THRESHOLD),
-            region=self._REGIONS[name],
+            region=region,
             reference_size=self._REFERENCE_SIZE,
             # 比对口径由证据画像声明（`auto_off` 是背景无关的白掩膜，其余是原样 RGB）。
             # 这里**只转发**，不在路线里复刻预处理 —— 复刻就是把同一个判据抄成两份。
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
         )
+        if match is not None or not self.templates.shared_only:
+            return match
+        if name == "prepare_title":
+            # This text is misread by OCR on one PC capture. The bright title
+            # shape is used with the independent battle button in the same frame.
+            candidate = find_best_template(
+                screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH
+            )
+            return candidate if candidate is not None and candidate.score >= 0.90 else None
+        if name in SHARED_TEXT_LABELS:
+            return confirm_text_template(
+                screen, template, region, SHARED_TEXT_LABELS[name], self._REFERENCE_SIZE
+            )
+        return None
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)
@@ -494,6 +524,7 @@ class TowerStateMachine:
         source_page: str,
         target_states: tuple[TowerState, ...],
         reason: str,
+        starts_battle: bool = False,
     ) -> TowerAction:
         return TowerAction(
             name,
@@ -503,6 +534,7 @@ class TowerStateMachine:
             reason=reason,
             source_state=self.state,
             target_states=target_states,
+            starts_battle=starts_battle,
         )
 
     def commit(self, action: TowerAction, target: TowerState) -> None:
@@ -873,11 +905,13 @@ class TowerStateMachine:
                     target_states=(TowerState.TEAM, TowerState.BATTLE),
                     reason="识别到「英雄恢复」页（队伍有阵亡角色），点恢复",
                 )
-            self._required(screen, "team_battle_start")
+            start = self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
             return self._action(
-                "battle-start", self._POINT_BATTLE_START,
+                "battle-start", start.center if self.templates.shared_only else self._POINT_BATTLE_START,
                 source_page="准备战斗",
+                # 这一下就是开战：确认框会在转场途中弹出，授权从这里开始算。
+                starts_battle=True,
                 # ⚠️ **TEAM 也在合同里**：点下去如果冒出「战斗指南」战力差警告，
                 # 这一下既没进战斗、也不是「什么都没发生」—— 页面被弹窗顶掉了。
                 # `action_target_state` 只在这种时候返回 TEAM（见那里），把控制权
@@ -1190,8 +1224,7 @@ class TowerRunner(TransactionalRunnerBase):
     _RESULT_STATE = TowerState.CARD
     # 停在局内、状态机又没有别的活要干 ⇒ 直接把这一层交给战斗监督等打完。
     _SETTLED_BATTLE_STATE = TowerState.BATTLE
-    # 转场确认**落到战斗页** ⇒ 交战斗监督。
-    _HANDOFF_AFTER_TRANSITION_ACTIONS = frozenset({"battle-start"})
+    # 转场确认**落到战斗页** ⇒ 交战斗监督（按落点判定，基类统一处理）。
 
     # ⚠️⚠️ 月塔右下角是**同一个绿色按钮槽**，转场后换按钮 ⇒ 「原地重按」那一手
     # 会被游戏**攒着**、等下一屏出来时一次性兑现（2026-10-09 两次实跑，诊断帧都是

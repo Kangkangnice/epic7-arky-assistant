@@ -42,7 +42,7 @@ ROUTE_LABELS = {
     "shop_refresh": "刷书签",
     "story_star": "主线补星",
     "pet_adoption": "宠物领养",
-    "penguin_purchase": "企鹅批量购买",
+    "penguin_purchase": "企鹅购买",
     "side_story": "支线故事",
     "hero_synthesis": "英雄合成",
     "world_boss": "世界首领战",

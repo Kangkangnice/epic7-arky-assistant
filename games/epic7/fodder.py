@@ -370,7 +370,11 @@ class FodderRunner(ModeRunnerBase):
         self.battle_supervisor = battle_supervisor or BattleSupervisor(
             runtime,
             self.recovery_gate,
-            BattleConfig(mode="fodder", mode_label="狗粮"),
+            BattleConfig(
+                mode="fodder",
+                mode_label="狗粮",
+                allowed_action_starts_battle=True,
+            ),
             now=self.now,
             sleep=sleep,
         )

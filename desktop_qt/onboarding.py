@@ -15,10 +15,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, PrimaryPushButton, PushButton, StrongBodyLabel
 
-from auto_game_unified.desktop.onboarding import DIALOG_WIDTH, RISK_POINTS, SETUP_POINTS
+from auto_game_unified.desktop.onboarding import (
+    DIALOG_WIDTH, PRECAUTIONS, RISK_NOTICE, RISK_POINTS, SETUP_POINTS,
+)
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.style import DEEP, HEADING, PixelPanel, apply_pixel_style
 
@@ -41,7 +43,11 @@ class ConsentDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
         panel = PixelPanel(self)
-        outer.addWidget(panel)
+        scroll = QScrollArea(self)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(panel)
+        outer.addWidget(scroll)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(10)
@@ -53,6 +59,9 @@ class ConsentDialog(QDialog):
             label = BodyLabel(point, panel)
             label.setWordWrap(True)
             layout.addWidget(label)
+        risk = StrongBodyLabel(RISK_NOTICE, panel)
+        risk.setWordWrap(True)
+        layout.addWidget(risk)
 
         layout.addSpacing(4)
         setup = StrongBodyLabel("运行条件", panel)
@@ -63,16 +72,23 @@ class ConsentDialog(QDialog):
             label.setWordWrap(True)
             layout.addWidget(label)
 
-        layout.addSpacing(8)
+        layout.addWidget(StrongBodyLabel("注意事项", panel))
+        for index, point in enumerate(PRECAUTIONS):
+            label = (StrongBodyLabel if index < 2 else BodyLabel)(f"• {point}", panel)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        layout.addStretch(1)
+
         row = QHBoxLayout()
         row.addStretch(1)
-        self.decline_button = PushButton("暂不使用", panel)
+        self.decline_button = PushButton("暂不使用", self)
         self.decline_button.clicked.connect(self.reject)
         row.addWidget(self.decline_button)
-        self.accept_button = PrimaryPushButton("开始使用", panel)
+        self.accept_button = PrimaryPushButton("开始使用", self)
         self.accept_button.clicked.connect(self.accept)
         row.addWidget(self.accept_button)
-        layout.addLayout(row)
+        outer.addLayout(row)
+        self.resize(MIN_WIDTH, min(510, self.screen().availableGeometry().height() - 60))
         apply_pixel_style(self)
 
 

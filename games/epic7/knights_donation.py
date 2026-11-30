@@ -165,6 +165,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.knights_donation import (
     REFERENCE_SIZE,
+    REQUEST_SUPPORT_TEXT,
     build_knights_donation_evidence,
     find_dot,
     milestone_claim_point,
@@ -175,6 +176,7 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     read_row_numbers,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -408,6 +410,7 @@ class KnightsDonationTemplates:
     digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
     pc: bool = False
+    shared_only: bool = False
 
 
 def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTemplates:
@@ -436,6 +439,7 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
         pc=is_pc(template_dir),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -483,6 +487,22 @@ class KnightsDonationStateMachine:
         # 本轮已经点下去、还在等结果的支援（按钮中心的 y）。它表达的是
         # 「这一下到底生效没有」的待结算状态，画面里看不出来。
         self.pending_support_y: Optional[int] = None
+        # 这一笔支援的**确认**已经发出去了（「支援资源」确认框里的「支援1个」）。
+        # ⚠️ 确认框会一直停在画面上直到服务器回执，而主循环每 8 秒就允许重发同名动作
+        # ⇒ 没有这个记号就会**重复提交同一笔支援**（每一下都真扣材料，不可逆）。
+        # 收到「获得奖励」或退回列表（没等到回执）才复位，见 ``_at_support_confirm``。
+        self.support_submitted = False
+        # 已经提交、还没等到「获得奖励」的支援（跨页保留：退回列表也不清）。
+        # 入账只看它 —— 点过不算、退回列表不算、迟到回执仍然只算一次。
+        self.support_receipt_pending = False
+        # 已经**提交过支援**的行（按按钮中心 y）。与 ``skipped_rows`` 分开：
+        # 跳过表在下滑时整张清掉（y 会指到别人头上），这张**不随下滑清** ——
+        # 否则「点一行 → 跳过 → 下滑 → 又点回同一行」会重复提交（每一下都扣材料）。
+        # 只有收到回执（列表重排）才清空。
+        self.submitted_rows: set[int] = set()
+        # 真正**收到「获得奖励」回执**的支援笔数（业务入账口径）。
+        # 只有回执才入账：点过不算、退回列表不算。
+        self.supported_count = 0
         # 「支援这一节到此为止」：``support-one`` 连点 4 次都没推进时由 Runner 置上
         # （见 ``_on_action_exhausted``）。置上之后**一个支援按钮都不点**，
         # 进到资源支援页直接切「每周任务」—— 用户 2026-09-25 的要求：
@@ -501,13 +521,22 @@ class KnightsDonationStateMachine:
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
-        return find_template(
+        template = getattr(self.templates, name)
+        match = find_template(
             screen,
-            getattr(self.templates, name),
+            template,
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
         )
+        if (
+            match is None and self.templates.shared_only
+            and name in ("request_support_button", "popup_title")
+        ):
+            return confirm_text_template(
+                screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
+            )
+        return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -554,6 +583,7 @@ class KnightsDonationStateMachine:
         reason: str,
         target_pages: tuple[str, ...] = (),
         in_page_evidence: str = "",
+        irreversible: bool = False,
     ) -> KnightsDonationAction:
         return KnightsDonationAction(
             name=name,
@@ -562,6 +592,7 @@ class KnightsDonationStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            irreversible=irreversible,
         )
 
     # ---- 各页决策 ----
@@ -611,8 +642,13 @@ class KnightsDonationStateMachine:
         )
 
     def _is_skipped(self, y: int) -> bool:
-        return any(
+        if any(
             abs(y - skipped) <= SUPPORT_ROW_SKIP_TOLERANCE for skipped in self.skipped_rows
+        ):
+            return True
+        return any(
+            abs(y - submitted) <= SUPPORT_ROW_SKIP_TOLERANCE
+            for submitted in self.submitted_rows
         )
 
     def _request_button_still_alive(self, screen: np.ndarray) -> bool:
@@ -628,6 +664,23 @@ class KnightsDonationStateMachine:
             return True
         return ratio >= REQUEST_BUTTON_ALIVE_RATIO
 
+    def _open_weekly_tab(self, screen: np.ndarray, evidence: str):
+        """支援这一节收工：不再点任何支援按钮，切到「每周任务」。
+
+        三条来路共用（支援上限满了 / 连点四次推不动 / 提交过但没等到回执），
+        只有 ``evidence`` 不同 —— 日志里要能分清是哪一种。
+        """
+        tab = self._required(screen, "tab_weekly_tasks")
+        return self._action(
+            "open-weekly-tab",
+            point=tab.center,
+            source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
+            target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
+            reason=(
+                f"支援这一节收工：{evidence} -> 不再点任何支援按钮，直接去做每周任务"
+            ),
+        )
+
     def _at_resource_support(self, screen: np.ndarray):
         # 0') 支援这一节已经收工 ⇒ **一个按钮都不点**，直接切「每周任务」。
         #
@@ -640,9 +693,39 @@ class KnightsDonationStateMachine:
         #    ② 另外一路**不进这页**也能收工：右上角「今日支援上限 200/200」是**看得见的**
         #    画面证据（2026-09-26 补的判据 ``support_limit_full``）。它比「推不动」更早、
         #    也更准 —— 后者只是症状，前者是原因。两条来路在日志里**分开写**，不混。
+        # ⚠️ 回执未明 ⇒ **先处理待确认状态，再决定要不要切页**。上限满了也一样：
+        # 这一笔的「获得奖励」还没到，先切到每周任务去领奖，下一笔奖励就会混进来
+        # 被当成这笔支援的回执（2026-11-30 复验）。不下滑、不新支援，只等回执；
+        # 一直等不到就由状态超时收尾，保留待确认状态。
+        if self.support_receipt_pending and self.pending_support_y is None:
+            return None
+        # 0) 先结算上一轮：**回到列表页就说明没等到「获得奖励」** ⇒ 那一下没生效，
+        #    把那一行记进跳过表（实测 + 用户确认：材料不足时游戏只闪一行小字
+        #    「材料不足」，行不消失、点数不涨、也不弹奖励 ⇒ 就是「吃不下」）。
+        #    代价说明：万一那一下是**点击丢了**（不是吃不下），也会被记进跳过表 ⇒
+        #    这一次运行会漏掉这个团员。宁可漏一个人，也不要在一行上白转 4 次
+        #    让整条路线中止 —— 而误判在一次成功的支援之后就会自动失效（列表重排 ⇒ 清空）。
+        #
+        #    ⚠️ 2026-11-30 返工：这一行还要记进 ``submitted_rows``（**下滑不清**）。
+        #    跳过表按 y 记，下滑一次就整张清掉（y 会指到别人头上，清空是对的），
+        #    于是「点第一行 → 跳过 → 下滑 → 又点回第一行」每一下都真扣材料。
+        #    已提交过的行不随下滑失效：列表没动时它指的还是同一行；真的滑动了，
+        #    最多是少支援下面一个团员（宁可漏一个，也不重复提交同一笔）。
+        if self.pending_support_y is not None:
+            self.skipped_rows.add(self.pending_support_y)
+            self.submitted_rows.add(self.pending_support_y)
+            self.pending_support_y = None
+            # ``support_submitted`` 只挡「确认框还挂在画面上时的重复提交」，
+            # 回到列表就说明这一笔的确认阶段结束了 ⇒ 复位，下一行才提交得出去。
+            # 是否入账由 ``support_receipt_pending`` 决定：没收到回执就一直挂着，
+            # 迟到回执到达时仍然只入账一次。
+            self.support_submitted = False
+            # 这一笔的回执还没到 ⇒ 回到列表也**只等**：不下滑、不新支援。
+            # 真滑动过的行已经不在原来的 y 上，继续按 y 挑只会把同一笔再提交一次。
+            return None
+        # 0') 待确认已结算，才看这一节要不要收工。
         limit = support_limit_full(screen, self.templates.support_limit_full)
         if self.support_closed or limit is not None:
-            tab = self._required(screen, "tab_weekly_tasks")
             if limit is not None:
                 evidence = (
                     f"右上角「今日支援上限」已经满（整串 200/200，得分 {limit.score:.4f}"
@@ -650,24 +733,7 @@ class KnightsDonationStateMachine:
                 )
             else:
                 evidence = "本轮的支援按钮连点 4 次都没推进过（当时没读到上限数字）"
-            return self._action(
-                "open-weekly-tab",
-                point=tab.center,
-                source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
-                target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
-                reason=(
-                    f"支援这一节收工：{evidence} -> 不再点任何支援按钮，直接去做每周任务"
-                ),
-            )
-        # 0) 先结算上一轮：**回到列表页就说明没等到「获得奖励」** ⇒ 那一下没生效，
-        #    把那一行记进跳过表（实测 + 用户确认：材料不足时游戏只闪一行小字
-        #    「材料不足」，行不消失、点数不涨、也不弹奖励 ⇒ 就是「吃不下」）。
-        #    代价说明：万一那一下是**点击丢了**（不是吃不下），也会被记进跳过表 ⇒
-        #    这一次运行会漏掉这个团员。宁可漏一个人，也不要在一行上白转 4 次
-        #    让整条路线中止 —— 而误判在一次成功的支援之后就会自动失效（列表重排 ⇒ 清空）。
-        if self.pending_support_y is not None:
-            self.skipped_rows.add(self.pending_support_y)
-            self.pending_support_y = None
+            return self._open_weekly_tab(screen, evidence)
         # 1) 每天一次的「请求支援」。同一次运行里只做一次。
         #
         #    ⚠️ 还要看**今天是不是已经请求过了**（2026-09-25 用户实跑撞上）：额度用完
@@ -745,6 +811,9 @@ class KnightsDonationStateMachine:
                     short_rows.append(numbers.describe())
                     continue
                 self.pending_support_y = candidate.center[1]
+                # 这一下**就是**这笔支援的提交：有的行点完直接发奖（不再弹确认框），
+                # 回执记在同一个记号上；弹确认框的行由 ``_at_support_confirm`` 续上。
+                self.support_receipt_pending = True
                 return self._action(
                     "support-one",
                     point=candidate.center,
@@ -758,6 +827,9 @@ class KnightsDonationStateMachine:
                         f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
                         f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
                     ),
+                    # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
+                    # 来源页没变也不许补点，否则同一笔会被提交两次。
+                    irreversible=True,
                 )
         else:
             short_rows: list[str] = []
@@ -770,6 +842,9 @@ class KnightsDonationStateMachine:
                     short_rows.append(numbers.describe())
                     continue
                 self.pending_support_y = candidate.center[1]
+                # 这一下**就是**这笔支援的提交：有的行点完直接发奖（不再弹确认框），
+                # 回执记在同一个记号上；弹确认框的行由 ``_at_support_confirm`` 续上。
+                self.support_receipt_pending = True
                 return self._action(
                     "support-one",
                     point=candidate.center,
@@ -783,6 +858,9 @@ class KnightsDonationStateMachine:
                         f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
                         f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
                     ),
+                    # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
+                    # 来源页没变也不许补点，否则同一笔会被提交两次。
+                    irreversible=True,
                 )
         # 3) 视口内没有可点的 ⇒ 可能一屏放不下，下滑再看（有界）。
         if self.support_scrolls < MAX_SUPPORT_SCROLLS:
@@ -847,7 +925,13 @@ class KnightsDonationStateMachine:
         ⚠️ 材料不足的格子**本该在挑行时就被拦下**（``_at_resource_support`` 的前置判据），
         走到这里就说明那一行的数字**没读出来** ⇒ 照旧点、按上面的方式结算。
         """
+        # 这一笔已经提交过、确认框还挂在画面上（服务器还没回执）⇒ 只等，不再点。
+        # 「支援1个」点一下就真的支援出去了，重复点 = 重复扣材料，且无法撤销。
+        if self.support_submitted:
+            return None
         button = self._required(screen, "support_confirm_button")
+        self.support_submitted = True
+        self.support_receipt_pending = True
         return self._action(
             "confirm-support",
             point=button.center,
@@ -857,6 +941,9 @@ class KnightsDonationStateMachine:
                 state_label(KnightsDonationState.RESOURCE_SUPPORT),
             ),
             reason="「支援资源」确认框里的「支援1个」，点完才算真的支援",
+            # 点一下就真的支援出去（扣材料、不可逆）⇒ 主循环不许因为「还在这一页」
+            # 就重发一次；回执没来就等超时失败，保留现场。
+            irreversible=True,
         )
 
     def _at_request_popup(self, screen: np.ndarray):
@@ -887,12 +974,19 @@ class KnightsDonationStateMachine:
         title = self._required(screen, "reward_title")
         # 支援链路完成一次 ⇒ 下滑次数账本清零（下一段还能重新往下找）。
         self.support_scrolls = 0
+        if self.support_receipt_pending:
+            # **收到回执才入账**：这一笔真的支援出去了，笔数 +1、待回执状态清掉。
+            self.supported_count += 1
+            self.support_receipt_pending = False
+        self.support_submitted = False
         # 看到「获得奖励」就说明刚才那一下**真的生效了** ⇒ 待结算的支援作数，
         # 不要把它记进跳过表（第 0 步只在「回到列表且没弹奖励」时才会记）。
         self.pending_support_y = None
         # 支持成功 ⇒ 这个团员在列表里变成灰勾、整列**重排**（实测）⇒ 跳过表里
         # 那些按 y 记的键全都指到别人头上了，必须清空，否则会误跳过能支援的人。
         self.skipped_rows.clear()
+        # 支援成功 ⇒ 列表重排，已提交/已跳过的 y 全部失效。
+        self.submitted_rows.clear()
         return self._action(
             "dismiss-reward",
             point=(title.center[0], title.center[1] + REWARD_DISMISS_DY),
@@ -971,7 +1065,11 @@ class KnightsDonationStateMachine:
             self.finish_reason,
             self._confirmed_page,
             set(self.skipped_rows),
+            set(self.submitted_rows),
             self.pending_support_y,
+            self.support_submitted,
+            self.support_receipt_pending,
+            self.supported_count,
         )
         try:
             action = self.next_action(screen)
@@ -985,7 +1083,11 @@ class KnightsDonationStateMachine:
                 self.finish_reason,
                 self._confirmed_page,
                 self.skipped_rows,
+                self.submitted_rows,
                 self.pending_support_y,
+                self.support_submitted,
+                self.support_receipt_pending,
+                self.supported_count,
             ) = snapshot
 
 

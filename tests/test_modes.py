@@ -62,6 +62,16 @@ class Epic7ModeRegistryTests(unittest.TestCase):
         # 一次把本期所有关卡打完 ⇒ 次数不给用户填（与 community 同一手法）。
         self.assertFalse(get_mode("side_story").cycles_editable)
 
+        # 主线（用户 2026-11-29 要求）：不再让用户填次数，改成「一直往下推」，
+        # 真实终点是体力见底（StaminaExhausted / StageTooHard），上限只是兜底。
+        # 给 1 会把「自动执行」变成「只打一关」，所以必须明显大于 1。
+        self.assertFalse(get_mode("story").cycles_editable)
+        self.assertGreater(
+            get_mode("story").default_cycles,
+            1,
+            "主线是自动连续推进，上限不能退化成「只跑一关」",
+        )
+
         # 月光剧场从**支线故事页**起步（导航只把游戏带到大厅 → 支线故事那一跳），
         # 之后「剧场选择页 / 分集页 / 剧情页」都归它自己认。
         self.assertEqual("entry", get_mode("moonlight_theater").default_state)

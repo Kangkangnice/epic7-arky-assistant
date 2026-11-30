@@ -29,15 +29,19 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from auto_game_unified.games.epic7.arena import (
+    Action,
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
+    TicketExhausted,
     build_templates,
+    detect_resume_point,
 )
 from auto_game_unified.games.epic7.evidence.arena import REGIONS
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +130,62 @@ def make_runner(frames: _Frames) -> tuple[ArenaRunner, _Recorder]:
     recorder = _Recorder(frames)
     runner = ArenaRunner(machine, recorder, sleep=lambda seconds: None)
     return runner, recorder
+
+
+@pytest.mark.parametrize(
+    ("fixture", "offer_confirmed"),
+    [
+        ("ticket_purchase_popup_pc_live_20261101.png", True),
+        ("arena_purchase_popup_team_pc_live_20261102.png", False),
+    ],
+)
+def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, offer_confirmed):
+    root = resolve_template_dir(TEMPLATES, "pc")
+    assert root.shared_only
+    machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.TEAM)
+    screen = canvas(ARENA_FIXTURES / fixture)
+    purchase = Action(
+        "purchase-friendship-ticket", (1126, 883),
+        source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,),
+        irreversible=True,
+    )
+
+    observation = machine.observe_battle(screen, previous_screen=None)
+    assert observation.pre_battle_business_visible
+    assert observation.allowed_action is None
+    assert detect_resume_point(machine, screen) is None
+    assert machine.action_source_visible(screen, purchase)
+    assert machine.action_target_state(screen, purchase) is None
+    if offer_confirmed:
+        action = machine.next_action(screen)
+        assert action.name == purchase.name
+        assert action.irreversible
+    else:
+        with pytest.raises(TicketExhausted):
+            machine.next_action(screen)
+
+
+def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
+    root = resolve_template_dir(TEMPLATES, "pc")
+    machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.BATTLE)
+    unrelated = (
+        canvas(LABYRINTH_FIXTURES / "buy_confirm.png"),
+        canvas(FIXTURES / "epic7_shop_refresh" / "covenant_purchase_confirm_live_20260831.png"),
+    )
+    for screen in unrelated:
+        observation = machine.observe_battle(screen, previous_screen=None)
+        assert not observation.pre_battle_business_visible
+        recorder = _Recorder(_Frames([screen]))
+        runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
+        assert not runner._dismiss_purchase_popup()
+        assert not recorder.clicks
+
+    popup = canvas(ARENA_FIXTURES / "arena_purchase_popup_team_pc_live_20261102.png")
+    team = canvas(ARENA_FIXTURES / "team.png")
+    recorder = _Recorder(_Frames([popup, team, team]))
+    runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
+    assert runner._dismiss_purchase_popup()
+    assert recorder.clicks == [((824, 885), "dismiss-purchase")]
 
 
 class PurchasePopupDismissTests(unittest.TestCase):
@@ -335,7 +395,7 @@ class PurchaseRefusalTests(unittest.TestCase):
                 return float(self.ticks)
 
         machine = ArenaStateMachine(
-            build_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_templates(TemplateDir(TEMPLATES, "pc")),
             initial_state=ArenaState.BATTLE,
         )
         recorder = _TickingRecorder(frames)

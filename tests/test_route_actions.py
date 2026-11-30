@@ -52,6 +52,12 @@ DEFAULTED_FIELDS = {
     # 推进型动作的开放出口（2026-11-28）：认得出当前是哪一页就算这一步结束。
     # 适用条件与「不许拿它当挡箭牌」的边界见 docs/TRANSITION_CONTRACTS.md。
     "advance_any": False,
+    # 提交即生效、不可撤销（2026-11-30）：来源页还在也不许重发，只等回执。
+    # 首个用户是骑士团捐赠的「确认支援」。
+    "irreversible": False,
+    # 这一下就是开战（2026-11-30）：开战确认的授权窗口从点击前开始算。
+    # 用户是远征与月塔的「battle-start」。
+    "starts_battle": False,
 }
 
 

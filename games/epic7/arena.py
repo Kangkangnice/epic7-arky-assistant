@@ -16,6 +16,8 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_RAW,
+    MATCH_MODE_SMOOTH,
     Match,
     find_best_template,
     find_template,
@@ -57,6 +59,7 @@ from auto_game_unified.games.epic7.pre_battle import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
@@ -67,6 +70,7 @@ from auto_game_unified.games.epic7.unknown_screen import (
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.global_popups import (
     NetworkReconnectTemplates,
+    SharedNoticeCloseUnconfirmed,
     find_network_retry,
     load_network_reconnect_templates,
 )
@@ -99,12 +103,30 @@ _FREE_REFRESH_OFFER_REGION = FREE_REFRESH_OFFER_REGION
 _FREE_REFRESH_CONFIRM_REGION = FREE_REFRESH_CONFIRM_REGION
 
 
+def _enabled_green_confirm(screen: np.ndarray, point: tuple[int, int]) -> bool:
+    """Check the bright green strip just below the matched confirmation text."""
+    sx = screen.shape[1] / ARENA_REFERENCE_SIZE[0]
+    sy = screen.shape[0] / ARENA_REFERENCE_SIZE[1]
+    x, y = point
+    strip = screen[
+        y + round(17 * sy) : y + round(41 * sy),
+        max(0, x - round(45 * sx)) : x + round(45 * sx),
+    ]
+    if not strip.size:
+        return False
+    green = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (35, 70, 100), (100, 255, 255))
+    # 真 VS、段位与免费确认都在 0.46 以上；变灰和奖励遮挡时为零。
+    return cv2.countNonZero(green) / green.size >= 0.25
+
+
 def find_rank_promotion_confirm(
     screen: np.ndarray,
     arrow_template: np.ndarray,
     confirm_template: np.ndarray,
     threshold: float = 0.90,
     close_hint: "np.ndarray | None" = None,
+    *,
+    shared_only: bool = False,
 ) -> Optional[Match]:
     """Return Confirm only when the promotion arrow and button are both visible.
 
@@ -120,6 +142,7 @@ def find_rank_promotion_confirm(
         region: tuple[int, int, int, int],
         lower: np.ndarray,
         upper: np.ndarray,
+        mode: str = MATCH_MODE_RAW,
     ) -> Optional[Match]:
         scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
         scale_y = screen.shape[0] / _RANK_PROMOTION_REFERENCE_SIZE[1]
@@ -139,6 +162,7 @@ def find_rank_promotion_confirm(
             cv2.inRange(template_hsv, lower, upper),
             threshold,
             reference_size=(ref_width, ref_height),
+            mode=mode,
         )
         if match is None:
             return None
@@ -160,13 +184,23 @@ def find_rank_promotion_confirm(
         np.array([35, 80, 70]),
         np.array([100, 255, 255]),
     )
+    if arrow is None:
+        return None
+    white_lower = np.array([0, 0, 140])
+    white_upper = np.array([179, 110, 255])
     confirm = locate(
         confirm_template,
         _RANK_PROMOTION_CONFIRM_REGION,
-        np.array([0, 0, 140]),
-        np.array([179, 110, 255]),
+        white_lower,
+        white_upper,
     )
-    if arrow is None or confirm is None:
+    # 共用 HSV 掩膜低通使两张真实 PC 确认帧从 0.72/0.75 恢复到 0.94/0.96。
+    if confirm is None and shared_only:
+        confirm = locate(
+            confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
+            white_lower, white_upper, MATCH_MODE_SMOOTH,
+        )
+    if confirm is None or (shared_only and not _enabled_green_confirm(screen, confirm.center)):
         return None
     return Match(confirm.center, min(arrow.score, confirm.score))
 
@@ -438,6 +472,7 @@ class ArenaTemplates:
     # 全局断网文案模板：判奖等待器用它排除「遮罩压暗红点」的误判。
     # 与全局守卫共用同一份 loader / 同一套模板根，PC 下自动挑 pc/ 字形图。
     network_templates: "NetworkReconnectTemplates | None" = None
+    shared_only: bool = False
 
 
 def _required_network_templates_for_weekly_reward(
@@ -532,7 +567,47 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         evidence=evidence,
         pc=is_pc(template_dir),
         network_templates=_required_network_templates_for_weekly_reward(template_dir),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
+
+
+def _shared_purchase_cancel(screen: np.ndarray, template: np.ndarray) -> Match | None:
+    # 限定区域内，两个 PC 变体的共享取消键低通得分均 >= 0.95；
+    # 迷宫和书签购买框同区得分均 < 0.06。宽区域标题低通会串页。
+    return find_template(
+        screen,
+        template,
+        ARENA_THRESHOLDS["purchase_cancel"],
+        region=ARENA_REGIONS["purchase_cancel"],
+        reference_size=ARENA_REFERENCE_SIZE,
+        mode=MATCH_MODE_SMOOTH,
+    )
+
+
+def _confirmed_purchase_cancel(screen: np.ndarray, templates: ArenaTemplates) -> Match | None:
+    cancel = find_template(
+        screen,
+        templates.purchase_cancel,
+        ARENA_THRESHOLDS["purchase_cancel"],
+        region=ARENA_REGIONS["purchase_cancel"],
+        reference_size=ARENA_REFERENCE_SIZE,
+    )
+    if cancel is None and templates.shared_only:
+        cancel = _shared_purchase_cancel(screen, templates.purchase_cancel)
+    if cancel is None:
+        return None
+    title = find_template(
+        screen,
+        templates.purchase_title,
+        ARENA_THRESHOLDS["purchase_title"],
+        region=ARENA_REGIONS["purchase_title"],
+        reference_size=ARENA_REFERENCE_SIZE,
+    )
+    if title is None and templates.shared_only:
+        title = find_exact_text(
+            screen, ARENA_REGIONS["purchase_title"], "购买旗帜", ARENA_REFERENCE_SIZE
+        )
+    return cancel if title is not None else None
 
 
 class ArenaStateMachine:
@@ -657,6 +732,9 @@ class ArenaStateMachine:
         # 「停在 NPC 页签时先试着切回交战对手」这件事一轮只做一次。切不过去
         # （结算日该页签变灰点不动）就直接按 NPC 页打 —— 两者后面的流程完全一样。
         self._npc_tab_checked = False
+        # 玩家对战页签曾试图从 NPC 页切回：结算日可能切不过去而继续打 NPC，
+        # 这一轮此后不再应用玩家偏好（积分与英雄名单），避免把偏好误用到 NPC。
+        self._npc_fallback = False
         # 用户选定的对手来源：``player`` = 交战对手页签，``npc`` = NPC 对战页签。
         # 默认 ``player`` 与改动前行为一致（先切回交战对手，切不动就打 NPC）。
         # 选 ``npc`` 时反过来：停在交战对手页就点一次「NPC对战」，之后照常选行。
@@ -729,6 +807,16 @@ class ArenaStateMachine:
     def _visible(self, screen: np.ndarray, template_name: str) -> bool:
         return self._locate(screen, template_name) is not None
 
+    def _ticket_popup_visible(self, screen: np.ndarray) -> bool:
+        if self._visible(screen, "no_ticket"):
+            return True
+        if not self.templates.pc:
+            return False
+        return self._visible(screen, "purchase_cancel") or (
+            self.templates.shared_only
+            and _shared_purchase_cancel(screen, self.templates.purchase_cancel) is not None
+        )
+
     def _on_npc_page(self, screen: np.ndarray) -> bool:
         """当前是不是停在「NPC交战对手」页签上（缺图时恒 False，行为同旧版）。"""
 
@@ -743,6 +831,18 @@ class ArenaStateMachine:
             reference_size=self._REFERENCE_SIZE,
         )
         return match is not None
+
+    def _player_preferences_active(self, screen: np.ndarray) -> bool:
+        """当前这一页是否允许应用玩家对战偏好。
+
+        积分与英雄名单只服务于「交战对手」页签。显式 NPC 对战、自动切换后的 NPC 页，
+        以及尝试切回玩家页却失败的那轮，都按原顺序挑人，不把玩家偏好套到 NPC 对手上。
+        """
+        return (
+            self.opponent_source == "player"
+            and not self._npc_fallback
+            and not self._on_npc_page(screen)
+        )
 
     def outcome_scores(self, screen: np.ndarray) -> dict[str, float]:
         """三个结果锚点的原始最高分（只给"认不出"时的诊断用，不参与判定）。"""
@@ -843,7 +943,10 @@ class ArenaStateMachine:
         「这一页没有积分」。读满 ``_POINTS_MAX_ATTEMPTS`` 帧仍缺就按缺的处理，
         不再无休止地读下去。
         """
-        if self.opponent_preference == "none":
+        if (
+            self.opponent_preference == "none"
+            or not self._player_preferences_active(screen)
+        ):
             return (None, None, None)
         if self._points is not None:
             return self._points
@@ -874,7 +977,10 @@ class ArenaStateMachine:
           「读不出就退回随机」是有意的：偏好是择优，不是安全判据；
           「这一行能不能打」另有三态判据管着，缺一不可。
         """
-        if self.opponent_preference == "none":
+        if (
+            self.opponent_preference == "none"
+            or not self._player_preferences_active(screen)
+        ):
             return [], "未指定对手偏好"
         points = self.opponent_points(screen)
         known = [(points[index], index) for index in safe if points[index] is not None]
@@ -900,7 +1006,11 @@ class ArenaStateMachine:
         只负责组内先后。读不出积分的行不丢弃 —— 它们仍然能打，只是排后面。
         """
         ordered = list(rows)
-        if self.opponent_preference == "none" or len(ordered) < 2:
+        if (
+            self.opponent_preference == "none"
+            or len(ordered) < 2
+            or not self._player_preferences_active(screen)
+        ):
             return ordered
         points = self.opponent_points(screen)
         known = [(points[index], index) for index in ordered if points[index] is not None]
@@ -915,12 +1025,51 @@ class ArenaStateMachine:
         return self._pc_rules
 
     def free_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
-        return find_free_refresh_confirm(
+        match = find_free_refresh_confirm(
             screen,
             self.templates.refresh_title,
             self.templates.refresh_free,
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
+        )
+        if not self.templates.shared_only:
+            return match
+        if match is None:
+            if self._refresh_popup_title(screen) is None or confirm_text_template(
+                screen, self.templates.refresh_free, _FREE_REFRESH_OFFER_REGION,
+                "免费", self._REFERENCE_SIZE,
+            ) is None:
+                return None
+            match = confirm_text_template(
+                screen, self.templates.refresh_confirm, _FREE_REFRESH_CONFIRM_REGION,
+                "确认", self._REFERENCE_SIZE,
+            )
+        if match is None or not _enabled_green_confirm(screen, match.center):
+            return None
+        return match
+
+    def _refresh_popup_title(self, screen: np.ndarray) -> Match | None:
+        return confirm_text_template(
+            screen, self.templates.refresh_title, _FREE_REFRESH_TITLE_REGION,
+            "更新交战对手", self._REFERENCE_SIZE,
+        )
+
+    def _shared_refresh_popup_visible(self, screen: np.ndarray) -> bool:
+        # 单标题相似度只能阻断背景输入，确认免费刷新仍须用文字和按钮证据。
+        return self.templates.shared_only and find_template(
+            screen, self.templates.refresh_title, 0.80,
+            region=_FREE_REFRESH_TITLE_REGION, reference_size=self._REFERENCE_SIZE,
+            mode=MATCH_MODE_SMOOTH,
+        ) is not None
+
+    def _rank_promotion_match(self, screen: np.ndarray, *, close_hint: bool = False) -> Match | None:
+        return find_rank_promotion_confirm(
+            screen,
+            self.templates.rank_promotion_arrow,
+            self.templates.rank_confirm,
+            self._THRESHOLDS["rank_promotion_arrow"],
+            close_hint=self.templates.rank_close_hint if close_hint else None,
+            shared_only=self.templates.shared_only,
         )
 
     def paid_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
@@ -950,10 +1099,11 @@ class ArenaStateMachine:
         if state == ArenaState.SELECTED:
             challenge = self._locate(screen, "challenge")
             list_ready = self._locate(screen, "list_ready")
-            return classify_arena_selected_scores(
+            selected = classify_arena_selected_scores(
                 challenge.score if challenge is not None else None,
                 list_ready.score if list_ready is not None else None,
             ) is EvidenceState.SAFE
+            return selected and not self._shared_refresh_popup_visible(screen)
         if state == ArenaState.TEAM:
             normal_start = self._locate(screen, "battle_start")
             return observe_pre_battle(
@@ -961,14 +1111,14 @@ class ArenaStateMachine:
                 screen,
                 normal_start=normal_start,
             ).mode is not PreBattleMode.UNKNOWN
-        return self._visible(screen, self._STATE_TEMPLATE[state])
+        return self._visible(screen, self._STATE_TEMPLATE[state]) and not (
+            state == ArenaState.LIST and self._shared_refresh_popup_visible(screen)
+        )
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
         if action.name in ("select-skystone-offer", "purchase-skystone-ticket"):
             # 来源仍在 = 旗帜购买弹窗未关闭；此时不可重复执行不可逆的购买。
-            return self._visible(screen, "no_ticket") or (
-                self.templates.pc and self._visible(screen, "purchase_cancel")
-            )
+            return self._ticket_popup_visible(screen)
         if action.name == "purchase-friendship-ticket":
             # ⚠️ 来源仍在 = 购买事务未完成，不是「no_ticket + 报价 + 按钮」三者齐备。
             # 2026-11-26 二次验收：PC 真机帧 `ticket_purchase_popup_pc_live_20261101`
@@ -981,6 +1131,8 @@ class ArenaStateMachine:
                 screen, "purchase_cancel"
             )
             return popup_evidence or (
+                self.templates.shared_only and self._ticket_popup_visible(screen)
+            ) or (
                 self._visible(screen, "no_ticket")
                 and self._visible(screen, "friendship_ticket_offer")
                 and self._visible(screen, "ticket_purchase_button")
@@ -996,12 +1148,7 @@ class ArenaStateMachine:
         if action.name == "confirm-result":
             return self._visible(screen, "confirm")
         if action.name == "confirm-rank":
-            return find_rank_promotion_confirm(
-                screen,
-                self.templates.rank_promotion_arrow,
-                self.templates.rank_confirm,
-                self._THRESHOLDS["rank_promotion_arrow"],
-            ) is not None
+            return self._rank_promotion_match(screen) is not None
         if action.source_state is None:
             return False
         return self.is_in_state(screen, action.source_state)
@@ -1030,12 +1177,7 @@ class ArenaStateMachine:
         if action.name == "confirm-result":
             if self.is_in_state(screen, ArenaState.LIST):
                 return ArenaState.LIST
-            if find_rank_promotion_confirm(
-                screen,
-                self.templates.rank_promotion_arrow,
-                self.templates.rank_confirm,
-                self._THRESHOLDS["rank_promotion_arrow"],
-            ) is not None:
+            if self._rank_promotion_match(screen) is not None:
                 return ArenaState.CONFIRMING
             return None
         if action.name == "confirm-rank":
@@ -1165,6 +1307,19 @@ class ArenaStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
+        ticket_popup_visible = self._ticket_popup_visible(screen)
+        if self.templates.shared_only and not ticket_popup_visible:
+            rank_confirm = self._rank_promotion_match(screen)
+            if rank_confirm is not None:
+                return BattleObservation(
+                    pre_battle_visible=False,
+                    battle_visible=False,
+                    result_visible=False,
+                    frame_valid=valid_game_frame(screen),
+                    auto_state=AutoBattleState.UNKNOWN,
+                    allowed_action=("confirm-vs", rank_confirm.center),
+                    auto_evidence="前景=段位确认（晋级箭头与可用确认键）",
+                )
         start = self._locate(screen, "battle_start")
         pre_battle = observe_pre_battle(
             self.templates.quick_battle,
@@ -1187,14 +1342,6 @@ class ArenaStateMachine:
         if resolved is not controls:
             auto_evidence += " 来源=右上角自动关闭图标"
         result = self._locate(screen, "confirm")
-        no_ticket = self._locate(screen, "no_ticket")
-        # 「购买旗帜」弹窗的兜底指示：「取消」按钮是 UI 控件，与段位/报价无关，
-        # 在 PC 多版弹窗渲染下比标题文字更稳（两版「购买旗帜」字形渲染差，单一
-        # no_ticket 图覆盖不全）。标题或取消按钮任一命中即算弹窗在场。
-        purchase_cancel = (
-            self._locate(screen, "purchase_cancel") if self.templates.pc else None
-        )
-        ticket_popup_visible = no_ticket is not None or purchase_cancel is not None
         # VS 段位确认页（PC 独有）：点完「战斗开始」后、真正进战斗前的一道拦截页。
         # 与购买弹窗同类，都是"战前拦截"，交给监督点掉即可；模拟器无此模板 → 整段跳过。
         vs_confirm = None
@@ -1253,19 +1400,19 @@ class ArenaStateMachine:
         )
 
     def next_action(self, screen: np.ndarray) -> Action:
+        if self.state in (ArenaState.LIST, ArenaState.SELECTED) and self._shared_refresh_popup_visible(screen):
+            raise RuntimeError("「更新交战对手」确认窗仍在，等待当前刷新流程处理")
         # 购买旗帜弹窗：旗帜耗尽时由游戏弹出，压在「队伍选择」(TEAM) 或战斗前 (BATTLE)
         # 之上。必须优先于状态分派处理，否则会去点被弹窗遮住、变灰不可用的「战斗开始」
         # 而卡死。弹窗在场 = 标题(no_ticket) 或「取消」按钮(purchase_cancel) 任一命中
         # （PC 多版渲染下后者更稳）。能确认廉价（友情点/绿叶）报价才买；否则按资源耗尽
         # 优雅停止（落到 _close_out 用「取消」关掉弹窗再回家），避免误扣钻石。
         ticket_popup = self.state in (ArenaState.TEAM, ArenaState.BATTLE) and (
-            self._visible(screen, "no_ticket")
-            or (
-                self.templates.pc
-                and self._visible(screen, "purchase_cancel")
-            )
+            self._ticket_popup_visible(screen)
         )
         if ticket_popup:
+            if self.templates.shared_only and _confirmed_purchase_cancel(screen, self.templates) is None:
+                raise TicketExhausted("旗帜购买弹窗前景证据不足，停止购旗")
             if self.ticket_mode == "skystone":
                 # 右侧报价必须带选中框的独立证据；缺图、超上限、证据不全一律收工，
                 # 不退回友情点分支把资源花在没授权的选项上。
@@ -1330,13 +1477,7 @@ class ArenaStateMachine:
                     target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
                     reason="结果确认按钮仍在，等待列表或段位弹窗",
                 )
-            rank_confirm = find_rank_promotion_confirm(
-                screen,
-                self.templates.rank_promotion_arrow,
-                self.templates.rank_confirm,
-                self._THRESHOLDS["rank_promotion_arrow"],
-                close_hint=self.templates.rank_close_hint,
-            )
+            rank_confirm = self._rank_promotion_match(screen, close_hint=True)
             if rank_confirm is not None:
                 return Action(
                     name="confirm-rank",
@@ -1407,6 +1548,10 @@ class ArenaStateMachine:
             on_npc = self._on_npc_page(screen)
             if not self._npc_tab_checked and on_npc != wants_npc:
                 self._npc_tab_checked = True
+                # 只要发生过页签切换，就不把玩家偏好当成对 NPC 页也生效：
+                # 显式切到 NPC 时助手本身就在 NPC 页；尝试切回玩家页时，
+                # 结算日可能点不动而留在 NPC 页，保守起见这一轮都按原顺序挑。
+                self._npc_fallback = True
                 if wants_npc:
                     return Action(
                         name="switch-to-npc-tab",
@@ -1475,6 +1620,7 @@ class ArenaStateMachine:
             self._cycle_pending,
             # 试算那一趟会把「已看过页签」记上，不还回去的话真跑时就不再切页签了。
             self._npc_tab_checked,
+            self._npc_fallback,
             self.weekly_reward_checked,
             set(self.battle_kinds),
         )
@@ -1488,6 +1634,7 @@ class ArenaStateMachine:
                 self._selected_opponent,
                 self._cycle_pending,
                 self._npc_tab_checked,
+                self._npc_fallback,
                 self.weekly_reward_checked,
                 self.battle_kinds,
             ) = snapshot
@@ -1515,15 +1662,7 @@ def _rank_promotion_visible(
     两个锚点必须**同时**命中才算，单看任一锚点会被别处的高分骗到
     （`rank_confirm` 按钮本身在 `selected.png` 上就有 0.7048）。
     """
-    return (
-        find_rank_promotion_confirm(
-            screen,
-            machine.templates.rank_promotion_arrow,
-            machine.templates.rank_confirm,
-            machine._THRESHOLDS["rank_promotion_arrow"],
-        )
-        is not None
-    )
+    return machine._rank_promotion_match(screen) is not None
 
 
 def _resume_evidence_flags(
@@ -1575,6 +1714,8 @@ def detect_resume_state(
     这两步之间也互斥：结果页 confirm=1.0000 而晋级箭头完全不可见，
     段位弹窗上箭头=0.9993 而 confirm=0.1484。顺序按流程先后排（结果页在前）。
     """
+    if machine.templates.shared_only and machine._ticket_popup_visible(screen):
+        return None
     for state in _ARENA_RESUME_ORDER:
         if not machine.is_in_state(screen, state):
             continue
@@ -1648,6 +1789,8 @@ def detect_resume_point(
     已随用户「回家就是结束」的拍板整段删除）；这比老流程好：老流程在局内会一直卡在
     「未知画面等待唤醒」直到返回大厅预算耗尽，然后退出码 1。
     """
+    if machine.templates.shared_only and machine._ticket_popup_visible(screen):
+        return None
     if observed_page == ARENA_ENTRY_PAGE:
         return ResumePoint("竞技场模式选择", None, ARENA_ENTRY_PAGE)
     found = detect_resume_state(machine, screen)
@@ -1808,6 +1951,10 @@ class ArenaRunner(TransactionalRunnerBase):
 
             返回的是**有序列表**，行数可能少于入参（被否掉的那些）。
             """
+            # 玩家偏好只应用于玩家对战；显式 NPC、自动切换后的 NPC 页和切回玩家
+            # 失败的那轮都按原顺序挑人，不把英雄名单套到 NPC 固定阵容上。
+            if not self.machine._player_preferences_active(screen):
+                return list(safe)
             last = cache["screen"]
             if last is not None and np.array_equal(screen, last):
                 return cache["kept"]  # type: ignore[return-value]
@@ -1971,25 +2118,16 @@ class ArenaRunner(TransactionalRunnerBase):
 
         返回 True 表示「确实关掉了」（弹窗在、点了、画面已离开弹窗）；
         False 表示「本来就没弹窗」或「认不出 / 点了没反应」。
-        **不抛异常**：这是收尾的最后一步，失败不该改退出码，交给上层记日志。
+        普通失败交给上层记日志；已确认全局弹窗但无关闭点时停止收尾，保留现场。
         """
         try:
             screen = self.runtime.capture()
+        except SharedNoticeCloseUnconfirmed:
+            raise
         except Exception:  # noqa: BLE001 —— 收尾阶段不因读不到画面而中断
             return False
-        if not self._purchase_popup_visible(screen):
-            return False
-        try:
-            cancel = find_template(
-                screen,
-                self.machine.templates.purchase_cancel,
-                ARENA_THRESHOLDS["purchase_cancel"],
-                region=ARENA_REGIONS["purchase_cancel"],
-                reference_size=ARENA_REFERENCE_SIZE,
-            )
-        except (AttributeError, TypeError):  # 打桩环境（MagicMock）下的兜底
-            return False
-        if cancel is None:  # 理论上不可达（刚判过双锚点），防御性兜底
+        cancel = self._purchase_popup_cancel(screen)
+        if cancel is None:
             return False
         self.runtime.log(
             f"模式=竞技场 收尾=关闭购买弹窗 动作=dismiss-purchase "
@@ -2002,9 +2140,17 @@ class ArenaRunner(TransactionalRunnerBase):
             self.sleep(self.poll_seconds)
             try:
                 screen = self.runtime.capture()
+            except SharedNoticeCloseUnconfirmed:
+                raise
             except Exception:  # noqa: BLE001
                 return False
-            if not self._purchase_popup_visible(screen):
+            still_visible = (
+                self.machine._ticket_popup_visible(screen)
+                if isinstance(self.machine.templates, ArenaTemplates)
+                and self.machine.templates.shared_only
+                else self._purchase_popup_cancel(screen) is not None
+            )
+            if not still_visible:
                 self.runtime.log("模式=竞技场 收尾=购买弹窗已关闭 状态=人已退回对手列表")
                 return True
         self.runtime.log(
@@ -2012,7 +2158,7 @@ class ArenaRunner(TransactionalRunnerBase):
         )
         return False
 
-    def _purchase_popup_visible(self, screen: np.ndarray) -> bool:
+    def _purchase_popup_cancel(self, screen: np.ndarray) -> Match | None:
         """「购买旗帜」弹窗在不在 —— **双锚点**，且**不经过状态机的 ``_visible``**。
 
         ⚠️ 为什么自己调 matcher 而不走 ``machine._visible``：收尾路径会被各种测试
@@ -2029,33 +2175,16 @@ class ArenaRunner(TransactionalRunnerBase):
             title = templates.purchase_title
             cancel = templates.purchase_cancel
         except AttributeError:
-            return False
+            return None
         # ⚠️ 三个输入都必须是真数组才能量：测试里常把 runtime / machine 打成
         # ``MagicMock``，那时 ``capture()`` 返回的也是 MagicMock，直接喂给
         # ``find_template`` 会在 ``abs(scale_x - scale_y)`` 上抛 TypeError。
         # 收尾是加分动作，量不出来就当「不在弹窗上」，绝不能让它把收尾整个炸掉。
         if not isinstance(screen, np.ndarray):
-            return False
+            return None
         if not isinstance(title, np.ndarray) or not isinstance(cancel, np.ndarray):
-            return False
-        return bool(
-            find_template(
-                screen,
-                title,
-                ARENA_THRESHOLDS["purchase_title"],
-                region=ARENA_REGIONS["purchase_title"],
-                reference_size=ARENA_REFERENCE_SIZE,
-            )
-            is not None
-            and find_template(
-                screen,
-                cancel,
-                ARENA_THRESHOLDS["purchase_cancel"],
-                region=ARENA_REGIONS["purchase_cancel"],
-                reference_size=ARENA_REFERENCE_SIZE,
-            )
-            is not None
-        )
+            return None
+        return _confirmed_purchase_cancel(screen, templates)
 
     def _close_out(self) -> None:
         """收尾回首页 —— 比基类多一步前置动作（关购买弹窗），其余交给基类。
@@ -2171,7 +2300,11 @@ class ArenaRunner(TransactionalRunnerBase):
             "模式=竞技场 开局=接力 页面=战斗中 "
             "动作=交由战斗监督等待结算 说明=本局非本进程开启"
         )
-        self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
+        self._run_committed_battle(
+            cycle=self.machine.completed_cycles + 1,
+            # 本局不是本进程点开的 ⇒ 只监督，不给开战确认授权。
+            authorize_battle_confirm=False,
+        )
 
     def run(self, max_cycles: int | None = None) -> int:
         state_started = self.now()
@@ -2209,6 +2342,9 @@ class ArenaRunner(TransactionalRunnerBase):
             except PurchaseReceiptUnclear:
                 # 购买已提交、回执未明：这是要人工对账的现场，绝不当成「页面超时」
                 # 继续下一轮（那会再次生成购票动作、重复提交）。直接穿透，保留弹窗。
+                raise
+            except SharedNoticeCloseUnconfirmed:
+                # 前景尚未安全关闭，停止输入并让编排保留现场。
                 raise
             except TicketExhausted as error:
                 diagnostic = None

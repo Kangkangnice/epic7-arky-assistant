@@ -2999,10 +2999,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         ② 在「一般」标签**被选中**的页（模拟器 ``battle_menu`` 帧）上不得过阈 ——
            否则会误点已经停在那里的标签、把状态机带偏（排他性）。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3030,10 +3030,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
 
         这条测试钉住：PC 支线故事真机帧必须 ``observe() == "fodder_side_story"``。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3050,10 +3050,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         两张图互为候选（任一张过阈即命中、取最高分），阈值与区域都不变。
         全库 517 帧扫描：除支线故事页外最高 0.6024，零冒牌。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3071,10 +3071,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         分别只有 0.7378 / 0.8515（阈 0.90）；而 01:59 那批帧用旧图是 1.0000。
         ⇒ 两套渲染都得留着，补第三张候选、阈值不动。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3095,10 +3095,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         所以绝不能被 ``side_story_special_book`` 认成支线故事页。全库扫描已确认该主页帧
         对 ``side_story_special_book`` 不过阈。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3119,10 +3119,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
 
         这条测试钉住：月光剧场主页帧 ``observe()`` 绝不能是 ``"tower_home"``。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3136,10 +3136,10 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         ``observe()`` 必须是 ``"tower_home"`` —— 证明这枚证伪第二维没有把真月塔主页一起误杀
         （修复 tower_home 冒牌时最容易犯的错就是「调阈值把真月塔页也弄丢」）。
         """
-        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
-            build_navigation_templates(resolve_template_dir(TEMPLATES, "pc")),
+            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
@@ -3808,3 +3808,37 @@ def test_white_text_candidates_click_the_text_center_not_the_template_middle():
     sanctuary = navigator._locate(shifted, "lobby_sanctuary", 0.82)
     assert sanctuary is not None
     assert sanctuary.center[1] == 364, sanctuary.center
+
+
+def test_shared_backend_lobby_entry_points_agree_on_existing_layouts():
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    anchors = ("lobby_side_story", "lobby_battle", "lobby_sanctuary")
+    for backend in ("emulator", "pc"):
+        root = resolve_template_dir(TEMPLATES, backend)
+        navigator = Epic7Navigator(
+            build_navigation_templates(root),
+            Runtime(lambda: fixture("lobby"), lambda point: None),
+            template_root=root,
+        )
+        for name, centers in (
+            ("lobby", ((1808, 440), (1819, 537), (85, 339))),
+            ("lobby_menu_items_missing_20261121", ((1807, 440), (1818, 538), (83, 364))),
+        ):
+            screen = fixture(name)
+            assert navigator.observe(screen).name == "lobby"
+            for anchor, expected in zip(anchors, centers, strict=True):
+                match = navigator._locate(screen, anchor)
+                assert match is not None, (backend, name, anchor)
+                assert all(abs(actual - target) <= 6 for actual, target in
+                           zip(match.center, expected, strict=True)), (backend, name, anchor)
+
+        locked = fixture("lobby_no_newstory_badge_live_20261122")
+        assert navigator.observe(locked).name == "lobby"
+        assert navigator._locate(locked, "lobby_side_story") is None
+        assert navigator._locate(locked, "lobby_battle") is not None
+
+        covered = fixture("quick_menu_over_lobby")
+        assert navigator.observe(covered).name == "quick_menu"
+        assert navigator._locate(covered, "lobby_side_story") is None
+        assert navigator._locate(covered, "lobby_battle") is None

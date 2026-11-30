@@ -155,6 +155,31 @@ def test_worker_forwards_pc_input_mode_via_cli_and_env(tmp_path):
     assert options["env"][PC_INPUT_ENV] == "background"
 
 
+def test_worker_passes_countdown_reminder_off_only_when_disabled(tmp_path):
+    """界面关掉「游戏提醒」⇒ 命令行带 ``--countdown-reminder off``；开着不传。"""
+    calls = []
+    worker = WorkerController(
+        repo_parent=tmp_path,
+        popen=lambda command, **kwargs: calls.append((command, kwargs))
+        or FakeProcess(),
+    )
+
+    worker.start(RunRequest(("story",), {"story": 1}, countdown_reminder=False))
+    worker.join_reader()
+    off_command = calls[0][0]
+    assert off_command[off_command.index("--countdown-reminder") + 1] == "off"
+
+    calls.clear()
+    default_worker = WorkerController(
+        repo_parent=tmp_path,
+        popen=lambda command, **kwargs: calls.append((command, kwargs))
+        or FakeProcess(),
+    )
+    default_worker.start(RunRequest(("story",), {"story": 1}))
+    default_worker.join_reader()
+    assert "--countdown-reminder" not in calls[0][0]
+
+
 def test_worker_defaults_to_background(tmp_path):
     calls = []
     worker = WorkerController(

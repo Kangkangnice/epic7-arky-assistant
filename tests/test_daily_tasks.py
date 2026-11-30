@@ -512,6 +512,48 @@ def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
     assert len(report.outcomes) == 1
 
 
+def test_shared_notice_with_unconfirmed_close_stops_the_batch():
+    from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
+
+    attempted = []
+
+    def run_mode(**kwargs):
+        attempted.append(kwargs["spec"].name)
+        raise SharedNoticeCloseUnconfirmed("变更日期的关闭标签无法确认")
+
+    report = run_daily_tasks(
+        selected=("world_boss", "sanctuary"),
+        dry_run=False,
+        run_mode=run_mode,
+        build_probe=lambda: pytest.fail("关闭点未确认时不得执行段间返回"),
+        inspect=lambda: pytest.fail("关闭点未确认时不得执行巡检"),
+    )
+
+    assert attempted == ["world_boss"]
+    assert [outcome.status for outcome in report.outcomes] == ["failed"]
+    assert report.aborted_reason is not None
+    assert "关闭标签无法确认" in report.aborted_reason
+
+
+def test_shared_notice_during_closeout_preserves_completed_work_and_stops_batch():
+    from auto_game_unified.main import RunResult
+
+    report = run_daily_tasks(
+        selected=("world_boss", "sanctuary"),
+        dry_run=False,
+        run_mode=lambda **_: RunResult(
+            completed_cycles=1, closeout_warning="关闭标签无法确认", closeout_aborted=True,
+        ),
+        build_probe=lambda: pytest.fail("收尾被前景弹窗阻断后不得返回"),
+        inspect=lambda: pytest.fail("收尾被前景弹窗阻断后不得巡检"),
+    )
+
+    assert len(report.outcomes) == 1
+    assert report.outcomes[0].cycles == 1
+    assert report.outcomes[0].closeout_warning == "关闭标签无法确认"
+    assert report.aborted_reason is not None
+
+
 def test_run_daily_tasks_fills_cycles_time_and_outcome():
     class FakeResult:
         completed_cycles = 3
@@ -1169,6 +1211,110 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     assert exit_code == 0
 
 
+def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from auto_game_unified import main as main_module
+
+    runtime = MagicMock()
+    monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
+    monkeypatch.setattr(main_module, "_build_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(main_module, "_notify_daily", lambda **kwargs: None)
+    monkeypatch.setattr(main_module, "read_account", lambda _: None)
+    # 24 小时闸默认读真实数据目录里的那份读数：开发者机器上「刚好过了 24 小时」
+    # 才会放行，跨天一到就变成「本次跳过」而红。这例只验后端接线，把闸拨成放行。
+    monkeypatch.setattr(main_module, "recent_reading_note", lambda account="": None)
+    inspect_countdown = MagicMock()
+    monkeypatch.setattr(main_module, "inspect_side_story_countdown", inspect_countdown)
+
+    def fake_daily(**kwargs):
+        _, navigator = kwargs["build_probe"]()
+        assert navigator.templates.shared_only
+        runtime.set_capture_guard.assert_called_once()
+        kwargs["inspect"]()
+        inspect_countdown.assert_called_once_with(window_backend="pc", stop_file=None)
+        return DailyReport()
+
+    monkeypatch.setattr(main_module, "run_daily_tasks", fake_daily)
+    assert main_module._run_daily(main_module.parse_args([
+        "--daily", "--daily-tasks", "world_boss", "--window-backend", "pc",
+    ])) == 0
+
+
+def test_daily_run_passes_no_inspect_when_the_reminder_is_off(monkeypatch, capsys):
+    """界面「游戏提醒」关掉 ⇒ 整轮连收尾巡检都不排（省掉重新组装窗口的时间）。"""
+
+    from auto_game_unified import main as main_module
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        main_module,
+        "run_daily_tasks",
+        lambda **kwargs: captured.update(kwargs) or DailyReport(),
+    )
+    monkeypatch.setattr(main_module, "_notify_daily", lambda **kwargs: None)
+
+    code = main_module._run_daily(main_module.parse_args([
+        "--daily", "--daily-tasks", "arena", "--live", "--confirm", "RUN",
+        "--countdown-reminder", "off",
+    ]))
+
+    assert code == 0
+    assert captured["inspect"] is None
+    assert "不执行收尾巡检" in capsys.readouterr().out
+
+
+def test_the_24h_gate_skips_a_recent_reading_without_building_any_probe(monkeypatch):
+    """不满 24 小时 ⇒ 直接报上次读数，连巡检入口都不进（那才是真的省时间）。"""
+
+    from unittest.mock import MagicMock
+
+    from auto_game_unified import main as main_module
+
+    monkeypatch.setattr(main_module, "current_account", lambda: "康康626")
+    monkeypatch.setattr(main_module, "current_rank", lambda: "S.Rank.20")
+    monkeypatch.setattr(
+        main_module,
+        "recent_reading_note",
+        lambda account="": "剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）",
+    )
+    inspect_countdown = MagicMock()
+    monkeypatch.setattr(main_module, "inspect_side_story_countdown", inspect_countdown)
+
+    payload = main_module._inspect_countdown_with_interval(
+        window_backend="emulator", stop_file=None
+    )
+
+    assert payload == {
+        "account": "康康626",
+        "rank": "S.Rank.20",
+        "skipped": "剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）",
+    }
+    inspect_countdown.assert_not_called()
+
+
+def test_the_24h_gate_lets_a_stale_reading_through(monkeypatch):
+    from auto_game_unified import main as main_module
+
+    seen: dict[str, object] = {}
+
+    def fake_inspect(**kwargs):
+        seen.update(kwargs)
+        return {"days": 3, "hours": 1}
+
+    monkeypatch.setattr(main_module, "current_account", lambda: "康康626")
+    monkeypatch.setattr(main_module, "current_rank", lambda: "S.Rank.20")
+    monkeypatch.setattr(main_module, "recent_reading_note", lambda account="": None)
+    monkeypatch.setattr(main_module, "inspect_side_story_countdown", fake_inspect)
+
+    payload = main_module._inspect_countdown_with_interval(
+        window_backend="pc", stop_file=None
+    )
+
+    assert payload == {"days": 3, "hours": 1}
+    assert seen == {"window_backend": "pc", "stop_file": None}
+
+
 def test_run_daily_exit_codes(monkeypatch):
     from auto_game_unified import main as main_module
 
@@ -1445,6 +1591,51 @@ def test_inspect_reporting_nothing_is_a_miss_not_a_zero():
     assert report.countdown_note == "支线刷新倒计时：未读取（页面未显示倒计时信息）"
 
 
+def test_inspect_note_carries_minutes_without_dropping_them():
+    """2026-11-29 实跑：剩余不足一天时读数是「N分」，汇总行不许丢分钟。"""
+
+    report = _run_with_inspect(
+        lambda: {"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}
+    )
+
+    assert report.countdown_note == "支线刷新倒计时：剩余 11 天 51 分"
+    assert report.result_lines()[-1] == "支线刷新倒计时：剩余 11 天 51 分"
+
+
+def test_inspect_note_keeps_the_badge_next_to_minutes():
+    report = _run_with_inspect(
+        lambda: {
+            "days": 11,
+            "minutes": 51,
+            "raw": "剩余 11天 51分",
+            "moonlight_free": True,
+        }
+    )
+
+    assert report.countdown_note == (
+        "支线刷新倒计时：剩余 11 天 51 分｜月光剧场免费已更新"
+    )
+
+
+def test_inspect_note_reports_a_skipped_reading_without_prefixing_it_twice():
+    """24 小时内已读过 ⇒ 巡检替身只回一句「本次跳过」，汇总行原样带出。"""
+
+    report = _run_with_inspect(
+        lambda: {
+            "account": "康康626",
+            "rank": "S.Rank.20",
+            "skipped": "剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）",
+        }
+    )
+
+    assert report.countdown_note == (
+        "支线刷新倒计时：剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）"
+    )
+    assert report.account == "康康626"
+    assert report.account_rank == "S.Rank.20"
+    assert report.any_failed is False
+
+
 def test_inspect_countdown_ended_is_reported_as_ended_not_as_a_miss():
     """结束态（左下角「开启其他支线故事」）⇒ 如实写「本期已到期，可开启新支线」。
 
@@ -1595,10 +1786,13 @@ def test_countdown_inspect_returns_none_when_nothing_was_read(monkeypatch, tmp_p
     assert countdown_module.load_countdown() is None
 
 
-def test_countdown_inspect_ended_does_not_write_a_zero_reading(monkeypatch, tmp_path):
-    """结束态：把「已到期」带回汇总，但**不覆盖**上次读到的倒计时文件。
+def test_countdown_inspect_ended_saves_an_ended_marker_not_a_fake_zero(
+    monkeypatch, tmp_path
+):
+    """结束态：带回汇总并落盘一个 **没有天数** 的 ended 标记。
 
-    结束态没有天数；写 0 天 0 小时会把便签变成假读数，覆掉上一份真实数据。
+    先前的写法是「不碰文件」，但那样底部提醒永远看不到「已到期」（文件里还是
+    上一期的天数）。这里守住两条：存了 ``ended``，且绝不出现 days=0 的假读数。
     """
 
     from auto_game_unified import main as main_module
@@ -1627,7 +1821,10 @@ def test_countdown_inspect_ended_does_not_write_a_zero_reading(monkeypatch, tmp_
 
     assert payload["ended"] is True
     assert "days" not in payload and "hours" not in payload
-    assert countdown_module.load_countdown() is None
+    saved = countdown_module.load_countdown()
+    assert saved is not None
+    assert saved["ended"] is True
+    assert "days" not in saved and "hours" not in saved, "结束态不许写 0 天"
 
 
 def test_countdown_inspect_closeout_stop_preserves_prior_outcomes(monkeypatch):

@@ -1,4 +1,4 @@
-"""企鹅批量购买（``penguin_purchase``）的循环决策层。
+"""企鹅购买（``penguin_purchase``）的循环决策层。
 
 业务流程（2026-11-15 用户口述定稿）：
 
@@ -453,7 +453,7 @@ def detect_resume_point(
 
 
 class PenguinPurchaseRunner(ModeRunnerBase):
-    """企鹅批量购买 Runner。主循环协议见 ``ModeRunnerBase``。"""
+    """企鹅购买 Runner。主循环协议见 ``ModeRunnerBase``。"""
 
     _MODE_LABEL = ROUTE_LABEL
     _REQUIRE_TRANSITION_CONTRACT = True

@@ -11,6 +11,7 @@ from unittest import mock
 from auto_game_unified.games.epic7 import moonlight_theater as mt
 
 import numpy as np
+import pytest
 
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     MAX_SWEEP_LEFT_STEPS,
@@ -28,7 +29,7 @@ from auto_game_unified.games.epic7.moonlight_theater import (
     MoonlightStateMachine,
     build_moonlight_templates,
 )
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.tests.fixture_images import iter_named_frames
 
 FIXTURES = (
@@ -93,6 +94,9 @@ class PageTests(unittest.TestCase):
             # 2026-10-24 15:10 事故现场：这个剧场的分集页左上角是**亮蓝天**，
             # 旧返回键模板（带深黑背景）只有 0.6046。
             "episode_bright": MoonlightState.EPISODE,
+            # 2026-11-29 06:48 现场：剧场「没落大地」第 9~15 集全部 ✓ 完成，
+            # 没有免费额度也没有门票，程序照样入场点观览、白看了一遍剧情。
+            "episode_done": MoonlightState.EPISODE,
             "guide": MoonlightState.GUIDE,
             "story": MoonlightState.STORY,
             "story_b": MoonlightState.STORY,
@@ -285,6 +289,36 @@ class EpisodeTests(unittest.TestCase):
         probe = machine(MoonlightState.EPISODE)
         action = probe.next_action(load("episode_fresh"))
         self.assertEqual(action.name, "watch-episode")
+
+    def test_finished_episode_is_not_replayed(self) -> None:
+        """已完成的集可以**免费重看** ⇒ 没额度没门票时点观览会白看一遍剧情。
+
+        2026-11-29 06:48 真机现场（``episode_done.png``）：剧场「没落大地」第 9~15
+        集全部 ✓ 完成，本周免费额度与门票都没有，程序照样入场 → 点观览 → 把看过
+        的剧情又点了一遍字幕，回分集页还被记成「完成观览 1 幕」。
+        判据是**选中框里的绿勾**（完成 838~865、其余 0~11，见 evidence 实测表）。
+        """
+        probe = machine(MoonlightState.EPISODE)
+        probe._current_poster = "poster-done"
+        action = probe.next_action(load("episode_done"))
+        self.assertEqual(action.name, "skip-finished-episode")
+        self.assertEqual(action.target_pages, ("剧场选择页",))
+        self.assertEqual(
+            probe.completed_cycles, 0, "这一趟什么都没看，不能记成「完成一幕」"
+        )
+        self.assertIn(
+            "poster-done", probe._skip_posters, "回列表后不许再进这个剧场"
+        )
+
+    def test_finished_episode_is_stable_across_frames(self) -> None:
+        """多帧验证：同一张已完成的分集页问三次，结论必须每次都一样（不许时好时坏）。"""
+        probe = machine(MoonlightState.EPISODE)
+        frame = load("episode_done")
+        names = []
+        for _ in range(3):
+            action = probe.next_action(frame)
+            names.append(action.name)
+        self.assertEqual(names, ["skip-finished-episode"] * 3)
 
     def test_claimable_reward_wins_over_watching(self) -> None:
         probe = machine(MoonlightState.EPISODE)
@@ -641,6 +675,7 @@ class TransitionExitTests(unittest.TestCase):
         "close-reward": {"分集页", "剧场选择页"},
         "leave-theater": {"剧场选择页"},
         "abandon-theater": {"剧场选择页"},
+        "skip-finished-episode": {"剧场选择页"},
         "cancel-purchase": {"分集页", "剧场选择页"},
         "cancel-ticket": {"分集页", "剧场选择页"},
         "accept-ticket": {"观览指南弹窗", "剧情页", "战斗中"},
@@ -654,6 +689,7 @@ class TransitionExitTests(unittest.TestCase):
             ("list_no_free", None),
             ("episode_fresh", None),
             ("episode_reward", None),
+            ("episode_done", None),
             ("guide", None),
             ("story", None),
             ("clear", None),
@@ -1397,9 +1433,113 @@ def pc_load(name: str) -> np.ndarray:
 def pc_machine(state: MoonlightState = MoonlightState.ENTRY) -> MoonlightStateMachine:
     """PC 后端专用：真模板 + PC 覆盖图。"""
     return MoonlightStateMachine(
-        build_moonlight_templates(resolve_template_dir(TEMPLATES, "pc")),
+        build_moonlight_templates(TemplateDir(TEMPLATES, "pc")),
         initial_state=state,
     )
+
+
+def shared_pc_machine(monkeypatch) -> MoonlightStateMachine:
+    root = resolve_template_dir(TEMPLATES, "pc")
+    return MoonlightStateMachine(root)
+
+
+def test_shared_pc_episode_uses_the_visible_watch_button(monkeypatch):
+    probe = shared_pc_machine(monkeypatch)
+    cases = (
+        ("episode_list_pc_20261104", (1210, 1039)),
+        ("episode_page_pc_20261105", (1255, 1039)),
+        ("episode_page_pc_20261106", (1262, 1050)),
+    )
+    for fixture, (x, y) in cases:
+        frame = pc_load(fixture)
+        assert probe.observe_page(frame) is MoonlightState.EPISODE, fixture
+        action = probe.next_action(frame)
+        assert action is not None and action.name == "watch-episode", fixture
+        assert abs(action.point[0] - x) <= 10 and abs(action.point[1] - y) <= 10, fixture
+
+
+def test_shared_pc_cannot_watch_a_covered_episode(monkeypatch):
+    probe = shared_pc_machine(monkeypatch)
+    frame = pc_load("use_ticket_pc_20261106").copy()
+    # 遮住弹窗标题，保留底层仍能读出的「进行观览」和被遮挡的返回箭头。
+    frame[185:325, 770:1150] = 0
+
+    assert probe.observe_page(frame) is not MoonlightState.EPISODE
+    assert probe.next_action(frame) is None
+
+
+def test_shared_pc_confirms_only_an_identified_ticket_use_dialog(monkeypatch):
+    probe = shared_pc_machine(monkeypatch)
+    gold_purchase = load("purchase")
+    ticket = pc_load("use_ticket_pc_20261106")
+
+    assert probe.observe_page(gold_purchase) is MoonlightState.PURCHASE
+    cancel_purchase = probe.next_action(gold_purchase)
+    assert cancel_purchase is not None and cancel_purchase.name == "cancel-purchase"
+    assert cancel_purchase.point[0] < 940
+
+    probe = shared_pc_machine(monkeypatch)
+    assert probe.observe_page(ticket) is MoonlightState.USE_TICKET
+    use = probe.next_action(ticket)
+    assert use is not None and use.name == "accept-ticket"
+    assert abs(use.point[0] - 1108) <= 10 and abs(use.point[1] - 839) <= 10
+    assert probe.observe_page(pc_load("story_dark_pc_20261106")) is MoonlightState.STORY
+
+    probe.must_leave = True
+    cancel_ticket = probe.next_action(ticket)
+    assert cancel_ticket is not None and cancel_ticket.name == "cancel-ticket"
+    assert cancel_ticket.point[0] < 940
+
+
+def test_shared_pc_refuses_a_gray_ticket_confirm_button(monkeypatch):
+    import cv2
+
+    probe = shared_pc_machine(monkeypatch)
+    frame = pc_load("use_ticket_pc_20261106").copy()
+    x, y, width, height = probe.templates.evidence.atom("ticket_confirm").region
+    button = frame[y:y + height, x:x + width]
+    button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    assert probe.observe_page(frame) is MoonlightState.USE_TICKET
+
+    action = probe.next_action(frame)
+
+    assert action is not None and action.name == "cancel-ticket"
+    assert action.point[0] < 940
+
+
+def test_shared_pc_waits_for_ticket_receipt_without_resubmitting(monkeypatch):
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+
+    runtime = FakeRuntime([pc_load("use_ticket_pc_20261106")], step=10.0)
+    runner = MoonlightRunner(
+        shared_pc_machine(monkeypatch), runtime, sleep=lambda _: None, poll_seconds=0,
+    )
+
+    with pytest.raises(PurchaseReceiptUnclear, match="门票"):
+        runner.run()
+
+    assert [name for _, name in runtime.clicks] == ["accept-ticket"]
+
+
+def test_shared_pc_runner_releases_ticket_guard_when_story_lands(monkeypatch):
+    ticket = pc_load("use_ticket_pc_20261106")
+    story = pc_load("story_hud_pc_20261106")
+    # 先回放 PC 用票及进入剧情，再用现有领奖样本覆盖原收尾链路。
+    def frames():
+        yield ticket
+        yield ticket
+        yield story
+        yield story
+        yield from _script("episode_reward", "reward_popup", "episode_claimed")
+
+    runtime = FakeRuntime(frames())
+    runner = MoonlightRunner(
+        shared_pc_machine(monkeypatch), runtime, sleep=lambda _: None, poll_seconds=0,
+    )
+
+    assert runner.run(max_cycles=1) == 1
+    assert [name for _, name in runtime.clicks].count("accept-ticket") == 1
+    assert any(name.startswith("advance-story") for _, name in runtime.clicks)
 
 
 class PcEpisodePageTests(unittest.TestCase):

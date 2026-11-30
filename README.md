@@ -8,7 +8,8 @@
 
 让重复的日常交给亚卡，把游戏的乐趣留给自己。
 
-[![Windows](https://img.shields.io/badge/platform-Windows-blue)](https://github.com/Kangkangnice/epic7-arky-assistant/releases)
+[![Release](https://img.shields.io/github/v/release/Kangkangnice/epic7-arky-assistant?label=release)](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)
+[![Windows](https://img.shields.io/badge/platform-Windows-blue)](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
@@ -17,7 +18,9 @@
 
 </div>
 
-亚卡助手是一款免费开源的《第七史诗》自动化助手，支持 PC 客户端与安卓模拟器，帮助玩家轻松处理日常任务、资源获取、剧情推进及重复养成操作。
+亚卡助手 · 免费开源的《第七史诗》自动化脚本，支持 PC 客户端与安卓模拟器，轻松完成日常任务与资源刷取。
+
+作为面向《第七史诗》的自动脚本与自动化助手，亚卡把重复的日常交给程序，把游戏的乐趣留给自己。
 
 ## 项目特色
 
@@ -61,7 +64,7 @@
 
 ### 下载与运行
 
-在 [GitHub Releases](https://github.com/Kangkangnice/epic7-arky-assistant/releases) 下载免安装版，完整解压后运行 `ArkyAssistant.exe`。
+在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP，完整解压后双击目录内的 `ArkyAssistant.exe` 即可运行，无需安装。PC 客户端与安卓模拟器共用同一个软件包。
 
 <details>
 <summary>从源码运行（适合有 Python 基础的用户）</summary>
@@ -81,19 +84,15 @@ py -3.13 -m venv auto_game_unified\.venv
 
 ### 使用方法
 
-1. 启动游戏并进入大厅，打开亚卡助手。
-2. 选择对应客户端，点击「检测环境」。
-3. 勾选任务，按需调整执行顺序、次数及设置。
-4. 点击「开始任务」，即可自动执行。
+启动游戏并进入大厅后打开亚卡助手，选择运行环境并点击「检测环境」，勾选任务后点击「开始任务」即可自动执行。运行异常时点击「安全停止」或**长按 `P` 键约 0.8 秒**停止。
 
-运行环境为 64 位 Windows 10 / 11，游戏使用简体中文，仅支持单开。模拟器需启用 ADB 并保持 1920 × 1080（横屏）。切换客户端后需重新检测环境。特殊任务的启动页面及详细设置见[使用手册](docs/USER_GUIDE.md)。
+运行环境、各任务的启动页面、设置项及常见问题详见[使用手册](docs/USER_GUIDE.md)。
 
 ## 使用须知
 
-- 开始前请确认任务设置及资源消耗上限，尤其是涉及购买、合成、装备整理等操作的任务。首次使用建议先小范围试跑。
-- 运行异常或发现操作不符合预期时，请点击「安全停止」或**长按 `P` 键**（约 0.8 秒触发，避免打字误触），核对游戏状态后再继续。
-
-刷书签的刷新次数默认是 0，仍会扫描当前货架并按设置使用金币购买目标商品。遇到扣费或回执不明时，先安全停止并核对游戏内余额和商品状态。详见[刷书签消费与对账](docs/USER_GUIDE.md#刷书签消费与对账)。
+- 目前模拟器端相对成熟，PC 客户端仍在持续优化中。
+- 本项目免费开源，请合理使用，相关风险由使用者自行承担。
+- 详细操作说明、环境配置及常见问题请参阅[使用手册](docs/USER_GUIDE.md)。
 
 ## 帮助与反馈
 

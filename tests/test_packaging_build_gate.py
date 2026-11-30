@@ -39,7 +39,7 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
 
     assert build.main() == 0
 
-    assert (dist / "ArkyAssistant-v0.1.0-win-x64.zip").is_file()
+    assert (dist / f"ArkyAssistant-v{build.product_version()}-win-x64.zip").is_file()
     assert not stale_zip.exists()
     assert not stale_installer.exists()
     assert evidence.read_bytes() == b"old"

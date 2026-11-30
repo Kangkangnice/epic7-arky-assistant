@@ -1464,6 +1464,98 @@ class HeroListDecisionTests(unittest.TestCase):
         self.assertFalse(m.filter_verified)
 
 
+class StarGradeGuardTests(unittest.TestCase):
+    """2026-11-29：传送流程结束后游戏会把列表筛选清空，列表里混进四星。
+
+    现场表现：传送英雄退出选择页后，列表不再只有三星；原逻辑默认「列表只剩
+    三星」，会把带红点的四星英雄拿去刻印合成（吃材料、不可逆）。
+    修法：进刻印之前先数左侧名称行的星级，不是三星就翻下一张。
+    """
+
+    @staticmethod
+    def four_star_list_frame():
+        """四星 + 红点 + 英雄信息页的整帧（现场没有这种帧，按真实像素拼）。
+
+        星级条带取自 ``epic7_global/tutorial_skip_emulator_live_20261122.png``
+        的真实四星英雄（维多丽卡，教学页），其余判据（刻印按钮、红点、详情内容）
+        取自真实三星列表帧。两段像素都是实拍，拼接只影响英雄名称，不影响星级。
+        """
+        base = fixture("list_reddot").copy()
+        source = cv2.imread(
+            str(
+                ROOT
+                / "tests/fixtures/epic7_global/tutorial_skip_emulator_live_20261122.png"
+            )
+        )
+        four_star = cv2.cvtColor(source, cv2.COLOR_BGR2RGB)
+        x, y, w, h = HeroSynthStateMachine._STAR_STRIP_ZONE
+        base[y : y + h, x : x + w] = four_star[y : y + h, x : x + w]
+        return base
+
+    def test_three_star_list_frames_measure_as_three(self):
+        m = machine()
+        for name in (
+            "list_reddot",
+            "list_grey_3s",
+            "list_grey_3s_light",
+            "list_grey_3s_reddot",
+            "list_unfiltered",
+        ):
+            self.assertEqual(3, m._star_grade(fixture(name)), name)
+
+    def test_four_star_frame_measures_as_four(self):
+        m = machine()
+        self.assertEqual(4, m._star_grade(self.four_star_list_frame()))
+
+    def test_six_star_list_frames_measure_as_six(self):
+        m = machine()
+        for name in ("list_no_reddot", "list_end_of_cards"):
+            self.assertEqual(6, m._star_grade(fixture(name)), name)
+
+    def test_pc_merged_star_strip_still_measures_as_three(self):
+        """PC 客户端整排星星粘成一个色块，跨度口径仍要数出三星。"""
+        m = HeroSynthStateMachine(
+            build_hero_templates(TemplateDir(TEMPLATES, "pc"))
+        )
+        raw = cv2.imread(
+            str(ROOT / "tests/fixtures/epic7_hero_pc/list_reddot_pc_live_20261108.png")
+        )
+        self.assertEqual(3, m._star_grade(cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)))
+
+    def test_non_hero_pages_do_not_report_a_grade(self):
+        """筛选面板、传送页没有星级条带，判据不许凭空编一个星级出来。"""
+        m = machine()
+        for name in ("filter_open", "transmit_select", "reward_popup"):
+            self.assertIsNone(m._star_grade(fixture(name)), name)
+
+    def test_four_star_hero_with_red_dot_is_skipped_not_imprinted(self):
+        m = machine(verify_filter=True)
+        action = m.next_action(self.four_star_list_frame())
+
+        self.assertIsNotNone(action)
+        self.assertTrue(action.name.startswith("next_card"), action.name)
+        self.assertIn("4星", action.reason)
+        self.assertIn("跳过", action.reason)
+
+    def test_four_star_frame_would_have_imprinted_without_the_star_guard(self):
+        """反例：不看星级时同一帧会进刻印 —— 这就是修复前的行为。"""
+        m = machine(verify_filter=True)
+        with patch.object(m, "_star_grade", return_value=3):
+            action = m.next_action(self.four_star_list_frame())
+        self.assertEqual("open_imprint", action.name)
+
+    def test_three_star_hero_with_red_dot_still_opens_imprint(self):
+        m = machine(verify_filter=True)
+        action = m.next_action(fixture("list_reddot"))
+        self.assertEqual("open_imprint", action.name)
+
+    def test_unreadable_star_grade_blocks_imprint(self):
+        """星级读不出来就不点：合成吃材料，宁可等超时留证也不猜着点。"""
+        m = machine(verify_filter=True)
+        with patch.object(m, "_star_grade", return_value=None):
+            self.assertIsNone(m.next_action(fixture("list_reddot")))
+
+
 class HeroListTransitionTests(unittest.TestCase):
     def test_open_imprint_retries_while_hero_list_remains(self):
         m = machine(verify_filter=True)

@@ -7,7 +7,7 @@
 平台只决定**去哪个目录取图**，别的什么都不决定。
 
 这组用例守三件事：
-1. 覆盖 / 回落规则本身（``pc/`` 里有图就用它，没有就用共享图）；
+1. 正常入口使用共享图，历史覆盖图仍可用于离线回放；
 2. ``.name`` / ``.parent`` 必须还原到共享目录 —— 业务代码靠 ``.name`` 认路线，
    靠 ``.parent`` 跨路线取图，退化成纯 ``Path`` 或变成 ``"pc"`` 都会出真错；
 3. 业务代码里不许再长出门槛分叉（``PC_THRESHOLD_OVERRIDES`` / ``thresholds_for``）。
@@ -46,9 +46,32 @@ def test_emulator_never_reads_the_pc_subdir(tmp_path):
     assert directory.backend == "emulator"
 
 
-def test_pc_prefers_the_override_and_falls_back_per_file(tmp_path):
+def test_pc_shared_run_keeps_backend_but_uses_shared_templates(tmp_path):
     story = _story_layout(tmp_path)
-    directory = resolve_template_dir(story, "pc")
+
+    root = resolve_template_dir(tmp_path, "pc")
+    assert root.backend == "pc"
+    assert (root / "story" / "skip.png") == story / "skip.png"
+    assert ((root / "story").parent / "story/skip.png") == story / "skip.png"
+    assert resolve_template(root / "story", "skip.png", "pc") == story / "skip.png"
+
+
+def test_pc_shared_run_rejects_an_explicit_override(tmp_path):
+    import pytest
+
+    from auto_game_unified.games.epic7.hero_vision_pc import load_pc_red_dot_template
+
+    _story_layout(tmp_path)
+    root = resolve_template_dir(tmp_path, "pc")
+    with pytest.raises(FileNotFoundError, match="PC"):
+        root / "story/pc/skip.png"
+    with pytest.raises(FileNotFoundError, match="PC"):
+        load_pc_red_dot_template(root)
+
+
+def test_legacy_pc_replay_prefers_the_override_and_falls_back_per_file(tmp_path):
+    story = _story_layout(tmp_path)
+    directory = TemplateDir(story, "pc")
 
     # 有 PC 图 ⇒ 用 PC 图。
     assert (directory / "skip.png") == story / PC_SUBDIR / "skip.png"
@@ -74,8 +97,7 @@ def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
 
     assert directory.name == "story"
     assert str(directory) == str(story)
-    # 覆盖只发生在「取图」这一步：解析出的文件路径确实在 pc/ 下 …
-    assert str(overridden.parent) == str(story / PC_SUBDIR)
+    assert overridden.parent == story
     # … 但目录对象自己仍然代表共享目录。
     assert str(directory.parent) == str(tmp_path)
 
@@ -85,8 +107,7 @@ def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
     assert sibling.name == "arena"
 
 
-def test_subdirectories_keep_the_override_alive(tmp_path):
-    """``root / "hero"`` 之后再拼文件名，覆盖能力不能断（英雄合成走这条路）。"""
+def test_subdirectories_preserve_the_shared_policy(tmp_path):
     (tmp_path / "hero" / PC_SUBDIR).mkdir(parents=True)
     (tmp_path / "hero" / "filter_button.png").write_bytes(b"shared")
     (tmp_path / "hero" / PC_SUBDIR / "filter_button.png").write_bytes(b"pc")
@@ -95,7 +116,7 @@ def test_subdirectories_keep_the_override_alive(tmp_path):
 
     assert isinstance(hero, TemplateDir)
     assert hero.name == "hero"
-    assert (hero / "filter_button.png").read_bytes() == b"pc"
+    assert (hero / "filter_button.png").read_bytes() == b"shared"
 
     # 子目录里没放的图照样回落。
     (tmp_path / "hero" / "rating_sss.png").write_bytes(b"shared")
@@ -105,9 +126,7 @@ def test_subdirectories_keep_the_override_alive(tmp_path):
 def test_resolve_template_agrees_with_the_directory_rule(tmp_path):
     story = _story_layout(tmp_path)
 
-    assert resolve_template(story, "skip.png", "pc") == (
-        story / PC_SUBDIR / "skip.png"
-    )
+    assert resolve_template(story, "skip.png", "pc") == story / "skip.png"
     assert resolve_template(story, "select_team.png", "pc") == (
         story / "select_team.png"
     )
@@ -553,9 +572,9 @@ def test_real_template_root_only_has_the_reviewed_pc_overrides():
     # 没被覆盖的锚点，两边解析到同一张图
     assert shared / "story" / "skip.png" == pc / "story" / "skip.png"
     assert shared / "arena" / "battle_start.png" == pc / "arena" / "battle_start.png"
-    # 被覆盖的，PC 端要真的指到 pc/ 那一份
+    # 正常入口对仍有磁盘覆盖图的锚点也使用共享图。
     assert pc / "story" / "stamina_popup.png" == (
-        REAL_ROOT / "story" / "pc" / "stamina_popup.png"
+        REAL_ROOT / "story" / "stamina_popup.png"
     )
 
 

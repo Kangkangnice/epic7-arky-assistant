@@ -62,6 +62,10 @@ class BattleConfig:
     black_seconds: float = 45
     allowed_action_retry_seconds: float = 3
     allowed_action_failure_seconds: float = 15
+    # 这一条 allowed_action 是不是「开始战斗」本身（狗粮由监督器代点的那一颗）。
+    # 只有**真的点下去那一刻**才创建开战授权 —— 监督器刚接手、候选动作刚认出来时
+    # 画面上若残留旧确认框，那不是这一局的动作，点掉就是替用户白打一场。
+    allowed_action_starts_battle: bool = False
     heartbeat_seconds: float = 30
     # 一场战斗里「自动开关点开之后又被关掉」最多容忍几次。超过就判定是游戏侧行为，
     # 不再拨开关（继续监督到结算），免得整场都在自动/手动之间来回跳。
@@ -360,6 +364,14 @@ class BattleSupervisor:
                             f"阶段={phase} 动作={action_name} "
                             f"尝试={allowed_action_clicks}/4"
                         )
+                        # 授权开在**真正输入**这里，不是刚认出候选动作/刚移交时：
+                        # 监督器代点开战的那一下之前，残留确认框不属于这一局。
+                        if self.config.allowed_action_starts_battle:
+                            note = getattr(
+                                self.runtime, "note_battle_entry_committed", None
+                            )
+                            if callable(note):
+                                note(True)
                         self.runtime.click(action_point, action_name)
                         allowed_action_clicked_at = current
                         business_at = current

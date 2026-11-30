@@ -8,6 +8,7 @@ from __future__ import annotations
 import subprocess
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -103,9 +104,20 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         with self.assertRaisesRegex(EmulatorNotFound, "多个正在运行第七史诗"):
             discover_game_device(Path("adb.exe"), runner=runner)
 
+    def test_same_game_pid_in_different_emulators_is_not_deduplicated(self):
+        def runner(_adb, args):
+            if args == ["devices"]:
+                return _result(b"a\tdevice\nb\tdevice\n")
+            if "boot_id" in args[-1]:
+                return _result(args[1].encode())
+            return _result(b"111\n")
+
+        with self.assertRaisesRegex(EmulatorNotFound, "多个正在运行第七史诗"):
+            discover_game_device(Path("adb.exe"), runner=runner)
+
     def test_no_game_running_raises_with_actionable_message(self):
         with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
-            discover_game_device(Path("adb.exe"), runner=lambda _a, _args, **_kw: _result(b"List of devices attached\n"))
+            discover_game_device(Path("adb.exe"), runner=lambda _a, args: _result(b"online\tdevice\n" if args == ["devices"] else b""))
 
     def test_offline_device_is_repaired_automatically(self):
         steps = [
@@ -149,18 +161,59 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         self.assertNotIn(["kill-server"], calls)
         self.assertNotIn(["start-server"], calls)
 
-    def test_empty_device_list_does_not_touch_adb_service(self):
+    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
+    def test_empty_device_list_does_not_touch_adb_service(self, _process_iter):
         calls: list[list[str]] = []
 
         def runner(_adb, args, **_kwargs):
             calls.append(args)
             return _result(b"List of devices attached\n")
 
-        with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
+        with self.assertRaisesRegex(EmulatorNotFound, "ADB 未连接到安卓设备"):
             discover_game_device(Path("adb.exe"), runner=runner)
         self.assertEqual([["devices"]], calls)
 
-    def test_offline_devices_get_specific_hint(self):
+    @patch("auto_game_unified.core.emulator_adb.psutil.net_connections")
+    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter")
+    def test_reconnects_two_emulators_on_their_actual_local_ports(self, process_iter, net_connections):
+        process_iter.return_value = [
+            SimpleNamespace(pid=11, info={"name": "MuMuNxDevice.exe"}),
+            SimpleNamespace(pid=22, info={"name": "LdVBoxHeadless.exe"}),
+            SimpleNamespace(pid=33, info={"name": "unrelated.exe"}),
+        ]
+        net_connections.return_value = [
+            SimpleNamespace(pid=pid, status=status, laddr=SimpleNamespace(ip=ip, port=port))
+            for pid, status, ip, port in [
+                (11, "LISTEN", "127.0.0.1", 16390),
+                (22, "LISTEN", "127.0.0.1", 5567),
+                (11, "ESTABLISHED", "127.0.0.1", 49000),
+                (22, "LISTEN", "192.168.1.5", 5569),
+                (33, "LISTEN", "127.0.0.1", 5555),
+            ]
+        ]
+        ld, mumu = "127.0.0.1:5567", "127.0.0.1:16390"
+        steps = [
+            (["devices"], _result(b"List of devices attached\n")),
+            (["connect", ld], _result(b"connected\n")),
+            (["connect", mumu], _result(b"connected\n")),
+            (["devices"], _result(f"{ld}\tdevice\n{mumu}\tdevice\n".encode())),
+            (["-s", ld, "shell", "pidof", GAME_PACKAGE], _result()),
+            (["-s", mumu, "shell", "pidof", GAME_PACKAGE], _result(b"1943\n")),
+        ]
+
+        def runner(_adb, args):
+            expected, response = steps.pop(0)
+            self.assertEqual(expected, args)
+            return response
+
+        self.assertEqual(
+            AdbDeviceSpec(serial=mumu, game_pid=1943),
+            discover_game_device(Path("adb.exe"), runner=runner),
+        )
+        self.assertEqual([], steps)
+
+    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
+    def test_offline_devices_get_specific_hint(self, _process_iter):
         calls: list[list[str]] = []
 
         def runner(_adb, args, **_kwargs):

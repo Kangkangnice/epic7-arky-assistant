@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
     find_arena_rank_reward_close,
     find_battle_record_close,
+    find_battle_start_confirm,
     find_weekly_rank_start_close,
     find_weekly_rank_select_action,
     find_friend_request_cancel,
@@ -35,6 +37,7 @@ from auto_game_unified.games.epic7.global_popups import (
     find_worldboss_support_reward_close,
     load_arena_rank_reward_templates,
     load_battle_record_templates,
+    load_battle_start_confirm_templates,
     load_weekly_rank_start_templates,
     load_weekly_rank_select_templates,
     load_friend_request_templates,
@@ -60,7 +63,11 @@ from auto_game_unified.games.epic7.global_popups import (
     load_worldboss_support_reward_templates,
 )
 from auto_game_unified.core.runtime import ManualStop, Runtime
-from auto_game_unified.games.epic7.template_paths import TemplateDir
+from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.template_paths import (
+    TemplateDir,
+    resolve_template_dir,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -672,11 +679,11 @@ def test_pc_knights_signin_popup_needs_pc_cover_templates():
 
     反向验证两头都要在：PC 覆盖图必须命中，共享层模板必须在同一帧上落空。
     """
-    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.games.epic7.template_paths import TemplateDir
 
     popup = _world_boss_screen("knights_signin_popup_pc_live_20261108.png")
     pc_templates = load_knights_signin_templates(
-        resolve_template_dir(NAVIGATION_TEMPLATES, "pc")
+        TemplateDir(NAVIGATION_TEMPLATES, "pc")
     )
     match = find_knights_signin_close(
         popup, pc_templates.title, pc_templates.close
@@ -2591,15 +2598,16 @@ def test_guard_closes_the_bag_full_popup_and_records_the_stop():
     assert any("弹出=装备背包已满" in line for line in logs)
 
 
-# ── 卡死兜底：陌生弹窗「点击关闭」（2026-11-22）──────────────────────────────────
+# ── 队尾兜底：未知弹窗「点击关闭」（2026-11-22 加，2026-11-30 进守卫）─────────
 #
-# 判据不排他（那行灰字 515 张夹具里 22 张过 0.85，全是弹窗），所以只许在
-# 「认不出画面、即将超时」时由 Runner 显式调用，绝不进每帧守卫的常规链。
-# 下面三条钉住：正例能点、正常业务页不点、一帧内只点一次由 Runner 侧保证。
+# 判据本身不排他（那行灰字 515 张夹具里 22 张过 0.85，全是弹窗），它能进每帧
+# 守卫靠的是位置与预算：**排在 27 种登记弹窗之后**、连续两帧稳定才点、只给 2 次。
+# 下面几条钉住：正例能点、正常业务页不点、2 次还在就按「已尝试清理未成功」收工、
+# 月光剧场可以把这一档整体关掉。
 
 
-def _unknown_close_guard(screens, clicks, logs, clock):
-    """只装配兜底所需的最小守卫：worldboss 那张「点击关闭」模板。"""
+def _unknown_close_guard(clock):
+    """只装配队尾兜底所需的最小守卫：worldboss 那张「点击关闭」模板。"""
     return Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES),
         worldboss_support_reward_templates=load_worldboss_support_reward_templates(
@@ -2675,44 +2683,70 @@ def test_generic_click_close_point_lands_on_the_arrow_not_the_label(fixture):
     assert 880 <= match.center[1] <= 895, f"落点不在箭头开关上：{match.center}"
 
 
-def test_guard_dismiss_helper_clicks_once_and_reports():
-    """守卫的显式兜底方法：命中就点一次、记日志，返回 True。"""
-    screen = load_screen("unregistered_click_close_live_20261122.png")
-    clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(lambda: screen, clicks.append, monotonic=clock.now, emit=logs.append)
-    guard = _unknown_close_guard([screen], clicks, logs, clock)
-    runtime.set_capture_guard(guard)
+def test_unknown_popup_is_dismissed_when_nothing_else_matches():
+    """队尾兜底：前面的登记弹窗全落空 ⇒ 认成 unknown_popup 并点掉。
 
-    assert runtime.try_dismiss_unknown_popup(screen) is True
-    assert len(clicks) == 1
-    assert 820 <= clicks[0][0] <= 1100 and 760 <= clicks[0][1] <= 920
-    assert any("兜底=陌生弹窗点击关闭" in line for line in logs)
-
-
-def test_guard_dismiss_helper_noop_on_normal_frame():
-    """正常页调用兜底也不动手 —— 时机门之外再加一层像素门。"""
-    screen = np.asarray(
+    2026-11-30 用户拍板：从「Runner 超时前的显式调用」改成守卫匹配链的最后一档。
+    这里用「带 ∨ 箭头的那条陌生通知」当正例，点完画面换成正常业务页 ⇒ 守卫返回。
+    """
+    popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
+    normal = np.asarray(
         Image.open(STORY_FIXTURES / "battle_auto_on_live_20260809.png").convert("RGB")
     )
+    screens = iter([popup, popup, normal])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(lambda: screen, clicks.append, monotonic=clock.now, emit=logs.append)
-    runtime.set_capture_guard(_unknown_close_guard([screen], clicks, logs, clock))
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
+    )
+    runtime.set_capture_guard(_unknown_close_guard(clock))
+    # 兜底默认关闭（路线自己的奖励弹窗也命中那行灰字）：用例显式打开。
+    runtime.note_unknown_popup_allowed(True)
 
-    assert runtime.try_dismiss_unknown_popup(screen) is False
+    received = runtime.capture()
+
+    assert np.array_equal(received, normal)
+    assert len(clicks) == 1, clicks
+    # 落点在箭头开关上（文字行 y≈834，箭头 y≈887）。
+    assert 880 <= clicks[0][1] <= 895, clicks
+    assert any("动作=dismiss-unknown-popup" in line for line in logs)
+
+
+def test_unknown_popup_does_not_fire_on_normal_business_pages():
+    """反向护栏：正常业务页（战斗 / 关卡 / 世界首领主页 / 断线弹窗）一次都不点。
+
+    这条是「兜底能进每帧守卫」的前提 —— 那行灰字不排他，全靠「正常页没有它」。
+    """
+    normal = np.asarray(
+        Image.open(STORY_FIXTURES / "battle_auto_on_live_20260809.png").convert("RGB")
+    )
+    screens = iter([normal, normal, normal])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
+    )
+    runtime.set_capture_guard(_unknown_close_guard(clock))
+    # 兜底默认关闭（路线自己的奖励弹窗也命中那行灰字）：用例显式打开。
+    runtime.note_unknown_popup_allowed(True)
+
+    runtime.capture()
+
     assert clicks == []
 
 
-def test_guard_dismiss_helper_noop_without_worldboss_template():
+def test_unknown_popup_skipped_without_worldboss_template():
     """没装配 worldboss 模板时（如某些后端）整段跳过，行为与改动前一致。"""
-    screen = load_screen("unregistered_click_close_live_20261122.png")
+    popup = load_screen("unregistered_click_close_live_20261122.png")
+    screens = iter([popup, popup])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(lambda: screen, clicks.append, monotonic=clock.now, emit=logs.append)
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
+    )
     runtime.set_capture_guard(
         Epic7GlobalPopupGuard(
             load_network_reconnect_templates(TEMPLATES),
@@ -2721,5 +2755,458 @@ def test_guard_dismiss_helper_noop_without_worldboss_template():
             poll_seconds=0.1,
         )
     )
-    assert runtime.try_dismiss_unknown_popup(screen) is False
+
+    runtime.capture()
+
     assert clicks == []
+
+
+def test_unknown_popup_gives_up_after_two_clicks():
+    """点 2 次还在 ⇒ 抛「已尝试清理未成功」，不再继续点（预算就是 2）。
+
+    这是「封锁类弹窗」的收口：点掉也没用的时候，不能变成点-撞-点的死循环，
+    要让整条路线按失败收工，并把口径写进异常文案。
+    """
+    popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
+    screens = iter([popup] * 6)
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
+    )
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            worldboss_support_reward_templates=load_worldboss_support_reward_templates(
+                NAVIGATION_TEMPLATES
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+            retry_interval_seconds=0.0,
+            failure_seconds=0.0,
+        )
+    )
+    runtime.note_unknown_popup_allowed(True)
+
+    with pytest.raises(RuntimeError, match="已尝试清理未成功"):
+        runtime.capture()
+
+    assert len(clicks) == 2, clicks
+
+
+def test_unknown_popup_can_be_switched_off_by_runtime():
+    """``unknown_popup_allowed=False``（月光剧场票提交窗口）⇒ 队尾兜底整段不参与。"""
+    popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
+    screens = iter([popup, popup, popup])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
+    )
+    runtime.set_capture_guard(_unknown_close_guard(clock))
+    runtime.note_unknown_popup_allowed(False)
+
+    runtime.capture()
+
+    assert clicks == []
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
+    """主线奖励帧必须留给主线读取：守卫不许抢在回执之前点掉它。
+
+    两端正常入口装配守卫，通用「点击关闭」那行灰字在奖励弹窗上也命中
+    （实测 0.8982），兜底默认开启时会把它当成 unknown_popup 关掉。
+    """
+    frame = np.asarray(Image.open(STORY_FIXTURES / "bonus_reward.png").convert("RGB"))[
+        :1132, :1982
+    ]
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: frame, clicks.append, monotonic=clock.now, emit=logs.append
+    )
+    root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root / "global"),
+        worldboss_support_reward_templates=load_worldboss_support_reward_templates(
+            root / "navigation"
+        ),
+        sleep=clock.sleep,
+        now=clock.now,
+        poll_seconds=0.1,
+    )
+    runtime.set_capture_guard(guard)
+
+    match, popup, _action, _label, _message = guard._find_popup(frame)
+    assert popup is None, f"奖励弹窗被兜底认成了 {popup}（{match}）"
+    assert np.array_equal(runtime.capture(), frame)
+    assert clicks == []
+
+
+# ──「战斗开始」确认弹窗（2026-11-29 游戏新增）──────────────────────────────
+#
+# 为什么它是全局弹窗而不是远征的一页：**只要点「开始战斗」就会弹**，远征、竞技场、
+# 塔、剧情、世界王当天第一次开打都会撞上。放进某条路线的状态机，其余路线每天各卡
+# 一次（等满 45 秒转场预算才报「未稳定进入战斗中」）。守卫挂在取画面那一层，每帧都过，
+# 包括等待转场的循环 —— 详见 `BattleStartConfirmTemplates` 的 docstring。
+
+EXPEDITION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_expedition"
+BATTLE_START_CONFIRM_FIXTURE = "battle_start_confirm_emulator_live_20261129.png"
+
+
+def test_battle_start_confirm_is_dismissed_from_the_never_again_button():
+    """点「不再显示」那一颗：三颗按钮结果不同，这是用户拍板的业务口径。"""
+    screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    templates = load_battle_start_confirm_templates(TEMPLATES)
+
+    match = find_battle_start_confirm(screen, templates)
+
+    assert match is not None
+    # 只要落在那颗按钮上就行（深灰胶囊 + 白字，实测中心 1274,849）。
+    assert 1100 <= match.center[0] <= 1450
+    assert 780 <= match.center[1] <= 920
+
+
+def test_battle_start_confirm_requires_both_anchors():
+    """标题与「不再显示」缺一都不动手：只认标题会在没弹窗的画面上点空白处。"""
+    screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    templates = load_battle_start_confirm_templates(TEMPLATES)
+
+    assert find_battle_start_confirm(
+        screen, replace(templates, title=None)
+    ) is None
+    assert find_battle_start_confirm(
+        screen, replace(templates, never_again=None)
+    ) is None
+
+
+def test_battle_start_confirm_rejects_the_team_page_underneath_it():
+    """队伍页右下角那颗绿色按钮上印的**也是**「战斗开始」。
+
+    这是本判据最容易翻车的地方：标题必须限定在弹窗中部，否则没弹窗的队伍页会被
+    认成弹窗，然后去点「不再显示」那个坐标（那里是别的东西）。
+
+    ⚠️ 队伍页是**所有战斗路线共用**的那一屏 —— 所以竞技场、主线、月塔的队伍页
+    一并过一遍，不能只验远征。
+    """
+    templates = load_battle_start_confirm_templates(TEMPLATES)
+
+    team_pages = [
+        EXPEDITION_FIXTURES / "team.png",
+        EXPEDITION_FIXTURES / "team_quick_battle_live_20260918.png",
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "team.png",
+        ROOT / "tests" / "fixtures" / "epic7_story" / "team.png",
+        ROOT / "tests" / "fixtures" / "epic7_story" / "team_live_20260917.png",
+        ROOT / "tests" / "fixtures" / "epic7_tower" / "team.png",
+    ]
+    checked = 0
+    for path in team_pages:
+        if not path.is_file():
+            continue
+        checked += 1
+        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        assert find_battle_start_confirm(screen, templates) is None, path.name
+    assert checked >= 4, "队伍页夹具没读到，别当成通过"
+
+
+def test_battle_start_confirm_rejects_every_other_expedition_page():
+    """全库远征夹具逐张过：只有那张弹窗自己命中，别的页面零误报。
+
+    反向保证的意义：「不再显示」点过一次之后，这一页当天就不再出现 —— 如果它会把
+    别的页面认成自己，那么当天剩下的每一场都会在错误的位置点一下。
+    """
+    templates = load_battle_start_confirm_templates(TEMPLATES)
+    hit = []
+    for path in sorted(EXPEDITION_FIXTURES.glob("*.png")):
+        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        if find_battle_start_confirm(screen, templates) is not None:
+            hit.append(path.name)
+
+    assert hit == []
+
+
+def test_global_guard_dismisses_battle_start_confirm():
+    """守卫消费掉这一层，然后交回底下的队伍页（业务看不到弹窗这一页）。
+
+    「不再显示」= 提交开战，所以只有**本轮已承诺开战**时才允许点它 ——
+    这里由 ``note_battle_entry_committed(True)`` 打开窗口，模拟真实战斗路线的移交段。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
+        :1132, :1982
+    ]
+    screens = iter([popup, popup, team])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens),
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                TEMPLATES
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+    runtime.note_battle_entry_committed(True)
+
+    received = runtime.capture()
+
+    assert np.array_equal(received, team)
+    assert len(clicks) == 1
+    assert any("动作=dismiss-battle-start-confirm" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_global_guard_never_starts_a_battle_outside_the_committed_window(backend):
+    """成就领取 / 只读巡检的首帧就是这层确认：两端守卫都必须一次都不点。
+
+    「不再显示」那颗按钮点下去就是提交开战 —— 没发出过开战动作的路线撞上这张
+    残留画面时，替用户白打一场比什么都不做更糟。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: popup,
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+
+    received = runtime.capture()
+
+    assert np.array_equal(received, popup)
+    assert clicks == []
+    assert not any("battle-start-confirm" in line for line in logs)
+
+
+def test_late_battle_start_confirm_is_not_submitted_again():
+    """合法开战点过一次之后，战斗结束再出现的同一层确认不许再提交。
+
+    窗口按「移交开始 → 监督返回」闭合：迟到的那一帧只说明画面还没换过去，
+    再点一次就是在已经开打的局上补一次开战。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
+        :1132, :1982
+    ]
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    screens = iter([popup, popup, team, popup, popup, popup])
+    runtime = Runtime(
+        lambda: next(screens),
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                TEMPLATES
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+
+    runtime.note_battle_entry_committed(True)
+    assert np.array_equal(runtime.capture(), team)
+    assert len(clicks) == 1
+
+    # 战斗打完（窗口关闭）之后，同一张确认帧又迟到地出现一次。
+    runtime.note_battle_entry_committed(False)
+    late = runtime.capture()
+
+    assert np.array_equal(late, popup)
+    assert len(clicks) == 1
+    assert sum("动作=dismiss-battle-start-confirm" in line for line in logs) == 1
+
+
+def test_the_battle_confirm_is_submitted_only_once_while_it_stays_visible():
+    """确认框一直不动时只许提交一次：点第二次是拿同一个坐标再提交一遍开战。
+
+    服务器回执慢、画面卡住的日子里，旧预算会连点 4 次「不再显示」——
+    第一下已经开打了，后三下落点早已不是那颗按钮。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: popup,
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                TEMPLATES
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+    runtime.note_battle_entry_committed(True)
+
+    # 画面始终不变 ⇒ 有界熔断（不是无限补点）。
+    with pytest.raises(RuntimeError):
+        runtime.capture()
+
+    assert sum("动作=dismiss-battle-start-confirm" in line for line in logs) == 1
+    assert len(clicks) == 1
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_next_battle_reopens_the_confirm_submission(backend):
+    """上一局关、下一局开之间一帧都没抓到，也要允许点下一次确认。
+
+    重置挂在开窗沿（Runtime.note_battle_entry_committed），不依赖守卫恰好采到
+    「授权关闭」那一帧。否则第二局会被当成第一局已提交，一直等到超时。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
+        :1132, :1982
+    ]
+    screens = iter([popup, popup, team, popup, popup, team])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens),
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+
+    runtime.note_battle_entry_committed(True)
+    assert np.array_equal(runtime.capture(), team)
+    assert len(clicks) == 1
+
+    # 关 → 开，中间没有任何抓帧。
+    runtime.note_battle_entry_committed(False)
+    runtime.note_battle_entry_committed(True)
+    assert np.array_equal(runtime.capture(), team)
+
+    assert len(clicks) == 2
+    assert sum("动作=dismiss-battle-start-confirm" in line for line in logs) == 2
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_battle_confirm_submission_survives_a_plain_frame(backend):
+    """同一次开战授权里「确认框 → 普通帧 → 确认框」也只提交一次。
+
+    提交记录按**本次开战操作**保存在守卫上，不是单次抓帧的局部变量；
+    中间夹一帧普通画面，不等于这是一道新的确认。
+    """
+    popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
+        :1132, :1982
+    ]
+    screens = iter([popup, popup, team, team, popup, popup, team])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens),
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=clock.sleep,
+            now=clock.now,
+            poll_seconds=0.1,
+        )
+    )
+    runtime.note_battle_entry_committed(True)
+
+    assert np.array_equal(runtime.capture(), team)
+    assert np.array_equal(runtime.capture(), team)
+    assert np.array_equal(runtime.capture(), team)
+
+    assert len(clicks) == 1
+    assert sum("动作=dismiss-battle-start-confirm" in line for line in logs) == 1
+
+
+class _HandoffWindowRunner(ModeRunnerBase):
+    """最小 Runner：只跑 ``_commit_battle``，用来核对窗口的开合时机。"""
+
+    _MODE_LABEL = "开战窗口测试"
+
+    def __init__(self, runtime: Runtime, seen: list[bool]) -> None:
+        super().__init__(machine=object(), runtime=runtime)
+        self._seen = seen
+
+    def _timeout_for(self, state) -> float:
+        return 1e9
+
+    def _run_committed_battle(self, *, cycle: int) -> None:
+        self._seen.append(self.runtime.battle_entry_committed)
+
+
+def test_the_battle_window_is_open_only_during_the_handoff():
+    """窗口的开关时机：移交战斗监督的那一段为真，前后都为假。
+
+    漏掉这一步的开窗口，守卫就退化成「谁撞上都点」；漏掉关窗口，打完一局后
+    迟到的确认会被再提交一次。
+    """
+    seen: list[bool] = []
+    runtime = Runtime(lambda: None, lambda point: None, emit=lambda _: None)
+    runner = _HandoffWindowRunner(runtime, seen)
+
+    assert runtime.battle_entry_committed is False
+    runner._commit_battle(cycle=1)
+
+    assert seen == [True]
+    assert runtime.battle_entry_committed is False

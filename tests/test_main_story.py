@@ -103,6 +103,9 @@ class MainStoryTests(unittest.TestCase):
                 # 游戏按时间自己弹的两条，主线 18:00 那次超时与 18:01 那次回首页失败
                 # 分别是它们。
                 date_change_templates = object()
+                # 2026-11-29：队伍页点「开始战斗」后新增的确认弹窗（第 27 类）。
+                # 归守卫而不是某条路线的一页 —— 所有战斗路线当天第一次开打都会撞上。
+                battle_start_confirm_templates = object()
                 login_reward_templates = object()
                 # 2026-11-05/06 接的两类（第 20/21 类）：
                 #   「骑士团活动」整屏页 —— PC 上 ESC 关不掉 ⇒ 回首页失败 ⇒ 整链中止。
@@ -211,6 +214,13 @@ class MainStoryTests(unittest.TestCase):
                             main_module,
                             "load_date_change_templates",
                             return_value=date_change_templates,
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            main_module,
+                            "load_battle_start_confirm_templates",
+                            return_value=battle_start_confirm_templates,
                         )
                     )
                     stack.enter_context(
@@ -351,6 +361,7 @@ class MainStoryTests(unittest.TestCase):
                     pet_gift_templates=pet_gift_templates,
                     web_network_error_templates=web_network_error_templates,
                     date_change_templates=date_change_templates,
+                    battle_start_confirm_templates=battle_start_confirm_templates,
                     login_reward_templates=login_reward_templates,
                     worldboss_support_reward_templates=(
                         worldboss_support_reward_templates
@@ -592,7 +603,7 @@ class MainStoryTests(unittest.TestCase):
         # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
         # 不再是「一律用共享模拟器模板」。
         self.assertIn(
-            "模板来源=templates（PC 专属图优先，缺图回落共享图）", output.getvalue()
+            "模板来源=templates（共享素材，PC 覆盖图已关闭）", output.getvalue()
         )
 
     def test_pc_run_uses_shared_template_root(self):
@@ -716,9 +727,11 @@ class MainStoryTests(unittest.TestCase):
             main_module.main(["--mode", "story", "--start-state", "list"])
 
     def test_live_run_requires_a_positive_cycle_limit(self):
+        # ⚠️ 样例不能再用主线：2026-11-29 起主线次数固定为「自动执行」，
+        # 不传 --max-cycles 也会自动填满，这一条就再也拦不到东西了。用远征。
         for arguments in (
-            ["--mode", "story", "--live", "--confirm", "RUN"],
-            ["--mode", "story", "--live", "--confirm", "RUN", "--max-cycles", "0"],
+            ["--mode", "expedition", "--live", "--confirm", "RUN"],
+            ["--mode", "expedition", "--live", "--confirm", "RUN", "--max-cycles", "0"],
         ):
             with self.subTest(arguments=arguments):
                 with self.assertRaisesRegex(SystemExit, "--max-cycles 为正数"):

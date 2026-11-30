@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import html
 from pathlib import Path
 import sys
 import threading
@@ -68,18 +69,28 @@ from qfluentwidgets import (
     StrongBodyLabel,
     SwitchButton,
     TitleLabel,
+    getFont,
+    isDarkTheme,
     setTheme,
     setThemeColor,
     Theme,
 )
 
 from auto_game_unified.core.autoclicker import AutoClicker
+from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKEND_LABELS,
+    GROUP_EMPHASIS,
+    NOTE_HEADING,
+    NOTICE_ITEMS,
     PRODUCT_VERSION,
+    ROUTE_EMPHASIS,
     STARTUP_HINTS,
+    USAGE_INTRO,
+    USAGE_ITEMS,
+    USAGE_TITLE,
     group_description,
     grouped_routes,
     route_by_name,
@@ -93,6 +104,9 @@ from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
 from auto_game_unified.desktop.preflight import (
+    PreflightReport,
+    PreflightStatus,
+    preflight_failure_hint,
     run_preflight,
     template_root_for_backend,
     validate_start_plan,
@@ -155,6 +169,30 @@ def _panel_title(text: str, parent: QWidget) -> StrongBodyLabel:
     return label
 
 
+def _detail_html(text: str, emphasis: tuple[str, ...] = ()) -> str:
+    """把纯文本说明转成带真实强调的富文本，保留分点与换行。
+
+    确认稿要求「注意事项」与不可逆风险真正加粗，而不是把 Markdown 星号原样
+    显示给玩家。加粗短语由 catalog 的数据给出，界面只负责渲染；尖括号等字符
+    先转义，避免说明文字里的符号破坏富文本。
+    """
+    phrases = tuple(phrase for phrase in emphasis if phrase)
+    lines: list[str] = []
+    for line in text.split("\n"):
+        escaped = html.escape(line)
+        if line.strip() == NOTE_HEADING:
+            lines.append(f"<b>{escaped}</b>")
+            continue
+        for phrase in phrases:
+            if phrase in line:
+                escaped = escaped.replace(
+                    html.escape(phrase), f"<b>{html.escape(phrase)}</b>"
+                )
+                break
+        lines.append(escaped)
+    return "<br>".join(lines)
+
+
 # ── 运行日志页：结论带与结果行的配色 ────────────────────────────────────────
 # 与 ``style.py`` 的调色板同源，只是这里要按状态取色，写成表比散落在各处的
 # ``setStyleSheet`` 更好核对。
@@ -210,6 +248,58 @@ _VERDICT_COLORS = {
     "awaiting_confirmation": "#f3c86d",
     "skipped": "#f3c86d",
 }
+
+
+class _ReminderLabel(QLabel):
+    """底部「完成后关机」那一行里的提醒：窄窗口下右侧省略，完整话留在悬停提示里。
+
+    动作栏右侧还有四个按钮，860 px 宽时留给这句的只有几十像素；直接给整句会让
+    「开始任务」被挤出窗口。省略不丢信息：``tooltip`` 里始终是完整文案。
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        # 与 BodyLabel 同一套字号（qfluentwidgets 的 BodyLabel 无法安全继承：
+        # 它的 ``__init__`` 用 singledispatch 重入自身，子类会被递归调用）。
+        self.setFont(getFont(14))
+        self._full_text = ""
+        self._alert = False
+        self.setMinimumWidth(0)
+
+    def set_reminder(self, text: str, alert: bool) -> None:
+        self._full_text = text
+        self._alert = alert
+        self.updateGeometry()
+        self._apply_style()
+        self.setToolTip(text)
+        self._apply_elide()
+
+    def _apply_style(self) -> None:
+        # 普通态跟 BodyLabel 一样用主题前景色（暗色主题是白色）；不加粗。
+        color = (
+            _TONE_COLORS["warning"]
+            if self._alert
+            else ("#ffffff" if isDarkTheme() else "#000000")
+        )
+        weight = " font-weight: 600;" if self._alert else ""
+        self.setStyleSheet(f"QLabel {{ color: {color};{weight} }}")
+
+    def sizeHint(self) -> QSize:  # noqa: N802 —— Qt 的命名
+        # 让布局按「完整文案」要位置：挤不下时按压出来的宽度省略（见 resizeEvent）。
+        return QSize(
+            self.fontMetrics().horizontalAdvance(self._full_text) + 2,
+            super().sizeHint().height(),
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 —— Qt 的命名
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def _apply_elide(self) -> None:
+        metrics = self.fontMetrics()
+        self.setText(
+            metrics.elidedText(self._full_text, Qt.ElideRight, max(1, self.width()))
+        )
 
 
 @dataclass(frozen=True)
@@ -328,10 +418,11 @@ class QtDesktopWindow(FluentWindow):
         self._log_expanded = True
         self._log_min_height = 250
         self._log_max_height = 285
-        # 说明卡当前显示的是哪条路线（None = 显示的是分组说明）。
+        # 说明卡当前显示的是哪条路线（None = 显示分组说明或全局使用说明）。
         # 切窗口后端时要靠它重算标题下面那行「这条能不能跑」。
         self._detail_mode: str | None = None
         self._detail_group: str | None = None
+        self._detail_usage = True
         self._suspend_events = False
         self._checking = False
         self._closing = False
@@ -389,7 +480,7 @@ class QtDesktopWindow(FluentWindow):
         self.floating.presentation_changed.connect(self._render_run)
         self._sync_from_controller()
         self._render_run()
-        self._show_group_detail(grouped_routes()[0][0])
+        self._show_usage_detail()
         # 上次跑完的结算留在存档里：打开软件就能看到，不用先跑一轮。
         if previous is not None and previous.last_run is not None:
             self._show_run_result(
@@ -460,7 +551,7 @@ class QtDesktopWindow(FluentWindow):
         self.sidebar_landscape = PixelBackground("sidebar", panel)
         self.sidebar_landscape.setFixedHeight(94)
         panel.bottomLayout.insertWidget(0, self.sidebar_landscape)
-        version = CaptionLabel("V6.14 · PIXEL", panel)
+        version = CaptionLabel(PRODUCT_VERSION, panel)
         version.setAlignment(Qt.AlignCenter)
         panel.bottomLayout.addWidget(version)
 
@@ -487,6 +578,7 @@ class QtDesktopWindow(FluentWindow):
         side = QVBoxLayout()
         side.setSpacing(10)
         self.plan_card = self._build_plan_card()
+        self.plan_card.setFixedHeight(146)
         side.addWidget(self.plan_card)
         side.addWidget(self._build_detail_card(), 1)
         middle.addLayout(side, 3)
@@ -513,10 +605,13 @@ class QtDesktopWindow(FluentWindow):
         self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
         title_row.addWidget(self.backend_combo)
 
-        self.status_label = BodyLabel("尚未执行环境检测。", card)
+        title_row.addStretch(1)
+        self.status_icon = _icon_label("pending", card, 16)
+        title_row.addWidget(self.status_icon)
+        self.status_label = BodyLabel("等待环境检测", card)
         self.status_label.setWordWrap(True)
         self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        title_row.addWidget(self.status_label, 1)
+        title_row.addWidget(self.status_label)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         title_row.addWidget(self.check_button)
@@ -533,6 +628,36 @@ class QtDesktopWindow(FluentWindow):
         layout.addWidget(self.update_label)
 
         return card
+
+    def _on_reminder_toggled(self, checked: bool) -> None:
+        if self._suspend_events:
+            return
+        self.controller.countdown_reminder = bool(checked)
+        self._save_session()
+        self._refresh_reminder()
+        self._append_log(
+            "已开启「游戏提醒」：任务结束后读取支线刷新倒计时与月光剧场免费状态"
+            "（同一账号 24 小时内只读一次）。"
+            if checked
+            else "已关闭「游戏提醒」：任务结束后不再读取支线刷新倒计时。"
+        )
+
+    def _refresh_reminder(self) -> None:
+        enabled = self.controller.countdown_reminder
+        self.reminder_switch.setChecked(enabled)
+        if not enabled:
+            self.reminder_label.set_reminder("提醒已关闭", False)
+            self.reminder_label.setToolTip(
+                "提醒已关闭。开启后任务结束会读取支线倒计时与月光剧场免费次数；"
+                "同一账号 24 小时内只读取一次。"
+            )
+            return
+        text, alert = compact_reminder()
+        # 只有支线到期才加粗换成警示黄；有免费次数等正常状态保持素色（见 _ReminderLabel）。
+        self.reminder_label.set_reminder(text, alert)
+        self.reminder_label.setToolTip(
+            f"{text}\n任务结束会读取一次；同一账号 24 小时内只读取一次。"
+        )
 
     def _build_route_scroll(self) -> QWidget:
         page = PixelPanel(self)
@@ -625,10 +750,16 @@ class QtDesktopWindow(FluentWindow):
         tile.setSpacing(2)
         box = CheckBox("", card)
         box.setAccessibleName(route.display_label)
+        box.setEnabled(route.selectable)
+        if not route.selectable:
+            box.setToolTip(route.disabled_hint)
         box.toggled.connect(lambda checked: self._on_route_toggled(mode, checked))
         box.clicked.connect(lambda: self._show_route_detail(mode))
         icon = brand.route_emblem(mode, card, size=27)
         title = _RouteTitle(route.display_label, card)
+        if not route.selectable:
+            title.caption.setStyleSheet("color: #8ea2bb;")
+            title.setToolTip(route.disabled_hint)
         title.clicked.connect(lambda: self._show_route_detail(mode))
         counts = QWidget(card)
         counts_layout = QHBoxLayout(counts)
@@ -658,6 +789,7 @@ class QtDesktopWindow(FluentWindow):
             )
             spin.setFixedSize(44, 24)
             spin.setAccessibleName(f"{route.display_label}次数")
+            spin.setEnabled(route.selectable)
             spin.valueChanged.connect(lambda value: self._on_cycles_changed(mode, value))
             if mode == "shop_refresh":
                 spin.setToolTip("填 0 仍会扫描当前货架，只关闭付费刷新。")
@@ -679,6 +811,7 @@ class QtDesktopWindow(FluentWindow):
             settings.setContentsMargins(0, 0, 0, 0)
             settings.setAccessibleName(f"{route.display_label}设置")
             settings.setToolTip(f"{route.display_label}设置")
+            settings.setEnabled(route.selectable)
             settings.clicked.connect(lambda: self._on_route_options_clicked(mode))
             self._route_option_buttons[mode] = settings
         else:
@@ -802,6 +935,12 @@ class QtDesktopWindow(FluentWindow):
         self.selection_summary.setWordWrap(True)
         layout.addWidget(self.selection_summary)
         self.plan_list = self._list_widget(card)
+        plan_font = self.plan_list.font()
+        plan_font.setPixelSize(13)
+        self.plan_list.setFont(plan_font)
+        # 窄窗口（860x560）下侧栏会被压到只剩一条缝，至少保证一行计划完整可见；
+        # 更长的计划交给列表自己的滚动条，不把最后一行裁成半个字。
+        self.plan_list.setMinimumHeight(60)
         self.plan_list.itemClicked.connect(lambda item: self._show_route_detail(item.data(Qt.UserRole)))
         layout.addWidget(self.plan_list, 1)
         self.plan_empty = QWidget(card)
@@ -833,12 +972,18 @@ class QtDesktopWindow(FluentWindow):
     def _build_detail_card(self) -> PixelPanel:
         card = PixelPanel(self)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(11, 8, 11, 8)
-        layout.setSpacing(4)
+        # 默认使用说明是本卡的常驻内容，1180x800 下应完整显示；留白收紧 2px，
+        # 让最后一条加粗的窗口要求不落到滚动条后面。
+        layout.setContentsMargins(11, 6, 11, 6)
+        layout.setSpacing(2)
         heading = QHBoxLayout()
         heading.addWidget(_panel_title("任务说明", card), 1)
-        self.detail_art = ArkyMascot(card, height=58, pose="reading")
-        self.detail_art.setFixedWidth(58)
+        self.usage_button = PushButton("使用说明", card)
+        self.usage_button.setAccessibleName("任务使用说明")
+        self.usage_button.clicked.connect(self._show_usage_detail)
+        heading.addWidget(self.usage_button)
+        self.detail_art = ArkyMascot(card, height=52, pose="reading")
+        self.detail_art.setFixedWidth(52)
         heading.addWidget(self.detail_art)
         layout.addLayout(heading)
         self.detail_title = StrongBodyLabel("", card)
@@ -859,6 +1004,7 @@ class QtDesktopWindow(FluentWindow):
         self.detail_body.setAutoFillBackground(False)
         self.detail_body.setWordWrap(True)
         self.detail_body.setAlignment(Qt.AlignTop)
+        self.detail_body.setTextFormat(Qt.TextFormat.RichText)
         scroller.setWidget(self.detail_body)
         layout.addWidget(scroller, 1)
         return card
@@ -888,6 +1034,21 @@ class QtDesktopWindow(FluentWindow):
         self.shutdown_switch.checkedChanged.connect(self._on_shutdown_toggled)
         shutdown_row.addWidget(self.shutdown_switch)
         shutdown_row.addWidget(BodyLabel("完成后关机", self))
+        # 「游戏提醒」贴在底部这一行（用户 2026-11-30 要求）：开关后面只跟一句
+        # 「支线 13天12时 · 月光有免费次数」，支线到期或免费次数用完时加粗高亮。
+        shutdown_row.addSpacing(14)
+        self.reminder_switch = SwitchButton(self)
+        self.reminder_switch.setAccessibleName("游戏提醒开关")
+        self.reminder_switch.setToolTip(
+            "开启后，任务结束会读取支线倒计时与月光剧场免费次数；"
+            "同一账号 24 小时内只读取一次。关闭后整轮不再为此进入游戏。"
+        )
+        self.reminder_switch.checkedChanged.connect(self._on_reminder_toggled)
+        shutdown_row.addWidget(self.reminder_switch)
+        shutdown_row.addWidget(BodyLabel("提醒", self))
+        self.reminder_label = _ReminderLabel(self)
+        self.reminder_label.setAccessibleName("游戏提醒内容")
+        shutdown_row.addWidget(self.reminder_label)
         shutdown_row.addStretch()
         followup.addLayout(shutdown_row)
         bar.addLayout(followup)
@@ -1095,8 +1256,12 @@ class QtDesktopWindow(FluentWindow):
         return None
 
     def _build_about_page(self) -> None:
-        page = QWidget(self)
-        page.setObjectName("aboutView")
+        scroll = QScrollArea(self)
+        scroll.setObjectName("aboutView")
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        page = QWidget()
+        scroll.setWidget(page)
         layout = self.about_content_layout = QVBoxLayout(page)
         layout.setContentsMargins(17, 4, 17, 14)
         layout.setSpacing(10)
@@ -1116,7 +1281,10 @@ class QtDesktopWindow(FluentWindow):
         info.addWidget(logo)
         info.addWidget(TitleLabel(brand.APP_NAME, identity))
         info.addWidget(BodyLabel(brand.APP_SUBTITLE, identity))
-        info.addWidget(CaptionLabel(f"产品版本 {PRODUCT_VERSION} · V6.14", identity))
+        info.addWidget(CaptionLabel(f"版本：{PRODUCT_VERSION}", identity))
+        slogan = BodyLabel("让重复的日常交给亚卡，把游戏的乐趣留给自己。", identity)
+        slogan.setWordWrap(True)
+        info.addWidget(slogan)
         identity_layout.addLayout(info, 1)
         layout.addWidget(identity)
         self.about_landscape = PixelBackground("about", page)
@@ -1125,23 +1293,49 @@ class QtDesktopWindow(FluentWindow):
         project = PixelPanel(page)
         project_layout = QVBoxLayout(project)
         project_layout.setContentsMargins(13, 10, 13, 10)
-        project_layout.addWidget(_panel_title("开源项目", project))
+        project_layout.addWidget(_panel_title("项目介绍", project))
         about = BodyLabel(
-            "本助手用于《第七史诗》单人 PVE 内容的自动化执行。"
-            "仅在确认游戏处于预期环节时执行下一步；页面无法确认、画面被遮挡或"
-            "转场未完成时，保留现场并停止。\n\n"
-            "默认执行干跑，实跑需显式确认。涉及付费购买与不可逆操作的路径不予执行。",
+            "亚卡助手是一款免费开源的《第七史诗》自动化助手，支持 PC 客户端与安卓模拟器，"
+            "帮助玩家轻松完成日常任务、资源获取、剧情推进及重复养成操作。",
             project,
         )
         about.setWordWrap(True)
         project_layout.addWidget(about)
-        note = BodyLabel(
-            "「任务中心」按勾选顺序依次跑选中的路线；「实用工具」里是与路线无关的"
-            "小工具（目前是固定点连点器）。两者不能同时开 —— 两套点击会互相干扰。",
+
+        project_layout.addWidget(_panel_title("交流与反馈", project))
+        group_number = "173919378"
+        group_row = QHBoxLayout()
+        group_row.addWidget(StrongBodyLabel(f"亚卡助手 QQ 交流群：{group_number}", project))
+        copy_button = PushButton("复制群号", project)
+        copy_button.clicked.connect(lambda: self._copy_qq_group(group_number))
+        group_row.addWidget(copy_button)
+        group_row.addStretch(1)
+        project_layout.addLayout(group_row)
+        feedback = BodyLabel("欢迎交流游戏心得、反馈使用问题及提出功能建议。", project)
+        feedback.setWordWrap(True)
+        project_layout.addWidget(feedback)
+
+        project_layout.addWidget(_panel_title("相关链接", project))
+        project_layout.addWidget(self._about_links(project, (
+            ("GitHub 开源项目", ""),
+            ("版本发布与下载", "/releases"),
+            ("使用手册", "/blob/main/docs/USER_GUIDE.md"),
+            ("故障排查", "/blob/main/docs/TROUBLESHOOTING.md"),
+            ("QQ 通知配置教程", "/blob/main/docs/QQ_NOTIFICATION.md"),
+        )))
+        project_layout.addWidget(_panel_title("开源与声明", project))
+        license_note = BodyLabel(
+            "本项目原创代码采用 MIT 开源许可，为非官方社区工具，与游戏开发商及发行商无关。"
+            "游戏角色及相关素材的权利归原权利人所有。",
             project,
         )
-        note.setWordWrap(True)
-        project_layout.addWidget(note)
+        license_note.setWordWrap(True)
+        project_layout.addWidget(license_note)
+        project_layout.addWidget(self._about_links(project, (
+            ("开源协议", "/blob/main/LICENSE"),
+            ("素材声明", "/blob/main/NOTICE.md"),
+            ("隐私与安全", "/blob/main/SECURITY.md"),
+        )))
         art_credit = CaptionLabel(
             '亚卡属于《第七史诗》。素材参考'
             '<a style="color:#a6d9ff" href="https://www.bilibili.com/video/BV1WT421e7xG/">官方周年短片</a>和'
@@ -1158,16 +1352,32 @@ class QtDesktopWindow(FluentWindow):
         row.addWidget(self.consent_button)
         row.addStretch(1)
         project_layout.addLayout(row)
+        project_layout.addWidget(CaptionLabel("感谢每一位使用、反馈和参与开发的玩家。", project))
         layout.addWidget(project)
         layout.addStretch(1)
         self.addSubInterface(
-            page, brand.icon("nav-about"), "关于", NavigationItemPosition.BOTTOM,
+            scroll, brand.icon("nav-about"), "关于", NavigationItemPosition.BOTTOM,
             isTransparent=True,
         )
 
+    @staticmethod
+    def _about_links(parent: QWidget, links: tuple[tuple[str, str], ...]) -> CaptionLabel:
+        repo = "https://github.com/Kangkangnice/epic7-arky-assistant"
+        label = CaptionLabel("　".join(
+            f'<a style="color:#a6d9ff" href="{repo}{path}">{title}</a>' for title, path in links
+        ), parent)
+        label.setWordWrap(True)
+        label.setOpenExternalLinks(True)
+        return label
+
+    def _copy_qq_group(self, group_number: str) -> None:
+        QApplication.clipboard().setText(group_number)
+        self._notify("success", "群号已复制", "")
+
     def _show_consent(self) -> None:
         """重看条款。**已经同意过的只是重看，不因为这次点了「暂不使用」而收回。**"""
-        prompt_consent(self)
+        if prompt_consent(self):
+            self._accept_consent()
 
     # ── 状态同步 ────────────────────────────────────────────────────────────
 
@@ -1183,9 +1393,13 @@ class QtDesktopWindow(FluentWindow):
             total = 0
             for group, box in self._group_checks.items():
                 routes = routes_in_group(group, backend)
-                selected = sum(route.mode in selection for route in routes)
-                self.route_tabs.widget(group).setText(f"{group} {selected}/{len(routes)}")
-                box.setChecked(bool(routes) and selected == len(routes))
+                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选。
+                selectable = tuple(route for route in routes if route.selectable)
+                selected = sum(route.mode in selection for route in selectable)
+                self.route_tabs.widget(group).setText(
+                    f"{group} {selected}/{len(selectable)}"
+                )
+                box.setChecked(bool(selectable) and selected == len(selectable))
                 total += len(routes)
             self.route_total.setText(f"· {total} 条")
             for mode, spin in self._route_spins.items():
@@ -1194,7 +1408,9 @@ class QtDesktopWindow(FluentWindow):
             if target >= 0:
                 self.backend_combo.setCurrentIndex(target)
             self.hint_label.setText(STARTUP_HINTS.get(backend, ""))
-            if self._detail_mode is not None:
+            if self._detail_usage:
+                self._show_usage_detail()
+            elif self._detail_mode is not None:
                 route = route_by_name(self._detail_mode)
                 if route.visible_on(backend):
                     self._update_pc_note(route.mode)
@@ -1203,6 +1419,7 @@ class QtDesktopWindow(FluentWindow):
             elif self._detail_group is not None:
                 self._show_group_detail(self._detail_group)
             self._refresh_plan()
+            self._refresh_reminder()
             self._reflow_routes()
             self._refresh_actions()
         finally:
@@ -1229,12 +1446,14 @@ class QtDesktopWindow(FluentWindow):
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
-        for box in (*self._route_checks.values(), *self._group_checks.values()):
+        for mode, box in self._route_checks.items():
+            box.setEnabled(editable and route_by_name(mode).selectable)
+        for box in self._group_checks.values():
             box.setEnabled(editable)
-        for spin in self._route_spins.values():
-            spin.setEnabled(editable)
-        for button in self._route_option_buttons.values():
-            button.setEnabled(editable)
+        for mode, spin in self._route_spins.items():
+            spin.setEnabled(editable and route_by_name(mode).selectable)
+        for mode, button in self._route_option_buttons.items():
+            button.setEnabled(editable and route_by_name(mode).selectable)
         self.run_state_label.setText(
             "进行中" if running else
             f"已选 {len(self.controller.selection)} 项 · "
@@ -1254,7 +1473,7 @@ class QtDesktopWindow(FluentWindow):
         for index, (mode, count) in enumerate(plan, 1):
             route = route_by_name(mode)
             ending = "跳过" if mode in skipped else route.count_text(count)
-            item = QListWidgetItem(brand.icon(mode), f"{index}. {route.display_label}   {ending}")
+            item = QListWidgetItem(brand.icon(mode), f"{index}. {route.display_label}  {ending}")
             item.setData(Qt.UserRole, mode)
             item.setToolTip(unavailable_note(mode, self.controller.selected_backend) or item.text())
             self.plan_list.addItem(item)
@@ -1431,12 +1650,17 @@ class QtDesktopWindow(FluentWindow):
                 "如需重新阅读，可在「关于」页执行「重新查看使用须知」。"
             )
             return
+        self._accept_consent()
+
+    def _accept_consent(self) -> None:
+        if self.consented:
+            return
         self.consented = True
         if not record_consent(self.data_root):
             # 落盘失败**照样放行**：用户刚刚确实点了同意，写不进去是这个目录的问题。
-            self._append_log(
-                f"确认记录未保存（{self.data_root} 不可写）；下次启动时将再次显示使用须知。"
-            )
+            message = f"无法写入 {self.data_root}，下次启动时将再次显示使用须知。"
+            self._append_log(f"确认记录未保存：{message}")
+            self._notify("warning", "确认记录未保存", message)
         self._refresh_actions()
 
     def _start_update_check(self) -> None:
@@ -1532,7 +1756,7 @@ class QtDesktopWindow(FluentWindow):
             self._notify("error", "无法切换运行环境", str(error))
             self._sync_from_controller()
             return
-        self.status_label.setText("尚未执行环境检测。")
+        self._set_environment_status("pending", "等待环境检测")
         self._append_log(f"运行环境已切换为 {BACKEND_LABELS.get(backend, backend)}。")
         self._sync_from_controller()
         self._save_session()
@@ -1541,7 +1765,7 @@ class QtDesktopWindow(FluentWindow):
         if self._checking or self.worker.running:
             return
         self._checking = True
-        self.status_label.setText("正在执行环境检测……")
+        self._set_environment_status("running", "正在检测游戏环境……")
         self._refresh_actions()
         backend = self.controller.selected_backend
 
@@ -1557,18 +1781,35 @@ class QtDesktopWindow(FluentWindow):
     def _on_check_done(self, result: object) -> None:
         self._checking = False
         if isinstance(result, Exception):
-            self.status_label.setText(f"环境检测失败：{result}")
-            self._notify("error", "环境检测失败", str(result))
-            self._refresh_actions()
-            return
-        self.controller.apply_preflight(result)
-        self.status_label.setText(result.message)
-        self._append_log(f"环境检测：{result.message}")
-        if result.warning:
-            self._notify("warning", "可执行，但输入通道可能无效", result.warning)
-        else:
-            self._notify("success", "检测通过", result.message)
+            result = PreflightReport(PreflightStatus.BLOCK, str(result))
+        self._show_preflight_result(result)
         self._refresh_actions()
+
+    def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
+        self.controller.apply_preflight(result)
+        stage = "运行环境复检" if recheck else "环境检测"
+        self._append_log(f"{stage}{result.status.value}：{result.message}")
+        if not result.can_start:
+            hint = preflight_failure_hint(result.message, recheck=recheck)
+            self._set_environment_status("error", f"{stage}失败", hint)
+            self._notify("error", f"{stage}失败", hint)
+        elif result.warning:
+            self._append_log(result.warning)
+            hint = preflight_failure_hint(result.warning)
+            self._set_environment_status("warning", "环境检测通过，有警告", hint)
+            if not recheck:
+                self._notify("warning", "环境检测警告", hint)
+        else:
+            self._set_environment_status("check", "环境检测通过")
+            if not recheck:
+                self._notify("success", "环境检测通过", "")
+
+    def _set_environment_status(self, icon: str, text: str, hint: str = "") -> None:
+        self.status_icon.setPixmap(
+            brand.icon_pixmap(icon, 16, device_pixel_ratio=self.status_icon.devicePixelRatioF())
+        )
+        self.status_label.setText(text)
+        self.status_label.setToolTip(hint)
 
     def _on_start_clicked(self) -> None:
         if self._checking or self.worker.running:
@@ -1612,7 +1853,7 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "未选择路线", "至少选择一项后方可执行。")
             return
         self._checking = True
-        self.status_label.setText("正在复检运行环境……")
+        self._set_environment_status("running", "正在确认运行环境……")
         self._refresh_actions()
         backend = self.controller.selected_backend
         # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
@@ -1638,20 +1879,21 @@ class QtDesktopWindow(FluentWindow):
             if self._closing:
                 return
             if error is not None:
-                self.status_label.setText(f"环境复检失败：{error}")
-                self._notify("error", "无法开始执行", str(error))
+                if report is not None and report.can_start:
+                    self._show_preflight_result(report, recheck=True)
+                    self._append_log(f"任务检查失败：{error}")
+                    self._notify("error", "任务检查失败", str(error))
+                else:
+                    blocked = PreflightReport(PreflightStatus.BLOCK, str(error))
+                    self._show_preflight_result(blocked, recheck=True)
                 return
-            self.controller.apply_preflight(report)
-            self.status_label.setText(report.message)
+            self._show_preflight_result(report, recheck=True)
             if not report.can_start:
-                self._notify("error", "环境不允许实跑", report.message)
                 return
             runnable, _skipped = self.controller.resolve_plan()
             if self.autoclicker.running:
                 self._notify("warning", "连点器正在运行", "先停止连点器，再开始任务。")
                 return
-            if report.warning:
-                self._append_log(report.warning)
             if self._stop_timer is not None:
                 self._stop_timer.stop()
             self._stop_requested_by_user = False
@@ -1813,11 +2055,32 @@ class QtDesktopWindow(FluentWindow):
 
     # ── 说明区 / 日志 / 会话 ────────────────────────────────────────────────
 
+    def _show_usage_detail(self) -> None:
+        """任务中心的默认说明；切换任务或分组后可从「使用说明」返回。"""
+        self._detail_mode = None
+        self._detail_group = None
+        self._detail_usage = True
+        self.detail_title.setText(USAGE_TITLE)
+        lines = [USAGE_INTRO]
+        lines.extend(f"· {item}" for item in USAGE_ITEMS)
+        lines.append(NOTE_HEADING)
+        lines.extend(f"· {text}" for text, _bold in NOTICE_ITEMS)
+        emphasis = tuple(text for text, bold in NOTICE_ITEMS if bold)
+        self.detail_body.setText(_detail_html("\n".join(lines), emphasis))
+        self.pc_note.setText("")
+        self.pc_note.setVisible(False)
+
     def _show_group_detail(self, group: str) -> None:
         self._detail_mode = None
         self._detail_group = group
+        self._detail_usage = False
         self.detail_title.setText(f"{group} · 分组说明")
-        self.detail_body.setText(group_description(group, self.controller.selected_backend))
+        self.detail_body.setText(
+            _detail_html(
+                group_description(group, self.controller.selected_backend),
+                GROUP_EMPHASIS.get(group, ()),
+            )
+        )
         self._update_pc_note()
 
     def _show_route_detail(self, mode: str) -> None:
@@ -1825,8 +2088,11 @@ class QtDesktopWindow(FluentWindow):
         # 记下当前在看哪一条：切换窗口后端时要重算标题下面那行「能不能跑」，
         # 否则会把上一个后端的结论留在屏幕上（切换后不点别的路线就会看到假提示）。
         self._detail_mode = mode
+        self._detail_usage = False
         self.detail_title.setText(route.display_label)
-        self.detail_body.setText(route.description)
+        self.detail_body.setText(
+            _detail_html(route.description, ROUTE_EMPHASIS.get(mode, ()))
+        )
         self._update_pc_note(mode)
 
     def _update_pc_note(self, mode: str | None = None) -> None:
@@ -1838,13 +2104,8 @@ class QtDesktopWindow(FluentWindow):
         """
         backend = self.controller.selected_backend
         note = unavailable_note(mode, backend) if mode is not None else ""
-        if note:
-            self.pc_note.setText(note)
-        elif backend == "pc":
-            self.pc_note.setText("PC 客户端：运行计划仅包含已通过验收的路线。")
-        else:
-            self.pc_note.setText("")
-        self.pc_note.setVisible(bool(self.pc_note.text()))
+        self.pc_note.setText(note)
+        self.pc_note.setVisible(bool(note))
 
     def _append_log(self, line: str) -> None:
         # 行数上限由 QTextDocument.setMaximumBlockCount(2000) 兜住，这里只管追加。
@@ -1886,6 +2147,8 @@ class QtDesktopWindow(FluentWindow):
                 self.floating.note_line(event.message or f"运行结束（退出码 {event.exit_code}）。")
                 self.floating.finish(exit_code)
                 self._save_last_run(event.exit_code)
+                # 收尾巡检刚写完新的读数：提醒条立刻换成本轮结果。
+                self._refresh_reminder()
                 self._maybe_schedule_shutdown(event.exit_code)
         running = self.worker.running
         if running != self._last_running:
@@ -1906,6 +2169,7 @@ class QtDesktopWindow(FluentWindow):
                     mode: dict(values)
                     for mode, values in self.controller.options.items()
                 },
+                countdown_reminder=self.controller.countdown_reminder,
             ),
         )
 
@@ -2195,7 +2459,6 @@ class QtDesktopWindow(FluentWindow):
         if hasattr(self, "plan_empty_art"):
             for layout in (self.task_content_layout, self.logs_content_layout, self.about_content_layout):
                 layout.setContentsMargins(margin, 11 if short else 15, margin, 11 if short else 14)
-            self.plan_card.setFixedHeight(108 if short else 146)
             self.plan_empty_art.setFixedSize(41 if short else 56, 41 if short else 56)
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
             self.sidebar_mascot.setFixedHeight(74 if short else 94)

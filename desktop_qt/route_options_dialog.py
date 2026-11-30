@@ -39,6 +39,7 @@ from auto_game_unified.desktop_qt.style import (
     INK,
     LINE,
     MUTED,
+    RED,
     SPIN_BOX_QSS,
     PixelComboBox,
     PixelPanel,
@@ -540,13 +541,14 @@ class RouteOptionsDialog(QDialog):
         self.setWindowIcon(brand.app_icon())
         self.setStyleSheet(_DIALOG_QSS)
         self.setMinimumWidth(self._CARD_WIDTH)
-        self.resize(680, 720)
         self._mode = mode
         self._on_accept = on_accept
         self._options = options_for(mode)
         self._controls: dict[str, object] = {}
         self._rows: dict[str, QWidget] = {}
         self._dividers: dict[str, QFrame] = {}
+        self._dynamic_notes: dict[str, QWidget] = {}
+        self._player_pref_note: CaptionLabel | None = None
         self._roster_values: dict[str, list[str]] = {}
 
         layout = QVBoxLayout(self)
@@ -580,8 +582,29 @@ class RouteOptionsDialog(QDialog):
         column.setContentsMargins(0, 0, 6, 0)
         column.setSpacing(0)
 
+        last_group = ""
         for index, option in enumerate(self._options):
-            if index:
+            starts_group = bool(option.group) and option.group != last_group
+            if starts_group:
+                if index:
+                    column.addSpacing(4)
+                    divider = QFrame(holder)
+                    divider.setObjectName("routeOptionDivider")
+                    divider.setFixedHeight(1)
+                    column.addWidget(divider)
+                    self._dividers[option.key] = divider
+                section = StrongBodyLabel(option.group, holder)
+                section.setStyleSheet(f"color: {HEADING}; font-size: 13px;")
+                column.addWidget(section)
+                if option.group == "玩家对战偏好":
+                    self._player_pref_note = CaptionLabel(
+                        "以下设置仅适用于玩家对战", holder
+                    )
+                    self._player_pref_note.setStyleSheet(f"color: {GOLD};")
+                    self._player_pref_note.setWordWrap(True)
+                    column.addWidget(self._player_pref_note)
+                last_group = option.group
+            elif index:
                 divider = QFrame(holder)
                 divider.setObjectName("routeOptionDivider")
                 divider.setFixedHeight(1)
@@ -591,6 +614,9 @@ class RouteOptionsDialog(QDialog):
             self._rows[option.key] = row
             column.addWidget(row)
         column.addStretch(1)
+        for control in self._controls.values():
+            if isinstance(control, QSpinBox):
+                control.valueChanged.connect(self._sync_enabled)
         area.setWidget(holder)
         # ⚠️ setWidget() 会把内容的 autoFillBackground 重新打开，内容区因此按系统
         # 窗口色自绘成一块灰。必须**在 setWidget 之后**关掉，写在前面对不掉。
@@ -607,6 +633,11 @@ class RouteOptionsDialog(QDialog):
         footer.addWidget(confirm)
         layout.addLayout(footer)
         apply_pixel_style(self)
+        # 按设置项数量定高：三项的路线不摆一块 720 高的空面板，十项的竞技场
+        # 尽量在一屏内看到三段；超长内容仍交给滚动区，不压缩文字。
+        groups = len({option.group for option in self._options if option.group})
+        preferred = 240 + 64 * len(self._options) + 28 * groups
+        self.resize(680, max(360, min(800, preferred)))
         self._sync_enabled()
 
     def _build_option_row(
@@ -614,16 +645,24 @@ class RouteOptionsDialog(QDialog):
     ) -> QWidget:
         row = QWidget(parent)
         row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(4, 11, 4, 11)
+        row_layout.setContentsMargins(4, 8, 4, 8)
         row_layout.setSpacing(12)
 
         copy = QVBoxLayout()
-        copy.setSpacing(4)
+        copy.setSpacing(3)
         copy.addWidget(StrongBodyLabel(option.label, row))
         note = CaptionLabel(option.note, row)
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {MUTED};")
         copy.addWidget(note)
+        if option.key in ("stamina_limit", "tidy"):
+            dynamic = QLabel("", row)
+            dynamic.setWordWrap(True)
+            dynamic.setTextFormat(Qt.TextFormat.RichText)
+            dynamic.setStyleSheet(f"color: {GOLD}; font-weight: 600;")
+            dynamic.setVisible(False)
+            copy.addWidget(dynamic)
+            self._dynamic_notes[option.key] = dynamic
         row_layout.addLayout(copy, 1)
 
         if option.kind == "choice":
@@ -664,11 +703,55 @@ class RouteOptionsDialog(QDialog):
                 divider = self._dividers.get(option.key)
                 if divider is not None:
                     divider.setVisible(visible)
-            if option.depends_on is None:
-                continue
-            key, expected = option.depends_on
-            current = self._controls[key].currentData()
-            self._controls[option.key].setEnabled(current == expected)
+
+            # 置灰整行而不是只灰控件：说明文字也属于这个参数，只灰控件会让
+            # 玩家以为说明仍然适用于当前选择。取值一律保留，切回来即恢复。
+            enabled = True
+            if option.disabled_when is not None:
+                key, expected = option.disabled_when
+                enabled = self._controls[key].currentData() == expected
+            if option.depends_on is not None:
+                key, expected = option.depends_on
+                enabled = enabled and self._controls[key].currentData() == expected
+            if option.disabled_when is not None or option.depends_on is not None:
+                self._rows[option.key].setEnabled(enabled)
+        self._sync_notes()
+
+    def _sync_notes(self) -> None:
+        """随选项即时更新适用性提示与不可逆操作警示。"""
+        if self._player_pref_note is not None:
+            source = self._controls["opponent_source"].currentData()
+            self._player_pref_note.setVisible(source != "player")
+
+        stamina_note = self._dynamic_notes.get("stamina_limit")
+        if stamina_note is not None:
+            enabled = self._controls["stamina_enabled"].currentData() == "yes"
+            unlimited = self._controls["stamina_limit"].value() == 0
+            active = enabled and unlimited
+            stamina_note.setText("当前不限生命之叶使用数量" if active else "")
+            stamina_note.setVisible(active)
+            stamina_note.updateGeometry()
+            if stamina_note.parentWidget() is not None:
+                stamina_note.parentWidget().updateGeometry()
+
+        tidy_note = self._dynamic_notes.get("tidy")
+        if tidy_note is not None:
+            tidy = self._controls["tidy"].currentData()
+            if tidy == "none":
+                text = "制作完成的装备将保留在背包中。"
+                tidy_note.setStyleSheet(f"color: {GOLD}; font-weight: 600;")
+            else:
+                action = "出售" if tidy == "sell" else "萃取"
+                text = (
+                    f"<b>{action}操作不可撤销</b>。助手按照游戏内「快速选择」规则"
+                    "整理装备，不判断装备价值。运行前需确认游戏内的筛选设置。"
+                )
+                tidy_note.setStyleSheet(f"color: {RED};")
+            tidy_note.setText(text)
+            tidy_note.setVisible(True)
+            tidy_note.updateGeometry()
+            if tidy_note.parentWidget() is not None:
+                tidy_note.parentWidget().updateGeometry()
 
     def _edit_roster(self, key: str, label: str, control) -> None:
         """打开名单选择；确定后只更新这一个键的取值。"""

@@ -22,7 +22,7 @@ from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.modes import MODE_SPECS, RESUME_EXEMPT
 from auto_game_unified.games.epic7.side_story import detect_resume_point
 from auto_game_unified.games.epic7.story import StoryState
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.tests.fixture_images import read_rgb_fixture as _load
 
@@ -53,7 +53,7 @@ def pc_machine():
     """
     spec = MODE_SPECS["side_story"]
     return spec.build_machine(
-        resolve_template_dir(TEMPLATE_ROOT, "pc"), spec.default_state
+        TemplateDir(TEMPLATE_ROOT, "pc"), spec.default_state
     )
 
 

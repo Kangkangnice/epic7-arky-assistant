@@ -45,11 +45,11 @@ def test_one_row_per_route_has_a_resume_status_and_a_business_verdict() -> None:
 
 def test_regional_availability_and_count_policy_match_the_desktop() -> None:
     rows = _rows(gen_status.render())
-    assert rows["活动（已过期）"][2:4] == ["活动已过期", "活动已过期"]
+    assert rows["活动（已结束）"][2:4] == ["活动已结束", "活动已结束"]
     assert "仅国服模拟器" in rows["社区签到（国服）"][3]
     assert rows["社区签到（国服）"][1] == "固定 1 次"
     assert rows["世界首领战"][1] == "固定 2 次"
-    assert rows["主线补星"][2] == "不可用（仅 PC）"
+    assert rows["主线补星（暂缓）"][2:4] == ["暂缓", "暂缓"]
     for label in ("支线故事", "活动剧情", "月光剧场"):
         assert rows[label][1] == "自动跑完"
     assert rows["刷书签"][1] == "可调 · 默认 只扫不刷新"

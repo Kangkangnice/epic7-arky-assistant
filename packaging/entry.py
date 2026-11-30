@@ -30,7 +30,12 @@ if not getattr(sys, "frozen", False):
 
 def _self_check() -> int:
     from auto_game_unified.core.data_paths import data_root, package_root
-    from auto_game_unified.desktop.catalog import PRODUCT_NAME, PRODUCT_VERSION, ROUTES
+    from auto_game_unified.desktop.catalog import (
+        PAUSED_ROUTES,
+        PRODUCT_NAME,
+        PRODUCT_VERSION,
+        ROUTES,
+    )
     from auto_game_unified.desktop.preflight import (
         template_root_for_backend,
         validate_route_templates,
@@ -77,21 +82,29 @@ def _self_check() -> int:
         record(False, "模板目录", f"不存在：{TEMPLATE_ROOT}")
 
     broken: list[str] = []
+    checked = 0
+    paused = 0
     for route in ROUTES:
+        # 明确暂停的路线不参与检查：它们被界面置灰、不会进任何计划，缺图是
+        # **已知状态**而不是产物缺陷（2026-11-30 复验结论）。跳过而不是记失败，
+        # 否则「暂停路线只有 PC 素材」会把自检永久钉红，真正的缺图反而没人看。
+        if route.mode in PAUSED_ROUTES:
+            paused += 1
+            continue
         # 两个后端都要能装配模板；PC 专属路线本来就只有 PC 素材，模拟器下不查，
         # 否则会把「设计上就跑不了」误报成产物缺图。
         backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
         for backend in backends:
+            checked += 1
             template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
             try:
                 validate_route_templates(route.mode, template_dir)
             except Exception as error:  # noqa: BLE001 —— 报清是哪条路线加载不了
                 broken.append(f"{route.label}[{backend}]：{error}")
-    record(
-        not broken,
-        "路线模板加载",
-        f"{len(ROUTES)} 条全部可加载" if not broken else "；".join(broken),
-    )
+    detail = f"{checked} 项全部可加载"
+    if paused:
+        detail += f"（跳过 {paused} 条已暂停路线）"
+    record(not broken, "路线模板加载", detail if not broken else "；".join(broken))
 
     def render(fail_count: int) -> str:
         return "\n".join(

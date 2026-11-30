@@ -16,7 +16,10 @@ REGIONS = {
     "prepare_battle": (1450, 850, 532, 282),
     "battle_start": (1300, 900, 682, 232),
     "auto_off": (1550, 0, 300, 200),
-    "battle_anchor": (1400, 0, 582, 320),
+    # `battle_anchor`（右上角整排图标，1400,0,582,320）2026-11-29 退役：模板裁自
+    # 一张白闪帧、带着整块背景，正常战斗帧只有 0.5080（阈值 0.88；白掩膜 0.6976、
+    # 平滑 0.4810 三档全过不去），在 31 张夹具/诊断帧里只有它自己那张裁图命中。
+    # 「在不在战斗」现在只由 `battle_scene_visible` 判，见 docs/decisions/0015。
     "result_confirm": (1450, 850, 532, 282),
     "victory_title": (750, 250, 500, 250),
     "victory_close": (700, 650, 600, 300),
@@ -40,7 +43,6 @@ _TEMPLATE_NAMES = (
     "difficulty_confirm",
     "prepare_battle",
     "battle_start",
-    "battle_anchor",
     "result_confirm",
     "victory_title",
     "victory_close",

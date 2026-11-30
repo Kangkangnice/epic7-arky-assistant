@@ -131,35 +131,6 @@ class ModeRunnerBase:
         # 基类这一帧**派发**给子类的结果（NOT_STABLE / None / 动作对象）。
         # 主循环用它核对子类有没有把「未稳定」改写成某个动作 —— 那会直接触发点击。
         self._dispatched_result: Any = _UNSET
-        # 卡死兜底「点掉没登记的点击关闭弹窗」一条路线只许用一次（2026-11-22）。
-        # 防止陌生弹窗关不掉时每帧乱点、也防止点掉一层又去点下一层的灰字控件。
-        self._unknown_popup_fallback_used = False
-
-    def _try_unknown_popup_fallback(self, screen: Any) -> bool:
-        """即将按超时判失败前，给一次「点掉没登记的模态弹窗」的机会。
-
-        一条路线最多一次。命中就点、记日志，返回 True 让调用方重置等待计时；
-        没装配守卫 / 没命中 / 已用过都返回 False，原有超时流程照常进行。
-        dry_run 也放行 —— 空跑时 Runtime.click 本来就只记日志不点屏幕，
-        这样诊断输出能如实反映「真跑会在这里尝试兜底」。
-        """
-        if self._unknown_popup_fallback_used:
-            return False
-        # 用 getattr 检查而不是 try/except AttributeError：后者会把守卫内部
-        # 匹配逻辑抛的 AttributeError 也一起吞掉，掩盖真 bug。
-        # FakeRuntime 没这个方法 ⇒ 保持改动前行为。
-        method = getattr(self.runtime, "try_dismiss_unknown_popup", None)
-        if not callable(method):
-            return False
-        clicked = method(screen)
-        if not clicked:
-            return False
-        self._unknown_popup_fallback_used = True
-        self.runtime.log(
-            f"模式={self._MODE_LABEL} 卡死兜底=已尝试点掉陌生弹窗 "
-            "动作=重新认页面 本次路线仅此一次"
-        )
-        return True
 
     # ---- 子类钩子（差异点） ----
 
@@ -179,6 +150,30 @@ class ModeRunnerBase:
         要走 ``_on_battle_handoff_failed`` 的有界重试，而不是当作「已进入战斗」。
         """
         raise NotImplementedError
+
+    def _commit_battle(
+        self, *, cycle: int, authorize_battle_confirm: bool = True
+    ) -> Optional[Any]:
+        """移交战斗监督；**只有本轮真的发出过开战动作**才创建开战授权。
+
+        ⚠️ 授权窗口是全局守卫点「战斗开始」确认的**唯一**许可（那颗「不再显示」
+        点下去就是提交开战）。入口二/三是本轮发出的开战动作，给授权；
+        入口一（开局接力落在战斗中、没有动作）只能监督，绝不给授权 ——
+        否则残留的确认框会被点掉、替用户白打一场（2026-11-30 复验）。
+        窗口按「移交开始 → 监督返回」闭合：战斗打完后的迟到确认不再受理。
+
+        ``getattr`` 取方法而不是直接调：测试里的 ``FakeRuntime`` 只实现取图与点击，
+        没有这个记号就等于「窗口从不打开」—— 对它来说守卫本来也没装，行为不变。
+        """
+        note = getattr(self.runtime, "note_battle_entry_committed", None)
+        if authorize_battle_confirm and callable(note):
+            note(True)
+        try:
+            return self._run_committed_battle(cycle=cycle)
+        finally:
+            # 总是收口：这一局若由监督器在代点的那一帧自己开了窗，也要在这里关掉。
+            if callable(note):
+                note(False)
 
     def _on_battle_entry(self, action: Any, state_before: Any, max_cycles: Optional[int]) -> None:
         """战斗移交前的日志等特判（狗粮的“交由战斗监督”日志）。"""
@@ -816,15 +811,6 @@ class ModeRunnerBase:
                     # 静态画面唤醒耗尽（EXHAUSTED）等情形：落入下方状态超时处理
                 elapsed = self.now() - state_started
                 if elapsed >= self._timeout_for(self.machine.state):
-                    # 卡死兜底（2026-11-22）：认不出页、即将判失败前，先试一次
-                    # 「点掉没登记的点击关闭弹窗」。这类模态弹窗（如「圣域已解锁」）
-                    # 既不进守卫（没模板）、也不吃 ESC，此前只能等到超时 + 回首页失败。
-                    # 点掉后重置计时、给状态机一次重新认页的机会；用掉后不再尝试。
-                    if self._try_unknown_popup_fallback(screen):
-                        state_started = self.now()
-                        self._reset_observation(stable)
-                        self.sleep(self.poll_seconds)
-                        continue
                     # 认不出这一页、等到超时 ⇒ **结束这条路线**（回家由 main 收尾）。
                     #
                     # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
@@ -869,24 +855,32 @@ class ModeRunnerBase:
                 recent_actions.clear()
             elif last_transition_action is not None:
                 source_page = getattr(last_transition_action, "source_page", "")
-                action = (
-                    last_transition_action
-                    if source_page
-                    and confirmed_page == source_page
-                    and self._in_page_evidence_matches(
-                        last_transition_action, action
+                # 不可逆动作提交过就**不重发**（来源页还在 ≠ 这一下没生效，重发一次
+                # 就是重复扣资源），但也**不吞掉状态机刚算出来的新决策**：它可能已经
+                # 决定换页或收工，只是还没等到目标页。其余动作保持原口径。
+                if not getattr(last_transition_action, "irreversible", False):
+                    action = (
+                        last_transition_action
+                        if source_page
+                        and confirmed_page == source_page
+                        and self._in_page_evidence_matches(
+                            last_transition_action, action
+                        )
+                        else None
                     )
-                    else None
-                )
 
             if self._check_cycle_completed(cycles_before, max_cycles):
                 self._close_out()
                 return self.machine.completed_cycles
             state_started = self.now() if self.machine.completed_cycles > cycles_before else state_started
 
-            # 入口一：无动作但停在战斗态（狗粮 BATTLE）→ 直接移交战斗监督
+            # 入口一：无动作但停在战斗态（狗粮 BATTLE）→ 只监督，**不开授权**。
+            # 这一局不是本轮点开的，画面上若残留确认框也不许替用户点「不再显示」。
             if action is None and self._SETTLED_BATTLE_STATE is not None and self.machine.state == self._SETTLED_BATTLE_STATE:
-                self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
+                self._commit_battle(
+                    cycle=self.machine.completed_cycles + 1,
+                    authorize_battle_confirm=False,
+                )
                 state_started = absolute_started = self.now()
                 last_action_name = None
                 last_action_clicked_at = None
@@ -917,8 +911,11 @@ class ModeRunnerBase:
                 and action.name == self._BATTLE_ENTRY_ACTION
             ):
                 self._on_battle_entry(action, state_before, max_cycles)
-                outcome = self._run_committed_battle(
-                    cycle=self.machine.completed_cycles + 1
+                # 入口二：开战输入由战斗监督代点。这里只移交、不给授权 ——
+                # 监督器在真正点下「开始战斗」那一帧自己开窗（见 BattleSupervisor）。
+                outcome = self._commit_battle(
+                    cycle=self.machine.completed_cycles + 1,
+                    authorize_battle_confirm=False,
                 )
                 if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
                     # 战斗没开起来：有界重试，绝不无限重交（同入口三）。
@@ -1080,7 +1077,7 @@ class ModeRunnerBase:
 
                 # 入口三：点击后移交战斗监控（例如主线 start_mission）
                 if self._CLICK_BEFORE_BATTLE and action.name == self._BATTLE_ENTRY_ACTION:
-                    outcome = self._run_committed_battle(
+                    outcome = self._commit_battle(
                         cycle=self.machine.completed_cycles + 1
                     )
                     if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
@@ -1128,13 +1125,6 @@ class ModeRunnerBase:
                 action is None
                 and self.now() - state_started >= self._timeout_for(self.machine.state)
             ):
-                # 卡死兜底（同上）：无动作等待超时前，先试一次点掉陌生弹窗。
-                freeze_before_retry(self.runtime, "无动作超时，尝试关闭弹窗")
-                if self._try_unknown_popup_fallback(screen):
-                    state_started = self.now()
-                    self._reset_observation(stable)
-                    self.sleep(self.poll_seconds)
-                    continue
                 timeout_label = (
                     f"transition_{last_transition_action.name}"
                     if last_transition_action is not None

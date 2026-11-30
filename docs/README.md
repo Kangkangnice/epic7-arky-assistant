@@ -30,7 +30,7 @@
 | 6 | [工程安全矩阵](SAFETY_MATRIX.md) | 各路线的风险与工程护栏，如何找到相应回归。 |
 | 7 | [新增路线指南](EXTENDING.md) | 如何接线、复用共享能力并完成技术交付。 |
 | 8 | [截图与模板采集](TEMPLATE_CAPTURE.md) | 怎么采集正反例、排除误判、脱敏和入库。 |
-| 9 | [PC 接入指南](PC_TEMPLATE_MIGRATION.md) | 哪些逻辑共享，如何验证 PC 渲染、权限和输入差异。 |
+| 9 | [PC 接入指南](PC_TEMPLATE_MIGRATION.md) / [跨端视觉迁移长期方案](VISION_ROLLOUT.md) | 哪些逻辑共享，如何验证 PC 渲染、权限和输入差异；零覆盖图迁移的阶段、周期与四层验收。 |
 | 10 | [PC 页面采集清单](maintenance/pc_page_capture_checklist.md) | 接手一条 PC 路线时需要哪些页面样本。 |
 | 11 | [开局接力覆盖面](RESUME_COVERAGE.md) | 每条路线哪些页面已有接力回放，哪些起点要限制。 |
 | 12 | [路线终点与回大厅](maintenance/route_finish_points.md) | 路线何时可以交给公共收尾，异常时保留哪些现场。 |
@@ -52,7 +52,7 @@
 | 英雄合成 | [英雄合成](maintenance/hero_synthesis.md) |
 | 支线故事 | [支线故事](maintenance/side_story.md) |
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |
-| 活动（已过期） | [活动小游戏路线规则](maintenance/route_finish_points.md#活动小游戏) |
+| 活动（已结束） | [活动小游戏路线规则](maintenance/route_finish_points.md#活动小游戏) |
 | 活动剧情 | [活动剧情路线规则](maintenance/route_finish_points.md#活动剧情) |
 | 世界首领战 | [世界首领战路线规则](maintenance/route_finish_points.md#世界首领战) |
 | 月光剧场 | [月光剧场](maintenance/moonlight_theater.md) |
@@ -63,7 +63,7 @@
 | 成就领取 | [成就领取](maintenance/achievement.md) |
 | 主线补星 | [主线补星](maintenance/story_star.md) |
 | 宠物领养 | [宠物领养](maintenance/pet_adoption.md) |
-| 企鹅批量购买 | [企鹅批量购买](maintenance/penguin_purchase.md) |
+| 企鹅购买 | [企鹅购买](maintenance/penguin_purchase.md) |
 | 装备制作 | [装备制作](maintenance/craft_equipment.md) |
 
 维护英雄图鉴时接着读[英雄数据维护](maintenance/hero_roster.md)。刷书签采图时核对[素材来源](../games/epic7/templates/shop_refresh/SOURCES.md)。
@@ -81,7 +81,7 @@
 
 | 顺序 | 主题 | 阅读顺序 |
 | --- | --- | --- |
-| 1 | 共享视觉与行为回归 | [0009 共享视觉证据](decisions/0009-universal-vision-contract.md) → [0002 视觉判据必须能证伪](decisions/0002-criteria-must-be-falsifiable.md) → [0011 按玩家行为分层验收](decisions/0011-behavior-based-regression.md) |
+| 1 | 共享视觉与行为回归 | [0009 共享视觉证据](decisions/0009-universal-vision-contract.md) → [0002 视觉判据必须能证伪](decisions/0002-criteria-must-be-falsifiable.md) → [0011 按玩家行为分层验收](decisions/0011-behavior-based-regression.md) → [0015 战斗入口接棒与开自动战斗归属](decisions/0015-battle-entry-and-auto-battle-ownership.md) |
 | 2 | 背景、菜单与图标变体 | [0012 背景变体补同锚点候选](decisions/0012-background-proof-candidate-not-mode-switch.md) → [0013 左侧菜单带与白字候选](decisions/0013-left-menu-band-scan.md) → [0014 图标与文字锚点](decisions/0014-icon-vs-text-anchors.md) |
 | 3 | PC 输入与路线专项决策 | [0006 PC 滑动使用前台](decisions/0006-pc-slide-must-foreground.md) → [0003 竞技场结算画面保存规则](decisions/0003-arena-outcome-frames-not-saved.md) → [0007 逐分类确认成就领取](decisions/0007-achievement-done-per-class.md) |
 
@@ -90,6 +90,6 @@
 | GitHub 反馈 | [故障报告](../.github/ISSUE_TEMPLATE/bug_report.yml) · [功能建议](../.github/ISSUE_TEMPLATE/feature_request.yml) · [游戏更新](../.github/ISSUE_TEMPLATE/game_update.yml) · [私下联系](../.github/ISSUE_TEMPLATE/private_contact.yml) · [反馈入口配置](../.github/ISSUE_TEMPLATE/config.yml) |
 | 提交评审 | [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md) |
 | 添加指南、记录决策、交接现场 | [指南模板](howto/_TEMPLATE.md) · [决策模板](decisions/_TEMPLATE.md) · [交接模板](wip/_TEMPLATE.md) |
-| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) |
+| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) · [PC 共享素材离线迁移执行单](wip/2026-11-29-pc-offline-migration-execution.md) |
 
 新增长期文档在本页相应部分登记。资料归属、已知缺口和决策草稿期可改正文的规则见项目治理，提交前按贡献指南留下 `Doc-reviewed:`。

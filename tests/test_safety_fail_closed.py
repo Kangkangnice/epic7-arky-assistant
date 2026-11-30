@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.games.epic7.modes import MODE_SPECS
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +38,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 # ⚠️ 普通 Path 让 is_pc() 恒假，只有 pc/ 素材的路线会被误报「缺图」。
 # 补星是唯一「模拟器不可用（仅 PC）」的路线，装配要用与实跑同源的模板根。
 PC_ONLY_ROUTES = frozenset({"story_star"})
-PC_ROOT = resolve_template_dir(ROOT / "games" / "epic7" / "templates", "pc")
+PC_ROOT = TemplateDir(ROOT / "games" / "epic7" / "templates", "pc")
 
 
 def build_source(mode):

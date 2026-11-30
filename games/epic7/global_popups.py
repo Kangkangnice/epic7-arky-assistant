@@ -8,6 +8,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import Match, find_template, load_template
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from .shared_text import confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
     from auto_game_unified.core.runtime import Runtime
@@ -72,6 +73,7 @@ class FriendRequestTemplates:
 class KnightsSigninTemplates:
     title: np.ndarray
     close: np.ndarray
+    shared_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,7 @@ class ArenaRankRewardTemplates:
 
     title: np.ndarray
     close: np.ndarray
+    shared_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -328,6 +331,7 @@ class DateChangeTemplates:
 
     title: np.ndarray | None
     close: np.ndarray | None
+    shared_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -336,6 +340,43 @@ class LoginRewardTemplates:
 
     title: np.ndarray | None
     close: np.ndarray | None
+    shared_only: bool = False
+
+
+@dataclass(frozen=True)
+class BattleStartConfirmTemplates:
+    """「战斗开始」确认弹窗：标题排他 + 「不再显示」定位。
+
+    2026-11-29 游戏新增：队伍页点「开始战斗」之后多一道确认，写的是
+    「点击不再显示按钮，今日内将不再显示弹窗，并开始战斗」。
+
+    ## 为什么它是全局弹窗、而不是某条路线的一页
+
+    **只要点「开始战斗」就会弹** —— 远征、竞技场、塔、剧情、世界王，当天第一次
+    开打都会撞上。做成某条路线的页面，只有那条路线能过，其余每天各卡一次
+    （等满 45 秒转场预算才报「未稳定进入战斗中」）。守卫挂在取画面那一层，
+    每帧都过、**包括等待转场的循环**，所以它能在业务"还没开车"的时候把门点开。
+
+    ## 点哪一颗是业务口径，不是猜的
+
+    三颗按钮结果完全不同：**「不再显示」= 当天不再弹 + 直接开打**；
+    「确认」= 明天还弹；「取消」= 退回队伍页白跑一趟。用户 2026-11-29 拍板点
+    「不再显示」，所以 `never_again` 就是**点击点**，不是"随便找个关闭按钮"。
+
+    ## 标题必须限定在弹窗中部
+
+    标题「战斗开始」四个字，队伍页右下角那颗绿色按钮上**也印着**。全图搜会把没弹窗
+    的队伍页认成弹窗，然后去点「不再显示」那个坐标（那里是别的东西）。
+    所以两块区域都写死：标题取弹窗中部，按钮取弹窗下方。
+
+    ⚠️ 哪天这个弹窗变成**带业务选择**的（选难度 / 选队伍 / 用不用叶子），必须把它从
+    守卫退回路线 —— 守卫没有业务上下文，点错就是真错。现在这一版是纯确认，
+    所以适合放这里。
+    """
+
+    title: np.ndarray | None
+    never_again: np.ndarray | None
+
 
 _REFERENCE_SIZE = (1982, 1132)
 
@@ -350,6 +391,17 @@ _REFERENCE_SIZE = (1982, 1132)
 # 25.0 秒熔断。改回 2 次只省 6 秒，而 adb 侧「命令送达但界面没消化」至今无法
 # 自动检测（见 ``topics/click_channel.md``），多点两次的容错值得留着。
 _MAX_POPUP_CLICKS = 4
+
+# 「未知弹窗」单独一档：2 次（2026-11-30 用户拍板）。
+#
+# 为什么不跟 ``_MAX_POPUP_CLICKS`` 走：那 4 次是给**认得出标题**的弹窗留的容错，
+# 用来吃掉 adb 侧「命令送达但界面没消化」的偶发丢点。未知弹窗没有标题锚点可对账，
+# 只有一行通用控件，判断依据只能是「点完还在不在」：
+#   * 第 1 次点掉 ⇒ 是路障，继续跑；
+#   * 第 2 次还在 ⇒ 不是路障，是封锁（结算中 / 维护 / 次数用尽）或根本不是弹窗，
+#     再点只是浪费时间并把误点机会翻倍。
+# 熔断后抛「已尝试清理未成功」，让整条路线按失败收工 —— 文案是用户指定的口径。
+_UNKNOWN_POPUP_CLICKS = 2
 
 _MESSAGE_REGION = (700, 450, 600, 180)
 # 断线弹窗文案的门槛：沿用原先双锚点时那个 0.88，没有重调。
@@ -615,6 +667,7 @@ def load_knights_signin_templates(
     return KnightsSigninTemplates(
         title=load_template(str(template_dir / "knights_signin_title.png")),
         close=load_template(str(template_dir / "knights_signin_close.png")),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -722,6 +775,7 @@ def load_arena_rank_reward_templates(
     return ArenaRankRewardTemplates(
         title=load_template(str(template_dir / "arena_rank_reward_title.png")),
         close=load_template(str(template_dir / "arena_rank_reward_close.png")),
+        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -1243,6 +1297,8 @@ def find_knights_signin_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    shared_only: bool = False,
 ) -> Match | None:
     """Return the close anchor only when both knights-signin popup anchors exist.
 
@@ -1260,18 +1316,25 @@ def find_knights_signin_close(
         region=_KNIGHTS_SIGNIN_TITLE_REGION,
         reference_size=_REFERENCE_SIZE,
     )
-    if title is None:
-        return None
-    close = find_template(
-        screen,
-        close_template,
-        _KNIGHTS_SIGNIN_THRESHOLD,
-        region=_KNIGHTS_SIGNIN_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
+    if title is not None:
+        close = find_template(
+            screen,
+            close_template,
+            _KNIGHTS_SIGNIN_THRESHOLD,
+            region=_KNIGHTS_SIGNIN_CLOSE_REGION,
+            reference_size=_REFERENCE_SIZE,
+        )
+        if close is not None:
+            return Match(close.center, min(title.score, close.score))
+    if shared_only:
+        close = confirm_text_template(
+            screen, close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭", _REFERENCE_SIZE
+        )
+        if close is not None and find_exact_text(
+            screen, _KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励", _REFERENCE_SIZE
+        ) is not None:
+            return close
+    return None
 
 
 def find_gift_support_close(
@@ -1383,22 +1446,29 @@ def find_worldboss_support_reward_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 陌生弹窗「点击关闭」兜底（2026-11-22 加）───────────────────────────────────
+# ── 未知弹窗「点击关闭」兜底（2026-11-22 加；2026-11-30 改为守卫最后一档）──────
 #
 # 背景：主线在关卡入口被「圣域已解锁！请从大厅进入圣域」这类**没登记过**的模态弹窗
 # 盖住 ⇒ 状态机认不出页面 ⇒ 45 秒超时 ⇒ 回首页 ESC 又关不掉（模态窗不吃 ESC）⇒
 # 回首页失败。每接一个新弹窗都要走 10 个接触点，用户要求「不想单独分类」——
 # 很多模态弹窗底部都有同一行「点击关闭」灰字，点它就能关，不认标题也行。
 #
-# ⚠️⚠️ 这是**兜底**，绝不能当成普通全局弹窗判据用。三条硬约束：
-#   ① 只在「状态机已经认不出画面、即将失败」时由调用方启用；正常流程永不调用。
-#      「点击关闭」四个字单独**完全不排他** —— 全库 515 张夹具里 22 张过 0.85、
+# 2026-11-30 用户拍板：从「失败专用通道」改成**守卫匹配链的最后一档**
+# （``POPUP_KINDS`` 里的 ``unknown_popup``）。理由与代价：
+#   * 前 27 种登记弹窗永远排在它前面 ⇒ 已登记的弹窗（含二选一的「每周排名
+#     选择奖励」）碰不到兜底，不会被抢点成默认选项；
+#   * 代价是**未登记**但带「点击关闭」的弹窗会被它点掉，包括本意要二选一的 —
+#     用户接受，靠日志「未知弹窗」字样保证事后可追。
+#
+# 仍然保留的三条口径（改了会出事故）：
+#   ① 「点击关闭」四个字单独**完全不排他** —— 全库 515 张夹具里 22 张过 0.85、
 #      27 张过 0.80，全是领奖 / 结果弹窗（reward_popup 0.8993、popup_penguin
-#      0.8991…）。放进每帧守卫会在正常领奖页乱点，所以只能走这条失败专用通道。
+#      0.8991…）。它之所以能进守卫，是因为**排在队尾 + 点击预算只有 2 次 +
+#      连续两帧稳定才点**（见 ``__call__``）；缺任何一条都会在正常领奖页乱点。
 #   ② **不限制落点区域** —— 各弹窗的「点击关闭」位置差很远（世界首领奖励 y≈770、
-#      「无法控制」y≈1040、圣域解锁 y≈834），框死一块会漏。全屏搜靠的是①的时机门
-#      与阈值：探针在 515 张夹具上确认过 0.85 的 22 张**全是弹窗/结果框**，正常
-#      业务页（大厅/战斗/关卡/结算列表）一个都没过线。
+#      「无法控制」y≈1040、圣域解锁 y≈834），框死一块会漏。全屏搜靠的是①的阈值：
+#      探针在 515 张夹具上确认过 0.85 的 22 张**全是弹窗/结果框**，正常业务页
+#      （大厅/战斗/关卡/结算列表）一个都没过线。
 #   ③ 原样 RGB 口径 —— 那行灰字峰值亮度 171 < 白掩膜 200 下界，走白掩膜会退化成
 #      处处 1.0000（见 WorldBossSupportRewardTemplates 的注释）。
 #
@@ -1417,11 +1487,11 @@ _GENERIC_CLOSE_ARROW_OFFSET_Y = 50
 def find_generic_click_close(
     screen: np.ndarray, close_template: np.ndarray
 ) -> Match | None:
-    """陌生模态弹窗底部的「点击关闭」→ 返回**箭头开关**的落点；没有就 None。
+    """未知模态弹窗底部的「点击关闭」→ 返回**箭头开关**的落点；没有就 None。
 
-    ⚠️ 调用方必须先确认「当前路线已认不出画面」才允许调用 —— 见上方三条硬约束。
-    本函数本身只回答「画面上有没有那行灰字、点哪」，**不回答**「这是不是弹窗」，
-    后者由调用方用失败上下文保证。所以绝不能接进每帧守卫的常规判据链。
+    本函数只回答「画面上有没有那行灰字、点哪」，**不回答**「这是不是弹窗」。
+    2026-11-30 起它作为守卫匹配链的**最后一档**（``unknown_popup``）被调用，
+    「是不是弹窗」由「前 27 种全部落空」这个位置保证 —— 见上方三条口径。
 
     落点含 ``_GENERIC_CLOSE_ARROW_OFFSET_Y`` 下移：灰字本身不响应点击，下方 ∨ 才是开关。
     """
@@ -1441,6 +1511,8 @@ def find_arena_rank_reward_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    shared_only: bool = False,
 ) -> Match | None:
     """认「竞技场段位升级奖励」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1454,6 +1526,20 @@ def find_arena_rank_reward_close(
     而「点击关闭」这四个字是游戏里通用的一条灰字 —— 全库实测最像的到 **0.9852**
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
+    if shared_only:
+        title = confirm_text_template(
+            screen, title_template, _ARENA_RANK_REWARD_TITLE_REGION,
+            "升级奖励", _REFERENCE_SIZE,
+        )
+        if title is None:
+            return None
+        close = confirm_text_template(
+            screen, close_template, _ARENA_RANK_REWARD_CLOSE_REGION,
+            "点击关闭", _REFERENCE_SIZE,
+        )
+        if close is None:
+            raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
+        return Match(close.center, min(title.score, close.score))
     title = find_template(
         screen,
         title_template,
@@ -1730,6 +1816,7 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "tutorial_unlock",
         "tutorial_skip",
         "date_change",
+        "battle_start_confirm",
         "login_reward",
         "intimacy",
         "friendship_points",
@@ -1749,6 +1836,10 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "weekly_rank_select",
         "knights_growth_rank",
         "pet_gift",
+        # 2026-11-30：「未知弹窗」——前面所有登记类型都没命中时，用通用
+        # 「点击关闭」判据兜底。它不是一种具体弹窗，而是**最后一档**，
+        # 所以顺序永远在队尾，且点击预算只有 2 次（见 `__call__` 的 click_budget）。
+        "unknown_popup",
     }
 )
 
@@ -1786,6 +1877,9 @@ class Epic7GlobalPopupGuard:
         # 2026-11-03：游戏自己按时间弹的两条（变更日期 / 获得登录奖励）。
         # 模板只有 PC 版 ⇒ 模拟器口径下 load 成 None ⇒ 整段跳过，行为不变。
         date_change_templates: DateChangeTemplates | None = None,
+        # 2026-11-29：「战斗开始」确认（队伍页点开始战斗后多一道，「不再显示」直接开打）。
+        # 所有路线当天第一次开打都会撞上 ⇒ 归守卫，不在单条路线里加页面。
+        battle_start_confirm_templates: BattleStartConfirmTemplates | None = None,
         knights_activity_templates: KnightsActivityTemplates | None = None,
         uncontrollable_templates: UncontrollableTemplates | None = None,
         tutorial_unlock_templates: TutorialUnlockTemplates | None = None,
@@ -1824,6 +1918,7 @@ class Epic7GlobalPopupGuard:
         self.pet_gift_templates = pet_gift_templates
         self.web_network_error_templates = web_network_error_templates
         self.date_change_templates = date_change_templates
+        self.battle_start_confirm_templates = battle_start_confirm_templates
         self.knights_activity_templates = knights_activity_templates
         self.uncontrollable_templates = uncontrollable_templates
         self.tutorial_unlock_templates = tutorial_unlock_templates
@@ -1837,9 +1932,22 @@ class Epic7GlobalPopupGuard:
         self.failure_seconds = failure_seconds
 
     def _find_popup(
-        self, screen: np.ndarray
+        self,
+        screen: np.ndarray,
+        *,
+        allow_battle_start: bool = True,
+        allow_unknown_popup: bool = False,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
-        """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。"""
+        """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。
+
+        ``allow_battle_start`` 只控一件事：「战斗开始」确认要不要参与。这颗弹窗的
+        「不再显示」**点下去就是提交开战**，所以只有本轮已发出开战动作、正在等这
+        一局的路线才拿得到它（见 ``Runtime.note_battle_entry_committed``）。
+
+        ``allow_unknown_popup`` 只控队尾那一档「未知弹窗」。默认放开；月光剧场在
+        「门票已提交、观览未确认」的窗口里关掉它 —— 那时点掉任何一层都可能掩盖
+        「票已花掉」这个事实，交回 ``PurchaseReceiptUnclear`` 对账（2026-11-30）。
+        """
         match = find_network_retry(screen, self.templates)
         if match is not None:
             return (
@@ -1921,6 +2029,18 @@ class Epic7GlobalPopupGuard:
         # 「每周任务」标签（实测 22:33:42 `open-weekly-tab` 之后就在那一页），
         # 守卫每帧都点在 capture 层跑 ⇒ 一进那页就被踢出去，路线直接失败。
         # 它只在「回首页」这个场景需要 —— 见 `home_return.find_knights_activity_close`。
+        if allow_battle_start and self.battle_start_confirm_templates is not None:
+            match = find_battle_start_confirm(
+                screen, self.battle_start_confirm_templates
+            )
+            if match is not None:
+                return (
+                    match,
+                    "battle_start_confirm",
+                    "dismiss-battle-start-confirm",
+                    "battle_start_confirm_failed",
+                    f"「战斗开始」确认弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
         if self.date_change_templates is not None:
             match = find_date_change_close(screen, self.date_change_templates)
             if match is not None:
@@ -2036,6 +2156,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_signin_templates.title,
                 self.knights_signin_templates.close,
+                shared_only=self.knights_signin_templates.shared_only,
             )
             if match is not None:
                 return (
@@ -2092,6 +2213,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.arena_rank_reward_templates.title,
                 self.arena_rank_reward_templates.close,
+                shared_only=self.arena_rank_reward_templates.shared_only,
             )
             if match is not None:
                 return (
@@ -2168,6 +2290,23 @@ class Epic7GlobalPopupGuard:
                     "pet_gift_failed",
                     f"宠物小屋礼物角标点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
+        # 队尾最后一档：前面 27 种都没命中，才用通用「点击关闭」判据兜底。
+        # 不认标题、不认文案，只回答「画面上有没有那行关闭控件、点哪」。
+        # ⚠️ 顺序是安全性的一部分：已登记的弹窗（含二选一的「每周排名选择奖励」）
+        # 永远排在上面，兜底碰不到它们，不会被抢点成默认选项。
+        if allow_unknown_popup and self.worldboss_support_reward_templates is not None:
+            match = find_generic_click_close(
+                screen, self.worldboss_support_reward_templates.close
+            )
+            if match is not None:
+                return (
+                    match,
+                    "unknown_popup",
+                    "dismiss-unknown-popup",
+                    "unknown_popup_failed",
+                    "未知弹窗：已尝试清理未成功"
+                    f"（点击关闭{_UNKNOWN_POPUP_CLICKS}次后画面仍未变化）",
+                )
         return None, None, None, None, None
 
     def __call__(
@@ -2208,8 +2347,22 @@ class Epic7GlobalPopupGuard:
         last_click_at: float | None = None
         handled = False
         active_popup: str | None = None
+        # 「战斗开始」确认只在已承诺开战的窗口里才允许点（见 _find_popup 的说明）。
+        # 默认 False：成就领取、倒计时巡检这类不开打的路线画面上残留着这层确认时，
+        # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
+        window_open = bool(getattr(runtime, "battle_entry_committed", False))
+        allow_battle_start = window_open
+        # 「未知弹窗」兜底默认关闭：通用那行灰字不排他，路线自己的奖励弹窗也命中。
+        # 需要这条兜底的路线显式打开（见 ``Runtime.note_unknown_popup_allowed``）。
+        allow_unknown_popup = bool(
+            getattr(runtime, "unknown_popup_allowed", False)
+        )
         while True:
-            match, popup, action, diagnostic_label, failure_message = self._find_popup(screen)
+            match, popup, action, diagnostic_label, failure_message = self._find_popup(
+                screen,
+                allow_battle_start=allow_battle_start,
+                allow_unknown_popup=allow_unknown_popup,
+            )
             if match is None:
                 if active_popup is not None:
                     retry_recovered(runtime, f"弹窗处理 {active_popup}")
@@ -2234,13 +2387,40 @@ class Epic7GlobalPopupGuard:
             else:
                 stable_frames += 1
             current = self.now()
+            # ⚠️ 「战斗开始」确认点一次就等于**提交开战**：重复点只是把同一道确认再
+            # 提交一遍（点完画面还在时，坐标底下已经不是那颗按钮了）。所以它的点击
+            # 预算是 1，之后只等画面自己推进；等不到就按 ``failure_seconds`` 失败关闭，
+            # 绝不补点。已登记的其余弹窗仍是 4 次预算（模拟器卡顿会吞掉转场期间的输入）。
+            # 「未知弹窗」是 2 次：没有标题锚点可对账，只能靠「点完还在不在」判断，
+            # 第 2 次还在就是封锁不是路障，再点没有收益（理由见
+            # ``_UNKNOWN_POPUP_CLICKS``）。
+            if popup == "battle_start_confirm":
+                click_budget = 1
+            elif popup == "unknown_popup":
+                click_budget = _UNKNOWN_POPUP_CLICKS
+            else:
+                click_budget = _MAX_POPUP_CLICKS
             if stable_frames >= 2:
-                # 点击预算 _MAX_POPUP_CLICKS 次，间隔 3 秒；模拟器卡顿会吞掉
-                # 转场期间的输入，多给几次机会。末次点击后 15 秒仍无改善才熔断。
-                if (
+                # 本次开战已经提交过这道确认 ⇒ 画面里再出现同一层也只等，不补点。
+                # 提交记录保存在守卫实例上（跨抓帧），不是这里的局部变量。
+                already_submitted = (
+                    popup == "battle_start_confirm"
+                    and bool(getattr(runtime, "battle_confirm_submitted", False))
+                )
+                if already_submitted:
+                    if (
+                        self.now()
+                        - float(getattr(runtime, "battle_confirm_submitted_at", 0.0))
+                        >= self.failure_seconds
+                    ):
+                        raise RuntimeError(
+                            "「战斗开始」确认已提交一次，画面迟迟未推进；"
+                            "按不重复提交处理，已停止等待"
+                        )
+                elif (
                     last_click_at is None
                     or (
-                        clicks < _MAX_POPUP_CLICKS
+                        clicks < click_budget
                         and current - last_click_at >= self.retry_interval_seconds
                     )
                 ):
@@ -2248,6 +2428,9 @@ class Epic7GlobalPopupGuard:
                     runtime.click(match.center, action)
                     clicks += 1
                     last_click_at = current
+                    if popup == "battle_start_confirm":
+                        runtime.battle_confirm_submitted = True
+                        runtime.battle_confirm_submitted_at = self.now()
                     # 记下「本次运行确实弹过断网窗」这个事实，供后续失败文案如实引用。
                     # 放点击之后：只有真的点出去了才算，识别到但没点不记。
                     if popup == "network":
@@ -2255,7 +2438,7 @@ class Epic7GlobalPopupGuard:
                         if callable(note):
                             note()
                 elif (
-                    clicks >= _MAX_POPUP_CLICKS
+                    clicks >= click_budget
                     and last_click_at is not None
                     and current - last_click_at >= self.failure_seconds
                 ):
@@ -2269,39 +2452,6 @@ class Epic7GlobalPopupGuard:
                     )
             self.sleep(self.poll_seconds)
             screen = runtime.capture_unguarded()
-
-    def try_dismiss_unknown_popup(
-        self, runtime: "Runtime", screen: np.ndarray
-    ) -> bool:
-        """卡死兜底：认不出的画面上若有「点击关闭」灰字，就点它关掉。
-
-        ⚠️ 只允许在「状态机认不出画面、即将按超时判失败」时由 Runner 显式调用，
-        **绝不能**接进 ``__call__`` 的常规判据链（那行字不排他，正常领奖页也有）。
-
-        有界性由调用方保证：一条路线最多调用一次（见 ``runner_base`` 的
-        ``_unknown_popup_fallback_used``）。这里只做三件事：定位 → 点击 → 记日志。
-        点完不等待、不重试、不熔断 —— 下一帧交还给状态机重新认页面；若仍未认出，
-        上层照原样超时报错，诊断图照旧保存。
-
-        返回 True 表示真的点了一次（调用方据此重置等待计时、给状态机一次机会）。
-        没有可用模板 / 没命中 / 竖屏画面 → False，行为与改动前完全一致。
-        """
-        height, width = screen.shape[:2]
-        if width < height:
-            return False
-        templates = self.worldboss_support_reward_templates
-        if templates is None or templates.close is None:
-            return False
-        match = find_generic_click_close(screen, templates.close)
-        if match is None:
-            return False
-        runtime.click(match.center, "关闭陌生弹窗(兜底)")
-        runtime.log(
-            f"模式=全局弹窗 兜底=陌生弹窗点击关闭 "
-            f"分数={match.score:.4f} 坐标={match.center} 动作=点掉后重新认页面"
-        )
-        return True
-
 
 # ---------------------------------------------------------------------------
 # 2026-11-03 新增两条：游戏内「变更日期」「获得登录奖励」弹窗
@@ -2349,6 +2499,11 @@ _TUTORIAL_HIGHLIGHT_THRESHOLD = 0.70
 _DATE_CHANGE_CLOSE_REGION = (800, 720, 400, 110)
 _LOGIN_REWARD_TITLE_REGION = (760, 190, 480, 120)
 _LOGIN_REWARD_CLOSE_REGION = (860, 1040, 280, 90)
+# 「战斗开始」确认弹窗（2026-11-29 现场帧）。
+# ⚠️ 标题区**必须限定在弹窗中部**：队伍页右下角那颗绿色按钮上印的也是「战斗开始」，
+# 全图搜索会把没弹窗的队伍页认成弹窗。两块区域的取值来自现场帧实测。
+_BATTLE_START_CONFIRM_TITLE_REGION = (830, 280, 340, 140)
+_BATTLE_START_CONFIRM_CLOSE_REGION = (1090, 780, 400, 150)
 # 标题门槛 0.82：与 friendship / side_story_notice 同档；跨页最高 0.5703，余量 0.25。
 _GAME_NOTICE_TITLE_THRESHOLD = 0.82
 # 关闭点门槛 0.85：它只定位、不判定，正例自匹配 1.0000，留 0.15 抗渲染差异。
@@ -2356,6 +2511,8 @@ _GAME_NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
+    if getattr(template_dir, "shared_only", False):
+        return DateChangeTemplates(title=None, close=None, shared_only=True)
     title = template_dir / "date_change_title.png"
     close = template_dir / "date_change_close.png"
     if not (title.exists() and close.exists()):
@@ -2366,7 +2523,23 @@ def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
     )
 
 
+def load_battle_start_confirm_templates(
+    template_dir: Path,
+) -> BattleStartConfirmTemplates:
+    """「战斗开始」确认弹窗的两块模板；缺一就整段跳过（行为与加它之前一致）。"""
+    title = template_dir / "battle_start_confirm_title.png"
+    never_again = template_dir / "battle_start_confirm_never_again.png"
+    if not (title.exists() and never_again.exists()):
+        return BattleStartConfirmTemplates(title=None, never_again=None)
+    return BattleStartConfirmTemplates(
+        title=load_template(str(title)),
+        never_again=load_template(str(never_again)),
+    )
+
+
 def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
+    if getattr(template_dir, "shared_only", False):
+        return LoginRewardTemplates(title=None, close=None, shared_only=True)
     title = template_dir / "login_reward_title.png"
     close = template_dir / "login_reward_close.png"
     if not (title.exists() and close.exists()):
@@ -2581,11 +2754,37 @@ def find_knights_activity_close(
     )
 
 
+class SharedNoticeCloseUnconfirmed(RuntimeError):
+    """A foreground notice has no confirmed close target."""
+
+
+def _find_shared_notice_close(
+    screen: np.ndarray,
+    title_region: tuple[int, int, int, int],
+    title_text: str,
+    close_region: tuple[int, int, int, int],
+    close_text: str,
+) -> Match | None:
+    title = find_exact_text(screen, title_region, title_text, _REFERENCE_SIZE)
+    if title is None:
+        return None
+    close = find_exact_text(screen, close_region, close_text, _REFERENCE_SIZE)
+    if close is None:
+        # 看到标题但找不到唯一关闭标签时，不能让业务继续使用被盖住的底页。
+        raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
+    return Match(close.center, min(title.score, close.score))
+
+
 def find_date_change_close(
     screen: np.ndarray,
     templates: DateChangeTemplates,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
+    if templates.shared_only:
+        return _find_shared_notice_close(
+            screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
+            _DATE_CHANGE_CLOSE_REGION, "点击关闭",
+        )
     if templates.title is None or templates.close is None:
         return None
     return _find_titled_popup_close(
@@ -2602,6 +2801,11 @@ def find_login_reward_close(
     templates: LoginRewardTemplates,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
+    if templates.shared_only:
+        return _find_shared_notice_close(
+            screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
+            _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
+        )
     if templates.title is None or templates.close is None:
         return None
     return _find_titled_popup_close(
@@ -2610,6 +2814,22 @@ def find_login_reward_close(
         templates.close,
         _LOGIN_REWARD_TITLE_REGION,
         _LOGIN_REWARD_CLOSE_REGION,
+    )
+
+
+def find_battle_start_confirm(
+    screen: np.ndarray,
+    templates: BattleStartConfirmTemplates,
+) -> Match | None:
+    """「战斗开始」确认弹窗的「不再显示」——标题不成立就绝不动手。"""
+    if templates.title is None or templates.never_again is None:
+        return None
+    return _find_titled_popup_close(
+        screen,
+        templates.title,
+        templates.never_again,
+        _BATTLE_START_CONFIRM_TITLE_REGION,
+        _BATTLE_START_CONFIRM_CLOSE_REGION,
     )
 
 

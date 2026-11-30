@@ -146,6 +146,24 @@ class PrepareBattleDirectMachine:
         self.completed_cycles = 1
 
 
+class FutureEntryMachine(PrepareBattleDirectMachine):
+    """模拟「游戏以后又加了一道入场门」：动作名基类完全不认识。
+
+    2026-11-29 的事故就是「按动作名登记谁有资格交棒」漏登了新动作名。改成按落点
+    判定之后，名字随便换都必须照样交棒 —— 这条用例钉的就是这一点。
+    """
+
+    def next_action(self, _screen):
+        if self.completed_cycles:
+            return None
+        return ExpeditionAction(
+            "some-future-battle-entry", (10, 20),
+            source_state=ExpeditionState.READY,
+            target_states=(ExpeditionState.BATTLE,),
+            source_page="准备战斗", target_pages=("战斗中",),
+        )
+
+
 class ExpeditionRunnerTests(unittest.TestCase):
     def test_battle_start_delegates_to_supervisor_and_returns_to_result_handling(self):
         machine = MagicMock()
@@ -197,6 +215,42 @@ class ExpeditionRunnerTests(unittest.TestCase):
             any("到=战斗中" in line for line in logs),
             f"日志里没有「到=战斗中」：{logs}",
         )
+        self.assertTrue(
+            any("移交战斗监督" in line for line in logs),
+            f"日志里没有「移交战斗监督」：{logs}",
+        )
+
+    def test_unknown_action_landing_on_battle_hands_off_to_supervisor(self):
+        """落点=战斗中就交棒，不管动作叫什么名字。
+
+        ⚠️ 反向护栏（2026-11-29 事故）：移交曾经按**动作名**白名单判定。队伍页点
+        「开始战斗」多了一道确认框之后，确认动作用了新名字、没进白名单，那一局就
+        绕过监督器、掉进状态机自建的开自动战斗分支，45 秒死等一张永假模板后失败。
+        现在只看落点，所以这里故意用一个**谁都没登记过**的动作名。
+        """
+        clock = Clock()
+        logs = []
+        machine = FutureEntryMachine()
+        machine.observe_battle = MagicMock()
+        supervisor = MagicMock()
+        supervisor.run.return_value = BattleOutcome.RESULT_REACHED
+        runner = ExpeditionRunner(
+            machine,
+            Runtime(
+                lambda: np.zeros((120, 200, 3), dtype=np.uint8),
+                lambda _: None,
+                emit=logs.append,
+            ),
+            sleep=clock.sleep,
+            poll_seconds=1,
+            now=clock.now,
+            battle_supervisor=supervisor,
+        )
+
+        runner.run(max_cycles=1)
+
+        supervisor.run.assert_called_once()
+        self.assertEqual(ExpeditionState.RESULT, machine.state)
         self.assertTrue(
             any("移交战斗监督" in line for line in logs),
             f"日志里没有「移交战斗监督」：{logs}",

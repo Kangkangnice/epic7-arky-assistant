@@ -583,6 +583,30 @@ class NpcTabTests(unittest.TestCase):
                 self.assertNotEqual("switch-to-npc-tab", action.name)
                 self.assertNotEqual("switch-to-challenge-tab", action.name)
 
+    def test_player_preferences_are_disabled_on_the_npc_tab(self):
+        """积分偏好与英雄名单只服务于玩家对战，不能套到 NPC 固定阵容上。"""
+        machine = _npc_machine()
+        machine.opponent_preference = "highest"
+        frame = fixture("npc_list")
+
+        self.assertFalse(machine._player_preferences_active(frame))
+        self.assertEqual((None, None, None), machine.opponent_points(frame))
+        ranked, _why = machine.rank_opponents(frame, [0, 1, 2])
+        self.assertEqual([], ranked)
+
+    def test_switching_tabs_disables_player_preferences_for_the_round(self):
+        """显式切到 NPC、或试图从 NPC 切回玩家页，都不再用玩家偏好选人。"""
+        for source, frame in (("npc", "list"), ("player", "npc_list")):
+            with self.subTest(source=source):
+                machine = _npc_machine()
+                machine.opponent_source = source
+                machine.opponent_preference = "highest"
+                action = machine.next_action(fixture(frame))
+
+                self.assertIn(action.name, ("switch-to-npc-tab", "switch-to-challenge-tab"))
+                self.assertTrue(machine._npc_fallback)
+                self.assertFalse(machine._player_preferences_active(fixture(frame)))
+
     def test_missing_template_keeps_the_old_behaviour(self):
         """没采到 NPC 标题图时恒当「不在 NPC 页」，行为与旧版一致。"""
         templates = build_templates(TEMPLATES)

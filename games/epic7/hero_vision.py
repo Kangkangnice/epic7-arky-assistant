@@ -270,6 +270,14 @@ class HeroVisionMixin:
     def _classify_current_hero(self, screen: np.ndarray) -> SafetyClass:
         if self.templates.assume_non_max_rating:
             return SafetyClass.NON_SSS
+        # ⚠️ 评级只在**英雄列表页**读得出（左侧「英雄信息」页签是列表页独有的页面证据）。
+        # 2026-11-08 PC 满刻印页（``imprint_max_level_pc_live_20261108.png``）：那上面
+        # 根本没有刻印按钮，底部挂的是橙色提示条「已达最高献身技能级别」——
+        # ``imprint_button_saturation`` 量到的是这条提示条（157），而共享评级图在
+        # 这一帧只有 0.19 ⇒ 旧逻辑把**满刻印英雄判成 NON_SSS**（= 可以当材料）。
+        # 不是列表页就当作「等级读不出来」，停在 UNKNOWN。
+        if not self._hero_info_tab_selected(screen):
+            return SafetyClass.UNKNOWN
         if self._is_max_rating(screen):
             return SafetyClass.SSS
         if (
@@ -315,6 +323,62 @@ class HeroVisionMixin:
             morph=3,
         )
         return any(is_centered_dot(blob) for blob in (*blobs, *extra))
+
+    def _star_grade(self, screen: np.ndarray) -> Optional[int]:
+        """数出左侧详情面板名称行右侧的星级；一个星形色块都认不出时返回 None。
+
+        来历（2026-11-29）：传送流程结束回到列表后，游戏会把列表筛选清空 ⇒ 列表里
+        不再是清一色的三星，而是混着四星、五星。路线原先默认「列表只剩三星」，
+        于是会拿四星英雄去刻印合成（吃材料、不可逆）。名称行星级是**画面里唯一
+        直接写着品阶**的对象，用它当判据。
+
+        为什么用「条带总跨度」而不是数色块：同一排星星会互相粘连 —— PC 客户端
+        整排连成 **一个** 96px 宽的色块（实测），数连通域只能数到 1。而星星的
+        间距是固定的（参考尺寸下中心距 28.5px），**总跨度**才是不随粘连变化的量。
+        实测：三星 94~96、四星 124、六星 180，相邻档位各差一个星距（约 28px）。
+
+        为什么取「同一行里最长的一串」：名称行上方还有属性/职业/星座那排图标，
+        框内偶尔会落进同样高亮的色块；星星是唯一横向连成一串的对象。
+
+        阈值来历见 ``HeroSynthStateMachine`` 里 ``_STAR_*`` 那组常量。
+        """
+        hsv = self._zone_hsv(screen, self._STAR_STRIP_ZONE)
+        mask = cv2.inRange(hsv, self._STAR_HSV_LOWER, self._STAR_HSV_UPPER)
+        _, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+        blobs = [
+            (int(x), int(y), int(w), int(h))
+            for x, y, w, h, area in stats[1:]
+            if area >= self._STAR_BLOB_MIN_AREA
+            and w >= self._STAR_BLOB_MIN_WIDTH
+            and self._STAR_BLOB_HEIGHT[0] <= h <= self._STAR_BLOB_HEIGHT[1]
+        ]
+        if not blobs:
+            return None
+        span = self._star_run_span(blobs)
+        grade = round((span - self._STAR_GLYPH_WIDTH) / self._STAR_PITCH) + 1
+        return max(self._STAR_GRADE_MIN, min(self._STAR_GRADE_MAX, grade))
+
+    def _star_run_span(self, blobs: list[tuple[int, int, int, int]]) -> int:
+        """把同一行、横向相连的星形色块并成一串，返回最长一串的像素跨度。"""
+        span = 0
+        start = end = None
+        center = 0.0
+        for x, y, w, h in sorted(blobs):
+            blob_center = y + h / 2
+            if (
+                start is not None
+                and x - end <= self._STAR_RUN_GAP
+                and abs(blob_center - center) <= self._STAR_ROW_TOLERANCE
+            ):
+                end = max(end, x + w)
+                center = (center + blob_center) / 2
+                continue
+            if start is not None:
+                span = max(span, end - start)
+            start, end, center = x, x + w, blob_center
+        if start is not None:
+            span = max(span, end - start)
+        return span
 
     def _sss_material_region_score(
         self, screen: np.ndarray, region: tuple[int, int, int, int]

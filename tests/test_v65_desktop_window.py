@@ -108,7 +108,9 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     window.backend_combo.setCurrentIndex(window.backend_combo.findData("emulator"))
     assert card.isVisible()
     assert not window._route_checks["community"].isChecked()
-    assert "社区签到（国服）" in window.detail_body.text()
+    # 切换后端时，隐藏过的路线详情会退回分组说明；分组说明不再罗列路线名。
+    assert "每日 · 分组说明" in window.detail_title.text()
+    assert "社区签到" not in window.detail_body.text()
 
 
 def test_list_and_cards_use_the_same_parameter_cells_and_keep_plan_counts(desktop_window):
@@ -272,6 +274,24 @@ def test_task_actions_fit_the_compact_window_after_one_resize(desktop_window):
     assert window.start_button.mapTo(window, window.start_button.rect().bottomRight()).y() < 560
 
 
+def test_narrow_window_shows_complete_activity_plan_row(desktop_window):
+    from PySide6.QtWidgets import QApplication
+
+    window = desktop_window
+    window.resize(860, 560)
+    window.route_tabs.widget("活动").click()
+    window._route_checks["activity_story"].click()
+    QApplication.processEvents()
+
+    widget = window.plan_list
+    item = widget.item(0)
+    row = widget.visualItemRect(item)
+    assert "活动剧情" in item.text()
+    assert "自动跑完" in item.text()
+    assert widget.viewport().rect().contains(row)
+    assert window.plan_card.rect().contains(widget.viewport().mapTo(window.plan_card, row.bottomRight()))
+
+
 def test_plan_and_result_rows_wrap_long_display_text(desktop_window):
     from PySide6.QtWidgets import QListWidgetItem
 
@@ -365,38 +385,212 @@ def test_opted_in_shutdown_is_visible_on_strip_and_can_be_cancelled_from_logs(de
     assert not window.log_cancel_shutdown_button.isVisible()
 
 
-def test_arena_npc_keeps_refresh_and_flag_options_at_the_top(desktop_window):
+def test_expired_event_tile_is_greyed_and_unselectable(desktop_window):
+    window = desktop_window
+    checkbox = window._route_checks["survivor"]
+
+    assert not checkbox.isEnabled()
+    assert "已结束" in checkbox.accessibleName()
+    assert checkbox.toolTip() == "活动已结束，暂不可使用"
+    assert "已结束" in window._route_tile_controls["survivor"][1].caption.text()
+
+
+def test_paused_star_tile_is_greyed_and_unselectable_on_both_backends(desktop_window):
+    window = desktop_window
+    checkbox = window._route_checks["story_star"]
+    window.route_tabs.widget("按需").click()
+    caption = window._route_tile_controls["story_star"][1].caption
+
+    assert checkbox.isVisible()
+    assert not checkbox.isEnabled()
+    assert "暂缓" in checkbox.accessibleName()
+    assert "暂缓" in checkbox.toolTip() or "暂不可用" in checkbox.toolTip()
+    assert "暂缓" in caption.text()
+    settings = window._route_option_buttons["story_star"]
+    assert not settings.isEnabled()
+    assert window._route_checks["story"].isEnabled()
+
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    assert not settings.isEnabled()
+    assert checkbox.isVisible()
+    assert not checkbox.isEnabled()
+    assert "暂缓" in checkbox.accessibleName()
+    assert window._route_checks["story"].isEnabled()
+    checkbox.click()
+    assert not checkbox.isChecked()
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("emulator"))
+
+
+def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_window):
     from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
 
     dialog = RouteOptionsDialog(desktop_window, "arena", "竞技场", {}, lambda *_: None)
     source = dialog._controls["opponent_source"]
     try:
-        assert tuple(option.key for option in dialog._options[:4]) == (
-            "refresh_mode", "max_gold_refreshes", "ticket_mode", "max_skystone_purchases",
+        assert tuple(option.key for option in dialog._options) == (
+            "weekly_reward", "opponent_source",
+            "opponent_preference", "hero_blacklist", "hero_whitelist",
+            "hero_list_conflict",
+            "refresh_mode", "max_gold_refreshes", "ticket_mode",
+            "max_skystone_purchases",
+        )
+        assert [option.group for option in dialog._options] == (
+            ["基础设置"] * 2 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
         )
 
         source.setCurrentIndex(source.findData("npc"))
-        # 对话框本身没 show()，所以要用 isHidden() 判断是否被主动隐藏；
-        # isVisible() 在父窗口未显示时对所有子控件都返回 False。
-        for key in (
-            "refresh_mode", "max_gold_refreshes", "ticket_mode",
-            "max_skystone_purchases", "weekly_reward", "opponent_source",
-        ):
-            assert not dialog._rows[key].isHidden(), key
+        # NPC 模式下玩家偏好只置灰、不隐藏，已保存名单保留。
         for key in (
             "opponent_preference", "hero_blacklist", "hero_whitelist",
             "hero_list_conflict",
         ):
-            assert dialog._rows[key].isHidden(), key
-            assert dialog._dividers[key].isHidden(), key
+            assert not dialog._rows[key].isHidden(), key
+            assert not dialog._rows[key].isEnabled(), key
+        for key in ("weekly_reward", "opponent_source", "refresh_mode", "ticket_mode"):
+            assert dialog._rows[key].isEnabled(), key
+        # 资源默认「仅免费刷新 / 仅友情点」，对应次数上限仍置灰。
+        for key in ("max_gold_refreshes", "max_skystone_purchases"):
+            assert not dialog._rows[key].isEnabled(), key
+        assert dialog._player_pref_note is not None
+        assert not dialog._player_pref_note.isHidden()
 
         source.setCurrentIndex(source.findData("player"))
         for key in (
             "opponent_preference", "hero_blacklist", "hero_whitelist",
-            "hero_list_conflict", "refresh_mode", "ticket_mode",
+            "hero_list_conflict",
         ):
-            assert not dialog._rows[key].isHidden(), key
-        assert not dialog._rows["weekly_reward"].isHidden()
+            assert dialog._rows[key].isEnabled(), key
+        assert dialog._player_pref_note.isHidden()
+    finally:
+        dialog.close()
+
+
+def test_arena_npc_switch_keeps_saved_hero_lists(desktop_window):
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    dialog = RouteOptionsDialog(
+        desktop_window, "arena", "竞技场",
+        {"hero_blacklist": ["拉斯"], "hero_whitelist": ["迪埃妮"]},
+        lambda *_: None,
+    )
+    source = dialog._controls["opponent_source"]
+    try:
+        source.setCurrentIndex(source.findData("npc"))
+        assert dialog._roster_values["hero_blacklist"] == ["拉斯"]
+        assert dialog._roster_values["hero_whitelist"] == ["迪埃妮"]
+        source.setCurrentIndex(source.findData("player"))
+        assert dialog._roster_values["hero_blacklist"] == ["拉斯"]
+        assert dialog._roster_values["hero_whitelist"] == ["迪埃妮"]
+        assert dialog._collect()["hero_blacklist"] == ["拉斯"]
+        assert dialog._collect()["hero_whitelist"] == ["迪埃妮"]
+    finally:
+        dialog.close()
+
+
+def test_switch_options_grey_their_dependent_limit_rows(desktop_window):
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    arena = RouteOptionsDialog(desktop_window, "arena", "竞技场", {}, lambda *_: None)
+    story = RouteOptionsDialog(desktop_window, "story", "主线", {}, lambda *_: None)
+    shop = RouteOptionsDialog(desktop_window, "shop_refresh", "刷书签", {}, lambda *_: None)
+    try:
+        refresh = arena._controls["refresh_mode"]
+        assert not arena._rows["max_gold_refreshes"].isEnabled()
+        refresh.setCurrentIndex(refresh.findData("gold"))
+        assert arena._rows["max_gold_refreshes"].isEnabled()
+        refresh.setCurrentIndex(refresh.findData("free"))
+        assert not arena._rows["max_gold_refreshes"].isEnabled()
+
+        stamina = story._controls["stamina_enabled"]
+        assert story._rows["stamina_limit"].isEnabled()
+        stamina.setCurrentIndex(stamina.findData("no"))
+        assert not story._rows["stamina_limit"].isEnabled()
+        stamina.setCurrentIndex(stamina.findData("yes"))
+        assert story._rows["stamina_limit"].isEnabled()
+
+        friendship = shop._controls["friendship_enabled"]
+        friendship.setCurrentIndex(friendship.findData("no"))
+        assert not shop._rows["friendship_limit"].isEnabled()
+        friendship.setCurrentIndex(friendship.findData("yes"))
+        assert shop._rows["friendship_limit"].isEnabled()
+    finally:
+        arena.close()
+        story.close()
+        shop.close()
+
+
+def test_usage_detail_is_default_and_can_be_returned_to(desktop_window):
+    window = desktop_window
+    assert window.detail_title.text() == "任务使用说明"
+    usage = window.detail_body.text()
+    assert "世界首领战等使用游戏自身自动编队功能的特殊任务除外" in usage
+    assert "<b>运行期间不要手动操作游戏或最小化游戏窗口</b>" in usage
+    assert "**" not in usage
+
+    window._show_route_detail("hero_synthesis")
+    detail = window.detail_body.text()
+    assert "<b>英雄合成及传送不可撤销</b>" in detail
+    assert "**" not in detail
+
+    window.usage_button.click()
+    assert window.detail_title.text() == "任务使用说明"
+
+
+def test_event_group_emphasises_the_standalone_rule(desktop_window):
+    window = desktop_window
+    window._show_group_detail("活动")
+    text = window.detail_body.text()
+    assert "<b>每次仅可运行一项活动任务，不可与其他任务组合执行</b>" in text
+    assert "**" not in text
+
+
+def test_selecting_activity_story_checks_the_activity_group(desktop_window):
+    window = desktop_window
+    window._route_checks["activity_story"].click()
+    assert window.controller.selection == ["activity_story"]
+    assert window._group_checks["活动"].isChecked()
+    assert window.route_tabs.widget("活动").text() == "活动 1/1"
+
+
+def test_stamina_limit_zero_shows_unlimited_hint(desktop_window):
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    dialog = RouteOptionsDialog(desktop_window, "story", "主线", {}, lambda *_: None)
+    note = dialog._dynamic_notes["stamina_limit"]
+    try:
+        assert not note.isHidden()
+        assert note.text() == "当前不限生命之叶使用数量"
+
+        enabled = dialog._controls["stamina_enabled"]
+        enabled.setCurrentIndex(enabled.findData("no"))
+        assert note.isHidden()
+        enabled.setCurrentIndex(enabled.findData("yes"))
+
+        limit = dialog._controls["stamina_limit"]
+        limit.setValue(3)
+        assert note.isHidden()
+        limit.setValue(0)
+        assert not note.isHidden()
+    finally:
+        dialog.close()
+
+
+def test_craft_tidy_warning_follows_the_selected_mode(desktop_window):
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    dialog = RouteOptionsDialog(
+        desktop_window, "craft_equipment", "装备制作", {}, lambda *_: None
+    )
+    note = dialog._dynamic_notes["tidy"]
+    tidy = dialog._controls["tidy"]
+    try:
+        assert note.text() == "制作完成的装备将保留在背包中。"
+        tidy.setCurrentIndex(tidy.findData("sell"))
+        assert "出售操作不可撤销" in note.text()
+        tidy.setCurrentIndex(tidy.findData("extract"))
+        assert "萃取操作不可撤销" in note.text()
+        tidy.setCurrentIndex(tidy.findData("none"))
+        assert note.text() == "制作完成的装备将保留在背包中。"
     finally:
         dialog.close()
 
@@ -407,3 +601,104 @@ def test_tower_shows_auto_execute_without_cycle_field(desktop_window):
     assert window._route_tile_controls["tower"][2].text() == "自动执行"
     window._route_checks["tower"].click()
     assert window.controller.plan() == (("tower", 25),)
+
+def test_about_accepts_consent_after_initial_refusal(desktop_window, monkeypatch):
+    from auto_game_unified.desktop.onboarding import has_consent
+
+    window = desktop_window
+    path = window.data_root
+    monkeypatch.setattr("auto_game_unified.desktop_qt.app.prompt_consent", lambda parent: True)
+    window._show_consent()
+    assert window.consented
+    assert has_consent(path)
+    monkeypatch.setattr("auto_game_unified.desktop_qt.app.prompt_consent", lambda parent: False)
+    window._show_consent()
+    assert window.consented
+    assert has_consent(path)
+
+
+@pytest.mark.parametrize("exception", [False, True])
+def test_blocked_detection_clears_previous_pass(desktop_window, monkeypatch, exception):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    notifications = []
+    monkeypatch.setattr(window, "_notify", lambda *args: notifications.append(args))
+    window.consented = True
+    window._route_checks["arena"].click()
+    window._on_check_done(PreflightReport(PreflightStatus.PASS, "通过"))
+    assert window.controller.can_start
+    reason = "检测到多个正在运行第七史诗的模拟器实例"
+    result = RuntimeError(reason) if exception else PreflightReport(PreflightStatus.BLOCK, reason)
+    window._on_check_done(result)
+    assert notifications[-1][0] == "error"
+    assert "失败" in window.status_label.text()
+    assert not window.controller.can_start
+    assert not window.start_button.isEnabled()
+
+
+def test_start_recheck_distinguishes_environment_and_task_failures(desktop_window, monkeypatch):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    window.consented = True
+    window._route_checks["arena"].click()
+    notifications = []
+    monkeypatch.setattr(window, "_notify", lambda *args: notifications.append(args))
+    passed = PreflightReport(PreflightStatus.PASS, "通过")
+    window._on_start_done(passed, RuntimeError("竞技场：缺少模板"))
+    assert window.start_button.isEnabled()
+    assert notifications[-1][1] == "任务检查失败"
+
+    window._on_start_done(None, RuntimeError("模拟器窗口截图调用失败"))
+    assert not window.start_button.isEnabled()
+    assert notifications[-1][1] == "运行环境复检失败"
+    assert "未最小化" in window.status_label.toolTip()
+
+
+def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(
+    desktop_window, monkeypatch
+):
+    """「游戏提醒」开关：关 ⇒ 存档与下一轮请求都是关，内容行改写说明；开 ⇒ 换回读数。"""
+    from auto_game_unified.core import countdown
+    from auto_game_unified.desktop import session
+
+    window = desktop_window
+    # 读数文件落在为此次用例新建的目录里：别去读开发者机器上真实那份。
+    monkeypatch.setenv("EPIC7_DATA_DIR", str(window.data_root))
+    countdown.save_countdown(13, 12, moonlight_free=True)
+    window._refresh_reminder()
+
+    assert window.reminder_switch.isChecked()
+    assert "支线 13天12时" in window.reminder_label.toolTip()
+    assert "月光有免费次数" in window.reminder_label.toolTip()
+    assert "font-weight" not in window.reminder_label.styleSheet(), "正常读数不该高亮"
+    assert "#ffffff" in window.reminder_label.styleSheet(), "普通态要和其它文字同色（白）"
+
+    window.reminder_switch.toggleChecked()
+
+    assert window.controller.countdown_reminder is False
+    assert not window.reminder_switch.isChecked()
+    assert "提醒已关闭" in window.reminder_label.toolTip()
+    assert "已关闭「游戏提醒」" in window.log_text.toPlainText()
+    saved = session.load(window._session_path)
+    assert saved is not None and saved.countdown_reminder is False
+
+    window.reminder_switch.toggleChecked()
+
+    assert window.controller.countdown_reminder is True
+    assert "支线 13天12时" in window.reminder_label.toolTip()
+
+
+def test_reminder_line_highlights_an_ended_countdown(desktop_window, monkeypatch):
+    """支线到期（或免费次数用完）⇒ 这一行加粗、换成警示色，扫一眼就能看到。"""
+    from auto_game_unified.core import countdown
+
+    window = desktop_window
+    monkeypatch.setenv("EPIC7_DATA_DIR", str(window.data_root))
+    countdown.save_ended(moonlight_free=False)
+    window._refresh_reminder()
+
+    assert "支线已到期" in window.reminder_label.toolTip()
+    assert "月光无免费次数" in window.reminder_label.toolTip()
+    assert "font-weight: 600" in window.reminder_label.styleSheet()

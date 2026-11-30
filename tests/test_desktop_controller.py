@@ -74,15 +74,77 @@ class DesktopControllerTest(unittest.TestCase):
             ),
         )
 
-    def test_event_route_is_exclusive_in_both_directions(self) -> None:
-        """活动小游戏只能单独跑：起点是人工摆好的选卡页，串在后面会被破坏。"""
+    def test_event_story_is_exclusive_in_both_directions(self) -> None:
+        """活动剧情只能单独跑：起点是人工摆好的观看故事页，串在后面会被破坏。"""
         c = self.controller
         c.toggle("story", True)
-        c.toggle("survivor", True)
-        self.assertEqual(c.selection, ["survivor"])
+        c.toggle("activity_story", True)
+        self.assertEqual(c.selection, ["activity_story"])
 
         c.toggle("story", True)
         self.assertEqual(c.selection, ["story"])
+
+    def test_expired_event_cannot_be_selected(self) -> None:
+        """已结束活动保留说明与实现，但不能从单选或整组勾选进入计划。"""
+        c = self.controller
+        c.toggle("survivor", True)
+        self.assertEqual(c.selection, [])
+
+        c.select_group("活动")
+        self.assertEqual(c.selection, ["activity_story"])
+
+    def test_expired_event_is_dropped_from_old_sessions_and_plans(self) -> None:
+        """旧会话残留的已结束活动不许意外启动。"""
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        c.apply_session(SessionState(selection=("survivor", "arena")))
+        self.assertEqual(c.selection, ["arena"])
+
+        # 即使绕过界面把已结束活动塞进计划，执行计划也会按路线跳过。
+        c.selection = ["survivor", "arena"]
+        c.preflight_report = SimpleNamespace(can_start=True)
+        c.start()
+        self.assertEqual(worker.requests[0].modes, ("arena",))
+        self.assertTrue(any("已结束" in note for note in worker.notices))
+
+    def test_paused_star_is_dropped_from_old_sessions_groups_and_plans(self) -> None:
+        """暂缓任务保留卡片，但旧会话、单选、整组和绕过界面的计划都不许启动它。"""
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        c.apply_session(SessionState(selection=("story_star", "arena")))
+        self.assertEqual(c.selection, ["arena"])
+
+        c.toggle("story_star", True)
+        self.assertEqual(c.selection, ["arena"])
+
+        group_controller = DesktopController(worker=_RecordingWorker())
+        group_controller.select_group(route_by_name("story_star").group)
+        self.assertNotIn("story_star", group_controller.selection)
+
+        # 普通主线在两种后端仍能排入计划。
+        c.toggle("story", True)
+        self.assertIn("story", c.selection)
+        c.select_backend("pc")
+        self.assertIn("story", dict(c.resolve_plan()[0]))
+
+        c.selection = ["story_star", "arena"]
+        c.preflight_report = SimpleNamespace(can_start=True)
+        c.start()
+        self.assertEqual(worker.requests[0].modes, ("arena",))
+        self.assertTrue(any("暂缓" in note for note in worker.notices))
+        self.assertFalse(any("已结束" in note for note in worker.notices))
+
+        # 只剩暂缓任务时仍要明确报错，不许静默什么都不跑。
+        only = DesktopController(worker=_RecordingWorker())
+        only.apply_session(SessionState(selection=("story_star",)))
+        self.assertEqual(only.selection, [])
+        with self.assertRaises(RuntimeError) as caught:
+            only.resolve_plan()
+        self.assertIn("至少要勾选一条路线", str(caught.exception))
+        only.selection = ["story_star"]
+        with self.assertRaises(RuntimeError) as caught:
+            only.resolve_plan()
+        self.assertIn("暂缓", str(caught.exception))
 
     def test_fixed_cycle_route_ignores_user_input(self) -> None:
         c = self.controller
@@ -91,8 +153,10 @@ class DesktopControllerTest(unittest.TestCase):
         self.assertEqual(c.cycles["world_boss"], default)
 
     def test_cycles_below_minimum_are_rejected(self) -> None:
+        # ⚠️ 样例不能再用主线：2026-11-29 起主线次数固定为「自动执行」，
+        # set_cycles 会直接打回默认值、不抛错。用同样可调次数的远征。
         with self.assertRaises(ValueError):
-            self.controller.set_cycles("story", 0)
+            self.controller.set_cycles("expedition", 0)
 
     def test_pc_launch_uses_background_even_with_a_legacy_foreground_session(self) -> None:
         worker = _RecordingWorker()
@@ -104,38 +168,50 @@ class DesktopControllerTest(unittest.TestCase):
         controller.start()
         self.assertEqual(worker.requests[0].pc_input_mode, PC_INPUT_BACKGROUND)
 
-    def test_emulator_skips_only_pc_only_routes_and_runs_the_rest(self) -> None:
-        """新路线只影响它自己：模拟器下补星缺图，老路线必须照常跑。"""
+    def test_countdown_reminder_defaults_on_and_flows_into_the_request(self) -> None:
+        """「游戏提醒」默认开；存档里关掉以后，下一次开跑带的就是关。"""
+
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        self.assertTrue(c.countdown_reminder)
+
+        c.apply_session(SessionState(selection=("arena",), countdown_reminder=False))
+        self.assertFalse(c.countdown_reminder)
+
+        c.preflight_report = SimpleNamespace(can_start=True)
+        c.start()
+        self.assertFalse(worker.requests[0].countdown_reminder)
+
+    def test_paused_star_does_not_block_normal_story_on_emulator(self) -> None:
+        """新路线只影响它自己：补星暂缓后不可勾选，普通主线必须照常跑。"""
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
         c.toggle("story", True)
-        c.toggle("story_star", True)  # 只有 PC 素材
+        c.toggle("story_star", True)
         c.preflight_report = SimpleNamespace(can_start=True)
 
         c.start()
 
-        # 勾选顺序不变，只把不可用的那条剔掉。
+        self.assertEqual(c.selection, ["story"])
         self.assertEqual(worker.requests[0].modes, ("story",))
         self.assertEqual(
             dict(worker.requests[0].cycles),
             {"story": route_by_name("story").default_cycles},
         )
-        self.assertEqual(len(worker.notices), 1)
-        self.assertIn("主线补星", worker.notices[0])
-        self.assertIn("已跳过", worker.notices[0])
+        self.assertEqual(worker.notices, [])
 
-    def test_pc_skips_unapproved_routes_but_runs_the_rest(self) -> None:
+    def test_pc_runs_story_and_expedition_in_selection_order(self) -> None:
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
         c.select_backend("pc")
-        c.toggle("story", True)  # 已放行
-        c.toggle("expedition", True)  # 未在 PC 放行
+        c.toggle("story", True)
+        c.toggle("expedition", True)
         c.preflight_report = SimpleNamespace(can_start=True)
 
         c.start()
 
-        self.assertEqual(worker.requests[0].modes, ("story",))
-        self.assertIn("远征", worker.notices[0])
+        self.assertEqual(worker.requests[0].modes, ("story", "expedition"))
+        self.assertEqual(worker.notices, [])
 
     def test_pc_cannot_restore_or_select_the_emulator_only_community_route(self) -> None:
         c = self.controller
@@ -152,16 +228,16 @@ class DesktopControllerTest(unittest.TestCase):
         c.toggle("community", True)
         self.assertEqual(c.selection, ["arena", "community"])
 
-    def test_all_unsupported_routes_still_raise_instead_of_silently_doing_nothing(self) -> None:
+    def test_empty_selection_still_raises_instead_of_silently_doing_nothing(self) -> None:
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
-        c.toggle("story_star", True)
+        c.toggle("story_star", True)  # 暂缓任务勾不上，等于一条都没选
         c.preflight_report = SimpleNamespace(can_start=True)
 
         with self.assertRaises(RuntimeError) as caught:
             c.start()
 
-        self.assertIn("都不可用", str(caught.exception))
+        self.assertIn("至少要勾选一条路线", str(caught.exception))
         self.assertEqual(worker.requests, [])
 
 

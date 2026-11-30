@@ -1,4 +1,4 @@
-# 企鹅批量购买 `penguin_purchase`
+# 企鹅购买 `penguin_purchase`
 
 ## 这条路线在游戏里干什么
 

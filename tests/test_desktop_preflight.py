@@ -210,15 +210,15 @@ def test_route_template_validation_uses_selected_mode(tmp_path):
     assert calls == [("arena", tmp_path)]
 
 
-# 复检的模板根必须与实跑同源：成就领取是第一条只有 pc/ 素材的路线，
-# 普通 Path 会去找 templates/achievement/claim_all.png 并误报缺图。
 TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates"
 
 
-def test_pc_preflight_template_root_loads_pc_only_achievement():
+def test_pc_preflight_preserves_backend_and_loads_shared_achievement():
     root = template_root_for_backend(TEMPLATE_ROOT, "pc")
     assert is_pc(root) is True
-    validate_route_templates("achievement", root)  # 不抛 = pc/ 下的图找得到
+    assert root.shared_only
+    assert root / "achievement" / "claim_all.png" == TEMPLATE_ROOT / "achievement" / "claim_all.png"
+    validate_route_templates("achievement", root)
 
 
 def test_emulator_preflight_template_root_loads_achievement_too():
@@ -247,13 +247,13 @@ def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
     from auto_game_unified.desktop.worker import WorkerController
 
     controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
-    controller.toggle("story_star", True)
-    controller.toggle("arena", True)
+    # 模拟绕过界面写入的旧计划，确保复检仍会过滤暂缓的补星任务。
+    controller.selection = ["story_star", "arena"]
 
     runnable, skipped = validate_start_plan(controller, TEMPLATE_ROOT)
 
     assert [mode for mode, _ in runnable] == ["arena"]
-    assert skipped == ("story_star",)
+    assert skipped == ()
 
 
 def test_unfiltered_story_star_template_check_would_block_emulator():

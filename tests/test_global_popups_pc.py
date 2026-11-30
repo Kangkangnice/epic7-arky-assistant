@@ -353,14 +353,97 @@ def test_main_injects_pc_popups_only_on_pc():
 
 
 def test_real_pc_assembly_recognises_relationship_unlock():
-    """端到端：不打桩，真跑一遍 main 的 PC 装配，守卫必须认出这层弹窗。"""
+    """PC 正常入口使用共享模板，能识别模拟器原有的弹窗样本。"""
     runtime = _run_mode_on("pc")
     guard = runtime.set_capture_guard.call_args.args[0]
-    match, popup, action, _, _ = guard._find_popup(popup_screen())
+    match, popup, action, _, _ = guard._find_popup(emulator_popup_screen())
 
     assert popup == "relationship_unlock"
     assert action == "dismiss-relationship-unlock"
     assert match is not None and abs(match.center[1] - 825) <= 8
+
+
+@pytest.mark.parametrize(
+    ("frame", "popup", "action", "point"),
+    [
+        ("date_change_pc_live_20261103.png", "date_change", "dismiss-date-change", (961, 770)),
+        ("login_reward_pc_live_20261103.png", "login_reward", "dismiss-login-reward", (979, 1093)),
+        ("arena_rank_reward_pc_live_20261106.png", "arena_rank_reward", "close-arena-rank-reward", (962, 832)),
+    ],
+)
+def test_shared_pc_guard_recognises_notices_and_localises_close(
+    monkeypatch, frame, popup, action, point
+):
+    pytest.importorskip("rapidocr_onnxruntime")
+    runtime = _run_mode_on("pc")
+    guard = runtime.set_capture_guard.call_args.args[0]
+
+    screen = load_screen(GLOBAL_FIXTURES / frame)
+    match, observed_popup, observed_action, _, _ = guard._find_popup(screen)
+
+    assert (observed_popup, observed_action) == (popup, action)
+    assert match is not None
+    assert abs(match.center[0] - point[0]) <= 30
+    assert abs(match.center[1] - point[1]) <= 10
+
+
+@pytest.mark.parametrize(
+    ("frame", "region", "title"),
+    [
+        ("date_change_pc_live_20261103.png", (800, 720, 400, 110), "变更日期"),
+        ("arena_rank_reward_pc_live_20261106.png", (860, 795, 280, 110), "升级奖励"),
+    ],
+)
+def test_shared_pc_guard_cannot_close_a_notice_without_its_current_close_label(
+    monkeypatch, frame, region, title
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from auto_game_unified import main as main_module
+    from auto_game_unified.games.epic7.modes import get_mode
+
+    pytest.importorskip("rapidocr_onnxruntime")
+    screen = load_screen(GLOBAL_FIXTURES / frame).copy()
+    x, y, width, height = region
+    screen[y:y + height, x:x + width] = 0
+    inputs = []
+    runtime = Runtime(
+        lambda: screen,
+        click=inputs.append,
+        back=lambda: inputs.append("ESC"),
+        emit=lambda _message: None,
+    )
+    spec = replace(
+        get_mode("story"),
+        runner_type=lambda *_args, **_kwargs: SimpleNamespace(
+            run=lambda **_options: runtime.capture()
+        ),
+    )
+    monkeypatch.setattr(main_module, "_build_runtime", lambda *_args, **_kwargs: runtime)
+    monkeypatch.setattr(main_module, "_enter_mode", lambda *_args: None)
+
+    with pytest.raises(RuntimeError, match=f"{title}.*关闭标签") as caught:
+        main_module.run_mode(
+            spec=spec,
+            dry_run=False,
+            max_cycles=1,
+            start_state=spec.default_state,
+            window_backend="pc",
+        )
+    assert type(caught.value).__name__ == "SharedNoticeCloseUnconfirmed"
+    assert inputs == []
+
+
+def test_shared_pc_guard_rejects_a_different_reward_with_the_same_close_label(monkeypatch):
+    pytest.importorskip("rapidocr_onnxruntime")
+    runtime = _run_mode_on("pc")
+    guard = runtime.set_capture_guard.call_args.args[0]
+    screen = load_screen(FIXTURES / "epic7_knights_donation" / "reward_popup.png")
+
+    _, popup, _, _, _ = guard._find_popup(screen)
+
+    assert popup not in {"date_change", "login_reward", "arena_rank_reward"}
 
 
 def test_real_emulator_assembly_recognises_relationship_unlock():

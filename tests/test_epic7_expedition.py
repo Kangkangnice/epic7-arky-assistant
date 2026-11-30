@@ -47,7 +47,6 @@ TEMPLATES = ExpeditionTemplates(
     prepare_battle=pattern(7),
     battle_start=pattern(8),
     auto_off=pattern(19),
-    battle_anchor=pattern(9),
     result_confirm=pattern(10),
     victory_title=pattern(20),
     victory_close=pattern(21),
@@ -310,7 +309,6 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         )
         machine.commit(action, ExpeditionState.BATTLE)
         self.assertEqual(ExpeditionState.BATTLE, machine.state)
-        self.assertFalse(machine.auto_click_attempted)
 
     def test_quick_team_page_is_recognized_by_its_switch_control(self):
         """队伍页的快速战斗变体：`battle_start` 只剩 0.1378，靠切换控件才认得出来。
@@ -327,6 +325,8 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
         action = machine.next_action(quick)
         self.assertEqual("battle-start", action.name)
+        # 出口只有「战斗中」一站：中间那道「战斗开始」确认弹窗归全局弹窗守卫，
+        # 在等待转场期间被点掉，业务看不到它（见 tests/test_global_popups.py）。
         self.assertEqual((ExpeditionState.BATTLE,), action.target_states)
 
         # 反例：远征自己的准备战斗 / 队伍选择两页不得误判成快速页
@@ -520,37 +520,28 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual("public-recruit", action.name)
         self.assertEqual(ExpeditionState.OUTCOME, machine.state)
 
-    def test_manual_expedition_battle_enables_auto_once(self):
-        templates = build_expedition_templates(
-            ROOT / "games" / "epic7" / "templates" / "expedition"
-        )
-        machine = ExpeditionStateMachine(
-            templates, initial_state=ExpeditionState.BATTLE
-        )
+    def test_battle_page_never_enables_auto_battle_by_itself(self):
+        """局内「开自动战斗」只由战斗监督做，状态机不再自己发这个动作。
 
-        action = machine.next_action(recorded_screen("battle_manual_waiting_live"))
+        2026-11-29 07:51 事故：走完新增的「战斗开始确认」进战斗后，状态机自己发出
+        `enable-auto-battle`，确认条件要求「自动关闭图标消失 **且** `battle_anchor`
+        命中」——那张模板带着白闪背景，正常战斗帧只有 0.5080（阈值 0.88），
+        于是 45 秒绝对超时、以「未稳定进入战斗中」收尾并 ESC 弃战。
 
-        self.assertEqual("enable-auto-battle", action.name)
-        self.assertTrue(1660 <= action.point[0] <= 1720)
-        self.assertTrue(70 <= action.point[1] <= 125)
-        self.assertIsNone(
-            machine.next_action(recorded_screen("battle_manual_waiting_live"))
-        )
+        现在这一格必须**什么动作都不发**（`None`），由主循环把这一局交给战斗监督
+        （`_SETTLED_BATTLE_STATE`）。两帧都给：手动布局帧（自动关着）和事故帧
+        （自动已经开着、画面深色）。
+        """
+        machine = real_machine(ExpeditionState.BATTLE)
 
-    def test_preview_does_not_consume_auto_battle_click(self):
-        templates = build_expedition_templates(
-            ROOT / "games" / "epic7" / "templates" / "expedition"
-        )
-        machine = ExpeditionStateMachine(
-            templates, initial_state=ExpeditionState.BATTLE
-        )
-        screen = recorded_screen("battle_manual_waiting_live")
+        for name in ("battle_manual_waiting_live", "battle"):
+            with self.subTest(fixture=name):
+                screen = recorded_screen(name)
+                self.assertIsNone(machine.next_action(screen))
+                self.assertIsNone(machine.preview(screen)[0])
 
-        preview, _ = machine.preview(screen)
-        action = machine.next_action(screen)
-
-        self.assertEqual("enable-auto-battle", preview.name)
-        self.assertEqual("enable-auto-battle", action.name)
+        live = recorded_screen("battle_auto_already_on_live")
+        self.assertIsNone(machine.next_action(live))
 
     def test_victory_popup_skips_public_recruitment(self):
         templates = build_expedition_templates(

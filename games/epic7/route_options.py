@@ -33,6 +33,11 @@ class RouteOption:
     # 只影响界面呈现，不参与 clean() 的取值清洗 —— 隐藏时保留用户上次的选择，
     # 切回去还是原来的设置。
     visible_when: tuple[str, str] | None = None
+    # 界面禁用条件：另一个选项不等于指定值时整行置灰，但保留已保存取值。
+    # 与 depends_on 不同，这里不参与 clean()，切换回来仍然是原设置。
+    disabled_when: tuple[str, str] | None = None
+    # 设置弹窗里的分段标题；空串表示紧跟上一段。
+    group: str = ""
 
 
 _STAMINA_OPTIONS = (
@@ -41,7 +46,7 @@ _STAMINA_OPTIONS = (
         label="使用生命之叶",
         kind="choice",
         default="yes",
-        note="体力不足时使用生命之叶补充。",
+        note="体力不足时，自动使用生命之叶补充体力。",
         choices=(("yes", "使用"), ("no", "不使用")),
     ),
     RouteOption(
@@ -51,7 +56,7 @@ _STAMINA_OPTIONS = (
         default=0,
         minimum=0,
         maximum=99,
-        note="一次运行最多使用几片；0 表示不限。",
+        note="本次任务最多使用的生命之叶数量；0 表示不限。",
         depends_on=("stamina_enabled", "yes"),
     ),
 )
@@ -59,18 +64,88 @@ _STAMINA_OPTIONS = (
 
 ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     "arena": (
-        # 2026-11-28 用户拍板：刷新/旗帜这四项移到最前，且 NPC 对战下也保留。
-        # 它们只影响开战前的准备，与选玩家/NPC 对手无关；后面四项才是玩家对战专属。
+        # 2026-11-28 确认稿：十项设置按「基础 / 玩家对战偏好 / 资源」三段展示。
+        # 键、默认值、值域一律未改；资源四项在 NPC 对战下仍然保留。
+        RouteOption(
+            key="weekly_reward",
+            label="周结算奖励",
+            kind="choice",
+            default="diamond",
+            note="每周竞技场结算时自动选择的奖励。",
+            choices=(
+                ("diamond", "钻石"),
+                ("mystic", "神秘书签"),
+            ),
+            group="基础设置",
+        ),
+        RouteOption(
+            key="opponent_source",
+            label="对战类型",
+            kind="choice",
+            default="player",
+            note="玩家对战不可挑战时，将自动切换为 NPC 对战。",
+            choices=(
+                ("player", "玩家对战"),
+                ("npc", "NPC 对战"),
+            ),
+            group="基础设置",
+        ),
+        RouteOption(
+            key="opponent_preference",
+            label="积分偏好",
+            kind="choice",
+            default="none",
+            note="优先挑战积分较高或较低的对手。",
+            disabled_when=("opponent_source", "player"),
+            choices=(
+                ("none", "不指定"),
+                ("highest", "优先最高积分"),
+                ("lowest", "优先最低积分"),
+            ),
+            group="玩家对战偏好",
+        ),
+        RouteOption(
+            key="hero_blacklist",
+            label="英雄避战名单",
+            kind="roster",
+            default=(),
+            note="跳过包含指定英雄的对手队伍。",
+            disabled_when=("opponent_source", "player"),
+            group="玩家对战偏好",
+        ),
+        RouteOption(
+            key="hero_whitelist",
+            label="英雄优先名单",
+            kind="roster",
+            default=(),
+            note="优先挑战包含指定英雄的对手队伍；未遇到时仍会正常选择对手。同一英雄不能同时加入两份名单。",
+            disabled_when=("opponent_source", "player"),
+            group="玩家对战偏好",
+        ),
+        RouteOption(
+            key="hero_list_conflict",
+            label="名单冲突处理",
+            kind="choice",
+            default="blacklist",
+            note="对手同时包含避战和优先名单中的英雄时，按照此规则处理。",
+            disabled_when=("opponent_source", "player"),
+            choices=(
+                ("blacklist", "优先避战"),
+                ("whitelist", "优先挑战"),
+            ),
+            group="玩家对战偏好",
+        ),
         RouteOption(
             key="refresh_mode",
-            label="刷新对手方式",
+            label="对手刷新方式",
             kind="choice",
             default="free",
-            note="仅等待免费刷新。金币刷新暂不支持：报价与确认回执素材缺失，开启后按证据不足安全停止。刷新会中断连胜。",
+            note="刷新对手会中断连胜。金币刷新暂不支持：开启后按证据不足安全停止。",
             choices=(
-                ("free", "仅等待免费刷新"),
+                ("free", "仅免费刷新"),
                 ("gold", "允许金币刷新（暂不支持）"),
             ),
+            group="资源设置",
         ),
         RouteOption(
             key="max_gold_refreshes",
@@ -79,92 +154,32 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             default=0,
             minimum=0,
             maximum=30,
-            note="一次运行内使用金币刷新的次数。游戏每日另有 30 次上限。",
+            note="本次任务最多使用金币刷新的次数；0 表示不额外消费。",
             depends_on=("refresh_mode", "gold"),
+            group="资源设置",
         ),
         RouteOption(
             key="ticket_mode",
             label="旗帜补充方式",
             kind="choice",
             default="friendship",
-            note="仅使用友情点购买。天空石购旗暂不支持：模拟器与 PC 的报价选中态素材均缺失，开启后按证据不足安全停止。友情点每日仅可购买一次。",
+            note="挑战旗帜不足时的购买方式。天空石购旗暂不支持：开启后按证据不足安全停止。",
             choices=(
                 ("friendship", "仅友情点购买"),
                 ("skystone", "允许天空石购买（暂不支持）"),
             ),
+            group="资源设置",
         ),
         RouteOption(
             key="max_skystone_purchases",
-            label="天空石购旗次数上限",
+            label="天空石购买次数上限",
             kind="count",
             default=0,
             minimum=0,
             maximum=10,
-            note="一次运行内使用天空石购买旗帜的次数。",
+            note="本次任务最多使用天空石购买旗帜的次数；0 表示不额外消费。",
             depends_on=("ticket_mode", "skystone"),
-        ),
-        RouteOption(
-            key="weekly_reward",
-            label="周结算奖励",
-            kind="choice",
-            default="diamond",
-            note="每周结算后进入竞技场时弹出「每周排名选择奖励」，二选一。默认选择钻石，可改为神秘书签。",
-            choices=(
-                ("diamond", "钻石"),
-                ("mystic", "神秘书签"),
-            ),
-        ),
-        RouteOption(
-            key="opponent_source",
-            label="对手来源",
-            kind="choice",
-            default="player",
-            note="交战对手页签为玩家对战，NPC 对战页签为固定 NPC 阵容。玩家对战页签不可挑战时会改打 NPC。",
-            choices=(
-                ("player", "玩家对战"),
-                ("npc", "NPC 对战"),
-            ),
-        ),
-        RouteOption(
-            key="opponent_preference",
-            label="对手偏好",
-            kind="choice",
-            default="none",
-            note="按积分高低在可挑战的对手里挑选。积分读不出时不启用。",
-            visible_when=("opponent_source", "player"),
-            choices=(
-                ("none", "不指定"),
-                ("highest", "优先积分最高"),
-                ("lowest", "优先积分最低"),
-            ),
-        ),
-        RouteOption(
-            key="hero_blacklist",
-            label="避战名单",
-            kind="roster",
-            default=(),
-            note="对手队伍里出现这些英雄时跳过该场。勾入这份名单的英雄会自动从另一份移出。",
-            visible_when=("opponent_source", "player"),
-        ),
-        RouteOption(
-            key="hero_whitelist",
-            label="优先名单",
-            kind="roster",
-            default=(),
-            note="含这些英雄的对手优先开战；一个都没有出现时按常规挑选，不是只打这些。勾入这份名单的英雄会自动从另一份移出。",
-            visible_when=("opponent_source", "player"),
-        ),
-        RouteOption(
-            key="hero_list_conflict",
-            label="两份名单都命中时",
-            kind="choice",
-            default="blacklist",
-            note="同一支队伍里避战名单与优先名单都命中时如何处置；只命中其中一份时，按该份名单处理。",
-            visible_when=("opponent_source", "player"),
-            choices=(
-                ("blacklist", "按避战名单处理（跳过）"),
-                ("whitelist", "按优先名单处理（优先开战）"),
-            ),
+            group="资源设置",
         ),
     ),
     # 2026-11-22 用户拍板：删掉「无后续关卡时重复同一关」这个选项。
@@ -181,7 +196,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="购买友情点数",
             kind="choice",
             default="yes",
-            note="扫描到友情点数时购入。誓约书签与神秘书签固定购入。",
+            note="商店出现友情点数时自动购买。誓约书签和神秘书签默认购买。",
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
         RouteOption(
@@ -191,7 +206,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             default=10,
             minimum=0,
             maximum=99,
-            note="一轮最多购买几个。",
+            note="整次任务累计购买的友情点数商品数量，包括刷新前后的商品；0 表示不购买。",
             depends_on=("friendship_enabled", "yes"),
         ),
     ),
@@ -201,7 +216,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="购买友情点数",
             kind="choice",
             default="yes",
-            note="商店里出现友情点数时购入。强化石与两类书签固定购入。",
+            note="流浪商人出售友情点数时自动购买。强化石、誓约书签及神秘书签默认购买。",
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
     ),
@@ -211,7 +226,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="兑换行动力",
             kind="choice",
             default="yes",
-            note="在兑换中心按每日上限兑换行动力。",
+            note="自动兑换每日可兑换的行动力。",
             choices=(("yes", "兑换"), ("no", "不兑换")),
         ),
         RouteOption(
@@ -219,7 +234,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="兑换强化石",
             kind="choice",
             default="yes",
-            note="兑换装备强化石与饰品强化石两类。",
+            note="自动兑换装备强化石及饰品强化石。",
             choices=(("yes", "兑换"), ("no", "不兑换")),
         ),
     ),
@@ -230,7 +245,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="购买一般饲料",
             kind="choice",
             default="no",
-            note="宠物商店底部的一般饲料可购买时购入，每轮最多 1 件。一周可购买 3 次，由游戏内次数决定。",
+            note="宠物商店中的一般饲料可购买时自动购买。",
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
         RouteOption(
@@ -238,7 +253,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="购买宠物玩具",
             kind="choice",
             default="no",
-            note="宠物商店底部的两种宠物玩具可购买时各购入 1 件，每轮每种最多 1 件。每种一周可购买 1 次。",
+            note="自动购买商店中可购买的两种宠物玩具。",
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
     ),
@@ -246,10 +261,10 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     "craft_equipment": (
         RouteOption(
             key="hunt",
-            label="讨伐",
+            label="讨伐类型",
             kind="choice",
             default="dragon",
-            note="决定消耗哪一种讨伐材料，也决定可制作的套装范围。名称以游戏内钢铁工坊顶行为准。",
+            note="选择制作装备所使用的讨伐材料。",
             choices=(
                 ("dragon", "双足飞龙（龙讨伐）"),
                 ("golem", "魔像（木讨伐）"),
@@ -260,10 +275,10 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
         ),
         RouteOption(
             key="slot",
-            label="部位",
+            label="装备部位",
             kind="choice",
             default="weapon",
-            note="一次运行只做一个部位。左侧为武器、头盔、铠甲，右侧为项链、戒指、鞋子。",
+            note="选择本次需要制作的装备部位。",
             choices=(
                 ("weapon", "武器"),
                 ("helmet", "头盔"),
@@ -278,7 +293,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="制作后整理",
             kind="choice",
             default="none",
-            note="出售与萃取均不可撤销，勾选范围由游戏内「快速选择」的预设规则决定，本助手不判断装备价值。不整理时装备留在背包，轮数多会触发背包已满而提前结束。",
+            note="选择每批装备制作完成后的处理方式。",
             choices=(
                 ("none", "不整理"),
                 ("sell", "出售"),

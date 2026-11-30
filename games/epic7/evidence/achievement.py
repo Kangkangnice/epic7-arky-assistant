@@ -57,6 +57,13 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 
+# 共享图在 PC 夹具上的这三处字形需要低通；同一区域的精确文本负责排除近似控件。
+SHARED_TEXT_ANCHORS = {
+    "claim_all": "全部领取",
+    "reward_title": "获得成就奖励",
+    "popup_close_reward": "点击关闭",
+}
+
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 
 _PAGES = (

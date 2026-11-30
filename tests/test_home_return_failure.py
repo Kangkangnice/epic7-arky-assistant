@@ -290,11 +290,15 @@ class CloseoutReportingTests(unittest.TestCase):
             return max_cycles
 
         cases = (
-            (None, None, False),
-            (RuntimeError("回大厅超时"), "RuntimeError: 回大厅超时", False),
-            (ManualStop("P"), "用户手动停止", True),
+            (None, None, False, False),
+            (RuntimeError("回大厅超时"), "RuntimeError: 回大厅超时", False, False),
+            (ManualStop("P"), "用户手动停止", True, False),
+            (
+                main_module.SharedNoticeCloseUnconfirmed("关闭标签无法确认"),
+                "关闭标签无法确认", False, True,
+            ),
         )
-        for error, warning, stopped in cases:
+        for error, warning, stopped, aborted in cases:
             with (
                 self.subTest(error=error),
                 mock.patch.object(main_module, "_build_runtime"),
@@ -310,6 +314,7 @@ class CloseoutReportingTests(unittest.TestCase):
                 self.assertEqual(result.completed_cycles, 1)
                 self.assertEqual(result.closeout_warning, warning)
                 self.assertEqual(result.stopped_during_closeout, stopped)
+                self.assertEqual(result.closeout_aborted, aborted)
                 builder.return_value.assert_called_once_with()
 
 

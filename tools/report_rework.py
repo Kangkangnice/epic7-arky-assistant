@@ -62,7 +62,7 @@ ROUTE_LABELS = {
     "activity_story": "活动剧情", "world_boss": "世界首领战",
     "knights_donation": "骑士团捐赠", "labyrinth_stone": "迷宫强化石",
     "sanctuary": "圣域收菜", "achievement": "成就领取",
-    "pet_adoption": "宠物领养", "penguin_purchase": "企鹅批量购买",
+    "pet_adoption": "宠物领养", "penguin_purchase": "企鹅购买",
     "craft_equipment": "装备制作", "story_star": "主线补星", "community": "社区签到",
 }
 

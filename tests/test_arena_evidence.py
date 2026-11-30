@@ -1,11 +1,14 @@
 from pathlib import Path
 
 import cv2
+import pytest
 
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
+    ArenaRunner,
     ArenaState,
     ArenaStateMachine,
     build_templates,
@@ -21,7 +24,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState, validate_profile
 from auto_game_unified.games.epic7.template_paths import (
-    resolve_template,
+    TemplateDir,
     resolve_template_dir,
 )
 
@@ -106,11 +109,11 @@ def test_pc_ticket_popup_uses_pc_override_templates():
     popup = _screen("ticket_purchase_popup_pc_live_20261101.png")
     pc_result = _screen("result_victory_pc_live_20261101.png")
 
-    # 解析口径：emulator 永远用共享图，pc 优先用覆盖图。
-    assert resolve_template(TEMPLATES, "no_ticket.png", backend="emulator") == (
+    # 回放历史 PC 覆盖图与共享模板的辨识差异。
+    assert (resolve_template_dir(TEMPLATES) / "no_ticket.png") == (
         TEMPLATES / "no_ticket.png"
     )
-    assert resolve_template(TEMPLATES, "no_ticket.png", backend="pc") == (
+    assert (TemplateDir(TEMPLATES, "pc") / "no_ticket.png") == (
         TEMPLATES / "pc" / "no_ticket.png"
     )
 
@@ -119,7 +122,7 @@ def test_pc_ticket_popup_uses_pc_override_templates():
     assert not machine_emulator._visible(popup, "no_ticket")
 
     machine_pc = ArenaStateMachine(
-        build_templates(resolve_template_dir(TEMPLATES, "pc")),
+        build_templates(TemplateDir(TEMPLATES, "pc")),
         initial_state=ArenaState.BATTLE,
     )
     # 正例一：监督循环口径 —— no_ticket 命中 ⇒ 冻结背景的「开始战斗」。
@@ -181,7 +184,7 @@ def test_pc_vs_rank_confirm_page_yields_confirm_vs_action():
     """
     vs = _screen("arena_vs_confirm_pc_live_20261102.png")
     machine_pc = ArenaStateMachine(
-        build_templates(resolve_template_dir(TEMPLATES, "pc")),
+        build_templates(TemplateDir(TEMPLATES, "pc")),
     )
     observation = machine_pc.observe_battle(vs, None)
 
@@ -218,7 +221,7 @@ def test_pc_ticket_popup_on_team_page_auto_buys_green_leaf_flags():
     """
     popup = _screen("arena_purchase_popup_team_pc_live_20261102.png")
     machine_pc = ArenaStateMachine(
-        build_templates(resolve_template_dir(TEMPLATES, "pc")),
+        build_templates(TemplateDir(TEMPLATES, "pc")),
         initial_state=ArenaState.TEAM,
     )
     action = machine_pc.next_action(popup)
@@ -254,7 +257,7 @@ def test_pc_ticket_popup_auto_buys_on_both_popup_variants():
     正例：PC 后端在两张弹窗上都给出 ``purchase-friendship-ticket``，且原因点名「资源=友情点」。
     反例：模拟器后端不受 pc/ 覆盖影响，仍在自己的弹窗上自动买（回归，行为不变）。
     """
-    pc_dir = resolve_template_dir(TEMPLATES, "pc")
+    pc_dir = TemplateDir(TEMPLATES, "pc")
     machine_pc = ArenaStateMachine(build_templates(pc_dir), initial_state=ArenaState.TEAM)
     emu_dir = resolve_template_dir(TEMPLATES, "emulator")
     machine_emu = ArenaStateMachine(build_templates(emu_dir), initial_state=ArenaState.TEAM)
@@ -290,7 +293,7 @@ def test_pc_rank_promotion_popup_is_recognized():
     模拟器侧零影响：emulator 口径仍加载共享图，模拟器自己的夹具仍成立。
     """
     screen = _screen("rank_promotion_pc_live_20261103.png")
-    pc_dir = resolve_template_dir(TEMPLATES, "pc")
+    pc_dir = TemplateDir(TEMPLATES, "pc")
     emu_dir = resolve_template_dir(TEMPLATES, "emulator")
     machine_pc = ArenaStateMachine(build_templates(pc_dir), initial_state=ArenaState.RESULT)
     machine_emu = ArenaStateMachine(build_templates(emu_dir), initial_state=ArenaState.RESULT)
@@ -318,3 +321,143 @@ def test_pc_rank_promotion_popup_is_recognized():
     # 零翻转：模拟器自己的段位提升夹具在模拟器口径下依然成立。
     emu_screen = _screen("rank_promotion_master.png")
     assert machine_emu.action_target_state(emu_screen, confirm_result) == ArenaState.CONFIRMING
+
+
+def _shared_pc_machine(monkeypatch, state: ArenaState) -> ArenaStateMachine:
+    root = resolve_template_dir(TEMPLATES, "pc")
+    return ArenaStateMachine(build_templates(root), initial_state=state, pc_rules=True)
+
+
+def test_shared_pc_vs_confirmation_requires_foreground_arrow_and_enabled_button(monkeypatch):
+    machine = _shared_pc_machine(monkeypatch, ArenaState.BATTLE)
+    screen = _screen("arena_vs_confirm_pc_live_20261102.png")
+    assert machine.templates.vs_confirm is None
+
+    observation = machine.observe_battle(screen, None)
+    assert observation.allowed_action is not None
+    name, (x, y) = observation.allowed_action
+    assert name == "confirm-vs"
+    assert abs(x - 988) <= 15 and abs(y - 1041) <= 15
+    assert not observation.battle_visible
+
+    without_arrow = screen.copy()
+    without_arrow[825:880, 973:1004] = 0
+    gray_button = screen.copy()
+    area = gray_button[990:1095, 795:1180]
+    area[:] = cv2.cvtColor(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    for rejected in (without_arrow, gray_button, _screen("selected.png")):
+        action = machine.observe_battle(rejected, None).allowed_action
+        assert action is None or action[0] != "confirm-vs"
+
+
+def test_shared_pc_rank_confirmation_is_used_in_transition_and_rejects_reward_overlay(monkeypatch):
+    machine = _shared_pc_machine(monkeypatch, ArenaState.CONFIRMING)
+    screen = _screen("rank_promotion_pc_live_20261103.png")
+    confirm_result = Action(
+        name="confirm-result", point=(1749, 1048),
+        source_state=ArenaState.RESULT,
+        target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
+    )
+    assert machine.action_target_state(screen, confirm_result) is ArenaState.CONFIRMING
+    action = machine.next_action(screen)
+    assert action.name == "confirm-rank"
+    assert abs(action.point[0] - 960) <= 15 and abs(action.point[1] - 1041) <= 15
+    assert machine.action_source_visible(screen, action)
+
+    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png"))
+    assert not machine.action_source_visible(reward, action)
+    assert machine.observe_battle(reward, None).allowed_action is None
+
+
+def test_shared_pc_navigation_distinguishes_rank_confirmation_and_rank_reward(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+
+    root = resolve_template_dir(TEMPLATES, "pc")
+    runtime = MagicMock()
+    navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+    promotion = _screen("rank_promotion_pc_live_20261103.png")
+    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png"))
+
+    observation = navigator.observe(promotion)
+    assert observation.name == "arena_rank_promotion"
+    assert navigator._dismiss_global_popup(promotion, observation)
+    clicked = runtime.click.call_args.args[0]
+    assert abs(clicked[0] - 960) <= 15 and abs(clicked[1] - 1041) <= 15
+    assert navigator.observe(reward).name == "arena_rank_reward_popup"
+
+
+@pytest.mark.parametrize("entry", ("run", "_dismiss_purchase_popup"))
+def test_shared_pc_arena_runner_preserves_notice_with_missing_close(monkeypatch, entry):
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard,
+        SharedNoticeCloseUnconfirmed,
+        load_arena_rank_reward_templates,
+        load_network_reconnect_templates,
+    )
+
+    machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
+    root = resolve_template_dir(TEMPLATES, "pc")
+    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png")).copy()
+    reward[795:905, 860:1140] = 0
+    inputs = []
+    runtime = Runtime(lambda: reward, inputs.append, emit=lambda message: None)
+    runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root / "global"),
+        arena_rank_reward_templates=load_arena_rank_reward_templates(root / "navigation"),
+    ))
+    runner = ArenaRunner(machine, runtime, sleep=lambda seconds: pytest.fail("关闭点缺失时立即停"))
+
+    with pytest.raises(SharedNoticeCloseUnconfirmed, match="升级奖励"):
+        getattr(runner, entry)()
+    assert inputs == []
+
+
+def test_shared_pc_free_refresh_requires_exact_offer_and_enabled_foreground_button(monkeypatch):
+    machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
+    screen = _screen("free_refresh_confirm_pc_live_20261107.png")
+    confirm = machine.free_refresh_confirm(screen)
+    assert confirm is not None
+    assert abs(confirm.center[0] - 1219) <= 15 and abs(confirm.center[1] - 798) <= 15
+    assert not machine.is_in_state(screen, ArenaState.LIST)
+
+    without_offer = screen.copy()
+    without_offer[766:830, 970:1105] = 0
+    gray_button = screen.copy()
+    area = gray_button[762:840, 1110:1350]
+    area[:] = cv2.cvtColor(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    paid_lookalike = load_template(str(FIXTURES.parent / "epic7_shop_refresh" / "refresh_confirm_live.png"))
+    for rejected in (without_offer, gray_button, paid_lookalike):
+        assert machine.free_refresh_confirm(rejected) is None
+    assert not machine.is_in_state(without_offer, ArenaState.LIST)
+
+
+def test_shared_pc_free_refresh_waits_for_foreground_confirmation_and_new_list(monkeypatch):
+    machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
+    confirmation = _screen("free_refresh_confirm_pc_live_20261107.png")
+    ready_list = _screen("list.png")
+    screens = iter((confirmation, confirmation, ready_list, ready_list))
+    clicks = []
+    runner = ArenaRunner(
+        machine,
+        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+        sleep=lambda seconds: None,
+    )
+
+    assert runner._wait_until_safe_list()
+    assert len(clicks) == 1
+    assert abs(clicks[0][0] - 1219) <= 15 and abs(clicks[0][1] - 798) <= 15
+
+
+def test_shared_pc_refresh_overlay_blocks_list_actions_when_ocr_unavailable(monkeypatch):
+    from auto_game_unified.games.epic7 import shared_text
+
+    machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
+    machine.opponent_source = "npc"
+    screen = _screen("free_refresh_confirm_pc_live_20261107.png")
+    monkeypatch.setattr(shared_text, "find_exact_text", lambda *args: None)
+    assert machine.free_refresh_confirm(screen) is None
+
+    with pytest.raises(RuntimeError, match="更新交战对手"):
+        machine.next_action(screen)

@@ -181,6 +181,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleSupervisor,
 )
+from auto_game_unified.core.countdown import remaining_text
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
@@ -236,7 +237,7 @@ class SideStoryCountdownRead(ResourceExhausted):
 
     def __init__(self, payload: dict[str, Any]) -> None:
         super().__init__(
-            f"剩余 {payload.get('days')} 天 {payload.get('hours')} 小时"
+            f"{remaining_text(payload)}"
             f"（原文 {payload.get('raw', '')}）"
         )
         self.payload = payload
@@ -1770,6 +1771,10 @@ class SideStoryStateMachine(StoryStateMachine):
 
         adventure = self._locate(screen, "adventure")
         if adventure is not None:
+            # 「已到达详情页」与「已读取倒计时」**分开确认**（2026-11-29 10:12 实跑）：
+            # 认页不依赖 OCR。不认页的话 `_confirmed_page` 停留在上一个动作的来源页
+            # （支线列表），主循环判「来源仍在」⇒ 对着详情页补点旧「入场」坐标四次。
+            self._confirm_page("Episode详情")
             # 结束态要先于 OCR 判（2026-11-26）：左下角换成循环箭头 +「开启其他
             # 支线故事」时没有倒计时数字，OCR 必然 None。旧代码就此 return None
             # 干等到页面超时；这里直接正常收工，告诉上层「本期已到期，可换新支线」。
@@ -1808,6 +1813,7 @@ class SideStoryStateMachine(StoryStateMachine):
             )
 
         if self._locate(screen, "sub_story_list_title") is not None:
+            self._confirm_page("支线列表")
             normal_entry = self._pick_normal_sub_story(screen)
             if normal_entry is None:
                 return True, None
@@ -1822,6 +1828,7 @@ class SideStoryStateMachine(StoryStateMachine):
 
         entry = self._locate(screen, "quick_entry")
         if entry is not None:
+            self._confirm_page("支线故事")
             # 这一页就是「外面」：右边那张月光剧场入口卡连绿 F 一起可见，顺手记一下。
             self._note_moonlight_free(screen)
             tab = self._locate(screen, "sub_story_tab")
@@ -1837,6 +1844,11 @@ class SideStoryStateMachine(StoryStateMachine):
             )
 
         # 关卡地图 / 队伍准备 / 战斗 / 结算 —— 一律不动手（那上面任何一键都在打图）。
+        # 认不出的落点（2026-11-29 13:46 PC「观看故事」列表：现有判据全不命中）必须
+        # **清掉来源确认**：来源已离开、目标未知 ⇒ 只等待、超时失败关闭留证。留着
+        # 过期来源页会让主循环判「来源仍在」，在新页面上补点旧坐标（实测会连点四次
+        # (1710,440)，落在章节列表行上）。返回路径缺证据，不许猜着退。
+        self._confirm_page("")
         return True, None
 
     def _note_moonlight_free(self, screen: np.ndarray) -> None:
@@ -2573,7 +2585,9 @@ _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
 # 实测（`_live_3_episode.png`）：裁剪 (40,1020)-(520,1110) 放大 2 倍，
 # rapidocr 读成 '剩余 13天 12小时'，置信度 0.81，耗时约 1.1 秒。
 _COUNTDOWN_REGION = (40, 1020, 480, 90)
-_COUNTDOWN_PATTERN = re.compile(r"剩余\s*(\d+)\s*天\s*(\d+)\s*小时")
+# 剩余不足一天时游戏把「N小时」换成「N分」（2026-11-29 10:12 实拍「剩余 11天 51分」）。
+# 单位必须跟着读数走：分钟折成小时就是假读数。
+_COUNTDOWN_PATTERN = re.compile(r"剩余\s*(\d+)\s*天\s*(\d+)\s*(小时|分)")
 _OCR_ENGINE: Any = None
 
 
@@ -2600,7 +2614,8 @@ def _ocr_engine() -> Any:
 def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
     """从 Episode 详情页左下角读出普通支线的刷新倒计时。
 
-    返回 ``{"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}``；
+    返回 ``{"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}``；剩余不足一天时
+    游戏写「N分」，返回 ``{"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}``。
     读不到（没装 OCR / 不在这一页 / 文字换了）返回 ``None`` —— **绝不猜**。
     """
 
@@ -2621,11 +2636,13 @@ def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
         text = str(item[1])
         match = _COUNTDOWN_PATTERN.search(text)
         if match is not None:
-            return {
+            payload: dict[str, Any] = {
                 "days": int(match.group(1)),
-                "hours": int(match.group(2)),
                 "raw": text.strip(),
             }
+            unit = "hours" if match.group(3) == "小时" else "minutes"
+            payload[unit] = int(match.group(2))
+            return payload
     return None
 
 

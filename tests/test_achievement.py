@@ -345,5 +345,72 @@ class AchievementNavigationTests(unittest.TestCase):
         self.assertIsNone(detect_achievement_resume_point(self.machine, blank))
 
 
+class SharedAchievementTests(unittest.TestCase):
+    def setUp(self):
+        self.root = TemplateDir(TEMPLATES, "pc", shared_only=True)
+
+    def machine(self):
+        return AchievementStateMachine(build_achievement_templates(self.root))
+
+    def test_shared_pc_frames_choose_the_foreground_action(self):
+        for fixture, name, point in (
+            ("page_alive", "claim-all", (1713, 1053)),
+            ("page_effect_button", "claim-all", (1713, 1053)),
+            ("page_grey", "switch-class", (91, 340)),
+            ("reward_popup", "close-reward-popup", (962, 888)),
+            ("effect_popup", "close-effect-popup", (1110, 901)),
+            ("story", "skip-story", (1819, 95)),
+            ("story_confirm", "confirm-skip-story", (1131, 753)),
+        ):
+            with self.subTest(fixture=fixture):
+                action = self.machine().next_action(load(f"{fixture}_pc_live_20261108"))
+                self.assertEqual(action.name, name)
+                self.assertLessEqual(abs(action.point[0] - point[0]), 12)
+                self.assertLessEqual(abs(action.point[1] - point[1]), 12)
+
+    def test_shared_pc_reward_title_prevents_an_action_without_a_visible_close(self):
+        screen = load("reward_popup_pc_live_20261108").copy()
+        screen[840:940, 860:1140] = 0
+        machine = self.machine()
+
+        self.assertIs(machine.observe_page(screen), AchievementState.REWARD_POPUP)
+        with self.assertRaises(UnrecognizedScreen):
+            machine.next_action(screen)
+        self.assertEqual(machine.completed_cycles, 0)
+
+    def test_shared_pc_unconfirmed_claim_button_cannot_skip_current_category(self):
+        screen = load("page_effect_button_pc_live_20261108")
+        machine = self.machine()
+        locate = machine._locate
+        with mock.patch.object(
+            machine, "_locate",
+            side_effect=lambda img, name: None if name == "claim_all" else locate(img, name),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "全部领取"):
+                machine.next_action(screen)
+        self.assertEqual(machine._switches, 0)
+        self.assertEqual(machine._effects, 0)
+        self.assertEqual(machine.completed_cycles, 0)
+
+    def test_shared_pc_normal_entry_recognises_lobby_menu_and_achievement(self):
+        from types import SimpleNamespace
+
+        from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+
+        navigator = Epic7Navigator(
+            build_navigation_templates(self.root),
+            runtime=SimpleNamespace(now=lambda: 0.0),
+            template_root=self.root,
+        )
+        for fixture, page, anchor in (
+            ("lobby", "lobby", "lobby_quick_menu_button"),
+            ("quick_menu", "quick_menu", "achievement_entry"),
+            ("page_alive", "achievement", "achievement_page_title"),
+        ):
+            screen = load(f"{fixture}_pc_live_20261108")
+            self.assertEqual(navigator.observe(screen).name, page)
+            self.assertIsNotNone(navigator._locate(screen, anchor))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -188,3 +189,168 @@ def test_text_says_unidentified_when_accounts_exist_but_this_run_missed_it(
     text = countdown.countdown_text()
     assert text.startswith("未识别账号｜"), text
     assert "剩余 5 天 6 小时" in text
+
+
+# ── 分钟格式（2026-11-29 实跑：剩余不足一天时游戏写「N分」）─────────────────
+def test_minutes_reading_is_saved_with_its_original_value(_isolated_data_dir):
+    """「剩余 11天 51分」：分钟原值落盘，不许折算成小时、不许丢。"""
+
+    path = countdown.save_countdown(11, minutes=51)
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload["days"] == 11
+    assert payload["minutes"] == 51
+    assert "hours" not in payload, "分钟读数不许伪装成 0 小时"
+    assert payload["raw"] == "剩余 11天 51分"
+
+
+def test_minutes_reading_shows_minutes_on_the_note(_isolated_data_dir):
+    countdown.save_countdown(11, minutes=51)
+
+    text = countdown.countdown_text()
+    assert text.startswith("支线刷新倒计时：剩余 11 天 51 分"), text
+    assert "小时" not in text
+    assert "读取时间" in text
+
+
+def test_minutes_note_keeps_the_moonlight_suffix(_isolated_data_dir):
+    countdown.save_countdown(11, minutes=51, moonlight_free=True)
+
+    assert countdown.countdown_text().endswith("｜月光剧场免费已更新")
+
+
+def test_old_hours_cache_still_displays_after_the_minutes_change(_isolated_data_dir):
+    """旧缓存（只有 days/hours）一个字都不许变：升级当天便签不能变「读数异常」。"""
+
+    countdown.countdown_path().write_text(
+        json.dumps(
+            {"days": 13, "hours": 12, "raw": "剩余 13天 12小时",
+             "read_at": "2026-11-12 23:40"},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    text = countdown.countdown_text()
+    assert text.startswith("支线刷新倒计时：剩余 13 天 12 小时（读取时间 11-12 23:40）")
+
+
+def test_reading_with_neither_unit_is_abnormal_not_a_fake_zero(_isolated_data_dir):
+    countdown.countdown_path().write_text(
+        json.dumps({"days": 11}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    assert countdown.countdown_text() == "支线刷新倒计时：读数异常"
+
+
+# ── 同一账号 24 小时内只读一次（2026-11-30 用户要求）─────────────────────────
+def _twelve_hours_after(account: str = "") -> datetime:
+    """用例不睡 24 小时：把「现在」挪到读数之后，间隔判断仍走真实实现。"""
+
+    stored = countdown.load_countdown(account)["read_at"]
+    return datetime.strptime(stored, "%Y-%m-%d %H:%M") + timedelta(hours=12)
+
+
+def test_a_reading_younger_than_a_day_is_reused_instead_of_going_back(_isolated_data_dir):
+    """上次是 12 小时前读的 ⇒ 这轮不进游戏，直接报上次读数。"""
+
+    countdown.save_countdown(13, 12, moonlight_free=True)
+
+    note = countdown.recent_reading_note(now=_twelve_hours_after())
+
+    assert note is not None
+    assert note.startswith("剩余 13 天 12 小时（")
+    assert "已读取，本次跳过" in note
+    assert note.endswith("｜月光剧场免费已更新")
+
+
+def test_a_reading_a_full_day_old_is_due_again(_isolated_data_dir):
+    """满 24 小时就该重新读 —— 边界上不能永远跳过。"""
+
+    countdown.save_countdown(13, 12)
+    read_at = _twelve_hours_after() - timedelta(hours=12)
+
+    assert countdown.recent_reading_note(now=read_at + timedelta(hours=24)) is None
+    assert countdown.recent_reading_note(now=read_at + timedelta(hours=25)) is None
+
+
+def test_no_reading_at_all_means_nothing_to_reuse(_isolated_data_dir):
+    assert countdown.recent_reading_note() is None
+
+
+def test_a_broken_stamp_is_treated_as_due_not_as_fresh(_isolated_data_dir):
+    """时间戳认不出 ⇒ 当作过期（宁可多走一趟，也不让坏值冒充「刚读过」）。"""
+
+    countdown.countdown_path().write_text(
+        json.dumps({"days": 1, "hours": 2, "read_at": "昨天"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    assert countdown.recent_reading_note() is None
+
+
+def test_the_interval_is_counted_per_account(_isolated_data_dir):
+    """两个号各算各的：一个刚读过，另一个没读过 —— 不能互相顶掉。"""
+
+    countdown.save_countdown(13, 12, account="康康626", rank="S.Rank.20")
+    now = _twelve_hours_after("康康626")
+
+    assert countdown.recent_reading_note("康康626", now=now) is not None
+    assert countdown.recent_reading_note("另一个号", now=now) is None
+
+
+# ── 底部一行「支线 … · 月光 …」（2026-11-30 用户要求）────────────────────────
+def test_compact_line_says_remaining_time_and_whether_moonlight_is_free(
+    _isolated_data_dir,
+):
+    countdown.save_countdown(13, 12, moonlight_free=True)
+
+    assert countdown.compact_reminder() == ("支线 13天12时 · 月光有免费次数", False)
+
+
+def test_compact_line_keeps_the_minutes_reading(_isolated_data_dir):
+    countdown.save_countdown(11, minutes=51, moonlight_free=True)
+
+    assert countdown.compact_reminder() == ("支线 11天51分 · 月光有免费次数", False)
+
+
+def test_compact_line_omits_moonlight_when_that_card_was_not_seen(_isolated_data_dir):
+    """这趟没走到月光剧场那页（``None``）⇒ 只写支线，不猜有没有免费次数。"""
+    countdown.save_countdown(3, 4, moonlight_free=None)
+
+    assert countdown.compact_reminder() == ("支线 3天4时", False)
+
+
+def test_compact_line_does_not_highlight_a_used_up_free_quota(_isolated_data_dir):
+    """免费次数用完是日常状态（用户原话：有免费次数时自己一眼就看得见），不上高亮。"""
+    countdown.save_countdown(13, 12, moonlight_free=False)
+
+    assert countdown.compact_reminder() == ("支线 13天12时 · 月光无免费次数", False)
+
+
+def test_compact_line_alerts_and_says_ended_instead_of_zero_days(_isolated_data_dir):
+    countdown.save_ended(moonlight_free=True)
+
+    assert countdown.compact_reminder() == ("支线已到期 · 月光有免费次数", True)
+    text = countdown.countdown_text()
+    assert text.startswith("支线刷新倒计时：本期已到期、可开启新支线（读取时间 ")
+    assert text.endswith("｜月光剧场免费已更新")
+
+
+def test_compact_line_never_read_and_abnormal_reading(_isolated_data_dir):
+    assert countdown.compact_reminder() == ("支线未读取", False)
+
+    countdown.countdown_path().write_text(
+        json.dumps({"days": "十三", "hours": 12}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    assert countdown.compact_reminder() == ("支线读数异常", False)
+
+
+def test_ended_marker_keeps_the_account_it_belongs_to(_isolated_data_dir):
+    countdown.save_ended(account="康康626", rank="S.Rank.20")
+
+    saved = countdown.load_countdown("康康626")
+    assert saved["ended"] is True
+    assert saved["account"] == "康康626"
+    assert "days" not in saved

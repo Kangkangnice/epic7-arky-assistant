@@ -45,6 +45,37 @@ def load_pc_fixture(name: str) -> np.ndarray:
     return image[:1132, :1982]
 
 
+def test_shared_pc_story_completion_uses_the_visible_close_label(monkeypatch):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    root = resolve_template_dir(TEMPLATES, "pc")
+    machine = StoryStateMachine(build_story_templates(root), pc_rules=True)
+
+    action = machine.next_action(load_pc_fixture("complete_popup_live_20261104"))
+    assert action.name == "complete"
+    assert 950 <= action.point[0] <= 980 and 755 <= action.point[1] <= 785
+
+
+def test_shared_pc_story_recognizes_both_stage_renderings_after_completion(monkeypatch):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    root = resolve_template_dir(TEMPLATES, "pc")
+    machine = StoryStateMachine(build_story_templates(root), pc_rules=True)
+    covered = load_pc_fixture("complete_popup_live_20261104")
+    assert machine._locate(covered, "prepare_battle") is None
+
+    for name in (
+        "story_ready_pc_20261104_015956",
+        "story_ready_pc_20261104_142538",
+        "wait_complete_after_close_pc_20261104",
+    ):
+        machine.resume_from(StoryState.WAIT_COMPLETE)
+        before = machine.completed_cycles
+        assert machine.next_action(load_pc_fixture(name)) is None, name
+        assert machine.state is StoryState.STAGE
+        assert machine.completed_cycles == before + 1
+
+
 class Epic7StoryPcTests(unittest.TestCase):
     def setUp(self):
         self.machine = StoryStateMachine(
@@ -358,3 +389,16 @@ class StoryBattleFailedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_shared_bonus_reward_does_not_count_before_the_next_stage():
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    for backend in ("emulator", "pc"):
+        root = resolve_template_dir(TEMPLATES, backend)
+        machine = StoryStateMachine(build_story_templates(root), pc_rules=backend == "pc")
+        machine.resume_from(StoryState.WAIT_COMPLETE)
+        action = machine.next_action(load_fixture("bonus_reward"))
+        assert action.name == "bonus_reward", backend
+        assert "下一关入口" in action.target_pages
+        assert machine.completed_cycles == 0

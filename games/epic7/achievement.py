@@ -45,6 +45,7 @@ from auto_game_unified.games.epic7.evidence.achievement import (
     CLASS_ICON_POINTS,
     CLAIM_ALL_GREEN_MIN,
     REGIONS,
+    SHARED_TEXT_ANCHORS,
     THRESHOLDS,
     build_achievement_evidence,
     claim_all_green_ratio,
@@ -54,6 +55,7 @@ from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.story import (
     find_story_skip_button,
     find_story_skip_confirm,
@@ -96,6 +98,7 @@ class AchievementTemplates:
     story_skip_confirm: np.ndarray
     evidence: EvidenceProfile
     pc: bool = False
+    shared_only: bool = False
 
 
 def build_achievement_templates(template_root: Path) -> AchievementTemplates:
@@ -118,6 +121,7 @@ def build_achievement_templates(template_root: Path) -> AchievementTemplates:
         story_skip_confirm=load_template(str(story / "skip_confirm.png")),
         evidence=evidence,
         pc=is_pc(template_root),
+        shared_only=bool(getattr(template_root, "shared_only", False)),
     )
 
 
@@ -179,13 +183,23 @@ class AchievementStateMachine:
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
-        return find_template(
+        match = find_template(
             screen,
             template,
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
         )
+        if match is not None or not self.templates.shared_only:
+            return match
+        text = SHARED_TEXT_ANCHORS.get(name)
+        if text is None:
+            return None
+        match = confirm_text_template(screen, template, atom.region, text, atom.reference_size)
+        if name == "popup_close_reward" and match is not None:
+            # 共享模板的中心落在标签下方 17px；用本帧文字中心点击。
+            return find_exact_text(screen, atom.region, text, atom.reference_size)
+        return match
 
     def observe_page(self, screen: np.ndarray) -> Optional[AchievementState]:
         """弹窗优先于整页 —— 半透明遮罩下整页元素照样能命中高分。"""
@@ -323,9 +337,11 @@ class AchievementStateMachine:
     def _page_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         # ① 领取优先（用户口径：先把所有红点领完，再看效果升级）
         green = claim_all_green_ratio(screen)
-        if green >= CLAIM_ALL_GREEN_MIN:
+        if green >= CLAIM_ALL_GREEN_MIN or self.templates.shared_only:
             match = self._locate(screen, "claim_all")
-            if match is not None:
+            if match is None and self.templates.shared_only:
+                raise RuntimeError("成就页「全部领取」未能定位，等待可领或灰态证据")
+            if green >= CLAIM_ALL_GREEN_MIN and match is not None:
                 self._claims += 1
                 return RouteAction(
                     "claim-all",

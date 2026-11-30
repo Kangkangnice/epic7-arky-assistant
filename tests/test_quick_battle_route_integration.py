@@ -154,6 +154,8 @@ def test_supervised_route_state_machines_enter_supervision_from_quick_page():
             assert action.target_states
         elif isinstance(machine, ExpeditionStateMachine):
             assert machine.state is ExpeditionState.TEAM
+            # 出口只有「战斗中」：中间那道「战斗开始」确认弹窗归全局弹窗守卫，
+            # 守卫在等待转场期间点掉「不再显示」，业务看不到这一页。
             assert action.target_states == (ExpeditionState.BATTLE,)
         elif isinstance(machine, StoryStateMachine):
             assert machine.state is StoryState.TEAM

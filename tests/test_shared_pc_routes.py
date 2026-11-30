@@ -1,0 +1,126 @@
+"""Check the real PC route assembly without a game window or input."""
+
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import cv2
+import pytest
+
+from auto_game_unified import main as entry
+from auto_game_unified.core import matcher
+from auto_game_unified.desktop.catalog import ROUTES
+from auto_game_unified.desktop.controller import DesktopController
+from auto_game_unified.games.epic7 import navigation
+from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+
+
+TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
+SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
+    "community",  # The game exposes this workflow in the emulator only.
+    "survivor",  # The event has ended.
+})
+
+
+@pytest.fixture
+def assembly(monkeypatch):
+    runtime = MagicMock()
+    runner_type = MagicMock()
+    runner_type.return_value.run.return_value = 0
+    closeout = MagicMock()
+
+    def inspect_navigation_assets(_spec, _machine, navigator, _runtime, _home_return):
+        # The navigator loads closeout templates lazily, before the first return step.
+        navigator.return_home()
+
+    enter_mode = MagicMock(side_effect=inspect_navigation_assets)
+    monkeypatch.setattr(entry, "_build_runtime", MagicMock(return_value=runtime))
+    monkeypatch.setattr(entry, "_enter_mode", enter_mode)
+    monkeypatch.setattr(navigation, "return_home_v2", closeout)
+    monkeypatch.setattr(matcher, "ACTIVE_BACKEND", matcher.ACTIVE_BACKEND)
+    # A warm cache can hide template reads from an earlier legacy or shared run.
+    monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
+    image_reads = []
+    imread = cv2.imread
+
+    def track_image_read(filename, *args, **kwargs):
+        path = Path(filename).resolve()
+        if path.is_relative_to(TEMPLATE_ROOT):
+            image_reads.append(path.relative_to(TEMPLATE_ROOT))
+        return imread(filename, *args, **kwargs)
+
+    monkeypatch.setattr(cv2, "imread", track_image_read)
+
+    def assemble(route):
+        spec = replace(MODE_SPECS[route], runner_type=runner_type)
+        entry.run_mode(
+            spec=spec,
+            dry_run=False,
+            max_cycles=1,
+            start_state=spec.default_state,
+            window_backend="pc",
+        )
+
+    return assemble, image_reads, runtime, enter_mode, runner_type, closeout
+
+
+def _pc_overrides(paths):
+    return [path for path in paths if "pc" in {part.casefold() for part in path.parts}]
+
+
+@pytest.mark.parametrize("route", SHARED_ROUTES)
+def test_pc_route_assembles_without_reading_overrides_by_default(monkeypatch, assembly, route):
+    assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
+    monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
+
+    assemble(route)
+
+    assert reads
+    assert _pc_overrides(reads) == []
+    runtime.set_capture_guard.assert_called_once()
+    if MODE_SPECS[route].needs_navigation:
+        enter_mode.assert_called_once()
+        closeout.assert_called_once()
+    runner_type.return_value.run.assert_called_once_with(max_cycles=1)
+    runtime.capture.assert_not_called()
+    runtime.click.assert_not_called()
+
+
+@pytest.mark.parametrize(("route", "missing"), [
+    ("story_star", "episode_title"),
+])
+def test_pc_route_with_missing_mandatory_shared_assets_stops_before_input(
+    monkeypatch, assembly, route, missing
+):
+    assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
+    monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
+
+    with pytest.raises((FileNotFoundError, ValueError), match=missing):
+        assemble(route)
+
+    assert _pc_overrides(reads) == []
+    enter_mode.assert_not_called()
+    closeout.assert_not_called()
+    runner_type.assert_not_called()
+    runtime.capture.assert_not_called()
+    runtime.click.assert_not_called()
+
+
+@pytest.mark.parametrize("route", SHARED_ROUTES)
+def test_shared_route_is_runnable_from_the_pc_task_center(tmp_path, route):
+    from auto_game_unified.desktop.worker import WorkerController
+
+    controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
+    controller.select_backend("pc")
+    controller.toggle(route, True)
+
+    runnable, skipped = controller.resolve_plan()
+
+    assert dict(runnable) == {route: MODE_SPECS[route].default_cycles}
+    assert skipped == ()
+
+
+def test_shared_routes_cover_the_pc_task_center_catalog():
+    assert set(SHARED_ROUTES) == {
+        route.mode for route in ROUTES if route.selectable and route.visible_on("pc")
+    }

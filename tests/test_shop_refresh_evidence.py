@@ -21,7 +21,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     shop_fingerprint_distance,
     shop_row_fingerprints,
 )
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,7 +70,7 @@ def test_pc_secret_shop_page_is_recognized_with_pc_templates():
 
     用 PC 模板根构建观察器（与 PC 实跑同一套模板解析），喂三张 PC 现场帧。
     """
-    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
+    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
 
     for name in (
         "secret_shop_page_pc_20261104_072013",
@@ -101,11 +101,11 @@ def test_pc_secret_shop_covenant_row_uses_double_buy_candidate():
     备选图**从未被加载**（生产 candidates=1）。圣约书签行主图只有 0.4195（阈 0.86），
     于是整行被判「缺少同行购买按钮」终止。
 
-    修正后 PC 观察器用 ``resolve_template_dir(TEMPLATES, "pc")`` 构造，双候选应真正
+    修正后 PC 观察器用 ``TemplateDir(TEMPLATES, "pc")`` 构造，双候选应真正
     加载（candidates=2），并在 19:07 失败帧上把圣约书签行的购买按钮定位到
     (1729, 842)（历史成功坐标）。
     """
-    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
+    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
 
     assert len(observer._buy_candidates()) == 2
 
@@ -497,7 +497,7 @@ def test_black_frame_is_not_treated_as_a_readable_shop():
     「这一行没有按钮」，整轮以「目标商品缺少同行购买按钮」判死。
     这条用例守的是「可读性判据必须先把这种帧拦下来」。
     """
-    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
+    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
     screen = _screen("shop_frame_blackout_pc_live_20261126")
 
     # 前提：这张图确实是没画完的黑帧，否则用例会在别的意义上通过。
@@ -511,12 +511,36 @@ def test_black_frame_is_not_treated_as_a_readable_shop():
     assert observer.frame_readable(screen) is False, "黑帧不许被当成可读画面"
 
 
+def test_shared_pc_shop_reads_the_foreground_and_holds_transactions(monkeypatch):
+    from auto_game_unified.core.matcher import load_template
+
+    observer = build_shop_refresh_observer(
+        resolve_template_dir(TEMPLATES, "pc")
+    )
+    for path in sorted(PC_FIXTURES.glob("*.png")):
+        observed = observer.observe(load_template(str(path)))
+        assert observed.page is ShopPage.SHOP, path.name
+        assert observed.refresh_point is None
+        assert observed.confirm_point is None
+    assert not observer.live_transactions_verified
+
+    fixtures = ROOT / "tests" / "fixtures"
+    for relative in (
+        "epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png",
+        "epic7_shop_refresh/covenant_purchase_confirm_live_20260831.png",
+        "epic7_labyrinth_stone/buy_confirm.png",
+    ):
+        observed = observer.observe(load_template(str(fixtures / relative)))
+        assert observed.page is ShopPage.UNKNOWN, relative
+        assert observed.confirm_point is None
+
+
 def test_readable_shop_frames_are_not_blocked():
     """反向：正常商店帧（模拟器与 PC 各一张）必须仍然可读。"""
     emulator = build_shop_refresh_observer(TEMPLATES)
     assert emulator.frame_readable(_screen("shop_bottom_live")) is True
 
-    pc = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
+    pc = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
     bgr = cv2.imread(
         str(PC_FIXTURES / "secret_shop_page_pc_20261104_072013.png"),
         cv2.IMREAD_COLOR,

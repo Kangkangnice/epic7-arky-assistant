@@ -266,3 +266,24 @@ def test_broken_ball_pos_discarded(tmp_path: Path) -> None:
         loaded = session.load(path)
         assert loaded is not None
         assert loaded.ball_pos is None
+
+
+def test_countdown_reminder_defaults_on_and_round_trips(tmp_path: Path) -> None:
+    """「游戏提醒」默认开；关掉以后下次打开还得是关的（别每开一次就偷偷恢复）。"""
+    path = tmp_path / "session.json"
+
+    assert session.SessionState().countdown_reminder is True
+
+    session.save(path, session.SessionState(countdown_reminder=False))
+    loaded = session.load(path)
+
+    assert loaded is not None
+    assert loaded.countdown_reminder is False
+
+
+def test_broken_countdown_reminder_falls_back_to_on(tmp_path: Path) -> None:
+    """手改坏的存档不能让开关状态说不清：非布尔一律回到默认「开」。"""
+    for index, raw in enumerate(("关", 0, 1, None, [])):
+        loaded = session.load(_write(tmp_path / f"{index}.json", {"countdown_reminder": raw}))
+        assert loaded is not None
+        assert loaded.countdown_reminder is True

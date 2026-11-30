@@ -9,8 +9,12 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from auto_game_unified.core.account import set_current
-from auto_game_unified.core.countdown import save_countdown
+from auto_game_unified.core.account import current_account, current_rank, set_current
+from auto_game_unified.core.countdown import (
+    recent_reading_note,
+    save_countdown,
+    save_ended,
+)
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
 from auto_game_unified.core.matcher import find_template, load_template, set_active_backend
@@ -36,9 +40,7 @@ from auto_game_unified.games.epic7.finish_home import _assert_finish_home_declar
 from auto_game_unified.games.epic7.public_flow_verification import (
     assert_public_flow_verification_declared,
 )
-from auto_game_unified.games.epic7.template_paths import (
-    resolve_template_dir,
-)
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.route_metadata import (
     assert_route_metadata_consistent,
 )
@@ -54,6 +56,7 @@ from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navig
 from auto_game_unified.games.epic7.side_story import build_side_story_machine
 from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
+    SharedNoticeCloseUnconfirmed,
     load_account_level_up_templates,
     load_account_rank_up_templates,
     load_arena_rank_reward_templates,
@@ -72,6 +75,7 @@ from auto_game_unified.games.epic7.global_popups import (
     load_tutorial_skip_templates,
     load_tutorial_unlock_templates,
     load_date_change_templates,
+    load_battle_start_confirm_templates,
     load_knights_activity_templates,
     load_equipment_bag_full_templates,
     load_login_reward_templates,
@@ -108,6 +112,7 @@ class RunResult:
     note: str | None = None
     closeout_warning: str | None = None
     stopped_during_closeout: bool = False
+    closeout_aborted: bool = False
 
 
 def _elapsed_seconds(started_at: float) -> int:
@@ -259,7 +264,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            "识别画布=1982x1132 模板来源=templates（PC 专属图优先，缺图回落共享图）"
+            "识别画布=1982x1132 模板来源=templates（共享素材，PC 覆盖图已关闭）"
         )
     return runtime
 
@@ -441,7 +446,7 @@ def _install_finish_home(
     runtime: Runtime,
     *,
     mode: str,
-    on_warning: Callable[[str, bool], None],
+    on_warning: Callable[[str, bool, bool], None],
 ) -> None:
     """给路线装上「收尾回首页」钩子。
 
@@ -492,11 +497,16 @@ def _install_finish_home(
             # 照实记一笔就收手，既不重试也不改结论。
             runtime.log(f"模式={mode} 收尾=回首页被手动停止 处理=放弃收尾")
             warning = "用户手动停止"
-            on_warning(warning, True)
+            on_warning(warning, True, False)
+            return warning
+        except SharedNoticeCloseUnconfirmed as error:
+            runtime.record_failure(error)
+            warning = str(error)
+            on_warning(warning, False, True)
             return warning
         except Exception as error:  # noqa: BLE001 —— 契约要求绝不外抛
             warning = f"{type(error).__name__}: {error}"
-            on_warning(warning, False)
+            on_warning(warning, False, False)
             return warning
         runtime.log(f"模式={mode} 收尾=已回到首页 状态=可以衔接下一个任务")
         return None
@@ -539,6 +549,7 @@ def run_mode(
     # 界面传给**这一条路线**的参数（已经从 ``{路线名: {...}}`` 里按名字取好）。
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
+    allow_battle_start_confirm: bool = True,
 ) -> RunResult:
     # 路线级的运行前闸门（比如「刷书签会真花钱，没实证过就不许实跑」）。
     # ⚠️ 必须留在建 runtime **之前**：闸门拦下的路线，不该先开一个窗口再报错。
@@ -553,8 +564,7 @@ def run_mode(
         window_backend=window_backend,
         stop_file=stop_file,
     )
-    # ⚠️ 平台差异只在最上游注入一次：往下所有 ``template_root / "story"`` 之类
-    # 得到的都是同一个「会按平台挑图」的目录，业务代码不需要知道平台的存在。
+    # 路线、导航和全局弹窗从同一共享模板根取图。
     set_active_backend(window_backend)
     template_root = resolve_template_dir(
         ROOT / "games" / "epic7" / "templates", window_backend
@@ -677,6 +687,14 @@ def run_mode(
                 date_change_templates=load_date_change_templates(
                     template_root / "global"
                 ),
+                # 「战斗开始」确认（2026-11-29 游戏新增）：队伍页点「开始战斗」后弹一道，
+                # 点「不再显示」当日不再弹并直接开打。**不论哪条路线当天第一次开打都会
+                # 撞上**，所以归守卫；守卫在等待转场的循环里也会跑，业务看不到这一页。
+                battle_start_confirm_templates=(
+                    load_battle_start_confirm_templates(template_root / "global")
+                    if allow_battle_start_confirm
+                    else None
+                ),
                 # 「骑士团活动」整屏页（PC 上 ESC 关不掉，会导致回首页失败、整链中止）。
                 # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过，行为不变。
                 knights_activity_templates=load_knights_activity_templates(
@@ -756,11 +774,13 @@ def run_mode(
     runner = spec.runner_type(machine, runtime, **runner_options)
     closeout_warning: str | None = None
     stopped_during_closeout = False
+    closeout_aborted = False
 
-    def report_closeout_warning(warning: str, stopped: bool) -> None:
-        nonlocal closeout_warning, stopped_during_closeout
+    def report_closeout_warning(warning: str, stopped: bool, aborted: bool) -> None:
+        nonlocal closeout_warning, stopped_during_closeout, closeout_aborted
         closeout_warning = warning
         stopped_during_closeout = stopped
+        closeout_aborted = aborted
 
     _install_finish_home(runner, home_return, runtime, mode=spec.name, on_warning=report_closeout_warning)
     try:
@@ -776,6 +796,9 @@ def run_mode(
         runtime.log(
             f"模式={spec.name} 异常收尾=保留购买对账现场 原因={_exception_summary(error)} 处理=不回大厅直接结束"
         )
+        raise
+    except SharedNoticeCloseUnconfirmed as error:
+        runtime.record_failure(error)
         raise
     except BaseException as error:
         # 异常也回家（**所有路线**，2026-09-26 起不再有白名单分叉）。
@@ -799,6 +822,7 @@ def run_mode(
         note=note() if note is not None else None,
         closeout_warning=closeout_warning,
         stopped_during_closeout=stopped_during_closeout,
+        closeout_aborted=closeout_aborted,
     )
 
 
@@ -842,6 +866,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "PC 端输入通道：background=不抢前台（默认）；foreground=抢前台。"
             "不传则沿用 EPIC7_PC_INPUT_MODE 环境变量，都没给时用默认后台"
+        ),
+    )
+    parser.add_argument(
+        "--countdown-reminder",
+        choices=["on", "off"],
+        default="on",
+        help=(
+            "跑完是否读取支线刷新倒计时与月光剧场免费状态；"
+            "同一账号 24 小时内最多读取一次，off 则整轮不做收尾巡检"
         ),
     )
     parser.add_argument("--stop-file", help=argparse.SUPPRESS)
@@ -935,6 +968,16 @@ def _build_daily_probe(
     template_root = resolve_template_dir(
         ROOT / "games" / "epic7" / "templates", window_backend
     )
+    if template_root.shared_only:
+        global_root = template_root / "global"
+        navigation_root = template_root / "navigation"
+        runtime.set_capture_guard(Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(global_root),
+            date_change_templates=load_date_change_templates(global_root),
+            login_reward_templates=load_login_reward_templates(global_root),
+            knights_signin_templates=load_knights_signin_templates(navigation_root),
+            arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
+        ))
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,
@@ -962,7 +1005,8 @@ def _build_daily_probe_reading_account(
         window_backend=window_backend, stop_file=stop_file
     )
     try:
-        owner = read_account(runtime.capture()) or {}
+        screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
+        owner = read_account(screen) or {}
     except Exception:  # noqa: BLE001 —— 读账号失败不该让整轮开不起来
         owner = {}
     set_current(owner.get("name", ""), owner.get("rank", ""))
@@ -1026,8 +1070,8 @@ def inspect_side_story_countdown(
     代价只是日志与诊断目录跟那条路线共用一份 —— 它们本来就是同一件事的两面，
     日志里那一行 ``停止=支线刷新倒计时已读取`` 足够把两者分开。
 
-    返回读到的 ``{"days", "hours", "raw"}``；读不到（OCR 缺依赖 / 没认出字）返回
-    ``None``。**任何失败都不该影响整轮每日任务的结论** —— 由调用方兜住。
+    返回读到的 ``{"days", "hours"|"minutes", "raw"}``；读不到（OCR 缺依赖 / 没认出字）
+    返回 ``None``。**任何失败都不该影响整轮每日任务的结论** —— 由调用方兜住。
     """
 
     base = get_mode("side_story")
@@ -1043,7 +1087,9 @@ def inspect_side_story_countdown(
     # 在大厅**，顺手拿它读一次「这次登录的是谁」，不额外截图、不额外等待。
     # 读不到就是 None，后面按「未识别账号」落共用账本（用户 2026-11-23 定：
     # 不沿用上次，避免把读数静默记到别人账上）。
-    entry_frame = probe_runtime.capture()
+    entry_frame = (
+        probe_runtime.capture_unguarded() if window_backend == "pc" else probe_runtime.capture()
+    )
     if _side_story_entry_locked(template_root, entry_frame):
         raise RuntimeError("支线故事入口未解锁，已跳过")
     owner = read_account(entry_frame) or {}
@@ -1076,6 +1122,8 @@ def inspect_side_story_countdown(
         start_state=base.default_state,
         window_backend=window_backend,
         stop_file=stop_file,
+        # “不再显示”会直接开战，只读巡检禁止提交这条确认。
+        allow_battle_start_confirm=False,
     )
     if getattr(result, "stopped_during_closeout", False) is True:
         raise ManualStop("巡检收尾时用户手动停止")
@@ -1089,12 +1137,20 @@ def inspect_side_story_countdown(
     reported["account"] = owner_name
     reported["rank"] = owner_rank
     if payload.get("ended") is True:
-        # 本期已到期（左下角「开启其他支线故事」）：没有天数可写，**不覆盖**
-        # 上次的倒计时文件 —— 写 0 天 0 小时便是假读数。只把结论带回汇总。
+        # 本期已到期（左下角「开启其他支线故事」）：没有天数可写，绝不能写 0 天
+        # 0 小时（假读数）。存一个**只有 ended 的标记**，便签与底部提醒据此高亮。
+        save_ended(
+            account=owner_name,
+            rank=owner_rank,
+            raw=str(payload.get("raw", "")),
+            moonlight_free=getattr(machine, "moonlight_free", None),
+        )
         return reported
     save_countdown(
         int(payload["days"]),
-        int(payload["hours"]),
+        # 「N分」读数（2026-11-29）：小时/分钟按原值各走各的键，不折算、不补假 0。
+        hours=payload.get("hours"),
+        minutes=payload.get("minutes"),
         raw=str(payload.get("raw", "")),
         # 同一趟顺手登记的「月光剧场入口卡有没有绿 F」；没走到那页就是 None。
         moonlight_free=getattr(machine, "moonlight_free", None),
@@ -1102,6 +1158,29 @@ def inspect_side_story_countdown(
         rank=owner_rank,
     )
     return reported
+
+
+def _inspect_countdown_with_interval(
+    *,
+    window_backend: str,
+    stop_file: Path | None,
+) -> dict[str, Any] | None:
+    """收尾巡检前的 24 小时闸（用户 2026-11-30 要求）。
+
+    同一账号上次读数不满 24 小时 ⇒ 这轮直接返回「本次跳过」，**不建探针、不进游戏**。
+    闸必须放在这里而不是 ``inspect_side_story_countdown`` 里面：巡检的全部代价就是
+    重新组装窗口、从大厅走进支线，放晚了就省不掉。
+
+    返回的 payload 仍带 ``account``/``rank``（这一轮是谁），汇总里的账号两行不变。
+    """
+
+    account = current_account()
+    recent = recent_reading_note(account)
+    if recent is not None:
+        return {"account": account, "rank": current_rank(), "skipped": recent}
+    return inspect_side_story_countdown(
+        window_backend=window_backend, stop_file=stop_file
+    )
 
 
 def _notify_daily(
@@ -1159,6 +1238,9 @@ def _load_params(path: str | None) -> dict[str, dict[str, Any]]:
 def _run_daily(args: argparse.Namespace) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
+    selected = _parse_daily_selection(args.daily_tasks)
+    if args.countdown_reminder == "off":
+        print("支线倒计时提醒已关闭，本次不执行收尾巡检。", flush=True)
 
     def report_outcome(outcome: DailyOutcome) -> None:
         # A preflight or constructor can fail before a Runtime has captured anything.
@@ -1172,7 +1254,7 @@ def _run_daily(args: argparse.Namespace) -> int:
         print(outcome.progress_line(), flush=True)
 
     report = run_daily_tasks(
-        selected=_parse_daily_selection(args.daily_tasks),
+        selected=selected,
         cycles_override=_parse_daily_cycles(args.daily_tasks),
         dry_run=not args.live,
         window_backend=args.window_backend,
@@ -1190,9 +1272,16 @@ def _run_daily(args: argparse.Namespace) -> int:
         # 收尾巡检（用户 2026-11-12 要求）：所有路线跑完之后，额外走一趟支线故事，
         # 把「剩余 N 天 N 小时」读下来。**只读**，一步战斗都不打；
         # 读不到不影响本轮结论（编排层兜住了，见 daily_tasks._run_inspect）。
-        inspect=lambda: inspect_side_story_countdown(
-            window_backend=args.window_backend,
-            stop_file=Path(args.stop_file) if args.stop_file else None,
+        # 2026-11-30：界面「游戏提醒」关掉时整段不做；开着时同账号 24 小时只读一次。
+        inspect=(
+            (
+                lambda: _inspect_countdown_with_interval(
+                    window_backend=args.window_backend,
+                    stop_file=Path(args.stop_file) if args.stop_file else None,
+                )
+            )
+            if args.countdown_reminder == "on"
+            else None
         ),
         on_outcome=report_outcome if args.stop_file else None,
     )
@@ -1396,6 +1485,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if result.closeout_warning:
         print(f"收尾待确认 模式={args.mode} 原因={result.closeout_warning}", flush=True)
+    if getattr(result, "closeout_aborted", False) is True:
+        return 1
     return 2 if result.resource_exhausted else 0
 
 

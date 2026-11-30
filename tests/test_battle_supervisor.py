@@ -839,3 +839,38 @@ class TestNoBusyLoop:
             "主循环里出现 continue —— 会跳过末尾的 sleep 变成忙循环；"
             "改用 if/else 包住后续逻辑"
         )
+
+
+def test_battle_start_input_opens_the_authorization_at_click_time():
+    """狗粮代点开战：授权开在**真正发送输入**的那一刻，不是移交时。
+
+    反例由主线回放覆盖（认出候选但监督器还没点击 ⇒ 零确认点击）。
+    这里守住正例：监督器点「开始战斗」时，全局守卫确实拿到授权。
+    """
+    team = BattleObservation(
+        True,
+        False,
+        False,
+        True,
+        AutoBattleState.UNKNOWN,
+        allowed_action=("battle-start", (1258, 1043)),
+    )
+    auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
+    result = replace(auto, battle_visible=False, result_visible=True)
+    supervisor, gate, observe, clicks, logs, diagnostics = make_supervisor(
+        [team, team, auto, auto, result, result],
+        config_overrides={"allowed_action_starts_battle": True},
+    )
+    seen_at_click: list[bool] = []
+    original_click = supervisor.runtime.click
+
+    def record(point, action):
+        seen_at_click.append(supervisor.runtime.battle_entry_committed)
+        original_click(point, action)
+
+    supervisor.runtime.click = record
+
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == [((1258, 1043), "battle-start")]
+    assert seen_at_click == [True], "点开战时守卫没有拿到授权"
+    assert gate.locked is False

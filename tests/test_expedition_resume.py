@@ -16,6 +16,7 @@
 | 难度选择 / 难度确认 | `difficulty_title` / `+difficulty_3_selected` | 状态机 `difficulty` / `difficulty_confirm` |
 | 准备战斗（营火页） | `prepare_battle` | 状态机 `ready` |
 | 队伍选择 | `battle_start` | 状态机 `team` |
+| 战斗开始确认（新增弹窗） | 归全局弹窗守卫，不是本路线的页面 | 守卫在「取画面」时点「不再显示」，接力看到的已经是队伍页或战斗中 |
 | 战斗中 | `battle_scene_visible` | 状态机 `battle`，交战斗监督等结算（**不按 Back**） |
 | 战斗结果 | `result_confirm` | 状态机 `result` |
 | 公开招募结果 / 胜利结算 / 营地待机 | `public_recruit` / `victory_*` / `campfire_idle` | 状态机 `outcome` |
@@ -85,7 +86,6 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, ExpeditionState] | None] = {
 
 # 接力后第一帧的动作（局内走战斗监督那条支路，不在这里断言）。
 EXPECTED_FIRST_ACTION = {
-    "battle_manual_waiting_live.png": "enable-auto-battle",
     "campfire_idle.png": "wake-campfire-ui",
     "difficulty_3_selected.png": "confirm-difficulty-3",
     "expedition_list.png": "return-to-expedition-home",
@@ -315,14 +315,13 @@ class ExpeditionResumeProbeTests(unittest.TestCase):
 
         self.assertEqual("通缉传单列表", point.page)
 
-    def test_resume_from_clears_the_auto_click_bookkeeping(self):
-        """不复位就会跳过「开自动战斗」那一次点击，手动战斗里接力过去会一直不动。"""
+    def test_resume_from_resets_the_page_receipt(self):
+        """接力要把「上一页的回执」清掉，否则第一帧会带着旧账判页面。"""
         machine = new_machine()
-        machine.auto_click_attempted = True
+        machine._confirmed_page = "队伍选择"
 
         machine.resume_from(ExpeditionState.BATTLE)
 
-        self.assertFalse(machine.auto_click_attempted)
         self.assertEqual("", machine._confirmed_page)
         self.assertIs(ExpeditionState.BATTLE, machine.resumed_from)
 

@@ -329,6 +329,9 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
 
 
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
+    # 共用素材入口使用模拟器判据。旧 PC 判据依赖其专属列表徽记图。
+    if getattr(template_root, "shared_only", False):
+        template_root = Path(template_root)
     machine = HeroSynthStateMachine(
         build_hero_templates(template_root),
         initial_state=HeroSynthState(state),
@@ -831,6 +834,14 @@ MODE_SPECS = {
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_story,
         runner_type=StoryRunner,
+        # 次数**不给用户选**（用户 2026-11-29 要求）：主线是「一直往下推」，
+        # 没有「打几遍」的概念 —— 界面上从「填次数」改成固定的「自动执行」。
+        # 真实终点是**体力见底**（`StaminaExhausted`，退出码 2 = 干完了但没得干了，
+        # 基类会顺手把游戏带回首页），还有「关卡打不过」那条 `StageTooHard`。
+        # 999 只是兜底：万一轮次记账出错，不至于永远不收工。它不是业务目标。
+        # 与支线故事 / 月光剧场 / 活动剧情同一个口径（那三条也是 cycles_editable=False）。
+        default_cycles=999,
+        cycles_editable=False,
         # 开局不无脑回大厅：先看停在主线哪一步。关卡入口直接接管，队伍准备/战斗中
         # 就接着打，结算/通关提示/额外奖励就接着收奖励（这几页回大厅会白丢奖励）。
         # ⚠️ 落点必须把状态拨对：``next_action`` 有两支依赖进来时的状态才肯点
@@ -1658,7 +1669,7 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-15：企鹅批量购买（模拟器实机闭环；PC 未放行）。
+    # 2026-11-15：企鹅购买（模拟器实机闭环；PC 未放行）。
     "penguin_purchase": ModeSpec(
         name="penguin_purchase",
         label=PENGUIN_LABEL,

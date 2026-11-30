@@ -257,10 +257,9 @@ def test_notice_and_error_messages_stay_in_the_explanation_style():
 
 
 def test_every_route_description_uses_the_bullet_layout():
-    """路线说明固定分点式：首句概括动作 / 「· 」分点 / 「注意：」/ 注意分点。
+    """路线说明固定分点式：首句概括动作 / 视需要分点 / 可选「注意事项」段。
 
-    2026-11-22 用户要求把长段拆成要点罗列，便于扫读。护栏守住四件事：
-    首句不是分点；分点带「· 」前缀；「注意：」独占一行且其后再有分点；无空行。
+    确认稿允许简单任务只写一句概括，也允许不写注意事项；其余分点仍须统一。
     """
 
     for route in catalog.ROUTES:
@@ -272,16 +271,21 @@ def test_every_route_description_uses_the_bullet_layout():
         first = lines[0]
         assert not first.startswith("·"), f"{where} 的首句应是概括动作，不是分点"
 
-        note_indexes = [i for i, line in enumerate(lines) if line.strip() == "注意："]
-        assert len(note_indexes) == 1, (
-            f"{where} 的「注意：」应独占一行且只出现一次，实际 {len(note_indexes)} 次"
+        note_indexes = [
+            i for i, line in enumerate(lines)
+            if line.strip() == catalog.NOTE_HEADING
+        ]
+        assert len(note_indexes) <= 1, (
+            f"{where} 的「注意事项」最多出现一次，实际 {len(note_indexes)} 次"
         )
-        note_at = note_indexes[0]
-
-        body = [line for line in lines[1:note_at] if line.strip()]
-        cautions = [line for line in lines[note_at + 1 :] if line.strip()]
-        assert body, f"{where} 缺少「· 」分点"
-        assert cautions, f"{where} 的「注意：」后没有分点"
+        if note_indexes:
+            note_at = note_indexes[0]
+            body = [line for line in lines[1:note_at] if line.strip()]
+            cautions = [line for line in lines[note_at + 1 :] if line.strip()]
+            assert cautions, f"{where} 的「注意事项」后没有分点"
+        else:
+            body = [line for line in lines[1:] if line.strip()]
+            cautions = []
 
         for line in body + cautions:
             assert line.startswith("· "), (
@@ -290,21 +294,16 @@ def test_every_route_description_uses_the_bullet_layout():
 
 
 # --------------------------------------------------------------------------
-# ② 分组说明不许漏项（漏一条 = 文案过期）
+# ② 分组说明不再罗列路线名单（2026-11-28 确认稿）
 # --------------------------------------------------------------------------
 
 
-def test_every_group_description_lists_all_of_its_routes():
-    """分组说明里点名的路线，必须正好覆盖该组实际的每一条。
+def test_group_descriptions_do_not_repeat_the_route_list():
+    """组内路线由任务卡片呈现；说明里再列一遍会与卡片重复并随增删过期。"""
 
-    漏掉一条就是「说明与代码不一致」—— 历史上「每日」漏过成就领取、
-    「按需」漏过主线补星，都是加了路线但没回来改说明。
-    """
-
-    for group, routes in catalog.grouped_routes():
+    for group in catalog.GROUPS:
         text = catalog.group_description(group)
-        missing = [MODE_SPECS[r.mode].label for r in routes if MODE_SPECS[r.mode].label not in text]
-        assert not missing, f"分组「{group}」的说明漏了：{'、'.join(missing)}"
+        assert "{routes}" not in text
 
 
 # --------------------------------------------------------------------------
@@ -367,7 +366,9 @@ def test_unavailable_note_agrees_with_the_plan_filter():
         assert bool(on_emu) == (route.mode in PC_ONLY_ROUTES), (
             f"{route.mode} 在模拟器上的说明与实际素材名单不一致"
         )
-        assert not (on_pc and on_emu), f"{route.mode} 在两个后端都说跑不了"
+        assert not (on_pc and on_emu) or route.mode in catalog.PAUSED_ROUTES, (
+            f"{route.mode} 在两个后端都说跑不了，却没登记进 PAUSED_ROUTES"
+        )
 
 
 def test_unavailable_note_never_names_a_route():

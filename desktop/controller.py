@@ -49,6 +49,9 @@ class DesktopController:
         # PC 端输入通道。默认后台（2026-11-09 用户拍板，后台点击已实跑正常）。
         # 模拟器后端下这个值原样保留（用户切回 PC 还在），但不生效。
         self.pc_input_mode = PC_INPUT_BACKGROUND
+        # 跑完是否读取支线倒计时（「游戏提醒」开关），默认开。
+        # 关掉后整轮不做收尾巡检；开着时同账号 24 小时只读一次（见 core.countdown）。
+        self.countdown_reminder = True
         self.preflight_report: PreflightReport | None = None
         # 默认**一条都不勾**（用户 2026-09-29 拍板）：每次自己挑。顺带当一道
         # 「点开始前先想一下」的确认 —— 世界首领战会花体力、刷书签会花天空石。
@@ -74,9 +77,12 @@ class DesktopController:
             return
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
+        self.countdown_reminder = state.countdown_reminder
         names = [
             mode for mode in state.selection
-            if mode in MODE_SPECS and route_by_name(mode).visible_on(self.selected_backend)
+            if mode in MODE_SPECS
+            and route_by_name(mode).visible_on(self.selected_backend)
+            and route_by_name(mode).selectable
         ]
         standalone = [mode for mode in names if route_by_name(mode).standalone_only]
         self.selection = standalone[:1] if standalone else names
@@ -121,7 +127,11 @@ class DesktopController:
             if mode in self.selection:
                 self.selection.remove(mode)
             return
-        if mode in self.selection or not route.visible_on(self.selected_backend):
+        if (
+            mode in self.selection
+            or not route.visible_on(self.selected_backend)
+            or not route.selectable
+        ):
             return
         if route.standalone_only:
             self.selection.clear()
@@ -153,7 +163,10 @@ class DesktopController:
         """
         if self.worker.running:
             raise RuntimeError("运行期间不能修改任务")
-        routes = routes_in_group(group, self.selected_backend)
+        routes = tuple(
+            route for route in routes_in_group(group, self.selected_backend)
+            if route.selectable
+        )
         if not routes:
             return
         if any(route.standalone_only for route in routes):
@@ -214,6 +227,20 @@ class DesktopController:
         if not plan:
             raise RuntimeError("至少要勾选一条路线")
 
+        # 已结束活动与暂缓任务即使残留在旧会话里也不许启动；按路线跳过并如实说明。
+        blocked = [mode for mode, _ in plan if not route_by_name(mode).selectable]
+        if blocked:
+            paused = [mode for mode in blocked if route_by_name(mode).paused]
+            expired = [mode for mode in blocked if not route_by_name(mode).paused]
+            for modes, reason in ((paused, "暂缓"), (expired, "已结束")):
+                if modes:
+                    names = "、".join(route_by_name(mode).display_label for mode in modes)
+                    self.worker.notice(f"已跳过 {len(modes)} 条{reason}的路线：{names}。")
+            plan = tuple((mode, cycles) for mode, cycles in plan if mode not in blocked)
+            if not plan:
+                reason = "暂缓" if paused and not expired else "已结束"
+                raise RuntimeError(f"所选路线{reason}；需改选其它路线。")
+
         if self.selected_backend == "pc":
             # PC 后端只放行通过验收的路线；没放行的在 PC 上必然失败，
             # 而失败原因看起来像程序坏了。（命令行开发验证不受此限。）
@@ -256,6 +283,7 @@ class DesktopController:
                     else PC_INPUT_FOREGROUND
                 ),
                 params={mode: dict(values) for mode, values in self.options.items()},
+                countdown_reminder=self.countdown_reminder,
             )
         )
 

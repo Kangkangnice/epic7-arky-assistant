@@ -218,9 +218,13 @@ from auto_game_unified.games.epic7.battle_controls import (
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.world_boss import (
+    KNIGHTS_ENTRY_REGION,
+    KNIGHTS_ENTRY_THRESHOLD,
     REFERENCE_SIZE as WORLD_BOSS_REFERENCE_SIZE,
+    SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.knights_donation import KNIGHTS_GUILD_HOME_PAGE
 from auto_game_unified.games.epic7.knights_support_digits import (
     glyph_boxes,
@@ -664,15 +668,21 @@ def find_world_boss_skip(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
+    shared_only: bool = False,
 ) -> Optional[Match]:
     """在战斗画面右上角找「跳过 」。命中返回 Match（中心即点击点），否则 None。"""
-    return find_template(
+    match = find_template(
         screen,
         template,
         BATTLE_SKIP_THRESHOLD,
         region=BATTLE_SKIP_REGION,
         reference_size=reference_size,
     )
+    if match is None and shared_only:
+        return confirm_text_template(
+            screen, template, BATTLE_SKIP_REGION, "跳过", reference_size
+        )
+    return match
 
 
 def world_boss_battle_visible(
@@ -680,6 +690,7 @@ def world_boss_battle_visible(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
+    shared_only: bool = False,
 ) -> bool:
     """这一帧是不是「世界首领战的战斗画面」。
 
@@ -693,7 +704,9 @@ def world_boss_battle_visible(
     """
     if battle_scene_visible(screen):
         return True
-    return find_world_boss_skip(screen, template) is not None
+    return find_world_boss_skip(
+        screen, template, reference_size=reference_size, shared_only=shared_only
+    ) is not None
 
 @dataclass(frozen=True)
 class WorldBossAction(RouteAction):
@@ -740,10 +753,13 @@ class WorldBossTemplates:
     digits: dict
     threshold: float = 0.80
     evidence: object = None
+    shared_only: bool = False
+    knights_entry: np.ndarray | None = None
 
 
 def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
     template_root = template_dir.parent
+    shared_only = bool(getattr(template_dir, "shared_only", False))
 
     def load(name: str) -> np.ndarray:
         return load_template(str(template_dir / f"{name}.png"))
@@ -766,6 +782,11 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
         **asdict(load_stamina_templates(template_root / "story")),
         digits=load_select_team_digits(template_dir),
         evidence=build_world_boss_evidence(template_dir),
+        shared_only=shared_only,
+        knights_entry=(
+            load_template(str(template_root / "navigation" / "worldboss_entry.png"))
+            if shared_only else None
+        ),
     )
 
 
@@ -912,7 +933,7 @@ class WorldBossStateMachine:
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         # 名字不在任何名单里时，这里的判定与从前逐字节一致。
-        return locate_with_fallback(
+        match = locate_with_fallback(
             name,
             screen,
             template,
@@ -920,10 +941,18 @@ class WorldBossStateMachine:
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
+        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+            return confirm_text_template(
+                screen, template, self._REGIONS[name],
+                SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
+            )
+        return match
 
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
-        return world_boss_battle_visible(screen, self.templates.battle_skip)
+        return world_boss_battle_visible(
+            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+        )
 
     def observe_page(self, screen: np.ndarray) -> Optional[WorldBossState]:
         """按 evidence 页面组合认出当前是哪一页，认不出返回 None。
@@ -965,6 +994,11 @@ class WorldBossStateMachine:
         它不进 ``observe_page``：那一页没有「世界首领战要做什么」的决策，
         只有接力用得上（停在这一页就跳过「回大厅 → 进骑士团」那两级）。
         """
+        if self.templates.knights_entry is not None:
+            return find_template(
+                screen, self.templates.knights_entry, KNIGHTS_ENTRY_THRESHOLD,
+                KNIGHTS_ENTRY_REGION, self._REFERENCE_SIZE,
+            ) is not None
         profile = getattr(self.templates, "evidence", None)
         if profile is None:
             return False
@@ -1048,7 +1082,9 @@ class WorldBossStateMachine:
         # 右上角「跳过」：既是「我在战斗画面」的锚点，也是把这一局推向结算的动作。
         # 交给监督去点（``allowed_action``），而不是在观察函数里直接点 ——
         # 监督有「点 4 次没进展就算失败」的有界重试账本，观察函数没有。
-        skip = find_world_boss_skip(screen, self.templates.battle_skip)
+        skip = find_world_boss_skip(
+            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+        )
         return BattleObservation(
             pre_battle_visible=self._locate(screen, "team_select_title") is not None,
             battle_visible=battle_scene_visible(screen) or skip is not None,

@@ -615,7 +615,7 @@ def detect_resume_point(
     """开局接力：只接制作页上的两种静态状态。
 
     确认弹窗、结果页与出售/萃取弹窗都紧邻不可逆动作（或是它们的产物），
-    刻意不接力 —— 与企鹅批量购买「数量弹窗不接力」同源。
+    刻意不接力 —— 与企鹅购买「数量弹窗不接力」同源。
     """
     return observe_page_probe(
         machine,
@@ -678,7 +678,7 @@ class CraftEquipmentRunner(ModeRunnerBase):
     def run(self, max_cycles: Optional[int] = None) -> int:
         """界面次数框是唯一的轮数上限，开跑前同步给状态机。
 
-        与企鹅批量购买 2026-11-15 的事故同源：次数填 20、状态机按默认 10 轮收工，
+        与企鹅购买 2026-11-15 的事故同源：次数填 20、状态机按默认 10 轮收工，
         主循环还在等 20 轮 ⇒ 停在结果页干等 60 秒后报状态超时。
         """
         if max_cycles is not None:

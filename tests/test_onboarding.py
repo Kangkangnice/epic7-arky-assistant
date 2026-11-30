@@ -93,6 +93,16 @@ def test_write_leaves_no_temporary_file_behind(tmp_path):
     assert [item.name for item in tmp_path.iterdir()] == [onboarding.CONSENT_FILENAME]
 
 
+def test_write_failure_stays_recoverable_if_temp_cleanup_is_denied(tmp_path, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError("拒绝访问")
+
+    monkeypatch.setattr(onboarding.os, "replace", denied)
+    monkeypatch.setattr(type(tmp_path), "unlink", denied)
+    assert onboarding.record_consent(tmp_path) is False
+    assert not onboarding.has_consent(tmp_path)
+
+
 def test_clear_consent_forgets_the_record(tmp_path):
     onboarding.record_consent(tmp_path)
 
@@ -110,49 +120,22 @@ def test_clear_consent_tolerates_a_missing_record(tmp_path):
 
 
 def test_risk_points_state_the_real_boundaries():
-    risk = " ".join(onboarding.RISK_POINTS)
+    risk = " ".join((*onboarding.RISK_POINTS, onboarding.RISK_NOTICE))
 
-    # 2026-10-20 用户要求把风险那几点**合成一条**讲（非官方 / 不读取数据 /
-    # 只做视觉识别），顺序照他给的来。这条断言钉住「是一条」。
-    assert len(onboarding.RISK_POINTS) == 1
-    assert "非官方" in risk
-    # 合成的几点各自都要在里面 —— 少一条就不是他要的那一条了。
-    assert "依据游戏画面" in risk
-    assert "常规点击" in risk
-    assert "不读取" in risk
-    # ⚠️ 2026-10-21 用户拍板**去掉「非商业用途」**（「别人随便怎么用都行，
-    # 许可也不用换，把措辞删掉就行」）。代码是 MIT，界面不该再说反话。
-    assert "非商业" not in risk
-    # 落点必须还在：可以不说「会封号」，但不能只讲我们干净、不讲风险归谁。
-    assert "自行承担" in risk
-    # 不许给出「不会封号」这类保证（NOTICE.md / SECURITY.md 都明确不保证）
-    assert "不会封号" not in risk
-    assert "不封号" not in risk
-    # 竞技场（PVP）路线是**存在**的 —— 文案不许声称不提供 PVP，
-    # 那会让用户以为竞技场是安全的、或者以为没有这条路线。
-    assert "不提供 PVP" not in risk
+    for phrase in ("非官方", "画面识别", "模拟操作", "不读取", "自行承担"):
+        assert phrase in risk
+    for phrase in ("非商业", "不会封号", "不封号", "不提供 PVP"):
+        assert phrase not in risk
 
 
 def test_setup_points_cover_the_limits_users_actually_hit():
-    """这几句对应 README §环境要求 / §已知限制 里最容易踩的几条。"""
     setup = " ".join(onboarding.SETUP_POINTS)
-
-    assert "大厅" in setup  # 起点是人工停好的大厅
-    assert "1920×1080" in setup  # 渲染区尺寸
-    # 「游戏语言用简体中文」这条**被用户要求从弹窗里删掉**（2026-10-20）。
-    # 约束本身还在，只是搬到 README §环境要求 与 USER_GUIDE §前置条件。
-    assert "简体中文" not in setup
-
-    # 2026-10-20 用户实测纠正：模拟器**可以**被别的窗口挡住跑，鼠标也不占用。
-    # 旧文案「自动化期间必须保持前台，不能最小化或被挡住，不支持后台运行」是从
-    # PC 后端（`core/pc_window.py` 用 SendInput 真实鼠标）那套结论抄过来的，
-    # 对模拟器不成立 —— 别把它写回来。
-    assert "不支持后台运行" not in setup
+    for phrase in ("简体中文", "1920 × 1080", "单开", "PC 客户端"):
+        assert phrase in setup
+    assert "大厅" not in setup
     assert "必须保持前台" not in setup
-    assert "遮挡" in setup
-    # 「建议不要最小化」是保守留的（最小化后 PrintWindow 还灵不灵要看显卡驱动），
-    # 不是硬限制；这条只保证那句话还在，别悄悄升级成「必须」。
-    assert "建议不要" in setup
+    assert "不要最小化游戏窗口。" in onboarding.PRECAUTIONS
+    assert "任务运行期间不要手动操作游戏。" in onboarding.PRECAUTIONS
 
 
 def test_text_has_no_markdown_markup():
@@ -160,7 +143,10 @@ def test_text_has_no_markdown_markup():
 
     2026-10-19 渲染截图时踩过：SETUP_POINTS 里一处 `**大厅**` 显示了字面星号。
     """
-    text = "".join(onboarding.RISK_POINTS + onboarding.SETUP_POINTS)
+    text = "".join((
+        *onboarding.RISK_POINTS, onboarding.RISK_NOTICE,
+        *onboarding.SETUP_POINTS, *onboarding.PRECAUTIONS,
+    ))
 
     assert "**" not in text
     assert "__" not in text

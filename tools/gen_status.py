@@ -24,7 +24,7 @@ ACCEPTANCE = {
     "fodder": ("实机闭环待验", "从关卡入口到重复挑战，含结算与轮数核对"),
     "side_story": ("历史摘要记有模拟器整期；本工作区已验证到期只读巡检与回大厅", "本期关卡与据点、BOSS 加难衔接、PC 特殊场景与场景页接力"),
     "shop_refresh": ("模拟器工作区每日入口 50 次刷新、14 笔购买及回大厅；历史 PC 记录可追溯到部分进度", "[刷书签证据](maintenance/shop_refresh.md#验收证据)；[扣款、回执不明收尾与边界](TODO.md#刷书签)"),
-    "survivor": ("活动已过期", "若复刻，按实际入口、连续对局和结算重新验收"),
+    "survivor": ("活动已结束", "若复刻，按实际入口、连续对局和结算重新验收"),
     "activity_story": ("历史摘要记有多段剧情与战斗片段", "本期已看完的页面、完整收尾与 PC 当前闭环"),
     "world_boss": ("历史摘要记有 PC 单轮；本工作区模拟器已验次数用完后回大厅", "当前版本实际出战和结算后领奖"),
     "knights_donation": ("模拟器请求支援、支援成员、领取每周任务奖励和回大厅实机通过", "不同里程碑奖励、支援额度和读数变体、PC 选中确认"),
@@ -44,13 +44,17 @@ def _pc_state(route: catalog.RouteInfo) -> str:
     if route.cn_emulator_only:
         return "无此功能（仅国服模拟器）"
     if route.expired:
-        return "活动已过期"
+        return "活动已结束"
+    if route.paused:
+        return "暂缓"
     return "可启动" if route.mode in catalog.PC_READY_ROUTES else "未放行"
 
 
 def _emulator_state(route: catalog.RouteInfo) -> str:
     if route.expired:
-        return "活动已过期"
+        return "活动已结束"
+    if route.paused:
+        return "暂缓"
     if route.mode in modes.PC_ONLY_ROUTES:
         return "不可用（仅 PC）"
     return "可启动"

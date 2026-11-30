@@ -376,6 +376,19 @@ class TemplateLoadingTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 load_template(os.path.join(folder, "missing.png"))
 
+    def test_reads_templates_under_a_non_ascii_path(self):
+        """装有中文目录（如 D:\\游戏\\…）时 cv2.imread 返回 None，必须按字节解码。"""
+        with tempfile.TemporaryDirectory() as folder:
+            directory = os.path.join(folder, "游戏")
+            os.makedirs(directory)
+            path = os.path.join(directory, "模板.png")
+            expected = np.full((4, 4, 3), 200, dtype=np.uint8)
+            ok, encoded = cv2.imencode(".png", expected)
+            self.assertTrue(ok)
+            encoded.tofile(path)
+
+            np.testing.assert_array_equal(expected, load_template(path))
+
 
 class MatchCacheTests(unittest.TestCase):
     """匹配结果缓存的护栏：它**只能**省时间，绝不能改变任何答案。

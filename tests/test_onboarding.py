@@ -119,12 +119,12 @@ def test_clear_consent_tolerates_a_missing_record(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_risk_points_state_the_real_boundaries():
+def test_risk_points_stay_free_and_plain():
     risk = " ".join((*onboarding.RISK_POINTS, onboarding.RISK_NOTICE))
 
-    for phrase in ("非官方", "画面识别", "模拟操作", "不读取", "自行承担"):
+    for phrase in ("免费开源", "画面识别", "模拟操作", "不读取", "自行承担"):
         assert phrase in risk
-    for phrase in ("非商业", "不会封号", "不封号", "不提供 PVP"):
+    for phrase in ("非官方", "未获官方授权", "与游戏开发商", "非商业", "不会封号", "不封号", "不提供 PVP"):
         assert phrase not in risk
 
 

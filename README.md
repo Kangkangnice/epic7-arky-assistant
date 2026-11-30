@@ -6,7 +6,7 @@
 
 **《第七史诗》自动化助手**
 
-让重复的日常交给亚卡，把游戏的乐趣留给自己。
+让重复的日常交给亚卡，把~~游戏~~打铁的乐趣留给自己。
 
 [![Release](https://img.shields.io/github/v/release/Kangkangnice/epic7-arky-assistant?label=release)](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)
 [![Windows](https://img.shields.io/badge/platform-Windows-blue)](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)
@@ -82,7 +82,7 @@ py -3.13 -m venv auto_game_unified\.venv
 
 ### 使用方法
 
-启动游戏并进入大厅后打开亚卡助手，选择运行环境并点击「检测环境」，勾选任务后点击「开始任务」即可自动执行。运行异常时点击「安全停止」或**长按 `P` 键约 0.8 秒**停止。
+启动游戏并进入大厅后打开亚卡助手，选择运行环境并点击「检测环境」，勾选任务后点击「开始任务」即可自动执行。运行异常时点击「安全停止」或**长按 `P` 键**停止。
 
 运行环境、各任务的启动页面、设置项及常见问题详见[使用手册](docs/USER_GUIDE.md)。
 

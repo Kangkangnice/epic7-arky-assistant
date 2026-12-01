@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "description": "Seed assertions transcribed from existing tests and documented PC result evidence. Unknown provenance remains unknown. Holdout here is a seed split only, not proof of unseen data or full route coverage.",
+  "cases": [
+    {
+      "id": "arena-list",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/list.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt (list terminal); arena.py STATE_TEMPLATE",
+      "atoms": {
+        "list_ready": true
+      }
+    },
+    {
+      "id": "arena-team",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/team.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt (battle-start); arena.py STATE_TEMPLATE",
+      "atoms": {
+        "battle_start": true
+      }
+    },
+    {
+      "id": "arena-result-pc",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/result_victory_pc_live_20261101.png",
+      "source_backend": "pc",
+      "evidence": "core/matcher.py historical PC confirm measurements; filename and result template declaration",
+      "atoms": {
+        "confirm": true
+      }
+    },
+    {
+      "id": "arena-refresh-pc",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/free_refresh_confirm_pc_live_20261107.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_arena_evidence.py::test_shared_pc_free_refresh_requires_exact_offer_and_enabled_foreground_button (not LIST); atom truth not established",
+      "atoms": {
+        "list_ready": null
+      }
+    },
+    {
+      "id": "world-boss-manage",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home_manage_support_team.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": true
+      }
+    },
+    {
+      "id": "world-boss-worldboss_home",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-worldboss_home_exhausted",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home_exhausted.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-team_select",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/team_select.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-team_config",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/team_config.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-battle_result",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/battle_result.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-level_reward",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/level_reward.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      },
+      "pages": {
+        "world_boss.result": "UNSAFE",
+        "world_boss.level_reward": "SAFE"
+      }
+    },
+    {
+      "id": "world-boss-stamina_popup",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/stamina_popup.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false,
+        "team_config_auto": true
+      },
+      "pages": {
+        "world_boss.team_config": "UNSAFE"
+      }
+    },
+    {
+      "id": "world-boss-covered",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_support_reward_live_20261019.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_support_reward_popup_is_excluded_from_home",
+      "atoms": {
+        "manage_support_team": true,
+        "support_reward_popup": true
+      },
+      "pages": {
+        "world_boss.home": "UNSAFE"
+      }
+    }
+  ]
+}

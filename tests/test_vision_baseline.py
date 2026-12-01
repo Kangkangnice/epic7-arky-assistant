@@ -1,0 +1,81 @@
+"""Independent checks for the offline baseline; no game input."""
+import json
+
+import numpy as np
+import pytest
+
+from auto_game_unified.core import matcher
+from auto_game_unified.core.visual_evidence import AtomEvidence
+from auto_game_unified.tools import vision_baseline as audit
+
+
+def test_confusion_counts_do_not_treat_unlabelled_as_negative():
+    assert audit._classify(True, True) == "TP"
+    assert audit._classify(True, False) == "FN"
+    assert audit._classify(False, True) == "FP"
+    assert audit._classify(False, False) == "TN"
+    assert audit._classify(None, True) == "UNKNOWN"
+    assert audit._classify(False, None) == "UNKNOWN"
+
+
+def test_candidate_preserves_raw_hit_and_restores_backend(monkeypatch):
+    rng = np.random.default_rng(7)
+    template = rng.integers(0, 256, (19, 23, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (70, 90, 3), dtype=np.uint8)
+    screen[20:39, 30:53] = template
+    atom = AtomEvidence("new_control", "fake.png", (0, 0, 90, 70),
+                        0.90, reference_size=(90, 70))
+    monkeypatch.setattr(matcher, "ACTIVE_BACKEND", "emulator")
+    for strategy in audit.STRATEGIES:
+        hit = audit._candidate(atom, screen, template, strategy)
+        assert hit is not None and hit.score >= 0.99
+        assert hit.center == (41, 29)
+        assert matcher.ACTIVE_BACKEND == "emulator"
+    assert atom.threshold == 0.90
+
+
+def test_stress_is_deterministic_and_keeps_real_frame_unchanged():
+    image = np.arange(40 * 60 * 3, dtype=np.uint8).reshape(40, 60, 3)
+    first = list(audit._variants(image, True))
+    second = list(audit._variants(image, True))
+    assert len(first) == 5
+    assert first[0][0] == "real"
+    assert np.array_equal(first[0][1], image)
+    for (name, frame), (name2, frame2) in zip(first, second, strict=True):
+        assert name == name2
+        assert frame.shape == image.shape
+        assert np.array_equal(frame, frame2)
+
+
+def test_seed_labels_reference_existing_fixtures_and_keep_whole_route_holdout():
+    cases = audit._read_cases(audit.MANIFEST)
+    assert {c["route"] for c in cases if c["split"] == "holdout"} == {"world_boss"}
+    assert {c["source_backend"] for c in cases} >= {"pc", "unknown"}
+    for case in cases:
+        assert (audit.ROOT / "tests" / "fixtures" / case["frame"]).is_file()
+
+
+def test_manifest_rejects_cross_split_frame_reuse(tmp_path):
+    cases = audit._read_cases(audit.MANIFEST)
+    cases[-1]["frame"] = cases[0]["frame"]
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"schema": 1, "cases": cases}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Same frame"):
+        audit._read_cases(path)
+
+
+def test_inventory_uses_ast_and_ignores_comments_and_strings(tmp_path):
+    folder = tmp_path / "core"
+    folder.mkdir()
+    (folder / "example.py").write_text(
+        '# find_template()\ntext = "is_pc()"\nmatcher.find_template(a, b, 0.9)\n',
+        encoding="utf-8",
+    )
+    assert audit.inventory(tmp_path) == [
+        {"file": "core/example.py", "line": 3, "call": "find_template"}
+    ]
+
+
+def test_manifest_path_cannot_escape_fixture_root(tmp_path):
+    with pytest.raises(ValueError, match="escapes"):
+        audit._inside(tmp_path, "../other.png")

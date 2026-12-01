@@ -50,7 +50,7 @@ EXPLICIT_REJECTIONS = {("survivor.weapon_card", "survivor.level_up")}
 # 其它路线的页面，全部取基准尺寸 1982x1132；旧基准 3200x2000 的截图不适用。
 OTHER_ROUTE_PAGES = (
     ("epic7_expedition", "result"),
-    ("epic7_fodder", "results"),
+    ("epic7_repeat", "results"),
     ("epic7_navigation", "lobby"),
     ("epic7_hero", "reward_popup"),
     ("epic7_hero", "transmit_select"),

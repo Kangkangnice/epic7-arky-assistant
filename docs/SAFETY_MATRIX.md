@@ -13,7 +13,7 @@
 | 刷书签 `shop_refresh` | 金币购买、天空石付费刷新 | 购买和刷新各自锁定一次确认，核对价格、同行购买条件和货架变化。回执不明停止本路线，仍可能进入公共失败收尾。 | [刷书签手册](maintenance/shop_refresh.md#异常与收尾) · `test_shop_refresh_runner.py`、`test_shop_refresh_evidence.py` |
 | 远征 `expedition` | 进入副本消耗体力、招募 | 点前识别来源，目标页连续两帧稳定后提交转场。游戏确认海报耗尽时按预期停止 | `test_expedition_runner.py`、`test_expedition_resume.py` |
 | 剧情（主线） `story` | 进关卡和快速战斗消耗体力 | 共用体力判断。生命之叶达到上限时停止，设置为 0 表示不限，关闭购买时体力不足即停止 | `test_epic7_story.py`、`test_ticket_exhaustion.py` |
-| 狗粮 `fodder` | 进关卡消耗体力 | 共用体力判断，生命之叶按钮不可用时按体力耗尽收尾 | `test_epic7_fodder.py`、`test_fodder_runner.py` |
+| 重复刷图 `repeat` | 开战与重开各消耗体力 | 共用体力判断，生命之叶按钮不可用时按体力耗尽收尾。快速战斗只切回普通模式，不算开战；认不出画面直接报错退出 | `test_epic7_repeat.py`、`test_repeat_runner.py` |
 | 月塔 `tower` | 每层消耗 15 体力 | 按设置补体力，默认用生命之叶且不限次数。关闭或达到上限时停止，购买确认只发一次 | `test_epic7_tower.py` |
 | 宠物领养 `pet_adoption` | 付费领养消耗领养券，商店购买消耗金币、天空石或红叶 | 「免费」与「可免费领养！」同时命中才领养。两条都缺且券图标命中时只关闭。其余不确定状态安全停止。结果页只点关闭，商店领养券只滑过。用品默认关闭，开启后按同一行商品名和冷却状态定位，每行每轮至多买一次。只操作自己发起的购买框，确认框需同帧识别标题、固定问句和绿「购买」 | `test_pet_adoption.py` |
 | 企鹅购买 `penguin_purchase` | 购买 50 只消耗 5,100 红叶 | 同帧核对「购买商品」标题、红叶图标、数量对应报价和确认按钮，且确认时必须是 50/50。限定第一列商品，购买与关闭各只发一次。数量和报价冲突、补点超限或遇未知页时停并留证。数量和完成弹窗不接力 | `test_epic7_penguin_purchase.py`、`test_safety_fail_closed.py` |

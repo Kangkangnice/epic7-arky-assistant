@@ -11,7 +11,7 @@ PC 保留窗口后端身份，识别模块仍可处理两端的渲染与布局�
 
 ⚠️ 三个必须保留的语义（踩过的坑）：
 - `.name` / `.parent` 必须还原到**原目录**而不是 `pc/` 子目录 ——
-  `pre_battle.py` 靠 `template_dir.name in {"story", "fodder", "expedition"}`
+  `pre_battle.py` 靠 `template_dir.name in {"story", "repeat", "expedition"}`
   判断路线，一旦 `.name` 变成 `"pc"` 业务就错了。
 - `/` 的结果如果是目录，要继续返回 `TemplateDir`，否则
   `hero = template_root / "hero"` 之后再 `/ "x.png"` 会丢掉覆盖能力。

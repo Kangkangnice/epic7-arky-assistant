@@ -380,7 +380,7 @@ class RealWiringTests(unittest.TestCase):
         """
         navigator = _real_navigator(LOBBY_FRAME)
         home_return = main_module.HomeReturn(
-            navigator, navigator.runtime, mode="fodder"
+            navigator, navigator.runtime, mode="repeat"
         )
 
         self.assertIs(LOBBY_FRAME, home_return())

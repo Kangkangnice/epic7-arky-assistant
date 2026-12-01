@@ -1,0 +1,819 @@
+# -*- coding: utf-8 -*-
+"""§18B shared-template business replays through the real ``main.run_mode`` stack.
+
+Only the Runtime window boundary is replaced.  Frames are held until the expected
+input arrives, so navigation, the global popup guard, Runner, state machine,
+business receipts and closeout all consume the recorded frames in production order.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+import cv2
+import numpy as np
+import pytest
+
+from auto_game_unified import main
+from auto_game_unified.core import matcher
+from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.games.epic7.modes import get_mode
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+
+FIXTURES = main.ROOT / "tests" / "fixtures"
+TEMPLATES = (main.ROOT / "games" / "epic7" / "templates").resolve()
+BACKENDS = ("emulator", "pc")
+
+# Regions are the production control regions, with only a small anti-aliasing margin.
+LOBBY_MENU = (1785, 45, 2005, 175)
+SANCTUARY_ENTRY = (55, 285, 125, 395)
+PET_ENTRY = (1530, 350, 1710, 525)
+CRAFT_ENTRY = (1740, 545, 1890, 710)
+TAVERN = (1580, 850, 1830, 1070)
+QUICK_MENU_BUTTON = (1780, 35, 1930, 165)
+STORY_BUTTON = (1440, 985, 1875, 1105)
+
+
+class EndOfRecordedFrames(BaseException):
+    """The next real transition has no recorded frame in this repository."""
+
+
+@dataclass(frozen=True)
+class InputEvent:
+    kind: str
+    action: str
+    region: tuple[int, int, int, int] | None = None
+    start: tuple[int, int] | None = None
+    end: tuple[int, int] | None = None
+    duration_ms: int | None = None
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    frame: np.ndarray
+    events: tuple[InputEvent, ...] = ()
+    # 等待型分段：这一页的生产合同就是「不点、只等」—— 自动战斗页（自动已开）、
+    # 转场中间帧、结算/奖励等待。抓够 ``wait_captures`` 次就自动换下一帧。
+    #
+    # ⚠️ 只允许用在**合同等于等待**的页面上：任何需要点击的页面都必须写成
+    # ``events``，否则「抓帧推进」就成了绕过操作的捷径。等待段一律不许声明窗口
+    # 输入（构造时就断言），跑到一半收到点击/滑动/滚轮/返回直接判失败。
+    wait_captures: int = 0
+
+
+def _frame(group: str, name: str) -> np.ndarray:
+    return read_rgb_fixture(FIXTURES / group / f"{name}.png")
+
+
+def _click(action: str, region: tuple[int, int, int, int]) -> InputEvent:
+    return InputEvent("click", action, region=region)
+
+
+def _back(action: str) -> InputEvent:
+    return InputEvent("back", action)
+
+
+def _closeout(terminal: Stage) -> tuple[Stage, ...]:
+    """Recorded common UI pages: terminal -> quick menu -> tavern -> lobby."""
+
+    return (
+        Stage(
+            terminal.name,
+            terminal.frame,
+            (_click("open-quick-menu", QUICK_MENU_BUTTON),),
+        ),
+        Stage(
+            "closeout_quick_menu",
+            _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("go-tavern", TAVERN),),
+        ),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+    )
+
+
+def _lobby_entry(target: Stage, *, region: tuple[int, int, int, int]) -> tuple[Stage, ...]:
+    return (
+        Stage(
+            "lobby",
+            _frame("epic7_navigation", "lobby"),
+            (_click("进入圣域" if region == SANCTUARY_ENTRY else
+                    "进入宠物小屋" if region == PET_ENTRY else
+                    "进入钢铁工坊", region),),
+        ),
+        target,
+    )
+
+
+def _quick_menu_entry(target: Stage, *, region: tuple[int, int, int, int]) -> tuple[Stage, ...]:
+    action = "进入宠物小屋" if region == PET_ENTRY else "进入钢铁工坊"
+    return (
+        Stage(
+            "lobby",
+            _frame("epic7_navigation", "lobby"),
+            (_click("打开快捷菜单", LOBBY_MENU),),
+        ),
+        Stage(
+            "quick_menu",
+            _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click(action, region),),
+        ),
+        target,
+    )
+
+
+def _run_replay(
+    monkeypatch,
+    tmp_path,
+    route: str,
+    stages: tuple[Stage, ...],
+    *,
+    backend: str,
+    max_cycles=1,
+    expect_closeout: bool = True,
+):
+    # Decode every fixture before installing the imread spy: only production
+    # template reads belong in the evidence ledger.
+    for stage in stages:
+        assert stage.frame.ndim == 3 and stage.frame.shape[2] == 3
+        assert not (stage.wait_captures and stage.events), (
+            f"{route}: 等待型分段 {stage.name} 不许声明窗口输入"
+        )
+
+    logs: list[str] = []
+    observed: list[tuple[str, str]] = []
+    reads: list[Path] = []
+    ticks = 0
+    stage_index = 0
+    event_index = 0
+    waits: dict[str, int] = {}
+
+    def capture() -> np.ndarray:
+        nonlocal ticks, stage_index, event_index
+        ticks += 1
+        if stage_index >= len(stages):
+            raise EndOfRecordedFrames(
+                f"{route}: missing frame after {stages[-1].name}"
+            )
+        assert ticks < 2500, (
+            f"{route}: replay stalled at {stages[stage_index].name}; "
+            f"last logs={logs[-12:]}"
+        )
+        stage = stages[stage_index]
+        frame = stage.frame.copy()
+        if stage.wait_captures:
+            waits[stage.name] = waits.get(stage.name, 0) + 1
+            if waits[stage.name] >= stage.wait_captures:
+                stage_index += 1
+                event_index = 0
+        return frame
+
+    def consume(kind: str, action: str, **payload) -> None:
+        nonlocal stage_index, event_index
+        if stage_index >= len(stages):
+            raise EndOfRecordedFrames(
+                f"{route}: unexpected {kind} {action} after {stages[-1].name}"
+            )
+        stage = stages[stage_index]
+        if event_index >= len(stage.events):
+            note = "等待型分段（合同=不点只等）" if stage.wait_captures else "终点页"
+            pytest.fail(
+                f"{route}: {note} {stage.name} 收到窗口输入 {kind}/{action}; "
+                f"logs={logs[-8:]}"
+            )
+        expected = stage.events[event_index]
+        assert (kind, action) == (expected.kind, expected.action), (
+            f"{route}: action order mismatch on {stage.name}: "
+            f"got {kind}/{action}, expected {expected.kind}/{expected.action}"
+        )
+        if kind == "click":
+            point = payload["point"]
+            assert expected.region is not None
+            left, top, right, bottom = expected.region
+            assert left <= point[0] <= right and top <= point[1] <= bottom, (
+                f"{route}: {action} clicked {point}, outside {expected.region} "
+                f"on {stage.name}"
+            )
+        elif kind == "swipe":
+            assert payload["start"] == expected.start
+            assert payload["end"] == expected.end
+            assert payload["duration_ms"] == expected.duration_ms
+        observed.append((stage.name, action))
+        event_index += 1
+        if event_index == len(stage.events):
+            stage_index += 1
+            event_index = 0
+
+    def action_from_log() -> str:
+        match = re.search(r"动作=(\S+)", logs[-1])
+        assert match is not None, logs[-1]
+        return match.group(1)
+
+    def click(point):
+        consume("click", action_from_log(), point=point)
+
+    def back():
+        consume("back", action_from_log())
+
+    def swipe(start, end, duration_ms):
+        consume(
+            "swipe", action_from_log(), start=start, end=end,
+            duration_ms=duration_ms,
+        )
+
+    def wheel(point, notches):
+        consume("wheel", action_from_log(), point=point, notches=notches)
+
+    runtime = Runtime(
+        capture=capture,
+        click=click,
+        back=back,
+        swipe=swipe,
+        wheel=wheel,
+        emit=logs.append,
+        monotonic=lambda: ticks / 4,
+        diagnostic_dir=tmp_path,
+    )
+    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+
+    imread = cv2.imread
+
+    def track_read(filename, *args, **kwargs):
+        path = Path(filename).resolve()
+        if path.is_relative_to(TEMPLATES):
+            reads.append(path.relative_to(TEMPLATES))
+        return imread(filename, *args, **kwargs)
+
+    monkeypatch.setattr(cv2, "imread", track_read)
+    monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
+    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+
+    spec = get_mode(route)
+    result = main.run_mode(
+        spec=spec,
+        dry_run=False,
+        max_cycles=max_cycles,
+        start_state=spec.default_state,
+        window_backend=backend,
+    )
+    expected_index = len(stages) - (0 if stages[-1].events else 1)
+    assert stage_index == expected_index, (
+        f"{route}: replay stopped at {stages[stage_index].name}, "
+        f"before all recorded inputs were consumed; logs={logs[-20:]}"
+    )
+    assert reads, f"{route}: production read no templates"
+    overlays = [
+        path for path in reads
+        if "pc" in {part.casefold() for part in path.parts}
+    ]
+    assert overlays == [], f"{route}: PC run read pc/ overlays: {overlays}"
+    if expect_closeout:
+        assert result.closeout_warning is None
+    return result, logs, observed, reads
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
+    select = Stage(
+        "activity_select_pending",
+        _frame("epic7_activity_story", "select_pending"),
+        (_click("start_activity_story", STORY_BUTTON),),
+    )
+    story = Stage(
+        "activity_story_skip",
+        _frame("epic7_side_story", "story_skip"),
+        (_click("skip", (1820, 35, 1975, 150)),),
+    )
+    confirm = Stage(
+        "activity_skip_confirm",
+        _frame("epic7_side_story", "skip_confirm"),
+        (_click("skip_confirm", (700, 650, 1300, 950)),),
+    )
+    stages = (
+        select, story, confirm, select, story, confirm,
+        Stage("activity_select_finished", select.frame),
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "activity_story", stages,
+        backend=backend, max_cycles=None,
+    )
+    assert result.completed_cycles == 1
+    assert result.resource_exhausted is True
+    assert [action for _, action in observed] == [
+        "start_activity_story", "skip", "skip_confirm",
+        "start_activity_story", "skip", "skip_confirm",
+    ]
+    assert any("本期活动剧情已看完" in line for line in logs)
+    assert result.closeout_warning is None
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    stages = _lobby_entry(
+        Stage(
+            "sanctuary_home",
+            _frame("epic7_sanctuary", "home"),
+            (_click("open-forest", (1700, 250, 1900, 390)),),
+        ),
+        region=SANCTUARY_ENTRY,
+    ) + (
+        Stage(
+            "forest_two_claimable",
+            _frame("epic7_sanctuary", "forest_two_claimable_00"),
+            (_click("claim-row", (1480, 400, 1660, 490)),),
+        ),
+        Stage(
+            "claim_penguin",
+            _frame("epic7_sanctuary", "popup_penguin"),
+            (_click("dismiss-claim", (900, 790, 1030, 900)),),
+        ),
+        Stage(
+            "forest_after_penguin",
+            _frame("epic7_sanctuary", "forest_after_penguin"),
+            (_click("claim-row", (1480, 575, 1660, 665)),),
+        ),
+        Stage(
+            "claim_spring",
+            _frame("epic7_sanctuary", "popup_spring"),
+            (_click("dismiss-claim", (900, 790, 1030, 900)),),
+        ),
+    ) + _closeout(
+        Stage("forest_all_done", _frame("epic7_sanctuary", "forest_all_done"))
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "sanctuary", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert result.note and "三行产出与照料均已处理" in result.note
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "进入圣域", "open-forest", "claim-row", "dismiss-claim",
+        "claim-row", "dismiss-claim", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pet_adoption_default_no_purchase_receipt_and_closeout(
+    monkeypatch, tmp_path, backend
+):
+    scroll = InputEvent(
+        "swipe", "pet-shop-scroll", start=(1400, 900), end=(1400, 400),
+        duration_ms=600,
+    )
+    stages = _quick_menu_entry(
+        Stage(
+            "pet_house",
+            _frame("epic7_pet_adoption", "house"),
+            (_click("open-adopt", (1280, 1000, 1400, 1110)),),
+        ),
+        region=PET_ENTRY,
+    ) + (
+        Stage(
+            "adopt_popup_paid",
+            _frame("epic7_pet_adoption", "adopt_popup_paid"),
+            (_click("close-adopt", (930, 1040, 1060, 1130)),),
+        ),
+        Stage(
+            "house_after_adopt",
+            _frame("epic7_pet_adoption", "house_after_adopt"),
+            (_click("open-shop", (130, 990, 290, 1110)),),
+        ),
+        Stage(
+            "shop_top",
+            _frame("epic7_pet_adoption", "shop_top"),
+            (_click("scroll-shop", (630, 980, 770, 1080)), scroll),
+        ),
+    ) + _closeout(
+        Stage("shop_bottom", _frame("epic7_pet_adoption", "shop_bottom"))
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "pet_adoption", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert result.note and "3/3 行在冷却或本周已购入" in result.note
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "打开快捷菜单", "进入宠物小屋", "open-adopt",
+        "close-adopt", "open-shop", "scroll-shop", "pet-shop-scroll",
+        "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_penguin_purchase_default_fifty_receipt_and_closeout(
+    monkeypatch, tmp_path, backend
+):
+    stages = _lobby_entry(
+        Stage(
+            "sanctuary_home",
+            _frame("epic7_penguin_purchase", "sanctuary_home"),
+            (_click("open-forest", (1700, 250, 1900, 390)),),
+        ),
+        region=SANCTUARY_ENTRY,
+    ) + (
+        Stage(
+            "forest_with_altar",
+            _frame("epic7_penguin_purchase", "forest_with_altar"),
+            (_click("open-altar", (1350, 760, 1800, 1030)),),
+        ),
+        Stage(
+            "altar_popup",
+            _frame("epic7_penguin_purchase", "altar_popup"),
+            (_click("open-quantity", (300, 760, 650, 1040)),),
+        ),
+        Stage(
+            "quantity_initial",
+            _frame("epic7_penguin_purchase", "quantity_initial"),
+            (_click("set-max", (1300, 720, 1430, 810)),),
+        ),
+        Stage(
+            "quantity_max",
+            _frame("epic7_penguin_purchase", "quantity_max"),
+            (_click("buy", (1150, 850, 1600, 1080)),),
+        ),
+        Stage(
+            "complete_popup",
+            _frame("epic7_penguin_purchase", "complete_popup"),
+            (_click("close-complete", (900, 790, 1030, 900)),),
+        ),
+    ) + _closeout(
+        Stage("altar_after_receipt", _frame("epic7_penguin_purchase", "altar_popup"))
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "penguin_purchase", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert result.note == "已购入 50 只企鹅，共 1 轮"
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "进入圣域", "open-forest", "open-altar", "open-quantity",
+        "set-max", "buy", "close-complete", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_craft_equipment_default_ten_item_receipt_and_closeout(
+    monkeypatch, tmp_path, backend
+):
+    home = _frame("epic7_craft_equipment", "home")
+    stages = _quick_menu_entry(
+        Stage(
+            "craft_home_select_hunt",
+            home,
+            (_click("select-hunt", (230, 160, 370, 280)),),
+        ),
+        region=CRAFT_ENTRY,
+    ) + (
+        Stage(
+            "craft_home_select_slot",
+            home,
+            (_click("select-slot", (690, 325, 835, 440)),),
+        ),
+        Stage(
+            "quantity_one",
+            _frame("epic7_craft_equipment", "qty_1"),
+            (_click("set-quantity-10", (1790, 750, 1920, 850)),),
+        ),
+        Stage(
+            "quantity_ten",
+            _frame("epic7_craft_equipment", "qty_10"),
+            (_click("open-confirm", (1680, 1000, 1820, 1110)),),
+        ),
+        Stage(
+            "craft_confirm",
+            _frame("epic7_craft_equipment", "confirm"),
+            (_click("confirm-craft", (1150, 790, 1300, 910)),),
+        ),
+    ) + _closeout(
+        Stage("craft_result", _frame("epic7_craft_equipment", "result"))
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert result.note == "已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理"
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "打开快捷菜单", "进入钢铁工坊", "select-hunt",
+        "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
+        "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+def _world_boss_battle() -> tuple[Stage, ...]:
+    """One recorded, click-driven world-boss battle through its real receipt."""
+
+    reward = _frame("epic7_world_boss", "level_reward")
+    result = _frame("epic7_world_boss", "battle_result")
+    return (
+        Stage(
+            "world_boss_team_select",
+            _frame("epic7_world_boss", "team_select"),
+            (_click("build-team", (1570, 980, 1690, 1090)),),
+        ),
+        Stage(
+            "world_boss_team_config",
+            _frame("epic7_world_boss", "team_config"),
+            (_click("auto-configure", (180, 970, 320, 1090)),),
+        ),
+        Stage(
+            "world_boss_team_configured",
+            _frame("epic7_world_boss", "team_config_configured"),
+            (_click("battle-start", (1310, 970, 1440, 1100)),),
+        ),
+        Stage(
+            "world_boss_battle_skip",
+            _frame("epic7_world_boss", "battle_live_skip"),
+            (_click("skip-battle", (1570, 45, 1690, 155)),),
+        ),
+        Stage(
+            "world_boss_result_open_reward",
+            result,
+            (_click("open-level-reward", (1660, 970, 1800, 1100)),),
+        ),
+        Stage(
+            "world_boss_level_reward",
+            reward,
+            (
+                _click("open-all-chests", (890, 930, 1030, 1060)),
+                _click("open-all-chests", (890, 930, 1030, 1060)),
+            ),
+        ),
+        Stage(
+            "world_boss_result_confirm",
+            result,
+            (_click("confirm-result", (1660, 970, 1800, 1100)),),
+        ),
+    )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_world_boss_default_two_battles_receipt_and_closeout(
+    monkeypatch, tmp_path, backend
+):
+    first_home = Stage(
+        "world_boss_home_two_attempts",
+        _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
+        (_click("open-team-select", (1710, 990, 1840, 1110)),),
+    )
+    second_home = Stage(
+        "world_boss_home_one_attempt",
+        _frame("epic7_world_boss", "worldboss_home"),
+        (_click("open-team-select", (1710, 990, 1840, 1110)),),
+    )
+    stages = (
+        Stage(
+            "lobby",
+            _frame("epic7_navigation", "lobby"),
+            (_click("打开快捷菜单", LOBBY_MENU),),
+        ),
+        Stage(
+            "quick_menu",
+            _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("进入骑士团", (1540, 540, 1690, 690)),),
+        ),
+        Stage(
+            "knights_home",
+            _frame("epic7_world_boss", "knights_home"),
+            (_click("进入世界首领战", (370, 620, 530, 770)),),
+        ),
+        first_home,
+    ) + _world_boss_battle() + (
+        second_home,
+    ) + _world_boss_battle() + _closeout(
+        Stage(
+            "world_boss_home_exhausted",
+            _frame("epic7_world_boss", "worldboss_home_manage_support_team"),
+        )
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend
+    )
+    assert result.completed_cycles == 0  # World-boss receipts are battles, not cycles.
+    assert result.resource_exhausted is True
+    assert result.note == "完成首领战 2 场"
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "打开快捷菜单", "进入骑士团", "进入世界首领战",
+        "open-team-select", "build-team", "auto-configure", "battle-start",
+        "skip-battle", "open-level-reward", "open-all-chests",
+        "open-all-chests", "confirm-result",
+        "open-team-select", "build-team", "auto-configure", "battle-start",
+        "skip-battle", "open-level-reward", "open-all-chests",
+        "open-all-chests", "confirm-result",
+        "open-quick-menu", "go-tavern",
+    ]
+    assert any("主页按钮为「管理辅助队伍」" in line for line in logs)
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    """主线：关卡入口 → 队伍 → 自动战斗（只等）→ 奖励结算 → 通关 → 下一关入口。
+
+    自动战斗页的生产合同就是「不点、只等」：自动已开、``allowed_action=None``、
+    ``auto_point=None``。所以这一格写成**等待型分段**（抓帧推进 + 断言零窗口输入），
+    其余每一格仍然只在收到预期点击后才换帧；结算、奖励、通关这些回执全部由生产
+    Runner / 战斗监督 / 状态机产出。
+    """
+    stages = (
+        Stage(
+            "story_stage",
+            _frame("epic7_story", "stage"),
+            (_click("prepare_battle", (1600, 1000, 1800, 1110)),),
+        ),
+        Stage(
+            "story_team",
+            _frame("epic7_story", "team_live_20260809"),
+            (_click("start_mission", (1600, 980, 1800, 1100)),),
+        ),
+        Stage(
+            "story_battle_auto_on",
+            _frame("epic7_story", "battle_auto_on_live_20260809"),
+            wait_captures=3,
+        ),
+        Stage(
+            "story_reward",
+            _frame("epic7_story", "reward"),
+            (_click("reward", (600, 400, 1400, 850)),),
+        ),
+        Stage(
+            "story_results",
+            _frame("epic7_story", "results"),
+            (_click("results_confirm", (1650, 980, 1850, 1100)),),
+        ),
+        Stage(
+            "story_complete",
+            _frame("epic7_story", "complete"),
+            (_click("complete", (600, 700, 1400, 850)),),
+        ),
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "story", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "prepare_battle", "start_mission", "reward", "results_confirm",
+        "complete", "open-quick-menu", "go-tavern",
+    ]
+    assert any("下一关入口" in line for line in logs)
+    # 战斗页那一段没有任何窗口输入（等待型分段的硬要求）。
+    assert "story_battle_auto_on" not in [name for name, _ in observed]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+    """重复刷图：队伍 → 开战 → 自动战斗（只等）→ CLEAR → 结算 → 重开页。
+
+    这条路线 ``needs_navigation=False``、``finish_at_home=False``（跑满轮次停在重开页，
+    不做回大厅动作），所以不套 ``_closeout``，也不断言「收尾=已回到首页」。
+    战斗页与主线同一条合同：自动已开 ⇒ 不点、只等。跑满 1 轮即停在重开页，
+    重开动作属于下一轮，本用例不代点。
+    """
+    stages = (
+        Stage(
+            "repeat_team",
+            _frame("epic7_repeat", "team"),
+            (_click("start_battle", (1690, 1010, 1815, 1090)),),
+        ),
+        Stage(
+            "repeat_battle",
+            _frame("epic7_repeat", "battle"),
+            wait_captures=3,
+        ),
+        Stage(
+            "repeat_clear",
+            _frame("epic7_repeat", "clear"),
+            (_click("dismiss_clear", (800, 400, 1150, 600)),),
+        ),
+        Stage(
+            "repeat_results",
+            _frame("epic7_repeat", "results"),
+            (_click("confirm_results", (1650, 980, 1850, 1100)),),
+        ),
+        Stage("repeat_replay", _frame("epic7_repeat", "replay")),
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "repeat", stages, backend=backend, expect_closeout=False
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "start_battle", "dismiss_clear", "confirm_results",
+    ]
+    assert "repeat_battle" not in [name for name, _ in observed]
+    assert any("完成一轮 cycles=1" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_expedition_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    """远征：自动战斗（只等）→ 结算确认 → 胜利结算 → 返回远征主页。
+
+    战斗页自动已开 ⇒ 生产合同是「不点、只等」，写成等待型分段；结算、胜利结算、
+    返回主页三处回执与 ``completed_cycles`` 全部由真实 Runner 的状态提交产出。
+    """
+    stages = (
+        Stage(
+            "expedition_battle_auto_already_on",
+            _frame("epic7_expedition", "battle_auto_already_on_live"),
+            wait_captures=3,
+        ),
+        Stage(
+            "expedition_result",
+            _frame("epic7_expedition", "result"),
+            (_click("confirm-result", (1650, 980, 1850, 1100)),),
+        ),
+        Stage(
+            "expedition_victory",
+            _frame("epic7_expedition", "victory_popup_live"),
+            (_click("close-expedition-victory", (880, 740, 1100, 860)),),
+        ),
+        Stage(
+            "expedition_list",
+            _frame("epic7_expedition", "expedition_list"),
+            (_click("return-to-expedition-home", (60, 60, 200, 180)),),
+        ),
+        # 远征主页不在大厅：收尾第一下是 ESC（真实 HomeReturn 的兜底动作）。
+        Stage(
+            "expedition_home",
+            _frame("epic7_expedition", "home"),
+            (_back("受控返回大厅"),),
+        ),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+    )
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "expedition", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "confirm-result", "close-expedition-victory",
+        "return-to-expedition-home", "受控返回大厅",
+    ]
+    assert "expedition_battle_auto_already_on" not in [name for name, _ in observed]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    """竞技场：队伍 → 开战 → 战斗（只等）→ 结算（含胜负摘要）→ 回大厅。"""
+    stages = (
+        Stage(
+            "arena_team",
+            _frame("epic7_arena", "team"),
+            (_click("battle-start", (1200, 980, 1330, 1100)),),
+        ),
+        Stage(
+            "arena_battle_auto_dead_three",
+            _frame("epic7_arena", "battle_auto_dead_three_live_20260814"),
+            wait_captures=3,
+        ),
+        Stage(
+            "arena_result",
+            _frame("epic7_arena", "result"),
+            (_click("confirm-result", (1550, 900, 1820, 1080)),),
+        ),
+    ) + _closeout(Stage("arena_list", _frame("epic7_arena", "list")))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "arena", stages, backend=backend
+    )
+    assert result.completed_cycles == 1
+    assert result.outcome_summary and "胜" in result.outcome_summary
+    assert [action for _, action in observed] == [
+        "battle-start", "confirm-result", "open-quick-menu", "go-tavern",
+    ]
+    assert "arena_battle_auto_dead_three" not in [name for name, _ in observed]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    ("route", "first_gap"),
+    (
+        (
+            "tower",
+            "缺「点击自动战斗之后的自动战斗帧」：现有 "
+            "battle_manual_auto_icon_dead_zone.png 只能产生一次 enable-auto-battle；"
+            "同一张静态帧既当「手动」又当「自动」等于伪造状态变化，"
+            "所以 card.png/result.png 之前这一段仍然没有可输入的推进帧",
+        ),
+    ),
+)
+def test_business_replay_blocked_by_missing_battle_progress_input(
+    backend, route, first_gap
+):
+    pytest.skip(f"{route}: {first_gap}")

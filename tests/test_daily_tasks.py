@@ -1896,3 +1896,220 @@ def test_summary_has_no_account_block_when_the_inspect_never_answered():
     report = _run_with_inspect(lambda: {"days": 13, "hours": 12, "raw": ""})
 
     assert report.result_lines()[0].startswith("任务 1 项")
+
+
+# --------------------------------------------------------------------------
+# 离线每日任务组合证据（第二批任务 3）
+#
+# 这一组全部走真入口 ``run_daily_tasks``，但用假 Runtime / 假 Navigator /
+# 假 Result 顶掉窗口与主循环 —— 不启动游戏、不补模板、不碰 PC 覆盖图。
+#
+# 证据边界（写清楚，免得把替身当成实跑回执）：
+# - 「段间回大厅」「探针复用」「失败保留」「巡检汇报」验的是**编排**本身，
+#   用的是本文件现有的 FakeNavigator / _LobbyProbe / FakeResult 替身；
+# - 「补星 / 社区签到 / 过期活动」的**界面筛选**住在 desktop.catalog 与
+#   controller.resolve_plan（另见 test_desktop_controller.py），编排层只接收
+#   筛后的列表；这里验证的是「筛掉之后余下的组合确实能跑完」，不是重跑界面判据；
+# - 本文件没有假时钟夹具，耗时只验「有记录」（既有用例已覆盖），不伪造精确秒数。
+# --------------------------------------------------------------------------
+
+
+def test_offline_combo_returns_to_lobby_before_the_next_task_starts():
+    """时序证据：下一条开跑那一刻，上一条必须已经回到大厅。
+
+    已有的 ``test_live_run_checks_lobby_between_tasks_and_skips_when_already_there``
+    只数了 ``return_calls``，没钉住「返回发生在下一条 run_mode **之前**」。
+    这里把每次 run 当时的 ``(是否在大厅, 已返回次数)`` 记进事件序列。
+    """
+    events = []
+    navigator = FakeNavigator(lobby=True)
+
+    def run_mode(**kwargs):
+        events.append(("run", kwargs["spec"].name, navigator._lobby, navigator.return_calls))
+        # 每条跑完就离开大厅，逼下一条做段间检查（替身不碰游戏）。
+        navigator._lobby = False
+        return FakeResult()
+
+    def build_probe():
+        events.append(("probe",))
+        return FakeRuntime(), navigator
+
+    report = run_daily_tasks(
+        selected=("world_boss", "knights_donation", "sanctuary"),
+        dry_run=False,
+        run_mode=run_mode,
+        build_probe=build_probe,
+    )
+
+    assert [event for event in events if event[0] == "run"] == [
+        ("run", "world_boss", True, 0),
+        ("run", "knights_donation", True, 1),
+        ("run", "sanctuary", True, 2),
+    ]
+    assert navigator.return_calls == 2
+    assert events.count(("probe",)) == 1
+    assert [outcome.status for outcome in report.outcomes] == ["completed"] * 3
+    assert report.aborted_reason is None
+
+
+def test_offline_combo_failure_keeps_the_cycles_already_done():
+    """中途一条失败 ⇒ 前后两条的已完成轮数照实保留，失败条另记一笔。
+
+    ``run_mode`` 抛异常时编排拿不到它的轮数（记 ``None``），这是真实行为，
+    不能伪造一个回执；能证明的是**失败没有抹掉别人的完成量**。
+    """
+    def run_mode(**kwargs):
+        mode = kwargs["spec"].name
+        if mode == "knights_donation":
+            raise RuntimeError("模板缺失")
+        return FakeResult(completed=7 if mode == "world_boss" else 2)
+
+    report = run_daily_tasks(
+        selected=("world_boss", "knights_donation", "sanctuary"),
+        dry_run=True,
+        run_mode=run_mode,
+    )
+
+    assert [outcome.status for outcome in report.outcomes] == [
+        "completed", "failed", "completed"
+    ]
+    assert report.outcomes[0].cycles == 7
+    assert report.outcomes[1].cycles is None
+    assert report.outcomes[2].cycles == 2
+    assert "模板缺失" in report.outcomes[1].detail
+    assert report.any_failed is True
+    assert report.aborted_reason is None
+
+
+def test_offline_combo_reuses_one_segment_probe_with_shared_templates():
+    """段间探针只建一次，三条共用同一个（含共享模板）替身。
+
+    ``templates`` 是给替身挂的标记，对应真探针里 ``navigator.templates.shared_only``
+    那层「共享模板」；这里只验编排是否重复建探针 / 换实例，不验模板内容。
+    """
+    from types import SimpleNamespace
+
+    built = []
+    navigator = FakeNavigator(lobby=True)
+    templates = SimpleNamespace(shared_only=True)
+    navigator.templates = templates
+    seen = []
+
+    def build_probe():
+        built.append(True)
+        return FakeRuntime(), navigator
+
+    def run_mode(**kwargs):
+        seen.append((kwargs["spec"].name, navigator.templates is templates))
+        navigator._lobby = False  # 逼下一条走段间返回，仍复用同一 navigator
+        return FakeResult()
+
+    report = run_daily_tasks(
+        selected=("world_boss", "arena", "sanctuary"),
+        dry_run=False,
+        run_mode=run_mode,
+        build_probe=build_probe,
+    )
+
+    assert built == [True], f"探针应只建一次：{built}"
+    assert seen == [
+        ("world_boss", True),
+        ("arena", True),
+        ("sanctuary", True),
+    ], f"三条应共用同一探针/共享模板：{seen}"
+    assert [outcome.status for outcome in report.outcomes] == ["completed"] * 3
+
+
+def test_offline_combo_reports_the_countdown_once_after_all_routes():
+    """组合跑完才做一次只读巡检：读数落在汇总行，不占一条任务。"""
+    events = []
+
+    def run_mode(**kwargs):
+        events.append(("run", kwargs["spec"].name))
+        return _ok_result()
+
+    def inspect():
+        events.append(("inspect",))
+        return {
+            "days": 13,
+            "hours": 12,
+            "raw": "剩余 13天 12小时",
+            "moonlight_free": True,
+        }
+
+    report = run_daily_tasks(
+        selected=("arena", "sanctuary", "moonlight_theater"),
+        dry_run=False,
+        build_probe=lambda: (_LobbyProbe(), _LobbyProbe()),
+        run_mode=run_mode,
+        inspect=inspect,
+    )
+
+    assert events == [
+        ("run", "arena"),
+        ("run", "sanctuary"),
+        ("run", "moonlight_theater"),
+        ("inspect",),
+    ]
+    assert report.countdown_note == (
+        "支线刷新倒计时：剩余 13 天 12 小时｜月光剧场免费已更新"
+    )
+    assert len(report.outcomes) == 3
+    assert all("支线刷新" not in line for line in report.result_lines()[1:-1])
+
+
+def test_offline_combo_filters_paused_expired_and_cn_only_routes():
+    """补星（暂缓）/ 过期活动（已结束）/ 社区签到（仅国服模拟器）按 catalog
+    判据筛掉后，余下的可运行任务在编排里照常按勾选顺序跑完。
+
+    筛选本身归 ``desktop.catalog`` / ``controller.resolve_plan``（另有专测），
+    编排层接收的是筛后的列表；这里只证明「筛掉不影响可运行那几条」。
+    """
+    from auto_game_unified.desktop.catalog import route_by_name
+
+    picked = ["story_star", "community", "survivor", "arena", "sanctuary"]
+    backend = "pc"
+    runnable = [
+        mode for mode in picked
+        if route_by_name(mode).selectable and route_by_name(mode).visible_on(backend)
+    ]
+    # 补星暂停、活动过期、社区签到仅国服模拟器 ⇒ 三种都被界面筛掉。
+    assert runnable == ["arena", "sanctuary"]
+
+    calls = []
+
+    def run_mode(**kwargs):
+        calls.append(kwargs["spec"].name)
+        return FakeResult()
+
+    report = run_daily_tasks(
+        selected=runnable, dry_run=True, run_mode=run_mode
+    )
+
+    assert calls == ["arena", "sanctuary"]
+    assert [outcome.status for outcome in report.outcomes] == ["completed", "completed"]
+    assert report.aborted_reason is None
+
+
+def test_offline_combo_marks_story_star_unsupported_without_stopping_the_rest():
+    """编排层自己的素材筛选：补星只有 PC 模板，模拟器上记 not_supported 后
+    继续跑下一条，而不是把整批任务打断。"""
+    calls = []
+
+    def run_mode(**kwargs):
+        calls.append(kwargs["spec"].name)
+        return FakeResult()
+
+    report = run_daily_tasks(
+        selected=("story_star", "arena"),
+        dry_run=True,
+        window_backend="emulator",
+        run_mode=run_mode,
+    )
+
+    assert calls == ["arena"]
+    assert [outcome.status for outcome in report.outcomes] == [
+        "not_supported", "completed"
+    ]
+    assert report.aborted_reason is None
+    assert report.any_failed is False

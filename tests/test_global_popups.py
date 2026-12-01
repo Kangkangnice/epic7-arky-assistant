@@ -452,7 +452,7 @@ def test_intimacy_level_up_rejects_normal_result_pages():
     templates = load_intimacy_level_up_templates(TEMPLATES)
     normal_paths = [
         ROOT / "tests" / "fixtures" / "epic7_story" / "results.png",
-        ROOT / "tests" / "fixtures" / "epic7_fodder" / "results.png",
+        ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png",
     ]
 
     for path in normal_paths:
@@ -1257,7 +1257,7 @@ def test_global_guard_dismisses_pet_gift_badge():
 def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame():
     popup = load_screen("intimacy_level_up_live_20260815.png")
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_fodder" / "results.png").convert("RGB")
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png").convert("RGB")
     )[:1132, :1982]
     screens = iter([popup, popup, normal])
     clicks: list[tuple[int, int]] = []
@@ -3196,7 +3196,7 @@ class _HandoffWindowRunner(ModeRunnerBase):
 
 
 def test_the_battle_window_is_open_only_during_the_handoff():
-    """窗口的开关时机：移交战斗监督的那一段为真，前后都为假。
+    """默认只监督；只有显式声明本轮开战的移交才开窗，前后都为假。
 
     漏掉这一步的开窗口，守卫就退化成「谁撞上都点」；漏掉关窗口，打完一局后
     迟到的确认会被再提交一次。
@@ -3207,6 +3207,7 @@ def test_the_battle_window_is_open_only_during_the_handoff():
 
     assert runtime.battle_entry_committed is False
     runner._commit_battle(cycle=1)
+    runner._commit_battle(cycle=1, authorize_battle_confirm=True)
 
-    assert seen == [True]
+    assert seen == [False, True]
     assert runtime.battle_entry_committed is False

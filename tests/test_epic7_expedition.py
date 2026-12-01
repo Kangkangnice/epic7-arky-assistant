@@ -324,10 +324,12 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertTrue(machine.is_in_state(quick, ExpeditionState.TEAM))
 
         action = machine.next_action(quick)
-        self.assertEqual("battle-start", action.name)
-        # 出口只有「战斗中」一站：中间那道「战斗开始」确认弹窗归全局弹窗守卫，
-        # 在等待转场期间被点掉，业务看不到它（见 tests/test_global_popups.py）。
-        self.assertEqual((ExpeditionState.BATTLE,), action.target_states)
+        # 切换控件不是开战按钮：先切回普通战斗，下一轮才发真正的 battle-start。
+        self.assertEqual("switch-to-normal-battle", action.name)
+        self.assertFalse(action.starts_battle)
+        self.assertEqual(
+            (ExpeditionState.TEAM, ExpeditionState.BATTLE), action.target_states
+        )
 
         # 反例：远征自己的准备战斗 / 队伍选择两页不得误判成快速页
         for name in ("ready", "team"):

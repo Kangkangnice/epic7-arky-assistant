@@ -60,7 +60,9 @@ class MainStoryTests(unittest.TestCase):
         self.addCleanup(self.token_patch.stop)
 
     def test_live_modes_install_one_global_popup_guard_before_navigation(self):
-        for mode in ("story", "arena", "expedition", "fodder"):
+        # 只验「有导航」的三条：重复刷图 `needs_navigation=False`，根本不建导航器，
+        # 它那一档「先装守卫」由下面的 dry-run / 单独用例守住。
+        for mode in ("story", "arena", "expedition"):
             with self.subTest(mode=mode):
                 runtime = unittest.mock.MagicMock()
                 runner_type = unittest.mock.MagicMock()
@@ -687,16 +689,16 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(2, call.kwargs["max_cycles"])
         self.assertEqual("stage", call.kwargs["start_state"])
 
-    def test_fodder_mode_dispatches_to_fodder_runner(self):
-        with patch.object(main_module, "run_mode", return_value=RunResult(0)) as run_fodder:
-            exit_code = main_module.main(["--mode", "fodder", "--max-cycles", "2"])
+    def test_repeat_mode_dispatches_to_repeat_runner(self):
+        with patch.object(main_module, "run_mode", return_value=RunResult(0)) as run_repeat:
+            exit_code = main_module.main(["--mode", "repeat", "--max-cycles", "2"])
 
-        call = run_fodder.call_args
+        call = run_repeat.call_args
         self.assertEqual(0, exit_code)
-        self.assertEqual("fodder", call.kwargs["spec"].name)
+        self.assertEqual("repeat", call.kwargs["spec"].name)
         self.assertTrue(call.kwargs["dry_run"])
         self.assertEqual(2, call.kwargs["max_cycles"])
-        self.assertEqual("stage", call.kwargs["start_state"])
+        self.assertEqual("team", call.kwargs["start_state"])
 
     def test_world_boss_defaults_to_two_cycles_without_the_flag(self):
         """世界首领战每天固定 2 次：不给 --max-cycles 也能跑，而不是报错。"""
@@ -881,7 +883,7 @@ class MainStoryTests(unittest.TestCase):
             main_module.main(
                 [
                     "--mode",
-                    "fodder",
+                    "repeat",
                     "--live",
                     "--confirm",
                     "RUN",

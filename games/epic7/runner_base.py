@@ -63,7 +63,7 @@ _UNSET = _Unset()
 class ModeRunnerBase:
     """同构模式 Runner 的公共主循环；子类通过钩子注入差异。"""
 
-    _MODE_LABEL = ""  # 日志用模式名（如 "狗粮"），子类必填
+    _MODE_LABEL = ""  # 日志用模式名（如 "重复刷图"），子类必填
     _ACTION_RETRY_SECONDS = 45
     # 允许同名动作**连续重复**的动作名；默认空，老路线行为一点不变。
     # 滚动翻页这类页内动作本来就要连发好几下才能翻到头，页面始终不换，
@@ -152,15 +152,15 @@ class ModeRunnerBase:
         raise NotImplementedError
 
     def _commit_battle(
-        self, *, cycle: int, authorize_battle_confirm: bool = True
+        self, *, cycle: int, authorize_battle_confirm: bool = False
     ) -> Optional[Any]:
-        """移交战斗监督；**只有本轮真的发出过开战动作**才创建开战授权。
+        """移交战斗监督；默认只监督，**显式声明**本轮开战才创建授权。
 
         ⚠️ 授权窗口是全局守卫点「战斗开始」确认的**唯一**许可（那颗「不再显示」
-        点下去就是提交开战）。入口二/三是本轮发出的开战动作，给授权；
-        入口一（开局接力落在战斗中、没有动作）只能监督，绝不给授权 ——
-        否则残留的确认框会被点掉、替用户白打一场（2026-11-30 复验）。
-        窗口按「移交开始 → 监督返回」闭合：战斗打完后的迟到确认不再受理。
+        点下去就是提交开战）。入口三（点完确切的开战动作后移交）显式传 True；
+        入口一（开局接力落在战斗中、没有动作）和入口二（监督器代点，授权由
+        监督器在真正输入处开）都保持关闭 —— 否则残留确认会被点掉、替用户白打
+        一场（2026-11-30 复验）。窗口按「移交开始 → 监督返回」闭合。
 
         ``getattr`` 取方法而不是直接调：测试里的 ``FakeRuntime`` 只实现取图与点击，
         没有这个记号就等于「窗口从不打开」—— 对它来说守卫本来也没装，行为不变。
@@ -1075,10 +1075,12 @@ class ModeRunnerBase:
                 if len(recent_actions) > 20:
                     recent_actions.pop(0)
 
-                # 入口三：点击后移交战斗监控（例如主线 start_mission）
+                # 入口三：点击后移交战斗监控（例如主线 start_mission）。
+                # 这一下刚刚发出确切的开战输入，首次抓帧前显式开窗。
                 if self._CLICK_BEFORE_BATTLE and action.name == self._BATTLE_ENTRY_ACTION:
                     outcome = self._commit_battle(
-                        cycle=self.machine.completed_cycles + 1
+                        cycle=self.machine.completed_cycles + 1,
+                        authorize_battle_confirm=True,
                     )
                     if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
                         # 打不起来（例如体力不足）：**有界重试**，绝不无限重交。

@@ -281,7 +281,7 @@ class ProjectLayoutTests(unittest.TestCase):
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_story"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
 
-    def test_epic7_fodder_fixture_set_exists(self):
+    def test_epic7_repeat_fixture_set_exists(self):
         expected = {
             "side_story.png",
             "special_book.png",
@@ -294,8 +294,12 @@ class ProjectLayoutTests(unittest.TestCase):
             "results.png",
             "replay.png",
             "replay_assistant.png",
+            # 2026-12-01 补登记：主线/支线「重新进行」两种落点各自的真实帧，
+            # 由 tests/test_epic7_repeat.py 的两条用例消费（同期改名时漏了这里）。
+            "main_story_clear.png",
+            "main_story_replay.png",
         }
-        fixture_dir = ROOT / "tests" / "fixtures" / "epic7_fodder"
+        fixture_dir = ROOT / "tests" / "fixtures" / "epic7_repeat"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
 
     def test_epic7_survivor_fixture_set_exists(self):
@@ -526,7 +530,7 @@ class ProjectLayoutTests(unittest.TestCase):
         点击目标），``claim_text`` 是唯一的「可领」判据，``care_text`` 只回答
         「照料按钮在不在」（能不能点由**文字白不白**另判，见 ``probe_care``）。
         ``sanctuary_title.png``（左上角「圣域」标题）**刻意不存在** —— 它被全库
-        扫描否掉了：``epic7_fodder/stage_3_7.png`` 的标题叫「圣域最深处」，
+        扫描否掉了：``epic7_repeat/stage_3_7.png`` 的标题叫「圣域最深处」，
         前两个字恰好就是「圣域」⇒ 那张 2 字模板在那里得 0.9784（越阈）。
         """
         sanctuary = ROOT / "games" / "epic7" / "templates" / "sanctuary"

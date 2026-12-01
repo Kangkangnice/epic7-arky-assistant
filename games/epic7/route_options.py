@@ -187,7 +187,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     # 那类需求后续从别的入口开（与狗粮路线更接近），不在主线设置里给。
     "story": _STAMINA_OPTIONS,
     "story_star": _STAMINA_OPTIONS,
-    "fodder": _STAMINA_OPTIONS,
+    "repeat": _STAMINA_OPTIONS,
     "world_boss": _STAMINA_OPTIONS,
     "side_story": _STAMINA_OPTIONS,
     "shop_refresh": (

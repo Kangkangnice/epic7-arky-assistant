@@ -48,7 +48,7 @@
 | 竞技场 | [竞技场](maintenance/arena.md) |
 | 远征 | [远征](maintenance/expedition.md) |
 | 月塔 | [月塔](maintenance/tower.md) |
-| 狗粮 | [狗粮路线规则](maintenance/route_finish_points.md#狗粮) |
+| 重复刷图 | [重复刷图路线规则](maintenance/route_finish_points.md#重复刷图) |
 | 英雄合成 | [英雄合成](maintenance/hero_synthesis.md) |
 | 支线故事 | [支线故事](maintenance/side_story.md) |
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |

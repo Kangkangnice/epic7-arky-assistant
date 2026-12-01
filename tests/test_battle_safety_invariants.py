@@ -14,7 +14,7 @@ RESULT_FIXTURES = {
     "story": "tests/fixtures/epic7_story/results.png",
     "arena": "tests/fixtures/epic7_arena/result.png",
     "expedition": "tests/fixtures/epic7_expedition/result.png",
-    "fodder": "tests/fixtures/epic7_fodder/results.png",
+    "repeat": "tests/fixtures/epic7_repeat/results.png",
 }
 
 
@@ -51,7 +51,7 @@ def runner_case(tmp_path):
     return build
 
 
-@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "fodder"])
+@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "repeat"])
 def test_unknown_auto_state_never_exposes_a_click_point(mode, adapter_case):
     machine, screen = adapter_case(mode, "unknown")
     observation = machine.observe_battle(screen, None)
@@ -59,7 +59,7 @@ def test_unknown_auto_state_never_exposes_a_click_point(mode, adapter_case):
     assert observation.auto_point is None
 
 
-@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "fodder"])
+@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "repeat"])
 def test_result_anchor_is_outside_the_committed_battle(mode, adapter_case):
     machine, screen = adapter_case(mode, "result")
     observation = machine.observe_battle(screen, None)
@@ -67,13 +67,13 @@ def test_result_anchor_is_outside_the_committed_battle(mode, adapter_case):
     assert observation.pre_battle_visible is False
 
 
-@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "fodder"])
+@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "repeat"])
 def test_runner_uses_the_same_recovery_gate_as_its_supervisor(mode, runner_case):
     runner = runner_case(mode)
     assert runner.battle_supervisor.gate is runner.recovery_gate
 
 
-@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "fodder"])
+@pytest.mark.parametrize("mode", ["story", "arena", "expedition", "repeat"])
 def test_a_committed_battle_has_no_channel_that_can_leave_it(mode, runner_case):
     """已承诺战斗期间：锁必须锁上，而且 runner 上**没有任何**「恢复」入口。
 
@@ -198,7 +198,7 @@ def test_only_the_start_click_counts_as_a_battle_commitment(tmp_path):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("route", ["expedition", "fodder"])
+@pytest.mark.parametrize("route", ["expedition", "repeat", "arena"])
 def test_taking_over_a_running_battle_never_confirms_a_leftover_dialog(backend, route):
     """开局接力落在「战斗中」→ 喂入残留开战确认帧：两端都不许点「不再显示」。
 
@@ -207,11 +207,12 @@ def test_taking_over_a_running_battle_never_confirms_a_leftover_dialog(backend, 
     from unittest.mock import MagicMock
 
     from auto_game_unified.core.battle_supervisor import BattleOutcome
+    from auto_game_unified.games.epic7.arena import ArenaRunner, ArenaState
     from auto_game_unified.games.epic7.expedition import (
         ExpeditionRunner,
         ExpeditionState,
     )
-    from auto_game_unified.games.epic7.fodder import FodderRunner, FodderState
+    from auto_game_unified.games.epic7.repeat import RepeatRunner, RepeatState
     from auto_game_unified.games.epic7.global_popups import (
         Epic7GlobalPopupGuard,
         load_battle_start_confirm_templates,
@@ -255,10 +256,14 @@ def test_taking_over_a_running_battle_never_confirms_a_leftover_dialog(backend, 
 
     if route == "expedition":
         runner_type, state = ExpeditionRunner, ExpeditionState.BATTLE
+    elif route == "repeat":
+        runner_type, state = RepeatRunner, RepeatState.BATTLE
     else:
-        runner_type, state = FodderRunner, FodderState.BATTLE
+        runner_type, state = ArenaRunner, ArenaState.BATTLE
     machine = MagicMock()
     machine.state = state
+    # 竞技场有自己的开局接力入口，只看 ``resumed_from``。
+    machine.resumed_from = state if route == "arena" else None
     machine.completed_cycles = 0
     machine.preview.return_value = (None, (state, 0))
     machine.next_action.return_value = None
@@ -272,6 +277,9 @@ def test_taking_over_a_running_battle_never_confirms_a_leftover_dialog(backend, 
     runner = runner_type(
         machine, runtime, sleep=sleep, battle_supervisor=supervisor
     )
+    if route == "arena":
+        # 接力测试只核对授权与点击；竞技场战绩记账另有专门用例。
+        runner._after_result_state = lambda **_kwargs: None
 
     completed = runner.run(max_cycles=1)
 
@@ -291,10 +299,10 @@ def test_supervisor_handoff_without_the_start_click_has_no_authorization(backend
     from unittest.mock import MagicMock
 
     from auto_game_unified.core.battle_supervisor import BattleOutcome
-    from auto_game_unified.games.epic7.fodder import (
-        FodderAction,
-        FodderRunner,
-        FodderState,
+    from auto_game_unified.games.epic7.repeat import (
+        RepeatAction,
+        RepeatRunner,
+        RepeatState,
     )
     from auto_game_unified.games.epic7.global_popups import (
         Epic7GlobalPopupGuard,
@@ -334,16 +342,16 @@ def test_supervisor_handoff_without_the_start_click_has_no_authorization(backend
         )
     )
 
-    action = FodderAction(
+    action = RepeatAction(
         "start_battle",
         (100, 100),
         source_page="队伍选择",
         target_pages=("战斗中",),
     )
     machine = MagicMock()
-    machine.state = FodderState.TEAM
+    machine.state = RepeatState.TEAM
     machine.completed_cycles = 0
-    machine.preview.return_value = (action, (FodderState.TEAM, 0))
+    machine.preview.return_value = (action, (RepeatState.TEAM, 0))
     machine.next_action.return_value = action
     supervisor = MagicMock()
 
@@ -352,7 +360,7 @@ def test_supervisor_handoff_without_the_start_click_has_no_authorization(backend
         return BattleOutcome.RESULT_REACHED
 
     supervisor.run.side_effect = finish
-    runner = FodderRunner(
+    runner = RepeatRunner(
         machine, runtime, sleep=sleep, battle_supervisor=supervisor
     )
 
@@ -362,4 +370,480 @@ def test_supervisor_handoff_without_the_start_click_has_no_authorization(backend
     assert supervisor.run.call_count == 1, "认出候选后没有交给监督器"
     assert clicks == []
     assert not any("battle-start-confirm" in line for line in logs), logs
+    assert runtime.battle_entry_committed is False
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_prepare_battle_landing_in_battle_never_confirms_leftover_dialog(tmp_path, backend):
+    """远征点「准备战斗」直接进局内：移交监督不产生开战授权。
+
+    这一下没有点开战按钮，屏幕上的旧确认不属于这一局；两端都只允许记录
+    `prepare-battle`，零 `dismiss-battle-start-confirm`。
+    """
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.core.battle_supervisor import BattleOutcome
+    from auto_game_unified.games.epic7.expedition import (
+        ExpeditionRunner,
+        ExpeditionState,
+    )
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard,
+        load_battle_start_confirm_templates,
+        load_network_reconnect_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    popup = np.asarray(
+        Image.open(
+            ROOT / "tests/fixtures/epic7_global/battle_start_confirm_emulator_live_20261129.png"
+        ).convert("RGB")
+    )[:1132, :1982]
+    clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
+    tick = [0.0]
+
+    def now() -> float:
+        return tick[0]
+
+    def sleep(seconds: float) -> None:
+        tick[0] += seconds
+
+    # 前两帧稳定候选动作，再次两帧验收转场，第五、六帧落在监督期内的授权窗口。
+    frames = iter([popup] * 6)
+
+    def capture():
+        return next(frames, np.zeros((1132, 1982, 3), dtype=np.uint8))
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        monotonic=now,
+        diagnostic_dir=tmp_path / backend,
+        emit=logs.append,
+    )
+    original_click = runtime.click
+
+    def record(point, action):
+        clicks.append((point, action))
+        original_click(point, action)
+
+    runtime.click = record
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=sleep,
+            now=now,
+            poll_seconds=0.1,
+        )
+    )
+    action = _WindowAction(
+        name="prepare-battle",
+        source_state=ExpeditionState.READY,
+        target_states=(ExpeditionState.TEAM, ExpeditionState.BATTLE),
+        starts_battle=False,
+    )
+    action.source_page = "准备战斗"
+    action.target_pages = ("队伍选择", "战斗中")
+
+    machine = MagicMock()
+    machine.state = ExpeditionState.READY
+    machine.completed_cycles = 0
+    machine.preview.return_value = (action, (ExpeditionState.READY, 0))
+    machine.next_action.side_effect = [action, None]
+    machine.action_target_state.return_value = ExpeditionState.BATTLE
+    machine.action_source_visible.return_value = False
+
+    def commit(_action, target):
+        machine.state = target
+
+    machine.commit.side_effect = commit
+    supervisor = MagicMock()
+
+    def finish(*_args, **_kwargs):
+        # 真监督器进入后一定会抓帧；授权期间这一帧就是残留确认框。
+        runtime.capture()
+        machine.completed_cycles = 1
+        return BattleOutcome.RESULT_REACHED
+
+    supervisor.run.side_effect = finish
+    runner = ExpeditionRunner(
+        machine, runtime, sleep=sleep, battle_supervisor=supervisor
+    )
+
+    completed = runner.run(max_cycles=1)
+
+    assert completed == 1
+    assert supervisor.run.call_count == 1, "落入局内后没有监督这一局"
+    assert clicks == [(action.point, "prepare-battle")], clicks
+    assert not any("battle-start-confirm" in line for line in logs), logs
+    assert runtime.battle_entry_committed is False
+
+
+def _load_battle_matrix_fixture(group: str, name: str) -> np.ndarray:
+    path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
+    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("landing", ["normal", "battle", "late-confirm"])
+def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing):
+    """快速页可切到普通页或直进局内，结算采样也必须遵守授权边界。"""
+    from auto_game_unified.games.epic7.arena import (
+        ArenaRunner,
+        ArenaState,
+        ArenaStateMachine,
+        build_templates,
+    )
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard,
+        load_battle_start_confirm_templates,
+        load_network_reconnect_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    quick = _load_battle_matrix_fixture(
+        "epic7_arena", "quick_battle_selected_live_20260826"
+    )
+    normal = _load_battle_matrix_fixture(
+        "epic7_arena", "normal_battle_ready_live_20260826"
+    )
+    popup = _load_battle_matrix_fixture(
+        "epic7_global", "battle_start_confirm_emulator_live_20261129"
+    )
+    battle = _load_battle_matrix_fixture("epic7_arena", "battle")
+    result = _load_battle_matrix_fixture("epic7_arena", "result")
+    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    before_battle = [quick, quick, popup, popup]
+    if landing == "battle":
+        before_battle.extend([battle, battle, popup])
+    else:
+        before_battle.extend([normal, normal, normal, normal])
+    if landing == "normal":
+        before_battle.extend([popup, popup])
+    # late-confirm 的弹窗只出现在结算采样时，两帧足以触发守卫。
+    after_result = [popup, popup, result] if landing == "late-confirm" else [result]
+    frames = iter([*before_battle, result, result, *after_result])
+    clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
+    tick = [0.0]
+
+    def now() -> float:
+        return tick[0]
+
+    def sleep(seconds: float) -> None:
+        tick[0] += seconds
+
+    def capture():
+        return next(frames, blank)
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        monotonic=now,
+        diagnostic_dir=tmp_path / backend,
+        emit=logs.append,
+    )
+    original_click = runtime.click
+
+    def record(point, action):
+        clicks.append((point, action))
+        original_click(point, action)
+
+    runtime.click = record
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=sleep,
+            now=now,
+            poll_seconds=0.1,
+        )
+    )
+
+    machine = ArenaStateMachine(
+        build_templates(templates), initial_state=ArenaState.TEAM
+    )
+    runner = ArenaRunner(machine, runtime, sleep=sleep)
+
+    def finish(**_kwargs):
+        runtime.capture()
+        machine.completed_cycles = 1
+
+    runner._after_result_state = finish
+    completed = runner.run(max_cycles=1)
+
+    assert completed == 1
+    expected = ["switch-to-normal-battle"]
+    if landing != "battle":
+        expected.append("battle-start")
+    if landing == "normal":
+        expected.append("dismiss-battle-start-confirm")
+    assert [action for _point, action in clicks] == expected, clicks
+    assert runtime.battle_entry_committed is False
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_story_resume_closes_authorization_if_supervisor_starts_a_battle(backend):
+    from auto_game_unified.games.epic7.story import (
+        StoryRunner,
+        StoryState,
+        StoryStateMachine,
+        build_story_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    team = _load_battle_matrix_fixture("epic7_story", "team_live_20260917")
+    result = _load_battle_matrix_fixture("epic7_story", "results")
+    frames = iter([team, team, result, result])
+    clicks = []
+    runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _line: None)
+    templates = resolve_template_dir(ROOT / "games/epic7/templates", backend)
+    machine = StoryStateMachine(
+        build_story_templates(templates / "story"), initial_state=StoryState.WAIT_BATTLE
+    )
+    runner = StoryRunner(machine, runtime, sleep=lambda _seconds: None)
+
+    runner._resume_into_committed_battle()
+
+    assert len(clicks) == 1  # 战斗监督退回队伍页后确实发出了开战输入。
+    assert machine.state is StoryState.WAIT_RESULTS
+    assert runtime.battle_entry_committed is False
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend):
+    """远征快速页：切换 → 普通开战 → 确认；切换本身不授权。"""
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.core.battle_supervisor import BattleOutcome
+    from auto_game_unified.games.epic7.expedition import (
+        ExpeditionRunner,
+        ExpeditionState,
+        ExpeditionStateMachine,
+    )
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard,
+        load_battle_start_confirm_templates,
+        load_network_reconnect_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    quick = _load_battle_matrix_fixture(
+        "epic7_arena", "quick_battle_selected_live_20260826"
+    )
+    team = _load_battle_matrix_fixture("epic7_expedition", "team")
+    battle = _load_battle_matrix_fixture("epic7_expedition", "battle")
+    popup = _load_battle_matrix_fixture(
+        "epic7_global", "battle_start_confirm_emulator_live_20261129"
+    )
+    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    frames = iter(
+        [
+            quick, quick,
+            popup, popup,
+            team, team,
+            team, team,
+            battle, battle,
+            popup, popup,
+        ]
+    )
+    clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
+    tick = [0.0]
+
+    def now() -> float:
+        return tick[0]
+
+    def sleep(seconds: float) -> None:
+        tick[0] += seconds
+
+    def capture():
+        return next(frames, blank)
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        monotonic=now,
+        diagnostic_dir=tmp_path / backend,
+        emit=logs.append,
+    )
+    original_click = runtime.click
+
+    def record(point, action):
+        clicks.append((point, action))
+        original_click(point, action)
+
+    runtime.click = record
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=sleep,
+            now=now,
+            poll_seconds=0.1,
+        )
+    )
+
+    machine = ExpeditionStateMachine(
+        templates / "expedition", initial_state=ExpeditionState.TEAM
+    )
+    supervisor = MagicMock()
+
+    def finish(*_args, **_kwargs):
+        runtime.capture()
+        machine.completed_cycles = 1
+        return BattleOutcome.RESULT_REACHED
+
+    supervisor.run.side_effect = finish
+    runner = ExpeditionRunner(
+        machine, runtime, sleep=sleep, battle_supervisor=supervisor
+    )
+
+    completed = runner.run(max_cycles=1)
+
+    assert completed == 1
+    assert [action for _point, action in clicks] == [
+        "switch-to-normal-battle",
+        "battle-start",
+        "dismiss-battle-start-confirm",
+    ], clicks
+    assert runtime.battle_entry_committed is False
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_prepare_battle_to_team_then_real_start_confirms_once(tmp_path, backend):
+    """远征「准备战斗 → 队伍页 → 开战」：中途不点确认，真正的开战才点一次。"""
+    from unittest.mock import MagicMock
+
+    from auto_game_unified.core.battle_supervisor import BattleOutcome
+    from auto_game_unified.games.epic7.expedition import (
+        ExpeditionRunner,
+        ExpeditionState,
+    )
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard,
+        load_battle_start_confirm_templates,
+        load_network_reconnect_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    popup = _load_battle_matrix_fixture(
+        "epic7_global", "battle_start_confirm_emulator_live_20261129"
+    )
+    battle = _load_battle_matrix_fixture("epic7_expedition", "battle")
+    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    frames = iter([popup] * 6 + [battle, battle, popup, popup])
+    clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
+    tick = [0.0]
+
+    def now() -> float:
+        return tick[0]
+
+    def sleep(seconds: float) -> None:
+        tick[0] += seconds
+
+    def capture():
+        return next(frames, blank)
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        monotonic=now,
+        diagnostic_dir=tmp_path / backend,
+        emit=logs.append,
+    )
+    original_click = runtime.click
+
+    def record(point, action):
+        clicks.append((point, action))
+        original_click(point, action)
+
+    runtime.click = record
+    templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+            battle_start_confirm_templates=load_battle_start_confirm_templates(
+                templates / "global"
+            ),
+            sleep=sleep,
+            now=now,
+            poll_seconds=0.1,
+        )
+    )
+
+    prepare = _WindowAction(
+        name="prepare-battle",
+        source_state=ExpeditionState.READY,
+        target_states=(ExpeditionState.TEAM, ExpeditionState.BATTLE),
+        starts_battle=False,
+    )
+    prepare.source_page = "准备战斗"
+    prepare.target_pages = ("队伍选择", "战斗中")
+    start = _WindowAction(
+        name="battle-start",
+        source_state=ExpeditionState.TEAM,
+        target_states=(ExpeditionState.BATTLE,),
+        starts_battle=True,
+    )
+    start.source_page = "队伍选择"
+    start.target_pages = ("战斗中",)
+
+    machine = MagicMock()
+    machine.state = ExpeditionState.READY
+    machine.completed_cycles = 0
+
+    def next_action(_screen):
+        if machine.state is ExpeditionState.READY:
+            return prepare
+        if machine.state is ExpeditionState.TEAM:
+            return start
+        return None
+
+    machine.preview.side_effect = lambda screen: (
+        next_action(screen),
+        (machine.state, machine.completed_cycles),
+    )
+    machine.next_action.side_effect = next_action
+    machine.action_source_visible.return_value = False
+    machine.action_target_state.side_effect = (
+        lambda _screen, action: (
+            ExpeditionState.TEAM
+            if action.name == "prepare-battle"
+            else ExpeditionState.BATTLE
+        )
+    )
+    machine.commit.side_effect = lambda _action, target: setattr(machine, "state", target)
+    supervisor = MagicMock()
+
+    def finish(*_args, **_kwargs):
+        runtime.capture()
+        machine.completed_cycles = 1
+        return BattleOutcome.RESULT_REACHED
+
+    supervisor.run.side_effect = finish
+    runner = ExpeditionRunner(
+        machine, runtime, sleep=sleep, battle_supervisor=supervisor
+    )
+
+    completed = runner.run(max_cycles=1)
+
+    assert completed == 1
+    assert [action for _point, action in clicks] == [
+        "prepare-battle",
+        "battle-start",
+        "dismiss-battle-start-confirm",
+    ], clicks
     assert runtime.battle_entry_committed is False

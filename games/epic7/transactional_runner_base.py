@@ -391,27 +391,24 @@ class TransactionalRunnerBase:
         """
         return bool(getattr(action, "starts_battle", False))
 
-    def _run_committed_battle(
-        self, *, cycle: int, authorize_battle_confirm: bool = True
-    ) -> None:
+    def _run_committed_battle(self, *, cycle: int) -> None:
         """移交战斗监督并等它打完；把状态拨到「战斗中」或「战斗结果」。
+
+        ⚠️ 这一段**只监督，不创建开战授权**。授权属于发出开战点击的那一段，由
+        主循环的 ``_action_starts_battle`` 开窗、``finally`` 关窗；接管已有战斗
+        和 ``prepare-battle`` 直进局内都没有这一步，残留确认必须零点击。
 
         ⚠️ 只有 ``RESULT_REACHED`` 才算正常打完。``PRE_BATTLE_BUSINESS`` 是
         「战斗没打起来」（典型是买票 / 体力弹窗压住了队伍页）—— 状态照样拨到
         ``_BATTLE_STATE``，好让下一步的 ``next_action`` 在那一页上认出该点哪。
-
-        ``authorize_battle_confirm=False`` 用于**接管已有战斗**（开局接力落在局内）：
-        那一局不是本轮点开的，只监督、不给开战确认授权，否则残留的确认框会被点掉。
         """
-        if authorize_battle_confirm:
-            self._note_battle_window(True)
         try:
             outcome = self.battle_supervisor.run(
                 self.machine.observe_battle,
                 cycle=cycle,
             )
         finally:
-            # 总是收口：监督器若在真正的开战输入处自己开了窗，也由这里关掉。
+            # 结算回调会抓帧，退出监督时就要关窗，避免处理迟到的开战确认。
             self._note_battle_window(False)
         if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
             self.machine.state = self._BATTLE_STATE
@@ -755,7 +752,6 @@ class TransactionalRunnerBase:
                     # **不给开战授权**：这一局不是本轮点开的，残留确认不许被点掉。
                     self._run_committed_battle(
                         cycle=self.machine.completed_cycles + 1,
-                        authorize_battle_confirm=False,
                     )
                     state_started = self.now()
                     continue

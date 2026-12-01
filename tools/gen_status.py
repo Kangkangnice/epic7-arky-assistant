@@ -21,7 +21,7 @@ ACCEPTANCE = {
     "arena": ("模拟器主流程实机通过，历史有玩家对战，本工作区每日入口有 NPC 10 场与购旗续打", "[竞技场证据](SAFETY_MATRIX.md#竞技场桌面实机复核)；[购旗对账、拒绝与版本](TODO.md#竞技场购旗)；周奖、结算日和 PC 组合"),
     "expedition": ("有离线回放", "难度三从出战到公开招募的完整一轮，难度一、二仍待确认"),
     "tower": ("历史摘要记有 PC 单层实机记录", "完整赛季通关、阶段选择、耗尽体力或战败时的收尾"),
-    "fodder": ("实机闭环待验", "从关卡入口到重复挑战，含结算与轮数核对"),
+    "repeat": ("实机闭环待验", "从任意可刷页面接力，含结算与轮数核对"),
     "side_story": ("历史摘要记有模拟器整期；本工作区已验证到期只读巡检与回大厅", "本期关卡与据点、BOSS 加难衔接、PC 特殊场景与场景页接力"),
     "shop_refresh": ("模拟器工作区每日入口 50 次刷新、14 笔购买及回大厅；历史 PC 记录可追溯到部分进度", "[刷书签证据](maintenance/shop_refresh.md#验收证据)；[扣款、回执不明收尾与边界](TODO.md#刷书签)"),
     "survivor": ("活动已结束", "若复刻，按实际入口、连续对局和结算重新验收"),
@@ -60,12 +60,19 @@ def _emulator_state(route: catalog.RouteInfo) -> str:
     return "可启动"
 
 
+# 无导航、但状态机自己能从多个关内页面接手的路线。活动类路线不算：
+# 它们只认「用户停在指定那一页」，多停一步就认不出。
+_SELF_RESUME_ROUTES = frozenset({"repeat"})
+
+
 def _resume_state(route: catalog.RouteInfo) -> str:
     spec = modes.MODE_SPECS[route.mode]
-    if not spec.needs_navigation:
-        return "无，需停在指定页面"
     if spec.resume_probe is not None:
         return "支持部分页面"
+    if not spec.needs_navigation:
+        if route.mode in _SELF_RESUME_ROUTES:
+            return "支持关内四个页面"
+        return "无，需停在指定页面"
     return "无，从入口开始"
 
 

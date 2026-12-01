@@ -51,6 +51,10 @@ class RunRequest:
     # 跑完是否读取支线倒计时与月光剧场免费状态（界面「游戏提醒」开关）。
     # 关掉 ⇒ 整轮不触发收尾巡检，省掉重新组装窗口、走进支线的时间。
     countdown_reminder: bool = True
+    # 可选的 QQ 通知凭证（``EPIC7_QQBOT_*`` 环境变量名 → 值）。
+    # 走环境变量而不是命令行：AppSecret 不该出现在进程列表里。
+    # 空字典 = 界面上没配，子进程沿用系统环境变量（老用户的配置照旧生效）。
+    qqbot: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,9 @@ class WorkerController:
         environment["PYTHONUNBUFFERED"] = "1"
         environment[PC_INPUT_ENV] = request.pc_input_mode
         environment[FAILURE_WINDOW_ENV] = str(self.stop_file.with_name("first_failure.zip"))
+        environment.update(
+            {name: value for name, value in request.qqbot.items() if value}
+        )
         try:
             self._process = self._popen(
                 command,

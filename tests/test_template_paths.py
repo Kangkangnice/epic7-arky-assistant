@@ -85,7 +85,7 @@ def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
     """``.name`` / ``.parent`` 必须还原到共享目录，不许变成 ``"pc"``。
 
     ⚠️ 这两条都是**真踩过的坑**：
-    - ``pre_battle.py`` 靠 ``template_dir.name in {"story", "fodder", ...}``
+    - ``pre_battle.py`` 靠 ``template_dir.name in {"story", "repeat", ...}``
       认路线，``.name`` 一旦变成 ``"pc"``，战前页会认错路线；
     - 远征 / 世界首领战会 ``template_dir.parent`` 之后跨到 ``story`` 取图，
       ``.parent`` 退回纯 ``Path`` 就把覆盖能力断在这一跳上。

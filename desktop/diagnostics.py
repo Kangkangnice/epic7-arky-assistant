@@ -4,9 +4,14 @@ from datetime import datetime
 import json
 from pathlib import Path
 import platform
+import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
+
+# QQ 通知出错时日志里可能带出 C2C 请求地址；openid 是接收者的个人标识，导出前抹掉。
+_OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
 
 
 def export_diagnostics(
@@ -56,4 +61,7 @@ def export_diagnostics(
 
 def _redact_home(text: str, user_home: Path) -> str:
     redacted = text.replace(str(user_home), "%USERPROFILE%")
-    return redacted.replace(user_home.as_posix(), "%USERPROFILE%")
+    redacted = redacted.replace(user_home.as_posix(), "%USERPROFILE%")
+    # 诊断包可能被贴到群里：凭证与接收者 openid 一律脱敏后再打包。
+    redacted = redact_secrets(redacted)
+    return _OPENID_PATH.sub(r"\1%OPENID%\2", redacted)

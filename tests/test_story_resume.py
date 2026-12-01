@@ -300,7 +300,7 @@ class StoryResumeProbeTests(unittest.TestCase):
         self.assertIs(detect_resume_point, get_mode("story").resume_probe.__wrapped__)
         self.assertIsNotNone(get_mode("arena").resume_probe)
         self.assertIsNotNone(get_mode("expedition").resume_probe)
-        for name in ("fodder", "hero_synthesis", "survivor"):
+        for name in ("repeat", "hero_synthesis", "survivor"):
             with self.subTest(mode=name):
                 self.assertIsNone(get_mode(name).resume_probe)
 
@@ -517,14 +517,15 @@ class StoryResumeEntryTests(unittest.TestCase):
         （用户 2026-09-26 拍板删掉）。现在 ``HomeReturn`` 是纯转发，没接力的路线
         传 ``stop_probe=None``，走的是同一个 v2 流程。
         """
-        spec = get_mode("fodder")
+        spec = get_mode("hero_synthesis")
         runtime = mock.MagicMock()
         lobby = navigation_fixture("lobby")
         with (
             mock.patch.object(main_module, "_build_runtime", return_value=runtime),
             mock.patch.object(main_module, "Epic7Navigator") as navigator_type,
             mock.patch(
-                "auto_game_unified.games.epic7.fodder.FodderRunner.run", return_value=1
+                "auto_game_unified.games.epic7.hero_synthesis.HeroSynthRunner.run",
+                return_value=1,
             ),
         ):
             navigator_type.return_value.return_home.return_value = lobby
@@ -537,7 +538,7 @@ class StoryResumeEntryTests(unittest.TestCase):
 
         navigator_type.return_value.return_home.assert_called_once_with(stop_probe=None)
         navigator_type.return_value.navigate.assert_called_once_with(
-            "fodder", lobby_screen=lobby
+            "hero_synthesis", lobby_screen=lobby
         )
 
 

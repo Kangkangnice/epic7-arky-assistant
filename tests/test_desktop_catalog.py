@@ -38,7 +38,7 @@ def test_catalog_lists_every_route_in_menu_order():
         "arena",
         "expedition",
         "tower",
-        "fodder",
+        "repeat",
         "side_story",
         "shop_refresh",
         "survivor",
@@ -280,13 +280,14 @@ def test_groups_are_defined_in_display_order():
     ⚠️ 这里**写死**中文名与顺序，不从实现里读 —— 否则改实现时断言跟着改，
     等于没护栏。分组的顺序就是面板上从上到下的顺序。
 
-    依据用户 2026-10-18 的原话：「最终就是四类：每日、按需、赛季、活动」。
+    依据用户 2026-10-18 的原话：「最终就是四类：每日、按需、赛季、活动」；
+    2026-11-30 用户把「活动」改名为「单独」，并把重复刷图从「按需」移了进去。
     """
     assert catalog.GROUP_DAILY == "每日"
     assert catalog.GROUP_ONDEMAND == "按需"
     assert catalog.GROUP_SEASON == "赛季"
-    assert catalog.GROUP_EVENT == "活动"
-    assert catalog.GROUPS == ("每日", "按需", "赛季", "活动")
+    assert catalog.GROUP_SOLO == "单独"
+    assert catalog.GROUPS == ("每日", "按需", "赛季", "单独")
 
 
 def test_every_route_belongs_to_exactly_one_known_group():
@@ -318,15 +319,14 @@ def test_group_membership_is_what_the_user_asked_for():
         catalog.GROUP_ONDEMAND: [
             "hero_synthesis",
             "story",
-            "fodder",
             "side_story",
-                "moonlight_theater",
-                "story_star",
-                "penguin_purchase",
-                "craft_equipment",
-            ],
-            catalog.GROUP_SEASON: ["expedition", "tower"],
-        catalog.GROUP_EVENT: ["survivor", "activity_story"],
+            "moonlight_theater",
+            "story_star",
+            "penguin_purchase",
+            "craft_equipment",
+        ],
+        catalog.GROUP_SEASON: ["expedition", "tower"],
+        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story"],
     }
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes
@@ -335,12 +335,12 @@ def test_group_membership_is_what_the_user_asked_for():
 def test_grouped_routes_returns_display_order_and_skips_empty_groups():
     grouped = catalog.grouped_routes()
 
-    assert [group for group, _ in grouped] == ["每日", "按需", "赛季", "活动"]
+    assert [group for group, _ in grouped] == ["每日", "按需", "赛季", "单独"]
     # 四组摊平之后必须一条不漏、一条不重。
     #
     # ⚠️ 断言的是**集合**相等，不是「等于 `ROUTES` 的书写顺序」—— 两者本就
     # **故意不同**：分组渲染会把「赛季」那两条提到「按需」全组之后，
-    # 而 `ROUTES` 里 `expedition` 写在 `fodder` 前面。要求顺序一致等于
+    # 而 `ROUTES` 里 `expedition` 写在 `repeat` 前面。要求顺序一致等于
     # 要求「分组不起作用」，是自相矛盾的。
     flattened = [route.mode for _group, routes in grouped for route in routes]
     assert sorted(flattened) == sorted(route.mode for route in ROUTES)

@@ -7,7 +7,7 @@ import pytest
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import ArenaRunner, ArenaState
 from auto_game_unified.games.epic7.expedition import ExpeditionRunner, ExpeditionState
-from auto_game_unified.games.epic7.fodder import FodderRunner, FodderState
+from auto_game_unified.games.epic7.repeat import RepeatRunner, RepeatState
 from auto_game_unified.games.epic7.story import StoryRunner, StoryState
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
@@ -31,7 +31,7 @@ def static_game_screen() -> np.ndarray:
             ExpeditionState.HOME,
             "_STATE_TIMEOUT_SECONDS",
         ),
-        (FodderRunner, FodderState.STAGE, "_TIMEOUT_SECONDS"),
+        (RepeatRunner, RepeatState.TEAM, "_TIMEOUT_SECONDS"),
     ],
 )
 def test_live_runner_never_clicks_an_unknown_screen(

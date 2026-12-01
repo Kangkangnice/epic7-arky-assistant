@@ -342,7 +342,7 @@ class ExpeditionResumeProbeTests(unittest.TestCase):
         )
         self.assertIsNotNone(get_mode("arena").resume_probe)
         self.assertIsNotNone(get_mode("story").resume_probe)
-        for name in ("fodder", "hero_synthesis", "survivor"):
+        for name in ("repeat", "hero_synthesis", "survivor"):
             with self.subTest(mode=name):
                 self.assertIsNone(get_mode(name).resume_probe)
 
@@ -563,7 +563,7 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
         self.assertEqual(2, len(clicks))
 
     def test_other_modes_reject_an_expedition_resume_page(self):
-        for mode in ("arena", "story", "fodder"):
+        for mode in ("arena", "story", "hero_synthesis"):
             with self.subTest(mode=mode):
                 navigator = real_navigator()
 

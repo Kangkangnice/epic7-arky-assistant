@@ -27,6 +27,9 @@ extend-exclude = [
     "runtime_logs",
     "runtime_diagnostics",
     ".pytest_cache",
+    # 2026-11-25 那次全量提速的原始脚本与结果，按原样归档（一次性脚本、不参与运行）。
+    # 现行实现已并入 tools/check.py，这里留档只为「别把经验弄丢」。
+    "tools/test_timing/_legacy_codex",
 ]
 
 [tool.ruff.lint]

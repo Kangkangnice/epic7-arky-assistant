@@ -30,11 +30,11 @@ from auto_game_unified.games.epic7.expedition import (
     ExpeditionStateMachine,
     detect_resume_point as detect_expedition_resume_point,
 )
-from auto_game_unified.games.epic7.fodder import (
-    FodderRunner,
-    FodderState,
-    FodderStateMachine,
-    build_fodder_templates,
+from auto_game_unified.games.epic7.repeat import (
+    RepeatRunner,
+    RepeatState,
+    RepeatStateMachine,
+    build_repeat_templates,
 )
 from auto_game_unified.games.epic7.activity_story import (
     ActivityStoryRunner,
@@ -308,10 +308,13 @@ def _build_tower(template_root: Path, state: str) -> TowerStateMachine:
     )
 
 
-def _build_fodder(template_root: Path, state: str) -> FodderStateMachine:
-    return FodderStateMachine(
-        build_fodder_templates(template_root / "fodder"),
-        initial_state=FodderState(state),
+def _build_repeat(template_root: Path, state: str) -> RepeatStateMachine:
+    # 素材目录 templates/repeat：2026-11-30 随路线改名，从 templates/fodder 迁过来。
+    # `pre_battle` 靠目录名 {"story", "repeat", "expedition"} 决定要不要去父目录找
+    # global/quick_battle_*.png —— 那条判定已同步改好，别再单改一边。
+    return RepeatStateMachine(
+        build_repeat_templates(template_root / "repeat"),
+        initial_state=RepeatState(state),
     )
 
 
@@ -329,9 +332,18 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
 
 
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
-    # 共用素材入口使用模拟器判据。旧 PC 判据依赖其专属列表徽记图。
-    if getattr(template_root, "shared_only", False):
-        template_root = Path(template_root)
+    """装配英雄合成状态机。
+
+    ⚠️ **共享 PC 会在这里失败关闭**（2026-12-01 拍板，见
+    ``docs/wip/2026-11-29-pc-offline-migration-execution.md`` §18.8）：列表页的
+    「满 SSS」判据 ``hero/pc/rating_sss_list.png`` 只存在于旧 PC 覆盖目录，共享素材里
+    没有。缺了它，``_is_max_rating`` 只剩刻印页那张图（同一张打到列表页只有 0.5593），
+    列表页上的 SSS 英雄会落到「按钮饱和度 ⇒ 非 SSS」，被当材料合掉 —— 不可逆。
+    所以**不许**再用 ``Path(template_root)`` 之类把 ``shared_only`` 抹掉「让它能跑」：
+    判据缺一张就是装配故障，``_assert_anchor_templates`` 会当场报错（报错点名
+    ``rating_sss_list``）。PC 侧改为「本路线不可用」，由
+    ``desktop/catalog.py::PC_READY_ROUTES`` 与 ``unavailable_note`` 对用户说明。
+    """
     machine = HeroSynthStateMachine(
         build_hero_templates(template_root),
         initial_state=HeroSynthState(state),
@@ -672,12 +684,6 @@ def _community_runner_options(
 # ``needs_navigation=False`` 的路线自动豁免，不用进这张表 —— 它的起点本来就是人工把
 # 游戏推进到活动内部再启动，连「回大厅」这条路径都没有，谈不上接力。
 RESUME_EXEMPT = {
-    "fodder": (
-        "锚点其实齐全，但有一个**做接力之前必须先解决**的坑：`fodder/replay.png`"
-        "（「重新进行」那一页）会被 `battle_scene_visible` 误判成局内。照搬别人"
-        "「先判局内」的顺序，停在结算页启动会被当成已承诺战斗去监督，而不是点"
-        "「重新进行」—— 白打一局。先解决它再谈接力。"
-    ),
     "hero_synthesis": (
         "缺的不是「顺序跑得动」的锚点，而是**排他**锚点：`auto_select_label` 在"
         "「传送选择 / 传送确认 / 传送奖励」三页上同时可见（实测都是 1.000）。"
@@ -746,8 +752,8 @@ TRANSITION_EXEMPT = {
         "⚠️ **已知欠债**：出口验收确实缺 —— 点完不回头看，没生效只能靠"
         "`_BATTLE_TIMEOUT_SECONDS=1800` 兜（那是安全网，不是判据）。"
     ),
-    "fodder": (
-        "⚠️ **已知欠债**：走基类主循环，但 `FodderAction` 只有 `name` / `point` 两个字段，"
+    "repeat": (
+        "⚠️ **已知欠债**：走基类主循环，但 `RepeatAction` 只有 `name` / `point` 两个字段，"
         "**完全没有判据** —— 漏写不会有任何报错。补法见 docs/TRANSITION_CONTRACTS.md。"
     ),
     "story": (
@@ -1025,50 +1031,29 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    "fodder": ModeSpec(
-        name="fodder",
-
-        label="狗粮",
-        default_state=FodderState.STAGE.value,
-        states=frozenset(state.value for state in FodderState),
-        build_machine=_build_fodder,
-        runner_type=FodderRunner,
-        navigation_plan=NavigationPlan(
-            mode="fodder",
-            steps=(
-                NavigationStep(
-                    "lobby", ("fodder_side_story",), "lobby_side_story", "进入支线故事"
-                ),
-                NavigationStep(
-                    "fodder_side_story",
-                    ("fodder_special_book",),
-                    "side_story_special_book",
-                    "进入特别的时间之书",
-                ),
-                NavigationStep(
-                    "fodder_special_book",
-                    ("fodder_episode_detail",),
-                    "special_book_episode",
-                    "进入Episode",
-                ),
-                NavigationStep(
-                    "fodder_episode_detail",
-                    ("fodder_stage",),
-                    "episode_adventure",
-                    "进入冒险地图",
-                ),
-            ),
-        ),
-        # 每轮回到 replay 页时记一轮并把状态拨回 assistant，跑满轮次停在 assistant。
-        # 体力弹窗是共用 stamina 两段式判据，不属全局守卫类别。
+    "repeat": ModeSpec(
+        name="repeat",
+        label="重复刷图",
+        default_state=RepeatState.TEAM.value,
+        states=frozenset(state.value for state in RepeatState),
+        build_machine=_build_repeat,
+        runner_type=RepeatRunner,
+        # 2026-11-30 用户拍板：把「狗粮」扩成通用重复刷图，并**去掉进关那一段**。
+        # 副本选择、难度、是否已解锁都不归本路线管 —— 起点由用户人工停在
+        # 「辅助队伍 / 队伍编成 / 战斗中 / 结算」任一页，路线只负责从这页接着打。
+        # ⇒ ``needs_navigation=False``：界面据此判 ``standalone_only``，
+        #   不能与其他路线同跑（那个「人已停在关内」的前置条件，串一条就没了）。
+        needs_navigation=False,
         contract=RouteContract(
-            mode="fodder",
-            terminal="assistant",
-            finish_at_home=True,
+            mode="repeat",
+            # 跑满轮次停在重开页（最后一轮不再点重开），原地待命，不做回大厅动作。
+            terminal=RepeatState.REPLAY.value,
+            finish_at_home=False,
+            finish_note="needs_navigation=False，跑完停在重开页，不做回大厅动作",
             overlays=frozenset(),
             empty_states=(),
-            # 已知欠债：FodderAction 只有 name/point，没有来源与目标页判据。
-            action_evidence="无：FodderAction 仅 name/point（已知欠债）",
+            # 已知欠债：RepeatAction 只有 name/point，没有来源与目标页判据。
+            action_evidence="无：RepeatAction 仅 name/point（已知欠债）",
         ),
     ),
     "side_story": ModeSpec(
@@ -1926,7 +1911,7 @@ MODE_SPECS = {
 for _stamina_mode in (
     "story",
     "story_star",
-    "fodder",
+    "repeat",
     "world_boss",
     "side_story",
     "tower",

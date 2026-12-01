@@ -853,13 +853,13 @@ def test_battle_start_input_opens_the_authorization_at_click_time():
         False,
         True,
         AutoBattleState.UNKNOWN,
-        allowed_action=("battle-start", (1258, 1043)),
+        allowed_action=("start_battle", (1258, 1043)),
     )
     auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
     result = replace(auto, battle_visible=False, result_visible=True)
     supervisor, gate, observe, clicks, logs, diagnostics = make_supervisor(
         [team, team, auto, auto, result, result],
-        config_overrides={"allowed_action_starts_battle": True},
+        config_overrides={"battle_start_action_name": "start_battle"},
     )
     seen_at_click: list[bool] = []
     original_click = supervisor.runtime.click
@@ -871,6 +871,41 @@ def test_battle_start_input_opens_the_authorization_at_click_time():
     supervisor.runtime.click = record
 
     assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
-    assert clicks == [((1258, 1043), "battle-start")]
+    assert clicks == [((1258, 1043), "start_battle")]
     assert seen_at_click == [True], "点开战时守卫没有拿到授权"
+    assert gate.locked is False
+
+
+def test_supervisor_authorizes_only_the_exact_battle_start_action():
+    """快速页切换不授权；看到真正普通开战按钮并点下去才授权。"""
+    switch = BattleObservation(
+        True,
+        False,
+        False,
+        True,
+        AutoBattleState.UNKNOWN,
+        allowed_action=("switch-to-normal-battle", (1400, 1043)),
+    )
+    start = replace(switch, allowed_action=("start_battle", (1258, 1043)))
+    auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
+    result = replace(auto, battle_visible=False, result_visible=True)
+    supervisor, gate, observe, clicks, _logs, _diagnostics = make_supervisor(
+        [switch, switch, start, start, auto, auto, result, result],
+        config_overrides={"battle_start_action_name": "start_battle"},
+    )
+    seen_at_click: list[bool] = []
+    original_click = supervisor.runtime.click
+
+    def record(point, action):
+        seen_at_click.append(supervisor.runtime.battle_entry_committed)
+        original_click(point, action)
+
+    supervisor.runtime.click = record
+
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == [
+        ((1400, 1043), "switch-to-normal-battle"),
+        ((1258, 1043), "start_battle"),
+    ]
+    assert seen_at_click == [False, True], "切换误授权或真正开战没拿到授权"
     assert gate.locked is False

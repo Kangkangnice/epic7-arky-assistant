@@ -32,6 +32,7 @@ def _self_check() -> int:
     from auto_game_unified.core.data_paths import data_root, package_root
     from auto_game_unified.desktop.catalog import (
         PAUSED_ROUTES,
+        PC_READY_ROUTES,
         PRODUCT_NAME,
         PRODUCT_VERSION,
         ROUTES,
@@ -84,6 +85,7 @@ def _self_check() -> int:
     broken: list[str] = []
     checked = 0
     paused = 0
+    not_released = 0
     for route in ROUTES:
         # 明确暂停的路线不参与检查：它们被界面置灰、不会进任何计划，缺图是
         # **已知状态**而不是产物缺陷（2026-11-30 复验结论）。跳过而不是记失败，
@@ -95,6 +97,12 @@ def _self_check() -> int:
         # 否则会把「设计上就跑不了」误报成产物缺图。
         backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
         for backend in backends:
+            # PC 没放行的路线同理：界面会拦住、命令行也不该这么跑，
+            # 装配期失败关闭是**设计**（例如英雄合成缺满 SSS 判据图）。
+            # 把它记成产物缺图，会让真正的缺图淹没在已知状态里。
+            if backend == "pc" and route.mode not in PC_READY_ROUTES:
+                not_released += 1
+                continue
             checked += 1
             template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
             try:
@@ -104,6 +112,8 @@ def _self_check() -> int:
     detail = f"{checked} 项全部可加载"
     if paused:
         detail += f"（跳过 {paused} 条已暂停路线）"
+    if not_released:
+        detail += f"（跳过 {not_released} 条 PC 未放行路线）"
     record(not broken, "路线模板加载", detail if not broken else "；".join(broken))
 
     def render(fail_count: int) -> str:

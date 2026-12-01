@@ -52,7 +52,7 @@ class RouteComplianceTests(unittest.TestCase):
         rows = {row["路线"]: row for row in compliance.build_rows()}
         for mode, fragment in (
             ("shop_refresh", "_wait_stable"),
-            ("fodder", "FodderAction"),
+            ("repeat", "RepeatAction"),
             ("survivor", "_observe_stable"),
         ):
             row = next(row for label, row in rows.items() if f"`{mode}`" in label)

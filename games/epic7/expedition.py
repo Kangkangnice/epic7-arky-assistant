@@ -436,6 +436,13 @@ class ExpeditionStateMachine:
     def action_source_visible(self, screen: np.ndarray, action: ExpeditionAction) -> bool:
         if action.name == "wake-campfire-ui":
             return self.is_campfire_idle(screen)
+        if action.name == "switch-to-normal-battle":
+            # 切换前后都叫「队伍选择」：只有 QUICK 还在才算来源仍在。
+            return observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=self._locate(screen, "battle_start"),
+            ).mode is PreBattleMode.QUICK
         return (
             action.source_state is not None
             and self.is_in_state(screen, action.source_state)
@@ -449,6 +456,18 @@ class ExpeditionStateMachine:
                 return None
             if action.source_state is not None and self.is_in_state(screen, action.source_state):
                 return action.source_state
+            return None
+        if action.name == "switch-to-normal-battle":
+            normal_start = self._locate(screen, "battle_start")
+            pre_battle = observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            )
+            if pre_battle.mode is PreBattleMode.NORMAL and normal_start is not None:
+                return ExpeditionState.TEAM
+            if self.is_in_state(screen, ExpeditionState.BATTLE):
+                return ExpeditionState.BATTLE
             return None
         for target in action.target_states:
             if self.is_in_state(screen, target):
@@ -601,11 +620,11 @@ class ExpeditionStateMachine:
                 and pre_battle.switch_point is not None
             ):
                 return self._action(
-                    "battle-start", pre_battle.switch_point,
+                    "switch-to-normal-battle", pre_battle.switch_point,
                     source_page="队伍选择",
-                    target_states=(ExpeditionState.BATTLE,),
-                    starts_battle=True,
-                    reason="快速战斗，点击切换为普通战斗并开始",
+                    target_states=(ExpeditionState.TEAM, ExpeditionState.BATTLE),
+                    starts_battle=False,
+                    reason="快速战斗，先切换到普通战斗，不产生开战授权",
                 )
             if pre_battle.mode is not PreBattleMode.NORMAL or match is None:
                 raise UnrecognizedScreen("远征队伍页未识别普通或快速战斗入口")

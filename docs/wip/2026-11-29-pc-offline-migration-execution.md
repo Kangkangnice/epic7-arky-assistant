@@ -3,7 +3,7 @@ route: PC 共享素材离线迁移
 status: in-progress
 owner: 任务执行 Agent 与验收 Codex
 started: 2026-11-29
-next_step: 第一批安全修复已交（见 §10），等待独立复验后再按 §4～§6 补第二批业务证据。
+next_step: 第一批离线验收通过（见 §17）。按 §18 补齐共有路线与每日组合，交 Codex 独立验收。
 ---
 
 # PC 共享素材离线迁移执行单
@@ -455,3 +455,433 @@ $run = Join-Path (Get-Location).Path ('auto_game_unified/runtime_logs/_pytest_b1
 验证：`test_battle_safety_invariants.py` + `test_battle_supervisor.py` 等定向 478 passed；
 全量离线（`auto_game_unified/tests`，新 `--basetemp`）：**3783 passed、1 skipped、
 1347 subtests passed、0 failed**，退出码 0。`compileall` 与 `ruff` 退出码均为 0。
+
+## 16. 第六轮返工（2026-11-30 · 按交接单一次收清所有开战入口）
+
+承接 `2026-11-30-battle-confirm-handoff.md`。本轮只改授权来源，不改判据、阈值或模板，
+不启动游戏、不补图、不恢复 PC 覆盖图。
+
+### 16.1 修复前复现
+
+- `test_supervisor_switch_action_does_not_open_the_battle_window`：狗粮监督器点
+  `switch-to-normal-battle` 时 `seen_at_click == [True]`，旧路线级布尔给切换误开授权。
+- `test_prepare_battle_landing_in_battle_never_confirms_leftover_dialog[emulator|pc]`：
+  远征只点 `prepare-battle` 却直接落入战斗，实际点击序列为
+  `prepare-battle → dismiss-battle-start-confirm`，两端都误点确认。
+
+### 16.2 生产修改
+
+- `core/battle_supervisor.py`：`allowed_action_starts_battle: bool` 换成
+  `battle_start_action_name: str | None`；只在实际点击名精确相等时开窗。
+- `games/epic7/fodder.py` / `games/epic7/story.py`：分别配置 `start_battle` /
+  `start_mission`，切换、跳过、战斗指南均不开窗。
+- `games/epic7/transactional_runner_base.py`：`_run_committed_battle` 改为纯监督；
+  开窗只发生在主循环执行 `RouteAction.starts_battle` 的点击路径，`finally` 收口。
+  远征 `prepare-battle` 落到 `TEAM` 或 `BATTLE` 都不授权。
+- `games/epic7/runner_base.py`：`_commit_battle` 默认关闭授权；入口三（主线
+  `start_mission`、世界首领战 `battle-start`、暂停中的补星 `start-mission`）显式传入
+  `authorize_battle_confirm=True`。接管与监督器代点保持关闭。
+- `games/epic7/arena.py` / `games/epic7/expedition.py`：快速页切换动作改成
+  `switch-to-normal-battle`，`starts_battle=False`；目标含 `TEAM` 与 `BATTLE`，
+  转场回执要求 `PreBattleMode.NORMAL` 且普通开战按钮可见，只有下一轮真正的
+  `battle-start` 才开窗。竞技场自有 `run` 在真实开战点击处开窗并在 `finally` 关闭。
+
+### 16.3 生产授权写入点清单
+
+| 动作 / 入口 | 开窗点 | 关窗点 |
+| --- | --- | --- |
+| 监督器代点 `start_battle` / `start_mission` | `core/battle_supervisor.py` 实际点击前，精确动作名匹配 | Runner 移交的 `finally` |
+| 主循环 `RouteAction.starts_battle` | `transactional_runner_base.py` `_execute_transition` 前 | 同一段 `finally`，覆盖转场与监督 |
+| 竞技场真实 `battle-start` | `arena.py` 自有 `run` 点击前 | 同一段 `finally` |
+| 主线 / 世界首领战直接入口 | `runner_base.py` 入口三显式 `authorize_battle_confirm=True` | `_commit_battle` 的 `finally` |
+| `switch-to-normal-battle`、`prepare-battle`、接管、跳过、确认、自动开关 | 无写入点 | 无需关闭 |
+
+`Runtime.note_battle_entry_committed` 是唯一状态入口，开窗沿重置确认提交记录；
+全局守卫只读该状态，不再持有第二份授权或提交账本。`_run_committed_battle` 不再开窗。
+
+### 16.4 验收矩阵（两端同一批共享夹具）
+
+| 场景 | 结果 | 关键点击顺序 |
+| --- | --- | --- |
+| 狗粮快速页切换 + 残留确认 | 通过 | 监督器点击记录为 `switch-to-normal-battle` → `start_battle`，开窗状态 `[False, True]`；切换帧零确认点击 |
+| 竞技场快速页 → 普通开战 → 确认 | 通过 | `switch-to-normal-battle → battle-start → dismiss-battle-start-confirm`，确认恰好一次 |
+| 远征快速页 → 普通开战 → 确认 | 通过 | 同上顺序，确认恰好一次 |
+| 远征 `prepare-battle` → 队伍页 → 开战 | 通过 | `prepare-battle → battle-start → dismiss-battle-start-confirm` |
+| 远征 `prepare-battle` → 直接进局内 | 通过 | 仅 `prepare-battle`，移交监督零确认点击 |
+| 局内接管远征 / 狗粮 / 竞技场 | 通过 | 六种组合均零确认点击，监督照常发生 |
+| 正常开战、同局最多一次、下一局重新确认 | 通过 | 现有守卫与本轮动作正例保留，跨抓帧提交记录仍由开窗沿重置 |
+| 转场 / 监督超时、点击异常、成就空跑 | 通过 | 窗口关闭后零新增确认点击；未知弹窗仍默认关闭，主线奖励仍归路线 |
+
+### 16.5 验证
+
+修复前反例与修复后正例均使用 `.venv` 与独立 `--basetemp` 离线运行。
+定向 12 个文件：`523 passed、230 subtests passed`，退出码 0。
+`compileall`、`ruff check`、`git diff --check` 退出码均为 0。
+全量离线（`auto_game_unified/tests`，新 `--basetemp`）：
+**3794 passed、1 skipped、1348 subtests passed、0 failed**，耗时 18 分 50 秒。
+后台任务框架在汇总后把状态标为 failed，但完整输出没有失败项，按 pytest 汇总判定为通过。
+交接单完成后的元数据门禁由删除交接单收口，内容已并入本节。
+
+## 17. 第一批独立复验与收尾（2026-11-30）
+
+第 16 节的原始误点已收口。独立验收把竞技场回放接到真实战斗监督，补齐了两端的三个反例。
+
+| 反例 | 修复前 | 收尾修复 |
+| --- | --- | --- |
+| 竞技场切换后直接落入局内 | 转场已提交为 `BATTLE`，自有主循环继续识别，未移交监督并超时 | 转场稳定落入局内后立即移交，授权保持关闭 |
+| 竞技场监督已确认结算，随后两帧出现迟到开战确认 | 结算回调的抓帧仍在授权窗口内，误点 `dismiss-battle-start-confirm` | 事务型 Runner 在监督返回或抛错时立即关窗，结算读帧只在关窗后执行 |
+| 主线从局内启动接力，监督过程中回到队伍页并实际发出 `start_mission` | 接力调用绕过公共移交，监督返回后开战授权仍为真 | 接力复用默认关闭授权的 `_commit_battle`，代点后由其 `finally` 收口 |
+
+三条反例修复前双端共 6 项失败。正向用例仍验证竞技场先切换、再开战、再确认一次。
+修复后四个 Runner 与安全回归文件共 **97 passed、4 subtests passed**，退出码 0。
+编译、Ruff 和 `git diff --check` 均通过。本轮只复验第一批，使用现有共享夹具，未启动游戏。
+
+额外用两端真实 Runner、监督器和守卫回放狗粮切换后开战、远征准备后直进局内、月塔正常开战，
+点击顺序分别为 `switch-to-normal-battle → start_battle → dismiss-battle-start-confirm`、
+`prepare-battle`、`battle-start → dismiss-battle-start-confirm`。竞技场点击抛错、监督超时及远征
+转场超时后再送两帧迟到确认，均零新增点击、授权已关闭。
+
+最终全量收集到 3815 项，按用例清单分 5 组离线执行，5 组退出码均为 0，合计
+**3814 passed、1 skipped、1348 subtests passed、0 failed**。日志在
+`runtime_logs/pc_first_batch_review_20261130_162107/`。第一批离线安全验收通过。
+英雄合成满刻印页仍按 §10.1 安全阻断，自动换人留待后续。第二批按原执行单另行验收。
+
+## 18. PC 共享迁移剩余工作与最终交接
+
+### 给执行 Agent
+
+继续 `D:/AI/codex/auto_game/auto_game_unified` 当前 PC 共享迁移。第一批安全验收已通过，从 §17 对应代码继续。先读 `AGENTS.md`、本单 §1～§9 和 §17，核对当前 `git status`。保留并复用工作区已有改动，按下面 A～E 顺序完成所有可执行工作。某项确实缺证据时，留首个失败和安全结果，继续做其他项。最终一次交矩阵、改动和验证记录，由 Codex 独立验收。
+
+### A. 收口大厅、成就、奖励与支线倒计时
+
+| 项目 | 已有起点 | 还要交的证据 |
+| --- | --- | --- |
+| 大厅三入口 | `test_navigation.py::test_shared_lobby_entries_emit_the_verified_click_and_confirm_target` 已有两端点击与落点 | 复用三组正例。核对支线、战斗、圣域的正式导航入口分别接到对应路线。缺失、遮挡、灰态或同名异页无点击。优先复用现有反例，确认新回放确实经过同一生产判据。 |
+| 成就领取 | `test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay` 从成就页接力，领一次、关奖励、计数 1 并回大厅 | 用已有大厅和快捷菜单片段接到同一业务回放，使用 `main.run_mode` 的正常大厅开局。落点需与当前动作及分类一致。接力用例保留。相同灰页的内存扰动只说明连续观测，四类分别到达须有相应分类证据，证据不足须明确此项还覆盖到哪一步。 |
+| 主线和捐赠奖励 | `test_epic7_story_pc.py::test_shared_bonus_reward_does_not_count_before_the_next_stage`、`test_knights_donation.py::test_shared_support_reward_clears_pending_without_resubmitting` 及第一批反例 | 接入对应路线闭环。奖励经过全局守卫后仍归原路线，主线等下一页成立才计数，捐赠只认本轮待回执支援，迟到也只计一次。未知弹窗保持默认关闭。 |
+| 支线倒计时 | `test_epic7_side_story_countdown.py` 已有小时、分钟、结束态、读不到保留旧值，另有历史覆盖图回放 | 用 `main.inspect_side_story_countdown` 的双端正常共享 resolver 从大厅跑到原文落盘并回大厅。核对小时、分钟、结束态、读不到保留旧值和原时间。「观看故事」和开战确认用已有帧在同一共享口径验证。禁止观看、冒险、开战或重复旧坐标。「观看故事」落点无可信返回证据时复用安全停止，具体游戏路径与倒计时业务问题独立登记。 |
+
+### B. 逐路线补齐模拟器已有业务
+
+从 `MODE_SPECS`、`DAILY_TASKS`、桌面目录及 `tests/test_shared_pc_routes.py` 导出范围，和下面 18 条核对。旧盘点 `runtime_logs/2026-11-29-task1-shared-pc-inventory.md` 仅作线索，pytest 节点以当前收集为准。**每条路线都要有一行，每个已有模拟器业务场景都要能追到共享节点或一条具体缺口。** 优先完成全部默认流程，再迁其余已有场景。现有覆盖充分的分支直接引用节点并复跑。沿用模拟器设置、默认值、资源预算、结束条件和收尾；已证实的设置组合继续复用。尚无证据的少见组合登记条件和现有安全行为，继续交付已闭环部分。
+
+| 路线组 | 每条至少验到的业务锚点 |
+| --- | --- |
+| `story`、`fodder`、`expedition` | 主线过关、结算和续关；狗粮重复挑战与记账；远征出战、结算、公开招募和回入口。第一批开战授权反例保留。 |
+| `arena`、`world_boss`、`tower` | 竞技场正常对战、结算及旗帜不足；首领实际出战、领奖及次数耗尽；月塔选装置、层数递进和原合同终点。保留迷惑页与资源门槛。 |
+| `side_story`、`moonlight_theater`、`labyrinth_stone`、`activity_story` | 支线按现有期次推进；剧场观看、奖励或票耗尽；迷宫核对进入、目标商品、完成及退出；活动剧情从约定手动起点到现有终点。各路线分别核对计数或自然停机。 |
+| `achievement`、`sanctuary`、`knights_donation` | 成就奖励与空态；圣域采收、回执与倒计时；捐赠直接支援及二次确认的回执、每周任务和回大厅。 |
+| `pet_adoption`、`penguin_purchase`、`craft_equipment` | 免费领养与默认用品设置；企鹅数量、价格、回执；装备默认材料、部位、制作数量及结果。原合同定义的资源不足与遮挡可安全停。 |
+| `shop_refresh`、`hero_synthesis` | 刷书签默认零刷新时仍要验当前货架与目标商品购买，另复用已有刷新的明确授权与回执证据。英雄合成核对普通英雄、SSS 保护、合成或传送回执以及返回；满刻印自动换人如缺共享证据，保留阻断并指出具体缺口。 |
+
+`community` 保留在国服模拟器，PC 排除。`story_star` 保持置灰，普通主线照常跑。`survivor` 保持活动已结束；`activity_story` 按当前约定的入口处理。单账号未出现、现有样本采自一端，都不足以排除共有场景。需要验证次数时可以用一轮回放覆盖单次业务，涉及循环、边界或固定业务量再用对应多轮及默认值用例核对；实际回放量如实记录。
+
+### C. 提交安全阻断的复现证据
+
+**优先查刷书签。** `games/epic7/evidence/shop_refresh.py::ShopRefreshObserver` 当前给 `shared_only` 的观察器关掉 `live_transactions_verified`，`games/epic7/shop_refresh.py` 因此在正常执行时阻断，包括默认零付费刷新。保留闸门，用现有模拟器帧从真实共享装配复现。分别回放誓约、神秘的商品行、同一行按钮、报价、确认、购买回执与扣款证据，并覆盖隔壁行、异类确认框、报价不清和回执不明。交出首个失败节点、识别证据和建议调用位置，由 Codex 处理生产放行。空跑扫描通过与资源风控正确只算各自的验证结果，购买闭环要独立交证据。
+
+同法处理英雄 SSS/满刻印、竞技场购旗、迷宫传送购买和其他扣资源分支。执行 Agent 可写现有场景的离线回放和复现说明。共享事务、付费/确认门槛、资源上限及全局守卫由 Codex 审定和补丁。可直接修的生产范围限于本单 §5A 已授权的导航识别和有反例支撑的机械接线。除非复现证明相关，范围外的生产文件留原样。
+
+### D. 做真实路线串跑的离线每日组合
+
+保留 `tests/test_daily_tasks.py::test_offline_combo_*` 的编排单测。再补一条两端组合，使用 `run_daily_tasks` 配真实 `main.run_mode`、真实段间导航和真实只读倒计时调用，从已有帧最完整的两条可运行路线开始。仅在测试进程注入窗口、抓帧、点击、时钟等外部边界。检查上一条完成并确认大厅后，下一条才进场，路线计数由业务回执产生，段间读取共享素材，末尾巡检只发生一次。失败保留前项已完成量及原编排规则。桌面计划继续筛掉暂停、PC 不可用和已结束项目。若组合只能测到中段，记录实际断点并继续补现有帧覆盖。
+
+### E. 执行与交回标准
+
+1. 用正常入口和生产 Runner、状态机、导航、守卫、收尾验证。回放用真实控件页，收到预期输入后才推进帧，核对区域及动作序列、业务回执、实际计数和终点。意外动作应报错。已有分段测试继续保留。
+2. 离线注入现有完整帧。历史 PC 夹具可作为共有场景的输入证据。生产模板只能读共享目录。在 `cv2.imread` 记录实际运行模板读取并清缓存，核对覆盖图读取为零。全程不新增、复制或改写图片，不恢复 `pc/` 覆盖，不启动游戏、不索要补跑场景。共享坐标、阈值和保护无需因平台名称而分叉。
+3. 按 §7 从仓库父目录使用 PowerShell 和 `.venv`，每次新 `--basetemp`。先跑改动组及 `test_shared_pc_routes.py`、`test_battle_safety_invariants.py` 等既有边界回归。收尾跑一次全量离线、Ruff、编译及 `git diff --check`。附实际退出码；并行全量须核对收集覆盖无漏项。无需重复跑锚点全库台账。
+4. 把结果续写在本执行单，填齐 **路线／设置与入口／已有模拟器证据／双端共享节点／关键动作与回执／完成量与终点／首个缺口**。有默认闭环的逐条标明回执与终点。未完成项写到具体控件、锚点或前后帧缺口，并说明是否仍安全停手。保留真实实机证据的既有状态，生成状态页按仓库规则。
+5. 交回变更清单、18 条矩阵、每日组合事件序列、定向与全量命令结果。第一批保持绿，覆盖图读取为零，A～D 的默认业务均有证据后才申请完整离线验收。Codex 会按同一张表独立检查点击、计数、资源授权和收尾，能用现有共享证据解决的关键缺口由 Codex 接手。用户的一次性实机验证可在离线交付后自行安排。
+
+### 18.1 A 组正常入口结果（2026-11-30）
+
+- 大厅支线、战斗、圣域三入口继续复用 `test_shared_lobby_entries_emit_the_verified_click_and_confirm_target` 的双端正例；入口缺失、遮挡、灰态及同名异页反例保留。
+- 新增 `test_achievement_normal_lobby_entry_business_completion`：两端均从稳定大厅开快捷菜单，经成就页执行一次 `claim-all`、关闭一次奖励弹窗，真实 Runner 返回 `completed_cycles=1`、`note="领取成就奖励 1 次"`，收尾确认大厅。原接力回放保留。
+- 新增 `test_countdown_normal_entry_reads_and_returns_home`：两端各跑小时、分钟、结束态三种读数。真实 `main.inspect_side_story_countdown` 从大厅经支线页、列表进入详情，原文落盘后回大厅；未点击观看、冒险或 `start`。小时与结束态走快捷菜单→酒馆→大厅，分钟页可返回大厅。读不到时保留旧读数及原时间继续由既有 `test_inspect_keeps_the_last_good_reading_and_its_stamp_when_unreadable` 守护。
+- 主线和捐赠已有奖励归属、下一页才计数、迟到不重复回执等分段反例；本轮未把这些片段冒充完整默认闭环，完整闭环状态见最终矩阵。
+
+### 18.2 C 组安全阻断结果（2026-11-30）
+
+`tests/test_shared_pc_safety_gates.py` 共 26 项，双端 Ruff 与单文件测试退出码均为 0。
+
+- 刷书签首个失败动作在 capture 之前：真实 `get_mode("shop_refresh")`、`ShopRefreshObserver`、`ShopRefreshRunner` 在 `shared_only=True`、`live_transactions_verified=False` 下，即使 `max_cycles=0` 也抛出「目标商品和购买价格尚未通过当前客户端实证，已禁止实跑消费；请先完成誓约和神秘的当前客户端截图验收」。真实 capture、点击、滑动均为 0，保护未放宽。
+- 誓约与神秘商品行在两端均能识别同一行购买按钮和售罄回执；模拟器确认弹窗可读报价 184000 / 280000，共享 PC 的确认弹窗仍为 UNKNOWN、无报价、无确认点，交易保持关闭。
+- 隔壁行按钮、异类确认框、报价不清均拒绝；真实模拟器 Runner 只在售罄回执后扣款，回执不明时确认仅一次且不扣款、不重复提交。
+- 英雄 SSS 在模拟器跳过，共享 PC 因缺少 `rating_sss_list` 在装配期失败关闭；满刻印两端均无危险动作。竞技场天空石购旗缺少右侧报价时抛 `TicketExhausted`，零点击、购旗计数为零。迷宫未武装的传送/购买弹窗只取消，不传送、不购买。
+- 上述节点均记录并断言生产模板读取，`templates/**/pc/**` 覆盖图读取为零；未修改任何生产保护。
+
+### 18.3 D 组真实每日组合结果（2026-11-30）
+
+`tests/test_shared_pc_daily_combo.py` 两端各 1 项，结果 `2 passed`，退出码 0。
+
+组合从真实 `main._run_daily` 进入，使用真实 `run_daily_tasks`、`main.run_mode`、导航、全局弹窗守卫、Runner、状态机、段间探针和 `inspect_side_story_countdown`。测试仅替换窗口 capture/click/back/swipe、时钟、账号读取、诊断写图与外部通知。
+
+实际事件顺序：
+
+1. `achievement` 从大厅进入，领取 1 次，真实回执后 `模式=achievement 收尾=已回到首页`。
+2. 段间探针读取大厅，记录 `段间检查=已在首页`，之后才出现 `模式=圣域收菜 状态=导航完成`。
+3. `sanctuary` 领取两行当前可领产出，真实 Runner 完成 1 轮，回执为精灵之森三行产出与照料均已处理，再确认大厅。
+4. 末尾只读巡检一次，进入普通支线详情读到「剩余 11 天 51 分」，未提交开战，随后回大厅。
+5. `_run_daily` 两端均返回 0；汇总包含两条完成回执与倒计时原文。模板读取台账非空且 PC 覆盖图读取为零。
+
+### 18.4 已完成的定向验证（2026-11-30）
+
+| 命令范围 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| `test_shared_pc_routes.py`、`test_shared_pc_scenarios.py`、`test_shared_pc_safety_gates.py`、`test_shared_pc_daily_combo.py`、`test_battle_safety_invariants.py` | 121 passed | 0 |
+| `test_shared_pc_routes.py`（改名后单独复跑） | 38 passed | 0 |
+| `test_navigation.py`、`test_epic7_story_pc.py`、`test_knights_donation.py`、`test_epic7_side_story_countdown.py`、`test_global_popups.py`、`test_global_popups_pc.py`、`test_daily_tasks.py` | 528 passed，149 subtests passed | 0 |
+| 默认业务与明确帧缺口回放 `test_shared_pc_business_replay.py`（最终文件重跑） | 12 passed，10 skipped | 0 |
+| 当前 `repeat` 路线 `test_epic7_repeat.py`、`test_repeat_runner.py` | 22 passed | 0 |
+| 共享安全阻断 `test_shared_pc_safety_gates.py`（最终复跑） | 26 passed | 0 |
+| 剩余路线 `test_shared_pc_remaining_routes.py`（最终稳定版） | 18 passed，2 skipped | 0 |
+
+所有 pytest 均从 `D:/AI/codex/auto_game` 使用上级 `.venv/Scripts/python.exe`、每次新 GUID `--basetemp`。Ruff、compileall 与 `git diff --check` 已通过；全量离线结果在最终验收段单独记录。剩余路线的 2 个 skip 均为 `labyrinth_stone` 双端节点，原因是商店真实滚动序列帧缺失；其余 18 项通过。
+
+### 18.5 已闭环的默认业务回放（2026-11-30）
+
+以下节点均在 `tests/test_shared_pc_business_replay.py`，使用真实 `main.run_mode` 与生产 Runner/导航/守卫/收尾，仅替换窗口边界；每个节点同时参数化 `emulator` 与 `pc`。最终文件重跑为 `12 passed, 10 skipped`，退出码 0；跳过项均为明确帧缺口，不冒充业务完成。
+
+| 路线 | 设置与入口 | 关键动作 | 真实回执、计数与终点 |
+| --- | --- | --- | --- |
+| `activity_story` | 当前活动约定的手动剧情入口，默认集数 | `start_activity_story → skip → skip_confirm`，两段后进入已看完页 | 真实 Runner 完成 1 轮并资源耗尽，日志「本期活动剧情已看完」，正常回大厅；未改变已结束活动状态 |
+| `sanctuary` | 默认圣域，大厅左栏入口 | 进入精灵之森，领取企鹅与泉水两行，各关闭一次奖励弹窗，再收尾 | 完成 1 轮，回执「精灵之森三行产出与照料均已处理」，确认大厅 |
+| `pet_adoption` | 默认免费领养与用品设置，快捷菜单入口 | 打开领养弹窗后按现有付费页安全关闭，进用品商店并滑到底 | 完成 1 轮，回执「3/3 行在冷却或本周已购入」，未发生购买，确认大厅 |
+| `penguin_purchase` | 默认圣域企鹅祭坛，数量拉到现有上限 | `open-altar → open-quantity → set-max → buy → close-complete` | 真实回执「已购入 50 只企鹅，共 1 轮」，确认大厅 |
+| `craft_equipment` | 默认材料、部位与 10 件数量，快捷菜单工坊入口 | 选猎弓装备与部位，设数量 10，打开并确认制作 | 真实回执「已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理」（2026-12-01 订正：旧文写成「报丧妖·戒指」，与 `test_shared_pc_business_replay.py` 的断言不符），确认大厅 |
+| `world_boss` | 默认两次首领战，大厅快捷菜单→骑士团入口 | 两轮 `open-team-select → build-team → auto-configure → battle-start → skip-battle`，各领等级奖励并开启全部宝箱 | 真实回执「完成首领战 2 场」，`resource_exhausted=True`，确认大厅；世界首领按战斗回执计数，`completed_cycles=0` |
+
+这些回放均断言动作顺序、点击区域、业务回执、完成量、无收尾警告和零 `pc/` 覆盖图读取。未新增、复制或改写任何图片，未启动游戏。
+
+明确跳过的 5 条双端节点不是通过项：`story`、`fodder`、`expedition`、`arena`、`tower` 均缺少自动战斗页到奖励/结算页之间可由真实 Runner 消费的推进输入；现有自动战斗帧只有 `allowed_action=None` 且无 `auto_point`（月塔另缺点击自动后的自动战斗帧）。保护保持开启，首个缺口与前后帧逐项写入测试跳过原因，最终矩阵单独标明。
+
+### 18.6 18 条路线最终矩阵（2026-11-30）
+
+执行期间工作树同期将 `fodder` 改名为 `repeat`，并撤销旧四跳导航、改为人工停在关内接力的通用重复刷图。本单保留原 18 条核对口径，但路线名称、注册表和测试均以当前工作树为准；同期改名改动全部保留，未回滚、未提交。
+
+下表中的“双端共享节点”均指本轮新增或复跑的真实 `main.run_mode` 回放；`repeat` 例外，使用当前路线单测加共享装配节点。所有新增回放都在 `cv2.imread` 台账中断言非空读取且 `templates/**/pc/**` 读取为零。
+
+| 路线 | 设置与入口 | 已有模拟器证据 | 双端共享节点 | 关键动作与真实回执 | 完成量与终点 | 首个缺口 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `story` | 默认状态机，从 `complete` 剧情完成页接力 | `test_epic7_story.py`、`test_story_runner.py`、`test_story_resume.py`、`test_epic7_story_pc.py` | `test_story_default_resume_completion_receipt` | `complete → open-quick-menu → go-tavern`；日志出现「下一关入口」 | `completed_cycles=1`，确认大厅 | 完整战斗段仍缺自动战斗页到奖励页的可输入推进帧；本轮只证明完成页计数与收尾 |
+| `fodder` → `repeat` | 当前 `repeat`：人工停在辅助队伍/队伍编成/战斗/结算页，默认轮次，不导航、不收尾 | `test_epic7_repeat.py`、`test_repeat_runner.py`、`test_quick_battle_route_integration.py` | 当前路线 22 项单测；`test_shared_pc_routes.py` 的 PC 共享装配；**2026-12-01 补** `test_repeat_default_battle_to_replay_receipt` 双端真实窗口回放 | 现有单测覆盖 `select_team → start_battle → dismiss_clear → confirm_results → replay`；两轮只点一次 `replay` | 当前合同终点为重开页，`completed_cycles=2` 的 Runner 单测通过；PC 装配不读覆盖图 | 旧 `fodder` 四跳闭环已按同期改名撤销；**2026-12-01 起双端真实窗口回放已补齐**（队伍→开战→战斗等待→CLEAR→结算→重开页，见 §18.8 C） |
+| `expedition` | 默认状态机，从空传单页接力 | `test_epic7_expedition.py`、`test_expedition_runner.py`、`test_expedition_resume.py` | `test_expedition_default_empty_posters_terminal` | 空传单页返回、远征主页返回、快捷菜单回酒馆；日志「没有可用的通缉传单」 | `completed_cycles=0`、`resource_exhausted=True`，确认大厅 | 出战、结算、公开招募完整链缺自动战斗推进帧；本轮只证明空传单自然停机 |
+| `arena` | 默认状态机，从结算页接力 | `test_epic7_arena.py`、`test_arena_runner.py`、`test_arena_resume.py` | `test_arena_default_result_confirmation_receipt`；购旗安全门见 C 组 | `confirm-result → open-quick-menu → go-tavern`；结果摘要含「胜」，回到对手列表 | `completed_cycles=1`，确认大厅 | 完整对战缺自动战斗页到结算页推进帧；天空石购旗仍因缺报价证据失败关闭 |
+| `world_boss` | 默认两次首领战，大厅快捷菜单→骑士团入口 | `test_world_boss_runner.py`、`test_world_boss_resume.py`、`test_world_boss_evidence.py` | `test_world_boss_default_two_battle_receipts`；`test_shared_pc_business_replay.py` 另有完整大厅入口版 | 两轮选队、自动编成、开战、跳过、等级奖励、全部开箱、确认；日志「完成首领战 2 场」 | `completed_cycles=0`（按战斗回执计）、`resource_exhausted=True`，确认大厅 | 本轮默认两次已闭环；未见额外缺口 |
+| `tower` | 默认状态机，从已征服页接力 | `test_epic7_tower.py`、`test_tower_resume.py`、`test_tower_evidence.py` | `test_tower_default_conquered_terminal` | 已征服页返回、快捷菜单回酒馆；日志「征服欧多马顿塔」 | `completed_cycles=0`、`resource_exhausted=True`，确认大厅 | 选装置、层数递进与完整战斗链缺共享帧；另缺点击自动后的自动战斗帧 |
+| `side_story` | 默认状态机，从次数耗尽准备页接力 | `test_epic7_side_story.py`、`test_epic7_side_story_chain.py`、`test_epic7_side_story_resume.py` | `test_side_story_default_exhausted_entry_terminal` | 耗尽页快捷菜单→酒馆→大厅；日志「可入场次数已全部耗尽」 | `completed_cycles=0`、`resource_exhausted=True`，确认大厅 | 本轮只证明耗尽入口；全期推进、据点、BOSS 阶梯仍缺完整双端共享帧序 |
+| `moonlight_theater` | 默认无免费票页面，大厅支线入口 | `test_moonlight_theater.py` | `test_moonlight_theater_default_no_ticket_cancel_and_closeout` | 进入剧场、翻到无票列表、打开购买弹窗后取消、翻回并收尾；日志「本周结束」 | `completed_cycles=0`、`resource_exhausted=True`，确认大厅；未买票 | 有免费票时的观看、奖励领取段无本轮共享帧；安全取消路径已闭环 |
+| `labyrinth_stone` | 默认迷宫购买并放弃路线 | `test_labyrinth_stone.py`；C 组未武装弹窗反例 | `test_labyrinth_stone_default_real_purchase_and_giveup_receipt` 两端明确 skip | 无可信完整动作回执；未武装传送/购买弹窗仍只取消 | 未计数、未传送、未购买，保护保持 | 缺商店真实滚动后的序列帧；现有 `shop_mostly_bought` 不能证明三次 `scroll-shop` 的页内视觉变化 |
+| `activity_story` | 当前活动约定的手动剧情入口，默认集数 | `test_epic7_activity_story.py` | `test_activity_story_default_manual_start` | 两段 `start_activity_story → skip → skip_confirm`；日志「本期活动剧情已看完」 | `completed_cycles=1`、`resource_exhausted=True`，确认大厅 | 当前活动默认流程已闭环；已结束活动状态未改变 |
+| `achievement` | 默认大厅入口 | `test_achievement.py`；原接力回放保留 | `test_achievement_normal_lobby_entry_business_completion` | 大厅→快捷菜单→成就；一次 `claim-all`、一次 `close-reward-popup` | `completed_cycles=1`、`note="领取成就奖励 1 次"`，确认大厅 | 四类分别到达的完整分类证据仍复用既有分段测试，未用单次回放冒充 |
+| `sanctuary` | 默认圣域，大厅左栏入口 | `test_sanctuary.py` | `test_sanctuary_default_claim_receipts_and_closeout` | 进入精灵之森，领取企鹅、泉水两行并各关一次奖励弹窗 | `completed_cycles=1`，回执「精灵之森三行产出与照料均已处理」，确认大厅 | 本轮默认可领两行已闭环；其余行状态复用既有夹具 |
+| `knights_donation` | 默认状态机，从骑士团主页接力 | `test_knights_donation.py`、`test_knights_donation_resume.py`、`test_knights_donation_pc.py` | `test_knights_donation_default_support_and_weekly_receipts` | 请求支援、选花、确认、直接支援、关闭奖励、领取周任务；`confirm-support` 恰好一次 | `completed_cycles=1`，回执含「逐行支援与每周任务奖励已处理」，确认大厅 | 本轮从主页接力；大厅到骑士团的完整导航复用既有共享导航测试 |
+| `pet_adoption` | 默认免费领养与用品设置，快捷菜单入口 | `test_pet_adoption.py` | `test_pet_adoption_default_no_purchase_receipt_and_closeout` | 打开领养弹窗后按付费页安全关闭，进用品商店并滑到底 | `completed_cycles=1`，回执「3/3 行在冷却或本周已购入」，未购买，确认大厅 | 本轮默认无购买路径已闭环；实际付费领养仍保持默认不执行 |
+| `penguin_purchase` | 默认圣域企鹅祭坛，数量拉到现有上限 | `test_epic7_penguin_purchase.py`、`test_penguin_purchase.py` | `test_penguin_purchase_default_fifty_receipt_and_closeout` | `open-altar → open-quantity → set-max → buy → close-complete` | 回执「已购入 50 只企鹅，共 1 轮」，确认大厅 | 本轮默认上限购买已闭环 |
+| `craft_equipment` | 默认材料、部位与 10 件数量，快捷菜单工坊入口 | `test_epic7_craft_equipment.py` | `test_craft_equipment_default_ten_item_receipt_and_closeout` | 选猎弓装备与部位，设数量 10，打开并确认制作 | 回执「已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理」（2026-12-01 订正），确认大厅 | 本轮默认制作已闭环 |
+| `shop_refresh` | 默认零付费刷新仍要求当前货架与交易实证 | `test_shop_refresh_runner.py`、`test_shop_refresh_evidence.py`、`test_shop_refresh_resume.py` | C 组 `test_shared_pc_shop_refresh_blocks_before_any_input` 及行/报价/回执反例 | 首个失败在 capture 前；真实 capture、点击、滑动均为 0；错误为「目标商品和购买价格尚未通过当前客户端实证……」 | 未购买、未扣款、未计数；保护保留 | 共享 PC 确认弹窗仍为 UNKNOWN、无报价、无确认点，`live_transactions_verified=False`；由 Codex 接手生产放行 |
+| `hero_synthesis` | 默认英雄列表空扫描，大厅快捷菜单入口 | `test_hero_synthesis.py`、`test_hero_synthesis_pc_notice.py`、`test_hero_synthesis_pc_reddot.py` | `test_hero_synthesis_default_verified_empty_scan`（**2026-12-01 起只保留模拟器**）；SSS/满刻印安全门见 C 组 | 打开并关闭筛选，扫描到列表末尾；无 `confirm_synthesis`、无 `confirm_transmit` | `completed_cycles=1`、`resource_exhausted=False`，确认大厅 | **2026-12-01 改判：PC 不可用**（正常入口装配期缺 `rating_sss_list` 失败关闭，见 §18.8 B）；模拟器只证明空扫描，真实合成/传送回执仍缺共享帧 |
+
+矩阵中的跳过与安全阻断均未计作业务完成。`community` 仍排除，`story_star` 仍置灰，`survivor` 仍保持活动结束状态。
+
+### 18.7 最终变更、全量结果与验收状态（2026-11-30）
+
+#### 本轮变更清单
+
+- 修改 `tests/test_shared_pc_scenarios.py`：补成就正常大厅入口、支线倒计时小时/分钟/结束态双端正常入口回放。
+- 新增 `tests/test_shared_pc_business_replay.py`：六条默认业务双端回放，以及五条自动战斗推进帧缺口的显式跳过。
+- 新增 `tests/test_shared_pc_remaining_routes.py`：九条剩余路线双端业务锚点；迷宫商店滚动帧缺失两端 skip。
+- 新增 `tests/test_shared_pc_daily_combo.py`：真实 `_run_daily → run_daily_tasks → run_mode → 段间大厅检查 → 倒计时巡检` 双端组合。
+- 新增 `tests/test_shared_pc_safety_gates.py`：刷书签、英雄、竞技场购旗、迷宫未武装弹窗的 26 项安全复现与反例。
+- 续写本执行单 §18.1～§18.7。
+- 本轮未修改生产代码、未新增/复制/改写图片、未启动游戏、未要求补跑场景。工作树同期进行的 `fodder → repeat` 与活动分组改名全部保留；旧 `test_shared_pc_fodder_replay.py` 已由该同期清理删除，未重新引入。
+
+#### 全量离线结果
+
+命令（从 `D:/AI/codex/auto_game` 执行，使用上级 `.venv`、全新 GUID `--basetemp` 与全新字节码缓存）：
+
+```text
+./.venv/Scripts/python.exe -B -m pytest -q --basetemp=<fresh-guid> auto_game_unified/tests
+```
+
+实际结果：
+
+```text
+6 failed, 3879 passed, 13 skipped, 1345 subtests passed in 2167.49s (0:36:07)
+pytest exit code = 1
+```
+
+6 个失败节点均不在这轮新增共享回放中，且都指向同期改名未收口：
+
+1. `test_check_gate.py::TargetedSelectionTests::test_shared_story_templates_include_their_consuming_routes`：仍要求旧 `test_fodder.py` 被模板变更选中。
+2. `test_desktop_controller.py::DesktopControllerTest::test_expired_event_cannot_be_selected`：仍按旧「活动」分组名调用，当前目录分组名已变。
+3. `test_status_doc.py::test_one_row_per_route_has_a_resume_status_and_a_business_verdict`：`repeat` 已改为 `needs_navigation=False`，状态页仍生成旧导航口径。
+4. `test_v65_desktop_window.py::test_narrow_window_shows_complete_activity_plan_row`：仍按旧活动分组名取控件。
+5. `test_v65_desktop_window.py::test_event_group_emphasises_the_standalone_rule`：仍按旧活动分组名取说明。
+6. `test_v65_desktop_window.py::test_selecting_activity_story_checks_the_activity_group`：仍按旧活动分组名取勾选状态。
+
+全量结束后按这 6 个节点 ID 立即复跑，返回 `pytest exit code = 4`、`no tests ran`：其中两个 Qt 节点 ID 已被并行改名删除/改名，pytest 在收集阶段找不到节点。这进一步说明全量运行期间工作树仍在被另一会话修改；该次复跑不计作通过，也未用于覆盖全量失败结论。
+
+#### 静态检查
+
+| 检查 | 实际结果 | 退出码 |
+| --- | --- | --- |
+| 全项目 Ruff | `All checks passed!` | 0 |
+| 全项目 compileall | 通过 | 0 |
+| 本轮文件 `git diff --check` | 通过（仅 LF/CRLF 提示） | 0 |
+
+#### 验收状态
+
+- A～D 本轮可执行的共享业务、安全阻断、真实每日组合证据已交付；18 条矩阵逐条写明真实回执、计数、终点与首个缺口。
+- 新增回放的模板读取台账均非空，`templates/**/pc/**` 覆盖图读取为零；零新增图片、零游戏启动、零用户补跑要求成立。
+- **完整离线验收尚未全绿**：全量退出码为 1，剩余 6 项均为同期 `repeat`/活动分组改名的引用与状态页收口问题，不是本轮共享回放失败。需待并行改名会话收口后，再按稳定工作树重跑全量；本单不把 3879 passed 冒充成全量通过。
+
+### 18.8 第七轮返工（2026-12-01）：成就进度只认执行回执、PC 英雄合成改判不可用、战斗段补齐
+
+本轮只做修复与补证：不提交、不 reset/stash、不启动游戏、不重做 `fodder → repeat` 与「活动 → 单独」改名、不新增任何图片。
+
+#### A. 成就「四类巡检」的进度是假的（阻断项，已修）
+
+**现象**：`test_achievement_normal_lobby_entry_business_completion`、`test_achievement_business_completion_offline_replay` 与每日组合的成就段，整条回放只发出 **1 次** `执行点击 动作=switch-class 坐标=(91, 340)`，随后日志直接 `状态=完成一轮 cycles=1`，另外 3 个分类没有点击、没有对应分类页。
+
+**根因（两条叠加）**：
+
+1. `achievement.py::_frame_key()` 是整帧 8 倍下采样后的 md5 —— **一个像素变了就换 key**，所以「同一帧幂等」这道去重对动画/抖动形同不存在；
+2. `_page_action()` 里 `self._visited.add(self._current_class)`、`_current_class = index`、`_switches += 1` 都在**每次决策**时执行，主循环在「等点击转场」期间会重复调用 `next_action`，每换一次 key 就推进一格，三次就把 4 个分类凑满并置 DONE。
+
+**修法（任务书的 (a) + 状态机侧待兑现）**：
+
+| 位置 | 改动 | 作用 |
+| --- | --- | --- |
+| `achievement.py::_page_action` | 删掉 `_visited.add(...)` / `_switches += 1` / `_current_class = index`；只在挑到未进去过的分类时登记 `_pending_switch = (index, action)` 并原样返回这条动作 | 决策不再改业务进度 |
+| `achievement.py::note_action_executed` | 新增：只有 `name` 与落点都与待兑现那条一致时才 `_visited.add` / `_switches += 1` / `_current_class = index` | 分类进度**唯一**推进入口 |
+| `achievement.py::_page_action`（③④） | 有待兑现切换时原样再给同一条；刚兑现完那一帧若指纹没变则返回 `None` 只等 | 画面没反应就不切下一个分类（否则白跳过一个分类的奖励） |
+| `achievement.py::AchievementRunner._after_action_click` | 点击真正发出后回调 `note_action_executed` | 与 `core/battle_supervisor.py::note_battle_entry_committed` 同一套「只认执行方回执」 |
+| `achievement.py` | 删掉 `_MAX_SWITCHES`（收敛已是结构性的：只挑没进去过的分类，每次兑现恰好 +1，最多 3 次） | 不再有「凑数上限」这种看起来有界、实际是假进度的兜底 |
+
+**收工判据没变**：仍是「4 个分类都进去过」（`len(_visited) >= CLASS_COUNT`），不降级成 1 个、也不看角标。
+
+**测试**：
+
+- 新增 `tests/test_achievement.py::test_next_action_never_advances_without_an_executed_click`：同一帧 + 10 张只差 1 像素的变体连续问 `next_action`（不回调执行），断言 `_visited` / `_switches` / `completed_cycles` / `_current_class` 全不变、动作名与落点保持不变。
+- 改写 `test_done_requires_all_four_classes_confirmed`、`test_switching_is_bounded`：每一步都由用例扮演 Runner 回调 `note_action_executed`，断言 3 次切换落在 3 个不同分类图标上、之后才 DONE + `cycles=1`。
+- 三处回放全部改成**输入驱动**：帧只在收到预期点击后才换（不再按抓帧次数推进主流程），收尾处断言 `switch-class` 恰好 3 次、3 个落点互不相同、`len(clicks)` 与预期区域数一致。
+
+**覆盖边界（如实记录）**：仓库只有一张真实的「全部领取已转灰」整页（`page_grey_pc_live_20261108`），三张分类页只是它的角落像素变体。所以这三处回放证明的是**切换次数与收工条件**，**不证明各分类页面之间的视觉差异**；逐类分类页证据仍是缺口（已写进矩阵）。
+
+#### B. 英雄合成在 PC 正常入口丢了两条判据（阻断项，按 B3(i) 装配期拒绝）
+
+**证据**：`modes.py::_build_hero_synthesis` 原先把 `shared_only` 的 `TemplateDir` 换成普通 `Path`，于是 `build_hero_evidence` 按模拟器口径建画像 ⇒ `templates.pc=False`、`rating_sss_list=None`、`imprint_max_level_notice=None`。旧的安全用例直接 `HeroSynthStateMachine(build_hero_templates(TemplateDir(...)))`，走不到生产装配，所以「装配期失败关闭」对真实入口不成立。
+
+**拍板**：采用任务书 B3 的 **(i) 装配期拒绝**（不选 (ii) 运行期阻塞）。理由：缺判据是配置故障，按全项目「判据型模板缺一张就在开跑前报错」的规矩处理；放到运行期只会让用户在英雄列表上空等超时，比界面直接说「PC 上不可用」更差。
+
+**改动**：
+
+| 位置 | 改动 |
+| --- | --- |
+| `modes.py::_build_hero_synthesis` | 删掉 `Path(template_root)` 抹平；`shared_only` 原样传下去 ⇒ `_assert_anchor_templates` 当场报 `ValueError: 英雄合成判据锚点缺少模板（该判据会静默失效）：rating_sss_list` |
+| `desktop/catalog.py::PC_READY_ROUTES` | 移出 `hero_synthesis` |
+| `desktop/catalog.py::_ROUTE_UNAVAILABLE_REASONS` | 新增按路线说明，`unavailable_note()` 优先取它：『PC 客户端无法在合成前确认英雄是否已满 SSS，为避免把满 SSS 的英雄当作材料，本路线在 PC 上不可用。』 |
+| `docs/STATUS.md` | 由 `python -m auto_game_unified.tools.gen_status` 重新生成（PC 列变为「未放行」） |
+
+**探针（按正常入口装配，两行输出即实际值）**：
+
+```text
+PC  : ValueError 英雄合成判据锚点缺少模板（该判据会静默失效）：rating_sss_list
+模拟器: pc=False  rating_sss_list=None  imprint_max_level_notice=None   → 正常装配
+```
+
+**用例**：
+
+- `test_shared_pc_safety_gates.py` 两个 `[pc]` 分支改成走生产装配路径 `get_mode("hero_synthesis").build_machine(resolve_template_dir(TEMPLATES, "pc"), ...)`，仍然期望 `ValueError`（断言点名的就是 `rating_sss_list`）。
+- 新增 `test_shared_pc_routes.py::test_pc_hero_synthesis_is_refused_and_explained_to_the_user`：名单里没有它、`unavailable_note` 写清业务后果、模拟器侧仍为空串。
+- 新增 `test_shared_pc_remaining_routes.py::test_hero_synthesis_pc_normal_entry_is_refused_before_any_frame`：真实 `main.run_mode` 在装配期抛错，**零抓帧、零点击**。
+- `test_shared_pc_remaining_routes.py::test_hero_synthesis_default_verified_empty_scan` 只保留模拟器参数（PC 已不放行）。
+- `test_shared_pc_scenarios.py` 新增 `test_pc_hero_synthesis_is_refused_before_it_can_touch_a_frame`；原有两条「满刻印页 UNKNOWN / 普通英雄 NON_SSS」的判据回归保留，改用旧 PC 覆盖图口径（`TemplateDir(TEMPLATES, "pc")`）直接构造状态机 —— 它们钉的是**判据本身**，不再冒充生产入口。
+
+#### C. 五条战斗路线：回放装置加「等待型分段」
+
+**结论先行**：这不是产品缺陷，是**回放装置不支持「等待型页面」**。自动战斗页（自动已开）的正确合同就是「不点、只等」。
+
+**装置改动**（`tests/test_shared_pc_business_replay.py`）：
+
+- `Stage` 新增 `wait_captures: int = 0`：抓够 N 次就自动换下一帧；
+- 构造时断言「等待型分段不许声明窗口输入」（`wait_captures` 与 `events` 互斥）；
+- 跑到一半若在等待段收到 click / swipe / wheel / back，直接判失败并说明「等待型分段（合同=不点只等）」；
+- 只有**生产合同等于等待**的页面用它：自动战斗页、转场中间帧、结算/奖励等待；需要点击的页面一律照旧写 `events`。
+
+**逐条结果**：
+
+| 路线 | 本轮新增覆盖到哪一步 | 真实回执 | 终点 |
+| --- | --- | --- | --- |
+| `story` | 关卡入口 → 队伍 → 自动战斗（等待 3 帧）→ 奖励结算 → 通关 → 下一关入口 | 战斗监督正常返回、`completed_cycles=1`、日志「下一关入口」 | 下一关页 → 收尾回大厅 |
+| `repeat` | 队伍 → 开战 → 自动战斗（等待 3 帧）→ CLEAR → 结算 → 重开页 | 日志「完成一轮 cycles=1」 | 重开页（合同规定不回大厅） |
+| `expedition` | 自动战斗（等待 3 帧）→ 结算确认 → 胜利结算 → 远征列表 → 返回主页 | `业务完成 cycles=1` | 远征主页 → ESC 回大厅 |
+| `arena` | 队伍 → 开战 → 战斗（等待 3 帧）→ 结算（含胜负摘要） | `completed_cycles=1`、`outcome_summary` 含「胜」 | 对手列表 → 收尾回大厅 |
+| `tower` | 仍缺「点击自动战斗之后的自动战斗帧」 | — | 保留 skip，缺口见下 |
+
+`tower` 的缺口原文已改写：现有 `battle_manual_auto_icon_dead_zone.png` 只能产生**一次** `enable-auto-battle`；同一张静态帧既当「手动」又当「自动」等于伪造状态变化，所以 `card.png` / `result.png` 之前那一段仍然没有可输入的推进帧。
+
+**顺带补齐的两段**：
+
+- `knights_donation`：回放前面补上「大厅 → 快捷菜单 → 骑士团」两格生产导航（此前直接从骑士团主页起跑，等于跳过了「怎么进去」）。
+- `moonlight_theater`：新增有票主干 `list_free → prev-theater → enter-theater → watch-episode → advance-story ×2 → advance-clear → claim-reward → close-reward`，日志「完成第 1 幕」、`completed_cycles=1`、回大厅；无票取消路径原样保留。
+
+#### D. 文档订正与本轮自身的口径修正
+
+- §18.5 / §18.6 的装备制作回执由「已制作 10 件报丧妖·戒指」改为代码实际断言的「已制作 10 件**双足飞龙·武器**」。
+- §18.6 里 `repeat` 那行「尚无新增双端真实窗口回放」已过时：本轮补了 `test_repeat_default_battle_to_replay_receipt`（双端），状态页与矩阵同步。
+- 成就正常入口回放原先「按抓帧次数换帧」，与另外两套输入驱动装置不一致，本轮统一为输入驱动。
+- §18.6 里 `hero_synthesis` 的「PC 能跑到空扫描」不再成立，改判为 PC 不可用（见 B）。
+
+**B 的连带修复（第一次全量跑出来的两盏红灯，均已修）**：
+
+1. `packaging/entry.py::_self_check` 的「路线模板加载」原来按「两个后端都查」遍历，`hero_synthesis[pc]` 装配失败被记成产物缺图。改为与界面同一份名单：**PC 未放行的路线不查 PC 装配**（`PC_READY_ROUTES`），并在明细里写「跳过 N 条 PC 未放行路线」。这与该函数原有的「暂停路线不查」是同一条口径：设计上跑不了 ≠ 产物缺陷。
+2. `tests/test_project_layout.py::test_epic7_repeat_fixture_set_exists` 是同期 `fodder → repeat` 改名漏登记：`main_story_clear.png` / `main_story_replay.png` 已被 `tests/test_epic7_repeat.py` 消费，但清点断言还是旧的 11 张。本轮补登记这两张（**不是新增图片**，文件本来就在工作区）。
+
+#### E. 仍然存在的缺口（不计作通过）
+
+| 缺口 | 具体缺什么 | 为什么不能用现有帧替代 |
+| --- | --- | --- |
+| 成就分类页视觉差异 | 分类 2/3/4 各自的真实页面帧 | 仓库只有一张转灰页；用它的像素变体只能证明切换次数与收工条件 |
+| `tower` 战斗段 | 点击自动战斗**之后**的自动战斗帧 | 现有帧是「手动」态；同一张帧既当手动又当自动等于伪造状态变化 |
+| `labyrinth_stone` 商店段 | 真实滚动后的序列帧（滚一次、换一批商品） | 现有 `shop_mostly_bought` 只能证明购买后售罄，无法证明三次滚动各自的页内变化 |
+| `shop_refresh` 购买闭环 | 当前客户端的誓约/神秘报价与确认页 | 共享 PC 确认弹窗仍为 UNKNOWN、无报价 ⇒ `live_transactions_verified=False`，保护保持开启 |
+| `hero_synthesis` 合成/传送 | 共享口径下的合成结果与传送确认帧 | PC 已改判不可用；模拟器侧仍只有空扫描 |
+
+#### F. 一条路线一行矩阵（2026-12-01 现状，替代 §18.6 中同名列的旧口径）
+
+| 路线 | 实际覆盖到哪一步 | 双端节点 | 回执与终点 | 剩余缺口 |
+| --- | --- | --- | --- | --- |
+| `story` | 关卡入口 → 队伍 → 自动战斗（等待）→ 奖励结算 → 通关 → 下一关 | `test_story_default_battle_to_reward_and_next_stage`、`test_story_default_resume_completion_receipt` | 战斗监督正常返回、`completed_cycles=1`、「下一关入口」、回大厅 | 无（本轮从「只看终止页」推进到完整战斗段） |
+| `repeat` | 队伍 → 开战 → 自动战斗（等待）→ CLEAR → 结算 → 重开页 | `test_repeat_default_battle_to_replay_receipt` | 「完成一轮 cycles=1」、终点=重开页（合同规定不回大厅） | 无 |
+| `expedition` | 自动战斗（等待）→ 结算确认 → 胜利结算 → 远征列表 → 主页 | `test_expedition_default_battle_to_result_receipt` | 「业务完成 cycles=1」、ESC 回大厅 | 公开招募确认段（`public_confirm`）仍无共享帧，本轮未覆盖 |
+| `arena` | 队伍 → 开战 → 战斗（等待）→ 结算（含胜负摘要） | `test_arena_default_battle_to_result_receipt` | `completed_cycles=1`、`outcome_summary` 含「胜」、回大厅 | 段位奖励 / 购旗分支沿用 C 组反例，未在战斗回放里串起来 |
+| `tower` | 已征服入口 → 回大厅（原样保留） | `test_tower_default_conquered_terminal` | `completed_cycles=0`、`resource_exhausted=True` | 缺「点击自动战斗之后的自动战斗帧」，战斗→装置→结算整段仍空 |
+| `side_story` | 次数耗尽入口 → 回大厅 | `test_side_story_default_exhausted_entry_terminal` | `resource_exhausted=True` | 本期关卡推进、据点、BOSS 阶梯仍缺帧序 |
+| `moonlight_theater` | 有票：列表 → 观看 → 剧情 → CLEAR → 领奖 → 关弹窗 → 回大厅；无票：取消路径 | `test_moonlight_theater_default_free_ticket_watch_and_reward_receipt`、`..._no_ticket_cancel_and_closeout` | 「完成第 1 幕」、`completed_cycles=1`、回大厅 | 多幕连看与票耗尽收尾未覆盖 |
+| `labyrinth_stone` | 未武装弹窗只取消（C 组反例） | 双端明确 skip | 未购买、未传送 | 商店真实滚动序列帧 |
+| `activity_story` | 手动入口 → 两段剧情 → 已看完页 | `test_activity_story_default_manual_start` | `completed_cycles=1`、`resource_exhausted=True` | 已闭环（活动已结束） |
+| `achievement` | 大厅 → 快捷菜单 → 成就 → 领一次 → 关一次奖励 → 3 次分类切换 → DONE → 回大厅；接力版同口径 | `test_achievement_normal_lobby_entry_business_completion`、`test_achievement_business_completion_offline_replay`、`test_real_daily_combo_waits_for_lobby_before_next_route` | 3 次 `switch-class` 落点互不相同、`completed_cycles=1`、`note="领取成就奖励 1 次"`、回大厅 | 各分类页面的真实视觉差异（只有一张转灰页） |
+| `sanctuary` | 大厅 → 精灵之森 → 两行领取 → 回大厅 | `test_sanctuary_default_claim_receipts_and_closeout` | 「三行产出与照料均已处理」、`completed_cycles=1` | 其余行状态复用既有夹具 |
+| `knights_donation` | **大厅 → 快捷菜单 → 骑士团** → 请求支援 → 支援 → 周任务 → 回大厅 | `test_knights_donation_default_support_and_weekly_receipts` | 「逐行支援与每周任务奖励已处理」、`confirm-support` 恰好一次、`completed_cycles=1` | 不同里程碑奖励与支援额度读数变体 |
+| `world_boss` | 大厅 → 骑士团 → 两场首领战 → 回大厅 | `test_world_boss_default_two_battle_receipts`、`test_world_boss_default_two_battles_receipt_and_closeout` | 「完成首领战 2 场」、`resource_exhausted=True` | 无 |
+| `pet_adoption` | 快捷菜单 → 领养弹窗（付费页安全关闭）→ 用品商店滑到底 | `test_pet_adoption_default_no_purchase_receipt_and_closeout` | 「3/3 行在冷却或本周已购入」、未购买 | 付费领养分支默认不执行 |
+| `penguin_purchase` | 圣域 → 祭坛 → 数量拉满 → 购买 → 关弹窗 | `test_penguin_purchase_default_fifty_receipt_and_closeout` | 「已购入 50 只企鹅，共 1 轮」 | 红叶不足时的收尾 |
+| `craft_equipment` | 工坊 → 选装备/部位 → 数量 10 → 确认制作 | `test_craft_equipment_default_ten_item_receipt_and_closeout` | 「已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理」 | 资源不足与整理分支 |
+| `shop_refresh` | 未进 capture 就阻断 | C 组 `test_shared_pc_shop_refresh_blocks_before_any_input` 及行/报价/回执反例 | 零 capture、零点击、零购买 | 当前客户端誓约/神秘报价与确认页 |
+| `hero_synthesis` | 模拟器：进列表 → 开关筛选 → 扫描到末尾；PC：装配期拒绝 | `test_hero_synthesis_default_verified_empty_scan[emulator]`、`test_hero_synthesis_pc_normal_entry_is_refused_before_any_frame`、`test_pc_hero_synthesis_is_refused_before_it_can_touch_a_frame` | 模拟器 `completed_cycles=1`、无 `confirm_synthesis`/`confirm_transmit`；PC 零抓帧零点击 | 真实合成/传送回执；PC 满 SSS 判据图（共享素材里没有） |
+| `community` / `story_star` / `survivor` | 按原口径排除 / 置灰 / 活动已结束 | — | — | 不变 |
+
+#### G. 自检结果（2026-12-01，均从 `D:/AI/codex/auto_game` 执行，全部使用新 `--basetemp`）
+
+| 检查 | 命令范围 | 实际结果 | 退出码 |
+| --- | --- | --- | --- |
+| Ruff | `python -m ruff check auto_game_unified` | `All checks passed!` | 0 |
+| compileall | `python -m compileall -q auto_game_unified` | 通过（无输出） | 0 |
+| `git diff --check` | 工作区全部改动 | 通过（仅 LF/CRLF 提示，非空白错误） | 0 |
+| 定向：成就三处回放 + 每日组合 | `test_shared_pc_scenarios.py`、`test_shared_pc_daily_combo.py` | 18 passed | 0 |
+| 定向：五条战斗路线与其余路线回放 | `test_shared_pc_business_replay.py`、`test_shared_pc_remaining_routes.py` | 40 passed, 4 skipped（900.42s） | 0 |
+| 定向：英雄合成与安全门 | `test_shared_pc_safety_gates.py`、`test_shared_pc_routes.py`、`test_hero_synthesis*.py`、`test_battle_safety_invariants.py`、`test_global_popups*.py`、`test_knights_donation.py`、`test_status_doc.py`、`test_desktop_catalog.py`、`test_ui_copy_style.py` | 639 passed, 123 subtests passed | 0 |
+| 全量 | 见下（`--basetemp=/d/Cache/Temp/agt-full-20261201a`） | 待填 | 待填 |

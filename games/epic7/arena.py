@@ -1137,6 +1137,15 @@ class ArenaStateMachine:
                 and self._visible(screen, "friendship_ticket_offer")
                 and self._visible(screen, "ticket_purchase_button")
             )
+        if action.name == "switch-to-normal-battle":
+            # 切换前后都还是「队伍页」，不能拿页名当回执：只有 QUICK 消失、
+            # 普通「战斗开始」可见才算这一下真的生效，否则原地重复点切换控件。
+            normal_start = self._locate(screen, "battle_start")
+            return observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            ).mode is PreBattleMode.QUICK
         if action.name == "refresh-opponents":
             return self.is_in_state(screen, ArenaState.LIST) and all(
                 value is False for value in self.opponent_availability(screen)
@@ -1167,6 +1176,19 @@ class ArenaStateMachine:
                 screen, "purchase_title"
             ) or self._visible(screen, "purchase_cancel"):
                 return None
+        if action.name == "switch-to-normal-battle":
+            normal_start = self._locate(screen, "battle_start")
+            pre_battle = observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            )
+            if pre_battle.mode is PreBattleMode.NORMAL and normal_start is not None:
+                return ArenaState.TEAM
+            # 切换控件偶尔直接把这一局带进战斗；照常监督，但授权保持关闭。
+            if self.is_in_state(screen, ArenaState.BATTLE):
+                return ArenaState.BATTLE
+            return None
         if action.name == "claim-weekly-reward":
             return (
                 ArenaState.LIST
@@ -1499,11 +1521,12 @@ class ArenaStateMachine:
                 and pre_battle.switch_point is not None
             ):
                 return Action(
-                    name="battle-start",
+                    name="switch-to-normal-battle",
                     point=pre_battle.switch_point,
                     source_state=ArenaState.TEAM,
-                    target_states=(ArenaState.BATTLE,),
-                    reason="快速战斗覆盖普通按钮，交由战斗监督切换",
+                    target_states=(ArenaState.TEAM, ArenaState.BATTLE),
+                    starts_battle=False,
+                    reason="快速战斗覆盖普通按钮，先切换到普通战斗，不产生开战授权",
                 )
 
         if (
@@ -1782,8 +1805,8 @@ def detect_resume_point(
       （双锚点实测 0.9993 / 1.0000），此前只是没接进接力链。
 
     **局内**用 ``battle_scene_visible`` 认（实测 197 张夹具命中 20 张：19 张是真局内，
-    含主线/远征/狗粮；1 张误报 ``epic7_fodder/replay.png`` —— 战后结算页走兜底分支被判成
-    局内。它不影响已接力的四条路线，但做狗粮接力前必须先解决）。注意这个判据分不出
+    含主线/远征/重复刷图；1 张误报 ``epic7_repeat/replay.png`` —— 战后结算页走兜底分支被判成
+    局内。重复刷图已用「重开页先于局内」的判据顺序自行解决，见 `repeat.py`）。注意这个判据分不出
     「这是哪条路线的战斗」—— 停在别的路线战斗里启动竞技场，也会先把这一局监督完
     **再原地接着往下走**（2026-09-26 之前是「监督完再回大厅重新导航」，那条恢复通道
     已随用户「回家就是结束」的拍板整段删除）；这比老流程好：老流程在局内会一直卡在
@@ -2300,11 +2323,8 @@ class ArenaRunner(TransactionalRunnerBase):
             "模式=竞技场 开局=接力 页面=战斗中 "
             "动作=交由战斗监督等待结算 说明=本局非本进程开启"
         )
-        self._run_committed_battle(
-            cycle=self.machine.completed_cycles + 1,
-            # 本局不是本进程点开的 ⇒ 只监督，不给开战确认授权。
-            authorize_battle_confirm=False,
-        )
+        # 本局不是本进程点开的 ⇒ 只监督，不给开战确认授权。
+        self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
 
     def run(self, max_cycles: int | None = None) -> int:
         state_started = self.now()
@@ -2416,10 +2436,16 @@ class ArenaRunner(TransactionalRunnerBase):
                 return self.machine.completed_cycles
 
             if action.name == "battle-start":
-                self.runtime.click(action.point, action.name)
-                self._run_committed_battle(
-                    cycle=self.machine.completed_cycles + 1,
-                )
+                # 真正的普通开战输入：点之前开窗，转场（含确认弹窗）和整场监督
+                # 都由这一份授权覆盖；切换控件走下面的 `_execute_transition`。
+                self._note_battle_window(True)
+                try:
+                    self.runtime.click(action.point, action.name)
+                    self._run_committed_battle(
+                        cycle=self.machine.completed_cycles + 1,
+                    )
+                finally:
+                    self._note_battle_window(False)
                 state_started = self.now()
                 stable.reset()
                 conclusion_gate.reset()
@@ -2475,6 +2501,11 @@ class ArenaRunner(TransactionalRunnerBase):
 
             self._current_action = action
             self._execute_transition(action)
+            if (
+                action.name == "switch-to-normal-battle"
+                and self.machine.state is ArenaState.BATTLE
+            ):
+                self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
             if self.machine.completed_cycles > cycles_before:
                 self.runtime.log(
                     f"模式=竞技场 轮次={self.machine.completed_cycles} "

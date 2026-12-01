@@ -4,6 +4,7 @@ import unittest
 
 import cv2
 import numpy as np
+import pytest
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.matcher import find_best_template, find_template
@@ -46,7 +47,7 @@ def story_fixture(name: str):
 
 
 def fodder_fixture(name: str):
-    path = ROOT / "tests" / "fixtures" / "epic7_fodder" / f"{name}.png"
+    path = ROOT / "tests" / "fixtures" / "epic7_repeat" / f"{name}.png"
     return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
 
 
@@ -3425,30 +3426,6 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
 
         self.assertNotEqual("fodder_stage", navigator.observe(without_title).name)
 
-    def test_fodder_navigation_uses_verified_four_step_route(self):
-        clicks: list[tuple[int, int]] = []
-        navigator = self.navigator(
-            [
-                fodder_fixture("side_story"), fodder_fixture("side_story"),
-                fodder_fixture("special_book"), fodder_fixture("special_book"),
-                fodder_fixture("episode_detail"), fodder_fixture("episode_detail"),
-                fodder_fixture("stage_3_7"), fodder_fixture("stage_3_7"),
-            ],
-            clicks=clicks,
-        )
-
-        navigator.navigate("fodder", lobby_screen=fixture("lobby_fodder"))
-
-        self.assertEqual(4, len(clicks))
-        self.assertTrue(1700 <= clicks[0][0] <= 1915)
-        self.assertTrue(380 <= clicks[0][1] <= 500)
-        self.assertTrue(1520 <= clicks[1][0] <= 1905)
-        self.assertTrue(900 <= clicks[1][1] <= 1010)
-        self.assertTrue(790 <= clicks[2][0] <= 1290)
-        self.assertTrue(995 <= clicks[2][1] <= 1105)
-        self.assertTrue(1390 <= clicks[3][0] <= 1890)
-        self.assertTrue(990 <= clicks[3][1] <= 1105)
-
     def test_black_frames_never_trigger_click_or_back(self):
         import numpy as np
 
@@ -3842,3 +3819,69 @@ def test_shared_backend_lobby_entry_points_agree_on_existing_layouts():
         assert navigator.observe(covered).name == "quick_menu"
         assert navigator._locate(covered, "lobby_side_story") is None
         assert navigator._locate(covered, "lobby_battle") is None
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(
+    ("anchor", "targets", "label", "group", "name", "expected_center"),
+    [
+        (
+            "lobby_side_story",
+            ("fodder_side_story",),
+            "进入支线故事",
+            "epic7_repeat",
+            "side_story",
+            (1808, 440),
+        ),
+        (
+            "lobby_battle",
+            ("battle_menu", "season_menu", "battle_other_menu"),
+            "进入战斗菜单",
+            "epic7_navigation",
+            "battle_menu_third_tab_20261012",
+            (1819, 537),
+        ),
+        (
+            "lobby_sanctuary",
+            ("sanctuary_home",),
+            "进入圣域",
+            "epic7_sanctuary",
+            "home",
+            (85, 339),
+        ),
+    ],
+)
+def test_shared_lobby_entries_emit_the_verified_click_and_confirm_target(
+    backend, anchor, targets, label, group, name, expected_center
+):
+    """大厅三入口按实际发出的点击和目标页验收，不只是锚点分数。"""
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    def load(group_name: str, fixture_name: str):
+        path = ROOT / "tests" / "fixtures" / group_name / f"{fixture_name}.png"
+        image = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+        return image[:1132, :1982]
+
+    lobby = fixture("lobby")
+    target_frame = load(group, name)
+    images = iter([target_frame] * 12)
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    root = resolve_template_dir(TEMPLATES, backend)
+    navigator = Epic7Navigator(
+        build_navigation_templates(root),
+        Runtime(lambda: next(images, target_frame), clicks.append, emit=logs.append),
+        sleep=lambda _: None,
+        transition_frames=12,
+        template_root=root,
+    )
+
+    result = navigator._transition(
+        "lobby", targets, anchor, label, source_screen=lobby
+    )
+
+    assert len(clicks) == 1, clicks
+    assert all(abs(actual - expected) <= 8 for actual, expected in
+               zip(clicks[0], expected_center, strict=True)), (backend, anchor, clicks)
+    assert navigator.observe(result).name in targets
+    assert any("状态=转场确认" in line for line in logs), logs

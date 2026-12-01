@@ -48,11 +48,15 @@ EXPECTED_DESCRIPTIONS = {
         "· 装置三选一时固定选择中间选项\n"
         "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量"
     ),
-    "fodder": (
-        "自动重复挑战「特别的时间之书」3-7 关卡，获取养成资源。\n"
-        "· 固定挑战 3-7 关卡\n"
-        "· 次数为重复挑战的轮数\n"
-        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量"
+    "repeat": (
+        "对已解锁的关卡执行重复挑战，适用于狗粮、催化剂副本、精灵祭坛、讨伐等可原地重开的关卡。\n"
+        "· 固定使用当前关卡与当前队伍，不切换副本、难度或队伍\n"
+        "· 次数为连续挑战的轮数\n"
+        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量\n"
+        "注意事项\n"
+        "· 需提前进入关卡，停留在选择辅助队伍或队伍编成页面\n"
+        "· 运行结束后停留在重开页面，不返回大厅\n"
+        "· 仅支持单独运行，不可与其他任务组合执行"
     ),
     "side_story": (
         "自动完成当前开启的常驻支线故事，包括以下内容：\n"
@@ -157,10 +161,10 @@ EXPECTED_GROUPS = {
         "· 部分任务涉及大量资源消耗或不可逆操作，运行前需确认相关设置"
     ),
     "赛季": "随赛季或周期刷新的游戏玩法，可根据当前完成进度及资源需求选择执行。",
-    "活动": (
-        "针对游戏限时活动提供的自动化功能，具体内容随活动更新。\n"
-        "· 需提前进入对应的活动页面\n"
-        "· 每次仅可运行一项活动任务，不可与其他任务组合执行"
+    "单独": (
+        "需人工将游戏停留在指定页面后单独执行的任务，具体内容随游戏内容更新。\n"
+        "· 需提前进入对应页面\n"
+        "· 每次仅可运行一项任务，不可与其他任务组合执行"
     ),
 }
 
@@ -198,8 +202,8 @@ def test_emphasis_points_at_phrases_that_are_actually_present():
         "出售及萃取不可撤销，需提前确认游戏内的「快速选择」规则",
     )
     assert catalog.ROUTE_EMPHASIS["survivor"] == ("当前活动已结束，暂不可使用",)
-    assert catalog.GROUP_EMPHASIS["活动"] == (
-        "每次仅可运行一项活动任务，不可与其他任务组合执行",
+    assert catalog.GROUP_EMPHASIS["单独"] == (
+        "每次仅可运行一项任务，不可与其他任务组合执行",
     )
     for mode, phrases in catalog.ROUTE_EMPHASIS.items():
         text = catalog.route_by_name(mode).description
@@ -273,7 +277,7 @@ EXPECTED_OPTIONS = {
 }
 
 STAMINA_MODES = (
-    "story", "story_star", "fodder", "world_boss", "side_story", "tower",
+    "story", "story_star", "repeat", "world_boss", "side_story", "tower",
 )
 
 

@@ -62,7 +62,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             ("epic7_story", "battle_auto_on_live_20260809"),
             ("epic7_arena", "battle"),
             ("epic7_expedition", "battle"),
-            ("epic7_fodder", "battle"),
+            ("epic7_repeat", "battle"),
         ):
             with self.subTest(group=group, name=name):
                 self.assertTrue(
@@ -77,7 +77,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             ("epic7_arena", "quick_battle_selected_live_20260826"),
             ("epic7_arena", "result"),
             ("epic7_story", "team"),
-            ("epic7_fodder", "team"),
+            ("epic7_repeat", "team"),
             ("epic7_expedition", "team"),
         ):
             with self.subTest(group=group, name=name):
@@ -161,12 +161,12 @@ class SharedBattleControlsTests(unittest.TestCase):
         """守住另一头：「有 1 格活人底座」不能变成「有 1 格就无脑算自动」。
 
         底座排没被确认（对齐圆不足 3 个）时，仍然要求颜色命中 >= 3 格。
-        epic7_fodder/special_book.png 是实测的反例：活 1 且只有 2 个对齐圆，
+        epic7_repeat/special_book.png 是实测的反例：活 1 且只有 2 个对齐圆，
         它是支线/活动书页面，不是战斗画面。
         """
         self.assertNotEqual(
             BattleControls.AUTO_CONTROLS,
-            observe_battle_controls(load_fixture("epic7_fodder", "special_book")),
+            observe_battle_controls(load_fixture("epic7_repeat", "special_book")),
         )
 
     def test_skill_animation_is_not_inferred_as_auto(self):

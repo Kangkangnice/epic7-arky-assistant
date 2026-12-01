@@ -239,16 +239,18 @@ if(!check)mkdirSync(join(dir,'assets'),{recursive:true});
 let count=0,failed=false;
 const maintenance='docs/maintenance';
 const sources=[{file:join(dir,'common.md'),name:'common'},...readdirSync(maintenance).filter(f=>f.endsWith('.md')).map(f=>({file:join(maintenance,f),name:f==='community_checkin.md'?'community':f.slice(0,-3)}))];
+// Git checkout can use CRLF on Windows; compare logical text, not checkout EOL.
+const readText=file=>readFileSync(file,'utf8').replace(/\r\n/g,'\n');
 const generated=new Set();
 for(const {file,name} of sources){
- const md=readFileSync(file,'utf8');let i=0;
+ const md=readText(file);let i=0;
  for(const match of md.matchAll(/```mermaid\n([\s\S]*?)```/g)){
   i++;count++;const filename=name+(name==='common'||name==='arena'&&i>1?'-'+i:'')+'.svg';
   const title=name==='common'?["自动战斗流程","资源补充流程","返回大厅","多任务连续执行"][i-1]:name==='arena'&&i===2?'竞技场补旗':md.split('\n')[0].replace(/^# /,'');
   if(generated.has(filename))throw Error('重复流程图：'+filename);
   generated.add(filename);
   const r=render(match[1],title),p=join(dir,'assets',filename);
-  if(check){try{if(readFileSync(p,'utf8')!==r.svg)throw Error('内容不同')}catch(e){console.error(p,e.message);failed=true;}}else writeFileSync(p,r.svg);
+  if(check){try{if(readText(p)!==r.svg)throw Error('内容不同')}catch(e){console.error(p,e.message);failed=true;}}else writeFileSync(p,r.svg);
   console.log(filename,r.stats);
  }
 }

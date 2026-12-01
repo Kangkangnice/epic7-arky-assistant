@@ -69,6 +69,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_hero_roster_check.py
 
+      - name: Flowchart source and SVG consistency
+        working-directory: ${{ github.workspace }}/auto_game_unified
+        run: node docs/flowcharts/render.mjs --check
+
       # HEAD^1 是 GitHub 合并检出中目标分支的提交；一次比较覆盖整个 PR。
       - name: Run PR regression
         if: github.event_name == 'pull_request'

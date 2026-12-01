@@ -27,20 +27,9 @@
 | 玩家能启动什么、能否接力、验到哪里 | [现状速查](docs/STATUS.md)。路线声明或验收状态变化时更新来源并重新生成。 |
 | 路线待修问题、缺少证据和下一步 | [待办与缺口](docs/TODO.md)。需要讨论、排期或分配责任人时关联 GitHub Issue。 |
 | 路线游戏逻辑与技术开发 | 每条路线只在 `docs/maintenance/` 保留一份现行手册，先写玩家可读的游戏逻辑、流程图与业务规则，再写技术契约、安全约束及源码回归入口。公共流程集中于 [公共业务流程](docs/flowcharts/common.md)，[任务总览](docs/flowcharts/README.md) 只索引。历史开发过程由 Git / PR 保存，未解决问题登记 TODO。 |
-| 怎么操作、怎么验收和怎么维护 | [文档阅读路线](docs/README.md)登记入口。同一主题原地更新，操作指南注明何时使用、何时复核。 |
+| 怎么操作、怎么验收和怎么维护 | [文档阅读路线](docs/README.md)登记入口。同一主题原地更新，操作指南注明 `topic`、`last_verified`、`review_when`，按变更范围复审；不维护逐页变更日志。 |
 | 改造的长期约束和取舍 | [现行架构决策](docs/README.md#第六部分-架构决策与参考材料)。草稿期可改正文，规则替换后在新决策注明旧编号，由 Git 保留旧文。 |
 | 进行中的现场交接 | [开发交接目录](docs/wip/)。记录状态、责任人、证据与下一步。合并后移除交接单，仍生效的结论写回对应来源。[交接模板](docs/wip/_TEMPLATE.md) |
 | 变更过程和公开版本说明 | Git 提交及 PR 记录过程、复核结果和未覆盖范围。GitHub Release 保存公开版本说明、工件校验值及支持范围。 |
 
 评审记录注明版本和证据来源，公开材料隐去账号、本机路径和其他个人信息。协作遵守[社区行为准则](CODE_OF_CONDUCT.md)。
-
-## 历史文档决策的去向
-
-旧正文可用 `git show <历史修订>:docs/decisions/<文件名>` 查阅。下表的历史修订保留原始范围。
-
-| 旧决策与 Git 来源 | 现行规则与实质变化 |
-| --- | --- |
-| 0004 文档分四个通道，`020a435:docs/decisions/0004-four-channels-for-docs.md` | 生成现状、长期决策、提交过程和本地经验仍有各自入口。变化包括补入进行中的交接与一主题一指南；过程由提交与 PR 保存，公开版本结论由 Release 保存，原先的仓库 CHANGELOG 已退出。索引和生成页门禁仍适用，决策草稿期可改正文。见[资料放在哪里](#资料放在哪里)与[文档索引](docs/README.md)。 |
-| 0005 进行中的交接，`020a435:docs/decisions/0005-handover-lives-in-docs-wip.md` | 保留 `docs/wip/`、必填元数据、目录统一入口和合并后移除。实质变化为现状生成页取消「在制品」自动汇总，改从文档索引查当前交接，从 TODO 查缺口和关闭条件。见[交接模板](docs/wip/_TEMPLATE.md)与[资料放在哪里](#资料放在哪里)。 |
-| 0008 每个操作主题一份指南，`6c43ffe:docs/decisions/0008-one-guide-per-topic.md` | 继续原地更新唯一主题，保留 `topic`、`last_verified`、`review_when` 及按改动范围复审。原来的每页更改记录及旧做法作废行改由 Git/PR 保留，指南只讲当前做法。见[资料放在哪里](#资料放在哪里)、[指南模板](docs/howto/_TEMPLATE.md)和[贡献指南](CONTRIBUTING.md#按改动选测试)。 |
-| 0010 开源治理，`e79606c:docs/decisions/0010-open-source-governance.md` | 核心约定延续。Issue 反馈、PR 审阅、决策与交接分别有入口，核心依赖边界与离线贡献保持。现行规则细化领域评审、实机分支与候选工件举证、分层检查和回退。见[从 Issue 到发布](#从-issue-到发布)、[架构边界](docs/ARCHITECTURE.md#分层边界)及[发布手册](docs/howto/release.md)。 |

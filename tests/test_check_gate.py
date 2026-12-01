@@ -146,9 +146,21 @@ class TargetedSelectionTests(unittest.TestCase):
     def test_tool_and_spec_overrides_are_reachable(self):
         picked, _reason, _warnings = check_module.plan_tests(
             ["tools/add_hero.py", "packaging/epic7_auto_assistant.spec"],
-            [*self.ALL_TESTS, "test_add_hero.py", "test_release_packaging.py"],
+            [*self.ALL_TESTS, "test_add_hero.py", "test_arky_packaging.py", "test_packaging_entry.py"],
         )
-        self.assertEqual(["test_add_hero.py", "test_release_packaging.py"], picked)
+        self.assertEqual(["test_add_hero.py", "test_arky_packaging.py", "test_packaging_entry.py"], picked)
+
+    def test_packaging_changes_select_real_repository_tests(self):
+        all_tests = sorted(path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+        expected = {"test_arky_packaging.py", "test_packaging_build_gate.py",
+                    "test_packaging_entry.py", "test_packaging_self_check.py"}
+        self.assertTrue(expected.issubset(all_tests))
+        for path in ("packaging/build.py", "packaging/entry.py", "packaging/epic7_auto_assistant.spec",
+                     "packaging/verify_release.py", "requirements.txt", "requirements-build.txt", "NOTICE.md"):
+            with self.subTest(path=path):
+                picked, _reason, warnings = check_module.plan_tests([path], all_tests)
+                self.assertTrue(expected.issubset(picked))
+                self.assertFalse(warnings)
 
     def test_fixture_folder_prefers_the_most_specific_route(self):
         picked, _reason, _warnings = check_module.plan_tests(
@@ -291,7 +303,7 @@ class TestLayerSelection(unittest.TestCase):
         for path in ("core/matcher.py", "games/epic7/pet_adoption.py",
                      "tests/conftest.py", "tests/fixtures/epic7_navigation/frame.png",
                      "tools/new_helper.py", ".github/workflows/tests.yml",
-                     "requirements.txt", "docs/manual_review/knights_donation/list.png",
+                     "requirements.txt", "requirements-build.txt", "docs/manual_review/knights_donation/list.png",
                      "games/epic7/templates/arena/heroes_pokedex/new_config.json"):
             with self.subTest(path=path):
                 picked, reason = plan_pr(["README.md", path])

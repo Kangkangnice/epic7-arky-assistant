@@ -1,28 +1,9 @@
 """「解锁缘分」全局弹窗扩展（包装 ``_find_popup`` 的轻量方案，双端通用）。
 
-为什么单独一个文件
-------------------
-2026-11-07 PC 主线 13:11 实跑：Episode 5 第 3 关通关后弹出「解锁缘分」通知窗
-（标题「解锁缘分」+ 英雄头像 + 「已与贝洛妮卡结下缘分」+ 金色 OK 按钮），
-整页盖住关卡入口 ⇒ 主线报 ``页面无进展：主线画面[跳过确认]未识别``，安全停止回家。
-2026-11-22 12:12 模拟器主线也撞到同一层（角色=尤娜）⇒ 扩展为双端通用。
-
-当初（2026-11-07）因「PC 移植不能动模拟器」的约束，判据、模板、装配都只放
-``templates/global/pc/`` + 本文件，走包装守卫的路径以复用其安全机制。现在双端都要，
-**保留这套轻量方案**，不再单独往 ``global_popups.py`` 加第 26 类（那要动多处写死的
-构造参数测试）。所以这里：
-
-* ``global_popups.py`` / ``story.py`` / ``arena.py`` / ``navigation.py`` 不改；
-* 新判据全在本文件；模板两端各一份（见下）；
-* ``main.py`` 双端都注入 ``install_pc_only_popups``（函数名是历史遗留，语义已通用）；
-* 注入方式是给 ``Epic7GlobalPopupGuard`` 的 ``_find_popup`` 套一层包装，
-  **复用原守卫的全部安全机制**（连续 2 帧同一弹窗才出手、点击预算、
-  间隔、熔断、存诊断、抛错），不复制第二套循环、不新增第二个数字。
-
-模板两端各一份：``templates/global/pc/`` 放 PC 字形图，``templates/global/`` 放
-模拟器字形图。中文标题在两端字形不同 —— PC 图打模拟器帧只有 0.6808（阈 0.82 不过），
-所以模拟器版标题按 2026-11-22 真机帧重裁。``TemplateDir`` 在 PC 下自动选 ``pc/`` 图、
-模拟器下回落共享图；OK 按钮图通用，共享层一份即可。
+当前双端都由 main.py 安装 ``install_pc_only_popups``（保留既有函数名）。
+包装 ``Epic7GlobalPopupGuard._find_popup``，复用连续两帧确认、点击预算、间隔、熔断、
+诊断与异常机制。正常入口共享模板；历史 PC 离线回放可用允许覆盖的 TemplateDir，
+不能把该回放策略当成线上默认。标题与 OK 必须同时命中，缺失则不发动作。
 
 判据（2026-11-07 全库取证，脚本 ``runtime_logs/_probe_1110_relationship_unlock.py``）
 ------------------------------------------------------------------------------
@@ -63,18 +44,14 @@ _OK_THRESHOLD = 0.85
 
 @dataclass(frozen=True)
 class RelationshipUnlockTemplates:
-    """「解锁缘分」弹窗（PC 专属）。
-
-    ``title`` = 排他锚点；``ok`` = 点击点。两个字段都允许 ``None``
-    —— 模拟器加载不到 ``pc/`` 图时就是全 ``None``，整层直接跳过。
-    """
+    """双端「解锁缘分」弹窗：title 判页，ok 定位；缺任一模板则不启用。"""
 
     title: np.ndarray | None
     ok: np.ndarray | None
 
 
 def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTemplates:
-    """按传入目录加载：PC 传 TemplateDir 自动选 pc/ 图，模拟器传普通 Path 用共享图。"""
+    """按传入目录策略加载；正常双端共享图，允许覆盖的离线 PC 目录可选 pc/ 图。"""
     title = template_dir / "relationship_unlock_title.png"
     ok = template_dir / "relationship_unlock_ok.png"
     if not (title.exists() and ok.exists()):
@@ -117,11 +94,9 @@ def install_pc_only_popups(
     guard: "Epic7GlobalPopupGuard",
     template_dir,
 ) -> "Epic7GlobalPopupGuard":
-    """把 PC 专属弹窗挂到既有守卫的判据链最前面，返回**同一个 guard 对象**。
+    """把双端缘分弹窗挂到既有守卫的判据链最前面，返回同一个 guard 对象。
 
-    ⚠️ 只在 ``main.py`` 的 ``is_pc(template_root)`` 分支调用。模拟器下：
-    ① 这个函数根本不会被调用；② 即便调用，两张 ``pc/`` 图不存在 ⇒
-    立即 ``return guard``，守卫的 ``_find_popup`` 原封不动。
+    缺模板时返回原守卫；同一守卫只安装一次。
 
     包装的是 ``_find_popup`` 而不是 ``__call__``：前者只回答「现在是哪层弹窗、
     点哪、叫什么、失败怎么报」，后者负责连续两帧确认 / 点击预算 / 熔断 / 存诊断。

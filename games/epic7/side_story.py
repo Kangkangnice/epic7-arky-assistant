@@ -2594,15 +2594,15 @@ _OCR_ENGINE: Any = None
 def _ocr_engine() -> Any:
     """懒加载 OCR 引擎（首次约 1~2 秒建模型；之后复用同一个实例）。
 
-    ⚠️ 依赖是可选的：没装 `rapidocr-onnxruntime` 就返回 None，
-    调用方按"这次读不到"处理，主流程一个字节都不受影响。
+    `rapidocr-onnxruntime` 是运行依赖；导入失败返回 None，
+    调用方按"这次读不到"处理，不伪造倒计时。
     """
 
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
         try:
             from rapidocr_onnxruntime import RapidOCR
-        except Exception:  # noqa: BLE001 - 可选依赖，缺了就退化成"读不到"
+        except Exception:  # noqa: BLE001 - 导入失败退化成"读不到"
             return None
         # 已在调用方把 480×90 裁片放大两倍。宽裁片再按默认短边补到 736
         # 会让检测张量膨胀数倍，而这里的字已经达到实拍回放验证过的尺寸。

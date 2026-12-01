@@ -147,6 +147,58 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/navigation.py", ("docs/STATUS.md", "docs/TRANSITION_CONTRACTS.md")),
     ("games/epic7/hero_synthesis.py", ("docs/maintenance/hero_synthesis.md",)),
     ("games/epic7/arena.py", ("docs/maintenance/arena.md",)),
+    ("games/epic7/arena_points.py", (
+        "docs/maintenance/arena.md",
+    )),
+    ("games/epic7/community_numbers.py", (
+        "docs/maintenance/community_checkin.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/activity_column.py", (
+        "docs/maintenance/community_checkin.md",
+    )),
+    ("games/epic7/hero_transition.py", (
+        "docs/maintenance/hero_synthesis.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/hero_vision", (
+        "docs/maintenance/hero_synthesis.md",
+    )),
+    ("games/epic7/knights_support_digits.py", (
+        "docs/maintenance/knights_donation.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/global_popups_pc.py", (
+        "docs/ARCHITECTURE.md",
+        "docs/TRANSITION_CONTRACTS.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/evidence/pre_battle.py", (
+        "docs/flowcharts/common.md",
+        "docs/TRANSITION_CONTRACTS.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/route_options.py", (
+        "docs/USER_GUIDE.md",
+        "docs/SAFETY_MATRIX.md",
+        "docs/maintenance/arena.md",
+        "docs/maintenance/story.md",
+        "docs/maintenance/story_star.md",
+        "docs/maintenance/repeat.md",
+        "docs/maintenance/world_boss.md",
+        "docs/maintenance/side_story.md",
+        "docs/maintenance/shop_refresh.md",
+        "docs/maintenance/labyrinth_stone.md",
+        "docs/maintenance/community_checkin.md",
+        "docs/maintenance/tower.md",
+        "docs/maintenance/pet_adoption.md",
+        "docs/maintenance/craft_equipment.md",
+    )),
+    ("requirements.txt", (
+        "CONTRIBUTING.md",
+        "docs/howto/release.md",
+        "NOTICE.md",
+    )),
     ("games/epic7/shop_refresh.py", ("docs/maintenance/shop_refresh.md",)),
     ("games/epic7/story.py", ("docs/maintenance/story.md",)),
     ("games/epic7/story_star", ("docs/maintenance/story_star.md",)),

@@ -21,9 +21,8 @@
 
 读不出的那一行返回 ``None``，**不拿 0 顶替**。调用方按「这一行不参与排序」处理；
 三行都读不出时整条偏好本轮不生效，并在动作依据里写明原因。
-非可选：OCR 是可选依赖（``rapidocr-onnxruntime``），没装就整段返回 ``None``，
-主流程一个字节都不受影响 —— 与支线倒计时（``side_story.read_period_countdown``）
-同一套写法。
+``rapidocr-onnxruntime`` 已列入项目运行依赖；若导入失败，本模块返回空读数，
+调用方按「本轮积分偏好不生效」处理，而不是把未知积分当作零。
 """
 
 from __future__ import annotations
@@ -51,13 +50,13 @@ _OCR_ENGINE: Any = None
 def _ocr_engine() -> Any:
     """懒加载 OCR 引擎（首次建模型约 1~2 秒，之后复用同一实例）。
 
-    可选依赖：没装 ``rapidocr-onnxruntime`` 就返回 None，调用方按「这次读不到」处理。
+    运行依赖导入失败时返回 None，调用方按「这次读不到」处理。
     """
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
         try:
             from rapidocr_onnxruntime import RapidOCR
-        except Exception:  # noqa: BLE001 - 可选依赖，缺了就退化成「读不到」
+        except Exception:  # noqa: BLE001 - 导入失败退化成「读不到」
             return None
         # 调用方已放大积分裁片。避免检测器按短边再次放大整块画面。
         # RapidOCR 1.2.3 要求检测器参数同时指定模型路径，None 表示用内置模型。

@@ -7,7 +7,7 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.1.1"
+PRODUCT_VERSION = "0.1.2"
 
 # ── 「每日任务」面板里的四个分组（2026-10-18「按需」单独成组；2026-11-30「活动」改名「单独」）──
 #

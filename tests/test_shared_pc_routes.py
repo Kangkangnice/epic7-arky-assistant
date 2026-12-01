@@ -64,6 +64,7 @@ def assembly(monkeypatch):
             max_cycles=1,
             start_state=spec.default_state,
             window_backend="pc",
+            sleep=lambda _seconds: None,
         )
 
     return assemble, image_reads, runtime, enter_mode, runner_type, closeout
@@ -131,12 +132,14 @@ def test_shared_routes_cover_the_pc_task_center_catalog():
     }
 
 
-def test_pc_hero_synthesis_is_refused_and_explained_to_the_user():
-    """英雄合成在 PC 上不可用：名单里没有它，说明里写清业务后果。"""
+def test_pc_hero_synthesis_is_selectable_and_needs_no_pc_only_notes():
+    """2026-12-01 起英雄合成在 PC 上放开：名单里有它，界面不再写「不可用」。
+
+    放开的安全边界在分类层：PC 没有列表页满 SSS 判据时一律返回未知并收工，
+    不会退化成「按普通英雄合成」。
+    """
     from auto_game_unified.desktop.catalog import PC_READY_ROUTES, unavailable_note
 
-    assert "hero_synthesis" not in PC_READY_ROUTES
-    note = unavailable_note("hero_synthesis", "pc")
-    assert "满 SSS" in note
-    # 模拟器侧不受影响。
+    assert "hero_synthesis" in PC_READY_ROUTES
+    assert unavailable_note("hero_synthesis", "pc") == ""
     assert unavailable_note("hero_synthesis", "emulator") == ""

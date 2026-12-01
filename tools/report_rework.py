@@ -93,7 +93,6 @@ def route_hits(path: str) -> list[str]:
             f"games/epic7/{name}.py",
             f"games/epic7/{name}_",
             f"templates/{template}/",
-            f"templates/pc/{template}/",
             f"fixtures/epic7_{template}",
             f"test_epic7_{name}",
             f"test_{name}",
@@ -189,7 +188,6 @@ def behaviour_prefixes(name: str) -> tuple[str, ...]:
         f"games/epic7/{name}.py",
         f"games/epic7/{name}_",
         f"games/epic7/templates/{template}/",
-        f"games/epic7/templates/pc/{template}/",
     )
 
 

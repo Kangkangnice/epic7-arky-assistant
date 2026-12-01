@@ -427,8 +427,8 @@ class StoryTemplates:
     # 2026-11-04 加：PC 端「完成故事」弹窗的底部「点击关闭」标签。**只作点击目标、
     # 不参与判据**（判据只看 ``complete`` 文案）。PC 端弹窗布局与模拟器不同，``complete``
     # 模板中心落在奖励图标上、点了没反应；改用这枚标签的真实位置才点得动。
-    # ⚠️ 可选：模拟器没有这枚 PC 覆盖图 ⇒ 载入为 ``None``，``_action_point`` 原样回落
-    # ``match.center``（模拟器零改动）。
+    # 这枚图在共享层（``templates/story/complete_close.png``），两端共用；
+    # 文件缺失时才回落 ``match.center``。
     complete_close: Optional[np.ndarray] = None
     # 战斗 FAILED 结算页判据。**PC-only，且复用月塔那张图**（同一套战败 UI，
     # 不另存第二份）。模拟器为 None ⇒ 整条 FAILED 分支不启用，行为零改动。
@@ -457,11 +457,10 @@ def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
 
 
 def _load_complete_close(template_dir) -> Optional[np.ndarray]:
-    """PC 端「点击关闭」标签：覆盖图存在才载入，否则返回 ``None``。
+    """「点击关闭」标签：文件存在才载入，否则返回 ``None``。
 
-    模拟器没有这枚 PC 覆盖图，于是 ``complete`` 动作的点击点原样回落
-    ``match.center``（模拟器零改动）。``template_dir`` 可能是 ``TemplateDir``
-    （PC 后端会指到 ``story/pc/complete_close.png``），``.is_file()`` 两种都适用。
+    图在共享层，两端共用；文件缺失时 ``complete`` 动作的点击点回落 ``match.center``。
+    ``template_dir`` 可能是 ``TemplateDir``，``.is_file()`` 两种都适用。
     """
     candidate = template_dir / "complete_close.png"
     if not Path(candidate).is_file():
@@ -520,7 +519,7 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         complete=load_template(str(template_dir / "complete.png")),
         bonus_reward=load_template(str(template_dir / "bonus_reward.png")),
         next_stage=load_template(str(template_dir / "next_stage.png")),
-        # 「点击关闭」标签：PC 覆盖图存在才载入，否则 ``None``（模拟器回落旧点）。
+        # 「点击关闭」标签：文件存在才载入，否则 ``None``；两端共用同一张共享图。
         complete_close=_load_complete_close(template_dir),
         # 战败结算页：PC 复用月塔的 FAILED 图；模拟器为 None，整条分支不启用。
         battle_failed=_load_battle_failed(template_dir),
@@ -1143,8 +1142,7 @@ class StoryStateMachine:
         # ``complete`` 模板中心（奖励图标）上，PC 客户端不认这一下，连点 4 次不推进。
         # 改为优先点弹窗底部「点击关闭」标签的真实位置；这枚标签**只决定点哪，
         # 不参与判据**（判据仍只看 ``complete``），与 global_popups 的既有模式一致。
-        # 找不到标签（或模拟器没有 PC 覆盖图）就原样回落 ``match.center`` ——
-        # 模拟器行为零改动。
+        # 找不到标签就原样回落 ``match.center``。
         if name == "complete" and self.templates.complete_close is not None:
             close = self._locate(screen, "complete_close")
             if close is not None:

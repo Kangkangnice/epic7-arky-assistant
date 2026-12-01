@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_RAW,
     Match,
     best_match,
     find_template,
@@ -23,6 +24,7 @@ from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
 )
 from auto_game_unified.games.epic7.hero_transition import SafetyClass
+from auto_game_unified.games.epic7.shared_text import find_exact_text
 
 
 # ---- 视觉常量（唯一来源；HeroSynthStateMachine 里是别名）----
@@ -261,16 +263,41 @@ class HeroVisionMixin:
         # ``imprint_button_saturation`` 量到的是这条提示条（157），而共享评级图在
         # 这一帧只有 0.19 ⇒ 旧逻辑把**满刻印英雄判成 NON_SSS**（= 可以当材料）。
         # 不是列表页就当作「等级读不出来」，停在 UNKNOWN。
+        # 2026-12-01：PC 上没有列表页「满 SSS」那张 PC 专用图（随 PC 素材整体清理删除），
+        # 改用共享 ``rating_sss`` 直接量列表页那块徽章：模拟器正例 0.9999、
+        # 模拟器/PC 的普通英雄都只有 0.36~0.37。分档处理：
+        #   ≥ 阈 0.90  ⇒ SSS
+        #   0.55~0.90   ⇒ 像是有徽章但拿不准 ⇒ 未知（停下，不合成）
+        #   < 0.55      ⇒ 没有徽章，按原有按钮饱和度逻辑判普通英雄
+        score = self._rating_score(screen)
+        if score >= self._threshold("rating_sss"):
+            return SafetyClass.SSS
+        if score >= 0.55:
+            return SafetyClass.UNKNOWN
         if not self._hero_info_tab_selected(screen):
             return SafetyClass.UNKNOWN
-        if self._is_max_rating(screen):
-            return SafetyClass.SSS
         if (
             imprint_button_saturation(screen)
             >= self._NON_SSS_BUTTON_SATURATION_MIN
         ):
             return SafetyClass.NON_SSS
         return SafetyClass.UNKNOWN
+
+    def _rating_score(self, screen: np.ndarray) -> float:
+        """列表/刻印页上「满 SSS 徽章」的原始分数（不套阈值，供分档用）。
+
+        只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
+        （连普通英雄都判成 SSS），实测后弃用。
+        """
+        match = find_template(
+            screen,
+            self.templates.rating_sss,
+            -1.0,
+            region=self._region("rating_sss"),
+            reference_size=self._REFERENCE_SIZE,
+            mode=MATCH_MODE_RAW,
+        )
+        return 0.0 if match is None else float(match.score)
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红
@@ -710,10 +737,29 @@ class HeroVisionMixin:
 
     def _transmit_page_ready(self, screen: np.ndarray) -> bool:
         return bool(
-            self._locate(screen, "auto_select_label")
+            self._auto_select_visible(screen)
             and self._transmit_target_card(screen) is not None
             and self._transmit_grid_present(screen)
             and self._transmit_green_present(screen)
+        )
+
+    def _auto_select_visible(self, screen: np.ndarray) -> bool:
+        """传送页的「自动选择」标签：先比图，认不出再读字。
+
+        2026-12-01：PC 上这张标签的模板只有 0.6953（阈 0.85），点完「传送」会一直等到
+        转场超时。同一块区域的文字两端都读得出「自动选择」0.80，所以用共享 OCR 兜底，
+        不新增任何图片。
+        """
+        if self._locate(screen, "auto_select_label") is not None:
+            return True
+        return (
+            find_exact_text(
+                screen,
+                self._region("auto_select_label"),
+                "自动选择",
+                self._REFERENCE_SIZE,
+            )
+            is not None
         )
 
     def _transmit_target_card(self, screen: np.ndarray) -> Optional[tuple[int, int, str]]:

@@ -176,8 +176,8 @@ class ProjectLayoutTests(unittest.TestCase):
             # 事实 —— 收尾的 `_dismiss_purchase_popup` 就是照它写的判据。
             "ticket_exhausted_popup.png",
             # 2026-11-01 PC 真机：旗帜打满时弹出的「购买旗帜」弹窗（新口径画布）。
-            # 共享模板在 PC 上认不出它 ⇒ 走 templates/pc/ 覆盖图；
-            # 正例帧供 `test_pc_ticket_popup_uses_pc_override_templates` 用。
+            # 该帧是当年 PC 覆盖图的正例；覆盖图已于 2026-12-01 删除，
+            # 现在只作为回放/回归的输入帧保留。
             "ticket_purchase_popup_pc_live_20261101.png",
             # 同日 PC 真机结算页帧：当 PC 侧锚点的**反例**用（购买弹窗三锚点
             # 在它上面一律不得命中）。
@@ -195,7 +195,7 @@ class ProjectLayoutTests(unittest.TestCase):
             "rank_promotion_pc_live_20261103.png",
             # 2026-11-07 PC 真机：点「刷新对手」后弹出的「更新交战对手」确认窗。
             # ① 共享模板在 PC 上三个锚点全塌（0.6374/0.7967/0.7273，阈 0.90）
-            #    ⇒ 补 `templates/pc/arena_refresh_{title,free,confirm}.png`；
+            #    ⇒ 当年补过三张 PC 覆盖图（已删除）；
             # ② 它同时是「半透明遮罩把红色状态压没」的物证 —— 这一帧上
             #    `has_safe_opponent` 会返回 True，而刷新前日志写的是三名均不可挑战。
             # 供 `test_safe_list_waiter_never_accepts_a_list_while_popup_is_up` 用。

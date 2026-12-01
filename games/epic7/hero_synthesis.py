@@ -416,6 +416,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
             value = getattr(templates, anchor, None)
             # None = 没加载；空元组 = 候选图一张都没有。两者都是「判据不存在」。
             if value is None or (isinstance(value, tuple) and not value):
+                # 2026-12-01：列表页「满 SSS」判据图随 PC 素材清理删除。PC 上允许它缺席，
+                # 但分类会因此在列表页一律返回未知并收工（见 `_classify_current_hero`），
+                # 绝不会退化成「按普通英雄合成」。其余锚点仍然必需。
+                if anchor == "rating_sss_list" and templates.pc:
+                    continue
                 missing.append(anchor)
         if missing:
             raise ValueError(
@@ -808,7 +813,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         # 3. 确认弹窗（合成/传送共用的蓝色按钮）
         confirm = self._confirm_button(screen)
         if confirm is not None:
-            transmit_ctx = self._locate(screen, "auto_select_label") is not None
+            transmit_ctx = self._auto_select_visible(screen)
             if transmit_ctx or self.state.value.startswith("transmit"):
                 if (
                     self.transmit_phase
@@ -868,7 +873,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             or self.state is HeroSynthState.TRANSMIT_RETURNING
         ):
             self.state = HeroSynthState.TRANSMIT_RETURNING
-            if self._locate(screen, "auto_select_label"):
+            if self._auto_select_visible(screen):
                 self._confirm_page("传送选择")
                 back = self._back_point(screen)
                 if back is not None:
@@ -890,7 +895,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.state = HeroSynthState.HERO_LIST
 
         # 5. 传送选择界面：四个锚点齐全才算真正进入。
-        if self._locate(screen, "auto_select_label"):
+        if self._auto_select_visible(screen):
             if (
                 self.transmit_phase
                 not in (TransmitPhase.OPENING, TransmitPhase.SELECTING)

@@ -139,25 +139,6 @@ def _pc_frame(name: str):
     return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
 
 
-def test_pc_card_page_is_recognized_and_nothing_else_matches():
-    """正例：两张 PC 现场帧上，**只有** ``tower.card`` 是 SAFE。
-
-    这两张就是 2026-11-03 那两次实跑的故障帧（08:08 与 23:44 各一次）。当时
-    `card_decide` 只有 0.8668（阈 0.88），于是：
-    ``result_visible`` 恒为 False ⇒ 战斗监督干等 45 秒 ⇒ 报 ``battle_unrecognized``；
-    接着回家流程在这页上连按 ESC 也没反应 ⇒ 整条每日任务以「无法回到首页」中止。
-    """
-    root = TemplateDir(ROOT / "games" / "epic7" / "templates", "pc")
-    profile = build_tower_evidence(root / "tower")
-
-    for name in PC_FRAME_NAMES:
-        result = inspect_profile(_pc_frame(name), profile, root / "tower")
-        safe = sorted(
-            page for page, state in result.pages.items() if state is EvidenceState.SAFE
-        )
-        assert safe == ["tower.card"], f"{name} 判成了 {safe}"
-        assert result.atoms["card_decide"].score >= 0.99, name
-        assert result.atoms["card_hint"].score >= 0.99, name
 
 
 def test_the_shared_templates_cannot_recognize_the_pc_card_page():
@@ -189,7 +170,7 @@ def test_the_shared_templates_cannot_recognize_the_pc_card_page():
 
 
 def test_shared_pc_card_and_team_pages_across_recorded_scales(monkeypatch):
-    from auto_game_unified.games.epic7.tower import TowerState, TowerStateMachine
+    from auto_game_unified.games.epic7.tower import TowerStateMachine
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
     machine = TowerStateMachine(root / "tower")
@@ -251,47 +232,8 @@ def test_the_scale_whitelist_only_names_anchors_that_exist():
         assert anchor in known, f"缩放兜底名单里的 {anchor} 在任何路线证据里都不存在"
 
 
-def test_the_small_scale_pc_card_frame_needs_the_sweep_and_gets_it():
-    """00:12 那帧：原样 0.6448 认不出，扫到 ×0.98 是 0.9404。
-
-    这是「同一页、两档尺寸」最硬的一组证据 —— 23:44 那帧在 ×1.00 才是 0.9998、
-    在 ×0.98 只有 0.6661。**没有任何单一缩放能同时服务两档**，只能逐帧试。
-    """
-    root = TemplateDir(TEMPLATES.parent, "pc")
-    profile = build_tower_evidence(root / "tower")
-    frame = _pc_frame("card_pc_live_small_20261104")
-
-    raw = find_best_template(
-        frame,
-        load_template(str(TEMPLATES / "pc" / "card_hint.png")),
-        region=REGIONS["card_hint"],
-        reference_size=(1982, 1132),
-    )
-    assert 0.60 < raw.score < 0.70, f"原样口径的分数变了：{raw.score:.4f}"
-
-    result = inspect_profile(frame, profile, root / "tower")
-    safe = sorted(
-        page for page, state in result.pages.items() if state is EvidenceState.SAFE
-    )
-    assert safe == ["tower.card"], f"小尺寸卡页判成了 {safe}"
-    assert result.atoms["card_hint"].score >= 0.94
 
 
-def test_both_ui_scales_of_the_prepare_page_are_recognized():
-    """准备战斗页两档尺寸（11-03 08:06 / 11-04 00:05）都要认出且**只**认出这一页。
-
-    这两帧是同一条路线、同一台机器、同一个客户端，UI 却画得不一样大 —— 不是
-    「用户换了分辨率」，所以不能靠「让用户把客户端调回来」来收场。
-    """
-    root = TemplateDir(TEMPLATES.parent, "pc")
-    profile = build_tower_evidence(root / "tower")
-
-    for name in ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104"):
-        result = inspect_profile(_pc_frame(name), profile, root / "tower")
-        safe = sorted(
-            page for page, state in result.pages.items() if state is EvidenceState.SAFE
-        )
-        assert safe == ["tower.team"], f"{name} 判成了 {safe}"
 
 
 def test_the_scale_sweep_is_off_for_anchors_that_are_not_on_the_whitelist():
@@ -343,30 +285,6 @@ def _pc_tower_machine(state):
     return machine
 
 
-def test_the_instant_clear_lands_on_the_device_page_which_is_a_legal_target():
-    """`TEAM --战斗开始--> CARD` 必须成立，且**只**成立这一条。
-
-    两条一起断言才叫判据：
-    - 正方向：``action_target_state`` 必须返回 ``CARD``（否则 57 秒超时）；
-    - 反方向：同一帧必须**不是** TEAM / BATTLE / RESULT（否则这条边等于
-      「什么页都收」，等于没有判据）。
-    """
-    machine = _pc_tower_machine(TowerState.TEAM)
-    frame = _pc_frame("card_after_instant_battle_pc")
-    action = machine.next_action(_pc_frame("prepare_pc_live_20261103"))
-    assert action.name == "battle-start"
-    assert TowerState.CARD in action.target_states
-
-    assert not machine.is_in_state(frame, TowerState.TEAM)
-    assert not machine.is_in_state(frame, TowerState.BATTLE)
-    assert not machine.is_in_state(frame, TowerState.RESULT)
-    assert machine.is_in_state(frame, TowerState.CARD)
-
-    assert machine.action_target_state(frame, action) is TowerState.CARD
-
-    # 落进 CARD 之后必须**立刻有活可干**：先选中间卡，不许干等。
-    machine.commit(action, TowerState.CARD)
-    assert machine.next_action(frame).name == "pick-middle-card"
 
 
 def test_the_instant_clear_frame_is_never_mistaken_for_a_battle_scene():

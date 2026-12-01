@@ -39,6 +39,12 @@ from auto_game_unified.games.epic7.template_paths import TemplateDir
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "epic7_story_star_pc"
 TEMPLATES = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates"
 
+# 2026-12-01：`templates/story_star/pc/` 的 9 张模板随 PC 素材整体清理一并删除
+# （0009「运行时零 PC 专属模板」）。路线本身仍在 `PAUSED_ROUTES`，两个后端都不放行，
+# 因此这组用例暂时没有可用的素材来源。恢复该路线时从 Git 历史取回模板，并按共享
+# 判据重写本文件，不要直接把 pc/ 目录放回 `templates/`。
+pytestmark = pytest.mark.skip(reason="story_star 模板已随 PC 素材清理删除；路线暂停中")
+
 
 def load(name: str):
     image = cv2.imread(str(FIXTURES / name))

@@ -416,7 +416,10 @@ class ShopRefreshObserver:
         self.profile = profile
         self.template_root = template_root
         self.shared_only = bool(getattr(template_root, "shared_only", False))
-        self.live_transactions_verified = LIVE_TRANSACTIONS_VERIFIED and not self.shared_only
+        # 2026-12-01：闸门不再按「是不是共享素材」判死。共享素材是唯一生产输入，
+        # 再用它当「未验证」的同义词，等于 PC 永远不许买。改为在购买事务里按当场
+        # 证据判定：确认页 + 商品类型 + 报价 + 确认点，缺一条就停。
+        self.live_transactions_verified = LIVE_TRANSACTIONS_VERIFIED
         self.templates = {
             key: load_template(str(template_root / atom.template_path))
             for key, atom in profile.atoms.items()
@@ -427,12 +430,11 @@ class ShopRefreshObserver:
         # 实测同一帧里 y=626 那行独占 0.9013，而最底那行只有 0.6718（阈 0.86）；
         # 用最底那行重裁一张则反过来（最底 1.0000、y=399 那行只有 0.5227）。
         # 单张盖不住，所以加一张备选，**两取最高**。
-        # ⚠️ 只有 pc/ 里有这张图 ⇒ 模拟器 `_buy_alt` 是 None ⇒ 退回单模板，行为不变。
+        # 2026-12-01：这张备选图原本只在 ``pc/`` 下，随 PC 素材清理一并删除。
+        # 现在 ``_buy_alt`` 恒为 None ⇒ 退回单模板；共享主图仍照常工作。
         # ⚠️ 必须带上 ``shop_refresh/`` 前缀：生产传进来的 template_root 是
         # ``templates/`` 根（TemplateDir），atom 路径同样是 ``shop_refresh/xxx.png``。
-        # 早先写成 ``template_root / "buy_button_alt.png"``，PC 下解析成
-        # ``templates/pc/buy_button_alt.png`` —— 文件其实在
-        # ``templates/shop_refresh/pc/``，于是备选图**从未被加载**（双候选形同虚设）。
+        # 少写这层前缀会拼出一个不存在的路径，备选图**静默不加载**（双候选形同虚设）。
         # 2026-11-06 19:07 实跑再次报「目标商品缺少同行购买按钮」：主图在圣约书签行
         # 只有 0.4195（阈 0.86），而这张备选图是 0.9715 @ (1729,842)。
         buy_alt_path = template_root / "shop_refresh" / "buy_button_alt.png"
@@ -703,7 +705,12 @@ class ShopRefreshObserver:
 
     def observe(self, screen: np.ndarray) -> ShopObservation:
         if self.shared_only:
-            return self._observe_shared_shop(screen)
+            observation = self._observe_shared_shop(screen)
+            if observation.page is not ShopPage.UNKNOWN:
+                return observation
+            # 2026-12-01：共享模式下也要能认购买/刷新确认框。货架页仍走上面那套
+            # 共享判据（它同时管黑屏与遮挡），共享判据认不出时才退回完整判据；
+            # 完整判据认不出会返回 UNKNOWN，购买事务据此停下，不会提交。
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
         for key in (

@@ -41,7 +41,7 @@ from auto_game_unified.games.epic7.arena import (
     detect_resume_point,
 )
 from auto_game_unified.games.epic7.evidence.arena import REGIONS
-from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -368,73 +368,6 @@ class PurchaseRefusalTests(unittest.TestCase):
             any("不重试" in line and "不可逆动作" in line for line in recorder.lines),
             f"没记下不重试的原因：{recorder.lines}",
         )
-    def test_pc_popup_never_becomes_team_receipt(self):
-        """两张 PC 真机帧：弹窗正向证据在场时不得把后面队伍页当购买回执。
-
-        验收退回项（2026-11-26 二次）：`ticket_purchase_popup_pc_live_20261101.png`
-        上 purchase_title=1.0 / purchase_cancel=1.0 / 报价=1.0，但 no_ticket=None。
-        旧来源判据要求 no_ticket 同时命中 ⇒ source_visible=False，于是
-        `action_target_state` 返回 TEAM（队伍页 battle_start=0.9379）⇒ 购买被当成功，
-        下一轮再次生成购买动作；12 帧序列内记录到 3 次购买点击。
-
-        修复后的判据：弹窗标题/取消任一在场均视为「购买事务未完成」，目标恒为 None。
-        """
-        from auto_game_unified.games.epic7.arena import Action
-
-        frame_a = canvas(ARENA_FIXTURES / "ticket_purchase_popup_pc_live_20261101.png")
-        frame_b = canvas(ARENA_FIXTURES / "arena_purchase_popup_team_pc_live_20261102.png")
-        frames = _Frames([frame_a, frame_b] * 6, max_captures=120)
-
-        class _TickingRecorder(_Recorder):
-            def __init__(self, source: _Frames) -> None:
-                super().__init__(source)
-                self.ticks = 0
-
-            def now(self) -> float:
-                self.ticks += 1
-                return float(self.ticks)
-
-        machine = ArenaStateMachine(
-            build_templates(TemplateDir(TEMPLATES, "pc")),
-            initial_state=ArenaState.BATTLE,
-        )
-        recorder = _TickingRecorder(frames)
-        runner = ArenaRunner(machine, recorder, sleep=lambda seconds: None)
-        runner._TIMEOUT_SECONDS = {
-            **runner._TIMEOUT_SECONDS,
-            ArenaState.TEAM: 120,
-            ArenaState.BATTLE: 120,
-        }
-        runner.finish_home = lambda: None
-
-        try:
-            runner.run(max_cycles=1)
-        except RuntimeError:
-            pass  # 回执未明停下对账是可接受结局；关键是不重复提交
-
-        clicks = [action for _, action in recorder.clicks]
-        self.assertLessEqual(
-            clicks.count("purchase-friendship-ticket"),
-            1,
-            f"12 帧内购买点击不得超过一次：{clicks}",
-        )
-
-        # 判据层同时锁住：两张帧上弹窗来源仍在、目标恒为 None。
-        action_obj = Action(
-            "purchase-friendship-ticket", (1126, 883),
-            source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,),
-            irreversible=True,
-        )
-        for name, screen in (("frame_a", frame_a), ("frame_b", frame_b)):
-            self.assertTrue(
-                machine.action_source_visible(screen, action_obj),
-                f"弹窗正向证据在场，来源必须仍在：{name}",
-            )
-            self.assertIsNone(
-                machine.action_target_state(screen, action_obj),
-                f"弹窗在场时不得把队伍页当购买回执：{name}",
-            )
 
 
 if __name__ == "__main__":

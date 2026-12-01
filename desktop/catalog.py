@@ -116,7 +116,8 @@ BACKEND_LABELS: dict[str, str] = {
 # 之所以先放行：识别层一颗 PC 专属图都不用补（主线按钮全是白掩膜判据，
 # 「准备战斗」PC 上 1.0000/0.9997），唯一改动是抓帧重试预算（core/pc_window.py）。
 # ``sanctuary``（2026-11-02 加入）：PC 上**连跑三轮都完整走完**（10:01 / 10:02 /
-# 10:04，每轮都是「完成一遍 cycles=1」+ 正常收尾回大厅）。识别层补了 5 张 PC 覆盖图
+# 10:04，每轮都是「完成一遍 cycles=1」+ 正常收尾回大厅）。识别层当时补了 5 张 PC 图
+# （2026-12-01 已随 PC 素材清理删除；现在两端共用共享素材）。
 # （入口标签 + 精灵之森那行 + 森林标题 + 领取文案 + 弹窗关闭），业务代码零改动。
 # ⚠️ 唯一没被真机走过的支路：领奖后那个「领取完成弹窗」—— 当天奖励在 07:40 那一轮
 # （模拟器）就被领完了，PC 上三次跑的都是「三行都在倒计时」的空档。
@@ -241,6 +242,10 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         #     → close-reward-popup → 完成一轮 cycles=1
         #   第 2 轮：完成一轮 cycles=1（四个分类都没角标，立刻收工）
         "achievement",
+        # 2026-12-01：放开。共享素材里没有列表页「满 SSS」判据图，PC 上分类一律
+        # 返回未知并收工（不会把满 SSS 英雄当材料合掉）；要真正能合成，需要先把
+        # 判据从「比一张图」换成「读列表行 SSS 文字 + 看印记颜色」。
+        "hero_synthesis",
         # 2026-11-09：主线补星（同样只有 PC 素材）。
         # ⛔ 2026-11-29 撤回放行：9 张模板全在 `story_star/pc/` 下、共享层一张没有，
         #    PC 改成一律读共享素材之后整条路线构造期就缺图。素材收口后再放回。
@@ -275,12 +280,7 @@ BACKEND_UNAVAILABLE_NOTES: dict[str, str] = {
 # ⚠️ 只写**用户能看懂的业务后果**，不写判据、模板、阈值这些实现词；也不写路线名
 # （``test_unavailable_note_never_names_a_route`` 会拦）。名单本身仍然只有
 # ``PC_READY_ROUTES`` 一处 —— 这里只解释「为什么被跳过」，不参与放行判定。
-_ROUTE_UNAVAILABLE_REASONS: dict[tuple[str, str], str] = {
-    ("hero_synthesis", "pc"): (
-        "PC 客户端无法在合成前确认英雄是否已满 SSS，"
-        "为避免把满 SSS 的英雄当作材料，本路线在 PC 上不可用。"
-    ),
-}
+_ROUTE_UNAVAILABLE_REASONS: dict[tuple[str, str], str] = {}
 
 
 def unavailable_note(mode: str, backend: str) -> str:

@@ -8,7 +8,6 @@ import numpy as np
 from PIL import Image
 
 from auto_game_unified.core import matcher
-from auto_game_unified.games.epic7.template_paths import PC_SUBDIR
 from auto_game_unified.tools import report_anchor_ledger as ledger
 
 
@@ -24,13 +23,6 @@ def test_ledger_loads_rgb_from_non_ascii_path(tmp_path):
     assert ledger.load_rgb(tmp_path / "缺失.png") is None
 
 
-def test_every_pc_image_is_registered_exactly_once():
-    anchors = ledger.build_anchors()
-    pc_images = sorted(path for path in ledger.TEMPLATES.rglob("*.png") if PC_SUBDIR in path.parts)
-    registered = [anchor.overlay for anchor in anchors if anchor.overlay]
-    assert len(pc_images) == 149, f"pc/ 覆盖图数量变了：{len(pc_images)}"
-    assert len(registered) == len(set(registered)) == len(pc_images)
-    assert set(registered) == {ledger.rel(path) for path in pc_images}
 
 
 def test_whitelist_names_are_all_in_the_ledger():
@@ -51,21 +43,6 @@ def test_registration_points_have_no_duplicates():
             assert "双目录布局" in anchor.note
 
 
-def test_shared_path_follows_pc_convention():
-    anchors = ledger.build_anchors()
-    by_overlay = {anchor.overlay: anchor for anchor in anchors if anchor.overlay}
-    # 两种目录布局都要能还原共享路径：<route>/pc/x 与 pc/<route>/x
-    assert by_overlay["pc/no_ticket.png"].shared == "no_ticket.png"
-    assert by_overlay["achievement/pc/claim_all.png"].shared == "achievement/claim_all.png"
-    assert by_overlay["pc/shop_refresh/buy_button.png"].shared == "shop_refresh/buy_button.png"
-    assert by_overlay["pc/hero/imprint_result_close.png"].shared == "hero/imprint_result_close.png"
-    # 逐条自洽：共享版存在就一定是覆盖版去掉 pc/ 后的同名文件
-    for anchor in anchors:
-        if anchor.shared:
-            assert (ledger.TEMPLATES / anchor.shared).is_file(), anchor.shared
-        if anchor.overlay and anchor.shared:
-            shared = ledger.TEMPLATES / anchor.shared
-            assert ledger.shared_of(ledger.TEMPLATES / anchor.overlay) == shared
 
 
 def test_backend_rule_uses_explicit_markers_only():

@@ -29,15 +29,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.desktop.catalog import PAUSED_ROUTES
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
-# ⚠️ 普通 Path 让 is_pc() 恒假，只有 pc/ 素材的路线会被误报「缺图」。
-# 补星是唯一「模拟器不可用（仅 PC）」的路线，装配要用与实跑同源的模板根。
-PC_ONLY_ROUTES = frozenset({"story_star"})
+# 2026-12-01：``templates/**/pc/**`` 已整体删除，原来「只有 PC 素材」的
+# story_star 现在一张模板都没有，留在 ``PAUSED_ROUTES`` 里由下面两个用例跳过。
+PC_ONLY_ROUTES: frozenset[str] = frozenset()
 PC_ROOT = TemplateDir(ROOT / "games" / "epic7" / "templates", "pc")
 
 
@@ -75,6 +76,8 @@ BLACK = np.zeros((1132, 1982, 3), dtype=np.uint8)
 @pytest.mark.parametrize("mode", RESOURCE_ROUTES)
 def test_an_unrecognised_screen_never_yields_a_click(mode: str) -> None:
     """全黑帧上：要么不给动作，要么直接抛「认不出」。"""
+    if mode in PAUSED_ROUTES:
+        pytest.skip(f"{mode}: 模板已随 PC 素材清理删除，路线暂停")
     spec = MODE_SPECS[mode]
     machine = spec.build_machine(build_source(mode), spec.default_state)
 

@@ -1,4 +1,5 @@
 import argparse
+import functools
 import json
 import os
 import sys
@@ -550,6 +551,10 @@ def run_mode(
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
     allow_battle_start_confirm: bool = True,
+    # 回放测试用：把等待换成「立即返回」。生产不传，行为不变。
+    # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
+    # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
+    sleep: Callable[[float], None] | None = None,
 ) -> RunResult:
     # 路线级的运行前闸门（比如「刷书签会真花钱，没实证过就不许实跑」）。
     # ⚠️ 必须留在建 runtime **之前**：闸门拦下的路线，不该先开一个窗口再报错。
@@ -767,6 +772,8 @@ def run_mode(
     # ``report_blocked_recovery``）。闸门现在只剩「战斗中禁止打断」一个职责，
     # 由 battle_supervisor 上锁/解锁、unknown_screen 读它（见 core/recovery.py）。
     runner_options["recovery_gate"] = RecoveryGate()
+    if sleep is not None:
+        runner_options["sleep"] = sleep
     # 路线级的额外构造参数（比如竞技场实跑要落两个盘）。同样按注册表取，
     # 这里不认具名路线 —— 新增路线需要专属参数时，在 ``modes.py`` 注册项旁边写。
     if spec.runner_options is not None:
@@ -1235,7 +1242,9 @@ def _load_params(path: str | None) -> dict[str, dict[str, Any]]:
     return {name: dict(value) for name, value in payload.items() if isinstance(value, dict)}
 
 
-def _run_daily(args: argparse.Namespace) -> int:
+def _run_daily(
+    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
+) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
     selected = _parse_daily_selection(args.daily_tasks)
@@ -1260,7 +1269,10 @@ def _run_daily(args: argparse.Namespace) -> int:
         window_backend=args.window_backend,
         stop_file=Path(args.stop_file) if args.stop_file else None,
         params=_load_params(args.params_file),
-        run_mode=run_mode,
+        # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
+        run_mode=(
+            run_mode if sleep is None else functools.partial(run_mode, sleep=sleep)
+        ),
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,

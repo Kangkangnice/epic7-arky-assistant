@@ -90,7 +90,7 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision_pc.py](../../games/epic7/hero_vision_pc.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py) · [tests/test_hero_synthesis_pc_notice.py](../../tests/test_hero_synthesis_pc_notice.py) · [tests/test_hero_synthesis_pc_reddot.py](../../tests/test_hero_synthesis_pc_reddot.py)
+[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision_pc.py](../../games/epic7/hero_vision_pc.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
 
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L970-L1050)
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L1210-L1480)

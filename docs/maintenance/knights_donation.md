@@ -79,7 +79,7 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/knights_donation.py](../../games/epic7/evidence/knights_donation.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py) · [games/epic7/knights_support_digits.py](../../games/epic7/knights_support_digits.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_knights_donation.py](../../tests/test_knights_donation.py) · [tests/test_knights_donation_pc.py](../../tests/test_knights_donation_pc.py) · [tests/test_knights_donation_resume.py](../../tests/test_knights_donation_resume.py) · [tests/test_knights_support_digits.py](../../tests/test_knights_support_digits.py)
+[games/epic7/evidence/knights_donation.py](../../games/epic7/evidence/knights_donation.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py) · [games/epic7/knights_support_digits.py](../../games/epic7/knights_support_digits.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_knights_donation.py](../../tests/test_knights_donation.py) · [tests/test_knights_donation_resume.py](../../tests/test_knights_donation_resume.py) · [tests/test_knights_support_digits.py](../../tests/test_knights_support_digits.py)
 
 - [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py#L684-L889)
 - [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py#L916-L1024)

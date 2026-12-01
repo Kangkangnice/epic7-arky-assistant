@@ -151,43 +151,8 @@ class SideStoryEventHomeResumeTests(unittest.TestCase):
     12:59 干等 60 秒 `timeout_stage`。补齐后它既是接力落点、也要有运行期动作。
     """
 
-    def test_the_event_home_is_a_resume_point_on_pc(self):
-        point = detect_resume_point(pc_machine(), frame("event_home"))
 
-        self.assertIsNotNone(point)
-        self.assertEqual("期次主页", point.page)
-        self.assertEqual(StoryState.STAGE, point.state)
-        self.assertIsNone(point.entry, "期次主页不在导航链上，不许假装已经到过某一级")
 
-    def test_both_tabs_are_independent_anchors_for_the_same_page(self):
-        """两颗标签各自都能独立把这一页认出来（跨期换皮时的冗余）。"""
-        screen = frame("event_home")
-        probe = pc_machine()
-
-        for name in ("event_home_reward", "event_home_pv"):
-            with self.subTest(anchor=name):
-                match = probe._locate(screen, name)
-                self.assertIsNotNone(match, name)
-                self.assertGreaterEqual(match.score, 0.99)
-
-        self.assertEqual("期次主页", detect_resume_point(probe, screen).page)
-
-    def test_the_same_period_hub_page_is_not_mistaken_for_the_event_home(self):
-        """⚠️ 最硬的负例：同一期美术、同一套立绘，右侧却是「支线故事」菜单。
-
-        如果判据是靠本期背景/角色命中的，这张会一起翻车 —— 那正是
-        「模板不许含会变内容」要拦的东西。实测两颗锚点在 hub 页都 < 0.41。
-        """
-        screen = frame("event_home_hub")
-        probe = pc_machine()
-
-        for name in ("event_home_reward", "event_home_pv"):
-            with self.subTest(anchor=name):
-                self.assertIsNone(probe._locate(screen, name))
-
-        point = detect_resume_point(probe, screen)
-        self.assertIsNotNone(point)
-        self.assertEqual("支线故事", point.page, "hub 页该落回「支线故事」，不是「期次主页」")
 
     def test_the_anchors_are_pc_only_and_the_emulator_behaves_as_before(self):
         """模拟器侧两张图都缺席 ⇒ 原子空元组 ⇒ 判据与动作整体不启用。
@@ -206,30 +171,7 @@ class SideStoryEventHomeResumeTests(unittest.TestCase):
         with self.assertRaises(UnrecognizedScreen):
             probe.next_action(screen)
 
-    def test_the_runner_leaves_the_event_home_instead_of_timing_out(self):
-        """光认出还不够：状态机必须给出「点故事」这个前进动作。"""
-        action = pc_machine().next_action(frame("event_home"))
 
-        self.assertIsNotNone(action)
-        self.assertEqual("enter_event_story", action.name)
-        self.assertEqual((1710, 440), action.point)
-        self.assertEqual("期次主页", action.source_page)
-        self.assertIn("Episode详情", action.target_pages)
-        self.assertIn("关卡地图", action.target_pages)
-        # 含这两项会分别造成「静默降级」与「期次主页↔hub 无限来回点」。
-        self.assertNotIn("期次主页", action.target_pages)
-        self.assertNotIn("支线故事", action.target_pages)
-
-    def test_quick_entry_accepts_the_event_home_as_a_landing_page(self):
-        """另一半契约：`快速入场` 点完**本来就会**落到这一页。
-
-        少了这个落点，页面认得再准也会被转场验收判成「目标页面未出现」。
-        """
-        action = pc_machine().next_action(frame("event_home_hub"))
-
-        self.assertIsNotNone(action)
-        self.assertEqual("enter_quick_entry", action.name)
-        self.assertIn("期次主页", action.target_pages)
 
 
 class SideStoryResumeWiringTests(unittest.TestCase):

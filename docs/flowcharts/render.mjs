@@ -192,7 +192,40 @@ function renderOne(source,title,preferLoops=true,inlineTail=false) {
 }
 // Compare two spine choices, prioritising actual readability rather than merely
 // eliminating connectors at the price of long, tangled routes.
+function renderArena(source,title) {
+ const main=title==="竞技场",W=760,H=main?2090:685;
+ const layout=main?{A:[220,45,220,54],B:[220,120,220,70],C:[220,205,220,80],D:[220,305,220,74],E:[220,640,230,112],G:[540,640,230,128],H:[540,470,230,112],H3:[540,355,220,74],I:[540,785,220,70],J:[540,930,230,126],K:[540,1070,220,74],H2:[540,1190,220,76],F:[220,785,220,94],T:[220,1100,220,70],U:[220,1245,230,112],P:[540,1415,220,70],X:[540,1555,220,74],W:[220,1380,220,60],M:[220,1495,220,74],N:[220,1615,220,74],O:[220,1755,230,112],Q:[220,1885,220,74],Z:[220,1995,220,54]}:{A:[220,55,220,58],B:[220,190,230,120],C:[220,340,220,78],E:[220,475,230,124],F:[220,625,220,74],D:[540,190,220,78],X:[540,475,220,90]};
+ const routes=main?[
+ ["A","B","B","T",[]],["B","C","B","T",[]],["C","D","B","T",[]],["D","E","B","T",[]],["E","F","B","T",[],[253,713]],["E","G","R","L",[],[380,624]],["G","H","T","B",[],[568,550]],["H","H3","T","B",[],[568,403]],["H","D","L","R2",[[375,470],[375,325]],[400,454]],["G","I","B","T",[],[568,725]],["I","J","B","T",[]],["J","D","R","R",[[730,930],[730,305]],[681,912]],["J","K","B","T",[],[584,1013]],["J","H2","L","L",[[410,930],[410,1190]],[374,912]],["F","T","B","T",[]],["T","U","B","T",[]],["U","W","B","T",[],[250,1313]],["U","P","R","L",[[370,1245],[370,1415]],[352,1226]],["P","T","T","R",[[540,1340],[400,1340],[400,1100]],[465,1322]],["P","X","B","T",[],[590,1484]],["W","M","B","T",[]],["M","N","B","T",[]],["N","O","B","T",[]],["O","D","L","L",[[26,1755],[26,305]],[75,1738]],["O","Q","B","T",[],[250,1825]],["Q","Z","B","T",[]]
+ ]:[["A","B","B","T",[]],["B","C","B","T",[],[250,278]],["B","D","R","L",[],[380,174]],["C","E","B","T",[]],["E","F","B","T",[],[253,554]],["E","X","R","L",[],[380,458]]];
+ const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+ const nodes=new Map(),edges=new Map(),nodeRe=/^([A-Z][A-Z0-9]*)(?:(\(\[|\[\[|\[|\{)"([^"]*)"(\]\)|\]\]|\]|\}))?$/;
+ function parse(raw){const m=raw.trim().match(nodeRe);if(!m)throw Error("Unsupported arena node "+raw);if(m[2]){const item={shape:m[2],label:m[3]};if(nodes.has(m[1])&&JSON.stringify(nodes.get(m[1]))!==JSON.stringify(item))throw Error("Conflicting arena node");nodes.set(m[1],item)}return m[1]}
+ for(const raw of source.split("\n").map(x=>x.trim()).filter(x=>x.includes("-->"))){const m=raw.match(/^(.*?)\s*-->\s*(?:\|([^|]+)\|)?\s*(.*?)$/);if(!m)throw Error(raw);const key=parse(m[1])+">"+parse(m[3]);if(edges.has(key))throw Error("Duplicate arena edge "+key);edges.set(key,m[2]||"")}
+ if(nodes.size!==Object.keys(layout).length||edges.size!==routes.length||[...nodes.keys()].some(id=>!layout[id]))throw Error("Arena layout no longer matches source");
+ const bounds=Object.entries(layout).map(([id,[x,y,w,h]])=>({id,x:x-w/2,y:y-h/2,w,h}));
+ function port(id,p){const [x,y,w,h]=layout[id];return p==="R2"?[x+w/2,y+20]:p==="R"?[x+w/2,y]:p==="L"?[x-w/2,y]:p==="T"?[x,y-h/2]:[x,y+h/2]}
+ const colors={action:["#eaf1fa","#829aba","#294464"],decision:["#fff3d8","#c4a05e","#674c20"],start:["#e5f2e8","#729d7e","#285b3b"],stop:["#fbe9e7","#c78a83","#793c36"]};
+ const measure=s=>Array.from(s).reduce((a,c)=>a+(/[ -~]/.test(c)?(c===" "?0.34:0.58):1),0);
+ const text=(ls,x,y,size,ink,maxW)=>ls.map((l,i)=>{let w=measure(l)*size;if(w>maxW)throw Error("Arena label too wide "+l);return `<text x="${x}" y="${y+(i-(ls.length-1)/2)*(size+5)}" font-size="${size}" text-anchor="middle" dominant-baseline="central" fill="${ink}"${l.length>1?` textLength="${w.toFixed(1)}" lengthAdjust="spacingAndGlyphs"`:""}>${esc(l)}</text>`}).join("");
+ const paths=[],shapes=[],edgeLabels=[],segments=[],used=new Set();
+ function hits(a,b,q){const loX=Math.min(a[0],b[0]),hiX=Math.max(a[0],b[0]),loY=Math.min(a[1],b[1]),hiY=Math.max(a[1],b[1]);return loX<q.x+q.w-1&&hiX>q.x+1&&loY<q.y+q.h-1&&hiY>q.y+1}
+ for(const [from,to,p1,p2,via,labelPos] of routes){const key=from+">"+to;if(!edges.has(key)||used.has(key))throw Error("Missing/multiple arena edge "+key);used.add(key);const pts=[port(from,p1),...via,port(to,p2)];
+ for(let i=1;i<pts.length;i++){let a=pts[i-1],b=pts[i];if(a[0]!==b[0]&&a[1]!==b[1])throw Error("Diagonal "+key);if(bounds.some(q=>hits(a,b,q)))throw Error("Arena line crosses node "+key);segments.push({a,b,key})}
+ paths.push(`<path data-edge="${from}-${to}" d="${pts.map((p,i)=>(i?"L":"M")+p.join(" ")).join(" ")}" fill="none" stroke="#8492a6" stroke-width="1.7" stroke-linejoin="miter" marker-end="url(#arrow)"/>`);
+ const label=edges.get(key);if(label){if(!labelPos)throw Error("Missing label position "+key);const [x,y]=labelPos,w=measure(label)*14+8,h=21;edgeLabels.push({key,x:x-w/2,y:y-h/2,w,h,svg:text([label],x,y,14,"#4b5563",w)})}}
+ function cross(a,b,c,d){const ax=Math.min(a[0],b[0]),bx=Math.max(a[0],b[0]),ay=Math.min(a[1],b[1]),by=Math.max(a[1],b[1]),cx=Math.min(c[0],d[0]),dx=Math.max(c[0],d[0]),cy=Math.min(c[1],d[1]),dy=Math.max(c[1],d[1]);if(a[0]===b[0]&&c[0]===d[0])return a[0]===c[0]&&Math.min(by,dy)>Math.max(ay,cy);if(a[1]===b[1]&&c[1]===d[1])return a[1]===c[1]&&Math.min(bx,dx)>Math.max(ax,cx);return a[0]===b[0]?cx<a[0]&&a[0]<dx&&ay<c[1]&&c[1]<by:ax<c[0]&&c[0]<bx&&cy<a[1]&&a[1]<dy}
+ for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){const a=segments[i],b=segments[j];if(a.key!==b.key&&cross(a.a,a.b,b.a,b.b))throw Error("Arena edge crossing "+a.key+" "+b.key)}
+ for(const l of edgeLabels){if(l.x<0||l.x+l.w>W||l.y<0||l.y+l.h>H||bounds.some(q=>l.x<q.x+q.w&&l.x+l.w>q.x&&l.y<q.y+q.h&&l.y+l.h>q.y)||segments.some(s=>hits(s.a,s.b,l)))throw Error("Arena label conflict "+l.key);shapes.push(l.svg)}
+ for(const [id,n] of nodes){const [x,y,w,h]=layout[id],lines=n.label.split(/<br\s*\/?>/),kind=n.shape==="{"?"decision":n.shape==="(["?(/故障|对账|异常|回执不明|停止/.test(n.label)?"stop":"start"):"action";const [fill,stroke,ink]=colors[kind],b=bounds.find(b=>b.id===id);
+ if(kind==="decision")shapes.push(`<path data-node="${id}" d="M${x} ${b.y} L${b.x+w} ${y} L${x} ${b.y+h} L${b.x} ${y} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);
+ else{shapes.push(`<rect data-node="${id}" x="${b.x}" y="${b.y}" width="${w}" height="${h}" rx="${n.shape==="(["?h/2:6}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);if(n.shape==="[[")shapes.push(`<path d="M${b.x+9} ${b.y+1} V${b.y+h-1} M${b.x+w-9} ${b.y+1} V${b.y+h-1}" stroke="${stroke}" stroke-width="1.4"/>`)}
+ if(lines.length*23>h-10)throw Error("Arena label height "+id);shapes.push(text(lines,x,y,18,ink,kind==="decision"?w*.7:w-28))}
+ for(const a of bounds){if(a.x<0||a.x+a.w>W||a.y<0||a.y+a.h>H)throw Error("Arena node out of bounds");for(const b of bounds)if(a.id<b.id&&a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y)throw Error("Arena node overlap")}
+ return{svg:`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title"><title id="title">${esc(title)}</title><desc>手工业务布局。每条连线对应 Mermaid 中的明确来源及目标。</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#8492a6"/></marker></defs><rect width="${W}" height="${H}" fill="white"/><g font-family="'Noto Sans CJK SC','Microsoft YaHei','PingFang SC','Heiti SC',sans-serif">${paths.join("")}${shapes.join("")}</g></svg>\n`,stats:{nodes:nodes.size,edges:used.size,manualLayout:true}};
+}
 function render(source,title){
+ if(title==='竞技场'||title==='竞技场补旗')return renderArena(source,title);
  const candidates=[];for(const preferLoops of [true,false])for(const inlineTail of [false,true])candidates.push(renderOne(source,title,preferLoops,inlineTail));
  const score=r=>r.stats.refs*125+r.stats.remainingLoops*125+r.stats.sections*20+r.stats.height/95+r.stats.duplicatedNodes*9;
  return candidates.sort((a,b)=>score(a)-score(b))[0];
@@ -207,8 +240,8 @@ let count=0,failed=false;
 for(const file of readdirSync(dir).filter(f=>f.endsWith('.md'))){
  const md=readFileSync(join(dir,file),'utf8'),name=file.slice(0,-3);let i=0;
  for(const match of md.matchAll(/```mermaid\n([\s\S]*?)```/g)){
-  i++;count++;const filename=name+(name==='common'?'-'+i:'')+'.svg';
-  const title=name==='common'?['战斗监督','生命之叶补充','返回大厅','多任务编排'][i-1]:md.split('\n')[0].replace(/^# /,'');
+  i++;count++;const filename=name+(name==='common'||name==='arena'&&i>1?'-'+i:'')+'.svg';
+  const title=name==='common'?['战斗监督','生命之叶补充','返回大厅','多任务编排'][i-1]:name==='arena'&&i===2?'竞技场补旗':md.split('\n')[0].replace(/^# /,'');
   const r=render(match[1],title),p=join(dir,'assets',filename);
   if(check){try{if(readFileSync(p,'utf8')!==r.svg)throw Error('内容不同')}catch(e){console.error(p,e.message);failed=true;}}else writeFileSync(p,r.svg);
   console.log(filename,r.stats);

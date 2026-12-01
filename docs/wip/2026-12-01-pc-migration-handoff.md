@@ -19,7 +19,7 @@ next_step: 先按本文顺序读规范，再从「零新增图的共享判据与
 3. `docs/PC_TEMPLATE_MIGRATION.md`：单条路线怎么移植，尤其是 §2.3「PC 覆盖路径已关闭」和 §3 的执行顺序。
 4. `docs/VISION_ROLLOUT.md`：长期方案、四层验收和 2026-12-01 当前进度。
 5. `docs/wip/2026-11-29-shared-pc-acceptance.md`：当前验收范围、「全量可用差距与执行计划」和「对称放行原则」。
-6. `docs/wip/2026-11-29-pc-offline-migration-execution.md`：最新执行证据；先看 §18.8 F 路线矩阵、§18.9 对外范围。
+6. `docs/wip/2026-11-29-shared-pc-acceptance.md`：对外试用范围（A/B/C/D 档）、发布门槛与硬缺口；详细回放矩阵原件见[固定版本执行记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/518f63521c9249d3720c43162382dd60084142d1/docs/wip/2026-11-29-pc-offline-migration-execution.md)。
 7. `docs/STATUS.md`：用户可见现状。**不要手改**，需要更新时按生成器重建。
 8. `docs/SAFETY_MATRIX.md`、`docs/ROUTE_CONTRACT.md`、`docs/TRANSITION_CONTRACTS.md`：安全、路线契约和转场验收。
 9. `docs/howto/route_acceptance.md`、`docs/howto/live_verification.md`：发布门槛和 PC 实机闭环证据。
@@ -29,7 +29,7 @@ next_step: 先按本文顺序读规范，再从「零新增图的共享判据与
 
 - `docs/maintenance/pc_page_capture_checklist.md` 是历史采图清单，不能据此要求补 PC 图。
 - `epic7-pc-route-port` 技能里的「补 PC 覆盖图」步骤已按 0009 停用；以 0009 和 `PC_TEMPLATE_MIGRATION.md` §2.3 为准。
-- `docs/TODO.md` 有历史待办，最新路线状态以 §18.8 F 和当前测试为准。
+- `docs/TODO.md` 有历史待办，最新路线状态以现状页、集中验收单和当前测试为准。
 
 ## 二、不可违反的迁移原则
 

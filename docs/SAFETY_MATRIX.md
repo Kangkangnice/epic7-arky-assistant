@@ -8,12 +8,12 @@
 
 | 路线 | 危险动作 | 拦截条件与回执 | 对应测试 |
 |---|---|---|---|
-| 英雄合成 `hero_synthesis` | 融合消耗材料，传送不可逆 | 材料卡被覆盖时停手。优先处理 SSS，非 SSS 才刻印。传送须识别独立确认页，确认只发一次 | `test_hero_synthesis.py`、`test_hero_evidence.py` |
-| 竞技场 `arena` | 开战消耗旗帜、友情点购旗、刷新对手、领取每周对战奖励。天空石购旗和金币刷新暂不支持 | 核对购买弹窗、友情点报价和选中态后只提交一次。回执不明或取图超时时保留现场并停止当轮编排。周奖只在同帧识别标题、宝石和红点时领取，提交后确认列表可读、无断网遮罩且红点消失 | `test_arena_purchase_popup.py`、`test_arena_purchase_capture_timeout.py`、`test_arena_evidence_guards.py` |
+| 英雄合成 `hero_synthesis` | 融合消耗材料，传送不可逆 | 材料卡被覆盖时停手，满 SSS 保护；刻印前确认目标三星，传送按当前高亮目标与事务连续性确认，禁止传送 SSS。PC 缺必需列表 SSS 判据，未放行 | `test_hero_synthesis.py`、`test_hero_evidence.py` |
+| 竞技场 `arena` | 开战消耗旗帜、友情点购旗、刷新对手、领取每周对战奖励。天空石购旗和金币刷新暂不支持 | 核对购买弹窗、友情点报价和选中态后只提交一次。回执不明或取图超时时保留现场并停止当轮编排。周对战奖励仅以标题和红点判可领，点击点按标题偏移定位，不使用宝石图案作判据，提交后确认列表可读、无断网遮罩且红点消失 | `test_arena_purchase_popup.py`、`test_arena_purchase_capture_timeout.py`、`test_arena_evidence_guards.py` |
 | 刷书签 `shop_refresh` | 金币购买、天空石付费刷新 | 购买和刷新各自锁定一次确认，核对价格、同行购买条件和货架变化。回执不明停止本路线，仍可能进入公共失败收尾。 | [刷书签手册](maintenance/shop_refresh.md#异常与收尾) · `test_shop_refresh_runner.py`、`test_shop_refresh_evidence.py` |
 | 远征 `expedition` | 进入副本消耗体力、招募 | 点前识别来源，目标页连续两帧稳定后提交转场。游戏确认海报耗尽时按预期停止 | `test_expedition_runner.py`、`test_expedition_resume.py` |
 | 剧情（主线） `story` | 进关卡和快速战斗消耗体力 | 共用体力判断。生命之叶达到上限时停止，设置为 0 表示不限，关闭购买时体力不足即停止 | `test_epic7_story.py`、`test_ticket_exhaustion.py` |
-| 重复刷图 `repeat` | 开战与重开各消耗体力 | 共用体力判断，生命之叶按钮不可用时按体力耗尽收尾。快速战斗只切回普通模式，不算开战；认不出画面直接报错退出 | `test_epic7_repeat.py`、`test_repeat_runner.py` |
+| 重复刷图 `repeat` | 开战、重开可能进入体力消耗流程 | 共用体力判断，生命之叶按钮不可用时按体力耗尽收尾。快速战斗只切回普通模式，不算开战；未知画面按运行器等待与超时规则停止 | `test_epic7_repeat.py`、`test_repeat_runner.py` |
 | 月塔 `tower` | 每层消耗 15 体力 | 按设置补体力，默认用生命之叶且不限次数。关闭或达到上限时停止，购买确认只发一次 | `test_epic7_tower.py` |
 | 宠物领养 `pet_adoption` | 付费领养消耗领养券，商店购买消耗金币、天空石或红叶 | 「免费」与「可免费领养！」同时命中才领养。两条都缺且券图标命中时只关闭。其余不确定状态安全停止。结果页只点关闭，商店领养券只滑过。用品默认关闭，开启后按同一行商品名和冷却状态定位，每行每轮至多买一次。只操作自己发起的购买框，确认框需同帧识别标题、固定问句和绿「购买」 | `test_pet_adoption.py` |
 | 企鹅购买 `penguin_purchase` | 购买 50 只消耗 5,100 红叶 | 同帧核对「购买商品」标题、红叶图标、数量对应报价和确认按钮，且确认时必须是 50/50。限定第一列商品，购买与关闭各只发一次。数量和报价冲突、补点超限或遇未知页时停并留证。数量和完成弹窗不接力 | `test_epic7_penguin_purchase.py`、`test_safety_fail_closed.py` |
@@ -22,12 +22,12 @@
 | 支线故事 `side_story` | 准备战斗与战斗开始消耗行动力，据点次数仅一次 | 地图稳定后才点击，逐帧按节点图标定位，地图平移有上界。据点耗尽以游戏显示的次数文案为证据 | `test_epic7_side_story.py`、`test_epic7_side_story_boss.py` |
 | 月光剧场 `moonlight_theater` | 使用已有门票，每剧场至多一张。禁止花金币购票 | 金币购票弹窗只取消，取消后本轮跳过该剧场。门票耗尽后仍执行有免费额度的剧场，以游戏购票提示判定需票分支的终点 | `test_moonlight_theater.py` |
 | 活动小游戏 `survivor` | 局内三选一和重新进行不可撤回 | 按标签色优先选择攻击类卡，其余随机。出口缺少独立判据，部分点击后缺少转场复核，超时用于停止运行 | `test_survivor_choice.py`、`test_survivor_runner.py` |
-| 活动剧情 `activity_story` | 点击后推进剧情，不消耗票券 | 核对真正离开原页并返回，再比较故事列表和按钮，连续两次无进展后收尾。票数是持有量与上限，不参与判定 | `test_epic7_activity_story.py` |
+| 活动剧情 `activity_story` | 点击后推进剧情，未看完时按钮可显示票券消耗 | 核对真正离开原页并返回，再比较故事列表和按钮，连续两次无进展后收尾。票数是持有量与上限，不参与判定 | `test_epic7_activity_story.py` |
 | 世界首领战 `world_boss` | 每日两次挑战，借用辅助队伍当日不可撤回 | 主页显示「管理辅助队伍」或「选择队伍」禁用时按次数耗尽收尾，记录宝箱扫描结果，不购买次数 | `test_world_boss_runner.py`、`test_world_boss_resume.py` |
-| 骑士团捐赠 `knights_donation` | 支援消耗材料，请求支援每天一次 | 持有少于需求时跳过，由需求侧识别自己的行。先排除覆盖层和无法购买状态。没有明确达到支援上限的证据时继续判断。全局奖励守卫只按本路线设置临时让出 | `test_knights_donation.py`、`test_knights_support_digits.py` |
-| 迷宫强化石 `labyrinth_stone` | 商店购买花金币，放弃战斗不可逆 | 目标商品须同时符合类别、「石」字和白字，确认限自己发起的购买。商店明确无可购买项时才允许放弃战斗 | `test_labyrinth_stone.py` |
+| 骑士团捐赠 `knights_donation` | 支援消耗材料，请求支援每天一次 | 持有少于需求时跳过，由需求侧识别自己的行。先排除覆盖层和无法购买状态。支援与确认均为不可逆动作；等待奖励回执期间禁止新支援、下滑或切换每周任务；回执到达才入账。全局奖励守卫按本路线设置让出 | `test_knights_donation.py`、`test_knights_support_digits.py` |
+| 迷宫强化石 `labyrinth_stone` | 商店购买花金币，放弃战斗不可逆 | 目标商品须同时符合类别、「石」字和白字，确认限自己发起的购买。完成购物可正常退出；确认真实战斗或已达到寻路失败条件时可撤出，保留原因并报失败，不能把画面暂未稳定视为放弃依据 | `test_labyrinth_stone.py` |
 | 圣域收菜 `sanctuary` | 领取奖励和照料一经点击生效 | 先处理覆盖层，再按字形、文字亮态和实际行定位。确认领奖弹窗关闭，动作耗尽时报告失败 | `test_sanctuary.py` |
-| 成就领取 `achievement` | 全部领取、关闭、跳过及效果升级改变业务状态 | 优先识别奖励和升级弹窗。全黑帧不给出带坐标的动作。逐分类确认领取按钮置灰且没有升级按钮才收尾 | `test_achievement.py` |
+| 成就领取 `achievement` | 全部领取、关闭、跳过及效果升级改变业务状态 | 优先识别奖励和升级弹窗。全黑帧不给出带坐标的动作。逐类优先领奖与升级；分类进度只由已执行切换回调推进，四类访问计数齐全才收尾。点击回执不等于已确认目标高亮，仍需实机反例 | `test_achievement.py` |
 | 社区签到 `community` | 积分兑换不可逆，误点会打开陌生页 | 兑换图标仅用于确认存在，出视野时回滚。按正文定位帖子。确认前核对商品和限购数，每单只发一次确认，取得成功回执后核同一商品已兑次数加一。提交后回执或读数不明时保留现场对账并中止当轮编排。提交前进入确认页已置灰时，留证并按正常出口收尾。商品页打开重试有上界 | `test_community.py`、`test_community_pages.py`、`test_community_redeem_receipt.py` |
 
 ## 二、通用护栏

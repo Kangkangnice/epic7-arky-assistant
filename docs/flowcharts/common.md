@@ -93,8 +93,9 @@ flowchart TD
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
     A(["任务完成或提前结束"]) --> B{"① 当前可以返回大厅？"}
-    B -->|否| C["按当前任务规则退场或原地停止"]
+    B -->|需要先退场| C["按当前任务规则退场"]
     C --> R3(["返回 ①"])
+    B -->|不允许回大厅| S(["原地结束或停止"])
     B -->|是| D["② 返回大厅"]
     D --> E{"已返回大厅？"}
     E -->|是| F(["可开始下一任务"])

@@ -1,22 +1,6 @@
-# 静态检查配置（ruff + mypy）。
-#
-# ⚠️ 这个文件就在**仓库根** auto_game_unified/ 下；而运行 / 测试的**工作目录**是它的
-# 父目录（项目所有 import 都写成 auto_game_unified.xxx，见 .github/workflows/tests.yml
-# 的检出路径）。两者别混：仓库根 ≠ 执行目录。
-#
-# 2026-09-30 引入。目的不是「统一风格」（这份代码的风格本来就很齐），而是挡住两类
-# **机器一查就出、人眼会漏**的问题：
-#   1. ruff 的 F 系（未使用的 import / 变量、未定义的名字）与 B 系（可变默认参数、
-#      静默吞异常、闭包延迟绑定、可疑比较……）；
-#   2. mypy 对**已经写好类型标注**的那部分做一致性检查 —— 标注是投入，不验证等于没收。
-#
-# 上线第一次跑就抓到一个真 bug：core/window.py 的 _best_effort_activate 是
-# @staticmethod 却在函数体里用 self._SW_RESTORE ⇒ NameError 被 except Exception 吞掉，
-# 「尽力还原窗口」其实一次都没执行过（见该文件的注释）。这就是留着这套东西的理由。
-#
-# ⚠️ mypy 的范围是**故意的窄**：先把「已经干净」的一小块锁住、防止回退，再往外扩。
-# 一次性把全仓塞进去会得到几百条历史噪声，那只会逼人加一堆 ignore，不如不做。
-# 扩范围的姿势：往下面 files 里加一个模块，跑 mypy，把新暴露的问题要么修掉、要么写明原因。
+# 静态检查配置（ruff + mypy）。在仓库父目录运行命令，配置位于 auto_game_unified/。
+# Ruff 检查语法、未定义名称、可疑行为；mypy 只检查下面已纳入的类型边界。
+# 扩大范围前先处理新暴露的实际问题，不用大批 ignore 消除历史噪声。
 
 [tool.ruff]
 target-version = "py311"
@@ -56,11 +40,7 @@ ignore = [
 # 与测试不用改。ruff 会把它们报成「导入未使用」，但删掉就是破坏兼容性 —— 按文件豁免。
 # （`desktop/app.py` 那条豁免随 Tk 界面一起删了，2026-11-09。）
 "desktop/catalog.py" = ["F401"]
-# ⚠️ E402（import 不在文件顶部）在这里是**刻意的**，不是漏排：
-#   - core/window.py：必须先 SetProcessDPIAware() 再 import pyautogui，
-#     否则逻辑坐标与物理像素会混用（该文件顶部有详细注释）。
-#   - tools/_*_elevated.py：先 sys.path.insert 才能 import 到项目包。
-"core/window.py" = ["E402"]
+# 提权诊断脚本须先 sys.path.insert，再导入项目包。
 "tools/_diagnose_pc_activation_elevated.py" = ["E402"]
 "tools/_verify_hero_tab_elevated.py" = ["E402"]
 "tools/_verify_pc_input_elevated.py" = ["E402"]
@@ -75,8 +55,6 @@ explicit_package_bases = true
 # 先把已经干净的一小块锁住。加文件之前先跑一遍 mypy 确认它本来就是干净的。
 #
 # ⚠️ 路径是**相对仓库父目录**的（mypy 按 CWD 解析 files，不按配置文件所在目录），
-# 而本项目的所有命令都从父目录跑（README 的每一句都是这么写的）：
-#     cd D:\AI\codex\auto_game
 #     python -m mypy --config-file auto_game_unified/pyproject.toml
 files = [
     # 平台无关的引擎层：自包含、不 import games/，是类型纪律收益最高的地方。

@@ -163,11 +163,13 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching"),
     "core/battle_supervisor.py": ("battle_supervisor", "battle_safety_invariants"),
-    "packaging/build.py": ("release_packaging",),
-    "packaging/entry.py": ("release_packaging",),
-    "packaging/epic7_auto_assistant.spec": ("release_packaging",),
-    "requirements.txt": ("project_layout", "release_packaging", "desktop_preflight"),
+    "packaging/build.py": ("packaging",),
+    "packaging/entry.py": ("packaging",),
+    "packaging/verify_release.py": ("packaging",),
+    "packaging/epic7_auto_assistant.spec": ("packaging",),
+    "requirements.txt": ("project_layout", "packaging", "desktop_preflight"),
     "requirements-dev.txt": ("check_gate", "project_layout"),
+    "requirements-build.txt": ("packaging", "project_layout"),
     "main.py": (
         "main_story", "desktop_worker", "desktop_session", "daily_tasks",
         "navigation", "modes", "route_metadata", "public_flow_verification",
@@ -457,7 +459,7 @@ def plan_tests(
             if path == "docs/RESUME_COVERAGE.md":
                 keywords.add("resume_contracts")
             if path == "NOTICE.md":
-                keywords.add("release_packaging")
+                keywords.add("packaging")
             continue
         if path in TEST_KEYWORD_OVERRIDES:
             keywords.update(TEST_KEYWORD_OVERRIDES[path])

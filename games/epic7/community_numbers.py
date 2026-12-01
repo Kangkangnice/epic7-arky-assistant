@@ -2,9 +2,9 @@
 
 ## 为什么不用 OCR
 
-与 ``knights_support_digits.py`` 同一条理由：项目只依赖 6 个包（numpy / opencv /
-Pillow / PyAutoGUI / PyGetWindow / psutil），不引 OCR 引擎。社区页上的数字来自**固定
-字体的网页文本**，字形模板足够用，而且**离线可复核**（模板是文件，变了看得见）。
+与 ``knights_support_digits.py`` 同一类场景：社区页上的数字来自**固定字体的网页文本**，
+字形模板足够用，而且**离线可复核**（模板是文件，变了看得见）。项目已依赖 RapidOCR，
+但本模块的数字判据不采用 OCR；读数仍以字形证据为准。
 
 ## 画布
 

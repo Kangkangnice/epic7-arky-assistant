@@ -1,24 +1,9 @@
-"""英雄合成里「只看画面、不做决策」的那一半。
+"""英雄合成的纯视觉观察层：从画面读出事实，不发输入或决定业务动作。
 
-## 为什么单独成模块（2026-09-30）
-
-`hero_synthesis.py` 原本 2317 行，其中一个 `HeroSynthStateMachine` 就占 1577 行 —— 读的人
-要在一屏几十个方法里找「哪一段在决策、哪一段只是在看画面」。这里收的是**只看画面**的部分：
-
-- `FilterObservation`：筛选面板观察到哪一步（纯观测枚举）；
-- 四个模块级视觉函数（`imprint_button_saturation` / `hero_tab_blue_pixel_counts` /
-  `hero_information_tab_selected` / `hero_equipment_tab_selected`）—— `navigation.py` 也在用
-  前两个，所以由 `hero_synthesis` 继续对外再导出；
-- `HeroVisionMixin`：`_mask_dot` … `_filter_evidence_summary` 共 50 个方法，它们只做
-  「从这一帧读出事实」，**不做任何决策**（决策、事务与 Runner 留在 `hero_synthesis`）。
-
-⚠️ 为什么是 mixin 而不是搬成一个独立对象：这些方法全部依赖状态机的实例状态
-（`self.templates` / `self._last_filter_scores` / `self.transmit_*` …）以及 29 个类常量。
-拆成独立对象等于把 29 个常量和十几处实例状态一起搬家 —— 那是**重写**，不是拆分。
-mixin 让「方法在哪、`self` 是哪一份」都不变，所以整块是**逐字搬运**，行为不可能漂。
-
-⚠️ 有 6 个视觉常量按「同一控件只保留一个来源」的规矩定义在**这里**（四个模块级函数要用），
-`HeroSynthStateMachine` 里改成**别名**而不是复制值 —— 见那边的注释。
+``FilterObservation`` 描述筛选面板；``HeroVisionMixin`` 使用状态机的模板、观察缓存和
+视觉常量。刻印、传送与事务决策留在 ``hero_synthesis``。模块级视觉函数亦供导航使用，
+在 ``hero_synthesis`` 保留再导出接口。共用视觉常量由本模块定义，状态机使用别名，
+避免同一控件多套判据。mixin 共享状态机实例，修改观察结果须回归其实际消费者。
 """
 
 from __future__ import annotations

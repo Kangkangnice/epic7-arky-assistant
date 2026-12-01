@@ -15,6 +15,7 @@ on:
       - "core/data_paths.py"
       - "main.py"
       - "requirements.txt"
+      - "requirements-build.txt"
       - ".github/workflows/package-smoke.yml"
 
 jobs:
@@ -38,14 +39,15 @@ jobs:
         with:
           python-version: "3.13.14"
           cache: pip
-          cache-dependency-path: auto_game_unified/requirements.txt
+          cache-dependency-path: |
+            auto_game_unified/requirements.txt
+            auto_game_unified/requirements-build.txt
 
       - name: Install dependencies
         working-directory: ${{ github.workspace }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r auto_game_unified/requirements.txt
-          python -m pip install pyinstaller==6.22.3
+          python -m pip install -r auto_game_unified/requirements-build.txt
           New-Item -ItemType Directory -Force -Path ci-evidence | Out-Null
           python -m pip freeze | Out-File -Encoding utf8 ci-evidence/pip-freeze.txt
 

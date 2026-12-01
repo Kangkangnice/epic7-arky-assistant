@@ -1069,7 +1069,7 @@ def inspect_side_story_countdown(
     进这条路要的东西（大厅导航链、全局弹窗守卫、收尾回首页、按平台挑模板）与
     「支线故事」那条路线**一模一样**，唯一差别是状态机多一个开关。另起一条路线得
     在 ``MODE_SPECS`` / ``ROUTES`` / 界面名单 / 前检 / 打包清单里各登记一遍
-    （见 ``docs/maintenance/route_admission.md`` 那张「登记四处」的表），而它对用户
+    （见 ``docs/EXTENDING.md`` 的注册与准入说明），而它对用户
     根本不是一个可选的任务 —— 它只是每日任务的收尾动作。
 
     ⚠️ **``name`` 必须保持 ``side_story``**：导航链是按 ``MODE_SPECS[名字]`` 查的

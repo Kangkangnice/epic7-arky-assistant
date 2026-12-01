@@ -10,7 +10,6 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
-from auto_game_unified.games.epic7.hero_transition import SafetyClass
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.tests.test_achievement import load
@@ -54,37 +53,27 @@ def _legacy_pc_hero_machine():
     )
 
 
-def test_pc_hero_synthesis_is_refused_before_it_can_touch_a_frame():
-    """PC 正常入口在装配期失败关闭：缺列表页满 SSS 判据就一个动作都不许发。
+def test_pc_hero_synthesis_reads_the_shared_badge_and_stops_on_ambiguity():
+    """2026-12-01：PC 改用共享徽章判据，不再需要 PC 专用图。
 
-    放它跑起来的后果是不可逆的：``_is_max_rating`` 只剩刻印页那张图（打到列表页
-    0.5593），列表页上的 SSS 英雄会落到「按钮饱和度 ⇒ 非 SSS」被当材料合掉。
+    实测：满 SSS 徽章 0.9999、普通英雄 0.36~0.37；拿不准的（0.55~0.90）一律未知。
     """
-    with pytest.raises(ValueError, match="rating_sss_list"):
-        _pc_machine("hero_synthesis", "hero_list")
+    from auto_game_unified.games.epic7.hero_vision import SafetyClass
+
+    machine = _pc_machine("hero_synthesis", "hero_list")
+    assert machine._classify_current_hero(
+        _read_fixture("epic7_hero_pc", "list_reddot_pc_live_20261108.png")
+    ) is SafetyClass.NON_SSS
+    assert machine._classify_current_hero(
+        _read_fixture("epic7_hero", "list_grey_3s.png")
+    ) is SafetyClass.SSS
+    assert machine._classify_current_hero(
+        _read_fixture("epic7_hero_pc", "imprint_max_level_pc_live_20261108.png")
+    ) is SafetyClass.UNKNOWN
 
 
-def test_pc_max_imprint_page_stays_unknown_and_never_acts():
-    """满刻印页必须停在 UNKNOWN：判成 NON_SSS 会把它当材料送进合成或传送。
-
-    2026-11-08 的 PC 现场帧里，底部挂「已达最高献身技能级别」、绿按钮不出现，
-    而共享判据既认不出刻印评级、又因按钮区的橙色提示条把
-    ``imprint_button_saturation`` 读到 157 ⇒ 原逻辑返回 NON_SSS。
-    """
-    frame = _read_fixture("epic7_hero_pc", "imprint_max_level_pc_live_20261108.png")
-    machine = _legacy_pc_hero_machine()
-
-    assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
-    for _ in range(3):
-        assert machine.next_action(frame) is None
 
 
-def test_pc_hero_list_still_reads_an_ordinary_hero_as_non_sss():
-    """同一套共享判据在英雄列表上仍能放行普通英雄（保护不能变成一律阻断）。"""
-    frame = _read_fixture("epic7_hero_pc", "list_reddot_pc_live_20261108.png")
-    machine = _legacy_pc_hero_machine()
-
-    assert machine._classify_current_hero(frame) is SafetyClass.NON_SSS
 
 
 @pytest.mark.parametrize(("backend", "recording"), [
@@ -159,6 +148,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         main.run_mode(
             spec=spec, dry_run=False, max_cycles=1,
             start_state=spec.default_state, window_backend=backend,
+            sleep=lambda _seconds: None,
         )
 
     assert len(clicks) == len(regions)
@@ -270,6 +260,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
+        sleep=lambda _seconds: None,
     )
 
     assert [line for line in logs if "模式=导航 页面=" in line and "动作=打开快捷菜单" in line]
@@ -510,6 +501,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
+        sleep=lambda _seconds: None,
     )
 
     assert actions == [

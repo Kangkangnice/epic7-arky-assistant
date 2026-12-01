@@ -501,12 +501,13 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
     """竞技场模板。
 
     ⚠️ 以前这里有个 ``backend`` 形参，只用来给结果页门槛按平台分叉（PC 0.93 /
-    模拟器 0.98）。分叉的原因是拿模拟器的图去认 PC 的按钮；现在平台差异收敛到
-    图片本身（``templates/pc/*.png``），门槛只剩模拟器基线这一套。
+    模拟器 0.98）。分叉的原因是拿模拟器的图去认 PC 的按钮；现在阈值只剩共享基线
+    一套，平台差异由共享判据（原样 / 低通 / 受限尺度）处理。
     """
     evidence = build_arena_evidence(template_dir)
-    # ``template_dir`` 是 TemplateDir：``/ "arena_vs_confirm.png"`` 在 PC 下会自动挑
-    # ``pc/`` 同名图，模拟器回落共享目录（无此图）。
+    # ``arena_vs_confirm.png`` / ``rank_close_hint.png`` 原本只存在于 PC 覆盖目录，
+    # 2026-12-01 随 PC 素材清理一并删除 ⇒ 这里取到的是不存在的共享路径，
+    # 下面按 ``is_file()`` 判空，两条判据自动跳过。
     vs_confirm_path = template_dir / "arena_vs_confirm.png"
     rank_close_hint_path = template_dir / "rank_close_hint.png"
     return ArenaTemplates(

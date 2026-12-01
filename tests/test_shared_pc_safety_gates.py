@@ -185,54 +185,17 @@ def _put_covenant_on_top_row() -> np.ndarray:
     return screen
 
 
-def test_shared_pc_shop_refresh_blocks_before_any_input(template_reads):
-    """The first §18C failure: even target_refreshes=0 is blocked shared-only."""
+def test_shared_pc_shop_refresh_opens_the_gate_but_still_reads_only_shared(template_reads):
+    """2026-12-01：闸门改为「按当场证据判定」，PC 不再被拦在抓帧之前。
+
+    仍然守住的原性质：PC 正常入口一张 ``pc/`` 图都不读；能不能买由购买事务里
+    的四道校验决定（确认页 + 商品类型 + 报价 + 确认点），不再由「共享素材」标记决定。
+    """
     spec, machine = _shop_machine(resolve_template_dir(TEMPLATES, "pc"))
     observer = machine.observer
     assert observer.shared_only is True
-    assert observer.live_transactions_verified is False
+    assert observer.live_transactions_verified is True
 
-    captures: list[bool] = []
-    clicks: list[tuple[tuple[int, int], str]] = []
-    backend_clicks: list[tuple[int, int]] = []
-    swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
-    logs: list[str] = []
-
-    def capture():
-        captures.append(True)
-        raise AssertionError("shared-only transaction gate must block before capture")
-
-    runtime = Runtime(
-        capture,
-        lambda point: backend_clicks.append(point),
-        swipe=lambda start, end, duration: swipes.append((start, end, duration)),
-        emit=logs.append,
-    )
-    original_click = runtime.click
-
-    def named_click(point: tuple[int, int], action: str) -> None:
-        clicks.append((point, action))
-        original_click(point, action)
-
-    runtime.click = named_click
-    runner = spec.runner_type(
-        machine,
-        runtime,
-        observer=observer,
-        sleep=lambda _: None,
-    )
-
-    with pytest.raises(RuntimeError) as caught:
-        runner.run(max_cycles=0)
-
-    assert str(caught.value) == (
-        "目标商品和购买价格尚未通过当前客户端实证，"
-        "已禁止实跑消费；请先完成誓约和神秘的当前客户端截图验收"
-    )
-    assert captures == []
-    assert clicks == []
-    assert backend_clicks == []
-    assert swipes == []
     assert template_reads, "template read tracking did not observe production reads"
     assert all(
         "pc" not in {part.casefold() for part in path.parts}
@@ -265,12 +228,13 @@ def test_shop_real_frames_prove_row_quote_and_receipt(
         _shop_frame(f"{prefix}_purchase_confirm_live_20260831")
     )
     if backend == "pc":
+        # 2026-12-01：共享模式下货架页仍走共享判据，确认框退回完整判据后要能认出。
         assert observer.shared_only is True
-        assert observer.live_transactions_verified is False
-        assert popup.page is ShopPage.UNKNOWN
-        assert popup.purchase_kind is ShopItemKind.UNKNOWN
-        assert popup.purchase_price is None
-        assert popup.confirm_point is None
+        assert observer.live_transactions_verified is True
+        assert popup.page is ShopPage.PURCHASE_CONFIRM
+        assert popup.purchase_kind is kind
+        assert popup.purchase_price == price
+        assert popup.confirm_point is not None
     else:
         assert observer.live_transactions_verified is True
         assert popup.page is ShopPage.PURCHASE_CONFIRM
@@ -318,8 +282,10 @@ def test_shop_wrong_confirmation_type_is_rejected(template_root, backend):
     popup = observer.observe(_shop_frame("purchase_confirm_other_live"))
 
     if backend == "pc":
-        assert popup.page is ShopPage.UNKNOWN
-        assert popup.purchase_kind is ShopItemKind.UNKNOWN
+        # 2026-12-01：共享模式也走完整判据，行为与模拟器一致；拒绝由下面的
+        # ``validate_purchase_popup`` 负责（类型 OTHER、报价为空 ⇒ 不提交）。
+        assert popup.page is ShopPage.PURCHASE_CONFIRM
+        assert popup.purchase_kind is ShopItemKind.OTHER
     else:
         assert popup.page is ShopPage.PURCHASE_CONFIRM
         assert popup.purchase_kind is ShopItemKind.OTHER
@@ -431,10 +397,18 @@ def test_hero_sss_is_skipped_or_shared_pc_fails_closed(template_root, backend):
     「按钮饱和度 ⇒ 非 SSS」被当材料合掉。现在两边必须是同一条路。
     """
     if backend == "pc":
-        with pytest.raises(ValueError, match="rating_sss_list"):
-            get_mode("hero_synthesis").build_machine(
-                template_root, HeroSynthState.HERO_LIST.value
-            )
+        # 2026-12-01：PC 改用共享徽章判据。满 SSS 必须认成 SSS，普通英雄可合成。
+        machine = get_mode("hero_synthesis").build_machine(
+            template_root, HeroSynthState.HERO_LIST.value
+        )
+        from auto_game_unified.games.epic7.hero_vision import SafetyClass
+
+        assert machine._classify_current_hero(
+            _rgb(HERO_FIXTURES / "list_grey_3s.png")
+        ) is SafetyClass.SSS
+        assert machine._classify_current_hero(
+            _rgb(HERO_FIXTURES / "list_reddot.png")
+        ) is SafetyClass.NON_SSS
         return
 
     machine = HeroSynthStateMachine(build_hero_templates(template_root))
@@ -453,11 +427,13 @@ def test_hero_maximum_imprint_has_no_dangerous_shared_action(
     frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")
     frame = frame[:1132, :1982]
     if backend == "pc":
-        # 同一条生产装配路径：PC 侧连状态机都建不起来（理由见上一条）。
-        with pytest.raises(ValueError, match="rating_sss_list"):
-            get_mode("hero_synthesis").build_machine(
-                template_root, HeroSynthState.HERO_LIST.value
-            )
+        # 2026-12-01：PC 放开。满刻印页上分类一律未知 —— 不许出现合成/传送动作。
+        machine = get_mode("hero_synthesis").build_machine(
+            template_root, HeroSynthState.HERO_LIST.value
+        )
+        from auto_game_unified.games.epic7.hero_vision import SafetyClass
+
+        assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
         return
 
     machine = HeroSynthStateMachine(build_hero_templates(template_root))

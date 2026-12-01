@@ -219,6 +219,8 @@ def _run_replay(
         max_cycles=max_cycles,
         start_state=spec.default_state,
         window_backend=backend,
+        # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
+        sleep=lambda _seconds: None,
     )
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (
@@ -710,25 +712,21 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
     assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
 
 
-def test_hero_synthesis_pc_normal_entry_is_refused_before_any_frame(monkeypatch):
-    """PC 正常入口失败关闭：装配期就报错，**零抓帧、零点击**。"""
-    captures: list[int] = []
-    clicks: list[tuple[int, int]] = []
-    runtime = Runtime(
-        capture=lambda: captures.append(1),
-        click=lambda point: clicks.append(point),
-        emit=lambda line: None,
-    )
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeypatch):
+    """2026-12-01：PC 放开后用共享徽章判据：普通英雄可合成、满 SSS 跳过、拿不准则停。"""
+    from auto_game_unified.games.epic7.hero_vision import SafetyClass
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     spec = get_mode("hero_synthesis")
-    with pytest.raises(ValueError, match="rating_sss_list"):
-        main.run_mode(
-            spec=spec,
-            dry_run=False,
-            max_cycles=1,
-            start_state=spec.default_state,
-            window_backend="pc",
-        )
-    assert captures == []
-    assert clicks == []
+    root = resolve_template_dir(main.ROOT / "games" / "epic7" / "templates", "pc")
+    machine = spec.build_machine(root, spec.default_state)
+
+    assert machine._classify_current_hero(
+        _frame("epic7_hero_pc", "list_reddot_pc_live_20261108")
+    ) is SafetyClass.NON_SSS
+    assert machine._classify_current_hero(
+        _frame("epic7_hero", "list_grey_3s")
+    ) is SafetyClass.SSS
+    assert machine._classify_current_hero(
+        _frame("epic7_hero_pc", "imprint_max_level_pc_live_20261108")
+    ) is SafetyClass.UNKNOWN

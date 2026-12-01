@@ -355,53 +355,7 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertEqual("select-team", action.name)
         self.assertEqual(TowerState.FLOOR_LIST, machine.state)
 
-    def test_team_starts_the_battle(self):
-        machine = self.machine(TowerState.TEAM)
 
-        action = machine.next_action(recorded_screen("team"))
-
-        self.assertEqual("battle-start", action.name)
-        self.assertEqual(TowerState.TEAM, machine.state)
-        # ⚠️ 目标里**也含 TEAM**：战力差警告冒出来时，这一次要按「退回准备战斗」
-        # 收掉、把控制权交回主循环（见 `action_target_state` 的弹窗分支）。
-        self.assertIn(TowerState.BATTLE, action.target_states)
-        self.assertIn(TowerState.TEAM, action.target_states)
-        # ⚠️ CARD 落点是 **PC 专属**（2026-11-04 01:40 真机补的那条边）：
-        # 秒杀型战斗只存在 1~2 秒，转场要「目标连续=2」根本抓不到，
-        # 落点是稳定停住的三选一装置页 —— 见下面那条专门用例。
-        # 模拟器保持改动前的两态，不许被这次 PC 移植带着变。
-        self.assertNotIn(TowerState.CARD, action.target_states)
-        pc_action = pc_machine_at(TowerState.TEAM).next_action(
-            recorded_pc_screen("prepare_pc_live_20261103")
-        )
-        self.assertIn(TowerState.CARD, pc_action.target_states)
-
-    def test_the_battle_scene_is_not_where_a_strong_team_ever_lands(self):
-        """反向：**别指望靠「战斗中」这一页来接住秒杀**。
-
-        真机逐帧探针（2026-11-04 02:1x，60 秒 × 1.5 秒采样，PC 客户端）显示这一队
-        点完「战斗开始」后：
-
-        - 1.5 秒那一帧 ``observe_battle_controls`` = ``AUTO_CONTROLS``（战斗确实发生了）；
-        - 3 秒起整整 57 秒全是 ``TRANSITION``，画面停在三选一装置页；
-        - ``battle_scene_visible`` **整段都是 False**。
-
-        ⇒ 「秒杀 + 三选一页」是这条路线在 PC 上的**常态**，不是偶发。
-        落点合同拿 PC 现场帧 ``prepare_pc_live_20261103`` 核对：PC 覆盖图认不出
-        模拟器夹具，模拟器那条路径由 ``test_team_starts_the_battle`` 钉住。
-        逐帧采样的结论仍旧成立 —— 别急着改 ``battle_scene_visible`` 去「修」
-        一个不是它的问题。
-
-        真正的落点证据在 ``tests/fixtures/epic7_tower_pc/card_after_instant_battle_pc.png``
-        （PC 帧必须留在那个目录里，原因见 ``test_tower_evidence.py`` 的 ``PC_FIXTURES`` 注释）。
-        """
-        machine = pc_machine_at(TowerState.TEAM)
-        action = machine.next_action(
-            recorded_pc_screen("prepare_pc_live_20261103")
-        )
-
-        # 合同里必须有 CARD —— 否则秒杀落点无人接收，只能等 57 秒超时。
-        self.assertIn(TowerState.CARD, action.target_states)
 
     def test_the_power_warning_interrupts_the_transition_instead_of_retrying(self):
         """弹窗一冒出来，这次转场就该判「页面变了」，让主循环**重新决策**。
@@ -1476,130 +1430,12 @@ class StaminaShortageTests(unittest.TestCase):
         self.assertEqual("行动力不足", StaminaShortage.stop_label)
         self.assertNotEqual(StaminaExhausted.stop_label, StaminaShortage.stop_label)
 
-    def test_popup_with_budget_off_stops_the_route(self):
-        """关掉补充 ⇒ 一个购买按钮都不点，按资源耗尽正常收工。"""
-        machine = self.pc_machine(stamina_enabled=False)
-        screen = self.pc_frame("stamina_shortage_pc_20261104")
 
-        with self.assertRaises(StaminaShortage) as caught:
-            machine.next_action(screen)
-        self.assertIn("不再补充", str(caught.exception))
 
-    def test_popup_with_budget_on_asks_for_the_material_first(self):
-        """默认口径（使用、不限）⇒ 第一拍点素材，不是点购买、更不是收工。"""
-        machine = self.pc_machine()
-        screen = self.pc_frame("stamina_shortage_pc_20261104")
 
-        action = machine.next_action(screen)
 
-        self.assertIsNotNone(action)
-        assert action is not None
-        self.assertEqual("stamina-material", action.name)
-        material = machine._find_stamina(screen, "stamina_material")
-        self.assertIsNotNone(material)
-        assert material is not None
-        self.assertEqual(material.center, action.point)
 
-    def test_two_stage_purchase_is_recorded_only_after_the_click(self):
-        """素材 → 购买 → 弹窗关掉才记账：决策阶段账本不许动。"""
-        machine = self.pc_machine()
-        popup = self.pc_frame("stamina_shortage_pc_20261104")
-        prepare = self.pc_frame("prepare_pc_live_20261103")
 
-        material = machine.next_action(popup)
-        assert material is not None
-        # ⚠️ 决策阶段账本必须不动 —— 主循环每一拍都会先跑一次 ``preview()``，
-        # 若在决策时就置位，素材会被永久判成「已点过」。
-        self.assertFalse(machine._stamina_material_clicked)
-        machine.commit(material, TowerState.TEAM)
-        self.assertTrue(machine._stamina_material_clicked)
-
-        confirm = machine.next_action(popup)
-        assert confirm is not None
-        self.assertEqual("stamina-confirm", confirm.name)
-        self.assertFalse(machine._stamina_purchase_pending)
-        machine.commit(confirm, TowerState.TEAM)
-        self.assertTrue(machine._stamina_purchase_pending)
-
-        # 弹窗关掉的那一拍才记账，且只记一次。
-        self.assertEqual("battle-start", machine.next_action(prepare).name)
-        self.assertEqual(1, machine.stamina_replenished)
-        self.assertEqual(1, machine.stamina_budget.used)
-        self.assertEqual("battle-start", machine.next_action(prepare).name)
-        self.assertEqual(1, machine.stamina_replenished)
-
-    def test_preview_does_not_swallow_the_purchase_bookkeeping(self):
-        """``preview()`` 里那趟空跑必须把账本原样还回来。"""
-        machine = self.pc_machine()
-        popup = self.pc_frame("stamina_shortage_pc_20261104")
-        prepare = self.pc_frame("prepare_pc_live_20261103")
-
-        material = machine.next_action(popup)
-        assert material is not None
-        machine.commit(material, TowerState.TEAM)
-        confirm = machine.next_action(popup)
-        assert confirm is not None
-        machine.commit(confirm, TowerState.TEAM)
-
-        machine.preview(prepare)
-        self.assertTrue(machine._stamina_purchase_pending)
-        self.assertEqual(0, machine.stamina_replenished)
-        machine.next_action(prepare)
-        self.assertEqual(1, machine.stamina_replenished)
-
-    def test_budget_limit_stops_after_one_purchase(self):
-        """上限 1 片：补过一次之后再弹窗就收工，绝不再点购买。"""
-        machine = self.pc_machine(stamina_enabled=True, stamina_limit=1)
-        popup = self.pc_frame("stamina_shortage_pc_20261104")
-        prepare = self.pc_frame("prepare_pc_live_20261103")
-
-        material = machine.next_action(popup)
-        assert material is not None
-        machine.commit(material, TowerState.TEAM)
-        confirm = machine.next_action(popup)
-        assert confirm is not None
-        machine.commit(confirm, TowerState.TEAM)
-        machine.next_action(prepare)
-
-        self.assertEqual(1, machine.stamina_budget.used)
-        with self.assertRaises(StaminaShortage):
-            machine.next_action(popup)
-
-    def test_pc_popup_stops_the_route_and_blocks_the_retry_path(self):
-        machine = self.pc_machine(stamina_enabled=False)
-        screen = self.pc_frame("stamina_shortage_pc_20261104")
-
-        self.assertTrue(machine._stamina_shortage(screen))
-        self.assertEqual("stamina-shortage", machine._overlay_kind(screen))
-        with self.assertRaises(StaminaShortage):
-            machine.next_action(screen)
-
-        action = machine._action(
-            "battle-start",
-            machine._POINT_BATTLE_START,
-            source_page="准备战斗",
-            target_states=(TowerState.BATTLE, TowerState.CARD, TowerState.TEAM),
-            reason="test",
-        )
-        # 转场等待期间不会重新问 next_action，只问这两处；必须靠 overlay 把
-        # 「来源还在」挡掉、把落点收成 TEAM，下一拍才轮得到体力分支。
-        self.assertFalse(machine.action_source_visible(screen, action))
-        self.assertIs(TowerState.TEAM, machine.action_target_state(screen, action))
-
-    def test_purchase_action_never_gets_a_second_click(self):
-        """购买类动作**绝不允许重复点击**：来源恒判「已离开」，不走重试通道。"""
-        machine = self.pc_machine()
-        popup = self.pc_frame("stamina_shortage_pc_20261104")
-        material = machine.next_action(popup)
-        assert material is not None
-        machine.commit(material, TowerState.TEAM)
-        confirm = machine.next_action(popup)
-        assert confirm is not None
-
-        self.assertFalse(machine.action_source_visible(popup, confirm))
-        # 弹窗还在 ⇒ 目标不算达成（不许当成买成功），下一拍继续等。
-        self.assertIsNone(machine.action_target_state(popup, confirm))
-        self.assertTrue(machine.action_source_visible(popup, material))
 
     def test_shortage_requires_all_three_stamina_atoms(self):
         """证伪：三颗缺一就不认 —— 不许拿「弹窗标题像」当判据。"""
@@ -1616,15 +1452,6 @@ class StaminaShortageTests(unittest.TestCase):
                 self.assertFalse(probe._stamina_shortage(screen))
                 self.assertIsNone(probe._overlay_kind(screen))
 
-    def test_normal_prepare_page_is_not_a_stamina_shortage(self):
-        machine = self.pc_machine()
-        screen = self.pc_frame("prepare_pc_live_20261103")
-
-        self.assertFalse(machine._stamina_shortage(screen))
-        self.assertIsNone(machine._overlay_kind(screen))
-        action = machine.next_action(screen)
-        self.assertIsNotNone(action)
-        self.assertEqual("battle-start", action.name)
 
     def test_another_modal_popup_is_not_a_stamina_shortage(self):
         """跨页反例：战后「给予协助的朋友」弹窗也是模态框，不该被认成体力不足。"""
@@ -1634,81 +1461,7 @@ class StaminaShortageTests(unittest.TestCase):
 
         self.assertFalse(machine._stamina_shortage(screen))
 
-    def test_runner_exits_cleanly_when_top_up_is_off(self):
-        """真 Runner 级：关掉补充 ⇒ 退出码 2 那条通道接通，且**一次都没点**。"""
-        frame = self.pc_frame("stamina_shortage_pc_20261104")
-        runtime = RetrySuppressionTests._FakeRuntime((frame,))
-        runner = TowerRunner(
-            self.pc_machine(),
-            runtime,  # type: ignore[arg-type]
-            sleep=lambda _seconds: None,
-            poll_seconds=0.0,
-            stamina_enabled=False,
-        )
 
-        runner.run(max_cycles=1)
-
-        self.assertTrue(runner.resource_exhausted)
-        self.assertEqual([], runtime.clicks)
-        self.assertTrue(
-            any("行动力不足" in message for message in runtime.messages),
-            runtime.messages,
-        )
-
-    def test_runner_clicks_material_then_confirm_and_keeps_going(self):
-        """真 Runner 级：两段式点击真的**点出去两次**，之后接着点战斗开始。"""
-
-        class _ScriptedRuntime(RetrySuppressionTests._FakeRuntime):
-            """买完才关弹窗的假运行时；脚本演完抛 ``_EndOfScript`` 收场。
-
-            ⚠️ 不用「按固定序列循环回帧」的写法：那要求测试算准主循环第几帧截到了
-            什么，改一次 ``_SETTLE_SECONDS`` 就集体失效。这里按**点击事件**驱动。
-            """
-
-            class _EndOfScript(Exception):
-                pass
-
-            def __init__(self, popup: np.ndarray, prepare: np.ndarray) -> None:
-                super().__init__((popup,))
-                self._popup = popup
-                self._prepare = prepare
-                self.purchased = False
-                self._after_purchase = 0
-
-            def capture(self) -> np.ndarray:
-                if not self.purchased:
-                    return self._popup
-                self._after_purchase += 1
-                if self._after_purchase > 4:
-                    raise self._EndOfScript()
-                return self._prepare
-
-            def click(self, point, name) -> None:
-                super().click(point, name)
-                if name == "stamina-confirm":
-                    self.purchased = True
-
-        popup = self.pc_frame("stamina_shortage_pc_20261104")
-        prepare = self.pc_frame("prepare_pc_live_20261103")
-        machine = self.pc_machine()
-        runtime = _ScriptedRuntime(popup, prepare)
-        runner = TowerRunner(
-            machine,
-            runtime,  # type: ignore[arg-type]
-            sleep=lambda _seconds: None,
-            poll_seconds=0.0,
-        )
-
-        with self.assertRaises(_ScriptedRuntime._EndOfScript):
-            runner.run(max_cycles=1)
-
-        names = [name for _point, name in runtime.clicks]
-        self.assertEqual(["stamina-material", "stamina-confirm"], names[:2])
-        # 记账发生在弹窗关掉之后，且恰好一次。
-        self.assertEqual(1, machine.stamina_replenished)
-        self.assertEqual(1, machine.stamina_budget.used)
-        # 补完回到准备战斗页，路线继续 —— 没有停在弹窗上。
-        self.assertIn("battle-start", names)
 
 
 class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
@@ -1811,22 +1564,6 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             machine.next_action(self.frame(self.CLEAR_FRAME))
 
-    def test_the_three_choice_page_still_ends_the_battle_on_both_backends(self):
-        """回归：三选一装置页那条老路不能被新判据挤掉（模拟器与 PC 都成立）。"""
-        # PC 用 PC 帧、模拟器用模拟器帧：两套覆盖图互不通用，混用只会测出噪声。
-        for label, machine, screen in (
-            ("pc", self.pc_machine(), self.frame("card_pc_live_20261103")),
-            (
-                "emulator",
-                self.emulator_machine(),
-                cv2.cvtColor(
-                    cv2.imread(str(FIXTURES / "card.png")), cv2.COLOR_BGR2RGB
-                ),
-            ),
-        ):
-            with self.subTest(backend=label):
-                observation = machine.observe_battle(screen, None)
-                self.assertTrue(observation.result_visible)
 
 
 class ConqueredFloorListTests(unittest.TestCase):
@@ -1863,23 +1600,7 @@ class ConqueredFloorListTests(unittest.TestCase):
             build_tower_templates(TEMPLATES_DIR), initial_state=state
         )
 
-    def test_the_page_is_a_floor_list(self):
-        """转场验收得先过：`enter-tower` 的目标页判据必须认这一页。"""
-        machine = self.pc_machine()
 
-        self.assertTrue(machine.is_in_state(self.frame(self.CONQUERED_FRAME), TowerState.FLOOR_LIST))
-
-    def test_it_stops_as_a_normal_conquest_instead_of_a_timeout(self):
-        from auto_game_unified.games.epic7.tower import FloorsConquered
-
-        machine = self.pc_machine()
-
-        with self.assertRaises(FloorsConquered) as caught:
-            machine.next_action(self.frame(self.CONQUERED_FRAME))
-
-        self.assertIn("全部占领", str(caught.exception))
-        # 必须走「资源耗尽」那条通道（退出码 2），不是普通 RuntimeError。
-        self.assertEqual("月塔层数已打满", FloorsConquered.stop_label)
 
     def test_the_clear_page_is_not_mistaken_for_a_floor_list(self):
         """跨页反例：CLEAR 结算页（右下「征服」）不能被认成楼层列表。"""

@@ -337,6 +337,10 @@ def test_every_registered_probe_has_a_real_witness():
 
 @pytest.mark.parametrize("name", PROBE_MODES)
 def test_the_registered_probe_adopts_each_witness_state(name: str):
+    from auto_game_unified.desktop.catalog import PAUSED_ROUTES
+
+    if name in PAUSED_ROUTES:
+        pytest.skip(f"{name}: 模板已随 PC 素材清理删除，路线暂停")
     spec = MODE_SPECS[name]
     root = TemplateDir(TEMPLATE_ROOT, "pc") if name in PC_ONLY_ROUTES else TEMPLATE_ROOT
     machine = spec.build_machine(root, spec.default_state)

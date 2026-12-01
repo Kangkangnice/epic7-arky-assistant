@@ -31,7 +31,6 @@ from auto_game_unified.games.epic7.hero_transition import (
     SafetyClass,
 )
 from auto_game_unified.games.epic7.evidence.hero_synthesis import build_hero_evidence
-from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
@@ -86,40 +85,6 @@ def sss_only_material_page():
     return screen
 
 
-class PcTransmitRewardLayerTests(unittest.TestCase):
-    """2026-11-06 19:06 修复回归：传送完成后的「获得奖励」层不再被全局守卫抢关。
-
-    根因：PC 专属的「获得奖励」全局守卫（模拟器没有这套模板）认的是同一种 UI，
-    把路线自己的传送奖励层抢先点掉（日志 动作=dismiss-reward-notice），
-    ``confirm_transmit`` 的 ``target_pages=传送奖励`` 永远不成立 ⇒ 47 秒超时，
-    画面停在空的传送选择页 = 用户看到的「传送完退不出来」。
-
-    修法：① ModeSpec 新增 ``reward_notice_guard`` 字段，英雄合成置 False（模拟器下
-    这组模板本来就不存在，对模拟器零影响）；② 补 ``hero/pc/transmit_reward_{title,close}.png``，
-    让状态机自己认得出这层（PC 文字锚点掉分，主图只有 0.8272 / 0.7744）。
-    """
-
-    @staticmethod
-    def reward_frame():
-        path = ROOT / "tests/fixtures/epic7_global/reward_notice_pc_live_20261101.png"
-        raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        assert raw is not None, path
-        return cv2.cvtColor(raw[:1132, :1982], cv2.COLOR_BGR2RGB)
-
-    def test_reward_notice_guard_disabled_for_hero_synthesis(self):
-        self.assertFalse(get_mode("hero_synthesis").reward_notice_guard)
-
-    def test_pc_transmit_reward_layer_is_recognized(self):
-        state = HeroSynthStateMachine(
-            build_hero_templates(TemplateDir(TEMPLATES, "pc"))
-        )
-        self.assertTrue(state._transmit_reward_present(self.reward_frame()))
-
-    def test_emulator_transmit_reward_layer_still_unrecognized_on_pc_frame(self):
-        """隔离：模拟器口径下 PC 文字锚点掉分，这层认不出（符合预期，
-        模拟器根本不会弹这层、也不存在 PC 覆盖图）。"""
-        state = machine()
-        self.assertFalse(state._transmit_reward_present(self.reward_frame()))
 
 
 def shifted_list(screen, pixels):
@@ -1512,15 +1477,6 @@ class StarGradeGuardTests(unittest.TestCase):
         for name in ("list_no_reddot", "list_end_of_cards"):
             self.assertEqual(6, m._star_grade(fixture(name)), name)
 
-    def test_pc_merged_star_strip_still_measures_as_three(self):
-        """PC 客户端整排星星粘成一个色块，跨度口径仍要数出三星。"""
-        m = HeroSynthStateMachine(
-            build_hero_templates(TemplateDir(TEMPLATES, "pc"))
-        )
-        raw = cv2.imread(
-            str(ROOT / "tests/fixtures/epic7_hero_pc/list_reddot_pc_live_20261108.png")
-        )
-        self.assertEqual(3, m._star_grade(cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)))
 
     def test_non_hero_pages_do_not_report_a_grade(self):
         """筛选面板、传送页没有星级条带，判据不许凭空编一个星级出来。"""
@@ -1698,7 +1654,9 @@ class HeroListTransitionTests(unittest.TestCase):
         m = machine(verify_filter=True)
         screen = fixture("list_no_reddot")
 
-        with patch.object(m, "_is_max_rating", side_effect=(True, True, False, False)):
+        # 2026-12-01：分类改用 `_rating_score` 分档后，`_is_max_rating` 每次
+        # `next_action` 只被问一次（用于收尾原因），所以这里按一次一拍给序列。
+        with patch.object(m, "_is_max_rating", side_effect=(True, False)):
             first = m.next_action(screen)
             second = m.next_action(screen)
 
@@ -3760,58 +3718,3 @@ class BlackScreenTests(unittest.TestCase):
         self.assertIn("黑屏已恢复", "\n".join(logs))
 
 
-class PcTransmitSelectLabelTests(unittest.TestCase):
-    """2026-11-06 17:18：传送选择页已到，却判成「目标画面[传送选择]超时」。
-
-    真探针：``_transmit_target_card`` / ``_transmit_grid_present`` /
-    ``_transmit_green_present`` 三项全 True，只差 ``auto_select_label``。
-    共享模板（119x30「自动选择」）在 PC 帧上**全屏最高只有 0.6953**（阈 0.85），
-    放大 region 也没用 ⇒ 位置对、字形不对，是典型 PC 文字类锚点被压低。
-
-    修法只补 ``templates/hero/pc/auto_select_label.png``（同尺寸同位置重裁），
-    代码一行不改；``TemplateDir`` 自动让 PC 优先读覆盖图，模拟器仍读共享图。
-    正例：两轮真机（13:10 / 17:18）传送选择页都是 1.0000 @ (888,1038)；
-    反例：2360 张 PC 诊断帧只有那四张正例过 0.85，其余最高 0.2866。
-    """
-
-    @staticmethod
-    def pc_frame():
-        path = (
-            ROOT
-            / "tests/fixtures/epic7_hero_pc/transmit_select_pc_live_20261106.png"
-        )
-        raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        assert raw is not None, path
-        return cv2.cvtColor(raw[:1132, :1982], cv2.COLOR_BGR2RGB)
-
-    @staticmethod
-    def pc_machine() -> HeroSynthStateMachine:
-        return HeroSynthStateMachine(
-            build_hero_templates(TemplateDir(TEMPLATES, "pc"))
-        )
-
-    def test_pc_transmit_select_page_is_ready(self):
-        state = self.pc_machine()
-        screen = self.pc_frame()
-
-        hit = state._locate(screen, "auto_select_label")
-
-        self.assertIsNotNone(hit)
-        self.assertGreaterEqual(hit.score, 0.85)
-        self.assertEqual((888, 1038), tuple(hit.center))
-        self.assertTrue(state._transmit_page_ready(screen))
-
-    def test_emulator_still_uses_the_shared_glyph(self):
-        """隔离铁律：模拟器口径下这颗判据一个字都不变。"""
-        state = machine()
-
-        hit = state._locate(fixture("transmit_select"), "auto_select_label")
-
-        self.assertIsNotNone(hit)
-        self.assertGreaterEqual(hit.score, 0.85)
-
-    def test_shared_glyph_does_not_fire_on_the_pc_frame(self):
-        """反向：补 PC 图是因为共享图确实不行，不是顺手加的。"""
-        self.assertIsNone(
-            machine()._locate(self.pc_frame(), "auto_select_label")
-        )

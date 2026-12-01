@@ -20,17 +20,12 @@ from auto_game_unified.games.epic7.global_popups import (
     find_knights_growth_rank_close,
     find_knights_signin_close,
     find_knights_weekly_reward_close,
-    find_date_change_close,
     find_equipment_bag_full_close,
     find_generic_click_close,
-    find_login_reward_close,
     find_network_retry,
     find_account_level_up_close,
     find_account_rank_up_close,
-    find_gift_claim_close,
     find_pet_gift_badge,
-    find_reward_notice_close,
-    find_side_story_notice_close,
     find_tutorial_skip_point,
     find_tutorial_unlock_skip,
     find_web_network_error_close,
@@ -47,16 +42,11 @@ from auto_game_unified.games.epic7.global_popups import (
     load_knights_growth_rank_templates,
     load_knights_signin_templates,
     load_knights_weekly_reward_templates,
-    load_date_change_templates,
     load_equipment_bag_full_templates,
-    load_login_reward_templates,
     load_network_reconnect_templates,
     load_account_level_up_templates,
     load_account_rank_up_templates,
-    load_gift_claim_templates,
     load_pet_gift_templates,
-    load_reward_notice_templates,
-    load_side_story_notice_templates,
     load_tutorial_skip_templates,
     load_tutorial_unlock_templates,
     load_web_network_error_templates,
@@ -116,97 +106,12 @@ def test_network_retry_points_at_the_screen_centre(fixture_name):
     assert match.score >= 0.88
 
 
-def test_network_retry_recognizes_the_pc_client_popup():
-    """2026-11-01 PC 真机：同一句「网络连接异常，请重新连接。」在 PC 上只有 0.6272
-    （阈 0.88）⇒ 断线弹窗一直认不出、压在画面上，路线最后以「未知页」收场。
-
-    修法是 `templates/global/pc/network_message.png`（425×55，与共享模板同尺寸、
-    按模板里白字的落点对齐裁）⇒ PC 上 1.0000。
-
-    ⚠️ 2026-11-03 追加：认出来之后**点哪**是另一个坑。PC 上这层弹窗是全屏横带，
-    文案在 y≈521、按钮在 y≈702~733，原写法「命中即点屏幕中心」正好点在两者之间
-    的空白 ⇒ 竞技场 10:23/18:35、主线 15:37 连点 4~8 次纹丝不动。
-    现在补 `templates/global/pc/network_retry_button.png` 只负责定位（中心 (960,731)），
-    判定仍然只看文案；模拟器侧没有这张图 ⇒ 仍点屏幕中心，行为不变。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "network_reconnect_pc_live_20261101.png").convert("RGB")
-    )
-    pc_templates = load_network_reconnect_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_network_reconnect_templates(TEMPLATES)
-
-    match = find_network_retry(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.88
-    # PC 上必须点在「点击重试 ∨」本体上，不能落在文案与按钮之间的空白。
-    assert abs(match.center[0] - 960) <= 6, match.center
-    assert abs(match.center[1] - 731) <= 6, match.center
-    # 这张 PC 帧在**模拟器口径**下必须仍然认不出：`pc/` 覆盖图不是"两边通用图"，
-    # 谁要是把它复制成共享图，这条会立刻红。
-    assert find_network_retry(screen, emulator_templates) is None
 
 
-def test_network_retry_click_point_falls_back_to_centre_without_button_template():
-    """没有 `retry_button` 图（模拟器口径）⇒ 必须保持历史行为：点屏幕中心。
-
-    护栏：谁要是把 PC 图挪成共享图、或删掉回落分支，这条立刻红。
-    """
-    from auto_game_unified.core.matcher import load_template
-
-    screen = np.asarray(
-        Image.open(FIXTURES / "network_reconnect_pc_live_20261101.png").convert("RGB")
-    )
-    message = load_template(str(TEMPLATES / "pc" / "network_message.png"))
-    templates = popups_module.NetworkReconnectTemplates(
-        message=message, message_alt=None, retry_button=None
-    )
-
-    match = find_network_retry(screen, templates)
-
-    assert match is not None
-    assert match.center == _centre_of(screen)
 
 
-def test_gift_claim_notice_is_dismissed_from_its_close_label():
-    """骑士团「领取支援物品」弹窗：盖住骑士团主页 ⇒ 世界首领战卡在入口。
-
-    2026-11-02 10:06 PC 实跑。已登记的两类都对不上（``gift_support_title`` 0.4572、
-    ``worldboss_support_reward_title`` 0.2150）—— 文案不同，是新的一层。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "gift_claim_pc_live_20261102.png").convert("RGB")
-    )
-    templates = load_gift_claim_templates(TemplateDir(TEMPLATES, "pc"))
-
-    match = find_gift_claim_close(screen, templates)
-
-    assert match is not None
-    assert match.score >= 0.85
-    assert 900 <= match.center[0] <= 1030, match.center
-    assert 820 <= match.center[1] <= 890, match.center
 
 
-def test_account_rank_up_is_dismissed_from_its_arrow():
-    """「账号 Rank 提升」弹窗：盖住战斗画面 ⇒ 战斗判不出、回家按 ESC 也没用。
-
-    2026-11-02 15:35 主线 PC 实跑，一条命犯了两桩：「战斗画面持续无法识别超时」
-    +「返回首页失败：连按 2 次 ESC 页面都没有变化」。
-
-    锚「账号Rank提升」半句 + 底部向下箭头：正文「已恢复176点行动力」与徽章
-    「RANK UP 45」的**数字每次升级都变**，模板一律不含。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "account_rank_up_pc_live_20261102.png").convert("RGB")
-    )
-    templates = load_account_rank_up_templates(TemplateDir(TEMPLATES, "pc"))
-
-    match = find_account_rank_up_close(screen, templates)
-
-    assert match is not None
-    assert match.score >= 0.85
-    assert 900 <= match.center[0] <= 1020, match.center
-    assert 1020 <= match.center[1] <= 1110, match.center
 
 
 def test_account_rank_up_requires_both_anchors():
@@ -262,116 +167,18 @@ def test_account_level_up_requires_both_anchors():
     assert find_account_level_up_close(without_close, templates) is None
 
 
-def test_gift_claim_requires_both_anchors():
-    screen = np.asarray(
-        Image.open(FIXTURES / "gift_claim_pc_live_20261102.png").convert("RGB")
-    )
-    templates = load_gift_claim_templates(TemplateDir(TEMPLATES, "pc"))
-    without_title = screen.copy()
-    without_title[250:370, 760:1220] = 0
-    without_close = screen.copy()
-    without_close[800:920, 830:1150] = 0
-
-    assert find_gift_claim_close(without_title, templates) is None
-    assert find_gift_claim_close(without_close, templates) is None
 
 
-def test_reward_notice_is_dismissed_from_its_close_label():
-    """「获得奖励」通知：点完通关提示后盖住关卡入口，不点掉就「等待通关」45 秒无进展。
-
-    2026-11-01 22:27 主线 PC 实跑（诊断帧 20261101_222757...）。
-    同帧上路线自己的 ``bonus_reward`` 只有 0.7724（阈 0.80）—— 差 0.028 就整条卡住。
-
-    只锚标题 + 点击关闭：正文（"获得星星奖励已正常发放。"）与奖励图标随奖励类型变化。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "reward_notice_pc_live_20261101.png").convert("RGB")
-    )
-    templates = load_reward_notice_templates(TemplateDir(TEMPLATES, "pc"))
-
-    match = find_reward_notice_close(screen, templates)
-
-    assert match is not None
-    assert match.score >= 0.85
-    assert 900 <= match.center[0] <= 1030, match.center
-    assert 800 <= match.center[1] <= 880, match.center
 
 
-def test_reward_notice_requires_both_anchors():
-    screen = np.asarray(
-        Image.open(FIXTURES / "reward_notice_pc_live_20261101.png").convert("RGB")
-    )
-    templates = load_reward_notice_templates(TemplateDir(TEMPLATES, "pc"))
-    without_title = screen.copy()
-    without_title[240:360, 800:1300] = 0
-    without_close = screen.copy()
-    without_close[780:900, 830:1150] = 0
-
-    assert find_reward_notice_close(without_title, templates) is None
-    assert find_reward_notice_close(without_close, templates) is None
 
 
-def test_the_two_notice_popups_do_not_recognize_each_other():
-    """支线故事通知与获得奖励都是「标题 + 点击关闭」，但标题不同 ⇒ 互不串味。"""
-    story_notice = np.asarray(
-        Image.open(FIXTURES / "side_story_notice_pc_live_20261101.png").convert("RGB")
-    )
-    reward_notice = np.asarray(
-        Image.open(FIXTURES / "reward_notice_pc_live_20261101.png").convert("RGB")
-    )
-    story_templates = load_side_story_notice_templates(TemplateDir(TEMPLATES, "pc"))
-    reward_templates = load_reward_notice_templates(TemplateDir(TEMPLATES, "pc"))
-
-    assert find_side_story_notice_close(story_notice, story_templates) is not None
-    assert find_reward_notice_close(story_notice, reward_templates) is None
-    assert find_reward_notice_close(reward_notice, reward_templates) is not None
-    assert find_side_story_notice_close(reward_notice, story_templates) is None
 
 
-def test_side_story_notice_is_dismissed_from_its_close_label():
-    """新支线解锁通知：盖在结算页上，不点掉就「等待结算」45 秒无进展。
-
-    2026-11-01 22:05 主线 PC 实跑就是这么挂的（诊断帧
-    `20261101_220554_360858_timeout_wait_results.png`）。
-
-    判据只认**标题 + 点击关闭**两颗：正文与插画随解锁的支线变化
-    （"支线故事「被选中的女巫」已解锁"），不能拿它当锚点。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "side_story_notice_pc_live_20261101.png").convert("RGB")
-    )
-    templates = load_side_story_notice_templates(TemplateDir(TEMPLATES, "pc"))
-
-    match = find_side_story_notice_close(screen, templates)
-
-    assert match is not None
-    assert match.score >= 0.85
-    # 点在「点击关闭」上（不是标题、也不是插画）
-    assert 900 <= match.center[0] <= 1030, match.center
-    assert 850 <= match.center[1] <= 920, match.center
 
 
-def test_side_story_notice_requires_both_anchors():
-    """缺标题或缺关闭标签都不算 —— 「点击关闭」这四个字在好几个弹窗上都有。"""
-    screen = np.asarray(
-        Image.open(FIXTURES / "side_story_notice_pc_live_20261101.png").convert("RGB")
-    )
-    templates = load_side_story_notice_templates(TemplateDir(TEMPLATES, "pc"))
-    without_title = screen.copy()
-    without_title[240:360, 760:1220] = 0
-    without_close = screen.copy()
-    without_close[840:960, 830:1150] = 0
-
-    assert find_side_story_notice_close(without_title, templates) is None
-    assert find_side_story_notice_close(without_close, templates) is None
 
 
-def test_side_story_notice_rejects_normal_game_frames():
-    """别的页面上一律不得命中（关卡入口、结算页+好友弹窗两张 PC 真机帧当反例）。"""
-    templates = load_side_story_notice_templates(TemplateDir(TEMPLATES, "pc"))
-    for name in ("stage_pc_live_20261101.png", "friend_request_pc_live_20261101.png"):
-        screen = np.asarray(Image.open(STORY_FIXTURES / name).convert("RGB"))
-        assert find_side_story_notice_close(screen, templates) is None, name
 
 
 def test_network_retry_only_needs_the_message_anchor():
@@ -674,29 +481,6 @@ def _world_boss_screen(name: str) -> np.ndarray:
     return np.asarray(Image.open(WORLD_BOSS_FIXTURES / name).convert("RGB"))
 
 
-def test_pc_knights_signin_popup_needs_pc_cover_templates():
-    """11-08 真机：共享层中文标题在 PC 帧只有 0.3796（阈 0.80）⇒ 认不出。
-
-    反向验证两头都要在：PC 覆盖图必须命中，共享层模板必须在同一帧上落空。
-    """
-    from auto_game_unified.games.epic7.template_paths import TemplateDir
-
-    popup = _world_boss_screen("knights_signin_popup_pc_live_20261108.png")
-    pc_templates = load_knights_signin_templates(
-        TemplateDir(NAVIGATION_TEMPLATES, "pc")
-    )
-    match = find_knights_signin_close(
-        popup, pc_templates.title, pc_templates.close
-    )
-
-    assert match is not None
-    assert 900 <= match.center[0] <= 1020
-    assert 820 <= match.center[1] <= 875
-
-    shared = load_knights_signin_templates(NAVIGATION_TEMPLATES)
-    assert find_knights_signin_close(
-        popup, shared.title, shared.close
-    ) is None
 
 
 def test_knights_signin_popup_is_recognized_from_both_anchors():
@@ -1563,17 +1347,6 @@ def _hero_screen(name: str) -> np.ndarray:
 PC_NAVIGATION_TEMPLATES = TemplateDir(NAVIGATION_TEMPLATES, "pc")
 
 
-def test_pc_arena_rank_reward_popup_is_recognised_with_pc_glyphs():
-    popup = _global_screen("arena_rank_reward_pc_live_20261106.png")
-    templates = load_arena_rank_reward_templates(PC_NAVIGATION_TEMPLATES)
-
-    match = find_arena_rank_reward_close(popup, templates.title, templates.close)
-
-    assert match is not None
-    assert match.score >= 0.88
-    # 「点击关闭」真机中心 (962,832)；绝不是被弹窗盖住的底部「确认」(961,1045)。
-    assert 900 <= match.center[0] <= 1020
-    assert 800 <= match.center[1] <= 865
 
 
 def test_shared_arena_rank_reward_templates_do_not_fire_on_the_pc_frame():
@@ -1626,38 +1399,6 @@ def test_pc_arena_rank_reward_popup_rejects_neighbour_pages():
         ), name
 
 
-def test_guard_dismisses_the_pc_arena_rank_reward_popup():
-    """守卫挂在 capture 层，转场等待循环里的抓帧也能自愈。"""
-    popup = _global_screen("arena_rank_reward_pc_live_20261106.png")
-    recovered = _arena_screen("selected.png")
-    screens = iter([popup, popup, recovered])
-    clicks = []
-    logs = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens),
-        clicks.append,
-        monotonic=clock.now,
-        emit=logs.append,
-    )
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(TEMPLATES),
-            arena_rank_reward_templates=load_arena_rank_reward_templates(
-                PC_NAVIGATION_TEMPLATES
-            ),
-            sleep=clock.sleep,
-            now=clock.now,
-        )
-    )
-
-    received = runtime.capture()
-
-    assert np.array_equal(received, recovered)
-    assert len(clicks) == 1
-    assert 900 <= clicks[0][0] <= 1020
-    assert 800 <= clicks[0][1] <= 865
-    assert any("动作=close-arena-rank-reward" in line for line in logs)
 
 
 def test_arena_rank_reward_popup_is_recognized_from_both_anchors():
@@ -1981,168 +1722,17 @@ def test_guard_dismisses_the_knights_growth_rank_popup():
     assert any("动作=close-knights-growth-rank" in line for line in logs)
 
 
-def test_date_change_popup_is_dismissed_from_its_close_label():
-    """2026-11-03 PC 真机：游戏内「日期变更，将前往大厅。」通知。
-
-    它会把画面**强制切回大厅**：主线正在「等待通关」时撞上 ⇒ 干等 46 秒无进展
-    ⇒ 超时放弃（当天 18:00:42 那次）。页面一直没登记，guard 每帧过也看不见。
-
-    判据沿用既有口径：标题排他（「变更日期」208x49，全库 364 张最高 0.5517，阈 0.82）
-    + 底部「点击关闭」（138x30，中心 (961,770)）只负责定位。
-    ⚠️ 「点击关闭」是游戏里通用灰字控件，**不能单独当判据**。
-
-    模拟器口径没有 `pc/` 图 ⇒ 两个字段都是 None ⇒ 这条整段跳过，行为与历史一致。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "date_change_pc_live_20261103.png").convert("RGB")
-    )
-    pc_templates = load_date_change_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_date_change_templates(TEMPLATES)
-
-    match = find_date_change_close(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.82
-    assert abs(match.center[0] - 961) <= 8, match.center
-    assert abs(match.center[1] - 770) <= 8, match.center
-
-    # 模拟器口径：没有覆盖图 ⇒ 整条跳过（这条不该改变模拟器行为）。
-    assert emulator_templates.title is None
-    assert emulator_templates.close is None
-    assert find_date_change_close(screen, emulator_templates) is None
-
-    # 互斥：断线帧上不得命中（两种"网络/系统弹窗"不能串味）。
-    other = np.asarray(
-        Image.open(FIXTURES / "network_reconnect_pc_live_20261101.png").convert("RGB")
-    )
-    assert find_date_change_close(other, pc_templates) is None
 
 
-def test_login_reward_popup_is_dismissed_from_its_close_label():
-    """2026-11-03 PC 真机：每日「获得登录奖励」（6 格奖励）。
-
-    这层**不吃 ESC**：收尾连按 2 次 ESC 页面毫无变化 ⇒「回首页失败」
-    （当天 18:01:57 那次；同一帧上还有日期变更的收尾余波）。
-
-    判据：标题「获得登录奖励」304x49 排他（全库最高 0.5703，阈 0.82）
-    + 最底部「点击关闭」111x24（中心 (979,1093)）只负责定位。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "login_reward_pc_live_20261103.png").convert("RGB")
-    )
-    pc_templates = load_login_reward_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_login_reward_templates(TEMPLATES)
-
-    match = find_login_reward_close(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.82
-    assert abs(match.center[0] - 979) <= 8, match.center
-    assert abs(match.center[1] - 1093) <= 8, match.center
-
-    assert emulator_templates.title is None
-    assert emulator_templates.close is None
-    assert find_login_reward_close(screen, emulator_templates) is None
-
-    # 互斥：不得在「变更日期」帧上命中（两个标题各认各的）。
-    other = np.asarray(
-        Image.open(FIXTURES / "date_change_pc_live_20261103.png").convert("RGB")
-    )
-    assert find_login_reward_close(other, pc_templates) is None
 
 
-def test_network_retry_recognizes_the_smaller_rendering_of_the_same_message():
-    """同一句「网络连接异常，请重新连接。」在 PC 上还有**小一号**的画法。
-
-    2026-11-05 00:37 真机主线：战斗中掉线，弹窗盖住战场 43 秒，战斗监督报
-    ``battle_unrecognized``。11-01 那张 PC 模板打这一帧只有 **0.6882**（阈 0.88）。
-
-    证伪「是不是换了句话」：把 11-01 模板缩到 0.97 再打同一帧 ⇒ **0.9335**
-    ⇒ 差异是纯缩放（字高 26 vs 25、字宽 361 vs 346），不是新文案。
-
-    所以补的是 `global/pc/network_reconnect_message.png`（同句、小一号），
-    **不动阈值、不动共享模板**：0.6882 离 0.88 差的是 0.19，压阈值就是拿判据换分数。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "network_reconnect_pc_story_20261105.png").convert("RGB")
-    )
-    pc_templates = load_network_reconnect_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_network_reconnect_templates(TEMPLATES)
-
-    match = find_network_retry(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.88
-    # 点的是「点击重试 ∨」本体（实测按钮中心 (937,728)），不是文案与按钮之间的空白。
-    assert abs(match.center[0] - 937) <= 8, match.center
-    assert abs(match.center[1] - 728) <= 8, match.center
-    # 模拟器口径必须仍认不出：小号模板只存在于 pc/，不许被复制成共享图。
-    assert find_network_retry(screen, emulator_templates) is None
 
 
-def test_network_retry_recognizes_the_pc_rendering_of_the_disconnected_message():
-    """另一句文案「与服务器的连接已中断。」在 PC 上被**横向拉宽**，不是等比缩放。
-
-    2026-11-03 21:37 英雄合成：点完「确认合成」掉线。共享模板打这一帧只有 0.6300
-    （阈 0.88）；把模板按 1.04 倍重采样峰值也只到 **0.8629**，仍不过阈 ——
-    因为 PC 上这句是**字形变宽**（文字宽 303、高 26，共享模板 291 x 27），
-    高度几乎没变，等比缩放救不了它。
-
-    后果：守卫看不见这层半透明横带 ⇒ 状态机把遮罩下的返回箭头当成
-    「合成结果覆盖层未完整识别」⇒ 整条路线失败；同一晚另外几帧「回首页连按 ESC
-    无反应」也是同一形状。
-
-    所以补的是 `global/pc/network_disconnected_message.png`（同句、PC 版），
-    **不动阈值、不动共享模板**：0.6300 离 0.88 差 0.25，压阈值就是拿判据换分数。
-    """
-    screen = np.asarray(
-        Image.open(FIXTURES / "network_disconnected_pc_hero_20261103.png").convert("RGB")
-    )
-    pc_templates = load_network_reconnect_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_network_reconnect_templates(TEMPLATES)
-
-    match = find_network_retry(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.88
-    # 点的是「点击重试 ∨」本体（实测按钮中心 (960,731)）；这层是横带，
-    # 屏幕中心落在文案与按钮之间的空白，点了没反应。
-    assert abs(match.center[0] - 960) <= 8, match.center
-    assert abs(match.center[1] - 731) <= 8, match.center
-    # 模拟器口径必须仍认不出：新图只存在于 pc/，不许被复制成共享图。
-    assert find_network_retry(screen, emulator_templates) is None
 
 
 # ---- 「轻触后解锁」教学遮罩（2026-11-06 主线 Episode 4 第 11 关） ------------
 
 
-def test_tutorial_unlock_is_recognised_on_pc_and_points_at_the_skip_button():
-    """12:29 真机：主线第 10 关通关后，第 11 关一进「关卡入口」就盖上这层教学
-    遮罩。它把「准备战斗」和 ESC 一起吞掉 ⇒ prepare_battle 点 4 次不转场、
-    收尾连按 2 次 ESC 页面不动 ⇒ 主线 ✗ + 每日任务「已中止」，后面 8 条全没跑。
-
-    判据只裁黑框**左半**（蓝色左框角 +「轻触后解锁」），不含会变的角色名：
-    4 张真机帧 0.9999~1.0000，全库 360 张反例最高 0.4323（阈 0.82）。
-    点击点是右上角「跳过教学 ✕」中心 (1762,100) —— 明确退出教学、不触发解锁。
-    """
-    screen = load_screen("tutorial_unlock_pc_live_20261106.png")
-    pc_templates = load_tutorial_unlock_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_tutorial_unlock_templates(TEMPLATES)
-
-    match = find_tutorial_unlock_skip(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.99
-    # 点击点是那块按钮里的 **✕**，不是按钮中心（中心落在「跳过教学」四个字上）。
-    assert abs(match.center[0] - 1877) <= 8, match.center
-    assert abs(match.center[1] - 96) <= 8, match.center
-    # 模拟器口径：三张图都只在 pc/，一张都加载不到 ⇒ 整段跳过、行为零改动。
-    assert (
-        emulator_templates.title is None
-        and emulator_templates.skip is None
-        and emulator_templates.highlight is None
-    )
-    assert find_tutorial_unlock_skip(screen, emulator_templates) is None
 
 
 def test_tutorial_unlock_does_not_fire_on_other_global_popups():
@@ -2158,74 +1748,11 @@ def test_tutorial_unlock_does_not_fire_on_other_global_popups():
         assert find_tutorial_unlock_skip(load_screen(name), pc_templates) is None, name
 
 
-def test_global_guard_dismisses_the_tutorial_unlock_overlay():
-    """守卫复演：这层遮罩在 ``runtime.capture`` 上被点掉，返回恢复后的正常帧。
-
-    钉住的不只是「finder 认得出」，而是**守卫真的会出手** —— 少接一个 kwarg、
-    少一条 ``_find_popup`` 分支，这里就会原样返回教学层帧。
-    """
-    popup = load_screen("tutorial_unlock_pc_live_20261106.png")
-    normal = np.asarray(
-        Image.open(STORY_FIXTURES / "stage.png").convert("RGB")
-    )[:1132, :1982]
-    screens = iter([popup, popup, normal])
-    clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens),
-        clicks.append,
-        monotonic=clock.now,
-        emit=logs.append,
-    )
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(TEMPLATES),
-            tutorial_unlock_templates=load_tutorial_unlock_templates(
-                TemplateDir(TEMPLATES, "pc")
-            ),
-            sleep=clock.sleep,
-            now=clock.now,
-        )
-    )
-
-    received = runtime.capture()
-
-    assert np.array_equal(received, normal)
-    assert len(clicks) == 1
-    assert abs(clicks[0][0] - 1877) <= 8, clicks
-    assert abs(clicks[0][1] - 96) <= 8, clicks
-    assert any("动作=dismiss-tutorial-unlock" in line for line in logs)
 
 
 # ---- 大厅右上角常驻的「跳过教学 ✕」（2026-11-06 22:27 真机，新手账号）--------
 
 
-def test_tutorial_skip_button_is_recognised_on_pc_and_points_at_the_cross():
-    """新手账号大厅右上角常驻一块「跳过教学 ✕」，把**快捷菜单蓝四格顶掉了**
-    ⇒ 导航层「打开快捷菜单」锚点找不到，多条路线在这台机器上反复失败。
-    老账号（模拟器那台）从来没有这个东西，所以这是换新账号后才暴露的一类。
-
-    ⚠️ 点击点必须是文字右边那个 **✕**（用户 2026-11-06 明确要求）：
-    点「跳过教学」四个字只是展开/收起说明，点 ✕ 才真正结束教学。
-    真机实测：判据整块 0.9861（阈 0.85），✕ 中心 (1877, 96)。
-    """
-    screen = load_screen("tutorial_skip_pc_live_20261106.png")
-    pc_templates = load_tutorial_skip_templates(TemplateDir(TEMPLATES, "pc"))
-    emulator_templates = load_tutorial_skip_templates(TEMPLATES)
-
-    match = find_tutorial_skip_point(screen, pc_templates)
-
-    assert match is not None
-    assert match.score >= 0.95
-    assert abs(match.center[0] - 1877) <= 8, match.center
-    assert abs(match.center[1] - 96) <= 8, match.center
-    # 点的是 ✕，不是「跳过教学」四个字（文字中心约在 x=1700）
-    assert match.center[0] > 1800, match.center
-    # 2026-11-22：模拟器口径现在也有这两张图了 —— 新号教学期这块一直挂在右上角，
-    # 把「准备战斗」页顶成认不出、主线干等 45 秒。两套模板各认各自客户端的画法，
-    # 所以这里只断言「不再整段跳过」，不要求 PC 模板在 PC 帧上也能被模拟器模板命中。
-    assert emulator_templates.button is not None and emulator_templates.confirm is not None
 
 
 def test_tutorial_skip_button_is_recognised_on_emulator_and_points_at_the_cross():
@@ -2263,40 +1790,6 @@ def test_tutorial_skip_does_not_fire_on_other_pages():
         assert find_tutorial_skip_point(load_screen(name), pc_templates) is None, name
 
 
-def test_global_guard_dismisses_the_tutorial_skip_button():
-    """守卫复演：这一块在 ``runtime.capture`` 上被点掉，返回恢复后的正常帧。"""
-    popup = load_screen("tutorial_skip_pc_live_20261106.png")
-    normal = np.asarray(
-        Image.open(STORY_FIXTURES / "stage.png").convert("RGB")
-    )[:1132, :1982]
-    screens = iter([popup, popup, normal])
-    clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens),
-        clicks.append,
-        monotonic=clock.now,
-        emit=logs.append,
-    )
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(TEMPLATES),
-            tutorial_skip_templates=load_tutorial_skip_templates(
-                TemplateDir(TEMPLATES, "pc")
-            ),
-            sleep=clock.sleep,
-            now=clock.now,
-        )
-    )
-
-    received = runtime.capture()
-
-    assert np.array_equal(received, normal)
-    assert len(clicks) == 1
-    assert abs(clicks[0][0] - 1877) <= 8, clicks
-    assert abs(clicks[0][1] - 96) <= 8, clicks
-    assert any("动作=dismiss-tutorial-skip" in line for line in logs)
 
 
 # ── 「新的每周排名开始！」弹窗（2026-11-09，第 24 类）──────────────────────

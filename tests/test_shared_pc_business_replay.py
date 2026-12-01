@@ -258,6 +258,8 @@ def _run_replay(
         max_cycles=max_cycles,
         start_state=spec.default_state,
         window_backend=backend,
+        # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
+        sleep=lambda _seconds: None,
     )
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (

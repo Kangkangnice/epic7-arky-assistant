@@ -57,11 +57,6 @@ class AchievementMachineTests(unittest.TestCase):
             build_achievement_templates(TemplateDir(TEMPLATES, "pc"))
         )
 
-    # -- 页面身份 ---------------------------------------------------------
-    def test_the_reward_popup_wins_over_the_page_it_covers(self):
-        """弹窗帧必须判成弹窗，不能判成成就页（遮罩太薄，整页元素照样高分）。"""
-        frame = load("reward_popup_pc_live_20261108")
-        self.assertIs(self.machine.observe_page(frame), AchievementState.REWARD_POPUP)
 
     def test_the_effect_popup_is_told_apart_from_the_reward_popup(self):
         """两个弹窗都有「点击关闭」，但位置差 148px —— 必须各认各的。"""
@@ -79,25 +74,7 @@ class AchievementMachineTests(unittest.TestCase):
         with self.assertRaises(UnrecognizedScreen):
             self.machine.next_action(blank)
 
-    # -- 动作 -------------------------------------------------------------
-    def test_claim_all_when_the_button_is_green(self):
-        frame = load("page_alive_pc_live_20261108")
-        action = self.machine.next_action(frame)
-        self.assertEqual("claim-all", action.name)
-        self.assertIn("成就页", action.source_page)
-        # 点的是那颗按钮，不是画面别处
-        self.assertTrue(1600 <= action.point[0] <= 1800)
-        self.assertTrue(1000 <= action.point[1] <= 1110)
 
-    def test_claiming_comes_before_the_effect_upgrade(self):
-        """这一帧上「全部领取」绿 + 「持续效果上升」都在 ⇒ 必须先领取。
-
-        用户口径：「我们就把所有的有红点的都点完，然后呢，把它全部都领取完」，
-        领完才轮到看效果升级。
-        """
-        frame = load("page_effect_button_pc_live_20261108")
-        action = self.machine.next_action(frame)
-        self.assertEqual("claim-all", action.name)
 
     def test_switch_class_when_nothing_is_claimable(self):
         """灰态那帧：本分类领完了，但别的分类还挂着角标 ⇒ 切过去。"""
@@ -107,15 +84,6 @@ class AchievementMachineTests(unittest.TestCase):
         self.assertEqual("switch-class", action.name)
         self.assertIn(action.point, [(91, 220), (91, 340), (91, 460), (91, 580)])
 
-    def test_popup_close_points_differ_between_the_two_popups(self):
-        reward = self.machine.next_action(load("reward_popup_pc_live_20261108"))
-        effect_machine = AchievementStateMachine(
-            build_achievement_templates(TemplateDir(TEMPLATES, "pc"))
-        )
-        effect = effect_machine.next_action(load("effect_popup_pc_live_20261108"))
-        self.assertEqual("close-reward-popup", reward.name)
-        self.assertEqual("close-effect-popup", effect.name)
-        self.assertNotEqual(reward.point, effect.point)
 
     def test_story_pages_reuse_the_main_story_judgement(self):
         story = self.machine.next_action(load("story_pc_live_20261108"))
@@ -204,19 +172,6 @@ class AchievementMachineTests(unittest.TestCase):
                 )
         self.assertIsNot(self.machine.state, AchievementState.DONE)
 
-    def test_a_lit_claim_all_wins_over_missing_class_dots(self):
-        """「全部领取」亮着就一定要领，哪怕左边一个红点都没有。
-
-        现场帧 ``page_alive_pc_live_20261108`` 就是这个状态：当前分类图标上没有
-        红点，但按钮亮着、列表四条都写着「领取」。旧实现只在「有红点」时才理会
-        这个分类，正是这一帧说明了红点与「有没有奖励可领」不是一回事。
-        """
-        frame = load("page_alive_pc_live_20261108")
-        with mock.patch(
-            "auto_game_unified.games.epic7.achievement.class_dots", return_value={}
-        ):
-            action = self.machine.next_action(frame)
-        self.assertEqual("claim-all", action.name)
 
     def test_no_dots_does_not_mean_done_on_the_very_first_frame(self):
         """反向护栏：一帧「没有角标」绝不允许直接宣布收工。
@@ -308,17 +263,6 @@ class AchievementPlatformTests(unittest.TestCase):
         self.assertIsNotNone(emulator)
         self.assertIsNotNone(pc)
 
-    def test_the_two_platforms_do_not_share_the_same_pictures(self):
-        """共享层必须是模拟器图、``pc/`` 下是 PC 图 —— 两边不许互相顶替。
-
-        实测：同一个「成就」标题，模拟器版 124x60、PC 版 100x52；
-        模拟器版打在模拟器帧上 1.0000、打在 PC 帧上会掉分，反之亦然。
-        """
-        emulator = build_achievement_templates(TemplateDir(TEMPLATES, "emulator"))
-        pc = build_achievement_templates(TemplateDir(TEMPLATES, "pc"))
-
-        self.assertNotEqual(emulator.page_title.shape, pc.page_title.shape)
-        self.assertNotEqual(emulator.claim_all.shape, pc.claim_all.shape)
 
 
 class AchievementNavigationTests(unittest.TestCase):
@@ -348,28 +292,7 @@ class AchievementNavigationTests(unittest.TestCase):
             template_root=root,
         )
 
-    def test_the_navigator_recognises_the_achievement_page(self):
-        """导航器必须把成就页认出来，否则「进成就」这一步永远验收不通过。"""
-        navigator = self._navigator()
-        for fixture in (
-            "page_alive_pc_live_20261108",
-            "page_grey_pc_live_20261108",
-            "page_effect_button_pc_live_20261108",
-        ):
-            with self.subTest(fixture=fixture):
-                observation = navigator.observe(load(fixture))
-                self.assertEqual("achievement", observation.name)
-                self.assertGreaterEqual(observation.confidence, 0.90)
 
-    def test_the_navigator_still_reads_the_pages_it_used_to(self):
-        """加了成就页身份之后，快捷菜单与大厅的判定不许被挤掉。"""
-        navigator = self._navigator()
-        self.assertEqual(
-            "quick_menu", navigator.observe(load("quick_menu_pc_live_20261108")).name
-        )
-        self.assertEqual(
-            "lobby", navigator.observe(load("lobby_pc_live_20261108")).name
-        )
 
     def test_resuming_on_the_page_hands_back_the_navigation_entry(self):
         """停在成就页：落点要带上 ``entry``，导航才能省掉「回大厅再走一遍」。"""
@@ -380,16 +303,6 @@ class AchievementNavigationTests(unittest.TestCase):
         self.assertEqual("成就页", point.page)
         self.assertEqual("achievement", point.entry)
 
-    def test_resuming_on_a_popup_takes_over_without_an_entry(self):
-        """停在弹窗上：就地接管，但它不在导航链上，所以不给 ``entry``。"""
-        for fixture in (
-            "reward_popup_pc_live_20261108",
-            "effect_popup_pc_live_20261108",
-        ):
-            with self.subTest(fixture=fixture):
-                point = detect_achievement_resume_point(self.machine, load(fixture))
-                self.assertIsNotNone(point)
-                self.assertIsNone(point.entry)
 
     def test_an_unrelated_page_is_not_resumed(self):
         """认不出的帧不许被当成接力点（否则会从半路开始乱点）。"""

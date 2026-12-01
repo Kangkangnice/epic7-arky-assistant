@@ -230,7 +230,7 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
 
     ⚠️ 阈值只有模拟器基线一套。以前的 `PC_THRESHOLD_OVERRIDES` 是「拿模拟器的图
     去认 PC 的按钮」导致的补丁（队伍页「战斗开始」PC 实测只有 0.711，所以才降到
-    0.70）；现在平台差异收敛到图片本身（`templates/pc/*.png`），阈值不分平台。
+    0.70）；现在阈值不分平台，平台差异由共享判据处理。
     """
     thresholds = THRESHOLDS
     default_threshold = DEFAULT_THRESHOLD

@@ -178,22 +178,6 @@ def test_countdown_page_without_readable_text_does_not_click():
     assert machine.countdown_read is None
 
 
-def test_countdown_mode_walks_the_pc_event_home_instead_of_getting_stuck():
-    """PC 上点完「入场」先落「期次主页」，点「故事」才到 Episode 详情。
-
-    不接这一步的话巡检在 PC 上永远停在期次主页等到超时 —— 而 ``side_story`` 是
-    在 ``PC_READY_ROUTES`` 里的，那就是一条死代码。模拟器侧这两颗模板是空元组，
-    本用例用 PC 模板根单独验。
-    """
-
-    action = _pc_machine().next_action(_load(FIXTURES / "event_home.png"))
-    assert action is not None
-    assert action.name == "enter_event_story"
-    assert action.source_page == "期次主页"
-
-    # 反证：模拟器口径下这一帧不归巡检管（也不归普通模式管），不会点任何东西。
-    with _StubOCR(None):
-        assert _machine().next_action(_load(FIXTURES / "event_home.png")) is None
 
 
 def test_countdown_mode_never_produces_a_click_on_any_other_page():
@@ -541,32 +525,6 @@ def test_runner_accepts_the_arrival_and_never_reclicks_the_entry():
     )
 
 
-def test_watch_story_list_frame_is_read_only_and_drops_the_stale_source():
-    """PC「观看故事」列表：不发观看/冒险/开战，也不许留着过期来源页等补点。
-
-    现有判据认不出这一页（也不许为它增图）：正确行为是清掉来源确认、只等待，
-    由状态超时失败关闭留证 —— 而不是拿「期次主页」的旧坐标再点一次。
-    """
-
-    from auto_game_unified.games.epic7.side_story import SideStoryRunner
-
-    machine = _pc_machine()
-    enter = machine.next_action(_load(FIXTURES / "event_home.png"))
-    assert enter.name == "enter_event_story"
-    assert machine._confirmed_page == "期次主页"
-
-    action = machine.next_action(pc_watch_story_page())
-    assert action is None, "观看故事列表上不许发出任何动作（观看=开始打图）"
-    assert machine._confirmed_page == "", (
-        "认不出的页面必须清掉来源确认，否则主循环按过期来源页补点旧坐标"
-    )
-    runner = SideStoryRunner(machine, _ReplayRuntime(), sleep=lambda _: None)
-    assert not runner._transition_completed(enter, action, machine._confirmed_page)
-    assert machine._confirmed_page != enter.source_page
-
-    # 模拟器口径同一帧也只读不动（反向护栏会再扫一遍全夹具）。
-    with _StubOCR(None):
-        assert _machine().next_action(pc_watch_story_page()) is None
 
 
 class _ReplayRuntime:
@@ -635,24 +593,6 @@ def test_main_loop_replay_emu_minutes_frame_clicks_entry_only_once():
     assert error is not None, "读不到字必须失败关闭留证，不许静默收工"
 
 
-def test_main_loop_replay_pc_watch_story_frame_never_reclicks_story_point():
-    """回放 2026-11-29 13:46：期次主页点一次「故事」→ 观看故事列表只等待 → 超时留证。
-
-    旧行为把过期来源页「期次主页」当成「来源仍在」，45 秒后会在观看故事列表上
-    补点 (1710,440)（落在章节列表行上）。用户 13:46:28 手动停止才没点上。
-    """
-
-    machine = _pc_machine()
-    runtime, error = _replay(
-        machine,
-        [_load(FIXTURES / "event_home.png"), _load(FIXTURES / "event_home.png"),
-         pc_watch_story_page()],
-    )
-
-    assert len(runtime.clicks) == 1, f"在观看故事列表上补点了旧坐标：{runtime.clicks}"
-    assert not any("重试=enter_event_story" in line for line in runtime.lines)
-    assert error is not None, "认不出的落点必须失败关闭留证"
-    assert "enter_event_story" in str(error)
 
 
 # --------------------------------------------------------------------------

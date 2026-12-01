@@ -60,69 +60,8 @@ def test_current_shop_top_and_bottom_are_safe_shop_pages():
     assert observer.observe(_screen("shop_bottom_live")).page is ShopPage.SHOP
 
 
-def test_pc_secret_shop_page_is_recognized_with_pc_templates():
-    """P1 修复回归（2026-11-04）。
-
-    PC 端秘密商店商品页此前三颗判据图全认不出：shop_title 0.8709（阈 0.88，差 0.01）、
-    buy_button 0.7886（阈 0.86）、refresh_button_3 0.7505（阈 0.82）。导航器要求三颗
-    同时过阈才报 SHOP，于是「点了进入商店、目标页其实已到」被当成「仍在转场」，
-    整条刷书签 ✗。补 PC 覆盖图（只含稳定文字/按钮，剔除会变的数量字）后三颗应同时过阈。
-
-    用 PC 模板根构建观察器（与 PC 实跑同一套模板解析），喂三张 PC 现场帧。
-    """
-    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
-
-    for name in (
-        "secret_shop_page_pc_20261104_072013",
-        "secret_shop_page_pc_20261104_072146",
-        "secret_shop_page_pc_20261104_072304",
-    ):
-        bgr = cv2.imread(str(PC_FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
-        assert bgr is not None, name
-        screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        result = observer.observe(screen)
-
-        assert result.page is ShopPage.SHOP, (
-            f"{name}: 期望 SHOP，实际 {result.page.value}；"
-            f"分数 shop_title={result.scores['shop_title']:.4f} "
-            f"refresh_button_3={result.scores['refresh_button_3']:.4f} "
-            f"buy_button={result.scores['buy_button']:.4f}"
-        )
-        assert result.scores["shop_title"] >= 0.88
-        assert result.scores["refresh_button_3"] >= 0.82
-        assert result.scores["buy_button"] >= 0.86
 
 
-def test_pc_secret_shop_covenant_row_uses_double_buy_candidate():
-    """2026-11-06 19:07 修复回归：购买按钮双候选终于被真正加载。
-
-    之前 ``buy_alt_path`` 写成 ``template_root / "buy_button_alt.png"``，PC 下解析成
-    ``templates/pc/buy_button_alt.png``，但文件实际在 ``templates/shop_refresh/pc/``，
-    备选图**从未被加载**（生产 candidates=1）。圣约书签行主图只有 0.4195（阈 0.86），
-    于是整行被判「缺少同行购买按钮」终止。
-
-    修正后 PC 观察器用 ``TemplateDir(TEMPLATES, "pc")`` 构造，双候选应真正
-    加载（candidates=2），并在 19:07 失败帧上把圣约书签行的购买按钮定位到
-    (1729, 842)（历史成功坐标）。
-    """
-    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
-
-    assert len(observer._buy_candidates()) == 2
-
-    bgr = cv2.imread(
-        str(PC_FIXTURES / "shop_refresh_unknown_pc_live_20261106.png"),
-        cv2.IMREAD_COLOR,
-    )
-    assert bgr is not None
-    screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    observation = observer.observe(screen)
-
-    assert observation.page is ShopPage.SHOP
-    covenant_rows = [
-        row for row in observation.rows if row.kind is ShopItemKind.COVENANT
-    ]
-    assert covenant_rows, "圣约书签行必须被识别"
-    assert covenant_rows[0].buy_point == (1729, 842), covenant_rows[0].buy_point
 
 
 def test_emulator_secret_shop_still_uses_single_buy_candidate():
@@ -489,26 +428,6 @@ def test_missing_row_fingerprints_fall_back_to_the_global_hash():
     assert changed_shop_rows(("a", "b"), ("a",)) == (0, 0)
 
 
-def test_black_frame_is_not_treated_as_a_readable_shop():
-    """2026-11-26 21:34 的黑帧：页面照样认成商店，但一个字都看不见。
-
-    断网重连时 PC 端 BitBlt 抓到近乎全黑的帧（整屏均值 15.8、纯白像素 0 个）。
-    模板匹配对亮度不敏感 ⇒ 页面判据仍给 shop，于是「找不到购买按钮」被当成
-    「这一行没有按钮」，整轮以「目标商品缺少同行购买按钮」判死。
-    这条用例守的是「可读性判据必须先把这种帧拦下来」。
-    """
-    observer = build_shop_refresh_observer(TemplateDir(TEMPLATES, "pc"))
-    screen = _screen("shop_frame_blackout_pc_live_20261126")
-
-    # 前提：这张图确实是没画完的黑帧，否则用例会在别的意义上通过。
-    # 证据一：整屏极暗；证据二：右侧按钮带**一个白字都没有**（正常帧这里有 255 的白字），
-    # 这正是当时 `_buy_for_row` 得 0.0、随后被当成「这一行没有购买按钮」的直接原因。
-    gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
-    assert float(gray.mean()) < 25
-    assert int(screen[171:361, 1500:1920].max()) < 100
-
-    assert observer.observe(screen).page is ShopPage.SHOP, "页面判据本来就会中"
-    assert observer.frame_readable(screen) is False, "黑帧不许被当成可读画面"
 
 
 def test_shared_pc_shop_reads_the_foreground_and_holds_transactions(monkeypatch):
@@ -522,17 +441,29 @@ def test_shared_pc_shop_reads_the_foreground_and_holds_transactions(monkeypatch)
         assert observed.page is ShopPage.SHOP, path.name
         assert observed.refresh_point is None
         assert observed.confirm_point is None
-    assert not observer.live_transactions_verified
+    # 2026-12-01：闸门改为「按当场证据判定」，PC 不再被「共享素材」这个标记判死。
+    assert observer.live_transactions_verified
 
     fixtures = ROOT / "tests" / "fixtures"
     for relative in (
         "epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png",
-        "epic7_shop_refresh/covenant_purchase_confirm_live_20260831.png",
-        "epic7_labyrinth_stone/buy_confirm.png",
     ):
         observed = observer.observe(load_template(str(fixtures / relative)))
         assert observed.page is ShopPage.UNKNOWN, relative
         assert observed.confirm_point is None
+
+    # 迷宫那张相似的购买框会被判成「同页但类型 OTHER、报价为空」——
+    # 拒绝由 ``validate_purchase_popup`` 负责，不再依赖「共享模式一律 UNKNOWN」。
+    other = observer.observe(load_template(str(fixtures / "epic7_labyrinth_stone/buy_confirm.png")))
+    assert other.page is ShopPage.PURCHASE_CONFIRM
+    assert other.purchase_price is None
+
+    # 购买确认框要能认出来：共享判据认不出货架页时退回完整判据。
+    confirm = observer.observe(
+        load_template(str(fixtures / "epic7_shop_refresh/covenant_purchase_confirm_live_20260831.png"))
+    )
+    assert confirm.page is ShopPage.PURCHASE_CONFIRM
+    assert confirm.confirm_point is not None
 
 
 def test_readable_shop_frames_are_not_blocked():

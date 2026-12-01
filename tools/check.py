@@ -264,6 +264,12 @@ PARALLEL_DEFAULT_MAX = 2
 PARALLEL_PER_WORKER_GB = 0.35
 #: 留给系统与其它程序；低于这个余量就宁可单进程。
 PARALLEL_RESERVE_GB = 0.45
+#: 单个 pytest 进程的峰值内存目标（MB）。2026-12-01 定的验收线：单进程不超过 400 MB。
+PEAK_MEMORY_LIMIT_MB = 400
+#: 峰值越过这条线判本次失败：说明有东西在进程里累积没释放（历史 961 MB 那次就是窗口没销毁）。
+PEAK_MEMORY_FAIL_MB = 500
+#: 跑到一半可用内存跌破这个数就中止剩余波次，别把模拟器/编辑器换页拖死（2026-11-25 教训）。
+MACHINE_FREE_FLOOR_GB = 0.5
 
 # 每文件耗时的实测快照 —— 分片按「秒」装箱，不再按文件字节。
 # 字节和耗时没有稳定关系：实测 test_v65_desktop_window.py 按字节排第 21、按耗时排第 1，
@@ -909,21 +915,81 @@ def _run_parallel(
             logs.append(log)
             xml_paths.append(base / "junit.xml")
 
-        all_codes.extend(process.wait() for process in processes)
+        peak_mb = _wait_with_memory_watch(processes)
+        all_codes.extend(process.returncode for process in processes)
         all_outputs.extend(
             log.read_text(encoding="utf-8", errors="replace") for log in logs
         )
         print(
             f"[check]   第 {wave_index + 1}/{len(waves)} 波完成，"
             f"用时 {time.monotonic() - wave_started:.0f} 秒，"
-            f"累计 {time.monotonic() - started:.0f} 秒",
+            f"累计 {time.monotonic() - started:.0f} 秒，"
+            f"进程峰值 {peak_mb} MB",
             flush=True,
         )
+        if peak_mb > PEAK_MEMORY_LIMIT_MB:
+            print(
+                f"[check]   警告：进程峰值 {peak_mb} MB 超过 {PEAK_MEMORY_LIMIT_MB} MB 目标",
+                flush=True,
+            )
+        free_now = available_memory_gb()
+        if free_now is not None and free_now < MACHINE_FREE_FLOOR_GB:
+            all_codes.append(1)
+            all_outputs.append(
+                f"中断：可用内存只剩 {free_now:.1f} GB（下限 {MACHINE_FREE_FLOOR_GB} GB），"
+                f"剩余 {len(waves) - wave_index - 1} 波没有跑到\n"
+            )
+            print(all_outputs[-1], end="", flush=True)
+            break
 
     _record_timings(xml_paths)
     # 全部跑完再判：中途有红也要把剩下的跑完，这样一次就能看到所有问题，
     # 也才能把整套的耗时记录完整（否则一份残缺快照会把下次装箱带偏）。
     return _judge(all_codes, all_outputs)
+
+
+def _wait_with_memory_watch(processes: list[subprocess.Popen]) -> int:
+    """等这批进程跑完，采**整棵进程树**的峰值工作集（MB），返回其中最大的一个。
+
+    ⚠️ 为什么必须连子进程一起采：`Popen` 拿到的 pid 并不一定是真正跑 pytest 的那个。
+    2026-12-01 实测，只盯这个 pid 会读到 9 MB 的假数（真的那个已经 250 MB 以上），
+    于是「峰值有没有超 400 MB」这个问题会被一个 9 MB 糊弄过去。
+
+    ⚠️ 为什么必须边跑边采、不能等结束再问：进程一退出，工作集就归零了。
+
+    读不到 psutil、或者进程刚好在这一瞬间退出，都只是「这次没采到」，
+    **绝不能让门禁因此失败**；返回 0 表示没采到。
+    """
+
+    try:
+        import psutil
+    except Exception:
+        for process in processes:
+            process.wait()
+        return 0
+
+    peak_mb = 0
+    while True:
+        alive = 0
+        total_mb = 0
+        for process in processes:
+            if process.poll() is None:
+                alive += 1
+            try:
+                root = psutil.Process(process.pid)
+                members = [root, *root.children(recursive=True)]
+            except Exception:
+                continue
+            for member in members:
+                try:
+                    info = member.memory_info()
+                except Exception:
+                    continue
+                total_mb += int(getattr(info, "peak_wset", info.rss) / (1024 * 1024))
+        peak_mb = max(peak_mb, total_mb)
+        if alive == 0:
+            return peak_mb
+        time.sleep(0.5)
 
 
 def available_memory_gb() -> float | None:
@@ -1008,14 +1074,34 @@ def run_tests(targets: list[str], interpreter: list[str]) -> int:
         print("[check] 检测到沙箱：已对 pytest 子进程关闭删除拦截（仅限该子进程）", flush=True)
 
     workers = choose_workers(len(targets))
-    if workers > 1:
+    # 多目标一律走分波：**哪怕只有 1 路**。原因是单进程一口气跑完全量，
+    # 实测峰值会从 250 MB 一路涨到 1149 MB（2026-12-01 18:5x 实测，3924 条）。
+    # 「1 路」指的是同时只有一个进程，不是从头到尾只用一个进程。
+    if len(targets) > 1:
         return _run_parallel(targets, interpreter, basetemp, env, workers)
 
     command = _pytest_command(interpreter, basetemp, targets)
     print(f"[check] 测试: {' '.join(command)}", flush=True)
-    result = subprocess.run(command, cwd=WORKSPACE, capture_output=True, text=True, env=env)
+    # 单进程也要采峰值：验收线「单进程峰值不超过 400 MB」只能靠这条路径核对。
+    log = Path(f"{basetemp}.log")
+    with open(log, "w", encoding="utf-8", errors="replace") as sink:
+        process = subprocess.Popen(
+            command, cwd=WORKSPACE, stdout=sink, stderr=subprocess.STDOUT, env=env
+        )
+    peak_mb = _wait_with_memory_watch([process])
+    print(
+        f"[check] 单进程峰值 {peak_mb} MB（目标 {PEAK_MEMORY_LIMIT_MB} MB）",
+        flush=True,
+    )
     _record_timings([basetemp / "junit.xml"])
-    return _judge([result.returncode], [result.stdout + result.stderr])
+    code = process.returncode
+    if peak_mb > PEAK_MEMORY_FAIL_MB:
+        print(
+            f"[check] 峰值 {peak_mb} MB 超过硬上限 {PEAK_MEMORY_FAIL_MB} MB，判本次失败",
+            flush=True,
+        )
+        code = code or 1
+    return _judge([code], [log.read_text(encoding="utf-8", errors="replace")])
 
 
 

@@ -3,8 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_evidence
-from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES, get_mode
-from auto_game_unified.games.epic7.template_paths import TemplateDir
+from auto_game_unified.games.epic7.modes import MODE_SPECS, get_mode
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -301,17 +300,16 @@ class TemplateRootConventionTests(unittest.TestCase):
     """
 
     def test_every_route_builds_a_machine_from_the_real_template_root(self):
-        # ⚠️ 「真实模板根」对**只放 PC 素材**的路线是 ``templates`` 的 pc 视图，
-        # 不是模拟器视图。用户 2026-11-08 的口径：新路线先只补 PC 图，模拟器
-        # 以后要用时再补（补完还要实测）。拿模拟器根去构建这类路线必然缺图，
-        # 那是在要求「一条还没做模拟器素材的路线凭空可用」，不是本用例想守的东西。
-        pc_only = PC_ONLY_ROUTES
+        # ⚠️ 2026-12-01 起 ``templates/**/pc/**`` 已整体删除（0009 收口），
+        # 「只放 PC 素材」的路线因此一张图都没有，构造必然缺图 —— 它属于
+        # ``PAUSED_ROUTES``，两个后端都跑不了，本用例跳过它。
+        from auto_game_unified.desktop.catalog import PAUSED_ROUTES
+
         for name, spec in sorted(MODE_SPECS.items()):
+            if name in PAUSED_ROUTES:
+                continue
             with self.subTest(mode=name):
-                root = (
-                    TemplateDir(TEMPLATES, "pc") if name in pc_only else TEMPLATES
-                )
-                machine = spec.build_machine(root, spec.default_state)
+                machine = spec.build_machine(TEMPLATES, spec.default_state)
                 self.assertIsNotNone(machine, f"{name} 在真模板根上构造出了 None")
 
     def test_a_wrong_template_root_fails_loudly_instead_of_silently(self):

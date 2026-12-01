@@ -95,6 +95,6 @@
 | GitHub 反馈 | [故障报告](../.github/ISSUE_TEMPLATE/bug_report.yml) · [功能建议](../.github/ISSUE_TEMPLATE/feature_request.yml) · [游戏更新](../.github/ISSUE_TEMPLATE/game_update.yml) · [私下联系](../.github/ISSUE_TEMPLATE/private_contact.yml) · [反馈入口配置](../.github/ISSUE_TEMPLATE/config.yml) |
 | 提交评审 | [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md) |
 | 添加指南、记录决策、交接现场 | [指南模板](howto/_TEMPLATE.md) · [决策模板](decisions/_TEMPLATE.md) · [交接模板](wip/_TEMPLATE.md) |
-| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) · [PC 共享素材离线迁移执行单](wip/2026-11-29-pc-offline-migration-execution.md) |
+| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) · [PC 共享素材离线迁移执行单](wip/2026-11-29-pc-offline-migration-execution.md) · [PC 迁移接手指南](wip/2026-12-01-pc-migration-handoff.md) |
 
 新增长期文档在本页相应部分登记。资料归属、已知缺口和决策草稿期可改正文的规则见项目治理，提交前按贡献指南留下 `Doc-reviewed:`。

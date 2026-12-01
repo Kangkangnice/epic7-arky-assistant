@@ -13,7 +13,6 @@ from auto_game_unified.games.epic7.story import (
     StoryStateMachine,
     build_story_templates,
 )
-from auto_game_unified.games.epic7.template_paths import TemplateDir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,38 +65,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                     )
                 )
 
-    def test_pc_backend_picks_up_battle_guide_pc_templates(self):
-        """PC 真机上这层弹窗必须认得出（2026-11-07 主线卡在这一页）。
-
-        共享模板（模拟器裁的）在 PC 帧上 title 只有 0.6681（阈 0.85）⇒ 双锚点整页
-        返回 None ⇒ 战斗阶段只能干等，20 秒后「安全停止」。修法是
-        ``templates/story/pc/battle_guide_{title,dont_show}.png`` 两张覆盖图。
-        """
-        popup = load_fixture("battle_guide_warning_pc_live_20261107")
-        pc_templates = build_story_templates(TemplateDir(TEMPLATES, "pc"))
-
-        match = story_module.find_battle_guide_dont_show(
-            popup,
-            pc_templates.battle_guide_title,
-            pc_templates.battle_guide_dont_show,
-        )
-        self.assertIsNotNone(match)
-        self.assertTrue(1240 <= match.center[0] <= 1310)
-        self.assertTrue(825 <= match.center[1] <= 890)
-
-        # 两锚点缺一不可：删掉任一区域都必须拒绝识别（与模拟器那套同一条纪律）。
-        for region in ((780, 250, 420, 180), (1080, 760, 420, 190)):
-            without_anchor = popup.copy()
-            x, y, width, height = region
-            without_anchor[y : y + height, x : x + width] = 0
-            with self.subTest(region=region):
-                self.assertIsNone(
-                    story_module.find_battle_guide_dont_show(
-                        without_anchor,
-                        pc_templates.battle_guide_title,
-                        pc_templates.battle_guide_dont_show,
-                    )
-                )
 
     def test_battle_adapter_exposes_battle_guide_dont_show_action(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))

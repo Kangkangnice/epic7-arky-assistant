@@ -236,6 +236,9 @@ class OptionRoutingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         templates = root / "games" / "epic7" / "templates"
         for mode in ROUTE_OPTIONS:
+            if mode in ("story_star",):
+                # 2026-12-01：模板随 PC 素材清理删除，路线停在 PAUSED_ROUTES。
+                continue
             spec = MODE_SPECS[mode]
             with self.subTest(mode=mode):
                 template_root = (

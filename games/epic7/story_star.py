@@ -646,7 +646,7 @@ class StoryStarStateMachine:
         raise UnrecognizedScreen("主线补星：判成结算页，但四个锚点一个都没定位到")
 
     def _prepare_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        # 队伍页的「战斗开始」用**补星自己的 PC 覆盖图**：主线那张
+        # 队伍页的「战斗开始」当时用补星自己的专用图（已随 PC 素材清理删除）：
         # ``start_mission_updated`` 在这页只有 0.8011（阈 0.80，擦边），
         # 环境一抖就掉；这张实测 1.0000、关卡页最高 0.5842。
         match = self._locate(screen, "battle_start")

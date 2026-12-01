@@ -91,7 +91,10 @@ _PC_REGIONS = {
 # SSS 在下方偏右），刻印页那张模板在列表页只有 0.5593。实测 (196,500,72,42) 这块
 # 在 PC 真机和模拟器夹具 `list_grey_3s_reddot` 上**位置完全一致** ⇒ 一张共享图两平台通用。
 _PC_THRESHOLDS = {"rating_sss_list": 0.90}
-_PC_TEMPLATE_PATHS = {"rating_sss_list": "hero/pc/rating_sss_list.png"}
+# 2026-12-01：``hero/pc/rating_sss_list.png`` 随 PC 素材整体清理删除。
+# 列表页的满 SSS 判据改由共享 ``rating_sss`` 直接量（见 `hero_vision._rating_score`），
+# 这里不能再登记 PC 专属路径 —— 否则诊断/取证会去读一个不存在的覆盖图并抛错。
+_PC_TEMPLATE_PATHS: dict[str, str] = {}
 
 # 「SSS 材料」徽记在材料页有**两种画法**，同屏可能同时出现：
 #   - 前排那张展开的大卡：徽记按 100% 画  → ``hero/sss_material.png``

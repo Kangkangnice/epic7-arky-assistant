@@ -207,7 +207,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         window_backend=backend,
         stop_file=None,
         params_file=None,
-    ))
+    ), sleep=lambda _seconds: None)
 
     (tmp_path / "daily.log").write_text("\n".join(logs), encoding="utf-8")
     assert exit_code == 0

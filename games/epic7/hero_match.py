@@ -257,7 +257,7 @@ def default_library_dir() -> Path:
     """图鉴库随包位置（与本模块同级）。
 
     图鉴是**游戏内的百科页**渲染，与 PC / 模拟器无关，所以只有这一份，
-    不走 ``templates/pc/`` 那套平台覆盖。打包时由 spec 的 datas 一并收进去。
+    不使用平台覆盖素材。打包时由 spec 的 datas 一并收进去。
     """
     return Path(__file__).resolve().parent / "templates" / "arena" / "heroes_pokedex"
 

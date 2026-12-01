@@ -62,10 +62,20 @@ _THRESHOLD = 0.80
 _TEMPLATE_NAME = "imprint_red_dot.png"
 
 
-def load_pc_red_dot_template(template_root) -> np.ndarray:
-    """加载 PC 专属红点图。文件不在就抛错，不返回 None、不静默跳过。"""
+def load_pc_red_dot_template(template_root) -> np.ndarray | None:
+    """加载 PC 专属红点图；文件不在返回 None（2026-12-01 起 PC 覆盖图已整体删除）。
+
+    这条判据只是让红点识别更准，不是安全闸门：缺了它退回共享判据，
+    不会产生误点或不可逆动作。
+    """
     root = template_root if isinstance(template_root, TemplateDir) else Path(template_root)
-    path = root / f"hero/pc/{_TEMPLATE_NAME}"
+    try:
+        path = root / f"hero/pc/{_TEMPLATE_NAME}"
+    except FileNotFoundError:
+        # ``TemplateDir(shared_only=True)`` 会直接拒绝任何 ``pc/`` 路径。
+        return None
+    if not Path(str(path)).is_file():
+        return None
     return load_template(str(path))
 
 
@@ -88,6 +98,9 @@ def install_pc_red_dot_vision(machine, template_root):
     这里只回答「这颗红点在不在」。
     """
     template = load_pc_red_dot_template(template_root)
+    if template is None:
+        # 2026-12-01：PC 覆盖图已删，红点补判据随之停用，退回共享判据。
+        return machine
     if getattr(machine, "_pc_red_dot_vision_installed", False):
         return machine
 

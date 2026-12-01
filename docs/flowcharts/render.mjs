@@ -1,6 +1,6 @@
 // Rebuild documentation SVG from Mermaid source embedded in Markdown.
 // Run from repository root: node docs/flowcharts/render.mjs
-function render(source,title) {
+function renderOne(source,title,preferLoops=true,inlineTail=false) {
  const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
  const nodes=new Map(),edges=[],re=/^([A-Z][A-Z0-9]*)(?:(\(\[|\[\[|\[|\{)"([^"]*)"(\]\)|\]\]|\]|\}))?$/;
  function parse(s){const m=s.trim().match(re);if(!m)throw Error("Unsupported node: "+s);if(m[2]){const label=m[3].replace(/<br\s*\/?>/g,"");if(nodes.has(m[1])&&nodes.get(m[1]).label!==label)throw Error("Conflicting node "+m[1]);nodes.set(m[1],{id:m[1],label,shape:m[2]})}return m[1]}
@@ -12,8 +12,9 @@ function render(source,title) {
  function ref(id){if(!references.has(id))references.set(id,"B"+(references.size+1));return references.get(id)}
  const markerTargets=new Map();for(const n of nodes.values()){const m=n.label.match(/^([①-⑮])\s*/);if(m)markerTargets.set(m[1],n.id)}
  function canLoop(id,trail,seen=new Set()){if(seen.has(id))return false;seen.add(id);const m=nodes.get(id).label.match(/^返回\s*([①-⑮])/);if(m)return trail.has(markerTargets.get(m[1]));return outs(id).some(e=>canLoop(e.to,trail,seen))}
- function choose(id,trail){return outs(id).filter(e=>!assigned.has(e.to)).sort((a,b)=>Number(canLoop(b.to,trail))-Number(canLoop(a.to,trail))||depth(b.to)-depth(a.to)||a.id-b.id)[0]}
- while(pending.length||assigned.size<nodes.size){let id=pending.shift()||[...nodes.keys()].find(x=>!assigned.has(x));if(assigned.has(id))continue;const start=id,rows=[];while(id&&!assigned.has(id)){assigned.set(id,"main");const primary=choose(id,new Set([...rows.map(r=>r.id),id]));rows.push({id,primary,branches:[]});id=primary?.to}sections.push({start,rows});for(const row of rows){for(const e of outs(row.id)){if(e.id===row.primary?.id)continue;let chain=[],id=e.to,prev=e;while(true){const o=outs(id);if(!o.length){chain.push({id,edge:prev});if(!assigned.has(id))assigned.set(id,"side");break}if(assigned.has(id)||ins(id).length>1||o.length!==1||chain.length>=2){chain.push({target:id,edge:prev});ref(id);if(!assigned.has(id))pending.push(id);break}chain.push({id,edge:prev});assigned.set(id,"side");prev=o[0];id=prev.to}row.branches.push(chain)}}}
+ function shortTail(id){const result=[],seen=new Set();while(id&&!seen.has(id)&&result.length<2){const n=nodes.get(id),o=outs(id);if(/^返回\s*[①-⑮]/.test(n.label)||[...markerTargets.values()].includes(id)||o.length>1)return null;seen.add(id);result.push(id);if(!o.length)return result;id=o[0].to}return null}
+ function choose(id,trail){return outs(id).filter(e=>!assigned.has(e.to)).sort((a,b)=>(preferLoops?(Number(canLoop(b.to,trail))-Number(canLoop(a.to,trail))):0)||depth(b.to)-depth(a.to)||a.id-b.id)[0]}
+ while(pending.length||assigned.size<nodes.size){let id=pending.shift()||[...nodes.keys()].find(x=>!assigned.has(x));if(assigned.has(id))continue;const start=id,rows=[];while(id&&!assigned.has(id)){assigned.set(id,"main");const primary=choose(id,new Set([...rows.map(r=>r.id),id]));rows.push({id,primary,branches:[]});id=primary?.to}sections.push({start,rows});for(const row of rows){for(const e of outs(row.id)){if(e.id===row.primary?.id)continue;let chain=[],id=e.to,prev=e;while(true){const o=outs(id);const tail=inlineTail?shortTail(id):null;if(tail&&tail.length===2&&chain.length<2&&(assigned.has(id)||ins(id).length>1)){for(const tid of tail){chain.push({id:tid,edge:prev});if(!assigned.has(tid))assigned.set(tid,"side");prev=outs(tid)[0]}break}if(!o.length){chain.push({id,edge:prev});if(!assigned.has(id))assigned.set(id,"side");break}if(assigned.has(id)||ins(id).length>1||o.length!==1||chain.length>=2){chain.push({target:id,edge:prev});ref(id);if(!assigned.has(id))pending.push(id);break}chain.push({id,edge:prev});assigned.set(id,"side");prev=o[0];id=prev.to}row.branches.push(chain)}}}
  const W=640,mx=158,sx=493,mw=226,sw=228,trunk=290,fs=18,lh=25;
  const colors={action:["#eaf1fa","#829aba","#294464"],decision:["#fff3d8","#c4a05e","#674c20"],start:["#e5f2e8","#729d7e","#285b3b"],stop:["#fbe9e7","#c78a83","#793c36"],ref:["#eaf1fa","#829aba","#294464"],common:["#eaf1fa","#829aba","#294464"]};
  const seg=new Intl.Segmenter("zh",{granularity:"word"});const measure=s=>Array.from(s).reduce((n,c)=>n+(/[ -~]/.test(c)?(c===" "?0.34:0.58):1),0);
@@ -26,13 +27,15 @@ function render(source,title) {
  function record(e,from,to,begin,end,trunk=null){visualEdges.set(e.id,{e,from,to,begin,end,trunk});const n=nodes.get(e.to);if(n&&/^返回\s*[①-⑮]/.test(n.label))loops.push({e,from,to,begin,end,trunk,target:numbered.get(n.label.match(/[①-⑮]/)[0])})}
  function hide(begin,end){for(const [key,set] of Object.entries({shapes:hiddenShapes,paths:hiddenPaths,texts:hiddenTexts,routes:hiddenRoutes,labels:hiddenLabels,labelRects:hiddenLabelRects}))for(const i of range(begin[key],end[key]))set.add(i)}
  function visible(array,set){return array.filter((_,i)=>!set.has(i))}
- function info(n,side=false){const ret=/^返回\s*[①-⑮]/.test(n.label);const t=ret?"ref":n.shape==="{"?"decision":n.shape==="[["?"common":/停止|失败|异常|对账|无法|故障|问题/.test(n.label)?"stop":n.shape==="(["?"start":"action";let ls=ret?[n.label.match(/[①-⑮]/)[0]]:wrap(n.label,t==="decision"?8:10);if(references.has(n.id)&&!ret)ls=[references.get(n.id),...ls];return{t,ls,h:ret?42:t==="decision"?Math.max(112,ls.length*38+38):Math.max(54,ls.length*lh+24),w:ret?42:side?sw:mw}}
- function refInfo(id){return{t:"ref",ls:["转至 "+ref(id)],h:48,w:sw}}
+ const cleanLabel=n=>n.label.replace(/^([①-⑮])\s*/,"");
+ function continuationName(id){const n=nodes.get(id),name=cleanLabel(n),same=[...nodes.values()].filter(x=>!/^返回\s*[①-⑮]/.test(x.label)&&cleanLabel(x)===name);return same.length>1?name+"（"+(same.findIndex(x=>x.id===id)+1)+"）":name}
+ function info(n,side=false){const ret=/^返回\s*[①-⑮]/.test(n.label);const t=ret?"ref":n.shape==="{"?"decision":n.shape==="[["?"common":/停止|失败|异常|对账|无法|故障|问题/.test(n.label)?"stop":n.shape==="(["?"start":"action";let ls=ret?[n.label.match(/[①-⑮]/)[0]]:wrap(n.label,t==="decision"?8:10);if(references.has(n.id)&&!ret&&continuationName(n.id)!==cleanLabel(nodes.get(n.id)))ls=wrap((n.label.match(/^[①-⑮]\s*/)?.[0]||"")+continuationName(n.id),t==="decision"?8:10);return{t,ls,h:ret?42:t==="decision"?Math.max(112,ls.length*38+38):Math.max(54,ls.length*lh+24),w:ret?42:side?sw:mw}}
+ function refInfo(id){ref(id);const ls=wrap("接续："+continuationName(id),10);return{t:"ref",ls,h:Math.max(54,ls.length*lh+24),w:sw}}
  function textAt(x,cy,ls,size,fill,maxW){const h=size+5;for(let i=0;i<ls.length;i++){const l=ls[i],w=measure(l)*size,yy=cy+(i-(ls.length-1)/2)*h;if(w>maxW+0.01)throw Error("Text too wide "+l);texts.push(`<text x="${x}" y="${yy}" fill="${fill}" font-size="${size}" text-anchor="middle" dominant-baseline="central"${l.length>1?` textLength="${w.toFixed(1)}" lengthAdjust="spacingAndGlyphs"`:""}>${esc(l)}</text>`);labels.push({x:x-w/2,y:yy-size/2,w,h:size,l})}}
- function draw(x,cy,q,id){const begin=snapshot(),[fill,stroke,ink]=colors[q.t],b={x:x-q.w/2,y:cy-q.h/2,w:q.w,h:q.h,id,section:sectionIndex};boxes.push(b);if(q.t==="decision")shapes.push(`<path d="M${x} ${b.y} L${b.x+b.w} ${cy} L${x} ${b.y+b.h} L${b.x} ${cy} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);else if(q.w===42)shapes.push(`<circle cx="${x}" cy="${cy}" r="21" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);else{shapes.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${q.t==="start"||(q.t==="stop"&&nodes.get(id)?.shape==="([")?q.h/2:6}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);if(q.t==="common")shapes.push(`<path d="M${b.x+9} ${b.y+1} V${b.y+b.h-1} M${b.x+b.w-9} ${b.y+1} V${b.y+b.h-1}" stroke="${stroke}" stroke-width="1.4"/>`)}textAt(x,cy,q.ls,fs,ink,q.t==="decision"?q.w*.72:q.w-24);if(nodes.has(id))painted.add(id);b.begin=begin;b.end=snapshot();return b}
+ function draw(x,cy,q,id){const begin=snapshot(),[fill,stroke,ink]=colors[q.t],b={x:x-q.w/2,y:cy-q.h/2,w:q.w,h:q.h,id,section:sectionIndex};boxes.push(b);if(q.t==="decision")shapes.push(`<path d="M${x} ${b.y} L${b.x+b.w} ${cy} L${x} ${b.y+b.h} L${b.x} ${cy} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);else if(q.w===42)shapes.push(`<circle cx="${x}" cy="${cy}" r="21" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/>`);else{shapes.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${q.t==="start"||(q.t==="stop"&&nodes.get(id)?.shape==="([")?q.h/2:6}" fill="${fill}" stroke="${stroke}" stroke-width="1.6"${q.t==="ref"?' stroke-dasharray="5 3"':""}/>`);if(q.t==="common")shapes.push(`<path d="M${b.x+9} ${b.y+1} V${b.y+b.h-1} M${b.x+b.w-9} ${b.y+1} V${b.y+b.h-1}" stroke="${stroke}" stroke-width="1.4"/>`)}textAt(x,cy,q.ls,fs,ink,q.t==="decision"?q.w*.72:q.w-24);if(nodes.has(id))painted.add(id);b.begin=begin;b.end=snapshot();return b}
  function line(points,arrow=true){for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i];if(a[0]!==b[0]&&a[1]!==b[1])throw Error("Nonorthogonal");routes.push([a,b])}paths.push(`<path d="${points.map((p,i)=>(i?"L":"M")+p.join(" ")).join(" ")}" stroke="#8492a6" stroke-width="1.7" fill="none" stroke-linejoin="miter"${arrow?' marker-end="url(#arrow)"':""}/>`)}
  function edgeText(label,x,cy,maxW){if(!label)return;const ls=wrap(label,maxW/14-.3),h=ls.length*19+4;labelRects.push({x:x-maxW/2,y:cy-h/2,w:maxW,h,id:label});shapes.push(`<rect x="${x-maxW/2}" y="${cy-h/2}" width="${maxW}" height="${h}" rx="3" fill="#ffffff"/>`);textAt(x,cy,ls,14,"#4b5563",maxW)}
- for(let si=0;si<sections.length;si++){sectionIndex=si;const s=sections[si];if(si){y+=25;shapes.push(`<path d="M26 ${y} H614" stroke="#cbd5e1" stroke-dasharray="4 5"/>`);y+=28;textAt(320,y,[`接续流程 ${references.get(s.start)||""}`],14,"#50637b",440);y+=32}
+ for(let si=0;si<sections.length;si++){sectionIndex=si;const s=sections[si];if(si)y+=70;
  for(let ri=0;ri<s.rows.length;ri++){const row=s.rows[ri],q=info(nodes.get(row.id)),cy=y+q.h/2,b=draw(mx,cy,q,row.id);let branchY=cy,branchBottom=cy,firsts=[];
  for(const chain of row.branches){let pb=null;for(let k=0;k<chain.length;k++){const item=chain[k],qq=item.target?refInfo(item.target):info(nodes.get(item.id),true);const gap=k?Math.max(56,wrap(item.edge.label,112/14-.3).length*19+20):0;const sy=k===0?Math.max(branchY,cy):pb.y+pb.h+gap+qq.h/2,sb=draw(sx,sy,qq,item.id||"ref-"+item.target);
  if(k===0)firsts.push({item,sb,sy});else{const st=snapshot();line([[sx,pb.y+pb.h],[sx,sb.y]]);edgeText(item.edge.label,sx+65,(pb.y+pb.h+sb.y)/2,112);record(item.edge,pb,sb,st,snapshot());paintedEdges.add(item.edge.id)}pb=sb;branchBottom=Math.max(branchBottom,sb.y+sb.h)}branchY=branchBottom+82}
@@ -78,6 +81,99 @@ function render(source,title) {
   const c=candidates[0];hide(stub.begin,stub.end);hiddenBoxes.add(stub);hide(l.begin,l.end);if(l.trunk){const tr=l.trunk;hide(tr.begin,tr.end);tr.branches=tr.branches.filter(b=>b.edge!==l.e.id);tr.count=tr.branches.length;if(tr.count){const st=snapshot();line([[tr.source.x+tr.source.w,tr.cy],[trunk,tr.cy],[trunk,tr.branches.at(-1).sy]],false);tr.begin=st;tr.end=snapshot()}}
   line(c.points);if(c.labelPos)edgeText(l.e.label,c.labelPos.x,c.labelPos.y,c.labelPos.w);direct++;directLoops.push({from:l.e.from,to:l.target});
  }
+ // Route remaining joins and return connectors using the existing branch's last
+ // straight segment. Never cross another line, node or edge label. Keep a
+ // named continuation rather than a long or confusing multi-bend detour.
+ const eq=(a,b)=>a[0]===b[0]&&a[1]===b[1];
+ function simplify(points){const out=[];for(const p of points){if(out.length&&eq(out.at(-1),p))continue;while(out.length>=2){const a=out.at(-2),b=out.at(-1);if(a[0]===b[0]&&b[0]===p[0]||a[1]===b[1]&&b[1]===p[1])out.pop();else break}out.push(p)}return out}
+ function extendEdge(v,stub,target){
+  const last=routes[v.end.routes-1];if(!last||hiddenRoutes.has(v.end.routes-1)||!target||target===stub)return false;
+  const [before,p]=last,dx=Math.sign(p[0]-before[0]),dy=Math.sign(p[1]-before[1]);if(!dx&&!dy)return false;
+  const start=[p[0]+dx*9,p[1]+dy*9];
+  const obs=[...boxes.filter(q=>q!==stub&&!hiddenBoxes.has(q)),...visible(labelRects,hiddenLabelRects)];
+  const old=visible(routes,hiddenRoutes);
+  function safe(a,b){if(eq(a,b))return true;if(a[0]!==b[0]&&a[1]!==b[1])return false;
+   if(Math.min(a[0],b[0])<6||Math.max(a[0],b[0])>W-6||Math.min(a[1],b[1])<12||Math.max(a[1],b[1])>y+5)return false;
+   if(obs.some(q=>collideBox(a,b,q)))return false;
+   return !old.some(([c,d])=>collideLine(a,b,c,d));
+  }
+  if(!safe(p,start))return false;
+  const ty=centerY(target),tx=target.x+target.w/2,n=nodes.get(target.id);
+  if(Math.abs(ty-start[1])>1150)return false;
+  const ports=[];
+  for(const side of [-1,1]){
+   const x=side<0?target.x:target.x+target.w;
+   for(const offset of n?.shape==="{"||target.w===42?[0]:[0,-14,14]){
+    const end=[x,ty+offset],near=[x+side*9,ty+offset];if(safe(near,end))ports.push({near,end,axis:0});
+   }
+  }
+  for(const side of [-1,1]){const yy=side<0?target.y:target.y+target.h;const end=[tx,yy],near=[tx,yy+side*9];if(safe(near,end))ports.push({near,end,axis:1})}
+  if(!ports.length)return false;
+  // Sparse grid: only use clear channels just outside objects and existing lines.
+  const minY=Math.max(12,Math.min(start[1],ty)-120),maxY=Math.min(y+5,Math.max(start[1],ty)+120);
+  const xs=new Set([7,17,27,36,280,298,310,365,620,630,634,start[0]]),ys=new Set([start[1],minY,maxY]);
+  function addX(x){if(x>=6&&x<=W-6)xs.add(x)}
+  function addY(yy){if(yy>=minY&&yy<=maxY)ys.add(yy)}
+  for(const o of obs){addX(o.x-8);addX(o.x+o.w+8);addY(o.y-8);addY(o.y+o.h+8)}
+  for(const [a,b] of old){for(const p of [a,b]){addX(p[0]-8);addX(p[0]+8);addY(p[1]-8);addY(p[1]+8)}}
+  for(const g of ports){addX(g.near[0]);addY(g.near[1])}
+  const xx=[...xs].filter(x=>x>=6&&x<=W-6).sort((a,b)=>a-b),yy=[...ys].sort((a,b)=>a-b);
+  const nx=xx.length,ny=yy.length,sx=xx.indexOf(start[0]),sy=yy.indexOf(start[1]);
+  const goals=new Map();for(const g of ports){const i=xx.indexOf(g.near[0]),j=yy.indexOf(g.near[1]);if(i>=0&&j>=0){const k=i*ny+j;if(!goals.has(k))goals.set(k,[]);goals.get(k).push(g)}}
+  if(!goals.size||sx<0||sy<0)return false;
+  const heap=[],dist=new Map(),prev=new Map(),states=new Map(),cache=new Map();
+  function push(a){let i=heap.length;heap.push(a);while(i){const j=(i-1)>>1;if(heap[j].f<=a.f)break;heap[i]=heap[j];i=j;heap[i]=a}}
+  function pop(){const t=heap[0],a=heap.pop();if(heap.length){let i=0;heap[0]=a;while(true){let j=2*i+1;if(j>=heap.length)break;if(j+1<heap.length&&heap[j+1].f<heap[j].f)j++;if(heap[i].f<=heap[j].f)break;[heap[i],heap[j]]=[heap[j],heap[i]];i=j}}return t}
+  const heuristic=(i,j)=>Math.min(...ports.map(g=>Math.abs(xx[i]-g.near[0])+Math.abs(yy[j]-g.near[1])));
+  const key=(i,j,dir,bends)=>(((i*ny+j)*2+dir)*6+bends);
+  const first=key(sx,sy,dx?0:1,0);dist.set(first,0);states.set(first,[sx,sy,dx?0:1,0]);push({key:first,g:0,f:heuristic(sx,sy)});
+  let result=null,steps=0;
+  while(heap.length&&steps++<42000){
+   const a=pop();if(dist.get(a.key)!==a.g)continue;
+   const [i,j,dir,bends]=states.get(a.key);
+   const at=[xx[i],yy[j]],glist=goals.get(i*ny+j)||[];
+   for(const g of glist){const total=bends+(g.axis!==dir?1:0);if(total>4)continue;const cost=a.g+9+(g.axis!==dir?70:0);if(!result||cost<result.cost)result={key:a.key,g,cost,bends:total}}
+   if(result&&heap[0]?.f>=result.cost)break;
+   if(a.g>1950)continue;
+   for(const [ii,jj,nd] of [[i-1,j,0],[i+1,j,0],[i,j-1,1],[i,j+1,1]]){
+    if(ii<0||ii>=nx||jj<0||jj>=ny)continue;
+    const nb=bends+(nd!==dir?1:0);if(nb>4)continue;
+    const to=[xx[ii],yy[jj]],len=Math.abs(to[0]-at[0])+Math.abs(to[1]-at[1]);if(!len)continue;
+    const u=i*ny+j,w=ii*ny+jj,ck=Math.min(u,w)*nx*ny+Math.max(u,w);
+    let pass=cache.get(ck);if(pass===undefined){pass=safe(at,to);cache.set(ck,pass)}if(!pass)continue;
+    const ng=a.g+len+(nd!==dir?70:0),k=key(ii,jj,nd,nb);if(ng>=(dist.get(k)??Infinity))continue;
+    dist.set(k,ng);states.set(k,[ii,jj,nd,nb]);prev.set(k,a.key);push({key:k,g:ng,f:ng+heuristic(ii,jj)})
+   }
+  }
+  if(!result)return false;
+  const pts=[];for(let k=result.key;k!==undefined;k=prev.get(k)){const [i,j]=states.get(k);pts.push([xx[i],yy[j]])}
+  const points=simplify([p,...pts.reverse(),result.g.end]);
+  const total=points.slice(1).reduce((sum,q,i)=>sum+Math.abs(q[0]-points[i][0])+Math.abs(q[1]-points[i][1]),0);
+  if(points.length>6||total>Math.min(1550,Math.abs(ty-start[1])+620)||points.length<2)return false;
+  // Verify the simplified result and refuse accidental self intersections.
+  const ss=points.slice(1).map((q,i)=>[points[i],q]);
+  if(ss.some(([a,b])=>!safe(a,b)))return false;
+  for(let i=0;i<ss.length;i++)for(let j=i+2;j<ss.length;j++)if(collideLine(...ss[i],...ss[j]))return false;
+  hide(stub.begin,stub.end);hiddenBoxes.add(stub);
+  // Keep the existing labelled branch, but its arrow now terminates at the actual destination.
+  for(const pi of range(v.begin.paths,v.end.paths))if(!hiddenPaths.has(pi))paths[pi]=paths[pi].replace(' marker-end="url(#arrow)"','');
+  line(points);return true;
+ }
+ const joins=[];
+ for(const v of visualEdges.values()){
+  const isLoop=/^返回\s*[①-⑮]/.test(nodes.get(v.e.to).label);
+  const stubId=isLoop?v.e.to:"ref-"+v.e.to;
+  const stub=boxes.includes(v.to)&&v.to.id===stubId&&!hiddenBoxes.has(v.to)?v.to:boxes.find(q=>q.id===stubId&&q.section===v.from.section&&!hiddenBoxes.has(q));
+  if(!isLoop&&stub!==v.to)continue;
+  if(!stub)continue;
+  const targetId=isLoop?numbered.get(nodes.get(v.e.to).label.match(/[①-⑮]/)[0]):v.e.to;
+  const targets=boxes.filter(q=>q.id===targetId&&!hiddenBoxes.has(q)).sort((a,b)=>Math.abs(centerY(a)-centerY(stub))-Math.abs(centerY(b)-centerY(stub)));
+  if(targets.length)joins.push({v,stub,target:targets[0],isLoop});
+ }
+ joins.sort((a,b)=>Math.abs(centerY(a.target)-centerY(a.stub))-Math.abs(centerY(b.target)-centerY(b.stub)));
+ let directJoins=0;
+ for(const j of joins){if(hiddenBoxes.has(j.stub))continue;if(extendEdge(j.v,j.stub,j.target)){if(j.isLoop)direct++;else directJoins++}}
+ const remainingJoins=boxes.filter(q=>q.id.startsWith("ref-")&&!hiddenBoxes.has(q)).length;
  // Strip a loop target's circled prefix when every return to it is now a direct arrow.
  const usedLoopTargets=new Set(loops.filter(l=>!hiddenBoxes.has(boxes.find(x=>x.id===l.e.to&&x.section===l.from.section))).map(l=>l.target));
  for(const [num,id] of numbered){if(usedLoopTargets.has(id))continue;for(const b of boxes.filter(q=>q.id===id&&!hiddenBoxes.has(q))){
@@ -91,8 +187,15 @@ function render(source,title) {
  const liveBoxes=boxes.filter(q=>!hiddenBoxes.has(q));for(let i=0;i<liveBoxes.length;i++)for(let j=i+1;j<liveBoxes.length;j++){const a=liveBoxes[i],b=liveBoxes[j];if(a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h)throw Error("Node overlap "+a.id+" "+b.id)}
  for(const l of visible(labels,hiddenLabels))if(l.x<0||l.y<0||l.x+l.w>W||l.y+l.h>y)throw Error("Label outside "+l.l);
  for(const [a,b] of visible(routes,hiddenRoutes))for(const q of [...liveBoxes,...visible(labelRects,hiddenLabelRects)]){const x0=Math.min(a[0],b[0]),x1=Math.max(a[0],b[0]),y0=Math.min(a[1],b[1]),y1=Math.max(a[1],b[1]);if(x0<q.x+q.w-1&&x1>q.x+1&&y0<q.y+q.h-1&&y1>q.y+1)throw Error("Line crosses node "+q.id)}
- const H=y+12,svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title"><title id="title">${esc(title)}</title><desc>游戏业务流程图。优先使用直角返回箭头；圆圈编号仅表示无法无交叉布线的循环，B 编号表示接续流程。源文件保留 Mermaid。</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#8492a6"/></marker></defs><rect width="${W}" height="${H}" fill="white"/><g font-family="'Noto Sans CJK SC','Microsoft YaHei','PingFang SC','Heiti SC',sans-serif">${visible(paths,hiddenPaths).join("")}${visible(shapes,hiddenShapes).join("")}${visible(texts,hiddenTexts).join("")}</g></svg>\n`;
- return{svg,stats:{nodes:nodes.size,edges:edges.length,sections:sections.length,width:W,height:H,refs:references.size,directLoops:direct,remainingLoops:loops.length-direct}};
+ const H=y+12,svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title"><title id="title">${esc(title)}</title><desc>游戏业务流程图。优先使用直角返回箭头；圆圈编号只用于不适合直接回线的循环，必要的分段接续使用实际业务名称。源文件保留 Mermaid。</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7 Z" fill="#8492a6"/></marker></defs><rect width="${W}" height="${H}" fill="white"/><g font-family="'Noto Sans CJK SC','Microsoft YaHei','PingFang SC','Heiti SC',sans-serif">${visible(paths,hiddenPaths).join("")}${visible(shapes,hiddenShapes).join("")}${visible(texts,hiddenTexts).join("")}</g></svg>\n`;
+ return{svg,stats:{nodes:nodes.size,edges:edges.length,sections:sections.length,width:W,height:H,refs:remainingJoins,directJoins,directLoops:direct,remainingLoops:loops.length-direct,duplicatedNodes:liveBoxes.filter(q=>nodes.has(q.id)&&!/^返回\s*[①-⑮]/.test(nodes.get(q.id).label)).length-new Set(liveBoxes.filter(q=>nodes.has(q.id)&&!/^返回\s*[①-⑮]/.test(nodes.get(q.id).label)).map(q=>q.id)).size}};
+}
+// Compare two spine choices, prioritising actual readability rather than merely
+// eliminating connectors at the price of long, tangled routes.
+function render(source,title){
+ const candidates=[];for(const preferLoops of [true,false])for(const inlineTail of [false,true])candidates.push(renderOne(source,title,preferLoops,inlineTail));
+ const score=r=>r.stats.refs*125+r.stats.remainingLoops*125+r.stats.sections*20+r.stats.height/95+r.stats.duplicatedNodes*9;
+ return candidates.sort((a,b)=>score(a)-score(b))[0];
 }
 export { render };
 

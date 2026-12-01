@@ -10,7 +10,7 @@
 
 [单独打开矢量图（可放大）](assets/common-1.svg)
 
-圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+循环优先使用直角返回箭头；仅在跨段或无法无交叉布线时保留圆圈接续符。B 编号表示转至对应接续点。
 
 <details>
 <summary>Mermaid 源码（维护用）</summary>
@@ -47,7 +47,7 @@ flowchart TD
 
 [单独打开矢量图（可放大）](assets/common-2.svg)
 
-圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+循环优先使用直角返回箭头；仅在跨段或无法无交叉布线时保留圆圈接续符。B 编号表示转至对应接续点。
 
 <details>
 <summary>Mermaid 源码（维护用）</summary>
@@ -78,7 +78,7 @@ flowchart TD
 
 [单独打开矢量图（可放大）](assets/common-3.svg)
 
-圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+循环优先使用直角返回箭头；仅在跨段或无法无交叉布线时保留圆圈接续符。B 编号表示转至对应接续点。
 
 <details>
 <summary>Mermaid 源码（维护用）</summary>
@@ -109,7 +109,7 @@ flowchart TD
 
 [单独打开矢量图（可放大）](assets/common-4.svg)
 
-圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+循环优先使用直角返回箭头；仅在跨段或无法无交叉布线时保留圆圈接续符。B 编号表示转至对应接续点。
 
 <details>
 <summary>Mermaid 源码（维护用）</summary>

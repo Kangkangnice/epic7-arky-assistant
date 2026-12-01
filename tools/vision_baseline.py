@@ -283,7 +283,7 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
         "timing_note": "shared matcher caches may be warm; not a cold-start performance benchmark",
         "inventory": inventory(root),
         "summary": [
-            dict(zip(("route", "split", "source_backend", "origin", "strategy", "level"), key),
+            dict(zip(("route", "split", "source_backend", "origin", "strategy", "level"), key, strict=True),
                  counts=dict(counts))
             for key, counts in sorted(summaries.items())
         ],

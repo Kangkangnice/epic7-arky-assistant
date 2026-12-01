@@ -46,7 +46,7 @@ $env:Path = (Resolve-Path -LiteralPath .\.venv\Scripts).Path + ';' + $env:Path
 
 本地预览用 `--plan --files <仓库相对路径>`。已提交的改动可用 `--plan --since origin/main`。
 新增未跟踪的文件需显式列出或暂存。暂存区为空时默认读取整个已跟踪工作区，多任务并行时优先显式指定路径。
-本地提示未映射时，手工指定覆盖它的测试；PR 选择器对未知路径执行全量。维护者扩大定向范围前应核对直接消费者、
+本地检查默认定向，未映射或共享路径只提示、不会自动全量；按风险补跑相应测试，未登记或共享运行改动的 PR 由选择器执行全量。存在应跑的测试但无 pytest 解释器时拒绝提交，不把编译检查当作通过。维护者扩大定向范围前应核对直接消费者、
 跨路线契约及反例，并给分层选择增加回归测试。具体放行条件见[按玩家行为验收](docs/decisions/0011-behavior-based-regression.md)。路线按行为变化提交目标客户端实机闭环和风险回放。
 提交含需要复审的修改时，按钩子提示在提交消息加入 `Doc-reviewed:` 和实际复审结果。
 在仓库根目录可用 `python tools/doc_review.py --staged` 查看清单。
@@ -92,14 +92,13 @@ python packaging/build.py
 ```
 
 它会跑 PyInstaller 目录版打包 → 跑一次
-`ArkyAssistant.exe --self-check`（检查运行产物目录可写、模板在不在、全部路线
-能不能加载）→ 打免安装 ZIP 并写 `SHA256SUMS.txt`（仅本地与 CI 校验用，不作为发行附件）。另有一条 `check_pruned_binaries`
+`ArkyAssistant.exe --self-check`（检查运行产物目录可写、游戏模板、适用路线模板装配及 RapidOCR 配置和模型能否初始化；暂停路线跳过）→ 打免安装 ZIP 并写 `SHA256SUMS.txt`（仅本地与 CI 校验用，不作为发行附件）。另有一条 `check_pruned_binaries`
 守着 spec 剔掉的 videoio ffmpeg 二进制真没进产物。构建请走 `packaging/build.py`，
 它统一了产物目录、自检与 ZIP 文件名的规则。
 
 产物在 `packaging/dist/`（已 gitignore，不进历史）。
 
-`--no-build` 复用已有目录版，只重打 ZIP；`--skip-smoke` 跳过自检。
+`--no-build` 复用已有目录版，只重打 ZIP；`--skip-smoke` 仅供调试，不是发布验收。发布候选须执行完整的冻结版验证（见[发布手册](docs/howto/release.md)）。
 
 **验证冻结版的 worker 交接**（离线，不需要游戏、不发任何输入）：
 
@@ -120,9 +119,7 @@ python tools\verify_frozen_worker.py --exe packaging\dist\ArkyAssistant\ArkyAssi
 
 - 打包版的运行产物写在 `%LOCALAPPDATA%\ArkyAssistant`，源码运行仍写在仓库目录 ——
   规则在 `core/data_paths.py`，别在别处再写一份；
-- `modes.py` 的加载期自查要用 `inspect.getsource` 读源码，所以 spec 里
-  `module_collection_mode={"auto_game_unified": "py"}` **不能改成压 pyc**，
-  否则打包版一启动就 `OSError: could not get source code`；
+- spec 当前按源码收集项目模块，加载期结论门槛已改用运行时标记，不再依赖 `inspect.getsource`；更改收集方式仍须重新验证冻结版。RapidOCR 数据和动态子模块必须完整收集，不能只检查 import；
 - `installer.iss` 必须是 **UTF-8 带 BOM**，否则 Inno 按 ANSI 读，中文全乱码；
 - `packaging/languages/ChineseSimplified.isl` **不要删**。Inno 官方发行版不带简体中文，
   这份是从 issrc 的 `Files/Languages/Unofficial/` 取的第三方翻译，`installer.iss`

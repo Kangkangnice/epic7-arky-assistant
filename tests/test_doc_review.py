@@ -274,3 +274,33 @@ def test_every_scenario_has_a_closed_loop() -> None:
         assert scenario.update_after, f"{scenario.key} 没写改完更新什么"
         assert scenario.deposit, f"{scenario.key} 没写新发现往哪沉淀"
         assert scenario.verify, f"{scenario.key} 没写闭环校验命令"
+
+
+@pytest.mark.parametrize(
+    ("path", "manual"),
+    [
+        ("games/epic7/evidence/hero_synthesis.py", "hero_synthesis"),
+        ("games/epic7/evidence/arena.py", "arena"),
+        ("games/epic7/templates/hero/rating_sss_list.png", "hero_synthesis"),
+        ("games/epic7/templates/community/entry.png", "community_checkin"),
+        ("games/epic7/templates/repeat/replay.png", "repeat"),
+    ],
+)
+def test_evidence_and_route_templates_review_their_manual(path, manual):
+    assert f"docs/maintenance/{manual}.md" in doc_review.affected_docs([path])
+
+
+@pytest.mark.parametrize("path", [
+    "core/battle_supervisor.py", "games/epic7/runner_base.py",
+    "games/epic7/transactional_runner_base.py", "games/epic7/global_popups.py",
+    "games/epic7/daily_tasks.py", "games/epic7/home_return.py",
+])
+def test_shared_business_changes_review_shared_flow_and_safety(path):
+    docs = doc_review.affected_docs([path])
+    assert "docs/flowcharts/common.md" in docs
+    assert "docs/SAFETY_MATRIX.md" in docs
+
+
+def test_notification_changes_review_notification_guide():
+    for path in ("core/qqbot.py", "core/qqbot_config.py", "desktop_qt/qqbot_dialog.py"):
+        assert "docs/QQ_NOTIFICATION.md" in doc_review.affected_docs([path])

@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -142,6 +144,85 @@ def test_the_whitelist_would_catch_a_stray_doc() -> None:
         "反向验证失败：一个没登记的文件没有被 _unindexed 报出来，"
         "说明白名单检查是空转的。"
     )
+
+
+
+def _markdown_prose(text: str) -> list[str]:
+    """Ignore fenced code: examples are not live headings or links."""
+    lines = []
+    fence = ""
+    for line in text.splitlines():
+        match = re.match(r"^\s*(\x60{3,}|~{3,})", line)
+        if match:
+            marker = match.group(1)
+            if not fence:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = ""
+            continue
+        if not fence:
+            lines.append(line)
+    return lines
+
+
+def _section_ids(text: str) -> set[str]:
+    """ATX headings and explicit HTML IDs used by repository documentation."""
+    anchors: set[str] = set()
+    counts: dict[str, int] = {}
+    for line in _markdown_prose(text):
+        anchors.update(re.findall(r"""<a\s+id=["']([^"']+)["']""", line))
+        match = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if not match:
+            continue
+        label = re.sub(r"<[^>]+>", "", match.group(1)).lower()
+        slug = "".join(c for c in label if c.isalnum()
+                       or unicodedata.category(c).startswith("M")
+                       or c.isspace() or c in "-_")
+        slug = re.sub(r"\s", "-", slug)
+        index = counts.get(slug, 0)
+        counts[slug] = index + 1
+        anchors.add(f"{slug}-{index}" if index else slug)
+    return anchors
+
+
+def _broken_sections(source: Path) -> list[str]:
+    problems = []
+    for raw in _LINK.findall("\n".join(_markdown_prose(source.read_text(encoding="utf-8")))):
+        target = raw.split(" ", 1)[0].strip()
+        if not target or target.startswith(("http://", "https://", "mailto:")):
+            continue
+        file, sep, fragment = target.partition("#")
+        if not sep or not fragment:
+            continue
+        destination = (source.parent / unquote(file)).resolve() if file else source
+        if destination.suffix.lower() != ".md" or not destination.is_file():
+            continue
+        if unquote(fragment) not in _section_ids(destination.read_text(encoding="utf-8")):
+            problems.append(target)
+    return problems
+
+
+def test_markdown_section_links_are_valid() -> None:
+    """File existence alone cannot catch a stale link to a removed section."""
+    problems = []
+    for path in ROOT.rglob("*.md"):
+        if any(part in {".git", ".venv", ".pytest_cache", "runtime_logs", "runtime_diagnostics"}
+               for part in path.relative_to(ROOT).parts):
+            continue
+        # Scope follows the maintained document roots, not generated local artifacts.
+        if path.parent != ROOT and path.relative_to(ROOT).parts[0] not in {"docs", "games", ".github"}:
+            continue
+        problems.extend(f"{path.relative_to(ROOT)} -> {target}" for target in _broken_sections(path))
+    assert not problems, "\n".join(problems)
+
+
+def test_section_gate_rejects_a_stale_fragment(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("# 当前章节\n\n<a id=\"兼容入口\"></a>\n", encoding="utf-8")
+    source = tmp_path / "source.md"
+    source.write_text("[现行](page.md#当前章节) [别名](page.md#兼容入口) "
+                      "[过期](page.md#旧章节)", encoding="utf-8")
+    assert _broken_sections(source) == ["page.md#旧章节"]
 
 
 # ---------------------------------------------------------------- 手法类文档

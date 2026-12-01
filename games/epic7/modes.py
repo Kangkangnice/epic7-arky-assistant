@@ -334,8 +334,8 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
     """装配英雄合成状态机。
 
-    ⚠️ **共享 PC 会在这里失败关闭**（2026-12-01 拍板，见
-    ``docs/wip/2026-11-29-pc-offline-migration-execution.md`` §18.8）：列表页的
+    ⚠️ **共享 PC 会在这里失败关闭**（现行边界见
+    ``docs/maintenance/hero_synthesis.md``）：列表页的
     「满 SSS」判据 ``hero/pc/rating_sss_list.png`` 只存在于旧 PC 覆盖目录，共享素材里
     没有。缺了它，``_is_max_rating`` 只剩刻印页那张图（同一张打到列表页只有 0.5593），
     列表页上的 SSS 英雄会落到「按钮饱和度 ⇒ 非 SSS」，被当材料合掉 —— 不可逆。

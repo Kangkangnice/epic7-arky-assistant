@@ -1,27 +1,10 @@
-"""桌面界面（Qt / Fluent）。
+"""桌面界面（Qt / Fluent，唯一交互界面）。
 
-启动：``python -m auto_game_unified.desktop_qt``（``desktop`` 那个入口也转发到这里）
-依赖：``python -m pip install -r requirements.txt``
+启动：``python -m auto_game_unified.desktop_qt``，``desktop`` 入口也转发至此。
+依赖安装见 CONTRIBUTING.md；使用行为见 docs/USER_GUIDE.md。
 
-⚠️ 2026-11-09 起这是**唯一**的界面。原来那套 Tk 界面（``desktop/app.py``、
-``desktop/theme.py``、``desktop/launch_hidden.py``）已按用户要求整体删除；
-``EPIC7_UI=qt`` 这个环境变量开关也一并删掉 —— 只有一条路就不需要开关。
-
-## 业务状态在哪
-
-``DesktopController`` 是「勾了哪几条、每条几次、用哪个后端、能不能开跑」这套
-**与界面无关的业务状态**，住在 ``desktop/controller.py``，不 import 任何界面库。
-界面只负责把它的真相画出来、把用户的操作喂回去。
-
-## 已对齐 / 还欠什么
-
-已对齐：四分组勾选（含全选与活动互斥）、序号即执行顺序、次数输入与只读路线、
-后端切换、PC 默认后台点击、环境检测、开始前复检（含逐条模板校验）、
-安全停止（含 30 秒强杀兜底）、实时日志轮询、会话存档、窗口几何记忆、诊断包导出、
-首次使用须知、版本检查、实用工具（连点器）。
-
-刻意**不做**「多套命名配置」（日常 / 活动 / 周末那套保存与切换）：2026-11-09 用户
-明确说不需要。勾选与次数已经按会话存档自动记住上次，日常真正用得上的就是那条。
+``desktop.controller.DesktopController`` 维护与界面无关的勾选、次数、后端及启动准入；
+界面负责呈现状态并转发用户操作。会话自动保存上次配置，不提供多套命名配置。
 """
 
 from __future__ import annotations

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import html
+import os
 from pathlib import Path
 import sys
 import threading
@@ -79,6 +80,7 @@ from qfluentwidgets import (
 from auto_game_unified.core.autoclicker import AutoClicker
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
+from auto_game_unified.core import qqbot, qqbot_config
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKEND_LABELS,
@@ -126,6 +128,7 @@ from auto_game_unified.desktop.worker import WorkerController
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+from auto_game_unified.desktop_qt.qqbot_dialog import QQNotifyDialog
 from auto_game_unified.games.epic7.route_options import options_for
 from auto_game_unified.desktop_qt.autoclicker import AutoClickerPage
 from auto_game_unified.desktop_qt.floating import FloatingRunner
@@ -460,6 +463,10 @@ class QtDesktopWindow(FluentWindow):
         previous = session.load(self._session_path)
         if previous is not None:
             controller.apply_session(previous)
+        # QQ 通知凭证存在独立的加密文件里（不进会话存档）。空配置 = 不启用，
+        # 此时子进程沿用系统环境变量，老用户的配置照旧生效。
+        self._qqbot_config = qqbot_config.load(self.data_root)
+        controller.qqbot_env = self._qqbot_config.environ()
 
         strip_pos = None
         if previous is not None and previous.ball_pos is not None:
@@ -479,6 +486,7 @@ class QtDesktopWindow(FluentWindow):
         self.floating.stop_clicked.connect(self._on_stop_clicked)
         self.floating.presentation_changed.connect(self._render_run)
         self._sync_from_controller()
+        self._refresh_qqbot_button()
         self._render_run()
         self._show_usage_detail()
         # 上次跑完的结算留在存档里：打开软件就能看到，不用先跑一轮。
@@ -658,6 +666,45 @@ class QtDesktopWindow(FluentWindow):
         self.reminder_label.setToolTip(
             f"{text}\n任务结束会读取一次；同一账号 24 小时内只读取一次。"
         )
+
+    # ── QQ 通知（可选） ─────────────────────────────────────────────────────
+
+    def _on_qqbot_clicked(self) -> None:
+        dialog = QQNotifyDialog(
+            self,
+            data_root=self.data_root,
+            config=self._qqbot_config,
+            on_saved=self._on_qqbot_saved,
+        )
+        dialog.exec()
+
+    def _on_qqbot_saved(self, config: qqbot_config.QQBotConfig) -> None:
+        self._qqbot_config = config
+        # 只影响下一轮：工作进程的环境变量在启动那一刻才组装。
+        self.controller.qqbot_env = config.environ()
+        self._refresh_qqbot_button()
+        if config.complete:
+            self._append_log(
+                f"QQ 通知已启用：任务结果会私聊发到 {config.masked_openid()}。"
+            )
+        else:
+            self._append_log("QQ 通知已关闭：三项留空，任务结束不再推送。")
+
+    def _refresh_qqbot_button(self) -> None:
+        if self._qqbot_config.complete:
+            hint = f"已启用，接收者 {self._qqbot_config.masked_openid()}。点击修改。"
+        elif any(
+            os.environ.get(name, "").strip()
+            for name in (
+                qqbot.APP_ID_ENV,
+                qqbot.CLIENT_SECRET_ENV,
+                qqbot.USER_OPENID_ENV,
+            )
+        ):
+            hint = "正在使用系统环境变量里的配置。点击可改用界面保存（界面优先）。"
+        else:
+            hint = "未配置（可选）。填写后任务结束会把结果私聊发送到绑定的 QQ。"
+        self.qqbot_button.setToolTip(f"QQ 通知：{hint}")
 
     def _build_route_scroll(self) -> QWidget:
         page = PixelPanel(self)
@@ -1059,6 +1106,10 @@ class QtDesktopWindow(FluentWindow):
         self.cancel_shutdown_button.clicked.connect(self._on_cancel_shutdown_clicked)
         self.cancel_shutdown_button.setVisible(False)
         bar.addWidget(self.cancel_shutdown_button)
+        self.qqbot_button = PushButton("QQ 通知", self)
+        self.qqbot_button.setAccessibleName("QQ 通知设置")
+        self.qqbot_button.clicked.connect(self._on_qqbot_clicked)
+        bar.addWidget(self.qqbot_button)
         self.export_button = PushButton(brand.icon("export"), "导出诊断包", self)
         self.export_button.clicked.connect(self._on_export_clicked)
         bar.addWidget(self.export_button)

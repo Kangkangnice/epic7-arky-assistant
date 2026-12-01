@@ -81,6 +81,7 @@ flowchart TD
 - 玩家对战先排除避战名单，再按优先名单命中数和积分偏好排序；未命中优先名单仍可挑战。名单冲突按设置处理（默认避战），NPC 对战不套用玩家名单。积分无法读取时按现有回退规则选择。
 - 找不到合适对手就尝试免费刷新，刷新成功后重新筛选。连续无合适对手的判断有上限，不能无休止刷新；刷新失败停止当前任务。
 - 旗帜不足时按设置补充资源：友情点购买为 100 友情点换 5 旗；天空石购旗和金币刷新当前暂不支持。补充成功回队伍页继续开战，结果不明时原地停止全部任务。
+- 遇到快速战斗先切回普通战斗，再按当前页面继续；若游戏已经进入战斗，则接手该场战斗，不重复开战。
 - 确认回到对手列表才累计场次，分别统计胜、负、未知；达到设定场次或资源类提前结束后保留战绩，正常收尾回大厅。
 
 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
@@ -94,6 +95,7 @@ flowchart TD
 - 全局排名弹窗采用标题与关闭点双锚；选择奖励先选卡再领，按授权选项，不退回另一奖励。周对战奖励以标题定位、红点判可领，确认连续两帧红点消失且标题可读、网络遮罩不存在；不可重发领取。相关 ROI、像素阈值和偏移以 evidence/arena.py 的现行常量为准。
 - 选敌三态判定与积分 OCR 分离，缺数为 None，积分只排序不替代可挑战性。英雄头像采用 ORB + RANSAC，good≥40、内点≥30、第二名 good≤第一名/3、中心区域相关≥0.80；只载入配置目标，同帧缓存。弱证据拒认，四个头像均未识别按普通组处理并记录缺图。图鉴维护见 [英雄数据](hero_roster.md)。
 - 刷新确认弹窗在场时屏蔽底层列表判据；免费报价须确认，刷新后 has_safe_opponent 同时应用可挑战性及名单。名单无合格对手阈值为 3，按不同画面的筛选结果累计，不等同于三个独立批次。NoEligibleOpponent 在刷新等待器可向外传播为资源类结束，在 preview/next_action 的 RuntimeError 捕获路径可能等待至普通故障，待专项复验。
+- 快速战斗切换使用独立动作 switch-to-normal-battle；来源须仍为 QUICK，目标为普通开战可见或已进入战斗。切换不授权开战确认；只有实际 battle-start 输入才开启授权，并在监督返回后关闭。接力或切换直接进入局内时只监督。
 - 自动战斗由共享监督接手。战绩以 VICTORY/DEFEAT 为主，识别不出最多读三帧后单列未知并存诊断；接力无法确认来源时不猜玩家/NPC。每局正常结算不落全屏图。
 
 <a id="危险边界"></a>
@@ -115,12 +117,5 @@ flowchart TD
 
 [games/epic7/arena.py](../../games/epic7/arena.py) · [games/epic7/arena_points.py](../../games/epic7/arena_points.py) · [games/epic7/evidence/arena.py](../../games/epic7/evidence/arena.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_match.py](../../games/epic7/hero_match.py) · [games/epic7/transactional_runner_base.py](../../games/epic7/transactional_runner_base.py) · [tests/test_arena_evidence_guards.py](../../tests/test_arena_evidence_guards.py) · [tests/test_arena_hero_lists.py](../../tests/test_arena_hero_lists.py) · [tests/test_arena_outcome.py](../../tests/test_arena_outcome.py) · [tests/test_arena_points.py](../../tests/test_arena_points.py) · [tests/test_arena_purchase_capture_timeout.py](../../tests/test_arena_purchase_capture_timeout.py) · [tests/test_arena_purchase_popup.py](../../tests/test_arena_purchase_popup.py) · [tests/test_arena_resume.py](../../tests/test_arena_resume.py) · [tests/test_arena_runner.py](../../tests/test_arena_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)
 
-- [对手筛选与刷新触发](../../games/epic7/arena.py#L1239-L1303)
-- [购旗、结算、周奖励及页签对齐](../../games/epic7/arena.py#L1402-L1608)
-- [名单筛选及连续无合适对手限制](../../games/epic7/arena.py#L1900-L2020)
-- [事务失败与正常收尾](../../games/epic7/arena.py#L2060-L2255)
-- [主循环与刷新结果处理](../../games/epic7/arena.py#L2309-L2467)
-- [刷新后的安全列表判定](../../games/epic7/arena.py#L2550-L2710)
-- [接力识别](../../games/epic7/arena.py#L1640-L1810)
 - [现行维护契约](../maintenance/arena.md)
 

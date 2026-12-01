@@ -135,13 +135,13 @@ class TargetedSelectionTests(unittest.TestCase):
 
     def test_shared_story_templates_include_their_consuming_routes(self):
         all_tests = [
-            *self.ALL_TESTS, "test_story.py", "test_fodder.py",
+            *self.ALL_TESTS, "test_story.py", "test_epic7_repeat.py",
             "test_story_star.py", "test_navigation.py",
         ]
         picked, _reason, _warnings = check_module.plan_tests(
             ["games/epic7/templates/story/pc/auto_off.png"], all_tests,
         )
-        self.assertTrue({"test_fodder.py", "test_story_star.py", "test_navigation.py"}.issubset(picked))
+        self.assertTrue({"test_epic7_repeat.py", "test_story_star.py", "test_navigation.py"}.issubset(picked))
 
     def test_tool_and_spec_overrides_are_reachable(self):
         picked, _reason, _warnings = check_module.plan_tests(
@@ -364,12 +364,14 @@ def _console_bound_strings(path: Path) -> list[tuple[int, str]]:
 
 
 class AdaptiveWorkerCountTests(unittest.TestCase):
-    """并行度必须**按当下的可用内存**决定，不能写死。
+    """并行度必须**按当下的可用内存**决定，不能写死，并受峰值内存预算封顶。
 
-    两条实测教训（都在这台机器上量过）：
+    实测教训（都在这台机器上量过）：
       * 恒定 4 路 —— 内存吃紧时 4 片耗时之和 382 秒 -> 502 秒（开始换页），比单进程还慢；
-      * 恒定 1 路 —— 把空闲时的收益一起丢掉了（空闲 4 路 382 秒 -> 191 秒）。
-    ⇒ 所以这里守的是「看内存决定」，两条边界都要有用例。
+      * 恒定 1 路 —— 把空闲时的收益一起丢掉了（空闲 4 路 382 秒 -> 191 秒）；
+      * 2026-12-01 修掉界面用例的窗口泄漏后重测：单进程 120~250 MB，两路 399 MB、
+        三路 511 MB ⇒ 峰值 400 MB 的预算只够两路，所以默认档位封在
+        ``PARALLEL_DEFAULT_MAX``，要更多路必须用 ``EPIC7_CHECK_WORKERS`` 显式放开。
     """
 
     def _with_memory(self, gigabytes):
@@ -377,16 +379,24 @@ class AdaptiveWorkerCountTests(unittest.TestCase):
             check_module, "available_memory_gb", return_value=gigabytes
         )
 
-    def test_plenty_of_memory_means_parallel(self):
+    def test_the_default_cap_fits_the_memory_budget(self):
+        # 写死上限，避免哪天顺手调大又把 400 MB 预算丢掉。
+        self.assertLessEqual(check_module.PARALLEL_DEFAULT_MAX, 2)
+
+    def test_plenty_of_memory_means_parallel_but_capped(self):
         with self._with_memory(16.0):
-            self.assertEqual(4, check_module.choose_workers(70))
+            self.assertEqual(
+                check_module.PARALLEL_DEFAULT_MAX, check_module.choose_workers(70)
+            )
 
     def test_room_for_exactly_two(self):
         with self._with_memory(check_module.PARALLEL_RESERVE_GB + 1.2 * 2):
             self.assertEqual(2, check_module.choose_workers(70))
 
     def test_tight_memory_falls_back_to_one_process(self):
-        with self._with_memory(check_module.PARALLEL_RESERVE_GB + 0.9):
+        with self._with_memory(
+            check_module.PARALLEL_RESERVE_GB + check_module.PARALLEL_PER_WORKER_GB / 2
+        ):
             self.assertEqual(1, check_module.choose_workers(70))
 
     def test_unknown_memory_falls_back_to_one_process(self):
@@ -410,7 +420,9 @@ class AdaptiveWorkerCountTests(unittest.TestCase):
         # 写坏了就当没写，回到按内存判断 —— 不能因为一个环境变量把门禁搞挂。
         with mock.patch.dict(os.environ, {"EPIC7_CHECK_WORKERS": "不是数字"}):
             with self._with_memory(64.0):
-                self.assertEqual(4, check_module.choose_workers(70))
+                self.assertEqual(
+                    check_module.PARALLEL_DEFAULT_MAX, check_module.choose_workers(70)
+                )
 
     def test_run_tests_actually_uses_it(self):
         # 留着新函数却还在用旧常量 = 等于没改。

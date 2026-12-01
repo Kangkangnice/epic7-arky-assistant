@@ -39,7 +39,13 @@ docs/manual_review/arena/
 # 会话存档（勾选/次数/上次结果）。源码运行时落在包目录，别让它把工作区弄脏。
 /session.json
 /side_story_countdown.json
+# QQ 通知凭证（AppID / AppSecret / 接收者 OpenID 的 DPAPI 加密存档）。
+# 源码运行时数据目录就是包目录；密文换 Windows 账户解不开，但也绝不能进版本库。
+/qqbot.json
+/qqbot.json.tmp
 # 分账号的本机运行状态：昵称、段位、各号的路线倒计时。按号分目录，每次运行都会改写，
 # 因人而异、不进版本库（分账号功能本身来自代码，不靠这些文件）。
 /accounts/
 /last_account.json
+# 本机诊断包（用户导出的一次性排障产物，从界面写入仓库根目录）。
+/diagnostics/

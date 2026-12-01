@@ -54,7 +54,7 @@ RESOURCE_ROUTES = (
     "expedition",
     "story",
     "story_star",
-    "fodder",
+    "repeat",
     "tower",
     # 领奖励本身不可逆（领了就没了）
     "achievement",

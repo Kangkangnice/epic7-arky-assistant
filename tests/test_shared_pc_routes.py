@@ -21,6 +21,11 @@ SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
     "survivor",  # The event has ended.
 })
 
+# PC 正常入口装得起来的共享路线。
+# ``hero_synthesis`` 除外（2026-12-01）：共享素材里没有列表页的满 SSS 判据，缺了它
+# 列表页上的 SSS 英雄会被当材料合掉，所以装配期直接失败关闭，界面也不再放行。
+PC_ASSEMBLED_ROUTES = [route for route in SHARED_ROUTES if route != "hero_synthesis"]
+
 
 @pytest.fixture
 def assembly(monkeypatch):
@@ -68,7 +73,7 @@ def _pc_overrides(paths):
     return [path for path in paths if "pc" in {part.casefold() for part in path.parts}]
 
 
-@pytest.mark.parametrize("route", SHARED_ROUTES)
+@pytest.mark.parametrize("route", PC_ASSEMBLED_ROUTES)
 def test_pc_route_assembles_without_reading_overrides_by_default(monkeypatch, assembly, route):
     assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
     monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
@@ -106,7 +111,7 @@ def test_pc_route_with_missing_mandatory_shared_assets_stops_before_input(
     runtime.click.assert_not_called()
 
 
-@pytest.mark.parametrize("route", SHARED_ROUTES)
+@pytest.mark.parametrize("route", PC_ASSEMBLED_ROUTES)
 def test_shared_route_is_runnable_from_the_pc_task_center(tmp_path, route):
     from auto_game_unified.desktop.worker import WorkerController
 
@@ -121,6 +126,17 @@ def test_shared_route_is_runnable_from_the_pc_task_center(tmp_path, route):
 
 
 def test_shared_routes_cover_the_pc_task_center_catalog():
-    assert set(SHARED_ROUTES) == {
+    assert set(PC_ASSEMBLED_ROUTES) | {"hero_synthesis"} == {
         route.mode for route in ROUTES if route.selectable and route.visible_on("pc")
     }
+
+
+def test_pc_hero_synthesis_is_refused_and_explained_to_the_user():
+    """英雄合成在 PC 上不可用：名单里没有它，说明里写清业务后果。"""
+    from auto_game_unified.desktop.catalog import PC_READY_ROUTES, unavailable_note
+
+    assert "hero_synthesis" not in PC_READY_ROUTES
+    note = unavailable_note("hero_synthesis", "pc")
+    assert "满 SSS" in note
+    # 模拟器侧不受影响。
+    assert unavailable_note("hero_synthesis", "emulator") == ""

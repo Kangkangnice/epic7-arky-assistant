@@ -64,6 +64,7 @@ flowchart TD
 <a id="危险边界"></a>
 ### 安全约束
 
+- 仅实际 start_mission 开战输入授予本轮开战确认权限，切换快速战斗、跳过、战斗指南及接手已有战斗均不授权；战前业务回退后由监督器实际执行 start_mission 时重新授权。
 - 自动战斗监督冻结体力弹窗下的背景点击；不连点开战，计数同屏仅一次。未确认章节终点不得宣称成功。
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
@@ -79,7 +80,4 @@ flowchart TD
 
 [core/pc_window.py](../../core/pc_window.py) · [games/epic7/evidence/story.py](../../games/epic7/evidence/story.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/global_popups_pc.py](../../games/epic7/global_popups_pc.py) · [games/epic7/story.py](../../games/epic7/story.py) · [games/epic7/template_paths.py](../../games/epic7/template_paths.py) · [tests/test_epic7_story.py](../../tests/test_epic7_story.py) · [tests/test_epic7_story_pc.py](../../tests/test_epic7_story_pc.py) · [tests/test_global_popups.py](../../tests/test_global_popups.py) · [tests/test_global_popups_pc.py](../../tests/test_global_popups_pc.py) · [tests/test_story_cutscene.py](../../tests/test_story_cutscene.py) · [tests/test_story_evidence.py](../../tests/test_story_evidence.py) · [tests/test_story_resume.py](../../tests/test_story_resume.py) · [tests/test_story_runner.py](../../tests/test_story_runner.py) · [tests/test_story_team_configure.py](../../tests/test_story_team_configure.py)
 
-- [games/epic7/story.py](../../games/epic7/story.py#L1157-L1214)
-- [games/epic7/story.py](../../games/epic7/story.py#L1202-L1490)
-- [games/epic7/story.py](../../games/epic7/story.py#L1694-L1785)
 

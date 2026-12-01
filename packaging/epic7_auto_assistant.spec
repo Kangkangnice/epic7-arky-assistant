@@ -27,9 +27,28 @@ WORKSPACE = REPO.parent
 _QFLUENT_DATAS = collect_data_files("qfluentwidgets")
 _QFLUENT_MODULES = collect_submodules("qfluentwidgets")
 
+# ⚠️ OCR 引擎（RapidOCR）的 config.yaml + 三个 onnx 模型 + 字表不是 .py，
+# PyInstaller 官方 hooks（hooks-contrib 2026.10）里**没有** rapidocr_onnxruntime，
+# 只靠 import 分析只会收模块、不收数据。漏收的表现不是「OCR 识别不准」，而是
+# **所有 OCR 路线一进入就崩**：``FileExistsError: ...config.yaml does not exist!``
+# （0.1.1 实机复现，2026-12-01）。这条由 ``entry.py`` 自检里的 OCR 引擎项守着。
+_RAPIDOCR_DATAS = collect_data_files("rapidocr_onnxruntime")
+
+# ⚠️ 这三个子包名在 ``config.yaml`` 里是**顶层**名字（``module_name: ch_ppocr_v3_det``），
+# rapidocr 用 ``sys.path.append(<rapidocr 目录>)`` + ``importlib.import_module`` 动态加载，
+# PyInstaller 的静态分析看不见这条路径。只收数据不收模块的话，冻结后 ``_internal`` 里
+# 会有同名目录（被当成空的命名空间包），``getattr(..., 'TextDetector')`` 直接
+# ``AttributeError``（2026-12-01 打包实测）。必须按顶层名显式收集。
+# ⚠️ 它们不是 site-packages 顶层的包，必须把 rapidocr 目录加进 pathex 才解析得到 ——
+# 否则 hiddenimports 会被**静默跳过**，报错还是同一个 AttributeError。
+import rapidocr_onnxruntime
+
+_RAPIDOCR_ROOT = Path(rapidocr_onnxruntime.__file__).resolve().parent
+_RAPIDOCR_MODULES = ["ch_ppocr_v3_det", "ch_ppocr_v2_cls", "ch_ppocr_v3_rec"]
+
 a = Analysis(
     [str(REPO / "packaging" / "entry.py")],
-    pathex=[str(WORKSPACE)],
+    pathex=[str(WORKSPACE), str(_RAPIDOCR_ROOT)],
     binaries=[],
     datas=[
         (
@@ -47,9 +66,11 @@ a = Analysis(
             "auto_game_unified/desktop_qt",
         ),
     ]
-    + _QFLUENT_DATAS,
+    + _QFLUENT_DATAS
+    + _RAPIDOCR_DATAS,
     hiddenimports=(
         list(_QFLUENT_MODULES)
+        + _RAPIDOCR_MODULES
         + ["win32gui", "win32api", "win32con", "pywintypes"]
     ),
     hookspath=[],

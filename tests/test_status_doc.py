@@ -36,7 +36,14 @@ def test_one_row_per_route_has_a_resume_status_and_a_business_verdict() -> None:
         assert len(row) == 7 and all(row), route.mode
         spec = modes.MODE_SPECS[route.mode]
         if not spec.needs_navigation:
-            assert row[4] == "无，需停在指定页面"
+            # 无导航的路线里只有重复刷图能从多个关内页面接手（状态机自己判），
+            # 其余活动类只认「用户停在指定那一页」。
+            expected_resume = (
+                "支持关内四个页面"
+                if route.mode == "repeat"
+                else "无，需停在指定页面"
+            )
+            assert row[4] == expected_resume
         elif spec.resume_probe is None:
             assert row[4] == "无，从入口开始"
         else:

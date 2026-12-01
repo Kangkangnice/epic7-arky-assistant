@@ -90,8 +90,10 @@ class DesktopControllerTest(unittest.TestCase):
         c.toggle("survivor", True)
         self.assertEqual(c.selection, [])
 
-        c.select_group("活动")
-        self.assertEqual(c.selection, ["activity_story"])
+        # 单独组只能留一条 ⇒ 整组勾选只勾该组第一条可用的（现在是重复刷图）。
+        c.select_group("单独")
+        self.assertEqual(c.selection, ["repeat"])
+        self.assertNotIn("survivor", c.selection)
 
     def test_expired_event_is_dropped_from_old_sessions_and_plans(self) -> None:
         """旧会话残留的已结束活动不许意外启动。"""

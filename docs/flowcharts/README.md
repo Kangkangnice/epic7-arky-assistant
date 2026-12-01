@@ -22,7 +22,6 @@
 ## 按需
 
 - [主线](../maintenance/story.md#一游戏逻辑)
-- [狗粮](../maintenance/fodder.md#一游戏逻辑)
 - [支线故事](../maintenance/side_story.md#一游戏逻辑)
 - [英雄合成](../maintenance/hero_synthesis.md#一游戏逻辑)
 - [月光剧场](../maintenance/moonlight_theater.md#一游戏逻辑)
@@ -35,7 +34,9 @@
 - [远征](../maintenance/expedition.md#一游戏逻辑)
 - [月塔](../maintenance/tower.md#一游戏逻辑)
 
-## 活动
+## 单独
+
+- [重复刷图](../maintenance/repeat.md#一游戏逻辑)
 
 - [活动小游戏（已结束）](../maintenance/survivor.md#一游戏逻辑)
 - [活动剧情](../maintenance/activity_story.md#一游戏逻辑)

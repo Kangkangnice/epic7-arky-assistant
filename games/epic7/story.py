@@ -1686,6 +1686,9 @@ class StoryRunner(ModeRunnerBase):
                 # 连续 180 秒一直在动仍认不出才报 scene_unrecognized。
                 # ⚠️ 只给主线开：其余路线保持 0（= 45 秒硬判，行为不变）。
                 unrecognized_motion_grace_seconds=180,
+                # 监督器在战前业务回退时也会重新点确切的 `start_mission`；
+                # 切换、跳过、战斗指南仍按原契约，不借开战授权。
+                battle_start_action_name="start_mission",
             ),
             now=self.now,
             sleep=sleep,
@@ -1719,7 +1722,7 @@ class StoryRunner(ModeRunnerBase):
             "模式=主线 开局=接力 页面=战斗中 "
             "动作=交由战斗监督等待结算 状态=不按Back不重新导航"
         )
-        self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
+        self._commit_battle(cycle=self.machine.completed_cycles + 1)
 
     def _state_label(self, state: StoryState) -> str:
         return state_label(state)

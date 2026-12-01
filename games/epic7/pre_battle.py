@@ -48,7 +48,7 @@ def load_simulator_quick_battle_detector(
 ) -> "QuickBattleDetector | None":
     template_root = (
         template_dir.parent
-        if template_dir.name in {"story", "fodder", "expedition"}
+        if template_dir.name in {"story", "repeat", "expedition"}
         else template_dir
     )
     if template_root.name != "templates":

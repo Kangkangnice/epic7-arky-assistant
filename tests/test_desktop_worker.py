@@ -8,6 +8,11 @@ from zipfile import ZipFile
 import pytest
 
 from auto_game_unified.core.pc_window import PC_INPUT_ENV
+from auto_game_unified.core.qqbot import (
+    APP_ID_ENV,
+    CLIENT_SECRET_ENV,
+    USER_OPENID_ENV,
+)
 from auto_game_unified.desktop.worker import (
     RunRequest,
     WorkerController,
@@ -153,6 +158,47 @@ def test_worker_forwards_pc_input_mode_via_cli_and_env(tmp_path):
     command, options = calls[0]
     assert command[command.index("--pc-input-mode") + 1] == "background"
     assert options["env"][PC_INPUT_ENV] == "background"
+
+
+def test_worker_forwards_qqbot_credentials_via_env_only(tmp_path):
+    """QQ 凭证只走环境变量：命令行的任何一段都不能出现 AppSecret。"""
+    calls = []
+    worker = WorkerController(
+        repo_parent=tmp_path,
+        popen=lambda command, **kwargs: calls.append((command, kwargs))
+        or FakeProcess(),
+    )
+    qqbot_env = {
+        APP_ID_ENV: "APPID",
+        CLIENT_SECRET_ENV: "SECRET-VALUE",
+        USER_OPENID_ENV: "OPENID",
+    }
+
+    worker.start(RunRequest(("story",), {"story": 1}, qqbot=qqbot_env))
+    worker.join_reader()
+
+    command, options = calls[0]
+    for name, value in qqbot_env.items():
+        assert options["env"][name] == value
+        assert value not in " ".join(command)
+
+
+def test_worker_keeps_inherited_qqbot_env_when_ui_has_none(
+    tmp_path, monkeypatch
+):
+    """界面上没填 ⇒ 不动子进程环境，老用户的系统环境变量继续生效。"""
+    monkeypatch.setenv(APP_ID_ENV, "FROM-OS")
+    calls = []
+    worker = WorkerController(
+        repo_parent=tmp_path,
+        popen=lambda command, **kwargs: calls.append((command, kwargs))
+        or FakeProcess(),
+    )
+
+    worker.start(RunRequest(("story",), {"story": 1}))
+    worker.join_reader()
+
+    assert calls[0][1]["env"][APP_ID_ENV] == "FROM-OS"
 
 
 def test_worker_passes_countdown_reminder_off_only_when_disabled(tmp_path):

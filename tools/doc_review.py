@@ -110,7 +110,7 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/pet_adoption.py", ("docs/maintenance/pet_adoption.md",)),
     ("games/epic7/penguin_purchase.py", ("docs/maintenance/penguin_purchase.md",)),
     ("games/epic7/craft_equipment.py", ("docs/maintenance/craft_equipment.md",)),
-    ("games/epic7/fodder.py", ("docs/maintenance/fodder.md",)),
+    ("games/epic7/repeat.py", ("docs/maintenance/repeat.md",)),
     ("games/epic7/world_boss.py", ("docs/maintenance/world_boss.md",)),
     ("games/epic7/survivor.py", ("docs/maintenance/survivor.md",)),
     ("games/epic7/activity_story.py", ("docs/maintenance/activity_story.md",)),

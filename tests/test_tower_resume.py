@@ -546,7 +546,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
         所以 `season_menu` 对远征本来就是合法的接力点（它自己的链上也有一级）。
         真正专属月塔的是 `tower_home`。
         """
-        for mode in ("arena", "story", "fodder"):
+        for mode in ("arena", "story", "hero_synthesis"):
             with self.subTest(mode=mode):
                 navigator = real_navigator()
 

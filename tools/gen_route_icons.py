@@ -35,7 +35,7 @@ SYMBOLS: dict[str, str] = {
     "side_story": "✦",
     "expedition": "⚓",
     "tower": "♜",
-    "fodder": "◆",
+    "repeat": "◆",
     "moonlight_theater": "☾",
     "hero_synthesis": "✚",
     "shop_refresh": "▣",

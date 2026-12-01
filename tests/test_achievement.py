@@ -135,6 +135,10 @@ class AchievementMachineTests(unittest.TestCase):
         当前分类图标上没有红点，但右下「全部领取」是亮的、列表四条都写着「领取」。
         所以这一帧即使把角标全抹掉（dots={}），也不许一帧就收工 —— 必须把 4 个分类
         逐个确认「全部领取灰 + 没有升级按钮」才允许 DONE。
+
+        2026-12-01 复验后补口径：进度只认**真正点下去**的切换。这里每一步都由用例
+        扮演 Runner 回调 `note_action_executed`；只换帧不点击一次都不许推进
+        （反向护栏见 `test_next_action_never_advances_without_an_executed_click`）。
         """
         frame = load("page_grey_pc_live_20261108")
         actions = []
@@ -142,22 +146,63 @@ class AchievementMachineTests(unittest.TestCase):
             "auto_game_unified.games.epic7.achievement.class_dots", return_value={}
         ):
             for step in range(40):
-                # ⚠️ 每帧必须不一样：状态机对**同一帧**是幂等的（主循环等转场时会
-                # 重复问，重复问不能推进进度）。真实场景里切分类后画面会变，
-                # 这里改一个角落像素来模拟「画面变了」。
+                # 每帧换一个角落像素，模拟「切完分类画面确实变了」。
                 tick = frame.copy()
                 tick[0, 0, 0] = step % 256
                 tick[1, 1, 1] = step % 256
                 action = self.machine.next_action(tick)
                 if action is None:
                     break
-                actions.append(action.name)
+                actions.append(action)
+                # Runner 在点击真正发出之后才会回调这一句。
+                self.machine.note_action_executed(action)
         self.assertIs(self.machine.state, AchievementState.DONE)
         self.assertEqual(1, self.machine.completed_cycles)
-        # 每切一次进一个分类；第 4 个进去那一帧直接收工（不再产生动作）
-        # ⇒ 4 - 1 = 3 次动作。判据是「进去过」而不是「确认没东西」，
-        # 因为主循环在等转场时会重复问决策，「确认」口径会被一帧记满（23:12 实跑打脸）。
-        self.assertEqual(3, len(actions))
+        # 每切一次进一个分类；第 4 个进去之后那一帧直接收工（不再产生动作）
+        # ⇒ 4 - 1 = 3 次切换，且落在 3 个不同的分类图标上。
+        self.assertEqual(["switch-class"] * 3, [action.name for action in actions])
+        self.assertEqual(3, len({action.point for action in actions}))
+        self.assertEqual(3, self.machine._switches)
+        self.assertEqual({0, 1, 2, 3}, self.machine._visited)
+
+    def test_next_action_never_advances_without_an_executed_click(self):
+        """没有执行回执时，画面怎么变都不许推进任何分类进度（2026-12-01 回归）。
+
+        旧实现按帧指纹推进：整帧 8 倍下采样后的 md5，一个像素变了就换 key，
+        于是主循环等待转场时的每次重问都算「新的一帧」，三次就把 4 个分类凑满、
+        置 DONE 并 `completed_cycles += 1` —— 实机上表现为提前收工、后面分类漏领。
+        """
+        frame = load("page_grey_pc_live_20261108")
+        with mock.patch(
+            "auto_game_unified.games.epic7.achievement.class_dots", return_value={}
+        ):
+            first = self.machine.next_action(frame)
+            self.assertEqual("switch-class", first.name)
+            baseline = (
+                set(self.machine._visited),
+                self.machine._switches,
+                self.machine.completed_cycles,
+                self.machine._current_class,
+            )
+            for step in range(10):
+                tick = frame.copy()
+                tick[0, 0, 0] = step % 256
+                tick[1, 1, 1] = (step * 7) % 256
+                action = self.machine.next_action(tick)
+                self.assertIsNotNone(action)
+                self.assertEqual("switch-class", action.name)
+                self.assertEqual(first.point, action.point)
+                self.assertEqual(
+                    baseline,
+                    (
+                        set(self.machine._visited),
+                        self.machine._switches,
+                        self.machine.completed_cycles,
+                        self.machine._current_class,
+                    ),
+                    f"第 {step + 1} 次重问就推进了分类进度",
+                )
+        self.assertIsNot(self.machine.state, AchievementState.DONE)
 
     def test_a_lit_claim_all_wins_over_missing_class_dots(self):
         """「全部领取」亮着就一定要领，哪怕左边一个红点都没有。
@@ -201,6 +246,9 @@ class AchievementMachineTests(unittest.TestCase):
         # 业务计数器也要还原，否则每帧试算都会推进「已进入」进度
         self.assertEqual({0}, self.machine._visited)
         self.assertEqual(0, self.machine._current_class)
+        # 「已发出、还没兑现」的切换也要还原：留着它，正式那次决策就会直接复用
+        # 试算出来的动作，等于让试算决定了业务动作。
+        self.assertIsNone(self.machine._pending_switch)
 
     def test_switching_is_bounded(self):
         """角标一直在但既不能领也不能升级时，最终要收敛到收工，不许无限切下去。"""
@@ -213,12 +261,16 @@ class AchievementMachineTests(unittest.TestCase):
                 tick = frame.copy()
                 tick[0, 0, 0] = step % 256
                 tick[1, 1, 1] = step % 256
-                if self.machine.next_action(tick) is None:
+                action = self.machine.next_action(tick)
+                if action is None:
                     break
+                self.machine.note_action_executed(action)
             else:
                 self.fail("60 帧内没有收敛到收工")
         self.assertIs(self.machine.state, AchievementState.DONE)
         self.assertEqual(1, self.machine.completed_cycles)
+        # 只挑「还没进去过」的分类 ⇒ 每条分类恰好切一次，共 3 次。
+        self.assertEqual(3, self.machine._switches)
 
 
 class AchievementEvidenceTests(unittest.TestCase):

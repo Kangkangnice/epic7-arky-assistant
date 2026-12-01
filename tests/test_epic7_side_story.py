@@ -47,7 +47,7 @@ from auto_game_unified.tests.fixture_images import read_rgb_fixture
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_side_story"
 # 主线夹具：借它当「真实战斗画面」的反例（跨路线同长相；狗粮测试同样跨引，
-# 见 `test_epic7_fodder.py` 的 `STORY_FIXTURES`）。
+# 见 `test_epic7_repeat.py` 的 `STORY_FIXTURES`）。
 STORY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "side_story"
 
@@ -959,15 +959,17 @@ class SideStoryContractTests(unittest.TestCase):
         self.assertEqual(StoryState.STAGE.value, spec.default_state)
         self.assertFalse(spec.cycles_editable)
 
-    def test_the_navigation_is_the_same_first_hop_as_the_fodder_route(self):
-        """复用优先：两支线共用大厅那个入口页 ⇒ 导航第一跳逐字相同。"""
+    def test_the_repeat_route_keeps_no_navigation_of_its_own(self):
+        """2026-11-30：重复刷图改为人工停在关内启动，不再声明导航链。
 
-        side = MODE_SPECS["side_story"].navigation_plan.steps
-        fodder = MODE_SPECS["fodder"].navigation_plan.steps
+        旧狗粮那条「大厅 → 支线故事 → 时间之书 → Episode → 3-7」的四跳链路
+        随之撤销；支线故事仍走大厅第一跳，两者不再有「第一跳逐字相同」的约束。
+        """
 
-        self.assertEqual(1, len(side))
-        self.assertEqual(fodder[0].anchor, side[0].anchor)
-        self.assertEqual(fodder[0].targets, side[0].targets)
+        spec = MODE_SPECS["repeat"]
+
+        self.assertFalse(spec.needs_navigation)
+        self.assertIsNone(spec.navigation_plan)
 
     def test_the_machine_keeps_its_own_regions_and_thresholds_after_construction(self):
         """回归：主线 `__init__` 会把两张表换成**实例属性** ⇒ 少合并一次就 KeyError。"""

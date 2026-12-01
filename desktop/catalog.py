@@ -7,17 +7,20 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.1.1"
+PRODUCT_VERSION = "0.1.2"
 
-# ── 「每日任务」面板里的四个分组（2026-10-18 用户拍板「按需」单独成组）──────
+# ── 「每日任务」面板里的四个分组（2026-10-18「按需」单独成组；2026-11-30「活动」改名「单独」）──
 #
 # 分组的依据是**「这条路线该按什么节奏跑」**：
 #
 # - `GROUP_DAILY`（每日）：**几乎每天都要跑**的常驻日常。天天在，且跑不跑不该犹豫。
-# - `GROUP_ONDEMAND`（按需）：**内容常驻、但跑不跑看当下需不需要**。主线 / 狗粮 /
-#   英雄合成 / 支线故事 / 月光剧场都属于这档 —— 它们不是限时内容，只是不用天天跑。
+# - `GROUP_ONDEMAND`（按需）：**内容常驻、但跑不跑看当下需不需要**。主线 / 英雄合成 /
+#   支线故事 / 月光剧场都属于这档 —— 它们不是限时内容，只是不用天天跑。
 # - `GROUP_SEASON`（赛季）：**按赛季轮换**的路线。赛季一换，内容与阶段就变了。
-# - `GROUP_EVENT`（活动）：**限时活动**路线，随活动开合出现 / 消失。
+# - `GROUP_SOLO`（单独）：**起点必须由人先摆好、只能单跑**的路线。活动剧情与活动小游戏
+#   如此；重复刷图自 2026-11-30 起也如此（它不再自己导航进关卡）。
+#   组内路线由 `RouteInfo.standalone_only`（= `needs_navigation=False`）派生，
+#   界面据此与其它路线**双向互斥**。
 #
 # ⚠️ 四个名字是**界面分组**，与「路线本身是什么」无关：
 #   - 它们**不进** `ModeSpec`（模式名 / 次数 / 状态机才是路线的属性）；
@@ -28,18 +31,18 @@ PRODUCT_VERSION = "0.1.1"
 GROUP_DAILY = "每日"
 GROUP_ONDEMAND = "按需"
 GROUP_SEASON = "赛季"
-GROUP_EVENT = "活动"
+GROUP_SOLO = "单独"
 
 # 面板上从上到下的分组次序。**顺序即展示优先级**。
 #
 # 「每日」放第一（天天要用的最顺手），「按需」紧随其后（同属常驻内容、
 # 只是节奏不同），然后才是按赛季 / 按活动轮换的两组。
 #
-# ⚠️ 「活动」放最后且**单独一组**是刻意的：`survivor` 的 `needs_navigation=False`
-# （起点得由人先把游戏摆好），所以界面上它不能与非活动路线一起勾 —— 见
-# `RouteInfo.standalone_only`。把它单独列一组，用户一眼就能看出
+# ⚠️ 「单独」放最后且**单独一组**是刻意的：组内路线的 `needs_navigation=False`
+# （起点得由人先把游戏摆好），所以界面上它们不能与其它路线一起勾 —— 见
+# `RouteInfo.standalone_only`。单独列一组，用户一眼就能看出
 # 「这条不能和别的混着选」。
-GROUPS: tuple[str, ...] = (GROUP_DAILY, GROUP_ONDEMAND, GROUP_SEASON, GROUP_EVENT)
+GROUPS: tuple[str, ...] = (GROUP_DAILY, GROUP_ONDEMAND, GROUP_SEASON, GROUP_SOLO)
 
 # 分组说明与路线说明采用同一套说明 / 指南体：
 # 第 1 段列本组包含的项目（名称必须与界面一致），第 2 段说明执行节奏与规则，
@@ -56,10 +59,10 @@ GROUP_DESCRIPTIONS: Mapping[str, str] = {
     GROUP_SEASON: (
         "随赛季或周期刷新的游戏玩法，可根据当前完成进度及资源需求选择执行。"
     ),
-    GROUP_EVENT: (
-        "针对游戏限时活动提供的自动化功能，具体内容随活动更新。\n"
-        "· 需提前进入对应的活动页面\n"
-        "· 每次仅可运行一项活动任务，不可与其他任务组合执行"
+    GROUP_SOLO: (
+        "需人工将游戏停留在指定页面后单独执行的任务，具体内容随游戏内容更新。\n"
+        "· 需提前进入对应页面\n"
+        "· 每次仅可运行一项任务，不可与其他任务组合执行"
     ),
 }
 
@@ -151,7 +154,9 @@ BACKEND_LABELS: dict[str, str] = {
 #     结算页标题）都已补 PC 图并在帧上是 1.0000，差的只是一次真机复现。
 #   * 刷书签 / 骑士团 / 迷宫三家一起构成了「PC 滑动确实能用」的实机证据
 #     （日志里合计数千次滑动动作），`PC_TEMPLATE_MIGRATION.md` §2.2 的「未实机验收」已过时。
-#   * ``hero_synthesis``：2026-11-05 用户拍板「先放开，我来测」。**放开不等于跑通**，
+#   * ``hero_synthesis``：**2026-12-01 起不在 PC 放行名单里**（见下面 ``_ROUTE_UNAVAILABLE_REASONS``）。
+#     以下是它当年被放开时的状态记录，保留作历史依据，别当成现行结论：
+#     2026-11-05 用户拍板「先放开，我来测」。**放开不等于跑通**，
 #     真实状态如实记在这里：
 #     ✅ 真机已通的段（2026-11-03 21:18 那轮连做多个英雄）：进英雄信息页 → 开筛选 →
 #        选三星 → 关筛选 → 连续翻卡判断「非 SSS 且无红点就跳过」→ 开刻印加材料 →
@@ -181,9 +186,14 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         # 2026-11-03：世界首领战（导航链 + 前半场真机跑通，领奖段见上方说明）。
         "world_boss",
         # PC 正常入口复用模拟器的状态机、选项和共享模板。
-        "hero_synthesis",
+        #
+        # ⚠️ ``hero_synthesis`` 2026-12-01 **移出**本名单：共享素材里没有列表页的
+        # 「满 SSS」判据图（旧图只存在于 ``hero/pc/``），缺了它，列表页上的 SSS 英雄
+        # 会落到「按钮饱和度 ⇒ 非 SSS」，被当材料合掉 —— 不可逆。现在走正常入口装配
+        # 会直接失败关闭（`modes._build_hero_synthesis` + `_assert_anchor_templates`），
+        # 所以界面必须先拦住，理由见 `_ROUTE_UNAVAILABLE_REASONS`。
         "expedition",
-        "fodder",
+        "repeat",
         "pet_adoption",
         "penguin_purchase",
         "craft_equipment",
@@ -260,6 +270,18 @@ BACKEND_UNAVAILABLE_NOTES: dict[str, str] = {
     "emulator": "该路线当前仅在 PC 客户端提供，运行计划将跳过此项。",
 }
 
+# 按路线补充说明（放行名单之外的具体原因）。没有登记的走 ``BACKEND_UNAVAILABLE_NOTES``。
+#
+# ⚠️ 只写**用户能看懂的业务后果**，不写判据、模板、阈值这些实现词；也不写路线名
+# （``test_unavailable_note_never_names_a_route`` 会拦）。名单本身仍然只有
+# ``PC_READY_ROUTES`` 一处 —— 这里只解释「为什么被跳过」，不参与放行判定。
+_ROUTE_UNAVAILABLE_REASONS: dict[tuple[str, str], str] = {
+    ("hero_synthesis", "pc"): (
+        "PC 客户端无法在合成前确认英雄是否已满 SSS，"
+        "为避免把满 SSS 的英雄当作材料，本路线在 PC 上不可用。"
+    ),
+}
+
 
 def unavailable_note(mode: str, backend: str) -> str:
     """这条路线在当前后端会不会被跳过：能跑返回空串。
@@ -271,7 +293,11 @@ def unavailable_note(mode: str, backend: str) -> str:
     if backend == "pc":
         if not route_by_name(mode).visible_on(backend):
             return "仅国服模拟器提供此路线。"
-        return "" if mode in PC_READY_ROUTES else BACKEND_UNAVAILABLE_NOTES["pc"]
+        if mode in PC_READY_ROUTES:
+            return ""
+        return _ROUTE_UNAVAILABLE_REASONS.get(
+            (mode, "pc"), BACKEND_UNAVAILABLE_NOTES["pc"]
+        )
     if backend == "emulator":
         return (
             BACKEND_UNAVAILABLE_NOTES["emulator"] if mode in PC_ONLY_ROUTES else ""
@@ -458,12 +484,16 @@ ROUTES = (
         group=GROUP_SEASON,
     ),
     RouteInfo(
-        "fodder",
-        "自动重复挑战「特别的时间之书」3-7 关卡，获取养成资源。\n"
-        "· 固定挑战 3-7 关卡\n"
-        "· 次数为重复挑战的轮数\n"
-        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量",
-        group=GROUP_ONDEMAND,
+        "repeat",
+        "对已解锁的关卡执行重复挑战，适用于狗粮、催化剂副本、精灵祭坛、讨伐等可原地重开的关卡。\n"
+        "· 固定使用当前关卡与当前队伍，不切换副本、难度或队伍\n"
+        "· 次数为连续挑战的轮数\n"
+        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量\n"
+        "注意事项\n"
+        "· 需提前进入关卡，停留在选择辅助队伍或队伍编成页面\n"
+        "· 运行结束后停留在重开页面，不返回大厅\n"
+        "· 仅支持单独运行，不可与其他任务组合执行",
+        group=GROUP_SOLO,
     ),
     RouteInfo(
         "side_story",
@@ -492,7 +522,7 @@ ROUTES = (
         "survivor",
         "曾用于夏日活动中的类吸血鬼幸存者小游戏，支持自动选卡、走位及重复挑战。\n"
         "· 当前活动已结束，暂不可使用",
-        group=GROUP_EVENT,
+        group=GROUP_SOLO,
         expired=True,
     ),
     RouteInfo(
@@ -502,7 +532,7 @@ ROUTES = (
         "注意事项\n"
         "· 需提前进入「观看故事」页面\n"
         "· 仅支持单独运行，不可与其他任务组合执行",
-        group=GROUP_EVENT,
+        group=GROUP_SOLO,
         automatic_cycles=True,
     ),
     RouteInfo(
@@ -603,7 +633,7 @@ def routes_in_group(group: str, backend: str | None = None) -> tuple[RouteInfo, 
     """按分组取路线，顺序沿用 `ROUTES` 的书写顺序（= 界面上的顺序）。
 
     ⚠️ 分组名从 `GROUPS` 里取，**不许在调用处写中文字面量** —— 界面与
-    「全选 / 全选（不含活动）/ 取消全选」三个按钮读的是同一份常量。
+    「全选 / 全选（不含单独任务）/ 取消全选」三个按钮读的是同一份常量。
     """
     if group not in GROUPS:
         raise ValueError(f"未知分组：{group}")
@@ -672,5 +702,5 @@ ROUTE_EMPHASIS: Mapping[str, tuple[str, ...]] = {
 
 #: 分组说明里需要真正加粗的短语。
 GROUP_EMPHASIS: Mapping[str, tuple[str, ...]] = {
-    GROUP_EVENT: ("每次仅可运行一项活动任务，不可与其他任务组合执行",),
+    GROUP_SOLO: ("每次仅可运行一项任务，不可与其他任务组合执行",),
 }

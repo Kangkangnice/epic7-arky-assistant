@@ -867,7 +867,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         episode_adventure=load_template(str(navigation / "episode_adventure.png")),
         fodder_stage_title=load_template(str(navigation / "fodder_stage_title.png")),
         fodder_prepare_battle=load_template(
-            str(template_root / "fodder" / "prepare_battle.png")
+            str(template_root / "repeat" / "prepare_battle.png")
         ),
         lobby_shop_entry=tuple(
             load_template(str(template_root / path))

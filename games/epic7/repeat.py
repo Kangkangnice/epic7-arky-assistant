@@ -1,4 +1,27 @@
-"""Fixed Episode 3-7 side-story farming workflow."""
+"""重复刷图：对**已经解锁、可以原地重开**的关卡做「再打一局」。
+
+适用范围（2026-11-30 用户口径）：3-7 狗粮、主线催化剂副本、精灵祭坛、讨伐。
+
+这些副本的循环只有一条：
+
+    开战前（辅助队伍 / 队伍编成）→ 战斗 → 结算 → 重开 → 回到开战前
+
+两种形态的差别只在最前面多不多一跳：有辅助队伍的副本从「选择辅助队伍」开始，
+没有的直接落在队伍编成页；重开之后游戏自己回到该副本的起点，路线**不需要记住**
+自己是哪一种。所以状态只留四个，判据统一是「这一帧谁在场就点谁」。
+
+与旧 ``repeat`` 的差别：
+
+- **不再导航进关卡**：起点由用户人工停在上述任一页面，路线只负责「从这页接着打」。
+  这也是它必须单独跑的原因（``needs_navigation=False`` ⇒ 界面 ``standalone_only``）。
+- **不再认「关卡地图 / 准备战斗」**：进关那一段不属于本路线。
+- **接力天然成立**：不回家、不导航，第一帧就是用户停下的那一页，四个页面全认。
+  判据顺序是「重开 → 结算 → 开战前 → 局内」——重开页必须排在局内之前，否则
+  它残留的战斗 UI 会被 ``battle_scene_visible`` 判成「正在打」，人就白等一局。
+  旧路线不做接力的原因正是这个（见 ``modes.RESUME_EXEMPT`` 的历史记录）。
+- **快速战斗先关掉**：照竞技场口径（``arena.py`` 的 ``switch-to-normal-battle``），
+  切换控件那一下**不算开战、不换状态**，点完留在原页等下一帧。
+"""
 
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -32,20 +55,18 @@ from auto_game_unified.games.epic7.pre_battle import (
     load_simulator_quick_battle_detector,
     observe_pre_battle,
 )
+from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.stamina import (
     STAMINA_REGIONS,
     StaminaBudget,
     load_stamina_templates,
     next_stamina_decision,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction
-from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
-class FodderState(Enum):
-    STAGE = "stage"
-    ASSISTANT = "assistant"
+class RepeatState(Enum):
     TEAM = "team"
     BATTLE = "battle"
     RESULTS = "results"
@@ -54,36 +75,36 @@ class FodderState(Enum):
 
 # 日志用画面名：state.value -> 中文画面描述
 STATE_LABELS = {
-    FodderState.STAGE: "关卡地图",
-    FodderState.ASSISTANT: "准备战斗",
-    FodderState.TEAM: "队伍选择",
-    FodderState.BATTLE: "战斗中",
-    FodderState.RESULTS: "结算",
-    FodderState.REPLAY: "重新进行",
+    RepeatState.TEAM: "开战前",
+    RepeatState.BATTLE: "战斗中",
+    RepeatState.RESULTS: "结算",
+    RepeatState.REPLAY: "重新挑战",
 }
 
 
-def state_label(state: FodderState) -> str:
+def state_label(state: RepeatState) -> str:
     return STATE_LABELS.get(state, state.value)
 
-@dataclass(frozen=True)
-class FodderAction(RouteAction):
-    """狗粮的动作。
 
-    ⚠️ 它原先**只有** `name` / `point` 两个字段；现在从 `RouteAction` 继承了整份转场契约，
-    但字段值仍是空的 —— 行为不变，它进 `TRANSITION_EXEMPT` 的理由（「动作完全没有判据」，
-    登记在册的欠债）也仍然成立。
+@dataclass(frozen=True)
+class RepeatAction(RouteAction):
+    """重复刷图的动作。
+
+    仍然只有 ``name`` / ``point`` 两个有效字段（其余继承自 ``RouteAction`` 的字段
+    一律留空），所以它照旧进 ``TRANSITION_EXEMPT`` —— 这是登记在册的欠债，
+    不是「用了别的验收机制」。
     """
     point: tuple[int, int]
 
 
 @dataclass(frozen=True)
-class FodderTemplates:
-    stage_title: np.ndarray
-    prepare_battle: np.ndarray
+class RepeatTemplates:
     select_team: np.ndarray
     battle_start: np.ndarray
     clear: np.ndarray
+    # 主线关卡的 CLEAR 大字比狗粮那张特写更靠下（画面中部），一张图覆盖不了两种版式。
+    # 直接复用 `templates/story/clear.png`，不另采图。
+    clear_story: np.ndarray
     results_confirm: np.ndarray
     replay: np.ndarray
     stamina_popup: np.ndarray
@@ -93,43 +114,53 @@ class FodderTemplates:
     quick_battle: QuickBattleDetector | None = None
 
 
-def build_fodder_templates(template_dir: Path) -> FodderTemplates:
+def build_repeat_templates(template_dir: Path) -> RepeatTemplates:
+    """加载重复刷图用到的图。
+
+    ⚠️ 目录名必须叫 ``repeat``：``pre_battle`` 靠
+    ``template_dir.name in {"story", "repeat", "expedition"}`` 决定要不要把父目录
+    当模板根去找 ``global/quick_battle_*.png``。改名时两处必须一起动 ——
+    只改一边不会报错，快速战斗检测器会静默变成 ``None``，表现成「遇到快速战斗
+    不切回普通模式」，要实跑才会发现。
+    """
     template_root = template_dir.parent
     story = template_root / "story"
-    navigation = template_root / "navigation"
-    return FodderTemplates(
-        stage_title=load_template(str(navigation / "fodder_stage_title.png")),
-        prepare_battle=load_template(str(template_dir / "prepare_battle.png")),
+    return RepeatTemplates(
         select_team=load_template(str(template_dir / "select_team.png")),
         battle_start=load_template(str(template_dir / "battle_start.png")),
         clear=load_template(str(template_dir / "clear.png")),
+        clear_story=load_template(str(template_root / "story" / "clear.png")),
         results_confirm=load_template(str(template_dir / "results_confirm.png")),
-        replay=load_template(str(template_dir / "replay.png")),
+        # 「重新进行」复用支线场景页那张：主线重开页的按钮比狗粮版式更宽，
+        # 狗粮那张在自己页上 1.0000、到主线页只剩 0.6919；支线这张两页都过
+        # （狗粮 0.9616、主线 0.8393）。不另采图。
+        replay=load_template(str(template_root / "side_story" / "replay.png")),
         **asdict(load_stamina_templates(story)),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
     )
 
 
-class FodderStateMachine:
-    """Pure visual decisions for the fixed side-story farming cycle."""
+class RepeatStateMachine:
+    """纯视觉决策：这一帧停在哪一页，就该点哪一颗。"""
 
     _REFERENCE_SIZE = (1982, 1132)
     _REGIONS = {
-        "stage_title": (850, 760, 225, 90),
-        "prepare_battle": (1365, 990, 385, 120),
         "select_team": (1380, 990, 520, 120),
         "battle_start": (1380, 990, 520, 120),
         "clear": (770, 420, 390, 130),
+        # 主线 CLEAR 的搜索区来自 `evidence/story.py`，与主线自己的一字不差。
+        "clear_story": (500, 150, 900, 700),
         "results_confirm": (1610, 990, 280, 120),
-        "replay": (1625, 990, 275, 120),
+        # 与 `side_story` 的 replay 搜索区一致（那张模板就是从这一带取的）。
+        "replay": (1600, 960, 382, 172),
         **STAMINA_REGIONS,
     }
     _AUTO_CLICK_POINT = (1690, 96)
 
     def __init__(
         self,
-        templates: FodderTemplates,
-        initial_state: FodderState = FodderState.STAGE,
+        templates: RepeatTemplates,
+        initial_state: RepeatState = RepeatState.TEAM,
     ) -> None:
         self.templates = templates
         self.state = initial_state
@@ -140,7 +171,7 @@ class FodderStateMachine:
         self._stamina_material_clicked = False
 
     def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None):
-        if name in {"prepare_battle", "select_team", "battle_start"}:
+        if name in {"select_team", "battle_start"}:
             ref_x, ref_y, ref_width, ref_height = self._REGIONS[name]
             scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
             scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
@@ -183,7 +214,7 @@ class FodderStateMachine:
             round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
         )
 
-    def _handle_stamina(self, screen: np.ndarray) -> Optional[FodderAction]:
+    def _handle_stamina(self, screen: np.ndarray) -> Optional[RepeatAction]:
         decision = next_stamina_decision(
             screen, self._locate, material_clicked=self._stamina_material_clicked
         )
@@ -197,10 +228,10 @@ class FodderStateMachine:
             raise StaminaExhausted("生命之叶补充已按设置停止")
         if decision.status == "material":
             self._stamina_material_clicked = True
-            return FodderAction("stamina_material", decision.point)
+            return RepeatAction("stamina_material", decision.point)
         if decision.status == "waiting":
             raise StaminaExhausted("生命之叶购买按钮不可用")
-        return FodderAction("stamina_confirm", decision.point)
+        return RepeatAction("stamina_confirm", decision.point)
 
     def observe_battle(
         self,
@@ -222,7 +253,7 @@ class FodderStateMachine:
         }[controls]
         result_visible = any(
             self._locate(screen, name) is not None
-            for name in ("clear", "results_confirm", "replay")
+            for name in ("clear", "clear_story", "results_confirm", "replay")
         )
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
@@ -230,7 +261,7 @@ class FodderStateMachine:
             result_visible=result_visible,
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
-            auto_evidence=f"布局={controls.value} 自动关图标=未使用(狗粮路线不看图标)",
+            auto_evidence=f"布局={controls.value} 自动关图标=未使用(重复刷图不看图标)",
             auto_point=(
                 self._scaled_point(screen, self._AUTO_CLICK_POINT)
                 if auto_state is AutoBattleState.MANUAL
@@ -252,63 +283,75 @@ class FodderStateMachine:
             pre_battle_business_visible=stamina_popup is not None,
         )
 
-    def next_action(self, screen: np.ndarray) -> Optional[FodderAction]:
+    def next_action(self, screen: np.ndarray) -> Optional[RepeatAction]:
         stamina = self._handle_stamina(screen)
         if stamina is not None:
             return stamina
 
+        # ── 判据顺序就是接力的全部：越靠后的页越「像战斗中」 ───────────────
+        # 重开页残留战斗 UI，必须最先认；旧路线把它排在局内之后，于是停在结算页
+        # 启动会被当成「已在打」，白等一局。结算页同理（它也有战斗 HUD 残留）。
         replay = self._locate(screen, "replay")
         if replay is not None:
-            if self.state is not FodderState.ASSISTANT:
-                self.completed_cycles += 1
-                self.state = FodderState.ASSISTANT
-            return FodderAction("replay", replay.center)
+            self.completed_cycles += 1
+            self.state = RepeatState.TEAM
+            # 复用支线那张模板时，命中中心会落在按钮右边缘（1830 / 边界 1835）。
+            # 统一点搜索区中心：两种版式都落在按钮正中，不吃边界运气。
+            region = self._REGIONS["replay"]
+            point = self._scaled_point(
+                screen,
+                (region[0] + region[2] // 2, region[1] + region[3] // 2),
+            )
+            return RepeatAction("replay", point)
 
         results = self._locate(screen, "results_confirm")
         if results is not None:
-            self.state = FodderState.REPLAY
-            return FodderAction("confirm_results", results.center)
+            self.state = RepeatState.REPLAY
+            return RepeatAction("confirm_results", results.center)
 
+        # 狗粮/支线那张特写认不出时，再试主线版式：主线关卡的 CLEAR 大字更靠下，
+        # 收在同一个搜索区里（见 `_REGIONS["clear_story"]`）。两张图互不误命中
+        # （实测主线帧 0.90 / 0.53，狗粮帧 1.00 / 0.40），所以按顺序试不会抢。
         clear = self._locate(screen, "clear")
+        if clear is None:
+            clear = self._locate(screen, "clear_story")
         if clear is not None:
-            self.state = FodderState.RESULTS
-            return FodderAction("dismiss_clear", clear.center)
+            self.state = RepeatState.RESULTS
+            return RepeatAction("dismiss_clear", clear.center)
 
-        if self.state in (FodderState.STAGE, FodderState.ASSISTANT):
-            title = self._locate(screen, "stage_title")
-            prepare = self._locate(screen, "prepare_battle")
-            if title is not None and prepare is not None:
-                self.state = FodderState.ASSISTANT
-                return FodderAction("prepare_battle", prepare.center)
-        if self.state in (FodderState.ASSISTANT, FodderState.TEAM):
-            select_team = self._locate(screen, "select_team")
-            if select_team is not None:
-                self.state = FodderState.TEAM
-                return FodderAction("select_team", select_team.center)
-        if self.state in (FodderState.TEAM, FodderState.BATTLE):
-            battle_start = self._locate(screen, "battle_start")
-            pre_battle = observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=battle_start,
-            )
-            if (
-                pre_battle.mode is PreBattleMode.QUICK
-                and pre_battle.switch_point is not None
-            ):
-                self.state = FodderState.BATTLE
-                return FodderAction("start_battle", pre_battle.switch_point)
-            if pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
-                self.state = FodderState.BATTLE
-                return FodderAction("start_battle", battle_start.center)
-        if self.state is FodderState.BATTLE:
-            controls = observe_battle_controls(screen)
-            if controls is not BattleControls.TRANSITION:
-                return None
-
-        raise UnrecognizedScreen(
-            f"狗粮画面[{state_label(self.state)}]未识别"
+        # ── 开战前：先关快速战斗，再点普通开战 ────────────────────────────
+        battle_start = self._locate(screen, "battle_start")
+        pre_battle = observe_pre_battle(
+            self.templates.quick_battle,
+            screen,
+            normal_start=battle_start,
         )
+        if (
+            pre_battle.mode is PreBattleMode.QUICK
+            and pre_battle.switch_point is not None
+        ):
+            # 照竞技场口径：切换控件那一下不是开战，**不换状态**，点完留在这页。
+            return RepeatAction(
+                "switch-to-normal-battle",
+                pre_battle.switch_point,
+                reason="快速战斗覆盖普通按钮，先切回普通战斗，不产生开战授权",
+            )
+        if pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
+            self.state = RepeatState.BATTLE
+            return RepeatAction("start_battle", battle_start.center)
+
+        # 辅助队伍页：右下「选择队伍」，点进去才是队伍编成页。
+        select_team = self._locate(screen, "select_team")
+        if select_team is not None:
+            self.state = RepeatState.TEAM
+            return RepeatAction("select_team", select_team.center)
+
+        # 已经在局内：不发动作，由基类交给战斗监督。
+        if battle_scene_visible(screen):
+            self.state = RepeatState.BATTLE
+            return None
+
+        raise UnrecognizedScreen(f"重复刷图画面[{state_label(self.state)}]未识别")
 
     def preview(self, screen: np.ndarray):
         snapshot = (
@@ -329,25 +372,23 @@ class FodderStateMachine:
             ) = snapshot
 
 
-class FodderRunner(ModeRunnerBase):
-    """两帧确认的狗粮固定循环 Runner（主循环协议见 ModeRunnerBase）。"""
+class RepeatRunner(ModeRunnerBase):
+    """两帧确认的重复刷图 Runner（主循环协议见 ModeRunnerBase）。"""
 
-    _MODE_LABEL = "狗粮"
+    _MODE_LABEL = "重复刷图"
     _TIMEOUT_SECONDS = {
-        FodderState.STAGE: 45,
-        FodderState.ASSISTANT: 45,
-        FodderState.TEAM: 45,
-        FodderState.BATTLE: 120,
-        FodderState.RESULTS: 45,
-        FodderState.REPLAY: 45,
+        RepeatState.TEAM: 45,
+        RepeatState.BATTLE: 120,
+        RepeatState.RESULTS: 45,
+        RepeatState.REPLAY: 45,
     }
     _BATTLE_ENTRY_ACTION = "start_battle"
     _CLICK_BEFORE_BATTLE = False  # 战斗开始由 BattleSupervisor 代点
-    _SETTLED_BATTLE_STATE = FodderState.BATTLE
+    _SETTLED_BATTLE_STATE = RepeatState.BATTLE
 
     def __init__(
         self,
-        machine: FodderStateMachine,
+        machine: RepeatStateMachine,
         runtime: Runtime,
         *,
         sleep: Callable[[float], None] = default_sleep,
@@ -371,25 +412,25 @@ class FodderRunner(ModeRunnerBase):
             runtime,
             self.recovery_gate,
             BattleConfig(
-                mode="fodder",
-                mode_label="狗粮",
-                allowed_action_starts_battle=True,
+                mode="repeat",
+                mode_label="重复刷图",
+                battle_start_action_name="start_battle",
             ),
             now=self.now,
             sleep=sleep,
         )
 
-    def _state_label(self, state: FodderState) -> str:
+    def _state_label(self, state: RepeatState) -> str:
         return state_label(state)
 
     def _on_battle_entry(
         self,
-        action: FodderAction,
-        state_before: FodderState,
+        action: RepeatAction,
+        state_before: RepeatState,
         max_cycles: int | None,
     ) -> None:
         self.runtime.log(
-            f"模式=狗粮 轮次={self.machine.completed_cycles + 1}/"
+            f"模式=重复刷图 轮次={self.machine.completed_cycles + 1}/"
             f"{max_cycles or '?'} 页面={state_before.value} "
             "动作=start_battle 处理=交由战斗监督"
         )
@@ -400,15 +441,15 @@ class FodderRunner(ModeRunnerBase):
             cycle=cycle,
         )
         if outcome is BattleOutcome.PRE_BATTLE_BUSINESS:
-            self.machine.state = FodderState.BATTLE
+            self.machine.state = RepeatState.BATTLE
             return
         if outcome is not BattleOutcome.RESULT_REACHED:
-            raise RuntimeError(f"狗粮战斗出现意外结果：{outcome.value}")
-        self.machine.state = FodderState.RESULTS
+            raise RuntimeError(f"重复刷图战斗出现意外结果：{outcome.value}")
+        self.machine.state = RepeatState.RESULTS
 
-    def _on_action_exhausted(self, action: FodderAction, screen) -> bool:
+    def _on_action_exhausted(self, action: RepeatAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
-            self.runtime.log("模式=狗粮 停止=生命之叶确认多次未生效")
+            self.runtime.log("模式=重复刷图 停止=生命之叶确认多次未生效")
             return True
         return False

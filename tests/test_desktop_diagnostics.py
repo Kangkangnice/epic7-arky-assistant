@@ -49,3 +49,26 @@ def test_export_without_runtime_files_still_contains_metadata(tmp_path):
 
     with ZipFile(output) as archive:
         assert archive.namelist() == ["metadata.json"]
+
+
+def test_export_redacts_qqbot_credentials_and_openid(tmp_path):
+    root = tmp_path / "repo"
+    (root / "runtime_logs").mkdir(parents=True)
+    (root / "runtime_logs" / "epic7_story.log").write_text(
+        "Authorization: QQBot TOKEN123\n"
+        "请求 https://api.sgroup.qq.com/v2/users/OPENID-XYZ/messages\n"
+        'access_token": "LEAK"\n',
+        encoding="utf-8",
+    )
+
+    output = export_diagnostics(
+        "story", root=root, output_dir=tmp_path / "exports", user_home=tmp_path
+    )
+
+    with ZipFile(output) as archive:
+        text = archive.read("logs/epic7_story.log").decode("utf-8")
+    assert "TOKEN123" not in text
+    assert "OPENID-XYZ" not in text
+    assert "LEAK" not in text
+    assert "%REDACTED%" in text
+    assert "%OPENID%" in text

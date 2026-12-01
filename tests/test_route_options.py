@@ -43,7 +43,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 "arena",
                 "story",
                 "story_star",
-                "fodder",
+                "repeat",
                 "world_boss",
                 "side_story",
                 "shop_refresh",
@@ -168,7 +168,7 @@ class OptionRoutingTests(unittest.TestCase):
 
         from auto_game_unified.games.epic7.modes import get_mode
 
-        for mode in ("story", "story_star", "fodder", "world_boss", "side_story", "tower"):
+        for mode in ("story", "story_star", "repeat", "world_boss", "side_story", "tower"):
             spec = get_mode(mode)
             self.assertIsNotNone(spec.runner_options, f"{mode} 缺少选项翻译")
             options = spec.runner_options(

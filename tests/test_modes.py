@@ -18,7 +18,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "arena",
                 "story",
                 "expedition",
-                "fodder",
+                "repeat",
                 "hero_synthesis",
                 "shop_refresh",
                 "survivor",
@@ -42,7 +42,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
         self.assertEqual("list", get_mode("arena").default_state)
         self.assertEqual("stage", get_mode("story").default_state)
         self.assertEqual("home", get_mode("expedition").default_state)
-        self.assertEqual("stage", get_mode("fodder").default_state)
+        self.assertEqual("team", get_mode("repeat").default_state)
         self.assertEqual("hero_list", get_mode("hero_synthesis").default_state)
         self.assertEqual("scan_top", get_mode("shop_refresh").default_state)
         self.assertEqual("card", get_mode("survivor").default_state)
@@ -127,7 +127,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
         )
 
         self.assertEqual("battle", get_mode("expedition").resolve_state("battle"))
-        self.assertEqual("replay", get_mode("fodder").resolve_state("replay"))
+        self.assertEqual("replay", get_mode("repeat").resolve_state("replay"))
 
     def test_knights_donation_builds_from_its_own_template_dir_and_hides_the_terminal_state(self):
         donation = get_mode("knights_donation")
@@ -268,7 +268,7 @@ class RouteHookRegistryTests(unittest.TestCase):
             # ——它撞上的是同一个「行动力不足」弹窗，模板与区域全部复用主线。
             "story": {"runner_options"},
             "story_star": {"runner_options"},
-            "fodder": {"runner_options"},
+            "repeat": {"runner_options"},
             "world_boss": {"runner_options"},
             "side_story": {"runner_options"},
             "tower": {"runner_options"},

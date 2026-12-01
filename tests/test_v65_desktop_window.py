@@ -5,11 +5,30 @@ import os
 import pytest
 
 
+_THEME_APPLIED = False
+
+
 @pytest.fixture
 def desktop_window(tmp_path, monkeypatch):
+    """每个用例一个干净窗口，但**主题只设一次、窗口用完即销毁**。
+
+    两条都不能省，否则这个文件会越跑越慢（2026-12-01 实测：34 条用例整文件
+    单进程要 586 秒，而最后一条单独跑只要 1.5 秒）：
+
+    - ``apply_theme`` 是**全局**操作（``setTheme`` + 给 QApplication 重设样式表 +
+      重设字体），每调一次都要把当时活着的控件全部重走一遍。用例越多、之前留下的
+      窗口越多，这一次的代价就越大（实测每多一个未销毁窗口 +0.7 秒）。
+      主题是全局状态，设一次就够，重复设不会带来任何差别。
+    - ``close()`` 只是把窗口藏起来，控件还在。必须 ``deleteLater`` 并处理掉
+      deferred delete，控件才真的释放（否则每个用例留 500 多个控件在进程里）。
+    """
+
+    global _THEME_APPLIED
+
     monkeypatch.setenv("QT_QPA_PLATFORM", os.environ.get("QT_QPA_PLATFORM") or "offscreen")
     pytest.importorskip("PySide6")
     pytest.importorskip("qfluentwidgets")
+    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
 
     from auto_game_unified.desktop.controller import DesktopController
@@ -17,7 +36,9 @@ def desktop_window(tmp_path, monkeypatch):
     from auto_game_unified.desktop_qt.app import QtDesktopWindow, apply_theme
 
     app = QApplication.instance() or QApplication([])
-    apply_theme(app)
+    if not _THEME_APPLIED:
+        apply_theme(app)
+        _THEME_APPLIED = True
     monkeypatch.setattr(QtDesktopWindow, "_ensure_consent", lambda self: None)
     monkeypatch.setattr(QtDesktopWindow, "_start_update_check", lambda self: None)
     worker = WorkerController(repo_parent=tmp_path, data_root=tmp_path)
@@ -31,6 +52,9 @@ def desktop_window(tmp_path, monkeypatch):
         yield window
     finally:
         window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
 
 
 def test_card_list_and_selection_filter_share_the_actual_run_plan(desktop_window):
@@ -279,7 +303,7 @@ def test_narrow_window_shows_complete_activity_plan_row(desktop_window):
 
     window = desktop_window
     window.resize(860, 560)
-    window.route_tabs.widget("活动").click()
+    window.route_tabs.widget("单独").click()
     window._route_checks["activity_story"].click()
     QApplication.processEvents()
 
@@ -536,20 +560,22 @@ def test_usage_detail_is_default_and_can_be_returned_to(desktop_window):
     assert window.detail_title.text() == "任务使用说明"
 
 
-def test_event_group_emphasises_the_standalone_rule(desktop_window):
+def test_standalone_group_emphasises_its_rule(desktop_window):
     window = desktop_window
-    window._show_group_detail("活动")
+    window._show_group_detail("单独")
     text = window.detail_body.text()
-    assert "<b>每次仅可运行一项活动任务，不可与其他任务组合执行</b>" in text
+    assert "<b>每次仅可运行一项任务，不可与其他任务组合执行</b>" in text
     assert "**" not in text
 
 
-def test_selecting_activity_story_checks_the_activity_group(desktop_window):
+def test_selecting_activity_story_marks_the_standalone_group(desktop_window):
     window = desktop_window
     window._route_checks["activity_story"].click()
     assert window.controller.selection == ["activity_story"]
-    assert window._group_checks["活动"].isChecked()
-    assert window.route_tabs.widget("活动").text() == "活动 1/1"
+    # 单独组可选的有「重复刷图」「活动剧情」两条（活动小游戏已结束，不参与分母）。
+    assert window.route_tabs.widget("单独").text() == "单独 1/2"
+    # 只选了一条 ⇒ 组全选框不勾（全勾才勾）。
+    assert not window._group_checks["单独"].isChecked()
 
 
 def test_stamina_limit_zero_shows_unlimited_hint(desktop_window):

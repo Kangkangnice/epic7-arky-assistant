@@ -412,7 +412,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         self.assertIsNotNone(get_mode("expedition").resume_probe)
         self.assertIsNotNone(get_mode("shop_refresh").resume_probe)
         for name in (
-            "fodder",
+            "repeat",
             "hero_synthesis",
             "survivor",
         ):
@@ -568,14 +568,15 @@ class ArenaResumeEntryTests(unittest.TestCase):
         （用户 2026-09-26 拍板删掉）。现在 ``HomeReturn`` 是纯转发，没接力的路线
         传 ``stop_probe=None``，走的是同一个 v2 流程。
         """
-        spec = get_mode("fodder")
+        spec = get_mode("hero_synthesis")
         runtime = mock.MagicMock()
         lobby = navigation_fixture("lobby")
         with (
             mock.patch.object(main_module, "_build_runtime", return_value=runtime),
             mock.patch.object(main_module, "Epic7Navigator") as navigator_type,
             mock.patch(
-                "auto_game_unified.games.epic7.fodder.FodderRunner.run", return_value=1
+                "auto_game_unified.games.epic7.hero_synthesis.HeroSynthRunner.run",
+                return_value=1,
             ),
         ):
             navigator_type.return_value.return_home.return_value = lobby
@@ -588,7 +589,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
 
         navigator_type.return_value.return_home.assert_called_once_with(stop_probe=None)
         navigator_type.return_value.navigate.assert_called_once_with(
-            "fodder", lobby_screen=lobby
+            "hero_synthesis", lobby_screen=lobby
         )
 
 
@@ -619,7 +620,7 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
     def test_other_modes_reject_a_resume_page(self):
         for mode, page in (
             ("story", ARENA_ENTRY_PAGE),
-            ("fodder", "story_ready"),
+            ("hero_synthesis", "story_ready"),
             # 远征现在接得住自己导航链上的三级；拿竞技场的入口页去试探才算越界。
             ("expedition", ARENA_ENTRY_PAGE),
         ):

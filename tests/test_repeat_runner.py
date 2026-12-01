@@ -8,18 +8,18 @@ import numpy as np
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
-from auto_game_unified.games.epic7.fodder import (
-    FodderAction,
-    FodderRunner,
-    FodderState,
-    FodderStateMachine,
-    build_fodder_templates,
+from auto_game_unified.games.epic7.repeat import (
+    RepeatAction,
+    RepeatRunner,
+    RepeatState,
+    RepeatStateMachine,
+    build_repeat_templates,
 )
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "tests" / "fixtures" / "epic7_fodder"
-TEMPLATES = ROOT / "games" / "epic7" / "templates" / "fodder"
+FIXTURES = ROOT / "tests" / "fixtures" / "epic7_repeat"
+TEMPLATES = ROOT / "games" / "epic7" / "templates" / "repeat"
 
 
 def fixture(name: str):
@@ -28,11 +28,11 @@ def fixture(name: str):
     )
 
 
-class FodderRunnerTests(unittest.TestCase):
+class RepeatRunnerTests(unittest.TestCase):
     def runner_for(self, names, *, clicks, supervisor, logs=None):
         screens = iter(fixture(name) for name in names for _ in range(2))
-        return FodderRunner(
-            FodderStateMachine(build_fodder_templates(TEMPLATES)),
+        return RepeatRunner(
+            RepeatStateMachine(build_repeat_templates(TEMPLATES)),
             Runtime(
                 lambda: next(screens),
                 clicks.append,
@@ -44,10 +44,10 @@ class FodderRunnerTests(unittest.TestCase):
 
     def test_committed_battle_returns_control_to_results_state(self):
         machine = MagicMock()
-        machine.state = FodderState.BATTLE
+        machine.state = RepeatState.BATTLE
         supervisor = MagicMock()
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
-        runner = FodderRunner(
+        runner = RepeatRunner(
             machine,
             Runtime(
                 lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
@@ -60,14 +60,14 @@ class FodderRunnerTests(unittest.TestCase):
         runner._run_committed_battle(cycle=1)
 
         supervisor.run.assert_called_once_with(machine.observe_battle, cycle=1)
-        self.assertEqual(FodderState.RESULTS, machine.state)
+        self.assertEqual(RepeatState.RESULTS, machine.state)
 
     def test_pre_battle_stamina_handoff_keeps_battle_state(self):
         machine = MagicMock()
-        machine.state = FodderState.BATTLE
+        machine.state = RepeatState.BATTLE
         supervisor = MagicMock()
         supervisor.run.return_value = BattleOutcome.PRE_BATTLE_BUSINESS
-        runner = FodderRunner(
+        runner = RepeatRunner(
             machine,
             Runtime(
                 lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
@@ -79,13 +79,13 @@ class FodderRunnerTests(unittest.TestCase):
 
         runner._run_committed_battle(cycle=1)
 
-        self.assertEqual(FodderState.BATTLE, machine.state)
+        self.assertEqual(RepeatState.BATTLE, machine.state)
 
     def test_visible_battle_after_business_handoff_resumes_supervision_without_click(self):
         machine = MagicMock()
-        machine.state = FodderState.BATTLE
+        machine.state = RepeatState.BATTLE
         machine.completed_cycles = 0
-        machine.preview.return_value = (None, (FodderState.BATTLE, 0))
+        machine.preview.return_value = (None, (RepeatState.BATTLE, 0))
         machine.next_action.return_value = None
         supervisor = MagicMock()
 
@@ -95,7 +95,7 @@ class FodderRunnerTests(unittest.TestCase):
 
         supervisor.run.side_effect = finish_cycle
         clicks = []
-        runner = FodderRunner(
+        runner = RepeatRunner(
             machine,
             Runtime(
                 lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
@@ -117,7 +117,7 @@ class FodderRunnerTests(unittest.TestCase):
         supervisor = MagicMock()
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
         runner = self.runner_for(
-            ["stage_3_7", "assistant", "team", "clear", "results", "replay"],
+            ["team", "clear", "results", "replay"],
             clicks=clicks,
             supervisor=supervisor,
             logs=logs,
@@ -126,7 +126,7 @@ class FodderRunnerTests(unittest.TestCase):
         completed = runner.run(max_cycles=1)
 
         self.assertEqual(1, completed)
-        self.assertEqual(4, len(clicks))
+        self.assertEqual(2, len(clicks))
         self.assertFalse(any("动作=start_battle 坐标=" in line for line in logs))
         self.assertFalse(any("动作=replay 坐标=" in line for line in logs))
         supervisor.run.assert_called_once()
@@ -138,8 +138,8 @@ class FodderRunnerTests(unittest.TestCase):
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
         runner = self.runner_for(
             [
-                "stage_3_7", "assistant", "team", "clear", "results", "replay",
-                "replay_assistant", "team", "clear", "results", "replay",
+                "team", "clear", "results", "replay",
+                "team", "clear", "results", "replay",
             ],
             clicks=clicks,
             supervisor=supervisor,
@@ -149,16 +149,16 @@ class FodderRunnerTests(unittest.TestCase):
         completed = runner.run(max_cycles=2)
 
         self.assertEqual(2, completed)
-        self.assertEqual(8, len(clicks))
+        self.assertEqual(5, len(clicks))
         self.assertEqual(1, sum("动作=replay 坐标=" in line for line in logs))
         self.assertEqual(2, supervisor.run.call_count)
 
     def test_stamina_exhaustion_is_a_normal_resource_stop(self):
         machine = MagicMock()
-        machine.state = FodderState.TEAM
+        machine.state = RepeatState.TEAM
         machine.completed_cycles = 0
         machine.preview.side_effect = StaminaExhausted("no leaves")
-        runner = FodderRunner(
+        runner = RepeatRunner(
             machine,
             Runtime(
                 lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
@@ -175,13 +175,13 @@ class FodderRunnerTests(unittest.TestCase):
 
     def test_stamina_confirm_persisting_after_four_clicks_is_resource_exhaustion(self):
         machine = MagicMock()
-        machine.state = FodderState.BATTLE
+        machine.state = RepeatState.BATTLE
         machine.completed_cycles = 0
-        action = FodderAction("stamina_confirm", (1, 1))
-        machine.preview.return_value = (action, (FodderState.BATTLE, 0))
+        action = RepeatAction("stamina_confirm", (1, 1))
+        machine.preview.return_value = (action, (RepeatState.BATTLE, 0))
         machine.next_action.return_value = action
         clicks = []
-        runner = FodderRunner(
+        runner = RepeatRunner(
             machine,
             Runtime(
                 lambda: np.zeros((10, 10, 3), dtype=np.uint8),
@@ -201,8 +201,8 @@ class FodderRunnerTests(unittest.TestCase):
     def test_dry_run_rejects_unknown_screen_without_polling(self):
         sleeps: list[float] = []
         with TemporaryDirectory() as directory:
-            runner = FodderRunner(
-                FodderStateMachine(build_fodder_templates(TEMPLATES)),
+            runner = RepeatRunner(
+                RepeatStateMachine(build_repeat_templates(TEMPLATES)),
                 Runtime(
                     lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
                     lambda _: None,
@@ -212,7 +212,7 @@ class FodderRunnerTests(unittest.TestCase):
                 sleep=sleeps.append,
             )
 
-            with self.assertRaisesRegex(RuntimeError, r"空跑未识别画面\[关卡地图\]"):
+            with self.assertRaisesRegex(RuntimeError, r"空跑未识别画面\[开战前\]"):
                 runner.run(max_cycles=1)
 
         self.assertEqual([], sleeps)

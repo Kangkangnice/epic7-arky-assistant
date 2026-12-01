@@ -14,10 +14,10 @@ from auto_game_unified.games.epic7.expedition import (
     ExpeditionState,
     ExpeditionStateMachine,
 )
-from auto_game_unified.games.epic7.fodder import (
-    FodderState,
-    FodderStateMachine,
-    build_fodder_templates,
+from auto_game_unified.games.epic7.repeat import (
+    RepeatState,
+    RepeatStateMachine,
+    build_repeat_templates,
 )
 from auto_game_unified.games.epic7.story import (
     StoryState,
@@ -40,7 +40,7 @@ def test_quick_page_is_a_shared_pre_battle_action_for_supervised_routes():
     machines = (
         ArenaStateMachine(build_templates(TEMPLATES)),
         StoryStateMachine(build_story_templates(TEMPLATES / "story")),
-        FodderStateMachine(build_fodder_templates(TEMPLATES / "fodder")),
+        RepeatStateMachine(build_repeat_templates(TEMPLATES / "repeat")),
         ExpeditionStateMachine(TEMPLATES / "expedition"),
     )
 
@@ -93,8 +93,8 @@ def test_normal_pages_keep_each_route_start_action():
             "start_mission",
         ),
         (
-            FodderStateMachine(build_fodder_templates(TEMPLATES / "fodder")),
-            fixture("epic7_fodder", "team"),
+            RepeatStateMachine(build_repeat_templates(TEMPLATES / "repeat")),
+            fixture("epic7_repeat", "team"),
             "start_battle",
         ),
         (
@@ -111,13 +111,15 @@ def test_normal_pages_keep_each_route_start_action():
         assert observation.allowed_action[0] == action_name
 
 
-def test_supervised_route_state_machines_enter_supervision_from_quick_page():
+def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
     quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
     cases = (
         (
             ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM),
-            "battle-start",
-            ArenaState.BATTLE,
+            "switch-to-normal-battle",
+            (ArenaState.TEAM, ArenaState.BATTLE),
+            False,
+            ArenaState.TEAM,
         ),
         (
             StoryStateMachine(
@@ -125,43 +127,39 @@ def test_supervised_route_state_machines_enter_supervision_from_quick_page():
                 initial_state=StoryState.TEAM,
             ),
             "switch_to_normal_battle",
+            (StoryState.TEAM,),
+            False,
             StoryState.TEAM,
         ),
         (
-            FodderStateMachine(
-                build_fodder_templates(TEMPLATES / "fodder"),
-                initial_state=FodderState.TEAM,
+            RepeatStateMachine(
+                build_repeat_templates(TEMPLATES / "repeat"),
+                initial_state=RepeatState.TEAM,
             ),
-            "start_battle",
-            FodderState.BATTLE,
+            "switch-to-normal-battle",
+            (),
+            False,
+            RepeatState.TEAM,
         ),
         (
             ExpeditionStateMachine(
                 TEMPLATES / "expedition",
                 initial_state=ExpeditionState.TEAM,
             ),
-            "battle-start",
-            ExpeditionState.BATTLE,
+            "switch-to-normal-battle",
+            (ExpeditionState.TEAM, ExpeditionState.BATTLE),
+            False,
+            ExpeditionState.TEAM,
         ),
     )
 
-    for machine, action_name, target_state in cases:
+    for machine, action_name, target_states, starts_battle, final_state in cases:
         action = machine.next_action(quick)
         assert action is not None
         assert action.name == action_name
-        if isinstance(machine, ArenaStateMachine):
-            assert machine.state is ArenaState.TEAM
-            assert action.target_states
-        elif isinstance(machine, ExpeditionStateMachine):
-            assert machine.state is ExpeditionState.TEAM
-            # 出口只有「战斗中」：中间那道「战斗开始」确认弹窗归全局弹窗守卫，
-            # 守卫在等待转场期间点掉「不再显示」，业务看不到这一页。
-            assert action.target_states == (ExpeditionState.BATTLE,)
-        elif isinstance(machine, StoryStateMachine):
-            assert machine.state is StoryState.TEAM
-            assert action.target_states == (StoryState.TEAM,)
-        else:
-            assert machine.state is target_state
+        assert tuple(getattr(action, "target_states", ())) == target_states
+        assert bool(getattr(action, "starts_battle", False)) is starts_battle
+        assert machine.state is final_state
 
 
 def test_simulator_routes_use_auto_off_icon_before_player_skill_turn():

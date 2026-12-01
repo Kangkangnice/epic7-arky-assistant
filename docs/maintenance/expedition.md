@@ -50,7 +50,7 @@ flowchart TD
 
 ### 业务规则
 
-- 选择第一张可出发的传单，当前固定难度三，使用现有队伍。战斗结束后已胜利则确认结算；未完成且允许公开招募时发起招募。按次数或传单耗尽结束。
+- 选择第一张可出发的传单，当前固定难度三，使用现有队伍；若为快速战斗，先切换到普通战斗，已进入战斗则直接接手。战斗结束后已胜利则确认结算；未完成且允许公开招募时发起招募。按次数或传单耗尽结束。
 
 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
 
@@ -60,7 +60,7 @@ flowchart TD
 ### 页面识别与执行契约
 
 - 未持有传单用专有固定文案，缺必需模板必须报错，空可选白名单不许扩充。远征没有普通 FAILED 重打分支，伤害结算同类处理。
-- 赛季页面只用稳定骨架判定，远征队卡片仅作为点击目标。共享战斗监督按目标落点移交，不以动作名判进入；局内自动开关由监督独占。普通/赛季标签区分仍有待验证项。
+- 赛季页面只用稳定骨架判定，远征队卡片仅作为点击目标。快速战斗切换以 QUICK 消失且普通开战可见、或已进入局内为目标证据；切换不是开战，不授予确认权限。共享战斗监督按目标落点移交，不以动作名判进入；局内自动开关由监督独占。普通/赛季标签区分仍有待验证项。
 
 <a id="危险边界"></a>
 ### 安全约束
@@ -80,7 +80,4 @@ flowchart TD
 
 [games/epic7/evidence/expedition.py](../../games/epic7/evidence/expedition.py) · [games/epic7/expedition.py](../../games/epic7/expedition.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [tests/test_epic7_expedition.py](../../tests/test_epic7_expedition.py) · [tests/test_expedition_evidence.py](../../tests/test_expedition_evidence.py) · [tests/test_expedition_resume.py](../../tests/test_expedition_resume.py) · [tests/test_expedition_runner.py](../../tests/test_expedition_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)
 
-- [games/epic7/expedition.py](../../games/epic7/expedition.py#L512-L625)
-- [games/epic7/expedition.py](../../games/epic7/expedition.py#L625-L716)
-- [games/epic7/expedition.py](../../games/epic7/expedition.py#L825)
 

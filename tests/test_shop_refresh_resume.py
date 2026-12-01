@@ -104,7 +104,7 @@ def test_other_routes_pages_are_not_shop_resume_points():
         ("epic7_arena", "failed_first_opponent"),
         ("epic7_story", "team_live_20260809"),
         ("epic7_expedition", "home"),
-        ("epic7_fodder", "replay"),
+        ("epic7_repeat", "replay"),
         ("epic7_hero", "list_reddot"),
         ("epic7_survivor", "result"),
         ("epic7_global", "network_reconnect"),
@@ -177,7 +177,7 @@ def test_shop_refresh_exposes_a_resume_probe():
 
     assert get_mode("shop_refresh").resume_probe.__wrapped__ is detect_resume_point
     assert get_mode("survivor").resume_probe is None
-    assert get_mode("fodder").resume_probe is None
+    assert get_mode("repeat").resume_probe is None
     assert get_mode("hero_synthesis").resume_probe is None
 
 

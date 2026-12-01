@@ -35,7 +35,7 @@ import hashlib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 
@@ -130,9 +130,6 @@ class AchievementStateMachine:
 
     _REGIONS = REGIONS
     _THRESHOLDS = THRESHOLDS
-    # 切分类的最多次数。正常 4 个分类每轮点 1 次、多轮也就 8~12 次；
-    # 给到 20 是留足「领完一个分类让别的分类冒出红点」这种连锁，同时仍然有界。
-    _MAX_SWITCHES = 20
 
     def __init__(
         self,
@@ -173,11 +170,25 @@ class AchievementStateMachine:
         # ⚠️ 主循环在「等点击转场」期间会**重复调用 next_action**（2026-11-08 23:14 实测：
         # 切到第 2 个分类后它又问了两次，每次都会把 `_visited` 往上推一格，
         # 三次就把 4 个分类凑满、直接收工）。决策必须对同一帧幂等。
+        #
+        # ⚠️ 2026-12-01 复验推翻了上面那条「同帧幂等就够了」的假设：`_frame_key` 是
+        # 整帧 8 倍下采样的 md5，**一个像素变了就换 key** ⇒ 实机上那页只要有动画/抖动，
+        # 每次重问都算「新的一帧」，于是照样每问一次推一格、三次凑满 4 个分类并收工，
+        # 后面分类的奖励整批漏领（离线回放里更明显：整条只发过 1 次 switch-class 点击，
+        # 日志却直接 `完成一轮 cycles=1`）。
+        # 现在的口径：**分类进度只随真正点下去的 switch-class 推进** —— 由 Runner 在点击
+        # 真正发出后回调 `note_action_executed`，画面怎么变都不算数（见该方法注释）。
         self._last_frame_key = ""
         self._last_action: Optional[RouteAction] = None
         self._visited: set[int] = {0}
         # 当前停在哪个分类。进成就页默认选中的是第 1 个（左列第 1 格高亮）。
         self._current_class = 0
+        # 已经发出去、还没收到执行回执的 switch-class：(目标分类下标, 那条动作)。
+        # 没兑现之前 `next_action` 原样再给同一条，不推进任何计数。
+        self._pending_switch: Optional[tuple[int, RouteAction]] = None
+        # 刚兑现完一次切换时记下的**点击那一帧**的指纹。同一个指纹再问决策 = 画面还停在
+        # 切换前 ⇒ 只等，不挑下一个分类（画面没反应就切下一个 = 白跳过一个分类的奖励）。
+        self._await_switch_frame: Optional[str] = None
 
     # -- 判据 ---------------------------------------------------------------
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -236,6 +247,8 @@ class AchievementStateMachine:
             self._current_class,
             self._last_frame_key,
             self._last_action,
+            self._pending_switch,
+            self._await_switch_frame,
         )
         try:
             action = self.next_action(screen)
@@ -254,6 +267,8 @@ class AchievementStateMachine:
                 self._current_class,
                 self._last_frame_key,
                 self._last_action,
+                self._pending_switch,
+                self._await_switch_frame,
             ) = snapshot
 
     @staticmethod
@@ -365,29 +380,37 @@ class AchievementStateMachine:
                 reason="成就点数跨档，有一个效果升级没领",
             )
 
-        # ③ 这一帧「全部领取灰 + 没有升级按钮」⇒ 这个分类暂时没可领的了，去下一个。
-        #    只看**有没有点进去过**，不判「是否确认完成」—— 理由见字段定义处。
-        self._visited.add(self._current_class)
+        # ③ 上一次切换还没被真正点下去 ⇒ **原样再给同一条**，不推进任何计数。
+        #    这就是「画面怎么变都不算进度」的落点：这里不看帧、不数帧。
+        pending = self._pending_switch
+        if pending is not None:
+            return pending[1]
 
-        # ④ 4 个分类都进去过才收工（不再看角标）。
-        if len(self._visited) >= CLASS_COUNT or self._switches >= self._MAX_SWITCHES:
+        # ④ 刚兑现完一次切换、画面还停在切换前那一帧 ⇒ 只等，不挑下一个分类。
+        #    点了分类图标画面必须变（高亮换格 + 列表换内容）；没变说明这一下还没生效，
+        #    这时切下一个分类等于**白跳过一个分类的奖励**。
+        if self._await_switch_frame is not None:
+            if self._frame_key(screen) == self._await_switch_frame:
+                return None
+            self._await_switch_frame = None
+
+        # ⑤ 4 个分类都进去过才收工（不再看角标）。
+        #    收敛是结构性的：只挑没进去过的分类，每次兑现恰好 +1 个分类，最多 3 次。
+        if len(self._visited) >= CLASS_COUNT:
             self.state = AchievementState.DONE
             if not self._finished:
                 self._finished = True
                 self.completed_cycles += 1
             return None
 
-        # ⑤ 还有没进去过的分类 ⇒ 切过去
+        # ⑥ 还有没进去过的分类 ⇒ 切过去
         #
         # ⚠️ **不要「留在原地复核」**（2026-11-08 23:10 实跑教训）：点同一个分类图标
         # 不产生任何画面变化，主循环等「动作名变了」会一直等到 42 秒超时，
         # 然后把整条路线判成完成。这里必须每次都切到一个**不同的、还没进去过的**分类。
         dots = class_dots(screen)
         index = self._pick_class(dots)
-        self._last_class = index
-        self._current_class = index
-        self._switches += 1
-        return RouteAction(
+        action = RouteAction(
             "switch-class",
             CLASS_ICON_POINTS[index],
             source_page="成就页",
@@ -400,6 +423,34 @@ class AchievementStateMachine:
                 f"还有 {CLASS_COUNT - len(self._visited)} 个没进去）"
             ),
         )
+        # 只登记「打算切到哪」；`_visited` / `_current_class` / `_switches` 一律等
+        # Runner 的执行回执（`note_action_executed`）再动。
+        self._pending_switch = (index, action)
+        return action
+
+    def note_action_executed(self, action: Optional[RouteAction]) -> None:
+        """Runner 在动作**真正发出去之后**回调一次（未发出不回调）。
+
+        这是分类进度**唯一**的推进入口。契约由 ``AchievementRunner._after_action_click``
+        履行，与 ``core/battle_supervisor.py::note_battle_entry_committed`` 同一套做法：
+        状态机自己不看画面猜「点没点上」，只认执行方的回执。
+        """
+        pending = self._pending_switch
+        if pending is None or action is None:
+            return
+        index, planned = pending
+        # 只认那一条：换动作 / 换落点都不是「我发出去的那一下」。
+        if action.name != planned.name or action.point != planned.point:
+            return
+        self._visited.add(index)
+        self._current_class = index
+        self._last_class = index
+        self._switches += 1
+        self._pending_switch = None
+        # 兑现过的动作不许再发一次：清掉同帧缓存，改为「等画面变化」（见 ③④）。
+        self._await_switch_frame = self._last_frame_key
+        self._last_action = None
+        self._last_frame_key = ""
 
     def _pick_class(self, dots: dict[int, tuple[int, int]]) -> int:
         """挑下一个要去的分类：**一定是还没进去过的**。
@@ -514,6 +565,16 @@ class AchievementRunner(ModeRunnerBase):
         if effects:
             text += f"；持续效果升级 {effects} 次"
         return text
+
+    def _after_action_click(self, action: Any) -> None:
+        """点击**真正发出去之后**才把这一次切换记到状态机上。
+
+        ⚠️ 这条链路是 2026-12-01 修「四类巡检假进度」的落点：以前状态机在
+        `next_action` 里自己推进 `_visited`，主循环等待转场期间重问一次就推一格，
+        画面抖一下（一个像素变了就换帧指纹）就能把 4 个分类凑满并提前收工，
+        后面分类的奖励整批漏领。现在进度只认这一下回调：没点下去 = 没进过。
+        """
+        self.machine.note_action_executed(action)
 
     def _state_label(self, state: AchievementState) -> str:
         """日志/诊断里的页面名用中文（基类默认会输出 ``state.value`` 那种英文）。"""

@@ -600,12 +600,12 @@ class ActivityStoryRegistrationTests(unittest.TestCase):
         self.assertIsInstance(machine, ActivityStoryStateMachine)
         self.assertEqual(StoryState.STAGE, machine.state)
 
-    def test_desktop_catalog_puts_it_in_the_event_group(self):
-        from auto_game_unified.desktop.catalog import GROUP_EVENT, route_by_name
+    def test_desktop_catalog_puts_it_in_the_standalone_group(self):
+        from auto_game_unified.desktop.catalog import GROUP_SOLO, route_by_name
 
         route = route_by_name("activity_story")
 
-        self.assertEqual(GROUP_EVENT, route.group)
+        self.assertEqual(GROUP_SOLO, route.group)
         # 派生自 needs_navigation=False：界面上只能单独勾。
         self.assertTrue(route.standalone_only)
 

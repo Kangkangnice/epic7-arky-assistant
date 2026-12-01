@@ -33,7 +33,7 @@ ROUTE_ICONS = {
     for mode in (
         "arena", "shop_refresh", "world_boss", "knights_donation", "labyrinth_stone",
         "sanctuary", "community", "achievement", "pet_adoption", "hero_synthesis",
-        "story", "fodder", "side_story", "moonlight_theater", "story_star",
+        "story", "repeat", "side_story", "moonlight_theater", "story_star",
         "penguin_purchase", "craft_equipment", "expedition", "tower", "survivor",
         "activity_story",
     )

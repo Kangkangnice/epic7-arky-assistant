@@ -876,7 +876,7 @@ def build_side_story_templates(template_dir: Path) -> SideStoryTemplates:
     """构建支线故事模板。
 
     ``template_dir`` 是 ``templates/side_story``；主线模板在它的兄弟目录
-    ``templates/story``（与 ``build_fodder_templates`` 同一形状）。
+    ``templates/story``（与 ``build_repeat_templates`` 同一形状）。
     """
 
     root = template_dir.parent
@@ -1212,7 +1212,7 @@ class SideStoryStateMachine(StoryStateMachine):
 
         ⇒ 判据复用本路线自己的 `battle_clear`（模板 / 区域 / 口径 / 位置过滤都在
         `_locate` 里），只把结论并进 `result_visible`。狗粮同属「战斗关刷图」，
-        它的名单里就有自己的 `clear`（`fodder.py:217`），这里是补上同样的那一手。
+        它的名单里就有自己的 `clear`（`repeat.py:217`），这里是补上同样的那一手。
 
         ⚠️ **2026-10-15 第三次实跑证明「接进名单」还不够** —— 名单接对了，但那把
         尺子是坏的：`battle_clear` 当时走原样 RGB 口径、阈值 0.92，而那一帧量出来

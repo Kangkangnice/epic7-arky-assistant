@@ -50,10 +50,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+import time
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 # ⚠️ 控制台编码兜底（2026-09-30 实测踩到）：本机控制台是 GBK，遇到它编不出的字符
@@ -108,7 +112,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 同构 Runner 基类：没有同名测试，按「这些路线的 Runner/恢复测试」定向。
     "games/epic7/runner_base.py": (
         "runner", "resume", "manual_stop_propagation", "battle_safety_invariants",
-        "transition_contracts", "conclusion_gate", "story", "fodder", "side_story",
+        "transition_contracts", "conclusion_gate", "story", "repeat", "side_story",
         "moonlight_theater", "sanctuary", "shop_refresh", "tower", "world_boss",
         "knights_donation", "labyrinth_stone", "survivor", "community", "hero",
     ),
@@ -123,19 +127,19 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
-        "story", "arena", "expedition", "fodder", "tower", "world_boss",
+        "story", "arena", "expedition", "repeat", "tower", "world_boss",
         "moonlight_theater", "survivor",
     ),
     "games/epic7/pre_battle.py": (
-        "pre_battle", "quick_battle", "story", "arena", "expedition", "fodder",
+        "pre_battle", "quick_battle", "story", "arena", "expedition", "repeat",
     ),
     "games/epic7/global_popups.py": (
-        "global_popups", "story", "fodder", "arena", "expedition", "side_story",
+        "global_popups", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
         "labyrinth_stone", "sanctuary", "community", "hero", "survivor",
     ),
     "games/epic7/stamina.py": (
-        "ticket_exhaustion", "story", "fodder", "arena", "world_boss", "tower",
+        "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
     ),
     "games/epic7/hero_transition.py": ("hero",),
     "games/epic7/hero_catalog.py": HERO_ROSTER_TESTS,
@@ -185,7 +189,7 @@ ROUTE_KEYWORDS = {
     "story": "story",
     "arena": "arena",
     "expedition": "expedition",
-    "fodder": "fodder",
+    "repeat": "repeat",
     # 支线故事：主模块 `side_story.py`，模板在 `templates/side_story/`。
     # `route_of()` 按**文件名**查表，所以这里一条就够；测试文件名也带 `side_story`。
     "side_story": "side_story",
@@ -241,24 +245,40 @@ SHARED_TEMPLATE_TESTS = frozenset(ROUTE_KEYWORDS.values()) | {
     "global_popups", "navigation", "template_paths", "safety_fail_closed", "desktop_preflight",
 }
 NAVIGATION_TEMPLATE_FOLDERS = frozenset({
-    "achievement", "fodder", "hero", "pet_adoption", "sanctuary",
+    "achievement", "repeat", "hero", "pet_adoption", "sanctuary",
     "shop_refresh", "tower", "world_boss",
 })
 
-# 测试并行度：**按当下的可用内存自适应**（2026-09-30 起）。
+# 测试并行度：**按当下的可用内存自适应**，并有内存预算上限（2026-12-01 重定）。
 #
-# 背景：这台机器只有 15 GB 内存，而一个 pytest 进程峰值约 1 GB（2026-09-30 实测 961 MB）。
-# 2026-09-23 把它定成恒定 1（关），理由是实测多进程在内存吃紧时会**退化**：
-# 4 片耗时之和 382 秒 → 502 秒，可用内存掉到 4 GB 开始换页，比单进程还慢。
-# 但「恒定 1」把空闲时的收益一起丢掉了（机器空闲时 4 路实测 382 秒 → 191 秒）。
+# 历史：2026-09-23 定成恒定 1（内存吃紧时多进程会退化：4 片之和 382 秒 -> 502 秒）；
+# 2026-09-30 改成按内存自适应。当时「每路 1.2 GB」是照**整套测试一个进程连着跑**的
+# 峰值 961 MB 定的 —— 那个峰值主要来自界面用例的窗口没释放、越跑越胖。
+# 2026-12-01 修掉那处泄漏后重测：单进程 120~250 MB，两路并发 399 MB，三路 511 MB。
 #
-# ⇒ 改成看**这一次**的可用内存决定并行几路：装得下就并行，装不下就单进程。
-#   常数就下面三个，改并行策略只改这里。
+# ⇒ 按「峰值 400 MB」这条线定档：默认最多两路；要更快只能显式放开（会打印提示）。
 PARALLEL_MAX_WORKERS = 4
-#: 一个 pytest 进程的峰值内存（实测 961 MB），留 20% 余量。
-PARALLEL_PER_WORKER_GB = 1.2
-#: 留给浏览器 / 游戏 / 编辑器 —— 把它们的页面挤出去会拖慢整机，得不偿失。
-PARALLEL_RESERVE_GB = 2.5
+#: 默认档位上限：两路实测 399 MB，正好卡在 400 MB 预算内。
+PARALLEL_DEFAULT_MAX = 2
+#: 一个 pytest 进程的峰值内存（2026-12-01 实测 120~250 MB），取上沿再留余量。
+PARALLEL_PER_WORKER_GB = 0.35
+#: 留给系统与其它程序；低于这个余量就宁可单进程。
+PARALLEL_RESERVE_GB = 0.45
+
+# 每文件耗时的实测快照 —— 分片按「秒」装箱，不再按文件字节。
+# 字节和耗时没有稳定关系：实测 test_v65_desktop_window.py 按字节排第 21、按耗时排第 1，
+# 差 12 倍；按字节分片会把它当成中等件，结果它一个人就是全场瓶颈。
+TIMING_SEED = PACKAGE_DIR / "tools" / "test_timing" / "per_file_seconds.json"
+TIMING_RUNTIME = PACKAGE_DIR / "runtime_logs" / "_test_timings.json"
+#: 小文件攒到这个厚度打成一包；包太碎会让 pytest 频繁起停（每起一次约 1.7 秒）。
+PACK_TARGET_SECONDS = 20.0
+#: 超过这个秒数的文件单独成包 —— 它自己就是一块，不该再被别人拖。
+HEAVY_FILE_SECONDS = 4.0
+#: 每个文件除了用例时间，还有收集 / 导入的固定开销（实测 0.2~0.4 秒）。
+#: 不补这一项，全是「0.0 秒」的小文件会被攒成一个上百文件的巨包。
+PER_FILE_OVERHEAD_SECONDS = 0.3
+#: 一个包里最多几个文件 —— 进程活得越久内存越高，按包封顶比按秒封顶更稳。
+MAX_FILES_PER_BUNDLE = 15
 
 # 全量时才说的话。默认已经不再自动全量；这段用于 `--full`，同时提醒
 # 「定向测试才是日常姿势」。护栏：`tests/test_check_gate.py`。
@@ -655,6 +675,8 @@ def _pytest_env() -> dict[str, str]:
 def _pytest_command(
     interpreter: list[str], basetemp: Path, targets: list[str]
 ) -> list[str]:
+    # `--junitxml` 顺带把每条用例的耗时记下来，跑完并进快照，下次装箱就更准。
+    # 写进 basetemp 里面：basetemp 由 pytest 自己创建，不额外占名字。
     return [
         *interpreter,
         "-m",
@@ -663,33 +685,146 @@ def _pytest_command(
         "-p",
         "no:cacheprovider",
         f"--basetemp={basetemp}",
+        f"--junitxml={basetemp / 'junit.xml'}",
         *targets,
     ]
 
 
-def _split_evenly(targets: list[str], workers: int) -> list[list[str]]:
-    """把测试文件尽量均匀地分成 ``workers`` 组：大文件优先，分给当前最轻的一组。
+def _load_timings() -> dict[str, float]:
+    """读「每个测试文件跑了几秒」。
 
-    用「文件字节数」当活重的代理 —— 重的测试文件（如 `test_navigation.py`）既长，
-    加载的夹具也多，实测比按字母轮流分片均匀得多。分片不均是要付代价的：
-    总时长由最慢那片决定。
+    运行时快照（`runtime_logs/_test_timings.json`，每次跑完自动更新）优先；
+    仓库里的种子（`tools/test_timing/per_file_seconds.json`）兜底 ——
+    全新 clone 第一次也能按合理重量装箱，而不是全按中位数估。
     """
-    weighted: list[tuple[int, str]] = []
-    for path in targets:
-        try:
-            size = (PACKAGE_DIR / normalise(path)).stat().st_size
-        except OSError:
-            size = 0
-        weighted.append((size, path))
-    weighted.sort(key=lambda item: item[0], reverse=True)
 
-    buckets: list[list[str]] = [[] for _ in range(workers)]
-    loads = [0] * workers
-    for size, path in weighted:
-        lightest = loads.index(min(loads))
-        buckets[lightest].append(path)
-        loads[lightest] += size
-    return [bucket for bucket in buckets if bucket]
+    for path in (TIMING_RUNTIME, TIMING_SEED):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        inner = data.get("timings")
+        source = inner if isinstance(inner, dict) else data
+        clean = {
+            Path(str(key)).name: float(value)
+            for key, value in source.items()
+            if isinstance(value, (int, float)) and not str(key).startswith("_")
+        }
+        if clean:
+            return clean
+    return {}
+
+
+def _estimate_seconds(targets: list[str]) -> dict[str, float]:
+    """给每个目标估一个耗时秒数：有实测用它，没测过就按全体中位数。"""
+
+    timings = _load_timings()
+    fallback = statistics.median(timings.values()) if timings else 1.0
+    return {
+        target: timings.get(Path(target).name, fallback) + PER_FILE_OVERHEAD_SECONDS
+        for target in targets
+    }
+
+
+def _pack_by_time(estimates: dict[str, float]) -> list[list[str]]:
+    """按耗时打包：超过阈值的文件独占一包，小文件攒够 ``PACK_TARGET_SECONDS`` 就走。
+
+    为什么不是「一个文件一片」：文件之间差得太远（实测从 0.02 秒到 586 秒），
+    细粒度分片会让最慢那片独吞全场；打成相近厚度的包，各路才可能同时收工。
+    """
+
+    bundles: list[list[str]] = []
+    heavy = sorted(
+        (seconds, target)
+        for target, seconds in estimates.items()
+        if seconds >= HEAVY_FILE_SECONDS
+    )
+    bundles.extend([target] for _, target in reversed(heavy))
+
+    current: list[str] = []
+    total = 0.0
+    for seconds, target in sorted(
+        ((seconds, target) for target, seconds in estimates.items()
+         if seconds < HEAVY_FILE_SECONDS),
+        reverse=True,
+    ):
+        current.append(target)
+        total += seconds
+        if total >= PACK_TARGET_SECONDS or len(current) >= MAX_FILES_PER_BUNDLE:
+            bundles.append(current)
+            current, total = [], 0.0
+    if current:
+        bundles.append(current)
+    return bundles
+
+
+def _plan_waves(targets: list[str], workers: int) -> list[list[list[str]]]:
+    """把测试按耗时装箱，再排成若干「波」；每波内最多 ``workers`` 个进程同时跑。
+
+    为什么是「波」而不是「把整套切成 workers 片各跑到底」（2026-12-01 实测）：
+    一个 pytest 进程连着跑上百个文件会**越跑越胖** —— 实测跑到一半 753 MB，
+    而每波换一个新进程时单进程峰值只有 120~250 MB。想守住内存峰值，就得让进程
+    别活太久；代价是每波重开一次 pytest（约 1.7 秒），这笔钱换内存是划算的。
+
+    波的配法是「厚薄相近的凑一波」：一波里两个进程同时开工、也差不多同时收工，
+    浪费的时间最少（总时长由每一波最慢那个决定）。
+    """
+
+    estimates = _estimate_seconds(targets)
+    bundles = sorted(
+        _pack_by_time(estimates),
+        key=lambda bundle: sum(estimates[target] for target in bundle),
+        reverse=True,
+    )
+    return [bundles[i : i + workers] for i in range(0, len(bundles), workers)]
+
+
+def _record_timings(xml_paths: list[Path]) -> None:
+    """把这次每文件耗时并进运行时快照（只留最近几次），供下次装箱用。
+
+    读不到 / 写不进去都只是「这次没更新快照」，**绝不能让门禁因此失败**。
+    """
+
+    measured: dict[str, float] = {}
+    for path in xml_paths:
+        try:
+            root = ElementTree.parse(path).getroot()
+        except (OSError, ElementTree.ParseError):
+            continue
+        for case in root.iter("testcase"):
+            module = next(
+                (
+                    part
+                    for part in (case.get("classname") or "").split(".")
+                    if part.startswith("test_")
+                ),
+                "",
+            )
+            if not module:
+                continue
+            try:
+                seconds = float(case.get("time") or 0.0)
+            except ValueError:
+                continue
+            name = module if module.endswith(".py") else f"{module}.py"
+            measured[name] = measured.get(name, 0.0) + seconds
+    if not measured:
+        return
+
+    timings = _load_timings()
+    # ⚠️ 必须**并上去**，不能整份替换：定向门禁只跑一两个文件，整份替换会让其余文件的
+    # 快照一次全丢，下次全量只能按中位数估重 —— 等于把自己饿死。
+    timings.update(measured)
+    try:
+        TIMING_RUNTIME.parent.mkdir(parents=True, exist_ok=True)
+        TIMING_RUNTIME.write_text(
+            json.dumps({"timings": timings}, ensure_ascii=False, indent=1),
+            encoding="utf-8",
+        )
+    except OSError:
+        return
 
 
 def _judge(codes: list[int], outputs: list[str]) -> int:
@@ -725,7 +860,7 @@ def _run_parallel(
     env: dict[str, str],
     workers: int,
 ) -> int:
-    """按文件分片、每片一个独立 pytest 进程并行跑。
+    """按波次跑：每波最多 ``workers`` 个新起的 pytest 进程，跑完这一波再开下一波。
 
     ⚠️ **为什么不用 pytest-xdist**（2026-09-23 实测，别再试回去）：
     `-n 4` 无论配 `--dist load` 还是 `--dist loadfile`，都会出现用例失败
@@ -733,36 +868,62 @@ def _run_parallel(
     `PluggyTeardownRaisedWarning: Hook: pytest_sessionfinish, OSError: cannot send (already closed?)`
     ——worker 断连，主进程一直等。同一批测试**手工按文件切 4 片却三次全绿**，
     所以走「自己分片 + 多进程」这条路，顺带也不引入新依赖。
+
+    ⚠️ **为什么每波要换新进程**（2026-12-01 实测）：让一个 pytest 进程连着跑上百个
+    文件，内存会一路涨到 753 MB（Qt 控件、解码缓存、内存碎片都在累积），
+    而每波新起进程时单进程峰值只有 120~250 MB。守住内存峰值只能靠「让进程活短一点」，
+    代价是每波多一次启动（约 1.7 秒）。
     """
-    groups = _split_evenly(targets, workers)
+
+    waves = _plan_waves(targets, workers)
     print(
-        f"[check] 测试：{len(groups)} 路并行（按文件分片，每片一个独立 pytest 进程）",
+        f"[check] 测试：{len(waves)} 波、每波最多 {workers} 个进程"
+        f"（按实测耗时装箱）",
         flush=True,
     )
-    for index, group in enumerate(groups):
-        print(f"[check]   第 {index + 1} 片：{len(group)} 个文件", flush=True)
 
-    # ⚠️ 每片的输出**必须写文件，不能走管道**（2026-09-23 实测）：
+    # ⚠️ 每个进程的输出**必须写文件，不能走管道**（2026-09-23 实测）：
     # 用 `stdout=PIPE` 时子进程会在管道写满后阻塞，而主进程还在等它结束，
     # 于是整套卡死 —— 症状是「进程都在、CPU 几乎不动」（10 分钟只烧 300 秒 CPU）。
-    # 日志文件放 basetemp 旁边，和 basetemp 一样属于「跑一次留一份」的残留。
-    logs = [Path(f"{basetemp}_{index}.log") for index in range(len(groups))]
-    processes = []
-    for index, group in enumerate(groups):
-        with open(logs[index], "w", encoding="utf-8", errors="replace") as sink:
-            processes.append(
-                subprocess.Popen(
-                    _pytest_command(interpreter, Path(f"{basetemp}_{index}"), group),
-                    cwd=WORKSPACE,
-                    stdout=sink,
-                    stderr=subprocess.STDOUT,
-                    env=env,
+    xml_paths: list[Path] = []
+    all_codes: list[int] = []
+    all_outputs: list[str] = []
+    started = time.monotonic()
+    for wave_index, wave in enumerate(waves):
+        wave_started = time.monotonic()
+        logs: list[Path] = []
+        processes = []
+        for slot, group in enumerate(wave):
+            base = Path(f"{basetemp}_{wave_index:02d}{slot}")
+            log = Path(f"{base}.log")
+            with open(log, "w", encoding="utf-8", errors="replace") as sink:
+                processes.append(
+                    subprocess.Popen(
+                        _pytest_command(interpreter, base, group),
+                        cwd=WORKSPACE,
+                        stdout=sink,
+                        stderr=subprocess.STDOUT,
+                        env=env,
+                    )
                 )
-            )
+            logs.append(log)
+            xml_paths.append(base / "junit.xml")
 
-    codes = [process.wait() for process in processes]
-    outputs = [log.read_text(encoding="utf-8", errors="replace") for log in logs]
-    return _judge(codes, outputs)
+        all_codes.extend(process.wait() for process in processes)
+        all_outputs.extend(
+            log.read_text(encoding="utf-8", errors="replace") for log in logs
+        )
+        print(
+            f"[check]   第 {wave_index + 1}/{len(waves)} 波完成，"
+            f"用时 {time.monotonic() - wave_started:.0f} 秒，"
+            f"累计 {time.monotonic() - started:.0f} 秒",
+            flush=True,
+        )
+
+    _record_timings(xml_paths)
+    # 全部跑完再判：中途有红也要把剩下的跑完，这样一次就能看到所有问题，
+    # 也才能把整套的耗时记录完整（否则一份残缺快照会把下次装箱带偏）。
+    return _judge(all_codes, all_outputs)
 
 
 def available_memory_gb() -> float | None:
@@ -793,7 +954,14 @@ def choose_workers(target_count: int) -> int:
         except ValueError:
             print(f"[check] EPIC7_CHECK_WORKERS={override!r} 不是整数，忽略", flush=True)
         else:
-            return max(1, min(forced, PARALLEL_MAX_WORKERS, target_count))
+            workers = max(1, min(forced, PARALLEL_MAX_WORKERS, target_count))
+            if workers > PARALLEL_DEFAULT_MAX:
+                print(
+                    f"[check] 按 EPIC7_CHECK_WORKERS 放到 {workers} 路："
+                    f"峰值内存会超过 {PARALLEL_DEFAULT_MAX} 路的预算，自己确认机器扛得住",
+                    flush=True,
+                )
+            return workers
 
     free = available_memory_gb()
     if free is None:
@@ -810,12 +978,13 @@ def choose_workers(target_count: int) -> int:
         return 1
 
     workers = min(
-        int(budget // PARALLEL_PER_WORKER_GB), PARALLEL_MAX_WORKERS, target_count
+        int(budget // PARALLEL_PER_WORKER_GB), PARALLEL_DEFAULT_MAX, target_count
     )
     workers = max(1, workers)
     print(
         f"[check] 可用内存 {free:.1f} GB -> 并行 {workers} 路"
-        f"（每路约 {PARALLEL_PER_WORKER_GB} GB，保留 {PARALLEL_RESERVE_GB} GB）",
+        f"（每路约 {PARALLEL_PER_WORKER_GB} GB，保留 {PARALLEL_RESERVE_GB} GB，"
+        f"默认上限 {PARALLEL_DEFAULT_MAX} 路）",
         flush=True,
     )
     return workers
@@ -845,6 +1014,7 @@ def run_tests(targets: list[str], interpreter: list[str]) -> int:
     command = _pytest_command(interpreter, basetemp, targets)
     print(f"[check] 测试: {' '.join(command)}", flush=True)
     result = subprocess.run(command, cwd=WORKSPACE, capture_output=True, text=True, env=env)
+    _record_timings([basetemp / "junit.xml"])
     return _judge([result.returncode], [result.stdout + result.stderr])
 
 

@@ -18,10 +18,10 @@ from pathlib import Path
 from auto_game_unified.games.epic7 import (
     arena,
     expedition,
-    fodder,
     hero_synthesis,
     knights_donation,
     labyrinth_stone,
+    repeat,
     sanctuary,
     story,
     world_boss,
@@ -34,7 +34,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 ACTION_TYPES = (
     arena.Action,
     expedition.ExpeditionAction,
-    fodder.FodderAction,
+    repeat.RepeatAction,
     hero_synthesis.HeroAction,
     knights_donation.KnightsDonationAction,
     labyrinth_stone.LabyrinthStoneAction,

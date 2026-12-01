@@ -1,0 +1,390 @@
+{
+  "seconds": 273.07,
+  "tree_peak_mib": 430.9,
+  "count": 3436,
+  "passed": 3435,
+  "skipped": 1,
+  "subtests": 1277,
+  "waves": [
+    {
+      "index": 0,
+      "seconds": 3.44,
+      "tree_peak_mib": 242.9,
+      "files": [
+        [
+          "tests/test_arena_hero_lists.py"
+        ]
+      ]
+    },
+    {
+      "index": 1,
+      "seconds": 7.08,
+      "tree_peak_mib": 126.5,
+      "files": [
+        [
+          "tests/test_evidence_diagnostics.py"
+        ]
+      ]
+    },
+    {
+      "index": 2,
+      "seconds": 7.49,
+      "tree_peak_mib": 157.2,
+      "files": [
+        [
+          "tests/test_packaging_self_check.py"
+        ]
+      ]
+    },
+    {
+      "index": 3,
+      "seconds": 12.98,
+      "tree_peak_mib": 125.8,
+      "files": [
+        [
+          "tests/test_route_acceptance.py"
+        ]
+      ]
+    },
+    {
+      "index": 4,
+      "seconds": 10.55,
+      "tree_peak_mib": 107.0,
+      "files": [
+        [
+          "tests/test_vendor_manifest.py"
+        ]
+      ]
+    },
+    {
+      "index": 5,
+      "seconds": 29.47,
+      "tree_peak_mib": 334.2,
+      "files": [
+        [
+          "tests/test_navigation.py"
+        ],
+        [
+          "tests/test_hero_synthesis.py"
+        ]
+      ]
+    },
+    {
+      "index": 6,
+      "seconds": 24.75,
+      "tree_peak_mib": 312.7,
+      "files": [
+        [
+          "tests/test_labyrinth_stone.py"
+        ],
+        [
+          "tests/test_community.py"
+        ]
+      ]
+    },
+    {
+      "index": 7,
+      "seconds": 18.89,
+      "tree_peak_mib": 430.9,
+      "files": [
+        [
+          "tests/test_cli_pc_live_gate.py",
+          "tests/test_community_numbers.py",
+          "tests/test_complete_story_popup.py",
+          "tests/test_compress_images.py",
+          "tests/test_conclusion_gate.py",
+          "tests/test_core_dependencies.py",
+          "tests/test_core_import_boundary.py",
+          "tests/test_countdown.py",
+          "tests/test_daily_tasks.py",
+          "tests/test_data_paths.py",
+          "tests/test_desktop_catalog.py",
+          "tests/test_desktop_controller.py",
+          "tests/test_desktop_diagnostics.py",
+          "tests/test_desktop_graceful_exit.py",
+          "tests/test_desktop_preflight.py",
+          "tests/test_desktop_qt_arky.py",
+          "tests/test_desktop_report.py",
+          "tests/test_desktop_session.py",
+          "tests/test_desktop_shutdown.py",
+          "tests/test_desktop_worker.py",
+          "tests/test_doc_review.py",
+          "tests/test_docs_index.py",
+          "tests/test_elevation.py",
+          "tests/test_emulator_adb.py",
+          "tests/test_epic7_activity_story.py",
+          "tests/test_epic7_arena.py",
+          "tests/test_epic7_battle_controls.py",
+          "tests/test_epic7_craft_equipment.py",
+          "tests/test_epic7_expedition.py"
+        ],
+        [
+          "tests/test_moonlight_theater.py"
+        ]
+      ]
+    },
+    {
+      "index": 8,
+      "seconds": 18.68,
+      "tree_peak_mib": 379.2,
+      "files": [
+        [
+          "tests/test_epic7_side_story.py"
+        ],
+        [
+          "tests/test_account.py",
+          "tests/test_achievement.py",
+          "tests/test_add_hero.py",
+          "tests/test_arena_evidence.py",
+          "tests/test_arena_evidence_guards.py",
+          "tests/test_arena_outcome.py",
+          "tests/test_arena_points.py",
+          "tests/test_arena_purchase_popup.py",
+          "tests/test_arena_runner.py",
+          "tests/test_arky_packaging.py",
+          "tests/test_autoclicker.py",
+          "tests/test_battle_safety_invariants.py",
+          "tests/test_battle_supervisor.py",
+          "tests/test_chaos_bridge.py",
+          "tests/test_check_gate.py"
+        ]
+      ]
+    },
+    {
+      "index": 9,
+      "seconds": 17.67,
+      "tree_peak_mib": 322.4,
+      "files": [
+        [
+          "tests/test_world_boss_runner.py"
+        ],
+        [
+          "tests/test_resume_contracts.py"
+        ]
+      ]
+    },
+    {
+      "index": 10,
+      "seconds": 15.02,
+      "tree_peak_mib": 283.0,
+      "files": [
+        [
+          "tests/test_epic7_story_pc.py",
+          "tests/test_expedition_evidence.py",
+          "tests/test_expedition_runner.py",
+          "tests/test_failure_recovery_log.py",
+          "tests/test_finish_at_home.py",
+          "tests/test_fixture_images.py",
+          "tests/test_fodder_runner.py",
+          "tests/test_governance_selfcheck.py",
+          "tests/test_hero_catalog.py",
+          "tests/test_hero_evidence.py",
+          "tests/test_hero_layering.py",
+          "tests/test_hero_profile_runtime.py",
+          "tests/test_hero_roster_check.py",
+          "tests/test_hero_synthesis_pc_notice.py",
+          "tests/test_hero_synthesis_pc_reddot.py",
+          "tests/test_home_return_failure.py"
+        ],
+        [
+          "tests/test_epic7_tower.py"
+        ]
+      ]
+    },
+    {
+      "index": 11,
+      "seconds": 15.7,
+      "tree_peak_mib": 430.7,
+      "files": [
+        [
+          "tests/test_portrait.py",
+          "tests/test_project_layout.py",
+          "tests/test_public_flow_verification.py",
+          "tests/test_qqbot.py",
+          "tests/test_quick_battle_route_integration.py",
+          "tests/test_recovery_gate.py",
+          "tests/test_refresh_hero_meta.py",
+          "tests/test_report_rework.py",
+          "tests/test_resume_probe.py",
+          "tests/test_route_actions.py",
+          "tests/test_route_compliance.py",
+          "tests/test_route_contract.py",
+          "tests/test_route_contract_wiring.py",
+          "tests/test_route_metadata.py",
+          "tests/test_route_options.py",
+          "tests/test_run_progress.py",
+          "tests/test_runtime.py",
+          "tests/test_runtime_evidence_diagnostics.py",
+          "tests/test_runtime_logging.py",
+          "tests/test_safety_fail_closed.py",
+          "tests/test_sanctuary.py",
+          "tests/test_scaled_template_matching.py",
+          "tests/test_shop_refresh_resume.py",
+          "tests/test_shop_refresh_runner.py"
+        ],
+        [
+          "tests/test_epic7_fodder.py",
+          "tests/test_epic7_penguin_purchase.py",
+          "tests/test_epic7_pre_battle.py",
+          "tests/test_epic7_side_story_boss.py",
+          "tests/test_epic7_side_story_boss_ladder.py",
+          "tests/test_epic7_side_story_countdown.py",
+          "tests/test_epic7_side_story_outpost.py",
+          "tests/test_epic7_side_story_resume.py"
+        ]
+      ]
+    },
+    {
+      "index": 12,
+      "seconds": 14.66,
+      "tree_peak_mib": 366.4,
+      "files": [
+        [
+          "tests/test_hotkey.py",
+          "tests/test_knights_donation_pc.py",
+          "tests/test_knights_donation_resume.py",
+          "tests/test_knights_support_digits.py",
+          "tests/test_lobby_spectator.py",
+          "tests/test_main_story.py",
+          "tests/test_manual_stop_propagation.py",
+          "tests/test_matcher.py",
+          "tests/test_modes.py",
+          "tests/test_navigation_plans.py",
+          "tests/test_new_decision.py",
+          "tests/test_offline_probe.py",
+          "tests/test_onboarding.py",
+          "tests/test_packaging_build_gate.py",
+          "tests/test_packaging_entry.py",
+          "tests/test_pc_live_precondition.py",
+          "tests/test_pc_window.py",
+          "tests/test_pc_window_background.py",
+          "tests/test_penguin_purchase.py",
+          "tests/test_pet_adoption.py"
+        ],
+        [
+          "tests/test_story_runner.py"
+        ]
+      ]
+    },
+    {
+      "index": 13,
+      "seconds": 14.59,
+      "tree_peak_mib": 330.1,
+      "files": [
+        [
+          "tests/test_story_resume.py"
+        ],
+        [
+          "tests/test_knights_donation.py"
+        ]
+      ]
+    },
+    {
+      "index": 14,
+      "seconds": 13.0,
+      "tree_peak_mib": 360.0,
+      "files": [
+        [
+          "tests/test_arena_resume.py"
+        ],
+        [
+          "tests/test_story_cutscene.py",
+          "tests/test_story_evidence.py",
+          "tests/test_story_team_configure.py",
+          "tests/test_supervisor.py",
+          "tests/test_survivor_choice.py",
+          "tests/test_survivor_evidence.py",
+          "tests/test_survivor_runner.py",
+          "tests/test_template_paths.py",
+          "tests/test_ticket_exhaustion.py",
+          "tests/test_tower_evidence.py",
+          "tests/test_transition_contracts.py",
+          "tests/test_triage_report.py",
+          "tests/test_ui_copy_style.py",
+          "tests/test_unknown_popup_fallback.py",
+          "tests/test_unknown_screen.py",
+          "tests/test_unknown_screen_runners.py",
+          "tests/test_update_check.py",
+          "tests/test_visual_evidence.py",
+          "tests/test_window_capture.py",
+          "tests/test_world_boss_evidence.py"
+        ]
+      ]
+    },
+    {
+      "index": 15,
+      "seconds": 12.24,
+      "tree_peak_mib": 292.6,
+      "files": [
+        [
+          "tests/test_expedition_resume.py"
+        ],
+        [
+          "tests/test_epic7_story.py"
+        ]
+      ]
+    },
+    {
+      "index": 16,
+      "seconds": 10.51,
+      "tree_peak_mib": 352.6,
+      "files": [
+        [
+          "tests/test_global_popups.py"
+        ],
+        [
+          "tests/test_tower_resume.py"
+        ]
+      ]
+    },
+    {
+      "index": 17,
+      "seconds": 6.86,
+      "tree_peak_mib": 191.8,
+      "files": [
+        [
+          "tests/test_shop_refresh_evidence.py"
+        ],
+        [
+          "tests/test_status_doc.py"
+        ]
+      ]
+    },
+    {
+      "index": 18,
+      "seconds": 7.72,
+      "tree_peak_mib": 263.1,
+      "files": [
+        [
+          "tests/test_world_boss_resume.py"
+        ],
+        [
+          "tests/test_community_pages.py"
+        ]
+      ]
+    },
+    {
+      "index": 19,
+      "seconds": 6.01,
+      "tree_peak_mib": 279.9,
+      "files": [
+        [
+          "tests/test_epic7_side_story_chain.py"
+        ],
+        [
+          "tests/test_story_star.py"
+        ]
+      ]
+    },
+    {
+      "index": 20,
+      "seconds": 5.74,
+      "tree_peak_mib": 122.1,
+      "files": [
+        [
+          "tests/test_global_popups_pc.py"
+        ]
+      ]
+    }
+  ]
+}

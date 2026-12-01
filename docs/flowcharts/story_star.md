@@ -1,0 +1,42 @@
+# 主线补星（暂缓）
+
+[流程总览](README.md) · [公共业务流程](common.md) · [现状与验收](../STATUS.md)
+
+遍历第6时代及 Episode 1–5，尝试补未满星的小节。当前暂缓，不代表已开放使用。
+
+## 业务流程
+
+```mermaid
+flowchart TD
+    A([进入主线章节列表]) --> B[检查当前篇章]
+    B --> C{篇章满星?}
+    C -->|是| D[切换下一篇章]
+    C -->|否| E[打开小节列表]
+    E --> F{小节满星或达到尝试上限?}
+    F -->|是| G[检查下一小节]
+    F -->|否| H[进入小节并准备战斗]
+    H --> I[[公共战斗监督]]
+    I --> J[处理结算并重新检查星数]
+    J --> E
+    G --> K{小节列表已扫完?}
+    K -->|否| E
+    K -->|是| D
+    D --> L{所有目标篇章已扫完?}
+    L -->|否| B
+    L -->|是| M[[公共回大厅]]
+    M --> N([结束])
+```
+
+公共流程引用：[战斗监督](common.md#战斗监督) / [生命之叶补充](common.md#生命之叶补充) / [返回大厅](common.md#返回大厅)。
+
+## 业务边界与审查提示
+
+体力不足按补充预算处理，无法继续时结束。达到小节尝试上限不等于补满星；整个路线仍处于暂缓状态。
+
+## 源码依据
+
+- [games/epic7/story_star.py](../../games/epic7/story_star.py#L692-L895)
+- [games/epic7/story_star.py](../../games/epic7/story_star.py#L442-L475)
+- [games/epic7/story_star.py](../../games/epic7/story_star.py#L1120-L1139)
+
+基于 [`638bea9`](https://github.com/Kangkangnice/epic7-arky-assistant/commit/638bea9844430dfb1e878653efdb2873a5b3457a) 的主要业务分支静态梳理；不等于实机验收。

@@ -1,0 +1,39 @@
+# 企鹅购买
+
+[流程总览](README.md) · [公共业务流程](common.md) · [现状与验收](../STATUS.md)
+
+从精灵之森成长祭坛进入企鹅巢穴，每轮固定购买50只。
+
+## 业务流程
+
+```mermaid
+flowchart TD
+    A([进入圣域精灵之森]) --> B[打开成长祭坛及企鹅巢穴]
+    B --> C[打开数量弹窗]
+    C --> D{报价符合预期?}
+    D -->|否| X([停止购买])
+    D -->|是| E{数量为50只?}
+    E -->|否| F[点击最多并核对数量]
+    F -->|达到50| E
+    F -->|仍不足且不再重试| X
+    E -->|是| G[提交一次购买]
+    G -->|红叶不足| X
+    G -->|成长完成| H[关闭完成弹窗并计一轮]
+    H --> I{达到目标轮数?}
+    I -->|否| B
+    I -->|是| J[[公共回大厅]]
+    J --> K([结束])
+```
+
+公共流程引用：[返回大厅](common.md#返回大厅)。
+
+## 业务边界与审查提示
+
+不购买零散数量；单轮固定50只。报价不符或数量不能达到50时停止购买。异常停止后的通用收尾按任务入口规则处理。
+
+## 源码依据
+
+- [games/epic7/penguin_purchase.py](../../games/epic7/penguin_purchase.py#L80-L157)
+- [games/epic7/penguin_purchase.py](../../games/epic7/penguin_purchase.py#L469-L491)
+
+基于 [`638bea9`](https://github.com/Kangkangnice/epic7-arky-assistant/commit/638bea9844430dfb1e878653efdb2873a5b3457a) 的主要业务分支静态梳理；不等于实机验收。

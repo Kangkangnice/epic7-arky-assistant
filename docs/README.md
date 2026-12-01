@@ -10,6 +10,19 @@
 4. **故障排查**。从玩家看到的症状查怎么处理和反馈。[故障排查](TROUBLESHOOTING.md)
 5. **QQ 消息通知**。配置自己的 QQ 机器人接收任务结果。[QQ 消息通知配置教程](QQ_NOTIFICATION.md)
 
+
+### 游戏业务流程图
+
+[流程总览](flowcharts/README.md) · [公共业务流程](flowcharts/common.md) · [审阅发现与待确认](flowcharts/review.md)
+
+每日：[竞技场](flowcharts/arena.md) · [刷书签](flowcharts/shop_refresh.md) · [社区签到（国服）](flowcharts/community.md) · [世界首领战](flowcharts/world_boss.md) · [骑士团捐赠](flowcharts/knights_donation.md) · [迷宫强化石](flowcharts/labyrinth_stone.md) · [圣域收菜](flowcharts/sanctuary.md) · [成就领取](flowcharts/achievement.md) · [宠物领养](flowcharts/pet_adoption.md)
+
+按需：[主线](flowcharts/story.md) · [狗粮](flowcharts/fodder.md) · [支线故事](flowcharts/side_story.md) · [英雄合成](flowcharts/hero_synthesis.md) · [月光剧场](flowcharts/moonlight_theater.md) · [企鹅购买](flowcharts/penguin_purchase.md) · [装备制作](flowcharts/craft_equipment.md) · [主线补星（暂缓）](flowcharts/story_star.md)
+
+赛季：[远征](flowcharts/expedition.md) · [月塔](flowcharts/tower.md)
+
+活动：[活动小游戏（已结束）](flowcharts/survivor.md) · [活动剧情](flowcharts/activity_story.md)
+
 ## 第二部分 项目如何管理与验收
 
 1. **项目治理**。看谁定范围和优先级、谁审核和放行、每类资料应该写到哪里。[项目治理](../GOVERNANCE.md)

@@ -1,0 +1,34 @@
+# 圣域收菜
+
+[流程总览](README.md) · [公共业务流程](common.md) · [现状与验收](../STATUS.md)
+
+进入圣域精灵之森，先领取可领资源，再尝试照料。
+
+## 业务流程
+
+```mermaid
+flowchart TD
+    A([进入圣域]) --> B[进入精灵之森]
+    B --> C{有可领取的资源?}
+    C -->|有| D[领取第一项可领资源]
+    D --> E[关闭领取完成弹窗]
+    E --> B
+    C -->|没有| F{可以照料?}
+    F -->|是| G[执行照料]
+    G --> B
+    F -->|否| H[确认三行倒计时]
+    H --> I[[公共回大厅]]
+    I --> J([结束])
+```
+
+公共流程引用：[返回大厅](common.md#返回大厅)。
+
+## 业务边界与审查提示
+
+领取优先于照料；并非收取圣域所有建筑资源。
+
+## 源码依据
+
+- [games/epic7/sanctuary.py](../../games/epic7/sanctuary.py#L326-L400)
+
+基于 [`638bea9`](https://github.com/Kangkangnice/epic7-arky-assistant/commit/638bea9844430dfb1e878653efdb2873a5b3457a) 的主要业务分支静态梳理；不等于实机验收。

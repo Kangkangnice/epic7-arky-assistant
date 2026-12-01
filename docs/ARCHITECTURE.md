@@ -44,7 +44,7 @@ auto_game_unified/
 │  ├─ autoclicker.py        # 固定点连点器（「实用工具」页；与路线无关，不认画面）
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
-│  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（新增模拟器零改动）
+│  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（不按品牌分叉，兼容范围需验收）
 │  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）
@@ -66,7 +66,7 @@ auto_game_unified/
 │  ├─ daily_tasks.py        # 每日连打的**编排**（不是一条路线，不占 --mode）
 │  ├─ modes.py              # 模式注册、默认状态、构建器、准入表态
 │  ├─ evidence/             # 各路线视觉证据：模板、区域、阈值和页面组合
-│  └─ templates/            # 线上识别使用的局部模板（pc/ 子目录是平台覆盖）
+│  └─ templates/            # 正常双端共享模板（pc/ 仅供历史覆盖回放）
 ├─ desktop/                 # 与界面无关的业务层：控制器、路线文案、会话、worker、预检
 ├─ desktop_qt/              # 桌面界面（Qt / Fluent，**唯一交互入口**）
 ├─ tools/                   # 现状页生成、门禁检查、采图、打包、文档体检等开发工具

@@ -1,17 +1,10 @@
-"""模拟器窗口：统一 ADB 后端，不认品牌。
+"""模拟器窗口：通过标准 ADB 发现、抓图和输入，不按模拟器品牌分叉。
 
-## 一个后端适配所有安卓模拟器（2026-11-21 定案）
-
-雷电、MuMu、夜神、BlueStacks……底层都是安卓，都讲标准 ADB。这里只有一条通道：
-用 ADB 找出「正在跑第七史诗的那个设备」，抓图与输入全走 ADB。**代码里没有模拟器品牌
-的概念** —— 新增任何模拟器都无需改代码，只要它是标准 ADB 的安卓模拟器。
-
-对外接口（``capture / click / swipe / wake / back / activate / process_id /
-ensure_input_channel / set_event_sink``）与改造前完全一致，上层（Runtime、导航、各路线、
-竖屏通道、预检）一行都不用改。
-
-画布与坐标沿用历史基准：抓 1920x1080 渲染帧，合成 1982x1132 画布（顶栏 52px 黑边），
-点击时减掉这 52px。这样全库模板、判据、坐标都不用动。
+实际使用要求 ADB 可发现、唯一运行中的国服游戏实例及符合路线的画面与输入口径；
+兼容和放行范围以 docs/STATUS.md 与用户手册为准。
+对上层提供 capture / click / swipe / wake / back / activate / process_id /
+ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982x1132 基准画布，
+顶部 52px 黑边；输入按同一坐标换算。竖屏由 PortraitChannel 处理。
 """
 
 from __future__ import annotations
@@ -69,7 +62,7 @@ class WindowViewport:
 
 
 class Epic7Window:
-    """所有安卓模拟器的统一窗口对象（ADB 通道）。
+    """使用 ADB 的模拟器窗口对象。
 
     找设备、抓图、点击全走 ADB；不读窗口标题、不看进程名、不碰私有控制台。
     """

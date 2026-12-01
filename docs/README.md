@@ -11,17 +11,9 @@
 5. **QQ 消息通知**。配置自己的 QQ 机器人接收任务结果。[QQ 消息通知配置教程](QQ_NOTIFICATION.md)
 
 
-### 游戏业务流程图
+### 游戏任务详解
 
-[流程总览](flowcharts/README.md) · [公共业务流程](flowcharts/common.md) · [审阅发现与待确认](flowcharts/review.md)
-
-每日：[竞技场](flowcharts/arena.md) · [刷书签](flowcharts/shop_refresh.md) · [社区签到（国服）](flowcharts/community.md) · [世界首领战](flowcharts/world_boss.md) · [骑士团捐赠](flowcharts/knights_donation.md) · [迷宫强化石](flowcharts/labyrinth_stone.md) · [圣域收菜](flowcharts/sanctuary.md) · [成就领取](flowcharts/achievement.md) · [宠物领养](flowcharts/pet_adoption.md)
-
-按需：[主线](flowcharts/story.md) · [狗粮](flowcharts/fodder.md) · [支线故事](flowcharts/side_story.md) · [英雄合成](flowcharts/hero_synthesis.md) · [月光剧场](flowcharts/moonlight_theater.md) · [企鹅购买](flowcharts/penguin_purchase.md) · [装备制作](flowcharts/craft_equipment.md) · [主线补星（暂缓）](flowcharts/story_star.md)
-
-赛季：[远征](flowcharts/expedition.md) · [月塔](flowcharts/tower.md)
-
-活动：[活动小游戏（已结束）](flowcharts/survivor.md) · [活动剧情](flowcharts/activity_story.md)
+[按任务查看游戏逻辑与流程图](flowcharts/README.md) · [公共业务流程](flowcharts/common.md)。每条路线的游戏逻辑与技术开发共用一份现行手册，玩家阅读第一部分即可。
 
 ## 第二部分 项目如何管理与验收
 
@@ -53,7 +45,7 @@
 
 ### 二、每条路线怎么维护
 
-从第一行顺读，核对业务流程、页面判据、资源边界和收尾。短路线的入口、分支和终点集中写在路线终点页。
+每条路线只维护一份手册：第一部分「游戏逻辑」面向玩家与业务评审；第二部分「技术开发」面向开发者与 Agent。流程图、业务规则和技术约束在同一份手册原地更新；待验事项见 TODO，历史过程由 Git / PR 记录。
 
 | 路线 | 专项手册 |
 |---|---|
@@ -61,13 +53,13 @@
 | 竞技场 | [竞技场](maintenance/arena.md) |
 | 远征 | [远征](maintenance/expedition.md) |
 | 月塔 | [月塔](maintenance/tower.md) |
-| 狗粮 | [狗粮路线规则](maintenance/route_finish_points.md#狗粮) |
+| 狗粮 | [狗粮路线规则](maintenance/fodder.md) |
 | 英雄合成 | [英雄合成](maintenance/hero_synthesis.md) |
 | 支线故事 | [支线故事](maintenance/side_story.md) |
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |
-| 活动（已结束） | [活动小游戏路线规则](maintenance/route_finish_points.md#活动小游戏) |
-| 活动剧情 | [活动剧情路线规则](maintenance/route_finish_points.md#活动剧情) |
-| 世界首领战 | [世界首领战路线规则](maintenance/route_finish_points.md#世界首领战) |
+| 活动（已结束） | [活动小游戏路线规则](maintenance/survivor.md) |
+| 活动剧情 | [活动剧情路线规则](maintenance/activity_story.md) |
+| 世界首领战 | [世界首领战路线规则](maintenance/world_boss.md) |
 | 月光剧场 | [月光剧场](maintenance/moonlight_theater.md) |
 | 骑士团捐赠 | [骑士团捐赠](maintenance/knights_donation.md) |
 | 迷宫强化石 | [迷宫强化石](maintenance/labyrinth_stone.md) |

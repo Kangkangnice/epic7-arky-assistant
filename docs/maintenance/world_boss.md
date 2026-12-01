@@ -1,0 +1,80 @@
+# 世界首领战
+
+[任务总览](../flowcharts/README.md) · [现状速查](../STATUS.md) · [使用手册](../USER_GUIDE.md)
+
+## 一、游戏逻辑
+
+
+### 功能简介
+
+挑战骑士团世界首领并领取奖励。
+
+
+### 业务流程图
+
+![业务流程图](../flowcharts/assets/world_boss.svg)
+
+[放大查看](../flowcharts/assets/world_boss.svg)
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
+
+```mermaid
+%%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
+flowchart TD
+    A(["进入骑士团世界首领战"]) --> B["① 检查每周宝箱"]
+    B --> C{"可领取宝箱?"}
+    C -->|是| D["领取宝箱"]
+    D --> R4(["返回 ①"])
+    C -->|否| E{"还有出战次数且可以挑战？"}
+    E -->|否| Z[["返回大厅"]]
+    E -->|是| F["组成战斗队伍"]
+    F --> G["开始战斗"]
+    G --> H[["自动战斗流程"]]
+    H --> I["战斗结算"]
+    I --> J["领取奖励并确认结算"]
+    J --> K{"达到设定场次？"}
+    K -->|否| R13(["返回 ①"])
+    K -->|是| Z
+    Z --> L(["结束"])
+```
+
+</details>
+
+公共流程引用：[自动战斗流程](../flowcharts/common.md#战斗监督) / [返回大厅](../flowcharts/common.md#返回大厅)。
+
+### 业务规则
+
+- 先领取主页可领的每周宝箱，再看当日剩余出战次数；无次数或未开放时结束。固定目标2次，实际按剩余次数执行。
+- 进入组成战斗队伍，队伍未配置时自动配置，开始战斗，全部开启等级奖励宝箱并确认结算。
+
+平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+
+## 二、技术开发
+
+
+### 页面识别与执行契约
+
+- 主页「管理辅助队伍」或次数0/2、无法读数时选择队伍变灰用于资源类结束；宝箱检查优先于次数。
+- 辅助队伍页点组成战斗队伍；配置页以三队槽位确实填上英雄判断是否需要自动配置，不能只看按钮颜色。结果页先打开等级奖励，再确认回主页。共享战斗监督接管，路线负责奖励与计数。
+
+
+### 安全约束
+
+- 无剩余次数不继续点选择队伍；未识别页面按通用故障规则停止。
+
+遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
+
+
+
+### 验收证据
+
+次数耗尽退出已有验证；有剩余次数的完整出战、领奖及收尾仍待当前候选实机复验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+
+### 源码与回归
+
+[games/epic7/evidence/world_boss.py](../../games/epic7/evidence/world_boss.py) · [games/epic7/world_boss.py](../../games/epic7/world_boss.py) · [tests/test_world_boss_evidence.py](../../tests/test_world_boss_evidence.py) · [tests/test_world_boss_resume.py](../../tests/test_world_boss_resume.py) · [tests/test_world_boss_runner.py](../../tests/test_world_boss_runner.py)
+
+- [games/epic7/world_boss.py](../../games/epic7/world_boss.py#L1155-L1333)
+- [games/epic7/world_boss.py](../../games/epic7/world_boss.py#L1576-L1625)
+

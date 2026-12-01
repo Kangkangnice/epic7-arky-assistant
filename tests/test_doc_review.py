@@ -259,15 +259,11 @@ def test_scenario_detection_ignores_doc_only_changes() -> None:
     assert doc_review.scenario_for(["tests/test_arena.py"]) is None
 
 
-def test_route_manual_template_has_six_sections() -> None:
-    """手册六节是模板本身，别悄悄增删。"""
+def test_route_manual_template_has_two_sections() -> None:
+    """手册两部分是模板本身，别悄悄增删。"""
     assert doc_review.ROUTE_MANUAL_SECTIONS == (
-        "这条路线在游戏里干什么",
-        "页面链路",
-        "判据为什么这么设计",
-        "危险边界",
-        "现行事实",
-        "已知缺口",
+        "一、游戏逻辑",
+        "二、技术开发",
     )
 
 

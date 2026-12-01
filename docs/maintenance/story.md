@@ -1,63 +1,83 @@
-# 主线 story · 业务契约
+# 主线
 
-> 本页只写**现行结论**：这条路线干什么、页面怎么走、判据为什么这么设计、危险边界在哪。
-> 路线可用范围、接力和验收状态见[现状速查](../STATUS.md)。具体判据见本手册与实现。
-> 历史事故过程、实跑时间线、取证脚本留在 git 历史与 `.workbuddy/memory/`，不在本页维护。
-> 开工读什么、改完更新哪节：`python -m auto_game_unified.tools.doc_review --scenario fix-bug`。
+[任务总览](../flowcharts/README.md) · [现状速查](../STATUS.md) · [使用手册](../USER_GUIDE.md)
 
-## 这条路线在游戏里干什么
+## 一、游戏逻辑
 
-推进剧情关卡：从大厅进主线、选关卡和队伍、打完结算，自动进下一关，**一直推到体力见底**才回大厅（次数不再由用户填写，界面上显示「自动执行」；2026-11-29 起）。战前剧情可以跳过，战斗走自动，每打一关消耗行动力（体力），见底会弹「行动力不足」。**主线只做纯粹推图**：进剧情 → 战斗 → 结算 → 下一关，如此循环。「循环刷已推完的旧关卡」不在主线范围内、后续单独做；主线**不识别、不处理**「无法前往下一个关卡」那一页。
+<a id="这条路线在游戏里干什么"></a>
+### 功能简介
 
-## 页面链路
+自动推进主线剧情和关卡，使用玩家预设队伍。
 
+<a id="页面链路"></a>
+### 业务流程图
+
+![业务流程图](../flowcharts/assets/story.svg)
+
+[放大查看](../flowcharts/assets/story.svg)
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
+
+```mermaid
+%%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
+flowchart TD
+    A(["进入主线或从当前进度继续"]) --> B{"① 当前是剧情还是战斗？"}
+    B -->|剧情| C["推进剧情"]
+    B -->|战斗| D["② 准备战斗"]
+    D --> E{"体力不足?"}
+    E -->|是| F[["资源补充流程"]]
+    F -->|可继续| R6(["返回 ②"])
+    F -->|不再补充| Z["停止推进"]
+    E -->|否| G["开始普通战斗"]
+    G --> H[["自动战斗流程"]]
+    H --> I{"战斗失败?"}
+    I -->|是| Z
+    I -->|否| J["战斗结算及领取奖励"]
+    C --> K["继续下一关或剧情"]
+    J --> K
+    K --> R15(["返回 ①"])
+    Z --> L[["返回大厅"]]
+    L --> M(["结束"])
 ```
-大厅 → 主线入口 → 关卡入口 → 助手选择 → 队伍准备 →（战前剧情 跳过 ⇄ 跳过确认）→ 战斗
-     → 结算确认 → 通关提示 → 下一关入口 → …（回到关卡入口，继续下一关）```
 
-- 战果链的点击可能接「战后过场」，跳完落到哪页取决于这一下战斗打没打完：打完给战果、没打完回战斗中、纯剧情回剧情播放。
-- 正常推图回路不会遇到「无法前往下一个关卡」页——那一页只在重复打已推完的旧关卡时出现，不属于主线。
-- 陌生的模态通知窗由**全局弹窗守卫**处理，不是主线状态机里的页面（理由见下节）。
+</details>
 
-## 判据为什么这么设计
+公共流程引用：[自动战斗流程](../flowcharts/common.md#战斗监督) / [资源补充流程](../flowcharts/common.md#生命之叶补充) / [返回大厅](../flowcharts/common.md#返回大厅)。
 
-每条写的是「靠哪一维排除外观同类、语义不同的对象」，不是调阈值的经验值。
+### 业务规则
 
-- **主线不认「无法前往下一关」页（用户 2026-11-22 拍板）**：正常推图回路是「进剧情 → 战斗 → 结算 → 下一关」，不会遇到这一页。那一页只在重复打已推完的旧关卡时出现，属于「循环刷旧关」，不在主线范围内、后续单独做。因此主线的判据、模板、夹具里**都没有** `retry_stage`，`next_action` 里也没有对应的收工或点按钮分支。
-- **契约漏落点会把动作整个吞掉**：转场逻辑里，新页面既不在 `target_pages`、又不等于来源页 ⇒ 动作被丢成 `None`，什么都不点、干等到超时。分诊口诀：日志见「转场超时 + 当前已确认页面=X」，先查上一个动作的 `target_pages` 有没有 X——有才是真没转场，没有就是契约漏了，**补声明即可，别动判据和阈值**。
-- **跳过剧情不再穷举落点**：落点取决于战斗打没打完，穷举名单「加一格只挡今天这一格」已被证伪。改成结构性判据：页面离开来源页、且状态机算得出下一步 ⇒ 转场完成；**还停在原页一律不算**（fail-closed）。其它动作仍要求落点在名单里，见 [TRANSITION_CONTRACTS.md](../TRANSITION_CONTRACTS.md)。
-- **PC 差异靠白掩膜、不补图**：关键判据全是白掩膜找形状（`find_prepare_battle_button` / `find_watch_story_button` / `find_story_skip_button` / `find_battle_guide_dont_show`），掩膜抹平底图 ⇒ 换渲染方式几乎不影响，业务代码零改动；认不出时退回「右下角按钮布局」的几何判据。**别为了更稳补 PC 图或调阈值**，那会把「手动 / 自动」判反。
-- **低通口径被否决**：战力差距警告（「战斗指南」）双锚点要求同时命中，PC 上标题不过阈；换低通确实能过，但它丢掉颜色区分能力，月塔「战斗指南」的确认按钮会跟竞技场刷新的「确认」撞上（掩膜口径靠底色蓝 vs 绿分开，一模糊成两块白字）⇒ **拿排他余量换分数**，不能用。落法是自真机帧裁 PC 图，模拟器仍加载共享图，见 [PC_TEMPLATE_MIGRATION.md](../PC_TEMPLATE_MIGRATION.md)。
-- **「行动力不足」的购买按钮**：弹窗底部改成三颗按钮后购买被挤到中间，旧搜索框够不到它。修的是**共享几何**（搜索框左扩），不是给 PC 开小灶——老夹具里还是两颗按钮，说明是游戏 UI 改版，模拟器同样会遇到。
-- **模态弹窗盖在结算页上**：「给予协助的朋友」压着时，底下「确认」按钮仍露着并命中 ⇒ 页面判定看着正常、真点下去却打在弹窗死区，表现是「认得出这页、就是点不动」。这类**只能靠守卫先吃掉弹窗，别去调页面判据**。
-- **全局通知窗（支线故事通知 / 获得奖励 / 解锁缘分 …）**：正文、插画、奖励图标、角色名每次都变 ⇒ 只锚固定标题 + 底部「点击关闭」，**两锚点同时命中才算**（「点击关闭」是通用控件，单锚会在别的领奖弹窗误命中）。标题是排他判据、只裁固定字；OK / 关闭只给点击点、单独绝不参与判定，缺一返回 `None` 不动手。守卫挂在 `runtime.capture` 上、每帧都过（含等待转场），放全局任何路线撞上都能自愈，放进单条路线其它路线照样卡住。
-- **「解锁缘分」走 PC 单独留口（用户 2026-11-07 拍板）**：「所有改动只能在 PC 里面，不能影响模拟器，不能改公共地方」。落地为 `games/epic7/global_popups_pc.py` + `templates/global/pc/`，`games/epic7/global_popups.py` 一个触点没动，`main.py` 只加一处 PC 分支注入：给 `_find_popup` 套包装，先问「是不是解锁缘分」，不是就原样交回，**继承**连续帧确认、点击预算与熔断，不另起第二套循环。图只在 `global/pc/`：模拟器回落不到 ⇒ 加载全 `None` ⇒ 误调用也原样返回。
-- **每局结算帧不再落盘（用户 2026-11-08 要求）**：旧做法每轮往 git 加一批全屏 PNG，是仓库变胖主因；现在只在认不出 / 超时 / 手动停止这类真故障时由 `Runtime.save_diagnostic` 存诊断帧。
+- 支持已识别的当前进度继续；剧情观看或跳过，进入关卡使用已有队伍，处理战斗和奖励后继续下一关。主线自然结束，不按固定关数反复刷已通关关卡。
+- 体力不足时按设置使用资源补充流程；不能补充或战斗失败时停止推进并按收尾规则返回大厅。
 
-⇒ 通用结论：**模板不含会变内容**（体力数字、角标、角色名、正文、奖励图标）；**判据要能证伪**（反例、双锚点缺一不认、把锚点塞回去反向护栏必须变红）；**陌生页要有逃生门**（守卫每帧自愈、认不出就安全停止留证，不猜着继续点）；**遮罩压上来先想它会不会反转判据**——补图只解决认不出，解决不了认出了错的结论。
+平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
 
-## 危险边界
+## 二、技术开发
 
-- **这条路线会花资源**：每打一关消耗行动力。体力见底弹「行动力不足」时，监督循环冻结背景点击、交还守卫处理，**不许连点「战斗开始」**。
-- 遇到认不出的页 → 安全停止留证，不猜着继续点。主线只推图，不猜「是不是该重打同一关」。
-- 认不出 / 超时 / 目标不对 → 安全停止留证，不猜着继续点，见 [TRANSITION_CONTRACTS.md](../TRANSITION_CONTRACTS.md)。
-- 轮次记账不许改成「看几帧灰 / 数红点」这类省事口径：主线按轮次记、同一屏只记一次。
-- 全局危险动作与拦截机制见 [SAFETY_MATRIX.md](../SAFETY_MATRIX.md) 第一节。
+<a id="判据为什么这么设计"></a>
+### 页面识别与执行契约
 
-## 现行事实（不写数字，链机器产出）
+- 跳过剧情的出口是离开来源页且状态机能计算下一步；其余动作仍需明确目标声明。主线不含 retry_stage 重打旧关的页面。
+- 白掩膜识别准备战斗、观看、跳过和战斗指南等；PC 差异按共享视觉规则验收，禁止低通损失颜色排他性。行动力购买搜索框覆盖三按钮布局。
+- 全局通知和遮罩先由守卫处理；标题与关闭点双锚，禁止点遮住的底页。PC 解锁缘分覆盖保持平台边界。正常结算不落全屏帧。
 
-- 路线可用范围、次数、接力和验收状态见[现状速查](../STATUS.md)。
-- 视觉证据与判据表：`games/epic7/evidence/story.py`；业务状态机：`games/epic7/story.py`。
-- 全局弹窗接触点与 PC 单独留口见 `games/epic7/global_popups.py`、
-  `games/epic7/global_popups_pc.py` 与 [ARCHITECTURE.md](../ARCHITECTURE.md)「全局弹窗守卫」，本页不写死类别数。
-- 抓帧重试预算在 `core/pc_window.py`，PC 分层回落见 `games/epic7/template_paths.py`；
-  回归看 `tests/test_epic7_story.py`、`tests/test_epic7_story_pc.py`、
-  `tests/test_global_popups.py`、`tests/test_global_popups_pc.py`（逐条看文件里的用例，不写条数）。
-- UI 改版怎么改（取证 → 换模板 → 区域 → 阈值 → 反例）见 [EXTENDING.md](../EXTENDING.md) 与
-  [TEMPLATE_CAPTURE.md](../TEMPLATE_CAPTURE.md)；**不许为了过单张截图降阈值**。
+<a id="危险边界"></a>
+### 安全约束
 
-## 已知缺口
+- 仅实际 start_mission 开战输入授予本轮开战确认权限，切换快速战斗、跳过、战斗指南及接手已有战斗均不授权；战前业务回退后由监督器实际执行 start_mission 时重新授权。
+- 自动战斗监督冻结体力弹窗下的背景点击；不连点开战，计数同屏仅一次。未确认章节终点不得宣称成功。
 
-本页不列缺口。所有待验证项、历史遗留与待拍板事项统一登记在
-[TODO.md](../TODO.md)「待验证 / 缺口登记」，按路线名可查；
-发现新缺口请直接补进 TODO，不要往本页加一节事故记录。
+遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
+
+
+<a id="现行事实不写数字链机器产出"></a>
+<a id="已知缺口"></a>
+### 验收证据
+
+章节终点、全局通知变体与当前候选多轮闭环待复验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+
+### 源码与回归
+
+[core/pc_window.py](../../core/pc_window.py) · [games/epic7/evidence/story.py](../../games/epic7/evidence/story.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/global_popups_pc.py](../../games/epic7/global_popups_pc.py) · [games/epic7/story.py](../../games/epic7/story.py) · [games/epic7/template_paths.py](../../games/epic7/template_paths.py) · [tests/test_epic7_story.py](../../tests/test_epic7_story.py) · [tests/test_epic7_story_pc.py](../../tests/test_epic7_story_pc.py) · [tests/test_global_popups.py](../../tests/test_global_popups.py) · [tests/test_global_popups_pc.py](../../tests/test_global_popups_pc.py) · [tests/test_story_cutscene.py](../../tests/test_story_cutscene.py) · [tests/test_story_evidence.py](../../tests/test_story_evidence.py) · [tests/test_story_resume.py](../../tests/test_story_resume.py) · [tests/test_story_runner.py](../../tests/test_story_runner.py) · [tests/test_story_team_configure.py](../../tests/test_story_team_configure.py)
+
+

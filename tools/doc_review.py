@@ -110,6 +110,10 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/pet_adoption.py", ("docs/maintenance/pet_adoption.md",)),
     ("games/epic7/penguin_purchase.py", ("docs/maintenance/penguin_purchase.md",)),
     ("games/epic7/craft_equipment.py", ("docs/maintenance/craft_equipment.md",)),
+    ("games/epic7/repeat.py", ("docs/maintenance/repeat.md",)),
+    ("games/epic7/world_boss.py", ("docs/maintenance/world_boss.md",)),
+    ("games/epic7/survivor.py", ("docs/maintenance/survivor.md",)),
+    ("games/epic7/activity_story.py", ("docs/maintenance/activity_story.md",)),
     ("games/epic7/", ("docs/STATUS.md",)),
     # PC 移植这条线（2026-11-08 补）：主文档自称「PC 结论唯一权威」，但此前
     # DOC_RULES 里 0 条指向它 —— 改了窗口层、补了 pc 图都不会提醒复审那份 666 行文档。
@@ -173,14 +177,10 @@ class Scenario:
     verify: str = ""
 
 
-#: 新增路线时手册必须有的六节。清单即模板，不再另建 _TEMPLATE.md。
+#: 新增路线时手册必须有的两部分。清单即模板，不再另建 _TEMPLATE.md。
 ROUTE_MANUAL_SECTIONS = (
-    "这条路线在游戏里干什么",
-    "页面链路",
-    "判据为什么这么设计",
-    "危险边界",
-    "现行事实",
-    "已知缺口",
+    "一、游戏逻辑",
+    "二、技术开发",
 )
 
 SCENARIOS: tuple[Scenario, ...] = (
@@ -196,13 +196,14 @@ SCENARIOS: tuple[Scenario, ...] = (
             DocStep("docs/EXTENDING.md", "4. 注册模式", "注册要填哪些字段、两道准入关；复用优先，别重造轮子"),
             DocStep("docs/TRANSITION_CONTRACTS.md", "基本原则", "判据可证伪、转场两帧确认的最低要求"),
             DocStep("docs/SAFETY_MATRIX.md", "一、危险动作", "这条路线会不会花资源、靠什么拦住误点"),
-            DocStep("docs/maintenance/<相近路线>.md", "判据为什么这么设计", "找一条同族路线照着抄结构"),
+            DocStep("docs/maintenance/<相近路线>.md", "页面识别与执行契约", "找一条同族路线照着抄结构"),
         ),
         update_after=(
             DocStep("docs/maintenance/<route>.md", ROUTE_MANUAL_SECTIONS[0],
-                    "按六节新建：" + " / ".join(ROUTE_MANUAL_SECTIONS)
-                    + "；次数、启动范围和验收状态统一引用现状页"),
+                    "按两部分新建：" + " / ".join(ROUTE_MANUAL_SECTIONS)
+                    + "；游戏逻辑含简介、业务流程图与规则，技术开发含页面识别与执行契约、安全约束、验收证据、源码与回归；次数、启动范围和验收状态统一引用现状页"),
             DocStep("docs/README.md", "二、每条路线怎么维护", "在开发者索引登记新手册"),
+            DocStep("docs/flowcharts/README.md", "", "登记玩家入口并同步生成 SVG"),
             DocStep("docs/STATUS.md", "", "重生成（禁手改）：python -m auto_game_unified.tools.gen_status"),
             DocStep("docs/ROUTE_CONTRACT.md", "", "新路线必须一次写全契约五项，不许进 CONTRACT_BACKLOG"),
             DocStep("docs/howto/route_acceptance.md", "",
@@ -227,14 +228,14 @@ SCENARIOS: tuple[Scenario, ...] = (
         read_first=(
             DocStep("docs/howto/route_change.md", "3. 从现场到交付",
                     "记录首个故障，先以现场反例让旧行为失败，再按受影响范围回归和验收"),
-            DocStep("docs/maintenance/<route>.md", "判据为什么这么设计", "先搞清当初靠哪一维排除外观同类"),
+            DocStep("docs/maintenance/<route>.md", "页面识别与执行契约", "先搞清当初靠哪一维排除外观同类"),
             DocStep("docs/STATUS.md", "一、路线总览", "确认这条路线的放行范围"),
             DocStep("docs/howto/route_change.md", "一次启动只有一个结论",
                     "改完先按五种结论归类；只读、零工作、部分完成、收尾失败各有口径"),
             DocStep("docs/TRANSITION_CONTRACTS.md", "结论门槛", "这次改动有没有触碰判据门槛"),
         ),
         update_after=(
-            DocStep("docs/maintenance/<route>.md", "判据为什么这么设计",
+            DocStep("docs/maintenance/<route>.md", "页面识别与执行契约",
                     "只有「为什么」变了才改；改完顺手删掉同一判据的旧结论"),
             DocStep("docs/howto/route_acceptance.md", "",
                     "按受影响的组合更新验收记录并核对证据"),
@@ -266,7 +267,7 @@ SCENARIOS: tuple[Scenario, ...] = (
             DocStep("docs/ARCHITECTURE.md", "目录职责", "新模块上榜；若改了公共层，补「分层边界」"),
             DocStep("docs/README.md", "一、按你要做的事找", "若新增了开发入口，补一行"),
             DocStep("docs/TRANSITION_CONTRACTS.md", "", "若改变了契约或结论门槛"),
-            DocStep("docs/maintenance/<受影响路线>.md", "判据为什么这么设计", "逐条路线改「为什么」，不写数字"),
+            DocStep("docs/maintenance/<受影响路线>.md", "页面识别与执行契约", "逐条路线改「为什么」，不写数字"),
         ),
         deposit=(
             "为什么引入这个机制 → docs/decisions/ 一条（回答当初为什么这么定）",

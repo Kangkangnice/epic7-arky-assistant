@@ -10,6 +10,11 @@
 4. **故障排查**。从玩家看到的症状查怎么处理和反馈。[故障排查](TROUBLESHOOTING.md)
 5. **QQ 消息通知**。配置自己的 QQ 机器人接收任务结果。[QQ 消息通知配置教程](QQ_NOTIFICATION.md)
 
+
+### 游戏任务详解
+
+[按任务查看游戏逻辑与流程图](flowcharts/README.md) · [公共业务流程](flowcharts/common.md)。每条路线的游戏逻辑与技术开发共用一份现行手册，玩家阅读第一部分即可。
+
 ## 第二部分 项目如何管理与验收
 
 1. **项目治理**。看谁定范围和优先级、谁审核和放行、每类资料应该写到哪里。[项目治理](../GOVERNANCE.md)
@@ -40,7 +45,7 @@
 
 ### 二、每条路线怎么维护
 
-从第一行顺读，核对业务流程、页面判据、资源边界和收尾。短路线的入口、分支和终点集中写在路线终点页。
+每条路线只维护一份手册：第一部分「游戏逻辑」面向玩家与业务评审；第二部分「技术开发」面向开发者与 Agent。流程图、业务规则和技术约束在同一份手册原地更新；待验事项见 TODO，历史过程由 Git / PR 记录。
 
 | 路线 | 专项手册 |
 |---|---|
@@ -48,13 +53,13 @@
 | 竞技场 | [竞技场](maintenance/arena.md) |
 | 远征 | [远征](maintenance/expedition.md) |
 | 月塔 | [月塔](maintenance/tower.md) |
-| 重复刷图 | [重复刷图路线规则](maintenance/route_finish_points.md#重复刷图) |
+| 重复刷图 | [重复刷图](maintenance/repeat.md) |
 | 英雄合成 | [英雄合成](maintenance/hero_synthesis.md) |
 | 支线故事 | [支线故事](maintenance/side_story.md) |
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |
-| 活动（已结束） | [活动小游戏路线规则](maintenance/route_finish_points.md#活动小游戏) |
-| 活动剧情 | [活动剧情路线规则](maintenance/route_finish_points.md#活动剧情) |
-| 世界首领战 | [世界首领战路线规则](maintenance/route_finish_points.md#世界首领战) |
+| 活动（已结束） | [活动小游戏路线规则](maintenance/survivor.md) |
+| 活动剧情 | [活动剧情路线规则](maintenance/activity_story.md) |
+| 世界首领战 | [世界首领战路线规则](maintenance/world_boss.md) |
 | 月光剧场 | [月光剧场](maintenance/moonlight_theater.md) |
 | 骑士团捐赠 | [骑士团捐赠](maintenance/knights_donation.md) |
 | 迷宫强化石 | [迷宫强化石](maintenance/labyrinth_stone.md) |

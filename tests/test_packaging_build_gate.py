@@ -27,7 +27,7 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
     (dist / build.APP_NAME / f"{build.APP_NAME}.exe").write_bytes(b"exe")
     build.DIST = dist
 
-    stale_zip = dist / "亚卡助手-免安装版-0.0.1.zip"
+    stale_zip = dist / "ArkyAssistant-v0.0.1-win-x64.zip"
     stale_installer = dist / "亚卡助手-安装版-0.0.1.exe"
     evidence = dist / "release-evidence" / "manifest.json"
     for path in (stale_zip, stale_installer, evidence):
@@ -39,7 +39,7 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
 
     assert build.main() == 0
 
-    assert (dist / "亚卡助手-免安装版-0.1.0.zip").is_file()
+    assert (dist / f"ArkyAssistant-v{build.product_version()}-win-x64.zip").is_file()
     assert not stale_zip.exists()
     assert not stale_installer.exists()
     assert evidence.read_bytes() == b"old"

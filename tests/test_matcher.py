@@ -376,6 +376,34 @@ class TemplateLoadingTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 load_template(os.path.join(folder, "missing.png"))
 
+    def test_reads_templates_under_a_non_ascii_path(self):
+        """装有中文目录（如 D:\\游戏\\…）时 cv2.imread 返回 None，必须按字节解码。"""
+        with tempfile.TemporaryDirectory() as folder:
+            directory = os.path.join(folder, "游戏")
+            os.makedirs(directory)
+            path = os.path.join(directory, "模板.png")
+            expected = np.full((4, 4, 3), 200, dtype=np.uint8)
+            ok, encoded = cv2.imencode(".png", expected)
+            self.assertTrue(ok)
+            encoded.tofile(path)
+
+            np.testing.assert_array_equal(expected, load_template(path))
+
+    def test_non_ascii_path_skips_imread_to_avoid_warnings(self):
+        """非 ASCII 路径直接按字节解码：先试 imread 会为每张模板打一行 OpenCV WARN。"""
+        with tempfile.TemporaryDirectory() as folder:
+            directory = os.path.join(folder, "游戏")
+            os.makedirs(directory)
+            path = os.path.join(directory, "模板.png")
+            expected = np.full((4, 4, 3), 200, dtype=np.uint8)
+            ok, encoded = cv2.imencode(".png", expected)
+            self.assertTrue(ok)
+            encoded.tofile(path)
+
+            with mock.patch.object(matcher.cv2, "imread") as imread:
+                np.testing.assert_array_equal(expected, load_template(path))
+            imread.assert_not_called()
+
 
 class MatchCacheTests(unittest.TestCase):
     """匹配结果缓存的护栏：它**只能**省时间，绝不能改变任何答案。

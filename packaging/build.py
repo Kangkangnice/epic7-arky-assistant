@@ -10,8 +10,8 @@
 产物都在 ``packaging/dist/``：
 
     ArkyAssistant/                                  目录版（双击里面的 exe 即用）
-    亚卡助手-免安装版-<版本>.zip                    整个目录打成压缩包
-    SHA256SUMS.txt                                  上面这些 zip 的校验值
+    ArkyAssistant-v<版本>-win-x64.zip               Windows x64 免安装包（唯一发行附件）
+    SHA256SUMS.txt                                  本地校验用；不再随 Release 上传（GitHub 自带摘要）
 
 每次构建成功后只保留最新一份 ZIP（和安装包）；上一次的版本会被清掉。
 这样 dist 里始终只有一个 ZIP，``verify_release.py`` 按缺省规则就能找到它。
@@ -152,7 +152,7 @@ def make_zip(version: str) -> Path:
     但 **Windows 资源管理器自带的「全部解压缩」不认 LZMA 的 zip**，
     用户得先装 7-Zip —— 那就不是「解压即用」了。2026-10-20 实测过两种压缩率。
     """
-    archive = DIST / f"亚卡助手-免安装版-{version}.zip"
+    archive = DIST / f"ArkyAssistant-v{version}-win-x64.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for item in sorted((DIST / APP_NAME).rglob("*")):
             if item.is_file():
@@ -172,7 +172,12 @@ def sha256(path: Path) -> str:
 #: 每次打包只保留最新一份：这两类产物按版本命名，不清就会在 dist 里逐版累积。
 #: ⚠️ 只按精确前缀匹配，不碰 ArkyAssistant/（每次重建）、SHA256SUMS.txt（覆盖写）、
 #: release-evidence/（发布验证证据，CI 要上传）。
-OLD_ARTIFACT_PATTERNS = ("亚卡助手-免安装版-*.zip", "亚卡助手-安装版-*.exe")
+OLD_ARTIFACT_PATTERNS = (
+    "ArkyAssistant-v*-win-x64.zip",
+    # 改名前的旧产物，留这一条把它一起清掉，避免 dist 里两套命名并存。
+    "亚卡助手-免安装版-*.zip",
+    "亚卡助手-安装版-*.exe",
+)
 
 
 def prune_old_artifacts(keep: set[Path]) -> None:

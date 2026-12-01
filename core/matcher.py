@@ -437,6 +437,17 @@ def best_match(
     return value
 
 
+def _imdecode_bytes(path: str) -> Optional[np.ndarray]:
+    """Windows 的 ``cv2.imread`` 走 ANSI 路径，中文安装目录会静默返回 None。"""
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+    except OSError:
+        return None
+    if data.size == 0:
+        return None
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
 def load_template(path: str) -> np.ndarray:
     """Load an image in RGB, matching PyAutoGUI screenshot arrays."""
     stamp: Optional[tuple[int, int]]
@@ -449,7 +460,14 @@ def load_template(path: str) -> np.ndarray:
         cached = _TEMPLATE_CACHE.get(path)
         if cached is not None and cached[0] == stamp:
             return cached[1]
-    image = cv2.imread(path, cv2.IMREAD_COLOR)
+    # 只有 ASCII 路径才走 imread：非 ASCII 路径在 Windows 下必然失败，而且每次
+    # 失败都会往 stderr 打一行 OpenCV WARN，中文安装目录会刷屏。
+    if stamp is None or not os.fspath(path).isascii():
+        image = _imdecode_bytes(path)
+    else:
+        image = cv2.imread(path, cv2.IMREAD_COLOR)
+        if image is None:
+            image = _imdecode_bytes(path)
     if image is None:
         raise FileNotFoundError(path)
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)

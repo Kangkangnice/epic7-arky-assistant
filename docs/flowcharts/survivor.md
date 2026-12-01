@@ -6,6 +6,15 @@
 
 ## 业务流程
 
+![活动小游戏（已结束）业务流程图](assets/survivor.svg)
+
+[单独打开矢量图（可放大）](assets/survivor.svg)
+
+圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
@@ -22,6 +31,8 @@ flowchart TD
     H -->|是| I(["停在活动内由玩家退出"])
     D -->|未知持续或超时| X(["停止并保留异常"])
 ```
+
+</details>
 
 带圈编号为循环接续点：遇到「返回 ①」等节点时，从图中相同编号处继续，不表示任务结束。
 

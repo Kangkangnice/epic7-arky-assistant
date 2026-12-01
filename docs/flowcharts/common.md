@@ -6,6 +6,15 @@
 
 ## 战斗监督
 
+![战斗监督业务流程图](assets/common-1.svg)
+
+[单独打开矢量图（可放大）](assets/common-1.svg)
+
+圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
+
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
@@ -23,6 +32,8 @@ flowchart TD
     F -->|异常或超时| X
 ```
 
+</details>
+
 带圈编号为循环接续点：遇到「返回 ①」等节点时，从图中相同编号处继续，不表示任务结束。
 
 
@@ -31,6 +42,15 @@ flowchart TD
 源码：[战斗监督](../../core/battle_supervisor.py#L156) · [普通运行器](../../games/epic7/runner_base.py#L146) · [事务运行器](../../games/epic7/transactional_runner_base.py#L394) · [战前模式识别](../../games/epic7/pre_battle.py)。
 
 ## 生命之叶补充
+
+![生命之叶补充业务流程图](assets/common-2.svg)
+
+[单独打开矢量图（可放大）](assets/common-2.svg)
+
+圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
@@ -47,10 +67,21 @@ flowchart TD
     G -->|不明| X(["按路线异常规则停止"])
 ```
 
+</details>
+
 
 共享的是预算和两段式选择；各路线负责自己的回执、记账与退出，不保证所有实现完全一致。源码：[共享预算及决策](../../games/epic7/stamina.py#L55)。
 
 ## 返回大厅
+
+![返回大厅业务流程图](assets/common-3.svg)
+
+[单独打开矢量图（可放大）](assets/common-3.svg)
+
+圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
@@ -65,12 +96,23 @@ flowchart TD
     E -->|恢复失败或停止| X(["记录收尾问题并<br/>保留已完成业务量"])
 ```
 
+</details>
+
 带圈编号为循环接续点：遇到「返回 ①」等节点时，从图中相同编号处继续，不表示任务结束。
 
 
 不是每条路线都回大厅；活动剧情、历史小游戏按各自约定留在活动内。回执不明、人工停止等分支不可盲目回大厅。源码：[公共回大厅](../../games/epic7/home_return.py) · [路线收尾声明](../../games/epic7/finish_home.py) · [任务入口](../../main.py) · [路线终点](../maintenance/route_finish_points.md)。
 
 ## 多任务编排
+
+![多任务编排业务流程图](assets/common-4.svg)
+
+[单独打开矢量图（可放大）](assets/common-4.svg)
+
+圆圈数字表示返回同号节点，B 编号表示转至对应接续点。
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
 
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
@@ -93,6 +135,8 @@ flowchart TD
     Z --> K(["整轮结束"])
     J --> K
 ```
+
+</details>
 
 带圈编号为循环接续点：遇到「返回 ①」等节点时，从图中相同编号处继续，不表示任务结束。
 

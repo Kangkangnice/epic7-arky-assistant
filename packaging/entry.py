@@ -116,6 +116,20 @@ def _self_check() -> int:
         detail += f"（跳过 {not_released} 条 PC 未放行路线）"
     record(not broken, "路线模板加载", detail if not broken else "；".join(broken))
 
+    # ⚠️ 必须真的把引擎建起来，不能只查 import / 文件存在：
+    # RapidOCR 的 config.yaml 与模型是 PyInstaller 不会自动收的包数据（没有 hook），
+    # 0.1.1 就是这样出了厂 —— 模块收进去了、数据没进去，于是**所有 OCR 路线**
+    # （刷书签、支线倒计时、竞技场积分、账号信息）一进入就
+    # ``FileExistsError: ...rapidocr_onnxruntime\config.yaml does not exist!``。
+    # 构造期就会读 config.yaml、按它加载模型，正好把「缺数据 / onnxruntime 坏了」一起验掉。
+    try:
+        from rapidocr_onnxruntime import RapidOCR
+
+        RapidOCR(det_limit_type="max", det_model_path=None)
+        record(True, "OCR 引擎", "RapidOCR 配置与模型可加载")
+    except Exception as error:  # noqa: BLE001 —— 报清缺的是哪一块
+        record(False, "OCR 引擎", f"{type(error).__name__}: {error}")
+
     def render(fail_count: int) -> str:
         return "\n".join(
             lines + [f"结果：{'通过' if fail_count == 0 else f'{fail_count} 项失败'}"]

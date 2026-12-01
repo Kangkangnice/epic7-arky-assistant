@@ -72,7 +72,7 @@ def _profile(route: str, template_root: Path):
     # Explicit seed profiles; expand from the caller audit, not guessed names.
     if route == "arena":
         from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
-        return build_arena_evidence(template_root / "arena")
+        return build_arena_evidence(template_root)
     if route == "world_boss":
         from auto_game_unified.games.epic7.evidence.world_boss import build_world_boss_evidence
         return build_world_boss_evidence(template_root / "world_boss")
@@ -96,22 +96,29 @@ def _variants(screen: np.ndarray, stress: bool):
             )
 
 
-def _candidate(atom, screen, template, strategy):
+def _candidate(atom, screen, template, strategy, trace=None):
     """Use the authoritative matcher. All strategies retain the original threshold."""
     def locate(mode, scale=1.0):
-        return matcher.find_best_template(
+        result = matcher.find_best_template(
             screen, template, region=atom.region,
             reference_size=atom.reference_size, mode=mode, template_scale=scale,
         )
+        if trace is not None:
+            trace.append({"mode": mode, "scale": scale, "match": None if result is None else asdict(result)})
+        return result
 
     if strategy.startswith("legacy_"):
         saved = matcher.ACTIVE_BACKEND
         try:
             matcher.set_active_backend(strategy.removeprefix("legacy_"))
-            return matcher.best_match_with_fallback(
+            result = matcher.best_match_with_fallback(
                 atom.key, screen, template, atom.threshold, region=atom.region,
                 reference_size=atom.reference_size, mode=atom.match_mode,
             )
+            if trace is not None:
+                trace.append({"mode": strategy, "scale": None if result is None else result.scale,
+                              "match": None if result is None else asdict(result)})
+            return result
         finally:
             matcher.set_active_backend(saved)
     first = locate(atom.match_mode)
@@ -224,9 +231,10 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                 for key, atom in profile.atoms.items():
                     item = templates.get(key)
                     match = None
+                    attempts = []
                     if item is not None:
                         try:
-                            match = _candidate(atom, image, item[0], strategy)
+                            match = _candidate(atom, image, item[0], strategy, attempts)
                         except (RuntimeError, cv2.error, ValueError) as exc:
                             errors.append({"case": case["id"], "atom": key,
                                            "origin": origin, "strategy": strategy,
@@ -246,7 +254,7 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                     atom_rows[key] = {
                         "expected": expected, "observed": observed, "outcome": outcome,
                         "template_sha256": None if item is None else item[1],
-                        "observation": asdict(observations[key]),
+                        "observation": asdict(observations[key]), "attempts": attempts,
                     }
                 # A missing observation is not proof that a forbidden overlay is absent.
                 # Do not evaluate page contracts from an incomplete evidence vector.
@@ -293,6 +301,8 @@ def main(argv=None) -> int:
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"comparisons={len(report['rows'])} call_sites={len(report['inventory'])} errors={len(report['errors'])}")
+    for row in report["summary"]:
+        print(json.dumps(row, ensure_ascii=True))
     # Candidate false positives are reported, not silently treated as a passing release.
     return 2 if report["errors"] else 0
 

@@ -79,3 +79,30 @@ def test_inventory_uses_ast_and_ignores_comments_and_strings(tmp_path):
 def test_manifest_path_cannot_escape_fixture_root(tmp_path):
     with pytest.raises(ValueError, match="escapes"):
         audit._inside(tmp_path, "../other.png")
+
+
+def test_seed_profiles_use_actual_shared_template_layout():
+    root = audit.ROOT / "games" / "epic7" / "templates"
+    for route in ("arena", "world_boss"):
+        profile = audit._profile(route, root)
+        assert profile.template_root is not None
+        missing = [
+            atom.template_path for atom in profile.atoms.values()
+            if atom.required and not (profile.template_root / atom.template_path).is_file()
+        ]
+        assert missing == []
+
+
+def test_candidate_trace_retains_strategy_scale_and_score():
+    rng = np.random.default_rng(9)
+    template = rng.integers(0, 256, (15, 17, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    screen[10:25, 20:37] = template
+    atom = AtomEvidence("example", "fake.png", (0, 0, 80, 60),
+                        0.9, reference_size=(80, 60))
+    trace = []
+    result = audit._candidate(atom, screen, template, "smooth_scale", trace)
+    assert result is not None
+    assert len(trace) == 1  # The native success must not pay for fallback.
+    assert trace[0]["mode"] == atom.match_mode
+    assert trace[0]["match"]["score"] >= 0.99

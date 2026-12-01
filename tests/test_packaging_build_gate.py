@@ -43,3 +43,15 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
     assert not stale_zip.exists()
     assert not stale_installer.exists()
     assert evidence.read_bytes() == b"old"
+
+
+def test_build_environment_uses_shared_requirement_file():
+    requirements = (REPO / "requirements-build.txt").read_text(encoding="utf-8")
+    lines = [line.strip() for line in requirements.splitlines() if line.strip() and not line.startswith("#")]
+    assert "-r requirements.txt" in lines
+    pins = [line for line in lines if line.lower().startswith("pyinstaller==")]
+    assert len(pins) == 1 and pins[0].split("==")[1]
+    workflow = (REPO / ".github/workflows/package-smoke.yml").read_text(encoding="utf-8")
+    assert '- "requirements-build.txt"' in workflow
+    assert "python -m pip install -r auto_game_unified/requirements-build.txt" in workflow
+    assert "pip install pyinstaller" not in workflow.lower()

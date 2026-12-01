@@ -87,7 +87,12 @@ gh pr create --base main --fill
 
 ## 打包（改动了打包配置才需要）
 
+在仓库根目录、与打包 CI 一致的独立 Windows x64 Python 环境中运行（解释器版本见
+[打包工作流](.github/workflows/package-smoke.yml)）。构建依赖与 CI 共用 `requirements-build.txt`，
+无需另行安装或升级 PyInstaller。常规开发测试使用前文的 Python 3.11 环境。
+
 ```powershell
+python -m pip install -r requirements-build.txt
 python packaging/build.py
 ```
 

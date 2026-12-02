@@ -509,3 +509,29 @@ def test_labyrinth_unarmed_dialog_only_cancels(
     assert len(backend_clicks) == 1
     assert machine.teleported is False
     assert machine.bought == 0
+
+
+@pytest.mark.parametrize("score", (None, float("nan"), float("inf"), float("-inf")))
+def test_missing_or_invalid_hero_rating_cannot_authorize_material_action(
+    template_root, backend, monkeypatch, score
+):
+    from auto_game_unified.games.epic7.hero_vision import SafetyClass
+
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
+    machine.filter_verified = True
+    frame = _rgb(HERO_FIXTURES / "list_reddot.png")
+    assert machine._classify_current_hero(frame) is SafetyClass.NON_SSS
+    monkeypatch.setattr(machine, "_rating_score", lambda _screen: score)
+    assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
+    assert machine.next_action(frame) is None
+    assert machine.next_action(frame) is None
+
+
+def test_missing_rating_match_is_not_a_zero_score(template_root, monkeypatch):
+    from auto_game_unified.games.epic7 import hero_vision
+
+    machine = HeroSynthStateMachine(build_hero_templates(template_root))
+    monkeypatch.setattr(hero_vision, "find_template", lambda *args, **kwargs: None)
+    assert machine._rating_score(_rgb(HERO_FIXTURES / "list_reddot.png")) is None

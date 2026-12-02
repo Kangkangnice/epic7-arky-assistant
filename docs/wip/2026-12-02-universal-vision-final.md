@@ -3,7 +3,7 @@ route: 跨端共享视觉引擎最终收口
 status: in-progress
 owner: ChatGPT（主开发）；维护者（业务授权与发布）
 started: 2026-12-02
-next_step: 运行 vision_baseline 种子评估，审核误匹配、缺失标签及调用点后扩展覆盖；检查 CI，再进入 P1。
+next_step: 核查 P1 当前提交的全量 CI；扩大真值与独立留出，定位已观察到的组合策略误匹配，继续公共引擎旁路。
 ---
 
 # 交接单：跨端共享视觉引擎最终收口实施方案
@@ -14,7 +14,7 @@ next_step: 运行 vision_baseline 种子评估，审核误匹配、缺失标签�
 
 ## 一、现在做到哪一步
 
-基线：main 的 `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`（PR #46）。实施分支：`feat/universal-vision-final-20261202`。已加入 P0 种子评估工具、显式真值清单与单元测试。未改生产代码；当前环境不能直接克隆仓库，完整 CI、真实图像基线及实机测试尚待执行。
+基线：main 的 `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`（PR #46）。实施分支：`feat/universal-vision-final-20261202`。P0 种子 CI（34a2cd0）已通过：9 个工具测试、455 组策略对照、183 个静态调用点，零执行错误；真实世界首领战 7 个标注负例中低通+尺度新增 1 个 FP，不能全局开启组合策略。P1 已加入评级缺失/非有限分数的失败关闭、正常入口及打包素材隔离护栏；本次变更的回归和全量 CI 尚待核查。实机验收未执行。
 
 基线事实及依据：
 
@@ -127,6 +127,9 @@ P0 优先建立评估基线，避免先改算法再用改后的输出当真值�
 | tests/fixtures/vision_baseline.json | 竞技场与世界首领战种子标签，从既有断言转录；未知来源不冒充 PC 或模拟器，留出组仅为起始验证，不代表完整独立留出。 |
 | tests/test_vision_baseline.py | 检查统计、路径边界、样本划分、确定性扰动、匹配阈值、真实共享模板路径和后端恢复。 |
 | .github/workflows/vision-baseline.yml | 独立 CI 评估种子真实帧和合成扰动、留存 JSON，候选结果不作为发布通过证明。 |
+| hero_vision.py / test_shared_pc_safety_gates.py | 缺失、NaN 或无限评级分数不得被当普通英雄；原有评级阈值不变，双端正常装配路径验证动作拒绝。 |
+| template_paths.py / main.py / desktop/preflight.py / packaging | 检查所有路径组件，拒绝生产树中的平台覆盖与离线回放目录，保留离线历史夹具。 |
+| test_template_paths.py | 覆盖大小写、嵌套和空目录以及允许的共享素材。 |
 
 - [ ] P0 基线及调用链/真值清单（种子工具和标签已编写；全量运行、真实调用链和完整标注尚待完成）
 - [ ] P1 已知风险回归与修复

@@ -20,6 +20,8 @@ from auto_game_unified.games.epic7.template_paths import (
     TemplateDir,
     resolve_template,
     resolve_template_dir,
+    forbidden_production_resources,
+    validate_production_resources,
 )
 
 
@@ -192,7 +194,7 @@ def test_real_template_root_has_no_pc_override_files():
     actual = {
         str(path.relative_to(REAL_ROOT)).replace("\\", "/")
         for path in REAL_ROOT.rglob("*")
-        if path.is_file() and path.parent.name == PC_SUBDIR
+        if PC_SUBDIR in (part.casefold() for part in path.relative_to(REAL_ROOT).parts)
     }
     assert actual == set()
 
@@ -204,3 +206,25 @@ def test_real_template_root_has_no_pc_override_files():
     assert pc / "story" / "stamina_popup.png" == (
         REAL_ROOT / "story" / "stamina_popup.png"
     )
+
+
+def test_production_resource_gate_rejects_nested_case_insensitive_directories(tmp_path):
+    import pytest
+
+    (tmp_path / "hero" / "PC" / "nested").mkdir(parents=True)
+    (tmp_path / "hero" / "PC" / "nested" / "example.png").write_bytes(b"legacy")
+    (tmp_path / "story" / "fixtures").mkdir(parents=True)
+    assert forbidden_production_resources(tmp_path) == [
+        "hero/PC", "hero/PC/nested", "hero/PC/nested/example.png", "story/fixtures"
+    ]
+    with pytest.raises(RuntimeError, match="PC"):
+        validate_production_resources(tmp_path)
+
+
+def test_production_resource_gate_keeps_shared_assets_and_external_fixtures(tmp_path):
+    root = tmp_path / "templates"
+    (root / "hero").mkdir(parents=True)
+    (root / "hero" / "rating_sss.png").write_bytes(b"shared")
+    (tmp_path / "tests" / "fixtures" / "epic7_hero_pc").mkdir(parents=True)
+    assert forbidden_production_resources(root) == []
+    validate_production_resources(root)

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from enum import Enum
+import math
 from typing import Optional
 
 import cv2
@@ -270,6 +271,8 @@ class HeroVisionMixin:
         #   0.55~0.90   ⇒ 像是有徽章但拿不准 ⇒ 未知（停下，不合成）
         #   < 0.55      ⇒ 没有徽章，按原有按钮饱和度逻辑判普通英雄
         score = self._rating_score(screen)
+        if score is None or not math.isfinite(score):
+            return SafetyClass.UNKNOWN
         if score >= self._threshold("rating_sss"):
             return SafetyClass.SSS
         if score >= 0.55:
@@ -283,7 +286,7 @@ class HeroVisionMixin:
             return SafetyClass.NON_SSS
         return SafetyClass.UNKNOWN
 
-    def _rating_score(self, screen: np.ndarray) -> float:
+    def _rating_score(self, screen: np.ndarray) -> float | None:
         """列表/刻印页上「满 SSS 徽章」的原始分数（不套阈值，供分档用）。
 
         只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
@@ -297,7 +300,7 @@ class HeroVisionMixin:
             reference_size=self._REFERENCE_SIZE,
             mode=MATCH_MODE_RAW,
         )
-        return 0.0 if match is None else float(match.score)
+        return None if match is None else float(match.score)
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红

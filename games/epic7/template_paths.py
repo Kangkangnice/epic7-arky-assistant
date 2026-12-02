@@ -147,3 +147,25 @@ def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
 def resolve_template(base, relative_path: str, backend: str = "emulator") -> Path:
     """按正常入口的策略解析单张模板。"""
     return Path(resolve_template_dir(base, backend) / relative_path)
+
+
+def forbidden_production_resources(root: Path) -> list[str]:
+    """Find forbidden platform or replay paths in a production resource tree.
+
+    Check all path components (including empty directories), case-insensitively
+    because Windows resolves resource names without case distinctions.
+    """
+    forbidden = {"pc", "fixtures", "manual_review"}
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if any(part.casefold() in forbidden for part in path.relative_to(root).parts)
+    )
+
+
+def validate_production_resources(root: Path) -> None:
+    violations = forbidden_production_resources(root)
+    if violations:
+        raise RuntimeError(
+            "生产模板目录含禁止的 PC 覆盖或离线回放素材：" + "；".join(violations)
+        )

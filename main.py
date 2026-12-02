@@ -41,7 +41,10 @@ from auto_game_unified.games.epic7.finish_home import _assert_finish_home_declar
 from auto_game_unified.games.epic7.public_flow_verification import (
     assert_public_flow_verification_declared,
 )
-from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import (
+    resolve_template_dir,
+    validate_production_resources,
+)
 from auto_game_unified.games.epic7.route_metadata import (
     assert_route_metadata_consistent,
 )
@@ -571,9 +574,9 @@ def run_mode(
     )
     # 路线、导航和全局弹窗从同一共享模板根取图。
     set_active_backend(window_backend)
-    template_root = resolve_template_dir(
-        ROOT / "games" / "epic7" / "templates", window_backend
-    )
+    production_root = ROOT / "games" / "epic7" / "templates"
+    validate_production_resources(production_root)
+    template_root = resolve_template_dir(production_root, window_backend)
     # 先把状态机建好：接力探针要用它的锚点去认画面（只认，不点）。
     machine: Any = spec.build_machine(template_root, start_state)
     navigator = None
@@ -972,9 +975,9 @@ def _build_daily_probe(
         stop_file=stop_file,
     )
     set_active_backend(window_backend)
-    template_root = resolve_template_dir(
-        ROOT / "games" / "epic7" / "templates", window_backend
-    )
+    production_root = ROOT / "games" / "epic7" / "templates"
+    validate_production_resources(production_root)
+    template_root = resolve_template_dir(production_root, window_backend)
     if template_root.shared_only:
         global_root = template_root / "global"
         navigation_root = template_root / "navigation"
@@ -1084,9 +1087,9 @@ def inspect_side_story_countdown(
     base = get_mode("side_story")
     # 入口带锁（支线还没解锁）⇒ 这趟读不到任何东西，直接给一句明确结论收工。
     # 由 ``daily_tasks._run_inspect`` 兜成「支线刷新倒计时：未读取（…）」，不影响整轮。
-    template_root = resolve_template_dir(
-        ROOT / "games" / "epic7" / "templates", window_backend
-    )
+    production_root = ROOT / "games" / "epic7" / "templates"
+    validate_production_resources(production_root)
+    template_root = resolve_template_dir(production_root, window_backend)
     probe_runtime, _ = _build_daily_probe(
         window_backend=window_backend, stop_file=stop_file
     )

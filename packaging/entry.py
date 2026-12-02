@@ -42,6 +42,7 @@ def _self_check() -> int:
         validate_route_templates,
     )
     from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
+    from auto_game_unified.games.epic7.template_paths import forbidden_production_resources
 
     # ⚠️ 这里**不许** import 界面模块来借一个常量：界面已经换成 Qt，导入它会
     # 把 PySide6 一起拉起来（慢，而且自检失败时会淹没真正的原因）。
@@ -79,6 +80,8 @@ def _self_check() -> int:
     if TEMPLATE_ROOT.is_dir():
         count = len(list(TEMPLATE_ROOT.rglob("*.png")))
         record(count > 0, "模板目录", f"{TEMPLATE_ROOT}（{count} 张）")
+        violations = forbidden_production_resources(TEMPLATE_ROOT)
+        record(not violations, "生产素材隔离", "；".join(violations) if violations else "无平台覆盖及回放目录")
     else:
         record(False, "模板目录", f"不存在：{TEMPLATE_ROOT}")
 
@@ -104,8 +107,8 @@ def _self_check() -> int:
                 not_released += 1
                 continue
             checked += 1
-            template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
             try:
+                template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
                 validate_route_templates(route.mode, template_dir)
             except Exception as error:  # noqa: BLE001 —— 报清是哪条路线加载不了
                 broken.append(f"{route.label}[{backend}]：{error}")

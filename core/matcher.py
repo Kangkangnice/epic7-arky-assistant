@@ -603,7 +603,7 @@ def scan_unique_template(
         )
 
     _, score, _, location = cv2.minMaxLoc(response)
-    best = result(score, location)
+    best = result(score, (int(location[0]), int(location[1])))
     if best.score < threshold:
         return CandidateScan(best)
     # Exclude candidates overlapping the winning rectangle. This treats
@@ -614,7 +614,10 @@ def scan_unique_template(
              max(0, x - width + 1):x + width] = -np.inf
     _, second_score, _, second_location = cv2.minMaxLoc(response)
     if np.isfinite(second_score) and second_score >= threshold:
-        return CandidateScan(best, result(second_score, second_location), "multiple_peaks")
+        return CandidateScan(
+            best, result(second_score, (int(second_location[0]), int(second_location[1]))),
+            "multiple_peaks",
+        )
     return CandidateScan(best)
 
 

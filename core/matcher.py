@@ -1,8 +1,10 @@
 import hashlib
 import os
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Iterator, Optional
 
 import cv2
 import numpy as np
@@ -236,7 +238,45 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 
 
 
+# The observer is scoped to the current execution context, not a process-wide
+# monkeypatch. It is deliberately inactive on the normal production path.
+MatchObserver = Callable[
+    [str, np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, Match | None], None
+]
+_MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar("match_observer", default=None)
+
+
+@contextmanager
+def observe_match_results(observer: MatchObserver) -> Iterator[None]:
+    """Install an offline observation sink; never substitute its result for an action."""
+    token = _MATCH_OBSERVER.set(observer)
+    try:
+        yield
+    finally:
+        _MATCH_OBSERVER.reset(token)
+
+
 def best_match_with_fallback(
+    name: str,
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+) -> Optional[Match]:
+    result = _legacy_best_match_with_fallback(
+        name, screen, template, threshold, region, reference_size, mode=mode,
+    )
+    observer = _MATCH_OBSERVER.get()
+    if observer is not None:
+        observer(name, screen, template, threshold, region, reference_size, mode, result)
+    return result
+
+
+def _legacy_best_match_with_fallback(
     name: str,
     screen: np.ndarray,
     template: np.ndarray,

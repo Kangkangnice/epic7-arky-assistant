@@ -272,8 +272,8 @@ def _build_arena(template_root: Path, state: str) -> ArenaStateMachine:
     return ArenaStateMachine(
         build_templates(template_root),
         initial_state=ArenaState(state),
-        # 平台差异的**唯一注入点**：模拟器传 False，状态机走 2026-11-07 之前的
-        # 原代码路径；PC 传 True，启用两处专属规则（判据顺序 + 页面名规范）。
+        # Compatibility metadata only; refresh overlay and page decisions are shared.
+        # Other remaining semantic branches are declared in the template bundle.
         pc_rules=is_pc(template_root),
     )
 

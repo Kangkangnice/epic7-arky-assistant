@@ -469,21 +469,16 @@ def _load_complete_close(template_dir) -> Optional[np.ndarray]:
 
 
 def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
-    """PC 主线的战败结算页判据：**复用月塔那张 ``tower/battle_failed.png``**。
+    """双端主线的战败结算页判据：**复用月塔那张 ``tower/battle_failed.png``**。
 
     月塔 2026-10-31 就为同一套「FAILED 大字 + 上下装饰线」建了这张图，
     白掩膜口径在别处最高 0.22。主线 2026-11-06 17:15 的 FAILED 帧上实测
     0.9811，全库 386 张夹具反例最高 0.2748、主线 38 张战斗/诊断帧除正例外
     最高 0.1888 —— 这是**同一个游戏 UI**，没必要再存一份需要同步的副本。
 
-    ⚠️ 只在 PC 后端加载：模拟器拿普通 ``Path`` / ``backend=emulator``，
-    ``is_pc`` 为假 ⇒ 返回 None ⇒ ``_battle_failed()`` 恒为 None ⇒
-    ``observe_battle`` / ``next_action`` / 接力三处全部原样，零改动。
+    同一失败页面只授予停止权，不授予任何点击或重打权限。两端均使用
+    已有白掩膜口径、区域和阈值；保留旧独立构造器的缺图兼容。
     """
-    from auto_game_unified.games.epic7.template_paths import is_pc
-
-    if not is_pc(template_dir):
-        return None
     candidate = template_dir.parent / "tower" / "battle_failed.png"
     if not Path(candidate).is_file():
         return None
@@ -988,8 +983,7 @@ class StoryStateMachine:
     def _battle_failed(self, screen: np.ndarray) -> Optional[Match]:
         """战败结算页判据。**只有一份实现**，监督 / 状态机 / 接力三处共用。
 
-        PC 才载到模板；模拟器 ``battle_failed is None`` ⇒ 恒返回 None，
-        三处消费方逐字节保持改动前的行为。
+        两端正常装配共享同一模板。独立构造的旧测试对象允许不带该模板；
         """
         template = self.templates.battle_failed
         if template is None:

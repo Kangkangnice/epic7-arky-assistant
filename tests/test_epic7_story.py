@@ -8,6 +8,7 @@ from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.games.epic7 import story as story_module
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.story import (
     StoryState,
     StoryStateMachine,
@@ -27,6 +28,31 @@ def load_fixture(name: str) -> np.ndarray:
 
 
 class Epic7StoryStateMachineTests(unittest.TestCase):
+    def test_shared_failed_result_stops_without_retry_and_resumes_terminal(self):
+        # Independent simulator tower fixture: identical shared FAILED glyph
+        # and layout, not a generated crop or a fabricated success frame.
+        image = Image.open(ROOT / "tests/fixtures/epic7_tower/battle_failed.png").convert("RGB")
+        frame = np.asarray(image)[:1132, :1982]
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_RESULTS
+                )
+                self.assertIsNotNone(machine.templates.battle_failed)
+                self.assertTrue(machine.observe_battle(frame, None).result_visible)
+                self.assertEqual(
+                    story_module.detect_resume_point(machine, frame).state,
+                    StoryState.WAIT_RESULTS,
+                )
+                before = machine.completed_cycles
+                with self.assertRaises(story_module.StageTooHard):
+                    machine.next_action(frame)
+                self.assertEqual(machine.completed_cycles, before)
+                for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
+                             "results", "reward", "complete", "stamina_popup_live_20260809"):
+                    self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
+
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
         popup = load_fixture("battle_guide_warning_live_20260815")
         title = np.asarray(

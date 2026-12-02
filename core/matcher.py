@@ -1,7 +1,8 @@
 import hashlib
 import math
 import os
-from collections import OrderedDict
+import sys
+from collections import Counter, OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -278,6 +279,86 @@ MatchObserver = Callable[
      tuple[int, int] | None, str, Match | None], None
 ]
 _MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar("match_observer", default=None)
+_DIRECT_MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar(
+    "direct_match_observer", default=None,
+)
+
+
+class MatchEntryCoverage:
+    """Bounded, opt-in public entry ledger; no images or machine-local paths."""
+
+    def __init__(self, max_sites: int = 2048) -> None:
+        self.max_sites = max_sites
+        self.counts: Counter[str] = Counter()
+        self.sites: Counter[tuple[str, str, str, int, str]] = Counter()
+        self.unrecorded_calls = 0
+
+    def record(self, api: str, module: str, function: str, line: int) -> None:
+        self.counts[api] += 1
+        key = (api, module, function, line, active_backend())
+        if key in self.sites or len(self.sites) < self.max_sites:
+            self.sites[key] += 1
+        else:
+            self.unrecorded_calls += 1
+
+    def report(self) -> dict:
+        return {
+            "api_counts": dict(self.counts),
+            "unrecorded_calls": self.unrecorded_calls,
+            "sites": [
+                {"api": api, "module": module, "function": function,
+                 "line": line, "backend": backend, "count": count}
+                for (api, module, function, line, backend), count in sorted(self.sites.items())
+            ],
+        }
+
+
+_MATCH_ENTRIES: ContextVar[MatchEntryCoverage | None] = ContextVar(
+    "match_entries", default=None,
+)
+
+
+@contextmanager
+def observe_match_entries(*, max_sites: int = 2048) -> Iterator[MatchEntryCoverage]:
+    """Count external API calls, excluding internal matcher and shadow calls."""
+    if max_sites < 1:
+        raise ValueError("Invalid match entry budget")
+    ledger = MatchEntryCoverage(max_sites)
+    token = _MATCH_ENTRIES.set(ledger)
+    try:
+        yield ledger
+    finally:
+        _MATCH_ENTRIES.reset(token)
+
+
+def _note_match_entry(api: str) -> None:
+    ledger = _MATCH_ENTRIES.get()
+    if ledger is None:
+        return
+    caller = sys._getframe(2)
+    if caller.f_globals is globals():
+        return
+    ledger.record(api, caller.f_globals.get("__name__", ""),
+                  caller.f_code.co_name, caller.f_lineno)
+
+
+def _notify_match_observer(observer: MatchObserver, name: str,
+                           screen: np.ndarray, template: np.ndarray, threshold: float,
+                           region: tuple[int, int, int, int] | None,
+                           reference_size: tuple[int, int] | None, mode: str,
+                           result: Match | None) -> None:
+    # Experimental work is not production coverage, even if the observer calls
+    # the same public matcher. Prevent recursive notification and double-counting.
+    entries_token = _MATCH_ENTRIES.set(None)
+    observer_token = _MATCH_OBSERVER.set(None)
+    direct_token = _DIRECT_MATCH_OBSERVER.set(None)
+    try:
+        observer(name, screen, template, threshold, region, reference_size, mode, result)
+    finally:
+        _DIRECT_MATCH_OBSERVER.reset(direct_token)
+        _MATCH_OBSERVER.reset(observer_token)
+        _MATCH_ENTRIES.reset(entries_token)
+
 # An explicit execution-scoped candidate dispatcher allows the offline replay
 # suite to test actual decisions. Normal production never sets this override.
 MatchPolicy = Callable[
@@ -299,12 +380,16 @@ def experimental_match_policy(policy: MatchPolicy) -> Iterator[None]:
 
 
 @contextmanager
-def observe_match_results(observer: MatchObserver) -> Iterator[None]:
-    """Install an offline observation sink; never substitute its result for an action."""
+def observe_match_results(
+    observer: MatchObserver, *, direct_observer: MatchObserver | None = None,
+) -> Iterator[None]:
+    """Observe fallback and optionally direct single-target results separately."""
     token = _MATCH_OBSERVER.set(observer)
+    direct_token = _DIRECT_MATCH_OBSERVER.set(direct_observer)
     try:
         yield
     finally:
+        _DIRECT_MATCH_OBSERVER.reset(direct_token)
         _MATCH_OBSERVER.reset(token)
 
 
@@ -318,6 +403,7 @@ def best_match_with_fallback(
     *,
     mode: str = MATCH_MODE_RAW,
 ) -> Optional[Match]:
+    _note_match_entry("best_match_with_fallback")
     policy = _MATCH_POLICY.get()
     if policy is None:
         result = _legacy_best_match_with_fallback(
@@ -327,7 +413,8 @@ def best_match_with_fallback(
         result = policy(name, screen, template, threshold, region, reference_size, mode)
     observer = _MATCH_OBSERVER.get()
     if observer is not None:
-        observer(name, screen, template, threshold, region, reference_size, mode, result)
+        _notify_match_observer(observer, name, screen, template, threshold, region,
+                               reference_size, mode, result)
     return result
 
 
@@ -414,6 +501,7 @@ def locate_with_fallback(
     ⚠️ 三个打分入口（导航 / 路线 / 诊断）**必须都走这里**：只改一处就会出现
     「诊断报未命中、实跑却过了」或反之，日志自己跟自己打架。
     """
+    _note_match_entry("locate_with_fallback")
     match = best_match_with_fallback(
         name,
         screen,
@@ -508,6 +596,7 @@ def best_match(
     二值化**发生在缩放与裁剪之后**：反过来先二值化、再让 ``INTER_AREA`` 缩放会把
     0/255 插值回灰阶，掩膜就糊了。
     """
+    _note_match_entry("best_match")
     if mode != MATCH_MODE_RAW:
         search = _prepare(search, mode)
         template = _prepare(template, mode)
@@ -643,6 +732,7 @@ def find_best_template(
     ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
     to the already-cropped, already-resized pair.
     """
+    _note_match_entry("find_best_template")
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return None
@@ -679,6 +769,7 @@ def scan_unique_template(
     above-threshold peaks are ambiguous even if one is slightly better.
     The legacy matcher and repeated-target APIs retain their existing semantics.
     """
+    _note_match_entry("scan_unique_template")
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return CandidateScan(None, rejection="no_search_area")
@@ -728,6 +819,7 @@ def find_template(
     mode: str = MATCH_MODE_RAW,
 ) -> Optional[Match]:
     """Find a template when its highest score reaches ``threshold``."""
+    _note_match_entry("find_template")
     best = find_best_template(
         screen,
         template,
@@ -735,6 +827,13 @@ def find_template(
         reference_size=reference_size,
         mode=mode,
     )
+    observer = _DIRECT_MATCH_OBSERVER.get()
+    if observer is not None:
+        caller = sys._getframe(1)
+        name = (f"direct:{caller.f_globals.get('__name__', '')}:"
+                f"{caller.f_code.co_name}:{caller.f_lineno}")
+        _notify_match_observer(observer, name, screen, template, threshold, region,
+                               reference_size, mode, best)
     if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     return best
@@ -759,6 +858,7 @@ def find_all_templates(
     候选会被丢掉，避免同一个按钮被沿边缘重复报出来。取值应当**小于两个真实
     实例的间距、大于模板自身尺寸**，否则会把相邻的两个真实实例误当同一个。
     """
+    _note_match_entry("find_all_templates")
     if reference_size is not None:
         scale_x = screen.shape[1] / reference_size[0]
         scale_y = screen.shape[0] / reference_size[1]

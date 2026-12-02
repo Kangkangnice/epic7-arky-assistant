@@ -3,8 +3,9 @@
 Run from the repository parent:
     python -m auto_game_unified.tools.vision_shadow_replay --report runtime_logs/vision_shadow.json
 
-This native-session comparison covers calls entering best_match_with_fallback.
-It is not a full call graph or a claim that either matching strategy is truth.
+The fallback and direct single-target comparisons are separate. The entry
+ledger also counts score-only, repeated-target and unique-scan callers; it does
+not compare their distinct contracts or claim a full runtime call graph.
 Replay assertions, not candidate agreement, determine the business test result.
 """
 from __future__ import annotations
@@ -46,6 +47,13 @@ class ReplayObserver:
         self.rows = []
         self.seen = set()
         self.durations_ms = []
+
+    def observe_direct(self, *args):
+        try:
+            self.observe(*args)
+        except Exception as error:  # noqa: BLE001 - report without changing the business replay
+            self.counts["error"] += 1
+            self.rows.append({"name": args[0], "error": type(error).__name__})
 
     def timing(self):
         if not self.durations_ms:
@@ -117,12 +125,20 @@ class ReplayPlugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
         observer = ReplayObserver()
-        with matcher.observe_match_results(observer.observe):
+        direct = ReplayObserver()
+        with (matcher.observe_match_entries() as coverage,
+              matcher.observe_match_results(observer.observe, direct_observer=direct.observe_direct)):
             yield
         self.reports[item.nodeid] = {
             "counts": dict(observer.counts),
             "differences": observer.rows,
             "native_shadow_timing": observer.timing(),
+            "entry_coverage": coverage.report(),
+            "direct_shadow": {
+                "counts": dict(direct.counts),
+                "differences": direct.rows,
+                "native_shadow_timing": direct.timing(),
+            },
         }
 
 
@@ -137,13 +153,19 @@ def main(argv=None) -> int:
     ], plugins=[plugin])
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps({
-        "schema": 1, "scope": "native shadow; production result unchanged",
+        "schema": 2, "scope": "native shadow and external matcher entry coverage; production result unchanged",
         "timing_note": "Shadow scan timing only; not legacy comparison or live latency. Both no-hit is not proven negative truth.",
         "pytest_exit_code": int(exit_code), "tests": plugin.reports,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     totals = Counter()
+    direct_totals = Counter()
+    entry_totals = Counter()
+    unrecorded_calls = 0
     for report in plugin.reports.values():
         totals.update(report["counts"])
+        direct_totals.update(report["direct_shadow"]["counts"])
+        entry_totals.update(report["entry_coverage"]["api_counts"])
+        unrecorded_calls += report["entry_coverage"]["unrecorded_calls"]
     difference_groups = Counter(
         (row["name"], row.get("status", "error"), row.get("session", {}).get("rejection"))
         for report in plugin.reports.values() for row in report["differences"]
@@ -152,7 +174,16 @@ def main(argv=None) -> int:
         print(json.dumps({"anchor": name, "status": status, "rejection": rejection, "count": count}))
     print(json.dumps({"shadow_tests": len(plugin.reports), "counts": dict(totals)},
                      ensure_ascii=True))
-    return int(exit_code) or (2 if totals["error"] or totals["budget_skipped"] else 0)
+    print(json.dumps({
+        "direct_shadow_counts": dict(direct_totals),
+        "external_entry_counts": dict(entry_totals),
+        "unrecorded_calls": unrecorded_calls,
+    }, ensure_ascii=True))
+    incomplete = (
+        totals["error"] or totals["budget_skipped"] or direct_totals["error"]
+        or direct_totals["budget_skipped"] or unrecorded_calls
+    )
+    return int(exit_code) or (2 if incomplete else 0)
 
 
 if __name__ == "__main__":

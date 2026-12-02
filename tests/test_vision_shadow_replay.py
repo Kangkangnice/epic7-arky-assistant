@@ -68,3 +68,48 @@ def test_shadow_distinguishes_both_no_hit_from_positive_agreement():
     assert observer.counts["agreement"] == 1
     assert observer.counts["both_no_hit"] == 1
     assert observer.counts["both_hit"] == 0
+
+def test_entry_coverage_counts_direct_and_repeated_without_shadow_recursion():
+    rng = np.random.default_rng(55)
+    template = rng.integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (70, 120, 3), dtype=np.uint8)
+    screen[5:17, 10:26] = template
+    screen[40:52, 85:101] = template
+    original = matcher.find_template(screen, template, 0.95)
+    repeated = matcher.find_all_templates(screen, template, 0.95, min_gap=20)
+    assert original is not None and len(repeated) == 2
+    fallback = ReplayObserver()
+    direct = ReplayObserver()
+    with (matcher.matching_backend("pc"),
+          matcher.observe_match_entries() as coverage,
+          matcher.observe_match_results(fallback.observe, direct_observer=direct.observe_direct)):
+        assert matcher.find_template(screen, template, 0.95) == original
+        assert matcher.find_all_templates(screen, template, 0.95, min_gap=20) == repeated
+        matcher.locate_with_fallback("control", screen, template, 0.95)
+        matcher.find_best_template(screen, template)
+        matcher.best_match(screen, template)
+        matcher.scan_unique_template(screen, template, 0.95)
+    report = coverage.report()
+    assert report["api_counts"] == {
+        "find_template": 1, "find_all_templates": 1, "locate_with_fallback": 1,
+        "find_best_template": 1, "best_match": 1, "scan_unique_template": 1,
+    }
+    assert len(report["sites"]) == 6 and report["unrecorded_calls"] == 0
+    assert all(site["backend"] == "pc" for site in report["sites"])
+    assert direct.counts["legacy_only"] == 1
+    assert fallback.counts["legacy_only"] == 1
+    assert direct.rows[0]["name"].startswith("direct:")
+
+
+def test_entry_coverage_is_bounded_and_nested():
+    rng = np.random.default_rng(9)
+    template = rng.integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    with matcher.observe_match_entries(max_sites=1) as outer:
+        matcher.find_template(template, template, 0.95)
+        with matcher.observe_match_entries() as inner:
+            matcher.find_all_templates(template, template, 0.95)
+        matcher.find_best_template(template, template)
+    matcher.find_template(template, template, 0.95)
+    assert outer.report()["api_counts"] == {"find_template": 1, "find_best_template": 1}
+    assert outer.report()["unrecorded_calls"] == 1
+    assert inner.report()["api_counts"] == {"find_all_templates": 1}

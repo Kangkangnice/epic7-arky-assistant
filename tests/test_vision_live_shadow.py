@@ -23,6 +23,8 @@ def test_local_shadow_keeps_original_actions_and_exit_code(tmp_path):
         assert matcher.best_match_with_fallback(*args) == original
         assert matcher.best_match_with_fallback(*args) == original
         matcher.best_match_with_fallback("different", frame, template, 0.95)
+        matcher.find_template(frame, template, 0.95)
+        matcher.find_all_templates(frame, template, 0.95, min_gap=20)
         return 2
 
     output = tmp_path / "local"
@@ -32,6 +34,9 @@ def test_local_shadow_keeps_original_actions_and_exit_code(tmp_path):
     assert report["exit_code"] == 2
     assert report["counts"]["legacy_only"] == 2
     assert report["counts"]["duplicate"] == 1
+    assert report["entry_coverage"]["api_counts"] == {
+        "best_match_with_fallback": 3, "find_template": 1, "find_all_templates": 1,
+    }
     assert len(report["frames"]) == 1
     assert (output / report["frames"][0]).is_file()
 

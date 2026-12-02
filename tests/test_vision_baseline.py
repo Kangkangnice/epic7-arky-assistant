@@ -68,11 +68,12 @@ def test_inventory_uses_ast_and_ignores_comments_and_strings(tmp_path):
     folder = tmp_path / "core"
     folder.mkdir()
     (folder / "example.py").write_text(
-        '# find_template()\ntext = "is_pc()"\nmatcher.find_template(a, b, 0.9)\n',
+        '# find_template()\ntext = "is_pc()"\nmatcher.find_template(a, b, 0.9)\nmatcher.best_match(a, b)\n',
         encoding="utf-8",
     )
     assert audit.inventory(tmp_path) == [
-        {"file": "core/example.py", "line": 3, "call": "find_template"}
+        {"file": "core/example.py", "line": 3, "call": "find_template"},
+        {"file": "core/example.py", "line": 4, "call": "best_match"},
     ]
 
 

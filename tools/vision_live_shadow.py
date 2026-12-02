@@ -27,6 +27,7 @@ class LocalShadow:
         self.max_frames = max_frames
         self.frames: dict[str, str] = {}
         self.extra_counts: Counter = Counter()
+        self.coverage: matcher.MatchEntryCoverage | None = None
 
     def __call__(self, name, screen, template, threshold, region, reference_size, mode, legacy):
         # No unbounded hashing or matching after the configured budget is spent.
@@ -60,17 +61,19 @@ class LocalShadow:
 
     def report(self, *, exit_code: int | None, exception_type: str | None) -> dict:
         return {
-            "schema": 1,
+            "schema": 2,
             "scope": "opt-in native shadow; normal CLI owns all actions",
             "exit_code": exit_code,
             "exception_type": exception_type,
             "counts": dict(self.journal.counts),
             "diagnostic_counts": dict(self.extra_counts),
             "native_shadow_timing": self.journal.timing(),
+            "entry_coverage": None if self.coverage is None else self.coverage.report(),
             "differences": self.journal.rows,
             "frames": list(self.frames.values()),
             "limitations": [
-                "Partial best_match_with_fallback call coverage only.",
+                "All external shared matcher entries counted; candidate comparison covers fallback only.",
+                "Direct OpenCV, OCR and non-matcher geometry are outside this ledger.",
                 "Native candidate agreement is not ground truth or business success.",
                 "A separate normal diagnostic may exist for a route failure.",
                 "The shadow consumes CPU; not a production performance benchmark.",
@@ -87,7 +90,9 @@ def run_observed(route_main, route_args, output: Path, *, limit=300, max_frames=
     result = None
     exception_type = None
     try:
-        with matcher.observe_match_results(observer):
+        with (matcher.observe_match_entries() as coverage,
+              matcher.observe_match_results(observer)):
+            observer.coverage = coverage
             result = route_main(route_args)
         return result
     except BaseException as error:

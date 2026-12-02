@@ -20,6 +20,7 @@ import numpy as np
 from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
 from auto_game_unified.core.visual_evidence import EvidenceTruth
+from auto_game_unified.core.vision_session import Anchor, current_session
 from auto_game_unified.games.epic7.evidence.common import (
     AtomObservation,
     EvidenceProfile,
@@ -49,15 +50,35 @@ def inspect_profile(
         best_path = template_path
         details: list[dict[str, Any]] = []
         complete = True
+        strict_truths: list[EvidenceTruth] = []
         # Each configured representation/variant contributes independently to
         # the observation. Keep every score for diagnosis, not just the winner.
         for relative in (atom.template_path, *atom.alt_template_paths):
             path = template_root / relative
             if not path.is_file() and not atom.required:
                 complete = False
+                strict_truths.append(EvidenceTruth.UNKNOWN)
                 details.append({"template": str(path), "status": "missing", "match": None})
                 continue
             template = load_template(str(path))
+            if profile.strict_native:
+                reading = current_session().read_native_atom(
+                    screen, Anchor(template, atom.region, atom.threshold,
+                                   atom.reference_size, atom.match_mode),
+                    cardinality=atom.cardinality,
+                )
+                strict_truths.append(reading.truth)
+                match = reading.attempt.match
+                details.append({
+                    "template": str(path), "mode": atom.match_mode, "cardinality": atom.cardinality,
+                    "status": reading.truth.value, "attempt": asdict(reading.attempt),
+                    "match": asdict(match) if match is not None else None,
+                })
+                if match is not None and math.isfinite(match.score) and (
+                    best is None or match.score > best.score
+                ):
+                    best, best_path = match, path
+                continue
             match = best_match_with_fallback(
                 key, screen, template, atom.threshold, region=atom.region,
                 reference_size=atom.reference_size, mode=atom.match_mode,
@@ -78,6 +99,13 @@ def inspect_profile(
             EvidenceTruth.PRESENT if observed else
             EvidenceTruth.ABSENT if complete else EvidenceTruth.UNKNOWN
         )
+        if profile.strict_native:
+            # Migrated profiles currently use one template per atom. A future
+            # alternative set must agree before strict presence can be reported.
+            truths[key] = (
+                strict_truths[0] if len(strict_truths) == 1 else EvidenceTruth.UNKNOWN
+            )
+            observed = truths[key] is EvidenceTruth.PRESENT
         observations[key] = AtomObservation(
             key=key, template=str(best_path), config=profile.config_path,
             region=atom.region, reference_size=atom.reference_size,
@@ -86,8 +114,8 @@ def inspect_profile(
             center=best.center if best is not None else None,
             scale=best.scale if best is not None else None,
         )
-    pages = profile.evaluate_pages(observations)
     strict_pages = {page.key: page.evaluate_strict(truths) for page in profile.pages}
+    pages = dict(strict_pages) if profile.strict_native else profile.evaluate_pages(observations)
     # Custom page evaluators can impose additional constraints. Never report
     # SAFE if their existing verdict is not SAFE.
     for key, state in strict_pages.items():

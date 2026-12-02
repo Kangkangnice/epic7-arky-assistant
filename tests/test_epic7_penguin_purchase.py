@@ -13,11 +13,14 @@
 """
 
 from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from auto_game_unified.core.matcher import find_template
+from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
+from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
@@ -286,3 +289,45 @@ def test_machine_keeps_buying_past_the_default_ten_rounds(templates):
     assert names(actions)[-1] == "open-quantity"
     assert m.completed_cycles == 10
     assert m.total_penguins == 500
+
+def test_unknown_forbidden_overlay_is_not_proven_absent(templates):
+    frame = load("forest_with_altar")
+    broken = replace(templates, altar_title=np.full_like(templates.altar_title, 255))
+    m = machine(broken)
+    assert m._read_atom(frame, "altar_title").truth is EvidenceTruth.UNKNOWN
+    assert m.observe_page(frame) is None
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(frame)
+
+
+def test_unmeasured_quantity_never_authorizes_max_or_purchase(templates):
+    frame = load("quantity_initial")
+    broken = replace(templates, quantity_50_50=np.full_like(templates.quantity_50_50, 255))
+    m = machine(broken)
+    assert m.observe_page(frame) is PenguinPage.QUANTITY
+    assert m._read_atom(frame, "quantity_50_50").truth is EvidenceTruth.UNKNOWN
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(frame)
+    assert not m._buy_issued
+    assert m._max_attempts == 0
+    assert m.completed_cycles == 0
+
+
+def test_strict_native_diagnostics_agree_with_migrated_page_contract(templates):
+    m = machine(templates)
+    profile = templates.evidence
+    assert profile.strict_native
+    for fixture, page in (
+        ("forest_with_altar", "penguin_purchase.forest"),
+        ("altar_popup", "penguin_purchase.altar"),
+        ("quantity_max", "penguin_purchase.quantity"),
+    ):
+        frame = load(fixture)
+        inspection = inspect_profile(frame, profile, profile.template_root)
+        assert inspection.pages[page] is EvidenceState.SAFE
+        assert inspection.strict_pages[page] is EvidenceState.SAFE
+        for key in profile.page(page).required:
+            reading = m._read_atom(frame, key)
+            assert reading.truth is EvidenceTruth.PRESENT
+            assert inspection.candidate_details[key][0]["status"] == "PRESENT"
+            assert inspection.atoms[key].center == reading.candidate.center

@@ -158,6 +158,14 @@ class Observation:
 
 
 @dataclass(frozen=True)
+class NativeAtomReading:
+    """Single native measurement: absence, ambiguity and a click candidate differ."""
+    truth: EvidenceTruth
+    attempt: Attempt
+    candidate: matcher.Match | None = None
+
+
+@dataclass(frozen=True)
 class PresenceObservation:
     """Existence evidence only, deliberately no candidate for an input action."""
     truth: EvidenceTruth
@@ -280,6 +288,26 @@ class VisionSession:
         kinds = tuple(rule.kind for rule in self.representation_rules)
         if len(set(kinds)) != len(kinds) or any(kind not in self.approved_kinds for kind in kinds):
             raise ValueError("Duplicate or unapproved representation rule")
+
+    def read_native_atom(
+        self, screen: np.ndarray, anchor: Anchor, *, cardinality: str = "single",
+    ) -> NativeAtomReading:
+        """Strict native evidence for migrated page and action consumers.
+
+        Repeated presence does not provide a single coordinate. Unmeasured,
+        invalid or ambiguous single targets are UNKNOWN, never negative.
+        """
+        if cardinality not in ("single", "repeated"):
+            raise ValueError("Unknown atom cardinality")
+        presence = self.observe_presence(screen, anchor)
+        if cardinality == "repeated":
+            return NativeAtomReading(presence.truth, presence.attempt)
+        if presence.attempt.rejection is not None:
+            return NativeAtomReading(EvidenceTruth.UNKNOWN, presence.attempt)
+        candidate = (
+            presence.attempt.match if presence.truth is EvidenceTruth.PRESENT else None
+        )
+        return NativeAtomReading(presence.truth, presence.attempt, candidate)
 
     def observe_presence(self, screen: np.ndarray, anchor: Anchor) -> PresenceObservation:
         """Native presence evidence can include more than one valid instance.
@@ -433,6 +461,12 @@ _R = TypeVar("_R")
 
 def current_tracker() -> VisionTracker | None:
     return _TRACKER_SCOPE.get()
+
+
+def current_session() -> VisionSession:
+    """Read the current run's session without sharing state across runs."""
+    tracker = current_tracker()
+    return tracker.session if tracker is not None else VisionSession()
 
 
 @contextmanager

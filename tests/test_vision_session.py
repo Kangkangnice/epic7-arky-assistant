@@ -225,6 +225,10 @@ def test_repeated_presence_is_distinct_from_single_click_candidate():
     assert presence.attempt.rejection == "multiple_peaks"
     assert presence.attempt.alternative is not None
     assert not hasattr(presence, "candidate")
+    single = session.read_native_atom(screen, anchor)
+    repeated = session.read_native_atom(screen, anchor, cardinality="repeated")
+    assert single.truth is EvidenceTruth.UNKNOWN and single.candidate is None
+    assert repeated.truth is EvidenceTruth.PRESENT and repeated.candidate is None
 
 def test_measured_session_does_not_search_unshared_peak_or_neighbor():
     screen, anchors = _scene(0.97)

@@ -119,6 +119,8 @@ class EvidenceProfile:
     ] | None = None
     config_path: str = ""
     template_root: Path | None = None
+    # Explicitly migrated consumers share strict native observation with diagnostics.
+    strict_native: bool = False
 
     def atom(self, key: str) -> AtomEvidence:
         return self.atoms[key]

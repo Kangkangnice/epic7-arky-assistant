@@ -157,4 +157,5 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
         pages=_PAGES,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
+        strict_native=True,
     )

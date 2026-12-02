@@ -170,7 +170,7 @@ class VisionSession:
         if self.profile is None or self.profile.reference_size != anchor.reference_size:
             return Observation(tuple(attempts), None, "uncalibrated", None)
         # Do not switch comparison domain for white-mask state evidence.
-        modes = (anchor.mode,)
+        modes: tuple[str, ...] = (anchor.mode,)
         if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:
             modes = (anchor.mode, matcher.MATCH_MODE_SMOOTH)
         for mode in modes:

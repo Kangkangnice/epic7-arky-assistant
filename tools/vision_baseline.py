@@ -23,12 +23,13 @@ import numpy as np
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.visual_evidence import AtomObservation
+from auto_game_unified.core.vision_session import Anchor, VisionSession
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "fixtures" / "vision_baseline.json"
 STRATEGIES = (
     "native", "legacy_emulator", "legacy_pc", "smooth", "scale",
-    "smooth_scale", "white_mask",
+    "smooth_scale", "white_mask", "session_native",
 )
 CALL_NAMES = frozenset({
     "find_best_template", "find_template", "find_all_templates",
@@ -107,6 +108,19 @@ def _candidate(atom, screen, template, strategy, trace=None):
             trace.append({"mode": mode, "scale": scale, "match": None if result is None else asdict(result)})
         return result
 
+    if strategy == "session_native":
+        # Native single-target session only. No category is approved in production.
+        observation = VisionSession().observe(
+            screen, Anchor(template, atom.region, atom.threshold,
+                           atom.reference_size, atom.match_mode),
+        )
+        if trace is not None:
+            trace.append({"session": asdict(observation)})
+        if observation.candidate is not None:
+            return observation.candidate
+        if observation.rejection == "category_not_approved" and observation.attempts:
+            return observation.attempts[0].match  # explicit native negative
+        return None  # ambiguity or degenerate evidence must remain UNKNOWN
     if strategy.startswith("legacy_"):
         saved = matcher.ACTIVE_BACKEND
         try:

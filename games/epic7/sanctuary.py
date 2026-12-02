@@ -99,7 +99,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
+from auto_game_unified.core.matcher import InvalidVisualMeasurement, Match, load_template
+from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -239,20 +240,11 @@ class SanctuaryStateMachine:
 
     # ---- 视觉判据 ----
 
+    def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
+        return read_profile_atom(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
-        atom = self.templates.evidence.atom(name)
-        # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
-        # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
-        # 名字不在任何名单里时，这里的判定与从前逐字节一致。
-        return locate_with_fallback(
-            name,
-            screen,
-            getattr(self.templates, name),
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            mode=atom.match_mode,
-        )
+        return self._read_atom(screen, name).candidate
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -270,9 +262,9 @@ class SanctuaryStateMachine:
         判定顺序即 ``_PAGE_STATES``（弹窗在前，理由见那里的注释）。
         """
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.page_atom_keys()}
+        truths = {key: self._read_atom(screen, key).truth for key in profile.page_atom_keys()}
         for page_key, state in _PAGE_STATES:
-            if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
+            if profile.page(page_key).evaluate_strict(truths) is EvidenceState.SAFE:
                 return state
         return None
 
@@ -334,9 +326,12 @@ class SanctuaryStateMachine:
         )
 
     def _at_forest(self, screen: np.ndarray):
-        rows = self._claimable(screen)
+        try:
+            rows = self._claimable(screen)
+            care = self._care(screen)
+        except InvalidVisualMeasurement as error:
+            raise UnrecognizedScreen(f"圣域领取或照料判据未知，停止并留证：{error}") from error
         self.claimable_count = len(rows)
-        care = self._care(screen)
         self.care_probe = care
         if rows:
             # ⚠️ 从上到下取第一行（``claimable_rows`` 已按 y 排序）：凭分数挑会在

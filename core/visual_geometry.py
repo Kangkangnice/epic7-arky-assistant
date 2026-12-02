@@ -1,4 +1,4 @@
-"""Backend-independent shape observation for clipped colored badges."""
+"""Backend-independent color and shape measurements; no action permission."""
 import cv2
 import numpy as np
 
@@ -46,3 +46,40 @@ def clipped_round_badge_present(
         if float(distance.max()) >= min_core_radius:
             return True
     return False
+
+def gray_fraction_above(
+    screen: np.ndarray,
+    region: tuple[int, int, int, int],
+    *,
+    level: int,
+    reference_size: tuple[int, int] | None = None,
+) -> float | None:
+    """Fraction of grayscale pixels strictly above a level in a complete ROI.
+
+    Preserve RGB-to-gray OpenCV conversion and reference coordinate rounding.
+    Missing/partial geometry returns unknown, never a measured zero fraction.
+    """
+    if not 0 <= level <= 255:
+        raise ValueError("Gray threshold outside byte range")
+    if (
+        screen.ndim not in (2, 3) or screen.size == 0 or screen.dtype != np.uint8
+        or (screen.ndim == 3 and screen.shape[2] != 3)
+    ):
+        return None
+    x, y, width, height = region
+    if reference_size is not None:
+        if min(reference_size) <= 0:
+            raise ValueError("Invalid reference size")
+        sx = screen.shape[1] / reference_size[0]
+        sy = screen.shape[0] / reference_size[1]
+        if abs(sx - sy) > 0.02:
+            return None
+        x, y, width, height = round(x * sx), round(y * sy), round(width * sx), round(height * sy)
+    if (
+        min(x, y) < 0 or min(width, height) <= 0
+        or x + width > screen.shape[1] or y + height > screen.shape[0]
+    ):
+        return None
+    crop = screen[y:y + height, x:x + width]
+    gray = crop if crop.ndim == 2 else cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    return float((gray > level).mean())

@@ -17,7 +17,7 @@ import math
 import numpy as np
 
 from . import matcher
-from .visual_evidence import EvidenceTruth
+from .visual_evidence import AtomEvidence, EvidenceTruth
 
 Region = tuple[int, int, int, int]
 Size = tuple[int, int]
@@ -467,6 +467,16 @@ def current_session() -> VisionSession:
     """Read the current run's session without sharing state across runs."""
     tracker = current_tracker()
     return tracker.session if tracker is not None else VisionSession()
+
+
+def read_profile_atom(
+    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+) -> NativeAtomReading:
+    """One strict native declaration adapter shared by routes and diagnostics."""
+    return current_session().read_native_atom(
+        screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
+        cardinality=atom.cardinality,
+    )
 
 
 @contextmanager

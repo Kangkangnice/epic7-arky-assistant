@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+圣域收菜严格原样迁移：全部锚点无旧兜底白名单交集（新增守卫覆盖圣域/企鹅），单目标与三态页复用公共 read_profile_atom；重复领取独立 scan_repeated_templates，沿用原方形抑制及 y 排序，最多三行，坏响应/预算超限不当作空态。照料单目标严格定位，公共灰度 ROI 比例保持原 RGB→GRAY、>235、2% 门槛和四舍五入，截断/坏测量 UNKNOWN，不作冷却或正常收工。新增合成反例及真实链的缺失弹窗、领取/照料判据拒绝。strict_native 暂不支持多候选或 custom evaluator，validate_profile 明确拒绝静默降级。待新 CI；制作装备 result_title 属旧尺度名单，不按 native-only 迁移。
+
 首条严格原样生产路线：企鹅购买全部锚点与两个旧生产兜底白名单无交集，故无需等待低通/尺度类别标定即可迁入公共会话。新增 read_native_atom，单目标多峰/坏响应 UNKNOWN，重复存在证据不返回点击候选；页面严格三态、仅检查契约用到的原子；数量未知不再被当作不足额，仍保留原价格/50只/锁/重试/回执逻辑，唯一落点复用同一接口。诊断画像显式 strict_native 标识且同口径，暂仅支持单模板严格画像。真实历史帧回归及缺判据反例待 CI；不代表其余路线或新非原样策略已切换。
 
 c5452a4 [最新 CI 46808948858](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46808948858) 四 job 成功，全量 3869 passed/59 skipped/1294 subtests passed，96 工具测试，原样直连 33716 调用零差异，23406 fallback 调用；严格几何试验 40 passed/4 skipped、0 差异、2823 native-scale veto、0 实际尺度搜索/恢复（不可作为新尺度召回验证）；宽范围仍保留 4 已知误候选。PR tests/打包均绿。新增独立表示规则：TEXT 的 RAW→SMOOTH 只有显式类别阈值及证据 ID、已批准类别才可试验，原阈不再挪用，单次表示转换仅原始尺度，白掩膜不转换；默认规则为空。Attempt 记录实际阈值，非有限响应图返回 UNKNOWN 而非伪负例，新增反向测试。未改 legacy 生产兜底表，待新 CI。

@@ -810,6 +810,62 @@ def scan_unique_template(
     return CandidateScan(best)
 
 
+@dataclass(frozen=True)
+class RepeatedScan:
+    """Measured ordered candidates or a rejection, never an assumed empty list."""
+    matches: tuple[Match, ...] = ()
+    rejection: str | None = None
+
+
+def scan_repeated_templates(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    min_gap: int = 40,
+    max_matches: int = 128,
+    mode: str = MATCH_MODE_RAW,
+) -> RepeatedScan:
+    """Strict multi-target equivalent of the existing square suppression scan.
+
+    The caller still owns row ordering, identity and enabled-state predicates.
+    Invalid data or exhausted candidate budget cannot mean "nothing left".
+    """
+    _note_match_entry("scan_repeated_templates")
+    if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
+        raise ValueError("Invalid repeated-template scan contract")
+    prepared = _template_search(screen, template, region, reference_size, 1.0)
+    if prepared is None:
+        return RepeatedScan(rejection="no_search_area")
+    search, template, offset_x, offset_y = prepared
+    height, width = template.shape[:2]
+    if mode != MATCH_MODE_RAW:
+        search = _prepare(search, mode)
+        template = _prepare(template, mode)
+    pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
+    if not np.any(np.ptp(pixels, axis=0)):
+        return RepeatedScan(rejection="uninformative_template")
+    work = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+    if work.size == 0 or not np.isfinite(work).all():
+        return RepeatedScan(rejection="invalid_response")
+    scale_x = 1.0 if reference_size is None else screen.shape[1] / reference_size[0]
+    gap = max(1, round(min_gap * scale_x))
+    found: list[Match] = []
+    while True:
+        _, score, _, (column, row) = cv2.minMaxLoc(work)
+        if not math.isfinite(score) or score < threshold:
+            return RepeatedScan(tuple(found))
+        if len(found) >= max_matches:
+            return RepeatedScan(rejection="candidate_budget")
+        found.append(Match(
+            (offset_x + column + width // 2, offset_y + row + height // 2),
+            float(score),
+        ))
+        work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
+
+
 def measure_template_score(
     screen: np.ndarray,
     template: np.ndarray,

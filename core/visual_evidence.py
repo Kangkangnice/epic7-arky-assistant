@@ -155,8 +155,12 @@ class EvidenceProfile:
 def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
     errors: list[str] = []
     atom_keys = set(profile.atoms)
+    if profile.strict_native and profile.page_evaluator is not None:
+        errors.append("Strict native profile requires declarative page contracts")
 
     for key, atom in profile.atoms.items():
+        if profile.strict_native and atom.alt_template_paths:
+            errors.append(f"{key}: strict native alternative grouping not enabled")
         path = root / atom.template_path
         if atom.required and not path.is_file():
             errors.append(f"{key}: 模板不存在: {path}")

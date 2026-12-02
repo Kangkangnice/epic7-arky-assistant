@@ -311,3 +311,21 @@ def test_invalid_response_is_unknown_not_a_proven_absence(monkeypatch):
     session = VisionSession()
     assert session.observe(screen, anchors[0]).rejection == "invalid_response"
     assert session.observe_presence(screen, anchors[0]).truth is EvidenceTruth.UNKNOWN
+
+def test_strict_repeated_scan_preserves_legacy_order_and_fails_closed(monkeypatch):
+    rng = np.random.default_rng(55)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 150, 3), dtype=np.uint8)
+    screen[10:22, 10:24] = template
+    screen[65:77, 100:114] = template
+    legacy = matcher.find_all_templates(screen, template, 0.95, min_gap=20)
+    scan = matcher.scan_repeated_templates(screen, template, 0.95, min_gap=20)
+    assert scan.rejection is None and scan.matches == tuple(legacy)
+    capped = matcher.scan_repeated_templates(screen, template, 0.95, min_gap=20, max_matches=1)
+    assert capped.rejection == "candidate_budget" and not capped.matches
+    bad = matcher.scan_repeated_templates(screen, np.full_like(template, 255), 0.95)
+    assert bad.rejection == "uninformative_template" and not bad.matches
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *a, **kw:
+                        np.array([[float("nan"), 0.1]], dtype=np.float32))
+    invalid = matcher.scan_repeated_templates(screen, template, 0.95)
+    assert invalid.rejection == "invalid_response" and not invalid.matches

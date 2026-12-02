@@ -54,7 +54,7 @@ def geometry_candidate(
     if _hit(native, anchor.threshold):
         return GeometryResult(native, native, tuple(attempts), "native_hit", calibrated)
     if calibrated and profile is not None:
-        supported = {*profile.scales, *profile.common_scales, *profile.anchor_peak_scales}
+        supported = set(profile.supported_scales)
         scales = sorted(
             (s for s in matcher.SCALE_FALLBACK_STEPS if s in supported),
             key=lambda s: (abs(s - profile.scale), abs(s - 1.0), s),

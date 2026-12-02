@@ -222,3 +222,15 @@ def test_repeated_presence_is_distinct_from_single_click_candidate():
     assert presence.attempt.rejection == "multiple_peaks"
     assert presence.attempt.alternative is not None
     assert not hasattr(presence, "candidate")
+
+def test_measured_session_does_not_search_unshared_peak_or_neighbor():
+    screen, anchors = _scene(0.97)
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0, 0.99), 2, (220, 160),
+        anchor_scales=(1.0, 1.0), anchor_peak_scales=(1.0, 0.97),
+        common_scales=(1.0,),
+    )
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+    result = session.observe(screen, anchors[0], VisualKind.ICON)
+    assert result.candidate is None
+    assert {attempt.scale for attempt in result.attempts} == {1.0}

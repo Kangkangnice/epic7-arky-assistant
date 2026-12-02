@@ -93,6 +93,16 @@ class ViewportProfile:
             raise ValueError("Calibration estimate lacks common support")
 
 
+    @property
+    def supported_scales(self) -> tuple[float, ...]:
+        """Measured shared support; legacy injected profiles keep their explicit range.
+
+        Per-anchor best peaks and nearby trial scales are diagnostic hypotheses,
+        not jointly accepted measurements. Calibrate always supplies common_scales.
+        """
+        return self.common_scales or self.scales
+
+
 @dataclass(frozen=True)
 class Attempt:
     mode: str
@@ -264,7 +274,7 @@ class VisionSession:
         if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:
             modes = (anchor.mode, matcher.MATCH_MODE_SMOOTH)
         for mode in modes:
-            for scale in (1.0, *self.profile.scales):
+            for scale in (1.0, *self.profile.supported_scales):
                 if any(a.mode == mode and a.scale == scale for a in attempts):
                     continue
                 attempts.append(_locate(screen, anchor, mode, scale))

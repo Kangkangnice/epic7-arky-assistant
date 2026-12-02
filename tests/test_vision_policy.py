@@ -54,3 +54,18 @@ def test_experimental_dispatch_is_explicit_and_restores_after_failure():
             assert matcher.best_match_with_fallback(*args) is None
             raise RuntimeError("trial ended")
     assert matcher.best_match_with_fallback(*args) == before
+
+def test_measured_geometry_does_not_promote_a_single_anchor_peak():
+    screen, anchor = _scene(0.97)
+    profile = ViewportProfile(
+        (220, 120), 1.0, (1.0, 0.99), 2, (220, 120),
+        anchor_scales=(1.0, 1.0), anchor_peak_scales=(1.0, 0.97),
+        common_scales=(1.0,),
+    )
+    result = geometry_candidate(screen, anchor, profile)
+    assert result.calibrated
+    assert result.candidate is None
+    assert {scale for scale, _ in result.attempts} == {1.0}
+    # The same image is recoverable in an explicitly uncalibrated offline trial.
+    trial = geometry_candidate(screen, anchor, bounded_trial=True)
+    assert trial.candidate is not None and trial.candidate.scale == 0.97

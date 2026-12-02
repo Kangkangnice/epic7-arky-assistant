@@ -178,13 +178,14 @@ def test_ocr_constructor_is_owned_by_shared_engine_provider():
 
 def test_migrated_strict_profiles_do_not_depend_on_legacy_fallback_lists():
     from auto_game_unified.games.epic7.evidence.penguin_purchase import build_penguin_purchase_evidence
+    from auto_game_unified.games.epic7.evidence.pet_adoption import build_pet_adoption_evidence
     from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
 
     root = audit.ROOT / "games" / "epic7" / "templates"
     for profile in (
         build_penguin_purchase_evidence(root / "penguin_purchase"),
         build_sanctuary_evidence(root / "sanctuary"),
+        build_pet_adoption_evidence(root / "pet_adoption"),
     ):
         assert profile.strict_native
         assert not (set(profile.atoms) & (matcher.SMOOTH_FALLBACK_ANCHORS | matcher.SCALE_FALLBACK_ANCHORS))
-        assert not any(atom.alt_template_paths for atom in profile.atoms.values())

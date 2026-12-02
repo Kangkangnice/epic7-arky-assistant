@@ -48,7 +48,8 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, find_all_templates
+from auto_game_unified.core.matcher import InvalidVisualMeasurement, Match, scan_repeated_templates
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -149,24 +150,28 @@ _PAGES = (
         # 那些同款弹窗最高只有 0.7514（阈 0.80），不会串到这条路线来。
         # 它在 11-16 曾被摘掉（当时遮罩下不稳），现两版实测都满分，恢复它。
         required=("confirm_title", "confirm_question", "confirm_buy", "shop_title"),
+        forbidden=("adopt_result_title",),
     ),
     # 弹窗在前：半透明遮罩下小屋标题仍是 0.9996（见模块 docstring）。
-    PageEvidence("pet_adoption.adopt_popup", required=("adopt_modal_title",)),
+    PageEvidence("pet_adoption.adopt_popup", required=("adopt_modal_title",),
+                 forbidden=("adopt_result_title",)),
     # 商店滑到底：标题 + 三件用品区同时出现。
     PageEvidence(
         "pet_adoption.shop_bottom",
         required=("shop_title", "shop_supplies_section"),
+        forbidden=("confirm_title", "adopt_result_title", "adopt_modal_title"),
     ),
     # 商店上半部：只有标题，用品区还没进视口。
     PageEvidence(
         "pet_adoption.shop_top",
         required=("shop_title",),
-        forbidden=("shop_supplies_section",),
+        forbidden=("shop_supplies_section", "confirm_title", "adopt_result_title", "adopt_modal_title"),
     ),
     # 宠物小屋：标题 + 两颗底部按钮，避免与商店页串。
     PageEvidence(
         "pet_adoption.house",
         required=("house_title", "house_adopt_button"),
+        forbidden=("adopt_modal_title", "adopt_result_title"),
     ),
 )
 
@@ -186,6 +191,11 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
+            visual_kind=(
+                VisualKind.ICON if key == "paid_ticket_icon"
+                else VisualKind.STATE if key in ("free_adopt_text", "free_adopt_hint", "shop_cooldown")
+                else VisualKind.TEXT
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -194,6 +204,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
         pages=_PAGES,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
+        strict_native=True,
     )
 
 
@@ -210,12 +221,15 @@ def cooldown_rows(
     """
     scale_y = screen.shape[0] / reference_size[1]
     gap = max(1, round(COOLDOWN_ROW_MIN_GAP * scale_y))
-    hits = find_all_templates(
+    scan = scan_repeated_templates(
         screen,
         template,
         DEFAULT_THRESHOLD,
         region=REGIONS["shop_cooldown"],
         reference_size=reference_size,
         min_gap=round(gap / scale_y),
+        max_matches=COOLDOWN_ROW_COUNT,
     )
-    return sorted(hits, key=lambda match: match.center[1])
+    if scan.rejection is not None:
+        raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
+    return sorted(scan.matches, key=lambda match: match.center[1])

@@ -457,8 +457,19 @@ def test_shared_clipped_hero_red_dot_is_not_missed(template_root, backend, name)
     frame = _rgb(HERO_PC_FIXTURES / name)[:1132, :1982]
     assert machine._red_dot_present(frame)
     for filename in ("list_no_reddot.png", "list_grey_3s.png",
-                     "live_equipment_subpage_20260825.png", "filter_open.png"):
+                     "live_equipment_subpage_20260825.png"):
         assert not machine._red_dot_present(_rgb(HERO_FIXTURES / filename)), filename
+
+
+def test_filter_overlay_with_background_badge_never_authorizes_hero_action(template_root, backend):
+    # A filter overlay may leave a genuine red badge visible beneath it.
+    # The negative contract is action-level: only filter navigation is permitted.
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
+    machine.filter_verified = True
+    action = machine.next_action(_rgb(HERO_FIXTURES / "filter_open.png"))
+    assert action is not None and action.name in {"select_star3", "close_filter"}
 
 
 def test_clipped_badge_does_not_override_sss_or_star_safety(template_root, backend):

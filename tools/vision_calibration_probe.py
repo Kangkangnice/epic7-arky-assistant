@@ -41,7 +41,18 @@ def main():
                     screen, detector.menu, VisualKind.ICON,
                 )
                 rows.append({"profile": asdict(pair), "unseen_menu": asdict(observed)})
+        anchor_scores = {}
+        for name in ("story", "story_white", "arena", "battle", "menu"):
+            anchor = getattr(detector, name)
+            anchor_scores[name] = [
+                {"scale": scale, **asdict(matcher.scan_unique_template(
+                    screen, anchor.template, anchor.threshold, anchor.region,
+                    anchor.reference_size, mode=anchor.mode, template_scale=scale,
+                ))}
+                for scale in (1.0, *matcher.SCALE_FALLBACK_STEPS)
+            ]
         print(json.dumps({
+            "anchor_scores": anchor_scores,
             "calibration_frame": relative, "is_lobby": expected,
             "gated_profile": None if profile is None else asdict(profile),
             "visual_only_profile": None if ungated is None else asdict(ungated),

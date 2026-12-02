@@ -221,3 +221,33 @@ def test_check_evidence_survives_a_non_utf8_windows_console(monkeypatch):
     )
     assert result.returncode == 2
     assert "不支持的模式" in result.stdout
+
+
+def test_diagnostics_measures_alternate_and_missing_optional_exclusion(tmp_path):
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    rng = np.random.default_rng(19)
+    primary = rng.integers(0, 256, (10, 10, 3), dtype=np.uint8)
+    alternate = rng.integers(0, 256, (10, 10, 3), dtype=np.uint8)
+    for name, image in (("primary.png", primary), ("alternate.png", alternate)):
+        cv2.imwrite(str(tmp_path / name), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    screen = np.zeros((40, 40, 3), dtype=np.uint8)
+    screen[10:20, 10:20] = alternate
+    page = PageEvidence("page", required=("anchor",), forbidden=("modal",))
+    profile = EvidenceProfile(
+        atoms={
+            "anchor": AtomEvidence("anchor", "primary.png", (0, 0, 40, 40), 0.99,
+                                   reference_size=(40, 40), alt_template_paths=("alternate.png",)),
+            "modal": AtomEvidence("modal", "missing.png", (0, 0, 40, 40), 0.99,
+                                  required=False, reference_size=(40, 40)),
+        },
+        pages=(page,),
+    )
+    report = inspect_profile(screen, profile, tmp_path)
+    assert report.atoms["anchor"].observed
+    assert report.atoms["anchor"].template.endswith("alternate.png")
+    assert len(report.candidate_details["anchor"]) == 2
+    assert report.strict_pages["page"] is EvidenceState.UNKNOWN
+    assert page.evaluate_strict({"anchor": EvidenceTruth.PRESENT,
+                                 "modal": EvidenceTruth.ABSENT}) is EvidenceState.SAFE
+    assert page.evaluate_strict({"modal": EvidenceTruth.PRESENT}) is EvidenceState.UNSAFE

@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+import math
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -18,6 +19,7 @@ import numpy as np
 
 from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
+from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import (
     AtomObservation,
     EvidenceProfile,
@@ -29,6 +31,8 @@ from auto_game_unified.games.epic7.evidence.common import (
 class ProfileInspection:
     atoms: dict[str, AtomObservation]
     pages: dict[str, EvidenceState]
+    candidate_details: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    strict_pages: dict[str, EvidenceState] = field(default_factory=dict)
 
 
 def inspect_profile(
@@ -37,49 +41,62 @@ def inspect_profile(
     template_root: Path,
 ) -> ProfileInspection:
     observations: dict[str, AtomObservation] = {}
+    truths: dict[str, EvidenceTruth] = {}
+    candidate_details: dict[str, list[dict[str, Any]]] = {}
     for key, atom in profile.atoms.items():
         template_path = template_root / atom.template_path
-        if not template_path.is_file() and not atom.required:
-            observations[key] = AtomObservation(
-                key=key,
-                template=str(template_path),
-                config=profile.config_path,
-                region=atom.region,
-                reference_size=atom.reference_size,
-                threshold=atom.threshold,
-                observed=False,
-                score=None,
-                center=None,
+        best: Match | None = None
+        best_path = template_path
+        details: list[dict[str, Any]] = []
+        complete = True
+        # Each configured representation/variant contributes independently to
+        # the observation. Keep every score for diagnosis, not just the winner.
+        for relative in (atom.template_path, *atom.alt_template_paths):
+            path = template_root / relative
+            if not path.is_file() and not atom.required:
+                complete = False
+                details.append({"template": str(path), "status": "missing", "match": None})
+                continue
+            template = load_template(str(path))
+            match = best_match_with_fallback(
+                key, screen, template, atom.threshold, region=atom.region,
+                reference_size=atom.reference_size, mode=atom.match_mode,
             )
-            continue
-        template = load_template(str(template_path))
-        # ⚠️ 必须跟路线走同一个口径与同一套兜底：诊断包里的分数要与实跑判定出自
-        # 同一把尺子，否则工具报「0.841 未过阈」而实跑已经用低通/扫尺寸兜底过了，
-        # 等于骗人。口径由证据画像声明，这里**只转发**。
-        match: Match | None = best_match_with_fallback(
-            key,
-            screen,
-            template,
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            mode=atom.match_mode,
+            valid = match is not None and math.isfinite(match.score)
+            if not valid:
+                complete = False
+            details.append({
+                "template": str(path), "mode": atom.match_mode,
+                "status": "measured" if valid else "unknown",
+                "match": asdict(match) if valid and match is not None else None,
+            })
+            if match is not None and valid and (best is None or match.score > best.score):
+                best, best_path = match, path
+        candidate_details[key] = details
+        observed = best is not None and best.score >= atom.threshold
+        truths[key] = (
+            EvidenceTruth.PRESENT if observed else
+            EvidenceTruth.ABSENT if complete else EvidenceTruth.UNKNOWN
         )
-        observed = match is not None and match.score >= atom.threshold
         observations[key] = AtomObservation(
-            key=key,
-            template=str(template_path),
-            config=profile.config_path,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            threshold=atom.threshold,
-            observed=observed,
-            score=match.score if match is not None else None,
-            center=match.center if match is not None else None,
-            scale=match.scale if match is not None else None,
+            key=key, template=str(best_path), config=profile.config_path,
+            region=atom.region, reference_size=atom.reference_size,
+            threshold=atom.threshold, observed=observed,
+            score=best.score if best is not None else None,
+            center=best.center if best is not None else None,
+            scale=best.scale if best is not None else None,
         )
     pages = profile.evaluate_pages(observations)
-    return ProfileInspection(atoms=observations, pages=pages)
+    strict_pages = {page.key: page.evaluate_strict(truths) for page in profile.pages}
+    # Custom page evaluators can impose additional constraints. Never report
+    # SAFE if their existing verdict is not SAFE.
+    for key, state in strict_pages.items():
+        if pages.get(key) is EvidenceState.UNSAFE:
+            strict_pages[key] = EvidenceState.UNSAFE
+        elif state is EvidenceState.SAFE and pages.get(key) is not EvidenceState.SAFE:
+            strict_pages[key] = EvidenceState.UNKNOWN
+    return ProfileInspection(observations, pages, candidate_details, strict_pages)
+
 
 
 def save_runtime_evidence_diagnostic(
@@ -127,6 +144,11 @@ def save_runtime_evidence_diagnostic(
             "atoms": {
                 key: asdict(observation)
                 for key, observation in inspection.atoms.items()
+            },
+            "candidate_details": inspection.candidate_details,
+            "strict_pages": {
+                key: {"state": state.value}
+                for key, state in inspection.strict_pages.items()
             },
             "pages": {
                 key: {"state": state.value}

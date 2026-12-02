@@ -14,6 +14,13 @@ class EvidenceState(Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class EvidenceTruth(Enum):
+    """Observation status; missing/ambiguous evidence is not a negative."""
+    PRESENT = "PRESENT"
+    ABSENT = "ABSENT"
+    UNKNOWN = "UNKNOWN"
+
+
 @dataclass(frozen=True)
 class AtomEvidence:
     key: str
@@ -71,6 +78,29 @@ class PageEvidence:
             return EvidenceState.UNKNOWN
         if not all(
             any(observations.get(key, False) for key in group)
+            for group in self.any_of
+        ):
+            return EvidenceState.UNKNOWN
+        return EvidenceState.SAFE
+
+
+    def evaluate_strict(self, observations: Mapping[str, EvidenceTruth]) -> EvidenceState:
+        """Only independently observed absence can exclude a forbidden overlay.
+
+        This evaluates a page contract, not permission for an action. Legacy
+        bool-based consumers remain unchanged until their migration is verified.
+        """
+        def truth(key: str) -> EvidenceTruth:
+            return observations.get(key, EvidenceTruth.UNKNOWN)
+
+        if any(truth(key) is EvidenceTruth.PRESENT for key in self.forbidden):
+            return EvidenceState.UNSAFE
+        if any(truth(key) is not EvidenceTruth.ABSENT for key in self.forbidden):
+            return EvidenceState.UNKNOWN
+        if any(truth(key) is not EvidenceTruth.PRESENT for key in self.required):
+            return EvidenceState.UNKNOWN
+        if any(
+            not any(truth(key) is EvidenceTruth.PRESENT for key in group)
             for group in self.any_of
         ):
             return EvidenceState.UNKNOWN

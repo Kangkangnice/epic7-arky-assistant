@@ -128,6 +128,12 @@ def main(argv=None) -> int:
     totals = Counter()
     for report in plugin.reports.values():
         totals.update(report["counts"])
+    difference_groups = Counter(
+        (row["name"], row.get("status", "error"), row.get("session", {}).get("rejection"))
+        for report in plugin.reports.values() for row in report["differences"]
+    )
+    for (name, status, rejection), count in difference_groups.most_common():
+        print(json.dumps({"anchor": name, "status": status, "rejection": rejection, "count": count}))
     print(json.dumps({"shadow_tests": len(plugin.reports), "counts": dict(totals)},
                      ensure_ascii=True))
     return int(exit_code) or (2 if totals["error"] or totals["budget_skipped"] else 0)

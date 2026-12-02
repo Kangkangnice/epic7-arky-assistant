@@ -19,7 +19,7 @@ def clipped_round_badge_present(
     """
     if mask.ndim != 2 or mask.size == 0:
         return False
-    binary = (mask > 0).astype(np.uint8) * 255
+    binary: np.ndarray = (mask > 0).astype(np.uint8) * 255
     binary = cv2.morphologyEx(
         binary, cv2.MORPH_CLOSE,
         cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)),
@@ -39,9 +39,9 @@ def clipped_round_badge_present(
         fill = cv2.contourArea(contour) / (w * h)
         if not min_fill <= fill <= max_fill:
             continue
-        component = np.zeros_like(binary)
-        cv2.drawContours(component, [contour], -1, 255, cv2.FILLED)
-        padded = cv2.copyMakeBorder(component, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        component: np.ndarray = np.zeros_like(binary)
+        cv2.drawContours(component, [np.asarray(contour)], -1, (255,), cv2.FILLED)
+        padded: np.ndarray = np.pad(component, 1, mode="constant")
         distance = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         if float(distance.max()) >= min_core_radius:
             return True

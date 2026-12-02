@@ -64,14 +64,13 @@ class LobbyCalibration:
             return None
         if abs(screen.shape[1] / REFERENCE_SIZE[0] - screen.shape[0] / REFERENCE_SIZE[1]) > 0.02:
             return None
-        story = self.story if self._visible(screen, self.story) else self.story_white
-        if not self._visible(screen, story) or not self._visible(screen, self.menu):
-            return None
-        # Arena and battle search regions overlap. They are alternatives, not
-        # two independent calibration votes. A conflicting estimate is rejected.
+        # A known foreground does not establish native-scale visibility.
+        # Measure every independent anchor set at the existing bounded steps;
+        # a failed native attempt must not preclude measuring local UI scale.
         profiles = [
-            profile for secondary in (self.arena, self.battle)
-            if self._visible(screen, secondary)
+            profile
+            for story in (self.story, self.story_white)
+            for secondary in (self.arena, self.battle)
             if (profile := calibrate(screen, (story, secondary, self.menu))) is not None
         ]
         if not profiles or max(p.scale for p in profiles) - min(p.scale for p in profiles) > 0.0100001:

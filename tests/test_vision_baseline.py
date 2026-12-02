@@ -170,3 +170,8 @@ def test_production_template_response_maps_are_owned_by_matcher():
     direct = [row for row in audit.inventory(audit.ROOT) if row["call"] == "matchTemplate"]
     assert direct
     assert {row["file"] for row in direct} == {"core/matcher.py"}
+
+def test_ocr_constructor_is_owned_by_shared_engine_provider():
+    calls = [row for row in audit.inventory(audit.ROOT) if row["call"] == "RapidOCR"]
+    assert calls
+    assert {row["file"] for row in calls} == {"core/vision_ocr.py"}

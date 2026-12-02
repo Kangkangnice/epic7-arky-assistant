@@ -193,6 +193,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
+from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REFERENCE_SIZE as _MOONLIGHT_REFERENCE_SIZE,
@@ -2598,17 +2599,9 @@ def _ocr_engine() -> Any:
     调用方按"这次读不到"处理，不伪造倒计时。
     """
 
-    global _OCR_ENGINE
-    if _OCR_ENGINE is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except Exception:  # noqa: BLE001 - 导入失败退化成"读不到"
-            return None
-        # 已在调用方把 480×90 裁片放大两倍。宽裁片再按默认短边补到 736
-        # 会让检测张量膨胀数倍，而这里的字已经达到实拍回放验证过的尺寸。
-        # RapidOCR 1.2.3 要求检测器参数同时指定模型路径，None 表示用内置模型。
-        _OCR_ENGINE = RapidOCR(det_limit_type="max", det_model_path=None)
-    return _OCR_ENGINE
+    if _OCR_ENGINE is not None:
+        return _OCR_ENGINE
+    return get_ocr_engine()
 
 
 def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
@@ -2629,7 +2622,7 @@ def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
     # 放大两倍再喂 OCR：这一行字在 1982x1132 画布上只有 ~24px 高，原尺寸召回率低。
     crop = cv2.resize(crop, (width * 2, height * 2), interpolation=cv2.INTER_CUBIC)
     try:
-        result, _elapse = engine(crop)
+        result, _elapse = run_ocr(engine, crop)
     except Exception:  # noqa: BLE001 - OCR 内部错误不该把整条路线打挂
         return None
     for item in result or []:

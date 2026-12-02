@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+OCR 生命周期统一：竞技场积分与支线倒计时共用原默认构造 profile；短文本保留原单线程 profile，避免未经验证的参数变更。统一懒加载/串行推理、构造失败可重试；短文本 OCR 异常不缓存为永久未命中，低置信、非有限、框越界、重复文字不产生候选。原 ROI、放大倍数、颜色输入、识别阈值及业务解析不变；保留旧测试注入点。新增独立测试及 RapidOCR 构造 AST 护栏，待 CI。044d9b4 实际旁路日志 33716 次直连、6656 一致、27060 重复、0 差异，9 处评分错类已消除；fallback 23368 次调用仍无差异。尚未证明全部未见调用点及真实客户端闭环。
+
 044d9b4 CI [46800520208](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46800520208)：视觉基线、几何策略、真实帧专项通过；打包通过；全量 3857 passed、1 failed、59 skipped、1292 subtests passed。失败为 test_hero_profile_runtime 的旧模拟注入点仍使用 find_template，另 PR lint 两处 B023。已迁移测试注入到标量评分接口，保留原 SSS/ROI 断言并补不同 profile 阈值的反向断言；绑定循环模拟值。待复验，不将此提交写为全绿。
 
 竞争响应图收口：商店三类商品同源位置竞争提取到 matcher.scan_competing_templates，保留原共用有效区域、候选分数、抑制窗口、相对坐标及原业务分差，不缓存大响应图；坏分数整页 UNKNOWN，不能被当作空货架刷新；报价缺一类评分亦 UNKNOWN。暂缓补星等尺寸字形评分改用 scalar API。AST 护栏要求生产 cv2.matchTemplate 直接调用只在 core/matcher.py；独立反例验证不同位置不串分、非有限响应拒绝与商店不授权刷新，待 CI。下载策略工件 15564871470 证实额外候选来自企鹅购买双端 replay 的 altar_button 及主线双端 replay 的 imprint_button_normal（后者仅 bounded）；业务回放通过不等于新增候选正确，仍需核对具体帧和独立标签。

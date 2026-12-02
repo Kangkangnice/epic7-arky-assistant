@@ -1,0 +1,82 @@
+"""Independent engine lifecycle and literal evidence regression tests."""
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+
+from auto_game_unified.core import vision_ocr
+from auto_game_unified.games.epic7 import arena_points, shared_text, side_story
+
+
+def test_same_profile_reused_without_changing_numeric_or_literal_parameters(monkeypatch):
+    calls = []
+
+    def factory(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=factory))
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    monkeypatch.setattr(arena_points, "_OCR_ENGINE", None)
+    monkeypatch.setattr(side_story, "_OCR_ENGINE", None)
+    assert arena_points._ocr_engine() is side_story._ocr_engine()
+    assert shared_text._engine() is shared_text._engine()
+    assert len(calls) == 2
+    assert calls[0] == {"det_limit_type": "max", "det_model_path": None}
+    assert calls[1] == {**calls[0], "intra_op_num_threads": 1, "inter_op_num_threads": 1}
+
+
+def test_failed_initialization_can_retry(monkeypatch):
+    attempts = []
+    engine = object()
+
+    def factory(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) == 1:
+            raise RuntimeError("initialization failed")
+        return engine
+
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=factory))
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    assert vision_ocr.get_ocr_engine() is None
+    assert vision_ocr.get_ocr_engine() is engine
+    assert vision_ocr.get_ocr_engine() is engine
+    assert len(attempts) == 2
+
+
+def test_literal_failure_is_not_cached_as_absence(monkeypatch):
+    frame = np.zeros((50, 60, 3), dtype=np.uint8)
+    calls = []
+
+    def engine(image, **options):
+        calls.append(options)
+        if len(calls) == 1:
+            raise RuntimeError("inference failed")
+        return ([([(10, 10), (30, 10), (30, 30), (10, 30)], "确认", 0.95)], None)
+
+    monkeypatch.setattr(shared_text, "_engine", lambda: engine)
+    shared_text._read_region.cache_clear()
+    try:
+        assert shared_text.find_exact_text(frame, (0, 0, 60, 50), "确认", (60, 50)) is None
+        result = shared_text.find_exact_text(frame, (0, 0, 60, 50), "确认", (60, 50))
+        assert result is not None and result.center == (10, 10)
+        assert shared_text.find_exact_text(frame, (0, 0, 60, 50), "确认", (60, 50)) == result
+        assert calls == [{"use_cls": False}, {"use_cls": False}]
+    finally:
+        shared_text._read_region.cache_clear()
+
+
+def test_literal_rejects_ambiguous_low_nonfinite_outside_and_wrong_text(monkeypatch):
+    frame = np.zeros((50, 60, 3), dtype=np.uint8)
+    def locate(rows):
+        monkeypatch.setattr(shared_text, "_read_region", lambda *args: rows)
+        return shared_text.find_exact_text(frame, (0, 0, 60, 50), "确认", (60, 50))
+
+    assert locate((("取消", 0.99, (10, 10)),)) is None
+    assert locate((("确认", 0.61, (10, 10)),)) is None
+    assert locate((("确认", float("inf"), (10, 10)),)) is None
+    assert locate((("确认", 0.99, (float("nan"), 10)),)) is None
+    assert locate((("确认", 0.99, (61, 10)),)) is None
+    assert locate((("确认", 0.99, (10, 10)), ("确认", 0.98, (30, 30)))) is None
+    hit = locate((("确认", 0.95, (10, 10)),))
+    assert hit is not None and hit.center == (10, 10)

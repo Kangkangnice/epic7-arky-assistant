@@ -9,6 +9,11 @@ on:
       - 'core/matcher.py'
       - 'core/vision_session.py'
       - 'core/vision_policy.py'
+      - 'core/vision_ocr.py'
+      - 'games/epic7/shared_text.py'
+      - 'games/epic7/arena_points.py'
+      - 'games/epic7/side_story.py'
+      - 'tests/test_vision_ocr.py'
       - 'tools/vision_policy_replay.py'
       - 'tests/test_vision_policy.py'
       - 'tests/test_vision_session.py'
@@ -58,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r auto_game_unified/requirements-dev.txt
       - name: Verify evaluation tool
-        run: python -m pytest -q auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_backend_scope.py auto_game_unified/tests/test_vision_calibration.py auto_game_unified/tests/test_vision_tracking.py auto_game_unified/tests/test_vision_policy.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
+        run: python -m pytest -q auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_ocr.py auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_backend_scope.py auto_game_unified/tests/test_vision_calibration.py auto_game_unified/tests/test_vision_tracking.py auto_game_unified/tests/test_vision_policy.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
       - name: Measure seed real frames and synthetic stress
         run: python -m auto_game_unified.tools.vision_baseline --stress --report auto_game_unified/runtime_logs/vision_baseline.json
       - name: Observe the actual route replay call chain

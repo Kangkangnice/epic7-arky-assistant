@@ -138,7 +138,7 @@ def test_score_measurement_keeps_low_scores_and_rejects_missing_nonfinite(monkey
     image = np.zeros((30, 40, 3), dtype=np.uint8)
     for match in (None, matcher.Match((1, 1), float("nan")),
                   matcher.Match((1, 1), float("inf")), matcher.Match((1, 1), float("-inf"))):
-        monkeypatch.setattr(matcher, "find_best_template", lambda *a, **kw: match)
+        monkeypatch.setattr(matcher, "find_best_template", lambda *a, match=match, **kw: match)
         assert matcher.measure_template_score(image, image) is None
     monkeypatch.setattr(matcher, "find_best_template",
                         lambda *a, **kw: matcher.Match((1, 1), -0.25))
@@ -168,7 +168,7 @@ def test_competing_peaks_reject_invalid_class_not_empty_shelf(monkeypatch):
     for value in (float("nan"), float("inf"), float("-inf")):
         responses = iter((np.ones((21, 31), dtype=np.float32),
                           np.full((21, 31), value, dtype=np.float32)))
-        monkeypatch.setattr(matcher.cv2, "matchTemplate", lambda *a, **kw: next(responses))
+        monkeypatch.setattr(matcher.cv2, "matchTemplate", lambda *a, responses=responses, **kw: next(responses))
         with pytest.raises(matcher.InvalidVisualMeasurement, match="Nonfinite"):
             matcher.scan_competing_templates(
                 image, (template, template), 0.95, suppression_radius=(20, 20),

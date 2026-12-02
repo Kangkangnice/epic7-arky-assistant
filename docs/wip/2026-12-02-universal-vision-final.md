@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+044d9b4 CI [46800520208](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46800520208)：视觉基线、几何策略、真实帧专项通过；打包通过；全量 3857 passed、1 failed、59 skipped、1292 subtests passed。失败为 test_hero_profile_runtime 的旧模拟注入点仍使用 find_template，另 PR lint 两处 B023。已迁移测试注入到标量评分接口，保留原 SSS/ROI 断言并补不同 profile 阈值的反向断言；绑定循环模拟值。待复验，不将此提交写为全绿。
+
 竞争响应图收口：商店三类商品同源位置竞争提取到 matcher.scan_competing_templates，保留原共用有效区域、候选分数、抑制窗口、相对坐标及原业务分差，不缓存大响应图；坏分数整页 UNKNOWN，不能被当作空货架刷新；报价缺一类评分亦 UNKNOWN。暂缓补星等尺寸字形评分改用 scalar API。AST 护栏要求生产 cv2.matchTemplate 直接调用只在 core/matcher.py；独立反例验证不同位置不串分、非有限响应拒绝与商店不授权刷新，待 CI。下载策略工件 15564871470 证实额外候选来自企鹅购买双端 replay 的 altar_button 及主线双端 replay 的 imprint_button_normal（后者仅 bounded）；业务回放通过不等于新增候选正确，仍需核对具体帧和独立标签。
 
 最新已核 [1da27c6 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46796367479)：3851 passed、59 skipped、1292 subtests passed，81 工具测试，打包与 PR tests 均成功。可信标定策略 40 passed/4 skipped，23368 调用、15892 已标定调用、3254 已标定独立计算、2823 原样未命中、2 几何恢复（altar_button），无 legacy_only；宽范围策略多出两处 imprint_button_normal。未证明额外候选均为真实正例。下载实际 vision-baseline 工件 15565232333 检查直连 9 legacy_only，全部为英雄筛选评分（6，threshold 0）与徽章评分（3，threshold -1）的多峰，不是点击定位差异；改用显式 scalar measure_template_score，保留原分档、阈值和 -1 哨兵语义，另将材料逐尺度评分接入同一接口。新增多峰/低分/非有限反例；待 CI。静态盘点 7 处 cv2.matchTemplate：3 在 core matcher，3 在商店同位置三种商品竞争评分（不可把独立最高分拼在一起），1 在暂缓主线补星等尺寸字形评分；后两类不是单目标点击，单列能力契约，不机械改成唯一匹配。直接 OCR/其他几何仍待按契约盘点。

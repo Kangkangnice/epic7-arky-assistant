@@ -87,6 +87,12 @@ def _profile(route: str, template_root: Path):
     if route == "hero":
         from auto_game_unified.games.epic7.evidence.hero_synthesis import build_hero_evidence
         return build_hero_evidence(template_root)
+    if route == "penguin_purchase":
+        from auto_game_unified.games.epic7.evidence.penguin_purchase import build_penguin_purchase_evidence
+        return build_penguin_purchase_evidence(template_root / route)
+    if route == "sanctuary":
+        from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
+        return build_sanctuary_evidence(template_root / route)
     raise ValueError(f"No audited profile adapter for {route}")
 
 

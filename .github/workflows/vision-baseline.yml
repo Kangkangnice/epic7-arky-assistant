@@ -6,6 +6,7 @@ on:
       - 'tools/vision_baseline.py'
       - 'tools/vision_category_probe.py'
       - 'tests/fixtures/vision_category_cases.json'
+      - 'tests/fixtures/vision_text_transfer.json'
       - 'tests/test_vision_category_probe.py'
       - 'tests/fixtures/vision_baseline.json'
       - 'tests/test_vision_baseline.py'
@@ -24,6 +25,9 @@ on:
       - 'tests/test_vision_session.py'
       - 'tests/test_vision_backend_scope.py'
       - 'tests/test_vision_calibration.py'
+      - 'tests/test_vision_class_transfer.py'
+      - 'games/epic7/story.py'
+      - 'games/epic7/expedition.py'
       - 'tests/test_vision_tracking.py'
       - 'tests/test_evidence_diagnostics.py'
       - 'tools/vision_notice_probe.py'
@@ -82,13 +86,13 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r auto_game_unified/requirements-dev.txt
       - name: Verify evaluation tool
-        run: python -m pytest -q auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_category_probe.py auto_game_unified/tests/test_vision_ocr.py auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_backend_scope.py auto_game_unified/tests/test_vision_calibration.py auto_game_unified/tests/test_vision_tracking.py auto_game_unified/tests/test_vision_policy.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
+        run: python -m pytest -q auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_category_probe.py auto_game_unified/tests/test_vision_ocr.py auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_backend_scope.py auto_game_unified/tests/test_vision_calibration.py auto_game_unified/tests/test_vision_class_transfer.py auto_game_unified/tests/test_vision_tracking.py auto_game_unified/tests/test_vision_policy.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
       - name: Verify migrated strict routes
         run: python -m pytest -q auto_game_unified/tests/test_pet_adoption.py auto_game_unified/tests/test_epic7_penguin_purchase.py auto_game_unified/tests/test_sanctuary.py
       - name: Measure seed real frames and synthetic stress
         run: python -m auto_game_unified.tools.vision_baseline --stress --report auto_game_unified/runtime_logs/vision_baseline.json
       - name: Fit representation threshold on real calibration labels and evaluate held-out routes
-        run: python -m auto_game_unified.tools.vision_category_probe --report auto_game_unified/runtime_logs/vision_categories.json
+        run: python -m auto_game_unified.tools.vision_category_probe --transfer-manifest auto_game_unified/tests/fixtures/vision_text_transfer.json --report auto_game_unified/runtime_logs/vision_categories.json
       - name: Observe the actual route replay call chain
         run: python -m auto_game_unified.tools.vision_shadow_replay --report auto_game_unified/runtime_logs/vision_shadow.json
       - name: Store diagnostic report

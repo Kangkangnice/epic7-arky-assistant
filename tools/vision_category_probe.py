@@ -16,6 +16,7 @@ from pathlib import Path
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.evidence.achievement import SHARED_TEXT_ANCHORS
 from auto_game_unified.games.epic7.shared_text import corroborate_text_candidate
 from auto_game_unified.tools.vision_baseline import ROOT, _digest, _inside, _profile, _read_cases
 
@@ -25,6 +26,7 @@ MANIFEST = ROOT / "tests" / "fixtures" / "vision_category_cases.json"
 # This is not a runtime fallback whitelist. The already inspected holdout is
 # explicitly development data in this retrospective second experiment.
 _LITERAL_LABELS = {
+    ("achievement", "reward_title"): SHARED_TEXT_ANCHORS["reward_title"],
     ("arena", "battle_start"): "战斗开始",
     ("arena", "confirm"): "确认",
     ("world_boss", "manage_support_team"): "管理辅助队伍",
@@ -45,7 +47,7 @@ _LITERAL_LABELS = {
 
 def summarize_corroboration(rows: list[dict]) -> dict:
     summary = {}
-    for split in ("calibration", "holdout"):
+    for split in ("calibration", "holdout", "transfer"):
         group = [r for r in rows if r["split"] == split]
         summary[split] = {
             "counts": dict(Counter(outcome(r["expected"], r["corroborated_truth"]) for r in group)),
@@ -104,7 +106,7 @@ def outcome(expected: bool, actual: bool | None) -> str:
 
 def summarize(rows: list[dict], threshold: float | None) -> dict:
     summary = {}
-    for split in ("calibration", "holdout"):
+    for split in ("calibration", "holdout", "transfer"):
         selection = [r for r in rows if r["split"] == split]
         native = Counter(outcome(r["expected"], r["native_truth"]) for r in selection)
         proposed = Counter(outcome(r["expected"], r["proposed_truth"]) for r in selection)
@@ -117,18 +119,30 @@ def summarize(rows: list[dict], threshold: float | None) -> dict:
                 for r in selection
             ),
         }
-    holdout = summary["holdout"]["proposed"]
-    summary["candidate_classification_pass"] = bool(
-        threshold is not None and holdout.get("TP", 0) and holdout.get("TN", 0)
-        and not any(holdout.get(key, 0) for key in ("FP", "FN", "UNKNOWN_POSITIVE", "UNKNOWN_NEGATIVE"))
-        and summary["holdout"]["new_hits"] > 0
+    validation = [summary["holdout"]["proposed"]]
+    if summary["transfer"]["cases"]:
+        validation.append(summary["transfer"]["proposed"])
+    summary["candidate_classification_pass"] = (
+        threshold is not None and summary["holdout"]["new_hits"] > 0
+        and all(counts.get("TP", 0) > 0 and counts.get("TN", 0) > 0
+                and not any(counts.get(key, 0) for key in ("FP", "FN", "UNKNOWN_POSITIVE", "UNKNOWN_NEGATIVE"))
+                for counts in validation)
     )
     summary["production_approved"] = False
     return summary
 
 
-def evaluate(manifest: Path, root: Path = ROOT) -> dict:
+def evaluate(manifest: Path, root: Path = ROOT, *, transfer_manifest: Path | None = None) -> dict:
     cases = _read_cases(manifest)
+    if transfer_manifest is not None:
+        transfer = _read_cases(transfer_manifest)
+        if any(c["split"] != "holdout" for c in transfer):
+            raise ValueError("Additional transfer cases must all be held out")
+        if {c["route"] for c in cases} & {c["route"] for c in transfer}:
+            raise ValueError("Transfer routes must be separate from all previous routes")
+        if {c["id"] for c in cases} & {c["id"] for c in transfer}:
+            raise ValueError("Duplicate case ID across manifests")
+        cases.extend(dict(c, split="transfer") for c in transfer)
     fixture_root = root / "tests" / "fixtures"
     template_root = root / "games" / "epic7" / "templates"
     routes = {}
@@ -206,7 +220,9 @@ def evaluate(manifest: Path, root: Path = ROOT) -> dict:
                 row["corroborated_truth"] = True if confirmed is not None else None
     return {
         "schema": 1, "category": VisualKind.TEXT.value, "representation": matcher.MATCH_MODE_SMOOTH,
-        "manifest_sha256": _digest(manifest), "fit": fit, "summary": summarize(rows, limit),
+        "manifest_sha256": _digest(manifest),
+        "transfer_manifest_sha256": _digest(transfer_manifest) if transfer_manifest else None,
+        "fit": fit, "summary": summarize(rows, limit),
         "corroboration_trial": summarize_corroboration(rows),
         "scope": "Retrospective candidate classification only; no live, exact point or action approval",
         "rows": rows,
@@ -216,9 +232,10 @@ def evaluate(manifest: Path, root: Path = ROOT) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
+    parser.add_argument("--transfer-manifest", type=Path, help="Additional independent routes; never used to fit")
     parser.add_argument("--report", required=True, type=Path)
     args = parser.parse_args(argv)
-    report = evaluate(args.manifest)
+    report = evaluate(args.manifest, transfer_manifest=args.transfer_manifest)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({

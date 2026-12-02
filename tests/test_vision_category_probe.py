@@ -1,4 +1,8 @@
 """Guard independent representation calibration and fail-closed reporting."""
+import json
+
+import pytest
+
 from auto_game_unified.core import matcher
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.tools import vision_category_probe as probe
@@ -76,3 +80,21 @@ def test_corroboration_unknown_is_not_negative_or_production_approval():
     assert report["summary"]["holdout"]["ocr_attempts"] == 2
     assert report["summary"]["holdout"]["ocr_accepted"] == 1
     assert not report["production_approved"]
+
+
+def test_transfer_route_scores_are_reported_separately_and_never_fit():
+    calibration = [_row("calibration", route, expected, score)
+                   for route in ("one", "two") for expected, score in ((True, 0.95), (False, 0.65))]
+    extra = [_row("transfer", "three", False, 0.99, proposed=True)]
+    assert probe.fit_threshold(calibration + extra) == probe.fit_threshold(calibration)
+    summary = probe.summarize(calibration + extra, 0.80)
+    assert summary["transfer"]["proposed"] == {"FP": 1}
+    assert summary["holdout"]["cases"] == 0
+    assert not summary["candidate_classification_pass"]
+
+def test_transfer_manifest_cannot_reuse_an_old_holdout_route(tmp_path):
+    case = next(c for c in probe._read_cases(probe.MANIFEST) if c["split"] == "holdout")
+    manifest = tmp_path / "transfer.json"
+    manifest.write_text(json.dumps({"schema": 1, "cases": [case]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="separate from all previous routes"):
+        probe.evaluate(probe.MANIFEST, transfer_manifest=manifest)

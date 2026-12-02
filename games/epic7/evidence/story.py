@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from auto_game_unified.core.matcher import MATCH_MODE_WHITE_MASK
+from auto_game_unified.core.visual_evidence import VisualKind
+
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -104,6 +107,16 @@ _TEMPLATE_NAMES = (
 _OPTIONAL_TEMPLATES = {"stamina_popup", "stamina_material", "stamina_confirm"}
 
 
+def battle_auto_glyph(key: str, template_path: str) -> AtomEvidence:
+    """Shared white HUD control on the normalized battle canvas."""
+    return AtomEvidence(
+        key=key, template_path=template_path, region=REGIONS[key],
+        threshold=THRESHOLDS[key], reference_size=REFERENCE_SIZE,
+        visual_kind=VisualKind.WHITE_GLYPH, match_mode=MATCH_MODE_WHITE_MASK,
+        strict_native=True,
+    )
+
+
 def build_story_evidence(template_dir: Path) -> EvidenceProfile:
     """主线证据画像。
 
@@ -114,7 +127,7 @@ def build_story_evidence(template_dir: Path) -> EvidenceProfile:
     thresholds = THRESHOLDS
     default_threshold = DEFAULT_THRESHOLD
     atoms = {
-        name: AtomEvidence(
+        name: battle_auto_glyph(name, f"{name}.png") if name in ("auto_off", "auto_on") else AtomEvidence(
             key=name,
             template_path=f"{name}.png",
             region=REGIONS[name],

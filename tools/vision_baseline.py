@@ -75,6 +75,9 @@ def _inside(root: Path, relative: str) -> Path:
 
 def _profile(route: str, template_root: Path):
     # Explicit seed profiles; expand from the caller audit, not guessed names.
+    if route == "achievement":
+        from auto_game_unified.games.epic7.evidence.achievement import build_achievement_evidence
+        return build_achievement_evidence(template_root / route)
     if route == "arena":
         from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
         return build_arena_evidence(template_root)

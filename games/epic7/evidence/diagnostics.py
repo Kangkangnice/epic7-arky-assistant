@@ -45,6 +45,7 @@ def inspect_profile(
     truths: dict[str, EvidenceTruth] = {}
     candidate_details: dict[str, list[dict[str, Any]]] = {}
     for key, atom in profile.atoms.items():
+        strict_atom = profile.strict_native or atom.strict_native
         template_path = template_root / atom.template_path
         best: Match | None = None
         best_path = template_path
@@ -57,13 +58,13 @@ def inspect_profile(
         for relative in (atom.template_path, *atom.alt_template_paths):
             path = template_root / relative
             variant_paths.append(path)
-            if not path.is_file() and (profile.strict_native or not atom.required):
+            if not path.is_file() and (strict_atom or not atom.required):
                 complete = False
                 strict_readings.append(None)
                 details.append({"template": str(path), "status": "missing", "match": None})
                 continue
             template = load_template(str(path))
-            if profile.strict_native:
+            if strict_atom:
                 reading = read_profile_atom(screen, atom, template)
                 strict_readings.append(reading)
                 match = reading.attempt.match
@@ -97,7 +98,7 @@ def inspect_profile(
             EvidenceTruth.PRESENT if observed else
             EvidenceTruth.ABSENT if complete else EvidenceTruth.UNKNOWN
         )
-        if profile.strict_native:
+        if strict_atom:
             group = combine_native_readings(
                 tuple(strict_readings), (screen.shape[1], screen.shape[0]),
                 atom.reference_size, cardinality=atom.cardinality,

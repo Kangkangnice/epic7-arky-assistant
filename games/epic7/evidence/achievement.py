@@ -25,6 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
@@ -112,6 +113,7 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if key in SHARED_TEXT_ANCHORS else VisualKind.NATIVE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

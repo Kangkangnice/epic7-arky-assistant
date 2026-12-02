@@ -44,3 +44,31 @@ def test_real_lobby_independent_anchors_support_one_geometry(detector, relative)
 def test_historical_non_lobby_cannot_calibrate_even_if_caller_claims_lobby(detector, relative):
     screen = load_template(str(FIXTURES / relative))[:1132, :1982]
     assert detector.measure(screen, foreground_is_lobby=True) is None, relative
+
+
+def test_hud_transfer_measures_the_third_control_only_after_calibration():
+    from auto_game_unified.tools import vision_calibration_probe as probe
+
+    results = probe.hud_transfer()
+    assert {row["case"] for row in results} == {
+        "battle_after_skip", "battle_scaled_ui", "battle_dark_effect", "non_battle",
+    }
+    rows = {row["case"]: row for row in results}
+    assert rows["non_battle"]["profile"] is None
+    assert rows["non_battle"]["candidate"] is None
+    # The pause icon is not one of the two scale references. This tolerance
+    # checks its visible location on the original recorded client frames.
+    for case, center in (("battle_after_skip", (1862, 101)),
+                         ("battle_scaled_ui", (1840, 113)), ("battle_dark_effect", (1840, 113))):
+        row = rows[case]
+        assert row["profile"] is not None
+        candidate = row["candidate"]
+        assert candidate is not None, case
+        assert max(abs(a - b) for a, b in zip(candidate["center"], center, strict=True)) <= 5
+
+        if case == "battle_after_skip":
+            assert candidate["scale"] == 1.0
+        else:
+            assert row["attempts"][0]["match"]["score"] < row["attempts"][0]["threshold"]
+            assert 1.0 not in row["profile"]["common_scales"]
+            assert candidate["scale"] in row["profile"]["common_scales"]

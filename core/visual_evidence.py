@@ -61,6 +61,8 @@ class AtomEvidence:
     # Unclassified declarations remain native-only. Numeric/colored state
     # evidence must not inherit text smoothing or scale approval.
     visual_kind: VisualKind = VisualKind.NATIVE
+    # A migrated observation can use the strict reader within a legacy page.
+    strict_native: bool = False
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "reward_popup_pc_live_20261108",
+      "route": "achievement",
+      "source_backend": "pc",
+      "frame": "epic7_achievement_pc/reward_popup_pc_live_20261108.png",
+      "split": "holdout",
+      "atoms": {
+        "reward_title": true
+      },
+      "evidence": "tests/test_achievement.py and docs/maintenance/achievement.md: reward popup shows the achievement reward title; the effect popup and the plain page do not."
+    },
+    {
+      "id": "effect_popup_pc_live_20261108",
+      "route": "achievement",
+      "source_backend": "pc",
+      "frame": "epic7_achievement_pc/effect_popup_pc_live_20261108.png",
+      "split": "holdout",
+      "atoms": {
+        "reward_title": false
+      },
+      "evidence": "tests/test_achievement.py and docs/maintenance/achievement.md: reward popup shows the achievement reward title; the effect popup and the plain page do not."
+    },
+    {
+      "id": "page_alive_pc_live_20261108",
+      "route": "achievement",
+      "source_backend": "pc",
+      "frame": "epic7_achievement_pc/page_alive_pc_live_20261108.png",
+      "split": "holdout",
+      "atoms": {
+        "reward_title": false
+      },
+      "evidence": "tests/test_achievement.py and docs/maintenance/achievement.md: reward popup shows the achievement reward title; the effect popup and the plain page do not."
+    },
+    {
+      "id": "reward_popup_sim_live_20261109",
+      "route": "achievement",
+      "source_backend": "emulator",
+      "frame": "epic7_achievement/reward_popup_sim_live_20261109.png",
+      "split": "holdout",
+      "atoms": {
+        "reward_title": true
+      },
+      "evidence": "tests/test_achievement.py and docs/maintenance/achievement.md: reward popup shows the achievement reward title; the effect popup and the plain page do not."
+    },
+    {
+      "id": "page_sim_live_20261109",
+      "route": "achievement",
+      "source_backend": "emulator",
+      "frame": "epic7_achievement/page_sim_live_20261109.png",
+      "split": "holdout",
+      "atoms": {
+        "reward_title": false
+      },
+      "evidence": "tests/test_achievement.py and docs/maintenance/achievement.md: reward popup shows the achievement reward title; the effect popup and the plain page do not."
+    }
+  ]
+}

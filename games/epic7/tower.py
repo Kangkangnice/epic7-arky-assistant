@@ -803,12 +803,9 @@ class TowerStateMachine:
                 # 监督干等 216 秒后报「战斗画面持续无法识别」，把正常通关记成故障。
                 # CLEAR 页语义上就是「打完了」：接进 `result_visible` 让监督收手，
                 # 控制权交回状态机，由 RESULT / CONQUERED 分支收尾。
-                # ⚠️ 只对 PC 生效：模拟器侧的收尾路径是另一套（先三选一），
-                # 没有真机证据前不动它（PC / 模拟器严格隔离，见 docs 铁律）。
-                or (
-                    self.templates.pc
-                    and self._locate(screen, "result_clear") is not None
-                )
+                # CLEAR 是共享结算证据，不由客户端身份决定。先三选一与
+                # 直接结算均保留；不增加战斗或资源操作权限。
+                or self._locate(screen, "result_clear") is not None
             ),
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
@@ -1005,12 +1002,8 @@ class TowerStateMachine:
             # 拨到 RESULT 后把这一拍重新分派一次：RESULT 分支点右下角「下一层／征服」，
             # 打满那一层就落到 CONQUERED 正常收工。
             #
-            # ⚠️ 只对 PC 生效：模拟器侧的收尾是「先三选一 → 决定装置 → 结算」那一套，
-            # 没有真机证据前一个字不动（PC / 模拟器严格隔离）。
-            if (
-                self.templates.pc
-                and self._locate(screen, "result_clear") is not None
-            ):
+            # 两端都必须基于正向 CLEAR 证据分派，不能由三选一未命中推断。
+            if self._locate(screen, "result_clear") is not None:
                 self.state = TowerState.RESULT
                 return self.next_action(screen)
             self._required(screen, "card_decide")

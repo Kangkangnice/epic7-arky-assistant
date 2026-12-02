@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+实际 e3204a7 full-regression [job 143322001117](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46841210187/job/143322001117)：3887 passed、59 skipped、1294 subtests passed，专项四 job 皆绿，package-smoke 绿，PR tests 被后续提交取消，非失败。60a3216 [job 143331118720](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46843883880/job/143331118720) 三条严格路线专项与工具测试步骤成功；PR lint [job 143331159211](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46843883835/job/143331159211) B007 未用变量，已改 _template，待复验。月塔两端共享 CLEAR 正向结算识别与 CARD→RESULT 分派，原 FAILED、普通选卡、next-floor 计数及资源配置不变；真实 PC 末层与模拟器征服前结算交叉正例，TEAM 反例。新增从历史已选卡帧接力、决定、结算、下一层、回家双端回放；缺开启自动后真实战斗帧，仍保留完整战斗链跳过，不宣称新增完整路线验收。待 CI。
+
 宠物领养为第三条严格原样生产迁移：全部锚点与旧白名单无交集；新旧购买弹窗由公共变体组判据全测，保留主模板优先、位置冲突/未知拒绝。原免费双判据、付费券禁点、默认不买、pending_buy、按行限购与坐标规则不变；免费证据未知不计已领完，冷却/商品名称扫描无效或超过真实行数不计空态。覆盖层显式排除、历史新旧版、缺变体/未知冷却等反例，待 CI。暂未新启低通类别，未做实机购买。
 
 最新 e3204a7 [baseline job 143322000522](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46841210187/job/143322000522)：106 工具 passed，1080 comparisons/213 sites/0 error，业务 40 passed/4 skipped，直连零差异，strict repeated 18 次。实际类别工件 15585137466：标定正13负11，smooth 正最低 .93207、负最高 .54072，拟合 .736393；留出原样 TP10/TN15/FN10，试验 TP20/TN14/FP1。唯一 FP 是 world_boss/team_select.png 的 manage_support_team（原 .52529→低通 .78573，原阈 .80），同表示位置约一致；不得用留出组反调阈，禁止批准通用低通。另新增公共 native 变体组聚合：必测所有声明候选、任一未知不证明存在/不存在、多个正候选坐标相差 >6 基准像素拒绝，保留主模板优先；重复存在性无点击坐标。诊断和 session_native 实验共享聚合，不再各写一套。合成主/次/缺失/冲突反例，待 CI。最新全量仍未终态。

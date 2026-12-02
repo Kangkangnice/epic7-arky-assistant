@@ -803,6 +803,30 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    """Resume from an independently recorded selected card, not a simulated battle.
+
+    The earlier auto-battle gap is still open. These real historical screens
+    test only decide -> result -> next floor -> confirmed team -> closeout.
+    """
+    stages = (
+        Stage("tower_card_selected", _frame("epic7_tower", "card_selected"),
+              (_click("decide-device", (1090, 980, 1190, 1100)),)),
+        Stage("tower_result", _frame("epic7_tower", "result"),
+              (_click("next-floor", (1690, 970, 1870, 1110)),)),
+    ) + _closeout(Stage("tower_next_team", _frame("epic7_tower", "team_next_floor")))
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "tower", stages, backend=backend,
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "decide-device", "next-floor", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+    assert not result.resource_exhausted
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("route", "first_gap"),
     (

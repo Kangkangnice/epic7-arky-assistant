@@ -184,7 +184,7 @@ def _candidate_group(atom, screen, items, strategy, trace):
     """
     if strategy == "session_native":
         readings = tuple(read_profile_atom(screen, atom, template) for template, _, _ in items)
-        for (template, digest, relative), reading in zip(items, readings, strict=True):
+        for (_template, digest, relative), reading in zip(items, readings, strict=True):
             trace.append({"template": relative, "sha256": digest, "attempts": [asdict(reading)]})
         group = combine_native_readings(
             readings, (screen.shape[1], screen.shape[0]), atom.reference_size,

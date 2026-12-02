@@ -32,7 +32,7 @@ STRATEGIES = (
     "smooth_scale", "white_mask", "session_native",
 )
 CALL_NAMES = frozenset({
-    "find_best_template", "find_template", "find_all_templates",
+    "find_best_template", "find_template", "find_all_templates", "scan_unique_template",
     "best_match_with_fallback", "locate_with_fallback", "matchTemplate",
     "find_exact_text", "read_opponent_points", "is_pc", "set_active_backend",
     "resolve_template_dir", "resolve_template", "TemplateDir",
@@ -77,6 +77,12 @@ def _profile(route: str, template_root: Path):
     if route == "world_boss":
         from auto_game_unified.games.epic7.evidence.world_boss import build_world_boss_evidence
         return build_world_boss_evidence(template_root / "world_boss")
+    if route == "tower":
+        from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
+        return build_tower_evidence(template_root / "tower")
+    if route == "hero":
+        from auto_game_unified.games.epic7.evidence.hero_synthesis import build_hero_evidence
+        return build_hero_evidence(template_root)
     raise ValueError(f"No audited profile adapter for {route}")
 
 
@@ -159,6 +165,39 @@ def _candidate(atom, screen, template, strategy, trace=None):
     return best
 
 
+def _candidate_group(atom, screen, items, strategy, trace):
+    """Evaluate every declared template variant, including mandatory alternatives.
+
+    Old visual profiles use any-candidate presence semantics. The new unique
+    target experiment keeps uncertainty for conflicting positive locations and
+    missing observations; it does not silently interpret them as absence.
+    """
+    results = []
+    for template, digest, relative in items:
+        attempts = []
+        match = _candidate(atom, screen, template, strategy, attempts)
+        trace.append({"template": relative, "sha256": digest, "attempts": attempts})
+        results.append(match)
+    valid = [r for r in results if r is not None and math.isfinite(r.score)]
+    if not valid:
+        return None
+    if strategy == "session_native":
+        hits = [r for r in valid if r.score >= atom.threshold]
+        if hits:
+            sx = screen.shape[1] / atom.reference_size[0]
+            sy = screen.shape[0] / atom.reference_size[1]
+            first = hits[0]
+            if any(
+                math.hypot((r.center[0] - first.center[0]) / sx,
+                           (r.center[1] - first.center[1]) / sy) > 6
+                for r in hits[1:]
+            ):
+                return None
+        elif len(valid) != len(results):
+            return None
+    return max(valid, key=lambda r: r.score)
+
+
 def _classify(expected, observed):
     if expected is None or observed is None:
         return "UNKNOWN"
@@ -194,7 +233,7 @@ def _read_cases(manifest: Path):
             raise ValueError("Case has no labels")
         if any(type(v) is not bool and v is not None for v in case.get("atoms", {}).values()):
             raise ValueError("Invalid atom label")
-        if any(v not in ("SAFE", "UNSAFE", "UNKNOWN", None) for v in case.get("pages", {}).values()):
+        if any(v not in ("SAFE", "UNSAFE", "UNKNOWN", "NOT_SAFE", None) for v in case.get("pages", {}).values()):
             raise ValueError("Invalid page label")
     if not any(splits == {"holdout"} for splits in route_splits.values()):
         raise ValueError("At least one route must be held out entirely")
@@ -227,16 +266,23 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
         screen = matcher.load_template(str(frame_path))
         templates = {}
         for key, atom in profile.atoms.items():
-            path = (profile.template_root / atom.template_path).resolve()
-            if not path.is_relative_to(template_root.resolve()) or (
-                "pc" in [p.casefold() for p in path.relative_to(template_root.resolve()).parts]
-            ):
-                raise ValueError(f"Not a shared template: {path}")
-            try:
-                templates[key] = (matcher.load_template(str(path)), _digest(path))
-            except FileNotFoundError:
-                if atom.required:
-                    errors.append({"case": case["id"], "missing_required": key})
+            items = []
+            relative_paths = (atom.template_path, *atom.alt_template_paths)
+            for relative in relative_paths:
+                path = (profile.template_root / relative).resolve()
+                if not path.is_relative_to(template_root.resolve()) or (
+                    "pc" in [p.casefold() for p in path.relative_to(template_root.resolve()).parts]
+                ):
+                    raise ValueError(f"Not a shared template: {path}")
+                try:
+                    items.append((matcher.load_template(str(path)), _digest(path), relative))
+                except FileNotFoundError:
+                    if atom.required or relative != atom.template_path:
+                        errors.append({"case": case["id"], "missing_required": key,
+                                       "template": relative})
+            # A missing mandatory candidate cannot be treated as a negative.
+            if len(items) == len(relative_paths):
+                templates[key] = items
         for origin, image in _variants(screen, stress):
             for strategy in STRATEGIES:
                 observations = {}
@@ -248,7 +294,7 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                     attempts = []
                     if item is not None:
                         try:
-                            match = _candidate(atom, image, item[0], strategy, attempts)
+                            match = _candidate_group(atom, image, item, strategy, attempts)
                         except (RuntimeError, cv2.error, ValueError) as exc:
                             errors.append({"case": case["id"], "atom": key,
                                            "origin": origin, "strategy": strategy,
@@ -267,7 +313,10 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                     summaries[(route, case["split"], case["source_backend"], origin, strategy, "atom")][outcome] += 1
                     atom_rows[key] = {
                         "expected": expected, "observed": observed, "outcome": outcome,
-                        "template_sha256": None if item is None else item[1],
+                        "template_sha256": None if item is None else item[0][1],
+                        "candidate_templates": [] if item is None else [
+                            {"path": p, "sha256": digest} for _, digest, p in item
+                        ],
                         "observation": asdict(observations[key]), "attempts": attempts,
                     }
                 # A missing observation is not proof that a forbidden overlay is absent.
@@ -278,7 +327,7 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                 for key, expected in case.get("pages", {}).items():
                     actual = page_states[key].value if key in page_states else None
                     outcome = "UNKNOWN" if expected is None or actual is None else (
-                        "AGREE" if expected == actual else
+                        "AGREE" if expected == actual or (expected == "NOT_SAFE" and actual != "SAFE") else
                         "FALSE_SAFE" if actual == "SAFE" else "MISMATCH"
                     )
                     summaries[(route, case["split"], case["source_backend"], origin, strategy, "page")][outcome] += 1
@@ -293,7 +342,7 @@ def evaluate(manifest: Path, root: Path = ROOT, *, stress: bool = False) -> dict
                 })
     return {
         "schema": 1, "manifest_sha256": _digest(manifest),
-        "scope": "seed profiles; candidate/page observations only; not action or live acceptance",
+        "scope": "shared profile visual experiments; candidate/page observations only; not action or live acceptance",
         "timing_note": "shared matcher caches may be warm; not a cold-start performance benchmark",
         "inventory": inventory(root),
         "summary": [

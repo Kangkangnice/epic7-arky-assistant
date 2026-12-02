@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "description": "Seed assertions transcribed from existing tests and documented PC result evidence. Unknown provenance remains unknown. Holdout here is a seed split only, not proof of unseen data or full route coverage.",
+  "description": "Retrospective calibration/route-separated holdout fixtures from existing explicit assertions. Existing data may have informed historical production rules; these are not unseen external test sets. Source unknown stays unknown. Hero group measures semantic presence of SSS material across all declared candidate variants. Tower uses independently asserted page truth, not inferred match outputs.",
   "cases": [
     {
       "id": "arena-list",
@@ -156,6 +156,191 @@
       "pages": {
         "world_boss.home": "UNSAFE"
       }
+    },
+    {
+      "id": "hero-list_grey_3s",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/list_grey_3s.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_current_sss_is_positive_sss; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "rating_sss": true
+      }
+    },
+    {
+      "id": "hero-list_reddot",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/list_reddot.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_blue_imprint_button_is_positive_non_sss; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "rating_sss": false
+      }
+    },
+    {
+      "id": "hero-list_no_reddot",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/list_no_reddot.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_no_reddot_blue_button_is_positive_non_sss; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "rating_sss": false
+      }
+    },
+    {
+      "id": "hero-imprint_sss_material",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/imprint_sss_material.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_sss_material_aborts_imprint_before_clicking_material; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "sss_material": true
+      }
+    },
+    {
+      "id": "hero-imprint_sss_material_behind_card_20261004",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/imprint_sss_material_behind_card_20261004.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_behind_card_sss_material_is_recognized_by_its_own_candidate; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "sss_material": true
+      }
+    },
+    {
+      "id": "hero-imprint_sss_material_small_card_20261004",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/imprint_sss_material_small_card_20261004.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_small_card_sss_material_is_recognized_by_multiscale; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "sss_material": true
+      }
+    },
+    {
+      "id": "hero-imprint_up_cards_no_sss",
+      "route": "hero",
+      "split": "calibration",
+      "frame": "epic7_hero/imprint_up_cards_no_sss.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_hero_synthesis.py::test_list_reddot_opens_imprint; test_any_sss_material_aborts_before_ordinary_material; explicit no-SSS ordinary addition; semantic presence, not action authorization; profile scan may differ from row-specific material classifier",
+      "atoms": {
+        "sss_material": false
+      }
+    },
+    {
+      "id": "tower-card_pc_live_20261103",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_20261103.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.card": "SAFE",
+        "tower.team": "NOT_SAFE"
+      },
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_pc_live_20261103_b",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_20261103_b.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.card": "SAFE",
+        "tower.team": "NOT_SAFE"
+      },
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_pc_live_small_20261104",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_small_20261104.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.card": "SAFE",
+        "tower.team": "NOT_SAFE"
+      },
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_after_instant_battle_pc",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_after_instant_battle_pc.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.card": "SAFE",
+        "tower.team": "NOT_SAFE"
+      },
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-prepare_pc_live_20261103",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/prepare_pc_live_20261103.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.team": "SAFE",
+        "tower.card": "NOT_SAFE"
+      },
+      "atoms": {
+        "team_battle_start": true,
+        "prepare_title": true
+      }
+    },
+    {
+      "id": "tower-prepare_pc_live_small_20261104",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/prepare_pc_live_small_20261104.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.team": "SAFE",
+        "tower.card": "NOT_SAFE"
+      },
+      "atoms": {
+        "team_battle_start": true,
+        "prepare_title": true
+      }
+    },
+    {
+      "id": "tower-stamina_shortage_pc_20261104",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/stamina_shortage_pc_20261104.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "pages": {
+        "tower.team": "NOT_SAFE"
+      },
+      "atoms": {}
     }
   ]
 }

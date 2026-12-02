@@ -49,7 +49,7 @@ def test_stress_is_deterministic_and_keeps_real_frame_unchanged():
 
 def test_seed_labels_reference_existing_fixtures_and_keep_whole_route_holdout():
     cases = audit._read_cases(audit.MANIFEST)
-    assert {c["route"] for c in cases if c["split"] == "holdout"} == {"world_boss"}
+    assert {c["route"] for c in cases if c["split"] == "holdout"} == {"world_boss", "tower"}
     assert {c["source_backend"] for c in cases} >= {"pc", "unknown"}
     for case in cases:
         assert (audit.ROOT / "tests" / "fixtures" / case["frame"]).is_file()
@@ -83,12 +83,14 @@ def test_manifest_path_cannot_escape_fixture_root(tmp_path):
 
 def test_seed_profiles_use_actual_shared_template_layout():
     root = audit.ROOT / "games" / "epic7" / "templates"
-    for route in ("arena", "world_boss"):
+    for route in ("arena", "world_boss", "hero", "tower"):
         profile = audit._profile(route, root)
         assert profile.template_root is not None
         missing = [
-            atom.template_path for atom in profile.atoms.values()
-            if atom.required and not (profile.template_root / atom.template_path).is_file()
+            relative for atom in profile.atoms.values()
+            for relative in (atom.template_path, *atom.alt_template_paths)
+            if (atom.required or relative != atom.template_path)
+            and not (profile.template_root / relative).is_file()
         ]
         assert missing == []
 
@@ -106,3 +108,38 @@ def test_candidate_trace_retains_strategy_scale_and_score():
     assert len(trace) == 1  # The native success must not pay for fallback.
     assert trace[0]["mode"] == atom.match_mode
     assert trace[0]["match"]["score"] >= 0.99
+
+
+def test_candidate_group_uses_shared_alternative_not_just_primary():
+    rng = np.random.default_rng(100)
+    primary = rng.integers(0, 256, (16, 18, 3), dtype=np.uint8)
+    alternative = rng.integers(0, 256, (16, 18, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 100, 3), dtype=np.uint8)
+    screen[35:51, 20:38] = alternative
+    atom = AtomEvidence("variant", "primary.png", (0, 0, 100, 80),
+                        0.95, reference_size=(100, 80),
+                        alt_template_paths=("alternative.png",))
+    trace = []
+    assert audit._candidate(atom, screen, primary, "native").score < atom.threshold
+    hit = audit._candidate_group(
+        atom, screen,
+        [(primary, "primary", "primary.png"), (alternative, "alt", "alternative.png")],
+        "native", trace,
+    )
+    assert hit is not None and hit.score >= atom.threshold
+    assert hit.center == (29, 43)
+    assert [row["template"] for row in trace] == ["primary.png", "alternative.png"]
+
+
+def test_session_group_disagrees_when_alternatives_point_to_different_targets():
+    rng = np.random.default_rng(8)
+    a = rng.integers(0, 256, (16, 18, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (16, 18, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 100, 3), dtype=np.uint8)
+    screen[5:21, 10:28] = a
+    screen[50:66, 70:88] = b
+    atom = AtomEvidence("variant", "a.png", (0, 0, 100, 80),
+                        0.95, reference_size=(100, 80))
+    items = [(a, "a", "a.png"), (b, "b", "b.png")]
+    assert audit._candidate_group(atom, screen, items, "native", []) is not None
+    assert audit._candidate_group(atom, screen, items, "session_native", []) is None

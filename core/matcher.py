@@ -277,6 +277,24 @@ MatchObserver = Callable[
      tuple[int, int] | None, str, Match | None], None
 ]
 _MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar("match_observer", default=None)
+# An explicit execution-scoped candidate dispatcher allows the offline replay
+# suite to test actual decisions. Normal production never sets this override.
+MatchPolicy = Callable[
+    [str, np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str], Match | None
+]
+_MATCH_POLICY: ContextVar[MatchPolicy | None] = ContextVar("match_policy", default=None)
+
+
+@contextmanager
+def experimental_match_policy(policy: MatchPolicy) -> Iterator[None]:
+    """Inject a candidate policy for offline business replay only."""
+    token = _MATCH_POLICY.set(policy)
+    try:
+        yield
+    finally:
+        _MATCH_POLICY.reset(token)
+
 
 
 @contextmanager
@@ -299,9 +317,13 @@ def best_match_with_fallback(
     *,
     mode: str = MATCH_MODE_RAW,
 ) -> Optional[Match]:
-    result = _legacy_best_match_with_fallback(
-        name, screen, template, threshold, region, reference_size, mode=mode,
-    )
+    policy = _MATCH_POLICY.get()
+    if policy is None:
+        result = _legacy_best_match_with_fallback(
+            name, screen, template, threshold, region, reference_size, mode=mode,
+        )
+    else:
+        result = policy(name, screen, template, threshold, region, reference_size, mode)
     observer = _MATCH_OBSERVER.get()
     if observer is not None:
         observer(name, screen, template, threshold, region, reference_size, mode, result)

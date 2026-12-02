@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter, OrderedDict
 import json
+import math
 from pathlib import Path
 from time import perf_counter
 
@@ -30,12 +31,20 @@ class Trial:
         self.counts = Counter()
         self.differences = Counter()
         self.durations = []
+        self.profile_counts = Counter()
 
     def match(self, name, screen, template, threshold, region, reference_size, mode):
         tracker = current_tracker()
         profile = None if tracker is None else tracker.session.profile
         canvas = reference_size or (screen.shape[1], screen.shape[0])
         roi = region or (0, 0, *canvas)
+        self.profile_counts["tracker:" + ("absent" if tracker is None else tracker.status)] += 1
+        measured = (
+            profile is not None and bool(profile.common_scales)
+            and profile.reference_size == canvas
+            and profile.frame_size == (screen.shape[1], screen.shape[0])
+        )
+        self.profile_counts["measured_calls" if measured else "unmeasured_calls"] += 1
         sx, sy = screen.shape[1] / canvas[0], screen.shape[0] / canvas[1]
         x, y, w, h = roi
         left, top = round(x * sx), round(y * sy)
@@ -58,12 +67,20 @@ class Trial:
             if len(self.cache) > self.max_entries:
                 self.cache.popitem(last=False)
             self.counts[observed.reason] += 1
+            if measured:
+                self.profile_counts["measured_computations"] += 1
+                if observed.reason != "native_hit":
+                    self.profile_counts["measured_native_misses"] += 1
+                if observed.reason == "geometry_hit":
+                    self.profile_counts["measured_geometry_hits"] += 1
             if observed.reason != "native_hit":
                 legacy = matcher._legacy_best_match_with_fallback(
                     name, screen, template, threshold, region, reference_size, mode=mode,
                 )
-                before = legacy is not None and legacy.score >= threshold
-                after = observed.candidate is not None and observed.candidate.score >= threshold
+                before = (legacy is not None and math.isfinite(legacy.score)
+                          and legacy.score >= threshold)
+                after = (observed.candidate is not None and math.isfinite(observed.candidate.score)
+                         and observed.candidate.score >= threshold)
                 if before != after:
                     self.differences[(name, "legacy_only" if before else "trial_only",
                                       observed.reason)] += 1
@@ -75,6 +92,7 @@ class Trial:
         import numpy as np
         return {
             "counts": dict(self.counts),
+            "profile_counts": dict(self.profile_counts),
             "differences": [
                 {"anchor": name, "status": status, "reason": reason, "count": count}
                 for (name, status, reason), count in self.differences.most_common()
@@ -119,13 +137,19 @@ def main(argv=None):
     args.report.parent.mkdir(parents=True, exist_ok=True)
     totals = Counter()
     differences = Counter()
+    profiles = Counter()
     for row in plugin.reports.values():
         totals.update(row["counts"])
+        profiles.update(row["profile_counts"])
         for diff in row["differences"]:
             differences[(diff["anchor"], diff["status"], diff["reason"])] += diff["count"]
     aggregate = {
         "policy": args.policy, "pytest_exit_code": int(exit_code),
         "counts": dict(totals), "test_outcomes": dict(Counter(plugin.outcomes.values())),
+        "profile_counts": dict(profiles),
+        "profile_trial_exercised": bool(profiles["measured_native_misses"]),
+        "policy_note": ("Measured common support when available; bounded trial may also scan "
+                        "without a profile. Calibrated trial never scans unmeasured scales."),
         "differences": [
             {"anchor": name, "status": status, "reason": reason, "count": count}
             for (name, status, reason), count in differences.most_common()
@@ -136,7 +160,10 @@ def main(argv=None):
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))
-    return int(exit_code)
+    # A green replay without measured native misses has not exercised the new
+    # measured fallback. Do not count that experiment as complete.
+    incomplete = args.policy == "calibrated_geometry" and not profiles["measured_native_misses"]
+    return int(exit_code) or (2 if incomplete else 0)
 
 
 if __name__ == "__main__":

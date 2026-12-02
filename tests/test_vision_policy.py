@@ -69,3 +69,37 @@ def test_measured_geometry_does_not_promote_a_single_anchor_peak():
     # The same image is recoverable in an explicitly uncalibrated offline trial.
     trial = geometry_candidate(screen, anchor, bounded_trial=True)
     assert trial.candidate is not None and trial.candidate.scale == 0.97
+
+def test_calibrated_trial_uses_run_local_profile_and_refuses_reconnect():
+    from auto_game_unified.core.vision_session import vision_execution
+    from auto_game_unified.tools.vision_policy_replay import Trial
+
+    screen, anchor = _scene(0.97)
+    profile = ViewportProfile(
+        (220, 120), 0.97, (0.97,), 2, (220, 120),
+        anchor_scales=(0.97, 0.97), common_scales=(0.97,),
+    )
+    trial = Trial(bounded=False)
+
+    def hit():
+        return trial.match("control", screen, anchor.template, anchor.threshold,
+                           anchor.region, anchor.reference_size, anchor.mode)
+
+    with vision_execution("pc") as tracker:
+        tracker.note_capture(screen, 0)
+        before = hit()
+        assert before is None or before.score < anchor.threshold
+        assert tracker.observe_page("lobby", screen, lambda _screen: profile)
+        measured = hit()
+        assert measured is not None and measured.scale == 0.97
+        assert measured.score >= anchor.threshold
+        assert hit() == measured
+        tracker.note_capture(screen, 1)
+        after = hit()
+        assert after == before
+    counts = trial.report()["profile_counts"]
+    assert counts["measured_calls"] == 2
+    assert counts["unmeasured_calls"] == 2
+    assert counts["measured_native_misses"] == 1
+    assert counts["measured_geometry_hits"] == 1
+    assert counts["tracker:network_reconnected"] == 1

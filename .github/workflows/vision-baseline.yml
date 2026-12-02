@@ -148,10 +148,15 @@ jobs:
         run: python -m pip install -r auto_game_unified/requirements-dev.txt
       - name: Experimental bounded geometry business replay (not release approval)
         run: python -m auto_game_unified.tools.vision_policy_replay --policy bounded_geometry --report auto_game_unified/runtime_logs/vision_policy_trial.json
+      - name: Experimental measured calibration replay (not release approval)
+        if: always()
+        run: python -m auto_game_unified.tools.vision_policy_replay --policy calibrated_geometry --report auto_game_unified/runtime_logs/vision_calibrated_trial.json
       - name: Store experiment results including failures
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: vision-policy-trial
-          path: auto_game_unified/runtime_logs/vision_policy_trial.json
+          path: |
+            auto_game_unified/runtime_logs/vision_policy_trial.json
+            auto_game_unified/runtime_logs/vision_calibrated_trial.json
           if-no-files-found: warn

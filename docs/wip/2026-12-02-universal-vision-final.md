@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+CI 已核：0edac88 的专项 [46793560954](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46793560954) 四个 job 均成功；全量 3844 passed、59 skipped、1292 subtests passed；原样旁路 23368 次调用、18569 重复、4799 一致（533 双命中、4266 双未命中），无差异；bounded_geometry 40 passed、4 skipped，4 处新候选（altar_button、imprint_button_normal 各 2）。不是最新提交绿灯。新增 calibrated_geometry 独立 CI 实验，统计实际运行 profile 可用性、原样失败后测量策略真正执行次数及恢复数；若无实际测量兜底覆盖则退出 2。新增重连失效与缓存隔离反例。保留原策略回放与报告，不据此启用生产策略。
+
 动态入口覆盖：新增上下文隔离、有界调用点账本，记录 6 类共享定位/评分/重复目标接口及唯一扫描（外部调用，剔除 matcher 内部调用和旁路自身）；离线直连 find_template 独立对照原样候选，重复目标和无阈评分只盘点不冒充单目标动作许可。JSON schema 2 区分 fallback、direct、entry_coverage；本地只新增入口盘点，不扩充原候选和截图预算。直接 OpenCV/OCR/几何仍待覆盖。API 提交未执行本地钩子，CI 待核。
 
 候选尺度收紧：标定器返回共同合格尺度时，VisionSession 与 geometry_candidate 只消费共同支持集；单锚点峰值、附近试验尺度仅供诊断，旧手动构造的实验 profile 保留显式范围兼容。新增两条独立反例，防止一颗锚点的峰值越权成为全局可信尺度。原样优先与显式离线全范围压力试验保持；尚未切换生产 matcher，候选召回影响须以 CI 回放评估。
@@ -26,7 +28,7 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 交接后继续开发：ee6432e 的全量 CI 3812 passed、59 skipped、1292 subtests passed；51 项工具测试、1080 组策略对照、195 个调用点、40 回放通过/4 跳过。6 处原样旁路差异均为重复控件（claim_text、shop_cooldown、supply_toy_name 各 2）。确认它们不是这两条路线的判页依赖：生产只读取页面契约实际使用的原子，保留原逐行查找/点击；声明 repeated 数量契约并提供只读存在性观察，多峰不授权单目标点击。生产匹配后端改为运行上下文隔离，旧独立回放全局兼容入口暂留。旧 PC 大厅 1.00 同时达到 Episode 白字 .9941、竞技场 .8444、菜单 .9983 原阈，竞技场最佳峰 1.02 并不否定共同尺度。将标定改为独立锚点合格尺度交集、锚点内部名次聚合（不跨表示比较分数），记录独立峰/共同支持集；新增五个真实大厅及七个非大厅回归。真实探针 CI 46791455151 的 5 个大厅正例共同尺度 1.00，7 个负例拒绝，Windows runner 单次约 154–224ms（历史帧，不是实机延迟）。新增运行上下文 VisionTracker，从原导航确认的大厅自动标定，窗口尺寸/重连失效，重新进入大厅再测；证据包附会话快照，旧动作调度仍保留。最新提交待 CI。
 
-- 仓库：`Kangkangnice/epic7-arky-assistant`；主题分支 `feat/universal-vision-final-20261202`；[PR #47](https://github.com/Kangkangnice/epic7-arky-assistant/pull/47)。最后的代码提交 `c12a3dc795667ff742222fbf6555f51c522c562a`；其后的交接提交只更新本文。原基线 main `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`，接手时重查 main，避免覆盖并行本地工作。
+- 仓库：`Kangkangnice/epic7-arky-assistant`；主题分支 `feat/universal-vision-final-20261202`；[PR #47](https://github.com/Kangkangnice/epic7-arky-assistant/pull/47)。此前交接时的代码提交 `c12a3dc795667ff742222fbf6555f51c522c562a` 已不是分支 HEAD；以 PR #47 实际最新 SHA 为准。原基线 main `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`，接手时重查 main，避免覆盖并行本地工作。
 - [e1abffb 专项 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809277) 的 real-frame-probes 成功：10 个通知用例、14 个英雄/商店/遮罩/几何用例、2 个双端月光剧场回执用例，合计 26 passed。此前因全局守卫抢占月光剧场回执而失败的双端主链已修复。该提交 [package-smoke](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809469) 及 push tests [46783803545](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783803545) 成功；不等价于最后代码的全量绿灯。
 - [a101cd8 旁路日志](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46782937986/job/143125510168)：1080 组策略对照、189 个静态调用点、0 执行错误；40 passed、4 skipped；23720 次调用、18815 重复、4899 一致、6 legacy_only。此为原样候选旁路，旧逻辑仍执行；一致包括双未命中，不等同准确率或新引擎通过。旧全量回归 3788 passed、59 skipped、1292 subtests passed、2 failed（同一月光回执），不能写成当前全量成功。
 - 新增工具提交 `62fe296` 的 [push tests](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784654247) 成功；扩大真实大厅实验、留出控件、统计与 AST 根入口，严格候选缺失。最后代码 `c12a3dc` 新增本地旁路取证及 4 个模拟测试，[专项 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971629)、[PR 测试](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971510)、[打包](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971500) 交接时未得到终态，接手必须复查。

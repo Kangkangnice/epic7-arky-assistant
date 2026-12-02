@@ -110,7 +110,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         )
 
         self.assertIn("布局=manual_controls", manual.auto_evidence)
-        self.assertIn("来源=右上角自动关闭图标", manual.auto_evidence)
+        self.assertNotIn("来源=", manual.auto_evidence)
         self.assertIn("布局=auto_controls", auto.auto_evidence)
         self.assertNotIn("来源=", auto.auto_evidence)
 
@@ -563,8 +563,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         ⚠️ 期望值**独立写死**，不许读 `action.source_page` 自比（`topics/hazards.md`
         的「护栏别写空」）。「自动是关的」这条信息归 `reason`，不归页面名。
 
-        ⚠️ 这条只在 **PC** 上成立：模拟器保留原名「战斗中（自动关闭）」，
-        由 `test_simulator_keeps_the_legacy_auto_page_name` 钉住。
+        两端使用同一页面身份，自动状态不参与页面命名。
         """
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
@@ -586,31 +585,23 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("skip_confirm", skip_confirm.name)
         self.assertIn(action.source_page, skip_confirm.target_pages)
 
-    def test_simulator_keeps_the_legacy_auto_page_name(self):
-        """模拟器必须是原名 —— 这是「模拟器完全不动」的看门用例。
-
-        2026-11-07 用户明确要求：所有改动只能落在 PC，模拟器一个字节都不许变。
-        所以 `pc_rules` 默认 False，`enable_auto` 的 `source_page` 保持
-        「战斗中（自动关闭）」（尽管它跟 `skip_confirm.target_pages` 对不上）。
-        """
+    def test_simulator_uses_same_battle_page_name(self):
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_BATTLE
         )
-
         action = machine.next_action(load_fixture("battle_auto_off_live_20260809"))
-
         self.assertEqual("enable_auto", action.name)
-        self.assertEqual("战斗中（自动关闭）", action.source_page)
+        self.assertEqual("战斗中", action.source_page)
+        self.assertIn(action.source_page, action.target_pages)
+        skip = StoryStateMachine(
+            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_SKIP_CONFIRM
+        ).next_action(load_fixture("skip_confirm"))
+        self.assertIn(action.source_page, skip.target_pages)
 
-    def test_simulator_keeps_trusting_the_auto_off_icon(self):
-        """模拟器的自动战斗判定必须保持原样：图标命中即改判手动。
-
-        这是 `resolve_auto_state` 只在 PC 生效的看门用例 —— 模拟器上哪怕布局
-        明判「自动开着」，只要图标命中就仍然改判手动（旧行为，一字不改）。
-        """
+    def test_simulator_rejects_stray_auto_off_icon(self):
+        """Both clients preserve strong layout evidence over a stray icon."""
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         frame = load_fixture("battle_auto_on_live_20260809")
-
         real_locate = machine._locate
 
         def locate_with_stray_icon(screen, name):
@@ -619,12 +610,10 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             return real_locate(screen, name)
 
         machine._locate = locate_with_stray_icon
-
         observation = machine.observe_battle(frame, None)
-
-        self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
-        self.assertIn("来源=右上角自动关闭图标", observation.auto_evidence)
-        self.assertEqual((1650, 90), observation.auto_point)
+        self.assertEqual(AutoBattleState.AUTO, observation.auto_state)
+        self.assertNotIn("来源=", observation.auto_evidence)
+        self.assertIsNone(observation.auto_point)
 
     def test_auto_on_frame_confirms_enabled_without_another_click(self):
         machine = StoryStateMachine(

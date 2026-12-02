@@ -235,3 +235,30 @@ def test_shared_pc_refresh_overlay_blocks_list_actions_when_ocr_unavailable(monk
 
     with pytest.raises(RuntimeError, match="更新交战对手"):
         machine.next_action(screen)
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+def test_refresh_title_blocks_background_without_authorized_confirmation(backend, monkeypatch):
+    root = resolve_template_dir(TEMPLATES, backend)
+    machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.LIST)
+    machine.opponent_source = "npc"
+    overlay = _screen("free_refresh_confirm_pc_live_20261107.png")
+    ready = _screen("list.png")
+    # Deliberately remove authorization, not the historical overlay pixels.
+    monkeypatch.setattr(machine, "free_refresh_confirm", lambda _screen: None)
+    assert not machine.is_in_state(overlay, ArenaState.LIST)
+    assert not machine.action_source_visible(
+        overlay, Action("refresh-opponents", (1344, 225))
+    )
+    with pytest.raises(RuntimeError, match="更新交战对手"):
+        machine.next_action(overlay)
+    assert machine.is_in_state(ready, ArenaState.LIST)
+
+    screens = iter((overlay, overlay, ready, ready))
+    clicks = []
+    runner = ArenaRunner(
+        machine,
+        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+        sleep=lambda seconds: None,
+    )
+    assert runner._wait_until_safe_list()
+    assert clicks == []

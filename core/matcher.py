@@ -782,7 +782,8 @@ def scan_unique_template(
     if not np.any(np.ptp(pixels, axis=0)):
         return CandidateScan(None, rejection="uninformative_template")
     response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
-    np.nan_to_num(response, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
+    if response.size == 0 or not np.isfinite(response).all():
+        return CandidateScan(None, rejection="invalid_response")
 
     def result(score: float, location: tuple[int, int]) -> Match:
         return Match(

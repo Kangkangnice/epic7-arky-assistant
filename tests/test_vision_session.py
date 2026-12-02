@@ -4,7 +4,7 @@ import pytest
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_session import (
-    Anchor, ViewportProfile, VisionSession, VisualKind, calibrate,
+    Anchor, RepresentationRule, ViewportProfile, VisionSession, VisualKind, calibrate,
 )
 
 
@@ -69,7 +69,10 @@ def test_calibrated_icon_candidate_preserves_threshold():
 def test_conflicting_candidate_positions_are_rejected(monkeypatch):
     screen, anchors = _scene()
     profile = ViewportProfile((220, 160), 1.0, (0.99, 1.0, 1.01), 2)
-    session = VisionSession(profile, frozenset({VisualKind.TEXT}))
+    session = VisionSession(
+        profile, frozenset({VisualKind.TEXT}),
+        representation_rules=(RepresentationRule(VisualKind.TEXT, 0.96, "synthetic-conflict"),),
+    )
     def locate(*args, mode, template_scale, **kwargs):
         if mode == matcher.MATCH_MODE_RAW and template_scale == 1.0:
             return matcher.CandidateScan(matcher.Match((30, 30), 0.80, 1.0))
@@ -234,3 +237,73 @@ def test_measured_session_does_not_search_unshared_peak_or_neighbor():
     result = session.observe(screen, anchors[0], VisualKind.ICON)
     assert result.candidate is None
     assert {attempt.scale for attempt in result.attempts} == {1.0}
+
+def test_text_category_requires_separate_representation_threshold(monkeypatch):
+    screen, anchors = _scene()
+    anchor = anchors[0]
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0,), 2, (220, 160), common_scales=(1.0,),
+    )
+    calls = []
+
+    def scan(_screen, _template, threshold, *, mode, template_scale, **kwargs):
+        calls.append((mode, threshold, template_scale))
+        score = 0.80 if mode == matcher.MATCH_MODE_RAW else 0.97
+        return matcher.CandidateScan(matcher.Match((30, 30), score, template_scale))
+
+    monkeypatch.setattr(matcher, "scan_unique_template", scan)
+    kinds = frozenset({VisualKind.TEXT})
+    assert VisionSession(profile, kinds).observe(screen, anchor, VisualKind.TEXT).candidate is None
+    assert calls == [(matcher.MATCH_MODE_RAW, 0.95, 1.0)]
+    calls.clear()
+    session = VisionSession(profile, kinds, representation_rules=(
+        RepresentationRule(VisualKind.TEXT, 0.98, "synthetic-separate-threshold"),
+    ))
+    result = session.observe(screen, anchor, VisualKind.TEXT)
+    assert result.candidate is None
+    assert result.attempts[-1].threshold == 0.98
+    assert calls == [(matcher.MATCH_MODE_RAW, 0.95, 1.0),
+                     (matcher.MATCH_MODE_SMOOTH, 0.98, 1.0)]
+    session = VisionSession(profile, kinds, representation_rules=(
+        RepresentationRule(VisualKind.TEXT, 0.96, "synthetic-positive"),
+    ))
+    result = session.observe(screen, anchor, VisualKind.TEXT)
+    assert result.candidate is not None
+    assert result.strategy == matcher.MATCH_MODE_SMOOTH
+
+
+def test_representation_rule_requires_provenance_and_never_switches_white_mask(monkeypatch):
+    from dataclasses import replace
+
+    with pytest.raises(ValueError, match="evidence"):
+        RepresentationRule(VisualKind.TEXT, 0.96, "")
+    with pytest.raises(ValueError, match="raw text"):
+        RepresentationRule(VisualKind.WHITE_GLYPH, 0.96, "test")
+    rule = RepresentationRule(VisualKind.TEXT, 0.96, "test")
+    with pytest.raises(ValueError, match="unapproved"):
+        VisionSession(representation_rules=(rule,))
+    screen, anchors = _scene()
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0,), 2, (220, 160), common_scales=(1.0,),
+    )
+    session = VisionSession(
+        profile, frozenset({VisualKind.TEXT}), representation_rules=(rule,),
+    )
+    monkeypatch.setattr(matcher, "scan_unique_template", lambda *a, **kw:
+                        matcher.CandidateScan(matcher.Match((30, 30), 0.80)))
+    result = session.observe(
+        screen, replace(anchors[0], mode=matcher.MATCH_MODE_WHITE_MASK), VisualKind.TEXT,
+    )
+    assert result.candidate is None
+    assert {a.mode for a in result.attempts} == {matcher.MATCH_MODE_WHITE_MASK}
+
+
+def test_invalid_response_is_unknown_not_a_proven_absence(monkeypatch):
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    screen, anchors = _scene()
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *a, **kw:
+                        np.array([[float("nan"), 0.1]], dtype=np.float32))
+    session = VisionSession()
+    assert session.observe(screen, anchors[0]).rejection == "invalid_response"
+    assert session.observe_presence(screen, anchors[0]).truth is EvidenceTruth.UNKNOWN

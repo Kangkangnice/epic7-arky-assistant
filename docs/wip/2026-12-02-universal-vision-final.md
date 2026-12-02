@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+c5452a4 [最新 CI 46808948858](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46808948858) 四 job 成功，全量 3869 passed/59 skipped/1294 subtests passed，96 工具测试，原样直连 33716 调用零差异，23406 fallback 调用；严格几何试验 40 passed/4 skipped、0 差异、2823 native-scale veto、0 实际尺度搜索/恢复（不可作为新尺度召回验证）；宽范围仍保留 4 已知误候选。PR tests/打包均绿。新增独立表示规则：TEXT 的 RAW→SMOOTH 只有显式类别阈值及证据 ID、已批准类别才可试验，原阈不再挪用，单次表示转换仅原始尺度，白掩膜不转换；默认规则为空。Attempt 记录实际阈值，非有限响应图返回 UNKNOWN 而非伪负例，新增反向测试。未改 legacy 生产兜底表，待新 CI。
+
 主线战败停止判据双端共用：原模板本来就是模拟器月塔共享 FAILED 字样，主线只在 PC 加载导致模拟器没有相同的停止保护。取消平台装配条件，保持原白掩膜、区域、0.88 门槛及停止逻辑；不赋予重打或资源操作。使用历史模拟器月塔失败全帧双端复核监督结果、接力、StageTooHard、零轮次增加及主线多页反例，待 CI。保留未验证的主线 PC 编队分支及竞技场付费相关分支，不把共享素材等同于完整业务验证。
 
 39495f1 [CI 46804785665](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46804785665) 全量 3863 passed、1 failed、59 skipped、1292 subtests passed；失败为 OCR 构造护栏找出遗漏 account_profile 与 packaging/entry。已迁移账号原默认参数、安装包自检改为严格 fresh 实例（保留原构造参数与异常原文），不删护栏；新增严格自检失败与缓存隔离回归。几何试验 40 passed/4 skipped，两种试验均 0 未归属差异。实际 [job 143199953687](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46804785665/job/143199953687) 证实两端 0.99 altar_button 命中来自 altar_popup.png 背景（0.76857→0.80672，阈 0.80），另两端 0.99 imprint_button_normal 命中来自 story/stage.png（0.49869→0.50544，阈 0.50，无 profile）。均非新增可用前景控件，原页面/标签保护使回放未误动作。公共标定改为 native 也获共同支持时不推断全局漂移；旧宽范围试验保留为负对照；报告分列已测原样失败、真实尺度搜索、恢复及拒绝，不能将 native veto 计作恢复验证。新增真实遮罩反例、独立两锚标定第三控件合成正例；生产 matcher 仍旧策略，未批准替换。待新 CI。

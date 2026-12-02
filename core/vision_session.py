@@ -31,6 +31,30 @@ class VisualKind(Enum):
 
 
 @dataclass(frozen=True)
+class RepresentationRule:
+    """Explicit category-level experimental representation calibration.
+
+    A different representation owns its own threshold and evidence identifier.
+    The default registry is empty. A rule is not a page or input permission.
+    Only raw-to-smooth text is supported here; white-mask and color evidence
+    must keep their existing representation. Combined scale/representation
+    fallback requires a separate evaluation and is not implemented implicitly.
+    """
+
+    kind: VisualKind
+    threshold: float
+    evidence_id: str
+
+    def __post_init__(self) -> None:
+        if self.kind is not VisualKind.TEXT:
+            raise ValueError("Only independently calibrated raw text may switch representation")
+        if not math.isfinite(self.threshold) or not 0 < self.threshold <= 1:
+            raise ValueError("Invalid independent representation threshold")
+        if not self.evidence_id.strip():
+            raise ValueError("Missing representation calibration evidence")
+
+
+@dataclass(frozen=True)
 class Anchor:
     template: np.ndarray
     region: Region
@@ -122,6 +146,7 @@ class Attempt:
     match: matcher.Match | None
     alternative: matcher.Match | None = None
     rejection: str | None = None
+    threshold: float | None = None
 
 
 @dataclass(frozen=True)
@@ -149,12 +174,16 @@ def _valid_hit(match: matcher.Match | None, threshold: float) -> bool:
     return match is not None and math.isfinite(match.score) and match.score >= threshold
 
 
-def _locate(screen: np.ndarray, anchor: Anchor, mode: str, scale: float) -> Attempt:
+def _locate(
+    screen: np.ndarray, anchor: Anchor, mode: str, scale: float,
+    *, threshold: float | None = None,
+) -> Attempt:
+    limit = anchor.threshold if threshold is None else threshold
     scan = matcher.scan_unique_template(
-        screen, anchor.template, anchor.threshold, region=anchor.region,
+        screen, anchor.template, limit, region=anchor.region,
         reference_size=anchor.reference_size, mode=mode, template_scale=scale,
     )
-    return Attempt(mode, scale, scan.best, scan.alternative, scan.rejection)
+    return Attempt(mode, scale, scan.best, scan.alternative, scan.rejection, limit)
 
 
 def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfile | None:
@@ -243,10 +272,14 @@ class VisionSession:
     approved_kinds: frozenset[VisualKind] = frozenset()
     # Existing bounded scale steps; position agreement uses reference pixels.
     candidate_tolerance: float = 6.0
+    representation_rules: tuple[RepresentationRule, ...] = ()
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.candidate_tolerance) or self.candidate_tolerance < 0:
             raise ValueError("Invalid candidate tolerance")
+        kinds = tuple(rule.kind for rule in self.representation_rules)
+        if len(set(kinds)) != len(kinds) or any(kind not in self.approved_kinds for kind in kinds):
+            raise ValueError("Duplicate or unapproved representation rule")
 
     def observe_presence(self, screen: np.ndarray, anchor: Anchor) -> PresenceObservation:
         """Native presence evidence can include more than one valid instance.
@@ -281,18 +314,27 @@ class VisionSession:
             screen.shape[1], screen.shape[0]
         ):
             return Observation(tuple(attempts), None, "viewport_changed", None)
-        # Do not switch comparison domain for white-mask state evidence.
-        modes: tuple[str, ...] = (anchor.mode,)
-        if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:
-            modes = (anchor.mode, matcher.MATCH_MODE_SMOOTH)
-        for mode in modes:
-            for scale in (1.0, *self.profile.geometry_search_scales):
-                if any(a.mode == mode and a.scale == scale for a in attempts):
-                    continue
-                attempts.append(_locate(screen, anchor, mode, scale))
+        for scale in self.profile.geometry_search_scales:
+            if scale != 1.0:
+                attempts.append(_locate(screen, anchor, anchor.mode, scale))
+        # An approved geometry category does not imply an approved second
+        # representation. Measure the latter only with an explicit calibration
+        # and at native size; never compare its score against the raw threshold.
+        if anchor.mode == matcher.MATCH_MODE_RAW:
+            for rule in self.representation_rules:
+                if rule.kind is kind:
+                    attempts.append(_locate(
+                        screen, anchor, matcher.MATCH_MODE_SMOOTH, 1.0,
+                        threshold=rule.threshold,
+                    ))
         if any(a.rejection == "multiple_peaks" for a in attempts):
             return Observation(tuple(attempts), None, "multiple_peaks", None)
-        hits = [a for a in attempts if a.rejection is None and _valid_hit(a.match, anchor.threshold)]
+        hits = [
+            a for a in attempts
+            if a.rejection is None and _valid_hit(
+                a.match, anchor.threshold if a.threshold is None else a.threshold,
+            )
+        ]
         if not hits:
             return Observation(tuple(attempts), None, "below_threshold", None)
         # Do not compare unrelated representation scores as if calibrated.

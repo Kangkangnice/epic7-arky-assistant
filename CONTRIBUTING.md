@@ -67,6 +67,8 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 只创建父目录，由 pytest 创建本次目录。临时文件留在 Git 忽略的 `runtime_logs/`。保留完整测试汇总和 Python 的实际退出码。历史日志若只有汇总后的 `cleanup_numbered_dir` 删除拦截，记录为退出清理受阻。用例内的 `FAILED` 或 `ERROR` 分开处理。
 
+全量在 `tools/check.py --full`、手动命令和 CI 里都是**一个 pytest 进程**跑完整个 `auto_game_unified/tests`：不按文件分片、不并行。本地提交与 PR 的定向检查仍会按文件分片，那是另一条路。`360 秒 / 400 MiB` 是本机约定验收环境的工程目标，只在那里判定；其他机器上的功能 CI 只判用例结果，不按这条内存线报错。
+
 ## 路线与素材
 
 业务范围和通过条件见[路线开发与验收](docs/howto/route_change.md)，注册和实现见[新增路线指南](docs/EXTENDING.md)。截图与模板的取材、脱敏和入库压缩见[截图与模板采集](docs/TEMPLATE_CAPTURE.md)。跨会话协作优先用独立分支和工作树，共用工作树时按负责人精确暂存。

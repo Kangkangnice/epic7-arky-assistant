@@ -12,7 +12,8 @@
   `core/matcher.py` → `test_matcher.py`）；映射不到的**只提示、不自动跑全量**，
   静态检查照常执行。
 - **改了带显式映射的工具、依赖或打包规则**：跑对应回归。
-- **全量是显式选项**：`--full`（CI / 发布前 / 想一次兜底时用）。
+- **全量是显式选项**：`--full`（CI / 发布前 / 想一次兜底时用）。全量只启动**一次**
+  pytest，目标整个 `tests` 目录（不分片、不多路），功能结论与峰值内存分开判定。
 - **静态检查（2026-09-30 起，每次都跑）**：ruff + mypy，规则与范围见 `auto_game_unified/pyproject.toml`。
   没装就**大声跳过**（不阻塞提交），装了就必须过 —— CI 一定会装。
 
@@ -1058,15 +1059,18 @@ def choose_workers(target_count: int) -> int:
     return workers
 
 
-def run_tests(targets: list[str], interpreter: list[str]) -> int:
+def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False) -> int:
     """跑 pytest，并按「结果行」而不是单看退出码判定成败。
 
     本机有个已知干扰：pytest 结束时清理临时目录会撞上 safe-delete 守卫，
     以致 `SystemExit: 1` —— 退出码非 0 但测试其实是全绿的。
     钩子里误拦提交比漏测更烦人，所以这里以结果行为准，并把判断依据打印出来。
 
-    目标多于一个文件时按文件分片并行（见 `_run_parallel`），单文件或只有一个
-    目标时保持单进程，省掉并行进程的启动开销。
+    ``full=True`` 是**全量的唯一形态**（2026-12-02 用户口径）：只启动一次 pytest，
+    目标就是整个 ``auto_game_unified/tests`` 目录。此前全量被按文件装箱拆成十几波
+    串行重启，每波都要重新导入模块（实测 19 次启动 / 1715 秒），单进程一次跑完才是
+    用户要的「一个持续的测试进程」。
+    定向的多个文件仍按文件分片并行（见 `_run_parallel`），那条路不变。
 
     `--basetemp` 为什么必须是「新名字」，见 `_pick_fresh_basetemp()` 的说明。
     """
@@ -1075,12 +1079,17 @@ def run_tests(targets: list[str], interpreter: list[str]) -> int:
     if env.get("CODEBUDDY_SAFE_DELETE_ENABLED") == "0":
         print("[check] 检测到沙箱：已对 pytest 子进程关闭删除拦截（仅限该子进程）", flush=True)
 
-    workers = choose_workers(len(targets))
-    # 多目标一律走分波：**哪怕只有 1 路**。原因是单进程一口气跑完全量，
-    # 实测峰值会从 250 MB 一路涨到 1149 MB（2026-12-01 18:5x 实测，3924 条）。
-    # 「1 路」指的是同时只有一个进程，不是从头到尾只用一个进程。
-    if len(targets) > 1:
-        return _run_parallel(targets, interpreter, basetemp, env, workers)
+    if full:
+        # 全量分支：目标收敛成整个目录，别的什么都不做 —— 不分波、不算路数。
+        targets = [f"{PACKAGE}/tests"]
+        print(f"[check] 全量：单个 pytest 进程跑 {targets[0]}", flush=True)
+    else:
+        workers = choose_workers(len(targets))
+        # 多目标一律走分波：**哪怕只有 1 路**。原因是单进程一口气跑完全量，
+        # 实测峰值会从 250 MB 一路涨到 1149 MB（2026-12-01 18:5x 实测，3924 条）。
+        # 「1 路」指的是同时只有一个进程，不是从头到尾只用一个进程。
+        if len(targets) > 1:
+            return _run_parallel(targets, interpreter, basetemp, env, workers)
 
     command = _pytest_command(interpreter, basetemp, targets)
     print(f"[check] 测试: {' '.join(command)}", flush=True)
@@ -1096,15 +1105,17 @@ def run_tests(targets: list[str], interpreter: list[str]) -> int:
         flush=True,
     )
     _record_timings([basetemp / "junit.xml"])
-    code = process.returncode
+    # ⚠️ 功能结论与性能结论分开算（2026-12-02）。旧实现把「峰值超线」折成退出码 1，
+    # 紧接着又被 `_judge` 的「非零退出码 + N passed = 临时目录清理误报」放了进去 ——
+    # 于是 1159 MB 的那轮全量照样判通过。清理误报该放行，性能超线不该。
+    functional = _judge([process.returncode], [log.read_text(encoding="utf-8", errors="replace")])
     if peak_mb > PEAK_MEMORY_FAIL_MB:
         print(
             f"[check] 峰值 {peak_mb} MB 超过硬上限 {PEAK_MEMORY_FAIL_MB} MB，判本次失败",
             flush=True,
         )
-        code = code or 1
-    return _judge([code], [log.read_text(encoding="utf-8", errors="replace")])
-
+        return functional or 1
+    return functional
 
 
 def install_hook() -> int:
@@ -1239,7 +1250,9 @@ def main() -> int:
     elif not args.full:
         # 自动判成全量时喊一嗓子：让「白跑 7 分钟」在屏幕上变得刺眼（见 FULL_RUN_NOTICE）。
         print(full_run_notice(reason, files), flush=True)
-    return run_tests(targets, interpreter)
+    # 选型结果本来就是全部测试时，语义上等同 --full：同样走「一个 pytest 进程」，
+    # 否则同一件事会有两套行为（`--vs origin/main` 这类调用最容易撞上）。
+    return run_tests(targets, interpreter, full=args.full or targets == all_targets)
 
 
 if __name__ == "__main__":

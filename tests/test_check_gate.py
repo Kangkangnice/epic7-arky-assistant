@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -440,6 +441,164 @@ class AdaptiveWorkerCountTests(unittest.TestCase):
         # 留着新函数却还在用旧常量 = 等于没改。
         self.assertIn("workers = choose_workers(", CHECK_SOURCE)
         self.assertNotIn("min(PARALLEL_WORKERS", CHECK_SOURCE)
+
+
+class SingleProcessFullRunTests(unittest.TestCase):
+    """全量只启动**一次** pytest，目标整个 `auto_game_unified/tests`。
+
+    2026-12-01 实测：分波多进程虽然压住了单进程峰值，却把全量拆成 19 次串行
+    重启（加上每次约 1.7 秒的进程启动与重复导入），累计墙钟 1715 秒。用户口径改成
+    「全量默认一个持续进程跑完整套」，所以全量分支必须跳过 ``choose_workers`` 与
+    ``_run_parallel``，一次把事情做完。
+
+    这些断言盯的是「启动了几次 pytest、目标是什么」，不真的跑测试：用一个假进程
+    接住 ``subprocess.Popen``。
+    """
+
+    def _run_gate(self, argv, *, returncode=0, stdout="", peak_mb=0):
+        """跑一次 ``main()``，返回 (退出码, 每次启动的命令, `_run_parallel` 替身)。"""
+
+        started: list[list[str]] = []
+
+        class FakeProcess:
+            def __init__(self, command):
+                self.args = command
+                self.pid = 4242
+                self.returncode = returncode
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self):
+                return self.returncode
+
+        def fake_popen(command, **kwargs):
+            started.append(list(command))
+            sink = kwargs.get("stdout")
+            if sink is not None and stdout:
+                sink.write(stdout)
+            return FakeProcess(command)
+
+        basetemp = Path(tempfile.mkdtemp(prefix="check-gate-")) / "_basetemp_0"
+        with (
+            mock.patch.object(check_module.sys, "argv", argv),
+            mock.patch.object(check_module, "run", return_value=0),
+            mock.patch.object(check_module, "run_static_checks", return_value=0),
+            mock.patch.object(
+                check_module, "find_python_with_pytest", return_value=["py"]
+            ),
+            mock.patch.object(
+                check_module, "_pick_fresh_basetemp", return_value=basetemp
+            ),
+            mock.patch.object(check_module, "_record_timings"),
+            mock.patch.object(
+                check_module, "_wait_with_memory_watch", return_value=peak_mb
+            ),
+            mock.patch.object(check_module, "_run_parallel", return_value=0) as parallel,
+            mock.patch.object(
+                check_module.subprocess, "Popen", side_effect=fake_popen
+            ),
+        ):
+            code = check_module.main()
+        return code, started, parallel
+
+    def test_full_run_starts_exactly_one_pytest_on_the_whole_suite(self):
+        with mock.patch.dict(os.environ, {"EPIC7_CHECK_WORKERS": "4"}):
+            code, started, parallel = self._run_gate(
+                ["check.py", "--full", "--files", "main.py"]
+            )
+
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(started), f"全量启动了 {len(started)} 次 pytest")
+        self.assertEqual(f"{check_module.PACKAGE}/tests", started[0][-1])
+        parallel.assert_not_called()
+
+    def test_full_run_keeps_one_log_and_one_junit_report(self):
+        # 「一次启动」还不够：验收要读同一份 JUnit 和同一份日志来核对节点与峰值。
+        _code, started, _parallel = self._run_gate(
+            ["check.py", "--full", "--files", "main.py"]
+        )
+
+        command = started[0]
+        self.assertTrue(
+            any(arg.startswith("--junitxml=") for arg in command), command
+        )
+        self.assertTrue(any(arg.startswith("--basetemp=") for arg in command), command)
+        self.assertEqual(1, command.count(f"{check_module.PACKAGE}/tests"))
+
+    def test_selection_that_covers_every_test_file_also_runs_single_process(self):
+        """不带 `--full`，但选型结果本来就是全部测试 ⇒ 同样只启动一次。
+
+        没有这一条，``--vs origin/main`` 这类「等于全量」的调用仍会退回分波多进程，
+        同一件事两套行为。
+        """
+
+        suite = sorted(
+            path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py")
+        )
+        with mock.patch.object(
+            check_module, "plan_tests", return_value=(suite, "全部命中", [])
+        ):
+            with mock.patch.dict(os.environ, {"EPIC7_CHECK_WORKERS": "4"}):
+                code, started, parallel = self._run_gate(
+                    ["check.py", "--files", "main.py"]
+                )
+
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(started), f"全量启动了 {len(started)} 次 pytest")
+        self.assertEqual(f"{check_module.PACKAGE}/tests", started[0][-1])
+        parallel.assert_not_called()
+
+    def test_targeted_multi_file_run_still_splits_into_workers(self):
+        """定向多文件的行为不改：仍是按文件分片 + 分波。"""
+
+        with mock.patch.dict(os.environ, {"EPIC7_CHECK_WORKERS": "2"}):
+            code, started, parallel = self._run_gate(
+                ["check.py", "--files", "games/epic7/daily_tasks.py"]
+            )
+
+        self.assertEqual(0, code)
+        self.assertEqual([], started, "定向多文件不该走单进程那条路")
+        parallel.assert_called_once()
+
+    def test_plan_stays_a_pure_preview_even_with_full(self):
+        _code, started, parallel = self._run_gate(
+            ["check.py", "--plan", "--full", "--files", "main.py"]
+        )
+
+        self.assertEqual([], started)
+        parallel.assert_not_called()
+
+    def test_green_tests_but_over_memory_still_fail_the_gate(self):
+        """pytest 全绿 + 峰值超线 ⇒ 性能验收必须仍然失败。
+
+        旧实现把峰值超线折成「退出码 1」，随后又被 ``_judge`` 的
+        「非零退出码 + N passed = 临时目录清理误报」放了进去 —— 于是 1.1 GB 的
+        那轮也被判成通过。功能结论与性能结论必须各自成立。
+        """
+
+        over = check_module.PEAK_MEMORY_FAIL_MB + 100
+        code, started, _parallel = self._run_gate(
+            ["check.py", "--full", "--files", "main.py"],
+            returncode=1,
+            stdout="3801 passed, 5 skipped in 400.00s\n",
+            peak_mb=over,
+        )
+
+        self.assertEqual(1, len(started))
+        self.assertNotEqual(0, code, "峰值超线却判了通过")
+
+    def test_the_cleanup_false_alarm_is_still_forgiven(self):
+        """性能在线时，清理守卫那个已知误报照旧放行（别把老规矩一起改掉）。"""
+
+        code, _started, _parallel = self._run_gate(
+            ["check.py", "--full", "--files", "main.py"],
+            returncode=1,
+            stdout="3801 passed, 5 skipped in 400.00s\n",
+            peak_mb=100,
+        )
+
+        self.assertEqual(0, code)
 
 
 class ConsoleEncodingTests(unittest.TestCase):

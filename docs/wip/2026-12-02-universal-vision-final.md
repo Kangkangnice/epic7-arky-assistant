@@ -130,6 +130,7 @@ P0 优先建立评估基线，避免先改算法再用改后的输出当真值�
 | hero_vision.py / test_shared_pc_safety_gates.py | 缺失、NaN 或无限评级分数不得被当普通英雄；原有评级阈值不变，双端正常装配路径验证动作拒绝。 |
 | template_paths.py / main.py / desktop/preflight.py / packaging | 检查所有路径组件，拒绝生产树中的平台覆盖与离线回放目录，保留离线历史夹具。 |
 | test_template_paths.py | 覆盖大小写、嵌套和空目录以及允许的共享素材。 |
+| core/vision_session.py / tests/test_vision_session.py | 公共会话原型：两独立锚点一致标定、受限尺度、按类型显式审批、原阈值、跨策略位置冲突拒绝、独立会话。仅候选观察接口，未连接生产动作，未验证同策略多峰歧义。 |
 
 - [ ] P0 基线及调用链/真值清单（种子工具和标签已编写；全量运行、真实调用链和完整标注尚待完成）
 - [ ] P1 已知风险回归与修复

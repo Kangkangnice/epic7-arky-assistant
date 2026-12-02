@@ -1,0 +1,192 @@
+"""Backend-independent visual observation, separate from action authorization.
+
+A session freezes calibration and category policies. The existing matcher is
+the sole scoring implementation. This module produces candidates only; callers
+must still validate foreground, enabled state, business conditions and receipt.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+import math
+from statistics import median
+
+import numpy as np
+
+from . import matcher
+
+Region = tuple[int, int, int, int]
+Size = tuple[int, int]
+
+
+class VisualKind(Enum):
+    NATIVE = "native"
+    TEXT = "text"
+    ICON = "icon"
+    WHITE_GLYPH = "white_glyph"
+
+
+@dataclass(frozen=True)
+class Anchor:
+    template: np.ndarray
+    region: Region
+    threshold: float
+    reference_size: Size
+    mode: str = matcher.MATCH_MODE_RAW
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.threshold) or not -1 <= self.threshold <= 1:
+            raise ValueError("Invalid anchor threshold")
+        x, y, w, h = self.region
+        width, height = self.reference_size
+        if min(x, y) < 0 or min(w, h, width, height) <= 0 or x + w > width or y + h > height:
+            raise ValueError("Anchor region outside reference canvas")
+        if self.mode not in matcher.MATCH_MODES:
+            raise ValueError("Invalid matching representation")
+
+
+@dataclass(frozen=True)
+class ViewportProfile:
+    reference_size: Size
+    scale: float
+    scales: tuple[float, ...]
+    anchor_count: int
+
+    def __post_init__(self) -> None:
+        allowed = (1.0, *matcher.SCALE_FALLBACK_STEPS)
+        if min(self.reference_size) <= 0 or self.anchor_count < 2:
+            raise ValueError("Calibration requires two independent anchors")
+        if not math.isfinite(self.scale) or not self.scales:
+            raise ValueError("Invalid calibration")
+        if any(s not in allowed for s in self.scales):
+            raise ValueError("Scale outside tested search range")
+        if not min(self.scales) - 1e-9 <= self.scale <= max(self.scales) + 1e-9:
+            raise ValueError("Estimate outside scale candidates")
+
+
+@dataclass(frozen=True)
+class Attempt:
+    mode: str
+    scale: float
+    match: matcher.Match | None
+
+
+@dataclass(frozen=True)
+class Observation:
+    attempts: tuple[Attempt, ...]
+    candidate: matcher.Match | None
+    rejection: str | None
+    strategy: str | None
+
+
+def _overlap(left: Region, right: Region) -> bool:
+    x, y, w, h = left
+    a, b, c, d = right
+    return x < a + c and a < x + w and y < b + d and b < y + h
+
+
+def _valid_hit(match: matcher.Match | None, threshold: float) -> bool:
+    return match is not None and math.isfinite(match.score) and match.score >= threshold
+
+
+def _locate(screen: np.ndarray, anchor: Anchor, mode: str, scale: float) -> Attempt:
+    match = matcher.find_best_template(
+        screen, anchor.template, region=anchor.region,
+        reference_size=anchor.reference_size, mode=mode, template_scale=scale,
+    )
+    return Attempt(mode, scale, match)
+
+
+def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfile | None:
+    """Estimate local UI scale from non-overlapping, consistent stable anchors.
+
+    Anchor identity and foreground are supplied by the caller's preflight
+    contract. This estimator cannot establish that semantic identity itself.
+    Reject conflicting sizes instead of assuming a global resize.
+    """
+    if len(anchors) < 2:
+        return None
+    reference = anchors[0].reference_size
+    if any(a.reference_size != reference for a in anchors):
+        return None
+    if any(_overlap(a.region, b.region) for i, a in enumerate(anchors) for b in anchors[i + 1:]):
+        return None
+    steps = (1.0, *matcher.SCALE_FALLBACK_STEPS)
+    selected: list[float] = []
+    for anchor in anchors:
+        attempts = [_locate(screen, anchor, anchor.mode, scale) for scale in steps]
+        hits = [a for a in attempts if _valid_hit(a.match, anchor.threshold)]
+        if not hits:
+            return None
+        # Prefer native scale for exact ties, then the closest measured scale.
+        def rank(attempt: Attempt) -> tuple[float, float]:
+            return (
+                attempt.match.score if attempt.match is not None else -math.inf,
+                -abs(attempt.scale - 1.0),
+            )
+        selected.append(max(hits, key=rank).scale)
+    if max(selected) - min(selected) > 0.0100001:
+        return None
+    estimate = float(median(selected))
+    candidates = tuple(sorted(
+        (s for s in steps if abs(s - estimate) <= 0.0100001),
+        key=lambda s: (abs(s - estimate), abs(s - 1.0), s),
+    ))
+    return ViewportProfile(reference, estimate, candidates, len(selected))
+
+
+@dataclass(frozen=True)
+class VisionSession:
+    """Read-only candidate session; category policy is explicitly approved.
+
+    Native observations are always available. Non-native strategies require a
+    calibrated profile and an approved category, not a template name or backend.
+    Candidate agreement across strategies is checked; multiple peaks within one
+    matching strategy are not yet assessed by this prototype.
+    """
+    profile: ViewportProfile | None = None
+    approved_kinds: frozenset[VisualKind] = frozenset()
+    # Existing bounded scale steps; position agreement uses reference pixels.
+    candidate_tolerance: float = 6.0
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.candidate_tolerance) or self.candidate_tolerance < 0:
+            raise ValueError("Invalid candidate tolerance")
+
+    def observe(self, screen: np.ndarray, anchor: Anchor,
+                kind: VisualKind = VisualKind.NATIVE) -> Observation:
+        native = _locate(screen, anchor, anchor.mode, 1.0)
+        attempts = [native]
+        if _valid_hit(native.match, anchor.threshold):
+            return Observation(tuple(attempts), native.match, None, "native")
+        if kind is VisualKind.NATIVE or kind not in self.approved_kinds:
+            return Observation(tuple(attempts), None, "category_not_approved", None)
+        if self.profile is None or self.profile.reference_size != anchor.reference_size:
+            return Observation(tuple(attempts), None, "uncalibrated", None)
+        # Do not switch comparison domain for white-mask state evidence.
+        modes = (anchor.mode,)
+        if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:
+            modes = (anchor.mode, matcher.MATCH_MODE_SMOOTH)
+        for mode in modes:
+            for scale in (1.0, *self.profile.scales):
+                if any(a.mode == mode and a.scale == scale for a in attempts):
+                    continue
+                attempts.append(_locate(screen, anchor, mode, scale))
+        hits = [a for a in attempts if _valid_hit(a.match, anchor.threshold)]
+        if not hits:
+            return Observation(tuple(attempts), None, "below_threshold", None)
+        # Do not compare unrelated representation scores as if calibrated.
+        # Every hit must agree on location; then prefer original mode and the
+        # measured scale order instead of taking an unrestricted global maximum.
+        first = hits[0]
+        assert first.match is not None
+        reference_width, reference_height = anchor.reference_size
+        canvas_x = screen.shape[1] / reference_width
+        canvas_y = screen.shape[0] / reference_height
+        for hit in hits[1:]:
+            assert hit.match is not None
+            dx = (hit.match.center[0] - first.match.center[0]) / canvas_x
+            dy = (hit.match.center[1] - first.match.center[1]) / canvas_y
+            if math.hypot(dx, dy) > self.candidate_tolerance:
+                return Observation(tuple(attempts), None, "candidate_conflict", None)
+        return Observation(tuple(attempts), first.match, None, first.mode)

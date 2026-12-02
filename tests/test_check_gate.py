@@ -322,6 +322,12 @@ class TestLayerSelection(unittest.TestCase):
             self.assertEqual(2, pr_tests.main())
         diff.assert_called_once_with("HEAD^1", "HEAD")
         self.assertEqual("auto_game_unified/tests", run.call_args.args[0][-1])
+        # 回退全量也只能起**一次** pytest，且目标就是整个目录 —— 与本地 --full 同口径
+        # （2026-12-02：全量一旦被拆成多波，墙钟与峰值都会失真）。
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertIn("pytest", command)
+        self.assertEqual(1, command.count("auto_game_unified/tests"))
 
 
 class WorkspaceModeNoticeTests(unittest.TestCase):

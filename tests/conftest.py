@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
+import sys
 
 import cv2
 import pytest
@@ -23,6 +25,42 @@ cv2.setNumThreads(1)
 # 匹配结果缓存：只影响测试进程，生产实跑不经过这里（见 core/matcher.py 的注释）。
 if os.environ.get("EPIC7_MATCH_CACHE", "1") != "0":
     matcher.MATCH_CACHE_ENABLED = True
+
+
+if sys.platform == "win32":
+    _PSAPI = ctypes.WinDLL("psapi")
+    _KERNEL32 = ctypes.WinDLL("kernel32")
+    _KERNEL32.GetCurrentProcess.restype = ctypes.c_void_p
+
+    def _release_working_set() -> None:
+        """把本进程的工作集**交还系统**（页面进 standby，随时可被回收）。"""
+
+        _PSAPI.EmptyWorkingSet(ctypes.c_void_p(_KERNEL32.GetCurrentProcess()))
+else:
+
+    def _release_working_set() -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _release_working_set_after_each_test():
+    """每个用例收尾把工作集还回去（2026-12-02 实测，这是全量峰值的主因）。
+
+    单进程跑完整套时，峰值不是某一处炸出来的，而是**一路爬**：前 138 条用例
+    RSS 就从 77 MB 爬到 351 MB，而模板缓存 19.5 MB + 匹配缓存 410 条 + 夹具缓存
+    30 MB 加起来只有约 50 MB —— 也就是说绝大部分是**已释放但还挂在工作集里**的页。
+    分配器不会主动还页，Windows 也不会替一个还在跑的进程收走它们。
+
+    实测同一组 9 个文件（138 条用例）：峰值 417 -> 169 MB，墙钟 40.17 -> 31.90 秒。
+    变快的原因就是少换页 —— 本机空闲物理内存本来就只有几百 MB。
+
+    ⚠️ 只改测试进程，生产不经过这里。低配机器上如果这段成了瓶颈，可以按
+    ``EPIC7_TEST_TRIM_WS=0`` 关掉；那只会让峰值涨回去，不影响任何断言。
+    """
+
+    yield
+    if os.environ.get("EPIC7_TEST_TRIM_WS", "1") != "0":
+        _release_working_set()
 
 
 @pytest.fixture(autouse=True)

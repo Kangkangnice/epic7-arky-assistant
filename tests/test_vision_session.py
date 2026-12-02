@@ -151,3 +151,39 @@ def test_session_preserves_existing_edge_clipped_roi():
     )
     observation = VisionSession().observe(screen, clipped)
     assert observation.candidate == expected
+
+
+def test_calibration_records_geometry_and_independent_scale_evidence():
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    assert profile.frame_size == (220, 160)
+    assert profile.anchor_scales == (0.97, 0.97)
+    # Identical artwork in different locations is not independent evidence.
+    from dataclasses import replace
+    duplicate = replace(anchors[1], template=anchors[0].template)
+    assert calibrate(screen, (anchors[0], duplicate)) is None
+
+
+def test_calibrated_fallback_refuses_changed_viewport(monkeypatch):
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+    changed = cv2.resize(screen, (440, 320), interpolation=cv2.INTER_LINEAR)
+    def locate(*args, **kwargs):
+        return matcher.CandidateScan(matcher.Match((30, 30), 0.70))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    result = session.observe(changed, anchors[0], VisualKind.ICON)
+    assert result.candidate is None
+    assert result.rejection == "viewport_changed"
+    assert len(result.attempts) == 1
+
+
+def test_calibration_rejects_scale_hypotheses_with_different_positions(monkeypatch):
+    screen, anchors = _scene()
+    def locate(*args, template_scale, **kwargs):
+        center = (30, 30) if template_scale == 1.0 else (60, 30)
+        return matcher.CandidateScan(matcher.Match(center, 0.98, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    assert calibrate(screen, anchors) is None

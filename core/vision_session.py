@@ -54,6 +54,8 @@ class ViewportProfile:
     scale: float
     scales: tuple[float, ...]
     anchor_count: int
+    frame_size: Size | None = None
+    anchor_scales: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         allowed = (1.0, *matcher.SCALE_FALLBACK_STEPS)
@@ -65,6 +67,14 @@ class ViewportProfile:
             raise ValueError("Scale outside tested search range")
         if not min(self.scales) - 1e-9 <= self.scale <= max(self.scales) + 1e-9:
             raise ValueError("Estimate outside scale candidates")
+        if self.frame_size is not None and min(self.frame_size) <= 0:
+            raise ValueError("Invalid calibrated frame size")
+        if self.anchor_scales and (
+            len(self.anchor_scales) != self.anchor_count
+            or any(scale not in allowed for scale in self.anchor_scales)
+            or max(self.anchor_scales) - min(self.anchor_scales) > 0.0100001
+        ):
+            raise ValueError("Inconsistent calibration evidence")
 
 
 @dataclass(frozen=True)
@@ -109,12 +119,19 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
     contract. This estimator cannot establish that semantic identity itself.
     Reject conflicting sizes instead of assuming a global resize.
     """
-    if len(anchors) < 2:
+    if len(anchors) < 2 or screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
         return None
     reference = anchors[0].reference_size
     if any(a.reference_size != reference for a in anchors):
         return None
-    if any(_overlap(a.region, b.region) for i, a in enumerate(anchors) for b in anchors[i + 1:]):
+    if any(
+        _overlap(a.region, b.region) or np.array_equal(a.template, b.template)
+        for i, a in enumerate(anchors) for b in anchors[i + 1:]
+    ):
+        return None
+    sx = screen.shape[1] / reference[0]
+    sy = screen.shape[0] / reference[1]
+    if abs(sx - sy) > 0.02:
         return None
     steps = (1.0, *matcher.SCALE_FALLBACK_STEPS)
     selected: list[float] = []
@@ -131,7 +148,16 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
                 attempt.match.score if attempt.match is not None else -math.inf,
                 -abs(attempt.scale - 1.0),
             )
-        selected.append(max(hits, key=rank).scale)
+        winner = max(hits, key=rank)
+        assert winner.match is not None
+        for hit in hits:
+            assert hit.match is not None
+            if math.hypot(
+                (hit.match.center[0] - winner.match.center[0]) / sx,
+                (hit.match.center[1] - winner.match.center[1]) / sy,
+            ) > 6.0:
+                return None
+        selected.append(winner.scale)
     if max(selected) - min(selected) > 0.0100001:
         return None
     estimate = float(median(selected))
@@ -139,7 +165,10 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
         (s for s in steps if abs(s - estimate) <= 0.0100001),
         key=lambda s: (abs(s - estimate), abs(s - 1.0), s),
     ))
-    return ViewportProfile(reference, estimate, candidates, len(selected))
+    return ViewportProfile(
+        reference, estimate, candidates, len(selected),
+        (screen.shape[1], screen.shape[0]), tuple(selected),
+    )
 
 
 @dataclass(frozen=True)
@@ -172,6 +201,10 @@ class VisionSession:
             return Observation(tuple(attempts), None, "category_not_approved", None)
         if self.profile is None or self.profile.reference_size != anchor.reference_size:
             return Observation(tuple(attempts), None, "uncalibrated", None)
+        if self.profile.frame_size is not None and self.profile.frame_size != (
+            screen.shape[1], screen.shape[0]
+        ):
+            return Observation(tuple(attempts), None, "viewport_changed", None)
         # Do not switch comparison domain for white-mask state evidence.
         modes: tuple[str, ...] = (anchor.mode,)
         if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:

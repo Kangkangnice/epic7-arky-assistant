@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from enum import Enum
+import math
 from typing import Optional
 
 import cv2
@@ -19,7 +20,9 @@ from auto_game_unified.core.matcher import (
     Match,
     best_match,
     find_template,
+    measure_template_score,
 )
+from auto_game_unified.core.visual_geometry import clipped_round_badge_present
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
 )
@@ -243,9 +246,9 @@ class HeroVisionMixin:
             return False
         if self._locate(screen, "rating_sss") is not None:
             return True
-        rating_sss_list = getattr(self.templates, "rating_sss_list", None)
-        if getattr(self.templates, "pc", False) and rating_sss_list is not None:
-            return self._locate(screen, "rating_sss_list") is not None
+        # 列表页那张 PC 专属印记图（``hero/pc/rating_sss_list.png``）随 2026-12-01 的
+        # 素材清理删除，判据现在直接量共享 ``rating_sss``（见 `_rating_score`）。
+        # 这条分支没有模板可读，删掉免得后来者以为列表页还有一层 PC 判据。
         return False
 
     def _is_max_rating_safe(self) -> bool:
@@ -270,6 +273,8 @@ class HeroVisionMixin:
         #   0.55~0.90   ⇒ 像是有徽章但拿不准 ⇒ 未知（停下，不合成）
         #   < 0.55      ⇒ 没有徽章，按原有按钮饱和度逻辑判普通英雄
         score = self._rating_score(screen)
+        if score is None or not math.isfinite(score):
+            return SafetyClass.UNKNOWN
         if score >= self._threshold("rating_sss"):
             return SafetyClass.SSS
         if score >= 0.55:
@@ -283,21 +288,19 @@ class HeroVisionMixin:
             return SafetyClass.NON_SSS
         return SafetyClass.UNKNOWN
 
-    def _rating_score(self, screen: np.ndarray) -> float:
+    def _rating_score(self, screen: np.ndarray) -> float | None:
         """列表/刻印页上「满 SSS 徽章」的原始分数（不套阈值，供分档用）。
 
         只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
         （连普通英雄都判成 SSS），实测后弃用。
         """
-        match = find_template(
+        return measure_template_score(
             screen,
             self.templates.rating_sss,
-            -1.0,
             region=self._region("rating_sss"),
             reference_size=self._REFERENCE_SIZE,
             mode=MATCH_MODE_RAW,
         )
-        return 0.0 if match is None else float(match.score)
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红
@@ -334,7 +337,26 @@ class HeroVisionMixin:
             max_area=1200,
             morph=3,
         )
-        return any(is_centered_dot(blob) for blob in (*blobs, *extra))
+        if any(is_centered_dot(blob) for blob in (*blobs, *extra)):
+            return True
+        # Badge clipping is a geometry difference, not a backend identity.
+        # Real clipped positives in the same ROI: 25x28 (fill .512),
+        # 28x26 (fill .603). Native 18x19 fill .696. Keep the hue ranges,
+        # require a compact core and independently confirmed hero information.
+        if not self._hero_info_tab_selected(screen) or not self._detail_content_present(screen):
+            return False
+        hsv = self._zone_hsv(screen, zone)
+        return any(
+            clipped_round_badge_present(
+                cv2.inRange(hsv, lower, upper),
+                min_diameter=18, max_diameter=29,
+                min_fill=0.45, max_fill=0.80, min_core_radius=5.0,
+            )
+            for lower, upper in (
+                ((0, 120, 120), (25, 255, 255)),
+                ((165, 120, 120), (180, 255, 255)),
+            )
+        )
 
     def _star_grade(self, screen: np.ndarray) -> Optional[int]:
         """数出左侧详情面板名称行右侧的星级；一个星形色块都认不出时返回 None。
@@ -429,15 +451,12 @@ class HeroVisionMixin:
                         (max(2, round(width * scale)), max(2, round(height * scale))),
                         interpolation=cv2.INTER_AREA,
                     )
-                match = find_template(
-                    screen,
-                    shaped,
-                    -1.0,
-                    region=region,
+                score = measure_template_score(
+                    screen, shaped, region=region,
                     reference_size=self._REFERENCE_SIZE,
                 )
-                if match is not None and match.score > best:
-                    best = match.score
+                if score is not None and score > best:
+                    best = score
         return best
 
     def _material_page_sss_score(self, screen: np.ndarray) -> float:
@@ -851,9 +870,13 @@ class HeroVisionMixin:
         )
         self._last_filter_scores = {}
         for key in keys:
-            match = self._locate(screen, key, 0.0)
+            score = measure_template_score(
+                screen, getattr(self.templates, key),
+                region=self._region(key), reference_size=self._REFERENCE_SIZE,
+            )
+            # Preserve the previous zero-floor diagnostic convention.
             self._last_filter_scores[key] = (
-                match.score if match is not None else -1.0
+                score if score is not None and score >= 0.0 else -1.0
             )
 
         scale = min(

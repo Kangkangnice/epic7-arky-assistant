@@ -667,17 +667,24 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertEqual((1654, 190), action.point)
         self.assertFalse(subject.request_done)
 
-    def test_an_unmeasurable_button_area_falls_back_to_clicking(self):
-        """量不出来（整幅全黑 / 区域裁不出来）⇒ 当作「还亮着」照旧点。
-
-        宁可多点一次（退回今天的行为），也不要因为量不到就白丢当天唯一一次请求 ——
-        而且「跳过请求」这件事用户从画面上很难察觉。
-        """
+    def test_an_unmeasurable_button_area_never_authorizes_a_request(self):
         subject = machine()
-
-        self.assertTrue(
+        with self.assertRaisesRegex(UnrecognizedScreen, "亮度未知"):
             subject._request_button_still_alive(np.zeros((1132, 1982, 3), np.uint8))
+        self.assertFalse(subject.request_done)
+
+    def test_unmeasured_support_rows_do_not_scroll_or_submit(self):
+        subject = machine()
+        subject.request_done = True
+        subject.templates = replace(
+            subject.templates,
+            support_one_button=np.full_like(subject.templates.support_one_button, 255),
         )
+        with self.assertRaisesRegex(UnrecognizedScreen, "支援行判据未知"):
+            subject.next_action(screen(SUP_TWO))
+        self.assertEqual(0, subject.support_scrolls)
+        self.assertIsNone(subject.pending_support_y)
+        self.assertFalse(subject.support_receipt_pending)
 
     def test_the_grey_reading_survives_a_page_fade(self):
         """整屏压暗（页面淡入）时**读数不变** —— 这是判据取相对亮度而不是绝对亮度的理由。

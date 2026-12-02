@@ -23,10 +23,11 @@ import numpy as np
 
 from auto_game_unified.core.matcher import (
     Match,
-    find_all_templates,
+    scan_repeated_templates,
     find_template,
     load_template,
 )
+from auto_game_unified.core.visual_geometry import relative_value_ratio
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -155,7 +156,7 @@ REQUEST_BUTTON_ALIVE_RATIO = 1.70
 
 def request_button_relative_v(
     screen: np.ndarray, region: tuple[int, int, int, int]
-) -> float:
+) -> float | None:
     """量「请求支援」按钮**相对整幅画面**的亮度：能点时 ≈2.3（亮白字）、已灰时 ≈1.2。
 
     用比值而不是绝对亮度：整幅画面被压暗（页面淡入）时两边一起降、比值不变 ——
@@ -169,19 +170,7 @@ def request_button_relative_v(
     V 直接用 ``max(R,G,B)`` 算（HSV 的定义，实测与 ``cv2.cvtColor(..., HSV)[:, :, 2]``
     **逐像素相同**）：这里只要亮度，不值得为它把整幅画面转一遍三通道 HSV。
     """
-    scale_x = screen.shape[1] / REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / REFERENCE_SIZE[1]
-    x, y, width, height = region
-    patch = screen[
-        round(y * scale_y) : round(y * scale_y) + round(height * scale_y),
-        round(x * scale_x) : round(x * scale_x) + round(width * scale_x),
-    ]
-    if patch.size == 0:
-        return 0.0
-    frame_v = float(screen.max(axis=2).mean())
-    if frame_v <= 0.0:
-        return 0.0
-    return float(np.percentile(patch.max(axis=2), 99.9)) / frame_v
+    return relative_value_ratio(screen, region, REFERENCE_SIZE, percentile=99.9)
 
 
 # ---- 「今日支援上限」满没满（2026-09-26 补的**画面判据**）----
@@ -277,7 +266,6 @@ class KnightsDonationTemplates:
     digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
     pc: bool = False
-    shared_only: bool = False
 
 
 def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTemplates:
@@ -306,7 +294,6 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
         pc=is_pc(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -396,10 +383,8 @@ class KnightsDonationStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
         )
-        if (
-            match is None and self.templates.shared_only
-            and name in ("request_support_button", "popup_title")
-        ):
+        # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
+        if match is None and name in ("request_support_button", "popup_title"):
             return confirm_text_template(
                 screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
             )
@@ -499,7 +484,7 @@ class KnightsDonationStateMachine:
         为什么不能只取最高分那个：一屏可能有多个一模一样的按钮，而业务要逐个点过去。
         """
         atom = self.templates.evidence.atom("support_one_button")
-        return find_all_templates(
+        scan = scan_repeated_templates(
             screen,
             self.templates.support_one_button,
             atom.threshold,
@@ -507,6 +492,9 @@ class KnightsDonationStateMachine:
             reference_size=atom.reference_size,
             min_gap=SUPPORT_PEAK_MIN_GAP,
         )
+        if scan.rejection is not None:
+            raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
+        return list(scan.matches)
 
     def _is_skipped(self, y: int) -> bool:
         if any(
@@ -521,14 +509,13 @@ class KnightsDonationStateMachine:
     def _request_button_still_alive(self, screen: np.ndarray) -> bool:
         """右上「请求支援」现在还是亮的（= 今天还没请求过）吗？
 
-        ⚠️ **拿不准一律当作「还亮着」**（fail-open ⇒ 照旧去点）：只有明确量到
-        「暗了一大截」才跳过这一步。反过来误判成「已灰」会白丢当天唯一一次请求，
-        而且用户从画面上很难察觉 —— 所以不确定时宁可退回今天的行为。
+        仅完整测量可判断亮/灰；无效区域或全黑画面不授权请求，也不记作已请求。
+        保持既有真实亮态、灰态和淡入比例门槛。
         """
         region = self.templates.evidence.atom("request_support_button").region
         ratio = request_button_relative_v(screen, region)
-        if ratio <= 0.0:  # 区域裁不出来 / 整幅全黑 ⇒ 量不到，别下结论
-            return True
+        if ratio is None:
+            raise UnrecognizedScreen("骑士团请求支援亮度未知，不能判可点或已请求")
         return ratio >= REQUEST_BUTTON_ALIVE_RATIO
 
     def _open_weekly_tab(self, screen: np.ndarray, evidence: str):

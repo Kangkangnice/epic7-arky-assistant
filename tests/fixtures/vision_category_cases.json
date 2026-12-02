@@ -1,0 +1,345 @@
+{
+  "schema": 1,
+  "description": "Retrospective independently documented atom labels; whole-route holdout is not unseen external data. Category score experiments only, no action permission or automatic policy approval.",
+  "cases": [
+    {
+      "id": "arena-team",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/team.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt (battle-start); arena.py STATE_TEMPLATE",
+      "atoms": {
+        "battle_start": true
+      }
+    },
+    {
+      "id": "arena-result-pc",
+      "route": "arena",
+      "split": "calibration",
+      "frame": "epic7_arena/result_victory_pc_live_20261101.png",
+      "source_backend": "pc",
+      "evidence": "core/matcher.py historical PC confirm measurements; filename and result template declaration",
+      "atoms": {
+        "confirm": true
+      }
+    },
+    {
+      "id": "world-boss-manage",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home_manage_support_team.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": true
+      }
+    },
+    {
+      "id": "world-boss-worldboss_home",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-worldboss_home_exhausted",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_home_exhausted.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-team_select",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/team_select.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-team_config",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/team_config.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-battle_result",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/battle_result.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-level_reward",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/level_reward.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-stamina_popup",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/stamina_popup.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_manage_support_team_variant_does_not_leak_to_other_pages",
+      "atoms": {
+        "manage_support_team": false
+      }
+    },
+    {
+      "id": "world-boss-covered",
+      "route": "world_boss",
+      "split": "holdout",
+      "frame": "epic7_world_boss/worldboss_support_reward_live_20261019.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_world_boss_evidence.py::test_support_reward_popup_is_excluded_from_home",
+      "atoms": {
+        "manage_support_team": true,
+        "support_reward_popup": true
+      }
+    },
+    {
+      "id": "tower-card_pc_live_20261103",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_20261103.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_pc_live_20261103_b",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_20261103_b.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_pc_live_small_20261104",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_pc_live_small_20261104.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-card_after_instant_battle_pc",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/card_after_instant_battle_pc.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-prepare_pc_live_20261103",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/prepare_pc_live_20261103.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "team_battle_start": true,
+        "prepare_title": true
+      }
+    },
+    {
+      "id": "tower-prepare_pc_live_small_20261104",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower_pc/prepare_pc_live_small_20261104.png",
+      "source_backend": "pc",
+      "evidence": "tests/test_tower_evidence.py::test_shared_pc_card_and_team_pages_across_recorded_scales; semantic page expectation, raw profile and full state machine differ",
+      "atoms": {
+        "team_battle_start": true,
+        "prepare_title": true
+      }
+    },
+    {
+      "id": "penguin_purchase-quantity_initial",
+      "route": "penguin_purchase",
+      "split": "calibration",
+      "frame": "epic7_penguin_purchase/quantity_initial.png",
+      "source_backend": "emulator",
+      "evidence": "games/epic7/evidence/penguin_purchase.py documented quantity/title exclusivity; tests/test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "atoms": {
+        "quantity_title": true,
+        "nest_item_name": true,
+        "complete_title": false
+      }
+    },
+    {
+      "id": "penguin_purchase-quantity_max",
+      "route": "penguin_purchase",
+      "split": "calibration",
+      "frame": "epic7_penguin_purchase/quantity_max.png",
+      "source_backend": "emulator",
+      "evidence": "games/epic7/evidence/penguin_purchase.py documented quantity/title exclusivity; tests/test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "atoms": {
+        "quantity_title": true,
+        "nest_item_name": true,
+        "complete_title": false
+      }
+    },
+    {
+      "id": "penguin_purchase-quantity_second_round",
+      "route": "penguin_purchase",
+      "split": "calibration",
+      "frame": "epic7_penguin_purchase/quantity_second_round.png",
+      "source_backend": "emulator",
+      "evidence": "games/epic7/evidence/penguin_purchase.py documented quantity/title exclusivity; tests/test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "atoms": {
+        "quantity_title": true,
+        "nest_item_name": true,
+        "complete_title": false
+      }
+    },
+    {
+      "id": "penguin_purchase-complete_popup",
+      "route": "penguin_purchase",
+      "split": "calibration",
+      "frame": "epic7_penguin_purchase/complete_popup.png",
+      "source_backend": "emulator",
+      "evidence": "games/epic7/evidence/penguin_purchase.py documented quantity/title exclusivity; tests/test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "atoms": {
+        "complete_title": true,
+        "quantity_title": false
+      }
+    },
+    {
+      "id": "penguin_purchase-forest_with_altar",
+      "route": "penguin_purchase",
+      "split": "calibration",
+      "frame": "epic7_penguin_purchase/forest_with_altar.png",
+      "source_backend": "emulator",
+      "evidence": "games/epic7/evidence/penguin_purchase.py documented quantity/title exclusivity; tests/test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "atoms": {
+        "quantity_title": false,
+        "complete_title": false,
+        "nest_item_name": false
+      }
+    },
+    {
+      "id": "sanctuary-home",
+      "route": "sanctuary",
+      "split": "calibration",
+      "frame": "epic7_sanctuary/home.png",
+      "source_backend": "unknown",
+      "evidence": "games/epic7/evidence/sanctuary.py page exclusivity and covered forest title; tests/test_sanctuary.py PAGE_CASES",
+      "atoms": {
+        "forest_row": true,
+        "forest_title": false,
+        "popup_close": false
+      }
+    },
+    {
+      "id": "sanctuary-forest_care_ready",
+      "route": "sanctuary",
+      "split": "calibration",
+      "frame": "epic7_sanctuary/forest_care_ready.png",
+      "source_backend": "unknown",
+      "evidence": "games/epic7/evidence/sanctuary.py page exclusivity and covered forest title; tests/test_sanctuary.py PAGE_CASES",
+      "atoms": {
+        "forest_row": false,
+        "forest_title": true,
+        "popup_close": false
+      }
+    },
+    {
+      "id": "sanctuary-popup_penguin",
+      "route": "sanctuary",
+      "split": "calibration",
+      "frame": "epic7_sanctuary/popup_penguin.png",
+      "source_backend": "unknown",
+      "evidence": "games/epic7/evidence/sanctuary.py page exclusivity and covered forest title; tests/test_sanctuary.py PAGE_CASES",
+      "atoms": {
+        "forest_title": true,
+        "popup_close": true
+      }
+    },
+    {
+      "id": "tower-team",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower/team.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_epic7_tower.py JUDGE_OWNERS: independently asserted per-anchor positive and negative fixtures",
+      "atoms": {
+        "team_battle_start": true,
+        "prepare_title": true,
+        "card_hint": false,
+        "card_decide": false
+      }
+    },
+    {
+      "id": "tower-card",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower/card.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_epic7_tower.py JUDGE_OWNERS: independently asserted per-anchor positive and negative fixtures",
+      "atoms": {
+        "team_battle_start": false,
+        "prepare_title": false,
+        "card_hint": true,
+        "card_decide": true
+      }
+    },
+    {
+      "id": "tower-result",
+      "route": "tower",
+      "split": "holdout",
+      "frame": "epic7_tower/result.png",
+      "source_backend": "unknown",
+      "evidence": "tests/test_epic7_tower.py JUDGE_OWNERS: independently asserted per-anchor positive and negative fixtures",
+      "atoms": {
+        "team_battle_start": false,
+        "prepare_title": false,
+        "card_hint": false,
+        "card_decide": false,
+        "result_clear": true
+      }
+    }
+  ]
+}

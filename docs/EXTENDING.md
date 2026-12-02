@@ -326,6 +326,18 @@ path = account_file(
 - **文档同步按闭环清单走**：开工前 `--scenario new-route` 读现状，改完代码对照它的
   「改完代码后要更新」逐项核（手册、README 索引、STATUS 重生成、TODO 的 PC 迁移矩阵等）。
   有变化才改，没变化就不造文档动作；别把候选模板写成已支持。
+- **视觉判据走共享入口，路线自己不判后端**：判据声明放 `evidence/<route>.py`，读取走
+  `core/vision_session.py` 的 `read_profile_atom` / `read_profile_group`（严格单候选 +
+  会话标定），不要再用 `find_template` 直接量一遍已声明的原子。路线里不写 `is_pc(...)`、
+  不读 `templates.pc`、不加 `shared_only` 分支 —— 平台差异只允许存在于截图与输入通道。
+  `tests/test_vision_platform_budget.py` 冻结了现存开关的文件名单，**只减不增**：
+  新路线里加一个平台开关，这条用例就会红。
+- **四类各留一个代表**：白色字形、普通图标、数字、状态/颜色在
+  `tests/test_vision_class_transfer.py` 里各有真实正反例（双端装配）。改公共层、改阈值、
+  改掩膜先跑它；新增类别同样在这里留代表，而不是单独开一套路线专用判据。
+- **留出验证要留着**：调参只用校准集，另外留一条没参与拟合的路线证明「PC 侧零新增」——
+  当前留出的是装备制作，见 `test_a_held_out_route_gets_the_same_assets_on_both_backends`
+  （两端装配出的模板与证据画像必须逐个相等）。换留出路线前先读交接单里的拟合范围。
 
 ## 7. 远征路线的当前边界
 

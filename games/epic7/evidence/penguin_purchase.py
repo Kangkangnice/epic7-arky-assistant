@@ -60,6 +60,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -122,16 +123,17 @@ _PAGES = (
     PageEvidence(
         "penguin_purchase.quantity",
         required=("quantity_title", "nest_item_name", "max_button", "quantity_buy_text"),
+        forbidden=("complete_title",),
     ),
     PageEvidence(
         "penguin_purchase.altar",
         required=("altar_title", "nest_tab_label", "nest_buy_button"),
-        forbidden=("quantity_title",),
+        forbidden=("quantity_title", "complete_title"),
     ),
     PageEvidence(
         "penguin_purchase.forest",
         required=("forest_title", "altar_button"),
-        forbidden=("altar_title", "nest_tab_label"),
+        forbidden=("altar_title", "nest_tab_label", "quantity_title", "complete_title"),
     ),
     PageEvidence(
         "penguin_purchase.home",
@@ -149,6 +151,10 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.NUMERIC if key in ("quantity_50_50", "full_price", "unit_price")
+                else VisualKind.STATE if key == "nest_buy_button" else VisualKind.TEXT
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -157,4 +163,5 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
         pages=_PAGES,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
+        strict_native=True,
     )

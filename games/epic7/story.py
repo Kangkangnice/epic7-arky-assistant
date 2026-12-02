@@ -26,6 +26,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
@@ -168,8 +169,6 @@ def find_prepare_battle_button(
     primary_template: np.ndarray,
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
-    *,
-    shared_only: bool = False,
 ) -> Optional[Match]:
     """Find the stable white button glyph without depending on stage artwork.
 
@@ -212,22 +211,22 @@ def find_prepare_battle_button(
     if matches:
         best = max(matches, key=lambda candidate: candidate.score)
         return Match((x + best.center[0], y + best.center[1]), best.score)
-    if shared_only:
-        # Smoothing also exposes a covered button. Require its bright strokes
-        # at the same location before using the smoothed match.
-        for template in updated:
-            foreground = find_best_template(
-                screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
-                mode=MATCH_MODE_WHITE_MASK,
-            )
-            if foreground is None or foreground.score < 0.80:
-                continue
-            candidate = find_template(
-                screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
-                mode=MATCH_MODE_SMOOTH,
-            )
-            if candidate is not None and candidate.center == foreground.center:
-                return candidate
+    # 平滑会把压在弹窗底下的按钮也显出来 ⇒ 用它之前必须要求同一位置有亮描边。
+    # 2026-12-02：这段原先是 PC 专属，改成两端共用 —— 双重确认（白描边 ≥0.80
+    # 且平滑 ≥0.95 同中心）本身就是证伪条件，不该按平台分叉。
+    for template in updated:
+        foreground = find_best_template(
+            screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            mode=MATCH_MODE_WHITE_MASK,
+        )
+        if foreground is None or foreground.score < 0.80:
+            continue
+        candidate = find_template(
+            screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            mode=MATCH_MODE_SMOOTH,
+        )
+        if candidate is not None and candidate.center == foreground.center:
+            return candidate
     return None
 
 
@@ -440,7 +439,6 @@ class StoryTemplates:
     stamina_confirm: Optional[np.ndarray] = None
     quick_battle: QuickBattleDetector | None = None
     evidence: EvidenceProfile | None = None
-    shared_only: bool = False
 
 
 def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
@@ -469,21 +467,16 @@ def _load_complete_close(template_dir) -> Optional[np.ndarray]:
 
 
 def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
-    """PC 主线的战败结算页判据：**复用月塔那张 ``tower/battle_failed.png``**。
+    """双端主线的战败结算页判据：**复用月塔那张 ``tower/battle_failed.png``**。
 
     月塔 2026-10-31 就为同一套「FAILED 大字 + 上下装饰线」建了这张图，
     白掩膜口径在别处最高 0.22。主线 2026-11-06 17:15 的 FAILED 帧上实测
     0.9811，全库 386 张夹具反例最高 0.2748、主线 38 张战斗/诊断帧除正例外
     最高 0.1888 —— 这是**同一个游戏 UI**，没必要再存一份需要同步的副本。
 
-    ⚠️ 只在 PC 后端加载：模拟器拿普通 ``Path`` / ``backend=emulator``，
-    ``is_pc`` 为假 ⇒ 返回 None ⇒ ``_battle_failed()`` 恒为 None ⇒
-    ``observe_battle`` / ``next_action`` / 接力三处全部原样，零改动。
+    同一失败页面只授予停止权，不授予任何点击或重打权限。两端均使用
+    已有白掩膜口径、区域和阈值；保留旧独立构造器的缺图兼容。
     """
-    from auto_game_unified.games.epic7.template_paths import is_pc
-
-    if not is_pc(template_dir):
-        return None
     candidate = template_dir.parent / "tower" / "battle_failed.png"
     if not Path(candidate).is_file():
         return None
@@ -527,7 +520,6 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         quick_battle=load_simulator_quick_battle_detector(template_dir),
         threshold=evidence.atom("start_mission").threshold,
         evidence=evidence,
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -563,23 +555,11 @@ class StoryStateMachine:
         # STORY_CUTSCENE，交给主循环的状态超时表接管。默认 False ⇒ 其余复用主线的
         # 路线（补星 / 活动 / 支线）行为逐字节不变。
         self.story_cutscene = story_cutscene
-        # PC 专属规则开关：由装配点（``modes.py::_build_story``）按模板目录注入。
-        #
-        # 默认 **False** ⇒ 模拟器走 2026-11-07 之前的原代码路径，行为一个字节不变。
-        # 只有改成 True 的三处（自动战斗判定 / 点击点 / 「点自动」的页面名）走新逻辑。
-        #
-        # ⚠️ 为什么用开关而不是补图：这三处**没有图可补** —— 前两处是判据合并策略、
-        # 第三处是程序内部的字符串常量，跟"认不认得出"无关。而项目 `§4.2` 禁止的是
-        # 「散落各处的阈值分叉」（七个 evidence 各一张表那种），这里是**单点注入的
-        # 一个开关**，装配点只有 `modes.py` 一处，与既有的
-        # 「`complete_close` 只有 PC 载到才动 `_REGIONS`」是同一类受控例外。
-        #
-        # ⚠️ 继承本类的 `ActivityStoryStateMachine` / `SideStoryStateMachine`
-        # **暂未接入**（它们的 `build_*_machine` 没传这个参数 ⇒ 恒为 False ⇒
-        # PC 上也走原逻辑）。那两条路线 2026-11-07 没有报错证据，按「精准修改」
-        # 不做超范围改动；将来它们真在 PC 上撞到同一个坑，只需在各自的
-        # `build_*_machine` 里补一行 `pc_rules=is_pc(template_dir)`。
+        # 仅保留未验证的 PC 编队边界；战斗状态与页面名使用共享证据。
         self._pc_rules = pc_rules
+        self._vision_profile = templates.evidence or build_story_evidence(
+            Path(__file__).with_name("templates") / "story"
+        )
         if templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in templates.evidence.atoms.items()
@@ -707,7 +687,6 @@ class StoryStateMachine:
                 self.templates.prepare_battle,
                 self.templates.prepare_battle_updated,
                 self._THRESHOLDS["prepare_battle"],
-                shared_only=self.templates.shared_only,
             )
         if name == "start_mission":
             return find_start_mission_button(
@@ -730,20 +709,9 @@ class StoryStateMachine:
                 self.templates.skip_confirm,
                 self._THRESHOLDS["skip_confirm"],
             )
-        if name in ("auto_off", "auto_on"):
-            white = (np.array([180, 180, 180]), np.array([255, 255, 255]))
-            x, y, width, height = self._scaled_region(screen, name)
-            search_mask = cv2.inRange(screen[y : y + height, x : x + width], *white)
-            template_mask = cv2.inRange(getattr(self.templates, name), *white)
-            match = find_template(
-                search_mask,
-                template_mask,
-                self._THRESHOLDS[name],
-                reference_size=(self._REGIONS[name][2], self._REGIONS[name][3]),
-            )
-            if match is None:
-                return None
-            return Match((x + match.center[0], y + match.center[1]), match.score)
+        atom = self._vision_profile.atoms.get(name)
+        if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
+            return read_profile_atom(screen, atom, getattr(self.templates, name)).candidate
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         # 名字不在任何名单里时，这里的判定与从前逐字节一致。
@@ -1003,8 +971,7 @@ class StoryStateMachine:
     def _battle_failed(self, screen: np.ndarray) -> Optional[Match]:
         """战败结算页判据。**只有一份实现**，监督 / 状态机 / 接力三处共用。
 
-        PC 才载到模板；模拟器 ``battle_failed is None`` ⇒ 恒返回 None，
-        三处消费方逐字节保持改动前的行为。
+        两端正常装配共享同一模板。独立构造的旧测试对象允许不带该模板；
         """
         template = self.templates.battle_failed
         if template is None:
@@ -1027,26 +994,12 @@ class StoryStateMachine:
         controls = self.observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        auto_state = _AUTO_STATE_BY_CONTROLS[controls]
+        resolved = resolve_auto_state(controls, auto_match is not None)
+        auto_state = _AUTO_STATE_BY_CONTROLS[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if self._pc_rules:
-            # PC：图标（弱证据）只在布局看不出长相时才作数 —— 与月塔 / 远征 / 竞技场
-            # 同一条规则（``resolve_auto_state`` 的 docstring，2026-10-09 月塔事故）。
-            #
-            # 2026-11-07 08:55 真机：布局明明判出 ``auto_controls``（四格底座全亮 =
-            # 自动确实开着），图标却擦着阈值命中 0.8268 ⇒ 旧写法改判手动、同一分钟
-            # 点了两次开关。PC 上这个图标比模拟器容易误命中：模拟器「自动开」帧实测
-            # 0.0000，同一张共享模板在 PC 战斗帧上能到 0.80~0.93（全库 343 张
-            # 「布局=自动开着」的帧里，出现这种组合的 15 张**全是 PC**）。
-            resolved = resolve_auto_state(controls, auto_match is not None)
-            auto_state = _AUTO_STATE_BY_CONTROLS[resolved]
-            if resolved is not controls:
-                auto_evidence += " 来源=右上角自动关闭图标"
-        else:
-            # 模拟器：保持 2026-11-07 之前的原逻辑（图标命中即改判手动）。
-            if auto_match is not None:
-                auto_state = AutoBattleState.MANUAL
-                auto_evidence += " 来源=右上角自动关闭图标"
+        # 布局是强证据，图标只在布局未知时补证；两端采用同一优先级。
+        if resolved is not controls:
+            auto_evidence += " 来源=右上角自动关闭图标"
         stamina_popup = (
             self._locate(screen, "stamina_popup")
             if self.templates.stamina_popup is not None
@@ -1101,29 +1054,12 @@ class StoryStateMachine:
             # 这个正常业务退出写成故障（2026-11-06 17:15 主线实跑即此死法）。
             # 只在两项都假时补判：真战斗画面上一帧额外判据都不跑。
             result_visible = self._battle_failed(screen) is not None
-        if self._pc_rules:
-            # PC：**只有判成「手动」才需要点**，也才该给坐标 —— 与月塔 / 远征同一条
-            # 口径（`tower.py` / `expedition.py` 的 `auto_point` 都带这个条件）。
-            # 原先无条件给点：08:55 那帧已判成 AUTO，却仍带着 (1650,90)，
-            # 一旦有消费方不看 auto_state 直接用坐标，就是又点了一下开关。
-            auto_point = (
-                (
-                    auto_match.center
-                    if auto_match is not None
-                    else self._scaled_point(screen, self._AUTO_CLICK_POINT)
-                )
-                if auto_state is AutoBattleState.MANUAL
-                else None
-            )
-        else:
-            # 模拟器：保持 2026-11-07 之前的原写法（不看 auto_state，图标命中就给点）。
-            auto_point = (
-                auto_match.center
-                if auto_match is not None
-                else self._scaled_point(screen, self._AUTO_CLICK_POINT)
-                if auto_state is AutoBattleState.MANUAL
-                else None
-            )
+        # 只有手动状态才允许提供开关坐标，AUTO/UNKNOWN 均不授权点击。
+        auto_point = (
+            (auto_match.center if auto_match is not None
+             else self._scaled_point(screen, self._AUTO_CLICK_POINT))
+            if auto_state is AutoBattleState.MANUAL else None
+        )
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=battle_visible,
@@ -1416,19 +1352,8 @@ class StoryStateMachine:
                 return self._action(
                     "enable_auto",
                     point,
-                    # ⚠️ 页面名会被 ``_action`` → ``_confirm_page()`` 写成「当前已确认
-                    # 页面」，主循环拿它去比对上一个动作的 ``target_pages``；两边必须
-                    # 一字不差，否则刚给出的动作被置 None、状态机失声。
-                    #
-                    # 2026-11-07 08:10 真机：剧情跳过确认点完后进入**自动战斗关着**的
-                    # 战斗画面，旧名「战斗中（自动关闭）」跟 ``skip_confirm.target_pages``
-                    # 里的「战斗中」对不上 ⇒ ``enable_auto`` 一次都没发出去过 ⇒
-                    # 干等 60 秒报「转场超时 动作=skip_confirm」。
-                    #
-                    # PC 上用规范名「战斗中」（全仓没有任何名单把带后缀的那个当目标，
-                    # 所以只会增加匹配、不会减少）；模拟器保留原名，行为零改动。
-                    # 「自动是关的」这条信息由下面的 ``reason`` 承担，不写进页面名。
-                    source_page="战斗中" if self._pc_rules else "战斗中（自动关闭）",
+                    # 页面身份必须与前一动作目标一致，自动状态另写 reason。
+                    source_page="战斗中",
                     target_pages=("战斗中",),
                     reason="战斗头像布局与自动关闭图标已识别",
                     target_states=(StoryState.ACTIVE,),

@@ -96,9 +96,6 @@ from auto_game_unified.games.epic7.navigation_plan import (
 )
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.template_paths import is_pc
-# PC-only 红点补判据（2026-11-08）：只在下面的 _build_hero_synthesis 里按
-# is_pc(template_root) 装配，模拟器分支不会调用，业务逻辑一行不改。
-from auto_game_unified.games.epic7.hero_vision_pc import install_pc_red_dot_vision
 from auto_game_unified.games.epic7.knights_donation import (
     KNIGHTS_GUILD_HOME_PAGE,
     KnightsDonationRunner,
@@ -257,11 +254,7 @@ class ModeSpec:
     # 不要再回去 ``main.py`` 里加 ``if spec.name == ...``。
     preflight: Optional[Preflight] = None
     runner_options: Optional[RunnerOptions] = None
-    # 是否装配「获得奖励」全局弹窗守卫。默认装配；只有**自己会弹出同一种
-    # 「获得奖励」层、且状态机必须亲眼看到它**的路线才关掉（目前只有英雄合成）。
-    # 守卫挂在 capture 层，每帧先于状态机出手；若路线自己的奖励层和通知共用
-    # 标题与「点击关闭」，守卫会把状态机等的那一页直接点掉 ⇒ 转场契约永远不成立。
-    # ⚠️ 模拟器下这组模板本来就只有 pc/ 图、loader 返回 None，本字段对模拟器零影响。
+    # 通知和业务回执可能有相同外观；路线拥有回执时由路线自己验证和关闭。
     reward_notice_guard: bool = True
     # 路线级最低声明（终点 / 覆盖层 / 空态 / 回执 / 危险动作）。
     # ⚠️ 新路线必须写；老路线先统一进 ``CONTRACT_BACKLOG``，逐条落实是第二阶段。
@@ -279,9 +272,6 @@ def _build_arena(template_root: Path, state: str) -> ArenaStateMachine:
     return ArenaStateMachine(
         build_templates(template_root),
         initial_state=ArenaState(state),
-        # 平台差异的**唯一注入点**：模拟器传 False，状态机走 2026-11-07 之前的
-        # 原代码路径；PC 传 True，启用两处专属规则（判据顺序 + 页面名规范）。
-        pc_rules=is_pc(template_root),
     )
 
 
@@ -332,27 +322,11 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
 
 
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
-    """装配英雄合成状态机。
-
-    ⚠️ **共享 PC 会在这里失败关闭**（现行边界见
-    ``docs/maintenance/hero_synthesis.md``）：列表页的
-    「满 SSS」判据 ``hero/pc/rating_sss_list.png`` 只存在于旧 PC 覆盖目录，共享素材里
-    没有。缺了它，``_is_max_rating`` 只剩刻印页那张图（同一张打到列表页只有 0.5593），
-    列表页上的 SSS 英雄会落到「按钮饱和度 ⇒ 非 SSS」，被当材料合掉 —— 不可逆。
-    所以**不许**再用 ``Path(template_root)`` 之类把 ``shared_only`` 抹掉「让它能跑」：
-    判据缺一张就是装配故障，``_assert_anchor_templates`` 会当场报错（报错点名
-    ``rating_sss_list``）。PC 侧改为「本路线不可用」，由
-    ``desktop/catalog.py::PC_READY_ROUTES`` 与 ``unavailable_note`` 对用户说明。
-    """
-    machine = HeroSynthStateMachine(
+    """两端使用同一英雄状态机和共享视觉观察。"""
+    return HeroSynthStateMachine(
         build_hero_templates(template_root),
         initial_state=HeroSynthState(state),
     )
-    # PC 专属装配口：模拟器实例保持原判据，连这个方法都不会被装上去。
-    # 同 _build_arena / _build_story 的 pc_rules 注入，平台差异只在这里分叉一次。
-    if is_pc(template_root):
-        install_pc_red_dot_vision(machine, template_root)
-    return machine
 
 
 def _build_shop_refresh(template_root: Path, state: str) -> ShopRefreshStateMachine:
@@ -1113,6 +1087,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in MoonlightState),
         build_machine=_build_moonlight_theater,
         runner_type=MoonlightRunner,
+        reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
         # 「一次把本周能看的都打完」⇒ 没有「打几遍」的概念，次数不给用户选。
         # 「能看」= 免费额度 + **手上已有的剧场门票**（2026-11-06 用户拍板：
         # 没有免费额度的剧场也要进去看看有没有券；券只花已持有的，永不花金币买）。
@@ -1144,8 +1119,7 @@ MODE_SPECS = {
             mode="moonlight_theater",
             terminal=MoonlightState.LIST.value,
             finish_at_home=True,
-            # moonlight_theater.py 写明「获得奖励」被全局守卫在 capture 层关掉，
-            # 状态机一帧都看不到；观览指南 / 购票 / 用券是路线自己的状态。
+            # 观览奖励由状态机验证并关闭；全局守卫不抢占路线回执。
             overlays=frozenset({"reward_notice"}),
             empty_states=(),
             action_evidence="transition_contract",

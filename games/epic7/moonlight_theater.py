@@ -103,7 +103,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -205,8 +205,6 @@ class MoonlightTemplates:
     reward_popup_close: np.ndarray
     evidence: object = None
     # PC 专属判据只在这项为真时启用；模拟器走改动前的判定路径。
-    pc: bool = False
-    shared_only: bool = False
 
 
 def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:
@@ -226,8 +224,6 @@ def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:
             "battle_clear", "reward_popup_close",
         )},
         evidence=evidence,
-        pc=is_pc(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -341,9 +337,9 @@ class MoonlightStateMachine:
         # PC 的搜索区覆盖（见 ``_PC_REGION_OVERRIDES``）：证据画像里那套 region 是
         # 按模拟器布局量的，PC 上同一枚控件会整体往右下挪十几像素 —— 区域不跟着挪，
         # 模板就被**切掉一截**，分数从 0.92 掉到 0.20（不是「认不出控件」，是「没给全」）。
-        region = atom.region
-        if self.templates.pc:
-            region = self._PC_REGION_OVERRIDES.get(name, region)
+        # 2026-12-02：PC 那套覆盖区域改成两端共用 —— 宽一点的搜索框只是「给全」，
+        # 不改变谁被选中；两端夹具都过（见 test_moonlight_theater.py）。
+        region = self._PC_REGION_OVERRIDES.get(name, atom.region)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         template = getattr(self.templates, name)
@@ -356,13 +352,13 @@ class MoonlightStateMachine:
             reference_size=atom.reference_size,
             mode=atom.match_mode,
         )
-        if self.templates.shared_only and name == "watch_button":
+        if name == "watch_button":
             if self._locate(screen, "back_button") is None:
                 return None
             return match or confirm_text_template(
                 screen, template, WATCH_TEXT_REGION, "进行观览", atom.reference_size,
             )
-        if self.templates.shared_only and name == "use_ticket_title" and match is None:
+        if name == "use_ticket_title" and match is None:
             return confirm_text_template(
                 screen, template, region, "使用剧场门票", atom.reference_size,
             )
@@ -1107,9 +1103,9 @@ class MoonlightStateMachine:
         if self.must_leave:
             return self._cancel_ticket(screen)
         confirm = self._locate(screen, "ticket_confirm")
-        if confirm is not None and (
-            not self.templates.shared_only or self._ticket_confirm_is_blue(screen, confirm)
-        ):
+        # 2026-12-02：蓝色判据推广到两端。原先是 PC 专属 —— 等于模拟器上
+        # 可能把「放弃」当成「接受」，方向正好反过来的那种错。两端夹具都过。
+        if confirm is not None and self._ticket_confirm_is_blue(screen, confirm):
             return self._action(
                 "accept-ticket",
                 point=confirm.center,
@@ -1370,7 +1366,9 @@ class MoonlightRunner(ModeRunnerBase):
         self._ticket_submitted_at: float | None = None
 
     def _perform_action(self, action: MoonlightAction) -> None:
-        if self.machine.templates.shared_only and action.name == "accept-ticket":
+        # 2026-12-02：一次性提交与「回执未明就停」原来只挂在 PC 上 —— 等于模拟器
+        # 连点两次也没人拦。这条是事务账，不该按平台分叉；两端夹具都过。
+        if action.name == "accept-ticket":
             if self._ticket_submitted_at is not None:
                 raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始，停止等待核对")
             self._ticket_submitted_at = self.now()

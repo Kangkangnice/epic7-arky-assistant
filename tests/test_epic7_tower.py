@@ -22,7 +22,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
 from auto_game_unified.games.epic7.stamina import StaminaBudget
-from auto_game_unified.games.epic7.template_paths import TemplateDir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.tower import (
     FloorTooHard,
     FloorsConquered,
@@ -881,7 +881,7 @@ class TowerStateMachineTests(unittest.TestCase):
     # ---- 战斗适配器 ----
 
     def test_battle_adapter_reports_the_three_card_page_as_the_result(self):
-        """⚠️ 月塔的「打完」不是 CLEAR 结算页，而是**三选一装置页**。
+        """三选一装置和直接 CLEAR 均为已结束战斗的正向证据。
 
         监督的收手判据就挂在 `result_visible` 上，落点对到 CARD
         （见 `TowerRunner._RESULT_STATE`）。写成 RESULT 会让状态停在 CARD
@@ -895,8 +895,8 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertTrue(card.result_visible)
         # 准备战斗页那半截锚点恒为 False —— 本函数只在移交监督之后被调用。
         self.assertFalse(card.pre_battle_visible)
-        # CLEAR 结算页**不是**收手点：那时卡已经选完，状态该由 RESULT 自己推进。
-        self.assertFalse(clear.result_visible)
+        # CLEAR 也能直接结束监督，CARD 分支凭正向结算证据转 RESULT。
+        self.assertTrue(clear.result_visible)
 
     def test_battle_adapter_reports_the_readiness_of_battle_scene_frames(self):
         """局内帧：`battle_visible` 认得出战斗场面，三选一页则不算战斗场。"""
@@ -1472,8 +1472,8 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
     ``observe_battle.result_visible`` 全 False，监督干等 216 秒后报
     「战斗画面持续无法识别」，把正常通关记成故障，每日任务 ✗。
 
-    修法是把 ``result_clear`` 接进 ``result_visible``，**但只挂 PC 开关**：
-    模拟器侧的收尾是「先三选一装置页」那一套，没有真机证据前一个字不动。
+    修法是把 ``result_clear`` 接进双端共享的 ``result_visible``：
+    普通先三选一与直接结算均保留；以实际页面证据决定，不按平台决定。
 
     反例证据（同一批真机帧扫描）：CLEAR 页的 ``card_decide`` 0.31 / ``card_hint``
     0.27，三选一判据确实不成立；而 ``battle_failed`` 在三选一页才是主判据，
@@ -1520,19 +1520,13 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
         # RESULT 也是 ``result_clear``。
         self.assertTrue(machine.is_in_state(screen, TowerState.RESULT))
 
-    def test_the_emulator_path_is_untouched(self):
-        """隔离铁律：模拟器模板跑同一张 PC 帧，``result_visible`` 必须仍是 False。
-
-        这条不是说「模拟器该认不出 CLEAR 页」，而是钉住「新增的那一条只在
-        PC 后端生效」—— 万一哪天有人把 ``self.templates.pc`` 去掉，这里立刻红。
-        """
-        machine = self.emulator_machine()
-        screen = self.frame(self.CLEAR_FRAME)
-
-        observation = machine.observe_battle(screen, None)
-
-        self.assertFalse(machine.templates.pc)
-        self.assertFalse(observation.result_visible)
+    def test_shared_clear_result_is_recognized_on_both_backends(self):
+        for machine in (self.pc_machine(), self.emulator_machine()):
+            for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
+                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
+                    observation = machine.observe_battle(frame, None)
+                    self.assertTrue(observation.result_visible)
+                    self.assertFalse(observation.battle_visible)
 
     def test_the_runner_landing_on_card_reroutes_to_the_result_page(self):
         """监督的收手落点是写死的 ``_RESULT_STATE = CARD``，PC 最后一层却直接给 CLEAR。
@@ -1553,17 +1547,23 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
         # 打满那一层点的是「征服」⇒ 终点必须在合同里，否则收了手无处可去。
         self.assertIn(TowerState.CONQUERED, action.target_states)
 
-    def test_the_emulator_keeps_failing_loudly_when_it_lands_on_card(self):
-        """隔离铁律：模拟器后端落到 CARD + CLEAR 帧，仍是原来的「认不出」路径。
-
-        这不是在给模拟器写理想行为，而是钉住「新出路只在 PC 生效」。
-        """
-        machine = self.emulator_machine()
-        machine.state = TowerState.CARD
-
-        with self.assertRaises(RuntimeError):
-            machine.next_action(self.frame(self.CLEAR_FRAME))
-
+    def test_shared_card_dispatch_uses_positive_clear_not_missing_card(self):
+        for machine in (self.pc_machine(), self.emulator_machine()):
+            for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
+                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
+                    machine.state = TowerState.CARD
+                    before = machine.completed_cycles
+                    action = machine.next_action(frame)
+                    self.assertIs(TowerState.RESULT, machine.state)
+                    self.assertEqual("next-floor", action.name)
+                    self.assertIn(TowerState.CONQUERED, action.target_states)
+                    self.assertEqual(before, machine.completed_cycles)
+            machine.state = TowerState.CARD
+            action = machine.next_action(recorded_screen("card_unselected"))
+            self.assertEqual("pick-middle-card", action.name)
+            machine.state = TowerState.CARD
+            with self.assertRaises(RuntimeError):
+                machine.next_action(recorded_screen("team"))
 
 
 class ConqueredFloorListTests(unittest.TestCase):
@@ -1620,3 +1620,57 @@ class ConqueredFloorListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             machine.next_action(frame)
         self.assertNotIn("全部占领", str(caught.exception))
+
+
+class BattleStartLandingPointIsSharedTests(unittest.TestCase):
+    """开战落点只有一份：模拟器 2026-10-08 实测的那个点，PC 也用它。
+
+    2026-12-02 统一。原先 PC 点当帧识别到的按钮中心、模拟器点固定点，同一条业务
+    规则按平台分成两支。
+
+    ⚠️ 这里**没有**「同一帧喂两个后端」的断言：PC 的「准备战斗」页在模拟器装配下
+    根本认不出来（模板原样 0.7295，阈 0.88，只有走 PC 的文字补救才到 0.9397），
+    拿它去对比两种后端等于要求模拟器认一张它没有的版面。跨端一致性由「常量只有
+    一份、判据仍然要认出按钮」两个事实共同保证，见下面两条用例。
+    """
+
+    POINT = (1726, 1040)
+    FRAMES = ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104")
+
+    def machine(self, backend: str) -> TowerStateMachine:
+        # 与生产同一条装配：PC 后端经 ``resolve_template_dir`` 拿到共享素材，
+        # 不另造 ``TemplateDir(..., "pc")`` 那种已退休的 pc/ 覆盖布局。
+        return TowerStateMachine(
+            resolve_template_dir(TEMPLATES_DIR, backend), initial_state=TowerState.TEAM
+        )
+
+    def test_pc_prepare_page_lands_on_the_measured_point(self):
+        machine = self.machine("pc")
+        for name in self.FRAMES:
+            action = machine.next_action(recorded_pc_screen(name))
+            self.assertIsNotNone(action, name)
+            self.assertEqual("battle-start", action.name, name)
+            self.assertEqual(self.POINT, action.point, name)
+
+    def test_the_measured_point_stays_inside_the_recognised_button(self):
+        """固定点必须是「框里的哪个位置」，不能飘到按钮外。
+
+        实测（两张 PC 帧）：按钮框 280×76，中心 (1751,1055) / (1737,1046)，
+        固定点偏 25/15 px 与 11/6 px —— 都在框内。有人改这个常量或换模板尺寸，
+        这里会先红，不用等实跑点空。
+        """
+        machine = self.machine("pc")
+        half_w = machine.templates.team_battle_start.shape[1] / 2
+        half_h = machine.templates.team_battle_start.shape[0] / 2
+        for name in self.FRAMES:
+            hit = machine._locate(recorded_pc_screen(name), "team_battle_start")
+            self.assertIsNotNone(hit, name)
+            self.assertLessEqual(abs(self.POINT[0] - hit.center[0]), half_w, name)
+            self.assertLessEqual(abs(self.POINT[1] - hit.center[1]), half_h, name)
+
+    def test_the_button_must_still_be_visible_before_clicking(self):
+        """落点固定 ≠ 可以盲点：按钮认不出时必须仍然拒绝出手。"""
+        machine = self.machine("pc")
+        blank = np.zeros_like(recorded_pc_screen(self.FRAMES[0]))
+        with self.assertRaises(RuntimeError):
+            machine.next_action(blank)

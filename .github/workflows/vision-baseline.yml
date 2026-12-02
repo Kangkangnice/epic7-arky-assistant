@@ -1,0 +1,195 @@
+name: vision-baseline
+
+on:
+  pull_request:
+    paths:
+      - 'tools/vision_baseline.py'
+      - 'tools/vision_category_probe.py'
+      - 'tests/fixtures/vision_category_cases.json'
+      - 'tests/fixtures/vision_text_transfer.json'
+      - 'tests/test_vision_category_probe.py'
+      - 'tests/fixtures/vision_baseline.json'
+      - 'tests/test_vision_baseline.py'
+      - 'core/matcher.py'
+      - 'core/vision_session.py'
+      - 'core/vision_policy.py'
+      - 'core/vision_ocr.py'
+      - 'games/epic7/shared_text.py'
+      - 'games/epic7/arena_points.py'
+      - 'games/epic7/account_profile.py'
+      - 'packaging/entry.py'
+      - 'games/epic7/side_story.py'
+      - 'tests/test_vision_ocr.py'
+      - 'tools/vision_policy_replay.py'
+      - 'tests/test_vision_policy.py'
+      - 'tests/test_vision_session.py'
+      - 'tests/test_vision_backend_scope.py'
+      - 'tests/test_vision_calibration.py'
+      - 'tests/test_vision_class_transfer.py'
+      - 'games/epic7/story.py'
+      - 'games/epic7/expedition.py'
+      - 'tests/test_vision_tracking.py'
+      - 'tests/test_evidence_diagnostics.py'
+      - 'tools/vision_notice_probe.py'
+      - 'tools/vision_risk_probe.py'
+      - 'tools/vision_calibration_probe.py'
+      - 'games/epic7/vision_calibration.py'
+      - 'tools/vision_shadow_replay.py'
+      - 'tools/vision_live_shadow.py'
+      - 'tests/test_vision_live_shadow.py'
+      - 'tests/test_vision_shadow_replay.py'
+      - 'games/epic7/global_popups.py'
+      - 'games/epic7/hero_vision.py'
+      - 'games/epic7/pet_adoption.py'
+      - 'games/epic7/penguin_purchase.py'
+      - 'games/epic7/sanctuary.py'
+      - 'tests/test_pet_adoption.py'
+      - 'tests/test_epic7_penguin_purchase.py'
+      - 'tests/test_sanctuary.py'
+      - 'games/epic7/achievement.py'
+      - 'games/epic7/knights_donation.py'
+      - 'tests/test_achievement.py'
+      - 'tests/test_knights_donation.py'
+      - 'games/epic7/tower.py'
+      - 'tests/test_epic7_tower.py'
+      - 'tests/test_shared_pc_business_replay.py'
+      - 'tests/test_shared_pc_remaining_routes.py'
+      - 'games/epic7/hero_synthesis.py'
+      - 'core/visual_geometry.py'
+      - 'tests/test_visual_geometry.py'
+      - 'tests/test_shared_pc_safety_gates.py'
+      - 'tests/test_shop_refresh_evidence.py'
+      - 'games/epic7/modes.py'
+      - 'tests/test_global_popups.py'
+      - 'core/visual_evidence.py'
+      - 'games/epic7/evidence/**'
+      - '.github/workflows/vision-baseline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vision-baseline:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Verify evaluation tool
+        run: python -m pytest -q auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_category_probe.py auto_game_unified/tests/test_vision_ocr.py auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_backend_scope.py auto_game_unified/tests/test_vision_calibration.py auto_game_unified/tests/test_vision_class_transfer.py auto_game_unified/tests/test_vision_tracking.py auto_game_unified/tests/test_vision_policy.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
+      - name: Verify migrated strict routes
+        run: python -m pytest -q auto_game_unified/tests/test_pet_adoption.py auto_game_unified/tests/test_epic7_penguin_purchase.py auto_game_unified/tests/test_sanctuary.py
+      - name: Measure seed real frames and synthetic stress
+        run: python -m auto_game_unified.tools.vision_baseline --stress --report auto_game_unified/runtime_logs/vision_baseline.json
+      - name: Fit representation threshold on real calibration labels and evaluate held-out routes
+        run: python -m auto_game_unified.tools.vision_category_probe --transfer-manifest auto_game_unified/tests/fixtures/vision_text_transfer.json --report auto_game_unified/runtime_logs/vision_categories.json
+      - name: Observe the actual route replay call chain
+        run: python -m auto_game_unified.tools.vision_shadow_replay --report auto_game_unified/runtime_logs/vision_shadow.json
+      - name: Store diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-baseline
+          path: |
+            auto_game_unified/runtime_logs/vision_baseline.json
+            auto_game_unified/runtime_logs/vision_shadow.json
+            auto_game_unified/runtime_logs/vision_categories.json
+          if-no-files-found: warn
+
+  full-regression:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Full offline regression
+        run: python -m pytest -q --durations=10 auto_game_unified/tests
+
+  real-frame-probes:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Verify real notification frames and simulated close actions
+        run: python -m pytest -q auto_game_unified/tests/test_global_popups.py -k "deleted_notice_overlay or shared_reward_notice_preserves or shared_notice_guard"
+      - name: Verify hero and shop regressions
+        if: always()
+        run: python -m pytest -q auto_game_unified/tests/test_visual_geometry.py auto_game_unified/tests/test_shared_pc_safety_gates.py auto_game_unified/tests/test_shop_refresh_evidence.py -k 'clipped or maximum_imprint or shared_pc_shop or shared_shop_recovers or filter_overlay_with_background'
+      - name: Verify theater reward ownership end to end
+        if: always()
+        run: python -m pytest -q auto_game_unified/tests/test_shared_pc_remaining_routes.py -k moonlight_theater_default_free_ticket_watch_and_reward_receipt
+      - name: Inspect hero and shop real frames
+        if: always()
+        run: python -m auto_game_unified.tools.vision_risk_probe
+      - name: Measure actual lobby calibration and independent control
+        if: always()
+        run: python -m auto_game_unified.tools.vision_calibration_probe --report auto_game_unified/runtime_logs/vision_calibration.json
+      - name: Inspect deleted-overlay notice evidence
+        if: always()
+        run: python -m auto_game_unified.tools.vision_notice_probe
+      - name: Store calibration experiments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-calibration
+          path: auto_game_unified/runtime_logs/vision_calibration.json
+          if-no-files-found: warn
+
+  geometry-policy-trial:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Experimental bounded geometry business replay (not release approval)
+        run: python -m auto_game_unified.tools.vision_policy_replay --policy bounded_geometry --report auto_game_unified/runtime_logs/vision_policy_trial.json
+      - name: Experimental measured calibration replay (not release approval)
+        if: always()
+        run: python -m auto_game_unified.tools.vision_policy_replay --policy calibrated_geometry --report auto_game_unified/runtime_logs/vision_calibrated_trial.json
+      - name: Store experiment results including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-policy-trial
+          path: |
+            auto_game_unified/runtime_logs/vision_policy_trial.json
+            auto_game_unified/runtime_logs/vision_calibrated_trial.json
+          if-no-files-found: warn

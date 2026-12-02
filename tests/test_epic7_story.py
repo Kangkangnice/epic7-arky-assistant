@@ -8,6 +8,7 @@ from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.games.epic7 import story as story_module
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.story import (
     StoryState,
     StoryStateMachine,
@@ -27,6 +28,31 @@ def load_fixture(name: str) -> np.ndarray:
 
 
 class Epic7StoryStateMachineTests(unittest.TestCase):
+    def test_shared_failed_result_stops_without_retry_and_resumes_terminal(self):
+        # Independent simulator tower fixture: identical shared FAILED glyph
+        # and layout, not a generated crop or a fabricated success frame.
+        image = Image.open(ROOT / "tests/fixtures/epic7_tower/battle_failed.png").convert("RGB")
+        frame = np.asarray(image)[:1132, :1982]
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_RESULTS
+                )
+                self.assertIsNotNone(machine.templates.battle_failed)
+                self.assertTrue(machine.observe_battle(frame, None).result_visible)
+                self.assertEqual(
+                    story_module.detect_resume_point(machine, frame).state,
+                    StoryState.WAIT_RESULTS,
+                )
+                before = machine.completed_cycles
+                with self.assertRaises(story_module.StageTooHard):
+                    machine.next_action(frame)
+                self.assertEqual(machine.completed_cycles, before)
+                for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
+                             "results", "reward", "complete", "stamina_popup_live_20260809"):
+                    self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
+
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
         popup = load_fixture("battle_guide_warning_live_20260815")
         title = np.asarray(
@@ -110,7 +136,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         )
 
         self.assertIn("布局=manual_controls", manual.auto_evidence)
-        self.assertIn("来源=右上角自动关闭图标", manual.auto_evidence)
+        self.assertNotIn("来源=", manual.auto_evidence)
         self.assertIn("布局=auto_controls", auto.auto_evidence)
         self.assertNotIn("来源=", auto.auto_evidence)
 
@@ -563,8 +589,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         ⚠️ 期望值**独立写死**，不许读 `action.source_page` 自比（`topics/hazards.md`
         的「护栏别写空」）。「自动是关的」这条信息归 `reason`，不归页面名。
 
-        ⚠️ 这条只在 **PC** 上成立：模拟器保留原名「战斗中（自动关闭）」，
-        由 `test_simulator_keeps_the_legacy_auto_page_name` 钉住。
+        两端使用同一页面身份，自动状态不参与页面命名。
         """
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
@@ -586,31 +611,23 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("skip_confirm", skip_confirm.name)
         self.assertIn(action.source_page, skip_confirm.target_pages)
 
-    def test_simulator_keeps_the_legacy_auto_page_name(self):
-        """模拟器必须是原名 —— 这是「模拟器完全不动」的看门用例。
-
-        2026-11-07 用户明确要求：所有改动只能落在 PC，模拟器一个字节都不许变。
-        所以 `pc_rules` 默认 False，`enable_auto` 的 `source_page` 保持
-        「战斗中（自动关闭）」（尽管它跟 `skip_confirm.target_pages` 对不上）。
-        """
+    def test_simulator_uses_same_battle_page_name(self):
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_BATTLE
         )
-
         action = machine.next_action(load_fixture("battle_auto_off_live_20260809"))
-
         self.assertEqual("enable_auto", action.name)
-        self.assertEqual("战斗中（自动关闭）", action.source_page)
+        self.assertEqual("战斗中", action.source_page)
+        self.assertIn(action.source_page, action.target_pages)
+        skip = StoryStateMachine(
+            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_SKIP_CONFIRM
+        ).next_action(load_fixture("skip_confirm"))
+        self.assertIn(action.source_page, skip.target_pages)
 
-    def test_simulator_keeps_trusting_the_auto_off_icon(self):
-        """模拟器的自动战斗判定必须保持原样：图标命中即改判手动。
-
-        这是 `resolve_auto_state` 只在 PC 生效的看门用例 —— 模拟器上哪怕布局
-        明判「自动开着」，只要图标命中就仍然改判手动（旧行为，一字不改）。
-        """
+    def test_simulator_rejects_stray_auto_off_icon(self):
+        """Both clients preserve strong layout evidence over a stray icon."""
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         frame = load_fixture("battle_auto_on_live_20260809")
-
         real_locate = machine._locate
 
         def locate_with_stray_icon(screen, name):
@@ -619,12 +636,10 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             return real_locate(screen, name)
 
         machine._locate = locate_with_stray_icon
-
         observation = machine.observe_battle(frame, None)
-
-        self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
-        self.assertIn("来源=右上角自动关闭图标", observation.auto_evidence)
-        self.assertEqual((1650, 90), observation.auto_point)
+        self.assertEqual(AutoBattleState.AUTO, observation.auto_state)
+        self.assertNotIn("来源=", observation.auto_evidence)
+        self.assertIsNone(observation.auto_point)
 
     def test_auto_on_frame_confirms_enabled_without_another_click(self):
         machine = StoryStateMachine(
@@ -800,3 +815,56 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamPageParityTests(unittest.TestCase):
+    """队伍页两端同动作 —— 以及「哪一半还没验」的明确记录。
+
+    2026-12-02 接手时查过：四张**真实**队伍帧（``team`` / 两张 2026 年 live /
+    quick battle）全是**满员**（黄圈占比 0.139%~0.507%，都低于 ``TEAM_RING_MIN_RATIO``，
+    没有紫加号），所以真实素材走不到「空位补人」那一支。空位分支目前只有
+    ``test_story_team_configure.py`` 里的**合成帧**覆盖（在阵型区画黄块、贴加号），
+    按验收口径那不能算实机证据。
+
+    ⇒ 这一节只钉住能验的部分：满员页上两个后端必须给出同一个动作、同一个落点。
+    「PC 到底该不该编队」（``StoryStateMachine._configure_team`` 里 ``pc_rules`` 的
+    提前返回）仍然缺一张**真实、带紫加号**的队伍页；拿到之前不许凭共享素材装配
+    成功就当作两端一致。
+    """
+
+    FRAMES = (
+        "team",
+        "team_live_20260809",
+        "team_live_20260917",
+        "team_quick_battle_live_20260918",
+    )
+
+    def machines(self):
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+        return {
+            backend: StoryStateMachine(
+                build_story_templates(resolve_template_dir(TEMPLATES.parent, backend) / "story"),
+                StoryState.TEAM,
+                pc_rules=(backend == "pc"),
+            )
+            for backend in ("emulator", "pc")
+        }
+
+    def test_both_backends_take_the_same_action_on_a_full_team_page(self):
+        machines = self.machines()
+        for name in self.FRAMES:
+            frame = load_fixture(name)
+            actions = {backend: machine.next_action(frame) for backend, machine in machines.items()}
+            for backend, action in actions.items():
+                self.assertIsNotNone(action, (name, backend))
+            self.assertEqual(actions["emulator"].name, actions["pc"].name, name)
+            self.assertEqual(actions["emulator"].point, actions["pc"].point, name)
+
+    def test_no_recorded_team_frame_has_an_empty_slot(self):
+        """把「素材里没有空位帧」写成断言：哪天补了空位帧，这里会红，逼着补两端比对。"""
+        machine = self.machines()["emulator"]
+        for name in self.FRAMES:
+            frame = load_fixture(name)
+            with self.subTest(name=name):
+                self.assertIsNone(machine._team_slot_point(frame))

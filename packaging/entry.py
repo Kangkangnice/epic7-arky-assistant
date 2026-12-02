@@ -42,6 +42,7 @@ def _self_check() -> int:
         validate_route_templates,
     )
     from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
+    from auto_game_unified.games.epic7.template_paths import forbidden_production_resources
 
     # ⚠️ 这里**不许** import 界面模块来借一个常量：界面已经换成 Qt，导入它会
     # 把 PySide6 一起拉起来（慢，而且自检失败时会淹没真正的原因）。
@@ -79,6 +80,8 @@ def _self_check() -> int:
     if TEMPLATE_ROOT.is_dir():
         count = len(list(TEMPLATE_ROOT.rglob("*.png")))
         record(count > 0, "模板目录", f"{TEMPLATE_ROOT}（{count} 张）")
+        violations = forbidden_production_resources(TEMPLATE_ROOT)
+        record(not violations, "生产素材隔离", "；".join(violations) if violations else "无平台覆盖及回放目录")
     else:
         record(False, "模板目录", f"不存在：{TEMPLATE_ROOT}")
 
@@ -104,8 +107,8 @@ def _self_check() -> int:
                 not_released += 1
                 continue
             checked += 1
-            template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
             try:
+                template_dir = template_root_for_backend(TEMPLATE_ROOT, backend)
                 validate_route_templates(route.mode, template_dir)
             except Exception as error:  # noqa: BLE001 —— 报清是哪条路线加载不了
                 broken.append(f"{route.label}[{backend}]：{error}")
@@ -123,9 +126,9 @@ def _self_check() -> int:
     # ``FileExistsError: ...rapidocr_onnxruntime\config.yaml does not exist!``。
     # 构造期就会读 config.yaml、按它加载模型，正好把「缺数据 / onnxruntime 坏了」一起验掉。
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        from auto_game_unified.core.vision_ocr import verify_ocr_installation
 
-        RapidOCR(det_limit_type="max", det_model_path=None)
+        verify_ocr_installation()
         record(True, "OCR 引擎", "RapidOCR 配置与模型可加载")
     except Exception as error:  # noqa: BLE001 —— 报清缺的是哪一块
         record(False, "OCR 引擎", f"{type(error).__name__}: {error}")

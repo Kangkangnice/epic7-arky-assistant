@@ -7,7 +7,7 @@
 <a id="这条路线在游戏里干什么"></a>
 ### 功能简介
 
-处理符合条件的英雄，进行刻印记忆或传送多余副本。当前 PC 未放行，仅使用已放行的模拟器入口。
+处理符合条件的英雄，进行刻印记忆或传送多余副本。当前两端均可启动，PC 完整实机闭环仍待验；可启动不等于稳定支持。
 
 <a id="页面链路"></a>
 ### 业务流程图
@@ -69,10 +69,11 @@ flowchart TD
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- PC 共享素材缺列表页满 SSS 必需判据，当前界面拦截该路线、正常装配失败关闭；补齐并复核安全门前不得放行。
-- 必需判据及候选模板加载、构造、证据、护栏测试四道 fail-closed；可选的最高献身提示仅为补充，不进入必需证据。SSS 徽记多候选逐尺度全面匹配，不能只在死区展开；传送只验当前高亮行。
-- 传送回列表会清空筛选，进刻印前以名称行星条跨度复核三星，不靠筛选或连通域数；PC 红点补正只在原判据不足时使用独立模板，缺图报错。
+- 两端使用共享徽章评分分档：原样分数达到 SSS 阈值即保护，灰区或缺失/非有限评分为 UNKNOWN；普通英雄还需英雄信息页与按钮饱和度证据。PC 满 SSS 列表正例及材料/传送完整实机闭环待验，不得据离线装配宣称稳定支持。
+- 必需判据及候选模板加载、构造、证据、护栏测试四道 fail-closed；可选的最高献身提示仅为补充，不进入必需证据。SSS 徽记多候选逐尺度全面匹配，不能只在死区展开；传送只验当前高亮行。筛选及徽章分档使用只返回有限分数的评分接口，不将多峰或低分误作唯一点击候选。
+- 传送回列表会清空筛选，进刻印前以名称行星条跨度复核三星，不靠筛选或连通域数；红点统一使用共享 HSV 与紧凑几何判据；部分裁切圆点需通过英雄信息页证据及形状复核，不使用平台专属模板。
 - 材料进槽观察值独立于动作对象，使用 in_page_evidence 而非自造字段；未知评级/材料写心跳、分数和首帧诊断。传送身份必须连续确认、阶段单向推进、结果覆盖层优先关闭。
+- 刻印页「既不能加料也不能合成」的逃生门两端共用：连续确认后返回英雄列表换人，不再干等到转场超时。列表页满 SSS 判据只量共享印记图，分类读不出时一律未知并收工。
 
 <a id="危险边界"></a>
 ### 安全约束
@@ -90,7 +91,7 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision_pc.py](../../games/epic7/hero_vision_pc.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
+[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision.py](../../games/epic7/hero_vision.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
 
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L970-L1050)
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L1210-L1480)

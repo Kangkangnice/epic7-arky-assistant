@@ -15,6 +15,7 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame,
 )
 from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.runtime import StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
@@ -200,6 +201,9 @@ class ExpeditionStateMachine:
             else templates
         )
         self.state = initial_state
+        self._vision_profile = self.templates.evidence or build_expedition_evidence(
+            Path(__file__).with_name("templates") / "expedition"
+        )
         if self.templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in self.templates.evidence.atoms.items()
@@ -239,20 +243,9 @@ class ExpeditionStateMachine:
                     f"{type(self).__name__}._OPTIONAL_TEMPLATES 并说明理由"
                 )
             return None
-        if name == "auto_off":
-            x, y, width, height = self._scaled_region(screen, name)
-            white = (np.array([180, 180, 180]), np.array([255, 255, 255]))
-            search_mask = cv2.inRange(screen[y : y + height, x : x + width], *white)
-            template_mask = cv2.inRange(template, *white)
-            match = find_template(
-                search_mask,
-                template_mask,
-                0.80,
-                reference_size=(width, height),
-            )
-            if match is None:
-                return None
-            return Match((x + match.center[0], y + match.center[1]), match.score)
+        atom = self._vision_profile.atoms.get(name)
+        if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
+            return read_profile_atom(screen, atom, template).candidate
         if name == "public_recruit":
             return self._locate_bright_foreground(screen, template, name)
         return find_template(
@@ -261,17 +254,6 @@ class ExpeditionStateMachine:
             self._THRESHOLDS.get(name, self._THRESHOLD),
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
-        )
-
-    def _scaled_region(self, screen: np.ndarray, name: str) -> tuple[int, int, int, int]:
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
-        x, y, width, height = self._REGIONS[name]
-        return (
-            round(x * scale_x),
-            round(y * scale_y),
-            round(width * scale_x),
-            round(height * scale_y),
         )
 
     def _locate_bright_foreground(

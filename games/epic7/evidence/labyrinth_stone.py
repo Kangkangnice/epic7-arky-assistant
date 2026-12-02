@@ -111,7 +111,6 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.games.epic7.template_paths import is_pc
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
@@ -262,7 +261,14 @@ SHARED_TEXT_ANCHORS = {
     "select_team_button": (REGIONS["select_team_button"], "选择队伍"),
 }
 
-_TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
+# 「1 区域完成探险」和「迷宫入口的第二种画法」两张图原本只放在 ``pc/`` 下，
+# 2026-12-01 随 PC 素材清理一起删除。现在没有共享图可加载 ⇒ 不进模板路径表，
+# 否则画像会去读两张不存在的文件。REGIONS 里仍然保留它们的框：PC 的「完成探险」
+# 精确文字判据和列表页的候选链都按那个框算。
+_NO_SHARED_TEMPLATE = frozenset({"region1_completed", "labyrinth_entry_alt"})
+_TEMPLATE_PATHS = {
+    key: f"{key}.png" for key in REGIONS if key not in _NO_SHARED_TEMPLATE
+}
 # 这三张不是本路线的图，是**同一个商品**在秘密商店里的那份（不另存第二份，会漂移）。
 # 运行时由 ``build_labyrinth_stone_templates`` 从 shop_refresh/ 载入；这里把路径写对，
 # 全库审计工具（report_scale_margin / audit_scale_fallback）才找得到它们。
@@ -326,18 +332,7 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
-# 「只在 PC 上才有的原子」：图只放在 ``pc/`` 子目录，模拟器画像里不许出现，
-# 否则它会去加载一张不存在的共享图。
-#   region1_completed  —— PC 上才观察到的「1 区域完成探险」提示
-#   labyrinth_entry_alt —— 迷宫列表卡片「混乱的提雷尔城」的第二种画法
-_PC_ONLY_KEYS = frozenset({"region1_completed", "labyrinth_entry_alt"})
-
-
 def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
-    # 「1 区域完成探险」是 PC 上才观察到的新状态：图只放在 ``pc/`` 子目录，
-    # 模拟器画像里不许出现这颗原子，否则它会去加载一张不存在的共享图。
-    shared_only = bool(getattr(template_dir, "shared_only", False))
-    pc_overlays = is_pc(template_dir) and not shared_only
     atoms = {
         key: AtomEvidence(
             key=key,
@@ -347,13 +342,12 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
-        if pc_overlays or key not in _PC_ONLY_KEYS
     }
     pages = tuple(
         replace(page, any_of=(("labyrinth_entry",),))
-        if not pc_overlays and page.key == "labyrinth_stone.labyrinth_list"
+        if page.key == "labyrinth_stone.labyrinth_list"
         else replace(page, required=(*page.required, "region_row1_label"))
-        if shared_only and page.key == "labyrinth_stone.labyrinth_detail"
+        if page.key == "labyrinth_stone.labyrinth_detail"
         else page
         for page in _PAGES
     )

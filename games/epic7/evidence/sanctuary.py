@@ -154,11 +154,14 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, find_all_templates, find_template
+from auto_game_unified.core.matcher import (
+    InvalidVisualMeasurement, Match, scan_repeated_templates, scan_unique_template,
+)
+from auto_game_unified.core.visual_geometry import gray_fraction_above
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
@@ -191,9 +194,9 @@ _PAGES = (
     # ⚠️ 弹窗必须排在 forest **之前**：它盖在精灵之森页上，而 forest_title 在弹窗下
     # 仍然命中（实测 0.9998），顺序反了会把弹窗那一帧判成精灵之森页。
     PageEvidence("sanctuary.claim_popup", required=("popup_close",)),
-    PageEvidence("sanctuary.forest", required=("forest_title",)),
+    PageEvidence("sanctuary.forest", required=("forest_title",), forbidden=("popup_close",)),
     # 圣域主页：**锚点在右侧第一行上，不在标题上**（标题「圣域」不排他，见模块 docstring）。
-    PageEvidence("sanctuary.home", required=("forest_row",)),
+    PageEvidence("sanctuary.home", required=("forest_row",), forbidden=("popup_close", "forest_title")),
 )
 
 # ⚠️ 这里**故意不放**「页面键 -> 中文名」的对照表：日志用的页面名由
@@ -247,6 +250,8 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            cardinality="repeated" if key == "claim_text" else "single",
+            visual_kind=VisualKind.STATE if key == "care_text" else VisualKind.TEXT,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -255,6 +260,7 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
         pages=_PAGES,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
+        strict_native=True,
     )
 
 
@@ -284,15 +290,13 @@ def claimable_rows(
 
     ⚠️ 返回的是**点击点**（模板命中框中心），直接可用于 ``runtime.click``。
     """
-    hits = find_all_templates(
-        screen,
-        template,
-        threshold,
-        region=region,
-        reference_size=reference_size,
-        min_gap=CLAIM_MIN_GAP,
+    measured = scan_repeated_templates(
+        screen, template, threshold, region=region, reference_size=reference_size,
+        min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS),
     )
-    return sorted(hits, key=lambda match: (match.center[1], match.center[0]))
+    if measured.rejection is not None:
+        raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")
+    return sorted(measured.matches, key=lambda match: (match.center[1], match.center[0]))
 
 
 def find_claim_row(
@@ -321,13 +325,13 @@ def locate(
     threshold: float | None = None,
 ) -> Match | None:
     """按 ``REGIONS[key]`` 定位一个单点锚点（页面判据 / 点击目标）。"""
-    return find_template(
-        screen,
-        template,
-        THRESHOLDS[key] if threshold is None else threshold,
-        region=REGIONS[key],
-        reference_size=reference_size,
+    limit = THRESHOLDS[key] if threshold is None else threshold
+    scan = scan_unique_template(
+        screen, template, limit, region=REGIONS[key], reference_size=reference_size,
     )
+    if scan.rejection is not None:
+        raise InvalidVisualMeasurement(f"{key}: {scan.rejection}")
+    return scan.best if scan.best is not None and scan.best.score >= limit else None
 
 
 # ---- 「照料」按钮：在不在 + 能不能点 ------------------------------------------------
@@ -357,30 +361,6 @@ class CareProbe:
         return self.match is not None and self.white_ratio >= self.white_min
 
 
-def _scale_region(
-    region: tuple[int, int, int, int],
-    screen: np.ndarray,
-    reference_size: tuple[int, int] | None,
-) -> tuple[int, int, int, int]:
-    """把基准画布坐标的区域换算到实际画面上。
-
-    ⚠️ 口径必须与 ``core.matcher`` 逐字一致（含宽高比校验），否则「模板在 A 处命中、
-    亮度却在 B 处量」——那种错不会报错，只会让判据悄悄失准。
-    """
-    if reference_size is None:
-        return region
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    if abs(scale_x - scale_y) > 0.02:
-        raise RuntimeError("画面宽高比与模板基准不一致")
-    return (
-        round(region[0] * scale_x),
-        round(region[1] * scale_y),
-        round(region[2] * scale_x),
-        round(region[3] * scale_y),
-    )
-
-
 def care_text_white_ratio(
     screen: np.ndarray,
     *,
@@ -389,14 +369,10 @@ def care_text_white_ratio(
     reference_size: tuple[int, int] | None = REFERENCE_SIZE,
 ) -> float:
     """「照料」按钮框内**近白像素的占比**（0.0~1.0）。亮态 ≈0.16、冷却中 0.0。"""
-    x, y, width, height = _scale_region(box, screen, reference_size)
-    crop = screen[y : y + height, x : x + width]
-    if crop.size == 0:
-        return 0.0
-    # ⚠️ 用 ``cv2.cvtColor`` 而不是手写加权：docstring 里那几个数（如峰值 255 / 147、
-    # 占比 15.92%）就是用它量的，换算法等于换口径。
-    gray = crop if crop.ndim == 2 else cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-    return float((gray > level).mean())
+    ratio = gray_fraction_above(screen, box, level=level, reference_size=reference_size)
+    if ratio is None:
+        raise InvalidVisualMeasurement("Care text region not fully observed")
+    return ratio
 
 
 def probe_care(
@@ -410,13 +386,14 @@ def probe_care(
     box: tuple[int, int, int, int] = CARE_BOX,
 ) -> CareProbe:
     """一帧上量全「照料」按钮：有没有 + 能不能点。"""
-    match = find_template(
-        screen,
-        template,
-        threshold,
+    scan = scan_unique_template(
+        screen, template, threshold,
         region=REGIONS["care_text"] if region is None else region,
         reference_size=reference_size,
     )
+    if scan.rejection is not None:
+        raise InvalidVisualMeasurement(f"Care button: {scan.rejection}")
+    match = scan.best if scan.best is not None and scan.best.score >= threshold else None
     ratio = care_text_white_ratio(
         screen,
         box=box,

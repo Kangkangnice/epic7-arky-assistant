@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from hashlib import sha1
+import math
 from pathlib import Path
 from typing import Mapping
 
@@ -11,9 +12,11 @@ import numpy as np
 
 from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
+    InvalidVisualMeasurement,
     Match,
     find_best_template,
     load_template,
+    scan_competing_templates,
 )
 from auto_game_unified.games.epic7.shared_text import find_exact_text
 
@@ -331,6 +334,8 @@ def classify_item_scores(
         ShopItemKind.MYSTIC: mystic_score,
         ShopItemKind.FRIENDSHIP: friendship_score,
     }
+    if not all(math.isfinite(score) for score in scores.values()):
+        return ShopItemKind.UNKNOWN
     ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
     (best_kind, best), (_, second) = ranked[0], ranked[1]
     if best < threshold:
@@ -444,7 +449,7 @@ class ShopRefreshObserver:
         # 同一帧会被反复扫描（观察器等待时按轮询重看同一张画面），而 `_target_peaks`
         # 是本模块最重的一步。缓存只留**最近一帧**的派生结果，理由见 `_target_peaks`。
         self._peaks_key: bytes | None = None
-        self._peaks_value: list[tuple[tuple[int, int], float, float]] = []
+        self._peaks_value: list[tuple[tuple[int, int], float, float, float]] = []
 
     def _locate(self, screen: np.ndarray, key: str) -> Match | None:
         atom = self.profile.atom(key)
@@ -472,7 +477,7 @@ class ShopRefreshObserver:
         match = find_best_template(
             screen,
             self.templates["shop_title"],
-            region=REGIONS["shop_title"] if self.shared_only else None,
+            region=REGIONS["shop_title"],
             reference_size=REFERENCE_SIZE,
             mode=MATCH_MODE_WHITE_MASK,
         )
@@ -520,50 +525,17 @@ class ShopRefreshObserver:
         cache_key = _peaks_key(search, covenant, mystic, friendship)
         if cache_key == self._peaks_key:
             return self._peaks_value
-        covenant_scores = cv2.matchTemplate(search, covenant, cv2.TM_CCOEFF_NORMED)
-        mystic_scores = cv2.matchTemplate(search, mystic, cv2.TM_CCOEFF_NORMED)
-        friendship_scores = cv2.matchTemplate(
-            search, friendship, cv2.TM_CCOEFF_NORMED
-        )
-        score_height = min(
-            covenant_scores.shape[0], mystic_scores.shape[0], friendship_scores.shape[0]
-        )
-        score_width = min(
-            covenant_scores.shape[1], mystic_scores.shape[1], friendship_scores.shape[1]
-        )
-        covenant_scores = covenant_scores[:score_height, :score_width]
-        mystic_scores = mystic_scores[:score_height, :score_width]
-        friendship_scores = friendship_scores[:score_height, :score_width]
-        combined = np.maximum(
-            np.maximum(covenant_scores, mystic_scores), friendship_scores
-        ).copy()
-        peaks: list[tuple[tuple[int, int], float, float, float]] = []
         template_height, template_width = covenant.shape[:2]
-        while True:
-            _, score, _, location = cv2.minMaxLoc(combined)
-            if score < ITEM_THRESHOLD:
-                break
-            left, top = location
-            covenant_score = float(covenant_scores[top, left])
-            mystic_score = float(mystic_scores[top, left])
-            friendship_score = float(friendship_scores[top, left])
-            peaks.append(
-                (
-                    (
-                        x + left + template_width // 2,
-                        y + top + template_height // 2,
-                    ),
-                    covenant_score,
-                    mystic_score,
-                    friendship_score,
-                )
+        peaks = [
+            ((x + left + template_width // 2, y + top + template_height // 2),
+             covenant_score, mystic_score, friendship_score)
+            for (left, top), (covenant_score, mystic_score, friendship_score)
+            in scan_competing_templates(
+                search, (covenant, mystic, friendship), ITEM_THRESHOLD,
+                suppression_radius=(max(20, template_width // 2),
+                                    max(20, template_height // 2)),
             )
-            radius_x = max(20, template_width // 2)
-            radius_y = max(20, template_height // 2)
-            combined[
-                max(0, top - radius_y) : min(combined.shape[0], top + radius_y),
-                max(0, left - radius_x) : min(combined.shape[1], left + radius_x),
-            ] = -1.0
+        ]
         self._peaks_key = cache_key
         self._peaks_value = peaks
         return peaks
@@ -670,13 +642,13 @@ class ShopRefreshObserver:
             region=region,
             reference_size=REFERENCE_SIZE,
         )
-        return classify_item_scores(
-            covenant.score if covenant is not None else -1.0,
-            mystic.score if mystic is not None else -1.0,
-            friendship.score if friendship is not None else -1.0,
-        )
+        if covenant is None or mystic is None or friendship is None:
+            return ShopItemKind.UNKNOWN
+        return classify_item_scores(covenant.score, mystic.score, friendship.score)
 
-    def _observe_shared_shop(self, screen: np.ndarray) -> ShopObservation:
+    def _observe_shared_shop(
+        self, screen: np.ndarray, priced_refresh: Match | None,
+    ) -> ShopObservation:
         # Black/covered frames still contain readable background text. Require
         # the bright title and the visible shelf before reading semantic labels.
         if not self.frame_readable(screen):
@@ -693,9 +665,19 @@ class ShopRefreshObserver:
         )
         if title is None or refresh is None:
             return ShopObservation(page=ShopPage.UNKNOWN)
+        # OCR label identifies the page, not the number of skystones. Only the
+        # original full-price template at its unchanged threshold supplies price.
+        price_verified = (
+            priced_refresh is not None
+            and priced_refresh.score >= self.profile.atom("refresh_button_3").threshold
+        )
         return ShopObservation(
             page=ShopPage.SHOP,
             rows=self._rows(screen),
+            refresh_point=priced_refresh.center if price_verified and priced_refresh is not None else None,
+            refresh_price=3 if price_verified else None,
+            list_fingerprint=self._fingerprint(screen),
+            row_fingerprints=shop_row_fingerprints(screen),
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
@@ -704,13 +686,13 @@ class ShopRefreshObserver:
         )
 
     def observe(self, screen: np.ndarray) -> ShopObservation:
-        if self.shared_only:
-            observation = self._observe_shared_shop(screen)
-            if observation.page is not ShopPage.UNKNOWN:
-                return observation
-            # 2026-12-01：共享模式下也要能认购买/刷新确认框。货架页仍走上面那套
-            # 共享判据（它同时管黑屏与遮挡），共享判据认不出时才退回完整判据；
-            # 完整判据认不出会返回 UNKNOWN，购买事务据此停下，不会提交。
+        try:
+            return self._observe(screen)
+        except InvalidVisualMeasurement:
+            # Do not convert invalid item evidence into an empty, refreshable shelf.
+            return ShopObservation(page=ShopPage.UNKNOWN, scores={"item_competition_invalid": -1.0})
+
+    def _observe(self, screen: np.ndarray) -> ShopObservation:
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
         for key in (
@@ -763,7 +745,10 @@ class ShopRefreshObserver:
                 purchase_price=purchase_price,
                 scores=scores,
             )
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button"):
+        # A visible modal title without its complete controls is not a shelf.
+        if seen("purchase_title") or seen("refresh_prompt"):
+            return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
+        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen):
             return ShopObservation(
                 page=ShopPage.SHOP,
                 rows=self._rows(screen),
@@ -773,7 +758,9 @@ class ShopRefreshObserver:
                 row_fingerprints=shop_row_fingerprints(screen),
                 scores=scores,
             )
-        return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
+        # Both clients use the same semantic fallback after the native page and
+        # modal contracts. Never promote an OCR-only label to a priced action.
+        return self._observe_shared_shop(screen, matches["refresh_button_3"])
 
 
 def build_shop_refresh_observer(template_root: Path) -> ShopRefreshObserver:

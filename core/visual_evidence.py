@@ -14,6 +14,23 @@ class EvidenceState(Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class VisualKind(Enum):
+    """What the declared template measures, not an automatic fallback permit."""
+    NATIVE = "native"
+    TEXT = "text"
+    ICON = "icon"
+    WHITE_GLYPH = "white_glyph"
+    NUMERIC = "numeric"
+    STATE = "state"
+
+
+class EvidenceTruth(Enum):
+    """Observation status; missing/ambiguous evidence is not a negative."""
+    PRESENT = "PRESENT"
+    ABSENT = "ABSENT"
+    UNKNOWN = "UNKNOWN"
+
+
 @dataclass(frozen=True)
 class AtomEvidence:
     key: str
@@ -38,6 +55,14 @@ class AtomEvidence:
     # ⚠️ 这个字段是**声明式**的：路线只要在 AtomEvidence 上写一次，`_locate()`
     # 就会跟着走；不需要在每条路线里各抄一份预处理（抄三份 = 同一个 bug 抄三份）。
     match_mode: str = MATCH_MODE_RAW
+    # Repeated rows establish presence, not a unique click target. Actual row
+    # selection must use the route's ordered multi-target contract.
+    cardinality: str = "single"
+    # Unclassified declarations remain native-only. Numeric/colored state
+    # evidence must not inherit text smoothing or scale approval.
+    visual_kind: VisualKind = VisualKind.NATIVE
+    # A migrated observation can use the strict reader within a legacy page.
+    strict_native: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,6 +102,29 @@ class PageEvidence:
         return EvidenceState.SAFE
 
 
+    def evaluate_strict(self, observations: Mapping[str, EvidenceTruth]) -> EvidenceState:
+        """Only independently observed absence can exclude a forbidden overlay.
+
+        This evaluates a page contract, not permission for an action. Legacy
+        bool-based consumers remain unchanged until their migration is verified.
+        """
+        def truth(key: str) -> EvidenceTruth:
+            return observations.get(key, EvidenceTruth.UNKNOWN)
+
+        if any(truth(key) is EvidenceTruth.PRESENT for key in self.forbidden):
+            return EvidenceState.UNSAFE
+        if any(truth(key) is not EvidenceTruth.ABSENT for key in self.forbidden):
+            return EvidenceState.UNKNOWN
+        if any(truth(key) is not EvidenceTruth.PRESENT for key in self.required):
+            return EvidenceState.UNKNOWN
+        if any(
+            not any(truth(key) is EvidenceTruth.PRESENT for key in group)
+            for group in self.any_of
+        ):
+            return EvidenceState.UNKNOWN
+        return EvidenceState.SAFE
+
+
 @dataclass(frozen=True)
 class EvidenceProfile:
     atoms: Mapping[str, AtomEvidence]
@@ -86,6 +134,8 @@ class EvidenceProfile:
     ] | None = None
     config_path: str = ""
     template_root: Path | None = None
+    # Explicitly migrated consumers share strict native observation with diagnostics.
+    strict_native: bool = False
 
     def atom(self, key: str) -> AtomEvidence:
         return self.atoms[key]
@@ -95,6 +145,18 @@ class EvidenceProfile:
             if page.key == key:
                 return page
         raise KeyError(key)
+
+    def page_atom_keys(self) -> tuple[str, ...]:
+        """Atoms that can affect a page decision, in original declaration order."""
+        if self.page_evaluator is not None:
+            return tuple(self.atoms)
+        used: set[str] = set()
+        for page in self.pages:
+            used.update(page.required)
+            used.update(page.forbidden)
+            for group in page.any_of:
+                used.update(group)
+        return tuple(key for key in self.atoms if key in used)
 
     def evaluate_pages(
         self, observations: Mapping[str, AtomObservation]
@@ -108,6 +170,8 @@ class EvidenceProfile:
 def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
     errors: list[str] = []
     atom_keys = set(profile.atoms)
+    if profile.strict_native and profile.page_evaluator is not None:
+        errors.append("Strict native profile requires declarative page contracts")
 
     for key, atom in profile.atoms.items():
         path = root / atom.template_path
@@ -125,6 +189,10 @@ def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
             errors.append(f"{key}: 阈值必须在 0 到 1 之间: {atom.threshold}")
         # 未知口径同样**出声**：写错一个字就退回原样比的话，阈值还是新口径的
         # 数字，判据会静默变成永假 —— 正是「判据不许静默降级」要拦的那一类。
+        if not isinstance(atom.visual_kind, VisualKind):
+            errors.append(f"{key}: 未知视觉类别: {atom.visual_kind}")
+        if atom.cardinality not in ("single", "repeated"):
+            errors.append(f"{key}: 未知的候选数量契约: {atom.cardinality}")
         if atom.match_mode not in MATCH_MODES:
             errors.append(
                 f"{key}: 未知的匹配口径: {atom.match_mode}"

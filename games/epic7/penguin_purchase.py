@@ -25,7 +25,9 @@ from typing import Optional
 
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
+from auto_game_unified.core.matcher import Match, load_template
+from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
+from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
     build_penguin_purchase_evidence,
@@ -34,7 +36,7 @@ from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.sanctuary import SANCTUARY_HOME_PAGE
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -177,7 +179,6 @@ class PenguinPurchaseTemplates:
     complete_title: np.ndarray
     complete_close: np.ndarray
     evidence: object = None
-    pc: bool = False
 
 
 def build_penguin_purchase_templates(template_root: Path) -> PenguinPurchaseTemplates:
@@ -206,7 +207,6 @@ def build_penguin_purchase_templates(template_root: Path) -> PenguinPurchaseTemp
         complete_title=one("complete_title"),
         complete_close=one("complete_close"),
         evidence=build_penguin_purchase_evidence(folder),
-        pc=is_pc(template_root),
     )
 
 
@@ -244,17 +244,11 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
 
     # ---- 视觉判据 ----
 
+    def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
+        return read_profile_atom(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
-        atom = self.templates.evidence.atom(name)
-        return locate_with_fallback(
-            name,
-            screen,
-            getattr(self.templates, name),
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            mode=atom.match_mode,
-        )
+        return self._read_atom(screen, name).candidate
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)
@@ -266,9 +260,9 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
 
     def observe_page(self, screen: np.ndarray) -> Optional[PenguinPage]:
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        truths = {key: self._read_atom(screen, key).truth for key in profile.page_atom_keys()}
         for page_key, page in _PAGE_STATES:
-            if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
+            if profile.page(page_key).evaluate_strict(truths) is EvidenceState.SAFE:
                 return page
         return None
 
@@ -277,13 +271,18 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         page = self.observe_page(screen) or PenguinPage.UNKNOWN
         if page is not PenguinPage.QUANTITY:
             return Observation(page)
-        quantity_full = self._locate(screen, "quantity_50_50") is not None
+        quantity = self._read_atom(screen, "quantity_50_50").truth
+        if quantity is EvidenceTruth.UNKNOWN:
+            # Unknown quantity is not evidence of a partial batch; do not
+            # authorize either max or buy on an invalid quantity measurement.
+            return Observation(page)
+        quantity_full = quantity is EvidenceTruth.PRESENT
         price_anchor = "full_price" if quantity_full else "unit_price"
         return Observation(
             page,
             quantity_is_max=quantity_full,
-            max_button_visible=self._locate(screen, "max_button") is not None,
-            price_is_expected=self._locate(screen, price_anchor) is not None,
+            max_button_visible=self._read_atom(screen, "max_button").truth is EvidenceTruth.PRESENT,
+            price_is_expected=self._read_atom(screen, price_anchor).truth is EvidenceTruth.PRESENT,
         )
 
     # ---- 动作构造 ----

@@ -1,14 +1,10 @@
 # -*- coding: utf-8 -*-
 """成就领取的视觉证据（PC 端首条路线，2026-11-08）。
 
-## 这条路线为什么只有 PC 图
+## 共享素材
 
-用户口径：「逻辑业务逻辑是通用在什么地方点什么，但图片素材先放到 PC 端；
-模拟器到目前还用不到，以后需要时再补图」。所以：
-
-* 业务状态机（``games/epic7/achievement.py``）**不含任何平台分支**；
-* 模板只放在 ``templates/achievement/pc/``，模拟器跑这条路线时会因为缺图在
-  构造期直接报错（fail-closed），而不是带着半套判据跑到真机上。
+两端均载入共享成就模板；已有 PC 实拍夹具用于回归。
+页面、颜色与动作判据不再以独立 PC 素材作为前提。
 
 ## 页面顺序：弹窗必须排在成就页前面
 
@@ -29,6 +25,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -115,6 +113,7 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if key in SHARED_TEXT_ANCHORS else VisualKind.NATIVE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -130,21 +129,13 @@ def claim_all_green_ratio(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
-) -> float:
-    """「全部领取」按钮区里够绿够亮的像素占比 —— 亮态 ≈0.26、灰态 ≈0.00。"""
-    x, y, width, height = REGIONS["claim_all"]
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    patch = screen[
-        round(y * scale_y) : round((y + height) * scale_y),
-        round(x * scale_x) : round((x + width) * scale_x),
-    ]
-    if patch.size == 0:
-        return 0.0
-    hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+) -> float | None:
+    """「全部领取」绿亮像素占比；未知区域不得当成灰态。"""
     low, high = CLAIM_ALL_GREEN_HSV
-    mask = cv2.inRange(hsv, np.array(low), np.array(high))
-    return float(mask.sum()) / 255.0 / mask.size
+    return hsv_fraction(
+        screen, REGIONS["claim_all"], reference_size, lower=low, upper=high,
+        round_endpoints=True,
+    )
 
 
 def find_class_dot(

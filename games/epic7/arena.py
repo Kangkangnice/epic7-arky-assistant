@@ -698,7 +698,6 @@ class ArenaStateMachine:
         opponent_filter: Optional[
             Callable[[np.ndarray, Sequence[int]], Sequence[int]]
         ] = None,
-        pc_rules: bool = False,
     ) -> None:
         self.templates = templates
         self.state = initial_state
@@ -709,11 +708,6 @@ class ArenaStateMachine:
         # （机器工厂不接参数，这条通道是 ``ModeSpec.runner_options`` 设计好的落点）。
         # ⚠️ 过滤器只许**收窄**集合：返回入参之外的行号等于越过安全分类点人。
         self.opponent_filter = opponent_filter
-        # PC 专属规则开关：由装配点（``modes.py::_build_arena``）按模板目录注入。
-        # 默认 **False** ⇒ 模拟器走 2026-11-07 之前的原代码路径，行为一个字节不变。
-        # 目前只有一处消费：``_wait_until_safe_list`` 里「刷新确认弹窗在场时
-        # 一票否决『列表可用』」。理由见那里的注释。
-        self._pc_rules = pc_rules
         if templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in templates.evidence.atoms.items()
@@ -1020,11 +1014,6 @@ class ArenaStateMachine:
         known.sort(key=lambda item: (item[0], item[1]), reverse=highest)
         return [index for _value, index in known] + unknown
 
-    @property
-    def pc_rules(self) -> bool:
-        """是否启用 PC 专属规则（装配点注入；模拟器恒为 False）。"""
-        return self._pc_rules
-
     def free_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
         match = find_free_refresh_confirm(
             screen,
@@ -1057,7 +1046,7 @@ class ArenaStateMachine:
 
     def _shared_refresh_popup_visible(self, screen: np.ndarray) -> bool:
         # 单标题相似度只能阻断背景输入，确认免费刷新仍须用文字和按钮证据。
-        return self.templates.shared_only and find_template(
+        return find_template(
             screen, self.templates.refresh_title, 0.80,
             region=_FREE_REFRESH_TITLE_REGION, reference_size=self._REFERENCE_SIZE,
             mode=MATCH_MODE_SMOOTH,
@@ -2605,20 +2594,9 @@ class ArenaRunner(TransactionalRunnerBase):
             screen = self.runtime.capture()
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
-            # 「更新交战对手」确认窗先认出来；**PC 上它一票否决下面的 safe 判定**。
-            #
-            # 这层是半透明模态框：底下的对手行被压暗 ⇒ ``opponent_availability`` 靠的
-            # 红色像素掉到 V 门槛以下 ⇒ 三名「均不可挑战」的对手被判成「可挑战」。
-            # 2026-11-07 07:56 那张帧实测红色占比 0.0000/0.0000/0.0387（阈值 ≤0.05
-            # 即判可挑战）⇒ ``has_safe_opponent=True``，而刷新前的日志明写
-            # 「三名对手均不可挑战」。两帧一致 ⇒ 下面直接 return True ⇒ 弹窗永远
-            # 轮不到点 ⇒ 去点对手（点在弹窗上无效）⇒ 重试 4 次后整条记 ✗。
-            #
-            # ⚠️ 这一维只在 PC 上生效（``pc_rules``）。模拟器保持原判定：
-            # ``pc_rules=False`` 时 ``(refresh_confirm is None or True)`` 恒真，
-            # ``safe_list`` 化简回改动前的 ``A and B``，**判定结果一字不差**。
-            # （唯一差别是这一帧多调了一次 ``free_refresh_confirm`` —— 纯匹配计算、
-            #  无副作用；它本来在下面也会被调，属提前而非新增。）
+            # 前景确认窗否决底层列表：遮罩会压暗红色状态像素，不能把
+            # 被遮住的对手行当作可用列表。标题阻断由 is_in_state 共享执行；
+            # 有合法报价的确认点也独立阻断，不能替代点击授权。
             refresh_confirm = self.machine.free_refresh_confirm(screen)
             using_paid = False
             if (
@@ -2637,7 +2615,7 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             confirm_is_stable = refresh_confirm_stable.update(signature)
             safe_list = (
-                (refresh_confirm is None or not self.machine.pc_rules)
+                refresh_confirm is None
                 and self.machine.is_in_state(screen, ArenaState.LIST)
                 and self.machine.has_safe_opponent(screen)
             )
@@ -2652,6 +2630,7 @@ class ArenaRunner(TransactionalRunnerBase):
 
             failed_source = (
                 action is not None
+                and refresh_confirm is None
                 and self.machine.action_source_visible(screen, action)
             )
             if not failed_source and action is not None:

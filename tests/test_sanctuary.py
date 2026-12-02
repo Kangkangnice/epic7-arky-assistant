@@ -16,6 +16,7 @@
 """
 
 from pathlib import Path
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -656,3 +657,49 @@ def test_sanctuary_is_registered_everywhere():
     assert "sanctuary" in {route.mode for route in ROUTES}
     assert ROUTE_KEYWORDS["sanctuary"] == "sanctuary"
     assert sanctuary.SANCTUARY_HOME_PAGE == "sanctuary_home"
+
+
+def test_page_observation_does_not_scan_action_only_rows(monkeypatch):
+    machine = build_machine()
+    calls = []
+    original = machine._read_atom
+
+    def locate(screen, name):
+        calls.append(name)
+        return original(screen, name)
+
+    monkeypatch.setattr(machine, "_read_atom", locate)
+    # This is a recognised forest page from the existing replay.
+    from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
+    profile = build_sanctuary_evidence(TEMPLATE_ROOT / "sanctuary")
+    assert profile.atom("claim_text").cardinality == "repeated"
+    assert "claim_text" not in profile.page_atom_keys()
+    # Choose a fixture already verified by the suite, rather than invent a filename.
+    screen = frame("lobby_entry")
+    machine.observe_page(screen)
+    assert set(calls) == set(profile.page_atom_keys())
+    assert "claim_text" not in calls
+    assert "care_text" not in calls
+
+def test_unknown_popup_does_not_authorize_forest_input():
+    machine = build_machine()
+    machine.templates = replace(
+        machine.templates, popup_close=np.full_like(machine.templates.popup_close, 255),
+    )
+    screen = frame("forest_two_claimable_00")
+    assert machine.observe_page(screen) is None
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(screen)
+    assert machine.completed_cycles == 0
+
+
+@pytest.mark.parametrize("key", ("claim_text", "care_text"))
+def test_unknown_action_evidence_does_not_finish_as_empty(key):
+    machine = build_machine()
+    machine.templates = replace(
+        machine.templates, **{key: np.full_like(getattr(machine.templates, key), 255)},
+    )
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(frame("forest_all_done"))
+    assert machine.completed_cycles == 0
+    assert not machine.finish_reason

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
+from .story import battle_auto_glyph
 
 
 REFERENCE_SIZE = (1982, 1132)
@@ -87,14 +88,7 @@ def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
         )
         for name in _TEMPLATE_NAMES
     }
-    auto_off = AtomEvidence(
-        key="auto_off",
-        template_path="../story/auto_off.png",
-        region=REGIONS["auto_off"],
-        threshold=thresholds["auto_off"],
-        reference_size=REFERENCE_SIZE,
-    )
-    atoms["auto_off"] = auto_off
+    atoms["auto_off"] = battle_auto_glyph("auto_off", "../story/auto_off.png")
     return EvidenceProfile(
         atoms=atoms,
         pages=(

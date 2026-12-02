@@ -439,7 +439,12 @@ def test_shared_pc_shop_reads_the_foreground_and_holds_transactions(monkeypatch)
     for path in sorted(PC_FIXTURES.glob("*.png")):
         observed = observer.observe(load_template(str(path)))
         assert observed.page is ShopPage.SHOP, path.name
-        assert observed.refresh_point is None
+        assert observed.list_fingerprint and observed.row_fingerprints
+        assert (observed.refresh_point is None) == (observed.refresh_price is None)
+        if observed.refresh_price is not None:
+            assert observed.refresh_price == 3
+            score = observer._locate(load_template(str(path)), "refresh_button_3")
+            assert score is not None and score.score >= 0.82
         assert observed.confirm_point is None
     # 2026-12-01：闸门改为「按当场证据判定」，PC 不再被「共享素材」这个标记判死。
     assert observer.live_transactions_verified
@@ -478,3 +483,47 @@ def test_readable_shop_frames_are_not_blocked():
     )
     assert bgr is not None
     assert pc.frame_readable(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)) is True
+
+
+def test_shared_shop_recovers_fingerprints_without_guessing_paid_refresh():
+    from auto_game_unified.core.matcher import load_template
+
+    frame = load_template(str(PC_FIXTURES / "shop_refresh_unknown_pc_live_20261106.png"))
+    observations = [
+        build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend)).observe(frame)
+        for backend in ("emulator", "pc")
+    ]
+    for observed in observations:
+        assert observed.page is ShopPage.SHOP
+        assert observed.list_fingerprint and observed.row_fingerprints
+        assert any(r.kind is ShopItemKind.COVENANT and r.buy_point is not None
+                   for r in observed.rows)
+        assert (observed.refresh_point is None) == (observed.refresh_price is None)
+    assert observations[0].list_fingerprint == observations[1].list_fingerprint
+    assert observations[0].rows == observations[1].rows
+
+def test_invalid_competing_scores_never_choose_a_shop_item():
+    for invalid in (float("nan"), float("inf"), float("-inf")):
+        for scores in ((invalid, 0.2, 0.1), (0.99, invalid, 0.1),
+                       (0.99, 0.2, invalid)):
+            assert classify_item_scores(*scores) is ShopItemKind.UNKNOWN
+
+
+def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
+    from auto_game_unified.core.matcher import InvalidVisualMeasurement
+    from auto_game_unified.games.epic7.evidence import shop_refresh
+
+    observer = build_shop_refresh_observer(TEMPLATES)
+    frame = _screen("shop_top_live")
+    assert observer.observe(frame).page is ShopPage.SHOP
+    observer._peaks_key = None
+
+    def invalid(*args, **kwargs):
+        raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
+
+    monkeypatch.setattr(shop_refresh, "scan_competing_templates", invalid)
+    result = observer.observe(frame)
+    assert result.page is ShopPage.UNKNOWN
+    assert result.rows == ()
+    assert result.refresh_point is None and result.refresh_price is None
+    assert result.scores == {"item_competition_invalid": -1.0}

@@ -288,7 +288,6 @@ def test_both_result_branches_click_the_same_button():
         ("team_config", "team_config_auto"),
         ("battle_result", "result_title"),
         ("level_reward", "level_reward_title"),
-        ("knights_home", "knights_title"),
     ),
 )
 def test_the_judgement_is_the_same_anchors_the_runtime_uses(name: str, atom: str):
@@ -402,3 +401,16 @@ def test_dry_run_never_runs_the_battle_supervisor():
     runner.run(max_cycles=0)
 
     supervisor.run.assert_not_called()
+
+
+def test_knights_navigation_resume_requires_shared_entry_icon():
+    from auto_game_unified.games.epic7.evidence.world_boss import KNIGHTS_ENTRY_REGION
+
+    screen = _wb("knights_home")
+    for backend in ("emulator", "pc"):
+        machine = _machine(backend)
+        assert detect_resume_point(machine, screen) is not None
+        x, y, width, height = KNIGHTS_ENTRY_REGION
+        broken = screen.copy()
+        broken[y:y + height, x:x + width] = 0
+        assert detect_resume_point(machine, broken) is None

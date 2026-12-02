@@ -15,10 +15,13 @@
 """
 
 from pathlib import Path
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
+from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.pet_adoption import (
     PetAdoptionState,
     PetAdoptionStateMachine,
@@ -404,3 +407,60 @@ def test_resume_probe_uses_runtime_criteria(templates, fixture, expected_entry):
 def test_resume_probe_rejects_unrelated_pages(templates):
     assert detect_resume_point(machine(templates), load("lobby")) is None
     assert detect_resume_point(machine(templates), load("quick_menu")) is None
+
+
+def test_page_observation_does_not_scan_repeat_rows(templates, monkeypatch):
+    m = machine(templates)
+    calls = []
+    original = m._read_atom
+
+    def locate(screen, name):
+        calls.append(name)
+        return original(screen, name)
+
+    monkeypatch.setattr(m, "_read_atom", locate)
+    m.observe_page(load("shop_bottom"))
+    assert set(calls) == set(m.templates.evidence.page_atom_keys())
+    assert not {"shop_cooldown", "supply_toy_name", "supply_food_name"}.intersection(calls)
+    assert templates.evidence.atom("shop_cooldown").cardinality == "repeated"
+    assert templates.evidence.atom("supply_toy_name").cardinality == "repeated"
+
+def test_purchase_variants_share_production_and_diagnostic_verdict(templates):
+    m = machine(templates)
+    profile = templates.evidence
+    assert profile.strict_native
+    for fixture, index in (("purchase_modal", 0), ("purchase_modal_v2", 1)):
+        screen = load(fixture)
+        reading = m._read_atom(screen, "confirm_question")
+        assert reading.truth is EvidenceTruth.PRESENT and reading.selected_index == index
+        inspection = inspect_profile(screen, profile, profile.template_root)
+        assert inspection.pages["pet_adoption.purchase"] is EvidenceState.SAFE
+        assert inspection.atoms["confirm_question"].center == reading.candidate.center
+
+
+def test_invalid_purchase_variant_never_falls_through_to_shop(templates):
+    bad = replace(templates, confirm_title_v2=np.full_like(templates.confirm_title_v2, 255))
+    m = machine(bad, buy_food=True)
+    m.pending_buy = ("food", 587)
+    screen = load("purchase_modal")
+    assert m.observe_page(screen) is None
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(screen)
+    assert m.pending_buy == ("food", 587) and not m.bought_rows
+
+
+def test_unknown_free_indicator_is_not_exhausted_free_allowance(templates):
+    bad = replace(templates, free_adopt_hint=np.full_like(templates.free_adopt_hint, 255))
+    m = machine(bad)
+    with pytest.raises(UnrecognizedScreen, match="三条证据对不上"):
+        m.next_action(load("adopt_popup_paid"))
+    assert not m.adopt_checked
+
+
+@pytest.mark.parametrize("key", ("shop_cooldown", "supply_food_name", "supply_toy_name"))
+def test_unknown_shop_row_evidence_never_authorizes_purchase_or_finish(templates, key):
+    bad = replace(templates, **{key: np.full_like(getattr(templates, key), 255)})
+    m = machine(bad, buy_food=(key != "supply_toy_name"), buy_toys=(key == "supply_toy_name"))
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(load("shop_bottom_bright"))
+    assert m.pending_buy is None and m.completed_cycles == 0 and not m.finish_reason

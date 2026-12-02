@@ -1,23 +1,59 @@
 import hashlib
+import math
 import os
-from collections import OrderedDict
+import sys
+from collections import Counter, OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Optional
+from functools import wraps
+from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 
 import cv2
 import numpy as np
 
 
-# 本进程服务的窗口后端。生产由 ``main.py`` 在启动时按 ``--window-backend``
-# 声明一次；未经声明时保持 "pc"，让既有离线工具与测试沿用原来的兜底行为。
-# PC 专属的识别兜底（低通 / 扫尺寸）只在 PC 下启用，模拟器一律走原样口径。
+# Compatibility default for standalone historical replay tools. Production uses
+# a scoped backend; an inner route cannot overwrite the outer daily run or a
+# concurrent session. This selects the legacy strategy only, not game rules.
 ACTIVE_BACKEND = "pc"
+_BACKEND_SCOPE: ContextVar[str | None] = ContextVar("matching_backend", default=None)
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
 def set_active_backend(backend: str) -> None:
-    """声明本进程服务哪个后端；模拟器下关闭全部 PC 专属识别兜底。"""
+    """Compatibility setter for standalone replay and experiment callers."""
     global ACTIVE_BACKEND
     ACTIVE_BACKEND = backend
+
+
+def active_backend() -> str:
+    return _BACKEND_SCOPE.get() or ACTIVE_BACKEND
+
+
+@contextmanager
+def matching_backend(backend: str) -> Iterator[None]:
+    """Isolate matching backend for one complete execution context."""
+    if backend not in ("emulator", "pc"):
+        raise ValueError(f"Invalid matching backend: {backend}")
+    token = _BACKEND_SCOPE.set(backend)
+    try:
+        yield
+    finally:
+        _BACKEND_SCOPE.reset(token)
+
+
+def route_matching_backend(function: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Scope a keyword-only route entry accepting window_backend."""
+    @wraps(function)
+    def scoped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        backend = kwargs.get("window_backend", "emulator")
+        if not isinstance(backend, str):
+            raise ValueError("window_backend must be a string")
+        with matching_backend(backend):
+            return function(*args, **kwargs)
+    return scoped
 
 
 @dataclass(frozen=True)
@@ -236,7 +272,153 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 
 
 
+# The observer is scoped to the current execution context, not a process-wide
+# monkeypatch. It is deliberately inactive on the normal production path.
+MatchObserver = Callable[
+    [str, np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, Match | None], None
+]
+_MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar("match_observer", default=None)
+_DIRECT_MATCH_OBSERVER: ContextVar[MatchObserver | None] = ContextVar(
+    "direct_match_observer", default=None,
+)
+
+
+class MatchEntryCoverage:
+    """Bounded, opt-in public entry ledger; no images or machine-local paths."""
+
+    def __init__(self, max_sites: int = 2048) -> None:
+        self.max_sites = max_sites
+        self.counts: Counter[str] = Counter()
+        self.sites: Counter[tuple[str, str, str, int, str]] = Counter()
+        self.unrecorded_calls = 0
+
+    def record(self, api: str, module: str, function: str, line: int) -> None:
+        self.counts[api] += 1
+        key = (api, module, function, line, active_backend())
+        if key in self.sites or len(self.sites) < self.max_sites:
+            self.sites[key] += 1
+        else:
+            self.unrecorded_calls += 1
+
+    def report(self) -> dict:
+        return {
+            "api_counts": dict(self.counts),
+            "unrecorded_calls": self.unrecorded_calls,
+            "sites": [
+                {"api": api, "module": module, "function": function,
+                 "line": line, "backend": backend, "count": count}
+                for (api, module, function, line, backend), count in sorted(self.sites.items())
+            ],
+        }
+
+
+_MATCH_ENTRIES: ContextVar[MatchEntryCoverage | None] = ContextVar(
+    "match_entries", default=None,
+)
+
+
+@contextmanager
+def observe_match_entries(*, max_sites: int = 2048) -> Iterator[MatchEntryCoverage]:
+    """Count external API calls, excluding internal matcher and shadow calls."""
+    if max_sites < 1:
+        raise ValueError("Invalid match entry budget")
+    ledger = MatchEntryCoverage(max_sites)
+    token = _MATCH_ENTRIES.set(ledger)
+    try:
+        yield ledger
+    finally:
+        _MATCH_ENTRIES.reset(token)
+
+
+def _note_match_entry(api: str) -> None:
+    ledger = _MATCH_ENTRIES.get()
+    if ledger is None:
+        return
+    caller = sys._getframe(2)
+    if caller.f_globals is globals():
+        return
+    ledger.record(api, caller.f_globals.get("__name__", ""),
+                  caller.f_code.co_name, caller.f_lineno)
+
+
+def _notify_match_observer(observer: MatchObserver, name: str,
+                           screen: np.ndarray, template: np.ndarray, threshold: float,
+                           region: tuple[int, int, int, int] | None,
+                           reference_size: tuple[int, int] | None, mode: str,
+                           result: Match | None) -> None:
+    # Experimental work is not production coverage, even if the observer calls
+    # the same public matcher. Prevent recursive notification and double-counting.
+    entries_token = _MATCH_ENTRIES.set(None)
+    observer_token = _MATCH_OBSERVER.set(None)
+    direct_token = _DIRECT_MATCH_OBSERVER.set(None)
+    try:
+        observer(name, screen, template, threshold, region, reference_size, mode, result)
+    finally:
+        _DIRECT_MATCH_OBSERVER.reset(direct_token)
+        _MATCH_OBSERVER.reset(observer_token)
+        _MATCH_ENTRIES.reset(entries_token)
+
+# An explicit execution-scoped candidate dispatcher allows the offline replay
+# suite to test actual decisions. Normal production never sets this override.
+MatchPolicy = Callable[
+    [str, np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str], Match | None
+]
+_MATCH_POLICY: ContextVar[MatchPolicy | None] = ContextVar("match_policy", default=None)
+
+
+@contextmanager
+def experimental_match_policy(policy: MatchPolicy) -> Iterator[None]:
+    """Inject a candidate policy for offline business replay only."""
+    token = _MATCH_POLICY.set(policy)
+    try:
+        yield
+    finally:
+        _MATCH_POLICY.reset(token)
+
+
+
+@contextmanager
+def observe_match_results(
+    observer: MatchObserver, *, direct_observer: MatchObserver | None = None,
+) -> Iterator[None]:
+    """Observe fallback and optionally direct single-target results separately."""
+    token = _MATCH_OBSERVER.set(observer)
+    direct_token = _DIRECT_MATCH_OBSERVER.set(direct_observer)
+    try:
+        yield
+    finally:
+        _DIRECT_MATCH_OBSERVER.reset(direct_token)
+        _MATCH_OBSERVER.reset(token)
+
+
 def best_match_with_fallback(
+    name: str,
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+) -> Optional[Match]:
+    _note_match_entry("best_match_with_fallback")
+    policy = _MATCH_POLICY.get()
+    if policy is None:
+        result = _legacy_best_match_with_fallback(
+            name, screen, template, threshold, region, reference_size, mode=mode,
+        )
+    else:
+        result = policy(name, screen, template, threshold, region, reference_size, mode)
+    observer = _MATCH_OBSERVER.get()
+    if observer is not None:
+        _notify_match_observer(observer, name, screen, template, threshold, region,
+                               reference_size, mode, result)
+    return result
+
+
+def _legacy_best_match_with_fallback(
     name: str,
     screen: np.ndarray,
     template: np.ndarray,
@@ -266,7 +448,7 @@ def best_match_with_fallback(
     if best is not None and best.score >= threshold:
         return best
 
-    pc = ACTIVE_BACKEND == "pc"
+    pc = active_backend() == "pc"
     smooth = pc and name in SMOOTH_FALLBACK_ANCHORS
     scales = (
         SCALE_FALLBACK_STEPS
@@ -292,7 +474,9 @@ def best_match_with_fallback(
             mode=retry_mode,
             template_scale=scale,
         )
-        if candidate is not None and (best is None or candidate.score > best.score):
+        if candidate is not None and math.isfinite(candidate.score) and (
+            best is None or not math.isfinite(best.score) or candidate.score > best.score
+        ):
             best = candidate
     return best
 
@@ -317,6 +501,7 @@ def locate_with_fallback(
     ⚠️ 三个打分入口（导航 / 路线 / 诊断）**必须都走这里**：只改一处就会出现
     「诊断报未命中、实跑却过了」或反之，日志自己跟自己打架。
     """
+    _note_match_entry("locate_with_fallback")
     match = best_match_with_fallback(
         name,
         screen,
@@ -328,7 +513,7 @@ def locate_with_fallback(
     )
     # ⚠️ 与 ``find_template`` 同语义：**不过阈就是没有**，不许返回一个低分匹配回去
     # （否则 `_visible()` 这类只看「是不是 None」的调用会全部变成 True）。
-    if match is None or match.score < threshold:
+    if match is None or not math.isfinite(match.score) or match.score < threshold:
         return None
     return match
 
@@ -411,6 +596,7 @@ def best_match(
     二值化**发生在缩放与裁剪之后**：反过来先二值化、再让 ``INTER_AREA`` 缩放会把
     0/255 插值回灰阶，掩膜就糊了。
     """
+    _note_match_entry("best_match")
     if mode != MATCH_MODE_RAW:
         search = _prepare(search, mode)
         template = _prepare(template, mode)
@@ -476,30 +662,14 @@ def load_template(path: str) -> np.ndarray:
     return image
 
 
-def find_best_template(
+def _template_search(
     screen: np.ndarray,
     template: np.ndarray,
-    region: tuple[int, int, int, int] | None = None,
-    reference_size: tuple[int, int] | None = None,
-    *,
-    mode: str = MATCH_MODE_RAW,
-    template_scale: float = 1.0,
-) -> Optional[Match]:
-    """Return the highest-scoring template position without applying a threshold.
-
-    ``reference_size`` is the image size used to create the template.  When the
-    emulator window is displayed at another uniform scale, both its templates
-    and search region are scaled to the live capture before matching.
-
-    ``template_scale`` is an **extra** resampling of the
-    template on top of that — it exists because the PC client draws the same
-    widget at a slightly different physical size between sessions (see
-    ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
-    is in canvas coordinates and must **not** follow it.
-
-    ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
-    to the already-cropped, already-resized pair.
-    """
+    region: tuple[int, int, int, int] | None,
+    reference_size: tuple[int, int] | None,
+    template_scale: float,
+) -> tuple[np.ndarray, np.ndarray, int, int] | None:
+    """Prepare the same scaled ROI and template for both observation APIs."""
     scale_x = scale_y = float(template_scale)
     if reference_size is not None:
         canvas_x = screen.shape[1] / reference_size[0]
@@ -535,12 +705,231 @@ def find_best_template(
     if search.shape[0] < height or search.shape[1] < width:
         return None
 
+    return search, template, offset_x, offset_y
+
+
+def find_best_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> Optional[Match]:
+    """Return the highest-scoring template position without applying a threshold.
+
+    ``reference_size`` is the image size used to create the template.  When the
+    emulator window is displayed at another uniform scale, both its templates
+    and search region are scaled to the live capture before matching.
+
+    ``template_scale`` is an **extra** resampling of the
+    template on top of that — it exists because the PC client draws the same
+    widget at a slightly different physical size between sessions (see
+    ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
+    is in canvas coordinates and must **not** follow it.
+
+    ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
+    to the already-cropped, already-resized pair.
+    """
+    _note_match_entry("find_best_template")
+    prepared = _template_search(screen, template, region, reference_size, template_scale)
+    if prepared is None:
+        return None
+    search, template, offset_x, offset_y = prepared
+    height, width = template.shape[:2]
     score, location = best_match(search, template, mode=mode)
     return Match(
         center=(offset_x + location[0] + width // 2, offset_y + location[1] + height // 2),
         score=score,
         scale=float(template_scale),
     )
+
+
+@dataclass(frozen=True)
+class CandidateScan:
+    best: Match | None
+    alternative: Match | None = None
+    rejection: str | None = None
+
+
+def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:
+    """Reject malformed observations before OpenCV or array geometry access."""
+    if (
+        screen.ndim not in (2, 3) or screen.ndim != template.ndim
+        or screen.size == 0 or template.size == 0 or screen.dtype != template.dtype
+        or screen.dtype not in (np.uint8, np.float32)
+        or (screen.ndim == 3 and (screen.shape[2] != template.shape[2]
+                                 or screen.shape[2] not in (1, 3, 4)))
+    ):
+        return False
+    return screen.dtype == np.uint8 or (
+        bool(np.isfinite(screen).all()) and bool(np.isfinite(template).all())
+    )
+
+
+def _strict_scan_response(
+    screen: np.ndarray, template: np.ndarray,
+    region: tuple[int, int, int, int] | None,
+    reference_size: tuple[int, int] | None,
+    template_scale: float, mode: str,
+) -> tuple[tuple[np.ndarray, int, int, int, int] | None, str | None]:
+    """Shared strict scoring preparation; preserve intentional reference ROI clipping.
+
+    Legacy callers can declare a right/bottom overhang; that remains clipped
+    exactly as before. Invalid origin, aspect ratio, input or response is not
+    a measured negative. Only the response map of this call is retained.
+    """
+    if mode not in MATCH_MODES or not math.isfinite(template_scale) or template_scale <= 0:
+        raise ValueError("Invalid strict scan configuration")
+    if reference_size is not None and min(reference_size) <= 0:
+        raise ValueError("Invalid reference size")
+    if region is not None and (min(region[:2]) < 0 or min(region[2:]) <= 0):
+        raise ValueError("Invalid search region")
+    if not _strict_image_pair_valid(screen, template):
+        return None, "invalid_image"
+    if reference_size is not None:
+        sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+        if abs(sx - sy) > 0.02:
+            return None, "viewport_mismatch"
+    try:
+        prepared = _template_search(screen, template, region, reference_size, template_scale)
+        if prepared is None:
+            return None, "no_search_area"
+        search, template, offset_x, offset_y = prepared
+        height, width = template.shape[:2]
+        if mode != MATCH_MODE_RAW:
+            search = _prepare(search, mode)
+            template = _prepare(template, mode)
+        pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
+        if not np.any(np.ptp(pixels, axis=0)):
+            return None, "uninformative_template"
+        response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+    except cv2.error:
+        return None, "invalid_image"
+    if response.size == 0 or not np.isfinite(response).all():
+        return None, "invalid_response"
+    return (response, offset_x, offset_y, width, height), None
+
+
+def scan_unique_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> CandidateScan:
+    """Read-only single-target scan using the existing scoring representation.
+
+    A constant template has no identifying information. Two non-overlapping
+    above-threshold peaks are ambiguous even if one is slightly better.
+    The legacy matcher and repeated-target APIs retain their existing semantics.
+    """
+    _note_match_entry("scan_unique_template")
+    if not math.isfinite(threshold) or not -1 <= threshold <= 1:
+        raise ValueError("Invalid unique-template threshold")
+    prepared, rejection = _strict_scan_response(
+        screen, template, region, reference_size, template_scale, mode,
+    )
+    if prepared is None:
+        return CandidateScan(None, rejection=rejection)
+    response, offset_x, offset_y, width, height = prepared
+
+    def result(score: float, location: tuple[int, int]) -> Match:
+        return Match(
+            (offset_x + location[0] + width // 2, offset_y + location[1] + height // 2),
+            float(score), float(template_scale),
+        )
+
+    _, score, _, location = cv2.minMaxLoc(response)
+    best = result(score, (int(location[0]), int(location[1])))
+    if best.score < threshold:
+        return CandidateScan(best)
+    # Exclude candidates overlapping the winning rectangle. This treats
+    # adjacent independent copies as distinct, rather than discarding a fixed
+    # radius that could hide another actual control.
+    x, y = location
+    response[max(0, y - height + 1):y + height,
+             max(0, x - width + 1):x + width] = -np.inf
+    _, second_score, _, second_location = cv2.minMaxLoc(response)
+    if np.isfinite(second_score) and second_score >= threshold:
+        return CandidateScan(
+            best, result(second_score, (int(second_location[0]), int(second_location[1]))),
+            "multiple_peaks",
+        )
+    return CandidateScan(best)
+
+
+@dataclass(frozen=True)
+class RepeatedScan:
+    """Measured ordered candidates or a rejection, never an assumed empty list."""
+    matches: tuple[Match, ...] = ()
+    rejection: str | None = None
+
+
+def scan_repeated_templates(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    min_gap: int = 40,
+    max_matches: int = 128,
+    mode: str = MATCH_MODE_RAW,
+) -> RepeatedScan:
+    """Strict multi-target equivalent of the existing square suppression scan.
+
+    The caller still owns row ordering, identity and enabled-state predicates.
+    Invalid data or exhausted candidate budget cannot mean "nothing left".
+    """
+    _note_match_entry("scan_repeated_templates")
+    if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
+        raise ValueError("Invalid repeated-template scan contract")
+    prepared, rejection = _strict_scan_response(
+        screen, template, region, reference_size, 1.0, mode,
+    )
+    if prepared is None:
+        return RepeatedScan(rejection=rejection)
+    work, offset_x, offset_y, width, height = prepared
+    scale_x = 1.0 if reference_size is None else screen.shape[1] / reference_size[0]
+    gap = max(1, round(min_gap * scale_x))
+    found: list[Match] = []
+    while True:
+        _, score, _, (column, row) = cv2.minMaxLoc(work)
+        if not math.isfinite(score) or score < threshold:
+            return RepeatedScan(tuple(found))
+        if len(found) >= max_matches:
+            return RepeatedScan(rejection="candidate_budget")
+        found.append(Match(
+            (offset_x + column + width // 2, offset_y + row + height // 2),
+            float(score),
+        ))
+        work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
+
+
+def measure_template_score(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+) -> float | None:
+    """Measure similarity for downstream classification, never return a click point.
+
+    A low finite score is meaningful; missing or nonfinite measurement is not.
+    Repeated peaks are valid for max-score classification, not unique location.
+    The caller owns its existing representation-specific classification thresholds.
+    """
+    _note_match_entry("measure_template_score")
+    match = find_best_template(
+        screen, template, region=region, reference_size=reference_size, mode=mode,
+    )
+    return float(match.score) if match is not None and math.isfinite(match.score) else None
 
 
 def find_template(
@@ -553,6 +942,7 @@ def find_template(
     mode: str = MATCH_MODE_RAW,
 ) -> Optional[Match]:
     """Find a template when its highest score reaches ``threshold``."""
+    _note_match_entry("find_template")
     best = find_best_template(
         screen,
         template,
@@ -560,9 +950,73 @@ def find_template(
         reference_size=reference_size,
         mode=mode,
     )
-    if best is None or best.score < threshold:
+    observer = _DIRECT_MATCH_OBSERVER.get()
+    if observer is not None:
+        caller = sys._getframe(1)
+        name = (f"direct:{caller.f_globals.get('__name__', '')}:"
+                f"{caller.f_code.co_name}:{caller.f_lineno}")
+        _notify_match_observer(observer, name, screen, template, threshold, region,
+                               reference_size, mode, best)
+    if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     return best
+
+
+class InvalidVisualMeasurement(RuntimeError):
+    """A measurement is unavailable, not evidence that a target is absent."""
+
+
+def scan_competing_templates(
+    search: np.ndarray,
+    templates: tuple[np.ndarray, ...],
+    threshold: float,
+    *,
+    suppression_radius: tuple[int, int],
+) -> list[tuple[tuple[int, int], tuple[float, ...]]]:
+    """Compare classes at the same top-left origin, then enumerate distinct peaks.
+
+    Coordinates are relative to the supplied search patch, not click points.
+    Only origins valid for every template participate. Unlike separate maxima,
+    each returned score vector refers to one candidate location. Response maps
+    are temporary and never cached. Callers retain their own class margin,
+    geometry, foreground and action authorization contracts.
+    """
+    _note_match_entry("scan_competing_templates")
+    rx, ry = suppression_radius
+    if len(templates) < 2 or not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("Invalid competing-template policy")
+    if min(rx, ry) < 1:
+        raise ValueError("Invalid suppression radius")
+    responses: list[np.ndarray] = []
+    for template in templates:
+        if (search.ndim != template.ndim or template.size == 0 or
+                search.shape[0] < template.shape[0] or search.shape[1] < template.shape[1]):
+            raise InvalidVisualMeasurement("No common template search area")
+        try:
+            response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+        except cv2.error as error:
+            raise InvalidVisualMeasurement("Competing-template measurement failed") from error
+        if not np.isfinite(response).all():
+            # A missing competing score cannot be treated as a losing class,
+            # and an invalid response is not an empty shelf.
+            raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
+        responses.append(response)
+    height = min(response.shape[0] for response in responses)
+    width = min(response.shape[1] for response in responses)
+    responses = [response[:height, :width] for response in responses]
+    combined = responses[0].copy()
+    for response in responses[1:]:
+        np.maximum(combined, response, out=combined)
+    peaks: list[tuple[tuple[int, int], tuple[float, ...]]] = []
+    while True:
+        _, score, _, location = cv2.minMaxLoc(combined)
+        if score < threshold:
+            break
+        left, top = int(location[0]), int(location[1])
+        peaks.append(((left, top), tuple(float(r[top, left]) for r in responses)))
+        combined[max(0, top - ry):min(height, top + ry),
+                 max(0, left - rx):min(width, left + rx)] = -1.0
+    return peaks
 
 
 def find_all_templates(
@@ -584,6 +1038,7 @@ def find_all_templates(
     候选会被丢掉，避免同一个按钮被沿边缘重复报出来。取值应当**小于两个真实
     实例的间距、大于模板自身尺寸**，否则会把相邻的两个真实实例误当同一个。
     """
+    _note_match_entry("find_all_templates")
     if reference_size is not None:
         scale_x = screen.shape[1] / reference_size[0]
         scale_y = screen.shape[0] / reference_size[1]
@@ -623,7 +1078,7 @@ def find_all_templates(
     found: list[Match] = []
     while True:
         _, score, _, location = cv2.minMaxLoc(work)
-        if score < threshold:
+        if not math.isfinite(score) or score < threshold:
             break
         column, row = location
         found.append(

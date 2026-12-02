@@ -109,11 +109,13 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import (
+    InvalidVisualMeasurement,
     Match,
-    find_all_templates,
     load_template,
-    locate_with_fallback,
+    scan_repeated_templates,
 )
+from auto_game_unified.core.vision_session import NativeGroupReading, read_profile_group
+from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -126,7 +128,7 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -219,7 +221,6 @@ class PetAdoptionTemplates:
     confirm_title_v2: np.ndarray
     confirm_question_v2: np.ndarray
     evidence: object = None
-    pc: bool = False
 
 
 def build_pet_adoption_templates(template_root: Path) -> PetAdoptionTemplates:
@@ -253,7 +254,6 @@ def build_pet_adoption_templates(template_root: Path) -> PetAdoptionTemplates:
         confirm_title_v2=one("confirm_title_v2"),
         confirm_question_v2=one("confirm_question_v2"),
         evidence=build_pet_adoption_evidence(folder),
-        pc=is_pc(template_root),
     )
 
 
@@ -304,31 +304,16 @@ class PetAdoptionStateMachine:
 
     # ---- 视觉判据 ----
 
-    def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+    def _read_atom(self, screen: np.ndarray, name: str) -> NativeGroupReading:
         atom = self.templates.evidence.atom(name)
+        templates = (getattr(self.templates, name), *(
+            getattr(self.templates, Path(relative).stem)
+            for relative in atom.alt_template_paths
+        ))
+        return read_profile_group(screen, atom, templates)
 
-        def probe(template: np.ndarray) -> Optional[Match]:
-            return locate_with_fallback(
-                name,
-                screen,
-                template,
-                atom.threshold,
-                region=atom.region,
-                reference_size=atom.reference_size,
-                mode=atom.match_mode,
-            )
-
-        match = probe(getattr(self.templates, name))
-        if match is not None:
-            return match
-        # 同一控件的第二长相（2026-11-23 弹窗改版）：声明在证据层、图装在模板层。
-        # 原样先走，没过阈才补候选 ⇒ 老帧判定逐字节不变；候选名取不到就当场炸，
-        # 不许静默降级成「认不出」。
-        for relative in atom.alt_template_paths:
-            candidate = probe(getattr(self.templates, Path(relative).stem))
-            if candidate is not None:
-                return candidate
-        return None
+    def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+        return self._read_atom(screen, name).candidate
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)
@@ -341,14 +326,17 @@ class PetAdoptionStateMachine:
 
     def observe_page(self, screen: np.ndarray) -> Optional[PetAdoptionState]:
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        truths = {key: self._read_atom(screen, key).truth for key in profile.page_atom_keys()}
         for page_key, state in _PAGE_STATES:
-            if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
+            if profile.page(page_key).evaluate_strict(truths) is EvidenceState.SAFE:
                 return state
         return None
 
     def _at_shop_bottom(self, screen: np.ndarray) -> bool:
-        return self._locate(screen, "shop_supplies_section") is not None
+        reading = self._read_atom(screen, "shop_supplies_section")
+        if reading.truth is EvidenceTruth.UNKNOWN:
+            raise UnrecognizedScreen("宠物用品区判据未知，停止并留证")
+        return reading.truth is EvidenceTruth.PRESENT
 
     def _cooldowns(self, screen: np.ndarray) -> list[Match]:
         return cooldown_rows(
@@ -412,9 +400,12 @@ class PetAdoptionStateMachine:
         * 其余组合（只中一条 / 一条都不中）⇒ 证据互相矛盾，安全停止留证。
         """
 
-        free_text = self._locate(screen, "free_adopt_text")
-        free_hint = self._locate(screen, "free_adopt_hint")
-        paid = self._locate(screen, "paid_ticket_icon")
+        text_reading = self._read_atom(screen, "free_adopt_text")
+        hint_reading = self._read_atom(screen, "free_adopt_hint")
+        paid_reading = self._read_atom(screen, "paid_ticket_icon")
+        free_text = text_reading.candidate
+        free_hint = hint_reading.candidate
+        paid = paid_reading.candidate
 
         if free_text is not None and free_hint is not None:
             self.adopt_checked = True
@@ -428,7 +419,11 @@ class PetAdoptionStateMachine:
                     f"@{free_hint.center} ⇒ 点免费领养，不消耗任何券"
                 ),
             )
-        if free_text is None and free_hint is None and paid is not None:
+        if (
+            text_reading.truth is EvidenceTruth.ABSENT
+            and hint_reading.truth is EvidenceTruth.ABSENT
+            and paid is not None
+        ):
             close = self._required(screen, "adopt_modal_close")
             self.adopt_checked = True
             return self._action(
@@ -537,14 +532,18 @@ class PetAdoptionStateMachine:
         height, width = screen.shape[:2]
         for key, label, atom in wanted:
             evidence = self.templates.evidence.atom(atom)
-            for name_match in find_all_templates(
+            scan = scan_repeated_templates(
                 screen,
                 getattr(self.templates, atom),
                 evidence.threshold,
                 region=evidence.region,
                 reference_size=self._REFERENCE_SIZE,
                 min_gap=SHOP_ROW_TOLERANCE,
-            ):
+                max_matches=1 if key == "food" else 2,
+            )
+            if scan.rejection is not None:
+                raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")
+            for name_match in scan.matches:
                 if any(
                     abs(name_match.center[1] - row.center[1]) < SHOP_ROW_TOLERANCE
                     for row in cooldowns
@@ -638,7 +637,10 @@ class PetAdoptionStateMachine:
             PetAdoptionState.SHOP: self._at_shop,
             PetAdoptionState.PURCHASE: self._at_purchase,
         }[page]
-        return handler(screen)
+        try:
+            return handler(screen)
+        except InvalidVisualMeasurement as error:
+            raise UnrecognizedScreen(f"宠物用品判据未知，停止并留证：{error}") from error
 
     def preview(self, screen: np.ndarray):
         """两帧稳定确认的试算入口：算完把业务进度原样还回去。"""

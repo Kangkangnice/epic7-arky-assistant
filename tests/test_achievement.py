@@ -379,3 +379,11 @@ class SharedAchievementTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_unknown_claim_color_never_skips_category():
+    machine = AchievementStateMachine(build_achievement_templates(TemplateDir(TEMPLATES, "pc")))
+    screen = load("page_grey_pc_live_20261108")
+    with mock.patch("auto_game_unified.games.epic7.achievement.claim_all_green_ratio", return_value=None):
+        with unittest.TestCase().assertRaisesRegex(UnrecognizedScreen, "颜色判据未知"):
+            machine.next_action(screen)
+    assert machine.completed_cycles == 0 and machine._switches == 0

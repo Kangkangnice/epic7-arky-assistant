@@ -668,9 +668,8 @@ def find_world_boss_skip(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    shared_only: bool = False,
 ) -> Optional[Match]:
-    """在战斗画面右上角找「跳过 」。命中返回 Match（中心即点击点），否则 None。"""
+    """共享「跳过」视觉与文字证据（两端同一份模板与阈值）。"""
     match = find_template(
         screen,
         template,
@@ -678,7 +677,7 @@ def find_world_boss_skip(
         region=BATTLE_SKIP_REGION,
         reference_size=reference_size,
     )
-    if match is None and shared_only:
+    if match is None:
         return confirm_text_template(
             screen, template, BATTLE_SKIP_REGION, "跳过", reference_size
         )
@@ -690,7 +689,6 @@ def world_boss_battle_visible(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    shared_only: bool = False,
 ) -> bool:
     """这一帧是不是「世界首领战的战斗画面」。
 
@@ -705,7 +703,7 @@ def world_boss_battle_visible(
     if battle_scene_visible(screen):
         return True
     return find_world_boss_skip(
-        screen, template, reference_size=reference_size, shared_only=shared_only
+        screen, template, reference_size=reference_size
     ) is not None
 
 @dataclass(frozen=True)
@@ -753,13 +751,11 @@ class WorldBossTemplates:
     digits: dict
     threshold: float = 0.80
     evidence: object = None
-    shared_only: bool = False
     knights_entry: np.ndarray | None = None
 
 
 def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
     template_root = template_dir.parent
-    shared_only = bool(getattr(template_dir, "shared_only", False))
 
     def load(name: str) -> np.ndarray:
         return load_template(str(template_dir / f"{name}.png"))
@@ -782,10 +778,8 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
         **asdict(load_stamina_templates(template_root / "story")),
         digits=load_select_team_digits(template_dir),
         evidence=build_world_boss_evidence(template_dir),
-        shared_only=shared_only,
         knights_entry=(
             load_template(str(template_root / "navigation" / "worldboss_entry.png"))
-            if shared_only else None
         ),
     )
 
@@ -941,7 +935,7 @@ class WorldBossStateMachine:
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
-        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+        if match is None and name in SHARED_TEXT_ANCHORS:
             return confirm_text_template(
                 screen, template, self._REGIONS[name],
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
@@ -951,7 +945,7 @@ class WorldBossStateMachine:
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
         return world_boss_battle_visible(
-            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+            screen, self.templates.battle_skip
         )
 
     def observe_page(self, screen: np.ndarray) -> Optional[WorldBossState]:
@@ -987,9 +981,8 @@ class WorldBossStateMachine:
     def at_knights_home(self, screen: np.ndarray) -> bool:
         """这一帧是不是**骑士团主页**（导航链的中间站，不是本路线的业务页）。
 
-        判据就是 ``evidence/world_boss.py`` 的 ``world_boss.knights_home`` 页面组合
-        （``knights_title``）—— 与导航层认这一页用的是同一条。全库 226 张实测
-        只命中 4 张，全部是骑士团主页本身（本路线 2 张 + 骑士团捐赠 2 张），零误命中。
+        正常装配使用共享世界首领战入口图标，避免只凭被遮住的骑士团标题接力。
+        无入口模板的历史注入对象保留原标题画像判据。
 
         它不进 ``observe_page``：那一页没有「世界首领战要做什么」的决策，
         只有接力用得上（停在这一页就跳过「回大厅 → 进骑士团」那两级）。
@@ -1083,7 +1076,7 @@ class WorldBossStateMachine:
         # 交给监督去点（``allowed_action``），而不是在观察函数里直接点 ——
         # 监督有「点 4 次没进展就算失败」的有界重试账本，观察函数没有。
         skip = find_world_boss_skip(
-            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+            screen, self.templates.battle_skip
         )
         return BattleObservation(
             pre_battle_visible=self._locate(screen, "team_select_title") is not None,

@@ -299,7 +299,7 @@ def _pc_machine(backend: str):
     return WorldBossStateMachine(root / "world_boss", initial_state=WorldBossState.HOME)
 
 
-def test_pc_overrides_make_the_whole_route_recognizable():
+def test_shared_semantic_policy_recognizes_historical_pc_pages():
     """PC 专属图就位后，PC 实跑的每一页都要判回它自己那一页。
 
     这四张是 2026-11-03 实跑现场帧（不是按矩形裁的），分别对应挡路的那一颗锚点：
@@ -343,22 +343,20 @@ def test_pc_battle_page_is_recognized_and_the_story_page_is_not():
         )
 
 
-def test_shared_templates_cannot_recognize_the_pc_frames():
-    """反向锁定：**共享图（模拟器那一套）认不出 PC 帧**，这正是要补 PC 图的原因。
-
-    没有这一条，将来谁把 ``pc/`` 里的图删了，上面的用例会红、但没人知道为什么；
-    有了它，「删掉 PC 图 ⇒ 退回共享图 ⇒ 整条路线在 PC 上进不去」这条因果就是自证的。
-    """
-
-    machine = _pc_machine("emulator")
-
-    for name in PC_FIXTURES:
-        assert machine.observe_page(_screen(name)) is None, (
-            f"{name}: 共享图居然认出了 PC 帧 —— 说明这张 PC 图是多余的，"
-            "或者共享图被换成了 PC 图"
-        )
-    assert not machine.at_knights_home(_screen("knights_home_pc_live_20261103"))
-    assert not machine.battle_visible(_screen("battle_pc_live_20261103"))
+def test_identical_world_boss_evidence_under_both_route_assemblies():
+    """Historical PC frames must no longer require a platform selector."""
+    for backend in ("emulator", "pc"):
+        machine = _pc_machine(backend)
+        for name, expected in PC_FIXTURES.items():
+            assert machine.observe_page(_screen(name)) is expected, (backend, name)
+        for name in ("knights_home", "knights_home_after_popup", "knights_home_pc_live_20261103"):
+            assert machine.at_knights_home(_screen(name)), (backend, name)
+        for name in ("knights_signin_popup", "knights_signin_popup_pc_live_20261108", "gift_support_popup"):
+            assert not machine.at_knights_home(_screen(name)), (backend, name)
+        assert machine.battle_visible(_screen("battle_pc_live_20261103"))
+        assert not machine.battle_visible(_screen("battle_skill_anim"))
+        assert machine.observe_page(_screen("level_reward")) is WorldBossState.LEVEL_REWARD
+        assert machine.observe_page(_screen("stamina_popup")) is None
 
 
 def test_shared_pc_route_recognizes_business_pages_and_rejects_covered_titles(monkeypatch):

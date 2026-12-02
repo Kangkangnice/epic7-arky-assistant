@@ -76,6 +76,7 @@ from pathlib import Path
 
 from auto_game_unified.core.matcher import MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -231,6 +232,14 @@ def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             # 口径逐锚点声明；表里没写的走原样比（与 `thresholds.get(...)` 同一套写法）。
             match_mode=MATCH_MODES.get(name, MATCH_MODE_RAW),
+            visual_kind=(
+                VisualKind.WHITE_GLYPH if name == "battle_failed"
+                else VisualKind.TEXT if name in (
+                    "season_tower_title", "home_enter", "reset_confirm_title", "floor_select_team",
+                    "team_battle_start", "prepare_title", "card_decide", "card_hint",
+                    "result_clear", "conquer_title",
+                ) else VisualKind.NATIVE
+            ),
         )
         for name in _TEMPLATE_NAMES
     }
@@ -249,6 +258,7 @@ def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
         threshold=thresholds["auto_off"],
         reference_size=REFERENCE_SIZE,
         match_mode=MATCH_MODES["auto_off"],
+        visual_kind=VisualKind.WHITE_GLYPH,
     )
     return EvidenceProfile(
         atoms=atoms,

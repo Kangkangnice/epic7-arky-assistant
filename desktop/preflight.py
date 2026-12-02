@@ -17,6 +17,7 @@ from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import (
     TemplateDir,
     resolve_template_dir,
+    validate_production_resources,
 )
 
 
@@ -70,6 +71,7 @@ def template_root_for_backend(
     template_root: Path, window_backend: str
 ) -> Path | TemplateDir:
     """复检和实跑使用同一共享素材策略，PC 保留后端身份。"""
+    validate_production_resources(Path(template_root))
     if window_backend == "pc":
         return resolve_template_dir(template_root, window_backend)
     return template_root

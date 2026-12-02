@@ -1,0 +1,418 @@
+import cv2
+import numpy as np
+import pytest
+
+from auto_game_unified.core import matcher
+from auto_game_unified.core.vision_session import (
+    Anchor, RepresentationRule, ViewportProfile, VisionSession, VisualKind, calibrate,
+)
+
+
+def _scene(scale=1.0):
+    rng = np.random.default_rng(37)
+    screen = rng.integers(0, 256, (160, 220, 3), dtype=np.uint8)
+    anchors = []
+    for x, y in ((10, 10), (120, 80)):
+        template = rng.integers(0, 256, (40, 55, 3), dtype=np.uint8)
+        resized = cv2.resize(
+            template, (round(55 * scale), round(40 * scale)),
+            interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC,
+        )
+        h, w = resized.shape[:2]
+        screen[y:y + h, x:x + w] = resized
+        anchors.append(Anchor(template, (x - 4, y - 4, 67, 52), 0.95, (220, 160)))
+    return screen, tuple(anchors)
+
+
+def test_calibration_uses_two_independent_anchors():
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    assert profile.scale == pytest.approx(0.97)
+    assert profile.anchor_count == 2
+    assert calibrate(screen, anchors[:1]) is None
+    assert calibrate(screen, (anchors[0], anchors[0])) is None
+
+
+def test_native_fast_path_is_backend_independent(monkeypatch):
+    screen, anchors = _scene()
+    session = VisionSession()
+    for backend in ("pc", "emulator"):
+        monkeypatch.setattr(matcher, "ACTIVE_BACKEND", backend)
+        observed = session.observe(screen, anchors[0], VisualKind.TEXT)
+        assert observed.candidate is not None
+        assert observed.candidate.center == (37, 30)
+        assert observed.strategy == "native"
+        assert len(observed.attempts) == 1
+
+
+def test_unknown_category_and_uncalibrated_are_not_automatically_enabled():
+    screen, anchors = _scene(0.97)
+    assert VisionSession().observe(screen, anchors[0], VisualKind.TEXT).rejection == "category_not_approved"
+    session = VisionSession(approved_kinds=frozenset({VisualKind.TEXT}))
+    assert session.observe(screen, anchors[0], VisualKind.TEXT).rejection == "uncalibrated"
+
+
+def test_calibrated_icon_candidate_preserves_threshold():
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+    observation = session.observe(screen, anchors[0], VisualKind.ICON)
+    assert observation.candidate is not None
+    assert observation.candidate.score >= anchors[0].threshold
+    assert observation.candidate.scale == 0.97
+    assert observation.rejection is None
+    assert all(a.mode == anchors[0].mode for a in observation.attempts)
+
+
+def test_conflicting_candidate_positions_are_rejected(monkeypatch):
+    screen, anchors = _scene()
+    profile = ViewportProfile((220, 160), 1.0, (0.99, 1.0, 1.01), 2)
+    session = VisionSession(
+        profile, frozenset({VisualKind.TEXT}),
+        representation_rules=(RepresentationRule(VisualKind.TEXT, 0.96, "synthetic-conflict"),),
+    )
+    def locate(*args, mode, template_scale, **kwargs):
+        if mode == matcher.MATCH_MODE_RAW and template_scale == 1.0:
+            return matcher.CandidateScan(matcher.Match((30, 30), 0.80, 1.0))
+        center = (30, 30) if mode == matcher.MATCH_MODE_RAW else (65, 30)
+        return matcher.CandidateScan(matcher.Match(center, 0.97, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    result = session.observe(screen, anchors[0], VisualKind.TEXT)
+    assert result.candidate is None
+    assert result.rejection == "candidate_conflict"
+
+
+def test_calibration_disagreement_returns_unknown(monkeypatch):
+    screen, anchors = _scene()
+    def locate(_screen, template, _threshold, *, mode, template_scale, **kwargs):
+        target = 0.97 if template is anchors[0].template else 1.03
+        return matcher.CandidateScan(matcher.Match((30, 30), 0.99 if target == template_scale else 0.50, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    assert calibrate(screen, anchors) is None
+
+
+def test_sessions_do_not_share_approval_or_calibration():
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    approved = VisionSession(profile, frozenset({VisualKind.ICON}))
+    unapproved = VisionSession(profile)
+    assert approved.observe(screen, anchors[0], VisualKind.ICON).candidate is not None
+    assert unapproved.observe(screen, anchors[0], VisualKind.ICON).candidate is None
+    assert approved.observe(screen, anchors[0], VisualKind.ICON).candidate is not None
+
+
+def test_two_distinct_identical_targets_are_unknown():
+    rng = np.random.default_rng(11)
+    template = rng.integers(0, 256, (20, 24, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 120, 3), dtype=np.uint8)
+    screen[10:30, 10:34] = template
+    screen[45:65, 70:94] = template
+    anchor = Anchor(template, (0, 0, 120, 80), 0.95, (120, 80))
+    result = VisionSession().observe(screen, anchor)
+    assert result.candidate is None
+    assert result.rejection == "multiple_peaks"
+    assert result.attempts[0].alternative is not None
+    assert result.attempts[0].match is not None
+
+
+@pytest.mark.parametrize("mode", (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK,
+                                  matcher.MATCH_MODE_SMOOTH))
+def test_constant_template_does_not_produce_false_perfect_match(mode):
+    screen = np.zeros((40, 60, 3), dtype=np.uint8)
+    template = np.full((10, 10, 3), 255, dtype=np.uint8)
+    anchor = Anchor(template, (0, 0, 60, 40), 0.90, (60, 40), mode)
+    result = VisionSession().observe(screen, anchor)
+    assert result.candidate is None
+    assert result.rejection == "uninformative_template"
+
+
+def test_unique_scan_uses_same_roi_scale_and_score_as_legacy_match():
+    screen, anchors = _scene(0.97)
+    anchor = anchors[0]
+    scan = matcher.scan_unique_template(
+        screen, anchor.template, anchor.threshold, anchor.region,
+        anchor.reference_size, mode=anchor.mode, template_scale=0.97,
+    )
+    legacy = matcher.find_best_template(
+        screen, anchor.template, anchor.region, anchor.reference_size,
+        mode=anchor.mode, template_scale=0.97,
+    )
+    assert scan.rejection is None
+    assert scan.best == legacy
+
+
+def test_session_preserves_existing_edge_clipped_roi():
+    screen, anchors = _scene()
+    original = anchors[1]
+    clipped = Anchor(original.template, (116, 76, 120, 100),
+                     original.threshold, original.reference_size)
+    expected = matcher.find_best_template(
+        screen, clipped.template, clipped.region, clipped.reference_size,
+    )
+    observation = VisionSession().observe(screen, clipped)
+    assert observation.candidate == expected
+
+
+def test_calibration_records_geometry_and_independent_scale_evidence():
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    assert profile.frame_size == (220, 160)
+    assert profile.anchor_scales == (0.97, 0.97)
+    # Identical artwork in different locations is not independent evidence.
+    from dataclasses import replace
+    duplicate = replace(anchors[1], template=anchors[0].template)
+    assert calibrate(screen, (anchors[0], duplicate)) is None
+
+
+def test_calibrated_fallback_refuses_changed_viewport(monkeypatch):
+    screen, anchors = _scene(0.97)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+    changed = cv2.resize(screen, (440, 320), interpolation=cv2.INTER_LINEAR)
+    def locate(*args, **kwargs):
+        return matcher.CandidateScan(matcher.Match((30, 30), 0.70))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    result = session.observe(changed, anchors[0], VisualKind.ICON)
+    assert result.candidate is None
+    assert result.rejection == "viewport_changed"
+    assert len(result.attempts) == 1
+
+
+def test_calibration_rejects_scale_hypotheses_with_different_positions(monkeypatch):
+    screen, anchors = _scene()
+    def locate(*args, template_scale, **kwargs):
+        center = (30, 30) if template_scale == 1.0 else (60, 30)
+        return matcher.CandidateScan(matcher.Match(center, 0.98, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    assert calibrate(screen, anchors) is None
+
+
+def test_calibration_uses_common_accepted_scale_not_identical_peak(monkeypatch):
+    screen, anchors = _scene()
+    def locate(_screen, template, _threshold, *, mode, template_scale, **kwargs):
+        first = template is anchors[0].template
+        scores = {1.0: 0.99 if first else 0.96, 1.02: 0.40 if first else 0.99}
+        return matcher.CandidateScan(matcher.Match(
+            (30, 30), scores.get(template_scale, 0.50), template_scale,
+        ))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    assert profile.scale == 1.0
+    assert profile.common_scales == (1.0,)
+    assert profile.anchor_scales == (1.0, 1.0)
+    assert profile.anchor_peak_scales == (1.0, 1.02)
+
+
+def test_repeated_presence_is_distinct_from_single_click_candidate():
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    rng = np.random.default_rng(61)
+    template = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (70, 110, 3), dtype=np.uint8)
+    screen[4:22, 8:30] = template
+    screen[40:58, 75:97] = template
+    anchor = Anchor(template, (0, 0, 110, 70), 0.95, (110, 70))
+    session = VisionSession()
+    assert session.observe(screen, anchor).candidate is None
+    presence = session.observe_presence(screen, anchor)
+    assert presence.truth is EvidenceTruth.PRESENT
+    assert presence.attempt.rejection == "multiple_peaks"
+    assert presence.attempt.alternative is not None
+    assert not hasattr(presence, "candidate")
+    single = session.read_native_atom(screen, anchor)
+    repeated = session.read_native_atom(screen, anchor, cardinality="repeated")
+    assert single.truth is EvidenceTruth.UNKNOWN and single.candidate is None
+    assert repeated.truth is EvidenceTruth.PRESENT and repeated.candidate is None
+
+def test_measured_session_does_not_search_unshared_peak_or_neighbor():
+    screen, anchors = _scene(0.97)
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0, 0.99), 2, (220, 160),
+        anchor_scales=(1.0, 1.0), anchor_peak_scales=(1.0, 0.97),
+        common_scales=(1.0,),
+    )
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+    result = session.observe(screen, anchors[0], VisualKind.ICON)
+    assert result.candidate is None
+    assert {attempt.scale for attempt in result.attempts} == {1.0}
+
+def test_text_category_requires_separate_representation_threshold(monkeypatch):
+    screen, anchors = _scene()
+    anchor = anchors[0]
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0,), 2, (220, 160), common_scales=(1.0,),
+    )
+    calls = []
+
+    def scan(_screen, _template, threshold, *, mode, template_scale, **kwargs):
+        calls.append((mode, threshold, template_scale))
+        score = 0.80 if mode == matcher.MATCH_MODE_RAW else 0.97
+        return matcher.CandidateScan(matcher.Match((30, 30), score, template_scale))
+
+    monkeypatch.setattr(matcher, "scan_unique_template", scan)
+    kinds = frozenset({VisualKind.TEXT})
+    assert VisionSession(profile, kinds).observe(screen, anchor, VisualKind.TEXT).candidate is None
+    assert calls == [(matcher.MATCH_MODE_RAW, 0.95, 1.0)]
+    calls.clear()
+    session = VisionSession(profile, kinds, representation_rules=(
+        RepresentationRule(VisualKind.TEXT, 0.98, "synthetic-separate-threshold"),
+    ))
+    result = session.observe(screen, anchor, VisualKind.TEXT)
+    assert result.candidate is None
+    assert result.attempts[-1].threshold == 0.98
+    assert calls == [(matcher.MATCH_MODE_RAW, 0.95, 1.0),
+                     (matcher.MATCH_MODE_SMOOTH, 0.98, 1.0)]
+    session = VisionSession(profile, kinds, representation_rules=(
+        RepresentationRule(VisualKind.TEXT, 0.96, "synthetic-positive"),
+    ))
+    result = session.observe(screen, anchor, VisualKind.TEXT)
+    assert result.candidate is not None
+    assert result.strategy == matcher.MATCH_MODE_SMOOTH
+
+
+def test_representation_rule_requires_provenance_and_never_switches_white_mask(monkeypatch):
+    from dataclasses import replace
+
+    with pytest.raises(ValueError, match="evidence"):
+        RepresentationRule(VisualKind.TEXT, 0.96, "")
+    with pytest.raises(ValueError, match="raw text"):
+        RepresentationRule(VisualKind.WHITE_GLYPH, 0.96, "test")
+    rule = RepresentationRule(VisualKind.TEXT, 0.96, "test")
+    with pytest.raises(ValueError, match="unapproved"):
+        VisionSession(representation_rules=(rule,))
+    screen, anchors = _scene()
+    profile = ViewportProfile(
+        (220, 160), 1.0, (1.0,), 2, (220, 160), common_scales=(1.0,),
+    )
+    session = VisionSession(
+        profile, frozenset({VisualKind.TEXT}), representation_rules=(rule,),
+    )
+    monkeypatch.setattr(matcher, "scan_unique_template", lambda *a, **kw:
+                        matcher.CandidateScan(matcher.Match((30, 30), 0.80)))
+    result = session.observe(
+        screen, replace(anchors[0], mode=matcher.MATCH_MODE_WHITE_MASK), VisualKind.TEXT,
+    )
+    assert result.candidate is None
+    assert {a.mode for a in result.attempts} == {matcher.MATCH_MODE_WHITE_MASK}
+
+
+def test_invalid_response_is_unknown_not_a_proven_absence(monkeypatch):
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    screen, anchors = _scene()
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *a, **kw:
+                        np.array([[float("nan"), 0.1]], dtype=np.float32))
+    session = VisionSession()
+    assert session.observe(screen, anchors[0]).rejection == "invalid_response"
+    assert session.observe_presence(screen, anchors[0]).truth is EvidenceTruth.UNKNOWN
+
+def test_strict_repeated_scan_preserves_legacy_order_and_fails_closed(monkeypatch):
+    rng = np.random.default_rng(55)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 150, 3), dtype=np.uint8)
+    screen[10:22, 10:24] = template
+    screen[65:77, 100:114] = template
+    legacy = matcher.find_all_templates(screen, template, 0.95, min_gap=20)
+    scan = matcher.scan_repeated_templates(screen, template, 0.95, min_gap=20)
+    assert scan.rejection is None and scan.matches == tuple(legacy)
+    capped = matcher.scan_repeated_templates(screen, template, 0.95, min_gap=20, max_matches=1)
+    assert capped.rejection == "candidate_budget" and not capped.matches
+    bad = matcher.scan_repeated_templates(screen, np.full_like(template, 255), 0.95)
+    assert bad.rejection == "uninformative_template" and not bad.matches
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *a, **kw:
+                        np.array([[float("nan"), 0.1]], dtype=np.float32))
+    invalid = matcher.scan_repeated_templates(screen, template, 0.95)
+    assert invalid.rejection == "invalid_response" and not invalid.matches
+
+def test_declared_category_dispatch_does_not_enable_state_or_repeated_candidates():
+    from dataclasses import replace
+    from auto_game_unified.core.visual_evidence import AtomEvidence
+
+    screen, anchors = _scene(0.97)
+    a = anchors[0]
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    session = VisionSession(profile, frozenset({VisualKind.ICON, VisualKind.STATE, VisualKind.NUMERIC}))
+    atom = AtomEvidence(
+        "unknown_name", "fake.png", a.region, a.threshold,
+        reference_size=a.reference_size, visual_kind=VisualKind.ICON,
+    )
+    assert session.observe_declared(screen, atom, a.template).candidate is not None
+    for kind in (VisualKind.STATE, VisualKind.NUMERIC, VisualKind.NATIVE):
+        assert session.observe_declared(
+            screen, replace(atom, visual_kind=kind), a.template,
+        ).candidate is None
+    assert session.observe_declared(
+        screen, replace(atom, cardinality="repeated"), a.template,
+    ).rejection == "repeated_target"
+    assert session.observe_declared(
+        screen, replace(atom, alt_template_paths=("other.png",)), a.template,
+    ).rejection == "variant_group_required"
+
+def test_native_group_preserves_primary_when_variants_agree_and_rejects_conflicts():
+    from auto_game_unified.core.vision_session import read_profile_group
+    from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
+
+    rng = np.random.default_rng(2026)
+    a = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 160, 3), dtype=np.uint8)
+    screen[10:28, 20:42] = a
+    atom = AtomEvidence("variant", "a.png", (0, 0, 160, 100), 0.95,
+                        reference_size=(160, 100), alt_template_paths=("b.png",))
+    same = read_profile_group(screen, atom, (a, a.copy()))
+    assert same.truth is EvidenceTruth.PRESENT and same.selected_index == 0
+    assert same.candidate.center == (31, 19)
+    primary = read_profile_group(screen, atom, (a, b))
+    assert primary.truth is EvidenceTruth.PRESENT and primary.selected_index == 0
+    secondary = read_profile_group(screen, atom, (b, a))
+    assert secondary.truth is EvidenceTruth.PRESENT and secondary.selected_index == 1
+    assert read_profile_group(screen, atom, (a, None)).truth is EvidenceTruth.UNKNOWN
+    assert read_profile_group(screen, atom, (a,)).rejection == "variant_count"
+    assert read_profile_group(screen, atom, (a, np.full_like(a, 255))).truth is EvidenceTruth.UNKNOWN
+    screen[60:78, 110:132] = b
+    conflict = read_profile_group(screen, atom, (a, b))
+    assert conflict.rejection == "variant_conflict" and conflict.candidate is None
+
+def test_strict_scans_reject_invalid_input_and_preserve_intentional_overhang():
+    rng = np.random.default_rng(31)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    screen[43:55, 62:76] = template
+    for image, ref, reason in (
+        (np.empty((0, 0, 3), dtype=np.uint8), (80, 60), "invalid_image"),
+        (np.zeros((60,), dtype=np.uint8), (80, 60), "invalid_image"),
+        (screen.astype(np.float64), (80, 60), "invalid_image"),
+        (screen[:, :, 0], (80, 60), "invalid_image"),
+        (screen, (80, 80), "viewport_mismatch"),
+    ):
+        assert matcher.scan_unique_template(image, template, 0.95, reference_size=ref).rejection == reason
+        assert matcher.scan_repeated_templates(image, template, 0.95, reference_size=ref).rejection == reason
+    kwargs = {"region": (50, 35, 40, 35), "reference_size": (80, 60)}
+    native = matcher.scan_unique_template(screen, template, 0.95, **kwargs)
+    repeated = matcher.scan_repeated_templates(screen, template, 0.95, **kwargs)
+    assert native.rejection is None and native.best.center == (69, 49)
+    assert repeated.rejection is None and repeated.matches[0].center == native.best.center
+
+
+def test_incomplete_fallback_measurement_cannot_authorize_another_candidate(monkeypatch):
+    screen, anchors = _scene()
+    profile = ViewportProfile((220, 160), 1.0, (0.99, 1.0, 1.01), 2)
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+
+    def scan(*args, mode, template_scale, **kwargs):
+        if template_scale == 1.01:
+            return matcher.CandidateScan(None, rejection="invalid_response")
+        return matcher.CandidateScan(matcher.Match((30, 30),
+            0.8 if template_scale == 1.0 else 0.98, template_scale))
+
+    monkeypatch.setattr(matcher, "scan_unique_template", scan)
+    result = session.observe(screen, anchors[0], VisualKind.ICON)
+    assert result.rejection == "incomplete_measurement"
+    assert result.candidate is None

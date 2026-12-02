@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.failure_history import FailureHistory
+from auto_game_unified.core.vision_session import VisionTracker
 
 
 class CaptureGuard(Protocol):
@@ -113,6 +114,7 @@ class Runtime:
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
         self._last_screen: np.ndarray | None = None
+        self.vision_tracker: VisionTracker | None = None
         # 全局弹窗守卫认出「这条弹窗意味着不能再继续」时写下的一句话。
         # 主循环读到它就把这一轮按 ``ResourceExhausted`` 正常收工。
         # 空串 = 没有阻断。
@@ -154,6 +156,8 @@ class Runtime:
             return screen
         started = self._monotonic()
         screen, paused = self._capture_guard(self, screen)
+        if self.vision_tracker is not None:
+            self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         self._last_screen = screen
         if paused:
             self._paused_seconds += self._monotonic() - started
@@ -162,6 +166,8 @@ class Runtime:
     def capture_unguarded(self) -> np.ndarray:
         self._stop_if_requested()
         screen = self._capture()
+        if self.vision_tracker is not None:
+            self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         if self.failure_history is not None:
             self.failure_history.observe(screen)
         self._last_screen = screen

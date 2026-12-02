@@ -22,6 +22,12 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 REPO = Path(SPECPATH).resolve().parent
 WORKSPACE = REPO.parent
 
+# Reject forbidden resources before PyInstaller collects the whole template tree.
+import sys
+sys.path.insert(0, str(WORKSPACE))
+from auto_game_unified.games.epic7.template_paths import validate_production_resources
+validate_production_resources(REPO / "games" / "epic7" / "templates")
+
 # ⚠️ Qt / Fluent 界面（2026-11-09 起是**唯一**界面）自带一套字体图标与样式资源，
 # PyInstaller 不会自动收进包 —— 少了它们的表现是「窗口能开，但所有图标都是空白」。
 _QFLUENT_DATAS = collect_data_files("qfluentwidgets")

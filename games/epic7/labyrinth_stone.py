@@ -319,7 +319,6 @@ class LabyrinthStoneTemplates:
     region_selected_box: np.ndarray
     # 「1 区域」下方那行绿色「✓完成探险」。**只是业务状态判据**，不进页面判据表。
     # PC 专属：图只放在 ``labyrinth_stone/pc/``，模拟器载入为 None。
-    region1_completed: np.ndarray | None
     battle_start_button: np.ndarray
     skip_button: np.ndarray
     morale_smiley: np.ndarray
@@ -384,7 +383,6 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         select_team_button=load("select_team_button"),
         region_row1_label=load("region_row1_label"),
         region_selected_box=load("region_selected_box"),
-        region1_completed=load_optional("region1_completed"),
         battle_start_button=load("battle_start_button"),
         skip_button=load("skip_button"),
         morale_smiley=load("morale_smiley"),
@@ -507,6 +505,8 @@ class LabyrinthStoneStateMachine:
             reference_size=atom.reference_size,
             mode=atom.match_mode,
         )
+        # ⚠️ 2026-12-02 试过推广到两端：`test_the_list_page_fix_is_pc_only` 立刻红 ——
+        # 这张 PC 列表图在模拟器装配下**必须认不出来**，所以补救只能留在 PC。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
             return confirm_text_template(screen, template, region, literal, atom.reference_size)
@@ -601,25 +601,25 @@ class LabyrinthStoneStateMachine:
         本来就不能点**，再去补「1 区域」模板或调阈值只会重复这一轮。
 
         判据两维缺一不可（第二维负责证伪）：
-        1. 第一行状态文字区里命中 ``region1_completed``（只裁绿勾 +「完成探险」）；
+        1. 第一行状态文字区里**精确读到**「完成探险」。原先用的是只裁绿勾 +
+           那四个字的模板，2026-12-01 随 ``pc/`` 清理删除 ⇒ 改成两端同一套精确文字，
+           搜索带按第一行标签的当帧位置现算（原图全库 520 帧扫描的余量记录保留在
+           ``docs/maintenance/labyrinth_stone.md``）；
         2. 它必须紧贴在 ``region_row1_label`` 下方 -- 真机 dx=+20 / dy=+36；
            第二行状态在 dy≈224，超出 ``REGION1_COMPLETED_MAX_DY`` 一律不认。
-
-        全库 520 帧扫描：3 张真·完成探险帧 1.0000，非目标页最高 0.2995
-        （阈值 0.80），「1 区域还可选」的模拟器详情页 0.2321。
         """
-        if self.templates.region1_completed is None and not self.templates.shared_only:
-            return False
         label = self._locate(screen, "region_row1_label")
         if label is None:
             return False
-        if self.templates.shared_only:
-            x, _, width, _ = REGIONS["region1_completed"]
-            row_y = round(label.center[1] * REFERENCE_SIZE[1] / screen.shape[0])
-            region = (x, row_y + 10, width, REGION1_COMPLETED_MAX_DY)
-            done = find_exact_text(screen, region, "完成探险", REFERENCE_SIZE)
-        else:
-            done = self._locate(screen, "region1_completed")
+        # 「完成探险」这张图原本只放在 ``pc/`` 下，2026-12-01 随 PC 素材清理删除。
+        # 现在**两端都读精确文字**：搜索带按第一行标签的当帧位置现算，不写死 ROI，
+        # 也不再有「PC 读文字、模拟器读图」这种按平台分叉的判据。
+        # 阴性对照见 ``test_region1_completed_does_not_fire_when_row1_is_still_selectable``
+        # （同一页 1 区域还可选）与骑士团绿字页那条。
+        x, _, width, _ = REGIONS["region1_completed"]
+        row_y = round(label.center[1] * REFERENCE_SIZE[1] / screen.shape[0])
+        region = (x, row_y + 10, width, REGION1_COMPLETED_MAX_DY)
+        done = find_exact_text(screen, region, "完成探险", REFERENCE_SIZE)
         if done is None:
             return False
         dx = done.center[0] - label.center[0]

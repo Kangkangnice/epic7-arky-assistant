@@ -139,3 +139,15 @@ def test_unique_scan_uses_same_roi_scale_and_score_as_legacy_match():
     )
     assert scan.rejection is None
     assert scan.best == legacy
+
+
+def test_session_preserves_existing_edge_clipped_roi():
+    screen, anchors = _scene()
+    original = anchors[1]
+    clipped = Anchor(original.template, (116, 76, 120, 100),
+                     original.threshold, original.reference_size)
+    expected = matcher.find_best_template(
+        screen, clipped.template, clipped.region, clipped.reference_size,
+    )
+    observation = VisionSession().observe(screen, clipped)
+    assert observation.candidate == expected

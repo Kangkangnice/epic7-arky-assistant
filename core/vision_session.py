@@ -39,7 +39,10 @@ class Anchor:
             raise ValueError("Invalid anchor threshold")
         x, y, w, h = self.region
         width, height = self.reference_size
-        if min(x, y) < 0 or min(w, h, width, height) <= 0 or x + w > width or y + h > height:
+        # Existing evidence profiles sometimes end beyond the canvas (e.g. arena
+        # list_ready y=900,h=250). The authoritative matcher clips the right/bottom
+        # edge, so preserve that ROI rather than changing its business meaning.
+        if min(x, y) < 0 or min(w, h, width, height) <= 0 or x >= width or y >= height:
             raise ValueError("Anchor region outside reference canvas")
         if self.mode not in matcher.MATCH_MODES:
             raise ValueError("Invalid matching representation")

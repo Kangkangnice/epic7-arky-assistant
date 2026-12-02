@@ -42,19 +42,21 @@ CALL_NAMES = frozenset({
 def inventory(root: Path) -> list[dict]:
     """Syntactic call-site inventory, not a resolved runtime call graph."""
     rows = []
+    paths = set(root.glob("*.py"))
     for folder in ("core", "games", "desktop", "desktop_qt", "packaging"):
-        for path in sorted((root / folder).rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
-                    name = (
-                        node.func.id if isinstance(node.func, ast.Name)
-                        else node.func.attr if isinstance(node.func, ast.Attribute)
-                        else ""
-                    )
-                    if name in CALL_NAMES:
-                        rows.append({"file": path.relative_to(root).as_posix(),
-                                     "line": node.lineno, "call": name})
+        paths.update((root / folder).rglob("*.py"))
+    for path in sorted(paths):
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = (
+                    node.func.id if isinstance(node.func, ast.Name)
+                    else node.func.attr if isinstance(node.func, ast.Attribute)
+                    else ""
+                )
+                if name in CALL_NAMES:
+                    rows.append({"file": path.relative_to(root).as_posix(),
+                                 "line": node.lineno, "call": name})
     return sorted(rows, key=lambda r: (r["file"], r["line"], r["call"]))
 
 
@@ -182,6 +184,9 @@ def _candidate_group(atom, screen, items, strategy, trace):
     if not valid:
         return None
     if strategy == "session_native":
+        # A missing/ambiguous variant can hide a conflicting positive target.
+        if len(valid) != len(results):
+            return None
         hits = [r for r in valid if r.score >= atom.threshold]
         if hits:
             sx = screen.shape[1] / atom.reference_size[0]
@@ -193,8 +198,6 @@ def _candidate_group(atom, screen, items, strategy, trace):
                 for r in hits[1:]
             ):
                 return None
-        elif len(valid) != len(results):
-            return None
     return max(valid, key=lambda r: r.score)
 
 

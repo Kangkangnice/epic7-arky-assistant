@@ -3,7 +3,9 @@
 Frames are historical, not a fresh live session. Negative and unknown results
 are reported, never made into pass by substituting a synthetic profile.
 """
+import argparse
 from dataclasses import asdict
+from time import perf_counter
 import json
 from pathlib import Path
 
@@ -16,6 +18,13 @@ FIXTURES = ROOT / "tests" / "fixtures"
 CASES = (
     ("epic7_navigation/lobby.png", True),
     ("epic7_achievement_pc/lobby_pc_live_20261108.png", True),
+    # Existing navigation tests independently identify these foregrounds.
+    ("epic7_navigation/lobby_animated_updated.png", True),
+    ("epic7_navigation/lobby_dark_portrait_live_20261121.png", True),
+    ("epic7_navigation/lobby_menu_items_missing_20261121.png", True),
+    ("epic7_navigation/lobby_spectator_live_20261122.png", False),
+    ("epic7_navigation/story_stage.png", False),
+    ("epic7_navigation/arena_mode.png", False),
     ("epic7_navigation/quick_menu_over_lobby.png", False),
     ("epic7_achievement_pc/quick_menu_pc_live_20261108.png", False),
     ("epic7_arena/list.png", False),
@@ -23,13 +32,19 @@ CASES = (
 )
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args(argv)
+    reports = []
     detector = LobbyCalibration.load(ROOT / "games" / "epic7" / "templates")
     for relative, expected in CASES:
         screen = matcher.load_template(str(FIXTURES / relative))[:1132, :1982]
         # True here is independent fixture page annotation. On negatives also
         # probe the visual gate alone to expose any unsafe calibration.
+        start = perf_counter()
         profile = detector.measure(screen, foreground_is_lobby=expected)
+        elapsed_ms = (perf_counter() - start) * 1000
         ungated = detector.measure(screen, foreground_is_lobby=True)
         rows = []
         for story in (detector.story, detector.story_white):
@@ -51,13 +66,31 @@ def main():
                 ))}
                 for scale in (1.0, *matcher.SCALE_FALLBACK_STEPS)
             ]
-        print(json.dumps({
+        # Independent two-anchor experiment: the third control is a holdout,
+        # not another vote. This is intentionally separate from the stricter
+        # three-anchor result; a successful pair cannot authorize production.
+        pair = calibrate(screen, (detector.story_white, detector.menu))
+        holdout = {}
+        if pair is not None:
+            session = VisionSession(pair, frozenset({VisualKind.ICON}))
+            for name in ("arena", "battle"):
+                anchor = getattr(detector, name)
+                holdout[name] = asdict(session.observe(screen, anchor, VisualKind.ICON))
+        row = {
             "anchor_scores": anchor_scores,
+            "pair_experiment": None if pair is None else asdict(pair),
+            "pair_holdout": holdout,
+            "strict_calibration_elapsed_ms": elapsed_ms,
             "calibration_frame": relative, "is_lobby": expected,
             "gated_profile": None if profile is None else asdict(profile),
             "visual_only_profile": None if ungated is None else asdict(ungated),
             "holdout_anchor_observations": rows,
-        }, ensure_ascii=True))
+        }
+        reports.append(row)
+        print(json.dumps(row, ensure_ascii=True))
+    if args.report is not None:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps({"schema": 1, "scope": "historical frame experiments; no production approval", "frames": reports}, indent=2), encoding="utf-8")
     return 0
 
 

@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pytest
@@ -44,12 +45,17 @@ class ReplayObserver:
         self.counts = Counter()
         self.rows = []
         self.seen = set()
+        self.durations_ms = []
+
+    def timing(self):
+        if not self.durations_ms:
+            return {"observations": 0}
+        values = np.asarray(self.durations_ms, dtype=float)
+        return {"observations": len(values), "p50_ms": float(np.percentile(values, 50)),
+                "p95_ms": float(np.percentile(values, 95)), "max_ms": float(values.max())}
 
     def observe(self, name, screen, template, threshold, region, reference_size, mode, legacy):
         self.counts["calls"] += 1
-        if len(self.seen) >= self.limit:
-            self.counts["budget_skipped"] += 1
-            return
         canvas = reference_size or (screen.shape[1], screen.shape[0])
         roi = region or (0, 0, *canvas)
         sx, sy = screen.shape[1] / canvas[0], screen.shape[0] / canvas[1]
@@ -63,7 +69,11 @@ class ReplayObserver:
         if key in self.seen:
             self.counts["duplicate"] += 1
             return
+        if len(self.seen) >= self.limit:
+            self.counts["budget_skipped"] += 1
+            return
         self.seen.add(key)
+        start = perf_counter()
         try:
             observation = self.session.observe(
                 screen, Anchor(template, roi, threshold, canvas, mode),
@@ -72,6 +82,8 @@ class ReplayObserver:
             self.counts["error"] += 1
             self.rows.append({"name": name, "error": str(error), "roi": roi})
             return
+        finally:
+            self.durations_ms.append((perf_counter() - start) * 1000)
         before = _hit(legacy, threshold)
         after = _hit(observation.candidate, threshold)
         if before and not after:
@@ -83,6 +95,8 @@ class ReplayObserver:
         else:
             status = "agreement"
         self.counts[status] += 1
+        if status == "agreement":
+            self.counts["both_hit" if before else "both_no_hit"] += 1
         # Keep all distinct disagreement evidence; successful agreement is counted,
         # not copied into another potentially enormous screenshot collection.
         if status != "agreement":
@@ -108,6 +122,7 @@ class ReplayPlugin:
         self.reports[item.nodeid] = {
             "counts": dict(observer.counts),
             "differences": observer.rows,
+            "native_shadow_timing": observer.timing(),
         }
 
 
@@ -123,6 +138,7 @@ def main(argv=None) -> int:
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps({
         "schema": 1, "scope": "native shadow; production result unchanged",
+        "timing_note": "Shadow scan timing only; not legacy comparison or live latency. Both no-hit is not proven negative truth.",
         "pytest_exit_code": int(exit_code), "tests": plugin.reports,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
     totals = Counter()

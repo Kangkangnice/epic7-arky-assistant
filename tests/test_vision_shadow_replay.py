@@ -39,3 +39,32 @@ def test_shadow_observer_is_scoped_and_nested():
     assert b.counts["calls"] == 1
     assert a.counts["agreement"] == 1
     assert b.counts["agreement"] == 1
+
+
+def test_shadow_budget_counts_duplicates_before_distinct_limit():
+    rng = np.random.default_rng(31)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    frame = rng.integers(0, 256, (50, 60, 3), dtype=np.uint8)
+    frame[5:17, 7:21] = template
+    args = ("known", frame, template, 0.95)
+    observer = ReplayObserver(limit=1)
+    with matcher.observe_match_results(observer.observe):
+        matcher.best_match_with_fallback(*args)
+        matcher.best_match_with_fallback(*args)
+        matcher.best_match_with_fallback("new", frame, template, 0.95)
+    assert observer.counts["both_hit"] == 1
+    assert observer.counts["duplicate"] == 1
+    assert observer.counts["budget_skipped"] == 1
+    assert observer.timing()["observations"] == 1
+
+
+def test_shadow_distinguishes_both_no_hit_from_positive_agreement():
+    rng = np.random.default_rng(88)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    frame = rng.integers(0, 256, (50, 60, 3), dtype=np.uint8)
+    observer = ReplayObserver()
+    with matcher.observe_match_results(observer.observe):
+        matcher.best_match_with_fallback("missing", frame, template, 0.99)
+    assert observer.counts["agreement"] == 1
+    assert observer.counts["both_no_hit"] == 1
+    assert observer.counts["both_hit"] == 0

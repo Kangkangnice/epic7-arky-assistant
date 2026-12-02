@@ -143,3 +143,24 @@ def test_session_group_disagrees_when_alternatives_point_to_different_targets():
     items = [(a, "a", "a.png"), (b, "b", "b.png")]
     assert audit._candidate_group(atom, screen, items, "native", []) is not None
     assert audit._candidate_group(atom, screen, items, "session_native", []) is None
+
+
+def test_inventory_includes_root_entry(tmp_path):
+    (tmp_path / "main.py").write_text("set_active_backend('pc')\n", encoding="utf-8")
+    assert audit.inventory(tmp_path) == [
+        {"file": "main.py", "line": 1, "call": "set_active_backend"}
+    ]
+
+
+def test_session_group_rejects_unknown_alternative_even_with_other_positive():
+    rng = np.random.default_rng(28)
+    template = rng.integers(0, 256, (16, 18, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 100, 3), dtype=np.uint8)
+    screen[10:26, 20:38] = template
+    constant = np.full_like(template, 255)
+    atom = AtomEvidence("variant", "a.png", (0, 0, 100, 80),
+                        0.95, reference_size=(100, 80))
+    assert audit._candidate_group(
+        atom, screen, [(template, "a", "a.png"), (constant, "b", "b.png")],
+        "session_native", [],
+    ) is None

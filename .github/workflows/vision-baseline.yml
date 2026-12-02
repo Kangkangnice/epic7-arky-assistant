@@ -111,7 +111,14 @@ jobs:
         run: python -m auto_game_unified.tools.vision_risk_probe
       - name: Measure actual lobby calibration and independent control
         if: always()
-        run: python -m auto_game_unified.tools.vision_calibration_probe
+        run: python -m auto_game_unified.tools.vision_calibration_probe --report auto_game_unified/runtime_logs/vision_calibration.json
       - name: Inspect deleted-overlay notice evidence
         if: always()
         run: python -m auto_game_unified.tools.vision_notice_probe
+      - name: Store calibration experiments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-calibration
+          path: auto_game_unified/runtime_logs/vision_calibration.json
+          if-no-files-found: warn

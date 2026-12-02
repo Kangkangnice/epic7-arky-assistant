@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+公共颜色测量继续收口：HSV band fraction 使用原 inclusive OpenCV 和成就端点四舍五入，relative V ratio 使用原 max(RGB) 均值/指定分位和骑士团 extent 四舍五入；完整 ROI 检查，0 与不可测 None 分离，阈值不变。成就未知领取颜色不切分类；骑士团请求亮度未知不再 fail-open，实际可点/灰/淡入规则不变，支援行改严格重复扫描保持分数顺序，不可测不下滑/提交/切节。替换旧全黑 fail-open 单测，新增坏支援行、未知领取颜色、有效零/截断/全黑反例。未改数字读数与支援业务授权，未宣称两路线全部迁移；待 CI。纠正成就已不存在 PC 专属模板的过时注释。
+
 4297252 CI [46844645680](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46844645680)：全量 3898 passed / 59 skipped / 1302 subtests，工具109、迁移路线140，双端回放42 passed/4 skipped，严格几何零差异、2559 native veto、无真实非原样恢复；宽诊断仍有2条 imprint_button_normal 误候选。PR tests/lint 与 package-smoke 成功。唯一专项失败在 baseline 报告 JSON：新 NativeAtomReading.truth 枚举不可序列化，阻断后续 OCR 实验。明确写 truth.value，不用 default=str 吞错；补 PRESENT/ABSENT/UNKNOWN 严格 JSON 往返测试。最新修复待 CI，不能宣称 OCR 实验已运行。
 
 针对文字低通 FP 的后续开发实验：提取公共 literal+template 位置一致性函数，保留原 OCR 置信/ROI/模板半宽高容差和既有多尺度 confirm_text_template 行为；OCR 不提供独立点击坐标。类别实验原标定拟合不变，仅对新增低通候选调用精确文字及位置验证，未读出即 UNKNOWN，不把它计 TN。标签来自原证据文档；已查看的 holdout 本轮明确属于回顾开发集，不能重用为最终独立验证、不自动批准生产。新增 OCR 坐标不替换视觉候选、异位/未读拒绝反例，待 CI。

@@ -26,8 +26,8 @@
 
 ## 平台
 
-模板只有 `templates/achievement/pc/`。业务代码里**没有**平台分支 —— 模拟器要跑
-这条路线时补同名图即可（用户口径：先放 PC，以后模拟器要用再补）。
+两端均使用共享模板；已有 PC 真实帧用于回归。部分文字定位仍保留已验证的
+shared_only 兼容路径，不能据共享素材装配成功宣称两端业务均已验收。
 """
 from __future__ import annotations
 
@@ -352,6 +352,8 @@ class AchievementStateMachine:
     def _page_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         # ① 领取优先（用户口径：先把所有红点领完，再看效果升级）
         green = claim_all_green_ratio(screen)
+        if green is None:
+            raise UnrecognizedScreen("成就页「全部领取」颜色判据未知，不能跳过当前分类")
         if green >= CLAIM_ALL_GREEN_MIN or self.templates.shared_only:
             match = self._locate(screen, "claim_all")
             if match is None and self.templates.shared_only:

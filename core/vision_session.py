@@ -69,6 +69,8 @@ class Attempt:
     mode: str
     scale: float
     match: matcher.Match | None
+    alternative: matcher.Match | None = None
+    rejection: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,11 +92,11 @@ def _valid_hit(match: matcher.Match | None, threshold: float) -> bool:
 
 
 def _locate(screen: np.ndarray, anchor: Anchor, mode: str, scale: float) -> Attempt:
-    match = matcher.find_best_template(
-        screen, anchor.template, region=anchor.region,
+    scan = matcher.scan_unique_template(
+        screen, anchor.template, anchor.threshold, region=anchor.region,
         reference_size=anchor.reference_size, mode=mode, template_scale=scale,
     )
-    return Attempt(mode, scale, match)
+    return Attempt(mode, scale, scan.best, scan.alternative, scan.rejection)
 
 
 def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfile | None:
@@ -115,7 +117,9 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
     selected: list[float] = []
     for anchor in anchors:
         attempts = [_locate(screen, anchor, anchor.mode, scale) for scale in steps]
-        hits = [a for a in attempts if _valid_hit(a.match, anchor.threshold)]
+        if any(a.rejection == "multiple_peaks" for a in attempts):
+            return None
+        hits = [a for a in attempts if a.rejection is None and _valid_hit(a.match, anchor.threshold)]
         if not hits:
             return None
         # Prefer native scale for exact ties, then the closest measured scale.
@@ -141,8 +145,8 @@ class VisionSession:
 
     Native observations are always available. Non-native strategies require a
     calibrated profile and an approved category, not a template name or backend.
-    Candidate agreement across strategies is checked; multiple peaks within one
-    matching strategy are not yet assessed by this prototype.
+    Candidate agreement across strategies and independent peaks within a
+    single strategy are checked. This interface is for single-target anchors.
     """
     profile: ViewportProfile | None = None
     approved_kinds: frozenset[VisualKind] = frozenset()
@@ -157,6 +161,8 @@ class VisionSession:
                 kind: VisualKind = VisualKind.NATIVE) -> Observation:
         native = _locate(screen, anchor, anchor.mode, 1.0)
         attempts = [native]
+        if native.rejection is not None:
+            return Observation(tuple(attempts), None, native.rejection, None)
         if _valid_hit(native.match, anchor.threshold):
             return Observation(tuple(attempts), native.match, None, "native")
         if kind is VisualKind.NATIVE or kind not in self.approved_kinds:
@@ -172,7 +178,9 @@ class VisionSession:
                 if any(a.mode == mode and a.scale == scale for a in attempts):
                     continue
                 attempts.append(_locate(screen, anchor, mode, scale))
-        hits = [a for a in attempts if _valid_hit(a.match, anchor.threshold)]
+        if any(a.rejection == "multiple_peaks" for a in attempts):
+            return Observation(tuple(attempts), None, "multiple_peaks", None)
+        hits = [a for a in attempts if a.rejection is None and _valid_hit(a.match, anchor.threshold)]
         if not hits:
             return Observation(tuple(attempts), None, "below_threshold", None)
         # Do not compare unrelated representation scores as if calibrated.

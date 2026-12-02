@@ -476,30 +476,14 @@ def load_template(path: str) -> np.ndarray:
     return image
 
 
-def find_best_template(
+def _template_search(
     screen: np.ndarray,
     template: np.ndarray,
-    region: tuple[int, int, int, int] | None = None,
-    reference_size: tuple[int, int] | None = None,
-    *,
-    mode: str = MATCH_MODE_RAW,
-    template_scale: float = 1.0,
-) -> Optional[Match]:
-    """Return the highest-scoring template position without applying a threshold.
-
-    ``reference_size`` is the image size used to create the template.  When the
-    emulator window is displayed at another uniform scale, both its templates
-    and search region are scaled to the live capture before matching.
-
-    ``template_scale`` is an **extra** resampling of the
-    template on top of that — it exists because the PC client draws the same
-    widget at a slightly different physical size between sessions (see
-    ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
-    is in canvas coordinates and must **not** follow it.
-
-    ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
-    to the already-cropped, already-resized pair.
-    """
+    region: tuple[int, int, int, int] | None,
+    reference_size: tuple[int, int] | None,
+    template_scale: float,
+) -> tuple[np.ndarray, np.ndarray, int, int] | None:
+    """Prepare the same scaled ROI and template for both observation APIs."""
     scale_x = scale_y = float(template_scale)
     if reference_size is not None:
         canvas_x = screen.shape[1] / reference_size[0]
@@ -535,12 +519,103 @@ def find_best_template(
     if search.shape[0] < height or search.shape[1] < width:
         return None
 
+    return search, template, offset_x, offset_y
+
+
+def find_best_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> Optional[Match]:
+    """Return the highest-scoring template position without applying a threshold.
+
+    ``reference_size`` is the image size used to create the template.  When the
+    emulator window is displayed at another uniform scale, both its templates
+    and search region are scaled to the live capture before matching.
+
+    ``template_scale`` is an **extra** resampling of the
+    template on top of that — it exists because the PC client draws the same
+    widget at a slightly different physical size between sessions (see
+    ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
+    is in canvas coordinates and must **not** follow it.
+
+    ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
+    to the already-cropped, already-resized pair.
+    """
+    prepared = _template_search(screen, template, region, reference_size, template_scale)
+    if prepared is None:
+        return None
+    search, template, offset_x, offset_y = prepared
+    height, width = template.shape[:2]
     score, location = best_match(search, template, mode=mode)
     return Match(
         center=(offset_x + location[0] + width // 2, offset_y + location[1] + height // 2),
         score=score,
         scale=float(template_scale),
     )
+
+
+@dataclass(frozen=True)
+class CandidateScan:
+    best: Match | None
+    alternative: Match | None = None
+    rejection: str | None = None
+
+
+def scan_unique_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> CandidateScan:
+    """Read-only single-target scan using the existing scoring representation.
+
+    A constant template has no identifying information. Two non-overlapping
+    above-threshold peaks are ambiguous even if one is slightly better.
+    The legacy matcher and repeated-target APIs retain their existing semantics.
+    """
+    prepared = _template_search(screen, template, region, reference_size, template_scale)
+    if prepared is None:
+        return CandidateScan(None, rejection="no_search_area")
+    search, template, offset_x, offset_y = prepared
+    height, width = template.shape[:2]
+    if mode != MATCH_MODE_RAW:
+        search = _prepare(search, mode)
+        template = _prepare(template, mode)
+    pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
+    if not np.any(np.ptp(pixels, axis=0)):
+        return CandidateScan(None, rejection="uninformative_template")
+    response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+    np.nan_to_num(response, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
+
+    def result(score: float, location: tuple[int, int]) -> Match:
+        return Match(
+            (offset_x + location[0] + width // 2, offset_y + location[1] + height // 2),
+            float(score), float(template_scale),
+        )
+
+    _, score, _, location = cv2.minMaxLoc(response)
+    best = result(score, location)
+    if best.score < threshold:
+        return CandidateScan(best)
+    # Exclude candidates overlapping the winning rectangle. This treats
+    # adjacent independent copies as distinct, rather than discarding a fixed
+    # radius that could hide another actual control.
+    x, y = location
+    response[max(0, y - height + 1):y + height,
+             max(0, x - width + 1):x + width] = -np.inf
+    _, second_score, _, second_location = cv2.minMaxLoc(response)
+    if np.isfinite(second_score) and second_score >= threshold:
+        return CandidateScan(best, result(second_score, second_location), "multiple_peaks")
+    return CandidateScan(best)
 
 
 def find_template(

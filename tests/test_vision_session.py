@@ -72,10 +72,10 @@ def test_conflicting_candidate_positions_are_rejected(monkeypatch):
     session = VisionSession(profile, frozenset({VisualKind.TEXT}))
     def locate(*args, mode, template_scale, **kwargs):
         if mode == matcher.MATCH_MODE_RAW and template_scale == 1.0:
-            return matcher.Match((30, 30), 0.80, 1.0)
+            return matcher.CandidateScan(matcher.Match((30, 30), 0.80, 1.0))
         center = (30, 30) if mode == matcher.MATCH_MODE_RAW else (65, 30)
-        return matcher.Match(center, 0.97, template_scale)
-    monkeypatch.setattr(matcher, "find_best_template", locate)
+        return matcher.CandidateScan(matcher.Match(center, 0.97, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
     result = session.observe(screen, anchors[0], VisualKind.TEXT)
     assert result.candidate is None
     assert result.rejection == "candidate_conflict"
@@ -83,10 +83,10 @@ def test_conflicting_candidate_positions_are_rejected(monkeypatch):
 
 def test_calibration_disagreement_returns_unknown(monkeypatch):
     screen, anchors = _scene()
-    def locate(_screen, template, *, mode, template_scale, **kwargs):
+    def locate(_screen, template, _threshold, *, mode, template_scale, **kwargs):
         target = 0.97 if template is anchors[0].template else 1.03
-        return matcher.Match((30, 30), 0.99 if target == template_scale else 0.50, template_scale)
-    monkeypatch.setattr(matcher, "find_best_template", locate)
+        return matcher.CandidateScan(matcher.Match((30, 30), 0.99 if target == template_scale else 0.50, template_scale))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
     assert calibrate(screen, anchors) is None
 
 
@@ -99,3 +99,43 @@ def test_sessions_do_not_share_approval_or_calibration():
     assert approved.observe(screen, anchors[0], VisualKind.ICON).candidate is not None
     assert unapproved.observe(screen, anchors[0], VisualKind.ICON).candidate is None
     assert approved.observe(screen, anchors[0], VisualKind.ICON).candidate is not None
+
+
+def test_two_distinct_identical_targets_are_unknown():
+    rng = np.random.default_rng(11)
+    template = rng.integers(0, 256, (20, 24, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 120, 3), dtype=np.uint8)
+    screen[10:30, 10:34] = template
+    screen[45:65, 70:94] = template
+    anchor = Anchor(template, (0, 0, 120, 80), 0.95, (120, 80))
+    result = VisionSession().observe(screen, anchor)
+    assert result.candidate is None
+    assert result.rejection == "multiple_peaks"
+    assert result.attempts[0].alternative is not None
+    assert result.attempts[0].match is not None
+
+
+@pytest.mark.parametrize("mode", (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK,
+                                  matcher.MATCH_MODE_SMOOTH))
+def test_constant_template_does_not_produce_false_perfect_match(mode):
+    screen = np.zeros((40, 60, 3), dtype=np.uint8)
+    template = np.full((10, 10, 3), 255, dtype=np.uint8)
+    anchor = Anchor(template, (0, 0, 60, 40), 0.90, (60, 40), mode)
+    result = VisionSession().observe(screen, anchor)
+    assert result.candidate is None
+    assert result.rejection == "uninformative_template"
+
+
+def test_unique_scan_uses_same_roi_scale_and_score_as_legacy_match():
+    screen, anchors = _scene(0.97)
+    anchor = anchors[0]
+    scan = matcher.scan_unique_template(
+        screen, anchor.template, anchor.threshold, anchor.region,
+        anchor.reference_size, mode=anchor.mode, template_scale=0.97,
+    )
+    legacy = matcher.find_best_template(
+        screen, anchor.template, anchor.region, anchor.reference_size,
+        mode=anchor.mode, template_scale=0.97,
+    )
+    assert scan.rejection is None
+    assert scan.best == legacy

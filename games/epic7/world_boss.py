@@ -670,7 +670,7 @@ def find_world_boss_skip(
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
     shared_only: bool = False,
 ) -> Optional[Match]:
-    """在战斗画面右上角找「跳过 」。命中返回 Match（中心即点击点），否则 None。"""
+    """共享「跳过」视觉与文字证据；shared_only 仅保留调用兼容。"""
     match = find_template(
         screen,
         template,
@@ -678,7 +678,7 @@ def find_world_boss_skip(
         region=BATTLE_SKIP_REGION,
         reference_size=reference_size,
     )
-    if match is None and shared_only:
+    if match is None:
         return confirm_text_template(
             screen, template, BATTLE_SKIP_REGION, "跳过", reference_size
         )
@@ -785,7 +785,6 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
         shared_only=shared_only,
         knights_entry=(
             load_template(str(template_root / "navigation" / "worldboss_entry.png"))
-            if shared_only else None
         ),
     )
 
@@ -941,7 +940,7 @@ class WorldBossStateMachine:
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
-        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+        if match is None and name in SHARED_TEXT_ANCHORS:
             return confirm_text_template(
                 screen, template, self._REGIONS[name],
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
@@ -987,9 +986,8 @@ class WorldBossStateMachine:
     def at_knights_home(self, screen: np.ndarray) -> bool:
         """这一帧是不是**骑士团主页**（导航链的中间站，不是本路线的业务页）。
 
-        判据就是 ``evidence/world_boss.py`` 的 ``world_boss.knights_home`` 页面组合
-        （``knights_title``）—— 与导航层认这一页用的是同一条。全库 226 张实测
-        只命中 4 张，全部是骑士团主页本身（本路线 2 张 + 骑士团捐赠 2 张），零误命中。
+        正常装配使用共享世界首领战入口图标，避免只凭被遮住的骑士团标题接力。
+        无入口模板的历史注入对象保留原标题画像判据。
 
         它不进 ``observe_page``：那一页没有「世界首领战要做什么」的决策，
         只有接力用得上（停在这一页就跳过「回大厅 → 进骑士团」那两级）。

@@ -27,7 +27,8 @@ class GeometryResult:
     @property
     def compatibility_score(self) -> matcher.Match | None:
         """Return a low native score for old diagnostic APIs on rejected fallback."""
-        return self.candidate if self.candidate is not None else self.native
+        result = self.candidate if self.candidate is not None else self.native
+        return result if result is not None and math.isfinite(result.score) else None
 
 
 def _hit(result: matcher.Match | None, threshold: float) -> bool:

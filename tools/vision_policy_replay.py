@@ -40,7 +40,7 @@ class Trial:
         x, y, w, h = roi
         left, top = round(x * sx), round(y * sy)
         patch = screen[top:top + round(h * sy), left:left + round(w * sx)]
-        key = (mode, threshold, roi, canvas, screen.shape, profile,
+        key = (name, matcher.active_backend(), mode, threshold, roi, canvas, screen.shape, profile,
                _fingerprint(patch), _fingerprint(template))
         self.counts["calls"] += 1
         if key in self.cache:

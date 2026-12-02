@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -386,7 +387,9 @@ def _legacy_best_match_with_fallback(
             mode=retry_mode,
             template_scale=scale,
         )
-        if candidate is not None and (best is None or candidate.score > best.score):
+        if candidate is not None and math.isfinite(candidate.score) and (
+            best is None or not math.isfinite(best.score) or candidate.score > best.score
+        ):
             best = candidate
     return best
 
@@ -422,7 +425,7 @@ def locate_with_fallback(
     )
     # ⚠️ 与 ``find_template`` 同语义：**不过阈就是没有**，不许返回一个低分匹配回去
     # （否则 `_visible()` 这类只看「是不是 None」的调用会全部变成 True）。
-    if match is None or match.score < threshold:
+    if match is None or not math.isfinite(match.score) or match.score < threshold:
         return None
     return match
 
@@ -732,7 +735,7 @@ def find_template(
         reference_size=reference_size,
         mode=mode,
     )
-    if best is None or best.score < threshold:
+    if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     return best
 
@@ -795,7 +798,7 @@ def find_all_templates(
     found: list[Match] = []
     while True:
         _, score, _, location = cv2.minMaxLoc(work)
-        if score < threshold:
+        if not math.isfinite(score) or score < threshold:
             break
         column, row = location
         found.append(

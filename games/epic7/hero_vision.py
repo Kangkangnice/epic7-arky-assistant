@@ -246,9 +246,9 @@ class HeroVisionMixin:
             return False
         if self._locate(screen, "rating_sss") is not None:
             return True
-        rating_sss_list = getattr(self.templates, "rating_sss_list", None)
-        if getattr(self.templates, "pc", False) and rating_sss_list is not None:
-            return self._locate(screen, "rating_sss_list") is not None
+        # 列表页那张 PC 专属印记图（``hero/pc/rating_sss_list.png``）随 2026-12-01 的
+        # 素材清理删除，判据现在直接量共享 ``rating_sss``（见 `_rating_score`）。
+        # 这条分支没有模板可读，删掉免得后来者以为列表页还有一层 PC 判据。
         return False
 
     def _is_max_rating_safe(self) -> bool:

@@ -6,9 +6,9 @@ template paths, search regions and thresholds that are likely to change with UI.
 
 from pathlib import Path
 
-from ..template_paths import is_pc
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
+from ..template_paths import is_pc
 
 
 REFERENCE_SIZE = (1982, 1132)
@@ -77,25 +77,21 @@ _REGION_FOR_TEMPLATE = {
     "imprint_grey": "imprint_button",
 }
 
-# PC 客户端专属覆盖：这些原子只在 PC 画像里注册，模拟器画像里完全没有。
-# 图放在 ``templates/hero/pc/`` 下，模拟器不加载、不判（见 build_hero_evidence）。
+# PC 客户端专属覆盖：这里登记的量和只在 PC 画像里生效，模拟器画像用的是上面的
+# 共享基线（见 build_hero_evidence）。
 # 「满 SSS」印记区。2026-11-03 PC 实测放宽：PC 上这块在 x=45 起（模拟器模板的
 # 最佳落点是 x≈261），原 (130,435,180,130) 把左边 85 px 裁掉了 ⇒ 满 SSS 的英雄
 # 只量到 0.216（阈 0.90）⇒ 判成「非 SSS」⇒ 进去加材料、加不动、死循环
 # （16:51 的穆卡察就是这么卡住的）。放宽后两端的落点都在框内。
-# 列表页：SSS 在 (196,500,72,42) 附近，右侧卡片列会遮住一部分，框留够余量。
+# 「满 SSS」印记区。⚠️ 这段是 PC 专属：模拟器基线区域另有取值，`test_hero_evidence.py`
+# 钉住了它（2026-12-02 试过两端共用一个框，那条用例立刻红）。
 _PC_REGIONS = {
     "rating_sss": (30, 380, 400, 250),
-    "rating_sss_list": (60, 420, 360, 220),
 }
-# 列表页的「满 SSS」印记：字形与刻印页相同，但**位置和配色不同**（菱形是蓝的、
-# SSS 在下方偏右），刻印页那张模板在列表页只有 0.5593。实测 (196,500,72,42) 这块
-# 在 PC 真机和模拟器夹具 `list_grey_3s_reddot` 上**位置完全一致** ⇒ 一张共享图两平台通用。
-_PC_THRESHOLDS = {"rating_sss_list": 0.90}
-# 2026-12-01：``hero/pc/rating_sss_list.png`` 随 PC 素材整体清理删除。
-# 列表页的满 SSS 判据改由共享 ``rating_sss`` 直接量（见 `hero_vision._rating_score`），
-# 这里不能再登记 PC 专属路径 —— 否则诊断/取证会去读一个不存在的覆盖图并抛错。
-_PC_TEMPLATE_PATHS: dict[str, str] = {}
+# 列表页的「满 SSS」印记原本也有一套 PC 专属区域与阈值（0.90），2026-12-01 随
+# ``hero/pc/`` 整体清理一起删掉；列表页现在直接量共享 ``rating_sss``（见
+# `hero_vision._rating_score`）。这里不再登记列表页条目，也不再登记任何 PC 专属
+# 路径 —— 没有对应原子，留着只会让人以为列表页还有一层 PC 判据。
 
 # 「SSS 材料」徽记在材料页有**两种画法**，同屏可能同时出现：
 #   - 前排那张展开的大卡：徽记按 100% 画  → ``hero/sss_material.png``
@@ -124,16 +120,14 @@ SSS_MATERIAL_ALT_TEMPLATES = ("hero/sss_material_behind_card.png",)
 def build_hero_evidence(template_root: Path) -> EvidenceProfile:
     """英雄合成证据画像。
 
-    ⚠️ 阈值只有模拟器基线一套；平台差异收敛到图片（``templates/hero/pc/*.png``）。
+    ⚠️ 只有「满 SSS」区域仍按平台取：模拟器基线框由 `test_hero_evidence.py` 钉住，
+    PC 上那块要放宽（见上面 `_PC_REGIONS` 的实测记录）。
     """
-    pc = is_pc(template_root)
     regions = dict(REGIONS)
+    if is_pc(template_root):
+        regions.update(_PC_REGIONS)
     thresholds = dict(THRESHOLDS)
     template_paths = dict(_TEMPLATE_PATHS)
-    if pc:
-        regions.update(_PC_REGIONS)
-        thresholds.update(_PC_THRESHOLDS)
-        template_paths.update(_PC_TEMPLATE_PATHS)
     default_threshold = DEFAULT_THRESHOLD
     atoms: dict[str, AtomEvidence] = {}
     for key, relative_path in template_paths.items():

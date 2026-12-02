@@ -1373,8 +1373,6 @@ def find_knights_signin_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    shared_only: bool = False,
 ) -> Match | None:
     """Return the close anchor only when both knights-signin popup anchors exist.
 
@@ -1402,14 +1400,15 @@ def find_knights_signin_close(
         )
         if close is not None:
             return Match(close.center, min(title.score, close.score))
-    if shared_only:
-        close = confirm_text_template(
-            screen, close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭", _REFERENCE_SIZE
-        )
-        if close is not None and find_exact_text(
-            screen, _KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励", _REFERENCE_SIZE
-        ) is not None:
-            return close
+    # 2026-12-02：文字兜底改成两端共用（原先是 PC 专属）。两个条件都是精确文字，
+    # 本身就是证伪条件：读不到「骑士团签到达成度奖励」就不返回关闭点。
+    close = confirm_text_template(
+        screen, close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭", _REFERENCE_SIZE
+    )
+    if close is not None and find_exact_text(
+        screen, _KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励", _REFERENCE_SIZE
+    ) is not None:
+        return close
     return None
 
 
@@ -2241,7 +2240,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_signin_templates.title,
                 self.knights_signin_templates.close,
-                shared_only=self.knights_signin_templates.shared_only,
             )
             if match is not None:
                 return (

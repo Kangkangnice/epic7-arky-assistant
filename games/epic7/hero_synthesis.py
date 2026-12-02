@@ -125,7 +125,6 @@ class HeroTemplates:
     auto_select_label: np.ndarray
     story_back: np.ndarray
     rating_sss: np.ndarray
-    rating_sss_list: Optional[np.ndarray]
     # ⚠️ 下面 9 张**曾经是 `Optional[...] = None`**，缺文件就静默跳过。后果分三档：
     #   - `sss_material`：缺失 → 判 UNKNOWN → 不点任何材料卡（fail-closed，还有救）
     #   - `filter_attribute_label` / `filter_star3_unselected`：筛选面板认不出 →
@@ -163,7 +162,7 @@ class HeroTemplates:
     #
     # 为什么是可选而不是必需：这张图只存在于 ``hero/pc/`` 下，模拟器没有对应样本，
     # 塞进证据画像会被 ``_assert_anchor_templates`` 判成「判据锚点缺模板」直接起不来。
-    # 加载方式与 ``rating_sss_list`` 同一个套路：文件不在就是 None，判据整段跳过。
+    # 加载方式与其它可选图同一个套路：文件不在就是 None，判据整段跳过。
     #
     # 判据来历（2026-11-08）：英雄刻印已满时游戏在底部挂这条黄条，绿按钮不出现、
     # 但右侧材料卡照样认得出 ⇒ 「既不能加料也不能合成」那道逃生门永远不成立，
@@ -185,12 +184,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
     # 「SSS 材料」徽记的候选模板从证据画像里取，不再手写路径 —— 路径只留一个来源，
     # 免得「画像说有两张、加载器只读一张」这种口径漂移（本路线踩过同类坑）。
     sss_material = evidence.atom("sss_material")
-    rating_sss_list_path = hero / "rating_sss_list.png"
-    rating_sss_list = (
-        load_template(str(rating_sss_list_path))
-        if Path(rating_sss_list_path).is_file()
-        else None
-    )
     # PC 专属：「已达最高献身技能级别」提示条。模拟器没有这张图 ⇒ None ⇒ 判据跳过。
     notice_path = hero / "imprint_max_level_notice.png"
     return HeroTemplates(
@@ -202,7 +195,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         auto_select_label=load_template(str(hero / "auto_select_label.png")),
         story_back=load_template(str(navigation / "story_back.png")),
         rating_sss=load_template(str(hero / "rating_sss.png")),
-        rating_sss_list=rating_sss_list,
         filter_attribute_label=load_template(
             str(hero / "filter_attribute_label.png")
         ),
@@ -410,11 +402,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
             value = getattr(templates, anchor, None)
             # None = 没加载；空元组 = 候选图一张都没有。两者都是「判据不存在」。
             if value is None or (isinstance(value, tuple) and not value):
-                # 2026-12-01：列表页「满 SSS」判据图随 PC 素材清理删除。PC 上允许它缺席，
-                # 但分类会因此在列表页一律返回未知并收工（见 `_classify_current_hero`），
-                # 绝不会退化成「按普通英雄合成」。其余锚点仍然必需。
-                if anchor == "rating_sss_list" and templates.pc:
-                    continue
                 missing.append(anchor)
         if missing:
             raise ValueError(
@@ -468,13 +455,13 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._active_card_observation: Optional[str] = None
         self._transmit_reward_confirmed = False
         self._imprint_empty_observations = 0
+        # 刻印页「既不能加料也不能合成」的连续确认次数（逃生门用，两端共用）。
+        self._imprint_escape_observations = 0
         if templates.pc:
             # 「加材料」的进展跟踪：上一次动作时的已填槽位数，以及连续无进展的次数。
             # 槽位数始终不增加 ⇒ 这个英雄加不进材料（多半是刻印已满），换下一个。
             self._imprint_add_last_slots = -1
             self._imprint_add_no_progress = 0
-            # 刻印页「既不能加料也不能合成」的连续确认次数（逃生门用）。
-            self._imprint_escape_observations = 0
         self._list_end_observations = 0
         self._list_end_fingerprint: Optional[str] = None
         self._current_card_observation: Optional[str] = None
@@ -1061,42 +1048,44 @@ class HeroSynthStateMachine(HeroVisionMixin):
                     target_pages=("英雄列表",),
                     reason="最高献身技能级别提示已确认，返回英雄列表",
                 )
-            if pc:
-                # ⚠️ 逃生门（2026-11-03 PC 实测补）：绿按钮不在（**不能合成**）+ 右侧既没有
-                # Up 卡也没有可见材料卡（**不能加料**）⇒ 这一页代码处理不了，原来只会
-                # ``return None`` 干等到转场超时（实测 55 秒），最后连 ESC 回家都失败。
-                # 实测落到这儿的有两类：
-                #   ① 英雄详情里的「刻印记忆材料」页（1 个圆形槽 + 专属材料如
-                #      「伊利欧斯之力 3/1」，**不是**代码支持的 6 槽刻印页）；
-                #   ② 刻印已满时点材料，右侧列表与绿按钮会**短暂消失**。
-                # 连续确认若干次后就返回英雄列表换下一个 —— 这一页有返回箭头（实测 (30,92)）。
+            # 2026-12-02：这道逃生门原先是 PC 专属，改成两端共用 —— 它只在
+            # 「绿按钮不在、Up 卡与材料卡都看不见」这种本路线处理不了的页面上触发，
+            # 模拟器同样会落到这里，原先只会干等到转场超时（实测 55 秒）。
+            # ⚠️ 逃生门（2026-11-03 PC 实测补）：绿按钮不在（**不能合成**）+ 右侧既没有
+            # Up 卡也没有可见材料卡（**不能加料**）⇒ 这一页代码处理不了，原来只会
+            # ``return None`` 干等到转场超时（实测 55 秒），最后连 ESC 回家都失败。
+            # 实测落到这儿的有两类：
+            #   ① 英雄详情里的「刻印记忆材料」页（1 个圆形槽 + 专属材料如
+            #      「伊利欧斯之力 3/1」，**不是**代码支持的 6 槽刻印页）；
+            #   ② 刻印已满时点材料，右侧列表与绿按钮会**短暂消失**。
+            # 连续确认若干次后就返回英雄列表换下一个 —— 这一页有返回箭头（实测 (30,92)）。
+            if (
+                not green_button_present
+                and self._find_up_card(screen) is None
+                and self._find_visible_material_card(screen) is None
+            ):
+                self._imprint_escape_observations += 1
                 if (
-                    not green_button_present
-                    and self._find_up_card(screen) is None
-                    and self._find_visible_material_card(screen) is None
+                    self._imprint_escape_observations
+                    >= self._IMPRINT_ESCAPE_OBSERVATIONS
                 ):
-                    self._imprint_escape_observations += 1
-                    if (
-                        self._imprint_escape_observations
-                        >= self._IMPRINT_ESCAPE_OBSERVATIONS
-                    ):
-                        back = self._back_point(screen)
-                        if back is not None:
-                            self._imprint_escape_observations = 0
-                            return self._simulator_transition_action(
-                                "back_to_list",
-                                back,
-                                source_page="刻印加材料",
-                                target_pages=("英雄列表",),
-                                reason=(
-                                    "刻印页既不能加料也不能合成"
-                                    "（连续确认 "
-                                    f"{self._IMPRINT_ESCAPE_OBSERVATIONS} 次），"
-                                    "返回英雄列表换下一个"
-                                ),
-                            )
-                else:
-                    self._imprint_escape_observations = 0
+                    back = self._back_point(screen)
+                    if back is not None:
+                        self._imprint_escape_observations = 0
+                        return self._simulator_transition_action(
+                            "back_to_list",
+                            back,
+                            source_page="刻印加材料",
+                            target_pages=("英雄列表",),
+                            reason=(
+                                "刻印页既不能加料也不能合成"
+                                "（连续确认 "
+                                f"{self._IMPRINT_ESCAPE_OBSERVATIONS} 次），"
+                                "返回英雄列表换下一个"
+                            ),
+                        )
+            else:
+                self._imprint_escape_observations = 0
             self._imprint_empty_observations = 0
             return None
         if (

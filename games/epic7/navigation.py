@@ -36,7 +36,7 @@ from auto_game_unified.games.epic7.activity_column import (
 )
 from auto_game_unified.games.epic7.evidence.arena import THRESHOLDS as ARENA_THRESHOLDS
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
-from auto_game_unified.games.epic7.template_paths import is_pc, resolve_template_dir
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
     find_arena_rank_reward_close,
     find_friendship_points_popup_close,
@@ -572,11 +572,9 @@ class NavigationTemplates:
     # 月光剧场主页被误判成月塔主页，导航转场合同彻底走偏。
     # 这枚标题是月塔主页**专有**的（月光剧场主页只有「月光剧场」标题），用作
     # ``tower_home`` 的**证伪第二维**：两枚锚点同时过阈才认月塔主页，缺一不可。
-    # ⚠️ 不与 ``evidence/tower.py`` 的 ``home_title`` 共用：那条因为「月塔主页 / 楼层列表
-    # 两页都命中」被刻意排除出塔路线判据；本枚只服务导航层的「月塔主页 vs 非月塔页」
-    # 区分，互不干扰。
-    # PC 专属：图只放在 ``tower/pc/``，模拟器载入为 None，判页仍走原来的单维。
-    tower_home_title: Optional[np.ndarray]
+    # 「月塔主页 vs 非月塔页」的第二维不再靠图：原来那张只存在于 ``tower/pc/``，
+    # 2026-12-01 随 PC 素材清理删除后，两端都改成精确读标题「欧多马顿塔」
+    # （见 `_observe_page` 的 tower_home 分支）。
     knights_signin_title: np.ndarray
     knights_signin_close: np.ndarray
     gift_support_title: np.ndarray
@@ -703,7 +701,6 @@ class NavigationTemplates:
     shop_refresh_observer: ShopRefreshObserver
     # 本套模板服务哪个后端。PC 专属的新增判据只在它为真时启用；
     # 普通 ``Path`` / 模拟器构造出来的模板一律是 False，走原来的判定路径。
-    pc: bool = False
     shared_only: bool = False
 
 
@@ -897,9 +894,6 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         tower_home=load_template(
             str(template_root / "tower" / tower_home.template_path)
         ),
-        tower_home_title=_load_optional_template(
-            template_root / "tower" / "tower_home_title.png"
-        ),
         knights_signin_title=load_template(
             str(navigation / "knights_signin_title.png")
         ),
@@ -962,7 +956,6 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         web_activity_gate=load_template(str(navigation / "web_activity_gate.png")),
         web_community=load_template(str(navigation / "web_community.png")),
         shop_refresh_observer=build_shop_refresh_observer(template_root),
-        pc=is_pc(template_root),
         shared_only=bool(getattr(template_root, "shared_only", False)),
     )
 
@@ -1151,9 +1144,6 @@ class Epic7Navigator:
         # （点它是 ``sanctuary.py`` 状态机的事）。复用 evidence 那边的区域定义。
         "sanctuary_forest_row": SANCTUARY_REGIONS["forest_row"],
         "tower_home": TOWER_REGIONS["home_enter"],
-        # 月塔主页左上角「欧多马顿塔」标题（见 ``NavigationTemplates.tower_home_title``
-        # 字段说明）。区域只罩左上角那一格文字，比控件大一圈给抗锯齿留余量。
-        "tower_home_title": (15, 130, 200, 80),
         # ---- 社区签到路线（2026-10-06）----
         # 大厅左侧竖排最后一个「活动」入口。区域留得比控件大一圈（图标 y 754~812、
         # 「活动」二字 y 826~838 ⇒ 控件占 ~75..845），给大厅动画/节日装饰留余量。
@@ -1236,9 +1226,6 @@ class Epic7Navigator:
                 if value is None or (isinstance(value, tuple) and not value):
                     missing.append(extra_name)
         for anchor in cls._REGIONS:
-            # PC 专属的第二维：模拟器不加载这张图，别让它触发 fail-closed。
-            if anchor == "tower_home_title" and (not templates.pc or templates.shared_only):
-                continue
             value = getattr(templates, anchor, None)
             # None = 没加载；空元组 = 候选图一张都没有。两者都是「判据不存在」。
             if value is None or (isinstance(value, tuple) and not value):
@@ -1263,12 +1250,12 @@ class Epic7Navigator:
         # 进竞技场时若游戏记住了上次页签、落在非对战页上，按这个选项切回：
         # ``player`` → 交战对手，``npc`` → NPC 对战。默认与路线选项默认值一致。
         self.arena_opponent_source = arena_opponent_source
-        # 「支线故事」入口的搜索框在 PC 上要放宽；模拟器保持原来的范围。
-        if templates.pc:
-            self._REGIONS = {
-                **self._REGIONS,
-                "lobby_side_story": (1600, 350, 400, 220),
-            }
+        # 「支线故事」入口的搜索框用放宽后的那一版（2026-12-02 两端共用）：
+        # 宽一点的框只是「给全」，不改变谁被选中；模拟器夹具仍命中同一处。
+        self._REGIONS = {
+            **self._REGIONS,
+            "lobby_side_story": (1600, 350, 400, 220),
+        }
         # 开跑前先确认判据锚点都在。放在构造期而不是 ``observe()`` 里，
         # 是因为「判据缺失」是配置故障，应该在启动时立刻暴露。
         self._assert_anchor_templates(templates)
@@ -1412,7 +1399,6 @@ class Epic7Navigator:
             screen,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
-            shared_only=self.templates.shared_only,
         )
         if signin_close is not None:
             return PageObservation("knights_signin_popup", signin_close.score)
@@ -1581,7 +1567,8 @@ class Epic7Navigator:
         if worldboss_entry:
             return PageObservation("knights_home", worldboss_entry.score)
         select_team = self._locate(screen, "lobby_worldboss_select_team")
-        if select_team is None and self.templates.shared_only:
+        # 2026-12-02：文字兜底改成两端共用（原先是 PC 专属）。
+        if select_team is None:
             select_team = confirm_text_template(
                 screen, self.templates.lobby_worldboss_select_team[0],
                 self._REGIONS["lobby_worldboss_select_team"], SELECT_TEAM_TEXT, REFERENCE_SIZE,
@@ -1629,19 +1616,16 @@ class Epic7Navigator:
         # 月塔主页：右下角「入场」按钮 + 左上角「欧多马顿塔」标题**两维同时满足**。
         # 与远征主页**互斥**（不同页面的不同按钮）；而月光剧场主页右下角也有一枚
         # 同款绿色「入场」按钮（会把 ``home_enter`` 高分吃下），必须用专有标题证伪，
-        # 否则月光剧场主页会被误判成月塔主页（2026-11-04 实跑踩到，见
-        # ``NavigationTemplates.tower_home_title`` 字段说明）。全库扫描见
-        # tests/test_tower_resume.py 与 tests/test_navigation.py。
+        # 否则月光剧场主页会被误判成月塔主页（2026-11-04 实跑踩到）。
+        # 全库扫描见 tests/test_tower_resume.py 与 tests/test_navigation.py。
         tower_home = self._locate(screen, "tower_home")
         if tower_home:
-            if self.templates.shared_only:
-                tower_title = find_exact_text(
-                    screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
-                )
-            elif self.templates.pc:
-                tower_title = self._locate(screen, "tower_home_title")
-            else:
-                tower_title = tower_home
+            # 2026-12-02：第二维统一成「精确读标题」——原先模拟器拿 ``tower_home``
+            # 自己当第二维，等于没有证伪维度；月光剧场主页那枚同款「入场」按钮
+            # 会把它顶成月塔主页。
+            tower_title = find_exact_text(
+                screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
+            )
             if tower_title is not None:
                 return PageObservation("tower_home", tower_home.score)
 
@@ -1818,7 +1802,6 @@ class Epic7Navigator:
             self.templates.story_ready,
             self.templates.story_ready_updated,
             self._story_thresholds["prepare_battle"],
-            shared_only=self.templates.shared_only,
         )
         if story:
             return PageObservation("story_ready", story.score)

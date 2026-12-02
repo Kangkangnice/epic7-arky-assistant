@@ -20,6 +20,7 @@ from auto_game_unified.core.matcher import (
     Match,
     best_match,
     find_template,
+    measure_template_score,
 )
 from auto_game_unified.core.visual_geometry import clipped_round_badge_present
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
@@ -293,15 +294,13 @@ class HeroVisionMixin:
         只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
         （连普通英雄都判成 SSS），实测后弃用。
         """
-        match = find_template(
+        return measure_template_score(
             screen,
             self.templates.rating_sss,
-            -1.0,
             region=self._region("rating_sss"),
             reference_size=self._REFERENCE_SIZE,
             mode=MATCH_MODE_RAW,
         )
-        return None if match is None else float(match.score)
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红
@@ -452,15 +451,12 @@ class HeroVisionMixin:
                         (max(2, round(width * scale)), max(2, round(height * scale))),
                         interpolation=cv2.INTER_AREA,
                     )
-                match = find_template(
-                    screen,
-                    shaped,
-                    -1.0,
-                    region=region,
+                score = measure_template_score(
+                    screen, shaped, region=region,
                     reference_size=self._REFERENCE_SIZE,
                 )
-                if match is not None and match.score > best:
-                    best = match.score
+                if score is not None and score > best:
+                    best = score
         return best
 
     def _material_page_sss_score(self, screen: np.ndarray) -> float:
@@ -874,9 +870,13 @@ class HeroVisionMixin:
         )
         self._last_filter_scores = {}
         for key in keys:
-            match = self._locate(screen, key, 0.0)
+            score = measure_template_score(
+                screen, getattr(self.templates, key),
+                region=self._region(key), reference_size=self._REFERENCE_SIZE,
+            )
+            # Preserve the previous zero-floor diagnostic convention.
             self._last_filter_scores[key] = (
-                match.score if match is not None else -1.0
+                score if score is not None and score >= 0.0 else -1.0
             )
 
         scale = min(

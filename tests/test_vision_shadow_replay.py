@@ -113,3 +113,32 @@ def test_entry_coverage_is_bounded_and_nested():
     assert outer.report()["api_counts"] == {"find_template": 1, "find_best_template": 1}
     assert outer.report()["unrecorded_calls"] == 1
     assert inner.report()["api_counts"] == {"find_all_templates": 1}
+
+def test_score_measurement_is_not_a_unique_target_or_shadow_disagreement():
+    rng = np.random.default_rng(24)
+    template = rng.integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (70, 120, 3), dtype=np.uint8)
+    screen[5:17, 10:26] = template
+    screen[40:52, 85:101] = template
+    direct = ReplayObserver()
+    with (matcher.observe_match_entries() as coverage,
+          matcher.observe_match_results(direct.observe, direct_observer=direct.observe_direct)):
+        score = matcher.measure_template_score(screen, template)
+        scan = matcher.scan_unique_template(screen, template, 0.95)
+    assert score is not None and score >= 0.95
+    assert scan.rejection == "multiple_peaks"
+    assert direct.counts["calls"] == 0
+    assert coverage.report()["api_counts"] == {
+        "measure_template_score": 1, "scan_unique_template": 1,
+    }
+
+
+def test_score_measurement_keeps_low_scores_and_rejects_missing_nonfinite(monkeypatch):
+    image = np.zeros((30, 40, 3), dtype=np.uint8)
+    for match in (None, matcher.Match((1, 1), float("nan")),
+                  matcher.Match((1, 1), float("inf")), matcher.Match((1, 1), float("-inf"))):
+        monkeypatch.setattr(matcher, "find_best_template", lambda *a, **kw: match)
+        assert matcher.measure_template_score(image, image) is None
+    monkeypatch.setattr(matcher, "find_best_template",
+                        lambda *a, **kw: matcher.Match((1, 1), -0.25))
+    assert matcher.measure_template_score(image, image) == -0.25

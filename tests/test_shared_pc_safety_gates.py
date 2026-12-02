@@ -572,5 +572,5 @@ def test_missing_rating_match_is_not_a_zero_score(template_root, monkeypatch):
     from auto_game_unified.games.epic7 import hero_vision
 
     machine = HeroSynthStateMachine(build_hero_templates(template_root))
-    monkeypatch.setattr(hero_vision, "find_template", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hero_vision, "measure_template_score", lambda *args, **kwargs: None)
     assert machine._rating_score(_rgb(HERO_FIXTURES / "list_reddot.png")) is None

@@ -34,6 +34,7 @@ STRATEGIES = (
 CALL_NAMES = frozenset({
     "find_best_template", "find_template", "find_all_templates", "scan_unique_template",
     "best_match_with_fallback", "locate_with_fallback", "best_match", "matchTemplate",
+    "measure_template_score",
     "find_exact_text", "read_opponent_points", "is_pc", "set_active_backend",
     "resolve_template_dir", "resolve_template", "TemplateDir",
 })

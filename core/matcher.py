@@ -809,6 +809,27 @@ def scan_unique_template(
     return CandidateScan(best)
 
 
+def measure_template_score(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    *,
+    mode: str = MATCH_MODE_RAW,
+) -> float | None:
+    """Measure similarity for downstream classification, never return a click point.
+
+    A low finite score is meaningful; missing or nonfinite measurement is not.
+    Repeated peaks are valid for max-score classification, not unique location.
+    The caller owns its existing representation-specific classification thresholds.
+    """
+    _note_match_entry("measure_template_score")
+    match = find_best_template(
+        screen, template, region=region, reference_size=reference_size, mode=mode,
+    )
+    return float(match.score) if match is not None and math.isfinite(match.score) else None
+
+
 def find_template(
     screen: np.ndarray,
     template: np.ndarray,

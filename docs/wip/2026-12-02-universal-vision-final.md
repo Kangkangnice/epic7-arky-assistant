@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+最新已核 [1da27c6 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46796367479)：3851 passed、59 skipped、1292 subtests passed，81 工具测试，打包与 PR tests 均成功。可信标定策略 40 passed/4 skipped，23368 调用、15892 已标定调用、3254 已标定独立计算、2823 原样未命中、2 几何恢复（altar_button），无 legacy_only；宽范围策略多出两处 imprint_button_normal。未证明额外候选均为真实正例。下载实际 vision-baseline 工件 15565232333 检查直连 9 legacy_only，全部为英雄筛选评分（6，threshold 0）与徽章评分（3，threshold -1）的多峰，不是点击定位差异；改用显式 scalar measure_template_score，保留原分档、阈值和 -1 哨兵语义，另将材料逐尺度评分接入同一接口。新增多峰/低分/非有限反例；待 CI。静态盘点 7 处 cv2.matchTemplate：3 在 core matcher，3 在商店同位置三种商品竞争评分（不可把独立最高分拼在一起），1 在暂缓主线补星等尺寸字形评分；后两类不是单目标点击，单列能力契约，不机械改成唯一匹配。直接 OCR/其他几何仍待按契约盘点。
+
 CI 已核：0edac88 的专项 [46793560954](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46793560954) 四个 job 均成功；全量 3844 passed、59 skipped、1292 subtests passed；原样旁路 23368 次调用、18569 重复、4799 一致（533 双命中、4266 双未命中），无差异；bounded_geometry 40 passed、4 skipped，4 处新候选（altar_button、imprint_button_normal 各 2）。不是最新提交绿灯。新增 calibrated_geometry 独立 CI 实验，统计实际运行 profile 可用性、原样失败后测量策略真正执行次数及恢复数；若无实际测量兜底覆盖则退出 2。新增重连失效与缓存隔离反例。保留原策略回放与报告，不据此启用生产策略。
 
 动态入口覆盖：新增上下文隔离、有界调用点账本，记录 6 类共享定位/评分/重复目标接口及唯一扫描（外部调用，剔除 matcher 内部调用和旁路自身）；离线直连 find_template 独立对照原样候选，重复目标和无阈评分只盘点不冒充单目标动作许可。JSON schema 2 区分 fallback、direct、entry_coverage；本地只新增入口盘点，不扩充原候选和截图预算。直接 OpenCV/OCR/几何仍待覆盖。API 提交未执行本地钩子，CI 待核。

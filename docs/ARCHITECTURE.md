@@ -61,12 +61,12 @@ auto_game_unified/
 │  ├─ stamina.py            # 体力弹窗共享：区域、模板、补体力决策
 │  ├─ runner_base.py        # 同构模式公共主循环（ModeRunnerBase；点一次→每帧重问状态机）
 │  ├─ transactional_runner_base.py  # 事务型公共主循环（目标页连续两帧才提交状态）
-│  ├─ template_paths.py     # 平台差异的**唯一入口**：共享图 / pc 同名图覆盖
+│  ├─ template_paths.py     # 共享素材路径与兼容期后端元数据（不解析覆盖图）
 │  ├─ 各路线模块            # 页面语义、动作和完成条件。注册表见 modes.py
 │  ├─ daily_tasks.py        # 每日连打的**编排**（不是一条路线，不占 --mode）
 │  ├─ modes.py              # 模式注册、默认状态、构建器、准入表态
 │  ├─ evidence/             # 各路线视觉证据：模板、区域、阈值和页面组合
-│  └─ templates/            # 正常双端共享模板（pc/ 仅供历史覆盖回放）
+│  └─ templates/            # 双端共享运行模板（历史完整帧在测试夹具）
 ├─ desktop/                 # 与界面无关的业务层：控制器、路线文案、会话、worker、预检
 ├─ desktop_qt/              # 桌面界面（Qt / Fluent，**唯一交互入口**）
 ├─ tools/                   # 现状页生成、门禁检查、采图、打包、文档体检等开发工具

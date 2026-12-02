@@ -35,7 +35,7 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 | `global_popups.py` / `modes.py` | 三类通知精确 OCR 标题、关闭文字、共享关闭控件与位置一致；英雄合成、骑士团捐赠、月光剧场回执归路线所有。 |
 | `evidence/shop_refresh.py` | 两端共享货架语义观察，原价格模板门槛、列表及行指纹恢复；历史 PC 誓约同行点可见；付费刷新/购买/扣款/回执完整 PC 事务仍待验。 |
 | `core/visual_evidence.py` / `evidence/diagnostics.py` | 严格三态页面试验、备选模板及未知排除证据记录；旧布尔页契约仍被生产消费。不要把低分或没有观测无条件当作已证明 ABSENT。 |
-| `template_paths.py` / `main.py` / 打包 | 正常入口和打包拒绝任意层级 pc、fixtures、manual_review 资源；旧直接 TemplateDir 构造的历史覆盖解析仍在。 |
+| `template_paths.py` / `main.py` / 打包 | 正常入口和打包拒绝任意层级 pc、fixtures、manual_review 资源；直接 TemplateDir 构造也只读取共享素材，显式 PC 子目录拒绝；旧红点专属模块已删除。后端元数据与部分视觉业务分支仍在，不能宣称全部平台差异清理。 |
 | `tools/vision_baseline.py` / `tools/vision_shadow_replay.py` / `tools/vision_calibration_probe.py` | 独立标签、真实/合成分离、AST 调用盘点、候选差异、原样旁路 P50/P95（不是生产基准）、两/三锚点比较与 JSON 工件。 |
 | `tools/vision_live_shadow.py` | 可选开发环境 CLI 包裹器。保持原业务退出码/异常，默认最多 300 个独立观察、8 张差异全帧，去重、本地保存；不是完整诊断覆盖，不是默认生产接入。 |
 

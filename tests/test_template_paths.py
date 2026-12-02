@@ -1,17 +1,4 @@
-"""模板路径解析：PC 与模拟器的**唯一**差异点必须只有图片。
-
-背景（2026-09-28 这次重构）：以前平台差异散在业务代码里 —— 7 个证据模块各有一张
-``PC_THRESHOLD_OVERRIDES``，竞技场 / 导航 / 英雄合成还有就地写死的
-``0.85 if backend == "pc" else 0.90``。结果是「改 PC」= 到处找这些分叉，
-改一处漏一处不会报错。现在全部收敛到 ``template_paths.TemplateDir``：
-平台只决定**去哪个目录取图**，别的什么都不决定。
-
-这组用例守三件事：
-1. 正常入口使用共享图，历史覆盖图仍可用于离线回放；
-2. ``.name`` / ``.parent`` 必须还原到共享目录 —— 业务代码靠 ``.name`` 认路线，
-   靠 ``.parent`` 跨路线取图，退化成纯 ``Path`` 或变成 ``"pc"`` 都会出真错；
-3. 业务代码里不许再长出门槛分叉（``PC_THRESHOLD_OVERRIDES`` / ``thresholds_for``）。
-"""
+"""Both backends use one shared production resource tree; no overlay resolver."""
 
 from pathlib import Path
 
@@ -58,29 +45,24 @@ def test_pc_shared_run_keeps_backend_but_uses_shared_templates(tmp_path):
     assert resolve_template(root / "story", "skip.png", "pc") == story / "skip.png"
 
 
-def test_pc_shared_run_rejects_an_explicit_override(tmp_path):
+def test_both_backends_reject_explicit_overlay_even_in_direct_constructor(tmp_path):
     import pytest
 
-    from auto_game_unified.games.epic7.hero_vision_pc import load_pc_red_dot_template
-
     _story_layout(tmp_path)
-    root = resolve_template_dir(tmp_path, "pc")
-    with pytest.raises(FileNotFoundError, match="PC"):
-        root / "story/pc/skip.png"
-    # 红点图随 PC 覆盖图整体删除：取不到时返回 None、退回共享判据，不再抛错。
-    assert load_pc_red_dot_template(root) is None
+    for backend in ("pc", "emulator"):
+        for root in (resolve_template_dir(tmp_path, backend), TemplateDir(tmp_path, backend)):
+            for name in ("story/pc/skip.png", "story/PC/skip.png"):
+                with pytest.raises(FileNotFoundError, match="PC"):
+                    root / name
 
 
-def test_legacy_pc_replay_prefers_the_override_and_falls_back_per_file(tmp_path):
+def test_direct_constructor_cannot_read_legacy_overlay(tmp_path):
     story = _story_layout(tmp_path)
-    directory = TemplateDir(story, "pc")
-
-    # 有 PC 图 ⇒ 用 PC 图。
-    assert (directory / "skip.png") == story / PC_SUBDIR / "skip.png"
-    assert (directory / "skip.png").read_bytes() == b"pc"
-    # 没 PC 图 ⇒ 自动回落共享图（不是「找不到就报错」）。
-    assert (directory / "select_team.png") == story / "select_team.png"
-    assert (directory / "select_team.png").read_bytes() == b"shared"
+    for backend in ("pc", "emulator"):
+        directory = TemplateDir(story, backend)
+        assert (directory / "skip.png") == story / "skip.png"
+        assert (directory / "skip.png").read_bytes() == b"shared"
+        assert (directory / "select_team.png").read_bytes() == b"shared"
 
 
 def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
@@ -154,7 +136,6 @@ def test_no_platform_threshold_table_is_left_in_the_business_code():
         "PC_THRESHOLD_OVERRIDES",
         "PC_DEFAULT_THRESHOLD",
         "thresholds_for",
-        'backend == "pc"',
         "supported_backends",
         "validate_backend",
     )
@@ -228,3 +209,17 @@ def test_production_resource_gate_keeps_shared_assets_and_external_fixtures(tmp_
     (tmp_path / "tests" / "fixtures" / "epic7_hero_pc").mkdir(parents=True)
     assert forbidden_production_resources(root) == []
     validate_production_resources(root)
+
+
+def test_deleted_hero_overlay_module_is_not_imported_by_production():
+    import ast
+
+    assert not (GAMES / "epic7" / "hero_vision_pc.py").exists()
+    offenders = []
+    for path in GAMES.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.endswith("hero_vision_pc"):
+                offenders.append(str(path))
+            if isinstance(node, ast.Import):
+                offenders.extend(str(path) for alias in node.names if alias.name.endswith("hero_vision_pc"))
+    assert offenders == []

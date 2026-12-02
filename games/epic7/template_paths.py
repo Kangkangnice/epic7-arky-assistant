@@ -1,36 +1,21 @@
-"""模板路径解析。正常运行的 PC 与模拟器从同一共享目录取图。
+"""Shared production template paths.
 
-PC 保留窗口后端身份，识别模块仍可处理两端的渲染与布局差异。
-离线回放旧流程时可以直接构造 ``TemplateDir``，按历史规则读取 ``pc/`` 素材。
-
-为什么要一个包装类而不是纯函数
-------------------------------
-全仓有 132 处 `load_template(str(template_dir / "x.png"))`，而 `template_dir`
-是各工厂的**局部变量**。有了 `TemplateDir`，工厂入口只要重绑一行，
-底下那 132 处一行都不用改。
-
-⚠️ 三个必须保留的语义（踩过的坑）：
-- `.name` / `.parent` 必须还原到**原目录**而不是 `pc/` 子目录 ——
-  `pre_battle.py` 靠 `template_dir.name in {"story", "repeat", "expedition"}`
-  判断路线，一旦 `.name` 变成 `"pc"` 业务就错了。
-- `/` 的结果如果是目录，要继续返回 `TemplateDir`，否则
-  `hero = template_root / "hero"` 之后再 `/ "x.png"` 会丢掉覆盖能力。
-- **目录本身不做覆盖跳转**，只有叶子图片才查 `pc/`。否则
-  `root/pc/hero/` 存在时，`root / "hero" / "x.png"` 的回落目标会变成
-  `root/pc/hero/x.png`（而共享图在 `root/hero/x.png`），「没放 PC 图就用共享图」
-  这条约定会被悄悄破坏 —— 2026-09-28 写离线用例时实测到的。
+Both window backends resolve the same image files. The directory wrapper
+preserves route names and backend metadata for remaining migration callers;
+it never redirects a leaf to a platform-specific directory. Historical frames
+belong in test fixtures, not a second runtime asset resolver.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-# 历史 PC 专属图的子目录名。
+# Forbidden platform overlay directory name.
 PC_SUBDIR = "pc"
 
 
 class TemplateDir:
-    """保留窗口后端和共享素材策略的模板目录包装。
+    """保留窗口后端元数据的共享素材目录包装。
 
     除了 ``/`` 之外的所有属性（``.name``、``.parent``、``.is_dir()``、``str()``…）
     一律还原到**原目录**，保证它对所有既有代码表现得像一个普通 ``Path``。
@@ -58,22 +43,14 @@ class TemplateDir:
 
     @property
     def shared_only(self) -> bool:
+        """Legacy visual-branch selector; all template lookups are shared."""
         return self._shared_only
 
     def __truediv__(self, name):
-        # ⚠️ 目录**不切换**，只有叶子（图片文件）才走覆盖。
-        # 早期版本会把 ``root / "hero"`` 解析成 ``root/pc/hero``（当那个目录存在时），
-        # 结果再往下取 ``rating_sss.png`` 时，回落目标变成了
-        # ``root/pc/hero/rating_sss.png`` —— 图只存在于 ``root/hero/`` 下，
-        # 于是「没放 PC 图就用共享图」这条最基本的约定被悄悄破坏。
-        # 正确做法是**始终记住共享路径**，每一步都在共享路径上找 ``pc/`` 同名图。
-        target = self._base / name
-        if self._shared_only and PC_SUBDIR in (part.casefold() for part in Path(name).parts):
-            raise FileNotFoundError(f"PC 运行只使用共享素材，无法读取覆盖图：{target}")
-        if self._backend == "pc" and not self._shared_only:
-            candidate = self._base / PC_SUBDIR / name
-            if candidate.is_file():
-                return candidate
+        relative = Path(name)
+        target = self._base / relative
+        if PC_SUBDIR in (part.casefold() for part in relative.parts):
+            raise FileNotFoundError(f"PC 覆盖图禁止用于共享运行素材：{target}")
         if target.is_dir():
             return TemplateDir(target, self._backend, shared_only=self._shared_only)
         return target
@@ -83,8 +60,7 @@ class TemplateDir:
         if item.startswith("_"):
             raise AttributeError(item)
         value = getattr(self._base, item)
-        # ``.parent`` 必须继续带覆盖能力：狗粮 / 世界首领战 / 战前页都会
-        # ``template_dir.parent`` 之后再往下拼子目录，退回纯 Path 就把覆盖断掉了。
+        # Cross-route lookups must preserve backend metadata and shared-path rules.
         if item == "parent":
             return TemplateDir(value, self._backend, shared_only=self._shared_only)
         return value
@@ -140,7 +116,7 @@ def is_pc(template_dir) -> bool:
 
 
 def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
-    """为正常入口保留窗口后端，并在 PC 上禁用所有覆盖图。"""
+    """保留旧调用者的后端元数据；两个后端都只读取共享素材。"""
     return TemplateDir(base, backend, shared_only=backend == "pc")
 
 

@@ -1,0 +1,126 @@
+---
+route: 单进程全量测试提速与降内存
+status: in-progress
+owner: Codex 方案交接，接手 Agent 执行
+started: 2026-12-01
+next_step: 任务 1-3 已落地（全量单进程入口、落盘用例账号 OCR、导航/巡检虚拟等待）。两轮实测 692/807 秒、峰值 1027/960 MiB，距 360 秒与 400 MiB 分别还差 332~447 秒、560~627 MiB。下一步做任务 4：先拆 business_replay 与 remaining_routes 余下的真实等待，再处理 OpenCV 匹配工作集在 3800 条用例上的累积（已用单变量短测排除两个测试缓存）。
+---
+
+# 单进程全量测试优化执行方案
+
+## 一、目标和验收口径
+
+Windows 本机内存紧张。项目的全量入口默认只启动 **一次 pytest，使用一个持续的测试进程执行完整套件**。不使用 xdist，不按文件并行，也不把多次串行重启 pytest 算作同一个单进程。现有测试为验证 CLI、Git 或打包而启动的辅助进程可以保留，记录其资源占用。
+
+**最终验收要求同一轮同时满足全量测试通过、墙钟耗时 ≤360 秒、pytest 工作集峰值 ≤400 MiB（419,430,400 字节）。** 先保障内存。阶段参考线为 600 秒与 450 MiB，阶段结果单独汇报。
+
+| 指标 | 测量方法 |
+| --- | --- |
+| 全量范围 | 采集 `auto_game_unified/tests` 目录的实际 pytest 节点。比较变更前后的节点清单、跳过原因和已知覆盖。分支或参数化节点合并时，逐条说明旧断言的新位置。 |
+| 耗时 | 从启动 pytest 到退出的墙钟时间，包含收集、导入、用例和退出清理。编译和静态检查的总耗时另记。 |
+| 主内存 | 实际运行 pytest 的 Python 进程在 Windows 上的 `peak_wset`，按字节换算为 MiB。虚拟环境的启动器 PID 和 pytest 执行 PID 可能不同。 |
+| 机器负担 | 同时记录调度器及其进程树在同一采样时刻的 RSS 合计、系统最低可用物理内存、页交换或明显系统竞争。进程树合计便于判断本机体验，历史峰值求和不能当成同时占用。 |
+| 可复验 | 同一最终提交、同一本机 `.venv`、同一入口、独立的新临时目录复测两轮。保存配置、退出码、收集清单、耗时、峰值和慢项。两轮分别过线，报告实际值。 |
+
+当前约定的 400 MB 沿用历史实测的 **400 MiB** 口径。6 分钟和 400 MiB 是工程目标。性能结论以完整运行的记录为准。
+
+## 二、起点和已证实的问题
+
+项目工作目录在 `D:/AI/codex/auto_game/auto_game_unified`。本地命令从父目录执行，解释器通常为父目录的 `.venv/Scripts/python.exe`。审计使用的主分支基点是 `518f635`，其工作区另有 PC 迁移修改。接手时查看 `git status --short --branch`，按仓库规范在独立工作树处理，保留其他会话的改动。基准说明需写出使用了哪个提交和哪些工作区改动。
+
+| 证据 | 已确认的结论 |
+| --- | --- |
+| 11 月 26 日同一 `.venv`、161 个文件 | 单进程 374.23 秒、610.4 MiB，3435 通过、1 跳过。264.20 秒与 399.4 MiB 来自最多两路的 19 批校准实验。流式回放与 OCR 修订见 `394d20e`、`cca9e49`。 |
+| 12 月 1 日完整单进程日志 | 1715.65 秒，3924 通过、5 跳过。约 1.1 GiB 来自当时 `tools/check.py` 的峰值记录。四个共享回放文件耗时约 1089 秒，旧日志里其余用例仍约 626 秒。 |
+| 世界首领同一用例的三组对照 | 真实等待 91.17 秒。仅 Runner 链使用虚拟等待 17.29 秒。导航、回大厅和 Runner 链都虚拟化后 7.11 秒。三个对照都通过。 |
+| 支线倒计时整文件对照 | 32 项通过。只在三个落盘用例里把账号读取替换成空结果后，峰值从 831.4 降至 242.6 MiB。真实倒计时 OCR 测试仍执行。 |
+| 桌面 v65 | 历史整文件最高 586 秒。全局主题设一次、窗口处理延迟销毁后，现有夹具定向复测 35 项通过，25.51 秒。 |
+
+本机原始证据在 `D:/Cache/Temp/auto-game-full-perf-20261125/` 的 `continued-final-venv.json` 和 `calibrated-results.json`，以及 `D:/Cache/Temp/auto-game-test-audit-20261201-0f0e26fd/` 的 `legacy.json`、`worktree.json`、`virtual.json`、`countdown-timings.memory.json` 和 `countdown-no-account-ocr.json`。12 月 1 日全量原日志为仓库 `runtime_logs/_profile_full_20261201_185237.log`。这些路径是辅助证据，执行和验收以接手后重新记录的基线为准。
+
+## 三、执行顺序
+
+### 0. 建立基线和采样
+
+- [x] 确认 Python、pytest、OpenCV、RapidOCR、ONNX Runtime、PySide6 版本，以及启动时的可用内存。用相同解释器做前后对照，记录是否有别的全量测试同时运行。
+- [x] 从仓库父目录采集节点，再用下面的直接命令跑一次基线。使用 JUnit 保存节点和耗时。对待验分支本身已有的失败，先记录具体节点和原因，再把功能失败与性能变化分开分析。
+- [x] 使用现有 `tools/check.py` 的进程采样或仓库 `tools/test_timing/_legacy_codex/suite-architecture.py` 的 pytest 内部采样作参考。在诊断运行中可以记录每个用例结束时的 RSS 和累计峰值，以定位首次越线用例。用已知分配小实验校验采样选的是执行进程，正式验证再用任务 1 的统一入口。环境注入导致 Git 测试失败时，记录复现条件，勿放宽功能门禁。
+
+```powershell
+Set-Location -LiteralPath 'D:/AI/codex/auto_game'
+$python = (Resolve-Path -LiteralPath '.venv/Scripts/python.exe').Path
+$auditDir = Join-Path ([IO.Path]::GetTempPath()) ("epic7-single-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $auditDir | Out-Null
+& $python -m pytest --collect-only -q -p no:cacheprovider auto_game_unified/tests |
+    Set-Content -LiteralPath (Join-Path $auditDir 'collected.txt') -Encoding utf8
+if ($LASTEXITCODE -ne 0) { throw '全量节点收集失败' }
+$base = Join-Path $auditDir 'pytest'
+$junit = Join-Path $auditDir 'junit.xml'
+& $python -m pytest -q -p no:cacheprovider --durations=50 "--basetemp=$base" "--junitxml=$junit" auto_game_unified/tests
+$pytestExit = $LASTEXITCODE
+Write-Output "pytest exit code = $pytestExit"
+```
+
+若在独立工作树执行，使用该工作树的父目录，保持检出子目录名 `auto_game_unified`。上述命令本身输出 pytest 耗时。峰值和完整墙钟由监测记录补齐。
+
+### 1. 锁定默认全量入口
+
+**涉及文件**　`tools/check.py`、`tests/test_check_gate.py`、`CONTRIBUTING.md`。核对 `tools/pr_tests.py` 和 `.github/workflows/tests.yml` 的全量路径，它们目前已直接调用一次 pytest，按实际差异决定是否需要改动。
+
+- [x] 先增加失败用例。模拟两个以上测试文件，设置 `EPIC7_CHECK_WORKERS=4`，调用全量入口，断言只启动一次 pytest、目标是整个 `auto_game_unified/tests`，并断言 `_run_parallel` 未调用。另测选型结果覆盖全部测试文件的路径也会采用单进程。用 stub 接住进程启动，定向测试无需真的跑一轮全量。
+- [x] 通过 `main()` 把全量语义传给 `run_tests()`，例如增加仅关键字参数 `full: bool = False`，覆盖 `args.full or targets == all_targets`。全量分支先确定完整目录为唯一目标，再复用单次启动、独立日志和 JUnit 路径。显式的全量分支跳过 `choose_workers` 和 `_run_parallel`。现有定向检查的行为可沿用。保留 `--plan` 纯预览，以及 pytest 测试辅助进程的正常行为。
+- [x] 核对文档、发布标签、手动和定时 CI、以及 PR 回退全量的入口。若保留现有直接调用，给回归补上一次启动和完整目录参数检查。维持 CI 必需检查名 `pytest` 及现有全量触发条件。
+- [x] 采样、功能退出码和性能验收采用独立结果。现有 `_judge` 会把非零退出码加上「N passed」当成清理误报。性能失败只在 pytest 结果归类后单独判定。用测试验证 pytest 全绿但峰值超线时，性能验收仍失败。若装置缺失或未采到峰值，如实记录为未采到。
+- [x] 跑 `tests/test_check_gate.py`。普通使用说明写明全量默认一个 pytest 进程，阶段性的本机性能门槛只针对约定验收环境，避免给不同机器的普通功能 CI 增加误报。
+
+### 2. 先降内存，移除落盘用例的意外账号 OCR
+
+**涉及文件**　`tests/test_epic7_side_story_countdown.py`。账号读取入口在 `main.py::inspect_side_story_countdown`，OCR 实现在 `games/epic7/account_profile.py`。
+
+- [x] 检查 `_inspect_with_payload` 是否已由其他会话补上账号边界。在三条落盘用例共用的 helper 内沿现有 patch 写法增加 `monkeypatch.setattr(main_module, "read_account", lambda _screen: None)`。该 helper 已替换探针与 `run_mode`，落盘场景走默认账号作用域，继续检查分钟、小时、失败时旧账本原样保留。
+- [x] 整文件复跑 `tests/test_epic7_side_story_countdown.py`，确认真实 OCR 小时、分钟、读不到时的反例仍通过。用独立 pytest 进程对比峰值。历史 243 MiB 是该文件对照参考值，保留接手时实际测得的结果。
+- [x] 核对竞技场积分与支线 OCR 仍使用 `RapidOCR(det_limit_type="max", det_model_path=None)` 及已限制作用域的测试夹具。若全量仍在账号识别处冲峰，先追到具体用例和模型再处理。真实账号 OCR 留在专门的验证边界，生产识别参数须有真实输入的正确性证据才改。
+
+### 3. 去掉共享回放里的真实等待
+
+**涉及文件**　`main.py` 的运行装配、`tests/test_shared_pc_business_replay.py`、`tests/test_shared_pc_remaining_routes.py`、`tests/test_shared_pc_scenarios.py`、`tests/test_shared_pc_daily_combo.py`。已有接口包括 `Runtime(monotonic=...)`、`run_mode(sleep=...)` 和 `Epic7Navigator(..., sleep=...)`。先确认手头提交是否已包含后两个装配点。
+
+- [x] 用 `test_shared_pc_remaining_routes.py::test_world_boss_default_two_battle_receipts[emulator]` 先做定位。在回放内为允许调用的虚拟等待记录次数和时长，用诊断 spy 定位任何漏入的真实等待。回归断言针对依赖是否透传和真实等待是否为零。耗时秒数单独记录，避免将机器波动写进普通单元测试失败条件。
+- [x] 优先从 `run_mode()` 创建 `Epic7Navigator` 的位置传入同一个回放 `sleep`。导航器已有 `self.sleep`，`return_home()` 已将它传给 `return_home_v2()`。按这条链实测导航转场和 ESC 收尾。生产装配保留默认等待，在 fake runtime 中按原记录的帧节奏推进虚拟时钟。
+- [x] 检查 `_run_daily()` 的路线回放、`build_probe`、段间回大厅和结束巡检。已有 `sleep` 透传覆盖路线 Runner。若诊断仍在段间或巡检观测到真实等待，再沿 `_build_daily_probe_reading_account` 和 `_build_daily_probe` 的现有构造路径透传，避免把可选参数无条件传给现有替身。共享回放可用只适用于该组测试的等待断言，避免全局把 `time.sleep` 替换成空函数。
+- [x] 核对战斗监督、重试和超时读取同一回放时钟。重复截图和慢转场按原步进执行。断言点击顺序、坐标、扣费边界、完成次数、回执、回大厅、未知和人工停止。保留真实截图、决策器、Runner、监督器和守卫。
+- [x] 先跑世界首领双方，再跑共享回放四文件、`tests/test_navigation.py`、`tests/test_home_return_failure.py`、`tests/test_battle_supervisor.py`、`tests/test_daily_tasks.py`。报告四文件总耗时与剩余真实等待位置。历史世界首领单例约 7 秒为定位参考。
+
+### 4. 压缩剩余视觉开销和长进程常驻量
+
+先用任务 0 的测量方式重跑整套，按每文件累计耗时和峰值首次跳升定位。优先处理能解释差额的热点，一次只改一类。下面的操作以实际测量为启用条件。
+
+| 若证据指向 | 最小候选改动与验收 |
+| --- | --- |
+| 解码、RGB 拷贝和同时持有大量帧 | 在同一回放中复用连续不变的录制帧，沿用 `tests/fixture_images.py` 的 `iter_named_frames()` 和缓存字节预算。模拟录制中变化的帧必须继续产出；用于改图、偏色、遮挡的帧仍要有独立数组。对齐解码次数、每帧内容与动作序列。 |
+| 同一截图被多轮用于测试不同断言 | 每个真实回放轨迹共用一次执行结果，同时检查坐标、状态、次数和转场。纯规则分支用已验证的结构化观察值测试。查验两个世界首领回放的断言集合是否有重叠，能合并的前提是原入口、回大厅、每场回执和编队配置等不同证据都有明确去处。端到端保留双后端真实接线。 |
+| 模板或匹配结果缓存跨文件增长 | 分别测图像缓存、模板缓存、匹配结果缓存的占用和命中收益。用现行 `EPIC7_TEST_FIXTURE_CACHE`、`EPIC7_MATCH_CACHE` 做单变量短测。优先调整测试缓存持有时间或字节预算，缓存变化需保持可变数组副本、不同后端及内容校验，避免用数组 ID 单独作跨帧键。 |
+| OpenCV 或 ONNX 原生工作集冲高 | 用最小单例和整文件两种方式复现。确认是输入放大、模型留存，还是匹配工作区。验证真正的模型尺寸与帧级识别结果，避免以裁剪、降阈值或缩小搜索范围直接换掉历史识别契约。 |
+| 桌面控件和跨模块资源 | 沿用 `tests/test_v65_desktop_window.py` 现有主题一次、窗口销毁与 DeferredDelete 处理。若图表显示控件或会话越积越多，先核对关闭和销毁确实发生，以及其他模块是否创建额外 QApplication 或模型。 |
+| 大目录扫描或嵌套收集 | 以 `tests/test_anchor_ledger.py`、`tests/test_route_acceptance.py` 为候选。用小临时目录验证排序、尺寸过滤、边界和失败路径，同时保留真实收集或真实目录集成样本。能由同一次执行得到的断言可共用结果。 |
+
+旧记录扣除四个共享回放文件后仍约 626 秒，所以任务 3 完成只是一个检查点。首轮排查可先按四个共享回放文件合计 90 秒、其余用例 245 秒、收集与结束 25 秒划分 360 秒预算。这是排查分工用的初始分配，按新基线重分，总目标保持 360 秒。每做一次改动，都记录新基线距离 **360 秒和 400 MiB** 各差多少。剩余时间按文件定位，剩余峰值按第一个跳升的用例复现。
+
+### 5. 最终验收和防复发
+
+- [x] 在最终树使用统一入口跑全量。建议命令为 `& $python -m auto_game_unified.tools.check --full`。核对日志里只有一次全套 pytest 启动，记录同一轮的 pytest 墙钟、峰值、功能退出码、节点计数和通过或跳过统计。
+- [x] 对照基线节点清单与案例分布。保留真实截图识别、真实 OCR、生产 Runner 接线和消费、重试、未知页、手动停止等关键反例。任何 skip 变化都记录具体原因。因减少重复执行而合并用例时，交付旧节点到新断言的映射。
+- [x] 两轮均通过功能检查且同时 ≤360 秒、≤400 MiB，才标为性能达标。若任何一项超线，交付实际值、最近一次峰值的节点和剩余耗时最大的模块，继续从测量证据定位。
+- [x] 保留默认入口单进程的自动回归、共享回放零真实等待的测试护栏，以及最近一次已通过基准的慢项排名。以后增加跨端长回放、全局资源或模型时，在对应变更中给出增量耗时与峰值，仍按贡献指南决定定向测试与全量的触发范围。
+- [x] 按仓库要求运行适用的编译、Ruff、mypy、测试和 `git diff --check`。切分提交方便审阅，提交、合并、发布按维护者授权执行。
+
+## 四、接手后的交付记录
+
+| 需要回报 | 内容 |
+| --- | --- |
+| 基准身份 | 提交 `1ccbbd7`（main）。工作树 `D:/AI/codex/wt_full_perf/auto_game_unified`，分支 `perf/single-process-full-tests`（`git worktree add --no-track`，不动主工作树及其未跟踪改动）。解释器 `D:/AI/codex/auto_game/.venv/Scripts/python.exe`：Python 3.13.14、pytest 9.2.0、OpenCV 4.11.0、NumPy 2.4.6、onnxruntime 1.31.1、PySide6 6.12.0、psutil 5.9.8。入口 `python -m auto_game_unified.tools.check --full`，单进程、不分片；`EPIC7_CHECK_WORKERS` 未设置。基线期间没有其他全量测试同时跑。 |
+| 前后对比 | **基线（1ccbbd7，直接单进程 pytest）**：墙钟 1159.63 秒，pytest 自报 1155.31 秒；`peak_wset` 1159.1 MiB，进程树 1297.0 MiB，系统最低可用 384.5 MiB；退出码 0；3742 passed、59 skipped、1292 subtests（3801 节点）。<br>**改后第 1 轮（统一入口）**：pytest 692.41 秒；峰值 1027 MB；功能全绿（3749 passed、59 skipped、1292 subtests，3808 节点），入口退出码 1（仅因峰值超 500 MB 硬上限）；日志里 `-m pytest` 只出现 1 次。<br>**改后第 2 轮（同一入口、同一解释器、pytest 自己新建的临时目录）**：806.73 秒；峰值 960 MB；功能全绿，节点与第 1 轮一致；退出码 1（同上）。<br>**差距**：耗时 692～807 秒，距 360 秒还差 332～447 秒；峰值 960～1027 MB，距 400 MiB 还差 560～627 MiB。两轮墙钟相差 16%，本机波动的量级已经大于本轮优化量的一部分，后续判定需要固定测量条件。 |
+| 关键证据 | **世界首领 `[emulator]/[pc]`**：40.15 秒 → 19.35 秒（单测进程墙钟 42.56 → 21.63 秒），断言一字未改。<br>**倒计时单文件**：832.4 MiB / 13.79 秒 → 245.4 MiB / 10.71 秒，32 项全过，真实小时、分钟、读不到三条反例都还在。<br>**共享回放四文件**：439.3 秒 → 149.6 秒（JUnit 实测合计），墙钟 156.8 秒；其中 business_replay 124.7→61.1、remaining_routes 179.1→56.0、scenarios 90.2→23.7、daily_combo 45.3→8.9。<br>**改后全量耗时前十**（JUnit，合计 809.8 秒）：business_replay 61.1、remaining_routes 56.0、community_redeem_receipt 42.5、navigation 42.3、hero_synthesis 35.2、labyrinth_stone 29.2、community 27.4、anchor_ledger 24.1、scenarios 23.7、v65_desktop_window 22.1。其余 140 个文件合计 191.1 秒。<br>**首次越过 400 MiB 的节点**：`test_arena_hero_lists.py::EmptyPageStopTests::test_consecutive_filtered_pages_end_the_route` @ 426 MiB（带每用例采样的诊断轮）。峰值不是单点事故，而是全程单调累积：115 → 233 → 356 → 426 → 577 → 703 → 814 → 931 → 1014 → 1054 MiB。<br>**缓存单变量短测**：同一组四个文件 `EPIC7_MATCH_CACHE=0` 峰值 687.9 MiB、53.4 秒，默认 682.5 MiB、44.8 秒 ⇒ 匹配缓存不是累积主因（关掉只更慢），不往这个方向改。<br>**原始记录**：`D:/Cache/Temp/auto-game-full-perf-20261202-31854c0f/` 下的 `baseline.log`、`junit-baseline.xml`、`profile-after.memory.json`、`junit-after.xml`、`check-full-round1.log`、`check-full-round3.log`（=第 2 轮）、`countdown-before/after.json`、`worldboss-before/after.json`、`shared4-after2.json`。 |
+| 变更范围 | `tools/check.py`：`run_tests(..., *, full=False)`，全量收敛成唯一目标 `auto_game_unified/tests` 并跳过 `choose_workers`/`_run_parallel`；功能结论先由 `_judge` 归类，峰值超线在归类之后单独判失败（旧写法把超线折成退出码 1，再被「非零 + N passed = 清理误报」放行）。<br>`tests/test_check_gate.py`：新增 `SingleProcessFullRunTests` 7 项，覆盖一次性启动、目标为完整目录、JUnit/日志唯一、选型等于全量时同走单进程、定向多文件仍分片、`--plan` 纯预览、全绿但峰值超线仍失败、清理误报照旧放行。<br>`main.py`：`run_mode()` 建 `Epic7Navigator` 时传入同一份 `sleep`（生产回落到 `time.sleep`）；`_build_daily_probe`、`_build_daily_probe_reading_account`、`inspect_side_story_countdown`、`_inspect_countdown_with_interval` 沿原构造路径透传，且 `sleep is None` 时**不传这个关键字**，生产调用一字未变。<br>测试侧：`test_epic7_side_story_countdown.py` 的落盘 helper 加 `read_account` 替身；`test_shared_pc_remaining_routes.py` 增加「每个导航器都拿到回放 sleep」的护栏；`test_shared_pc_scenarios.py` 的巡检回放传虚拟等待。<br>**节点映射**：3801 → 3808，新增 7 项全部是上面那组护栏；skip 59 → 59，无用例合并、无断言迁移。<br>**过程中真实踩到的失败**：① `test_daily_tasks.py::test_the_24h_gate_lets_a_stale_reading_through` 与 `::test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection` 按精确关键字断言下游调用，被无条件 `sleep=None` 打红 —— 改成「仅回放才传」后恢复；② 第二轮曾红一条 `test_docs_index.py::test_handover_notes_carry_metadata`，原因是本文件被带 BOM 写回，与代码无关，去 BOM 后 106 项文档治理测试全绿。<br>**仍有的风险**：峰值由 OpenCV 匹配工作集在 3800 条用例上的累积主导（每条例行用例抬 20～90 MiB 且不归还），本轮未处理；`--full` 在本机会稳定返回 1（功能通过、性能不过），这是新语义的预期行为；`360 秒` 仍需要任务 4 的资源级改动，不是靠再找几处 `sleep` 能到。 |
+
+本交接单交付方案和已有对照证据。当前正式入口、现有测试范围及全部验收结果由接手 Agent 在实际执行的工作树记录。

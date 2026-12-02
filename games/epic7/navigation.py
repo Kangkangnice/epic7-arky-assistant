@@ -1375,6 +1375,23 @@ class Epic7Navigator:
         return self._CLICK_OFFSETS.get(anchor, (0, 0))
 
     def observe(self, screen: np.ndarray) -> PageObservation:
+        observation = self._observe_page(screen)
+        tracker = getattr(self.runtime, "vision_tracker", None)
+        if tracker is not None:
+            def measure(frame: np.ndarray):
+                from auto_game_unified.games.epic7.vision_calibration import LobbyCalibration
+                return LobbyCalibration.from_navigation(self.templates).measure(
+                    frame, foreground_is_lobby=True,
+                )
+            if tracker.observe_page(observation.name, screen, measure):
+                profile = tracker.session.profile
+                self.runtime.log(
+                    f"视觉会话标定={tracker.status} 尺度={profile.scale if profile else 'unknown'} "
+                    f"次数={tracker.attempts} 策略=旁路"
+                )
+        return observation
+
+    def _observe_page(self, screen: np.ndarray) -> PageObservation:
         if not valid_game_frame(screen):
             return PageObservation("invalid", 0.0)
 

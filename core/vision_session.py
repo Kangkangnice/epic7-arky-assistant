@@ -6,8 +6,12 @@ must still validate foreground, enabled state, business conditions and receipt.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
+from functools import wraps
 from enum import Enum
+from typing import Callable, Iterator, ParamSpec, TypeVar
 import math
 
 import numpy as np
@@ -284,3 +288,107 @@ class VisionSession:
             if math.hypot(dx, dy) > self.candidate_tolerance:
                 return Observation(tuple(attempts), None, "candidate_conflict", None)
         return Observation(tuple(attempts), first.match, None, first.mode)
+
+
+class VisionTracker:
+    """Run-local calibration lifecycle. The old action matcher remains authoritative.
+
+    No additional game capture is requested. A known foreground lobby is the
+    only calibration opportunity; reconnect or geometry changes invalidate it.
+    The immutable VisionSession is replaced, never mutated in another run.
+    """
+    def __init__(self) -> None:
+        self.session = VisionSession()
+        self.frame_size: Size | None = None
+        self.network_generation: int | None = None
+        self.last_page: str | None = None
+        self.status = "awaiting_lobby"
+        self.attempts = 0
+
+    def invalidate(self, reason: str) -> None:
+        self.session = VisionSession()
+        self.last_page = None
+        self.status = reason
+
+    def note_capture(self, screen: np.ndarray, network_generation: int) -> None:
+        if screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
+            self.frame_size = None
+            self.invalidate("invalid_frame")
+            return
+        size = (screen.shape[1], screen.shape[0])
+        if self.frame_size is not None and size != self.frame_size:
+            self.invalidate("viewport_changed")
+        if self.network_generation is not None and network_generation != self.network_generation:
+            self.invalidate("network_reconnected")
+        self.frame_size = size
+        self.network_generation = network_generation
+
+    def observe_page(
+        self, page: str, screen: np.ndarray,
+        measure: Callable[[np.ndarray], ViewportProfile | None],
+    ) -> bool:
+        """Return True only when an actual calibration attempt was performed."""
+        if page != "lobby":
+            self.last_page = page
+            return False
+        if self.last_page == "lobby":
+            return False
+        self.last_page = page
+        self.attempts += 1
+        # A fresh lobby visit is a fresh calibration, even at the same size.
+        self.session = VisionSession()
+        try:
+            profile = measure(screen)
+        except Exception:  # noqa: BLE001 - observation must not replace legacy route result
+            self.status = "calibration_error"
+            return True
+        if profile is None:
+            self.status = "no_common_scale"
+        elif profile.frame_size != (screen.shape[1], screen.shape[0]):
+            self.status = "calibration_geometry_mismatch"
+        else:
+            self.session = VisionSession(profile)
+            self.status = "measured"
+        return True
+
+    def snapshot(self) -> dict:
+        return {
+            "status": self.status,
+            "attempts": self.attempts,
+            "frame_size": self.frame_size,
+            "network_generation": self.network_generation,
+            "profile": None if self.session.profile is None else asdict(self.session.profile),
+            "scope": "read-only calibration; no newly approved production fallback",
+        }
+
+
+_TRACKER_SCOPE: ContextVar[VisionTracker | None] = ContextVar("vision_tracker", default=None)
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def current_tracker() -> VisionTracker | None:
+    return _TRACKER_SCOPE.get()
+
+
+@contextmanager
+def vision_execution(backend: str) -> Iterator[VisionTracker]:
+    tracker = VisionTracker()
+    token = _TRACKER_SCOPE.set(tracker)
+    try:
+        with matcher.matching_backend(backend):
+            yield tracker
+    finally:
+        _TRACKER_SCOPE.reset(token)
+
+
+def route_vision_execution(function: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Scope each keyword-only route/inspection, including nested daily tasks."""
+    @wraps(function)
+    def scoped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        backend = kwargs.get("window_backend", "emulator")
+        if not isinstance(backend, str):
+            raise ValueError("window_backend must be a string")
+        with vision_execution(backend):
+            return function(*args, **kwargs)
+    return scoped

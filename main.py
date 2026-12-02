@@ -18,9 +18,8 @@ from auto_game_unified.core.countdown import (
 )
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
-from auto_game_unified.core.matcher import (
-    find_template, load_template, matching_backend, route_matching_backend,
-)
+from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
@@ -544,7 +543,7 @@ def _popup_preference(
     return str(values.get(key, default))
 
 
-@route_matching_backend
+@route_vision_execution
 def run_mode(
     *,
     spec: ModeSpec,
@@ -575,6 +574,8 @@ def run_mode(
         window_backend=window_backend,
         stop_file=stop_file,
     )
+    if not dry_run:
+        runtime.vision_tracker = current_tracker()
     # 路线、导航和全局弹窗从同一共享模板根取图。
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
@@ -976,6 +977,7 @@ def _build_daily_probe(
         window_backend=window_backend,
         stop_file=stop_file,
     )
+    runtime.vision_tracker = current_tracker()
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
@@ -1052,7 +1054,7 @@ def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
     return match is not None
 
 
-@route_matching_backend
+@route_vision_execution
 def inspect_side_story_countdown(
     *,
     window_backend: str,
@@ -1250,7 +1252,7 @@ def _load_params(path: str | None) -> dict[str, dict[str, Any]]:
 def _run_daily(
     args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
 ) -> int:
-    with matching_backend(args.window_backend):
+    with vision_execution(args.window_backend):
         return _run_daily_scoped(args, sleep=sleep)
 
 

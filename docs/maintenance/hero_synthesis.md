@@ -71,7 +71,7 @@ flowchart TD
 
 - PC 共享素材缺列表页满 SSS 必需判据，当前界面拦截该路线、正常装配失败关闭；补齐并复核安全门前不得放行。
 - 必需判据及候选模板加载、构造、证据、护栏测试四道 fail-closed；可选的最高献身提示仅为补充，不进入必需证据。SSS 徽记多候选逐尺度全面匹配，不能只在死区展开；传送只验当前高亮行。
-- 传送回列表会清空筛选，进刻印前以名称行星条跨度复核三星，不靠筛选或连通域数；PC 红点补正只在原判据不足时使用独立模板，缺图报错。
+- 传送回列表会清空筛选，进刻印前以名称行星条跨度复核三星，不靠筛选或连通域数；红点统一使用共享 HSV 与紧凑几何判据；部分裁切圆点需通过英雄信息页证据及形状复核，不使用平台专属模板。
 - 材料进槽观察值独立于动作对象，使用 in_page_evidence 而非自造字段；未知评级/材料写心跳、分数和首帧诊断。传送身份必须连续确认、阶段单向推进、结果覆盖层优先关闭。
 
 <a id="危险边界"></a>
@@ -90,7 +90,7 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision_pc.py](../../games/epic7/hero_vision_pc.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
+[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision.py](../../games/epic7/hero_vision.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
 
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L970-L1050)
 - [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py#L1210-L1480)

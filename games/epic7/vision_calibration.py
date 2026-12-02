@@ -14,7 +14,7 @@ import numpy as np
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_session import Anchor, ViewportProfile, calibrate
-from .navigation import Epic7Navigator, REFERENCE_SIZE
+from .navigation import Epic7Navigator, NavigationTemplates, REFERENCE_SIZE
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,20 @@ class LobbyCalibration:
 
         # Reuse the existing lobby identity's thresholds. The menu icon is
         # independent of the two lobby labels, and is never white-masked.
+        return cls(
+            anchor("lobby_story", 0.80),
+            anchor("lobby_story_tight_white", 0.90, matcher.MATCH_MODE_WHITE_MASK),
+            anchor("lobby_arena", 0.82),
+            anchor("lobby_battle", 0.82),
+            anchor("lobby_quick_menu_button", 0.82),
+        )
+
+    @classmethod
+    def from_navigation(cls, templates: NavigationTemplates) -> LobbyCalibration:
+        """Reuse the already loaded shared templates, without extra file I/O."""
+        def anchor(name: str, threshold: float, mode: str = matcher.MATCH_MODE_RAW) -> Anchor:
+            return Anchor(getattr(templates, name), Epic7Navigator._REGIONS[name],
+                          threshold, REFERENCE_SIZE, mode)
         return cls(
             anchor("lobby_story", 0.80),
             anchor("lobby_story_tight_white", 0.90, matcher.MATCH_MODE_WHITE_MASK),

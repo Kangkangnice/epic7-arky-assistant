@@ -155,6 +155,9 @@ def save_runtime_evidence_diagnostic(
                 for key, state in inspection.pages.items()
             },
         }
+        tracker = getattr(runtime, "vision_tracker", None)
+        if tracker is not None:
+            evidence["vision_session"] = tracker.snapshot()
         output = write_evidence_diagnostic(
             resolved_legacy.with_suffix(""),
             screen,

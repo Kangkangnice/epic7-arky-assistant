@@ -189,3 +189,21 @@ def test_migrated_strict_profiles_do_not_depend_on_legacy_fallback_lists():
     ):
         assert profile.strict_native
         assert not (set(profile.atoms) & (matcher.SMOOTH_FALLBACK_ANCHORS | matcher.SCALE_FALLBACK_ANCHORS))
+
+def test_session_group_trace_is_serializable_for_all_three_truth_values():
+    rng = np.random.default_rng(309)
+    template = rng.integers(0, 256, (14, 18, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 120, 3), dtype=np.uint8)
+    screen[30:44, 50:68] = template
+    atom = AtomEvidence("control", "fake.png", (0, 0, 120, 80), 0.95,
+                        reference_size=(120, 80))
+    for image, expected in (
+        (template, "PRESENT"),
+        (rng.integers(0, 256, template.shape, dtype=np.uint8), "ABSENT"),
+        (np.full_like(template, 255), "UNKNOWN"),
+    ):
+        trace = []
+        audit._candidate_group(atom, screen, [(image, "digest", "fake.png")],
+                               "session_native", trace)
+        restored = json.loads(json.dumps(trace, allow_nan=False))
+        assert restored[0]["attempts"][0]["truth"] == expected

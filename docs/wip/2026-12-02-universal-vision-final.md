@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+4297252 CI [46844645680](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46844645680)：全量 3898 passed / 59 skipped / 1302 subtests，工具109、迁移路线140，双端回放42 passed/4 skipped，严格几何零差异、2559 native veto、无真实非原样恢复；宽诊断仍有2条 imprint_button_normal 误候选。PR tests/lint 与 package-smoke 成功。唯一专项失败在 baseline 报告 JSON：新 NativeAtomReading.truth 枚举不可序列化，阻断后续 OCR 实验。明确写 truth.value，不用 default=str 吞错；补 PRESENT/ABSENT/UNKNOWN 严格 JSON 往返测试。最新修复待 CI，不能宣称 OCR 实验已运行。
+
 针对文字低通 FP 的后续开发实验：提取公共 literal+template 位置一致性函数，保留原 OCR 置信/ROI/模板半宽高容差和既有多尺度 confirm_text_template 行为；OCR 不提供独立点击坐标。类别实验原标定拟合不变，仅对新增低通候选调用精确文字及位置验证，未读出即 UNKNOWN，不把它计 TN。标签来自原证据文档；已查看的 holdout 本轮明确属于回顾开发集，不能重用为最终独立验证、不自动批准生产。新增 OCR 坐标不替换视觉候选、异位/未读拒绝反例，待 CI。
 
 实际 e3204a7 full-regression [job 143322001117](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46841210187/job/143322001117)：3887 passed、59 skipped、1294 subtests passed，专项四 job 皆绿，package-smoke 绿，PR tests 被后续提交取消，非失败。60a3216 [job 143331118720](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46843883880/job/143331118720) 三条严格路线专项与工具测试步骤成功；PR lint [job 143331159211](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46843883835/job/143331159211) B007 未用变量，已改 _template，待复验。月塔两端共享 CLEAR 正向结算识别与 CARD→RESULT 分派，原 FAILED、普通选卡、next-floor 计数及资源配置不变；真实 PC 末层与模拟器征服前结算交叉正例，TEAM 反例。新增从历史已选卡帧接力、决定、结算、下一层、回家双端回放；缺开启自动后真实战斗帧，仍保留完整战斗链跳过，不宣称新增完整路线验收。待 CI。

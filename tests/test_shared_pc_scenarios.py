@@ -372,7 +372,9 @@ def test_countdown_normal_entry_reads_and_returns_home(
     monkeypatch.setattr(cv2, "imread", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
 
-    reported = main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
+    reported = main.inspect_side_story_countdown(
+        window_backend=backend, stop_file=None, sleep=lambda _seconds: None
+    )
 
     assert reported is not None
     for key, value in expected.items():

@@ -611,6 +611,13 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     probe = _ReplayRuntime([np.zeros((1132, 1982, 3), dtype=np.uint8)])
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, None))
+    # ⚠️ 账号识别必须一起掐掉（2026-12-02）：`inspect_side_story_countdown` 会拿
+    # 大厅那一帧去 `read_account(...)` 认人，而它背后是**另一个** RapidOCR 实例
+    # （`account_profile._engine`，默认 `det_limit_type`，与倒计时那个引擎不共用）。
+    # 用例只验「账本 → 落盘 → 返回」，账号读数与本段无关；不掐掉就会在三条落盘用例里
+    # 各建一次引擎 —— 实测整文件峰值 831 MB，掐掉后 243 MB。真实账号 OCR 留给
+    # 需要它的边界（下面的用例自己 patch 同一入口）。
+    monkeypatch.setattr(main_module, "read_account", lambda _screen: None)
 
     def fake_run_mode(*, spec, **kwargs):
         machine = spec.build_machine(ROOT / "games" / "epic7" / "templates", "stage")

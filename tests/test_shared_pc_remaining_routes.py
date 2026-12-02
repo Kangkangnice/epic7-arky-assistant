@@ -212,6 +212,24 @@ def _run_replay(
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
+    # 依赖透传护栏（2026-12-02）：回放里的等待只能是**虚拟**那一份。
+    # 导航器所有的等页面/转场/ESC 收尾都走 `self.sleep`，只要有一个导航器没拿到
+    # 这个替身，它就会按真实 `poll_seconds` 睡 —— 这正是世界首领双方用例花掉
+    # 40 秒的原因（同一用例全虚拟化后 7 秒，断言一字未改）。
+    # 断言盯「传没传」，不盯秒数：机器快慢不该让普通单元测试变红。
+    def virtual_sleep(_seconds: float) -> None:
+        return None
+
+    navigator_sleeps: list[object] = []
+    real_navigator = main.Epic7Navigator
+
+    class RecordingNavigator(real_navigator):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            navigator_sleeps.append(self.sleep)
+
+    monkeypatch.setattr(main, "Epic7Navigator", RecordingNavigator)
+
     spec = get_mode(route)
     result = main.run_mode(
         spec=spec,
@@ -220,7 +238,11 @@ def _run_replay(
         start_state=spec.default_state,
         window_backend=backend,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
-        sleep=lambda _seconds: None,
+        sleep=virtual_sleep,
+    )
+    assert navigator_sleeps, f"{route}: 这次回放根本没建导航器，护栏等于没跑"
+    assert all(entry is virtual_sleep for entry in navigator_sleeps), (
+        f"{route}: 导航器没拿到回放的虚拟等待，仍在按真实间隔睡"
     )
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (

@@ -67,6 +67,50 @@ def find_exact_text(
     return hits[0] if len(hits) == 1 else None
 
 
+def corroborate_text_candidate(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    candidate: Match,
+) -> Match | None:
+    """Return the visual candidate only with a unique literal at its position.
+
+    OCR supplies semantic corroboration, never an independent click location.
+    Preserve the existing native template half-width/height tolerance.
+    The caller owns the visual representation threshold and page exclusions.
+    """
+    if (
+        screen.ndim != 3 or screen.shape[2] != 3 or not screen.size
+        or template.ndim < 2 or not template.size or min(reference_size) <= 0
+        or not expected.strip() or not math.isfinite(candidate.score)
+        or not all(math.isfinite(value) for value in candidate.center)
+    ):
+        return None
+    text = find_exact_text(screen, region, expected, reference_size)
+    if text is None:
+        return None
+    return _agree_text_candidate(screen, template, reference_size, candidate, text)
+
+
+def _agree_text_candidate(
+    screen: np.ndarray,
+    template: np.ndarray,
+    reference_size: tuple[int, int],
+    candidate: Match,
+    text: Match,
+) -> Match | None:
+    width = template.shape[1] * screen.shape[1] / reference_size[0]
+    height = template.shape[0] * screen.shape[0] / reference_size[1]
+    if (
+        abs(candidate.center[0] - text.center[0]) <= width / 2
+        and abs(candidate.center[1] - text.center[1]) <= height / 2
+    ):
+        return candidate
+    return None
+
+
 def confirm_text_template(
     screen: np.ndarray,
     template: np.ndarray,
@@ -84,11 +128,9 @@ def confirm_text_template(
             text = find_exact_text(screen, region, expected, reference_size)
             if text is None:
                 return None
-            width = template.shape[1] * screen.shape[1] / reference_size[0]
-            height = template.shape[0] * screen.shape[0] / reference_size[1]
-            if (
-                abs(match.center[0] - text.center[0]) <= width / 2
-                and abs(match.center[1] - text.center[1]) <= height / 2
-            ):
-                return match
+            # The existing multi-scale loop may continue when a literal exists
+            # at another location, but not when no literal could be read.
+            confirmed = _agree_text_candidate(screen, template, reference_size, match, text)
+            if confirmed is not None:
+                return confirmed
     return None

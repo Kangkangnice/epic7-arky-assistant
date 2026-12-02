@@ -16,9 +16,47 @@ from pathlib import Path
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.shared_text import corroborate_text_candidate
 from auto_game_unified.tools.vision_baseline import ROOT, _digest, _inside, _profile, _read_cases
 
 MANIFEST = ROOT / "tests" / "fixtures" / "vision_category_cases.json"
+
+# Literal labels are test metadata sourced from the route evidence descriptions.
+# This is not a runtime fallback whitelist. The already inspected holdout is
+# explicitly development data in this retrospective second experiment.
+_LITERAL_LABELS = {
+    ("arena", "battle_start"): "战斗开始",
+    ("arena", "confirm"): "确认",
+    ("world_boss", "manage_support_team"): "管理辅助队伍",
+    ("world_boss", "support_reward_popup"): "世界首领辅助队伍奖励",
+    ("tower", "card_hint"): "请选择装置后按下决定装置按钮",
+    ("tower", "card_decide"): "决定装置",
+    ("tower", "team_battle_start"): "战斗开始",
+    ("tower", "prepare_title"): "准备战斗",
+    ("tower", "result_clear"): "CLEAR",
+    ("penguin_purchase", "quantity_title"): "购买商品",
+    ("penguin_purchase", "nest_item_name"): "企鹅巢穴",
+    ("penguin_purchase", "complete_title"): "企鹅成长完成！",
+    ("sanctuary", "forest_row"): "精灵之森",
+    ("sanctuary", "forest_title"): "精灵之森",
+    ("sanctuary", "popup_close"): "点击关闭",
+}
+
+
+def summarize_corroboration(rows: list[dict]) -> dict:
+    summary = {}
+    for split in ("calibration", "holdout"):
+        group = [r for r in rows if r["split"] == split]
+        summary[split] = {
+            "counts": dict(Counter(outcome(r["expected"], r["corroborated_truth"]) for r in group)),
+            "ocr_attempts": sum(r["ocr_attempted"] for r in group),
+            "ocr_accepted": sum(r["ocr_attempted"] and r["corroborated_truth"] is True for r in group),
+        }
+    return {
+        "scope": "retrospective development on previously inspected data, not fresh holdout",
+        "production_approved": False,
+        "summary": summary,
+    }
 
 
 def fit_threshold(rows: list[dict]) -> dict:
@@ -136,6 +174,8 @@ def evaluate(manifest: Path, root: Path = ROOT) -> dict:
                 "native_truth": native_truth, "smooth_measurement": asdict(smooth),
                 "smooth_score": smooth.best.score if smooth.rejection is None and smooth.best is not None else None,
                 "proposed_truth": native_truth, "proposed": None,
+                "literal": _LITERAL_LABELS[(route, key)],
+                "ocr_attempted": False, "corroborated_truth": native_truth,
             })
             # Keep only fixture/template identity, not extra full-screen arrays.
             inputs.append((path, template_path, atom))
@@ -156,9 +196,18 @@ def evaluate(manifest: Path, root: Path = ROOT) -> dict:
             )
             row["proposed"] = asdict(scan)
             row["proposed_truth"] = scan_truth(scan, limit)
+            row["corroborated_truth"] = row["proposed_truth"]
+            if row["proposed_truth"] is True and scan.best is not None:
+                row["ocr_attempted"] = True
+                confirmed = corroborate_text_candidate(
+                    screen, template, atom.region, row["literal"], atom.reference_size, scan.best,
+                )
+                # No readable literal is UNKNOWN, not a proved negative.
+                row["corroborated_truth"] = True if confirmed is not None else None
     return {
         "schema": 1, "category": VisualKind.TEXT.value, "representation": matcher.MATCH_MODE_SMOOTH,
         "manifest_sha256": _digest(manifest), "fit": fit, "summary": summarize(rows, limit),
+        "corroboration_trial": summarize_corroboration(rows),
         "scope": "Retrospective candidate classification only; no live, exact point or action approval",
         "rows": rows,
     }
@@ -172,7 +221,10 @@ def main(argv=None) -> int:
     report = evaluate(args.manifest)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"fit": report["fit"], "summary": report["summary"]}, ensure_ascii=True))
+    print(json.dumps({
+        "fit": report["fit"], "summary": report["summary"],
+        "corroboration_trial": report["corroboration_trial"],
+    }, ensure_ascii=True))
     return 0
 
 

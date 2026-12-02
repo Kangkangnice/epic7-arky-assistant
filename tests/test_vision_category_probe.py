@@ -62,3 +62,17 @@ def test_category_manifest_has_independent_declared_labels_and_real_files():
             assert atom.visual_kind is VisualKind.TEXT
             assert atom.cardinality == "single"
             assert not atom.alt_template_paths
+            assert probe._LITERAL_LABELS[(case["route"], name)].strip()
+
+def test_corroboration_unknown_is_not_negative_or_production_approval():
+    rows = [
+        {**_row("holdout", "route", False, 0.78), "ocr_attempted": True,
+         "corroborated_truth": None},
+        {**_row("holdout", "route", True, 0.95), "ocr_attempted": True,
+         "corroborated_truth": True},
+    ]
+    report = probe.summarize_corroboration(rows)
+    assert report["summary"]["holdout"]["counts"] == {"UNKNOWN_NEGATIVE": 1, "TP": 1}
+    assert report["summary"]["holdout"]["ocr_attempts"] == 2
+    assert report["summary"]["holdout"]["ocr_accepted"] == 1
+    assert not report["production_approved"]

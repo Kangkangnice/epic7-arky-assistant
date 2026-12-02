@@ -55,10 +55,29 @@ class Stage:
     events: tuple[InputEvent, ...] = ()
 
 
+#: 同一条用例里「同一张录制帧」只解码一份 —— 理由与数值见
+#: ``test_shared_pc_business_replay._FRAME_CACHE``：段构造会把同一批帧取两遍
+#: （世界首领那条调两次 ``_world_boss_battle()``），而每次解码都是 6.7 MB 的
+#: 独立数组。回放只在 ``capture()`` 里 ``.copy()``，没有原地改帧的地方。
+_FRAME_CACHE: dict[tuple[str, str], np.ndarray] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_frame_cache():
+    _FRAME_CACHE.clear()
+    yield
+    _FRAME_CACHE.clear()
+
+
 def _frame(group: str, name: str) -> np.ndarray:
-    image = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
-    assert image is not None, f"missing fixture {group}/{name}"
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    key = (group, name)
+    cached = _FRAME_CACHE.get(key)
+    if cached is None:
+        image = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
+        assert image is not None, f"missing fixture {group}/{name}"
+        cached = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        _FRAME_CACHE[key] = cached
+    return cached
 
 
 def _click(action: str, region: tuple[int, int, int, int] = SCREEN) -> InputEvent:

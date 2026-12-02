@@ -1,9 +1,9 @@
 ---
 route: 跨端共享视觉引擎最终收口
 status: in-progress
-owner: ChatGPT（主开发）；维护者（业务授权与发布）
+owner: 后续本地 Agent（接手）；维护者（业务授权与发布）
 started: 2026-12-02
-next_step: 核查当前全量 CI、通知回执所有权、英雄/秘密商店真实帧探针和旁路差异；扩大校准语料并验证公共策略，未达门槛不切换生产动作。
+next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁路工具，再完成会话集成、公共策略留出验证、架构收口及双端实机验收。
 ---
 
 # 交接单：跨端共享视觉引擎最终收口实施方案
@@ -12,7 +12,70 @@ next_step: 核查当前全量 CI、通知回执所有权、英雄/秘密商店�
 > 依据 [0009 共享视觉契约](../decisions/0009-universal-vision-contract.md)、[Agent 规范](../../AGENTS.md)、[路线开发与验收](../howto/route_change.md)、[转场契约](../TRANSITION_CONTRACTS.md)、[实机验证](../howto/live_verification.md) 和 [项目治理](../../GOVERNANCE.md)。
 > 维护者已授权在独立分支开展专项开发，以最终标准验收，不因试用日期降级；未授权消耗游戏资源、合并 main 或发布。
 
-## 一、现在做到哪一步
+## 接手入口（2026-12-02，优先阅读）
+
+**状态：未完成，Draft PR #47，不得合并或发布。** 已有可核查修复和试验工具，核心生产切换及实机仍待做。本单下方保留原目标、风险边界和验收矩阵；不允许重定目标为“截图已删除”或“CI 能运行”。
+
+### A. 代码交接点与已核实的结果
+
+- 仓库：`Kangkangnice/epic7-arky-assistant`；主题分支 `feat/universal-vision-final-20261202`；[PR #47](https://github.com/Kangkangnice/epic7-arky-assistant/pull/47)。最后的代码提交 `c12a3dc795667ff742222fbf6555f51c522c562a`；其后的交接提交只更新本文。原基线 main `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`，接手时重查 main，避免覆盖并行本地工作。
+- [e1abffb 专项 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809277) 的 real-frame-probes 成功：10 个通知用例、14 个英雄/商店/遮罩/几何用例、2 个双端月光剧场回执用例，合计 26 passed。此前因全局守卫抢占月光剧场回执而失败的双端主链已修复。该提交 [package-smoke](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809469) 及 push tests [46783803545](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783803545) 成功；不等价于最后代码的全量绿灯。
+- [a101cd8 旁路日志](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46782937986/job/143125510168)：1080 组策略对照、189 个静态调用点、0 执行错误；40 passed、4 skipped；23720 次调用、18815 重复、4899 一致、6 legacy_only。此为原样候选旁路，旧逻辑仍执行；一致包括双未命中，不等同准确率或新引擎通过。旧全量回归 3788 passed、59 skipped、1292 subtests passed、2 failed（同一月光回执），不能写成当前全量成功。
+- 新增工具提交 `62fe296` 的 [push tests](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784654247) 成功；扩大真实大厅实验、留出控件、统计与 AST 根入口，严格候选缺失。最后代码 `c12a3dc` 新增本地旁路取证及 4 个模拟测试，[专项 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971629)、[PR 测试](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971510)、[打包](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46784971500) 交接时未得到终态，接手必须复查。
+- 实机环境、维护者本机工作树、实际扣款/奖励/安装包使用尚未访问或验证；没有恢复 PC 专属图，没有合并 main、没有发布、没有执行游戏输入。GitHub API 提交未执行本地钩子；所有门禁按最终候选补跑。
+
+### B. 可直接复用的现有实现
+
+| 模块 | 可用内容与边界 |
+| --- | --- |
+| `core/vision_session.py` / `core/matcher.py` | 独立会话候选观察，稳定多锚点标定、画布变化拒绝旧尺度、候选歧义拒绝；生产仍走旧 matcher。 |
+| `core/visual_geometry.py` / `hero_vision.py` / `hero_synthesis.py` | 共享颜色几何恢复两个 PC 红点正例；缺失/非有限评级返回 UNKNOWN；满刻印 exact OCR（历史实帧 0.9286）只允许安全返回。满 SSS 的真实 PC 列表正例、材料/传送全链仍缺。 |
+| `global_popups.py` / `modes.py` | 三类通知精确 OCR 标题、关闭文字、共享关闭控件与位置一致；英雄合成、骑士团捐赠、月光剧场回执归路线所有。 |
+| `evidence/shop_refresh.py` | 两端共享货架语义观察，原价格模板门槛、列表及行指纹恢复；历史 PC 誓约同行点可见；付费刷新/购买/扣款/回执完整 PC 事务仍待验。 |
+| `core/visual_evidence.py` / `evidence/diagnostics.py` | 严格三态页面试验、备选模板及未知排除证据记录；旧布尔页契约仍被生产消费。不要把低分或没有观测无条件当作已证明 ABSENT。 |
+| `template_paths.py` / `main.py` / 打包 | 正常入口和打包拒绝任意层级 pc、fixtures、manual_review 资源；旧直接 TemplateDir 构造的历史覆盖解析仍在。 |
+| `tools/vision_baseline.py` / `tools/vision_shadow_replay.py` / `tools/vision_calibration_probe.py` | 独立标签、真实/合成分离、AST 调用盘点、候选差异、原样旁路 P50/P95（不是生产基准）、两/三锚点比较与 JSON 工件。 |
+| `tools/vision_live_shadow.py` | 可选开发环境 CLI 包裹器。保持原业务退出码/异常，默认最多 300 个独立观察、8 张差异全帧，去重、本地保存；不是完整诊断覆盖，不是默认生产接入。 |
+
+### C. 第一件事：同步而不覆盖本地工作
+
+在现有仓库根目录执行 `git status --short`、`git fetch origin`、`git log -1 origin/main`、`git log -1 origin/feat/universal-vision-final-20261202`。若本地有未提交工作，不执行 reset --hard 或覆盖文件；另建独立 worktree（其仓库目录名仍为 auto_game_unified）或由维护者协调合并。核对 PR #47 分支与本文最后代码提交的祖先关系；不要从旧 main 重写这套实现。使用同一主题分支串行开发，推送前重查远端，禁止 force push。
+
+按 AGENTS.md、CONTRIBUTING.md 安装项目原依赖/检查工具，先查看 CI 真实日志与工件。以下命令从仓库父目录运行，Windows 使用项目已配置的 Python；不得重新安装另一套 OCR 或改变游戏环境作为捷径。
+
+```powershell
+python -m pytest -q auto_game_unified/tests/test_vision_session.py auto_game_unified/tests/test_vision_baseline.py auto_game_unified/tests/test_vision_shadow_replay.py auto_game_unified/tests/test_vision_live_shadow.py auto_game_unified/tests/test_evidence_diagnostics.py auto_game_unified/tests/test_runtime_evidence_diagnostics.py
+python -m auto_game_unified.tools.vision_calibration_probe --report auto_game_unified/runtime_logs/vision_calibration.json
+python -m auto_game_unified.tools.vision_baseline --stress --report auto_game_unified/runtime_logs/vision_baseline.json
+python -m auto_game_unified.tools.vision_shadow_replay --report auto_game_unified/runtime_logs/vision_shadow.json
+```
+
+共享模块全量 pytest 按 CONTRIBUTING.md 使用独立未创建的 --basetemp；执行 check.py 适用检查、Ruff、mypy、编译、git diff --check、doc_review.py --staged 和 package-smoke。真实记录退出码和日志，失败/跳过/取消分别处理。若工具或 CI 出错，修根因，不能删断言把它变绿。
+
+### D. 剩余工作按顺序执行，先开发闭环，后真实验收
+
+**P0/P1：验证并收口现有修复。** 下载最新 CI 的 vision-baseline、vision-calibration 工件。复核 6 个原样旁路差异（后续数据可能变化），逐项看原始帧、实际调用者、页面与动作预期。修最新全量失败；补 PC 满 SSS 正反例的动作级拒绝、真实商店同排购买按钮、报价、购买确认、实际扣款及回执；不要仅凭无材料/空扫描判整条路线成功。确认旧的全局通知不会抢占其他路线拥有的回执。原规则和危险动作边界不得改变。
+
+**P2：生产会话与类别策略（最大剩余工程）。** 真实 PC 大厅历史帧中 Episode 白字最佳尺度 1.00、分数 0.9941；快捷菜单 1.00、0.9983；竞技场 1.02、0.8722；战斗原样最高 0.6653、未过 0.82。三锚点无统一可信尺度。模拟器大厅三个锚点一致 1.00，四个旧负例均拒绝。新两锚点实验仅为候选，第三/第四控件是独立留出，不准挑成功结果冒充全局标定。使用新的多背景/账号/遮罩帧和真实同会话运行，独立验证几何标定与文字/图标渲染漂移，避免全局放宽。对平滑、白掩膜、数字、颜色、图标分别校准和冻结策略；世界首领战既有 7 个负例中组合低通+尺度曾新增 1 个 FP，禁止无条件全局开启。未批准的策略仍 UNKNOWN。
+
+- 先定义类别策略与独立表示阈值/位置约束，不将 RGB 与低通/白掩膜分数等量齐观，不让 OCR 单独授权点击。现有 VisionSession 是原型，TEXT 低通仍使用 anchor.threshold，必须完成独立校准后才准生产启用。
+- 从 `main.py::run_mode` 和其余入口创建每次运行独立会话，核对 `Runtime.capture`、导航和接力、弹窗守卫、战斗监督、所有 evidence/路线及诊断消费者；实际使用调用图+动态观察补静态盘点遗漏。不能只改导航器或旧 matcher 外壳。处理重连、窗口尺寸/布局变化、失效重标定与跨会话隔离；无法标定按 0009 预检规则处理，不绕开。
+- 先旁路后切换：在标注真实帧和未参与调参的完整路线中，按类别评估新增误授权、漏识别、位置偏差、动作/回执，合成压力单列；低风险默认链先试，高风险状态仍按五段契约。冻结规则后至少 17/18 路线无需单独调参。失败从公共能力解决，只有真正不同的业务页面进入共享 PageVariant。保留原业务阈值、默认设置、资源限制和异常退出，不擅自改变业务。
+- 公共引擎切换经独立评审之后，删除 `core/matcher.py::ACTIVE_BACKEND`、`SMOOTH_FALLBACK_ANCHORS`、`SCALE_FALLBACK_ANCHORS` 等逐锚点生产白名单及旧覆盖解析；梳理 `modes.py` 的 arena/story pc_rules、英雄 templates.pc 等剩余视觉业务分支，区分真实 I/O 适配，不盲删平台代码。按原契约处理导航白字备选、禁用/启用、相对坐标、重复目标。历史 fixtures 保留用于回归，不能进入生产。
+
+**P3：诊断、性能、结构。** 本地开发先验证旁路取证工具，不直接改变点击。可在确认游戏环境与资源授权后，将原运行命令作为 -- 后的参数：
+
+```powershell
+python -m auto_game_unified.tools.vision_live_shadow --output auto_game_unified/runtime_logs/vision-local-001 --limit 300 --max-frames 8 -- --mode arena --window-backend pc
+```
+
+示例不含 --live，为原 CLI 的 dry-run；不是一次真实业务闭环。只有维护者授权指定路线、资源与次数后才按原实跑规范加 --live --confirm RUN 等，绝不自行消耗游戏资源。output 必须是新目录。JSON 与最多 8 张差异现场帧仅本机保存，主动脱敏后再分享；工具不覆盖全部匹配入口，现有失败诊断仍保留。新会话真实接入后补自动失败/首次兜底采样、运行版本/ID、策略/尺度/拒绝原因、真实帧映射、有界缓存和保留策略。测原有与新生产 P50/P95、CPU、峰值内存及 OCR 预算，而非旁路额外耗时冒充实跑性能。
+
+**P4：实机和独立验收。** 21 条路线中 18 条是本轮 PC 目标；社区签到仅国服模拟器、活动已结束、主线补星暂缓，不扩大/缩小。13 条有既有默认双端离线回放，另 5 条月塔、支线故事、迷宫强化石、刷书签、英雄合成闭环待补；全部 18 条仍需同一候选工件的双端真实业务验证。默认链通过不替代异常或危险分支；缺资源/活动关闭单列待验，不能计成功。用户只需正常授权运行，不要求逐图截图、裁图、调分；自动保存失败现场。冻结安装包验证、更新现行手册与 TODO，按生成器更新 STATUS，独立评审后由维护者审批合并与发布。完成后删除本临时交接单。
+
+**本次交接不代表云端一切理论上可做的开发已完成。** 剩余生产集成、性能、标注与架构收口仍需实际执行；选择交给能直接访问 Windows 游戏环境和工作树的 Agent 统一完成，避免盲目切换或多人并行改同一引擎。最新 CI 必须以实际最终结果为准。
+
+## 一、原始基线与实施目标（以下历史基线用于追溯，不作为最新状态）
 
 基线：main 的 `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`（PR #46）。实施分支：`feat/universal-vision-final-20261202`。P0 种子 CI（34a2cd0）已通过：9 个工具测试、455 组策略对照、183 个静态调用点，零执行错误；后续 e542188 视觉 CI 22 项测试、520 组对照、184 调用点，执行错误为零，打包烟测通过。真实世界首领战 7 个标注负例中低通+尺度新增 1 个 FP，不能全局开启组合策略。P1 已加入评级缺失/非有限分数的失败关闭、正常入口及打包素材隔离护栏；本次变更的回归和全量 CI 尚待核查。实机验收未执行。
 

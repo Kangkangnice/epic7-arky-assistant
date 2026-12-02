@@ -165,3 +165,8 @@ def test_session_group_rejects_unknown_alternative_even_with_other_positive():
         atom, screen, [(template, "a", "a.png"), (constant, "b", "b.png")],
         "session_native", [],
     ) is None
+
+def test_production_template_response_maps_are_owned_by_matcher():
+    direct = [row for row in audit.inventory(audit.ROOT) if row["call"] == "matchTemplate"]
+    assert direct
+    assert {row["file"] for row in direct} == {"core/matcher.py"}

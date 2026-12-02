@@ -860,6 +860,63 @@ def find_template(
     return best
 
 
+class InvalidVisualMeasurement(RuntimeError):
+    """A measurement is unavailable, not evidence that a target is absent."""
+
+
+def scan_competing_templates(
+    search: np.ndarray,
+    templates: tuple[np.ndarray, ...],
+    threshold: float,
+    *,
+    suppression_radius: tuple[int, int],
+) -> list[tuple[tuple[int, int], tuple[float, ...]]]:
+    """Compare classes at the same top-left origin, then enumerate distinct peaks.
+
+    Coordinates are relative to the supplied search patch, not click points.
+    Only origins valid for every template participate. Unlike separate maxima,
+    each returned score vector refers to one candidate location. Response maps
+    are temporary and never cached. Callers retain their own class margin,
+    geometry, foreground and action authorization contracts.
+    """
+    _note_match_entry("scan_competing_templates")
+    rx, ry = suppression_radius
+    if len(templates) < 2 or not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("Invalid competing-template policy")
+    if min(rx, ry) < 1:
+        raise ValueError("Invalid suppression radius")
+    responses: list[np.ndarray] = []
+    for template in templates:
+        if (search.ndim != template.ndim or template.size == 0 or
+                search.shape[0] < template.shape[0] or search.shape[1] < template.shape[1]):
+            raise InvalidVisualMeasurement("No common template search area")
+        try:
+            response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+        except cv2.error as error:
+            raise InvalidVisualMeasurement("Competing-template measurement failed") from error
+        if not np.isfinite(response).all():
+            # A missing competing score cannot be treated as a losing class,
+            # and an invalid response is not an empty shelf.
+            raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
+        responses.append(response)
+    height = min(response.shape[0] for response in responses)
+    width = min(response.shape[1] for response in responses)
+    responses = [response[:height, :width] for response in responses]
+    combined = responses[0].copy()
+    for response in responses[1:]:
+        np.maximum(combined, response, out=combined)
+    peaks: list[tuple[tuple[int, int], tuple[float, ...]]] = []
+    while True:
+        _, score, _, location = cv2.minMaxLoc(combined)
+        if score < threshold:
+            break
+        left, top = int(location[0]), int(location[1])
+        peaks.append(((left, top), tuple(float(r[top, left]) for r in responses)))
+        combined[max(0, top - ry):min(height, top + ry),
+                 max(0, left - rx):min(width, left + rx)] = -1.0
+    return peaks
+
+
 def find_all_templates(
     screen: np.ndarray,
     template: np.ndarray,

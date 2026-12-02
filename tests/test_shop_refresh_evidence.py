@@ -501,3 +501,29 @@ def test_shared_shop_recovers_fingerprints_without_guessing_paid_refresh():
         assert (observed.refresh_point is None) == (observed.refresh_price is None)
     assert observations[0].list_fingerprint == observations[1].list_fingerprint
     assert observations[0].rows == observations[1].rows
+
+def test_invalid_competing_scores_never_choose_a_shop_item():
+    for invalid in (float("nan"), float("inf"), float("-inf")):
+        for scores in ((invalid, 0.2, 0.1), (0.99, invalid, 0.1),
+                       (0.99, 0.2, invalid)):
+            assert classify_item_scores(*scores) is ShopItemKind.UNKNOWN
+
+
+def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
+    from auto_game_unified.core.matcher import InvalidVisualMeasurement
+    from auto_game_unified.games.epic7.evidence import shop_refresh
+
+    observer = build_shop_refresh_observer(TEMPLATES)
+    frame = _screen("shop_top_live")
+    assert observer.observe(frame).page is ShopPage.SHOP
+    observer._peaks_key = None
+
+    def invalid(*args, **kwargs):
+        raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
+
+    monkeypatch.setattr(shop_refresh, "scan_competing_templates", invalid)
+    result = observer.observe(frame)
+    assert result.page is ShopPage.UNKNOWN
+    assert result.rows == ()
+    assert result.refresh_point is None and result.refresh_price is None
+    assert result.scores == {"item_competition_invalid": -1.0}

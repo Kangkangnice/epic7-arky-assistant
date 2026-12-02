@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from auto_game_unified.core import matcher
 from auto_game_unified.tools.vision_shadow_replay import ReplayObserver
@@ -142,3 +143,33 @@ def test_score_measurement_keeps_low_scores_and_rejects_missing_nonfinite(monkey
     monkeypatch.setattr(matcher, "find_best_template",
                         lambda *a, **kw: matcher.Match((1, 1), -0.25))
     assert matcher.measure_template_score(image, image) == -0.25
+
+def test_competing_peaks_compare_classes_at_same_location():
+    rng = np.random.default_rng(67)
+    a = rng.integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (12, 16, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 120, 3), dtype=np.uint8)
+    screen[5:17, 10:26] = a
+    screen[50:62, 80:96] = b
+    with matcher.observe_match_entries() as coverage:
+        peaks = matcher.scan_competing_templates(
+            screen, (a, b), 0.95, suppression_radius=(20, 20),
+        )
+    assert coverage.report()["api_counts"] == {"scan_competing_templates": 1}
+    by_origin = dict(peaks)
+    assert set(by_origin) == {(10, 5), (80, 50)}
+    assert by_origin[(10, 5)][0] >= 0.95 > by_origin[(10, 5)][1]
+    assert by_origin[(80, 50)][1] >= 0.95 > by_origin[(80, 50)][0]
+
+
+def test_competing_peaks_reject_invalid_class_not_empty_shelf(monkeypatch):
+    image = np.zeros((30, 40, 3), dtype=np.uint8)
+    template = image[:10, :10]
+    for value in (float("nan"), float("inf"), float("-inf")):
+        responses = iter((np.ones((21, 31), dtype=np.float32),
+                          np.full((21, 31), value, dtype=np.float32)))
+        monkeypatch.setattr(matcher.cv2, "matchTemplate", lambda *a, **kw: next(responses))
+        with pytest.raises(matcher.InvalidVisualMeasurement, match="Nonfinite"):
+            matcher.scan_competing_templates(
+                image, (template, template), 0.95, suppression_radius=(20, 20),
+            )

@@ -43,6 +43,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.matcher import measure_template_score
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -206,8 +207,8 @@ def _signature(band: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
 
 def _similarity(a: np.ndarray, b: np.ndarray) -> float:
     """归一化互相关 —— 比「像素一致率」宽容，单像素抗锯齿差异不会把同字形判成不同。"""
-    value = float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED)[0, 0])
-    return max(0.0, value)
+    value = measure_template_score(a, b)
+    return max(0.0, value) if value is not None else 0.0
 
 
 def chapter_is_full(

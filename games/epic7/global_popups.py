@@ -6,7 +6,10 @@ from typing import Callable, TYPE_CHECKING
 import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.matcher import (
+    MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
+    find_template, load_template, scan_unique_template,
+)
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from .shared_text import confirm_text_template, find_exact_text
 
@@ -1011,15 +1014,71 @@ _GIFT_CLAIM_THRESHOLD = 0.85
 
 @dataclass(frozen=True)
 class GiftClaimTemplates:
-    title: np.ndarray
+    title: np.ndarray | None
     close: np.ndarray
+
+
+def _load_shared_notice_close(template_dir: Path) -> np.ndarray | None:
+    # Same text control as the arena rank reward. The title identifies the
+    # notice; the close control alone never authorizes dismissing a page.
+    path = template_dir.parent / "navigation" / "arena_rank_reward_close.png"
+    return load_template(str(path)) if path.is_file() else None
+
+
+def _find_shared_template_notice_close(
+    screen: np.ndarray,
+    template: np.ndarray,
+    title_region: tuple[int, int, int, int],
+    title_text: str,
+    close_region: tuple[int, int, int, int],
+    threshold: float,
+) -> Match | None:
+    """Shared close candidate plus exact foreground title and literal close OCR.
+
+    Keep the existing visual threshold and bounded scale range. Match close
+    first as a cheap prefilter; only run OCR when a visual candidate exists.
+    A unique OCR label must agree spatially with every above-threshold hit.
+    """
+    attempts = [(MATCH_MODE_RAW, 1.0), (MATCH_MODE_SMOOTH, 1.0)]
+    attempts.extend((MATCH_MODE_SMOOTH, scale) for scale in SCALE_FALLBACK_STEPS)
+    candidates = []
+    for mode, scale in attempts:
+        scan = scan_unique_template(
+            screen, template, threshold, close_region, _REFERENCE_SIZE,
+            mode=mode, template_scale=scale,
+        )
+        if scan.rejection == "multiple_peaks":
+            # The same frame contains two plausible close controls.
+            return None
+        if scan.best is not None and scan.rejection is None and scan.best.score >= threshold:
+            candidates.append(scan.best)
+        if mode == MATCH_MODE_RAW and candidates:
+            break
+    if not candidates:
+        return None
+    title = find_exact_text(screen, title_region, title_text, _REFERENCE_SIZE)
+    if title is None:
+        return None
+    close = find_exact_text(screen, close_region, "点击关闭", _REFERENCE_SIZE)
+    if close is None:
+        raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
+    sx = screen.shape[1] / _REFERENCE_SIZE[0]
+    sy = screen.shape[0] / _REFERENCE_SIZE[1]
+    if any(
+        abs(hit.center[0] - close.center[0]) > template.shape[1] * sx / 2
+        or abs(hit.center[1] - close.center[1]) > template.shape[0] * sy / 2
+        for hit in candidates
+    ):
+        raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗关闭位置冲突，已停止输入")
+    return candidates[0]
 
 
 def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
     title = template_dir / "gift_claim_title.png"
     close = template_dir / "gift_claim_close.png"
     if not (title.exists() and close.exists()):
-        return None
+        shared = _load_shared_notice_close(template_dir)
+        return GiftClaimTemplates(None, shared) if shared is not None else None
     return GiftClaimTemplates(
         title=load_template(str(title)),
         close=load_template(str(close)),
@@ -1031,6 +1090,11 @@ def find_gift_claim_close(
     templates: GiftClaimTemplates,
 ) -> Match | None:
     """Return the close control only when both 领取支援物品 anchors are present."""
+    if templates.title is None:
+        return _find_shared_template_notice_close(
+            screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
+            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
+        )
     title = find_template(
         screen,
         templates.title,
@@ -1194,7 +1258,7 @@ _SIDE_STORY_NOTICE_THRESHOLD = 0.85
 
 @dataclass(frozen=True)
 class SideStoryNoticeTemplates:
-    title: np.ndarray
+    title: np.ndarray | None
     close: np.ndarray
 
 
@@ -1204,7 +1268,8 @@ def load_side_story_notice_templates(
     title = template_dir / "side_story_notice_title.png"
     close = template_dir / "side_story_notice_close.png"
     if not (title.exists() and close.exists()):
-        return None
+        shared = _load_shared_notice_close(template_dir)
+        return SideStoryNoticeTemplates(None, shared) if shared is not None else None
     return SideStoryNoticeTemplates(
         title=load_template(str(title)),
         close=load_template(str(close)),
@@ -1216,6 +1281,11 @@ def find_side_story_notice_close(
     templates: SideStoryNoticeTemplates,
 ) -> Match | None:
     """Return the close control only when both 支线故事通知 anchors are present."""
+    if templates.title is None:
+        return _find_shared_template_notice_close(
+            screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
+            _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
+        )
     title = find_template(
         screen,
         templates.title,
@@ -1252,7 +1322,7 @@ _REWARD_NOTICE_THRESHOLD = 0.85
 
 @dataclass(frozen=True)
 class RewardNoticeTemplates:
-    title: np.ndarray
+    title: np.ndarray | None
     close: np.ndarray
 
 
@@ -1260,7 +1330,8 @@ def load_reward_notice_templates(template_dir: Path) -> RewardNoticeTemplates | 
     title = template_dir / "reward_notice_title.png"
     close = template_dir / "reward_notice_close.png"
     if not (title.exists() and close.exists()):
-        return None
+        shared = _load_shared_notice_close(template_dir)
+        return RewardNoticeTemplates(None, shared) if shared is not None else None
     return RewardNoticeTemplates(
         title=load_template(str(title)),
         close=load_template(str(close)),
@@ -1272,6 +1343,11 @@ def find_reward_notice_close(
     templates: RewardNoticeTemplates,
 ) -> Match | None:
     """Return the close control only when both 获得奖励 anchors are present."""
+    if templates.title is None:
+        return _find_shared_template_notice_close(
+            screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
+            _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
+        )
     title = find_template(
         screen,
         templates.title,
@@ -2121,7 +2197,16 @@ class Epic7GlobalPopupGuard:
                     "reward_notice_failed",
                     f"获得奖励通知点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        if self.gift_claim_templates is not None:
+        if (
+            self.gift_claim_templates is not None
+            and (
+                self.gift_claim_templates.title is not None
+                or self.gift_support_templates is None
+                or find_gift_support_close(
+                    screen, self.gift_support_templates.title, self.gift_support_templates.close
+                ) is None
+            )
+        ):
             match = find_gift_claim_close(screen, self.gift_claim_templates)
             if match is not None:
                 return (

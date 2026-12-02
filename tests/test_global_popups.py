@@ -2704,3 +2704,73 @@ def test_the_battle_window_is_open_only_during_the_handoff():
 
     assert seen == [False, True]
     assert runtime.battle_entry_committed is False
+
+
+_SHARED_NOTICE_CASES = (
+    ("gift_claim", "gift_claim_pc_live_20261102.png", (962, 856)),
+    ("side_story_notice", "side_story_notice_pc_live_20261101.png", (961, 886)),
+    ("reward_notice", "reward_notice_pc_live_20261101.png", (962, 844)),
+)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("key,filename,center", _SHARED_NOTICE_CASES)
+def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, filename, center):
+    root = resolve_template_dir(TEMPLATES.parent, backend) / "global"
+    templates = getattr(popups_module, f"load_{key}_templates")(root)
+    assert templates is not None and templates.title is None
+    frame = load_screen(filename)[:1132, :1982]
+    recognize = getattr(popups_module, f"find_{key}_close")
+    match = recognize(frame, templates)
+    assert match is not None
+    assert match.score >= 0.85
+    assert abs(match.center[0] - center[0]) <= 6
+    assert abs(match.center[1] - center[1]) <= 6
+    # A shared close label is not sufficient to dismiss a different notice.
+    for other, other_frame, _ in _SHARED_NOTICE_CASES:
+        if other != key:
+            assert recognize(load_screen(other_frame)[:1132, :1982], templates) is None
+    without_title = frame.copy()
+    without_title[240:370, 760:1300] = 0
+    assert recognize(without_title, templates) is None
+
+
+def test_shared_reward_notice_preserves_route_receipt_ownership():
+    from auto_game_unified.games.epic7.modes import get_mode
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    receipt = _hero_screen("reward_popup.png")
+    templates = popups_module.load_reward_notice_templates(root)
+    assert templates is not None
+    assert popups_module.find_reward_notice_close(receipt, templates) is not None
+    for route in ("hero_synthesis", "knights_donation"):
+        spec = get_mode(route)
+        assert spec.reward_notice_guard is False
+        guard = Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(root),
+            reward_notice_templates=templates if spec.reward_notice_guard else None,
+        )
+        assert guard._find_popup(receipt)[0] is None
+
+
+@pytest.mark.parametrize("key,filename,center", _SHARED_NOTICE_CASES)
+def test_shared_notice_guard_emits_one_close_and_returns_next_frame(key, filename, center):
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    templates = getattr(popups_module, f"load_{key}_templates")(root)
+    popup = load_screen(filename)[:1132, :1982]
+    normal = _arena_screen("list.png")
+    clock = FakeClock()
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        **{f"{key}_templates": templates},
+        sleep=clock.sleep, now=clock.now,
+    )
+    clicks = []
+    logs = []
+    frames = iter([popup, popup, normal])
+    runtime = Runtime(lambda: next(frames), clicks.append, monotonic=clock.now, emit=logs.append)
+    runtime.set_capture_guard(guard)
+    assert np.array_equal(runtime.capture(), normal)
+    assert len(clicks) == 1
+    assert abs(clicks[0][0] - center[0]) <= 6
+    assert abs(clicks[0][1] - center[1]) <= 6

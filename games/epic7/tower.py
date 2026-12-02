@@ -108,7 +108,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
@@ -243,7 +243,6 @@ class TowerTemplates:
     floor_team_edit: Optional[np.ndarray] = None
     evidence: EvidenceProfile | None = None
     # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
-    pc: bool = False
     shared_only: bool = False
 
 
@@ -294,7 +293,6 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         ),
         floor_team_edit=_load_floor_team_edit(template_dir),
         evidence=build_tower_evidence(template_dir),
-        pc=is_pc(template_dir),
         shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
@@ -438,6 +436,10 @@ class TowerStateMachine:
         if self.templates.shared_only and name in ("prepare_title", "team_battle_start"):
             # Both controls remain visible through a dialog in the smooth image.
             # Their white strokes disappear in the recorded covered states.
+            # ⚠️ 2026-12-02 试过推广到模拟器：`battle_guide` 那张被遮住的帧会直接
+            # 认不出页面（`test_every_fixture_matches_exactly_one_page` 立刻红）。
+            # 也就是说这道门补的是 PC 渲染差异，不是通用规则 —— 别为了「消掉平台
+            # 分支」把它套到模拟器上，那会把一条能跑的路线弄停。
             foreground = find_best_template(
                 screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK
             )
@@ -454,7 +456,9 @@ class TowerStateMachine:
             # 这里**只转发**，不在路线里复刻预处理 —— 复刻就是把同一个判据抄成两份。
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
         )
-        if match is not None or not self.templates.shared_only:
+        # 2026-12-02：没命中时的补救（标题平滑复核 / 共享文字确认）改成两端共用；
+        # 上面那道「白描边」门仍然只在 PC 生效 —— 它是补 PC 渲染差异，不是通用规则。
+        if match is not None:
             return match
         if name == "prepare_title":
             # This text is misread by OCR on one PC capture. The bright title
@@ -646,11 +650,9 @@ class TowerStateMachine:
                 # 买完弹窗关掉后，游戏可能仍停在准备战斗页，也可能直接开打
                 # （那一拍点击本来就是「战斗开始」，购买只是补上它缺的体力）。
                 # 两种落点都写进合同，靠「先出现哪一屏」自己分。
-                target_states=(
-                    (TowerState.TEAM, TowerState.BATTLE, TowerState.CARD)
-                    if self.templates.pc
-                    else (TowerState.TEAM, TowerState.BATTLE)
-                ),
+                # 2026-12-02：CARD 不再按平台加进合同 —— 秒杀本本来就会跳过战斗帧，
+                # 两端都可能直接落到三选一页；少写一个目标端点等于把正常闭环判成超时。
+                target_states=(TowerState.TEAM, TowerState.BATTLE, TowerState.CARD),
                 reason="生命之叶已选中且购买确认按钮已识别",
             )
         # "waiting"：素材已点、确认按钮还没渲染出来 —— 下一拍再看。
@@ -902,10 +904,16 @@ class TowerStateMachine:
                     target_states=(TowerState.TEAM, TowerState.BATTLE),
                     reason="识别到「英雄恢复」页（队伍有阵亡角色），点恢复",
                 )
-            start = self._required(screen, "team_battle_start")
+            self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
             return self._action(
-                "battle-start", start.center if self.templates.shared_only else self._POINT_BATTLE_START,
+                # 两端同一落点（2026-12-02 统一）。原先 PC 点当帧识别中心、模拟器点
+                # 这份固定点，等于同一条业务规则按平台分叉；实测 PC 两张准备战斗页
+                # （`prepare_pc_live_20261103` / `prepare_pc_live_small_20261104`）
+                # 按钮框 280×76、中心分别 (1751,1055) / (1737,1046)，固定点 (1726,1040)
+                # 落在框内（偏 25/15 px、11/6 px）⇒ 固定点对两端都成立。
+                # 判据仍然要求按钮在：认不出就不给开战，固定点只决定点在框里的哪里。
+                "battle-start", self._POINT_BATTLE_START,
                 source_page="准备战斗",
                 # 这一下就是开战：确认框会在转场途中弹出，授权从这里开始算。
                 starts_battle=True,
@@ -934,11 +942,7 @@ class TowerStateMachine:
                 # 这一条边是**闭环的一半**：`TEAM --战斗开始--> CARD --> CARD_CONFIRM
                 # --> RESULT(第 N 层占领奖励) --下一层--> TEAM`，实测这条路走得通
                 # （2026-11-04 02:0x 手动点「决定装置」，9 秒后落到「第6层 占领奖励」）。
-                target_states=(
-                    (TowerState.BATTLE, TowerState.CARD, TowerState.TEAM)
-                    if self.templates.pc
-                    else (TowerState.BATTLE, TowerState.TEAM)
-                ),
+                target_states=(TowerState.BATTLE, TowerState.CARD, TowerState.TEAM),
                 reason="识别到准备战斗，点击战斗开始",
             )
 

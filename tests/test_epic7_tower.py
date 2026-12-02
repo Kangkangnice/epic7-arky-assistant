@@ -22,7 +22,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
 from auto_game_unified.games.epic7.stamina import StaminaBudget
-from auto_game_unified.games.epic7.template_paths import TemplateDir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.tower import (
     FloorTooHard,
     FloorsConquered,
@@ -1523,7 +1523,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
     def test_shared_clear_result_is_recognized_on_both_backends(self):
         for machine in (self.pc_machine(), self.emulator_machine()):
             for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
-                with self.subTest(backend=machine.templates.pc):
+                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
                     observation = machine.observe_battle(frame, None)
                     self.assertTrue(observation.result_visible)
                     self.assertFalse(observation.battle_visible)
@@ -1550,7 +1550,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
     def test_shared_card_dispatch_uses_positive_clear_not_missing_card(self):
         for machine in (self.pc_machine(), self.emulator_machine()):
             for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
-                with self.subTest(backend=machine.templates.pc):
+                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
                     machine.state = TowerState.CARD
                     before = machine.completed_cycles
                     action = machine.next_action(frame)
@@ -1620,3 +1620,57 @@ class ConqueredFloorListTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as caught:
             machine.next_action(frame)
         self.assertNotIn("全部占领", str(caught.exception))
+
+
+class BattleStartLandingPointIsSharedTests(unittest.TestCase):
+    """开战落点只有一份：模拟器 2026-10-08 实测的那个点，PC 也用它。
+
+    2026-12-02 统一。原先 PC 点当帧识别到的按钮中心、模拟器点固定点，同一条业务
+    规则按平台分成两支。
+
+    ⚠️ 这里**没有**「同一帧喂两个后端」的断言：PC 的「准备战斗」页在模拟器装配下
+    根本认不出来（模板原样 0.7295，阈 0.88，只有走 PC 的文字补救才到 0.9397），
+    拿它去对比两种后端等于要求模拟器认一张它没有的版面。跨端一致性由「常量只有
+    一份、判据仍然要认出按钮」两个事实共同保证，见下面两条用例。
+    """
+
+    POINT = (1726, 1040)
+    FRAMES = ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104")
+
+    def machine(self, backend: str) -> TowerStateMachine:
+        # 与生产同一条装配：PC 后端经 ``resolve_template_dir`` 拿到共享素材，
+        # 不另造 ``TemplateDir(..., "pc")`` 那种已退休的 pc/ 覆盖布局。
+        return TowerStateMachine(
+            resolve_template_dir(TEMPLATES_DIR, backend), initial_state=TowerState.TEAM
+        )
+
+    def test_pc_prepare_page_lands_on_the_measured_point(self):
+        machine = self.machine("pc")
+        for name in self.FRAMES:
+            action = machine.next_action(recorded_pc_screen(name))
+            self.assertIsNotNone(action, name)
+            self.assertEqual("battle-start", action.name, name)
+            self.assertEqual(self.POINT, action.point, name)
+
+    def test_the_measured_point_stays_inside_the_recognised_button(self):
+        """固定点必须是「框里的哪个位置」，不能飘到按钮外。
+
+        实测（两张 PC 帧）：按钮框 280×76，中心 (1751,1055) / (1737,1046)，
+        固定点偏 25/15 px 与 11/6 px —— 都在框内。有人改这个常量或换模板尺寸，
+        这里会先红，不用等实跑点空。
+        """
+        machine = self.machine("pc")
+        half_w = machine.templates.team_battle_start.shape[1] / 2
+        half_h = machine.templates.team_battle_start.shape[0] / 2
+        for name in self.FRAMES:
+            hit = machine._locate(recorded_pc_screen(name), "team_battle_start")
+            self.assertIsNotNone(hit, name)
+            self.assertLessEqual(abs(self.POINT[0] - hit.center[0]), half_w, name)
+            self.assertLessEqual(abs(self.POINT[1] - hit.center[1]), half_h, name)
+
+    def test_the_button_must_still_be_visible_before_clicking(self):
+        """落点固定 ≠ 可以盲点：按钮认不出时必须仍然拒绝出手。"""
+        machine = self.machine("pc")
+        blank = np.zeros_like(recorded_pc_screen(self.FRAMES[0]))
+        with self.assertRaises(RuntimeError):
+            machine.next_action(blank)

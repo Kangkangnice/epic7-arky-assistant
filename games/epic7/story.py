@@ -26,6 +26,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
@@ -168,8 +169,6 @@ def find_prepare_battle_button(
     primary_template: np.ndarray,
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
-    *,
-    shared_only: bool = False,
 ) -> Optional[Match]:
     """Find the stable white button glyph without depending on stage artwork.
 
@@ -212,22 +211,22 @@ def find_prepare_battle_button(
     if matches:
         best = max(matches, key=lambda candidate: candidate.score)
         return Match((x + best.center[0], y + best.center[1]), best.score)
-    if shared_only:
-        # Smoothing also exposes a covered button. Require its bright strokes
-        # at the same location before using the smoothed match.
-        for template in updated:
-            foreground = find_best_template(
-                screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
-                mode=MATCH_MODE_WHITE_MASK,
-            )
-            if foreground is None or foreground.score < 0.80:
-                continue
-            candidate = find_template(
-                screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
-                mode=MATCH_MODE_SMOOTH,
-            )
-            if candidate is not None and candidate.center == foreground.center:
-                return candidate
+    # 平滑会把压在弹窗底下的按钮也显出来 ⇒ 用它之前必须要求同一位置有亮描边。
+    # 2026-12-02：这段原先是 PC 专属，改成两端共用 —— 双重确认（白描边 ≥0.80
+    # 且平滑 ≥0.95 同中心）本身就是证伪条件，不该按平台分叉。
+    for template in updated:
+        foreground = find_best_template(
+            screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            mode=MATCH_MODE_WHITE_MASK,
+        )
+        if foreground is None or foreground.score < 0.80:
+            continue
+        candidate = find_template(
+            screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            mode=MATCH_MODE_SMOOTH,
+        )
+        if candidate is not None and candidate.center == foreground.center:
+            return candidate
     return None
 
 
@@ -440,7 +439,6 @@ class StoryTemplates:
     stamina_confirm: Optional[np.ndarray] = None
     quick_battle: QuickBattleDetector | None = None
     evidence: EvidenceProfile | None = None
-    shared_only: bool = False
 
 
 def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
@@ -522,7 +520,6 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         quick_battle=load_simulator_quick_battle_detector(template_dir),
         threshold=evidence.atom("start_mission").threshold,
         evidence=evidence,
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -560,6 +557,9 @@ class StoryStateMachine:
         self.story_cutscene = story_cutscene
         # 仅保留未验证的 PC 编队边界；战斗状态与页面名使用共享证据。
         self._pc_rules = pc_rules
+        self._vision_profile = templates.evidence or build_story_evidence(
+            Path(__file__).with_name("templates") / "story"
+        )
         if templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in templates.evidence.atoms.items()
@@ -687,7 +687,6 @@ class StoryStateMachine:
                 self.templates.prepare_battle,
                 self.templates.prepare_battle_updated,
                 self._THRESHOLDS["prepare_battle"],
-                shared_only=self.templates.shared_only,
             )
         if name == "start_mission":
             return find_start_mission_button(
@@ -710,20 +709,9 @@ class StoryStateMachine:
                 self.templates.skip_confirm,
                 self._THRESHOLDS["skip_confirm"],
             )
-        if name in ("auto_off", "auto_on"):
-            white = (np.array([180, 180, 180]), np.array([255, 255, 255]))
-            x, y, width, height = self._scaled_region(screen, name)
-            search_mask = cv2.inRange(screen[y : y + height, x : x + width], *white)
-            template_mask = cv2.inRange(getattr(self.templates, name), *white)
-            match = find_template(
-                search_mask,
-                template_mask,
-                self._THRESHOLDS[name],
-                reference_size=(self._REGIONS[name][2], self._REGIONS[name][3]),
-            )
-            if match is None:
-                return None
-            return Match((x + match.center[0], y + match.center[1]), match.score)
+        atom = self._vision_profile.atoms.get(name)
+        if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
+            return read_profile_atom(screen, atom, getattr(self.templates, name)).candidate
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         # 名字不在任何名单里时，这里的判定与从前逐字节一致。

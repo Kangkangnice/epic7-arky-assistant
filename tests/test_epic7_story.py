@@ -815,3 +815,56 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamPageParityTests(unittest.TestCase):
+    """队伍页两端同动作 —— 以及「哪一半还没验」的明确记录。
+
+    2026-12-02 接手时查过：四张**真实**队伍帧（``team`` / 两张 2026 年 live /
+    quick battle）全是**满员**（黄圈占比 0.139%~0.507%，都低于 ``TEAM_RING_MIN_RATIO``，
+    没有紫加号），所以真实素材走不到「空位补人」那一支。空位分支目前只有
+    ``test_story_team_configure.py`` 里的**合成帧**覆盖（在阵型区画黄块、贴加号），
+    按验收口径那不能算实机证据。
+
+    ⇒ 这一节只钉住能验的部分：满员页上两个后端必须给出同一个动作、同一个落点。
+    「PC 到底该不该编队」（``StoryStateMachine._configure_team`` 里 ``pc_rules`` 的
+    提前返回）仍然缺一张**真实、带紫加号**的队伍页；拿到之前不许凭共享素材装配
+    成功就当作两端一致。
+    """
+
+    FRAMES = (
+        "team",
+        "team_live_20260809",
+        "team_live_20260917",
+        "team_quick_battle_live_20260918",
+    )
+
+    def machines(self):
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+        return {
+            backend: StoryStateMachine(
+                build_story_templates(resolve_template_dir(TEMPLATES.parent, backend) / "story"),
+                StoryState.TEAM,
+                pc_rules=(backend == "pc"),
+            )
+            for backend in ("emulator", "pc")
+        }
+
+    def test_both_backends_take_the_same_action_on_a_full_team_page(self):
+        machines = self.machines()
+        for name in self.FRAMES:
+            frame = load_fixture(name)
+            actions = {backend: machine.next_action(frame) for backend, machine in machines.items()}
+            for backend, action in actions.items():
+                self.assertIsNotNone(action, (name, backend))
+            self.assertEqual(actions["emulator"].name, actions["pc"].name, name)
+            self.assertEqual(actions["emulator"].point, actions["pc"].point, name)
+
+    def test_no_recorded_team_frame_has_an_empty_slot(self):
+        """把「素材里没有空位帧」写成断言：哪天补了空位帧，这里会红，逼着补两端比对。"""
+        machine = self.machines()["emulator"]
+        for name in self.FRAMES:
+            frame = load_fixture(name)
+            with self.subTest(name=name):
+                self.assertIsNone(machine._team_slot_point(frame))

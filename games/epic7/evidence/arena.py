@@ -10,6 +10,7 @@ from typing import Mapping
 import cv2
 import numpy as np
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import (
     AtomEvidence,
     AtomObservation,
@@ -241,6 +242,13 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=thresholds.get(key, default_threshold),
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.TEXT if key in (
+                    "battle_start", "challenge", "confirm", "purchase_title", "purchase_cancel",
+                    "refresh_title", "refresh_free", "refresh_confirm", "weekly_reward_title",
+                ) else VisualKind.ICON if key == "rank_promotion_arrow"
+                else VisualKind.NATIVE
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

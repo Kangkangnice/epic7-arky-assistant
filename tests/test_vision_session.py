@@ -329,3 +329,28 @@ def test_strict_repeated_scan_preserves_legacy_order_and_fails_closed(monkeypatc
                         np.array([[float("nan"), 0.1]], dtype=np.float32))
     invalid = matcher.scan_repeated_templates(screen, template, 0.95)
     assert invalid.rejection == "invalid_response" and not invalid.matches
+
+def test_declared_category_dispatch_does_not_enable_state_or_repeated_candidates():
+    from dataclasses import replace
+    from auto_game_unified.core.visual_evidence import AtomEvidence
+
+    screen, anchors = _scene(0.97)
+    a = anchors[0]
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    session = VisionSession(profile, frozenset({VisualKind.ICON, VisualKind.STATE, VisualKind.NUMERIC}))
+    atom = AtomEvidence(
+        "unknown_name", "fake.png", a.region, a.threshold,
+        reference_size=a.reference_size, visual_kind=VisualKind.ICON,
+    )
+    assert session.observe_declared(screen, atom, a.template).candidate is not None
+    for kind in (VisualKind.STATE, VisualKind.NUMERIC, VisualKind.NATIVE):
+        assert session.observe_declared(
+            screen, replace(atom, visual_kind=kind), a.template,
+        ).candidate is None
+    assert session.observe_declared(
+        screen, replace(atom, cardinality="repeated"), a.template,
+    ).rejection == "repeated_target"
+    assert session.observe_declared(
+        screen, replace(atom, alt_template_paths=("other.png",)), a.template,
+    ).rejection == "variant_group_required"

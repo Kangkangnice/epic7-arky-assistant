@@ -161,6 +161,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
@@ -250,6 +251,7 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             cardinality="repeated" if key == "claim_text" else "single",
+            visual_kind=VisualKind.STATE if key == "care_text" else VisualKind.TEXT,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

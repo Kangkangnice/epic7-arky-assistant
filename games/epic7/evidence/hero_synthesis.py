@@ -7,6 +7,7 @@ template paths, search regions and thresholds that are likely to change with UI.
 from pathlib import Path
 
 from ..template_paths import is_pc
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -145,6 +146,12 @@ def build_hero_evidence(template_root: Path) -> EvidenceProfile:
             # 全部必需：判据型模板缺一张就不该悄悄跑（见上面那段说明）。
             required=True,
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.STATE if key in (
+                    "rating_sss", "sss_material", "imprint_normal", "imprint_grey",
+                    "filter_star3_selected", "filter_star3_unselected",
+                ) else VisualKind.NATIVE
+            ),
             # 「SSS 材料」徽记还有「后排小卡」那种长相（约 90%），见上面那段说明。
             alt_template_paths=(
                 SSS_MATERIAL_ALT_TEMPLATES if key == "sss_material" else ()

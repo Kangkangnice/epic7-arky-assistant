@@ -10,24 +10,16 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from functools import wraps
-from enum import Enum
 from typing import Callable, Iterator, ParamSpec, TypeVar
 import math
 
 import numpy as np
 
 from . import matcher
-from .visual_evidence import AtomEvidence, EvidenceTruth
+from .visual_evidence import AtomEvidence, EvidenceTruth, VisualKind
 
 Region = tuple[int, int, int, int]
 Size = tuple[int, int]
-
-
-class VisualKind(Enum):
-    NATIVE = "native"
-    TEXT = "text"
-    ICON = "icon"
-    WHITE_GLYPH = "white_glyph"
 
 
 @dataclass(frozen=True)
@@ -326,6 +318,19 @@ class VisionSession:
             truth = EvidenceTruth.ABSENT
         return PresenceObservation(truth, native)
 
+    def observe_declared(
+        self, screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+    ) -> Observation:
+        """Candidate-only category dispatch; repeated controls stay presence-only."""
+        if atom.cardinality != "single":
+            return Observation((), None, "repeated_target", None)
+        if atom.alt_template_paths:
+            return Observation((), None, "variant_group_required", None)
+        return self.observe(
+            screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
+            atom.visual_kind,
+        )
+
     def observe(self, screen: np.ndarray, anchor: Anchor,
                 kind: VisualKind = VisualKind.NATIVE) -> Observation:
         native = _locate(screen, anchor, anchor.mode, 1.0)
@@ -334,7 +339,7 @@ class VisionSession:
             return Observation(tuple(attempts), None, native.rejection, None)
         if _valid_hit(native.match, anchor.threshold):
             return Observation(tuple(attempts), native.match, None, "native")
-        if kind is VisualKind.NATIVE or kind not in self.approved_kinds:
+        if kind not in (VisualKind.TEXT, VisualKind.ICON, VisualKind.WHITE_GLYPH) or kind not in self.approved_kinds:
             return Observation(tuple(attempts), None, "category_not_approved", None)
         if self.profile is None or self.profile.reference_size != anchor.reference_size:
             return Observation(tuple(attempts), None, "uncalibrated", None)

@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+按控件语义声明 visual_kind（未分类 native-only，已审证据画像标注 text/icon/white glyph/numeric/state）；类别不授权点击，VisionSession.observe_declared 从声明选择已冻结规则而非名称或平台，重复/多候选不产出单点，数值与状态不继承文字/图标尺度兜底。当前实际严格生产路线仍用 native 观察，旧路线仍旧策略；未批准任何新增非原样策略。分类及合成断言待 CI，随后用真实独立标签验证类别门槛。
+
 企鹅补完成弹窗优先的显式排除（原页面顺序一致），未知完成标题阻断扣费；数量弹窗也显式阻断森林页。公共 read_profile_atom 适配器由两条迁移路线及诊断共同消费，原报价/次数/回执不变。新增实际满数量页面的损坏完成标题反例，待 CI。
 
 圣域收菜严格原样迁移：全部锚点无旧兜底白名单交集（新增守卫覆盖圣域/企鹅），单目标与三态页复用公共 read_profile_atom；重复领取独立 scan_repeated_templates，沿用原方形抑制及 y 排序，最多三行，坏响应/预算超限不当作空态。照料单目标严格定位，公共灰度 ROI 比例保持原 RGB→GRAY、>235、2% 门槛和四舍五入，截断/坏测量 UNKNOWN，不作冷却或正常收工。新增合成反例及真实链的缺失弹窗、领取/照料判据拒绝。strict_native 暂不支持多候选或 custom evaluator，validate_profile 明确拒绝静默降级。待新 CI；制作装备 result_title 属旧尺度名单，不按 native-only 迁移。

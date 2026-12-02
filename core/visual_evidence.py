@@ -14,6 +14,16 @@ class EvidenceState(Enum):
     UNKNOWN = "UNKNOWN"
 
 
+class VisualKind(Enum):
+    """What the declared template measures, not an automatic fallback permit."""
+    NATIVE = "native"
+    TEXT = "text"
+    ICON = "icon"
+    WHITE_GLYPH = "white_glyph"
+    NUMERIC = "numeric"
+    STATE = "state"
+
+
 class EvidenceTruth(Enum):
     """Observation status; missing/ambiguous evidence is not a negative."""
     PRESENT = "PRESENT"
@@ -48,6 +58,9 @@ class AtomEvidence:
     # Repeated rows establish presence, not a unique click target. Actual row
     # selection must use the route's ordered multi-target contract.
     cardinality: str = "single"
+    # Unclassified declarations remain native-only. Numeric/colored state
+    # evidence must not inherit text smoothing or scale approval.
+    visual_kind: VisualKind = VisualKind.NATIVE
 
 
 @dataclass(frozen=True)
@@ -176,6 +189,8 @@ def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
             errors.append(f"{key}: 阈值必须在 0 到 1 之间: {atom.threshold}")
         # 未知口径同样**出声**：写错一个字就退回原样比的话，阈值还是新口径的
         # 数字，判据会静默变成永假 —— 正是「判据不许静默降级」要拦的那一类。
+        if not isinstance(atom.visual_kind, VisualKind):
+            errors.append(f"{key}: 未知视觉类别: {atom.visual_kind}")
         if atom.cardinality not in ("single", "repeated"):
             errors.append(f"{key}: 未知的候选数量契约: {atom.cardinality}")
         if atom.match_mode not in MATCH_MODES:

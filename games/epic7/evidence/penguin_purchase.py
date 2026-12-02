@@ -60,6 +60,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -150,6 +151,10 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.NUMERIC if key in ("quantity_50_50", "full_price", "unit_price")
+                else VisualKind.STATE if key == "nest_buy_button" else VisualKind.TEXT
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

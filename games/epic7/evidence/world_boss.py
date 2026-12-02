@@ -59,6 +59,7 @@
 
 from pathlib import Path
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -158,6 +159,12 @@ def build_world_boss_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.TEXT if key in (
+                    "knights_title", "worldboss_title", "manage_support_team", "team_select_title",
+                    "level_reward_title", "result_title", "support_reward_popup",
+                ) else VisualKind.NATIVE
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

@@ -130,9 +130,7 @@ def _candidate(atom, screen, template, strategy, trace=None):
             return observation.attempts[0].match  # explicit native negative
         return None  # ambiguity or degenerate evidence must remain UNKNOWN
     if strategy.startswith("legacy_"):
-        saved = matcher.ACTIVE_BACKEND
-        try:
-            matcher.set_active_backend(strategy.removeprefix("legacy_"))
+        with matcher.matching_backend(strategy.removeprefix("legacy_")):
             result = matcher.best_match_with_fallback(
                 atom.key, screen, template, atom.threshold, region=atom.region,
                 reference_size=atom.reference_size, mode=atom.match_mode,
@@ -141,8 +139,6 @@ def _candidate(atom, screen, template, strategy, trace=None):
                 trace.append({"mode": strategy, "scale": None if result is None else result.scale,
                               "match": None if result is None else asdict(result)})
             return result
-        finally:
-            matcher.set_active_backend(saved)
     first = locate(atom.match_mode)
     if strategy == "native" or (first is not None and first.score >= atom.threshold):
         return first

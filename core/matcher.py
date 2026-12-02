@@ -4,22 +4,54 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Callable, Iterator, Optional
+from functools import wraps
+from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 
 import cv2
 import numpy as np
 
 
-# 本进程服务的窗口后端。生产由 ``main.py`` 在启动时按 ``--window-backend``
-# 声明一次；未经声明时保持 "pc"，让既有离线工具与测试沿用原来的兜底行为。
-# PC 专属的识别兜底（低通 / 扫尺寸）只在 PC 下启用，模拟器一律走原样口径。
+# Compatibility default for standalone historical replay tools. Production uses
+# a scoped backend; an inner route cannot overwrite the outer daily run or a
+# concurrent session. This selects the legacy strategy only, not game rules.
 ACTIVE_BACKEND = "pc"
+_BACKEND_SCOPE: ContextVar[str | None] = ContextVar("matching_backend", default=None)
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 
 def set_active_backend(backend: str) -> None:
-    """声明本进程服务哪个后端；模拟器下关闭全部 PC 专属识别兜底。"""
+    """Compatibility setter for standalone replay and experiment callers."""
     global ACTIVE_BACKEND
     ACTIVE_BACKEND = backend
+
+
+def active_backend() -> str:
+    return _BACKEND_SCOPE.get() or ACTIVE_BACKEND
+
+
+@contextmanager
+def matching_backend(backend: str) -> Iterator[None]:
+    """Isolate matching backend for one complete execution context."""
+    if backend not in ("emulator", "pc"):
+        raise ValueError(f"Invalid matching backend: {backend}")
+    token = _BACKEND_SCOPE.set(backend)
+    try:
+        yield
+    finally:
+        _BACKEND_SCOPE.reset(token)
+
+
+def route_matching_backend(function: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Scope a keyword-only route entry accepting window_backend."""
+    @wraps(function)
+    def scoped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        backend = kwargs.get("window_backend", "emulator")
+        if not isinstance(backend, str):
+            raise ValueError("window_backend must be a string")
+        with matching_backend(backend):
+            return function(*args, **kwargs)
+    return scoped
 
 
 @dataclass(frozen=True)
@@ -306,7 +338,7 @@ def _legacy_best_match_with_fallback(
     if best is not None and best.score >= threshold:
         return best
 
-    pc = ACTIVE_BACKEND == "pc"
+    pc = active_backend() == "pc"
     smooth = pc and name in SMOOTH_FALLBACK_ANCHORS
     scales = (
         SCALE_FALLBACK_STEPS

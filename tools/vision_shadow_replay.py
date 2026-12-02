@@ -63,7 +63,7 @@ class ReplayObserver:
         left, top = round(x * sx), round(y * sy)
         patch = screen[top:top + round(h * sy), left:left + round(w * sx)]
         key = (
-            matcher.ACTIVE_BACKEND, name, mode, threshold, roi, canvas,
+            matcher.active_backend(), name, mode, threshold, roi, canvas,
             screen.shape, _fingerprint(patch), _fingerprint(template),
         )
         if key in self.seen:
@@ -101,7 +101,7 @@ class ReplayObserver:
         # not copied into another potentially enormous screenshot collection.
         if status != "agreement":
             self.rows.append({
-                "name": name, "backend": matcher.ACTIVE_BACKEND,
+                "name": name, "backend": matcher.active_backend(),
                 "mode": mode, "threshold": threshold, "roi": roi,
                 "reference_size": canvas, "patch_sha256": key[-2],
                 "template_sha256": key[-1],

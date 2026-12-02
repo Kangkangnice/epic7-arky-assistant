@@ -656,3 +656,25 @@ def test_sanctuary_is_registered_everywhere():
     assert "sanctuary" in {route.mode for route in ROUTES}
     assert ROUTE_KEYWORDS["sanctuary"] == "sanctuary"
     assert sanctuary.SANCTUARY_HOME_PAGE == "sanctuary_home"
+
+
+def test_page_observation_does_not_scan_action_only_rows(monkeypatch):
+    machine = build_machine()
+    calls = []
+    original = machine._locate
+
+    def locate(screen, name):
+        calls.append(name)
+        return original(screen, name)
+
+    monkeypatch.setattr(machine, "_locate", locate)
+    # This is a recognised forest page from the existing replay.
+    from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
+    profile = build_sanctuary_evidence(TEMPLATE_ROOT / "sanctuary")
+    assert profile.atom("claim_text").cardinality == "repeated"
+    assert "claim_text" not in profile.page_atom_keys()
+    # Choose a fixture already verified by the suite, rather than invent a filename.
+    screen = frame("lobby_entry")
+    machine.observe_page(screen)
+    assert "claim_text" not in calls
+    assert "care_text" not in calls

@@ -270,7 +270,7 @@ class SanctuaryStateMachine:
         判定顺序即 ``_PAGE_STATES``（弹窗在前，理由见那里的注释）。
         """
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        flags = {key: self._locate(screen, key) is not None for key in profile.page_atom_keys()}
         for page_key, state in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return state

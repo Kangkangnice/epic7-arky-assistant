@@ -247,6 +247,7 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            cardinality="repeated" if key == "claim_text" else "single",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

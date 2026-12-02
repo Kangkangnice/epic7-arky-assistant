@@ -66,7 +66,7 @@ def inspect_profile(
             if not valid:
                 complete = False
             details.append({
-                "template": str(path), "mode": atom.match_mode,
+                "template": str(path), "mode": atom.match_mode, "cardinality": atom.cardinality,
                 "status": "measured" if valid else "unknown",
                 "match": asdict(match) if valid and match is not None else None,
             })

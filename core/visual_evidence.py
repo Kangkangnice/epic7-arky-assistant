@@ -45,6 +45,9 @@ class AtomEvidence:
     # ⚠️ 这个字段是**声明式**的：路线只要在 AtomEvidence 上写一次，`_locate()`
     # 就会跟着走；不需要在每条路线里各抄一份预处理（抄三份 = 同一个 bug 抄三份）。
     match_mode: str = MATCH_MODE_RAW
+    # Repeated rows establish presence, not a unique click target. Actual row
+    # selection must use the route's ordered multi-target contract.
+    cardinality: str = "single"
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,18 @@ class EvidenceProfile:
                 return page
         raise KeyError(key)
 
+    def page_atom_keys(self) -> tuple[str, ...]:
+        """Atoms that can affect a page decision, in original declaration order."""
+        if self.page_evaluator is not None:
+            return tuple(self.atoms)
+        used = set()
+        for page in self.pages:
+            used.update(page.required)
+            used.update(page.forbidden)
+            for group in page.any_of:
+                used.update(group)
+        return tuple(key for key in self.atoms if key in used)
+
     def evaluate_pages(
         self, observations: Mapping[str, AtomObservation]
     ) -> dict[str, EvidenceState]:
@@ -155,6 +170,8 @@ def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
             errors.append(f"{key}: 阈值必须在 0 到 1 之间: {atom.threshold}")
         # 未知口径同样**出声**：写错一个字就退回原样比的话，阈值还是新口径的
         # 数字，判据会静默变成永假 —— 正是「判据不许静默降级」要拦的那一类。
+        if atom.cardinality not in ("single", "repeated"):
+            errors.append(f"{key}: 未知的候选数量契约: {atom.cardinality}")
         if atom.match_mode not in MATCH_MODES:
             errors.append(
                 f"{key}: 未知的匹配口径: {atom.match_mode}"

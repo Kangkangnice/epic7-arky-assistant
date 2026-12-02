@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import matcher
-from auto_game_unified.core.visual_evidence import AtomObservation
+from auto_game_unified.core.visual_evidence import AtomObservation, EvidenceTruth
 from auto_game_unified.core.vision_session import Anchor, VisionSession
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,10 +118,14 @@ def _candidate(atom, screen, template, strategy, trace=None):
 
     if strategy == "session_native":
         # Native single-target session only. No category is approved in production.
-        observation = VisionSession().observe(
-            screen, Anchor(template, atom.region, atom.threshold,
-                           atom.reference_size, atom.match_mode),
-        )
+        anchor = Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode)
+        if atom.cardinality == "repeated":
+            presence = VisionSession().observe_presence(screen, anchor)
+            if trace is not None:
+                trace.append({"presence": presence.truth.value, "attempt": asdict(presence.attempt)})
+            # The score is retained for evaluation only, not a click permission.
+            return presence.attempt.match if presence.truth is not EvidenceTruth.UNKNOWN else None
+        observation = VisionSession().observe(screen, anchor)
         if trace is not None:
             trace.append({"session": asdict(observation)})
         if observation.candidate is not None:
@@ -184,7 +188,7 @@ def _candidate_group(atom, screen, items, strategy, trace):
         if len(valid) != len(results):
             return None
         hits = [r for r in valid if r.score >= atom.threshold]
-        if hits:
+        if hits and atom.cardinality == "single":
             sx = screen.shape[1] / atom.reference_size[0]
             sy = screen.shape[0] / atom.reference_size[1]
             first = hits[0]

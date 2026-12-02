@@ -185,6 +185,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
+            cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

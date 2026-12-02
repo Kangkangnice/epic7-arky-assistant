@@ -404,3 +404,19 @@ def test_resume_probe_uses_runtime_criteria(templates, fixture, expected_entry):
 def test_resume_probe_rejects_unrelated_pages(templates):
     assert detect_resume_point(machine(templates), load("lobby")) is None
     assert detect_resume_point(machine(templates), load("quick_menu")) is None
+
+
+def test_page_observation_does_not_scan_repeat_rows(templates, monkeypatch):
+    m = machine(templates)
+    calls = []
+    original = m._locate
+
+    def locate(screen, name):
+        calls.append(name)
+        return original(screen, name)
+
+    monkeypatch.setattr(m, "_locate", locate)
+    m.observe_page(load("shop_bottom"))
+    assert not {"shop_cooldown", "supply_toy_name", "supply_food_name"}.intersection(calls)
+    assert templates.evidence.atom("shop_cooldown").cardinality == "repeated"
+    assert templates.evidence.atom("supply_toy_name").cardinality == "repeated"

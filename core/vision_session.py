@@ -13,6 +13,7 @@ import math
 import numpy as np
 
 from . import matcher
+from .visual_evidence import EvidenceTruth
 
 Region = tuple[int, int, int, int]
 Size = tuple[int, int]
@@ -103,6 +104,13 @@ class Observation:
     candidate: matcher.Match | None
     rejection: str | None
     strategy: str | None
+
+
+@dataclass(frozen=True)
+class PresenceObservation:
+    """Existence evidence only, deliberately no candidate for an input action."""
+    truth: EvidenceTruth
+    attempt: Attempt
 
 
 def _overlap(left: Region, right: Region) -> bool:
@@ -213,6 +221,23 @@ class VisionSession:
     def __post_init__(self) -> None:
         if not math.isfinite(self.candidate_tolerance) or self.candidate_tolerance < 0:
             raise ValueError("Invalid candidate tolerance")
+
+    def observe_presence(self, screen: np.ndarray, anchor: Anchor) -> PresenceObservation:
+        """Native presence evidence can include more than one valid instance.
+
+        Repeated controls are not ambiguous for a presence question. No
+        unvalidated fallback or multi-target click is enabled here.
+        """
+        native = _locate(screen, anchor, anchor.mode, 1.0)
+        if native.rejection not in (None, "multiple_peaks") or native.match is None:
+            truth = EvidenceTruth.UNKNOWN
+        elif not math.isfinite(native.match.score):
+            truth = EvidenceTruth.UNKNOWN
+        elif _valid_hit(native.match, anchor.threshold):
+            truth = EvidenceTruth.PRESENT
+        else:
+            truth = EvidenceTruth.ABSENT
+        return PresenceObservation(truth, native)
 
     def observe(self, screen: np.ndarray, anchor: Anchor,
                 kind: VisualKind = VisualKind.NATIVE) -> Observation:

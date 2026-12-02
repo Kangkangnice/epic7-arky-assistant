@@ -71,3 +71,15 @@ def test_validate_evidence_profile_accepts_valid_profile(tmp_path: Path):
     )
 
     assert validate_profile(profile, tmp_path) == []
+
+
+def test_page_keys_do_not_scan_action_only_repeat_rows():
+    atoms = {key: AtomEvidence(key, f"{key}.png", (0, 0, 80, 60), 0.8)
+             for key in ("row", "title", "optional", "modal", "alt")}
+    page = PageEvidence("page", required=("title",), any_of=(("alt", "optional"),),
+                        forbidden=("modal",))
+    profile = EvidenceProfile(atoms, (page,))
+    assert profile.page_atom_keys() == ("title", "optional", "modal", "alt")
+    # A custom evaluator can read any atom; do not prune its inputs.
+    custom = EvidenceProfile(atoms, (page,), page_evaluator=lambda _observations: {})
+    assert custom.page_atom_keys() == tuple(atoms)

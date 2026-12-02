@@ -341,7 +341,7 @@ class PetAdoptionStateMachine:
 
     def observe_page(self, screen: np.ndarray) -> Optional[PetAdoptionState]:
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        flags = {key: self._locate(screen, key) is not None for key in profile.page_atom_keys()}
         for page_key, state in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return state

@@ -204,3 +204,21 @@ def test_calibration_uses_common_accepted_scale_not_identical_peak(monkeypatch):
     assert profile.common_scales == (1.0,)
     assert profile.anchor_scales == (1.0, 1.0)
     assert profile.anchor_peak_scales == (1.0, 1.02)
+
+
+def test_repeated_presence_is_distinct_from_single_click_candidate():
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    rng = np.random.default_rng(61)
+    template = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (70, 110, 3), dtype=np.uint8)
+    screen[4:22, 8:30] = template
+    screen[40:58, 75:97] = template
+    anchor = Anchor(template, (0, 0, 110, 70), 0.95, (110, 70))
+    session = VisionSession()
+    assert session.observe(screen, anchor).candidate is None
+    presence = session.observe_presence(screen, anchor)
+    assert presence.truth is EvidenceTruth.PRESENT
+    assert presence.attempt.rejection == "multiple_peaks"
+    assert presence.attempt.alternative is not None
+    assert not hasattr(presence, "candidate")

@@ -201,7 +201,8 @@ class AchievementStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
         )
-        if match is not None or not self.templates.shared_only:
+        # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
+        if match is not None:
             return match
         text = SHARED_TEXT_ANCHORS.get(name)
         if text is None:

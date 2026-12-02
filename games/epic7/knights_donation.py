@@ -266,7 +266,6 @@ class KnightsDonationTemplates:
     digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
     pc: bool = False
-    shared_only: bool = False
 
 
 def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTemplates:
@@ -295,7 +294,6 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
         pc=is_pc(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
     )
 
 
@@ -385,10 +383,8 @@ class KnightsDonationStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
         )
-        if (
-            match is None and self.templates.shared_only
-            and name in ("request_support_button", "popup_title")
-        ):
+        # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
+        if match is None and name in ("request_support_button", "popup_title"):
             return confirm_text_template(
                 screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
             )

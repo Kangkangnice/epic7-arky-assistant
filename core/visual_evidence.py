@@ -133,7 +133,7 @@ class EvidenceProfile:
         """Atoms that can affect a page decision, in original declaration order."""
         if self.page_evaluator is not None:
             return tuple(self.atoms)
-        used = set()
+        used: set[str] = set()
         for page in self.pages:
             used.update(page.required)
             used.update(page.forbidden)

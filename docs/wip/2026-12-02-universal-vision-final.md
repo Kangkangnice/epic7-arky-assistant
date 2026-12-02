@@ -18,7 +18,7 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
-交接后继续开发：ee6432e 的全量 CI 3812 passed、59 skipped、1292 subtests passed；51 项工具测试、1080 组策略对照、195 个调用点、40 回放通过/4 跳过。6 处原样旁路差异均为重复控件（claim_text、shop_cooldown、supply_toy_name 各 2），须分开存在性和唯一落点契约。生产匹配后端改为运行上下文隔离，旧独立回放全局兼容入口暂留；当前提交待验证。
+交接后继续开发：ee6432e 的全量 CI 3812 passed、59 skipped、1292 subtests passed；51 项工具测试、1080 组策略对照、195 个调用点、40 回放通过/4 跳过。6 处原样旁路差异均为重复控件（claim_text、shop_cooldown、supply_toy_name 各 2），须分开存在性和唯一落点契约。生产匹配后端改为运行上下文隔离，旧独立回放全局兼容入口暂留。旧 PC 大厅 1.00 同时达到 Episode 白字 .9941、竞技场 .8444、菜单 .9983 原阈，竞技场最佳峰 1.02 并不否定共同尺度。将标定改为独立锚点合格尺度交集、锚点内部名次聚合（不跨表示比较分数），记录独立峰/共同支持集；新增五个真实大厅及七个非大厅回归。当前提交待 CI。
 
 - 仓库：`Kangkangnice/epic7-arky-assistant`；主题分支 `feat/universal-vision-final-20261202`；[PR #47](https://github.com/Kangkangnice/epic7-arky-assistant/pull/47)。最后的代码提交 `c12a3dc795667ff742222fbf6555f51c522c562a`；其后的交接提交只更新本文。原基线 main `1ccbbd71f534f6d9d0cc017cd57c8b41c3dfa774`，接手时重查 main，避免覆盖并行本地工作。
 - [e1abffb 专项 CI](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809277) 的 real-frame-probes 成功：10 个通知用例、14 个英雄/商店/遮罩/几何用例、2 个双端月光剧场回执用例，合计 26 passed。此前因全局守卫抢占月光剧场回执而失败的双端主链已修复。该提交 [package-smoke](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783809469) 及 push tests [46783803545](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46783803545) 成功；不等价于最后代码的全量绿灯。

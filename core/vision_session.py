@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import math
-from statistics import median
 
 import numpy as np
 
@@ -56,6 +55,8 @@ class ViewportProfile:
     anchor_count: int
     frame_size: Size | None = None
     anchor_scales: tuple[float, ...] = ()
+    anchor_peak_scales: tuple[float, ...] = ()
+    common_scales: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         allowed = (1.0, *matcher.SCALE_FALLBACK_STEPS)
@@ -75,6 +76,16 @@ class ViewportProfile:
             or max(self.anchor_scales) - min(self.anchor_scales) > 0.0100001
         ):
             raise ValueError("Inconsistent calibration evidence")
+        if self.anchor_peak_scales and (
+            len(self.anchor_peak_scales) != self.anchor_count
+            or any(scale not in allowed for scale in self.anchor_peak_scales)
+        ):
+            raise ValueError("Invalid calibration peaks")
+        if self.common_scales and (
+            any(scale not in allowed for scale in self.common_scales)
+            or self.scale not in self.common_scales
+        ):
+            raise ValueError("Calibration estimate lacks common support")
 
 
 @dataclass(frozen=True)
@@ -117,7 +128,8 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
 
     Anchor identity and foreground are supplied by the caller's preflight
     contract. This estimator cannot establish that semantic identity itself.
-    Reject conflicting sizes instead of assuming a global resize.
+    Require a scale independently supported by every anchor; a different
+    local score peak alone is not evidence of a different canvas size.
     """
     if len(anchors) < 2 or screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
         return None
@@ -134,7 +146,8 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
     if abs(sx - sy) > 0.02:
         return None
     steps = (1.0, *matcher.SCALE_FALLBACK_STEPS)
-    selected: list[float] = []
+    ranks: list[dict[float, int]] = []
+    peaks: list[float] = []
     for anchor in anchors:
         attempts = [_locate(screen, anchor, anchor.mode, scale) for scale in steps]
         if any(a.rejection == "multiple_peaks" for a in attempts):
@@ -142,13 +155,15 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
         hits = [a for a in attempts if a.rejection is None and _valid_hit(a.match, anchor.threshold)]
         if not hits:
             return None
-        # Prefer native scale for exact ties, then the closest measured scale.
+
         def rank(attempt: Attempt) -> tuple[float, float]:
             return (
                 attempt.match.score if attempt.match is not None else -math.inf,
                 -abs(attempt.scale - 1.0),
             )
-        winner = max(hits, key=rank)
+
+        ordered = sorted(hits, key=rank, reverse=True)
+        winner = ordered[0]
         assert winner.match is not None
         for hit in hits:
             assert hit.match is not None
@@ -157,17 +172,27 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
                 (hit.match.center[1] - winner.match.center[1]) / sy,
             ) > 6.0:
                 return None
-        selected.append(winner.scale)
-    if max(selected) - min(selected) > 0.0100001:
+        peaks.append(winner.scale)
+        ranks.append({hit.scale: index for index, hit in enumerate(ordered)})
+
+    # A rasterized glyph can peak at a slightly different scale from an icon,
+    # even though both support the original geometry at their own thresholds.
+    # Intersect accepted scales first. No common scale means no calibration.
+    # Rank within each anchor, never average scores across representations.
+    common = set(ranks[0]).intersection(*(set(rank) for rank in ranks[1:]))
+    if not common:
         return None
-    estimate = float(median(selected))
+    estimate = min(common, key=lambda scale: (
+        sum(rank[scale] for rank in ranks), abs(scale - 1.0), scale,
+    ))
     candidates = tuple(sorted(
         (s for s in steps if abs(s - estimate) <= 0.0100001),
         key=lambda s: (abs(s - estimate), abs(s - 1.0), s),
     ))
     return ViewportProfile(
-        reference, estimate, candidates, len(selected),
-        (screen.shape[1], screen.shape[0]), tuple(selected),
+        reference, estimate, candidates, len(anchors),
+        (screen.shape[1], screen.shape[0]), (estimate,) * len(anchors),
+        tuple(peaks), tuple(sorted(common)),
     )
 
 

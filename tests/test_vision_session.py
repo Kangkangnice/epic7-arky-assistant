@@ -187,3 +187,20 @@ def test_calibration_rejects_scale_hypotheses_with_different_positions(monkeypat
         return matcher.CandidateScan(matcher.Match(center, 0.98, template_scale))
     monkeypatch.setattr(matcher, "scan_unique_template", locate)
     assert calibrate(screen, anchors) is None
+
+
+def test_calibration_uses_common_accepted_scale_not_identical_peak(monkeypatch):
+    screen, anchors = _scene()
+    def locate(_screen, template, _threshold, *, mode, template_scale, **kwargs):
+        first = template is anchors[0].template
+        scores = {1.0: 0.99 if first else 0.96, 1.02: 0.40 if first else 0.99}
+        return matcher.CandidateScan(matcher.Match(
+            (30, 30), scores.get(template_scale, 0.50), template_scale,
+        ))
+    monkeypatch.setattr(matcher, "scan_unique_template", locate)
+    profile = calibrate(screen, anchors)
+    assert profile is not None
+    assert profile.scale == 1.0
+    assert profile.common_scales == (1.0,)
+    assert profile.anchor_scales == (1.0, 1.0)
+    assert profile.anchor_peak_scales == (1.0, 1.02)

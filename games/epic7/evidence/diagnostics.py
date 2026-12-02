@@ -20,7 +20,7 @@ import numpy as np
 from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
 from auto_game_unified.core.visual_evidence import EvidenceTruth
-from auto_game_unified.core.vision_session import Anchor, current_session
+from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.games.epic7.evidence.common import (
     AtomObservation,
     EvidenceProfile,
@@ -62,11 +62,7 @@ def inspect_profile(
                 continue
             template = load_template(str(path))
             if profile.strict_native:
-                reading = current_session().read_native_atom(
-                    screen, Anchor(template, atom.region, atom.threshold,
-                                   atom.reference_size, atom.match_mode),
-                    cardinality=atom.cardinality,
-                )
+                reading = read_profile_atom(screen, atom, template)
                 strict_truths.append(reading.truth)
                 match = reading.attempt.match
                 details.append({

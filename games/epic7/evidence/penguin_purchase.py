@@ -122,16 +122,17 @@ _PAGES = (
     PageEvidence(
         "penguin_purchase.quantity",
         required=("quantity_title", "nest_item_name", "max_button", "quantity_buy_text"),
+        forbidden=("complete_title",),
     ),
     PageEvidence(
         "penguin_purchase.altar",
         required=("altar_title", "nest_tab_label", "nest_buy_button"),
-        forbidden=("quantity_title",),
+        forbidden=("quantity_title", "complete_title"),
     ),
     PageEvidence(
         "penguin_purchase.forest",
         required=("forest_title", "altar_button"),
-        forbidden=("altar_title", "nest_tab_label"),
+        forbidden=("altar_title", "nest_tab_label", "quantity_title", "complete_title"),
     ),
     PageEvidence(
         "penguin_purchase.home",

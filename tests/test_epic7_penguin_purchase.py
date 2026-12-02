@@ -331,3 +331,11 @@ def test_strict_native_diagnostics_agree_with_migrated_page_contract(templates):
             assert reading.truth is EvidenceTruth.PRESENT
             assert inspection.candidate_details[key][0]["status"] == "PRESENT"
             assert inspection.atoms[key].center == reading.candidate.center
+
+def test_unknown_completion_overlay_blocks_quantity_purchase(templates):
+    m = machine(replace(templates, complete_title=np.full_like(templates.complete_title, 255)))
+    frame = load("quantity_max")
+    assert m.observe_page(frame) is None
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(frame)
+    assert not m._buy_issued and m.completed_cycles == 0

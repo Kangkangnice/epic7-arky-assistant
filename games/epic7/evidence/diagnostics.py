@@ -20,7 +20,7 @@ import numpy as np
 from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
 from auto_game_unified.core.visual_evidence import EvidenceTruth
-from auto_game_unified.core.vision_session import read_profile_atom
+from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
 from auto_game_unified.games.epic7.evidence.common import (
     AtomObservation,
     EvidenceProfile,
@@ -50,20 +50,22 @@ def inspect_profile(
         best_path = template_path
         details: list[dict[str, Any]] = []
         complete = True
-        strict_truths: list[EvidenceTruth] = []
+        strict_readings: list[NativeAtomReading | None] = []
+        variant_paths: list[Path] = []
         # Each configured representation/variant contributes independently to
         # the observation. Keep every score for diagnosis, not just the winner.
         for relative in (atom.template_path, *atom.alt_template_paths):
             path = template_root / relative
-            if not path.is_file() and not atom.required:
+            variant_paths.append(path)
+            if not path.is_file() and (profile.strict_native or not atom.required):
                 complete = False
-                strict_truths.append(EvidenceTruth.UNKNOWN)
+                strict_readings.append(None)
                 details.append({"template": str(path), "status": "missing", "match": None})
                 continue
             template = load_template(str(path))
             if profile.strict_native:
                 reading = read_profile_atom(screen, atom, template)
-                strict_truths.append(reading.truth)
+                strict_readings.append(reading)
                 match = reading.attempt.match
                 details.append({
                     "template": str(path), "mode": atom.match_mode, "cardinality": atom.cardinality,
@@ -96,12 +98,18 @@ def inspect_profile(
             EvidenceTruth.ABSENT if complete else EvidenceTruth.UNKNOWN
         )
         if profile.strict_native:
-            # Migrated profiles currently use one template per atom. A future
-            # alternative set must agree before strict presence can be reported.
-            truths[key] = (
-                strict_truths[0] if len(strict_truths) == 1 else EvidenceTruth.UNKNOWN
+            group = combine_native_readings(
+                tuple(strict_readings), (screen.shape[1], screen.shape[0]),
+                atom.reference_size, cardinality=atom.cardinality,
             )
-            observed = truths[key] is EvidenceTruth.PRESENT
+            truths[key] = group.truth
+            observed = group.truth is EvidenceTruth.PRESENT
+            if group.selected_index is not None:
+                selected = strict_readings[group.selected_index]
+                if selected is not None:
+                    best, best_path = selected.attempt.match, variant_paths[group.selected_index]
+            if group.rejection is not None:
+                details.append({"group_status": group.truth.value, "rejection": group.rejection})
         observations[key] = AtomObservation(
             key=key, template=str(best_path), config=profile.config_path,
             region=atom.region, reference_size=atom.reference_size,

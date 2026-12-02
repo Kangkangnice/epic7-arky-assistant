@@ -158,6 +158,55 @@ class NativeAtomReading:
 
 
 @dataclass(frozen=True)
+class NativeGroupReading:
+    """All mandatory variants were measured; no hidden alternative may authorize input."""
+    truth: EvidenceTruth
+    candidate: matcher.Match | None
+    selected_index: int | None
+    rejection: str | None = None
+
+
+def combine_native_readings(
+    readings: tuple[NativeAtomReading | None, ...],
+    frame_size: Size,
+    reference_size: Size,
+    *,
+    cardinality: str = "single",
+    tolerance: float = 6.0,
+) -> NativeGroupReading:
+    """Combine same-semantics, same-representation alternatives.
+
+    Preserve primary-first candidate selection only when all positive variants
+    agree in reference coordinates. Missing and ambiguous variants are unknown,
+    not permission to pick another variant. Repeated presence has no click point.
+    """
+    if cardinality not in ("single", "repeated") or min(*frame_size, *reference_size) <= 0:
+        raise ValueError("Invalid group geometry or cardinality")
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("Invalid group tolerance")
+    if not readings or any(r is None or r.truth is EvidenceTruth.UNKNOWN for r in readings):
+        return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "variant_unknown")
+    hits = [(i, r) for i, r in enumerate(readings)
+            if r is not None and r.truth is EvidenceTruth.PRESENT]
+    if not hits:
+        return NativeGroupReading(EvidenceTruth.ABSENT, None, None)
+    index, first = hits[0]
+    if cardinality == "repeated":
+        return NativeGroupReading(EvidenceTruth.PRESENT, None, index)
+    if first.candidate is None:
+        return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "variant_missing_candidate")
+    sx = frame_size[0] / reference_size[0]
+    sy = frame_size[1] / reference_size[1]
+    for _, hit in hits[1:]:
+        if hit.candidate is None or math.hypot(
+            (hit.candidate.center[0] - first.candidate.center[0]) / sx,
+            (hit.candidate.center[1] - first.candidate.center[1]) / sy,
+        ) > tolerance:
+            return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "variant_conflict")
+    return NativeGroupReading(EvidenceTruth.PRESENT, first.candidate, index)
+
+
+@dataclass(frozen=True)
 class PresenceObservation:
     """Existence evidence only, deliberately no candidate for an input action."""
     truth: EvidenceTruth
@@ -480,6 +529,21 @@ def read_profile_atom(
     """One strict native declaration adapter shared by routes and diagnostics."""
     return current_session().read_native_atom(
         screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
+        cardinality=atom.cardinality,
+    )
+
+
+def read_profile_group(
+    screen: np.ndarray, atom: AtomEvidence, templates: tuple[np.ndarray | None, ...],
+) -> NativeGroupReading:
+    if len(templates) != 1 + len(atom.alt_template_paths):
+        return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "variant_count")
+    readings = tuple(
+        None if template is None else read_profile_atom(screen, atom, template)
+        for template in templates
+    )
+    return combine_native_readings(
+        readings, (screen.shape[1], screen.shape[0]), atom.reference_size,
         cardinality=atom.cardinality,
     )
 

@@ -354,3 +354,28 @@ def test_declared_category_dispatch_does_not_enable_state_or_repeated_candidates
     assert session.observe_declared(
         screen, replace(atom, alt_template_paths=("other.png",)), a.template,
     ).rejection == "variant_group_required"
+
+def test_native_group_preserves_primary_when_variants_agree_and_rejects_conflicts():
+    from auto_game_unified.core.vision_session import read_profile_group
+    from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
+
+    rng = np.random.default_rng(2026)
+    a = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 160, 3), dtype=np.uint8)
+    screen[10:28, 20:42] = a
+    atom = AtomEvidence("variant", "a.png", (0, 0, 160, 100), 0.95,
+                        reference_size=(160, 100), alt_template_paths=("b.png",))
+    same = read_profile_group(screen, atom, (a, a.copy()))
+    assert same.truth is EvidenceTruth.PRESENT and same.selected_index == 0
+    assert same.candidate.center == (31, 19)
+    primary = read_profile_group(screen, atom, (a, b))
+    assert primary.truth is EvidenceTruth.PRESENT and primary.selected_index == 0
+    secondary = read_profile_group(screen, atom, (b, a))
+    assert secondary.truth is EvidenceTruth.PRESENT and secondary.selected_index == 1
+    assert read_profile_group(screen, atom, (a, None)).truth is EvidenceTruth.UNKNOWN
+    assert read_profile_group(screen, atom, (a,)).rejection == "variant_count"
+    assert read_profile_group(screen, atom, (a, np.full_like(a, 255))).truth is EvidenceTruth.UNKNOWN
+    screen[60:78, 110:132] = b
+    conflict = read_profile_group(screen, atom, (a, b))
+    assert conflict.rejection == "variant_conflict" and conflict.candidate is None

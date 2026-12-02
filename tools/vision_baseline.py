@@ -23,7 +23,7 @@ import numpy as np
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.visual_evidence import AtomObservation, EvidenceTruth
-from auto_game_unified.core.vision_session import Anchor, VisionSession
+from auto_game_unified.core.vision_session import Anchor, VisionSession, combine_native_readings, read_profile_atom
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests" / "fixtures" / "vision_baseline.json"
@@ -182,6 +182,22 @@ def _candidate_group(atom, screen, items, strategy, trace):
     target experiment keeps uncertainty for conflicting positive locations and
     missing observations; it does not silently interpret them as absence.
     """
+    if strategy == "session_native":
+        readings = tuple(read_profile_atom(screen, atom, template) for template, _, _ in items)
+        for (template, digest, relative), reading in zip(items, readings, strict=True):
+            trace.append({"template": relative, "sha256": digest, "attempts": [asdict(reading)]})
+        group = combine_native_readings(
+            readings, (screen.shape[1], screen.shape[0]), atom.reference_size,
+            cardinality=atom.cardinality,
+        )
+        if group.truth is EvidenceTruth.UNKNOWN:
+            return None
+        if group.selected_index is not None:
+            return readings[group.selected_index].attempt.match
+        return max(
+            (r.attempt.match for r in readings if r.attempt.match is not None),
+            key=lambda r: r.score, default=None,
+        )
     results = []
     for template, digest, relative in items:
         attempts = []
@@ -191,21 +207,6 @@ def _candidate_group(atom, screen, items, strategy, trace):
     valid = [r for r in results if r is not None and math.isfinite(r.score)]
     if not valid:
         return None
-    if strategy == "session_native":
-        # A missing/ambiguous variant can hide a conflicting positive target.
-        if len(valid) != len(results):
-            return None
-        hits = [r for r in valid if r.score >= atom.threshold]
-        if hits and atom.cardinality == "single":
-            sx = screen.shape[1] / atom.reference_size[0]
-            sy = screen.shape[0] / atom.reference_size[1]
-            first = hits[0]
-            if any(
-                math.hypot((r.center[0] - first.center[0]) / sx,
-                           (r.center[1] - first.center[1]) / sy) > 6
-                for r in hits[1:]
-            ):
-                return None
     return max(valid, key=lambda r: r.score)
 
 

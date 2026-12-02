@@ -126,9 +126,9 @@ def _self_check() -> int:
     # ``FileExistsError: ...rapidocr_onnxruntime\config.yaml does not exist!``。
     # 构造期就会读 config.yaml、按它加载模型，正好把「缺数据 / onnxruntime 坏了」一起验掉。
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        from auto_game_unified.core.vision_ocr import verify_ocr_installation
 
-        RapidOCR(det_limit_type="max", det_model_path=None)
+        verify_ocr_installation()
         record(True, "OCR 引擎", "RapidOCR 配置与模型可加载")
     except Exception as error:  # noqa: BLE001 —— 报清缺的是哪一块
         record(False, "OCR 引擎", f"{type(error).__name__}: {error}")

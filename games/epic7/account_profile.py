@@ -32,6 +32,8 @@ from typing import Any
 
 import cv2
 
+from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
+
 # 昵称与等级所在区域：左上角头像右边。宽度留到 470，够长昵称用；
 # 再往右是「图表」按钮，不属于这一段。
 _ACCOUNT_REGION = (150, 85, 470, 70)
@@ -44,14 +46,9 @@ _ENGINE: Any = None
 def _engine() -> Any:
     """懒加载 OCR 引擎；没装 ``rapidocr-onnxruntime`` 返回 None（按读不到处理）。"""
 
-    global _ENGINE
-    if _ENGINE is None:
-        try:
-            from rapidocr_onnxruntime import RapidOCR
-        except Exception:  # noqa: BLE001 - 可选依赖，缺了就退化成「读不到」
-            return None
-        _ENGINE = RapidOCR()
-    return _ENGINE
+    if _ENGINE is not None:
+        return _ENGINE
+    return get_ocr_engine(account_defaults=True)
 
 
 def read_account(screen: Any) -> dict[str, str] | None:
@@ -70,7 +67,7 @@ def read_account(screen: Any) -> dict[str, str] | None:
     # 放大后再识别：这两行字在 1982 画布上只有 ~28px 高，原尺寸召回率低。
     crop = cv2.resize(crop, None, fx=_ZOOM, fy=_ZOOM, interpolation=cv2.INTER_CUBIC)
     try:
-        result, _elapse = engine(crop)
+        result, _elapse = run_ocr(engine, crop)
     except Exception:  # noqa: BLE001 - OCR 内部错误不该把整轮任务打挂
         return None
     items = _ordered(result)

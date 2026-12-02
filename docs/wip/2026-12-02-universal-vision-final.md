@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+39495f1 [CI 46804785665](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46804785665) 全量 3863 passed、1 failed、59 skipped、1292 subtests passed；失败为 OCR 构造护栏找出遗漏 account_profile 与 packaging/entry。已迁移账号原默认参数、安装包自检改为严格 fresh 实例（保留原构造参数与异常原文），不删护栏；新增严格自检失败与缓存隔离回归。几何试验 40 passed/4 skipped，两种试验均 0 未归属差异。实际 [job 143199953687](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46804785665/job/143199953687) 证实两端 0.99 altar_button 命中来自 altar_popup.png 背景（0.76857→0.80672，阈 0.80），另两端 0.99 imprint_button_normal 命中来自 story/stage.png（0.49869→0.50544，阈 0.50，无 profile）。均非新增可用前景控件，原页面/标签保护使回放未误动作。公共标定改为 native 也获共同支持时不推断全局漂移；旧宽范围试验保留为负对照；报告分列已测原样失败、真实尺度搜索、恢复及拒绝，不能将 native veto 计作恢复验证。新增真实遮罩反例、独立两锚标定第三控件合成正例；生产 matcher 仍旧策略，未批准替换。待新 CI。
+
 几何试验差异溯源：报告 schema 2 对每个实际差异保留 fixture 解码身份、整帧/ROI/模板摘要、后端、表示、原阈、profile、旧/原样/候选分数落点、所有尝试尺度；通过原回放 _frame 包裹注册原始来源，不修改生产或输入断言。只记录独立计算差异；每用例最多 128 详情，缺来源或超预算使试验退出 2，防止无证据绿灯。新回归证明真实帧身份关联、结果不变、缓存不重计与预算耗尽，待 CI。先审 altar_button 和 imprint_button_normal 具体帧再做类别策略，不能仅凭业务回放通过批准新增候选。
 
 OCR 生命周期统一：竞技场积分与支线倒计时共用原默认构造 profile；短文本保留原单线程 profile，避免未经验证的参数变更。统一懒加载/串行推理、构造失败可重试；短文本 OCR 异常不缓存为永久未命中，低置信、非有限、框越界、重复文字不产生候选。原 ROI、放大倍数、颜色输入、识别阈值及业务解析不变；保留旧测试注入点。新增独立测试及 RapidOCR 构造 AST 护栏，待 CI。044d9b4 实际旁路日志 33716 次直连、6656 一致、27060 重复、0 差异，9 处评分错类已消除；fallback 23368 次调用仍无差异。尚未证明全部未见调用点及真实客户端闭环。

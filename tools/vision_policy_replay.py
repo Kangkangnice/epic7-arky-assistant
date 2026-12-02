@@ -103,6 +103,10 @@ class Trial:
                 self.profile_counts["measured_computations"] += 1
                 if observed.reason != "native_hit":
                     self.profile_counts["measured_native_misses"] += 1
+                if len(observed.attempts) > 1:
+                    self.profile_counts["measured_scale_searches"] += 1
+                if observed.reason == "native_scale_supported":
+                    self.profile_counts["native_scale_vetoes"] += 1
                 if observed.reason == "geometry_hit":
                     self.profile_counts["measured_geometry_hits"] += 1
             if observed.reason != "native_hit":
@@ -202,9 +206,13 @@ def main(argv=None):
         "counts": dict(totals), "test_outcomes": dict(Counter(plugin.outcomes.values())),
         "profile_counts": dict(profiles),
         "profile_trial_exercised": bool(profiles["measured_native_misses"]),
+        "measured_scale_search_exercised": bool(profiles["measured_scale_searches"]),
+        "measured_recovery_exercised": bool(profiles["measured_geometry_hits"]),
         "unattributed_differences": unattributed, "detail_budget_skipped": detail_skipped,
-        "policy_note": ("Measured common support when available; bounded trial may also scan "
-                        "without a profile. Calibrated trial never scans unmeasured scales."),
+        "policy_note": ("Calibrated trial requires jointly supported non-native geometry and "
+                        "rejects resampling when native is jointly supported. Bounded trial keeps "
+                        "the previous broad diagnostic scan. Native misses, searches, and "
+                        "recoveries are reported separately; no measured search is not recovery validation."),
         "differences": [
             {"anchor": name, "status": status, "reason": reason, "count": count}
             for (name, status, reason), count in differences.most_common()
@@ -216,8 +224,8 @@ def main(argv=None):
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))
-    # A green replay without measured native misses has not exercised the new
-    # measured fallback. Do not count that experiment as complete.
+    # Exercise measured-policy decisions, including deliberate vetoes. Search
+    # and recovery coverage are separate report fields, not implied by this gate.
     incomplete = (detail_skipped or unattributed or
                   (args.policy == "calibrated_geometry" and not profiles["measured_native_misses"]))
     return int(exit_code) or (2 if incomplete else 0)

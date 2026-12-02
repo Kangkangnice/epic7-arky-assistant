@@ -3,9 +3,10 @@ import sys
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from auto_game_unified.core import vision_ocr
-from auto_game_unified.games.epic7 import arena_points, shared_text, side_story
+from auto_game_unified.games.epic7 import account_profile, arena_points, shared_text, side_story
 
 
 def test_same_profile_reused_without_changing_numeric_or_literal_parameters(monkeypatch):
@@ -21,9 +22,12 @@ def test_same_profile_reused_without_changing_numeric_or_literal_parameters(monk
     monkeypatch.setattr(side_story, "_OCR_ENGINE", None)
     assert arena_points._ocr_engine() is side_story._ocr_engine()
     assert shared_text._engine() is shared_text._engine()
-    assert len(calls) == 2
+    monkeypatch.setattr(account_profile, "_ENGINE", None)
+    assert account_profile._engine() is account_profile._engine()
+    assert len(calls) == 3
     assert calls[0] == {"det_limit_type": "max", "det_model_path": None}
     assert calls[1] == {**calls[0], "intra_op_num_threads": 1, "inter_op_num_threads": 1}
+    assert calls[2] == {}
 
 
 def test_failed_initialization_can_retry(monkeypatch):
@@ -80,3 +84,21 @@ def test_literal_rejects_ambiguous_low_nonfinite_outside_and_wrong_text(monkeypa
     assert locate((("确认", 0.99, (10, 10)), ("确认", 0.98, (30, 30)))) is None
     hit = locate((("确认", 0.95, (10, 10)),))
     assert hit is not None and hit.center == (10, 10)
+
+def test_installation_self_check_is_fresh_and_preserves_constructor_error(monkeypatch):
+    attempts = []
+    engine = object()
+
+    def factory(**kwargs):
+        attempts.append(kwargs)
+        if len(attempts) > 1:
+            raise FileNotFoundError("config.yaml")
+        return engine
+
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=factory))
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    assert vision_ocr.get_ocr_engine() is engine
+    with pytest.raises(FileNotFoundError, match="config.yaml"):
+        vision_ocr.verify_ocr_installation()
+    assert vision_ocr.get_ocr_engine() is engine
+    assert attempts == [{"det_limit_type": "max", "det_model_path": None}] * 2

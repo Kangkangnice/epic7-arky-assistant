@@ -102,6 +102,18 @@ class ViewportProfile:
         """
         return self.common_scales or self.scales
 
+    @property
+    def geometry_search_scales(self) -> tuple[float, ...]:
+        """A jointly accepted native scale is not evidence of actual scale drift.
+
+        Keep broad support for diagnostic experiments, but do not promote a
+        near-native resampling merely because several rasterized anchors also
+        tolerate it. Explicit old experimental profiles retain their range.
+        """
+        if 1.0 in self.common_scales:
+            return (1.0,)
+        return self.supported_scales
+
 
 @dataclass(frozen=True)
 class Attempt:
@@ -274,7 +286,7 @@ class VisionSession:
         if kind is VisualKind.TEXT and anchor.mode == matcher.MATCH_MODE_RAW:
             modes = (anchor.mode, matcher.MATCH_MODE_SMOOTH)
         for mode in modes:
-            for scale in (1.0, *self.profile.supported_scales):
+            for scale in (1.0, *self.profile.geometry_search_scales):
                 if any(a.mode == mode and a.scale == scale for a in attempts):
                     continue
                 attempts.append(_locate(screen, anchor, mode, scale))

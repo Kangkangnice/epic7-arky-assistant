@@ -1,10 +1,12 @@
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_policy import geometry_candidate
-from auto_game_unified.core.vision_session import Anchor, ViewportProfile
+from auto_game_unified.core.vision_session import Anchor, ViewportProfile, calibrate
 
 
 def _scene(scale):
@@ -129,3 +131,55 @@ def test_trial_records_actual_fixture_and_candidate_not_inferred_label():
     assert len(trial.report()["difference_details"]) == 1
     trial.match("second_not_whitelisted", *args)
     assert trial.report()["detail_budget_skipped"] == 1
+
+def test_measured_native_support_is_not_evidence_of_scale_drift():
+    screen, anchor = _scene(0.97)
+    profile = ViewportProfile(
+        (220, 120), 1.0, (1.0, 0.99, 1.01), 3, (220, 120),
+        anchor_scales=(1.0, 1.0, 1.0), anchor_peak_scales=(1.0, 1.0, 1.0),
+        common_scales=(0.97, 0.98, 0.99, 1.0, 1.01, 1.02, 1.03),
+    )
+    strict = geometry_candidate(screen, anchor, profile)
+    assert strict.candidate is None and strict.reason == "native_scale_supported"
+    assert len(strict.attempts) == 1
+    broad = geometry_candidate(screen, anchor, profile, bounded_trial=True)
+    assert broad.candidate is not None and broad.candidate.scale == 0.97
+
+
+def test_independent_calibration_recovers_third_unseen_scaled_control():
+    rng = np.random.default_rng(37)
+    screen = rng.integers(0, 256, (180, 320, 3), dtype=np.uint8)
+    anchors = []
+    for x, y in ((10, 10), (120, 80), (240, 20)):
+        template = rng.integers(0, 256, (40, 55, 3), dtype=np.uint8)
+        resized = cv2.resize(template, (53, 39), interpolation=cv2.INTER_AREA)
+        screen[y:y + 39, x:x + 53] = resized
+        anchors.append(Anchor(template, (x - 4, y - 4, 67, 52), 0.95, (320, 180)))
+    profile = calibrate(screen, tuple(anchors[:2]))
+    assert profile is not None and 1.0 not in profile.common_scales
+    recovered = geometry_candidate(screen, anchors[2], profile)
+    assert recovered.candidate is not None and recovered.candidate.scale == 0.97
+    assert recovered.candidate.center == (266, 39)
+
+
+def test_recorded_altar_overlay_does_not_gain_native_scale_fallback():
+    from auto_game_unified.games.epic7.evidence.penguin_purchase import (
+        REGIONS, REFERENCE_SIZE, THRESHOLDS,
+    )
+    from auto_game_unified.games.epic7.vision_calibration import LobbyCalibration
+
+    root = Path(__file__).resolve().parents[1]
+    templates = root / "games" / "epic7" / "templates"
+    fixtures = root / "tests" / "fixtures"
+    lobby = matcher.load_template(str(fixtures / "epic7_navigation/lobby.png"))[:1132, :1982]
+    frame = matcher.load_template(str(fixtures / "epic7_penguin_purchase/altar_popup.png"))[:1132, :1982]
+    profile = LobbyCalibration.load(templates).measure(lobby, foreground_is_lobby=True)
+    assert profile is not None and 1.0 in profile.common_scales
+    anchor = Anchor(
+        matcher.load_template(str(templates / "penguin_purchase/altar_button.png")),
+        REGIONS["altar_button"], THRESHOLDS["altar_button"], REFERENCE_SIZE,
+    )
+    broad = geometry_candidate(frame, anchor, profile, bounded_trial=True)
+    assert broad.candidate is not None and broad.candidate.score >= anchor.threshold
+    strict = geometry_candidate(frame, anchor, profile)
+    assert strict.candidate is None and strict.reason == "native_scale_supported"

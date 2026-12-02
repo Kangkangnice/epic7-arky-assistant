@@ -12,6 +12,8 @@ on:
       - 'core/vision_ocr.py'
       - 'games/epic7/shared_text.py'
       - 'games/epic7/arena_points.py'
+      - 'games/epic7/account_profile.py'
+      - 'packaging/entry.py'
       - 'games/epic7/side_story.py'
       - 'tests/test_vision_ocr.py'
       - 'tools/vision_policy_replay.py'

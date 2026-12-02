@@ -18,6 +18,11 @@ on:
       - 'games/epic7/global_popups.py'
       - 'games/epic7/hero_vision.py'
       - 'games/epic7/hero_synthesis.py'
+      - 'core/visual_geometry.py'
+      - 'tests/test_visual_geometry.py'
+      - 'tests/test_shared_pc_safety_gates.py'
+      - 'tests/test_shop_refresh_evidence.py'
+      - 'games/epic7/modes.py'
       - 'tests/test_global_popups.py'
       - 'core/visual_evidence.py'
       - 'games/epic7/evidence/**'
@@ -94,6 +99,12 @@ jobs:
         run: python -m pip install -r auto_game_unified/requirements-dev.txt
       - name: Verify real notification frames and simulated close actions
         run: python -m pytest -q auto_game_unified/tests/test_global_popups.py -k "deleted_notice_overlay or shared_reward_notice_preserves or shared_notice_guard"
+      - name: Verify hero and shop regressions
+        if: always()
+        run: python -m pytest -q auto_game_unified/tests/test_visual_geometry.py auto_game_unified/tests/test_shared_pc_safety_gates.py auto_game_unified/tests/test_shop_refresh_evidence.py -k 'clipped or maximum_imprint or shared_pc_shop or shared_shop_recovers'
+      - name: Verify theater reward ownership end to end
+        if: always()
+        run: python -m pytest -q auto_game_unified/tests/test_shared_pc_remaining_routes.py -k moonlight_theater_default_free_ticket_watch_and_reward_receipt
       - name: Inspect hero and shop real frames
         if: always()
         run: python -m auto_game_unified.tools.vision_risk_probe

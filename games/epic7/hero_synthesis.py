@@ -19,6 +19,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
+from auto_game_unified.games.epic7.shared_text import find_exact_text
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -379,25 +380,18 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _MAX_LEVEL_NOTICE_THRESHOLD = 0.80
 
     def _imprint_max_level_notice_present(self, screen: np.ndarray) -> bool:
-        """画面底部是不是挂着「已达最高献身技能级别，无法继续刻印记忆。」。
-
-        这是**业务结论**而不是识别故障：这个英雄刻印已经满了，点材料也加不进去。
-        判据只存在于 PC（``hero/pc/imprint_max_level_notice.png``）；模拟器拿到的
-        是 None ⇒ 直接返回 False，模拟器行为与从前一字不差。
-        """
+        """Read the exact maximum-imprint business conclusion in its original ROI."""
         template = self.templates.imprint_max_level_notice
-        if template is None:
-            return False
-        return (
-            find_template(
-                screen,
-                template,
-                self._MAX_LEVEL_NOTICE_THRESHOLD,
-                region=self._MAX_LEVEL_NOTICE_REGION,
-                reference_size=self._REFERENCE_SIZE,
-            )
-            is not None
-        )
+        if template is not None and find_template(
+            screen, template, self._MAX_LEVEL_NOTICE_THRESHOLD,
+            region=self._MAX_LEVEL_NOTICE_REGION,
+            reference_size=self._REFERENCE_SIZE,
+        ) is not None:
+            return True
+        return find_exact_text(
+            screen, self._MAX_LEVEL_NOTICE_REGION,
+            "已达最高献身技能级别，无法继续刻印记忆。", self._REFERENCE_SIZE,
+        ) is not None
 
     @staticmethod
     def _assert_anchor_templates(templates: HeroTemplates) -> None:
@@ -1053,32 +1047,21 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 reason="SSS材料页仍存在，继续请求返回英雄列表",
             )
         if self.state is HeroSynthState.IMPRINT_ADD and not complete_imprint_page:
+            if not green_button_present and self._imprint_max_level_notice_present(screen):
+                back = self._back_point(screen)
+                if back is None:
+                    return None
+                self._confirm_page("刻印加材料")
+                self._imprint_escape_observations = 0
+                self._imprint_add_no_progress = 0
+                return self._simulator_transition_action(
+                    "back_to_list",
+                    back,
+                    source_page="刻印加材料",
+                    target_pages=("英雄列表",),
+                    reason="最高献身技能级别提示已确认，返回英雄列表",
+                )
             if pc:
-                # ⚠️ 业务结论优先于逃生门（2026-11-08 实跑补）：英雄刻印已满时，
-                # 游戏在底部挂一条黄条「已达最高献身技能级别，无法继续刻印记忆。」——
-                # 绿按钮不出现（不能合成），**但右侧材料卡照样认得出**（看着能加料）。
-                # ⇒ 下面那段「绿按钮不在 + 既没有 Up 卡也没有材料卡」的逃生门
-                #   **永远不成立**，`return None` 一直干等到超时：11-08 08:51~08:56
-                #   整整空等 5 分钟、留下 50 多张同状态诊断帧，整批汇总里记成一个 ✗。
-                # 这条提示是**确定性的业务结论**，不是「等画面稳定」能等出来的东西 ⇒
-                # 认到它就立刻返回英雄列表换下一个，别再空转。
-                # 判据：`hero/pc/imprint_max_level_notice.png`（正例 29 张全 1.0000、
-                #       反例全库 1483 张最高 0.4091）。
-                if self._imprint_max_level_notice_present(screen):
-                    back = self._back_point(screen)
-                    if back is not None:
-                        self._imprint_escape_observations = 0
-                        self._imprint_add_no_progress = 0
-                        return self._simulator_transition_action(
-                            "back_to_list",
-                            back,
-                            source_page="刻印加材料",
-                            target_pages=("英雄列表",),
-                            reason=(
-                                "英雄已达最高献身技能级别（页面底部提示条已确认），"
-                                "这个英雄刻满了，返回列表换下一个"
-                            ),
-                        )
                 # ⚠️ 逃生门（2026-11-03 PC 实测补）：绿按钮不在（**不能合成**）+ 右侧既没有
                 # Up 卡也没有可见材料卡（**不能加料**）⇒ 这一页代码处理不了，原来只会
                 # ``return None`` 干等到转场超时（实测 55 秒），最后连 ESC 回家都失败。

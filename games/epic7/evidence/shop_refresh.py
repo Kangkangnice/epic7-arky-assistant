@@ -472,7 +472,7 @@ class ShopRefreshObserver:
         match = find_best_template(
             screen,
             self.templates["shop_title"],
-            region=REGIONS["shop_title"] if self.shared_only else None,
+            region=REGIONS["shop_title"],
             reference_size=REFERENCE_SIZE,
             mode=MATCH_MODE_WHITE_MASK,
         )
@@ -676,7 +676,9 @@ class ShopRefreshObserver:
             friendship.score if friendship is not None else -1.0,
         )
 
-    def _observe_shared_shop(self, screen: np.ndarray) -> ShopObservation:
+    def _observe_shared_shop(
+        self, screen: np.ndarray, priced_refresh: Match | None,
+    ) -> ShopObservation:
         # Black/covered frames still contain readable background text. Require
         # the bright title and the visible shelf before reading semantic labels.
         if not self.frame_readable(screen):
@@ -693,9 +695,19 @@ class ShopRefreshObserver:
         )
         if title is None or refresh is None:
             return ShopObservation(page=ShopPage.UNKNOWN)
+        # OCR label identifies the page, not the number of skystones. Only the
+        # original full-price template at its unchanged threshold supplies price.
+        price_verified = (
+            priced_refresh is not None
+            and priced_refresh.score >= self.profile.atom("refresh_button_3").threshold
+        )
         return ShopObservation(
             page=ShopPage.SHOP,
             rows=self._rows(screen),
+            refresh_point=priced_refresh.center if price_verified and priced_refresh is not None else None,
+            refresh_price=3 if price_verified else None,
+            list_fingerprint=self._fingerprint(screen),
+            row_fingerprints=shop_row_fingerprints(screen),
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
@@ -704,13 +716,6 @@ class ShopRefreshObserver:
         )
 
     def observe(self, screen: np.ndarray) -> ShopObservation:
-        if self.shared_only:
-            observation = self._observe_shared_shop(screen)
-            if observation.page is not ShopPage.UNKNOWN:
-                return observation
-            # 2026-12-01：共享模式下也要能认购买/刷新确认框。货架页仍走上面那套
-            # 共享判据（它同时管黑屏与遮挡），共享判据认不出时才退回完整判据；
-            # 完整判据认不出会返回 UNKNOWN，购买事务据此停下，不会提交。
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
         for key in (
@@ -763,7 +768,10 @@ class ShopRefreshObserver:
                 purchase_price=purchase_price,
                 scores=scores,
             )
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button"):
+        # A visible modal title without its complete controls is not a shelf.
+        if seen("purchase_title") or seen("refresh_prompt"):
+            return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
+        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen):
             return ShopObservation(
                 page=ShopPage.SHOP,
                 rows=self._rows(screen),
@@ -773,7 +781,9 @@ class ShopRefreshObserver:
                 row_fingerprints=shop_row_fingerprints(screen),
                 scores=scores,
             )
-        return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
+        # Both clients use the same semantic fallback after the native page and
+        # modal contracts. Never promote an OCR-only label to a priced action.
+        return self._observe_shared_shop(screen, matches["refresh_button_3"])
 
 
 def build_shop_refresh_observer(template_root: Path) -> ShopRefreshObserver:

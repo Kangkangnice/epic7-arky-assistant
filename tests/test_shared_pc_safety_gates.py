@@ -421,27 +421,55 @@ def test_hero_sss_is_skipped_or_shared_pc_fails_closed(template_root, backend):
     assert action.name not in {"confirm_synthesis", "confirm_transmit"}
 
 
-def test_hero_maximum_imprint_has_no_dangerous_shared_action(
-    template_root, backend
-):
-    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")
-    frame = frame[:1132, :1982]
-    if backend == "pc":
-        # 2026-12-01：PC 放开。满刻印页上分类一律未知 —— 不许出现合成/传送动作。
-        machine = get_mode("hero_synthesis").build_machine(
-            template_root, HeroSynthState.HERO_LIST.value
-        )
-        from auto_game_unified.games.epic7.hero_vision import SafetyClass
+def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, backend):
+    from auto_game_unified.games.epic7.hero_vision import SafetyClass
 
-        assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
-        return
-
-    machine = HeroSynthStateMachine(build_hero_templates(template_root))
-    machine.state = HeroSynthState.IMPRINT_ADD
+    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")[:1132, :1982]
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
     assert machine.templates.imprint_max_level_notice is None
-    assert machine._imprint_max_level_notice_present(frame) is False
-    assert machine.next_action(frame) is None
-    assert machine.next_action(frame) is None
+    assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
+    assert machine._imprint_max_level_notice_present(frame)
+    machine.state = HeroSynthState.IMPRINT_ADD
+    machine.filter_verified = True
+    action = machine.next_action(frame)
+    assert action is not None
+    assert action.name == "back_to_list"
+    assert action.source_page == "刻印加材料"
+    assert action.target_pages == ("英雄列表",)
+    # The same back action is not allowed without the exact maximum-level notice.
+    negative = frame.copy()
+    x, y, w, h = machine._MAX_LEVEL_NOTICE_REGION
+    negative[y:y + h, x:x + w] = 0
+    assert not machine._imprint_max_level_notice_present(negative)
+    assert not machine._imprint_max_level_notice_present(
+        _rgb(HERO_PC_FIXTURES / "imprint_page_no_reddot_pc_20261108.png")[:1132, :1982]
+    )
+
+
+@pytest.mark.parametrize("name", ("list_reddot_pc_live_20261108.png",
+                                 "list_reddot_pc_switch_20261108.png"))
+def test_shared_clipped_hero_red_dot_is_not_missed(template_root, backend, name):
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
+    frame = _rgb(HERO_PC_FIXTURES / name)[:1132, :1982]
+    assert machine._red_dot_present(frame)
+    for filename in ("list_no_reddot.png", "list_grey_3s.png",
+                     "live_equipment_subpage_20260825.png", "filter_open.png"):
+        assert not machine._red_dot_present(_rgb(HERO_FIXTURES / filename)), filename
+
+
+def test_clipped_badge_does_not_override_sss_or_star_safety(template_root, backend):
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
+    machine.filter_verified = True
+    frame = _rgb(HERO_FIXTURES / "list_grey_3s_reddot.png")
+    assert machine._red_dot_present(frame)
+    action = machine.next_action(frame)
+    assert action is not None and action.name.startswith("next_card_")
 
 
 def test_arena_skystone_flag_purchase_fails_closed(template_root):

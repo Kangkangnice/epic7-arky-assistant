@@ -2743,7 +2743,7 @@ def test_shared_reward_notice_preserves_route_receipt_ownership():
     templates = popups_module.load_reward_notice_templates(root)
     assert templates is not None
     assert popups_module.find_reward_notice_close(receipt, templates) is not None
-    for route in ("hero_synthesis", "knights_donation"):
+    for route in ("hero_synthesis", "knights_donation", "moonlight_theater"):
         spec = get_mode(route)
         assert spec.reward_notice_guard is False
         guard = Epic7GlobalPopupGuard(

@@ -21,6 +21,7 @@ from auto_game_unified.core.matcher import (
     best_match,
     find_template,
 )
+from auto_game_unified.core.visual_geometry import clipped_round_badge_present
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
 )
@@ -337,7 +338,26 @@ class HeroVisionMixin:
             max_area=1200,
             morph=3,
         )
-        return any(is_centered_dot(blob) for blob in (*blobs, *extra))
+        if any(is_centered_dot(blob) for blob in (*blobs, *extra)):
+            return True
+        # Badge clipping is a geometry difference, not a backend identity.
+        # Real clipped positives in the same ROI: 25x28 (fill .512),
+        # 28x26 (fill .603). Native 18x19 fill .696. Keep the hue ranges,
+        # require a compact core and independently confirmed hero information.
+        if not self._hero_info_tab_selected(screen) or not self._detail_content_present(screen):
+            return False
+        hsv = self._zone_hsv(screen, zone)
+        return any(
+            clipped_round_badge_present(
+                cv2.inRange(hsv, lower, upper),
+                min_diameter=18, max_diameter=29,
+                min_fill=0.45, max_fill=0.80, min_core_radius=5.0,
+            )
+            for lower, upper in (
+                ((0, 120, 120), (25, 255, 255)),
+                ((165, 120, 120), (180, 255, 255)),
+            )
+        )
 
     def _star_grade(self, screen: np.ndarray) -> Optional[int]:
         """数出左侧详情面板名称行右侧的星级；一个星形色块都认不出时返回 None。

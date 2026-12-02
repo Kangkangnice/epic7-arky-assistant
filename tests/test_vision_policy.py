@@ -103,3 +103,29 @@ def test_calibrated_trial_uses_run_local_profile_and_refuses_reconnect():
     assert counts["measured_native_misses"] == 1
     assert counts["measured_geometry_hits"] == 1
     assert counts["tracker:network_reconnected"] == 1
+
+def test_trial_records_actual_fixture_and_candidate_not_inferred_label():
+    from auto_game_unified.tools.vision_policy_replay import Trial
+
+    screen, anchor = _scene(0.97)
+    trial = Trial(bounded=True, max_details=1)
+    trial.register_fixture("recorded", "frame_a", screen)
+    original = screen.copy()
+    args = (screen, anchor.template, anchor.threshold, anchor.region,
+            anchor.reference_size, anchor.mode)
+    result = trial.match("not_whitelisted", *args)
+    assert result is not None and result.scale == 0.97
+    report = trial.report()
+    detail = report["difference_details"][0]
+    assert detail["status"] == "trial_only"
+    assert detail["fixture_origins"] == ["recorded/frame_a.png"]
+    assert detail["native"]["score"] < anchor.threshold
+    assert detail["candidate"]["score"] >= anchor.threshold
+    assert detail["roi"] == anchor.region
+    assert detail["profile"] is None
+    assert len(detail["frame_sha256"]) == 64
+    assert np.array_equal(screen, original)
+    assert trial.match("not_whitelisted", *args) == result
+    assert len(trial.report()["difference_details"]) == 1
+    trial.match("second_not_whitelisted", *args)
+    assert trial.report()["detail_budget_skipped"] == 1

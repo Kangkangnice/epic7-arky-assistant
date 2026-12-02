@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, OrderedDict
+from dataclasses import asdict
 import json
 import math
 from pathlib import Path
@@ -24,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Trial:
-    def __init__(self, *, bounded: bool, max_entries: int = 512):
+    def __init__(self, *, bounded: bool, max_entries: int = 512, max_details: int = 128):
         self.bounded = bounded
         self.max_entries = max_entries
         self.cache = OrderedDict()
@@ -32,6 +33,37 @@ class Trial:
         self.differences = Counter()
         self.durations = []
         self.profile_counts = Counter()
+        self.max_details = max_details
+        self.difference_details = []
+        self.fixture_origins: dict[str, set[str]] = {}
+        self.detail_budget_skipped = 0
+
+    def register_fixture(self, group, name, screen):
+        digest = _fingerprint(screen)
+        self.fixture_origins.setdefault(digest, set()).add(f"{group}/{name}.png")
+
+    def record_difference(self, name, status, screen, key, observed, legacy, profile):
+        self.differences[(name, status, observed.reason)] += 1
+        if len(self.difference_details) >= self.max_details:
+            self.detail_budget_skipped += 1
+            return
+        digest = _fingerprint(screen)
+
+        def match_data(value):
+            return asdict(value) if value is not None and math.isfinite(value.score) else None
+
+        self.difference_details.append({
+            "anchor": name, "status": status, "reason": observed.reason,
+            "backend": key[1], "mode": key[2], "threshold": key[3],
+            "roi": key[4], "reference_size": key[5], "frame_shape": key[6],
+            "frame_sha256": digest, "patch_sha256": key[-2], "template_sha256": key[-1],
+            "fixture_origins": sorted(self.fixture_origins.get(digest, ())),
+            "profile": None if profile is None else asdict(profile),
+            "legacy": match_data(legacy), "native": match_data(observed.native),
+            "candidate": match_data(observed.candidate),
+            "attempts": [{"scale": scale, "match": match_data(match)}
+                         for scale, match in observed.attempts],
+        })
 
     def match(self, name, screen, template, threshold, region, reference_size, mode):
         tracker = current_tracker()
@@ -81,11 +113,13 @@ class Trial:
                           and legacy.score >= threshold)
                 after = (observed.candidate is not None and math.isfinite(observed.candidate.score)
                          and observed.candidate.score >= threshold)
+                status = None
                 if before != after:
-                    self.differences[(name, "legacy_only" if before else "trial_only",
-                                      observed.reason)] += 1
+                    status = "legacy_only" if before else "trial_only"
                 elif before and after and legacy.center != observed.candidate.center:
-                    self.differences[(name, "location_difference", observed.reason)] += 1
+                    status = "location_difference"
+                if status is not None:
+                    self.record_difference(name, status, screen, key, observed, legacy, profile)
         return observed.compatibility_score
 
     def report(self):
@@ -93,6 +127,8 @@ class Trial:
         return {
             "counts": dict(self.counts),
             "profile_counts": dict(self.profile_counts),
+            "difference_details": self.difference_details,
+            "detail_budget_skipped": self.detail_budget_skipped,
             "differences": [
                 {"anchor": name, "status": status, "reason": reason, "count": count}
                 for (name, status, reason), count in self.differences.most_common()
@@ -113,8 +149,19 @@ class TrialPlugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
         trial = Trial(bounded=self.bounded)
-        with matcher.experimental_match_policy(trial.match):
-            yield
+        # Register the actual decoded fixture used by the independent replay.
+        # Do not infer provenance from a filename that merely looks plausible.
+        original_frame = item.module._frame
+
+        def track_frame(group, name):
+            screen = original_frame(group, name)
+            trial.register_fixture(group, name, screen)
+            return screen
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(item.module, "_frame", track_frame)
+            with matcher.experimental_match_policy(trial.match):
+                yield
         self.reports[item.nodeid] = trial.report()
 
     def pytest_runtest_logreport(self, report):
@@ -138,9 +185,16 @@ def main(argv=None):
     totals = Counter()
     differences = Counter()
     profiles = Counter()
-    for row in plugin.reports.values():
+    detail_skipped = 0
+    unattributed = 0
+    for nodeid, row in plugin.reports.items():
         totals.update(row["counts"])
         profiles.update(row["profile_counts"])
+        detail_skipped += row["detail_budget_skipped"]
+        for detail in row["difference_details"]:
+            if not detail["fixture_origins"]:
+                unattributed += 1
+            print(json.dumps({"difference_test": nodeid, **detail}, ensure_ascii=True))
         for diff in row["differences"]:
             differences[(diff["anchor"], diff["status"], diff["reason"])] += diff["count"]
     aggregate = {
@@ -148,6 +202,7 @@ def main(argv=None):
         "counts": dict(totals), "test_outcomes": dict(Counter(plugin.outcomes.values())),
         "profile_counts": dict(profiles),
         "profile_trial_exercised": bool(profiles["measured_native_misses"]),
+        "unattributed_differences": unattributed, "detail_budget_skipped": detail_skipped,
         "policy_note": ("Measured common support when available; bounded trial may also scan "
                         "without a profile. Calibrated trial never scans unmeasured scales."),
         "differences": [
@@ -156,13 +211,15 @@ def main(argv=None):
         ],
     }
     args.report.write_text(json.dumps({
-        "schema": 1, "scope": "offline experimental action replay, not production approval",
+        "schema": 2, "scope": "offline experimental action replay, not production approval",
+        "detail_note": "Distinct computations only, not all calls. Fixture provenance is decoded image identity; candidate differences are not ground truth.",
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))
     # A green replay without measured native misses has not exercised the new
     # measured fallback. Do not count that experiment as complete.
-    incomplete = args.policy == "calibrated_geometry" and not profiles["measured_native_misses"]
+    incomplete = (detail_skipped or unattributed or
+                  (args.policy == "calibrated_geometry" and not profiles["measured_native_misses"]))
     return int(exit_code) or (2 if incomplete else 0)
 
 

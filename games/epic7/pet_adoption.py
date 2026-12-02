@@ -128,7 +128,7 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -221,7 +221,6 @@ class PetAdoptionTemplates:
     confirm_title_v2: np.ndarray
     confirm_question_v2: np.ndarray
     evidence: object = None
-    pc: bool = False
 
 
 def build_pet_adoption_templates(template_root: Path) -> PetAdoptionTemplates:
@@ -255,7 +254,6 @@ def build_pet_adoption_templates(template_root: Path) -> PetAdoptionTemplates:
         confirm_title_v2=one("confirm_title_v2"),
         confirm_question_v2=one("confirm_question_v2"),
         evidence=build_pet_adoption_evidence(folder),
-        pc=is_pc(template_root),
     )
 
 

@@ -36,7 +36,7 @@ from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.sanctuary import SANCTUARY_HOME_PAGE
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -179,7 +179,6 @@ class PenguinPurchaseTemplates:
     complete_title: np.ndarray
     complete_close: np.ndarray
     evidence: object = None
-    pc: bool = False
 
 
 def build_penguin_purchase_templates(template_root: Path) -> PenguinPurchaseTemplates:
@@ -208,7 +207,6 @@ def build_penguin_purchase_templates(template_root: Path) -> PenguinPurchaseTemp
         complete_title=one("complete_title"),
         complete_close=one("complete_close"),
         evidence=build_penguin_purchase_evidence(folder),
-        pc=is_pc(template_root),
     )
 
 

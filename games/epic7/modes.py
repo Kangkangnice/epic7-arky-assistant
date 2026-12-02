@@ -272,9 +272,6 @@ def _build_arena(template_root: Path, state: str) -> ArenaStateMachine:
     return ArenaStateMachine(
         build_templates(template_root),
         initial_state=ArenaState(state),
-        # Compatibility metadata only; refresh overlay and page decisions are shared.
-        # Other remaining semantic branches are declared in the template bundle.
-        pc_rules=is_pc(template_root),
     )
 
 

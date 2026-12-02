@@ -99,7 +99,7 @@ def test_quick_battle_fixture_matches_runtime_and_profile_team_state():
 
 def _shared_pc_machine(monkeypatch, state: ArenaState) -> ArenaStateMachine:
     root = resolve_template_dir(TEMPLATES, "pc")
-    return ArenaStateMachine(build_templates(root), initial_state=state, pc_rules=True)
+    return ArenaStateMachine(build_templates(root), initial_state=state)
 
 
 def test_shared_pc_vs_confirmation_requires_foreground_arrow_and_enabled_button(monkeypatch):

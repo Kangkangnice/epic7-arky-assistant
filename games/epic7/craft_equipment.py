@@ -51,7 +51,7 @@ from auto_game_unified.games.epic7.evidence.craft_equipment import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -273,7 +273,6 @@ class CraftEquipmentTemplates:
     popup_confirm_button: np.ndarray
     extract_confirm_button: np.ndarray
     evidence: object = None
-    pc: bool = False
 
 
 def build_craft_equipment_templates(
@@ -303,7 +302,6 @@ def build_craft_equipment_templates(
         popup_confirm_button=one("popup_confirm_button"),
         extract_confirm_button=one("extract_confirm_button"),
         evidence=build_craft_equipment_evidence(folder),
-        pc=is_pc(template_root),
     )
 
 

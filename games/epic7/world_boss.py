@@ -668,9 +668,8 @@ def find_world_boss_skip(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    shared_only: bool = False,
 ) -> Optional[Match]:
-    """共享「跳过」视觉与文字证据；shared_only 仅保留调用兼容。"""
+    """共享「跳过」视觉与文字证据（两端同一份模板与阈值）。"""
     match = find_template(
         screen,
         template,
@@ -690,7 +689,6 @@ def world_boss_battle_visible(
     template: np.ndarray,
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    shared_only: bool = False,
 ) -> bool:
     """这一帧是不是「世界首领战的战斗画面」。
 
@@ -705,7 +703,7 @@ def world_boss_battle_visible(
     if battle_scene_visible(screen):
         return True
     return find_world_boss_skip(
-        screen, template, reference_size=reference_size, shared_only=shared_only
+        screen, template, reference_size=reference_size
     ) is not None
 
 @dataclass(frozen=True)
@@ -753,13 +751,11 @@ class WorldBossTemplates:
     digits: dict
     threshold: float = 0.80
     evidence: object = None
-    shared_only: bool = False
     knights_entry: np.ndarray | None = None
 
 
 def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
     template_root = template_dir.parent
-    shared_only = bool(getattr(template_dir, "shared_only", False))
 
     def load(name: str) -> np.ndarray:
         return load_template(str(template_dir / f"{name}.png"))
@@ -782,7 +778,6 @@ def build_world_boss_templates(template_dir: Path) -> WorldBossTemplates:
         **asdict(load_stamina_templates(template_root / "story")),
         digits=load_select_team_digits(template_dir),
         evidence=build_world_boss_evidence(template_dir),
-        shared_only=shared_only,
         knights_entry=(
             load_template(str(template_root / "navigation" / "worldboss_entry.png"))
         ),
@@ -950,7 +945,7 @@ class WorldBossStateMachine:
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
         return world_boss_battle_visible(
-            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+            screen, self.templates.battle_skip
         )
 
     def observe_page(self, screen: np.ndarray) -> Optional[WorldBossState]:
@@ -1081,7 +1076,7 @@ class WorldBossStateMachine:
         # 交给监督去点（``allowed_action``），而不是在观察函数里直接点 ——
         # 监督有「点 4 次没进展就算失败」的有界重试账本，观察函数没有。
         skip = find_world_boss_skip(
-            screen, self.templates.battle_skip, shared_only=self.templates.shared_only
+            screen, self.templates.battle_skip
         )
         return BattleObservation(
             pre_battle_visible=self._locate(screen, "team_select_title") is not None,

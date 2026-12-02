@@ -698,7 +698,6 @@ class ArenaStateMachine:
         opponent_filter: Optional[
             Callable[[np.ndarray, Sequence[int]], Sequence[int]]
         ] = None,
-        pc_rules: bool = False,
     ) -> None:
         self.templates = templates
         self.state = initial_state
@@ -709,8 +708,6 @@ class ArenaStateMachine:
         # （机器工厂不接参数，这条通道是 ``ModeSpec.runner_options`` 设计好的落点）。
         # ⚠️ 过滤器只许**收窄**集合：返回入参之外的行号等于越过安全分类点人。
         self.opponent_filter = opponent_filter
-        # 保留旧构造参数供历史调用兼容，刷新遮挡契约不再依赖平台。
-        self._pc_rules = pc_rules
         if templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in templates.evidence.atoms.items()
@@ -1016,11 +1013,6 @@ class ArenaStateMachine:
         highest = self.opponent_preference == "highest"
         known.sort(key=lambda item: (item[0], item[1]), reverse=highest)
         return [index for _value, index in known] + unknown
-
-    @property
-    def pc_rules(self) -> bool:
-        """是否启用 PC 专属规则（装配点注入；模拟器恒为 False）。"""
-        return self._pc_rules
 
     def free_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
         match = find_free_refresh_confirm(

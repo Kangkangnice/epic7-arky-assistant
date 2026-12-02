@@ -18,6 +18,8 @@ next_step: 从 PR #47 最新主题分支接手，先复核当前 CI 与实跑旁
 
 ### A. 代码交接点与已核实的结果
 
+严格单目标/重复扫描统一输入和响应验证：无效图像、通道/dtype、非有限 float、画布比例失配分别拒绝，未登记模式/参数仍报配置错，保留既有声明超出右/下边缘的裁剪口径。已尝试的非原样候选有未知时不再放行另一候选，变体组坏帧不抛索引错误。新增坏帧与真实坐标规则的合成反例，未更改旧 matcher 或生产非原样授权。同步更新下文 B/P2 的过时现状，待 CI。
+
 公共颜色测量继续收口：HSV band fraction 使用原 inclusive OpenCV 和成就端点四舍五入，relative V ratio 使用原 max(RGB) 均值/指定分位和骑士团 extent 四舍五入；完整 ROI 检查，0 与不可测 None 分离，阈值不变。成就未知领取颜色不切分类；骑士团请求亮度未知不再 fail-open，实际可点/灰/淡入规则不变，支援行改严格重复扫描保持分数顺序，不可测不下滑/提交/切节。替换旧全黑 fail-open 单测，新增坏支援行、未知领取颜色、有效零/截断/全黑反例。未改数字读数与支援业务授权，未宣称两路线全部迁移；待 CI。纠正成就已不存在 PC 专属模板的过时注释。
 
 4297252 CI [46844645680](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/46844645680)：全量 3898 passed / 59 skipped / 1302 subtests，工具109、迁移路线140，双端回放42 passed/4 skipped，严格几何零差异、2559 native veto、无真实非原样恢复；宽诊断仍有2条 imprint_button_normal 误候选。PR tests/lint 与 package-smoke 成功。唯一专项失败在 baseline 报告 JSON：新 NativeAtomReading.truth 枚举不可序列化，阻断后续 OCR 实验。明确写 truth.value，不用 default=str 吞错；补 PRESENT/ABSENT/UNKNOWN 严格 JSON 往返测试。最新修复待 CI，不能宣称 OCR 实验已运行。
@@ -78,11 +80,11 @@ CI 已核：0edac88 的专项 [46793560954](https://github.com/Kangkangnice/epic
 
 | 模块 | 可用内容与边界 |
 | --- | --- |
-| `core/vision_session.py` / `core/matcher.py` | 独立会话候选观察，稳定多锚点标定、画布变化拒绝旧尺度、候选歧义拒绝；生产仍走旧 matcher。 |
+| `core/vision_session.py` / `core/matcher.py` | 独立会话候选观察，稳定多锚点标定、画布变化拒绝旧尺度、候选歧义拒绝；企鹅/圣域/宠物严格原样已进入生产，其他路线仍有旧 matcher 依赖。 |
 | `core/visual_geometry.py` / `hero_vision.py` / `hero_synthesis.py` | 共享颜色几何恢复两个 PC 红点正例；缺失/非有限评级返回 UNKNOWN；满刻印 exact OCR（历史实帧 0.9286）只允许安全返回。满 SSS 的真实 PC 列表正例、材料/传送全链仍缺。 |
 | `global_popups.py` / `modes.py` | 三类通知精确 OCR 标题、关闭文字、共享关闭控件与位置一致；英雄合成、骑士团捐赠、月光剧场回执归路线所有。 |
 | `evidence/shop_refresh.py` | 两端共享货架语义观察，原价格模板门槛、列表及行指纹恢复；历史 PC 誓约同行点可见；付费刷新/购买/扣款/回执完整 PC 事务仍待验。 |
-| `core/visual_evidence.py` / `evidence/diagnostics.py` | 严格三态页面试验、备选模板及未知排除证据记录；旧布尔页契约仍被生产消费。不要把低分或没有观测无条件当作已证明 ABSENT。 |
+| `core/visual_evidence.py` / `evidence/diagnostics.py` | 严格三态页面与备选模板在企鹅/圣域/宠物生产接入，其他路线仍消费旧布尔页契约。不要把低分或没有观测无条件当作已证明 ABSENT。 |
 | `template_paths.py` / `main.py` / 打包 | 正常入口和打包拒绝任意层级 pc、fixtures、manual_review 资源；直接 TemplateDir 构造也只读取共享素材，显式 PC 子目录拒绝；旧红点专属模块已删除。后端元数据与部分视觉业务分支仍在，不能宣称全部平台差异清理。 |
 | `tools/vision_baseline.py` / `tools/vision_shadow_replay.py` / `tools/vision_calibration_probe.py` | 独立标签、真实/合成分离、AST 调用盘点、候选差异、原样旁路 P50/P95（不是生产基准）、两/三锚点比较与 JSON 工件。 |
 | `tools/vision_live_shadow.py` | 可选开发环境 CLI 包裹器。保持原业务退出码/异常，默认最多 300 个独立观察、8 张差异全帧，去重、本地保存；不是完整诊断覆盖，不是默认生产接入。 |
@@ -108,7 +110,7 @@ python -m auto_game_unified.tools.vision_shadow_replay --report auto_game_unifie
 
 **P2：生产会话与类别策略（最大剩余工程）。** 真实 PC 大厅历史帧中 Episode 白字最佳尺度 1.00、分数 0.9941；快捷菜单 1.00、0.9983；竞技场 1.02、0.8722；战斗原样最高 0.6653、未过 0.82。三锚点无统一可信尺度。模拟器大厅三个锚点一致 1.00，四个旧负例均拒绝。新两锚点实验仅为候选，第三/第四控件是独立留出，不准挑成功结果冒充全局标定。使用新的多背景/账号/遮罩帧和真实同会话运行，独立验证几何标定与文字/图标渲染漂移，避免全局放宽。对平滑、白掩膜、数字、颜色、图标分别校准和冻结策略；世界首领战既有 7 个负例中组合低通+尺度曾新增 1 个 FP，禁止无条件全局开启。未批准的策略仍 UNKNOWN。
 
-- 先定义类别策略与独立表示阈值/位置约束，不将 RGB 与低通/白掩膜分数等量齐观，不让 OCR 单独授权点击。现有 VisionSession 是原型，TEXT 低通仍使用 anchor.threshold，必须完成独立校准后才准生产启用。
+- 类别策略、独立表示阈值与位置约束已实现，默认规则为空；真实文字留出试验仍有 FP，OCR 交叉试验待报告修复后复验。不得将 RGB 与低通/白掩膜分数等量齐观，不让 OCR 单独授权点击；必须完成新独立数据验证后才准生产启用。
 - 从 `main.py::run_mode` 和其余入口创建每次运行独立会话，核对 `Runtime.capture`、导航和接力、弹窗守卫、战斗监督、所有 evidence/路线及诊断消费者；实际使用调用图+动态观察补静态盘点遗漏。不能只改导航器或旧 matcher 外壳。处理重连、窗口尺寸/布局变化、失效重标定与跨会话隔离；无法标定按 0009 预检规则处理，不绕开。
 - 先旁路后切换：在标注真实帧和未参与调参的完整路线中，按类别评估新增误授权、漏识别、位置偏差、动作/回执，合成压力单列；低风险默认链先试，高风险状态仍按五段契约。冻结规则后至少 17/18 路线无需单独调参。失败从公共能力解决，只有真正不同的业务页面进入共享 PageVariant。保留原业务阈值、默认设置、资源限制和异常退出，不擅自改变业务。
 - 公共引擎切换经独立评审之后，删除 `core/matcher.py::ACTIVE_BACKEND`、`SMOOTH_FALLBACK_ANCHORS`、`SCALE_FALLBACK_ANCHORS` 等逐锚点生产白名单及旧覆盖解析；梳理 `modes.py` 的 arena/story pc_rules、英雄 templates.pc 等剩余视觉业务分支，区分真实 I/O 适配，不盲删平台代码。按原契约处理导航白字备选、禁用/启用、相对坐标、重复目标。历史 fixtures 保留用于回归，不能进入生产。

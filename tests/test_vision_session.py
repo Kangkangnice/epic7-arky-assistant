@@ -379,3 +379,40 @@ def test_native_group_preserves_primary_when_variants_agree_and_rejects_conflict
     screen[60:78, 110:132] = b
     conflict = read_profile_group(screen, atom, (a, b))
     assert conflict.rejection == "variant_conflict" and conflict.candidate is None
+
+def test_strict_scans_reject_invalid_input_and_preserve_intentional_overhang():
+    rng = np.random.default_rng(31)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    screen[43:55, 62:76] = template
+    for image, ref, reason in (
+        (np.empty((0, 0, 3), dtype=np.uint8), (80, 60), "invalid_image"),
+        (np.zeros((60,), dtype=np.uint8), (80, 60), "invalid_image"),
+        (screen.astype(np.float64), (80, 60), "invalid_image"),
+        (screen[:, :, 0], (80, 60), "invalid_image"),
+        (screen, (80, 80), "viewport_mismatch"),
+    ):
+        assert matcher.scan_unique_template(image, template, 0.95, reference_size=ref).rejection == reason
+        assert matcher.scan_repeated_templates(image, template, 0.95, reference_size=ref).rejection == reason
+    kwargs = {"region": (50, 35, 40, 35), "reference_size": (80, 60)}
+    native = matcher.scan_unique_template(screen, template, 0.95, **kwargs)
+    repeated = matcher.scan_repeated_templates(screen, template, 0.95, **kwargs)
+    assert native.rejection is None and native.best.center == (69, 49)
+    assert repeated.rejection is None and repeated.matches[0].center == native.best.center
+
+
+def test_incomplete_fallback_measurement_cannot_authorize_another_candidate(monkeypatch):
+    screen, anchors = _scene()
+    profile = ViewportProfile((220, 160), 1.0, (0.99, 1.0, 1.01), 2)
+    session = VisionSession(profile, frozenset({VisualKind.ICON}))
+
+    def scan(*args, mode, template_scale, **kwargs):
+        if template_scale == 1.01:
+            return matcher.CandidateScan(None, rejection="invalid_response")
+        return matcher.CandidateScan(matcher.Match((30, 30),
+            0.8 if template_scale == 1.0 else 0.98, template_scale))
+
+    monkeypatch.setattr(matcher, "scan_unique_template", scan)
+    result = session.observe(screen, anchors[0], VisualKind.ICON)
+    assert result.rejection == "incomplete_measurement"
+    assert result.candidate is None

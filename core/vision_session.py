@@ -411,6 +411,9 @@ class VisionSession:
                     ))
         if any(a.rejection == "multiple_peaks" for a in attempts):
             return Observation(tuple(attempts), None, "multiple_peaks", None)
+        if any(a.rejection is not None or a.match is None or not math.isfinite(a.match.score)
+               for a in attempts):
+            return Observation(tuple(attempts), None, "incomplete_measurement", None)
         hits = [
             a for a in attempts
             if a.rejection is None and _valid_hit(
@@ -538,6 +541,8 @@ def read_profile_group(
 ) -> NativeGroupReading:
     if len(templates) != 1 + len(atom.alt_template_paths):
         return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "variant_count")
+    if screen.ndim not in (2, 3) or not screen.size:
+        return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "invalid_image")
     readings = tuple(
         None if template is None else read_profile_atom(screen, atom, template)
         for template in templates

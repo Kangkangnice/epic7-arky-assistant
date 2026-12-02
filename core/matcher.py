@@ -753,6 +753,65 @@ class CandidateScan:
     rejection: str | None = None
 
 
+def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:
+    """Reject malformed observations before OpenCV or array geometry access."""
+    if (
+        screen.ndim not in (2, 3) or screen.ndim != template.ndim
+        or screen.size == 0 or template.size == 0 or screen.dtype != template.dtype
+        or screen.dtype not in (np.uint8, np.float32)
+        or (screen.ndim == 3 and (screen.shape[2] != template.shape[2]
+                                 or screen.shape[2] not in (1, 3, 4)))
+    ):
+        return False
+    return screen.dtype == np.uint8 or (
+        bool(np.isfinite(screen).all()) and bool(np.isfinite(template).all())
+    )
+
+
+def _strict_scan_response(
+    screen: np.ndarray, template: np.ndarray,
+    region: tuple[int, int, int, int] | None,
+    reference_size: tuple[int, int] | None,
+    template_scale: float, mode: str,
+) -> tuple[tuple[np.ndarray, int, int, int, int] | None, str | None]:
+    """Shared strict scoring preparation; preserve intentional reference ROI clipping.
+
+    Legacy callers can declare a right/bottom overhang; that remains clipped
+    exactly as before. Invalid origin, aspect ratio, input or response is not
+    a measured negative. Only the response map of this call is retained.
+    """
+    if mode not in MATCH_MODES or not math.isfinite(template_scale) or template_scale <= 0:
+        raise ValueError("Invalid strict scan configuration")
+    if reference_size is not None and min(reference_size) <= 0:
+        raise ValueError("Invalid reference size")
+    if region is not None and (min(region[:2]) < 0 or min(region[2:]) <= 0):
+        raise ValueError("Invalid search region")
+    if not _strict_image_pair_valid(screen, template):
+        return None, "invalid_image"
+    if reference_size is not None:
+        sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+        if abs(sx - sy) > 0.02:
+            return None, "viewport_mismatch"
+    try:
+        prepared = _template_search(screen, template, region, reference_size, template_scale)
+        if prepared is None:
+            return None, "no_search_area"
+        search, template, offset_x, offset_y = prepared
+        height, width = template.shape[:2]
+        if mode != MATCH_MODE_RAW:
+            search = _prepare(search, mode)
+            template = _prepare(template, mode)
+        pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
+        if not np.any(np.ptp(pixels, axis=0)):
+            return None, "uninformative_template"
+        response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
+    except cv2.error:
+        return None, "invalid_image"
+    if response.size == 0 or not np.isfinite(response).all():
+        return None, "invalid_response"
+    return (response, offset_x, offset_y, width, height), None
+
+
 def scan_unique_template(
     screen: np.ndarray,
     template: np.ndarray,
@@ -770,20 +829,14 @@ def scan_unique_template(
     The legacy matcher and repeated-target APIs retain their existing semantics.
     """
     _note_match_entry("scan_unique_template")
-    prepared = _template_search(screen, template, region, reference_size, template_scale)
+    if not math.isfinite(threshold) or not -1 <= threshold <= 1:
+        raise ValueError("Invalid unique-template threshold")
+    prepared, rejection = _strict_scan_response(
+        screen, template, region, reference_size, template_scale, mode,
+    )
     if prepared is None:
-        return CandidateScan(None, rejection="no_search_area")
-    search, template, offset_x, offset_y = prepared
-    height, width = template.shape[:2]
-    if mode != MATCH_MODE_RAW:
-        search = _prepare(search, mode)
-        template = _prepare(template, mode)
-    pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
-    if not np.any(np.ptp(pixels, axis=0)):
-        return CandidateScan(None, rejection="uninformative_template")
-    response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
-    if response.size == 0 or not np.isfinite(response).all():
-        return CandidateScan(None, rejection="invalid_response")
+        return CandidateScan(None, rejection=rejection)
+    response, offset_x, offset_y, width, height = prepared
 
     def result(score: float, location: tuple[int, int]) -> Match:
         return Match(
@@ -836,20 +889,12 @@ def scan_repeated_templates(
     _note_match_entry("scan_repeated_templates")
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
-    prepared = _template_search(screen, template, region, reference_size, 1.0)
+    prepared, rejection = _strict_scan_response(
+        screen, template, region, reference_size, 1.0, mode,
+    )
     if prepared is None:
-        return RepeatedScan(rejection="no_search_area")
-    search, template, offset_x, offset_y = prepared
-    height, width = template.shape[:2]
-    if mode != MATCH_MODE_RAW:
-        search = _prepare(search, mode)
-        template = _prepare(template, mode)
-    pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
-    if not np.any(np.ptp(pixels, axis=0)):
-        return RepeatedScan(rejection="uninformative_template")
-    work = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
-    if work.size == 0 or not np.isfinite(work).all():
-        return RepeatedScan(rejection="invalid_response")
+        return RepeatedScan(rejection=rejection)
+    work, offset_x, offset_y, width, height = prepared
     scale_x = 1.0 if reference_size is None else screen.shape[1] / reference_size[0]
     gap = max(1, round(min_gap * scale_x))
     found: list[Match] = []

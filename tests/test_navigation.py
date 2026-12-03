@@ -11,6 +11,7 @@ from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
 from auto_game_unified.games.epic7 import story as story_module
+from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.activity_column import ACTIVITY_SCROLL_STEP
 from auto_game_unified.games.epic7.navigation import (
     LEFT_MENU_REGION,
@@ -2262,6 +2263,17 @@ class NavigationTests(unittest.TestCase):
 
         self.assertEqual("story_skip_confirm", observation.name)
 
+    def test_shop_refresh_confirmation_never_offers_a_story_skip_during_recovery(self):
+        confirm_path = (
+            Path(__file__).parent / "fixtures" / "epic7_shop_refresh" / "refresh_confirm_live.png"
+        )
+        screen = load_template(str(confirm_path))
+
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matcher.matching_backend(backend):
+                navigator = self.navigator([])
+                self.assertNotEqual("story_skip_confirm", navigator.observe(screen).name)
+
     def test_return_home_finishes_story_skip_before_using_game_back(self):
         clicks: list[tuple[int, int]] = []
         backs: list[bool] = []
@@ -2778,41 +2790,41 @@ class NavigationTests(unittest.TestCase):
         )
 
 
-def test_new_blue_activity_page_selected_state_and_group_title_fallback():
-    """2026-11-22 新版蓝底活动页：选中态靠白字认；灰字态靠分组标题兜底。
+    def test_new_blue_activity_page_selected_state_and_group_title_fallback(self):
+        """2026-11-22 新版蓝底活动页：选中态靠白字认；灰字态靠分组标题兜底。
 
-    背景：活动页第三次换版后，右下角不再是「前往活动页」，而是
-    「D-18 灰烬的默示 / 开启 5-1」的锁卡 —— 固定坐标点 4 次全空。
-    新版那一行**选中态是蓝底白字**、**未选中态是浅底灰字**：
-    白字口径只认前者；后者没有可靠口径，只能退到「网页活动入口」分组标题、
-    点标题下方第一行（结构稳定，颜色不稳定）。
-    """
-    selected = load_template(str(FIXTURES / "activity_menu_blue_ui_live_20261030.png"))
-    scrolled = load_template(str(FIXTURES / "activity_menu_scrolled_live_20261122.png"))
-    navigator = Epic7Navigator(
-        build_navigation_templates(TEMPLATES),
-        Runtime(lambda: selected, lambda _point: None),
-    )
+        背景：活动页第三次换版后，右下角不再是「前往活动页」，而是
+        「D-18 灰烬的默示 / 开启 5-1」的锁卡 —— 固定坐标点 4 次全空。
+        新版那一行**选中态是蓝底白字**、**未选中态是浅底灰字**：
+        白字口径只认前者；后者没有可靠口径，只能退到「网页活动入口」分组标题、
+        点标题下方第一行（结构稳定，颜色不稳定）。
+        """
+        selected = load_template(str(FIXTURES / "activity_menu_blue_ui_live_20261030.png"))
+        scrolled = load_template(str(FIXTURES / "activity_menu_scrolled_live_20261122.png"))
+        navigator = Epic7Navigator(
+            build_navigation_templates(TEMPLATES),
+            Runtime(lambda: selected, lambda _point: None),
+        )
 
-    # ① 新版选中态：目标态已经是推广态 ⇒ 必须报「已达成」，且一个点都不许点。
-    _screen, match, reached = navigator._scan_activity_column(
-        "activity_more", ("activity_web_promo",), "activity_menu", "选中更多精彩活动"
-    )
-    assert match is None, f"选中态上不该返回可点击的 match：{match}"
-    assert reached is True
+        # ① 新版选中态：目标态已经是推广态 ⇒ 必须报「已达成」，且一个点都不许点。
+        _screen, match, reached = navigator._scan_activity_column(
+            "activity_more", ("activity_web_promo",), "activity_menu", "选中更多精彩活动"
+        )
+        assert match is None, f"选中态上不该返回可点击的 match：{match}"
+        assert reached is True
 
-    # ② 分组标题：10-30 列表页上必须认得出，位置就是那一组的分组头。
-    entry = navigator._locate(selected, "activity_web_entry")
-    assert entry is not None, "「网页活动入口」分组标题认不出"
-    assert entry.center[1] == 172, entry.center
+        # ② 分组标题：10-30 列表页上必须认得出，位置就是那一组的分组头。
+        entry = navigator._locate(selected, "activity_web_entry")
+        assert entry is not None, "「网页活动入口」分组标题认不出"
+        assert entry.center[1] == 172, entry.center
 
-    # ③ 兜底点必须落在那一行上（标题 y=172 + 108 = 那一行白字中心 y=280）。
-    _anchor, (offset_x, offset_y) = _ACTIVITY_ROW_FALLBACKS["activity_more"]
-    assert entry.center[1] + offset_y == 280
+        # ③ 兜底点必须落在那一行上（标题 y=172 + 108 = 那一行白字中心 y=280）。
+        _anchor, (offset_x, offset_y) = _ACTIVITY_ROW_FALLBACKS["activity_more"]
+        assert entry.center[1] + offset_y == 280
 
-    # ④ 反证：列表滚到下面（网页活动那一组不在画面里）时，标题**不许**命中 ——
-    #    否则兜底会在别的活动页上乱点。
-    assert navigator._locate(scrolled, "activity_web_entry") is None
+        # ④ 反证：列表滚到下面（网页活动那一组不在画面里）时，标题**不许**命中 ——
+        #    否则兜底会在别的活动页上乱点。
+        assert navigator._locate(scrolled, "activity_web_entry") is None
 
     def test_community_navigation_works_when_the_row_is_already_selected(self):
         """⚠️ 进活动页时那一行**已经是选中态** ⇒ 一样要走通。
@@ -2987,37 +2999,22 @@ def test_new_blue_activity_page_selected_state_and_group_title_fallback():
         self.assertIsNone(navigator._locate(general_page, "battle_general_tab"))
 
     def test_pc_battle_general_tab_locates_on_pc_season_menu_and_rejects_selected_tab(self):
-        """PC 移植回归（2026-11-04 每日任务实跑）：PC 客户端的「一般」标签底纹与模拟器不同，
-        原模拟器模板在 PC 赛季页帧上只有 **0.4643** < 0.82 ⇒ 迷宫「切回一般页」那一步在
-        PC 上点不下去，强化石一根都买不到。
-
-        修复：新增 ``templates/navigation/pc/battle_general_tab.png``（96×54，只截未选中的
-        灰色「一般」标签，避开「赛季」蓝标与橙点），并把搜索区 (100,165,250,105) 留足余量
-        （比模板大 154×51）让模板能滑到真中心。该 PC 帧上实测 1.0000 @ (208,241)。
-
-        这条测试钉住两件事（与 ``test_general_tab_candidates_cover_both_source_pages`` 口径一致）：
-        ① PC 赛季页帧必须能 ``_locate`` 过 0.82；
-        ② 在「一般」标签**被选中**的页（模拟器 ``battle_menu`` 帧）上不得过阈 ——
-           否则会误点已经停在那里的标签、把状态机带偏（排他性）。
-        """
-        from auto_game_unified.games.epic7.template_paths import TemplateDir
-
+        """旧 PC 赛季页的灰色「一般」标签仍能切回，已选中的标签不可点。"""
         navigator = Epic7Navigator(
-            build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
+            build_navigation_templates(TEMPLATES),
             Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
             sleep=lambda _: None,
         )
         pc_season = labyrinth_pc_fixture("season_menu_pc_20261104")
         general_selected = labyrinth_fixture("battle_menu")
-
-        match = navigator._locate(pc_season, "battle_general_tab")
-        self.assertIsNotNone(match, "PC 赛季页帧必须能认出未选中的「一般」标签")
-        self.assertGreaterEqual(match.score, 0.82)
-        # 排他性：选中的「一般」标签（蓝/橙高亮）不该被未选中灰标模板命中。
-        self.assertIsNone(
-            navigator._locate(general_selected, "battle_general_tab"),
-            "选中的「一般」标签页上，未选中灰标模板不得乱命中",
-        )
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matcher.matching_backend(backend):
+                self.assertEqual("season_menu", navigator.observe(pc_season).name)
+                match = navigator._locate(pc_season, "battle_general_tab")
+                self.assertIsNotNone(match)
+                self.assertTrue(190 <= match.center[0] <= 224 and 227 <= match.center[1] <= 248)
+                self.assertIsNone(navigator._locate(general_selected, "battle_general_tab"))
+                self.assertIsNone(navigator._locate(fixture("exit_dialog"), "battle_general_tab"))
 
     def test_pc_fodder_side_story_is_recognized_on_pc_side_story_page(self):
         """PC 移植回归（2026-11-04 每日任务实跑）：导航 大厅 → fodder_side_story 失败，
@@ -3819,6 +3816,85 @@ def test_shared_backend_lobby_entry_points_agree_on_existing_layouts():
         assert navigator.observe(covered).name == "quick_menu"
         assert navigator._locate(covered, "lobby_side_story") is None
         assert navigator._locate(covered, "lobby_battle") is None
+
+
+def test_season_transition_closes_current_commission_notice_once():
+    clicks: list[tuple[int, int]] = []
+    source = fixture("expedition_battle_menu")
+    notice = fixture("season_commission_notice_pc_live_20261203")
+    season = fixture("expedition_season_menu")
+    frames = iter([notice, notice, season, season])
+    navigator = Epic7Navigator(
+        build_navigation_templates(TEMPLATES),
+        Runtime(lambda: next(frames), clicks.append, emit=lambda _: None),
+        sleep=lambda _: None,
+    )
+
+    navigator._transition(
+        "battle_menu", "season_menu", "expedition_season_tab", "打开赛季", source_screen=source,
+    )
+
+    assert len(clicks) == 2
+    assert 810 <= clicks[1][0] <= 1110 and 870 <= clicks[1][1] <= 970
+
+
+def test_season_transition_stops_when_the_commission_notice_does_not_close():
+    clicks: list[tuple[int, int]] = []
+    notice = fixture("season_commission_notice_pc_live_20261203")
+    clock = iter(range(100))
+    navigator = Epic7Navigator(
+        build_navigation_templates(TEMPLATES),
+        Runtime(lambda: notice, clicks.append, emit=lambda _: None, monotonic=lambda: next(clock)),
+        sleep=lambda _: None,
+    )
+
+    with pytest.raises(SharedNoticeCloseUnconfirmed, match="点击关闭后仍在"):
+        navigator._transition(
+            "battle_menu", "season_menu", "expedition_season_tab", "打开赛季",
+            source_screen=fixture("expedition_battle_menu"),
+        )
+    assert len(clicks) == 2
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_current_event_badge_lobby_battle_anchor_excludes_non_lobby_pages(backend):
+    lobby = fixture("lobby_battle_event_badge_pc_live_20261203")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
+
+    with matcher.matching_backend(backend):
+        match = navigator._locate(lobby, "lobby_battle")
+        assert match is not None and abs(match.center[0] - 1818) <= 5
+        assert navigator.observe(lobby).name == "lobby"
+        without_badge = lobby.copy()
+        without_badge[465:517, 1750:1880] = 0
+        assert navigator._locate(without_badge, "lobby_battle") is None
+        for negative in ("exit_dialog", "exit_dialog_updated", "quick_menu_over_lobby"):
+            assert navigator.observe(fixture(negative)).name != "lobby"
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_current_side_story_lobby_entry_and_hub_are_recognized(backend):
+    lobby = fixture("lobby_side_story_current_pc_live_20261203")
+    hub = fixture("side_story_hub_current_pc_live_20261203")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
+
+    with matcher.matching_backend(backend):
+        assert navigator.observe(lobby).name == "lobby"
+        assert navigator._locate(lobby, "lobby_side_story") is not None
+        assert navigator.observe(hub).name == "fodder_side_story"
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_noon_lobby_sanctuary_entry_is_recovered_with_its_own_label(backend):
+    lobby = fixture("lobby_sanctuary_pc_live_20261203_noon")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
+    with matcher.matching_backend(backend):
+        assert navigator.observe(lobby).name == "lobby"
+        match = navigator._locate(lobby, "lobby_sanctuary")
+        assert match is not None and match.center == (84, 340)
+        covered_label = lobby.copy()
+        covered_label[322:363, 55:113] = 0
+        assert navigator._locate(covered_label, "lobby_sanctuary") is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

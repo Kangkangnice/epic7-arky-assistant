@@ -136,7 +136,12 @@ def test_pc_preflight_uses_the_real_permission_gate(
         return 1
 
     window = Epic7PcWindow.__new__(Epic7PcWindow)
-    window._user32 = SimpleNamespace(GetWindowThreadProcessId=get_window_pid)
+    window._user32 = SimpleNamespace(
+        GetWindowThreadProcessId=get_window_pid,
+        IsIconic=lambda _hwnd: False,
+        IsZoomed=lambda _hwnd: False,
+        GetWindowLongW=lambda _hwnd, _index: 0x00C00000,
+    )
     monkeypatch.setattr(window, "_find_window", lambda: 1)
     monkeypatch.setattr(window, "_rect", lambda _hwnd: WindowRect(0, 0, 1920, 1080))
     monkeypatch.setattr(window, "capture", FakePcWindow().capture)

@@ -229,6 +229,8 @@ def test_handoff_and_zero_exit_do_not_verify_completion() -> None:
          ("success", "skipped", "pending"), 1, "failure"),
         ("世界首领战 ✓ / 刷书签 —", 130,
          ("success", "skipped", "pending"), 1, "stopped"),
+        ("世界首领战 ✓ / 刷书签 —(已停止)", 130,
+         ("success", "stopped", "pending"), 1, "stopped"),
         ("世界首领战 ✓", 0,
          ("success", "pending", "pending"), 1, "awaiting_confirmation"),
     ],

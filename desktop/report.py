@@ -40,6 +40,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.failure_history import MAX_FRAMES
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
+from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
 
 #: 保留最近几份诊断包。十份覆盖一段时间的反馈，又不至于让目录无限增长。
 DEFAULT_KEEP = 10
@@ -481,6 +482,7 @@ def _log_files(root: Path, route: str) -> list[Path]:
     if route:
         selected.extend(_with_rotations(logs / f"epic7_{route}.log", LOG_PARTS))
     selected.extend(_with_rotations(logs / "desktop_worker.log", LOG_PARTS))
+    selected.extend(_with_rotations(logs / PREFLIGHT_LOG_NAME, 2))
     return selected
 
 

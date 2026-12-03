@@ -60,6 +60,17 @@ def test_current_shop_top_and_bottom_are_safe_shop_pages():
     assert observer.observe(_screen("shop_bottom_live")).page is ShopPage.SHOP
 
 
+def test_refresh_confirmation_uses_exact_prompt_when_the_text_rendering_changes():
+    screen = _screen("refresh_confirm_pc_live_20261203")
+    observer = build_shop_refresh_observer(TEMPLATES)
+
+    confirmation = observer.observe(screen)
+    assert confirmation.page is ShopPage.REFRESH_CONFIRM
+    assert confirmation.cancel_point[0] < confirmation.confirm_point[0]
+
+    screen[475:570, 650:1350] = 0
+    assert observer.observe(screen).page is not ShopPage.REFRESH_CONFIRM
+
 
 
 
@@ -280,6 +291,39 @@ def test_current_client_friendship_popup_proves_price_18000():
     assert result.purchase_price == 18_000
     assert result.confirm_point is not None
     assert result.cancel_point is not None
+
+
+def test_current_pc_friendship_popup_recognizes_purchase_title_and_price():
+    observer = build_shop_refresh_observer(TEMPLATES)
+    screen = _screen("friendship_purchase_confirm_pc_live_20261203")
+
+    result = observer.observe(screen)
+
+    assert result.page is ShopPage.PURCHASE_CONFIRM
+    assert result.purchase_kind is ShopItemKind.FRIENDSHIP
+    assert result.purchase_price == 18_000
+    assert result.cancel_point[0] < result.confirm_point[0]
+
+
+def test_current_pc_friendship_popup_requires_a_purchase_title():
+    observer = build_shop_refresh_observer(TEMPLATES)
+    screen = _screen("friendship_purchase_confirm_pc_live_20261203")
+    screen[250:325, 840:1080] = 0
+
+    assert observer.observe(screen).page is not ShopPage.PURCHASE_CONFIRM
+
+
+def test_current_pc_friendship_popup_does_not_infer_price_from_the_item():
+    observer = build_shop_refresh_observer(TEMPLATES)
+    screen = _screen("friendship_purchase_confirm_pc_live_20261203")
+    other_price = _screen("mystic_purchase_confirm_live_20260831")
+    screen[780:851, 905:1125] = other_price[780:851, 905:1125]
+
+    result = observer.observe(screen)
+
+    assert result.page is ShopPage.PURCHASE_CONFIRM
+    assert result.purchase_kind is ShopItemKind.FRIENDSHIP
+    assert result.purchase_price is None
 
 
 def test_other_purchase_popup_is_not_priced_as_friendship():

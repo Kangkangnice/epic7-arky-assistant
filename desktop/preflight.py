@@ -54,6 +54,12 @@ def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
         return "请将模拟器分辨率设置为 1920 × 1080（横屏）后重新检测。"
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
+    if "PC 游戏处于全屏模式" in detail:
+        return "PC 客户端仅支持窗口模式。关闭游戏内全屏（Alt+Enter）后重新检测。"
+    if "PC 游戏窗口调整未生效" in detail:
+        return f"{detail}。显示分辨率需能容纳 1920 × 1080 客户区和窗口边框。"
+    if "PC 游戏窗口调整失败" in detail:
+        return f"{detail}。切换到普通窗口模式后重新检测。"
     if any(word in detail for word in ("黑屏", "截图", "最小化", "画布尺寸异常")):
         return "暂时无法获取游戏画面，请确认游戏窗口正常显示且未最小化。"
     if "未找到 adb.exe" in detail or "ADB 未连接" in detail:
@@ -138,7 +144,8 @@ def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
 
     return PreflightReport(
         PreflightStatus.PASS,
-        f"PC 客户端检查通过：客户区 {calibration.after.width}x{calibration.after.height}",
+        f"PC 客户端检查通过：客户区 {calibration.before.width}x{calibration.before.height}"
+        f" → {calibration.after.width}x{calibration.after.height}",
         (width, height),
     )
 

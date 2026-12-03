@@ -398,6 +398,38 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
     assert runner._is_known_sold(sold_row)
 
 
+def test_current_pc_friendship_popup_completes_one_purchase():
+    observer = build_shop_refresh_observer(TEMPLATES)
+    source_screen = _fixture("friendship_row_live_20261031")
+    popup_screen = _fixture("friendship_purchase_confirm_pc_live_20261203")
+    sold_screen = _fixture("friendship_purchased_row_scrolled_live_20261111")
+    source = observer.observe(source_screen)
+    row = next(row for row in source.rows if row.kind is ShopItemKind.FRIENDSHIP)
+    clock = _Clock()
+    clicks: list[tuple[tuple[int, int], str]] = []
+    runner = ShopRefreshRunner(
+        ShopRefreshStateMachine(1),
+        _runtime(
+            [popup_screen, popup_screen, popup_screen, sold_screen, sold_screen],
+            clock=clock,
+            clicks=clicks,
+            swipes=[],
+            logs=[],
+        ),
+        observer=observer,
+        sleep=clock.sleep,
+        poll_seconds=0.1,
+    )
+
+    runner._purchase_transaction(row, source, source_screen=source_screen)
+
+    actions = [action for _point, action in clicks]
+    assert actions.count("open_purchase_confirm") == 1
+    assert actions.count("confirm_purchase") == 1
+    assert runner.machine.stats.initial_friendship == 1
+    assert runner.machine.stats.friendship_gold == 18_000
+
+
 def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
     observer = build_shop_refresh_observer(TEMPLATES)
     source_screen = _fixture("covenant_row_live_20260831")

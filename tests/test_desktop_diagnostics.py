@@ -18,6 +18,10 @@ def test_export_contains_selected_mode_only_and_redacts_home(tmp_path):
         "other",
         encoding="utf-8",
     )
+    (root / "runtime_logs" / "desktop_preflight.log").write_text(
+        f"环境检测阻止：{home / '安装目录'}\n",
+        encoding="utf-8",
+    )
     (diagnostic_dir / "current.png").write_bytes(b"png")
 
     output = export_diagnostics(
@@ -34,6 +38,9 @@ def test_export_contains_selected_mode_only_and_redacts_home(tmp_path):
         assert all("arena" not in name for name in names)
         assert "%USERPROFILE%" in archive.read(
             "logs/epic7_story.log"
+        ).decode("utf-8")
+        assert "环境检测阻止：%USERPROFILE%" in archive.read(
+            "logs/desktop_preflight.log"
         ).decode("utf-8")
         metadata = json.loads(archive.read("metadata.json"))
         assert metadata["mode"] == "story"

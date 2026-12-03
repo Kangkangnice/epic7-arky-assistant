@@ -1,4 +1,5 @@
 import inspect
+from ctypes.wintypes import RECT
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -28,6 +29,7 @@ class PcWindowSafetyTests(unittest.TestCase):
     def test_activate_rejects_a_window_that_does_not_become_foreground(self):
         self.game._user32 = MagicMock()
         self.game._user32.GetForegroundWindow.return_value = 999
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
 
         with (
             patch.object(self.game, "_find_window", return_value=123),
@@ -39,6 +41,9 @@ class PcWindowSafetyTests(unittest.TestCase):
     def test_ensure_render_size_skips_activation_when_client_is_already_exact(self):
         exact = WindowRect(10, 20, 1920, 1080)
         self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000  # WS_CAPTION
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "activate") as activate,
@@ -56,6 +61,9 @@ class PcWindowSafetyTests(unittest.TestCase):
         after = WindowRect(152, 294, 1920, 1080)
         outer = WindowRect(139, 236, 1306, 791)
         self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
         self.game._user32.SetWindowPos.return_value = 1
         self.game._user32.GetForegroundWindow.return_value = 999
         with (
@@ -72,8 +80,8 @@ class PcWindowSafetyTests(unittest.TestCase):
             result = self.game.ensure_render_size()
 
         self.assertEqual(pc_window.WindowCalibration(before, after, True), result)
-        activate.assert_called_once_with()
-        restore.assert_called_once_with(999, 123)
+        activate.assert_not_called()
+        restore.assert_not_called()
         self.game._user32.SetWindowPos.assert_called_once_with(
             123, 0, 139, 236, 1946, 1151, 0x0014
         )
@@ -81,6 +89,9 @@ class PcWindowSafetyTests(unittest.TestCase):
     def test_ensure_render_size_stops_when_resize_does_not_reach_target(self):
         before = WindowRect(152, 294, 1280, 720)
         self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
         self.game._user32.SetWindowPos.return_value = 1
         self.game._user32.GetForegroundWindow.return_value = 999
         with (
@@ -101,12 +112,15 @@ class PcWindowSafetyTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "调整后实际仍为 1280x720"):
                 self.game.ensure_render_size()
-        activate.assert_called_once_with()
-        restore.assert_called_once_with(999, 123)
+        activate.assert_not_called()
+        restore.assert_not_called()
 
     def test_ensure_render_size_reports_win32_error_when_resize_is_denied(self):
         before = WindowRect(152, 294, 1280, 720)
         self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
         self.game._user32.SetWindowPos.return_value = 0
         self.game._user32.GetForegroundWindow.return_value = 999
         with (
@@ -130,8 +144,114 @@ class PcWindowSafetyTests(unittest.TestCase):
                 "当前=1280x720.*目标=1920x1080.*Win32错误码=5",
             ):
                 self.game.ensure_render_size()
-        activate.assert_called_once_with()
-        restore.assert_called_once_with(999, 123)
+        activate.assert_not_called()
+        restore.assert_not_called()
+
+    def test_fullscreen_rejected_at_target_size_before_resize_and_capture(self):
+        fullscreen = WindowRect(-1920, 0, 1920, 1080)
+        self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x80000000  # WS_POPUP
+        self.game._user32.MonitorFromWindow.return_value = 42
+
+        def get_monitor_info(_monitor, info):
+            info._obj.monitor = RECT(-1920, 0, 0, 1080)
+            return True
+
+        self.game._user32.GetMonitorInfoW.side_effect = get_monitor_info
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_rect", return_value=fullscreen),
+            patch.object(self.game, "_outer_rect", return_value=fullscreen),
+            patch.object(self.game, "_capture_client_bitblt") as capture,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.ensure_render_size()
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.capture()
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.activate()
+            self.game._user32.GetWindowLongW.return_value = 0x00C00000
+            self.assertEqual(self.game.ensure_render_size().after, fullscreen)
+        self.game._user32.SetWindowPos.assert_not_called()
+        self.game._user32.SetForegroundWindow.assert_not_called()
+        capture.assert_not_called()
+
+    def test_resize_corrects_for_window_frame_metrics_changed_by_first_resize(self):
+        before = WindowRect(110, 129, 1280, 720)
+        intermediate = WindowRect(114, 134, 1912, 1070)
+        exact = WindowRect(114, 134, 1920, 1080)
+        self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
+        self.game._user32.SetWindowPos.return_value = 1
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_sleep"),
+            patch.object(self.game, "_rect", side_effect=[before] + [intermediate] * 10 + [exact]),
+            patch.object(
+                self.game, "_outer_rect",
+                side_effect=[WindowRect(100, 100, 1300, 760), WindowRect(100, 100, 1940, 1120)],
+            ),
+        ):
+            result = self.game.ensure_render_size()
+
+        self.assertEqual(pc_window.WindowCalibration(before, exact, True), result)
+        self.assertEqual(
+            [entry.args[4:6] for entry in self.game._user32.SetWindowPos.call_args_list],
+            [(1940, 1120), (1948, 1130)],
+        )
+
+    def test_resize_restores_original_outer_frame_after_windows_clamps_client(self):
+        from unittest.mock import call
+
+        before = WindowRect(110, 129, 1280, 720)
+        clamped = WindowRect(110, 129, 1600, 980)
+        original = WindowRect(100, 100, 1300, 760)
+        self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
+        self.game._user32.SetWindowPos.return_value = 1
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_sleep"),
+            patch.object(self.game, "_rect", side_effect=[before] + [clamped] * 10),
+            patch.object(
+                self.game, "_outer_rect",
+                side_effect=[original, WindowRect(100, 100, 1620, 1020)],
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "调整后实际仍为 1600x980"):
+                self.game.ensure_render_size()
+        self.assertEqual(
+            self.game._user32.SetWindowPos.call_args_list,
+            [call(123, 0, 100, 100, 1940, 1120, 0x0014), call(123, 0, 100, 100, 1300, 760, 0x0014)],
+        )
+
+    def test_calibration_restores_maximized_window_before_measuring_client(self):
+        exact = WindowRect(10, 20, 1920, 1080)
+        self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.IsZoomed.side_effect = [True, False]
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
+
+        def get_restored_rect(_hwnd):
+            self.game._user32.ShowWindow.assert_called_once_with(123, 4)
+            return exact
+
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_rect", side_effect=get_restored_rect),
+        ):
+            self.assertEqual(self.game.ensure_render_size().after, exact)
+        self.game._user32.SetForegroundWindow.assert_not_called()
 
     def test_click_does_not_send_desktop_input_when_foreground_confirmation_fails(self):
         with (
@@ -461,6 +581,9 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertIn("保持在前台=是", events[-1])
 
     def test_capture_rejects_a_client_that_is_not_exact_render_size(self):
+        self.game._user32 = MagicMock()
+        self.game._user32.IsIconic.return_value = False
+        self.game._user32.GetWindowLongW.return_value = 0x00C00000
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "activate"),
@@ -548,6 +671,17 @@ class PcCaptureRetryTests(unittest.TestCase):
 
         self.assertEqual(2, calls["count"])
         self.assertEqual((1132, 1982, 3), result.shape)
+
+    def test_capture_stops_retrying_if_window_switches_to_fullscreen(self):
+        find, rect, bitblt, sleep = self._patch([None, self.frame])
+        with find, rect as validate, bitblt as capture, sleep:
+            validate.side_effect = [
+                WindowRect(10, 20, 1920, 1080),
+                RuntimeError("PC 游戏处于全屏模式"),
+            ]
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.capture()
+        capture.assert_called_once_with(1)
 
     def test_it_still_fails_closed_when_every_attempt_misses(self):
         calls = {"count": 0}

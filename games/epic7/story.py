@@ -58,6 +58,7 @@ from auto_game_unified.games.epic7.stamina import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import corroborate_text_candidate, find_exact_text
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.story import (
@@ -79,6 +80,7 @@ _WATCH_STORY_REFERENCE_SIZE = STORY_REFERENCE_SIZE
 _WATCH_STORY_REGION = WATCH_STORY_REGION
 _STORY_SKIP_REGION = STORY_SKIP_REGION
 _STORY_SKIP_CONFIRM_REGION = STORY_SKIP_CONFIRM_REGION
+_STORY_SKIP_PROMPT_REGION = (595, 465, 815, 135)
 _BATTLE_GUIDE_TITLE_REGION = BATTLE_GUIDE_TITLE_REGION
 _BATTLE_GUIDE_DONT_SHOW_REGION = BATTLE_GUIDE_DONT_SHOW_REGION
 
@@ -273,9 +275,13 @@ def find_start_mission_button(
         )
         if match is not None:
             matches.append(match)
-    if not matches:
-        return None
-    return max(matches, key=lambda candidate: candidate.score)
+    if matches:
+        return max(matches, key=lambda candidate: candidate.score)
+    # Fixed story teams can display the same green control with a different price badge.
+    candidate = find_best_template(screen, updated_template, region, reference_size)
+    if candidate is not None and candidate.score >= threshold - 0.02:
+        return corroborate_text_candidate(screen, updated_template, region, "战斗开始", reference_size, candidate)
+    return None
 
 
 def find_story_skip_button(
@@ -316,13 +322,22 @@ def find_story_skip_confirm(
     threshold: float = 0.80,
 ) -> Optional[Match]:
     """Find the explicit story-skip confirmation button."""
-    return find_template(
+    button = find_template(
         screen,
         template,
         threshold,
         region=_STORY_SKIP_CONFIRM_REGION,
         reference_size=_WATCH_STORY_REFERENCE_SIZE,
     )
+    if button is None:
+        return None
+    # The same blue button is also used for paid shop refresh confirmations.
+    if any(
+        find_exact_text(screen, _STORY_SKIP_PROMPT_REGION, prompt, _WATCH_STORY_REFERENCE_SIZE)
+        for prompt in ("确定要跳过故事吗？", "确定要跳过故事吗?")
+    ):
+        return button
+    return None
 
 
 class StoryState(Enum):
@@ -909,14 +924,12 @@ class StoryStateMachine:
         # ①.5 刚跑完一次滑动：先确认列表**真的动了**（口径同英雄合成的翻卡确认）。
         # 指纹没变 = 滚不动/已到底，换不出新英雄，再点加号也只是原地打转。
         if self._team_list_fp is not None:
-            moved = self._team_list_fingerprint(screen) != self._team_list_fp
-            self._team_list_fp = None
-            if not moved:
-                self._team_ready(
+            if self._team_list_fingerprint(screen) == self._team_list_fp:
+                raise RuntimeError(
                     "滑动后列表指纹未变化（已到底），但阵型区仍有黄圈，"
                     "没有更多英雄可换，拒绝开打"
                 )
-                return None
+            self._team_list_fp = None
 
         # ② 刚点完顶端加号却没有紫加号 ⇒ 这个英雄已经在队伍里，换人再问
         if self._team_last_action == "team_list_plus":
@@ -1190,9 +1203,9 @@ class StoryStateMachine:
             (
                 "results_confirm",
                 "结算确认",
-                ("剧情播放", "通关提示", "额外奖励", "下一关入口"),
+                ("剧情播放", "通关提示", "额外奖励", "下一关入口", "剧情关卡入口"),
                 StoryState.WAIT_RESULTS,
-                (StoryState.WAIT_COMPLETE, StoryState.WAIT_NEXT_STAGE, StoryState.ACTIVE),
+                (StoryState.WAIT_COMPLETE, StoryState.WAIT_NEXT_STAGE, StoryState.ACTIVE, StoryState.STAGE),
                 "结算确认按钮位于底部确认区",
             ),
             (
@@ -1674,6 +1687,15 @@ class StoryRunner(ModeRunnerBase):
         record_click = getattr(self.machine, "action_clicked", None)
         if record_click is not None:
             record_click(action)
+
+    def _transition_completed(
+        self, previous_action: StoryAction, current_action: StoryAction | None, confirmed_page: str
+    ) -> bool:
+        completed = super()._transition_completed(previous_action, current_action, confirmed_page)
+        if completed and previous_action.name == "results_confirm" and confirmed_page == "剧情关卡入口":
+            # PC 实机结算可直接落到下一节剧情入口，略过通关与额外奖励页面。
+            self.machine.completed_cycles += 1
+        return completed
 
     def _transition_success_detail(
         self, previous_action: StoryAction, current_action: StoryAction | None

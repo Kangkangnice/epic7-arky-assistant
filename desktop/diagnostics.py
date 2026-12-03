@@ -1,4 +1,4 @@
-"""Create a user-reviewed, local diagnostic archive for one route."""
+"""Create a user-reviewed, local diagnostic archive."""
 
 from datetime import datetime
 import json
@@ -10,22 +10,36 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 
+PREFLIGHT_LOG_NAME = "desktop_preflight.log"
+_PREFLIGHT_LOG_LIMIT = 256 * 1024
+
 # QQ 通知出错时日志里可能带出 C2C 请求地址；openid 是接收者的个人标识，导出前抹掉。
 _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
 
 
+def append_preflight_log(root: Path, backend: str, message: str) -> None:
+    path = root / "runtime_logs" / PREFLIGHT_LOG_NAME
+    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} {message}\n".encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file() and path.stat().st_size + len(line) > _PREFLIGHT_LOG_LIMIT:
+        path.replace(path.with_suffix(".log.1"))
+    with path.open("ab") as log:
+        log.write(line)
+
+
 def export_diagnostics(
-    mode: str,
+    mode: str | None,
     *,
     root: Path,
     output_dir: Path,
     user_home: Path | None = None,
 ) -> Path:
-    route_by_name(mode)
+    if mode is not None:
+        route_by_name(mode)
     exported_at = datetime.now()
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / (
-        f"epic7-{mode}-diagnostics-{exported_at:%Y%m%d-%H%M%S}.zip"
+        f"epic7-{mode or 'environment'}-diagnostics-{exported_at:%Y%m%d-%H%M%S}.zip"
     )
     home = user_home or Path.home()
     metadata = {
@@ -41,8 +55,12 @@ def export_diagnostics(
             "metadata.json",
             json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
         )
-        log_path = root / "runtime_logs" / f"epic7_{mode}.log"
-        for path in (log_path, *(Path(f"{log_path}.{index}") for index in range(1, 5))):
+        logs = root / "runtime_logs"
+        log_paths = [logs / PREFLIGHT_LOG_NAME, logs / f"{PREFLIGHT_LOG_NAME}.1"]
+        if mode is not None:
+            route_log = logs / f"epic7_{mode}.log"
+            log_paths.extend([route_log, *(Path(f"{route_log}.{index}") for index in range(1, 5))])
+        for path in log_paths:
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -51,8 +69,8 @@ def export_diagnostics(
                 _redact_home(text, home).encode("utf-8"),
             )
 
-        diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
-        if diagnostic_dir.is_dir():
+        if mode is not None:
+            diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
             for path in sorted(diagnostic_dir.glob("*.png")):
                 archive.write(path, f"diagnostics/{path.name}")
 

@@ -289,8 +289,8 @@ def test_scroll_that_moves_nothing_stops_instead_of_spinning(
 
     # 同一张画面回来 = 列表一个像素都没动
     machine._team_last_action = "team_scroll"
-    assert machine._configure_team(frame) is None
-    assert "指纹未变化" in machine._team_release_reason
+    with pytest.raises(RuntimeError, match="指纹未变化"):
+        machine._configure_team(frame)
 
 
 def test_reaching_list_bottom_with_rings_left_refuses_to_start(
@@ -308,8 +308,19 @@ def test_reaching_list_bottom_with_rings_left_refuses_to_start(
     assert machine._configure_team(frame).name == "team_scroll"
 
     machine._team_last_action = "team_scroll"
-    assert machine._configure_team(frame) is None
-    assert "拒绝开打" in machine._team_release_reason
+    with pytest.raises(RuntimeError, match="拒绝开打"):
+        machine._configure_team(frame)
+
+
+def test_unchanged_team_list_with_an_empty_slot_blocks_the_start_button():
+    machine = StoryStateMachine(build_story_templates(TEMPLATE_DIR), StoryState.TEAM)
+    frame = frame_with(ring=True, slot=False, plus=True, manage=True, start=True)
+    machine._team_last_action = "team_scroll"
+    machine._team_list_fp = machine._team_list_fingerprint(frame)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="指纹未变化.*拒绝开打"):
+            machine.next_action(frame)
 
 
 def test_rings_gone_after_placing_releases_without_asking_again(

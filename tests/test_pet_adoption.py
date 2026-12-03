@@ -20,8 +20,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
 from auto_game_unified.games.epic7.pet_adoption import (
     PetAdoptionState,
     PetAdoptionStateMachine,
@@ -90,6 +93,46 @@ def test_adopt_popup_wins_over_the_house_underneath(templates):
     assert machine(templates).observe_page(load("adopt_popup_paid")) is (
         PetAdoptionState.ADOPT_POPUP
     )
+
+
+@pytest.mark.parametrize("backend", ("pc", "emulator"))
+def test_live_house_is_accepted_by_navigation_and_route(templates, backend):
+    screen = load("house_pc_live_20261203")
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: None),
+    )
+    m = machine(templates)
+    with matching_backend(backend):
+        assert nav.observe(screen).name == "pet_house"
+        assert m.observe_page(screen) is PetAdoptionState.HOUSE
+        resume = detect_resume_point(m, screen)
+        assert resume is not None and resume.entry == "pet_house"
+        action = m.next_action(screen)
+        assert (action.name, action.point) == ("open-adopt", (1341, 1056))
+        inspection = inspect_profile(screen, m.templates.evidence, m.templates.evidence.template_root)
+        assert inspection.pages["pet_adoption.house"] is EvidenceState.SAFE
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        ("house_loading_pc_live_20261203", None),
+        ("adopt_popup_paid", PetAdoptionState.ADOPT_POPUP),
+        ("adopt_popup_free", PetAdoptionState.ADOPT_POPUP),
+        ("adopt_result", PetAdoptionState.ADOPT_RESULT),
+        ("shop_top", PetAdoptionState.SHOP),
+    ],
+)
+def test_covered_house_and_other_titles_are_not_navigation_targets(templates, fixture, expected):
+    screen = load(fixture)
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: None),
+    )
+    m = machine(templates)
+    assert nav.observe(screen).name != "pet_house"
+    assert m.observe_page(screen) is expected
+    inspection = inspect_profile(screen, m.templates.evidence, m.templates.evidence.template_root)
+    assert inspection.pages["pet_adoption.house"] is not EvidenceState.SAFE
 
 
 # ── 一整轮动作顺序 ──────────────────────────────────────────────────────────

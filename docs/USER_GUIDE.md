@@ -5,9 +5,11 @@
 - 操作系统：64 位 Windows 10 / 11。
 - 游戏：《第七史诗》，游戏语言设置为**简体中文**。
 - 安卓模拟器：推荐雷电或 MuMu，分辨率设置为 **1920 × 1080（横屏）**，仅运行一个《第七史诗》游戏实例，不支持游戏多开。
-- PC 客户端：正常启动游戏即可。
+- PC 客户端仅支持普通窗口模式。请在游戏内关闭全屏（可用 `Alt+Enter` 切换），进入大厅后检测环境。助手会尝试将客户区校准到 **1920 × 1080**。
 
-在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP（PC 客户端与安卓模拟器共用），完整解压后双击 `ArkyAssistant.exe`，无需安装其他运行环境。
+在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP（PC 客户端与安卓模拟器共用）。完整解压后双击 `ArkyAssistant.exe`，支持解压到中文目录，无需安装其他运行环境。
+
+更新时请退出正在运行的助手，将新版 ZIP 完整解压到新文件夹，再运行其中的 `ArkyAssistant.exe`。免安装版会继续读取原来的用户设置。应用内的新版本提示可打开正式版下载页，预发布版请使用维护者提供的发行链接。
 
 > **注意事项**
 >

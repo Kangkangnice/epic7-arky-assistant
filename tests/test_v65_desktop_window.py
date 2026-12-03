@@ -661,6 +661,9 @@ def test_blocked_detection_clears_previous_pass(desktop_window, monkeypatch, exc
     assert "失败" in window.status_label.text()
     assert not window.controller.can_start
     assert not window.start_button.isEnabled()
+    log = (window.data_root / "runtime_logs" / "desktop_preflight.log").read_text(encoding="utf-8")
+    assert "环境检测通过：通过" in log
+    assert f"环境检测阻止：{reason}" in log
 
 
 def test_start_recheck_distinguishes_environment_and_task_failures(desktop_window, monkeypatch):
@@ -680,6 +683,33 @@ def test_start_recheck_distinguishes_environment_and_task_failures(desktop_windo
     assert not window.start_button.isEnabled()
     assert notifications[-1][1] == "运行环境复检失败"
     assert "未最小化" in window.status_label.toolTip()
+    log = (window.data_root / "runtime_logs" / "desktop_preflight.log").read_text(encoding="utf-8")
+    assert "运行环境复检通过：通过" in log
+    assert "任务检查失败：竞技场：缺少模板" in log
+    assert "运行环境复检阻止：模拟器窗口截图调用失败" in log
+
+
+def test_exports_pc_environment_failure_without_selecting_a_route(desktop_window, monkeypatch):
+    from zipfile import ZipFile
+
+    window = desktop_window
+    monkeypatch.setattr(window, "_notify", lambda *_: None)
+    window.controller.select_backend("pc")
+    reason = "PC 游戏处于全屏模式"
+    window._on_check_done(RuntimeError(reason))
+
+    assert not window.controller.selection
+    assert not window.start_button.isEnabled()
+    assert "窗口模式" in window.status_label.toolTip()
+    assert reason in window.log_text.toPlainText()
+    window.export_button.click()
+
+    archive_path, = (window.data_root / "diagnostics").glob("*.zip")
+    with ZipFile(archive_path) as archive:
+        assert f"后端=pc 环境检测阻止：{reason}" in archive.read(
+            "logs/desktop_preflight.log"
+        ).decode("utf-8")
+        assert all(not name.startswith("diagnostics/") for name in archive.namelist())
 
 
 def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(

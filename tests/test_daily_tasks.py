@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from auto_game_unified.core.runtime import ManualStop
@@ -968,12 +970,37 @@ def test_manual_stop_ends_the_round_and_keeps_earlier_results():
     assert calls == ["world_boss", "knights_donation"]
     assert report.stopped_by_user is True
     assert report.outcomes[0].status == "completed"
-    assert report.outcomes[1].status == "skipped"
+    assert report.outcomes[1].status == "stopped"
+    assert not report.any_failed
+    assert "已停止 1 项" in report.result_lines()[0]
+    assert any(line.startswith("骑士团捐赠 · 已停止") and line.endswith("用户手动停止") for line in report.result_lines())
 
 
 # --------------------------------------------------------------------------
 # 段间「确保在首页」
 # --------------------------------------------------------------------------
+
+
+def test_manual_stop_between_routes_keeps_next_route_pending():
+    class StoppedRuntime(FakeRuntime):
+        def capture(self):
+            raise ManualStop("用户按了 P")
+
+    run_mode = Mock(return_value=FakeResult())
+    inspect = Mock()
+    report = run_daily_tasks(
+        selected=["arena", "knights_donation"],
+        dry_run=False,
+        run_mode=run_mode,
+        build_probe=lambda: (StoppedRuntime(), FakeNavigator()),
+        inspect=inspect,
+    )
+
+    assert report.stopped_by_user
+    assert report.aborted_reason is None
+    assert [(outcome.mode, outcome.status) for outcome in report.outcomes] == [("arena", "completed")]
+    assert run_mode.call_count == 1
+    inspect.assert_not_called()
 
 
 def test_dry_run_never_builds_a_probe():

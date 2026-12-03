@@ -2009,6 +2009,10 @@ CONCLUSION_GATE_DECLARATION = {
         "重写 ``run()`` 只处理「接力落在局内」的战后监督（``resumed_from``），"
         "随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
+    "knights_donation": (
+        "转调 ``super().run()`` 保留基类两帧结论门槛，仅在已提交请求"
+        "且回执未明时转换退出异常，以保留核对现场。"
+    ),
     "penguin_purchase": (
         "重写 ``run()`` 只把界面次数同步给状态机，随后转调 ``super().run()`` —— "
         "主循环与结论门槛仍在 ``ModeRunnerBase``。"

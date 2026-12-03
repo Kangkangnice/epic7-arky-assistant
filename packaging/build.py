@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from importlib.metadata import distribution
 import os
 from pathlib import Path
 import re
@@ -153,11 +154,22 @@ def make_zip(version: str) -> Path:
     但 **Windows 资源管理器自带的「全部解压缩」不认 LZMA 的 zip**，
     用户得先装 7-Zip —— 那就不是「解压即用」了。2026-10-20 实测过两种压缩率。
     """
+    app_dir = DIST / APP_NAME
+    for name in ("LICENSE", "NOTICE.md"):
+        shutil.copyfile(REPO / name, app_dir / name)
+    fluent = distribution("PySide6-Fluent-Widgets")
+    fluent_license = next(
+        (path for path in fluent.files or () if path.name == "LICENSE"), None
+    )
+    if fluent_license is None:
+        raise SystemExit("无法找到构建环境中 PySide6-Fluent-Widgets 随附的许可证")
+    shutil.copyfile(fluent.locate_file(fluent_license), app_dir / "LICENSE-Fluent-Widgets.txt")
+
     archive = DIST / f"ArkyAssistant-v{version}-win-x64.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-        for item in sorted((DIST / APP_NAME).rglob("*")):
+        for item in sorted(app_dir.rglob("*")):
             if item.is_file():
-                bundle.write(item, Path(APP_NAME) / item.relative_to(DIST / APP_NAME))
+                bundle.write(item, Path(APP_NAME) / item.relative_to(app_dir))
     print(f"[build] ZIP 已生成：{archive.name}", flush=True)
     return archive
 

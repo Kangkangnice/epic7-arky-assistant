@@ -448,6 +448,26 @@ def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, back
     )
 
 
+def test_hero_rating_separates_same_name_pc_cards(template_root, backend):
+    from auto_game_unified.games.epic7.hero_vision import SafetyClass
+
+    maximum = _rgb(HERO_PC_FIXTURES / "list_sss_pc_live_20261201.png")
+    ordinary = _rgb(HERO_PC_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
+    machine = get_mode("hero_synthesis").build_machine(
+        template_root, HeroSynthState.HERO_LIST.value
+    )
+    machine.filter_verified = True
+
+    with matcher.matching_backend(backend):
+        assert machine._hero_identity_fingerprint(maximum) == machine._hero_identity_fingerprint(ordinary)
+        assert machine._classify_current_hero(maximum) is SafetyClass.SSS
+        assert machine._classify_current_hero(ordinary) is SafetyClass.NON_SSS
+        action = machine.next_action(maximum)
+
+    assert action is not None and action.name.startswith("next_card_")
+    assert "当前英雄为SSS，跳过" in action.reason
+
+
 @pytest.mark.parametrize("name", ("list_reddot_pc_live_20261108.png",
                                  "list_reddot_pc_switch_20261108.png"))
 def test_shared_clipped_hero_red_dot_is_not_missed(template_root, backend, name):

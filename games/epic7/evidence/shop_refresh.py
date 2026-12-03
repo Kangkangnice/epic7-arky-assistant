@@ -720,14 +720,26 @@ class ShopRefreshObserver:
                 and match.score >= self.profile.atom(key).threshold
             )
 
-        if seen("refresh_prompt") and seen("refresh_cancel") and seen("refresh_confirm"):
+        refresh_controls = seen("refresh_cancel") and seen("refresh_confirm")
+        refresh_prompt = seen("refresh_prompt") or (
+            refresh_controls and any(
+                find_exact_text(screen, (595, 465, 815, 135), prompt, REFERENCE_SIZE)
+                for prompt in ("要消耗天空石立即更新吗？", "要消耗天空石立即更新吗?")
+            )
+        )
+        if refresh_prompt and refresh_controls:
             return ShopObservation(
                 page=ShopPage.REFRESH_CONFIRM,
                 confirm_point=matches["refresh_confirm"].center,
                 cancel_point=matches["refresh_cancel"].center,
                 scores=scores,
             )
-        if seen("purchase_title") and seen("purchase_cancel") and seen("purchase_action"):
+        purchase_controls = seen("purchase_cancel") and seen("purchase_action")
+        purchase_title = seen("purchase_title") or (
+            purchase_controls
+            and find_exact_text(screen, REGIONS["purchase_title"], "购买商品", REFERENCE_SIZE) is not None
+        )
+        if purchase_title and purchase_controls:
             purchase_kind = self._popup_kind(screen)
             # 价格条要对得上才认：认出「友情点数」图标、但价格条不是那一条 ⇒ 仍然是
             # ``None``（fail-closed），runner 会拒绝购买而不是硬着头皮确认。
@@ -746,7 +758,7 @@ class ShopRefreshObserver:
                 scores=scores,
             )
         # A visible modal title without its complete controls is not a shelf.
-        if seen("purchase_title") or seen("refresh_prompt"):
+        if seen("purchase_title") or refresh_prompt:
             return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
         if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen):
             return ShopObservation(

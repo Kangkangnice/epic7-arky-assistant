@@ -65,6 +65,9 @@ def _root(tmp_path: Path) -> tuple[Path, Path]:
     (logs / "desktop_worker.log").write_text(
         f"事件=结束 退出码=1 最后输出=超时 目录={home}\n", encoding="utf-8"
     )
+    (logs / "desktop_preflight.log").write_text(
+        f"运行环境复检通过 目录={home}\n", encoding="utf-8"
+    )
     (logs / "epic7_arena.log").write_text("另一条路线\n", encoding="utf-8")
 
     frame = root / "runtime_diagnostics" / "epic7_story" / (
@@ -114,6 +117,7 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
         "investigate.md",
         "logs/epic7_story.log",
         "logs/desktop_worker.log",
+        "logs/desktop_preflight.log",
         "config/run.json",
         "config/environment.txt",
     ):
@@ -136,6 +140,9 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
     assert "康康626" not in log_text
     assert "账号A" in log_text
     assert str(home) not in log_text
+    assert "运行环境复检通过 目录=%USERPROFILE%" in _read(
+        output, "logs/desktop_preflight.log"
+    ).decode("utf-8")
 
     readme = _read(output, "README.txt").decode("utf-8")
     assert "账号A" in readme

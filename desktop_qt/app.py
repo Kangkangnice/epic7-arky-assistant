@@ -84,7 +84,7 @@ from auto_game_unified.desktop.catalog import (
     visible_backends,
 )
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.desktop.diagnostics import export_diagnostics
+from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -1800,6 +1800,7 @@ class QtDesktopWindow(FluentWindow):
             return
         self._checking = True
         self._set_environment_status("running", "正在检测游戏环境……")
+        self._log_preflight("环境检测开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
 
@@ -1822,13 +1823,14 @@ class QtDesktopWindow(FluentWindow):
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
         stage = "运行环境复检" if recheck else "环境检测"
-        self._append_log(f"{stage}{result.status.value}：{result.message}")
+        self._log_preflight(f"{stage}{result.status.value}：{result.message}")
         if not result.can_start:
+            self._set_log_expanded(True)
             hint = preflight_failure_hint(result.message, recheck=recheck)
             self._set_environment_status("error", f"{stage}失败", hint)
             self._notify("error", f"{stage}失败", hint)
         elif result.warning:
-            self._append_log(result.warning)
+            self._log_preflight(result.warning)
             hint = preflight_failure_hint(result.warning)
             self._set_environment_status("warning", "环境检测通过，有警告", hint)
             if not recheck:
@@ -1888,6 +1890,7 @@ class QtDesktopWindow(FluentWindow):
             return
         self._checking = True
         self._set_environment_status("running", "正在确认运行环境……")
+        self._log_preflight("运行环境复检开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
         # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
@@ -1915,7 +1918,8 @@ class QtDesktopWindow(FluentWindow):
             if error is not None:
                 if report is not None and report.can_start:
                     self._show_preflight_result(report, recheck=True)
-                    self._append_log(f"任务检查失败：{error}")
+                    self._log_preflight(f"任务检查失败：{error}")
+                    self._set_log_expanded(True)
                     self._notify("error", "任务检查失败", str(error))
                 else:
                     blocked = PreflightReport(PreflightStatus.BLOCK, str(error))
@@ -2072,12 +2076,9 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_export_clicked(self) -> None:
         selection = self.controller.selection
-        if not selection:
-            self._notify("warning", "无可导出的路线", "需先选择一项路线。")
-            return
         try:
             path = export_diagnostics(
-                selection[0],
+                selection[0] if selection else None,
                 root=self.data_root,
                 output_dir=self.data_root / "diagnostics",
             )
@@ -2140,6 +2141,13 @@ class QtDesktopWindow(FluentWindow):
         note = unavailable_note(mode, backend) if mode is not None else ""
         self.pc_note.setText(note)
         self.pc_note.setVisible(bool(note))
+
+    def _log_preflight(self, line: str) -> None:
+        self._append_log(line)
+        try:
+            append_preflight_log(self.data_root, self.controller.selected_backend, line)
+        except OSError as error:
+            self._append_log(f"环境检测日志写入失败：{error}")
 
     def _append_log(self, line: str) -> None:
         # 行数上限由 QTextDocument.setMaximumBlockCount(2000) 兜住，这里只管追加。

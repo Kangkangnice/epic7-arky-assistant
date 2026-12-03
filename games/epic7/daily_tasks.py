@@ -117,11 +117,12 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
 
 # 结果卡与通知使用的状态词。采用说明式短词，不使用口语或内部术语。
 # **不复用 summary_line 里的 ✓ / ✗**：那一行是给进度条与会话存档的紧凑记号，
-# 结果卡需要区分「完成 / 无剩余内容 / 失败 / 未执行 / 环境不支持」。
+# 结果卡需要区分正常完成、失败、手动中断与跳过。
 STATUS_WORDS: dict[str, str] = {
     "completed": "完成",
     "resource": "无剩余内容",
     "failed": "失败",
+    "stopped": "已停止",
     "skipped": "未执行",
     "not_supported": "当前环境不支持",
 }
@@ -138,7 +139,7 @@ class DailyOutcome:
 
     mode: str
     label: str
-    status: str  # "completed" | "resource" | "failed" | "skipped" | "not_supported"
+    status: str  # "completed" | "resource" | "failed" | "stopped" | "skipped" | "not_supported"
     detail: str = ""
     cycles: int | None = None
     target_cycles: int | None = None
@@ -159,7 +160,7 @@ class DailyOutcome:
         # 它不是失败：既没跑、也没出错，只是素材边界（见 ``PC_ONLY_ROUTES``）。
         # ⚠️ 与 ``skipped`` 刻意分开：后者专指「上一段回不到首页，为避免连锁失败
         # 而放弃剩余任务」，那**是**一次失败（``ok`` 必须为 False）。
-        return self.status in {"completed", "resource", "not_supported"}
+        return self.status in {"completed", "resource", "stopped", "not_supported"}
 
 
 # 运行期由 Runtime.network_popup_note() 拼进失败原因的断网事实句式。
@@ -264,6 +265,7 @@ class DailyReport:
             "completed": "✓",
             "resource": "✓(无剩余内容)",
             "failed": "✗",
+            "stopped": "—(已停止)",
             "skipped": "—",
             "not_supported": "—(当前环境不支持)",
         }
@@ -287,6 +289,7 @@ class DailyReport:
             ("completed", "完成"),
             ("resource", "无剩余内容"),
             ("failed", "失败"),
+            ("stopped", "已停止"),
             ("not_supported", "环境不支持"),
             ("skipped", "未执行"),
         ):
@@ -315,7 +318,7 @@ class DailyReport:
             parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
         if outcome.elapsed_seconds is not None:
             parts.append(_format_duration(outcome.elapsed_seconds))
-        if outcome.status in {"failed", "skipped"} and outcome.detail:
+        if outcome.status in {"failed", "skipped", "stopped"} and outcome.detail:
             parts.append(_human_reason(outcome.detail))
         if outcome.status == "not_supported":
             parts.append("当前运行环境不提供此路线")
@@ -355,7 +358,7 @@ class DailyReport:
                 parts.append(outcome.note)
             if outcome.closeout_warning:
                 parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
-            if outcome.status in {"failed", "skipped"} and outcome.detail:
+            if outcome.status in {"failed", "skipped", "stopped"} and outcome.detail:
                 parts.append(_human_reason(outcome.detail))
             lines.append(" ".join(parts))
         if self.aborted_reason:
@@ -423,8 +426,10 @@ def ensure_at_lobby(
             home_return()
         retry_recovered(runtime, "段间检查尝试返回大厅")
         return None
-    except Exception as error:  # noqa: BLE001 —— 契约要求绝不外抛
-        if isinstance(runtime, Runtime) and not isinstance(error, ManualStop):
+    except ManualStop:
+        raise
+    except Exception as error:  # noqa: BLE001 —— 导航故障作为原因返回
+        if isinstance(runtime, Runtime):
             runtime.record_failure(error)
         return f"{type(error).__name__}: {error}"
 
@@ -519,29 +524,32 @@ def run_daily_tasks(
         # 段间检查：这一段之前先确保人在大厅（第一条不用 —— 开局本来就该在大厅，
         # 且第一条的 _enter_mode 自己会处理）。
         if report.outcomes:
-            built = ensure_probe()
-            if built is not None:
-                probe_runtime, probe_navigator = built
-                failure = ensure_at_lobby(
-                    navigator=probe_navigator,
-                    runtime=probe_runtime,
-                    mode_label=label,
-                    # 按**即将要跑的那条路线**决定怎么回家：上一段就是被这条路线
-                    # 收尾留在半路的，用同一条路线的口径拉回来最合适。
-                    home_return=home_return_builder(mode),
-                )
-                if failure is not None:
-                    report.aborted_reason = f"{label} 之前无法回到首页（{failure}）"
-                    record(
-                        DailyOutcome(
-                            mode=mode,
-                            label=label,
-                            status="skipped",
-                            detail="上一段之后回不到首页，为避免连锁失败未执行",
-                            elapsed_seconds=_elapsed_since(segment_started),
-                        )
+            failure = None
+            try:
+                built = ensure_probe()
+                if built is not None:
+                    probe_runtime, probe_navigator = built
+                    failure = ensure_at_lobby(
+                        navigator=probe_navigator,
+                        runtime=probe_runtime,
+                        mode_label=label,
+                        home_return=home_return_builder(mode),
                     )
-                    break
+            except ManualStop:
+                report.stopped_by_user = True
+                break
+            if failure is not None:
+                report.aborted_reason = f"{label} 之前无法回到首页（{failure}）"
+                record(
+                    DailyOutcome(
+                        mode=mode,
+                        label=label,
+                        status="skipped",
+                        detail="上一段之后回不到首页，为避免连锁失败未执行",
+                        elapsed_seconds=_elapsed_since(segment_started),
+                    )
+                )
+                break
 
         try:
             result = run_mode(
@@ -561,7 +569,7 @@ def run_daily_tasks(
                 DailyOutcome(
                     mode=mode,
                     label=label,
-                    status="skipped",
+                    status="stopped",
                     detail="用户手动停止",
                     elapsed_seconds=_elapsed_since(segment_started),
                 )

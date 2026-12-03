@@ -1757,6 +1757,23 @@ def _weekly_rank_select_confirm_lit(screen: np.ndarray) -> bool:
     return float(lit.mean()) > _WEEKLY_RANK_SELECT_CONFIRM_LIT_RATIO
 
 
+def _find_weekly_rank_choice_title(screen: np.ndarray) -> Match | None:
+    return find_exact_text(screen, (710, 265, 540, 105), "每周排名选择奖励", _REFERENCE_SIZE)
+
+
+def _weekly_rank_reward_selected(screen: np.ndarray, *, mystic: bool) -> bool:
+    # The selected reward has a long gold border above the card.
+    sx = screen.shape[1] / _REFERENCE_SIZE[0]
+    sy = screen.shape[0] / _REFERENCE_SIZE[1]
+    left = 965 if mystic else 715
+    strip = screen[round(515 * sy):round(560 * sy), round(left * sx):round((left + 230) * sx)]
+    if not strip.size:
+        return False
+    hsv = cv2.cvtColor(strip, cv2.COLOR_RGB2HSV)
+    gold = cv2.inRange(hsv, (16, 15, 160), (44, 182, 255))
+    return bool((gold > 0).mean(axis=1).max() > 0.7)
+
+
 def find_weekly_rank_select_action(
     screen: np.ndarray,
     templates: WeeklyRankSelectTemplates,
@@ -1778,6 +1795,9 @@ def find_weekly_rank_select_action(
         region=_WEEKLY_RANK_SELECT_TITLE_REGION,
         reference_size=_REFERENCE_SIZE,
     )
+    updated = title is None
+    if updated:
+        title = _find_weekly_rank_choice_title(screen)
     if title is None:
         return None
     confirm = find_template(
@@ -1787,21 +1807,34 @@ def find_weekly_rank_select_action(
         region=_WEEKLY_RANK_SELECT_CONFIRM_REGION,
         reference_size=_REFERENCE_SIZE,
     )
+    if confirm is None and updated:
+        confirm = confirm_text_template(
+            screen, templates.confirm, (700, 790, 620, 130), "领取选择的奖励", _REFERENCE_SIZE,
+        )
     if confirm is None:
         return None
-    if _weekly_rank_select_confirm_lit(screen):
+    wish_mystic = reward == "mystic"
+    if _weekly_rank_select_confirm_lit(screen) and (
+        not updated or _weekly_rank_reward_selected(screen, mystic=wish_mystic)
+    ):
         return Match(confirm.center, min(title.score, confirm.score)), "claim-weekly-rank-select"
     # 用户 2026-11-16：默认仍选钻石（左侧 800 天空石），但可改成神秘书签。
     # 认不出要选的那张卡就返回 None（守卫按"没认出"处理），**绝不退回另一张**——
     # 一周只能领一次，领错就没了。
-    wish_mystic = reward == "mystic"
+    card_template = templates.mystic if wish_mystic else templates.sky_stone
     card = find_template(
         screen,
-        templates.mystic if wish_mystic else templates.sky_stone,
+        card_template,
         _WEEKLY_RANK_SELECT_THRESHOLD,
         region=_WEEKLY_RANK_SELECT_CARD_REGION,
         reference_size=_REFERENCE_SIZE,
     )
+    if card is None and updated:
+        card = find_template(
+            screen, card_template, _WEEKLY_RANK_SELECT_THRESHOLD,
+            region=(995, 535, 175, 200) if wish_mystic else (735, 535, 205, 200),
+            reference_size=_REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH,
+        )
     if card is None:
         return None
     action = (
@@ -2349,6 +2382,8 @@ class Epic7GlobalPopupGuard:
                     "weekly_rank_select_failed",
                     f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
+            if _find_weekly_rank_choice_title(screen) is not None:
+                raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
         if self.knights_growth_rank_templates is not None:
             match = find_knights_growth_rank_close(
                 screen,
@@ -2430,6 +2465,7 @@ class Epic7GlobalPopupGuard:
         last_click_at: float | None = None
         handled = False
         active_popup: str | None = None
+        rank_claim_at: float | None = None
         # 「战斗开始」确认只在已承诺开战的窗口里才允许点（见 _find_popup 的说明）。
         # 默认 False：成就领取、倒计时巡检这类不开打的路线画面上残留着这层确认时，
         # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
@@ -2470,6 +2506,12 @@ class Epic7GlobalPopupGuard:
             else:
                 stable_frames += 1
             current = self.now()
+            if popup == "weekly_rank_select" and rank_claim_at is not None:
+                if current - rank_claim_at >= self.failure_seconds:
+                    raise SharedNoticeCloseUnconfirmed("每周排名奖励领取已提交一次，回执未明，已停止输入")
+                self.sleep(self.poll_seconds)
+                screen = runtime.capture_unguarded()
+                continue
             # ⚠️ 「战斗开始」确认点一次就等于**提交开战**：重复点只是把同一道确认再
             # 提交一遍（点完画面还在时，坐标底下已经不是那颗按钮了）。所以它的点击
             # 预算是 1，之后只等画面自己推进；等不到就按 ``failure_seconds`` 失败关闭，
@@ -2509,6 +2551,8 @@ class Epic7GlobalPopupGuard:
                 ):
                     freeze_before_retry(runtime, f"弹窗处理 {popup}")
                     runtime.click(match.center, action)
+                    if action == "claim-weekly-rank-select":
+                        rank_claim_at = self.now()
                     clicks += 1
                     last_click_at = current
                     if popup == "battle_start_confirm":
@@ -2856,6 +2900,12 @@ def _find_shared_notice_close(
         # 看到标题但找不到唯一关闭标签时，不能让业务继续使用被盖住的底页。
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
     return Match(close.center, min(title.score, close.score))
+
+
+def find_season_commission_close(screen: np.ndarray) -> Match | None:
+    return _find_shared_notice_close(
+        screen, (650, 180, 630, 135), "暗影情报商人全新委托", (810, 870, 300, 100), "点击关闭",
+    )
 
 
 def find_date_change_close(

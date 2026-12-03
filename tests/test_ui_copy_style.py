@@ -184,6 +184,7 @@ def test_result_line_status_words_are_the_explanation_style():
         "completed": "完成",
         "resource": "无剩余内容",
         "failed": "失败",
+        "stopped": "已停止",
         "skipped": "未执行",
         "not_supported": "当前环境不支持",
     }

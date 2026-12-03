@@ -338,6 +338,15 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 )
                 self.assertIsNone(match)
 
+    def test_live_fixed_story_team_can_start_from_the_current_green_button(self):
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
+        machine.state = StoryState.TEAM
+
+        action = machine.next_action(load_fixture("story_team_stage_five_pc_live_20261203"))
+
+        self.assertIsNotNone(action)
+        self.assertEqual("start_mission", action.name)
+
     def test_optional_assistant_screen_selects_team_before_team_configuration(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         machine.next_action(load_fixture("stage_variant"))

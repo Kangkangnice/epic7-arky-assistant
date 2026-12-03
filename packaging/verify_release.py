@@ -1,4 +1,4 @@
-"""从最终 ZIP 解压验证 Windows 产物：自检、离线 worker、停止信号。
+"""将最终 ZIP 解压到中文目录，验证 Windows 产物的自检、离线 worker 和停止信号。
 
 只做发布验证，不连接游戏、不截图、不点击：
 
@@ -107,7 +107,7 @@ def member_rows(archive: Path) -> list[dict[str, object]]:
 
 
 def extract(archive: Path, work: Path) -> Path:
-    target = work / "extracted"
+    target = work / "游戏安装包"
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(target)
     exe = target / APP_NAME / EXE_NAME
@@ -119,6 +119,7 @@ def extract(archive: Path, work: Path) -> Path:
 def run_exe(exe: Path, args: list[str], *, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(exe), *args],
+        cwd=exe.parent,
         env=env,
         capture_output=True,
         timeout=timeout,
@@ -128,13 +129,15 @@ def run_exe(exe: Path, args: list[str], *, env: dict[str, str], timeout: float) 
 def verify_self_check(exe: Path, *, env: dict[str, str], data_dir: Path) -> str:
     result = run_exe(exe, ["--self-check"], env=env, timeout=300)
     report = data_dir / "runtime_logs" / "self_check.txt"
+    text = report.read_text(encoding="utf-8") if report.is_file() else ""
     if result.returncode != 0:
-        raise SystemExit(f"自检退出码 {result.returncode}，期望 0")
-    if not report.is_file():
+        raise SystemExit(f"自检退出码 {result.returncode}，期望 0\n{text}".rstrip())
+    if not text:
         raise SystemExit(f"自检没有写报告：{report}")
-    text = report.read_text(encoding="utf-8")
     if "结果：通过" not in text or "[失败]" in text:
         raise SystemExit(f"自检报告不是全部通过：\n{text}")
+    if "[通过] Qt 运行库：" not in text:
+        raise SystemExit(f"自检报告缺少 Qt 运行库通过项：\n{text}")
     return text
 
 
@@ -158,6 +161,7 @@ def verify_stop_signal(exe: Path, *, env: dict[str, str], work: Path) -> None:
             str(stop_file),
         ],
         env=env,
+        cwd=exe.parent,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -227,7 +231,7 @@ def write_evidence(
         f"Python：{python_version}",
         f"平台：{platform_text}",
         "依赖：" + "、".join(f"{k}={v or '未安装'}" for k, v in versions.items()),
-        "验证：自检 0 / 离线 worker 0 / 停止 130",
+        "中文安装目录验证：自检 0 / 离线 worker 0 / 停止 130",
     ]
     (out / "summary.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
     print("\n".join(summary))

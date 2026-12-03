@@ -52,7 +52,9 @@ def test_report_lands_in_the_requested_data_directory(tmp_path: Path):
     report = tmp_path / "runtime_logs" / "self_check.txt"
     assert result.returncode == 0, result.stdout + result.stderr
     assert report.is_file(), f"自检没有留下报告：{report}\n{result.stdout}"
-    assert "结果：通过" in report.read_text(encoding="utf-8")
+    text = report.read_text(encoding="utf-8")
+    assert "[通过] Qt 运行库" in text
+    assert "结果：通过" in text
 
 
 def test_unwritable_report_path_returns_non_zero_with_reason(tmp_path: Path):

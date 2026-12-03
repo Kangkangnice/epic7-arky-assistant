@@ -30,6 +30,11 @@ _MOUSEEVENTF_LEFTUP = 0x0004
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
+_GWL_STYLE = -16
+_WS_CAPTION = 0x00C00000
+_MONITOR_DEFAULTTONEAREST = 2
+_RESIZE_CHECKS = 10
+_RESIZE_CHECK_DELAY = 0.1
 # 最小化还原用的两个 ShowWindow 档位（照 core/window.py 的口径）。
 _SW_SHOWNOACTIVATE = 0x0004
 _SW_RESTORE = 0x0009
@@ -92,6 +97,15 @@ _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
 _MOUSEEVENTF_WHEEL = 0x0800
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("monitor", wintypes.RECT),
+        ("work_area", wintypes.RECT),
+        ("flags", wintypes.DWORD),
+    ]
 
 
 class _BitmapInfoHeader(ctypes.Structure):
@@ -197,6 +211,10 @@ class Epic7PcWindow:
         self._sleep = sleep_fn
         self._event_sink = event_sink
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self._user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        self._user32.MonitorFromWindow.restype = wintypes.HANDLE
+        self._user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
+        self._user32.GetMonitorInfoW.restype = wintypes.BOOL
         # 默认后台（2026-11-09 用户拍板）：后台点击已多次实跑正常 —— 2026-11-08 起
         # 每日任务全程走 background，进商店 / 骑士团 / 成就页的点击全部生效。
         # 用户要求默认打开、不必每次手动切。拖拽与 ESC 仍按各自规则改走前台
@@ -310,6 +328,7 @@ class Epic7PcWindow:
         # 「游戏窗口=未知 前置=失败」）：Windows 不让一个不是前台的进程随便抢前台。
         # 与截图同理 —— 有界重试几轮，试满才报。
         hwnd = self._find_window()
+        self._ensure_windowed(hwnd)
         if self._user32.GetForegroundWindow() == hwnd:
             return hwnd
         for attempt in range(1, ACTIVATE_ATTEMPTS + 1):
@@ -370,9 +389,34 @@ class Epic7PcWindow:
                 self._sleep(0.05)
         raise RuntimeError("PC 游戏窗口处于最小化状态，且自动还原未生效")
 
+    def _ensure_windowed(self, hwnd) -> None:
+        style = self._user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_STYLE)
+        if style & _WS_CAPTION == _WS_CAPTION:
+            return
+        outer = self._outer_rect(hwnd)
+        monitor = self._user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
+        info = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
+        if not monitor or not self._user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            raise RuntimeError(
+                f"无法确认 PC 游戏窗口所在的显示器：Win32错误码={ctypes.get_last_error()}"
+            )
+        bounds = info.monitor
+        if (
+            outer.left <= bounds.left
+            and outer.top <= bounds.top
+            and outer.left + outer.width >= bounds.right
+            and outer.top + outer.height >= bounds.bottom
+        ):
+            raise RuntimeError(
+                f"PC 游戏处于全屏模式：窗口={outer.width}x{outer.height}、"
+                f"显示器={bounds.right - bounds.left}x{bounds.bottom - bounds.top}。"
+                "关闭游戏内全屏后可使用窗口模式运行"
+            )
+
     def _validated_rect(self, hwnd) -> WindowRect:
         # 所有抓帧与输入都会经过这里 ⇒ 还原只写一处就够。
         self._restore_if_minimized(hwnd)
+        self._ensure_windowed(hwnd)
         rect = self._rect(hwnd)
         if rect.width <= 0 or rect.height <= 0:
             raise RuntimeError(f"PC 游戏窗口客户区无效：{rect.width}x{rect.height}")
@@ -396,44 +440,68 @@ class Epic7PcWindow:
     def ensure_render_size(self) -> WindowCalibration:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
+        self._restore_if_minimized(hwnd)
+        self._ensure_windowed(hwnd)
+        if self._user32.IsZoomed(hwnd):
+            self._user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
+            for _ in range(_RESIZE_CHECKS):
+                if not self._user32.IsZoomed(hwnd):
+                    break
+                self._sleep(_RESIZE_CHECK_DELAY)
+            else:
+                raise RuntimeError("PC 游戏窗口调整失败：无法从最大化还原到普通窗口")
+            self._ensure_windowed(hwnd)
         before = self._rect(hwnd)
         if (before.width, before.height) == RENDER_SIZE:
             return WindowCalibration(before, before, False)
 
-        previous_foreground = self._user32.GetForegroundWindow()
-        try:
-            hwnd = self.activate()
-            outer = self._outer_rect(hwnd)
-            target_outer_width = RENDER_SIZE[0] + outer.width - before.width
-            target_outer_height = RENDER_SIZE[1] + outer.height - before.height
-            if not self._user32.SetWindowPos(
-                hwnd,
-                0,
-                outer.left,
-                outer.top,
-                target_outer_width,
-                target_outer_height,
-                _SWP_NOZORDER | _SWP_NOACTIVATE,
-            ):
-                error = ctypes.get_last_error()
-                raise RuntimeError(
-                    f"PC 游戏窗口调整失败：当前={before.width}x{before.height} "
-                    f"目标={RENDER_SIZE[0]}x{RENDER_SIZE[1]} Win32错误码={error}"
+        after = before
+        original_outer = outer = self._outer_rect(hwnd)
+        flags = _SWP_NOZORDER | _SWP_NOACTIVATE
+        previous_target = None
+        failure = None
+        # 切回窗口时边框可能在第一次调整后才稳定。刷新测量后最多修正一次。
+        for _ in range(2):
+            target = (
+                RENDER_SIZE[0] + outer.width - after.width,
+                RENDER_SIZE[1] + outer.height - after.height,
+            )
+            if target == previous_target:
+                break
+            previous_target = target
+            if not self._user32.SetWindowPos(hwnd, 0, outer.left, outer.top, *target, flags):
+                failure = (
+                    f"PC 游戏窗口调整失败：当前={after.width}x{after.height} "
+                    f"目标={RENDER_SIZE[0]}x{RENDER_SIZE[1]} "
+                    f"外框请求={target[0]}x{target[1]} Win32错误码={ctypes.get_last_error()}"
                 )
+                break
 
-            after = before
-            for _ in range(10):
-                sleep(0.1)
+            for _ in range(_RESIZE_CHECKS):
+                self._sleep(_RESIZE_CHECK_DELAY)
                 after = self._rect(hwnd)
                 if (after.width, after.height) == RENDER_SIZE:
+                    self._ensure_windowed(hwnd)
                     return WindowCalibration(before, after, True)
-            raise RuntimeError(
+            self._ensure_windowed(hwnd)
+            outer = self._outer_rect(hwnd)
+        if failure is None:
+            failure = (
                 f"PC 游戏窗口调整未生效：调整前={before.width}x{before.height} "
                 f"目标={RENDER_SIZE[0]}x{RENDER_SIZE[1]} "
-                f"调整后实际仍为 {after.width}x{after.height}"
+                f"调整后实际仍为 {after.width}x{after.height} "
+                f"最终外框={outer.width}x{outer.height}"
             )
-        finally:
-            self._restore_foreground(previous_foreground, hwnd)
+        if outer != original_outer:
+            self._ensure_windowed(hwnd)
+            if self._user32.SetWindowPos(
+                hwnd, 0, original_outer.left, original_outer.top,
+                original_outer.width, original_outer.height, flags,
+            ):
+                failure += "。已请求恢复调整前的窗口大小和位置"
+            else:
+                failure += f"。恢复原窗口失败：Win32错误码={ctypes.get_last_error()}"
+        raise RuntimeError(failure)
 
     # ---- capture / input --------------------------------------------------
 
@@ -459,9 +527,9 @@ class Epic7PcWindow:
         # 整条路线就此中断（实测竞技场就是死在这一下）。试满仍然失败才照旧抛错，
         # 该 fail-closed 的性质一点没变。
         hwnd = self._find_window()
-        self._validated_rect(hwnd)
         delay = CAPTURE_RETRY_DELAY
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
+            self._validated_rect(hwnd)
             frame = self._capture_client_bitblt(hwnd)
             if frame is not None:
                 return self._legacy_canvas(frame)

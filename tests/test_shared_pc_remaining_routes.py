@@ -299,9 +299,9 @@ def test_knights_donation_default_support_and_weekly_receipts(
             (_click("confirm-request", (1400, 850, 1650, 1030)),),
         ),
         Stage(
-            "support_page_again",
-            _frame("epic7_knights_donation", "support_page"),
-            (_click("support-one", (1550, 480, 1800, 680)),),
+            "request_receipt",
+            _frame("epic7_knights_donation", "support_page_two_buttons"),
+            (_click("support-one", (1550, 730, 1800, 800)),),
         ),
         Stage(
             "support_confirm_again",

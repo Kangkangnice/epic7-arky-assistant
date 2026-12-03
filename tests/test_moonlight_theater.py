@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from auto_game_unified.games.epic7 import moonlight_theater as mt
+from auto_game_unified.core.matcher import matching_backend
 
 import numpy as np
 import pytest
@@ -82,6 +83,17 @@ def machine(
 
 class PageTests(unittest.TestCase):
     """每张夹具必须只认出一个页面 —— 页面判据的排他性。"""
+
+    def test_current_purchase_slider_only_offers_cancel(self):
+        purchase = load("purchase_slider_pc_live_20261203")
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                probe = machine(MoonlightState.EPISODE)
+                self.assertIs(probe.observe_page(purchase), MoonlightState.PURCHASE)
+                action = probe.next_action(purchase)
+                self.assertEqual("cancel-purchase", action.name)
+                self.assertTrue(550 < action.point[0] < 850)
+                self.assertIs(probe.observe_page(load("ticket")), MoonlightState.USE_TICKET)
 
     def test_each_fixture_maps_to_exactly_one_page(self) -> None:
         expected = {
@@ -1521,6 +1533,27 @@ def test_shared_pc_waits_for_ticket_receipt_without_resubmitting(monkeypatch):
     assert [name for _, name in runtime.clicks] == ["accept-ticket"]
 
 
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+def test_ticket_submission_does_not_cancel_when_confirm_button_turns_gray(backend):
+    import cv2
+
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+
+    ticket = load("ticket") if backend == "emulator" else pc_load("use_ticket_pc_20261106")
+    disabled = cv2.cvtColor(cv2.cvtColor(ticket, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    probe = MoonlightStateMachine(resolve_template_dir(TEMPLATES, backend))
+    action = probe.next_action(disabled)
+    assert action is not None and action.name == "cancel-ticket"
+    probe = MoonlightStateMachine(resolve_template_dir(TEMPLATES, backend))
+    runtime = FakeRuntime([ticket, ticket, disabled], step=1.0)
+    runner = MoonlightRunner(probe, runtime, sleep=lambda _: None, poll_seconds=0)
+
+    with pytest.raises(PurchaseReceiptUnclear, match="门票"):
+        runner.run()
+
+    assert [name for _, name in runtime.clicks] == ["accept-ticket"]
+
+
 def test_shared_pc_runner_releases_ticket_guard_when_story_lands(monkeypatch):
     ticket = pc_load("use_ticket_pc_20261106")
     story = pc_load("story_hud_pc_20261106")
@@ -1540,6 +1573,30 @@ def test_shared_pc_runner_releases_ticket_guard_when_story_lands(monkeypatch):
     assert runner.run(max_cycles=1) == 1
     assert [name for _, name in runtime.clicks].count("accept-ticket") == 1
     assert any(name.startswith("advance-story") for _, name in runtime.clicks)
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+def test_ticket_button_turning_gray_does_not_mark_tickets_exhausted_before_receipt(backend):
+    import cv2
+
+    if backend == "pc":
+        ticket, story = pc_load("use_ticket_pc_20261106"), pc_load("story_hud_pc_20261106")
+    else:
+        ticket, story = load("ticket"), load("story")
+    disabled = cv2.cvtColor(cv2.cvtColor(ticket, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+
+    def frames():
+        yield from (ticket, ticket, disabled, disabled, story, story)
+        yield from _script("episode_reward", "reward_popup", "episode_claimed")
+
+    probe = MoonlightStateMachine(resolve_template_dir(TEMPLATES, backend))
+    runtime = FakeRuntime(frames(), step=1.0)
+    runner = MoonlightRunner(probe, runtime, sleep=lambda _: None, poll_seconds=0)
+
+    assert runner.run(max_cycles=1) == 1
+    assert [name for _, name in runtime.clicks].count("accept-ticket") == 1
+    assert "cancel-ticket" not in [name for _, name in runtime.clicks]
+    assert not probe._tickets_exhausted
 
 
 

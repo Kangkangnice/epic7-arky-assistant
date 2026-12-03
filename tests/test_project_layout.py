@@ -209,6 +209,9 @@ class ProjectLayoutTests(unittest.TestCase):
             # 从模式选择进竞技场直接落在这里 ⇒ 没有对手列表锚点 ⇒ 导航只等
             # 3 分钟后报「进入竞技场失败」。正例帧供导航回切测试与枢纽锚点审计用。
             "arena_other_tab_live_20261124.png",
+            "npc_ranked_list_pc_live_20261203.png",
+            "weekly_rank_choice_pc_live_20261203.png",
+            "weekly_rank_choice_selected_pc_live_20261203.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_arena"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
@@ -277,6 +280,7 @@ class ProjectLayoutTests(unittest.TestCase):
             # 认不出 ⇒ 双锚点整页返回 None ⇒ 战斗阶段空等 20 秒后「安全停止」。
             # 修法是 `templates/story/pc/battle_guide_{title,dont_show}.png`。
             "battle_guide_warning_pc_live_20261107.png",
+            "story_team_stage_five_pc_live_20261203.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_story"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
@@ -341,6 +345,7 @@ class ProjectLayoutTests(unittest.TestCase):
             "stamina_popup.png",
             "battle_result.png",
             "level_reward.png",
+            "level_reward_pc_live_20261203.png",
             # 2026-09-22 用户实测发现「每天第一次进骑士团」会先弹签到达成度奖励弹窗。
             # 两张一组：弹窗帧（盖住骑士团主页）+ 点掉后的骑士团主页。
             # 关键实测：弹窗把底页的 worldboss_entry 从 0.9890 压到 0.4477，

@@ -10,13 +10,16 @@ import numpy as np
 from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
+    MATCH_MODE_SMOOTH,
     MATCH_MODE_WHITE_MASK,
     Match,
+    find_best_template,
     load_template,
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
     StableObservation,
     left_page,
@@ -35,14 +38,17 @@ from auto_game_unified.games.epic7.activity_column import (
     ACTIVITY_SCROLL_X,
 )
 from auto_game_unified.games.epic7.evidence.arena import THRESHOLDS as ARENA_THRESHOLDS
+from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
+    SharedNoticeCloseUnconfirmed,
     find_arena_rank_reward_close,
     find_friendship_points_popup_close,
     find_gift_support_close,
     find_knights_signin_close,
     find_knights_weekly_reward_close,
+    find_season_commission_close,
     find_worldboss_support_reward_close,
 )
 from auto_game_unified.games.epic7.home_return import (
@@ -87,7 +93,11 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    confirm_text_template,
+    corroborate_text_candidate,
+    find_exact_text,
+)
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
@@ -416,6 +426,7 @@ class NavigationTemplates:
     # 宠物小屋左上「宠物小屋」标题，给 observe() 认「现在是宠物小屋」。
     # 复用 templates/pet_adoption/house_title.png（不另存第二份）。
     pet_house_page_title: np.ndarray
+    pet_house_adopt_button: np.ndarray
     # 快捷菜单第 3 行第 3 列「钢铁工坊」入口（铁砧图标 + 四字标签，2026-11-17）。
     # ⚠️ 裁了图标**和**文字：同排左侧是「宠物小屋」、上方是「招募」，
     # 只要图标本体时与那两格的相似度都超过 0.80。
@@ -783,7 +794,10 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(navigation / "pet_house_entry_text_white.png")
         ),
         pet_house_page_title=load_template(
-            str(template_root / "pet_adoption" / "house_title.png")
+            str(template_root / "pet_adoption" / HOUSE_TITLE.template_path)
+        ),
+        pet_house_adopt_button=load_template(
+            str(template_root / "pet_adoption" / HOUSE_ADOPT_BUTTON.template_path)
         ),
         craft_workshop_entry=load_template(
             str(navigation / "craft_workshop_entry.png")
@@ -998,8 +1012,7 @@ _ACTIVITY_ROW_FALLBACKS = {
 # 2026-11-01 实测（308 张夹具，真值 = 现行原样口径的判定结果）：
 #   * ``lobby_arena``：原样 0.794（阈 0.82 不过）→ 低通 0.858；翻转数 0
 #   * ``arena_ready``：原样 0.841（阈 0.88 不过）→ 低通 0.949；翻转数 0
-#   * ``lobby_battle``：**不开** —— 低通把它抬到 0.839，可「退出确认弹窗」被抬到
-#     0.843，比真机还高 ⇒ 开了等于放宽判定。它也不是必需品（判大厅是「或」的关系）。
+#   * ``lobby_battle`` 保持在名单之外。带 EVENT 角标的外观有单独的字样与位置验证。
 
 
 class Epic7Navigator:
@@ -1122,7 +1135,8 @@ class Epic7Navigator:
         # 原下沿切掉 3px，白字候选只能拿 0.119。放宽后原样分与落点不变（0.9993 @(1570,385)）。
         "pet_house_entry": (1540, 360, 160, 155),
         # 宠物小屋左上「宠物小屋」四字，避开返回箭头与会变的 FPS 数字。
-        "pet_house_page_title": (60, 45, 240, 100),
+        "pet_house_page_title": HOUSE_TITLE.region,
+        "pet_house_adopt_button": HOUSE_ADOPT_BUTTON.region,
         # 快捷菜单第 3 行第 3 列「钢铁工坊」。这一格上方是「招募」、左边是「骑士团」，
         # 所以区域纵向从 y=555 起、只罩一格。
         "craft_workshop_entry": (1750, 555, 130, 145),
@@ -1354,6 +1368,31 @@ class Epic7Navigator:
                         scale=match.scale,
                     )
                 return match
+        if name == "lobby_side_story":
+            region = (1680, 380, 250, 130)
+            template = self.templates.lobby_side_story
+            match = find_best_template(screen, template, region, REFERENCE_SIZE)
+            if match is not None and match.score >= 0.77:
+                return corroborate_text_candidate(screen, template, region, "支线故事", REFERENCE_SIZE, match)
+        if name == "lobby_battle":
+            match = find_best_template(
+                screen, self.templates.lobby_battle, (1750, 517, 145, 56),
+                REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH,
+            )
+            if match is not None and match.score >= threshold:
+                badge = find_exact_text(screen, (1750, 465, 130, 54), "EVENT", REFERENCE_SIZE)
+                if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * screen.shape[1] / REFERENCE_SIZE[0]:
+                    return match
+        if name == "lobby_sanctuary":
+            return confirm_text_template(
+                screen, self.templates.lobby_sanctuary, (18, 300, 145, 90), "圣域", REFERENCE_SIZE,
+            )
+        if name == "battle_general_tab" and (
+            self._locate(screen, "expedition_battle_title") is not None
+            and self._locate(screen, "expedition_season_active") is not None
+            and self._locate(screen, "battle_general_active") is None
+        ):
+            return find_exact_text(screen, (145, 210, 115, 45), "一般", REFERENCE_SIZE)
         return None
 
     def _click_offset(self, anchor: str) -> tuple[int, int]:
@@ -1528,12 +1567,16 @@ class Epic7Navigator:
         if achievement_title is not None:
             return PageObservation("achievement", achievement_title.score)
 
-        # 宠物小屋（2026-11-15）。排在快捷菜单之后：菜单开着时两个入口图标
-        # 就是身份。这一页标题是「宠物小屋」四字，与「宠物商店」形近但
-        # 实测互相只有 0.6472，0.80 门槛不会串。
-        pet_house_title = self._locate(screen, "pet_house_page_title")
+        # 快捷菜单优先；小屋标题与前景的领养按钮同时可见才确认到达。
+        pet_house_title = read_profile_atom(
+            screen, HOUSE_TITLE, self.templates.pet_house_page_title,
+        ).candidate
         if pet_house_title is not None:
-            return PageObservation("pet_house", pet_house_title.score)
+            adopt = read_profile_atom(
+                screen, HOUSE_ADOPT_BUTTON, self.templates.pet_house_adopt_button,
+            ).candidate
+            if adopt is not None:
+                return PageObservation("pet_house", pet_house_title.score)
 
         # 钢铁工坊·制作装备页（2026-11-17）。判据是左侧竖排第 1 格的蓝底高亮态：
         # 左上「钢铁工坊」标题在工坊所有子页都有，区分不了制作 / 强化 / 提炼。
@@ -1604,6 +1647,8 @@ class Epic7Navigator:
             key=lambda match: match.score,
             default=None,
         )
+        if lobby_story and lobby_secondary is None:
+            lobby_secondary = self._locate(screen, "lobby_side_story")
         if lobby_story and lobby_secondary:
             return PageObservation(
                 "lobby", min(lobby_story.score, lobby_secondary.score)
@@ -1769,6 +1814,11 @@ class Epic7Navigator:
         fodder_side_story = self._locate(screen, "side_story_special_book")
         if fodder_side_story:
             return PageObservation("fodder_side_story", fodder_side_story.score)
+        side_title = find_exact_text(screen, (85, 60, 220, 72), "支线故事", REFERENCE_SIZE)
+        if side_title:
+            theater = find_exact_text(screen, (1645, 565, 275, 80), "月光剧场", REFERENCE_SIZE)
+            if theater:
+                return PageObservation("fodder_side_story", min(side_title.score, theater.score))
 
         # 装备子页判据。模板缺失的情况已在构造期由 ``_assert_anchor_templates``
         # 拦下，此处不必再判 None（再判一次就是又一次静默降级）。
@@ -2115,6 +2165,7 @@ class Epic7Navigator:
         retry_reason = f"导航重试 {action}"
         # 「扫完仍找不到 ⇒ 先退一层再试」只做一次（见下面的分支）。
         backed_off = False
+        commission_close_at: float | None = None
         for attempt in range(1, 5):
             threshold = 0.80 if anchor == "lobby_story" else 0.82
             if fixed_point is not None:                # ⚠️ **固定坐标点击**：按钮上有会动的元素时，模板定位跨天必然掉出阈
@@ -2265,6 +2316,17 @@ class Epic7Navigator:
             for _ in range(self.transition_frames):
                 screen, observation = self._capture()
                 is_stable = stable.update(observation.name)
+                if is_stable and "season_menu" in targets and observation.name in ("unknown", "season_menu"):
+                    notice = find_season_commission_close(screen)
+                    if notice is not None:
+                        if commission_close_at is None:
+                            self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
+                            commission_close_at = self.now()
+                        elif self.now() - commission_close_at >= self._CLICK_VERIFY_SECONDS:
+                            raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
+                        stable.reset()
+                        self.sleep(self.poll_seconds)
+                        continue
                 if is_stable and self._dismiss_global_popup(screen, observation):
                     stable.reset()
                     self.sleep(1.0)

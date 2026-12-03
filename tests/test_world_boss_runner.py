@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
-from auto_game_unified.core.matcher import find_best_template
+from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.world_boss import (
@@ -38,6 +38,7 @@ from auto_game_unified.games.epic7.world_boss import (
     WorldBossRunner,
     WorldBossState,
     WorldBossStateMachine,
+    build_world_boss_templates,
     find_world_boss_skip,
     find_weekly_chest,
     load_select_team_digits,
@@ -68,9 +69,37 @@ def blank() -> np.ndarray:
     return np.zeros((1132, 1982, 3), dtype=np.uint8)
 
 
+def test_current_level_reward_is_a_battle_result_and_can_open_chests():
+    screen = fixture("level_reward_pc_live_20261203")
+    for backend in ("emulator", "pc"):
+        with matching_backend(backend):
+            machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
+            assert machine.observe_battle(screen, None).result_visible
+            assert machine.observe_page(screen) is WorldBossState.LEVEL_REWARD
+            action = machine.next_action(screen)
+            assert action is not None and action.name == "open-all-chests"
+            assert abs(action.point[0] - 960) <= 5
+            assert abs(action.point[1] - 993) <= 5
+
+            hidden_title = screen.copy()
+            hidden_title[175:335, 720:1285] = 0
+            assert machine.observe_page(hidden_title) is not WorldBossState.LEVEL_REWARD
+
+
 def darkened(image: np.ndarray, scale: float) -> np.ndarray:
     """模拟页面淡入：整幅按比例压暗（真实淡入就是往黑里混合）。"""
     return np.clip(image.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+
+
+def test_current_level_reward_rejects_dim_or_displaced_action():
+    screen = fixture("level_reward_pc_live_20261203")
+    displaced = screen.copy()
+    displaced[910:1040, 750:1180] = 0
+    displaced[850:980, 750:1180] = screen[910:1040, 750:1180]
+    with matching_backend("pc"):
+        machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
+        assert machine.observe_page(displaced) is not WorldBossState.LEVEL_REWARD
+        assert machine.observe_page(darkened(screen, 0.15)) is not WorldBossState.LEVEL_REWARD
 
 
 class WorldBossCountTests(unittest.TestCase):

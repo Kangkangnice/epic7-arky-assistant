@@ -16,12 +16,14 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from subprocess import TimeoutExpired
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
 import numpy as np
 
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_SMOOTH,
     Match,
     scan_repeated_templates,
     find_template,
@@ -29,7 +31,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.visual_geometry import relative_value_ratio
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.knights_donation import (
     REFERENCE_SIZE,
@@ -44,7 +46,7 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     read_row_numbers,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -247,6 +249,7 @@ class KnightsDonationTemplates:
     tab_resource_support: np.ndarray
     tab_weekly_tasks: np.ndarray
     request_support_button: np.ndarray
+    request_owner: np.ndarray
     support_one_button: np.ndarray
     points_label: np.ndarray
     claim_button: np.ndarray
@@ -278,6 +281,7 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         tab_resource_support=load("tab_resource_support"),
         tab_weekly_tasks=load("tab_weekly_tasks"),
         request_support_button=load("request_support_button"),
+        request_owner=load("request_owner"),
         support_one_button=load("support_one_button"),
         points_label=load("points_label"),
         claim_button=load("claim_button"),
@@ -322,8 +326,9 @@ class KnightsDonationStateMachine:
         )
         self.state = initial_state
         self.completed_cycles = 0
-        # 「今天这一次请求支援已经发出去了」。每天只能请求一次 ⇒ 同一次运行里只做一次。
+        # 每天只能请求一次。发出后等待业务回执，再记为已完成。
         self.request_done = False
+        self.request_pending = False
         # 支援列表下滑次数账本（每支援成功一次清零）。
         self.support_scrolls = 0
         # ⚠️ 「这一格别再点了」的跳过表（记按钮中心的 y）。**两条来路共用**：
@@ -393,6 +398,10 @@ class KnightsDonationStateMachine:
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
         match = self._locate(screen, name)
+        if match is None and name in ("tab_resource_support", "tab_weekly_tasks"):
+            atom = self.templates.evidence.atom(name)
+            text = "资源支援" if name == "tab_resource_support" else "每周任务"
+            match = find_exact_text(screen, atom.region, text, atom.reference_size)
         if match is None:
             raise UnrecognizedScreen(
                 f"骑士团捐赠画面[{state_label(self.state)}]里找不到锚点 {name}；"
@@ -494,6 +503,19 @@ class KnightsDonationStateMachine:
         )
         if scan.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
+        if not scan.matches:
+            # PC 字形/底板的原图分数可能刚低于门槛。重用同一形状和同一门槛测平滑图。
+            scan = scan_repeated_templates(
+                screen,
+                self.templates.support_one_button,
+                atom.threshold,
+                region=atom.region,
+                reference_size=atom.reference_size,
+                min_gap=SUPPORT_PEAK_MIN_GAP,
+                mode=MATCH_MODE_SMOOTH,
+            )
+            if scan.rejection is not None:
+                raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
         return list(scan.matches)
 
     def _is_skipped(self, y: int) -> bool:
@@ -794,6 +816,8 @@ class KnightsDonationStateMachine:
         )
 
     def _at_request_popup(self, screen: np.ndarray):
+        if self.request_done:
+            return None
         if self._locate(screen, "flower_cell_selected") is None:
             flower = self._required(screen, "flower_cell")
             return self._action(
@@ -804,17 +828,14 @@ class KnightsDonationStateMachine:
                 reason="在弹窗里选「下级精灵之花」（每天固定选它，永远不会缺）",
             )
         confirm = self._required(screen, "popup_confirm")
-        self.request_done = True
+        self.request_pending = True
         return self._action(
             "confirm-request",
             point=confirm.center,
             source_page=state_label(KnightsDonationState.REQUEST_POPUP),
-            # 正常关窗回资源支援页；万一游戏顺手弹了「获得奖励」，也算合法落点。
-            target_pages=(
-                state_label(KnightsDonationState.RESOURCE_SUPPORT),
-                state_label(KnightsDonationState.REWARD_POPUP),
-            ),
+            target_pages=(state_label(KnightsDonationState.RESOURCE_SUPPORT),),
             reason="弹窗底部「请求支援」，发出即消耗今天的唯一一次额度",
+            irreversible=True,
         )
 
     def _at_reward_popup(self, screen: np.ndarray):
@@ -884,6 +905,16 @@ class KnightsDonationStateMachine:
             raise UnrecognizedScreen(
                 f"骑士团捐赠画面[{state_label(self.state)}]未识别"
             )
+        if self.request_pending:
+            if (
+                page != KnightsDonationState.RESOURCE_SUPPORT
+                or self._request_button_still_alive(screen)
+                or self._locate(screen, "request_owner") is None
+            ):
+                self._confirmed_page = ""
+                return None
+            self.request_pending = False
+            self.request_done = True
         self.state = page
         # 「视觉确认我现在站在哪一页」——每帧重写一次（理由见 _confirm_page 的 docstring）。
         self._confirm_page(state_label(page))
@@ -908,6 +939,7 @@ class KnightsDonationStateMachine:
             self.state,
             self.completed_cycles,
             self.request_done,
+            self.request_pending,
             self.support_scrolls,
             self.finish_reason,
             self._confirmed_page,
@@ -926,6 +958,7 @@ class KnightsDonationStateMachine:
                 self.state,
                 self.completed_cycles,
                 self.request_done,
+                self.request_pending,
                 self.support_scrolls,
                 self.finish_reason,
                 self._confirmed_page,
@@ -967,7 +1000,6 @@ class KnightsDonationRunner(ModeRunnerBase):
     _SHORT_RETRY_ACTIONS = frozenset(
         {
             "select-flower",
-            "confirm-request",
             "support-one",
             "confirm-support",
             "claim-milestone",
@@ -1012,6 +1044,18 @@ class KnightsDonationRunner(ModeRunnerBase):
 
     def _state_label(self, state: KnightsDonationState) -> str:
         return state_label(state)
+
+    def run(self, max_cycles: Optional[int] = None) -> int:
+        try:
+            return super().run(max_cycles)
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except (RuntimeError, TimeoutExpired) as error:
+            if self.machine.request_pending:
+                raise PurchaseReceiptUnclear(
+                    f"骑士团请求支援已提交，回执未明，保留现场核对；{error}"
+                ) from error
+            raise
 
     def _action_retry_seconds(self, action_name: str) -> float:
         if action_name in self._SHORT_RETRY_ACTIONS:

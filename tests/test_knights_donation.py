@@ -64,12 +64,14 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     HOLDINGS_DX,
     HOLDINGS_DY,
 )
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "knights_donation"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation"
+PC_FIXTURES = FIXTURES.with_name("epic7_knights_donation_pc")
 
 GH_DOT = "guild_home_with_dot"
 GH_BARE = "guild_home_no_dot"
@@ -167,6 +169,10 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     # 下滑后的帧上绿色按钮已经变灰 ⇒ 它属于 must_not（状态机因此才会去下滑）；
     # 两按钮那张上必须能认出**至少一个**（多按钮的情形另有用例专门测）。
+    "request_owner": (
+        (SUP, SUP_TWO, SUP_SHORT, SUP_FULL),
+        (GH_DOT, GH_BARE, SUP_SCROLLED, WK_OK, WK_DONE, WK_1500, POP, POP_SEL, SCONF, REWARD),
+    ),
     "support_one_button": (
         (SUP, SUP_TWO, SUP_FULL, SUP_SHORT),
         (GH_DOT, GH_BARE, SUP_SCROLLED, WK_OK, WK_DONE, WK_1500, POP, POP_SEL, SCONF, REWARD),
@@ -215,14 +221,14 @@ EXPECTATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
-def screen(name: str) -> np.ndarray:
+def screen(name: str, *, directory: Path = FIXTURES) -> np.ndarray:
     """夹具按 RGB 读入。
 
     ⚠️ 必须与 ``core.matcher.load_template`` 同口径 —— 它内部做了 BGR→RGB。
     探针里漏了这一步会拿到**假分数**（实测把页签从 1.0000 压到 0.8195，
     与真实值刚好撞上，极易误判）。
     """
-    bgr = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
+    bgr = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到夹具 {name}"
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -347,7 +353,7 @@ class KnightsDonationEvidenceTests(unittest.TestCase):
         profile = build_knights_donation_evidence(TEMPLATES)
 
         self.assertEqual([], validate_profile(profile, TEMPLATES))
-        self.assertEqual(15, len(profile.atoms))
+        self.assertEqual(16, len(profile.atoms))
         self.assertEqual(7, len(profile.pages))
         for atom in profile.atoms.values():
             self.assertEqual(REFERENCE_SIZE, atom.reference_size)
@@ -1130,6 +1136,10 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertIn(
             state_label(KnightsDonationState.RESOURCE_SUPPORT), confirm.target_pages
         )
+        self.assertTrue(subject.request_pending)
+        self.assertFalse(subject.request_done)
+        self.assertIsNone(subject.next_action(screen(POP_SEL)))
+        subject.next_action(screen(SUP_TWO))
         self.assertTrue(subject.request_done)
 
     def test_reward_popup_is_dismissed_below_its_title_and_resets_the_ledger(self):
@@ -1390,6 +1400,56 @@ class _Clock:
 
 
 class KnightsDonationRunnerTests(unittest.TestCase):
+    def test_pc_request_receipt_resumes_support_after_one_submission(self):
+        receipt = screen("request_receipt_pc_live_20261203", directory=PC_FIXTURES)
+        frames = [screen(POP_SEL), receipt, screen(REWARD), screen(WK_DONE)]
+        clock = _Clock(frames, hold={0: 14, 1: 3, 2: 3})
+        runtime = _PairRecordingRuntime(
+            clock.capture, lambda point: None, emit=lambda line: None,
+            monotonic=lambda: clock.now,
+        )
+        subject = KnightsDonationStateMachine(resolve_template_dir(TEMPLATES, "pc"))
+        runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
+
+        self.assertEqual(1, runner.run(max_cycles=1))
+        self.assertEqual(
+            ["confirm-request", "support-one", "dismiss-reward"], runtime.actions,
+        )
+        point = runtime.pairs[1][1]
+        self.assertTrue(inside(point, (1545, 705, 265, 80)), runtime.pairs)
+        self.assertTrue(subject.request_done)
+
+    def test_request_receipt_unclear_preserves_the_page_without_resubmitting(self):
+        from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+
+        receipt = screen("request_receipt_pc_live_20261203", directory=PC_FIXTURES)
+        # 灰按钮仍在，但此帧没有新出现的「本人」请求行。
+        receipt[323:371, 1635:1723] = receipt[323:371, 1558:1646].copy()
+        frames = [screen(POP_SEL), screen(SUP), receipt]
+        clock = _Clock(frames, hold={0: 14, 1: 3})
+        subject = KnightsDonationStateMachine(resolve_template_dir(TEMPLATES, "pc"))
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = _RecordingRuntime(
+                clock.capture, lambda point: None, emit=lambda line: None,
+                monotonic=lambda: clock.now, diagnostic_dir=Path(workspace),
+            )
+            runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
+            with self.assertRaises(PurchaseReceiptUnclear):
+                runner.run(max_cycles=1)
+            self.assertTrue(list(Path(workspace).glob("*timeout*")))
+        self.assertEqual(["confirm-request"], runtime.actions)
+        self.assertFalse(subject.request_done)
+
+    def test_pc_weekly_tab_uses_the_visible_label_when_support_is_closed(self):
+        receipt = screen("request_receipt_pc_live_20261203", directory=PC_FIXTURES)
+        subject = KnightsDonationStateMachine(resolve_template_dir(TEMPLATES, "pc"))
+        subject.support_closed = True
+
+        action = subject.next_action(receipt)
+
+        self.assertEqual("open-weekly-tab", action.name)
+        self.assertTrue(inside(action.point, (177, 468, 112, 36)))
+
     def test_the_transition_contract_switch_is_on(self):
         """新路线准入：本路线是第一条打开机器强制的。"""
         runner = KnightsDonationRunner(
@@ -1437,7 +1497,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             screen(SUP),  # 资源支援 → request-support
             screen(POP),  # 弹窗未选 → select-flower
             screen(POP_SEL),  # 选中了 → confirm-request
-            screen(SUP),  # 回头支援别人 → support-one
+            screen(SUP_TWO),  # 请求按钮已灰并出现本人行 → support-one
             screen(SCONF),  # 先弹「支援资源」确认框 → confirm-support
             screen(REWARD),  # 获得奖励 → dismiss-reward
             screen(WK_OK),  # 每周任务有档位 → claim-milestone

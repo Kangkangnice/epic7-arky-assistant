@@ -25,6 +25,27 @@ def fixture(name: str) -> np.ndarray:
 
 
 class StoryRunnerTests(unittest.TestCase):
+    def test_results_confirmation_can_finish_directly_at_a_story_stage(self):
+        results = fixture("results")
+        next_story_stage = fixture("story_watch_ready_live_20260810")
+        screens = iter([results, results, next_story_stage, next_story_stage])
+        clicks = []
+        logs = []
+        machine = StoryStateMachine(
+            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_RESULTS,
+        )
+        runner = StoryRunner(
+            machine, Runtime(lambda: next(screens), clicks.append, emit=logs.append),
+            sleep=lambda _: None,
+        )
+
+        self.assertEqual(1, runner.run(max_cycles=1))
+        self.assertEqual(1, len(clicks))
+        self.assertTrue(any(
+            "完成=results_confirm" in line and "目标页面=剧情关卡入口" in line
+            for line in logs
+        ), logs)
+
     def test_committed_battle_returns_control_to_results_state(self):
         machine = MagicMock()
         machine.state = StoryState.WAIT_BATTLE

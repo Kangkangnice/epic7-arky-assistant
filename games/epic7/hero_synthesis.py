@@ -607,6 +607,18 @@ class HeroSynthStateMachine(HeroVisionMixin):
         offset = self._BACK_OFFSET
         return (back.center[0] + offset[0], back.center[1] + offset[1])
 
+    def _imprint_escape_back(
+        self, screen: np.ndarray, green_button_present: bool
+    ) -> Optional[tuple[int, int]]:
+        if (
+            green_button_present
+            or self._find_up_card(screen) is not None
+            or self._find_visible_material_card(screen) is not None
+            or self._hero_list_ready(screen)
+        ):
+            return None
+        return self._back_point(screen)
+
     # ---- 遍历决策 ----
 
     def _detail_fingerprint(self, screen: np.ndarray) -> str:
@@ -766,6 +778,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
     def next_action(self, screen: np.ndarray) -> Optional[HeroAction]:
         self._last_screen = screen
         self._confirmed_page = ""
+        previous_escape_observations = self._imprint_escape_observations
+        self._imprint_escape_observations = 0
         # 1. SSS 材料风险提示层必须先关闭，不能点击覆盖层下的按钮。
         warning_close = self._sss_material_warning_close(screen)
         if warning_close is not None:
@@ -1039,7 +1053,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 if back is None:
                     return None
                 self._confirm_page("刻印加材料")
-                self._imprint_escape_observations = 0
                 self._imprint_add_no_progress = 0
                 return self._simulator_transition_action(
                     "back_to_list",
@@ -1059,33 +1072,23 @@ class HeroSynthStateMachine(HeroVisionMixin):
             #      「伊利欧斯之力 3/1」，**不是**代码支持的 6 槽刻印页）；
             #   ② 刻印已满时点材料，右侧列表与绿按钮会**短暂消失**。
             # 连续确认若干次后就返回英雄列表换下一个 —— 这一页有返回箭头（实测 (30,92)）。
-            if (
-                not green_button_present
-                and self._find_up_card(screen) is None
-                and self._find_visible_material_card(screen) is None
-            ):
-                self._imprint_escape_observations += 1
-                if (
-                    self._imprint_escape_observations
-                    >= self._IMPRINT_ESCAPE_OBSERVATIONS
-                ):
-                    back = self._back_point(screen)
-                    if back is not None:
-                        self._imprint_escape_observations = 0
-                        return self._simulator_transition_action(
-                            "back_to_list",
-                            back,
-                            source_page="刻印加材料",
-                            target_pages=("英雄列表",),
-                            reason=(
-                                "刻印页既不能加料也不能合成"
-                                "（连续确认 "
-                                f"{self._IMPRINT_ESCAPE_OBSERVATIONS} 次），"
-                                "返回英雄列表换下一个"
-                            ),
-                        )
-            else:
-                self._imprint_escape_observations = 0
+            back = self._imprint_escape_back(screen, green_button_present)
+            if back is not None:
+                self._imprint_escape_observations = previous_escape_observations + 1
+                if self._imprint_escape_observations >= self._IMPRINT_ESCAPE_OBSERVATIONS:
+                    self._imprint_escape_observations = 0
+                    return self._simulator_transition_action(
+                        "back_to_list",
+                        back,
+                        source_page="刻印加材料",
+                        target_pages=("英雄列表",),
+                        reason=(
+                            "刻印页既不能加料也不能合成"
+                            "（连续确认 "
+                            f"{self._IMPRINT_ESCAPE_OBSERVATIONS} 次），"
+                            "返回英雄列表换下一个"
+                        ),
+                    )
             self._imprint_empty_observations = 0
             return None
         if (
@@ -1484,6 +1487,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._active_card_observation,
             self._transmit_reward_confirmed,
             self._imprint_empty_observations,
+            self._imprint_escape_observations,
             self._list_end_observations,
             self._list_end_fingerprint,
             self._current_card_observation,
@@ -1509,6 +1513,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self._active_card_observation,
                 self._transmit_reward_confirmed,
                 self._imprint_empty_observations,
+                self._imprint_escape_observations,
                 self._list_end_observations,
                 self._list_end_fingerprint,
                 self._current_card_observation,
@@ -1586,6 +1591,21 @@ class HeroSynthRunner(ModeRunnerBase):
         render = screen[52:] if screen.shape[:2] == (1132, 1982) else screen
         gray = cv2.cvtColor(render, cv2.COLOR_RGB2GRAY)
         return float(gray.mean()) <= 8.0 and float((gray <= 12).mean()) >= 0.985
+
+    def _capture_frame(self) -> np.ndarray:
+        screen = super()._capture_frame()
+        machine = self.machine
+        # 即使新画面没有通过动作的两帧门槛，也能中断已有的返回证据。
+        if machine._imprint_escape_observations and (
+            self._is_black_screen(screen)
+            or machine._imprint_escape_back(screen, machine._green_button_present(screen)) is None
+            or machine._sss_material_warning_close(screen) is not None
+            or machine._imprint_result_present(screen)
+            or machine._confirm_button(screen) is not None
+            or machine._auto_select_visible(screen)
+        ):
+            machine._imprint_escape_observations = 0
+        return screen
 
     def _state_label(self, state: HeroSynthState) -> str:
         return state_label(state)

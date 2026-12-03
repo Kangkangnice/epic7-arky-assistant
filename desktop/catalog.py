@@ -7,7 +7,7 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.1.2"
+PRODUCT_VERSION = "0.1.3"
 
 # ── 「每日任务」面板里的四个分组（2026-10-18「按需」单独成组；2026-11-30「活动」改名「单独」）──
 #
@@ -100,7 +100,7 @@ BACKENDS: tuple[str, str] = ("emulator", "pc")
 STARTUP_ORDER_HINT = "启动模拟器并进入游戏大厅，确认分辨率为 1920 × 1080（横屏）后检测环境。"
 STARTUP_HINTS: dict[str, str] = {
     "emulator": STARTUP_ORDER_HINT,
-    "pc": "启动 PC 客户端并进入游戏大厅后检测环境。",
+    "pc": "PC 客户端仅支持窗口模式。关闭游戏内全屏，进入大厅后检测环境。",
 }
 BACKEND_LABELS: dict[str, str] = {
     "emulator": "安卓模拟器",

@@ -1907,6 +1907,34 @@ def test_weekly_rank_select_popup_points_at_the_diamond_card_first():
     assert 620 <= match.center[1] <= 655, match.center
 
 
+def test_current_weekly_rank_popup_respects_reward_preference_before_claim():
+    popup = _arena_screen("weekly_rank_choice_pc_live_20261203.png")
+    selected = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
+    templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+
+    assert find_weekly_rank_select_action(popup, templates)[1] == "select-weekly-rank-diamond"
+    assert find_weekly_rank_select_action(popup, templates, reward="mystic")[1] == "select-weekly-rank-mystic"
+    assert find_weekly_rank_select_action(selected, templates)[1] == "claim-weekly-rank-select"
+    assert find_weekly_rank_select_action(selected, templates, reward="mystic")[1] == "select-weekly-rank-mystic"
+
+
+def test_current_weekly_rank_popup_submits_claim_only_once_when_receipt_stalls():
+    popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
+    clicks = []
+    clock = FakeClock()
+    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now, emit=lambda _: None)
+    runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+        sleep=clock.sleep, now=clock.now, poll_seconds=0.1,
+        retry_interval_seconds=0.0, failure_seconds=0.45,
+    ))
+
+    with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="已提交一次"):
+        runtime.capture()
+    assert len(clicks) == 1
+
+
 def test_weekly_rank_select_popup_can_be_switched_to_the_mystic_card():
     """2026-11-16 用户要求：周结算奖励可选，改选神秘书签时点右侧那张卡。
 

@@ -102,7 +102,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
 )
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
@@ -171,6 +171,7 @@ _PAGE_STATES = (
 #: ⚠️ 这个值是「等多久」，不是「点几次」：期间**一个动作都不发**（返回 None），
 #: 只让主循环下一帧再看一眼 —— 所以它不会撞「同名动作 4 次判死」那本账。
 REWARD_GRACE_SECONDS = 8.0
+_TICKET_RECEIPT_STATES = (MoonlightState.GUIDE, MoonlightState.STORY, MoonlightState.BATTLE)
 
 
 @dataclass(frozen=True)
@@ -314,6 +315,7 @@ class MoonlightStateMachine:
         # 一次 500,000 金币的购买框。它**绝不拦有 Free 的剧场**：券花光了，剩下的
         # 免费额度照样要打完（2026-11-06 用户明确要求）。
         self._tickets_exhausted = False
+        self._ticket_submitted_at: float | None = None
         # 「往左归位」做了没有。从入口进列表页时置 False（见 ``_at_entry``），
         # 归位到最左端后置 True，此后一张列表页只在「往右扫」这一条路上决策。
         self._sweep_left_done = True
@@ -362,6 +364,10 @@ class MoonlightStateMachine:
             return confirm_text_template(
                 screen, template, region, "使用剧场门票", atom.reference_size,
             )
+        if name == "purchase_title" and match is None:
+            title = find_exact_text(screen, region, "购买剧场门票", atom.reference_size)
+            if title is not None and self._locate(screen, "purchase_cancel") is not None:
+                return title
         return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
@@ -1110,12 +1116,7 @@ class MoonlightStateMachine:
                 "accept-ticket",
                 point=confirm.center,
                 source_page=state_label(MoonlightState.USE_TICKET),
-                target_pages=(
-                    state_label(MoonlightState.GUIDE),
-                    state_label(MoonlightState.STORY),
-                    # 保险项：没有观览指南的关（纯战斗关）会直接进战斗。
-                    state_label(MoonlightState.BATTLE),
-                ),
+                target_pages=tuple(state_label(page) for page in _TICKET_RECEIPT_STATES),
                 reason="本集免费额度已用完，用户拍板花掉一张剧场门票继续观览",
             )
         return self._cancel_ticket(screen)
@@ -1168,6 +1169,9 @@ class MoonlightStateMachine:
 
     def next_action(self, screen: np.ndarray) -> Optional[MoonlightAction]:
         page = self.observe_page(screen)
+        if self._ticket_submitted_at is not None and page not in _TICKET_RECEIPT_STATES:
+            # 提交后的灰按钮仍可能是转场帧，不能提前取消或登记门票耗尽。
+            return None
         if page is None:
             # 认不出 = 正在转场。不出动作、不猜坐标，让主循环等下一帧。
             return None
@@ -1363,15 +1367,13 @@ class MoonlightRunner(ModeRunnerBase):
             now=self.now,
             sleep=sleep,
         )
-        self._ticket_submitted_at: float | None = None
-
     def _perform_action(self, action: MoonlightAction) -> None:
         # 2026-12-02：一次性提交与「回执未明就停」原来只挂在 PC 上 —— 等于模拟器
         # 连点两次也没人拦。这条是事务账，不该按平台分叉；两端夹具都过。
         if action.name == "accept-ticket":
-            if self._ticket_submitted_at is not None:
+            if self.machine._ticket_submitted_at is not None:
                 raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始，停止等待核对")
-            self._ticket_submitted_at = self.now()
+            self.machine._ticket_submitted_at = self.now()
             # 票已提交 ⇒ 关掉守卫的「未知弹窗」兜底。这段窗口里点掉任何一层都可能
             # 把「票已花掉、但没进观览」掩盖成「正常推进」；宁可让 ``_capture_frame``
             # 的超时保护抛 ``PurchaseReceiptUnclear`` 交给人工对账（2026-11-30）。
@@ -1385,7 +1387,7 @@ class MoonlightRunner(ModeRunnerBase):
     def _transition_completed(self, previous_action, current_action, confirmed_page) -> bool:
         completed = super()._transition_completed(previous_action, current_action, confirmed_page)
         if completed and previous_action.name == "accept-ticket":
-            self._ticket_submitted_at = None
+            self.machine._ticket_submitted_at = None
             note = getattr(self.runtime, "note_unknown_popup_allowed", None)
             if callable(note):
                 note(True)
@@ -1397,12 +1399,13 @@ class MoonlightRunner(ModeRunnerBase):
         except (ManualStop, PurchaseReceiptUnclear):
             raise
         except Exception as error:
-            if self._ticket_submitted_at is not None:
+            if self.machine._ticket_submitted_at is not None:
                 raise PurchaseReceiptUnclear("剧场门票使用已提交，观览回执未明") from error
             raise
+        submitted_at = self.machine._ticket_submitted_at
         if (
-            self._ticket_submitted_at is not None
-            and self.now() - self._ticket_submitted_at >= self._timeout_for(MoonlightState.USE_TICKET)
+            submitted_at is not None
+            and self.now() - submitted_at >= self._timeout_for(MoonlightState.USE_TICKET)
         ):
             raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始")
         return screen
@@ -1487,7 +1490,7 @@ class MoonlightRunner(ModeRunnerBase):
         ⚠️ 只处理**正常收尾**。异常退出走 ``main`` 那条路，那里拿不到本路线的
         状态机，管不了这件事（那一侧靠 ``_try_return_home_after_failure`` 吞异常）。
         """
-        if self._ticket_submitted_at is not None:
+        if self.machine._ticket_submitted_at is not None:
             raise PurchaseReceiptUnclear("剧场门票使用已提交，收尾前仍未确认观览开始")
         try:
             self._leave_story_before_home()

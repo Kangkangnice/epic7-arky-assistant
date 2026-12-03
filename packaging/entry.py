@@ -44,8 +44,7 @@ def _self_check() -> int:
     from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
     from auto_game_unified.games.epic7.template_paths import forbidden_production_resources
 
-    # ⚠️ 这里**不许** import 界面模块来借一个常量：界面已经换成 Qt，导入它会
-    # 把 PySide6 一起拉起来（慢，而且自检失败时会淹没真正的原因）。
+    # 模板根直接从包目录计算，Qt 运行库作为独立检查项报告。
     # 模板根就是包目录下的固定位置，和 desktop_qt/app.py 里的 TEMPLATE_ROOT 同一个算法。
     TEMPLATE_ROOT = package_root() / "games" / "epic7" / "templates"
 
@@ -76,6 +75,13 @@ def _self_check() -> int:
         record(True, "运行产物目录可写", str(data_dir))
     except OSError as error:
         record(False, "运行产物目录可写", f"{data_dir}：{error}")
+
+    try:
+        from PySide6.QtCore import qVersion
+
+        record(True, "Qt 运行库", qVersion())
+    except ImportError as error:
+        record(False, "Qt 运行库", str(error))
 
     if TEMPLATE_ROOT.is_dir():
         count = len(list(TEMPLATE_ROOT.rglob("*.png")))

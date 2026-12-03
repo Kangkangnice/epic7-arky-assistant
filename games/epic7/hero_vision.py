@@ -727,13 +727,20 @@ class HeroVisionMixin:
         于是 ``next_action`` 会跳过「先关奖励层」直接去点下面的东西。
         现在它们必需，缺了在构造期就被拦下。
         """
+        if not self._reward_strip_present(screen):
+            return False
         title = self._locate(screen, "transmit_reward_title")
         close = self._locate(screen, "transmit_reward_close")
-        return (
-            title is not None
-            and close is not None
-            and self._reward_strip_present(screen)
+        if title is not None and close is not None:
+            return True
+        # The Time Library reward uses different copy and a different close label.
+        description = find_exact_text(
+            screen, (660, 365, 690, 105), "通过时间图书馆传送英雄，并获得下列奖励。",
+            REFERENCE_SIZE,
         )
+        return description is not None and find_exact_text(
+            screen, (830, 798, 310, 100), "点击关闭", REFERENCE_SIZE,
+        ) is not None
 
     def _imprint_result_present(self, screen: np.ndarray) -> bool:
         """合成结果覆盖层是否出现。

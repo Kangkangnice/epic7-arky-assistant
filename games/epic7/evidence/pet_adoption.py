@@ -48,7 +48,13 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core.matcher import InvalidVisualMeasurement, Match, scan_repeated_templates
+from auto_game_unified.core.matcher import (
+    MATCH_MODE_SMOOTH,
+    MATCH_MODE_WHITE_MASK,
+    InvalidVisualMeasurement,
+    Match,
+    scan_repeated_templates,
+)
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
@@ -117,6 +123,24 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
+# 12-03 PC 帧的标题原样约 0.64，低通为 0.816；加载遮罩下低通仍有 0.809，
+# 因此必须同时看底部领养按钮的白字。两张完整小屋帧的按钮白掩膜为 0.893，
+# 加载帧为 0，领养弹窗最高 0.115。导航和业务页共用这两条判据。
+THRESHOLDS["house_title"] = 0.80
+THRESHOLDS["house_adopt_button"] = 0.85
+
+HOUSE_TITLE = AtomEvidence(
+    key="house_title", template_path="house_title.png", region=REGIONS["house_title"],
+    threshold=THRESHOLDS["house_title"], reference_size=REFERENCE_SIZE,
+    match_mode=MATCH_MODE_SMOOTH, visual_kind=VisualKind.TEXT,
+)
+HOUSE_ADOPT_BUTTON = AtomEvidence(
+    key="house_adopt_button", template_path="house_adopt_button.png",
+    region=REGIONS["house_adopt_button"], threshold=THRESHOLDS["house_adopt_button"],
+    reference_size=REFERENCE_SIZE, match_mode=MATCH_MODE_WHITE_MASK,
+    visual_kind=VisualKind.TEXT,
+)
+
 # 「点击关闭」是全局通用控件，跨页同形分数可到 0.9971。它只在
 # ``adopt_modal_title`` 已确认的弹窗里使用，靠页面判据排他，不靠自己排他。
 THRESHOLDS["adopt_modal_close"] = 0.80
@@ -167,7 +191,7 @@ _PAGES = (
         required=("shop_title",),
         forbidden=("shop_supplies_section", "confirm_title", "adopt_result_title", "adopt_modal_title"),
     ),
-    # 宠物小屋：标题 + 两颗底部按钮，避免与商店页串。
+    # 宠物小屋：标题 + 底部可见的白字「领养」，排除加载遮罩和商店页。
     PageEvidence(
         "pet_adoption.house",
         required=("house_title", "house_adopt_button"),
@@ -182,8 +206,9 @@ COOLDOWN_ROW_COUNT = 3
 
 
 def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
+    house_atoms = {atom.key: atom for atom in (HOUSE_TITLE, HOUSE_ADOPT_BUTTON)}
     atoms = {
-        key: AtomEvidence(
+        key: house_atoms[key] if key in house_atoms else AtomEvidence(
             key=key,
             template_path=relative_path,
             region=REGIONS[key],

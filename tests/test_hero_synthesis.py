@@ -65,6 +65,19 @@ def settled_next(m: HeroSynthStateMachine, screen):
     return m.next_action(screen)
 
 
+def test_transmit_reward_with_time_library_copy_closes_once_recognized():
+    path = FIXTURES.parent / "epic7_hero_pc" / "transmit_reward_pc_live_20261203.png"
+    screen = load_template(str(path))
+    m = machine()
+    m.state = HeroSynthState.TRANSMIT_CONFIRM
+    m.transmit_phase = TransmitPhase.CONFIRMING
+
+    action = settled_next(m, screen)
+    assert action is not None and action.name == "close_reward"
+
+    screen[365:470, 660:1350] = 0
+    assert not m._transmit_reward_present(screen)
+
 def imprint_one_remaining_after_add():
     """一张材料已入槽、右侧还剩一张 Up 的过渡画面。"""
     screen = fixture("imprint_up_cards_no_sss").copy()
@@ -1848,6 +1861,66 @@ class FilterDecisionTests(unittest.TestCase):
 
 
 class ImprintDecisionTests(unittest.TestCase):
+    def test_imprint_escape_preview_does_not_count_as_another_frame(self):
+        m = machine()
+        m.state = HeroSynthState.IMPRINT_ADD
+        screen = fixture("imprint_added")
+        waiting = np.zeros_like(screen)
+        waiting[:150, :125] = screen[:150, :125]
+        self.assertIsNotNone(m._back_point(waiting))
+
+        self.assertIsNone(m.next_action(waiting))
+        for _ in range(m._IMPRINT_ESCAPE_OBSERVATIONS):
+            self.assertIsNone(m.preview(waiting)[0])
+        self.assertIsNone(m.next_action(waiting))
+        action = m.next_action(waiting)
+        self.assertEqual("back_to_list", action.name)
+
+    def test_imprint_escape_evidence_must_be_consecutive(self):
+        m = machine()
+        m.state = HeroSynthState.IMPRINT_ADD
+        screen = fixture("imprint_added")
+        waiting = np.zeros_like(screen)
+        waiting[:150, :125] = screen[:150, :125]
+
+        for interruption in (np.zeros_like(screen), screen):
+            with self.subTest(back_visible=m._back_point(interruption) is not None):
+                self.assertIsNone(m.next_action(waiting))
+                self.assertIsNone(m.next_action(waiting))
+                m.next_action(interruption)
+                self.assertIsNone(m.next_action(waiting))
+                self.assertIsNone(m.next_action(waiting))
+                action = m.next_action(waiting)
+                self.assertEqual("back_to_list", action.name)
+
+    def test_single_unready_capture_interrupts_the_runner_escape_streak(self):
+        screen = fixture("imprint_added")
+        unready = np.full_like(screen, 30)
+        waiting = unready.copy()
+        waiting[:150, :125] = screen[:150, :125]
+        transmitting = waiting.copy()
+        x, y, w, h = machine()._region("auto_select_label")
+        transmitting[y:y + h, x:x + w] = fixture("transmit_confirm")[y:y + h, x:x + w]
+        self.assertTrue(machine()._auto_select_visible(transmitting))
+
+        for interruption in (unready, transmitting):
+            with self.subTest(transmit=interruption is transmitting):
+                m = machine()
+                m.state = HeroSynthState.IMPRINT_ADD
+                for _ in range(2):
+                    self.assertIsNone(m.next_action(waiting))
+
+                captures = iter([waiting, interruption, *([waiting] * 5)])
+                runner = HeroSynthRunner(m, Runtime(captures.__next__, lambda *_: None))
+                stable = StableObservation()
+                for _ in range(6):
+                    action = runner._stable_next_action_checked(runner._capture_frame(), stable)
+                    self.assertIn(action, (NOT_STABLE, None))
+                    if action is not NOT_STABLE:
+                        runner._reset_observation(stable)
+                action = runner._stable_next_action_checked(runner._capture_frame(), stable)
+                self.assertEqual("back_to_list", action.name)
+
     def test_imprint_loading_frame_waits_without_falling_back_to_list(self):
         m = machine()
         m.state = HeroSynthState.IMPRINT_ADD

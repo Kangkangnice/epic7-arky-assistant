@@ -48,6 +48,7 @@ _LIVE_OUTCOMES = {
     "completed": SUCCESS,
     "failed": FAILURE,
     "resource": RESOURCE_EXHAUSTED,
+    "stopped": STOPPED,
     "awaiting_confirmation": AWAITING_CONFIRMATION,
     "skipped": SKIPPED,
     "not_supported": SKIPPED,
@@ -180,8 +181,10 @@ class RunProgress:
                     _CLOSEOUT_WARNING: AWAITING_CONFIRMATION,
                     f"(无剩余内容){_CLOSEOUT_WARNING}": AWAITING_CONFIRMATION,
                 }.get(detail, AWAITING_CONFIRMATION)
+            elif mark == "✗":
+                status = FAILURE
             else:
-                status = FAILURE if mark == "✗" else SKIPPED
+                status = STOPPED if detail == "(已停止)" else SKIPPED
             self._record_result(index, status)
         self._finished = True
 
@@ -232,8 +235,8 @@ class RunProgress:
 # ⚠️ 状态词在这里**再写一遍**，没有 import ``games.epic7.daily_tasks`` —— 那会把整条
 # 运行链路拖进界面进程。词表对不上时 ``parse_result_line`` 返回 None，界面回落成
 # 整段文本，一个字都不丢（宁可退回老样子，也不静默吞掉一行）。
-RESULT_STATUS_WORDS = frozenset({"完成", "无剩余内容", "失败", "未执行", "当前环境不支持"})
-_FAILURE_WORDS = frozenset({"失败", "未执行"})
+RESULT_STATUS_WORDS = frozenset({"完成", "无剩余内容", "失败", "已停止", "未执行", "当前环境不支持"})
+_REASON_WORDS = frozenset({"失败", "已停止", "未执行"})
 _NOT_SUPPORTED_NOTE = "当前运行环境不提供此路线"
 _DURATION = re.compile(r"^(?:\d+分\d{2}秒|\d+秒)$")
 _CYCLES = re.compile(r"^\d+(?:/\d+)? 轮$")
@@ -268,10 +271,10 @@ def parse_result_line(line: str) -> ResultLine | None:
     rest = [token for token in rest if not token.startswith("收尾待确认")]
     if status == "当前环境不支持":
         rest = [token for token in rest if token != _NOT_SUPPORTED_NOTE]
-    # 失败与未执行的那句原因排在最后（见 ``DailyReport._outcome_line`` 的拼接顺序），
+    # 失败、停止与未执行的原因排在最后（见 ``DailyReport._outcome_line`` 的拼接顺序），
     # 而「用时」也是这个位置 —— 靠形状区分：用时永远是「N秒 / N分NN秒」。
     reason = ""
-    if status in _FAILURE_WORDS and rest and not _DURATION.match(rest[-1]):
+    if status in _REASON_WORDS and rest and not _DURATION.match(rest[-1]):
         reason = rest.pop()
     meta = [token for token in rest if _DURATION.match(token) or _CYCLES.match(token)]
     text = [token for token in rest if token not in meta]

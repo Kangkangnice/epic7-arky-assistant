@@ -825,7 +825,10 @@ class ArenaStateMachine:
             region=_NPC_TITLE_REGION,
             reference_size=self._REFERENCE_SIZE,
         )
-        return match is not None
+        return match is not None or (
+            find_exact_text(screen, _NPC_TITLE_REGION, "NPC交战对手", self._REFERENCE_SIZE) is not None
+            and find_exact_text(screen, (1480, 335, 350, 86), "NPC对战", self._REFERENCE_SIZE) is not None
+        )
 
     def _player_preferences_active(self, screen: np.ndarray) -> bool:
         """当前这一页是否允许应用玩家对战偏好。

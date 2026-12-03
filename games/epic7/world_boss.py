@@ -224,7 +224,7 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
     SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.knights_donation import KNIGHTS_GUILD_HOME_PAGE
 from auto_game_unified.games.epic7.knights_support_digits import (
     glyph_boxes,
@@ -940,7 +940,29 @@ class WorldBossStateMachine:
                 screen, template, self._REGIONS[name],
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
             )
+        if match is None and name == "level_reward_title":
+            title = find_exact_text(screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE)
+            if title is not None and self._level_reward_button_visible(screen):
+                return title
         return match
+
+    def _level_reward_button_visible(self, screen: np.ndarray) -> bool:
+        sx = screen.shape[1] / self._REFERENCE_SIZE[0]
+        sy = screen.shape[0] / self._REFERENCE_SIZE[1]
+        click_x, click_y = CLICK_POINTS["open-all-chests"]
+        for label in ("全部开启", "确认"):
+            button = find_exact_text(screen, (750, 910, 430, 130), label, self._REFERENCE_SIZE)
+            if button is None:
+                continue
+            x, y = button.center
+            if abs(x - click_x * sx) > 35 * sx or abs(y - click_y * sy) > 24 * sy:
+                continue
+            # OCR 仍可能读到淡入时的文字。等固定点击点上的白字亮起来。
+            dx, dy = max(1, round(32 * sx)), max(1, round(12 * sy))
+            glyph = screen[y - dy:y + dy, x - dx:x + dx]
+            if np.percentile(glyph.min(axis=2), 99) >= 130:
+                return True
+        return False
 
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""

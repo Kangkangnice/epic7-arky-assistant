@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from subprocess import CompletedProcess
 import sys
+from zipfile import ZipFile
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -39,7 +43,11 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
 
     assert build.main() == 0
 
-    assert (dist / f"ArkyAssistant-v{build.product_version()}-win-x64.zip").is_file()
+    archive = dist / f"ArkyAssistant-v{build.product_version()}-win-x64.zip"
+    with ZipFile(archive) as bundle:
+        assert bundle.read("ArkyAssistant/LICENSE") == (REPO / "LICENSE").read_bytes()
+        assert bundle.read("ArkyAssistant/NOTICE.md") == (REPO / "NOTICE.md").read_bytes()
+        assert b"GNU GENERAL PUBLIC LICENSE" in bundle.read("ArkyAssistant/LICENSE-Fluent-Widgets.txt")
     assert not stale_zip.exists()
     assert not stale_installer.exists()
     assert evidence.read_bytes() == b"old"
@@ -55,3 +63,47 @@ def test_build_environment_uses_shared_requirement_file():
     assert '- "requirements-build.txt"' in workflow
     assert "python -m pip install -r auto_game_unified/requirements-build.txt" in workflow
     assert "pip install pyinstaller" not in workflow.lower()
+
+
+def _load_release_verifier():
+    spec = importlib.util.spec_from_file_location(
+        "packaging_verify_under_test", REPO / "packaging" / "verify_release.py"
+    )
+    verifier = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(verifier)
+    return verifier
+
+
+def test_release_verifier_extracts_to_a_chinese_install_directory(tmp_path: Path):
+    verifier = _load_release_verifier()
+    archive = tmp_path / "release.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("ArkyAssistant/ArkyAssistant.exe", b"exe")
+
+    exe = verifier.extract(archive, tmp_path)
+
+    assert exe.read_bytes() == b"exe"
+    assert not str(exe.relative_to(tmp_path)).isascii()
+
+
+@pytest.mark.parametrize(
+    ("returncode", "report_text", "expected"),
+    [
+        (0, "结果：通过\n", "缺少 Qt 运行库通过项"),
+        (1, "[失败] Qt 运行库：DLL load failed\n", "DLL load failed"),
+    ],
+)
+def test_release_verifier_requires_a_passing_qt_check(
+    tmp_path: Path, monkeypatch, returncode, report_text, expected,
+):
+    verifier = _load_release_verifier()
+    logs = tmp_path / "runtime_logs"
+    logs.mkdir()
+    (logs / "self_check.txt").write_text(report_text, encoding="utf-8")
+    monkeypatch.setattr(
+        verifier, "run_exe", lambda *args, **kwargs: CompletedProcess([], returncode),
+    )
+
+    with pytest.raises(SystemExit, match=expected):
+        verifier.verify_self_check(tmp_path / "ArkyAssistant.exe", env={}, data_dir=tmp_path)

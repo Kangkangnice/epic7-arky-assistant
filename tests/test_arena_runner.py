@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -501,6 +502,18 @@ class NpcTabTests(unittest.TestCase):
 
         self.assertEqual({"npc"}, npc_machine.battle_kinds)
         self.assertEqual({"player"}, normal_machine.battle_kinds)
+
+    def test_current_ranked_npc_list_selects_and_records_an_npc(self):
+        screen = fixture("npc_ranked_list_pc_live_20261203")
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                self.assertTrue(_npc_machine()._on_npc_page(screen))
+        with matching_backend("pc"):
+            machine = _npc_machine()
+            machine.opponent_source = "npc"
+            action = machine.next_action(screen)
+            self.assertEqual("select-opponent", action.name)
+            self.assertEqual({"npc"}, machine.battle_kinds)
 
     def test_preview_does_not_pollute_the_battle_kinds(self):
         machine = _npc_machine()

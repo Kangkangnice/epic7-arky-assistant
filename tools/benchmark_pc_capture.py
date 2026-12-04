@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
 import json
 import platform
 import time
@@ -17,10 +19,29 @@ import psutil
 
 from auto_game_unified.core.pc_window import Epic7PcWindow
 
+_GR_GDIOBJECTS = 0
+_GR_USEROBJECTS = 1
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_user32_gui = ctypes.WinDLL("user32", use_last_error=True)
+_kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+_user32_gui.GetGuiResources.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_user32_gui.GetGuiResources.restype = wintypes.DWORD
+
+
+def gui_object_counts() -> tuple[int, int]:
+    """当前进程的 GDI / USER 对象数；验收要求证明长跑不持续增长。"""
+    process = _kernel32.GetCurrentProcess()
+    return (
+        int(_user32_gui.GetGuiResources(process, _GR_GDIOBJECTS)),
+        int(_user32_gui.GetGuiResources(process, _GR_USEROBJECTS)),
+    )
+
 
 class _ReadOnlyWindow(Epic7PcWindow):
     def __init__(self, *, event_sink):
         self.stages: dict[str, float] = {}
+        # 失败次数自己数，不靠日志文案匹配：改一句日志就会让指标静默归零。
+        self.capture_failures = 0
         super().__init__(event_sink=event_sink, sleep_fn=self._timed_sleep)
 
     @contextmanager
@@ -42,7 +63,10 @@ class _ReadOnlyWindow(Epic7PcWindow):
 
     def _capture_client_bitblt(self, hwnd):
         with self._stage("native_and_quality_ms"):
-            return super()._capture_client_bitblt(hwnd)
+            frame = super()._capture_client_bitblt(hwnd)
+        if frame is None:
+            self.capture_failures += 1
+        return frame
 
     def _legacy_canvas(self, render):
         with self._stage("canvas_ms"):
@@ -98,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict] = []
     process = psutil.Process()
     rss_start = process.memory_info().rss
+    gdi_start, user_start = gui_object_counts()
+    gdi_peak, user_peak = gdi_start, user_start
     cpu_start = process.cpu_times()
     started = time.perf_counter()
     interrupted = False
@@ -105,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         for _ in range(args.samples):
             events.clear()
             window.stages.clear()
+            window.capture_failures = 0
             begin = time.perf_counter()
             error = None
             try:
@@ -112,11 +139,14 @@ def main(argv: list[str] | None = None) -> int:
             except RuntimeError as exc:
                 error = str(exc)
             elapsed_ms = (time.perf_counter() - begin) * 1000
+            gdi_now, user_now = gui_object_counts()
+            gdi_peak = max(gdi_peak, gdi_now)
+            user_peak = max(user_peak, user_now)
             rows.append({
                 "ok": error is None,
                 "error": error,
                 "elapsed_ms": elapsed_ms,
-                "retries": sum("事件=后台抓帧失败" in event for event in events),
+                "retries": window.capture_failures,
                 "events": list(events),
                 "stages_ms": dict(window.stages),
             })
@@ -126,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         interrupted = True
     finally:
         cpu_end = process.cpu_times()
+        gdi_end, user_end = gui_object_counts()
         report = {
             "scenario": args.scenario,
             "platform": platform.platform(),
@@ -135,6 +166,14 @@ def main(argv: list[str] | None = None) -> int:
             "elapsed_seconds": time.perf_counter() - started,
             "rss_start_bytes": rss_start,
             "rss_end_bytes": process.memory_info().rss,
+            "gui_resources": {
+                "gdi_start": gdi_start,
+                "gdi_peak": gdi_peak,
+                "gdi_end": gdi_end,
+                "user_start": user_start,
+                "user_peak": user_peak,
+                "user_end": user_end,
+            },
             "cpu_seconds": (cpu_end.user + cpu_end.system) - (cpu_start.user + cpu_start.system),
             "summary": summarize(rows),
             "samples": rows,

@@ -111,3 +111,28 @@ def test_global_std_predicate_at_production_resolution():
     for delta in (1, 2, 3, 4, 5):
         frame = rng.integers(100, 101 + delta, (1080, 1920, 3), dtype=np.uint8)
         assert is_invalid_rgb(frame) == (float(frame.std()) < 1.0)
+
+
+def test_cleanup_failure_keeps_the_primary_capture_reason():
+    """清理失败不能把「抓帧在哪一步坏掉」盖掉。
+
+    原实现里 finally 直接抛 cleanup 错误，BitBlt 的失败原因只剩在 __context__，
+    日志上只看得见 DeleteDC —— 故障定性会跑偏（看着像句柄问题，实际是抓帧失败）。
+    """
+    backend, _u, g, _storage = _backend()
+    g.BitBlt.return_value = 0
+    g.DeleteDC.return_value = 0
+    with pytest.raises(GdiCaptureError) as caught:
+        backend.capture(1, 2, 2)
+    assert "API_FAILURE:BitBlt" in caught.value.reason
+    assert "cleanup:DeleteDC" in caught.value.reason
+    assert caught.value.cleanup_failed is True
+
+
+def test_cleanup_success_leaves_the_failure_retryable():
+    backend, _u, g, _storage = _backend()
+    g.BitBlt.return_value = 0
+    with pytest.raises(GdiCaptureError) as caught:
+        backend.capture(1, 2, 2)
+    assert caught.value.reason == "API_FAILURE:BitBlt"
+    assert caught.value.cleanup_failed is False

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import sys
 from typing import Any
 
 import cv2
@@ -36,8 +37,10 @@ class _BitmapInfo(ctypes.Structure):
 class GdiCaptureError(RuntimeError):
     """A capture failure identified by API stage, not inferred game state."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, cleanup_failed: bool = False) -> None:
         self.reason = reason
+        # 清理失败意味着可能已经泄漏句柄；调用方必须硬停，不能当成可重试的坏帧。
+        self.cleanup_failed = cleanup_failed
         super().__init__(reason)
 
 
@@ -157,4 +160,13 @@ class GdiCapture:
             if not u.ReleaseDC(hwnd, dc):
                 cleanup.append("ReleaseDC")
             if cleanup:
-                raise GdiCaptureError("API_FAILURE:cleanup:" + ",".join(cleanup))
+                detail = "API_FAILURE:cleanup:" + ",".join(cleanup)
+                # finally 里直接抛 cleanup 错误会把原始失败原因盖掉，日志只剩
+                # DeleteDC，故障定性会跑偏。保留主因，由 cleanup_failed 决定硬停。
+                primary = sys.exc_info()[1]
+                if primary is not None:
+                    reason = getattr(primary, "reason", str(primary))
+                    raise GdiCaptureError(
+                        f"{reason};{detail}", cleanup_failed=True
+                    ) from primary
+                raise GdiCaptureError(detail, cleanup_failed=True)

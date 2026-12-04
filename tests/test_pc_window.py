@@ -672,6 +672,21 @@ class PcCaptureRetryTests(unittest.TestCase):
         self.assertEqual(2, calls["count"])
         self.assertEqual((1132, 1982, 3), result.shape)
 
+    def test_cleanup_failure_stops_instead_of_retrying(self):
+        """句柄清理失败必须硬停：重试只会继续堆泄漏的句柄。"""
+        from auto_game_unified.core.pc_capture_gdi import GdiCaptureError
+
+        backend = MagicMock()
+        backend.capture.side_effect = GdiCaptureError(
+            "API_FAILURE:BitBlt;API_FAILURE:cleanup:DeleteDC", cleanup_failed=True
+        )
+        self.game._gdi_capture = backend
+
+        with self.assertRaisesRegex(RuntimeError, "资源清理异常"):
+            self.game._capture_client_bitblt(1)
+
+        self.assertEqual(1, backend.capture.call_count)
+
     def test_capture_stops_retrying_if_window_switches_to_fullscreen(self):
         find, rect, bitblt, sleep = self._patch([None, self.frame])
         with find, rect as validate, bitblt as capture, sleep:

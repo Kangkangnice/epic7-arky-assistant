@@ -446,8 +446,13 @@ def test_penguin_purchase_default_fifty_receipt_and_closeout(
             _frame("epic7_penguin_purchase", "complete_popup"),
             (_click("close-complete", (900, 790, 1030, 900)),),
         ),
+        Stage(
+            "altar_after_receipt",
+            _frame("epic7_penguin_purchase", "altar_popup"),
+            (_back("受控返回大厅"),),
+        ),
     ) + _closeout(
-        Stage("altar_after_receipt", _frame("epic7_penguin_purchase", "altar_popup"))
+        Stage("forest_after_altar", _frame("epic7_penguin_purchase", "forest_with_altar"))
     )
 
     result, logs, observed, _ = _run_replay(
@@ -458,7 +463,7 @@ def test_penguin_purchase_default_fifty_receipt_and_closeout(
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "进入圣域", "open-forest", "open-altar", "open-quantity",
-        "set-max", "buy", "close-complete", "open-quick-menu", "go-tavern",
+        "set-max", "buy", "close-complete", "受控返回大厅", "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
 
@@ -496,9 +501,12 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
             _frame("epic7_craft_equipment", "confirm"),
             (_click("confirm-craft", (1150, 790, 1300, 910)),),
         ),
-    ) + _closeout(
-        Stage("craft_result", _frame("epic7_craft_equipment", "result"))
-    )
+        Stage(
+            "craft_result",
+            _frame("epic7_craft_equipment", "result"),
+            (_back("受控返回大厅"),),
+        ),
+    ) + _closeout(Stage("craft_home_after_result", home))
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "craft_equipment", stages, backend=backend
@@ -509,7 +517,7 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入钢铁工坊", "select-hunt",
         "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
-        "open-quick-menu", "go-tavern",
+        "受控返回大厅", "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
 
@@ -814,13 +822,15 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
               (_click("decide-device", (1090, 980, 1190, 1100)),)),
         Stage("tower_result", _frame("epic7_tower", "result"),
               (_click("next-floor", (1690, 970, 1870, 1110)),)),
-    ) + _closeout(Stage("tower_next_team", _frame("epic7_tower", "team_next_floor")))
+        Stage("tower_next_team", _frame("epic7_tower", "team_next_floor"),
+              (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("tower_floor_list", _frame("epic7_tower", "floor_list")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages, backend=backend,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
-        "decide-device", "next-floor", "open-quick-menu", "go-tavern",
+        "decide-device", "next-floor", "受控返回大厅", "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
     assert not result.resource_exhausted

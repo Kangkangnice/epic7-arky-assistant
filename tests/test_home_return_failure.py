@@ -75,24 +75,6 @@ def _indoor_frame() -> np.ndarray:
     return image[:1132, :1982]
 
 
-def _shop_frame() -> np.ndarray:
-    """迷宫商店页（**对导航层是 unknown**）—— 2026-10-19 那次卡死 120 秒的现场。
-
-    这张帧上「蓝色四格」照样得 **0.835**（阈值 0.80），因为商店浮层只把它压暗、
-    没把它移走；但点下去**什么也不会发生**（那颗按钮其实被浮层盖着）。
-    """
-    image = np.asarray(
-        Image.open(
-            ROOT
-            / "tests"
-            / "fixtures"
-            / "epic7_labyrinth_stone"
-            / "shop_clipped_bottom_row_live_20261019.png"
-        ).convert("RGB")
-    )
-    return image[:1132, :1982]
-
-
 def _quick_menu_over_arena_frame() -> np.ndarray:
     """快捷菜单展开在**竞技场**底页上的真帧 —— 2026-10-30 18:31 卡死 120 秒的现场。
 
@@ -110,21 +92,19 @@ def _quick_menu_over_arena_frame() -> np.ndarray:
 
 LOBBY_FRAME: np.ndarray
 INDOOR_FRAME: np.ndarray
-SHOP_FRAME: np.ndarray
 QUICK_MENU_OVER_ARENA_FRAME: np.ndarray
 
 
 def setUpModule() -> None:
-    global LOBBY_FRAME, INDOOR_FRAME, SHOP_FRAME, QUICK_MENU_OVER_ARENA_FRAME
+    global LOBBY_FRAME, INDOOR_FRAME, QUICK_MENU_OVER_ARENA_FRAME
     LOBBY_FRAME = _lobby_frame()
     INDOOR_FRAME = _indoor_frame()
-    SHOP_FRAME = _shop_frame()
     QUICK_MENU_OVER_ARENA_FRAME = _quick_menu_over_arena_frame()
 
 
 def tearDownModule() -> None:
-    global LOBBY_FRAME, INDOOR_FRAME, SHOP_FRAME, QUICK_MENU_OVER_ARENA_FRAME
-    del LOBBY_FRAME, INDOOR_FRAME, SHOP_FRAME, QUICK_MENU_OVER_ARENA_FRAME
+    global LOBBY_FRAME, INDOOR_FRAME, QUICK_MENU_OVER_ARENA_FRAME
+    del LOBBY_FRAME, INDOOR_FRAME, QUICK_MENU_OVER_ARENA_FRAME
 
 
 def _sequence_runtime(
@@ -162,6 +142,147 @@ def _sequence_runtime(
         monotonic=clock,
     )
     return runtime, sleep
+
+
+@pytest.mark.parametrize(
+    ("directory", "fixture"),
+    [
+        ("epic7_labyrinth_stone", "shop_clipped_bottom_row_live_20261019.png"),
+        ("epic7_arena", "ticket_purchase_popup_pc_live_20261101.png"),
+    ],
+)
+def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
+    blocked = np.asarray(
+        Image.open(ROOT / "tests" / "fixtures" / directory / fixture).convert("RGB")
+    )[:1132, :1982]
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES)
+    )
+    # These frames still contain the button shape, despite the foreground overlay.
+    assert find_template(
+        blocked, templates.quick_menu_button, 0.82,
+        region=home_return_module._REGIONS["quick_menu_button"],
+        reference_size=home_return_module.REFERENCE_SIZE,
+    ) is not None
+
+    current = blocked
+    clicks, backs = [], []
+    clock = _FakeClock()
+
+    def back():
+        nonlocal current
+        backs.append(True)
+        current = LOBBY_FRAME
+
+    runtime = Runtime(
+        lambda: current, clicks.append, back=back,
+        monotonic=clock, emit=lambda _: None,
+    )
+    result = home_return_module.return_home_v2(
+        templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
+        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+    )
+
+    assert result is LOBBY_FRAME
+    assert clicks == []
+    assert backs == [True]
+
+
+@pytest.mark.parametrize("dialog_leaves", [True, False])
+def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dialog_leaves):
+    dialog = np.asarray(Image.open(
+        ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "giveup_confirm.png"
+    ).convert("RGB")).copy()
+    active = np.asarray(Image.open(
+        NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
+    ).convert("RGB"))
+    x, y, width, height = home_return_module._REGIONS["quick_menu_button"]
+    dialog[y:y + height, x:x + width] = active[y:y + height, x:x + width]
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES)
+    )
+    current = dialog
+    clicks = []
+    clock = _FakeClock()
+
+    def back():
+        nonlocal current
+        current = LOBBY_FRAME
+
+    def click(point):
+        clicks.append(point)
+        if dialog_leaves:
+            back()
+
+    runtime = Runtime(lambda: current, click, back=back, monotonic=clock, emit=lambda _: None)
+    result = home_return_module.return_home_v2(
+        templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
+        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+    )
+
+    expected = home_return_module._locate(
+        dialog, templates.giveup_dialog_finish, "giveup_dialog_finish",
+    )
+    assert expected is not None
+    assert result is LOBBY_FRAME
+    assert clicks == [expected.center] * (1 if dialog_leaves else 2)
+
+
+@pytest.mark.parametrize("next_page", ["button", "still_missing", "lobby"])
+def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
+    import cv2
+
+    fixtures = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
+    pause = np.asarray(Image.open(fixtures / "pause_menu.png").convert("RGB"))
+    confirm = np.asarray(Image.open(fixtures / "giveup_confirm.png").convert("RGB"))
+    missing = pause.copy()
+    missing[400:540, 700:1200] = 0
+    softened = pause.copy()
+    button = softened[400:540, 700:1200]
+    button[:] = cv2.GaussianBlur(button, (0, 0), 3)
+    clicks = []
+    backs = []
+    clock = _FakeClock()
+    initial = iter((missing, missing))
+    after_pause = {"button": softened, "still_missing": missing, "lobby": LOBBY_FRAME}
+
+    def capture():
+        if not clicks:
+            return next(initial, after_pause[next_page])
+        if len(clicks) == 1:
+            return confirm
+        return LOBBY_FRAME
+
+    runtime = Runtime(
+        capture, clicks.append, back=lambda: backs.append(1),
+        monotonic=clock, emit=lambda _line: None,
+    )
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES),
+    )
+
+    def observe(frame):
+        if frame is LOBBY_FRAME:
+            return "lobby"
+        return "giveup-confirm" if frame is confirm else "pause"
+
+    def go_home():
+        return home_return_module.return_home_v2(
+            templates=templates, runtime=runtime, observe=observe, sleep=clock.advance,
+        )
+
+    if next_page == "button":
+        assert go_home() is LOBBY_FRAME
+        assert len(clicks) == 2
+        assert 890 <= clicks[0][0] <= 1030 and 430 <= clicks[0][1] <= 500
+    elif next_page == "still_missing":
+        with pytest.raises(RuntimeError, match="找不到「放弃战斗」"):
+            go_home()
+        assert clicks == []
+    else:
+        assert go_home() is LOBBY_FRAME
+        assert clicks == []
+    assert backs == []
 
 
 def test_route_failure_keeps_the_frames_from_before_the_return_home(tmp_path):
@@ -677,25 +798,12 @@ class RealWiringTests(unittest.TestCase):
         )
 
     def test_a_click_that_never_moves_the_page_is_retired_instead_of_retried(self):
-        """**钉住 2026-10-19 事故**：点了没用就必须换招，不许原地重试到 120 秒。
-
-        现场（``runtime_logs/desktop_worker.log`` 19:36:51~19:38:20）是这样的 ——
-        同一行重复了 **8 次**，中间一个字都没变::
-
-            动作=打开快捷菜单 置信度=0.835 坐标=(1858, 103) 动作前页面=unknown
-            动作=打开快捷菜单 点击验收=无效 页面=unknown 已等=12秒
-
-        每一轮还要空等 12 秒 ⇒ 120 秒预算全烧光，最后只报「超过 120 秒仍未回到大厅」，
-        事后完全看不出它卡在哪一页。
-
-        这一条守两件事：
-
-        1. **同一个动作最多点 2 次**（``_MAX_INEFFECTIVE_CLICKS``），然后停用；
-        2. **不许以「120 秒超时」收场** —— 停用后落到 ESC 兜底，ESC 两次无效就
-           带着页面身份报错。报错要能说明「停在哪一页」。
-        """
+        """亮蓝按钮仍可点。点击未转场时，保留两次止损和 ESC 退场。"""
+        visible = np.asarray(Image.open(
+            NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
+        ).convert("RGB"))[:1132, :1982]
         logs: list[str] = []
-        navigator = _real_navigator(SHOP_FRAME, logs=logs)
+        navigator = _real_navigator(visible, logs=logs)
         home_return = main_module.HomeReturn(
             navigator, navigator.runtime, mode="labyrinth_stone"
         )
@@ -713,7 +821,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertIn("ESC", message, f"换招应当落到 ESC 兜底；实际报错：{message}")
 
         clicks = navigator.runtime.clicks
-        self.assertLessEqual(
+        self.assertEqual(
             len(clicks),
             2,
             f"同一个无效点击被重复了 {len(clicks)} 次（上限 2）：{clicks}",

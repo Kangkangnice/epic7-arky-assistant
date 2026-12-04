@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import html
-import os
 from pathlib import Path
 import sys
 import threading
@@ -40,9 +39,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel,
-    CaptionLabel,
-    SubtitleLabel,
     FluentWindow,
     InfoBar,
     InfoBarPosition,
@@ -50,20 +46,24 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     SegmentedWidget,
-    StrongBodyLabel,
     SwitchButton,
-    TitleLabel,
     getFont,
-    isDarkTheme,
     setTheme,
     setThemeColor,
     Theme,
+)
+from auto_game_unified.desktop_qt.typography import (
+    BodyLabel,
+    CaptionLabel,
+    SubtitleLabel,
+    StrongBodyLabel,
+    TitleLabel,
 )
 
 from auto_game_unified.core.autoclicker import AutoClicker
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
-from auto_game_unified.core import qqbot, qqbot_config
+from auto_game_unified.core import qqbot_config
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKEND_LABELS,
@@ -108,7 +108,8 @@ from auto_game_unified.desktop.shutdown import (
 )
 from auto_game_unified.desktop.update_check import check_for_update
 from auto_game_unified.desktop.worker import WorkerController
-from auto_game_unified.desktop_qt import brand
+from auto_game_unified.desktop_qt import brand, design_tokens as t
+from auto_game_unified.desktop_qt.typography import set_label_color
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
 from auto_game_unified.desktop_qt.qqbot_dialog import QQNotifyDialog
@@ -122,6 +123,7 @@ from auto_game_unified.desktop_qt.style import (
     PixelCheckBox as CheckBox,
     PixelComboBox as ComboBox,
     PixelPanel,
+    apply_c1_palette,
     apply_pixel_style,
 )
 
@@ -182,13 +184,7 @@ def _detail_html(text: str, emphasis: tuple[str, ...] = ()) -> str:
 # ── 运行日志页：结论带与结果行的配色 ────────────────────────────────────────
 # 与 ``style.py`` 的调色板同源，只是这里要按状态取色，写成表比散落在各处的
 # ``setStyleSheet`` 更好核对。
-_TONE_COLORS = {
-    "success": "#8edb89",
-    "warning": "#f3c86d",
-    "danger": "#f4aaa4",
-    "info": "#a7c4e2",
-    "muted": "#8ea2bb",
-}
+_TONE_COLORS = t.TONE_COLORS
 _TONE_ICONS = {
     "success": "check",
     "warning": "warning",
@@ -227,12 +223,12 @@ _WORD_TONES = {
 # 失败排在最前：出问题的那一轮，读者要先看到红色那个数。
 _STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "无剩余内容", "进行中", "待执行")
 _VERDICT_COLORS = {
-    "success": "#8edb89",
-    "failure": "#f4aaa4",
-    "resource_exhausted": "#8edb89",
-    "stopped": "#f3c86d",
-    "awaiting_confirmation": "#f3c86d",
-    "skipped": "#f3c86d",
+    "success": t.SUCCESS,
+    "failure": t.DANGER_TEXT,
+    "resource_exhausted": t.SUCCESS,
+    "stopped": t.WARNING,
+    "awaiting_confirmation": t.WARNING,
+    "skipped": t.WARNING,
 }
 
 
@@ -261,12 +257,8 @@ class _ReminderLabel(QLabel):
         self._apply_elide()
 
     def _apply_style(self) -> None:
-        # 普通态跟 BodyLabel 一样用主题前景色（暗色主题是白色）；不加粗。
-        color = (
-            _TONE_COLORS["warning"]
-            if self._alert
-            else ("#ffffff" if isDarkTheme() else "#000000")
-        )
+        # C1 背景固定为深蓝，普通态不能跟随系统切换成黑色。
+        color = t.WARNING if self._alert else t.INK
         weight = " font-weight: 600;" if self._alert else ""
         self.setStyleSheet(f"QLabel {{ color: {color};{weight} }}")
 
@@ -446,8 +438,7 @@ class QtDesktopWindow(FluentWindow):
         previous = session.load(self._session_path)
         if previous is not None:
             controller.apply_session(previous)
-        # QQ 通知凭证存在独立的加密文件里（不进会话存档）。空配置 = 不启用，
-        # 此时子进程沿用系统环境变量，老用户的配置照旧生效。
+        # QQ 通知凭证存在独立的加密文件里。未保存本机配置时，子进程沿用系统环境变量。
         self._qqbot_config = qqbot_config.load(self.data_root)
         controller.qqbot_env = self._qqbot_config.environ()
 
@@ -569,9 +560,10 @@ class QtDesktopWindow(FluentWindow):
         side = QVBoxLayout()
         side.setSpacing(10)
         self.plan_card = self._build_plan_card()
-        self.plan_card.setFixedHeight(146)
-        side.addWidget(self.plan_card)
-        side.addWidget(self._build_detail_card(), 1)
+        self.plan_card.setMinimumHeight(146)
+        self.plan_card.setMaximumHeight(224)
+        side.addWidget(self.plan_card, 1)
+        side.addWidget(self._build_detail_card(), 2)
         middle.addLayout(side, 3)
         outer.addLayout(middle, 1)
         actions = PixelPanel(page)
@@ -597,16 +589,20 @@ class QtDesktopWindow(FluentWindow):
         title_row.addWidget(self.backend_combo)
 
         title_row.addStretch(1)
-        self.status_icon = _icon_label("pending", card, 16)
-        title_row.addWidget(self.status_icon)
-        self.status_label = BodyLabel("等待环境检测", card)
-        self.status_label.setWordWrap(True)
-        self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        title_row.addWidget(self.status_label)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         title_row.addWidget(self.check_button)
         layout.addLayout(title_row)
+        # 状态单独一行：和「游戏窗口」挤在同一行时，「正在检测游戏环境……」会被压成两行。
+        status_row = QHBoxLayout()
+        status_row.setSpacing(6)
+        self.status_icon = _icon_label("pending", card, 16)
+        status_row.addWidget(self.status_icon)
+        self.status_label = BodyLabel("等待环境检测", card)
+        self.status_label.setWordWrap(True)
+        self.status_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        status_row.addWidget(self.status_label, 1)
+        layout.addLayout(status_row)
         self.hint_label = CaptionLabel("", card)
         self.hint_label.setWordWrap(True)
         layout.addWidget(self.hint_label)
@@ -666,28 +662,23 @@ class QtDesktopWindow(FluentWindow):
         # 只影响下一轮：工作进程的环境变量在启动那一刻才组装。
         self.controller.qqbot_env = config.environ()
         self._refresh_qqbot_button()
-        if config.complete:
+        notice = qqbot_config.effective(config)
+        if notice.source == qqbot_config.SOURCE_LOCAL:
             self._append_log(
-                f"QQ 通知已启用：任务结果会私聊发到 {config.masked_openid()}。"
+                f"QQ 通知已启用：任务结果会私聊发到 {notice.masked_openid}。"
+            )
+        elif notice.source == qqbot_config.SOURCE_SYSTEM:
+            self._append_log(
+                "QQ 通知：本机配置已清除，当前使用系统配置，"
+                f"接收者 {notice.masked_openid}。"
             )
         else:
-            self._append_log("QQ 通知已关闭：三项留空，任务结束不再推送。")
+            self._append_log("QQ 通知已关闭：任务结束不再推送。")
 
     def _refresh_qqbot_button(self) -> None:
-        if self._qqbot_config.complete:
-            hint = f"已启用，接收者 {self._qqbot_config.masked_openid()}。点击修改。"
-        elif any(
-            os.environ.get(name, "").strip()
-            for name in (
-                qqbot.APP_ID_ENV,
-                qqbot.CLIENT_SECRET_ENV,
-                qqbot.USER_OPENID_ENV,
-            )
-        ):
-            hint = "正在使用系统环境变量里的配置。点击可改用界面保存（界面优先）。"
-        else:
-            hint = "未配置（可选）。填写后任务结束会把结果私聊发送到绑定的 QQ。"
-        self.qqbot_button.setToolTip(f"QQ 通知：{hint}")
+        notice = qqbot_config.effective(self._qqbot_config)
+        self.qqbot_button.setText(notice.button_text())
+        self.qqbot_button.setToolTip(f"QQ 通知：{notice.hint_line()}")
 
     def _build_route_scroll(self) -> QWidget:
         page = PixelPanel(self)
@@ -788,7 +779,7 @@ class QtDesktopWindow(FluentWindow):
         icon = brand.route_emblem(mode, card, size=27)
         title = _RouteTitle(route.display_label, card)
         if not route.selectable:
-            title.caption.setStyleSheet("color: #8ea2bb;")
+            title.caption.setStyleSheet(f"color: {t.DISABLED_INK};")
             title.setToolTip(route.disabled_hint)
         title.clicked.connect(lambda: self._show_route_detail(mode))
         counts = QWidget(card)
@@ -877,7 +868,7 @@ class QtDesktopWindow(FluentWindow):
                 layout.takeAt(0)
             icon, title, _unit = self._route_tile_controls[mode]
             font = title.caption.font()
-            font.setPixelSize(12 if compact else 13)
+            font.setPixelSize(t.FONT_CAPTION)
             title.caption.setFont(font)
             box = self._route_checks[mode]
             counts = self._route_counts[mode]
@@ -896,7 +887,7 @@ class QtDesktopWindow(FluentWindow):
             layout.setColumnStretch(1, int(not list_view))
             if list_view:
                 icon.set_icon_size(icon_width)
-                card.setFixedHeight(32)
+                card.setFixedHeight(t.ROW_HEIGHT)
                 layout.setColumnMinimumWidth(2, 0)
                 layout.setContentsMargins(6, 0, 6, 0)
                 layout.addWidget(box, 0, 0, Qt.AlignVCenter)
@@ -929,7 +920,7 @@ class QtDesktopWindow(FluentWindow):
         columns = 1 if self._list_view else self._route_columns
         for group, routes in grouped_routes():
             grid = self._route_grids[group]
-            grid.setSpacing(2 if self._list_view else (6 if self.width() <= 1000 else 8))
+            grid.setSpacing(t.SPACE_XS if self._list_view else t.SPACE_SM)
             for col in range(3):
                 grid.setColumnStretch(col, int(col < columns))
             index = 0
@@ -1039,13 +1030,14 @@ class QtDesktopWindow(FluentWindow):
         layout.addWidget(scroller, 1)
         return card
 
-    def _build_action_bar(self) -> QHBoxLayout:
-        bar = QHBoxLayout()
-        bar.setContentsMargins(10, 8, 10, 8)
-        bar.setSpacing(7)
+    def _build_action_bar(self) -> QGridLayout:
+        bar = QGridLayout()
+        bar.setContentsMargins(t.SPACE_MD, t.SPACE_SM, t.SPACE_MD, t.SPACE_SM)
+        bar.setSpacing(t.SPACE_SM)
         followup = QVBoxLayout()
-        followup.setSpacing(0)
+        followup.setSpacing(t.SPACE_XS)
         self.run_state_label = CaptionLabel("待执行", self)
+        set_label_color(self.run_state_label, t.MUTED)
         followup.addWidget(self.run_state_label)
         # 「完成后关机」是本次运行之后做什么，和「开始任务」放在一起，
         # 点开始前一眼能看见；不放进上面的环境卡（那张卡说的是怎么连游戏）。
@@ -1081,29 +1073,59 @@ class QtDesktopWindow(FluentWindow):
         shutdown_row.addWidget(self.reminder_label)
         shutdown_row.addStretch()
         followup.addLayout(shutdown_row)
-        bar.addLayout(followup)
-        bar.addStretch(1)
+        bar.addLayout(followup, 0, 0)
+        bar.setColumnStretch(0, 1)
+        buttons_widget = QWidget(self)
+        buttons = QHBoxLayout(buttons_widget)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(t.SPACE_SM)
+        buttons.addStretch(1)
         # 排定关机之后才出现：给还在电脑前的用户一个明确的撤销入口，
         # 而不是让他去命令行记 shutdown /a。
         self.cancel_shutdown_button = PushButton("取消关机", self)
         self.cancel_shutdown_button.clicked.connect(self._on_cancel_shutdown_clicked)
         self.cancel_shutdown_button.setVisible(False)
-        bar.addWidget(self.cancel_shutdown_button)
+        buttons.addWidget(self.cancel_shutdown_button)
         self.qqbot_button = PushButton("QQ 通知", self)
         self.qqbot_button.setAccessibleName("QQ 通知设置")
         self.qqbot_button.clicked.connect(self._on_qqbot_clicked)
-        bar.addWidget(self.qqbot_button)
+        buttons.addWidget(self.qqbot_button)
         self.export_button = PushButton(brand.icon("export"), "导出诊断包", self)
         self.export_button.clicked.connect(self._on_export_clicked)
-        bar.addWidget(self.export_button)
+        buttons.addWidget(self.export_button)
         self.stop_button = PushButton(brand.icon("stop"), "安全停止", self)
         self.stop_button.setProperty("pixelRole", "danger")
         self.stop_button.clicked.connect(self._on_stop_clicked)
-        bar.addWidget(self.stop_button)
+        buttons.addWidget(self.stop_button)
         self.start_button = PrimaryPushButton(brand.icon("play"), "开始任务", self)
         self.start_button.clicked.connect(self._on_start_clicked)
-        bar.addWidget(self.start_button)
+        buttons.addWidget(self.start_button)
+        self._action_grid = bar
+        self._action_buttons = buttons_widget
+        self._action_followup = followup
+        self._action_compact = None
+        self._reflow_action_bar()
         return bar
+
+    def _reflow_action_bar(self) -> None:
+        # Reserve space for the hidden-by-default cancel-shutdown button too.
+        # Size is computed from current controls; do not hide safety actions.
+        margins = self._action_grid.contentsMargins()
+        needed = (self._action_followup.minimumSize().width()
+                  + self._action_buttons.minimumSizeHint().width()
+                  + self.cancel_shutdown_button.sizeHint().width()
+                  + 3 * t.SPACE_SM + margins.left() + margins.right())
+        # Navigation and page padding use at most 164 + 2*17 logical px.
+        compact = self.width() - 198 < max(needed, 940)
+        if self._action_compact == compact:
+            return
+        if self._action_compact is not None:
+            self._action_grid.removeWidget(self._action_buttons)
+        self._action_compact = compact
+        if compact:
+            self._action_grid.addWidget(self._action_buttons, 1, 0, 1, 2)
+        else:
+            self._action_grid.addWidget(self._action_buttons, 0, 1)
 
     def _build_log_page(self) -> None:
         page = QWidget(self)
@@ -1303,16 +1325,14 @@ class QtDesktopWindow(FluentWindow):
         identity = PixelPanel(page)
         identity_layout = QHBoxLayout(identity)
         identity_layout.setContentsMargins(13, 6, 13, 6)
-        mascot = ArkyMascot(identity, height=84, pose="about")
-        mascot.setFixedWidth(90)
-        identity_layout.addWidget(mascot)
-        info = QVBoxLayout()
+        identity_layout.setSpacing(12)
         logo = QLabel(identity)
         logo.setPixmap(brand.logo_pixmap(64))
         logo.setFixedSize(64, 64)
         logo.setScaledContents(False)
         logo.setAccessibleName("亚卡助手 Logo")
-        info.addWidget(logo)
+        identity_layout.addWidget(logo, 0, Qt.AlignVCenter)
+        info = QVBoxLayout()
         info.addWidget(TitleLabel(brand.APP_NAME, identity))
         info.addWidget(BodyLabel(brand.APP_SUBTITLE, identity))
         info.addWidget(CaptionLabel(f"版本：{PRODUCT_VERSION}", identity))
@@ -1321,9 +1341,6 @@ class QtDesktopWindow(FluentWindow):
         info.addWidget(slogan)
         identity_layout.addLayout(info, 1)
         layout.addWidget(identity)
-        self.about_landscape = PixelBackground("about", page)
-        self.about_landscape.setFixedHeight(168)
-        layout.addWidget(self.about_landscape)
         project = PixelPanel(page)
         project_layout = QVBoxLayout(project)
         project_layout.setContentsMargins(13, 10, 13, 10)
@@ -1493,6 +1510,7 @@ class QtDesktopWindow(FluentWindow):
             f"已选 {len(self.controller.selection)} 项 · "
             "按勾选顺序执行"
         )
+        set_label_color(self.run_state_label, t.INFO if running else t.MUTED)
 
     def _refresh_plan(self) -> None:
         plan = self.controller.plan()
@@ -1532,10 +1550,9 @@ class QtDesktopWindow(FluentWindow):
         elif not self._detail_rows:
             # 首屏还原了上次结果时不覆盖标题 —— 那行是存档里的结论，不是「尚无结果」。
             self.run_title.setText("尚无运行结果")
-        # 结论词按状态着色：失败红、完成绿、停止与待确认金、运行中不着色。
-        self.run_title.setStyleSheet(
-            f"color: {_VERDICT_COLORS[outcome]};" if outcome in _VERDICT_COLORS else ""
-        )
+        # 每个显示状态均有显式前景色；不改变业务结论映射。
+        default_color = t.WARNING if outcome == "stopping" else t.INFO if outcome == "running" else t.INK
+        set_label_color(self.run_title, _VERDICT_COLORS.get(outcome, default_color))
         self.run_count.setText(f"已处理 {done} / {total} 项" if total else "")
         # 完结后不再显示「已处理 N / M」：结果卡标题右侧已经有同一个数，
         # 而且进度若没收到汇总（崩溃早退），这里会与结果卡的统计对不上。
@@ -2281,7 +2298,7 @@ class QtDesktopWindow(FluentWindow):
         """结论带只写两件事：这轮成没成、第一处卡在哪。"""
         text, color = self._verdict_style(exit_code)
         self.run_title.setText(text)
-        self.run_title.setStyleSheet(f"color: {color};")
+        set_label_color(self.run_title, color)
         clock = at.split(" ")[-1] if at else ""
         elapsed = elapsed_of(headline)
         parts = [part for part in (clock, f"用时 {elapsed}" if elapsed else "") if part]
@@ -2478,6 +2495,8 @@ class QtDesktopWindow(FluentWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if hasattr(self, "_action_grid"):
+            self._reflow_action_bar()
         if not getattr(self, "_route_grids", None):
             return
         compact = self.width() <= 1000
@@ -2497,7 +2516,8 @@ class QtDesktopWindow(FluentWindow):
         short = self.height() <= 720
         margin = 11 if compact else 17
         if hasattr(self, "task_banner"):
-            self.task_banner.setVisible(not short)
+            # 横幅始终保留；只有窗口足够高、路线列表不会被挤出可视区时才用大图。
+            self.task_banner.setFixedHeight(132 if self.height() >= 1000 else 78)
         if hasattr(self, "plan_empty_art"):
             for layout in (self.task_content_layout, self.logs_content_layout, self.about_content_layout):
                 layout.setContentsMargins(margin, 11 if short else 15, margin, 11 if short else 14)
@@ -2505,7 +2525,6 @@ class QtDesktopWindow(FluentWindow):
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
             self.sidebar_mascot.setFixedHeight(74 if short else 94)
             self.sidebar_landscape.setFixedHeight(70 if short else 94)
-            self.about_landscape.setFixedHeight(133 if short else 168)
             self._log_min_height = 162 if short else 250
             self._log_max_height = 205 if short else 285
             self._apply_log_height()
@@ -2615,6 +2634,7 @@ def apply_theme(app: QApplication) -> None:
     app.setWindowIcon(brand.app_icon())
     _apply_cjk_font(app)
     setTheme(Theme.DARK)
+    apply_c1_palette(app)
     try:
         setThemeColor(brand.BLUE)
     except Exception:

@@ -89,13 +89,9 @@
 | ``open-pause`` | 迷宫房间 / 迷宫内战斗 / 商人房 | 暂停菜单 |
 | ``give-up`` | 暂停菜单 | 放弃战斗确认框 |
 | ``confirm-give-up`` | 放弃战斗确认框 | 迷宫详情页 |
-| ``open-quick-menu`` | 迷宫详情页（**已进过迷宫**，或 1 区域已「✓完成探险」） | 右上角快捷菜单 |
+| ``open-quick-menu`` | 迷宫详情页（**已进过迷宫**） | 右上角快捷菜单 |
 | ``go-tavern`` | 右上角快捷菜单 | 大厅 |
 
-⚠️ 后一种 ``open-quick-menu`` 是 2026-11-04 加的**正常收工门**：1 区域写着
-「✓完成探险」时那一行不可点，四次 ``select-region-1`` 全是无效点击（14:18 真机）。
-判据是「绿字状态 + 必须贴在 1 区域标签下方」两维，回家后 ``_at_lobby`` 写一条
-专门的收工理由，不谎报「商店里没有可买的强化石」。
 """
 
 from dataclasses import dataclass
@@ -115,6 +111,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     BUY_BUTTON_WHITE_PIXELS,
@@ -127,7 +124,6 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     MAP_CANVAS,
     MERCHANT_PIN_TO_TARGET,
     REFERENCE_SIZE,
-    REGIONS,
     SHARED_TEXT_ANCHORS,
     build_labyrinth_stone_evidence,
     button_white_pixels,
@@ -253,13 +249,6 @@ _AFTER_ENTRY_STATES = frozenset(
 # 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
 REGION_ROW_TOLERANCE = 90
 
-# 「✓完成探险」相对「1 区域」标签的位置容差（2026-11-04 14:18 真机实测）：
-# 标签中心 (1080,467)，状态文字中心 (1100,503) ⇒ dx=+20 / dy=+36。
-# 第二行的状态文字在 y≈691（dy≈224），所以 dy 上限 70 能把「2 区域也完成了」
-# 这种情况挡在外面 —— 这一维是判据**能证伪**的关键，光靠文字模板不够。
-REGION1_COMPLETED_MAX_DX = 120
-REGION1_COMPLETED_MAX_DY = 70
-
 # ---- 有界重试的上限 -----------------------------------------------------------
 #
 # ⚠️ 一律 **不超过 3**：主循环对「同名动作连点」的账本上限是 4 次（``action_attempts > 4``
@@ -317,7 +306,6 @@ class LabyrinthStoneTemplates:
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
     region_selected_box: np.ndarray
-    # 「1 区域」下方那行绿色「✓完成探险」。**只是业务状态判据**，不进页面判据表。
     # PC 专属：图只放在 ``labyrinth_stone/pc/``，模拟器载入为 None。
     battle_start_button: np.ndarray
     skip_button: np.ndarray
@@ -480,11 +468,6 @@ class LabyrinthStoneStateMachine:
         # 「中途做不下去了」的**真实原因**。非空 = 这一趟不算完成，回家后 Runner 报错。
         # ⚠️ 它与 ``finish_reason`` 是两回事：后者是「正常走完一遍」的结论。
         self.blocked_reason = ""
-        # 「进详情页就看到 1 区域写着『✓完成探险』」= 今天这趟已经打过，不用再进。
-        # 与 ``blocked_reason`` 不同：这是**正常收工**（每日任务记 ✓），不是故障。
-        # 它只在详情页被拨一次，之后一路走快捷菜单回大厅，``_at_lobby`` 用它写
-        # 一条不会谎报「买了几块石头」的收工理由。
-        self.already_explored = False
         self._confirmed_page = ""
         # 迷宫列表点的是哪一颗候选（主图 / PC 备选），写进动作依据便于复盘。
         self._last_entry_candidate = ""
@@ -504,12 +487,18 @@ class LabyrinthStoneStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
+            text=atom.visual_kind is VisualKind.TEXT,
         )
         # ⚠️ 2026-12-02 试过推广到两端：`test_the_list_page_fix_is_pc_only` 立刻红 ——
         # 这张 PC 列表图在模拟器装配下**必须认不出来**，所以补救只能留在 PC。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
             return confirm_text_template(screen, template, region, literal, atom.reference_size)
+        if match is None and name == "battle_start_button" and find_exact_text(
+            screen, (95, 62, 210, 80), "准备战斗", atom.reference_size,
+            white_text=True,
+        ) is not None:
+            return find_exact_text(screen, atom.region, "战斗开始", atom.reference_size)
         return match
 
     def _best(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -591,43 +580,6 @@ class LabyrinthStoneStateMachine:
         if box is None or label is None:
             return False
         return abs(box.center[1] - label.center[1]) <= REGION_ROW_TOLERANCE
-
-    def _region1_completed(self, screen: np.ndarray) -> bool:
-        """1 区域是不是已经「✓完成探险」（今天这一区打过了、这一行点不动了）。
-
-        2026-11-04 14:18 真机：详情页上 1 区域写着绿字「✓完成探险」，金色选中框
-        停在 2 区域，``select-region-1`` 连点 4 次 ``(1080,467)`` 画面纹丝不动，
-        最后报「四次点击未转场」把整条每日任务记 ✗。**这一行不是没认出来，是它
-        本来就不能点**，再去补「1 区域」模板或调阈值只会重复这一轮。
-
-        判据两维缺一不可（第二维负责证伪）：
-        1. 第一行状态文字区里**精确读到**「完成探险」。原先用的是只裁绿勾 +
-           那四个字的模板，2026-12-01 随 ``pc/`` 清理删除 ⇒ 改成两端同一套精确文字，
-           搜索带按第一行标签的当帧位置现算（原图全库 520 帧扫描的余量记录保留在
-           ``docs/maintenance/labyrinth_stone.md``）；
-        2. 它必须紧贴在 ``region_row1_label`` 下方 -- 真机 dx=+20 / dy=+36；
-           第二行状态在 dy≈224，超出 ``REGION1_COMPLETED_MAX_DY`` 一律不认。
-        """
-        label = self._locate(screen, "region_row1_label")
-        if label is None:
-            return False
-        # 「完成探险」这张图原本只放在 ``pc/`` 下，2026-12-01 随 PC 素材清理删除。
-        # 现在**两端都读精确文字**：搜索带按第一行标签的当帧位置现算，不写死 ROI，
-        # 也不再有「PC 读文字、模拟器读图」这种按平台分叉的判据。
-        # 阴性对照见 ``test_region1_completed_does_not_fire_when_row1_is_still_selectable``
-        # （同一页 1 区域还可选）与骑士团绿字页那条。
-        x, _, width, _ = REGIONS["region1_completed"]
-        row_y = round(label.center[1] * REFERENCE_SIZE[1] / screen.shape[0])
-        region = (x, row_y + 10, width, REGION1_COMPLETED_MAX_DY)
-        done = find_exact_text(screen, region, "完成探险", REFERENCE_SIZE)
-        if done is None:
-            return False
-        dx = done.center[0] - label.center[0]
-        dy = done.center[1] - label.center[1]
-        return (
-            abs(dx) <= REGION1_COMPLETED_MAX_DX
-            and 0 <= dy <= REGION1_COMPLETED_MAX_DY
-        )
 
     # ---- 商店：哪一行还能买 -----------------------------------------------------
 
@@ -806,32 +758,7 @@ class LabyrinthStoneStateMachine:
     def _at_labyrinth_detail(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.LABYRINTH_DETAIL)
         if not self.entered:
-            # 1 区域今天已经「完成探险」：这一行不可点，再点 4 次也不会把选中框
-            # 挪过去（2026-11-04 14:18 真机四连点全无效）。**不许把它当故障**，
-            # 也不许为了「完成」硬去打 2 区域（地图出口布局是按 1 区域量的）。
-            # ⇒ 记一个正常收工标记，走跟「放弃战斗之后」同一条快捷菜单回大厅。
-            if self._region1_completed(screen):
-                self.already_explored = True
-                menu = self._required(screen, "quick_menu_button")
-                return self._action(
-                    "open-quick-menu",
-                    point=menu.center,
-                    source_page=page,
-                    target_pages=(state_label(LabyrinthStoneState.QUICK_MENU),),
-                    reason="1 区域已显示「完成探险」，今天这趟不用再进迷宫；"
-                    f"从右上角快捷菜单回大厅（中心={menu.center}）",
-                )
             if not self._region1_selected(screen):
-                if self.templates.shared_only:
-                    self.blocked_reason = "无法确认 1 区域已选中或已完成探险"
-                    menu = self._required(screen, "quick_menu_button")
-                    return self._action(
-                        "open-quick-menu",
-                        point=menu.center,
-                        source_page=page,
-                        target_pages=(state_label(LabyrinthStoneState.QUICK_MENU),),
-                        reason=f"{self.blocked_reason}，从快捷菜单安全退回大厅",
-                    )
                 label = self._required(screen, "region_row1_label")
                 return self._action(
                     "select-region-1",
@@ -1095,7 +1022,12 @@ class LabyrinthStoneStateMachine:
         sold_out = self._sold_out_stone_rows(screen)
         if self.shop_scrolls < MAX_SHOP_SCROLLS:
             self.shop_scrolls += 1
-            footer = self._required(screen, "shop_footer")
+            # 下滑落点只用来「别点中按钮」，真正的下滑由 Runner 补发。
+            # PC 上底部那行说明不在模板里（三帧实拍都是 None）⇒ 退到商店标题：
+            # 点标题没有副作用，也不引入坐标常量。
+            footer = self._locate(screen, "shop_footer") or self._required(
+                screen, "shop_title"
+            )
             return self._action(
                 "scroll-shop",
                 # ⚠️ 这个坐标是**空点**：点在商店左下角那行说明文字上，
@@ -1216,15 +1148,12 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_lobby(self, screen: np.ndarray):
+        if not self.shop_done and not self.blocked_reason:
+            self.blocked_reason = "未完成迷宫商店巡检"
         if self.blocked_reason:
             # ⚠️ 这一趟**没做成**，只是平安回家了。Runner 会拿 ``blocked_reason``
             # 报错（退出码 1），绝不写「已完成一遍」。
             self._finish(f"已回到大厅，但这一趟没做成：{self.blocked_reason}")
-            return None
-        if self.already_explored:
-            # 正常收工，但**不许**套用 ``_purchase_tally()`` 那句「一块没买」——
-            # 那会让人误以为今天进过商店、只是石头卖光了。真实情况是压根没进场。
-            self._finish("已回到大厅：1 区域已完成探险，今天这趟无需再进迷宫")
             return None
         tally = self._purchase_tally()
         self._finish(f"已回到大厅，本轮结束{tally}")
@@ -1243,7 +1172,8 @@ class LabyrinthStoneStateMachine:
 
     def _finish(self, reason: str) -> None:
         self.state = LabyrinthStoneState.FINISHED
-        self.completed_cycles += 1
+        if not self.blocked_reason:
+            self.completed_cycles += 1
         self.finish_reason = reason
 
     # ---- 开局接力（把「已经进过迷宫」这个跨帧进度拨对）----
@@ -1304,7 +1234,6 @@ class LabyrinthStoneStateMachine:
             self.teleport_armed,
             self.finish_reason,
             self.blocked_reason,
-            self.already_explored,
             self._confirmed_page,
             list(self.purchase_rows),
             self.pending_row,
@@ -1329,7 +1258,6 @@ class LabyrinthStoneStateMachine:
                 self.teleport_armed,
                 self.finish_reason,
                 self.blocked_reason,
-                self.already_explored,
                 self._confirmed_page,
                 self.purchase_rows,
                 self.pending_row,
@@ -1443,12 +1371,10 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         每一种都会把**真实原因**写进 ``blocked_reason``（见 ``_open_pause`` 的规矩），
         这里只要发现它非空就直接报错 —— **回家不等于完成**。
         """
-        finished = self.machine.completed_cycles > cycles_before
-        done = super()._check_cycle_completed(cycles_before, max_cycles)
         blocked = getattr(self.machine, "blocked_reason", "")
         # ⚠️ 必须等**人真的到家了**才报错：记下原因的那一刻人还在迷宫里，
         # 那时候报错等于把人丢在迷宫里不管（``_close_out`` 也不会跑）。
-        if blocked and finished:
+        if blocked and self.machine.state is LabyrinthStoneState.FINISHED:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 状态=这一趟没做成 原因={blocked} "
                 f"已买={self.machine.bought} 处理=报错退出（不算完成）"
@@ -1457,7 +1383,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 f"迷宫强化石这一趟没做成：{blocked}"
                 f"（人已回到大厅，买到 {self.machine.bought} 件目标商品）"
             )
-        return done
+        return super()._check_cycle_completed(cycles_before, max_cycles)
 
     def route_note(self) -> str:
         """给每日任务结算用的一句话收获：只报件数。
@@ -1468,10 +1394,8 @@ class LabyrinthStoneRunner(ModeRunnerBase):
 
         if self.runtime.dry_run:
             return ""
-        if getattr(self.machine, "already_explored", False):
-            return "1 区域当日探险已完成"
         if not self.machine.bought:
-            return "本轮未购入目标商品"
+            return "" if self.machine.blocked_reason else "本轮未购入目标商品"
         return f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
 
     def _log_cycle_completed(self) -> None:

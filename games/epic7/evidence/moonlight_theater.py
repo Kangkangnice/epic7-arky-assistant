@@ -565,6 +565,19 @@ class FreeProbe:
     has_free: bool
 
 
+#: 作为**页面身份**的弹窗标题，声明自己的文字语义。
+#:
+#: 只有这一枚：观览指南弹窗的身份完全由标题决定（``_PAGES`` 里 guide 的
+#: ``required`` 只有 ``guide_title``）。PC 端同一行字的渲染与模拟器差一档，
+#: 原样分数 0.6866 不过 0.80（2026-12-03 真机），此时用限区精确文字佐证。
+#:
+#: ⚠️ 不填 ``purchase_title`` / ``use_ticket_title``：它们原样就能过阈（模拟器
+#: 1.0000）或已有自己的文字兜底，加了等于给同一类控件开第二个口子。
+TITLE_LITERALS: dict[str, str] = {
+    "guide_title": "观览指南",
+}
+
+
 def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -574,6 +587,7 @@ def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             match_mode=MATCH_MODES.get(key, MATCH_MODE_RAW),
+            title_literal=TITLE_LITERALS.get(key, ""),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

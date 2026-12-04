@@ -11,6 +11,8 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QLabel, QWidget
 
+from auto_game_unified.desktop_qt import design_tokens as t
+
 APP_NAME = "亚卡助手"
 APP_SUBTITLE = "《第七史诗》自动化助手"
 ASSETS = Path(__file__).with_name("assets")
@@ -26,8 +28,8 @@ LOGO_256 = BRAND_ART / "arky-logo-256.png"
 LOGO_64 = BRAND_ART / "arky-logo-64.png"
 
 BLUE = "#3979b6"
-INK = "#f1f5ff"
-MUTED = "#adbed4"
+INK = t.INK
+MUTED = t.MUTED
 ROUTE_ICONS = {
     mode: ICONS / f"{mode}.png"
     for mode in (

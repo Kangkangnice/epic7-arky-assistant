@@ -46,7 +46,13 @@ def inventory(root: Path) -> list[dict]:
     rows = []
     paths = set(root.glob("*.py"))
     for folder in ("core", "games", "desktop", "desktop_qt", "packaging"):
-        paths.update((root / folder).rglob("*.py"))
+        # 打包产物（packaging/build、packaging/dist）里有整份源码副本，
+        # 不是本仓库的调用点；扫进来会让「所有权」断言凭空多出一堆文件。
+        paths.update(
+            path
+            for path in (root / folder).rglob("*.py")
+            if not {"build", "dist"} & set(path.relative_to(root).parts)
+        )
     for path in sorted(paths):
         tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
         for node in ast.walk(tree):

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
-from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.matcher import Match, find_template, load_template, matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.games.epic7.hero_synthesis import (
@@ -37,6 +37,7 @@ from auto_game_unified.games.epic7.navigation import (
     build_navigation_templates,
 )
 from auto_game_unified.games.epic7.runner_base import NOT_STABLE
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,31 @@ def shifted_list(screen, pixels):
 
 
 class CardSwitchMotionObserverTests(unittest.TestCase):
+    def test_pc_same_name_copy_shift_is_confirmed_after_the_list_settles(self):
+        recordings = (
+            Path("D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics")
+            / "epic7_hero_synthesis"
+        )
+        for time in ("090755", "090813", "090830"):
+            with self.subTest(time=time):
+                frames = [
+                    next(recordings.glob(f"20261204_{time}*switch_{stage}.png"), None)
+                    for stage in ("before", "departure", "final")
+                ]
+                if any(path is None for path in frames):
+                    self.skipTest("本机没有同名副本切换的原始诊断帧")
+                before, movement, settled = (live_fixture(path) for path in frames)
+                no_departure = CardSwitchMotionObserver(before)
+                for _ in range(5):
+                    self.assertFalse(no_departure.update(settled))
+
+                observer = CardSwitchMotionObserver(before)
+                self.assertFalse(observer.update(movement))
+                self.assertFalse(observer.update(settled))
+                self.assertFalse(observer.update(settled))
+                self.assertFalse(observer.update(settled))
+                self.assertTrue(observer.update(settled))
+
     def test_motion_observer_records_decision_metrics_and_key_frames(self):
         base = fixture("list_reddot")
         moved = shifted_list(base, -16)
@@ -3791,3 +3817,46 @@ class BlackScreenTests(unittest.TestCase):
         self.assertIn("黑屏已恢复", "\n".join(logs))
 
 
+
+
+# ---- 2026-12-04 现场：伊顿只有 D 级印记（原仓库诊断帧，未入库）--------------
+PC_DIAGNOSTICS = Path(
+    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_hero_synthesis"
+)
+D_RATING_LIVE = PC_DIAGNOSTICS / "20261204_091136_540331_timeout_hero_list.png"
+PC_HERO_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero_pc"
+
+
+def live_fixture(path: Path):
+    raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert raw is not None, f"读不到现场帧 {path}"
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+
+
+class PcVisibleRatingTests(unittest.TestCase):
+    """09:11 实跑：伊顿的评级徽章原样 0.5694，落在 0.55–0.90 的灰区。
+
+    灰区一律判未知会让这批普通英雄永远停手；判据改为「灰区里必须真的看到
+    D 级印记才算非 SSS」。D 印记读不到就仍然停手，不能反向放开。
+    """
+
+    def setUp(self):
+        self.enterContext(matching_backend("pc"))
+        self.machine = HeroSynthStateMachine(build_hero_templates(resolve_template_dir(TEMPLATES, "pc")))
+        self.machine.filter_verified = True
+
+    def test_visible_d_rating_is_non_sss(self):
+        if not D_RATING_LIVE.is_file():
+            self.skipTest("本机没有 2026-12-04 的伊顿帧")
+        screen = live_fixture(D_RATING_LIVE)
+
+        self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)
+        self.assertIsNotNone(self.machine._locate(screen, "rating_d"))
+
+    def test_full_sss_still_short_circuits_as_sss(self):
+        screen = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")
+        self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.SSS)
+
+    def test_same_name_ordinary_duplicate_stays_non_sss(self):
+        screen = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
+        self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)

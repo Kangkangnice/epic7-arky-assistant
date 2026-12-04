@@ -212,6 +212,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -301,6 +302,16 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
+# 「获得奖励」是多种弹窗共用的通用标题，视觉低通会把它在「英雄传送奖励」等同款
+# 标题弹窗上抬到 0.96+；本路线的支援回执必须靠它自己的精确文字条件证伪。
+_NATIVE_ATOMS = frozenset({
+    "activity_entry", "flower_cell", "flower_cell_selected", "reward_title",
+    # 列表里的「支援1个」「领取」是**有灰化态**的动作按钮：页面只看标题/点数标签；
+    # 这两颗的“能不能点”由亮度/回执另判，不能让视觉低通把灰按钮重新算成命中。
+    "support_one_button", "claim_button",
+})
+
+
 def build_knights_donation_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -309,6 +320,9 @@ def build_knights_donation_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=(
+                VisualKind.NATIVE if key in _NATIVE_ATOMS else VisualKind.TEXT
+            ),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

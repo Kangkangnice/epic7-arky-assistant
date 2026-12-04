@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import threading
 from typing import Callable
@@ -14,18 +13,22 @@ from typing import Callable
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 from qfluentwidgets import (
-    CaptionLabel,
     LineEdit,
     PrimaryPushButton,
     PushButton,
+)
+from auto_game_unified.desktop_qt.typography import (
+    CaptionLabel,
     StrongBodyLabel,
 )
 
 from auto_game_unified.core import qqbot, qqbot_config
-from auto_game_unified.desktop_qt import brand
+from auto_game_unified.desktop_qt import brand, design_tokens as t
+from auto_game_unified.desktop_qt.typography import set_label_color
 from auto_game_unified.desktop_qt.style import (
     GOLD,
     GREEN,
+    HEADING,
     MUTED,
     RED,
     PixelCheckBox,
@@ -62,15 +65,18 @@ class QQNotifyDialog(QDialog):
         self._bridge.finished.connect(self._on_test_finished)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(t.SPACE_LG, t.SPACE_LG, t.SPACE_LG, t.SPACE_LG)
+        layout.setSpacing(t.SPACE_MD)
 
         title = StrongBodyLabel("QQ 通知 · 可选功能", self)
-        title.setStyleSheet("font-size: 16px;")
+        set_label_color(title, HEADING)
+        font = title.font()
+        font.setPixelSize(t.FONT_SECTION)
+        title.setFont(font)
         layout.addWidget(title)
         intro = CaptionLabel(
-            "填写后，每日任务结束会把结果私聊发送到接收者 QQ；三项都留空＝不启用，"
-            "助手照常工作。每个使用者都需要在 "
+            "配置生效后，每日任务结束会把结果私聊发送到接收者 QQ。"
+            "每个使用者都需要在 "
             '<a style="color:#a6d9ff" href="https://q.qq.com/">QQ 开放平台</a>'
             " 创建自己的机器人。",
             self,
@@ -81,8 +87,8 @@ class QQNotifyDialog(QDialog):
 
         panel = PixelPanel(self)
         panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(14, 12, 14, 12)
-        panel_layout.setSpacing(10)
+        panel_layout.setContentsMargins(t.SPACE_MD, t.SPACE_MD, t.SPACE_MD, t.SPACE_MD)
+        panel_layout.setSpacing(t.SPACE_SM)
 
         self.app_id_edit = LineEdit(panel)
         self.app_id_edit.setPlaceholderText("机器人的 AppID")
@@ -140,6 +146,7 @@ class QQNotifyDialog(QDialog):
         layout.addWidget(self.result_label)
 
         footer = QHBoxLayout()
+        footer.setSpacing(t.SPACE_SM)
         footer.addStretch(1)
         self.cancel_button = PushButton("取消", self)
         self.cancel_button.clicked.connect(self.reject)
@@ -174,24 +181,18 @@ class QQNotifyDialog(QDialog):
         self.secret_edit.setText(config.client_secret)
         self.openid_edit.setText(config.user_openid)
         self.sandbox_check.setChecked(config.sandbox)
-        if config.complete:
-            self.status_label.setText(f"当前：已配置（接收者 {config.masked_openid()}）")
-            self.status_label.setStyleSheet(f"color: {GREEN};")
-        else:
-            self.status_label.setText("当前：未配置（不填写也能正常使用助手）")
-            self.status_label.setStyleSheet(f"color: {MUTED};")
-        env_configured = any(
-            os.environ.get(name, "").strip()
-            for name in (
-                qqbot.APP_ID_ENV, qqbot.CLIENT_SECRET_ENV, qqbot.USER_OPENID_ENV,
-            )
+        notice = qqbot_config.effective(config)
+        self.status_label.setText(notice.status_line())
+        self.status_label.setStyleSheet(
+            f"color: {GREEN if notice.enabled else MUTED};"
         )
-        if env_configured:
-            self.env_note.setText(
-                "检测到系统环境变量里也配置了 QQ 通知：这里保存的内容会优先生效；"
-                "三项留空时继续使用环境变量。"
-            )
-        self.env_note.setVisible(env_configured)
+        # 本机没存、但系统配置生效时，把「为什么留空也会发」讲清楚。
+        using_system = notice.source == qqbot_config.SOURCE_SYSTEM
+        self.env_note.setText(
+            "系统配置正在生效：本机留空即继续使用该配置；"
+            "这里填写并保存后，改为按本机配置发送。" if using_system else ""
+        )
+        self.env_note.setVisible(using_system)
 
     def _on_secret_toggle(self, shown: bool) -> None:
         self.secret_edit.setEchoMode(
@@ -259,7 +260,7 @@ class QQNotifyDialog(QDialog):
             config.app_id, config.client_secret, config.user_openid,
         ))
         if 0 < filled < 3:
-            self._show_result("三项要么都填写，要么都留空（留空＝关闭通知）。", RED)
+            self._show_result("三项需要全部填写。全部留空会清除本机配置。", RED)
             return
         try:
             if config.complete:

@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core.matcher import InvalidVisualMeasurement, matching_backend
 from auto_game_unified.games.epic7 import sanctuary
 from auto_game_unified.games.epic7.evidence.sanctuary import (
     claimable_rows,
@@ -51,6 +52,21 @@ def build_machine():
 
     spec = get_mode("sanctuary")
     return spec.build_machine(TEMPLATE_ROOT, spec.default_state)
+
+
+@pytest.mark.parametrize("noise", [52, 74])
+def test_pc_claim_row_fallback_rejects_more_than_three_candidates(noise):
+    template = build_machine().templates.claim_text
+    height, width = template.shape[:2]
+    screen = np.full((1132, 1982, 3), 130, dtype=np.uint8)
+    rng = np.random.default_rng(483)
+    for index in range(4):
+        y = 426 + index * 95
+        patch = np.clip(template + rng.normal(0, noise, template.shape), 0, 255)
+        screen[y:y + height, 1514:1514 + width] = patch.astype(np.uint8)
+
+    with matching_backend("pc"), pytest.raises(InvalidVisualMeasurement, match="candidate_budget"):
+        claimable_rows(screen, template)
 
 
 # ---- ① 每张夹具认得出它该认的那一页 -------------------------------------------
@@ -703,3 +719,54 @@ def test_unknown_action_evidence_does_not_finish_as_empty(key):
         machine.next_action(frame("forest_all_done"))
     assert machine.completed_cycles == 0
     assert not machine.finish_reason
+
+
+# ---- 2026-12-04 现场：PC 圣域主页（原仓库诊断帧，未入库）--------------------
+PC_DIAGNOSTICS = Path(
+    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_sanctuary"
+)
+LIVE_HOME_FRAMES = (
+    PC_DIAGNOSTICS / "20261204_084300_739216_unknown_animated_page.png",
+    PC_DIAGNOSTICS / "20261204_084707_711767_expected_lobby.png",
+)
+
+
+def _live_frame(path: Path) -> np.ndarray:
+    raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert raw is not None, f"读不到现场帧 {path}"
+    rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    return rgb[:1132, :1982]
+
+
+@pytest.mark.skipif(
+    not all(path.is_file() for path in LIVE_HOME_FRAMES),
+    reason="本机没有 2026-12-04 的 PC 圣域主页帧",
+)
+@pytest.mark.parametrize("path", LIVE_HOME_FRAMES, ids=lambda p: p.stem)
+def test_pc_sanctuary_home_is_named_by_the_forest_row_text(path):
+    """08:41 / 09:15 两次实跑都卡在圣域主页：「精灵之森」原样约 0.616 不过阈。
+
+    导航、收菜与企鹅购买共用这一条判据；同时它必须**不是大厅** ——
+    认成大厅会触发大厅观赏模式唤醒，把恢复流程带偏。
+    """
+    import types
+
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    screen = _live_frame(path)
+    root = resolve_template_dir(TEMPLATE_ROOT)
+    navigator = Epic7Navigator(
+        build_navigation_templates(root), types.SimpleNamespace(now=lambda: 0.0),
+        template_root=root,
+    )
+
+    observation = navigator.observe(screen)
+
+    assert observation.name == "sanctuary_home"
+    assert observation.name != "lobby"
+    # 收菜自己的状态机用同一帧也要认成主页。
+    assert build_machine().observe_page(screen) is SanctuaryState.HOME

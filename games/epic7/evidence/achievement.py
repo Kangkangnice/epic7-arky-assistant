@@ -138,6 +138,19 @@ def claim_all_green_ratio(
     )
 
 
+def selected_class_index(screen: np.ndarray) -> int | None:
+    """Require a single blue highlighted category in the four supported rows."""
+    selected = []
+    for index, (_, y) in enumerate(CLASS_ICON_POINTS):
+        fraction = hsv_fraction(
+            screen, (37, y - 32, 97, 65), REFERENCE_SIZE,
+            lower=(85, 70, 80), upper=(135, 255, 255),
+        )
+        if fraction is not None and fraction >= 0.35:
+            selected.append(index)
+    return selected[0] if len(selected) == 1 else None
+
+
 def find_class_dot(
     screen: np.ndarray,
     index: int,

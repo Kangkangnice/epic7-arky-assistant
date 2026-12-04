@@ -57,6 +57,7 @@ from auto_game_unified.games.epic7.pre_battle import (
 )
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.stamina import (
     STAMINA_REGIONS,
     StaminaBudget,
@@ -195,16 +196,35 @@ class RepeatStateMachine:
                 threshold or 0.70,
                 reference_size=(ref_width, ref_height),
             )
-            if match is None:
-                return None
-            return Match((x + match.center[0], y + match.center[1]), match.score)
-        return find_template(
+            if match is not None:
+                return Match((x + match.center[0], y + match.center[1]), match.score)
+            if name == "select_team":
+                label, title, title_region = "选择队伍", "选择辅助英雄", (322, 159, 345, 89)
+            else:
+                label, title, title_region = "战斗开始", "准备战斗", (95, 62, 210, 80)
+            candidate = confirm_text_template(
+                screen, getattr(self.templates, name), self._REGIONS[name], label,
+                self._REFERENCE_SIZE, threshold=threshold or self.templates.threshold,
+                white_text=True,
+            )
+            if candidate is not None and find_exact_text(
+                screen, title_region, title, self._REFERENCE_SIZE, white_text=True,
+            ) is not None:
+                return candidate
+            return None
+        match = find_template(
             screen,
             getattr(self.templates, name),
             threshold or self.templates.threshold,
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
+        if match is None and name == "stamina_popup" and self.templates.stamina_popup is not None:
+            return confirm_text_template(
+                screen, self.templates.stamina_popup, self._REGIONS[name], "行动力不足",
+                self._REFERENCE_SIZE, threshold=threshold or self.templates.threshold,
+            )
+        return match
 
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
@@ -255,6 +275,12 @@ class RepeatStateMachine:
             self._locate(screen, name) is not None
             for name in ("clear", "clear_story", "results_confirm", "replay")
         )
+        allowed_action = None
+        if stamina_popup is None:
+            if pre_battle.mode is PreBattleMode.QUICK and pre_battle.switch_point is not None:
+                allowed_action = ("switch-to-normal-battle", pre_battle.switch_point)
+            elif pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
+                allowed_action = ("start_battle", battle_start.center)
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=battle_scene_visible(screen),
@@ -271,15 +297,7 @@ class RepeatStateMachine:
                 auto_state is AutoBattleState.AUTO
                 and meaningful_change(previous_screen, screen)
             ),
-            allowed_action=(
-                ("switch-to-normal-battle", pre_battle.switch_point)
-                if pre_battle.mode is PreBattleMode.QUICK
-                and pre_battle.switch_point is not None
-                else ("start_battle", battle_start.center)
-                if pre_battle.mode is PreBattleMode.NORMAL
-                and battle_start is not None
-                else None
-            ),
+            allowed_action=allowed_action,
             pre_battle_business_visible=stamina_popup is not None,
         )
 

@@ -12,7 +12,7 @@ from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tests.test_achievement import load
+from auto_game_unified.tests.test_achievement import category_frame, load
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -163,11 +163,8 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     """正常大厅入口：快捷菜单 → 成就 → 领取 → 四类 → 回大厅。
 
     **帧是输入驱动的**：每一格只在收到预期点击之后才换（换帧次数不代表业务进度，
-    也不许用换帧代替点击）。四类分类页共用仓库里唯一一张真实灰页
-    ``page_grey_pc_live_20261108``，只用角落像素区分「点完之后画面确实变了」——
-    因此本用例证明的是**切换次数与收工条件**（3 次 `switch-class`、落在 3 个不同的
-    分类图标上，之后才允许 DONE 与 ``completed_cycles=1``），**不证明各分类页面之间
-    的视觉差异**；后者要逐类真机帧，是目前明确登记的缺口。
+    也不许用换帧代替点击）。成就灰页保留真实底图，合成各目标行的选中高亮，
+    覆盖三次点击、三次高亮确认和完成一轮的运行器过程。各分类真实奖励另有实机验收要求。
     """
     templates = (main.ROOT / "games" / "epic7" / "templates").resolve()
     sim_dir = main.ROOT / "tests" / "fixtures" / "epic7_achievement"
@@ -180,17 +177,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     lobby = load("lobby_pc_live_20261108")
     quick_menu = load("quick_menu_pc_live_20261108")
     grey = load("page_grey_pc_live_20261108")
-    # 4 张「同一个灰页、角落像素不同」的帧：切换后画面变了，但**不是**分类页证据。
-    greys = []
-    for index in range(3):
-        tick = grey.copy()
-        tick[0, 0, 0] = index + 1
-        tick[1, 1, 1] = (index + 1) * 7 % 256
-        greys.append(tick)
-    # 第 4 个分类进去之后的落点：状态机要在这一帧上判 DONE（两帧稳定确认）。
-    settled = grey.copy()
-    settled[0, 0, 0] = 200
-    settled[1, 1, 1] = 201
+    greys = [category_frame(grey, index) for index in range(4)]
 
     steps = [
         (lobby, (1795, 55, 1985, 165)),          # 打开快捷菜单
@@ -200,7 +187,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
         (greys[0], (83, 332, 99, 348)),          # switch-class → 第 2 个分类 (91, 340)
         (greys[1], (83, 452, 99, 468)),          # switch-class → 第 3 个分类 (91, 460)
         (greys[2], (83, 572, 99, 588)),          # switch-class → 第 4 个分类 (91, 580)
-        (settled, None),                          # 已收工：只观察，不再点
+        (greys[3], None),                         # 已收工：只观察，不再点
     ]
     clicks = []
     logs = []
@@ -402,10 +389,8 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     * ``page_grey_pc`` ×3 —— 逐个切到第 2/3/4 个分类，每次都发出一条 ``switch-class``
     * 第 4 个分类进去之后的落点 —— 状态机在这里判 DONE，随后回大厅
 
-    帧是**输入驱动**的：收到预期点击才换下一格，换帧次数不代表业务进度。三张灰页只用
-    角落像素区分，所以本用例证明的是**切换次数与收工条件**（3 次 ``switch-class``、
-    3 个不同分类图标，之后才 DONE + ``completed_cycles=1``），**不证明各分类页面之间的
-    视觉差异** —— 那需要逐类真机帧，属于已登记的缺口。
+    帧是**输入驱动**的：收到预期点击后才显示下一分类的合成高亮。回放覆盖三条
+    ``switch-class`` 动作、高亮确认及完成一轮，各分类内容仍以真机为证。
 
     夹具缺口与取舍：共享（模拟器）那次录制只有 ``page`` / ``reward_popup`` 两张帧，
     **没有「领完之后」的灰页落点**。这里用仓库里真实录制的 ``page_grey_pc`` 补上，
@@ -425,15 +410,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     reward = sim_frame("reward_popup")
     grey = load("page_grey_pc_live_20261108")
     lobby = load("lobby_pc_live_20261108")
-    greys = []
-    for index in range(3):
-        tick = grey.copy()
-        tick[0, 0, 0] = index + 1
-        tick[1, 1, 1] = (index + 1) * 7 % 256
-        greys.append(tick)
-    settled = grey.copy()
-    settled[0, 0, 0] = 200
-    settled[1, 1, 1] = 201
+    greys = [category_frame(grey, index) for index in range(4)]
 
     steps = [
         (page, (1696, 1041, 1720, 1065)),        # claim-all（模拟器页）
@@ -441,7 +418,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
         (greys[0], (83, 332, 99, 348)),          # switch-class → 第 2 个分类
         (greys[1], (83, 452, 99, 468)),          # switch-class → 第 3 个分类
         (greys[2], (83, 572, 99, 588)),          # switch-class → 第 4 个分类
-        (settled, None),                          # 已收工：只观察
+        (greys[3], None),                         # 已收工：只观察
     ]
     clicks = []
     logs = []

@@ -271,6 +271,28 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
 SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 
 
+# ── 文本控件的 PC 渲染差异：低通 + 近原生尺度 ─────────────────────────────────
+#
+# 与上面两份名单的区别：那两份是**逐锚点**登记的历史事故名单，新增路线必须再改
+# 一次名单；而 PC 客户端对「文字/文字按钮」的栅格化差异是**整类**现象
+# （2026-12-04 八条路线现场帧，raw 0.44~0.82，同一帧 σ=2.0 + ×1.01~1.03 回到
+# 0.85~0.99）。所以文字锚点走一个**类别级**入口，不再逐个加白名单。
+#
+# ⚠️ 仍然不是全局模糊：调用方必须显式声明「这颗是文字」（route 的 TEXT 声明 /
+# AtomEvidence.visual_kind=TEXT）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
+# 白掩膜控件不切换口径。全库夹具审计要求「漏真页 = 0、放冒牌 = 0」。
+TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
+
+# 原样失败后只有「近失」才值得换口径。实测：真文本 0.44~0.82（阈 0.80~0.90）
+# 应重试；正确缺席的锚点 0.22/0.33 不重试。取 0.40 是两类样本之间的空档，
+# 不是按某个阈值凑出来的。
+#
+# `locate_with_fallback(text=True)` 不再重复这道门：调用方显式声明 TEXT 本身
+# 就是许可，且原样结果仍要过锚点自己的阈值。本常量用于「空结果也必须报告峰值」
+# 的入口（`scan_repeated_text_templates`、严格证据读取），那里没有单点候选可复核。
+TEXT_FALLBACK_NEAR_MISS = 0.40
+
+
 
 # The observer is scoped to the current execution context, not a process-wide
 # monkeypatch. It is deliberately inactive on the normal production path.
@@ -490,6 +512,7 @@ def locate_with_fallback(
     reference_size: tuple[int, int] | None = None,
     *,
     mode: str = MATCH_MODE_RAW,
+    text: bool = False,
 ) -> Optional[Match]:
     """定位一个锚点：**先按原样比，没过阈才用低通 / 扫尺寸补，取较高者**。
 
@@ -497,6 +520,10 @@ def locate_with_fallback(
     判定结果要与从前一字不差 —— 这是「模拟器零改动」的结构性保证。
     低通只是给「另一台客户端把同一块 UI 换了个画法」留的活口，
     扫尺寸是给「另一台客户端把同一块 UI 画小了一点点」留的活口。
+
+    ``text=True`` 给**显式声明为文字**的锚点启用类别级兜底（见
+    ``TEXT_FALLBACK_SCALES``）：模拟器不启用；白掩膜不切换口径；原样优先，
+    只在原样不过阈时追加低通 + 近原生尺度，仍按调用方自己的阈值验收。
 
     ⚠️ 三个打分入口（导航 / 路线 / 诊断）**必须都走这里**：只改一处就会出现
     「诊断报未命中、实跑却过了」或反之，日志自己跟自己打架。
@@ -513,9 +540,40 @@ def locate_with_fallback(
     )
     # ⚠️ 与 ``find_template`` 同语义：**不过阈就是没有**，不许返回一个低分匹配回去
     # （否则 `_visible()` 这类只看「是不是 None」的调用会全部变成 True）。
-    if match is None or not math.isfinite(match.score) or match.score < threshold:
+    if match is not None and math.isfinite(match.score) and match.score >= threshold:
+        return match
+    if (
+        not text
+        or mode != MATCH_MODE_RAW
+        or active_backend() != "pc"
+        or _MATCH_POLICY.get() is not None
+    ):
         return None
-    return match
+    best = match
+    for scale in TEXT_FALLBACK_SCALES:
+        if scale == 1.0:
+            continue
+        candidate = find_best_template(
+            screen,
+            template,
+            region=region,
+            reference_size=reference_size,
+            mode=MATCH_MODE_SMOOTH,
+            template_scale=scale,
+        )
+        if candidate is not None and math.isfinite(candidate.score) and (
+            best is None or not math.isfinite(best.score) or candidate.score > best.score
+        ):
+            best = candidate
+    if best is None or not math.isfinite(best.score) or best.score < threshold:
+        return None
+    observer = _MATCH_OBSERVER.get()
+    if observer is not None:
+        _notify_match_observer(
+            observer, name, screen, template, threshold, region, reference_size,
+            MATCH_MODE_SMOOTH, best,
+        )
+    return best
 
 
 def _prepare(image: np.ndarray, mode: str) -> np.ndarray:
@@ -868,6 +926,8 @@ class RepeatedScan:
     """Measured ordered candidates or a rejection, never an assumed empty list."""
     matches: tuple[Match, ...] = ()
     rejection: str | None = None
+    # Only meaningful for an empty result: the raw peak that failed the threshold.
+    best_score: float | None = None
 
 
 def scan_repeated_templates(
@@ -880,6 +940,7 @@ def scan_repeated_templates(
     min_gap: int = 40,
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
 ) -> RepeatedScan:
     """Strict multi-target equivalent of the existing square suppression scan.
 
@@ -890,7 +951,7 @@ def scan_repeated_templates(
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
     prepared, rejection = _strict_scan_response(
-        screen, template, region, reference_size, 1.0, mode,
+        screen, template, region, reference_size, template_scale, mode,
     )
     if prepared is None:
         return RepeatedScan(rejection=rejection)
@@ -901,14 +962,71 @@ def scan_repeated_templates(
     while True:
         _, score, _, (column, row) = cv2.minMaxLoc(work)
         if not math.isfinite(score) or score < threshold:
-            return RepeatedScan(tuple(found))
+            return RepeatedScan(
+                tuple(found), best_score=None if found else float(score),
+            )
         if len(found) >= max_matches:
             return RepeatedScan(rejection="candidate_budget")
         found.append(Match(
             (offset_x + column + width // 2, offset_y + row + height // 2),
-            float(score),
+            float(score), float(template_scale),
         ))
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
+
+
+def scan_repeated_text_templates(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    reference_size: tuple[int, int] | None = None,
+    min_gap: int = 40,
+    max_matches: int = 128,
+    mode: str = MATCH_MODE_RAW,
+) -> RepeatedScan:
+    """Repeated text rows: raw first, then bounded smooth rescale on PC.
+
+    An empty raw result is a measured absence unless its own peak was a near
+    miss (``TEXT_FALLBACK_NEAR_MISS``); only then is the text representation
+    retried. A candidate-budget rejection at any attempted scale stops the scan.
+    Emulator and white-mask calls stay single-pass.
+    """
+    first = scan_repeated_templates(
+        screen, template, threshold, region=region, reference_size=reference_size,
+        min_gap=min_gap, max_matches=max_matches, mode=mode,
+    )
+    if (
+        active_backend() != "pc"
+        or mode != MATCH_MODE_RAW
+        or first.rejection is not None
+        or first.matches
+        or first.best_score is None
+        or first.best_score < threshold - TEXT_FALLBACK_NEAR_MISS
+    ):
+        return first
+    best = first
+    for scale in TEXT_FALLBACK_SCALES:
+        if scale == 1.0:
+            continue
+        attempt = scan_repeated_templates(
+            screen, template, threshold, region=region, reference_size=reference_size,
+            min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
+            template_scale=scale,
+        )
+        if attempt.rejection == "candidate_budget":
+            return attempt
+        if attempt.rejection is not None:
+            continue
+        if (
+            len(attempt.matches) > len(best.matches)
+            or (
+                len(attempt.matches) == len(best.matches) and attempt.matches
+                and attempt.matches[0].score > best.matches[0].score
+            )
+        ):
+            best = attempt
+    return best
 
 
 def measure_template_score(

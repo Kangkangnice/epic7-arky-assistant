@@ -50,6 +50,7 @@ from auto_game_unified.games.epic7.evidence.achievement import (
     build_achievement_evidence,
     claim_all_green_ratio,
     class_dots,
+    selected_class_index,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
@@ -176,19 +177,16 @@ class AchievementStateMachine:
         # 每次重问都算「新的一帧」，于是照样每问一次推一格、三次凑满 4 个分类并收工，
         # 后面分类的奖励整批漏领（离线回放里更明显：整条只发过 1 次 switch-class 点击，
         # 日志却直接 `完成一轮 cycles=1`）。
-        # 现在的口径：**分类进度只随真正点下去的 switch-class 推进** —— 由 Runner 在点击
-        # 真正发出后回调 `note_action_executed`，画面怎么变都不算数（见该方法注释）。
+        # 点击只记发出，目标分类实际高亮后才更新巡检进度。
         self._last_frame_key = ""
         self._last_action: Optional[RouteAction] = None
-        self._visited: set[int] = {0}
+        self._visited: set[int] = set()
         # 当前停在哪个分类。进成就页默认选中的是第 1 个（左列第 1 格高亮）。
         self._current_class = 0
         # 已经发出去、还没收到执行回执的 switch-class：(目标分类下标, 那条动作)。
         # 没兑现之前 `next_action` 原样再给同一条，不推进任何计数。
         self._pending_switch: Optional[tuple[int, RouteAction]] = None
-        # 刚兑现完一次切换时记下的**点击那一帧**的指纹。同一个指纹再问决策 = 画面还停在
-        # 切换前 ⇒ 只等，不挑下一个分类（画面没反应就切下一个 = 白跳过一个分类的奖励）。
-        self._await_switch_frame: Optional[str] = None
+        self._switch_sent = False
 
     # -- 判据 ---------------------------------------------------------------
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -249,7 +247,7 @@ class AchievementStateMachine:
             self._last_frame_key,
             self._last_action,
             self._pending_switch,
-            self._await_switch_frame,
+            self._switch_sent,
         )
         try:
             action = self.next_action(screen)
@@ -269,7 +267,7 @@ class AchievementStateMachine:
                 self._last_frame_key,
                 self._last_action,
                 self._pending_switch,
-                self._await_switch_frame,
+                self._switch_sent,
             ) = snapshot
 
     @staticmethod
@@ -351,6 +349,20 @@ class AchievementStateMachine:
         return self._page_action(screen)
 
     def _page_action(self, screen: np.ndarray) -> Optional[RouteAction]:
+        selected = selected_class_index(screen)
+        if selected is None:
+            return None
+        pending = self._pending_switch
+        if pending is not None:
+            if not self._switch_sent or selected != pending[0]:
+                return pending[1] if selected == self._current_class else None
+            self._last_class = selected
+            self._switches += 1
+            self._pending_switch = None
+            self._switch_sent = False
+        self._current_class = selected
+        self._visited.add(selected)
+
         # ① 领取优先（用户口径：先把所有红点领完，再看效果升级）
         green = claim_all_green_ratio(screen)
         if green is None:
@@ -383,20 +395,6 @@ class AchievementStateMachine:
                 reason="成就点数跨档，有一个效果升级没领",
             )
 
-        # ③ 上一次切换还没被真正点下去 ⇒ **原样再给同一条**，不推进任何计数。
-        #    这就是「画面怎么变都不算进度」的落点：这里不看帧、不数帧。
-        pending = self._pending_switch
-        if pending is not None:
-            return pending[1]
-
-        # ④ 刚兑现完一次切换、画面还停在切换前那一帧 ⇒ 只等，不挑下一个分类。
-        #    点了分类图标画面必须变（高亮换格 + 列表换内容）；没变说明这一下还没生效，
-        #    这时切下一个分类等于**白跳过一个分类的奖励**。
-        if self._await_switch_frame is not None:
-            if self._frame_key(screen) == self._await_switch_frame:
-                return None
-            self._await_switch_frame = None
-
         # ⑤ 4 个分类都进去过才收工（不再看角标）。
         #    收敛是结构性的：只挑没进去过的分类，每次兑现恰好 +1 个分类，最多 3 次。
         if len(self._visited) >= CLASS_COUNT:
@@ -426,32 +424,20 @@ class AchievementStateMachine:
                 f"还有 {CLASS_COUNT - len(self._visited)} 个没进去）"
             ),
         )
-        # 只登记「打算切到哪」；`_visited` / `_current_class` / `_switches` 一律等
-        # Runner 的执行回执（`note_action_executed`）再动。
+        # 发出点击后，还要等目标分类实际高亮。
         self._pending_switch = (index, action)
         return action
 
     def note_action_executed(self, action: Optional[RouteAction]) -> None:
-        """Runner 在动作**真正发出去之后**回调一次（未发出不回调）。
-
-        这是分类进度**唯一**的推进入口。契约由 ``AchievementRunner._after_action_click``
-        履行，与 ``core/battle_supervisor.py::note_battle_entry_committed`` 同一套做法：
-        状态机自己不看画面猜「点没点上」，只认执行方的回执。
-        """
+        """Record dispatch separately from confirmation of the selected category."""
         pending = self._pending_switch
         if pending is None or action is None:
             return
-        index, planned = pending
+        _, planned = pending
         # 只认那一条：换动作 / 换落点都不是「我发出去的那一下」。
         if action.name != planned.name or action.point != planned.point:
             return
-        self._visited.add(index)
-        self._current_class = index
-        self._last_class = index
-        self._switches += 1
-        self._pending_switch = None
-        # 兑现过的动作不许再发一次：清掉同帧缓存，改为「等画面变化」（见 ③④）。
-        self._await_switch_frame = self._last_frame_key
+        self._switch_sent = True
         self._last_action = None
         self._last_frame_key = ""
 
@@ -570,13 +556,7 @@ class AchievementRunner(ModeRunnerBase):
         return text
 
     def _after_action_click(self, action: Any) -> None:
-        """点击**真正发出去之后**才把这一次切换记到状态机上。
-
-        ⚠️ 这条链路是 2026-12-01 修「四类巡检假进度」的落点：以前状态机在
-        `next_action` 里自己推进 `_visited`，主循环等待转场期间重问一次就推一格，
-        画面抖一下（一个像素变了就换帧指纹）就能把 4 个分类凑满并提前收工，
-        后面分类的奖励整批漏领。现在进度只认这一下回调：没点下去 = 没进过。
-        """
+        """Record the click so the machine can wait for the destination highlight."""
         self.machine.note_action_executed(action)
 
     def _state_label(self, state: AchievementState) -> str:

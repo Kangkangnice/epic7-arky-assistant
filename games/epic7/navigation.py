@@ -85,6 +85,7 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
 )
 from auto_game_unified.games.epic7.evidence.sanctuary import (
     REGIONS as SANCTUARY_REGIONS,
+    SANCTUARY_FOREST_ROW,
     build_sanctuary_evidence,
 )
 from auto_game_unified.games.epic7.evidence.tower import (
@@ -97,6 +98,7 @@ from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,
     find_exact_text,
+    read_text_backed_atom,
 )
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
@@ -189,6 +191,25 @@ EXTRA_WHITE_CANDIDATES = {
     "quick_menu_knights": ("quick_menu_knights_text_white",),
     "pet_house_entry": ("pet_house_entry_text_white",),
 }
+
+# 显式声明为**文字/文字按钮**的导航锚点：PC 上原样不过阈时允许走
+# ``locate_with_fallback(text=True)`` 的低通 + 近原生尺度（模拟器不启用）。
+# 只列以文字为主体的控件；图标、卡片美术、白掩膜锚点不在此列。
+#
+# ⚠️ 入列必须**每颗都有 PC 现场帧**背书，不能凭「PC 字体不同」推测：
+#   - `expedition_entry`：2026-12-04 09:50 赛季菜单帧 0.7606 → 0.9434；
+#   - `expedition_home`：`home_pc_live_20261204` 0.7827 → 0.9632（1.01）。
+# 2026-12-04 全量门禁：赛季三锚点入列后，队伍选择/真机子页的低通把
+# 「战斗」标题和「赛季」标签串成赛季页 ⇒ 接力误报「赛季菜单」；
+# 因此 `expedition_battle_title` / `expedition_season_active` /
+# `expedition_season_tab` / `battle_general_*` 等未取得现场帧的锚点先按
+# 原样口径，补锚点必须同时附现场帧与正反回归。
+NAV_TEXT_ANCHORS: frozenset[str] = frozenset({
+    "expedition_entry", "expedition_home",
+})
+# ⚠️ lobby_battle / exit_* 不在列：lobby_battle 是带状态角标的图标（去掉角标后
+# 低通仍能过阈 ⇒ 测试明确要求 None）；exit_* 会在「跳过剧情确认」上假命中，
+# 把剧情页误判成退出弹窗。它们的平台差异继续走各自的逐锚点兜底。
 
 # 白字候选的「几何中心 → 文字中心」校正（2026-11-22）。
 #
@@ -1338,6 +1359,7 @@ class Epic7Navigator:
                 region=self._REGIONS[name],
                 reference_size=REFERENCE_SIZE,
                 mode=mode,
+                text=name in NAV_TEXT_ANCHORS,
             )
             if match is None or match.score < threshold:
                 continue
@@ -1386,6 +1408,11 @@ class Epic7Navigator:
         if name == "lobby_sanctuary":
             return confirm_text_template(
                 screen, self.templates.lobby_sanctuary, (18, 300, 145, 90), "圣域", REFERENCE_SIZE,
+            )
+        if name == "expedition_entry":
+            return confirm_text_template(
+                screen, self.templates.expedition_entry, self._REGIONS[name],
+                "远征队", REFERENCE_SIZE, threshold=threshold, white_text=True,
             )
         if name == "battle_general_tab" and (
             self._locate(screen, "expedition_battle_title") is not None
@@ -1628,7 +1655,9 @@ class Epic7Navigator:
         # ``observation.name in targets``）。少了它，「大厅 → 进入圣域」那条转场
         # 会一路等到 92 秒超时、重试 4 次然后报错 —— 表现是「这条路线的导航永远进不去」。
         # 判据本体与实测见 ``evidence/sanctuary.py``。
-        sanctuary_home = self._locate(screen, "sanctuary_forest_row", 0.80)
+        sanctuary_home = read_text_backed_atom(
+            screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
+        ).candidate
         if sanctuary_home:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 

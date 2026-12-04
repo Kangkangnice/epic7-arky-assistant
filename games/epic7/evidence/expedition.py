@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 from .story import battle_auto_glyph
 
@@ -74,6 +75,13 @@ _TEMPLATE_NAMES = (
 _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
 
+# 只有 ``home`` 有 PC 现场帧背书（Raw 0.7827 → 低通 0.9632，见
+# `home_pc_live_20261204`）。其余锚点没有现场帧，先从名单里拿掉：
+# `battle_start` 声明为 TEXT 后，低通会透过「开战确认」弹窗匹配到底下那层
+# 变暗的按钮 ⇒ TEAM 在转场中一直"仍在"，多按一次开战。补锚点必须附现场帧。
+_TEXT_ATOMS = frozenset({"home"})
+
+
 def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
     """远征证据画像。阈值只有模拟器基线一套；平台差异收敛到图片。"""
     thresholds = THRESHOLDS
@@ -85,6 +93,7 @@ def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=thresholds.get(name, 0.88),
             required=name not in _OPTIONAL_TEMPLATES,
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if name in _TEXT_ATOMS else VisualKind.NATIVE,
         )
         for name in _TEMPLATE_NAMES
     }

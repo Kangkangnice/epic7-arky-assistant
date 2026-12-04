@@ -28,9 +28,9 @@
 | 1 | **大厅** | **收工** ✅ | 必须第一 —— 大厅**也有**蓝色四格 |
 | 2 | **快捷菜单已展开** | 点**酒馆** | 一步到家，最优先的捷径 |
 | 3 | **在局内**（右上角有 ``‖``） | **按 ESC**，等 4 秒 | 局内的蓝色四格是**灰的**，点不得 |
-| 4 | **有蓝色四格** | 点它 → 打开快捷菜单 | 不在局内才安全 |
-| 5 | **暂停菜单** | 点「放弃战斗」 | ESC 用过了，只能点按钮 |
-| 6 | **放弃确认框** | 点「结束」 | 同上 |
+| 4 | **暂停菜单** | 点「放弃战斗」 | 处理前景菜单 |
+| 5 | **放弃确认框或可关闭的前景提示** | 点「结束」或关闭提示 | 前景动作优先 |
+| 6 | **四格形状匹配且亮蓝状态成立** | 点它 → 打开快捷菜单 | 排除被浮层压暗的底层按钮 |
 | 7 | 以上都不是 | **按 ESC**，等 4 秒 | 兜底：退一层 |
 
 ### ⚠️ 第 3 条是实测逼出来的，不是想出来的
@@ -69,10 +69,8 @@
 | 房间（局内） | | | | | | | | |
 | 商店（局内） | | 0.9053 ★ | | | | | | |
 
-**两处「同时中」都是顺序解决掉的，不是靠阈值：**
-
-- 大厅同时中「蓝四格」+「大厅」⇒ **大厅排第 1**，第 4 条轮不到。
-- 商店同时中「蓝四格」⇒ **「在局内」排第 3**，第 4 条轮不到。
+- 大厅优先确认，右上角四格无需点击。
+- 商店未必还能看到暂停图标。四格未通过亮蓝状态检查时，由前景识别或既有 ESC 退场处理。
 
 ## 与迷宫强化石的关系
 
@@ -178,6 +176,8 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.supervisor import StableObservation
+from auto_game_unified.core.visual_geometry import hsv_fraction
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
@@ -548,36 +548,26 @@ def return_home_v2(
             stable.reset()
             continue
 
-        # ⑤ 有蓝色四格 ⇒ 点它打开快捷菜单。
-        #
-        # ⚠️ 这一条是 2026-10-19 事故的正主：商店页上那颗四格**被浮层盖住了**，
-        # 但模板匹配对压暗不敏感 ⇒ 照样 0.835（阈值 0.80）。点下去无效 ✓ 由
-        # ``is_retired`` 兜住，两次之后就改走 ESC。
-        blue_grid = _locate(
-            screen, templates.quick_menu_button, "quick_menu_button"
-        )
-        if blue_grid is not None and not verifier.is_retired("打开快捷菜单", observed):
-            runtime.log(
-                f"模式=导航 流程=v2 动作=打开快捷菜单 "
-                f"置信度={blue_grid.score:.3f} 坐标={blue_grid.center}"
-            )
-            verifier.act(
-                "打开快捷菜单",
-                lambda: runtime.click(blue_grid.center, "open-quick-menu"),  # noqa: B023
-                screen,
-            )
-            stable.reset()
-            sleep(poll_seconds)
-            continue
-
-        # ⑥ 暂停菜单 ⇒ 点「放弃战斗」。
-        if (
-            _locate(screen, templates.pause_title, "pause_title") is not None
-            and not verifier.is_retired("放弃战斗", observed)
-        ):
+        # ⑤ 暂停菜单 ⇒ 点「放弃战斗」。
+        pause_menu = _locate(screen, templates.pause_title, "pause_title")
+        if pause_menu is not None and not verifier.is_retired("放弃战斗", observed):
             give_up = _locate(screen, templates.giveup_button, "giveup_button")
             if give_up is None:
-                raise RuntimeError("返回首页失败：暂停菜单里找不到「放弃战斗」按钮")
+                # 页面名可以先稳定，按钮仍在淡入。复抓后仍要确认暂停页，
+                # 画面已换时交回主循环判断前景。
+                sleep(poll_seconds)
+                screen = runtime.capture()
+                if _locate(screen, templates.pause_title, "pause_title") is None:
+                    stable.reset()
+                    continue
+                give_up = _locate(screen, templates.giveup_button, "giveup_button")
+            if give_up is None:
+                diagnostic = (
+                    runtime.save_diagnostic("return_home_pause_without_giveup", screen)
+                    if runtime.diagnostic_dir is not None else None
+                )
+                detail = f"（诊断={diagnostic}）" if diagnostic is not None else ""
+                raise RuntimeError(f"返回首页失败：暂停菜单里找不到「放弃战斗」按钮{detail}")
             runtime.log(
                 f"模式=导航 流程=v2 页面=暂停菜单 动作=放弃战斗 "
                 f"置信度={give_up.score:.3f} 坐标={give_up.center}"
@@ -591,7 +581,7 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # ⑦ 放弃确认框 ⇒ 点「结束」。
+        # ⑥ 放弃确认框 ⇒ 点「结束」。
         finish = _locate(
             screen, templates.giveup_dialog_finish, "giveup_dialog_finish"
         )
@@ -611,45 +601,62 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # ⑦.5 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
-        if not verifier.is_retired("关闭骑士团活动", observed):
-            activity_close = _activity_close_point(screen, templates)
-            if activity_close is not None:
-                runtime.log(
-                    f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
-                    f"置信度={activity_close.score:.3f} 坐标={activity_close.center}"
-                )
-                verifier.act(
-                    "关闭骑士团活动",
-                    lambda center=activity_close.center: runtime.click(
-                        center, "close-knights-activity"
-                    ),
-                    screen,
-                )
-                stable.reset()
-                sleep(poll_seconds)
-                continue
+        # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
+        activity_close = _activity_close_point(screen, templates)
+        if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
+            runtime.log(
+                f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
+                f"置信度={activity_close.score:.3f} 坐标={activity_close.center}"
+            )
+            verifier.act(
+                "关闭骑士团活动",
+                lambda center=activity_close.center: runtime.click(
+                    center, "close-knights-activity"
+                ),
+                screen,
+            )
+            stable.reset()
+            sleep(poll_seconds)
+            continue
 
-        # ⑦.7 整屏提示底部的「点击关闭」（2026-11-22）：主线打完一章会弹
+        # 整屏提示底部的「点击关闭」（2026-11-22）：主线打完一章会弹
         # 「完成故事」，这页盖在章节地图上、不吃 ESC。只在**认不出任何页面**时
         # 试一次；同一页点两次仍无效就 retire，落到 ⑧ 的 ESC，不在这一页死磕。
-        if observed == "unknown" and not verifier.is_retired("关闭整屏提示", observed):
-            notice = _notice_close_point(screen, templates)
-            if notice is not None:
+        notice = _notice_close_point(screen, templates) if observed == "unknown" else None
+        if notice is not None and not verifier.is_retired("关闭整屏提示", observed):
+            runtime.log(
+                f"模式=导航 流程=v2 页面=整屏提示 动作=点击关闭 "
+                f"置信度={notice.score:.3f} 坐标={notice.center}"
+            )
+            verifier.act(
+                "关闭整屏提示",
+                lambda center=notice.center: runtime.click(center, "close-notice"),
+                screen,
+            )
+            stable.reset()
+            sleep(poll_seconds)
+            continue
+
+        # ⑦ 已知前景仍在时，即使前景动作已停用，也不能点击底层四格。
+        if not any((pause_menu, finish, activity_close, notice)) and not verifier.is_retired(
+            "打开快捷菜单", observed
+        ):
+            blue_grid = _visible_quick_menu_button(screen, templates.quick_menu_button)
+            if blue_grid is not None:
                 runtime.log(
-                    f"模式=导航 流程=v2 页面=整屏提示 动作=点击关闭 "
-                    f"置信度={notice.score:.3f} 坐标={notice.center}"
+                    f"模式=导航 流程=v2 动作=打开快捷菜单 "
+                    f"置信度={blue_grid.score:.3f} 坐标={blue_grid.center}"
                 )
                 verifier.act(
-                    "关闭整屏提示",
-                    lambda: runtime.click(notice.center, "close-notice"),  # noqa: B023
+                    "打开快捷菜单",
+                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu"),
                     screen,
                 )
                 stable.reset()
                 sleep(poll_seconds)
                 continue
 
-        # ⑦.8 大厅观赏模式兜底（2026-11-22）：整屏立绘、无任何 UI ⇒ observe 报
+        # 大厅观赏模式兜底（2026-11-22）：整屏立绘、无任何 UI ⇒ observe 报
         # unknown，上面七个点击分支全都认不出，会落到 ESC —— 而观赏模式下按 ESC
         # 退不出去。只在 observe=unknown 时问有界唤醒器；点中心一次后交还，下一帧
         # 重新认页面。默认没注入唤醒器时整段跳过，行为与历史一致。
@@ -1008,6 +1015,23 @@ def _notice_close_point(
     )
 
 
+def _visible_quick_menu_button(screen: np.ndarray, template: np.ndarray) -> Match | None:
+    match = _locate(screen, template, "quick_menu_button")
+    if match is None:
+        return None
+
+    screen_height, screen_width = screen.shape[:2]
+    width = round(template.shape[1] * match.scale * screen_width / REFERENCE_SIZE[0])
+    height = round(template.shape[0] * match.scale * screen_height / REFERENCE_SIZE[1])
+    x, y = match.center
+    bright_blue = hsv_fraction(
+        screen, (x - width // 2, y - height // 2, width, height),
+        (screen_width, screen_height), lower=(90, 75, 175), upper=(125, 255, 255),
+    )
+    # 实拍的正常按钮约 31%～36% 为亮蓝，商店和购旗遮罩下为 0%。
+    return match if bright_blue is not None and bright_blue >= 0.15 else None
+
+
 def _locate(
     screen: np.ndarray, template: np.ndarray, name: str
 ) -> Optional[Match]:
@@ -1018,7 +1042,7 @@ def _locate(
     # ⚠️ 2026-11-04 00:09 那场事故就是在这里漏的：`lobby_story` 在 PC 上只有
     # 0.7937（阈 0.80），直连 `find_template` 时兜底对它不生效 ⇒ 认不出「已经到家」
     # ⇒ 点四格 → 判快捷菜单 → 找不到酒馆 → ESC → 又 `unknown`，死循环 120 秒。
-    return locate_with_fallback(
+    match = locate_with_fallback(
         name,
         screen,
         template,
@@ -1031,6 +1055,12 @@ def _locate(
             else MATCH_MODE_RAW
         ),
     )
+    if match is None and name == "giveup_button":
+        return confirm_text_template(
+            screen, template, _REGIONS[name], "放弃战斗", REFERENCE_SIZE,
+            threshold=_THRESHOLDS[name], white_text=True,
+        )
+    return match
 
 
 def _save(runtime: Runtime, label: str) -> str:

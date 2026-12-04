@@ -6,6 +6,7 @@ from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
+    QLabel,
     QPushButton,
     QScrollArea,
     QStyle,
@@ -19,38 +20,41 @@ from qfluentwidgets import (
     NavigationPanel,
     NavigationTreeWidget,
     PushButton,
+    SwitchButton,
     ToolButton,
     setCustomStyleSheet,
 )
 
 from auto_game_unified.desktop_qt import brand
 
-BG = "#152640"
-DEEP = "#101e34"
-PANEL = "#213b60"
+from auto_game_unified.desktop_qt import design_tokens as t
+
+BG = t.BG
+DEEP = t.DEEP
+PANEL = t.PANEL
 LINE = "#6586aa"
-LIGHT = "#a7c4e2"
-INK = brand.INK
-MUTED = brand.MUTED
-GOLD = "#f3c86d"
-HEADING = "#f8deb0"
-GREEN = "#8edb89"
-RED = "#f4aaa4"
-TILE = "#2b496f"
+LIGHT = t.INFO
+INK = t.INK
+MUTED = t.MUTED
+GOLD = t.WARNING
+HEADING = t.HEADING
+GREEN = t.SUCCESS
+RED = t.DANGER_TEXT
+TILE = t.TILE
 NAVIGATION_BG = "#172e4b"
-PRIMARY = "#297b49"
-DANGER = "#87464d"
-SELECTED = "#e0b45e"
-_SELECTED_INK = "#172842"
+PRIMARY = t.PRIMARY
+DANGER = t.DANGER
+SELECTED = t.SELECTED
+_SELECTED_INK = t.SELECTED_INK
 _SELECTED_LIGHT = "#ffe6a3"
 _SELECTED_SHADOW = "#926a30"
-_DISABLED = "#263b55"
-_DISABLED_INK = "#8ea2bb"
+_DISABLED = t.DISABLED
+_DISABLED_INK = t.DISABLED_INK
 
 _BUTTON_QSS = f"""
 QPushButton, QToolButton, SegmentedItem {{
     color: {INK};
-    background-color: #315577;
+    background-color: {t.BUTTON};
     border: 2px solid #6e95b8;
     border-right-color: #162c49;
     border-bottom-color: #162c49;
@@ -58,37 +62,45 @@ QPushButton, QToolButton, SegmentedItem {{
     padding: 4px 8px;
 }}
 QPushButton:hover, QToolButton:hover, SegmentedItem:hover {{
-    background-color: #41698f;
+    background-color: {t.BUTTON_HOVER};
     border-color: {LIGHT};
 }}
-QPushButton:pressed, QToolButton:pressed {{ background-color: #223e61; }}
+QPushButton:pressed, QToolButton:pressed {{ background-color: {t.BUTTON_PRESSED}; }}
 PrimaryPushButton, PrimaryToolButton, QPushButton[pixelRole="primary"] {{
     background-color: {PRIMARY};
+    color: {INK};
     border-color: #79b886;
     border-right-color: #16482d;
     border-bottom-color: #16482d;
 }}
 PrimaryPushButton:hover, PrimaryToolButton:hover, QPushButton[pixelRole="primary"]:hover {{
-    background-color: #36965b;
+    background-color: {t.PRIMARY_HOVER}; border-color: #a8dcb1;
 }}
 QPushButton[pixelRole="danger"], QToolButton[pixelRole="danger"] {{
     background-color: {DANGER};
+    color: {INK};
     border-color: #c1878b;
     border-right-color: #502b36;
     border-bottom-color: #502b36;
 }}
 QPushButton[pixelRole="danger"]:hover, QToolButton[pixelRole="danger"]:hover {{
-    background-color: #a45158;
+    background-color: {t.DANGER_HOVER};
 }}
 QPushButton[pixelRole="settings"]:enabled, QToolButton[pixelRole="settings"]:enabled {{
     background-color: #e2b75f;
-    color: #182840;
+    color: {_SELECTED_INK};
     border-color: #ffdfa0 #906531 #906531 #ffdfa0;
     padding: 2px 3px;
     font-size: 12px;
 }}
 QPushButton[pixelRole="settings"]:hover:enabled, QToolButton[pixelRole="settings"]:hover:enabled {{
     background-color: #efc674;
+}}
+PrimaryPushButton:pressed, PrimaryToolButton:pressed, QPushButton[pixelRole="primary"]:pressed {{
+    background-color: {t.PRIMARY_PRESSED};
+}}
+QPushButton[pixelRole="danger"]:pressed, QToolButton[pixelRole="danger"]:pressed {{
+    background-color: {t.DANGER_PRESSED};
 }}
 QPushButton[pixelRole="nav"] {{
     background-color: #213e63;
@@ -123,6 +135,7 @@ QLineEdit, QComboBox, QTextEdit, QPlainTextEdit, QAbstractItemView, ComboBox, Pi
     border-radius: 0;
     selection-color: {DEEP};
     selection-background-color: {SELECTED};
+    placeholder-text-color: {MUTED};
 }}
 ComboBox, PixelComboBox {{ text-align: left; padding: 4px 26px 4px 7px; }}
 ComboBox:hover, PixelComboBox:hover {{ border-color: {LIGHT}; }}
@@ -188,8 +201,8 @@ QProgressBar::chunk {{
 """
 
 
-def apply_pixel_style(widget: QWidget) -> None:
-    """Apply the palette to one window, with local styles for Fluent overrides."""
+def apply_c1_palette(widget) -> None:
+    """Set matching application/window palette roles, including native popups."""
     palette = widget.palette()
     role = QPalette.ColorRole
     for name, color in (
@@ -197,11 +210,17 @@ def apply_pixel_style(widget: QWidget) -> None:
         (role.Button, TILE), (role.WindowText, INK), (role.Text, INK), (role.ButtonText, INK),
         (role.Highlight, SELECTED), (role.HighlightedText, DEEP),
         (role.ToolTipBase, DEEP), (role.ToolTipText, INK),
+        (role.PlaceholderText, MUTED), (role.Link, t.LINK), (role.LinkVisited, t.LINK),
     ):
         palette.setColor(name, QColor(color))
     for name in (role.WindowText, role.Text, role.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, name, QColor(MUTED))
     widget.setPalette(palette)
+
+
+def apply_pixel_style(widget: QWidget) -> None:
+    """Apply the palette to one window, with local styles for Fluent overrides."""
+    apply_c1_palette(widget)
     widget.setAutoFillBackground(True)
     if not widget.property("arkyPixelStyle"):
         widget.setStyleSheet(_PIXEL_QSS + widget.styleSheet())
@@ -234,6 +253,17 @@ def apply_pixel_style(widget: QWidget) -> None:
                 qss = f"{qss}\n{local_qss}"
                 setCustomStyleSheet(control, qss, qss)
             control.setProperty("arkyPixelControl", True)
+    for switch in widget.findChildren(SwitchButton):
+        if not switch.property("arkyPixelSwitch"):
+            # The on/off caption sits on the dark panel; it must not follow the OS theme.
+            switch.setTextColor(QColor(INK), QColor(INK))
+            switch.setProperty("arkyPixelSwitch", True)
+    for title in widget.findChildren(QLabel, "titleLabel"):
+        # Fluent's title bar caption falls back to black when the theme reloads as light.
+        # A window can own more than one title bar instance, so cover every one of them.
+        if hasattr(title, "setTextColor") and not title.property("arkyPixelTitle"):
+            title.setTextColor(QColor(INK), QColor(INK))
+            title.setProperty("arkyPixelTitle", True)
 
 
 class PixelCheckBox(CheckBox):

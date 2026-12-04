@@ -112,6 +112,7 @@ import cv2
 import numpy as np
 
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -152,16 +153,6 @@ REGIONS = {
     # ⚠️ 区域必须**卡在区域列表这一栏**（x 990~1390 / y 555~1120）：
     # 写满全屏时它会在跳过剧情的帧上、暂停菜单帧上命中 0.8368~0.8618。
     "region_selected_box": (990, 555, 400, 565),
-    # 「1 区域」那一行下方的绿色「✓完成探险」（2026-11-04 14:18 真机）。
-    # ⚠️ **不是页面判据**（不进 ``_PAGES``），只回答一个业务问题：今天这一区
-    # 是不是已经通关了。此时该行不可点，``select-region-1`` 会连点 4 次毫无变化，
-    # 最后报「四次点击未转场」把整条每日任务记 ✗。状态机还要再拿它和
-    # ``region_row1_label`` 做纵向配对（只允许贴在「1 区域」正下方），
-    # 否则「2 区域」以后哪天也写着完成探险时就会被认错行。
-    # 区域只罩**第一行的状态文字**那一格（y 470~570），不含第二行 y≈691 的状态；
-    # 全库 520 帧扫描：3 张真·完成探险帧 1.0000，非目标页最高 0.2995，
-    # 「1 区域可选」的模拟器详情页 0.2321 ⇒ 0.80 的阈值余量足够。
-    "region1_completed": (990, 470, 400, 100),
     # 准备战斗页右下角绿色「战斗开始」。这一页的排他锚点。
     "battle_start_button": (1350, 960, 632, 172),
     # 开场剧情右上角「跳过」。
@@ -259,13 +250,15 @@ THRESHOLDS["labyrinth_entry_alt"] = 0.85
 SHARED_TEXT_ANCHORS = {
     "labyrinth_entry": ((1400, 375, 582, 195), "混乱的提雷尔城"),
     "select_team_button": (REGIONS["select_team_button"], "选择队伍"),
+    # 购买二次确认框：PC 上标题与「取消」的渲染都比模拟器细一档，
+    # 原样 0.7623/0.75 量级不过 0.80，但同一行文字能精确读到（2026-12-04 现场帧）。
+    # 「购买」按钮不走这条：按钮里有价格，整行不等于「购买」，另按互斥证据定位。
+    "buy_dialog_title": (REGIONS["buy_dialog_title"], "购买商品"),
+    "buy_dialog_cancel": (REGIONS["buy_dialog_cancel"], "取消"),
 }
 
-# 「1 区域完成探险」和「迷宫入口的第二种画法」两张图原本只放在 ``pc/`` 下，
-# 2026-12-01 随 PC 素材清理一起删除。现在没有共享图可加载 ⇒ 不进模板路径表，
-# 否则画像会去读两张不存在的文件。REGIONS 里仍然保留它们的框：PC 的「完成探险」
-# 精确文字判据和列表页的候选链都按那个框算。
-_NO_SHARED_TEMPLATE = frozenset({"region1_completed", "labyrinth_entry_alt"})
+# 旧 PC 列表图已删除，保留其搜索区域给入口候选。
+_NO_SHARED_TEMPLATE = frozenset({"labyrinth_entry_alt"})
 _TEMPLATE_PATHS = {
     key: f"{key}.png" for key in REGIONS if key not in _NO_SHARED_TEMPLATE
 }
@@ -332,6 +325,20 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
+# 只声明**以文字/文字按钮为主体**的锚点。图标、地图 pin、半透明徽记和整行
+# 商品/购买列表不在此列 —— 它们的形状相似度不是「同一段文字换了个渲染」。
+_TEXT_ATOMS = frozenset({
+    # ⚠️ select_team_button / battle_start_button 不在列：两页同一位置各有一颗
+    # 绿色按钮、只有文字不同（「选择队伍」/「战斗开始」），低通会把它们互相抬过阈。
+    "labyrinth_entry", "labyrinth_entry_alt",
+    "region_row1_label", "skip_button",
+    "teleport_title", "teleport_confirm_button", "teleport_cancel_button",
+    "merchant_label", "shop_title", "buy_dialog_title", "buy_dialog_confirm",
+    "buy_dialog_cancel", "pause_title", "giveup_button", "giveup_dialog_finish",
+    "lobby_episode_menu",
+})
+
+
 def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -340,6 +347,7 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if key in _TEXT_ATOMS else VisualKind.NATIVE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

@@ -92,3 +92,67 @@ def test_masked_openid_keeps_only_the_edges():
     masked = _config().masked_openid()
     assert masked == "OPEN***7890"
     assert _config(user_openid="short").masked_openid() == "*****"
+
+
+def test_effective_prefers_the_saved_store(tmp_path, monkeypatch):
+    qc.save(tmp_path, _config(user_openid="LOCAL-1234567890"))
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
+
+    state = qc.effective(qc.load(tmp_path))
+
+    assert state.enabled
+    assert state.source == qc.SOURCE_LOCAL
+    assert state.masked_openid == "LOCA***7890"
+    assert "LOCA***7890" in state.status_line()
+
+
+def test_effective_uses_system_config_when_local_config_is_empty(monkeypatch):
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
+
+    state = qc.effective(qc.QQBotConfig())
+
+    assert state.enabled
+    assert state.source == qc.SOURCE_SYSTEM
+    assert state.masked_openid == "ENV-***7890"
+    assert "已启用" in state.status_line()
+    assert "ENV-***7890" in state.hint_line()
+
+
+def test_effective_is_disabled_when_system_config_is_partial(monkeypatch):
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.delenv(qqbot.USER_OPENID_ENV, raising=False)
+
+    state = qc.effective(qc.QQBotConfig())
+
+    assert not state.enabled
+    assert state.source == qc.SOURCE_NONE
+    assert "未启用" in state.status_line()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (qc.SOURCE_LOCAL, "已启用"),
+        (qc.SOURCE_SYSTEM, "已启用"),
+        (qc.SOURCE_NONE, "未启用"),
+    ],
+)
+def test_button_text_states_enabled_at_a_glance(source, expected):
+    notice = qc.EffectiveNotice(source, "OPEN***7890")
+    assert expected in notice.button_text()
+
+
+def test_effective_status_never_exposes_the_full_openid(monkeypatch):
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
+
+    state = qc.effective(qc.QQBotConfig())
+
+    assert "ENV-1234567890" not in state.status_line()
+    assert "ENV-1234567890" not in state.hint_line()

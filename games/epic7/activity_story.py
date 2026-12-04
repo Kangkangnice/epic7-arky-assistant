@@ -22,7 +22,7 @@
 |---|---|---|
 | 观看故事页 | `watch_story_title`（左上角白字）+ 白掩膜 | 本页 1.0000；其余天花板 0.6710（`epic7_side_story/episode_detail.png`）|
 | 按钮上的票券徽章 | `ticket_cost` + 白掩膜 | 本页 1.0000；**支线场景页 0.8801** ⇒ 不排他，只作辅助 |
-| 看完（不耗票） | `ticket_free`（等实机采集） | 暂无样本 |
+| 看完（不耗票） | `ticket_free`（按钮左侧胶片图标）+ 白掩膜 | 已看完页 1.0000；未看完页 0.3594 |
 
 ⚠️ **徽章不排他**：支线故事的「重新进行」按钮左边是**同一个**马头图标（体力/票券
 是通用图标，`epic7_side_story/scene.png` 上 raw 口径 0.9778、白掩膜 0.8801）。
@@ -34,8 +34,7 @@
 用户确认：全部看完后按钮**还在、也不变灰**，只是**不再消耗票**（图标样子变了）。
 所以终点是「按钮上那颗票券标记变样/消失」，不是「按钮消失」。
 
-`ticket_free` 模板还没采到（要实机跑到「已看完」那一态），所以先留一条不依赖模板的
-兜底：**点完、真的离开过本页、再回来时画面没有往前走** = 这一下没解锁新内容。
+另一条兜底是**点完、真的离开过本页、再回来时画面没有往前走**，表示没有解锁新内容。
 
 ⚠️ 这条兜底被实跑改过两次，两个前提缺一不可：
 
@@ -80,6 +79,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.story import (
     StoryAction,
     StoryRunner,
@@ -163,7 +163,7 @@ _CLEAR_TARGET_PAGES = ("结算确认", "通关提示", "奖励结算", _SELECT_P
 _ACTIVITY_REGIONS = {
     "watch_story_title": _TITLE_REGION,
     "ticket_cost": _BUTTON_REGION,
-    "ticket_free": _BUTTON_REGION,
+    "ticket_free": (1455, 1010, 132, 84),
     "battle_clear": _CLEAR_REGION,
 }
 
@@ -175,8 +175,7 @@ _ACTIVITY_THRESHOLDS = {
     # 徽章**不排他**（支线场景页 0.8801），所以阈值刻意压在它上面一点；
     # 它只用来回答「这是不是那颗带票券标记的按钮」，不单独定义页面。
     "ticket_cost": 0.90,
-    # 免费态模板还没采到。阈值先给 0.85，采到后按实测重定 —— 它将来是**主判据**，
-    # 必须比现在这条兜底更早生效。
+    # 已看完时按钮左侧是胶片图标。
     "ticket_free": 0.85,
     # 与支线同一个阈值（2026-10-31 复扫 687 帧）：
     #   真·战斗 CLEAR（含本路线失败帧）…… 0.9787 ~ 1.0000
@@ -261,8 +260,7 @@ class ActivityStoryTemplates:
     watch_story_title: np.ndarray
     # 按钮左侧的票券徽章（马头 + 金色底座）。**不排他**，见模块头部。
     ticket_cost: np.ndarray
-    # 「已看完」时的那颗标记。实机还没采到 ⇒ 允许缺席（缺席时靠按钮区指纹兜底）。
-    ticket_free: Optional[np.ndarray]
+    ticket_free: np.ndarray
     # 战斗关的「CLEAR 字标带」。**复用支线那一张**（见 `_CLEAR_TEMPLATE` 的说明），
     # 本路线自己的模板目录里没有这个文件。
     battle_clear: np.ndarray
@@ -272,14 +270,12 @@ def build_activity_story_templates(template_dir: Path) -> ActivityStoryTemplates
     """构建活动剧情模板。``template_dir`` 是 ``templates/activity_story``。"""
 
     root = template_dir.parent
-    free_path = template_dir / "ticket_free.png"
     sibling, name = _CLEAR_TEMPLATE
     return ActivityStoryTemplates(
         story=build_story_templates(root / "story"),
         watch_story_title=load_template(str(template_dir / "watch_story_title.png")),
         ticket_cost=load_template(str(template_dir / "ticket_cost.png")),
-        # 可选：采到之前不加载，判据自动退化成按钮区指纹。
-        ticket_free=load_template(str(free_path)) if free_path.is_file() else None,
+        ticket_free=load_template(str(template_dir / "ticket_free.png")),
         # ⚠️ 跨路线取图：战斗关 CLEAR 那一页与支线逐字同款，存两份迟早漂。
         battle_clear=load_template(str(root / sibling / name)),
     )
@@ -332,21 +328,25 @@ class ActivityStoryStateMachine(StoryStateMachine):
     # ── 判据 ────────────────────────────────────────────────────────────────
 
     def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None):
-        """本路线三张模板走自己的表，其余原样交给主线。"""
+        """活动剧情锚点走本路线判据，其余交给主线。"""
 
         if name in _ACTIVITY_TEMPLATE_NAMES:
-            template = getattr(self.activity, name, None)
-            if template is None:
-                # `ticket_free` 允许缺席（还没采到）。
-                return None
-            return find_template(
+            template = getattr(self.activity, name)
+            cutoff = threshold or self._THRESHOLDS[name]
+            match = find_template(
                 screen,
                 template,
-                threshold or self._THRESHOLDS[name],
+                cutoff,
                 region=self._REGIONS[name],
                 reference_size=self._REFERENCE_SIZE,
                 mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
             )
+            if match is None and name == "watch_story_title":
+                return confirm_text_template(
+                    screen, template, _TITLE_REGION, "观看故事", self._REFERENCE_SIZE,
+                    threshold=cutoff,
+                )
+            return match
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参。
         # 多传一个会 TypeError，而那些帧正好是队伍 / 剧情 / 结算这些委托给主线的页面。
         return super()._locate(screen, name)
@@ -616,7 +616,7 @@ class ActivityStoryRunner(StoryRunner):
         return _page_label(state)
 
     def run(self, max_cycles: int | None = None) -> int:
-        """跑完（本期看完）时留一帧 —— 那是 `ticket_free` 唯一的样本来源。
+        """跑完（本期看完）时留下结算证据。
 
         ⚠️ 不用 `try/finally` 包住整轮：只在**正常收工**这一条路上存图。
         异常退出时页面可能是任何东西，存下来只会污染模板候选。
@@ -626,8 +626,6 @@ class ActivityStoryRunner(StoryRunner):
             return super().run(max_cycles=max_cycles)
         except ActivityStoryCleared:
             if not self.runtime.dry_run:
-                # 「已看完」那一帧上按钮不再消耗票，而这颗标记**还没采到模板**。
-                # 下次跑完本期时它会自己把样本留下来，直接裁 `ticket_free.png`。
                 self.runtime.save_diagnostic("activity_story_finished")
             raise
 

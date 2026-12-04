@@ -117,6 +117,14 @@ def battle_auto_glyph(key: str, template_path: str) -> AtomEvidence:
     )
 
 
+#: 只给「标题就是页面身份」的锚点声明文字语义。
+#: 体力不足弹窗的唯一判据是那条「行动力不足」标题（``stamina_popup``），
+#: PC 上同一行字的渲染比模拟器细一档：原样 0.7623 不过 0.80，低通能到 0.8886。
+TITLE_LITERALS = {
+    "stamina_popup": "行动力不足",
+}
+
+
 def build_story_evidence(template_dir: Path) -> EvidenceProfile:
     """主线证据画像。
 
@@ -134,6 +142,7 @@ def build_story_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=thresholds.get(name, default_threshold),
             required=name not in _OPTIONAL_TEMPLATES,
             reference_size=REFERENCE_SIZE,
+            title_literal=TITLE_LITERALS.get(name, ""),
         )
         for name in _TEMPLATE_NAMES
     }

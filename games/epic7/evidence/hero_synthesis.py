@@ -22,6 +22,7 @@ REGIONS = {
     "story_back": (0, 40, 120, 160),
     "imprint_button": (1000, 900, 250, 200),
     "rating_sss": (130, 435, 180, 130),
+    "rating_d": (205, 489, 67, 71),
     "sss_material": (1750, 350, 230, 650),
     "sss_material_warning_title": (500, 420, 1000, 250),
     "sss_material_warning_close": (700, 650, 550, 220),
@@ -41,6 +42,7 @@ THRESHOLDS = {
     "story_back": 0.90,
     "sss_material": 0.80,
     "rating_sss": 0.90,
+    "rating_d": 0.90,
     "sss_material_warning_title": 0.82,
     "sss_material_warning_close": 0.82,
     "imprint_result_title": 0.82,
@@ -61,6 +63,7 @@ _TEMPLATE_PATHS = {
     "auto_select_label": "hero/auto_select_label.png",
     "story_back": "navigation/story_back.png",
     "rating_sss": "hero/rating_sss.png",
+    "rating_d": "hero/rating_d.png",
     "filter_attribute_label": "hero/filter_attribute_label.png",
     "filter_star3_unselected": "hero/filter_star3_unselected.png",
     "sss_material": "hero/sss_material.png",
@@ -142,7 +145,7 @@ def build_hero_evidence(template_root: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=(
                 VisualKind.STATE if key in (
-                    "rating_sss", "sss_material", "imprint_normal", "imprint_grey",
+                    "rating_sss", "rating_d", "sss_material", "imprint_normal", "imprint_grey",
                     "filter_star3_selected", "filter_star3_unselected",
                 ) else VisualKind.NATIVE
             ),

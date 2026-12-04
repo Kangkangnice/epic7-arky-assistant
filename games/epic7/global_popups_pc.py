@@ -26,6 +26,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import Match, find_template, load_template
 from auto_game_unified.games.epic7.global_popups import _MAX_POPUP_CLICKS
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 
 if TYPE_CHECKING:
     from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
@@ -76,6 +77,11 @@ def find_relationship_unlock_ok(
         region=_TITLE_REGION,
         reference_size=_REFERENCE_SIZE,
     )
+    if title is None:
+        title = confirm_text_template(
+            screen, templates.title, _TITLE_REGION, "解锁缘分", _REFERENCE_SIZE,
+            threshold=_TITLE_THRESHOLD, white_text=True,
+        )
     if title is None:
         return None
     ok = find_template(

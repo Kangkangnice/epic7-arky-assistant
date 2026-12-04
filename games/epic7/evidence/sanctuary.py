@@ -157,7 +157,8 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core.matcher import (
-    InvalidVisualMeasurement, Match, scan_repeated_templates, scan_unique_template,
+    InvalidVisualMeasurement, Match, scan_repeated_text_templates,
+    scan_unique_template,
 )
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
@@ -242,9 +243,20 @@ CARE_TEXT_WHITE_LEVEL = 235
 CARE_TEXT_WHITE_MIN_RATIO = 0.02
 
 
+SANCTUARY_FOREST_ROW = AtomEvidence(
+    key="forest_row",
+    template_path=_TEMPLATE_PATHS["forest_row"],
+    region=REGIONS["forest_row"],
+    threshold=THRESHOLDS["forest_row"],
+    reference_size=REFERENCE_SIZE,
+    visual_kind=VisualKind.TEXT,
+    title_literal="精灵之森",
+)
+
+
 def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
-        key: AtomEvidence(
+        key: SANCTUARY_FOREST_ROW if key == "forest_row" else AtomEvidence(
             key=key,
             template_path=relative_path,
             region=REGIONS[key],
@@ -290,7 +302,7 @@ def claimable_rows(
 
     ⚠️ 返回的是**点击点**（模板命中框中心），直接可用于 ``runtime.click``。
     """
-    measured = scan_repeated_templates(
+    measured = scan_repeated_text_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS),
     )

@@ -666,7 +666,7 @@ def test_achievement_note_when_nothing_new():
 
 def test_labyrinth_note_reports_what_was_bought():
     runner = _note_runner(
-        "labyrinth_stone", already_explored=False, bought=3,
+        "labyrinth_stone", bought=3,
         purchase_rows=[1, 3, 5],
     )
     # 2026-11-16 用户要求：结算行不许出现「第 N 行」。
@@ -675,11 +675,11 @@ def test_labyrinth_note_reports_what_was_bought():
     assert "行" not in note
 
 
-def test_labyrinth_note_distinguishes_already_explored():
+def test_labyrinth_failure_is_not_a_confirmed_empty_shop():
     runner = _note_runner(
-        "labyrinth_stone", already_explored=True, bought=0, purchase_rows=[]
+        "labyrinth_stone", blocked_reason="未完成迷宫商店巡检", bought=0, purchase_rows=[]
     )
-    assert "当日探险已完成" in runner.route_note()
+    assert runner.route_note() == ""
 
 
 def test_moonlight_note_reports_acts():

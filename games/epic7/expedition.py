@@ -14,8 +14,11 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     valid_game_frame,
 )
-from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.matcher import (
+    Match, find_template, load_template, locate_with_fallback,
+)
 from auto_game_unified.core.vision_session import read_profile_atom
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.core.runtime import StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
@@ -32,6 +35,7 @@ from auto_game_unified.games.epic7.pre_battle import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.shared_text import find_exact_text
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
@@ -248,12 +252,27 @@ class ExpeditionStateMachine:
             return read_profile_atom(screen, atom, template).candidate
         if name == "public_recruit":
             return self._locate_bright_foreground(screen, template, name)
-        return find_template(
+        # ⚠️ 只有显式声明为 TEXT 的锚点才进 ``locate_with_fallback``：
+        # 它还会顺带激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
+        # 而 `battle_start` 在竞技场名下登记过平滑兜底（PC），远征同名锚点会被
+        # 连坐 —— 实测「开战确认」弹窗上平滑分 0.9504，TEAM 在转场中一直成立，
+        # 于是多按一次开战。原生锚点保持 ``find_template``，与启用前逐字节一致。
+        if atom is None or atom.visual_kind is not VisualKind.TEXT:
+            return find_template(
+                screen,
+                template,
+                self._THRESHOLDS.get(name, self._THRESHOLD),
+                region=self._REGIONS[name],
+                reference_size=self._REFERENCE_SIZE,
+            )
+        return locate_with_fallback(
+            name,
             screen,
             template,
             self._THRESHOLDS.get(name, self._THRESHOLD),
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
+            text=True,
         )
 
     def _locate_bright_foreground(
@@ -289,21 +308,28 @@ class ExpeditionStateMachine:
         故同时接受“出发按钮已就位”或“列表标题+返回键齐备”两种信号，使列表
         动画期间也能被识别为通缉传单列表。
         """
-        if self._locate(screen, "poster_embark") is not None:
+        if self.is_in_state(screen, ExpeditionState.POSTERS):
             return True
         return (
             self._locate(screen, "expedition_list") is not None
             and self._locate(screen, "back") is not None
         )
 
+    def _empty_posters_visible(self, screen: np.ndarray) -> bool:
+        if self._locate(screen, "empty_posters") is not None:
+            return True
+        return find_exact_text(
+            screen, (310, 190, 310, 68), "我的通缉传单", self._REFERENCE_SIZE,
+            white_text=True,
+        ) is not None and find_exact_text(
+            screen, (820, 506, 280, 39), "未持有通缉传单。", self._REFERENCE_SIZE,
+        ) is not None
+
     def is_in_state(self, screen: np.ndarray, state: ExpeditionState) -> bool:
         if state == ExpeditionState.HOME:
             return self._locate(screen, "home") is not None
         if state == ExpeditionState.POSTERS:
-            return any(
-                self._locate(screen, name) is not None
-                for name in ("poster_embark", "empty_posters")
-            )
+            return self._locate(screen, "poster_embark") is not None or self._empty_posters_visible(screen)
         if state == ExpeditionState.DIFFICULTY:
             return self._locate(screen, "difficulty_title") is not None
         if state == ExpeditionState.DIFFICULTY_CONFIRM:
@@ -511,7 +537,7 @@ class ExpeditionStateMachine:
         )
 
     def _posters_action(self, screen: np.ndarray) -> Optional[ExpeditionAction]:
-        if self._locate(screen, "empty_posters") is not None:
+        if self._empty_posters_visible(screen):
             raise PostersExhausted("没有可用的通缉传单")
         match = self._locate(screen, "poster_embark")
         if match is not None:

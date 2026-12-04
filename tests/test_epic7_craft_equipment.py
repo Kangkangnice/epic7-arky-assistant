@@ -65,6 +65,19 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         with self.assertRaises(UnrecognizedScreen):
             machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
 
+    def test_pc_live_craft_menu_is_recognized(self) -> None:
+        """2026-12-04 PC 现场帧（制作次数 1/10）：曾判「装备制作画面未识别」。"""
+        machine = self.machine()
+        screen = frame("craft_menu_pc_live_20261204")
+        self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
+        self.assertEqual(machine.next_action(screen).name, "select-slot")
+
+    def test_pc_live_timeout_frame_is_recognized(self) -> None:
+        machine = self.machine()
+        screen = frame("craft_menu_timeout_pc_live_20261204")
+        self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
+        self.assertEqual(machine.next_action(screen).name, "select-slot")
+
     def test_two_rounds_without_tidy(self) -> None:
         machine = self.machine(cycles=2, tidy="none")
 
@@ -139,3 +152,45 @@ class CraftEquipmentMachineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- 2026-12-04 现场：PC 钢铁工坊「未选部位」页（原仓库诊断帧，未入库）----
+PC_DIAGNOSTICS = Path(
+    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_craft_equipment"
+)
+_UNSELECTED_LIVE = PC_DIAGNOSTICS / "20261204_091735_296533_unknown_animated_page.png"
+
+
+class PcHomePageTests(unittest.TestCase):
+    """09:17 实跑：导航认得出钢铁工坊，本路线状态机却返回 None。
+
+    底部「请选择要制作的装备。」原样 0.4661，公共限区文字能读到；
+    页面身份与后续选项都由这行字守。
+    """
+
+    def setUp(self) -> None:
+        if not _UNSELECTED_LIVE.is_file():
+            self.skipTest("本机没有 2026-12-04 的未选部位帧")
+        raw = cv2.imread(str(_UNSELECTED_LIVE), cv2.IMREAD_COLOR)
+        assert raw is not None
+        self.frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+        self.machine = CraftEquipmentStateMachine(
+            build_craft_equipment_templates(TEMPLATES), plan=CraftPlan()
+        )
+
+    def test_unselected_page_is_home_and_offers_the_first_choice(self) -> None:
+        self.assertIs(CraftPage.HOME, self.machine.observe_page(self.frame))
+
+        action = self.machine.next_action(self.frame)
+
+        self.assertEqual("select-hunt", action.name)
+        # 落点在左侧分类列里，不是右上角的制作按钮。
+        self.assertTrue(150 <= action.point[0] <= 460, action.point)
+        self.assertTrue(120 <= action.point[1] <= 320, action.point)
+
+    def test_page_without_the_hint_is_not_read_as_home(self) -> None:
+        self.frame[980:1070, 600:1000] = 0
+
+        self.assertIsNone(self.machine.observe_page(self.frame))
+        with self.assertRaises(UnrecognizedScreen):
+            self.machine.next_action(self.frame)

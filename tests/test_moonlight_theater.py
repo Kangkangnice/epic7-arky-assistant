@@ -1690,3 +1690,108 @@ class PcStoryDarkFrameTests(unittest.TestCase):
             "clear",
         ):
             self.assertIsNot(MoonlightState.STORY, probe.observe_page(load(name)), name)
+
+
+class UnknownFrameRetryTests(unittest.TestCase):
+    """未知帧不许把上一次的确认坐标再点一遍（2026-12-04 补正）。
+
+    现场：观览指南弹出后点「确认」，画面切到转场/未知帧时，主循环仍读到
+    上一次确认的页面标签，于是把 `confirm-guide` 的旧坐标再发一次。
+    修复后：未知、黑帧、加载、其它前景页都不重发；原页重现时先重新确认当前帧。
+    """
+
+    def _frames(self, *items):
+        return list(iter_named_frames(load, items))
+
+    def _runner(self, runtime):
+        return MoonlightRunner(
+            MoonlightStateMachine(
+                machine().templates, initial_state=MoonlightState.EPISODE
+            ),
+            runtime,
+            sleep=lambda _: None,
+            poll_seconds=0.0,
+        )
+
+    def test_unrecognized_frame_does_not_resend_confirm(self):
+        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        frames = self._frames(("episode_fresh", 2), ("guide", 2)) + [black] * 4
+        runtime = FakeRuntime(frames, step=5.0)
+        runner = self._runner(runtime)
+
+        with self.assertRaises(RuntimeError):
+            runner.run(max_cycles=1)
+
+        names = [name.split("#", 1)[0] for _, name in runtime.clicks]
+        self.assertEqual(1, names.count("watch-episode"), names)
+        self.assertEqual(1, names.count("confirm-guide"), names)
+
+    def test_retry_allowed_again_only_after_the_page_reappears(self):
+        """原页重现后按现有重试契约继续；未知帧本身不推进重试。
+
+        用剧情页是因为它的状态超时（1200 秒）长于同名动作的重试窗口（45 秒），
+        能观察到「重现 → 重新确认 → 再次点击」这条完整路径。
+        """
+        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        frames = (
+            self._frames(("story", 2))
+            + [black] * 2
+            + self._frames(("story", 2))
+            + [black] * 4
+        )
+        runtime = FakeRuntime(frames, step=12.0)
+        runner = MoonlightRunner(
+            MoonlightStateMachine(machine().templates, initial_state=MoonlightState.STORY),
+            runtime,
+            sleep=lambda _: None,
+            poll_seconds=0.0,
+        )
+
+        with self.assertRaises(RuntimeError):
+            runner.run(max_cycles=1)
+
+        names = [name.split("#", 1)[0] for _, name in runtime.clicks]
+        self.assertEqual(2, names.count("advance-story"), names)
+
+
+#: 2026-12-03 PC 端真实故障帧。原始游戏截图留在本机诊断目录，不进仓库；
+#: 没有这张帧时整组跳过（CI 上必然跳过），本地跑可复现「原样失败 → 文字佐证」。
+PC_GUIDE_DIAGNOSTIC = (
+    Path.home()
+    / "AppData" / "Local" / "ArkyAssistant" / "runtime_diagnostics"
+    / "epic7_moonlight_theater" / "20261203_212924_345642_manual_stop.png"
+)
+
+
+@unittest.skipUnless(
+    PC_GUIDE_DIAGNOSTIC.is_file(),
+    "本机没有 2026-12-03 的 PC 观览指南诊断帧",
+)
+class GuideTitleLiteralTests(unittest.TestCase):
+    """观览指南标题走公共文字佐证：原样 0.6866 不过阈，佐证后给出确认动作。"""
+
+    def _frame(self) -> np.ndarray:
+        import cv2
+
+        image = cv2.imdecode(
+            np.fromfile(str(PC_GUIDE_DIAGNOSTIC), dtype=np.uint8), cv2.IMREAD_COLOR
+        )
+        self.assertIsNotNone(image)
+        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
+
+    def test_pc_guide_title_is_read_through_the_literal_candidate(self):
+        frame = self._frame()
+        probe = pc_machine(MoonlightState.EPISODE)
+
+        self.assertIs(MoonlightState.GUIDE, probe.observe_page(frame))
+        action = probe.next_action(frame)
+        self.assertIsNotNone(action)
+        self.assertEqual("confirm-guide", action.name)
+        self.assertEqual((1120, 796), action.point)
+
+    def test_the_literal_candidate_does_not_leak_to_other_pages(self):
+        """排他：分集页与使用门票页都不能因为文字佐证被判成观览指南。"""
+        probe = pc_machine(MoonlightState.EPISODE)
+        probe.observe_page(pc_load("episode_page_pc_20261105"))
+        self.assertIs(MoonlightState.EPISODE, probe.observe_page(pc_load("episode_page_pc_20261105")))
+        self.assertIs(MoonlightState.USE_TICKET, probe.observe_page(pc_load("use_ticket_pc_20261106")))

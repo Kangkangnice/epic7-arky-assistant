@@ -190,6 +190,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     find_template,
     load_template,
+    locate_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
@@ -201,6 +202,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     THRESHOLDS as _MOONLIGHT_THRESHOLDS,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.story import (
     StoryAction,
     StoryRunner,
@@ -609,6 +611,19 @@ _SIDE_MATCH_MODES: dict[str, str] = {
     "battle_clear": MATCH_MODE_WHITE_MASK,
     "next_difficulty": MATCH_MODE_WHITE_MASK,
 }
+
+# 以文字/文字按钮为主体的支线锚点：PC 上原样不过阈时允许低通 + 近原生尺度。
+# 地图节点、箭头、图标和已声明白掩膜的锚点不在此列。
+# `helper_change` 也**不**在此列：它参与「BOSS 首次进场」排他判据，低通在
+# Episode 详情页会误命中 0.867，把普通页当成难度页接管（返回 (True, None)）。
+_SIDE_TEXT_ANCHORS: frozenset[str] = frozenset({
+    "quick_entry", "adventure", "countdown_ended", "complete_popup",
+    "entry_exhausted", "outpost_team", "outpost_leave",
+    "prepare_battle_map", "submap_portal", "story_back",
+    "diff_mid", "boss_select_team", "boss_select_helper",
+    "sub_story_tab", "sub_story_list_title",
+    "event_home_reward", "event_home_pv", "replay",
+})
 
 
 # ── 连打链路的段落账本（2026-11-01 建；2026-11-12 用户订正顺序）─────────────
@@ -1120,18 +1135,39 @@ class SideStoryStateMachine(StoryStateMachine):
             mode = self._MATCH_MODES.get(name, MATCH_MODE_RAW)
             best = None
             for template in templates:
-                match = find_template(
-                    screen,
-                    template,
-                    need,
-                    region=self._REGIONS[name],
-                    reference_size=self._REFERENCE_SIZE,
-                    mode=mode,
-                )
+                # ⚠️ 非文字锚点保持 ``find_template``：``locate_with_fallback``
+                # 还会激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
+                # 而 `battle_clear` / `battle_turn_bar` / `result_title` 这些同名
+                # 锚点在别处登记过，启停会悄悄改变支线的原生判据。
+                if name in _SIDE_TEXT_ANCHORS:
+                    match = locate_with_fallback(
+                        name,
+                        screen,
+                        template,
+                        need,
+                        region=self._REGIONS[name],
+                        reference_size=self._REFERENCE_SIZE,
+                        mode=mode,
+                        text=True,
+                    )
+                else:
+                    match = find_template(
+                        screen,
+                        template,
+                        need,
+                        region=self._REGIONS[name],
+                        reference_size=self._REFERENCE_SIZE,
+                        mode=mode,
+                    )
                 if match is None or match.center[0] < min_x:
                     continue
                 if best is None or match.score > best.score:
                     best = match
+            if best is None and name == "quick_entry" and templates:
+                return confirm_text_template(
+                    screen, templates[0], self._REGIONS[name], "快速入场",
+                    self._REFERENCE_SIZE, threshold=need,
+                )
             return best
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参
         # （它自己按 ``_THRESHOLDS`` 查表）。多传一个会 TypeError，而那些帧正好是
@@ -1724,7 +1760,7 @@ class SideStoryStateMachine(StoryStateMachine):
         # 改点右侧「支线故事」标签，进「可进入的支线故事」列表，由上面 ⑤ 挑普通那条。
         entry = self._locate(screen, "quick_entry")
         if entry is not None:
-            tab = self._locate(screen, "sub_story_tab")
+            tab = self._sub_story_tab(screen)
             if tab is not None:
                 return True, self._action(
                     "open_sub_story_list",
@@ -1755,6 +1791,19 @@ class SideStoryStateMachine(StoryStateMachine):
     # 这条支不新增任何判据：认页用的还是上面那三张（`sub_story_tab` /
     # `sub_story_list_title` / `adventure`），绿字挑条目的规则也是同一份
     # `_pick_normal_sub_story`。它只做两件事 —— **少走几步**、**多读一行字**。
+
+    def _sub_story_tab(self, screen: np.ndarray) -> Match | None:
+        tab = self._locate(screen, "sub_story_tab")
+        if tab is not None:
+            return tab
+        if find_exact_text(
+            screen, (95, 78, 175, 53), "支线故事", self._REFERENCE_SIZE,
+        ) is None:
+            return None
+        return find_exact_text(
+            screen, (1640, 345, 182, 45), "支线故事", self._REFERENCE_SIZE,
+            white_text=True,
+        )
 
     def _countdown_decision(
         self, screen: np.ndarray
@@ -1832,7 +1881,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._confirm_page("支线故事")
             # 这一页就是「外面」：右边那张月光剧场入口卡连绿 F 一起可见，顺手记一下。
             self._note_moonlight_free(screen)
-            tab = self._locate(screen, "sub_story_tab")
+            tab = self._sub_story_tab(screen)
             if tab is None:
                 return True, None
             return True, self._action(

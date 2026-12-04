@@ -69,6 +69,7 @@ HERO_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "global"
 STORY_TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
 NAVIGATION_TEMPLATES = ROOT / "games" / "epic7" / "templates" / "navigation"
+KNIGHTS_PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation_pc"
 
 
 def load_screen(name: str = "network_reconnect.png") -> np.ndarray:
@@ -221,6 +222,37 @@ def test_network_retry_rejects_normal_game_frames():
     for path in normal_paths:
         screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
         assert find_network_retry(screen, templates) is None
+
+
+def test_shared_network_retry_prefers_the_visible_pc_retry_button():
+    screen = load_screen("network_reconnect_pc_live_20261101.png")
+    templates = load_network_reconnect_templates(resolve_template_dir(TEMPLATES, "pc"))
+
+    match = find_network_retry(screen, templates)
+    assert match is not None
+    assert 900 <= match.center[0] <= 1030 and 685 <= match.center[1] <= 750
+
+    screen_without_retry = screen.copy()
+    screen_without_retry[650:790, 700:1220] = 0
+    assert find_network_retry(screen_without_retry, templates) is None
+
+
+def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
+    from auto_game_unified.games.epic7.global_popups_pc import (
+        find_relationship_unlock_ok,
+        load_relationship_unlock_templates,
+    )
+
+    screen = load_screen("relationship_unlock_pc_live_20261107.png")
+    templates = load_relationship_unlock_templates(resolve_template_dir(TEMPLATES, "pc"))
+
+    match = find_relationship_unlock_ok(screen, templates)
+    assert match is not None
+    assert 800 <= match.center[0] <= 1100 and 780 <= match.center[1] <= 870
+
+    without_ok = screen.copy()
+    without_ok[730:910, 760:1240] = 0
+    assert find_relationship_unlock_ok(without_ok, templates) is None
 
 
 def test_intimacy_level_up_requires_title_and_dismiss_anchors():
@@ -791,6 +823,53 @@ def test_global_guard_dismisses_knights_weekly_reward_popup():
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
     assert 820 <= clicks[0][1] <= 875
+    assert any("动作=close-knights-weekly-reward" in line for line in logs)
+
+
+def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
+    """2026-12-04 骑士团捐赠实跑：周结算弹窗盖住每周任务页，45 秒超时。
+
+    这一帧上标题/「点击关闭」原样匹配只有 0.44 / 0.63（阈值 0.80）⇒ 守卫的
+    raw 单遍永远看不见它。只有 PC 文字回退（白底掩码多尺度）能拿到 0.86。
+    锁住回退链，防止守卫再退回「raw 单遍」把实机弹窗漏掉。
+    """
+    popup = np.asarray(
+        Image.open(
+            KNIGHTS_PC_FIXTURES / "weekly_reward_popup_pc_live_20261204.png"
+        ).convert("RGB")
+    )[:1132, :1982]
+    knights_home = _world_boss_screen("knights_home_after_popup.png")
+    templates = load_knights_weekly_reward_templates(NAVIGATION_TEMPLATES)
+
+    match = find_knights_weekly_reward_close(popup, templates.title, templates.close)
+    assert match is not None
+    # 「点击关闭」实测中心 (959, 844)。
+    assert 900 <= match.center[0] <= 1020
+    assert 820 <= match.center[1] <= 875
+
+    screens = iter([popup, popup, knights_home])
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = FakeClock()
+    runtime = Runtime(
+        lambda: next(screens),
+        clicks.append,
+        monotonic=clock.now,
+        emit=logs.append,
+    )
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            knights_weekly_reward_templates=templates,
+            sleep=clock.sleep,
+            now=clock.now,
+        )
+    )
+
+    received = runtime.capture()
+
+    assert np.array_equal(received, knights_home)
+    assert len(clicks) == 1
     assert any("动作=close-knights-weekly-reward" in line for line in logs)
 
 
@@ -1790,6 +1869,16 @@ def test_tutorial_skip_does_not_fire_on_other_pages():
         assert find_tutorial_skip_point(load_screen(name), pc_templates) is None, name
 
 
+def test_shared_tutorial_skip_on_pc_still_clicks_the_cross():
+    screen = load_screen("tutorial_skip_pc_live_20261106.png")
+    templates = load_tutorial_skip_templates(resolve_template_dir(TEMPLATES, "pc"))
+
+    match = find_tutorial_skip_point(screen, templates)
+
+    assert match is not None
+    assert 1855 <= match.center[0] <= 1894 and 80 <= match.center[1] <= 122
+
+
 
 
 # ── 「新的每周排名开始！」弹窗（2026-11-09，第 24 类）──────────────────────
@@ -1965,7 +2054,12 @@ def test_weekly_rank_select_popup_never_falls_back_to_the_other_card():
     assert find_weekly_rank_select_action(broken, templates) is not None
 
 
-def test_weekly_rank_select_popup_claims_only_after_the_button_lights_up():
+def test_weekly_rank_claim_needs_the_card_selected_not_just_a_lit_button():
+    """亮按钮不是选中证据：文字转白但两张卡都没金边时只选卡，不提交领取。
+
+    2026-12-04 复核：旧版帧出现过「按钮已白、左右都未选中」的状态，
+    那时点领取等于替用户确认一个看不出来的选择。
+    """
     popup = _arena_screen("weekly_rank_select_popup.png")
     lit = _lit_claim_confirm(popup)
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
@@ -1976,10 +2070,23 @@ def test_weekly_rank_select_popup_claims_only_after_the_button_lights_up():
     assert before is not None and before[1] == "select-weekly-rank-diamond"
     assert after is not None
     match, action = after
-    assert action == "claim-weekly-rank-select"
-    # 「领取选择的奖励」文字中心约 (960,850)。
-    assert 900 <= match.center[0] <= 1020, match.center
-    assert 830 <= match.center[1] <= 875, match.center
+    assert action == "select-weekly-rank-diamond", action
+    # 选卡落点仍是左卡中心 (836,638)
+    assert 820 <= match.center[0] <= 850, match.center
+
+
+def test_weekly_rank_claim_rejects_both_cards_selected():
+    """双选无法判断用户意图：不提交领取。"""
+    popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
+    both = popup.copy()
+    # 把左卡的金边带复制到右卡同一高度，制造「两张都选中」。
+    both[515:560, 965:1195] = popup[515:560, 715:945]
+    templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+
+    choice = find_weekly_rank_select_action(both, templates)
+
+    assert choice is not None
+    assert choice[1] == "select-weekly-rank-diamond", choice[1]
 
 
 def test_weekly_rank_select_popup_needs_all_three_anchors():
@@ -2013,9 +2120,10 @@ def test_weekly_rank_select_popup_rejects_other_arena_pages():
 def test_guard_selects_the_diamond_then_claims_the_reward():
     """端到端：第一帧点钻石卡片，选中后下一帧点领取，弹窗消失后放行。"""
     popup = _arena_screen("weekly_rank_select_popup.png")
-    lit = _lit_claim_confirm(popup)
+    # 第二帧必须是「真的选中了卡」：亮按钮本身不是选中证据。
+    selected = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
     recovered = _arena_screen("selected.png")
-    screens = iter([popup, popup, lit, recovered])
+    screens = iter([popup, popup, selected, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
@@ -2802,3 +2910,54 @@ def test_shared_notice_guard_emits_one_close_and_returns_next_frame(key, filenam
     assert len(clicks) == 1
     assert abs(clicks[0][0] - center[0]) <= 6
     assert abs(clicks[0][1] - center[1]) <= 6
+
+
+def test_weekly_rank_claim_is_not_resubmitted_after_a_blank_frame():
+    """同一运行内弹窗因转场消失一帧又回来：领取只提交一次。
+
+    2026-12-04 独立验收实测：两次 capture 之间插入空白帧后，旧实现把
+    「领取选择的奖励」又点了一次（提交点相同）。提交账本必须跨抓帧保留，
+    否则转场/遮罩造成的短暂空白就会变成第二次提交。
+    """
+    popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
+    blank = np.zeros_like(popup)
+    clicks = []
+    clock = FakeClock()
+    frames = iter([popup, popup, blank, popup, popup, blank])
+    runtime = Runtime(
+        lambda: next(frames, blank), clicks.append, monotonic=clock.now, emit=lambda _: None
+    )
+    runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+        sleep=clock.sleep, now=clock.now, poll_seconds=0.1,
+        retry_interval_seconds=0.0, failure_seconds=0.45,
+    ))
+
+    runtime.capture()
+    assert len(clicks) == 1, clicks
+
+    # 第二次抓帧：弹窗重现也只能等回执，不再提交。
+    runtime.capture()
+    assert len(clicks) == 1, clicks
+
+
+def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
+    """弹窗持续重现时按「回执未明」停止，而不是补点第二次。"""
+    popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
+    clicks = []
+    clock = FakeClock()
+    frames = iter([popup] * 12)
+    runtime = Runtime(
+        lambda: next(frames, popup), clicks.append, monotonic=clock.now, emit=lambda _: None
+    )
+    runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+        sleep=clock.sleep, now=clock.now, poll_seconds=0.1,
+        retry_interval_seconds=0.0, failure_seconds=0.45,
+    ))
+
+    with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="已提交一次"):
+        runtime.capture()
+    assert len(clicks) == 1, clicks

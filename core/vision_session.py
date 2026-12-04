@@ -332,14 +332,22 @@ class VisionSession:
 
     def read_native_atom(
         self, screen: np.ndarray, anchor: Anchor, *, cardinality: str = "single",
+        text_fallback: bool = False,
     ) -> NativeAtomReading:
         """Strict native evidence for migrated page and action consumers.
 
         Repeated presence does not provide a single coordinate. Unmeasured,
         invalid or ambiguous single targets are UNKNOWN, never negative.
+
+        ``text_fallback`` is only set by an explicit TEXT declaration. It keeps
+        the raw representation as the first and authoritative measurement; on
+        PC, a finite raw near miss may be re-measured with the bounded text
+        scales. White-mask anchors never switch representation.
         """
         if cardinality not in ("single", "repeated"):
             raise ValueError("Unknown atom cardinality")
+        if text_fallback:
+            return self._read_text_atom(screen, anchor, cardinality)
         presence = self.observe_presence(screen, anchor)
         if cardinality == "repeated":
             return NativeAtomReading(presence.truth, presence.attempt)
@@ -349,6 +357,67 @@ class VisionSession:
             presence.attempt.match if presence.truth is EvidenceTruth.PRESENT else None
         )
         return NativeAtomReading(presence.truth, presence.attempt, candidate)
+
+    def _read_text_atom(
+        self, screen: np.ndarray, anchor: Anchor, cardinality: str,
+    ) -> NativeAtomReading:
+        native = _locate(screen, anchor, anchor.mode, 1.0)
+        attempts = [native]
+        if (
+            matcher.active_backend() == "pc"
+            and anchor.mode == matcher.MATCH_MODE_RAW
+            and native.rejection is None
+            and not _valid_hit(native.match, anchor.threshold)
+            and native.match is not None
+            and native.match.score >= (
+                anchor.threshold - matcher.TEXT_FALLBACK_NEAR_MISS
+            )
+        ):
+            for scale in matcher.TEXT_FALLBACK_SCALES:
+                if scale != 1.0:
+                    attempts.append(_locate(
+                        screen, anchor, matcher.MATCH_MODE_SMOOTH, scale,
+                    ))
+        invalid = [a for a in attempts if a.rejection not in (None, "multiple_peaks")]
+        if invalid:
+            return NativeAtomReading(EvidenceTruth.UNKNOWN, invalid[0])
+        peaks = [a for a in attempts if a.rejection == "multiple_peaks"]
+        if peaks:
+            if cardinality == "single":
+                return NativeAtomReading(EvidenceTruth.UNKNOWN, peaks[0])
+            # Repeated presence is not ambiguous for a presence question: keep
+            # the native verdict (multiple peaks above threshold = PRESENT).
+            valid_peaks = [
+                a for a in peaks if _valid_hit(a.match, anchor.threshold)
+            ]
+            if valid_peaks:
+                return NativeAtomReading(EvidenceTruth.PRESENT, valid_peaks[0])
+        hits = [a for a in attempts if a.rejection is None and _valid_hit(
+            a.match, anchor.threshold,
+        )]
+        if hits and cardinality == "single" and len(hits) > 1:
+            first = hits[0].match
+            assert first is not None
+            width, height = anchor.reference_size
+            sx = screen.shape[1] / width if screen.ndim >= 2 else 1.0
+            sy = screen.shape[0] / height if screen.ndim >= 2 else 1.0
+            for hit in hits[1:]:
+                assert hit.match is not None
+                if math.hypot(
+                    (hit.match.center[0] - first.center[0]) / sx,
+                    (hit.match.center[1] - first.center[1]) / sy,
+                ) > self.candidate_tolerance:
+                    return NativeAtomReading(EvidenceTruth.UNKNOWN, hits[-1])
+        if hits:
+            return NativeAtomReading(
+                EvidenceTruth.PRESENT, hits[0],
+                hits[0].match if cardinality == "single" else None,
+            )
+        measured = max(
+            attempts,
+            key=lambda a: a.match.score if a.match is not None else -math.inf,
+        )
+        return NativeAtomReading(EvidenceTruth.ABSENT, measured)
 
     def observe_presence(self, screen: np.ndarray, anchor: Anchor) -> PresenceObservation:
         """Native presence evidence can include more than one valid instance.
@@ -533,6 +602,11 @@ def read_profile_atom(
     return current_session().read_native_atom(
         screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
         cardinality=atom.cardinality,
+        # Variant groups distinguish near-identical renderings by their native
+        # peak; a smooth retry would collapse every variant onto the primary.
+        text_fallback=(
+            atom.visual_kind is VisualKind.TEXT and not atom.alt_template_paths
+        ),
     )
 
 

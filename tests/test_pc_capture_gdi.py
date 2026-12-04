@@ -1,0 +1,91 @@
+"""Mock-native tests: byte order, lifetime, API failures and cleanup."""
+import ctypes
+from ctypes import wintypes
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from auto_game_unified.core.pc_capture_gdi import GdiCapture, GdiCaptureError
+
+
+def _backend():
+    u, g = MagicMock(), MagicMock()
+    storage = (ctypes.c_ubyte * 16)(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
+
+    def client_rect(_hwnd, pointer):
+        rect = ctypes.cast(pointer, ctypes.POINTER(wintypes.RECT)).contents
+        rect.right = rect.bottom = 2
+        return 1
+
+    def dib(_dc, _info, _usage, pointer, _section, _offset):
+        ctypes.cast(pointer, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(storage)
+        return 30
+
+    u.GetClientRect.side_effect = client_rect
+    u.GetDC.return_value = 10
+    u.ReleaseDC.return_value = 1
+    g.CreateCompatibleDC.return_value = 20
+    g.CreateDIBSection.side_effect = dib
+    g.SelectObject.return_value = 40
+    g.BitBlt.return_value = 1
+    g.GdiFlush.return_value = 1
+    g.DeleteDC.return_value = 1
+    g.DeleteObject.return_value = 1
+    return GdiCapture(u, g), u, g, storage
+
+
+def test_dib_capture_returns_top_down_owned_rgb():
+    backend, u, g, storage = _backend()
+    frame = backend.capture(1, 2, 2)
+    expected = np.array([[[3, 2, 1], [7, 6, 5]], [[11, 10, 9], [15, 14, 13]]], dtype=np.uint8)
+    np.testing.assert_array_equal(frame, expected)
+    assert frame.flags.c_contiguous
+    storage[0] = 255
+    np.testing.assert_array_equal(frame, expected)
+    assert [call[0] for call in g.mock_calls] == [
+        "CreateCompatibleDC", "CreateDIBSection", "SelectObject", "BitBlt",
+        "GdiFlush", "SelectObject", "DeleteDC", "DeleteObject",
+    ]
+    u.ReleaseDC.assert_called_once_with(1, 10)
+    assert g.CreateDIBSection.restype is wintypes.HBITMAP
+
+
+@pytest.mark.parametrize("api", ["BitBlt", "GdiFlush", "SelectObject"])
+def test_failure_is_classified_and_resources_released(api):
+    backend, u, g, _storage = _backend()
+    getattr(g, api).return_value = 0
+    with pytest.raises(GdiCaptureError, match=f"API_FAILURE:{api}"):
+        backend.capture(1, 2, 2)
+    g.DeleteDC.assert_called_once_with(20)
+    g.DeleteObject.assert_called_once_with(30)
+    u.ReleaseDC.assert_called_once_with(1, 10)
+    if api != "GdiFlush":
+        g.GdiFlush.assert_not_called()
+
+
+def test_size_mismatch_refuses_capture_before_getdc():
+    backend, u, g, _storage = _backend()
+    with pytest.raises(GdiCaptureError, match="SIZE_MISMATCH"):
+        backend.capture(1, 3, 2)
+    u.GetDC.assert_not_called()
+    g.BitBlt.assert_not_called()
+
+
+def test_create_dib_failure_releases_dc():
+    backend, u, g, _storage = _backend()
+    g.CreateDIBSection.side_effect = None
+    g.CreateDIBSection.return_value = 0
+    with pytest.raises(GdiCaptureError, match="API_FAILURE:CreateDIBSection"):
+        backend.capture(1, 2, 2)
+    g.DeleteDC.assert_called_once_with(20)
+    g.DeleteObject.assert_not_called()
+    u.ReleaseDC.assert_called_once_with(1, 10)
+
+
+def test_cleanup_failure_is_not_reported_as_success():
+    backend, u, g, _storage = _backend()
+    g.DeleteDC.return_value = 0
+    with pytest.raises(GdiCaptureError, match="API_FAILURE:cleanup:DeleteDC"):
+        backend.capture(1, 2, 2)
+    u.ReleaseDC.assert_called_once_with(1, 10)

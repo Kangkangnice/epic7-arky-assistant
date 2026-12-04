@@ -10,12 +10,14 @@ import ctypes
 import ctypes.wintypes as wintypes
 import os
 from dataclasses import dataclass
-from time import sleep
+from time import perf_counter, sleep
 from typing import Callable
 
 import numpy as np
 import psutil
 import pyautogui
+
+from .pc_capture_gdi import GdiCapture, GdiCaptureError
 
 
 RENDER_SIZE = (1920, 1080)
@@ -38,8 +40,6 @@ _RESIZE_CHECK_DELAY = 0.1
 # 最小化还原用的两个 ShowWindow 档位（照 core/window.py 的口径）。
 _SW_SHOWNOACTIVATE = 0x0004
 _SW_RESTORE = 0x0009
-_SRCCOPY = 0x00CC0020
-_CAPTUREBLT = 0x40000000
 # 后台抓帧的重试次数与间隔（见 ``capture``：偶发失败，重试一次基本就好）。
 #
 # 原为 3 次 × 0.2 秒（最坏 0.4 秒）。2026-11-01 移植主线时实测不够：
@@ -105,29 +105,6 @@ class _MonitorInfo(ctypes.Structure):
         ("monitor", wintypes.RECT),
         ("work_area", wintypes.RECT),
         ("flags", wintypes.DWORD),
-    ]
-
-
-class _BitmapInfoHeader(ctypes.Structure):
-    _fields_ = [
-        ("size", wintypes.DWORD),
-        ("width", wintypes.LONG),
-        ("height", wintypes.LONG),
-        ("planes", wintypes.WORD),
-        ("bit_count", wintypes.WORD),
-        ("compression", wintypes.DWORD),
-        ("size_image", wintypes.DWORD),
-        ("x_pixels_per_meter", wintypes.LONG),
-        ("y_pixels_per_meter", wintypes.LONG),
-        ("colors_used", wintypes.DWORD),
-        ("colors_important", wintypes.DWORD),
-    ]
-
-
-class _BitmapInfo(ctypes.Structure):
-    _fields_ = [
-        ("header", _BitmapInfoHeader),
-        ("colors", wintypes.DWORD * 1),
     ]
 
 
@@ -210,6 +187,8 @@ class Epic7PcWindow:
         self.reference_size = reference_size
         self._sleep = sleep_fn
         self._event_sink = event_sink
+        self._gdi_capture: GdiCapture | None = None
+        self._last_capture_reason = "UNKNOWN"
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         self._user32.MonitorFromWindow.restype = wintypes.HANDLE
@@ -528,15 +507,23 @@ class Epic7PcWindow:
         # 该 fail-closed 的性质一点没变。
         hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
+        started = perf_counter()
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
             self._validated_rect(hwnd)
+            self._last_capture_reason = "UNKNOWN"
             frame = self._capture_client_bitblt(hwnd)
             if frame is not None:
-                return self._legacy_canvas(frame)
+                canvas = self._legacy_canvas(frame)
+                if attempt > 1:
+                    self._emit(
+                        f"模式=PC截图 事件=抓帧恢复 第={attempt}/{CAPTURE_ATTEMPTS}次 "
+                        f"总耗时={perf_counter() - started:.3f}秒"
+                    )
+                return canvas
             if attempt < CAPTURE_ATTEMPTS:
                 self._emit(
                     f"模式=PC截图 事件=后台抓帧失败 第={attempt}/{CAPTURE_ATTEMPTS}次 "
-                    f"动作=稍后重试 等待={delay:.2f}秒"
+                    f"原因={self._last_capture_reason} 动作=稍后重试 等待={delay:.2f}秒"
                 )
                 self._sleep(delay)
                 # 指数退避：第一次仍然只等 0.3 秒（偶发重绘失败照旧一等到位），
@@ -544,82 +531,22 @@ class Epic7PcWindow:
                 delay = min(delay * CAPTURE_BACKOFF_FACTOR, CAPTURE_MAX_DELAY)
         raise RuntimeError(
             "PC 后台截图失败：连续取不到画面，为避免抢占前台已安全停止。"
-            f"已重试 {CAPTURE_ATTEMPTS} 次；"
+            f"已重试 {CAPTURE_ATTEMPTS} 次；最后原因={self._last_capture_reason}；"
             "可核查项：窗口是否被最小化、游戏是否正在加载或重新连接"
         )
 
     def _capture_client_bitblt(self, hwnd) -> np.ndarray | None:
-        """Capture the live client surface without bringing the game forward."""
-
-        client = wintypes.RECT()
-        if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
-            return None
-        width = client.right - client.left
-        height = client.bottom - client.top
-        if (width, height) != RENDER_SIZE:
-            return None
-
-        gdi32 = ctypes.windll.gdi32
-        window_dc = self._user32.GetDC(hwnd)
-        if not window_dc:
-            return None
+        """Capture the client surface through a synchronized, owned DIB section."""
+        if self._gdi_capture is None:
+            self._gdi_capture = GdiCapture(self._user32)
         try:
-            memory_dc = gdi32.CreateCompatibleDC(window_dc)
-            if not memory_dc:
-                return None
-            try:
-                bitmap = gdi32.CreateCompatibleBitmap(window_dc, width, height)
-                if not bitmap:
-                    return None
-                try:
-                    previous = gdi32.SelectObject(memory_dc, bitmap)
-                    try:
-                        if not gdi32.BitBlt(
-                            memory_dc,
-                            0,
-                            0,
-                            width,
-                            height,
-                            window_dc,
-                            0,
-                            0,
-                            _SRCCOPY | _CAPTUREBLT,
-                        ):
-                            return None
-                        info = _BitmapInfo()
-                        info.header.size = ctypes.sizeof(_BitmapInfoHeader)
-                        info.header.width = width
-                        info.header.height = -height
-                        info.header.planes = 1
-                        info.header.bit_count = 32
-                        buffer = ctypes.create_string_buffer(width * height * 4)
-                        if not gdi32.GetDIBits(
-                            memory_dc,
-                            bitmap,
-                            0,
-                            height,
-                            buffer,
-                            ctypes.byref(info),
-                            0,
-                        ):
-                            return None
-                    finally:
-                        if previous:
-                            gdi32.SelectObject(memory_dc, previous)
-                finally:
-                    gdi32.DeleteObject(bitmap)
-            finally:
-                gdi32.DeleteDC(memory_dc)
-        finally:
-            self._user32.ReleaseDC(hwnd, window_dc)
-
-        # 同 core/window.py：np.frombuffer 的 stub 不接受 ctypes 数组，包一层 memoryview
-        # （同一个缓冲区的视图，逐字节等价）。
-        bgra = np.frombuffer(memoryview(buffer), dtype=np.uint8).reshape(
-            height, width, 4
-        )
-        frame = np.ascontiguousarray(bgra[:, :, :3][:, :, ::-1])
+            frame = self._gdi_capture.capture(hwnd, *RENDER_SIZE)
+        except GdiCaptureError as error:
+            self._last_capture_reason = error.reason
+            return None
+        # 保留原有判据及数值精度；无效画面不能进入业务层。
         if float(frame.std()) < 1.0:
+            self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
             return None
         return frame
 

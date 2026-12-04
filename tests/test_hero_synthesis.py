@@ -111,6 +111,31 @@ def shifted_list(screen, pixels):
 
 
 class CardSwitchMotionObserverTests(unittest.TestCase):
+    def test_pc_same_name_copy_shift_is_confirmed_after_the_list_settles(self):
+        recordings = (
+            Path("D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics")
+            / "epic7_hero_synthesis"
+        )
+        for time in ("090755", "090813", "090830"):
+            with self.subTest(time=time):
+                frames = [
+                    next(recordings.glob(f"20261204_{time}*switch_{stage}.png"), None)
+                    for stage in ("before", "departure", "final")
+                ]
+                if any(path is None for path in frames):
+                    self.skipTest("本机没有同名副本切换的原始诊断帧")
+                before, movement, settled = (live_fixture(path) for path in frames)
+                no_departure = CardSwitchMotionObserver(before)
+                for _ in range(5):
+                    self.assertFalse(no_departure.update(settled))
+
+                observer = CardSwitchMotionObserver(before)
+                self.assertFalse(observer.update(movement))
+                self.assertFalse(observer.update(settled))
+                self.assertFalse(observer.update(settled))
+                self.assertFalse(observer.update(settled))
+                self.assertTrue(observer.update(settled))
+
     def test_motion_observer_records_decision_metrics_and_key_frames(self):
         base = fixture("list_reddot")
         moved = shifted_list(base, -16)

@@ -178,6 +178,7 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.supervisor import StableObservation
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
@@ -576,6 +577,15 @@ def return_home_v2(
             and not verifier.is_retired("放弃战斗", observed)
         ):
             give_up = _locate(screen, templates.giveup_button, "giveup_button")
+            if give_up is None:
+                # 页面名可以先稳定，按钮仍在淡入。复抓后仍要确认暂停页，
+                # 画面已换时交回主循环判断前景。
+                sleep(poll_seconds)
+                screen = runtime.capture()
+                if _locate(screen, templates.pause_title, "pause_title") is None:
+                    stable.reset()
+                    continue
+                give_up = _locate(screen, templates.giveup_button, "giveup_button")
             if give_up is None:
                 diagnostic = (
                     runtime.save_diagnostic("return_home_pause_without_giveup", screen)
@@ -1023,7 +1033,7 @@ def _locate(
     # ⚠️ 2026-11-04 00:09 那场事故就是在这里漏的：`lobby_story` 在 PC 上只有
     # 0.7937（阈 0.80），直连 `find_template` 时兜底对它不生效 ⇒ 认不出「已经到家」
     # ⇒ 点四格 → 判快捷菜单 → 找不到酒馆 → ESC → 又 `unknown`，死循环 120 秒。
-    return locate_with_fallback(
+    match = locate_with_fallback(
         name,
         screen,
         template,
@@ -1036,6 +1046,12 @@ def _locate(
             else MATCH_MODE_RAW
         ),
     )
+    if match is None and name == "giveup_button":
+        return confirm_text_template(
+            screen, template, _REGIONS[name], "放弃战斗", REFERENCE_SIZE,
+            threshold=_THRESHOLDS[name], white_text=True,
+        )
+    return match
 
 
 def _save(runtime: Runtime, label: str) -> str:

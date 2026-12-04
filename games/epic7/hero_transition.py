@@ -77,6 +77,16 @@ class CardSwitchMotionObserver:
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         return cv2.GaussianBlur(gray, (5, 5), 0)
 
+    def _settled_neighbors_changed(self, difference: np.ndarray) -> bool:
+        # The carousel keeps the selected row at the same height. When several
+        # copies look identical, a different hero may advance by just one
+        # unselected row below it. Measuring the entire list dilutes that change.
+        below_selection = difference[difference.shape[0] * 9 // 20 :]
+        return any(
+            band.size and float(band.mean()) >= self.departure_difference
+            for band in np.array_split(below_selection, 5)
+        )
+
     def update(self, screen: np.ndarray) -> bool:
         current = self._gray(screen)
         phase_before = self.phase
@@ -84,7 +94,8 @@ class CardSwitchMotionObserver:
             self.previous.astype(np.float32), current.astype(np.float32)
         )
         difference = float(cv2.absdiff(self.previous, current).mean())
-        baseline_difference = float(cv2.absdiff(self.baseline, current).mean())
+        baseline_delta = cv2.absdiff(self.baseline, current)
+        baseline_difference = float(baseline_delta.mean())
         vertical = (
             response >= self.min_phase_response
             and abs(dy) >= self.min_vertical_shift
@@ -120,8 +131,10 @@ class CardSwitchMotionObserver:
                     )
                     or (
                         self.observed_structural_departure
-                        and float(cv2.absdiff(self.baseline, current).mean())
-                        >= self.departure_difference
+                        and (
+                            baseline_difference >= self.departure_difference
+                            or self._settled_neighbors_changed(baseline_delta)
+                        )
                     )
                 )
             ):

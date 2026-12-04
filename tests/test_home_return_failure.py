@@ -164,6 +164,63 @@ def _sequence_runtime(
     return runtime, sleep
 
 
+@pytest.mark.parametrize("next_page", ["button", "still_missing", "lobby"])
+def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
+    import cv2
+
+    fixtures = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
+    pause = np.asarray(Image.open(fixtures / "pause_menu.png").convert("RGB"))
+    confirm = np.asarray(Image.open(fixtures / "giveup_confirm.png").convert("RGB"))
+    missing = pause.copy()
+    missing[400:540, 700:1200] = 0
+    softened = pause.copy()
+    button = softened[400:540, 700:1200]
+    button[:] = cv2.GaussianBlur(button, (0, 0), 3)
+    clicks = []
+    backs = []
+    clock = _FakeClock()
+    initial = iter((missing, missing))
+    after_pause = {"button": softened, "still_missing": missing, "lobby": LOBBY_FRAME}
+
+    def capture():
+        if not clicks:
+            return next(initial, after_pause[next_page])
+        if len(clicks) == 1:
+            return confirm
+        return LOBBY_FRAME
+
+    runtime = Runtime(
+        capture, clicks.append, back=lambda: backs.append(1),
+        monotonic=clock, emit=lambda _line: None,
+    )
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES),
+    )
+
+    def observe(frame):
+        if frame is LOBBY_FRAME:
+            return "lobby"
+        return "giveup-confirm" if frame is confirm else "pause"
+
+    def go_home():
+        return home_return_module.return_home_v2(
+            templates=templates, runtime=runtime, observe=observe, sleep=clock.advance,
+        )
+
+    if next_page == "button":
+        assert go_home() is LOBBY_FRAME
+        assert len(clicks) == 2
+        assert 890 <= clicks[0][0] <= 1030 and 430 <= clicks[0][1] <= 500
+    elif next_page == "still_missing":
+        with pytest.raises(RuntimeError, match="找不到「放弃战斗」"):
+            go_home()
+        assert clicks == []
+    else:
+        assert go_home() is LOBBY_FRAME
+        assert clicks == []
+    assert backs == []
+
+
 def test_route_failure_keeps_the_frames_from_before_the_return_home(tmp_path):
     frames = iter(np.full((2, 3, 3), n, np.uint8) for n in range(16))
     runtime = Runtime(lambda: next(frames), lambda _: None, diagnostic_dir=tmp_path)

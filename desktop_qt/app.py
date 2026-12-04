@@ -438,8 +438,7 @@ class QtDesktopWindow(FluentWindow):
         previous = session.load(self._session_path)
         if previous is not None:
             controller.apply_session(previous)
-        # QQ 通知凭证存在独立的加密文件里（不进会话存档）。空配置 = 不启用，
-        # 此时子进程沿用系统环境变量，老用户的配置照旧生效。
+        # QQ 通知凭证存在独立的加密文件里。未保存本机配置时，子进程沿用系统环境变量。
         self._qqbot_config = qqbot_config.load(self.data_root)
         controller.qqbot_env = self._qqbot_config.environ()
 
@@ -663,7 +662,7 @@ class QtDesktopWindow(FluentWindow):
         # 只影响下一轮：工作进程的环境变量在启动那一刻才组装。
         self.controller.qqbot_env = config.environ()
         self._refresh_qqbot_button()
-        notice = qqbot_config.effective(self.data_root)
+        notice = qqbot_config.effective(config)
         if notice.source == qqbot_config.SOURCE_LOCAL:
             self._append_log(
                 f"QQ 通知已启用：任务结果会私聊发到 {notice.masked_openid}。"
@@ -677,7 +676,7 @@ class QtDesktopWindow(FluentWindow):
             self._append_log("QQ 通知已关闭：任务结束不再推送。")
 
     def _refresh_qqbot_button(self) -> None:
-        notice = qqbot_config.effective(self.data_root)
+        notice = qqbot_config.effective(self._qqbot_config)
         self.qqbot_button.setText(notice.button_text())
         self.qqbot_button.setToolTip(f"QQ 通知：{notice.hint_line()}")
 

@@ -989,7 +989,8 @@ def scan_repeated_text_templates(
 
     An empty raw result is a measured absence unless its own peak was a near
     miss (``TEXT_FALLBACK_NEAR_MISS``); only then is the text representation
-    retried. Emulator and white-mask calls stay single-pass.
+    retried. A candidate-budget rejection at any attempted scale stops the scan.
+    Emulator and white-mask calls stay single-pass.
     """
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
@@ -1013,6 +1014,8 @@ def scan_repeated_text_templates(
             min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
             template_scale=scale,
         )
+        if attempt.rejection == "candidate_budget":
+            return attempt
         if attempt.rejection is not None:
             continue
         if (

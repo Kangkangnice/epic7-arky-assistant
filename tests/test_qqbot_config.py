@@ -100,7 +100,7 @@ def test_effective_prefers_the_saved_store(tmp_path, monkeypatch):
     monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
     monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
 
-    state = qc.effective(tmp_path)
+    state = qc.effective(qc.load(tmp_path))
 
     assert state.enabled
     assert state.source == qc.SOURCE_LOCAL
@@ -108,12 +108,12 @@ def test_effective_prefers_the_saved_store(tmp_path, monkeypatch):
     assert "LOCA***7890" in state.status_line()
 
 
-def test_effective_uses_system_config_when_store_is_empty(tmp_path, monkeypatch):
+def test_effective_uses_system_config_when_local_config_is_empty(monkeypatch):
     monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
     monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
     monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
 
-    state = qc.effective(tmp_path)
+    state = qc.effective(qc.QQBotConfig())
 
     assert state.enabled
     assert state.source == qc.SOURCE_SYSTEM
@@ -122,12 +122,12 @@ def test_effective_uses_system_config_when_store_is_empty(tmp_path, monkeypatch)
     assert "ENV-***7890" in state.hint_line()
 
 
-def test_effective_is_disabled_when_system_config_is_partial(tmp_path, monkeypatch):
+def test_effective_is_disabled_when_system_config_is_partial(monkeypatch):
     monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
     monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
     monkeypatch.delenv(qqbot.USER_OPENID_ENV, raising=False)
 
-    state = qc.effective(tmp_path)
+    state = qc.effective(qc.QQBotConfig())
 
     assert not state.enabled
     assert state.source == qc.SOURCE_NONE
@@ -147,12 +147,12 @@ def test_button_text_states_enabled_at_a_glance(source, expected):
     assert expected in notice.button_text()
 
 
-def test_effective_status_never_exposes_the_full_openid(tmp_path, monkeypatch):
+def test_effective_status_never_exposes_the_full_openid(monkeypatch):
     monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
     monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
     monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
 
-    state = qc.effective(tmp_path)
+    state = qc.effective(qc.QQBotConfig())
 
     assert "ENV-1234567890" not in state.status_line()
     assert "ENV-1234567890" not in state.hint_line()

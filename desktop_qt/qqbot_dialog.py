@@ -181,7 +181,7 @@ class QQNotifyDialog(QDialog):
         self.secret_edit.setText(config.client_secret)
         self.openid_edit.setText(config.user_openid)
         self.sandbox_check.setChecked(config.sandbox)
-        notice = qqbot_config.effective(self._data_root)
+        notice = qqbot_config.effective(config)
         self.status_label.setText(notice.status_line())
         self.status_label.setStyleSheet(
             f"color: {GREEN if notice.enabled else MUTED};"
@@ -260,7 +260,7 @@ class QQNotifyDialog(QDialog):
             config.app_id, config.client_secret, config.user_openid,
         ))
         if 0 < filled < 3:
-            self._show_result("三项要么都填写，要么都留空（留空＝关闭通知）。", RED)
+            self._show_result("三项需要全部填写。全部留空会清除本机配置。", RED)
             return
         try:
             if config.complete:

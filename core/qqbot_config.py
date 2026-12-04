@@ -114,14 +114,13 @@ class EffectiveNotice:
         return "未启用。填写配置后任务结束会发送通知。"
 
 
-def effective(root: Path, environ: Mapping[str, str] | None = None) -> EffectiveNotice:
+def effective(local: QQBotConfig, environ: Mapping[str, str] | None = None) -> EffectiveNotice:
     """按实际生效顺序判定：本机保存优先，其次系统配置，都不全就是未启用。
 
     与发送路径同源：界面保存的内容通过环境变量覆盖给工作进程，三项不全时
     ``QQBotConfig.environ()`` 返回空字典，系统配置继续生效。
     """
     environment = os.environ if environ is None else environ
-    local = load(root)
     if local.complete:
         return EffectiveNotice(SOURCE_LOCAL, local.masked_openid())
     system = QQBotConfig(

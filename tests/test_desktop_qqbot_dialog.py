@@ -60,6 +60,7 @@ def test_dialog_rejects_partial_config_without_saving(dialog_env):
 
     assert saved == []
     assert not qqbot_config.store_path(root).exists()
+    assert "清除本机配置" in dialog.result_label.text()
 
 
 def test_dialog_secret_toggle_switches_echo_mode(dialog_env):
@@ -107,7 +108,9 @@ def test_dialog_states_local_source_when_saved_config_exists(dialog_env, monkeyp
     monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
     monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
 
-    dialog._fill(dialog._collect())
+    cached_config = qqbot_config.load(root)
+    qqbot_config.clear(root)
+    dialog._fill(cached_config)
 
     text = dialog.status_label.text()
     assert "已启用" in text

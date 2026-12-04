@@ -253,6 +253,8 @@ def _build_runtime(
     )
     # 模拟器窗口也要能往运行日志里说话（例如「最小化已自动还原」）。
     game_window.set_event_sink(runtime.log)
+    if window_backend == "pc" and stop_requested is not None:
+        game_window.set_capture_stop_check(runtime.check_stop)
     if not dry_run and window_backend == "emulator":
         # 实跑才需要点击通道，开跑前自检一次：模拟器重启后 host 侧 adb server
         # 常还挂在旧连接上（设备 offline），此时画面看得见、点不动，

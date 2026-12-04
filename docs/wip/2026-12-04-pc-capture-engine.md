@@ -21,6 +21,8 @@ next_step: 在 Windows 检出主题分支，先跑静态检查与 GDI 回归，�
 | `core/runtime.py`、`main.py` | 增加 Runtime 公共停止检查入口，且只给实跑 PC 截图等待接线；模拟器原有调用链不变。 |
 | `tests/test_pc_window.py` | 新增停止信号在等待及 native 抓帧结束时阻止继续交付画面的回归。 |
 | `tests/test_pc_capture_gdi.py` | 模拟 API，检查颜色、内存所有权、调用顺序、失败与清理。新增测试尚未在目标 Windows 执行。 |
+| `core/pc_capture_wgc.py`、`tests/test_pc_capture_wgc.py` | 独立 WGC 实验会话及模拟回调回归；指定 HWND、单读者、有界事件等待、只复制请求帧、拒绝旧时间戳、关闭时失效。未接入业务或默认依赖。 |
+| `tools/probe_pc_wgc.py` | 只读 WGC 探针，记录原始窗口帧尺寸、序列、原生时间戳、到达时间及超时；不猜测裁剪、不点击、不自动恢复最小化窗口。 |
 | `tools/benchmark_pc_capture.py` | 只读性能探针；记录逐次耗时、窗口查找/几何/抓帧与质量/画布/退避阶段总耗时、重试事件、成功率、P50/P95/P99、进程 CPU 与 RSS；不发送输入、拒绝还原最小化窗口。 |
 
 设计依据：Microsoft CreateDIBSection / GetDIBits / GdiFlush 官方规范。全 RGB std 判定改为 OpenCV 通道统计合成全图方差，临界值仍调用原 NumPy std。远程 Linux、NumPy 2.3.5/OpenCV 4.13.0 的 23 组合成 1080p 对照判定一致；随机图 60 次局部计算 P50/P95 原 12.86/18.131 ms，新 1.911/2.248 ms。仅为算法局部证据，非目标依赖版本、Windows 或整链路性能。此次仍按次释放 native 资源，API 签名对象复用；尚未接入跨请求的持久 DC / 位图生命周期，避免缺少显式 close 时泄漏。
@@ -31,7 +33,7 @@ next_step: 在 Windows 检出主题分支，先跑静态检查与 GDI 回归，�
 - [ ] 先用原版 worktree 建基线。可在原版 checkout 临时复制性能探针（不提交），用相同 Python、游戏窗口、后台条件、采样间隔运行；再测本分支。保留原始 JSON、系统/GPU/驱动信息。GDI 句柄和 GPU 利用率另用 GetGuiResources / 系统监控采集。
 - [ ] 验证 DIBSection 在目标客户端、遮挡、多屏/DPI、网络重连、黑屏和尺寸变化中的像素一致性；失败原因单独统计。不要通过降低 std 阈值掩盖失败。
 - [ ] 设计并实施跨请求 GDI 资源复用：明确线程所有权、close、每日 probe 与单路线 Runtime 的资源生命周期；窗口/设备变化重新建资源。窗口安全身份缓存也待设计，保留现有唯一性校验。
-- [ ] 完成 WGC：先验证维护良好、许可兼容的 Python 3.11 x64 依赖和冻结版，或采用独立 WinRT/D3D11 小型适配。CreateForWindow + FreeThreaded FramePool + SystemRelativeTime，目标客户区严格裁剪，禁用光标叠加或明确核验，避免图像缩放。无真实验证不得作为默认通道。
+- [ ] 完成 WGC：已新增独立实验会话/只读探针，候选 windows-capture 2.0.1（MIT、PyPI cp39-abi3-win_amd64 wheel，可支持 CPython 3.11；尚未安装或核验实际 wheel API），参考 https://pypi.org/project/windows-capture/2.0.1/ 和 https://github.com/NiiightmareXD/windows-capture/tree/main/windows-capture-python 。在隔离环境运行探针，核对原生时间戳是否确为 SystemRelativeTime 的 QPC 100ns 单位、Native stop 是否及时关闭、实际 CPU/GPU 开销、静态页无新帧、Windows 版本、目标客户区精确裁剪、色彩/DPI/多显示器与冻结版。上游已有尺寸变动和边框相关 issue，不得直接信任原始窗口帧为客户区。必要时改独立 WinRT/D3D11 小型适配。无真实验证不得作为默认通道。
 - [ ] 双后端管理：能力和正确性先验、同条件性能测试、会话重建、有界切换与冷却；只允许验证通过的后台后端，不允许桌面/前台降级。
 - [ ] 建立跨输入时效屏障（click/swipe/back/wheel/wake 等所有输入通道）；以帧采集时间而非读取时间判断，静态页面、缓冲旧帧、窗口重启及会话更换要有反例。不得用 last_frame 作为业务截图。
 - [ ] 分类故障恢复：统一 deadline 预算，黑帧与 API 故障分开，正常转场不频繁切后端；已有 Runtime ManualStop 轮询接线和测试候选，待 Windows CI 验证；原生 API 阻塞本身不可由该等待机制中断。当前未缩短旧等待，避免未测情况下破坏重连能力。
@@ -50,8 +52,15 @@ next_step: 在 Windows 检出主题分支，先跑静态检查与 GDI 回归，�
     python -m pytest -q auto_game_unified/tests/test_pc_capture_gdi.py auto_game_unified/tests/test_pc_window.py auto_game_unified/tests/test_pc_window_background.py
     python -m auto_game_unified.tools.benchmark_pc_capture --samples 1000 --scenario stable --out auto_game_unified/runtime_logs/capture_gdi.json
 
+WGC 实验仅在隔离 Windows 测试环境安装候选依赖（先核查来源与许可）：
+
+    python -m pip install windows-capture==2.0.1
+    python -m auto_game_unified.tools.probe_pc_wgc --samples 100 --out auto_game_unified/runtime_logs/capture_wgc_probe.json
+
+此探针严格等待新事件，静态页可能超时；不能直接与 GDI 全请求成功率对比。原始帧不进入 Runtime。WGC 真实时间戳域、裁剪、会话关闭和打包仍待核实。
+
 运行探针前使游戏处于非最小化窗口模式、1920x1080 客户区。先测稳定页面，再由人工进行非资源消耗转场并标注场景。基线与新方案分别采样，禁止比较不同机器或混合统计。探针不点击、不改变游戏设置。必须确认目标系统和游戏环境后才能进行真实业务动作。
 
 ## 五、坑（试过但没用的）
 
-远程容器无法解析 GitHub 域名，不能直接 clone 或运行完整 Windows 仓库测试；通过 GitHub 接口创建候选分支。WGC 未引入未验证依赖，不能声称已实现；不能以改变等待或隐藏日志替代实测。DIBSection 必须先同步再读取，返回帧必须独立拥有内存。
+远程容器无法解析 GitHub 域名，不能直接 clone 或运行完整 Windows 仓库测试；通过 GitHub 接口创建候选分支。WGC 已有独立实验会话/探针，但未引入正式依赖、未完成真实采集验证和生产接线，不能声称已完成 WGC 上线；不能以改变等待或隐藏日志替代实测。DIBSection 必须先同步再读取，返回帧必须独立拥有内存。

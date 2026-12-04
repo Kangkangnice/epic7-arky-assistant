@@ -139,13 +139,21 @@ class GdiCapture:
         finally:
             # Delete the DC before the bitmap even if deselection failed; never
             # delete a still-selected bitmap while its DC is alive.
+            safe_to_delete_bitmap = not _selected(previous)
             if memory_dc:
-                if _selected(previous) and not _selected(g.SelectObject(memory_dc, previous)):
-                    cleanup.append("SelectObjectRestore")
-                if not g.DeleteDC(memory_dc):
+                if _selected(previous):
+                    safe_to_delete_bitmap = _selected(g.SelectObject(memory_dc, previous))
+                    if not safe_to_delete_bitmap:
+                        cleanup.append("SelectObjectRestore")
+                if g.DeleteDC(memory_dc):
+                    safe_to_delete_bitmap = True
+                else:
                     cleanup.append("DeleteDC")
-            if bitmap and not g.DeleteObject(bitmap):
-                cleanup.append("DeleteObject")
+            if bitmap:
+                if not safe_to_delete_bitmap:
+                    cleanup.append("BitmapStillSelected")
+                elif not g.DeleteObject(bitmap):
+                    cleanup.append("DeleteObject")
             if not u.ReleaseDC(hwnd, dc):
                 cleanup.append("ReleaseDC")
             if cleanup:

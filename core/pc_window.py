@@ -569,6 +569,9 @@ class Epic7PcWindow:
             frame = self._gdi_capture.capture(hwnd, *RENDER_SIZE)
         except GdiCaptureError as error:
             self._last_capture_reason = error.reason
+            if error.reason.startswith("API_FAILURE:cleanup:"):
+                # Retrying failed resource cleanup can accumulate leaked handles.
+                raise RuntimeError(f"PC 后台截图失败：资源清理异常；{error.reason}") from error
             return None
         # 保留全 RGB 标准差阈值和临界值复核，避免分配全图 float64。
         if is_invalid_rgb(frame):

@@ -294,7 +294,9 @@ def test_task_actions_fit_the_compact_window_after_one_resize(desktop_window):
     window.resize(860, 560)
     QTest.qWait(40)
     assert window.size().toTuple() == (860, 560)
-    assert not window.task_banner.isVisible()
+    # 矮窗口只压横幅高度，不再整块隐藏；主操作仍要完整留在窗口内。
+    assert window.task_banner.isVisible()
+    assert window.task_banner.height() == 78
     assert window.start_button.mapTo(window, window.start_button.rect().bottomRight()).y() < 560
 
 
@@ -718,6 +720,7 @@ def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(
     """「游戏提醒」开关：关 ⇒ 存档与下一轮请求都是关，内容行改写说明；开 ⇒ 换回读数。"""
     from auto_game_unified.core import countdown
     from auto_game_unified.desktop import session
+    from auto_game_unified.desktop_qt import design_tokens as t
 
     window = desktop_window
     # 读数文件落在为此次用例新建的目录里：别去读开发者机器上真实那份。
@@ -729,7 +732,7 @@ def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(
     assert "支线 13天12时" in window.reminder_label.toolTip()
     assert "月光有免费次数" in window.reminder_label.toolTip()
     assert "font-weight" not in window.reminder_label.styleSheet(), "正常读数不该高亮"
-    assert "#ffffff" in window.reminder_label.styleSheet(), "普通态要和其它文字同色（白）"
+    assert f"color: {t.INK}" in window.reminder_label.styleSheet(), "普通态要和其它文字同色（正文墨色）"
 
     window.reminder_switch.toggleChecked()
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -121,6 +122,9 @@ _PAGES = (
 )
 
 
+_TEXT_ATOMS = frozenset(REGIONS) - {"qty_10_selected"}
+
+
 def build_craft_equipment_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -129,6 +133,7 @@ def build_craft_equipment_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if key in _TEXT_ATOMS else VisualKind.NUMERIC,
             title_literal="请选择要制作的装备。" if key == "home_hint" else "",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()

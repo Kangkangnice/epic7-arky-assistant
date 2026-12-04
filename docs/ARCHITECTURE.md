@@ -114,6 +114,11 @@ auto_game_unified/
 3. 后续将 `main.py::run_mode` 的装配边界和桌面进度事件分别梳理。当前桌面部分进度由
    [run_progress.py](../desktop/run_progress.py) 解析日志。引入结构化事件时应同时核对进度、停止、
    结果和现有 CLI 行为。打包的源码保留约束及烟测入口见[发布手册](howto/release.md)。
+4. 文字类锚点（`VisualKind.TEXT`）在 PC 后端允许类别级兜底：`locate_with_fallback(text=True)`
+   原样优先，不过阈后才按 `TEXT_FALLBACK_SCALES` 做低通重试，仍用锚点自己的阈值。
+   导航、路线状态机、严格证据读取、重复扫描和全局弹窗共用这一入口；变体组与同 ROI
+   异文字按钮不启用，避免抹平原生峰值或互串。规则细节见
+   [0009 补记](decisions/0009-universal-vision-contract.md#2026-12-04-补记文字类锚点的类别级兜底不降阈不默认低通)。
 
 ## 坐标和窗口
 

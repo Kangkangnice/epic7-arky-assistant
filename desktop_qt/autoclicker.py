@@ -19,12 +19,14 @@ from typing import Callable
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    BodyLabel,
-    CaptionLabel,
     InfoBar,
     InfoBarPosition,
     PrimaryPushButton,
     PushButton,
+)
+from auto_game_unified.desktop_qt.typography import (
+    BodyLabel,
+    CaptionLabel,
     StrongBodyLabel,
     TitleLabel,
 )
@@ -36,7 +38,7 @@ from auto_game_unified.core.autoclicker import (
     ClickPlan,
     cursor_position,
 )
-from auto_game_unified.desktop_qt import brand
+from auto_game_unified.desktop_qt import brand, design_tokens as t
 from auto_game_unified.desktop_qt.mascot import ArkyMascot
 from auto_game_unified.desktop_qt.style import HEADING, INK, MUTED, SPIN_BOX_QSS, PixelPanel
 
@@ -74,8 +76,8 @@ class AutoClickerPage(QWidget):
         self._countdown = 0
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(18, 12, 18, 12)
-        outer.setSpacing(10)
+        outer.setContentsMargins(t.SPACE_LG, t.SPACE_MD, t.SPACE_LG, t.SPACE_MD)
+        outer.setSpacing(t.SPACE_MD)
         heading = QHBoxLayout()
         emblem = QLabel(self)
         emblem.setPixmap(brand.icon_pixmap("nav-tools", 24, device_pixel_ratio=self.devicePixelRatioF()))
@@ -101,7 +103,7 @@ class AutoClickerPage(QWidget):
         outer.addWidget(intro)
 
         settings = QHBoxLayout()
-        settings.setSpacing(10)
+        settings.setSpacing(t.SPACE_MD)
         settings.addWidget(self._build_target_card(), 1)
         settings.addWidget(self._build_interval_card(), 1)
         outer.addLayout(settings)

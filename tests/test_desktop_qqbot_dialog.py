@@ -69,3 +69,48 @@ def test_dialog_secret_toggle_switches_echo_mode(dialog_env):
     assert dialog.secret_edit.echoMode() == QLineEdit.EchoMode.Password
     dialog._secret_toggle.setChecked(True)
     assert dialog.secret_edit.echoMode() == QLineEdit.EchoMode.Normal
+
+
+def test_dialog_states_the_effective_source_when_only_system_config_exists(
+    dialog_env, monkeypatch
+):
+    dialog, _, _, _ = dialog_env
+    from auto_game_unified.core import qqbot
+
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
+
+    dialog._fill(dialog._collect())
+
+    text = dialog.status_label.text()
+    assert "已启用" in text
+    assert "系统配置" in text
+    assert "ENV-1234567890" not in text
+    assert "ENV-***7890" in text
+    assert "系统配置正在生效" in dialog.env_note.text()
+
+
+def test_dialog_states_local_source_when_saved_config_exists(dialog_env, monkeypatch):
+    dialog, _, root, qqbot_config = dialog_env
+    from auto_game_unified.core import qqbot
+
+    qqbot_config.save(
+        root,
+        qqbot_config.QQBotConfig(
+            app_id="LOCAL-APPID",
+            client_secret="LOCAL-SECRET",
+            user_openid="LOCAL-1234567890",
+        ),
+    )
+    monkeypatch.setenv(qqbot.APP_ID_ENV, "ENV-APPID")
+    monkeypatch.setenv(qqbot.CLIENT_SECRET_ENV, "ENV-SECRET")
+    monkeypatch.setenv(qqbot.USER_OPENID_ENV, "ENV-1234567890")
+
+    dialog._fill(dialog._collect())
+
+    text = dialog.status_label.text()
+    assert "已启用" in text
+    assert "本机保存" in text
+    assert "LOCA***7890" in text
+    assert "系统配置正在生效" not in dialog.env_note.text()

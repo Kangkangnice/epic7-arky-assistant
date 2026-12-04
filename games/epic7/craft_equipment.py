@@ -45,6 +45,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
     build_craft_equipment_evidence,
@@ -349,6 +350,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
+            text=atom.visual_kind is VisualKind.TEXT,
         )
         if match is None and atom.title_literal:
             return confirm_text_template(

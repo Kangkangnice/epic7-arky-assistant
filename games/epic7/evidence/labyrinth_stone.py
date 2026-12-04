@@ -112,6 +112,7 @@ import cv2
 import numpy as np
 
 
+from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -324,6 +325,20 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
+# 只声明**以文字/文字按钮为主体**的锚点。图标、地图 pin、半透明徽记和整行
+# 商品/购买列表不在此列 —— 它们的形状相似度不是「同一段文字换了个渲染」。
+_TEXT_ATOMS = frozenset({
+    # ⚠️ select_team_button / battle_start_button 不在列：两页同一位置各有一颗
+    # 绿色按钮、只有文字不同（「选择队伍」/「战斗开始」），低通会把它们互相抬过阈。
+    "labyrinth_entry", "labyrinth_entry_alt",
+    "region_row1_label", "skip_button",
+    "teleport_title", "teleport_confirm_button", "teleport_cancel_button",
+    "merchant_label", "shop_title", "buy_dialog_title", "buy_dialog_confirm",
+    "buy_dialog_cancel", "pause_title", "giveup_button", "giveup_dialog_finish",
+    "lobby_episode_menu",
+})
+
+
 def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -332,6 +347,7 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=VisualKind.TEXT if key in _TEXT_ATOMS else VisualKind.NATIVE,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

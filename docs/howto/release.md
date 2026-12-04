@@ -1,7 +1,7 @@
 ---
 topic: release
 when: 维护者准备 GitHub Release 或复核发布工件时
-last_verified: 2026-11-19
+last_verified: 2026-12-05
 review_when: 发布权限、桌面版本来源、打包入口、工件内容或第三方依赖变化
 ---
 
@@ -27,7 +27,9 @@ review_when: 发布权限、桌面版本来源、打包入口、工件内容或�
 
 ## 发布和回退
 
-维护者在 GitHub 创建 Release 草稿，使用目标提交和对应 tag，附版本说明与下载指引，只上传一个 Windows x64 免安装 ZIP（命名 `ArkyAssistant-v<版本>-win-x64.zip`，PC 客户端与安卓模拟器共用），并保留 GitHub 自动生成的两个 Source code 附件；不提供安装向导、7z 或增量更新包。版本说明写清普通玩家下载哪个文件、解压后运行哪个程序。已有发行附件不重命名、不删除，避免下载链接失效；GitHub 为附件提供的 SHA256 摘要即校验依据。复核下载的附件后再公开发布。
+维护者在 GitHub 创建 Release 草稿，关联 `main` 的目标提交和对应 tag，只上传一个 Windows x64 免安装 ZIP，文件名为 `ArkyAssistant-v<版本>-win-x64.zip`。PC 客户端与安卓模拟器共用。发行说明写明解压后运行 `ArkyAssistant.exe`，README 的「快速下载」同步直连该附件。公开前核对附件大小和 GitHub 生成的 SHA256 摘要。
+
+新版发布后，验证 README 的直链及应用内更新所用的 GitHub 最新正式发行入口均能到达新版，再清理本地旧包、历史 Release 中的旧包附件及其校验文件。保留历史 Release、标签和 GitHub 自动生成的源代码归档。旧包附件移除后，其直链失效。
 
 发现回归时，在 Release 说明标注受影响范围。用小范围 PR 修复或回退后发布新的修订版本。
 涉及隐私或资源误操作时，先按安全政策处理，保留只供维护者审阅的现场证据。[安全政策](../../SECURITY.md)

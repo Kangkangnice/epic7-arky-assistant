@@ -65,6 +65,19 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         with self.assertRaises(UnrecognizedScreen):
             machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
 
+    def test_pc_live_craft_menu_is_recognized(self) -> None:
+        """2026-12-04 PC 现场帧（制作次数 1/10）：曾判「装备制作画面未识别」。"""
+        machine = self.machine()
+        screen = frame("craft_menu_pc_live_20261204")
+        self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
+        self.assertEqual(machine.next_action(screen).name, "select-slot")
+
+    def test_pc_live_timeout_frame_is_recognized(self) -> None:
+        machine = self.machine()
+        screen = frame("craft_menu_timeout_pc_live_20261204")
+        self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
+        self.assertEqual(machine.next_action(screen).name, "select-slot")
+
     def test_two_rounds_without_tidy(self) -> None:
         machine = self.machine(cycles=2, tidy="none")
 

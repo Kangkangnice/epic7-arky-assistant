@@ -111,6 +111,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     BUY_BUTTON_WHITE_PIXELS,
@@ -486,6 +487,7 @@ class LabyrinthStoneStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
+            text=atom.visual_kind is VisualKind.TEXT,
         )
         # ⚠️ 2026-12-02 试过推广到两端：`test_the_list_page_fix_is_pc_only` 立刻红 ——
         # 这张 PC 列表图在模拟器装配下**必须认不出来**，所以补救只能留在 PC。

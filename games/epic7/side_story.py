@@ -190,6 +190,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     find_template,
     load_template,
+    locate_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
@@ -610,6 +611,19 @@ _SIDE_MATCH_MODES: dict[str, str] = {
     "battle_clear": MATCH_MODE_WHITE_MASK,
     "next_difficulty": MATCH_MODE_WHITE_MASK,
 }
+
+# 以文字/文字按钮为主体的支线锚点：PC 上原样不过阈时允许低通 + 近原生尺度。
+# 地图节点、箭头、图标和已声明白掩膜的锚点不在此列。
+# `helper_change` 也**不**在此列：它参与「BOSS 首次进场」排他判据，低通在
+# Episode 详情页会误命中 0.867，把普通页当成难度页接管（返回 (True, None)）。
+_SIDE_TEXT_ANCHORS: frozenset[str] = frozenset({
+    "quick_entry", "adventure", "countdown_ended", "complete_popup",
+    "entry_exhausted", "outpost_team", "outpost_leave",
+    "prepare_battle_map", "submap_portal", "story_back",
+    "diff_mid", "boss_select_team", "boss_select_helper",
+    "sub_story_tab", "sub_story_list_title",
+    "event_home_reward", "event_home_pv", "replay",
+})
 
 
 # ── 连打链路的段落账本（2026-11-01 建；2026-11-12 用户订正顺序）─────────────
@@ -1121,14 +1135,30 @@ class SideStoryStateMachine(StoryStateMachine):
             mode = self._MATCH_MODES.get(name, MATCH_MODE_RAW)
             best = None
             for template in templates:
-                match = find_template(
-                    screen,
-                    template,
-                    need,
-                    region=self._REGIONS[name],
-                    reference_size=self._REFERENCE_SIZE,
-                    mode=mode,
-                )
+                # ⚠️ 非文字锚点保持 ``find_template``：``locate_with_fallback``
+                # 还会激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
+                # 而 `battle_clear` / `battle_turn_bar` / `result_title` 这些同名
+                # 锚点在别处登记过，启停会悄悄改变支线的原生判据。
+                if name in _SIDE_TEXT_ANCHORS:
+                    match = locate_with_fallback(
+                        name,
+                        screen,
+                        template,
+                        need,
+                        region=self._REGIONS[name],
+                        reference_size=self._REFERENCE_SIZE,
+                        mode=mode,
+                        text=True,
+                    )
+                else:
+                    match = find_template(
+                        screen,
+                        template,
+                        need,
+                        region=self._REGIONS[name],
+                        reference_size=self._REFERENCE_SIZE,
+                        mode=mode,
+                    )
                 if match is None or match.center[0] < min_x:
                     continue
                 if best is None or match.score > best.score:

@@ -134,6 +134,16 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual("open-my-posters", action.name)
         self.assertEqual(ExpeditionState.HOME, machine.state)
 
+    def test_pc_live_home_frame_opens_my_wanted_posters(self):
+        """2026-12-04 PC 现场帧：赛季菜单曾报缺少 expedition_entry，必须继续开传单。"""
+        machine = real_machine()
+        screen = recorded_screen("home_pc_live_20261204")
+
+        self.assertTrue(machine.is_in_state(screen, ExpeditionState.HOME))
+        action = machine.next_action(screen)
+        self.assertEqual("open-my-posters", action.name)
+        self.assertEqual(ExpeditionState.HOME, machine.state)
+
     def test_poster_list_selects_first_card_button_top_to_bottom(self):
         machine = self.machine(ExpeditionState.POSTERS)
         screen = screen_with(

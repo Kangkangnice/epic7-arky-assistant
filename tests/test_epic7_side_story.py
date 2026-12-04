@@ -25,6 +25,7 @@ from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     find_best_template,
     find_template,
+    matching_backend,
 )
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import MODE_SPECS
@@ -40,6 +41,7 @@ from auto_game_unified.games.epic7.side_story import (
     build_side_story_templates,
 )
 from auto_game_unified.games.epic7.story import StoryState
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
@@ -979,6 +981,29 @@ class SideStoryContractTests(unittest.TestCase):
         for name in ("complete_popup", "replay", "battle_clear", "quick_entry"):
             self.assertIn(name, machine._REGIONS, f"{name} 的区域在构造后丢了")
             self.assertIn(name, machine._THRESHOLDS, f"{name} 的阈值在构造后丢了")
+
+
+class SideStoryPcLiveTests(unittest.TestCase):
+    """2026-12-04 实跑：点「支线故事」标签后落在列表页，45 秒认不出来。
+
+    这一帧左上角「支线故事」标题原样匹配只有 0.57（阈值 0.85），
+    只有 PC 文字回退（低通 + 近原生尺度 1.03）能到 0.94 ⇒ 转场才认得出目标页。
+    """
+
+    def test_pc_live_list_frame_is_recognized_as_the_list_page(self):
+        screen = read_rgb_fixture(
+            FIXTURES / "sub_story_list_pc_live_20261204.png",
+            crop_to_reference=False,
+        )
+
+        with matching_backend("pc"):
+            machine = build_side_story_machine(
+                resolve_template_dir(TEMPLATES, "pc")
+            )
+            action = machine.next_action(screen)
+
+        self.assertEqual("enter_normal_sub_story", action.name)
+        self.assertEqual("支线列表", action.source_page)
 
 
 if __name__ == "__main__":

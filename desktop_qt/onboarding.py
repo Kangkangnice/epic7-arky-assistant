@@ -16,7 +16,8 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, PrimaryPushButton, PushButton, StrongBodyLabel
+from qfluentwidgets import PrimaryPushButton, PushButton
+from auto_game_unified.desktop_qt.typography import BodyLabel, StrongBodyLabel
 
 from auto_game_unified.desktop.onboarding import (
     DIALOG_WIDTH, PRECAUTIONS, RISK_NOTICE, RISK_POINTS, SETUP_POINTS,

@@ -76,6 +76,9 @@ _CHAIN_FIXTURES = frozenset(
         # 合法页面：巡检本来就要在列表上点「入场」，不在这条"不许动手"的护栏里。
         "sub_story_list_entry_decoration_20261127.png",
         "episode_countdown_live_20261112.png",
+        # 2026-12-04 PC 实拍：列表页标题原样 0.57 不过阈，只能走文字兜底认页；
+        # 巡检本来就要在这一页点「入场」，属链上合法页面。
+        "sub_story_list_pc_live_20261204.png",
         # 2026-11-29 模拟器实拍：剩余不足一天时游戏把「N小时」换成「N分」
         # （「剩余 11天 51分」）。同属巡检链上的合法终点页。
         "episode_countdown_minutes_live_20261129.png",

@@ -8,13 +8,33 @@ import numpy as np
 
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
-    find_template, load_template, scan_unique_template,
+    find_template, load_template, locate_with_fallback, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from .shared_text import confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
     from auto_game_unified.core.runtime import Runtime
+
+
+def _locate_text(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: tuple[int, int, int, int] | None = None,
+    *,
+    reference_size: tuple[int, int] | None = None,
+    mode: str = MATCH_MODE_RAW,
+) -> Match | None:
+    """Popup titles and "点击关闭" lines are text: allow the PC text fallback.
+
+    Raw still wins and the caller's own threshold still decides. Emulator and
+    white-mask anchors keep the single-pass behavior.
+    """
+    return locate_with_fallback(
+        "", screen, template, threshold, region=region,
+        reference_size=reference_size, mode=mode, text=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -989,7 +1009,7 @@ def find_friend_request_cancel(
     cancel_template: np.ndarray,
 ) -> Match | None:
     """Return Cancel only when both friend-request popup anchors are present."""
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         0.82,
@@ -998,7 +1018,7 @@ def find_friend_request_cancel(
     )
     if title is None:
         return None
-    cancel = find_template(
+    cancel = _locate_text(
         screen,
         cancel_template,
         0.82,
@@ -1106,7 +1126,7 @@ def find_gift_claim_close(
             screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
             _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
         )
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _GIFT_CLAIM_THRESHOLD,
@@ -1115,7 +1135,7 @@ def find_gift_claim_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         templates.close,
         _GIFT_CLAIM_THRESHOLD,
@@ -1169,7 +1189,7 @@ def find_account_rank_up_close(
     templates: AccountRankUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号 Rank 提升 anchors are present."""
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _ACCOUNT_RANK_UP_THRESHOLD,
@@ -1178,7 +1198,7 @@ def find_account_rank_up_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         templates.close,
         _ACCOUNT_RANK_UP_THRESHOLD,
@@ -1232,7 +1252,7 @@ def find_account_level_up_close(
     templates: AccountLevelUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号升等 anchors are present."""
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _ACCOUNT_LEVEL_UP_THRESHOLD,
@@ -1241,7 +1261,7 @@ def find_account_level_up_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         templates.close,
         _ACCOUNT_LEVEL_UP_THRESHOLD,
@@ -1297,7 +1317,7 @@ def find_side_story_notice_close(
             screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
             _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
         )
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _SIDE_STORY_NOTICE_THRESHOLD,
@@ -1306,7 +1326,7 @@ def find_side_story_notice_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         templates.close,
         _SIDE_STORY_NOTICE_THRESHOLD,
@@ -1359,7 +1379,7 @@ def find_reward_notice_close(
             screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
             _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
         )
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _REWARD_NOTICE_THRESHOLD,
@@ -1368,7 +1388,7 @@ def find_reward_notice_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         templates.close,
         _REWARD_NOTICE_THRESHOLD,
@@ -1394,7 +1414,7 @@ def find_knights_signin_close(
     两个锚点都命中才算，避免「点击关闭」这四个字在别的弹窗上撞车。
     实测弹窗帧上双锚点都是 1.0000，弹窗关闭后标题掉到 0.1799、关闭点掉到 0.3012。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _KNIGHTS_SIGNIN_THRESHOLD,
@@ -1402,7 +1422,7 @@ def find_knights_signin_close(
         reference_size=_REFERENCE_SIZE,
     )
     if title is not None:
-        close = find_template(
+        close = _locate_text(
             screen,
             close_template,
             _KNIGHTS_SIGNIN_THRESHOLD,
@@ -1439,7 +1459,7 @@ def find_gift_support_close(
     所以必须靠标题把「点击关闭」的乱命中挡掉。
     实测弹窗帧双锚点都是 1.0000。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _GIFT_SUPPORT_THRESHOLD,
@@ -1448,7 +1468,7 @@ def find_gift_support_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _GIFT_SUPPORT_THRESHOLD,
@@ -1475,7 +1495,7 @@ def find_knights_weekly_reward_close(
     但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
     所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
@@ -1484,7 +1504,7 @@ def find_knights_weekly_reward_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
@@ -1511,7 +1531,7 @@ def find_worldboss_support_reward_close(
     ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
     —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _WORLDBOSS_SUPPORT_THRESHOLD,
@@ -1520,7 +1540,7 @@ def find_worldboss_support_reward_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _WORLDBOSS_SUPPORT_THRESHOLD,
@@ -1581,7 +1601,7 @@ def find_generic_click_close(
 
     落点含 ``_GENERIC_CLOSE_ARROW_OFFSET_Y`` 下移：灰字本身不响应点击，下方 ∨ 才是开关。
     """
-    match = find_template(
+    match = _locate_text(
         screen,
         close_template,
         _GENERIC_CLOSE_THRESHOLD,
@@ -1626,6 +1646,9 @@ def find_arena_rank_reward_close(
         if close is None:
             raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
         return Match(close.center, min(title.score, close.score))
+    # 非 shared 分支的共享模板在 PC 帧上**必须认不出来**（历史测试钉死）：
+    # 低通会把「升级奖励」在 PC 同一弹窗的另一套画法上抬过阈，这里保持原样口径。
+    # PC 的正解走上面的 ``shared_only`` + 精确文字佐证。
     title = find_template(
         screen,
         title_template,
@@ -1660,7 +1683,7 @@ def find_knights_growth_rank_close(
 
     与「段位升级奖励」同一条分工：标题排他（全库次高 0.3210）、关闭点给位置。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _KNIGHTS_GROWTH_THRESHOLD,
@@ -1669,7 +1692,7 @@ def find_knights_growth_rank_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _KNIGHTS_GROWTH_THRESHOLD,
@@ -1696,7 +1719,7 @@ def find_battle_record_close(
     为什么必须双锚点：标题「战斗记录」排他（真帧 1.0000 / 其余横屏帧最高 0.2388），
     而「点击关闭」是通用灰字（同一行控件在全库最像的到 0.9852），单锚点会乱点。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _BATTLE_RECORD_THRESHOLD,
@@ -1705,7 +1728,7 @@ def find_battle_record_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _BATTLE_RECORD_THRESHOLD,
@@ -1727,7 +1750,7 @@ def find_weekly_rank_start_close(
     双锚点：标题排他，关闭点给位置。ROI 与「战斗记录」/「段位奖励」都不同 ——
     这一层的标题更高、关闭按钮更低，照抄别层会两边都切掉。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _WEEKLY_RANK_START_THRESHOLD,
@@ -1736,7 +1759,7 @@ def find_weekly_rank_start_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _WEEKLY_RANK_START_THRESHOLD,
@@ -1799,7 +1822,7 @@ def find_weekly_rank_select_action(
     - 按钮文字还灰 ⇒ 返回天空石卡片中心，动作 ``select-weekly-rank-diamond``；
     - 按钮文字已白 ⇒ 返回领取按钮中心，动作 ``claim-weekly-rank-select``。
     """
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _WEEKLY_RANK_SELECT_THRESHOLD,
@@ -2708,7 +2731,7 @@ def _find_titled_popup_close(
     close_region: tuple[int, int, int, int],
 ) -> Match | None:
     """标题成立且关闭点定位得到 ⇒ 返回关闭点；任一不成立 ⇒ None（不动手）。"""
-    title = find_template(
+    title = _locate_text(
         screen,
         title_template,
         _GAME_NOTICE_TITLE_THRESHOLD,
@@ -2717,7 +2740,7 @@ def _find_titled_popup_close(
     )
     if title is None:
         return None
-    close = find_template(
+    close = _locate_text(
         screen,
         close_template,
         _GAME_NOTICE_CLOSE_THRESHOLD,
@@ -2834,7 +2857,7 @@ def find_tutorial_unlock_skip(
     """
     if templates.title is None:
         return None
-    title = find_template(
+    title = _locate_text(
         screen,
         templates.title,
         _GAME_NOTICE_TITLE_THRESHOLD,

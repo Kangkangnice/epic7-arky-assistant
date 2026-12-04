@@ -9,6 +9,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
+    TEXT_FALLBACK_SCALES,
     Match,
     find_best_template,
     white_mask,
@@ -144,7 +145,7 @@ def confirm_text_template(
     """
     if not math.isfinite(threshold) or not 0 < threshold <= 1:
         raise ValueError(f"Invalid text-template threshold: {threshold!r}")
-    for scale in (1.0, 1.02, 0.98):
+    for scale in TEXT_FALLBACK_SCALES:
         match = find_best_template(
             screen, template, region, reference_size,
             mode=MATCH_MODE_SMOOTH, template_scale=scale,

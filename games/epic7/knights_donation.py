@@ -28,7 +28,9 @@ from auto_game_unified.core.matcher import (
     scan_repeated_templates,
     find_template,
     load_template,
+    locate_with_fallback,
 )
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.core.visual_geometry import relative_value_ratio
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
@@ -381,12 +383,15 @@ class KnightsDonationStateMachine:
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
-        match = find_template(
+        match = locate_with_fallback(
+            name,
             screen,
             template,
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
+            mode=atom.match_mode,
+            text=atom.visual_kind is VisualKind.TEXT,
         )
         # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
         if match is None and name in ("request_support_button", "popup_title"):

@@ -23,15 +23,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from qfluentwidgets import (
-    CaptionLabel,
     PillPushButton,
     PrimaryPushButton,
     PushButton,
-    StrongBodyLabel,
     ToolButton,
 )
+from auto_game_unified.desktop_qt.typography import (
+    CaptionLabel,
+    StrongBodyLabel,
+)
 
-from auto_game_unified.desktop_qt import brand
+from auto_game_unified.desktop_qt import brand, design_tokens as t
 from auto_game_unified.desktop_qt.mascot import ArkyMascot
 from auto_game_unified.desktop_qt.style import (
     GOLD,
@@ -552,8 +554,8 @@ class RouteOptionsDialog(QDialog):
         self._roster_values: dict[str, list[str]] = {}
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(t.SPACE_LG, t.SPACE_LG, t.SPACE_LG, t.SPACE_LG)
+        layout.setSpacing(t.SPACE_MD)
 
         heading_widget = _DragHeading(self)
         heading = QHBoxLayout(heading_widget)
@@ -624,6 +626,7 @@ class RouteOptionsDialog(QDialog):
         layout.addWidget(area, 1)
 
         footer = QHBoxLayout()
+        footer.setSpacing(t.SPACE_SM)
         footer.addStretch(1)
         cancel = PushButton("取消", self)
         cancel.clicked.connect(self.reject)
@@ -649,7 +652,7 @@ class RouteOptionsDialog(QDialog):
         row_layout.setSpacing(12)
 
         copy = QVBoxLayout()
-        copy.setSpacing(3)
+        copy.setSpacing(t.SPACE_XS)
         copy.addWidget(StrongBodyLabel(option.label, row))
         note = CaptionLabel(option.note, row)
         note.setWordWrap(True)

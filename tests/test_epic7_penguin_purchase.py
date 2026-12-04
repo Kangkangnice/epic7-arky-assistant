@@ -92,6 +92,7 @@ def test_every_required_template_is_a_real_file(templates):
     [
         ("sanctuary_home", PenguinPage.HOME),
         ("forest_with_altar", PenguinPage.FOREST),
+        ("forest_pc_live_20261204", PenguinPage.FOREST),
         ("altar_popup", PenguinPage.ALTAR),
         ("negative_other_prices", PenguinPage.ALTAR),
         ("quantity_initial", PenguinPage.QUANTITY),
@@ -112,6 +113,14 @@ def test_other_pages_are_not_mistaken_for_route_pages(templates, fixture):
 def test_complete_popup_wins_over_the_altar_underneath(templates):
     """半透明遮罩下成长祭坛标题实测仍 0.86，完成弹窗必须排在前面。"""
     assert machine(templates).observe_page(load("complete_popup")) is PenguinPage.COMPLETE
+
+
+def test_pc_live_forest_frame_still_opens_the_altar(templates):
+    """2026-12-04 PC 现场帧：整页曾判「未识别」，必须识别成精灵之森并给出动作。"""
+    frame = load("forest_pc_live_20261204")
+    m = machine(templates)
+    assert m.observe_page(frame) is PenguinPage.FOREST
+    assert m.next_action(frame).name == "open-altar"
 
 
 def test_other_prices_are_not_a_buy_target(templates):

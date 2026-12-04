@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import ctypes
 from ctypes import wintypes
+from collections.abc import Mapping
 from dataclasses import dataclass
 import json
 import os
@@ -37,6 +38,11 @@ SANDBOX_BASE_URL = "https://sandbox.api.sgroup.qq.com"
 # 三项都是短凭证，限长只为挡住手改存档塞进超长文本。
 MAX_FIELD_CHARS = 512
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+# 生效来源。界面展示与日志都从同一个判据取值，避免「界面说没配、实际在发」。
+SOURCE_LOCAL = "local"
+SOURCE_SYSTEM = "system"
+SOURCE_NONE = "none"
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,64 @@ class QQBotConfig:
         if len(openid) <= 8:
             return "*" * len(openid)
         return f"{openid[:4]}***{openid[-4:]}"
+
+
+@dataclass(frozen=True)
+class EffectiveNotice:
+    """当前是否会发通知，以及配置从哪来。文案只在这里写一份。"""
+
+    source: str
+    masked_openid: str
+
+    @property
+    def enabled(self) -> bool:
+        return self.source != SOURCE_NONE
+
+    def button_text(self) -> str:
+        """主界面按钮文字：不悬停也能看出启用状态。"""
+        return f"QQ 通知 · {'已启用' if self.enabled else '未启用'}"
+
+    def status_line(self) -> str:
+        """弹窗顶部的状态行。"""
+        if self.source == SOURCE_LOCAL:
+            return f"当前：已启用 · 本机保存，接收者 {self.masked_openid}"
+        if self.source == SOURCE_SYSTEM:
+            return f"当前：已启用 · 系统配置，接收者 {self.masked_openid}"
+        return "当前：未启用 · 任务结束不会发送通知"
+
+    def hint_line(self) -> str:
+        """主界面按钮的悬浮说明。"""
+        if self.source == SOURCE_LOCAL:
+            return (
+                f"已启用，接收者 {self.masked_openid}。"
+                "配置来自本机保存，点击可修改。"
+            )
+        if self.source == SOURCE_SYSTEM:
+            return (
+                f"已启用，接收者 {self.masked_openid}。"
+                "配置来自系统配置，点击可改为本机保存。"
+            )
+        return "未启用。填写配置后任务结束会发送通知。"
+
+
+def effective(root: Path, environ: Mapping[str, str] | None = None) -> EffectiveNotice:
+    """按实际生效顺序判定：本机保存优先，其次系统配置，都不全就是未启用。
+
+    与发送路径同源：界面保存的内容通过环境变量覆盖给工作进程，三项不全时
+    ``QQBotConfig.environ()`` 返回空字典，系统配置继续生效。
+    """
+    environment = os.environ if environ is None else environ
+    local = load(root)
+    if local.complete:
+        return EffectiveNotice(SOURCE_LOCAL, local.masked_openid())
+    system = QQBotConfig(
+        app_id=_clean_field(environment.get(APP_ID_ENV)),
+        client_secret=_clean_field(environment.get(CLIENT_SECRET_ENV)),
+        user_openid=_clean_field(environment.get(USER_OPENID_ENV)),
+    )
+    if system.complete:
+        return EffectiveNotice(SOURCE_SYSTEM, system.masked_openid())
+    return EffectiveNotice(SOURCE_NONE, "")
 
 
 def store_path(root: Path) -> Path:

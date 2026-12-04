@@ -14,7 +14,7 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-[项目特色](#项目特色) · [界面预览](#界面预览) · [快速开始](#快速开始) · [使用手册](docs/USER_GUIDE.md)
+[项目特色](#项目特色) · [界面预览](#界面预览) · [快速下载](#下载与运行) · [使用手册](docs/USER_GUIDE.md)
 
 </div>
 
@@ -62,7 +62,7 @@
 
 ### 下载与运行
 
-在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP，完整解压后双击目录内的 `ArkyAssistant.exe` 即可运行，无需安装。PC 客户端与安卓模拟器共用同一个软件包。
+下载 [亚卡助手 v0.1.4 · Windows x64 免安装版](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.4/ArkyAssistant-v0.1.4-win-x64.zip)。完整解压后双击 `ArkyAssistant.exe` 即可运行。PC 客户端与安卓模拟器共用同一个软件包。改动和试用范围见[最新发行说明](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)。
 
 <details>
 <summary>从源码运行（适合有 Python 基础的用户）</summary>
@@ -88,7 +88,7 @@ py -3.13 -m venv auto_game_unified\.venv
 
 ### PC 客户端试用
 
-试用请使用维护者提供的包，在「关于」页核对版本。游戏设为简体中文、普通窗口模式，在助手内选择「PC 客户端」。任务起点、资源设置和诊断包导出见 [PC 客户端试用指引](docs/USER_GUIDE.md#pc-客户端试用)，各路线的实机验收状态见[现状速查](docs/STATUS.md)。
+试用请下载上面的 Windows 免安装版，在「关于」页核对版本。游戏设为简体中文、普通窗口模式，在助手内选择「PC 客户端」。任务起点、资源设置和诊断包导出见 [PC 客户端试用指引](docs/USER_GUIDE.md#pc-客户端试用)，各路线的实机验收状态见[现状速查](docs/STATUS.md)。
 
 ## 使用须知
 

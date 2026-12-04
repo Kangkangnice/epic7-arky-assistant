@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 from typing import Any
 
+import cv2
 import numpy as np
 
 _SRCCOPY = 0x00CC0020
@@ -47,6 +48,22 @@ def _signature(api: Any, args: list[Any], result: Any) -> None:
 
 def _selected(handle: Any) -> bool:
     return bool(handle) and handle != _HGDI_ERROR
+
+
+def is_invalid_rgb(frame: np.ndarray) -> bool:
+    """Retain the original global RGB std < 1.0 test without a float64 image.
+
+    Per-channel within-group variance alone is insufficient (solid red, for
+    example, has zero variance within each channel but nonzero global variance).
+    Combine within- and between-channel variance. At the threshold use the
+    original implementation so floating-point rounding cannot flip the decision.
+    """
+    means, deviations = cv2.meanStdDev(frame)
+    center = float(means.mean())
+    variance = float(np.mean(deviations * deviations + (means - center) ** 2))
+    if abs(variance - 1.0) <= 1e-7:
+        return float(frame.std()) < 1.0
+    return variance < 1.0
 
 
 class GdiCapture:

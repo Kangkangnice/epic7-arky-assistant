@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from auto_game_unified.core.pc_capture_gdi import GdiCapture, GdiCaptureError
+from auto_game_unified.core.pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
 def _backend():
@@ -89,3 +89,25 @@ def test_cleanup_failure_is_not_reported_as_success():
     with pytest.raises(GdiCaptureError, match="API_FAILURE:cleanup:DeleteDC"):
         backend.capture(1, 2, 2)
     u.ReleaseDC.assert_called_once_with(1, 10)
+
+@pytest.mark.parametrize("rgb", [(0, 0, 0), (255, 255, 255), (10, 11, 12), (10, 10, 13), (255, 0, 0)])
+def test_global_std_predicate_preserves_between_channel_variance(rgb):
+    frame = np.tile(np.array(rgb, dtype=np.uint8), (31, 47, 1))
+    assert is_invalid_rgb(frame) == (float(frame.std()) < 1.0)
+
+
+def test_global_std_threshold_and_nearby_values():
+    # Exactly std 1, plus just below and above; old NumPy path is the oracle.
+    frame = np.zeros((20, 30, 3), dtype=np.uint8)
+    frame[:, :15] = 2
+    for value in (0, 1, 2, 3):
+        candidate = frame.copy()
+        candidate[0, 0, 0] = value
+        assert is_invalid_rgb(candidate) == (float(candidate.std()) < 1.0)
+
+
+def test_global_std_predicate_at_production_resolution():
+    rng = np.random.default_rng(44)
+    for delta in (1, 2, 3, 4, 5):
+        frame = rng.integers(100, 101 + delta, (1080, 1920, 3), dtype=np.uint8)
+        assert is_invalid_rgb(frame) == (float(frame.std()) < 1.0)

@@ -6,6 +6,7 @@ python -m auto_game_unified.tools.benchmark_pc_capture --samples 1000 --out capt
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import platform
 import time
@@ -18,6 +19,39 @@ from auto_game_unified.core.pc_window import Epic7PcWindow
 
 
 class _ReadOnlyWindow(Epic7PcWindow):
+    def __init__(self, *, event_sink):
+        self.stages: dict[str, float] = {}
+        super().__init__(event_sink=event_sink, sleep_fn=self._timed_sleep)
+
+    @contextmanager
+    def _stage(self, name):
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+            self.stages[name] = self.stages.get(name, 0.0) + elapsed
+
+    def _find_window(self):
+        with self._stage("window_search_ms"):
+            return super()._find_window()
+
+    def _validated_rect(self, hwnd):
+        with self._stage("geometry_ms"):
+            return super()._validated_rect(hwnd)
+
+    def _capture_client_bitblt(self, hwnd):
+        with self._stage("native_and_quality_ms"):
+            return super()._capture_client_bitblt(hwnd)
+
+    def _legacy_canvas(self, render):
+        with self._stage("canvas_ms"):
+            return super()._legacy_canvas(render)
+
+    def _timed_sleep(self, seconds):
+        with self._stage("retry_sleep_ms"):
+            time.sleep(seconds)
+
     def _restore_if_minimized(self, hwnd) -> None:
         if self._user32.IsIconic(hwnd):
             raise RuntimeError("测试要求保持窗口非最小化；不自动还原")
@@ -43,6 +77,10 @@ def summarize(rows: list[dict]) -> dict:
         "retry_events": sum(r["retries"] for r in rows),
         "all_request_latency": percentiles(elapsed),
         "successful_request_latency": percentiles(good_elapsed),
+        "stage_totals_ms": {
+            stage: sum(r.get("stages_ms", {}).get(stage, 0.0) for r in rows)
+            for stage in ("window_search_ms", "geometry_ms", "native_and_quality_ms", "canvas_ms", "retry_sleep_ms")
+        },
     }
 
 
@@ -66,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for _ in range(args.samples):
             events.clear()
+            window.stages.clear()
             begin = time.perf_counter()
             error = None
             try:
@@ -79,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
                 "elapsed_ms": elapsed_ms,
                 "retries": sum("事件=后台抓帧失败" in event for event in events),
                 "events": list(events),
+                "stages_ms": dict(window.stages),
             })
             if args.interval:
                 time.sleep(args.interval)

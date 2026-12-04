@@ -17,7 +17,7 @@ import numpy as np
 import psutil
 import pyautogui
 
-from .pc_capture_gdi import GdiCapture, GdiCaptureError
+from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
 RENDER_SIZE = (1920, 1080)
@@ -189,6 +189,7 @@ class Epic7PcWindow:
         self._event_sink = event_sink
         self._gdi_capture: GdiCapture | None = None
         self._last_capture_reason = "UNKNOWN"
+        self._capture_stop_check: Callable[[], None] | None = None
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         self._user32.MonitorFromWindow.restype = wintypes.HANDLE
@@ -209,6 +210,28 @@ class Epic7PcWindow:
     def _emit(self, message: str) -> None:
         if self._event_sink is not None:
             self._event_sink(message)
+
+    def set_capture_stop_check(self, check: Callable[[], None]) -> None:
+        """Use the Runtime's existing stop/report path while waiting for a frame."""
+        self._capture_stop_check = check
+
+    def _check_capture_stop(self) -> None:
+        if self._capture_stop_check is not None:
+            self._capture_stop_check()
+
+    def _wait_capture_retry(self, delay: float) -> None:
+        if self._capture_stop_check is None:
+            self._sleep(delay)
+            return
+        # Sleep in short cancellable slices; do not consume the stop hotkey
+        # without propagating Runtime's ManualStop exception.
+        remaining = delay
+        while remaining > 1e-9:
+            self._check_capture_stop()
+            step = min(remaining, 0.05)
+            self._sleep(step)
+            remaining -= step
+        self._check_capture_stop()
 
     # ---- 输入通道 ---------------------------------------------------------
 
@@ -505,13 +528,16 @@ class Epic7PcWindow:
         # 所以这里**有界重试**，而不是把第一次失败直接抛给上层 —— 上层会当成致命错误，
         # 整条路线就此中断（实测竞技场就是死在这一下）。试满仍然失败才照旧抛错，
         # 该 fail-closed 的性质一点没变。
+        self._check_capture_stop()
         hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
         started = perf_counter()
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
+            self._check_capture_stop()
             self._validated_rect(hwnd)
             self._last_capture_reason = "UNKNOWN"
             frame = self._capture_client_bitblt(hwnd)
+            self._check_capture_stop()
             if frame is not None:
                 canvas = self._legacy_canvas(frame)
                 if attempt > 1:
@@ -525,7 +551,7 @@ class Epic7PcWindow:
                     f"模式=PC截图 事件=后台抓帧失败 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                     f"原因={self._last_capture_reason} 动作=稍后重试 等待={delay:.2f}秒"
                 )
-                self._sleep(delay)
+                self._wait_capture_retry(delay)
                 # 指数退避：第一次仍然只等 0.3 秒（偶发重绘失败照旧一等到位），
                 # 后面每跳拉长，用于扛住「重连黑屏十几秒」这一类（见上方常量注释）。
                 delay = min(delay * CAPTURE_BACKOFF_FACTOR, CAPTURE_MAX_DELAY)
@@ -544,8 +570,8 @@ class Epic7PcWindow:
         except GdiCaptureError as error:
             self._last_capture_reason = error.reason
             return None
-        # 保留原有判据及数值精度；无效画面不能进入业务层。
-        if float(frame.std()) < 1.0:
+        # 保留全 RGB 标准差阈值和临界值复核，避免分配全图 float64。
+        if is_invalid_rgb(frame):
             self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
             return None
         return frame

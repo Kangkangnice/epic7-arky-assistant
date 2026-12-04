@@ -17,11 +17,13 @@ next_step: 在 Windows 检出主题分支，先跑静态检查与 GDI 回归，�
 | 文件 | 改了什么 / 为什么 |
 |---|---|
 | `core/pc_capture_gdi.py` | 新增同步 DIBSection 后端，显式 Win32 签名，BitBlt 后 GdiFlush，直接读像素并复制成独立 RGB，分类 API 错误与清理异常。解决原 GetDIBits 调用时位图仍选入 DC 的问题。 |
-| `core/pc_window.py` | 接入 GDI 后端，保持原始标准差判据、画布、输入及退避契约；日志增加失败阶段和恢复耗时。 |
+| `core/pc_window.py` | 接入 GDI 后端，保持原始标准差判据、画布、输入及退避契约；日志增加失败阶段和恢复耗时，重试等待可响应既有停止机制。 |
+| `core/runtime.py`、`main.py` | 增加 Runtime 公共停止检查入口，且只给实跑 PC 截图等待接线；模拟器原有调用链不变。 |
+| `tests/test_pc_window.py` | 新增停止信号在等待及 native 抓帧结束时阻止继续交付画面的回归。 |
 | `tests/test_pc_capture_gdi.py` | 模拟 API，检查颜色、内存所有权、调用顺序、失败与清理。新增测试尚未在目标 Windows 执行。 |
-| `tools/benchmark_pc_capture.py` | 只读性能探针；记录逐次耗时、重试事件、成功率、P50/P95/P99、进程 CPU 与 RSS；不发送输入、拒绝还原最小化窗口。 |
+| `tools/benchmark_pc_capture.py` | 只读性能探针；记录逐次耗时、窗口查找/几何/抓帧与质量/画布/退避阶段总耗时、重试事件、成功率、P50/P95/P99、进程 CPU 与 RSS；不发送输入、拒绝还原最小化窗口。 |
 
-设计依据：Microsoft CreateDIBSection / GetDIBits / GdiFlush 官方规范。此次仍按次释放 native 资源，API 签名对象复用；尚未接入跨请求的持久 DC / 位图生命周期，避免缺少显式 close 时泄漏。
+设计依据：Microsoft CreateDIBSection / GetDIBits / GdiFlush 官方规范。全 RGB std 判定改为 OpenCV 通道统计合成全图方差，临界值仍调用原 NumPy std。远程 Linux、NumPy 2.3.5/OpenCV 4.13.0 的 23 组合成 1080p 对照判定一致；随机图 60 次局部计算 P50/P95 原 12.86/18.131 ms，新 1.911/2.248 ms。仅为算法局部证据，非目标依赖版本、Windows 或整链路性能。此次仍按次释放 native 资源，API 签名对象复用；尚未接入跨请求的持久 DC / 位图生命周期，避免缺少显式 close 时泄漏。
 
 ## 三、没做完的是什么
 
@@ -32,7 +34,7 @@ next_step: 在 Windows 检出主题分支，先跑静态检查与 GDI 回归，�
 - [ ] 完成 WGC：先验证维护良好、许可兼容的 Python 3.11 x64 依赖和冻结版，或采用独立 WinRT/D3D11 小型适配。CreateForWindow + FreeThreaded FramePool + SystemRelativeTime，目标客户区严格裁剪，禁用光标叠加或明确核验，避免图像缩放。无真实验证不得作为默认通道。
 - [ ] 双后端管理：能力和正确性先验、同条件性能测试、会话重建、有界切换与冷却；只允许验证通过的后台后端，不允许桌面/前台降级。
 - [ ] 建立跨输入时效屏障（click/swipe/back/wheel/wake 等所有输入通道）；以帧采集时间而非读取时间判断，静态页面、缓冲旧帧、窗口重启及会话更换要有反例。不得用 last_frame 作为业务截图。
-- [ ] 分类故障恢复：统一 deadline 预算，黑帧与 API 故障分开，正常转场不频繁切后端；接入 Runtime 既有 ManualStop 机制并验证取消等待。当前未缩短旧等待，避免未测情况下破坏重连能力。
+- [ ] 分类故障恢复：统一 deadline 预算，黑帧与 API 故障分开，正常转场不频繁切后端；已有 Runtime ManualStop 轮询接线和测试候选，待 Windows CI 验证；原生 API 阻塞本身不可由该等待机制中断。当前未缩短旧等待，避免未测情况下破坏重连能力。
 - [ ] 诊断及选型指标纳入现有 Runtime 日志/运行统计；评估必要的错误码（只在 API 文档支持时），防止高频日志扰动性能。
 - [ ] 完成正式包、10000 次稳定抓帧/100 次转场/8 小时运行、业务路线真机回归（刷书签需明确资源授权）、模拟器全量回归。指标：稳定 P50/P95 降低至少 30%，异常等待总耗时降低至少 50%，首次有效抓帧 >=99.9% 为目标；旧帧/错误窗口/截图抢前台/错误坐标/误购买为零观测；不接受未经测量的性能承诺。
 - [ ] 写回长期文档及索引，按规范复审 Doc-reviewed，合并时删除本交接单；不得擅自合并发布。

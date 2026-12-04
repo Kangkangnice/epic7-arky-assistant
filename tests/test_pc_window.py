@@ -8,7 +8,7 @@ import numpy as np
 
 from auto_game_unified.core import pc_window
 from auto_game_unified.core.pc_window import Epic7PcWindow, WindowRect
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
     build_navigation_templates,
@@ -700,6 +700,43 @@ class PcCaptureRetryTests(unittest.TestCase):
                 self.game.capture()
 
         self.assertEqual(pc_window.CAPTURE_ATTEMPTS, calls["count"])
+
+    def test_stop_interrupts_capture_retry_before_next_attempt(self):
+        delays = []
+
+        def stop_check():
+            if delays:
+                raise ManualStop("stop during capture retry")
+
+        self.game.set_capture_stop_check(stop_check)
+        with (
+            patch.object(self.game, "_find_window", return_value=1),
+            patch.object(self.game, "_validated_rect"),
+            patch.object(self.game, "_capture_client_bitblt", return_value=None) as capture,
+            patch.object(self.game, "_sleep", side_effect=delays.append),
+        ):
+            with self.assertRaises(ManualStop):
+                self.game.capture()
+        capture.assert_called_once_with(1)
+        self.assertEqual([0.05], delays)
+
+    def test_stop_after_native_capture_prevents_frame_delivery(self):
+        stopped = False
+
+        def capture(_hwnd):
+            nonlocal stopped
+            stopped = True
+            return self.frame
+
+        def stop_check():
+            if stopped:
+                raise ManualStop("stop after native capture")
+
+        self.game.set_capture_stop_check(stop_check)
+        find, rect, bitblt, sleep = self._patch(capture)
+        with find, rect, bitblt, sleep:
+            with self.assertRaises(ManualStop):
+                self.game.capture()
 
     def test_the_retry_budget_grows_enough_to_survive_a_reconnect_blackout(self):
         """线路重连会把画面打成黑屏十几秒：固定 0.3 秒 × 10 次（3 秒）撑不住。

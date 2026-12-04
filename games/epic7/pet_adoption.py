@@ -100,7 +100,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
@@ -128,6 +128,7 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
@@ -310,7 +311,15 @@ class PetAdoptionStateMachine:
             getattr(self.templates, Path(relative).stem)
             for relative in atom.alt_template_paths
         ))
-        return read_profile_group(screen, atom, templates)
+        reading = read_profile_group(screen, atom, templates)
+        if reading.truth is EvidenceTruth.ABSENT and atom.title_literal:
+            match = confirm_text_template(
+                screen, templates[0], atom.region, atom.title_literal, atom.reference_size,
+                threshold=atom.threshold,
+            )
+            if match is not None:
+                return replace(reading, truth=EvidenceTruth.PRESENT, candidate=match, selected_index=0)
+        return reading
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -406,6 +415,11 @@ class PetAdoptionStateMachine:
         free_text = text_reading.candidate
         free_hint = hint_reading.candidate
         paid = paid_reading.candidate
+        if free_text is not None and hint_reading.truth is EvidenceTruth.ABSENT:
+            hint = self.templates.evidence.atom("free_adopt_hint")
+            free_hint = find_exact_text(
+                screen, hint.region, "可免费领养1/1！", hint.reference_size,
+            )
 
         if free_text is not None and free_hint is not None:
             self.adopt_checked = True

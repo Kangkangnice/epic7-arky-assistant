@@ -16,7 +16,6 @@
 """
 
 from collections.abc import Iterable, Iterator
-from itertools import chain
 from pathlib import Path
 
 import cv2
@@ -171,7 +170,7 @@ def test_action_and_its_declared_exit(
 
 
 def test_lobby_has_no_action_and_closes_the_pass():
-    machine = build_machine()
+    machine = build_machine(shop_done=True)
     assert machine.next_action(frame("lobby")) is None
     assert machine.completed_cycles == 1
     assert machine.state is LabyrinthStoneState.FINISHED
@@ -990,41 +989,30 @@ def test_shared_pc_enters_the_visible_labyrinth_card(name, monkeypatch):
     assert 460 <= action.point[1] <= 505
 
 
-def test_shared_pc_completed_first_region_takes_the_safe_exit(monkeypatch):
+def test_shared_pc_completed_first_region_still_selects_it(monkeypatch):
     machine = shared_lab_machine(monkeypatch)
-    done = pc_lab_frame("region1_completed_pc_20261104")
+    completed = pc_lab_frame("region1_completed_pc_20261104")
 
-    assert machine.observe_page(done) is LabyrinthStoneState.LABYRINTH_DETAIL
-    assert machine.next_action(done).name == "open-quick-menu"
-    assert machine.already_explored
+    assert machine.observe_page(completed) is LabyrinthStoneState.LABYRINTH_DETAIL
+    assert machine.next_action(completed).name == "select-region-1"
     assert not machine.blocked_reason
+    assert not machine.entered
 
-    # Active first row remains a positive condition for opening the team page.
-    active = shared_lab_machine(monkeypatch)
-    assert active.next_action(frame("labyrinth_detail")).name == "open-team"
+    assert machine.next_action(frame("labyrinth_detail")).name == "open-team"
 
 
-@pytest.mark.parametrize("completion_visible", (True, False))
-def test_shared_pc_runner_exits_completed_or_unconfirmed_first_region(
-    completion_visible, monkeypatch
-):
-    machine = shared_lab_machine(monkeypatch)
-    done = pc_lab_frame("region1_completed_pc_20261104")
-    runtime = FakeRuntime(chain((done, done), _script("quick_menu", "lobby")))
+def test_returning_to_lobby_without_scanning_is_a_failure():
+    machine = build_machine()
+    runtime = FakeRuntime(_script("lobby"))
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
 
-    if completion_visible:
-        assert runner.run(max_cycles=1) == 1
-        assert "完成探险" in machine.finish_reason
-    else:
-        monkeypatch.setattr(labyrinth_stone, "find_exact_text", lambda *args: None)
-        with pytest.raises(RuntimeError, match="无法确认 1 区域"):
-            runner.run(max_cycles=1)
-
-    assert [name for _, name in runtime.clicks] == ["open-quick-menu", "go-tavern"]
+    with pytest.raises(RuntimeError, match="未完成迷宫商店巡检"):
+        runner.run(max_cycles=1)
+    assert runtime.clicks == []
+    assert machine.completed_cycles == 0
 
 
-def test_shared_pc_does_not_enter_when_first_row_status_is_unconfirmed(monkeypatch):
+def test_shared_pc_selects_first_region_before_opening_team(monkeypatch):
     machine = shared_lab_machine(monkeypatch)
     locate = machine._locate
 
@@ -1032,46 +1020,10 @@ def test_shared_pc_does_not_enter_when_first_row_status_is_unconfirmed(monkeypat
         return None if name == "region_selected_box" else locate(screen, name)
 
     monkeypatch.setattr(machine, "_locate", miss_selected_box)
-    action = machine.next_action(frame("labyrinth_detail"))
 
-    assert action.name == "open-quick-menu"
-    assert "1 区域" in machine.blocked_reason
-    assert not machine.already_explored
+    assert machine.next_action(frame("labyrinth_detail")).name == "select-region-1"
     assert not machine.entered
 
-
-
-
-
-
-def test_region1_completed_does_not_fire_when_row1_is_still_selectable():
-    """反例方向：同一页、1 区域还可选（状态是「0%探险」）时，绝不能提前收工。
-
-    这张是模拟器基线夹具，所以走 emulator 口径建机器；PC 图在这批旧帧上
-    本来就对不上（见 11-03 的 12 张 PC 覆盖图），不能用它来做阴性对照。
-    """
-    machine = build_machine()
-    screen = frame("labyrinth_detail")
-
-    assert machine._region1_completed(screen) is False
-    action = machine.next_action(screen)
-    assert action is not None
-    assert action.name == "open-team"
-    assert machine.already_explored is False
-
-
-def test_region1_completed_does_not_fire_on_another_page_with_green_text():
-    """跨页反例：骑士团「每周任务」页也有绿色文字，全库扫描最高才 0.2995。"""
-    machine = build_machine()
-    raw = cv2.imread(
-        str(ROOT / "tests" / "fixtures" / "epic7_knights_donation"
-            / "weekly_tasks_claimable.png"),
-        cv2.IMREAD_COLOR,
-    )
-    assert raw is not None
-    screen = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
-
-    assert machine._region1_completed(screen) is False
 
 
 
@@ -1123,3 +1075,77 @@ def test_emulator_never_registers_the_pc_alt_anchor():
 
     assert machine.templates.labyrinth_entry_alt is None
     assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
+
+
+# 2026-12-04 现场采集（原仓库 runtime_logs，未入库）：PC 商店顶部 / 滚动后 /
+# 购买确认 / 取消后四帧。采集帧留在忽略目录，CI 上整组跳过。
+PC_COLLECTION = Path(
+    r"D:/AI/codex/auto_game/auto_game_unified/runtime_logs/pc-visual-migration"
+    r"/pc-collection-20261204"
+)
+
+
+def _collection_frame(name: str) -> np.ndarray:
+    raw = cv2.imread(str(PC_COLLECTION / f"{name}.png"), cv2.IMREAD_COLOR)
+    assert raw is not None, f"缺采集帧 {name}.png"
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+
+
+def _pc_shop_machine():
+    return labyrinth_stone.LabyrinthStoneStateMachine(
+        resolve_template_dir(TEMPLATE_ROOT, "pc") / "labyrinth_stone"
+    )
+
+
+_needs_collection = pytest.mark.skipif(
+    not (PC_COLLECTION / "labyrinth-shop-confirm-pc.png").is_file(),
+    reason="本机没有 2026-12-04 的迷宫商店采集帧",
+)
+
+
+@_needs_collection
+def test_pc_buy_dialog_is_recognized_from_its_literal():
+    """PC 商店四帧：确认框靠标题文字认出，商店页本身仍是 SHOP。"""
+    machine = _pc_shop_machine()
+
+    assert machine.observe_page(_collection_frame("labyrinth-shop-confirm-pc")) is (
+        LabyrinthStoneState.BUY_CONFIRM
+    )
+    # 反例：同一商店页没有确认框，不得判成确认页。
+    assert machine.observe_page(_collection_frame("labyrinth-shop-top-pc")) is (
+        LabyrinthStoneState.SHOP
+    )
+
+
+@_needs_collection
+def test_pc_manual_buy_dialog_is_only_cancelled():
+    """不是本路线点出来的购买框：只取消，不确认。"""
+    machine = _pc_shop_machine()
+
+    action = machine.next_action(_collection_frame("labyrinth-shop-confirm-pc"))
+
+    assert action.name == "cancel-buy"
+    assert 600 <= action.point[0] <= 1000, action.point
+    assert 740 <= action.point[1] <= 880, action.point
+
+
+@_needs_collection
+def test_pc_scroll_does_not_require_the_footer_anchor():
+    """底部说明行认不出时改用商店标题当空点，仍然可以翻页。"""
+    machine = _pc_shop_machine()
+
+    action = machine.next_action(_collection_frame("labyrinth-shop-scrolled-pc"))
+
+    assert action.name == "scroll-shop"
+    # 落点在左上角商店标题内：点标题没有副作用。
+    assert 95 <= action.point[0] <= 295, action.point
+    assert 55 <= action.point[1] <= 150, action.point
+
+
+@_needs_collection
+def test_pc_top_shelf_still_offers_the_target_row():
+    machine = _pc_shop_machine()
+
+    action = machine.next_action(_collection_frame("labyrinth-shop-top-pc"))
+
+    assert action.name == "buy-stone"

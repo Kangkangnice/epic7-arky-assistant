@@ -58,6 +58,7 @@
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from auto_game_unified.core.visual_evidence import VisualKind
@@ -66,6 +67,7 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     PageEvidence,
 )
+from auto_game_unified.games.epic7.evidence.sanctuary import SANCTUARY_FOREST_ROW
 
 REFERENCE_SIZE = (1982, 1132)
 DEFAULT_THRESHOLD = 0.80
@@ -145,7 +147,8 @@ _PAGES = (
 
 def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
-        key: AtomEvidence(
+        key: replace(SANCTUARY_FOREST_ROW, key=key, template_path=relative_path)
+        if key == "sanctuary_home_row" else AtomEvidence(
             key=key,
             template_path=relative_path,
             region=REGIONS[key],

@@ -129,6 +129,7 @@ def build_craft_equipment_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            title_literal="请选择要制作的装备。" if key == "home_hint" else "",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

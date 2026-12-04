@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
-from auto_game_unified.core.matcher import find_best_template
+from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.games.epic7.expedition import (
     ExpeditionState,
     ExpeditionStateMachine,
@@ -454,6 +454,22 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         with self.assertRaises(PostersExhausted):
             machine.next_action(screen)
 
+    def test_poster_text_replaces_a_missed_empty_template_without_stopping_an_active_list(self):
+        template_dir = ROOT / "games" / "epic7" / "templates" / "expedition"
+        templates = dataclasses.replace(
+            build_expedition_templates(template_dir), empty_posters=pattern(3),
+        )
+        machine = ExpeditionStateMachine(templates, initial_state=ExpeditionState.POSTERS)
+        empty = recorded_screen("empty_posters_live")
+
+        self.assertIsNone(machine._locate(empty, "empty_posters"))
+        self.assertTrue(machine.is_in_state(empty, ExpeditionState.POSTERS))
+        with self.assertRaises(PostersExhausted):
+            machine.next_action(empty)
+
+        active = recorded_screen("posters")
+        self.assertEqual("select-first-poster", machine.next_action(active).name)
+
     def test_home_recognition_ignores_changed_wanted_poster_badge(self):
         templates = build_expedition_templates(
             ROOT / "games" / "epic7" / "templates" / "expedition"
@@ -618,3 +634,66 @@ class OptionalTemplateGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- 2026-12-04 现场：赛季菜单的「远征队」卡（原仓库诊断帧，未入库）--------
+PC_SEASON_LIVE = (
+    ROOT / "runtime_logs" / "pc-visual-migration" / "round3-20261204"
+    / "expedition-season-pc-095058.png"
+)
+NAV_TEMPLATES = ROOT / "games" / "epic7" / "templates"
+
+
+def _navigator():
+    import types
+
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    root = resolve_template_dir(NAV_TEMPLATES, "pc")
+    return Epic7Navigator(
+        build_navigation_templates(root), types.SimpleNamespace(now=lambda: 0.0),
+        template_root=root,
+    )
+
+
+def _live_screen(path: Path) -> np.ndarray:
+    raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert raw is not None, f"读不到现场帧 {path}"
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+
+
+class PcSeasonEntryTests(unittest.TestCase):
+    """09:50 实跑：赛季菜单报「缺少 expedition_entry」，卡其实就在画面里。
+
+    原样 0.7606 不过阈，同一行的「远征队」文字佐证后匹配 0.9434；
+    页面身份仍是赛季菜单，入口只负责点在哪张卡上。
+    """
+
+    def setUp(self) -> None:
+        if not PC_SEASON_LIVE.is_file():
+            self.skipTest("本机没有 2026-12-04 的 PC 赛季菜单帧")
+        self.screen = _live_screen(PC_SEASON_LIVE)
+        self.navigator = _navigator()
+
+    def test_the_live_season_menu_offers_the_expedition_card(self) -> None:
+        with matching_backend("pc"):
+            entry = self.navigator._locate(self.screen, "expedition_entry")
+            page = self.navigator.observe(self.screen).name
+
+        assert entry is not None
+        # 「远征队」卡在「星座考验」与「降临」之间，落点必须在卡片内。
+        assert 960 <= entry.center[0] < 1384 and 315 <= entry.center[1] < 410
+        assert page == "season_menu"
+
+    def test_a_season_menu_without_the_card_cannot_be_entered(self) -> None:
+        covered = self.screen.copy()
+        # 只盖掉那一张卡（「星座考验」与「降临」之间），其余卡片保持原样：
+        # 若判据认的是别的卡，这条就会失败。
+        covered[230:510, 870:1300] = self.screen[230:510, 1400:1830]
+
+        with matching_backend("pc"):
+            assert self.navigator._locate(covered, "expedition_entry") is None

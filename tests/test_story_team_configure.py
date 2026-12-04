@@ -345,10 +345,10 @@ def test_rings_gone_after_placing_releases_without_asking_again(
     assert machine._team_asked == 0
 
 
-def test_pc_rules_never_place_heroes(machine: StoryStateMachine) -> None:
-    """PC 队伍页布局未验证：PC 规则下整段配队不启用。"""
+def test_pc_rules_preserve_team_placement() -> None:
     pc_machine = StoryStateMachine(
         build_story_templates(TEMPLATE_DIR), StoryState.TEAM, pc_rules=True
     )
     frame = frame_with(ring=True, slot=True, plus=True, manage=True)
-    assert pc_machine._configure_team(frame) is None
+    action = pc_machine._configure_team(frame)
+    assert action is not None and action.name == "team_slot_plus"

@@ -1946,3 +1946,64 @@ def test_shared_support_reward_clears_pending_without_resubmitting():
         assert state_label(KnightsDonationState.RESOURCE_SUPPORT) in action.target_pages
         assert subject.pending_support_y is None
         assert subject.completed_cycles == 0
+
+
+# ---- 2026-12-04 现场：支援成功后的奖励回执（原仓库诊断帧，未入库）----------
+PC_RECEIPT_DIAGNOSTICS = Path(
+    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_knights_donation"
+)
+LIVE_RECEIPTS = (
+    PC_RECEIPT_DIAGNOSTICS / "20261203_170158_560961_timeout_transition_support-one.png",
+    PC_RECEIPT_DIAGNOSTICS / "20261204_083533_249985_timeout_transition_support-one.png",
+)
+HERO_TRANSMIT_REWARD = (
+    FIXTURES.with_name("epic7_hero_pc") / "transmit_reward_pc_live_20261203.png"
+)
+
+
+def live_screen(path: Path) -> np.ndarray:
+    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert bgr is not None, f"读不到现场帧 {path}"
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
+
+
+class PcSupportReceiptTests(unittest.TestCase):
+    """12-03 / 12-04 两次实跑都在「成功支援，已获得下列的奖励」上超时。
+
+    标题 ``reward_title`` 原样 0.7795，并**不排他**（英雄传送奖励同名同分），
+    所以回执身份由前景正文确认；正文读不到就不是支援回执。
+    """
+
+    def _machine(self) -> KnightsDonationStateMachine:
+        return KnightsDonationStateMachine(resolve_template_dir(TEMPLATES, "pc"))
+
+    def test_both_live_receipts_dismiss_and_count_one_support(self) -> None:
+        for path in LIVE_RECEIPTS:
+            if not path.is_file():
+                self.skipTest(f"本机没有现场帧 {path.name}")
+            subject = self._machine()
+            subject.support_receipt_pending = True
+            screen = live_screen(path)
+
+            action = subject.next_action(screen)
+
+            self.assertEqual("dismiss-reward", action.name, path.name)
+            self.assertEqual(1, subject.supported_count, path.name)
+            self.assertFalse(subject.support_receipt_pending, path.name)
+            # 回执留屏时再问一次决策：本笔只入一次账，也不重发支援。
+            subject.next_action(screen)
+            self.assertEqual(1, subject.supported_count, path.name)
+            self.assertFalse(subject.support_submitted, path.name)
+
+    def test_the_same_titled_hero_reward_is_not_a_support_receipt(self) -> None:
+        if not HERO_TRANSMIT_REWARD.is_file():
+            self.skipTest("本机没有英雄传送的奖励帧")
+        subject = self._machine()
+        subject.support_receipt_pending = True
+        screen = live_screen(HERO_TRANSMIT_REWARD)
+
+        self.assertIsNone(subject._locate(screen, "reward_title"))
+        with self.assertRaises(UnrecognizedScreen):
+            subject.next_action(screen)
+        self.assertEqual(0, subject.supported_count)
+        self.assertTrue(subject.support_receipt_pending)

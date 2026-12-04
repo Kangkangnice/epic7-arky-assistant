@@ -115,7 +115,7 @@ class ActivityStoryFixtureTests(unittest.TestCase):
 
     def test_templates_exist(self):
         self.assertEqual(
-            {"watch_story_title.png", "ticket_cost.png"},
+            {"watch_story_title.png", "ticket_cost.png", "ticket_free.png"},
             {path.name for path in TEMPLATES.glob("*.png")},
         )
 
@@ -219,6 +219,16 @@ class ActivityStoryActionTests(unittest.TestCase):
 
 
 class ActivityStoryFinishTests(unittest.TestCase):
+    def test_completed_watch_page_ends_without_replaying_an_episode(self):
+        machine = ActivityStoryStateMachine(templates())
+        finished = side_frame("pc_watch_story_list_live_20261129")
+
+        self.assertIsNone(machine._locate(fixture("select_pending"), "ticket_free"))
+        with self.assertRaises(ActivityStoryCleared):
+            machine.next_action(finished)
+
+        self.assertFalse(machine._awaiting_return)
+
     def test_a_click_that_has_not_left_the_page_never_stops_the_route(self):
         """⚠️ 2026-10-31 实跑事故的回归钉。
 

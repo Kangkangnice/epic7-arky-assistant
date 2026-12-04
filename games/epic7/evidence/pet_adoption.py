@@ -214,6 +214,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            title_literal="领养宠物" if key == "adopt_modal_title" else "",
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
             visual_kind=(

@@ -393,6 +393,13 @@ class KnightsDonationStateMachine:
             return confirm_text_template(
                 screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
             )
+        if match is None and name == "reward_title" and find_exact_text(
+            screen, (735, 373, 465, 45), "成功支援，已获得下列的奖励。", atom.reference_size,
+        ) is not None:
+            return confirm_text_template(
+                screen, template, atom.region, "获得奖励", atom.reference_size,
+                threshold=atom.threshold,
+            )
         return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:

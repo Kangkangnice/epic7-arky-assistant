@@ -577,7 +577,12 @@ def return_home_v2(
         ):
             give_up = _locate(screen, templates.giveup_button, "giveup_button")
             if give_up is None:
-                raise RuntimeError("返回首页失败：暂停菜单里找不到「放弃战斗」按钮")
+                diagnostic = (
+                    runtime.save_diagnostic("return_home_pause_without_giveup", screen)
+                    if runtime.diagnostic_dir is not None else None
+                )
+                detail = f"（诊断={diagnostic}）" if diagnostic is not None else ""
+                raise RuntimeError(f"返回首页失败：暂停菜单里找不到「放弃战斗」按钮{detail}")
             runtime.log(
                 f"模式=导航 流程=v2 页面=暂停菜单 动作=放弃战斗 "
                 f"置信度={give_up.score:.3f} 坐标={give_up.center}"

@@ -277,16 +277,13 @@ class HeroVisionMixin:
             return SafetyClass.UNKNOWN
         if score >= self._threshold("rating_sss"):
             return SafetyClass.SSS
-        if score >= 0.55:
-            return SafetyClass.UNKNOWN
         if not self._hero_info_tab_selected(screen):
             return SafetyClass.UNKNOWN
-        if (
-            imprint_button_saturation(screen)
-            >= self._NON_SSS_BUTTON_SATURATION_MIN
-        ):
-            return SafetyClass.NON_SSS
-        return SafetyClass.UNKNOWN
+        if imprint_button_saturation(screen) < self._NON_SSS_BUTTON_SATURATION_MIN:
+            return SafetyClass.UNKNOWN
+        if score >= 0.55 and self._locate(screen, "rating_d") is None:
+            return SafetyClass.UNKNOWN
+        return SafetyClass.NON_SSS
 
     def _rating_score(self, screen: np.ndarray) -> float | None:
         """列表/刻印页上「满 SSS 徽章」的原始分数（不套阈值，供分档用）。

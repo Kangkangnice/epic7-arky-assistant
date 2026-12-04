@@ -125,6 +125,7 @@ class HeroTemplates:
     auto_select_label: np.ndarray
     story_back: np.ndarray
     rating_sss: np.ndarray
+    rating_d: np.ndarray
     # ⚠️ 下面 9 张**曾经是 `Optional[...] = None`**，缺文件就静默跳过。后果分三档：
     #   - `sss_material`：缺失 → 判 UNKNOWN → 不点任何材料卡（fail-closed，还有救）
     #   - `filter_attribute_label` / `filter_star3_unselected`：筛选面板认不出 →
@@ -195,6 +196,7 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         auto_select_label=load_template(str(hero / "auto_select_label.png")),
         story_back=load_template(str(navigation / "story_back.png")),
         rating_sss=load_template(str(hero / "rating_sss.png")),
+        rating_d=load_template(str(template_root / evidence.atom("rating_d").template_path)),
         filter_attribute_label=load_template(
             str(hero / "filter_attribute_label.png")
         ),

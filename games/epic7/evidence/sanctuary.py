@@ -242,9 +242,20 @@ CARE_TEXT_WHITE_LEVEL = 235
 CARE_TEXT_WHITE_MIN_RATIO = 0.02
 
 
+SANCTUARY_FOREST_ROW = AtomEvidence(
+    key="forest_row",
+    template_path=_TEMPLATE_PATHS["forest_row"],
+    region=REGIONS["forest_row"],
+    threshold=THRESHOLDS["forest_row"],
+    reference_size=REFERENCE_SIZE,
+    visual_kind=VisualKind.TEXT,
+    title_literal="精灵之森",
+)
+
+
 def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
-        key: AtomEvidence(
+        key: SANCTUARY_FOREST_ROW if key == "forest_row" else AtomEvidence(
             key=key,
             template_path=relative_path,
             region=REGIONS[key],

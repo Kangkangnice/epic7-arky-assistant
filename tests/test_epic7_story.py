@@ -111,6 +111,21 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertTrue(left <= point[0] <= left + width, point)
         self.assertTrue(top <= point[1] <= top + height, point)
 
+    def test_stamina_popup_blocks_battle_start(self):
+        """体力不足弹窗压在上面时零开战：弹窗后的「开始战斗」不可点。
+
+        2026-12-03 PC 复核：这帧仍会生成 `start_mission`；点下去要么被弹窗吞掉，
+        要么（PC 半透明遮罩）直接按在弹窗后面的按钮上。体力补给由上层处理。
+        """
+        frame = load_fixture("stamina_popup_pc_live_20261101")
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+
+        observation = machine.observe_battle(frame, None)
+
+        self.assertTrue(observation.pre_battle_business_visible)
+        action = None if observation.allowed_action is None else observation.allowed_action[0]
+        self.assertIsNone(action)
+
     def test_stamina_popup_is_not_read_as_battle_guide(self):
         """反例：体力不足弹窗的同位置文字是「行动力不足」，不得被判成战斗指南。"""
         frame = load_fixture("stamina_popup_pc_live_20261101")

@@ -26,7 +26,8 @@ from typing import Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template
-from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
+from auto_game_unified.core.vision_session import NativeAtomReading
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
@@ -245,7 +246,9 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
-        return read_profile_atom(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+        return read_text_backed_atom(
+            screen, self.templates.evidence.atom(name), getattr(self.templates, name)
+        )
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate

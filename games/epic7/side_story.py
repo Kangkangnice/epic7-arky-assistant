@@ -201,6 +201,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     THRESHOLDS as _MOONLIGHT_THRESHOLDS,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.story import (
     StoryAction,
     StoryRunner,
@@ -1132,6 +1133,11 @@ class SideStoryStateMachine(StoryStateMachine):
                     continue
                 if best is None or match.score > best.score:
                     best = match
+            if best is None and name == "quick_entry" and templates:
+                return confirm_text_template(
+                    screen, templates[0], self._REGIONS[name], "快速入场",
+                    self._REFERENCE_SIZE, threshold=need,
+                )
             return best
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参
         # （它自己按 ``_THRESHOLDS`` 查表）。多传一个会 TypeError，而那些帧正好是
@@ -1724,7 +1730,7 @@ class SideStoryStateMachine(StoryStateMachine):
         # 改点右侧「支线故事」标签，进「可进入的支线故事」列表，由上面 ⑤ 挑普通那条。
         entry = self._locate(screen, "quick_entry")
         if entry is not None:
-            tab = self._locate(screen, "sub_story_tab")
+            tab = self._sub_story_tab(screen)
             if tab is not None:
                 return True, self._action(
                     "open_sub_story_list",
@@ -1755,6 +1761,19 @@ class SideStoryStateMachine(StoryStateMachine):
     # 这条支不新增任何判据：认页用的还是上面那三张（`sub_story_tab` /
     # `sub_story_list_title` / `adventure`），绿字挑条目的规则也是同一份
     # `_pick_normal_sub_story`。它只做两件事 —— **少走几步**、**多读一行字**。
+
+    def _sub_story_tab(self, screen: np.ndarray) -> Match | None:
+        tab = self._locate(screen, "sub_story_tab")
+        if tab is not None:
+            return tab
+        if find_exact_text(
+            screen, (95, 78, 175, 53), "支线故事", self._REFERENCE_SIZE,
+        ) is None:
+            return None
+        return find_exact_text(
+            screen, (1640, 345, 182, 45), "支线故事", self._REFERENCE_SIZE,
+            white_text=True,
+        )
 
     def _countdown_decision(
         self, screen: np.ndarray
@@ -1832,7 +1851,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._confirm_page("支线故事")
             # 这一页就是「外面」：右边那张月光剧场入口卡连绿 F 一起可见，顺手记一下。
             self._note_moonlight_free(screen)
-            tab = self._locate(screen, "sub_story_tab")
+            tab = self._sub_story_tab(screen)
             if tab is None:
                 return True, None
             return True, self._action(

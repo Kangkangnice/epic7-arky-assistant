@@ -929,7 +929,18 @@ def find_network_retry(
             return Match(
                 (screen.shape[1] // 2, screen.shape[0] // 2), message.score
             )
-    return None
+    if templates.message is None:
+        return None
+    message = confirm_text_template(
+        screen, templates.message, _MESSAGE_REGION, "网络连接异常，请重新连接",
+        _REFERENCE_SIZE, threshold=_NETWORK_THRESHOLD, white_text=True,
+    )
+    if message is None:
+        return None
+    retry = find_exact_text(
+        screen, (700, 650, 520, 140), "点击重试", _REFERENCE_SIZE, white_text=True,
+    )
+    return Match(retry.center, min(message.score, retry.score)) if retry is not None else None
 
 
 def find_friendship_points_popup_close(
@@ -1814,8 +1825,15 @@ def find_weekly_rank_select_action(
     if confirm is None:
         return None
     wish_mystic = reward == "mystic"
-    if _weekly_rank_select_confirm_lit(screen) and (
-        not updated or _weekly_rank_reward_selected(screen, mystic=wish_mystic)
+    # 领取要求「要的那张已选中」且「另一张没选中」：亮按钮本身不是选中证据。
+    # 旧版帧曾出现过「文字已白、两张卡都没金边」的状态（2026-12-04 复核），
+    # 那时点领取等于替用户确认一个看不出来的选择；双选同理，无法判断意图。
+    selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic)
+    selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic)
+    if (
+        _weekly_rank_select_confirm_lit(screen)
+        and selected_wish
+        and not selected_other
     ):
         return Match(confirm.center, min(title.score, confirm.score)), "claim-weekly-rank-select"
     # 用户 2026-11-16：默认仍选钻石（左侧 800 天空石），但可改成神秘书签。
@@ -2465,7 +2483,11 @@ class Epic7GlobalPopupGuard:
         last_click_at: float | None = None
         handled = False
         active_popup: str | None = None
-        rank_claim_at: float | None = None
+        # 提交账本跨抓帧：同一运行里这层弹窗可能因转场/遮罩消失一帧又回来，
+        # 局部变量会随每次 capture 归零 ⇒ 同一领取被提交第二次（2026-12-04 实测）。
+        rank_claim_at: float | None = (
+            float(getattr(runtime, "weekly_rank_claim_at", 0.0)) or None
+        )
         # 「战斗开始」确认只在已承诺开战的窗口里才允许点（见 _find_popup 的说明）。
         # 默认 False：成就领取、倒计时巡检这类不开打的路线画面上残留着这层确认时，
         # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
@@ -2553,6 +2575,7 @@ class Epic7GlobalPopupGuard:
                     runtime.click(match.center, action)
                     if action == "claim-weekly-rank-select":
                         rank_claim_at = self.now()
+                        runtime.weekly_rank_claim_at = rank_claim_at
                     clicks += 1
                     last_click_at = current
                     if popup == "battle_start_confirm":
@@ -2780,6 +2803,11 @@ def find_tutorial_skip_point(
         region=_TUTORIAL_SKIP_REGION,
         reference_size=_REFERENCE_SIZE,
     )
+    if button is None:
+        button = confirm_text_template(
+            screen, templates.button, _TUTORIAL_SKIP_REGION, "跳过教学",
+            _REFERENCE_SIZE, threshold=_GAME_NOTICE_CLOSE_THRESHOLD, white_text=True,
+        )
     if button is None:
         return None
     confirm = find_template(

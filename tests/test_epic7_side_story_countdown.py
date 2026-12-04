@@ -70,6 +70,7 @@ def countdown_ended_page() -> np.ndarray:
 _CHAIN_FIXTURES = frozenset(
     {
         "side_story.png",
+        "event_home_hub.png",
         "sub_story_list_live_20261112.png",
         # 2026-11-27 的列表实拍（「入场」右下角多了一颗小绿装饰），同属巡检链上的
         # 合法页面：巡检本来就要在列表上点「入场」，不在这条"不许动手"的护栏里。
@@ -147,6 +148,14 @@ def test_countdown_mode_goes_for_the_list_then_the_episode():
     assert action is not None
     assert action.name == "enter_normal_sub_story"
     assert action.source_page == "支线列表"
+
+
+def test_countdown_can_open_the_ordinary_list_from_the_event_banners():
+    action = _machine().next_action(_load(FIXTURES / "event_home_hub.png"))
+
+    assert action is not None
+    assert action.name == "open_sub_story_list"
+    assert not action.starts_battle
 
 
 def test_countdown_page_raises_with_the_payload_and_stashes_it():

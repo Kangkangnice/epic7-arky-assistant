@@ -44,6 +44,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
     build_craft_equipment_evidence,
@@ -339,15 +340,22 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
-        return locate_with_fallback(
+        template = getattr(self.templates, name)
+        match = locate_with_fallback(
             name,
             screen,
-            getattr(self.templates, name),
+            template,
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
         )
+        if match is None and atom.title_literal:
+            return confirm_text_template(
+                screen, template, atom.region, atom.title_literal, atom.reference_size,
+                threshold=atom.threshold,
+            )
+        return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)

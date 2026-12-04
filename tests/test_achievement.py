@@ -27,8 +27,10 @@ from auto_game_unified.games.epic7.achievement import (
 from auto_game_unified.games.epic7.evidence.achievement import (
     CLAIM_ALL_GREEN_MIN,
     CLASS_COUNT,
+    CLASS_ICON_POINTS,
     claim_all_green_ratio,
     class_dots,
+    selected_class_index,
 )
 from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -49,6 +51,16 @@ def load(name: str) -> np.ndarray:
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     return image[:1132, :1982]
+
+
+def category_frame(frame: np.ndarray, index: int) -> np.ndarray:
+    selected = frame.copy()
+    if index != 0:
+        first_y = CLASS_ICON_POINTS[0][1]
+        target_y = CLASS_ICON_POINTS[index][1]
+        selected[first_y-32:first_y+33, 37:134] = frame[first_y+88:first_y+153, 37:134]
+        selected[target_y-32:target_y+33, 37:134] = frame[first_y-32:first_y+33, 37:134]
+    return selected
 
 
 class AchievementMachineTests(unittest.TestCase):
@@ -110,12 +122,12 @@ class AchievementMachineTests(unittest.TestCase):
         """
         frame = load("page_grey_pc_live_20261108")
         actions = []
+        selected = 0
         with mock.patch(
             "auto_game_unified.games.epic7.achievement.class_dots", return_value={}
         ):
             for step in range(40):
-                # 每帧换一个角落像素，模拟「切完分类画面确实变了」。
-                tick = frame.copy()
+                tick = category_frame(frame, selected)
                 tick[0, 0, 0] = step % 256
                 tick[1, 1, 1] = step % 256
                 action = self.machine.next_action(tick)
@@ -124,6 +136,7 @@ class AchievementMachineTests(unittest.TestCase):
                 actions.append(action)
                 # Runner 在点击真正发出之后才会回调这一句。
                 self.machine.note_action_executed(action)
+                selected = CLASS_ICON_POINTS.index(action.point)
         self.assertIs(self.machine.state, AchievementState.DONE)
         self.assertEqual(1, self.machine.completed_cycles)
         # 每切一次进一个分类；第 4 个进去之后那一帧直接收工（不再产生动作）
@@ -172,6 +185,20 @@ class AchievementMachineTests(unittest.TestCase):
                 )
         self.assertIsNot(self.machine.state, AchievementState.DONE)
 
+    def test_executed_switch_requires_the_requested_class_highlight(self):
+        frame = load("page_grey_pc_live_20261108")
+        first = self.machine.next_action(frame)
+        self.assertEqual("switch-class", first.name)
+        self.machine.note_action_executed(first)
+
+        same_class = frame.copy()
+        same_class[0, 0, 0] = 77
+        repeated = self.machine.next_action(same_class)
+
+        self.assertEqual(first.point, repeated.point)
+        self.assertEqual({0}, self.machine._visited)
+        self.assertEqual(0, self.machine.completed_cycles)
+
 
     def test_no_dots_does_not_mean_done_on_the_very_first_frame(self):
         """反向护栏：一帧「没有角标」绝不允许直接宣布收工。
@@ -199,7 +226,7 @@ class AchievementMachineTests(unittest.TestCase):
         self.assertEqual(0, self.machine.completed_cycles)
         self.assertIsNot(self.machine.state, AchievementState.DONE)
         # 业务计数器也要还原，否则每帧试算都会推进「已进入」进度
-        self.assertEqual({0}, self.machine._visited)
+        self.assertEqual(set(), self.machine._visited)
         self.assertEqual(0, self.machine._current_class)
         # 「已发出、还没兑现」的切换也要还原：留着它，正式那次决策就会直接复用
         # 试算出来的动作，等于让试算决定了业务动作。
@@ -209,17 +236,19 @@ class AchievementMachineTests(unittest.TestCase):
         """角标一直在但既不能领也不能升级时，最终要收敛到收工，不许无限切下去。"""
         frame = load("page_grey_pc_live_20261108")
         dots = {0: (41, 190), 1: (41, 310)}
+        selected = 0
         with mock.patch(
             "auto_game_unified.games.epic7.achievement.class_dots", return_value=dots
         ):
             for step in range(60):
-                tick = frame.copy()
+                tick = category_frame(frame, selected)
                 tick[0, 0, 0] = step % 256
                 tick[1, 1, 1] = step % 256
                 action = self.machine.next_action(tick)
                 if action is None:
                     break
                 self.machine.note_action_executed(action)
+                selected = CLASS_ICON_POINTS.index(action.point)
             else:
                 self.fail("60 帧内没有收敛到收工")
         self.assertIs(self.machine.state, AchievementState.DONE)
@@ -229,6 +258,10 @@ class AchievementMachineTests(unittest.TestCase):
 
 
 class AchievementEvidenceTests(unittest.TestCase):
+    def test_selected_category_is_read_from_real_frames(self):
+        self.assertEqual(0, selected_class_index(load("page_grey_pc_live_20261108")))
+        self.assertEqual(1, selected_class_index(load("page_alive_pc_live_20261108")))
+
     def test_the_four_class_dots_are_read_from_the_real_frame(self):
         """分类 2/3/4 挂着角标、分类 1 没有 —— 与实机观察一致。"""
         frame = load("page_alive_pc_live_20261108")

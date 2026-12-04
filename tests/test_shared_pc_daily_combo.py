@@ -16,7 +16,7 @@ from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import side_story as side_story_module
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
-from auto_game_unified.tests.test_achievement import load
+from auto_game_unified.tests.test_achievement import category_frame, load
 from auto_game_unified.tests.test_epic7_side_story_countdown import (
     list_page,
     minutes_page,
@@ -46,17 +46,9 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     achievement_lobby = load("lobby_pc_live_20261108")
     achievement_menu = load("quick_menu_pc_live_20261108")
     grey = load("page_grey_pc_live_20261108")
-    # 灰页只用来表示「领完转灰 + 切过去之后画面变了」；三个分类页的视觉差异不是本用例
-    # 能证明的（见 test_shared_pc_scenarios.py 同名说明）。
-    greys = []
-    for index in range(3):
-        tick = grey.copy()
-        tick[0, 0, 0] = index + 1
-        tick[1, 1, 1] = (index + 1) * 7 % 256
-        greys.append(tick)
-    settled = grey.copy()
-    settled[0, 0, 0] = 200
-    settled[1, 1, 1] = 201
+    # 分类进度只认「目标分类真的高亮」⇒ 每一格必须是带对应高亮的灰页。
+    # 底图仍是仓库里唯一的真实灰页，各分类的奖励内容差异不是本用例能证明的。
+    greys = [category_frame(grey, index) for index in range(4)]
     # 成就段：每一格只在**收到预期点击**后才换（输入驱动，不按抓帧次数推进）。
     achievement_steps = [
         (achievement_lobby, (1795, 55, 1985, 165)),
@@ -66,7 +58,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         (greys[0], (83, 332, 99, 348)),
         (greys[1], (83, 452, 99, 468)),
         (greys[2], (83, 572, 99, 588)),
-        (settled, None),
+        (greys[3], None),
     ]
 
     target = minutes_page()

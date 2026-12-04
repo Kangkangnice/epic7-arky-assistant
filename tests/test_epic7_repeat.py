@@ -11,6 +11,7 @@ from auto_game_unified.games.epic7.repeat import (
     RepeatStateMachine,
     build_repeat_templates,
 )
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +50,21 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual("select_team", action.name)
         self.assertEqual(RepeatState.TEAM, machine.state)
 
+    def test_assistant_page_recovers_when_the_white_mask_misses_the_button(self):
+        machine = self.machine()
+        screen = fixture("assistant")
+        button = screen[990:1110, 1380:1900]
+        button[:] = cv2.GaussianBlur(button, (0, 0), 3.3)
+
+        action = machine.next_action(screen)
+        self.assertEqual("select_team", action.name)
+        self.assertFalse(action.starts_battle)
+        self.assertEqual(0, machine.completed_cycles)
+
+        screen[159:248, 322:667] = 0
+        with self.assertRaises(UnrecognizedScreen):
+            machine.next_action(screen)
+
     def test_team_page_starts_the_battle(self):
         machine = self.machine()
 
@@ -56,6 +72,24 @@ class RepeatStateMachineTests(unittest.TestCase):
 
         self.assertEqual("start_battle", action.name)
         self.assertEqual(RepeatState.BATTLE, machine.state)
+
+    def test_team_page_recovers_when_the_white_mask_misses_the_start_button(self):
+        machine = self.machine()
+        screen = fixture("team")
+        button = screen[990:1110, 1380:1900]
+        button[:] = cv2.GaussianBlur(button, (0, 0), 3.3)
+
+        action = machine.next_action(screen)
+        self.assertEqual("start_battle", action.name)
+        self.assertEqual((action.name, action.point), machine.observe_battle(screen, None).allowed_action)
+
+    def test_pc_stamina_popup_is_handed_back_without_a_battle_action(self):
+        machine = self.machine()
+        screen = story_fixture("stamina_popup_pc_live_20261101")
+
+        observation = machine.observe_battle(screen, None)
+        self.assertTrue(observation.pre_battle_business_visible)
+        self.assertIsNone(observation.allowed_action)
 
     def test_result_pages_are_consumed_in_order_and_count_one_cycle(self):
         machine = self.machine()

@@ -575,6 +575,7 @@ class StoryStateMachine:
         templates: StoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
         *,
+        # Existing callers may still pass this keyword. Team configuration is shared.
         pc_rules: bool = False,
         story_cutscene: bool = False,
     ) -> None:
@@ -585,8 +586,6 @@ class StoryStateMachine:
         # STORY_CUTSCENE，交给主循环的状态超时表接管。默认 False ⇒ 其余复用主线的
         # 路线（补星 / 活动 / 支线）行为逐字节不变。
         self.story_cutscene = story_cutscene
-        # 仅保留未验证的 PC 编队边界；战斗状态与页面名使用共享证据。
-        self._pc_rules = pc_rules
         self._vision_profile = templates.evidence or build_story_evidence(
             Path(__file__).with_name("templates") / "story"
         )
@@ -750,7 +749,7 @@ class StoryStateMachine:
         # （``next_stage`` / ``stamina_material``）**根本走不到兜底** —— 名单是个开关，
         # 开关装在 `matcher` 上，而电流得从路线自己的定位入口流进去。
         # 名单里挂了名字却没人走这条路，症状就是「加了白名单还是认不出」，极难查。
-        return locate_with_fallback(
+        match = locate_with_fallback(
             name,
             screen,
             getattr(self.templates, name),
@@ -758,6 +757,18 @@ class StoryStateMachine:
             region=self._REGIONS[name],
             reference_size=self._REFERENCE_SIZE,
         )
+        # 标题类锚点：既有口径没认出时，追加「限区精确文字佐证」。
+        # 语义由 evidence 的 ``title_literal`` 声明；这里不按锚点名分流，也不改阈值。
+        if match is None and atom is not None and atom.title_literal:
+            match = confirm_text_template(
+                screen,
+                getattr(self.templates, name),
+                self._REGIONS[name],
+                atom.title_literal,
+                self._REFERENCE_SIZE,
+                threshold=self._THRESHOLDS.get(name, self.templates.threshold),
+            )
+        return match
 
     def _scaled_region(self, screen: np.ndarray, name: str) -> tuple[int, int, int, int]:
         scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
@@ -901,9 +912,6 @@ class StoryStateMachine:
           4. 每放一个人必须先把列表下移一格换英雄 —— 对同一颗加号连点只会得到
              「已配置的英雄」（那句话的意思是"这个英雄已上阵"，不是"队伍满了"）。
         """
-        # PC 队伍页布局未实跑验证，这一支只在模拟器启用（模拟器行为新增，PC 零改动）。
-        if self._pc_rules:
-            return None
         self._team_release_reason = ""
 
         # ① 紫加号在：一定有位置，先放人（这一条压过黄圈占比）
@@ -1065,7 +1073,13 @@ class StoryStateMachine:
                     "switch-to-normal-battle",
                     pre_battle.switch_point,
                 )
-            elif pre_battle.mode is PreBattleMode.NORMAL and start is not None:
+            elif (
+                pre_battle.mode is PreBattleMode.NORMAL
+                and start is not None
+                and stamina_popup is None
+            ):
+                # 体力不足弹窗压在上面时零开战：此时「开始战斗」要么被弹窗吞掉，
+                # 要么（PC 半透明遮罩）直接按在弹窗后面的按钮上。体力补给由上层处理。
                 allowed_action = ("start_mission", start.center)
         progressing = (
             auto_state is AutoBattleState.AUTO

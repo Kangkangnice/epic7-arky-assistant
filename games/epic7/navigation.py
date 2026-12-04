@@ -85,6 +85,7 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
 )
 from auto_game_unified.games.epic7.evidence.sanctuary import (
     REGIONS as SANCTUARY_REGIONS,
+    SANCTUARY_FOREST_ROW,
     build_sanctuary_evidence,
 )
 from auto_game_unified.games.epic7.evidence.tower import (
@@ -97,6 +98,7 @@ from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,
     find_exact_text,
+    read_text_backed_atom,
 )
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
@@ -1387,6 +1389,11 @@ class Epic7Navigator:
             return confirm_text_template(
                 screen, self.templates.lobby_sanctuary, (18, 300, 145, 90), "圣域", REFERENCE_SIZE,
             )
+        if name == "expedition_entry":
+            return confirm_text_template(
+                screen, self.templates.expedition_entry, self._REGIONS[name],
+                "远征队", REFERENCE_SIZE, threshold=threshold, white_text=True,
+            )
         if name == "battle_general_tab" and (
             self._locate(screen, "expedition_battle_title") is not None
             and self._locate(screen, "expedition_season_active") is not None
@@ -1628,7 +1635,9 @@ class Epic7Navigator:
         # ``observation.name in targets``）。少了它，「大厅 → 进入圣域」那条转场
         # 会一路等到 92 秒超时、重试 4 次然后报错 —— 表现是「这条路线的导航永远进不去」。
         # 判据本体与实测见 ``evidence/sanctuary.py``。
-        sanctuary_home = self._locate(screen, "sanctuary_forest_row", 0.80)
+        sanctuary_home = read_text_backed_atom(
+            screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
+        ).candidate
         if sanctuary_home:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 

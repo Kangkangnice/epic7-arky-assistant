@@ -81,6 +81,8 @@ flowchart TD
 
 跨剧场、剧情战斗与门票耗尽后免费分集待当前候选复验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
 
+2026-12-03 PC 实机（每日任务 21:26 启动，退出码 130 手动停止）：分集页点「进行观览」后弹出观览指南，标题判据原样 0.6866 未过 0.80，页面判为未知并停留在分集页；前三次点击未确认转场，第四次等待中由人工停止。同批离线对照中该标题低通为 0.8811，运行器回放给出一次 `confirm-guide (1120,796)`；PC「使用剧场门票」标题原样 0.7457 不足，但现有文字兜底可正确识别并给出 `accept-ticket (1108,839)`，不属业务故障。类别级推广缺独立留出，见[待办与缺口](../TODO.md)。
+
 ### 源码与回归
 
 [core/matcher.py](../../core/matcher.py) · [core/supervisor.py](../../core/supervisor.py) · [desktop/catalog.py](../../desktop/catalog.py) · [games/epic7/evidence/moonlight_theater.py](../../games/epic7/evidence/moonlight_theater.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [games/epic7/moonlight_theater.py](../../games/epic7/moonlight_theater.py) · [tests/test_moonlight_theater.py](../../tests/test_moonlight_theater.py)

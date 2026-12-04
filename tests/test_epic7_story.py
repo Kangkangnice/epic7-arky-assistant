@@ -92,6 +92,35 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 )
 
 
+    def test_battle_guide_warning_on_pc_uses_the_title_literal(self):
+        """PC 帧：标题原样（蓝色前景掩膜）0.7374 不过 0.85，限区文字佐证后仍给「不再显示」。
+
+        2026-12-03 真机：同一行字在 PC 上比模拟器细一档，原样匹配差 0.11。
+        佐证只在原样失败后追加，且「不再显示」按钮仍走原来的白字检查。
+        """
+        frame = load_fixture("battle_guide_warning_pc_live_20261107")
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+
+        observation = machine.observe_battle(frame, None)
+
+        self.assertIsNotNone(observation.allowed_action)
+        action, point = observation.allowed_action
+        self.assertEqual("dismiss-battle-guide-warning", action)
+        # 落点仍须落在「不再显示」按钮框内，不被 OCR 中心替换
+        left, top, width, height = story_module._BATTLE_GUIDE_DONT_SHOW_REGION
+        self.assertTrue(left <= point[0] <= left + width, point)
+        self.assertTrue(top <= point[1] <= top + height, point)
+
+    def test_stamina_popup_is_not_read_as_battle_guide(self):
+        """反例：体力不足弹窗的同位置文字是「行动力不足」，不得被判成战斗指南。"""
+        frame = load_fixture("stamina_popup_pc_live_20261101")
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+
+        observation = machine.observe_battle(frame, None)
+
+        action = None if observation.allowed_action is None else observation.allowed_action[0]
+        self.assertNotEqual("dismiss-battle-guide-warning", action)
+
     def test_battle_adapter_exposes_battle_guide_dont_show_action(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 

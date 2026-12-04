@@ -58,7 +58,11 @@ from auto_game_unified.games.epic7.stamina import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.shared_text import corroborate_text_candidate, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    confirm_text_template,
+    corroborate_text_candidate,
+    find_exact_text,
+)
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.story import (
@@ -83,6 +87,9 @@ _STORY_SKIP_CONFIRM_REGION = STORY_SKIP_CONFIRM_REGION
 _STORY_SKIP_PROMPT_REGION = (595, 465, 815, 135)
 _BATTLE_GUIDE_TITLE_REGION = BATTLE_GUIDE_TITLE_REGION
 _BATTLE_GUIDE_DONT_SHOW_REGION = BATTLE_GUIDE_DONT_SHOW_REGION
+#: 战斗指南弹窗的标题文字。原样（蓝色前景掩膜）在 PC 帧上 0.7374 不过 0.85，
+#: 2026-12-03 实测；此时用限区精确文字佐证，位置由模板区域给出，OCR 不另开搜索。
+_BATTLE_GUIDE_TITLE_LITERAL = "战斗指南"
 
 # 布局判据 → 自动战斗状态。2026-11-07 抽成模块级常量：PC 分支要用「图标合并后」
 # 的那份控制值再查一次表，两处查同一张，避免长出第二份复制粘贴。
@@ -128,6 +135,14 @@ def find_battle_guide_dont_show(
         return Match((x + match.center[0], y + match.center[1]), match.score)
 
     title = locate(title_template, _BATTLE_GUIDE_TITLE_REGION)
+    if title is None:
+        # 标题佐证：只在原样（蓝色前景掩膜）没过阈时追加，沿用本函数自己的阈值。
+        # 「不再显示」按钮仍走下面的原检查，不被这条候选放宽。
+        title = confirm_text_template(
+            screen, title_template, _BATTLE_GUIDE_TITLE_REGION,
+            _BATTLE_GUIDE_TITLE_LITERAL, _WATCH_STORY_REFERENCE_SIZE,
+            threshold=threshold,
+        )
     dont_show = locate(dont_show_template, _BATTLE_GUIDE_DONT_SHOW_REGION)
     if title is None or dont_show is None:
         return None

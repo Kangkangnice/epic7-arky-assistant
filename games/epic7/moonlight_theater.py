@@ -360,6 +360,14 @@ class MoonlightStateMachine:
             return match or confirm_text_template(
                 screen, template, WATCH_TEXT_REGION, "进行观览", atom.reference_size,
             )
+        # 标题类锚点：原样/既定口径没认出来时，追加「限区精确文字佐证」。
+        # 语义见 ``AtomEvidence.title_literal``；这里是唯一的消费点，不按锚点名分流，
+        # 也不改阈值（用该锚点自己的 ``atom.threshold``）。
+        if match is None and atom.title_literal:
+            match = confirm_text_template(
+                screen, template, region, atom.title_literal, atom.reference_size,
+                threshold=atom.threshold,
+            )
         if name == "use_ticket_title" and match is None:
             return confirm_text_template(
                 screen, template, region, "使用剧场门票", atom.reference_size,
@@ -1174,6 +1182,14 @@ class MoonlightStateMachine:
             return None
         if page is None:
             # 认不出 = 正在转场。不出动作、不猜坐标，让主循环等下一帧。
+            #
+            # ⚠️ 同时清掉「上一次确认的页面」：主循环判定「来源页是否还在」读的就是
+            # 这个字段（``runner_base`` 的重试分支：``confirmed_page == source_page``
+            # 才允许重发）。不清空时它保留上一次的值，未知帧 / 黑帧 / 加载帧 / 其它
+            # 前景页上都会被当成「来源页仍在」⇒ 按旧坐标重发上一次动作。
+            # 2026-12-04 实测：确认观览指南后，画面进入转场帧仍会再点 3 次同一坐标。
+            # 清空后「原页重现」会重新走 ``_confirm_page``，有界重试的原有契约不变。
+            self._confirmed_page = ""
             return None
 
         self.state = page

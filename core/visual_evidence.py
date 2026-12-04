@@ -63,6 +63,15 @@ class AtomEvidence:
     visual_kind: VisualKind = VisualKind.NATIVE
     # A migrated observation can use the strict reader within a legacy page.
     strict_native: bool = False
+    # 标题类锚点声明的**文字语义**。非空时，该锚点的定位在既有口径失败后追加
+    # ``games.epic7.shared_text.confirm_text_template``（低通 + 多尺度 + 限区精确
+    # 文字佐证 + 位置一致性检查），阈值仍用该锚点自己的 ``threshold``。
+    #
+    # ⚠️ 这是**内容声明**，不是兜底名单：它不携带分数、阈值、平台或后端信息，
+    # 也不会让别的锚点继承。默认空 ⇒ 绝大多数锚点的行为与从前逐字节一致。
+    # ⚠️ 只有「标题就是页面身份」的锚点才该填：填在按钮/图标上，等于用文字替
+    # 按钮外观作证，那是另一类判据。
+    title_literal: str = ""
 
 
 @dataclass(frozen=True)

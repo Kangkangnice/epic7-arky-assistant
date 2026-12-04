@@ -1,0 +1,220 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "pet-house",
+      "route": "pet_adoption",
+      "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
+      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "source_backend": "pc",
+      "atom": "house_title",
+      "literal": "宠物小屋",
+      "role": "title",
+      "expected_bounds": [
+        95,
+        68,
+        165,
+        62
+      ]
+    },
+    {
+      "id": "pet-adopt",
+      "route": "pet_adoption",
+      "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
+      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "source_backend": "pc",
+      "atom": "house_adopt_button",
+      "literal": "领养",
+      "role": "button",
+      "expected_bounds": [
+        1305,
+        1015,
+        145,
+        66
+      ]
+    },
+    {
+      "id": "pet-adopt-under-loading",
+      "route": "pet_adoption",
+      "frame": "epic7_pet_adoption/house_loading_pc_live_20261203.png",
+      "sha256": "95e4923a18a8fea30dc4e82c50cfa0808c0f941728f262d577f7e474f66ead11",
+      "source_backend": "pc",
+      "atom": "house_adopt_button",
+      "literal": "领养",
+      "role": "button",
+      "expected_bounds": null
+    },
+    {
+      "id": "pet-shop-is-not-house",
+      "route": "pet_adoption",
+      "frame": "epic7_pet_adoption/shop_top.png",
+      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "source_backend": "unknown",
+      "atom": "house_title",
+      "literal": "宠物小屋",
+      "role": "title",
+      "expected_bounds": null
+    },
+    {
+      "id": "pet-shop-title",
+      "route": "pet_adoption",
+      "frame": "epic7_pet_adoption/shop_top.png",
+      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "source_backend": "unknown",
+      "atom": "shop_title",
+      "literal": "宠物商店",
+      "role": "title",
+      "expected_bounds": [
+        95,
+        68,
+        170,
+        63
+      ]
+    },
+    {
+      "id": "knights-request-title",
+      "route": "knights_donation",
+      "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
+      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "source_backend": "pc",
+      "atom": "popup_title",
+      "literal": "请求支援",
+      "role": "title",
+      "expected_bounds": [
+        227,
+        170,
+        180,
+        60
+      ]
+    },
+    {
+      "id": "knights-request-submit",
+      "route": "knights_donation",
+      "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
+      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "source_backend": "pc",
+      "atom": "popup_confirm",
+      "literal": "请求支援",
+      "role": "button",
+      "expected_bounds": [
+        1430,
+        920,
+        205,
+        70
+      ]
+    },
+    {
+      "id": "knights-resource-without-modal",
+      "route": "knights_donation",
+      "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
+      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "source_backend": "pc",
+      "atom": "popup_title",
+      "literal": "请求支援",
+      "role": "title",
+      "expected_bounds": null
+    },
+    {
+      "id": "knights-greyed-request",
+      "route": "knights_donation",
+      "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
+      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "source_backend": "pc",
+      "atom": "request_support_button",
+      "literal": "请求支援",
+      "role": "button",
+      "expected_bounds": null
+    },
+    {
+      "id": "knights-archived-request-title",
+      "route": "knights_donation",
+      "frame": "epic7_knights_donation/request_popup.png",
+      "sha256": "583bd73f0d5fd37c1a2675aed4625574a1b8025fda7a0ffdee9e0f0a9a08a81d",
+      "source_backend": "unknown",
+      "atom": "popup_title",
+      "literal": "请求支援",
+      "role": "title",
+      "expected_bounds": [
+        227,
+        170,
+        180,
+        60
+      ]
+    },
+    {
+      "id": "labyrinth-entry-live",
+      "route": "labyrinth_stone",
+      "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261106_live.png",
+      "sha256": "c80df7b325e6434185bb56f5fd7740e0ed87e3325e53ada665c0dccda17bb388",
+      "source_backend": "pc",
+      "atom": "labyrinth_entry",
+      "literal": "混乱的提雷尔城",
+      "role": "label",
+      "expected_bounds": [
+        1550,
+        445,
+        275,
+        85
+      ]
+    },
+    {
+      "id": "labyrinth-entry-toast",
+      "route": "labyrinth_stone",
+      "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261104_toast.png",
+      "sha256": "5bb666f9ae29ddf6fc99902e820c3192d3b5f25c88e19e83e86b6562a51e62b7",
+      "source_backend": "pc",
+      "atom": "labyrinth_entry",
+      "literal": "混乱的提雷尔城",
+      "role": "label",
+      "expected_bounds": [
+        1540,
+        445,
+        270,
+        88
+      ]
+    },
+    {
+      "id": "labyrinth-zone-one",
+      "route": "labyrinth_stone",
+      "frame": "epic7_labyrinth_stone_pc/region1_completed_pc_20261104.png",
+      "sha256": "c3c6a8ad04c398f51fcdbb532d7a18cf59b7a43cfd35266cde31e2a79af67f6d",
+      "source_backend": "pc",
+      "atom": "region_row1_label",
+      "literal": "1区域",
+      "role": "label",
+      "expected_bounds": [
+        1013,
+        439,
+        119,
+        63
+      ]
+    },
+    {
+      "id": "labyrinth-season-not-list",
+      "route": "labyrinth_stone",
+      "frame": "epic7_labyrinth_stone_pc/season_menu_pc_20261104.png",
+      "sha256": "d4891017bf144f1703f71a34b5d7cbc9e75902476b53034de4909668c37aee7c",
+      "source_backend": "pc",
+      "atom": "labyrinth_entry",
+      "literal": "混乱的提雷尔城",
+      "role": "label",
+      "expected_bounds": null
+    },
+    {
+      "id": "labyrinth-archived-entry",
+      "route": "labyrinth_stone",
+      "frame": "epic7_labyrinth_stone/labyrinth_list.png",
+      "sha256": "458613bee6fb1cdd24b1a92da2f8d4263a060f3f689aae32daf15c56fc031e6b",
+      "source_backend": "unknown",
+      "atom": "labyrinth_entry",
+      "literal": "混乱的提雷尔城",
+      "role": "label",
+      "expected_bounds": [
+        1550,
+        445,
+        275,
+        85
+      ]
+    }
+  ]
+}

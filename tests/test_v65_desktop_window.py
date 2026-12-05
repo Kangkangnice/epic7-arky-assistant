@@ -333,6 +333,58 @@ def test_group_changes_do_not_move_the_task_panels_or_footer(desktop_window, siz
     assert [bounds(widget) for widget in panels] == expected
 
 
+def test_capture_v3_layout_evidence(desktop_window, tmp_path):
+    """Capture the real widgets, never game frames or synthetic UI mockups.
+
+    Optional ARKY_UI_SCREENSHOT_DIR copies evidence into a caller-selected
+    folder. Normal test runs keep images under pytest's temporary directory.
+    """
+    from pathlib import Path
+
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    window = desktop_window
+    output = Path(os.environ.get("ARKY_UI_SCREENSHOT_DIR") or str(tmp_path / "ui-v3"))
+    output.mkdir(parents=True, exist_ok=True)
+
+    def capture(widget, name):
+        QApplication.processEvents()
+        QTest.qWait(40)
+        image = widget.grab()
+        assert not image.isNull(), name
+        assert image.save(str(output / f"{name}.png")), name
+
+    window._route_checks["arena"].click()
+    window._route_checks["shop_refresh"].click()
+    window._route_checks["world_boss"].click()
+    for width, height in ((860, 560), (1180, 800), (1920, 1080)):
+        window.resize(width, height)
+        for group, slug in (("每日", "daily"), ("按需", "ondemand"),
+                            ("赛季", "season"), ("单独", "solo")):
+            window.route_tabs.widget(group).click()
+            capture(window, f"task-{width}x{height}-{slug}")
+        window.route_tabs.widget("每日").click()
+        window._show_route_detail("shop_refresh")
+        capture(window, f"task-{width}x{height}-detail")
+
+    window.resize(1180, 800)
+    window.switchTo(window.log_page)
+    capture(window, "run-log")
+    from PySide6.QtWidgets import QWidget
+
+    tools_page = window.findChild(QWidget, "toolsView")
+    assert tools_page is not None
+    window.switchTo(tools_page)
+    capture(window, "tools")
+    window._open_autoclicker()
+    dialog = window._autoclicker_dialog
+    try:
+        capture(dialog, "autoclicker-dialog")
+    finally:
+        dialog.close()
+
+
 def test_result_rows_wrap_long_display_text(desktop_window):
     from PySide6.QtWidgets import QListWidgetItem
 

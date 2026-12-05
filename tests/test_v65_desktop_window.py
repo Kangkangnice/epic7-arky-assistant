@@ -364,7 +364,7 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window):
     assert window.status_label.toolTip() == "完整失败原因"
     assert all(panel.rect().contains(rect) for rect in rects)
     assert max(r.top() for r in rects) <= min(r.bottom() for r in rects)
-    assert all(a.right() < b.left() for a, b in zip(rects, rects[1:]))
+    assert all(a.right() < b.left() for a, b in zip(rects, rects[1:], strict=False))
 
 
 def test_tool_dialog_is_single_modeless_instance_and_cancels_pick_on_close(desktop_window, monkeypatch):

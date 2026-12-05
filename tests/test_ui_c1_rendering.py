@@ -310,7 +310,11 @@ def test_caption_and_body_labels_keep_their_roles(c1_window):
     _drive(window, "default")
     QApplication.processEvents()
     image = window.grab().toImage()
-    for name in ("run_state_label", "status_label", "hint_label"):
+    # The old persistent hint label is now an info button; cover the actual
+    # replacement caption here and verify the full startup hint separately.
+    assert window.hint_label.isVisible()
+    assert window.hint_label.toolTip()
+    for name in ("run_state_label", "status_label", "selection_summary"):
         widget = getattr(window, name)
         measured = measure(image, _device_rect(window, QRect(widget.mapTo(window, QPoint(0, 0)), widget.size())))
         assert measured is not None, name
@@ -378,8 +382,9 @@ def test_footer_actions_stay_visible_at_minimum_size(c1_window, cancel_shutdown)
     QApplication.processEvents()
 
     names = (
-        "cancel_shutdown_button", "qqbot_button", "export_button",
+        "cancel_shutdown_button", "qqbot_button",
         "stop_button", "start_button", "run_state_label",
+        "shutdown_switch", "reminder_switch", "reminder_label",
     )
     rects = {}
     for name in names:
@@ -390,6 +395,11 @@ def test_footer_actions_stay_visible_at_minimum_size(c1_window, cancel_shutdown)
         assert window.rect().contains(rect), f"{name} 超出窗口: {rect}"
         rects[name] = rect
     assert "stop_button" in rects, "安全停止按钮不可见"
+    assert "start_button" in rects, "开始任务按钮不可见"
+    for name in ("qqbot_button", "shutdown_switch", "reminder_switch", "run_state_label"):
+        assert name in rects, f"{name} 不可见"
+    assert ("cancel_shutdown_button" in rects) == cancel_shutdown
+    assert not window.export_button.isVisible(), "手动导出应仅在运行日志出现"
     items = list(rects.items())
     for index, (first, rect_a) in enumerate(items):
         for second, rect_b in items[index + 1:]:

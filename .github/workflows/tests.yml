@@ -77,7 +77,18 @@ jobs:
       - name: Run PR regression
         if: github.event_name == 'pull_request'
         working-directory: ${{ github.workspace }}
+        env:
+          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
         run: python -m auto_game_unified.tools.pr_tests --base 'HEAD^1'
+
+      - name: Upload Qt layout evidence when captured
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt-layout-evidence
+          path: ${{ runner.temp }}/arky-ui-v3/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Run test suite (full)
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')

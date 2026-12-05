@@ -61,16 +61,41 @@ def test_card_list_and_selection_filter_share_the_actual_run_plan(desktop_window
     window = desktop_window
     window._route_checks["arena"].click()
     window._route_checks["world_boss"].click()
-    assert window.plan_list.count() == 2
-    assert "竞技场" in window.plan_list.item(0).text()
-    assert "世界首领战" in window.plan_list.item(1).text()
+    assert window.selection_summary.text() == "已选 2 项"
+    assert tuple(window.controller.selection) == ("arena", "world_boss")
+    assert window._route_orders["arena"].text() == "01"
+    assert window._route_orders["world_boss"].text() == "02"
     window.layout_button.click()
     window.only_selected.click()
     assert window._route_tiles["arena"].isVisible()
     assert not window._route_tiles["sanctuary"].isVisible()
     window.clear_plan_button.click()
-    assert window.plan_list.count() == 0
+    assert window.selection_summary.text() == "已选 0 项"
     assert window.controller.plan() == ()
+
+
+def test_selection_numbers_continue_across_groups(desktop_window):
+    """序号按 controller 的全局勾选顺序，切分组不重排、不回 01。"""
+    from auto_game_unified.desktop.catalog import grouped_routes
+
+    window = desktop_window
+    picked = []
+    for group, _routes in grouped_routes():
+        if len(picked) == 2:
+            break
+        window.route_tabs.widget(group).click()
+        for route in _routes:
+            box = window._route_checks[route.mode]
+            if box.isEnabled():
+                box.click()
+                picked.append(route.mode)
+                break
+    assert len(picked) == 2
+    assert tuple(window.controller.selection) == tuple(picked)
+    window.route_tabs.widget(grouped_routes()[0][0]).click()
+    for index, mode in enumerate(picked, start=1):
+        assert window._route_orders[mode].text() == f"{index:02d}"
+    assert window.selection_summary.text() == "已选 2 项"
 
 
 def test_task_list_is_default_and_keeps_the_settings_column_aligned(desktop_window):
@@ -123,7 +148,7 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     assert not card.isVisible()
     assert "社区签到" not in window.detail_title.text()
     assert "社区签到" not in window.detail_body.text()
-    assert window.plan_list.count() == 0
+    assert window.selection_summary.text() == "已选 0 项"
     window._group_checks["每日"].click()
     assert "community" not in dict(window.controller.plan())
     assert window._group_checks["每日"].isChecked()
@@ -135,6 +160,29 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     # 切换后端时，隐藏过的路线详情会退回分组说明；分组说明不再罗列路线名。
     assert "每日 · 分组说明" in window.detail_title.text()
     assert "社区签到" not in window.detail_body.text()
+
+
+def test_unavailable_selected_route_keeps_order_and_skip_reason(desktop_window):
+    from auto_game_unified.desktop.catalog import route_by_name, unavailable_note
+
+    window = desktop_window
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    window._group_checks["每日"].click()
+    skipped = [mode for mode in window.controller.selection if unavailable_note(mode, "pc")]
+    if not skipped:
+        pytest.skip("当前每日分组已全部通过 PC 验收")
+    for mode in skipped:
+        index = window.controller.selection.index(mode) + 1
+        marker = window._route_orders[mode]
+        assert marker.text() == f"{index:02}!"
+        assert "本次跳过" in marker.toolTip()
+        assert unavailable_note(mode, "pc") in marker.toolTip()
+        assert route_by_name(mode).count_text(window.controller.cycles[mode]) in marker.toolTip()
+    window.layout_button.click()
+    for mode in skipped:
+        assert "!" in window._route_tile_controls[mode][1].caption.text()
+    window.clear_plan_button.click()
+    assert all(window._route_orders[mode].text() == "—" for mode in skipped)
 
 
 def test_list_and_cards_use_the_same_parameter_cells_and_keep_plan_counts(desktop_window):
@@ -155,10 +203,12 @@ def test_list_and_cards_use_the_same_parameter_cells_and_keep_plan_counts(deskto
     window._route_checks["shop_refresh"].click()
     window.findChild(SegmentedWidget).widget("按需").click()
     window._route_checks["side_story"].click()
-    assert "固定 2 次" in window.plan_list.item(0).text()
-    assert "只扫不刷新" in window.plan_list.item(1).text()
-    assert "自动跑完" in window.plan_list.item(2).text()
-    assert window.plan_list.item(0).text().startswith("1.")
+    from auto_game_unified.desktop.catalog import route_by_name
+    plan = window.controller.plan()
+    assert [route_by_name(mode).count_text(count) for mode, count in plan] == ["固定 2 次", "只扫不刷新", "自动跑完"]
+    for index, (mode, _) in enumerate(plan, 1):
+        assert window._route_orders[mode].text() == f"{index:02}"
+    assert window.selection_summary.text() == "已选 3 项"
     assert tuple(window.controller.plan())[:2] == (("world_boss", 2), ("shop_refresh", 0))
     assert "side_story" not in window._route_spins
     assert "world_boss" not in window._route_spins
@@ -184,7 +234,7 @@ def test_penguin_name_matches_plan_details_results_and_old_saved_logs(desktop_wi
     assert "企鹅购买" in restored and "企鹅批量购买" not in restored
     assert window._route_checks[mode].accessibleName() == "企鹅购买"
     window._route_checks[mode].click()
-    assert "企鹅购买" in window.plan_list.item(0).text()
+    assert "企鹅购买" in window._route_tile_controls[mode][1].caption.text()
     window._show_route_detail(mode)
     assert window.detail_title.text() == "企鹅购买"
     names = []
@@ -294,45 +344,164 @@ def test_task_actions_fit_the_compact_window_after_one_resize(desktop_window):
     window.resize(860, 560)
     QTest.qWait(40)
     assert window.size().toTuple() == (860, 560)
-    # 矮窗口只压横幅高度，不再整块隐藏；主操作仍要完整留在窗口内。
     assert window.task_banner.isVisible()
-    assert window.task_banner.height() == 78
+    assert window.task_banner.height() == 56
+    assert window.environment_panel.height() == 44
+    assert window.task_actions_panel.height() == 76
     assert window.start_button.mapTo(window, window.start_button.rect().bottomRight()).y() < 560
 
 
-def test_narrow_window_shows_complete_activity_plan_row(desktop_window):
+@pytest.mark.parametrize("size", ((860, 560), (1180, 800), (1920, 1080)))
+def test_group_changes_do_not_move_the_task_panels_or_footer(desktop_window, size):
+    from PySide6.QtCore import QPoint, QRect
     from PySide6.QtWidgets import QApplication
 
     window = desktop_window
-    window.resize(860, 560)
-    window.route_tabs.widget("单独").click()
-    window._route_checks["activity_story"].click()
+    window.resize(*size)
     QApplication.processEvents()
 
-    widget = window.plan_list
-    item = widget.item(0)
-    row = widget.visualItemRect(item)
-    assert "活动剧情" in item.text()
-    assert "自动跑完" in item.text()
-    assert widget.viewport().rect().contains(row)
-    assert window.plan_card.rect().contains(widget.viewport().mapTo(window.plan_card, row.bottomRight()))
+    def bounds(widget):
+        return QRect(widget.mapTo(window, QPoint()), widget.size())
+
+    panels = (window.route_panel, window.detail_panel, window.start_button, window.stop_button)
+    expected = [bounds(widget) for widget in panels]
+    assert expected[0].height() == expected[1].height()
+    for group in ("每日", "按需", "赛季", "单独"):
+        window.route_tabs.widget(group).click()
+        QApplication.processEvents()
+        assert [bounds(widget) for widget in panels] == expected
+    window._route_checks["activity_story"].click()
+    QApplication.processEvents()
+    assert tuple(window.controller.selection) == ("activity_story",)
+    assert window._route_orders["activity_story"].text() == "01"
+    assert [bounds(widget) for widget in panels] == expected
+    window.only_selected.click()
+    QApplication.processEvents()
+    assert [bounds(widget) for widget in panels] == expected
 
 
-def test_plan_and_result_rows_wrap_long_display_text(desktop_window):
+def test_capture_v3_layout_evidence(desktop_window, tmp_path):
+    """Capture the real widgets, never game frames or synthetic UI mockups.
+
+    Optional ARKY_UI_SCREENSHOT_DIR copies evidence into a caller-selected
+    folder. Normal test runs keep images under pytest's temporary directory.
+    """
+    from pathlib import Path
+
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    window = desktop_window
+    output = Path(os.environ.get("ARKY_UI_SCREENSHOT_DIR") or str(tmp_path / "ui-v3"))
+    output.mkdir(parents=True, exist_ok=True)
+
+    def capture(widget, name, expect=None):
+        QApplication.processEvents()
+        QTest.qWait(40)
+        image = widget.grab()
+        assert not image.isNull(), name
+        if expect is not None:
+            actual = (widget.width(), widget.height())
+            assert actual == expect, (
+                f"{name}: 证据名写 {expect[0]}x{expect[1]}，实际控件 {actual[0]}x{actual[1]}"
+            )
+        assert image.save(str(output / f"{name}.png")), name
+
+    def size_exactly(width, height):
+        # resize()/setGeometry() 都被窗口管理钳回「屏幕 + 边框」（1600x1000 屏实测
+        # 变 1615x1015），文件名写 1920x1080 而实际不是；setFixedSize 才真正到位。
+        window.setFixedSize(width, height)
+
+    window._route_checks["arena"].click()
+    window._route_checks["shop_refresh"].click()
+    window._route_checks["world_boss"].click()
+    for width, height in ((860, 560), (1180, 800), (1920, 1080)):
+        size_exactly(width, height)
+        for group, slug in (("每日", "daily"), ("按需", "ondemand"),
+                            ("赛季", "season"), ("单独", "solo")):
+            window.route_tabs.widget(group).click()
+            capture(window, f"task-{width}x{height}-{slug}", (width, height))
+        window.route_tabs.widget("每日").click()
+        window._show_route_detail("shop_refresh")
+        capture(window, f"task-{width}x{height}-detail", (width, height))
+
+    size_exactly(1180, 800)
+    window.switchTo(window.log_page)
+    capture(window, "run-log", (1180, 800))
+    from PySide6.QtWidgets import QWidget
+
+    tools_page = window.findChild(QWidget, "toolsView")
+    assert tools_page is not None
+    window.switchTo(tools_page)
+    capture(window, "tools", (1180, 800))
+    window.setMinimumSize(860, 560)
+    window.setMaximumSize(16777215, 16777215)
+    window._open_autoclicker()
+    dialog = window._autoclicker_dialog
+    try:
+        capture(dialog, "autoclicker-dialog")
+    finally:
+        dialog.close()
+
+
+def test_result_rows_wrap_long_display_text(desktop_window):
     from PySide6.QtWidgets import QListWidgetItem
 
     window = desktop_window
     window.resize(860, 560)
-    window._route_checks["arena"].click()
-    text = "任务名称和运行结果应在格子内完整换行显示。" * 7
-    for widget in (window.plan_list, window.run_routes):
-        if widget is window.run_routes:
-            window.switchTo(window.log_page)
-        item = QListWidgetItem(text)
-        widget.addItem(item)
-        widget.doItemsLayout()
-        assert widget.wordWrap()
-        assert widget.visualItemRect(item).height() > widget.fontMetrics().height() * 2
+    window.switchTo(window.log_page)
+    widget = window.run_routes
+    item = QListWidgetItem("任务名称和运行结果应在格子内完整换行显示。" * 7)
+    widget.addItem(item)
+    widget.doItemsLayout()
+    assert widget.wordWrap()
+    assert widget.visualItemRect(item).height() > widget.fontMetrics().height() * 2
+
+
+def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, monkeypatch):
+    from PySide6.QtCore import QPoint, QRect
+    from PySide6.QtWidgets import QApplication
+
+    window = desktop_window
+    window.resize(860, 560)
+    window._set_environment_status("error", "运行环境复检失败", "完整失败原因")
+    QApplication.processEvents()
+    panel = window.environment_panel
+    controls = (window.backend_combo, window.status_icon, window.status_label,
+                window.check_button, window.hint_label)
+    rects = [QRect(w.mapTo(panel, QPoint()), w.size()) for w in controls]
+    assert panel.height() == 44
+    assert not window.status_label.wordWrap()
+    assert window.status_label.toolTip() == "完整失败原因"
+    assert all(panel.rect().contains(rect) for rect in rects)
+    assert max(r.top() for r in rects) <= min(r.bottom() for r in rects)
+    assert all(a.right() < b.left() for a, b in zip(rects, rects[1:], strict=False))
+    notifications = []
+    monkeypatch.setattr(window, "_notify", lambda *args: notifications.append(args))
+    window.hint_label.click()
+    assert "完整失败原因" in notifications[-1][2]
+    assert window.hint_label.toolTip() in notifications[-1][2]
+
+
+def test_tool_dialog_is_single_modeless_instance_and_cancels_pick_on_close(desktop_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    window = desktop_window
+    stop_calls = []
+    monkeypatch.setattr(window.autoclicker, "stop", lambda: stop_calls.append(True))
+    window._open_autoclicker()
+    dialog = window._autoclicker_dialog
+    window._open_autoclicker()
+    assert window._autoclicker_dialog is dialog
+    assert dialog.isVisible() and not dialog.isModal()
+    dialog.tool._begin_pick()
+    assert dialog.tool._pick_timer.isActive()
+    dialog.close()
+    QApplication.processEvents()
+    assert stop_calls
+    assert not dialog.tool._pick_timer.isActive()
+    assert dialog.tool._countdown == 0
+    assert not dialog.isVisible()
 
 
 def test_log_progress_counts_failures_but_keeps_the_route_result(desktop_window):
@@ -380,7 +549,7 @@ def test_task_environment_uses_fixed_background_and_simple_select_all(desktop_wi
     assert not any(widget.accessibleName() == "不占用前台" for widget in window.findChildren(QWidget))
     assert {box.text() for box in window._group_checks.values()} == {"全选"}
     window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
-    assert "以管理员身份启动本助手" not in window.hint_label.text()
+    assert "以管理员身份启动本助手" not in window.hint_label.toolTip()
 
 
 def test_opted_in_shutdown_is_visible_on_strip_and_can_be_cancelled_from_logs(desktop_window, monkeypatch):
@@ -704,6 +873,9 @@ def test_exports_pc_environment_failure_without_selecting_a_route(desktop_window
     assert not window.start_button.isEnabled()
     assert "窗口模式" in window.status_label.toolTip()
     assert reason in window.log_text.toPlainText()
+    assert not window.export_button.isVisible()
+    window.switchTo(window.log_page)
+    assert window.export_button.isVisible()
     window.export_button.click()
 
     archive_path, = (window.data_root / "diagnostics").glob("*.zip")

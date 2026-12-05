@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
 from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
@@ -40,7 +40,7 @@ from auto_game_unified.core.autoclicker import (
 )
 from auto_game_unified.desktop_qt import brand, design_tokens as t
 from auto_game_unified.desktop_qt.mascot import ArkyMascot
-from auto_game_unified.desktop_qt.style import HEADING, INK, MUTED, SPIN_BOX_QSS, PixelPanel
+from auto_game_unified.desktop_qt.style import HEADING, INK, MUTED, SPIN_BOX_QSS, PixelPanel, apply_pixel_style
 
 # 取点倒计时：给用户时间把鼠标移到目标上。3 秒是「来得及、又不至于等烦」的值。
 PICK_COUNTDOWN_SECONDS = 3
@@ -66,6 +66,7 @@ class AutoClickerPage(QWidget):
         clicker: AutoClicker,
         busy_reason: Callable[[], str | None],
         parent: QWidget | None = None,
+        compact: bool = False,
     ) -> None:
         super().__init__(parent)
         self._clicker = clicker
@@ -83,7 +84,11 @@ class AutoClickerPage(QWidget):
         emblem.setPixmap(brand.icon_pixmap("nav-tools", 24, device_pixel_ratio=self.devicePixelRatioF()))
         heading.addWidget(emblem)
         heading.addWidget(TitleLabel("实用工具", self), 1)
-        outer.addLayout(heading)
+        if not compact:
+            outer.addLayout(heading)
+        else:
+            emblem.hide()
+            heading.itemAt(1).widget().hide()
 
         intro = PixelPanel(self)
         intro_layout = QHBoxLayout(intro)
@@ -102,7 +107,7 @@ class AutoClickerPage(QWidget):
         intro_layout.addWidget(mascot)
         outer.addWidget(intro)
 
-        settings = QHBoxLayout()
+        settings = QVBoxLayout() if compact else QHBoxLayout()
         settings.setSpacing(t.SPACE_MD)
         settings.addWidget(self._build_target_card(), 1)
         settings.addWidget(self._build_interval_card(), 1)
@@ -116,7 +121,8 @@ class AutoClickerPage(QWidget):
         note.setWordWrap(True)
         note.setStyleSheet(f"color: {MUTED};")
         outer.addWidget(note)
-        outer.addStretch(1)
+        if not compact:
+            outer.addStretch(1)
 
         self._refresh_timer = QTimer(self)
         self._refresh_timer.timeout.connect(self._refresh)
@@ -279,7 +285,7 @@ class AutoClickerPage(QWidget):
     # ── 启停 ────────────────────────────────────────────────────────────────
 
     def _start(self) -> None:
-        if self._clicker.running:
+        if self._clicker.running or self._pick_timer.isActive():
             return
         reason = self._busy_reason()
         if reason:
@@ -313,10 +319,10 @@ class AutoClickerPage(QWidget):
         self.x_spin.setEnabled(not running)
         self.y_spin.setEnabled(not running)
         self.interval_spin.setEnabled(not running)
-        self.start_button.setEnabled(not running and self._has_position)
+        self.start_button.setEnabled(not running and self._has_position and not self._pick_timer.isActive())
         self.stop_button.setEnabled(running)
         # 倒计时期间按钮由倒计时自己管，别在这里抢回来。
-        if self._countdown == 0:
+        if self._countdown == 0 and not self._pick_timer.isActive():
             self.pick_button.setEnabled(not running)
         if running:
             self.status_label.setText(
@@ -339,3 +345,31 @@ class AutoClickerPage(QWidget):
             )
         except Exception:  # noqa: BLE001
             self.status_label.setText(f"{title}：{content}")
+
+
+class AutoClickerDialog(QDialog):
+    """One modeless tool window; closing it removes all pending input."""
+
+    def __init__(self, *, clicker: AutoClicker, busy_reason: Callable[[], str | None],
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("固定点连点器")
+        self.setWindowIcon(brand.app_icon())
+        self.setModal(False)
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.tool = AutoClickerPage(
+            clicker=clicker, busy_reason=busy_reason, parent=self, compact=True,
+        )
+        layout.addWidget(self.tool)
+        apply_pixel_style(self)
+
+    def done(self, result: int) -> None:
+        # Escape, title-bar close and reject all share the same stop path.
+        self.tool._clicker.stop()
+        self.tool._pick_timer.stop()
+        self.tool._countdown = 0
+        self.tool.pick_button.setText("拾取位置（3 秒）")
+        self.tool._refresh()
+        super().done(result)

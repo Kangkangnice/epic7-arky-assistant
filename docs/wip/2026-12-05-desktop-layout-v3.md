@@ -27,3 +27,16 @@ next_step: 在 Windows 真机完成 Qt 截图与布局、操作安全回归后�
 ## 当前候选实施记录
 
 已在主题分支修改 app.py、autoclicker.py、现行设计规范及两份使用/排障指南，迁移旧布局断言并增加分组几何稳定、环境单行、工具弹窗生命周期和日志导出入口的回归。未运行本地 Qt 或仓库完整检查；提交用于草稿 PR 的 CI 验证，不能视为验收通过。Windows 截图需由本地 Agent 使用本分支真实程序提供；禁止使用生成式图片替代。合并前执行 tools/check.py 与 tools/doc_review.py，复核所有仍引用 plan_list / 旧导出入口的测试及文档；临时交接单在合并前删除。若发现最小窗口截断或 UI 状态不一致，先补回归再修正。
+
+## 真实 Qt 截图复验
+
+第一轮 PR 的 Ruff B905 已按日志修正；此前 package-smoke 成功，但 pytest 尚未运行到业务测试。后续 CI 以最新分支 SHA 为准。
+
+截图回归 `tests/test_v65_desktop_window.py::test_capture_v3_layout_evidence` 使用真实 Qt 控件、临时数据目录，不启动游戏/点击/关机；三种尺寸分别拍摄四组与任务详情，另拍运行日志、实用工具、连点器窗口。PR 工作流将 PNG 上传为 `qt-layout-evidence`（7 天保留，若前置检查失败可能没有工件）。本地可在仓库父目录运行：
+
+```powershell
+$env:ARKY_UI_SCREENSHOT_DIR = "$PWD/ui-v3-evidence"
+python -m pytest -q auto_game_unified/tests/test_v65_desktop_window.py::test_capture_v3_layout_evidence
+```
+
+CI 离屏截图不能替代 Windows 交互、DPI 与实际冻结包检查；未取得截图前不得声称视觉验收通过。

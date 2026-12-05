@@ -540,8 +540,8 @@ class QtDesktopWindow(FluentWindow):
         page = QWidget(self)
         page.setObjectName("taskView")
         outer = self.task_content_layout = QVBoxLayout(page)
-        outer.setContentsMargins(17, 4, 17, 14)
-        outer.setSpacing(8)
+        outer.setContentsMargins(t.SPACE_LG, t.SPACE_SM, t.SPACE_LG, t.SPACE_MD)
+        outer.setSpacing(t.SPACE_SM)
 
         self.task_banner = PixelBackground("banner", page)
         self.task_banner.setFixedHeight(56)
@@ -567,6 +567,8 @@ class QtDesktopWindow(FluentWindow):
         middle.addWidget(self.detail_panel, 3)
         outer.addLayout(middle, 1)
         actions = PixelPanel(page)
+        self.task_actions_panel = actions
+        actions.setFixedHeight(76)
         actions.setLayout(self._build_action_bar())
         outer.addWidget(actions)
         self.addSubInterface(page, brand.icon("nav-tasks"), "任务中心", isTransparent=True)
@@ -589,10 +591,15 @@ class QtDesktopWindow(FluentWindow):
         self.status_label = BodyLabel("等待环境检测", card)
         self.status_label.setWordWrap(False)
         self.status_label.setMinimumWidth(0)
-        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.status_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.status_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.status_icon)
-        layout.addWidget(self.status_label, 1)
+        status_row = QHBoxLayout()
+        status_row.setSpacing(t.SPACE_XS)
+        status_row.addStretch(1)
+        status_row.addWidget(self.status_icon)
+        status_row.addWidget(self.status_label)
+        status_row.addStretch(1)
+        layout.addLayout(status_row, 1)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
@@ -677,7 +684,7 @@ class QtDesktopWindow(FluentWindow):
         heading = QHBoxLayout()
         heading.addWidget(_panel_title("任务清单", page))
         self.route_total = CaptionLabel("", page)
-        self.route_total.hide()
+        heading.addWidget(self.route_total)
         heading.addStretch()
         self.selection_summary = CaptionLabel("已选 0 项", page)
         heading.addWidget(self.selection_summary)
@@ -695,11 +702,15 @@ class QtDesktopWindow(FluentWindow):
         self.layout_button.toggled.connect(self._set_route_view)
         filters.addWidget(self.layout_button)
         layout.addLayout(heading)
-        layout.addLayout(filters)
 
         tabs = self.route_tabs = SegmentedWidget(page)
         tabs.hBoxLayout.setSpacing(4)
         layout.addWidget(tabs)
+        group_filters = QStackedWidget(page)
+        group_filters.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        group_filters.setFixedHeight(26)
+        filters.insertWidget(0, group_filters)
+        layout.addLayout(filters)
         stack = QStackedWidget(page)
         layout.addWidget(stack, 1)
 
@@ -710,14 +721,10 @@ class QtDesktopWindow(FluentWindow):
             group_layout = QVBoxLayout(group_page)
             group_layout.setContentsMargins(0, 0, 0, 0)
             group_layout.setSpacing(4)
-            group_box = CheckBox("全选", group_page)
+            group_box = CheckBox("全选", group_filters)
             group_box.toggled.connect(lambda checked, g=group: self._on_group_toggled(g, checked))
             self._group_checks[group] = group_box
-            group_header = QHBoxLayout()
-            group_header.addWidget(group_box)
-            group_header.addStretch()
-            group_header.addWidget(CaptionLabel("点击任务查看说明", group_page))
-            group_layout.addLayout(group_header)
+            group_filters.addWidget(group_box)
             scroll = QScrollArea(group_page)
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -753,6 +760,7 @@ class QtDesktopWindow(FluentWindow):
 
         def show_group(group: str) -> None:
             stack.setCurrentIndex(group_indexes[group])
+            group_filters.setCurrentIndex(group_indexes[group])
             self._show_group_detail(group)
 
         tabs.setCurrentItem(groups[0][0])
@@ -993,8 +1001,8 @@ class QtDesktopWindow(FluentWindow):
 
     def _build_action_bar(self) -> QGridLayout:
         bar = QGridLayout()
-        bar.setContentsMargins(t.SPACE_MD, t.SPACE_SM, t.SPACE_MD, t.SPACE_SM)
-        bar.setSpacing(t.SPACE_SM)
+        bar.setContentsMargins(t.SPACE_MD, 6, t.SPACE_MD, 6)
+        bar.setSpacing(t.SPACE_XS)
         followup = QHBoxLayout()
         followup.setSpacing(t.SPACE_XS)
         self.run_state_label = CaptionLabel("待执行", self)
@@ -1040,13 +1048,11 @@ class QtDesktopWindow(FluentWindow):
         buttons = QHBoxLayout(buttons_widget)
         buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(t.SPACE_SM)
-        buttons.addStretch(1)
         # 排定关机之后才出现：给还在电脑前的用户一个明确的撤销入口，
         # 而不是让他去命令行记 shutdown /a。
         self.cancel_shutdown_button = PushButton("取消关机", self)
         self.cancel_shutdown_button.clicked.connect(self._on_cancel_shutdown_clicked)
         self.cancel_shutdown_button.setVisible(False)
-        buttons.addWidget(self.cancel_shutdown_button)
         self.qqbot_button = PushButton("QQ 通知", self)
         self.qqbot_button.setAccessibleName("QQ 通知设置")
         self.qqbot_button.clicked.connect(self._on_qqbot_clicked)
@@ -1054,7 +1060,9 @@ class QtDesktopWindow(FluentWindow):
         self.update_label = CaptionLabel("", buttons_widget)
         self.update_label.setOpenExternalLinks(True)
         self.update_label.hide()
-        buttons.insertWidget(0, self.update_label)
+        buttons.addWidget(self.update_label)
+        buttons.addStretch(1)
+        buttons.addWidget(self.cancel_shutdown_button)
         self.stop_button = PushButton(brand.icon("stop"), "安全停止", self)
         self.stop_button.setProperty("pixelRole", "danger")
         self.stop_button.clicked.connect(self._on_stop_clicked)
@@ -1474,11 +1482,8 @@ class QtDesktopWindow(FluentWindow):
             spin.setEnabled(editable and route_by_name(mode).selectable)
         for mode, button in self._route_option_buttons.items():
             button.setEnabled(editable and route_by_name(mode).selectable)
-        self.run_state_label.setText(
-            "进行中" if running else
-            f"已选 {len(self.controller.selection)} 项 · "
-            "按勾选顺序执行"
-        )
+        self.run_state_label.setText("进行中" if running else "待执行")
+        self.run_state_label.setToolTip("按勾选顺序执行")
         set_label_color(self.run_state_label, t.INFO if running else t.MUTED)
 
     def _refresh_plan(self) -> None:
@@ -1689,7 +1694,7 @@ class QtDesktopWindow(FluentWindow):
         ).start()
 
     def _on_update_done(self, info: object) -> None:
-        """有新版就在状态卡留一行；没有就什么都不做（那一行本来就是收起的）。"""
+        """有新版在底栏显示短链接，不改变环境栏或任务清单的高度。"""
         if info is None:
             return
         self._update_info = info
@@ -1821,6 +1826,9 @@ class QtDesktopWindow(FluentWindow):
         )
         self.status_label.setText(text)
         self.status_label.setToolTip(hint or text)
+        set_label_color(self.status_label, {
+            "error": t.DANGER_TEXT, "warning": t.WARNING, "check": t.SUCCESS,
+        }.get(icon, t.INK))
 
     def _on_start_clicked(self) -> None:
         if self._checking or self.worker.running:

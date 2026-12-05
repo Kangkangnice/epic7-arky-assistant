@@ -71,6 +71,7 @@ class AutoClickerPage(QWidget):
         super().__init__(parent)
         self._clicker = clicker
         self._busy_reason = busy_reason
+        self._compact = compact
         # 没取过点就不许开始：默认坐标是 (0, 0)，也就是屏幕左上角，
         # 手一抖点下去就会去点开始菜单。
         self._has_position = False
@@ -79,16 +80,13 @@ class AutoClickerPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(t.SPACE_LG, t.SPACE_MD, t.SPACE_LG, t.SPACE_MD)
         outer.setSpacing(t.SPACE_MD)
-        heading = QHBoxLayout()
-        emblem = QLabel(self)
-        emblem.setPixmap(brand.icon_pixmap("nav-tools", 24, device_pixel_ratio=self.devicePixelRatioF()))
-        heading.addWidget(emblem)
-        heading.addWidget(TitleLabel("实用工具", self), 1)
         if not compact:
+            heading = QHBoxLayout()
+            emblem = QLabel(self)
+            emblem.setPixmap(brand.icon_pixmap("nav-tools", 24, device_pixel_ratio=self.devicePixelRatioF()))
+            heading.addWidget(emblem)
+            heading.addWidget(TitleLabel("实用工具", self), 1)
             outer.addLayout(heading)
-        else:
-            emblem.hide()
-            heading.itemAt(1).widget().hide()
 
         intro = PixelPanel(self)
         intro_layout = QHBoxLayout(intro)
@@ -213,7 +211,7 @@ class AutoClickerPage(QWidget):
 
     def _build_control_card(self) -> PixelPanel:
         card = PixelPanel(self)
-        stats = QHBoxLayout(card)
+        stats = QVBoxLayout(card) if self._compact else QHBoxLayout(card)
         stats.setContentsMargins(16, 12, 16, 12)
         stats.setSpacing(12)
         self.count_label = StrongBodyLabel("0", card)
@@ -221,6 +219,7 @@ class AutoClickerPage(QWidget):
         self.count_label.setStyleSheet(f"color: {INK}; font-size: 25px; font-weight: 700;")
         self.status_label.setStyleSheet(f"color: {HEADING};")
         self.status_label.setWordWrap(True)
+        values = QHBoxLayout() if self._compact else stats
         for title, value in (("累计点击", self.count_label), ("当前状态", self.status_label)):
             column = QVBoxLayout()
             column.setSpacing(2)
@@ -228,24 +227,30 @@ class AutoClickerPage(QWidget):
             caption.setStyleSheet(f"color: {MUTED};")
             column.addWidget(caption)
             column.addWidget(value)
-            stats.addLayout(column, 1)
+            values.addLayout(column, 1)
+        if self._compact:
+            stats.addLayout(values)
+        buttons = QHBoxLayout() if self._compact else stats
         self.start_button = PrimaryPushButton(brand.icon("play"), "开始连点", card)
         self.start_button.clicked.connect(self._start)
-        stats.addWidget(self.start_button)
+        buttons.addWidget(self.start_button)
         self.stop_button = PushButton(brand.icon("stop"), "停止", card)
         self.stop_button.setProperty("pixelRole", "danger")
         self.stop_button.clicked.connect(self._stop)
-        stats.addWidget(self.stop_button)
+        buttons.addWidget(self.stop_button)
+        if self._compact:
+            stats.addLayout(buttons)
         return card
 
     # ── 取点 ────────────────────────────────────────────────────────────────
 
     def _begin_pick(self) -> None:
-        if self._clicker.running or self._countdown > 0:
+        if self._clicker.running or self._pick_timer.isActive() or self._countdown > 0:
             return
         self._countdown = PICK_COUNTDOWN_SECONDS
         self.pick_button.setEnabled(False)
         self._tick_countdown()
+        self._refresh()
 
     def _tick_countdown(self) -> None:
         if self._countdown <= 0:
@@ -372,4 +377,10 @@ class AutoClickerDialog(QDialog):
         self.tool._countdown = 0
         self.tool.pick_button.setText("拾取位置（3 秒）")
         self.tool._refresh()
+        self.tool._refresh_timer.stop()
         super().done(result)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.tool._refresh()
+        self.tool._refresh_timer.start(_REFRESH_MS)

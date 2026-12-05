@@ -378,7 +378,7 @@ def test_footer_actions_stay_visible_at_minimum_size(c1_window, cancel_shutdown)
     QApplication.processEvents()
 
     names = (
-        "cancel_shutdown_button", "qqbot_button", "export_button",
+        "cancel_shutdown_button", "qqbot_button",
         "stop_button", "start_button", "run_state_label",
     )
     rects = {}
@@ -390,6 +390,8 @@ def test_footer_actions_stay_visible_at_minimum_size(c1_window, cancel_shutdown)
         assert window.rect().contains(rect), f"{name} 超出窗口: {rect}"
         rects[name] = rect
     assert "stop_button" in rects, "安全停止按钮不可见"
+    assert "start_button" in rects, "开始任务按钮不可见"
+    assert not window.export_button.isVisible(), "手动导出应仅在运行日志出现"
     items = list(rects.items())
     for index, (first, rect_a) in enumerate(items):
         for second, rect_b in items[index + 1:]:

@@ -607,11 +607,15 @@ class QtDesktopWindow(FluentWindow):
         self.hint_label = PushButton("ⓘ", card)
         self.hint_label.setAccessibleName("运行环境提示")
         self.hint_label.setFixedWidth(30)
-        self.hint_label.clicked.connect(
-            lambda: self._notify("info", "运行环境提示", self.hint_label.toolTip())
-        )
+        self.hint_label.clicked.connect(self._show_environment_hint)
         layout.addWidget(self.hint_label)
         return card
+
+    def _show_environment_hint(self) -> None:
+        # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。
+        status = self.status_label.toolTip() or self.status_label.text()
+        startup = self.hint_label.toolTip()
+        self._notify("info", "运行环境提示", f"{status}\n{startup}" if startup else status)
 
     def _on_reminder_toggled(self, checked: bool) -> None:
         if self._suspend_events:
@@ -931,12 +935,20 @@ class QtDesktopWindow(FluentWindow):
         title = self._route_tile_controls[mode][1]
         route = route_by_name(mode)
         label = route.display_label
-        title.set_label(f"{order}  {label}" if not self._list_view and index >= 0 else label)
-        order_label = self._route_orders[mode]
-        order_label.setText(order)
-        set_label_color(order_label, t.WARNING if index >= 0 else t.MUTED)
         note = unavailable_note(mode, self.controller.selected_backend) or route.disabled_hint
-        title.setToolTip(note or (f"执行顺序 {index + 1} · {label}" if index >= 0 else label))
+        skipped = index >= 0 and bool(note)
+        marker = f"{order}!" if skipped else order
+        title.set_label(f"{marker}  {label}" if not self._list_view and index >= 0 else label)
+        order_label = self._route_orders[mode]
+        order_label.setText(marker)
+        set_label_color(order_label, t.DANGER_TEXT if skipped else t.WARNING if index >= 0 else t.MUTED)
+        count = route.count_text(self.controller.cycles[mode])
+        summary = f"执行顺序 {index + 1} · {label} · {count}" if index >= 0 else f"{label} · {count}"
+        if note:
+            summary += f"\n{'本次跳过：' if skipped else ''}{note}"
+        order_label.setToolTip(summary)
+        order_label.setAccessibleName(summary)
+        title.setToolTip(summary)
 
     def _reflow_routes(self) -> None:
         columns = 1 if self._list_view else self._route_columns
@@ -1713,8 +1725,8 @@ class QtDesktopWindow(FluentWindow):
         if info is None:
             return
         self._update_info = info
-        self.update_label.setText(f'<a href="{info.url}">发现新版 {info.latest}</a>')
-        self.update_label.setToolTip(f"当前 {info.current}，点击查看更新说明")
+        self.update_label.setText(f'<a href="{info.url}">发现新版</a>')
+        self.update_label.setToolTip(f"发现新版本 {info.latest}（当前 {info.current}），点击查看更新说明")
         self.update_label.setVisible(True)
         self._append_log(f"发现新版本 {info.latest}（当前 {info.current}）：{info.url}")
 
@@ -1753,6 +1765,7 @@ class QtDesktopWindow(FluentWindow):
             self._notify("error", "运行次数无效", str(error))
             self._sync_from_controller()
             return
+        self._set_route_order(mode)
         self._refresh_plan()
         self._save_session()
 

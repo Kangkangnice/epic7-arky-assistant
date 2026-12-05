@@ -374,6 +374,7 @@ class QtDesktopWindow(FluentWindow):
         self._bridge.start_done.connect(self._on_start_done)
         self._bridge.update_done.connect(self._on_update_done)
         self._route_checks: dict[str, CheckBox] = {}
+        self._route_orders: dict[str, CaptionLabel] = {}
         self._route_spins: dict[str, QSpinBox] = {}
         self._group_checks: dict[str, CheckBox] = {}
         # 只给声明了可选项的路线建「设置」入口。
@@ -738,11 +739,12 @@ class QtDesktopWindow(FluentWindow):
             list_head.setFixedHeight(22)
             header = QGridLayout(list_head)
             header.setContentsMargins(6, 0, 6, 0)
-            header.addWidget(QWidget(list_head), 0, 0)
+            header.addWidget(CaptionLabel("序", list_head), 0, 0, Qt.AlignCenter)
             header.addWidget(QWidget(list_head), 0, 1)
-            header.addWidget(CaptionLabel("路线名称", list_head), 0, 2)
-            header.addWidget(CaptionLabel("执行参数", list_head), 0, 3, Qt.AlignCenter)
-            header.addWidget(CaptionLabel("设置", list_head), 0, 4, Qt.AlignCenter)
+            header.addWidget(QWidget(list_head), 0, 2)
+            header.addWidget(CaptionLabel("路线名称", list_head), 0, 3)
+            header.addWidget(CaptionLabel("执行参数", list_head), 0, 4, Qt.AlignCenter)
+            header.addWidget(CaptionLabel("设置", list_head), 0, 5, Qt.AlignCenter)
             self._list_heads.append(list_head)
             column.addWidget(list_head)
             grid = QGridLayout()
@@ -775,6 +777,10 @@ class QtDesktopWindow(FluentWindow):
         tile = QGridLayout(card)
         tile.setContentsMargins(5, 4, 5, 5)
         tile.setSpacing(2)
+        order_label = CaptionLabel("—", card)
+        order_label.setAlignment(Qt.AlignCenter)
+        order_label.setFixedWidth(22)
+        self._route_orders[mode] = order_label
         box = CheckBox("", card)
         box.setAccessibleName(route.display_label)
         box.setEnabled(route.selectable)
@@ -864,9 +870,9 @@ class QtDesktopWindow(FluentWindow):
         for header in self._list_heads:
             layout = header.layout()
             layout.setHorizontalSpacing(gap)
-            for column, width in enumerate((box_width, icon_width, 0, param_width, settings_width)):
+            for column, width in enumerate((22, box_width, icon_width, 0, param_width, settings_width)):
                 layout.setColumnMinimumWidth(column, width)
-            layout.setColumnStretch(2, 1)
+            layout.setColumnStretch(3, 1)
             header.setVisible(list_view)
         for mode, card in self._route_tiles.items():
             layout = card.layout()
@@ -889,18 +895,22 @@ class QtDesktopWindow(FluentWindow):
             counts.layout().setSpacing(gap)
             box.setFixedWidth(box_width)
             layout.setHorizontalSpacing(gap)
-            layout.setColumnStretch(2, int(list_view))
-            layout.setColumnStretch(1, int(not list_view))
+            for column in range(5):
+                layout.setColumnMinimumWidth(column, 0)
+                layout.setColumnStretch(column, int(column == (3 if list_view else 1)))
+            order_label = self._route_orders[mode]
+            order_label.setVisible(list_view)
             if list_view:
                 icon.set_icon_size(icon_width)
                 card.setFixedHeight(t.ROW_HEIGHT)
                 layout.setColumnMinimumWidth(2, 0)
                 layout.setContentsMargins(6, 0, 6, 0)
-                layout.addWidget(box, 0, 0, Qt.AlignVCenter)
-                layout.addWidget(icon, 0, 1)
+                layout.addWidget(order_label, 0, 0, Qt.AlignVCenter)
+                layout.addWidget(box, 0, 1, Qt.AlignVCenter)
+                layout.addWidget(icon, 0, 2)
                 title.caption.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                layout.addWidget(title, 0, 2)
-                layout.addWidget(counts, 0, 3)
+                layout.addWidget(title, 0, 3)
+                layout.addWidget(counts, 0, 4)
             else:
                 icon.set_icon_size(36)
                 card.setFixedHeight(105 if compact else 104)
@@ -919,9 +929,14 @@ class QtDesktopWindow(FluentWindow):
         index = selection.index(mode) if mode in selection else -1
         order = f"{index + 1:02}" if index >= 0 else "—"
         title = self._route_tile_controls[mode][1]
-        label = route_by_name(mode).display_label
-        title.set_label(f"{order}  {label}" if index >= 0 else label)
-        title.setToolTip(f"执行顺序 {index + 1} · {label}" if index >= 0 else label)
+        route = route_by_name(mode)
+        label = route.display_label
+        title.set_label(f"{order}  {label}" if not self._list_view and index >= 0 else label)
+        order_label = self._route_orders[mode]
+        order_label.setText(order)
+        set_label_color(order_label, t.WARNING if index >= 0 else t.MUTED)
+        note = unavailable_note(mode, self.controller.selected_backend) or route.disabled_hint
+        title.setToolTip(note or (f"执行顺序 {index + 1} · {label}" if index >= 0 else label))
 
     def _reflow_routes(self) -> None:
         columns = 1 if self._list_view else self._route_columns

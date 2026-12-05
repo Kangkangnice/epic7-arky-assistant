@@ -138,6 +138,29 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     assert "社区签到" not in window.detail_body.text()
 
 
+def test_unavailable_selected_route_keeps_order_and_skip_reason(desktop_window):
+    from auto_game_unified.desktop.catalog import route_by_name, unavailable_note
+
+    window = desktop_window
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    window._group_checks["每日"].click()
+    skipped = [mode for mode in window.controller.selection if unavailable_note(mode, "pc")]
+    if not skipped:
+        pytest.skip("当前每日分组已全部通过 PC 验收")
+    for mode in skipped:
+        index = window.controller.selection.index(mode) + 1
+        marker = window._route_orders[mode]
+        assert marker.text() == f"{index:02}!"
+        assert "本次跳过" in marker.toolTip()
+        assert unavailable_note(mode, "pc") in marker.toolTip()
+        assert route_by_name(mode).count_text(window.controller.cycles[mode]) in marker.toolTip()
+    window.layout_button.click()
+    for mode in skipped:
+        assert "!" in window._route_tile_controls[mode][1].caption.text()
+    window.clear_plan_button.click()
+    assert all(window._route_orders[mode].text() == "—" for mode in skipped)
+
+
 def test_list_and_cards_use_the_same_parameter_cells_and_keep_plan_counts(desktop_window):
     from PySide6.QtWidgets import QApplication, QLabel
     from qfluentwidgets import SegmentedWidget
@@ -399,7 +422,7 @@ def test_result_rows_wrap_long_display_text(desktop_window):
     assert widget.visualItemRect(item).height() > widget.fontMetrics().height() * 2
 
 
-def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window):
+def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, monkeypatch):
     from PySide6.QtCore import QPoint, QRect
     from PySide6.QtWidgets import QApplication
 
@@ -417,6 +440,11 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window):
     assert all(panel.rect().contains(rect) for rect in rects)
     assert max(r.top() for r in rects) <= min(r.bottom() for r in rects)
     assert all(a.right() < b.left() for a, b in zip(rects, rects[1:], strict=False))
+    notifications = []
+    monkeypatch.setattr(window, "_notify", lambda *args: notifications.append(args))
+    window.hint_label.click()
+    assert "完整失败原因" in notifications[-1][2]
+    assert window.hint_label.toolTip() in notifications[-1][2]
 
 
 def test_tool_dialog_is_single_modeless_instance_and_cancels_pick_on_close(desktop_window, monkeypatch):

@@ -62,9 +62,10 @@ def test_task_page_shows_brand_art_and_every_route_icon(qt_app, tmp_path, monkey
         tabs.widget(grouped_routes()[0][0]).click()
         window._route_checks["arena"].click()
         window._route_checks["world_boss"].click()
-        assert window.plan_list.count() == 2
-        assert "竞技场" in window.plan_list.item(0).text()
-        assert "世界首领战" in window.plan_list.item(1).text()
+        assert window.selection_summary.text() == "已选 2 项"
+        assert tuple(window.controller.selection) == ("arena", "world_boss")
+        assert window._route_orders["arena"].text() == "01"
+        assert window._route_orders["world_boss"].text() == "02"
         desktop_nav = window.navigationInterface.widget("taskView")
         assert desktop_nav.mapTo(window, desktop_nav.rect().topLeft()).y() >= window.titleBar.height()
 

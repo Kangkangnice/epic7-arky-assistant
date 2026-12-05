@@ -74,6 +74,30 @@ def test_card_list_and_selection_filter_share_the_actual_run_plan(desktop_window
     assert window.controller.plan() == ()
 
 
+def test_selection_numbers_continue_across_groups(desktop_window):
+    """序号按 controller 的全局勾选顺序，切分组不重排、不回 01。"""
+    from auto_game_unified.desktop.catalog import grouped_routes
+
+    window = desktop_window
+    picked = []
+    for group, _routes in grouped_routes():
+        if len(picked) == 2:
+            break
+        window.route_tabs.widget(group).click()
+        for route in _routes:
+            box = window._route_checks[route.mode]
+            if box.isEnabled():
+                box.click()
+                picked.append(route.mode)
+                break
+    assert len(picked) == 2
+    assert tuple(window.controller.selection) == tuple(picked)
+    window.route_tabs.widget(grouped_routes()[0][0]).click()
+    for index, mode in enumerate(picked, start=1):
+        assert window._route_orders[mode].text() == f"{index:02d}"
+    assert window.selection_summary.text() == "已选 2 项"
+
+
 def test_task_list_is_default_and_keeps_the_settings_column_aligned(desktop_window):
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication, QLineEdit
@@ -371,35 +395,47 @@ def test_capture_v3_layout_evidence(desktop_window, tmp_path):
     output = Path(os.environ.get("ARKY_UI_SCREENSHOT_DIR") or str(tmp_path / "ui-v3"))
     output.mkdir(parents=True, exist_ok=True)
 
-    def capture(widget, name):
+    def capture(widget, name, expect=None):
         QApplication.processEvents()
         QTest.qWait(40)
         image = widget.grab()
         assert not image.isNull(), name
+        if expect is not None:
+            actual = (widget.width(), widget.height())
+            assert actual == expect, (
+                f"{name}: 证据名写 {expect[0]}x{expect[1]}，实际控件 {actual[0]}x{actual[1]}"
+            )
         assert image.save(str(output / f"{name}.png")), name
+
+    def size_exactly(width, height):
+        # resize()/setGeometry() 都被窗口管理钳回「屏幕 + 边框」（1600x1000 屏实测
+        # 变 1615x1015），文件名写 1920x1080 而实际不是；setFixedSize 才真正到位。
+        window.setFixedSize(width, height)
 
     window._route_checks["arena"].click()
     window._route_checks["shop_refresh"].click()
     window._route_checks["world_boss"].click()
     for width, height in ((860, 560), (1180, 800), (1920, 1080)):
-        window.resize(width, height)
+        size_exactly(width, height)
         for group, slug in (("每日", "daily"), ("按需", "ondemand"),
                             ("赛季", "season"), ("单独", "solo")):
             window.route_tabs.widget(group).click()
-            capture(window, f"task-{width}x{height}-{slug}")
+            capture(window, f"task-{width}x{height}-{slug}", (width, height))
         window.route_tabs.widget("每日").click()
         window._show_route_detail("shop_refresh")
-        capture(window, f"task-{width}x{height}-detail")
+        capture(window, f"task-{width}x{height}-detail", (width, height))
 
-    window.resize(1180, 800)
+    size_exactly(1180, 800)
     window.switchTo(window.log_page)
-    capture(window, "run-log")
+    capture(window, "run-log", (1180, 800))
     from PySide6.QtWidgets import QWidget
 
     tools_page = window.findChild(QWidget, "toolsView")
     assert tools_page is not None
     window.switchTo(tools_page)
-    capture(window, "tools")
+    capture(window, "tools", (1180, 800))
+    window.setMinimumSize(860, 560)
+    window.setMaximumSize(16777215, 16777215)
     window._open_autoclicker()
     dialog = window._autoclicker_dialog
     try:

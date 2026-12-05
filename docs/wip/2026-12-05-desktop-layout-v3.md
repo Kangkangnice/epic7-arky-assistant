@@ -3,7 +3,7 @@ route: 前端布局 V3
 status: in-progress
 owner: ChatGPT
 started: 2026-12-05
-next_step: 在 Windows 真机完成 Qt 截图与布局、操作安全回归后由维护者审核。
+next_step: 本机布局、DPI 与全量测试已复验；待维护者确认界面，并补冻结包与 Windows 交互证据。
 ---
 
 # 前端布局 V3 实施与验收
@@ -22,11 +22,11 @@ next_step: 在 Windows 真机完成 Qt 截图与布局、操作安全回归后�
 ## 验收
 860×560、1180×800、1920×1080；系统深/浅及 100/125/150% DPI。检查四组及筛选/卡片模式清单与底栏坐标不变、长环境状态单行且完整提示可见、版本通知、取消关机、所有控件完整无重叠。核对跨组顺序、清空、PC 隐藏社区、未选任务手动诊断、失败自动诊断、连点器单实例/关闭/取点及互斥。离屏测试不执行真实点击或关机。保留实际 Qt 截图，不以 AI 或示意图替代。项目全量测试、文档门禁与人工审核通过才合并。
 
-当前开发环境无法连接 git 克隆、没有 Qt，分支仅供候选验证，尚未完成本地检查或实机截图，不得合并或发布。
+候选代码已在 Windows 本机（Python 3.13、PySide6 6.12、QFluentWidgets 1.11）完成布局、DPI、截图与全量测试复验，结果见下文。冻结包与真实游戏交互仍未验证。
 
 ## 当前候选实施记录
 
-已在主题分支修改 app.py、autoclicker.py、现行设计规范及两份使用/排障指南，迁移旧布局断言并增加分组几何稳定、环境单行、工具弹窗生命周期和日志导出入口的回归。未运行本地 Qt 或仓库完整检查；提交用于草稿 PR 的 CI 验证，不能视为验收通过。Windows 截图需由本地 Agent 使用本分支真实程序提供；禁止使用生成式图片替代。合并前执行 tools/check.py 与 tools/doc_review.py，复核所有仍引用 plan_list / 旧导出入口的测试及文档；临时交接单在合并前删除。若发现最小窗口截断或 UI 状态不一致，先补回归再修正。
+已在主题分支修改 app.py、autoclicker.py、现行设计规范及两份使用/排障指南，迁移旧布局断言并增加分组几何稳定、环境单行、工具弹窗生命周期和日志导出入口的回归。合并前执行 tools/check.py 与 tools/doc_review.py，复核所有仍引用 plan_list / 旧导出入口的测试及文档；临时交接单在合并前删除。若发现最小窗口截断或 UI 状态不一致，先补回归再修正。
 
 ## 真实 Qt 截图复验
 
@@ -40,3 +40,16 @@ python -m pytest -q auto_game_unified/tests/test_v65_desktop_window.py::test_cap
 ```
 
 CI 离屏截图不能替代 Windows 交互、DPI 与实际冻结包检查；未取得截图前不得声称视觉验收通过。
+
+## 本机复验结果（2026-12-05）
+
+- 分支 `feat/desktop-layout-v3`，HEAD `de423dd`；原工作区未提交改动未受影响，复验在独立工作树进行。
+- 定向回归：`test_v65_desktop_window.py`、`test_ui_c1_rendering.py`、`test_autoclicker.py` 全通过，另有 1 项既有合法跳过。
+- 全量：`4098 passed, 62 skipped, 1335 subtests passed`，退出码 0；跳过项均为现场帧缺失、`story_star` 暂停等既有原因。
+- 静态：`ruff check` 全部通过，`mypy` 28 个源文件无问题，`compileall` 通过，`tools/check.py --plan --since origin/main` 正常输出影响面。
+- 几何：860×560、1180×800、1920×1080 下 `route_panel`、`detail_panel`、`task_actions_panel` 的 QRect 在四分组、任务详情、仅已选、卡片/列表切换之间完全一致，清单与说明等高（高度差 0）；任务行 36px、行距 4px 与规格一致。
+- DPI：100%、125%、150% 三套截图逐张人工查看，无文字截断、控件重叠、深蓝底黑字；应用固定 `Theme.DARK`，不随系统深浅主题切换。
+- 截图缺陷与修复：本机 1600×1000 屏上 `resize(1920,1080)` 被窗口管理钳到 1615×1015，导出文件名却写 1920x1080。改为 `setFixedSize` 并对每张图断言实际尺寸，现在 18 张证据依次为 860×560、1180×800、1920×1080（截图按 2 倍 DPI 保存）。
+- 其他修复：`tests/test_desktop_qt_arky.py` 仍断言已删除的 `plan_list`，迁移到 `controller.selection` 与序号列；补一条跨分组勾选序号不重置的回归。
+- 离屏平台（`QT_QPA_PLATFORM=offscreen`）在 Windows 下字体库为空，截图文字全部为方框；本机文字证据必须用原生平台采集，CI 工件只用于几何核对。
+- 未验证：冻结包实机启动、真实游戏点击、QQ 通知发送、关机路径、Windows 桌面交互。

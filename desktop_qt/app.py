@@ -550,11 +550,17 @@ class QtDesktopWindow(FluentWindow):
         heading.setContentsMargins(t.SPACE_MD, t.SPACE_XS, t.SPACE_MD, t.SPACE_XS)
         heading.addWidget(_icon_label("nav-tasks", self.task_banner, 24))
         title = TitleLabel("任务中心", self.task_banner)
-        title.setStyleSheet(f"color: {t.HEADING}; background-color: {t.DEEP}; padding: 4px;")
+        title.setStyleSheet(
+            f"color: {t.HEADING}; background-color: rgba(10, 26, 43, 150);"
+            " border-radius: 6px; padding: 3px 12px;"
+        )
         heading.addWidget(title)
         heading.addStretch(1)
         subtitle = CaptionLabel(brand.APP_SUBTITLE, self.task_banner)
-        subtitle.setStyleSheet(f"color: {t.INK}; background-color: {t.DEEP}; padding: 4px;")
+        subtitle.setStyleSheet(
+            f"color: {t.INK}; background-color: rgba(10, 26, 43, 150);"
+            " border-radius: 6px; padding: 3px 12px;"
+        )
         heading.addWidget(subtitle)
         outer.addWidget(self.task_banner)
         outer.addWidget(self._build_status_card())
@@ -688,8 +694,6 @@ class QtDesktopWindow(FluentWindow):
         layout.setSpacing(6)
         heading = QHBoxLayout()
         heading.addWidget(_panel_title("任务清单", page))
-        self.route_total = CaptionLabel("", page)
-        heading.addWidget(self.route_total)
         heading.addStretch()
         self.selection_summary = CaptionLabel("已选 0 项", page)
         heading.addWidget(self.selection_summary)
@@ -1035,10 +1039,13 @@ class QtDesktopWindow(FluentWindow):
         self.run_state_label = CaptionLabel("待执行", self)
         set_label_color(self.run_state_label, t.MUTED)
         followup.addWidget(self.run_state_label)
+        followup.addSpacing(t.SPACE_MD)
         # 「完成后关机」是本次运行之后做什么，和「开始任务」放在一起，
         # 点开始前一眼能看见；不放进上面的环境卡（那张卡说的是怎么连游戏）。
+        # 每组「文字在左、开关在右」并紧挨着；开关本身就是开/关状态，
+        # 不再显示 On/Off 文案，也避免两组之间被空档拉开距离。
         shutdown_row = QHBoxLayout()
-        shutdown_row.setSpacing(5)
+        shutdown_row.setSpacing(6)
         self.shutdown_switch = SwitchButton(self)
         self.shutdown_switch.setOnText("")
         self.shutdown_switch.setOffText("")
@@ -1050,25 +1057,30 @@ class QtDesktopWindow(FluentWindow):
             "主动执行「安全停止」时不触发。"
         )
         self.shutdown_switch.checkedChanged.connect(self._on_shutdown_toggled)
-        shutdown_row.addWidget(self.shutdown_switch)
         shutdown_row.addWidget(BodyLabel("完成后关机", self))
+        shutdown_row.addWidget(self.shutdown_switch)
+        followup.addLayout(shutdown_row)
+        followup.addSpacing(t.SPACE_LG)
         # 「游戏提醒」贴在底部这一行（用户 2026-11-30 要求）：开关后面只跟一句
         # 「支线 13天12时 · 月光有免费次数」，支线到期或免费次数用完时加粗高亮。
-        shutdown_row.addSpacing(14)
+        reminder_row = QHBoxLayout()
+        reminder_row.setSpacing(6)
         self.reminder_switch = SwitchButton(self)
+        self.reminder_switch.setOnText("")
+        self.reminder_switch.setOffText("")
         self.reminder_switch.setAccessibleName("游戏提醒开关")
         self.reminder_switch.setToolTip(
             "开启后，任务结束会读取支线倒计时与月光剧场免费次数；"
             "同一账号 24 小时内只读取一次。关闭后整轮不再为此进入游戏。"
         )
         self.reminder_switch.checkedChanged.connect(self._on_reminder_toggled)
-        shutdown_row.addWidget(self.reminder_switch)
-        shutdown_row.addWidget(BodyLabel("提醒", self))
+        reminder_row.addWidget(BodyLabel("提醒", self))
+        reminder_row.addWidget(self.reminder_switch)
         self.reminder_label = _ReminderLabel(self)
         self.reminder_label.setAccessibleName("游戏提醒内容")
-        shutdown_row.addWidget(self.reminder_label)
-        self.reminder_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        followup.addLayout(shutdown_row, 1)
+        reminder_row.addWidget(self.reminder_label)
+        followup.addLayout(reminder_row)
+        followup.addStretch(1)
         bar.addLayout(followup, 0, 0, 1, 2)
         bar.setColumnStretch(0, 1)
         buttons_widget = QWidget(self)
@@ -1391,16 +1403,6 @@ class QtDesktopWindow(FluentWindow):
             ("素材声明", "/blob/main/NOTICE.md"),
             ("隐私与安全", "/blob/main/SECURITY.md"),
         )))
-        art_credit = CaptionLabel(
-            '亚卡属于《第七史诗》。素材参考'
-            '<a style="color:#a6d9ff" href="https://www.bilibili.com/video/BV1WT421e7xG/">官方周年短片</a>和'
-            '<a style="color:#a6d9ff" href="https://czn.gg/event-notice-on-the-chaos-zero-nightmare-x-epic-seven-collaboration-event/">'
-            '联动贴纸</a>。本助手由社区维护。',
-            project,
-        )
-        art_credit.setWordWrap(True)
-        art_credit.setOpenExternalLinks(True)
-        project_layout.addWidget(art_credit)
         row = QHBoxLayout()
         self.consent_button = PushButton("重新查看使用须知", page)
         self.consent_button.clicked.connect(self._show_consent)
@@ -1445,7 +1447,6 @@ class QtDesktopWindow(FluentWindow):
             for mode, box in self._route_checks.items():
                 self._set_route_order(mode)
                 box.setChecked(mode in selection)
-            total = 0
             for group, box in self._group_checks.items():
                 routes = routes_in_group(group, backend)
                 # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选。
@@ -1455,8 +1456,6 @@ class QtDesktopWindow(FluentWindow):
                     f"{group} {selected}/{len(selectable)}"
                 )
                 box.setChecked(bool(selectable) and selected == len(selectable))
-                total += len(routes)
-            self.route_total.setText(f"· {total} 条")
             for mode, spin in self._route_spins.items():
                 spin.setValue(self.controller.cycles[mode])
             target = self.backend_combo.findData(backend)
@@ -1509,7 +1508,7 @@ class QtDesktopWindow(FluentWindow):
             spin.setEnabled(editable and route_by_name(mode).selectable)
         for mode, button in self._route_option_buttons.items():
             button.setEnabled(editable and route_by_name(mode).selectable)
-        self.run_state_label.setText("进行中" if running else "待执行")
+        self.run_state_label.setText(f"状态：{'进行中' if running else '待执行'}")
         self.run_state_label.setToolTip("按勾选顺序执行")
         set_label_color(self.run_state_label, t.INFO if running else t.MUTED)
 

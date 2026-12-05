@@ -3,7 +3,7 @@ route: 前端布局 V3
 status: in-progress
 owner: ChatGPT
 started: 2026-12-05
-next_step: 本机布局、DPI 与全量测试已复验；待维护者确认界面，并补冻结包与 Windows 交互证据。
+next_step: 已按维护者确认并入 main；界面后续调整从 main 新开分支，冻结包与实机交互证据另行补。
 ---
 
 # 前端布局 V3 实施与验收

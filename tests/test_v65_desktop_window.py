@@ -62,9 +62,9 @@ def test_card_list_and_selection_filter_share_the_actual_run_plan(desktop_window
     window._route_checks["arena"].click()
     window._route_checks["world_boss"].click()
     assert window.selection_summary.text() == "已选 2 项"
-    assert window.controller.selection == ["arena", "world_boss"] or tuple(window.controller.selection) == ("arena", "world_boss")
-    assert window._route_tile_controls["arena"][1].caption.text().startswith("01  ")
-    assert window._route_tile_controls["world_boss"][1].caption.text().startswith("02  ")
+    assert tuple(window.controller.selection) == ("arena", "world_boss")
+    assert window._route_orders["arena"].text() == "01"
+    assert window._route_orders["world_boss"].text() == "02"
     window.layout_button.click()
     window.only_selected.click()
     assert window._route_tiles["arena"].isVisible()
@@ -160,7 +160,7 @@ def test_list_and_cards_use_the_same_parameter_cells_and_keep_plan_counts(deskto
     plan = window.controller.plan()
     assert [route_by_name(mode).count_text(count) for mode, count in plan] == ["固定 2 次", "只扫不刷新", "自动跑完"]
     for index, (mode, _) in enumerate(plan, 1):
-        assert window._route_tile_controls[mode][1].caption.text().startswith(f"{index:02}  ")
+        assert window._route_orders[mode].text() == f"{index:02}"
     assert window.selection_summary.text() == "已选 3 项"
     assert tuple(window.controller.plan())[:2] == (("world_boss", 2), ("shop_refresh", 0))
     assert "side_story" not in window._route_spins
@@ -300,6 +300,7 @@ def test_task_actions_fit_the_compact_window_after_one_resize(desktop_window):
     assert window.task_banner.isVisible()
     assert window.task_banner.height() == 56
     assert window.environment_panel.height() == 44
+    assert window.task_actions_panel.height() == 76
     assert window.start_button.mapTo(window, window.start_button.rect().bottomRight()).y() < 560
 
 
@@ -324,8 +325,8 @@ def test_group_changes_do_not_move_the_task_panels_or_footer(desktop_window, siz
         assert [bounds(widget) for widget in panels] == expected
     window._route_checks["activity_story"].click()
     QApplication.processEvents()
-    assert window.controller.selection == ["activity_story"] or tuple(window.controller.selection) == ("activity_story",)
-    assert window._route_tile_controls["activity_story"][1].caption.text().startswith("01  ")
+    assert tuple(window.controller.selection) == ("activity_story",)
+    assert window._route_orders["activity_story"].text() == "01"
     assert [bounds(widget) for widget in panels] == expected
     window.only_selected.click()
     QApplication.processEvents()

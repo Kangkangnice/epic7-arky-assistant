@@ -114,7 +114,6 @@ from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
 from auto_game_unified.desktop_qt.qqbot_dialog import QQNotifyDialog
 from auto_game_unified.games.epic7.route_options import options_for
-from auto_game_unified.desktop_qt.autoclicker import AutoClickerPage
 from auto_game_unified.desktop_qt.floating import FloatingRunner
 from auto_game_unified.desktop_qt.onboarding import prompt_consent
 from auto_game_unified.desktop_qt.style import (
@@ -544,27 +543,28 @@ class QtDesktopWindow(FluentWindow):
         outer.setContentsMargins(17, 4, 17, 14)
         outer.setSpacing(8)
 
-        heading = QHBoxLayout()
-        heading.addWidget(_icon_label("nav-tasks", page, 24))
-        heading.addWidget(TitleLabel("任务中心", page))
-        heading.addStretch(1)
-        heading.addWidget(CaptionLabel(brand.APP_SUBTITLE, page))
-        outer.addLayout(heading)
         self.task_banner = PixelBackground("banner", page)
-        self.task_banner.setFixedHeight(78)
+        self.task_banner.setFixedHeight(56)
+        heading = QHBoxLayout(self.task_banner)
+        heading.setContentsMargins(t.SPACE_MD, t.SPACE_XS, t.SPACE_MD, t.SPACE_XS)
+        heading.addWidget(_icon_label("nav-tasks", self.task_banner, 24))
+        title = TitleLabel("任务中心", self.task_banner)
+        title.setStyleSheet(f"color: {t.HEADING}; background-color: {t.DEEP}; padding: 4px;")
+        heading.addWidget(title)
+        heading.addStretch(1)
+        subtitle = CaptionLabel(brand.APP_SUBTITLE, self.task_banner)
+        subtitle.setStyleSheet(f"color: {t.INK}; background-color: {t.DEEP}; padding: 4px;")
+        heading.addWidget(subtitle)
         outer.addWidget(self.task_banner)
         outer.addWidget(self._build_status_card())
         middle = QHBoxLayout()
-        middle.setSpacing(12)
-        middle.addWidget(self._build_route_scroll(), 5)
-        side = QVBoxLayout()
-        side.setSpacing(10)
-        self.plan_card = self._build_plan_card()
-        self.plan_card.setMinimumHeight(146)
-        self.plan_card.setMaximumHeight(224)
-        side.addWidget(self.plan_card, 1)
-        side.addWidget(self._build_detail_card(), 2)
-        middle.addLayout(side, 3)
+        middle.setSpacing(t.SPACE_MD)
+        self.route_panel = self._build_route_scroll()
+        self.detail_panel = self._build_detail_card()
+        for panel in (self.route_panel, self.detail_panel):
+            panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        middle.addWidget(self.route_panel, 5)
+        middle.addWidget(self.detail_panel, 3)
         outer.addLayout(middle, 1)
         actions = PixelPanel(page)
         actions.setLayout(self._build_action_bar())
@@ -573,47 +573,36 @@ class QtDesktopWindow(FluentWindow):
 
     def _build_status_card(self) -> PixelPanel:
         card = PixelPanel(self)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 9, 12, 9)
-        layout.setSpacing(4)
-        title_row = QHBoxLayout()
-        title_row.addWidget(_icon_label("monitor", card, 18))
-        title_row.addWidget(_panel_title("运行环境", card))
-        title_row.addSpacing(6)
-        title_row.addWidget(BodyLabel("游戏窗口", card))
+        self.environment_panel = card
+        card.setFixedHeight(44)
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(t.SPACE_MD, 4, t.SPACE_MD, 4)
+        layout.setSpacing(t.SPACE_SM)
+        layout.addWidget(_panel_title("运行环境", card))
         self.backend_combo = ComboBox(card)
         self.backend_combo.setAccessibleName("游戏窗口")
         for backend in visible_backends():
             self.backend_combo.addItem(BACKEND_LABELS[backend], userData=backend)
         self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
-        title_row.addWidget(self.backend_combo)
-
-        title_row.addStretch(1)
+        layout.addWidget(self.backend_combo)
+        self.status_icon = _icon_label("pending", card, 16)
+        self.status_label = BodyLabel("等待环境检测", card)
+        self.status_label.setWordWrap(False)
+        self.status_label.setMinimumWidth(0)
+        self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.status_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.status_icon)
+        layout.addWidget(self.status_label, 1)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
-        title_row.addWidget(self.check_button)
-        layout.addLayout(title_row)
-        # 状态单独一行：和「游戏窗口」挤在同一行时，「正在检测游戏环境……」会被压成两行。
-        status_row = QHBoxLayout()
-        status_row.setSpacing(6)
-        self.status_icon = _icon_label("pending", card, 16)
-        status_row.addWidget(self.status_icon)
-        self.status_label = BodyLabel("等待环境检测", card)
-        self.status_label.setWordWrap(True)
-        self.status_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        status_row.addWidget(self.status_label, 1)
-        layout.addLayout(status_row)
-        self.hint_label = CaptionLabel("", card)
-        self.hint_label.setWordWrap(True)
+        layout.addWidget(self.check_button)
+        self.hint_label = PushButton("ⓘ", card)
+        self.hint_label.setAccessibleName("运行环境提示")
+        self.hint_label.setFixedWidth(30)
+        self.hint_label.clicked.connect(
+            lambda: self._notify("info", "运行环境提示", self.hint_label.toolTip())
+        )
         layout.addWidget(self.hint_label)
-        # 「发现新版本」那一行。默认收起（hidden），有新版才露面。
-        # 用自带链接的 QLabel：点了交给系统浏览器，**不下载、不替换任何文件**。
-        self.update_label = CaptionLabel("", card)
-        self.update_label.setWordWrap(True)
-        self.update_label.setOpenExternalLinks(True)
-        self.update_label.setVisible(False)
-        layout.addWidget(self.update_label)
-
         return card
 
     def _on_reminder_toggled(self, checked: bool) -> None:
@@ -688,17 +677,25 @@ class QtDesktopWindow(FluentWindow):
         heading = QHBoxLayout()
         heading.addWidget(_panel_title("任务清单", page))
         self.route_total = CaptionLabel("", page)
-        heading.addWidget(self.route_total)
+        self.route_total.hide()
         heading.addStretch()
+        self.selection_summary = CaptionLabel("已选 0 项", page)
+        heading.addWidget(self.selection_summary)
+        self.clear_plan_button = PushButton("清空", page)
+        self.clear_plan_button.clicked.connect(self._clear_plan)
+        heading.addWidget(self.clear_plan_button)
         self.only_selected = CheckBox("仅已选", page)
         self.only_selected.toggled.connect(self._reflow_routes)
-        heading.addWidget(self.only_selected)
+        filters = QHBoxLayout()
+        filters.addWidget(self.only_selected)
+        filters.addStretch(1)
         self.layout_button = PushButton("卡片视图", page)
         self.layout_button.setCheckable(True)
         self.layout_button.setChecked(True)
         self.layout_button.toggled.connect(self._set_route_view)
-        heading.addWidget(self.layout_button)
+        filters.addWidget(self.layout_button)
         layout.addLayout(heading)
+        layout.addLayout(filters)
 
         tabs = self.route_tabs = SegmentedWidget(page)
         tabs.hBoxLayout.setSpacing(4)
@@ -723,6 +720,7 @@ class QtDesktopWindow(FluentWindow):
             group_layout.addLayout(group_header)
             scroll = QScrollArea(group_page)
             scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             scroll.setFrameShape(QFrame.NoFrame)
             holder = QWidget(scroll)
             column = QVBoxLayout(holder)
@@ -914,7 +912,8 @@ class QtDesktopWindow(FluentWindow):
         order = f"{index + 1:02}" if index >= 0 else "—"
         title = self._route_tile_controls[mode][1]
         label = route_by_name(mode).display_label
-        title.set_label(f"{order}  {label}" if not self._list_view and index >= 0 else label)
+        title.set_label(f"{order}  {label}" if index >= 0 else label)
+        title.setToolTip(f"执行顺序 {index + 1} · {label}" if index >= 0 else label)
 
     def _reflow_routes(self) -> None:
         columns = 1 if self._list_view else self._route_columns
@@ -940,44 +939,6 @@ class QtDesktopWindow(FluentWindow):
                     card.set_tone(tone)
                     grid.addWidget(card, *divmod(index, columns))
                     index += 1
-
-    def _build_plan_card(self) -> PixelPanel:
-        card = PixelPanel(self)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(11, 8, 11, 8)
-        title = QHBoxLayout()
-        title.addWidget(_icon_label("nav-logs", card, 15))
-        title.addWidget(_panel_title("本次执行计划", card), 1)
-        self.clear_plan_button = PushButton("清空", card)
-        self.clear_plan_button.clicked.connect(self._clear_plan)
-        title.addWidget(self.clear_plan_button)
-        layout.addLayout(title)
-        self.selection_summary = CaptionLabel("", card)
-        self.selection_summary.setWordWrap(True)
-        layout.addWidget(self.selection_summary)
-        self.plan_list = self._list_widget(card)
-        plan_font = self.plan_list.font()
-        plan_font.setPixelSize(13)
-        self.plan_list.setFont(plan_font)
-        # 窄窗口（860x560）下侧栏会被压到只剩一条缝，至少保证一行计划完整可见；
-        # 更长的计划交给列表自己的滚动条，不把最后一行裁成半个字。
-        self.plan_list.setMinimumHeight(60)
-        self.plan_list.itemClicked.connect(lambda item: self._show_route_detail(item.data(Qt.UserRole)))
-        layout.addWidget(self.plan_list, 1)
-        self.plan_empty = QWidget(card)
-        empty = QHBoxLayout(self.plan_empty)
-        empty.setContentsMargins(0, 0, 0, 0)
-        empty.setSpacing(8)
-        empty.addStretch()
-        self.plan_empty_art = ArkyMascot(self.plan_empty, height=56, pose="waiting")
-        self.plan_empty_art.setFixedWidth(56)
-        empty.addWidget(self.plan_empty_art)
-        hint = CaptionLabel("从左侧勾选任务", self.plan_empty)
-        hint.setAlignment(Qt.AlignCenter)
-        empty.addWidget(hint)
-        empty.addStretch()
-        layout.addWidget(self.plan_empty, 1)
-        return card
 
     @staticmethod
     def _list_widget(parent: QWidget) -> QListWidget:
@@ -1034,7 +995,7 @@ class QtDesktopWindow(FluentWindow):
         bar = QGridLayout()
         bar.setContentsMargins(t.SPACE_MD, t.SPACE_SM, t.SPACE_MD, t.SPACE_SM)
         bar.setSpacing(t.SPACE_SM)
-        followup = QVBoxLayout()
+        followup = QHBoxLayout()
         followup.setSpacing(t.SPACE_XS)
         self.run_state_label = CaptionLabel("待执行", self)
         set_label_color(self.run_state_label, t.MUTED)
@@ -1071,9 +1032,9 @@ class QtDesktopWindow(FluentWindow):
         self.reminder_label = _ReminderLabel(self)
         self.reminder_label.setAccessibleName("游戏提醒内容")
         shutdown_row.addWidget(self.reminder_label)
-        shutdown_row.addStretch()
-        followup.addLayout(shutdown_row)
-        bar.addLayout(followup, 0, 0)
+        self.reminder_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        followup.addLayout(shutdown_row, 1)
+        bar.addLayout(followup, 0, 0, 1, 2)
         bar.setColumnStretch(0, 1)
         buttons_widget = QWidget(self)
         buttons = QHBoxLayout(buttons_widget)
@@ -1090,9 +1051,10 @@ class QtDesktopWindow(FluentWindow):
         self.qqbot_button.setAccessibleName("QQ 通知设置")
         self.qqbot_button.clicked.connect(self._on_qqbot_clicked)
         buttons.addWidget(self.qqbot_button)
-        self.export_button = PushButton(brand.icon("export"), "导出诊断包", self)
-        self.export_button.clicked.connect(self._on_export_clicked)
-        buttons.addWidget(self.export_button)
+        self.update_label = CaptionLabel("", buttons_widget)
+        self.update_label.setOpenExternalLinks(True)
+        self.update_label.hide()
+        buttons.insertWidget(0, self.update_label)
         self.stop_button = PushButton(brand.icon("stop"), "安全停止", self)
         self.stop_button.setProperty("pixelRole", "danger")
         self.stop_button.clicked.connect(self._on_stop_clicked)
@@ -1100,32 +1062,8 @@ class QtDesktopWindow(FluentWindow):
         self.start_button = PrimaryPushButton(brand.icon("play"), "开始任务", self)
         self.start_button.clicked.connect(self._on_start_clicked)
         buttons.addWidget(self.start_button)
-        self._action_grid = bar
-        self._action_buttons = buttons_widget
-        self._action_followup = followup
-        self._action_compact = None
-        self._reflow_action_bar()
+        bar.addWidget(buttons_widget, 1, 0, 1, 2)
         return bar
-
-    def _reflow_action_bar(self) -> None:
-        # Reserve space for the hidden-by-default cancel-shutdown button too.
-        # Size is computed from current controls; do not hide safety actions.
-        margins = self._action_grid.contentsMargins()
-        needed = (self._action_followup.minimumSize().width()
-                  + self._action_buttons.minimumSizeHint().width()
-                  + self.cancel_shutdown_button.sizeHint().width()
-                  + 3 * t.SPACE_SM + margins.left() + margins.right())
-        # Navigation and page padding use at most 164 + 2*17 logical px.
-        compact = self.width() - 198 < max(needed, 940)
-        if self._action_compact == compact:
-            return
-        if self._action_compact is not None:
-            self._action_grid.removeWidget(self._action_buttons)
-        self._action_compact = compact
-        if compact:
-            self._action_grid.addWidget(self._action_buttons, 1, 0, 1, 2)
-        else:
-            self._action_grid.addWidget(self._action_buttons, 0, 1)
 
     def _build_log_page(self) -> None:
         page = QWidget(self)
@@ -1141,6 +1079,9 @@ class QtDesktopWindow(FluentWindow):
         self.log_cancel_shutdown_button.clicked.connect(self._on_cancel_shutdown_clicked)
         self.log_cancel_shutdown_button.hide()
         heading.addWidget(self.log_cancel_shutdown_button)
+        self.export_button = PushButton(brand.icon("export"), "导出诊断包", page)
+        self.export_button.clicked.connect(self._on_export_clicked)
+        heading.addWidget(self.export_button)
         self.floating_button = PushButton(brand.icon("collapse"), "缩为浮窗", page)
         self.floating_button.clicked.connect(self._enter_floating_mode_again)
         heading.addWidget(self.floating_button)
@@ -1291,13 +1232,41 @@ class QtDesktopWindow(FluentWindow):
         位置就是导航栏第三项（``关于`` 在 BOTTOM，不算主功能）——
         用户 2026-11-09 要求「放最后」，即「运行日志」之后。
         """
-        page = AutoClickerPage(
-            clicker=self.autoclicker,
-            busy_reason=self._autoclick_block_reason,
-            parent=self,
-        )
+        page = QWidget(self)
         page.setObjectName("toolsView")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(t.SPACE_LG, t.SPACE_MD, t.SPACE_LG, t.SPACE_MD)
+        layout.setSpacing(t.SPACE_MD)
+        layout.addWidget(TitleLabel("实用工具", page))
+        grid = QGridLayout()
+        grid.setSpacing(t.SPACE_MD)
+        card = PixelPanel(page)
+        card.setFixedHeight(112)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(t.SPACE_MD, t.SPACE_MD, t.SPACE_MD, t.SPACE_MD)
+        launch = PushButton(brand.icon("crosshair"), "固定点连点器", card)
+        launch.clicked.connect(self._open_autoclicker)
+        card_layout.addWidget(launch)
+        description = CaptionLabel("指定屏幕坐标与间隔，持续点击。", card)
+        description.setWordWrap(True)
+        card_layout.addWidget(description)
+        grid.addWidget(card, 0, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
+        layout.addStretch(1)
+        self._autoclicker_dialog = None
         self.addSubInterface(page, brand.icon("nav-tools"), "实用工具", isTransparent=True)
+
+    def _open_autoclicker(self) -> None:
+        if self._autoclicker_dialog is None:
+            from auto_game_unified.desktop_qt.autoclicker import AutoClickerDialog
+            self._autoclicker_dialog = AutoClickerDialog(
+                clicker=self.autoclicker, busy_reason=self._autoclick_block_reason, parent=self,
+            )
+        self._autoclicker_dialog.show()
+        self._autoclicker_dialog.raise_()
+        self._autoclicker_dialog.activateWindow()
 
     def _autoclick_block_reason(self) -> str | None:
         """现在能不能开连点器：不能就返回一句人话，能就返回 ``None``。
@@ -1458,7 +1427,7 @@ class QtDesktopWindow(FluentWindow):
             target = self.backend_combo.findData(backend)
             if target >= 0:
                 self.backend_combo.setCurrentIndex(target)
-            self.hint_label.setText(STARTUP_HINTS.get(backend, ""))
+            self.hint_label.setToolTip(STARTUP_HINTS.get(backend, ""))
             if self._detail_usage:
                 self._show_usage_detail()
             elif self._detail_mode is not None:
@@ -1518,19 +1487,10 @@ class QtDesktopWindow(FluentWindow):
             runnable, skipped = self.controller.resolve_plan() if plan else ((), ())
         except RuntimeError:
             runnable, skipped = (), tuple(mode for mode, _ in plan)
-        self.selection_summary.setText(
+        self.selection_summary.setText(f"已选 {len(plan)} 项" + (f" · 跳过 {len(skipped)}" if skipped else ""))
+        self.selection_summary.setToolTip(
             f"已选 {len(plan)} 项 · 可执行 {len(runnable)} · 跳过 {len(skipped)}"
         )
-        self.plan_list.clear()
-        for index, (mode, count) in enumerate(plan, 1):
-            route = route_by_name(mode)
-            ending = "跳过" if mode in skipped else route.count_text(count)
-            item = QListWidgetItem(brand.icon(mode), f"{index}. {route.display_label}  {ending}")
-            item.setData(Qt.UserRole, mode)
-            item.setToolTip(unavailable_note(mode, self.controller.selected_backend) or item.text())
-            self.plan_list.addItem(item)
-        self.plan_list.setVisible(bool(plan))
-        self.plan_empty.setVisible(not plan)
 
     def _clear_plan(self) -> None:
         if self.worker.running or self._checking:
@@ -1733,10 +1693,8 @@ class QtDesktopWindow(FluentWindow):
         if info is None:
             return
         self._update_info = info
-        self.update_label.setText(
-            f'发现新版本 {info.latest}（当前 {info.current}），'
-            f'<a href="{info.url}">查看更新说明</a>'
-        )
+        self.update_label.setText(f'<a href="{info.url}">发现新版 {info.latest}</a>')
+        self.update_label.setToolTip(f"当前 {info.current}，点击查看更新说明")
         self.update_label.setVisible(True)
         self._append_log(f"发现新版本 {info.latest}（当前 {info.current}）：{info.url}")
 
@@ -1862,7 +1820,7 @@ class QtDesktopWindow(FluentWindow):
             brand.icon_pixmap(icon, 16, device_pixel_ratio=self.status_icon.devicePixelRatioF())
         )
         self.status_label.setText(text)
-        self.status_label.setToolTip(hint)
+        self.status_label.setToolTip(hint or text)
 
     def _on_start_clicked(self) -> None:
         if self._checking or self.worker.running:
@@ -2495,8 +2453,6 @@ class QtDesktopWindow(FluentWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if hasattr(self, "_action_grid"):
-            self._reflow_action_bar()
         if not getattr(self, "_route_grids", None):
             return
         compact = self.width() <= 1000
@@ -2515,13 +2471,9 @@ class QtDesktopWindow(FluentWindow):
             item.itemWidget.setFixedSize(nav_width - 22, 43)
         short = self.height() <= 720
         margin = 11 if compact else 17
-        if hasattr(self, "task_banner"):
-            # 横幅始终保留；只有窗口足够高、路线列表不会被挤出可视区时才用大图。
-            self.task_banner.setFixedHeight(132 if self.height() >= 1000 else 78)
-        if hasattr(self, "plan_empty_art"):
+        if hasattr(self, "detail_art"):
             for layout in (self.task_content_layout, self.logs_content_layout, self.about_content_layout):
-                layout.setContentsMargins(margin, 11 if short else 15, margin, 11 if short else 14)
-            self.plan_empty_art.setFixedSize(41 if short else 56, 41 if short else 56)
+                layout.setContentsMargins(margin, 8, margin, 12)
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
             self.sidebar_mascot.setFixedHeight(74 if short else 94)
             self.sidebar_landscape.setFixedHeight(70 if short else 94)
@@ -2569,6 +2521,8 @@ class QtDesktopWindow(FluentWindow):
         # 关窗口必须先把连点线程停掉：它是 daemon，进程退出时也会消失，
         # 但「点完 Close 到进程真正退出」之间还有几百毫秒，这期间鼠标不该还在点。
         self.autoclicker.stop()
+        if self._autoclicker_dialog is not None:
+            self._autoclicker_dialog.close()
         if self.worker.running:
             # 当前任务继续运行，关闭主窗口时保留停止入口。
             event.ignore()

@@ -55,6 +55,10 @@ jobs:
               window._show_route_detail("shop_refresh")
               capture("app-preview.png")
               window._enter_floating_mode((("arena", "竞技场"), ("world_boss", "世界首领战")))
+              window.floating.note_line("每日任务进度：arena success")
+              window.floating.note_line("每日任务进度：world_boss success")
+              window.floating.finish(0)
+              assert window.floating.progress.processed_count == 2
               window._show_run_result(
                   "2026-12-06 10:00",
                   "竞技场 ✓ / 世界首领战 ✓",
@@ -63,6 +67,8 @@ jobs:
               )
               window.switchTo(window.log_page)
               window.show()
+              assert not window.run_progress_bar.isVisible()
+              assert "2 / 2" in window.result_count.text()
               capture("run-results.png")
           '@ | Set-Content -Encoding utf8 auto_game_unified/tests/test_readme_capture_tmp.py
           python -m pytest -q auto_game_unified/tests/test_readme_capture_tmp.py

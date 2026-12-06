@@ -263,6 +263,24 @@ class RouteSpecialCaseTests(unittest.TestCase):
             ),
         )
 
+    def test_repeated_scans_reuse_cached_ast(self):
+        """同一份源码只解析一次：这两个扫描器每次路线运行都会触发。"""
+        from unittest import mock
+
+        rm._SOURCE_AST_CACHE.clear()
+        calls: list[str] = []
+        original = ast.parse
+
+        def counting(source, *args, **kwargs):
+            calls.append(source)
+            return original(source, *args, **kwargs)
+
+        with mock.patch.object(ast, "parse", counting):
+            rm._fixed_cycles_from_source(rm._MAIN_PATH, rm._MAIN_ARG_ATTR)
+            rm._fixed_cycles_from_source(rm._MAIN_PATH, rm._MAIN_ARG_ATTR)
+            rm._route_special_cases_from_source(rm._MAIN_PATH)
+        self.assertEqual(len(calls), 1, "同一文件第二次扫描不应重新解析")
+
 
 class WiringTests(unittest.TestCase):
     """自查必须真的被生产代码调用，不能只在测试里跑。"""

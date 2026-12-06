@@ -12,10 +12,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
-from auto_game_unified.tools.check_route_acceptance import _route_present, main
+from auto_game_unified.tools.check_route_acceptance import _COLLECTION_CACHE, _route_present, main
 
 REVISION = "a" * 40
 ROUTE = "craft_equipment"
@@ -35,6 +37,33 @@ REPLAY_TESTS = {
 OK_TERMINAL = "模式=craft_equipment 收尾=已回到首页 状态=可以衔接下一个任务"
 FAILED_TERMINAL = "模式=craft_equipment 收尾=回首页失败 原因=连按 2 次 ESC 页面都没有变化（停在页面=craft_home）"
 MANUAL_STOP = "用户按下 P，正在中断自动化"
+
+
+def _suite_collected_nodes(session: pytest.Session) -> dict[Path, set[str]]:
+    config = session.config
+    tests = Path(__file__).resolve().parent
+    if len(config.args) != 1 or (config.invocation_params.dir / config.args[0]).resolve() != tests:
+        return {}
+    if any(config.getoption(option, default=False) for option in (
+        "keyword", "markexpr", "deselect", "lf", "stepwise",
+    )):
+        return {}
+
+    nodes: dict[Path, set[str]] = {}
+    for item in session.items:
+        path = item.path
+        if path.is_relative_to(tests):
+            relative = path.relative_to(tests.parent).as_posix()
+            name = item.nodeid.partition("::")[2]
+            nodes.setdefault(path, set()).add(f"{relative}::{name}")
+    return nodes
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _reuse_suite_collection(request):
+    # 只在本组复用本轮完整收集的真实节点。单文件运行与独立验收命令走原收集器。
+    with patch.dict(_COLLECTION_CACHE, _suite_collected_nodes(request.session)):
+        yield
 
 
 def _stamp(moment: datetime) -> str:
@@ -200,6 +229,27 @@ def test_complete_evidence_passes(evidence: Path, capsys):
     assert "业务闭环 10/10" in out
     assert "预期安全停止 1" in out
     assert "台账通过，待独立复核" in out
+
+
+def test_full_collection_index_preserves_exact_node_ids():
+    root = Path(__file__).resolve().parent
+    path = root / "test_route_acceptance.py"
+    item = SimpleNamespace(
+        path=path, nodeid="auto_game_unified/tests/test_route_acceptance.py::Class::test_case[pc]"
+    )
+    config = Mock(args=[str(root)])
+    config.invocation_params.dir = root.parent
+    config.getoption.return_value = False
+    session = SimpleNamespace(config=config, items=[item])
+
+    assert _suite_collected_nodes(session) == {
+        path: {"tests/test_route_acceptance.py::Class::test_case[pc]"}
+    }
+    config.args = [str(path)]
+    assert _suite_collected_nodes(session) == {}
+    config.args = [str(root)]
+    config.getoption.side_effect = lambda name, default=False: name == "keyword"
+    assert _suite_collected_nodes(session) == {}
 
 
 def test_two_independent_starts_in_one_log_are_accepted(evidence: Path):

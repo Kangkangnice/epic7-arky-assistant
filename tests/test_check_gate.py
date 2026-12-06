@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import tempfile
 import unittest
@@ -461,7 +462,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
     接住 ``subprocess.Popen``。
     """
 
-    def _run_gate(self, argv, *, returncode=0, stdout="", peak_mb=0):
+    def _run_gate(self, argv, *, returncode=0, stdout="", peak_mb=100):
         """跑一次 ``main()``，返回 (退出码, 每次启动的命令, `_run_parallel` 替身)。"""
 
         started: list[list[str]] = []
@@ -480,13 +481,30 @@ class SingleProcessFullRunTests(unittest.TestCase):
 
         def fake_popen(command, **kwargs):
             started.append(list(command))
+            if command[-1] == f"{check_module.PACKAGE}/tests":
+                self.assertFalse("PYTEST_ADDOPTS" in kwargs["env"])
+                self.assertEqual("1", kwargs["env"].get("OPENBLAS_NUM_THREADS"))
+                self.assertEqual("1", kwargs["env"].get("OMP_NUM_THREADS"))
             sink = kwargs.get("stdout")
             if sink is not None and stdout:
                 sink.write(stdout)
+            metrics_path = kwargs["env"].get("EPIC7_PYTEST_METRICS")
+            if metrics_path and peak_mb is not None:
+                report = Path(metrics_path)
+                self.assertEqual(report.parent, basetemp)
+                report.parent.mkdir()
+                report.write_text(json.dumps({
+                    "pid": 4243,
+                    "peak_wset_bytes": int(peak_mb * 1024**2),
+                    "peak_commit_bytes": 0,
+                    "page_faults": 0,
+                    "cpu_seconds": 0.0,
+                }), encoding="utf-8")
             return FakeProcess(command)
 
         basetemp = Path(tempfile.mkdtemp(prefix="check-gate-")) / "_basetemp_0"
         with (
+            mock.patch.object(check_module.sys, "platform", "win32"),
             mock.patch.object(check_module.sys, "argv", argv),
             mock.patch.object(check_module, "run", return_value=0),
             mock.patch.object(check_module, "run_static_checks", return_value=0),
@@ -498,7 +516,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
             ),
             mock.patch.object(check_module, "_record_timings"),
             mock.patch.object(
-                check_module, "_wait_with_memory_watch", return_value=peak_mb
+                check_module, "_wait_with_memory_watch", return_value=peak_mb or 0
             ),
             mock.patch.object(check_module, "_run_parallel", return_value=0) as parallel,
             mock.patch.object(
@@ -509,7 +527,9 @@ class SingleProcessFullRunTests(unittest.TestCase):
         return code, started, parallel
 
     def test_full_run_starts_exactly_one_pytest_on_the_whole_suite(self):
-        with mock.patch.dict(os.environ, {"EPIC7_CHECK_WORKERS": "4"}):
+        with mock.patch.dict(os.environ, {
+            "EPIC7_CHECK_WORKERS": "4", "PYTEST_ADDOPTS": "-k sample -n 2",
+        }):
             code, started, parallel = self._run_gate(
                 ["check.py", "--full", "--files", "main.py"]
             )
@@ -583,7 +603,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
         那轮也被判成通过。功能结论与性能结论必须各自成立。
         """
 
-        over = check_module.PEAK_MEMORY_FAIL_MB + 100
+        over = check_module.PEAK_MEMORY_LIMIT_MB + 1 / 1024**2
         code, started, _parallel = self._run_gate(
             ["check.py", "--full", "--files", "main.py"],
             returncode=1,
@@ -593,6 +613,13 @@ class SingleProcessFullRunTests(unittest.TestCase):
 
         self.assertEqual(1, len(started))
         self.assertNotEqual(0, code, "峰值超线却判了通过")
+
+    def test_windows_full_run_requires_an_executor_measurement(self):
+        code, started, _parallel = self._run_gate(
+            ["check.py", "--full", "--files", "main.py"], peak_mb=None
+        )
+        self.assertEqual(1, len(started))
+        self.assertNotEqual(0, code, "没有执行进程采样却判了性能通过")
 
     def test_the_cleanup_false_alarm_is_still_forgiven(self):
         """性能在线时，清理守卫那个已知误报照旧放行（别把老规矩一起改掉）。"""

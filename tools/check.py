@@ -1059,6 +1059,32 @@ def choose_workers(target_count: int) -> int:
     return workers
 
 
+def _check_full_run_metrics(report: Path, wall_seconds: float) -> int:
+    print(f"[check] pytest 墙钟 {wall_seconds:.2f} 秒", flush=True)
+    try:
+        data = json.loads(report.read_text(encoding="utf-8"))
+        pid = data["pid"]
+        peak = data["peak_wset_bytes"]
+        commit = data["peak_commit_bytes"]
+        faults = data["page_faults"]
+        cpu = data["cpu_seconds"]
+        if not isinstance(peak, int) or peak <= 0 or not isinstance(pid, int) or pid <= 0:
+            raise ValueError("invalid pytest process measurement")
+        print(
+            f"[check] pytest PID {pid} · 峰值工作集 {peak / 1024**2:.2f} MiB · "
+            f"提交峰值 {commit / 1024**2:.2f} MiB · "
+            f"缺页总计 {faults} · CPU {cpu:.2f} 秒",
+            flush=True,
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        print("[check] 未采到执行进程的工作集峰值，性能验收未通过", flush=True)
+        return 1
+    if peak > PEAK_MEMORY_LIMIT_MB * 1024**2:
+        print(f"[check] pytest 工作集峰值超过 {PEAK_MEMORY_LIMIT_MB} MiB", flush=True)
+        return 1
+    return 0
+
+
 def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False) -> int:
     """跑 pytest，并按「结果行」而不是单看退出码判定成败。
 
@@ -1082,6 +1108,9 @@ def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False)
     if full:
         # 全量分支：目标收敛成整个目录，别的什么都不做 —— 不分波、不算路数。
         targets = [f"{PACKAGE}/tests"]
+        env.pop("PYTEST_ADDOPTS", None)
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["OMP_NUM_THREADS"] = "1"
         print(f"[check] 全量：单个 pytest 进程跑 {targets[0]}", flush=True)
     else:
         workers = choose_workers(len(targets))
@@ -1093,29 +1122,33 @@ def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False)
 
     command = _pytest_command(interpreter, basetemp, targets)
     print(f"[check] 测试: {' '.join(command)}", flush=True)
-    # 单进程也要采峰值：验收线「单进程峰值不超过 400 MB」只能靠这条路径核对。
     log = Path(f"{basetemp}.log")
+    metrics = basetemp / "pytest-metrics.json" if full and sys.platform == "win32" else None
+    if metrics is not None:
+        env["EPIC7_PYTEST_METRICS"] = str(metrics)
+    started = time.perf_counter()
     with open(log, "w", encoding="utf-8", errors="replace") as sink:
         process = subprocess.Popen(
             command, cwd=WORKSPACE, stdout=sink, stderr=subprocess.STDOUT, env=env
         )
-    peak_mb = _wait_with_memory_watch([process])
-    print(
-        f"[check] 单进程峰值 {peak_mb} MB（目标 {PEAK_MEMORY_LIMIT_MB} MB）",
-        flush=True,
-    )
+    if metrics is not None:
+        process.wait()
+        performance = _check_full_run_metrics(metrics, time.perf_counter() - started)
+    else:
+        peak_mb = _wait_with_memory_watch([process])
+        print(
+            f"[check] 进程树历史工作集峰值之和 {peak_mb} MiB",
+            flush=True,
+        )
+        performance = int(peak_mb > PEAK_MEMORY_FAIL_MB)
+        if performance:
+            print(f"[check] 进程树历史峰值之和超过 {PEAK_MEMORY_FAIL_MB} MiB", flush=True)
     _record_timings([basetemp / "junit.xml"])
     # ⚠️ 功能结论与性能结论分开算（2026-12-02）。旧实现把「峰值超线」折成退出码 1，
     # 紧接着又被 `_judge` 的「非零退出码 + N passed = 临时目录清理误报」放了进去 ——
     # 于是 1159 MB 的那轮全量照样判通过。清理误报该放行，性能超线不该。
     functional = _judge([process.returncode], [log.read_text(encoding="utf-8", errors="replace")])
-    if peak_mb > PEAK_MEMORY_FAIL_MB:
-        print(
-            f"[check] 峰值 {peak_mb} MB 超过硬上限 {PEAK_MEMORY_FAIL_MB} MB，判本次失败",
-            flush=True,
-        )
-        return functional or 1
-    return functional
+    return functional or performance
 
 
 def install_hook() -> int:

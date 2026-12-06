@@ -222,7 +222,7 @@ def _run_replay(
     imread = cv2.imread
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(TEMPLATES):
             reads.append(path.relative_to(TEMPLATES))
         return imread(filename, *args, **kwargs)

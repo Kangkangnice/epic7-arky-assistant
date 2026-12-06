@@ -105,7 +105,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
     ticks = 0
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
         return imread(filename, *args, **kwargs)
@@ -210,7 +210,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     stage = 0
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
         return imread(filename, *args, **kwargs)
@@ -357,7 +357,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
         advance()
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
         return imread(filename, *args, **kwargs)
@@ -453,7 +453,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     stage = 0
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
         return imread(filename, *args, **kwargs)

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
+import json
 import os
 import sys
+from pathlib import Path
 
 import cv2
 import pytest
@@ -26,6 +29,48 @@ cv2.setNumThreads(1)
 if os.environ.get("EPIC7_MATCH_CACHE", "1") != "0":
     matcher.MATCH_CACHE_ENABLED = True
 
+# 只由正式 Windows 全量入口传入。取走路径，避免测试启动的辅助 pytest 写入同一份报告。
+_METRICS_PATH = os.environ.pop("EPIC7_PYTEST_METRICS", None)
+
+
+def pytest_configure(config):
+    if importlib.util.find_spec("rapidocr_onnxruntime") is None:
+        return
+    from rapidocr_onnxruntime import utils
+
+    # 固定版本 1.2.3 在这里创建 ORT 选项，RapidOCR 构造参数不传递线程设置。
+    # 其他版本没有这个属性，跳过补丁：只影响测试耗时，不影响结论。
+    if not hasattr(utils, "SessionOptions"):
+        return
+    new_session_options = utils.SessionOptions
+
+    def single_thread_options():
+        options = new_session_options()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        return options
+
+    patch = pytest.MonkeyPatch()
+    patch.setattr(utils, "SessionOptions", single_thread_options)
+    config.add_cleanup(patch.undo)
+
+
+def pytest_unconfigure(config):
+    if _METRICS_PATH is None or sys.platform != "win32":
+        return
+    import psutil
+
+    process = psutil.Process()
+    memory = process.memory_info()
+    cpu = process.cpu_times()
+    Path(_METRICS_PATH).write_text(json.dumps({
+        "pid": process.pid,
+        "peak_wset_bytes": memory.peak_wset,
+        "peak_commit_bytes": memory.peak_pagefile,
+        "page_faults": memory.num_page_faults,
+        "cpu_seconds": cpu.user + cpu.system,
+    }), encoding="utf-8")
+
 
 if sys.platform == "win32":
     _PSAPI = ctypes.WinDLL("psapi")
@@ -40,6 +85,16 @@ else:
 
     def _release_working_set() -> None:
         return None
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if os.environ.get("EPIC7_TEST_CACHE_STATS") == "1":
+        c = fixture_image_cache
+        print(
+            f"[fixture-cache] budget={c.budget_bytes // 1024**2}MiB "
+            f"hits={c.hits} misses={c.misses} "
+            f"retained={c.retained_bytes // 1024**2}MiB"
+        )
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,87 @@
+name: Capture README V3 previews (one-shot)
+on:
+  push:
+    branches: [docs/readme-v3-hd-preview]
+    paths: ['.github/workflows/readme-v3-capture.yml']
+permissions:
+  contents: write
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/docs/readme-v3-hd-preview'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Render current native Qt widgets at 2x DPI
+        env:
+          QT_QPA_PLATFORM: windows
+          QT_SCALE_FACTOR: '2'
+          QT_AUTO_SCREEN_SCALE_FACTOR: '0'
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          from PySide6.QtGui import QFontDatabase, QRawFont
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtTest import QTest
+          from auto_game_unified.tests.test_v65_desktop_window import desktop_window
+
+          ROOT = Path(__file__).resolve().parents[1]
+          def test_readme_capture(desktop_window):
+              window = desktop_window
+              assert QApplication.platformName() == "windows"
+              # Reject runners without actual Chinese glyph coverage.
+              from PySide6.QtGui import QFont
+              families = QFontDatabase.families()
+              candidates = [f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "SimSun", "DengXian") if f in families]
+              assert candidates, f"No Chinese system font: {families}"
+              assert any(QRawFont.fromFont(QFont(f)).supportsCharacter(ord("任")) for f in candidates)
+              window.setFixedSize(1180, 800)
+              def capture(name):
+                  QApplication.processEvents()
+                  QTest.qWait(180)
+                  pixmap = window.grab()
+                  assert (pixmap.width(), pixmap.height()) == (2360, 1600)
+                  assert pixmap.save(str(ROOT / "docs/images" / name))
+              for mode in ("arena", "shop_refresh", "world_boss"):
+                  window._route_checks[mode].click()
+              window._show_route_detail("shop_refresh")
+              capture("app-preview.png")
+              window._enter_floating_mode((("arena", "竞技场"), ("world_boss", "世界首领战")))
+              window._show_run_result(
+                  "2026-12-06 10:00",
+                  "竞技场 ✓ / 世界首领战 ✓",
+                  "任务 2 项 · 完成 2 项 · 总用时 6分30秒\n竞技场 · 完成 · 10/10 轮 · 胜 7 / 负 3 · 4分20秒\n世界首领战 · 完成 · 2/2 轮 · 2分10秒",
+                  0,
+              )
+              window.switchTo(window.log_page)
+              window.show()
+              capture("run-results.png")
+          '@ | Set-Content -Encoding utf8 auto_game_unified/tests/test_readme_capture_tmp.py
+          python -m pytest -q auto_game_unified/tests/test_readme_capture_tmp.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload actual PNGs
+        uses: actions/upload-artifact@v4
+        with:
+          name: readme-v3-hd
+          path: |
+            auto_game_unified/docs/images/app-preview.png
+            auto_game_unified/docs/images/run-results.png
+      - name: Commit PNGs to the isolated documentation branch
+        working-directory: auto_game_unified
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- docs/images/app-preview.png docs/images/run-results.png
+          git diff --cached --stat
+          git commit -m "docs(readme): capture native V3 UI at 2x DPI"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git push origin HEAD:refs/heads/docs/readme-v3-hd-preview

@@ -47,12 +47,16 @@
 
 ## 界面预览
 
-![任务中心：选择客户端、设置任务并查看执行计划](docs/images/app-preview.png)
+[![任务中心：选择运行环境、勾选任务并查看执行顺序](docs/images/app-preview.png)](docs/images/app-preview.png)
+
+*新版任务中心（源码界面预览，点击查看高清原图）。*
 
 <details>
 <summary>查看运行日志与结果示例</summary>
 
-![运行日志：查看各项任务的完成状态、轮次与用时](docs/images/run-results.png)
+[![运行日志：查看各项任务的完成状态、轮次与用时](docs/images/run-results.png)](docs/images/run-results.png)
+
+*新版运行日志（演示数据，点击查看高清原图）。*
 
 </details>
 

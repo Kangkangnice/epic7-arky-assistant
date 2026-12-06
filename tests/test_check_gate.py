@@ -147,10 +147,14 @@ class TargetedSelectionTests(unittest.TestCase):
 
     def test_tool_and_spec_overrides_are_reachable(self):
         picked, _reason, _warnings = check_module.plan_tests(
-            ["tools/add_hero.py", "packaging/epic7_auto_assistant.spec"],
-            [*self.ALL_TESTS, "test_add_hero.py", "test_arky_packaging.py", "test_packaging_entry.py"],
+            ["tools/add_hero.py", "tools/full_regression.py", "packaging/epic7_auto_assistant.spec"],
+            [*self.ALL_TESTS, "test_add_hero.py", "test_arky_packaging.py",
+             "test_full_regression.py", "test_packaging_entry.py"],
         )
-        self.assertEqual(["test_add_hero.py", "test_arky_packaging.py", "test_packaging_entry.py"], picked)
+        self.assertEqual(
+            ["test_add_hero.py", "test_arky_packaging.py", "test_full_regression.py", "test_packaging_entry.py"],
+            picked,
+        )
 
     def test_packaging_changes_select_real_repository_tests(self):
         all_tests = sorted(path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))

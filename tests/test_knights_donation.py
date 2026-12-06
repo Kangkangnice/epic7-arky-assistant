@@ -905,15 +905,21 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertIn("持有 1 / 需求 2", action.reason)
         self.assertEqual({first.center[1]}, subject.skipped_rows)
 
-    def test_an_unreadable_row_does_not_authorize_support(self):
+    def test_an_unreadable_row_falls_back_to_clicking_it(self):
+        """读不出数字 ⇒ **照旧点**（退回 2026-09-25 之前的行为），绝不因此瞎跳。
+
+        认错的代价是白丢积分，认不出只是帮不上忙 —— 所以这条兜底必须是「点」。
+        2026-12-06 用户拍板维持这条口径：读数缺失不让整页支援停摆。
+        """
         subject = machine_without_digits()
         subject.request_done = True
+        frame = screen(SUP_SHORT)
 
-        action = subject.next_action(screen(SUP_SHORT))
+        action = subject.next_action(frame)
 
-        self.assertEqual("scroll-support", action.name)
-        self.assertFalse(subject.support_receipt_pending)
-        self.assertIsNone(subject.pending_support_y)
+        self.assertEqual(support_candidates(frame)[0].center, action.point)
+        self.assertEqual(set(), subject.skipped_rows)
+        self.assertIn("持有 ? / 需求 ?", action.reason)
 
     def test_an_unknown_receipt_never_scrolls_to_another_row(self):
         """回执没到 ⇒ 不下滑，也不重复点任何行。

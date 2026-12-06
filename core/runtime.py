@@ -307,6 +307,10 @@ class Runtime:
                 raise RuntimeError("未配置返回键动作")
             self._back()
 
+    def check_stop(self) -> None:
+        """Expose the same stop/report mechanism to interruptible platform waits."""
+        self._stop_if_requested()
+
     def _stop_if_requested(self) -> None:
         """有停止请求就抛 ``ManualStop``；**报告只做一次**。
 

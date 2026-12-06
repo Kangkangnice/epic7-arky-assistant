@@ -1,0 +1,88 @@
+"""Pure fake-callback tests; these do not claim WGC native compatibility."""
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from auto_game_unified.core.pc_capture_wgc import WgcCaptureError, WgcSession
+
+
+class _FakeCapture:
+    def __init__(self):
+        self.control = MagicMock()
+        self.control.is_finished.return_value = False
+        self.handlers = {}
+
+    def event(self, handler):
+        self.handlers[handler.__name__] = handler
+        return handler
+
+    def start_free_threaded(self):
+        return self.control
+
+    def emit(self, timespan, array):
+        self.handlers["on_frame_arrived"](
+            SimpleNamespace(timespan=timespan, frame_buffer=array,
+                            height=array.shape[0], width=array.shape[1]),
+            None,
+        )
+
+
+def _session():
+    native = _FakeCapture()
+    factory = MagicMock(return_value=native)
+    return WgcSession(123, factory), native, factory
+
+
+def _wait_pending(session):
+    with session._condition:
+        assert session._condition.wait_for(lambda: session._pending, timeout=2)
+
+
+def test_wgc_never_returns_pre_request_frame_on_timeout():
+    session, native, factory = _session()
+    with session:
+        factory.assert_called_once_with(window_hwnd=123, cursor_capture=False)
+        native.emit(10, np.zeros((2, 2, 4), dtype=np.uint8))
+        with pytest.raises(WgcCaptureError, match="NO_NEW_FRAME"):
+            session.read_after(-1, 0.01)
+    native.control.stop.assert_called_once()
+
+
+def test_wgc_discards_old_native_timestamps_and_owns_frame():
+    session, native, _factory = _session()
+    data = np.full((2, 2, 4), 7, dtype=np.uint8)
+    with session, ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(session.read_after, 20, 2)
+        _wait_pending(session)
+        native.emit(19, data)
+        assert not future.done()
+        native.emit(20, data)
+        assert not future.done()
+        native.emit(21, data)
+        frame = future.result(timeout=2)
+        data[:] = 255
+        assert frame.native_timespan == 21
+        assert np.all(frame.bgra == 7)
+
+
+def test_wgc_close_invalidates_pending_request():
+    session, native, _factory = _session()
+    with session, ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.handlers["on_closed"]()
+        with pytest.raises(WgcCaptureError, match="SESSION_LOST"):
+            future.result(timeout=2)
+
+
+def test_wgc_rejects_invalid_format():
+    session, native, _factory = _session()
+    with session, ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.emit(1, np.zeros((2, 2, 3), dtype=np.uint8))
+        with pytest.raises(WgcCaptureError, match="INVALID_FRAME_FORMAT"):
+            future.result(timeout=2)

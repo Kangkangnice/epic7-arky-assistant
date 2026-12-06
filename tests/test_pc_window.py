@@ -8,7 +8,7 @@ import numpy as np
 
 from auto_game_unified.core import pc_window
 from auto_game_unified.core.pc_window import Epic7PcWindow, WindowRect
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
     build_navigation_templates,
@@ -672,6 +672,21 @@ class PcCaptureRetryTests(unittest.TestCase):
         self.assertEqual(2, calls["count"])
         self.assertEqual((1132, 1982, 3), result.shape)
 
+    def test_cleanup_failure_stops_instead_of_retrying(self):
+        """句柄清理失败必须硬停：重试只会继续堆泄漏的句柄。"""
+        from auto_game_unified.core.pc_capture_gdi import GdiCaptureError
+
+        backend = MagicMock()
+        backend.capture.side_effect = GdiCaptureError(
+            "API_FAILURE:BitBlt;API_FAILURE:cleanup:DeleteDC", cleanup_failed=True
+        )
+        self.game._gdi_capture = backend
+
+        with self.assertRaisesRegex(RuntimeError, "资源清理异常"):
+            self.game._capture_client_bitblt(1)
+
+        self.assertEqual(1, backend.capture.call_count)
+
     def test_capture_stops_retrying_if_window_switches_to_fullscreen(self):
         find, rect, bitblt, sleep = self._patch([None, self.frame])
         with find, rect as validate, bitblt as capture, sleep:
@@ -700,6 +715,43 @@ class PcCaptureRetryTests(unittest.TestCase):
                 self.game.capture()
 
         self.assertEqual(pc_window.CAPTURE_ATTEMPTS, calls["count"])
+
+    def test_stop_interrupts_capture_retry_before_next_attempt(self):
+        delays = []
+
+        def stop_check():
+            if delays:
+                raise ManualStop("stop during capture retry")
+
+        self.game.set_capture_stop_check(stop_check)
+        with (
+            patch.object(self.game, "_find_window", return_value=1),
+            patch.object(self.game, "_validated_rect"),
+            patch.object(self.game, "_capture_client_bitblt", return_value=None) as capture,
+            patch.object(self.game, "_sleep", side_effect=delays.append),
+        ):
+            with self.assertRaises(ManualStop):
+                self.game.capture()
+        capture.assert_called_once_with(1)
+        self.assertEqual([0.05], delays)
+
+    def test_stop_after_native_capture_prevents_frame_delivery(self):
+        stopped = False
+
+        def capture(_hwnd):
+            nonlocal stopped
+            stopped = True
+            return self.frame
+
+        def stop_check():
+            if stopped:
+                raise ManualStop("stop after native capture")
+
+        self.game.set_capture_stop_check(stop_check)
+        find, rect, bitblt, sleep = self._patch(capture)
+        with find, rect, bitblt, sleep:
+            with self.assertRaises(ManualStop):
+                self.game.capture()
 
     def test_the_retry_budget_grows_enough_to_survive_a_reconnect_blackout(self):
         """线路重连会把画面打成黑屏十几秒：固定 0.3 秒 × 10 次（3 秒）撑不住。

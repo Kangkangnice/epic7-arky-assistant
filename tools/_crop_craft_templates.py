@@ -10,11 +10,11 @@ import shutil
 import sys
 from pathlib import Path
 
-import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
+from auto_game_unified.core.image_io import imread, imwrite  # noqa: E402
 from auto_game_unified.core.matcher import best_match  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_craft_equipment"
@@ -52,11 +52,11 @@ def main() -> None:
         stale.unlink()
 
     for name, (fixture, x, y, w, h) in BOXES.items():
-        frame = cv2.imread(str(FIXTURES / f"{fixture}.png"))
+        frame = imread(FIXTURES / f"{fixture}.png")
         if frame is None:
             raise SystemExit(f"夹具读不到：{fixture}")
         crop = frame[y : y + h, x : x + w]
-        cv2.imwrite(str(OUT / f"{name}.png"), crop)
+        imwrite(OUT / f"{name}.png", crop)
         score, _ = best_match(frame, crop)
         print(f"{name:24s} {w:3d}x{h:3d} @({x},{y}) 本帧={score:.4f}")
 

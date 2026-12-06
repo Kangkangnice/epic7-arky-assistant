@@ -92,7 +92,13 @@ def run_pyinstaller() -> Path:
 def smoke_test(exe: Path) -> None:
     """跑一次自检。产物目录指到临时目录，**不碰**本机真实的 %LOCALAPPDATA%。"""
     with tempfile.TemporaryDirectory(prefix="epic7-smoke-") as temp:
-        env = dict(os.environ, EPIC7_DATA_DIR=temp)
+        # ⚠️ 数据目录**故意**带中文与空格：用户真实目录常是
+        # %LOCALAPPDATA%\\ArkyAssistant，而 %LOCALAPPDATA% 在中文用户名下就是
+        # ``C:/Users/张三/AppData/Local``——这正是「诊断截图保存失败」的触发条件。
+        # 放在纯英文临时目录里自检通过，证明不了这条。
+        data_dir = Path(temp) / "中文 用户 数据"
+        data_dir.mkdir()
+        env = dict(os.environ, EPIC7_DATA_DIR=str(data_dir))
         print("[build] 冒烟自检：exe --self-check", flush=True)
         result = subprocess.run(
             [str(exe), "--self-check"],
@@ -103,7 +109,7 @@ def smoke_test(exe: Path) -> None:
             errors="replace",
             timeout=300,
         )
-        report = Path(temp) / "runtime_logs" / "self_check.txt"
+        report = data_dir / "runtime_logs" / "self_check.txt"
         if result.returncode != 0:
             print(result.stdout)
             print(result.stderr)

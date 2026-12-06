@@ -28,6 +28,50 @@ if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
+def probe_image_io(data_dir: Path, template_root: Path) -> str:
+    """用**生产**的写图与读图通道跑一次往返，返回一句可读的结论。
+
+    ⚠️ 为什么自检必须真的碰图片：用户目录常带中文（``%LOCALAPPDATA%`` 在中文
+    用户名下就是 ``C:/Users/张三/AppData/Local``），而 Windows 版 OpenCV 的
+    ``imread``/``imwrite`` 按 ANSI 窄字符路径打开文件，只返回 None/False、不抛错。
+    只写一个文本文件的自检对这条完全无感 —— 2026-12-06 的线上现象正是
+    「安装目录中文已修好、中文用户目录下诊断截图仍保存失败」。
+
+    写走 ``Runtime.save_current_frame``（诊断图的生产通道），读走
+    ``matcher.load_template``（模板/帧的生产通道），并逐元素比对像素。
+    """
+    import shutil
+
+    import numpy as np
+
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.core.runtime import Runtime
+
+    frame = np.zeros((12, 9, 3), dtype=np.uint8)
+    frame[:, :] = (17, 200, 3)
+    frame[0, 0] = (1, 2, 3)
+    probe_dir = data_dir / "runtime_logs" / ".self_check_probe"
+    try:
+        runtime = Runtime(lambda: frame, lambda point: None, diagnostic_dir=probe_dir)
+        written = runtime.save_current_frame(frame)
+        read_back = load_template(str(written))
+        if read_back.shape != frame.shape or not np.array_equal(read_back, frame):
+            raise ValueError(f"回读像素与写入不一致：{read_back.shape} vs {frame.shape}")
+        # 安装目录里本来就有中文文件名素材（英雄头像），顺带证一遍「中文文件名也能
+        # 读」—— 中文用户名的机器上，安装路径本身也带中文。
+        chinese_named = None
+        if template_root.is_dir():
+            chinese_named = next(
+                (path for path in template_root.rglob("*.png") if not str(path).isascii()),
+                None,
+            )
+        if chinese_named is not None and load_template(str(chinese_named)).size == 0:
+            raise ValueError(f"中文文件名模板读不出像素：{chinese_named.name}")
+    finally:
+        shutil.rmtree(probe_dir, ignore_errors=True)
+    return f"写图与模板读取可回读且像素一致（{written.name}）"
+
+
 def _self_check() -> int:
     from auto_game_unified.core.data_paths import data_root, package_root
     from auto_game_unified.desktop.catalog import (
@@ -82,6 +126,16 @@ def _self_check() -> int:
         record(True, "Qt 运行库", qVersion())
     except ImportError as error:
         record(False, "Qt 运行库", str(error))
+
+    # ⚠️ 只写一个文本文件证明不了「诊断截图能落盘」：中文用户目录
+    # （``C:\Users\张三\AppData\Local\ArkyAssistant``）下，Windows 版 OpenCV 的
+    # ``imread``/``imwrite`` 按 ANSI 窄字符路径打开文件，会**静默失败**（返回
+    # None/False，不抛错）。这里必须走**生产**的写图通道与模板读取通道，并把回读
+    # 像素与写入前逐元素比对 —— 只看「文件存在」会被空文件蒙过去。
+    try:
+        record(True, "诊断图片读写", probe_image_io(data_dir, TEMPLATE_ROOT))
+    except Exception as error:  # noqa: BLE001 —— 报清缺的是哪一块
+        record(False, "诊断图片读写", f"{type(error).__name__}: {error}")
 
     if TEMPLATE_ROOT.is_dir():
         count = len(list(TEMPLATE_ROOT.rglob("*.png")))

@@ -9,11 +9,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
+from auto_game_unified.core.image_io import imread  # noqa: E402
 from auto_game_unified.core.matcher import find_template, load_template  # noqa: E402
 from auto_game_unified.games.epic7.evidence.craft_equipment import (  # noqa: E402
     REGIONS,
@@ -37,7 +37,7 @@ def main() -> None:
         template = load_template(str(TEMPLATES / f"{name}.png"))
         best = (0.0, "", "")
         for path in frames:
-            image = cv2.imread(str(path))
+            image = imread(path)
             if image is None:
                 continue
             # 竖屏夹具（社区那批）走的是另一条链路，横屏判据够不到它。

@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.failure_history import FailureHistory
+from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.vision_session import VisionTracker
 
 
@@ -388,7 +389,12 @@ class Runtime:
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:
         image = cv2.cvtColor(screen, cv2.COLOR_RGB2BGR)
-        if not cv2.imwrite(str(path), image):
+        # ⚠️ 不走 ``cv2.imwrite``：Windows 版 OpenCV 用 ANSI 窄字符路径打开文件，
+        # 路径含中文（``C:\Users\张三\AppData\Local\ArkyAssistant\…``、中文安装目录）
+        # 时它**只返回 False、不抛错**，用户看到的就是「诊断截图保存失败」。
+        # ``core/image_io.py`` 编成 PNG 字节后用 Python 的文件接口落盘，
+        # 像素与原实现逐字节一致，失败仍返回 False ⇒ 下面的错误分支不用改。
+        if not write_image(path, image):
             raise RuntimeError(f"诊断截图保存失败：{path}")
 
     def _prune_diagnostics(self) -> None:

@@ -152,6 +152,14 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/refresh_hero_meta.py": ("refresh_hero_meta", "hero_catalog", "hero_roster_check"),
     "tools/check_hero_roster.py": ("hero_roster_check",),
     "tools/check_route_acceptance.py": ("route_acceptance",),
+    # 图片路径接口：这几个文件承载「帧/诊断图落盘」与「模板读回」，换过实现后必须
+    # 连非 ASCII 路径回归一起跑（``tests/test_unicode_paths.py``）。
+    "core/image_io.py": ("unicode_paths", "matcher"),
+    "core/runtime.py": ("runtime", "unicode_paths"),
+    "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
+    "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
+    # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
+    "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tools/check.py": ("check_gate",),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
@@ -165,7 +173,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/matcher.py": ("matcher", "scaled_template_matching"),
     "core/battle_supervisor.py": ("battle_supervisor", "battle_safety_invariants"),
     "packaging/build.py": ("packaging",),
-    "packaging/entry.py": ("packaging",),
+    "packaging/entry.py": ("packaging", "unicode_paths"),
     "packaging/verify_release.py": ("packaging",),
     "packaging/epic7_auto_assistant.spec": ("packaging",),
     "requirements.txt": ("project_layout", "packaging", "desktop_preflight"),
@@ -244,6 +252,10 @@ ROUTE_KEYWORDS = {
 DOC_SUFFIXES = (".md", ".txt", ".json", ".yaml", ".yml")
 ASSET_PREFIXES = ("tests/fixtures/", "games/epic7/templates/", "docs/manual_review/")
 LAYOUT_TEST = "test_project_layout.py"
+#: 图片/文本文件接口的静态护栏（见 ``tests/test_unicode_path_guard.py``）。
+#: 只有改到包内 Python 时跑，约 5 秒；它挡的是「中文路径下静默失败」这类
+#: 在英文路径的 CI 上看不出来的回归。
+UNICODE_PATH_GUARD_TEST = "test_unicode_path_guard.py"
 SHARED_TEMPLATE_TESTS = frozenset(ROUTE_KEYWORDS.values()) | {
     "global_popups", "navigation", "template_paths", "safety_fail_closed", "desktop_preflight",
 }
@@ -490,6 +502,10 @@ def plan_tests(
 
     picked: set[str] = set(changed_tests)
     picked.update(required.intersection(all_tests))
+    if UNICODE_PATH_GUARD_TEST in all_tests and any(
+        path.endswith(".py") for path in files
+    ):
+        picked.add(UNICODE_PATH_GUARD_TEST)
     if missing := required.difference(all_tests):
         warnings.append("独立行为缺少必需回归：" + "、".join(sorted(missing)))
     if assets:

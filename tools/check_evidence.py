@@ -9,6 +9,7 @@ import cv2
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from auto_game_unified.core.image_io import imread
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.evidence.arena import (
     REFERENCE_SIZE,
@@ -43,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"配置错误: {error}")
         return 2
 
-    screen_bgr = cv2.imread(str(args.screen), cv2.IMREAD_COLOR)
+    screen_bgr = imread(args.screen, cv2.IMREAD_COLOR)
     if screen_bgr is None:
         print(f"截图不存在或无法读取: {args.screen}")
         return 2

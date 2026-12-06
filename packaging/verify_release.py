@@ -257,7 +257,9 @@ def main(argv: list[str] | None = None) -> int:
     work = Path(tempfile.mkdtemp(prefix="epic7-release-verify-"))
     try:
         exe = extract(archive, work)
-        data_dir = work / "data"
+        # ⚠️ 数据目录**故意**带中文与空格：解压到纯英文临时目录会绕开
+        # 「中文用户目录下诊断截图保存失败」这条，验收就白做了。
+        data_dir = work / "中文 数据"
         env = os.environ.copy()
         env["EPIC7_DATA_DIR"] = str(data_dir)
         self_check = verify_self_check(exe, env=env, data_dir=data_dir)

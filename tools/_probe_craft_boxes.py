@@ -14,6 +14,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
+from auto_game_unified.core.image_io import imread  # noqa: E402
+
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_craft_equipment"
 
 BANDS = [
@@ -54,7 +56,7 @@ def segments(image: np.ndarray, y0: int, y1: int, threshold: int) -> list[tuple[
 
 def main() -> None:
     for fixture, y0, y1, threshold in BANDS:
-        image = cv2.imread(str(FIXTURES / f"{fixture}.png"))
+        image = imread(FIXTURES / f"{fixture}.png")
         gray = cv2.cvtColor(image[y0:y1], cv2.COLOR_BGR2GRAY)
         print(f"### {fixture} y={y0}..{y1} 阈={threshold}")
         for left, right in segments(image, y0, y1, threshold):

@@ -11,7 +11,12 @@ import cv2
 import numpy as np
 from PIL import Image
 
-_IMREAD = cv2.imread
+from auto_game_unified.core.image_io import imread
+
+# 夹具可能落在中文检出目录（例如安装路径里带中文）：``cv2.imread`` 读不了非 ASCII
+# 路径（返回 None），统一走 ``core/image_io.py``。读不到仍然返回 None，
+# 缓存键与命中判定都不变。
+_IMREAD = imread
 _OPEN = Image.open
 
 

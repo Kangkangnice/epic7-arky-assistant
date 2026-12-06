@@ -9,11 +9,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import cv2
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
+from auto_game_unified.core.image_io import imread  # noqa: E402
 from auto_game_unified.core.matcher import find_template, load_template  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_craft_equipment"
@@ -45,7 +45,7 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 
 
 def main() -> None:
-    frames = {path.stem: cv2.imread(str(path)) for path in FIXTURES.glob("*.png")}
+    frames = {path.stem: imread(path) for path in FIXTURES.glob("*.png")}
     for name, region in REGIONS.items():
         template = load_template(str(TEMPLATES / f"{name}.png"))
         scores = []

@@ -19,6 +19,7 @@ import cv2
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.core.window import Epic7Window
 
 
@@ -55,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     directory = FIXTURE_ROOT / args.group
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{args.name}.png"
-    if not cv2.imwrite(str(path), cv2.cvtColor(frames[-1], cv2.COLOR_RGB2BGR)):
+    if not imwrite(path, cv2.cvtColor(frames[-1], cv2.COLOR_RGB2BGR)):
         raise OSError(f"无法写入 fixture: {path}")
 
     print(f"已保存 {path} 画布={frames[-1].shape[1]}x{frames[-1].shape[0]}")

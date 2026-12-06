@@ -57,6 +57,28 @@ def test_report_lands_in_the_requested_data_directory(tmp_path: Path):
     assert "结果：通过" in text
 
 
+def test_self_check_really_exercises_image_io_under_a_chinese_data_directory(
+    tmp_path: Path,
+):
+    """自检必须真的跑一遍生产图片读写，而不是只写一个文本文件。
+
+    中文用户名下 ``%LOCALAPPDATA%`` 本身就是中文路径，Windows 版 OpenCV 在那里
+    读写图片只返回 None/False、不抛错；这条只能在中文目录上验，英文临时目录
+    证明不了。
+    """
+    data_dir = tmp_path / "中文 用户 数据"
+
+    result = run_self_check(data_dir)
+
+    report = data_dir / "runtime_logs" / "self_check.txt"
+    assert result.returncode == 0, result.stdout + result.stderr
+    text = report.read_text(encoding="utf-8")
+    assert "[通过] 诊断图片读写" in text
+    assert "像素一致" in text
+    # 探针目录必须清干净，不能留在用户的运行产物目录里。
+    assert not (data_dir / "runtime_logs" / ".self_check_probe").exists()
+
+
 def test_unwritable_report_path_returns_non_zero_with_reason(tmp_path: Path):
     # 让 ``runtime_logs`` 本身可写、只有报告那个文件名被目录占住 —— 这样
     # 「目录可写」这一项仍然通过，单独验证「报告写不进去必须失败」。

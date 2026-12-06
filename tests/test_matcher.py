@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import matcher
+from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.core.matcher import (
     best_match,
     find_all_templates,
@@ -352,7 +353,7 @@ class TemplateLoadingTests(unittest.TestCase):
     def test_matches_a_direct_decode_on_every_call(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "t.png")
-            cv2.imwrite(path, np.array([[[0, 0, 255], [0, 255, 0]]], dtype=np.uint8))
+            imwrite(path, np.array([[[0, 0, 255], [0, 255, 0]]], dtype=np.uint8))
 
             for _ in range(3):
                 expected = cv2.cvtColor(
@@ -363,10 +364,10 @@ class TemplateLoadingTests(unittest.TestCase):
     def test_reloads_when_the_file_is_replaced(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "t.png")
-            cv2.imwrite(path, np.full((2, 2, 3), 10, dtype=np.uint8))
+            imwrite(path, np.full((2, 2, 3), 10, dtype=np.uint8))
             self.assertEqual((2, 2, 3), load_template(path).shape)
 
-            cv2.imwrite(path, np.full((5, 5, 3), 200, dtype=np.uint8))
+            imwrite(path, np.full((5, 5, 3), 200, dtype=np.uint8))
             np.testing.assert_array_equal(
                 np.full((5, 5, 3), 200, dtype=np.uint8), load_template(path)
             )

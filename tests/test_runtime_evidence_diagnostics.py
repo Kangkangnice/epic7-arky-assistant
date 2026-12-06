@@ -8,6 +8,7 @@ import numpy as np
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
+from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import ArenaRunner, ArenaState
 from auto_game_unified.games.epic7.evidence.common import (
@@ -35,15 +36,15 @@ class FakeRuntime:
     def save_diagnostic(self, label: str, screen: np.ndarray) -> Path:
         path = self.diagnostic_dir / f"{label}.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(path), cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
+        imwrite(path, cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
         return path
 
 
 def _profile(tmp_path: Path) -> tuple[EvidenceProfile, np.ndarray]:
     template = np.arange(100, dtype=np.uint8).reshape(10, 10)
     template_rgb = np.repeat(template[:, :, None], 3, axis=2)
-    cv2.imwrite(
-        str(tmp_path / "anchor.png"),
+    imwrite(
+        tmp_path / "anchor.png",
         cv2.cvtColor(template_rgb, cv2.COLOR_RGB2BGR),
     )
     screen = np.zeros((40, 40, 3), dtype=np.uint8)

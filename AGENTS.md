@@ -18,6 +18,7 @@
 - 仅在来源稳定且契约允许时有界重试可逆动作；转场中只等待。证据缺失或冲突按 UNKNOWN 处理，遵守安全停止及诊断规则。
 - 不可逆动作按授权确认，仅提交一次；结果不明不重发、不擅自离开现场，按交易契约停止并保留对账证据。人工停止后停止输入。
 - 固定坐标须有完整回放依据，共用控件只保留一个常量。判页、危险和覆盖层的必需模板不得静默降级；关键规则必须有文档、代码门槛及正反回归，必要时加 AST 静态护栏。
+- 文件路径一律按 Unicode 处理：图片读写走 `core/image_io.py`，不直接用 `cv2.imread`/`cv2.imwrite`（Windows 上它们按 ANSI 路径打开文件，中文路径静默失败）；文本读写必须显式写 `encoding=`；不得用英文路径、改用户名或改系统区域设置规避。回归见 `tests/test_unicode_paths.py`，静态护栏见 `tests/test_unicode_path_guard.py`。
 - 日志记录来源、动作、次数、转场、关键证据及真实结论；不得把未知写成成功。细则见 [安全矩阵](docs/SAFETY_MATRIX.md)、[路线契约](docs/ROUTE_CONTRACT.md)、[模板规范](docs/TEMPLATE_CAPTURE.md)。
 
 ## 4. 验证与交付

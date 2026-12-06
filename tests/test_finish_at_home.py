@@ -500,6 +500,30 @@ class FinishHomeDeclarationTests(unittest.TestCase):
         # 跑一遍不抛错 = 全员表过态。
         _assert_finish_home_declared()
 
+    def test_repeated_checks_reuse_cached_source_ast(self):
+        """同一份源码只解析一次：加载期自查每次路线运行都会触发（全量 800+ 次）。"""
+        from unittest import mock
+
+        from auto_game_unified.games.epic7 import finish_home as fh
+
+        fh._SOURCE_AST_CACHE.clear()
+        fh._CLASS_SEGMENT_CACHE.clear()
+        fh._OWN_RUN_CACHE.clear()
+        fh._CALLS_CLOSE_OUT_CACHE.clear()
+        calls: list[str] = []
+        original = fh.ast.parse
+
+        def counting(source, *args, **kwargs):
+            calls.append(source)
+            return original(source, *args, **kwargs)
+
+        with mock.patch.object(fh.ast, "parse", counting):
+            _assert_finish_home_declared()
+            first = len(calls)
+            _assert_finish_home_declared()
+        self.assertGreater(first, 0)
+        self.assertEqual(len(calls), first, "第二次自查不应重新解析源码")
+
     def test_mocking_a_runner_run_does_not_break_the_check(self):
         """⚠️ 回归：测试里给 `run()` 打桩，不该把自查骗成「漏收尾」。
 

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import ast
+import os
 from typing import Optional
 
 from auto_game_unified.games.epic7.modes import MODE_SPECS
@@ -114,19 +115,58 @@ def _calls_close_out(source: str) -> bool:
 
     解析失败（源码片段不完整等）时退回字符串匹配，宁严勿松。
     """
+    cached = _CALLS_CLOSE_OUT_CACHE.get(source)
+    if cached is not None:
+        return cached
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return "_close_out()" in source
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr == "_close_out":
-            return True
-        if isinstance(func, ast.Name) and func.id == "_close_out":
-            return True
-    return False
+        result = "_close_out()" in source
+    else:
+        result = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            if isinstance(func, ast.Attribute) and func.attr == "_close_out":
+                result = True
+                break
+            if isinstance(func, ast.Name) and func.id == "_close_out":
+                result = True
+                break
+    _CALLS_CLOSE_OUT_CACHE[source] = result
+    return result
+
+
+# 加载期自查每次路线运行都会触发，一次要按类读并解析 10 个源码文件；全量测试里
+# 累计 800+ 次 ``ast.parse``（约 14 秒）。源码在进程内不会变，用
+# ``(realpath, mtime_ns, size)`` 当版本号缓存 AST 与类体片段 —— 与
+# ``core.matcher._TEMPLATE_CACHE`` 同一套理由，文件被替换会自动失效。
+_SOURCE_AST_CACHE: dict[tuple[str, int, int], tuple[str, ast.Module]] = {}
+_CLASS_SEGMENT_CACHE: dict[tuple[str, int, int, str], Optional[str]] = {}
+_OWN_RUN_CACHE: dict[tuple[str, int, int, str], Optional[str]] = {}
+_CALLS_CLOSE_OUT_CACHE: dict[str, bool] = {}
+
+
+def _stamped_source(
+    path: str,
+) -> Optional[tuple[tuple[str, int, int], str, ast.Module]]:
+    try:
+        info = os.stat(path)
+        stamp = (os.path.realpath(path), info.st_mtime_ns, info.st_size)
+    except OSError:
+        return None
+    cached = _SOURCE_AST_CACHE.get(stamp)
+    if cached is not None:
+        return stamp, cached[0], cached[1]
+    try:
+        with open(path, encoding="utf-8") as handle:
+            file_source = handle.read()
+        tree = ast.parse(file_source)
+    except (OSError, SyntaxError, ValueError):
+        return None
+    _SOURCE_AST_CACHE[stamp] = (file_source, tree)
+    return stamp, file_source, tree
 
 
 def _assert_finish_home_declared() -> None:
@@ -184,13 +224,17 @@ def _assert_finish_home_declared() -> None:
         """
         try:
             path = inspect.getsourcefile(cls)
-            if path is None:
-                return None
-            with open(path, encoding="utf-8") as handle:
-                file_source = handle.read()
-            tree = ast.parse(file_source)
-        except (OSError, TypeError, SyntaxError, ValueError):
+        except (OSError, TypeError, ValueError):
             return None
+        if path is None:
+            return None
+        loaded = _stamped_source(path)
+        if loaded is None:
+            return None
+        stamp, file_source, tree = loaded
+        key = stamp + (cls.__qualname__,)
+        if key in _CLASS_SEGMENT_CACHE:
+            return _CLASS_SEGMENT_CACHE[key]
 
         # 逐级按 __qualname__（Outer.Inner）在 AST 里找 ClassDef。
         # ⚠️ 起点是模块体的**语句列表**（tree.body），不是 Module 节点本身。
@@ -204,34 +248,55 @@ def _assert_finish_home_declared() -> None:
                     target = node
                     break
             if target is None:
+                _CLASS_SEGMENT_CACHE[key] = None
                 return None
             scope = list(target.body)
         try:
-            return ast.get_source_segment(file_source, target)
+            segment = ast.get_source_segment(file_source, target)
         except (TypeError, ValueError):
-            return None
+            segment = None
+        _CLASS_SEGMENT_CACHE[key] = segment
+        return segment
 
     def _own_run_source_on_disk(cls) -> Optional[str]:
         """从源码文件里取 ``cls`` **自己写的** ``run`` 方法（没有则 None）。
 
         同样绕开运行期打桩：只要磁盘上那一段定义在，就算此刻被 mock 掉了也照查。
         """
-        class_source = _class_source_on_disk(cls)
-        if class_source is None:
-            return None
         try:
-            class_tree = ast.parse(class_source)
-        except SyntaxError:
+            path = inspect.getsourcefile(cls)
+        except (OSError, TypeError, ValueError):
             return None
-        if not class_tree.body or not isinstance(class_tree.body[0], ast.ClassDef):
+        if path is None:
             return None
-        for node in class_tree.body[0].body:
-            if isinstance(node, ast.FunctionDef) and node.name == "run":
-                try:
-                    return ast.get_source_segment(class_source, node)
-                except (TypeError, ValueError):
-                    return None
-        return None
+        loaded = _stamped_source(path)
+        if loaded is None:
+            return None
+        key = loaded[0] + (cls.__qualname__, "run")
+        if key in _OWN_RUN_CACHE:
+            return _OWN_RUN_CACHE[key]
+
+        class_source = _class_source_on_disk(cls)
+        result: Optional[str] = None
+        if class_source is not None:
+            try:
+                class_tree = ast.parse(class_source)
+            except SyntaxError:
+                class_tree = None
+            if (
+                class_tree is not None
+                and class_tree.body
+                and isinstance(class_tree.body[0], ast.ClassDef)
+            ):
+                for node in class_tree.body[0].body:
+                    if isinstance(node, ast.FunctionDef) and node.name == "run":
+                        try:
+                            result = ast.get_source_segment(class_source, node)
+                        except (TypeError, ValueError):
+                            result = None
+                        break
+        _OWN_RUN_CACHE[key] = result
+        return result
 
     for name, spec in MODE_SPECS.items():
         runner_type = spec.runner_type

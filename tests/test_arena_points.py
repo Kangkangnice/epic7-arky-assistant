@@ -61,6 +61,14 @@ class PointsReadingTests(unittest.TestCase):
             self.assertIs(arena_points._ocr_engine(), constructor.return_value)
         constructor.assert_called_once_with(det_limit_type="max", det_model_path=None)
 
+    def test_ocr_session_uses_one_compute_thread(self):
+        from auto_game_unified.games.epic7 import arena_points
+
+        engine = arena_points._ocr_engine()
+        options = engine.text_recognizer.session.session.get_session_options()
+        self.assertEqual(1, options.intra_op_num_threads)
+        self.assertEqual(1, options.inter_op_num_threads)
+
     def test_reads_the_three_rows_on_a_recorded_list(self):
         from auto_game_unified.games.epic7.arena_points import read_opponent_points
 

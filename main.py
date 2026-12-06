@@ -754,6 +754,12 @@ def run_mode(
                 arena_opponent_source=str(
                     _popup_preference(spec.name, params, "opponent_source", "player")
                 ),
+                # ⚠️ 回放测试把等待换成空函数时，导航必须用**同一份**（2026-12-02）：
+                # 导航转场、ESC 收尾、等页面全是 `self.sleep(poll_seconds)` 上的真实
+                # 等待，不跟着换就仍然在睡 —— 实测世界首领双方那个用例 40 秒里绝大
+                # 部分都是这笔钱（全虚拟化后同一用例 7 秒，三方断言一字未改）。
+                # 生产不传 `sleep`，这里回落到原来那个 `time.sleep`。
+                sleep=time.sleep if sleep is None else sleep,
             )
             # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
             home_return = HomeReturn(navigator, runtime, mode=spec.name)
@@ -966,6 +972,7 @@ def _build_daily_probe(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -997,6 +1004,8 @@ def _build_daily_probe(
         build_navigation_templates(template_root),
         runtime,
         template_root=template_root,
+        # 段间回大厅也走同一个 `sleep`：回放里它是空函数，生产里是 `time.sleep`。
+        sleep=time.sleep if sleep is None else sleep,
     )
     return runtime, navigator
 
@@ -1005,6 +1014,7 @@ def _build_daily_probe_reading_account(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建整轮用的探针，并**顺手确认这次是谁登录的**（2026-11-23 加）。
 
@@ -1017,7 +1027,7 @@ def _build_daily_probe_reading_account(
     """
 
     runtime, navigator = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
@@ -1061,6 +1071,7 @@ def inspect_side_story_countdown(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any] | None:
     """跑一趟**只读巡检**：走进支线 Episode 详情页，把刷新倒计时读下来并落盘。
 
@@ -1097,7 +1108,7 @@ def inspect_side_story_countdown(
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
     probe_runtime, _ = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep
     )
     # 这一帧本来就是判「入口是否解锁」用的，而巡检只从大厅走进支线 ⇒ **此刻必然
     # 在大厅**，顺手拿它读一次「这次登录的是谁」，不额外截图、不额外等待。
@@ -1140,6 +1151,8 @@ def inspect_side_story_countdown(
         stop_file=stop_file,
         # “不再显示”会直接开战，只读巡检禁止提交这条确认。
         allow_battle_start_confirm=False,
+        # 回放测试里同样是空函数：巡检要从大厅走进支线再走回来，每一步都要等页面。
+        sleep=sleep,
     )
     if getattr(result, "stopped_during_closeout", False) is True:
         raise ManualStop("巡检收尾时用户手动停止")
@@ -1180,6 +1193,7 @@ def _inspect_countdown_with_interval(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any] | None:
     """收尾巡检前的 24 小时闸（用户 2026-11-30 要求）。
 
@@ -1194,8 +1208,11 @@ def _inspect_countdown_with_interval(
     recent = recent_reading_note(account)
     if recent is not None:
         return {"account": account, "rank": current_rank(), "skipped": recent}
+    # 只有回放才带 ``sleep``：生产路径一个关键字都不改（下游替身按精确关键字断言，
+    # 「没传」和「传了 None」在它们眼里不是同一件事）。
+    replay_only = {} if sleep is None else {"sleep": sleep}
     return inspect_side_story_countdown(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, **replay_only
     )
 
 
@@ -1292,6 +1309,7 @@ def _run_daily_scoped(
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
+            sleep=sleep,
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
@@ -1306,6 +1324,7 @@ def _run_daily_scoped(
                 lambda: _inspect_countdown_with_interval(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
+                    sleep=sleep,
                 )
             )
             if args.countdown_reminder == "on"

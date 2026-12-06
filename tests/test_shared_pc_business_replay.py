@@ -65,8 +65,32 @@ class Stage:
     wait_captures: int = 0
 
 
+#: 同一条用例里「同一张录制帧」只解码一份（2026-12-02 实测）。
+#:
+#: 段构造会把同一批帧取两遍：世界首领那条用例调两次 ``_world_boss_battle()``，
+#: ``_closeout()`` 又会再取一次大厅页。而 ``read_rgb_fixture`` 每次都给一份拷贝
+#: （1982x1132 RGB ≈ 6.7 MB），于是同一张图会在内存里同时存在两三份 ——
+#: 世界首领双方那条因此到 423 MiB，是那一轮全量峰值的唯一来源。
+#:
+#: 共用是安全的：回放只在 ``capture()`` 里 ``.copy()`` 交给消费者，没有任何地方
+#: 原地改录制帧（``grep stage.frame[`` 为空）。缓存按用例清空，不跨用例常驻。
+_FRAME_CACHE: dict[tuple[str, str], np.ndarray] = {}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_frame_cache():
+    _FRAME_CACHE.clear()
+    yield
+    _FRAME_CACHE.clear()
+
+
 def _frame(group: str, name: str) -> np.ndarray:
-    return read_rgb_fixture(FIXTURES / group / f"{name}.png")
+    key = (group, name)
+    cached = _FRAME_CACHE.get(key)
+    if cached is None:
+        cached = read_rgb_fixture(FIXTURES / group / f"{name}.png")
+        _FRAME_CACHE[key] = cached
+    return cached
 
 
 def _click(action: str, region: tuple[int, int, int, int]) -> InputEvent:
@@ -242,7 +266,7 @@ def _run_replay(
     imread = cv2.imread
 
     def track_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(TEMPLATES):
             reads.append(path.relative_to(TEMPLATES))
         return imread(filename, *args, **kwargs)

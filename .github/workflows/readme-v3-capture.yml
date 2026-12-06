@@ -55,8 +55,8 @@ jobs:
               window._show_route_detail("shop_refresh")
               capture("app-preview.png")
               window._enter_floating_mode((("arena", "竞技场"), ("world_boss", "世界首领战")))
-              window.floating.note_line("每日任务进度：arena success")
-              window.floating.note_line("每日任务进度：world_boss success")
+              window.floating.note_line("每日任务进度：arena completed")
+              window.floating.note_line("每日任务进度：world_boss completed")
               window.floating.finish(0)
               assert window.floating.progress.processed_count == 2
               window._show_run_result(

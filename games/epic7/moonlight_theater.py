@@ -116,6 +116,8 @@ class MoonlightCleared(ResourceExhausted):
     """
 
     stop_label = "本周免费与门票都已处理完"
+    # 「本周已经清空」是内容到底的自然终点，不是资源不足：结果词写「完成」。
+    natural_end = True
 
 
 class MoonlightState(Enum):

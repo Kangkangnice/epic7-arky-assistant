@@ -49,7 +49,7 @@ def assembly(monkeypatch):
     imread = cv2.imread
 
     def track_image_read(filename, *args, **kwargs):
-        path = Path(filename).resolve()
+        path = Path(filename).absolute()
         if path.is_relative_to(TEMPLATE_ROOT):
             image_reads.append(path.relative_to(TEMPLATE_ROOT))
         return imread(filename, *args, **kwargs)

@@ -58,6 +58,8 @@ class FixtureImageCache:
         self.root = root
         self.budget_bytes = budget_bytes
         self.retained_bytes = 0
+        self.hits = 0
+        self.misses = 0
         self._entries = OrderedDict()
         self._lock = Lock()
 
@@ -81,9 +83,11 @@ class FixtureImageCache:
             if entry is not None:
                 self._entries.move_to_end(key)
         if entry is not None:
+            self.hits += 1
             return entry[0].copy()
 
         image = decode()
+        self.misses += 1
         if image is None or getattr(image, "is_animated", False):
             return image
         if isinstance(image, Image.Image):
@@ -139,8 +143,15 @@ class FixtureImageCache:
         return self._read(self._key(path, ("rgb", crop_to_reference)), decode)
 
 
+def _fixture_cache_budget() -> int:
+    if os.environ.get("EPIC7_TEST_FIXTURE_CACHE", "1") == "0":
+        return 0
+    mib = os.environ.get("EPIC7_TEST_FIXTURE_CACHE_MIB", "128")
+    return max(0, int(mib)) * 1024**2
+
+
 fixture_image_cache = FixtureImageCache(
     Path(__file__).resolve().parent / "fixtures",
-    32 * 1024**2 if os.environ.get("EPIC7_TEST_FIXTURE_CACHE", "1") != "0" else 0,
+    _fixture_cache_budget(),
 )
 read_rgb_fixture = fixture_image_cache.read_rgb_fixture

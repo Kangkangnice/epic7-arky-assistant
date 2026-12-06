@@ -192,11 +192,12 @@ _TONE_ICONS = {
     "muted": "pending",
 }
 # 运行进度里的状态名 → 结果卡用的词。**只保留一套词**：与 ``每日任务结果：``
-# 那几行里的状态词一致（完成 / 无剩余内容 / 失败 / 未执行），另外补上只有界面
-# 才有的四种（待确认 / 已停止 / 进行中 / 待执行）。
+# 那几行里的状态词一致（完成 / 未完成 / 失败 / 已停止 / 未执行），另外补上只有界面
+# 才有的几种（待确认 / 进行中 / 待执行）。``resource_exhausted`` 现在表示「已证明
+# 资源限制、目标还差一部分」，写「未完成」；自然终点在汇总里已经是「完成」。
 _ROW_WORDS = {
     "success": "完成",
-    "resource_exhausted": "无剩余内容",
+    "resource_exhausted": "未完成",
     "failure": "失败",
     "skipped": "未执行",
     "awaiting_confirmation": "待确认",
@@ -209,7 +210,9 @@ _ROW_WORDS = {
 # 行色却按 pending 上灰）。词与色同源，就没有这种错位。
 _WORD_TONES = {
     "完成": "success",
+    # 旧存档 / 旧日志里的词仍按历史成功色显示，读入时会被归一成「未完成」。
     "无剩余内容": "success",
+    "未完成": "warning",
     "失败": "danger",
     "未执行": "warning",
     "当前环境不支持": "warning",
@@ -220,11 +223,12 @@ _WORD_TONES = {
 }
 # 统计行按这个顺序排；顺序固定，用户每次扫一眼都在同一列。
 # 失败排在最前：出问题的那一轮，读者要先看到红色那个数。
-_STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "无剩余内容", "进行中", "待执行")
+# 「无剩余内容」不再单列：自然终点已并入完成，资源限制进未完成。
+_STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "未完成", "进行中", "待执行")
 _VERDICT_COLORS = {
     "success": t.SUCCESS,
     "failure": t.DANGER_TEXT,
-    "resource_exhausted": t.SUCCESS,
+    "resource_exhausted": t.WARNING,
     "stopped": t.WARNING,
     "awaiting_confirmation": t.WARNING,
     "skipped": t.WARNING,
@@ -1179,8 +1183,8 @@ class QtDesktopWindow(FluentWindow):
 
         # ── 块二：结果明细 ──────────────────────────────────────────────────
         # 一条路线一行（状态、轮次、用时、原因），不再是把整轮塞成一段话；
-        # 统计行的各项相加等于本轮项数 —— 待确认 / 无剩余内容 / 未执行以前不进
-        # 统计，10 项只交代得出 6 项。
+        # 统计行的各项相加等于本轮项数 —— 待确认 / 未完成 / 未执行都单列，
+        # 不会再出现「10 项只交代得出 6 项」。
         self.result_card = PixelPanel(page)
         result_layout = QVBoxLayout(self.result_card)
         result_layout.setContentsMargins(11, 6, 11, 7)
@@ -1586,7 +1590,8 @@ class QtDesktopWindow(FluentWindow):
             for index, item in enumerate(items, 1):
                 route = route_by_name(item.mode)
                 detail = self._detail_by_label.get(route.label)
-                status = detail.status if detail else _ROW_WORDS.get(item.status, "待执行")
+                state = "skipped" if self.floating.progress.finished and item.status == "pending" else item.status
+                status = detail.status if detail else _ROW_WORDS.get(state, "待执行")
                 rows.append(
                     _ResultRow(
                         index=index,
@@ -2313,6 +2318,12 @@ class QtDesktopWindow(FluentWindow):
         outcome = self.floating.outcome
         if outcome in _VERDICT_COLORS:
             return OUTCOME_LABELS[outcome], _VERDICT_COLORS[outcome]
+        if exit_code != 130 and any(row.status == "待确认" for row in self._detail_rows):
+            return OUTCOME_LABELS["awaiting_confirmation"], _VERDICT_COLORS["awaiting_confirmation"]
+        if exit_code == 2 and self._detail_rows and all(
+            row.status == "完成" and not row.note for row in self._detail_rows
+        ):
+            return OUTCOME_LABELS["success"], _VERDICT_COLORS["success"]
         key = {0: "success", 2: "resource_exhausted", 130: "stopped"}.get(exit_code, "failure")
         return OUTCOME_LABELS[key], _VERDICT_COLORS[key]
 

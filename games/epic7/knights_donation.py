@@ -4,7 +4,7 @@
 - 进入骑士团活动不依赖大厅红点；请求支援每天一次，按相对亮度判断可用性，
   先确认花格选中。曾见灰按钮仍以 0.9846 命中形状，故不能只用模板分数判可用。
 - 支援按钮在材料不足、达到上限时仍可能保持绿色；数字读数见 ``knights_support_digits``。
-  持有小于需求才据此跳过；PC 本人行由需求侧与同屏可读行区分。上限 200/200 由整串模板判定。
+  只对持有与需求完整且库存足够的同行提交；本人行缺少需求文字。上限 200/200 由整串模板判定。
 - 支援列表会重排，点击点取当前画面匹配中心。支援可以直接弹奖励或先进入确认框，
   两种路径均需等待业务回执。列表返回不等于提交失败；回执不明时禁止新支援、滚动、切页，
   不重发不可逆动作。只在收到支援奖励时入账，待确认状态不得被每周任务奖励污染。
@@ -30,7 +30,6 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.core.visual_geometry import relative_value_ratio
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
@@ -266,7 +265,7 @@ class KnightsDonationTemplates:
     # 判据见 ``support_limit_full``（含全库实测的阈值依据）。
     support_limit_full: np.ndarray
     # 数字字模（0~5），前置判据「材料不足就跳过」用；见 ``knights_support_digits.py``。
-    # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就会安静地退回「照旧点」，
+    # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就失去支援授权所需的证据，
     # 属本项目最怕的「判据没接上」那类。要动它就得显式改这里。
     digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
@@ -391,7 +390,7 @@ class KnightsDonationStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
-            text=atom.visual_kind is VisualKind.TEXT,
+            text=atom.text_fallback,
         )
         # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
         if match is None and name in ("request_support_button", "popup_title"):
@@ -649,6 +648,10 @@ class KnightsDonationStateMachine:
         #    什么都不发生，主循环会当成「没点到」重试 4 次然后把整条路线收工
         #    （2026-09-25 实跑现场）。所以这一格**连点都不点**，直接记进跳过表。
         #    ⚠️ 读不出（``verdict is None``）就照旧点 —— 退回下面那道兜底判据。
+        #
+        #    2026-12-06 用户拍板：维持这条旧口径。只跳过「明确读出不夠」的行，
+        #    读数缺失不让整页支援停摆（认错的代价是白丢积分，认不出只是帮不上忙）；
+        #    数字识别只覆盖 0~5 的缺口另记待办，不靠下调门槛解决。
         if self.templates.pc:
             # ⚠️ PC 实测（2026-11-03）：读不出分两种，必须区别对待。
             # 现场帧 `runtime_diagnostics/_probe_knights/resource_support2.png` 显示，
@@ -780,7 +783,7 @@ class KnightsDonationStateMachine:
         """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。"""
         glyphs = self.templates.digit_glyphs
         if not glyphs:
-            # 字模没接上：**不要猜**，一律当「不知道」⇒ 调用方照旧点。
+            # 字模没接上时没有提交所需的读数。
             return RowNumbers(None, None)
         return read_row_numbers(
             screen,
@@ -792,10 +795,10 @@ class KnightsDonationStateMachine:
 
     @staticmethod
     def _skipped_note(short_rows: list[str]) -> str:
-        """把「这一帧因为材料不足跳过了哪几格」写进动作理由，日志里看得见。"""
+        """把「这一帧跳过了哪几格」写进动作理由，日志里看得见。"""
         if not short_rows:
             return ""
-        return f"；已跳过 {len(short_rows)} 格材料不足（{'、'.join(short_rows)}），没点它们"
+        return f"；已跳过 {len(short_rows)} 格材料不足或本人/无需求读数（{'、'.join(short_rows)}），没点它们"
 
     def _at_support_confirm(self, screen: np.ndarray):
         """「支援资源 / 确定要支援以下的资源吗?」确认框：点它里面的「支援1个」。

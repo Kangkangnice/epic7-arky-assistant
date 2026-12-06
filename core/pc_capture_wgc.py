@@ -1,0 +1,173 @@
+"""Experimental WGC session, not connected to business capture.
+
+Optional windows-capture 2.0.1 is a candidate dependency for a Windows-only
+probe. A request waits for a new callback; no old frame is returned on timeout.
+Native timespan is preserved for clock-domain validation, not yet trusted as
+an input-operation barrier. This module does not crop or map input coordinates.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import importlib
+import importlib.metadata
+from threading import Condition
+from time import monotonic, perf_counter_ns
+from typing import Any, Callable
+
+import numpy as np
+
+
+class WgcCaptureError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class WgcFrame:
+    bgra: np.ndarray
+    native_timespan: int
+    sequence: int
+    arrival_ns: int
+
+
+def _candidate_factory(**kwargs: Any) -> Any:
+    try:
+        version = importlib.metadata.version("windows-capture")
+        if version != "2.0.1":
+            raise WgcCaptureError(f"BACKEND_UNSUPPORTED: windows-capture {version}")
+        module = importlib.import_module("windows_capture")
+        return module.WindowsCapture(**kwargs)
+    except (ImportError, importlib.metadata.PackageNotFoundError) as error:
+        raise WgcCaptureError("BACKEND_UNSUPPORTED: windows-capture 2.0.1") from error
+
+
+class WgcSession:
+    """Single-reader, explicitly owned, demand-driven WGC session for the probe.
+
+    No queue and no persistent history; copy at most one requested frame.
+    The native library may still map every frame to CPU; that cost must be
+    measured on Windows before this backend can be enabled in production.
+    """
+
+    def __init__(self, hwnd: int, factory: Callable[..., Any] = _candidate_factory) -> None:
+        if hwnd <= 0:
+            raise ValueError("WGC requires an explicit nonzero target HWND")
+        self.hwnd = hwnd
+        self._factory = factory
+        self._condition = Condition()
+        self._control: Any = None
+        self._capture: Any = None
+        self._closed = False
+        self._reading = False
+        self._pending = False
+        self._latest: WgcFrame | None = None
+        self._error: str | None = None
+        self._minimum_timespan = -1
+        self._last_timespan = -1
+        self._sequence = 0
+
+    def start(self) -> None:
+        if self._closed or self._capture is not None:
+            raise WgcCaptureError("SESSION_STATE: cannot restart the same session")
+        # Leave OS capture-border behavior unchanged. Never capture a monitor
+        # or choose a window by ambiguous title.
+        capture = self._factory(window_hwnd=self.hwnd, cursor_capture=False)
+        self._capture = capture
+
+        @capture.event
+        def on_frame_arrived(frame: Any, _control: Any) -> None:
+            arrived = perf_counter_ns()
+            with self._condition:
+                if self._closed:
+                    return
+                timespan = int(frame.timespan)
+                if timespan <= self._last_timespan:
+                    return
+                self._last_timespan = timespan
+                self._sequence += 1
+                if not self._pending or timespan <= self._minimum_timespan:
+                    return
+                source = frame.frame_buffer
+                if (
+                    not isinstance(source, np.ndarray)
+                    or source.dtype != np.uint8
+                    or source.shape != (frame.height, frame.width, 4)
+                    or frame.width <= 0
+                    or frame.height <= 0
+                ):
+                    self._error = "INVALID_FRAME_FORMAT"
+                else:
+                    # Never hold a native mapped view after the callback.
+                    self._latest = WgcFrame(
+                        source.copy(order="C"), timespan, self._sequence, arrived
+                    )
+                self._pending = False
+                self._condition.notify_all()
+
+        @capture.event
+        def on_closed() -> None:
+            with self._condition:
+                self._closed = True
+                self._pending = False
+                self._latest = None
+                self._condition.notify_all()
+
+        self._control = capture.start_free_threaded()
+
+    def read_after(self, minimum_timespan: int, timeout: float) -> WgcFrame:
+        """Wait for an event newer than the supplied native timestamp.
+
+        Static windows may not emit a new event; timeout is a real outcome,
+        not a license to return a stale frame. One caller owns each request.
+        """
+        if timeout <= 0:
+            raise ValueError("timeout must be positive")
+        deadline = monotonic() + timeout
+        with self._condition:
+            if self._closed or self._control is None:
+                raise WgcCaptureError("SESSION_LOST")
+            if self._reading:
+                raise WgcCaptureError("SESSION_STATE: concurrent reader")
+            self._reading = True
+            self._pending = True
+            self._latest = None
+            self._error = None
+            self._minimum_timespan = max(minimum_timespan, self._last_timespan)
+            self._condition.notify_all()
+            try:
+                while True:
+                    if self._closed:
+                        raise WgcCaptureError("SESSION_LOST")
+                    if self._error is not None:
+                        raise WgcCaptureError(self._error)
+                    if self._latest is not None:
+                        return self._latest
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise WgcCaptureError("NO_NEW_FRAME")
+                    self._condition.wait(remaining)
+            finally:
+                self._reading = False
+                self._pending = False
+                self._latest = None
+
+    def close(self) -> None:
+        with self._condition:
+            self._closed = True
+            self._pending = False
+            self._latest = None
+            self._condition.notify_all()
+        control = self._control
+        if control is not None:
+            # Do not hold the callback lock when calling the native control.
+            # Native stop behavior is a mandatory real-Windows probe criterion.
+            if not control.is_finished():
+                control.stop()
+            self._control = None
+        self._capture = None
+
+    def __enter__(self) -> WgcSession:
+        self.start()
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()

@@ -630,7 +630,7 @@ class DailyBatchStopsTests(_RedeemCase):
             "回执未明必须停整轮",
         )
         outcome = report.outcomes[0]
-        self.assertEqual("failed", outcome.status)
+        self.assertEqual("awaiting_confirmation", outcome.status)
         self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
         self.assertIn("对账", outcome.detail, outcome.detail)
         self.assertIn("对账现场", report.aborted_reason, report.aborted_reason)

@@ -120,6 +120,21 @@ def test_worker_builds_the_live_cli_and_streams_logs(tmp_path):
     assert events[-1] == WorkerEvent("finished", "运行完成", exit_code=0)
 
 
+
+def test_purchase_pending_uses_structured_result_at_shared_exit_code(tmp_path):
+    child = FakeProcess(exit_code=1)
+    child.stdout = iter((
+        "每日任务汇总：竞技场 —(待确认) ｜ 已中止：购买回执未明\n",
+        "每日任务结果：竞技场 · 待确认 · 已提交购旗，未见到账\n",
+    ))
+    worker = WorkerController(repo_parent=tmp_path, popen=lambda *_a, **_kw: child)
+
+    worker.start(RunRequest(("arena",), {"arena": 1}))
+    worker.join_reader()
+
+    assert worker.drain_events()[-1] == WorkerEvent("finished", "结果待确认", exit_code=1)
+
+
 def test_worker_forwards_selected_window_backend(tmp_path):
     calls = []
     worker = WorkerController(

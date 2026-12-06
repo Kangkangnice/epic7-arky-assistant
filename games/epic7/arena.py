@@ -2364,6 +2364,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 if self.runtime.diagnostic_dir is not None:
                     diagnostic = self.runtime.save_diagnostic("ticket_exhausted", screen)
                 self.resource_exhausted = True
+                self.natural_end = bool(getattr(error, "natural_end", False))
+                self.resource_reason = str(error) or getattr(error, "stop_label", "") or None
                 self.runtime.log(
                     f"模式=竞技场 停止=旗帜资源不可安全购买 详情={error} "
                     f"已完成={self.machine.completed_cycles} 现场={diagnostic}"

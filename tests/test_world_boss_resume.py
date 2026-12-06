@@ -71,6 +71,7 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "battle_result": ("战斗结算", WorldBossState.RESULT),
     "level_reward": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     "level_reward_pc_live_20261203": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
+    "level_reward_opened_pc_live_20261205": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     # ── 2026-11-03 PC 客户端实跑帧 ──────────────────────────────────
     # 接力（resume）在 PC 上必须同样能落脚：11-03 实跑就是靠它跳过回大厅与路线
     # 导航、直接从「世界首领战主页」接着跑。这四张对应 `templates/world_boss/pc/`
@@ -257,7 +258,7 @@ def test_the_result_page_takes_the_conservative_unclaimed_reward_branch():
 
     assert action is not None
     assert action.name == "open-level-reward"
-    assert action.target_pages == ("战斗级别奖励",)
+    assert action.target_pages == ("战斗级别奖励", "战斗级别奖励（已开箱）")
 
 
 def test_both_result_branches_click_the_same_button():
@@ -270,7 +271,7 @@ def test_both_result_branches_click_the_same_button():
     assert CLICK_POINTS["open-level-reward"] == CLICK_POINTS["confirm-result"]
 
     machine = _machine()
-    machine.resume_from(WorldBossState.LEVEL_REWARD)
+    assert machine.next_action(_wb("level_reward_opened_pc_live_20261205")).name == "confirm-level-reward"
     action = machine.next_action(_wb("battle_result"))
 
     assert action is not None

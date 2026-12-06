@@ -762,6 +762,37 @@ class SideStoryTerminalTests(unittest.TestCase):
         for _ in range(_ARROW_MISS_LIMIT - 1):
             self.assertIsNone(machine.next_action(terminal))
 
+    def test_dim_next_stage_arrows_prevent_premature_scene_leave(self):
+        for brightness in (0.64, 0.34):
+            with self.subTest(brightness=brightness):
+                machine = SideStoryStateMachine(templates())
+                screen = fixture("scene")
+                region = screen[650:850, 1700:1920]
+                region[:] = (region * brightness).astype(np.uint8)
+                assert machine._arrow_pixels(screen) < _ARROW_PIXELS_MIN
+
+                for _ in range(_ARROW_MISS_LIMIT):
+                    action = machine.next_action(screen)
+                    assert action is not None and action.name == "advance_stage"
+                    assert action.point == (1820, 750)
+                assert machine._arrow_misses == 0
+
+    def test_dim_blue_rectangles_do_not_count_as_next_stage_arrows(self):
+        machine = SideStoryStateMachine(templates())
+        screen = self.terminal_frame()
+        screen[681:821, 1729:1786] = (40, 150, 158)
+        screen[681:821, 1796:1853] = (40, 150, 158)
+        for _ in range(_ARROW_MISS_LIMIT - 1):
+            assert machine.next_action(screen) is None
+        assert machine.next_action(screen).name == "scene_leave"
+
+    def test_dim_blue_ovals_do_not_count_as_next_stage_arrows(self):
+        machine = SideStoryStateMachine(templates())
+        screen = self.terminal_frame()
+        for x in (1758, 1825):
+            cv2.ellipse(screen, (x, 750), (28, 70), 0, 0, 360, (40, 150, 158), -1)
+        assert machine.next_action(screen) is None
+
 
 class SideStoryIdleLogTests(unittest.TestCase):
     """「认得出这一页、但这一帧没动作」必须在日志里说得出话。

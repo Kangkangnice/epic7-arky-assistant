@@ -59,7 +59,9 @@
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
+from typing import Optional
 
 __all__ = [
     "label_consistency_errors",
@@ -280,6 +282,27 @@ _ROUTE_HANDLE = ("spec", "name")
 # 次数赋值的目标名：``main.py`` 里是 ``args.max_cycles``。
 _CYCLE_TARGET_NAMES = frozenset({"max_cycles", "cycles"})
 
+# 这两个扫描器每次路线运行都会被调用一次，每次重读并解析整个 main.py；全量测试里
+# 累计 78 次、约 3.7 秒。源码在进程内不变，按 (realpath, mtime_ns, size) 版本号
+# 缓存 AST，文件被替换自动失效（与 finish_home 的自查同一套口径）。
+_SOURCE_AST_CACHE: dict[tuple[str, int, int], Optional[ast.Module]] = {}
+
+
+def _parsed_source(path: Path) -> Optional[ast.Module]:
+    try:
+        info = path.stat()
+        stamp = (os.path.realpath(path), info.st_mtime_ns, info.st_size)
+    except OSError:
+        return None
+    if stamp in _SOURCE_AST_CACHE:
+        return _SOURCE_AST_CACHE[stamp]
+    try:
+        tree: Optional[ast.Module] = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        tree = None
+    _SOURCE_AST_CACHE[stamp] = tree
+    return tree
+
 
 def _fixed_cycles_from_source(path: Path, subject: tuple[str, ...]) -> dict[str, int]:
     """从一份 py 源码里刮出「写死的固定次数」→ {模式: 次数}。
@@ -303,9 +326,8 @@ def _fixed_cycles_from_source(path: Path, subject: tuple[str, ...]) -> dict[str,
     「源码里写死了什么」，程序**正常状态下就该是空的**。解析失败不该升级成
     「程序起不来」—— 真出了问题，``main`` 自己的行为会先露馅。
     """
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
+    tree = _parsed_source(path)
+    if tree is None:
         return {}
 
     found: dict[str, int] = {}
@@ -405,9 +427,8 @@ def _route_special_cases_from_source(path: Path) -> list[str]:
     与 ``_fixed_cycles_from_source`` 同一套取舍：读不到 / 解析失败就返回空列表，
     **不升级成启动失败**（程序正常状态下这里就该是空的）。
     """
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError):
+    tree = _parsed_source(path)
+    if tree is None:
         return []
 
     found: list[int] = []

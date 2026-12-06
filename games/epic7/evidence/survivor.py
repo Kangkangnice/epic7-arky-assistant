@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, find_best_template, load_template
+from auto_game_unified.core.visual_evidence import VisualKind
 
 from .common import AtomEvidence, EvidenceProfile, EvidenceState, PageEvidence
 
@@ -99,6 +100,16 @@ THRESHOLDS = {
 }
 
 
+_VISUAL_KINDS = {
+    "weapon_card_label": VisualKind.COMPOSITE,
+    "result_title": VisualKind.TEXT,
+    "result_restart": VisualKind.TEXT,
+    "level_up_title": VisualKind.TEXT,
+    "level_up_redraw": VisualKind.TEXT,
+    "battle_score_label": VisualKind.TEXT,
+}
+
+
 def build_survivor_evidence(template_root: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -107,6 +118,7 @@ def build_survivor_evidence(template_root: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=_VISUAL_KINDS[key],
         )
         for key in REGIONS
     }

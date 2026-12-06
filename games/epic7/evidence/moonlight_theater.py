@@ -180,6 +180,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from auto_game_unified.core.matcher import MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK
+from auto_game_unified.core.visual_evidence import VisualKind
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
@@ -190,7 +191,7 @@ DEFAULT_THRESHOLD = 0.80
 # 名称 -> (搜索区域 x,y,w,h)。模板本体在 ``templates/moonlight_theater/<名称>.png``，
 # 两个 ``../`` 开头的是**复用别的路线的图**，不复制副本。
 REGIONS: dict[str, tuple[int, int, int, int]] = {
-    # 支线故事页右侧「月光剧场」入口卡片的文字标签。
+    # 支线故事页右侧「月光剧场」入口卡片的角色插画。
     "entry_card": (1520, 430, 470, 140),
     # 同一张卡片左上角的绿色 F 角标（32x32 八角星）。
     "entry_free": (1520, 400, 140, 100),
@@ -240,7 +241,7 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     # ---- 战斗画面的三个自有锚点（2026-10-17 补，见下面「战斗判据」那段）----
     # 复用的 ``battle_scene_visible`` 在本路线**不够用**：它认不出时整场战斗都不算
     # ``BATTLE``（实跑日志里一个 ``阶段=战斗`` 都没有）。这三枚是本路线自己的
-    # 「战斗 HUD」图元，**不含文字**（血条里的数字、角色名会变，截进去就只在那一帧命中）。
+    # 「战斗 HUD」图元。现有模板中血条含会变化的血量数字，行动条含具体角色头像。
     "battle_hp_bar": (388, 1052, 164, 60),
     "battle_avatar_axis": (0, 288, 86, 148),
     "battle_round_buttons": (1798, 904, 118, 118),
@@ -578,6 +579,31 @@ TITLE_LITERALS: dict[str, str] = {
 }
 
 
+_VISUAL_KINDS = {
+    "entry_card": VisualKind.ICON,
+    "entry_free": VisualKind.COMPOSITE,
+    "free_badge": VisualKind.COMPOSITE,
+    "enter_button": VisualKind.TEXT,
+    "back_button": VisualKind.WHITE_GLYPH,
+    "watch_button": VisualKind.TEXT,
+    "reward_dot": VisualKind.STATE,
+    "guide_title": VisualKind.TEXT,
+    "guide_confirm": VisualKind.TEXT,
+    "purchase_title": VisualKind.TEXT,
+    "purchase_cancel": VisualKind.TEXT,
+    "use_ticket_title": VisualKind.TEXT,
+    "ticket_confirm": VisualKind.TEXT,
+    "ticket_cancel": VisualKind.TEXT,
+    "story_continue": VisualKind.ICON,
+    "story_hud": VisualKind.ICON,
+    "battle_hp_bar": VisualKind.COMPOSITE,
+    "battle_avatar_axis": VisualKind.COMPOSITE,
+    "battle_round_buttons": VisualKind.COMPOSITE,
+    "battle_clear": VisualKind.WHITE_GLYPH,
+    "reward_popup_close": VisualKind.TEXT,
+}
+
+
 def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -586,6 +612,7 @@ def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=_VISUAL_KINDS[key],
             match_mode=MATCH_MODES.get(key, MATCH_MODE_RAW),
             title_literal=TITLE_LITERALS.get(key, ""),
         )

@@ -21,11 +21,12 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core.matcher import matching_backend
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
 from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
 from auto_game_unified.games.epic7.pet_adoption import (
+    PetAdoptionRunner,
     PetAdoptionState,
     PetAdoptionStateMachine,
     build_pet_adoption_templates,
@@ -281,15 +282,18 @@ def test_bright_row_opens_the_purchase_dialog(templates):
 def test_purchase_dialog_confirms_on_the_green_button(templates):
     """确认框里点绿「购买」，点完记下这一轮已经买过饲料、清掉待确认标记。"""
     m = machine(templates, buy_food=True)
-    m.pending_buy = ("food", 587)
+    assert m.next_action(load("shop_bottom_bright")).name == "open-purchase"
     action = m.next_action(load("purchase_modal"))
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
     # 落点必须在绿色「购买」二字里：2026-11-17 真机诊断帧实测中心 (1227, 801)。
     # 旧断言按 y 900..980 写，是自造的坐标，真机按钮根本不在那儿。
     assert 1180 <= action.point[0] <= 1300 and 760 <= action.point[1] <= 850, action.point
-    assert m.bought_rows == [("food", 587)]
-    assert m.pending_buy is None
+    # 2026-12-05：点绿「购买」只算提交一次，回店核对配额变化后才计入已买。
+    assert m.bought_rows == []
+    assert m.receipt_buy is None
+    assert m.pending_buy == ("food", 587)
+    assert action.irreversible
 
 
 def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
@@ -300,7 +304,7 @@ def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
     候选模板接住判页之后，点击落点也必须跟着按钮走，不能沿用旧坐标。
     """
     m = machine(templates, buy_food=True)
-    m.pending_buy = ("food", 587)
+    assert m.next_action(load("shop_bottom_bright")).name == "open-purchase"
     action = m.next_action(load("purchase_modal_v2"))
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
@@ -332,7 +336,7 @@ def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
 def test_purchase_dialog_without_a_pending_buy_stops(templates):
     """不是本路线发起的确认框：两颗按钮都不许点。"""
     m = machine(templates)
-    with pytest.raises(UnrecognizedScreen, match="并没有发起购买"):
+    with pytest.raises(ShopScanUnconfirmed, match="并没有发起购买"):
         m.next_action(load("purchase_modal"))
 
 
@@ -398,6 +402,87 @@ def test_row_still_looks_buyable_after_one_purchase(templates):
     m = machine(templates, buy_food=True)
     assert m.observe_page(load("purchase_done")) is PetAdoptionState.SHOP
     assert m.next_action(load("purchase_done")).name == "open-purchase"
+
+
+def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None):
+    bright = load("shop_bottom_bright")
+    modal = load("purchase_modal") if modal is None else modal
+    captures = iter([bright, bright, modal, modal, *wait_frames])
+    last = modal
+    elapsed = 0.0
+    actions = []
+
+    def capture():
+        nonlocal last, elapsed
+        elapsed += 3
+        current = next(captures, last)
+        if isinstance(current, Exception):
+            raise current
+        last = current
+        return current
+
+    runtime = Runtime(capture, lambda point: actions.append(point), monotonic=lambda: elapsed)
+    m = machine(templates)
+    runner = PetAdoptionRunner(
+        m, runtime, sleep=lambda _: None, poll_seconds=0.0,
+        buy_food=buy_food, buy_toys=buy_toys,
+    )
+    return m, runner, actions
+
+
+def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
+    bright, modal, done = (load(name) for name in (
+        "shop_bottom_bright", "purchase_modal", "purchase_done",
+    ))
+    m, runner, actions = replay_purchase(templates, [
+        modal, OSError("temporary capture failure"), bright, done, done, done, done,
+    ])
+
+    assert runner.run(max_cycles=1) == 1
+    assert len(actions) == 2
+    assert m.bought_rows == m.submitted_rows == [("food", 587)]
+    assert m.receipt_buy is None and not m.unclear_rows
+    assert "一般饲料 1 件" in runner.route_note()
+
+
+@pytest.mark.parametrize("change", ["unchanged", "left", "neighbor", "modal"])
+def test_same_quota_frame_stops_for_receipt_review_and_never_rebuys(templates, change):
+    bright = load("shop_bottom_bright")
+    changed = bright.copy()
+    if change == "left":
+        changed[568:599, 805:905] = 255 - changed[568:599, 805:905]
+    elif change == "neighbor":
+        changed[824:872, 1480:1564] = load("shop_bottom")[824:872, 1480:1564]
+    elif change == "modal":
+        changed = load("purchase_modal")
+    m, runner, actions = replay_purchase(templates, [changed])
+
+    with pytest.raises(PurchaseReceiptUnclear, match="一般饲料.*已提交一次"):
+        runner.run(max_cycles=1)
+
+    assert len(actions) == 2
+    assert m.bought_rows == []
+    assert m.receipt_buy == ("food", 587)
+    assert m.unclear_rows == m.submitted_rows == [("food", 587)]
+
+
+def test_runner_cannot_confirm_a_modal_for_another_item(templates):
+    m, runner, actions = replay_purchase(
+        templates, [], buy_food=False, buy_toys=True, modal=load("purchase_modal"),
+    )
+
+    with pytest.raises(RuntimeError, match="授权数量不一致"):
+        runner.run(max_cycles=1)
+
+    assert len(actions) == 1
+    assert not m.submitted_rows and not m.bought_rows
+
+
+def test_switches_off_says_supplies_purchase_not_enabled(templates):
+    m = machine(templates)
+    m.adopt_checked = True
+    m.next_action(load("shop_bottom"))
+    assert "用品未开启购买" in m.finish_reason
 
 
 def test_preview_does_not_mark_the_row_as_bought(templates):

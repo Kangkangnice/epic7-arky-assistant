@@ -83,6 +83,41 @@ def find_exact_text(
     return hits[0] if len(hits) == 1 else None
 
 
+def find_foreground_white_text(
+    screen: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+) -> Match | None:
+    """Read bright white text. Callers still confirm the visible page and enablement."""
+    match = find_exact_text(screen, region, expected, reference_size, white_text=True)
+    return match if match and foreground_text_is_bright(screen, match.center, reference_size) else None
+
+
+def foreground_text_is_bright(
+    screen: np.ndarray, point: tuple[int, int], reference_size: tuple[int, int],
+) -> bool:
+    x, y = point
+    dx = max(1, round(32 * screen.shape[1] / reference_size[0]))
+    dy = max(1, round(12 * screen.shape[0] / reference_size[1]))
+    glyph = screen[max(0, y - dy):y + dy, max(0, x - dx):x + dx]
+    return bool(glyph.size and np.percentile(glyph.min(axis=2), 99) >= 130)
+
+
+def button_highlight_visible(
+    screen: np.ndarray, point: tuple[int, int], reference_size: tuple[int, int],
+) -> bool:
+    """Verify a colored surface just below a button's text, including gold and blue variants."""
+    sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+    x, y = point
+    dx = max(1, round(42 * sx))
+    strip = screen[y + round(17 * sy):y + round(38 * sy), max(0, x - dx):x + dx]
+    if not strip.size:
+        return False
+    mask = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (0, 60, 70), (179, 255, 255))
+    return cv2.countNonZero(mask) / mask.size >= 0.25
+
+
 def corroborate_text_candidate(
     screen: np.ndarray,
     template: np.ndarray,
@@ -127,6 +162,23 @@ def _agree_text_candidate(
     return None
 
 
+def _candidate_region(screen, template, region, reference_size, match):
+    """Intersect a repeated control's footprint with the reference OCR bounds."""
+    frame_height, frame_width = screen.shape[:2]
+    ref_width, ref_height = reference_size
+    width = max(1, round(template.shape[1] * match.scale))
+    height = max(1, round(template.shape[0] * match.scale))
+    x, y = match.center
+    left = round(x * ref_width / frame_width) - width // 2
+    top = round(y * ref_height / frame_height) - height // 2
+    roi_x, roi_y, roi_width, roi_height = region
+    right = min(left + width, roi_x + roi_width, ref_width)
+    bottom = min(top + height, roi_y + roi_height, ref_height)
+    left = max(left, roi_x)
+    top = max(top, roi_y)
+    return left, top, right - left, bottom - top
+
+
 def confirm_text_template(
     screen: np.ndarray,
     template: np.ndarray,
@@ -136,6 +188,7 @@ def confirm_text_template(
     *,
     threshold: float = 0.80,
     white_text: bool = False,
+    repeated: bool = False,
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
@@ -151,10 +204,15 @@ def confirm_text_template(
             mode=MATCH_MODE_SMOOTH, template_scale=scale,
         )
         if match is not None and math.isfinite(match.score) and match.score >= threshold:
-            text = (
-                find_exact_text(screen, region, expected, reference_size, white_text=True)
-                if white_text else find_exact_text(screen, region, expected, reference_size)
+            text_region = (
+                _candidate_region(screen, template, region, reference_size, match) if repeated else region
             )
+            text = (
+                find_exact_text(screen, text_region, expected, reference_size, white_text=True)
+                if white_text else find_exact_text(screen, text_region, expected, reference_size)
+            )
+            if text is None and repeated:
+                continue
             if text is None:
                 return None
             # The existing multi-scale loop may continue when a literal exists

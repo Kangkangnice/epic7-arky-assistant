@@ -181,6 +181,19 @@ class BossSceneTests(unittest.TestCase):
         self.assertEqual(0, machine._boss_advances)
         self.assertEqual(1, machine._arrow_misses)
 
+    def test_dim_next_stage_arrow_has_priority_over_next_difficulty(self):
+        machine = build_side_story_machine(TEMPLATES)
+        machine._segment = _SEG_BOSS
+        screen = boss_scene()
+        arrow_region = normal_scene()[650:850, 1700:1920]
+        screen[650:850, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
+        assert machine._locate(screen, "next_difficulty") is not None
+
+        action = machine.next_action(screen)
+        assert action.name == "advance_stage"
+        assert action.point == (1820, 750)
+        assert machine._boss_advances == 0
+
     def test_a_normal_scene_page_is_not_the_boss_scene(self):
         """普通关卡打完的场景页不许命中「下一个难度」—— 那条路要照旧点蓝箭头。"""
 

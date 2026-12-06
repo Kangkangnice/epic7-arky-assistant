@@ -5,9 +5,7 @@
 本模块不走 OCR。字模覆盖 0~5，非基准尺寸超过 SIZE_TOLERANCE 返回双 None。
 
 RowNumbers.verdict：两侧均有读数才比较，True 表示不足、False 表示不低于需求，
-任一侧 None 表示未能比较。模拟器要求各识别组件通过；PC 从右向左取连续通过的
-字形后缀，返回的数可能截断，不能把非 None 等同于完整读数。需求侧的截断风险
-见 docs/TODO.md。调用方依据当前路线规则选择候选，未见回执不重发不可逆支援。
+任一侧 None 表示未能比较。PC 字形读数必须完整，否则只接受同行限区完整文字。
 
 搜索带相对按钮中心；持有标签的宽度过滤、标点的高度过滤、18x24 字形归一化
 用于排除非数字及吸收字形高度差异。既有留一验证 17/17、整行重读 5/5，
@@ -18,12 +16,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from typing import Optional
 
 import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import best_match, load_template
+from auto_game_unified.games.epic7.shared_text import _read_region
 
 # 与 matcher 同口径的基准画布（所有区域常量都按这个口径量）。
 REFERENCE_SIZE = (1982, 1132)
@@ -67,7 +67,7 @@ GLYPH_MATCH_MIN_SCORE = 0.70
 # ⚠️ **判据只在基准画布（1982x1132）上生效**。实测把基准帧放大到 2 倍之后，
 # 绿色文字那一侧就读不出来了（重采样把字缘的色相拉走、掩膜碎掉），
 # 而项目里**没有**其它分辨率的真帧可以验证。与其发布一条没验证过的缩放逻辑
-# （读错比读不出更糟），不如在别的尺寸上**整条判据弃权** ⇒ 调用方照旧去点。
+# （读错比读不出更糟），不如在别的尺寸上**整条判据弃权**，无法用它授权支援。
 # 这也与模块 docstring 的口径一致：换客户端/换分辨率时判据必须重采。
 SIZE_TOLERANCE = 0.02
 
@@ -213,34 +213,13 @@ def _read_digits(mask: np.ndarray, glyphs: dict[int, np.ndarray]) -> Optional[in
 
 
 def _read_digits_pc(mask: np.ndarray, glyphs: dict[int, np.ndarray]) -> Optional[int]:
-    """PC 客户端专用：把掩膜里的数字读成整数；读不出返回 None。
-
-    ## 从**最右边**往左取一段连续的通过项（2026-11-03 PC 实测改）
-
-    原来从左往右读、**任何一个字形认不出就整侧返回 None**。PC 上实测（11-02 23:01 现场帧）：
-    「持有：1」的绿字掩膜被切成 3 个过筛连通域 —— 宽 8、宽 15 是「持有」两个字的碎片
-    （宽 8/15 都 ≤ ``GLYPH_MAX_WIDTH``，混进了数字筛子），最右那个宽 8 高 21 才是数字「1」。
-    匹配分：碎片 0.324 / 0.324，数字 **0.980**。
-    ⇒ 一个碎片认不出就把整侧拖成 None，白丢「材料不足就跳过」这道前置判据。
-
-    改成**从右往左、遇到第一个认不出的就停**：
-    - 「持有：1」⇒ 数字 1 通过、再往左是碎片 0.32 失败 ⇒ 读 `1` ✅
-    - 「持有：5,133」⇒ 3/3/1/5 都通过，再往左是标签 ⇒ 读 `5133` ✅
-    - 中间某一位真认不出时返回已读后缀。持有侧截短可能误跳过，需求侧截短则可能
-      低估需求；两侧均使用此 reader，不能将截断统称为 fail-safe。风险待单独验证。
-
-    ## 字模按「原版 / 加粗 / 细化」三个变体取最高分（同一次实测）
-
-    需求侧「支援2个」的「2」在 PC 上原样只有 **0.698**（阈 0.70，差 0.002）。
-    把字模做一次 2x2 膨胀/腐蚀后再比，最高到 **0.738** ⇒ 过阈。
-    这是**吸收渲染粗细差异**，不是放宽阈值 —— ``GLYPH_MATCH_MIN_SCORE`` 一个字没动。
-    """
+    """按 PC 字形粗细变体匹配，每个数字候选都必须通过。"""
     boxes = glyph_boxes(mask)
     if not boxes or len(boxes) > GLYPH_MAX_COUNT:
         return None
     kernel = np.ones((2, 2), np.uint8)
     text = ""
-    for box in reversed(boxes):
+    for box in boxes:
         glyph = normalize_glyph(mask, box)
         best_score = -1.0
         best_digit: Optional[int] = None
@@ -254,11 +233,30 @@ def _read_digits_pc(mask: np.ndarray, glyphs: dict[int, np.ndarray]) -> Optional
                 if score > best_score:
                     best_digit, best_score = digit, score
         if best_digit is None or best_score < GLYPH_MATCH_MIN_SCORE:
-            break
-        text = str(best_digit) + text
+            return None
+        text += str(best_digit)
     if not text:
         return None
     return int(text)
+
+
+def _read_pc_row_text(patch: np.ndarray, pattern: str, digits: int | None) -> int | None:
+    """接受裁剪区内唯一且完整的「持有:N」或「支援N个」。"""
+    try:
+        lines = _read_region(patch.tobytes(), patch.shape)
+    except Exception:  # noqa: BLE001 - OCR failure yields no evidence
+        return None
+    if len(lines) != 1:
+        return None
+    text, confidence, _center = lines[0]
+    min_confidence = 0.74 if digits is None else 0.62
+    if not confidence >= min_confidence:
+        return None
+    match = re.fullmatch(pattern, text)
+    if match is None:
+        return None
+    value = int(match[1].replace(",", ""))
+    return value if digits is None or digits == value else None
 
 
 def _patches(
@@ -297,8 +295,21 @@ def read_row_numbers(
     holdings_patch, required_patch = _patches(screen, button_center)
     if holdings_patch.size == 0 or required_patch.size == 0:
         return RowNumbers(None, None)
-    reader = _read_digits_pc if pc else _read_digits
+    if pc:
+        # 完整文字锚定数字的起点和终点，并排除「本人」及文字碎片。
+        return RowNumbers(
+            _read_pc_row_text(
+                holdings_patch,
+                r"持有[:：]([0-9]{1,5}|[0-9]{1,2},[0-9]{3})",
+                _read_digits_pc(green_mask(holdings_patch), glyphs),
+            ),
+            _read_pc_row_text(
+                required_patch,
+                r"支援([1-5])个",
+                _read_digits_pc(white_mask(required_patch), glyphs),
+            ),
+        )
     return RowNumbers(
-        reader(green_mask(holdings_patch), glyphs),
-        reader(white_mask(required_patch), glyphs),
+        _read_digits(green_mask(holdings_patch), glyphs),
+        _read_digits(white_mask(required_patch), glyphs),
     )

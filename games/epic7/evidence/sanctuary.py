@@ -250,20 +250,52 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     threshold=THRESHOLDS["forest_row"],
     reference_size=REFERENCE_SIZE,
     visual_kind=VisualKind.TEXT,
+    text_fallback=True,
     title_literal="精灵之森",
 )
+
+# 精灵之森页标题：**跨路线共享的唯一来源**。圣域收菜与企鹅购买都拿同一份素材
+# （``sanctuary/forest_title.png``）、同一搜索区、同一阈值和读法，不再各裁一张。
+# 2026-12-05 现场：企鹅自己的标题图在两帧 PC 失败帧上只有 0.6363（低通 0.7966 < 0.80），
+# 而这份共享证据同帧 0.9339 通过 ⇒ 判页不应该跟着路线分家。
+SANCTUARY_FOREST_TITLE = AtomEvidence(
+    key="forest_title",
+    template_path=_TEMPLATE_PATHS["forest_title"],
+    region=REGIONS["forest_title"],
+    threshold=THRESHOLDS["forest_title"],
+    reference_size=REFERENCE_SIZE,
+    visual_kind=VisualKind.TEXT,
+    text_fallback=True,
+)
+
+
+_VISUAL_KINDS = {
+    "forest_title": VisualKind.TEXT,
+    "claim_text": VisualKind.TEXT,
+    "popup_close": VisualKind.TEXT,
+    "care_text": VisualKind.COMPOSITE,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "forest_title",
+    "claim_text",
+    "popup_close",
+})
 
 
 def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
-        key: SANCTUARY_FOREST_ROW if key == "forest_row" else AtomEvidence(
+        key: SANCTUARY_FOREST_ROW if key == "forest_row"
+        else SANCTUARY_FOREST_TITLE if key == "forest_title"
+        else AtomEvidence(
             key=key,
             template_path=relative_path,
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             cardinality="repeated" if key == "claim_text" else "single",
-            visual_kind=VisualKind.STATE if key == "care_text" else VisualKind.TEXT,
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

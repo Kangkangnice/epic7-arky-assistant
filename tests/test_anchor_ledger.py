@@ -60,6 +60,37 @@ def test_frame_pool_is_sorted_and_ratio_filtered():
     assert backends == {"pc", "emu"}
 
 
+def test_frame_pool_skips_bad_and_wrong_ratio_images(tmp_path, monkeypatch):
+    good = tmp_path / "good.png"
+    Image.new("RGB", (198, 113)).save(good)  # 1982:1132 同比例
+    wrong = tmp_path / "wrong.png"
+    Image.new("RGB", (100, 50)).save(wrong)  # 2.0，超出 0.02 容差
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a png")
+    monkeypatch.setattr(ledger, "FRAME_ROOTS", (tmp_path,))
+    monkeypatch.setattr(ledger, "ROOT", tmp_path)
+
+    assert ledger.frame_pool() == [good]
+
+
+def test_frame_pool_reads_png_headers_without_decoding_pixels(monkeypatch):
+    from PIL import ImageFile
+
+    decoded: list[str] = []
+    original_load = ImageFile.ImageFile.load
+
+    def tracking_load(self, *args, **kwargs):
+        decoded.append(str(getattr(self, "filename", "?")))
+        return original_load(self, *args, **kwargs)
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", tracking_load)
+
+    frames = ledger.frame_pool()
+
+    assert frames
+    assert decoded == [], "frame_pool 读取尺寸时不应解码像素（应只读 PNG 头）"
+
+
 def _metrics(**overrides):
     values = dict(threshold=0.85, shared_exists=True, overlay_exists=True, has_pc_positive=True,
                   pc_overlay=0.99, pc_shared=0.80, raw_positive=0.98, white_positive=0.95,

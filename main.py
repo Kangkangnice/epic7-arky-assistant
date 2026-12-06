@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from auto_game_unified.core.account import current_account, current_rank, set_current
+from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
     save_countdown,
@@ -23,7 +23,7 @@ from auto_game_unified.core.vision_session import current_tracker, route_vision_
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
     PC_INPUT_ENV,
@@ -118,6 +118,28 @@ class RunResult:
     closeout_warning: str | None = None
     stopped_during_closeout: bool = False
     closeout_aborted: bool = False
+    # 资源退出（退出码 2）的可信业务事实：这是自然终点还是资源限制、缺的到底是什么。
+    # 每日汇总据此把自然终点写成「完成」、把资源限制写成「未完成」，不猜日志中文。
+    natural_end: bool = False
+    resource_reason: str | None = None
+
+
+def _reported_cycles(runner: object, completed: int) -> int:
+    """这一轮对外展示的**实际完成量**。
+
+    多数路线的 ``completed_cycles`` 就是它跑成的轮数，直接用。但世界首领战靠
+    「今日次数用完」收工、``machine.completed_cycles`` 恒为 0，场次另记在
+    ``runner.battles_done`` —— 2026-12-05 现场因此显示「0/2 轮 · 完成首领战 2 场」。
+
+    让 runner 用可选钩子 ``reported_cycles(completed)`` 自报展示值，默认就是
+    ``completed``；只有确实另记了场次的路线才覆写它。
+    """
+    hook = getattr(runner, "reported_cycles", None)
+    if callable(hook):
+        measured = hook(completed)
+        if isinstance(measured, int):
+            return measured
+    return completed
 
 
 def _elapsed_seconds(started_at: float) -> int:
@@ -143,6 +165,7 @@ def _notify_live(
         "completed": f"第七史诗：{label}已完成",
         "resource": f"第七史诗：{label}资源不足",
         "failed": f"第七史诗：{label}运行失败",
+        "awaiting_confirmation": f"第七史诗：{label}结果待确认",
     }
     lines = [f"模式：{label}", f"耗时：{elapsed_seconds} 秒"]
     if completed_cycles is not None and target_cycles is not None:
@@ -253,6 +276,8 @@ def _build_runtime(
     )
     # 模拟器窗口也要能往运行日志里说话（例如「最小化已自动还原」）。
     game_window.set_event_sink(runtime.log)
+    if window_backend == "pc" and stop_requested is not None:
+        game_window.set_capture_stop_check(runtime.check_stop)
     if not dry_run and window_backend == "emulator":
         # 实跑才需要点击通道，开跑前自检一次：模拟器重启后 host 侧 adb server
         # 常还挂在旧连接上（设备 offline），此时画面看得见、点不动，
@@ -752,6 +777,12 @@ def run_mode(
                 arena_opponent_source=str(
                     _popup_preference(spec.name, params, "opponent_source", "player")
                 ),
+                # ⚠️ 回放测试把等待换成空函数时，导航必须用**同一份**（2026-12-02）：
+                # 导航转场、ESC 收尾、等页面全是 `self.sleep(poll_seconds)` 上的真实
+                # 等待，不跟着换就仍然在睡 —— 实测世界首领双方那个用例 40 秒里绝大
+                # 部分都是这笔钱（全虚拟化后同一用例 7 秒，三方断言一字未改）。
+                # 生产不传 `sleep`，这里回落到原来那个 `time.sleep`。
+                sleep=time.sleep if sleep is None else sleep,
             )
             # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
             home_return = HomeReturn(navigator, runtime, mode=spec.name)
@@ -810,7 +841,7 @@ def run_mode(
             f"模式={spec.name} 异常收尾=保留购买对账现场 原因={_exception_summary(error)} 处理=不回大厅直接结束"
         )
         raise
-    except SharedNoticeCloseUnconfirmed as error:
+    except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
         runtime.record_failure(error)
         raise
     except BaseException as error:
@@ -829,13 +860,15 @@ def run_mode(
     summary = getattr(runner, "outcome_summary", None)
     note = getattr(runner, "route_note", None)
     return RunResult(
-        completed_cycles=completed,
+        completed_cycles=_reported_cycles(runner, completed),
         resource_exhausted=bool(getattr(runner, "resource_exhausted", False)),
         outcome_summary=summary() if summary is not None else None,
         note=note() if note is not None else None,
         closeout_warning=closeout_warning,
         stopped_during_closeout=stopped_during_closeout,
         closeout_aborted=closeout_aborted,
+        natural_end=bool(getattr(runner, "natural_end", False)),
+        resource_reason=getattr(runner, "resource_reason", None),
     )
 
 
@@ -964,6 +997,7 @@ def _build_daily_probe(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -995,6 +1029,8 @@ def _build_daily_probe(
         build_navigation_templates(template_root),
         runtime,
         template_root=template_root,
+        # 段间回大厅也走同一个 `sleep`：回放里它是空函数，生产里是 `time.sleep`。
+        sleep=time.sleep if sleep is None else sleep,
     )
     return runtime, navigator
 
@@ -1003,6 +1039,7 @@ def _build_daily_probe_reading_account(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建整轮用的探针，并**顺手确认这次是谁登录的**（2026-11-23 加）。
 
@@ -1015,7 +1052,7 @@ def _build_daily_probe_reading_account(
     """
 
     runtime, navigator = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
@@ -1059,6 +1096,8 @@ def inspect_side_story_countdown(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
+    respect_interval: bool = False,
 ) -> dict[str, Any] | None:
     """跑一趟**只读巡检**：走进支线 Episode 详情页，把刷新倒计时读下来并落盘。
 
@@ -1095,20 +1134,26 @@ def inspect_side_story_countdown(
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
     probe_runtime, _ = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep
     )
     # 这一帧本来就是判「入口是否解锁」用的，而巡检只从大厅走进支线 ⇒ **此刻必然
     # 在大厅**，顺手拿它读一次「这次登录的是谁」，不额外截图、不额外等待。
     # 读不到就是 None，后面按「未识别账号」落共用账本（用户 2026-11-23 定：
     # 不沿用上次，避免把读数静默记到别人账上）。
     entry_frame = (
-        probe_runtime.capture_unguarded() if window_backend == "pc" else probe_runtime.capture()
+        probe_runtime.capture_unguarded()
+        if respect_interval or window_backend == "pc"
+        else probe_runtime.capture()
     )
-    if _side_story_entry_locked(template_root, entry_frame):
-        raise RuntimeError("支线故事入口未解锁，已跳过")
     owner = read_account(entry_frame) or {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
+    if respect_interval:
+        recent = recent_reading_note(owner_name)
+        if recent is not None:
+            return {"account": owner_name, "rank": owner_rank, "skipped": recent}
+    if _side_story_entry_locked(template_root, entry_frame):
+        raise RuntimeError("支线故事入口未解锁，已跳过")
     # 状态机是 ``run_mode`` 内部建的，外面拿不到；用一个一格字典把它递出来。
     # （``countdown_read`` 记在状态机账本上，不在 ``RunResult`` 里 —— 那是路线结论，
     # 这里要的是「读到的数」，两者语义不同，硬塞会让 RunResult 长出一条只服务一次的字段。）
@@ -1138,6 +1183,8 @@ def inspect_side_story_countdown(
         stop_file=stop_file,
         # “不再显示”会直接开战，只读巡检禁止提交这条确认。
         allow_battle_start_confirm=False,
+        # 回放测试里同样是空函数：巡检要从大厅走进支线再走回来，每一步都要等页面。
+        sleep=sleep,
     )
     if getattr(result, "stopped_during_closeout", False) is True:
         raise ManualStop("巡检收尾时用户手动停止")
@@ -1178,22 +1225,12 @@ def _inspect_countdown_with_interval(
     *,
     window_backend: str,
     stop_file: Path | None,
+    sleep: Callable[[float], None] | None = None,
 ) -> dict[str, Any] | None:
-    """收尾巡检前的 24 小时闸（用户 2026-11-30 要求）。
-
-    同一账号上次读数不满 24 小时 ⇒ 这轮直接返回「本次跳过」，**不建探针、不进游戏**。
-    闸必须放在这里而不是 ``inspect_side_story_countdown`` 里面：巡检的全部代价就是
-    重新组装窗口、从大厅走进支线，放晚了就省不掉。
-
-    返回的 payload 仍带 ``account``/``rank``（这一轮是谁），汇总里的账号两行不变。
-    """
-
-    account = current_account()
-    recent = recent_reading_note(account)
-    if recent is not None:
-        return {"account": account, "rank": current_rank(), "skipped": recent}
+    """用巡检入口确认的同一身份查缓存，保留离线回放的虚拟等待。"""
+    replay_only = {} if sleep is None else {"sleep": sleep}
     return inspect_side_story_countdown(
-        window_backend=window_backend, stop_file=stop_file
+        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only
     )
 
 
@@ -1222,6 +1259,8 @@ def _notify_daily(
         title = "第七史诗：每日任务中途中止"
     elif report.any_failed:
         title = "第七史诗：每日任务完成（有失败）"
+    elif report.any_incomplete:
+        title = "第七史诗：每日任务有未完成"
     else:
         title = "第七史诗：每日任务已完成"
     # 通知是精简版：总账 + 每条一行，不带分项耗时。逐条明细留在界面结果卡里。
@@ -1290,6 +1329,7 @@ def _run_daily_scoped(
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
+            sleep=sleep,
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
@@ -1304,6 +1344,7 @@ def _run_daily_scoped(
                 lambda: _inspect_countdown_with_interval(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
+                    sleep=sleep,
                 )
             )
             if args.countdown_reminder == "on"
@@ -1315,16 +1356,20 @@ def _run_daily_scoped(
     if report.elapsed_seconds <= 0:
         report.elapsed_seconds = elapsed
     _notify_daily(live=args.live, report=report, elapsed_seconds=elapsed)
-    # 「每日任务汇总：」这一行是进度条与会话存档的老契约，格式不动。
-    print(f"每日任务汇总：{report.summary_line()}", flush=True)
-    # 逐条明细另走一组行：界面结果卡只读这些行，不去解析任何路线日志。
-    for line in report.result_lines():
-        print(f"每日任务结果：{line}", flush=True)
+    _print_run_report(report)
     if report.stopped_by_user:
         return 130
     if report.aborted_reason or report.any_failed:
         return 1
     return 0
+
+
+def _print_run_report(report: DailyReport) -> None:
+    # 「每日任务汇总：」这一行是进度条与会话存档的老契约，格式不动。
+    print(f"每日任务汇总：{report.summary_line()}", flush=True)
+    # 逐条明细另走一组行：界面结果卡只读这些行，不去解析任何路线日志。
+    for line in report.result_lines():
+        print(f"每日任务结果：{line}", flush=True)
 
 
 def _apply_fixed_cycles(args: argparse.Namespace) -> None:
@@ -1460,6 +1505,26 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         raise SystemExit(str(error)) from error
     started_at = time.monotonic()
+
+    def report_outcome(
+        status: str, elapsed: int, detail: str = "", result: RunResult | None = None,
+    ) -> None:
+        outcome = DailyOutcome(
+            mode=args.mode,
+            label=spec.label,
+            status=status,
+            detail=detail,
+            elapsed_seconds=elapsed,
+            cycles=result.completed_cycles if result is not None else None,
+            target_cycles=args.max_cycles if result is not None else None,
+            outcome_summary=result.outcome_summary if result is not None else None,
+            note=getattr(result, "note", None),
+            closeout_warning=result.closeout_warning if result is not None else None,
+            natural_end=getattr(result, "natural_end", False),
+            resource_reason=getattr(result, "resource_reason", None),
+        )
+        _print_run_report(DailyReport(outcomes=[outcome], elapsed_seconds=elapsed))
+
     try:
         result = run_mode(
             spec=spec,
@@ -1473,33 +1538,52 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ManualStop as error:
         print(f"手动停止 模式={args.mode} 原因={error}", flush=True)
+        report_outcome("stopped", _elapsed_seconds(started_at), str(error))
         return 130
+    except PurchaseReceiptUnclear as error:
+        elapsed = _elapsed_seconds(started_at)
+        _notify_live(
+            live=args.live,
+            mode=args.mode,
+            status="awaiting_confirmation",
+            elapsed_seconds=elapsed,
+            error=error,
+        )
+        report_outcome("awaiting_confirmation", elapsed, str(error))
+        return 1
     except RuntimeError as error:
+        elapsed = _elapsed_seconds(started_at)
         _notify_live(
             live=args.live,
             mode=args.mode,
             status="failed",
-            elapsed_seconds=_elapsed_seconds(started_at),
+            elapsed_seconds=elapsed,
             error=error,
         )
         print(f"运行失败 模式={args.mode} 原因={error}", flush=True)
+        report_outcome("failed", elapsed, str(error))
         return 1
     except Exception as error:
+        elapsed = _elapsed_seconds(started_at)
         _notify_live(
             live=args.live,
             mode=args.mode,
             status="failed",
-            elapsed_seconds=_elapsed_seconds(started_at),
+            elapsed_seconds=elapsed,
             error=error,
         )
+        report_outcome("failed", elapsed, str(error))
         raise
 
-    status = "resource" if result.resource_exhausted else "completed"
+    # 自然终点（今日次数/内容已到底）与正常完成同发「已完成」；退出码仍按协议保留。
+    completed_like = not result.resource_exhausted or result.natural_end
+    status = "completed" if completed_like else "resource"
+    elapsed = _elapsed_seconds(started_at)
     _notify_live(
         live=args.live,
         mode=args.mode,
         status=status,
-        elapsed_seconds=_elapsed_seconds(started_at),
+        elapsed_seconds=elapsed,
         completed_cycles=result.completed_cycles,
         target_cycles=args.max_cycles,
         outcome_summary=result.outcome_summary,
@@ -1511,6 +1595,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if result.closeout_warning:
         print(f"收尾待确认 模式={args.mode} 原因={result.closeout_warning}", flush=True)
+    report_outcome(status, elapsed, result=result)
     if getattr(result, "closeout_aborted", False) is True:
         return 1
     return 2 if result.resource_exhausted else 0

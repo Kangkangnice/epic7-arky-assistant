@@ -29,6 +29,7 @@ from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
+    ShopScanUnconfirmed,
 )
 from auto_game_unified.core.supervisor import ConclusionGate, StableObservation
 from auto_game_unified.games.epic7.unknown_screen import (
@@ -64,6 +65,9 @@ class ModeRunnerBase:
     """同构模式 Runner 的公共主循环；子类通过钩子注入差异。"""
 
     _MODE_LABEL = ""  # 日志用模式名（如 "重复刷图"），子类必填
+    # Routes with the full target receipt contract can leave reconciliation to this runner.
+    _HOLD_IRREVERSIBLE_RECEIPT = False
+    _SHOP_PURCHASE_ACTIONS: frozenset[str] = frozenset()
     _ACTION_RETRY_SECONDS = 45
     # 允许同名动作**连续重复**的动作名；默认空，老路线行为一点不变。
     # 滚动翻页这类页内动作本来就要连发好几下才能翻到头，页面始终不换，
@@ -116,6 +120,10 @@ class ModeRunnerBase:
             runtime, recovery_gate=self.recovery_gate
         )
         self.resource_exhausted = False
+        # 资源退出的可信事实：是不是自然终点、缺的到底是什么。给每日汇总的
+        # 「完成 / 未完成」用，不在本层做展示。
+        self.natural_end = False
+        self.resource_reason: Optional[str] = None
         # 「下结论」的门槛：收工 / 认不出画面这类终止性结论同样要连续两帧一致，
         # 否则一帧就能结束整条路线（详见 core.supervisor.ConclusionGate）。
         self.conclusion_gate = ConclusionGate()
@@ -307,6 +315,8 @@ class ModeRunnerBase:
 
     def _stable_action_signature(self, preview_action: Any, outcome: Any) -> str:
         if preview_action is not None:
+            if preview_action.name in self._SHOP_PURCHASE_ACTIONS:
+                return f"{preview_action.name}:{preview_action.point}:{preview_action.reason}"
             return preview_action.name
         return f"settled:{outcome[0].value}:{outcome[1]}"
 
@@ -329,6 +339,62 @@ class ModeRunnerBase:
 
     def _timeout_error_message(self, error: Exception, diagnostic) -> str:
         return f"页面无进展：{error}；已安全停止并保存诊断 {diagnostic}"
+
+    def _unconfirmed_receipt(self, action: Any, screen: Any) -> PurchaseReceiptUnclear:
+        diagnostic = None
+        if screen is not None and self.runtime.diagnostic_dir is not None:
+            try:
+                diagnostic = self.runtime.save_diagnostic(f"receipt_timeout_{action.name}", screen)
+            except (OSError, RuntimeError) as error:
+                self.runtime.log(f"模式={self._MODE_LABEL} 回执未明诊断保存失败 {error}")
+        return PurchaseReceiptUnclear(
+            f"动作[{action.name}]已提交一次，回执未明；已停止并保留现场。诊断={diagnostic}"
+        )
+
+    def _wait_for_shop_receipt(
+        self, verify: Callable[[Any], bool], purchase: str, quota: tuple[int, int],
+    ) -> None:
+        """Poll without page recovery or popup input after a shop submission."""
+        deadline = self.now() + self._timeout_for(self.machine.state)
+        capture = getattr(self.runtime, "capture_unguarded", self._capture_frame)
+        last_screen = None
+        seen = False
+        while self.now() < deadline:
+            try:
+                screen = capture()
+            except ManualStop:
+                raise
+            except Exception as error:
+                seen = False
+                self.runtime.log(f"模式={self._MODE_LABEL} 购买回执取图失败 {error}")
+            else:
+                last_screen = screen
+                if self.now() > deadline:
+                    break
+                verified = verify(screen)
+                if verified and seen:
+                    remaining, limit = quota
+                    self.runtime.log(
+                        f"模式={self._MODE_LABEL} 已核对购入「{purchase}」1 件 "
+                        f"同行配额={remaining}/{limit}→{remaining - 1}/{limit}"
+                    )
+                    return
+                seen = verified
+            self.sleep(self.poll_seconds)
+
+        if last_screen is None:
+            last_frame = getattr(self.runtime, "last_frame", None)
+            last_screen = last_frame() if callable(last_frame) else None
+        diagnostic = None
+        if last_screen is not None:
+            try:
+                diagnostic = self.runtime.save_diagnostic("shop_purchase_receipt_timeout", last_screen)
+            except (OSError, RuntimeError) as error:
+                self.runtime.log(f"模式={self._MODE_LABEL} 购买回执诊断保存失败 {error}")
+        raise PurchaseReceiptUnclear(
+            f"「{purchase}」已提交一次，等待后无法核对同一商品的配额扣减，"
+            f"已停止并保留现场。诊断={diagnostic}"
+        )
 
     def _save_failure_diagnostic(
         self,
@@ -596,6 +662,8 @@ class ModeRunnerBase:
                 # 「空跑未识别画面」—— 空跑本来就是给用户先看一眼用的，
                 # 报「认不出这一页」会把人往错的方向带。
                 self.resource_exhausted = True
+                self.natural_end = bool(getattr(confirmed, "natural_end", False))
+                self.resource_reason = str(confirmed) or confirmed.stop_label
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
                     f"详情={confirmed}"
@@ -647,9 +715,21 @@ class ModeRunnerBase:
         while max_cycles is None or self.machine.completed_cycles < max_cycles:
             state_before = self.machine.state
             cycles_before = self.machine.completed_cycles
-            screen = self._capture_frame()
+            receipt_pending = self._HOLD_IRREVERSIBLE_RECEIPT and getattr(
+                last_transition_action, "irreversible", False,
+            )
+            try:
+                screen = self._capture_frame()
+            except (ManualStop, PurchaseReceiptUnclear, ResourceExhausted):
+                raise
+            except Exception as error:
+                if receipt_pending:
+                    raise self._unconfirmed_receipt(last_transition_action, self.runtime.last_frame()) from error
+                raise
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
+            if receipt_pending and self.now() - state_started >= self._timeout_for(state_before):
+                raise self._unconfirmed_receipt(last_transition_action, screen)
 
             black_timeout = self._BLACK_SCREEN_TIMEOUT_SECONDS
             if black_timeout is not None and self._is_black_screen(screen):
@@ -762,7 +842,11 @@ class ModeRunnerBase:
                 # 「还能干、但没本钱了」：生命之叶 / 通缉传单 / 挑战次数……
                 # 各路线缺的东西不一样，所以「停止=」后面的文案由异常自己带
                 # （``stop_label``），这里不写死 —— 日志要能一眼看出缺的是什么。
+                if receipt_pending and not isinstance(error, EquipmentBagFull):
+                    raise self._unconfirmed_receipt(last_transition_action, screen) from error
                 self.resource_exhausted = True
+                self.natural_end = bool(getattr(error, "natural_end", False))
+                self.resource_reason = str(error) or error.stop_label
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 停止={error.stop_label} "
                     f"已完成={self.machine.completed_cycles} 详情={error}"
@@ -785,6 +869,14 @@ class ModeRunnerBase:
                 # 超时才停（竞技场列表页 40 秒，战斗监督里最长 900 秒）。
                 # 表现就是「用户按了停止，程序却像卡在诊断循环里」。
                 raise
+            except ShopScanUnconfirmed as error:
+                try:
+                    if self.runtime.diagnostic_dir is not None:
+                        self.runtime.save_diagnostic("shop_scan_unconfirmed", screen)
+                    self.runtime.log(f"模式={self._MODE_LABEL} 停止={error}")
+                except (OSError, RuntimeError) as diagnostic_error:
+                    raise ShopScanUnconfirmed(f"{error}；诊断保存失败：{diagnostic_error}") from error
+                raise
             except ConclusionGateBypassed:
                 # 结构性问题：不是「这页认不出」，等超时没有意义，立刻判失败。
                 raise
@@ -793,6 +885,7 @@ class ModeRunnerBase:
                 if (
                     isinstance(error, UnrecognizedScreen)
                     and self._ALLOW_UNKNOWN_SCREEN_WAKE
+                    and not receipt_pending
                 ):
                     wake_result = self.unknown_screen_wake.handle(
                         screen,
@@ -811,6 +904,8 @@ class ModeRunnerBase:
                     # 静态画面唤醒耗尽（EXHAUSTED）等情形：落入下方状态超时处理
                 elapsed = self.now() - state_started
                 if elapsed >= self._timeout_for(self.machine.state):
+                    if receipt_pending:
+                        raise self._unconfirmed_receipt(last_transition_action, screen) from error
                     # 认不出这一页、等到超时 ⇒ **结束这条路线**（回家由 main 收尾）。
                     #
                     # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
@@ -851,6 +946,7 @@ class ModeRunnerBase:
                     + (f" {detail}" if detail else "")
                 )
                 last_transition_action = None
+                receipt_pending = False
                 retry_recovered(self.runtime, f"动作重试 {last_action_name}")
                 recent_actions.clear()
             elif last_transition_action is not None:
@@ -858,7 +954,10 @@ class ModeRunnerBase:
                 # 不可逆动作提交过就**不重发**（来源页还在 ≠ 这一下没生效，重发一次
                 # 就是重复扣资源），但也**不吞掉状态机刚算出来的新决策**：它可能已经
                 # 决定换页或收工，只是还没等到目标页。其余动作保持原口径。
-                if not getattr(last_transition_action, "irreversible", False):
+                if getattr(last_transition_action, "irreversible", False):
+                    if receipt_pending or (action is not None and action.name == last_transition_action.name):
+                        action = None
+                else:
                     action = (
                         last_transition_action
                         if source_page
@@ -876,7 +975,10 @@ class ModeRunnerBase:
 
             # 入口一：无动作但停在战斗态（狗粮 BATTLE）→ 只监督，**不开授权**。
             # 这一局不是本轮点开的，画面上若残留确认框也不许替用户点「不再显示」。
-            if action is None and self._SETTLED_BATTLE_STATE is not None and self.machine.state == self._SETTLED_BATTLE_STATE:
+            if (
+                action is None and not receipt_pending and self._SETTLED_BATTLE_STATE is not None
+                and self.machine.state == self._SETTLED_BATTLE_STATE
+            ):
                 self._commit_battle(
                     cycle=self.machine.completed_cycles + 1,
                     authorize_battle_confirm=False,
@@ -1127,6 +1229,8 @@ class ModeRunnerBase:
                 action is None
                 and self.now() - state_started >= self._timeout_for(self.machine.state)
             ):
+                if receipt_pending:
+                    raise self._unconfirmed_receipt(last_transition_action, screen)
                 timeout_label = (
                     f"transition_{last_transition_action.name}"
                     if last_transition_action is not None
@@ -1169,7 +1273,7 @@ class ModeRunnerBase:
                     f"已安全停止并保存诊断 {diagnostic}"
                 )
 
-            if self.machine.state != state_before:
+            if self.machine.state != state_before and not receipt_pending:
                 state_started = self.now()
                 absolute_started = state_started
             if (

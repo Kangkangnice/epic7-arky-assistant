@@ -279,7 +279,7 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 # 0.85~0.99）。所以文字锚点走一个**类别级**入口，不再逐个加白名单。
 #
 # ⚠️ 仍然不是全局模糊：调用方必须显式声明「这颗是文字」（route 的 TEXT 声明 /
-# AtomEvidence.visual_kind=TEXT）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
+# AtomEvidence.text_fallback）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
 # 白掩膜控件不切换口径。全库夹具审计要求「漏真页 = 0、放冒牌 = 0」。
 TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
 

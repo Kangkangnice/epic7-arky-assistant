@@ -168,6 +168,7 @@ PC 客户端从「快速入场」进来比模拟器多一层中间页。旧代�
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from itertools import combinations
 from pathlib import Path
 import re
 from time import sleep as default_sleep
@@ -222,6 +223,9 @@ class SideStoryCleared(StaminaExhausted):
     没得跑了」）：对用户来说这不是失败，是「这一期已经通到底」。走这条出口会让基类
     顺手把游戏带回首页（``_close_out``），不用人工收拾。
     """
+
+    # 本期通到底是自然终点：汇总显示「完成」，理由（没有传单/已通完）留在明细。
+    natural_end = True
 
 
 class SideStoryCountdownRead(ResourceExhausted):
@@ -293,6 +297,8 @@ _ARROW_REGION = (1600, 600, 382, 340)
 _ARROW_LO = (85, 40, 200)
 _ARROW_HI = (100, 255, 255)
 _ARROW_PIXELS_MIN = 3500
+_DIM_ARROW_LO = (82, 32, 65)
+_DIM_ARROW_HI = (109, 255, 255)
 # 箭头闪烁：单帧看不见不算数。连续这么多帧都看不见才承认「本期打完了」。
 #
 # ⚠️ **这里的「帧」不是秒**。原注释按「帧间隔 = poll_seconds(1.0s)」写，于是 12 帧
@@ -961,6 +967,8 @@ def _cyan_components(
     lo: tuple[int, int, int],
     hi: tuple[int, int, int],
     area_min: int,
+    *,
+    shape_filter: Callable[[np.ndarray], bool] | None = None,
 ) -> list[tuple[int, tuple[int, int], tuple[int, int, int, int]]]:
     """在区域里找青色连通域，返回 (面积, 中心, 外接框)，按面积降序。
 
@@ -978,17 +986,33 @@ def _cyan_components(
     hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    count, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
     found = []
     for index in range(1, count):
         area = int(stats[index, 4])
         if area < area_min:
             continue
         box = tuple(int(value) for value in stats[index, :4])
+        if shape_filter is not None:
+            bx, by, bw, bh = box
+            component = labels[by:by + bh, bx:bx + bw] == index
+            if not shape_filter(component):
+                continue
         center = (int(centroids[index][0]) + x, int(centroids[index][1]) + y)
         found.append((area, center, (box[0] + x, box[1] + y, box[2], box[3])))
     found.sort(key=lambda item: item[0], reverse=True)
     return found
+
+
+def _is_right_chevron(component: np.ndarray) -> bool:
+    """A right chevron bends inward on its left edge at mid-height."""
+    height, width = component.shape
+    # Check the leading edge of the two arms and the inward bend between them.
+    rows = component[np.rint((height - 1) * np.array([0.20, 0.50, 0.80])).astype(int)]
+    if not rows.any(axis=1).all():
+        return False
+    top, middle, bottom = np.argmax(rows, axis=1)
+    return bool(middle - max(top, bottom) >= width * 0.18)
 
 
 class SideStoryStateMachine(StoryStateMachine):
@@ -1203,6 +1227,28 @@ class SideStoryStateMachine(StoryStateMachine):
             screen, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1
         )
         return sum(area for area, _center, _box in components)
+
+    def _scene_has_next_arrow(self, screen: np.ndarray) -> bool:
+        if self._arrow_pixels(screen) >= _ARROW_PIXELS_MIN:
+            return True
+
+        # On a dim flash the bright mask can lose all three arrowheads. Require two
+        # similarly sized, horizontally aligned shapes before accepting the weaker mask.
+        sx = screen.shape[1] / self._REFERENCE_SIZE[0]
+        sy = screen.shape[0] / self._REFERENCE_SIZE[1]
+        heads = sorted(
+            center
+            for area, center, (_, _, width, height) in _cyan_components(
+                screen, _ARROW_REGION, _DIM_ARROW_LO, _DIM_ARROW_HI, max(1, round(780 * sx * sy)),
+                shape_filter=_is_right_chevron,
+            )
+            if 38 <= width / sx <= 115 and 85 <= height / sy <= 175
+            and 0.25 <= area / (width * height) <= 0.82
+        )
+        return any(
+            42 <= (right[0] - left[0]) / sx <= 90 and abs(right[1] - left[1]) / sy <= 18
+            for left, right in combinations(heads, 2)
+        )
 
     def wait_note(self) -> str:
         """这一帧在等什么（给日志用的一句人话）。没在等就返回空串。
@@ -1479,7 +1525,7 @@ class SideStoryStateMachine(StoryStateMachine):
             # 图还没走完的时候场景页是有蓝箭头的 —— 那时该顺着箭头继续打下一关，
             # **不是**就地升难度。只有箭头没了（图走完了）才轮到「下一个难度」。
             # 同理，这一条也保证了"第一次进来只打初级、打完继续走图"的原始节奏。
-            and self._arrow_pixels(screen) < _ARROW_PIXELS_MIN
+            and not self._scene_has_next_arrow(screen)
         ):
             # ⚠️ **不在这里累加**（2026-11-12 21:21 实跑实锤）：`next_action` 在
             # 「上一动作还没验收通过」时会被主循环每帧空跑一次，而那次算出来的动作
@@ -2027,8 +2073,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.TEAM, StoryState.STAGE),
             )
 
-        pixels = self._arrow_pixels(screen)
-        if pixels < _ARROW_PIXELS_MIN:
+        if not self._scene_has_next_arrow(screen):
             self._arrow_misses += 1
             if self._arrow_misses >= _ARROW_MISS_LIMIT:
                 # ① 这一层小地图打完 ⇒ 点「离开」回地图。回地图后**先判还有没有

@@ -193,7 +193,11 @@ def build_penguin_purchase_templates(template_root: Path) -> PenguinPurchaseTemp
         sanctuary_home_row=load_template(
             str(template_root / "sanctuary" / "forest_row.png")
         ),
-        forest_title=one("forest_title"),
+        # 精灵之森标题与圣域收菜共用同一份素材：判页证据和这里的点击/匹配模板
+        # 必须同源，否则会出现「证据过了、模板对不上」的错位。
+        forest_title=load_template(
+            str(template_root / "sanctuary" / "forest_title.png")
+        ),
         altar_button=one("altar_button"),
         altar_title=one("altar_title"),
         nest_tab_label=one("nest_tab_label"),

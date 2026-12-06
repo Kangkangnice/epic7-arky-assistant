@@ -18,7 +18,7 @@ import numpy as np
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import find_best_template, matching_backend
-from auto_game_unified.core.runtime import Runtime, StaminaExhausted
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.world_boss import (
     BATTLE_SKIP_REGION,
@@ -98,7 +98,8 @@ def test_current_level_reward_rejects_dim_or_displaced_action():
     displaced[850:980, 750:1180] = screen[910:1040, 750:1180]
     with matching_backend("pc"):
         machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
-        assert machine.observe_page(displaced) is not WorldBossState.LEVEL_REWARD
+        assert machine.observe_page(displaced) is WorldBossState.LEVEL_REWARD
+        assert machine.next_action(displaced) is None
         assert machine.observe_page(darkened(screen, 0.15)) is not WorldBossState.LEVEL_REWARD
 
 
@@ -637,6 +638,7 @@ class WorldBossStateMachineTests(unittest.TestCase):
             ("stamina_popup", WorldBossState.TEAM_CONFIG, "stamina_material"),
             ("battle_result", WorldBossState.RESULT, "open-level-reward"),
             ("level_reward", WorldBossState.LEVEL_REWARD, "open-all-chests"),
+            ("level_reward_opened_pc_live_20261205", WorldBossState.RESULT_CONFIRM, "confirm-level-reward"),
             # 从奖励弹窗回到结算页：同一个页面，这一步要做的是「回主页」。
             ("battle_result", WorldBossState.RESULT_CONFIRM, "confirm-result"),
         ]
@@ -726,9 +728,9 @@ class WorldBossStateMachineTests(unittest.TestCase):
             # 自动配置不换页：不声明 target_pages，验收靠按钮由橙转蓝。
             ("team_config", "配置队伍", ()),
             ("team_config_configured", "配置队伍", ("战斗中",)),
-            ("battle_result", "战斗结算", ("战斗级别奖励",)),
-            # 「全部开启」是同一按钮换字，同样不换页。
-            ("level_reward", "战斗级别奖励", ()),
+            ("battle_result", "战斗结算", ("战斗级别奖励", "战斗级别奖励（已开箱）")),
+            ("level_reward", "战斗级别奖励", ("战斗级别奖励（已开箱）",)),
+            ("level_reward_opened_pc_live_20261205", "战斗级别奖励（已开箱）", ("战斗结算",)),
         ]
 
         for name, source_page, target_pages in expected:
@@ -1009,75 +1011,54 @@ class WorldBossRunnerTests(unittest.TestCase):
             f"实际点击 {clicks}",
         )
 
-    def test_reward_claim_second_click_waits_only_the_short_window(self):
-        """领奖这一步的两下点击之间不能白等 45 秒。
+    def test_reward_runner_waits_for_opened_receipt_before_closing(self):
+        before = fixture("level_reward_pc_live_20261203")
+        waiting = before.copy()
+        waiting[945:1045, 750:1170] = 0
+        opened = fixture("level_reward_opened_pc_live_20261205")
+        clock = _FakeClock([before] * 9 + [waiting] * 4 + [opened] * 5 + [fixture("battle_result")])
+        machine = WorldBossStateMachine(TEMPLATES)
+        clicks = []
 
-        奖励弹窗点完「全部开启」后按钮**原地**变「确认」、页面**不换**（仍是
-        ``LEVEL_REWARD``），所以状态机会再报一次同名动作 ``open-all-chests``。
-        主循环对同名动作的默认等待是 ``_ACTION_RETRY_SECONDS``（45 秒）——
-        2026-09-23 用户反馈的「干等 40 多秒」就是这一类。
-        两个坐标只差 2px，第二下正好落在「确认」上，所以这里该用短窗口。
+        class Finished(Exception):
+            pass
 
-        用假时钟量「两次点击之间的间隔」，而不是断言某个常量 ——
-        断言常量只能证明写了个数，证明不了主循环真的按它走。
-        实测 **6.0 秒**（配置的 5 秒 + 主循环「两帧稳定」那道门占去的一帧，轮询 1 秒/帧）；
-        修之前这个值是 **45 秒**。
-        """
-
-        machine = MagicMock()
-        machine.state = WorldBossState.LEVEL_REWARD
-        machine.completed_cycles = 0
-        action = WorldBossAction(
-            "open-all-chests",
-            CLICK_POINTS["open-all-chests"],
-            # 同上的替身契约：本路线开着机器强制，空洞动作发不出去。
-            source_page=state_label(WorldBossState.LEVEL_REWARD),
-            in_page_evidence="按钮原地由「全部开启」换成「确认」",
-        )
-        machine.preview.return_value = (action, (WorldBossState.LEVEL_REWARD, 0))
-        machine.next_action.return_value = action
-
-        clock = _FakeClock([fixture("level_reward")] * 12)
-
-        clicks: list[tuple[tuple[int, int], float]] = []
-
-        class _Enough(Exception):
-            """内部哨兵：两下点击都发生了，停。"""
-
-        def record(point: tuple[int, int]) -> None:
-            clicks.append((point, clock.now))
-            if len(clicks) == 2:
-                raise _Enough
+        def record(point):
+            clicks.append((clock.frame, point))
+            if len(clicks) == 3:
+                raise Finished
 
         runner = WorldBossRunner(
             machine,
-            Runtime(
-                clock.capture,
-                record,
-                emit=lambda _: None,
-                monotonic=lambda: clock.now,
-            ),
+            Runtime(clock.capture, record, emit=lambda _: None, monotonic=lambda: clock.now),
             sleep=clock.sleep,
         )
 
-        with self.assertRaises(_Enough):
+        with matching_backend("pc"), self.assertRaises(Finished):
             runner.run(max_cycles=1)
 
-        self.assertEqual(2, len(clicks))
-        self.assertEqual(CLICK_POINTS["open-all-chests"], clicks[0][0])
-        gap = clicks[1][1] - clicks[0][1]
-        self.assertGreaterEqual(
-            gap,
-            runner._OPEN_ALL_CHESTS_RETRY_SECONDS,
-            "不该比配置的窗口还早 —— 那说明根本没按配置走",
+        self.assertLess(clicks[0][0], 9)
+        self.assertTrue(13 <= clicks[1][0] < 18)
+        self.assertEqual(clicks[2][0], 18)
+        self.assertEqual(clicks[2][1], CLICK_POINTS["confirm-result"])
+
+    def test_unconfirmed_opening_preserves_scene_even_if_another_page_is_recognized(self):
+        before = fixture("level_reward_pc_live_20261203")
+        clock = _FakeClock([before] * 4 + [fixture("team_select")])
+        machine = WorldBossStateMachine(TEMPLATES)
+        clicks = []
+        runner = WorldBossRunner(
+            machine,
+            Runtime(clock.capture, clicks.append, emit=lambda _: None, monotonic=lambda: clock.now),
+            sleep=clock.sleep,
         )
-        self.assertLessEqual(
-            gap,
-            10.0,
-            f"两次「全部开启」之间等了 {gap} 秒"
-            f"（默认窗口是 {runner._ACTION_RETRY_SECONDS} 秒，"
-            "等于回到用户反馈的「干等 40 多秒」）",
-        )
+        runner._TIMEOUT_SECONDS = {WorldBossState.LEVEL_REWARD: 8, WorldBossState.TEAM_SELECT: 8}
+        runner._finish_home = lambda: self.fail("回执不明时应保留现场")
+
+        with matching_backend("pc"), self.assertRaises(PurchaseReceiptUnclear):
+            runner.run(max_cycles=1)
+
+        self.assertEqual(len(clicks), 1)
 
     def test_dry_run_on_home_reports_the_open_team_select_action(self):
         """空跑只拍一帧、只做一次识别，不进入轮询。
@@ -1719,7 +1700,7 @@ class WorldBossTransitionContractTests(unittest.TestCase):
         ("team_config", "auto-configure", None),
         ("team_config_configured", "battle-start", None),
         ("battle_result", "open-level-reward", None),
-        ("battle_result", "confirm-result", WorldBossState.LEVEL_REWARD),
+        ("battle_result", "confirm-result", WorldBossState.RESULT_CONFIRM),
         ("level_reward", "open-all-chests", None),
         ("stamina_popup", "stamina_material", None),
     )
@@ -1782,6 +1763,22 @@ class WorldBossTransitionContractTests(unittest.TestCase):
         self.assertEqual("行动力不足弹窗", second.source_page)
         self.assertTrue(second.in_page_evidence)
         self._runner(machine)._require_transition_contract(second)
+
+
+def test_reported_cycles_uses_battles_done_when_cycles_stay_zero():
+    """2026-12-05 实机：轮次自然结束走 ``AttemptsExhausted``，``completed_cycles`` 停在 0，
+    可真正打完了 2 场首领战（``battles_done``）。结果行拿这个值报出去，才不会写成「0/2 轮」。
+    """
+
+    runner = WorldBossRunner(
+        WorldBossStateMachine(TEMPLATES),
+        Runtime(blank, lambda _: None, emit=lambda _: None),
+        sleep=lambda _: None,
+    )
+    runner.battles_done = 2
+
+    assert runner.reported_cycles(0) == 2
+    assert runner.reported_cycles(1) == 2, "取大者，不许让实际场次倒退"
 
 
 if __name__ == "__main__":

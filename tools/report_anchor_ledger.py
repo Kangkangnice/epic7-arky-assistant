@@ -261,7 +261,9 @@ def frame_pool() -> list[Path]:
             if not path.is_file():
                 continue
             try:
-                with Image.open(path) as image:
+                # formats 非空时走 Pillow 原始打开，只读 PNG 头拿 size；测试进程的
+                # Image.open 解码缓存会把整屏像素也解出来（513 帧 23 秒 → 0.2 秒）。
+                with Image.open(path, formats=["PNG"]) as image:
                     width, height = image.size
             except (OSError, ValueError):
                 continue

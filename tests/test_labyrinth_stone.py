@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
@@ -128,13 +129,6 @@ ACTION_CASES = [
         ("商店页",),
     ),
     ("shop", {"entered": True, "teleported": True}, "buy-stone", ("购买确认弹窗",)),
-    # ⚠️ 购买确认框只有**本路线刚点过「购买」**才允许确认（``buy_armed``）。
-    (
-        "buy_confirm",
-        {"entered": True, "teleported": True, "buy_armed": True},
-        "confirm-buy",
-        ("商店页",),
-    ),
     ("battle", {"entered": True}, "open-pause", ("暂停菜单",)),
     ("pause_menu", {"entered": True}, "give-up", ("放弃战斗确认框",)),
     ("giveup_confirm", {"entered": True}, "confirm-give-up", ("迷宫详情页",)),
@@ -369,7 +363,7 @@ def test_shop_skips_the_rows_that_are_already_bought(monkeypatch):
     # 等于拿一张不存在的后果去吓人 —— 反证必须指着**真会发生的那个后果**。
     monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 0)
     machine = build_machine(entered=True, teleported=True)
-    assert machine.next_action(frame("shop_mostly_bought")).point == (1792, 408)
+    assert machine._buyable_row(frame("shop_mostly_bought"))[0].center == (1792, 408)
 
 
 def test_a_clipped_sold_out_row_is_not_bought(monkeypatch):
@@ -522,40 +516,12 @@ def test_bookmark_icons_never_false_positive_on_real_labyrinth_frames(fixture, k
 
 
 @pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
-def test_a_bookmark_row_is_bought(kind):
-    """迷宫商店刷出圣约 / 神秘书签 ⇒ 买它；旧代码只会当它是拳套、下滑走人。"""
+def test_bookmark_icon_without_a_matching_item_name_cannot_authorize_purchase(kind):
     machine = build_machine(entered=True, teleported=True)
-
-    action = machine.next_action(shop_frame_with_bookmark_icon(kind))
-
-    assert action.name == "buy-stone"
-    assert action.point == (1792, 843), "唯一还亮着的那一行现在有书签图标"
-
-
-def test_shop_scrolls_a_few_times_and_then_leaves(monkeypatch):
-    """商店里一行都买不了（今天全卖完了）⇒ 下滑几次就走，不磨时间。
-
-    ⚠️ 没有「一行都买不到」的真帧，所以这里用把「有没有白字」的阈值拉到 999
-    的办法**模拟**。它证明的是「收尾这条分支接上了」，不是阈值本身。
-    """
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 999.0)
-    machine = build_machine(entered=True, teleported=True)
-
-    names = [machine.next_action(frame("shop")).name for _ in range(5)]
-
-    assert names == ["scroll-shop"] * 3 + ["leave-shop", "leave-shop"]
-    assert machine.shop_done is True
-
-
-def test_leaving_the_shop_says_how_many_stone_rows_were_sold_out(monkeypatch):
-    """收工时要说清「认出来几行是强化石、只是都卖完了」，别让人以为没认出来。"""
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 999.0)
-    machine = build_machine(entered=True, teleported=True)
-
-    reasons = [machine.next_action(frame("shop")).reason for _ in range(4)]
-
-    assert "已售罄" in reasons[-1]
-    assert "已售罄" in reasons[0] or "卖完" in reasons[0]
+    screen = shop_frame_with_bookmark_icon(kind)
+    assert machine._buyable_row(screen)[0].center == (1792, 843)
+    with pytest.raises(ShopScanUnconfirmed, match="商品、报价或配额未确认"):
+        machine.next_action(screen)
 
 
 def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():
@@ -568,15 +534,29 @@ def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():
     assert action.point == (722, 815)  # 弹窗左边的「取消」（模板量出来的）
 
 
-def test_confirming_a_purchase_counts_it_and_says_which_row():
-    """确认购买 ⇒ 记进账单（第几块 + 商店哪一行），收尾汇报要用。"""
-    machine = build_machine(entered=True, teleported=True, buy_armed=True, pending_row=516)
+def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
+    """2026-12-05：同一屏混排时也要知道买的是哪种。
 
-    assert machine.next_action(frame("buy_confirm")).name == "confirm-buy"
+    这一帧最上面是可买的友情点数，下面几行是强化石；关掉友情点数后应直接落到强化石。
+    """
+    machine = build_machine()
 
-    assert machine.bought == 1
-    assert machine.purchase_rows == [516]
-    assert "第 516 行" in (machine._purchase_tally() or "")
+    first = machine._buyable_row(frame("shop"))
+    assert first is not None
+    button, _live, kind = first
+    assert button.center == (1792, 299)
+    assert kind == "friendship"
+
+    machine.handled_rows.append(button.center[1])
+    second = machine._buyable_row(frame("shop"))
+    assert second is not None
+    assert second[0].center == (1792, 516)
+    assert second[2] == "stone", "买了友情点数之后，强化石行仍应可买且记得品类"
+
+    machine.buy_friendship = False
+    without_friendship = machine._buyable_row(frame("shop"))
+    assert without_friendship is not None
+    assert without_friendship[2] == "stone"
 
 
 def test_leaving_the_shop_closes_the_pass_instead_of_reopening_it():
@@ -630,6 +610,9 @@ class FakeRuntime:
     def log(self, message: str) -> None:
         self.messages.append(message)
 
+    def last_frame(self):
+        return self._last_frame
+
     def save_diagnostic(self, label, screen):
         return Path(label)
 
@@ -665,151 +648,131 @@ FULL_CHAIN = (
 )
 
 
-def test_runner_walks_the_whole_route_and_closes_one_pass(monkeypatch):
-    """真主循环跑完整条链 —— 这是唯一能守住「判据真的接进主循环」的用例。
-
-    2026-09-25 骑士团捐赠连出两次事故，都发生在状态机与主循环**之间**：
-    判据本身是对的，但主循环压根没用它。只调 ``next_action`` 测不出来。
-
-    ⚠️ 商店这一段把「按钮还亮着」的亮度门槛抬到 **999**（真按钮最亮只有 255）来模拟
-    「今天全买过了」，因为手上的真帧每次都还有东西可买。它走的是收尾分支
-    （下滑 → 离开），买东西那一支由上面的用例单独钉住。
-    """
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 999.0)
-    machine = build_machine()
-    runtime = FakeRuntime(_script(*FULL_CHAIN))
-    runner = LabyrinthStoneRunner(
-        machine, runtime, sleep=lambda _: None, poll_seconds=0.0
-    )
-
-    completed = runner.run(max_cycles=1)
-
-    assert completed == 1
-    assert [name for _, name in runtime.clicks] == [
-        "open-labyrinth",
-        "open-labyrinth-entry",
-        "open-team",
-        "start-battle",
-        "skip-story",
-        "open-map",
-        "pan-map",
-        "use-exit-pin",
-        "confirm-teleport",
-        "walk-west",
-        "open-shop",
-        "scroll-shop",
-        "scroll-shop",
-        "scroll-shop",
-        "leave-shop",
-        "open-pause",
-        "give-up",
-        "confirm-give-up",
-        "open-quick-menu",
-        "go-tavern",
-    ]
-    # 手势只能由 Runner 补发：地图拖一次、商店下滑三次。
-    assert [name for *_, name in runtime.swipes] == [
-        "labyrinth-map-pan",
-        "labyrinth-shop-scroll",
-        "labyrinth-shop-scroll",
-        "labyrinth-shop-scroll",
-    ]
-    # 「进过迷宫 / 传送过了 / 商店逛完了」这三个跨帧进度必须真的被主循环带着走。
-    assert machine.entered is True
-    assert machine.teleported is True
-    assert machine.shop_done is True
-    # 每个动作都得通过机器校验才发得出来（缺契约当场 RuntimeError，跑不到这里）。
-    assert LabyrinthStoneRunner._REQUIRE_TRANSITION_CONTRACT is True
+def replay_shop(*screens, entered=False):
+    machine = build_machine(entered=entered, teleported=entered)
+    initial = [] if entered else list(_script(*FULL_CHAIN[:11]))
+    runtime = FakeRuntime([*initial, *screens], step=5.0 if entered else 10.0)
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+    return machine, runtime, runner
 
 
-# 买东西那一支：商店来两次（第一次买、第二次已经没得买 ⇒ 下滑收尾）。
-BUY_CHAIN = (
-    "battle_menu",
-    "labyrinth_list",
-    "labyrinth_detail",
-    "team_ready",
-    "story",
-    "room",
-    "map",
-    "map_pinned",
-    "teleport_confirm",
-    "room_west",
-    "merchant_room",
-    "shop",
-    "buy_confirm",
-    # 回到商店后：下滑三次仍无可买的 ⇒ 离开（每次下滑也要两帧才凑够一次稳定动作）
-    "shop_mostly_bought",
-    "shop_mostly_bought",
-    "shop_mostly_bought",
-    "shop_mostly_bought",
-    "merchant_room",
-    "pause_menu",
-    "giveup_confirm",
-    "detail_after_giveup",
-    "quick_menu",
-    "lobby",
-)
+def shifted_shop(screen):
+    shifted = screen.copy()
+    shifted[154:1012, 652:1870] = screen[274:1132, 652:1870]
+    shifted[1012:, 652:1870] = 0
+    return shifted
 
 
-def test_runner_buys_a_row_and_comes_back_to_the_shop():
-    """买东西那一支：点「购买」→ 二次确认 → 回商店接着逛 → 收工回大厅。
+@pytest.mark.parametrize("movement", ["none", "once", "repeated"])
+def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
+    first = frame("shop_mostly_bought")
+    shifted = shifted_shop(first)
+    after = [first] * 12
+    expected_moves = 0
+    if movement == "once":
+        after = [shifted] * 12
+        expected_moves = 1
+    elif movement == "repeated":
+        after = [shifted] * 2 + [shifted_shop(shifted)] * 10
+        expected_moves = 2
+    machine, runtime, runner = replay_shop(first, first, *after)
 
-    ⚠️ 全链只有**一处**是模拟的：真机上买完那一行**当场变灰**，夹具不会跟着变。
-    所以这里给机器挂一个替身 —— 「已经买过东西之后，这一屏就当作没有可买的了」，
-    让它走下滑 → 离开的收尾分支。买东西那一笔本身是**真判据**：相对亮度
-    1.84 ≥ 1.2，坐标由模板量出来，二次确认也走真模板。
-    """
-    machine = build_machine()
-    real_buyable_row = machine._buyable_row
+    with pytest.raises(ShopScanUnconfirmed, match="无法确认已翻到底"):
+        runner.run(max_cycles=1)
 
-    def nothing_left_after_the_first_purchase(screen):
-        if machine.bought:
-            return None
-        return real_buyable_row(screen)
-
-    machine._buyable_row = nothing_left_after_the_first_purchase
-
-    runtime = FakeRuntime(_script(*BUY_CHAIN))
-    runner = LabyrinthStoneRunner(
-        machine, runtime, sleep=lambda _: None, poll_seconds=0.0
-    )
-
-    assert runner.run(max_cycles=1) == 1
-
+    assert machine.shop_scan_unproven and not machine.shop_done
+    assert machine.shop_scrolls == 3
+    assert machine.shop_scroll_verified == expected_moves
     names = [name for _, name in runtime.clicks]
-    assert names == [
-        "open-labyrinth",
-        "open-labyrinth-entry",
-        "open-team",
-        "start-battle",
-        "skip-story",
-        "open-map",
-        "pan-map",
-        "use-exit-pin",
-        "confirm-teleport",
-        "walk-west",
-        "open-shop",
-        "buy-stone",
-        "confirm-buy",
-        "scroll-shop",
-        "scroll-shop",
-        "scroll-shop",
-        "leave-shop",
-        "open-pause",
-        "give-up",
-        "confirm-give-up",
-        "open-quick-menu",
-        "go-tavern",
-    ]
-    # 商店那一段的手势由 Runner 补发：地图拖一次、下滑三次。
+    assert names[-1] == "open-shop"
+    assert "leave-shop" not in names and "give-up" not in names
     assert [name for *_, name in runtime.swipes] == [
-        "labyrinth-map-pan",
-        "labyrinth-shop-scroll",
-        "labyrinth-shop-scroll",
-        "labyrinth-shop-scroll",
+        "labyrinth-map-pan", *(["labyrinth-shop-scroll"] * 3),
     ]
-    # 买到的块数要真的记下来（收尾日志会说「本轮买了几块」）。
+
+
+def friendship_confirmation(shop):
+    """拼接友情点数商品名和报价。原实拍确认框属于传说神器强化石。"""
+    modal = frame("buy_confirm")
+    modal[550:602, 950:1260] = shop[235:287, 1010:1320]
+    modal[791:844, 970:1110] = shop[192:245, 1735:1875]
+    return modal
+
+
+def changed_quota(screen, y):
+    updated = screen.copy()
+    updated[y - 25:y + 23, 1630:1710] = frame("shop_mostly_bought")[383:431, 1630:1710]
+    return updated
+
+
+def test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows():
+    shop = frame("shop")
+    modal = friendship_confirmation(shop)
+    done = changed_quota(shop, 299)
+    # Two old-quantity frames, then four identical 0/1 frames. Continue to the
+    # next distinct stone row, whose supplied window intentionally does not match.
+    machine, runtime, runner = replay_shop(
+        shop, shop, modal, modal, modal, shop, shop, done, done, done, done,
+        frame("buy_confirm"), frame("buy_confirm"), entered=True,
+    )
+
+    with pytest.raises(ShopScanUnconfirmed, match="购买确认未匹配"):
+        runner.run(max_cycles=1)
+
+    assert runtime.clicks == [
+        ((1792, 299), "buy-stone"), ((1126, 821), "confirm-buy"), ((1792, 516), "buy-stone"),
+    ]
+    assert not runtime.swipes
+    assert machine.purchase_rows == [299]
+    assert machine.purchase_kinds == ["friendship"]
     assert machine.bought == 1
+    assert "友情点数 1 件" in machine.purchase_breakdown()
+
+
+@pytest.mark.parametrize("change", ["dim_button", "neighbor", "unchanged"])
+def test_runner_keeps_friendship_submission_pending_without_same_row_debit(change):
+    shop = frame("shop")
+    modal = friendship_confirmation(shop)
+    changed = shop.copy()
+    if change == "dim_button":
+        changed[285:318, 1750:1835] //= 2
+    elif change == "neighbor":
+        changed = changed_quota(changed, 516)
+    machine, runtime, runner = replay_shop(
+        shop, shop, modal, modal, changed, entered=True,
+    )
+
+    with pytest.raises(PurchaseReceiptUnclear, match="友情点数.*已提交一次"):
+        runner.run(max_cycles=1)
+
+    assert [name for _, name in runtime.clicks] == ["buy-stone", "confirm-buy"]
+    assert not runtime.swipes
+    assert machine.receipt_row == 299 and machine.unclear_rows == [299]
+    assert machine.bought == 0 and not machine.purchase_rows
+
+
+def test_matching_real_stone_modal_authorizes_only_the_observed_price():
+    machine = build_machine(entered=True, teleported=True, handled_rows=[299, 516])
+    shop, modal = frame("shop"), frame("buy_confirm")
+
+    assert machine.next_action(shop).point == (1792, 734)
+
+    confirmation = machine.next_action(modal)
+    assert confirmation.name == "confirm-buy"
+    assert confirmation.point == (1127, 822)
+    assert confirmation.target_pages == ("商店页",)
+    assert confirmation.irreversible and machine.bought == 0 and machine.receipt_row is None
+
+
+def test_runner_refuses_a_mismatching_maze_purchase_dialog():
+    shop, modal = frame("shop"), frame("buy_confirm")
+    machine, runtime, runner = replay_shop(shop, shop, modal, modal, entered=True)
+
+    with pytest.raises(ShopScanUnconfirmed, match="购买确认未匹配"):
+        runner.run(max_cycles=1)
+
+    assert [name for _, name in runtime.clicks] == ["buy-stone"]
+    assert not machine.bought and not machine.handled_rows and machine.receipt_row is None
 
 
 def test_open_shop_uses_short_retry_not_the_45s_transition_window():
@@ -1098,7 +1061,14 @@ def _pc_shop_machine():
 
 
 _needs_collection = pytest.mark.skipif(
-    not (PC_COLLECTION / "labyrinth-shop-confirm-pc.png").is_file(),
+    not all(
+        (PC_COLLECTION / f"{name}.png").is_file()
+        for name in (
+            "labyrinth-shop-confirm-pc",
+            "labyrinth-shop-top-pc",
+            "labyrinth-shop-scrolled-pc",
+        )
+    ),
     reason="本机没有 2026-12-04 的迷宫商店采集帧",
 )
 
@@ -1149,3 +1119,33 @@ def test_pc_top_shelf_still_offers_the_target_row():
     action = machine.next_action(_collection_frame("labyrinth-shop-top-pc"))
 
     assert action.name == "buy-stone"
+
+def test_runner_shop_pixel_change_cannot_prove_the_scan_complete():
+    machine = build_machine()
+    first = frame("shop_mostly_bought")
+    changed = first.copy()
+    changed[185:217, 962:1039] = 255 - changed[185:217, 962:1039]
+    initial = list(_script(*FULL_CHAIN[:11]))
+    runtime = FakeRuntime([*initial, first, first, *([changed] * 14)])
+    runner = LabyrinthStoneRunner(
+        machine, runtime, sleep=lambda _: None, poll_seconds=0.0
+    )
+
+    with pytest.raises(ShopScanUnconfirmed, match="扫描未确认"):
+        runner.run(max_cycles=1)
+
+    assert machine.shop_scroll_verified == 0
+    assert machine.shop_scan_unproven
+    assert not machine.shop_done
+    assert not {"leave-shop", "give-up"} & {name for _, name in runtime.clicks}
+
+def test_runner_retains_shop_when_open_row_quote_is_obscured():
+    shop = frame("shop")
+    shop[190:251, 1696:1853] = 0
+    machine, runtime, runner = replay_shop(shop, shop, entered=True)
+
+    with pytest.raises(ShopScanUnconfirmed, match="商品、报价或配额未确认"):
+        runner.run(max_cycles=1)
+
+    assert not runtime.clicks and not runtime.swipes
+    assert not machine.shop_done and machine.bought == 0

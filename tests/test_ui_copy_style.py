@@ -182,11 +182,12 @@ def test_result_line_status_words_are_the_explanation_style():
 
     expected = {
         "completed": "完成",
-        "resource": "无剩余内容",
+        "resource": "未完成",
         "failed": "失败",
+        "awaiting_confirmation": "待确认",
         "stopped": "已停止",
         "skipped": "未执行",
-        "not_supported": "当前环境不支持",
+        "not_supported": "未执行",
     }
     assert daily_tasks.STATUS_WORDS == expected
 

@@ -8,6 +8,8 @@ from .story import battle_auto_glyph
 
 
 REFERENCE_SIZE = (1982, 1132)
+POSTERS_TITLE_REGION = (310, 190, 310, 68)
+POSTERS_TITLE = "我的通缉传单"
 REGIONS = {
     "home": (1350, 850, 632, 282),
     "poster_embark": (250, 280, 1400, 570),
@@ -36,26 +38,26 @@ REGIONS = {
 
 THRESHOLDS = {"campfire_idle": 0.82, "auto_off": 0.80, "public_recruit": 0.85}
 
-_TEMPLATE_NAMES = (
-    "home",
-    "poster_embark",
-    "empty_posters",
-    "difficulty_title",
-    "difficulty_3_selected",
-    "difficulty_confirm",
-    "prepare_battle",
-    "battle_start",
-    "result_confirm",
-    "victory_title",
-    "victory_close",
-    "public_recruit",
-    "public_title",
-    "public_confirm",
-    "public_recruited",
-    "campfire_idle",
-    "expedition_list",
-    "back",
-)
+_VISUAL_KINDS = {
+    "home": VisualKind.COMPOSITE,
+    "poster_embark": VisualKind.TEXT,
+    "empty_posters": VisualKind.TEXT,
+    "difficulty_title": VisualKind.TEXT,
+    "difficulty_3_selected": VisualKind.STATE,
+    "difficulty_confirm": VisualKind.TEXT,
+    "prepare_battle": VisualKind.COMPOSITE,
+    "battle_start": VisualKind.COMPOSITE,
+    "result_confirm": VisualKind.TEXT,
+    "victory_title": VisualKind.TEXT,
+    "victory_close": VisualKind.COMPOSITE,
+    "public_recruit": VisualKind.STATE,
+    "public_title": VisualKind.TEXT,
+    "public_confirm": VisualKind.TEXT,
+    "public_recruited": VisualKind.STATE,
+    "campfire_idle": VisualKind.STATE,
+    "expedition_list": VisualKind.COMPOSITE,
+    "back": VisualKind.WHITE_GLYPH,
+}
 
 # ⚠️ `empty_posters` 曾是可选模板，而模板文件**根本不存在** —— 后果不是「少认一
 # 种画面」，是**这条路线上的收工判据整个失效**：传单用完时 `_posters_action()`
@@ -75,11 +77,9 @@ _TEMPLATE_NAMES = (
 _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
 
-# 只有 ``home`` 有 PC 现场帧背书（Raw 0.7827 → 低通 0.9632，见
-# `home_pc_live_20261204`）。其余锚点没有现场帧，先从名单里拿掉：
-# `battle_start` 声明为 TEXT 后，低通会透过「开战确认」弹窗匹配到底下那层
-# 变暗的按钮 ⇒ TEAM 在转场中一直"仍在"，多按一次开战。补锚点必须附现场帧。
-_TEXT_ATOMS = frozenset({"home"})
+# 卡片按钮使用文字佐证，并由传单标题确认前景。开战按钮保留原有独立判据，
+# 避免低通透过开战确认弹窗命中变暗的底层按钮。
+_TEXT_FALLBACK_ATOMS = frozenset({"home", "poster_embark"})
 
 
 def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
@@ -93,19 +93,23 @@ def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=thresholds.get(name, 0.88),
             required=name not in _OPTIONAL_TEMPLATES,
             reference_size=REFERENCE_SIZE,
-            visual_kind=VisualKind.TEXT if name in _TEXT_ATOMS else VisualKind.NATIVE,
+            visual_kind=visual_kind,
+            text_fallback=name in _TEXT_FALLBACK_ATOMS,
+            title_literal="远征队出发" if name == "poster_embark" else "",
+            cardinality="repeated" if name == "poster_embark" else "single",
         )
-        for name in _TEMPLATE_NAMES
+        for name, visual_kind in _VISUAL_KINDS.items()
     }
     atoms["auto_off"] = battle_auto_glyph("auto_off", "../story/auto_off.png")
     return EvidenceProfile(
         atoms=atoms,
         pages=(
             PageEvidence("expedition.home", required=("home",)),
-            PageEvidence("expedition.posters", required=("poster_embark",)),
+            PageEvidence("expedition.posters", required=("poster_embark",), forbidden=("difficulty_title",)),
             PageEvidence(
                 "expedition.posters_fallback",
                 required=("expedition_list", "back"),
+                forbidden=("difficulty_title",),
             ),
             PageEvidence(
                 "expedition.difficulty",

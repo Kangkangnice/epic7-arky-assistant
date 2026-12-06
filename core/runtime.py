@@ -26,9 +26,14 @@ class ResourceExhausted(RuntimeError):
     ``stop_label`` 是写进运行日志``停止=``后面的文案，各路线按自己缺的那样东西命名。
     **故意不给一个笼统的默认值**：日志的价值就在于能一眼看出到底缺了什么，
     写「资源耗尽」等于没写。子类只覆盖这一个类属性。
+
+    ``natural_end`` 是给每日汇总的**可信业务事实**：这次退出是「内容/次数已到底」
+    的自然终点，还是「本钱不够、目标还差一部分」。默认 False（资源限制），只有
+    确实代表自然终点的子类才改成 True —— 汇总只把自然终点显示为「完成」。
     """
 
     stop_label = "资源耗尽"
+    natural_end = False
 
 
 class StaminaExhausted(ResourceExhausted):
@@ -59,6 +64,14 @@ class PurchaseReceiptUnclear(RuntimeError):
     遇到这条异常都必须**不回大厅、不跑下一条、不做收尾巡检**，否则会移动对账现场。
     退出码按运行失败处理，现场由故障诊断帧与这条例外共同保留。
     """
+
+
+class SceneEvidenceUnconfirmed(RuntimeError):
+    """当前页面证据不足，停止后续输入并保留现场。"""
+
+
+class ShopScanUnconfirmed(SceneEvidenceUnconfirmed):
+    """商店扫描缺少完成证据，结束路线并保留商店现场。"""
 
 
 def _safe_label(label: str) -> str:

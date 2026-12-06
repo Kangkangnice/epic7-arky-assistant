@@ -93,6 +93,8 @@ def test_every_required_template_is_a_real_file(templates):
         ("sanctuary_home", PenguinPage.HOME),
         ("forest_with_altar", PenguinPage.FOREST),
         ("forest_pc_live_20261204", PenguinPage.FOREST),
+        ("forest_pc_live_20261205_a", PenguinPage.FOREST),
+        ("forest_pc_live_20261205_b", PenguinPage.FOREST),
         ("altar_popup", PenguinPage.ALTAR),
         ("negative_other_prices", PenguinPage.ALTAR),
         ("quantity_initial", PenguinPage.QUANTITY),
@@ -121,6 +123,60 @@ def test_pc_live_forest_frame_still_opens_the_altar(templates):
     m = machine(templates)
     assert m.observe_page(frame) is PenguinPage.FOREST
     assert m.next_action(frame).name == "open-altar"
+
+
+@pytest.mark.parametrize(
+    "fixture", ["forest_pc_live_20261205_a", "forest_pc_live_20261205_b"]
+)
+def test_both_pc_live_failure_frames_walk_home_forest_altar(templates, fixture):
+    """2026-12-05 两帧 PC 失败实帧（21:08:22 / 21:09:35）。
+
+    旧实现里企鹅自裁的森林标题低通只有 0.7966（< 0.80），两帧都判「未识别」，
+    实际卡在进入森林之后、没走到成长祭坛。改用与圣域共用的森林标题证据后，
+    必须走完 HOME → FOREST → open-altar，并且恰好发一次 open-altar。
+    """
+    m = machine(templates, cycles=1)
+    home = load("sanctuary_home")
+    assert m.preview(home)[0].name == "open-forest"
+
+    frame = load(fixture)
+    assert m.observe_page(frame) is PenguinPage.FOREST
+    action = m.next_action(frame)
+    assert action is not None
+    assert action.name == "open-altar"
+    # 页面结论由「标题 + 成长祭坛按钮 + 弹窗排除」共同给出，单看标题分数不算数。
+    assert action.source_page == PenguinPage.FOREST.value
+    assert action.target_pages == (PenguinPage.ALTAR.value,)
+    assert m._read_atom(frame, "altar_button").truth is EvidenceTruth.PRESENT
+
+
+def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
+    """两条路线必须共用同一份森林标题证据：素材、ROI、阈值、读法都一致。"""
+    from auto_game_unified.games.epic7.evidence.sanctuary import (
+        SANCTUARY_FOREST_TITLE,
+        build_sanctuary_evidence,
+    )
+    from auto_game_unified.games.epic7.sanctuary import build_sanctuary_templates
+
+    penguin_atom = templates.evidence.atom("forest_title")
+    sanctuary_atom = build_sanctuary_evidence(TEMPLATES / "sanctuary").atom(
+        "forest_title"
+    )
+    assert sanctuary_atom is SANCTUARY_FOREST_TITLE
+    assert penguin_atom.region == sanctuary_atom.region
+    assert penguin_atom.threshold == sanctuary_atom.threshold
+    assert penguin_atom.reference_size == sanctuary_atom.reference_size
+    assert penguin_atom.visual_kind is sanctuary_atom.visual_kind
+    assert penguin_atom.text_fallback is sanctuary_atom.text_fallback
+    # 比对的关键是「解析到同一张图」：企鹅侧用的是 ../sanctuary/forest_title.png。
+    penguin_path = (
+        TEMPLATES / "penguin_purchase" / penguin_atom.template_path
+    ).resolve()
+    assert penguin_path == (TEMPLATES / "sanctuary" / "forest_title.png").resolve()
+    assert np.array_equal(
+        templates.forest_title,
+        build_sanctuary_templates(TEMPLATES / "sanctuary").forest_title,
+    )
 
 
 def test_other_prices_are_not_a_buy_target(templates):

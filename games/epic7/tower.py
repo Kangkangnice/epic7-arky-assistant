@@ -155,6 +155,8 @@ class FloorsConquered(StaminaExhausted):
     """
 
     stop_label = "月塔层数已打满"
+    # 层数打满是自然终点；同模块的 ``FloorTooHard``（打不过）不加这个标记。
+    natural_end = True
 
 
 class FloorTooHard(StaminaExhausted):

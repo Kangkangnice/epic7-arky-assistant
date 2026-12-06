@@ -809,9 +809,9 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
             SUPPORT_ROW_SKIP_TOLERANCE,
         )
         # 开局挑分数最高那个（材料不足的格子会被前置判据跳过，见下面那条用例）。
-        subject = machine_without_digits()
+        subject = machine()
         subject.request_done = True
-        self.assertEqual(candidates[0].center, subject.next_action(frame).point)
+        self.assertEqual(candidates[1].center, subject.next_action(frame).point)
 
     def test_the_reward_popup_is_what_makes_a_support_count(self):
         """「点过了」不等于「支援成功」：只有看到「获得奖励」才作数。
@@ -821,20 +821,21 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         用户当天补充确认：游戏**会**在下方闪一行小字「材料不足」，但一闪就没
         ⇒ 那行字不做判据（理由见 `games/epic7/knights_donation.py` 的模块 docstring）。
 
-        ⚠️ 2026-09-25 起这是**兜底**判据：材料不足的格子本该在挑行时就被数字判据拦下，
-        所以这条用例用 `machine_without_digits()` 跑（= 数字读不出的情形）。
+        用可支援的第二行提交，验证奖励出现之前没有入账。
         """
-        subject = machine_without_digits()
+        subject = machine()
         subject.request_done = True
         frame = screen(SUP_TWO)
 
-        self.assertEqual(support_candidates(frame)[0].center, subject.next_action(frame).point)
+        self.assertEqual(support_candidates(frame)[1].center, subject.next_action(frame).point)
         # 点列表那颗 ⇒ 先弹确认框；再点确认框那颗 ⇒ 这次游戏直接弹了「获得奖励」。
         subject.next_action(screen(SCONF))
         self.assertIs(KnightsDonationState.SUPPORT_CONFIRM, subject.state)
+        self.assertEqual(0, subject.supported_count)
         subject.next_action(screen(REWARD))
 
         self.assertIsNone(subject.pending_support_y)
+        self.assertEqual(1, subject.supported_count)
         self.assertEqual(set(), subject.skipped_rows)
 
     def test_a_row_without_a_receipt_waits_instead_of_trying_the_next_button(self):
@@ -844,18 +845,18 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         重新挑人，而成员行会重排/下移（复验：同一行下移 45px 又被选中）⇒ 重复提交。
         现在只等回执，绝不挑下一行、也不下滑；一直没回执就由状态超时安全收尾。
         """
-        subject = machine_without_digits()
+        subject = machine()
         subject.request_done = True
         frame = screen(SUP_TWO)
-        first, _second = support_candidates(frame)
+        short, eligible = support_candidates(frame)
 
-        self.assertEqual(first.center, subject.next_action(frame).point)
-        self.assertEqual(first.center[1], subject.pending_support_y)
+        self.assertEqual(eligible.center, subject.next_action(frame).point)
+        self.assertEqual(eligible.center[1], subject.pending_support_y)
 
         # 又回到列表页（没弹奖励）⇒ 记下这一笔，然后只等回执。
         again = subject.next_action(frame)
 
-        self.assertEqual({first.center[1]}, subject.skipped_rows)
+        self.assertEqual({short.center[1], eligible.center[1]}, subject.skipped_rows)
         self.assertIsNone(again)
         self.assertTrue(subject.support_receipt_pending)
         self.assertIsNone(subject.next_action(frame))
@@ -904,20 +905,15 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertIn("持有 1 / 需求 2", action.reason)
         self.assertEqual({first.center[1]}, subject.skipped_rows)
 
-    def test_an_unreadable_row_falls_back_to_clicking_it(self):
-        """读不出数字 ⇒ **照旧点**（退回 2026-09-25 之前的行为），绝不因此瞎跳。
-
-        认错的代价是白丢积分，认不出只是帮不上忙 —— 所以这条兜底必须是「点」。
-        """
+    def test_an_unreadable_row_does_not_authorize_support(self):
         subject = machine_without_digits()
         subject.request_done = True
-        frame = screen(SUP_SHORT)
 
-        action = subject.next_action(frame)
+        action = subject.next_action(screen(SUP_SHORT))
 
-        self.assertEqual(support_candidates(frame)[0].center, action.point)
-        self.assertEqual(set(), subject.skipped_rows)
-        self.assertIn("持有 ? / 需求 ?", action.reason)
+        self.assertEqual("scroll-support", action.name)
+        self.assertFalse(subject.support_receipt_pending)
+        self.assertIsNone(subject.pending_support_y)
 
     def test_an_unknown_receipt_never_scrolls_to_another_row(self):
         """回执没到 ⇒ 不下滑，也不重复点任何行。
@@ -926,7 +922,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         旧的 y 键指到别人身上；复验中把同一行下移 45px 后又被选中并重复提交。
         回执未明时唯一安全动作是等。
         """
-        subject = machine_without_digits()
+        subject = machine()
         subject.request_done = True
         frame = screen(SUP_TWO)
 
@@ -1416,7 +1412,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             ["confirm-request", "support-one", "dismiss-reward"], runtime.actions,
         )
         point = runtime.pairs[1][1]
-        self.assertTrue(inside(point, (1545, 705, 265, 80)), runtime.pairs)
+        self.assertTrue(inside(point, (1545, 521, 265, 100)), runtime.pairs)
         self.assertTrue(subject.request_done)
 
     def test_request_receipt_unclear_preserves_the_page_without_resubmitting(self):
@@ -1934,7 +1930,7 @@ def test_shared_support_reward_clears_pending_without_resubmitting():
     for backend in ("emulator", "pc"):
         root = resolve_template_dir(TEMPLATES, backend)
         subject = KnightsDonationStateMachine(
-            replace(build_knights_donation_templates(root), digit_glyphs={})
+            build_knights_donation_templates(root)
         )
         subject.request_done = True
         subject.next_action(screen(SUP_TWO))
@@ -2007,3 +2003,31 @@ class PcSupportReceiptTests(unittest.TestCase):
             subject.next_action(screen)
         self.assertEqual(0, subject.supported_count)
         self.assertTrue(subject.support_receipt_pending)
+
+    def test_zero_holding_row_is_skipped_with_one_required(self) -> None:
+        """2026-12-05 20:55:38 现场帧：这一行「持有 0 / 需求 1」，旧实现照样去点
+        support-one ⇒ 游戏静默拒绝、不弹奖励 ⇒ 等『获得奖励』回执等到超时。
+
+        持有明确为 0，需求为 1，应跳过这一行。
+        """
+        image = screen(
+            "resource_support_pc_live_20261205_zero_holding", directory=PC_FIXTURES
+        )
+        subject = self._machine()
+        self.assertTrue(subject.templates.pc)
+        self.assertIs(subject.observe_page(image), KnightsDonationState.RESOURCE_SUPPORT)
+        # 先确认这帧确实读出「持有 0 / 需求 1」。
+        (candidate,) = subject._support_candidates(image)
+        numbers = subject._row_numbers(image, candidate.center)
+        self.assertEqual(0, numbers.holdings)
+        self.assertEqual(1, numbers.required)
+
+        action = subject.next_action(image)
+
+        self.assertIsNotNone(action)
+        # 不许点 support-one —— 那正是现场超时的来路；改成下滑找别的行。
+        self.assertEqual("scroll-support", action.name)
+        # 下滑会清空按 y 记的跳过表（y 键失效），所以这里用动作理由证明这一格
+        # 确实被判成「持有 0」跳过了，而不是压根没读。
+        self.assertIn("已跳过 1 格材料不足", action.reason)
+        self.assertIn("持有 0", action.reason)

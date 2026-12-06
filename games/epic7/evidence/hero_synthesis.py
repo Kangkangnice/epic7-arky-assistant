@@ -75,6 +75,27 @@ _TEMPLATE_PATHS = {
     "transmit_reward_close": "hero/transmit_reward_close.png",
 }
 
+_VISUAL_KINDS = {
+    "filter_button": VisualKind.ICON,
+    "filter_level_label": VisualKind.TEXT,
+    "filter_star3_selected": VisualKind.STATE,
+    "imprint_normal": VisualKind.STATE,
+    "imprint_grey": VisualKind.STATE,
+    "auto_select_label": VisualKind.TEXT,
+    "story_back": VisualKind.WHITE_GLYPH,
+    "rating_sss": VisualKind.STATE,
+    "rating_d": VisualKind.STATE,
+    "filter_attribute_label": VisualKind.TEXT,
+    "filter_star3_unselected": VisualKind.STATE,
+    "sss_material": VisualKind.STATE,
+    "sss_material_warning_title": VisualKind.TEXT,
+    "sss_material_warning_close": VisualKind.COMPOSITE,
+    "imprint_result_title": VisualKind.TEXT,
+    "imprint_result_close": VisualKind.COMPOSITE,
+    "transmit_reward_title": VisualKind.TEXT,
+    "transmit_reward_close": VisualKind.COMPOSITE,
+}
+
 _REGION_FOR_TEMPLATE = {
     "imprint_normal": "imprint_button",
     "imprint_grey": "imprint_button",
@@ -143,12 +164,7 @@ def build_hero_evidence(template_root: Path) -> EvidenceProfile:
             # 全部必需：判据型模板缺一张就不该悄悄跑（见上面那段说明）。
             required=True,
             reference_size=REFERENCE_SIZE,
-            visual_kind=(
-                VisualKind.STATE if key in (
-                    "rating_sss", "rating_d", "sss_material", "imprint_normal", "imprint_grey",
-                    "filter_star3_selected", "filter_star3_unselected",
-                ) else VisualKind.NATIVE
-            ),
+            visual_kind=_VISUAL_KINDS[key],
             # 「SSS 材料」徽记还有「后排小卡」那种长相（约 90%），见上面那段说明。
             alt_template_paths=(
                 SSS_MATERIAL_ALT_TEMPLATES if key == "sss_material" else ()

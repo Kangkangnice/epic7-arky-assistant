@@ -166,6 +166,28 @@ def test_result_line_without_a_status_word_is_not_parsed() -> None:
     assert parse_result_line("竞技场") is None
 
 
+def test_result_line_normalizes_legacy_status_words() -> None:
+    """旧存档的「无剩余内容 / 当前环境不支持」读入时映射到当前显示词。"""
+
+    legacy_resource = parse_result_line("刷书签 · 无剩余内容 · 1/1 轮 · 42秒")
+    assert legacy_resource is not None
+    assert legacy_resource.status == "未完成"
+
+    legacy_unsupported = parse_result_line("成就领取 · 当前环境不支持")
+    assert legacy_unsupported is not None
+    assert legacy_unsupported.status == "未执行"
+    assert legacy_unsupported.text == ""
+
+
+def test_result_line_keeps_the_resource_limit_reason() -> None:
+    parsed = parse_result_line("竞技场 · 未完成 · 1/3 轮 · 2分10秒 · 挑战券不足")
+
+    assert parsed is not None
+    assert parsed.status == "未完成"
+    assert parsed.meta == "1/3 轮 · 2分10秒"
+    assert parsed.reason == "挑战券不足"
+
+
 def test_result_details_keep_headline_and_account_lines_out_of_the_rows() -> None:
     lines = [
         "亚卡",
@@ -221,6 +243,10 @@ def test_handoff_and_zero_exit_do_not_verify_completion() -> None:
          ("success", "failure", "success"), 2, "failure"),
         ("世界首领战 ✓ / 刷书签 ✓(无剩余内容) / 竞技场 ✓", 0,
          ("success", "resource_exhausted", "success"), 2, "resource_exhausted"),
+        ("世界首领战 ✓ / 刷书签 —(未完成)[挑战券不足] / 竞技场 ✓", 2,
+         ("success", "resource_exhausted", "success"), 2, "resource_exhausted"),
+        ("世界首领战 ✓ / 刷书签 —(未完成)[收尾待确认] / 竞技场 ✓", 0,
+         ("success", "awaiting_confirmation", "success"), 2, "awaiting_confirmation"),
         ("世界首领战 ✓ / 刷书签 ✓ / 竞技场 ✓[收尾待确认]", 0,
          ("success", "success", "awaiting_confirmation"), 2, "awaiting_confirmation"),
         ("世界首领战 ✓ / 刷书签 — / 竞技场 —(当前环境不支持)", 0,
@@ -335,3 +361,13 @@ def test_desktop_worker_command_emits_the_settlement_before_the_next_route(monke
     lines = capsys.readouterr().out.splitlines()
     assert lines.index("每日任务进度：world_boss failed") < lines.index("开始路线：竞技场")
     assert "每日任务进度：arena completed" in lines
+
+
+def test_live_purchase_pending_remains_pending_if_summary_is_lost() -> None:
+    progress = RunProgress(ROUTES)
+    progress.note_line("每日任务进度：world_boss purchase_pending")
+    progress.finish(complete_current=False)
+
+    assert progress.result_items[0].status == "awaiting_confirmation"
+    assert progress.outcome(1) == "awaiting_confirmation"
+    assert progress.outcome(130) == "stopped"

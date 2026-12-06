@@ -132,13 +132,13 @@ THRESHOLDS["house_adopt_button"] = 0.85
 HOUSE_TITLE = AtomEvidence(
     key="house_title", template_path="house_title.png", region=REGIONS["house_title"],
     threshold=THRESHOLDS["house_title"], reference_size=REFERENCE_SIZE,
-    match_mode=MATCH_MODE_SMOOTH, visual_kind=VisualKind.TEXT,
+    match_mode=MATCH_MODE_SMOOTH, visual_kind=VisualKind.TEXT, text_fallback=True,
 )
 HOUSE_ADOPT_BUTTON = AtomEvidence(
     key="house_adopt_button", template_path="house_adopt_button.png",
     region=REGIONS["house_adopt_button"], threshold=THRESHOLDS["house_adopt_button"],
     reference_size=REFERENCE_SIZE, match_mode=MATCH_MODE_WHITE_MASK,
-    visual_kind=VisualKind.TEXT,
+    visual_kind=VisualKind.COMPOSITE, text_fallback=True,
 )
 
 # 「点击关闭」是全局通用控件，跨页同形分数可到 0.9971。它只在
@@ -205,6 +205,39 @@ COOLDOWN_ROW_MIN_GAP = 120
 COOLDOWN_ROW_COUNT = 3
 
 
+_VISUAL_KINDS = {
+    "house_shop_button": VisualKind.COMPOSITE,
+    "adopt_modal_title": VisualKind.TEXT,
+    "paid_ticket_icon": VisualKind.ICON,
+    "adopt_modal_close": VisualKind.COMPOSITE,
+    "free_adopt_text": VisualKind.STATE,
+    "free_adopt_hint": VisualKind.STATE,
+    "adopt_result_title": VisualKind.TEXT,
+    "shop_title": VisualKind.TEXT,
+    "shop_supplies_section": VisualKind.TEXT,
+    "shop_cooldown": VisualKind.STATE,
+    "supply_food_name": VisualKind.TEXT,
+    "supply_toy_name": VisualKind.TEXT,
+    "confirm_title": VisualKind.TEXT,
+    "confirm_buy": VisualKind.TEXT,
+    "confirm_question": VisualKind.TEXT,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "house_shop_button",
+    "adopt_modal_title",
+    "adopt_modal_close",
+    "adopt_result_title",
+    "shop_title",
+    "shop_supplies_section",
+    "supply_food_name",
+    "supply_toy_name",
+    "confirm_title",
+    "confirm_buy",
+    "confirm_question",
+})
+
+
 def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
     house_atoms = {atom.key: atom for atom in (HOUSE_TITLE, HOUSE_ADOPT_BUTTON)}
     atoms = {
@@ -217,11 +250,8 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             title_literal="领养宠物" if key == "adopt_modal_title" else "",
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
-            visual_kind=(
-                VisualKind.ICON if key == "paid_ticket_icon"
-                else VisualKind.STATE if key in ("free_adopt_text", "free_adopt_hint", "shop_cooldown")
-                else VisualKind.TEXT
-            ),
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

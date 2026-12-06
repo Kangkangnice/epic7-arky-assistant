@@ -122,7 +122,31 @@ _PAGES = (
 )
 
 
-_TEXT_ATOMS = frozenset(REGIONS) - {"qty_10_selected"}
+_VISUAL_KINDS = {
+    "home_hint": VisualKind.TEXT,
+    "craft_button": VisualKind.TEXT,
+    "qty_10_selected": VisualKind.STATE,
+    "confirm_hint": VisualKind.TEXT,
+    "confirm_craft_button": VisualKind.TEXT,
+    "result_title": VisualKind.TEXT,
+    "again_button_plain": VisualKind.TEXT,
+    "tidy_button": VisualKind.TEXT,
+    "quick_select_button": VisualKind.TEXT,
+    "sell_button": VisualKind.STATE,
+    "extract_button": VisualKind.STATE,
+    "again_button_tidy": VisualKind.TEXT,
+    "sell_confirm_hint": VisualKind.TEXT,
+    "extract_confirm_hint": VisualKind.TEXT,
+    "popup_confirm_button": VisualKind.TEXT,
+    "extract_confirm_button": VisualKind.TEXT,
+}
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "home_hint", "craft_button", "confirm_hint", "confirm_craft_button", "result_title",
+    "again_button_plain", "tidy_button", "quick_select_button", "sell_button", "extract_button",
+    "again_button_tidy", "sell_confirm_hint", "extract_confirm_hint", "popup_confirm_button",
+    "extract_confirm_button",
+})
+_TEXT_LITERALS = {"home_hint": "请选择要制作的装备。", "result_title": "制作完毕"}
 
 
 def build_craft_equipment_evidence(template_dir: Path) -> EvidenceProfile:
@@ -133,8 +157,9 @@ def build_craft_equipment_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=VisualKind.TEXT if key in _TEXT_ATOMS else VisualKind.NUMERIC,
-            title_literal="请选择要制作的装备。" if key == "home_hint" else "",
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            title_literal=_TEXT_LITERALS.get(key, ""),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

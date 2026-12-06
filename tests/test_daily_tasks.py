@@ -213,13 +213,59 @@ def test_summary_line_reports_each_task_and_abort_reason():
     assert "已中止" in line
 
 
-def test_resource_exhausted_counts_as_ok():
+def test_resource_exhausted_without_natural_end_evidence_is_incomplete():
+    """资源退出但没有可信证据：不算失败，也不能写成完成。
+
+    2026-12-05 口径：只有已兑现目标或证实自然终点才显示「完成」。缺依据的
+    资源退出写「未完成」，限制原因留在明细。
+    """
+
     report = DailyReport(
         outcomes=[DailyOutcome("arena", "竞技场", "resource", "轮次=1")]
     )
 
     assert report.any_failed is False
-    assert "✓" in report.summary_line()
+    assert report.any_incomplete is True
+    assert "—(未完成)" in report.summary_line()
+    assert "竞技场 · 未完成" in report.result_lines()[1]
+
+
+def test_natural_end_resource_exit_is_reported_as_completed():
+    """今日次数/内容已到头的资源退出是自然终点：显示「完成」，理由留在明细。"""
+
+    report = DailyReport(
+        outcomes=[
+            DailyOutcome(
+                "world_boss", "世界首领战", "resource",
+                cycles=0, target_cycles=2, natural_end=True,
+                resource_reason="今日次数已用完",
+                note="今日次数已用完，本轮未出战",
+            )
+        ]
+    )
+
+    assert report.any_failed is False
+    assert report.any_incomplete is False
+    assert "世界首领战 ✓" in report.summary_line()
+    assert "世界首领战 · 完成 · 0/2 轮 · 今日次数已用完，本轮未出战" in report.result_lines()[1]
+
+
+def test_reaching_planned_cycles_counts_as_completed_even_if_flagged_resource():
+    """轮次达到计划就是已兑现目标：即使路线标了资源退出也按完成显示。"""
+
+    report = DailyReport(
+        outcomes=[
+            DailyOutcome(
+                "world_boss", "世界首领战", "resource",
+                cycles=2, target_cycles=2,
+                note="完成首领战 2 场",
+            )
+        ]
+    )
+
+    assert "世界首领战 · 完成 · 2/2 轮 · 完成首领战 2 场" in report.result_lines()[1]
+    assert "世界首领战 ✓" in report.summary_line()
+    assert "完成 1 项" in report.result_lines()[0]
 
 
 def test_a_failed_task_carries_its_reason_into_the_summary():
@@ -340,27 +386,28 @@ def _mixed_report() -> DailyReport:
 def test_result_lines_put_the_totals_first():
     lines = _mixed_report().result_lines()
     assert "任务 5 项" in lines[0]
-    assert "完成 1 项" in lines[0]
-    assert "无剩余内容 1 项" in lines[0]
+    assert "完成 2 项" in lines[0], "竞技场与刷书签（1/1 达到计划）都算完成"
+    assert "无剩余内容" not in lines[0], "不再单列「无剩余内容」统计"
     assert "失败 1 项" in lines[0]
-    assert "环境不支持 1 项" in lines[0]
-    assert "未执行 1 项" in lines[0]
+    assert "未执行 2 项" in lines[0]
     assert "6分12秒" in lines[0]
 
 
 def test_result_lines_show_what_each_route_actually_did():
     text = "\n".join(_mixed_report().result_lines())
     assert "竞技场 · 完成 · 10/10 轮 · 胜 7 / 负 3 · 2分10秒" in text
-    assert "刷书签 · 无剩余内容 · 1/1 轮 · 42秒" in text
+    assert "刷书签 · 完成 · 1/1 轮 · 42秒" in text
     assert "圣域收菜 · 失败 · 1分03秒 · 认不出页面" in text
-    assert "成就领取 · 当前环境不支持" in text
+    assert "成就领取 · 未执行 · 当前运行环境不提供此路线" in text
     assert "月塔 · 未执行 · 上一段之后回不到首页" in text
 
 
 def test_result_lines_do_not_count_non_success_as_done():
     report = _mixed_report()
     assert report.any_failed is True
-    assert "完成 1 项" in report.result_lines()[0]
+    assert "完成 2 项" in report.result_lines()[0]
+    assert "失败 1 项" in report.result_lines()[0]
+    assert "未执行 2 项" in report.result_lines()[0]
 
 
 def test_brief_lines_drop_per_route_time_but_keep_the_failure_reason():
@@ -390,6 +437,61 @@ def test_notify_daily_sends_the_brief_version(monkeypatch):
     assert "有失败" in title
     assert "竞技场 完成" in body
     assert "2分10秒" not in body
+
+
+def test_notify_daily_does_not_call_a_resource_limited_run_completed(monkeypatch):
+    """已证明资源限制还没做完的一轮，通知标题不能写「每日任务已完成」。"""
+
+    from auto_game_unified import main as main_module
+
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        main_module, "send_qqbot_c2c",
+        lambda title, body: sent.append((title, body)),
+    )
+    report = DailyReport(
+        outcomes=[
+            DailyOutcome(
+                "arena", "竞技场", "resource",
+                cycles=1, target_cycles=3, resource_reason="挑战券不足",
+            )
+        ],
+        elapsed_seconds=42,
+    )
+
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=42)
+
+    title, body = sent[0]
+    assert title == "第七史诗：每日任务有未完成"
+    assert "未完成" in body
+    assert "挑战券不足" in body
+
+
+def test_notify_daily_calls_a_natural_end_run_completed(monkeypatch):
+    """今日次数到底属于自然终点：整轮仍发「已完成」。"""
+
+    from auto_game_unified import main as main_module
+
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        main_module, "send_qqbot_c2c",
+        lambda title, body: sent.append((title, body)),
+    )
+    report = DailyReport(
+        outcomes=[
+            DailyOutcome(
+                "world_boss", "世界首领战", "resource",
+                cycles=0, target_cycles=2, natural_end=True,
+                note="今日次数已用完，本轮未出战",
+            )
+        ],
+        elapsed_seconds=42,
+    )
+
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=42)
+
+    title, _body = sent[0]
+    assert title == "第七史诗：每日任务已完成"
 
 
 def test_result_lines_show_what_the_shop_bought():
@@ -440,6 +542,47 @@ def test_run_daily_tasks_carries_the_route_note_through():
     assert report.outcomes[0].note == "买到 5 张书签（誓约 3 / 神秘 2）"
 
 
+def test_run_daily_tasks_carries_natural_end_and_limit_reason_through():
+    """Runner 的可信字段（自然终点 / 限制原因）要原样进汇总，不能靠日志中文猜。"""
+
+    class NaturalEnd:
+        completed_cycles = 0
+        resource_exhausted = True
+        natural_end = True
+        resource_reason = "今日次数已用完"
+        outcome_summary = None
+        note = "今日次数已用完，本轮未出战"
+
+    report = run_daily_tasks(
+        selected=("world_boss",),
+        dry_run=True,
+        run_mode=lambda **kwargs: NaturalEnd(),
+    )
+    outcome = report.outcomes[0]
+    assert outcome.natural_end is True
+    assert outcome.resource_reason == "今日次数已用完"
+    assert outcome.display_word() == "完成"
+    assert report.any_incomplete is False
+
+    class ResourceLimit:
+        completed_cycles = 1
+        resource_exhausted = True
+        natural_end = False
+        resource_reason = "挑战券不足"
+        outcome_summary = None
+        note = None
+
+    report = run_daily_tasks(
+        selected=("arena",),
+        dry_run=True,
+        run_mode=lambda **kwargs: ResourceLimit(),
+    )
+    outcome = report.outcomes[0]
+    assert outcome.display_word() == "未完成"
+    assert report.any_incomplete is True
+    assert "挑战券不足" in report.result_lines()[1]
+
+
 @pytest.mark.parametrize(("exhausted", "status"), [(False, "completed"), (True, "resource")])
 def test_last_route_keeps_business_result_and_exposes_closeout_warning(exhausted, status):
     from auto_game_unified.main import RunResult
@@ -482,7 +625,7 @@ def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
 
 
 def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
-    """购买回执未明：记失败、停整轮、不巡检、不动对账现场。
+    """购买回执未明：记待确认、停整轮、不巡检、不动对账现场。
 
     2026-11-26 二次验收退回：这条异常以前落进通用 `except Exception` 分支，
     每日编排会 `continue` 跑下一条，段间再回大厅、整轮结束还做收尾巡检 ——
@@ -508,10 +651,57 @@ def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
 
     assert called == ["arena"], f"不得继续跑下一条：{called}"
     assert home_calls == [], f"不得回大厅抹掉对账现场：{home_calls}"
-    assert report.outcomes[0].status == "failed"
+    assert report.outcomes[0].status == "awaiting_confirmation"
     assert "PurchaseReceiptUnclear" in report.outcomes[0].detail
     assert report.aborted_reason is not None and "对账现场" in report.aborted_reason
     assert len(report.outcomes) == 1
+    assert "待确认" in report.result_lines()[1]
+
+
+
+def test_unconfirmed_shop_scan_aborts_without_reporting_a_pending_purchase():
+    from auto_game_unified.core.runtime import ShopScanUnconfirmed
+
+    attempted = []
+
+    def run_mode(**kwargs):
+        attempted.append(kwargs["spec"].name)
+        raise ShopScanUnconfirmed("商店扫描未确认，保留商店现场")
+
+    report = run_daily_tasks(
+        selected=("labyrinth_stone", "sanctuary"),
+        dry_run=False,
+        run_mode=run_mode,
+        build_probe=lambda: pytest.fail("扫描未确认时不得尝试回家"),
+        inspect=lambda: pytest.fail("扫描未确认时不得巡检"),
+    )
+    assert attempted == ["labyrinth_stone"]
+    assert report.outcomes[0].status == "failed"
+    assert "商店扫描未确认" in report.result_lines()[1]
+    assert report.aborted_reason is not None
+
+
+def test_single_purchase_unclear_keeps_exit_code_and_prints_result(monkeypatch, capsys):
+    from auto_game_unified import main
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+    from auto_game_unified.desktop.run_progress import RunProgress, extract_run_result, parse_result_details
+
+    def run_mode(**_kwargs):
+        raise PurchaseReceiptUnclear("友情点数已提交一次，未见额度扣减")
+
+    monkeypatch.setattr(main, "run_mode", run_mode)
+    code = main.main(["--mode", "labyrinth_stone"])
+    assert code == 1
+    output = capsys.readouterr().out.splitlines()
+    progress = RunProgress((("labyrinth_stone", main.MODE_LABELS["labyrinth_stone"]),))
+    for line in output:
+        progress.note_line(line)
+    _summary, details = extract_run_result(output)
+    rows, _headline, _extra = parse_result_details(details)
+
+    assert progress.outcome(code) == "awaiting_confirmation"
+    assert rows[0].status == "待确认"
+    assert rows[0].reason == "友情点数已提交一次，未见额度扣减"
 
 
 def test_shared_notice_with_unconfirmed_close_stops_the_batch():
@@ -730,6 +920,30 @@ def test_sanctuary_note_only_after_a_finished_round():
     assert runner.route_note() == ""
     runner.machine.completed_cycles = 1
     assert "三行产出与照料均已处理" in runner.route_note()
+
+
+def test_reported_cycles_prefers_the_runner_hook_over_the_raw_completed_count():
+    """世界首领的 ``completed_cycles`` 停在 0，真场次在 ``battles_done``。
+
+    执行器把「用于展示的轮次」交给 ``reported_cycles(completed)`` 一处生成，结果行
+    才写得出「2/2 轮」，而不是把 0 原样报出去。
+    """
+    from auto_game_unified import main as main_module
+
+    class _Hooked:
+        def reported_cycles(self, completed: int) -> int:
+            return completed + 2
+
+    assert main_module._reported_cycles(_Hooked(), 0) == 2
+
+
+def test_reported_cycles_defaults_to_the_completed_count_without_a_hook():
+    from auto_game_unified import main as main_module
+
+    class _Plain:
+        pass
+
+    assert main_module._reported_cycles(_Plain(), 3) == 3
 
 
 # --------------------------------------------------------------------------
@@ -1259,7 +1473,9 @@ def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monke
         assert navigator.templates.shared_only
         runtime.set_capture_guard.assert_called_once()
         kwargs["inspect"]()
-        inspect_countdown.assert_called_once_with(window_backend="pc", stop_file=None)
+        inspect_countdown.assert_called_once_with(
+            window_backend="pc", stop_file=None, respect_interval=True
+        )
         return DailyReport()
 
     monkeypatch.setattr(main_module, "run_daily_tasks", fake_daily)
@@ -1289,57 +1505,6 @@ def test_daily_run_passes_no_inspect_when_the_reminder_is_off(monkeypatch, capsy
     assert code == 0
     assert captured["inspect"] is None
     assert "不执行收尾巡检" in capsys.readouterr().out
-
-
-def test_the_24h_gate_skips_a_recent_reading_without_building_any_probe(monkeypatch):
-    """不满 24 小时 ⇒ 直接报上次读数，连巡检入口都不进（那才是真的省时间）。"""
-
-    from unittest.mock import MagicMock
-
-    from auto_game_unified import main as main_module
-
-    monkeypatch.setattr(main_module, "current_account", lambda: "康康626")
-    monkeypatch.setattr(main_module, "current_rank", lambda: "S.Rank.20")
-    monkeypatch.setattr(
-        main_module,
-        "recent_reading_note",
-        lambda account="": "剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）",
-    )
-    inspect_countdown = MagicMock()
-    monkeypatch.setattr(main_module, "inspect_side_story_countdown", inspect_countdown)
-
-    payload = main_module._inspect_countdown_with_interval(
-        window_backend="emulator", stop_file=None
-    )
-
-    assert payload == {
-        "account": "康康626",
-        "rank": "S.Rank.20",
-        "skipped": "剩余 13 天 12 小时（11-30 08:00 已读取，本次跳过）",
-    }
-    inspect_countdown.assert_not_called()
-
-
-def test_the_24h_gate_lets_a_stale_reading_through(monkeypatch):
-    from auto_game_unified import main as main_module
-
-    seen: dict[str, object] = {}
-
-    def fake_inspect(**kwargs):
-        seen.update(kwargs)
-        return {"days": 3, "hours": 1}
-
-    monkeypatch.setattr(main_module, "current_account", lambda: "康康626")
-    monkeypatch.setattr(main_module, "current_rank", lambda: "S.Rank.20")
-    monkeypatch.setattr(main_module, "recent_reading_note", lambda account="": None)
-    monkeypatch.setattr(main_module, "inspect_side_story_countdown", fake_inspect)
-
-    payload = main_module._inspect_countdown_with_interval(
-        window_backend="pc", stop_file=None
-    )
-
-    assert payload == {"days": 3, "hours": 1}
-    assert seen == {"window_backend": "pc", "stop_file": None}
 
 
 def test_run_daily_exit_codes(monkeypatch):
@@ -1709,11 +1874,86 @@ def _stub_countdown_entry_lock(monkeypatch, main_module):
     """
 
     class _Probe:
-        def capture(self):
+        def capture_unguarded(self):
             return None
+
+        capture = capture_unguarded
 
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kw: (_Probe(), None))
     monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_a, **_kw: False)
+
+
+
+def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core import account, countdown
+    from auto_game_unified.core.runtime import Runtime
+
+    monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
+    probe = Runtime(lambda: None, lambda _point: pytest.fail("缓存探针不得发输入"))
+    probe.set_capture_guard(lambda *_args: pytest.fail("缓存探针不得执行弹窗守卫"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, None))
+    monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_args: False)
+    owners = iter((
+        {"name": "账号乙", "rank": "65"},
+        {"name": "账号甲", "rank": "70"},
+        None,
+        None,
+    ))
+    monkeypatch.setattr(main_module, "read_account", lambda _frame: next(owners))
+    countdown.save_ended(account="账号甲", rank="70")
+    monkeypatch.setenv(account.ACCOUNT_ENV, "账号甲")
+
+    calls = []
+
+    def route(*, spec, start_state, **_kwargs):
+        calls.append(spec.name)
+        machine = spec.build_machine(
+            main_module.ROOT / "games" / "epic7" / "templates", start_state
+        )
+        machine.countdown_read = {"days": 2, "hours": 1}
+        return None
+
+    monkeypatch.setattr(main_module, "run_mode", route)
+    first = main_module._inspect_countdown_with_interval(window_backend="emulator", stop_file=None)
+    assert first["account"] == "账号乙"
+    assert countdown.load_countdown("账号乙")["days"] == 2
+    before = countdown.load_countdown("账号甲")
+    second = main_module._inspect_countdown_with_interval(window_backend="emulator", stop_file=None)
+    assert second["account"] == "账号甲"
+    assert "本次跳过" in second["skipped"]
+    assert calls == ["side_story"]
+    assert countdown.load_countdown("账号甲") == before
+
+    anonymous = main_module._inspect_countdown_with_interval(window_backend="emulator", stop_file=None)
+    assert anonymous["account"] == ""
+    assert "skipped" not in anonymous
+    cached = main_module._inspect_countdown_with_interval(window_backend="emulator", stop_file=None)
+    assert cached["account"] == ""
+    assert "本次跳过" in cached["skipped"]
+    assert calls == ["side_story", "side_story"]
+    assert countdown.load_countdown("账号甲") == before
+
+    # 另一个进程只凭存档即可按账号命中普通及到期读数。
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from auto_game_unified.core.countdown import recent_reading_note as note;"
+            "import sys; assert all(note(owner) for owner in sys.argv[1:]); "
+            "assert note('missing-owner') is None",
+            "账号甲",
+            "账号乙",
+            "",
+        ],
+        cwd=main_module.ROOT.parent,
+        capture_output=True,
+        check=False,
+    )
+    assert process.returncode == 0, process.stderr
 
 
 def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypatch, tmp_path):

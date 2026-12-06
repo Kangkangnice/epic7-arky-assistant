@@ -270,6 +270,7 @@ def test_a_reading_a_full_day_old_is_due_again(_isolated_data_dir):
     countdown.save_countdown(13, 12)
     read_at = _twelve_hours_after() - timedelta(hours=12)
 
+    assert countdown.recent_reading_note(now=read_at + timedelta(seconds=86399)) is not None
     assert countdown.recent_reading_note(now=read_at + timedelta(hours=24)) is None
     assert countdown.recent_reading_note(now=read_at + timedelta(hours=25)) is None
 
@@ -294,6 +295,54 @@ def test_the_interval_is_counted_per_account(_isolated_data_dir):
 
     countdown.save_countdown(13, 12, account="康康626", rank="S.Rank.20")
     now = _twelve_hours_after("康康626")
+
+    assert countdown.recent_reading_note("康康626", now=now) is not None
+    assert countdown.recent_reading_note("另一个号", now=now) is None
+
+
+def test_an_ended_reading_younger_than_a_day_is_reused_instead_of_going_back(
+    _isolated_data_dir,
+):
+    """**钉住 2026-12-05 现场**：到期记录（``ended=True``）没有 ``days``，
+    ``remaining_text`` 对它必然返回 ``None``；旧实现因此总是绕过去重、又进一次支线。
+
+    到期和小时、分钟读数共用同一套滚动 24 小时检查：正文换成到期提示，闸门照常生效。
+    """
+
+    countdown.save_ended(moonlight_free=True)
+    now = (
+        datetime.strptime(countdown.load_countdown()["read_at"], "%Y-%m-%d %H:%M")
+        + timedelta(hours=12)
+    )
+
+    note = countdown.recent_reading_note(now=now)
+
+    assert note is not None, "到期记录 12 小时前才读过，这一轮不该再进支线"
+    assert note.startswith(countdown.ENDED_NOTE), note
+    assert "已读取，本次跳过" in note
+    assert note.endswith("｜月光剧场免费已更新")
+
+
+def test_an_ended_reading_a_full_day_old_is_due_again(_isolated_data_dir):
+    """到期记录同样要满 24 小时才重新读，边界上不能永远跳过。"""
+
+    countdown.save_ended()
+    stored = datetime.strptime(countdown.load_countdown()["read_at"], "%Y-%m-%d %H:%M")
+
+    assert countdown.recent_reading_note(now=stored + timedelta(hours=24)) is None
+    assert countdown.recent_reading_note(now=stored + timedelta(hours=25)) is None
+
+
+def test_ended_cache_of_one_account_does_not_shortcut_another(_isolated_data_dir):
+    """到期缓存同样按账号各算各的：不能拿这个号的到期记录顶掉另一个号。"""
+
+    countdown.save_ended(account="康康626", rank="S.Rank.20")
+    now = (
+        datetime.strptime(
+            countdown.load_countdown("康康626")["read_at"], "%Y-%m-%d %H:%M"
+        )
+        + timedelta(hours=12)
+    )
 
     assert countdown.recent_reading_note("康康626", now=now) is not None
     assert countdown.recent_reading_note("另一个号", now=now) is None
@@ -354,3 +403,14 @@ def test_ended_marker_keeps_the_account_it_belongs_to(_isolated_data_dir):
     assert saved["ended"] is True
     assert saved["account"] == "康康626"
     assert "days" not in saved
+
+
+def test_future_reading_timestamp_does_not_skip(monkeypatch):
+    now = datetime(2026, 12, 5, 21)
+    monkeypatch.setattr(
+        countdown,
+        "load_countdown",
+        lambda _account: {"ended": True, "read_at": "2026-12-05 21:01"},
+    )
+
+    assert countdown.recent_reading_note(now=now) is None

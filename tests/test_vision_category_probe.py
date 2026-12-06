@@ -63,7 +63,7 @@ def test_category_manifest_has_independent_declared_labels_and_real_files():
         for name, expected in case["atoms"].items():
             atom = profile.atom(name)
             assert type(expected) is bool
-            assert atom.visual_kind is VisualKind.TEXT
+            assert atom.visual_kind in (VisualKind.TEXT, VisualKind.COMPOSITE)
             assert atom.cardinality == "single"
             assert not atom.alt_template_paths
             assert probe._LITERAL_LABELS[(case["route"], name)].strip()

@@ -239,6 +239,93 @@ def test_finished_run_shows_one_row_per_route_and_puts_the_reason_on_top(desktop
     assert window.result_scroll.isHidden()
 
 
+def test_resource_limited_and_natural_end_share_one_display_language(desktop_window, monkeypatch):
+    """自然终点写「完成」、资源限制写「未完成」；统计列不再出现「无剩余内容」。"""
+
+    from auto_game_unified.desktop.worker import WorkerEvent
+
+    window = desktop_window
+    window._enter_floating_mode((("world_boss", "世界首领战"), ("shop_refresh", "刷书签")))
+    events = iter((
+        WorkerEvent("started", "自动化已启动"),
+        WorkerEvent(
+            "log",
+            "每日任务汇总：世界首领战 —(未完成)[挑战券不足] / 刷书签 ✓",
+        ),
+        WorkerEvent("finished", "已达资源或次数边界", 2),
+    ))
+    monkeypatch.setattr(window.worker, "drain_events", lambda: events)
+    window._poll_worker()
+
+    texts = [
+        window.run_routes.item(index).text()
+        for index in range(window.run_routes.count())
+    ]
+    assert any("未完成" in text for text in texts)
+    assert any("完成" in text and "未完成" not in text for text in texts)
+    metrics = window.result_metrics.text()
+    assert "未完成" in metrics and "完成" in metrics
+    assert "无剩余内容" not in metrics
+
+
+
+def test_purchase_pending_worker_result_survives_restore(desktop_window, monkeypatch):
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.worker import WorkerEvent
+
+    window = desktop_window
+    reason = "已提交友情点数购买，尚未见同一行额度扣减"
+    window._enter_floating_mode((("arena", "竞技场"), ("world_boss", "世界首领战")))
+    output = (
+        "每日任务进度：arena purchase_pending",
+        "每日任务汇总：竞技场 —(待确认) ｜ 已中止：购买回执未明",
+        f"每日任务结果：竞技场 · 待确认 · 1秒 · {reason}",
+    )
+    window.worker._recent_output.extend(output)
+    events = [WorkerEvent("log", line) for line in output]
+    events.append(WorkerEvent("finished", "运行有未确认结果", 1))
+    monkeypatch.setattr(window.worker, "drain_events", lambda: iter(events))
+    window._poll_worker()
+
+    assert window.floating.outcome == "awaiting_confirmation"
+    assert "待确认" in window.run_title.text()
+    assert "待确认" in window.run_routes.item(0).text()
+    assert "未执行" in window.run_routes.item(1).text()
+    assert "失败" not in window.result_metrics.text()
+    assert reason in window.run_reason.text()
+
+    saved = session.load(window._session_path).last_run
+    assert saved.exit_code == 1
+    window.floating.start_run(())
+    window._show_run_result(saved.at, saved.summary, saved.details, saved.exit_code)
+    assert "待确认" in window.run_title.text()
+    assert reason in window.run_reason.text()
+
+
+def test_legacy_result_words_are_normalized_on_restore(desktop_window):
+    """旧存档里的「无剩余内容」按当前口径读成「未完成」，统计与明细一致。"""
+
+    window = desktop_window
+    window._show_run_result(
+        "",
+        "",
+        "任务 2 项 · 完成 1 项 · 无剩余内容 1 项 · 总用时 2分00秒\n"
+        "世界首领战 · 完成 · 2/2 轮\n"
+        "刷书签 · 无剩余内容 · 1/1 轮 · 42秒",
+        2,
+    )
+
+    texts = [
+        window.run_routes.item(index).text()
+        for index in range(window.run_routes.count())
+    ]
+    assert any("未完成" in text for text in texts)
+    assert not any("无剩余内容" in text for text in texts)
+    metrics = window.result_metrics.text()
+    assert "未完成" in metrics and "完成" in metrics
+    assert "无剩余内容" not in metrics
+
+
 def test_finished_run_collapses_the_log_and_the_next_start_expands_it(desktop_window):
     window = desktop_window
     assert not window.log_text.isHidden()

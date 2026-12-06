@@ -164,10 +164,11 @@ def evaluate(manifest: Path, root: Path = ROOT, *, transfer_manifest: Path | Non
                 raise ValueError("Category probe requires explicit boolean labels")
             atom = profile.atom(key)
             if (
-                atom.visual_kind is not VisualKind.TEXT or atom.cardinality != "single"
+                atom.visual_kind not in (VisualKind.TEXT, VisualKind.COMPOSITE)
+                or (route, key) not in _LITERAL_LABELS or atom.cardinality != "single"
                 or atom.match_mode != matcher.MATCH_MODE_RAW or atom.alt_template_paths
             ):
-                raise ValueError(f"Not a declared single raw-text atom: {route}/{key}")
+                raise ValueError(f"Not a labelled single raw atom with text: {route}/{key}")
             template_path = (profile.template_root / atom.template_path).resolve()
             if not template_path.is_relative_to(template_root.resolve()):
                 raise ValueError("Category template outside shared tree")

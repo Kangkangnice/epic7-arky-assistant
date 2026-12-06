@@ -325,18 +325,60 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
-# 只声明**以文字/文字按钮为主体**的锚点。图标、地图 pin、半透明徽记和整行
-# 商品/购买列表不在此列 —— 它们的形状相似度不是「同一段文字换了个渲染」。
-_TEXT_ATOMS = frozenset({
+# 文本兜底沿用已验证的锚点名单。图标、地图 pin、半透明徽记和商品列表
+# 不在此列。价格与按钮一起裁入的购买确认仍沿用原有授权。
+_TEXT_FALLBACK_ATOMS = frozenset({
     # ⚠️ select_team_button / battle_start_button 不在列：两页同一位置各有一颗
     # 绿色按钮、只有文字不同（「选择队伍」/「战斗开始」），低通会把它们互相抬过阈。
-    "labyrinth_entry", "labyrinth_entry_alt",
+    "labyrinth_entry",
     "region_row1_label", "skip_button",
     "teleport_title", "teleport_confirm_button", "teleport_cancel_button",
     "merchant_label", "shop_title", "buy_dialog_title", "buy_dialog_confirm",
     "buy_dialog_cancel", "pause_title", "giveup_button", "giveup_dialog_finish",
     "lobby_episode_menu",
 })
+
+_VISUAL_KINDS = {
+    "labyrinth_card": VisualKind.COMPOSITE,
+    "labyrinth_entry": VisualKind.TEXT,
+    "select_team_button": VisualKind.TEXT,
+    "region_row1_label": VisualKind.TEXT,
+    "region_selected_box": VisualKind.STATE,
+    "battle_start_button": VisualKind.TEXT,
+    "skip_button": VisualKind.COMPOSITE,
+    "morale_smiley": VisualKind.ICON,
+    "map_button": VisualKind.ICON,
+    "battle_turn_bar": VisualKind.STATE,
+    "room_marker_w": VisualKind.ICON,
+    "map_close_button": VisualKind.COMPOSITE,
+    "map_pin_merchant": VisualKind.COMPOSITE,
+    "teleport_title": VisualKind.TEXT,
+    "teleport_confirm_button": VisualKind.TEXT,
+    "teleport_cancel_button": VisualKind.TEXT,
+    "merchant_label": VisualKind.COMPOSITE,
+    "merchant_body": VisualKind.ICON,
+    "shop_title": VisualKind.TEXT,
+    "stone_category": VisualKind.TEXT,
+    "stone_in_name": VisualKind.TEXT,
+    "covenant_candidate": VisualKind.ICON,
+    "mystic_candidate": VisualKind.ICON,
+    "friendship_candidate": VisualKind.ICON,
+    "buy_button": VisualKind.TEXT,
+    "shop_footer": VisualKind.COMPOSITE,
+    "buy_dialog_title": VisualKind.TEXT,
+    "buy_dialog_confirm": VisualKind.COMPOSITE,
+    "buy_dialog_cancel": VisualKind.TEXT,
+    "pause_title": VisualKind.TEXT,
+    "giveup_button": VisualKind.TEXT,
+    "giveup_dialog_finish": VisualKind.TEXT,
+    "quick_menu_grid_top": VisualKind.COMPOSITE,
+    "quick_menu_tavern": VisualKind.WHITE_GLYPH,
+    "lobby_episode_menu": VisualKind.COMPOSITE,
+    "tabs_bar": VisualKind.COMPOSITE,
+    "back_arrow": VisualKind.WHITE_GLYPH,
+    "pause_icon": VisualKind.WHITE_GLYPH,
+    "quick_menu_button": VisualKind.ICON,
+}
 
 
 def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
@@ -347,7 +389,8 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=VisualKind.TEXT if key in _TEXT_ATOMS else VisualKind.NATIVE,
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

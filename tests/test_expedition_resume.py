@@ -13,7 +13,7 @@
 | 赛季菜单 | `observe()`=season_menu | `entry="season_menu"` |
 | 远征主页 | `observe()`=expedition_home 或 `home` 锚点 | 状态机 `home`，`entry="expedition_home"` |
 | 通缉传单列表 | `poster_embark` | 状态机 `posters` |
-| 难度选择 / 难度确认 | `difficulty_title` / `+difficulty_3_selected` | 状态机 `difficulty` / `difficulty_confirm` |
+| 难度选择 / 难度确认 | 标题「选择首领阶段」+ 确认控件；选中槽与「阶段:N」相符 | 状态机 `difficulty` / `difficulty_confirm` |
 | 准备战斗（营火页） | `prepare_battle` | 状态机 `ready` |
 | 队伍选择 | `battle_start` | 状态机 `team` |
 | 战斗开始确认（新增弹窗） | 归全局弹窗守卫，不是本路线的页面 | 守卫在「取画面」时点「不再显示」，接力看到的已经是队伍页或战斗中 |

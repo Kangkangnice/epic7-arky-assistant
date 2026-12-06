@@ -67,7 +67,10 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     PageEvidence,
 )
-from auto_game_unified.games.epic7.evidence.sanctuary import SANCTUARY_FOREST_ROW
+from auto_game_unified.games.epic7.evidence.sanctuary import (
+    SANCTUARY_FOREST_ROW,
+    SANCTUARY_FOREST_TITLE,
+)
 
 REFERENCE_SIZE = (1982, 1132)
 DEFAULT_THRESHOLD = 0.80
@@ -75,8 +78,11 @@ DEFAULT_THRESHOLD = 0.80
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 圣域主页右侧第一行「精灵之森」：复用收菜路线的图，只用于从导航终点进森林。
     "sanctuary_home_row": (1650, 280, 280, 70),
-    # 精灵之森左上标题（避开返回箭头与 ? 按钮）。
-    "forest_title": (60, 55, 260, 110),
+    # 精灵之森左上标题：**与圣域收菜共用同一份证据**（素材、ROI、阈值、读法都取自
+    # ``evidence/sanctuary.py::SANCTUARY_FOREST_TITLE``）。2026-12-05 两帧 PC 失败帧上
+    # 企鹅自裁的标题只有 0.7966、共享证据 0.9339 ⇒ 这个 key 只为保持对外字段名，
+    # 具体参数在 ``build_penguin_purchase_evidence`` 里被共享对象整体覆盖。
+    "forest_title": (60, 55, 300, 95),
     # 精灵之森右下角「成长祭坛」按钮文字。
     "altar_button": (1380, 960, 500, 120),
     # 成长祭坛弹窗左上标题。
@@ -118,6 +124,8 @@ THRESHOLDS["unit_price"] = 0.90
 
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 _TEMPLATE_PATHS["sanctuary_home_row"] = "../sanctuary/forest_row.png"
+# 精灵之森标题不另裁：直接指向圣域那份共享素材（见 SANCTUARY_FOREST_TITLE）。
+_TEMPLATE_PATHS["forest_title"] = "../sanctuary/forest_title.png"
 
 # 顺序即判定顺序：弹窗压暗底页，底页标题仍会高分命中（见模块 docstring）。
 _PAGES = (
@@ -145,6 +153,37 @@ _PAGES = (
 )
 
 
+_VISUAL_KINDS = {
+    "forest_title": VisualKind.TEXT,
+    "altar_button": VisualKind.TEXT,
+    "altar_title": VisualKind.TEXT,
+    "nest_tab_label": VisualKind.TEXT,
+    "nest_buy_button": VisualKind.COMPOSITE,
+    "quantity_title": VisualKind.TEXT,
+    "nest_item_name": VisualKind.TEXT,
+    "max_button": VisualKind.TEXT,
+    "quantity_50_50": VisualKind.NUMERIC,
+    "full_price": VisualKind.NUMERIC,
+    "unit_price": VisualKind.NUMERIC,
+    "quantity_buy_text": VisualKind.TEXT,
+    "complete_title": VisualKind.TEXT,
+    "complete_close": VisualKind.TEXT,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "forest_title",
+    "altar_button",
+    "altar_title",
+    "nest_tab_label",
+    "quantity_title",
+    "nest_item_name",
+    "max_button",
+    "quantity_buy_text",
+    "complete_title",
+    "complete_close",
+})
+
+
 def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: replace(SANCTUARY_FOREST_ROW, key=key, template_path=relative_path)
@@ -154,13 +193,17 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=(
-                VisualKind.NUMERIC if key in ("quantity_50_50", "full_price", "unit_price")
-                else VisualKind.STATE if key == "nest_buy_button" else VisualKind.TEXT
-            ),
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
+    # 精灵之森标题：整体复用圣域的共享证据（素材/ROI/阈值/读法），只换本路线的相对路径。
+    atoms["forest_title"] = replace(
+        SANCTUARY_FOREST_TITLE,
+        key="forest_title",
+        template_path=_TEMPLATE_PATHS["forest_title"],
+    )
     return EvidenceProfile(
         atoms=atoms,
         pages=_PAGES,

@@ -847,6 +847,38 @@ class MainStoryTests(unittest.TestCase):
         self.assertIn("完成轮数：3/5", content)
         send.assert_called_once_with(title, content)
 
+    def test_live_natural_end_sends_completion_notification_but_keeps_exit_two(self):
+        """今日次数/内容到底：通知写「已完成」，底层退出码仍按协议保留 2。"""
+
+        with (
+            patch.object(
+                main_module,
+                "run_mode",
+                return_value=RunResult(
+                    2, resource_exhausted=True, natural_end=True
+                ),
+            ),
+            patch.object(main_module, "send_qqbot_c2c") as send,
+        ):
+            exit_code = main_module.main(
+                [
+                    "--mode",
+                    "story",
+                    "--live",
+                    "--confirm",
+                    "RUN",
+                    "--max-cycles",
+                    "2",
+                ]
+            )
+
+        self.assertEqual(2, exit_code)
+        title, content = send.call_args.args
+        self.assertIn("主线已完成", title)
+        self.assertNotIn("资源不足", title)
+        self.assertIn("完成轮数：2/2", content)
+        send.assert_called_once_with(title, content)
+
     def test_live_runtime_failure_sends_one_failure_notification(self):
         with (
             patch.object(

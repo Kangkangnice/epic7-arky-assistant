@@ -63,6 +63,14 @@ SHARED_TEXT_ANCHORS = {
 }
 
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
+_VISUAL_KINDS = {
+    "page_title": VisualKind.TEXT,
+    "claim_all": VisualKind.COMPOSITE,
+    "effect_upgrade": VisualKind.COMPOSITE,
+    "reward_title": VisualKind.TEXT,
+    "popup_close_reward": VisualKind.COMPOSITE,
+    "popup_close_effect": VisualKind.TEXT,
+}
 
 _PAGES = (
     # 弹窗在前：半透明遮罩下成就页元素仍是 0.99+（见模块 docstring）。
@@ -113,7 +121,8 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=VisualKind.TEXT if key in SHARED_TEXT_ANCHORS else VisualKind.NATIVE,
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in SHARED_TEXT_ANCHORS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

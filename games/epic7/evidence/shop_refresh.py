@@ -18,6 +18,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     scan_competing_templates,
 )
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.shared_text import find_exact_text
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
@@ -280,6 +281,27 @@ THRESHOLDS = {
 LOBBY_SHOP_ENTRY_ALT_TEMPLATES = ("shop_refresh/lobby_shop_entry_notified.png",)
 
 
+_VISUAL_KINDS = {
+    "lobby_shop_entry": VisualKind.ICON,
+    "shop_title": VisualKind.TEXT,
+    "refresh_button_3": VisualKind.COMPOSITE,
+    "buy_button": VisualKind.COMPOSITE,
+    "purchase_title": VisualKind.TEXT,
+    "purchase_cancel": VisualKind.TEXT,
+    "purchase_action": VisualKind.TEXT,
+    "refresh_prompt": VisualKind.TEXT,
+    "refresh_cancel": VisualKind.TEXT,
+    "refresh_confirm": VisualKind.TEXT,
+    "covenant_candidate": VisualKind.ICON,
+    "mystic_candidate": VisualKind.ICON,
+    "friendship_candidate": VisualKind.ICON,
+    "mystic_price_current": VisualKind.NUMERIC,
+    "covenant_price_current": VisualKind.NUMERIC,
+    "friendship_price_current": VisualKind.NUMERIC,
+    "sold_out_0_of_1_current": VisualKind.NUMERIC,
+}
+
+
 def build_shop_refresh_evidence(template_root: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -288,6 +310,7 @@ def build_shop_refresh_evidence(template_root: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=_VISUAL_KINDS[key],
             alt_template_paths=(
                 LOBBY_SHOP_ENTRY_ALT_TEMPLATES if key == "lobby_shop_entry" else ()
             ),

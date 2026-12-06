@@ -39,7 +39,9 @@ from PIL import Image
 
 from auto_game_unified import main as main_module
 from auto_game_unified.core.matcher import find_template, load_template
-from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
+from auto_game_unified.core.runtime import (
+    ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed, ShopScanUnconfirmed,
+)
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
@@ -389,6 +391,16 @@ class FailureReturnHomeTests(unittest.TestCase):
         home_return = _run_mode_with_exception(mode="arena", raised=error)
 
         home_return.assert_not_called()
+
+    def test_evidence_hold_preserves_the_current_route_screen(self):
+        cases = (
+            ("expedition", SceneEvidenceUnconfirmed("最高阶段未知")),
+            ("labyrinth_stone", ShopScanUnconfirmed("商店页底未确认")),
+        )
+        for mode, error in cases:
+            with self.subTest(mode=mode):
+                home_return = _run_mode_with_exception(mode=mode, raised=error)
+                home_return.assert_not_called()
 
     def test_every_route_goes_home_after_a_failure(self):
         """**没有例外路线**：2026-09-26 起白名单整表删除，10 条路线一律回家。

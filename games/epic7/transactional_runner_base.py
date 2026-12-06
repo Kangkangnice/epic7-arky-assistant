@@ -160,6 +160,9 @@ class TransactionalRunnerBase:
             runtime, recovery_gate=self.recovery_gate
         )
         self.resource_exhausted = False
+        # 资源退出的可信事实：自然终点还是资源限制、缺的是什么（每日汇总用）。
+        self.natural_end = False
+        self.resource_reason: Optional[str] = None
         self.finish_home = None
         # 「这个动作因为重按不安全而被拦下」只记一次日志用（见 ``_retry_block_reason``）。
         self._retry_blocked_action: Optional[str] = None
@@ -721,6 +724,8 @@ class TransactionalRunnerBase:
                 # 「还能干、但没本钱了」（生命之叶 / 通缉传单……）：正常业务退出，
                 # 退出码 2，照样收尾回首页。缺的是什么由异常自己的 ``stop_label`` 带。
                 self.resource_exhausted = True
+                self.natural_end = bool(getattr(error, "natural_end", False))
+                self.resource_reason = str(error) or error.stop_label
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 停止={error.stop_label} 详情={error}"
                 )

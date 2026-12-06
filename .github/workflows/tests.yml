@@ -1,6 +1,6 @@
 name: tests
 
-# PR 在合并结果上按影响选测。标签、手动和每周任务始终全量。
+# PR 在合并结果上按影响选测，发布检查复用同内容、同环境的全量通过记录。
 # ⚠️ job 名 `pytest` 不能改 —— main 的分支保护认这个检查项。
 on:
   push:
@@ -8,18 +8,24 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "0 3 * * 1"
+    inputs:
+      force_full:
+        description: "Run a fresh full regression for a deliberate retest"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref_type == 'branch' && format('push-{0}', github.run_id) || format('release-{0}', github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pytest:
+    name: ${{ github.event_name == 'pull_request' && 'pytest' || github.event_name == 'push' && github.ref_type == 'branch' && 'quick-checks' || 'release-regression' }}
     # 代码用到 ctypes.windll / pyautogui，必须跑在 Windows runner 上。
     runs-on: windows-latest
     timeout-minutes: 30
@@ -67,7 +73,7 @@ jobs:
         run: |
           python -m pytest -q auto_game_unified/tests/test_status_doc.py auto_game_unified/tests/test_docs_index.py auto_game_unified/tests/test_doc_review.py auto_game_unified/tests/test_new_decision.py auto_game_unified/tests/test_governance_selfcheck.py auto_game_unified/tests/test_core_dependencies.py auto_game_unified/tests/test_route_acceptance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_hero_roster_check.py
+          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py
 
       - name: Flowchart source and SVG consistency
         working-directory: ${{ github.workspace }}/auto_game_unified
@@ -75,6 +81,7 @@ jobs:
 
       # HEAD^1 是 GitHub 合并检出中目标分支的提交；一次比较覆盖整个 PR。
       - name: Run PR regression
+        id: pr_regression
         if: github.event_name == 'pull_request'
         working-directory: ${{ github.workspace }}
         env:
@@ -90,7 +97,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Check for reusable full regression
+        id: prior_full
+        if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && inputs.force_full != true
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m auto_game_unified.tools.full_regression --reuse
+
       - name: Run test suite (full)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        id: release_full
+        if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && steps.prior_full.outputs.reused != 'true'
         working-directory: ${{ github.workspace }}
         run: python -m pytest -q --durations=10 auto_game_unified/tests
+
+      - name: Identify passed full regression
+        id: full_identity
+        if: steps.pr_regression.outputs.full == 'true' || steps.release_full.outcome == 'success'
+        working-directory: ${{ github.workspace }}
+        run: python -m auto_game_unified.tools.full_regression
+
+      - name: Full regression passed (${{ steps.full_identity.outputs.key }})
+        if: steps.full_identity.outputs.key != ''
+        run: Write-Output 'The complete offline suite passed in this job.'

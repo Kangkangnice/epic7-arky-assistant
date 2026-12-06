@@ -298,6 +298,39 @@ class TestLayerSelection(unittest.TestCase):
             self.assertIn(name, picked)
         self.assertNotIn("test_navigation.py", picked)
 
+    def test_readme_screenshot_is_targeted_locally_and_in_the_pr(self):
+        from auto_game_unified.tools.pr_tests import plan_pr
+
+        files = ["docs/images/app-preview.png"]
+        suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+        local, _, warnings = check_module.plan_tests(files, suite)
+        merged, _ = plan_pr(files)
+        self.assertEqual([], warnings)
+        self.assertEqual(local, merged)
+        self.assertIn("test_docs_index.py", local)
+        self.assertNotIn("test_navigation.py", local)
+        self.assertIsNone(plan_pr([*files, "core/matcher.py"])[0])
+
+    def test_pr_records_only_a_successful_full_suite(self):
+        from auto_game_unified.tools import pr_tests
+
+        for picked, exit_code, expected in (
+            (None, 0, "full=true\n"),
+            (None, 1, ""),
+            (["test_check_gate.py"], 0, ""),
+        ):
+            with self.subTest(picked=picked, exit_code=exit_code), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder) / "github-output"
+                with (
+                    mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}),
+                    mock.patch.object(pr_tests.sys, "argv", ["pr_tests", "--base", "HEAD^1"]),
+                    mock.patch.object(check_module, "git", return_value=["core/matcher.py"]),
+                    mock.patch.object(pr_tests, "plan_pr", return_value=(picked, "test scope")),
+                    mock.patch.object(pr_tests.subprocess, "run", return_value=mock.Mock(returncode=exit_code)),
+                ):
+                    self.assertEqual(exit_code, pr_tests.main())
+                self.assertEqual(expected, output.read_text(encoding="utf-8") if output.exists() else "")
+
     def test_pr_defaults_to_full_for_unbounded_or_mixed_changes(self):
         from auto_game_unified.tools.pr_tests import plan_pr
 

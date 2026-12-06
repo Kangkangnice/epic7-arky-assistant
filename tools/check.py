@@ -416,6 +416,8 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def is_project_doc(path: str) -> bool:
+    if path in {"docs/images/app-preview.png", "docs/images/run-results.png"}:
+        return True
     return (
         path.endswith(".md")
         and ("/" not in path or path.startswith("docs/"))

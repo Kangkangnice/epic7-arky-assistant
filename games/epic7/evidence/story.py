@@ -125,6 +125,32 @@ TITLE_LITERALS = {
 }
 
 
+_VISUAL_KINDS = {
+    "battle_guide_title": VisualKind.TEXT,
+    "battle_guide_dont_show": VisualKind.TEXT,
+    "watch_story": VisualKind.COMPOSITE,
+    "prepare_battle": VisualKind.COMPOSITE,
+    "prepare_battle_updated": VisualKind.COMPOSITE,
+    "select_team": VisualKind.COMPOSITE,
+    "start_mission": VisualKind.TEXT,
+    "start_mission_updated": VisualKind.TEXT,
+    "skip": VisualKind.COMPOSITE,
+    "skip_confirm": VisualKind.TEXT,
+    "reward": VisualKind.COMPOSITE,
+    "clear": VisualKind.COMPOSITE,
+    "results_confirm": VisualKind.COMPOSITE,
+    "complete": VisualKind.TEXT,
+    "bonus_reward": VisualKind.COMPOSITE,
+    "next_stage": VisualKind.COMPOSITE,
+    "stamina_popup": VisualKind.TEXT,
+    "stamina_material": VisualKind.COMPOSITE,
+    "stamina_confirm": VisualKind.TEXT,
+    "team_manage": VisualKind.ICON,
+    "team_list_plus": VisualKind.ICON,
+    "team_slot_plus": VisualKind.ICON,
+}
+
+
 def build_story_evidence(template_dir: Path) -> EvidenceProfile:
     """主线证据画像。
 
@@ -142,6 +168,7 @@ def build_story_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=thresholds.get(name, default_threshold),
             required=name not in _OPTIONAL_TEMPLATES,
             reference_size=REFERENCE_SIZE,
+            visual_kind=_VISUAL_KINDS[name],
             title_literal=TITLE_LITERALS.get(name, ""),
         )
         for name in _TEMPLATE_NAMES

@@ -17,6 +17,7 @@ from typing import Callable, Mapping
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
 from auto_game_unified.desktop.report import export_failure_report
+from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
 
 
 @dataclass(frozen=True)
@@ -323,7 +324,7 @@ class WorkerController:
             messages = {
                 0: "运行完成",
                 1: "运行失败",
-                2: "资源耗尽",
+                2: "已达资源或次数边界",
                 130: "用户停止",
             }
             if self._force_stopped:
@@ -336,6 +337,11 @@ class WorkerController:
                     exit_code,
                     f"工作进程异常结束（退出码 {exit_code}）",
                 )
+                if exit_code == 1:
+                    _summary, details = extract_run_result(self._recent_output)
+                    rows, _headline, _extra = parse_result_details(details)
+                    if any(row.status == "待确认" for row in rows):
+                        message = "结果待确认"
             try:
                 snapshot = self._snapshot_current_frame(exit_code) if exit_code != 1 else None
             except OSError as error:

@@ -245,7 +245,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             f"回执未明必须停整轮，不许跑下一条：{[o.mode for o in report.outcomes]}",
         )
         outcome = report.outcomes[0]
-        self.assertEqual("failed", outcome.status)
+        self.assertEqual("awaiting_confirmation", outcome.status)
         self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
         self.assertIn("对账", outcome.detail, outcome.detail)
         self.assertFalse(report.stopped_by_user, "这不是用户取消")

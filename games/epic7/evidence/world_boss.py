@@ -151,6 +151,30 @@ _PAGES = (
 )
 
 
+_VISUAL_KINDS = {
+    "knights_title": VisualKind.TEXT,
+    "worldboss_title": VisualKind.TEXT,
+    "select_team_button": VisualKind.COMPOSITE,
+    "manage_support_team": VisualKind.TEXT,
+    "team_select_title": VisualKind.TEXT,
+    "team_config_auto": VisualKind.TEXT,
+    "level_reward_title": VisualKind.TEXT,
+    "result_title": VisualKind.TEXT,
+    "stamina_popup": VisualKind.TEXT,
+    "support_reward_popup": VisualKind.TEXT,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "knights_title",
+    "worldboss_title",
+    "manage_support_team",
+    "team_select_title",
+    "level_reward_title",
+    "result_title",
+    "support_reward_popup",
+})
+
+
 def build_world_boss_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -159,12 +183,8 @@ def build_world_boss_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=(
-                VisualKind.TEXT if key in (
-                    "knights_title", "worldboss_title", "manage_support_team", "team_select_title",
-                    "level_reward_title", "result_title", "support_reward_popup",
-                ) else VisualKind.NATIVE
-            ),
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

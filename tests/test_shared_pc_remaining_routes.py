@@ -630,10 +630,12 @@ def _world_boss_battle() -> tuple[Stage, ...]:
         Stage(
             "world_boss_level_reward",
             reward,
-            (
-                _click("open-all-chests", (890, 930, 1030, 1060)),
-                _click("open-all-chests", (890, 930, 1030, 1060)),
-            ),
+            (_click("open-all-chests", (890, 930, 1030, 1060)),),
+        ),
+        Stage(
+            "world_boss_level_reward_opened",
+            _frame("epic7_world_boss", "level_reward_opened_pc_live_20261205"),
+            (_click("confirm-level-reward", (890, 930, 1030, 1060)),),
         ),
         Stage(
             "world_boss_result_confirm",
@@ -685,11 +687,13 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
-    assert result.completed_cycles == 0
+    assert result.completed_cycles == 2
     assert result.resource_exhausted is True
+    assert result.natural_end is True
     assert result.note == "完成首领战 2 场"
     assert [action for _, action in observed].count("confirm-result") == 2
-    assert [action for _, action in observed].count("open-all-chests") == 4
+    assert [action for _, action in observed].count("open-all-chests") == 2
+    assert [action for _, action in observed].count("confirm-level-reward") == 2
     assert any("停止=今日次数已用完" in line for line in logs)
 
 

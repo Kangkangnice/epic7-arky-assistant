@@ -302,13 +302,31 @@ _PAGES = (
 # 一旦漂移就是「转场永远验收不通过」而不是报错。
 
 
-# 「获得奖励」是多种弹窗共用的通用标题，视觉低通会把它在「英雄传送奖励」等同款
-# 标题弹窗上抬到 0.96+；本路线的支援回执必须靠它自己的精确文字条件证伪。
-_NATIVE_ATOMS = frozenset({
-    "activity_entry", "flower_cell", "flower_cell_selected", "reward_title",
-    # 列表里的「支援1个」「领取」是**有灰化态**的动作按钮：页面只看标题/点数标签；
-    # 这两颗的“能不能点”由亮度/回执另判，不能让视觉低通把灰按钮重新算成命中。
-    "support_one_button", "claim_button",
+_VISUAL_KINDS = {
+    "activity_entry": VisualKind.ICON,
+    "panel_title": VisualKind.TEXT,
+    "tab_resource_support": VisualKind.TEXT,
+    "tab_weekly_tasks": VisualKind.TEXT,
+    "request_support_button": VisualKind.COMPOSITE,
+    "request_owner": VisualKind.TEXT,
+    "support_one_button": VisualKind.STATE,
+    "points_label": VisualKind.TEXT,
+    "claim_button": VisualKind.STATE,
+    "popup_title": VisualKind.TEXT,
+    "flower_cell": VisualKind.STATE,
+    "flower_cell_selected": VisualKind.STATE,
+    "popup_confirm": VisualKind.TEXT,
+    "reward_title": VisualKind.TEXT,
+    "support_confirm_title": VisualKind.TEXT,
+    "support_confirm_button": VisualKind.TEXT,
+}
+
+# 「获得奖励」是多种弹窗共用的标题，低通会把「英雄传送奖励」等同款抬到 0.96+。
+# 列表里的「支援1个」「领取」由亮度或回执另判可用态，也不启用低通。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "panel_title", "tab_resource_support", "tab_weekly_tasks", "request_support_button",
+    "request_owner", "points_label", "popup_title", "popup_confirm", "support_confirm_title",
+    "support_confirm_button",
 })
 
 
@@ -320,9 +338,8 @@ def build_knights_donation_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            visual_kind=(
-                VisualKind.NATIVE if key in _NATIVE_ATOMS else VisualKind.TEXT
-            ),
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

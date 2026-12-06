@@ -44,6 +44,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import measure_template_score
+from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -65,7 +66,7 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 所以补星当时自带一张专用图（实测 1.0000，关卡页最高 0.5842）；该图
     # 已随 PC 素材清理删除，路线暂停中。
     "battle_start": (1500, 950, 420, 180),
-    # 战斗画面右上角的固定 HUD（? / 倍速 / 自动 / 暂停）。裁图框是
+    # 战斗画面右上角 HUD 的帮助与倍速图标。裁图框是
     # (1370,55,250,95)，这里的搜索区四周各留 30~60 px，容纳客户端把 UI 画小
     # 约 3% 时的位移。只在共享战斗判据失手时用它补一句「这确实是战斗画面」。
     "battle_hud": (1310, 25, 370, 165),
@@ -133,6 +134,15 @@ STAGE_ROW_PITCH = 150
 STAGE_ROW_TOLERANCE = 45
 
 
+_VISUAL_KINDS = {
+    "episode_title": VisualKind.TEXT,
+    "stage_help": VisualKind.ICON,
+    "timeline_icon": VisualKind.ICON,
+    "battle_start": VisualKind.TEXT,
+    "battle_hud": VisualKind.COMPOSITE,
+}
+
+
 def build_story_star_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
@@ -141,6 +151,7 @@ def build_story_star_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
+            visual_kind=_VISUAL_KINDS[key],
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

@@ -143,6 +143,35 @@ _TEMPLATE_PATHS = {
     "weekly_reward_title": "arena_weekly_reward_title.png",
 }
 
+_VISUAL_KINDS = {
+    "rank_promotion_arrow": VisualKind.ICON,
+    "list_ready": VisualKind.STATE,
+    "challenge": VisualKind.STATE,
+    "battle_start": VisualKind.TEXT,
+    "auto_off": VisualKind.WHITE_GLYPH,
+    "confirm": VisualKind.TEXT,
+    "rank_confirm": VisualKind.TEXT,
+    "no_ticket": VisualKind.TEXT,
+    "friendship_ticket_offer": VisualKind.COMPOSITE,
+    "ticket_purchase_button": VisualKind.TEXT,
+    "purchase_title": VisualKind.TEXT,
+    "purchase_cancel": VisualKind.TEXT,
+    "refresh_title": VisualKind.TEXT,
+    "refresh_free": VisualKind.TEXT,
+    "refresh_confirm": VisualKind.TEXT,
+    "quick_battle_button": VisualKind.TEXT,
+    "quick_battle_switch": VisualKind.ICON,
+    "result_rating": VisualKind.TEXT,
+    "result_victory": VisualKind.TEXT,
+    "result_defeat": VisualKind.TEXT,
+    "weekly_reward_title": VisualKind.TEXT,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "battle_start", "challenge", "confirm", "purchase_title", "purchase_cancel",
+    "refresh_title", "refresh_free", "refresh_confirm", "weekly_reward_title",
+})
+
 
 def classify_arena_selected_scores(
     challenge_score: float | None,
@@ -242,13 +271,8 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=thresholds.get(key, default_threshold),
             reference_size=REFERENCE_SIZE,
-            visual_kind=(
-                VisualKind.TEXT if key in (
-                    "battle_start", "challenge", "confirm", "purchase_title", "purchase_cancel",
-                    "refresh_title", "refresh_free", "refresh_confirm", "weekly_reward_title",
-                ) else VisualKind.ICON if key == "rank_promotion_arrow"
-                else VisualKind.NATIVE
-            ),
+            visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

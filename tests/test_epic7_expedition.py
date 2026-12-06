@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.games.epic7.expedition import (
@@ -17,6 +18,7 @@ from auto_game_unified.games.epic7.expedition import (
 from auto_game_unified.games.epic7.evidence.expedition import (
     build_expedition_evidence,
 )
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
 SIZE = (1132, 1982, 3)
@@ -212,24 +214,22 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
         self.assertIsNotNone(machine._locate(screen, "campfire_idle"))
 
-    def test_difficulty_is_fixed_to_stage_three_then_confirmed(self):
-        machine = self.machine(ExpeditionState.DIFFICULTY)
-        screen = screen_with((TEMPLATES.difficulty_title, (800, 210)))
+    def test_phase_one_live_frame_confirms_without_switching_phase(self):
+        """2026-12-05 21:13:59 PC 实帧：只有阶段一解锁并已选中。
 
-        action = machine.next_action(screen)
+        旧实现固定去点第三阶段（该帧第三阶段证据仅 0.1881 / 0.88）⇒ 点不动、等超时。
+        现在应识别「阶段:1 + 选中槽 + 确认按钮」直接确认，不再发选择第三阶段的动作。
+        """
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+        frame = recorded_screen("difficulty_pc_live_20261205_phase1")
 
-        self.assertEqual("select-difficulty-3", action.name)
-        self.assertEqual(ExpeditionState.DIFFICULTY, machine.state)
-        machine.commit(action, ExpeditionState.DIFFICULTY_CONFIRM)
-
-        confirm = machine.next_action(
-            screen_with(
-                (TEMPLATES.difficulty_3_selected, (1060, 690)),
-                (TEMPLATES.difficulty_confirm, (980, 900)),
-            )
-        )
-        self.assertEqual("confirm-difficulty-3", confirm.name)
-        self.assertEqual(ExpeditionState.DIFFICULTY_CONFIRM, machine.state)
+        self.assertTrue(machine.is_in_state(frame, ExpeditionState.DIFFICULTY))
+        self.assertTrue(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        action = machine.next_action(frame)
+        self.assertEqual("confirm-difficulty-1", action.name)
+        self.assertIn("阶段:1", action.reason)
+        machine.commit(action, ExpeditionState.READY)
+        self.assertEqual(ExpeditionState.READY, machine.state)
 
     def test_selected_stage_three_confirms_without_toggling(self):
         templates = build_expedition_templates(
@@ -243,6 +243,125 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
         self.assertEqual("confirm-difficulty-3", action.name)
         self.assertEqual(ExpeditionState.DIFFICULTY, machine.state)
+
+    # ---- 「阶段:N」槽位读取：选择优先级 / 回退 / 锁定与未知 ----------------------
+
+    def _slot_patch(self, frame, cx, cy):
+        return frame[cy - 41 : cy + 41, cx - 55 : cx + 55].copy()
+
+    def _paint_slot(self, frame, cx, cy, patch):
+        frame[cy - 41 : cy + 41, cx - 55 : cx + 55] = patch
+
+    def _emu_slot_materials(self):
+        emu = recorded_screen("difficulty_3_selected")
+        pc = recorded_screen("difficulty_pc_live_20261205_phase1")
+        # 模拟器第三阶段帧：槽1/槽2 是「可用」亮红爪痕，槽3 是「已选」白底。
+        available = self._slot_patch(emu, 805, 728)
+        selected = self._slot_patch(emu, 1115, 728)
+        # PC 阶段一帧：槽2 是「锁定」压暗爪痕。
+        locked = self._slot_patch(pc, 960, 688)
+        # 弹窗内部没有控件的深色底，用来抹掉槽位、构造「未知」。
+        blank = self._slot_patch(pc, 600, 688)
+        return emu, available, selected, locked, blank
+
+    def test_all_phases_unlocked_still_prefers_phase_three(self):
+        emu, available, _selected, _locked, _blank = self._emu_slot_materials()
+        frame = emu.copy()
+        # 把已选的槽3 换成「可用」⇒ 三槽都可用、没有选中项。
+        self._paint_slot(frame, 1115, 728, available)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        action = machine.next_action(frame)
+
+        self.assertEqual("select-difficulty-3", action.name)
+        self.assertEqual(1115, action.point[0])
+        self.assertLessEqual(abs(action.point[1] - 728), 6)
+
+    def test_falls_back_to_phase_two_when_three_and_one_are_locked(self):
+        emu, available, _selected, locked, _blank = self._emu_slot_materials()
+        frame = emu.copy()
+        self._paint_slot(frame, 1115, 728, locked)  # 第三阶段锁定
+        self._paint_slot(frame, 805, 728, locked)  # 第一阶段锁定
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        action = machine.next_action(frame)
+
+        self.assertEqual("select-difficulty-2", action.name)
+        self.assertEqual(960, action.point[0])
+        self.assertLessEqual(abs(action.point[1] - 728), 6)
+
+    def test_preselected_one_does_not_override_available_three(self):
+        _emu, available, _selected, _locked, _blank = self._emu_slot_materials()
+        frame = recorded_screen("difficulty_pc_live_20261205_phase1").copy()
+        self._paint_slot(frame, 1115, 688, available)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        self.assertEqual("select-difficulty-3", machine.next_action(frame).name)
+
+    def test_two_selected_slots_are_conflicting_evidence(self):
+        emu, _available, selected, _locked, _blank = self._emu_slot_materials()
+        frame = emu.copy()
+        self._paint_slot(frame, 805, 728, selected)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "证据冲突"):
+            machine.next_action(frame)
+
+    def test_select_three_does_not_accept_phase_one_as_its_target(self):
+        emu, available, _selected, _locked, _blank = self._emu_slot_materials()
+        frame = emu.copy()
+        self._paint_slot(frame, 1115, 728, available)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+        action = machine.next_action(frame)
+        self.assertEqual("select-difficulty-3", action.name)
+
+        low_phase = recorded_screen("difficulty_pc_live_20261205_phase1")
+        self.assertIsNone(machine.action_target_state(low_phase, action))
+        self.assertFalse(machine.action_source_visible(low_phase, action))
+
+    def test_unknown_three_blocks_available_two(self):
+        emu, _available, _selected, _locked, blank = self._emu_slot_materials()
+        frame = emu.copy()
+        self._paint_slot(frame, 1115, 728, blank)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "读不出可确认的阶段"):
+            machine.next_action(frame)
+
+    def test_unknown_slots_stop_at_the_popup_instead_of_guessing(self):
+        emu, _available, _selected, _locked, blank = self._emu_slot_materials()
+        frame = emu.copy()
+        for cx in (805, 960, 1115):
+            self._paint_slot(frame, cx, 728, blank)
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        self.assertTrue(machine.is_in_state(frame, ExpeditionState.DIFFICULTY))
+        self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "读不出可确认的阶段"):
+            machine.next_action(frame)
+
+    def test_matching_confirm_text_with_grey_surface_cannot_submit(self):
+        frame = recorded_screen("difficulty_pc_live_20261205_phase1").copy()
+        strip = frame[962:983, 1083:1167]
+        strip[:] = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)[:, :, None]
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        self.assertIsNotNone(machine._locate(frame, "difficulty_confirm"))
+        self.assertTrue(machine.is_in_state(frame, ExpeditionState.DIFFICULTY))
+        self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "确认条件"):
+            machine.next_action(frame)
+
+    def test_selected_phase_without_enabled_confirm_is_not_submitted(self):
+        frame = recorded_screen("difficulty_pc_live_20261205_phase1").copy()
+        frame[780:1080, 800:1300] = frame[600:620, 400:420].mean(axis=(0, 1))
+        machine = real_machine(ExpeditionState.DIFFICULTY)
+
+        self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
+        with self.assertRaisesRegex(UnrecognizedScreen, "弹窗未确认"):
+            machine.next_action(frame)
 
     def test_departure_action_does_not_advance_before_target_is_confirmed(self):
         machine = self.machine(ExpeditionState.POSTERS)

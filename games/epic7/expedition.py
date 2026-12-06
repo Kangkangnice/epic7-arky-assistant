@@ -18,8 +18,7 @@ from auto_game_unified.core.matcher import (
     Match, find_template, load_template, locate_with_fallback,
 )
 from auto_game_unified.core.vision_session import read_profile_atom
-from auto_game_unified.core.visual_evidence import VisualKind
-from auto_game_unified.core.runtime import StaminaExhausted
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -35,7 +34,13 @@ from auto_game_unified.games.epic7.pre_battle import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
-from auto_game_unified.games.epic7.shared_text import find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    button_highlight_visible,
+    confirm_text_template,
+    find_exact_text,
+    find_foreground_white_text,
+    foreground_text_is_bright,
+)
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
@@ -43,6 +48,8 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.evidence.expedition import (
+    POSTERS_TITLE,
+    POSTERS_TITLE_REGION,
     REFERENCE_SIZE as EXPEDITION_REFERENCE_SIZE,
     REGIONS as EXPEDITION_REGIONS,
     THRESHOLDS as EXPEDITION_THRESHOLDS,
@@ -107,6 +114,79 @@ class ExpeditionAction(RouteAction):
 
     source_state: ExpeditionState | None = None
     target_states: tuple[ExpeditionState, ...] = ()
+
+
+# ---- 「选择首领阶段」弹窗 ---------------------------------------------------------
+#
+# 2026-12-05 PC 实帧：`difficulty_title` 原样只有 0.6595（阈值 0.88），但低通 + 限定
+# ROI 的精确白字能读出「选择首领阶段」（约 0.9960），`difficulty_confirm` 原样 0.9168
+# 过阈。⇒ 弹窗身份 = 标题（原样优先、失败再走文字佐证）+ 确认按钮，两者缺一不可；
+# 只有标题跑命中不再算「弹窗已确认」。
+DIFFICULTY_TITLE_LITERAL = "选择首领阶段"
+# 三个阶段槽位相对**标题中心**的横向偏移（基准画布）。两个客户端实测：
+# 模拟器槽心 806/958/1115，PC 槽心 804/967/1118，标题中心都约 960。
+DIFFICULTY_SLOT_OFFSETS = (-155, 0, 155)
+DIFFICULTY_SLOT_WIDTH = 110
+DIFFICULTY_SLOT_HEIGHT = 82
+# 「已选」槽是铺满的白色圆角底；按单通道 ≥200 的像素数认，避免把白字/反光算进来。
+DIFFICULTY_SELECTED_WHITE_LEVEL = 200
+DIFFICULTY_SELECTED_WHITE_MIN = 2500
+# 「可用（已解锁未选中）」= 亮红色爪痕；「锁定」= 同一图标但压暗。
+# 实测 2026-12-05 PC 锁定槽亮红像素 0；模拟器第三阶段帧另两槽 360~444。
+# ⚠️ 只用**亮红出现**来授权选择；槽位暗 / 背景传单 / 截图颜色都不能单独推出解锁。
+DIFFICULTY_AVAILABLE_RED_VALUE = 150
+DIFFICULTY_AVAILABLE_RED_MIN = 100
+DIFFICULTY_LOCKED_RED_VALUE_RANGE = (40, 120)
+DIFFICULTY_LOCKED_RED_MIN = 60
+# 「阶段:N」标签：两个客户端的字号/位置相差约 40px，用一个够宽的限定区；冒号两种写法都收。
+DIFFICULTY_LABEL_REGION = (700, 715, 600, 205)
+DIFFICULTY_LABEL_COLONS = (":", "：")
+
+
+@dataclass(frozen=True)
+class DifficultyPopup:
+    """「选择首领阶段」弹窗一帧的只读证据（每帧重取，不跨帧沿用）。"""
+
+    title: Match | None
+    confirm: Match | None
+    slot_centers: tuple[tuple[int, int], ...]
+    # 每个槽位是 "selected" / "available" / "locked" / "unknown"（1~3 阶段顺序）。
+    slot_states: tuple[str, ...]
+    selected: int | None
+    label: int | None
+    selection_conflict: bool = False
+    confirm_enabled: bool = False
+
+    @property
+    def visible(self) -> bool:
+        return self.title is not None and self.confirm is not None
+
+    @property
+    def label_conflict(self) -> bool:
+        return (
+            self.selected is not None
+            and self.label is not None
+            and self.selected != self.label
+        )
+
+    @property
+    def target_phase(self) -> int | None:
+        for phase in range(len(self.slot_states), 0, -1):
+            state = self.slot_states[phase - 1]
+            if state != "locked":
+                return phase if state in {"selected", "available"} else None
+        return None
+
+    @property
+    def ready_to_confirm(self) -> bool:
+        """最高可用阶段已选中，标签相符，且确认按钮启用。"""
+        return (
+            self.visible
+            and self.confirm_enabled
+            and not self.selection_conflict
+            and self.selected is not None
+            and self.selected == self.target_phase == self.label
+        )
 
 
 @dataclass(frozen=True)
@@ -218,6 +298,8 @@ class ExpeditionStateMachine:
             }
         self.completed_cycles = 0
         self._confirmed_page = ""
+        # 最近一次明确读到并据此发动作的阶段（仅用于日志/证据；每帧重取，不跨帧沿用）。
+        self._difficulty_phase: Optional[int] = None
         # 「接力」进来的落点；None = 本轮是正常从远征主页开始的。
         self.resumed_from: Optional[ExpeditionState] = None
 
@@ -252,12 +334,13 @@ class ExpeditionStateMachine:
             return read_profile_atom(screen, atom, template).candidate
         if name == "public_recruit":
             return self._locate_bright_foreground(screen, template, name)
-        # ⚠️ 只有显式声明为 TEXT 的锚点才进 ``locate_with_fallback``：
+        # ⚠️ 只对已验证可用文字补偿的锚点调用 ``locate_with_fallback``：
         # 它还会顺带激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
         # 而 `battle_start` 在竞技场名下登记过平滑兜底（PC），远征同名锚点会被
         # 连坐 —— 实测「开战确认」弹窗上平滑分 0.9504，TEAM 在转场中一直成立，
         # 于是多按一次开战。原生锚点保持 ``find_template``，与启用前逐字节一致。
-        if atom is None or atom.visual_kind is not VisualKind.TEXT:
+        # 声明了明确文案的控件在其前景页用公共文字佐证补救。
+        if atom is None or not atom.text_fallback or atom.title_literal:
             return find_template(
                 screen,
                 template,
@@ -300,6 +383,174 @@ class ExpeditionStateMachine:
             )
         return match
 
+    # ---- 「选择首领阶段」弹窗证据 -----------------------------------------------
+    #
+    # 一次取证同时服务 is_in_state（弹窗身份 / 可确认态）、next_action（选哪个阶段、
+    # 发哪个确认）和接力探测。全部是**当前这一帧**的读取，不跨帧沿用：
+    # 换首领或重新打开弹窗后必须重新读。
+
+    def _difficulty_title_match(self, screen: np.ndarray) -> Optional[Match]:
+        """标题原样优先；原样不过阈时用限定 ROI 的精确白字佐证（PC 实测 0.6595 那种）。"""
+        match = self._locate(screen, "difficulty_title")
+        if match is not None:
+            return match
+        atom = self._vision_profile.atom("difficulty_title")
+        return confirm_text_template(
+            screen,
+            self.templates.difficulty_title,
+            atom.region,
+            DIFFICULTY_TITLE_LITERAL,
+            atom.reference_size,
+            threshold=atom.threshold,
+        )
+
+    def _read_difficulty_label(self, screen: np.ndarray) -> Optional[int]:
+        """读出「阶段:N」里的 N；两种冒号写法都收。"""
+        for number in (1, 2, 3):
+            for colon in DIFFICULTY_LABEL_COLONS:
+                if find_exact_text(
+                    screen,
+                    DIFFICULTY_LABEL_REGION,
+                    f"阶段{colon}{number}",
+                    self._REFERENCE_SIZE,
+                ) is not None:
+                    return number
+        return None
+
+    @staticmethod
+    def _red_mask(patch: np.ndarray) -> np.ndarray:
+        hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+        hue = hsv[:, :, 0]
+        return (
+            ((hue < 12) | (hue > 168))
+            & (hsv[:, :, 1] >= 120)
+            & (hsv[:, :, 2] >= 40)
+        )
+
+    def _difficulty_slot_stats(
+        self, screen: np.ndarray, row_y: int, center_x: int, sx: float, sy: float
+    ) -> dict:
+        half_w = round(DIFFICULTY_SLOT_WIDTH * sx / 2)
+        half_h = round(DIFFICULTY_SLOT_HEIGHT * sy / 2)
+        patch = screen[
+            max(0, row_y - half_h) : row_y + half_h,
+            max(0, center_x - half_w) : center_x + half_w,
+        ]
+        if patch.size == 0:
+            return {"bright": 0, "dim": 0}
+        hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+        hue = hsv[:, :, 0]
+        red = ((hue < 12) | (hue > 168)) & (hsv[:, :, 1] >= 120)
+        value = hsv[:, :, 2]
+        return {
+            "bright": int((red & (value >= DIFFICULTY_AVAILABLE_RED_VALUE)).sum()),
+            "dim": int(
+                (
+                    red
+                    & (value >= DIFFICULTY_LOCKED_RED_VALUE_RANGE[0])
+                    & (value < DIFFICULTY_LOCKED_RED_VALUE_RANGE[1])
+                ).sum()
+            ),
+        }
+
+    def _difficulty_popup(self, screen: np.ndarray) -> DifficultyPopup:
+        title = self._difficulty_title_match(screen)
+        confirm = self._locate(screen, "difficulty_confirm")
+        ref_w, ref_h = self._REFERENCE_SIZE
+        sx = screen.shape[1] / ref_w
+        sy = screen.shape[0] / ref_h
+        if title is None:
+            return DifficultyPopup(
+                title=None,
+                confirm=confirm,
+                slot_centers=(),
+                slot_states=("unknown", "unknown", "unknown"),
+                selected=None,
+                label=None,
+            )
+        cx0, cy0 = title.center
+        centers_x = [cx0 + round(offset * sx) for offset in DIFFICULTY_SLOT_OFFSETS]
+        left = max(0, cx0 + round((min(DIFFICULTY_SLOT_OFFSETS) - 90) * sx))
+        right = min(screen.shape[1], cx0 + round((max(DIFFICULTY_SLOT_OFFSETS) + 90) * sx))
+        top = max(0, cy0 + round(300 * sy))
+        bottom = min(screen.shape[0], cy0 + round(590 * sy))
+        band = screen[top:bottom, left:right]
+
+        selected: Optional[int] = None
+        row_y: Optional[int] = None
+        selected_slots: set[int] = set()
+        if band.size:
+            white = (band.min(axis=2) >= DIFFICULTY_SELECTED_WHITE_LEVEL).astype(np.uint8)
+            count, _, stats, centroids = cv2.connectedComponentsWithStats(white, 8)
+            best_center: Optional[tuple[int, int]] = None
+            best_dx = None
+            for index in range(1, count):
+                x, _y, width, height, area = stats[index]
+                if not (
+                    round(70 * sx) <= width <= round(150 * sx)
+                    and round(45 * sy) <= height <= round(110 * sy)
+                    and area >= round(DIFFICULTY_SELECTED_WHITE_MIN * sx * sy)
+                ):
+                    continue
+                center_x = int(round(centroids[index][0])) + left
+                center_y = int(round(centroids[index][1])) + top
+                for slot_index, slot_x in enumerate(centers_x):
+                    dx = abs(center_x - slot_x)
+                    if dx <= round(70 * sx):
+                        selected_slots.add(slot_index + 1)
+                        if best_dx is None or dx < best_dx:
+                            best_dx, selected, best_center = dx, slot_index + 1, (center_x, center_y)
+            if best_center is not None:
+                row_y = best_center[1]
+
+        if row_y is None and band.size:
+            # 没有已选白底：用亮红爪痕找行高，供「可用」判定和点击落点用。
+            red = self._red_mask(band)
+            mask = red.astype(np.uint8)
+            count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+            row_candidates = []
+            for index in range(1, count):
+                if stats[index, 4] < round(25 * sx * sy):
+                    continue
+                center_x = int(round(centroids[index][0])) + left
+                center_y = int(round(centroids[index][1])) + top
+                if any(abs(center_x - slot_x) <= round(60 * sx) for slot_x in centers_x):
+                    row_candidates.append(center_y)
+            if row_candidates:
+                row_candidates.sort()
+                row_y = row_candidates[len(row_candidates) // 2]
+
+        if row_y is None:
+            row_y = cy0 + round(455 * sy)
+
+        slot_centers = tuple((slot_x, row_y) for slot_x in centers_x)
+        states: list[str] = []
+        for slot_index, slot_x in enumerate(centers_x):
+            if selected == slot_index + 1:
+                states.append("selected")
+                continue
+            stats = self._difficulty_slot_stats(screen, row_y, slot_x, sx, sy)
+            if stats["bright"] >= round(DIFFICULTY_AVAILABLE_RED_MIN * sx * sy):
+                states.append("available")
+            elif stats["dim"] >= round(DIFFICULTY_LOCKED_RED_MIN * sx * sy):
+                states.append("locked")
+            else:
+                states.append("unknown")
+
+        label = self._read_difficulty_label(screen) if selected is not None else None
+        return DifficultyPopup(
+            title=title,
+            confirm=confirm,
+            slot_centers=slot_centers,
+            slot_states=tuple(states),
+            selected=selected,
+            label=label,
+            selection_conflict=len(selected_slots) > 1,
+            confirm_enabled=confirm is not None and button_highlight_visible(
+                screen, confirm.center, self._REFERENCE_SIZE,
+            ),
+        )
+
     def _on_posters_list(self, screen: np.ndarray) -> bool:
         """通缉传单列表已稳定出现。
 
@@ -308,6 +559,8 @@ class ExpeditionStateMachine:
         故同时接受“出发按钮已就位”或“列表标题+返回键齐备”两种信号，使列表
         动画期间也能被识别为通缉传单列表。
         """
+        if self.is_in_state(screen, ExpeditionState.DIFFICULTY):
+            return False
         if self.is_in_state(screen, ExpeditionState.POSTERS):
             return True
         return (
@@ -318,25 +571,33 @@ class ExpeditionStateMachine:
     def _empty_posters_visible(self, screen: np.ndarray) -> bool:
         if self._locate(screen, "empty_posters") is not None:
             return True
-        return find_exact_text(
-            screen, (310, 190, 310, 68), "我的通缉传单", self._REFERENCE_SIZE,
-            white_text=True,
-        ) is not None and find_exact_text(
+        return self._posters_title_visible(screen) and find_exact_text(
             screen, (820, 506, 280, 39), "未持有通缉传单。", self._REFERENCE_SIZE,
+        ) is not None
+
+    def _posters_title_visible(self, screen: np.ndarray) -> bool:
+        return find_foreground_white_text(
+            screen, POSTERS_TITLE_REGION, POSTERS_TITLE, self._REFERENCE_SIZE,
         ) is not None
 
     def is_in_state(self, screen: np.ndarray, state: ExpeditionState) -> bool:
         if state == ExpeditionState.HOME:
             return self._locate(screen, "home") is not None
         if state == ExpeditionState.POSTERS:
-            return self._locate(screen, "poster_embark") is not None or self._empty_posters_visible(screen)
-        if state == ExpeditionState.DIFFICULTY:
-            return self._locate(screen, "difficulty_title") is not None
-        if state == ExpeditionState.DIFFICULTY_CONFIRM:
             return (
-                self._locate(screen, "difficulty_3_selected") is not None
-                and self._locate(screen, "difficulty_confirm") is not None
+                not self.is_in_state(screen, ExpeditionState.DIFFICULTY)
+                and (
+                    self._locate(screen, "poster_embark") is not None
+                    or self._locate(screen, "empty_posters") is not None
+                    or self._posters_title_visible(screen)
+                )
             )
+        if state == ExpeditionState.DIFFICULTY:
+            # 弹窗身份 = 前景标题 + 确认控件；只有标题跑命中不算（PC 实帧标题原样 0.6595）。
+            return self._difficulty_popup(screen).visible
+        if state == ExpeditionState.DIFFICULTY_CONFIRM:
+            # 最高可用槽与「阶段:N」相符，确认按钮有亮色底，才允许提交。
+            return self._difficulty_popup(screen).ready_to_confirm
         if state == ExpeditionState.READY:
             return self._locate(screen, "prepare_battle") is not None
         if state == ExpeditionState.TEAM:
@@ -442,6 +703,14 @@ class ExpeditionStateMachine:
             self.completed_cycles += 1
 
     def action_source_visible(self, screen: np.ndarray, action: ExpeditionAction) -> bool:
+        if action.name.startswith(("select-difficulty-", "confirm-difficulty-")):
+            popup = self._difficulty_popup(screen)
+            phase = popup.target_phase
+            if phase is None or not popup.visible or popup.selection_conflict or popup.label_conflict:
+                return False
+            if action.name == f"select-difficulty-{phase}":
+                return popup.slot_states[phase - 1] == "available"
+            return action.name == f"confirm-difficulty-{phase}" and popup.ready_to_confirm
         if action.name == "wake-campfire-ui":
             return self.is_campfire_idle(screen)
         if action.name == "switch-to-normal-battle":
@@ -459,6 +728,11 @@ class ExpeditionStateMachine:
     def action_target_state(
         self, screen: np.ndarray, action: ExpeditionAction
     ) -> ExpeditionState | None:
+        if action.name.startswith("select-difficulty-"):
+            popup = self._difficulty_popup(screen)
+            if popup.ready_to_confirm and action.name == f"select-difficulty-{popup.selected}":
+                return ExpeditionState.DIFFICULTY_CONFIRM
+            return None
         if action.name == "wake-campfire-ui":
             if self.is_campfire_idle(screen):
                 return None
@@ -537,10 +811,21 @@ class ExpeditionStateMachine:
         )
 
     def _posters_action(self, screen: np.ndarray) -> Optional[ExpeditionAction]:
+        if self.is_in_state(screen, ExpeditionState.DIFFICULTY):
+            return None
         if self._empty_posters_visible(screen):
             raise PostersExhausted("没有可用的通缉传单")
         match = self._locate(screen, "poster_embark")
-        if match is not None:
+        if match is None and self._posters_title_visible(screen):
+            atom = self._vision_profile.atom("poster_embark")
+            match = confirm_text_template(
+                screen, self.templates.poster_embark, atom.region, atom.title_literal,
+                atom.reference_size, threshold=atom.threshold, white_text=True,
+                repeated=atom.cardinality == "repeated",
+            )
+            if match is not None and not button_highlight_visible(screen, match.center, atom.reference_size):
+                match = None
+        if match is not None and foreground_text_is_bright(screen, match.center, self._REFERENCE_SIZE):
             return self._action(
                 "select-first-poster", match.center,
                 source_page="通缉传单列表",
@@ -574,33 +859,49 @@ class ExpeditionStateMachine:
         if self.state == ExpeditionState.POSTERS:
             return self._posters_action(screen)
 
-        if self.state == ExpeditionState.DIFFICULTY:
-            title = self._required(screen, "difficulty_title")
-            selected = self._locate(screen, "difficulty_3_selected")
-            confirm = self._locate(screen, "difficulty_confirm")
-            if selected is not None and confirm is not None:
-                return self._action(
-                    "confirm-difficulty-3", confirm.center,
-                    source_page="难度三已选中",
-                    target_states=(ExpeditionState.READY,),
-                    reason="难度三与确认按钮已同时识别，跳过重复选择",
+        if self.state in (ExpeditionState.DIFFICULTY, ExpeditionState.DIFFICULTY_CONFIRM):
+            popup = self._difficulty_popup(screen)
+            if not popup.visible:
+                raise UnrecognizedScreen(
+                    "「选择首领阶段」弹窗未确认：标题与确认按钮没有同时成立"
                 )
-            return self._action(
-                "select-difficulty-3",
-                (title.center[0] + 155, title.center[1] + 495),
-                source_page="难度选择",
-                target_states=(ExpeditionState.DIFFICULTY_CONFIRM,),
-                reason="识别到难度标题，点击第3难度",
-            )
-
-        if self.state == ExpeditionState.DIFFICULTY_CONFIRM:
-            self._required(screen, "difficulty_3_selected")
-            confirm = self._required(screen, "difficulty_confirm")
-            return self._action(
-                "confirm-difficulty-3", confirm.center,
-                source_page="难度确认",
-                target_states=(ExpeditionState.READY,),
-                reason="确认第3难度",
+            if popup.selection_conflict:
+                raise SceneEvidenceUnconfirmed("阶段选择证据冲突：多个槽位同时显示为已选")
+            if popup.label_conflict:
+                raise SceneEvidenceUnconfirmed(
+                    f"阶段选择证据冲突：选中第 {popup.selected} 槽，"
+                    f"但标签写着「阶段:{popup.label}」；已安全停止"
+                )
+            if popup.ready_to_confirm:
+                phase = popup.selected
+                self._difficulty_phase = phase
+                return self._action(
+                    f"confirm-difficulty-{phase}",
+                    popup.confirm.center,
+                    source_page="难度确认",
+                    target_states=(ExpeditionState.READY,),
+                    reason=(
+                        f"第 {phase} 阶段已选中（标签「阶段:{phase}」与选中槽相符），"
+                        "确认按钮可见，直接确认"
+                    ),
+                )
+            phase = popup.target_phase
+            if phase is not None and popup.slot_states[phase - 1] == "available":
+                self._difficulty_phase = phase
+                return self._action(
+                    f"select-difficulty-{phase}",
+                    popup.slot_centers[phase - 1],
+                    source_page="难度选择",
+                    target_states=(ExpeditionState.DIFFICULTY_CONFIRM,),
+                    reason=(
+                        f"第 {phase} 阶段有明确解锁证据（亮红槽位），"
+                        f"按 3→2→1 顺序选中；槽位状态={popup.slot_states}"
+                    ),
+                )
+            raise SceneEvidenceUnconfirmed(
+                "阶段选择弹窗里读不出可确认的阶段："
+                f"已选={popup.selected} 标签={popup.label} 槽位={popup.slot_states}；"
+                "无法证实最高可用阶段及确认条件，已安全停止并留证"
             )
 
         if self.state == ExpeditionState.READY:
@@ -747,6 +1048,7 @@ class ExpeditionStateMachine:
             self.state,
             self.completed_cycles,
             self._confirmed_page,
+            self._difficulty_phase,
         )
         try:
             action = self.next_action(screen)
@@ -756,6 +1058,7 @@ class ExpeditionStateMachine:
                 self.state,
                 self.completed_cycles,
                 self._confirmed_page,
+                self._difficulty_phase,
             ) = snapshot
 
 
@@ -865,6 +1168,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "远征"
+    _UNSTABLE_PREVIEW_TIMEOUT_STATES = (ExpeditionState.DIFFICULTY,)
     # 一个 45 秒走天下（不分页面档）。
     _STATE_TIMEOUT_SECONDS = 45
     # 状态 → 状态机里的落点，供基类判「战斗有没有打起来」「有没有打到结算页」。
@@ -876,6 +1180,14 @@ class ExpeditionRunner(TransactionalRunnerBase):
     # 2026-11-29 之前这里有一张白名单，新增一道入场门（战斗开始确认）漏登记，
     # 那一局就绕过监督器、由状态机自己开自动战斗，当场失败。
     # 理由见 `transactional_runner_base` 里 `_BATTLE_STATE` 上方的注释。
+
+    def _transition_failure_message(self, action, attempts, diagnostic) -> str | None:
+        message = super()._transition_failure_message(action, attempts, diagnostic)
+        if action.name.startswith("select-difficulty-"):
+            raise SceneEvidenceUnconfirmed(
+                f"{message}；远征阶段未核对，保留阶段选择现场"
+            )
+        return message
 
     def _battle_config(self) -> BattleConfig:
         """战斗看护的两条时限按远征的实际节奏放宽到 20 分钟。

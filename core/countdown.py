@@ -224,10 +224,14 @@ def recent_reading_note(account: str = "", now: datetime | None = None) -> str |
         return None
     stamp_source = str(payload.get("read_at", ""))
     read_at = _parse_read_at(stamp_source)
-    body = remaining_text(payload)
+    # ⚠️ 到期记录（``ended=True``）没有 ``days``，``remaining_text`` 对它必然返回
+    # ``None``。2026-12-05 现场两次整轮都因此绕过 24 小时闸门、又进了一次支线。
+    # 到期和小时、分钟读数**共用同一套滚动 24 小时检查**，只是正文换成到期提示。
+    body = ENDED_NOTE if payload.get("ended") is True else remaining_text(payload)
     if read_at is None or body is None:
         return None
-    if (now or datetime.now()) - read_at >= timedelta(hours=INSPECT_INTERVAL_HOURS):
+    age = (now or datetime.now()) - read_at
+    if not timedelta(0) <= age < timedelta(hours=INSPECT_INTERVAL_HOURS):
         return None
     stamp = _short_stamp(stamp_source)
     return f"{body}（{stamp} 已读取，本次跳过）{moonlight_suffix(payload)}"

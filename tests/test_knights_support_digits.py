@@ -24,6 +24,7 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     REFERENCE_SIZE,
     REQUIRED_DIGITS,
     RowNumbers,
+    _read_digits_pc,
     glyph_boxes,
     glyph_score,
     green_mask,
@@ -244,3 +245,22 @@ class RowNumbersTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_pc_unknown_prefix_is_not_read_as_zero():
+    glyphs = real_glyphs()
+    zero = glyphs[0] > 0
+    mask = np.zeros((30, 44), dtype=np.uint8)
+    mask[3:27, 24:42] = zero
+    mask[3:27, 4:14] = 1
+
+    assert _read_digits_pc(mask, glyphs) is None
+
+
+def test_pc_complete_ten_keeps_the_leading_digit():
+    glyphs = real_glyphs()
+    mask = np.zeros((30, 44), dtype=np.uint8)
+    mask[3:27, 4:22] = glyphs[1] > 0
+    mask[3:27, 24:42] = glyphs[0] > 0
+
+    assert _read_digits_pc(mask, glyphs) == 10

@@ -44,8 +44,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
-from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
     build_craft_equipment_evidence,
@@ -193,7 +192,9 @@ class CraftEquipmentMachine:
         page = obs.page
         if page is CraftPage.UNKNOWN:
             return "stop-unknown"
-        if page in (CraftPage.RESULT, CraftPage.TIDY) and self._craft_issued:
+        if self._craft_issued:
+            if page is not CraftPage.RESULT:
+                return None
             self.completed_cycles += 1
             self._craft_issued = False
             self._quick_selected = False
@@ -350,7 +351,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             region=atom.region,
             reference_size=atom.reference_size,
             mode=atom.match_mode,
-            text=atom.visual_kind is VisualKind.TEXT,
+            text=atom.text_fallback,
         )
         if match is None and atom.title_literal:
             return confirm_text_template(
@@ -370,6 +371,11 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
     def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
         profile = self.templates.evidence
         flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        if not flags["result_title"] and (flags["again_button_plain"] or flags["quick_select_button"]):
+            title = profile.atom("result_title")
+            flags["result_title"] = find_foreground_white_text(
+                screen, title.region, title.title_literal, title.reference_size,
+            ) is not None
         for page_key, page in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return page
@@ -522,8 +528,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 reason="点右下绿色「制作」，进入次数确认弹窗",
             )
         if step == "confirm-craft":
-            self.mark_issued(step)
-            return self._by_template(
+            action = self._by_template(
                 screen,
                 step,
                 "confirm_craft_button",
@@ -531,6 +536,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.RESULT.value,),
                 reason="确认弹窗点「制作」，本轮开始消耗材料",
             )
+            self.mark_issued(step)
+            return replace(action, irreversible=True)
         if step == "open-tidy":
             return self._by_template(
                 screen,
@@ -640,6 +647,7 @@ class CraftEquipmentRunner(ModeRunnerBase):
 
     _MODE_LABEL = "装备制作"
     _REQUIRE_TRANSITION_CONTRACT = True
+    _HOLD_IRREVERSIBLE_RECEIPT = True
     _TIMEOUT_SECONDS = {page: 60 for page in CraftPage}
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None

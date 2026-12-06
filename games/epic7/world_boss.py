@@ -180,7 +180,7 @@ HOME            回主页 → **先看「每周贡献度」宝箱**（发光=可
 只用**生命之叶**买（1 片 → 80 体力），**绝不用钻石**；树叶耗尽 ``StaminaExhausted`` → 退出码 2。
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
@@ -224,7 +224,11 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
     SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    button_highlight_visible,
+    confirm_text_template,
+    find_foreground_white_text,
+)
 from auto_game_unified.games.epic7.knights_donation import KNIGHTS_GUILD_HOME_PAGE
 from auto_game_unified.games.epic7.knights_support_digits import (
     glyph_boxes,
@@ -254,11 +258,15 @@ class AttemptsExhausted(ResourceExhausted):
     口径从第一天就是「看游戏给的次数、不看进程跑了几轮」（见模块 docstring），
     这里把它接到实际的决策路径上。
 
-    走 ``ResourceExhausted``（与竞技场「门票耗尽」同一条通道）：还能干、但没本钱了
-    —— 不是故障，但也不能装作跑满了要求的轮数，所以给退出码 2。
+    走 ``ResourceExhausted``（与竞技场「门票耗尽」同一条通道）保留退出码 2；但这
+    是**自然终点**（``natural_end``），结果词按「完成」显示，实际打了几场由
+    ``battles_done`` 报出，不冒充满轮也不写成资源不足。
     """
 
     stop_label = "今日次数已用完"
+    # 今日次数打完（或进场前就已用完）是内容到底的自然终点：结果词写「完成」，
+    # 实际打了几场由 ``battles_done`` 如实报在轮次里，不用资源限制口径吓人。
+    natural_end = True
 
 
 class WorldBossState(Enum):
@@ -298,6 +306,9 @@ CLICK_POINTS = {
     "confirm-level-reward": (959, 994), # 奖励弹窗「确认」（同一按钮换字）
     "confirm-result": (1730, 1036),     # 结算页「确认」→ 回主页
 }
+
+_LEVEL_REWARD_OPENED_PAGE = "战斗级别奖励（已开箱）"
+_LEVEL_REWARD_BUTTON_TEXT = (880, 960, 160, 65)
 
 # 「选择队伍」按钮底板那条绿色高亮带（基准画布坐标）。
 # 2026-09-21 自 worldboss_home.png 的绿色连通块实测：(1550,1066)-(1894,1099)。
@@ -870,8 +881,8 @@ class WorldBossStateMachine:
         专门做「退回主页重开一轮」，随用户「回家就是结束」的拍板整段删除。）
 
         ⚠️ 本状态机**几乎不需要**拨状态：``next_action`` 每一页都用 ``observe_page``
-        现判并覆盖 ``self.state``（唯一例外是 ``RESULT`` 那一支 —— 它靠
-        ``state is LEVEL_REWARD`` 分岔，接力刻意走「未领奖励」那一支，见
+        现判并覆盖 ``self.state``。结算页还需要本轮的开箱进度。
+        接力刻意走「未领奖励」那一支，见
         ``detect_resume_point``）。这个方法真正的作用是**留下 ``resumed_from`` 记号**。
         """
         self.state = state
@@ -941,28 +952,46 @@ class WorldBossStateMachine:
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
             )
         if match is None and name == "level_reward_title":
-            title = find_exact_text(screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE)
-            if title is not None and self._level_reward_button_visible(screen):
-                return title
+            return find_foreground_white_text(
+                screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE,
+            )
         return match
 
-    def _level_reward_button_visible(self, screen: np.ndarray) -> bool:
-        sx = screen.shape[1] / self._REFERENCE_SIZE[0]
-        sy = screen.shape[0] / self._REFERENCE_SIZE[1]
-        click_x, click_y = CLICK_POINTS["open-all-chests"]
-        for label in ("全部开启", "确认"):
-            button = find_exact_text(screen, (750, 910, 430, 130), label, self._REFERENCE_SIZE)
-            if button is None:
-                continue
-            x, y = button.center
-            if abs(x - click_x * sx) > 35 * sx or abs(y - click_y * sy) > 24 * sy:
-                continue
-            # OCR 仍可能读到淡入时的文字。等固定点击点上的白字亮起来。
-            dx, dy = max(1, round(32 * sx)), max(1, round(12 * sy))
-            glyph = screen[y - dy:y + dy, x - dx:x + dx]
-            if np.percentile(glyph.min(axis=2), 99) >= 130:
-                return True
-        return False
+    def _level_reward_action(self, screen: np.ndarray) -> WorldBossAction | None:
+        opened = find_foreground_white_text(
+            screen, _LEVEL_REWARD_BUTTON_TEXT, "确认", self._REFERENCE_SIZE,
+        )
+        unopened = find_foreground_white_text(
+            screen, _LEVEL_REWARD_BUTTON_TEXT, "全部开启", self._REFERENCE_SIZE,
+        )
+        if opened is not None and not button_highlight_visible(screen, opened.center, self._REFERENCE_SIZE):
+            opened = None
+        if unopened is not None and not button_highlight_visible(screen, unopened.center, self._REFERENCE_SIZE):
+            unopened = None
+        if opened is not None and unopened is None:
+            self.state = WorldBossState.RESULT_CONFIRM
+            return self._action(
+                "confirm-level-reward",
+                source_page=_LEVEL_REWARD_OPENED_PAGE,
+                target_pages=(state_label(WorldBossState.RESULT),),
+                reason="奖励已开箱，点「确认」关闭弹窗",
+                point=opened.center,
+            )
+        if self.state is WorldBossState.RESULT_CONFIRM:
+            self._confirm_page("")
+            return None
+        self.state = WorldBossState.LEVEL_REWARD
+        if unopened is not None and opened is None:
+            action = self._action(
+                "open-all-chests",
+                source_page=state_label(WorldBossState.LEVEL_REWARD),
+                target_pages=(_LEVEL_REWARD_OPENED_PAGE,),
+                reason="奖励弹窗「全部开启」，等待按钮换成「确认」",
+                point=unopened.center,
+            )
+            return replace(action, irreversible=True)
+        self._confirm_page("")
+        return None
 
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
@@ -1175,36 +1204,26 @@ class WorldBossStateMachine:
         page = self.observe_page(screen)
 
         if page is WorldBossState.LEVEL_REWARD:
-            self.state = WorldBossState.LEVEL_REWARD
-            # 「全部开启」点完按钮原地换成「确认」，**不换页** ⇒ 不声明 target_pages
-            # （同页契约会永远验收通过）。此处实际由 Runner 的奖励弹窗流程接管
-            # 那两次点击，状态机只负责报出「现在是奖励弹窗」。
-            return self._action(
-                "open-all-chests",
-                source_page=state_label(WorldBossState.LEVEL_REWARD),
-                reason="奖励弹窗「全部开启」",
-                in_page_evidence=(
-                    "按钮原地由「全部开启」换成「确认」——两下点击的坐标只差 2px，"
-                    "所以 Runner 给它单独配了 5 秒短重试窗口"
-                ),
-            )
+            return self._level_reward_action(screen)
 
         if page is WorldBossState.RESULT:
             # 同一个「战斗结果」页，进来一次与从奖励弹窗回来一次要做的事不同：
             # 前者是「点确认弹奖励」，后者是「点确认回主页」。
-            if self.state is WorldBossState.LEVEL_REWARD:
-                self.state = WorldBossState.RESULT_CONFIRM
+            if self.state is WorldBossState.RESULT_CONFIRM:
                 return self._action(
                     "confirm-result",
                     source_page=state_label(WorldBossState.RESULT),
                     target_pages=(state_label(WorldBossState.HOME),),
                     reason="奖励已领完，回结算页点确认回主页",
                 )
+            if self.state is WorldBossState.LEVEL_REWARD:
+                self._confirm_page("")
+                return None
             self.state = WorldBossState.RESULT
             return self._action(
                 "open-level-reward",
                 source_page=state_label(WorldBossState.RESULT),
-                target_pages=(state_label(WorldBossState.LEVEL_REWARD),),
+                target_pages=(state_label(WorldBossState.LEVEL_REWARD), _LEVEL_REWARD_OPENED_PAGE),
                 reason="结算页点确认弹出奖励",
             )
 
@@ -1390,8 +1409,8 @@ WORLD_BOSS_ENTRY_PAGE = "worldboss_home"
 # 顺序无关紧要：``observe_page`` 的页面组合已做过全库排他扫描，一次最多认出一页。
 #
 # 三类**刻意不接**：
-# - ``RESULT_CONFIRM``：它不是一个画面，是 ``next_action`` 由 ``state is LEVEL_REWARD``
-#   转出来的内部记号（不在 ``_PAGE_STATES`` 里）⇒ 探针根本没有判据可用。
+# - ``RESULT_CONFIRM``：已看见开箱回执并允许关闭弹窗的内部进度，
+#   不在 ``_PAGE_STATES`` 里。
 # - 行动力不足弹窗：点「确认购买」要**消耗生命之叶**（不可逆）。而且它盖在底页上，
 #   回大厅的那一下 Back 会先把弹窗关掉，下一帧探针就在底页接管了 —— 效果一样、更安全。
 # - 骑士团主页：**不是**本路线的业务页，是导航链的中间站，单独判（它落 ``entry``）。
@@ -1420,7 +1439,7 @@ def detect_resume_point(
     直接把这一局交给战斗监督（不按 Back、不重新导航，奖励不丢）。
 
     ⚠️ **``RESULT`` 页是有歧义的**：同一个「战斗结果」画面，进来一次与从奖励弹窗回来
-    一次要做的事不同（``next_action`` 靠 ``state is LEVEL_REWARD`` 分岔），而接力只看
+    一次要做的事不同（后者依赖已开箱的本轮进度），而接力只看
     到一帧、拿不到这个上下文。这里**保守取「奖励还没领」那一支**（拨 ``RESULT``），
     理由是三条：
 
@@ -1460,6 +1479,7 @@ class WorldBossRunner(ModeRunnerBase):
     # （``arena`` 用 ``source_state`` / ``target_states``，一个动作都不带
     # ``target_pages``），抄过去会每个动作都抛错。详见 docs/TRANSITION_CONTRACTS.md。
     _REQUIRE_TRANSITION_CONTRACT = True
+    _HOLD_IRREVERSIBLE_RECEIPT = True
     _TIMEOUT_SECONDS = {
         WorldBossState.HOME: 45,
         WorldBossState.TEAM_SELECT: 45,
@@ -1482,14 +1502,6 @@ class WorldBossRunner(ModeRunnerBase):
     # 同一个配置队伍页上，打不起来的战斗**最多重来这么多次**，超过就安全停止。
     # 2 次足够覆盖真实场景（体力弹窗交还一次后，补叶、再点就能开打）。
     _MAX_BATTLE_ATTEMPTS = 2
-    # 「全部开启」这一步的同名重试窗口（默认 ``_ACTION_RETRY_SECONDS`` 是 45 秒）。
-    #
-    # 奖励弹窗点完「全部开启」后按钮**原地**换成「确认」、页面**不换**（仍是
-    # ``LEVEL_REWARD``），所以 ``next_action`` 会再返回一次同名动作。用默认的 45 秒
-    # 窗口，就等于领奖时白等 45 秒 —— 2026-09-23 用户反馈的「干等 40 多秒」正是这一类。
-    # 两下点击的坐标只差 2px（``open-all-chests`` (961,994) / ``confirm-level-reward``
-    # (959,994)），第二下正好落在「确认」上，所以只要允许它早点再点一次就够了。
-    _OPEN_ALL_CHESTS_RETRY_SECONDS = 5.0
     # 「每周贡献度宝箱」的同名重试窗口。宝箱是**同页动作**：点完它就不发光了、页面不变，
     # 所以「还亮着」= 这一下没生效，该早一点再点 —— 用默认 45 秒会把领宝箱拖成两三分钟。
     # 点一个宝箱多按几次没有副作用（不是购买/确认类按钮），窗口短一点是安全的。
@@ -1541,6 +1553,16 @@ class WorldBossRunner(ModeRunnerBase):
         # machine.completed_cycles 恒为 0，不能拿它当场次。
         self.battles_done = 0
 
+    def reported_cycles(self, completed: int) -> int:
+        """给每日汇总用的**实际场次**：状态机 ``completed_cycles`` 恒为 0。
+
+        这条路线靠「今日次数用完」收工（``AttemptsExhausted``），打了几场另记在
+        ``battles_done``。2026-12-05 现场因此显示「0/2 轮 · 完成首领战 2 场」——
+        场次账本明明记了 2 场，汇总却取了恒为 0 的状态机计数。这里把真实场次
+        交给 ``main._reported_cycles``，预期显示「2/2 轮」。
+        """
+        return max(int(completed), int(self.battles_done))
+
     def route_note(self) -> str:
         """给每日任务结算用的一句话收获：打了今天几次里的几场。
 
@@ -1577,13 +1599,6 @@ class WorldBossRunner(ModeRunnerBase):
             )
 
     def _action_retry_seconds(self, action_name: str) -> float:
-        """给「全部开启」单独一把短尺子，别让领奖白等 45 秒。
-
-        理由见 ``_OPEN_ALL_CHESTS_RETRY_SECONDS`` 的注释：这一步的「两下」是
-        「全部开启」→「确认」，同一个页面、同一个坐标附近，默认 45 秒窗口纯属白等。
-        """
-        if action_name == "open-all-chests":
-            return self._OPEN_ALL_CHESTS_RETRY_SECONDS
         if action_name == "claim-weekly-chest":
             return self._WEEKLY_CHEST_RETRY_SECONDS
         return super()._action_retry_seconds(action_name)
@@ -1680,6 +1695,7 @@ class WorldBossRunner(ModeRunnerBase):
     def _on_action_exhausted(self, action: WorldBossAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
+            self.resource_reason = "生命之叶确认多次未生效"
             self.runtime.log("模式=世界首领战 停止=生命之叶确认多次未生效")
             return True
         return False

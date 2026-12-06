@@ -580,10 +580,12 @@ def _world_boss_battle() -> tuple[Stage, ...]:
         Stage(
             "world_boss_level_reward",
             reward,
-            (
-                _click("open-all-chests", (890, 930, 1030, 1060)),
-                _click("open-all-chests", (890, 930, 1030, 1060)),
-            ),
+            (_click("open-all-chests", (890, 930, 1030, 1060)),),
+        ),
+        Stage(
+            "world_boss_level_reward_opened",
+            _frame("epic7_world_boss", "level_reward_opened_pc_live_20261205"),
+            (_click("confirm-level-reward", (890, 930, 1030, 1060)),),
         ),
         Stage(
             "world_boss_result_confirm",
@@ -636,18 +638,19 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
-    assert result.completed_cycles == 0  # World-boss receipts are battles, not cycles.
+    assert result.completed_cycles == 2
     assert result.resource_exhausted is True
+    assert result.natural_end is True
     assert result.note == "完成首领战 2 场"
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入骑士团", "进入世界首领战",
         "open-team-select", "build-team", "auto-configure", "battle-start",
         "skip-battle", "open-level-reward", "open-all-chests",
-        "open-all-chests", "confirm-result",
+        "confirm-level-reward", "confirm-result",
         "open-team-select", "build-team", "auto-configure", "battle-start",
         "skip-battle", "open-level-reward", "open-all-chests",
-        "open-all-chests", "confirm-result",
+        "confirm-level-reward", "confirm-result",
         "open-quick-menu", "go-tavern",
     ]
     assert any("主页按钮为「管理辅助队伍」" in line for line in logs)

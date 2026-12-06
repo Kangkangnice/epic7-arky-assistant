@@ -1,0 +1,111 @@
+"""PC action transitions from 2026-12-05 incident frames."""
+
+from pathlib import Path
+
+import cv2
+
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.arena import ArenaState, ArenaStateMachine, build_templates
+from auto_game_unified.games.epic7.craft_equipment import (
+    CraftEquipmentStateMachine,
+    CraftPage,
+    CraftPlan,
+)
+from auto_game_unified.games.epic7.expedition import ExpeditionState, ExpeditionStateMachine
+from auto_game_unified.games.epic7.shared_text import find_foreground_white_text
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.world_boss import WorldBossState, WorldBossStateMachine
+
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATES = resolve_template_dir(ROOT / "games" / "epic7" / "templates", "pc")
+
+
+def frame(route, name):
+    image = cv2.imread(str(ROOT / "tests" / "fixtures" / route / f"{name}.png"))
+    assert image is not None
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card():
+    machine = ExpeditionStateMachine(TEMPLATES / "expedition")
+    assert machine.templates.evidence.atom("poster_embark").visual_kind is VisualKind.TEXT
+    with matching_backend("pc"):
+        home = frame("epic7_expedition", "home_pc_live_20261204")
+        opened = frame("epic7_expedition", "posters_nonempty_pc_live_20261205")
+        action = machine.next_action(home)
+        assert action.name == "open-my-posters"
+        assert machine.is_in_state(opened, ExpeditionState.POSTERS)
+        machine.state = ExpeditionState.POSTERS
+        action = machine.next_action(opened)
+        assert action.name == "select-first-poster"
+        assert 420 < action.point[0] < 620 and 710 < action.point[1] < 785
+        dimmed = opened.copy()
+        dimmed[700:807, 410:625] //= 4
+        assert machine.is_in_state(dimmed, ExpeditionState.POSTERS)
+        assert machine.next_action(dimmed) is None
+        multiple = opened.copy()
+        multiple[700:807, 760:975] = opened[700:807, 410:625]
+        assert machine.next_action(multiple).name == "select-first-poster"
+        difficulty = frame("epic7_expedition", "difficulty_3_selected")
+        overlay = cv2.addWeighted(difficulty, 0.5, opened, 0.5, 0)
+        assert machine.is_in_state(overlay, ExpeditionState.DIFFICULTY)
+        assert not machine.is_in_state(overlay, ExpeditionState.POSTERS)
+        assert machine.next_action(overlay) is None
+        opened[700:800, 410:625] = 0
+        assert machine.is_in_state(opened, ExpeditionState.POSTERS)
+        assert machine.next_action(opened) is None
+
+
+def test_craft_waits_for_one_pc_result_receipt_without_resubmitting():
+    machine = CraftEquipmentStateMachine(TEMPLATES, plan=CraftPlan(cycles=2))
+    with matching_backend("pc"):
+        confirmation = frame("epic7_craft_equipment", "confirm_from_result")
+        result = frame("epic7_craft_equipment", "result_pc_live_20261205")
+        assert machine.observe_page(confirmation) is CraftPage.CONFIRM
+        action = machine.next_action(confirmation)
+        assert action.name == "confirm-craft"
+        assert machine.next_action(confirmation) is None
+        assert machine.next_action(frame("epic7_craft_equipment", "tidy")) is None
+        assert machine.completed_cycles == 0
+        assert machine.observe_page(result) is CraftPage.RESULT
+        assert machine.next_action(result).name == "again"
+        assert machine.total_items == 10
+        assert machine.next_action(result).name == "again"
+        assert machine.total_items == 10
+
+
+def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
+    machine = WorldBossStateMachine(TEMPLATES / "world_boss")
+    with matching_backend("pc"):
+        before = frame("epic7_world_boss", "level_reward_pc_live_20261203")
+        opened = frame("epic7_world_boss", "level_reward_opened_pc_live_20261205")
+        disabled = before.copy()
+        button = disabled[941:1058, 800:1120]
+        button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+        assert machine.next_action(disabled) is None
+        assert machine.next_action(before).name == "open-all-chests"
+        assert machine.next_action(frame("epic7_world_boss", "battle_result")) is None
+        assert machine.observe_page(opened) is WorldBossState.LEVEL_REWARD
+        action = machine.next_action(opened)
+        assert action.name == "confirm-level-reward"
+        assert 910 < action.point[0] < 1010 and 970 < action.point[1] < 1020
+        opened[940:1050, 755:1158] = 0
+        assert machine.next_action(opened) is None
+
+
+def test_same_foreground_confirmation_evidence_transfers_to_arena_with_its_own_guards():
+    machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.LIST)
+    screen = frame("epic7_arena", "free_refresh_confirm_pc_live_20261107")
+    region = (1110, 760, 240, 85)
+    with matching_backend("pc"):
+        text = find_foreground_white_text(screen, region, "确认", (1982, 1132))
+        assert text is not None
+        button = machine.free_refresh_confirm(screen)
+        assert button is not None
+        assert abs(text.center[0] - button.center[0]) < 20
+        assert abs(text.center[1] - button.center[1]) < 20
+
+        screen[766:830, 970:1105] = 0  # Remove the free offer, keep the label.
+        assert find_foreground_white_text(screen, region, "确认", (1982, 1132)) is not None
+        assert machine.free_refresh_confirm(screen) is None

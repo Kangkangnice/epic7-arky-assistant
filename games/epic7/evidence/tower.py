@@ -216,6 +216,36 @@ _TEMPLATE_PATHS = {
 _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
 
+_VISUAL_KINDS = {
+    "season_tower_title": VisualKind.COMPOSITE,
+    "home_enter": VisualKind.TEXT,
+    "reset_confirm_title": VisualKind.TEXT,
+    "floor_select_team": VisualKind.COMPOSITE,
+    "team_battle_start": VisualKind.COMPOSITE,
+    "prepare_title": VisualKind.TEXT,
+    "battle_guide_title": VisualKind.TEXT,
+    "hero_restore_title": VisualKind.TEXT,
+    "card_decide": VisualKind.TEXT,
+    "card_hint": VisualKind.TEXT,
+    "result_clear": VisualKind.TEXT,
+    "conquer_title": VisualKind.TEXT,
+    "battle_failed": VisualKind.WHITE_GLYPH,
+}
+
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "season_tower_title",
+    "home_enter",
+    "reset_confirm_title",
+    "floor_select_team",
+    "team_battle_start",
+    "prepare_title",
+    "card_decide",
+    "card_hint",
+    "result_clear",
+    "conquer_title",
+})
+
+
 def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
     """月塔证据画像。阈值只有共享基线一套。
 
@@ -232,14 +262,8 @@ def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             # 口径逐锚点声明；表里没写的走原样比（与 `thresholds.get(...)` 同一套写法）。
             match_mode=MATCH_MODES.get(name, MATCH_MODE_RAW),
-            visual_kind=(
-                VisualKind.WHITE_GLYPH if name == "battle_failed"
-                else VisualKind.TEXT if name in (
-                    "season_tower_title", "home_enter", "reset_confirm_title", "floor_select_team",
-                    "team_battle_start", "prepare_title", "card_decide", "card_hint",
-                    "result_clear", "conquer_title",
-                ) else VisualKind.NATIVE
-            ),
+            visual_kind=_VISUAL_KINDS[name],
+            text_fallback=name in _TEXT_FALLBACK_ATOMS,
         )
         for name in _TEMPLATE_NAMES
     }

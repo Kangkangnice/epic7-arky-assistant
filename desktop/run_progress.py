@@ -25,7 +25,7 @@ OUTCOME_LABELS = {
     FAILURE: "任务失败",
     STOPPING: "正在安全停止",
     STOPPED: "已停止",
-    RESOURCE_EXHAUSTED: "资源耗尽",
+    RESOURCE_EXHAUSTED: "未完成",
     SKIPPED: "有任务跳过",
     AWAITING_CONFIRMATION: "结果待确认",
 }
@@ -50,6 +50,7 @@ _LIVE_OUTCOMES = {
     "resource": RESOURCE_EXHAUSTED,
     "stopped": STOPPED,
     "awaiting_confirmation": AWAITING_CONFIRMATION,
+    "purchase_pending": AWAITING_CONFIRMATION,
     "skipped": SKIPPED,
     "not_supported": SKIPPED,
 }
@@ -74,6 +75,7 @@ class RunProgress:
         self._current_observed = False
         self._finished = False
         self._aborted = False
+        self._receipt_pending = False
         self._reported: dict[str, str] = {}
         if self._routes:
             self._statuses[0] = RUNNING
@@ -141,6 +143,8 @@ class RunProgress:
             index = self._index_by_token.get(mode)
             status = _LIVE_OUTCOMES.get(outcome)
             if index is not None and status is not None:
+                if outcome == "purchase_pending":
+                    self._receipt_pending = True
                 self._record_result(index, status)
             return
         if line.startswith(SUMMARY_PREFIX):
@@ -174,15 +178,23 @@ class RunProgress:
             index = labels[match[1]]
             mark = match[2]
             detail = entry[match.end():]
-            if mark == "✓":
+            if mark == "—" and detail == "(待确认)":
+                self._receipt_pending = True
+                status = AWAITING_CONFIRMATION
+            elif mark != "✗" and detail.endswith(_CLOSEOUT_WARNING):
+                # 已发出不可逆输入但没拿到回执 / 收尾未稳定：待确认优先于完成与早停。
+                status = AWAITING_CONFIRMATION
+            elif mark == "✓":
+                # 新版自然终点写纯 ✓；旧汇总的「✓(无剩余内容)」按同一档读入。
                 status = {
                     "": SUCCESS,
                     "(无剩余内容)": RESOURCE_EXHAUSTED,
-                    _CLOSEOUT_WARNING: AWAITING_CONFIRMATION,
-                    f"(无剩余内容){_CLOSEOUT_WARNING}": AWAITING_CONFIRMATION,
                 }.get(detail, AWAITING_CONFIRMATION)
             elif mark == "✗":
                 status = FAILURE
+            elif detail.startswith(("(未完成)", "(无剩余内容)", "(资源耗尽)")):
+                # 新格式右边可能还带限制原因：[挑战券不足]；旧格式是纯括号。
+                status = RESOURCE_EXHAUSTED
             else:
                 status = STOPPED if detail == "(已停止)" else SKIPPED
             self._record_result(index, status)
@@ -197,8 +209,12 @@ class RunProgress:
         if exit_code == 130:
             return STOPPED
         reported = self._reported.values()
+        if self._receipt_pending:
+            return AWAITING_CONFIRMATION
         if self._aborted or FAILURE in reported or exit_code not in {0, 2}:
             return FAILURE
+        if exit_code == 2 and self.total_count == self.completed_count == 1:
+            return SUCCESS
         if exit_code == 2 or RESOURCE_EXHAUSTED in reported:
             return RESOURCE_EXHAUSTED
         if AWAITING_CONFIRMATION in reported:
@@ -235,8 +251,12 @@ class RunProgress:
 # ⚠️ 状态词在这里**再写一遍**，没有 import ``games.epic7.daily_tasks`` —— 那会把整条
 # 运行链路拖进界面进程。词表对不上时 ``parse_result_line`` 返回 None，界面回落成
 # 整段文本，一个字都不丢（宁可退回老样子，也不静默吞掉一行）。
-RESULT_STATUS_WORDS = frozenset({"完成", "无剩余内容", "失败", "已停止", "未执行", "当前环境不支持"})
-_REASON_WORDS = frozenset({"失败", "已停止", "未执行"})
+RESULT_STATUS_WORDS = frozenset(
+    {"完成", "未完成", "失败", "已停止", "未执行", "待确认", "无剩余内容", "当前环境不支持"}
+)
+# 旧版结果行 / 旧存档里的状态词映射到当前显示（2026-12-05 统一用词）。
+_LEGACY_STATUS_WORDS = {"无剩余内容": "未完成", "当前环境不支持": "未执行"}
+_REASON_WORDS = frozenset({"失败", "已停止", "未执行", "未完成", "待确认"})
 _NOT_SUPPORTED_NOTE = "当前运行环境不提供此路线"
 _DURATION = re.compile(r"^(?:\d+分\d{2}秒|\d+秒)$")
 _CYCLES = re.compile(r"^\d+(?:/\d+)? 轮$")
@@ -266,10 +286,12 @@ def parse_result_line(line: str) -> ResultLine | None:
     tokens = [token.strip() for token in line.split(" · ") if token.strip()]
     if len(tokens) < 2 or tokens[1] not in RESULT_STATUS_WORDS:
         return None
-    label, status, rest = tokens[0], tokens[1], tokens[2:]
+    raw_status = tokens[1]
+    status = _LEGACY_STATUS_WORDS.get(raw_status, raw_status)
+    label, rest = tokens[0], tokens[2:]
     notes = [token for token in rest if token.startswith("收尾待确认")]
     rest = [token for token in rest if not token.startswith("收尾待确认")]
-    if status == "当前环境不支持":
+    if raw_status == "当前环境不支持":
         rest = [token for token in rest if token != _NOT_SUPPORTED_NOTE]
     # 失败、停止与未执行的原因排在最后（见 ``DailyReport._outcome_line`` 的拼接顺序），
     # 而「用时」也是这个位置 —— 靠形状区分：用时永远是「N秒 / N分NN秒」。

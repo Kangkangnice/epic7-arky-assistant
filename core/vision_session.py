@@ -339,7 +339,7 @@ class VisionSession:
         Repeated presence does not provide a single coordinate. Unmeasured,
         invalid or ambiguous single targets are UNKNOWN, never negative.
 
-        ``text_fallback`` is only set by an explicit TEXT declaration. It keeps
+        ``text_fallback`` is an explicit matching policy. It keeps
         the raw representation as the first and authoritative measurement; on
         PC, a finite raw near miss may be re-measured with the bounded text
         scales. White-mask anchors never switch representation.
@@ -604,9 +604,7 @@ def read_profile_atom(
         cardinality=atom.cardinality,
         # Variant groups distinguish near-identical renderings by their native
         # peak; a smooth retry would collapse every variant onto the primary.
-        text_fallback=(
-            atom.visual_kind is VisualKind.TEXT and not atom.alt_template_paths
-        ),
+        text_fallback=atom.text_fallback and not atom.alt_template_paths,
     )
 
 

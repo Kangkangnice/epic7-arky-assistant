@@ -117,7 +117,7 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.vision_session import NativeGroupReading, read_profile_group
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.pet_adoption import (
     COOLDOWN_ROW_COUNT,
@@ -128,6 +128,11 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.evidence.shop_purchase import (
+    ShopRow,
+    ShopRowLayout,
+    read_shop_row,
+)
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -176,6 +181,12 @@ _RESUMABLE_STATES = frozenset(
 )
 
 # 商店下滑手势（实机验证：一次 500px 就能从上半部滑到底）。
+SUPPLY_ROW = ShopRowLayout(
+    name=(1010, -23, 310, 48),
+    quota=(1480, 20, 84, 48),
+    price=(1600, -68, 112, 60),
+    currency=(1488, -37),
+)
 SHOP_SCROLL_START = (1400, 900)
 SHOP_SCROLL_END = (1400, 400)
 SHOP_SCROLL_DURATION_MS = 600
@@ -301,6 +312,15 @@ class PetAdoptionStateMachine:
         # 点了某行「购买」之后记下``(品类, 行 y)``。确认框那一帧靠它回答
         # 「这一单是不是本路线自己发起的」—— 不是我发起的就绝不动那颗绿按钮。
         self.pending_buy: Optional[tuple[str, int]] = None
+        # 2026-12-05：点绿「购买」只是**提交一次**。回店核对这一行确实变了
+        # （饲料配额 3/3→2/3，或玩具行进冷却）之后，才计入 ``bought_rows``。
+        self.receipt_buy: Optional[tuple[str, int]] = None
+        # 已提交购买的行（不管回执核对成没成立）：都不再点，防重复扣费一次花光额度。
+        self.submitted_rows: list[tuple[str, int]] = []
+        # 回执未明的行：不计入已买，收尾如实报。
+        self.unclear_rows: list[tuple[str, int]] = []
+        # 开框那一刻该行的像素指纹：回店后比对，变了才算「这一行真的变了」。
+        self.pending_quote: ShopRow | None = None
         self._confirmed_page = ""
 
     # ---- 视觉判据 ----
@@ -354,6 +374,12 @@ class PetAdoptionStateMachine:
             reference_size=self._REFERENCE_SIZE,
         )
 
+    def _verify_purchase_receipt(self, screen: np.ndarray) -> bool:
+        quote = self.pending_quote
+        if quote is None or self.observe_page(screen) is not PetAdoptionState.SHOP:
+            return False
+        return quote.debited(screen, read_shop_row(screen, quote.y, SUPPLY_ROW))
+
     # ---- 动作构造 ----
 
     def _action(
@@ -373,6 +399,7 @@ class PetAdoptionStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            irreversible=name == "confirm-purchase",
         )
 
     # ---- 各页决策 ----
@@ -503,14 +530,18 @@ class PetAdoptionStateMachine:
         if pick is not None:
             key, label, row_y, point = pick
             self.pending_buy = (key, row_y)
+            quote = read_shop_row(screen, row_y, SUPPLY_ROW)
+            if quote is None or quote.name != label or quote.quota[0] <= 0:
+                raise ShopScanUnconfirmed(f"「{label}」第 {row_y} 行商品报价或配额未确认")
+            self.pending_quote = quote
             return self._action(
                 "open-purchase",
                 point=point,
                 source_page=state_label(PetAdoptionState.SHOP),
                 target_pages=(state_label(PetAdoptionState.PURCHASE),),
                 reason=(
-                    f"「{label}」这一行可购买（{len(cooldowns)}/{COOLDOWN_ROW_COUNT} 行在冷却），"
-                    f"点该行的「购买」@ {point}"
+                    f"「{label}」报价 {quote.price}，同一行余量 {quote.quota[0]}，"
+                    f"点购买@{point}进入确认"
                 ),
             )
         self._finish(self._shop_done_reason(cooldowns, wanted))
@@ -545,6 +576,7 @@ class PetAdoptionStateMachine:
 
         height, width = screen.shape[:2]
         for key, label, atom in wanted:
+            expected_rows = 1 if key == "food" else 2
             evidence = self.templates.evidence.atom(atom)
             scan = scan_repeated_templates(
                 screen,
@@ -553,10 +585,12 @@ class PetAdoptionStateMachine:
                 region=evidence.region,
                 reference_size=self._REFERENCE_SIZE,
                 min_gap=SHOP_ROW_TOLERANCE,
-                max_matches=1 if key == "food" else 2,
+                max_matches=expected_rows,
             )
             if scan.rejection is not None:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")
+            if len(scan.matches) < expected_rows:
+                raise ShopScanUnconfirmed(f"宠物商店无法完整识别「{label}」的同类商品行")
             for name_match in scan.matches:
                 if any(
                     abs(name_match.center[1] - row.center[1]) < SHOP_ROW_TOLERANCE
@@ -565,8 +599,8 @@ class PetAdoptionStateMachine:
                     continue
                 if any(
                     kind == key
-                    and abs(name_match.center[1] - bought_y) < SHOP_ROW_TOLERANCE
-                    for kind, bought_y in self.bought_rows
+                    and abs(name_match.center[1] - handled_y) < SHOP_ROW_TOLERANCE
+                    for kind, handled_y in (*self.bought_rows, *self.submitted_rows)
                 ):
                     continue
                 point = (
@@ -582,21 +616,32 @@ class PetAdoptionStateMachine:
         """购买确认框：先确认这一单是自己发起的，再点右下绿色「购买」。"""
 
         if self.pending_buy is None:
-            raise UnrecognizedScreen(
+            raise ShopScanUnconfirmed(
                 "屏幕上出现了「购买商品」确认框，但本轮并没有发起购买"
                 "（多半是上次中断留下的）；确认与取消都不点，安全停止留证"
             )
         buy = self._required(screen, "confirm_buy")
-        key, row_y = self.pending_buy
+        key, _row_y = self.pending_buy
         label = "一般饲料" if key == "food" else "宠物玩具"
-        self.bought_rows.append((key, row_y))
-        self.pending_buy = None
+        quote = self.pending_quote
+        redesigned = buy.center[1] > 860
+        if quote is None or not quote.authorizes(
+            screen,
+            name=(955, 495 if redesigned else 550, 300, 52),
+            price=(982, 912, 140, 53) if redesigned else (968, 791, 140, 53),
+            currency=(922, 938) if redesigned else (942, 816),
+            quantity=(894, 658, 134, 85) if redesigned else None,
+        ):
+            raise ShopScanUnconfirmed(f"「{label}」确认框与同行商品、货币、价格或授权数量不一致")
         return self._action(
             "confirm-purchase",
             point=buy.center,
             source_page=state_label(PetAdoptionState.PURCHASE),
             target_pages=(state_label(PetAdoptionState.SHOP),),
-            reason=f"确认框里点绿色「购买」@ {buy.center}，购入「{label}」1 件",
+            reason=(
+                f"确认框里点绿色「购买」@ {buy.center}，提交购入「{label}」1 件"
+                "（回店核对配额变化后才计入已买）"
+            ),
         )
 
     def _shop_done_reason(
@@ -611,8 +656,15 @@ class PetAdoptionStateMachine:
             if toys:
                 parts.append(f"宠物玩具 {toys} 件")
             tail = f"本轮已购入 {'、'.join(parts)}（同一行一轮只买一次）"
+            if self.unclear_rows:
+                tail += f"；另有 {len(self.unclear_rows)} 笔回执未明（未计入）"
+        elif self.unclear_rows:
+            tail = (
+                f"{len(self.unclear_rows)} 笔购买已提交但回执未明"
+                "（配额变化没核对到，未计入已买，需人工核对）"
+            )
         elif not wanted:
-            tail = "饲料与玩具购入均未开启，本轮只确认状态、不购买"
+            tail = "用品未开启购买（饲料与玩具购入均未开启，本轮只确认状态）"
         else:
             tail = f"{'、'.join(label for _key, label, _atom in wanted)}本轮无可购买项"
         return (
@@ -669,6 +721,12 @@ class PetAdoptionStateMachine:
             # 同一个 list 上，不拷贝就等于试算把"已购买"提前记上，真跑时反而不买了。
             list(self.bought_rows),
             self.pending_buy,
+            # 2026-12-05 回执核对也是业务进度：试算后要原样还回去，否则试算那一帧
+            # 会把回执核销掉、真动作执行时反而漏记或误记。
+            self.receipt_buy,
+            list(self.submitted_rows),
+            list(self.unclear_rows),
+            self.pending_quote,
         )
         try:
             action = self.next_action(screen)
@@ -683,6 +741,10 @@ class PetAdoptionStateMachine:
                 self._confirmed_page,
                 self.bought_rows,
                 self.pending_buy,
+                self.receipt_buy,
+                self.submitted_rows,
+                self.unclear_rows,
+                self.pending_quote,
             ) = snapshot
 
 
@@ -714,6 +776,7 @@ class PetAdoptionRunner(ModeRunnerBase):
 
     _MODE_LABEL = "宠物领养"
     _REQUIRE_TRANSITION_CONTRACT = True
+    _SHOP_PURCHASE_ACTIONS = frozenset({"open-purchase", "confirm-purchase"})
     _TIMEOUT_SECONDS = {
         PetAdoptionState.HOUSE: 45,
         PetAdoptionState.ADOPT_POPUP: 45,
@@ -781,6 +844,23 @@ class PetAdoptionRunner(ModeRunnerBase):
 
         主循环的动作通道只有点击；状态机里做滑动会被 ``preview`` 每帧重放。
         """
+        if action.name == "confirm-purchase":
+            purchase = self.machine.pending_buy
+            quote = self.machine.pending_quote
+            assert purchase is not None and quote is not None
+            self.machine.pending_buy = None
+            self.machine.receipt_buy = purchase
+            self.machine.submitted_rows.append(purchase)
+            try:
+                self._wait_for_shop_receipt(
+                    self.machine._verify_purchase_receipt, f"{quote.name}（{quote.price}）", quote.quota,
+                )
+            except PurchaseReceiptUnclear:
+                self.machine.unclear_rows.append(purchase)
+                raise
+            self.machine.bought_rows.append(purchase)
+            self.machine.receipt_buy = None
+            self.machine.pending_quote = None
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,

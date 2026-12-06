@@ -40,7 +40,7 @@ from auto_game_unified.core.countdown import (
     remaining_text,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
-from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
@@ -117,14 +117,17 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
 
 # 结果卡与通知使用的状态词。采用说明式短词，不使用口语或内部术语。
 # **不复用 summary_line 里的 ✓ / ✗**：那一行是给进度条与会话存档的紧凑记号，
-# 结果卡需要区分正常完成、失败、手动中断与跳过。
+# 结果卡需要区分正常完成、未完成、失败、手动中断与跳过。
+# ⚠️ ``resource`` 的显示词由 ``DailyOutcome.display_word()`` 定：自然终点写「完成」，
+# 资源限制写「未完成」。这里留「未完成」是资源退出的默认口径，不是最终文案。
 STATUS_WORDS: dict[str, str] = {
     "completed": "完成",
-    "resource": "无剩余内容",
+    "resource": "未完成",
     "failed": "失败",
+    "awaiting_confirmation": "待确认",
     "stopped": "已停止",
     "skipped": "未执行",
-    "not_supported": "当前环境不支持",
+    "not_supported": "未执行",
 }
 
 
@@ -139,7 +142,7 @@ class DailyOutcome:
 
     mode: str
     label: str
-    status: str  # "completed" | "resource" | "failed" | "stopped" | "skipped" | "not_supported"
+    status: str  # See STATUS_WORDS.
     detail: str = ""
     cycles: int | None = None
     target_cycles: int | None = None
@@ -147,12 +150,46 @@ class DailyOutcome:
     outcome_summary: str | None = None
     note: str | None = None
     closeout_warning: str | None = None
+    # 资源退出的可信业务事实（来自 Runner/RunResult）：自然终点还是资源限制、
+    # 缺的是什么。显示词只看这两个字段与轮次，不解析日志中文。
+    natural_end: bool = False
+    resource_reason: str | None = None
 
     def progress_line(self) -> str:
-        status = self.status
-        if self.closeout_warning and status in {"completed", "resource"}:
+        status = "completed" if self.is_natural_end() else self.status
+        if status == "awaiting_confirmation":
+            status = "purchase_pending"
+        elif self.closeout_warning and status in {"completed", "resource"}:
             status = "awaiting_confirmation"
         return f"每日任务进度：{self.mode} {status}"
+
+    def reached_target(self) -> bool:
+        """计划轮次已兑现（世界首领这种状态机计数恒 0 的路线另报实际场次）。"""
+
+        return (
+            self.cycles is not None
+            and self.target_cycles is not None
+            and self.cycles >= self.target_cycles
+        )
+
+    def is_natural_end(self) -> bool:
+        """结局是否是「已兑现目标或证实自然终点」。
+
+        ``resource`` 只有两种可信来源：runner 明确标记的自然终点（次数/内容已到底），
+        或轮次已经达到计划。**缺证据的资源退出不升级为完成**（显示「未完成」，
+        限制原因留在明细）。
+        """
+
+        return self.status == "completed" or (
+            self.status == "resource" and (self.natural_end or self.reached_target())
+        )
+
+    def display_word(self) -> str:
+        """结果卡/通知里这一条的状态词。"""
+
+        if self.status == "resource":
+            return "完成" if self.is_natural_end() else "未完成"
+        return STATUS_WORDS.get(self.status, "状态不明")
 
     @property
     def ok(self) -> bool:
@@ -251,7 +288,20 @@ class DailyReport:
 
     @property
     def any_failed(self) -> bool:
-        return any(not outcome.ok for outcome in self.outcomes)
+        # 回执待确认仍会中止整轮，失败统计保留给已知失败。
+        return any(
+            not outcome.ok and outcome.status != "awaiting_confirmation"
+            for outcome in self.outcomes
+        )
+
+    @property
+    def any_incomplete(self) -> bool:
+        """有路线已证明「资源/业务限制、目标还差一部分」。不算失败，但不能说完成。"""
+
+        return any(
+            outcome.status == "resource" and not outcome.is_natural_end()
+            for outcome in self.outcomes
+        )
 
     def summary_line(self) -> str:
         """一行给日志/通知用的汇总，例：``世界首领战 ✓ / 骑士团捐赠 ✗ / 竞技场 ✓``。
@@ -260,20 +310,30 @@ class DailyReport:
         2026-10-24 月光剧场连续失败三次，日志里全是 ``月光剧场 ✗``，真因
         （静默异常 / 收尾失败）一个字都看不到，只能靠翻子进程日志猜。
         ``detail`` 早就记下来了，只是没打出来。
+
+        资源退出不再统一打 ``✓(无剩余内容)``：自然终点写 ``✓``（桌面按成功记），
+        已证明的资源限制写 ``—(未完成)``（桌面按未完成记）。旧日志里的
+        ``(无剩余内容)`` 仍由 ``desktop.run_progress`` 兼容读取。
         """
         marks = {
             "completed": "✓",
-            "resource": "✓(无剩余内容)",
             "failed": "✗",
+            "awaiting_confirmation": "—(待确认)",
             "stopped": "—(已停止)",
             "skipped": "—",
             "not_supported": "—(当前环境不支持)",
         }
         parts = []
         for outcome in self.outcomes:
-            text = f"{outcome.label} {marks.get(outcome.status, '?')}"
+            if outcome.status == "resource":
+                mark = "✓" if outcome.is_natural_end() else "—(未完成)"
+                text = f"{outcome.label} {mark}"
+            else:
+                text = f"{outcome.label} {marks.get(outcome.status, '?')}"
             if outcome.status == "failed" and outcome.detail:
                 text += f"[{_short_failure(outcome.detail)}]"
+            if outcome.status == "resource" and not outcome.is_natural_end() and outcome.resource_reason:
+                text += f"[{_short_failure(outcome.resource_reason)}]"
             if outcome.closeout_warning:
                 text += "[收尾待确认]"
             parts.append(text)
@@ -283,19 +343,21 @@ class DailyReport:
         return line
 
     def _headline(self) -> str:
-        """总账：本轮任务数、各类结论的条数与整轮耗时。"""
+        """总账：本轮任务数、各类结论的条数与整轮耗时。
+
+        按**显示词**计数（完成 / 未完成 / 失败 / 已停止 / 未执行），不再单列
+        「无剩余内容」：自然终点已并入完成，资源限制进未完成，总数与逐条明细一致。
+        """
+        words = ("完成", "未完成", "失败", "已停止", "未执行", "待确认")
+        counts = {word: 0 for word in words}
+        for outcome in self.outcomes:
+            word = outcome.display_word()
+            if word in counts:
+                counts[word] += 1
         parts = [f"任务 {len(self.outcomes)} 项"]
-        for status, word in (
-            ("completed", "完成"),
-            ("resource", "无剩余内容"),
-            ("failed", "失败"),
-            ("stopped", "已停止"),
-            ("not_supported", "环境不支持"),
-            ("skipped", "未执行"),
-        ):
-            count = sum(1 for outcome in self.outcomes if outcome.status == status)
-            if count:
-                parts.append(f"{word} {count} 项")
+        for word in words:
+            if counts[word]:
+                parts.append(f"{word} {counts[word]} 项")
         pending_closeouts = sum(bool(outcome.closeout_warning) for outcome in self.outcomes)
         if pending_closeouts:
             parts.append(f"收尾待确认 {pending_closeouts} 项")
@@ -304,7 +366,7 @@ class DailyReport:
 
     def _outcome_line(self, outcome: DailyOutcome) -> str:
         """一条明细：做了什么、做了多少、用了多久、为什么没做成。"""
-        parts = [outcome.label, STATUS_WORDS.get(outcome.status, "状态不明")]
+        parts = [outcome.label, outcome.display_word()]
         if outcome.cycles is not None:
             if outcome.target_cycles is not None:
                 parts.append(f"{outcome.cycles}/{outcome.target_cycles} 轮")
@@ -318,7 +380,11 @@ class DailyReport:
             parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
         if outcome.elapsed_seconds is not None:
             parts.append(_format_duration(outcome.elapsed_seconds))
-        if outcome.status in {"failed", "skipped", "stopped"} and outcome.detail:
+        if outcome.resource_reason and outcome.resource_reason not in (
+            outcome.note or ""
+        ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
+            parts.append(_human_reason(outcome.resource_reason))
+        if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
             parts.append(_human_reason(outcome.detail))
         if outcome.status == "not_supported":
             parts.append("当前运行环境不提供此路线")
@@ -346,7 +412,7 @@ class DailyReport:
         lines = self._account_lines()
         lines.append(self._headline())
         for outcome in self.outcomes:
-            parts = [outcome.label, STATUS_WORDS.get(outcome.status, "状态不明")]
+            parts = [outcome.label, outcome.display_word()]
             if outcome.cycles is not None:
                 if outcome.target_cycles is not None:
                     parts.append(f"{outcome.cycles}/{outcome.target_cycles}轮")
@@ -356,9 +422,13 @@ class DailyReport:
                 parts.append(outcome.outcome_summary)
             if outcome.note:
                 parts.append(outcome.note)
+            if outcome.resource_reason and outcome.resource_reason not in (
+                outcome.note or ""
+            ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
+                parts.append(_human_reason(outcome.resource_reason))
             if outcome.closeout_warning:
                 parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
-            if outcome.status in {"failed", "skipped", "stopped"} and outcome.detail:
+            if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
                 parts.append(_human_reason(outcome.detail))
             lines.append(" ".join(parts))
         if self.aborted_reason:
@@ -575,21 +645,22 @@ def run_daily_tasks(
                 )
             )
             break
-        except (PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed) as error:
+        except (PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
             # 保留购买对账现场或无法确认关闭点的前景弹窗。
+            purchase_pending = isinstance(error, PurchaseReceiptUnclear)
             detail = f"{type(error).__name__}: {error}"
             record(
                 DailyOutcome(
                     mode=mode,
                     label=label,
-                    status="failed",
+                    status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=detail,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
             reason = (
                 "购买回执未明，保留对账现场，整轮到此为止"
-                if isinstance(error, PurchaseReceiptUnclear)
+                if purchase_pending
                 else str(error)
             )
             report.aborted_reason = f"{label} {reason}"
@@ -611,6 +682,7 @@ def run_daily_tasks(
         summary = getattr(result, "outcome_summary", None)
         note = getattr(result, "note", None)
         closeout_warning = getattr(result, "closeout_warning", None)
+        resource_reason = getattr(result, "resource_reason", None)
         record(
             DailyOutcome(
                 mode=mode,
@@ -626,6 +698,10 @@ def run_daily_tasks(
                 outcome_summary=summary if isinstance(summary, str) and summary else None,
                 note=note if isinstance(note, str) and note else None,
                 closeout_warning=closeout_warning if isinstance(closeout_warning, str) else None,
+                natural_end=bool(getattr(result, "natural_end", False)),
+                resource_reason=(
+                    resource_reason if isinstance(resource_reason, str) and resource_reason else None
+                ),
             )
         )
         if getattr(result, "stopped_during_closeout", False) is True:

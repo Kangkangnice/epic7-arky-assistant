@@ -5,7 +5,9 @@ import pytest
 from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_session import (
     Anchor, RepresentationRule, ViewportProfile, VisionSession, VisualKind, calibrate,
+    read_profile_atom,
 )
+from auto_game_unified.core.visual_evidence import AtomEvidence
 
 
 def _scene(scale=1.0):
@@ -51,6 +53,26 @@ def test_unknown_category_and_uncalibrated_are_not_automatically_enabled():
     assert VisionSession().observe(screen, anchors[0], VisualKind.TEXT).rejection == "category_not_approved"
     session = VisionSession(approved_kinds=frozenset({VisualKind.TEXT}))
     assert session.observe(screen, anchors[0], VisualKind.TEXT).rejection == "uncalibrated"
+
+
+@pytest.mark.parametrize(("kind", "allowed", "variants", "expected"), [
+    (VisualKind.TEXT, False, (), False),
+    (VisualKind.COMPOSITE, True, (), True),
+    (VisualKind.COMPOSITE, True, ("variant.png",), False),
+])
+def test_profile_text_retry_requires_its_own_policy(monkeypatch, kind, allowed, variants, expected):
+    screen, (anchor, _) = _scene()
+    atom = AtomEvidence(
+        "button", "button.png", anchor.region, anchor.threshold,
+        visual_kind=kind, text_fallback=allowed, alt_template_paths=variants,
+    )
+
+    def read_native(self, *args, cardinality, text_fallback):
+        assert cardinality == "single"
+        assert text_fallback is expected
+
+    monkeypatch.setattr(VisionSession, "read_native_atom", read_native)
+    read_profile_atom(screen, atom, anchor.template)
 
 
 def test_calibrated_icon_candidate_preserves_threshold():

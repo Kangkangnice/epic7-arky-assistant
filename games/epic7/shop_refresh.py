@@ -687,6 +687,7 @@ class ShopRefreshRunner:
             observation = self.observer.observe(screen)
             if observation.page is ShopPage.GOLD_SHORTAGE:
                 self.resource_exhausted = True
+                self.resource_reason = "金币不足"
                 self.machine.stop("金币不足")
                 self.runtime.log("模式=刷书签 停止=金币不足")
                 return
@@ -851,6 +852,7 @@ class ShopRefreshRunner:
             popup_exited = True
             if observation.page is ShopPage.SKYSTONE_SHORTAGE:
                 self.resource_exhausted = True
+                self.resource_reason = "钻石不足"
                 self.machine.stop("钻石不足")
                 self.runtime.log("模式=刷书签 停止=钻石不足")
                 return

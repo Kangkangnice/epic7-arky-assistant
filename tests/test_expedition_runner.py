@@ -1,13 +1,15 @@
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
+import pytest
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.expedition import (
     ExpeditionAction,
     ExpeditionRunner,
@@ -17,6 +19,8 @@ from auto_game_unified.games.epic7.expedition import (
     build_expedition_templates,
 )
 
+
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -417,3 +421,92 @@ class ExpeditionRunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_conflict_interrupts_action_stability():
+    clock = Clock()
+    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    machine = ActionMachine()
+    preview_action = machine.preview
+    captures = 0
+    clicks = []
+
+    def capture():
+        nonlocal captures
+        captures += 1
+        return frame
+
+    def preview(screen):
+        if captures == 2:
+            raise SceneEvidenceUnconfirmed("证据冲突")
+        return preview_action(screen)
+
+    machine.preview = preview
+    runtime = Runtime(capture, lambda point: clicks.append((captures, point)))
+    runner = ExpeditionRunner(machine, runtime, sleep=clock.sleep, now=clock.now)
+
+    assert runner.run(max_cycles=1) == 1
+    assert clicks == [(4, (10, 20))]
+
+
+def test_action_interrupts_conflict_stability():
+    clock = Clock()
+    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    machine = ActionMachine()
+    preview_action = machine.preview
+    captures = 0
+    clicks = []
+
+    def capture():
+        nonlocal captures
+        captures += 1
+        return frame
+
+    def preview(screen):
+        if captures in (1, 3):
+            raise SceneEvidenceUnconfirmed("证据冲突")
+        return preview_action(screen)
+
+    machine.preview = preview
+    runtime = Runtime(capture, lambda point: clicks.append((captures, point)))
+    runner = ExpeditionRunner(machine, runtime, sleep=clock.sleep, now=clock.now)
+
+    assert runner.run(max_cycles=1) == 1
+    assert clicks == [(5, (10, 20))]
+
+
+@pytest.mark.parametrize("conflicting", [True, False])
+def test_alternating_previews_respect_phase_deadline(conflicting):
+    clock = Clock()
+    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    machine = ActionMachine()
+    machine.state = ExpeditionState.DIFFICULTY
+    preview_action = machine.preview
+    captures = 0
+    clicks = []
+
+    def capture():
+        nonlocal captures
+        captures += 1
+        if captures == 9:
+            pytest.fail("等待超过阶段时限")
+        return frame
+
+    def preview(screen):
+        if conflicting:
+            if captures % 2:
+                raise SceneEvidenceUnconfirmed("证据冲突")
+            raise UnrecognizedScreen("确认锚点缺失")
+        action, state = preview_action(screen)
+        return replace(action, name=f"confirm-difficulty-{2 + captures % 2}"), state
+
+    machine.preview = preview
+    runtime = Runtime(capture, clicks.append)
+    runner = ExpeditionRunner(
+        machine, runtime, sleep=clock.sleep, now=clock.now, poll_seconds=10,
+    )
+
+    with pytest.raises(SceneEvidenceUnconfirmed, match="超时未推进"):
+        runner.run(max_cycles=1)
+
+    assert not clicks

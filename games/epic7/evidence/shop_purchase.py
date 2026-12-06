@@ -1,0 +1,168 @@
+"""Same-row quote and quota evidence for Epic Seven merchant purchases."""
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+import re
+
+import cv2
+import numpy as np
+
+from auto_game_unified.core.matcher import best_match
+from auto_game_unified.games.epic7.community_numbers import load_digit_glyphs, read_digits, read_pair
+from auto_game_unified.games.epic7.shared_text import _read_region
+
+Box = tuple[int, int, int, int]
+_QUOTA = re.compile(r"([0-9])/([1-9])")
+_PRICE = re.compile(r"(?:[1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]*)")
+
+
+def _patch(screen: np.ndarray, box: Box) -> np.ndarray:
+    x, y, w, h = box
+    if x < 0 or y < 0 or x + w > screen.shape[1] or y + h > screen.shape[0]:
+        return screen[:0, :0]
+    return screen[y:y + h, x:x + w]
+
+
+def read_shop_text(screen: np.ndarray, box: Box) -> str | None:
+    patch = _patch(screen, box)
+    if not patch.size:
+        return None
+    try:
+        lines = _read_region(patch.tobytes(), patch.shape)
+    except (RuntimeError, ValueError, OSError, cv2.error):
+        return None
+    if len(lines) != 1:
+        return None
+    value, score, _ = lines[0]
+    return value if score >= 0.62 else None
+
+
+@lru_cache(maxsize=1)
+def _digit_glyphs() -> dict[int, np.ndarray]:
+    templates = Path(__file__).resolve().parents[1] / "templates" / "community"
+    try:
+        return load_digit_glyphs(templates)
+    except (OSError, ValueError):
+        return {}
+
+
+def _price(screen: np.ndarray, box: Box) -> int | None:
+    value = read_shop_text(screen, box)
+    if value is not None:
+        return int(value.replace(",", "")) if _PRICE.fullmatch(value) else None
+    if not _patch(screen, box).size:
+        return None
+    # The bundled OCR detector misses the isolated one-digit pet toy price.
+    # Its small glyph is measured in the full price ROI, not a suffix crop.
+    measured = read_digits(screen, box, _digit_glyphs(), light_on_dark=True)
+    return measured.value if isinstance(measured.value, int) and 1 <= measured.value <= 9 else None
+
+
+def _quota(screen: np.ndarray, box: Box) -> tuple[int, int] | None:
+    if not _patch(screen, box).size:
+        return None
+    match = _QUOTA.fullmatch(read_shop_text(screen, box) or "")
+    text = (int(match[1]), int(match[2])) if match is not None else None
+    measured = read_pair(screen, box, _digit_glyphs(), light_on_dark=True)
+    visual = measured.value if isinstance(measured.value, tuple) else None
+    if text is not None and visual is not None and text != visual:
+        return None
+    return text or visual
+
+
+@dataclass(frozen=True)
+class ShopRowLayout:
+    name: Box
+    quota: Box
+    price: Box
+    currency: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class ShopRow:
+    name: str
+    price: int
+    currency: np.ndarray
+    quota: tuple[int, int]
+    y: int
+    neighbors: tuple[tuple[Box, np.ndarray], ...]
+
+    def authorizes(
+        self, screen: np.ndarray, *, name: Box, price: Box,
+        currency: tuple[int, int], quantity: Box | None = None,
+    ) -> bool:
+        if quantity is not None:
+            selected = read_shop_text(screen, quantity)
+            if selected is None or not re.fullmatch(r"1/[1-9]", selected):
+                return False
+        return (
+            read_shop_text(screen, name) == self.name
+            and _price(screen, price) == self.price
+            and _same_currency(screen, currency, self.currency)
+        )
+
+    def debited(self, screen: np.ndarray, after: "ShopRow | None") -> bool:
+        if after is None or self.y != after.y:
+            return False
+        # A repeated name and quote can appear at the same screen position
+        # after scrolling. Bind the position to a neighboring stationary row.
+        stable_neighbor = any(
+            _correlation(_patch(screen, box), before) >= 0.85
+            for box, before in self.neighbors
+        )
+        remaining, limit = self.quota
+        return (
+            stable_neighbor
+            and self.name == after.name
+            and self.price == after.price
+            and _correlation(after.currency, self.currency) >= 0.85
+            and after.quota == (remaining - 1, limit)
+        )
+
+
+def _same_currency(
+    screen: np.ndarray, center: tuple[int, int], before: np.ndarray,
+) -> bool:
+    x, y = center
+    return _correlation(_patch(screen, (x - 24, y - 24, 48, 48)), before) >= 0.85
+
+
+def _correlation(region: np.ndarray, template: np.ndarray) -> float:
+    if not region.size or not template.size:
+        return 0.0
+    return best_match(region, template)[0]
+
+
+def read_shop_row(screen: np.ndarray, y: int, layout: ShopRowLayout) -> ShopRow | None:
+    def at_row(box: Box) -> Box:
+        return (box[0], y + box[1], box[2], box[3])
+
+    quota = _quota(screen, at_row(layout.quota))
+    if quota is None:
+        return None
+    remaining, limit = quota
+    if remaining > limit or limit <= 0:
+        return None
+    name = read_shop_text(screen, at_row(layout.name))
+    price = _price(screen, at_row(layout.price))
+    x, dy = layout.currency
+    # Centrally crop the icon so the colored button background cannot supply the match.
+    currency = _patch(screen, (x - 14, y + dy - 14, 28, 28))
+    if not name or price is None or not currency.size or currency.std() < 20:
+        return None
+    neighbors = []
+    for anchor in (at_row(layout.name), (x - 14, y + dy - 14, 28, 28)):
+        left, top, width, height = anchor
+        selected = _patch(screen, anchor)
+        for distance in (-217, 217):
+            box = (left, top + distance, width, height)
+            neighbor = _patch(screen, box)
+            if (
+                box[1] >= 154 and neighbor.size and neighbor.std() >= 15
+                and _correlation(neighbor, selected) < 0.85
+            ):
+                neighbors.append((box, neighbor.copy()))
+    if not neighbors:
+        return None
+    return ShopRow(name, price, currency.copy(), (remaining, limit), y, tuple(neighbors))

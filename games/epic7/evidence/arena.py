@@ -170,6 +170,11 @@ _VISUAL_KINDS = {
 _TEXT_FALLBACK_ATOMS = frozenset({
     "battle_start", "challenge", "confirm", "purchase_title", "purchase_cancel",
     "refresh_title", "refresh_free", "refresh_confirm", "weekly_reward_title",
+    # 2026-12-06 补齐：以下同属文字类锚点，迁移时漏登记，导致 PC 上只剩原样判据。
+    # 段位与结算三颗（rank_confirm / result_rating / result_victory / result_defeat）
+    # 与友情点购票（no_ticket / ticket_purchase_button）、快速战斗按钮属同一类文字。
+    "rank_confirm", "no_ticket", "ticket_purchase_button", "quick_battle_button",
+    "result_rating", "result_victory", "result_defeat",
 })
 
 

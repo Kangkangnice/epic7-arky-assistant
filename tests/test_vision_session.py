@@ -438,3 +438,75 @@ def test_incomplete_fallback_measurement_cannot_authorize_another_candidate(monk
     result = session.observe(screen, anchors[0], VisualKind.ICON)
     assert result.rejection == "incomplete_measurement"
     assert result.candidate is None
+
+
+# ---- 文字锚点必须显式登记共享兜底：只减不增的例外名单 -------------------
+#
+# 2026-12-05 把「文字类自动走低通兜底」改成逐锚点显式登记，迁移时多条路线整条漏掉，
+# 结果是 PC 上只剩原样匹配：主线「进行任务」原样 0.757（阈 0.80）整页失识、骑士团
+# 「获得奖励」0.78 停在弹窗上。这个用例守两件事：
+#   1. 任何文字类锚点都没有登记兜底 ⇒ 失败（新增锚点时最容易再漏）；
+#   2. 例外名单必须与代码现状一致 ⇒ 想偷偷删掉某条排除、或忘记写理由，都会红。
+_TEXT_FALLBACK_EXCEPTIONS = {
+    # 理由见各路线 evidence 模块里对应的注释，改动前必须先改这里。
+    "expedition": frozenset({"difficulty_confirm"}),
+    "knights_donation": frozenset({"reward_title"}),
+    "labyrinth_stone": frozenset({"select_team_button", "battle_start_button"}),
+    "achievement": frozenset({"page_title", "popup_close_effect"}),
+    # 队伍准备页与关卡入口页是同一颗金色按钮、只有文字不同（「进行任务」/「准备战斗」），
+    # 整片低通会让两者互相串页（实测 stage.png 的首个动作会变错），改走限区精确文字佐证。
+    "story": frozenset({"start_mission", "start_mission_updated"}),
+}
+
+
+def _text_atoms_of_each_route():
+    import importlib
+    import pkgutil
+    from pathlib import Path
+
+    from auto_game_unified.games.epic7.evidence import __path__ as evidence_path
+
+    templates = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates"
+    found = {}
+    for info in pkgutil.iter_modules(evidence_path):
+        if info.name.startswith("_"):
+            continue
+        module = importlib.import_module(
+            f"auto_game_unified.games.epic7.evidence.{info.name}"
+        )
+        for name, func in vars(module).items():
+            if not (name.startswith("build_") and callable(func) and name.endswith("evidence")):
+                continue
+            try:
+                profile = func(templates / info.name)
+            except Exception:  # noqa: BLE001 - 缺素材的路线不参与这条守则
+                continue
+            found[info.name] = {
+                key: atom for key, atom in profile.atoms.items()
+                if atom.visual_kind is VisualKind.TEXT
+            }
+    return found
+
+
+def test_every_text_anchor_declares_the_shared_fallback():
+    missing = {}
+    for route, atoms in _text_atoms_of_each_route().items():
+        allowed = _TEXT_FALLBACK_EXCEPTIONS.get(route, frozenset())
+        unregistered = {
+            key for key, atom in atoms.items()
+            if not atom.text_fallback and key not in allowed
+        }
+        if unregistered:
+            missing[route] = sorted(unregistered)
+    assert missing == {}, f"这些文字锚点没有登记共享兜底，也没有写例外理由：{missing}"
+
+
+def test_text_fallback_exceptions_are_still_real():
+    stale = {}
+    for route, keys in _TEXT_FALLBACK_EXCEPTIONS.items():
+        atoms = _text_atoms_of_each_route().get(route, {})
+        for key in keys:
+            atom = atoms.get(key)
+            if atom is None or atom.text_fallback:
+                stale.setdefault(route, []).append(key)
+    assert stale == {}, f"例外名单与代码现状不符（已登记或已不存在）：{stale}"

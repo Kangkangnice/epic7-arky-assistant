@@ -124,6 +124,24 @@ TITLE_LITERALS = {
     "stamina_popup": "行动力不足",
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+#
+# 这八颗在 12-05 把「文字类自动兜底」改成显式登记时整条路线被漏掉：同一批迁移里
+# 其他路线都写了名单，story 一个都没写，等于 PC 上只剩原样判据。后果是 12-06 主线
+# 在「队伍准备」页 0.757（阈 0.80）就整页失识——同样一帧走兜底是 0.891。
+#
+# 分类：页面标题（battle_guide_title）／按钮文字（start_mission、start_mission_updated、
+# skip_confirm、stamina_confirm）／弹窗与提示标题（battle_guide_dont_show、
+# complete、stamina_popup）。图标与队伍三件套等非文字锚点不在此列。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "battle_guide_title",
+    "battle_guide_dont_show",
+    "skip_confirm",
+    "complete",
+    "stamina_popup",
+    "stamina_confirm",
+})
+
 
 _VISUAL_KINDS = {
     "battle_guide_title": VisualKind.TEXT,
@@ -169,6 +187,7 @@ def build_story_evidence(template_dir: Path) -> EvidenceProfile:
             required=name not in _OPTIONAL_TEMPLATES,
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[name],
+            text_fallback=name in _TEXT_FALLBACK_ATOMS,
             title_literal=TITLE_LITERALS.get(name, ""),
         )
         for name in _TEMPLATE_NAMES

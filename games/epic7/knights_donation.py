@@ -404,6 +404,19 @@ class KnightsDonationStateMachine:
                 screen, template, atom.region, "获得奖励", atom.reference_size,
                 threshold=atom.threshold,
             )
+        # 2026-12-06：每周任务奖励是**另一句**正文（12-06 13:36 现场：点「领取」后
+        # 弹「获得奖励」，标题原样 0.78 差 0.02 不过阈，整页因此失识并停下）。
+        # `reward_title` 刻意不进文字兜底名单（低通会把「英雄传送奖励」等同款标题
+        # 一起抬过阈），所以这里按同一条「正文佐证」的路子补一句：正文精确读到
+        # 「完成骑士团每周任务，已发送下列奖励。」才认这颗标题。
+        if match is None and name == "reward_title" and find_exact_text(
+            screen, (300, 340, 1400, 200), "完成骑士团每周任务，已发送下列奖励。",
+            atom.reference_size,
+        ) is not None:
+            return confirm_text_template(
+                screen, template, atom.region, "获得奖励", atom.reference_size,
+                threshold=atom.threshold,
+            )
         return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:

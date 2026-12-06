@@ -301,6 +301,21 @@ _VISUAL_KINDS = {
     "sold_out_0_of_1_current": VisualKind.NUMERIC,
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+#
+# 这条路线在 12-05 的显式登记迁移里整条漏掉。它另有 `_observe_shared_shop` 的
+# 私有语义兜底（白掩膜形状 + 限区精确文字），所以实测 PC 上仍能认出商店页；
+# 但购买确认与刷新确认两页只靠这份名单，补回后才有第二层。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "shop_title",
+    "purchase_title",
+    "purchase_cancel",
+    "purchase_action",
+    "refresh_prompt",
+    "refresh_cancel",
+    "refresh_confirm",
+})
+
 
 def build_shop_refresh_evidence(template_root: Path) -> EvidenceProfile:
     atoms = {
@@ -311,6 +326,7 @@ def build_shop_refresh_evidence(template_root: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
             alt_template_paths=(
                 LOBBY_SHOP_ENTRY_ALT_TEMPLATES if key == "lobby_shop_entry" else ()
             ),

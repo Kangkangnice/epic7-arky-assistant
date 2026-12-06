@@ -172,6 +172,9 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "level_reward_title",
     "result_title",
     "support_reward_popup",
+    # 2026-12-06 补齐：队伍配置的自动按钮与体力不足弹窗标题同属文字类。
+    "team_config_auto",
+    "stamina_popup",
 })
 
 

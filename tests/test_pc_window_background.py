@@ -24,6 +24,7 @@ from auto_game_unified.core.pc_window import (
     _WM_LBUTTONDOWN,
     _WM_LBUTTONUP,
     _WM_MOUSEMOVE,
+    _CURSOR_RESTORE_DELAY,
 )
 from auto_game_unified import main as main_module
 
@@ -190,6 +191,51 @@ class BackgroundClickMessageTests(unittest.TestCase):
         self.assertEqual(
             self.game._user32.SetCursorPos.call_args_list[-1].args, (10, 20)
         )
+
+    def _trace_click(self, cursor=(640, 480)):
+        """把等待与消息调用按真实先后记进同一条时间线，用来断言顺序。"""
+        trace: list[tuple] = []
+
+        def fill_cursor(pointer):
+            point = ctypes.cast(pointer, ctypes.POINTER(wintypes.POINT)).contents
+            point.x, point.y = cursor
+            return 1
+
+        self.game._user32.GetCursorPos.side_effect = fill_cursor
+        self.game._user32.SetCursorPos.side_effect = (
+            lambda x, y: trace.append(("SetCursorPos", x, y))
+        )
+        self.game._user32.PostMessageW.side_effect = (
+            lambda _hwnd, msg, _wparam, _lparam: trace.append(("PostMessageW", msg))
+        )
+        self.game._sleep = lambda seconds: trace.append(("sleep", seconds))
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=self.rect),
+        ):
+            self.game._background_click((900, 1000 + LEGACY_TOP))
+        return trace
+
+    def test_restore_delay_waits_after_button_up_before_restoring_cursor(self):
+        """抬起后先等 0.12 秒，再把光标还给用户。"""
+        trace = self._trace_click(cursor=(10, 20))
+        up = trace.index(("PostMessageW", _WM_LBUTTONUP))
+        restore = trace.index(("SetCursorPos", 10, 20))
+        self.assertIn(("sleep", _CURSOR_RESTORE_DELAY), trace)
+        self.assertLess(up, trace.index(("sleep", _CURSOR_RESTORE_DELAY)))
+        self.assertLess(trace.index(("sleep", _CURSOR_RESTORE_DELAY)), restore)
+
+    def test_no_restore_delay_when_cursor_is_not_restored(self):
+        """用户没动鼠标时没有还原动作，也就不该多等这 0.12 秒。"""
+        # 光标仍在上一发的落点上 ⇒ _background_cursor_begin 返回 None。
+        self.game._cursor_anchor = (1000, 1200)
+        trace = self._trace_click(cursor=(1000, 1200))
+        self.assertEqual(
+            [entry[1] for entry in trace if entry[0] == "SetCursorPos"],
+            [1000],
+        )
+        self.assertNotIn(("sleep", _CURSOR_RESTORE_DELAY), trace)
 
 
 class InputModeConstantsTests(unittest.TestCase):

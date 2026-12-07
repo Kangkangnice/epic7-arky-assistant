@@ -1,9 +1,9 @@
-"""骑士团支援列表「读数字」判据（``knights_support_digits``）的回归测试。
+"""骑士团历史字模判据回归，以及生产 OCR 不依赖历史资产的装配检查。
 
 守四件事：
 
 1. **字模齐备且形状对上**：真模板目录里 0~5 六个都在、都是 18×24 二值；
-   缺一个必须**在加载时报错**（不能安静地退回「照旧点」）。
+   历史字模读取器缺一个必须在加载时报错；生产装配不依赖它。
 2. **真帧上读得对**：5 行实拍帧（含 2026-09-25 事故帧）的「持有 / 需求 / 结论」逐行对上。
 3. **认不出就说不知道**：非数字形状（实心色块）、空区域、字模缺失、非基准分辨率
    —— 四种情形都必须返回「不知道」，**绝不猜一个数字出来**。
@@ -74,22 +74,41 @@ class GlyphTemplateTests(unittest.TestCase):
                 # 二值：只有 0 与 255。
                 self.assertEqual({0, 255}, set(np.unique(glyph).tolist()))
 
-    def test_the_route_templates_carry_the_glyphs(self):
-        """判据真的**接在路线上了**：路线自己的模板构建器必须把 0~5 一起带上。
+    def test_production_route_does_not_require_historical_assets(self):
+        """双端 OCR 已替代旧字模与满额整串图；历史资产缺失不得阻塞生产装配。"""
+        import shutil
+        import tempfile
 
-        少了这条护栏，「材料不足就跳过」会安静地退化成「照旧点」—— 本项目最怕的
-        「判据没接上」那类失效（它不会让任何测试变红，只会让实跑照样中止）。
-        """
         from auto_game_unified.games.epic7.knights_donation import (
+            KnightsDonationStateMachine,
             build_knights_donation_templates,
         )
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from unittest.mock import patch
 
-        templates = build_knights_donation_templates(TEMPLATES)
-
-        self.assertEqual(set(REQUIRED_DIGITS), set(templates.digit_glyphs))
+        with tempfile.TemporaryDirectory() as raw:
+            assets = Path(raw) / "knights_donation"
+            shutil.copytree(
+                TEMPLATES, assets,
+                ignore=shutil.ignore_patterns("digits", "support_limit_full.png"),
+            )
+            self.assertFalse((assets / "digits").exists())
+            self.assertFalse((assets / "support_limit_full.png").exists())
+            for backend in ("emulator", "pc"):
+                with self.subTest(backend=backend):
+                    templates = build_knights_donation_templates(resolve_template_dir(assets, backend))
+                    subject = KnightsDonationStateMachine(templates)
+                    frame = screen("support_page_two_buttons")
+                    with patch(
+                        "auto_game_unified.games.epic7.knights_donation.read_row_numbers_ocr",
+                        return_value=RowNumbers(None, None),
+                    ) as read:
+                        self.assertIsNone(subject._row_numbers(frame, (1681, 569)).verdict)
+                        read.assert_called_once()
+                    self.assertIsNotNone(templates.evidence)
 
     def test_a_missing_glyph_file_fails_at_load_time(self):
-        """缺字模必须在**加载时**抛错：安静地退回「照旧点」正是要避免的那类失效。"""
+        """显式加载历史字模缺文件必须报错，不改变生产 OCR 契约。"""
         import tempfile
 
         with tempfile.TemporaryDirectory() as raw:

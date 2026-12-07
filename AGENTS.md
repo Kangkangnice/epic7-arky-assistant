@@ -22,7 +22,7 @@
 - 日志记录来源、动作、次数、转场、关键证据及真实结论；不得把未知写成成功。细则见 [安全矩阵](docs/SAFETY_MATRIX.md)、[路线契约](docs/ROUTE_CONTRACT.md)、[模板规范](docs/TEMPLATE_CAPTURE.md)。
 
 ## 4. 验证与交付
-- 按 [贡献指南](CONTRIBUTING.md) 选择测试：独立行为定向验证，共享或未登记的运行改动及版本标签按规定全量验证。可用 `python tools/check.py --plan --files <路径>` 预查范围。
+- 所有 Agent 和贡献者遵守[测试与回归规范](docs/decisions/0016-test-regression-policy.md)。日常定向验证，共享或未知影响交由 PR 的必需检查跑一次全量，发布复用同内容同环境的通过记录。启动或重跑全量前先核对已有记录和在途检查。可用 `python tools/check.py --plan --files <路径>` 预查范围。
 - 提交前确认最终改动已通过适用检查。已安装钩子可承担本地检查，不重复跑；无钩子或 API 提交不能假定已验证。禁止擅自绕过门禁；编译通过不等于测试通过。
 - 新增或替换 fixture / 模板图片按模板规范做暂存区无损压缩，不顺带改存量。
 - 交付说明改了什么、实际执行及通过的检查、未覆盖范围和风险。未完成实机闭环不得宣称稳定支持，放行依据见 [验收记录](docs/howto/route_acceptance.md)。

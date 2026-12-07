@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from auto_game_unified.tools import check
 
@@ -60,9 +61,13 @@ def main() -> int:
     print("[PR] pytest " + " ".join(targets), flush=True)
     if args.plan:
         return 0
-    return subprocess.run(
+    result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets], cwd=check.WORKSPACE
-    ).returncode
+    )
+    if picked is None and result.returncode == 0 and (output := os.environ.get("GITHUB_OUTPUT")):
+        with Path(output).open("a", encoding="utf-8") as file:
+            file.write("full=true\n")
+    return result.returncode
 
 
 if __name__ == "__main__":

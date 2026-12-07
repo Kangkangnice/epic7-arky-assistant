@@ -162,6 +162,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tools/check.py": ("check_gate",),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
+    "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。
     "games/epic7/pet_adoption.py": ("pet_adoption", "modes", "safety_fail_closed"),
@@ -428,6 +429,8 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def is_project_doc(path: str) -> bool:
+    if path in {"docs/images/app-preview.png", "docs/images/run-results.png"}:
+        return True
     return (
         path.endswith(".md")
         and ("/" not in path or path.startswith("docs/"))

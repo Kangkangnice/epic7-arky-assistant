@@ -1,7 +1,7 @@
 """Best-effort reporting on a terminal safety path; never perform game input here."""
 from typing import Any, Callable, ParamSpec
 
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear
 
 P = ParamSpec("P")
 
@@ -48,3 +48,29 @@ def interrupted_purchase(
         f"动作={action} 回执=待确认 阶段={stage} 原异常={detail} 处理=保留现场 诊断={diagnostic}",
     )
     return pending
+
+
+def remember_completed_cycles(error: BaseException, cycles: int) -> None:
+    """Attach measured progress without replacing the original exception type."""
+    if type(cycles) is int and cycles >= 0:
+        setattr(error, "_confirmed_completed_cycles", cycles)
+
+
+def interrupted_cycles(error: BaseException) -> int | None:
+    cycles = getattr(error, "_confirmed_completed_cycles", None)
+    return cycles if type(cycles) is int and cycles >= 0 else None
+
+
+class RecoveryStopped(ManualStop):
+    """A route failed first, then the user stopped its failure closeout."""
+
+    def __init__(self, stop: ManualStop, original: BaseException | None) -> None:
+        message = str(stop)
+        if original is not None:
+            message = f"{type(original).__name__}: {original}；异常收尾时用户手动停止"
+        super().__init__(message)
+        self.original = original
+        if original is not None:
+            cycles = interrupted_cycles(original)
+            if cycles is not None:
+                remember_completed_cycles(self, cycles)

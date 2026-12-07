@@ -659,6 +659,33 @@ def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
 
 
 
+@pytest.mark.parametrize("kind,status,code", [
+    ("failure", "失败", 1), ("pending", "待确认", 1), ("stop", "已停止", 130),
+])
+def test_single_interruption_reports_only_confirmed_cycles(monkeypatch, capsys, kind, status, code):
+    from auto_game_unified import main
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+    from auto_game_unified.core.safety_reporting import remember_completed_cycles
+    from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
+
+    error = {
+        "failure": RuntimeError("页面故障"),
+        "pending": PurchaseReceiptUnclear("回执未明"),
+        "stop": ManualStop("用户手动停止"),
+    }[kind]
+    remember_completed_cycles(error, 2)
+
+    def run_mode(**_kwargs):
+        raise error
+
+    monkeypatch.setattr(main, "run_mode", run_mode)
+    assert main.main(["--mode", "arena", "--max-cycles", "5"]) == code
+    _, details = extract_run_result(capsys.readouterr().out.splitlines())
+    rows, _, _ = parse_result_details(details)
+    assert rows[0].status == status
+    assert "2/5 轮" in rows[0].meta
+
+
 def test_unconfirmed_shop_scan_aborts_without_reporting_a_pending_purchase():
     from auto_game_unified.core.runtime import ShopScanUnconfirmed
 

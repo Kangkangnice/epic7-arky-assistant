@@ -402,6 +402,55 @@ class FailureReturnHomeTests(unittest.TestCase):
                 home_return = _run_mode_with_exception(mode=mode, raised=error)
                 home_return.assert_not_called()
 
+    def test_failure_recovery_stop_preserves_original_and_confirmed_cycles(self):
+        from auto_game_unified.core.safety_reporting import RecoveryStopped, interrupted_cycles
+        from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
+
+        spec = get_mode("arena")
+        original = RuntimeError("页面故障")
+        attempted = []
+
+        def fail_after_two(runner, *, max_cycles):
+            runner.machine.completed_cycles = 2
+            raise original
+
+        def run_mode(**kwargs):
+            attempted.append(kwargs["spec"].name)
+            return main_module.run_mode(**kwargs)
+
+        with (
+            mock.patch.object(main_module, "_build_runtime"),
+            mock.patch.object(main_module, "Epic7Navigator"),
+            mock.patch.object(main_module, "HomeReturn") as builder,
+            mock.patch.object(main_module, "_enter_mode"),
+            mock.patch.object(spec.runner_type, "run", fail_after_two),
+        ):
+            builder.return_value.side_effect = ManualStop("P")
+            report = run_daily_tasks(
+                selected=("arena", "sanctuary"), dry_run=False,
+                cycles_override={"arena": 5}, run_mode=run_mode,
+                inspect=lambda: self.fail("人工停止不得巡检"),
+            )
+
+        self.assertEqual(["arena"], attempted)
+        self.assertTrue(report.stopped_by_user)
+        self.assertEqual("failed", report.outcomes[0].status)
+        self.assertEqual(2, report.outcomes[0].cycles)
+        self.assertEqual(5, report.outcomes[0].target_cycles)
+        self.assertIn("页面故障", report.outcomes[0].detail)
+        self.assertIn("2/5 轮", report.result_lines()[1])
+        self.assertEqual(2, interrupted_cycles(original))
+        builder.return_value.assert_called_once_with()
+
+        runtime = mock.Mock()
+        runtime.log.side_effect = OSError("disk full")
+        with self.assertRaises(RecoveryStopped) as caught:
+            main_module._try_return_home_after_failure(
+                mock.Mock(side_effect=ManualStop("P")), runtime, mode="arena", cause=original,
+            )
+        self.assertIs(original, caught.exception.__cause__)
+        self.assertEqual(2, interrupted_cycles(caught.exception))
+
     def test_every_route_goes_home_after_a_failure(self):
         """**没有例外路线**：2026-09-26 起白名单整表删除，10 条路线一律回家。
 

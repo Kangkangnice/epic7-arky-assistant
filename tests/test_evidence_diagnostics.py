@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
+from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
@@ -19,8 +20,8 @@ from auto_game_unified.games.epic7.evidence.common import (
 def _profile(tmp_path: Path) -> EvidenceProfile:
     template = np.arange(100, dtype=np.uint8).reshape(10, 10)
     template_rgb = np.repeat(template[:, :, None], 3, axis=2)
-    cv2.imwrite(
-        str(tmp_path / "anchor.png"),
+    imwrite(
+        tmp_path / "anchor.png",
         cv2.cvtColor(template_rgb, cv2.COLOR_RGB2BGR),
     )
     return EvidenceProfile(
@@ -92,8 +93,8 @@ def test_inspect_profile_honours_the_atom_match_mode(tmp_path: Path):
     rng = np.random.default_rng(4)
     template = rng.integers(110, 190, (6, 6, 3), dtype=np.uint8)
     template[2:4, 2:4] = 255
-    cv2.imwrite(
-        str(tmp_path / "icon.png"),
+    imwrite(
+        tmp_path / "icon.png",
         cv2.cvtColor(template, cv2.COLOR_RGB2BGR),
     )
     screen = rng.integers(0, 80, (20, 20, 3), dtype=np.uint8)
@@ -230,7 +231,7 @@ def test_diagnostics_measures_alternate_and_missing_optional_exclusion(tmp_path)
     primary = rng.integers(0, 256, (10, 10, 3), dtype=np.uint8)
     alternate = rng.integers(0, 256, (10, 10, 3), dtype=np.uint8)
     for name, image in (("primary.png", primary), ("alternate.png", alternate)):
-        cv2.imwrite(str(tmp_path / name), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+        imwrite(tmp_path / name, cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
     screen = np.zeros((40, 40, 3), dtype=np.uint8)
     screen[10:20, 10:20] = alternate
     page = PageEvidence("page", required=("anchor",), forbidden=("modal",))

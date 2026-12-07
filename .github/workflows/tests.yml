@@ -68,12 +68,16 @@ jobs:
       # 治理门禁单独成一步：本机可以用 --no-verify 跳钩子，但这一步在干净检出上跑，
       # 跳不过去。失败时一眼就能看出是「文档治理」而不是「业务测试」坏了。
       # 这里同时就是「干净检出一致性」检查：本机被 .gitignore 忽略的临时文件不在场。
+      # 末尾那条是图片/文本文件接口的静态护栏：中文路径下的静默失败在英文检出上看
+      # 不出来，只能靠 AST 约束（约 5 秒），所以放在每次 PR 都跑的这一档。
       - name: Governance gate (docs / isolation / packaging)
         working-directory: ${{ github.workspace }}
         run: |
           python -m pytest -q auto_game_unified/tests/test_status_doc.py auto_game_unified/tests/test_docs_index.py auto_game_unified/tests/test_doc_review.py auto_game_unified/tests/test_new_decision.py auto_game_unified/tests/test_governance_selfcheck.py auto_game_unified/tests/test_core_dependencies.py auto_game_unified/tests/test_route_acceptance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q auto_game_unified/tests/test_unicode_path_guard.py
 
       - name: Flowchart source and SVG consistency
         working-directory: ${{ github.workspace }}/auto_game_unified

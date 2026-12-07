@@ -142,6 +142,10 @@ _VISUAL_KINDS = {
     "battle_hud": VisualKind.COMPOSITE,
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+# 分类：期次主页标题与关卡「开始战斗」按钮文字。
+_TEXT_FALLBACK_ATOMS = frozenset({"episode_title", "battle_start"})
+
 
 def build_story_star_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
@@ -152,6 +156,7 @@ def build_story_star_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

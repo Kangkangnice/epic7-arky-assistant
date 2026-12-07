@@ -336,6 +336,8 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "merchant_label", "shop_title", "buy_dialog_title", "buy_dialog_confirm",
     "buy_dialog_cancel", "pause_title", "giveup_button", "giveup_dialog_finish",
     "lobby_episode_menu",
+    # 2026-12-06 补齐：石头分类与名称标签、商店「购买」按钮同属文字类，迁移时漏登记。
+    "stone_category", "stone_in_name", "buy_button",
 })
 
 _VISUAL_KINDS = {

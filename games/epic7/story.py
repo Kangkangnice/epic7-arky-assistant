@@ -279,6 +279,23 @@ def find_start_mission_button(
             matches.append(match)
     if matches:
         return max(matches, key=lambda candidate: candidate.score)
+    # 2026-12-06：原样两套都不过时，先按**限区精确文字**佐证（「进行任务」/「战斗开始」），
+    # 再退到白掩膜。
+    #
+    # ⚠️ 这里不能整片启用文字低通：同区域里「准备战斗」与「进行任务」是同一颗金色按钮，
+    # 低通会让 `start_mission` 在关卡入口页也过阈（审计实测：`stage.png` 的首个动作会从
+    # `prepare_battle` 变成 `start_mission`）。精确文字佐证只认那一行字，不会串页。
+    for template, literal in (
+        (primary_template, "进行任务"),
+        (updated_template, "战斗开始"),
+    ):
+        match = confirm_text_template(
+            screen, template, region, literal, reference_size, threshold=threshold,
+        )
+        if match is not None:
+            matches.append(match)
+    if matches:
+        return max(matches, key=lambda candidate: candidate.score)
     for template in (primary_template, updated_template):
         match = find_template(
             screen,
@@ -718,7 +735,7 @@ class StoryStateMachine:
                 self._THRESHOLDS["prepare_battle"],
             )
         if name == "start_mission":
-            return find_start_mission_button(
+            match = find_start_mission_button(
                 screen,
                 self.templates.start_mission,
                 self.templates.start_mission_updated,
@@ -726,6 +743,13 @@ class StoryStateMachine:
                 self._REGIONS[name],
                 self._REFERENCE_SIZE,
             )
+            # 2026-12-06：战斗指南弹窗盖在队伍页上时，底下那颗「进行任务」仍然读得出
+            # （08-15 实拍帧上文字佐证能命中），但它**不是可用的开战入口** —— 这一帧
+            # 的正确动作是先消弹窗。所以指南在场时不把开始按钮算作已识别，
+            # 也就不会让开局接力把「弹窗覆盖中」当成「停在队伍页」。
+            if match is not None and self._locate(screen, "battle_guide_title") is not None:
+                return None
+            return match
         if name == "skip":
             return find_story_skip_button(
                 screen,

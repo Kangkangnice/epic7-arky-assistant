@@ -62,6 +62,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleSupervisor,
     valid_game_frame,
 )
+from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
@@ -612,7 +613,11 @@ class MoonlightStateMachine:
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(path), cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
+            # ⚠️ 不走 ``cv2.imwrite``：Windows 版 OpenCV 用 ANSI 窄字符路径打开文件，
+            # 用户目录含中文时只返回 False、不抛错，样张会静默丢掉却仍记「存样=」。
+            # ``core/image_io.py`` 编成 PNG 字节后落盘，像素与原实现逐字节一致。
+            if not write_image(path, cv2.cvtColor(screen, cv2.COLOR_RGB2BGR)):
+                raise OSError("诊断图片写入失败")
         except (OSError, cv2.error) as error:
             runtime.log(f"模式=月光剧场 存样失败={kind} 原因={error}")
             return

@@ -603,6 +603,22 @@ _VISUAL_KINDS = {
     "reward_popup_close": VisualKind.TEXT,
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+# 这条路线在 12-05 的显式登记迁移里整条漏掉，PC 上六页判据全部只剩原样匹配。
+# 分类：入口与观看按钮／指南、购买、门票、奖励四类弹窗的标题与确认按钮。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "enter_button",
+    "watch_button",
+    "guide_title",
+    "guide_confirm",
+    "purchase_title",
+    "purchase_cancel",
+    "use_ticket_title",
+    "ticket_confirm",
+    "ticket_cancel",
+    "reward_popup_close",
+})
+
 
 def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
@@ -614,6 +630,7 @@ def build_moonlight_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
             match_mode=MATCH_MODES.get(key, MATCH_MODE_RAW),
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
             title_literal=TITLE_LITERALS.get(key, ""),
         )
         for key, relative_path in _TEMPLATE_PATHS.items()

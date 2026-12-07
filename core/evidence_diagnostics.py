@@ -15,10 +15,18 @@ from typing import Any, Mapping, Sequence
 import cv2
 import numpy as np
 
+from auto_game_unified.core.image_io import imwrite as write_image
+
 
 def _write_rgb_png(path: Path, image: np.ndarray) -> None:
+    """写一张 RGB 诊断图。
+
+    ⚠️ 不走 ``cv2.imwrite``：Windows 版 OpenCV 用 ANSI 窄字符路径打开文件，路径含
+    中文时只返回 False、不抛错（中文用户目录 / 中文临时目录都踩得到）。
+    ``core/image_io.py`` 编成 PNG 字节后落盘，像素逐字节一致。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(path), cv2.cvtColor(image, cv2.COLOR_RGB2BGR)):
+    if not write_image(path, cv2.cvtColor(image, cv2.COLOR_RGB2BGR)):
         raise OSError(f"无法写入诊断图片: {path}")
 
 

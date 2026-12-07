@@ -65,6 +65,10 @@ CAPTURE_RETRY_DELAY = 0.3
 # 退避倍率与单跳上限：只在这两个数上做文章，不要再去加 ``CAPTURE_ATTEMPTS``。
 CAPTURE_BACKOFF_FACTOR = 1.5
 CAPTURE_MAX_DELAY = 2.5
+# 黑帧出现在「动作后正在换页」的窗口内时，按等待上报而不是按失败上报。
+# 取值依据：打包版日志中失败集中在动作后 2～10 秒（41 次黑帧里 25 次落在此区间），
+# 取 12 秒留余量；窗口外、无输入记录、以及非黑帧原因仍一律记「后台抓帧失败」。
+TRANSITION_WINDOW_SECONDS = 12.0
 # 置前同样有界重试（见 ``activate``）。
 ACTIVATE_ATTEMPTS = 3
 # ---- 输入通道 ---------------------------------------------------------------
@@ -97,6 +101,10 @@ _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
 _MOUSEEVENTF_WHEEL = 0x0800
+# 后台点击抬起鼠标后、归还光标前留的稳定期。星穹铁道同样用 PostMessage 投递
+# 点击，在 _up_mouse() 里设 _settle_until = now + .12 才还光标；抬起是异步投递，
+# 立刻把光标搬走可能让这一次点击丢失。只用于需要还原光标的点击。
+_CURSOR_RESTORE_DELAY = 0.12
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -189,6 +197,8 @@ class Epic7PcWindow:
         self._event_sink = event_sink
         self._gdi_capture: GdiCapture | None = None
         self._last_capture_reason = "UNKNOWN"
+        # 最近一次输入的时刻（perf_counter 时域），只记时刻不记坐标/动作名。
+        self._last_input_at: float | None = None
         self._capture_stop_check: Callable[[], None] | None = None
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
@@ -532,6 +542,14 @@ class Epic7PcWindow:
         hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
         started = perf_counter()
+        # 整轮只按这一次采样判定：同一次黑屏里退避等待会把时间推过窗口，
+        # 若每条重试现算距离，前半段会报「等待」、后半段又翻回「失败」，
+        # 一次转场出现两种文案。接口故障不看这个距离，仍逐条报失败。
+        since_input = (
+            started - self._last_input_at
+            if self._last_input_at is not None
+            else None
+        )
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
             self._check_capture_stop()
             self._validated_rect(hwnd)
@@ -547,10 +565,22 @@ class Epic7PcWindow:
                     )
                 return canvas
             if attempt < CAPTURE_ATTEMPTS:
-                self._emit(
-                    f"模式=PC截图 事件=后台抓帧失败 第={attempt}/{CAPTURE_ATTEMPTS}次 "
-                    f"原因={self._last_capture_reason} 动作=稍后重试 等待={delay:.2f}秒"
-                )
+                reason = self._last_capture_reason
+                if (
+                    reason == "BLACK_OR_INVALID_FRAME"
+                    and since_input is not None
+                    and since_input <= TRANSITION_WINDOW_SECONDS
+                ):
+                    self._emit(
+                        f"模式=PC截图 事件=等待画面就绪 第={attempt}/{CAPTURE_ATTEMPTS}次 "
+                        f"原因={reason} 距上次动作={since_input:.1f}秒 "
+                        f"动作=稍后重试 等待={delay:.2f}秒"
+                    )
+                else:
+                    self._emit(
+                        f"模式=PC截图 事件=后台抓帧失败 第={attempt}/{CAPTURE_ATTEMPTS}次 "
+                        f"原因={reason} 动作=稍后重试 等待={delay:.2f}秒"
+                    )
                 self._wait_capture_retry(delay)
                 # 指数退避：第一次仍然只等 0.3 秒（偶发重绘失败照旧一等到位），
                 # 后面每跳拉长，用于扛住「重连黑屏十几秒」这一类（见上方常量注释）。
@@ -634,6 +664,7 @@ class Epic7PcWindow:
                 points.append(
                     (rect.left + render_point[0], rect.top + render_point[1])
                 )
+            self._last_input_at = perf_counter()
             self._send_swipe(points[0], points[1], duration_ms)
             succeeded = True
         finally:
@@ -671,6 +702,7 @@ class Epic7PcWindow:
             0 <= render_x < RENDER_SIZE[0] and 0 <= render_y < RENDER_SIZE[1]
         ):
             raise RuntimeError(f"拒绝在 PC 游戏渲染区外滚动：{point}")
+        self._last_input_at = perf_counter()
         succeeded = False
         try:
             self._user32.SetCursorPos(rect.left + render_x, rect.top + render_y)
@@ -749,6 +781,7 @@ class Epic7PcWindow:
                 and 0 <= render_point[1] < RENDER_SIZE[1]
             ):
                 raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
+            self._last_input_at = perf_counter()
             self._send_click((rect.left + render_point[0], rect.top + render_point[1]))
             succeeded = True
         finally:
@@ -821,6 +854,7 @@ class Epic7PcWindow:
 
         screen_point = (rect.left + render_x, rect.top + render_y)
         lparam = (render_y << 16) | (render_x & 0xFFFF)
+        self._last_input_at = perf_counter()
         previous_foreground = self._user32.GetForegroundWindow()
         restore_to = self._background_cursor_begin()
         succeeded = False
@@ -836,6 +870,10 @@ class Epic7PcWindow:
             self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lparam)
             succeeded = True
         finally:
+            # 抬起是 PostMessage 异步投递的：游戏可能还没处理，光标就被搬回去了。
+            # 只在消息确实发出、且这次需要还原光标时等一小段（见常量注释）。
+            if succeeded and restore_to is not None:
+                self._sleep(_CURSOR_RESTORE_DELAY)
             restored = restore_to is not None
             self._background_cursor_end(restore_to, screen_point)
             self._emit(
@@ -876,6 +914,7 @@ class Epic7PcWindow:
     def wake(self, point: tuple[int, int]) -> None:
         # PC client has no separate idle layer; a normal click dispatches through
         # the desktop mouse stack the same way.
+        self._last_input_at = perf_counter()
         self.click(point)
 
     def back(self) -> None:
@@ -892,6 +931,7 @@ class Epic7PcWindow:
         try:
             hwnd = self.activate()
             self._ensure_input_allowed(hwnd)
+            self._last_input_at = perf_counter()
             pyautogui.press("esc")
             succeeded = True
         finally:

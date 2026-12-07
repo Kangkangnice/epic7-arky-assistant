@@ -243,6 +243,9 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "card_hint",
     "result_clear",
     "conquer_title",
+    # 2026-12-06 补齐：战斗指南标题与英雄复原标题同属文字类，迁移时漏登记。
+    "battle_guide_title",
+    "hero_restore_title",
 })
 
 

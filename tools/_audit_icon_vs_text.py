@@ -20,6 +20,7 @@ import numpy as np
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from auto_game_unified.core.image_io import imread
 from auto_game_unified.games.epic7.evidence.achievement import (
     build_achievement_evidence,
 )
@@ -141,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
             if not path.is_file():
                 rows.append([route, key, str(atom.template_path), 0, 0, 0.0, atom.threshold, atom.match_mode, "缺图", x, y, w, h])
                 continue
-            image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+            image = imread(path, cv2.IMREAD_COLOR)
             rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             th, tw = rgb.shape[:2]
             rows.append([route, key, str(atom.template_path), tw, th, round(_white_ratio(rgb), 3), atom.threshold, atom.match_mode, _classify(tw, th), x, y, w, h])

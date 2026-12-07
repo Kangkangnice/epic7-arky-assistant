@@ -29,9 +29,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.image_io import imread, imwrite
+
 
 def load_rgb(path: Path) -> np.ndarray:
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    bgr = imread(path, cv2.IMREAD_COLOR)
     if bgr is None:
         raise SystemExit(f"读不出图: {path}")
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -103,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(output), cv2.cvtColor(tight, cv2.COLOR_RGB2BGR))
+    imwrite(output, cv2.cvtColor(tight, cv2.COLOR_RGB2BGR))
 
     print(f"取样框 {width}x{height} @({x},{y})  →  紧凑模板 "
           f"{tight.shape[1]}x{tight.shape[0]} @({x + left},{y + top})")

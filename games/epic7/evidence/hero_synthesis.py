@@ -96,6 +96,19 @@ _VISUAL_KINDS = {
     "transmit_reward_close": VisualKind.COMPOSITE,
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+#
+# 这条路线在 12-05 的显式登记迁移里整条漏掉。分类：筛选区标签（等级/属性/自动选择）
+# 与三个结果弹窗的标题（SSS 材料提醒、印记结果、传送奖励）。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "filter_level_label",
+    "filter_attribute_label",
+    "auto_select_label",
+    "sss_material_warning_title",
+    "imprint_result_title",
+    "transmit_reward_title",
+})
+
 _REGION_FOR_TEMPLATE = {
     "imprint_normal": "imprint_button",
     "imprint_grey": "imprint_button",
@@ -165,6 +178,7 @@ def build_hero_evidence(template_root: Path) -> EvidenceProfile:
             required=True,
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
             # 「SSS 材料」徽记还有「后排小卡」那种长相（约 90%），见上面那段说明。
             alt_template_paths=(
                 SSS_MATERIAL_ALT_TEMPLATES if key == "sss_material" else ()

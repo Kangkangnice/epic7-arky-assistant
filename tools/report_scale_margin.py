@@ -24,6 +24,7 @@ from pathlib import Path
 
 import cv2
 
+from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import find_best_template
 from auto_game_unified.games.epic7.evidence import (
     hero_synthesis,
@@ -59,7 +60,7 @@ ROUTES = {
 
 
 def load_rgb(path: Path):
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    bgr = imread(path, cv2.IMREAD_COLOR)
     if bgr is None:
         return None
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)

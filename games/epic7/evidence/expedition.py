@@ -79,7 +79,14 @@ _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
 # 卡片按钮使用文字佐证，并由传单标题确认前景。开战按钮保留原有独立判据，
 # 避免低通透过开战确认弹窗命中变暗的底层按钮。
-_TEXT_FALLBACK_ATOMS = frozenset({"home", "poster_embark"})
+#
+# 2026-12-06 补齐：除 `difficulty_confirm`（上面那句说的「开战按钮」）外，
+# 其余文字锚点在迁移时都漏登记了。补回的清单：
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "home", "poster_embark",
+    "empty_posters", "difficulty_title",
+    "result_confirm", "victory_title", "public_title", "public_confirm",
+})
 
 
 def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:

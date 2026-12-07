@@ -63,6 +63,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from auto_game_unified.core.image_io import imwrite  # noqa: E402
 from auto_game_unified.core.pc_window import LEGACY_TOP, Epic7PcWindow  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -325,7 +326,7 @@ def main() -> int:
                 tag = f"{index}_{variant}"
                 before = window.capture()
                 before_path = out_dir / f"probe_{tag}_before.png"
-                cv2.imwrite(str(before_path), cv2.cvtColor(before, cv2.COLOR_RGB2BGR))
+                imwrite(before_path, cv2.cvtColor(before, cv2.COLOR_RGB2BGR))
 
                 sent = send(
                     hwnd,
@@ -337,7 +338,7 @@ def main() -> int:
 
                 after = window.capture()
                 after_path = out_dir / f"probe_{tag}_after.png"
-                cv2.imwrite(str(after_path), cv2.cvtColor(after, cv2.COLOR_RGB2BGR))
+                imwrite(after_path, cv2.cvtColor(after, cv2.COLOR_RGB2BGR))
 
                 mean_diff, changed = frame_diff(before, after)
                 info_after = describe(hwnd)

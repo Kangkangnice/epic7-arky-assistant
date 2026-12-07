@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.account import ACCOUNT_ENV
+from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.desktop.report import export_failure_report
 
 
@@ -17,7 +18,7 @@ def _write_png(path: Path, *, size: int = 64, noisy: bool = False) -> None:
     else:
         image = np.zeros((size, size, 3), dtype=np.uint8)
         image[:] = (10, 20, 30)
-    assert cv2.imwrite(str(path), image)
+    assert imwrite(path, image)
 
 
 def _evidence(path: Path, *, template_root: str) -> None:

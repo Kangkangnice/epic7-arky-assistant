@@ -25,6 +25,7 @@ from pathlib import Path
 
 import cv2
 
+from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import (
     SCALE_FALLBACK_ANCHORS,
     SCALE_FALLBACK_STEPS,
@@ -63,7 +64,7 @@ NAVIGATION_ANCHORS = {
 
 
 def load_rgb(path: Path):
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    bgr = imread(path, cv2.IMREAD_COLOR)
     if bgr is None:
         return None
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
@@ -74,7 +75,7 @@ def fixture_frames() -> list[Path]:
     而实跑里这种帧到不了判据这一步）。"""
     kept: list[Path] = []
     for path in sorted(p for p in FIXTURES.rglob("*.png") if p.is_file()):
-        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        image = imread(path, cv2.IMREAD_COLOR)
         if image is None:
             continue
         height, width = image.shape[:2]

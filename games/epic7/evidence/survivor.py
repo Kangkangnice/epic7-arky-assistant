@@ -109,6 +109,16 @@ _VISUAL_KINDS = {
     "battle_score_label": VisualKind.TEXT,
 }
 
+# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
+# 分类：结算标题与重开按钮、升级弹窗标题与重抽按钮、战绩标签。
+_TEXT_FALLBACK_ATOMS = frozenset({
+    "result_title",
+    "result_restart",
+    "level_up_title",
+    "level_up_redraw",
+    "battle_score_label",
+})
+
 
 def build_survivor_evidence(template_root: Path) -> EvidenceProfile:
     atoms = {
@@ -119,6 +129,7 @@ def build_survivor_evidence(template_root: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
+            text_fallback=key in _TEXT_FALLBACK_ATOMS,
         )
         for key in REGIONS
     }

@@ -10,6 +10,7 @@ import pyautogui
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from core.image_io import imwrite
 from core.pc_window import Epic7PcWindow
 
 
@@ -20,7 +21,7 @@ def capture(window: Epic7PcWindow, name: str) -> None:
     image = window.capture()
     output = ROOT / "runtime_diagnostics" / "hero_capture" / name
     output.parent.mkdir(parents=True, exist_ok=True)
-    assert cv2.imwrite(str(output), cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    assert imwrite(output, cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
 
 
 class _MouseInput(ctypes.Structure):

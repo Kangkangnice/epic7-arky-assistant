@@ -22,6 +22,8 @@ import cv2
 import numpy as np
 import psutil
 
+from .frame_geometry import RENDER_SIZE as _RENDER_SIZE
+
 #: 第七史诗包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
 GAME_PACKAGE = "com.zlongame.cn.epicseven"
 
@@ -44,10 +46,6 @@ _ADB_TIMEOUT = 20.0
 #: 截图调用失败重试次数（调用失败≠黑屏；黑屏是正常画面，原样交判据）。
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
-
-_RENDER_SIZE = (1920, 1080)
-_LEGACY_TOP = 52
-_LEGACY_SIZE = (1982, 1132)
 
 #: 输入失败标记：模拟器控制台/adbd 出错时**退出码仍是 0**，失败只写在输出里。
 _INPUT_FAILURE_MARKERS = (

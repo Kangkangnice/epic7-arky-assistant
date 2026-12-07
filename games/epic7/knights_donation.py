@@ -48,7 +48,6 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     OCR_SCALES,
     SIZE_TOLERANCE,
     RowNumbers,
-    load_digit_glyphs,
     read_row_numbers_ocr,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
@@ -273,10 +272,8 @@ def support_limit_full(
 ) -> Optional[Match]:
     """右上角「今日支援上限」是不是已经满了（整串 ``200/200`` 命中）。命中返回 Match。
 
-    认不出/读不到（框被弹窗盖住、页面淡入到看不见字、分辨率不符）⇒ 返回 ``None``
-    = **当作没满**，照旧去点支援按钮。这个方向是刻意选的：判成「已满」会跳过整个
-    支援环节，而这一天的支援机会不可能补回来；判成「没满」最坏也就是退回今天的行为
-    （点不动 ⇒ 4 次之后 ``support_closed`` 兜底）。
+    历史整串模板判据，仅供回归对照。None 仅表示未命中，不能授权支援。
+    生产决策由 read_support_limit_used 提供完整读数，未知时不支援。
     """
     return find_template(
         screen,
@@ -319,14 +316,6 @@ class KnightsDonationTemplates:
     reward_title: np.ndarray
     support_confirm_title: np.ndarray
     support_confirm_button: np.ndarray
-    # 右上角「今日支援上限 200/200」的**整串**外观：历史回归判据的正例来源。
-    # 主流程 2026-12-07 起改用 ``read_support_limit_used`` 读数字，此模板只保留供
-    # 历史用例回溯；判据细节见 ``support_limit_full``。
-    support_limit_full: np.ndarray
-    # 数字字模（0~5），前置判据「材料不足就跳过」用；见 ``knights_support_digits.py``。
-    # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就失去支援授权所需的证据，
-    # 属本项目最怕的「判据没接上」那类。要动它就得显式改这里。
-    digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
     pc: bool = False
 
@@ -352,10 +341,6 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         reward_title=load("reward_title"),
         support_confirm_title=load("support_confirm_title"),
         support_confirm_button=load("support_confirm_button"),
-        support_limit_full=load("support_limit_full"),
-        # 缺任何一个数字字模都会在这里直接抛错 —— 宁可加载不动，也不要安静地
-        # 退回「点完没反应就重试」那条老路。
-        digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
         pc=is_pc(template_dir),
     )
@@ -793,8 +778,7 @@ class KnightsDonationStateMachine:
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
         """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。
 
-        2026-12-07 起模拟器与 PC 统一走 OCR；旧字模不再参与决策，
-        模板里的 ``digit_glyphs`` 仍加载只是为历史回归留证。
+        模拟器与 PC 统一走 OCR；历史字模不参与生产装配或决策。
         """
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 

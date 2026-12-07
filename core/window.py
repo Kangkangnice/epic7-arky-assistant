@@ -16,6 +16,9 @@ from typing import Callable
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import (
+    LEGACY_TOP, REFERENCE_SIZE, RENDER_SIZE, embed_render, to_render_point,
+)
 from auto_game_unified.core.emulator_adb import (
     AdbDeviceSpec,
     AdbEmulatorClient,
@@ -67,9 +70,9 @@ class Epic7Window:
     找设备、抓图、点击全走 ADB；不读窗口标题、不看进程名、不碰私有控制台。
     """
 
-    _RENDER_SIZE = (1920, 1080)
-    _LEGACY_SIZE = (1982, 1132)
-    _LEGACY_TOP = 52
+    _RENDER_SIZE = RENDER_SIZE
+    _LEGACY_SIZE = REFERENCE_SIZE
+    _LEGACY_TOP = LEGACY_TOP
 
     def __init__(
         self,
@@ -110,13 +113,7 @@ class Epic7Window:
     @staticmethod
     def _legacy_canvas(render: np.ndarray) -> np.ndarray:
         """把 1920x1080 渲染帧合成 1982x1132 画布（与历史完全一致）。"""
-        if render.shape[:2] != (1080, 1920):
-            raise RuntimeError(
-                f"模拟器画面尺寸异常：{render.shape[1]}x{render.shape[0]}；应为 1920x1080"
-            )
-        canvas = np.zeros((1132, 1982, 3), dtype=np.uint8)
-        canvas[52:, :1920] = render
-        return canvas
+        return embed_render(render, error_prefix="模拟器画面尺寸异常", expected_prefix="应为")
 
     def capture(self) -> np.ndarray:
         # ⚠️ ADB 解码出来是 **BGR**（``capture_render`` 的 docstring 写明了），
@@ -135,13 +132,7 @@ class Epic7Window:
     # ── 输入 ────────────────────────────────────────────────────────────────
 
     def _to_render(self, point: tuple[int, int], action: str) -> tuple[int, int]:
-        render_point = point[0], point[1] - self._LEGACY_TOP
-        if not (
-            0 <= render_point[0] < self._RENDER_SIZE[0]
-            and 0 <= render_point[1] < self._RENDER_SIZE[1]
-        ):
-            raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
-        return render_point
+        return to_render_point(point, render_area="安卓渲染区", action=action)
 
     def click(self, point: tuple[int, int]) -> None:
         x, y = self._to_render(point, "点击")

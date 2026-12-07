@@ -17,12 +17,12 @@ import numpy as np
 import psutil
 import pyautogui
 
+from .frame_geometry import (
+    LEGACY_TOP as LEGACY_TOP, REFERENCE_SIZE, RENDER_SIZE, embed_render, to_render_point,
+)
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
-RENDER_SIZE = (1920, 1080)
-REFERENCE_SIZE = (1982, 1132)
-LEGACY_TOP = 52
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _TOKEN_QUERY = 0x0008
 _TOKEN_ELEVATION = 20
@@ -519,16 +519,7 @@ class Epic7PcWindow:
 
     @staticmethod
     def _legacy_canvas(render: np.ndarray) -> np.ndarray:
-        if render.shape[:2] != (RENDER_SIZE[1], RENDER_SIZE[0]):
-            raise RuntimeError(
-                f"PC 游戏截图尺寸异常：{render.shape[1]}x{render.shape[0]}；"
-                f"预期 {RENDER_SIZE[0]}x{RENDER_SIZE[1]}"
-            )
-        canvas = np.zeros(
-            (REFERENCE_SIZE[1], REFERENCE_SIZE[0], 3), dtype=np.uint8
-        )
-        canvas[LEGACY_TOP:, : RENDER_SIZE[0]] = render
-        return canvas
+        return embed_render(render, error_prefix="PC 游戏截图尺寸异常", expected_prefix="预期")
 
     def capture(self) -> np.ndarray:
         # ⚠️ 后台抓帧会**偶发**失败（2026-11-01 实测：40 拍里失败 2 次，
@@ -655,12 +646,7 @@ class Epic7PcWindow:
             rect = self._validated_rect(hwnd)
             points = []
             for point in (start, end):
-                render_point = point[0], point[1] - LEGACY_TOP
-                if not (
-                    0 <= render_point[0] < RENDER_SIZE[0]
-                    and 0 <= render_point[1] < RENDER_SIZE[1]
-                ):
-                    raise RuntimeError(f"拒绝在 PC 游戏渲染区外滑动：{point}")
+                render_point = to_render_point(point, render_area=" PC 游戏渲染区", action="滑动")
                 points.append(
                     (rect.left + render_point[0], rect.top + render_point[1])
                 )
@@ -697,11 +683,7 @@ class Epic7PcWindow:
         hwnd = self.activate()
         self._ensure_input_allowed(hwnd)
         rect = self._validated_rect(hwnd)
-        render_x, render_y = point[0], point[1] - LEGACY_TOP
-        if not (
-            0 <= render_x < RENDER_SIZE[0] and 0 <= render_y < RENDER_SIZE[1]
-        ):
-            raise RuntimeError(f"拒绝在 PC 游戏渲染区外滚动：{point}")
+        render_x, render_y = to_render_point(point, render_area=" PC 游戏渲染区", action="滚动")
         self._last_input_at = perf_counter()
         succeeded = False
         try:
@@ -775,12 +757,7 @@ class Epic7PcWindow:
             hwnd = self.activate()
             self._ensure_input_allowed(hwnd)
             rect = self._validated_rect(hwnd)
-            render_point = point[0], point[1] - LEGACY_TOP
-            if not (
-                0 <= render_point[0] < RENDER_SIZE[0]
-                and 0 <= render_point[1] < RENDER_SIZE[1]
-            ):
-                raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
+            render_point = to_render_point(point, render_area=" PC 游戏渲染区", action="点击")
             self._last_input_at = perf_counter()
             self._send_click((rect.left + render_point[0], rect.top + render_point[1]))
             succeeded = True
@@ -848,9 +825,7 @@ class Epic7PcWindow:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
         rect = self._validated_rect(hwnd)
-        render_x, render_y = point[0], point[1] - LEGACY_TOP
-        if not (0 <= render_x < RENDER_SIZE[0] and 0 <= render_y < RENDER_SIZE[1]):
-            raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
+        render_x, render_y = to_render_point(point, render_area=" PC 游戏渲染区", action="点击")
 
         screen_point = (rect.left + render_x, rect.top + render_y)
         lparam = (render_y << 16) | (render_x & 0xFFFF)

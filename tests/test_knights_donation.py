@@ -28,7 +28,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import find_best_template
+from auto_game_unified.core.matcher import find_best_template, load_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import (
     EvidenceState,
@@ -1816,7 +1816,7 @@ class KnightsDonationClosedSupportTests(unittest.TestCase):
 
 
 class KnightsDonationSupportLimitTests(unittest.TestCase):
-    """右上角「今日支援上限 200/200」—— 2026-09-26 补的**画面判据**。
+    """历史整串满额模板与现行 OCR 上限业务的独立回归。
 
     以前「上限满了」只能靠 ``support-one`` 连点 4 次推不动**倒推**，日志里写的是
     猜测（"多半是今日支援上限已满"）。代价是：一天里第二次跑捐赠又要白点 4 次、
@@ -1825,9 +1825,9 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
     """
 
     def test_the_full_frame_is_recognised_as_capped(self):
-        subject = machine()
+        historical_template = load_template(str(TEMPLATES / "support_limit_full.png"))
 
-        match = support_limit_full(screen(SUP_FULL), subject.templates.support_limit_full)
+        match = support_limit_full(screen(SUP_FULL), historical_template)
 
         self.assertIsNotNone(match, "200/200 那一帧必须认得出")
         self.assertGreater(match.score, SUPPORT_LIMIT_FULL_THRESHOLD)
@@ -1843,12 +1843,12 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
         ``runtime_logs/_kd_limit_build_assets.py``。
         """
 
-        subject = machine()
+        historical_template = load_template(str(TEMPLATES / "support_limit_full.png"))
 
         for name in (SUP, SUP_SCROLLED, SUP_TWO, SUP_SHORT, SCONF):
             with self.subTest(fixture=name):
                 self.assertIsNone(
-                    support_limit_full(screen(name), subject.templates.support_limit_full),
+                    support_limit_full(screen(name), historical_template),
                     f"{name} 的上限不是 200/200，不该判成已满",
                 )
 

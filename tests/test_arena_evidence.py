@@ -211,7 +211,8 @@ def test_shared_pc_free_refresh_waits_for_foreground_confirmation_and_new_list(m
     machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
     confirmation = _screen("free_refresh_confirm_pc_live_20261107.png")
     ready_list = _screen("list.png")
-    screens = iter((confirmation, confirmation, ready_list, ready_list))
+    # 每种画面连放三帧：等待器只认落定的帧（首帧当参照，之后要连续两帧没有变化）。
+    screens = iter((confirmation,) * 3 + (ready_list,) * 3)
     clicks = []
     runner = ArenaRunner(
         machine,
@@ -253,7 +254,8 @@ def test_refresh_title_blocks_background_without_authorized_confirmation(backend
         machine.next_action(overlay)
     assert machine.is_in_state(ready, ArenaState.LIST)
 
-    screens = iter((overlay, overlay, ready, ready))
+    # 同上：三帧一种画面，遮罩页与正常列表页都要落定之后才下结论。
+    screens = iter((overlay,) * 3 + (ready,) * 3)
     clicks = []
     runner = ArenaRunner(
         machine,

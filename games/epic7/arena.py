@@ -448,6 +448,17 @@ class NoEligibleOpponent(ResourceExhausted):
     stop_label = "名单条件下无对手"
 
 
+class FreeRefreshCooling(ResourceExhausted):
+    """免费刷新还在冷却、游戏弹出金币确认框 —— 免费模式不花金币，正常业务退出。
+
+    与 ``NoEligibleOpponent`` 分开，是因为日志``停止=``后面要能一眼看出缺的是
+    「没有对手」还是「免费的这次还没好」；``ResourceExhausted`` 的约定明确反对
+    用笼统默认值顶替。两者都是退出码 2，都不留失败诊断。
+    """
+
+    stop_label = "免费刷新冷却中"
+
+
 @dataclass(frozen=True)
 class Action(RouteAction):
     """竞技场的一个动作。
@@ -1889,6 +1900,17 @@ class ArenaRunner(TransactionalRunnerBase):
     # frame where the next screen has not rendered yet.
     _SETTLE_SECONDS = 1.5
 
+    # 刷新一批的实测耗时（点刷新 → 确认框 → 新一批翻牌落定 → 判定）。
+    # 2026-12-07 23:02 实跑六批各 16 秒（等落定要多两帧，比改前 10 秒/批贵），
+    # 这里取 1.25 倍余量留慢帧。⚠️ 旧值 15 秒配 6 批只有 95 秒窗口、实跑用了
+    # 96 秒，是侥幸没撞线 —— 别再往下调。
+    _REFRESH_BATCH_SECONDS = 20.0
+    # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
+    _REFRESH_LEAD_SECONDS = 5.0
+    # 免费模式最多两批：首批免费，第二批冷却未好会弹金币框，那时就收工。
+    # 现场截图「剩余时间：7 分」⇒ 一次运行内等不到第二次免费，不需要按次计。
+    _FREE_REFRESH_BATCHES = 2
+
     # 战斗看护的落点，基类 ``_run_committed_battle`` 读这两个。
     _BATTLE_STATE = ArenaState.BATTLE
     _RESULT_STATE = ArenaState.RESULT
@@ -2480,7 +2502,27 @@ class ArenaRunner(TransactionalRunnerBase):
 
             if action.name == "refresh-opponents":
                 self.runtime.click(action.point, action.name)
-                if not self._wait_until_safe_list(action):
+                try:
+                    safe = self._wait_until_safe_list(action)
+                except ResourceExhausted as error:
+                    # ⚠️ 空态必须在这里收口。NoEligibleOpponent / FreeRefreshCooling
+                    # 是 ResourceExhausted 的子类，也就是 RuntimeError 的孙类；放任
+                    # 它冒到 main._run_route 会掉进 ``except BaseException`` ⇒ 记失败、
+                    # 按「异常收尾」回大厅、退出码 1。2026-12-07 17:28:43 的日志就是
+                    # 这样把「今天名单条件下没对手」写成了
+                    # ``原异常类型=NoEligibleOpponent`` 的失败。
+                    # 基类主循环（runner_base.ModeRunnerBase.run）早就把这一类收成
+                    # 正常收工；竞技场自带 run()，必须自己收一次。
+                    self.resource_exhausted = True
+                    self.natural_end = bool(getattr(error, "natural_end", False))
+                    self.resource_reason = str(error) or getattr(error, "stop_label", "")
+                    self.runtime.log(
+                        f"模式=竞技场 停止={error.stop_label} "
+                        f"已完成={self.machine.completed_cycles} 详情={error}"
+                    )
+                    self._close_out()
+                    return self.machine.completed_cycles
+                if not safe:
                     failure_screen = self.runtime.capture()
                     diagnostic = self._save_failure_diagnostic(
                         "refresh_opponents_failed",
@@ -2614,91 +2656,135 @@ class ArenaRunner(TransactionalRunnerBase):
             self.sleep(self.poll_seconds)
         return False
 
+    def _refresh_window_seconds(self) -> float:
+        """刷新等待器的总窗口：按**批数**推导，不写固定总时限。
+
+        ⚠️ 别再改成 ``min(180, _TIMEOUT_SECONDS[LIST])`` 那种写法：那个 40 秒是
+        「列表页认不出」的超时，语义不同（改了会连带把认不出等待从 40 秒拉到
+        95 秒）；而「刷新还要再刷几批」是业务量，只能由批数决定。2026-12-07
+        22:15:37 那次报错就是窗口只装下 4 批、第 5 批还没开始就到点收手。
+        """
+        batches = (
+            1 + self.max_gold_refreshes
+            if self.refresh_mode == "gold"
+            else self._FREE_REFRESH_BATCHES
+        )
+        return self._REFRESH_LEAD_SECONDS + batches * self._REFRESH_BATCH_SECONDS
+
     def _wait_until_safe_list(self, action: Action | None = None) -> bool:
+        """等「含安全对手的对手列表」，批次用尽按业务空态抛出。
+
+        ## 为什么要等画面落定之后再判，而不是每帧都判
+
+        刷新一批的过程是「点刷新 → 金币/免费确认 → 新一批三行对手翻牌落定」。
+        翻牌过程中的帧里英雄立绘还没画完，而 ``judge_row`` 的口径是「认不出的
+        头像不计入任何一边」⇒ 少认出一个避战英雄，这一行就从「出局」变成
+        「普通组」，**名单判据被静默放宽**。2026-12-07 22:15:01、22:15:33 两次
+        都是刷新后三秒内的动画帧读出一行「可用」，下一帧又全否。
+
+        所以这里只认画面已经落定的帧（连续两帧没有可辨认的变化），并且
+        **每一批只下一个结论**：安全 / 不合格 / 业务空态。这样「安全」与「不合格」
+        天然互斥，不会出现同一帧既给成功计数加一、又给失败计数加一。
+
+        `docs/TRANSITION_CONTRACTS.md`「点击后的观测决策」要求「来源已离开、
+        目标未稳定 ⇒ 只等待」，落地形态就是下面的 ``settled`` 门槛。
+
+        ## 时间预算按批数推导
+
+        窗口必须装得下「批数 × 单批耗时」。2026-12-07 22:15:37 那次报错就是
+        窗口写死 40 秒、只装下 4 批（第 5 批还没开始就到点收手），而现场帧是
+        一张完全正常的对手列表。见 ``_REFRESH_BATCH_SECONDS``。
+        """
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
         last_progress = started
         previous: Optional[np.ndarray] = None
-        absolute = min(180, self._TIMEOUT_SECONDS[ArenaState.LIST])
+        absolute = self._refresh_window_seconds()
         no_progress = min(45, self._TIMEOUT_SECONDS[ArenaState.LIST])
-        safe_list_stable = StableObservation(required=2)
-        failed_list_stable = StableObservation(required=2)
-        refresh_confirm_stable = StableObservation(required=2)
+        settled = StableObservation(required=2)
+        # 点完刷新/确认之后，必须先看到画面真的变过，才允许拿这几帧去判：
+        # 确认框关掉、翻牌还没开始之间有一段静止画面，那还是上一批的列表。
+        await_change = False
         refresh_confirm_clicks = 0
         refresh_attempts = 1 if action is not None else 0
-        source_has_gone = False
+        # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
+        # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
+        max_refresh_attempts = (
+            1 + self.max_gold_refreshes if self.refresh_mode == "gold" else None
+        )
         while self.now() - started < absolute:
             screen = self.runtime.capture()
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
+            have_previous = previous is not None
+            # 画幅变了也算「变了」：``meaningful_change`` 对尺寸不同的两帧直接返回
+            # False（它默认同一次运行画幅固定），拿它当唯一判据会把「窗口被改过
+            # 尺寸」误当成「画面没动」。
+            changed = have_previous and (
+                previous.shape != screen.shape
+                or meaningful_change(previous, screen)
+            )
+            previous = screen
+            if changed:
+                last_progress = self.now()
+                await_change = False
+            if self.now() - last_progress >= no_progress:
+                # 画面这么久一点没变：不是「还在转场」，是卡住了 —— 留现场给人工看帧。
+                self.runtime.log(
+                    "模式=竞技场 页面=对手列表 动作=安全停止 "
+                    f"原因=刷新等待期间画面持续无变化 {no_progress:.0f}秒"
+                )
+                return False
+            if not have_previous:
+                # 首帧没有可比的前一帧，不算「落定」的证据（也不能当「在动」）。
+                self.sleep(self.poll_seconds)
+                continue
+            # 只认落定的帧：连续两帧没有可辨认的变化，才允许下结论。
+            still = not changed
+            if not (settled.update("still" if still else "moving") and still):
+                self.sleep(self.poll_seconds)
+                continue
             # 前景确认窗否决底层列表：遮罩会压暗红色状态像素，不能把
             # 被遮住的对手行当作可用列表。标题阻断由 is_in_state 共享执行；
             # 有合法报价的确认点也独立阻断，不能替代点击授权。
             refresh_confirm = self.machine.free_refresh_confirm(screen)
             using_paid = False
-            if refresh_confirm is None and self.refresh_mode == "gold":
+            if refresh_confirm is None:
                 paid_confirm = self.machine.paid_refresh_confirm(screen)
                 if paid_confirm is not None:
-                    if self.machine.gold_refresh_count >= self.max_gold_refreshes:
-                        self.runtime.log(
-                            "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
-                            f"金币刷新={self.machine.gold_refresh_count}/"
-                            f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
-                        )
-                        raise NoEligibleOpponent(
-                            f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
-                            f"{self.max_gold_refreshes}），仍无安全对手"
-                        )
                     refresh_confirm = paid_confirm
                     using_paid = True
-            signature = (
-                "paid-refresh" if using_paid
-                else "free-refresh" if refresh_confirm is not None
-                else "other"
-            )
-            confirm_is_stable = refresh_confirm_stable.update(signature)
-            safe_list = (
-                refresh_confirm is None
-                and self.machine.is_in_state(screen, ArenaState.LIST)
-                and self.machine.has_safe_opponent(screen)
-            )
-            if safe_list_stable.update("safe" if safe_list else "other") and safe_list:
-                if action is not None:
-                    self.machine.commit(action, ArenaState.LIST)
-                self.runtime.log(
-                    "模式=竞技场 转场确认 动作=refresh-opponents "
-                    "目标=含安全对手的列表 目标连续=2"
-                )
-                return True
-
-            failed_source = (
-                action is not None
-                and refresh_confirm is None
-                and self.machine.action_source_visible(screen, action)
-            )
-            if not failed_source and action is not None:
-                source_has_gone = True
-            if (
-                action is not None
-                and failed_list_stable.update(
-                    "failed-list" if failed_source else "other"
-                )
-                and failed_source
-                and not source_has_gone
-                and refresh_attempts < 4
-            ):
-                refresh_attempts += 1
-                self.runtime.log(
-                    "模式=竞技场 转场重试 动作=refresh-opponents "
-                    f"来源=失败对手列表仍在 尝试={refresh_attempts}/4 "
-                    f"坐标={action.point}"
-                )
-                self.runtime.click(action.point, action.name)
-                failed_list_stable.reset()
-                self.sleep(self._SETTLE_SECONDS)
-                continue
-            if confirm_is_stable and refresh_confirm is not None:
+            if refresh_confirm is not None:
+                if using_paid and self.refresh_mode == "free":
+                    # 免费是冷却制：弹金币框说明免费还没好。免费模式不花金币，
+                    # 按业务空态收工，不点这个框，也不在那干等冷却。
+                    self.runtime.log(
+                        "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
+                        "免费冷却未到、免费模式不花金币 原因=没有免费刷新机会"
+                    )
+                    raise FreeRefreshCooling(
+                        "免费刷新冷却中，免费模式不花金币，本轮无免费机会"
+                    )
+                if (
+                    using_paid
+                    and self.machine.gold_refresh_count >= self.max_gold_refreshes
+                ):
+                    self.runtime.log(
+                        "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
+                        f"金币刷新={self.machine.gold_refresh_count}/"
+                        f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
+                    )
+                    raise NoEligibleOpponent(
+                        f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
+                        f"{self.max_gold_refreshes}），仍无安全对手"
+                    )
                 if refresh_confirm_clicks >= 4:
+                    # 同一批点四帧框还在：不是「没对手」，是点击没落到按钮上。
+                    # 这条路留给故障，不当成业务空态。
+                    self.runtime.log(
+                        "模式=竞技场 页面=刷新确认 动作=安全停止 "
+                        f"连点={refresh_confirm_clicks}/4 原因=确认框点不掉"
+                    )
                     return False
                 if using_paid:
                     self.machine.gold_refresh_count += 1
@@ -2713,13 +2799,76 @@ class ArenaRunner(TransactionalRunnerBase):
                     refresh_confirm.center,
                     "confirm-free-refresh",
                 )
-                refresh_confirm_stable.reset()
+                settled.reset()
+                await_change = True
                 self.sleep(self._SETTLE_SECONDS)
                 continue
-            if meaningful_change(previous, screen):
-                last_progress = self.now()
-            previous = screen
-            if self.now() - last_progress >= no_progress:
-                return False
+            if await_change:
+                # 点完还没看到画面变过：这一帧仍是上一批的列表，不判。
+                self.sleep(self.poll_seconds)
+                continue
+            if not self.machine.is_in_state(screen, ArenaState.LIST):
+                # 落定了但不是对手列表（转场中间页、未知页）：不判，继续等。
+                # 卡死由上面「画面持续无变化」的看门狗兜住。
+                self.sleep(self.poll_seconds)
+                continue
+            if self.machine.has_safe_opponent(screen):
+                if action is not None:
+                    self.machine.commit(action, ArenaState.LIST)
+                self.runtime.log(
+                    "模式=竞技场 转场确认 动作=refresh-opponents "
+                    "目标=含安全对手的列表 目标连续=2"
+                )
+                return True
+            if action is None:
+                # 调用方没点过刷新、也没给刷新授权：只能等，不能替它刷。
+                self.sleep(self.poll_seconds)
+                continue
+            # 这一批已落定、且全不合格：刷一批查一批，直到次数用尽。
+            if (
+                max_refresh_attempts is not None
+                and refresh_attempts >= max_refresh_attempts
+            ):
+                # 批次用尽是「名单条件下今天没对手」的正常业务空态，按资源类结束；
+                # 不走到超时故障那条路，也不「忽略名单随便打一个」。
+                self.runtime.log(
+                    "模式=竞技场 页面=对手列表 动作=安全停止 "
+                    f"刷新批次={refresh_attempts}/{max_refresh_attempts} "
+                    f"金币刷新={self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes} 原因=次数用尽仍无安全对手"
+                )
+                raise NoEligibleOpponent(
+                    f"刷新批次已用尽（{refresh_attempts}/"
+                    f"{max_refresh_attempts}），仍无安全对手"
+                )
+            if (
+                self.refresh_mode == "gold"
+                and self.machine.gold_refresh_count >= self.max_gold_refreshes
+            ):
+                # 金币已经花满：不再点最后一次去「试探是不是免费」（用户 2026-12-07
+                # 拍板）。免费冷却是分钟量级，试探收益约等于零，代价是在金币框上收工。
+                self.runtime.log(
+                    "模式=竞技场 页面=对手列表 动作=安全停止 "
+                    f"金币刷新={self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes} 原因=次数已花满仍无安全对手"
+                )
+                raise NoEligibleOpponent(
+                    f"金币刷新已花满（{self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes}），仍无安全对手"
+                )
+            # 每开启一批新对手，确认框连点计数清零：4 次保护是「同一批别空点
+            # 4 次」，不是「整轮最多点 4 次」。
+            refresh_confirm_clicks = 0
+            refresh_attempts += 1
+            self.runtime.log(
+                "模式=竞技场 转场重试 动作=refresh-opponents "
+                f"来源=新一批对手仍无安全选项 尝试={refresh_attempts}/"
+                f"{max_refresh_attempts or '不限'} 坐标={action.point}"
+            )
+            self.runtime.click(action.point, action.name)
+            settled.reset()
+            await_change = True
+            self.sleep(self._SETTLE_SECONDS)
+            continue
             self.sleep(self.poll_seconds)
         return False

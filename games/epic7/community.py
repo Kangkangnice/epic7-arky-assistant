@@ -2818,8 +2818,7 @@ class CommunityStateMachine:
                     in_page_evidence="签到图标由彩色变灰，或出现「签到成功」弹窗",
                     reason=(
                         "「每日签到」图标是彩色的（今天还没签），点它签到；"
-                        "点完弹窗可能要等一分多钟才出（2026-10-07 实测最慢 74 秒），"
-                        "这期间画面不变，不是点空了"
+                        "等待签到图标变灰或成功弹窗，画面暂未变化不能判定点击失败"
                         f"（第 {self.signin_attempts}/{SIGNIN_CLICK_LIMIT} 次）"
                     ),
                 )

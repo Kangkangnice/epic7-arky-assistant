@@ -181,10 +181,10 @@ class RuntimeTests(unittest.TestCase):
                     patch.object(runtime, "save_diagnostic", side_effect=diagnostic_error) as diagnostic,
                 ):
                     for operation in (
-                        lambda: runtime.click((1, 2), "click"),
-                        lambda: runtime.click((1, 2), "wake-campfire-ui"),
-                        lambda: runtime.swipe((1, 2), (3, 4), 200, "swipe"),
-                        lambda: runtime.wheel((1, 2), 1, "wheel"),
+                        lambda runtime=runtime: runtime.click((1, 2), "click"),
+                        lambda runtime=runtime: runtime.click((1, 2), "wake-campfire-ui"),
+                        lambda runtime=runtime: runtime.swipe((1, 2), (3, 4), 200, "swipe"),
+                        lambda runtime=runtime: runtime.wheel((1, 2), 1, "wheel"),
                         runtime.back,
                         runtime.capture,
                         runtime.check_stop,

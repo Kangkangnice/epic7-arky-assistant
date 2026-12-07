@@ -119,6 +119,37 @@ def _enabled_green_confirm(screen: np.ndarray, point: tuple[int, int]) -> bool:
     return cv2.countNonZero(green) / green.size >= 0.25
 
 
+def _locate_refresh_anchor(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    lower: np.ndarray,
+    upper: np.ndarray,
+    threshold: float,
+) -> Optional[Match]:
+    """刷新弹窗各锚点共用的限区遮蔽匹配；免费与金币报价走同一条口径。"""
+    scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
+    scale_y = screen.shape[0] / _RANK_PROMOTION_REFERENCE_SIZE[1]
+    ref_x, ref_y, ref_width, ref_height = region
+    x, y, width, height = (
+        round(ref_x * scale_x),
+        round(ref_y * scale_y),
+        round(ref_width * scale_x),
+        round(ref_height * scale_y),
+    )
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
+    template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
+    match = find_template(
+        cv2.inRange(search_hsv, lower, upper),
+        cv2.inRange(template_hsv, lower, upper),
+        threshold,
+        reference_size=(ref_width, ref_height),
+    )
+    if match is None:
+        return None
+    return Match((x + match.center[0], y + match.center[1]), match.score)
+
+
 def find_rank_promotion_confirm(
     screen: np.ndarray,
     arrow_template: np.ndarray,
@@ -214,54 +245,19 @@ def find_free_refresh_confirm(
 ) -> Optional[Match]:
     """Return Confirm only for the explicit free opponent-refresh offer."""
 
-    def locate(
-        template: np.ndarray,
-        region: tuple[int, int, int, int],
-        lower: np.ndarray,
-        upper: np.ndarray,
-    ) -> Optional[Match]:
-        scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _RANK_PROMOTION_REFERENCE_SIZE[1]
-        ref_x, ref_y, ref_width, ref_height = region
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-        )
-        template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
-        match = find_template(
-            cv2.inRange(search_hsv, lower, upper),
-            cv2.inRange(template_hsv, lower, upper),
-            threshold,
-            reference_size=(ref_width, ref_height),
-        )
-        if match is None:
-            return None
-        return Match((x + match.center[0], y + match.center[1]), match.score)
-
     white_lower = np.array([0, 0, 140])
     white_upper = np.array([179, 110, 255])
-    title = locate(
-        title_template,
-        _FREE_REFRESH_TITLE_REGION,
-        white_lower,
-        white_upper,
+    title = _locate_refresh_anchor(
+        screen, title_template, _FREE_REFRESH_TITLE_REGION,
+        white_lower, white_upper, threshold,
     )
-    free_offer = locate(
-        free_template,
-        _FREE_REFRESH_OFFER_REGION,
-        np.array([15, 80, 100]),
-        np.array([45, 255, 255]),
+    free_offer = _locate_refresh_anchor(
+        screen, free_template, _FREE_REFRESH_OFFER_REGION,
+        np.array([15, 80, 100]), np.array([45, 255, 255]), threshold,
     )
-    confirm = locate(
-        confirm_template,
-        _FREE_REFRESH_CONFIRM_REGION,
-        white_lower,
-        white_upper,
+    confirm = _locate_refresh_anchor(
+        screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
+        white_lower, white_upper, threshold,
     )
     if title is None or free_offer is None or confirm is None:
         return None
@@ -269,6 +265,52 @@ def find_free_refresh_confirm(
         confirm.center,
         min(title.score, free_offer.score, confirm.score),
     )
+
+
+def find_gold_refresh_confirm(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    free_template: np.ndarray,
+    confirm_template: np.ndarray,
+    threshold: float = 0.90,
+    *,
+    title_match: Optional[Match] = None,
+) -> Optional[Match]:
+    """Return Confirm only for the paid refresh offer; never read its amount."""
+
+    white_lower = np.array([0, 0, 140])
+    white_upper = np.array([179, 110, 255])
+    title = title_match if title_match is not None else _locate_refresh_anchor(
+        screen, title_template, _FREE_REFRESH_TITLE_REGION,
+        white_lower, white_upper, threshold,
+    )
+    # 与免费刷新共用同一套锚点映射；两端各自的文字兜底只用于排除「免费」。
+    free_offer = _locate_refresh_anchor(
+        screen, free_template, _FREE_REFRESH_OFFER_REGION,
+        np.array([15, 80, 100]), np.array([45, 255, 255]), threshold,
+    )
+    if free_offer is None:
+        free_offer = confirm_text_template(
+            screen, free_template, _FREE_REFRESH_OFFER_REGION,
+            "免费", ARENA_REFERENCE_SIZE,
+        )
+    confirm = _locate_refresh_anchor(
+        screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
+        white_lower, white_upper, threshold,
+    )
+    if confirm is None:
+        confirm = confirm_text_template(
+            screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
+            "确认", ARENA_REFERENCE_SIZE,
+        )
+    if (
+        title is None
+        or free_offer is not None
+        or confirm is None
+        or not _enabled_green_confirm(screen, confirm.center)
+    ):
+        return None
+    return Match(confirm.center, min(title.score, confirm.score))
 
 
 _SKYSTONE_OFFER_REGION = (1000, 470, 440, 230)
@@ -396,10 +438,10 @@ _PURCHASE_ACTIONS = ("purchase-friendship-ticket", "purchase-skystone-ticket")
 
 
 class NoEligibleOpponent(ResourceExhausted):
-    """名单筛选把整页可挑战的对手全否掉了，刷了几页仍没有 —— 正常业务退出。
+    """金币刷新次数用尽后仍没有可安全挑战的对手 —— 正常业务退出。
 
     为什么不「忽略名单随便打一个」：那等于用户设的名单被悄悄作废，
-    与「判据不许静默降级」同一条纪律。也不把它算失败：名单本身是用户设的，
+    与「判据不许静默降级」同一条纪律。也不把它算失败：名单与刷新次数都是用户设的，
     今天这批对手不合条件属于正常结果，退出码 2、汇总里能看出缺的是什么。
     """
 
@@ -460,8 +502,8 @@ class ArenaTemplates:
     # 「NPC交战对手」页标题（2026-11-16 采）：用来判断当前停在哪个页签。
     # 可选素材：没采到就当成「不在 NPC 页」，行为与旧版一致。
     npc_title: "np.ndarray | None" = None
-    # 付费刷新与天空石报价的画面证据。缺图时加载成 None：对应动作不执行，
-    # 路线按「证据不足」安全停止，绝不猜测点击。
+    # 历史付费报价素材。金币刷新已改用共享标题、免费报价反例和可用绿键判定，
+    # 不再依赖这张图；字段保留只为兼容旧装配，不参与运行判据。
     # ⚠️ 带默认值的字段必须排在所有无默认值字段之后（dataclass 约束）。
     refresh_gold: "np.ndarray | None" = None
     skystone_ticket_offer: "np.ndarray | None" = None
@@ -1066,15 +1108,14 @@ class ArenaStateMachine:
         )
 
     def paid_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
-        """金币报价的「更新交战对手」确认。缺图时不作数。"""
-        if self.templates.refresh_gold is None:
-            return None
-        return find_free_refresh_confirm(
+        """金币报价的「更新交战对手」确认；金额变化不影响判据。"""
+        return find_gold_refresh_confirm(
             screen,
             self.templates.refresh_title,
-            self.templates.refresh_gold,
+            self.templates.refresh_free,
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
+            title_match=self._refresh_popup_title(screen),
         )
 
     def skystone_offer_selected(self, screen: np.ndarray) -> Optional[Match]:
@@ -1303,9 +1344,8 @@ class ArenaStateMachine:
             )
         if filtered_out:
             # 与「均不可挑战」同一个出口：整页没有一行是「可挑战且通过名单」的。
-            # 刷新的确认弹窗只认**免费**那一档（``find_free_refresh_confirm``），
-            # 付费弹窗不会被点 ⇒ 不会因为名单太长而顺手烧掉金币/天空石。
-            # 刷几次仍无可用行由 Runner 侧的有界计数收尾（见 ``_install_opponent_filter``）。
+            # 免费与金币确认弹窗分别由各自判据授权；金币只在次数上限内点击，
+            # 次数用尽仍无可用行时由 Runner 安全收尾。
             self._selected_opponent = None
             self._reset_points()
             return Action(
@@ -1915,10 +1955,6 @@ class ArenaRunner(TransactionalRunnerBase):
         if self.hero_blacklist or self.hero_whitelist:
             self._install_opponent_filter(hero_library_dir)
 
-    # 名单把整页否掉时允许连续刷新的页数。3 页足够过滤「恰好撞上」的情况，
-    # 再多就是名单与当前段位的对手池不匹配，该告诉用户而不是无限刷。
-    _HERO_FILTER_MAX_EMPTY_PAGES = 3
-
     def _install_opponent_filter(self, library_dir: Path | None) -> None:
         """按名单建识别器并注入 ``machine.opponent_filter``。
 
@@ -2023,10 +2059,6 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             if not ordered and safe:
                 self._hero_filter_empty_streak += 1
-                if self._hero_filter_empty_streak >= self._HERO_FILTER_MAX_EMPTY_PAGES:
-                    raise NoEligibleOpponent(
-                        f"连续{self._hero_filter_empty_streak}页可挑战的对手都被避战名单否掉"
-                    )
             else:
                 self._hero_filter_empty_streak = 0
             cache["screen"] = screen.copy()
@@ -2604,13 +2636,19 @@ class ArenaRunner(TransactionalRunnerBase):
             # 有合法报价的确认点也独立阻断，不能替代点击授权。
             refresh_confirm = self.machine.free_refresh_confirm(screen)
             using_paid = False
-            if (
-                refresh_confirm is None
-                and self.refresh_mode == "gold"
-                and self.machine.gold_refresh_count < self.max_gold_refreshes
-            ):
+            if refresh_confirm is None and self.refresh_mode == "gold":
                 paid_confirm = self.machine.paid_refresh_confirm(screen)
                 if paid_confirm is not None:
+                    if self.machine.gold_refresh_count >= self.max_gold_refreshes:
+                        self.runtime.log(
+                            "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
+                            f"金币刷新={self.machine.gold_refresh_count}/"
+                            f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
+                        )
+                        raise NoEligibleOpponent(
+                            f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
+                            f"{self.max_gold_refreshes}），仍无安全对手"
+                        )
                     refresh_confirm = paid_confirm
                     using_paid = True
             signature = (

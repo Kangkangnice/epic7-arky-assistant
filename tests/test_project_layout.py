@@ -170,6 +170,8 @@ class ProjectLayoutTests(unittest.TestCase):
             "friendship_ticket_offer_live_20260826.png",
             "failed_first_opponent.png",
             "free_refresh_confirm_live_20260814.png",
+            "gold_refresh_confirm_live_20261207.png",
+            "gold_refresh_confirm_pc_live_20261206.png",
             "quick_battle_selected_live_20260826.png",
             "normal_battle_ready_live_20260826.png",
             # 2026-09-25 真机票耗尽帧。它钉住了「竞技场的终点是购买旗帜弹窗」这个

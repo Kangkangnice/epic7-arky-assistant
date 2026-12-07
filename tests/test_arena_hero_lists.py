@@ -6,7 +6,7 @@
    默认黑名单优先；两边都命中时不比数量，按 ``hero_list_conflict`` 处置。
 2. **识别**（``HeroMatcher``）：真帧上必须认出该认的，并且**弱证据必须被拒**——
    同一页里有一行只拿到 good=15，它必须报「认不出」而不是猜一个名字。
-3. **有界收尾**：整页都被名单否掉时不允许无限刷新，连续若干页后按正常业务退出。
+3. **刷新收尾**：整页都被名单否掉时继续请求刷新，由金币刷新次数上限收尾。
 
 ⚠️ 识别层依赖图鉴库（``templates/arena/heroes_pokedex``，11 MB）。库在打包时随
 ``datas`` 一起收；本地缺失时这一组跳过，而不是把「认不出」当通过。
@@ -22,7 +22,6 @@ import numpy as np
 from auto_game_unified.games.epic7.arena import (
     ArenaRunner,
     ArenaStateMachine,
-    NoEligibleOpponent,
     build_templates,
 )
 from auto_game_unified.games.epic7.hero_match import (
@@ -249,10 +248,10 @@ class RecognitionTests(unittest.TestCase):
 
 
 class EmptyPageStopTests(unittest.TestCase):
-    """整页被否掉时必须有界收尾，不许无限刷新。"""
+    """整页被否掉时继续刷新，不由名单页数提前收尾。"""
 
     @NEEDS_LIBRARY
-    def test_consecutive_filtered_pages_end_the_route(self):
+    def test_consecutive_filtered_pages_do_not_end_the_route(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         runtime = _FakeRuntime()
         runner = ArenaRunner(
@@ -266,14 +265,12 @@ class EmptyPageStopTests(unittest.TestCase):
             OpponentTeam(index=2, heroes=["维多丽卡"]),
         ]
         with patch.object(HeroMatcher, "identify_screen", return_value=all_black):
-            with self.assertRaises(NoEligibleOpponent) as caught:
-                for index in range(runner._HERO_FILTER_MAX_EMPTY_PAGES):
-                    # 三帧彼此不同，绕过「同一帧复用结论」的缓存。
-                    frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
-                    frame[0, index] = 255
-                    runner.machine.opponent_filter(frame, [0, 1, 2])
-        self.assertIn("都被避战名单否掉", str(caught.exception))
-        self.assertEqual("名单条件下无对手", NoEligibleOpponent.stop_label)
+            for index in range(5):
+                # 各帧彼此不同，绕过「同一帧复用结论」的缓存。
+                frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
+                frame[0, index] = 255
+                self.assertEqual([], runner.machine.opponent_filter(frame, [0, 1, 2]))
+        self.assertEqual(5, runner._hero_filter_empty_streak)
 
 
 class _FakeRuntime:

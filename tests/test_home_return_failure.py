@@ -500,6 +500,43 @@ class CloseoutReportingTests(unittest.TestCase):
                 builder.return_value.assert_called_once_with()
 
 
+    def test_closeout_reporting_failure_does_not_erase_completed_business(self):
+        spec = get_mode("story")
+
+        def run_to_closeout(runner, *, max_cycles):
+            runner._close_out()
+            return max_cycles
+
+        cases = (
+            (ManualStop("P"), True, False),
+            (SceneEvidenceUnconfirmed("前景证据未确认"), False, True),
+            (RuntimeError("回大厅超时"), False, False),
+            (None, False, False),
+        )
+        for failure, stopped, aborted in cases:
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(main_module, "_build_runtime") as runtime_builder,
+                mock.patch.object(main_module, "Epic7Navigator"),
+                mock.patch.object(main_module, "HomeReturn") as builder,
+                mock.patch.object(main_module, "_enter_mode"),
+                mock.patch.object(spec.runner_type, "run", run_to_closeout),
+            ):
+                builder.return_value.side_effect = failure
+                runtime_builder.return_value.log.side_effect = OSError("disk full")
+                runtime_builder.return_value.record_failure.side_effect = OSError("disk full")
+                result = main_module.run_mode(
+                    spec=spec, dry_run=False, max_cycles=2, start_state=spec.default_state,
+                )
+                self.assertEqual(2, result.completed_cycles)
+                self.assertEqual(stopped, result.stopped_during_closeout)
+                self.assertEqual(aborted, result.closeout_aborted)
+                self.assertTrue(result.closeout_warning)
+                if failure is None:
+                    self.assertIn("已确认回首页", result.closeout_warning)
+                builder.return_value.assert_called_once_with()
+
+
 class RealWiringTests(unittest.TestCase):
     """**不 mock `HomeReturn`**，让它走真代码 —— 专抓「替身永远发现不了」的接口错配。
 

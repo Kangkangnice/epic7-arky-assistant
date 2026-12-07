@@ -25,6 +25,7 @@ from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.safety_reporting import (
     RecoveryStopped, interrupted_cycles, preserve_terminal_error, remember_completed_cycles,
+    report_closeout_log,
 )
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
@@ -541,23 +542,27 @@ def _install_finish_home(
         try:
             home_return()
         except ManualStop:
-            # 用户在收尾阶段按了 P：这不是「回不了家」，是「别动了」。
-            # 照实记一笔就收手，既不重试也不改结论。
-            runtime.log(f"模式={mode} 收尾=回首页被手动停止 处理=放弃收尾")
+            # 先登记停止事实；附加日志失败不能把已完成的业务改成失败。
             warning = "用户手动停止"
             on_warning(warning, True, False)
+            report_closeout_log(runtime, f"模式={mode} 收尾=回首页被手动停止 处理=放弃收尾")
             return warning
-        except SharedNoticeCloseUnconfirmed as error:
-            runtime.record_failure(error)
+        except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
             warning = str(error)
             on_warning(warning, False, True)
+            preserve_terminal_error(error, runtime.record_failure, error)
             return warning
         except Exception as error:  # noqa: BLE001 —— 契约要求绝不外抛
             warning = f"{type(error).__name__}: {error}"
             on_warning(warning, False, False)
             return warning
-        runtime.log(f"模式={mode} 收尾=已回到首页 状态=可以衔接下一个任务")
-        return None
+        warning = report_closeout_log(
+            runtime, f"模式={mode} 收尾=已回到首页 状态=可以衔接下一个任务",
+        )
+        if warning is not None:
+            warning = f"已确认回首页；{warning}"
+            on_warning(warning, False, False)
+        return warning
 
     # ⚠️ **必须是实例级 hasattr，不能查类**：`finish_home` 是在 ``__init__`` 里赋值的
     # 实例属性，`hasattr(ArenaRunner, "finish_home")` 恒为 False（类上看不到）。
@@ -1615,15 +1620,16 @@ def main(argv: list[str] | None = None) -> int:
     completed_like = not result.resource_exhausted or result.natural_end
     status = "completed" if completed_like else "resource"
     elapsed = _elapsed_seconds(started_at)
-    _notify_live(
-        live=args.live,
-        mode=args.mode,
-        status=status,
-        elapsed_seconds=elapsed,
-        completed_cycles=result.completed_cycles,
-        target_cycles=args.max_cycles,
-        outcome_summary=result.outcome_summary,
-    )
+    if not result.stopped_during_closeout:
+        _notify_live(
+            live=args.live,
+            mode=args.mode,
+            status=status,
+            elapsed_seconds=elapsed,
+            completed_cycles=result.completed_cycles,
+            target_cycles=args.max_cycles,
+            outcome_summary=result.outcome_summary,
+        )
     record = f" 战绩=({result.outcome_summary})" if result.outcome_summary else ""
     print(
         f"完成 模式={args.mode} 轮次={result.completed_cycles}{record}",
@@ -1632,6 +1638,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.closeout_warning:
         print(f"收尾待确认 模式={args.mode} 原因={result.closeout_warning}", flush=True)
     report_outcome(status, elapsed, result=result)
+    if result.stopped_during_closeout:
+        return 130
     if getattr(result, "closeout_aborted", False) is True:
         return 1
     return 2 if result.resource_exhausted else 0

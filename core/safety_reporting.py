@@ -53,7 +53,7 @@ def interrupted_purchase(
 def remember_completed_cycles(error: BaseException, cycles: int) -> None:
     """Attach measured progress without replacing the original exception type."""
     if type(cycles) is int and cycles >= 0:
-        setattr(error, "_confirmed_completed_cycles", cycles)
+        error.__dict__["_confirmed_completed_cycles"] = cycles
 
 
 def interrupted_cycles(error: BaseException) -> int | None:
@@ -74,3 +74,12 @@ class RecoveryStopped(ManualStop):
             cycles = interrupted_cycles(original)
             if cycles is not None:
                 remember_completed_cycles(self, cycles)
+
+
+def report_closeout_log(runtime: Any, message: str) -> str | None:
+    """A completed closeout or a selected closeout warning is not undone by I/O."""
+    try:
+        runtime.log(message)
+    except Exception as error:
+        return f"收尾日志留存失败：{type(error).__name__}: {error}"
+    return None

@@ -624,6 +624,27 @@ def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
     assert "收尾待确认（用户手动停止）" in report.result_lines()[1]
 
 
+@pytest.mark.parametrize("exhausted", [False, True])
+def test_single_closeout_stop_preserves_business_and_suppresses_notification(monkeypatch, capsys, exhausted):
+    from auto_game_unified import main
+    from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
+
+    result = main.RunResult(
+        2, resource_exhausted=exhausted, closeout_warning="用户手动停止",
+        stopped_during_closeout=True,
+    )
+    monkeypatch.setattr(main, "run_mode", lambda **kwargs: result)
+    notify = Mock()
+    monkeypatch.setattr(main, "_notify_live", notify)
+    assert main.main(["--mode", "arena", "--max-cycles", "5"]) == 130
+    notify.assert_not_called()
+    _, details = extract_run_result(capsys.readouterr().out.splitlines())
+    rows, _, _ = parse_result_details(details)
+    assert rows[0].status == ("未完成" if exhausted else "完成")
+    assert "2/5 轮" in rows[0].meta
+    assert "用户手动停止" in rows[0].note
+
+
 def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
     """购买回执未明：记待确认、停整轮、不巡检、不动对账现场。
 

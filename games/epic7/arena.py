@@ -2195,7 +2195,7 @@ class ArenaRunner(TransactionalRunnerBase):
         """
         try:
             screen = self.runtime.capture()
-        except SharedNoticeCloseUnconfirmed:
+        except (ManualStop, SharedNoticeCloseUnconfirmed):
             raise
         except Exception:  # noqa: BLE001 —— 收尾阶段不因读不到画面而中断
             return False
@@ -2213,7 +2213,7 @@ class ArenaRunner(TransactionalRunnerBase):
             self.sleep(self.poll_seconds)
             try:
                 screen = self.runtime.capture()
-            except SharedNoticeCloseUnconfirmed:
+            except (ManualStop, SharedNoticeCloseUnconfirmed):
                 raise
             except Exception:  # noqa: BLE001
                 return False

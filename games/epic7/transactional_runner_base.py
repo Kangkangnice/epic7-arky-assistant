@@ -48,7 +48,9 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.safety_reporting import interrupted_purchase, preserve_terminal_error
+from auto_game_unified.core.safety_reporting import (
+    interrupted_purchase, preserve_terminal_error, report_closeout_log,
+)
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -372,9 +374,10 @@ class TransactionalRunnerBase:
             return
         failure = self.finish_home()
         if failure is not None:
-            self.runtime.log(
+            report_closeout_log(
+                self.runtime,
                 f"模式={self._MODE_LABEL} 收尾=回首页失败 原因={failure} "
-                "处理=已忽略（不影响本次运行结论）"
+                "处理=已忽略（不影响本次运行结论）",
             )
 
     # ---- 战斗移交 ----

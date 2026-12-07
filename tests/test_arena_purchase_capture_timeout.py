@@ -255,6 +255,48 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
         self.assertEqual([PURCHASE_POINT], window.clicks, window.clicks)
 
 
+    def test_receipt_capture_timeout_survives_failed_reporting_and_stops_batch(self):
+        window, runtime, _logs, _directory = self._scene()
+        home_return = mock.MagicMock()
+        attempted: list[str] = []
+        original_log = runtime.log
+
+        def fail_after_timeout(message):
+            if window.timed_out:
+                raise OSError("log disk full")
+            original_log(message)
+
+        def arena_from_purchase_popup(**kwargs):
+            attempted.append(kwargs["spec"].name)
+            if kwargs["spec"].name != "arena":
+                self.fail("回执未明不得运行下一条")
+            kwargs["start_state"] = ArenaState.BATTLE.value
+            return main_module.run_mode(**kwargs)
+
+        with (
+            _window_layer_replaced(runtime=runtime, home_return=home_return),
+            mock.patch.object(runtime, "log", side_effect=fail_after_timeout),
+            mock.patch.object(runtime, "save_diagnostic", side_effect=OSError("PNG disk full")),
+            mock.patch.object(runtime, "record_failure", side_effect=BrokenPipeError("report failed")),
+        ):
+            report = run_daily_tasks(
+                selected=["arena", "sanctuary"],
+                cycles_override={"arena": 1},
+                dry_run=False,
+                run_mode=arena_from_purchase_popup,
+                inspect=lambda: self.fail("回执未明不得巡检"),
+            )
+
+        self.assertTrue(window.timed_out)
+        self.assertEqual([PURCHASE_POINT], window.clicks)
+        self.assertEqual(["arena"], attempted)
+        home_return.assert_not_called()
+        self.assertEqual(1, len(report.outcomes))
+        self.assertEqual("awaiting_confirmation", report.outcomes[0].status)
+        self.assertIn("TimeoutExpired", report.outcomes[0].detail)
+        self.assertIn("保存失败", report.outcomes[0].detail)
+
+
 class NormalReceiptStillProceedsTests(unittest.TestCase):
     """对照组：回执正常（弹窗消失 → 队伍页连续两帧）时，转场照旧 commit 前进。"""
 

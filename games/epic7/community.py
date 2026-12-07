@@ -110,6 +110,7 @@ from auto_game_unified.core.portrait import (
     PortraitChannel,
 )
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import preserve_terminal_error
 from auto_game_unified.core.runtime import (
     ManualStop,
     PurchaseReceiptUnclear,
@@ -4030,16 +4031,18 @@ class CommunityRunner(ModeRunnerBase):
                 diagnostic = str(self.runtime.save_diagnostic("community_receipt_unclear", screen))
             except Exception as error:  # noqa: BLE001 - 存图失败不该盖掉对账结论
                 diagnostic = f"（现场帧保存失败：{type(error).__name__}: {error}）"
-        self.runtime.log(
-            f"模式={self._MODE_LABEL} 停止=兑换回执未明 商品={item} "
-            f"原因={reason} 已等={waited:.0f}秒 最后页面={last_page} 现场={diagnostic} "
-            "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）"
-        )
-        raise PurchaseReceiptUnclear(
+        pending_error = PurchaseReceiptUnclear(
             f"{item} 的「确认兑换」已提交一次，等待 {waited:.0f} 秒后{reason}"
             f"（最后页面={last_page}）；已停止发送输入、保留现场待人工对账。"
             f"最后可用画面={diagnostic}"
         )
+        preserve_terminal_error(
+            pending_error, self.runtime.log,
+            f"模式={self._MODE_LABEL} 停止=兑换回执未明 商品={item} "
+            f"原因={reason} 已等={waited:.0f}秒 最后页面={last_page} 现场={diagnostic} "
+            "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）",
+        )
+        raise pending_error
 
     def _stop_on_receipt_error(
         self, error: Exception, reason: str, label: str = "community_receipt_interrupted"
@@ -4057,16 +4060,18 @@ class CommunityRunner(ModeRunnerBase):
                 diagnostic = f"（现场帧保存失败：{type(inner).__name__}: {inner}）"
         item = self.machine.redeem_item_label()
         summary = f"{type(error).__name__}: {error}"
-        self.runtime.log(
-            f"模式={self._MODE_LABEL} 停止=兑换回执未明 商品={item} "
-            f"原因={reason}（{summary}） 最后可用画面={diagnostic} "
-            "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）"
-        )
-        raise PurchaseReceiptUnclear(
+        pending_error = PurchaseReceiptUnclear(
             f"{item} 的「确认兑换」已尝试发送一次，{reason}（{summary}）；"
             "未能确认本笔对账结果，请核对实际扣费。"
             f"最后可用证据={diagnostic}"
-        ) from error
+        )
+        preserve_terminal_error(
+            pending_error, self.runtime.log,
+            f"模式={self._MODE_LABEL} 停止=兑换回执未明 商品={item} "
+            f"原因={reason}（{summary}） 最后可用画面={diagnostic} "
+            "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）",
+        )
+        raise pending_error from error
 
     def _close_out(self) -> None:
         """收尾：先把社区页关掉、等模拟器转回横屏，再交给基类做「回首页」。

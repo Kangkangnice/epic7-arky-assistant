@@ -345,8 +345,8 @@ class ModeRunnerBase:
         if screen is not None and self.runtime.diagnostic_dir is not None:
             try:
                 diagnostic = self.runtime.save_diagnostic(f"receipt_timeout_{action.name}", screen)
-            except (OSError, RuntimeError) as error:
-                self.runtime.log(f"模式={self._MODE_LABEL} 回执未明诊断保存失败 {error}")
+            except Exception as save_error:
+                diagnostic = f"保存失败({type(save_error).__name__}: {save_error})"
         return PurchaseReceiptUnclear(
             f"动作[{action.name}]已提交一次，回执未明；已停止并保留现场。诊断={diagnostic}"
         )
@@ -389,8 +389,8 @@ class ModeRunnerBase:
         if last_screen is not None:
             try:
                 diagnostic = self.runtime.save_diagnostic("shop_purchase_receipt_timeout", last_screen)
-            except (OSError, RuntimeError) as error:
-                self.runtime.log(f"模式={self._MODE_LABEL} 购买回执诊断保存失败 {error}")
+            except Exception as save_error:
+                diagnostic = f"保存失败({type(save_error).__name__}: {save_error})"
         raise PurchaseReceiptUnclear(
             f"「{purchase}」已提交一次，等待后无法核对同一商品的配额扣减，"
             f"已停止并保留现场。诊断={diagnostic}"
@@ -727,7 +727,14 @@ class ModeRunnerBase:
                     raise self._unconfirmed_receipt(last_transition_action, self.runtime.last_frame()) from error
                 raise
             if self.runtime.diagnostic_dir is not None:
-                self.runtime.save_current_frame(screen)
+                try:
+                    self.runtime.save_current_frame(screen)
+                except ManualStop:
+                    raise
+                except Exception as error:
+                    if receipt_pending:
+                        raise self._unconfirmed_receipt(last_transition_action, screen) from error
+                    raise
             if receipt_pending and self.now() - state_started >= self._timeout_for(state_before):
                 raise self._unconfirmed_receipt(last_transition_action, screen)
 

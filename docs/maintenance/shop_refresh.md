@@ -66,6 +66,9 @@ flowchart TD
 ### 页面识别与执行契约
 
 - 每次检查上、下两段货架；商品类别、同行按钮和确认框商品及价格必须一致。售罄或本轮已买的槽位跳过；缺按钮且无法确认已购则停止。同位置三类商品竞争评分使用公共匹配器的峰值扫描，保留原分差及同行规则；缺失或非有限竞争评分不得解释成空货架或授权刷新。
+- 锚点按需比对。货架页只比对商店标题、立即更新和购买按钮三项；六个弹窗控件与三条报价只在对应弹窗页比对。观察结果中的分数只含当帧实际比对过的锚点，缺键表示未比对，不等于分数不足，排障时不得读成判据不过。
+- 事务画面交接。滑动、购买、刷新三个事务收尾时已确认连续两帧一致，该帧直接交给下一轮扫描，不再重复取图。交接门槛与稳定等待相同：页面为货架且画面可读；结果不明、资源不足和超时分支不交接。一次付费刷新且无购买的全轮取图十次，交接前为十六次。
+- 实测基线（2026-12-07 07:51 至 08:51，模拟器，付费刷新 200 次、正常完成、无中断）：总时长 59.3 分钟，每次刷新 P50 十七秒、P95 二十七秒、均值 17.8 秒，折合每分钟 3.37 次。分段中位数：顶部扫描完成到滑到底部确认 4.0 秒，滑到底部确认到刷新业务成功 10.0 秒。两段都按「取图 + 轮询 + 识别」拆分反推，单次取图约 1.0 秒，占单轮六成以上，是最大单项成本；轮询等待约占两成，识别计算约占一成。截图次数与轮询间隔的调优上限受此制约，改变取图通道的收益高于减少取图次数。
 - 购买确认仅提交一次，以货架稳定且原目标行不可购买计数；刷新以弹窗退出、货架变化及稳定计数。点击或程序计数不等于实际扣费到账，须单独对账。
 - PC 滑动按 [前台滑动决策](../decisions/0006-pc-slide-must-foreground.md) 执行；具体模板来源见 [素材来源](../../games/epic7/templates/shop_refresh/SOURCES.md)。
 
@@ -88,7 +91,9 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/shop_refresh.py](../../games/epic7/evidence/shop_refresh.py) · [games/epic7/shop_refresh.py](../../games/epic7/shop_refresh.py) · [tests/test_shop_refresh_evidence.py](../../tests/test_shop_refresh_evidence.py) · [tests/test_shop_refresh_runner.py](../../tests/test_shop_refresh_runner.py)
+[games/epic7/evidence/shop_refresh.py](../../games/epic7/evidence/shop_refresh.py) · [games/epic7/shop_refresh.py](../../games/epic7/shop_refresh.py) · [tests/test_shop_refresh_evidence.py](../../tests/test_shop_refresh_evidence.py) · [tests/test_shop_refresh_runner.py](../../tests/test_shop_refresh_runner.py) · [tools/benchmark_shop_refresh.py](../../tools/benchmark_shop_refresh.py)
+
+单帧成本基线与截图预算可用 `python -m auto_game_unified.tools.benchmark_shop_refresh --out <路径>` 复现，只读模板与历史帧，不取图、不点击、不启动路线。截图次数由 [tests/test_shop_refresh_runner.py](../../tests/test_shop_refresh_runner.py) 的整轮回放用例钉住。
 
 - [games/epic7/shop_refresh.py](../../games/epic7/shop_refresh.py#L1011-L1158)
 - [games/epic7/shop_refresh.py](../../games/epic7/shop_refresh.py)

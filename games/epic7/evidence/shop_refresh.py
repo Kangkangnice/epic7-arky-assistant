@@ -166,6 +166,9 @@ class ShopObservation:
     # 逐行指纹（见 ``shop_row_fingerprints``）：整块指纹在「同一版面换一批商品」时会
     # 被平均掉（2026-11-06 真机只有 60 位），这一组是补它的盲区。
     row_fingerprints: tuple[str, ...] = ()
+    # ⚠️ 只包含**这一帧的判定真正用到**的锚点分（见 ``_observe`` 的按需定位）。
+    # 缺某个键 = 这一帧没算它，**不是 0 分、也不是不通过**；排障时别把「没算」
+    # 读成「分数不够」。要全量分请用 ``tools/benchmark_shop_refresh.py`` 或单独复算。
     scores: Mapping[str, float] | None = None
 
 
@@ -203,7 +206,9 @@ ROW_BUY_WHITE_THRESHOLD = 0.70
 READABLE_TITLE_SCORE = 0.60
 
 
-def _yellow_mask(image: np.ndarray) -> np.ndarray:
+def _yellow_mask(
+    image: np.ndarray, *, x_range: tuple[int, int] | None = None
+) -> np.ndarray:
     """只留「黄色文字」的二值图：售罄标记 `0/1` 是黄字，可买的 `1/1` 是白字。
 
     为什么不走原样口径：买完那一格会被游戏**整行压暗**，而且焦点还留在这一行 ——
@@ -212,14 +217,27 @@ def _yellow_mask(image: np.ndarray) -> np.ndarray:
         原样口径 0.5818（「空格」盖住）/ 0.7313（鼠标箭头盖住）—— 阈 0.92 全都判不出；
         黄色掩膜 **0.8590 / 0.8975**，而可买行的 `1/1` 只有 **0.5730~0.5744**。
     掩膜把「白字标签」和「黄字数字」分到两个通道里，阈值取 0.72（两侧各留约 0.14）。
+
+    ``x_range`` 只算这一竖条、其余置黑，**返回的仍是整屏尺寸** —— 下游
+    ``_sold_for_row`` 的搜索区坐标不用改。整屏 1982 宽里只有购买按钮那一列
+    （x 1500~1920）会被读到，实测整屏转 HSV 要 14.6 ms，只转这一列 3.9 ms。
     """
-    hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
-    return (
+    if x_range is None:
+        patch = image
+    else:
+        patch = image[:, x_range[0] : x_range[1]]
+    hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+    mask = (
         (hsv[:, :, 0] >= 15)
         & (hsv[:, :, 0] <= 50)
         & (hsv[:, :, 1] >= 60)
         & (hsv[:, :, 2] >= 60)
     ).astype(np.uint8) * 255
+    if x_range is None:
+        return mask
+    full = np.zeros(image.shape[:2], dtype=np.uint8)
+    full[:, x_range[0] : x_range[1]] = mask
+    return full
 
 REGIONS = {
     # 左侧竖排菜单会随账号进度增减整体上移/下移：有「光辉里程碑」时 secret shop
@@ -632,12 +650,18 @@ class ShopRefreshObserver:
         )
 
     def _rows(self, screen: np.ndarray) -> tuple[ShopRowObservation, ...]:
+        peaks = self._target_peaks(screen)
+        # 一个候选都没有时不必转掩膜（空货架帧常见，整屏 HSV 是白花的 15 ms）。
+        if not peaks:
+            return ()
+        # 只转「购买按钮」那一竖条：``_sold_for_row`` 的搜索区永远落在
+        # ``sold_out_0_of_1_current`` 的 x 区间里，7 行共用这一份掩膜。
+        sold = self.profile.atom("sold_out_0_of_1_current")
+        yellow_screen = _yellow_mask(
+            screen, x_range=(sold.region[0], sold.region[0] + sold.region[2])
+        )
         rows: list[ShopRowObservation] = []
-        # 整屏只转一次黄色掩膜：7 行共用，别在 `_sold_for_row` 里各转一遍。
-        yellow_screen = _yellow_mask(screen)
-        for center, covenant_score, mystic_score, friendship_score in (
-            self._target_peaks(screen)
-        ):
+        for center, covenant_score, mystic_score, friendship_score in peaks:
             kind = classify_item_scores(
                 covenant_score, mystic_score, friendship_score
             )
@@ -732,40 +756,39 @@ class ShopRefreshObserver:
             return ShopObservation(page=ShopPage.UNKNOWN, scores={"item_competition_invalid": -1.0})
 
     def _observe(self, screen: np.ndarray) -> ShopObservation:
+        """按需定位锚点：没被决策问到的锚点这一帧就不匹配。
+
+        ⚠️ **判定顺序与 ``and`` 短路语义必须与改动前逐条一致** —— 12 项锚点里只有
+        3 项（标题 / 立即更新 / 购买按钮）在货架页上真的有用，6 个弹窗控件和 3 条
+        报价只在对应弹窗页才有意义。实测稳态货架帧因此省掉约 23 ms / 帧，
+        非货架帧（先看标题就不过）省掉约 43 ms / 帧。
+        """
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
-        for key in (
-            "refresh_prompt",
-            "refresh_cancel",
-            "refresh_confirm",
-            "purchase_title",
-            "purchase_cancel",
-            "purchase_action",
-            "mystic_price_current",
-            "covenant_price_current",
-            "friendship_price_current",
-            "shop_title",
-            "refresh_button_3",
-            "buy_button",
-        ):
-            match = self._locate(screen, key)
-            matches[key] = match
-            scores[key] = match.score if match is not None else -1.0
+
+        def locate(key: str) -> Match | None:
+            """同一帧里每个锚点最多算一次；没问到的就不算。"""
+            if key not in matches:
+                match = self._locate(screen, key)
+                matches[key] = match
+                scores[key] = match.score if match is not None else -1.0
+            return matches[key]
 
         def seen(key: str) -> bool:
-            match = matches[key]
+            match = locate(key)
             return bool(
                 match is not None
                 and match.score >= self.profile.atom(key).threshold
             )
 
-        refresh_controls = seen("refresh_cancel") and seen("refresh_confirm")
-        refresh_prompt = seen("refresh_prompt") or (
-            refresh_controls and any(
+        refresh_prompt = seen("refresh_prompt")
+        # 先问「确认」：它不在就不是刷新弹窗，「取消」不必再算（``and`` 短路）。
+        refresh_controls = seen("refresh_confirm") and seen("refresh_cancel")
+        if not refresh_prompt and refresh_controls:
+            refresh_prompt = any(
                 find_exact_text(screen, (595, 465, 815, 135), prompt, REFERENCE_SIZE)
                 for prompt in ("要消耗天空石立即更新吗？", "要消耗天空石立即更新吗?")
             )
-        )
         if refresh_prompt and refresh_controls:
             return ShopObservation(
                 page=ShopPage.REFRESH_CONFIRM,
@@ -773,11 +796,15 @@ class ShopRefreshObserver:
                 cancel_point=matches["refresh_cancel"].center,
                 scores=scores,
             )
-        purchase_controls = seen("purchase_cancel") and seen("purchase_action")
-        purchase_title = seen("purchase_title") or (
-            purchase_controls
-            and find_exact_text(screen, REGIONS["purchase_title"], "购买商品", REFERENCE_SIZE) is not None
-        )
+        purchase_title = seen("purchase_title")
+        purchase_controls = seen("purchase_action") and seen("purchase_cancel")
+        if not purchase_title and purchase_controls:
+            purchase_title = (
+                find_exact_text(
+                    screen, REGIONS["purchase_title"], "购买商品", REFERENCE_SIZE
+                )
+                is not None
+            )
         if purchase_title and purchase_controls:
             purchase_kind = self._popup_kind(screen)
             # 价格条要对得上才认：认出「友情点数」图标、但价格条不是那一条 ⇒ 仍然是
@@ -799,7 +826,12 @@ class ShopRefreshObserver:
         # A visible modal title without its complete controls is not a shelf.
         if seen("purchase_title") or refresh_prompt:
             return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen):
+        if (
+            seen("shop_title")
+            and seen("refresh_button_3")
+            and seen("buy_button")
+            and self.frame_readable(screen)
+        ):
             return ShopObservation(
                 page=ShopPage.SHOP,
                 rows=self._rows(screen),
@@ -811,7 +843,7 @@ class ShopRefreshObserver:
             )
         # Both clients use the same semantic fallback after the native page and
         # modal contracts. Never promote an OCR-only label to a priced action.
-        return self._observe_shared_shop(screen, matches["refresh_button_3"])
+        return self._observe_shared_shop(screen, locate("refresh_button_3"))
 
 
 def build_shop_refresh_observer(template_root: Path) -> ShopRefreshObserver:

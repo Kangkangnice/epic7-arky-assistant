@@ -571,3 +571,89 @@ def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
     assert result.rows == ()
     assert result.refresh_point is None and result.refresh_price is None
     assert result.scores == {"item_competition_invalid": -1.0}
+
+
+def _located_anchors(observer, screen) -> list[str]:
+    """跑一次 ``observe()``，记下真正被定位的锚点（按调用顺序）。"""
+    seen: list[str] = []
+    original = observer._locate
+
+    def counting(frame, key):
+        seen.append(key)
+        return original(frame, key)
+
+    observer._locate = counting
+    try:
+        observer.observe(screen)
+    finally:
+        observer._locate = original
+    return seen
+
+
+def test_shelf_frame_only_locates_the_anchors_its_decision_asks_for():
+    """货架帧不该为弹窗页的锚点付费。
+
+    12 项锚点里 6 个弹窗控件和 3 条报价只在对应弹窗页才有意义。改动前是每帧
+    全算一遍，实测占单帧一半开销；改成按需定位后，货架帧只问 7 项。这条测试
+    防止它日后悄悄退回全量 —— 那种回归不会让任何业务断言变红，只会变慢。
+    """
+    observer = build_shop_refresh_observer(TEMPLATES)
+
+    located = _located_anchors(observer, _screen("shop_top_live"))
+
+    assert sorted(located) == sorted({
+        "refresh_prompt",
+        "refresh_confirm",
+        "purchase_title",
+        "purchase_action",
+        "shop_title",
+        "refresh_button_3",
+        "buy_button",
+    })
+
+
+def test_popup_frames_do_not_locate_shelf_anchors():
+    """弹窗页反过来：只问自己那几个控件，货架三件套一件都不算。"""
+    observer = build_shop_refresh_observer(TEMPLATES)
+
+    refresh = _located_anchors(observer, _screen("refresh_confirm_live"))
+    assert set(refresh) == {"refresh_prompt", "refresh_confirm", "refresh_cancel"}
+
+    purchase = _located_anchors(
+        observer, _screen("mystic_purchase_confirm_live_20260831")
+    )
+    assert set(purchase) == {
+        "refresh_prompt",
+        "refresh_confirm",
+        "purchase_title",
+        "purchase_action",
+        "purchase_cancel",
+        "mystic_price_current",
+    }
+    assert "buy_button" not in purchase and "shop_title" not in purchase
+
+
+def test_sold_out_evidence_only_reads_the_buy_button_column():
+    """售罄判据只看购买按钮那一竖条。
+
+    黄色掩膜现在只转这一列（整屏 HSV 实测 15 ms → 4 ms），列外一律置黑。这条
+    测试证明列外的像素确实没被读过：整屏掩膜与列掩膜在列内逐像素相同、列外全零，
+    并且对同一行的判定结果一字不差。
+    """
+    from auto_game_unified.games.epic7.evidence.shop_refresh import _yellow_mask
+
+    observer = build_shop_refresh_observer(TEMPLATES)
+    frame = _screen("covenant_row_live_20260831")
+    atom = observer.profile.atom("sold_out_0_of_1_current")
+    left, right = atom.region[0], atom.region[0] + atom.region[2]
+
+    full = _yellow_mask(frame)
+    column = _yellow_mask(frame, x_range=(left, right))
+
+    assert np.array_equal(column[:, left:right], full[:, left:right])
+    assert not column[:, :left].any()
+    assert not column[:, right:].any()
+    for item_y in (300, 500, 700):
+        assert observer._sold_for_row(column, item_y) == observer._sold_for_row(
+            full, item_y
+        )

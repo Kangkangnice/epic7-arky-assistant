@@ -436,6 +436,9 @@ class ShopRefreshRunner:
         self.friendship_limit = friendship_limit
         self.now = runtime.now
         self.resource_exhausted = False
+        # 「事务已经证明过稳定」的画面，留给主循环下一轮直接用（见 `_offer_stable_shop`）。
+        # 只存一份、只消费一次：主循环拿走即清空，绝不跨动作复用。
+        self._handover: tuple[np.ndarray, ShopObservation] | None = None
         self._sold_slots: set[tuple[int, ShopPhase, ShopItemKind, int]] = set()
         self._sold_rows: set[tuple[int, ShopItemKind, str]] = set()
         # 「收尾回首页」钩子：由 main.run_mode 在 runner.run() 正常返回后注入。
@@ -700,6 +703,7 @@ class ShopRefreshRunner:
                         target_row_still_visible=False
                     )
                     self._remember_sold(row, observation)
+                    self._offer_stable_shop(screen, observation)
                     self.runtime.log(
                         f"模式=刷书签 业务成功=购买 目标={row.kind.value} "
                         f"本轮统计={self.machine.stats.summary()}"
@@ -762,6 +766,7 @@ class ShopRefreshRunner:
                 if motion_seen and different_list:
                     if stable.update(self._observation_signature(observation)):
                         self.machine.complete_scroll()
+                        self._offer_stable_shop(screen, observation)
                         self.runtime.log(
                             "模式=刷书签 转场确认 动作=scroll_bottom "
                             f"目标=商店底部 画面差={difference_from_source:.3f}"
@@ -894,6 +899,7 @@ class ShopRefreshRunner:
             ):
                 if stable.update(self._observation_signature(observation)):
                     self.machine.complete_refresh()
+                    self._offer_stable_shop(screen, observation)
                     self.runtime.log(
                         "模式=刷书签 业务成功=刷新 "
                         f"已完成={self.machine.stats.completed_refreshes}/"
@@ -932,7 +938,34 @@ class ShopRefreshRunner:
             },
         )
 
+    def _offer_stable_shop(
+        self, screen: np.ndarray, observation: ShopObservation
+    ) -> None:
+        """把事务里**已经确认过稳定**的货架画面交给主循环，省掉下一轮的重截。
+
+        为什么可以省：滑动、购买、刷新三个事务的收尾循环本来就要求「连续两帧签名
+        一致」，主循环开头那次 `_stable_shop()` 问的是同一件事。刚通过门槛的那一帧
+        就是最新一帧（事务里没有 sleep 之外的等待），交出去不算旧帧。
+
+        ⚠️ 门槛必须与 `_wait_stable` **完全一致**，少一条就是拿安全换速度：
+        页面是货架、且 ``frame_readable()`` 通过。三个事务循环原先都**没有**查可读性
+        （只有 `_wait_stable` 查），所以这条必须在这里补上 —— 否则断网重连时那张
+        近乎全黑的帧会被当成有效货架交下去，正是 2026-11-26 21:34 那次事故的形态。
+
+        ⚠️ 只在事务**已经给出业务结论**之后调用（滑动已确认、购买已计数、刷新已计数）。
+        结果不明、资源不足、超时这些分支都不许调用 —— 那时画面还没有可交付的含义。
+        """
+        if observation.page is not ShopPage.SHOP:
+            return
+        if not self.observer.frame_readable(screen):
+            return
+        self._handover = (screen, observation)
+
     def _stable_shop(self) -> tuple[np.ndarray, ShopObservation]:
+        if self._handover is not None:
+            screen, observation = self._handover
+            self._handover = None
+            return screen, observation
         return self._wait_stable(ShopPage.SHOP)
 
     def _reset_list_to_top_after_resume(self) -> None:

@@ -69,9 +69,14 @@ class _Observer:
     ) -> None:
         self.observations = observations
         self.live_transactions_verified = live_transactions_verified
+        # 画面是否「画出来了」：默认可读，测试可关掉来模拟黑帧。
+        self.readable = True
 
     def observe(self, screen: np.ndarray) -> ShopObservation:
         return self.observations[int(screen[0, 0, 0])]
+
+    def frame_readable(self, screen: np.ndarray) -> bool:
+        return self.readable
 
 
 def _runtime(
@@ -808,6 +813,155 @@ def test_runner_scans_initial_and_last_refreshed_batch_end_to_end():
     assert calls == {"stable": 4, "scroll": 2, "refresh": 1}
     assert machine.phase is ShopPhase.COMPLETE
     assert any("本轮汇总" in log for log in logs)
+
+
+def test_a_confirmed_transaction_frame_is_reused_instead_of_captured_again():
+    """事务已经确认过稳定的那一帧，主循环直接拿来用，不再重截一次。
+
+    滑动、购买、刷新三个事务的收尾循环本来就要求「连续两帧签名一致」，主循环开头
+    那次 `_stable_shop()` 问的是同一件事。交接省下的就是这 2 次截图 —— 单轮
+    10 次降到 6 次的来源，也是这条路线最大的单项提速。
+    """
+    machine = ShopRefreshStateMachine(1)
+    clock = _Clock()
+    logs: list[str] = []
+    captured = {"count": 0}
+    frames = iter([_frame(10), _frame(10)])
+
+    def capture():
+        captured["count"] += 1
+        return next(frames)
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        swipe=lambda start, end, duration: None,
+        emit=logs.append,
+        monotonic=clock.now,
+    )
+    observer = _Observer({10: ShopObservation(page=ShopPage.SHOP)})
+    runner = ShopRefreshRunner(machine, runtime, observer=observer, sleep=clock.sleep)
+
+    screen, observation = runner._stable_shop()
+    assert captured["count"] == 2  # 正常稳定门槛：两帧
+
+    runner._offer_stable_shop(screen, observation)
+
+    again, same = runner._stable_shop()
+    assert captured["count"] == 2, "交接后不该再截一次图"
+    assert again is screen and same is observation
+    # 只消费一次：拿走之后下一次仍要重新截图。
+    runner._offer_stable_shop(screen, observation)
+    runner._stable_shop()
+    assert runner._handover is None
+
+
+def test_handover_is_refused_when_the_frame_is_not_readable():
+    """黑帧不许通过交接门槛。
+
+    三个事务的收尾循环原先都**没有**查可读性（只有 `_wait_stable` 查）。交接必须
+    把这条补上：断网重连时抓到的那张近乎全黑的帧，页面判据照样认成「秘密商店」，
+    直接交给主循环就会在无效画面上编出业务结论（2026-11-26 21:34 的事故形态）。
+    """
+    machine = ShopRefreshStateMachine(1)
+    clock = _Clock()
+    logs: list[str] = []
+    runtime = _runtime([], clock=clock, clicks=[], swipes=[], logs=logs)
+    observer = _Observer({})
+    runner = ShopRefreshRunner(machine, runtime, observer=observer, sleep=clock.sleep)
+    observation = ShopObservation(page=ShopPage.SHOP)
+
+    observer.readable = False
+    runner._offer_stable_shop(_frame(10), observation)
+    assert runner._handover is None, "不可读的帧不得交给主循环"
+
+    # 非货架页同样不交接。
+    observer.readable = True
+    runner._offer_stable_shop(
+        _frame(10), ShopObservation(page=ShopPage.REFRESH_CONFIRM)
+    )
+    assert runner._handover is None
+
+    runner._offer_stable_shop(_frame(10), observation)
+    assert runner._handover is not None
+
+
+def test_one_refresh_round_needs_ten_captures_not_sixteen():
+    """一次付费刷新（无购买）全轮只截 10 次图。
+
+    这条是刷书签性能专项的**截图预算闸门**。数法：主循环四次取稳定画面 + 滑动两次
+    + 刷新事务四次；其中三次取画面由事务交接免费拿到（0 次截图），其余各两次。
+
+    ⚠️ 改动前是 16 次。去掉交接就会退回 16，这个数字变化不会让任何业务断言变红，
+    所以必须单独钉住 —— 抓帧是这条路线最贵的一步（模拟器 PNG 单次约 1.1 秒），
+    截图次数直接决定每分钟能刷几次。
+    """
+    machine = ShopRefreshStateMachine(1)
+    clock = _Clock()
+    logs: list[str] = []
+    clicks: list[tuple[tuple[int, int], str]] = []
+    swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
+    captured = {"count": 0}
+
+    top = ShopObservation(
+        page=ShopPage.SHOP, list_fingerprint="0" * 64
+    )
+    bottom = ShopObservation(
+        page=ShopPage.SHOP,
+        list_fingerprint="f" * 64,
+        refresh_point=(330, 1045),
+        refresh_price=3,
+    )
+    confirm = ShopObservation(
+        page=ShopPage.REFRESH_CONFIRM, confirm_point=(1000, 1000)
+    )
+    refreshed_top = ShopObservation(
+        page=ShopPage.SHOP, list_fingerprint="3" * 64
+    )
+    refreshed_bottom = ShopObservation(
+        page=ShopPage.SHOP, list_fingerprint="5" * 64
+    )
+    script = [10, 10, 200, 200, 50, 50, 210, 210, 220, 220]
+    observations = {10: top, 200: bottom, 50: confirm, 210: refreshed_top, 220: refreshed_bottom}
+    frames = iter(script)
+
+    def capture():
+        captured["count"] += 1
+        return _frame(next(frames))
+
+    runtime = Runtime(
+        capture,
+        lambda point: None,
+        swipe=lambda start, end, duration: swipes.append((start, end, duration)),
+        emit=logs.append,
+        monotonic=clock.now,
+    )
+    original_click = runtime.click
+
+    def named_click(point: tuple[int, int], action: str) -> None:
+        clicks.append((point, action))
+        original_click(point, action)
+
+    runtime.click = named_click
+    runner = ShopRefreshRunner(
+        machine,
+        runtime,
+        observer=_Observer(observations),
+        sleep=clock.sleep,
+        poll_seconds=0.1,
+        open_retry_seconds=0.1,
+    )
+
+    assert runner.run(max_cycles=1) == 1
+
+    assert machine.phase is ShopPhase.COMPLETE
+    assert machine.stats.completed_refreshes == 1
+    assert captured["count"] == 10
+    assert [action for _point, action in clicks] == [
+        "open_refresh_confirm",
+        "confirm_refresh",
+    ]
+    assert len(swipes) == 2
 
 
 def test_state_machine_accepts_zero_refreshes_but_not_negative():

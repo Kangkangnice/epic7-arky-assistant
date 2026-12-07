@@ -35,7 +35,7 @@
 | 6 | [工程安全矩阵](SAFETY_MATRIX.md) | 各路线的风险与工程护栏，如何找到相应回归。 |
 | 7 | [新增路线指南](EXTENDING.md) | 如何接线、复用共享能力并完成技术交付。 |
 | 8 | [截图与模板采集](TEMPLATE_CAPTURE.md) | 怎么采集正反例、排除误判、脱敏和入库。 |
-| 9 | [PC 接入指南](PC_TEMPLATE_MIGRATION.md) / [跨端视觉迁移长期方案](VISION_ROLLOUT.md) | 哪些逻辑共享，如何验证 PC 渲染、权限和输入差异；零覆盖图迁移的阶段、周期与四层验收。 |
+| 9 | [PC 接入指南](PC_TEMPLATE_MIGRATION.md) / [跨端视觉迁移长期方案](VISION_ROLLOUT.md) | 哪些逻辑共享，如何验证 PC 渲染、权限和输入差异；共享视觉的剩余验证任务、度量方法与四层验收。 |
 | 10 | [PC 页面采集清单](maintenance/pc_page_capture_checklist.md) | 接手一条 PC 路线时需要哪些页面样本。 |
 | 11 | [开局接力覆盖面](RESUME_COVERAGE.md) | 每条路线哪些页面已有接力回放，哪些起点要限制。 |
 | 12 | [路线终点与回大厅](maintenance/route_finish_points.md) | 路线何时可以交给公共收尾，异常时保留哪些现场。 |
@@ -96,6 +96,6 @@
 | GitHub 反馈 | [故障报告](../.github/ISSUE_TEMPLATE/bug_report.yml) · [功能建议](../.github/ISSUE_TEMPLATE/feature_request.yml) · [游戏更新](../.github/ISSUE_TEMPLATE/game_update.yml) · [私下联系](../.github/ISSUE_TEMPLATE/private_contact.yml) · [反馈入口配置](../.github/ISSUE_TEMPLATE/config.yml) |
 | 提交评审 | [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md) |
 | 添加指南、记录决策、交接现场 | [指南模板](howto/_TEMPLATE.md) · [决策模板](decisions/_TEMPLATE.md) · [交接模板](wip/_TEMPLATE.md) |
-| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) · [PC 共享素材集中验收](wip/2026-11-29-shared-pc-acceptance.md) · [PC 迁移接手指南](wip/2026-12-01-pc-migration-handoff.md) |
+| 核对已留存的页面样本与当前交接 | [页面复核图片](manual_review/) · [进行中的交接目录](wip/) |
 
 新增长期文档在本页相应部分登记。资料归属、已知缺口和决策草稿期可改正文的规则见项目治理，提交前按贡献指南留下 `Doc-reviewed:`。

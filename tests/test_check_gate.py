@@ -711,3 +711,15 @@ class ConsoleEncodingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_current_qt_design_files_select_actual_rendering_and_layout_tests():
+    all_tests = sorted(path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+    required = {"test_ui_c1_rendering.py", "test_v65_desktop_window.py", "test_desktop_qt_arky.py"}
+    assert required.issubset(all_tests)
+    for path in ("desktop_qt/design_tokens.py", "desktop_qt/typography.py",
+                 "desktop_qt/style.py", "desktop_qt/app.py"):
+        picked, _reason, warnings = check_module.plan_tests([path], all_tests)
+        assert required.issubset(picked), path
+        assert not warnings, path

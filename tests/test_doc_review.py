@@ -346,3 +346,39 @@ def test_notification_changes_review_notification_guide():
 )
 def test_route_helpers_and_shared_options_review_actual_consumers(changed_file, document):
     assert document in doc_review.affected_docs([changed_file])
+
+
+@pytest.mark.parametrize(
+    ("changed_file", "document"),
+    [
+        ("core/image_io.py", "AGENTS.md"),
+        ("core/image_io.py", "docs/TEMPLATE_CAPTURE.md"),
+        ("core/image_io.py", "docs/howto/release.md"),
+        ("core/pc_capture_gdi.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/pc_capture_gdi.py", "docs/howto/live_verification.md"),
+        ("core/pc_capture_wgc.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/vision_ocr.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/vision_ocr.py", "docs/howto/release.md"),
+        ("core/vision_session.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/vision_session.py", "docs/VISION_ROLLOUT.md"),
+        ("core/vision_policy.py", "docs/VISION_ROLLOUT.md"),
+        ("core/vision_policy.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/visual_geometry.py", "docs/VISION_ROLLOUT.md"),
+        ("core/visual_geometry.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("core/matcher.py", "docs/VISION_ROLLOUT.md"),
+        ("core/matcher.py", "docs/PC_TEMPLATE_MIGRATION.md"),
+        ("tools/full_regression.py", "docs/decisions/0016-test-regression-policy.md"),
+        ("tools/full_regression.py", "docs/howto/release.md"),
+        ("tools/pr_tests.py", "docs/decisions/0016-test-regression-policy.md"),
+        (".github/workflows/tests.yml", "docs/decisions/0016-test-regression-policy.md"),
+        (".github/workflows/vision-baseline.yml", "docs/VISION_ROLLOUT.md"),
+        (".github/workflows/vision-baseline.yml", "docs/decisions/0016-test-regression-policy.md"),
+        ("desktop_qt/design_tokens.py", "docs/UI_DESIGN_SYSTEM.md"),
+        ("desktop_qt/design_tokens.py", "docs/UI_COPY_STYLE.md"),
+        ("desktop_qt/typography.py", "docs/UI_DESIGN_SYSTEM.md"),
+        ("desktop_qt/app.py", "docs/UI_DESIGN_SYSTEM.md"),
+    ],
+)
+def test_current_shared_layers_review_their_contracts(changed_file, document):
+    assert (ROOT / changed_file).is_file()
+    assert document in doc_review.affected_docs([changed_file])

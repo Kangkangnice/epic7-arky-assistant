@@ -2,8 +2,8 @@
 
 当前双端都由 main.py 安装 ``install_pc_only_popups``（保留既有函数名）。
 包装 ``Epic7GlobalPopupGuard._find_popup``，复用连续两帧确认、点击预算、间隔、熔断、
-诊断与异常机制。正常入口共享模板；历史 PC 离线回放可用允许覆盖的 TemplateDir，
-不能把该回放策略当成线上默认。标题与 OK 必须同时命中，缺失则不发动作。
+诊断与异常机制。双端使用共享模板，TemplateDir 禁止 PC 覆盖目录；历史完整帧用于回放。
+标题原样不足时允许精确文字佐证，仍须当前 OK 模板命中，证据不足不发动作。
 
 判据（2026-11-07 全库取证，脚本 ``runtime_logs/_probe_1110_relationship_unlock.py``）
 ------------------------------------------------------------------------------
@@ -52,7 +52,7 @@ class RelationshipUnlockTemplates:
 
 
 def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTemplates:
-    """按传入目录策略加载；正常双端共享图，允许覆盖的离线 PC 目录可选 pc/ 图。"""
+    """加载双端共享标题与 OK 模板；缺任一则不启用。"""
     title = template_dir / "relationship_unlock_title.png"
     ok = template_dir / "relationship_unlock_ok.png"
     if not (title.exists() and ok.exists()):

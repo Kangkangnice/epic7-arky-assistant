@@ -37,6 +37,11 @@ flowchart TD
 auto_game_unified/
 ├─ core/
 │  ├─ matcher.py            # 限定区域、缩放感知的 OpenCV 模板匹配
+│  ├─ vision_session.py     # 会话视觉观测、标定和候选策略，不授权输入
+│  ├─ vision_policy.py      # 原样优先的几何候选策略
+│  ├─ vision_ocr.py         # 共享 OCR 引擎生命周期与调用
+│  ├─ visual_geometry.py    # 共享几何观察
+│  ├─ image_io.py           # Unicode 路径安全的图片读写
 │  ├─ runtime.py            # 截图、点击、中文日志、当前帧和失败诊断
 │  ├─ supervisor.py         # 两帧稳定、画面变化、状态轮询和超时监督
 │  ├─ battle_supervisor.py  # 战斗监控：心跳、画面变化进展、结算移交
@@ -46,7 +51,9 @@ auto_game_unified/
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
 │  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（不按品牌分叉，兼容范围需验收）
-│  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
+│  ├─ pc_window.py          # PC 窗口 I/O、抓帧重试和输入映射
+│  ├─ pc_capture_gdi.py     # 生产 GDI/DIBSection 抓帧
+│  ├─ pc_capture_wgc.py     # 实验性只读 WGC 会话，未接入生产抓帧
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）
 │  ├─ elevation.py          # UIPI 提权判断（对方窗口权限更高时点击会被静默拦掉）
@@ -69,7 +76,10 @@ auto_game_unified/
 │  ├─ evidence/             # 各路线视觉证据：模板、区域、阈值和页面组合
 │  └─ templates/            # 双端共享运行模板（历史完整帧在测试夹具）
 ├─ desktop/                 # 与界面无关的业务层：控制器、路线文案、会话、worker、预检
-├─ desktop_qt/              # 桌面界面（Qt / Fluent，**唯一交互入口**）
+├─ desktop_qt/              # 桌面界面（Qt / Fluent，唯一交互入口）
+│  ├─ design_tokens.py      # C1 语义设计值
+│  ├─ typography.py         # 文本角色与字体
+│  └─ style.py              # Qt 绘制与样式兼容
 ├─ tools/                   # 现状页生成、门禁检查、采图、打包、文档体检等开发工具
 ├─ tests/
 │  ├─ fixtures/             # 当前客户端完整页面回归截图
@@ -91,7 +101,8 @@ auto_game_unified/
   → 重新截图并验证目标页面
 ```
 
-- `Epic7Window` 只负责找到、前置、截图和点击游戏窗口。
+- `Epic7Window`（ADB）与 `Epic7PcWindow` 提供窗口通道；前台需求、抓帧、坐标和输入由适配器处理。
+- 视觉会话、几何策略及 OCR 提供观察候选，匹配器仍负责模板评分；路线独立确认页面、启用态、资源条件和回执，不由候选直接授权输入。
 - `Runtime` 只负责执行能力、日志、停止键与诊断文件。
 - 状态机只根据当前截图决定唯一允许动作，不直接点击。
 - `games/epic7/evidence/` 是 UI 易变配置的唯一维护入口；状态机不再重复保存已迁移路线的模板路径、区域和阈值。
@@ -110,7 +121,7 @@ auto_game_unified/
 
 1. 按[跨端共享视觉契约](decisions/0009-universal-vision-contract.md)统一截图口径、限定区域的文字证据、
    当前帧落点和拒绝依据。先把试点接到一条路线的正常 CLI 与桌面入口，再用未参与校准的路线验收公共策略。
-2. 以 `ModeSpec`、`NavigationPlan` 和现有 Runner 分工复用业务语义，逐个证明旧平台覆盖可退出。
+2. 以 `ModeSpec`、`NavigationPlan` 和现有 Runner 分工复用业务语义，持续验证共享视觉及业务回归。
    每次变更独立回归，并按[接入指南](PC_TEMPLATE_MIGRATION.md)登记真实变体或例外。
 3. 后续将 `main.py::run_mode` 的装配边界和桌面进度事件分别梳理。当前桌面部分进度由
    [run_progress.py](../desktop/run_progress.py) 解析日志。引入结构化事件时应同时核对进度、停止、

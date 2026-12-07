@@ -466,6 +466,41 @@ def test_same_quota_frame_stops_for_receipt_review_and_never_rebuys(templates, c
     assert m.unclear_rows == m.submitted_rows == [("food", 587)]
 
 
+def test_uncertain_shop_confirmation_send_never_retries(templates, monkeypatch):
+    m, runner, actions = replay_purchase(templates, [])
+    failure = OSError("device disconnected after confirmation")
+
+    def ambiguous_click(point):
+        actions.append(point)
+        if len(actions) == 2:
+            raise failure
+
+    monkeypatch.setattr(runner.runtime, "_click", ambiguous_click)
+    with pytest.raises(PurchaseReceiptUnclear, match="设备是否收到未知") as caught:
+        runner.run(max_cycles=1)
+    assert caught.value.__cause__ is failure
+    assert len(actions) == 2
+    assert not m.bought_rows
+    assert m.pending_buy == ("food", 587)
+
+
+def test_shop_verification_exception_preserves_pending_purchase(templates, monkeypatch):
+    m, runner, actions = replay_purchase(templates, [load("purchase_done")])
+    failure = RuntimeError("receipt reader interrupted")
+
+    def failed_verify(_screen):
+        raise failure
+
+    monkeypatch.setattr(m, "_verify_purchase_receipt", failed_verify)
+    with pytest.raises(PurchaseReceiptUnclear, match="核对同行配额或记录回执中断") as caught:
+        runner.run(max_cycles=1)
+    assert caught.value.__cause__ is failure
+    assert len(actions) == 2
+    assert not m.bought_rows
+    assert m.receipt_buy == ("food", 587)
+    assert m.unclear_rows == m.submitted_rows == [("food", 587)]
+
+
 def test_runner_cannot_confirm_a_modal_for_another_item(templates):
     m, runner, actions = replay_purchase(
         templates, [], buy_food=False, buy_toys=True, modal=load("purchase_modal"),

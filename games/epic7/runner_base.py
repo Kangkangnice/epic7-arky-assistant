@@ -22,6 +22,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import interrupted_purchase
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     EquipmentBagFull,
@@ -355,6 +356,18 @@ class ModeRunnerBase:
         self, verify: Callable[[Any], bool], purchase: str, quota: tuple[int, int],
     ) -> None:
         """Poll without page recovery or popup input after a shop submission."""
+        try:
+            self._poll_shop_receipt(verify, purchase, quota)
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except Exception as error:
+            raise interrupted_purchase(
+                self.runtime, purchase, error, stage="已提交一次，核对同行配额或记录回执中断",
+            ) from error
+
+    def _poll_shop_receipt(
+        self, verify: Callable[[Any], bool], purchase: str, quota: tuple[int, int],
+    ) -> None:
         deadline = self.now() + self._timeout_for(self.machine.state)
         capture = getattr(self.runtime, "capture_unguarded", self._capture_frame)
         last_screen = None
@@ -1171,7 +1184,19 @@ class ModeRunnerBase:
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
                     )
-                self._perform_action(action)
+                try:
+                    self._perform_action(action)
+                except (ManualStop, PurchaseReceiptUnclear):
+                    raise
+                except Exception as error:
+                    # Only the registered shop confirmation owns this purchase
+                    # contract. Opening an offer and other irreversible actions
+                    # retain their existing route-specific behavior.
+                    if action.name in self._SHOP_PURCHASE_ACTIONS and getattr(action, "irreversible", False):
+                        raise interrupted_purchase(
+                            self.runtime, action.name, error, stage="尝试发送一次，设备是否收到未知",
+                        ) from error
+                    raise
                 self._after_action_click(action)
                 last_transition_action = action if target_pages else None
                 last_action_clicked_at = self.now()

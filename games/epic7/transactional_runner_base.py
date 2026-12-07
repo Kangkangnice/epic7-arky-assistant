@@ -48,7 +48,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.safety_reporting import preserve_terminal_error
+from auto_game_unified.core.safety_reporting import interrupted_purchase, preserve_terminal_error
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -499,7 +499,17 @@ class TransactionalRunnerBase:
             else self.poll_seconds
         )
         self._log_transition_start(action)
-        self.runtime.click(action.point, action.name)
+        irreversible = bool(getattr(action, "irreversible", False))
+        try:
+            self.runtime.click(action.point, action.name)
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except Exception as error:
+            if irreversible:
+                raise interrupted_purchase(
+                    self.runtime, action.name, error, stage="尝试发送一次，设备是否收到未知",
+                ) from error
+            raise
         # 点完先静置一轮，跳过「下一屏还没渲染出来」那一帧。
         # ⚠️ 睡在**这里**（不是循环头上），下面重试分支才能各自睡够同样的时长。
         self.sleep(settle)
@@ -520,8 +530,16 @@ class TransactionalRunnerBase:
                 # （能进这个循环就说明 ``runtime.click`` 已返回），回执还一帧没读到；
                 # 超时既不是游戏拒绝、也不是普通导航失败，处置见
                 # ``_stop_on_receipt_capture_timeout``。其余动作照原样抛。
-                if getattr(action, "irreversible", False):
+                if irreversible:
                     self._stop_on_receipt_capture_timeout(action, error, last_screen)
+                raise
+            except (ManualStop, PurchaseReceiptUnclear):
+                raise
+            except Exception as error:
+                if irreversible:
+                    raise interrupted_purchase(
+                        self.runtime, action.name, error, stage="已提交一次，读取回执中断",
+                    ) from error
                 raise
             try:
                 self._save_frame(screen)

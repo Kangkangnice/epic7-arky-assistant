@@ -1,8 +1,9 @@
 """骑士团资源支援列表的持有数量与需求数量识别。
 
 颜色不能判材料不足：实际样本不足与充足行的绿色文字 BGR 分别为 (98,174,27)
-和 (98,175,27)，灰色表示已支援。固定字体采用字形模板；项目虽依赖 RapidOCR，
-本模块不走 OCR。字模覆盖 0~5，非基准尺寸超过 SIZE_TOLERANCE 返回双 None。
+和 (98,175,27)，灰色表示已支援。字模路径覆盖 0~5（历史回归用）；2026-12-07
+起业务判据统一改走 ``read_row_numbers_ocr``，模拟器与 PC 同一套读数。
+两者都在非基准尺寸超过 SIZE_TOLERANCE 时返回双 None。
 
 RowNumbers.verdict：两侧均有读数才比较，True 表示不足、False 表示不低于需求，
 任一侧 None 表示未能比较。PC 字形读数必须完整，否则只接受同行限区完整文字。
@@ -74,6 +75,16 @@ SIZE_TOLERANCE = 0.02
 # 必须齐备的字模。缺一个就在**构建期**报错：宁可加载不动，也不要安静地退回「照旧点」。
 REQUIRED_DIGITS = (0, 1, 2, 3, 4, 5)
 DIGITS_DIRNAME = "digits"
+
+# ---- 统一 OCR 读数（2026-12-07 拍板）----
+# 门槛 0.70 由真帧标定：错读的代价是跳过能支援的行，宁可判「读不出」。
+# 实测最低正确读数 0.7189（模拟器「支援1个」原图 scale=2），
+# PC「持有2」原图 0.6468 靠绿掩膜 scale=4 升到 0.7637。
+# 策略顺序：原图优先（颜色信息完整），读不出再试颜色掩膜 + 不同放大倍率。
+OCR_MIN_CONFIDENCE = 0.70
+OCR_SCALES = (2.0, 3.0, 4.0)
+HOLDINGS_PATTERN = r"持有[:：]?([0-9]{1,5}|[0-9]{1,2},[0-9]{3})"
+REQUIRED_PATTERN = r"支援([0-9]{1,2})个"
 
 
 @dataclass(frozen=True)
@@ -312,4 +323,71 @@ def read_row_numbers(
     return RowNumbers(
         _read_digits(green_mask(holdings_patch), glyphs),
         _read_digits(white_mask(required_patch), glyphs),
+    )
+
+
+def _ocr_number(
+    patch: np.ndarray,
+    pattern: str,
+    *,
+    masks: tuple[np.ndarray, ...] = (),
+) -> Optional[int]:
+    """在一小块画面里读数字：原图优先，读不出再换颜色掩膜 / 放大倍率。
+
+    每个候选都要同时满足「整串匹配」与置信度门槛；任一步抛错都算读不出。
+    多个候选读到不同数字时取**置信度最高**的，不取最大数值。
+    """
+    best: Optional[tuple[float, int]] = None
+    candidates: tuple[np.ndarray, ...] = (patch,) + masks
+    for data in candidates:
+        for scale in OCR_SCALES:
+            try:
+                lines = _read_region(data.tobytes(), data.shape, scale)
+            except Exception:  # noqa: BLE001 - OCR 失败 ⇒ 这条候选没有读数
+                continue
+            for text, confidence, _center in lines:
+                if confidence < OCR_MIN_CONFIDENCE:
+                    continue
+                match = re.fullmatch(pattern, text)
+                if match is None:
+                    continue
+                value = int(match[1].replace(",", ""))
+                if best is None or confidence > best[0]:
+                    best = (confidence, value)
+    return None if best is None else best[1]
+
+
+def read_row_numbers_ocr(
+    screen: np.ndarray,
+    button_center: tuple[int, int],
+    *,
+    reference_size: tuple[int, int] = REFERENCE_SIZE,
+) -> RowNumbers:
+    """用 OCR 读一行「持有：N」与「支援 M 个」；模拟器与 PC 共用这一条。
+
+    与原字模路径的差别：覆盖全部数字（不再限于 0~5）、不依赖模板字模、
+    两种后端同一判据。读不出的一侧是 ``None``，调用方必须跳过该行而不是点它。
+    """
+    if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
+        screen.shape[0] / reference_size[1] - 1
+    ) > SIZE_TOLERANCE:
+        return RowNumbers(None, None)
+    holdings_patch, required_patch = _patches(screen, button_center)
+    if holdings_patch.size == 0 or required_patch.size == 0:
+        return RowNumbers(None, None)
+
+    def to_rgb(mask: np.ndarray) -> np.ndarray:
+        return cv2.cvtColor(mask.astype(np.uint8) * 255, cv2.COLOR_GRAY2RGB)
+
+    return RowNumbers(
+        _ocr_number(
+            holdings_patch,
+            HOLDINGS_PATTERN,
+            masks=(to_rgb(green_mask(holdings_patch)),),
+        ),
+        _ocr_number(
+            required_patch,
+            REQUIRED_PATTERN,
+            masks=(to_rgb(white_mask(required_patch)),),
+        ),
     )

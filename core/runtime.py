@@ -160,8 +160,8 @@ class Runtime:
         self._paused_seconds = 0.0
         self._capture_guard: CaptureGuard | None = None
         # 停止请求可能来自 **边沿**（P 键按一次）也可能是 **电平**（桌面界面的
-        # stop.signal 文件一旦写出就一直在）。日志和诊断图只在第一次报一次，
-        # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
+        # stop.signal 文件一旦写出就一直在）。首次观察后锁存停止，附加日志与诊断
+        # 只尝试一次；本 Runtime 不支持撤销已经收到的停止。
         self._stop_reported = False
 
     def capture(self) -> np.ndarray:
@@ -328,18 +328,31 @@ class Runtime:
     def _stop_if_requested(self) -> None:
         """有停止请求就抛 ``ManualStop``；**报告只做一次**。
 
-        每次调用仍然照抛（停止请求是电平信号时必须一直生效，不能被漏掉一次就
-        永远丢掉），但日志与 ``manual_stop`` 诊断图只在第一次落地 —— 报告重复的
-        代价是刷屏加每秒一张全屏截图，而收益是零。
+        首次观察到停止后，本 Runtime 生命周期内持续生效（含一次性的热键边沿）。
+        日志与诊断图只尝试一次，附加产物失败也不得覆盖 ManualStop 或恢复输入。
         """
-        if self._stop_requested is None or not self._stop_requested():
+        if not self._stop_reported and (
+            self._stop_requested is None or not self._stop_requested()
+        ):
             return
         message = "用户按下 P，正在中断自动化"
         if not self._stop_reported:
             self._stop_reported = True
-            self.log(message)
+            errors: list[str] = []
+            try:
+                self.log(message)
+            except Exception as error:
+                errors.append(f"停止日志：{error}")
             if self.diagnostic_dir is not None and self._last_screen is not None:
-                self.save_diagnostic("manual_stop", self._last_screen)
+                try:
+                    self.save_diagnostic("manual_stop", self._last_screen)
+                except Exception as error:
+                    errors.append(f"停止诊断：{error}")
+            if errors:
+                try:
+                    self._emit("人工停止附加产物留存失败：" + "；".join(errors))
+                except Exception:
+                    pass  # 输出通道也可能失效；不能覆盖 ManualStop。
         raise ManualStop(message)
 
     def log(self, message: str) -> None:

@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -135,6 +136,69 @@ class RuntimeTests(unittest.TestCase):
             1,
             sum("用户按下 P，正在中断自动化" in line for line in lines),
         )
+
+    def test_stop_is_latched_when_hotkey_only_reports_once(self):
+        signal = Mock(side_effect=[True, False])
+        click = Mock()
+        runtime = Runtime(
+            lambda: np.zeros((3, 4, 3), dtype=np.uint8),
+            click,
+            emit=lambda _: None,
+            stop_requested=signal,
+        )
+
+        for _ in range(3):
+            with self.assertRaises(ManualStop):
+                runtime.click((12, 34), "must-not-click")
+
+        click.assert_not_called()
+        signal.assert_called_once()
+
+    def test_stop_survives_log_or_diagnostic_failure(self):
+        for log_failure, diagnostic_failure, emit_failure in (
+            (True, False, False),
+            (False, True, False),
+            (True, True, True),
+        ):
+            with self.subTest(
+                log_failure=log_failure, diagnostic_failure=diagnostic_failure,
+                emit_failure=emit_failure,
+            ), TemporaryDirectory() as directory:
+                signal = Mock(side_effect=[False, True, False])
+                capture = Mock(return_value=np.zeros((3, 4, 3), dtype=np.uint8))
+                click, swipe, wheel, back, wake = (Mock() for _ in range(5))
+                emit = Mock(side_effect=BrokenPipeError("output closed") if emit_failure else None)
+                runtime = Runtime(
+                    capture, click, swipe=swipe, wheel=wheel, back=back, wake=wake,
+                    diagnostic_dir=Path(directory),
+                    stop_requested=signal, emit=emit,
+                )
+                frame = runtime.capture()
+                log_error = OSError("disk full") if log_failure else None
+                diagnostic_error = RuntimeError("PNG failed") if diagnostic_failure else None
+                with (
+                    patch.object(runtime, "log", side_effect=log_error) as log,
+                    patch.object(runtime, "save_diagnostic", side_effect=diagnostic_error) as diagnostic,
+                ):
+                    for operation in (
+                        lambda: runtime.click((1, 2), "click"),
+                        lambda: runtime.click((1, 2), "wake-campfire-ui"),
+                        lambda: runtime.swipe((1, 2), (3, 4), 200, "swipe"),
+                        lambda: runtime.wheel((1, 2), 1, "wheel"),
+                        runtime.back,
+                        runtime.capture,
+                        runtime.check_stop,
+                    ):
+                        with self.assertRaises(ManualStop):
+                            operation()
+                    log.assert_called_once_with("用户按下 P，正在中断自动化")
+                    diagnostic.assert_called_once_with("manual_stop", frame)
+                for channel in (click, swipe, wheel, back, wake):
+                    channel.assert_not_called()
+                capture.assert_called_once()
+                self.assertEqual(2, signal.call_count)
+                emit.assert_called_once()
+                self.assertIn("人工停止附加产物留存失败", emit.call_args.args[0])
 
     def test_back_is_logged_and_not_sent_in_dry_run(self):
         backs: list[bool] = []

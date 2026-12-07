@@ -140,10 +140,10 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="对手刷新方式",
             kind="choice",
             default="free",
-            note="刷新对手会中断连胜。金币刷新暂不支持：开启后按证据不足安全停止。",
+            note="刷新对手会中断连胜。金币刷新按设置的次数上限执行。",
             choices=(
                 ("free", "仅免费刷新"),
-                ("gold", "允许金币刷新（暂不支持）"),
+                ("gold", "允许金币刷新"),
             ),
             group="资源设置",
         ),

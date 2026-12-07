@@ -109,3 +109,14 @@ def test_same_foreground_confirmation_evidence_transfers_to_arena_with_its_own_g
         screen[766:830, 970:1105] = 0  # Remove the free offer, keep the label.
         assert find_foreground_white_text(screen, region, "确认", (1982, 1132)) is not None
         assert machine.free_refresh_confirm(screen) is None
+
+
+def test_gold_refresh_uses_the_same_shared_evidence_on_pc():
+    machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.LIST)
+    screen = frame("epic7_arena", "gold_refresh_confirm_pc_live_20261206")
+    with matching_backend("pc"):
+        confirm = machine.paid_refresh_confirm(screen)
+        assert confirm is not None
+        assert 1180 <= confirm.center[0] <= 1280
+        assert 770 <= confirm.center[1] <= 830
+        assert machine.free_refresh_confirm(screen) is None

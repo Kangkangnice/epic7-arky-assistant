@@ -105,6 +105,35 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertTrue(1160 <= match.center[0] <= 1300)
 
+    def test_gold_refresh_does_not_depend_on_quote_amount(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
+        # 报价数字会随等级和次数变化；抹掉整块数字后仍必须认出金币刷新。
+        screen[720:775, 980:1090] = 0
+
+        match = machine.paid_refresh_confirm(screen)
+
+        self.assertIsNotNone(match)
+        self.assertTrue(1160 <= match.center[0] <= 1300)
+        self.assertTrue(700 <= match.center[1] <= 830)
+
+    def test_gold_refresh_rejects_free_offer_and_missing_confirm(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        gold_screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
+        without_confirm = gold_screen.copy()
+        without_confirm[700:830, 1200:1280] = 0
+
+        self.assertIsNone(machine.paid_refresh_confirm(without_confirm))
+        self.assertIsNone(
+            machine.paid_refresh_confirm(
+                load_fixture("free_refresh_confirm_live_20260814")
+            )
+        )
+        self.assertIsNone(
+            machine.paid_refresh_confirm(
+                load_fixture("free_refresh_confirm_pc_live_20261107")
+            )
+        )
 
     def test_failed_row_classifier_uses_background_color_only(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))

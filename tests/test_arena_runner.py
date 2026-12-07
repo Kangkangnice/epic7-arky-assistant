@@ -16,6 +16,7 @@ from auto_game_unified.games.epic7.arena import (
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
+    NoEligibleOpponent,
     build_templates,
 )
 
@@ -319,6 +320,48 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertTrue(1160 <= clicks[0][0] <= 1300)
         self.assertTrue(770 <= clicks[0][1] <= 830)
 
+
+    def test_safe_list_waiter_spends_gold_only_up_to_limit(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        confirmation = fixture("gold_refresh_confirm_live_20261207")
+        screens = iter([confirmation, confirmation, fixture("list"), fixture("list")])
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: next(screens),
+                clicks.append,
+                emit=lambda line: None,
+            ),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=1,
+        )
+
+        self.assertTrue(runner._wait_until_safe_list())
+        self.assertEqual(1, len(clicks))
+        self.assertEqual(1, machine.gold_refresh_count)
+
+    def test_safe_list_waiter_stops_when_gold_limit_is_reached(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        confirmation = fixture("gold_refresh_confirm_live_20261207")
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: confirmation,
+                clicks.append,
+                emit=lambda line: None,
+            ),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=0,
+        )
+
+        with self.assertRaises(NoEligibleOpponent):
+            runner._wait_until_safe_list()
+        self.assertEqual([], clicks)
+        self.assertEqual(0, machine.gold_refresh_count)
 
     def test_safe_list_waiter_clicks_persisted_free_confirmation_at_most_four_times(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))

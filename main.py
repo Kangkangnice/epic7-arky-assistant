@@ -1620,7 +1620,8 @@ def main(argv: list[str] | None = None) -> int:
     completed_like = not result.resource_exhausted or result.natural_end
     status = "completed" if completed_like else "resource"
     elapsed = _elapsed_seconds(started_at)
-    if not result.stopped_during_closeout:
+    stopped_at_closeout = getattr(result, "stopped_during_closeout", False) is True
+    if not stopped_at_closeout:
         _notify_live(
             live=args.live,
             mode=args.mode,
@@ -1638,7 +1639,7 @@ def main(argv: list[str] | None = None) -> int:
     if result.closeout_warning:
         print(f"收尾待确认 模式={args.mode} 原因={result.closeout_warning}", flush=True)
     report_outcome(status, elapsed, result=result)
-    if result.stopped_during_closeout:
+    if stopped_at_closeout:
         return 130
     if getattr(result, "closeout_aborted", False) is True:
         return 1

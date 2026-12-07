@@ -300,19 +300,6 @@ def machine() -> KnightsDonationStateMachine:
     return KnightsDonationStateMachine(build_knights_donation_templates(TEMPLATES))
 
 
-def machine_without_digits() -> KnightsDonationStateMachine:
-    """字模没接上时的状态机（前置判据 abstain）。
-
-    「材料不足就跳过」是 2026-09-25 才补的**前置**判据；读不出数字时它必须
-    **退回 2026-09-25 之前的全部行为**（照旧点、点完没反应再靠跳过表接手）。
-    这些老用例靠它继续守着那条兜底路径 —— 那条路径今天仍然活着：
-    数字读不出的格子、以及**材料够但点击真丢了**的格子都走它。
-    """
-    return KnightsDonationStateMachine(
-        replace(build_knights_donation_templates(TEMPLATES), digit_glyphs={})
-    )
-
-
 def frame_with_every_row_short(name: str) -> np.ndarray:
     """把第一行的「持有：N」文字带**原样搬**到第二行，造一张「每一格材料都不足」的帧。
 
@@ -905,21 +892,27 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertIn("持有 1 / 需求 2", action.reason)
         self.assertEqual({first.center[1]}, subject.skipped_rows)
 
-    def test_an_unreadable_row_falls_back_to_clicking_it(self):
-        """读不出数字 ⇒ **照旧点**（退回 2026-09-25 之前的行为），绝不因此瞎跳。
+    def test_an_unreadable_row_is_skipped_not_clicked(self):
+        """读不出数字 ⇒ **不点，跳过该行**（2026-12-07 拍板，撤回旧 fail-open 口径）。
 
-        认错的代价是白丢积分，认不出只是帮不上忙 —— 所以这条兜底必须是「点」。
-        2026-12-06 用户拍板维持这条口径：读数缺失不让整页支援停摆。
+        读不出说明判据没拿到授权证据：此时点下去可能白烧材料或撞「本人」行。
+        认错的代价高于漏一次支援，所以宁可跳过。
         """
-        subject = machine_without_digits()
+        from unittest.mock import patch
+
+        from auto_game_unified.games.epic7.knights_support_digits import RowNumbers
+
+        subject = machine()
         subject.request_done = True
         frame = screen(SUP_SHORT)
 
-        action = subject.next_action(frame)
+        with patch.object(subject, "_row_numbers", return_value=RowNumbers(None, None)):
+            action = subject.next_action(frame)
 
-        self.assertEqual(support_candidates(frame)[0].center, action.point)
-        self.assertEqual(set(), subject.skipped_rows)
-        self.assertIn("持有 ? / 需求 ?", action.reason)
+        # 两行都读不出 ⇒ 一个都不点，先下滑（没有可支援的行）。
+        self.assertEqual("scroll-support", action.name)
+        self.assertEqual(set(), subject.skipped_rows)  # 下滑清空跳过表
+        self.assertIn("读数不明", action.reason)
 
     def test_an_unknown_receipt_never_scrolls_to_another_row(self):
         """回执没到 ⇒ 不下滑，也不重复点任何行。
@@ -1034,17 +1027,14 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
 
         复验现场：两端都会切到每周任务并点领奖，下一笔奖励混进这笔支援的回执判断。
         """
-        from auto_game_unified.core.matcher import Match
-
         subject = machine()
         subject.request_done = True
         frame = screen(SUP_TWO)
         self.assertEqual("support-one", subject.next_action(frame).name)
 
-        full = Match((1600, 190), 0.99)
         with patch(
-            "auto_game_unified.games.epic7.knights_donation.support_limit_full",
-            return_value=full,
+            "auto_game_unified.games.epic7.knights_donation.read_support_limit_used",
+            return_value=200,
         ):
             action = subject.next_action(frame)
             self.assertIsNone(action, "回执未明就切页了")
@@ -1726,9 +1716,9 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             runtime.actions,
             f"上限满了就该直接切每周任务、别的动作一个都不许有，实际={runtime.actions}",
         )
-        # 为什么整段跳过必须在日志里看得见，而且带**得分**（不是「多半是」）。
+        # 为什么整段跳过必须在日志里看得见，而且带**读出的点数**（不是「多半是」）。
         self.assertTrue(
-            any("今日支援上限" in line and "得分" in line for line in logs),
+            any("今日支援上限" in line and "200/200" in line for line in logs),
             f"日志里没有说明上限已满，用户看不出为什么没支援：{logs}",
         )
 
@@ -1865,8 +1855,8 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
     def test_a_capped_page_goes_straight_to_the_weekly_tab(self):
         """接线：站在这张 200/200 的帧上 ⇒ 一个支援按钮都不点，直接切每周任务。
 
-        ⚠️ 理由里必须带**得分**（不是「多半是」）—— 判据给出的数字就是这段结论的证据，
-        少了它，日志又变回推测。这正是用户 2026-09-26 要求「上限判据纳入流程」的点。
+        ⚠️ 理由里必须带**读出的点数**（不是「多半是」）—— 判据给出的数字就是这段结论的证据，
+        少了它，日志又变回推测。这正是用户要求「上限判据纳入流程」的点。
         """
 
         subject = machine()
@@ -1876,7 +1866,8 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
 
         self.assertEqual("open-weekly-tab", action.name)
         self.assertIn("今日支援上限", action.reason)
-        self.assertIn("得分", action.reason)
+        self.assertIn("200/200", action.reason)
+        self.assertIn("170", action.reason)
         self.assertNotIn("多半", action.reason)
 
     def test_an_uncapped_page_still_clicks_the_green_button(self):
@@ -1901,10 +1892,10 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
         by_symptom.support_closed = True
         symptom_reason = by_symptom.next_action(screen(SUP_TWO)).reason
 
-        self.assertIn("得分", picture_reason)
+        self.assertIn("200/200", picture_reason)
         self.assertNotIn("连点 4 次", picture_reason)
         self.assertIn("连点 4 次", symptom_reason)
-        self.assertNotIn("得分", symptom_reason)
+        self.assertNotIn("200/200", symptom_reason)
 
 
 def test_shared_pc_distinguishes_request_button_from_request_popup(monkeypatch):

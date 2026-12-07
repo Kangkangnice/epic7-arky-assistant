@@ -4,7 +4,8 @@
 - 进入骑士团活动不依赖大厅红点；请求支援每天一次，按相对亮度判断可用性，
   先确认花格选中。曾见灰按钮仍以 0.9846 命中形状，故不能只用模板分数判可用。
 - 支援按钮在材料不足、达到上限时仍可能保持绿色；数字读数见 ``knights_support_digits``。
-  只对持有与需求完整且库存足够的同行提交；本人行缺少需求文字。上限 200/200 由整串模板判定。
+  只对明确读出「持有≥需求」的行提交；读不出就跳过（不 fail-open）。本人行缺少需求文字。
+  上限读「已用 N/200」，N>170 收工；读不出也跳过整个支援环节。模拟器与 PC 统一走 OCR。
 - 支援列表会重排，点击点取当前画面匹配中心。支援可以直接弹奖励或先进入确认框，
   两种路径均需等待业务回执。列表返回不等于提交失败；回执不明时禁止新支援、滚动、切页，
   不重发不可逆动作。只在收到支援奖励时入账，待确认状态不得被每周任务奖励污染。
@@ -16,6 +17,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+import re
 from subprocess import TimeoutExpired
 from time import sleep as default_sleep
 from typing import Callable, Optional
@@ -42,12 +44,19 @@ from auto_game_unified.games.epic7.evidence.knights_donation import (
     milestone_claim_point,
 )
 from auto_game_unified.games.epic7.knights_support_digits import (
+    OCR_MIN_CONFIDENCE,
+    OCR_SCALES,
+    SIZE_TOLERANCE,
     RowNumbers,
     load_digit_glyphs,
-    read_row_numbers,
+    read_row_numbers_ocr,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    _read_region,
+    confirm_text_template,
+    find_exact_text,
+)
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -205,6 +214,55 @@ SUPPORT_LIMIT_REGION = (1150, 175, 280, 70)
 # ⇒ 阈值 0.90：对「没满」余量 0.083、对正例余量 0.10。**改它之前重跑那个探针。**
 SUPPORT_LIMIT_FULL_THRESHOLD = 0.90
 
+# ---- 上限读数：已用 N/200，按 N 判断（2026-12-07 拍板）----
+# 整串模板只能认「满」这一个点；180/200 这种「再加 30 就溢出」的状态认不出。
+# 9 张夹具的 OCR 实测：全部读出 N/200，置信度 0.74~0.86（见回归测试）。
+# 判定口径：已用 > 170 收工（170 时再支援一次 +30 正好到上限，仍可做）。
+SUPPORT_LIMIT_TOTAL = 200
+SUPPORT_LIMIT_STOP_AT = 170
+SUPPORT_LIMIT_PATTERN = re.compile(rf"([0-9]{{1,3}})/{SUPPORT_LIMIT_TOTAL}")
+
+
+def read_support_limit_used(
+    screen: np.ndarray,
+    *,
+    region: tuple[int, int, int, int] = SUPPORT_LIMIT_REGION,
+    reference_size: tuple[int, int] = REFERENCE_SIZE,
+) -> Optional[int]:
+    """读右上角「今日支援上限」的**已用点数 N**（``N/200`` 里的 N）。
+
+    认不出（被弹窗盖住、淡入、分辨率不符）返回 ``None`` —— 调用方必须据此
+    **跳过整个支援环节**（2026-12-07 拍板，不再退回「照旧点」）。
+    """
+    if screen.ndim != 3 or screen.shape[2] != 3:
+        return None
+    if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
+        screen.shape[0] / reference_size[1] - 1
+    ) > SIZE_TOLERANCE:
+        return None
+    x, y, width, height = region
+    patch = screen[y : y + height, x : x + width]
+    if patch.size == 0:
+        return None
+    best: Optional[tuple[float, int]] = None
+    for scale in OCR_SCALES:
+        try:
+            lines = _read_region(patch.tobytes(), patch.shape, scale)
+        except Exception:  # noqa: BLE001 - OCR 失败 ⇒ 这一档没有读数
+            continue
+        for text, confidence, _center in lines:
+            if confidence < OCR_MIN_CONFIDENCE:
+                continue
+            match = SUPPORT_LIMIT_PATTERN.fullmatch(text)
+            if match is None:
+                continue
+            value = int(match[1])
+            if value > SUPPORT_LIMIT_TOTAL:
+                continue
+            if best is None or confidence > best[0]:
+                best = (confidence, value)
+    return None if best is None else best[1]
+
 
 def support_limit_full(
     screen: np.ndarray,
@@ -261,8 +319,9 @@ class KnightsDonationTemplates:
     reward_title: np.ndarray
     support_confirm_title: np.ndarray
     support_confirm_button: np.ndarray
-    # 右上角「今日支援上限 200/200」的**整串**外观：命中 = 今天支援到顶了。
-    # 判据见 ``support_limit_full``（含全库实测的阈值依据）。
+    # 右上角「今日支援上限 200/200」的**整串**外观：历史回归判据的正例来源。
+    # 主流程 2026-12-07 起改用 ``read_support_limit_used`` 读数字，此模板只保留供
+    # 历史用例回溯；判据细节见 ``support_limit_full``。
     support_limit_full: np.ndarray
     # 数字字模（0~5），前置判据「材料不足就跳过」用；见 ``knights_support_digits.py``。
     # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就失去支援授权所需的证据，
@@ -620,15 +679,23 @@ class KnightsDonationStateMachine:
             # 真滑动过的行已经不在原来的 y 上，继续按 y 挑只会把同一笔再提交一次。
             return None
         # 0') 待确认已结算，才看这一节要不要收工。
-        limit = support_limit_full(screen, self.templates.support_limit_full)
-        if self.support_closed or limit is not None:
-            if limit is not None:
+        # 2026-12-07 拍板：直接读「已用 N/200」，N > 170（再加一次 30 会溢出）就收工；
+        # 读不出不再当作没满照旧点，而是跳过整个支援环节，避免白点 / 误烧材料。
+        used = read_support_limit_used(screen)
+        if self.support_closed or used is None or used > SUPPORT_LIMIT_STOP_AT:
+            if used is None:
                 evidence = (
-                    f"右上角「今日支援上限」已经满（整串 200/200，得分 {limit.score:.4f}"
-                    f" @{limit.center}）"
+                    "右上角「今日支援上限」读不出已用点数（OCR 无达标读数），"
+                    "不点任何支援按钮，直接去做每周任务"
+                )
+            elif used > SUPPORT_LIMIT_STOP_AT:
+                evidence = (
+                    f"右上角「今日支援上限」已用 {used}/{SUPPORT_LIMIT_TOTAL}，"
+                    f"超过临界值 {SUPPORT_LIMIT_STOP_AT}（再支援一次 +30 会溢出），"
+                    "不点任何支援按钮，直接去做每周任务"
                 )
             else:
-                evidence = "本轮的支援按钮连点 4 次都没推进过（当时没读到上限数字）"
+                evidence = "本轮的支援按钮连点 4 次都没推进过（当时没读到上限点数）"
             return self._open_weekly_tab(screen, evidence)
         # 1) 每天一次的「请求支援」。同一次运行里只做一次。
         #
@@ -656,112 +723,43 @@ class KnightsDonationStateMachine:
         # 2) 支援别人。列表会重排，所以每轮都在整列里重新认绿色按钮；
         #    已经判定「吃不下」的行跳过，去点下一个。
         #
-        #    前置判据（2026-09-25 补）：**点之前**先读这一行的「持有：N」与按钮上的
-        #    「支援 M 个」。``N < M`` 就是材料不足 —— 游戏不会让按钮变灰，点下去
-        #    什么都不发生，主循环会当成「没点到」重试 4 次然后把整条路线收工
-        #    （2026-09-25 实跑现场）。所以这一格**连点都不点**，直接记进跳过表。
-        #    ⚠️ 读不出（``verdict is None``）就照旧点 —— 退回下面那道兜底判据。
-        #
-        #    2026-12-06 用户拍板：维持这条旧口径。只跳过「明确读出不夠」的行，
-        #    读数缺失不让整页支援停摆（认错的代价是白丢积分，认不出只是帮不上忙）；
-        #    数字识别只覆盖 0~5 的缺口另记待办，不靠下调门槛解决。
-        if self.templates.pc:
-            # ⚠️ PC 实测（2026-11-03）：读不出分两种，必须区别对待。
-            # 现场帧 `runtime_diagnostics/_probe_knights/resource_support2.png` 显示，
-            # 列表第一行是**自己所在行**（Rank 行），按钮写着「本人」——
-            # 它和「支援 N 个」是同一个绿色药丸形状，`support_one_button` 模板在 PC 上
-            # 以 1.0000 命中它 ⇒ 程序挑中「本人」、点 4 次毫无反应 ⇒ 判定「连点 4 次没能
-            # 推进」⇒ **整节支援收工**，排在它后面的、真正能支援的团员永远轮不到。
-            # 「本人」行的特征是**只有持有、没有「支援 M 个」** ⇒ 读不出。
-            # 但「读不出」也可能是字模整个失效（那时候瞎跳会把能支援的人全跳掉）。
-            # 所以：**只要这一屏里还有别的行读得出**，读不出的那行就当作「本人/超范围」
-            # 跳过；**整屏都读不出** ⇒ 退回旧行为照旧点（护栏口径不变）。
-            candidates = [
-                candidate
-                for candidate in self._support_candidates(screen)
-                if not self._is_skipped(candidate.center[1])
-            ]
-            readings = [
-                (candidate, self._row_numbers(screen, candidate.center))
-                for candidate in candidates
-            ]
-            # 「本人行」只能靠**按钮上没有「支援 N 个」**（``required is None``）认，
-            # 不能拿「持有读不出」当代理。
-            #
-            # ⚠️ 2026-11-08 21:12 实跑就是拿错了代理：那一帧把「持有 1321」这样的
-            # 别人行也跳过了（字模只有 0~5，6~9 一进数字就读不出 ⇒ 持有侧 None）。
-            # 结果是**别人要的材料一个都没给**，日志却写「没有可支援的成员」。
-            # 真正该跳过的是「本人」那一行：按钮写「本人」、没有「支援 N 个」，
-            # 所以需求侧读不出；而别人行的需求永远读得出（支援 1~4 个，全在字模里）。
-            any_required = any(
-                numbers.required is not None for _, numbers in readings
+        #    前置判据：点之前先读这一行的「持有：N」与按钮上的「支援 M 个」。
+        #    只有**明确读出 N ≥ M** 才点；``N < M``（材料不足）与读不出（``None``）
+        #    都不点 —— 2026-12-07 拍板不再 fail-open：读不出说明判据没拿到证据，
+        #    此时点下去可能白烧材料或撞「本人」行，代价高于漏支援一次。
+        #    模拟器与 PC 统一走 ``read_row_numbers_ocr``，不再分两套读数。
+        #    本人行（按钮写「本人」）需求读不出 ⇒ 跳过，与旧 PC 分支行为一致。
+        short_rows: list[str] = []
+        for candidate in self._support_candidates(screen):
+            if self._is_skipped(candidate.center[1]):
+                continue
+            numbers = self._row_numbers(screen, candidate.center)
+            if numbers.verdict is not False:
+                # True = 明确不足；None = 读不出 —— 两者都不点。
+                self.skipped_rows.add(candidate.center[1])
+                short_rows.append(numbers.describe())
+                continue
+            self.pending_support_y = candidate.center[1]
+            # 这一下**就是**这笔支援的提交：有的行点完直接发奖（不再弹确认框），
+            # 回执记在同一个记号上；弹确认框的行由 ``_at_support_confirm`` 续上。
+            self.support_receipt_pending = True
+            return self._action(
+                "support-one",
+                point=candidate.center,
+                source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
+                # 两种落点都合法：有的行直接弹「获得奖励」，有的行先弹确认框。
+                target_pages=(
+                    state_label(KnightsDonationState.SUPPORT_CONFIRM),
+                    state_label(KnightsDonationState.REWARD_POPUP),
+                ),
+                reason=(
+                    f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
+                    f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
+                ),
+                # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
+                # 来源页没变也不许补点，否则同一笔会被提交两次。
+                irreversible=True,
             )
-            short_rows: list[str] = []
-            for candidate, numbers in readings:
-                if numbers.verdict is True:
-                    # 持有与需求两边都读得出，且持有 < 需求 ⇒ 真的吃不下
-                    self.skipped_rows.add(candidate.center[1])
-                    short_rows.append(numbers.describe())
-                    continue
-                if numbers.required is None and any_required:
-                    # 需求读不出且同屏有别人读得出 ⇒ 本人行 / 已支援过，点了没意义。
-                    # 整屏需求都读不出（any_required=False）时不走这条 —— 那说明字模
-                    # 整体失效，退回「照旧点」，免得把能支援的人全跳掉。
-                    self.skipped_rows.add(candidate.center[1])
-                    short_rows.append(numbers.describe())
-                    continue
-                self.pending_support_y = candidate.center[1]
-                # 这一下**就是**这笔支援的提交：有的行点完直接发奖（不再弹确认框），
-                # 回执记在同一个记号上；弹确认框的行由 ``_at_support_confirm`` 续上。
-                self.support_receipt_pending = True
-                return self._action(
-                    "support-one",
-                    point=candidate.center,
-                    source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
-                    # 两种落点都合法：有的行直接弹「获得奖励」，有的行先弹确认框。
-                    target_pages=(
-                        state_label(KnightsDonationState.SUPPORT_CONFIRM),
-                        state_label(KnightsDonationState.REWARD_POPUP),
-                    ),
-                    reason=(
-                        f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
-                        f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
-                    ),
-                    # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
-                    # 来源页没变也不许补点，否则同一笔会被提交两次。
-                    irreversible=True,
-                )
-        else:
-            short_rows: list[str] = []
-            for candidate in self._support_candidates(screen):
-                if self._is_skipped(candidate.center[1]):
-                    continue
-                numbers = self._row_numbers(screen, candidate.center)
-                if numbers.verdict is True:
-                    self.skipped_rows.add(candidate.center[1])
-                    short_rows.append(numbers.describe())
-                    continue
-                self.pending_support_y = candidate.center[1]
-                # 这一下**就是**这笔支援的提交：有的行点完直接发奖（不再弹确认框），
-                # 回执记在同一个记号上；弹确认框的行由 ``_at_support_confirm`` 续上。
-                self.support_receipt_pending = True
-                return self._action(
-                    "support-one",
-                    point=candidate.center,
-                    source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
-                    # 两种落点都合法：有的行直接弹「获得奖励」，有的行先弹确认框。
-                    target_pages=(
-                        state_label(KnightsDonationState.SUPPORT_CONFIRM),
-                        state_label(KnightsDonationState.REWARD_POPUP),
-                    ),
-                    reason=(
-                        f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
-                        f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
-                    ),
-                    # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
-                    # 来源页没变也不许补点，否则同一笔会被提交两次。
-                    irreversible=True,
-                )
         # 3) 视口内没有可点的 ⇒ 可能一屏放不下，下滑再看（有界）。
         if self.support_scrolls < MAX_SUPPORT_SCROLLS:
             self.support_scrolls += 1
@@ -793,25 +791,19 @@ class KnightsDonationStateMachine:
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
-        """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。"""
-        glyphs = self.templates.digit_glyphs
-        if not glyphs:
-            # 字模没接上时没有提交所需的读数。
-            return RowNumbers(None, None)
-        return read_row_numbers(
-            screen,
-            button_center,
-            glyphs,
-            reference_size=REFERENCE_SIZE,
-            pc=getattr(self.templates, "pc", False),
-        )
+        """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。
+
+        2026-12-07 起模拟器与 PC 统一走 OCR；旧字模不再参与决策，
+        模板里的 ``digit_glyphs`` 仍加载只是为历史回归留证。
+        """
+        return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 
     @staticmethod
     def _skipped_note(short_rows: list[str]) -> str:
         """把「这一帧跳过了哪几格」写进动作理由，日志里看得见。"""
         if not short_rows:
             return ""
-        return f"；已跳过 {len(short_rows)} 格材料不足或本人/无需求读数（{'、'.join(short_rows)}），没点它们"
+        return f"；已跳过 {len(short_rows)} 格材料不足或读数不明（{'、'.join(short_rows)}），没点它们"
 
     def _at_support_confirm(self, screen: np.ndarray):
         """「支援资源 / 确定要支援以下的资源吗?」确认框：点它里面的「支援1个」。

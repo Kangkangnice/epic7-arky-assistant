@@ -1,4 +1,5 @@
 from dataclasses import replace
+import itertools
 from pathlib import Path
 import unittest
 from unittest.mock import MagicMock
@@ -16,6 +17,7 @@ from auto_game_unified.games.epic7.arena import (
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
+    FreeRefreshCooling,
     NoEligibleOpponent,
     build_templates,
 )
@@ -28,6 +30,15 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 def _npc_machine() -> ArenaStateMachine:
     return ArenaStateMachine(build_templates(TEMPLATES))
+
+
+def _settled(*screens: np.ndarray, repeat: int = 3) -> list[np.ndarray]:
+    """把每种画面连放三帧，模拟「画面已经落定」。
+
+    刷新等待器只认落定的帧：首帧没有可比的前一帧、只当参照，之后要连续两帧
+    没有可辨认的变化才允许下结论 ⇒ 一种画面至少三帧。单帧画面代表还在动。
+    """
+    return [screen for screen in screens for _ in range(repeat)]
 
 
 def fixture(name: str) -> np.ndarray:
@@ -163,7 +174,7 @@ class ArenaRunnerTests(unittest.TestCase):
                 (width, height),
             )
         action = machine.next_action(failed)
-        screens = iter([failed, failed, fixture("list"), fixture("list")])
+        screens = iter(_settled(failed, fixture("list")))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -287,6 +298,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.is_in_state.return_value = True
         machine.has_safe_opponent.side_effect = [False, True, True]
         machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.return_value = None
         runner = ArenaRunner(
             machine,
             Runtime(
@@ -298,12 +310,14 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         self.assertTrue(runner._wait_until_safe_list())
-        self.assertEqual(3, machine.has_safe_opponent.call_count)
+        # 只在「画面已落定」的帧上判：首帧没有可比的前一帧，第二帧才落定，
+        # 所以是「落定那两帧各判一次」，不是「每帧都判」。
+        self.assertEqual(2, machine.has_safe_opponent.call_count)
 
     def test_safe_list_waiter_confirms_free_refresh_then_accepts_new_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("free_refresh_confirm_live_20260814")
-        screens = iter([confirmation, confirmation, fixture("list"), fixture("list")])
+        screens = iter(_settled(confirmation, fixture("list")))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -324,7 +338,7 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_safe_list_waiter_spends_gold_only_up_to_limit(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("gold_refresh_confirm_live_20261207")
-        screens = iter([confirmation, confirmation, fixture("list"), fixture("list")])
+        screens = iter(_settled(confirmation, fixture("list")))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -362,6 +376,290 @@ class ArenaRunnerTests(unittest.TestCase):
             runner._wait_until_safe_list()
         self.assertEqual([], clicks)
         self.assertEqual(0, machine.gold_refresh_count)
+
+    def test_safe_list_waiter_refreshes_again_when_new_batch_still_rejected(self):
+        """刷一批查一批：新一批仍全被名单否掉就继续刷，不是刷一次就停。"""
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        confirm_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        failed_screen = np.full((60, 100, 3), 20, dtype=np.uint8)
+        safe_screen = np.full((60, 100, 3), 30, dtype=np.uint8)
+        confirm_mark = MagicMock()
+        confirm_mark.center = (1200, 800)
+        confirm_mark.score = 0.9
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.side_effect = (
+            lambda screen: confirm_mark if screen is confirm_screen else None
+        )
+        machine.is_in_state.return_value = True
+        machine.has_safe_opponent.side_effect = lambda screen: screen is safe_screen
+        # 真实「能打但全被名单否掉」场景：来源判据看不到失败列表，不能靠它继续刷
+        machine.action_source_visible.return_value = False
+        screens = iter(_settled(confirm_screen, failed_screen, confirm_screen, safe_screen))
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=3,
+        )
+        runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 10}
+
+        self.assertTrue(runner._wait_until_safe_list(action))
+        self.assertEqual(2, machine.gold_refresh_count)
+        self.assertEqual([action.point], [c for c in clicks if c == action.point])
+
+    def test_safe_list_waiter_keeps_refreshing_until_gold_limit(self):
+        """每次确认后重新查列表，仍无合适对手就继续刷，次数用尽按业务空态收工。"""
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        confirm_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        failed_screen = np.full((60, 100, 3), 20, dtype=np.uint8)
+        confirm_mark = MagicMock()
+        confirm_mark.center = (1200, 800)
+        confirm_mark.score = 0.9
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.side_effect = (
+            lambda screen: confirm_mark if screen is confirm_screen else None
+        )
+        machine.is_in_state.return_value = True
+        machine.has_safe_opponent.return_value = False
+        # 真实「能打但全被名单否掉」场景：来源判据看不到失败列表，不能靠它继续刷
+        machine.action_source_visible.return_value = False
+        screens = itertools.cycle(_settled(confirm_screen, failed_screen))
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=2,
+        )
+        runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 10}
+
+        with self.assertRaises(NoEligibleOpponent):
+            runner._wait_until_safe_list(action)
+        self.assertEqual(2, machine.gold_refresh_count)
+        # 金币花满后不再点最后一次去试探免费（用户 2026-12-07 拍板）：
+        # 首批由调用方点，这里只点 1 次（开第 2 批），第 3 批不再刷。
+        self.assertEqual(
+            [action.point],
+            [c for c in clicks if c == action.point],
+        )
+
+    def test_free_refresh_keeps_going_when_new_batch_still_rejected(self):
+        """免费模式真机场景：确认免费刷新后新一批仍全否，要继续刷而不是停。"""
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        confirm_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        failed_screen = np.full((60, 100, 3), 20, dtype=np.uint8)
+        safe_screen = np.full((60, 100, 3), 30, dtype=np.uint8)
+        confirm_mark = MagicMock()
+        confirm_mark.center = (1230, 800)
+        confirm_mark.score = 0.999
+        machine.free_refresh_confirm.side_effect = (
+            lambda screen: confirm_mark if screen is confirm_screen else None
+        )
+        machine.paid_refresh_confirm.return_value = None
+        machine.is_in_state.return_value = True
+        machine.has_safe_opponent.side_effect = lambda screen: screen is safe_screen
+        machine.action_source_visible.return_value = False
+        screens = iter(_settled(confirm_screen, failed_screen, safe_screen))
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+        )
+        runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 10}
+
+        self.assertTrue(runner._wait_until_safe_list(action))
+        self.assertEqual(0, machine.gold_refresh_count)
+        self.assertEqual([action.point], [c for c in clicks if c == action.point])
+
+    def test_animation_frames_do_not_produce_a_verdict(self):
+        """翻牌动画在「有一行可用」和「全否」之间跳时，不判、不点，等落定才收结论。
+
+        真机证据（2026-12-07 22:15:01 / 22:15:33）：刷新后三秒内的帧会读出一行
+        「可用」，下一帧又全否。动画帧里英雄立绘没画完，认不出的头像按 `judge_row`
+        不计入任何一边 ⇒ 名单被静默放宽。所以这一批必须在画面落定后才下结论。
+        """
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        confirm_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        failed_screen = np.full((60, 100, 3), 20, dtype=np.uint8)
+        safe_screen = np.full((60, 100, 3), 30, dtype=np.uint8)
+        confirm_mark = MagicMock()
+        confirm_mark.center = (1230, 800)
+        confirm_mark.score = 0.999
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.side_effect = (
+            lambda screen: confirm_mark if screen is confirm_screen else None
+        )
+        machine.is_in_state.return_value = True
+        machine.has_safe_opponent.side_effect = lambda screen: screen is safe_screen
+        machine.action_source_visible.return_value = False
+        screens = iter(
+            [
+                *_settled(confirm_screen),
+                # 翻牌动画：每帧都在变，一帧「可用」夹在两帧「全否」之间
+                safe_screen, failed_screen, safe_screen, failed_screen,
+                # 落定：这一批确实全否
+                *_settled(failed_screen),
+                # 新一批落定后有一行可用
+                *_settled(confirm_screen),
+                *_settled(safe_screen),
+            ]
+        )
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+        runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 10}
+
+        self.assertTrue(runner._wait_until_safe_list(action))
+        # 动画里那一帧「可用」不产生成功结论，也不打断这一批：只点 1 次刷新。
+        self.assertEqual([action.point], [c for c in clicks if c == action.point])
+        self.assertEqual(2, machine.gold_refresh_count)
+
+    def test_free_mode_stops_without_clicking_when_free_cooling_shows_gold_confirm(self):
+        """免费模式遇金币框（免费冷却未到）：不点、按业务空态收工，绝不花金币。"""
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        gold_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        gold_mark = MagicMock()
+        gold_mark.center = (1230, 800)
+        gold_mark.score = 0.999
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.return_value = gold_mark
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: gold_screen, lambda point: None, emit=lambda line: None),
+            sleep=lambda seconds: None,
+        )
+
+        with self.assertRaises(FreeRefreshCooling):
+            runner._wait_until_safe_list(action)
+        self.assertEqual(0, machine.gold_refresh_count)
+
+    def test_gold_mode_can_spend_all_five_gold_refreshes(self):
+        """金币上限 5：确认框连点计数按批重置，能连刷 6 批、花满 5 次金币才停。"""
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        confirm_screen = np.full((60, 100, 3), 10, dtype=np.uint8)
+        failed_screen = np.full((60, 100, 3), 20, dtype=np.uint8)
+        confirm_mark = MagicMock()
+        confirm_mark.center = (1230, 800)
+        confirm_mark.score = 0.999
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.side_effect = (
+            lambda screen: confirm_mark if screen is confirm_screen else None
+        )
+        machine.is_in_state.return_value = True
+        machine.has_safe_opponent.return_value = False
+        machine.action_source_visible.return_value = False
+        # 每批：2 帧确认框 + 2 帧失败列表，共 6 批
+        screens = iter(_settled(confirm_screen, failed_screen) * 6)
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+        runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 10}
+
+        with self.assertRaises(NoEligibleOpponent):
+            runner._wait_until_safe_list(action)
+        self.assertEqual(5, machine.gold_refresh_count)
+        # 5 次金币 = 首批由调用方点 + 这里再点 4 次；第 6 批不再点
+        # （金币已花满，不再拿最后一次去试探是不是免费）。
+        self.assertEqual(
+            4, len([c for c in clicks if c == action.point])
+        )
+
+    def test_refresh_window_covers_every_batch(self):
+        """等待窗口按批数推导，必须装得下「批数 × 单批耗时」。
+
+        2026-12-07 22:15:37 那次报错就是窗口写死 40 秒、只装下 4 批；23:02 实跑
+        六批各 16 秒（等落定要多两帧，比改前贵），第一版窗口 95 秒只差 1 秒没够。
+        这条是纯算术，不碰真实时钟 —— 现有等待器用例都把超时改成 10、sleep 换
+        空函数，这类缺陷在它们眼里不存在。
+        """
+        measured_batch_seconds = 16.0
+        machine = MagicMock()
+        runtime = Runtime(lambda: None, lambda point: None, emit=lambda line: None)
+        gold = ArenaRunner(
+            machine,
+            runtime,
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+        self.assertGreaterEqual(
+            gold._refresh_window_seconds(),
+            (1 + 5) * measured_batch_seconds,
+        )
+        free = ArenaRunner(machine, runtime, sleep=lambda seconds: None)
+        self.assertGreaterEqual(
+            free._refresh_window_seconds(),
+            2 * measured_batch_seconds,
+        )
+
+    def test_batches_exhausted_finishes_as_resource_stop_not_failure(self):
+        """批次用尽是业务空态：收成 resource_exhausted，不抛 RuntimeError、不留失败诊断。
+
+        2026-12-07 17:28:43 的日志把「今天名单条件下没对手」写成了
+        ``原异常类型=NoEligibleOpponent`` 的失败（退出码 1），就是因为
+        ``NoEligibleOpponent`` 从 run() 直接冒到了 main 的 ``except BaseException``。
+        """
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.completed_cycles = 2
+        refresh = Action("refresh-opponents", (1344, 225))
+        machine.preview.return_value = (refresh, None)
+        machine.next_action.return_value = refresh
+        runtime = MagicMock()
+        runtime.dry_run = False
+        runtime.diagnostic_dir = Path("diagnostics")
+        runtime.capture.return_value = np.full((60, 100, 3), 30, dtype=np.uint8)
+        runner = ArenaRunner(
+            machine,
+            runtime,
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+        runner._wait_until_safe_list = MagicMock(
+            side_effect=NoEligibleOpponent("刷新批次已用尽（6/6），仍无安全对手")
+        )
+
+        completed = runner.run(max_cycles=5)
+
+        self.assertEqual(2, completed)
+        self.assertTrue(runner.resource_exhausted)
+        self.assertEqual(
+            "刷新批次已用尽（6/6），仍无安全对手", runner.resource_reason
+        )
+        runtime.save_diagnostic.assert_not_called()
 
     def test_safe_list_waiter_clicks_persisted_free_confirmation_at_most_four_times(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))

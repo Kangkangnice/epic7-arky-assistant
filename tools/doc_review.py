@@ -1,41 +1,14 @@
-"""文档漂移审查：**按本次改动**列出该复审哪几份文档。
+"""文档漂移复审入口：根据本次工作区或暂存区改动匹配应复审文档。
 
-用法（在**工作区根**执行）：:
+在工作区父级运行 python -m auto_game_unified.tools.doc_review，
+或在仓库根运行 python tools/doc_review.py --staged。
+提交钩子使用 --staged --require-note <提交信息文件> 核对 Doc-reviewed: 留痕。
+留痕不等于语义验收；确实无文档变化时如实记录，不制造改动。
 
-    python -m auto_game_unified.tools.doc_review            # 工作区相对 HEAD 的改动
-    python -m auto_game_unified.tools.doc_review --staged   # 只看暂存区
-
-提交钩子会另外带 ``--staged --require-note <提交信息文件>`` 调用本脚本。
-
-为什么不再用游标
-----------------
-`docs/STATUS.md` 那套只能保证**结构化事实**（路线数、放行名单）不与代码脱节。
-剩下的文档 —— 架构说明、每路线维护手册、用户手册、转场契约 —— 谁也没法自动判断
-「里面那句话还成不成立」。业界能做的只有一件事：**把复审变得便宜**。
-
-初版借社区 skill `doc-maintenance` 的游标记「上次审到哪个提交」。2026-11-09 验收发现
-它天生有洞：游标是**要人记得推进的状态**，一忙就落后 7 个提交；而且它只看两个提交
-之间的 diff，**工作区里未提交的改动完全看不见**。现在改成按「本次暂存区 / 本次工作区」
-即时判定，没有任何需要记忆的状态。
-
-复审留痕
---------
-命中规则的提交必须在提交信息里写一行 ``Doc-reviewed:``。机器只能验证「有没有留痕」，
-不能验证「有没有真读」—— 但它把「审文档」从可跳过的自觉动作，变成提交时必然碰到的一问。
-确实没有文档变化就写「无变化」，**不要为了留痕造文档改动**。
-
-开发闭环（2026-11-09 治理 V2）
-------------------------------
-文档要能对开发有用，得回答三件事，而不是只在提交时提醒「该复审哪份」：
-**开工前读什么 → 改完更新什么 → 新发现沉淀到哪**。``SCENARIOS`` 是这张清单的
-**唯一来源**，``--scenario <key>`` 开工时打印、提交时按本次改动自动提示。
-仓库文档里不要再抄一份「登记四处」，直接引用命令；清单里的文档路径与章节锚点
-由 ``tests/test_doc_review.py`` 反向验，改名 / 删节会直接报红。
-
+SCENARIOS 是开发场景的读、改、沉淀清单唯一来源：
     python -m auto_game_unified.tools.doc_review --scenarios
     python -m auto_game_unified.tools.doc_review --scenario new-route
-
-清单做成代码而不是新写一份文档，是因为「为了写文档而写文档」正是这套治理要治的病。
+文档路径、锚点及必需映射由 tests/test_doc_review.py 反向检查。
 """
 
 from __future__ import annotations
@@ -50,9 +23,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 #: git 仓库根就是包目录本身（工作区根 `auto_game` 不是仓库）。
 REPO_ROOT = PACKAGE_ROOT
 
-#: 关键改动路径：每一条都必须能映射到至少一份文档。
-#: 守的是「新增/改动了某个模块，映射表却没登记」这类静默漏提醒
-#: （2026-11-09 就漏过 core/pc_window.py）。反向护栏在 tests/test_doc_review.py。
+#: 关键改动路径必须映射至少一份文档；回归核对必需映射。
 MUST_MAP: tuple[str, ...] = (
     "core/pc_window.py",
     "core/matcher.py",
@@ -220,8 +191,7 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/survivor.py", ("docs/maintenance/survivor.md",)),
     ("games/epic7/activity_story.py", ("docs/maintenance/activity_story.md",)),
     ("games/epic7/", ("docs/STATUS.md",)),
-    # PC 移植这条线（2026-11-08 补）：主文档自称「PC 结论唯一权威」，但此前
-    # DOC_RULES 里 0 条指向它 —— 改了窗口层、补了 pc 图都不会提醒复审那份 666 行文档。
+    # PC窗口、共享模板路径及入口变化须复审平台迁移文档。
     ("core/pc_window.py", ("docs/PC_TEMPLATE_MIGRATION.md", "docs/howto/live_verification.md")),
     ("games/epic7/template_paths.py", ("docs/PC_TEMPLATE_MIGRATION.md",)),
     ("games/epic7/templates/", ("docs/PC_TEMPLATE_MIGRATION.md",)),

@@ -46,12 +46,12 @@ class SessionState:
     params: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     # 窗口位置与大小：``{"x", "y", "w", "h"}``。None = 还没记过，用默认摆放。
     window: Mapping[str, int] | None = None
-    # 今日游戏便签：只留一条，空串 = 还没填。旧版三条存档会在读入时合并成这一条。
+    # 游戏便签为一条；读取多条存档时合并，空串表示未填写。
     todos: tuple[str] = ("",)
     # 悬浮球最后停放的位置：``{"x", "y"}``（允许负坐标，多显示器）。None = 默认右上角。
     ball_pos: Mapping[str, int] | None = None
     # 跑完是否读取支线倒计时 / 月光剧场免费状态（「游戏提醒」开关）。
-    # 默认开：老存档没有这个键时保持原来的行为。
+    # 缺少此字段时默认开启。
     countdown_reminder: bool = True
 
 
@@ -100,13 +100,9 @@ TODO_MAX_CHARS = 60
 
 
 def clean_todos(raw: object) -> tuple[str]:
-    """一条便签：只认字符串、超长截断 —— 坏数据一律回到空便签。
+    """将字符串或序列中的有效字符串按「、」合并为一条便签。
 
-    与勾选同一条规矩（约定 1）：手改坏的存档不能让助手打不开，也不能让
-    窄条面板被一段几千字的文本撑爆。
-
-    旧版存档是三条（``tuple[str, str, str]``）；升级后只显示一条，不能把
-    用户已填的内容丢掉，所以把旧的三条按「、」拼成一条再截断到上限。
+    截断至 TODO_MAX_CHARS；无有效字符串时返回空便签，避免损坏的存档影响界面。
     """
     parts: list[str] = []
     if isinstance(raw, str):

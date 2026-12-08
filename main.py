@@ -125,14 +125,9 @@ class RunResult:
 
 
 def _reported_cycles(runner: object, completed: int) -> int:
-    """这一轮对外展示的**实际完成量**。
+    """返回对外展示的实际完成量，默认沿用 completed。
 
-    多数路线的 ``completed_cycles`` 就是它跑成的轮数，直接用。但世界首领战靠
-    「今日次数用完」收工、``machine.completed_cycles`` 恒为 0，场次另记在
-    ``runner.battles_done`` —— 2026-12-05 现场因此显示「0/2 轮 · 完成首领战 2 场」。
-
-    让 runner 用可选钩子 ``reported_cycles(completed)`` 自报展示值，默认就是
-    ``completed``；只有确实另记了场次的路线才覆写它。
+    另有实际场次计数的 Runner 可通过 reported_cycles(completed) 提供展示值。
     """
     hook = getattr(runner, "reported_cycles", None)
     if callable(hook):
@@ -236,8 +231,7 @@ def _build_runtime(
     calibration = None
     if window_backend == "pc":
         game_window = Epic7PcWindow()
-        # 输入通道：默认后台（2026-11-09 用户拍板，后台点击已实跑正常）；
-        # 界面/命令行显式传 foreground 才会抢前台。
+        # PC 默认后台点击；显式 foreground 模式使用前台输入。
         game_window.set_input_mode(
             os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND)
         )
@@ -250,15 +244,13 @@ def _build_runtime(
     runtime = Runtime(
         capture=game_window.capture,
         click=game_window.click,
-        # 滑动：模拟器走 adb 注入；PC 端 2026-11-02 起也实现了（SendInput 拖拽），
-        # 刷书签 / 骑士团捐赠 / 迷宫强化石 / 幸存者 四条路线因此才可能移植。
+        # 滑动能力按后端实际接口装配：模拟器 adb，PC SendInput。
         swipe=(
             game_window.swipe
             if getattr(game_window, "swipe", None) is not None
             else None
         ),
-        # 滚轮：只有 PC 客户端实现（2026-11-09）。Episode 时间轴那类**拖拽无效、
-        # 只能滚**的列表要用它；模拟器没有滚轮概念，传 None ⇒ 调到时抛错。
+        # 滚轮用于只能滚动的列表；后端未提供该接口时不装配。
         wheel=getattr(game_window, "wheel", None),
         wake=game_window.wake,
         back=game_window.back,
@@ -279,13 +271,8 @@ def _build_runtime(
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
     if not dry_run and window_backend == "emulator":
-        # 实跑才需要点击通道，开跑前自检一次：模拟器重启后 host 侧 adb server
-        # 常还挂在旧连接上（设备 offline），此时画面看得见、点不动，
-        # 上层只会看到「点击验收无效」并把整条路线打挂。
-        # ⚠️ 必须放在接上日志出口**之后**：自检过程说的每一句（探了几次、
-        # 重启了 adb 还是模拟器）都靠这个出口落盘。放前面时这些话一条都打不出来
-        # （2026-10-04 实测全仓库只剩 2 条自检记录，且都不是开跑前那次），
-        # 事后只能猜到底发生了什么。
+        # 实跑模拟器需确认 adb 输入通道，画面可读不代表输入可用。
+        # 在日志出口装配后执行自检，以保留探测及恢复过程。
         game_window.ensure_input_channel()
     if calibration is not None:
         runtime.log(
@@ -336,21 +323,10 @@ class _ResumeWatch:
 
 
 class HomeReturn:
-    """"回大厅"这一步的统一入口：**10 条路线一律走 v2**。
+    """回大厅统一入口，委托 Epic7Navigator.return_home。
 
-    ⚠️ 这里原本是「这条路线走新流程还是老流程」的分派器（一张 ``HOME_RETURN_V2_MODES``
-    白名单 + 一段 ``if``）。2026-09-26 用户拍板「肯定要替换的，怎么可能并存呢」，
-    白名单整表删除、**老流程整段删除**，所以现在**没有分叉了**：本对象只是把调用
-    转给 ``Epic7Navigator.return_home``（它自己就是 v2 的薄封装）。
-
-    为什么要继续留这么一个对象，而不是让 4 个调用点直接 ``navigator.return_home()``：
-
-    - **可替换**。「回大厅」是条慢路径（真跑要走好几个页面），测试想拿假实现顶掉
-      它来单测别的逻辑时，替换这一个对象就行，不用去动 ``Epic7Navigator``
-      身上那套真实能力。
-    - **日志/调试**：``repr`` 里带路线名，出问题时一眼能看出是谁在回家。
-
-    接口与导航器同形：``(*, stop_probe=None)``，返回「到家」的那一帧。
+    保留可替换的调用边界与路线标识，供测试和诊断使用。
+    接口为 (*, stop_probe=None)，返回确认到家的画面。
     """
 
     def __init__(
@@ -478,35 +454,16 @@ def _install_finish_home(
     mode: str,
     on_warning: Callable[[str, bool, bool], None],
 ) -> None:
-    """给路线装上「收尾回首页」钩子。
+    """装配路线收尾回首页钩子。
 
-    契约（由 Runner 侧声明，见 ``ModeRunnerBase._close_out``）：**绝不抛异常**，
-    失败返回原因字符串、成功返回 ``None``。另将警告传给运行结果，保留业务退出码。
-
-    为什么不能直接让 ``return_home()`` 抛到外面：任务本身已经成功了（跑满轮次 /
-    资源耗尽都算正常结论），不能因为「没走回家」就让整次运行报失败 —— 用户看到的
-    会是「运行失败」，而实际上该干的活都干完了。
-
-    ⚠️ **还没接「收尾回首页」的路线**（``games/epic7/finish_home.FINISH_HOME_EXEMPT``）：
-    目前只有 ``survivor`` 一条，理由与取舍见那张表。**其余 9 条全部已接**（2026-09-25 完成）。
-
-    ⚠️ 干跑 / 不需要导航的路线传进来的 ``home_return`` 是 ``None``，这里直接不装 ——
-    少了钩子，Runner 那边就是「零行为」，不需要各处加 dry_run 特判。
+    Runner 收尾契约：成功返回 None，失败返回原因并上报收尾警告，
+    不覆盖原始业务结果。豁免以 finish_home.FINISH_HOME_EXEMPT 为准。
+    干跑或无需导航时 home_return 为 None，不装配钩子。
     """
-    # 「每条路线都得对收尾表态」的自查在这里触发（import 阶段就报错，不会拖到串任务时）。
-    # 放在本函数里是为了让它跟着「收尾回首页」这一整套规矩走，且不必动 modes.py。
+    # 运行入口验证路线的收尾声明。
     _assert_finish_home_declared()
-    # 「每个公共流程都得对『动作验收』表态」的自查，同样在这里触发。
-    #
-    # ⚠️ **这一行是补上去的，原因值得记一笔**：`public_flow_verification` 那两个
-    # `assert_*` 刚写出来时**只有测试在调**，生产代码一处都没有 ——
-    # 也就是说文档承诺的「加载期报错」跟 `modes._assert_resume_declared` 一样
-    # 是句空话。用户 2026-09-25 的原话是「我希望以后这些这个东西可以避免
-    # **以文档和代码的形式严格遵循**」——「只在测试里跑」不算代码约束。
-    #
-    # 反向护栏（扫源码的 `assert_module_inventory_matches`）**不在这里调**：
-    # 它要读磁盘源码，是开发期的检查，放在 `tests/test_public_flow_verification.py`
-    # 里每次跑测试都过一遍就够，不该让每次实跑都去扫一遍文件。
+    # 运行入口验证公共流程验收声明；全量源码清单由测试检查，
+    # 避免每次运行都扫描所有模块。
     assert_public_flow_verification_declared()
     # 「同一事实抄在多处、只改了一部分」的自查：模式中文名与固定次数。
     #
@@ -661,49 +618,31 @@ def run_mode(
                 knights_weekly_reward_templates=load_knights_weekly_reward_templates(
                     template_root / "navigation"
                 ),
-                # 「世界首领辅助队伍奖励」弹窗（同僚团员借了你的辅助队伍并拿到奖励后，
-                # 进世界首领战主页时弹出）。与上面三个骑士团弹窗同目录、同形同理由。
-                # ⚠️ 2026-10-19 那次「世界首领战 ✗」就是它：弹窗把底页压暗 ⇒ 主页认不出来
-                # ⇒ 导航转场 `骑士团主页 → worldboss_home` 一路等到超时。
+                # 辅助队伍借用奖励会遮挡世界首领战主页，由公共守卫处理。
                 worldboss_support_reward_templates=load_worldboss_support_reward_templates(
                     template_root / "navigation"
                 ),
-                # 「段位升级奖励」弹窗：竞技场打完一局、点掉「段位提升」之后紧接着弹出的
-                # 第二层，首次升至某段位才出现一次。与上面那个同目录（都盖在底页上）。
-                # ⚠️ 2026-10-20 08:02 那次「竞技场 ✗」就是它：竞技场没有任何判据认它
-                # ⇒ 转场一路等到 45 秒上限。放到守卫里，任何路线撞上都能消掉。
+                # 首次晋级后的段位升级奖励，独立于段位提升弹窗。
                 arena_rank_reward_templates=load_arena_rank_reward_templates(
                     template_root / "navigation"
                 ),
-                # 「战斗记录」弹窗：**进竞技场时就弹**的防守战报 / 段位变动通知
-                # （与上面那层「打完一局才弹」的段位奖励不是一件事）。
-                # ⚠️ 2026-10-30 18:27 那次「竞技场 ✗」就是它：它盖住对手列表 ⇒
-                # 导航判不出页面 ⇒ 只等 129 秒后转场失败；随后回家又栽在快捷菜单上，
-                # **整轮每日任务只跑完竞技场一条就中止**，后面 5 条路线一条没跑。
+                # 进入竞技场时的防守战报及段位变动通知。
                 battle_record_templates=load_battle_record_templates(
                     template_root / "navigation"
                 ),
-                # 「新的每周排名开始！」：每周结算后进竞技场时一次性弹出的段位重置通知。
-                # ⚠️ 2026-11-09 08:52 那次竞技场 ✗ 就是它没登记：守卫认不出 ⇒
-                # 导航只等 106 秒后报「竞技场模式选择 → arena_ready 失败」。
+                # 每周结算后进入竞技场时的排名重置通知。
                 weekly_rank_start_templates=load_weekly_rank_start_templates(
                     template_root / "navigation"
                 ),
-                # 「每周排名选择奖励」：紧跟在上面那道通知之后，要选一个奖励再领取。
-                # ⚠️ 它点一下关不掉 —— 守卫按「领取按钮亮没亮」决定先点卡片还是点领取。
-                # 选哪一张：2026-11-09 拍板默认钻石（左侧 800 天空石）；2026-11-16
-                # 用户要求做成可选项（``weekly_reward``，另一个值是神秘书签）。
-                # 路线没声明这个选项时 ``clean`` 返回空表 ⇒ 回落钻石，行为与旧版一致。
+                # 每周排名奖励需先选卡片再领取，以领取按钮亮态为证据。
+                # weekly_reward 支持天空石或神秘书签，缺省为天空石。
                 weekly_rank_select_templates=load_weekly_rank_select_templates(
                     template_root / "navigation"
                 ),
                 weekly_reward=str(
                     _popup_preference(spec.name, params, "weekly_reward", "diamond")
                 ),
-                # 「骑士团成长Rank提升」弹窗：只在骑士团成长等级提升时出现（低频），
-                # 但撞上就必然卡住整条路线 —— 2026-10-30 19:48 世界首领战那次 ✗ 就是它：
-                # 从快捷菜单点「骑士团」后被它盖住，导航只等到 2 分钟上限报「转场失败」。
-                # 同一层弹窗 10-08 的骑士团捐赠诊断帧里也出现过，一直没登记。
+                # 骑士团成长等级提升通知可能遮挡骑士团入口。
                 knights_growth_rank_templates=load_knights_growth_rank_templates(
                     template_root / "navigation"
                 ),
@@ -834,9 +773,7 @@ def run_mode(
         raise
     except PurchaseReceiptUnclear as error:
         runtime.record_failure(error)
-        # 不可逆购买回执未明：弹窗与当前页面就是对账现场，一个字都不动游戏。
-        # 必须在通用 BaseException 分支之前，否则会走 _try_return_home_after_failure
-        # 把现场抹掉（2026-11-26 二次验收退回项）。
+        # 不可逆购买回执未明：保留当前对账现场，不走通用回大厅路径。
         runtime.log(
             f"模式={spec.name} 异常收尾=保留购买对账现场 原因={_exception_summary(error)} 处理=不回大厅直接结束"
         )
@@ -845,11 +782,8 @@ def run_mode(
         runtime.record_failure(error)
         raise
     except BaseException as error:
-        # 异常也回家（**所有路线**，2026-09-26 起不再有白名单分叉）。
-        # 用户 2026-09-25 拍板——「异常了也该走回大厅，包括战斗里，直接放弃这一局」。
-        # 以前不回家的理由是「硬按 Back 可能把已承诺的战斗弄丢」，而 v2 处理这个问题
-        # 的办法是**显式放弃**（暂停 → 放弃战斗 → 放弃确认），比撒手不管更干净。
-        # ⚠️ 回家本身**绝不改退出码**：回到家也照旧往外抛，结论还是「运行失败」。
+        # 其余异常按允许的公共路径尝试回大厅，保留原始异常及退出结果。
+        # 手动停止、购买回执未明及指定证据不明情形由前置分支处理。
         runtime.record_failure(error)
         if home_return is not None:
             _try_return_home_after_failure(
@@ -1041,14 +975,10 @@ def _build_daily_probe_reading_account(
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
 ) -> tuple[Runtime, Epic7Navigator]:
-    """建整轮用的探针，并**顺手确认这次是谁登录的**（2026-11-23 加）。
+    """装配整轮探针并尝试识别当前账号。
 
-    为什么挂在这里：``run_daily_tasks`` 在跑第一条路线之前就建这个探针，那时用户
-    刚点开始、游戏通常停在大厅 —— 是整轮里第一个能看见昵称的时刻。读到就写进进程
-    环境（``core.account.set_current``），后续任何要记账的路线直接取，不必再逐层传参。
-
-    读不到（半路开局、停在别的页面）就留空 = 未识别，收尾巡检还会再读一次兜底。
-    **不沿用上一次的账号**：换了号又识别失败时，沿用等于把数据静默记到别人账上。
+    第一条路线前读取昵称，成功后写入进程级账号上下文；未知时保持空值，
+    收尾巡检可再识别。不得沿用上一轮账号，以免跨账号记账。
     """
 
     runtime, navigator = _build_daily_probe(
@@ -1072,10 +1002,9 @@ _SIDE_STORY_LOCK_THRESHOLD = 0.85
 
 
 def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
-    """大厅「支线故事」那一行挂着锁 ⇒ 这个号还没解锁（这趟巡检没有意义）。
+    """识别大厅支线入口的锁定状态。
 
-    模板缺失时按「没锁」处理：这是提前跳过的**辅助**判据，不是主判据。
-    缺图就退回原来的导航报错路径，比在这里另造一个错误更安全。
+    锁模板是提前跳过的辅助证据；缺图时仍交由正常导航路径判断。
     """
 
     path = template_root / "navigation" / "lobby_side_story_locked.png"
@@ -1099,32 +1028,14 @@ def inspect_side_story_countdown(
     sleep: Callable[[float], None] | None = None,
     respect_interval: bool = False,
 ) -> dict[str, Any] | None:
-    """跑一趟**只读巡检**：走进支线 Episode 详情页，把刷新倒计时读下来并落盘。
+    """每日任务收尾的只读支线刷新倒计时巡检。
 
-    用户 2026-11-12 的要求原话是「在所有的路线跑完的最后，额外跑一次这个支线路线，
-    进入到这个页面看一下它还有多长时间，把它记下来」。所以：
-
-    - **只在每日任务整轮跑完之后**跑（挂载点是 ``_run_daily`` 传下去的 ``inspect``）；
-    - **一步战斗都不打**：状态机带 ``countdown_only=True``，只点「支线故事标签」和
-      「普通支线的入场」两下，到了 Episode 详情页读完就抛
-      ``SideStoryCountdownRead`` 收工（安全边界写在 `_countdown_decision` 里）；
-    - 读到的数写进 ``side_story_countdown.json``（见 ``core/countdown.py``），界面上
-      挂在「今日游戏便签」的待办下面那一行。
-
-    ⚠️ **为什么复用 ``run_mode`` + 一个改过的 ModeSpec，而不是另起一条路线**：
-    进这条路要的东西（大厅导航链、全局弹窗守卫、收尾回首页、按平台挑模板）与
-    「支线故事」那条路线**一模一样**，唯一差别是状态机多一个开关。另起一条路线得
-    在 ``MODE_SPECS`` / ``ROUTES`` / 界面名单 / 前检 / 打包清单里各登记一遍
-    （见 ``docs/EXTENDING.md`` 的注册与准入说明），而它对用户
-    根本不是一个可选的任务 —— 它只是每日任务的收尾动作。
-
-    ⚠️ **``name`` 必须保持 ``side_story``**：导航链是按 ``MODE_SPECS[名字]`` 查的
-    （``navigation._plan_for``），换个名字第一跳就抛「导航不支持的模式」。
-    代价只是日志与诊断目录跟那条路线共用一份 —— 它们本来就是同一件事的两面，
-    日志里那一行 ``停止=支线刷新倒计时已读取`` 足够把两者分开。
-
-    返回读到的 ``{"days", "hours"|"minutes", "raw"}``；读不到（OCR 缺依赖 / 没认出字）
-    返回 ``None``。**任何失败都不该影响整轮每日任务的结论** —— 由调用方兜住。
+    复用 side_story 的导航、守卫、模板与收尾契约，保持该模式名称不变。
+    countdown_only=True 仅允许进入 Episode 详情页读取倒计时，
+    不开战；具体安全边界见 _countdown_decision。
+    成功记录到 side_story_countdown.json，供今日游戏便签使用。
+    返回 days、hours 或 minutes 及 raw；未读取返回 None。
+    巡检异常由调用方处理，不覆盖每日任务的原始结论。
     """
 
     base = get_mode("side_story")

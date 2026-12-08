@@ -61,9 +61,18 @@ def main() -> int:
     print("[PR] pytest " + " ".join(targets), flush=True)
     if args.plan:
         return 0
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets], cwd=check.WORKSPACE
-    )
+    # CI requests performance evidence only for a genuine complete suite.
+    # Remove the flag before spawning pytest so nested test processes do not
+    # reuse the artifact directory.
+    performance_dir = os.environ.pop("EPIC7_CI_PERFORMANCE_DIR", None)
+    if picked is None and performance_dir:
+        command = [
+            sys.executable, "-m", "auto_game_unified.tools.measure_full_suite",
+            "--output", performance_dir,
+        ]
+    else:
+        command = [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets]
+    result = subprocess.run(command, cwd=check.WORKSPACE)
     if picked is None and result.returncode == 0 and (output := os.environ.get("GITHUB_OUTPUT")):
         with Path(output).open("a", encoding="utf-8") as file:
             file.write("full=true\n")

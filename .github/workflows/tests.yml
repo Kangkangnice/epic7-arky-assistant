@@ -90,6 +90,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
+          EPIC7_CI_PERFORMANCE_DIR: ${{ runner.temp }}/arky-full-performance
         run: python -m auto_game_unified.tools.pr_tests --base 'HEAD^1'
 
       - name: Upload Qt layout evidence when captured
@@ -113,7 +114,16 @@ jobs:
         id: release_full
         if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && steps.prior_full.outputs.reused != 'true'
         working-directory: ${{ github.workspace }}
-        run: python -m pytest -q --durations=10 auto_game_unified/tests
+        run: python -m auto_game_unified.tools.measure_full_suite --output "${{ runner.temp }}/arky-full-performance"
+
+      - name: Upload full regression performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-regression-performance
+          path: ${{ runner.temp }}/arky-full-performance/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Identify passed full regression
         id: full_identity

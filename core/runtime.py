@@ -2,7 +2,7 @@ from pathlib import Path
 from datetime import datetime
 import shutil
 from time import monotonic as default_monotonic
-from typing import Callable, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Callable, NamedTuple, Protocol
 
 import cv2
 import numpy as np
@@ -10,6 +10,9 @@ import numpy as np
 from auto_game_unified.core.failure_history import FailureHistory
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.vision_session import VisionTracker
+
+if TYPE_CHECKING:
+    from auto_game_unified.core.portrait import PortraitBinding
 
 
 class RawChannels(NamedTuple):
@@ -113,6 +116,7 @@ class Runtime:
         emit: Callable[[str], None] | None = None,
         stop_requested: Callable[[], bool] | None = None,
         input_channel_probe: Callable[[], None] | None = None,
+        portrait_binding: "PortraitBinding | None" = None,
         diagnostic_limit: int = 30,
         max_log_bytes: int = 5 * 1024 * 1024,
         log_backups: int = 4,
@@ -131,6 +135,7 @@ class Runtime:
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
+        self.portrait_binding = portrait_binding
         self._last_screen: np.ndarray | None = None
         self.vision_tracker: VisionTracker | None = None
         # 全局弹窗守卫认出「这条弹窗意味着不能再继续」时写下的一句话。

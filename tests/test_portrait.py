@@ -1,16 +1,4 @@
-"""竖屏通道（``core/portrait.py``）的离线验收。
-
-## 为什么要有这个文件（2026-10-07）
-
-这条通道此前**零测试覆盖** —— 而真机实跑在它上面崩了两次：
-
-- 10:51 抛裸 ``RuntimeError``（上层兜底只接 ``OrientationError``）⇒ 整条路线崩；
-- 12:45「窗口已转竖屏、但安卓侧画面还没切成 1080x1920」被当成异常 ⇒ 上层
-  「退回横屏」⇒ 拿竖屏图撞横屏模板 ⇒ 主循环 3 秒后进失败收尾，
-  **把刚打开的社区又关掉了**（日志 12:45:02 点入口 → 12:45:05 收尾）。
-
-两件事都不是「业务判据」的问题，而是**通道层的时序**，所以只能在这一层测。
-"""
+"""离线验证竖屏方向、画幅、ADB 取图和输入的有界通道契约。"""
 
 from __future__ import annotations
 
@@ -24,6 +12,7 @@ from auto_game_unified.core.portrait import (
     PORTRAIT_CANVAS,
     OrientationError,
     PortraitChannel,
+    PortraitBinding,
 )
 
 
@@ -242,6 +231,65 @@ class PortraitScreencapSourceTests(unittest.TestCase):
         channel = PortraitChannel(window=_FakeAdbWindow(client), sleep=lambda _: None)
         self.assertIs(channel._screencap(), frame)
         self.assertEqual(1, client.calls)
+
+
+class PortraitBindingTests(unittest.TestCase):
+    def test_production_composition_binds_only_live_emulator(self):
+        from unittest import mock
+
+        from auto_game_unified import main as entry
+
+        emulator = mock.Mock(spec=entry.Epic7Window)
+        pc = mock.Mock(spec=entry.Epic7PcWindow)
+        pc.ensure_render_size.return_value = None
+        with (
+            mock.patch.object(entry, "Epic7Window", return_value=emulator),
+            mock.patch.object(entry, "Epic7PcWindow", return_value=pc),
+            mock.patch.object(entry, "_make_stop_requested", return_value=None),
+        ):
+            dry = entry._build_runtime("community", dry_run=True)
+            live = entry._build_runtime("community", dry_run=False)
+            desktop = entry._build_runtime("community", dry_run=False, window_backend="pc")
+
+        self.assertIsNone(dry.portrait_binding)
+        self.assertIsNone(desktop.portrait_binding)
+        self.assertIsNotNone(live.portrait_binding)
+        self.assertIs(live.portrait_binding.open_portrait()._window, emulator)
+        self.assertIs(live.portrait_binding.click_landscape, emulator.click)
+        emulator.ensure_input_channel.assert_called_once_with()
+        emulator.capture.assert_not_called()
+        emulator.click.assert_not_called()
+
+    def test_binding_reuses_one_device_without_eager_input(self):
+        calls = []
+
+        class Device:
+            def run_shell(self, command):
+                calls.append(("shell", command))
+
+            def screencap_bgr(self):
+                calls.append(("capture",))
+                return _bgr(*PORTRAIT_CANVAS)
+
+        class Window:
+            def __init__(self):
+                self.adb_client = Device()
+
+            def click(self, point):
+                calls.append(("click", point))
+
+        window = Window()
+        binding = PortraitBinding.from_window(window)
+        self.assertEqual(calls, [])
+        channel = binding.open_portrait()
+        self.assertEqual(calls, [])
+        self.assertIs(channel._window, window)
+        self.assertEqual(channel._screencap().shape[:2], (1920, 1080))
+        binding.collapse_status_bar()
+        binding.click_landscape((123, 456))
+        self.assertEqual(calls, [
+            ("capture",), ("shell", "cmd statusbar collapse"), ("click", (123, 456)),
+        ])
 
 
 if __name__ == "__main__":

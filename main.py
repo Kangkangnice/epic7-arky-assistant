@@ -22,6 +22,7 @@ from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
+from auto_game_unified.core.portrait import PortraitBinding
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
@@ -258,6 +259,11 @@ def _build_runtime(
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
         log_path=DATA_ROOT / "runtime_logs" / f"epic7_{mode}.log",
         stop_requested=stop_requested,
+        portrait_binding=(
+            PortraitBinding.from_window(game_window)
+            if window_backend == "emulator" and not dry_run
+            else None
+        ),
         # 跑到一半的通道自检（导航「连续点不动」时会调）。干跑与 PC 后端不装配：
         # 干跑不该去动 adb 服务，PC 后端也没有这条通道。
         input_channel_probe=(

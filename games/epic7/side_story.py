@@ -1233,17 +1233,15 @@ class SideStoryStateMachine(StoryStateMachine):
                 self._recheck_segment = False
                 self._recheck_frames = 0
                 self._segment = self._segment_from_map(screen)
-            # ①段刚点完「离开」：先判这一层小地图后面还有没有下一张（2026-11-27）。
+            # 普通段离开后先确认是否有下一张小地图。
             if self._pending_submap:
                 handled, action = self._submap_decision(screen)
                 if action is not None:
                     return True, action
                 if handled:
                     return True, None
-                # handled=False ⇒ 没有下一张小地图，段落已切到②，接着走下面的地图导航。
-            # ④ BOSS 打满后若「返回」直接落回地图（没经过地狱级场景页）⇒ 全程完成。
-            # ⚠️ 2026-11-12 顺序订正后 BOSS 是**最后一段**，落到这里就该收工，
-            # 不再"切去据点"（旧顺序下它是第二段，才需要接力）。
+                # handled=False 表示已切入据点段，继续地图导航。
+            # BOSS 为最后一段；次数耗尽返回地图后进入收尾。
             if self._boss_done:
                 self._boss_done = False
                 self._final_leave = True
@@ -1264,22 +1262,11 @@ class SideStoryStateMachine(StoryStateMachine):
                     "①正常关卡、②③两个据点、④BOSS 均已打完，支线故事全程完成"
                 )
             if self._segment == _SEG_NORMAL:
-                # ① 段：按光标走（原逻辑不动）。
-                #
-                # ⚠️ 刚跨到一张新的小地图时**必须先点关卡节点**（2026-11-27 用户实跑）：
-                # 这时只是「进了地图」，还没有「进关卡」，右下角「准备战斗」按了没反应。
-                # 所以到达新图后的头几帧，光标没认出来就**等一下**，绝不退到「准备战斗」；
-                # 等不到才按老路兜底（那说明这期地图的光标判据本身没命中）。
+                # 普通段优先定位关卡光标；跨图后先等节点出现，再允许兜底。
                 point = self._cursor_point(screen)
                 if point is None:
-                    # ⚠️ 2026-11-07 真机：本期地图上**根本不画那颗青色菱形**（颜色区间里
-                    # 最大候选面积只有 102，判据要 ≥150）。角色站在终点节点上时尤其如此。
-                    # 旧行为在这里返回 None 干等到状态超时 —— 用户手动停在地图再启动
-                    # （这正好是接力的典型落点）就永远动不了，看起来就是「整条链没串起来」。
-                    #
-                    # 改用游戏自己给的入口：右下角「准备战斗」是**当前选中节点**的按钮，
-                    # 常显、语义明确，比去找一颗会随期次换皮的发光标记可靠得多。
-                    # 它只在「找不到光标」时才被读到，正常帧仍然走上面的光标路径。
+                    # 光标缺失样本最大候选面积102，低于150；
+                    # 新图宽限结束后才允许使用当前节点的准备战斗按钮。
                     if self._submap_arrived:
                         self._submap_arrive_frames += 1
                         if self._submap_arrive_frames <= _SUBMAP_ARRIVE_GRACE:
@@ -1334,10 +1321,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.STAGE,),
             )
 
-        # ⑤ 期次主页（PC 专属，2026-11-06）：点了「快速入场」后先落在这里。
-        # 右侧「故事 / 奖励 / PV」三颗标签，不是 Episode 详情也不是关卡地图 ——
-        # 12:59 那轮真机就是在这页 `UnrecognizedScreen` 干等 60 秒超时。
-        # 判据两颗任一命中即可（模拟器都是空元组 ⇒ 两支都 False，行为零改动）。
+        # 期次主页由奖励或PV标签确认；故事按钮位置另行声明。
         event_home = self._locate(screen, "event_home_reward")
         if event_home is None:
             event_home = self._locate(screen, "event_home_pv")
@@ -1351,10 +1335,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.STAGE,),
             )
 
-        # ⑤ 可进入的支线故事列表：点**普通支线**的「入场」（跳过活动条目）。
-        # 用户口径（2026-11-12）：活动条目左下角有绿色「剩余 N 天」，普通条目只有「入场」。
-        # ⚠️ 必须先认「可进入的支线故事」标题再挑条目 —— 只靠"有绿字"会在队伍准备页
-        # 误命中（那页的「战斗开始」也是绿的，2026-11-12 实跑）。
+        # 确认支线列表标题后挑普通支线；带剩余天数标记的活动条目跳过。
         if self._locate(screen, "sub_story_list_title") is not None:
             normal_entry = self._pick_normal_sub_story(screen)
             if normal_entry is not None:
@@ -1367,9 +1348,7 @@ class SideStoryStateMachine(StoryStateMachine):
                     target_states=(StoryState.STAGE,),
                 )
 
-        # ⑥ 支线故事页（有「快速入场」那一页）：**不再点快速入场** ——
-        # 用户 2026-11-12：有活动时这颗按钮会被活动顶掉，怎么点都进不去普通支线。
-        # 改点右侧「支线故事」标签，进「可进入的支线故事」列表，由上面 ⑤ 挑普通那条。
+        # 支线主页通过右侧支线标签进入列表，不使用可能被活动替换的快速入口。
         entry = self._locate(screen, "quick_entry")
         if entry is not None:
             tab = self._sub_story_tab(screen)
@@ -1395,14 +1374,7 @@ class SideStoryStateMachine(StoryStateMachine):
         # 判据都不命中 ⇒ 这一页不归我管，交给主线状态机。
         return False, None
 
-    # ── 【只读巡检】支线刷新倒计时 ──────────────────────────────────────────
-    #
-    # 用户 2026-11-12 的要求：每天跑完所有路线之后，**额外跑一趟**，走进 Episode
-    # 详情页把「剩余 N 天 N 小时」读下来记着，不打图、不消耗任何次数。
-    #
-    # 这条支不新增任何判据：认页用的还是上面那三张（`sub_story_tab` /
-    # `sub_story_list_title` / `adventure`），绿字挑条目的规则也是同一份
-    # `_pick_normal_sub_story`。它只做两件事 —— **少走几步**、**多读一行字**。
+    # 只读巡检复用支线入口、列表及Episode判据，只读倒计时，不进入战斗。
 
     def _sub_story_tab(self, screen: np.ndarray) -> Match | None:
         tab = self._locate(screen, "sub_story_tab")
@@ -1433,13 +1405,9 @@ class SideStoryStateMachine(StoryStateMachine):
 
         adventure = self._locate(screen, "adventure")
         if adventure is not None:
-            # 「已到达详情页」与「已读取倒计时」**分开确认**（2026-11-29 10:12 实跑）：
-            # 认页不依赖 OCR。不认页的话 `_confirmed_page` 停留在上一个动作的来源页
-            # （支线列表），主循环判「来源仍在」⇒ 对着详情页补点旧「入场」坐标四次。
+            # 到达详情页与OCR读数分别确认；不沿用列表页身份。
             self._confirm_page("Episode详情")
-            # 结束态要先于 OCR 判（2026-11-26）：左下角换成循环箭头 +「开启其他
-            # 支线故事」时没有倒计时数字，OCR 必然 None。旧代码就此 return None
-            # 干等到页面超时；这里直接正常收工，告诉上层「本期已到期，可换新支线」。
+            # 先识别循环箭头结束态，再读数字；到期为正常巡检结果。
             if self._locate(screen, "countdown_ended") is not None:
                 ended = SideStoryCountdownEnded()
                 self.countdown_read = ended.payload
@@ -1454,11 +1422,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self.countdown_read = payload
             raise SideStoryCountdownRead(payload)
 
-        # 期次主页（**PC 专属**的中间页，2026-11-06）：点了「入场」后先落在这里，
-        # 右侧「故事」标签才是 Episode 详情页。模拟器上这两颗模板都是空元组 ⇒
-        # 两条 `_locate` 恒 None ⇒ 对模拟器零影响。
-        # 不接这一步的话，PC 上巡检会永远停在「期次主页」等到状态超时 ——
-        # 那样这条功能在 PC 就是个死代码（`side_story` 在 `PC_READY_ROUTES` 里）。
+        # 期次主页先确认奖励/PV标签，再进入故事详情；不依赖平台专属模板。
         event_home = self._locate(screen, "event_home_reward")
         if event_home is None:
             event_home = self._locate(screen, "event_home_pv")
@@ -1505,24 +1469,15 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.STAGE,),
             )
 
-        # 关卡地图 / 队伍准备 / 战斗 / 结算 —— 一律不动手（那上面任何一键都在打图）。
-        # 认不出的落点（2026-11-29 13:46 PC「观看故事」列表：现有判据全不命中）必须
-        # **清掉来源确认**：来源已离开、目标未知 ⇒ 只等待、超时失败关闭留证。留着
-        # 过期来源页会让主循环判「来源仍在」，在新页面上补点旧坐标（实测会连点四次
-        # (1710,440)，落在章节列表行上）。返回路径缺证据，不许猜着退。
+        # 只读巡检不在地图、队伍、战斗、结算或未知页输入。
+        # 清除旧来源身份；未知落点只等待超时并留证。
         self._confirm_page("")
         return True, None
 
     def _note_moonlight_free(self, screen: np.ndarray) -> None:
-        """登记「月光剧场入口卡左上角有没有绿色 F」（用户 2026-11-15 要求）。
-
-        用户原话：「不要进到里面，就看外面这个 F 就行」。所以这一趟**一步都不进剧场**：
-        那张卡就长在支线故事页（或期次主页）右侧，站在原地看着读即可。
-
-        判据整份**沿用它自己那条路线**（``evidence/moonlight_theater.py`` 的区域、
-        阈值与模板），本处不另立一套 —— 同一颗控件抄两份判据，改的那份生产走不到。
-        离线审计（全库 433 张整帧，比例不符的 43 张除外）：带角标的 5 张
-        0.9587~1.0000，其余最高 0.4229 ⇒ 阈值 0.80 两头各留 0.38 的空档。
+        """只读外部入口卡免费F标记，不进入剧场；复用月光剧场判据。
+        433张整帧中排除比例不符43张，五张正例0.9587~1.0000，
+        其他最高0.4229，门槛0.80。
         """
 
         if self.moonlight_free is not None:
@@ -1554,20 +1509,10 @@ class SideStoryStateMachine(StoryStateMachine):
     def _pick_normal_sub_story(
         self, screen: np.ndarray
     ) -> Optional[tuple[int, int]]:
-        """在「可进入的支线故事」列表里挑**普通支线**的「入场」按钮位置。
-
-        判据（用户 2026-11-12 口径）：活动条目左下角有一串亮绿色「剩余 N 天」，
-        普通条目只有右下角「入场」。两块同色，用横坐标分开 ——
-        右下（≥1700）= 入场，左下（≤1650）= 活动标记。
-        某条入场上方 ±70px 内没有活动标记 ⇒ 它就是普通支线。
-
-        返回 ``None`` 表示"这页不是列表 / 认不出"，**不猜**。
-
-        ⚠️ 同一行里按**面积最大**那块定位，不能取「最右」那块（2026-11-27 实跑）：
-        「入场」按钮右下角还带一个小绿装饰（实测 10x13、面积 43、中心 (1863,780)，
-        正好在按钮右缘之外）。取最右会算出 (1869,767)，四次点击全部无反应，
-        整条路线卡在「来源页面=支线列表仍在」重试到失败；而「入场」两个字本身是
-        22x23、面积 250，中心 (1836,767)，点它一击即入期次主页。
+        """在已确认支线列表中选择普通条目入口。
+        亮绿x>=1700为入场，x<=1650为活动标记；同行±70px有活动标记则排除。
+        同行按面积最大定位：小绿装饰10×13面积43、中心(1863,780)，
+        入口文字22×23面积250、中心(1836,767)。无安全候选返回None。
         """
 
         hsv = cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)
@@ -1622,9 +1567,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 "replay",
                 replay.center,
                 source_page="地狱级场景页",
-                # ⚠️ 「重新进行」点下去的落点待实测确认（2026-11-01：点过一次没生效，
-                # 可能进队伍页、也可能直接开打）。先把两条都列上，主线动作落白名单
-                # 不匹配时会回退到「一路 Back 回大厅」失败关闭，不会瞎点。
+                # 重新进行允许已登记的队伍、助手及关卡入口；具体实机落点仍需验收。
                 target_pages=("队伍准备", "助手选择", "关卡入口"),
                 reason="BOSS 地狱级，重新进行（终点由 entry_exhausted 判定）",
                 target_states=(StoryState.TEAM, StoryState.STAGE),
@@ -1633,12 +1576,7 @@ class SideStoryStateMachine(StoryStateMachine):
         if not self._scene_has_next_arrow(screen):
             self._arrow_misses += 1
             if self._arrow_misses >= _ARROW_MISS_LIMIT:
-                # ① 这一层小地图打完 ⇒ 点「离开」回地图。回地图后**先判还有没有
-                # 下一张小地图**（2026-11-27 用户新增）：大地图可能分好几张小地图，
-                # 走到第一张的底部时并没有「下一关」箭头，但地图上有跨图传送门；
-                # 没有门才按老路切 ②摩罗戈拉据点。
-                # 场景页这一帧还没有「离开」命中就先等（``_arrow_misses`` 会继续累加，
-                # 本分支每帧重进）。
+                # 连续未见箭头且离开控件可见才返回地图，再检查跨图门。
                 leave = self._locate(screen, "outpost_leave")
                 if leave is None:
                     return None
@@ -1680,32 +1618,16 @@ class SideStoryStateMachine(StoryStateMachine):
     def _boss_first_entry_action(
         self, screen: np.ndarray, change: Optional[Match]
     ) -> Optional[StoryAction]:
-        """BOSS 进场：**先判是不是已经在难度列表页**，是就直接选档；不是才点「变更」。
-
-        ⚠️ 2026-11-12 22:01 实拍定案：难度列表页左下角**也会**命中 ``helper_change``
-        （那页 0.948~0.986），所以不能再按「x<400 = helper 视图」一刀切 ——
-        旧逻辑在列表页上点了 (151,1071) 的空白处，初级✓中级✓上级✓ 的页面上
-        该点的是「地狱级」，结果 45 秒点不动。
-        现在的判据：**能认出绿勾 ⇒ 已经在列表页**（helper 页没有勾）。
-        点行之后同页停留，靠 ``_boss_row_clicked`` 防重按；点「选择队伍」后置
-        ``_boss_entered``，之后交还主线。
+        """BOSS进场优先判断难度列表，再决定是否点击变更。
+        难度列表也可命中helper_change（0.948~0.986），绿勾作为区分证据。
+        选档同页防重按；选择队伍或辅助英雄后交主线。
         """
 
-        # ⚠️ **先判「是不是已经站在难度列表页」，再谈点「变更」**（2026-11-12 22:01 实拍）：
-        # 难度列表页左下角**也会**命中 `helper_change`（那页实测 0.948~0.986），
-        # 旧逻辑按「x<400 就是 helper 视图」一刀切，于是在列表页上点了 (151,1071) 的
-        # **空白处**（真实画面：初级✓中级✓上级✓，该点的是没打勾的地狱级），
-        # 一直点不动 ⇒ 45 秒超时。
-        # 判据：能认出「勾」就说明已经在列表页（helper 页没有勾）。
+        # 绿勾列表优先于可能交叉命中的变更按钮。
         picked = self._first_unchecked_tier(screen)
         if picked is not None:
             if self._boss_row_clicked:
-                # ⚠️ 右下那颗绿胶囊有**两种文案**，取决于辅助英雄位空不空：
-                #   辅助英雄已选 ⇒ 「选择队伍」（直奔队伍准备）
-                #   辅助英雄空着 ⇒ 「选择辅助英雄」（先进助手列表，那一页的确认键
-                #                  同样是「选择队伍」，由主线 `select_team` 接管）
-                # 2026-11-28 07:16 实拍就是空位态：档位点对了，却因为只认「选择队伍」
-                # 找不到按钮，停在难度页干等（`boss_select_team` 在那帧只有 0.6492）。
+                # 选择队伍/选择辅助英雄两种按钮形态；空位态对前者模板仅0.6492。
                 confirm = self._locate(screen, "boss_select_team")
                 helper_entry = None
                 if confirm is None:
@@ -1752,18 +1674,14 @@ class SideStoryStateMachine(StoryStateMachine):
             )
 
         if change is not None and change.center[0] < 400:
-            # ⚠️ **先等画面停稳再点**（2026-11-12 21:52 实跑）：这一页是慢转场、
-            # 页面滑入，上一版在动画当中就点了「变更」，点到还没就位的按钮 ⇒
-            # 落到「助手选择」⇒ 45 秒超时。稳定判定见 `_ui_settled`。
+            # 页面滑入时先等稳定，避免点击未就位控件。
             if not self._ui_settled(screen):
                 return None
             # helper 视图：点「变更」展开难度列表（落点仍在 helper 页族）。
             return self._action(
                 "boss_open_difficulty",
                 change.center,
-                # ⚠️ 页面名统一用主线的「助手选择」（2026-11-28 09:34 订正）：这一页
-                # 主线 `select_team` 报的就是这个名字，支线再自造「选择辅助英雄」会让
-                # 下游动作（`next_difficulty`）的落点名单永远对不上。判据本身不变。
+                # 与主线共享助手选择页面身份。
                 source_page="助手选择",
                 target_pages=("助手选择", "选择难度"),
                 reason="BOSS 首进场：点「变更」展开难度列表",
@@ -1791,22 +1709,14 @@ class SideStoryStateMachine(StoryStateMachine):
             min_gap=100,
         )
         if not hits:
-            # 用户口径（2026-11-12 22:10）：「**初级一定是打勾的**」—— 这期活动里
-            # 初级打完就永远打勾，下次进来最少也是从中级开始。所以「一个勾都没有」
-            # 在实际游戏里不会出现，只可能是判据失效（换皮 / 缩放 / 遮挡）。
-            # ⇒ 必须停手，**绝不默认从初级打起**（那是白烧一整轮体力）。
+            # 初级应有绿勾；全部未识别时不猜档位，不默认从初级开始。
             return None
         checked_y = [hit.center[1] for hit in hits]
         for index, (name, row_y) in enumerate(_TIER_ROWS):
             if not any(abs(cy - row_y) <= _TIER_ROW_TOLERANCE for cy in checked_y):
                 return index, name, row_y
-        # 四档**全部打勾**：初级/中级/上级都是一次性关卡，勾了就是通关；
-        # 但**地狱级要打满 N 次**（实拍是 5 次），它打完一次就会打勾 ——
-        # 勾在这里只代表"打过"，真正的进度是那一行左边的「入场限制 4/5」。
-        # ⇒ 仍然选地狱级，让它一直「重新进行」到队伍页出现「次数已全部耗尽」为止
-        #   （那一天进不去，`entry_exhausted` 会接住并收工）。
-        # 2026-11-12 22:18 实拍：初级✓ 中级✓ 上级✓ 地狱级✓ + 入场限制 4/5，
-        # 旧逻辑在这里返回 None ⇒ 停在难度页 60 秒超时。
+        # 四档有勾仍选择地狱级；勾表示打过，剩余次数由入场次数耗尽确认。
+        # 标定全勾但入场限制4/5仍可继续。
         return len(_TIER_ROWS) - 1, _TIER_ROWS[-1][0], _TIER_ROWS[-1][1]
 
     def _outpost_scene_action(self, screen: np.ndarray) -> Optional[StoryAction]:
@@ -1826,11 +1736,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._segment = _SEG_BOSS
             reason = "③ 哥布林据点打完，点「离开」回地图接④BOSS 骷髅阶梯"
         else:
-            # ⚠️ 段落账本不可信（不是从地图点节点进来的：中途接力、或者顺着蓝箭头
-            # 进了据点）。这时**绝不猜**下一段 —— 旧写法在这里默认当「哥布林打完」
-            # 直接跳 BOSS，2026-11-27 22:38 就是这么把哥布林整段跳过去的。
-            # 这一下只负责离场；回地图后按「入场限制 0/1」气泡重判
-            # （见地图分支的 `_recheck_segment`，依据是游戏自己画的进度）。
+            # 段落上下文不可信时仅离场，回地图按0/1气泡重新确认。
             self._recheck_segment = True
             reason = "据点打完（段落账本不可信）：先点「离开」回地图，按入场限制重新判段"
         # 场景页这条路已经推进过段落了 ⇒ 清掉 `_outpost_done`，别让地图分支再推一次
@@ -1868,16 +1774,8 @@ class SideStoryStateMachine(StoryStateMachine):
         )
 
     def _segment_from_map(self, screen: np.ndarray) -> int:
-        """按地图上「入场限制 0/1」气泡的个数，读出**下一段该打哪一处**。
-
-        气泡是游戏自己画的进度真相：哪一处据点打完了，它下面那行就变成 0/1。
-        实测（2026-11-27 用户截图）：摩罗戈拉 0/1 + 哥布林 1/1 ⇒ 只命中 1 个气泡
-        ⇒ 下一段是 ③哥布林；两处都 0/1 ⇒ 下一段是 ④BOSS；一个都没有 ⇒ 还没动过，
-        下一段是 ②摩罗戈拉。
-
-        ⚠️ 旧写法是 `>=2 ? BOSS : OUTPOST_1` —— 把「刚打完摩罗戈拉（1 个气泡）」
-        也当成「还没开始」，回头再去找摩罗戈拉。这是纯算术漏了一档，不是判据问题。
-        **认不出气泡时按 0 个算**（回落到 ②）：最多重复打一次，绝不跳过没打的段。
+        """按地图0/1气泡个数推断下一段：0为摩罗戈拉，1为哥布林，2为BOSS。
+        未识别气泡按0处理；不以未识别证据跳过据点。
         """
 
         used = self._entry_zero_count(screen)
@@ -1890,22 +1788,9 @@ class SideStoryStateMachine(StoryStateMachine):
     def _submap_decision(
         self, screen: np.ndarray
     ) -> tuple[bool, Optional[StoryAction]]:
-        """刚点完「离开」时，判这一层小地图后面还有没有下一张（2026-11-27 用户新增）。
-
-        背景：大地图可能分成好几张小地图。①段打到**当前这张**小地图的底部时，场景页
-        一样没有「下一关」箭头，但地图上会出现一颗跨图传送门（绿圆盘 + 深绿箭头，
-        下方挂「前往X入口」）。点它进下一张小地图，从那里继续打普通关卡；**不是**
-        直接去打摩罗戈拉/哥布林。
-
-        返回 ``(是否已处理, 动作)``：
-
-        * 有门 ⇒ 点它跨图，返回 ``(True, action)``；
-        * 点了门、正在等地图换 ⇒ 返回 ``(True, None)``（这几帧不动手）；
-        * 没门（或已经跨过上限）⇒ 切到 ② 据点段，返回 ``(False, None)``，
-          由调用方接着走原来的地图导航。
-
-        ⚠️ 门是**常显**的（这一层没打完时也在），所以只有 `_pending_submap` 这一小段
-        窗口里才读它；平时读会把角色从半路拽到另一张图去。
+        """在普通段离开后的窗口判断是否跨小地图。
+        有门则点门，等待换图期间返回(True,None)；未见门或达到跨图上限
+        则切到据点段并返回(False,None)。常显门不得在普通移动期间触发。
         """
 
         grid = _map_grid(screen)
@@ -1993,22 +1878,9 @@ class SideStoryStateMachine(StoryStateMachine):
         return len(hits)
 
     def _map_navigation_action(self, screen: np.ndarray) -> Optional[StoryAction]:
-        """②③ 段的地图导航：找目标节点 → 点它 → 等走路结束 → 点「准备战斗」。
-
-        三条规矩（全部来自 2026-11-01 的帧证据）：
-        1. **「准备战斗」是常显按钮**（角色永远站在某个节点上），它指向的是
-           「当前站的节点」⇒ 点了目标节点、角色还在走路时点它 = 进错关卡。
-           必须等画面稳定（`_map_settled`，连续 2 帧地图内容区几乎不变）再点。
-        2. **目标节点可能不在视野内**（相机跟角色走；默认视角下 goblin 大半被
-           顶部 HUD 挡住）⇒ 找不到就按 `_PAN_SWEEPS` 平移视角扫寻，有界重试，
-           找不到大不了原地等状态超时兜底，绝不瞎点。
-        3. 点节点这一下走**推进型的开放口径**（``advance_any``，2026-11-28 订正）：
-           同一个双击，角色站在节点上会直接弹「选择难度」，站在远处只瞬移、仍留在
-           关卡地图，模拟器卡不卡还会改变结果。所以不列落点名单 —— 只要认得出当前
-           是哪一页就算这一步结束（留在原页也算，那是「还没进关」的正常中间态）。
-           固定名单的代价已经实测过：判不过的那一拍，主循环会把已经算好的下一步动作
-           （``elif last_transition_action`` 分支）置空丢掉，最后干等到超时。
-           ⚠️ ``confirmed_page`` 为空（一页都没认出来）仍然不算完成。
+        """地图导航：定位目标、点击、等待移动结束，再准备战斗。
+        目标不可见时按有界平移扫描；移动期间不得点击常显准备战斗按钮。
+        节点双击可能留在地图或进入难度页，使用advance_any；未知身份不算验收。
         """
 
         if self._node_clicked:
@@ -2041,13 +1913,8 @@ class SideStoryStateMachine(StoryStateMachine):
                 f"pick_node_{target_name}",
                 hit.center,
                 source_page="关卡地图",
-                # ⚠️ 落点**不列名单**，走推进型的开放口径（`advance_any`）。
-                # 同一个双击节点，游戏有两种结果，取决于角色站没站在节点上、机器卡不卡：
-                #   * 站在节点上 ⇒ 直接弹「选择难度」，跳过「准备战斗」；
-                #   * 离节点有距离 ⇒ 只瞬移过去，画面仍是关卡地图，等下一步点「准备战斗」。
-                # 2026-11-28 07:15 实跑是前一种：名单只写「关卡地图」，转场永远验收不过，
-                # 下一拍算好的「选中级」被主循环丢掉，45 秒后报「没推进」。
-                # 列名单治不了这个：换个模拟器、换期地图，落点又会变成没列进去的那一页。
+                # 双击节点可能仅瞬移留在地图，也可能直接进入难度列表。
+                # advance_any允许已确认页，不以未知身份作为出口。
                 target_pages=("关卡地图",),
                 advance_any=True,
                 reason=f"已定位{_SEG_LABELS[self._segment]}节点图标，点击让角色走过去",
@@ -2096,15 +1963,7 @@ class SideStoryStateMachine(StoryStateMachine):
         return self._settle_streak >= _SETTLE_STREAK_NEED
 
     def _ui_settled(self, screen: np.ndarray) -> bool:
-        """通用「画面稳定」判定：中部内容区连续两帧几乎不变（算法同 `_map_settled`）。
-
-        与地图那套用**独立**的上一帧/计数：地图的账本在走路时被反复清零，
-        混用会让两条判据互相打断。
-
-        为什么需要它：进 BOSS「选择辅助英雄」页是慢转场，页面从侧面滑入；
-        上一版在动画当中就点了左下角「变更」，点到还没就位的按钮 ⇒ 落到「助手选择」⇒
-        45 秒转场超时（2026-11-12 21:52 实跑）。「等画面不动了再点」比任何固定延迟都准。
-        """
+        """中部内容区连续两帧几乎不变才判稳定；使用独立于地图移动的账本。"""
 
         prev = self._ui_prev_screen
         self._ui_prev_screen = screen.copy()
@@ -2125,11 +1984,7 @@ class SideStoryStateMachine(StoryStateMachine):
     def preview(self, screen: np.ndarray):
         """观察一帧但不留下痕迹（含本路线自己的账本）。"""
 
-        # ⚠️ `_boss_advances` 必须一起还原（2026-11-12 实跑实锤）：它由 `_side_decision`
-        # 的「下一个难度」分支自增，而这里每帧都会空跑一次 `next_action` —— 不还原就会
-        # 几帧内从 0 漂到 2（实测同一帧连喂 5 次就到顶），把①段场景页误判成
-        # 「地狱级场景页 → 重新进行」。超时日志里那句「当前已确认页面=地狱级场景页」
-        # 就是这么来的，并不是真的站在地狱级。
+        # 预览须还原所有业务账本，包括当前难度；不提交决策副作用。
         saved = (
             self._arrow_misses,
             self._boss_advances,
@@ -2195,22 +2050,9 @@ class SideStoryStateMachine(StoryStateMachine):
             ) = saved
 
 
-# ── 开局接力 ────────────────────────────────────────────────────────────────
-#
-# 顺序**不能改**，两条硬约束：
-#   ① 完成故事弹窗是模态遮罩，压在被它盖住的结算页上（实测 results_confirm 从
-#      0.9786 掉到 0.4857）⇒ 必须最先判，否则整页都认不准。
-#   ② `replay`（场景页）必须排在 `battle_scene_visible` 之前 —— 那一页的白色结构
-#      会撞上战斗画面判据（实测 `True`），排后面就会被当成「局内」交给战斗监督，
-#      一路磨到绝对超时。见模块头「开局接力」。
-#
-# 不放进来的：`通关提示` / `奖励结算` / `额外奖励` / `下一关入口` —— 它们由主线动作
-# 处理，而主线动作的落点白名单写的是主线的下一页，接上去只会把「落点对不上」搬进接力。
-#
-# 2026-11-06 补「期次主页」：PC 上「快速入场」多出这一层中间页。两颗标签是**两个
-# 独立的原子**，都落在同一页/同一状态 —— 任一命中都能接上（跨期换皮时的冗余）。
-# 排在本来就该在它前面的弹窗/场景/地图/Episode详情之后、支线故事 hub 之前：
-# 这页与那 12 个锚点互斥（12:59 真机帧上全 None），顺序只为读起来跟导航链一致。
+# 接力优先确认完成故事盖层，再认场景页及其他业务页。
+# 盖层使结算确认分0.9786降至0.4857；replay场景可撞通用战斗布局，须先于局内识别。
+# 期次主页奖励/PV任一候选成立可接力；已登记页面以列表为准。
 _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
     ("complete_popup", StoryState.WAIT_RESULTS, "完成故事"),
     ("replay", StoryState.STAGE, "场景页"),
@@ -2229,16 +2071,10 @@ _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
 )
 
 
-# ── 支线刷新倒计时（OCR，2026-11-12 用户要求）──────────────────────────────
-# Episode 详情页左下角：闹钟+感叹号图标，右边两行字
-#   「距可开启其他支线故事」
-#   「剩余 13天 12小时」
-# 普通支线每两周刷新一次，刷新要用户手动换期 ⇒ 每天跑完给他留个倒计时。
-# 实测（`_live_3_episode.png`）：裁剪 (40,1020)-(520,1110) 放大 2 倍，
-# rapidocr 读成 '剩余 13天 12小时'，置信度 0.81，耗时约 1.1 秒。
+# Episode详情页倒计时OCR。标定ROI(40,1020)-(520,1110)放大2倍，
+# 读得剩余13天12小时，置信度0.81，耗时约1.1秒。
 _COUNTDOWN_REGION = (40, 1020, 480, 90)
-# 剩余不足一天时游戏把「N小时」换成「N分」（2026-11-29 10:12 实拍「剩余 11天 51分」）。
-# 单位必须跟着读数走：分钟折成小时就是假读数。
+# 保留游戏显示的实际单位（小时或分钟），不折算或猜测。
 _COUNTDOWN_PATTERN = re.compile(r"剩余\s*(\d+)\s*天\s*(\d+)\s*(小时|分)")
 _OCR_ENGINE: Any = None
 
@@ -2293,18 +2129,8 @@ def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
 def detect_resume_point(
     machine: SideStoryStateMachine, screen: np.ndarray
 ) -> Optional[ResumePoint]:
-    """开局接力：认出用户停在支线的一环里的哪一页。
-
-    认不出返回 ``None`` ⇒ 调用方照旧「回大厅 → 从支线故事页重新导航」
-    （失败关闭，与加接力之前完全一致）。
-
-    接力用的一帧**没有运行期上下文**，所以这里只认页面上真有专属锚点的页；
-    落点状态按 `_SIDE_RESUME_ORDER` 逐条写好，理由见模块头。
-
-    **落在地图页时要顺手拨段落**（2026-11-12 用户要求）：接力的 `_segment` 默认是
-    ①普通段，可用户往往停在「据点都打完、只剩 BOSS」的收尾期 —— 不拨就是回地图后
-    从②摩罗戈拉重新点一遍。判据用地图上的「入场限制 0/1」气泡数，见
-    `_segment_from_map`（认不出就不跳段）。
+    """按已登记页面证据识别开局接力；未知返回None。
+    地图接力由0/1气泡确定据点段，未知时不跳段；局内交战斗监督。
     """
 
     for name, state, label in _SIDE_RESUME_ORDER:
@@ -2347,14 +2173,8 @@ class SideStoryRunner(StoryRunner):
     }
 
     def _perform_action(self, action: Any) -> None:
-        """把动作发出去（平移、节点双击这两个特殊通道都在这里换发）。
-
-        * ``pan_map_*`` 走 ``runtime.swipe``（主循环没有滑动通道）。动作字段里
-          ``point`` 装的是**滑动终点**（起点 = ``_PAN_START``），这与基类
-          「point = 点击点」的约定不同，所以**必须**在这里拦下换发 —— 否则视角平移
-          会被当成「在终点点一下」（2026-10-07 社区点赞三遍全废就是这一类错）。
-        * ``pick_node_*`` 连点**两下**（2026-11-12 用户要求）：游戏里双击节点 =
-          角色瞬间移动过去，人类也是这么点的；单点要等角色一路走过去，慢一大截。
+        """执行特殊动作：pan_map使用滑动终点与固定起点，pick_node双击瞬移。
+        其他动作沿用父类；不把滑动终点当作点击坐标。
         """
 
         if action.name.startswith("pan_map_"):

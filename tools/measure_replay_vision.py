@@ -52,7 +52,7 @@ def main() -> int:
     prefix = f"{check.PACKAGE}/tests"
     targets = [
         f"{prefix}/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout",
-        f"{prefix}/test_shared_pc_remaining_routes.py::test_world_boss_last_attempt_receipt_and_back_closeout",
+        f"{prefix}/test_shared_pc_remaining_routes.py::test_world_boss_default_two_battle_receipts",
         f"{prefix}/test_shared_pc_business_replay.py::test_penguin_purchase_default_fifty_receipt_and_closeout",
         f"{prefix}/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",

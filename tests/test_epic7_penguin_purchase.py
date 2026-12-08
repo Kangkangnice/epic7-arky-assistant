@@ -339,67 +339,16 @@ def test_runner_uses_the_requested_cycle_limit(templates):
     assert m.cycles == 20
 
 
-def test_machine_keeps_buying_past_the_default_ten_rounds(templates, monkeypatch):
-    """Measure one real cycle; replay typed evidence for the long-horizon contract.
-
-    Real vision, incorrect prices, unknown overlays and two consecutive real
-    rounds have separate witnesses. This test exercises the actual adapter's
-    page composition, preview, action contracts and purchase receipts for ten
-    cycles without repeatedly running the same pixel recognition.
-    """
+def test_machine_keeps_buying_past_the_default_ten_rounds(templates):
+    """上限设为 20 后，跑满 10 轮不应提前收工，第 11 轮仍要继续购入。"""
     m = machine(templates, cycles=20)
-    original = m._read_atom
-    evidence = {}
-    active = ""
-
-    def record(screen, key):
-        reading = original(screen, key)
-        evidence[(active, key)] = reading
-        return reading
-
-    def advance(screen):
-        preview, _ = m.preview(screen)
-        action = m.next_action(screen)
-        assert preview == action
-        return action.name if action is not None else None
-
-    with monkeypatch.context() as patch:
-        patch.setattr(m, "_read_atom", record)
-        first = []
-        for active in ("sanctuary_home", "forest_with_altar",
-                       "altar_popup", "quantity_max", "complete_popup"):
-            first.append(advance(load(active)))
-    assert first == ["open-forest", "open-altar", "open-quantity", "buy", "close-complete"]
-    assert m.completed_cycles == 0
-
-    # The input token is intentionally not an image witness. Every requested
-    # atom must have been measured on the named real frame in the first cycle.
-    # New evidence dependencies fail instead of silently falling back.
-    tokens = {
-        name: np.full((1, 1, 3), index, dtype=np.uint8)
-        for index, name in enumerate(("altar_popup", "quantity_max", "complete_popup"))
-    }
-    names_by_id = {id(token): name for name, token in tokens.items()}
-
-    def replay(screen, key):
-        name = names_by_id[id(screen)]
-        assert (name, key) in evidence, f"unmeasured replay evidence: {name}/{key}"
-        return evidence[(name, key)]
-
-    with monkeypatch.context() as patch:
-        patch.setattr(m, "_read_atom", replay)
-        for cycle in range(1, 10):
-            assert advance(tokens["altar_popup"]) == "open-quantity"
-            assert m.completed_cycles == cycle
-            assert advance(tokens["quantity_max"]) == "buy"
-            assert m.completed_cycles == cycle
-            assert advance(tokens["complete_popup"]) == "close-complete"
-            assert m.completed_cycles == cycle
-        assert advance(tokens["altar_popup"]) == "open-quantity"
-
+    frames = ["sanctuary_home", "forest_with_altar"]
+    frames += ["altar_popup", "quantity_max", "complete_popup"] * 10
+    frames += ["altar_popup"]
+    actions = drive(m, frames)
+    assert names(actions)[-1] == "open-quantity"
     assert m.completed_cycles == 10
     assert m.total_penguins == 500
-
 
 def test_unknown_forbidden_overlay_is_not_proven_absent(templates):
     frame = load("forest_with_altar")

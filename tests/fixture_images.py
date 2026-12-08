@@ -65,9 +65,6 @@ class FixtureImageCache:
         self.retained_bytes = 0
         self.hits = 0
         self.misses = 0
-        self.readonly_hits = 0
-        self.readonly_hit_bytes = 0
-        self.readonly_freeze_bytes = 0
         self._entries = OrderedDict()
         self._lock = Lock()
 
@@ -83,26 +80,15 @@ class FixtureImageCache:
             return None
         return filename, variant, info.st_mtime_ns, info.st_size
 
-    def _freeze_rgb(self, image: np.ndarray) -> np.ndarray:
-        # A flag on an owning array can be reset; immutable bytes cannot.
-        frozen = np.frombuffer(image.tobytes(), dtype=image.dtype).reshape(image.shape)
-        self.readonly_freeze_bytes += image.nbytes
-        return frozen
-
-    def _read(self, key, decode, *, readonly=False):
+    def _read(self, key, decode):
         if key is None:
-            image = decode()
-            return self._freeze_rgb(image) if readonly else image
+            return decode()
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
                 self._entries.move_to_end(key)
         if entry is not None:
             self.hits += 1
-            if readonly:
-                self.readonly_hits += 1
-                self.readonly_hit_bytes += entry[1]
-                return entry[0]
             return entry[0].copy()
 
         image = decode()
@@ -114,8 +100,6 @@ class FixtureImageCache:
             size = image.width * image.height * 4
         else:
             size = image.nbytes
-        if readonly:
-            image = self._freeze_rgb(image)
         if size > self.budget_bytes:
             return image
         with self._lock:
@@ -127,7 +111,7 @@ class FixtureImageCache:
                 self.retained_bytes -= removed_size
             self._entries[key] = (image, size)
             self.retained_bytes += size
-        return image if readonly else image.copy()
+        return image.copy()
 
     def imread(self, path, flags=cv2.IMREAD_COLOR):
         return self._read(self._key(path, ("cv2", flags)), lambda: _IMREAD(path, flags))
@@ -152,9 +136,7 @@ class FixtureImageCache:
             # Preserve lazy decoding when Pillow would report a damaged image on load.
             return _OPEN(fp)
 
-    def read_rgb_fixture(self, path: Path, *, crop_to_reference: bool = True,
-                         readonly: bool = False) -> np.ndarray:
-        """Return independent RGB pixels unless explicitly borrowing an immutable source."""
+    def read_rgb_fixture(self, path: Path, *, crop_to_reference: bool = True):
         def decode():
             raw = _IMREAD(str(path), cv2.IMREAD_COLOR)
             assert raw is not None, f"缺夹具 {path}"
@@ -163,8 +145,7 @@ class FixtureImageCache:
                 raw = raw[:1132, :1982]
             return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
-        variant = ("rgb-readonly" if readonly else "rgb", crop_to_reference)
-        return self._read(self._key(path, variant), decode, readonly=readonly)
+        return self._read(self._key(path, ("rgb", crop_to_reference)), decode)
 
 
 def _fixture_cache_budget() -> int:

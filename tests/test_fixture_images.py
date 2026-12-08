@@ -2,7 +2,6 @@ import os
 
 import cv2
 import numpy as np
-import pytest
 from PIL import Image
 
 
@@ -107,60 +106,3 @@ def test_named_frame_replay_loads_each_frame_once_and_holds_the_last():
     last = capture()
     assert last is not start
     assert capture() is last
-
-
-def test_readonly_rgb_cache_shares_immutable_pixels_and_preserves_mutable_contract(tmp_path):
-    from auto_game_unified.tests.fixture_images import FixtureImageCache
-
-    screen = tmp_path / "中文截图.png"
-    Image.new("RGB", (16, 16), (10, 20, 30)).save(screen)
-    cache = FixtureImageCache(tmp_path, 4096)
-    frozen = cache.read_rgb_fixture(screen, readonly=True)
-    assert cache.read_rgb_fixture(screen, readonly=True) is frozen
-    assert frozen[0, 0].tolist() == [10, 20, 30]
-    assert not frozen.flags.writeable
-    with pytest.raises(ValueError):
-        frozen[0, 0] = 0
-    with pytest.raises(ValueError):
-        frozen.setflags(write=True)
-    with pytest.raises(ValueError):
-        frozen.base.setflags(write=True)
-    mutable = cache.read_rgb_fixture(screen)
-    mutable[:] = 0
-    assert np.array_equal(cache.read_rgb_fixture(screen), frozen)
-    assert cache.readonly_hits == 1
-    assert cache.readonly_hit_bytes == frozen.nbytes
-    assert cache.readonly_freeze_bytes == frozen.nbytes
-    assert cache.retained_bytes == 2 * frozen.nbytes
-    stamp = screen.stat()
-    Image.new("RGB", (16, 16), (1, 2, 3)).save(screen)
-    os.utime(screen, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
-    assert cache.read_rgb_fixture(screen, readonly=True)[0, 0].tolist() == [1, 2, 3]
-    assert frozen[0, 0].tolist() == [10, 20, 30]
-
-
-@pytest.mark.parametrize("budget", [0, 16, 4096])
-def test_readonly_rgb_preserves_pixels_even_without_cache_admission(tmp_path, budget):
-    from auto_game_unified.tests.fixture_images import FixtureImageCache
-
-    screen = tmp_path / "frame.png"
-    Image.new("RGB", (12, 8), (5, 6, 7)).save(screen)
-    cache = FixtureImageCache(tmp_path, budget)
-    frame = cache.read_rgb_fixture(screen, crop_to_reference=False, readonly=True)
-    assert np.array_equal(frame, cache.read_rgb_fixture(screen, crop_to_reference=False))
-    assert not frame.flags.writeable
-    assert cache.retained_bytes <= budget
-
-
-def test_readonly_rgb_cache_obeys_shared_budget_and_crop_policy(tmp_path):
-    from auto_game_unified.tests.fixture_images import FixtureImageCache
-
-    screen = tmp_path / "wide.png"
-    Image.new("RGB", (2000, 1200)).save(screen)
-    cache = FixtureImageCache(tmp_path, 8 * 1024**2)
-    cropped = cache.read_rgb_fixture(screen, readonly=True)
-    full = cache.read_rgb_fixture(screen, crop_to_reference=False, readonly=True)
-    assert full.shape == (1200, 2000, 3)
-    assert cropped.shape == (1132, 1982, 3)
-    assert np.array_equal(cropped, full[:1132, :1982])
-    assert cache.retained_bytes == full.nbytes

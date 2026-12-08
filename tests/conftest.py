@@ -93,10 +93,7 @@ def pytest_sessionfinish(session, exitstatus):
         print(
             f"[fixture-cache] budget={c.budget_bytes // 1024**2}MiB "
             f"hits={c.hits} misses={c.misses} "
-            f"retained={c.retained_bytes // 1024**2}MiB "
-            f"readonly_hits={c.readonly_hits} "
-            f"readonly_hit_bytes={c.readonly_hit_bytes} "
-            f"readonly_freeze_bytes={c.readonly_freeze_bytes}"
+            f"retained={c.retained_bytes // 1024**2}MiB"
         )
 
 
@@ -206,12 +203,12 @@ def replay_vision_cache(replay_template_decode_cache):
         yield
         return
     if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
-                    "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
+                    "prepare-verify", "prepare-reuse",
                     "early-verify", "early-reuse", "resize-verify", "resize-reuse",
                     "decode-verify", "decode-reuse"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
     from auto_game_unified.tests.replay_vision_cache import (
-        ReplayVisionCache, StreamingMatchKey, StrictResultCache,
+        ReplayVisionCache, StrictResultCache,
     )
 
     if mode.startswith("decode-"):
@@ -223,12 +220,6 @@ def replay_vision_cache(replay_template_decode_cache):
             yield
         stats = {"retained_payload_bytes": cache.retained_bytes,
                  **{key: value - before[key] for key, value in cache.stats.items()}}
-    elif mode.startswith("hash-"):
-        stream = StreamingMatchKey(verify=mode == "hash-verify")
-        with pytest.MonkeyPatch.context() as patch:
-            stream.install(patch)
-            yield
-        stats = stream.stats
     elif mode.startswith("strict-"):
         strict = StrictResultCache(verify=mode == "strict-verify")
         with pytest.MonkeyPatch.context() as patch:

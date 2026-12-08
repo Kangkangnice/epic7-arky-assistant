@@ -26,8 +26,6 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     experiment = parser.add_mutually_exclusive_group()
     experiment.add_argument("--strict", action="store_true", help="Measure strict final-result reuse instead of response maps")
-    experiment.add_argument("--readonly-source", action="store_true",
-                            help="Compare internal immutable fixture borrowing with normal copies")
     experiment.add_argument("--fixture-factorial", action="store_true",
                             help="Compare working-set trim and 64/128 MiB fixture budgets")
     experiment.add_argument("--match-probe", action="store_true",
@@ -36,8 +34,6 @@ def main() -> int:
                             help="Measure true OCR inference and repeated positive observations")
     experiment.add_argument("--prepare", action="store_true",
                             help="Compare exact bounded preprocessing reuse")
-    experiment.add_argument("--hash-stream", action="store_true",
-                            help="Compare exact SHA-256 keys without contiguous ROI copies")
     experiment.add_argument("--early-best", action="store_true",
                             help="Compare exact nonraw matching reuse before preprocessing")
     experiment.add_argument("--resize-template", action="store_true",
@@ -74,8 +70,6 @@ def main() -> int:
         modes = ("off", "early-verify", "early-reuse")
     elif args.resize_template:
         modes = ("off", "resize-verify", "resize-reuse")
-    elif args.hash_stream:
-        modes = ("off", "hash-verify", "hash-stream")
     elif args.prepare:
         modes = ("off", "prepare-verify", "prepare-reuse")
     elif args.ocr_probe:
@@ -86,8 +80,6 @@ def main() -> int:
         modes = ("off", "ocr-timing", "ocr-content")
     elif args.match_probe:
         modes = ("off", "probe-timing", "probe-content")
-    elif args.readonly_source:
-        modes = ("off", "readonly-source")
     elif args.fixture_factorial:
         modes = ("trim1-128", "trim0-128", "trim1-64", "trim0-64")
     else:
@@ -107,12 +99,10 @@ def main() -> int:
         env["EPIC7_TEST_CACHE_STATS"] = "1"
         env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
             "verify", "reuse", "strict-verify", "strict-reuse",
-            "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
+            "prepare-verify", "prepare-reuse",
             "early-verify", "early-reuse", "resize-verify", "resize-reuse",
             "decode-verify", "decode-reuse",
         ) else "off"
-        if mode == "readonly-source":
-            env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
         if args.fixture_factorial:
             trim, budget = mode.split("-")
             env["EPIC7_TEST_TRIM_WS"] = trim[-1]
@@ -188,28 +178,10 @@ def main() -> int:
             and record["counts"].get("best_match/unclassified", 0) == 0
             for mode in modes[1:] for record in reports[mode]["match_probe"]
         )
-    elif args.readonly_source or args.fixture_factorial:
+    elif args.fixture_factorial:
         valid = valid and all(bool(item["fixture_cache"]) for item in reports.values())
-        if args.readonly_source:
-            lines = reports["readonly-source"]["fixture_cache"]
-            valid = valid and any(
-                int(field.split("=", 1)[1]) > 0
-                for line in lines for field in line.split()
-                if field.startswith("readonly_hits=")
-            )
     else:
         valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
-    if args.hash_stream:
-        verify = reports["hash-verify"]["cache"]
-        stream = reports["hash-stream"]["cache"]
-        valid = valid and sum(r.get("hash_verified", 0) for r in verify) > 0
-        valid = valid and sum(r.get("hash_streamed", 0) for r in stream) > 0
-        valid = valid and all(r.get("hash_streamed", 0) == r.get("hash_verified", 0)
-                              for r in verify)
-        valid = valid and all(
-            r.get("hash_calls", 0) == r.get("hash_streamed", 0) + r.get("hash_bypassed", 0)
-            for r in verify + stream
-        )
     candidate = next((name for selected, name in (
         (args.prepare, "prepare"), (args.strict, "strict"),
         (args.early_best, "early"), (args.resize_template, "resize"),

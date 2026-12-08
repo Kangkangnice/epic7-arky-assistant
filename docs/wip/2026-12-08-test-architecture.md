@@ -35,16 +35,16 @@ next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对�
 | --- | --- | --- |
 | --strict | 117.47→111.34s；3720次命中逐次一致 | 保留候选；[扩大路线](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)及原覆盖恢复后验证待取 |
 | --prepare | [142.81→138.65s；69618次验证一致](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076238131) | 保留候选；与前置匹配比较，防重叠收益 |
-| --readonly-source | 140.90→141.08s | 暂停推广 |
+| 只读来源共享（已移除候选） | 140.90→141.08s | 无提速证据；原实验保留在 b7f0908 及首轮CI |
 | --fixture-factorial | 128MiB回收开116.58s、关114.83s；64MiB回收开117.49s、关117.80s | 等本机A4；不改默认内存设置 |
 | --match-probe | 普通90519调用、84582命中；键12.47s、普通高斯17.21s；24954真实计算/15816内容重复/14.06s | 归因已取得；不把重复耗时当可全消除 |
 | --ocr-probe | 366实际调用，26重复正向结果一致，3.08s；2个原样本跳过 | 暂停扩大OCR缓存 |
-| --hash-stream | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076938060)待取 | 逐行SHA-256避免整块复制；必须验证原键一致及速度 |
+| 流式哈希（已移除候选） | [120.71→121.49s；29641次原键一致；流式7.77s vs 原键6.44s](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076938060) | 无提速证据；原实验保留在 0b3ced6，恢复既有哈希 |
 | --early-best | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)待取 | 原始非raw输入键控最终score/location，命中前避免预处理和旧键；与prepare择优 |
 | --resize-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)待取 | 仅 _template_search 内相同模板、尺寸、插值法复用 |
 | --decode-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48078084068)待取 | 真实读取后、编码内容精确相同才复用；不跳过路径/版本检查 |
 
-所有实验通过 `python -m auto_game_unified.tools.measure_replay_vision <入口> --output <独立目录>` 执行。verify 真实重算逐字段或逐像素核验，reuse 才省略重复计算；独立视觉、安全、异常注入测试不受影响。普通匹配原缓存保持，前置匹配实验会改变实验内旧LRU访问序列，不能应用于依赖该序列的测试。严格结果限4096条/用例；其余图像缓存共用8MiB/512条有界实现，输出独立副本；解码实验仅在 load_template 调用栈、同线程且标准 imdecode 输入生效，会话级有界共享，仍读文件。直接 imread、非标准输入、其他线程、直接导入别名可能不在部分实验覆盖内。缓存预算仅有效载荷，不等于进程内存峰值。探针只观察真实计算，不参与正常执行。实验默认 off。
+保留候选通过 `python -m auto_game_unified.tools.measure_replay_vision <入口> --output <独立目录>` 执行。已移除的仅是本专项新增、无收益证据的实验开关和专属测试，基线原有夹具、复制隔离和匹配缓存测试不删。verify 真实重算逐字段或逐像素核验，reuse 才省略重复计算；独立视觉、安全、异常注入测试不受影响。普通匹配原缓存保持，前置匹配实验会改变实验内旧LRU访问序列，不能应用于依赖该序列的测试。严格结果限4096条/用例；其余图像缓存共用8MiB/512条有界实现，输出独立副本；解码实验仅在 load_template 调用栈、同线程且标准 imdecode 输入生效，会话级有界共享，仍读文件。直接 imread、非标准输入、其他线程、直接导入别名可能不在部分实验覆盖内。缓存预算仅有效载荷，不等于进程内存峰值。探针只观察真实计算，不参与正常执行。实验默认 off。
 
 ## 四、本机需要交付
 

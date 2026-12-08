@@ -55,7 +55,6 @@ def test_unused_declared_terminal_frame_is_not_silently_ignored(monkeypatch):
 
 def test_recorded_frame_passes_original_canvas_policy(monkeypatch):
     calls = []
-    monkeypatch.delenv("EPIC7_REPLAY_READONLY_SOURCE", raising=False)
 
     def read(path, *, crop_to_reference):
         calls.append((path, crop_to_reference))
@@ -72,22 +71,3 @@ def test_invalid_frame_is_rejected(monkeypatch):
     monkeypatch.setattr(RecordedFrame, "load", lambda self: np.zeros((2, 3)))
     with pytest.raises(AssertionError):
         ReplayFrames().capture(RecordedFrame(Path("invalid.png")))
-
-
-def test_readonly_replay_only_borrows_internal_source(monkeypatch, tmp_path):
-    from PIL import Image
-    from auto_game_unified.tests.fixture_images import FixtureImageCache
-
-    path = tmp_path / "frame.png"
-    Image.new("RGB", (3, 2), (1, 2, 3)).save(path)
-    cache = FixtureImageCache(tmp_path, 1024)
-    monkeypatch.setenv("EPIC7_REPLAY_READONLY_SOURCE", "1")
-    monkeypatch.setattr("auto_game_unified.tests.business_replay.read_rgb_fixture",
-                        cache.read_rgb_fixture)
-    source = RecordedFrame(path)
-    assert not source.load().flags.writeable
-    frames = ReplayFrames()
-    captured = frames.capture(source)
-    assert captured.flags.writeable
-    captured[:] = 0
-    assert frames.capture(source)[0, 0].tolist() == [1, 2, 3]

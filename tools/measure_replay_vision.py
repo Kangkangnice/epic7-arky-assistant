@@ -38,6 +38,12 @@ def main() -> int:
                             help="Compare exact bounded preprocessing reuse")
     experiment.add_argument("--hash-stream", action="store_true",
                             help="Compare exact SHA-256 keys without contiguous ROI copies")
+    experiment.add_argument("--early-best", action="store_true",
+                            help="Compare exact nonraw matching reuse before preprocessing")
+    experiment.add_argument("--resize-template", action="store_true",
+                            help="Compare exact small template resampling reuse")
+    parser.add_argument("--expanded", action="store_true",
+                        help="Include additional complete real route replays")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -49,8 +55,22 @@ def main() -> int:
         f"{prefix}/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
+    if args.expanded:
+        targets.extend([
+            f"{prefix}/test_shared_pc_business_replay.py::test_pet_adoption_default_no_purchase_receipt_and_closeout",
+            f"{prefix}/test_shared_pc_business_replay.py::test_sanctuary_default_claim_receipts_and_closeout",
+            f"{prefix}/test_shared_pc_business_replay.py::test_story_default_battle_to_reward_and_next_stage",
+            f"{prefix}/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt",
+            f"{prefix}/test_shared_pc_remaining_routes.py::test_knights_donation_default_support_and_weekly_receipts",
+            f"{prefix}/test_shared_pc_remaining_routes.py::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
+            f"{prefix}/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal",
+        ])
     reports = {}
-    if args.hash_stream:
+    if args.early_best:
+        modes = ("off", "early-verify", "early-reuse")
+    elif args.resize_template:
+        modes = ("off", "resize-verify", "resize-reuse")
+    elif args.hash_stream:
         modes = ("off", "hash-verify", "hash-stream")
     elif args.prepare:
         modes = ("off", "prepare-verify", "prepare-reuse")
@@ -84,6 +104,7 @@ def main() -> int:
         env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
             "verify", "reuse", "strict-verify", "strict-reuse",
             "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
+            "early-verify", "early-reuse", "resize-verify", "resize-reuse",
         ) else "off"
         if mode == "readonly-source":
             env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
@@ -184,23 +205,25 @@ def main() -> int:
             r.get("hash_calls", 0) == r.get("hash_streamed", 0) + r.get("hash_bypassed", 0)
             for r in verify + stream
         )
-    if args.prepare:
-        verify = reports["prepare-verify"]["cache"]
-        reuse = reports["prepare-reuse"]["cache"]
-        valid = valid and sum(r.get("prepare_verified", 0) for r in verify) > 0
-        valid = valid and sum(r.get("prepare_hits", 0) for r in reuse) > 0
-        valid = valid and all(r.get("prepare_hits", 0) == r.get("prepare_verified", 0)
-                              for r in verify)
-    if args.strict:
-        verify = reports["strict-verify"]["cache"]
-        reuse = reports["strict-reuse"]["cache"]
-        valid = valid and sum(r.get("strict_verified", 0) for r in verify) > 0
-        valid = valid and sum(r.get("strict_hits", 0) for r in reuse) > 0
-        valid = valid and all(r.get("strict_hits", 0) == r.get("strict_verified", 0)
-                              for r in verify)
+    candidate = next((name for selected, name in (
+        (args.prepare, "prepare"), (args.strict, "strict"),
+        (args.early_best, "early"), (args.resize_template, "resize"),
+    ) if selected), None)
+    if candidate:
+        verify = reports[f"{candidate}-verify"]["cache"]
+        reuse = reports[f"{candidate}-reuse"]["cache"]
+        valid = valid and sum(r.get(f"{candidate}_verified", 0) for r in verify) > 0
+        valid = valid and sum(r.get(f"{candidate}_hits", 0) for r in reuse) > 0
+        valid = valid and all(
+            r.get(f"{candidate}_hits", 0) == r.get(f"{candidate}_verified", 0)
+            for r in verify
+        )
     print(f"[replay-experiment] outcomes_equal={valid}", flush=True)
     for mode, item in reports.items():
         print(f"[replay-experiment] {mode}: {item['wall_seconds']:.2f}s", flush=True)
+        print("[replay-process-metrics] " + json.dumps({
+            "mode": mode, "metrics": item["process_metrics"],
+        }), flush=True)
     return 0 if valid else 1
 
 

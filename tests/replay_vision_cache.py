@@ -10,6 +10,7 @@ from copy import deepcopy
 import hashlib
 import math
 import pickle
+from threading import get_ident
 from time import perf_counter
 
 import cv2
@@ -173,6 +174,122 @@ class ReplayVisionCache:
             self._put(key, result.copy(), result.nbytes)
             self.stats["prepare_copy_seconds"] += perf_counter() - start
         return result
+
+    def best_before_prepare(self, original, search, template, *, mode=matcher.MATCH_MODE_RAW):
+        """Exact replay of nonraw best_match results before repeated preparation."""
+        self.stats["early_calls"] += 1
+        if not (
+            mode in (matcher.MATCH_MODE_SMOOTH, matcher.MATCH_MODE_WHITE_MASK)
+            and matcher.MATCH_CACHE_ENABLED
+            and all(type(image) is np.ndarray and image.dtype == np.uint8
+                    and image.ndim in (2, 3) and image.size
+                    and (image.ndim == 2 or image.shape[2] == 3)
+                    and image.nbytes <= 2 * 1024**2
+                    for image in (search, template))
+            and search.ndim == template.ndim
+            and all(a >= b for a, b in zip(search.shape[:2], template.shape[:2]))
+        ):
+            self.stats["early_bypassed"] += 1
+            return original(search, template, mode=mode)
+        started = perf_counter()
+        key = ("early-best", mode, matcher.SMOOTH_SIGMA, matcher.white_mask.__defaults__,
+               search.strides, template.strides, fingerprint(search), fingerprint(template))
+        cached = self._get(key)
+        self.stats["early_key_seconds"] += perf_counter() - started
+        if cached is not None:
+            self.stats["early_hits"] += 1
+            if not self.verify:
+                return cached
+        else:
+            self.stats["early_misses"] += 1
+        started = perf_counter()
+        result = original(search, template, mode=mode)
+        self.stats["early_compute_seconds"] += perf_counter() - started
+        self.stats["early_computations"] += 1
+        if cached is not None:
+            assert cached == result, "early best_match replay diverged"
+            self.stats["early_verified"] += 1
+        elif (type(result) is tuple and len(result) == 2 and type(result[0]) is float
+              and math.isfinite(result[0]) and type(result[1]) is tuple
+              and len(result[1]) == 2 and all(type(x) is int for x in result[1])):
+            # The entry count also bounds keys and tuple overhead.
+            self._put(key, result, 64)
+        return result
+
+    def resize_template(self, original, image, size, *, interpolation):
+        """Reuse exact small template resampling, retaining all candidate sizes."""
+        self.stats["resize_calls"] += 1
+        if not (
+            type(image) is np.ndarray and image.dtype == np.uint8
+            and image.ndim in (2, 3) and image.size
+            and (image.ndim == 2 or image.shape[2] == 3)
+            and image.flags.c_contiguous and image.nbytes <= 256 * 1024
+            and type(size) is tuple and len(size) == 2
+            and all(type(n) is int and n > 0 for n in size)
+            and size[0] * size[1] * (1 if image.ndim == 2 else image.shape[2]) <= 256 * 1024
+            and interpolation in (cv2.INTER_AREA, cv2.INTER_CUBIC)
+        ):
+            self.stats["resize_bypassed"] += 1
+            return original(image, size, interpolation=interpolation)
+        started = perf_counter()
+        key = ("resize-template", size, interpolation, fingerprint(image))
+        cached = self._get(key)
+        self.stats["resize_key_seconds"] += perf_counter() - started
+        if cached is not None:
+            self.stats["resize_hits"] += 1
+            if not self.verify:
+                started = perf_counter()
+                result = cached.copy()
+                self.stats["resize_copy_seconds"] += perf_counter() - started
+                return result
+        else:
+            self.stats["resize_misses"] += 1
+        started = perf_counter()
+        result = original(image, size, interpolation=interpolation)
+        self.stats["resize_compute_seconds"] += perf_counter() - started
+        self.stats["resize_computations"] += 1
+        if cached is not None:
+            assert (type(result) is np.ndarray and result.dtype == cached.dtype
+                    and np.array_equal(result, cached)), "exact template resize diverged"
+            self.stats["resize_verified"] += 1
+        elif type(result) is np.ndarray and result.dtype == np.uint8:
+            started = perf_counter()
+            self._put(key, result.copy(), result.nbytes)
+            self.stats["resize_copy_seconds"] += perf_counter() - started
+        return result
+
+    def install_early_best(self, patch):
+        original = matcher.best_match
+
+        def best(search, template, *, mode=matcher.MATCH_MODE_RAW):
+            return self.best_before_prepare(original, search, template, mode=mode)
+
+        patch.setattr(matcher, "best_match", best)
+
+    def install_resize(self, patch):
+        original_search = matcher._template_search
+        original_resize = cv2.resize
+        thread = get_ident()
+        depth = 0
+
+        def search(*args, **kwargs):
+            nonlocal depth
+            if get_ident() != thread:
+                return original_search(*args, **kwargs)
+            depth += 1
+            try:
+                return original_search(*args, **kwargs)
+            finally:
+                depth -= 1
+
+        def resize(*args, **kwargs):
+            if (get_ident() == thread and depth and len(args) == 2
+                    and set(kwargs) == {"interpolation"}):
+                return self.resize_template(original_resize, *args, **kwargs)
+            return original_resize(*args, **kwargs)
+
+        patch.setattr(matcher, "_template_search", search)
+        patch.setattr(cv2, "resize", resize)
 
     def install_prepare(self, patch):
         original = matcher._prepare

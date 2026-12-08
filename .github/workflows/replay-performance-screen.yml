@@ -19,12 +19,18 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - name: hash-stream
-            option: --hash-stream
+          - name: early-best
+            option: --early-best
+            tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
+          - name: resize-template
+            option: --resize-template
+            tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
+          - name: strict-expanded
+            option: --strict --expanded
             tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
     name: screen-${{ matrix.name }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'

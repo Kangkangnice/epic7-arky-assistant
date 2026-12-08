@@ -255,3 +255,94 @@ def test_streaming_verification_detects_a_different_original_key():
     probe = StreamingMatchKey(verify=True)
     with pytest.raises(AssertionError, match="diverged"):
         probe.key(lambda *args: b"wrong", source[:, :8], source[:2, :2])
+
+
+def test_early_best_reuses_exact_nonraw_observations(monkeypatch):
+    rng = np.random.default_rng(92)
+    source = rng.integers(0, 256, (40, 50, 3), dtype=np.uint8)
+    search = source[:, :40]
+    template = source[5:15, 6:16].copy()
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", True)
+    monkeypatch.setattr(matcher, "_MATCH_CACHE", matcher.OrderedDict())
+    cache = ReplayVisionCache(verify=False)
+    mode = matcher.MATCH_MODE_SMOOTH
+    expected = matcher.best_match(search, template, mode=mode)
+    assert cache.best_before_prepare(matcher.best_match, search, template, mode=mode) == expected
+    assert cache.best_before_prepare(matcher.best_match, search, template, mode=mode) == expected
+    assert cache.stats["early_hits"] == 1
+    search[0, 0] ^= 255
+    assert cache.best_before_prepare(matcher.best_match, search, template, mode=mode) == (
+        matcher.best_match(search, template, mode=mode))
+    cache.best_before_prepare(matcher.best_match, search, template, mode=matcher.MATCH_MODE_WHITE_MASK)
+    assert cache.stats["early_computations"] == 3
+
+
+def test_early_best_verify_and_disabled_cache(monkeypatch):
+    cache = ReplayVisionCache(verify=True)
+    image = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    template = image[:3, :3].copy()
+    mode = matcher.MATCH_MODE_SMOOTH
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", True)
+    monkeypatch.setattr(matcher, "_MATCH_CACHE", matcher.OrderedDict())
+    cache.best_before_prepare(matcher.best_match, image, template, mode=mode)
+    cache.best_before_prepare(matcher.best_match, image, template, mode=mode)
+    assert cache.stats["early_verified"] == 1
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.best_before_prepare(lambda *a, **kw: (0.123, (99, 99)),
+                                  image, template, mode=mode)
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", False)
+    assert cache.best_before_prepare(matcher.best_match, image, template, mode=mode) == (
+        matcher.best_match(image, template, mode=mode))
+    assert cache.stats["early_bypassed"] == 1
+
+
+@pytest.mark.parametrize("interpolation", [cv2.INTER_AREA, cv2.INTER_CUBIC])
+def test_template_resize_exact_pixels_and_isolated_returns(interpolation):
+    rng = np.random.default_rng(93)
+    image = rng.integers(0, 256, (20, 30, 3), dtype=np.uint8)
+    cache = ReplayVisionCache(verify=False)
+    size = (23, 15)
+    expected = cv2.resize(image, size, interpolation=interpolation)
+    first = cache.resize_template(cv2.resize, image, size, interpolation=interpolation)
+    first[:] = 0
+    assert np.array_equal(cache.resize_template(cv2.resize, image.copy(), size,
+                                               interpolation=interpolation), expected)
+    assert cache.stats["resize_hits"] == 1
+    image[5, 5] ^= 255
+    assert np.array_equal(cache.resize_template(cv2.resize, image, size, interpolation=interpolation),
+                          cv2.resize(image, size, interpolation=interpolation))
+    assert cache.stats["resize_computations"] == 2
+
+
+def test_template_resize_preserves_geometry_scales_and_scope(monkeypatch):
+    rng = np.random.default_rng(94)
+    screen = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    template = screen[12:25, 16:35].copy()
+    region = (10, 8, 50, 45)
+    scales = (0.97, 1.0, 1.05)
+    expected = [matcher._template_search(screen, template, region, (80, 60), scale)
+                for scale in scales]
+    cache = ReplayVisionCache(verify=True)
+    cache.install_resize(monkeypatch)
+    for _ in range(2):
+        for scale, before in zip(scales, expected):
+            after = matcher._template_search(screen, template, region, (80, 60), scale)
+            assert before is not None and after is not None
+            assert before[2:] == after[2:]
+            assert np.array_equal(before[0], after[0])
+            assert np.array_equal(before[1], after[1])
+    assert cache.stats["resize_verified"] == 2
+    cv2.resize(template, (15, 10), interpolation=cv2.INTER_AREA)
+    assert cache.stats["resize_calls"] == 4
+
+
+def test_template_resize_rejects_different_interpolation_and_output():
+    image = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    cache = ReplayVisionCache(verify=True, budget_bytes=100)
+    for method in (cv2.INTER_AREA, cv2.INTER_CUBIC):
+        cache.resize_template(cv2.resize, image, (7, 7), interpolation=method)
+    assert cache.stats["resize_hits"] == 0
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.resize_template(lambda *a, **kw: np.zeros((7, 7), dtype=np.uint8),
+                              image, (7, 7), interpolation=cv2.INTER_CUBIC)
+    assert cache.retained_bytes <= cache.budget_bytes

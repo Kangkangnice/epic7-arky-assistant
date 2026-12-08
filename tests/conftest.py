@@ -195,7 +195,8 @@ def replay_vision_cache():
         yield
         return
     if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
-                    "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream"}:
+                    "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
+                    "early-verify", "early-reuse", "resize-verify", "resize-reuse"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
     from auto_game_unified.tests.replay_vision_cache import (
         ReplayVisionCache, StreamingMatchKey, StrictResultCache,
@@ -214,10 +215,16 @@ def replay_vision_cache():
             yield
         stats = strict.stats
     else:
-        cache = ReplayVisionCache(verify=mode in {"verify", "prepare-verify"})
+        cache = ReplayVisionCache(verify=mode in {
+            "verify", "prepare-verify", "early-verify", "resize-verify",
+        })
         with pytest.MonkeyPatch.context() as patch:
             if mode.startswith("prepare-"):
                 cache.install_prepare(patch)
+            elif mode.startswith("early-"):
+                cache.install_early_best(patch)
+            elif mode.startswith("resize-"):
+                cache.install_resize(patch)
             else:
                 cache.install(patch)
             yield

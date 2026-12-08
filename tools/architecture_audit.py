@@ -105,6 +105,50 @@ def import_context(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str:
     return "nested" if nested else "module_direct"
 
 
+def qualified_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = qualified_name(node.value)
+        return f"{parent}.{node.attr}" if parent else ""
+    return ""
+
+
+def dynamic_import_sites(tree: ast.Module, parents: dict[ast.AST, ast.AST]) -> list[dict]:
+    """Collect syntactic import calls, including common importlib aliases.
+
+    Aliases may be shadowed; computed targets and runtime reachability are not
+    resolved. These are inspection candidates, not dependency graph edges.
+    """
+    modules = {"importlib"}
+    functions = {"__import__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.asname or alias.name for alias in node.names
+                           if alias.name == "importlib")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "importlib":
+            functions.update(alias.asname or alias.name for alias in node.names
+                             if alias.name == "import_module")
+    candidates = functions | {f"{module}.import_module" for module in modules}
+    rows = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        callee = qualified_name(node.func)
+        if callee not in candidates:
+            continue
+        arg = node.args[0] if node.args else next(
+            (kw.value for kw in node.keywords if kw.arg == "name"), None
+        )
+        target = arg.value if isinstance(arg, ast.Constant) and isinstance(arg.value, str) else None
+        statement = node
+        while statement in parents and not isinstance(statement, ast.stmt):
+            statement = parents[statement]
+        rows.append({"line": node.lineno, "callee": callee, "literal_target": target,
+                     "context": import_context(statement, parents)})
+    return sorted(rows, key=lambda row: (row["line"], row["callee"]))
+
+
 def line_metrics(source: str, tree: ast.Module) -> dict[str, int]:
     physical = len(source.splitlines())
     code = set()
@@ -189,6 +233,7 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
     graph = {path: set() for path in production}
     direct_graph = {path: set() for path in production}
     import_sites = []
+    dynamic_imports = []
     totals = defaultdict(lambda: defaultdict(int))
     files = []
     functions = []
@@ -210,6 +255,7 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
             continue
         files.append({"path": path, **metrics})
         parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        dynamic_imports.extend({"path": path, **row} for row in dynamic_import_sites(tree, parents))
         for node in ast.walk(tree):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 names = imported_names(node, module_name(path), path.endswith("__init__.py"))
@@ -247,6 +293,7 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
         "potential_import_cycles": strongly_connected(graph),
         "direct_module_import_cycles": strongly_connected(direct_graph),
         "production_import_sites": import_sites,
+        "dynamic_import_candidates": dynamic_imports,
         "cross_area_imports": [edge for edge in edges if category(edge["source"]) != category(edge["target"])],
         "platform_import_candidates": imports,
         "largest_files": sorted(files, key=lambda row: (-row["physical"], row["path"]))[:20],

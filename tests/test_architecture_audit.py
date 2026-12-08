@@ -79,3 +79,28 @@ def test_distinguishes_direct_type_only_deferred_and_nested_imports():
     assert contexts["core/f.py"] == "type_checking"
     assert report["potential_import_cycles"] == [["core/a.py", "core/b.py", "core/c.py"]]
     assert report["direct_module_import_cycles"] == [["core/a.py", "core/b.py"]]
+
+
+def test_dynamic_import_candidates_keep_literal_computed_and_context_separate():
+    sources = {
+        "core/a.py": (
+            "import importlib as il\n"
+            "from importlib import import_module as load\n"
+            "il.import_module('auto_game_unified.core.b')\n"
+            "def deferred(name):\n    return load(name)\n"
+            "if TYPE_CHECKING:\n    __import__('type_only')\n"
+            "importlib.import_module(name='keyword_target')\n"
+            "other.import_module('unrelated')\n"
+        ),
+        "core/b.py": "",
+        "tests/test_a.py": "__import__('test_only')\n",
+    }
+    report = analyze(sources, [])
+    rows = report["dynamic_import_candidates"]
+    assert [(row["literal_target"], row["context"]) for row in rows] == [
+        ("auto_game_unified.core.b", "module_direct"),
+        (None, "deferred"),
+        ("type_only", "type_checking"),
+        ("keyword_target", "module_direct"),
+    ]
+    assert report["production_import_edges"] == []

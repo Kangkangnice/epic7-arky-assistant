@@ -2,7 +2,7 @@ from pathlib import Path
 from datetime import datetime
 import shutil
 from time import monotonic as default_monotonic
-from typing import Callable, Protocol
+from typing import TYPE_CHECKING, Callable, NamedTuple, Protocol
 
 import cv2
 import numpy as np
@@ -10,6 +10,18 @@ import numpy as np
 from auto_game_unified.core.failure_history import FailureHistory
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.vision_session import VisionTracker
+
+if TYPE_CHECKING:
+    from auto_game_unified.core.portrait import PortraitBinding
+
+
+class RawChannels(NamedTuple):
+    """Underlying capture and input callbacks used for channel assembly."""
+
+    capture: Callable[[], np.ndarray]
+    click: Callable[[tuple[int, int]], None]
+    swipe: Callable[[tuple[int, int], tuple[int, int], int], None] | None
+    back: Callable[[], None] | None
 
 
 class CaptureGuard(Protocol):
@@ -104,6 +116,7 @@ class Runtime:
         emit: Callable[[str], None] | None = None,
         stop_requested: Callable[[], bool] | None = None,
         input_channel_probe: Callable[[], None] | None = None,
+        portrait_binding: "PortraitBinding | None" = None,
         diagnostic_limit: int = 30,
         max_log_bytes: int = 5 * 1024 * 1024,
         log_backups: int = 4,
@@ -122,6 +135,7 @@ class Runtime:
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
+        self.portrait_binding = portrait_binding
         self._last_screen: np.ndarray | None = None
         self.vision_tracker: VisionTracker | None = None
         # 全局弹窗守卫认出「这条弹窗意味着不能再继续」时写下的一句话。
@@ -152,6 +166,20 @@ class Runtime:
         # stop.signal 文件一旦写出就一直在）。日志和诊断图只在第一次报一次，
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
         self._stop_reported = False
+
+    def wrap_raw_channels(self, wrap: Callable[[RawChannels], RawChannels]) -> None:
+        """Assemble four raw callbacks beneath Runtime's stop, log and capture guard.
+
+        The factory receives the existing callbacks and returns their replacements.
+        It must only assemble callbacks, without sending device input. Wheel, wake
+        and the input-channel probe are independent and remain unchanged.
+        """
+        names = ("_capture", "_click", "_swipe", "_back")
+        missing = [name for name in names if not hasattr(self, name)]
+        if missing:
+            raise RuntimeError(f"Runtime 缺少原始通道属性：{missing}")
+        original = RawChannels(self._capture, self._click, self._swipe, self._back)
+        self._capture, self._click, self._swipe, self._back = wrap(original)
 
     def capture(self) -> np.ndarray:
         screen = self.capture_unguarded()

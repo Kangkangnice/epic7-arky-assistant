@@ -14,7 +14,7 @@ import unittest.mock
 import cv2
 import numpy as np
 
-from auto_game_unified.core.portrait import OrientationError
+from auto_game_unified.core.portrait import OrientationError, PortraitBinding
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7 import community_pages as cp
@@ -1975,7 +1975,12 @@ class DualChannelTests(unittest.TestCase):
         cm.attach_dual_channel(runtime, _FakePortrait(portrait=False))
         runtime.capture()
         runtime.click((10, 20), "x")
-        self.assertEqual(calls, ["landscape-capture", "landscape-click(10, 20)"])
+        runtime.swipe((1, 2), (3, 4), 300, "s")
+        runtime.back("back")
+        self.assertEqual(calls, [
+            "landscape-capture", "landscape-click(10, 20)",
+            "landscape-swipe", "landscape-back",
+        ])
 
     def test_portrait_segment_uses_the_adb_channel(self):
         runtime, calls = self.make_runtime()
@@ -1993,6 +1998,52 @@ class DualChannelTests(unittest.TestCase):
         self.assertIn("swipe(1, 2)->(3, 4)", portrait.calls)
         self.assertEqual(calls, [], "竖屏段不该再走窗口链路")
 
+    def test_wrapped_channels_keep_runtime_guard_logging_and_stop(self):
+        stopped = False
+        log = []
+        guarded = []
+        runtime = Runtime(
+            lambda: np.zeros((2, 3, 3), dtype=np.uint8),
+            lambda _: self.fail("portrait must not use the landscape click"),
+            stop_requested=lambda: stopped,
+            emit=log.append,
+        )
+        portrait = _FakePortrait(portrait=True)
+        switch = cm.attach_dual_channel(runtime, portrait)
+        switch.expect("portrait")
+
+        def guard(owner, screen):
+            self.assertIs(owner, runtime)
+            guarded.append(screen)
+            return screen, False
+
+        runtime.set_capture_guard(guard)
+        frame = runtime.capture()
+        self.assertEqual(len(guarded), 1)
+        self.assertIs(guarded[0], frame)
+        self.assertIs(runtime.last_frame(), frame)
+        runtime.click((10, 20), "test-click")
+        runtime.swipe((1, 2), (3, 4), 300, "test-swipe")
+        runtime.back("test-back")
+        self.assertEqual(portrait.calls, [
+            "capture", "click(10, 20)", "swipe(1, 2)->(3, 4)", "back",
+        ])
+        for action in ("test-click", "test-swipe", "test-back"):
+            self.assertEqual(sum(f"动作={action}" in line for line in log), 1)
+
+        stopped = True
+        for action in (
+            runtime.capture,
+            lambda: runtime.click((10, 20), "blocked-click"),
+            lambda: runtime.swipe((1, 2), (3, 4), 300, "blocked-swipe"),
+            runtime.back,
+        ):
+            with self.assertRaises(ManualStop):
+                action()
+        self.assertEqual(len(portrait.calls), 4)
+        self.assertEqual(len(guarded), 1)
+        self.assertEqual(sum("用户按下 P" in line for line in log), 1)
+
     def test_dry_run_never_touches_the_adb_channel(self):
         """干跑不碰 adb、也不该让模拟器转屏（干跑时连方向都不问）。"""
         runtime, calls = self.make_runtime(dry_run=True)
@@ -2000,6 +2051,9 @@ class DualChannelTests(unittest.TestCase):
         switch = cm.attach_dual_channel(runtime, portrait)
         switch.expect("portrait")
         runtime.capture()
+        runtime.click((10, 20), "x")
+        runtime.swipe((1, 2), (3, 4), 300, "s")
+        runtime.back("back")
         self.assertEqual(portrait.calls, [])
         self.assertEqual(portrait.probes, 0)
         self.assertEqual(calls, ["landscape-capture"])
@@ -2476,6 +2530,66 @@ class CommunityRunnerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             runner._attach_channels()
         self.assertIn("模拟器后端", str(ctx.exception))
+
+    def test_explicit_device_binding_preserves_prepare_order_and_landscape_click(self):
+        calls = []
+        portrait = _FakePortrait(portrait=False)
+
+        def open_portrait():
+            calls.append("open-portrait")
+            return portrait
+
+        binding = PortraitBinding(
+            open_portrait,
+            lambda point: calls.append(("direct-click", point)),
+            lambda: calls.append("collapse-status-bar"),
+        )
+        runtime = Runtime(
+            capture=lambda: np.zeros((1132, 1982, 3), np.uint8),
+            click=lambda _: self.fail("entry uses the bound landscape callback"),
+            portrait_binding=binding,
+            emit=lambda _: None,
+        )
+        machine = cm.CommunityStateMachine(self.templates, self.glyphs)
+        runner = cm.CommunityRunner(machine, runtime, sleep=lambda seconds: calls.append(("sleep", seconds)))
+        runner._attach_channels()
+        runner._collapse_status_bar()
+        runner._enter_community_immediately()
+        self.assertIs(runner._switch.portrait, portrait)
+        self.assertEqual(calls, [
+            "open-portrait", "collapse-status-bar",
+            ("direct-click", cm.WEB_COMMUNITY_ENTRY), ("sleep", 3.0),
+        ])
+
+    def test_unbound_runtime_cannot_discover_a_second_device(self):
+        runner = self.make_runner()
+        runner._portrait = None
+        with self.assertRaisesRegex(RuntimeError, "未绑定同设备竖屏通道"):
+            runner._attach_channels()
+        self.assertIsNone(runner._switch)
+
+    def test_dry_run_never_opens_bound_portrait_capability(self):
+        runner = self.make_runner(dry_run=True)
+        runner.runtime.portrait_binding = PortraitBinding(
+            lambda: self.fail("dry run opened portrait"),
+            lambda _: self.fail("dry run sent direct click"),
+            lambda: self.fail("dry run collapsed status bar"),
+        )
+        runner._attach_channels()
+        runner._collapse_status_bar()
+        runner._enter_community_immediately()
+        self.assertIsNone(runner._switch)
+
+    def test_conflicting_portrait_injection_is_rejected_before_binding(self):
+        runner = self.make_runner(portrait=_FakePortrait())
+        runner.runtime.portrait_binding = PortraitBinding(
+            lambda: self.fail("conflicting injection opened portrait"),
+            lambda _: self.fail("conflicting injection clicked"),
+            lambda: self.fail("conflicting injection collapsed status bar"),
+        )
+        with self.assertRaisesRegex(RuntimeError, "独立注入通道"):
+            runner._attach_channels()
+        self.assertIsNone(runner._switch)
 
     def test_a_swipe_step_is_sent_through_the_swipe_channel_not_as_a_click(self):
         """生产浏览脚本的滑动步必须实际分派到滑动通道，不退化成点击起点。"""

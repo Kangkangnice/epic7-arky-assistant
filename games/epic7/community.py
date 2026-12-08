@@ -39,10 +39,10 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ManualStop,
     PurchaseReceiptUnclear,
+    RawChannels,
     ResourceExhausted,
     Runtime,
 )
-from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import community_pages as pages
 from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
 from auto_game_unified.games.epic7.preview_state import restore as restore_state
@@ -2175,21 +2175,11 @@ def build_screen_reader(template_root: Path):
 
 
 class ChannelSwitch:
-    """这条路线当前该走横屏通道还是竖屏通道。
+    """按路线方向预期与实际画面选择横屏或竖屏通道。
 
-    ## 方向由「路线自己的意图」决定，不是每帧去问窗口
-
-    问一次方向要抓一帧画面（约 1 秒），每帧都问等于给主循环平白加一份开销。所以这里只在**换向的那几秒**里轮询：状态机点了「游戏社区」就
-    ``expect_portrait()``，点了「退出社区」就 ``expect_landscape()``；轮询看到窗口
-    真的转过去了就锁定，之后一帧都不再问。
-
-    ## 换向途中「还没转过去」时，为什么不能回横屏
-
-    转屏是**带动画的**：窗口渲染尺寸会在中途变化，横屏那套 ``capture()`` 会直接抛
-    「LDPlayer render size changed」。所以「已点入口、还没转过去」这段时间照样交给
-    竖屏通道 —— 它自己会**等**（``wait_for_portrait``，默认最长 20 秒），等到真的
-    竖过来才取图。等不到就说明那一下没点中，由 ``attach_dual_channel`` 退回横屏
-    让状态机重点一次。
+    竖屏锁定后不再探测方向；横屏及待定状态仍须核对实际方向。
+    进入或退出期间保持竖屏等待路径，只有实际横屏得到确认才可回退。
+    竖屏采集默认等待 20 秒；回退不代表入口成功。
     """
 
     LANDSCAPE = "landscape"
@@ -2238,7 +2228,7 @@ class ChannelSwitch:
             self.state = self.PORTRAIT if portrait_now else self.LANDSCAPE
             return portrait_now
         if self.state == self.LANDSCAPE:
-            # ⚠️ 已锁定横屏，但**先核对真实方向**（见上面 docstring 的「用户点 2」）。
+            # 横屏记录仍须与实际设备方向核对。
             self.probes += 1
             if not self.portrait.is_portrait():
                 return False
@@ -2267,101 +2257,75 @@ class ChannelSwitch:
 
 
 def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelSwitch:
-    """把竖屏通道接进 ``Runtime`` —— **保留 Runtime 原本的每一层语义**。
+    """按设备方向接入竖屏通道，保留 Runtime 的停止、日志及全局弹窗守卫。
 
-    ## 为什么换掉它的四个「原始通道」，而不是在外面垫一层壳
-
-    ``Runtime.capture / click / swipe / back`` 各自还做三件事：查停止请求
-    （P 键 / 界面上的 stop 文件）、写运行日志、取图那条再叠一层全局弹窗判据
-    （``set_capture_guard``）。在外面垫壳就必须把这些**再实现一遍** —— 那就是
-    「同一个行为两份实现」，以后 ``Runtime`` 改了这一份不会跟着改（项目里因为
-    「同一事实抄两处」漂移过多次）。所以这里只替换最底下的四个通道，上面每一层照旧。
-
-    ## 代价与防线
-
-    它要写 ``Runtime`` 的四个私有属性，所以：
-
-    ① 先 ``hasattr`` 探一遍 —— 属性被改名会在**开跑前**当场报错，不会静默失效；
-    ② 只替换这四个，不新增也不删除任何属性；
-    ③ 干跑**完全不接**（`capture` 直接走原实现）：干跑不该去碰 adb、也不该让模拟器转屏；
-    ④ 每个替换点先把原实现存下来，横屏段原样转发。
-
-    ⚠️ 只适用于**模拟器后端**（``PortraitChannel`` 走 ADB，不认品牌）。PC 后端由
-    ``CommunityRunner`` 在装配前拦下。
+    横屏段转发原始回调；干跑不探测方向、不发送 ADB 输入。
+    CommunityRunner 在装配前限制为模拟器后端。
     """
-    names = ("_capture", "_click", "_swipe", "_back")
-    missing = [name for name in names if not hasattr(runtime, name)]
-    if missing:
-        raise RuntimeError(
-            f"Runtime 少了这些通道属性：{missing}。"
-            "社区路线的竖屏接入依赖它们，Runtime 改名了就要跟着改"
-            "（见 community.attach_dual_channel）。"
-        )
-    landscape_capture: Callable[[], np.ndarray] = runtime._capture
-    landscape_click: Callable[[tuple[int, int]], None] = runtime._click
-    landscape_swipe: Callable[[tuple[int, int], tuple[int, int], int], None] = (
-        runtime._swipe
-    )
-    landscape_back: Callable[[], None] = runtime._back
     switch = ChannelSwitch(portrait, log=runtime.log)
 
-    def _fallback_to_landscape(reason: str) -> np.ndarray:
-        """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
-        if portrait.is_portrait():
+    def wrap(landscape: RawChannels) -> RawChannels:
+        landscape_capture = landscape.capture
+        landscape_click = landscape.click
+        landscape_swipe = landscape.swipe
+        landscape_back = landscape.back
+
+        def _fallback_to_landscape(reason: str) -> np.ndarray:
+            """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
+            if portrait.is_portrait():
+                runtime.log(
+                    f"竖屏通道 方向=已是竖屏 处理=不退回横屏、留在竖屏继续等 "
+                    f"原因={reason} 后果=退回横屏会拿竖屏画面撞横屏模板、"
+                    f"并触发失败收尾把社区关掉"
+                )
+                    # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
+                return portrait.capture()
+            switch.demote_to_landscape()
             runtime.log(
-                f"竖屏通道 方向=已是竖屏 处理=不退回横屏、留在竖屏继续等 "
-                f"原因={reason} 后果=退回横屏会拿竖屏画面撞横屏模板、"
-                f"并触发失败收尾把社区关掉"
+                f"竖屏通道 方向=社区未真正打开 处理=退回横屏重试入口点击 原因={reason}"
             )
-                # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
-            return portrait.capture()
-        switch.demote_to_landscape()
-        runtime.log(
-            f"竖屏通道 方向=社区未真正打开 处理=退回横屏重试入口点击 原因={reason}"
-        )
-        return landscape_capture()
-
-    def capture() -> np.ndarray:
-        if runtime.dry_run or not switch.use_portrait():
             return landscape_capture()
-        try:
-            return portrait.capture()
-        except OrientationError as error:
-            # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
-            return _fallback_to_landscape(str(error))
-        except RuntimeError as error:
-            # 注入的竖屏采集器也可能抛 RuntimeError；
-            # 仅捕获竖屏采集分支，回退仍须核对实际方向。
-            return _fallback_to_landscape(f"{type(error).__name__}: {error}")
 
-    def click(point: tuple[int, int]) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.click(point)
-            return
-        landscape_click(point)
+        def capture() -> np.ndarray:
+            if runtime.dry_run or not switch.use_portrait():
+                return landscape_capture()
+            try:
+                return portrait.capture()
+            except OrientationError as error:
+                # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
+                return _fallback_to_landscape(str(error))
+            except RuntimeError as error:
+                # 注入的竖屏采集器也可能抛 RuntimeError；
+                # 仅捕获竖屏采集分支，回退仍须核对实际方向。
+                return _fallback_to_landscape(f"{type(error).__name__}: {error}")
 
-    def swipe(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.swipe(start, end, duration_ms)
-            return
-        landscape_swipe(start, end, duration_ms)
+        def click(point: tuple[int, int]) -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.click(point)
+                return
+            landscape_click(point)
 
-    def back() -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.back()
-            return
-        landscape_back()
+        def swipe(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.swipe(start, end, duration_ms)
+                return
+            landscape_swipe(start, end, duration_ms)
 
-    runtime._capture = capture
-    runtime._click = click
-    runtime._swipe = swipe
-    runtime._back = back
+        def back() -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.back()
+                return
+            landscape_back()
+
+        return RawChannels(capture, click, swipe, back)
+
+    runtime.wrap_raw_channels(wrap)
     return switch
 
 
@@ -2583,10 +2547,9 @@ class CommunityRunner(ModeRunnerBase):
         )
         try:
             # 横屏直连窗口时可省去一次方向探测；不据此推断入口落点。
-            window = self._landscape_window()
-            clicker = getattr(window, "click", None)
-            if callable(clicker):
-                clicker(WEB_COMMUNITY_ENTRY)
+            binding = self.runtime.portrait_binding
+            if binding is not None:
+                binding.click_landscape(WEB_COMMUNITY_ENTRY)
             else:
                 self.runtime.click(WEB_COMMUNITY_ENTRY, "enter_community")
         except Exception as error:  # noqa: BLE001 —— 同上
@@ -2598,13 +2561,14 @@ class CommunityRunner(ModeRunnerBase):
         self.sleep(3.0)
 
     def _collapse_status_bar(self) -> None:
-        """尝试关闭通知面板，不用于处理 heads-up 通知。"""
-        window = self._landscape_window()
-        client = getattr(window, "adb_client", None)
-        if client is None:
+        """尝试关闭通知面板，不用于处理 heads-up 通知；干跑不发设备命令。"""
+        if self.runtime.dry_run:
+            return
+        binding = self.runtime.portrait_binding
+        if binding is None:
             return
         try:
-            client.run_shell("cmd statusbar collapse")
+            binding.collapse_status_bar()
         except Exception as error:  # noqa: BLE001 —— 清场是旁路，失败不影响主流程
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 运行前收起通知栏失败（已忽略） "
@@ -2618,16 +2582,19 @@ class CommunityRunner(ModeRunnerBase):
                 "原因=干跑不碰 adb，也不该让模拟器转屏"
             )
             return
-        window = self._landscape_window()
-        if window is not None and not isinstance(window, Epic7Window):
-            # 不拦的后果是**静默点错客户端**：`PortraitChannel` 会去操作别的窗口，
-            # 画面看着没问题，点的是别人。
+        binding = self.runtime.portrait_binding
+        if binding is not None:
+            if self._portrait is not None:
+                raise RuntimeError("社区竖屏通道已有设备绑定，拒绝同时使用独立注入通道")
+            portrait = binding.open_portrait()
+        elif self._portrait is not None:
+            # 离线测试注入，不发现或连接设备。
+            portrait = self._portrait
+        else:
             raise RuntimeError(
                 "社区签到路线的竖屏段需要模拟器后端（走 adb）；"
-                f"当前横屏通道是 {type(window).__name__}，需改用默认的模拟器后端"
+                "当前运行未绑定同设备竖屏通道，需改用默认的模拟器后端"
             )
-        portrait = self._portrait or PortraitChannel(window=window)
-        self._portrait = portrait
         # 竖屏采集诊断接入运行日志。
         portrait.set_event_sink(self.runtime.log)
         self._switch = attach_dual_channel(self.runtime, portrait)
@@ -2636,16 +2603,6 @@ class CommunityRunner(ModeRunnerBase):
             f"画布={PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]} "
             "分工=横屏走窗口链路，点进社区后按方向切到 adb 链路"
         )
-
-    def _landscape_window(self) -> Any:
-        """优先获取竖屏通道窗口，其次获取运行采集函数所属窗口。"""
-        portrait = getattr(self, "_portrait", None)
-        if portrait is not None:
-            window = getattr(portrait, "_window", None)
-            if window is not None:
-                return window
-        capture = getattr(self.runtime, "_capture", None)
-        return getattr(capture, "__self__", None)
 
     # ---- 基类钩子 ----
 

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
@@ -147,24 +148,7 @@ class PortraitChannel:
         )
 
     def _screencap(self) -> np.ndarray:
-        """抓一张安卓原始截图（BGR，未校验尺寸）。
-
-        ⚠️⚠️ **2026-11-24 修：不许再走「``shell screencap -p <设备路径>`` + ``pull``」。**
-
-        旧写法把本地路径拼进命令字符串，由 ``run_raw`` 里的 ``shlex.split`` 解析；
-        而 ``shlex`` 按 POSIX 规则**把反斜杠当转义符** ——
-        ``D:\\Cache\\Temp\\x.png`` 被解析成 ``D:CacheTempx.png``（相对当前目录），
-        于是 ``pull`` 把图写到别处、``cv2.imread`` 读的仍是那份**永不更新的旧文件**。
-        ``adb`` 还照常返回 0，错误一点都不冒出来。
-
-        后果：竖屏段每一帧都返回**同一张旧图**（本机是 2026-11-21 15:23 那张兑换中心），
-        判页永远判成兑换中心、点击全按旧页面算 —— 而真实页面早已是信息流。
-        整条路线从引入 ``shlex.split`` 那次提交起，**必然失败且现场帧张张相同**；
-        换成 ``exec-out`` 之后同一台机器同一时刻取到的就是信息流。
-
-        ⇒ 一律走 ``screencap_bgr``：``adb exec-out screencap -p``，不落设备文件、
-        不经 ``pull``、不拼路径，也就没有这类解析问题。
-        """
+        """经同设备 ADB exec-out 读取 BGR 帧，不落设备文件或拼接本地路径。"""
         return self._window.adb_client.screencap_bgr()
 
     # ── 输入 ────────────────────────────────────────────────────────────────
@@ -189,12 +173,7 @@ class PortraitChannel:
         )
 
     def back(self) -> None:
-        """安卓返回键。
-
-        ⚠️ 实测（2026-10-06）社区那几页对返回键的响应**不一致**：帖子详情/兑换中心
-        能退，「我的任务」页按了没反应。所以路线里优先点界面上的「X」，
-        返回键只当兜底。
-        """
+        """发送安卓返回键；具体页面的退出策略由路线决定。"""
         self._run_adb("shell input keyevent 4")
 
     # ── adb 底座 ────────────────────────────────────────────────────────────
@@ -202,3 +181,23 @@ class PortraitChannel:
     def _run_adb(self, command: str) -> bytes:
         """命令形如 `shell …` / `pull …`，统一走 ADB 设备通道。"""
         return self._window.adb_client.run_raw(command, timeout=self._adb_timeout)
+
+
+@dataclass(frozen=True)
+class PortraitBinding:
+    """Lazy portrait capability and auxiliary actions bound to one device."""
+
+    open_portrait: Callable[[], PortraitChannel]
+    click_landscape: Callable[[tuple[int, int]], None]
+    collapse_status_bar: Callable[[], None]
+
+    @classmethod
+    def from_window(cls, window: Epic7Window) -> PortraitBinding:
+        """Bind existing emulator callbacks without discovering another device."""
+        def open_portrait() -> PortraitChannel:
+            return PortraitChannel(window=window)
+
+        def collapse_status_bar() -> None:
+            window.adb_client.run_shell("cmd statusbar collapse")
+
+        return cls(open_portrait, window.click, collapse_status_bar)

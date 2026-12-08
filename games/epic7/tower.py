@@ -207,8 +207,7 @@ class TowerAction(RouteAction):
 class TowerTemplates:
     season_tower_title: np.ndarray
     home_enter: np.ndarray
-    # 「确定要从选择的阶段开始吗？」确认框的**固定文案**（不含阶段号）。
-    # 点入场后、所选阶段已征服时弹出；点「确认」= 重置从第 1 层开始（用户 2026-10-30 确认）。
+    # 已征服阶段入场时出现重置确认；确认后从第 1 层开始。
     reset_confirm_title: np.ndarray
     floor_select_team: np.ndarray
     team_battle_start: np.ndarray
@@ -314,15 +313,8 @@ class TowerStateMachine:
     # **镜像证据画像**，再由 `__init__` 用真实画像覆盖（见那里）。
     _MATCH_MODES = TOWER_MATCH_MODES
 
-    # 允许为 ``None`` 的模板 —— **月塔一个都不许**。
-    #
-    # 本集合与 `evidence/tower.py` 的 `_OPTIONAL_TEMPLATES` 必须**逐字一致**
-    # （`test_whitelist_matches_the_evidence_profile` 钉住）。
-    #
-    # 为什么是空集：`_locate()` 对**任何** `None` 模板都静默返回 `None`，于是
-    # 「模板文件缺失」与「画面上没这个控件」在代码里长得一模一样 —— 判据悄悄失效
-    # 没人看得出来（远征 `empty_posters` 就这样丢了 6 次超时才被发现）。
-    # 月塔起步就按远征 2026-10-04 之后的口径来：**少一张图 = 配置错误**。
+    # 所有月塔模板必需，缺失即配置错误。
+    # 与 `evidence/tower.py` 的 `_OPTIONAL_TEMPLATES` 一致，由 `test_whitelist_matches_the_evidence_profile` 检查。
     _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
     # ---- 点击点：**一律用常量**，不靠模板 center ----
@@ -429,19 +421,11 @@ class TowerStateMachine:
                     f"{type(self).__name__}._OPTIONAL_TEMPLATES 并说明理由"
                 )
             return None
-        # 走 ``locate_with_fallback``（与导航层、竞技场、视觉诊断**同一把尺子**）：
-        # 原样口径先比，不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` 换口径 /
-        # 按 ``SCALE_FALLBACK_ANCHORS`` 扫尺寸。从前这里直连 ``find_template``，
-        # 两个兜底都对月塔不生效 —— 2026-11-04 00:05 就是因为「PC 客户端把
-        # 同一块 UI 画小了」而卡死在「准备战斗」页。
+        # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
         region = self._REGIONS[name]
         if self.templates.shared_only and name in ("prepare_title", "team_battle_start"):
-            # Both controls remain visible through a dialog in the smooth image.
-            # Their white strokes disappear in the recorded covered states.
-            # ⚠️ 2026-12-02 试过推广到模拟器：`battle_guide` 那张被遮住的帧会直接
-            # 认不出页面（`test_every_fixture_matches_exactly_one_page` 立刻红）。
-            # 也就是说这道门补的是 PC 渲染差异，不是通用规则 —— 别为了「消掉平台
-            # 分支」把它套到模拟器上，那会把一条能跑的路线弄停。
+            # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
+            # 模拟器不适用此门槛（battle_guide 遮盖夹具，见 `test_every_fixture_matches_exactly_one_page`）。
             foreground = find_best_template(
                 screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK
             )
@@ -458,8 +442,7 @@ class TowerStateMachine:
             # 这里**只转发**，不在路线里复刻预处理 —— 复刻就是把同一个判据抄成两份。
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
         )
-        # 2026-12-02：没命中时的补救（标题平滑复核 / 共享文字确认）改成两端共用；
-        # 上面那道「白描边」门仍然只在 PC 生效 —— 它是补 PC 渲染差异，不是通用规则。
+        # 双端共享标题平滑复核及文字确认；上方白描边约束仅用于 PC 渲染。
         if match is not None:
             return match
         if name == "prepare_title":
@@ -485,9 +468,7 @@ class TowerStateMachine:
         if state == TowerState.HOME:
             return self._locate(screen, "home_enter") is not None
         if state == TowerState.FLOOR_LIST:
-            # 正常形态：「选择队伍」。本阶段全部占领后同一槽位变成「编队」
-            # （2026-11-05 00:26 真机：25 层全 ✓完成占领，按钮是「编队」）。
-            # 两种都是楼层列表；**只有第一种能往下打**，见 `next_action`。
+            # 全部占领后同槽位变为「编队」；两种均属楼层列表，仅「选择队伍」可继续。
             if self._locate(screen, "floor_select_team") is not None:
                 return True
             return (
@@ -549,9 +530,7 @@ class TowerStateMachine:
         if target not in action.target_states:
             raise RuntimeError("月塔动作目标状态不在合同中")
         self.state = target
-        # ⚠️ **一层的收尾是「结算页点下一层」**，不是「回主页」——
-        # 月塔打完不回月塔主页，而是直接进下一层的准备战斗页（实测 2026-10-08）。
-        # 所以计数的位置与远征不同，必须是这一条。
+        # 下一层转场到 TEAM 后计一层，不以回主页作为计数条件。
         if action.name == "next-floor" and target is TowerState.TEAM:
             self.completed_cycles += 1
         if target is TowerState.BATTLE:
@@ -649,11 +628,7 @@ class TowerStateMachine:
             return self._action(
                 "stamina-confirm", decision.point,
                 source_page="体力弹窗（生命之叶已选中）",
-                # 买完弹窗关掉后，游戏可能仍停在准备战斗页，也可能直接开打
-                # （那一拍点击本来就是「战斗开始」，购买只是补上它缺的体力）。
-                # 两种落点都写进合同，靠「先出现哪一屏」自己分。
-                # 2026-12-02：CARD 不再按平台加进合同 —— 秒杀本本来就会跳过战斗帧，
-                # 两端都可能直接落到三选一页；少写一个目标端点等于把正常闭环判成超时。
+                # 补充体力后可能仍在准备战斗、直接入战或直接进入三选一；双端均允许这些目标。
                 target_states=(TowerState.TEAM, TowerState.BATTLE, TowerState.CARD),
                 reason="生命之叶已选中且购买确认按钮已识别",
             )
@@ -763,8 +738,7 @@ class TowerStateMachine:
         controls = observe_battle_controls(screen)
         auto = self._locate(screen, "auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
-        # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring
-        # ——2026-10-09 月塔事故就是旧写法「无条件信图标」导致的。
+        # 布局强证据与图标弱证据的合并见 `resolve_auto_state`。
         resolved = resolve_auto_state(controls, auto is not None)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
@@ -787,28 +761,16 @@ class TowerStateMachine:
                 and self._locate(screen, "card_hint") is None
                 and battle_scene_visible(screen)
             ),
-            # ⚠️ 月塔的「打完」不是结算页 CLEAR —— 打完先进**三选一装置页**！
-            # 把三选一页当作「结果页」交给监督收手，状态才拨得对（见 _RESULT_STATE）。
-            #
-            # ⚠️⚠️ **战斗失败（FAILED 结算页）同样是「打完了」**（2026-11-01 接线）：
-            # 那一页上 `battle_scene_visible` 为 False、三选一锚点也不命中 ⇒ 两个
-            # 判据都是 False，监督会干等到 `battle_unrecognized` 超时——把「这一层
-            # 打不过」（正常业务退出）报成故障（2026-10-31 第 22 层实跑即此死法，
-            # 诊断帧已存 `fixtures/epic7_tower/battle_failed.png`）。接进 result_visible
-            # 让监督在 FAILED 页收手，控制权交回状态机后由 CARD 分支抛 `FloorTooHard`。
+            # 三选一、FAILED 及 CLEAR 均为战斗结束证据。
+            # FAILED 交回状态机走 FloorTooHard 正常退出（夹具 `fixtures/epic7_tower/battle_failed.png`）。
             result_visible=(
                 (
                     self._locate(screen, "card_decide") is not None
                     and self._locate(screen, "card_hint") is not None
                 )
                 or self._locate(screen, "battle_failed") is not None
-                # 2026-11-04 23:52 PC 真机：第 25 层打完**直接进 CLEAR 结算页**
-                # （`result_clear` 0.8913），没有三选一装置页 ⇒ 上面两条都不成立，
-                # 监督干等 216 秒后报「战斗画面持续无法识别」，把正常通关记成故障。
-                # CLEAR 页语义上就是「打完了」：接进 `result_visible` 让监督收手，
-                # 控制权交回状态机，由 RESULT / CONQUERED 分支收尾。
-                # CLEAR 是共享结算证据，不由客户端身份决定。先三选一与
-                # 直接结算均保留；不增加战斗或资源操作权限。
+                # 顶层可直接进入 CLEAR（标定 0.8913）；双端共享此正向结算证据。
+                # 交回状态机后由 RESULT / CONQUERED 收尾，不增加战斗或资源授权。
                 or self._locate(screen, "result_clear") is not None
             ),
             frame_valid=valid_game_frame(screen),
@@ -826,28 +788,13 @@ class TowerStateMachine:
     # ---- 动作分派 ----
 
     def next_action(self, screen: np.ndarray) -> Optional[TowerAction]:
-        # ⚠️ 模态框优先于一切状态分派：它压在哪一页上，那一页的按钮都点不动。
-        # 2026-11-04 14:05 真机：点「战斗开始」弹出「行动力不足」，主循环连点
-        # 4 次 (1726,1040) 全被弹窗吞掉，45 秒后报转场失败、每日任务记 ✗。
-        # 处理分两条：能补就按选项补（两段式点击，见 ``_handle_stamina``）；
-        # 关闭补充或达到上限则抛 ``StaminaShortage`` 正常收工（退出码 2）。
-        # 两条都不会去点被弹窗盖住的那个按钮。
+        # 体力模态框优先于底页分派；按设置补充，关闭或达到上限则 StaminaShortage 正常退出。
         stamina_action = self._handle_stamina(screen)
         if stamina_action is not None:
             return stamina_action
         if self.state == TowerState.HOME:
-            # ⚠️⚠️ **先看是不是「确认重置阶段」弹窗**（2026-10-30）。
-            #
-            # 点「入场」后，如果所选阶段**已经征服**，游戏会弹这一层：
-            # 「确定要从选择的阶段开始吗？……重置阶段后，将从1层开始进行。」
-            # 用户 2026-10-30 拍板：**就是要从头开始打，点确认没问题**。
-            #
-            # 之前没有这条判据：导航以为还停在月塔主页（弹窗把页面压暗，但
-            # ``home_enter`` 照样认得出），于是连点 4 次入场 ⇒ 报
-            # 「动作[enter-tower]未稳定进入[楼层列表]」。
-            #
-            # ⚠️ 必须排在 ``_required(home_enter)`` **之前** —— 弹窗盖住主页时
-            # 两颗锚点同时成立，先判弹窗才能走上正确的分支。
+            # 已征服阶段允许确认重置从第 1 层开始。
+            # 重置弹窗与主页锚点可同时成立，必须先判弹窗。
             if self._locate(screen, "reset_confirm_title") is not None:
                 return self._action(
                     "confirm-reset", self._POINT_RESET_CONFIRM,
@@ -864,17 +811,8 @@ class TowerStateMachine:
             )
 
         if self.state == TowerState.FLOOR_LIST:
-            # ⚠️ **先判「编队」这条终态**（2026-11-05 00:26 真机）：
-            # 本阶段 25 层全部占领后，右下角按钮从「选择队伍」变成「编队」。
-            # 不接它的话：`_required(floor_select_team)` 只有 0.5897（阈 0.88）⇒
-            # 抛「未识别」，而**转场验收那一步更早就会失败** —— `enter-tower`
-            # 的目标页判据也是 FLOOR_LIST，于是干等 60 秒报
-            # `no_transition_enter-tower`，把「今天已经打满了」报成故障。
-            #
-            # 判据是**同槽位换文字**：两枚模板的落点中心都是 (1744,1040)、
-            # 尺寸都是 280x76，只差文字 ⇒ 不存在「认错地方」这种解释。
-            # 语义与 `CONQUERED` 一致（打满即终点）⇒ 走同一条 `FloorsConquered`
-            # 收工通道（退出码 2、文案「月塔层数已打满」）。
+            # 「编队」代表本阶段全部占领，优先走 FloorsConquered 正常收尾。
+            # 与「选择队伍」同槽位：中心 (1744,1040)、280x76；文字不同，交叉分 0.5897（阈值 0.88）。
             if (
                 self.templates.floor_team_edit is not None
                 and self._locate(screen, "floor_team_edit") is not None
@@ -909,41 +847,18 @@ class TowerStateMachine:
             self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
             return self._action(
-                # 两端同一落点（2026-12-02 统一）。原先 PC 点当帧识别中心、模拟器点
-                # 这份固定点，等于同一条业务规则按平台分叉；实测 PC 两张准备战斗页
-                # （`prepare_pc_live_20261103` / `prepare_pc_live_small_20261104`）
-                # 按钮框 280×76、中心分别 (1751,1055) / (1737,1046)，固定点 (1726,1040)
-                # 落在框内（偏 25/15 px、11/6 px）⇒ 固定点对两端都成立。
-                # 判据仍然要求按钮在：认不出就不给开战，固定点只决定点在框里的哪里。
+                # 双端共用固定点；PC 夹具 prepare_pc_live_20261103 / prepare_pc_live_small_20261104
+                # 按钮框 280x76，中心 (1751,1055)/(1737,1046)，固定点 (1726,1040) 均在框内。
+                # 固定点不替代按钮可见证据，未确认开战锚点不得点击。
                 "battle-start", self._POINT_BATTLE_START,
                 source_page="准备战斗",
                 # 这一下就是开战：确认框会在转场途中弹出，授权从这里开始算。
                 starts_battle=True,
-                # ⚠️ **TEAM 也在合同里**：点下去如果冒出「战斗指南」战力差警告，
-                # 这一下既没进战斗、也不是「什么都没发生」—— 页面被弹窗顶掉了。
-                # `action_target_state` 只在这种时候返回 TEAM（见那里），把控制权
-                # 交回主循环重新决策；正常转场途中它**不会**返回 TEAM。
-                #
-                # ⚠️⚠️ **CARD 必须在合同里**（2026-11-04 01:40 真机实测补上）：
-                # 这一队是**秒杀**，点下「战斗开始」后战斗只存在 1~2 秒，紧接着
-                # 就弹出三选一装置页并**稳定停在那里**。而转场要「目标连续=2」
-                # （`transactional_runner_base`），轮询间隔 1~2 秒 ⇒ **永远抓不到
-                # 那一两帧战斗画面**，只能看着装置页干等，57 秒后报
-                # `动作[battle-start]未稳定进入[战斗中/准备战斗]`。
-                #
-                # 现场证据（`runtime_diagnostics/epic7_tower/20261104_014149_*`）：
-                # 超时那一帧 `card_hint`=0.9404 / `card_decide`=0.8973，**两枚都过阈**
-                # （`is_in_state(CARD)` 要求的正是这两枚），页面认得清清楚楚 ——
-                # 所以这里缺的是「合同」，不是识别能力，**不许靠调阈值来凑**。
-                #
-                # 落点判据本身是可证伪的：CARD 要求 `card_decide` 与 `card_hint`
-                # **同时**过阈；同一帧上 `result_clear`=0.3557、`conquer_title`=0.2347、
-                # `battle_failed`=0.0000，与「准备战斗」页的两枚（0.3414/0.3771）
-                # 全都不在一个量级 ⇒ 不会把别的页认成装置页。
-                #
-                # 这一条边是**闭环的一半**：`TEAM --战斗开始--> CARD --> CARD_CONFIRM
-                # --> RESULT(第 N 层占领奖励) --下一层--> TEAM`，实测这条路走得通
-                # （2026-11-04 02:0x 手动点「决定装置」，9 秒后落到「第6层 占领奖励」）。
+                # TEAM 仅在战斗指南覆盖层成立时作为目标，正常加载不算回到 TEAM。
+                # 秒杀可能在两次轮询间完成，CARD 也是合法出口，不能强制观察战斗帧。
+                # CARD 要求 card_decide 与 card_hint 同时过阈；实帧 0.8973/0.9404，
+                # CLEAR、征服、FAILED 及准备战斗锚点均低于阈值（最高 0.3771）。
+                # 闭环：TEAM -> CARD -> CARD_CONFIRM -> RESULT -> TEAM。
                 target_states=(TowerState.BATTLE, TowerState.CARD, TowerState.TEAM),
                 reason="识别到准备战斗，点击战斗开始",
             )
@@ -987,28 +902,12 @@ class TowerStateMachine:
             raise UnrecognizedScreen("月塔战斗画面未识别")
 
         if self.state == TowerState.CARD:
-            # ⚠️⚠️ **先看是不是「打不过」（FAILED 结算页）**（2026-11-01 接线）：
-            # 监督把「打完」的落点一律拨到 CARD（``_RESULT_STATE``），而失败的那
-            # 一层**没有三选一页**。不先判它就会撞上 `_required(card_decide)` 报
-            # 「认不出」——把「打不过」这个正常业务退出（退出码 2）报成故障。
-            # 2026-10-31 第 22 层实跑即此死法（`battle_unrecognized` 超时）。
-            # 顺序与 HOME 分支的「先判重置弹窗」同一纪律：孤儿页排在业务页前面。
+            # FAILED 优先于三选一判据：战斗监督统一移交到 CARD，失败应走正常业务退出。
             if self._locate(screen, "battle_failed") is not None:
                 self._required(screen, "battle_failed")
                 raise FloorTooHard("月塔这一层打不过（战斗 FAILED 结算页）")
-            # ⚠️⚠️ **PC 的最后一层没有三选一装置页**（2026-11-04 23:52 真机）：
-            # 打满时游戏直接从战斗翻到「CLEAR / 占领奖励」结算页。而监督的收手落点
-            # 是写死的 ``_RESULT_STATE = TowerState.CARD``（月塔常态确实是「先三选一」），
-            # 于是收了手却落到 CARD ⇒ 下一拍 ``_required(card_decide)`` 必然失败
-            # （现场帧实测 0.31），把「正常通关」报成「月塔锚点 card_decide 未识别」。
-            #
-            # 判据为什么用 ``result_clear`` 而不是「卡面认不出」：CLEAR 页上
-            # ``card_decide`` 0.31 / ``card_hint`` 0.27 / ``conquer_title`` 0.23，
-            # 只有 ``result_clear`` 0.8913 过阈 —— 一维正证据，**不是靠缺省推断**。
-            # 拨到 RESULT 后把这一拍重新分派一次：RESULT 分支点右下角「下一层／征服」，
-            # 打满那一层就落到 CONQUERED 正常收工。
-            #
-            # 两端都必须基于正向 CLEAR 证据分派，不能由三选一未命中推断。
+            # 顶层直接 CLEAR 时，以 result_clear 正证据转 RESULT，不能凭卡面缺失推断。
+            # 标定：CLEAR 0.8913，card_decide 0.31、card_hint 0.27、conquer_title 0.23。
             if self._locate(screen, "result_clear") is not None:
                 self.state = TowerState.RESULT
                 return self.next_action(screen)
@@ -1036,37 +935,16 @@ class TowerStateMachine:
             return self._action(
                 "next-floor", self._POINT_NEXT_FLOOR,
                 source_page="月塔结算",
-                # ⚠️ 实测（2026-10-08，逐秒连拍 20 帧）：点「下一层」后约 7 秒落到
-                # **准备战斗页**，不是直接开打。所以正常那一条边是 RESULT -> TEAM。
-                #
-                # ⚠️⚠️ **但第 25 层是另一条边**（2026-10-09 实机）：打满时右下角那个
-                # 槽位的文字从「下一层」变成「征服」，点下去弹出「征服欧多马顿塔」
-                # 叙述屏 ⇒ 落到 CONQUERED，整条路线到此结束。
-                #
-                # 两个目标都写进 ``target_states``，靠「点完之后哪一屏先出现」自己分。
-                # **不需要**为「征服」另做一枚按钮判据 —— 那一屏不遮住这个按钮，
-                # 同一枚模板会同时命中两屏（实测间距 +0.0003，等于没有）；而且两个
-                # 文字本就在**同一个按钮槽**（绿底 bbox 逐像素一致），点谁都一样。
-                # 详见 ``evidence/tower.py`` 的「conquer_button 刻意不存在」。
-                #
-                # ⚠️ 顺序有意义：`CONQUERED` 排在 `TEAM` 前面。两页实测互斥
-                # （征服屏上 `team_battle_start` 只有 0.4323），这里的顺序只是
-                # 「万一同时成立时先认终点」—— 宁可早收工，不可把终点当成下一层。
+                # 下一层约 7 秒到 TEAM；第 25 层同槽位「征服」到 CONQUERED。
+                # 同一按钮槽位（绿底 bbox 一致），以目标页区分；征服优先，避免越过终点。
+                # 两页互斥标定：征服屏 team_battle_start 0.4323。见 `evidence/tower.py`。
                 target_states=(TowerState.CONQUERED, TowerState.TEAM),
                 reason="识别到月塔结算，点击右下角按钮（下一层／打满征服）",
             )
 
         if self.state == TowerState.CONQUERED:
-            # ⚠️⚠️ **整条路线的终点**（用户 2026-10-09 拍板）：认出这一屏 ⇒ 立刻收工。
-            #
-            # 抛 `FloorsConquered` 而不是返回 None：返回 None 只会让主循环每拍
-            # `sleep(poll_seconds)` 空转，直到 60 秒状态超时——那是**假故障**
-            # （走 `RuntimeError`、退出码 1），而这里分明是「正常打满了」（退出码 2）。
-            # 走 `ResourceExhausted` 那条通道，收尾也会照常回家（见基类 `_close_out`）。
-            #
-            # ⚠️ 抛之前**先确认这一屏还在**：主循环的结论门槛要求连续两帧一致，
-            # 这里 `_required` 失败会抛 `UnrecognizedScreen`（不采信结论），
-            # 正是我们想要的 —— 单帧抖动不该宣布「打满了」。
+            # 征服屏为正常终点，抛 FloorsConquered 进入统一收尾，不点关闭。
+            # 结论门槛要求连续两帧一致，先复核专有标题，单帧抖动不得宣布完成。
             self._required(screen, "conquer_title")
             raise FloorsConquered("月塔第 25 层已征服（「征服欧多马顿塔」）")
 

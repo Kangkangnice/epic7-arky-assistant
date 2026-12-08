@@ -195,11 +195,19 @@ def replay_vision_cache():
         yield
         return
     if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
-                    "prepare-verify", "prepare-reuse"}:
+                    "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
-    from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache, StrictResultCache
+    from auto_game_unified.tests.replay_vision_cache import (
+        ReplayVisionCache, StreamingMatchKey, StrictResultCache,
+    )
 
-    if mode.startswith("strict-"):
+    if mode.startswith("hash-"):
+        stream = StreamingMatchKey(verify=mode == "hash-verify")
+        with pytest.MonkeyPatch.context() as patch:
+            stream.install(patch)
+            yield
+        stats = stream.stats
+    elif mode.startswith("strict-"):
         strict = StrictResultCache(verify=mode == "strict-verify")
         with pytest.MonkeyPatch.context() as patch:
             strict.install(patch)

@@ -36,6 +36,8 @@ def main() -> int:
                             help="Measure true OCR inference and repeated positive observations")
     experiment.add_argument("--prepare", action="store_true",
                             help="Compare exact bounded preprocessing reuse")
+    experiment.add_argument("--hash-stream", action="store_true",
+                            help="Compare exact SHA-256 keys without contiguous ROI copies")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -48,7 +50,9 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    if args.prepare:
+    if args.hash_stream:
+        modes = ("off", "hash-verify", "hash-stream")
+    elif args.prepare:
         modes = ("off", "prepare-verify", "prepare-reuse")
     elif args.ocr_probe:
         targets.extend([
@@ -79,7 +83,7 @@ def main() -> int:
         env["EPIC7_TEST_CACHE_STATS"] = "1"
         env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
             "verify", "reuse", "strict-verify", "strict-reuse",
-            "prepare-verify", "prepare-reuse",
+            "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
         ) else "off"
         if mode == "readonly-source":
             env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
@@ -169,6 +173,17 @@ def main() -> int:
             )
     else:
         valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
+    if args.hash_stream:
+        verify = reports["hash-verify"]["cache"]
+        stream = reports["hash-stream"]["cache"]
+        valid = valid and sum(r.get("hash_verified", 0) for r in verify) > 0
+        valid = valid and sum(r.get("hash_streamed", 0) for r in stream) > 0
+        valid = valid and all(r.get("hash_streamed", 0) == r.get("hash_verified", 0)
+                              for r in verify)
+        valid = valid and all(
+            r.get("hash_calls", 0) == r.get("hash_streamed", 0) + r.get("hash_bypassed", 0)
+            for r in verify + stream
+        )
     if args.prepare:
         verify = reports["prepare-verify"]["cache"]
         reuse = reports["prepare-reuse"]["cache"]

@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
-from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache, StrictResultCache
+from auto_game_unified.tests.replay_vision_cache import (
+    ReplayVisionCache, StreamingMatchKey, StrictResultCache,
+)
 
 
 def test_match_exact_input_and_returned_map_isolation():
@@ -203,3 +205,53 @@ def test_prepare_verification_reexecutes_and_rejects_divergence():
     assert cache.stats["prepare_verified"] == 1
     with pytest.raises(AssertionError, match="diverged"):
         cache.prepare(lambda image, mode: np.ones_like(image), image, mode)
+
+
+@pytest.mark.parametrize("channels", [None, 1, 3, 4])
+def test_streaming_match_key_matches_original_for_cropped_rows(channels):
+    rng = np.random.default_rng(82)
+    shape = (35, 47) if channels is None else (35, 47, channels)
+    source = rng.integers(0, 256, shape, dtype=np.uint8)
+    search = source[2:30, 3:39]
+    template = source[7:17, 6:19]
+    probe = StreamingMatchKey(verify=True)
+    expected = matcher._match_key(search, template)
+    assert probe.key(matcher._match_key, search, template) == expected
+    assert probe.stats["hash_verified"] == 1
+    assert probe.stats["hash_strided_bytes"] == search.nbytes + template.nbytes
+    source[2, 3] ^= 255
+    assert probe.key(matcher._match_key, search, template) != expected
+
+
+def test_streaming_match_key_preserves_fallback_for_unusual_views():
+    source = np.arange(120, dtype=np.uint8).reshape(10, 12)
+    template = source[:2, :2].copy()
+    probe = StreamingMatchKey(verify=False)
+    for search in (source, source[:, ::2], source[::-1], source.T,
+                   source.astype(np.float32), source[:0]):
+        assert probe.key(matcher._match_key, search, template) == matcher._match_key(
+            search, template)
+    assert probe.stats["hash_bypassed"] == 6
+    assert probe.stats["hash_streamed"] == 0
+
+
+def test_streaming_key_preserves_existing_match_cache(monkeypatch):
+    source = np.arange(200, dtype=np.uint8).reshape(10, 20)
+    search = source[:, 1:17]
+    template = source[2:6, 4:8].copy()
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", True)
+    monkeypatch.setattr(matcher, "_MATCH_CACHE", matcher.OrderedDict())
+    expected = matcher.best_match(search, template)
+    original_entries = dict(matcher._MATCH_CACHE)
+    probe = StreamingMatchKey(verify=True)
+    probe.install(monkeypatch)
+    assert matcher.best_match(search, template) == expected
+    assert dict(matcher._MATCH_CACHE) == original_entries
+    assert probe.stats["hash_verified"] == 1
+
+
+def test_streaming_verification_detects_a_different_original_key():
+    source = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    probe = StreamingMatchKey(verify=True)
+    with pytest.raises(AssertionError, match="diverged"):
+        probe.key(lambda *args: b"wrong", source[:, :8], source[:2, :2])

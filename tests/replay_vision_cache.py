@@ -283,3 +283,65 @@ class StrictResultCache:
             return self.scan(original, *args, **kwargs)
 
         patch.setattr(matcher, "scan_unique_template", scan)
+
+
+class StreamingMatchKey:
+    """Compare the existing SHA-256 key without materializing a strided ROI."""
+
+    def __init__(self, *, verify: bool):
+        self.verify = verify
+        self.stats = Counter()
+
+    @staticmethod
+    def _supported(image):
+        if (type(image) is not np.ndarray or image.dtype != np.uint8
+                or image.ndim not in (2, 3) or not image.size):
+            return False
+        if image.flags.c_contiguous:
+            return True
+        return (
+            image.shape[0] > 1 and image.strides[0] > 0
+            and image.strides[-1] == 1
+            and (image.ndim == 2 or image.strides[1] == image.shape[2])
+        )
+
+    def key(self, original, search, template):
+        self.stats["hash_calls"] += 1
+        if not (
+            self._supported(search) and self._supported(template)
+            and (not search.flags.c_contiguous or not template.flags.c_contiguous)
+        ):
+            self.stats["hash_bypassed"] += 1
+            return original(search, template)
+
+        started = perf_counter()
+        digest = hashlib.sha256()
+        digest.update(
+            f"{search.shape}|{search.dtype.str}|{template.shape}|{template.dtype.str}".encode()
+        )
+        for image in (search, template):
+            if image.flags.c_contiguous:
+                digest.update(image.data)
+            else:
+                # Rows follow the same logical C order as ascontiguousarray.
+                for row in image:
+                    digest.update(row.data)
+                self.stats["hash_strided_bytes"] += image.nbytes
+        result = digest.digest()[:16]
+        self.stats["hash_stream_seconds"] += perf_counter() - started
+        self.stats["hash_streamed"] += 1
+        if self.verify:
+            started = perf_counter()
+            expected = original(search, template)
+            self.stats["hash_original_seconds"] += perf_counter() - started
+            assert result == expected, "streamed match key diverged"
+            self.stats["hash_verified"] += 1
+        return result
+
+    def install(self, patch):
+        original = matcher._match_key
+
+        def key(search, template):
+            return self.key(original, search, template)
+
+        patch.setattr(matcher, "_match_key", key)

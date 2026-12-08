@@ -19,8 +19,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - name: prepare
-            option: --prepare
+          - name: hash-stream
+            option: --hash-stream
             tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
     name: screen-${{ matrix.name }}
     runs-on: windows-latest

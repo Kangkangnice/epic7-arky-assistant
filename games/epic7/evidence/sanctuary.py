@@ -157,7 +157,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core.matcher import (
-    InvalidVisualMeasurement, Match, scan_repeated_text_templates,
+    InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
 )
 from auto_game_unified.core.visual_geometry import gray_fraction_above
@@ -334,9 +334,10 @@ def claimable_rows(
 
     ⚠️ 返回的是**点击点**（模板命中框中心），直接可用于 ``runtime.click``。
     """
-    measured = scan_repeated_text_templates(
-        screen, template, threshold, region=region, reference_size=reference_size,
-        min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS),
+    measured = scan_repeated_with_fallback(
+        "claim_text", screen, template, threshold, region=region,
+        reference_size=reference_size,
+        min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS), text=True,
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")

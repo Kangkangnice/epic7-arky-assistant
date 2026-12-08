@@ -2028,3 +2028,53 @@ class PcSupportReceiptTests(unittest.TestCase):
         # 确实被判成「持有 0」跳过了，而不是压根没读。
         self.assertIn("已跳过 1 格材料不足", action.reason)
         self.assertIn("持有 0", action.reason)
+
+
+# ---- ⑨ 「漏行」探针 -------------------------------------------------------------
+#
+# 缺陷（2026-12-08 用户指出）：支援行是**逐行认出来再点**的，认几行就点几行 ——
+# 某一行按钮没过阈时，那行被当成「这行没有可支援的」，**漏支援且无人知晓**。
+# 变量行数的列表没法用固定行数当判据（同一页还有「本人」灰按钮与「已满」勾，
+# 它们本来就不该被点）。所以补一条只出声、不决策的探针。
+
+
+def _blur_one_row(image: np.ndarray, subject, sigma: float) -> np.ndarray:
+    """把最下面那行按钮模糊掉，模拟「这台机器上这一行没过阈」。"""
+    template = subject.templates.support_one_button
+    height, width = template.shape[:2]
+    rows = subject._support_candidates(image)
+    center = max(row.center for row in rows)
+    top, left = center[1] - height // 2, center[0] - width // 2
+    degraded = image.copy()
+    degraded[top:top + height, left:left + width] = cv2.GaussianBlur(
+        degraded[top:top + height, left:left + width], (0, 0), sigma
+    )
+    return degraded
+
+
+def test_support_near_miss_probe_is_silent_when_every_row_is_recognised():
+    """正常帧上探针必须闭嘴：否则日志里天天出现噪音，等于没报。"""
+    image = screen("support_page_two_buttons")
+    subject = machine()
+    candidates = subject._support_candidates(image)
+    assert len(candidates) == 2
+    assert subject._support_near_miss_note(image, candidates) == ""
+
+
+def test_support_near_miss_probe_reports_the_row_that_was_missed():
+    """一行被压到阈下 ⇒ 候选只剩一行（这就是原缺陷），探针必须把那一行报出来。"""
+    image = screen("support_page_two_buttons")
+    subject = machine()
+    degraded = _blur_one_row(image, subject, 3.0)
+
+    candidates = subject._support_candidates(degraded)
+    # 缺陷本身：只认出 1 行，老代码会照样点完就收工。
+    assert len(candidates) == 1
+
+    note = subject._support_near_miss_note(degraded, candidates)
+    assert "另有 1 处" in note
+    assert "未点击" in note
+
+    # 探针只出声：动作仍然是点那一行能确认的行，不会因为探针就停手。
+    action = subject.next_action(degraded)
+    assert action is not None

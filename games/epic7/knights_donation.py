@@ -143,6 +143,21 @@ SUPPORT_PEAK_MIN_GAP = 60
 # 「已经被判定吃不下的行」的纵向匹配容差：新挑到的按钮中心离它这么近就视为同一行。
 SUPPORT_ROW_SKIP_TOLERANCE = 40
 
+# ---- 「有没有漏行」的探针（2026-12-08）--------------------------------------
+#
+# 缺陷：这一页每行的按钮本来是**逐行认出来再点的**，认几行就点几行。所以只要某一行
+# 的按钮没过阈，那一行就被当作「这行没有可支援的」，**漏支援且无人知晓** ——
+# 变量行数的列表（有多少团员请求就有多少行）没法用固定行数当判据。
+#
+# 探针的作用只有一个：**发现**。在按钮列再扫一遍低门槛，凡是没过阈、又和已过阈行
+# 不在同一行的位置，都算「像按钮但没认出来」，写进日志与动作理由，供人工核对。
+#
+# ⚠️ 探针**绝不参与决策**：它不点击、不放宽过阈行，也不中止路线。原因是同一页上
+# 还有两类别颗按钮：「本人」是灰按钮、「已满」是灰勾，它们和绿色「支援1个」是不同
+# 控件；一旦某台机器上灰度差异把它们推进可疑带，直接停止会把整条路线卡死，
+# 代价（整天不支援任何人）远大于漏支援一行。取舍：出声优先，停留给「整页认不出」。
+SUPPORT_PROBE_THRESHOLD = 0.55
+
 # ---- 「请求支援」今天已经用过 ⇒ 按钮变灰（2026-09-25 用户实跑撞上）----
 #
 # 事故：当天第二次运行时「请求支援」已经用掉了、按钮**变灰**，但——
@@ -601,6 +616,37 @@ class KnightsDonationStateMachine:
                 raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
         return list(scan.matches)
 
+    def _support_near_miss_note(self, screen: np.ndarray, passed: list[Match]) -> str:
+        """探针：报出「像「支援1个」但没过阈」的位置。只出声，不参与决策。
+
+        判据边界：能发现「画面里有一颗按钮没认出来」；发现不了「那一行根本没滚进视口」
+        —— 后者由下滑与收尾的分支负责，不在本探针范围内。
+        """
+        probe = scan_repeated_templates(
+            screen,
+            self.templates.support_one_button,
+            SUPPORT_PROBE_THRESHOLD,
+            region=self.templates.evidence.atom("support_one_button").region,
+            reference_size=REFERENCE_SIZE,
+            min_gap=SUPPORT_PEAK_MIN_GAP,
+        )
+        if probe.rejection is not None:
+            return ""
+        near = [
+            match for match in probe.matches
+            if not any(
+                abs(match.center[1] - row.center[1]) < SUPPORT_PEAK_MIN_GAP
+                for row in passed
+            )
+        ]
+        if not near:
+            return ""
+        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in near[:3])
+        return (
+            f"；另有 {len(near)} 处像「支援1个」但没过阈（{where}），未点击"
+            "（可能是「本人」或已满行，也可能是漏行，需人工看帧）"
+        )
+
     def _is_skipped(self, y: int) -> bool:
         if any(
             abs(y - skipped) <= SUPPORT_ROW_SKIP_TOLERANCE for skipped in self.skipped_rows
@@ -730,7 +776,9 @@ class KnightsDonationStateMachine:
         #    模拟器与 PC 统一走 ``read_row_numbers_ocr``，不再分两套读数。
         #    本人行（按钮写「本人」）需求读不出 ⇒ 跳过，与旧 PC 分支行为一致。
         short_rows: list[str] = []
-        for candidate in self._support_candidates(screen):
+        candidates = self._support_candidates(screen)
+        near_miss_note = self._support_near_miss_note(screen, candidates)
+        for candidate in candidates:
             if self._is_skipped(candidate.center[1]):
                 continue
             numbers = self._row_numbers(screen, candidate.center)
@@ -754,7 +802,7 @@ class KnightsDonationStateMachine:
                 ),
                 reason=(
                     f"列表里有可支援的成员（绿色按钮@{candidate.center}，"
-                    f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}"
+                    f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
                 # 点下去就是真实支援（有的行直接发奖、有的行弹确认框）⇒ 不可逆：
                 # 来源页没变也不许补点，否则同一笔会被提交两次。
@@ -777,7 +825,7 @@ class KnightsDonationStateMachine:
                 in_page_evidence="列表整体上移（按钮行的 y 坐标变小 / 出现此前不可见的新行）",
                 reason=(
                     f"视口内没有可支援的成员，下滑第 {self.support_scrolls}/{MAX_SUPPORT_SCROLLS} 次"
-                    f"{self._skipped_note(short_rows)}{request_note}"
+                    f"{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
             )
         # 4) 支援收尾 ⇒ 去做每周任务。
@@ -787,7 +835,7 @@ class KnightsDonationStateMachine:
             point=tab.center,
             source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
             target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
-            reason=f"已经没有可支援的成员了，切到「每周任务」{self._skipped_note(short_rows)}{request_note}",
+            reason=f"已经没有可支援的成员了，切到「每周任务」{self._skipped_note(short_rows)}{request_note}{near_miss_note}",
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:

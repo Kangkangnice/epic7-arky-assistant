@@ -103,13 +103,14 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import (
+    InvalidVisualMeasurement,
     Match,
     best_match,
-    find_all_templates,
     find_best_template,
     load_template,
     locate_with_fallback,
     scan_repeated_templates,
+    scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
@@ -231,6 +232,11 @@ _RESUMABLE_STATES = tuple(
         LabyrinthStoneState.LOBBY,
         LabyrinthStoneState.FINISHED,
         LabyrinthStoneState.BUY_CONFIRM,
+        # 2026-12-08：快捷菜单**不是迷宫专属页**。回家流程为了回大厅会自己打开它，
+        # 而接力探测排在「点酒馆」之前 ⇒ 把这一帧认成迷宫接力点、跳过整条路线，
+        # 回家后收尾对账「商店巡检没做」再报错（12-08 07:31 实跑复现）。
+        # 停在菜单上按「不在迷宫」处理：回大厅重走一遍，代价只是时间。
+        LabyrinthStoneState.QUICK_MENU,
     )
 )
 
@@ -247,7 +253,6 @@ _AFTER_ENTRY_STATES = frozenset(
         LabyrinthStoneState.BATTLE,
         LabyrinthStoneState.PAUSE,
         LabyrinthStoneState.GIVEUP,
-        LabyrinthStoneState.QUICK_MENU,
     }
 )
 
@@ -551,15 +556,26 @@ class LabyrinthStoneStateMachine:
         )
 
     def _locate_all(self, screen: np.ndarray, name: str) -> list[Match]:
-        """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。"""
+        """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。
+
+        走逐行读取的公共入口（原样优先，PC 上原样空手且峰值近失时才按锚点自己的
+        许可补测），返回顺序仍是分数从高到低 —— 与旧 ``find_all_templates`` 一致。
+        """
         atom = self.templates.evidence.atom(name)
-        return find_all_templates(
+        scan = scan_repeated_with_fallback(
+            name,
             screen,
             getattr(self.templates, name),
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
+            text=atom.text_fallback,
         )
+        if scan.rejection is not None:
+            # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被
+            # 当成「这一页没有这几行」，否则商店会静默变成「无可购买项」。
+            raise InvalidVisualMeasurement(f"迷宫逐行锚点 {name}: {scan.rejection}")
+        return list(scan.matches)
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -1645,8 +1661,13 @@ def detect_resume_point(
     **判据与运行期同源** —— 直接调状态机自己的 ``observe_page``，不另定阈值、不加新锚点。
 
     ⚠️ 停在**已经进过迷宫**的那几页（房间 / 地图 / 传送框 / 商人房 / 商店 /
-    战斗 / 暂停 / 放弃确认 / 快捷菜单）时，必须调 ``mark_entered()``：否则回到迷宫详情页
+    战斗 / 暂停 / 放弃确认）时，必须调 ``mark_entered()``：否则回到迷宫详情页
     会被当成「还没进场」，又点一次「选择队伍」把人送进迷宫 —— 与接力「就地接着做」的本意相反。
+
+    ⚠️ 停在**右上角快捷菜单**上返回 None：那是所有路线共用的全局覆盖页，
+    分不出「在迷宫里按的」还是「在大厅按的」；而回家流程为了回大厅会自己把
+    它打开，接力若认这一页，就会跳过整条路线、回家后才报「商店巡检没做」
+    （2026-12-08 07:31 实跑复现）。
 
     ⚠️ 停在大厅上返回 None：那一页是本路线的**终点**也是所有路线的起点，
     认不出才对（否则每次开跑都会跳过导航）。

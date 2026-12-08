@@ -3,15 +3,14 @@
 用法：
     python -m auto_game_unified.tools.report_scale_margin [backend]
 
-背景（2026-11-04 彻夜实跑踩到）：同一个 PC 客户端**两次启动之间**会把自己那套 UI
-画得不一样大（``战斗开始`` 476x69 → 461x67，×0.9685），而 ``TM_CCOEFF_NORMED``
-只归一化亮度、**不归一化尺度** —— 2% 的偏差足以把 1.0000 打到 0.6448。
+PC 客户端不同启动实例可能出现 UI 尺寸漂移（标定样本：战斗开始 476x69 → 461x67，
+比例 0.9685）。TM_CCOEFF_NORMED 不归一化尺度；2% 漂移的标定分数为 0.6448。
 
 本工具对每颗锚点，在「它自己那条路线里最能代表它」的一帧上，扫一遍模板尺寸，
 量出「阈值以上有多宽」这个平台宽度：
 
 * 平台半宽 ≥ 0.03 ⇒ 稳（±3% 漂移都还能认出来）
-* 平台半宽 < 0.02 ⇒ 脆（本次实测的 `card_hint` 就是这一类）
+* 平台半宽 < 0.02 ⇒ 脆
 
 脆的锚点才需要考虑加进 ``core.matcher.SCALE_FALLBACK_ANCHORS``。加之前必须跑
 ``python -m auto_game_unified.tools.audit_scale_fallback`` 证明不放冒牌。

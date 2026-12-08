@@ -32,6 +32,8 @@ def main() -> int:
                             help="Compare working-set trim and 64/128 MiB fixture budgets")
     experiment.add_argument("--match-probe", action="store_true",
                             help="Measure match owners, cache paths and exact input repetition")
+    experiment.add_argument("--ocr-probe", action="store_true",
+                            help="Measure true OCR inference and repeated positive observations")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -44,7 +46,13 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    if args.match_probe:
+    if args.ocr_probe:
+        targets.extend([
+            f"{prefix}/test_shared_pc_remaining_routes.py::test_labyrinth_stone_default_real_purchase_and_giveup_receipt",
+            f"{prefix}/test_shared_pc_remaining_routes.py::test_hero_synthesis_default_verified_empty_scan",
+        ])
+        modes = ("off", "ocr-timing", "ocr-content")
+    elif args.match_probe:
         modes = ("off", "probe-timing", "probe-content")
     elif args.readonly_source:
         modes = ("off", "readonly-source")
@@ -59,6 +67,9 @@ def main() -> int:
         env.pop("PYTEST_ADDOPTS", None)
         env.pop("EPIC7_REPLAY_READONLY_SOURCE", None)
         env.pop("EPIC7_REPLAY_MATCH_PROBE", None)
+        env.pop("EPIC7_REPLAY_OCR_PROBE", None)
+        if mode.startswith("ocr-"):
+            env["EPIC7_REPLAY_OCR_PROBE"] = mode.removeprefix("ocr-")
         if mode.startswith("probe-"):
             env["EPIC7_REPLAY_MATCH_PROBE"] = mode.removeprefix("probe-")
         env["EPIC7_TEST_CACHE_STATS"] = "1"
@@ -95,6 +106,10 @@ def main() -> int:
                 json.loads(line.split("[match-probe] ", 1)[1])
                 for line in log.splitlines() if "[match-probe] {" in line
             ],
+            "ocr_probe": [
+                json.loads(line.split("[ocr-probe] ", 1)[1])
+                for line in log.splitlines() if "[ocr-probe] {" in line
+            ],
             "fixture_cache": [line for line in log.splitlines() if "[fixture-cache]" in line],
             "process_metrics": json.loads(metrics.read_text(encoding="utf-8")) if metrics.exists() else None,
         }
@@ -104,7 +119,26 @@ def main() -> int:
         item["exit"] == 0 and item["outcomes"] == baseline
         for item in reports.values()
     )
-    if args.match_probe:
+    if args.ocr_probe:
+        valid = valid and all(
+            bool(reports[mode]["ocr_probe"]) and any(
+                record["counts"].get("calls", 0) > 0
+                for record in reports[mode]["ocr_probe"]
+            )
+            for mode in modes[1:]
+        )
+        categories = ("unsupported", "mutated_input", "empty_or_unsupported_output",
+                      "unserializable_output", "repeat_positive", "first_positive",
+                      "untracked_capacity")
+        valid = valid and all(
+            record["counts"].get("completed", 0)
+            == sum(record["counts"].get(category, 0) for category in categories)
+            and record["counts"].get("repeat_positive", 0)
+            == sum(record["counts"].get(category, 0)
+                   for category in ("repeat_equal", "repeat_divergent"))
+            for record in reports["ocr-content"]["ocr_probe"]
+        )
+    elif args.match_probe:
         valid = valid and all(
             bool(reports[mode]["match_probe"]) and any(
                 record["counts"].get("best_match/best_match/calls", 0) > 0

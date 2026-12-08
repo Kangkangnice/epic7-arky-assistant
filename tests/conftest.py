@@ -164,6 +164,20 @@ def replay_vision_cache():
     """Explicit experimental fixture for complete business orchestration only."""
     mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
     probe_mode = os.environ.get("EPIC7_REPLAY_MATCH_PROBE", "off")
+    ocr_mode = os.environ.get("EPIC7_REPLAY_OCR_PROBE", "off")
+    if ocr_mode != "off":
+        if mode != "off" or probe_mode != "off" or ocr_mode not in {"timing", "content"}:
+            pytest.fail("OCR probe requires an isolated timing or content experiment")
+        from auto_game_unified.tests.ocr_probe import OCRProbe
+
+        probe = OCRProbe(content=ocr_mode == "content")
+        with pytest.MonkeyPatch.context() as patch:
+            probe.install(patch)
+            try:
+                yield
+            finally:
+                print("[ocr-probe] " + json.dumps(probe.report()), flush=True)
+        return
     if probe_mode != "off":
         if mode != "off" or probe_mode not in {"timing", "content"}:
             pytest.fail("Match probe requires an isolated timing or content experiment")

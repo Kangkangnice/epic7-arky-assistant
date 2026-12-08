@@ -71,7 +71,12 @@ PC 图；随着模拟器、PC 版本和用户机器增加，维护成本线性�
 - 变体组（`alt_template_paths` 非空）不得启用，否则原生峰值区分会被抹平；
   同一 ROI 内文字不同、互相排他的按钮不得声明为文字类，避免低通互串。
 - 接线必须同源：导航、路线状态机、严格证据读取、重复扫描与全局弹窗都走
-  `locate_with_fallback(..., text=True)` / `scan_repeated_text_templates`，不得只在某一处改口径。
+  `locate_with_fallback(..., text=True)` / `scan_repeated_with_fallback(..., text=True)`，不得只在某一处改口径。
+  重复扫描（一屏多实例）的唯一入口是 `scan_repeated_with_fallback`：它与单点入口
+  吃同一套闸（原样优先 → 按锚点名的平滑 / 缩放名单 → 证据表的文字许可），
+  `scan_repeated_templates` 只作为它内部的原样单遍实现，路线不得直接调用 ——
+  2026-12-08 宠物商店商品名就是因为绕开入口，真机原样 0.699/0.714（阈 0.80）
+  一行都没认出，改走入口后 0.902/0.895。
 - **原生锚点不得改走 `locate_with_fallback`**：该入口还会激活 `core/matcher` 里按
   **锚点名**登记的平滑/缩放兜底，而锚点名跨路线共享（如 `battle_start` 在竞技场名下
   登记过平滑兜底）。2026-12-04 全量门禁实测：远征把原生 `battle_start` 改走该入口后，

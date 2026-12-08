@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 
 import cv2
@@ -47,6 +48,10 @@ class RecordedFrame:
     crop_to_reference: bool = True
 
     def load(self) -> np.ndarray:
+        if os.environ.get("EPIC7_REPLAY_READONLY_SOURCE") == "1":
+            return read_rgb_fixture(
+                self.path, crop_to_reference=self.crop_to_reference, readonly=True,
+            )
         return read_rgb_fixture(self.path, crop_to_reference=self.crop_to_reference)
 
 

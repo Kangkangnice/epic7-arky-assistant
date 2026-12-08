@@ -3,7 +3,7 @@ route: 测试架构治理
 status: in-progress
 owner: ChatGPT
 started: 2026-12-08
-next_step: 定向验证严格单目标最终结果复用，等待完整独占耗时及重复率证据，不扩大路线迁移。
+next_step: 独立配对验证只读回放来源、工作集回收和缓存预算；补齐 A5 调用方归因；不扩大路线迁移。
 ---
 
 # 交接单：测试架构重构
@@ -74,3 +74,10 @@ CI 的 PR 全量与发布补跑共用 `tools/measure_full_suite.py`，仍执行�
 ### 严格单目标结果复用（独立候选）
 
 在现有显式回放试验中增加 strict-verify / strict-reuse，仅拦截 matcher.scan_unique_template 的模块调用，不覆盖直接导入别名、其他匹配入口或生产。按原生画布 ROI 内容、模板内容、完整几何和匹配参数键控，保留不可变 CandidateScan（含第二峰与拒绝原因），限制 4096 条/用例；非标准数组、非原生画布、未测量结果不保留。verify 每次命中仍运行原实现并比较完整结果。测试默认 off。定向执行 `python -m auto_game_unified.tools.measure_replay_vision --strict --output <独立输出目录>`，比较 off、strict-verify、strict-reuse 的真实回放结果、缓存命中、计算和键控耗时。此试验不替代视觉证据或全量通过记录；实测收益、内存峰值与默认路径回归未确认前不推广。
+
+
+### B1 只读回放来源与 A4 配对入口
+
+基线源码确认普通 best_match 的缓存命中前仍有哈希与预处理；全局 matchTemplate 调用还包含独立严格及多目标入口，因此原报告的调用数之比不是实际命中率。Run D 夹具命中复制 16.34 GiB 是待优化信号，不等同可全部消除。
+
+仅 RecordedFrame 内部源加载可显式借用 bytes 支撑的不可写 RGB 数组；保留每次向 Runtime 提供独立可写副本。普通 RGB、cv2、PIL 读取契约不变；两种 RGB 键分离，统一受现有 LRU 预算控制。记录只读命中及字节量、冻结字节量。默认关闭。使用 measure_replay_vision 的 --readonly-source 进行定向对照；--fixture-factorial 对同一组热点回放比较 128/64 MiB 与回收开/关，独立于严格结果复用。保留 JUnit、日志、Windows 进程指标；目前仅单轮筛选入口，不能替代本地独占多轮 A4（含整机软硬缺页计数）或全量验收。缓存命中为零不认定只读实验有效。待验证，不推广或改变正式门禁。

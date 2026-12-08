@@ -24,7 +24,12 @@ def outcomes(path: Path) -> list[tuple[str, str, str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--strict", action="store_true", help="Measure strict final-result reuse instead of response maps")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--strict", action="store_true", help="Measure strict final-result reuse instead of response maps")
+    experiment.add_argument("--readonly-source", action="store_true",
+                            help="Compare internal immutable fixture borrowing with normal copies")
+    experiment.add_argument("--fixture-factorial", action="store_true",
+                            help="Compare working-set trim and 64/128 MiB fixture budgets")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -37,13 +42,32 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    modes = ("off", "strict-verify", "strict-reuse") if args.strict else ("off", "verify", "reuse")
+    if args.readonly_source:
+        modes = ("off", "readonly-source")
+    elif args.fixture_factorial:
+        modes = ("trim1-128", "trim0-128", "trim1-64", "trim0-64")
+    else:
+        modes = ("off", "strict-verify", "strict-reuse") if args.strict else ("off", "verify", "reuse")
     for mode in modes:
         xml = output / f"{mode}.xml"
         xml.unlink(missing_ok=True)
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
-        env["EPIC7_REPLAY_VISION_CACHE"] = mode
+        env.pop("EPIC7_REPLAY_READONLY_SOURCE", None)
+        env["EPIC7_TEST_CACHE_STATS"] = "1"
+        env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
+            "verify", "reuse", "strict-verify", "strict-reuse",
+        ) else "off"
+        if mode == "readonly-source":
+            env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
+        if args.fixture_factorial:
+            trim, budget = mode.split("-")
+            env["EPIC7_TEST_TRIM_WS"] = trim[-1]
+            env["EPIC7_TEST_FIXTURE_CACHE"] = "1"
+            env["EPIC7_TEST_FIXTURE_CACHE_MIB"] = budget
+        metrics = output / f"{mode}-metrics.json"
+        metrics.unlink(missing_ok=True)
+        env["EPIC7_PYTEST_METRICS"] = str(metrics)
         command = [sys.executable, "-m", "pytest", "-q", "-s", f"--junitxml={xml}", *targets]
         started = time.perf_counter()
         result = subprocess.run(command, cwd=check.WORKSPACE, env=env, check=False,
@@ -60,14 +84,26 @@ def main() -> int:
             "wall_seconds": elapsed, "exit": result.returncode,
             "outcomes": outcomes(xml) if xml.exists() else [],
             "cache": records,
+            "fixture_cache": [line for line in log.splitlines() if "[fixture-cache]" in line],
+            "process_metrics": json.loads(metrics.read_text(encoding="utf-8")) if metrics.exists() else None,
         }
         (output / "comparison.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
-    baseline = reports["off"]["outcomes"]
+    baseline = reports[modes[0]]["outcomes"]
     valid = bool(baseline) and all(
         item["exit"] == 0 and item["outcomes"] == baseline
         for item in reports.values()
     )
-    valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
+    if args.readonly_source or args.fixture_factorial:
+        valid = valid and all(bool(item["fixture_cache"]) for item in reports.values())
+        if args.readonly_source:
+            lines = reports["readonly-source"]["fixture_cache"]
+            valid = valid and any(
+                int(field.split("=", 1)[1]) > 0
+                for line in lines for field in line.split()
+                if field.startswith("readonly_hits=")
+            )
+    else:
+        valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
     if args.strict:
         verify = reports["strict-verify"]["cache"]
         reuse = reports["strict-reuse"]["cache"]

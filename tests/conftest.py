@@ -93,7 +93,10 @@ def pytest_sessionfinish(session, exitstatus):
         print(
             f"[fixture-cache] budget={c.budget_bytes // 1024**2}MiB "
             f"hits={c.hits} misses={c.misses} "
-            f"retained={c.retained_bytes // 1024**2}MiB"
+            f"retained={c.retained_bytes // 1024**2}MiB "
+            f"readonly_hits={c.readonly_hits} "
+            f"readonly_hit_bytes={c.readonly_hit_bytes} "
+            f"readonly_freeze_bytes={c.readonly_freeze_bytes}"
         )
 
 

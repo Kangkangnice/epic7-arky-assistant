@@ -40,7 +40,7 @@ next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对�
 | --match-probe | 普通90519调用、84582命中；键12.47s、普通高斯17.21s；24954真实计算/15816内容重复/14.06s | 归因已取得；不把重复耗时当可全消除 |
 | --ocr-probe | 366实际调用，26重复正向结果一致，3.08s；2个原样本跳过 | 暂停扩大OCR缓存 |
 | 流式哈希（已移除候选） | [120.71→121.49s；29641次原键一致；流式7.77s vs 原键6.44s](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076938060) | 无提速证据；原实验保留在 0b3ced6，恢复既有哈希 |
-| --early-best | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)待取 | 原始非raw输入键控最终score/location，命中前避免预处理和旧键；与prepare择优 |
+| --early-best | [148.58→133.43s，47164次逐次一致；工作集352.2→351.1MiB](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432/job/147516394364) | 首选候选；非raw输入键控最终score/location，命中前避免预处理和旧键；与prepare同样本择优、不可相加 |
 | --resize-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)待取 | 仅 _template_search 内相同模板、尺寸、插值法复用 |
 | --decode-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48078084068)待取 | 真实读取后、编码内容精确相同才复用；不跳过路径/版本检查 |
 
@@ -56,4 +56,4 @@ next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对�
 
 ## 五、当前验证与限制
 
-普通分支CI仅静态、编译、治理检查，不能当全量通过。前置匹配与解码提交静态检查曾报两处 B905，当前代码已显式设置 zip(strict=True)，待最新静态复核。临时 replay-performance-screen 工作流仅该分支、工作流文件变更触发，各候选独立 job，失效不取消其他候选；原始日志、JUnit、可得的Windows进程指标保存到 artifact。恢复前的云端数据仅用于方向筛选。尚未取得本机A4或最终候选全量结果。合并前删除临时工作流与本交接单，保留现行有用契约及可核验的证据链接。
+普通分支CI仅静态、编译、治理检查，不能当全量通过。前置匹配与解码提交静态检查曾报两处 B905；显式设置 zip(strict=True) 后 [静态复核通过](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48078888992)，最新收敛提交仍须复核。临时 replay-performance-screen 工作流仅该分支、工作流文件变更触发，各候选独立 job，失效不取消其他候选；原始日志、JUnit、可得的Windows进程指标保存到 artifact。恢复前的云端数据仅用于方向筛选。尚未取得本机A4或最终候选全量结果。合并前删除临时工作流与本交接单，保留现行有用契约及可核验的证据链接。

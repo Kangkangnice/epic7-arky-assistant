@@ -103,22 +103,8 @@ _PAGE_STATES = (
 # 可以省掉一次「进入骑士团」的点击。
 KNIGHTS_GUILD_HOME_PAGE = "knights_home"
 
-# 开局接力能落脚的页面。
-#
-# ⚠️ 另外四处**刻意不接力**，理由分三种：
-#   1. ``support_confirm``（支援资源确认框）/ ``request_popup``（请求支援）点下去
-#      **不可逆** —— 前者消耗材料、后者花掉当天唯一一次请求额度。接力到那一页
-#      等于**助手替你按下不可逆的确认**。``arena`` 的「买票弹窗压住的队伍页」就是这么
-#      用 ``no_ticket`` 显式排除的（见 docs/RESUME_COVERAGE.md）。
-#   2. ``reward_popup``（获得奖励）虽然可逆，但它的判据 ``reward_title`` **不排他**：
-#      2026-09-24 全库 226 张扫描实测，``epic7_hero/reward_popup.png`` 与
-#      ``epic7_story/bonus_reward.png`` 都能让它命中 ⇒ 接力过去会在**别的路线的弹窗上**
-#      按骑士团弹窗的坐标点一下。要接它得先补排他锚点、重跑扫描。
-#   3. ``activity_panel``（活动界面兜底页）没有**正例**：同一次扫描里自家 11 张夹具
-#      没有一张判成它（因为它们都能被更具体的页认出来）。判据没在真帧上验证过就不接。
-#
-# ⚠️ 而弹窗**本来也不需要接力**：返回大厅那一下 Back 会先关掉它（=取消），下一帧
-# 人就落在底页上，探针在那一刻就地接管 —— 效果一样，还更安全。
+# 接力排除请求/支援确认框（不可逆）；奖励标题不排他（226 张扫描中英雄与主线奖励均命中）。
+# 活动兜底页无独立正例，也不接力；弹窗可由公共返回流程关闭后在底页接管。
 _RESUMABLE_STATES = (
     KnightsDonationState.GUILD_HOME,
     KnightsDonationState.RESOURCE_SUPPORT,
@@ -143,26 +129,10 @@ SUPPORT_PEAK_MIN_GAP = 60
 # 「已经被判定吃不下的行」的纵向匹配容差：新挑到的按钮中心离它这么近就视为同一行。
 SUPPORT_ROW_SKIP_TOLERANCE = 40
 
-# ---- 「请求支援」今天已经用过 ⇒ 按钮变灰（2026-09-25 用户实跑撞上）----
-#
-# 事故：当天第二次运行时「请求支援」已经用掉了、按钮**变灰**，但——
-# ⚠️ **模板分认不出来**：``TM_CCOEFF_NORMED`` 对亮度缩放不敏感，而变灰只是文字亮度变了、
-# 字形一模一样 ⇒ 灰帧上模板仍得 **0.9846**（能点帧 1.0000，只差 0.015）。
-# 于是程序照点，页面当然不变 ⇒ 每次白等 ``REQUEST_POPUP`` 的 42 秒转场超时 × 4 次
-# ⇒ ``停止=动作[request-support]连续 4 次未生效``，整条路线提前收工。
-#
-# 所以判据只能看**亮度**；而**绝对亮度会被页面淡入骗**（world_boss 2026-09-23 已踩过：
-# 绝对阈值 ``V>=90`` 在整屏压暗到 50% 时自己塌掉，把「还有次数」误判成「次数用完」）
-# ⇒ 这里用**相对亮度**：按钮区域 V 的 99.9 分位 ÷ **整幅画面** V 的均值。
-#
-# 实测（``runtime_logs/_probe_request_fade.py``，9 张真帧；并把同一帧乘亮度系数
-# 1.0/0.8/0.6/0.5/0.4/0.3 模拟淡入，全程几乎不动）：
-# - **能点**（5 张，褐底与深蓝底两种外观）：**2.321 ~ 2.347**
-# - **已灰**（4 张，含用户当天实跑帧）：**1.195 ~ 1.215**
-# 两侧差 1.9 倍 ⇒ 阈值 1.70，两边各留约 40% 余量。**改这个数前先重跑那个探针。**
-#
-# ⚠️ 另一条死路（记下来免得再试）：比「能点模板」与「灰模板」谁分高 —— 两者形状相同，
-# CCOEFF 把亮度差归一化掉了，分数几乎一样，分不开。
+# 请求额度用完时按钮灰化，形状匹配仍可达 0.9846；不能用模板分数判断可用。
+# 相对亮度 = 按钮区域 V 的 99.9 分位 / 全画面 V 均值，避免整体淡入影响。
+# 标定：`runtime_logs/_probe_request_fade.py`，9 张真帧及 0.3~1.0 亮度缩放。
+# 可点 2.321~2.347，灰态 1.195~1.215，阈值 1.70；改阈值前须复测。
 REQUEST_BUTTON_ALIVE_RATIO = 1.70
 
 
@@ -185,20 +155,9 @@ def request_button_relative_v(
     return relative_value_ratio(screen, region, REFERENCE_SIZE, percentile=99.9)
 
 
-# ---- 「今日支援上限」满没满（2026-09-26 补的**画面判据**）----
-#
-# 以前这条只能靠「``support-one`` 连点 4 次推不动」倒推，日志里写的是**推测**：
-# 「多半是今日支援上限已满」。两处代价（2026-09-25 实跑都撞上了）：
-#   ① 一天里第二次跑捐赠，又要白点 4 次、再恢复导航一次，才得出同一结论；
-#   ② 「没推进」也可能是别的原因（点丢了 / 那一行真的吃不下），却一律写成「上限满了」。
-#
-# 现在直接读右上角那一行「今日支援上限 N/200」的**数字本身**：
-# 整串当一张模板匹配（用户 2026-09-26 定的做法），命中「200/200」= 满了。
-#
-# 模板来源：2026-09-25 21:38 那次实跑的现场帧
-# （``runtime_diagnostics/epic7_knights_donation/20260925_213803_468044_knights_support-one_stuck.png``，
-# 就是 support-one 推不动的那一帧，右上角正是 200/200）。裁框由字形探针定位：
-# 7 个字形落在画布 x 1244..1350、y 199..221。
+# 满额整串模板供回归使用；主流程以 `read_support_limit_used` 的已用点数判定。
+# 模板正例：`runtime_diagnostics/epic7_knights_donation/20260925_213803_468044_knights_support-one_stuck.png`。
+# 字形裁框标定：画布 x 1244..1350、y 199..221。
 SUPPORT_LIMIT_BOX = (1242, 197, 110, 27)
 # 搜索区：套住右上角那一整行、不越到别的区域（左侧的进度图标留在框外，
 # 图标在不同帧里会变颜色，把它包进来只会平白多一个变量）。
@@ -214,10 +173,8 @@ SUPPORT_LIMIT_REGION = (1150, 175, 280, 70)
 # ⇒ 阈值 0.90：对「没满」余量 0.083、对正例余量 0.10。**改它之前重跑那个探针。**
 SUPPORT_LIMIT_FULL_THRESHOLD = 0.90
 
-# ---- 上限读数：已用 N/200，按 N 判断（2026-12-07 拍板）----
-# 整串模板只能认「满」这一个点；180/200 这种「再加 30 就溢出」的状态认不出。
-# 9 张夹具的 OCR 实测：全部读出 N/200，置信度 0.74~0.86（见回归测试）。
-# 判定口径：已用 > 170 收工（170 时再支援一次 +30 正好到上限，仍可做）。
+# 读取已用 N/200；9 张夹具 OCR 置信度 0.74~0.86（见回归）。
+# N > 170 时结束支援；170 再支援一次 +30 恰好达上限。
 SUPPORT_LIMIT_TOTAL = 200
 SUPPORT_LIMIT_STOP_AT = 170
 SUPPORT_LIMIT_PATTERN = re.compile(rf"([0-9]{{1,3}})/{SUPPORT_LIMIT_TOTAL}")
@@ -229,10 +186,9 @@ def read_support_limit_used(
     region: tuple[int, int, int, int] = SUPPORT_LIMIT_REGION,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
 ) -> Optional[int]:
-    """读右上角「今日支援上限」的**已用点数 N**（``N/200`` 里的 N）。
+    """读取右上角已用支援点数 N（N/200）；读数无效返回 None。
 
-    认不出（被弹窗盖住、淡入、分辨率不符）返回 ``None`` —— 调用方必须据此
-    **跳过整个支援环节**（2026-12-07 拍板，不再退回「照旧点」）。
+    调用方遇到 None 必须跳过支援环节。
     """
     if screen.ndim != 3 or screen.shape[2] != 3:
         return None
@@ -319,9 +275,7 @@ class KnightsDonationTemplates:
     reward_title: np.ndarray
     support_confirm_title: np.ndarray
     support_confirm_button: np.ndarray
-    # 右上角「今日支援上限 200/200」的**整串**外观：历史回归判据的正例来源。
-    # 主流程 2026-12-07 起改用 ``read_support_limit_used`` 读数字，此模板只保留供
-    # 历史用例回溯；判据细节见 ``support_limit_full``。
+    # 满额整串外观供回归；主流程使用 `read_support_limit_used`。
     support_limit_full: np.ndarray
     # 数字字模（0~5），前置判据「材料不足就跳过」用；见 ``knights_support_digits.py``。
     # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就失去支援授权所需的证据，
@@ -391,17 +345,9 @@ class KnightsDonationStateMachine:
         self.request_pending = False
         # 支援列表下滑次数账本（每支援成功一次清零）。
         self.support_scrolls = 0
-        # ⚠️ 「这一格别再点了」的跳过表（记按钮中心的 y）。**两条来路共用**：
-        #   ① **点之前**读出「持有 < 需求」（材料不足，2026-09-25 补的前置判据）⇒ 没点；
-        #   ② 点过但回到列表页没等到「获得奖励」⇒ 那一下没生效。
-        # 实测（用户 2026-09-24 确认）：团员要的材料我持有不足时，确认框点完行不会消失、
-        # 点数也不涨 —— 游戏只在下方**闪一行小字「材料不足」**，一闪就没（做不成判据，
-        # 详见模块 docstring）⇒
-        # 必须记住这一行、下一次挑**别的**绿按钮，否则会一直挑到同一行、
-        # 四次之后整条路线中止，永远轮不到下面那个能支援的人。
-        # ⚠️ **键是绝对 y、只在「列表没动过」时才有效**：支援成功会重排、下滑会
-        # 整体移位 —— 这两种情况一发生，旧的 y 就指到**别人**头上了，必须清空
-        # （见 ``_at_reward_popup`` 与 `_at_resource_support` 的第 3 步）。
+        # 跳过表记录材料不足或回到列表但尚无奖励回执的行。
+        # 键为按钮中心绝对 y，仅在列表未移动时有效；支援成功重排或下滑时清空。
+        # 已提交记录独立管理，不因下滑而清除。
         self.skipped_rows: set[int] = set()
         # 本轮已经点下去、还在等结果的支援（按钮中心的 y）。它表达的是
         # 「这一下到底生效没有」的待结算状态，画面里看不出来。
@@ -422,15 +368,8 @@ class KnightsDonationStateMachine:
         # 真正**收到「获得奖励」回执**的支援笔数（业务入账口径）。
         # 只有回执才入账：点过不算、退回列表不算。
         self.supported_count = 0
-        # 「支援这一节到此为止」：``support-one`` 连点 4 次都没推进时由 Runner 置上
-        # （见 ``_on_action_exhausted``）。置上之后**一个支援按钮都不点**，
-        # 进到资源支援页直接切「每周任务」—— 用户 2026-09-25 的要求：
-        # 「碰到了捐赠上限，那就跳过这个环节，那就直接到下一步那个每周任务」。
-        #
-        # ⚠️ 2026-09-26 更正：原注释写「画面里看不出上限满了，只能靠推不动推出来」——
-        # 前半句只对了一半：**列表里的绿按钮**确实看不出（照样是绿的、点下去连提示都不弹），
-        # 但右上角那一行「今日支援上限 N/200」是清清楚楚的。现在有画面判据
-        # ``support_limit_full``，这条标志退化成**兜底**（判据没读到数字时才用得上）。
+        # 支援动作耗尽后由 Runner 置位，停止支援并转每周任务。
+        # 不以绿按钮颜色判断上限；正常前置判据为已用点数 OCR。
         self.support_closed = False
         # 收工理由（写进运行日志的「结论=」，认页面时不出来，只在 _finish 里写）。
         self.finish_reason = ""
@@ -451,7 +390,7 @@ class KnightsDonationStateMachine:
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
-        # 2026-12-02：文字补救推广到两端（原先是 PC 专属）。
+        # 双端共用精确文字佐证。
         if match is None and name in ("request_support_button", "popup_title"):
             return confirm_text_template(
                 screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
@@ -463,11 +402,7 @@ class KnightsDonationStateMachine:
                 screen, template, atom.region, "获得奖励", atom.reference_size,
                 threshold=atom.threshold,
             )
-        # 2026-12-06：每周任务奖励是**另一句**正文（12-06 13:36 现场：点「领取」后
-        # 弹「获得奖励」，标题原样 0.78 差 0.02 不过阈，整页因此失识并停下）。
-        # `reward_title` 刻意不进文字兜底名单（低通会把「英雄传送奖励」等同款标题
-        # 一起抬过阈），所以这里按同一条「正文佐证」的路子补一句：正文精确读到
-        # 「完成骑士团每周任务，已发送下列奖励。」才认这颗标题。
+        # 每周任务奖励标题兜底须有精确正文；同款奖励标题不单独走低通，避免跨路线误认。
         if match is None and name == "reward_title" and find_exact_text(
             screen, (300, 340, 1400, 200), "完成骑士团每周任务，已发送下列奖励。",
             atom.reference_size,
@@ -542,10 +477,7 @@ class KnightsDonationStateMachine:
     # ---- 各页决策 ----
 
     def _at_guild_home(self, screen: np.ndarray):
-        # ⚠️ **不看红点**（用户 2026-09-24 更正）：有没有红点都进。
-        # 原先这里以「图标有没有红点」决定进不进、没红点就整条路线结束 —— 已拿掉。
-        # 于是「今天其实没事可做」这天也会整条走完：请求支援（若当天还没发）、
-        # 支援列表找不到人、下滑两轮、切到每周任务发现没得领，然后正常收工。
+        # 骑士团活动入口不依赖红点；即使无可做事项也按各环节证据正常结束。
         entry = self._required(screen, "activity_entry")
         return self._action(
             "open-activity",
@@ -641,31 +573,12 @@ class KnightsDonationStateMachine:
         )
 
     def _at_resource_support(self, screen: np.ndarray):
-        # 0') 支援这一节已经收工 ⇒ **一个按钮都不点**，直接切「每周任务」。
-        #
-        #    触发场景（2026-09-25 晚实跑）：右上角「今日支援上限 200/200」满了，
-        #    列表里的绿按钮却**照样是绿的**、点下去什么都不发生 ⇒ ``support-one``
-        #    连点 4 次推不动 ⇒ Runner 置上 ``support_closed``，主循环**原地**重新
-        #    决策一次（不再回大厅重新导航）。重新决策落到这一页时就在这里掉头：
-        #    支援不做了，但**每周任务照做**（这正是用户要的「跳过这一节，走下一步」；
-        #    改了之前会整条路线收工、把每周任务一起丢掉）。
-        #    ② 另外一路**不进这页**也能收工：右上角「今日支援上限 200/200」是**看得见的**
-        #    画面证据（2026-09-26 补的判据 ``support_limit_full``）。它比「推不动」更早、
-        #    也更准 —— 后者只是症状，前者是原因。两条来路在日志里**分开写**，不混。
-        # ⚠️ 回执未明 ⇒ **先处理待确认状态，再决定要不要切页**。上限满了也一样：
-        # 这一笔的「获得奖励」还没到，先切到每周任务去领奖，下一笔奖励就会混进来
-        # 被当成这笔支援的回执（2026-11-30 复验）。不下滑、不新支援，只等回执；
-        # 一直等不到就由状态超时收尾，保留待确认状态。
+        # 回执未明优先于额度及收尾判定：不下滑、不支援、不切每周任务，避免混入其他奖励。
+        # 支援关闭且无待确认事务时直接转每周任务。
         if self.support_receipt_pending and self.pending_support_y is None:
             return None
-        # 0) 回到列表不代表提交失败或材料不足。保留已提交行及待确认状态；
-        #    只有获得奖励回执才允许入账，回执未明时不选择下一行。
-        #
-        #    ⚠️ 2026-11-30 返工：这一行还要记进 ``submitted_rows``（**下滑不清**）。
-        #    跳过表按 y 记，下滑一次就整张清掉（y 会指到别人头上，清空是对的），
-        #    于是「点第一行 → 跳过 → 下滑 → 又点回第一行」每一下都真扣材料。
-        #    已提交过的行不随下滑失效：列表没动时它指的还是同一行；真的滑动了，
-        #    最多是少支援下面一个团员（宁可漏一个，也不重复提交同一笔）。
+        # 返回列表不等于提交失败；只有支援奖励回执可入账。
+        # 已提交行同时记入 submitted_rows，下滑不清；宁可漏支援也不重复提交。
         if self.pending_support_y is not None:
             self.skipped_rows.add(self.pending_support_y)
             self.submitted_rows.add(self.pending_support_y)
@@ -678,9 +591,7 @@ class KnightsDonationStateMachine:
             # 这一笔的回执还没到 ⇒ 回到列表也**只等**：不下滑、不新支援。
             # 真滑动过的行已经不在原来的 y 上，继续按 y 挑只会把同一笔再提交一次。
             return None
-        # 0') 待确认已结算，才看这一节要不要收工。
-        # 2026-12-07 拍板：直接读「已用 N/200」，N > 170（再加一次 30 会溢出）就收工；
-        # 读不出不再当作没满照旧点，而是跳过整个支援环节，避免白点 / 误烧材料。
+        # 待确认事务结算后读取 N/200；超过 170 或无法读取均结束支援环节。
         used = read_support_limit_used(screen)
         if self.support_closed or used is None or used > SUPPORT_LIMIT_STOP_AT:
             if used is None:
@@ -697,14 +608,8 @@ class KnightsDonationStateMachine:
             else:
                 evidence = "本轮的支援按钮连点 4 次都没推进过（当时没读到上限点数）"
             return self._open_weekly_tab(screen, evidence)
-        # 1) 每天一次的「请求支援」。同一次运行里只做一次。
-        #
-        #    ⚠️ 还要看**今天是不是已经请求过了**（2026-09-25 用户实跑撞上）：额度用完
-        #    按钮会**变灰**，但形状没变 ⇒ 模板照样命中（灰帧 0.9846）⇒ 照点的话页面不变、
-        #    每次白等 42 秒转场超时 × 4 次、整条路线提前收工。变灰只体现在**亮度**上，
-        #    判据见 ``request_button_relative_v``。
-        #    这一步跳过时**不影响**「支援别人」—— 列表里的绿按钮跟这个额度无关，
-        #    当天第二个运行照样有人可以支援（用户那次现场就是这样）。
+        # 每日请求一次；相对亮度确认可用性，灰态不得点击。
+        # 请求额度用完不影响支援其他成员。
         request_note = ""
         if not self.request_done:
             button = self._locate(screen, "request_support_button")
@@ -717,18 +622,12 @@ class KnightsDonationStateMachine:
                         target_pages=(state_label(KnightsDonationState.REQUEST_POPUP),),
                         reason="资源支援页右上角「请求支援」，每天只能发一次",
                     )
-                # 今天已经请求过了 ⇒ 只把账记上、往下走去支援别人，**绝不点它**。
+                # 灰态不发请求；仅登记该环节不再执行。
                 self.request_done = True
-                request_note = "；今天已经请求过支援了（右上「请求支援」是灰的），跳过请求这一步"
-        # 2) 支援别人。列表会重排，所以每轮都在整列里重新认绿色按钮；
-        #    已经判定「吃不下」的行跳过，去点下一个。
-        #
-        #    前置判据：点之前先读这一行的「持有：N」与按钮上的「支援 M 个」。
-        #    只有**明确读出 N ≥ M** 才点；``N < M``（材料不足）与读不出（``None``）
-        #    都不点 —— 2026-12-07 拍板不再 fail-open：读不出说明判据没拿到证据，
-        #    此时点下去可能白烧材料或撞「本人」行，代价高于漏支援一次。
-        #    模拟器与 PC 统一走 ``read_row_numbers_ocr``，不再分两套读数。
-        #    本人行（按钮写「本人」）需求读不出 ⇒ 跳过，与旧 PC 分支行为一致。
+                request_note = "；右上「请求支援」按钮为灰态，跳过本轮请求"
+        # 按当前列表重新定位候选，跳过已标记行。
+        # 双端统一 OCR；只有明确读出持有 >= 需求才允许支援。
+        # 材料不足、读数缺失及本人行均跳过。
         short_rows: list[str] = []
         for candidate in self._support_candidates(screen):
             if self._is_skipped(candidate.center[1]):
@@ -791,10 +690,8 @@ class KnightsDonationStateMachine:
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
-        """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。
-
-        2026-12-07 起模拟器与 PC 统一走 OCR；旧字模不再参与决策，
-        模板里的 ``digit_glyphs`` 仍加载只是为历史回归留证。
+        """双端共用 OCR 读取同行持有量与需求。
+        无法读取的字段为 None；digit_glyphs 仅供回归。
         """
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 
@@ -845,7 +742,7 @@ class KnightsDonationStateMachine:
                 point=flower.center,
                 source_page=state_label(KnightsDonationState.REQUEST_POPUP),
                 in_page_evidence="该格变成金色选中框（flower_cell_selected 由不命中变命中）",
-                reason="在弹窗里选「下级精灵之花」（每天固定选它，永远不会缺）",
+                reason="在弹窗中选择下级精灵之花",
             )
         confirm = self._required(screen, "popup_confirm")
         self.request_pending = True
@@ -854,7 +751,7 @@ class KnightsDonationStateMachine:
             point=confirm.center,
             source_page=state_label(KnightsDonationState.REQUEST_POPUP),
             target_pages=(state_label(KnightsDonationState.RESOURCE_SUPPORT),),
-            reason="弹窗底部「请求支援」，发出即消耗今天的唯一一次额度",
+            reason="提交下级精灵之花请求，等待请求按钮灰态与本人请求行回执",
             irreversible=True,
         )
 
@@ -1014,9 +911,7 @@ class KnightsDonationRunner(ModeRunnerBase):
     # 这条路线不打架，没有「已承诺战斗」环节。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 动作重试窗口。默认 45 秒是给「换页」定的；本路线这几个动作要么是**弹窗内的一步**
-    # （点完立刻能看出生效没有），要么是**同页领奖**（点完原地变灰），
-    # 用 45 秒纯属白等 —— 这正是 world_boss 记过的「领奖干等 40 多秒」那一类。
+    # 弹窗内步骤与同页领奖使用短确认窗口，区别于普通页面转场。
     _SHORT_RETRY_ACTIONS = frozenset(
         {
             "select-flower",
@@ -1033,17 +928,12 @@ class KnightsDonationRunner(ModeRunnerBase):
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话结论。
-
-        这条路线没有「支援成功几行 / 领了几个档位」的累计计数：状态机每帧会试算
-        动作，在那里加计数必须同步改预览快照。宁可只报由收工判据保证的结论，
-        也不编一个看着像真的数字。
-        """
+        """汇总巡检结束状态；request_done 可来自开局灰态或本轮请求回执。"""
         if self.runtime.dry_run or self.machine.completed_cycles < 1:
             return ""
         if self.machine.request_done:
-            return "下级精灵之花已请求；逐行支援与每周任务奖励已处理"
-        return "逐行支援与每周任务奖励已处理"
+            return "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+        return "支援与每周任务巡检结束"
 
     def __init__(
         self,
@@ -1099,30 +989,11 @@ class KnightsDonationRunner(ModeRunnerBase):
         )
 
     def _on_action_exhausted(self, action: KnightsDonationAction, screen) -> bool:
-        """点 4 次都推不动：**支援这一节与别的动作处理不同**。
+        """动作耗尽后的处理：支援环节关闭，其他动作保存诊断并收尾。
 
-        ⚠️ 原注释写着「支撑到上限时列表里的绿按钮会自己变灰（同一玩家一天只能支援
-        一次），所以绿色按钮一直点不动 = 真的出了问题」—— 这条假设 **2026-09-25 晚
-        被实跑证伪**：那时右上角「今日支援上限 200/200」已经满了，而列表里的绿按钮
-        **照样是绿的**、点下去什么都不发生（游戏连提示都不弹）。
-        旧行为是返回 True 就地收尾 ⇒ **整条路线提前结束**，后面的「每周任务」领奖
-        跟着一起丢掉。
-
-        所以 ``support-one`` 推不动时：置上「支援这一节收工」，返回 False 交给
-        ``run()`` 去给一次「换个办法」的机会 —— 主循环**原地**重新决策一次，
-        状态机在资源支援页看到那个标志就把流程推进到「每周任务」。
-        代价为零（不用再回大厅重新导航那二十几秒），
-        换回的是「这一天的每周任务照做」。
-
-        ⚠️ 2026-09-26 更正：这段注释原来写的是「返回 False 放行走**恢复导航**
-        （回大厅重新导航再回来）」。用户当天拍板「回家就是结束，不可能再回到
-        这个任务」⇒ ``runner_base`` 那条「回大厅重新导航然后接着跑」整段删掉，
-        改成**原地**让路线重新决策一次。这条路线要的语义没变，只是少绕一趟大厅。
-
-        ⚠️ 「换个办法」**只给一次**（``runner_base._self_heal_used``）：重新决策
-        如果还是 ``support-one`` 本身，主循环立刻收手，**不会**再多点 4 次。
-
-        其它动作推不动 ⇒ 维持原样（优雅收尾）：那才是真的出了问题。
+        support-one 耗尽时返回 False，允许基类原地重新决策一次；
+        无待确认事务时转每周任务，不返回大厅重新进入。
+        若仍是同一动作，基类 _self_heal_used 禁止再次耗尽重试额度。
         """
         if action.name == "support-one":
             self.machine.support_closed = True

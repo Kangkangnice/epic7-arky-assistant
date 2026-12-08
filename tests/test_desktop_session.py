@@ -130,7 +130,7 @@ def test_missing_fields_use_defaults(tmp_path: Path) -> None:
 
 
 def test_unknown_fields_ignored(tmp_path: Path) -> None:
-    """将来的版本多写了字段：现在这一版必须照读不误（向前兼容）。"""
+    """未知字段不影响已知会话字段的读取。"""
     path = _write(
         tmp_path / "session.json",
         {"selection": ["arena"], "future_field": {"nested": 1}},
@@ -218,7 +218,7 @@ def test_legacy_session_without_todos_has_one_empty_slot(tmp_path: Path) -> None
 
 
 def test_legacy_three_todos_are_merged_not_dropped(tmp_path: Path) -> None:
-    """旧版三条便签升级后拼成一条，用户填过的内容不许丢。"""
+    """读取三条便签时合并内容，保留已填写文本。"""
     path = _write(
         tmp_path / "session.json",
         {"todos": ["新增商店购买", "查攻略", "速度套打铁"]},

@@ -125,12 +125,7 @@ def test_these_fixtures_are_deliberately_not_recognised(fixture: str):
 
 
 def test_the_transition_frame_is_not_mistaken_for_the_sanctuary_home():
-    """点完「圣域」那一瞬间的帧不能被当成圣域主页。
-
-    这是「淡入帧」这一类判据事故的守卫（``labyrinth_stone`` 2026-09-25 因为把淡入帧
-    当成「认不出」而直接放弃战斗）。这里反着守：**不许把淡入帧当成已到位** ——
-    真把他当到位了，状态机会立刻去点还不存在的「精灵之森」。
-    """
+    """圣域淡入帧不能当作已到位的主页；无有效页面身份时不得提前点击精灵之森。"""
     machine = build_machine()
     assert machine.observe_page(frame("lobby_after_click")) is None
     # 断言具体异常类型（别用 Exception 兜）：认不出画面就该是 UnrecognizedScreen，
@@ -279,15 +274,7 @@ def test_the_popup_wins_over_the_page_underneath():
 
 
 def test_the_popup_does_not_disappear_on_its_own():
-    """**钉住与用户口述不符的那条实测结论**：弹窗不会自己消失。
-
-    用户 2026-09-29 说「点完之后它就是一个很小的弹窗，**也不需要你点**」。
-    实测：弹出 6 秒后（``popup_penguin_after6s``）弹窗仍在，整幅平均亮度与刚弹出时
-    一模一样，底部明写「点击关闭」+ ▼。⇒ 路线必须自己点掉它。
-
-    这条用例守的是「不许把 dismiss-claim 删掉换成等待」：
-    ``popup_penguin_after6s`` 是一张**真实等待了 6 秒**才拍的帧。
-    """
+    """领取奖励弹窗不会在 6 秒内自行消失：真实样本 popup_penguin_after6s 与初始平均亮度一致，且保留点击关闭及箭头。须生成 dismiss-claim，不能仅等待。"""
     machine = build_machine()
 
     assert machine.observe_page(frame("popup_penguin_after6s")) is (
@@ -436,11 +423,7 @@ FULL_CHAIN = (
 
 
 def test_runner_walks_the_whole_route_and_closes_one_pass():
-    """真主循环跑完整条链 —— 这是唯一能守住「判据真的接进主循环」的用例。
-
-    ⚠️ 只调 ``next_action`` 测不出「判据没接上主循环」这一类事故
-    （骑士团捐赠 2026-09-25 连出两次，都在状态机与主循环**之间**）。
-    """
+    """完整主循环回归验证识别、动作与收尾实际接线；仅调用 next_action 不足以证明路线闭环。"""
     machine = build_machine()
     runtime = FakeRuntime(_script(*FULL_CHAIN))
     runner = SanctuaryRunner(

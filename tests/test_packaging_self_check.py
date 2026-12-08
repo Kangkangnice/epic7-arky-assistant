@@ -1,10 +1,4 @@
-"""打包自检必须真的留下报告：路径落在数据目录，写不进去必须报错退出。
-
-回归点（2026-11-19 审查 A2）：``packaging/entry.py`` 在路线循环里用模板根覆盖了
-数据根，报告写进不存在的 ``<模板根>/runtime_logs``，``OSError`` 被 ``pass`` 吞掉，
-于是「输出通过、退出 0、报告不存在」；``packaging/build.py`` 的冒烟恰好去数据目录
-取报告，必然取不到。
-"""
+"""打包自检报告必须写入数据目录；写入失败须报错退出。"""
 
 from __future__ import annotations
 
@@ -28,8 +22,7 @@ def _load_entry():
 
 
 def run_self_check(data_dir: Path) -> subprocess.CompletedProcess[str]:
-    # 子进程的编码由这里**显式固定**，不依赖当前终端有没有设 PYTHONIOENCODING：
-    # 否则中文报告在 GBK 终端下会被按 UTF-8 解、断言随机红（2026-11-19 复验遇到）。
+    # 显式统一子进程输出与父进程解码为 UTF-8，避免系统代码页影响断言。
     env = dict(
         os.environ,
         EPIC7_DATA_DIR=str(data_dir),

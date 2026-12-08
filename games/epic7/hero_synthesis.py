@@ -1,11 +1,13 @@
-"""英雄合成：三星英雄自动合成（刻印记忆）状态机和 Runner。
+"""英雄合成（刻印记忆）及受控传送状态机与运行器。
 
-流程：大厅 → 英雄列表 → 筛选3星 → 自上而下遍历卡片：
-- 刻印按钮置灰（3S 已满级）→ 跳过；
-- 刻印按钮有红点且非 3S → 进入刻印界面，加入全部 Up 材料 → 合成 → 确认 → 返回；
-- 无红点 → 跳过；列表底部无更多卡片时完成一轮。
-
-当前规则只看当前卡：SSS 跳过，非 SSS 且有红点才合成。
+进入刻印前核对当前目标的三星与印记安全分档；SSS 本体跳过，
+非 SSS 且存在刻印机会才进入刻印流程。证据不足不猜测。
+添加材料时保护 SSS，发现风险材料先退出刻印，再核对原待刻印英雄；
+相邻同名 SSS 本体后的无红点副本按受控传送条件处理。
+当前三星门槛用于进入刻印的目标英雄，不等同于每张材料或传送卡的独立星级核验。
+传送须确认身份连续性、阶段与结果；覆盖层优先于底层操作。
+必需证据缺失在装配时失败关闭，转场须有来源及目标或同页变化证据。
+详细业务规则及待验范围见 docs/maintenance/hero_synthesis.md。
 """
 
 import hashlib
@@ -36,9 +38,7 @@ from auto_game_unified.games.epic7.hero_vision import (
     hero_equipment_tab_selected,
     hero_information_tab_selected,
     hero_tab_blue_pixel_counts,
-    # ⚠️ 这条是**再导出**，不是「导进来没用」：`navigation.py` 按
-    # `hero_synthesis.imprint_button_saturation` 取它（历史上它定义在本模块）。
-    # 别让 ruff 的 F401 自动修复把它删掉 —— 2026-09-30 在 `story.py` 已经踩过一次同类坑。
+    # navigation 通过本模块再导出的 imprint_button_saturation 使用此函数。
     imprint_button_saturation,  # noqa: F401
 )
 from auto_game_unified.games.epic7.hero_transition import (
@@ -102,14 +102,7 @@ def state_label(state: HeroSynthState) -> str:
 
 @dataclass(frozen=True)
 class HeroAction(RouteAction):
-    """英雄合成的一个动作。
-
-    ✅ **字段名已对齐**（2026-10-04）：同页动作的出口验收原来写在自造的
-    ``source_observation`` 里，而契约认的字段名是基类的 ``in_page_evidence`` ——
-    两个名字指同一件事。名字不齐的代价是这条路线一直进 ``TRANSITION_EXEMPT``：
-    开关打开也管不到它（``_REQUIRE_TRANSITION_CONTRACT`` 读的就是
-    ``in_page_evidence``）。现在直接复用基类字段，自造字段整个删掉。
-    """
+    """英雄合成动作；同页变化使用 RouteAction.in_page_evidence。"""
 
     transition_kind: str = ""
 
@@ -126,25 +119,13 @@ class HeroTemplates:
     story_back: np.ndarray
     rating_sss: np.ndarray
     rating_d: np.ndarray
-    # ⚠️ 下面 9 张**曾经是 `Optional[...] = None`**，缺文件就静默跳过。后果分三档：
-    #   - `sss_material`：缺失 → 判 UNKNOWN → 不点任何材料卡（fail-closed，还有救）
-    #   - `filter_attribute_label` / `filter_star3_unselected`：筛选面板认不出 →
-    #     反复点漏斗直到超时（不点错，但卡死）
-    #   - `sss_material_warning_title`/`_close`、`imprint_result_title`/`_close`、
-    #     `transmit_reward_title`/`_close`：**这三组是 fail-open** —— 覆盖层判据
-    #     缺失时 `_xxx_present()` 返回 False，于是「覆盖层必须先关掉」这条保护
-    #     **静默消失**，可能点到覆盖层底下的材料卡 / 返回箭头（合成消耗材料，不可逆）。
-    # 判据型模板缺一张就是配置故障，必须在**开跑前**报错，不许降级 ——
-    # 所以这里全是必需字段，配套门槛见 `HeroSynthStateMachine._assert_anchor_templates`。
+    # 筛选、SSS材料与三组覆盖层判据为必需证据，缺失必须在开跑前报错。
+    # 覆盖层识别失败可能暴露底层不可逆动作，禁止静默降级。
+    # 构造期门槛见 HeroSynthStateMachine._assert_anchor_templates。
     filter_attribute_label: np.ndarray
     filter_star3_unselected: np.ndarray
-    # ⚠️ **元组**：同一个「SSS 材料」徽记有**两种长相**（判据语义 = 任一候选过阈即命中，
-    # 取过阈候选里的最高分，与 `NavigationTemplates.lobby_shop_entry` 同一套做法）：
-    #   - 前排展开的大卡上按 100% 画
-    #   - 排在后面、被压暗的小卡上整张缩到约 90%
-    # 只留前排那张时，后排形态只量到 0.5957，掉进 0.55~0.80 的不确定带 ⇒ 判据**静默失效**、
-    # 流程停在刻印页（2026-10-04 07:22 现场，同形态最早见 2026-09-03 14:05）。
-    # 候选几张同样必需，缺一张在构造期报错（见 `_assert_anchor_templates`）。
+    # SSS材料徽记有前排大卡与后排缩小形态；前排模板对后排仅0.5957。
+    # 候选均为必需；任一过阈即取最高分。
     sss_material: tuple[np.ndarray, ...]
     sss_material_warning_title: np.ndarray
     sss_material_warning_close: np.ndarray
@@ -159,15 +140,8 @@ class HeroTemplates:
     threshold: float = 0.80
     assume_non_max_rating: bool = False
     pc: bool = False
-    # 「已达最高献身技能级别，无法继续刻印记忆。」提示条（**PC 专属**，可选）。
-    #
-    # 为什么是可选而不是必需：这张图只存在于 ``hero/pc/`` 下，模拟器没有对应样本，
-    # 塞进证据画像会被 ``_assert_anchor_templates`` 判成「判据锚点缺模板」直接起不来。
-    # 加载方式与其它可选图同一个套路：文件不在就是 None，判据整段跳过。
-    #
-    # 判据来历（2026-11-08）：英雄刻印已满时游戏在底部挂这条黄条，绿按钮不出现、
-    # 但右侧材料卡照样认得出 ⇒ 「既不能加料也不能合成」那道逃生门永远不成立，
-    # 整条路线在刻印页空等 5 分钟。实测正例 29 张全 1.0000、反例 1483 张最高 0.4091。
+    # 最高献身技能级别通知的可选模板；缺失仍可使用精确文字证据。
+    # 标定29张正例均1.0000，1483张反例最高0.4091。
     imprint_max_level_notice: Optional[np.ndarray] = None
 
 
@@ -185,7 +159,7 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
     # 「SSS 材料」徽记的候选模板从证据画像里取，不再手写路径 —— 路径只留一个来源，
     # 免得「画像说有两张、加载器只读一张」这种口径漂移（本路线踩过同类坑）。
     sss_material = evidence.atom("sss_material")
-    # PC 专属：「已达最高献身技能级别」提示条。模拟器没有这张图 ⇒ None ⇒ 判据跳过。
+    # 最高献身技能级别通知：可选共享模板。
     notice_path = hero / "imprint_max_level_notice.png"
     return HeroTemplates(
         filter_button=load_template(str(hero / "filter_button.png")),
@@ -232,9 +206,7 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         threshold=evidence.atom("filter_button").threshold,
         assume_non_max_rating=False,
         pc=is_pc(template_root),
-        # ⚠️ 用 ``hero / <名字>`` 而不是 ``hero / "pc" / <名字>``：``TemplateDir``
-        # 已经会在 PC 后端下自动优先取 ``hero/pc/同名图``，再手拼一层 pc/ 反而
-        # 会把回落路径写死（踩过「双候选形同虚设」那个坑，见 PC 移植 playbook 坑 23）。
+        # 通过 TemplateDir 统一解析共享素材路径，不直接拼平台覆盖目录。
         imprint_max_level_notice=(
             load_template(str(notice_path))
             if Path(notice_path).is_file()
@@ -296,9 +268,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _SIMULATOR_DETAIL_FP_ZONE = (150, 180, 550, 170)
     _LIST_FP_ZONE = (1450, 200, 532, 780)
     _HERO_IDENTITY_ZONE = (145, 165, 280, 145)
-    # ---- 星级判据（2026-11-29：传送后筛选被清空，列表混入非三星）----
-    # 只框「名称 + 星级」那一行。上边界刻意压到 y=230，把名称行上方的
-    # 属性/职业/星座图标整排留在框外（那排里也有高饱和色块，会冒充星星）。
+    # 星级仅框名称及星级行，上沿y230排除属性/职业/星座彩色图标。
     _STAR_STRIP_ZONE = (130, 230, 660, 55)
     # 星星是高饱和高亮的暖色（三星/四星 H≈22 S≈184 V≈251，六星偏橙红）。
     # 取满色相区间，因为不同品阶的星星颜色会变；靠 S/V 排除白字（名称，S 很低）
@@ -344,13 +314,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _REWARD_STRIP_RANGE = (300, 1500)
     _SSS_MATERIAL_CLEAR_MAX = 0.55
     _SSS_TEMPLATE_INSET = 4
-    # 「SSS 材料」徽记在页面上会被画成**多档尺寸**：同一枚徽记，排在材料列表
-    # 越靠后的卡上就越小。已实测到的核心宽有 56 / 50 / 45 三档（相对模板
-    # 1.00 / 0.90 / 0.80 倍），而卡片排第几位由页面当时有几张材料决定 ⇒ 档位
-    # 不是固定的两三种，补模板补不完（2026-10-04 08:36 现场：只按 1.00 倍
-    # 匹配量到 0.5928，落进 0.55~0.80 死区 ⇒ 判据沉默、一帧动作都不出）。
-    # 因此在基准尺寸之外再做一组相对缩放，逐档取最高分。
-    # 范围只向下扩：所有已实测帧的最佳档都 ≤ 1.00（不需要更大的画法）。
+    # SSS徽记实测核心宽56/50/45（1.00/0.90/0.80倍）。
+    # 单原尺寸对小卡仅0.5928，须使用登记的缩小尺度候选。
     _SSS_TEMPLATE_SCALES: tuple[float, ...] = (1.00, 0.95, 0.90, 0.85, 0.80, 0.75)
     _NON_SSS_BUTTON_SATURATION_MIN = 90.0
     _FILTER_ATTRIBUTE_SMALL_MIN = FILTER_ATTRIBUTE_SMALL_THRESHOLD
@@ -359,10 +324,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _NONZERO_COST_YELLOW_MIN = 300
     _TRANSMIT_HIGHLIGHT_ZONE = (1600, 200, 380, 800)
     _READINESS_OBSERVATIONS = 2
-    # 连续多少次「点了加材料、槽位数却没变」就判定这个英雄加不进材料、换下一个。
-    # 2026-11-03 PC 实测：英雄刻印已满时游戏提示「已达最高献身技能级别，
-    # 无法继续刻印记忆。」，点了之后右侧材料列表与绿色按钮会**短暂消失**，
-    # 但**槽位数始终不变** ⇒ 只认 Up 卡会一直空点下去。
+    # 加料后槽位数不增加的次数预算；材料卡仍可见不代表可继续加料。
     _IMPRINT_ADD_NO_PROGRESS_LIMIT = 3
     # 刻印页「既不能加料也不能合成」连续确认多少次就返回英雄列表换下一个。
     _IMPRINT_ESCAPE_OBSERVATIONS = 3
@@ -389,15 +351,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
 
     @staticmethod
     def _assert_anchor_templates(templates: HeroTemplates) -> None:
-        """登记在证据画像里的判据锚点必须都有模板，缺了当场报错。
-
-        与 ``Epic7Navigator._assert_anchor_templates`` 同一套规矩（2026-10-03）。
-        判据型模板缺一张，判据**不会报错、只会静默消失**：轻则页面认不出、反复
-        点同一个按钮直到超时；重则「覆盖层必须先关掉」这类保护悄悄失效，
-        点到覆盖层底下的材料卡 —— 而合成会消耗材料，不可逆。
-
-        名册取 ``evidence.atoms`` 而不是自己再列一份：``_REGIONS`` / ``_THRESHOLDS``
-        本来就是从它派生的，它才是「本路线有哪些判据锚点」的权威来源。
+        """证据档案 atoms 为必需模板名册；缺失在加载时失败。
+        不允许覆盖层或材料保护判据静默失效。
         """
         missing = []
         for anchor in templates.evidence.atoms:
@@ -498,10 +453,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         source_page: str,
         target_pages: tuple[str, ...],
         reason: str,
-        # 同页动作的出口验收依据 —— **用基类字段名**（原 `source_observation`）。
-        # 改名是为了让 `_REQUIRE_TRANSITION_CONTRACT` 真能读到它：那个开关查的
-        # 就是 `in_page_evidence`，名字不齐时这 12 个同页动作只是「形式合规」
-        # （靠 target_pages 里塞当前页过检查），实质没有验收依据。
+        # 同页出口证据使用共享字段，不能以目标集合含当前页代替。
         in_page_evidence: str = "",
         transition_kind: str = "",
     ) -> HeroAction:
@@ -593,15 +545,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         return False, None
 
     def _back_point(self, screen: np.ndarray) -> Optional[tuple[int, int]]:
-        """页内返回箭头的点击点。**只给坐标，不给动作。**
-
-        为什么只给坐标：``HeroAction`` 的 ``source_page`` / ``target_pages`` 是转场
-        契约（见 ``docs/TRANSITION_CONTRACTS.md``），而「返回」在不同位置的含义不同
-        （传送选择→列表、合成后刻印页→列表、刻印页→列表），只有调用方知道，所以契约
-        必须由调用方声明。历史上这里直接返回一个**裸 ``HeroAction``**，于是有调用点
-        顺手 ``return back`` —— 那个「返回」点完不回头看，成没成功根本没人验收。
-        改成只返回坐标后，「裸动作」在本路线里就构造不出来了。
-        """
+        """返回已定位的页内返回箭头坐标；来源与出口由调用方声明。"""
         back = self._locate(screen, "story_back")
         if back is None:
             return None
@@ -686,15 +630,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
     def _open_imprint_action(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> Optional[HeroAction]:
-        """进刻印前的最后一道门：**先确认这张卡是三星**，再点。
-
-        2026-11-29 现场：传送流程结束回到列表后，游戏把列表筛选清空 ⇒ 列表里
-        混进四星、五星。原逻辑默认「列表只剩三星」，于是一张带红点的四星英雄
-        也会被拿去刻印合成 —— 合成吃材料、不可逆。
-
-        星级读不出来（``None``）时**不点、也不翻卡**：返回 ``None`` 让上层等下一帧，
-        等不到就按等待超时留证收工。这里不许「认不出就放行」——
-        放行的代价是吃掉玩家一张四星卡。
+        """进入刻印前确认当前卡为三星。
+        星级未知时不点、不翻卡，等待下一帧；超时由上层留证停止。
         """
         grade = self._star_grade(screen)
         self.prev_card_grey = False
@@ -984,13 +921,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if complete_imprint_page:
             if self.state is HeroSynthState.HERO_LIST:
                 self.state = HeroSynthState.IMPRINT_ADD
-            # 每帧现算一次观察值，**不管后面走哪个分支**（含各条 `return None`）。
-            #
-            # 为什么要在这么早的位置算：转场验收（`_material_transition_completed`）
-            # 过去是从**动作对象**里取这个值，于是「判据沉默 ⇒ 生不出动作 ⇒ 值取不到
-            # ⇒ 永远判不出转场成功」—— 2026-10-04 07:22 那次卡死的另一半原因。
-            # 槽位数与材料行位置**不依赖任何判据模板**（纯色块统计），所以哪怕
-            # `_classify_material_page` 落死区、这里照样算得出真值。
+            # 每帧独立计算槽位和行位置，供无动作输出时的转场验收使用。
             self._current_material_observation = self._material_observation(
                 self._imprint_filled_slot_count(screen),
                 self._ordinary_up_rows(screen),
@@ -1063,17 +994,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
                     target_pages=("英雄列表",),
                     reason="最高献身技能级别提示已确认，返回英雄列表",
                 )
-            # 2026-12-02：这道逃生门原先是 PC 专属，改成两端共用 —— 它只在
-            # 「绿按钮不在、Up 卡与材料卡都看不见」这种本路线处理不了的页面上触发，
-            # 模拟器同样会落到这里，原先只会干等到转场超时（实测 55 秒）。
-            # ⚠️ 逃生门（2026-11-03 PC 实测补）：绿按钮不在（**不能合成**）+ 右侧既没有
-            # Up 卡也没有可见材料卡（**不能加料**）⇒ 这一页代码处理不了，原来只会
-            # ``return None`` 干等到转场超时（实测 55 秒），最后连 ESC 回家都失败。
-            # 实测落到这儿的有两类：
-            #   ① 英雄详情里的「刻印记忆材料」页（1 个圆形槽 + 专属材料如
-            #      「伊利欧斯之力 3/1」，**不是**代码支持的 6 槽刻印页）；
-            #   ② 刻印已满时点材料，右侧列表与绿按钮会**短暂消失**。
-            # 连续确认若干次后就返回英雄列表换下一个 —— 这一页有返回箭头（实测 (30,92)）。
+            # 双端共用退出判据：无绿按钮、无 Up/材料卡且连续确认后返回列表。
+            # 适用不支持的一槽专属材料页或刻印满时的暂态；返回箭头标定(30,92)。
             back = self._imprint_escape_back(screen, green_button_present)
             if back is not None:
                 self._imprint_escape_observations = previous_escape_observations + 1
@@ -1104,24 +1026,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
         ):
             filled_slots = self._imprint_filled_slot_count(screen)
             if pc:
-                # ⚠️ 槽位满了就**不再加材料**（2026-11-03 PC 实测补的守卫）：
-                # 这一页在材料加满时会显示「无法继续额外增加」，但右侧材料列表里的
-                # Up 卡**照样能识别到** ⇒ 原逻辑只要 ``up is not None`` 就一直发
-                # ``add_material``，槽满之后每一下都加不进去 ⇒ 转场超时
-                # （现场：``add_material_6_1`` 反复超时，六个槽实测全为已填）。
-                # 槽位计数本身是准的（PC 上已填槽橙色像素 2.2 万~2.7 万，阈值 5000），
-                # 所以「槽满」可以直接作为停止加料、转入合成的依据。
+                # 槽满不再加料；已填槽橙像素标定2.2万~2.7万，门槛5000。
                 slots_full = filled_slots >= len(self._IMPRINT_SLOT_ZONES)
                 if up is not None and not slots_full:
-                    # ⚠️ 进展跟踪（2026-11-03 PC 实测补的守卫）：英雄**刻印已满**时，
-                    # 游戏会提示「已达最高献身技能级别，无法继续刻印记忆。」，点了之后
-                    # 右侧材料列表与绿色按钮会**短暂消失**，但**槽位数始终不变**；
-                    # 而 Up 卡/材料卡照样能识别到 ⇒ 只靠 ``up is not None`` 会一直空点，
-                    # 四次点完转场验收失败、整条路线报错收场。
-                    # ⇒ 槽位数连续多次不增加，就判定这个英雄加不进材料，换下一个。
-                    # 只在**已经加进过材料**（槽位非空）时才做无进展判定：槽位还是空的
-                    # 说明连一个都没加进去，更可能是点击还没生效/页面在动，先让它重试，
-                    # 别急着换英雄（否则游戏响应慢一点就会白白跳过一个本来能刻印的英雄）。
+                    # 非空槽位连续无增长时判断加料无进展；空槽位仍允许有界重试。
                     if filled_slots > 0:
                         if filled_slots == self._imprint_add_last_slots:
                             self._imprint_add_no_progress += 1
@@ -1132,14 +1040,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
                             self._imprint_add_no_progress
                             >= self._IMPRINT_ADD_NO_PROGRESS_LIMIT
                         ):
-                            # ⚠️ 2026-11-03 PC 实测修正：**加不动 ≠ 不能刻印**。
-                            # 一个三星英雄往往只有 1 张同名卡，加进槽之后右侧那张卡的
-                            # Up 角标**还在**（对应槽位已使用），于是每轮都挑回它、每下
-                            # 都加不进去。而此刻绿按钮还在、**费用非零**（= 游戏认为槽里的
-                            # 材料够合成一次）⇒ 正确动作是**去合成**，不是换英雄。
-                            # 现场（21:13 那轮）：`已填槽位=1 费用非零=1 Up材料=1`，
-                            # 判成「无法继续刻印」直接返回列表，一整个英雄白跳过。
-                            # 费用为 0 才是真的不能再刻印（已 SSS / 材料不成立）⇒ 换下一个。
+                            # 加料无进展不等于不可合成；绿按钮仍在且费用非零时
+                            # 转入合成，否则退出当前英雄。
                             if self._imprint_cost_nonzero(screen):
                                 self._imprint_add_no_progress = 0
                                 self._imprint_add_last_slots = -1
@@ -1217,10 +1119,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
                             ),
                             transition_kind="material_change",
                         )
-                    # 槽满即视为材料齐备，**不再要求费用判据**（2026-11-03 PC 实测）：
-                    # PC 上费用数字被半透明遮罩盖住，费用区实测黄色像素 **0**（阈值 300）
-                    # ⇒ ``_imprint_cost_nonzero`` 恒为假 ⇒ 卡在这里永远合成不了。
-                    # 槽满（六个槽全部已填）+ 绿按钮存在 + 连续确认，才是合成的依据。
+                    # 六槽均填、绿按钮可见且连续确认时，不额外要求费用非零。
+                    # 费用遮罩样本黄色像素0，低于300门槛。
                     if filled_slots == 0 or (not slots_full and not cost_nonzero):
                         self._imprint_empty_observations = 0
                         return None
@@ -1525,18 +1425,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
 
 
 class HeroSynthRunner(ModeRunnerBase):
-    """两帧确认的英雄合成 Runner（主循环协议见 ModeRunnerBase）。
+    """使用 ModeRunnerBase 的两帧确认与强制转场契约。
 
-    ✅ **2026-10-04 打开转场契约开关**（继 `knights_donation` / `world_boss` /
-    `sanctuary` / `labyrinth_stone` 之后的第五条）。开它需要的前置是**字段名对齐**：
-    同页证据原先叫自造的 ``source_observation``，而开关读的是基类的
-    ``in_page_evidence`` —— 名字不齐时开关开着也**管不到那 12 个同页动作**
-    （它们靠 ``target_pages`` 里塞当前页过检查，契约「形式合规、实质没用」）。
-    对齐后每个动作都必须带 ``source_page`` ＋ （``target_pages`` 或
-    ``in_page_evidence``），少了在**发出前**直接报错。
-
-    开关只管「缺声明会抛错」；判据**准不准**靠 `tests/test_hero_synthesis.py`
-    的 AST 静态守 + 各页夹具跑一遍。
+    每个动作声明 source_page 及 target_pages 或 in_page_evidence，
+    缺声明时在发出前报错。同页变化必须使用独立证据而非原页面仍存在。
+    静态护栏与页面回放见 tests/test_hero_synthesis.py。
     """
 
     _REQUIRE_TRANSITION_CONTRACT = True
@@ -1659,21 +1552,14 @@ class HeroSynthRunner(ModeRunnerBase):
                 self._last_imprint_abort_wait_log_at = now
         else:
             self._last_imprint_abort_wait_log_at = None
-        # 「刻印加材料」页判不出结果时同样不出手 —— 这里给它一条 10 秒心跳，
-        # 否则从进页到 90 秒超时之间日志是完全空白的（2026-10-04 现场）。
+        # 刻印判据未知时等待，每10秒记录证据心跳。
         if self.machine.state is HeroSynthState.IMPRINT_ADD and result in (
             NOT_STABLE,
             None,
         ):
             now = self.now()
             if self._last_imprint_add_wait_log_at is None:
-                # **首次**进入「等判据出货」时留一张现场帧。
-                #
-                # 为什么必须存：判据沉默的形态是「什么都不做」，不会走到任何超时
-                # 分支 ⇒ 一张图都不会留。2026-10-04 那次能挖出 0.593 纯属侥幸
-                # （它最后超时了）；若沉默发生在转场验收里（走「重试 4 次」的正常
-                # 路径），我们就彻底盲了。
-                # 只存首帧：`save_diagnostic` 自带裁剪，不会淹掉磁盘。
+                # 首次等待时留现场帧，诊断保存不改变业务决策。
                 self._save_wait_frame("imprint_add_judgement_silent", screen)
             if self._last_imprint_add_wait_log_at is None or now - self._last_imprint_add_wait_log_at >= 10:
                 self._log_imprint_add_evidence(
@@ -1730,13 +1616,7 @@ class HeroSynthRunner(ModeRunnerBase):
         )
 
     def _save_wait_frame(self, label: str, screen: np.ndarray) -> None:
-        """「等判据出货」时留一张现场帧；**存不下来也不许影响流程**。
-
-        判据沉默的形态是「什么都不做」⇒ 不会走到任何超时分支 ⇒ 一张图都不会留，
-        事后只能靠猜（2026-10-04 那次能挖出 0.593 纯属侥幸，它恰好超时了）。
-        但诊断是**锦上添花**：没配目录、写盘失败都不该打断主循环，所以整段兜住。
-        （先例：`_log_card_switch_diagnostics` 里「未配置诊断目录」的早退。）
-        """
+        """等待判据时尽力保存现场帧；目录缺失或写入失败不影响流程。"""
         if self.runtime.diagnostic_dir is None:
             return
         try:
@@ -1750,18 +1630,7 @@ class HeroSynthRunner(ModeRunnerBase):
     def _log_imprint_add_evidence(
         self, screen: np.ndarray, *, prefix: str
     ) -> None:
-        """把「刻印加材料」页当前的**判据依据**打出来。
-
-        同一份依据供两条路用，避免两处各写一遍：
-
-        - **超时**（`_log_settled_timeout`）—— 事后定责；
-        - **每 10 秒的等待心跳**（`_stable_next_action`）—— 让「一直不出动作」当场可见。
-
-        ⚠️ 为什么必须有等待心跳：这一页判不出结果时 `next_action()` 返回 None，
-        **不出手、不打分、不报警**，日志会整整空 90 秒才吐一行超时（2026-10-04
-        08:34:30 进页 → 08:36:02 超时，中间一行都没有），人只能事后翻现场帧才知道
-        卡在哪。有这行心跳，`SSS页评级=unknown` 这种「判据落进死区」10 秒内就能看出来。
-        """
+        """输出刻印页当前判据分数，供超时诊断及每10秒等待心跳共用。"""
         green = self.machine._green_button_present(screen)
         slots = self.machine._imprint_slots_present(screen)
         up = self.machine._find_up_card(screen)
@@ -1961,11 +1830,7 @@ class HeroSynthRunner(ModeRunnerBase):
     def _parse_observation_text(
         observation: str | None,
     ) -> tuple[int, tuple[int, ...]] | None:
-        """解析 ``slots=N;rows=a,b`` 形式的材料观察串。
-
-        抽成独立方法是为了让**两个来源**（动作对象 / 机器每帧现算的
-        `_current_material_observation`）走同一套解析 —— 口径不一致会比没修更难查。
-        """
+        """统一解析动作对象与每帧观察的 slots=N;rows=a,b 证据串。"""
         if not observation or not observation.startswith("slots=") or ";rows=" not in observation:
             return None
         slots_text, rows_text = observation.split(";rows=", 1)
@@ -1989,16 +1854,8 @@ class HeroSynthRunner(ModeRunnerBase):
     def _material_transition_completed(
         self, previous_action: HeroAction, current_action: HeroAction | None
     ) -> bool:
-        """「材料进槽了没有」：比点击前后的槽位数与材料行位置。
-
-        ⚠️ 当前观察值**不能只从动作对象取**（2026-10-04）。原实现只读
-        ``current_action.in_page_evidence``，而这一帧若判据沉默（SSS 徽记落死区
-        ⇒ ``next_action`` 返回 ``None``）就取不到值，转场**永远判不出成功** ——
-        表现为点完材料后一路重试到超时。这正是 07:22 那次卡死的另一半原因。
-
-        现在优先取动作对象（**保持原语义不变**，正常路径一字不差），取不到时回落到
-        `_current_material_observation`（机器每帧现算、与判据解耦，见 `next_action`
-        第 6 段）。两种来源解析出的字段完全同构，判定口径不变。
+        """比较加料前后槽位数与材料行位置。
+        当前动作缺失或不可解析时使用每帧独立计算的材料观察值。
         """
         previous = self._parse_material_observation(previous_action)
         current = self._parse_material_observation(current_action)

@@ -69,11 +69,7 @@ class BlockingProcess:
 
 
 class StuckProcess:
-    """卡在一次底层调用里、**读不到停止信号**的进程（2026-09-28 实机现场）。
-
-    ``BlockingOutput`` 让读输出的线程一起卡住 —— 真实的卡死正是这个形态：进程不退、
-    管道那头也不吐字，界面于是既等不到 ``事件=结束``、又等不到新日志。
-    """
+    """模拟无法读取停止信号且输出管道阻塞的进程。"""
 
     def __init__(self, *, release, pid=8224):
         self.stdout = BlockingOutput(release)
@@ -94,10 +90,7 @@ class StuckProcess:
 
 
 def test_worker_builds_the_live_cli_and_streams_logs(tmp_path):
-    """勾一条也走同一套命令：``--daily --daily-tasks story:3``。
-
-    界面上不再有「单路线运行」那条独立通道 —— 两条路合一之后，「勾一条 = 跑一条」。
-    """
+    """单条路线同样使用组合任务入口：--daily --daily-tasks story:3。"""
     calls = []
     worker = WorkerController(
         repo_parent=tmp_path,
@@ -296,12 +289,7 @@ def test_force_stop_is_a_noop_when_nothing_is_running(tmp_path):
 
 
 def test_force_stop_kills_a_worker_that_never_reads_the_stop_signal(tmp_path):
-    """2026-09-28 实机：卡在一次 adb 点击里的进程，停止信号永远读不到。
-
-    ``request_stop`` 只把 ``stop.signal`` 写下去，那条信号要等下一次「动作之间」才被
-    读到；卡在调用内部的进程轮不到那一步 ⇒ 只能强行结束，而且必须**立刻**见效：
-    界面靠 ``running`` 变 False 解锁，等不到 ``事件=结束``。
-    """
+    """阻塞进程不能响应协作停止；强制停止须结束进程并立即解除 running 状态。"""
     release = threading.Event()
     process = StuckProcess(release=release, pid=8224)
     log_path = tmp_path / "desktop_worker.log"
@@ -428,7 +416,7 @@ def test_worker_rotates_evidence_log_and_discards_oldest_backup(tmp_path):
 
 
 def test_worker_keeps_the_given_route_order(tmp_path):
-    """``--daily-tasks`` 里的次序就是执行顺序（用户 2026-09-29 拍板）。"""
+    """--daily-tasks 中的路线顺序与请求一致。"""
     calls = []
     worker = WorkerController(
         repo_parent=tmp_path,
@@ -641,11 +629,7 @@ def test_params_travel_through_a_file(tmp_path: Path) -> None:
 def test_frozen_worker_relaunches_the_exe_with_the_worker_flag(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """冻结后 ``sys.executable`` 是助手 exe：必须走 ``--worker``，不能再拼 ``-m``。
-
-    回归点（2026-11-19 审查 A1）：原命令固定 ``sys.executable -u -m
-    auto_game_unified.main``；冻结版首项是 exe，入口把它当界面参数，起第二个 GUI。
-    """
+    """打包版以助手 exe 和 --worker 启动子进程，避免进入 GUI 入口。"""
     calls = []
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", r"C:/dist/ArkyAssistant.exe")

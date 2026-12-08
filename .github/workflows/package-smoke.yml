@@ -33,8 +33,7 @@ jobs:
         with:
           path: auto_game_unified
 
-      # 3.13.14 是上一轮实际构建通过的打包解释器（3.11 也能跑测试，但 PySide6
-      # 的 wheel 集合不同；打包验证要跟已验证的环境一致）。
+      # 发行构建使用固定 Python 3.13.14；与 3.11 开发测试环境的 wheel 解析可能不同。
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13.14"

@@ -39,10 +39,8 @@ from auto_game_unified.games.epic7.template_paths import TemplateDir
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "epic7_story_star_pc"
 TEMPLATES = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates"
 
-# 2026-12-01：`templates/story_star/pc/` 的 9 张模板随 PC 素材整体清理一并删除
-# （0009「运行时零 PC 专属模板」）。路线本身仍在 `PAUSED_ROUTES`，两个后端都不放行，
-# 因此这组用例暂时没有可用的素材来源。恢复该路线时从 Git 历史取回模板，并按共享
-# 判据重写本文件，不要直接把 pc/ 目录放回 `templates/`。
+# 补星路线当前暂停，必需的共享模板尚未齐备，本组回归不作为通过证据。
+# 恢复时按共享判据重建模板与回归，不恢复生产 pc/ 覆盖目录。
 pytestmark = pytest.mark.skip(reason="story_star 模板已随 PC 素材清理删除；路线暂停中")
 
 
@@ -141,11 +139,7 @@ def test_episode_page_opens_first_partial_chapter(machine):
 
 
 def test_right_edge_chapter_would_be_clicked_outside_the_canvas(machine):
-    """Episode 3 面板上第 3 张卡只露半张：星标 (1909,505) ⇒ 落点 (2059,595)。
-
-    2026-11-10 12:21 实跑就是拿这个点去点，被窗口层「拒绝在 PC 游戏渲染区外点击」
-    判成致命错误，整条路线连带后续路线全部没跑。这条用例把「夹具上真能复现」钉住。
-    """
+    """Episode 3 边缘半张卡正例：星标 (1909,505) 推导落点 (2059,595)，超出画布，不能作为有效点击点。"""
     screen = load("22_now.png")
     outside = [
         center
@@ -618,7 +612,7 @@ def test_open_stage_reason_reports_the_green_checks_it_read(fresh_machine, monke
 def test_prepare_battle_is_cancelled_when_the_stage_is_actually_full(
     fresh_machine, monkeypatch,
 ):
-    """点「准备战斗」之前复核一次：满星小节绝不能被打（20:33 实跑白打一关）。"""
+    """进入战斗前复核当前小节星数，满星小节不得开战。"""
     from unittest.mock import MagicMock as Mock
 
     screen = load("13_ep1_full_stages.png")

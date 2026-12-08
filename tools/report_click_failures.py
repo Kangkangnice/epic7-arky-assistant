@@ -1,15 +1,8 @@
-"""统计各路线日志里的「点击验收=无效」，把散落的同一个现象汇到一起看。
+"""只读统计各路线运行日志中的「点击验收=无效」，跨路线聚合重复失败。
 
-背景（2026-10-03）：这个现象一直反复发生（打开快捷菜单 68 次、进入竞技场 15 次、
-进入英雄列表 8 次、进入战斗菜单 8 次…），但日志是**按路线各写各的**
-（远征写远征、英雄合成写英雄合成），从没人横着比一次 —— 于是它一直被当成
-「某条路线失败了」，没被看成**一个独立问题**。
-
-只读，不改任何东西，随时可重跑。
-
-用法（任意目录均可，路径按脚本自身位置推导）：
-    D:\\anaconda\\python.exe auto_game_unified/tools/report_click_failures.py
-    D:\\anaconda\\python.exe auto_game_unified/tools/report_click_failures.py --top 20
+从仓库父目录运行：
+    python -m auto_game_unified.tools.report_click_failures
+    python -m auto_game_unified.tools.report_click_failures --top 20
 """
 
 from __future__ import annotations

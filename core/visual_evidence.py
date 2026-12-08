@@ -187,10 +187,7 @@ def validate_profile(profile: EvidenceProfile, root: Path) -> list[str]:
         path = root / atom.template_path
         if atom.required and not path.is_file():
             errors.append(f"{key}: 模板不存在: {path}")
-        # ⚠️ 候选模板（同一控件的其它长相）**一样要做存在性检查**。
-        # 以前这里只查主模板：候选模板被删时 `validate_profile()` 一声不吭，
-        # 判据就少了一档长相 —— 正是「判据静默降级」这一类（加载器最后会
-        # `FileNotFoundError`，但那是开跑前才炸，工具/测试侧兜不住）。
+        # 必需候选模板与主模板同样检查存在性，防止判据静默降级。
         for alt in atom.alt_template_paths:
             alt_path = root / alt
             if atom.required and not alt_path.is_file():

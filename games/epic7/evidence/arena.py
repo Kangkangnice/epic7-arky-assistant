@@ -34,28 +34,14 @@ FREE_REFRESH_TITLE_REGION = (700, 300, 550, 160)
 FREE_REFRESH_OFFER_REGION = (850, 700, 350, 180)
 FREE_REFRESH_CONFIRM_REGION = (1050, 700, 400, 180)
 
-# 「战斗结果」页底部那条「战斗结果 / 确认」是**竞技场和远征共用**的通用结算条
-# （实测竞技场 result.png 上 confirm=1.0000，远征 result.png 上也有 0.9448 > 阈值），
-# 光靠它分不出这是哪条路线的结算页。下面两个是竞技场结果页专有的内容锚点：
-#
-# - ``result_rating``：「积分」= 评分面板标题。**胜负都会出现**，原本当主判据用。
-#   ⚠️ 2026-09-25 拿真机结算帧复测：它只在**旧基准夹具**上有效，真机 5 张全部只有
-#   0.3815~0.3899（阈值 0.80）⇒ **真机上早就失效了**。没有立刻换掉它，是因为它同时
-#   被接力页判据引用、换模板会牵动多条测试；实际在干活的是下面两个横幅锚点。
-# - ``result_victory`` / ``result_defeat``：「VICTORY」/「DEFEAT」横幅，一局只会出现一个。
-#
-# 两个横幅**占的是同一块区域**（``ARENA_RESULT_BANNER_REGION``）：2026-09-25 真机帧实测，
-# 它们都落在这一带；共用搜索区，两个锚点才是同一把尺子。
-#
-# 阈值 0.80 的依据（2026-09-25 复测，数字来自 ``runtime_logs/_arena_defeat_probe.txt``）：
-# - ``result_victory``：真机赢局帧 0.8761~0.8816；全库 227 张夹具里除结果页外最高 0.2724。
-# - ``result_defeat``：真机输局帧 0.9871~1.0000；**赢局帧只有 0.1090~0.1129**；
-#   全库 227 张夹具里最高 **0.3828**（远征 result.png）—— 离 0.80 还差一倍。
-# - ``result_victory`` 模板是 2026-09-16 从 ``tests/fixtures/epic7_arena/result.png`` 实裁的；
-#   ``result_defeat`` 是 2026-09-25 从真机输局帧实裁的 —— 那天有两张帧被记成「未知」，
-#   其实都是输局。源帧出自 ``docs/manual_review/arena/..._unknown_r4.png``，
-#   但那个目录**只留最近 10 张、会被轮转删掉**，所以别把它当依赖；回归用的是
-#   ``tests/fixtures/epic7_arena/result_defeat_live_20260925.png``（原 r1，**另一张**）。
+# 通用结算确认条不排他（竞技场 1.0000、远征 0.9448），须联合竞技场内容锚点。
+# 积分标题在基准夹具可用，但五张实机结果帧原样仅 0.3815~0.3899（阈 0.80）。
+# 胜负横幅共享搜索区；任一内容锚点过阈是当前页面组合的一部分。
+# 标定（runtime_logs/_arena_defeat_probe.txt）：胜局 0.8761~0.8816，227 张非结果
+# 夹具最高 0.2724；败局 0.9871~1.0000，胜局反例 0.1090~0.1129，
+# 全库反例最高 0.3828（远征结算）。两横幅门槛均为 0.80。
+# 固定回归帧：tests/fixtures/epic7_arena/result.png、result_defeat_live_20260925.png；
+# 轮换诊断目录不是回归依赖。
 ARENA_RESULT_RATING_REGION = (922, 657, 73, 41)
 ARENA_RESULT_BANNER_REGION = (683, 378, 558, 83)
 ARENA_RESULT_VICTORY_REGION = ARENA_RESULT_BANNER_REGION
@@ -170,9 +156,7 @@ _VISUAL_KINDS = {
 _TEXT_FALLBACK_ATOMS = frozenset({
     "battle_start", "challenge", "confirm", "purchase_title", "purchase_cancel",
     "refresh_title", "refresh_free", "refresh_confirm", "weekly_reward_title",
-    # 2026-12-06 补齐：以下同属文字类锚点，迁移时漏登记，导致 PC 上只剩原样判据。
-    # 段位与结算三颗（rank_confirm / result_rating / result_victory / result_defeat）
-    # 与友情点购票（no_ticket / ticket_purchase_button）、快速战斗按钮属同一类文字。
+    # 段位、结算、友情点购票与快速战斗按钮的文字类候选。
     "rank_confirm", "no_ticket", "ticket_purchase_button", "quick_battle_button",
     "result_rating", "result_victory", "result_defeat",
 })
@@ -290,10 +274,8 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
     )
 
 
-# 每周对战奖励红点：宝石图标左上角的小橙点。
-# 2026-11-18 订正区域：红点实测 bbox (275,654)-(291,670)，旧区域 (245,645,40,50)
-# 只盖到它的左半边（146 / 完整 241 像素），红点圆心离右边界只剩 1 像素，
-# 界面横向位移几像素就整颗漏掉。现在四边各留余量，真机三帧实测 241 / 0。
+# 每周奖励角标标定 bbox (275,654)-(291,670)，正常正/反帧像素数 241/0。
+# 搜索区须覆盖整枚角标并留位移余量。
 WEEKLY_REWARD_DOT_REGION = (265, 644, 45, 40)
 WEEKLY_REWARD_DOT_MIN_PIXELS = 60
 _WEEKLY_REWARD_DOT_HSV = ((0, 140, 140), (25, 255, 255))
@@ -320,11 +302,8 @@ def weekly_reward_dot_pixels(
     return int(mask.sum()) // 255
 
 
-# 判奖等待器的「画面未被压暗」护栏。红点靠 HSV 的 V≥140 才能读到，整屏遮罩会把它
-# 一起压掉，于是「读不到红点」和「已领完」字面同值。这里读同一行「每周对战奖励」
-# 标题的白字（低饱和、V≥180）做页内参考：正常列表 131/161px，压暗帧与断网遮罩
-# 都是 0px，两个口径的分数不相交。判据取自标题区本身，不依赖断网弹窗模板，也不
-# 改红点阈值 —— 2026-11-18 那次误判时守卫未必认得出遮罩，只有画面本身可靠。
+# 同行白字证明页面未被压暗，避免把遮罩下角标消失当作领取完成。
+# 正常标题 131/161px，压暗及断网遮罩 0px；白字门槛不改变红点判据。
 WEEKLY_REWARD_TITLE_MIN_BRIGHT_PIXELS = 60
 _WEEKLY_REWARD_TITLE_BRIGHT_HSV = ((0, 0, 180), (180, 60, 255))
 

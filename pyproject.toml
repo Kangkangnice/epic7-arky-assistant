@@ -1,6 +1,6 @@
 # 静态检查配置（ruff + mypy）。在仓库父目录运行命令，配置位于 auto_game_unified/。
 # Ruff 检查语法、未定义名称、可疑行为；mypy 只检查下面已纳入的类型边界。
-# 扩大范围前先处理新暴露的实际问题，不用大批 ignore 消除历史噪声。
+# 扩大检查范围前先处理实际问题，避免无依据扩大豁免。
 
 [tool.ruff]
 target-version = "py311"
@@ -11,8 +11,7 @@ extend-exclude = [
     "runtime_logs",
     "runtime_diagnostics",
     ".pytest_cache",
-    # 2026-11-25 那次全量提速的原始脚本与结果，按原样归档（一次性脚本、不参与运行）。
-    # 现行实现已并入 tools/check.py，这里留档只为「别把经验弄丢」。
+    # 一次性基准归档脚本，不属于运行或开发门禁入口。
     "tools/test_timing/_legacy_codex",
 ]
 
@@ -27,18 +26,12 @@ ignore = [
     "E501",
 ]
 
-# ⚠️ **UP 系（pyupgrade）刻意没开**：它在本仓只有两条命中，且都是纯风格迁移 ——
-# UP045 `Optional[X]` → `X | None`（205 处）、UP035 `typing.Callable` →
-# `collections.abc.Callable`（33 处）。这两件事该由一次**专门的格式化改版**做，
-# 混进功能改动里会让 diff 没法审。想开的时候单独提一次，别顺手。
+# UP（pyupgrade）不在当前规则集；风格统一应独立审阅，不混入业务修改。
 
 [tool.ruff.lint.per-file-ignores]
 # conftest 给 cv2.imread / PIL.Image.open 打桩，必须 import 原函数才能存下来。
 "tests/conftest.py" = ["F401"]
-# ⚠️ 这个模块顶部那批 import 是**刻意的再导出**：界面文案搬到 catalog 之后，
-# 原位置仍保留同名导入（`STARTUP_HINTS` / `BACKEND_LABELS`），既有 import 路径
-# 与测试不用改。ruff 会把它们报成「导入未使用」，但删掉就是破坏兼容性 —— 按文件豁免。
-# （`desktop/app.py` 那条豁免随 Tk 界面一起删了，2026-11-09。）
+# catalog 当前保留 F401 文件级豁免；是否仍需豁免须由 Ruff 实际检查验证。
 "desktop/catalog.py" = ["F401"]
 # 提权诊断脚本须先 sys.path.insert，再导入项目包。
 "tools/_diagnose_pc_activation_elevated.py" = ["E402"]
@@ -52,7 +45,7 @@ ignore_missing_imports = true
 # 让 auto_game_unified 这个包名可导入（配置在包目录里，包根在上一层）。
 mypy_path = ".."
 explicit_package_bases = true
-# 先把已经干净的一小块锁住。加文件之前先跑一遍 mypy 确认它本来就是干净的。
+# 类型检查限定在下列边界；扩展范围前须验证新增模块。
 #
 # ⚠️ 路径是**相对仓库父目录**的（mypy 按 CWD 解析 files，不按配置文件所在目录），
 #     python -m mypy --config-file auto_game_unified/pyproject.toml
@@ -61,10 +54,9 @@ files = [
     "auto_game_unified/core",
     # 导航链的纯数据模块（它 import 为零，所以能把「数据形状」单独钉住）。
     "auto_game_unified/games/epic7/navigation_plan.py",
-    # 视觉证据诊断的**游戏侧接口**（2026-11-19 从 core 搬出来后纳入检查）：
-    # 它只依赖 core + 证据模型，接口稳定、本来就干净。
+    # 游戏侧视觉证据诊断接口。
     "auto_game_unified/games/epic7/evidence/diagnostics.py",
-    # 试算快照的稳定接口（审查 E）：只依赖标准库，社区路线通过它抓/还原状态。
+    # 试算快照接口：社区路线通过它捕获及恢复状态。
     "auto_game_unified/games/epic7/preview_state.py",
 ]
 show_error_codes = true

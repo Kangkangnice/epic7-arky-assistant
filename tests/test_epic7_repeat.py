@@ -108,10 +108,7 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual(RepeatState.TEAM, machine.state)
 
     def test_main_story_clear_page_uses_the_shared_story_template(self):
-        """主线关卡的 CLEAR 大字更靠下，狗粮那张特写覆盖不到（2026-12-01 实跑现场）。
-
-        复用 `templates/story/clear.png` 与主线自己的搜索区，不另采图。
-        """
+        """主线 CLEAR 位置变体使用共享 story/clear.png 及主线搜索区。"""
         machine = self.machine()
 
         action = machine.next_action(fixture("main_story_clear"))
@@ -132,11 +129,7 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertIsNone(machine._locate(story_clear, "clear"))
 
     def test_main_story_replay_page_uses_the_shared_side_story_template(self):
-        """主线重开页的按钮比狗粮版式更宽（2026-12-01 实跑现场）。
-
-        狗粮那张模板在自己页 1.0000、到主线页只剩 0.6919；支线场景页那张
-        两页都过（狗粮 0.9616、主线 0.8393），所以复用它，不另采图。
-        """
+        """主线重开按钮更宽；狗粮模板在两页得分 1.0000/0.6919，支线场景共享候选为 0.9616/0.8393，验证共享候选覆盖。"""
         machine = self.machine()
 
         action = machine.next_action(fixture("main_story_replay"))
@@ -148,10 +141,7 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual((1791, 1046), action.point)
 
     def test_replay_page_wins_over_battle_scene_for_resume(self):
-        """接力关键：重开页残留战斗 UI，必须先认它，不能被当成局内。
-
-        旧 `repeat` 不做接力的原因就是这个顺序（见 `modes.RESUME_EXEMPT` 的历史记录）。
-        """
+        """重开页残留战斗 UI 时优先判重开，不能误认局内。"""
         machine = self.machine()
 
         action = machine.next_action(fixture("replay"))
@@ -262,11 +252,7 @@ class RepeatStateMachineTests(unittest.TestCase):
             machine.next_action(popup)
 
     def test_the_two_buttons_do_not_cross_match(self):
-        """合并成「开战前」一个状态的前提：两颗按钮互不误命中。
-
-        实测（2026-11-30）：本页按钮 1.0000，另一颗只有 0.53 左右，阈 0.70 余量 0.16。
-        没有这条余量就不能合并状态 —— 会把「选择队伍」当成「开始战斗」直接开打。
-        """
+        """同一开战前状态的选择队伍与开始战斗按钮必须互斥；标定本页 1.0000、另一按钮约 0.53，门槛 0.70，防止误开战。"""
         machine = self.machine()
 
         for page, own, other in (

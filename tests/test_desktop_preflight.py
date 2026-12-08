@@ -82,7 +82,7 @@ def test_preflight_blocks_non_windows_without_touching_window():
     )
 
     assert report.status is PreflightStatus.BLOCK
-    assert "Windows" in report.message
+    assert report.message == "当前仅支持 64 位 Windows"
 
 
 def test_pc_preflight_passes_for_calibrated_client_and_compatible_canvas():
@@ -227,11 +227,7 @@ def test_pc_preflight_preserves_backend_and_loads_shared_achievement():
 
 
 def test_emulator_preflight_template_root_loads_achievement_too():
-    """2026-11-09：模拟器侧补齐 5 张页面图 + 导航入口图后，两边都能过复检。
-
-    这条原来断言的是「模拟器必须报缺图」（当时成就只有 PC 素材）。
-    现在方向反过来了：它保护的是共享层这 5 张图别被谁删掉 —— 删了模拟器就没法跑。
-    """
+    """模拟器使用共享成就素材，通过路线模板复检。"""
     root = template_root_for_backend(TEMPLATE_ROOT, "emulator")
     assert is_pc(root) is False
     validate_route_templates("achievement", root)  # 不抛 = 共享层 5 张图都在
@@ -241,18 +237,14 @@ def test_emulator_preflight_template_root_stays_plain_path():
     assert template_root_for_backend(TEMPLATE_ROOT, "emulator") == TEMPLATE_ROOT
 
 
-# ---- 开跑前复检只验「真正要跑」的路线（2026-11-10 事故）------------------
 def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
-    """UI 开跑前若拿未过滤清单逐条验模板，模拟器下勾了只有 PC 素材的
-    story_star 就抛缺图，后面 7 条老路线一条都启动不了。这里钉住新口径：
-    模板复检与 controller.start() 必须用同一份 resolve_plan() 结果。
-    """
+    """模板复检与 controller.start() 使用同一份可执行计划。"""
     from auto_game_unified.desktop.controller import DesktopController
     from auto_game_unified.desktop.preflight import validate_start_plan
     from auto_game_unified.desktop.worker import WorkerController
 
     controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
-    # 模拟绕过界面写入的旧计划，确保复检仍会过滤暂缓的补星任务。
+    # 直接设置含暂缓补星任务的计划，验证复检只检查可执行路线。
     controller.selection = ["story_star", "arena"]
 
     runnable, skipped = validate_start_plan(controller, TEMPLATE_ROOT)
@@ -262,6 +254,6 @@ def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
 
 
 def test_unfiltered_story_star_template_check_would_block_emulator():
-    """根因钉子：老口径把 PC-only 路线也拿去验，模拟器根下必然缺图。"""
+    """直接验证补星路线的模拟器模板会因缺失素材而失败。"""
     with pytest.raises(FileNotFoundError):
         validate_route_templates("story_star", TEMPLATE_ROOT)

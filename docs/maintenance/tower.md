@@ -60,7 +60,7 @@ flowchart TD
 - 征服以稳定专有标题确认，不能用同槽位的下一层/征服按钮；资源类异常走正常收尾，不关闭最终征服屏。FAILED 页纳入战斗结果及接力。双端均将实际 CLEAR 或三选一视为战斗结束证据，CARD 分支以正向 CLEAR 证据转结算，不凭缺失卡面推断，不增加完成轮次。
 - 重试以来源画面逐字节冻结为依据，区分全黑无效帧；画面变化只等待，不补点可能变义的按钮。共享自动战斗强证据优先，战斗指南覆盖层优先识别。
 - 体力弹窗共享三锚点，素材/确认两步；记账在弹窗退出和 commit，预览不污染标记，购买确认不重发。共享模板、文本或尺度回退按共享规范，不能降低跨端排他性。
-- 开战落点两端同一份固定点（2026-10-08 实测），不再按平台分别取按钮中心；判据仍要求「准备战斗」标题与开战按钮同帧可见，认不出就不出手。
+- 开战落点双端共用固定点，坐标标定见源码与对应夹具；仍须确认「准备战斗」标题与开战按钮同帧可见，证据不足不出手。
 
 <a id="危险边界"></a>
 ### 安全约束
@@ -80,7 +80,4 @@ flowchart TD
 
 [core/matcher.py](../../core/matcher.py) · [core/supervisor.py](../../core/supervisor.py) · [games/epic7/evidence/tower.py](../../games/epic7/evidence/tower.py) · [games/epic7/stamina.py](../../games/epic7/stamina.py) · [games/epic7/tower.py](../../games/epic7/tower.py) · [tests/test_epic7_tower.py](../../tests/test_epic7_tower.py) · [tests/test_tower_evidence.py](../../tests/test_tower_evidence.py) · [tests/test_tower_resume.py](../../tests/test_tower_resume.py)
 
-- [games/epic7/tower.py](../../games/epic7/tower.py#L603-L722)
-- [games/epic7/tower.py](../../games/epic7/tower.py#L835-L1074)
-- [games/epic7/tower.py](../../games/epic7/tower.py#L1203)
 

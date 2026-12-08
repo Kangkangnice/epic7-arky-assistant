@@ -1,25 +1,8 @@
-"""账号：用游戏昵称当标识，数据按号分目录。
+"""以游戏昵称标识账号并按账号划分数据目录。
 
-## 为什么用昵称（用户 2026-11-23 定）
-
-大厅左上角就写着当前登录的是谁。每趟巡检本来就要从大厅走进去，顺手 OCR 读一次
-即可 —— 用户零操作，不需要选号、不需要起名、也不会忘。原先那套「界面下拉选大号
-小号」在评审时被否掉：多一个动作就多一次忘记的机会，而且名字还得用户自己想。
-
-## 三条硬约定
-
-1. **账号为空 = 未识别**，所有路径回到加账号之前的位置。单号用户零感知，现有
-   存档与测试一个字节都不用改。
-2. **目录名必须净化**。昵称是玩家自己起的，可能含 ``/ \\ : * ? " < > |``、``..``
-   或 Windows 保留名 —— 直接拼路径会写到数据根之外，或在那台机器上根本建不出来。
-   净化只改目录名，**显示一律用原名**。
-3. **本模块不碰 OCR**。识别在 ``games/epic7/account_profile.py``，这里只管名字与
-   路径，因此可以被 core 层（倒计时）直接引用，不引入图像依赖。
-
-## 昵称会变的那两件事
-
-改名 = 新账号，旧数据留在旧名字下（用户知情）。改等级不影响归属 —— 等级只用于
-显示，**不参与分号**，因为它随时会变。
+昵称由 games/epic7/account_profile.py 识别；本模块只负责账号上下文和文件路径。
+未识别账号时使用调用方指定的默认文件。目录名过滤非法字符、路径片段及保留名；
+界面展示与目录命名分开。改名产生独立数据目录，等级只用于展示。
 """
 
 from __future__ import annotations
@@ -34,9 +17,7 @@ from auto_game_unified.core.data_paths import data_root
 ACCOUNTS_DIRNAME = "accounts"
 LAST_FILENAME = "last_account.json"
 MAX_NAME_LEN = 32
-# 这一趟运行登录的是谁 —— **进程级**设置，与 ``EPIC7_DATA_DIR`` / ``EPIC7_ACCOUNT``
-# 同一套路数：界面起子进程时写、子进程里所有模块直接读，不必穿过每一层函数签名。
-# 这样新增一条要记账的路线，拿账号是零成本的（用户 2026-11-23 明确要求的开发体验）。
+# 当前运行的账号及等级由进程环境提供，供各路线共享。
 ACCOUNT_ENV = "EPIC7_ACCOUNT"
 ACCOUNT_RANK_ENV = "EPIC7_ACCOUNT_RANK"
 
@@ -113,11 +94,7 @@ def account_dir(name: object) -> Path | None:
 
 
 def account_file(name: object, filename: str, *, fallback: Path) -> Path:
-    """账号目录下的某个文件；未识别时用调用方给的老路径。
-
-    ``fallback`` 由调用方自己定，因为倒计时与买票锁原本就不在同一个目录下
-    （一个在数据根，一个在 ``runtime_logs``）—— 加账号不该顺手把老文件搬家。
-    """
+    """返回账号数据文件路径；未识别时返回调用方指定的 fallback。"""
 
     directory = account_dir(name)
     return fallback if directory is None else directory / filename

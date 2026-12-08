@@ -96,10 +96,7 @@ _VISUAL_KINDS = {
     "transmit_reward_close": VisualKind.COMPOSITE,
 }
 
-# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
-#
-# 这条路线在 12-05 的显式登记迁移里整条漏掉。分类：筛选区标签（等级/属性/自动选择）
-# 与三个结果弹窗的标题（SSS 材料提醒、印记结果、传送奖励）。
+# PC 文字类锚点使用共享低通及近原生尺度兜底；筛选标签和结果标题须保留对应文字语义。
 _TEXT_FALLBACK_ATOMS = frozenset({
     "filter_level_label",
     "filter_attribute_label",
@@ -114,44 +111,21 @@ _REGION_FOR_TEMPLATE = {
     "imprint_grey": "imprint_button",
 }
 
-# PC 客户端专属覆盖：这里登记的量和只在 PC 画像里生效，模拟器画像用的是上面的
-# 共享基线（见 build_hero_evidence）。
-# 「满 SSS」印记区。2026-11-03 PC 实测放宽：PC 上这块在 x=45 起（模拟器模板的
-# 最佳落点是 x≈261），原 (130,435,180,130) 把左边 85 px 裁掉了 ⇒ 满 SSS 的英雄
-# 只量到 0.216（阈 0.90）⇒ 判成「非 SSS」⇒ 进去加材料、加不动、死循环
-# （16:51 的穆卡察就是这么卡住的）。放宽后两端的落点都在框内。
-# 「满 SSS」印记区。⚠️ 这段是 PC 专属：模拟器基线区域另有取值，`test_hero_evidence.py`
-# 钉住了它（2026-12-02 试过两端共用一个框，那条用例立刻红）。
+# PC 满 SSS 徽章位置可从 x=45 起，模拟器最佳落点约 x=261。
+# PC 使用独立搜索区覆盖完整徽章；窄框裁切时标定仅 0.216（阈 0.90）。
+# 模拟器继续使用共享基线区域，见 test_hero_evidence.py。
 _PC_REGIONS = {
     "rating_sss": (30, 380, 400, 250),
 }
-# 列表页的「满 SSS」印记原本也有一套 PC 专属区域与阈值（0.90），2026-12-01 随
-# ``hero/pc/`` 整体清理一起删掉；列表页现在直接量共享 ``rating_sss``（见
-# `hero_vision._rating_score`）。这里不再登记列表页条目，也不再登记任何 PC 专属
-# 路径 —— 没有对应原子，留着只会让人以为列表页还有一层 PC 判据。
+# 列表与刻印页评分使用同一 rating_sss 原子，按平台适用区域读取。
 
-# 「SSS 材料」徽记在材料页有**两种画法**，同屏可能同时出现：
-#   - 前排那张展开的大卡：徽记按 100% 画  → ``hero/sss_material.png``
-#   - 排在它后面、被压暗的小卡：整张卡连同徽记被缩到约 **90%**
-#                                          → ``hero/sss_material_behind_card.png``
-# 只登记前排那张时，徽记落在「后排小卡」上只量得到 **0.5957** —— 高于「明确排除」
-# 线 0.55、低于门槛 0.80，正好掉进 0.55~0.80 的不确定带。后果不是「点错」而是
-# 「沉默」：`next_action()` 直接返回 None，不打分、不报警；转场验收要靠「下一个
-# 动作」的观察值比对，拿不到 ⇒ 90 秒转场超时 ⇒ 回大厅又认不出页面 ⇒ 整条流程停在
-# 刻印页。2026-10-04 07:22 现场就是这个形态；同形态最早见 2026-09-03 14:05。
-#
-# 语义与大厅「秘密商店」入口一致：**任一候选过阈即算命中**，取过阈候选里的最高分。
-# 候选模板与主模板**同等必需** —— 少一张同样是判据静默降级（三道关都盯它）。
+# SSS 材料徽记前排大卡与压暗后排小卡为必需候选；后者约为 90% 尺度。
+# 单用大卡模板匹配后排徽记仅 0.5957（灰区 0.55~0.80）。
+# 任一候选过阈可提供 SSS 保护证据，取最高有效分；不得因缺候选而静默降级。
 SSS_MATERIAL_ALT_TEMPLATES = ("hero/sss_material_behind_card.png",)
 
-# ⚠️ **这里不许再出现「可选模板」名单。**
-# 本路线曾经有一份 `_OPTIONAL_TEMPLATES`（9 个），与 `hero_synthesis.build_hero_templates`
-# 里那些 `if path.exists() else None` **并行维护**，两处都在说「这几张缺了也没关系」。
-# 2026-10-03 结论：判据型模板缺一张就是配置故障，一律 `required=True`。
-#   - 好处 1：`validate_profile()` 会把它报成 error（工具/测试侧兜住）
-#   - 好处 2：`build_hero_templates()` 直接 `load_template`，缺文件当场 FileNotFoundError
-#   - 好处 3：`HeroSynthStateMachine._assert_anchor_templates()` 在构造期再兜一层
-# 三处口径一致，不会再出现「一处说可选、另一处说必需」的漂移。
+# 判据模板必需：validate_profile、build_hero_templates、_assert_anchor_templates
+# 分别在配置验证、加载、构造阶段检查完整性；不得维护可选判据旁路。
 
 
 def build_hero_evidence(template_root: Path) -> EvidenceProfile:

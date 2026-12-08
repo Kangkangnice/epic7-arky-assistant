@@ -1,25 +1,7 @@
-"""会话存档：记住上次勾了哪几条、每条几次、窗口后端、上次跑成什么样。
+"""会话存档：保存用户选择、次数、后端、输入通道、参数、窗口与上次结果。
 
-## 为什么有这个模块（2026-10-22 用户拍板）
-
-界面过去**一行都不落盘**：关掉助手再打开，勾选与次数全部回到默认（一条都不勾）。
-用户每天都要重勾一遍，这是纯摩擦。竞品有「保存 / 读取 / 转移 / 替换 / 删除」五件套，
-本期只做最小的一层：**记住上次**，外加把上次那一行汇总留下来。
-
-## 三条硬约定（改这个文件前必读）
-
-1. **读坏了不许崩**：文件缺失、JSON 坏了、被人手改花了 —— 一律返回 ``None``，
-   界面照旧「一条都不勾」。这里抛异常会让助手打不开，代价远大于丢一次勾选。
-2. **路线名与次数都要按 ``MODE_SPECS`` 校验**：手改过的文件不能让界面进入非法状态
-   （不存在的路线、负数次数、只读路线被改成别的值 —— 全部退回默认）。
-3. **只存「用户视角」的东西**：勾选、次数、后端、输入通道、上次结果。
-   路线内部参数这里**只原样搬运、不解释**（见 ``params``）—— 哪些参数有意义由各路线
-   自己声明，本模块不认任何具名路线，将来加参数不用回来改这里。
-
-## 为什么不存「进度」
-
-``resume_probe`` 那套是**认画面**接力，不是存数字。两件事不要混：
-本文件只管「你上次是怎么配的」，不管「上次跑到第几步」。
+不可用的文件返回 None；路线名和轮次按 MODE_SPECS 清洗，参数按路线声明处理。
+不保存路线状态机进度，接力由当前游戏画面识别决定。
 """
 
 from __future__ import annotations
@@ -57,22 +39,19 @@ class SessionState:
     selection: tuple[str, ...] = ()
     cycles: Mapping[str, int] = field(default_factory=dict)
     backend: str = "emulator"
-    # PC 端输入通道：foreground=抢前台 / background=不抢前台。
-    # 和勾选/后端一样「记住上次」；坏值一律退回默认值 background。
-    # 2026-11-09 用户拍板：后台点击已实跑正常，默认就是后台，不再要求先手动打开。
+    # PC 输入通道随会话保存，非法值回落为 background。
     pc_input_mode: str = PC_INPUT_BACKGROUND
     last_run: LastRun | None = None
-    # 路线内部参数的口袋：``{路线名: {参数名: 值}}``。
-    # 现在没有任何路线往里写，但格式先定死 —— 将来加参数只加内容，不改结构。
+    # 路线参数映射：{路线名: {参数名: 值}}，由路线声明解释。
     params: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     # 窗口位置与大小：``{"x", "y", "w", "h"}``。None = 还没记过，用默认摆放。
     window: Mapping[str, int] | None = None
-    # 今日游戏便签：只留一条，空串 = 还没填。旧版三条存档会在读入时合并成这一条。
+    # 游戏便签为一条；读取多条存档时合并，空串表示未填写。
     todos: tuple[str] = ("",)
     # 悬浮球最后停放的位置：``{"x", "y"}``（允许负坐标，多显示器）。None = 默认右上角。
     ball_pos: Mapping[str, int] | None = None
     # 跑完是否读取支线倒计时 / 月光剧场免费状态（「游戏提醒」开关）。
-    # 默认开：老存档没有这个键时保持原来的行为。
+    # 缺少此字段时默认开启。
     countdown_reminder: bool = True
 
 
@@ -121,13 +100,9 @@ TODO_MAX_CHARS = 60
 
 
 def clean_todos(raw: object) -> tuple[str]:
-    """一条便签：只认字符串、超长截断 —— 坏数据一律回到空便签。
+    """将字符串或序列中的有效字符串按「、」合并为一条便签。
 
-    与勾选同一条规矩（约定 1）：手改坏的存档不能让助手打不开，也不能让
-    窄条面板被一段几千字的文本撑爆。
-
-    旧版存档是三条（``tuple[str, str, str]``）；升级后只显示一条，不能把
-    用户已填的内容丢掉，所以把旧的三条按「、」拼成一条再截断到上限。
+    截断至 TODO_MAX_CHARS；无有效字符串时返回空便签，避免损坏的存档影响界面。
     """
     parts: list[str] = []
     if isinstance(raw, str):
@@ -158,8 +133,7 @@ def load(path: Path) -> SessionState | None:
     if not isinstance(backend, str) or not backend:
         backend = "emulator"
 
-    # 输入通道只认两种：手改坏 / 版本升级后残留的怪值一律退回默认值
-    # （后台，2026-11-09 起 —— 与 SessionState 的默认保持一致，别让坏存档把默认反过来）。
+    # 仅接受已登记输入通道；缺失或非法值回落为 background。
     raw_input_mode = payload.get("pc_input_mode")
     pc_input_mode = (
         raw_input_mode

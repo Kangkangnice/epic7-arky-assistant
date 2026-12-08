@@ -117,11 +117,8 @@ class ExpeditionAction(RouteAction):
 
 
 # ---- 「选择首领阶段」弹窗 ---------------------------------------------------------
-#
-# 2026-12-05 PC 实帧：`difficulty_title` 原样只有 0.6595（阈值 0.88），但低通 + 限定
-# ROI 的精确白字能读出「选择首领阶段」（约 0.9960），`difficulty_confirm` 原样 0.9168
-# 过阈。⇒ 弹窗身份 = 标题（原样优先、失败再走文字佐证）+ 确认按钮，两者缺一不可；
-# 只有标题跑命中不再算「弹窗已确认」。
+# 弹窗身份要求前景标题与确认按钮同时成立；标题原样未命中时使用限区文字佐证。
+# PC 标定：标题原样 0.6595、文字佐证约 0.9960、确认按钮 0.9168（原样阈值 0.88）。
 DIFFICULTY_TITLE_LITERAL = "选择首领阶段"
 # 三个阶段槽位相对**标题中心**的横向偏移（基准画布）。两个客户端实测：
 # 模拟器槽心 806/958/1115，PC 槽心 804/967/1118，标题中心都约 960。
@@ -193,8 +190,7 @@ class DifficultyPopup:
 class ExpeditionTemplates:
     home: np.ndarray
     poster_embark: np.ndarray
-    # ⚠️ 不是 Optional：这是「传单用完该收工」的判据，缺了整条路线会在空列表上
-    # 空等到超时（2026-09-19~10-03 实测 6 次）。缺文件必须在加载期就炸。
+    # 传单空态是正常收工的必需判据，缺失模板必须在加载期报错。
     empty_posters: np.ndarray
     difficulty_title: np.ndarray
     difficulty_3_selected: np.ndarray
@@ -254,23 +250,9 @@ class ExpeditionStateMachine:
     _THRESHOLDS = EXPEDITION_THRESHOLDS
     _REGIONS = EXPEDITION_REGIONS
 
-    # 允许为 ``None`` 的模板 —— **只放这一条白名单里的**，其余一律视为配置错误。
-    #
-    # 背景：`_locate()` 原本对**任何** ``None`` 模板都静默返回 ``None``，于是
-    # 「模板文件缺失」和「画面上没有这个控件」在代码里长得一模一样 —— 判据悄悄
-    # 失效，没人看得出来。远征就栽在这上面：`empty_posters` 文件不存在，收工判据
-    # 整个失灵，空等超时 6 次（2026-09-19~10-03）才被发现。
-    #
-    # ✅ **2026-10-04 清空**：原先唯一在册的 `defeated_confirm`（战败确认）已整个删除 ——
-    # **远征没有「输」这回事**（用户 2026-10-04 说明）：打完伤害就直接进结算，只有
-    # 一种结局、一条路径，不存在需要单独认的「战败页」。那个模板本来就从来没做过，
-    # 真机日志里对应动作也一次都没执行过（8/30~10/04，3868 行）。
-    #
-    # ⇒ 从此远征**没有任何**可缺席的模板：少一张图就是配置错误，`FileNotFoundError`
-    # 在加载期直接拦（`load()` 而非 `load_optional()`）。新增锚点必须同时补模板。
-    #
-    # ⚠️ 本集合必须与 `evidence/expedition.py` 的 `_OPTIONAL_TEMPLATES` **逐字一致**
-    # （`test_whitelist_matches_the_evidence_profile` 钉住）。
+    # 远征必需模板不可缺失；伤害结算统一处理，不设普通战败页。
+    # 本集合须与 `evidence/expedition.py` 的 `_OPTIONAL_TEMPLATES` 一致。
+    # 回归：`test_whitelist_matches_the_evidence_profile`。
     _OPTIONAL_TEMPLATES: frozenset[str] = frozenset()
 
     def __init__(
@@ -603,17 +585,11 @@ class ExpeditionStateMachine:
         if state == ExpeditionState.TEAM:
             if self._locate(screen, "battle_start") is not None:
                 return True
-            # 2026-09-18：队伍页有「快速战斗」变体，普通「战斗开始」会被宽按钮盖掉
-            # （全库夹具上 battle_start 只剩 0.13），只剩右侧切换控件是排他证据
-            # （快速页 0.9883~1.0000，非快速页最高 0.5577）。不认这一页，TEAM 就永远
-            # 进不去，下面已有的「切回普通战斗」分支也就永远走不到 —— 死等到超时。
+            # 快速战斗宽按钮会遮住普通开战锚点；以右侧切换控件确认队伍页。
+            # 夹具标定：普通开战最低约 0.13；切换控件正例 0.9883~1.0000，负例最高 0.5577。
             return self.is_quick_battle_team_page(screen)
         if state == ExpeditionState.BATTLE:
-            # 2026-11-29：原先这里还认一张 `battle_anchor`（右上角整排图标）。
-            # 那张模板裁自一张白闪帧，带着整块背景，实测正常战斗帧只有 0.5080
-            # （阈值 0.88，白掩膜/平滑三档全过不去），等于一条永假判据；因为和
-            # `battle_scene_visible` 是「或」关系，坏了也一直被兜住、没人发现。
-            # 现在「在不在战斗」只留一处判据：`battle_scene_visible`。
+            # 局内由共享战斗判据识别；结算确认也属于本状态的允许证据。
             return battle_scene_visible(screen) or (
                 self._locate(screen, "result_confirm") is not None
             )
@@ -771,7 +747,6 @@ class ExpeditionStateMachine:
         auto = self._locate(screen, "auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
         # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring。
-        # 本处原先与 tower 是同一份复制粘贴的旧写法，2026-10-09 一并收口成共享实现。
         resolved = resolve_auto_state(controls, auto is not None)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
@@ -909,10 +884,7 @@ class ExpeditionStateMachine:
             return self._action(
                 "prepare-battle", match.center,
                 source_page="准备战斗",
-                # 2026-09-18：这一下点击**可能直接落到战斗页**（队伍已保存时游戏跳过队伍
-                # 选择），实测 19:42/20:00/20:16/09-17 23:39 四次崩溃的收尾帧全是局内，
-                # 而 `battle_scene_visible=True` 在四帧上都成立——判据认得出，是契约漏了
-                # 「战斗中」，于是白等 45 秒队伍页。补进契约即可，不加新锚点、不放宽阈值。
+                # 已保存队伍时可跳过队伍选择直接进入局内，两种目标均有效。
                 target_states=(ExpeditionState.TEAM, ExpeditionState.BATTLE),
                 reason="识别到准备战斗，进入队伍选择",
             )
@@ -940,12 +912,9 @@ class ExpeditionStateMachine:
             return self._action(
                 "battle-start", match.center,
                 source_page="队伍选择",
-                # 2026-11-29 起游戏会在这一步插一道「战斗开始」确认弹窗。它由全局弹窗
-                # 守卫在等待转场期间点掉（点「不再显示」），所以这一下的落点仍然是
-                # 战斗中，出口不需要为它加一站。
+                # 开战确认弹窗由全局守卫在转场期间处理，目标仍为局内。
                 target_states=(ExpeditionState.BATTLE,),
-                # 授权必须从**这一下点击**开始算：确认框在转场途中就弹出来了，
-                # 等识别成「战斗中」再授权已经卡死（2026-11-30 复验）。
+                # 本次开战输入即授予确认权限，不能等到局内才授权。
                 starts_battle=True,
                 reason="普通战斗，点击开始战斗",
             )
@@ -959,22 +928,8 @@ class ExpeditionStateMachine:
                     target_states=(ExpeditionState.OUTCOME,),
                     reason="识别到结算确认，点击领取结果",
                 )
-            # 2026-11-29：这里原先自己开自动战斗（`enable-auto-battle`），已整个删除。
-            #
-            # 它有两处硬伤，而且互相掩护：
-            #   1. 确认条件要求「自动关闭图标消失 **且** `battle_anchor` 命中」——那张
-            #      模板带着白闪背景，正常战斗帧只有 0.5080（阈值 0.88）⇒ 永远不成立；
-            #   2. 它走的是**页面转场**那套机制，45 秒绝对超时、来源离开后永久禁用重试，
-            #      而开自动战斗是**原地开关**，规范给的确认窗口是 15 秒
-            #      （`TRANSITION_CONTRACTS`「自动战斗开关的确认窗口」）。
-            #
-            # 全量日志复核：这条分支在历史上**只执行过 1 次**（2026-11-29 07:51:52，
-            # 也就是本次事故），成功 0 次；同期战斗监督自己开自动 306 次、确认成功
-            # 241 次。也就是说它不是「偶尔不灵」，是从来没跑通过 —— 以前所有战斗都
-            # 走「落点=战斗中 ⇒ 交监督」，根本到不了这里。
-            #
-            # ⇒ 开自动战斗只保留战斗监督那一份实现（判据唯一），本机在局内
-            #    「没事可干」时就交棒，不再产生任何自动战斗动作。
+            # 局内无待办动作时交战斗监督；自动战斗开关及 15 秒确认窗口由监督独占。
+            # 见 `docs/TRANSITION_CONTRACTS.md` 的自动战斗开关契约。
             if self.state == ExpeditionState.BATTLE and battle_scene_visible(screen):
                 return None
             raise UnrecognizedScreen("远征战斗/结算画面未识别")
@@ -1176,10 +1131,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
     _RESULT_STATE = ExpeditionState.RESULT
     # 停在局内、状态机又没有别的活要干 ⇒ 直接把这一局交给战斗监督等结算。
     _SETTLED_BATTLE_STATE = ExpeditionState.BATTLE
-    # 移交战斗监督不再按动作名登记：基类只看「转场落点是不是战斗中」。
-    # 2026-11-29 之前这里有一张白名单，新增一道入场门（战斗开始确认）漏登记，
-    # 那一局就绕过监督器、由状态机自己开自动战斗，当场失败。
-    # 理由见 `transactional_runner_base` 里 `_BATTLE_STATE` 上方的注释。
+    # 基类按局内目标移交战斗监督，见 `transactional_runner_base` 的 `_BATTLE_STATE` 契约。
 
     def _transition_failure_message(self, action, attempts, diagnostic) -> str | None:
         message = super()._transition_failure_message(action, attempts, diagnostic)

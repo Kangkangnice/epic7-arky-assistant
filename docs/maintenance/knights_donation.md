@@ -59,8 +59,8 @@ flowchart TD
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- 支援提交只在「持有与需求都读得出、且持有不低于需求」时点该行；读不出就不点，等待支援奖励回执。2026-12-07 用户拍板改为 fail-closed：读数缺失（含 PC 置信度不足、字模不覆盖 6–9）一律跳过该行，不再按 12-06 的「照旧点」处理 —— 点下去可能白烧材料或撞「本人」行，代价高于漏支援一次。本人行（按钮写「本人」、没有「支援 N 个」）需求读不出同样跳过。模拟器与 PC 统一走 OCR 读数（门槛 0.70、按 2/3/4 倍率重试），不再分两套；数字识别的覆盖缺口见[待办与缺口](../TODO.md)。
-- 请求按钮使用公共相对亮度测量（原 99.9 分位与门槛不变），不可测不判可点或已请求；支援行使用公共重复候选扫描，坏响应不当作空列表。今日支援上限读右上角「N/200」的已用点数，超过 170 收工（170 时再支援一次 +30 恰好到上限，仍可做）；读不出就跳过整个支援环节，不退回「照旧点」。整串满额模板只作历史回归判据，主流程不再依赖。里程碑搜整条进度带并核对角标形态。PC 花格模板不含持有数字。
+- 支援只在明确读出持有与需求且持有不低于需求时提交；材料不足或读数缺失一律跳过该行。本人行没有「支援 N 个」文字，同样跳过。提交后等待支援奖励回执。双端统一 OCR（门槛 0.70，按 2/3/4 倍率重试），覆盖缺口见[待办与缺口](../TODO.md)。
+- 请求按钮采用公共相对亮度测量（99.9 分位），不可测不判可点或已请求；支援行使用公共重复候选扫描，坏响应不当作空列表。今日支援上限读右上角 N/200，超过 170 或读不出时跳过支援环节；170 再支援 +30 恰好达上限。满额整串模板供回归，主流程使用 OCR。里程碑搜整条进度带并核对角标形态。PC 花格模板不含持有数字。
 - 支援成功奖励由本路线关闭，不能被全局守卫抢先关闭；只在本路线禁用相应守卫。
 - 支援按钮与弹窗标题在模板未命中时按精确文字兜底。奖励标题使用兜底时，还需要前景正文「成功支援，已获得下列的奖励」或「完成骑士团每周任务，已发送下列奖励。」。骑士团签到弹窗同时识别「骑士团签到达成度奖励」和关闭点，读不到关闭点就停止输入。
 - 资源支援等文字类锚点在 PC 上原样不过阈时可走类别级文字低通（仍用本路线阈值）。灰化按钮与「英雄传送奖励」标题保持原样判据，不靠低通判可点或判页。
@@ -84,6 +84,4 @@ flowchart TD
 
 [games/epic7/evidence/knights_donation.py](../../games/epic7/evidence/knights_donation.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py) · [games/epic7/knights_support_digits.py](../../games/epic7/knights_support_digits.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_knights_donation.py](../../tests/test_knights_donation.py) · [tests/test_knights_donation_resume.py](../../tests/test_knights_donation_resume.py) · [tests/test_knights_support_digits.py](../../tests/test_knights_support_digits.py)
 
-- [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py#L684-L889)
-- [games/epic7/knights_donation.py](../../games/epic7/knights_donation.py#L916-L1024)
 

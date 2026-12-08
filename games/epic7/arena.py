@@ -159,13 +159,9 @@ def find_rank_promotion_confirm(
     *,
     shared_only: bool = False,
 ) -> Optional[Match]:
-    """Return Confirm only when the promotion arrow and button are both visible.
-
-    ``close_hint`` 是 PC 专属的「点击关闭 ∨」。给了且命中就用它当点击点：
-    PC 的「升级奖励」弹窗**最底部还有一颗半透明「确认」**（属于被弹窗盖住的底层
-    页面），``confirm_template`` 会命中它 ⇒ 点在盖住的按钮上纹丝不动 ——
-    2026-11-05 22:28 实测就是这么卡满 42 秒转场超时的。
-    模拟器没有这张图 ⇒ ``close_hint`` 是 None ⇒ 走原逻辑，行为一字不变。
+    """Locate promotion confirmation using the arrow and confirmation evidence.
+    If supplied and matched, close_hint locates the overlay close control rather than
+    the underlying confirmation button; absent hints use the regular confirmation path.
     """
 
     def locate(
@@ -372,22 +368,9 @@ def state_label(state: ArenaState) -> str:
 
 
 class ArenaOutcome(Enum):
-    """一局竞技场的结算结果。
-
-    两个判据现在**都有实测正例**（2026-09-25 起）：
-
-    - ``WIN`` ← ``result_victory``（屏幕上的「VICTORY」大字）：真机赢局帧 0.8761~0.8816，
-      全库 227 张夹具里除结果页外最高 0.2724。
-    - ``LOSE`` ← ``result_defeat``（屏幕上的「DEFEAT」大字）：真机输局帧 0.9871~1.0000，
-      **赢局帧只有 0.1090~0.1129**，全库夹具里最高 0.3828。
-
-    ⚠️ 在这之前 ``LOSE`` 是**推理判据**（「积分面板在、VICTORY 不在」），而那份推理的
-    兜底锚点 ``result_rating`` 在真机上只有 0.38 ⇒ 实际效果是**输局全被判成 ``UNKNOWN``**
-    （2026-09-25 实跑 5 局：3 胜 2 输，报出来是「胜 3（未知 2）」，那两张输局帧现在
-    就是新锚点的素材来源）。
-
-    认不出（两个横幅都没有、画面还不是结算页）仍然单列 ``UNKNOWN``，**绝不并入「负」**：
-    宁可显示「未知 1」，也不能报一个没把握的比分。
+    """一局竞技场的胜负证据，无法识别单列 UNKNOWN，不计作负。
+    VICTORY 正例0.8761~0.8816，227张夹具非结果页最高0.2724；
+    DEFEAT 正例0.9871~1.0000，赢局0.1090~0.1129，夹具反例最高0.3828。
     """
 
     WIN = "win"
@@ -401,14 +384,12 @@ OUTCOME_LABELS = {
     ArenaOutcome.UNKNOWN: "未知",
 }
 
-# 「NPC交战对手」页标题的搜索区与阈值（2026-11-16 实测：NPC 页 1.0000、
-# 普通列表 0.3898、队伍选择 0.2141 ⇒ 0.88 两侧余量都厚）。
+# NPC页标题标定1.0000，普通列表0.3898、队伍选择0.2141；门槛0.88。
 _NPC_TITLE_REGION = (400, 170, 340, 120)
 _NPC_TITLE_THRESHOLD = 0.88
-# 右菜单「交战对手」页签的中心（2026-11-16 实测；与「NPC对战」页签同一列）。
+# 右菜单交战对手页签中心。
 _CHALLENGE_TAB_POINT = (1661, 228)
-# 右菜单「NPC对战」页签的中心（2026-11-21 从 tests/fixtures/epic7_arena/npc_list.png
-# 实测：与「交战对手」同一列，行距 150px ⇒ 228 + 150 = 378）。
+# NPC页签与交战对手同列，中心 y378，行距150px；见 npc_list.png。
 _NPC_TAB_POINT = (1661, 378)
 
 
@@ -461,13 +442,9 @@ class FreeRefreshCooling(ResourceExhausted):
 
 @dataclass(frozen=True)
 class Action(RouteAction):
-    """竞技场的一个动作。
-
-    ⚠️ 它按**位置**传了 5 个参数（第 3 个是自己的 ``source_state``），而契约里的第 3 个位置
-    是 ``source_page`` —— 2026-09-30 实测：直接让这个类继承 ``RouteAction`` 会把一个状态枚举
-    静默绑到 ``source_page`` 上，**不报错**。所以同一次改动里把 7 个构造点全改成关键字，
-    并加了一条 AST 护栏（``tests/test_route_actions.py``：任何 ``*Action`` 调用超过 2 个位置
-    参数就红）。这是本文件本次唯一的改动点，状态机逻辑一字未动。
+    """竞技场事务动作；source_state/target_states 声明状态出入口。
+    RouteAction 继承字段与本类状态字段必须按关键字传递；
+    test_route_actions 约束动作构造的位置参数数量。
     """
 
     source_state: ArenaState | None = None
@@ -499,23 +476,17 @@ class ArenaTemplates:
     result_rating: np.ndarray
     result_victory: np.ndarray
     result_defeat: np.ndarray
-    # 每周对战奖励（2026-11-17）：左侧「每周对战奖励」标题 + 红点。
-    # 领取前后宝石图案亮度不同，只有红点能区分，红点判据在 evidence/arena.py。
+    # 每周对战奖励使用标题及红点；宝石图案亮度随领取状态变化。
     weekly_reward_title: np.ndarray
     # VS 段位确认页（PC 独有）：点完「战斗开始」后、真正进战斗前的一道拦截页。
     # 只裁绿色「确认」按钮本身（段位无关，满足"公共部分"要求）；模拟器无此页 → None。
     vs_confirm: "np.ndarray | None" = None
-    # 2026-11-05「升级奖励」弹窗：弹窗里真正的关闭点是中间那行「点击关闭 ∨」。
-    # PC 上弹窗**最底部还有一颗半透明「确认」**（属于被盖住的底层页面），
-    # `rank_confirm` 会命中它 ⇒ 点在盖住的按钮上纹丝不动 ⇒ 42 秒转场超时。
-    # 只有 pc/ 有图 ⇒ 模拟器为 None ⇒ 仍走老的 `rank_confirm`，行为一字不变。
+    # 可选关闭提示用于定位升级奖励上层控件，避免点到底层确认按钮。
     rank_close_hint: "np.ndarray | None" = None
-    # 「NPC交战对手」页标题（2026-11-16 采）：用来判断当前停在哪个页签。
-    # 可选素材：没采到就当成「不在 NPC 页」，行为与旧版一致。
+    # NPC 页标题可选；缺图时不确认 NPC 页身份。
     npc_title: "np.ndarray | None" = None
-    # 历史付费报价素材。金币刷新已改用共享标题、免费报价反例和可用绿键判定，
-    # 不再依赖这张图；字段保留只为兼容旧装配，不参与运行判据。
-    # ⚠️ 带默认值的字段必须排在所有无默认值字段之后（dataclass 约束）。
+    # 付费报价字段仅作装配兼容，不参与当前金币刷新判据。
+    # 当前判据使用共享标题、免费报价反例与可用绿键。
     refresh_gold: "np.ndarray | None" = None
     skystone_ticket_offer: "np.ndarray | None" = None
     threshold: float = 0.98
@@ -551,16 +522,9 @@ def _required_network_templates_for_weekly_reward(
 
 
 def build_templates(template_dir: Path) -> ArenaTemplates:
-    """竞技场模板。
-
-    ⚠️ 以前这里有个 ``backend`` 形参，只用来给结果页门槛按平台分叉（PC 0.93 /
-    模拟器 0.98）。分叉的原因是拿模拟器的图去认 PC 的按钮；现在阈值只剩共享基线
-    一套，平台差异由共享判据（原样 / 低通 / 受限尺度）处理。
-    """
+    """装配竞技场共享视觉证据；两端采用同一阈值与受控匹配策略。"""
     evidence = build_arena_evidence(template_dir)
-    # ``arena_vs_confirm.png`` / ``rank_close_hint.png`` 原本只存在于 PC 覆盖目录，
-    # 2026-12-01 随 PC 素材清理一并删除 ⇒ 这里取到的是不存在的共享路径，
-    # 下面按 ``is_file()`` 判空，两条判据自动跳过。
+    # 两项可选模板缺失时为 None；对应分支按可用证据处理。
     vs_confirm_path = template_dir / "arena_vs_confirm.png"
     rank_close_hint_path = template_dir / "rank_close_hint.png"
     return ArenaTemplates(
@@ -715,11 +679,8 @@ class ArenaStateMachine:
     )
     _REFRESH_OFFSET = (383, -823)
 
-    # 每周对战奖励的点击点相对「每周对战奖励」标题中心的偏移（画布 1982x1132）。
-    # 2026-11-18 实测标定：标题中心 (115,701)、亮宝石图案中心 (319,709)。
-    # ⚠️ **不能再用模板定位宝石**：11-17 那张 `arena_weekly_reward_icon.png` 裁的是
-    # 标题右侧会变的次数文字 `(1/3)`，命中点落在文字上（245,696）在宝石左侧 74 像素，
-    # 真机点了一整轮 33 秒毫无反应，红点当然还在（当日唯一一处失败）。
+    # 1982×1132 画布标定：标题中心(115,701)，宝石中心(319,709)。
+    # 依据固定偏移定位，不用可变次数文字或亮度随领取改变的宝石作模板。
     _WEEKLY_REWARD_OFFSET = (204, 8)
 
     _NEXT_STATE = {
@@ -787,8 +748,7 @@ class ArenaStateMachine:
         # 默认 ``player`` 与改动前行为一致（先切回交战对手，切不动就打 NPC）。
         # 选 ``npc`` 时反过来：停在交战对手页就点一次「NPC对战」，之后照常选行。
         self.opponent_source = "player"
-        # 本轮打过哪几种：``player`` = 交战对手，``npc`` = NPC 对战。
-        # 结算行要写清是哪一种（用户 2026-11-16 要求）；两种都打过就都写。
+        # 记录本轮已识别的对手来源，汇总区分玩家与 NPC。
         self.battle_kinds: set[str] = set()
         # 每周对战奖励：点过一次就置真，防止主循环重试时重复领取。
         self.weekly_reward_checked = False
@@ -816,21 +776,10 @@ class ArenaStateMachine:
             self._reset_points()
 
     def resume_from(self, state: ArenaState) -> None:
-        """拨到用户停下的那一步，原样接管进度继续往下跑。
-
-        语义是「**保留当前进度**」—— 比如停在对手详情页就继续点挑战，而不是退回列表
-        重选对手。（2026-09-26 之前另有一个 ``reset_after_recovery`` 做「退回列表重开
-        一轮」，随用户「回家就是结束」的拍板一起删除。）
-
-        落在 RESULT / CONFIRMING 时的计数口径：这两页都已经在「这一局打完」之后
-        （RESULT 是结算页、还没点确认；CONFIRMING 是确认之后、段位弹窗那一步）。
-        所以 ``_cycle_pending`` 只在 CONFIRMING 置真 —— 用户手动打完并确认过的这一局
-        算作已完成的一轮，回到列表时 +1，跟本进程自己打完一局的口径完全一致；
-        落在 RESULT 时置假，因为这一次的确认还得由本进程去点，那一轮会照常走完再 +1。
-        两种落点都只 +1 一次，不会重复计数（``commit("confirm-result")`` 之后
-        CONFIRMING 分支会立刻把 pending 清掉）。
-
-        ``resumed_from`` 记下落点，Runner 用它区分「接力落在局内」和「正常从入口开始」。
+        """从已识别状态接力，保留当前业务进度。
+        CONFIRMING 已经过结果确认，置 _cycle_pending；RESULT 尚未确认，
+        由后续确认动作登记。回列表时只计一次。
+        resumed_from 供 Runner 判断是否接管已承诺战斗。
         """
         self.state = state
         self.resumed_from = state
@@ -840,9 +789,7 @@ class ArenaStateMachine:
 
     def _locate(self, screen: np.ndarray, template_name: str) -> Optional[Match]:
         threshold = self._THRESHOLDS.get(template_name, self.templates.threshold)
-        # 与导航层、视觉诊断共用 ``locate_with_fallback``（同一把尺子）：
-        # 原样优先，原样不过阈才用低通补一次。2026-11-01：PC 上对手列表页
-        # 原样只有 0.841（阈 0.88）⇒ 导航认得出、路线认不出，就是因为少走这一步。
+        # 共用定位策略；列表 PC 标定原样0.841低于0.88，须按登记候选补救。
         return locate_with_fallback(
             template_name,
             screen,
@@ -866,7 +813,7 @@ class ArenaStateMachine:
         )
 
     def _on_npc_page(self, screen: np.ndarray) -> bool:
-        """当前是不是停在「NPC交战对手」页签上（缺图时恒 False，行为同旧版）。"""
+        """确认 NPC 交战对手页签；缺少对应模板时返回 False。"""
 
         template = self.templates.npc_title
         if template is None:
@@ -1017,16 +964,9 @@ class ArenaStateMachine:
     def rank_opponents(
         self, screen: np.ndarray, safe: Sequence[int]
     ) -> tuple[list[int], str]:
-        """按「对手偏好」给可挑战的行排序，并给出**能写进日志的依据**。
-
-        返回值第一项是排好序的行号（读不出积分的行被排除），第二项是依据文案。
-
-        偏好只做**排序**，不做否决：
-        - 三行都读得出 ⇒ 按积分高低排，取第一个；
-        - 只读出一部分 ⇒ 在读得出的行里排（读不出的行本轮不参与）；
-        - 一个都读不出 ⇒ 返回空列表，调用方退回原来的随机挑选，并在依据里说明。
-          「读不出就退回随机」是有意的：偏好是择优，不是安全判据；
-          「这一行能不能打」另有三态判据管着，缺一不可。
+        """按积分偏好排序可挑战行，并返回可记录的依据。
+        有读数时仅排序可读行；全无读数返回空列表，调用方随机挑选。
+        偏好不是安全判据，候选仍须满足挑战资格。
         """
         if (
             self.opponent_preference == "none"
@@ -1165,13 +1105,9 @@ class ArenaStateMachine:
             # 来源仍在 = 旗帜购买弹窗未关闭；此时不可重复执行不可逆的购买。
             return self._ticket_popup_visible(screen)
         if action.name == "purchase-friendship-ticket":
-            # ⚠️ 来源仍在 = 购买事务未完成，不是「no_ticket + 报价 + 按钮」三者齐备。
-            # 2026-11-26 二次验收：PC 真机帧 `ticket_purchase_popup_pc_live_20261101`
-            # 上标题/取消/报价均 1.0，但 no_ticket=None —— 旧判据因此误判来源已退出，
-            # `action_target_state` 把弹窗后的队伍页(battle_start=0.9379)当购买回执，
-            # 下一轮再次发购买动作，12 帧内点 3 次。改用弹窗双锚点任一命中即挡：
-            # 这里只用来自堵「不要重复提交」，方向安全；点「取消」仍走双锚点同时命中的
-            # 严判据（见 _purchase_popup_visible），不会因放宽来源而误关别的弹窗。
+            # 购买提交后，标题或取消任一仍在即保留来源，防止重复提交。
+            # PC 样本标题/取消/报价均1.0、no_ticket缺失，底层开战分0.9379。
+            # 关闭弹窗仍使用专有双锚点，不以此宽来源判据授权取消。
             popup_evidence = self._visible(screen, "purchase_title") or self._visible(
                 screen, "purchase_cancel"
             )
@@ -1282,14 +1218,9 @@ class ArenaStateMachine:
         )
 
     def _claimable_weekly_reward(self, screen: np.ndarray) -> Optional[tuple[int, int]]:
-        """每周对战奖励是否可领；可领就返回**该点的点击坐标**。
-
-        判据两维：标题命中（页面定位，三帧都是 1.0000）+ 红点在（唯一能证伪的维度）。
-        ⚠️ 宝石图案本身不能当判据 —— 可领时是亮蓝、领完变暗，两态分数差得远；
-        而 11-17 拿来顶替的 `(1/3)` 次数文字既是会变的内容、又把点击点带到宝石左侧
-        74 像素的空白上（2026-11-18 真机原地点了 33 秒）。所以点击点改由标题锚点 +
-        固定偏移给出，偏移见 ``_WEEKLY_REWARD_OFFSET``（标题中心 (115,701) → 宝石中心
-        (319,709)，实测点下去 3.5 秒红点清零）。
+        """标题与红点均成立时返回奖励点击位置。
+        三帧标题均1.0000；标题中心(115,701)加偏移至宝石中心(319,709)。
+        标定点击后3.5秒红点清零；不可用可变次数文字定位。
         """
         if self.weekly_reward_checked:
             return None
@@ -1395,9 +1326,7 @@ class ArenaStateMachine:
         controls = observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring。
-        # 本处原先与 tower / expedition 是同一份复制粘贴的旧写法，
-        # 2026-10-09 一并收口成共享实现。
+        # 共享 resolve_auto_state 合并布局强证据与图标弱证据。
         resolved = resolve_auto_state(controls, auto_match is not None)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
@@ -1601,15 +1530,8 @@ class ArenaStateMachine:
                     reason="每周对战奖励红点仍在，先领取再选对手",
                 )
 
-        # 「交战对手」与「NPC对战」是同一页的两个页签，后面的选行 / 挑战 / 队伍选择 /
-        # 结算完全一样（2026-11-16 实机逐帧核对：选中后两颗判据分数逐位相同）。
-        # 所以这里只做一件事：**把页签对齐到用户选的那一个**，一轮只点一次。
-        #   * 选玩家对战（默认）：停在 NPC 页就点回交战对手；该页签变灰点不动时
-        #     画面仍是 NPC 页 ⇒ 直接按 NPC 页打，即改动前的兜底口径；
-        #   * 选 NPC 对战：停在交战对手页就点「NPC对战」切过去。
-        # 只在对手列表页对齐页签。队伍选择 / 对手详情页上「不在 NPC 页」恒成立，
-        # 不加这层判断会在已经选完对手之后又去点右菜单，把正在走的转场点乱
-        # （2026-11-21 实跑：选完对手进队伍选择后仍点「NPC对战」，转场超时）。
+        # 仅在列表状态对齐页签，每轮尝试一次。
+        # 切回玩家页若仍停 NPC，则按 NPC 兜底；不在详情或队伍页切页签。
         if self.state is ArenaState.LIST:
             wants_npc = self.opponent_source == "npc"
             on_npc = self._on_npc_page(screen)
@@ -1756,30 +1678,11 @@ def detect_resume_state(
     machine: "ArenaStateMachine",
     screen: np.ndarray,
 ) -> Optional[tuple[ArenaState, str]]:
-    """判断启动前用户把游戏停在了竞技场的哪一步，用于「接着往下跑」。
-
-    返回 `(状态, 中文页面名)`；识别不到返回 None，调用方回退到原来的
-    「回大厅 → 按路线导航」（失败关闭，行为与加这个功能之前一致）。
-
-    竞技场一环共六步（列表 → 详情 → 队伍 → 战斗 → 结果 → 确认中），这里认其中五步，
-    顺序即优先级：对手详情 → 队伍选择（准备战斗）→ 对手列表 → 战斗结果 → 结果确认中。
-    剩下的「战斗中」不在这个函数里认，由 `detect_resume_point` 用
-    `battle_scene_visible` 兜住（见下）。
-
-    **故意不认的两种画面**（认错的代价大于收益）：
-    - **局内**：实测 4 张局内实时帧只有 1 张能靠 `auto_off` 认出 battle
-      （技能动画 `battle_skill_animation_live_20260825`、角色阵亡
-      `battle_auto_dead_*_live_20260814`、卡住 `battle_manual_stuck_live_20260814` 三张都认不出）。
-      而认错的代价是在战斗里按 Back 回大厅 —— 正是「已承诺战斗」要禁止的事。
-      局内交给 `detect_resume_point` 用 `battle_scene_visible` 兜住，不走这里。
-    - **买票弹窗压住的队伍页**：`battle_start` 仍然可见（实测 0.9996），会被误判成 team，
-      接力过去就直接点到弹窗上，故用 `no_ticket` 显式排除。
-
-    后两步（结果页 / 段位弹窗）**与前三页锚点互斥**，所以追加在循环后面不会互相遮蔽：
-    实测结果页上 list_ready=0.2722、challenge=0.2624、battle_start=0.2302（阈值 0.88/0.90），
-    段位弹窗上 list_ready=0.6425、challenge=0.6857（同样在阈值下）。
-    这两步之间也互斥：结果页 confirm=1.0000 而晋级箭头完全不可见，
-    段位弹窗上箭头=0.9993 而 confirm=0.1484。顺序按流程先后排（结果页在前）。
+    """识别竞技场可接力业务页，返回状态及中文页名，未知返回 None。
+    排除买票弹窗覆盖的队伍页（底层开战模板仍可达0.9996）。
+    结果页须有竞技场专有证据，确认中须有段位箭头及确认锚点。
+    标定结果页 list/challenge/start 为0.2722/0.2624/0.2302；
+    段位页 list/challenge 为0.6425/0.6857。局内由 detect_resume_point 另判。
     """
     if machine.templates.shared_only and machine._ticket_popup_visible(screen):
         return None
@@ -1831,30 +1734,11 @@ def detect_resume_point(
     *,
     observed_page: Optional[str] = None,
 ) -> Optional[ResumePoint]:
-    """竞技场开局接力：认出用户停在竞技场一环里的哪一页。
-
-    ``observed_page`` 传导航器的页面名（``Epic7Navigator.observe().name``）。
-    竞技场状态机只认对战那几步，**模式选择页只有导航器认得出来**，所以要多带一个信息。
-
-    优先级 = 「还没做任何不可逆动作」在前、「已经在打」在后：
-    模式选择 → 对手详情 → 准备战斗 → 对手列表 → 战斗结果 → 结果确认中 → 战斗中。
-
-    **战斗结果 / 结果确认中这两页曾经不可接力，2026-09-16 补齐**：
-
-    - **战斗结果**卡在「没有排他证据」：识别它的 ``confirm`` 锚点是**和远征结果页共用**的
-      （实测远征 ``result.png`` 也拿 0.9448，高过 0.90 阈值）。现在加了两个竞技场专有内容
-      锚点（``result_rating``=「积分」面板标题，胜负都在；``result_victory``=「VICTORY」横幅），
-      在 ``arena.result_arena`` 页里与 ``confirm`` 组成合取判据。
-    - **结果确认中**其实是段位提升弹窗，`find_rank_promotion_confirm` 早就认得出
-      （双锚点实测 0.9993 / 1.0000），此前只是没接进接力链。
-
-    **局内**用 ``battle_scene_visible`` 认（实测 197 张夹具命中 20 张：19 张是真局内，
-    含主线/远征/重复刷图；1 张误报 ``epic7_repeat/replay.png`` —— 战后结算页走兜底分支被判成
-    局内。重复刷图已用「重开页先于局内」的判据顺序自行解决，见 `repeat.py`）。注意这个判据分不出
-    「这是哪条路线的战斗」—— 停在别的路线战斗里启动竞技场，也会先把这一局监督完
-    **再原地接着往下走**（2026-09-26 之前是「监督完再回大厅重新导航」，那条恢复通道
-    已随用户「回家就是结束」的拍板整段删除）；这比老流程好：老流程在局内会一直卡在
-    「未知画面等待唤醒」直到返回大厅预算耗尽，然后退出码 1。
+    """开局接力按模式选择、已识别业务页、通用战斗布局的顺序判断。
+    模式选择使用导航页面名。竞技场结果须有专有证据，远征共用 confirm
+    可达0.9448，不能单独作为接力依据。
+    通用战斗布局无法区分路线：197张标定帧中20张命中（19张局内、
+    1张重复刷图重开页）；接管后由战斗监督处理，不重新导航。
     """
     if machine.templates.shared_only and machine._ticket_popup_visible(screen):
         return None
@@ -1870,19 +1754,8 @@ def detect_resume_point(
 
 
 class ArenaRunner(TransactionalRunnerBase):
-    """竞技场 Runner。
-
-    ⚠️ 2026-09-26 起它是 ``TransactionalRunnerBase`` 的子类，但**保留自己的
-    ``run()``** —— 这是评估后的取舍，不是漏改：
-
-    与远征共享的是**机制**（转场的两帧验收 + 四次重试、失败诊断证据包、
-    战斗看护移交、收尾回首页骨架、逐帧存图）。**循环策略不共享**，因为两边
-    真的不一样，硬合要把基类变成一张十几个开关的配置表：
-    竞技场有「开局接手一局已经在打的战斗」「每轮重置未知画面唤醒器」
-    「两个动作走自家验收（开始战斗直接交看护 / 刷新对手等含安全对手的列表）」
-    「买票前拦停 + 买完记账」「干跑是真点一下」「票耗尽自成一类异常」这些做法，
-    远征一条都没有；反过来远征「每一步都判状态超时」的兜底竞技场也没有。
-    ⇒ 在这里，「抽公共基类」的含义是**只抽掉逐字相同的部分**。
+    """竞技场执行器，共享事务转场、诊断、战斗监督和收尾机制。
+    自有 run 负责接力、逐轮唤醒、刷新对手、买票账本及自然终点。
     """
 
     _MODE_LABEL = "竞技场"
@@ -1900,10 +1773,8 @@ class ArenaRunner(TransactionalRunnerBase):
     # frame where the next screen has not rendered yet.
     _SETTLE_SECONDS = 1.5
 
-    # 刷新一批的实测耗时（点刷新 → 确认框 → 新一批翻牌落定 → 判定）。
-    # 2026-12-07 23:02 实跑六批各 16 秒（等落定要多两帧，比改前 10 秒/批贵），
-    # 这里取 1.25 倍余量留慢帧。⚠️ 旧值 15 秒配 6 批只有 95 秒窗口、实跑用了
-    # 96 秒，是侥幸没撞线 —— 别再往下调。
+    # 刷新批次标定约16秒（六批共96秒），按1.25倍余量取20秒，
+    # 含确认框、翻牌稳定及名单判定。
     _REFRESH_BATCH_SECONDS = 20.0
     # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
     _REFRESH_LEAD_SECONDS = 5.0
@@ -2017,13 +1888,8 @@ class ArenaRunner(TransactionalRunnerBase):
         def filter_opponents(
             screen: np.ndarray, safe: Sequence[int]
         ) -> Sequence[int]:
-            """把可挑战的行按「优先名单组 → 普通组」排序，组内再按积分偏好。
-
-            ⚠️ **优先名单是偏好，不是门槛**（用户 2026-11-15 纠正）：没有命中优先名单
-            的行不是出局，只是排到后面。真正出局的是命中避战名单的行，以及两份名单
-            都命中且按避战处理的那些（不比命中数量，见 ``judge_row``）。
-
-            返回的是**有序列表**，行数可能少于入参（被否掉的那些）。
+            """排除避战候选后，优先名单组在前，普通组在后，组内按积分偏好。
+            优先名单不是准入门槛；两名单同时命中按避战处理。
             """
             # 玩家偏好只应用于玩家对战；显式 NPC、自动切换后的 NPC 页和切回玩家
             # 失败的那轮都按原顺序挑人，不把英雄名单套到 NPC 固定阵容上。
@@ -2174,21 +2040,10 @@ class ArenaRunner(TransactionalRunnerBase):
         )
 
     def _dismiss_purchase_popup(self) -> bool:
-        """票耗尽时人停在「购买旗帜」弹窗里 —— 先点「取消」退回对手列表。
-
-        **为什么要这一步**（2026-09-25 定，见 docs/maintenance/route_finish_points.md 注①）：
-        路线终点必须落在**非浮层页**上，回家流程才能安全起手（浮层里右上角那颗蓝色
-        四格是灰的、点不动，但模板匹配照样认得，回家流程会去点它）。
-        实机日志证明票耗尽时画面正是这颗弹窗（现场帧
-        ``runtime_diagnostics/epic7_arena/20260925_081722_997139_ticket_exhausted.png``）。
-
-        **判据是双锚点**（``purchase_title`` + ``purchase_cancel``）：
-        单靠「取消」两个字会串门 —— 实测迷宫的「购买确认」「放弃确认」都能命中
-        （0.9757 / 0.9758），它们**不该**被这里点掉。
-
-        返回 True 表示「确实关掉了」（弹窗在、点了、画面已离开弹窗）；
-        False 表示「本来就没弹窗」或「认不出 / 点了没反应」。
-        普通失败交给上层记日志；已确认全局弹窗但无关闭点时停止收尾，保留现场。
+        """票耗尽时确认购买弹窗并尝试取消，避免在浮层上启动回大厅。
+        标题与取消必须同时命中；迷宫其他取消按钮可达0.9757/0.9758。
+        True 表示确认已关闭；False 表示不存在或未确认关闭。
+        已确认全局弹窗但缺关闭点时停止收尾并保留现场。
         """
         try:
             screen = self.runtime.capture()
@@ -2257,23 +2112,8 @@ class ArenaRunner(TransactionalRunnerBase):
         return _confirmed_purchase_cancel(screen, templates)
 
     def _close_out(self) -> None:
-        """收尾回首页 —— 比基类多一步前置动作（关购买弹窗），其余交给基类。
-
-        ⚠️ 与基类的关系（2026-09-26）：正文（读哪个钩子、什么时候调、失败怎么办）
-        **全在** ``TransactionalRunnerBase._close_out`` 里，这里只加前置动作、
-        不重写一遍 —— 重写就会有两份，迟早各改各的。
-        
-        ⚠️ 两类退出**刻意不接**：``ManualStop``（用户喊停）与异常（跑到一半挂了，
-        硬按 Back 有丢局风险）—— 两者都在 ``run()`` 里直接 raise，走不到这里。
-
-        ⚠️ **接力开局照样收尾**：人停在半路被接力接管、补完这一局之后，本进程的
-        任务已经做完了，按用户 2026-09-25 的诉求就该回首页（后面要串下一个任务）。
-        「接力只补一局、不擅自回家」听起来更保守，但那样接力启动会留下**唯一一个
-        做完不回首页**的口子，串任务时正好卡在那儿。
-
-        ⚠️ **先把「购买旗帜」弹窗关掉**（``_dismiss_purchase_popup``）：
-        票耗尽那条路是停在弹窗里的，不关掉的话终点就落在浮层上，回家流程会撞灰按钮。
-        放在这里而不是各个调用点，是为了让**所有**收尾出口都统一经过这一步。
+        """正常收尾先取消仍在的购买旗帜弹窗，再委托基类回大厅。
+        接力结束同样执行；手动停止及异常不走此正常出口。
         """
         self._dismiss_purchase_popup()
         super()._close_out()
@@ -2311,12 +2151,7 @@ class ArenaRunner(TransactionalRunnerBase):
             self._save_unknown_outcome(cycle=cycle, screen=screen)
 
     def _save_unknown_outcome(self, *, cycle: int, screen) -> None:
-        """认不出胜负时留证：三个锚点的真实分数 + 当帧（用户 2026-11-16 追问「未知」）。
-
-        以前只记一个「未知」就过去了，事后谁也说不清它当时看到的到底是什么画面。
-        现在把分数写进日志、把整帧存成诊断，下一次遇到能直接定性（横幅没淡入 /
-        结算页换了皮 / 根本不是结算页）。
-        """
+        """胜负未知时记录三个锚点实测分数及诊断帧。"""
 
         scores = self.machine.outcome_scores(screen)
         detail = " ".join(f"{name}={value:.4f}" for name, value in scores.items())
@@ -2328,12 +2163,7 @@ class ArenaRunner(TransactionalRunnerBase):
             pass
 
     def outcome_summary(self) -> str:
-        """给通知与控制台用的一行战绩：``玩家对战 · 胜 2 / 负 1``。
-
-        用户 2026-11-16 要求结算时说明打的是玩家还是 NPC：竞技场两个页签的对手
-        来源完全不同（结算日「交战对手」会变灰，那几场只能打 NPC）。不知道就
-        **不写**这一段（局内接力进来的那一局不知道是从哪个页签开的），不猜。
-        """
+        """汇总已确认对手来源及胜负；接力来源未知时不猜测。"""
         parts = [
             f"{OUTCOME_LABELS[outcome]} {self.outcome_tally[outcome]}"
             for outcome in (ArenaOutcome.WIN, ArenaOutcome.LOSE)
@@ -2353,10 +2183,7 @@ class ArenaRunner(TransactionalRunnerBase):
             text = f"{label} · {text}"
         return text
 
-    # ``_save_failure_diagnostic`` 不再自己实现：基类那份是**本族口径**（收 label、
-    # 自己落盘、没配诊断目录就返回 ``"not-configured"``）。刻意没有像
-    # ``ModeRunnerBase`` 那一支那样改成「收已存好的路径」—— 两条路线都只需要一个
-    # 入口，多一种签名就多一个能把路径当标签用错的口子（2026-09-26 抽取时定的）。
+    # 诊断保存沿用事务基类的 label 参数及未配置返回值。
 
     def _resume_into_committed_battle(self) -> None:
         """接力直接落在局内：这一局不是本进程点开的，但已经打起来了。
@@ -2445,9 +2272,7 @@ class ArenaRunner(TransactionalRunnerBase):
                         continue
                 timeout = self._TIMEOUT_SECONDS[self.machine.state]
                 if self.now() - state_started >= timeout:
-                    # 认不出这一页、等到超时 ⇒ **结束这一轮**（回家由 main 收尾）。
-                    # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
-                    # 用户拍板「回家就是结束，不可能再回来」。
+                    # 未知画面超时结束本轮；异常收尾交主入口处理。
                     diagnostic = self._save_failure_diagnostic(
                         f"timeout_{self.machine.state.value}",
                         screen,
@@ -2505,14 +2330,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 try:
                     safe = self._wait_until_safe_list(action)
                 except ResourceExhausted as error:
-                    # ⚠️ 空态必须在这里收口。NoEligibleOpponent / FreeRefreshCooling
-                    # 是 ResourceExhausted 的子类，也就是 RuntimeError 的孙类；放任
-                    # 它冒到 main._run_route 会掉进 ``except BaseException`` ⇒ 记失败、
-                    # 按「异常收尾」回大厅、退出码 1。2026-12-07 17:28:43 的日志就是
-                    # 这样把「今天名单条件下没对手」写成了
-                    # ``原异常类型=NoEligibleOpponent`` 的失败。
-                    # 基类主循环（runner_base.ModeRunnerBase.run）早就把这一类收成
-                    # 正常收工；竞技场自带 run()，必须自己收一次。
+                    # 无合适对手或免费刷新冷却属于资源/自然终点，
+                    # 自有循环须登记结论并走正常收尾，不冒充运行异常。
                     self.resource_exhausted = True
                     self.natural_end = bool(getattr(error, "natural_end", False))
                     self.resource_reason = str(error) or getattr(error, "stop_label", "")
@@ -2588,28 +2407,13 @@ class ArenaRunner(TransactionalRunnerBase):
         self._close_out()
         return self.machine.completed_cycles
 
-    # ``_execute_transition`` 与 ``_save_frame`` 不再自己实现 —— 基类那两份就是本族
-    # 口径（目标页连续两帧才 commit、源页还在最多重试 4 次、失败诊断落盘、逐帧存图）。
-    # 竞技场的差异全部通过钩子注入，注入点见本类上半部分的「基类钩子」一节。
-    # 删除前逐条对过：重构后竞技场在转场这一段的行为与 2026-09-26 之前**逐字一致**
-    # （含日志文案），只有两处刻意保留的小差异，理由都写在钩子那边。
+    # 转场与逐帧保存沿用事务基类；竞技场特有机制通过钩子实现。
 
     def _wait_until_weekly_reward_claimed(self, action: Action) -> bool:
-        """等待「每周对战奖励」红点消失（同页状态变化，不是转场）。
-
-        判据只用红点：宝石本体领取后仍以 0.9137 命中，次数文字 `(1/3)→(2/3)`
-        也是会变的内容，都不许当固定模板。这里要求「仍在列表页 + 红点像素低于阈值」
-        连续两帧成立，避免领取动画中间那一帧误判成功。
-
-        ⚠️ 红点为 0 还可能是**画面被压暗**（2026-11-18 断网遮罩误判未领取为已领）：
-        整屏遮罩把红点 HSV 的 V 压到阈值下，红点与「已领完」字面同值，而列表页
-        `TM_CCOEFF_NORMED` 对均匀压暗不敏感照样成立。因此加一项页内参考 —— 同一行
-        「每周对战奖励」标题的白字像素：正常列表 131/161px，压暗与断网遮罩都是 0px。
-        红点读 0 但标题白字不在 ⇒ 判「画面被遮挡」，只等不记已领，不重试点击；
-        遮罩由全局守卫清障，清掉后重看红点。不动红点阈值，也不依赖守卫认得出遮罩。
-
-        点击后不重试：这是即时领取，没有确认弹窗；连点第二下可能落到奖励图标
-        淡出后的空白区域。超时就保存诊断并安全停止，由人工看帧修判据。
+        """等待每周对战奖励标记消失且页面可读，连续两帧成立才确认。
+        宝石领取后仍可达0.9137；红点为零可能是遮罩压暗。
+        标题白字正常131/161px，压暗为0px；同时排除断网遮罩。
+        画面不可读只等待，点击后不重发；超时留证停止。
         """
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
@@ -2657,13 +2461,7 @@ class ArenaRunner(TransactionalRunnerBase):
         return False
 
     def _refresh_window_seconds(self) -> float:
-        """刷新等待器的总窗口：按**批数**推导，不写固定总时限。
-
-        ⚠️ 别再改成 ``min(180, _TIMEOUT_SECONDS[LIST])`` 那种写法：那个 40 秒是
-        「列表页认不出」的超时，语义不同（改了会连带把认不出等待从 40 秒拉到
-        95 秒）；而「刷新还要再刷几批」是业务量，只能由批数决定。2026-12-07
-        22:15:37 那次报错就是窗口只装下 4 批、第 5 批还没开始就到点收手。
-        """
+        """按刷新批数计算总时间预算，与列表页无进展超时独立。"""
         batches = (
             1 + self.max_gold_refreshes
             if self.refresh_mode == "gold"
@@ -2672,28 +2470,11 @@ class ArenaRunner(TransactionalRunnerBase):
         return self._REFRESH_LEAD_SECONDS + batches * self._REFRESH_BATCH_SECONDS
 
     def _wait_until_safe_list(self, action: Action | None = None) -> bool:
-        """等「含安全对手的对手列表」，批次用尽按业务空态抛出。
+        """等待稳定的新批次，直到有安全对手或批次预算用尽。
 
-        ## 为什么要等画面落定之后再判，而不是每帧都判
-
-        刷新一批的过程是「点刷新 → 金币/免费确认 → 新一批三行对手翻牌落定」。
-        翻牌过程中的帧里英雄立绘还没画完，而 ``judge_row`` 的口径是「认不出的
-        头像不计入任何一边」⇒ 少认出一个避战英雄，这一行就从「出局」变成
-        「普通组」，**名单判据被静默放宽**。2026-12-07 22:15:01、22:15:33 两次
-        都是刷新后三秒内的动画帧读出一行「可用」，下一帧又全否。
-
-        所以这里只认画面已经落定的帧（连续两帧没有可辨认的变化），并且
-        **每一批只下一个结论**：安全 / 不合格 / 业务空态。这样「安全」与「不合格」
-        天然互斥，不会出现同一帧既给成功计数加一、又给失败计数加一。
-
-        `docs/TRANSITION_CONTRACTS.md`「点击后的观测决策」要求「来源已离开、
-        目标未稳定 ⇒ 只等待」，落地形态就是下面的 ``settled`` 门槛。
-
-        ## 时间预算按批数推导
-
-        窗口必须装得下「批数 × 单批耗时」。2026-12-07 22:15:37 那次报错就是
-        窗口写死 40 秒、只装下 4 批（第 5 批还没开始就到点收手），而现场帧是
-        一张完全正常的对手列表。见 ``_REFRESH_BATCH_SECONDS``。
+        翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
+        连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
+        刷新总窗口按批数推导，列表无进展超时独立。
         """
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
@@ -2845,8 +2626,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.refresh_mode == "gold"
                 and self.machine.gold_refresh_count >= self.max_gold_refreshes
             ):
-                # 金币已经花满：不再点最后一次去「试探是不是免费」（用户 2026-12-07
-                # 拍板）。免费冷却是分钟量级，试探收益约等于零，代价是在金币框上收工。
+                # 金币刷新额度耗尽即停止，不额外试探免费刷新。
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"金币刷新={self.machine.gold_refresh_count}/"

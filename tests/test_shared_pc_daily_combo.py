@@ -233,8 +233,8 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     assert exit_code == 0
     output = capfd.readouterr().out
     assert "成就领取 ✓ / 圣域收菜 ✓" in output
-    assert "领取成就奖励 1 次" in output
-    assert "三行产出与照料均已处理" in output
+    assert "成就领取决策 1 次" in output
+    assert "精灵之森未识别到可领产出；照料未见可用态" in output
     assert "支线刷新倒计时：剩余 11 天 51 分" in output
     assert countdown_inputs == 3
     assert "back" in actions

@@ -445,8 +445,7 @@ class ArenaRunnerTests(unittest.TestCase):
         with self.assertRaises(NoEligibleOpponent):
             runner._wait_until_safe_list(action)
         self.assertEqual(2, machine.gold_refresh_count)
-        # 金币花满后不再点最后一次去试探免费（用户 2026-12-07 拍板）：
-        # 首批由调用方点，这里只点 1 次（开第 2 批），第 3 批不再刷。
+        # 金币预算耗尽后不再试探免费刷新；调用方已发首批，这里仅开第二批。
         self.assertEqual(
             [action.point],
             [c for c in clicks if c == action.point],
@@ -803,7 +802,7 @@ class NpcTabTests(unittest.TestCase):
         action = machine.next_action(fixture("npc_list"))
 
         self.assertEqual("switch-to-challenge-tab", action.name)
-        # 右菜单「交战对手」页签的落点（2026-11-16 实测 1661,228）。
+        # 交战对手页签实测落点 (1661,228)。
         self.assertEqual((1661, 228), action.point)
         # 目标仍写列表：NPC 页也满足这条判据 ⇒ 点不动时转场照样成立，不报超时。
         self.assertEqual((ArenaState.LIST,), action.target_states)
@@ -833,7 +832,7 @@ class NpcTabTests(unittest.TestCase):
         )
 
     def test_the_machine_records_which_tab_the_round_came_from(self):
-        """结算行要写清打的是玩家还是 NPC（用户 2026-11-16 要求）。"""
+        """结算应保留玩家或 NPC 对战类别。"""
         npc_machine = _npc_machine()
         npc_machine.next_action(fixture("npc_list"))          # 先试切页签
         npc_machine.next_action(fixture("npc_list"))          # 切不过去 ⇒ 按 NPC 页选行
@@ -869,7 +868,7 @@ class NpcTabTests(unittest.TestCase):
         action = machine.next_action(fixture("list"))
 
         self.assertEqual("switch-to-npc-tab", action.name)
-        # 右菜单「NPC对战」页签的落点（2026-11-21 从 npc_list.png 实测 1661,378）。
+        # npc_list.png 标定 NPC 页签落点 (1661,378)。
         self.assertEqual((1661, 378), action.point)
         self.assertEqual((ArenaState.LIST,), action.target_states)
 
@@ -931,7 +930,7 @@ class NpcTabTests(unittest.TestCase):
                 self.assertFalse(machine._player_preferences_active(fixture(frame)))
 
     def test_missing_template_keeps_the_old_behaviour(self):
-        """没采到 NPC 标题图时恒当「不在 NPC 页」，行为与旧版一致。"""
+        """缺少 NPC 标题模板时不确认 NPC 页身份。"""
         templates = build_templates(TEMPLATES)
         without = replace(templates, npc_title=None)
         machine = ArenaStateMachine(without)

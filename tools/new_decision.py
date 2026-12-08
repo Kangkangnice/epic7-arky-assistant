@@ -5,14 +5,8 @@
     python -m auto_game_unified.tools.new_decision --title "手法类文档一个主题只许一份" --slug one-guide-per-topic
     python -m auto_game_unified.tools.new_decision --title "PC 滑动必须抢前台"          # slug 省略时用 --title 里的英文词
 
-为什么需要它
-------------
-2026-11-08 两个 agent 并行开发，各自「接着往后排」写决策记录，**都写成了 0006**，
-门禁当场报重复。这不是谁粗心 —— 没有占号动作时，撞号是必然的。
-
-所以本工具的关键不是「算下一个号」，而是**原子占位**：用 ``open(path, "x")``
-（``O_CREAT | O_EXCL``）创建文件，同一瞬间只有一个人能成功；失败就 +1 重试。
-两个 agent 同时跑，拿到的也是两个不同的号。
+使用 ``open(path, "x")``（``O_CREAT | O_EXCL``）原子创建文件，
+发生文件冲突时递增编号重试。并行创建必须遵守独占分配契约。
 
 它只建骨架，不写内容 —— 内容得人（或 agent）想清楚。
 """

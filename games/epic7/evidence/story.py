@@ -14,7 +14,7 @@ STORY_SKIP_REGION = (1700, 0, 240, 200)
 STORY_SKIP_CONFIRM_REGION = (850, 600, 600, 300)
 BATTLE_GUIDE_TITLE_REGION = (780, 250, 420, 180)
 BATTLE_GUIDE_DONT_SHOW_REGION = (1080, 760, 420, 190)
-# 队伍准备页「配队」三件套（2026-11-22，用户实跑口径）：
+# 队伍准备页的配队三锚点：
 #   team_manage      左下角「管理队伍」，进编队的入口
 #   team_list_plus   右侧英雄列表**最顶端**的蓝底黄十字，点它才进入「可放置」状态
 #   team_slot_plus   空位上的紫底黄十字，点它把当前选中的英雄放上去
@@ -124,15 +124,8 @@ TITLE_LITERALS = {
     "stamina_popup": "行动力不足",
 }
 
-# 文字类锚点 → 允许 PC 近失后走公共低通 + 近原生尺度兜底（2026-12-06 补齐）。
-#
-# 这八颗在 12-05 把「文字类自动兜底」改成显式登记时整条路线被漏掉：同一批迁移里
-# 其他路线都写了名单，story 一个都没写，等于 PC 上只剩原样判据。后果是 12-06 主线
-# 在「队伍准备」页 0.757（阈 0.80）就整页失识——同样一帧走兜底是 0.891。
-#
-# 分类：页面标题（battle_guide_title）／按钮文字（start_mission、start_mission_updated、
-# skip_confirm、stamina_confirm）／弹窗与提示标题（battle_guide_dont_show、
-# complete、stamina_popup）。图标与队伍三件套等非文字锚点不在此列。
+# PC 文字类锚点使用公共低通与近原生尺度补救；队伍准备按钮原样0.757，补救0.891。
+# 仅明确登记的标题与按钮文字可走此路径；图标及配队状态证据不在此列。
 _TEXT_FALLBACK_ATOMS = frozenset({
     "battle_guide_title",
     "battle_guide_dont_show",

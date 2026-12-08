@@ -143,20 +143,29 @@ SUPPORT_PEAK_MIN_GAP = 60
 # 「已经被判定吃不下的行」的纵向匹配容差：新挑到的按钮中心离它这么近就视为同一行。
 SUPPORT_ROW_SKIP_TOLERANCE = 40
 
-# ---- 「有没有漏行」的探针（2026-12-08）--------------------------------------
+# ---- 「漏行」是怎么修的（2026-12-08，第二版）----------------------------------
 #
-# 缺陷：这一页每行的按钮本来是**逐行认出来再点的**，认几行就点几行。所以只要某一行
-# 的按钮没过阈，那一行就被当作「这行没有可支援的」，**漏支援且无人知晓** ——
-# 变量行数的列表（有多少团员请求就有多少行）没法用固定行数当判据。
+# 缺陷：这一页每行的按钮本来是**逐行按像素分认出来再点的**，认几行就点几行。某一行
+# 的按钮没过阈，那一行就被当成「这行没有可支援的」，**漏支援且无人知晓** ——
+# 变量行数的列表没法用固定行数对账（同页还有「本人」灰按钮与「已满」勾，本就不该点）。
 #
-# 探针的作用只有一个：**发现**。在按钮列再扫一遍低门槛，凡是没过阈、又和已过阈行
-# 不在同一行的位置，都算「像按钮但没认出来」，写进日志与动作理由，供人工核对。
+# 为什么不能靠"报一声"收工：报一声只是把问题挪到人眼，机器人该点还是没点。
 #
-# ⚠️ 探针**绝不参与决策**：它不点击、不放宽过阈行，也不中止路线。原因是同一页上
-# 还有两类别颗按钮：「本人」是灰按钮、「已满」是灰勾，它们和绿色「支援1个」是不同
-# 控件；一旦某台机器上灰度差异把它们推进可疑带，直接停止会把整条路线卡死，
-# 代价（整天不支援任何人）远大于漏支援一行。取舍：出声优先，停留给「整页认不出」。
-SUPPORT_PROBE_THRESHOLD = 0.55
+# 修法：**行身份改由文字判定，像素只负责给位置**。
+#   ① 像素按低门槛（0.55）找「可能有按钮」的位置 —— 这一步容忍尺寸/渲染差异；
+#   ② 对每个位置读出按钮上的字：读出「支援1个」就是可支援行（即使像素没过 0.80
+#      也照样点）；读出别的东西（「本人」、持有数）就不是这一行，静默跳过；
+#      读不出 ⇒ 身份未知，不点，写进日志与动作理由供人工核对。
+# 实测（同一帧同一行，2026-12-08）：把按钮缩到 0.90 时像素分从 0.928 掉到 0.569
+# （连近失带都出局），而文字仍读出「支援1个」；模糊 σ=2.0 时像素 0.803、文字正常。
+# 文字标定的门槛沿用项目既有 OCR 口径 0.62（``find_exact_text`` 同值）。
+SUPPORT_CANDIDATE_PROBE = 0.55
+SUPPORT_ROW_LABEL = "支援1个"
+SUPPORT_LABEL_MIN_SCORE = 0.62
+# 明确的「不是支援行」：本人行写「本人」，已满行旁边写「持有：N」。
+# ⚠️ 只有**读成这几种已知非支援标签**才静默跳过；读成别的字（如「支覆1个」这类
+# 误读）一律算身份未确认 —— 否则一次误读就会把真按钮静默漏掉，正是要修的这个病。
+SUPPORT_NON_ROW_LABELS = ("本人", "持有", "已满")
 
 # ---- 「请求支援」今天已经用过 ⇒ 按钮变灰（2026-09-25 用户实跑撞上）----
 #
@@ -418,6 +427,13 @@ class KnightsDonationStateMachine:
         # 整体移位 —— 这两种情况一发生，旧的 y 就指到**别人**头上了，必须清空
         # （见 ``_at_reward_popup`` 与 `_at_resource_support` 的第 3 步）。
         self.skipped_rows: set[int] = set()
+        # 按钮上那行字的读数缓存（键是行的绝对 y；空串表示「读不出」）。
+        # 同一行会被逐帧重判，读字很贵，读过就记住；列表一滚动/一重排就清空。
+        self._support_label_cache: dict[int, str] = {}
+        # 本次判帧里「像支援按钮但读不出身份」的位置，供动作理由报出去。
+        self._support_unlabelled: list[Match] = []
+        # 本次判帧里「像素没过阈、但文字确认是「支援1个」」被救回来的行。
+        self._support_rescued: list[Match] = []
         # 本轮已经点下去、还在等结果的支援（按钮中心的 y）。它表达的是
         # 「这一下到底生效没有」的待结算状态，画面里看不出来。
         self.pending_support_y: Optional[int] = None
@@ -589,6 +605,14 @@ class KnightsDonationStateMachine:
         """整列里**所有**绿色「支援1个」按钮，按分数从高到低。
 
         为什么不能只取最高分那个：一屏可能有多个一模一样的按钮，而业务要逐个点过去。
+
+        分两段取证，缺一不可：
+
+        * **像素给位置**：先按锚点阈值找（这一段的判定与从前一字不差）；不够时再按
+          低门槛找候选，容忍尺寸与渲染差异。
+        * **文字给身份**：低门槛捞出来的位置必须读出「支援1个」才算这一行。读成别的
+          （「本人」、持有数）⇒ 静默跳过；读不出 ⇒ 身份未知，不点，留给
+          ``_support_unlabelled_note`` 报出去。这样「漏行」要么被救回、要么被看见。
         """
         atom = self.templates.evidence.atom("support_one_button")
         scan = scan_repeated_templates(
@@ -614,37 +638,77 @@ class KnightsDonationStateMachine:
             )
             if scan.rejection is not None:
                 raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
-        return list(scan.matches)
+        passed = list(scan.matches)
 
-    def _support_near_miss_note(self, screen: np.ndarray, passed: list[Match]) -> str:
-        """探针：报出「像「支援1个」但没过阈」的位置。只出声，不参与决策。
-
-        判据边界：能发现「画面里有一颗按钮没认出来」；发现不了「那一行根本没滚进视口」
-        —— 后者由下滑与收尾的分支负责，不在本探针范围内。
-        """
         probe = scan_repeated_templates(
             screen,
             self.templates.support_one_button,
-            SUPPORT_PROBE_THRESHOLD,
-            region=self.templates.evidence.atom("support_one_button").region,
-            reference_size=REFERENCE_SIZE,
+            SUPPORT_CANDIDATE_PROBE,
+            region=atom.region,
+            reference_size=atom.reference_size,
             min_gap=SUPPORT_PEAK_MIN_GAP,
         )
         if probe.rejection is not None:
+            raise UnrecognizedScreen(f"骑士团支援行判据未知：{probe.rejection}")
+
+        rescued: list[Match] = []
+        unlabelled: list[Match] = []
+        for match in probe.matches:
+            if any(abs(match.center[1] - row.center[1]) < SUPPORT_PEAK_MIN_GAP for row in passed):
+                continue
+            label = self._support_row_label(screen, match.center)
+            if label == SUPPORT_ROW_LABEL:
+                rescued.append(match)
+            elif label is not None and label.startswith(SUPPORT_NON_ROW_LABELS):
+                # 读成「本人」「持有：N」「已满」⇒ 这一行本就不该支援，静默跳过。
+                continue
+            else:
+                # 读不出、或读成一个既不是支援也不是已知非支援的字（多半是误读）：
+                # 身份未确认 ⇒ 不点，报出去，绝不静默当成「这行没得支援」。
+                unlabelled.append(match)
+        self._support_unlabelled = unlabelled
+        self._support_rescued = rescued
+        return [*passed, *rescued]
+
+    def _support_row_label(self, screen: np.ndarray, center: tuple[int, int]) -> str | None:
+        """读出这一行按钮上写的字；读不出返回 None。
+
+        只裁按钮本体（模板尺寸）—— 同一列上方还有「持有：N」，裁进来说明取错了地方。
+        按行 y 缓存：同一行在一屏里会被逐帧重判，没必要反复花钱读字；列表滚动后清空
+        （``_at_resource_support`` 的下滑分支负责）。
+        """
+        cached = self._support_label_cache.get(center[1])
+        if cached is not None:
+            return cached if cached != "" else None
+        template = self.templates.support_one_button
+        height, width = template.shape[:2]
+        left, top = center[0] - width // 2, center[1] - height // 2
+        if left < 0 or top < 0:
+            return None
+        patch = screen[top:top + height, left:left + width]
+        if patch.shape[0] != height or patch.shape[1] != width:
+            return None
+        try:
+            hits = _read_region(patch.tobytes(), patch.shape)
+        except Exception:  # noqa: BLE001 - 读字失败按「读不出」处理，不许影响判据
+            return None
+        for text, score, _center in hits:
+            if score < SUPPORT_LABEL_MIN_SCORE:
+                continue
+            self._support_label_cache[center[1]] = text.strip()
+            return text.strip()
+        self._support_label_cache[center[1]] = ""
+        return None
+
+    def _support_unlabelled_note(self) -> str:
+        """身份读不出的候选：报出去，别让它静默变成「这行没得支援」。"""
+        unlabelled = self._support_unlabelled
+        if not unlabelled:
             return ""
-        near = [
-            match for match in probe.matches
-            if not any(
-                abs(match.center[1] - row.center[1]) < SUPPORT_PEAK_MIN_GAP
-                for row in passed
-            )
-        ]
-        if not near:
-            return ""
-        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in near[:3])
+        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in unlabelled[:3])
         return (
-            f"；另有 {len(near)} 处像「支援1个」但没过阈（{where}），未点击"
-            "（可能是「本人」或已满行，也可能是漏行，需人工看帧）"
+            f"；另有 {len(unlabelled)} 处像「支援1个」但读不出按钮文字（{where}），未点击，"
+            "需人工看帧"
         )
 
     def _is_skipped(self, y: int) -> bool:
@@ -777,7 +841,8 @@ class KnightsDonationStateMachine:
         #    本人行（按钮写「本人」）需求读不出 ⇒ 跳过，与旧 PC 分支行为一致。
         short_rows: list[str] = []
         candidates = self._support_candidates(screen)
-        near_miss_note = self._support_near_miss_note(screen, candidates)
+        # 候选算完才知道哪些位置读不出身份；救回的行与读不出的行都在这一步定下。
+        near_miss_note = self._support_unlabelled_note()
         for candidate in candidates:
             if self._is_skipped(candidate.center[1]):
                 continue
@@ -814,6 +879,7 @@ class KnightsDonationStateMachine:
             # 滑动手势会让整列位移 ⇒ 跳过表里的 y 键失效，必须清空（否则会误跳过
             # 刚滑上来的那几行）。
             self.skipped_rows.clear()
+            self._support_label_cache.clear()
             tab = self._required(screen, "tab_resource_support")
             return self._action(
                 "scroll-support",
@@ -923,6 +989,8 @@ class KnightsDonationStateMachine:
         self.skipped_rows.clear()
         # 支援成功 ⇒ 列表重排，已提交/已跳过的 y 全部失效。
         self.submitted_rows.clear()
+        # 行 y 全变，按钮文字的读数缓存也一起作废。
+        self._support_label_cache.clear()
         return self._action(
             "dismiss-reward",
             point=(title.center[0], title.center[1] + REWARD_DISMISS_DY),

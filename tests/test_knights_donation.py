@@ -2030,20 +2030,41 @@ class PcSupportReceiptTests(unittest.TestCase):
         self.assertIn("持有 0", action.reason)
 
 
-# ---- ⑨ 「漏行」探针 -------------------------------------------------------------
+# ---- ⑨ 「漏行」修复：像素给位置，文字给身份 ------------------------------------
 #
-# 缺陷（2026-12-08 用户指出）：支援行是**逐行认出来再点**的，认几行就点几行 ——
-# 某一行按钮没过阈时，那行被当成「这行没有可支援的」，**漏支援且无人知晓**。
-# 变量行数的列表没法用固定行数当判据（同一页还有「本人」灰按钮与「已满」勾，
-# 它们本来就不该被点）。所以补一条只出声、不决策的探针。
+# 缺陷（2026-12-08 用户指出）：支援行是**按像素分逐行认出来再点**的，认几行就点几行
+# —— 某一行按钮没过阈时，那行被当成「这行没有可支援的」，**漏支援且无人知晓**。
+# 变量行数没法用固定行数对账（同页还有「本人」灰按钮与「已满」勾，本就不该点）。
+# 修法：低门槛找候选，再由按钮上的文字判定这一行到底是不是「支援1个」。
+
+
+def _degrade_one_row(image: np.ndarray, subject, factor: float) -> np.ndarray:
+    """把最下面那行按钮缩小，模拟「这台机器上这一行画得小一点、没过阈」。
+
+    用缩小而不是调暗：``TM_CCOEFF_NORMED`` 对线性亮度不敏感，调暗分数不动。
+    """
+    template = subject.templates.support_one_button
+    height, width = template.shape[:2]
+    center = max(row.center for row in subject._support_candidates(image))
+    top, left = center[1] - height // 2, center[0] - width // 2
+    degraded = image.copy()
+    box = degraded[top:top + height, left:left + width]
+    small = cv2.resize(box, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+    ring = degraded[top - 20:top, left:left + width].reshape(-1, 3)
+    degraded[top:top + height, left:left + width] = np.tile(
+        np.median(ring, axis=0).astype(np.uint8), (height, width, 1)
+    )
+    small_h, small_w = small.shape[:2]
+    degraded[top + (height - small_h) // 2:top + (height - small_h) // 2 + small_h,
+             left + (width - small_w) // 2:left + (width - small_w) // 2 + small_w] = small
+    return degraded
 
 
 def _blur_one_row(image: np.ndarray, subject, sigma: float) -> np.ndarray:
-    """把最下面那行按钮模糊掉，模拟「这台机器上这一行没过阈」。"""
+    """把最下面那行按钮模糊掉：用来制造「字也读不清」的情形。"""
     template = subject.templates.support_one_button
     height, width = template.shape[:2]
-    rows = subject._support_candidates(image)
-    center = max(row.center for row in rows)
+    center = max(row.center for row in subject._support_candidates(image))
     top, left = center[1] - height // 2, center[0] - width // 2
     degraded = image.copy()
     degraded[top:top + height, left:left + width] = cv2.GaussianBlur(
@@ -2052,29 +2073,53 @@ def _blur_one_row(image: np.ndarray, subject, sigma: float) -> np.ndarray:
     return degraded
 
 
-def test_support_near_miss_probe_is_silent_when_every_row_is_recognised():
-    """正常帧上探针必须闭嘴：否则日志里天天出现噪音，等于没报。"""
+def test_support_rows_are_read_by_text_not_only_by_score():
+    """正常帧：两行都过阈，候选两行，没有读不出身份的位置。"""
     image = screen("support_page_two_buttons")
     subject = machine()
+
     candidates = subject._support_candidates(image)
+
     assert len(candidates) == 2
-    assert subject._support_near_miss_note(image, candidates) == ""
+    assert subject._support_unlabelled == []
+    assert subject._support_rescued == []
+    assert subject._support_unlabelled_note() == ""
 
 
-def test_support_near_miss_probe_reports_the_row_that_was_missed():
-    """一行被压到阈下 ⇒ 候选只剩一行（这就是原缺陷），探针必须把那一行报出来。"""
+def test_support_row_below_threshold_is_rescued_by_its_text():
+    """像素掉到阈下、但按钮文字仍是「支援1个」⇒ 必须把它救回来并点。
+
+    实测（同一帧同一行，2026-12-08）：把按钮缩到 0.94 时像素分 0.683（阈 0.80，原口径
+    会漏掉这一行），而按钮文字仍读出「支援1个」、同行数字也读得出，于是**这一下点了出去**。
+    """
+    image = screen("support_page_two_buttons")
+    subject = machine()
+    degraded = _degrade_one_row(image, subject, 0.94)
+
+    candidates = subject._support_candidates(degraded)
+
+    assert len(candidates) == 2, "文字确认应把没过阈的那一行救回来"
+    assert len(subject._support_rescued) == 1
+    assert subject._support_unlabelled == []
+
+    action = subject.next_action(degraded)
+    assert action is not None
+    assert action.name == "support-one"
+
+
+def test_support_row_with_unreadable_label_is_reported_not_silently_skipped():
+    """模糊到读不出按钮文字 ⇒ 不点，但必须报出来（这才是「漏了能发现」）。"""
     image = screen("support_page_two_buttons")
     subject = machine()
     degraded = _blur_one_row(image, subject, 3.0)
 
     candidates = subject._support_candidates(degraded)
-    # 缺陷本身：只认出 1 行，老代码会照样点完就收工。
-    assert len(candidates) == 1
 
-    note = subject._support_near_miss_note(degraded, candidates)
-    assert "另有 1 处" in note
-    assert "未点击" in note
+    assert len(candidates) == 1, "身份未确认的行不许被当成可支援"
+    assert len(subject._support_unlabelled) == 1
+    note = subject._support_unlabelled_note()
+    assert "读不出按钮文字" in note
 
-    # 探针只出声：动作仍然是点那一行能确认的行，不会因为探针就停手。
     action = subject.next_action(degraded)
     assert action is not None
+    assert "读不出按钮文字" in action.reason

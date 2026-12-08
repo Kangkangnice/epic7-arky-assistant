@@ -422,7 +422,8 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend,
+        verify_virtual_sleep=True,
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True
@@ -440,6 +441,7 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
         "open-quick-menu", "go-tavern",
     ]
     assert any("主页按钮为「管理辅助队伍」" in line for line in logs)
+    assert any("停止=今日次数已用完" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 
 

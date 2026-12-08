@@ -440,7 +440,8 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
+def test_world_boss_last_attempt_receipt_and_back_closeout(monkeypatch, tmp_path, backend):
+    """One remaining attempt, real receipt, 0/2 stop and controlled back closeout."""
     stages = (
         Stage(
             "lobby",
@@ -457,12 +458,6 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
             _frame("epic7_world_boss", "knights_home"),
             (_click("进入世界首领战", (370, 620, 530, 770)),),
         ),
-        Stage(
-            "world_boss_home_two_attempts",
-            _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
-            (_click("open-team-select", (1710, 990, 1840, 1110)),),
-        ),
-    ) + _world_boss_battle() + (
         Stage(
             "world_boss_home_one_attempt",
             _frame("epic7_world_boss", "worldboss_home"),
@@ -481,13 +476,14 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
-    assert result.completed_cycles == 2
+    assert result.completed_cycles == 1
     assert result.resource_exhausted is True
     assert result.natural_end is True
-    assert result.note == "完成首领战 2 场"
-    assert [action for _, action in observed].count("confirm-result") == 2
-    assert [action for _, action in observed].count("open-all-chests") == 2
-    assert [action for _, action in observed].count("confirm-level-reward") == 2
+    assert result.note == "完成首领战 1 场"
+    assert [action for _, action in observed].count("confirm-result") == 1
+    assert [action for _, action in observed].count("open-all-chests") == 1
+    assert [action for _, action in observed].count("confirm-level-reward") == 1
+    assert [action for _, action in observed][-2:] == ["受控返回大厅", "受控返回大厅"]
     assert any("停止=今日次数已用完" in line for line in logs)
 
 

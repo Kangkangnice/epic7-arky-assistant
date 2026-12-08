@@ -25,6 +25,31 @@ REPLAY_NAMES = frozenset({
     "test_tower_resume_selected_card_to_floor_receipt_and_closeout",
 })
 REPLAY_FILE = "test_shared_pc_business_replay.py"
+REMAINING = frozenset({
+    "test_story_default_resume_completion_receipt",
+    "test_knights_donation_default_support_and_weekly_receipts",
+    "test_moonlight_theater_default_no_ticket_cancel_and_closeout",
+    "test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
+    "test_labyrinth_stone_default_real_purchase_and_giveup_receipt",
+    "test_side_story_default_exhausted_entry_terminal",
+    "test_expedition_default_empty_posters_terminal",
+    "test_arena_default_result_confirmation_receipt",
+    "test_world_boss_default_two_battle_receipts",
+    "test_tower_default_conquered_terminal",
+    "test_hero_synthesis_default_verified_empty_scan",
+})
+
+
+def is_replay_node(node, *, daily=False):
+    """Match only reviewed real business replay functions, not entire files."""
+    name = getattr(node, "originalname", None)
+    file = node.path.name
+    return (
+        (file == REPLAY_FILE and name in REPLAY_NAMES)
+        or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)
+        or (daily and file == "test_shared_pc_daily_combo.py"
+            and name == "test_real_daily_combo_waits_for_lobby_before_next_route")
+    )
 
 
 class PreparedKeys:
@@ -94,27 +119,3 @@ class PreparedKeys:
             self.stats["early_hits"] += 1
             return old, None
         return None, remember
-
-
-class MatchCacheLedger(OrderedDict):
-    """Count actual cache access and invalidation without retaining event data."""
-
-    def __init__(self, existing):
-        super().__init__(existing)
-        self.stats = Counter()
-
-    def get(self, key, default=None):
-        if key in self:
-            self.stats["hits"] += 1
-        else:
-            self.stats["misses"] += 1
-        return super().get(key, default)
-
-    def clear(self):
-        self.stats["clears"] += 1
-        self.stats["cleared_entries"] += len(self)
-        super().clear()
-
-    def popitem(self, last=True):
-        self.stats["evictions"] += 1
-        return super().popitem(last=last)

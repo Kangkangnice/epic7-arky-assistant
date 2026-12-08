@@ -31,16 +31,8 @@ if os.environ.get("EPIC7_MATCH_CACHE", "1") != "0":
 
 # Explicit performance experiments; defaults and formal gates are unchanged.
 _RELEASE_PERF = os.environ.get("EPIC7_RELEASE_PERF", "off")
-if _RELEASE_PERF not in {"off", "verify", "reuse", "capacity", "combined"}:
+if _RELEASE_PERF not in {"off", "verify", "reuse"}:
     raise ValueError("Unknown EPIC7_RELEASE_PERF mode")
-_RELEASE_LEDGER = None
-if _RELEASE_PERF != "off":
-    from auto_game_unified.tests.prepared_keys import MatchCacheLedger
-
-    _RELEASE_LEDGER = MatchCacheLedger(matcher._MATCH_CACHE)
-    matcher._MATCH_CACHE = _RELEASE_LEDGER
-    if _RELEASE_PERF in {"capacity", "combined"}:
-        matcher.MATCH_CACHE_SIZE = 50000
 
 # 只由正式 Windows 全量入口传入。取走路径，避免测试启动的辅助 pytest 写入同一份报告。
 _METRICS_PATH = os.environ.pop("EPIC7_PYTEST_METRICS", None)
@@ -101,8 +93,6 @@ else:
 
 
 def pytest_sessionfinish(session, exitstatus):
-    if _RELEASE_LEDGER is not None:
-        print("[release-perf-lru] " + json.dumps(dict(_RELEASE_LEDGER.stats)))
     if os.environ.get("EPIC7_TEST_CACHE_STATS") == "1":
         c = fixture_image_cache
         print(
@@ -173,7 +163,7 @@ def _isolate_matcher_backend():
 
 @pytest.fixture(scope="session")
 def _release_prepared_keys():
-    if _RELEASE_PERF not in {"verify", "reuse", "combined"}:
+    if _RELEASE_PERF not in {"verify", "reuse"}:
         yield None
         return
     from auto_game_unified.tests.prepared_keys import PreparedKeys
@@ -185,13 +175,12 @@ def _release_prepared_keys():
 
 @pytest.fixture(autouse=True)
 def _release_prepared_key_scope(request):
-    if _RELEASE_PERF not in {"verify", "reuse", "combined"}:
+    if _RELEASE_PERF not in {"verify", "reuse"}:
         yield
         return
-    from auto_game_unified.tests.prepared_keys import REPLAY_FILE, REPLAY_NAMES
+    from auto_game_unified.tests.prepared_keys import is_replay_node
 
-    if (request.node.path.name != REPLAY_FILE
-            or getattr(request.node, "originalname", None) not in REPLAY_NAMES):
+    if not is_replay_node(request.node, daily=True):
         yield
         return
     resolver = request.getfixturevalue("_release_prepared_keys")

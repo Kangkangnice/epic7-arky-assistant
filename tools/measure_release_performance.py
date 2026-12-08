@@ -121,7 +121,7 @@ def compare(reports):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--match", choices=("off", "reuse", "capacity", "combined"), default="off")
+    parser.add_argument("--match", choices=("off", "reuse"), default="off")
     parser.add_argument("--literal", action="store_true")
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--abba", action="store_true",

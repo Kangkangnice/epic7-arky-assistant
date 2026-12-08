@@ -11,22 +11,7 @@ import pytest
 
 from auto_game_unified.core import vision_ocr
 from auto_game_unified.games.epic7 import shared_text
-from auto_game_unified.tests.prepared_keys import REPLAY_FILE, REPLAY_NAMES
-
-
-REMAINING = frozenset({
-    "test_story_default_resume_completion_receipt",
-    "test_knights_donation_default_support_and_weekly_receipts",
-    "test_moonlight_theater_default_no_ticket_cancel_and_closeout",
-    "test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
-    "test_labyrinth_stone_default_real_purchase_and_giveup_receipt",
-    "test_side_story_default_exhausted_entry_terminal",
-    "test_expedition_default_empty_posters_terminal",
-    "test_arena_default_result_confirmation_receipt",
-    "test_world_boss_default_two_battle_receipts",
-    "test_tower_default_conquered_terminal",
-    "test_hero_synthesis_default_verified_empty_scan",
-})
+from auto_game_unified.tests.prepared_keys import is_replay_node
 
 
 def freeze(lines):
@@ -128,14 +113,11 @@ def literal_screen_cache(request):
 @pytest.fixture(autouse=True)
 def _literal_replay_scope(request):
     mode = request.config.getoption("--literal-reuse")
-    name = getattr(request.node, "originalname", None)
-    file = request.node.path.name
     if mode == "off":
         yield
         return
     cache = request.getfixturevalue("literal_screen_cache")
-    if not ((file == REPLAY_FILE and name in REPLAY_NAMES)
-            or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)):
+    if not is_replay_node(request.node):
         # No extension entry survives a test outside the reviewed scope,
         # including tests that clear or replace the original OCR cache.
         cache.clear()

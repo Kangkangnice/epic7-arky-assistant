@@ -1,0 +1,99 @@
+name: release-perf-combination
+
+on:
+  push:
+    branches: ["chore/release-test-performance"]
+    paths:
+      - '.github/workflows/release-perf-combination.yml'
+      - 'core/matcher.py'
+      - 'tests/prepared_keys.py'
+      - 'tests/literal_reuse_screen.py'
+      - 'tests/strict_reuse_screen.py'
+      - 'tests/conftest.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Candidate and independent safety tests
+        run: python -m pytest -q auto_game_unified/tests/test_prepared_keys.py auto_game_unified/tests/test_literal_reuse_screen.py auto_game_unified/tests/test_strict_reuse_screen.py auto_game_unified/tests/test_measure_release_performance.py auto_game_unified/tests/test_matcher.py auto_game_unified/tests/test_vision_ocr.py
+      - name: ABBA replay comparison with real verification first
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @('auto_game_unified/tests/test_shared_pc_business_replay.py',
+                       'auto_game_unified/tests/test_shared_pc_remaining_routes.py',
+                       'auto_game_unified/tests/test_shared_pc_daily_combo.py')
+          New-Item -ItemType Directory -Path perf | Out-Null
+          $env:EPIC7_MATCH_CACHE = '1'
+          $env:EPIC7_TEST_TRIM_WS = '1'
+          $env:EPIC7_TEST_FIXTURE_CACHE = '1'
+          $env:EPIC7_TEST_FIXTURE_CACHE_MIB = '128'
+          function Read-Stats($file, $marker) {
+            $line = Select-String -Path $file -SimpleMatch $marker | Select-Object -Last 1
+            if (-not $line) { throw "Missing metrics $marker in $file" }
+            return ($line.Line.Substring($line.Line.IndexOf($marker) + $marker.Length).Trim() | ConvertFrom-Json)
+          }
+          $times = @{}
+          foreach ($variant in @('verify','off-1','reuse-1','reuse-2','off-2')) {
+            $mode = if ($variant.StartsWith('off')) { 'off' } elseif ($variant.StartsWith('reuse')) { 'reuse' } else { 'verify' }
+            $env:EPIC7_RELEASE_PERF = $mode
+            $env:EPIC7_PYTEST_METRICS = "$pwd/perf/$variant-metrics.json"
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            python -m pytest -q -s -p auto_game_unified.tests.literal_reuse_screen -p auto_game_unified.tests.strict_reuse_screen --literal-reuse=$mode --strict-reuse=$mode --junitxml="perf/$variant.xml" @targets 2>&1 | Tee-Object "perf/$variant.log"
+            $code = $LASTEXITCODE
+            $watch.Stop()
+            $times[$variant] = $watch.Elapsed.TotalSeconds
+            Write-Output "[combination] $variant $($times[$variant]) s exit=$code"
+            if ($code -ne 0) { exit $code }
+            [xml]$reference = Get-Content perf/verify.xml -Raw
+            [xml]$current = Get-Content "perf/$variant.xml" -Raw
+            $left = @($reference.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+            $right = @($current.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+            if (Compare-Object $left $right) { throw 'Node outcomes differ' }
+            if ($mode -ne 'off') {
+              $keys = Read-Stats "perf/$variant.log" '[release-perf-keys]'
+              $ocr = Read-Stats "perf/$variant.log" '[literal-reuse]'
+              $strict = Read-Stats "perf/$variant.log" '[strict-reuse]'
+              if ($mode -eq 'verify') {
+                if ($keys.verified -le 0 -or $keys.known -ne $keys.verified) { throw 'Incomplete prepared key verification' }
+                if ($ocr.verified -le 0 -or $ocr.hits -ne $ocr.verified) { throw 'Incomplete OCR verification' }
+                if ($strict.verified -le 0 -or $strict.hits -ne $strict.verified) { throw 'Incomplete strict verification' }
+                $verifiedKeys = $keys.verified
+                $verifiedOcr = $ocr.verified
+                $verifiedStrict = $strict.verified
+              } else {
+                if ($keys.early_hits -le 0 -or $keys.early_hits -gt $verifiedKeys) { throw 'Unexpected key reuse count' }
+                if ($ocr.hits -ne $verifiedOcr -or $strict.hits -ne $verifiedStrict) { throw 'Unexpected OCR or strict reuse count' }
+              }
+            }
+            if (-not (Test-Path "perf/$variant-metrics.json")) { throw 'Missing process metrics' }
+            $metrics = Get-Content "perf/$variant-metrics.json" -Raw | ConvertFrom-Json
+            Get-Content "perf/$variant-metrics.json"
+            if ($mode -eq 'reuse' -and $metrics.peak_wset_bytes -gt 400MB) { throw 'Candidate exceeds 400 MiB' }
+          }
+          $off = ($times['off-1'] + $times['off-2']) / 2
+          $reuse = ($times['reuse-1'] + $times['reuse-2']) / 2
+          $result = @{ baseline_seconds=$off; candidate_seconds=$reuse; saving_seconds=$off-$reuse; saving_percent=100*($off-$reuse)/$off; runs=$times }
+          $result | ConvertTo-Json -Depth 4 -Compress | Tee-Object perf/summary.json
+          if ($reuse -ge $off) { throw 'No positive paired net benefit' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-perf-combination
+          path: perf/
+          if-no-files-found: ignore
+          retention-days: 14

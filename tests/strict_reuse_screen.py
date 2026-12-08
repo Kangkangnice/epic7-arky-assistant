@@ -9,8 +9,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
-from auto_game_unified.tests.prepared_keys import PreparedKeys, REPLAY_FILE, REPLAY_NAMES
-from auto_game_unified.tests.literal_reuse_screen import REMAINING
+from auto_game_unified.tests.prepared_keys import PreparedKeys, is_replay_node
 
 
 class StrictResults:
@@ -120,14 +119,7 @@ def strict_screen_totals():
 @pytest.fixture(autouse=True)
 def _strict_replay_scope(request):
     mode = request.config.getoption("--strict-reuse")
-    name = getattr(request.node, "originalname", None)
-    file = request.node.path.name
-    if mode == "off" or not (
-        (file == REPLAY_FILE and name in REPLAY_NAMES)
-        or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)
-        or (file == "test_shared_pc_daily_combo.py"
-            and name == "test_real_daily_combo_waits_for_lobby_before_next_route")
-    ):
+    if mode == "off" or not is_replay_node(request.node, daily=True):
         yield
         return
     totals = request.getfixturevalue("strict_screen_totals")

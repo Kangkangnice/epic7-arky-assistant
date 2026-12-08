@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
-from auto_game_unified.tests.prepared_keys import MatchCacheLedger, PreparedKeys
+from auto_game_unified.tests.prepared_keys import PreparedKeys, is_replay_node
 
 
 @pytest.fixture
@@ -78,13 +78,19 @@ def test_changed_preprocessor_or_unknown_mode_bypasses(isolated_cache, monkeypat
     assert resolver.stats["early_hits"] == 0
     assert resolver.stats["bypassed"] == 2
 
+def test_scope_does_not_select_unreviewed_nodes():
+    from pathlib import Path
+    from types import SimpleNamespace
 
-def test_lru_ledger_counts_real_accesses():
-    ledger = MatchCacheLedger(OrderedDict())
-    assert ledger.get(b"a") is None
-    ledger[b"a"] = (1.0, (0, 0))
-    assert ledger.get(b"a") == (1.0, (0, 0))
-    ledger.popitem()
-    ledger.clear()
-    assert ledger.stats == {"misses": 1, "hits": 1, "evictions": 1,
-                            "clears": 1, "cleared_entries": 0}
+    def node(file, name):
+        return SimpleNamespace(path=Path(file), originalname=name)
+
+    assert is_replay_node(node("test_shared_pc_remaining_routes.py",
+                               "test_world_boss_default_two_battle_receipts"))
+    assert not is_replay_node(node("test_shared_pc_business_replay.py",
+                                   "test_business_replay_blocked_by_missing_battle_progress_input"))
+    daily = node("test_shared_pc_daily_combo.py", "test_real_daily_combo_waits_for_lobby_before_next_route")
+    assert not is_replay_node(daily)
+    assert is_replay_node(daily, daily=True)
+    assert not is_replay_node(node("test_matcher.py", "test_world_boss_default_two_battle_receipts"),
+                              daily=True)

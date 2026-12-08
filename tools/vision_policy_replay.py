@@ -20,6 +20,7 @@ from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_policy import geometry_candidate
 from auto_game_unified.core.vision_session import Anchor, current_tracker
 from auto_game_unified.tools.vision_shadow_replay import _fingerprint
+from auto_game_unified.tests.business_replay import RecordedFrame
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -153,17 +154,17 @@ class TrialPlugin:
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
         trial = Trial(bounded=self.bounded)
-        # Register the actual decoded fixture used by the independent replay.
-        # Do not infer provenance from a filename that merely looks plausible.
-        original_frame = item.module._frame
+        # Track the pixels at the decode boundary, before the first capture
+        # can reach a matcher. Declaring a fixture alone does not decode it.
+        original_load = RecordedFrame.load
 
-        def track_frame(group, name):
-            screen = original_frame(group, name)
-            trial.register_fixture(group, name, screen)
+        def track_frame(source):
+            screen = original_load(source)
+            trial.register_fixture(source.path.parent.name, source.path.stem, screen)
             return screen
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(item.module, "_frame", track_frame)
+            patch.setattr(RecordedFrame, "load", track_frame)
             with matcher.experimental_match_policy(trial.match):
                 yield
         self.reports[item.nodeid] = trial.report()

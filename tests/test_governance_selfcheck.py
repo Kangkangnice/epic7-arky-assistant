@@ -81,7 +81,18 @@ def test_ci_has_one_owner_for_full_regression():
 
     full = src.split("- name: Run test suite (full)", 1)[1].split("- name:", 1)[0]
     assert "outputs.reused != 'true'" in full
-    assert "auto_game_unified/tests" in full
+    assert "auto_game_unified.tools.measure_full_suite --output" in full
+    assert "EPIC7_CI_PERFORMANCE_DIR:" in pr
+
+    # The workflow delegates execution; verify the actual command still
+    # runs the entire directory once, rather than matching YAML spelling.
+    from auto_game_unified.tools.measure_full_suite import full_command
+
+    command = full_command(Path("junit.xml"))
+    assert command.count("auto_game_unified/tests") == 1
+    assert command[-1] == "auto_game_unified/tests"
+    assert command[1:3] == ["-m", "pytest"]
+    assert not {"-k", "--collect-only", "--lf", "-x"}.intersection(command)
 
     vision = _text(".github/workflows/vision-baseline.yml")
     assert "Full offline regression" not in vision

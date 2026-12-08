@@ -767,6 +767,36 @@ class WorldBossRunnerTests(unittest.TestCase):
         supervisor.run.assert_called_once_with(machine.observe_battle, cycle=1)
         self.assertEqual(WorldBossState.RESULT, machine.state)
 
+    def test_two_settled_battles_keep_reported_count_on_real_zero_attempt_stop(self):
+        """Combine actual battle bookkeeping with the real exhausted-home decision."""
+        machine = WorldBossStateMachine(TEMPLATES)
+        supervisor = MagicMock()
+        supervisor.run.return_value = BattleOutcome.RESULT_REACHED
+        screen = fixture("worldboss_home_exhausted")
+        clicks = []
+        logs = []
+        runner = WorldBossRunner(
+            machine,
+            Runtime(lambda: screen.copy(), clicks.append, emit=logs.append),
+            sleep=lambda _: None,
+            battle_supervisor=supervisor,
+        )
+
+        # Battle supervisor output is the input contract; the real runner
+        # owns counting. The full replays independently verify the receipts.
+        runner._run_committed_battle(cycle=1)
+        runner._run_committed_battle(cycle=2)
+        self.assertEqual(2, supervisor.run.call_count)
+        self.assertEqual(WorldBossState.RESULT, machine.state)
+        completed = runner.run(max_cycles=1)
+
+        self.assertEqual(2, runner.reported_cycles(completed))
+        self.assertTrue(runner.resource_exhausted)
+        self.assertTrue(runner.natural_end)
+        self.assertEqual("完成首领战 2 场", runner.route_note())
+        self.assertEqual([], clicks)
+        self.assertTrue(any("停止=今日次数已用完" in line for line in logs))
+
     def test_stamina_popup_during_battle_hands_back_to_team_config(self):
         machine = MagicMock()
         machine.state = WorldBossState.BATTLE

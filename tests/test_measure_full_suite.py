@@ -52,3 +52,32 @@ def test_measure_preserves_failure_and_never_invents_missing_metrics(tmp_path, m
     assert data["process_metrics"] is None
     assert data["junit"] is None
     assert len(data["measurement_errors"]) == 2
+
+
+def test_pr_full_measurement_keeps_failure_and_targeted_scope(tmp_path, monkeypatch):
+    from auto_game_unified.tools import pr_tests
+
+    monkeypatch.setattr(pr_tests.sys, "argv", ["pr_tests", "--base", "HEAD^1"])
+    monkeypatch.setattr(check, "git", lambda *args: ["core/matcher.py"])
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github-output"))
+    monkeypatch.setattr(pr_tests, "plan_pr", lambda files: (None, "full"))
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return Mock(returncode=2)
+
+    monkeypatch.setattr(pr_tests.subprocess, "run", run)
+    monkeypatch.setenv("EPIC7_CI_PERFORMANCE_DIR", str(tmp_path))
+    assert pr_tests.main() == 2
+    assert commands[-1][1:] == [
+        "-m", "auto_game_unified.tools.measure_full_suite",
+        "--output", str(tmp_path),
+    ]
+    assert not (tmp_path / "github-output").exists()
+
+    monkeypatch.setenv("EPIC7_CI_PERFORMANCE_DIR", str(tmp_path))
+    monkeypatch.setattr(pr_tests, "plan_pr", lambda files: (["test_check_gate.py"], "targeted"))
+    assert pr_tests.main() == 2
+    assert commands[-1][-1] == f"{check.PACKAGE}/tests/test_check_gate.py"
+    assert not (tmp_path / "github-output").exists()

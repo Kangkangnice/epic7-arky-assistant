@@ -3,7 +3,8 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache
+from auto_game_unified.core import matcher
+from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache, StrictResultCache
 
 
 def test_match_exact_input_and_returned_map_isolation():
@@ -92,3 +93,60 @@ def test_shared_payload_budget_is_enforced():
     assert cache.retained_bytes == 25
     assert cache.peak_bytes == 25
     assert cache._get("one") is None
+
+
+def test_strict_scan_reuses_only_exact_roi_and_contract():
+    rng = np.random.default_rng(57)
+    screen = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
+    template = screen[12:20, 15:23].copy()
+    cache = StrictResultCache(verify=False)
+    options = dict(region=(10, 10, 35, 30), reference_size=(80, 60))
+    original = matcher.scan_unique_template
+    expected = original(screen, template, 0.95, **options)
+    assert expected.best is not None and expected.best.center == (19, 16)
+    assert cache.scan(original, screen, template, 0.95, **options) == expected
+    other = screen.copy()
+    other[0, 0] ^= 1
+    assert cache.scan(original, other, template.copy(), 0.95, **options) == expected
+    assert cache.stats["strict_hits"] == 1
+    other[12:20, 15:23] ^= 255
+    assert cache.scan(original, other, template, 0.95, **options) == original(
+        other, template, 0.95, **options)
+    cache.scan(original, screen, template, 0.90, **options)
+    cache.scan(original, screen, template, 0.95, **options,
+               mode=matcher.MATCH_MODE_SMOOTH)
+    cache.scan(original, screen, template, 0.95, **options, template_scale=1.02)
+    assert cache.stats["strict_hits"] == 1
+    assert cache.stats["strict_computations"] == 5
+
+
+def test_strict_scan_preserves_ambiguity_and_rejects_divergence():
+    rng = np.random.default_rng(19)
+    screen = rng.integers(0, 256, (50, 60), dtype=np.uint8)
+    template = screen[5:13, 5:13].copy()
+    screen[30:38, 35:43] = template
+    cache = StrictResultCache(verify=True)
+    result = cache.scan(matcher.scan_unique_template, screen, template, 0.95)
+    assert result.rejection == "multiple_peaks" and result.alternative is not None
+    assert cache.scan(matcher.scan_unique_template, screen.copy(), template, 0.95) == result
+    assert cache.stats["strict_verified"] == 1
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.scan(lambda *a, **kw: matcher.CandidateScan(result.best),
+                   screen, template, 0.95)
+
+
+def test_strict_scan_invalid_inputs_and_scaled_canvas_bypass_retention():
+    cache = StrictResultCache(verify=False, max_entries=1)
+    screen = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    template = screen[:2, :2].copy()
+    original = matcher.scan_unique_template
+    cache.scan(original, screen, template, 0.9, reference_size=(20, 20))
+    assert cache.stats["strict_bypassed"] == 1
+    assert not cache.entries
+    invalid = cache.scan(original, screen, np.zeros((2, 2), dtype=np.uint8), 0.9)
+    assert invalid.rejection == "uninformative_template"
+    assert not cache.entries
+    cache.scan(original, screen, template, 0.9)
+    cache.scan(original, screen, template, 0.8)
+    assert len(cache.entries) == 1
+    assert cache.stats["strict_evictions"] == 1

@@ -24,6 +24,7 @@ def outcomes(path: Path) -> list[tuple[str, str, str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--strict", action="store_true", help="Measure strict final-result reuse instead of response maps")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -36,7 +37,8 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    for mode in ("off", "verify", "reuse"):
+    modes = ("off", "strict-verify", "strict-reuse") if args.strict else ("off", "verify", "reuse")
+    for mode in modes:
         xml = output / f"{mode}.xml"
         xml.unlink(missing_ok=True)
         env = dict(os.environ)
@@ -65,7 +67,14 @@ def main() -> int:
         item["exit"] == 0 and item["outcomes"] == baseline
         for item in reports.values()
     )
-    valid = valid and bool(reports["verify"]["cache"]) and bool(reports["reuse"]["cache"])
+    valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
+    if args.strict:
+        verify = reports["strict-verify"]["cache"]
+        reuse = reports["strict-reuse"]["cache"]
+        valid = valid and sum(r.get("strict_verified", 0) for r in verify) > 0
+        valid = valid and sum(r.get("strict_hits", 0) for r in reuse) > 0
+        valid = valid and all(r.get("strict_hits", 0) == r.get("strict_verified", 0)
+                              for r in verify)
     print(f"[replay-experiment] outcomes_equal={valid}", flush=True)
     for mode, item in reports.items():
         print(f"[replay-experiment] {mode}: {item['wall_seconds']:.2f}s", flush=True)

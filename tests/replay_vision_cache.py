@@ -8,11 +8,14 @@ from __future__ import annotations
 from collections import Counter, OrderedDict
 from copy import deepcopy
 import hashlib
+import math
 import pickle
 from time import perf_counter
 
 import cv2
 import numpy as np
+
+from auto_game_unified.core import matcher
 
 
 def fingerprint(image: np.ndarray) -> tuple:
@@ -146,3 +149,87 @@ class ReplayVisionCache:
             return self.ocr(original_ocr, engine, image, *args, **kwargs)
 
         patch.setattr(RapidOCR, "__call__", ocr)
+
+
+class StrictResultCache:
+    """Scoped experiment for immutable strict single-target scan results."""
+
+    def __init__(self, *, verify: bool, max_entries: int = 4096):
+        if max_entries < 1:
+            raise ValueError("Invalid strict result cache capacity")
+        self.verify = verify
+        self.max_entries = max_entries
+        self.entries = OrderedDict()
+        self.stats = Counter()
+
+    def scan(self, original, screen, template, threshold, region=None,
+             reference_size=None, *, mode=matcher.MATCH_MODE_RAW, template_scale=1.0):
+        self.stats["strict_calls"] += 1
+        options = dict(region=region, reference_size=reference_size,
+                       mode=mode, template_scale=template_scale)
+        # Only standard byte arrays and native geometry. Preserve all other
+        # validation and resampling paths in the original implementation.
+        if not (
+            type(screen) is np.ndarray and type(template) is np.ndarray
+            and screen.ndim == template.ndim and screen.ndim in (2, 3)
+            and screen.dtype == template.dtype == np.uint8
+            and screen.size and template.size
+            and (screen.ndim == 2 or screen.shape[2] == template.shape[2] == 3)
+            and (reference_size is None or reference_size == (screen.shape[1], screen.shape[0]))
+            and isinstance(threshold, (int, float)) and math.isfinite(threshold)
+            and -1 <= threshold <= 1
+            and isinstance(template_scale, (int, float))
+            and math.isfinite(template_scale) and template_scale > 0
+            and mode in matcher.MATCH_MODES
+            and (region is None or (
+                isinstance(region, tuple) and len(region) == 4
+                and all(type(x) is int for x in region)
+                and min(region[:2]) >= 0 and min(region[2:]) > 0
+            ))
+        ):
+            self.stats["strict_bypassed"] += 1
+            return original(screen, template, threshold, **options)
+        start = perf_counter()
+        search = screen
+        if region is not None:
+            x, y, w, h = region
+            search = screen[y:y + h, x:x + w]
+        key = (screen.shape, region, reference_size, mode, template_scale, threshold,
+               fingerprint(search), fingerprint(template))
+        cached = self.entries.get(key)
+        self.stats["strict_key_seconds"] += perf_counter() - start
+        if cached is not None:
+            self.entries.move_to_end(key)
+            self.stats["strict_hits"] += 1
+            if not self.verify:
+                return cached
+        else:
+            self.stats["strict_misses"] += 1
+        start = perf_counter()
+        result = original(screen, template, threshold, **options)
+        self.stats["strict_compute_seconds"] += perf_counter() - start
+        self.stats["strict_computations"] += 1
+        if cached is not None:
+            assert result == cached, "strict result replay diverged"
+            self.stats["strict_verified"] += 1
+        elif (
+            type(result) is matcher.CandidateScan and result.best is not None
+            and result.rejection in (None, "multiple_peaks")
+            and math.isfinite(result.best.score)
+            and (result.alternative is None or math.isfinite(result.alternative.score))
+        ):
+            self.entries[key] = result
+            if len(self.entries) > self.max_entries:
+                self.entries.popitem(last=False)
+                self.stats["strict_evictions"] += 1
+            self.stats["strict_peak_entries"] = max(
+                self.stats["strict_peak_entries"], len(self.entries))
+        return result
+
+    def install(self, patch):
+        original = matcher.scan_unique_template
+
+        def scan(*args, **kwargs):
+            return self.scan(original, *args, **kwargs)
+
+        patch.setattr(matcher, "scan_unique_template", scan)

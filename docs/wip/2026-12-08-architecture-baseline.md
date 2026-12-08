@@ -35,9 +35,9 @@ next_step: 读取固定基准提交的只读架构审计报告，核对候选依
 
 - [x] 获取固定基准报告，核对四组静态环的导入位置；重复体仍为候选，尚未证明共享语义。
 - [ ] 核对 Windows/ADB/Qt 调用的真实边界、现有适配接口与动态导入。
-- [ ] 按关键路线建立动作及结果对照清单，明确未覆盖范围。
+- [x] 读现有关键路线回放及安全回归，建立动作、回执、停止、收尾的基线入口清单；实机及缺帧范围仍待验证。
 - [ ] 对候选死代码与素材逐项核对引用、独立用途及复现价值。
-- [ ] 提交阶段 01 的具体改动范围及验收方案；尚未开展生产重构。
+- [x] 给出阶段 01 首批范围及验收入口；尚未开展生产重构。
 
 ### 固定基准实测
 
@@ -75,6 +75,55 @@ next_step: 读取固定基准提交的只读架构审计报告，核对候选依
 8 组相同 AST 函数体候选：宠物/圣域 observe_page；活动剧情/支线 observe_battle；骑士团/迷宫/宠物/圣域 _log_cycle_completed；英雄视觉/重复/主线 _scaled_point；打包/发行校验 sha256；骑士团/迷宫 observe_page；社区数字/骑士团数字 glyph_score；骑士团/补星/世界首领证据构建器。不能据此直接合并：需查各函数签名、全局名称、状态副作用和业务语义。
 
 平台边界初查：core/runtime.py:89 已支持回调注入，不应另造平行 Runtime。main.py:225-280 是 PC/模拟器装配点，保留 PC 输入模式/校准及模拟器输入自检。community.py:2614-2647 在路线内检查 Epic7Window 类型、从 Runtime._capture 的 __self__ 推断窗口并自行构造 PortraitChannel；core/portrait.py:17 直接导入 Epic7Window。这是阶段 01 优先核实的具体接缝，不放宽社区仅模拟器的当前支持范围。尚未完成所有动态平台调用及真实设备验证。
+
+### 重复实现语义核查
+
+| 候选 | 实际共同实现与差异 | 后续决策 |
+| --- | --- | --- |
+| 宠物 / 圣域 observe_page | page_atom_keys、truth、evaluate_strict，按各自 _PAGE_STATES 顺序；证据缺失不等于 false | 可评估提取严格证据选择函数；保留各自顺序和类型 |
+| 骑士团 / 迷宫 observe_page | 遍历 profile.atoms 的布尔命中、evaluate；与严格三态组不同 | 不与上一组强制统一；先核对回执及 UNKNOWN 语义 |
+| 活动剧情 / 支线 observe_battle | super 结果已有战斗或结算证据则直接返回；否则补判 battle_clear | 可评估共享辅助函数；不让补判覆盖活跃战斗，不迁移锚点 |
+| 骑士团 / 迷宫 / 宠物 / 圣域 _log_cycle_completed | 同一日志格式，带 finish_reason；公共基类默认是「完成一轮」而非「完成一遍」 | 可抽取格式化辅助；不能改为基类默认日志，须验证消费者 |
+| 英雄视觉 / 重复 / 主线 _scaled_point | 同样按各自 _REFERENCE_SIZE 做两个轴的 round | 优先候选：共享纯几何函数，保留各自参考尺寸及舍入；验证奇数尺寸、边界及双端画布 |
+| 社区 / 骑士团 glyph_score | float32 的共享 best_match、非有限值回 0；各自数字解析仍不同 | 优先候选：同尺寸字形评分复用，保留各自分割、阈值和异常策略 |
+| build / verify_release 的 SHA256 | 相同流式 1 MiB 分块 | 非运行热点；只有实际维护收益才共享，保持打包独立入口 |
+| 骑士团 / 补星 / 世界首领证据构建 | 同构字典构造；各文件 REGION、THRESHOLD、VISUAL_KIND、页面组合与 config_path 不同 | 不合并证据数据；通用工厂若可减少维护点，须保留配置来源及所有值 |
+
+八组函数体已读到真实源码。前两组的三态/布尔语义差异、日志消费者及配置来源决定不能以 AST 同形直接合并。近似重复的两套 Runner 仍需按状态提交边界做专项分析。
+
+### 平台装配与行为回归基线
+
+以现有 Runtime 回调注入为核心，不提前承诺 Android 后端可用。核心层现有反向导入检查保留。阶段 01 先限定社区竖屏装配接缝：
+
+| 当前证据 | 风险与候选处理 |
+| --- | --- |
+| main.py:225-280 | 统一组装截图、点击、滑动、滚轮、返回、停止、通道自检；PC 校准、输入模式与模拟器自检的差异是真实能力差异，不消除 |
+| community.py:2269-2364 | 直接读取并替换 Runtime._capture/_click/_swipe/_back；外层 Runtime 仍负责日志、停止、弹窗守卫。第一步可将原始通道交换机制集中到其所有者；保持现有空通道、干跑、方向回退、异常语义 |
+| community.py:2538-2647 | 依赖 Epic7Window、PortraitChannel 与回调 __self__；从同一设备创建竖屏通道的安全约束不能删除。后续候选为装配时显式传递能力，不让路线新建或探测其他设备 |
+| community.py:2564-2600 | 入口预点击可能直接走 window.click，失败被忽略，成功等待 3 秒；绕开 Runtime 的路径是单独风险。此项涉及输入/停止语义，不在纯提取批次中顺手修复 |
+| core/portrait.py:47-204 | 同设备 ADB 客户端、画幅校验、方向等待、点击坐标；不能把安卓原始坐标和横屏参考坐标混用 |
+| community.py:2600 | cmd statusbar collapse 属于模拟器设备能力；旁路失败不阻断主流程，不由游戏状态机解释 |
+
+第一批重构范围：只移动纯方向分派及原始通道接线职责；不更改方向判定、输入次数、回退、等待、资源行为或预点击语义。后续显式设备能力注入属于共享接口方案，完成独立审阅后实施。保留现有社区仅模拟器准入、测试替身兼容及拒绝异设备测试。
+
+| 行为 | 已有回归入口及保留的约束 |
+| --- | --- |
+| Runtime I/O | tests/test_runtime.py：干跑不发送、缺滚轮通道失败、停止保存帧且不再点、守卫耗时口径 |
+| 模拟器 | tests/test_emulator_adb.py：同 PID 不合并设备、serial/坐标、输入及截图失败、标准 ADB |
+| PC | tests/test_pc_window.py、tests/test_pc_window_background.py：BitBlt、画布补边、权限、前台确认、后台输入模式、滑动仍前台 |
+| 社区通道 | tests/test_community.py 的 ChannelSwitchTests 与通道回归、tests/test_portrait.py：方向锁定、干跑、方向回退、竖屏错误不得走横屏、非模拟器拒绝、坐标边界 |
+| 社区交易 | tests/test_community_redeem_receipt.py：仅提交一次、只读取回执、停止后不输入、待对账停止每日任务 |
+| 通用战斗与停止 | tests/test_battle_safety_invariants.py、tests/test_manual_stop_propagation.py：开战承诺、禁止离场、人工停止传播 |
+| 真实画面业务回放 | tests/test_shared_pc_business_replay.py、tests/test_shared_pc_remaining_routes.py、tests/test_shared_pc_scenarios.py：双后端参数、预期动作及区域、轮次、收尾、回执与资源耗尽；并非所有测试均为真实设备 |
+| 组合执行 | tests/test_shared_pc_daily_combo.py：成就领奖与三个分类切换、回大厅确认后才开始圣域、倒计时巡检、动作顺序及共享素材 |
+
+现有回归基准来自 PR #67 的完整通过日志。已读回放中的具体动作与结果断言，例如圣域连续两个领取回执再回大厅；组合回放要求三个不同分类点击、段间确认、倒计时三次输入；迷宫完整滚动交易回放因缺真实序列帧而显式 skip。后续新增能力前先针对这些入口跑行为差异测试，不将旧的绿灯等同于新变更验收。
+
+### 静态审计工具补充
+
+新增静态导入位置分类：module_direct、nested、deferred、type_checking；保留原有全静态图，增加直接模块导入环及具体源码位置。仅识别字面 TYPE_CHECKING / typing.TYPE_CHECKING 的真分支，别名、动态 import、实际运行可达性不在保证范围；直接模块图也可能遗漏包初始化的隐式边。新口径待本批 CI 及后续实测，既有 613 条边和 4 组潜在环仍按原全静态口径。
+
+死代码、近似重复与无引用素材仍不能据此认定可删。阶段 01 不涉及删除；相关候选留到有实际引用证据的批次，不让缺乏删除证据阻挡非删除式平台解耦。
 
 ## 四、下一步命令
 

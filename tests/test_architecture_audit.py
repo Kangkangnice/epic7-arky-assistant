@@ -48,3 +48,34 @@ def test_identical_body_is_candidate_not_dead_code_and_parse_error_is_visible():
     assert report["parse_errors"][0]["path"] == "core/broken.py"
     assert len(report["identical_function_body_candidates"]) == 1
     assert {row["name"] for row in report["identical_function_body_candidates"][0]} == {"a", "b"}
+
+
+def test_distinguishes_direct_type_only_deferred_and_nested_imports():
+    sources = {
+        "core/__init__.py": "",
+        "core/a.py": (
+            "from . import b\n"
+            "if TYPE_CHECKING:\n    from . import c\n"
+            "else:\n    from . import d\n"
+            "def load():\n    from . import e\n"
+            "    if typing.TYPE_CHECKING:\n        from . import f\n"
+        ),
+        "core/b.py": "from . import a\n",
+        "core/c.py": "from . import a\n",
+        "core/d.py": "",
+        "core/e.py": "",
+        "core/f.py": "",
+    }
+    report = analyze(sources, [])
+    contexts = {
+        row["target"]: row["context"]
+        for row in report["production_import_sites"]
+        if row["source"] == "core/a.py"
+    }
+    assert contexts["core/b.py"] == "module_direct"
+    assert contexts["core/c.py"] == "type_checking"
+    assert contexts["core/d.py"] == "nested"
+    assert contexts["core/e.py"] == "deferred"
+    assert contexts["core/f.py"] == "type_checking"
+    assert report["potential_import_cycles"] == [["core/a.py", "core/b.py", "core/c.py"]]
+    assert report["direct_module_import_cycles"] == [["core/a.py", "core/b.py"]]

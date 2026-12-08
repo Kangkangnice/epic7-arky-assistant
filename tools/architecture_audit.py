@@ -78,6 +78,33 @@ def imported_names(node: ast.Import | ast.ImportFrom, module: str, is_package: b
     return [target, *(f"{target}.{alias.name}" for alias in node.names if alias.name != "*")]
 
 
+def import_context(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> str:
+    """Classify syntactic placement; not an assertion of runtime reachability."""
+    child = node
+    deferred = False
+    nested = False
+    while child in parents:
+        parent = parents[child]
+        if isinstance(parent, ast.If) and child in parent.body:
+            test = parent.test
+            if (
+                isinstance(test, ast.Name) and test.id == "TYPE_CHECKING"
+                or isinstance(test, ast.Attribute)
+                and isinstance(test.value, ast.Name)
+                and test.value.id == "typing"
+                and test.attr == "TYPE_CHECKING"
+            ):
+                return "type_checking"
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            deferred = True
+        if not isinstance(parent, ast.Module):
+            nested = True
+        child = parent
+    if deferred:
+        return "deferred"
+    return "nested" if nested else "module_direct"
+
+
 def line_metrics(source: str, tree: ast.Module) -> dict[str, int]:
     physical = len(source.splitlines())
     code = set()
@@ -160,6 +187,8 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
     modules = {module_name(path): path for path in sources}
     production = {path for path in sources if category(path) not in {"tests", "tools"}}
     graph = {path: set() for path in production}
+    direct_graph = {path: set() for path in production}
+    import_sites = []
     totals = defaultdict(lambda: defaultdict(int))
     files = []
     functions = []
@@ -180,15 +209,20 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
         if path not in production:
             continue
         files.append({"path": path, **metrics})
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
         for node in ast.walk(tree):
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 names = imported_names(node, module_name(path), path.endswith("__init__.py"))
+                context = import_context(node, parents)
                 for name in sorted(set(names)):
                     if name.split(".")[0] in PLATFORM_ROOTS:
-                        imports.append({"path": path, "line": node.lineno, "platform": name})
+                        imports.append({"path": path, "line": node.lineno, "platform": name, "context": context})
                     target = modules.get(name)
                     if target in production and target != path:
                         graph[path].add(target)
+                        import_sites.append({"source": path, "target": target, "line": node.lineno, "context": context})
+                        if context == "module_direct":
+                            direct_graph[path].add(target)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 metrics = function_metrics(node)
                 row = {"path": path, **metrics}
@@ -211,6 +245,8 @@ def analyze(sources: dict[str, str], entries: list[dict]) -> dict:
         "production_files": len(production),
         "production_import_edges": edges,
         "potential_import_cycles": strongly_connected(graph),
+        "direct_module_import_cycles": strongly_connected(direct_graph),
+        "production_import_sites": import_sites,
         "cross_area_imports": [edge for edge in edges if category(edge["source"]) != category(edge["target"])],
         "platform_import_candidates": imports,
         "largest_files": sorted(files, key=lambda row: (-row["physical"], row["path"]))[:20],

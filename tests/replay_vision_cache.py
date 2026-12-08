@@ -132,6 +132,56 @@ class ReplayVisionCache:
             self._put(key, deepcopy(result), size)
         return result
 
+    def prepare(self, original, image, mode):
+        """Reuse only bounded, standard input pixels after geometry preparation."""
+        self.stats["prepare_calls"] += 1
+        if not (
+            type(image) is np.ndarray and image.dtype == np.uint8
+            and image.ndim in (2, 3) and image.size
+            and (image.ndim == 2 or image.shape[2] == 3)
+            and image.flags.c_contiguous and image.nbytes <= 256 * 1024
+            and mode in (matcher.MATCH_MODE_SMOOTH, matcher.MATCH_MODE_WHITE_MASK)
+        ):
+            self.stats["prepare_bypassed"] += 1
+            return original(image, mode)
+        start = perf_counter()
+        # Keep raw, resized, and masked inputs distinct. The current matcher
+        # calls white_mask with its declared default threshold.
+        key = ("prepare", mode, matcher.SMOOTH_SIGMA,
+               matcher.white_mask.__defaults__, fingerprint(image))
+        cached = self._get(key)
+        self.stats["prepare_key_seconds"] += perf_counter() - start
+        if cached is not None:
+            self.stats["prepare_hits"] += 1
+            if not self.verify:
+                start = perf_counter()
+                result = cached.copy()
+                self.stats["prepare_copy_seconds"] += perf_counter() - start
+                return result
+        else:
+            self.stats["prepare_misses"] += 1
+        start = perf_counter()
+        result = original(image, mode)
+        self.stats["prepare_compute_seconds"] += perf_counter() - start
+        self.stats["prepare_computations"] += 1
+        if cached is not None:
+            assert (type(result) is np.ndarray and result.dtype == cached.dtype
+                    and np.array_equal(result, cached)), "exact prepare replay diverged"
+            self.stats["prepare_verified"] += 1
+        elif type(result) is np.ndarray and result.dtype == np.uint8:
+            start = perf_counter()
+            self._put(key, result.copy(), result.nbytes)
+            self.stats["prepare_copy_seconds"] += perf_counter() - start
+        return result
+
+    def install_prepare(self, patch):
+        original = matcher._prepare
+
+        def prepare(image, mode):
+            return self.prepare(original, image, mode)
+
+        patch.setattr(matcher, "_prepare", prepare)
+
     def install(self, patch):
         original_match = cv2.matchTemplate
 

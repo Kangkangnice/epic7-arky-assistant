@@ -150,3 +150,56 @@ def test_strict_scan_invalid_inputs_and_scaled_canvas_bypass_retention():
     cache.scan(original, screen, template, 0.8)
     assert len(cache.entries) == 1
     assert cache.stats["strict_evictions"] == 1
+
+
+@pytest.mark.parametrize("mode", [matcher.MATCH_MODE_SMOOTH, matcher.MATCH_MODE_WHITE_MASK])
+def test_prepare_exact_pixels_and_output_isolation(mode):
+    rng = np.random.default_rng(71)
+    pixels = rng.integers(0, 256, (18, 20, 3), dtype=np.uint8)
+    cache = ReplayVisionCache(verify=False)
+    expected = matcher._prepare(pixels, mode)
+    result = cache.prepare(matcher._prepare, pixels, mode)
+    assert np.array_equal(result, expected)
+    result[:] = 0
+    assert np.array_equal(cache.prepare(matcher._prepare, pixels.copy(), mode), expected)
+    assert cache.stats["prepare_hits"] == 1
+    pixels[4, 5] = 255 - pixels[4, 5]
+    assert np.array_equal(cache.prepare(matcher._prepare, pixels, mode),
+                          matcher._prepare(pixels, mode))
+    assert cache.stats["prepare_computations"] == 2
+
+
+def test_prepare_config_mode_and_budget_are_distinct(monkeypatch):
+    pixels = np.arange(144, dtype=np.uint8).reshape(12, 12)
+    cache = ReplayVisionCache(verify=False, budget_bytes=pixels.nbytes)
+    cache.prepare(matcher._prepare, pixels, matcher.MATCH_MODE_SMOOTH)
+    cache.prepare(matcher._prepare, pixels, matcher.MATCH_MODE_WHITE_MASK)
+    assert cache.retained_bytes == pixels.nbytes
+    assert cache.stats["prepare_hits"] == 0
+    monkeypatch.setattr(matcher, "SMOOTH_SIGMA", 1.5)
+    assert np.array_equal(cache.prepare(matcher._prepare, pixels, matcher.MATCH_MODE_SMOOTH),
+                          matcher._prepare(pixels, matcher.MATCH_MODE_SMOOTH))
+    assert cache.retained_bytes <= cache.budget_bytes
+
+
+def test_prepare_bypasses_raw_large_noncontiguous_and_invalid_inputs():
+    cache = ReplayVisionCache(verify=False)
+    image = np.zeros((400, 400, 3), dtype=np.uint8)
+    assert cache.prepare(matcher._prepare, image, matcher.MATCH_MODE_RAW) is image
+    cache.prepare(matcher._prepare, image, matcher.MATCH_MODE_SMOOTH)
+    cache.prepare(matcher._prepare, image[:10, :10], matcher.MATCH_MODE_SMOOTH)
+    with pytest.raises(ValueError):
+        cache.prepare(matcher._prepare, image, "invalid")
+    assert cache.stats["prepare_bypassed"] == 4
+    assert not cache.entries
+
+
+def test_prepare_verification_reexecutes_and_rejects_divergence():
+    cache = ReplayVisionCache(verify=True)
+    image = np.zeros((10, 12), dtype=np.uint8)
+    mode = matcher.MATCH_MODE_SMOOTH
+    cache.prepare(matcher._prepare, image, mode)
+    cache.prepare(matcher._prepare, image.copy(), mode)
+    assert cache.stats["prepare_verified"] == 1
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.prepare(lambda image, mode: np.ones_like(image), image, mode)

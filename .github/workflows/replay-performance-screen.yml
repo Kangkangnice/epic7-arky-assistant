@@ -19,21 +19,9 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - name: readonly-source
-            option: --readonly-source
-            tests: 'auto_game_unified/tests/test_fixture_images.py auto_game_unified/tests/test_business_replay.py'
-          - name: fixture-factorial
-            option: --fixture-factorial
-            tests: 'auto_game_unified/tests/test_fixture_images.py'
-          - name: match-probe
-            option: --match-probe
-            tests: 'auto_game_unified/tests/test_match_probe.py'
-          - name: strict-result
-            option: --strict
+          - name: prepare
+            option: --prepare
             tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
-          - name: ocr-probe
-            option: --ocr-probe
-            tests: 'auto_game_unified/tests/test_ocr_probe.py'
     name: screen-${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 30

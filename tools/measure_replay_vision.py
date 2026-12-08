@@ -34,6 +34,8 @@ def main() -> int:
                             help="Measure match owners, cache paths and exact input repetition")
     experiment.add_argument("--ocr-probe", action="store_true",
                             help="Measure true OCR inference and repeated positive observations")
+    experiment.add_argument("--prepare", action="store_true",
+                            help="Compare exact bounded preprocessing reuse")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -46,7 +48,9 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    if args.ocr_probe:
+    if args.prepare:
+        modes = ("off", "prepare-verify", "prepare-reuse")
+    elif args.ocr_probe:
         targets.extend([
             f"{prefix}/test_shared_pc_remaining_routes.py::test_labyrinth_stone_default_real_purchase_and_giveup_receipt",
             f"{prefix}/test_shared_pc_remaining_routes.py::test_hero_synthesis_default_verified_empty_scan",
@@ -75,6 +79,7 @@ def main() -> int:
         env["EPIC7_TEST_CACHE_STATS"] = "1"
         env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
             "verify", "reuse", "strict-verify", "strict-reuse",
+            "prepare-verify", "prepare-reuse",
         ) else "off"
         if mode == "readonly-source":
             env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
@@ -164,6 +169,13 @@ def main() -> int:
             )
     else:
         valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
+    if args.prepare:
+        verify = reports["prepare-verify"]["cache"]
+        reuse = reports["prepare-reuse"]["cache"]
+        valid = valid and sum(r.get("prepare_verified", 0) for r in verify) > 0
+        valid = valid and sum(r.get("prepare_hits", 0) for r in reuse) > 0
+        valid = valid and all(r.get("prepare_hits", 0) == r.get("prepare_verified", 0)
+                              for r in verify)
     if args.strict:
         verify = reports["strict-verify"]["cache"]
         reuse = reports["strict-reuse"]["cache"]

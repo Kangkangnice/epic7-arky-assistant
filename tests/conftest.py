@@ -194,7 +194,8 @@ def replay_vision_cache():
     if mode == "off":
         yield
         return
-    if mode not in {"verify", "reuse", "strict-verify", "strict-reuse"}:
+    if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
+                    "prepare-verify", "prepare-reuse"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
     from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache, StrictResultCache
 
@@ -205,9 +206,12 @@ def replay_vision_cache():
             yield
         stats = strict.stats
     else:
-        cache = ReplayVisionCache(verify=mode == "verify")
+        cache = ReplayVisionCache(verify=mode in {"verify", "prepare-verify"})
         with pytest.MonkeyPatch.context() as patch:
-            cache.install(patch)
+            if mode.startswith("prepare-"):
+                cache.install_prepare(patch)
+            else:
+                cache.install(patch)
             yield
         stats = {"peak_payload_bytes": cache.peak_bytes, **cache.stats}
     print("[replay-vision-cache] " + json.dumps({"mode": mode, **stats}), flush=True)

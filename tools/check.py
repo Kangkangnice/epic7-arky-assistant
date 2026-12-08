@@ -142,6 +142,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/evidence/common.py": VISUAL_EVIDENCE_TESTS,
     "core/visual_evidence.py": VISUAL_EVIDENCE_TESTS,
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
+    "games/epic7/runner_common.py": ("runner_common", "finish_at_home", "home_return_failure", "manual_stop_propagation", "conclusion_gate", "arena", "expedition", "shop_refresh", "daily_tasks", "runner"),
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching"),
     "core/battle_supervisor.py": ("battle_supervisor", "battle_safety_invariants"),

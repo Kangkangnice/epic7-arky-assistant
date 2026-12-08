@@ -13,6 +13,7 @@ from auto_game_unified.core.failure_history import freeze_before_retry, retry_re
 from auto_game_unified.core.supervisor import StableObservation
 
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
+from auto_game_unified.games.epic7.runner_common import run_finish_home
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
     PURCHASE_PRICES,
@@ -952,27 +953,8 @@ class ShopRefreshRunner:
         raise self._failure("接力回顶后商店列表未静止", last_screen)
 
     def _close_out(self) -> None:
-        """收尾回首页（刷书签自己的那一份，语义同 ``ModeRunnerBase._close_out``）。
-
-        ⚠️ 这里是 ``run()`` 里**唯一的正常退出口**，它同时覆盖两种结局：
-        ``COMPLETE``（刷满轮次，正常完成）与 ``STOPPED``（金币/钻石不足等资源类
-        主动收工）。两者都该回家。
-
-        ⚠️ 走不到这里的三类：``ManualStop``（用户喊停）、``_failure()`` 抛出的异常、
-        以及实跑未验收那条 ``RuntimeError`` —— 它们都在 ``run()`` 的 ``except``
-        分支里直接 ``raise``。
-
-        ⚠️ **干跑也不接**：干跑在 ``try`` 里第 877 行就 ``return 0`` 了，
-        根本到不了这里（那是「只观察一帧」的诊断路径，不该动游戏）。
-        """
-        if self.finish_home is None:
-            return
-        failure = self.finish_home()
-        if failure is not None:
-            self.runtime.log(
-                f"模式=刷书签 收尾=回首页失败 原因={failure} "
-                "处理=已忽略（不影响本次运行结论）"
-            )
+        """正常完成或资源退出时调用已装配的回首页钩子。"""
+        run_finish_home(self.runtime, "刷书签", self.finish_home)
 
     def route_note(self) -> str:
         """整条路线的一句话结果，供每日任务结算显示（与竞技场的「战绩」并列）。

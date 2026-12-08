@@ -1,0 +1,32 @@
+name: stamina-roi-calibration
+on:
+  push:
+    branches: ["chore/release-perf-hotspots"]
+    paths:
+      - 'tools/audit_stamina_roi.py'
+      - 'tests/test_audit_stamina_roi.py'
+      - '.github/workflows/stamina-roi-calibration.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - run: python -m pytest -q auto_game_unified/tests/test_audit_stamina_roi.py
+      - run: python -m auto_game_unified.tools.audit_stamina_roi --output stamina-audit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stamina-roi-calibration
+          path: stamina-audit/
+          if-no-files-found: ignore
+          retention-days: 14

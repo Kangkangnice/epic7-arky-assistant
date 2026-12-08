@@ -202,7 +202,7 @@ auto_game_unified/
 
 ## 全局弹窗守卫
 
-`global_popups.py` 的 `Epic7GlobalPopupGuard` 在各模式轮询间隙统一处理全局弹窗，一次安装全模式共享。
+`global_popups.py` 的 `Epic7GlobalPopupGuard` 在各模式轮询间隙统一处理全局弹窗。`popup_assembly.py` 分别装配完整路线守卫和精简的段间检查守卫；`main.py` 决定安装时机、路线的奖励通知归属及开战确认开关。段间检查仅在 shared-only 模板路径安装精简守卫，不扩展为完整路线权限。
 现行类别和优先级以 `_find_popup()` 的分支为准；解锁缘分扩展由 `install_pc_only_popups()` 安装，现行双端共用，函数名保留兼容。
 守卫仅处理横屏画面，竖屏社区由独立判页逻辑处理。
 

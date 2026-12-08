@@ -1,44 +1,13 @@
-"""月光剧场（``moonlight_theater``）—— 把本周免费的观览奖励打完领完。
+"""月光剧场：从最左剧场向右巡检，处理免费观览、已有门票与奖励。
 
-业务流程、页面判据的实测依据与安全约束见 ``evidence/moonlight_theater.py``
-的模块 docstring（那里是唯一权威）。本模块只做**决策**：每帧看画面，给出唯一动作。
+- 已完成分集跳过；免费优先，无免费且未确认券用尽时也入场检查。
+- 使用已有门票按路线授权执行；金币购买门票只取消，取消后跳过当前剧场。
+- 剧情由路线点击字幕推进，战斗自动触发后交战斗监督；CLEAR 须点击推进。
+- 门票提交后等待指南、剧情或战斗回执；回执不明不得重发、取消或回大厅。
+- 返回分集页后等待奖励出现，按证据领取；券用尽仍继续巡检免费剧场。
 
-## 一句话模型
-
-这是一条「**横向扫描 + 逐幕执行**」的路线，不是「跑 N 遍」：
-
-```
-支线故事页 ──[入口卡片有绿 F?]──否──→ 收工
-     │是
-     ▼
-剧场选择页 ──[当前剧场有 Free?]──否──→ 点右边那张海报（右边没了就收工）
-     │是                                    ▲
-     ▼                                      │
-  入场 → 分集页 → 进行观览 → 观览指南 → 剧情页（狂点字幕）⇄ 战斗
-                                                    │
-                                              CLEAR / 回到分集页
-                                                    ▼
-                                          领奖 → 关弹窗 → 左上返回 ──┘
-```
-
-## 三条与其它路线不同的地方
-
-1. **剧情页没有 AUTO，必须自己点字幕。** 全项目只有本路线这么干（主线靠 auto 跳过）。
-   所以剧情页的正向锚点是底部那枚 ▼（``story_continue``）——**没有 ▼ 就不点**。
-   ⚠️ 「连着点同一个动作」撞主循环那本同名动作账（45 秒一次、4 次判死），
-   解法见 ``_at_story`` / ``_stable_action_signature`` / ``_action_retry_seconds`` 三处注释。
-2. **战斗是剧情自动触发的，没有开战按钮。** 走 ``_SETTLED_BATTLE_STATE``
-   （停在该状态且本帧无动作 ⇒ 直接交战斗监督），而不是「点开战按钮再移交」。
-3. **「进行观览」会通向花钱 —— 而且是两种钱。** 必须分清，两者处理相反：
-   * **购买剧场门票**（500,000 **金币**）：用户明令不许买 ⇒ 只点取消，并且
-     「取消之后这个剧场直接放弃」（``must_leave`` + ``_skip_posters``）——
-     否则会「取消 → 又点观览 → 又弹购买」，或者在列表上「又入场」重来一遍。
-   * **使用剧场门票**（消耗**已持有的券**）：用户 2026-10-17 拍板「花掉」⇒ 点确认继续。
-   两个弹窗版式几乎一样 ⇒ **身份只能靠标题判，按钮只当点击锚点**（见 ``_at_use_ticket``）。
-   另外，只有**确认当前剧场带 Free 角标**才允许点入场/观览，这是第一道闸门。
-4. **CLEAR 过场必须点，不会自己消失。** 2026-10-17 真机在 CLEAR 上干等 60 秒
-   报 ``timeout_clear``（退出码 1）。详见 ``_at_clear``：本路线的 CLEAR 上**没有**
-   支线故事那对「»»」继续箭头，但这不影响「点一下就走」。
+业务流程与验收见 docs/maintenance/moonlight_theater.md；
+识别证据见 evidence/moonlight_theater.py。
 """
 
 from __future__ import annotations
@@ -131,7 +100,7 @@ class MoonlightState(Enum):
     CLEAR = "clear"          # CLEAR 过场
     REWARD = "reward"        # 「获得奖励」弹窗
     PURCHASE = "purchase"    # 购买门票弹窗（花金币 ⇒ 只点取消）
-    USE_TICKET = "use_ticket"  # 使用剧场门票弹窗（花已持有券 ⇒ 确认，用户拍板）
+    USE_TICKET = "use_ticket"  # 使用已有门票确认框
     FINISHED = "finished"    # 本轮已结束
 
 
@@ -162,17 +131,8 @@ _PAGE_STATES = (
     ("moonlight.entry", MoonlightState.ENTRY),
 )
 
-#: 刚看完一幕、回到分集页之后，**等多少秒**才允许下「没有奖励可领」的结论。
-#:
-#: 理由（2026-10-17 用户拍板「漏领就是没闭环，不许当可接受风险」）：
-#: 橙点是脉动的、奖励也可能晚一拍才到账，页面刚回来的第一帧常常「还没有橙点」；
-#: 那时若直接撤，这一集的观览奖励就**永远漏了**（而它正是本路线的业务目标）。
-#: 等满还是没有，才是「这个剧场的奖励之前已经领过」—— 那时候撤才是对的。
-#:
-#: ⚠️ 用**秒**不用帧：主循环的轮询间隔可以被调（``poll_seconds``，测试里还会用
-#: 10 秒/帧的假时钟），按帧数等会在那些场合变成「等 160 秒」直接撞状态超时。
-#: ⚠️ 这个值是「等多久」，不是「点几次」：期间**一个动作都不发**（返回 None），
-#: 只让主循环下一帧再看一眼 —— 所以它不会撞「同名动作 4 次判死」那本账。
+# 回到分集页后等待奖励出现；橙点可能脉动或延迟到账，不能首帧无点就离开。
+# 按秒计时，不依赖轮询频率；等待期间不输入。
 REWARD_GRACE_SECONDS = 8.0
 _TICKET_RECEIPT_STATES = (MoonlightState.GUIDE, MoonlightState.STORY, MoonlightState.BATTLE)
 
@@ -311,12 +271,8 @@ class MoonlightStateMachine:
         self._confirmed_page = ""
         # 本场战斗是否已经存过样张（每场只存一张，见 ``_snapshot_battle``）。
         self._battle_sampled = False
-        # 剧场门票是不是已经确认用光。
-        # 置位时机：看到「购买剧场门票」弹窗（那一刻游戏明确说「你没券了」），
-        # 或者「使用剧场门票」弹窗上确认按钮已经点不动了。
-        # 作用**只有一个**：没有 Free 的剧场不再进去探券 —— 否则每个剧场都会弹
-        # 一次 500,000 金币的购买框。它**绝不拦有 Free 的剧场**：券花光了，剩下的
-        # 免费额度照样要打完（2026-11-06 用户明确要求）。
+        # 券用尽标记由购买提示或不可用的使用确认触发；仅阻止无 Free 剧场的探券。
+        # 有免费额度的剧场仍须处理。
         self._tickets_exhausted = False
         self._ticket_submitted_at: float | None = None
         # 「往左归位」做了没有。从入口进列表页时置 False（见 ``_at_entry``），
@@ -339,11 +295,8 @@ class MoonlightStateMachine:
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
-        # PC 的搜索区覆盖（见 ``_PC_REGION_OVERRIDES``）：证据画像里那套 region 是
-        # 按模拟器布局量的，PC 上同一枚控件会整体往右下挪十几像素 —— 区域不跟着挪，
-        # 模板就被**切掉一截**，分数从 0.92 掉到 0.20（不是「认不出控件」，是「没给全」）。
-        # 2026-12-02：PC 那套覆盖区域改成两端共用 —— 宽一点的搜索框只是「给全」，
-        # 不改变谁被选中；两端夹具都过（见 test_moonlight_theater.py）。
+        # 双端共用扩展搜索区域；避免 PC 控件偏移导致裁断（标定分数 0.92→0.20）。
+        # 区域覆盖不改变阈值或选中语义，回归见 test_moonlight_theater.py。
         region = self._PC_REGION_OVERRIDES.get(name, atom.region)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
@@ -670,15 +623,9 @@ class MoonlightStateMachine:
     # ---- 各页决策 ----
 
     def _at_entry(self, screen: np.ndarray) -> Optional[MoonlightAction]:
-        """入口卡片：**有 F 没 F 都进去**（2026-11-06 用户拍板改的口径）。
+        """入口卡片有无 F 均进入；F 只记录免费状态，不作为入口闸门。
 
-        原来这里是「没有绿 F 就收工」，理由是这条路线只打免费。现在多了一条
-        「免费打完了用门票接着打」，而门票够不够只有进了剧场、点到「进行观览」
-        才知道（分集页那枚票数含义未实证，不能当判据）。所以「入口没有 F」只说明
-        **免费额度没了**，不再等于「没得打」。
-
-        仍然读一次 F 角标：只写日志，一眼看出这一趟是免费优先还是纯花券，
-        读不到也不拦。
+        已有门票可继续观览；分集页票数含义未经确认，不用作判据。
         """
         self._entry_free(screen)
         # 进了剧场选择页要先把选中项推到最左再往右扫 —— 游戏记住的是上次看的
@@ -705,12 +652,7 @@ class MoonlightStateMachine:
             action = self._sweep_to_left_edge(screen, fingerprint)
             if action is not None:
                 return action
-            # 已经到最左（或到了次数上界）⇒ **本帧直接接着处理当前剧场**，不空转。
-            # ⚠️⚠️ 这里绝不能 ``return None``。主循环是先用 ``preview()`` 算稳定签名、
-            # 再调 ``next_action()`` 提交的，而 ``preview()`` 会把 ``_sweep_left_done``
-            # 一起回滚 —— 返回 None 会让「到最左」这一步每帧重复一次，真正该发的
-            # 入场 / 往右动作永远轮不到（2026-11-06 改完实测就是这个形态：
-            # 归位点了一帧之后整条路线停在列表页，一个动作都不再发）。
+            # 归位完成后本帧继续决策；preview 会恢复归位标记，不能在此返回 None。
 
         # 阶段 2：从左往右逐个剧场处理。**免费优先**，门票只补没有免费的那些。
         if fingerprint not in self._skip_posters:
@@ -720,10 +662,7 @@ class MoonlightStateMachine:
                     fingerprint,
                     f"当前剧场可免费观览（{self.free_reason}），入场",
                 )
-            # 没有免费额度 ⇒ 进去看看手上有没有剧场门票（2026-11-06 用户拍板）。
-            # 只在还没确认「券用光」时探：确认用光之后再进去，只会让每个剧场都弹一次
-            # 500,000 金币的购买框。⚠️ 这道标记**只拦「无 Free 的剧场」**，
-            # 有 Free 的照进照打 —— 券花光了，剩下的免费额度一个都不许漏。
+            # 无免费额度且尚未确认券用尽时探券；券用尽不阻止其他免费剧场。
             if not self._tickets_exhausted:
                 return self._enter_theater(
                     screen,
@@ -1065,29 +1004,10 @@ class MoonlightStateMachine:
         )
 
     def _at_clear(self, screen: np.ndarray) -> Optional[MoonlightAction]:
-        """CLEAR 过场：**点一下**推进，绝不干等。
+        """CLEAR 是需点击推进的过场，不依赖支线故事的继续箭头。
 
-        ## 2026-10-17 真机事故（``timeout_clear``，退出码 1）
-
-        原来的写法是「不点任何东西，等它自己过去」，真机上它**根本不会自己过去**：
-        那一轮在 CLEAR 上干等了 60 秒，直到 ``_TIMEOUT_SECONDS[CLEAR]`` 到期，
-        诊断图 ``20261017_135730_782835_timeout_clear.png`` 里 CLEAR 字标还挂在
-        战斗画面上。而收尾阶段按 ESC 能弹出快捷菜单 ⇒ **游戏没死，就是在等你点**。
-
-        ⚠️ 判「要不要点」时别拿支线故事的画面当参照：支线故事的战斗关 CLEAR 上
-        右侧有一对「»»」继续箭头（``side_story._ARROW_CLICK_POINT = (1820,750)``
-        点的就是它），**本路线的 CLEAR 上没有那对箭头**（同一位置是空白雪地，
-        见证据档案的对照）。有没有箭头都不影响「点一下就走」——
-        有箭头是提示你点，没箭头是照点不误。
-
-        点哪儿：**复用 ``STORY_CLICK_POINT``**。CLEAR 之后落到的不是剧情页
-        （继续点字幕）就是分集页（领奖），而这个点已经实测在分集页是空白区
-        （``STORY_CLICK_POINT`` 的注释里有误触「进行观览」弹出购买门票的教训）、
-        在剧情页能推进 —— 是这条路线里唯一一个「三种页面上都安全」的点。
-
-        为什么不带指纹：CLEAR 是**一次性过场**，不带指纹才能让主循环那本
-        「同名动作点 4 次还没换页就判死」的账照常生效 —— 反过来（静等）的代价
-        就是这次事故：既不动、又不报错，白白烧掉 60 秒才失败。
+        STORY_CLICK_POINT 在 CLEAR、剧情及分集页均有安全落点依据。
+        不使用剧情指纹，让同名动作的既有四次额度约束过场重试。
         """
         return self._action(
             "advance-clear",
@@ -1103,36 +1023,22 @@ class MoonlightStateMachine:
         )
 
     def _at_use_ticket(self, screen: np.ndarray) -> Optional[MoonlightAction]:
-        """「使用剧场门票」弹窗：**确认花掉一张券**继续观览（用户 2026-10-17 拍板「花掉」）。
+        """使用已有门票与金币购票按标题区分，确认按钮只作点击锚点。
 
-        ## 与 ``_at_purchase`` 是两个相反的弹窗，别合并
-
-        | 弹窗 | 花什么 | 处理 |
-        |---|---|---|
-        | 购买剧场门票 | **500,000 金币** | 只点取消（用户明令不许买） |
-        | 使用剧场门票 | **已持有的 1 张券** | 点确认花掉（用户拍板） |
-
-        两者版式几乎一样（标题 + 取消/确认），所以**身份只能靠标题判**，
-        按钮只当点击锚点 —— 拿按钮判会把「花金币」和「花券」串掉。
-
-        兜底：确认按钮定位不到（券用光后按钮会变灰，或者版式变了）⇒ 退回点取消、
-        并把当前剧场记进 ``_skip_posters``；**看不清就不花**，绝不乱点。
-
-        ⚠️ 一旦 ``must_leave`` 已经置位（上一帧点了取消但弹窗没关掉），**不许再走确认**：
-        否则「放弃」会退化成「花掉」，方向正好反了。
+        使用已有券须确认按钮可用；金币购买只取消。
+        无法确认可用或 must_leave 已置位时走取消路径，跳过当前剧场。
         """
         if self.must_leave:
             return self._cancel_ticket(screen)
         confirm = self._locate(screen, "ticket_confirm")
-        # 2026-12-02：蓝色判据推广到两端。原先是 PC 专属 —— 等于模拟器上
-        # 可能把「放弃」当成「接受」，方向正好反过来的那种错。两端夹具都过。
+        # 双端确认按钮均须满足蓝底可用证据，字形匹配不代表可以提交。
         if confirm is not None and self._ticket_confirm_is_blue(screen, confirm):
             return self._action(
                 "accept-ticket",
                 point=confirm.center,
                 source_page=state_label(MoonlightState.USE_TICKET),
                 target_pages=tuple(state_label(page) for page in _TICKET_RECEIPT_STATES),
-                reason="本集免费额度已用完，用户拍板花掉一张剧场门票继续观览",
+                reason="已识别使用剧场门票弹窗及蓝色确认按钮，提交一次已有门票使用，等待观览回执",
             )
         return self._cancel_ticket(screen)
 

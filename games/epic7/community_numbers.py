@@ -1,46 +1,11 @@
-"""社区 H5（竖屏）页面上的数字读数 —— 字形模板 + 整串模板。
+"""社区竖屏数字读数：1080x1920 画布，业务统一使用逐字字形模板。
 
-## 为什么不用 OCR
-
-与 ``knights_support_digits.py`` 同一类场景：社区页上的数字来自**固定字体的网页文本**，
-字形模板足够用，而且**离线可复核**（模板是文件，变了看得见）。项目已依赖 RapidOCR，
-但本模块的数字判据不采用 OCR；读数仍以字形证据为准。
-
-## 画布
-
-竖屏 **1080x1920**。横屏那条链路（1982x1132）与本模块无关，由
-``core/portrait.PortraitChannel`` 负责把帧切成这个口径。
-
-## 读法（用户 2026-10-06 二次拍板：统一走字形）
-
-| 位置 | 取值 | 读法 |
-| --- | --- | --- |
-| 积分余额 | 开放（任何非负整数） | 字形逐字（``read_digits``） |
-| 任务进度 ``x/3`` ``x/1`` | 封闭 | 字形逐字（``read_pair``，认第 1、第 3 个组件） |
-| 每日限购 ``x/y`` | 封闭 | 同上 |
-
-**为什么最后没用「整串模板」**（原方案是用整串读 x/y，实测后改掉）：
-
-整串模板是「把 ``3/3`` 整串裁一张原尺寸小图，在区域里逐像素比」。问题是社区页面
-本质是网页，**同一串字在不同帧里会因为排版位置的半像素差异被重新栅格化** ——
-实测同一串 ``3/3`` 在 A 帧 0.97~1.00、在 B 帧只有 0.74~0.80，跨帧 11/13 挂 2 个。
-而字形读法先按**高度归一化**再比，天然免疫，同一批样本 19/19 全中。
-
-整串那套（``read_string`` / ``load_string_templates`` + ``templates/community/strings/``）
-**保留但不在生产路径上**。
-
-## 三态，绝不猜
-
-读不出就返回 ``None``（"不知道"），**不返回一个猜的值**。理由同骑士团那套：
-「认错比认不出更糟」—— 认错的数字会直接变成业务动作（兑错东西 / 少兑一件），
-认不出只是这一轮不报数。
-
-## 极性
-
-三处数字都是「文字比底暗」（绿字白底 / 灰字白底 / 青绿字薄荷底），所以统一
-灰度 + Otsu 反相即可，**不需要按颜色分 HSV 通道**（2026-10-06 实测三处灰度范围
-142/132/124 ~ 255，Otsu 切得干干净净）。留给 ``light_on_dark`` 参数是为了将来
-遇到白字彩底（如「1255/1500」那种进度条上的白字）时不必改签名。
+积分余额读取非负整数；任务进度和每日限购用 read_pair 读取 x/y。
+读数失败返回 None，不猜数或据未知值提交兑换。
+网页亚像素栅格化使原尺寸整串匹配波动；标定整串 11/13、归一化字形 19/19。
+read_string / load_string_templates 仅保留供回归与兼容，不进入业务读数。
+现行暗字亮底采用灰度与 Otsu 反相，三处灰度标定 142/132/124~255；
+light_on_dark 用于显式指定相反极性。
 """
 
 from __future__ import annotations
@@ -148,10 +113,7 @@ def normalize_glyph(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndar
     crop = mask[y : y + height, x : x + width]
     canvas_width, canvas_height = GLYPH_CANVAS
     scaled_width = max(1, int(round(width * canvas_height / height)))
-    # ⚠️ **INTER_AREA，不是 INTER_NEAREST**（骑士团那套用的是 NEAREST，别照抄）。
-    # 这里的画布高度(30)大于源字高(16~26)，是**上采样**；最近邻会把笔画边缘的
-    # 半像素差异放大成整像素台阶，跨帧同一串字只有 0.60~0.66。换成 INTER_AREA
-    # 后同批样本升到 0.73~0.82（2026-10-06 实测，19 个验证点全部命中）。
+    # INTER_AREA 上采样减小亚像素笔画差；匹配标定 0.73~0.82，19 个验证点均命中。
     resized = cv2.resize(
         crop.astype(np.uint8),
         (scaled_width, canvas_height),
@@ -178,11 +140,7 @@ def glyph_score(glyph: np.ndarray, template: np.ndarray) -> float:
 
 
 def load_digit_glyphs(template_dir: Path) -> dict[int, np.ndarray]:
-    """读 ``<template_dir>/digits/<0-9>.png`` 的字模（单通道二值，18x24）。
-
-    缺文件**直接抛**：字模是判据的一部分，缺了会让「积分够不够」安静地失效
-    （2026-10-03 判据静默降级的同款教训）。
-    """
+    """读取 0~9 二值字模；任一必需文件缺失直接报错，不静默降级。"""
     directory = template_dir / DIGITS_DIRNAME
     glyphs: dict[int, np.ndarray] = {}
     for digit in REQUIRED_DIGITS:
@@ -274,17 +232,9 @@ def read_pair(
     light_on_dark: bool = False,
     min_score: float = GLYPH_MATCH_MIN_SCORE,
 ) -> Readout:
-    """读 ``x/y`` 这种分数，返回 ``(x, y)``；读不出返回 ``None``。
+    """读取 x/y：恰好三个组件，识别首尾数字，斜杠按位置跳过。
 
-    做法：区域内应当切出**恰好 3 个**组件（数字、斜杠、数字），认第 1 和第 3 个，
-    **中间的斜杠按位置跳过**（它本来也不是数字，不必去认）。
-
-    ⚠️ 曾经走的是「整串模板」（把 ``3/3`` 整串裁一张原尺寸小图逐像素比）。
-    2026-10-06 在全部真机帧上实测：**整串 11/13、字形 19/19**，挂掉的两例都是
-    「同一串字 A 帧认得出、B 帧认不出」—— 网页对不同排版位置会重新栅格化，
-    原尺寸比对这个亚像素差异很敏感，而高度归一化的字形读法天然免疫。
-    用户当天拍板改用字形读法。整串那套代码与模板仍保留（``read_string`` /
-    ``load_string_templates``），但**不在生产路径上**。
+    采用归一化逐字匹配；不符合组件或评分条件时返回未知。
     """
     x, y, width, height = region
     patch = screen[y : y + height, x : x + width]

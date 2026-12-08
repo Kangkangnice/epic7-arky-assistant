@@ -22,11 +22,9 @@ from auto_game_unified.desktop.run_progress import extract_run_result, parse_res
 
 @dataclass(frozen=True)
 class RunRequest:
-    """一次「每日任务」：跑哪几条路线、每条几次。
+    """一次桌面任务请求；modes 的顺序即执行顺序。
 
-    ⚠️ ``modes`` 的**次序就是执行顺序**（勾选先后由界面记着，这里不再重排）。
-    勾一条也走这一套 —— 界面上不再有「单路线运行」那条独立通道，两条路合一之后
-    「勾一条 = 跑一条」，行为与以前逐字相同。
+    单条与多条选择均通过同一 Worker 请求执行。
     """
 
     modes: tuple[str, ...]
@@ -34,17 +32,9 @@ class RunRequest:
     # 路线按该路线自己的默认值跑 —— 命令行 ``--daily`` 就是这种用法。
     cycles: Mapping[str, int]
     backend: str = "emulator"
-    # 路线内部参数的口袋：``{路线名: {参数名: 值}}``。
-    #
-    # 现在**没有任何路线往里写**，但通道先留着 —— 否则将来第一条路线要参数时，
-    # 又得回来改这个结构、改命令行、改 main。这就是用户 2026-10-22 明确要求
-    # 「不要等改路线时才发现公共层没加」的那条。
-    #
-    # 竞品对应：``功能参数初始化`` 先把 ``ui`` 表整理成运行参数，再交给各路线读；
-    # 这里只是把「整理好的一份」原样传下去，解释权归各路线自己。
+    # 路线选项映射：{路线名: {参数名: 值}}，由控制器传入，各路线解释。
     params: Mapping[str, Mapping[str, object]] = field(default_factory=dict)
-    # PC 端输入通道：``background``（默认，不抢前台）/ ``foreground``（抢前台）。
-    # 它是**进程级**设置，写进子进程环境变量，不进 --params-file（那是路线参数）。
+    # PC 输入通道为进程级设置，不属于路线 params 文件。
     pc_input_mode: str = "background"
     # 打包验证专用：不为 None 时子进程只跑「等停止信号」的离线探针，
     # 不装配任何路线、不截图、不点击。界面从不设置它。
@@ -204,10 +194,7 @@ class WorkerController:
             if params_file is not None:
                 cli_args += ["--params-file", str(params_file)]
         command = [
-            # ⚠️ 冻结版里 ``sys.executable`` 是助手 exe，不是解释器：再拼
-            # ``-u -m auto_game_unified.main`` 会被打包入口当成界面参数，
-            # 结果是**第二个 GUI**（审查 A1）。冻结时走入口显式认识的 ``--worker``；
-            # 源码模式保持原来的 ``-u -m``，两条路互不影响。
+            # 冻结版使用 --worker 入口；源码版使用 Python 模块入口。
             *(
                 [sys.executable, "--worker"]
                 if getattr(sys, "frozen", False)
@@ -265,21 +252,10 @@ class WorkerController:
         self._events.put(WorkerEvent("stopping", "正在安全停止"))
 
     def force_stop(self) -> bool:
-        """**强行**结束工作进程 —— 停止信号喊不动时的兜底，不是常规路径。
+        """正常停止无法完成时强制结束工作进程，返回是否发出了终止。
 
-        只有一种情况会走到这里：工作进程卡在**某次底层调用的内部**，永远轮不到
-        「动作之间查停止信号」那一步（2026-09-28 实机取证：`epic7_world_boss.log`
-        停在 `执行点击 动作=进入骑士团`、进程 CPU 差值为 0、`stop.signal` 已写出）。
-        那时界面会一直等，而它永远不会自己退 —— 只能直接结束它。
-
-        ⚠️ **不等它收尾**：卡住的进程不可能再自己退出，也别指望 ``事件=结束``
-        一定会写出来（读输出的线程可能正卡在那条阻塞的管道上）。
-        ⇒ 所以调用方必须**自己**把界面状态收回来，不能等 ``finished`` 事件。
-
-        ⚠️ 它派生的孙进程（``ldconsole.exe`` 拉起的 ``adb.exe``）**不会跟着结束**，
-        会变成孤儿挂着；这不影响界面解锁，也不影响下次运行。
-
-        返回是否真的结束了进程（没在跑就返回 ``False``）。
+        不依赖子进程正常收尾或 finished 事件，调用方负责恢复界面。
+        仅结束本工作进程，不承诺清理所有派生进程。
         """
         if not self.running:
             return False

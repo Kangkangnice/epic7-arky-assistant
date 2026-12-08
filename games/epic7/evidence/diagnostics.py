@@ -1,11 +1,7 @@
-"""Epic7 视觉证据诊断：把「证据画像」打到当前帧上，产出可独立阅读的诊断包。
+"""Epic7 视觉证据诊断：将证据画像应用于当前帧，输出诊断包。
 
-审查 D：这部分直接依赖 Epic7 的证据模型（``evidence.common``），原先放在
-``core.evidence_diagnostics`` 里，和 ``pyproject.toml`` 的「core 不依赖 games」
-约定相反。通用的写图/写 JSON 留在 core；这里只放游戏侧的画像检查与调用。
-
-⚠️ 诊断失败**绝不能**取代业务失败原因：调用方用 ``try/except`` 包住，
-出错只记一行日志（见 ``save_runtime_evidence_diagnostic``）。
+本模块负责游戏画像检查，通用写图与 JSON 由 core 负责，依赖方向为 games→core。
+诊断失败仅记录附带错误，不覆盖原始业务失败原因。
 """
 
 from __future__ import annotations

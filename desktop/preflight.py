@@ -31,9 +31,8 @@ class PreflightReport:
     status: PreflightStatus
     message: str
     screen_size: tuple[int, int] | None = None
-    #: 「能跑，但大概率点不动」的提示（目前只有一种：模拟器权限比本程序高，
-    #: 点击会被 UIPI 拦掉）。**它不影响 ``can_start``** —— 检测是通过的，
-    #: 只是需要用户以管理员身份重启一次。空字符串与 None 都表示没有提示。
+    #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
+    #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
 
     @property
@@ -101,15 +100,7 @@ def validate_start_plan(
     controller: Any,
     template_root: Path | TemplateDir,
 ) -> tuple[tuple[tuple[str, int], ...], tuple[str, ...]]:
-    """按当前后端筛掉用不了的路线，只对**真正要跑**的那几条验模板。
-
-    2026-11-10 事故：界面开跑前拿 ``controller.plan()``（未过滤）逐条
-    ``validate_route_templates``。模拟器下勾了只有 PC 素材的 story_star，
-    在普通 Path 模板根上必然 FileNotFoundError；虽然 ``controller.start()``
-    本来会跳过它，但界面在调用 start() 之前就被这道复检挡死，后面 7 条老路线
-    一条都启动不了。这里与 start() 共用 ``resolve_plan()``，保证「验的」和
-    「跑的」是同一份计划。
-    """
+    """与 controller.start() 共用 resolve_plan()，只验证实际可执行路线的模板。"""
     runnable, skipped = controller.resolve_plan()
     for mode, _cycles in runnable:
         try:
@@ -158,7 +149,7 @@ def run_preflight(
     platform_name: str | None = None,
 ) -> PreflightReport:
     if (platform_name or platform.system()) != "Windows" or struct.calcsize("P") != 8:
-        return PreflightReport(PreflightStatus.BLOCK, "首版仅支持 64 位 Windows")
+        return PreflightReport(PreflightStatus.BLOCK, "当前仅支持 64 位 Windows")
 
     if window_backend == "pc":
         return _probe_pc(pc_window_factory())

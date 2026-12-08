@@ -588,6 +588,26 @@ def _match_key(search: np.ndarray, template: np.ndarray) -> bytes:
     return digest.digest()[:16]
 
 
+# An explicit offline-only key resolver. Normal matching never installs it.
+PreparedKeyResolver = Callable[
+    [np.ndarray, np.ndarray, str],
+    tuple[bytes | None, Callable[[bytes], None] | None],
+]
+_PREPARED_KEY_RESOLVER: ContextVar[PreparedKeyResolver | None] = ContextVar(
+    "prepared_key_resolver", default=None,
+)
+
+
+@contextmanager
+def experimental_prepared_keys(resolver: PreparedKeyResolver) -> Iterator[None]:
+    """Resolve an already-measured prepared key without changing the result LRU."""
+    token = _PREPARED_KEY_RESOLVER.set(resolver)
+    try:
+        yield
+    finally:
+        _PREPARED_KEY_RESOLVER.reset(token)
+
+
 def best_match(
     search: np.ndarray,
     template: np.ndarray,
@@ -604,12 +624,24 @@ def best_match(
     0/255 插值回灰阶，掩膜就糊了。
     """
     _note_match_entry("best_match")
+    remember_key: Callable[[bytes], None] | None = None
+    if MATCH_CACHE_ENABLED and mode != MATCH_MODE_RAW:
+        resolver = _PREPARED_KEY_RESOLVER.get()
+        if resolver is not None:
+            prepared_key, remember_key = resolver(search, template, mode)
+            if prepared_key is not None:
+                existing = _MATCH_CACHE.get(prepared_key)
+                if existing is not None:
+                    _MATCH_CACHE.move_to_end(prepared_key)
+                    return existing
     if mode != MATCH_MODE_RAW:
         search = _prepare(search, mode)
         template = _prepare(template, mode)
     key: bytes | None = None
     if MATCH_CACHE_ENABLED:
         key = _match_key(search, template)
+        if remember_key is not None:
+            remember_key(key)
         cached = _MATCH_CACHE.get(key)
         if cached is not None:
             _MATCH_CACHE.move_to_end(key)

@@ -93,9 +93,9 @@ class LiteralCache:
             # Verify against a new, real inference, not the existing 48-entry LRU.
             fresh = original.__wrapped__(pixels, shape, scale)
             assert freeze(fresh) == prior, "exact OCR literal result diverged"
-            self.stats["verified"] += 1
             actual = original(pixels, shape, scale)
             assert freeze(actual) == prior, "existing literal LRU result diverged"
+            self.stats["verified"] += 1
             return actual
         self.stats["misses"] += 1
         started = perf_counter()
@@ -130,11 +130,17 @@ def _literal_replay_scope(request):
     mode = request.config.getoption("--literal-reuse")
     name = getattr(request.node, "originalname", None)
     file = request.node.path.name
-    if mode == "off" or not ((file == REPLAY_FILE and name in REPLAY_NAMES)
-                             or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)):
+    if mode == "off":
         yield
         return
     cache = request.getfixturevalue("literal_screen_cache")
+    if not ((file == REPLAY_FILE and name in REPLAY_NAMES)
+            or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)):
+        # No extension entry survives a test outside the reviewed scope,
+        # including tests that clear or replace the original OCR cache.
+        cache.clear()
+        yield
+        return
     original = shared_text._read_region
     engine_getter = shared_text._engine
     run = shared_text.run_ocr

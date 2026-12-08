@@ -65,3 +65,19 @@ def test_empty_errors_and_divergence_are_not_hidden():
     mode[0] = "changed"
     with pytest.raises(AssertionError, match="diverged"):
         cache.read(original, engine, pixels, shape)
+
+
+def test_original_lru_divergence_does_not_count_as_verified():
+    cache = LiteralCache(verify=True)
+    engine = object()
+
+    @lru_cache(maxsize=1)
+    def original(*args):
+        return (("确认", 0.9, np.array([1.0, 2.0])),)
+
+    result = cache.read(original, engine, bytes(12), (2, 2, 3))
+    result[0][2][0] = 9.0
+    with pytest.raises(AssertionError, match="existing literal LRU result diverged"):
+        cache.read(original, engine, bytes(12), (2, 2, 3))
+    assert cache.stats["hits"] == 1
+    assert cache.stats["verified"] == 0

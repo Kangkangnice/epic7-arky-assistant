@@ -8,12 +8,10 @@ business receipts and closeout all consume the recorded frames in production ord
 
 from __future__ import annotations
 
-
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tests.business_replay import InputEvent, Stage, run_replay as _run_replay
 
@@ -31,15 +29,7 @@ QUICK_MENU_BUTTON = (1780, 35, 1930, 165)
 STORY_BUTTON = (1440, 985, 1875, 1105)
 
 
-#: 同一条用例里「同一张录制帧」只解码一份（2026-12-02 实测）。
-#:
-#: 段构造会把同一批帧取两遍：世界首领那条用例调两次 ``_world_boss_battle()``，
-#: ``_closeout()`` 又会再取一次大厅页。而 ``read_rgb_fixture`` 每次都给一份拷贝
-#: （1982x1132 RGB ≈ 6.7 MB），于是同一张图会在内存里同时存在两三份 ——
-#: 世界首领双方那条因此到 423 MiB，是那一轮全量峰值的唯一来源。
-#:
-#: 共用是安全的：回放只在 ``capture()`` 里 ``.copy()`` 交给消费者，没有任何地方
-#: 原地改录制帧（``grep stage.frame[`` 为空）。缓存按用例清空，不跨用例常驻。
+# Cache one decoded frame per fixture within a replay; capture returns a copy.
 _FRAME_CACHE: dict[tuple[str, str], np.ndarray] = {}
 
 

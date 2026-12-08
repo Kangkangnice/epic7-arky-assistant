@@ -15,9 +15,8 @@ from auto_game_unified.core.pc_window import (
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKENDS,
-    PC_ONLY_ROUTES,
-    PC_READY_ROUTES,
     ROUTES,
+    backend_allows_route,
     route_by_name,
     routes_in_group,
 )
@@ -222,15 +221,15 @@ class DesktopController:
                 reason = "暂缓" if paused and not expired else "已结束"
                 raise RuntimeError(f"所选路线{reason}；需改选其它路线。")
 
-        if self.selected_backend == "pc":
-            # PC 后端只放行通过验收的路线；没放行的在 PC 上必然失败，
-            # 而失败原因看起来像程序坏了。（命令行开发验证不受此限。）
-            unsupported = [mode for mode, _ in plan if mode not in PC_READY_ROUTES]
-            reason = "还没有在 PC 客户端上通过验收"
-        else:
-            # 反过来：只在 PC 提供、模拟器上构造期就缺图的路线。
-            unsupported = [mode for mode, _ in plan if mode in PC_ONLY_ROUTES]
-            reason = "该路线当前仅在 PC 客户端提供"
+        # 仅按桌面后端放行名单过滤；活动状态已在上一步处理。
+        backend = "pc" if self.selected_backend == "pc" else "emulator"
+        reason = (
+            "还没有在 PC 客户端上通过验收"
+            if backend == "pc" else "该路线当前仅在 PC 客户端提供"
+        )
+        unsupported = [
+            mode for mode, _ in plan if not backend_allows_route(mode, backend)
+        ]
 
         skipped = tuple(unsupported)
         runnable = tuple((mode, cycles) for mode, cycles in plan if mode not in skipped)

@@ -356,3 +356,28 @@ def test_grouped_routes_returns_display_order_and_skips_empty_groups():
 def test_routes_in_group_rejects_an_unknown_group():
     with pytest.raises(ValueError):
         catalog.routes_in_group("不存在的分组")
+
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_backend_admission_matches_existing_release_lists_and_ui_hint(backend):
+    # Independent snapshot of the current desktop release policy.
+    ready_pc = {
+        "arena", "story", "sanctuary", "knights_donation", "shop_refresh",
+        "labyrinth_stone", "tower", "moonlight_theater", "world_boss",
+        "expedition", "repeat", "pet_adoption", "penguin_purchase",
+        "craft_equipment", "side_story", "activity_story", "achievement", "hero_synthesis",
+    }
+    for route in ROUTES:
+        expected = route.mode in ready_pc if backend == "pc" else route.mode != "story_star"
+        assert catalog.backend_allows_route(route.mode, backend) is expected
+        assert bool(catalog.unavailable_note(route.mode, backend)) is not expected
+    # Admission does not override separate visibility/selection controls.
+    assert not route_by_name("survivor").selectable
+    assert not route_by_name("story_star").selectable
+    assert not route_by_name("community").visible_on("pc")
+
+
+def test_backend_admission_rejects_an_unknown_backend():
+    with pytest.raises(ValueError, match="未知窗口后端"):
+        catalog.backend_allows_route("arena", "unknown")

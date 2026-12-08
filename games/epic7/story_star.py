@@ -775,7 +775,7 @@ class StoryStarStateMachine:
             )
             attempts = self._stage_attempts.get(key, 0)
             if attempts >= self._MAX_STAGE_ATTEMPTS:
-                # 打过回来还是没勾：明确报出来，不能静默略过（设计原文要求）。
+                # 达到尝试上限且仍无满星勾时，记录未补满并跳过。
                 if not self._unclear_stage_note:
                     self._unclear_stage_note = (
                         f"；打过仍未满星已跳过：第 {self.episode_index + 1} 章 "
@@ -796,7 +796,7 @@ class StoryStarStateMachine:
                     f"（本屏读到 {len(checks)} 个绿勾：{ys}）"
                 ),
             )
-        # 可见的都有勾 ⇒ 往下滚看更多；滚不动说明本章清完了。
+        # 当前可见候选均已满星或达到尝试上限，继续滚动检查。
         if self.stage_scroll_signature is not None:
             from auto_game_unified.core.supervisor import meaningful_change
 
@@ -806,14 +806,14 @@ class StoryStarStateMachine:
                 back = self._locate(screen, "timeline_icon")
                 if back is None:
                     raise UnrecognizedScreen(
-                        "主线补星：本章已清完，但底部时间轴图标没定位到"
+                        "主线补星：本章巡检达到列表停止条件，但底部时间轴图标没定位到"
                     )
                 return RouteAction(
                     "back-to-episode",
                     back.center,
                     source_page=StoryStarState.STAGE_LIST.value,
                     target_pages=(StoryStarState.EPISODE.value,),
-                    reason="本章小节已全满，点底部时间轴图标回篇章面板"
+                    reason="本章小节巡检达到列表停止条件，点底部时间轴图标回篇章面板"
                     + self._unclear_stage_note,
                 )
         self.stage_scroll_signature = screen.copy()
@@ -995,17 +995,16 @@ class StoryStarRunner(ModeRunnerBase):
         # 每次开跑都先武装开场两步：回最外层「选取Episode」+ 选左列第 1 项。
         machine.begin()
         self._actions = 0
-        # 打完的未满星小节数。放在 Runner 上：每局战斗恰好走一次，
-        # 不像状态机的 next_action 那样每帧被试算。
+        # 未满星小节战斗的结算场次，按实际战斗回执累计，不在动作预览中记账。
         self._stages_fought = 0
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话收获。只报「打了几个小节」，不谎报补了几颗星。"""
+        """仅报告未满星小节的战斗结算场次，不推断补星结果或扫描范围。"""
         if self.runtime.dry_run:
             return ""
         if not self._stages_fought:
-            return "六个章节扫描完毕，小节均已满星"
-        return f"六个章节扫描完毕，完成未满星小节 {self._stages_fought} 个"
+            return "本轮未记录未满星小节战斗结算"
+        return f"未满星小节战斗已结算 {self._stages_fought} 场"
 
     def _state_label(self, state: StoryStarState) -> str:
         return STATE_LABELS.get(getattr(state, "value", state), str(state))

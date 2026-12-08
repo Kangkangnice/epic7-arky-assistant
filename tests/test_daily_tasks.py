@@ -882,12 +882,14 @@ def test_moonlight_note_when_no_new_act():
 
 
 def test_story_star_note_never_claims_star_counts():
-    """代码只能证明「打完一个未满星小节」，不能证明补成了星，别写「补了 N 颗」。"""
+    """只报告已结算的战斗场次，不将其当作补星数量或扫描完成证明。"""
     runner = _note_runner("story_star", completed_cycles=1)
     runner._stages_fought = 3
     text = runner.route_note()
-    assert "完成未满星小节 3 个" in text
+    assert text == "未满星小节战斗已结算 3 场"
     assert "颗星" not in text
+    runner._stages_fought = 0
+    assert runner.route_note() == "本轮未记录未满星小节战斗结算"
 
 
 def test_world_boss_note_reports_battles_not_cycles():

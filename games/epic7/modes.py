@@ -195,35 +195,20 @@ class ResumePoint:
 # 传导航器是因为有些页面（比如竞技场模式选择页）只有导航器认得出来。
 ResumeProbe = Callable[[Any, np.ndarray, Any], Optional[ResumePoint]]
 
-# 「运行前校验」：给 (本路线名, 是否干跑)，返回拒绝文案就拒绝运行（None = 放行）。
-# 有些路线在「证据还没在**当前客户端**上实证过」之前不该实跑（比如刷书签会真花钱）。
-# 这条闸门以前写成 ``main.run_mode`` 里的 ``if spec.name == "shop_refresh"``，
-# 结果是每加一条这样的路线就要往 ``main.py`` 里再插一个 ``if`` —— 直接违背
-# ``docs/EXTENDING.md`` 的「不要在 main.py 添加新的条件分支」。
+# 运行前校验：返回拒绝原因则拦截实跑，None 表示放行。
+# 路线自行声明实跑前置证据，不在主入口追加具名路线分支。
 Preflight = Callable[[str, bool], Optional[str]]
 
-# 「路线级额外构造参数」：给 (仓库根, 是否干跑, 界面传下来的该路线参数)，
-# 返回要转发给 Runner 构造函数的关键字参数。像落盘位置这种「只有实跑才需要」的参数
-# 走这里，``main`` 不再认具名路线。
-#
-# ⚠️ 第三个入参是**通道**，不是义务：现在没有任何路线读它（竞技场也不用）。
-# 留着是为了将来第一条要参数的路线（深渊从第几层开始、竞技场打不打 NPC）只改自己
-# 那一处，不用回头动 ``RunRequest`` / 命令行 / ``main``。
-# 竞品对应：``功能参数初始化`` 先把 ``ui`` 表整理好，再交给各路线读 —— 时序照搬，
-# 参数名与取值规则由各路线自己定。
+# 路线构造选项：由仓库根、干跑标志及路线参数生成 Runner 关键字参数。
+# 参数名、默认值及清洗由 route_options 与各路线负责。
 RunnerOptions = Callable[[Path, bool, Mapping[str, Any]], dict[str, Any]]
 
 
 @dataclass(frozen=True)
 class ModeSpec:
-    """一条路线的全部「事实」。同名信息（中文名、默认次数）**只在这里定义一次**。
+    """路线注册事实的唯一来源：名称、默认次数、构造、导航与执行选项。
 
-    ⚠️ 中文名 ``label`` 与次数（``default_cycles`` / ``cycles_editable`` /
-    ``min_cycles``）以前各自抄在 CLI / 交互菜单 / 桌面助手 / 每日任务好几处，
-    改一处漏一处不会报错
-    （实测出现过 ``survivor`` 在界面叫「活动」、在通知里叫「幸存者」；
-    ``shop_refresh`` 在每日任务里叫「商店刷新」、别处叫「刷书签」）。
-    2026-09-27 收敛到这里，其余入口一律从这里派生 —— 别再往别处抄一份。
+    CLI、桌面和每日编排均从此派生中文名与次数规则，避免重复声明。
     """
 
     name: str
@@ -506,10 +491,7 @@ def _build_moonlight_theater(
     )
 
 
-# ── 路线级钩子的实现（``ModeSpec.preflight`` / ``ModeSpec.runner_options``）─────────
-# ⚠️ 这两个函数原先就活在 ``main.run_mode`` 里，只是当时写成了 ``if spec.name == ...``。
-# 现在只是把它们搬回各自的路线旁边，**行为逐字不变**（包括报错文案与「在创建 runtime
-# 之前就拦下」这个顺序 —— 有测试钉着 ``_build_runtime`` 不许被调用）。
+# 路线级实跑闸门在创建 Runtime 前执行；选项钩子负责构造参数翻译。
 
 
 def _preflight_shop_refresh(mode: str, dry_run: bool) -> Optional[str]:
@@ -524,20 +506,10 @@ def _preflight_shop_refresh(mode: str, dry_run: bool) -> Optional[str]:
 
 
 def _preflight_community(mode: str, dry_run: bool) -> Optional[str]:
-    """社区签到的实跑闸门：竖屏段要用的真机数据没采齐就不许实跑。
+    """社区实跑准入由竖屏链路的证据就绪标志决定。
 
-    这道闸门是 2026-10-06 立的，当时的理由是「三条每日任务的执行段**根本写不出来**」
-    —— 信息流里「点开第几条帖子 / 点赞按钮在哪 / 滚多远」一个坐标都没量过，
-    「签到未完成」那一态也没有样本；如实跑只会得到一次**必然失败**的运行，
-    而失败原因看起来像程序坏了（与 PC 后端被收起来同一个理由）。
-
-    **2026-10-07 真机采齐**（签到两态、签到入口与弹窗、三条任务的执行脚本、
-    「去完成」落点、帖子详情与分享面板），``LIVE_RUN_READY`` 翻成 ``True``，
-    闸门放行 —— 闸门本身留着，客户端改版或者哪天要重新验证时把它翻回 ``False`` 即可。
-
-    ⚠️ 标志位必须**在调用时**从 ``community`` 的模块属性上读，不能
-    ``from ... import LIVE_RUN_READY`` 在 import 期绑一份到本模块 —— 绑了之后测试改成
-    ``patch.object(community, "LIVE_RUN_READY", True)`` 就拦不住它，闸门会悄悄退化成空转。
+    调用时读取 community.LIVE_RUN_READY，未就绪只允许干跑。
+    不在导入期复制标志，以便证据状态和测试使用同一来源。
     """
     if dry_run or _community.LIVE_RUN_READY:
         return None
@@ -569,9 +541,7 @@ def _arena_runner_options(
         "hero_whitelist": values["hero_whitelist"],
         "hero_list_conflict": values["hero_list_conflict"],
     }
-    # ⚠️ 曾经在这里下发「买票日期戳」文件，2026-11-23 用户拍板删除：那个做法假设
-    # 「本机零点 = 游戏每日重置点」，跨服务器（国服/亚服/美服/欧服）必然错位，而且
-    # 它替游戏回答了「今天还能不能买」这个只有游戏知道的问题。
+    # 购买额度由游戏页面决定，不用本地日期推断服务器重置状态。
     return options
 
 

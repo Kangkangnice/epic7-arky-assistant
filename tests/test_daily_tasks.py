@@ -43,16 +43,14 @@ def test_daily_list_keeps_the_agreed_order():
         "shop_refresh",
         "labyrinth_stone",
         "arena",
-        # 周的存量内容，但用户 2026-10-17 拍板放进日常：每天顺手看一眼，
-        # 没额度时三秒收工（resource，不是失败），有额度时才是长流程。
+        # 月光剧场每日探查可用观览。
         "moonlight_theater",
-        # 成就领取（2026-11-08）：有就领、没有就走，几秒收工。
+        # 成就领取。
         "achievement",
-        # 宠物领养（2026-11-15）：用户明确要求进默认清单，方便次日实测采图。
+        # 宠物领养与用品。
         "pet_adoption",
     ]
-    # 名字从 ``modes.MODE_SPECS.label`` 派生 —— 这里改叫「刷书签」是用户
-    # 2026-09-27 拍板的（原先是「商店刷新」，与别处的「刷书签」不一致）。
+    # 标签统一由 ModeSpec.label 派生。
     assert [task.label for task in DAILY_TASKS] == [
         "世界首领战",
         "骑士团捐赠",
@@ -94,9 +92,7 @@ def test_every_daily_mode_exists_in_mode_specs():
 def test_daily_cycles_meet_each_route_floor_and_match_known_daily_limits():
     from auto_game_unified.games.epic7.modes import MODE_SPECS
 
-    # 次数下限由路线自己定（``ModeSpec.min_cycles``）：常规路线是 1，
-    # 「刷书签」是 0 —— 用户 2026-09-29 拍板：0 次 = 照常进店扫一遍、把自动
-    # 刷新出来的买掉，但**一次都不付费刷新**（秘密商店自己会随时间刷新）。
+    # 次数下限由 ModeSpec.min_cycles 声明；刷书签0次表示不付费刷新。
     assert all(
         task.cycles >= MODE_SPECS[task.mode].min_cycles for task in DAILY_TASKS
     )
@@ -152,7 +148,7 @@ def test_no_selection_means_the_default_list():
 
 
 def test_selection_keeps_the_given_order():
-    """用户 2026-09-29 拍板：**勾选先后就是执行顺序**，不许再按清单重排。"""
+    """执行顺序保持显式选择的顺序，不按默认清单重排。"""
     assert normalize_selection(["arena", "world_boss"]) == ("arena", "world_boss")
     assert normalize_selection(
         ["arena", "labyrinth_stone", "world_boss", "shop_refresh", "knights_donation"]
@@ -353,10 +349,7 @@ def test_short_failure_keeps_the_plain_reason_without_network():
 
 
 # --------------------------------------------------------------------------
-# 结算明细（2026-11-12 用户要求：别只报「完成没完成」）
-#
-# 这里只守「把已经记录下来的事实摆出来」：做了几轮、用了多久、为什么没做成。
-# 不新增任何路线判据，也不统计花了多少资源 / 拿到多少奖励。
+# 结算明细：展示已记录轮次、耗时及失败原因，不推断额外业务结果。
 # --------------------------------------------------------------------------
 
 
@@ -798,9 +791,7 @@ def test_run_daily_prints_result_lines(monkeypatch, capsys):
 
 
 # --------------------------------------------------------------------------
-# 各路线「这条干成了什么」的一句话（2026-11-12 补齐每天会跑的 7 条）
-#
-# 用空壳 Runner 测：route_note() 只读状态机上的现成字段，不跑主循环、不碰判据。
+# 路线结算说明：用替身 Runner 验证现有字段的展示，不执行游戏动作。
 # --------------------------------------------------------------------------
 
 
@@ -1018,8 +1009,7 @@ def test_runs_each_selected_mode_once_in_order():
         "achievement",
         "pet_adoption",
     ]
-    # 2026-11-09 起「成就领取」两边都能跑：模拟器图补齐后模拟器也会真的派发它，
-    # 不再记 ``not_supported``。2026-11-15 起默认清单多一条宠物领养。
+    # 模拟器默认清单的九条路线均应派发。
     assert [o.status for o in report.outcomes] == ["completed"] * 9
     assert report.any_failed is False
     assert report.aborted_reason is None
@@ -1058,7 +1048,7 @@ def test_cycles_are_passed_from_the_daily_list():
         ("sanctuary", 1),
         ("shop_refresh", 0),
         ("labyrinth_stone", 1),
-        # 竞技场默认 10 次（用户 2026-10-18 拍板，原来是 1）。
+        # 竞技场默认10次。
         ("arena", 10),
         ("moonlight_theater", 99),
         ("achievement", 1),
@@ -1129,7 +1119,7 @@ def test_a_failing_task_is_skipped_and_the_rest_still_run():
 
     report = run_daily_tasks(selected=None, dry_run=True, run_mode=run_mode)
 
-    # 2026-11-09 起「成就领取」也会被派发（模拟器图已补齐）。
+    # 默认清单按声明顺序派发。
     assert calls == [
         "world_boss",
         "knights_donation",
@@ -1556,15 +1546,7 @@ def test_daily_requires_live_confirmation(monkeypatch):
 
 
 def test_manual_stop_does_not_send_a_notification(monkeypatch):
-    """用户手动按停止 ⇒ **不发通知**（2026-10-30 用户要求）。
-
-    人就在电脑前面，再推一条「已手动停止」纯属打扰。通知只留给**程序自己跑出来的
-    结论**（失败 / 中途停止 / 完成）—— 也就是他不在看着的时候才需要手机响一下。
-    单路线那边早就是这个口径（``ManualStop`` 直接返回 130、不通知），整轮这边漏了。
-
-    变异验证：删掉 ``_notify_daily`` 里的 ``if report.stopped_by_user: return``
-    ⇒ 立刻红（会推出一条「每日任务已手动停止」）。
-    """
+    """手动停止不发送通知；验证通知入口的显式停止保护。"""
     from auto_game_unified import main as main_module
     from auto_game_unified.games.epic7.daily_tasks import DailyReport
 
@@ -1585,11 +1567,7 @@ def test_manual_stop_does_not_send_a_notification(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# 收尾巡检（2026-11-12 用户要求）
-#
-# 「所有路线跑完的最后，额外跑一次这个支线路线，把刷新倒计时读下来」。
-# 它是**收尾动作**，不是一条路线 ⇒ 不进 ``outcomes``、不参与成功/失败判定，
-# 读数只落在 ``countdown_note`` 那一行上（界面把它挂在待办下面）。
+# 收尾巡检不是独立路线，不计入 outcomes；倒计时仅进入 countdown_note。
 # --------------------------------------------------------------------------
 
 
@@ -1646,7 +1624,7 @@ def _run_with_inspect(inspect, **overrides):
 
 
 def test_inspect_note_carries_the_moonlight_free_badge_when_it_was_read():
-    """巡检顺手读到的绿 F 要挨着倒计时那一句出现（2026-11-15 用户要求）。"""
+    """绿 F 观测与倒计时在同一条巡检说明中展示。"""
 
     def inspect():
         return {
@@ -1784,7 +1762,7 @@ def test_inspect_reporting_nothing_is_a_miss_not_a_zero():
 
 
 def test_inspect_note_carries_minutes_without_dropping_them():
-    """2026-11-29 实跑：剩余不足一天时读数是「N分」，汇总行不许丢分钟。"""
+    """分钟字段及原始读数须保留；天数与分钟可以同时存在。"""
 
     report = _run_with_inspect(
         lambda: {"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}
@@ -1867,11 +1845,7 @@ def test_inspect_pressing_stop_is_recorded_as_a_manual_stop():
 
 
 def _stub_countdown_entry_lock(monkeypatch, main_module):
-    """巡检 2026-11-22 起先探一眼入口锁（会构造真窗口/连模拟器）；替掉这层。
-
-    入口锁是「提前跳过」的辅助判据，与这三例要验的接线（spec / 读数 / 落盘）无关。
-    ``probe_runtime.capture()`` 在调用打桩函数前就会求值，所以替身须带 ``capture``。
-    """
+    """隔离入口锁检查及真实窗口，提供带 capture 接口的探针替身。"""
 
     class _Probe:
         def capture_unguarded(self):
@@ -2007,9 +1981,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     assert isinstance(seen["machine"], SideStoryStateMachine)
     assert seen["machine_countdown_only"] is True, "装配时没打开只读开关"
 
-    # ``account`` / ``rank`` 是 2026-11-23 加的两项：巡检开头顺手读一次「这次是谁」
-    # （那一帧必然在大厅）。这一例的探针没有画面，所以两项都必须是空串 ——
-    # 读不到就如实留空，绝不拿别的来源顶替。
+    # 探针没有画面，账号与等级必须留空，不得沿用其他来源。
     assert payload == {
         "days": 13,
         "hours": 12,
@@ -2121,7 +2093,7 @@ def test_countdown_inspect_closeout_stop_preserves_prior_outcomes(monkeypatch):
     assert [outcome.status for outcome in report.outcomes] == ["completed"]
 
 
-# ── 汇总最前面的账号两行（2026-11-23 用户要求）───────────────────────────────
+# ── 账号及等级汇总 ───────────────────────────────
 
 
 def test_summary_starts_with_account_name_and_rank():
@@ -2158,7 +2130,7 @@ def test_summary_says_unidentified_when_the_inspect_read_a_blank_account():
 
 
 def test_summary_has_no_account_block_when_the_inspect_never_answered():
-    """巡检没回答这件事（旧版本 / 别的巡检项）⇒ 一个字都不加。"""
+    """巡检未提供账号字段时省略整个账号区块。"""
 
     report = _run_with_inspect(lambda: {"days": 13, "hours": 12, "raw": ""})
 

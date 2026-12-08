@@ -248,7 +248,7 @@ class WorldBossAttemptsReadTests(unittest.TestCase):
                 )
 
     def test_two_of_two_survives_the_page_still_fading_in(self):
-        """整屏压暗不许把 2/2 读成 0 —— 这正是 2026-11-27 提前收工的根因。"""
+        """整屏压暗的 2/2 读数不得误判为0。"""
 
         screen = fixture("worldboss_home_2of2_live_20261127")
 
@@ -424,13 +424,7 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
         self.assertEqual("open-team-select", action.name)
 
     def test_a_home_without_a_chest_reports_the_scan_instead_of_staying_silent(self):
-        """⚠️ 不许哑判（2026-09-26 用户要求）：「没有宝箱」也是结论，要带**实测数字**。
-
-        2026-09-25 23:01 那次实跑：到主页两秒后就以「今日次数已用完」收场，日志里
-        **一句关于宝箱的话都没有** —— 事后根本分不清「当时确实没得领」还是
-        「判据漏了、本来该领没领」。所以两个槽位的形状分/亮度比都要写进结论里，
-        让人一眼看出是「差得远」还是「差一点」。
-        """
+        """未识别可领宝箱时，仍报告两个槽位的形状分数与亮度比。"""
 
         machine = WorldBossStateMachine(TEMPLATES)
 
@@ -454,15 +448,9 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
         self.assertEqual(WEEKLY_CHEST_BOX[3], template.shape[0])
 
     def test_a_claimed_chest_from_a_darker_frame_is_not_reported_as_claimable(self):
-        """⚠️ **模板得分单独守不住** —— 2026-09-25 实跑就是死在这里。
+        """已领暗帧原样得分0.8069，超过0.80；亮度判据仍须排除。
 
-        同一个「已领（绿勾）」态，换一张截图（`worldboss_home_chest_claimed_dark`，
-        整幅偏暗）对可领模板却能得 **0.8069**，越过 0.80 的阈值 ⇒ 程序把已领的箱子
-        当成可领：点 4 次不生效 → 回大厅 → 重新导航进来 → 再点 4 次，把路线拖死；
-        而当时局内 0/2 本该直接收场。
-
-        所以这条**先断言原始得分确实越阈**（否则它就守不住那个现场），
-        再断言 ``find_weekly_chest`` 因为第二道亮度判据而没有判成可领。
+        同时验证原始分数确实越阈，保证回归反例有效。
         """
 
         template = WorldBossStateMachine(TEMPLATES).templates.weekly_chest
@@ -504,13 +492,9 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
 
 
 class WorldBossWeeklyChest2Tests(unittest.TestCase):
-    """宝箱 #2（`44,000,000`，进度条右侧那一档）—— 2026-09-25 补齐的那一档。
+    """第二档宝箱（44,000,000）：定位、槽位排他性和未点亮反例。
 
-    守三件事：
-    1. 它在实测中心（画布 **(1824,527)**）认得出；
-    2. ⚠️ **两个槽位互不串台** —— 两档外观不同（#2 发光态对 #1 的模板只有 0.5161），
-       混用不是「效果差一点」，而是漏领或点错箱子；
-    3. 未到档（两版未点亮主页）认不出，且余量足够。
+    标定中心(1824,527)，第二档发光态对第一档模板仅0.5161。
     """
 
     #: 宝箱 #2 实测中心（画布坐标，由亮度峰值定位，见 `runtime_logs/_wb_chest2_assets.py`）。
@@ -1766,9 +1750,7 @@ class WorldBossTransitionContractTests(unittest.TestCase):
 
 
 def test_reported_cycles_uses_battles_done_when_cycles_stay_zero():
-    """2026-12-05 实机：轮次自然结束走 ``AttemptsExhausted``，``completed_cycles`` 停在 0，
-    可真正打完了 2 场首领战（``battles_done``）。结果行拿这个值报出去，才不会写成「0/2 轮」。
-    """
+    """自然终点的轮次可能为0；展示量须保留已结算首领战场次。"""
 
     runner = WorldBossRunner(
         WorldBossStateMachine(TEMPLATES),

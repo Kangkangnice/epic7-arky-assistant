@@ -932,7 +932,7 @@ class QtDesktopWindow(FluentWindow):
         title = self._route_tile_controls[mode][1]
         route = route_by_name(mode)
         label = route.display_label
-        note = unavailable_note(mode, self.controller.selected_backend) or route.disabled_hint
+        note = self.controller.route_note(mode) or route.disabled_hint
         skipped = index >= 0 and bool(note)
         marker = f"{order}!" if skipped else order
         title.set_label(f"{marker}  {label}" if not self._list_view and index >= 0 else label)
@@ -1435,8 +1435,13 @@ class QtDesktopWindow(FluentWindow):
                 box.setChecked(mode in selection)
             for group, box in self._group_checks.items():
                 routes = routes_in_group(group, backend)
-                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选。
-                selectable = tuple(route for route in routes if route.selectable)
+                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选；
+                # 外服模拟器上仅国服提供的路线同样不参与。
+                selectable = tuple(
+                    route
+                    for route in routes
+                    if route.selectable and self.controller.region_allows(route.mode)
+                )
                 selected = sum(route.mode in selection for route in selectable)
                 self.route_tabs.widget(group).setText(
                     f"{group} {selected}/{len(selectable)}"
@@ -1487,13 +1492,32 @@ class QtDesktopWindow(FluentWindow):
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
         for mode, box in self._route_checks.items():
-            box.setEnabled(editable and route_by_name(mode).selectable)
+            route = route_by_name(mode)
+            enabled = (
+                editable
+                and route.selectable
+                and self.controller.region_allows(mode)
+            )
+            box.setEnabled(enabled)
+            box.setToolTip(
+                ""
+                if enabled
+                else (route.disabled_hint or self.controller.route_note(mode))
+            )
         for box in self._group_checks.values():
             box.setEnabled(editable)
         for mode, spin in self._route_spins.items():
-            spin.setEnabled(editable and route_by_name(mode).selectable)
+            spin.setEnabled(
+                editable
+                and route_by_name(mode).selectable
+                and self.controller.region_allows(mode)
+            )
         for mode, button in self._route_option_buttons.items():
-            button.setEnabled(editable and route_by_name(mode).selectable)
+            button.setEnabled(
+                editable
+                and route_by_name(mode).selectable
+                and self.controller.region_allows(mode)
+            )
         self.run_state_label.setText(f"状态：{'进行中' if running else '待执行'}")
         self.run_state_label.setToolTip("按勾选顺序执行")
         set_label_color(self.run_state_label, t.INFO if running else t.MUTED)
@@ -1812,7 +1836,7 @@ class QtDesktopWindow(FluentWindow):
         if isinstance(result, Exception):
             result = PreflightReport(PreflightStatus.BLOCK, str(result))
         self._show_preflight_result(result)
-        self._refresh_actions()
+        self._sync_from_controller()
 
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
@@ -2121,7 +2145,13 @@ class QtDesktopWindow(FluentWindow):
     def _update_pc_note(self, mode: str | None = None) -> None:
         """根据 catalog.unavailable_note 展示当前后端的路线支持说明。"""
         backend = self.controller.selected_backend
-        note = unavailable_note(mode, backend) if mode is not None else ""
+        note = (
+            unavailable_note(
+                mode, backend, emulator_region=self.controller.emulator_region
+            )
+            if mode is not None
+            else ""
+        )
         self.pc_note.setText(note)
         self.pc_note.setVisible(bool(note))
 

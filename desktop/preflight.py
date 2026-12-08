@@ -11,6 +11,7 @@ from typing import Any, Callable
 import numpy as np
 
 from auto_game_unified.core.elevation import privilege_warning_for
+from auto_game_unified.core.emulator_adb import region_for_package
 from auto_game_unified.core.pc_window import Epic7PcWindow
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7.modes import get_mode
@@ -31,6 +32,8 @@ class PreflightReport:
     status: PreflightStatus
     message: str
     screen_size: tuple[int, int] | None = None
+    #: 模拟器后端命中的游戏包名；PC 后端与旧调用方为空。
+    emulator_package: str = ""
     #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
     #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
@@ -38,6 +41,11 @@ class PreflightReport:
     @property
     def can_start(self) -> bool:
         return self.status is PreflightStatus.PASS
+
+    @property
+    def emulator_region(self) -> str | None:
+        """命中的客户端区域（国服/外服）；未知时 None。"""
+        return region_for_package(self.emulator_package)
 
 
 def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
@@ -175,5 +183,6 @@ def run_preflight(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
         (width, height),
+        emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
     )

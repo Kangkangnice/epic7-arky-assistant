@@ -1,6 +1,6 @@
 """模拟器窗口：通过标准 ADB 发现、抓图和输入，不按模拟器品牌分叉。
 
-实际使用要求 ADB 可发现、唯一运行中的国服游戏实例及符合路线的画面与输入口径；
+实际使用要求 ADB 可发现、唯一运行中的游戏实例及符合路线的画面与输入口径；
 兼容和放行范围以 docs/STATUS.md 与用户手册为准。
 对上层提供 capture / click / swipe / wake / back / activate / process_id /
 ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982x1132 基准画布，
@@ -104,6 +104,11 @@ class Epic7Window:
 
     def description(self) -> str:
         return self._client.description()
+
+    @property
+    def game_package(self) -> str:
+        """检测时命中的游戏包名，用来区分国服与外服。"""
+        return self._client.device.game_package
 
     # ── 抓图 ────────────────────────────────────────────────────────────────
 

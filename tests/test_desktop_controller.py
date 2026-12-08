@@ -223,6 +223,52 @@ class DesktopControllerTest(unittest.TestCase):
         c.toggle("community", True)
         self.assertEqual(c.selection, ["arena", "community"])
 
+    def test_overseas_emulator_blocks_the_cn_only_community_route(self) -> None:
+        """模拟器跑外服时，社区签到不可选；残留勾选在执行计划里跳过并说明。"""
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        c.apply_preflight(SimpleNamespace(can_start=True, emulator_region="overseas"))
+        self.assertFalse(c.region_allows("community"))
+        self.assertIn("国服", c.route_note("community"))
+        c.toggle("community", True)
+        self.assertNotIn("community", c.selection)
+        c.select_group(route_by_name("community").group)
+        self.assertNotIn("community", c.selection)
+        c.toggle("arena", True)
+        self.assertIn("arena", c.selection)
+
+        # 绕过界面残留的勾选：执行计划跳过并如实说明，其余路线照常跑。
+        c.selection = ["community", "arena"]
+        c.start()
+        self.assertEqual(worker.requests[0].modes, ("arena",))
+        self.assertTrue(any("仅国服" in note for note in worker.notices))
+
+        only = DesktopController(worker=_RecordingWorker())
+        only.apply_preflight(
+            SimpleNamespace(can_start=True, emulator_region="overseas")
+        )
+        only.selection = ["community"]
+        with self.assertRaises(RuntimeError) as caught:
+            only.resolve_plan()
+        self.assertIn("外服", str(caught.exception))
+
+    def test_cn_or_unknown_region_keeps_the_community_route(self) -> None:
+        """国服与未识别区域保持原行为：社区签到照常可选。"""
+        for region in ("cn", None):
+            c = DesktopController(worker=_RecordingWorker())
+            c.apply_preflight(SimpleNamespace(can_start=True, emulator_region=region))
+            self.assertTrue(c.region_allows("community"))
+            c.toggle("community", True)
+            self.assertIn("community", c.selection)
+
+    def test_overseas_preflight_drops_selected_community(self) -> None:
+        """检测到外服后，已勾选的社区签到立即从选择里移除。"""
+        c = self.controller
+        c.toggle("community", True)
+        c.toggle("arena", True)
+        c.apply_preflight(SimpleNamespace(can_start=True, emulator_region="overseas"))
+        self.assertEqual(c.selection, ["arena"])
+
     def test_empty_selection_still_raises_instead_of_silently_doing_nothing(self) -> None:
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)

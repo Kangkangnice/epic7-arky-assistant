@@ -188,7 +188,7 @@ class ReplayVisionCache:
                     and image.nbytes <= 2 * 1024**2
                     for image in (search, template))
             and search.ndim == template.ndim
-            and all(a >= b for a, b in zip(search.shape[:2], template.shape[:2]))
+            and all(a >= b for a, b in zip(search.shape[:2], template.shape[:2], strict=True))
         ):
             self.stats["early_bypassed"] += 1
             return original(search, template, mode=mode)

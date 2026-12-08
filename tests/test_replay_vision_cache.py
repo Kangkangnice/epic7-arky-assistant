@@ -325,7 +325,7 @@ def test_template_resize_preserves_geometry_scales_and_scope(monkeypatch):
     cache = ReplayVisionCache(verify=True)
     cache.install_resize(monkeypatch)
     for _ in range(2):
-        for scale, before in zip(scales, expected):
+        for scale, before in zip(scales, expected, strict=True):
             after = matcher._template_search(screen, template, region, (80, 60), scale)
             assert before is not None and after is not None
             assert before[2:] == after[2:]

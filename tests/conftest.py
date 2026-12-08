@@ -159,8 +159,19 @@ def _isolate_matcher_backend():
         matcher.set_active_backend("pc")
 
 
+@pytest.fixture(scope="session")
+def replay_template_decode_cache():
+    """Create a shared bounded decode experiment only when explicitly selected."""
+    mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
+    if mode not in {"decode-verify", "decode-reuse"}:
+        return None
+    from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache
+
+    return ReplayVisionCache(verify=mode == "decode-verify")
+
+
 @pytest.fixture
-def replay_vision_cache():
+def replay_vision_cache(replay_template_decode_cache):
     """Explicit experimental fixture for complete business orchestration only."""
     mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
     probe_mode = os.environ.get("EPIC7_REPLAY_MATCH_PROBE", "off")
@@ -196,13 +207,23 @@ def replay_vision_cache():
         return
     if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
                     "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
-                    "early-verify", "early-reuse", "resize-verify", "resize-reuse"}:
+                    "early-verify", "early-reuse", "resize-verify", "resize-reuse",
+                    "decode-verify", "decode-reuse"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
     from auto_game_unified.tests.replay_vision_cache import (
         ReplayVisionCache, StreamingMatchKey, StrictResultCache,
     )
 
-    if mode.startswith("hash-"):
+    if mode.startswith("decode-"):
+        cache = replay_template_decode_cache
+        assert cache is not None
+        before = cache.stats.copy()
+        with pytest.MonkeyPatch.context() as patch:
+            cache.install_template_decode(patch)
+            yield
+        stats = {"retained_payload_bytes": cache.retained_bytes,
+                 **{key: value - before[key] for key, value in cache.stats.items()}}
+    elif mode.startswith("hash-"):
         stream = StreamingMatchKey(verify=mode == "hash-verify")
         with pytest.MonkeyPatch.context() as patch:
             stream.install(patch)

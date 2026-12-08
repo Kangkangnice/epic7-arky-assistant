@@ -3,7 +3,7 @@ route: 测试架构治理
 status: in-progress
 owner: ChatGPT
 started: 2026-12-08
-next_step: 核验所有在途候选（预处理、流式哈希、前置匹配、缩放、扩大严格复用）的独立实测，淘汰无收益项；待本地 A4。
+next_step: 汇总在途候选结果及本地 A4，按实际收益收敛；无证据的写入不优化。
 ---
 
 # 交接单：测试架构重构
@@ -113,3 +113,10 @@ CI 的 PR 全量与发布补跑共用 `tools/measure_full_suite.py`，仍执行�
 ### 前置匹配与模板缩放候选、严格结果扩大样本
 
 原 best_match 在非 raw 模式命中前仍执行两次预处理及旧键；--early-best 仅在显式回放、已启用旧缓存、标准有界 uint8 输入上，以原始已裁剪/缩放像素、步长、模式及配置精确键控不可变 score/location，命中逐次重算验证后才允许 reuse。旧 matcher、旧键、旧容量与真实调用不改；raw 和特殊输入直接走原函数。此候选会影响实验内旧 LRU 的访问序列，不能推广至依赖该序列的测试。--resize-template 只拦截同线程 _template_search 内的标准双参数 + interpolation 缩放，原始模板内容、目标尺寸、插值法均参与键，输出独立复制；不改变区域几何、缩放档位、缩放/预处理顺序。两者共用既有8MiB/512条 LRU 实现，单独运行，默认 off。--strict --expanded 增加宠物、圣域、主线、竞技场、骑士团、月光剧场、支线完整回放，仍不取代独立视觉/故障注入测试；记录进程指标到日志和 artifact，缺测不认定内存通过。候选安全回归与实际性能尚待 CI。
+
+
+### 模板解码与证据写入审计
+
+core.matcher.load_template 已按文件 mtime/size 检查缓存，公共业务回放主动清空该缓存并记录真实资源读取；不可通过跨用例共享路径缓存跳过验证。--decode-template 在显式回放的 load_template 调用栈内仅拦截标准 cv2.imdecode(data, IMREAD_COLOR)，按实际编码字节指纹与 flags 复用成功且有界的小图 BGR 解码结果。保留文件读取、缺失/损坏行为、RGB 转换、资源路径监视及生产缓存规则；每次返回独立数组。会话级共享现有8MiB/512条 LRU（单个输出<=512KiB），仅本实验启用，逐用例计数差值，verify 每次命中真实解码核验完整像素。ASCII 直接 cv2.imread 未经过 imdecode 的调用不覆盖，不宣称消除全部解码成本。定向回归含真实中文路径、缺图、修改内容、非模板解码隔离、无效数据及不同 flags；候选仍须实测。
+
+imwrite 本次归因32.3s，实际 core.image_io.imwrite 负责编码与落盘，Runtime.save_diagnostic / save_current_frame 及 evidence_diagnostics 保存失败现场、来源/目标裁图与回执。test_runtime、test_evidence_diagnostics、test_unicode_paths 存在真实文件及逐像素验收；公共回放已在明确边界隔离 Runtime._write_image，当前10热点无法代表全量写入。未取得逐用例/调用方/路径类别与证据义务映射前，不全局 mock、不降 PNG 品质、不省略失败证据、不改变文件生成时序。由现有 A_attrib1 原始逐用例数据先提取 imwrite 热点；若证据表明仅测试数据生成，可独立评估无需真实落盘的调用，写入契约仍独立真实执行。

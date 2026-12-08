@@ -42,6 +42,8 @@ def main() -> int:
                             help="Compare exact nonraw matching reuse before preprocessing")
     experiment.add_argument("--resize-template", action="store_true",
                             help="Compare exact small template resampling reuse")
+    experiment.add_argument("--decode-template", action="store_true",
+                            help="Compare exact template decoding across real replays")
     parser.add_argument("--expanded", action="store_true",
                         help="Include additional complete real route replays")
     args = parser.parse_args()
@@ -66,7 +68,9 @@ def main() -> int:
             f"{prefix}/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal",
         ])
     reports = {}
-    if args.early_best:
+    if args.decode_template:
+        modes = ("off", "decode-verify", "decode-reuse")
+    elif args.early_best:
         modes = ("off", "early-verify", "early-reuse")
     elif args.resize_template:
         modes = ("off", "resize-verify", "resize-reuse")
@@ -105,6 +109,7 @@ def main() -> int:
             "verify", "reuse", "strict-verify", "strict-reuse",
             "prepare-verify", "prepare-reuse", "hash-verify", "hash-stream",
             "early-verify", "early-reuse", "resize-verify", "resize-reuse",
+            "decode-verify", "decode-reuse",
         ) else "off"
         if mode == "readonly-source":
             env["EPIC7_REPLAY_READONLY_SOURCE"] = "1"
@@ -208,6 +213,7 @@ def main() -> int:
     candidate = next((name for selected, name in (
         (args.prepare, "prepare"), (args.strict, "strict"),
         (args.early_best, "early"), (args.resize_template, "resize"),
+        (args.decode_template, "decode"),
     ) if selected), None)
     if candidate:
         verify = reports[f"{candidate}-verify"]["cache"]

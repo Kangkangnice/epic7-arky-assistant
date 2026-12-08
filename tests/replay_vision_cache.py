@@ -10,6 +10,7 @@ from copy import deepcopy
 import hashlib
 import math
 import pickle
+import sys
 from threading import get_ident
 from time import perf_counter
 
@@ -257,6 +258,66 @@ class ReplayVisionCache:
             self._put(key, result.copy(), result.nbytes)
             self.stats["resize_copy_seconds"] += perf_counter() - started
         return result
+
+    def decode_template(self, original, data, flags):
+        """Reuse decoded BGR bytes, not file identity or a previous file read."""
+        self.stats["decode_calls"] += 1
+        if not (
+            type(data) is np.ndarray and data.dtype == np.uint8
+            and data.ndim == 1 and 0 < data.nbytes <= 1024**2
+            and data.flags.c_contiguous and flags == cv2.IMREAD_COLOR
+        ):
+            self.stats["decode_bypassed"] += 1
+            return original(data, flags)
+        started = perf_counter()
+        key = ("decode-template", flags, fingerprint(data))
+        cached = self._get(key)
+        self.stats["decode_key_seconds"] += perf_counter() - started
+        if cached is not None:
+            self.stats["decode_hits"] += 1
+            if not self.verify:
+                started = perf_counter()
+                result = cached.copy()
+                self.stats["decode_copy_seconds"] += perf_counter() - started
+                return result
+        else:
+            self.stats["decode_misses"] += 1
+        started = perf_counter()
+        result = original(data, flags)
+        self.stats["decode_compute_seconds"] += perf_counter() - started
+        self.stats["decode_computations"] += 1
+        if cached is not None:
+            assert (type(result) is np.ndarray and result.dtype == cached.dtype
+                    and np.array_equal(result, cached)), "exact template decode diverged"
+            self.stats["decode_verified"] += 1
+        elif (type(result) is np.ndarray and result.dtype == np.uint8
+              and result.ndim == 3 and result.shape[2] == 3
+              and 0 < result.nbytes <= 512 * 1024):
+            started = perf_counter()
+            self._put(key, result.copy(), result.nbytes)
+            self.stats["decode_copy_seconds"] += perf_counter() - started
+        return result
+
+    def install_template_decode(self, patch):
+        original = cv2.imdecode
+        owner = matcher.load_template.__code__
+        thread = get_ident()
+
+        def decode(*args, **kwargs):
+            if get_ident() == thread and len(args) == 2 and not kwargs:
+                # Inspect only at the decode boundary; direct-import aliases of
+                # load_template have the same code object. Never retain frames.
+                frame = sys._getframe(1)
+                try:
+                    while frame is not None:
+                        if frame.f_code is owner:
+                            return self.decode_template(original, *args)
+                        frame = frame.f_back
+                finally:
+                    del frame
+            return original(*args, **kwargs)
+
+        patch.setattr(cv2, "imdecode", decode)
 
     def install_early_best(self, patch):
         original = matcher.best_match

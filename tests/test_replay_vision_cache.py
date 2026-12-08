@@ -346,3 +346,63 @@ def test_template_resize_rejects_different_interpolation_and_output():
         cache.resize_template(lambda *a, **kw: np.zeros((7, 7), dtype=np.uint8),
                               image, (7, 7), interpolation=cv2.INTER_CUBIC)
     assert cache.retained_bytes <= cache.budget_bytes
+
+
+def test_template_decode_content_and_return_isolation():
+    image = np.arange(10 * 12 * 3, dtype=np.uint8).reshape(10, 12, 3)
+    ok, encoded = cv2.imencode(".png", image)
+    assert ok
+    cache = ReplayVisionCache(verify=False)
+    first = cache.decode_template(cv2.imdecode, encoded, cv2.IMREAD_COLOR)
+    first[:] = 0
+    assert np.array_equal(cache.decode_template(cv2.imdecode, encoded.copy(), cv2.IMREAD_COLOR),
+                          image)
+    assert cache.stats["decode_hits"] == 1
+    other = image.copy()
+    other[1, 2] = 255
+    ok, changed = cv2.imencode(".png", other)
+    assert ok
+    assert np.array_equal(cache.decode_template(cv2.imdecode, changed, cv2.IMREAD_COLOR),
+                          other)
+    assert cache.stats["decode_computations"] == 2
+
+
+def test_template_decode_preserves_actual_read_scope_and_missing_files(tmp_path, monkeypatch):
+    from auto_game_unified.core import image_io
+
+    path = tmp_path / "模板.png"
+    image = np.arange(10 * 12 * 3, dtype=np.uint8).reshape(10, 12, 3)
+    assert image_io.imwrite(path, image)
+    monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
+    cache = ReplayVisionCache(verify=True)
+    cache.install_template_decode(monkeypatch)
+    expected = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    assert np.array_equal(matcher.load_template(str(path)), expected)
+    matcher._TEMPLATE_CACHE.clear()
+    assert np.array_equal(matcher.load_template(str(path)), expected)
+    assert cache.stats["decode_verified"] == 1
+    # A direct decode outside load_template is never intercepted by this cache.
+    assert np.array_equal(image_io.imread(path), image)
+    assert cache.stats["decode_calls"] == 2
+    path.unlink()
+    matcher._TEMPLATE_CACHE.clear()
+    with pytest.raises(FileNotFoundError):
+        matcher.load_template(str(path))
+    assert cache.stats["decode_calls"] == 2
+
+
+def test_template_decode_unsupported_invalid_and_divergent_results():
+    image = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    ok, encoded = cv2.imencode(".png", image)
+    assert ok
+    cache = ReplayVisionCache(verify=True)
+    grey = cache.decode_template(cv2.imdecode, encoded, cv2.IMREAD_GRAYSCALE)
+    assert np.array_equal(grey, image)
+    assert cache.stats["decode_bypassed"] == 1
+    invalid = np.arange(10, dtype=np.uint8)
+    assert cache.decode_template(cv2.imdecode, invalid, cv2.IMREAD_COLOR) is None
+    assert not cache.entries
+    cache.decode_template(cv2.imdecode, encoded, cv2.IMREAD_COLOR)
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.decode_template(lambda *a: np.zeros((10, 10, 3), dtype=np.uint8),
+                              encoded, cv2.IMREAD_COLOR)

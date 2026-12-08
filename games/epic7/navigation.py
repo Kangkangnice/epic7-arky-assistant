@@ -93,6 +93,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
     build_tower_evidence,
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
+from auto_game_unified.games.epic7.navigation_geometry import LOBBY_ANCHOR_REGIONS, REFERENCE_SIZE as REFERENCE_SIZE
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
@@ -107,8 +108,6 @@ from auto_game_unified.games.epic7.unknown_screen import (
     UnknownWakeResult,
 )
 
-
-REFERENCE_SIZE = (1982, 1132)
 
 # 段位提升确认框的「箭头 + 确认」联合判据门槛，两端共用。
 ARENA_RANK_CONFIRM_THRESHOLD = 0.90
@@ -779,11 +778,11 @@ class Epic7Navigator:
     _SCAN_LIMIT_PER_DIRECTION = ACTIVITY_SCROLL_LIMIT_PER_DIRECTION
 
     _REGIONS = {
-        "lobby_story": (1450, 220, 480, 200),
+        "lobby_story": LOBBY_ANCHOR_REGIONS["lobby_story"],
         # 抗背景第二形态与原模板同区域，只是换了裁图和比对口径。
-        "lobby_story_tight_white": (1450, 220, 480, 200),
-        "lobby_arena": (1600, 520, 330, 220),
-        "lobby_battle": (1650, 430, 332, 220),
+        "lobby_story_tight_white": LOBBY_ANCHOR_REGIONS["lobby_story_tight_white"],
+        "lobby_arena": LOBBY_ANCHOR_REGIONS["lobby_arena"],
+        "lobby_battle": LOBBY_ANCHOR_REGIONS["lobby_battle"],
         "lobby_hero": (1400, 980, 180, 130),
         # 装备图标选中态（蓝色高亮+剑盾）。区域按真机实测高亮块 y 263~358 定，
         # 旧值 (0, 200, 130, 140) 下界只到 340，模板放不进正确位置。
@@ -832,7 +831,7 @@ class Epic7Navigator:
         "lobby_knights": (1150, 960, 420, 150),
         # 四格为常驻点击控件：218张中133张命中，不能用于页面身份。
         # 大厅类帧0.9668~1.0000，菜单已开等反例0.22~0.28。
-        "lobby_quick_menu_button": (1795, 55, 190, 110),
+        "lobby_quick_menu_button": LOBBY_ANCHOR_REGIONS["lobby_quick_menu_button"],
         # 菜单第 1 行最右「英雄」。区域只罩那一格（含少量余量），避免蹭到相邻的「图鉴」。
         # 实测：菜单帧 0.9983~0.9987、全库次高 0.4097 ⇒ 余量 0.59。
         "quick_menu_hero": (1745, 200, 150, 130),

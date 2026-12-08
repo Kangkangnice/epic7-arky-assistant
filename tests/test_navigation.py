@@ -136,13 +136,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(485 <= clicks[0][1] <= 555)
 
     def test_shop_navigation_accepts_entry_with_unread_badge(self):
-        """回归守卫（2026-09-27 每日任务实跑）：大厅「秘密商店」入口会挂「未读新内容」的
-        红 N 角标，那一帧上主模板只有 **0.8098**（门槛 0.82，差 0.01）⇒ 曾经被判
-        「缺少导航锚点 lobby_shop_entry」，整条 shop_refresh 在每日任务里静默 ✗。
-
-        该锚点登记第二张「带角标」候选模板后，同一帧应当**第一下就命中**——不再依赖
-        「重等稳定来源页」那种等不到东西的重试。夹具就是当天那张真实失败帧。
-        """
+        """大厅秘密商店带红 N 角标的真实帧：主模板 0.8098（阈值 0.82），带角标候选须直接命中，不依赖等待重试。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         navigator = self.navigator(
@@ -186,16 +180,7 @@ class NavigationTests(unittest.TestCase):
         self.assertGreaterEqual(best(badged_frame, badged), threshold)
 
     def test_arena_entry_candidate_ignores_the_changing_upper_half(self):
-        """回归守卫（2026-10-05 每日任务实跑 ✗）：这颗入口按钮的**上半截会变** ——
-        赛季刚开始时是「城堡图标 ＋ 全新赛季已开启」，之后换成「段位徽章 ＋ 段位字」
-        （段位字还随段位变）。曾经把**整钮**裁进模板，于是那半截一变就对不上
-        （真机只到 **0.7786** < 0.82）⇒ 整页认不出、导航与接力一起失效。
-
-        因此模板只裁**底部那行固定标题的字形**。这条测试钉住两件事：
-        ① 它在「赛季刚开始」与「显示段位」两种长相上**都过阈**；
-        ② 两者分数**基本一致**（差别极小）—— 一旦有人把会变的上半截再裁回去，
-           这两张帧的分数就会明显拉开，②会立刻红。
-        """
+        """竞技场入口上半部随赛季及段位变化，整钮模板困难样本 0.7786（阈值 0.82）。固定底部标题须在新赛季和段位显示两态均过阈且分数接近。"""
         _novice, regular = build_navigation_templates(TEMPLATES).novice_arena
         region = (400, 780, 650, 352)
         threshold = 0.82
@@ -234,20 +219,7 @@ class NavigationTests(unittest.TestCase):
         self.assertGreaterEqual(score, 0.82)
 
     def test_battle_entry_ignores_the_event_badge_hanging_over_another_row(self):
-        """回归守卫（2026-10-19 08:14 每日任务实跑 ✗ 迷宫强化石）：「战斗」入口的模板
-        以前把**上方那条 EVENT 标**一起裁了进去（旧图 165x87，标占 y 1~24）。
-
-        那条标是**活动期才挂、而且会挂到不同入口上**的：10-19 那天它挂在「竞技场」
-        上方（现场帧 `lobby_battle_badge_on_arena_live_20261019`）⇒ 模板里那一格空着
-        ⇒ 全区域最高只有 **0.6749**（阈 0.82）⇒ `页面[大厅]缺少导航锚点 lobby_battle`
-        ⇒ 迷宫强化石这条路**连点都没点**就失败关闭。
-
-        所以模板改成只裁「战斗」二字。这条测试钉的三件事**都是依据**：
-        ① 标挂在「竞技场」上的真帧要过阈（就是这次失败的现场）；
-        ② 标挂在「战斗」上的真帧也要过阈，且两者分数接近
-           —— 谁把那条标裁回去，①② 立刻红；
-        ③ 模板里不许再出现那条蓝标（EVENT 标是纯蓝底，白字只有 r≈g≈b）。
-        """
+        """战斗入口 EVENT 角标可出现在不同入口。含角标模板（165x87，角标 y=1~24）在 lobby_battle_badge_on_arena_live_20261019 上为 0.6749（阈值 0.82）；固定文字候选在两种角标位置均须过阈且分数接近，模板不得含蓝色角标。"""
         template = build_navigation_templates(TEMPLATES).lobby_battle
         region = (1650, 430, 332, 220)
         threshold = 0.82
@@ -494,12 +466,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual("lobby", navigator.observe(recorded).name)
 
     def test_arena_mode_page_is_recognised_in_every_known_entry_look(self):
-        """端到端：**每一种已知的入口长相**都要能把这一页认成 `arena_mode`。
-
-        只断言锚点分数不够 —— `observe()` 还要左上角标题一起成立才算数，
-        任何一半缺席都会让整页认不出来（这正是 2026-10-05 那次失败的形态）。
-        夹具刻意覆盖「那内容会怎么变」：新手期 / 赛季刚开始 / 显示段位，三种都上。
-        """
+        """新手期、赛季初、显示段位三种竞技场入口整帧均须由入口和左上标题共同确认 arena_mode。"""
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
             Runtime(lambda: None, lambda point: None),
@@ -515,14 +482,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual("arena_mode", navigator.observe(fixture(name)).name)
 
     def test_shop_navigation_recovers_from_transitional_lobby_frame(self):
-        """回归守卫：home_return v2 是「第一帧认出大厅就返回」，偶尔会把一个还在动画的
-        过渡大厅帧交进来；这种帧上 ``lobby_shop_entry``（大厅左侧入口）可能没过阈，
-        曾经的表现是 ``_transition`` 直接抛「缺少导航锚点」、且因为发生在 ``_enter_mode``
-        里、跑在 ``run_mode`` 的 try 之外，每日任务只收到一个无声的 ``✗``。
-
-        修复后：传入帧锚点没命中时，先 ``_wait_for_page("lobby")`` 等一帧**稳定的**大厅
-        再认一次，应当正常进店（2026-09-26 刷书签那次就是这么挂的）。
-        """
+        """大厅动画帧可能尚无有效商店入口证据；传入帧未命中时须等稳定大厅并重新定位，不直接猜点。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         # 过渡帧：大厅本体在，但左侧商店入口区域（evidence.shop_refresh.REGIONS
@@ -662,13 +622,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual("arena_rank_promotion", navigator.observe(screen).name)
 
     def test_classifies_arena_rank_reward_popup(self):
-        """「段位升级奖励」—— 段位提升的**下一层**（2026-10-20 接）。
-
-        2026-10-20 08:02 那次竞技场 ✗ 的现场帧。它必须**排在**
-        ``arena_rank_promotion`` 之前判：这一页上「确认」按钮还在（实测 0.999，
-        只是被弹窗压暗了），段位提升那条判据要「箭头 + 确认」两个都中，箭头已经
-        消失 ⇒ 本来也不会串味；但先报出更具体的一页，日志里就不会只剩「页面=unknown」。
-        """
+        """段位升级奖励覆盖层优先于段位提升页判定；底页确认按钮分数 0.999，但箭头缺失，不能以确认按钮单独判页。"""
         navigator = self.navigator([])
 
         observation = navigator.observe(
@@ -812,15 +766,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual("hero_equipment", observation.name)
 
     def test_equipment_subpage_is_recognized_by_its_own_template(self):
-        """装备子页必须靠「装备图标选中态」模板认出，不能只靠刻印按钮的近似结构。
-
-        为什么单独守这一条：上面那条用例只断言「认得对」，不管「靠什么认出来」。
-        2026-08-29 的「移除旧 PC 模板镜像」把这个模板删掉后，模拟器侧没有副本，
-        判据被 ``if exists() else None`` 静默跳过、转为靠「管理装备」按钮撞上刻印
-        按钮的结构（0.50 阈值）才勉强认得出 —— 结果上面那条用例照样是绿的。
-        2026-10-03 真机换了底部按钮样式，装备子页直接掉成 unknown，
-        导航就停在英雄列表门口。所以这里连「依据」一起断言。
-        """
+        """装备子页须依靠选中态装备图标识别，不能以近似刻印按钮结构（0.50 门槛）代替必需证据；同时断言判据及页面结论。"""
         self.assertTrue(
             (TEMPLATES / "navigation" / "hero_equipment_tab_active.png").exists(),
             "模拟器侧缺少装备子页模板；模板不存在时该判据会被静默跳过",
@@ -836,18 +782,7 @@ class NavigationTests(unittest.TestCase):
         self.assertGreaterEqual(observation.confidence, 0.95)
 
     def test_live_equipment_subpage_20261003_fixture_is_recognized(self):
-        """2026-10-03 真机现场：装备子页被认成 ``unknown``，导航停在英雄列表门口。
-
-        这是那次故障的**现场夹具**（用户截图）。两点说明：
-
-        - 客户区 1920×1080 贴在 1982×1132 画布的 (0, 52)，右侧多出的一列是占位黑边；
-          判据区域在 x 0~155，不受影响。
-        - 原图上**用户标的红圈**已用 inpaint 抹掉（红圈压住模板约 12% 像素，留着会把
-          分数从 0.976 拉到 0.767、低于 0.85 门槛）。抹除后实测 0.9759，与同场景干净
-          夹具的 1.0000 只差填充插值的误差。
-
-        修复前（模板缺失）这里返回 ``unknown``：这正是「判据静默降级」的现场。
-        """
+        """用户截图整帧：1920×1080 客户区置于 1982×1132 画布 (0,52)，右侧占位黑边不影响 x=0~155 判据区。红圈覆盖模板约 12% 像素，分数 0.976→0.767（阈值 0.85）；经 inpaint 去标注后 0.9759，同场景干净帧 1.0000。此图非原始像素。"""
         navigator = self.navigator([])
 
         observation = navigator.observe(
@@ -858,15 +793,7 @@ class NavigationTests(unittest.TestCase):
         self.assertGreaterEqual(observation.confidence, 0.85)
 
     def test_anchor_template_missing_fails_at_construction(self):
-        """判据锚点缺模板必须在**构造期**报错，不许静默降级成「判据不存在」。
-
-        反向输入喂的是旧代码在模板被删时给出的那个结果（``None``），以及候选图
-        一张都不剩的空元组。
-
-        为什么单独守这一条：2026-08-29 那次模板误删之所以一直没暴露，就是因为
-        缺模板时判据**悄悄不生效** —— 页面靠退化的结构匹配照样认得出，
-        所有既有用例都是绿的。所以这里必须证明「缺模板 = 起不来」。
-        """
+        """必要锚点缺模板须在构造期失败；None 与空候选元组均不能静默降级为页面不存在。"""
         templates = build_navigation_templates(TEMPLATES)
         # 正向：真实模板根构建出来的锚点都在，构造成功。
         self.navigator([])
@@ -955,16 +882,7 @@ class NavigationTests(unittest.TestCase):
         self.assertLessEqual(abs(centers[0][1] - centers[1][1]), 2)
 
     def test_lobby_quick_menu_button_matches_the_second_account_frame(self):
-        """换账号那帧同样要能认出，且落点仍在图标中心。
-
-        ⚠️ 这帧（`lobby_menu_items_missing_20261121`）原抓取时**通道顺序是错的**
-        —— ADB 解码给的是 BGR，被原样当成 RGB 用，于是蓝色四格在画面里显示成橙色，
-        原样模板只有 0.4685。2026-11-22 修复抓图通道后按正确口径重新存档，
-        现在蓝版直接 0.9979。
-
-        ⇒ 这条用例同时是一道**通道护栏**：如果将来又有帧按错误通道存档，
-        蓝版会掉到 0.47 一带，这条会立刻挂，而不是让下游去怀疑"游戏换了配色"。
-        """
+        """换账号帧 lobby_menu_items_missing_20261121 验证 RGB/BGR 通道：错误通道蓝四格呈橙色，分数 0.4685；正确通道 0.9979，落点仍为图标中心。"""
         navigator = self.navigator([])
         shifted = fixture("lobby_menu_items_missing_20261121")
         match = navigator._locate(shifted, "lobby_quick_menu_button")
@@ -975,16 +893,7 @@ class NavigationTests(unittest.TestCase):
         self.assertLessEqual(abs(match.center[1] - 106), 3)
 
     def test_lobby_entries_fall_back_to_their_text_labels_on_a_new_backdrop(self):
-        """换主题/换号把底图换掉时，原样候选掉下阈，白字候选必须兜住。
-
-        做法是把**非白像素**整体换成另一种底色（文字与图标保持原样）——
-        这才是真实主题变化的形态。此时原样模板实测 0.79~0.81（阈 0.82），
-        白字候选仍是 1.0000。
-
-        ⚠️ 覆盖的四个锚点都是「图标 + 中文名」却**只裁了图标**的那一类
-        （2026-11-22 全库审计结果）。`lobby_side_story` 的沿革见另一个专门用例：
-        第一次被通道错乱的假象误导撤回，第二次（16:08 真换皮）恢复。
-        """
+        """合成背景变体仅替换非白像素，保留文字图标。四个入口原样 0.79~0.81（阈值 0.82），白字候选 1.0000；主题变化与通道错误不能混淆。"""
         cases = (
             ("lobby_knights", world_boss_fixture("lobby_with_knights")),
             ("quick_menu_hero", fixture("quick_menu_over_lobby")),
@@ -1007,13 +916,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertGreaterEqual(match.score, 0.90)
 
     def test_lobby_side_story_falls_back_to_white_text_on_new_art(self):
-        """支线入口整块换皮（多了 New Substory + 绿色 New 角标）后，白字兜底必须认出。
-
-        2026-11-22 16:08 实跑：入口新画法使原样模板只剩 0.7048（阈 0.82），
-        但「支线故事」四个白字仍在（白字口径 0.8987）。通道互换对照 0.7040
-        ⇒ 排除抓图通道错乱，确认是真换皮。这次恢复白字候选（第一次撤回是通道假象，
-        详见 navigation.py 的沿革注释）。
-        """
+        """支线入口 New Substory 与绿色角标变体：原样 0.7048（阈值 0.82），白字 0.8987，通道互换 0.7040；白字候选须识别真实渲染差异。"""
         from auto_game_unified.games.epic7.navigation import EXTRA_WHITE_CANDIDATES
 
         self.assertIn("lobby_side_story", EXTRA_WHITE_CANDIDATES)
@@ -1308,21 +1211,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertGreater(observation.confidence, 0.82)
 
     def test_community_activity_anchors_are_mutually_exclusive(self):
-        """四个锚点必须「各认各的」：在大厅帧上只有 ``lobby_activity`` 过阈。
-
-        ``lobby_activity`` 是**大厅常驻控件**（左侧竖排最后一个入口），实测在
-        220 张同尺寸夹具里有 12 张过阈、**全是大厅类帧**。所以它只能当点击目标，
-        判页必须靠另外三个 —— 这条用例就是钉住这个分工：
-        另外三帧（活动页 / 推广态 / 网页活动列表）上它**不许**过阈。
-
-        ⚠️ 2026-10-07 换掉了选中态的判据：``web_activity_gate`` 降级成**纯点击
-        目标**（它上面有会滑动的光球，同一位置跨帧 1.0000→0.7282），
-        选中态改由 ``activity_more_selected``（那一行的白字）认。
-
-        ⚠️ ``web_activity_gate`` **故意不在这张互斥表里**：它本就该在选中态帧上
-        命中（导航第 3 步要按那颗按钮），只是**不许参与判页**。判页不许碰它这件事
-        由下面那条用例钉。
-        """
+        """活动入口与页面身份分离：220 张同尺寸夹具中 lobby_activity 的 12 张命中均为大厅帧。web_activity_gate 仅定位点击，动画使同位置分数 1.0000→0.7282；选中态由 activity_more_selected 确认。"""
         navigator = self.navigator([])
         anchors = (
             "lobby_activity",
@@ -1361,15 +1250,7 @@ class NavigationTests(unittest.TestCase):
                     )
 
     def test_updated_lobby_activity_entry_keeps_the_old_frame_unchanged(self):
-        """2026-11-05 真机：大厅「活动」入口挂角标后，社区签到连着三次进不去。
-
-        原图在这两帧上只有 0.7956 / 0.8049（门槛 0.82），日志报
-        「页面[大厅]缺少导航锚点 lobby_activity」。补的第二张只裁「活动」二字，
-        两帧 1.0000 / 0.9972；旧版大厅帧仍由原图拿 1.0000、落点还是 (85,797)。
-
-        先钉住「只留原图时这两帧确实认不出」，免得夹具过期后这条用例绿着
-        却什么也没守住（2026-10-30 的教训）。
-        """
+        """大厅活动角标两帧原样 0.7956/0.8049（阈值 0.82），活动文字候选 1.0000/0.9972；无角标原样 1.0000，落点 (85,797)。独立验证困难样本仍不过原样阈值。"""
         navigator = self.navigator([])
         templates = build_navigation_templates(TEMPLATES)
         # 第三张是 2026-11-21 为「账号缺少光辉里程碑、整列上移」补的真机重裁图；
@@ -1408,20 +1289,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(match.center, (85, 797))
 
     def test_the_raised_row_is_invisible_to_the_old_band(self):
-        """上界收回 300 时，2026-10-18 那帧**判不出来** —— 这是那次失败的复现。
-
-        为什么要单独钉这一条（而不是只靠上面那条页面名断言）：
-
-        - 页面名断言证明的是「**现在的**区域判得出」，它抓不住「区域被人改窄回去」——
-          因为一旦改窄，那一帧会掉进 ``unknown``，而 ``unknown`` **这条用例本来就会红**……
-          但它红的方式是「和另外十几条用例混在一起红」，看日志的人分不清是哪一处退化。
-        - 这里用**最原始的像素事实**说话：拿模板去裁 ``y 300~1150``（旧区域）比一次，
-          分数**必须低于阈值**；再拿现在的区域比一次，分数**必须高于阈值**。
-          两个数一起看，就证明了「改的正是这里，而且确实管用」。
-
-        ⚠️ 别把这条改成「调 `navigator._locate` 看返不返回 None」：那等于让被测函数
-        自己证明自己。这里直接 `cv2.matchTemplate` 裁区域算，中间不经过任何项目代码。
-        """
+        """独立 OpenCV 对照：y=300~1150 的窄区域须低于阈值，现行区域须过阈；不调用被测定位函数自证。"""
         navigator = self.navigator([])
         screen = fixture("activity_menu_raised_live_20261018")
         template = cv2.imread(
@@ -1468,18 +1336,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_selected_state_judgement_survives_the_sliding_glow_orb(self):
-        """选中态判据**不许**再依赖那颗会滑动的光球。
-
-        ⚠️ 这条是 2026-10-07 那次实跑失败的**直接原因**（用户原话：「点完之后，
-        它是这橙色的选中状态，你就识别不出来了」）：选中态原来靠
-        ``web_activity_gate``（「前往活动页」按钮）认，那颗按钮上有一颗会滑动的
-        光球 —— 10-06 光球罩住「活动」得 1.0000，10-07 滑到右边罩住「动页」，
-        **同一位置 (1690,968) 掉到 0.7282**，过不了阈 ⇒ 整页判 ``unknown``。
-
-        所以这里钉两件事：
-        ① 光球那块**不再参与判页**（``observe`` 里压根不查它）；
-        ② 新判据 ``activity_more_selected`` 在**两天两帧**上都过阈。
-        """
+        """活动页选中态不得依赖光球动画 web_activity_gate；同位置 (1690,968) 分数 1.0000/0.7282。两个真实变体均须由 activity_more_selected 判页。"""
         navigator = self.navigator([])
 
         # ⓪ 结构性守卫：**判页函数里不许出现这颗按钮的锚点名**。
@@ -1574,19 +1431,7 @@ class NavigationTests(unittest.TestCase):
             )
 
     def test_the_community_plan_goes_through_the_more_activities_row(self):
-        """社区签到必须先选中「更多精彩活动」，再点右侧「前往活动页」（2026-11-22）。
-
-        10-30 曾删掉这一步（旧模板在新版页面上只有 0.4024），改成直接点固定坐标
-        —— 替代前提是「右侧按钮位置永远不变」。11-22 活动页第三次换版后，
-        那个坐标落在了「D-18 灰烬的默示 / 开启 5-1」的锁卡上，点 4 次全空。
-
-        能加回来的条件：**新版那一行的白字有了模板**
-        （``activity_more_text_white``，10-30 列表页 1.0000）；未选中态（浅底
-        灰字）认不出时，由 ``_ACTIVITY_ROW_FALLBACKS`` 退到「网页活动入口」分组标题。
-
-        ⚠️ 断言的是 ``NavigationPlan`` 里的**声明**（数据）：步骤或顺序一被改掉，
-        这条立刻红。
-        """
+        """导航计划须先选中更多精彩活动，再点击前往活动页。旧入口图困难反例 0.4024，固定坐标可能落在 D-18 锁卡；activity_more_text_white 正例 1.0000，未选中变体由 _ACTIVITY_ROW_FALLBACKS 处理。"""
         from auto_game_unified.games.epic7.modes import MODE_SPECS
 
         steps = MODE_SPECS["community"].navigation_plan.steps
@@ -1677,18 +1522,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual([gate.fixed_point], clicks)
 
     def test_activity_menu_row_is_tracked_wherever_the_menu_grows(self):
-        """「更多精彩活动」那一行**会随上方活动行数上下漂**，区域必须罩住整列。
-
-        ⚠️ 这条用例记的是 2026-10-07 社区路线**第一步就失败**的那次真机事故：
-        活动页左列表顶部临时多出两行（「助继承者重启冒险」×2，一个回归活动），
-        那一行从 y=460 挪到 y=686（+226px）。区域当时只框 y 400~580 ⇒
-        模板明明还在（0.9145）却框不到 ⇒ 整页判 ``unknown`` ⇒ 导航超时失败关闭。
-
-        所以这里断言两件事，**都是「依据」而不是「结果」**：
-        ① 两个不同日期、不同行数的帧**都**判成 ``activity_menu``；
-        ② 命中框中心**跟着那一行走**（两天差 200 多像素）——
-           ②才是「点击点没被区域改动带偏」的证据。
-        """
+        """左列入口随活动数量漂移：两张真实帧从 y=460 到 686（+226px），窄区 y=400~580 无法覆盖，模板分数 0.9145。两帧均须识别活动页且定位随行移动。"""
         navigator = self.navigator([])
         region = navigator._REGIONS["activity_more"]
 
@@ -1707,16 +1541,7 @@ class NavigationTests(unittest.TestCase):
         self.assertGreater(new.center[1] - old.center[1], 150)
 
     def test_the_declared_scan_hook_actually_exists_on_the_navigator(self):
-        """计划里声明的每个 ``scroll_before_retry`` 名字，导航器上都要有对应搜索器。
-
-        ⚠️ 名字写错（或方法改名）时，执行器会在锚点找不到的那一刻抛
-        ``RuntimeError``——**在真机上、在已经跑了一半的时候**。
-        这里在构造期就把这条对账做掉：名字 ↔ 方法名必须一一对上。
-
-        ⚠️ 2026-10-18：钩子从 ``_scroll_<名字>`` 改名为 ``_scan_<名字>``。
-        语义跟着变了 —— 以前是「滚一屏」，现在是「在一个页面里上下扫、每扫一屏
-        重新认一次」，所以一个只会滚、不会认的方法已经不够用了。
-        """
+        """每个 scroll_before_retry 声明均须对应 _scan_<名字> 搜索器，逐屏重新识别；构造期核对声明与方法。"""
         from auto_game_unified.games.epic7.modes import MODE_SPECS
 
         for mode, spec in MODE_SPECS.items():
@@ -1768,12 +1593,7 @@ class NavigationTests(unittest.TestCase):
         return frame
 
     def _scan_navigator(self, screens, swipes, clicks, logs, backs=None):
-        """喂序列 + 记录滑动/点击。序列喂完就回放最后一帧（同 ``self.navigator``）。
-
-        ``backs`` 给了就记录「按了几次返回」—— 2026-10-30 起，扫完仍找不到时会
-        先退一层再判一次（见 ``_transition`` 那段）。不传就是空操作，多数用例
-        只关心滑动和点击。
-        """
+        """回放序列及滑动、点击记录；序列耗尽重复末帧。可选 backs 记录返回动作，不传时为空操作。"""
         images = list(screens)
         sent: list = []
 
@@ -1797,18 +1617,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_the_row_off_the_top_is_still_the_activity_page(self):
-        """⚠️ **这一版的地基**：那一行滚出画面之后，页面**仍然认得出是活动页**。
-
-        为什么这是地基：只要判页还挂在那一行上，「页面认得出、入口找不到」这个
-        状态就**在代码里不存在** —— 整页直接判 ``unknown`` ⇒ ``_wait_for_page``
-        在拿到帧之前就抛了 ⇒ 页内扫描那一支**永远走不到**。
-        这正是 10-08 踩过的「判据写好了、生产走不到」，也是这次换判据的全部理由。
-
-        断言三件事（用裸 matcher 与 ``observe()`` 各算一遍，不互为依据）：
-          ① 这一帧上 ``activity_more`` 确实找不着（事故场景复现了）；
-          ② ``observe()`` 仍然判 ``activity_menu``（靠的是页面骨架）；
-          ③ 骨架的分数离阈值有余量（不是压线过的）。
-        """
+        """活动入口移出画面时仍由页面骨架识别 activity_menu。独立匹配证明 activity_more 未命中、observe 判页正确且骨架分数有余量。"""
         frame = self._list_with_row_scrolled_away()
         navigator = self.navigator([])
 
@@ -1957,21 +1766,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_a_detail_page_backs_off_once_and_names_where_it_landed(self):
-        """活动页停在**某个活动的详情页**上时：扫完必须退一层，并说清落到了哪一页。
-
-        现场（2026-10-30 21:03，`community` 记的那次 ✗）：游戏记得上次点了「梅铃」
-        ⇒ 点「活动」进来**直接落在梅铃详情页**，左侧整列都是它的子项
-        （梅铃 / 与梅铃一起吧！/ 修行者兑换所 …），**没有「更多精彩活动」那一行**。
-
-        判页只靠「‹ 活动」标题条（两页都有）⇒ 判成活动页 ⇒ 代码以为那一行只是
-        滚出了视野 ⇒ 上下扫满 9 屏 ⇒ 报「这一页很可能确实没有这个入口」，
-        用户完全看不出它其实是卡在某个活动的详情页里。
-
-        改法：扫完先按一次返回，**退完当场看页面身份**，落到别的页就立刻点名报错，
-        不白等 ``_wait_for_page`` 的超时（那会让失败原因再次失传）。
-
-        钉三件事：① 只退一层；② 报错点名落到了哪一页；③ 一下都没点。
-        """
+        """活动详情子列表无更多精彩活动时，有界扫描后只退一层并重新判页；若落到其他页须报告页面身份，且不得猜测点击。"""
         detail = fixture("activity_menu_detail_live_20261030")
         lobby = fixture("lobby")
         # 前 12 帧是详情页（扫描期间画面不会动），退完之后变成大厅。
@@ -2200,12 +1995,7 @@ class NavigationTests(unittest.TestCase):
 
 
     def test_missing_community_anchor_fails_closed(self):
-        """判据锚点缺模板必须在**构造期**炸，不许悄悄降级成「画面认不出」。
-
-        锚点模板缺失时 ``_locate()`` 与「画面本来就没这控件」无法区分，判据会
-        静默消失（2026-10-03 装备子页就这么丢过一次）。这条用例把五个新锚点
-        逐个抹掉，断言构造期报错文案里**点名**了缺的那个。
-        """
+        """逐一移除五个必要锚点，构造期必须报错并点名缺失锚点；资源缺失不能与当前画面未命中混淆。"""
         from dataclasses import replace
 
         for anchor in (

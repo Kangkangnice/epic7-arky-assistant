@@ -371,10 +371,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         click.assert_called_once_with((1001, 534))
 
     def test_click_never_hands_focus_back_after_input(self):
-        """点完就完事，**不碰**原来的前台窗口（2026-11-01 用户拍板：来回切会闪）。
-
-        这条钉的是「不许再偷偷加回还原逻辑」：一旦有人加回去，画面又开始闪。
-        """
+        """PC 前台点击完成后不自动切回先前窗口，避免反复切换焦点。"""
         calls = []
         self.game._user32 = MagicMock()
         self.game._user32.GetForegroundWindow.return_value = 999
@@ -425,10 +422,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertIn("保持在前台=是", events[-1])
 
     def test_click_keeps_the_game_in_front_instead_of_flipping_windows(self):
-        """点完**不还原**原来的窗口：来回切会让画面一闪一闪（2026-11-01 用户拍板）。
-
-        助手被游戏盖住不影响任何事 —— 日志照常落盘。
-        """
+        """前台点击完成后不恢复之前窗口；助手被遮挡不影响日志落盘。"""
         events = []
         game = Epic7PcWindow(event_sink=events.append)
         game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
@@ -615,11 +609,7 @@ class _FakeImage:
 
 
 class PcSharedNavigationContractTests(unittest.TestCase):
-    """PC 与模拟器共用同一套模板与几何：页面判定和坐标都不许按平台分叉。
-
-    2026-09-28：原 ``test_pc_shared_navigation.py`` 里依赖 PC 专属夹具（随 PC 素材全删）
-    的两条用例被移除；下面两条是**框架级**断言，不依赖任何素材，迁到本文件保留。
-    """
+    """双端共享运行模板及基准画布；本组为不依赖图片素材的框架级断言。"""
 
     def test_navigation_builder_has_no_legacy_pc_directory_switch(self):
         self.assertNotIn(
@@ -639,11 +629,7 @@ class PcSharedNavigationContractTests(unittest.TestCase):
 
 
 class PcCaptureRetryTests(unittest.TestCase):
-    """后台抓帧会**偶发**失败：2026-11-01 实测 40 拍挂 2 次，且当时游戏就在前台。
-
-    一次 hiccup 不该把整条路线掐断（那天竞技场就是死在这一下），
-    但试满仍然拿不到就必须照旧抛错 —— 该 fail-closed 的性质一点都不能松。
-    """
+    """后台抓帧允许有界重试；前台可见时仍可能失败（40 次样本中 2 次），预算耗尽必须失败关闭。"""
 
     def setUp(self):
         self.game = Epic7PcWindow()
@@ -754,17 +740,7 @@ class PcCaptureRetryTests(unittest.TestCase):
                 self.game.capture()
 
     def test_the_retry_budget_grows_enough_to_survive_a_reconnect_blackout(self):
-        """线路重连会把画面打成黑屏十几秒：固定 0.3 秒 × 10 次（3 秒）撑不住。
-
-        2026-11-08 竞技场跑到第 6 轮时网络断开，十次重试在两秒多里就打光，
-        紧接着「回首页」也跟着失败。光加次数治不了这一类 —— 黑屏时长取决于
-        「重连要多久」，不是「抖一下」。
-
-        这条锁的是**退避形状**，不写死具体数值：
-        ① 首次等待仍是原来的短延迟（偶发重绘失败的代价不能变大）；
-        ② 总预算必须够到十秒以上；
-        ③ 单跳不得超过上限（仍然有界）。
-        """
+        """网络重连可能造成十几秒黑屏；退避测试要求首跳短延迟、总预算超过十秒、单跳有界。固定 0.3 秒×10 次的反例总预算仅 3 秒。"""
         find = patch.object(self.game, "_find_window", return_value=1)
         rect = patch.object(self.game, "_validated_rect")
         bitblt = patch.object(self.game, "_capture_client_bitblt", return_value=None)
@@ -854,7 +830,7 @@ if __name__ == "__main__":
 
 
 class Epic7PcWindowSwipeTests(unittest.TestCase):
-    """PC 端滑动的窗口层契约（2026-11-02 新增：此前 swipe 传 None，四条路线卡在这）。"""
+    """PC 滑动窗口层的坐标与输入契约。"""
 
     def setUp(self):
         self.game = Epic7PcWindow()

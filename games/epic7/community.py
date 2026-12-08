@@ -39,6 +39,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ManualStop,
     PurchaseReceiptUnclear,
+    RawChannels,
     ResourceExhausted,
     Runtime,
 )
@@ -2267,101 +2268,75 @@ class ChannelSwitch:
 
 
 def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelSwitch:
-    """把竖屏通道接进 ``Runtime`` —— **保留 Runtime 原本的每一层语义**。
+    """按设备方向接入竖屏通道，保留 Runtime 的停止、日志及全局弹窗守卫。
 
-    ## 为什么换掉它的四个「原始通道」，而不是在外面垫一层壳
-
-    ``Runtime.capture / click / swipe / back`` 各自还做三件事：查停止请求
-    （P 键 / 界面上的 stop 文件）、写运行日志、取图那条再叠一层全局弹窗判据
-    （``set_capture_guard``）。在外面垫壳就必须把这些**再实现一遍** —— 那就是
-    「同一个行为两份实现」，以后 ``Runtime`` 改了这一份不会跟着改（项目里因为
-    「同一事实抄两处」漂移过多次）。所以这里只替换最底下的四个通道，上面每一层照旧。
-
-    ## 代价与防线
-
-    它要写 ``Runtime`` 的四个私有属性，所以：
-
-    ① 先 ``hasattr`` 探一遍 —— 属性被改名会在**开跑前**当场报错，不会静默失效；
-    ② 只替换这四个，不新增也不删除任何属性；
-    ③ 干跑**完全不接**（`capture` 直接走原实现）：干跑不该去碰 adb、也不该让模拟器转屏；
-    ④ 每个替换点先把原实现存下来，横屏段原样转发。
-
-    ⚠️ 只适用于**模拟器后端**（``PortraitChannel`` 走 ADB，不认品牌）。PC 后端由
-    ``CommunityRunner`` 在装配前拦下。
+    横屏段转发原始回调；干跑不探测方向、不发送 ADB 输入。
+    CommunityRunner 在装配前限制为模拟器后端。
     """
-    names = ("_capture", "_click", "_swipe", "_back")
-    missing = [name for name in names if not hasattr(runtime, name)]
-    if missing:
-        raise RuntimeError(
-            f"Runtime 少了这些通道属性：{missing}。"
-            "社区路线的竖屏接入依赖它们，Runtime 改名了就要跟着改"
-            "（见 community.attach_dual_channel）。"
-        )
-    landscape_capture: Callable[[], np.ndarray] = runtime._capture
-    landscape_click: Callable[[tuple[int, int]], None] = runtime._click
-    landscape_swipe: Callable[[tuple[int, int], tuple[int, int], int], None] = (
-        runtime._swipe
-    )
-    landscape_back: Callable[[], None] = runtime._back
     switch = ChannelSwitch(portrait, log=runtime.log)
 
-    def _fallback_to_landscape(reason: str) -> np.ndarray:
-        """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
-        if portrait.is_portrait():
+    def wrap(landscape: RawChannels) -> RawChannels:
+        landscape_capture = landscape.capture
+        landscape_click = landscape.click
+        landscape_swipe = landscape.swipe
+        landscape_back = landscape.back
+
+        def _fallback_to_landscape(reason: str) -> np.ndarray:
+            """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
+            if portrait.is_portrait():
+                runtime.log(
+                    f"竖屏通道 方向=已是竖屏 处理=不退回横屏、留在竖屏继续等 "
+                    f"原因={reason} 后果=退回横屏会拿竖屏画面撞横屏模板、"
+                    f"并触发失败收尾把社区关掉"
+                )
+                    # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
+                return portrait.capture()
+            switch.demote_to_landscape()
             runtime.log(
-                f"竖屏通道 方向=已是竖屏 处理=不退回横屏、留在竖屏继续等 "
-                f"原因={reason} 后果=退回横屏会拿竖屏画面撞横屏模板、"
-                f"并触发失败收尾把社区关掉"
+                f"竖屏通道 方向=社区未真正打开 处理=退回横屏重试入口点击 原因={reason}"
             )
-                # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
-            return portrait.capture()
-        switch.demote_to_landscape()
-        runtime.log(
-            f"竖屏通道 方向=社区未真正打开 处理=退回横屏重试入口点击 原因={reason}"
-        )
-        return landscape_capture()
-
-    def capture() -> np.ndarray:
-        if runtime.dry_run or not switch.use_portrait():
             return landscape_capture()
-        try:
-            return portrait.capture()
-        except OrientationError as error:
-            # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
-            return _fallback_to_landscape(str(error))
-        except RuntimeError as error:
-            # 注入的竖屏采集器也可能抛 RuntimeError；
-            # 仅捕获竖屏采集分支，回退仍须核对实际方向。
-            return _fallback_to_landscape(f"{type(error).__name__}: {error}")
 
-    def click(point: tuple[int, int]) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.click(point)
-            return
-        landscape_click(point)
+        def capture() -> np.ndarray:
+            if runtime.dry_run or not switch.use_portrait():
+                return landscape_capture()
+            try:
+                return portrait.capture()
+            except OrientationError as error:
+                # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
+                return _fallback_to_landscape(str(error))
+            except RuntimeError as error:
+                # 注入的竖屏采集器也可能抛 RuntimeError；
+                # 仅捕获竖屏采集分支，回退仍须核对实际方向。
+                return _fallback_to_landscape(f"{type(error).__name__}: {error}")
 
-    def swipe(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.swipe(start, end, duration_ms)
-            return
-        landscape_swipe(start, end, duration_ms)
+        def click(point: tuple[int, int]) -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.click(point)
+                return
+            landscape_click(point)
 
-    def back() -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.back()
-            return
-        landscape_back()
+        def swipe(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.swipe(start, end, duration_ms)
+                return
+            landscape_swipe(start, end, duration_ms)
 
-    runtime._capture = capture
-    runtime._click = click
-    runtime._swipe = swipe
-    runtime._back = back
+        def back() -> None:
+            if runtime.dry_run:
+                return
+            if switch.use_portrait():
+                portrait.back()
+                return
+            landscape_back()
+
+        return RawChannels(capture, click, swipe, back)
+
+    runtime.wrap_raw_channels(wrap)
     return switch
 
 

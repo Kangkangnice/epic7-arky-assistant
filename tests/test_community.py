@@ -1975,7 +1975,12 @@ class DualChannelTests(unittest.TestCase):
         cm.attach_dual_channel(runtime, _FakePortrait(portrait=False))
         runtime.capture()
         runtime.click((10, 20), "x")
-        self.assertEqual(calls, ["landscape-capture", "landscape-click(10, 20)"])
+        runtime.swipe((1, 2), (3, 4), 300, "s")
+        runtime.back("back")
+        self.assertEqual(calls, [
+            "landscape-capture", "landscape-click(10, 20)",
+            "landscape-swipe", "landscape-back",
+        ])
 
     def test_portrait_segment_uses_the_adb_channel(self):
         runtime, calls = self.make_runtime()
@@ -1993,6 +1998,52 @@ class DualChannelTests(unittest.TestCase):
         self.assertIn("swipe(1, 2)->(3, 4)", portrait.calls)
         self.assertEqual(calls, [], "竖屏段不该再走窗口链路")
 
+    def test_wrapped_channels_keep_runtime_guard_logging_and_stop(self):
+        stopped = False
+        log = []
+        guarded = []
+        runtime = Runtime(
+            lambda: np.zeros((2, 3, 3), dtype=np.uint8),
+            lambda _: self.fail("portrait must not use the landscape click"),
+            stop_requested=lambda: stopped,
+            emit=log.append,
+        )
+        portrait = _FakePortrait(portrait=True)
+        switch = cm.attach_dual_channel(runtime, portrait)
+        switch.expect("portrait")
+
+        def guard(owner, screen):
+            self.assertIs(owner, runtime)
+            guarded.append(screen)
+            return screen, False
+
+        runtime.set_capture_guard(guard)
+        frame = runtime.capture()
+        self.assertEqual(len(guarded), 1)
+        self.assertIs(guarded[0], frame)
+        self.assertIs(runtime.last_frame(), frame)
+        runtime.click((10, 20), "test-click")
+        runtime.swipe((1, 2), (3, 4), 300, "test-swipe")
+        runtime.back("test-back")
+        self.assertEqual(portrait.calls, [
+            "capture", "click(10, 20)", "swipe(1, 2)->(3, 4)", "back",
+        ])
+        for action in ("test-click", "test-swipe", "test-back"):
+            self.assertEqual(sum(f"动作={action}" in line for line in log), 1)
+
+        stopped = True
+        for action in (
+            runtime.capture,
+            lambda: runtime.click((10, 20), "blocked-click"),
+            lambda: runtime.swipe((1, 2), (3, 4), 300, "blocked-swipe"),
+            runtime.back,
+        ):
+            with self.assertRaises(ManualStop):
+                action()
+        self.assertEqual(len(portrait.calls), 4)
+        self.assertEqual(len(guarded), 1)
+        self.assertEqual(sum("用户按下 P" in line for line in log), 1)
+
     def test_dry_run_never_touches_the_adb_channel(self):
         """干跑不碰 adb、也不该让模拟器转屏（干跑时连方向都不问）。"""
         runtime, calls = self.make_runtime(dry_run=True)
@@ -2000,6 +2051,9 @@ class DualChannelTests(unittest.TestCase):
         switch = cm.attach_dual_channel(runtime, portrait)
         switch.expect("portrait")
         runtime.capture()
+        runtime.click((10, 20), "x")
+        runtime.swipe((1, 2), (3, 4), 300, "s")
+        runtime.back("back")
         self.assertEqual(portrait.calls, [])
         self.assertEqual(portrait.probes, 0)
         self.assertEqual(calls, ["landscape-capture"])

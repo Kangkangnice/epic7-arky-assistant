@@ -4,10 +4,67 @@ import unittest
 
 import numpy as np
 
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, RawChannels, Runtime
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_failed_channel_factory_leaves_existing_callbacks_untouched(self):
+        sent = []
+        frame = np.zeros((2, 3, 3), dtype=np.uint8)
+        runtime = Runtime(
+            lambda: frame,
+            lambda point: sent.append(("click", point)),
+            swipe=lambda start, end, ms: sent.append(("swipe", start, end, ms)),
+            back=lambda: sent.append(("back",)),
+            emit=lambda _: None,
+        )
+
+        def fail(original: RawChannels) -> RawChannels:
+            raise ValueError("assembly failed")
+
+        with self.assertRaisesRegex(ValueError, "assembly failed"):
+            runtime.wrap_raw_channels(fail)
+        self.assertIs(runtime.capture(), frame)
+        runtime.click((1, 2), "click")
+        runtime.swipe((1, 2), (3, 4), 50, "swipe")
+        runtime.back()
+        self.assertEqual(sent, [
+            ("click", (1, 2)), ("swipe", (1, 2), (3, 4), 50), ("back",),
+        ])
+
+    def test_channel_factory_does_not_replace_wheel_wake_or_probe(self):
+        sent = []
+        frame = np.zeros((2, 3, 3), dtype=np.uint8)
+        runtime = Runtime(
+            lambda: frame,
+            lambda point: sent.append(("old-click", point)),
+            wheel=lambda point, ticks: sent.append(("wheel", point, ticks)),
+            wake=lambda point: sent.append(("wake", point)),
+            input_channel_probe=lambda: sent.append(("probe",)),
+            emit=lambda _: None,
+        )
+
+        def wrap(original: RawChannels) -> RawChannels:
+            return RawChannels(
+                original.capture,
+                lambda point: sent.append(("new-click", point)),
+                original.swipe,
+                original.back,
+            )
+
+        runtime.wrap_raw_channels(wrap)
+        runtime.click((1, 2), "click")
+        runtime.click((3, 4), "wake-campfire-ui")
+        runtime.wheel((5, 6), -2, "wheel")
+        runtime.ensure_input_channel()
+        self.assertEqual(sent, [
+            ("new-click", (1, 2)), ("wake", (3, 4)), ("wheel", (5, 6), -2), ("probe",),
+        ])
+        with self.assertRaisesRegex(RuntimeError, "未配置滑动动作"):
+            runtime.swipe((1, 2), (3, 4), 50, "swipe")
+        with self.assertRaisesRegex(RuntimeError, "未配置返回键动作"):
+            runtime.back()
+
     def test_swipe_is_logged_and_sent_once(self):
         swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
         lines: list[str] = []

@@ -55,6 +55,28 @@ class DesktopControllerTest(unittest.TestCase):
         self.assertFalse(c.can_start)
         self.assertFalse(c.ready)
 
+    def test_desktop_plan_and_hint_use_the_same_backend_admission(self) -> None:
+        from auto_game_unified.desktop import catalog
+
+        # Test every selectable route, including a hidden route restored
+        # directly to the plan, with an admitted route as a control.
+        c = self.controller
+        for backend in catalog.BACKENDS:
+            c.selected_backend = backend
+            for route in catalog.ROUTES:
+                if not route.selectable or route.mode == "arena":
+                    continue
+                c.selection = ["arena", route.mode]
+                runnable, skipped = c.resolve_plan()
+                self.assertEqual(tuple(name for name, _ in runnable), (
+                    ("arena", route.mode)
+                    if not catalog.unavailable_note(route.mode, backend)
+                    else ("arena",)
+                ))
+                self.assertEqual(skipped, (
+                    (route.mode,) if catalog.unavailable_note(route.mode, backend) else ()
+                ))
+
     def test_toggle_keeps_the_click_order(self) -> None:
         c = self.controller
         c.toggle("arena", True)

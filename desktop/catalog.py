@@ -140,6 +140,18 @@ BACKEND_UNAVAILABLE_NOTES: dict[str, str] = {
 _ROUTE_UNAVAILABLE_REASONS: dict[tuple[str, str], str] = {}
 
 
+def backend_allows_route(mode: str, backend: str) -> bool:
+    """Desktop backend admission only; visibility and availability are separate.
+
+    The development CLI and route-specific preflight retain their own policies.
+    """
+    if backend == "pc":
+        return mode in PC_READY_ROUTES
+    if backend == "emulator":
+        return mode not in PC_ONLY_ROUTES
+    raise ValueError(f"未知窗口后端：{backend}")
+
+
 def unavailable_note(mode: str, backend: str) -> str:
     """这条路线在当前后端会不会被跳过：能跑返回空串。
 
@@ -150,14 +162,14 @@ def unavailable_note(mode: str, backend: str) -> str:
     if backend == "pc":
         if not route_by_name(mode).visible_on(backend):
             return "仅国服模拟器提供此路线。"
-        if mode in PC_READY_ROUTES:
+        if backend_allows_route(mode, backend):
             return ""
         return _ROUTE_UNAVAILABLE_REASONS.get(
             (mode, "pc"), BACKEND_UNAVAILABLE_NOTES["pc"]
         )
     if backend == "emulator":
         return (
-            BACKEND_UNAVAILABLE_NOTES["emulator"] if mode in PC_ONLY_ROUTES else ""
+            "" if backend_allows_route(mode, backend) else BACKEND_UNAVAILABLE_NOTES["emulator"]
         )
     raise ValueError(f"未知窗口后端：{backend}")
 

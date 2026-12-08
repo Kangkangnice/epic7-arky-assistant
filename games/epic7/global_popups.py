@@ -281,8 +281,7 @@ class TutorialUnlockTemplates:
     title: np.ndarray | None
     skip: np.ndarray | None
     highlight: np.ndarray | None
-    # 「跳过教学」那一整块里的 **✕**：点击点以它为准（用户 2026-11-06 明确
-    # 「要点那个叉叉才行」，点文字只是展开/收起说明）。缺失时退回 skip 中心。
+    # 优先定位跳过教学控件内的 ✕；缺失时回落 skip 中心。
     confirm: np.ndarray | None = None
 
 
@@ -382,27 +381,11 @@ class BattleStartConfirmTemplates:
 
 _REFERENCE_SIZE = (1982, 1132)
 
-# 同一层弹窗的**点击预算**：点满这么多次仍不消失 ⇒ 判定熔断（存诊断 + 抛错）。
-# 对所有全局弹窗通吃，不按弹窗类型区分（见 ``Epic7GlobalPopupGuard.__call__``）。
-#
-# ⚠️⚠️ 这是本模块**唯一**允许出现「4」的地方 —— 下方 9 条失败文案、
-# ``__call__`` 的两处判断、``tests/test_global_popups.py`` 的断言全部从这里取值。
-# **别在别处再写死这个数字。** 历史教训：2026-08-21 把它从 2 调到 4 的时候，
-# README 那份副本没跟上，一路错到 2026-10-04 才被用户发现。
-# 实测节奏（探针 ``runtime_logs/_probe_click_budget.py``）：1/4/7/10 秒各点一次，
-# 25.0 秒熔断。改回 2 次只省 6 秒，而 adb 侧「命令送达但界面没消化」至今无法
-# 自动检测（见 ``topics/click_channel.md``），多点两次的容错值得留着。
+# 已知弹窗点击预算的唯一常量，失败文案及回归应引用它。
+# 实测点击时间 1/4/7/10 秒，25 秒熔断；保留 adb 偶发丢点容错。
 _MAX_POPUP_CLICKS = 4
 
-# 「未知弹窗」单独一档：2 次（2026-11-30 用户拍板）。
-#
-# 为什么不跟 ``_MAX_POPUP_CLICKS`` 走：那 4 次是给**认得出标题**的弹窗留的容错，
-# 用来吃掉 adb 侧「命令送达但界面没消化」的偶发丢点。未知弹窗没有标题锚点可对账，
-# 只有一行通用控件，判断依据只能是「点完还在不在」：
-#   * 第 1 次点掉 ⇒ 是路障，继续跑；
-#   * 第 2 次还在 ⇒ 不是路障，是封锁（结算中 / 维护 / 次数用尽）或根本不是弹窗，
-#     再点只是浪费时间并把误点机会翻倍。
-# 熔断后抛「已尝试清理未成功」，让整条路线按失败收工 —— 文案是用户指定的口径。
+# 未知弹窗无专有标题，使用独立两次点击预算；耗尽后失败收尾。
 _UNKNOWN_POPUP_CLICKS = 2
 
 _MESSAGE_REGION = (700, 450, 600, 180)
@@ -439,156 +422,60 @@ _KNIGHTS_SIGNIN_THRESHOLD = 0.80
 _GIFT_SUPPORT_TITLE_REGION = (700, 260, 600, 90)
 _GIFT_SUPPORT_CLOSE_REGION = (860, 810, 300, 80)
 _GIFT_SUPPORT_THRESHOLD = 0.80
-# 「获得每周骑士团点数奖励」弹窗（**每周一结算**时弹出，盖在骑士团主页上）：
-# 标题「获得每周骑士团点数奖励」在面板上部（与签到/支援弹窗同一 ROI），
-# 「点击关闭」在面板下部。与那两个弹窗同理：标题锚点排他、关闭点单独不排他
-# （hero/reward_popup 上「点击关闭」能拿 0.9996），必须**双锚点同时命中**。
-# 实测弹窗帧 title=1.0000 / close=1.0000；跨页标题最高只有 **0.3376**
-# （恰在签到弹窗上 0.3376、其它都 <0.27），离 0.80 余量极大，互不误触。
-# 素材来自 2026-09-28 实跑骑士团捐赠时的原始诊断帧
-#（tests/fixtures/epic7_world_boss/knights_weekly_reward_popup.png）。
+# 每周骑士团点数奖励须同时命中专有标题及关闭点。
+# 标定正例均1.0000，跨页标题最高0.3376；关闭控件在英雄奖励页可达0.9996。
 _KNIGHTS_WEEKLY_REWARD_TITLE_REGION = (700, 260, 600, 90)
 _KNIGHTS_WEEKLY_REWARD_CLOSE_REGION = (860, 810, 300, 80)
 _KNIGHTS_WEEKLY_REWARD_THRESHOLD = 0.80
-# 「世界首领辅助队伍奖励」弹窗（2026-10-19 接）：同僚团员借你的辅助队伍出战并拿到
-# 奖励后，**进世界首领战主页时**弹出，盖在主页上（底页被压暗 ⇒ `lobby_worldboss_select_team`
-# 认不出来 ⇒ `observe()` 报 unknown）。那天就在它身上失败了：
-#   08:11:10 进入世界首领战 → 08:11:12 点击验收=生效 从=骑士团主页 到=无效画面
-#   → 08:11:17 unknown_screen_unresolved（诊断帧就是这条弹窗）→ 08:12:44 转场失败。
-# 判据与骑士团那三个**同形同理由**：标题排他 + 「点击关闭」当点击点，双锚点同时命中。
-# 实测（`runtime_logs/_scratch_wb_popup.py` 的做法，全库 280 张）：
-#   | 锚点 | 弹窗帧 | 跨页最高 |
-#   | 标题 | 1.0000 | **0.3320**（knights_signin_popup） |
-#   | 关闭 | 1.0000 | 0.8993（reward_popup）⇒ 不排他，只能当点击点 |
-# 标题区域里非文字像素均值只有 **6.3**（弹窗把底页压到近乎全黑）⇒ 原样比较等价于
-# 「只看白字轮廓」，不必上白掩膜。
+# 世界首领辅助队伍奖励需标题及关闭点同时命中。
+# 280帧标定：标题正例1.0000、跨页最高0.3320；关闭跨页0.8993。
+# 标题非文字区域均值6.3，使用原样比较。
 _WORLDBOSS_SUPPORT_TITLE_REGION = (700, 262, 520, 80)
 _WORLDBOSS_SUPPORT_CLOSE_REGION = (860, 770, 300, 90)
 _WORLDBOSS_SUPPORT_THRESHOLD = 0.80
-# 「竞技场段位升级奖励」：**段位提升弹窗的下一层**（2026-10-20 立）。
-#
-# 链条：战斗结果 → 点「确认」→「段位提升」（竞技场 `结果确认中` 认的就是它）→ 点掉它
-# → 游戏**紧接着**弹「升级奖励」（「已升级为优胜者Ⅳ段位且获得以下奖励。段位升级奖励
-# 只会在首次升至各段位时发放1次」）。这一层把底页压暗，而竞技场**一条判据都认不出它**
-# ⇒ 2026-10-20 08:02 那次转场一路等到 45 秒上限，整条竞技场记 ✗（当天唯一失败的路线）。
-#
-# ⚠️ 为什么是全局弹窗而不是竞技场里新加一页：它是**模态通知窗**，点画面任意位置就能关掉，
-# 与骑士团那三个「标题 + 点击关闭」弹窗同形；放在守卫里，任何路线撞上都能消掉
-# （`runtime.capture` 每帧都会过守卫，竞技场的等待转场循环因此也能自愈）。
-#
-# ⚠️ 必须双锚点：「点击关闭」是游戏里通用的一条灰字，全库实测最像的有
-# **0.9852**（`reward_popup.png` / `knights_weekly_reward_popup.png` /
-# `popup_penguin_before_close.png` 等都属于同一行控件），单锚点必然乱点。
-# 标题「升级奖励」是排他的（负样本最高 0.4675，还是撞在 `support_confirm.png` 上）。
-#
-# 全库 305 张 1982x1132 横屏帧实测（`runtime_logs/_probe_arena_rank_reward.py`）：
-#   正例（20261020_080245 那张失败帧）title 1.0000 / close 1.0000；
-#   **双锚点取 min 后的负样本最高 0.2993**（`battle_guide_warning_live_20260815.png`）
-#   ⇒ 阈值 0.88：地板余量 +0.12、天花板余量 +0.58。
+# 段位升级奖励是段位提升之后独立的模态通知。
+# 关闭控件跨页可达0.9852，标题反例最高0.4675，须双锚点。
+# 305张横屏帧标定：双锚点正例1.0000，负例 min 最高0.2993，门槛0.88。
 _ARENA_RANK_REWARD_TITLE_REGION = (820, 285, 360, 80)
 _ARENA_RANK_REWARD_CLOSE_REGION = (860, 795, 280, 110)
 _ARENA_RANK_REWARD_THRESHOLD = 0.88
-# 「战斗记录」弹窗（竞技场防守战绩 / 段位变动通知，2026-10-30 立）。
-#
-# 现场：18:27 从大厅点「进入竞技场」，游戏弹出这一层盖住对手列表；它不在任何判据里
-# ⇒ 导航判「画面已静止但仍认不出是哪一页」⇒ 只等（"来源已离开、目标未到"）⇒
-# **129 秒**后报「导航转场 竞技场模式选择 → arena_ready 失败」。
-# 紧接着回家又栽在快捷菜单上（那是另一处，见 ``home_return.return_home_v2``），
-# 结果整轮每日任务只跑完竞技场一条就中止，后面 5 条路线一条没跑。
-#
-# 为什么放全局守卫：它是**进竞技场时必然出现**的模态通知（只要期间有防守战绩/段位变动），
-# 跟「打完之后」的段位提升不是一回事；放进守卫后任何路线撞上都能消掉。
-#
-# 标题区域比「升级奖励」那套**高 59px**：这一层的标题在 y 242~285，而那层在 y 285 以下，
-# 两者用同一块区域会互相切掉。close 区域直接沿用那套（同一行灰字、同一高度）。
+# 竞技场战斗记录是入场时的防守战绩或段位变动通知。
+# 标题 y242~285，比升级奖励高约59px，关闭区域与升级奖励共用。
 _BATTLE_RECORD_TITLE_REGION = (820, 226, 360, 80)
 _BATTLE_RECORD_CLOSE_REGION = _ARENA_RANK_REWARD_CLOSE_REGION
 _BATTLE_RECORD_THRESHOLD = 0.88
-# 「新的每周排名开始！」弹窗（2026-11-09 立，第 24 类）。
-# 现场：08:52 模拟器每日任务的竞技场 ✗。标题在 y 206~257，比「战斗记录」更高；
-# 关闭那行灰字在 y ~900~945，比段位奖励那层（y 795~905）低 ⇒ 两块 ROI 都要自己定。
+# 每周排名开始通知：标题 y206~257，关闭文字 y900~945，分别限定 ROI。
 _WEEKLY_RANK_START_TITLE_REGION = (740, 180, 500, 120)
 _WEEKLY_RANK_START_CLOSE_REGION = (820, 850, 340, 130)
 _WEEKLY_RANK_START_THRESHOLD = 0.88
-# 「每周排名选择奖励」弹窗（2026-11-09 立，第 25 类）。
-# 现场：11:41 模拟器每日任务，紧跟在上一类通知之后；标题在 y ~307、两张卡片在
-# y 575~702、领取按钮文字在 y ~837。三块 ROI 都按这一层自己定。
+# 每周排名选择奖励：标题 y307 附近，卡片 y575~702，领取文字 y837 附近。
 _WEEKLY_RANK_SELECT_TITLE_REGION = (740, 275, 460, 110)
-# 两张奖励卡并排：左边天空石、右边神秘。区域**必须同时罩住两张** —— 2026-11-16 加
-# 神秘选项时实测：只罩左边那张，右侧的模板根本搜不到。两张模板交叉分数只有 0.3273，
-# 所以放宽区域不会出现「要 A 却匹配到 B」。
+# 左天空石、右神秘奖励，两张卡片必须均处于搜索范围；交叉分0.3273。
 _WEEKLY_RANK_SELECT_CARD_REGION = (735, 535, 430, 200)
 _WEEKLY_RANK_SELECT_CONFIRM_REGION = (820, 800, 300, 100)
 # 亮度判据的区域：正好框住「领取选择的奖励」这六个字（不掺按钮底色）。
 _WEEKLY_RANK_SELECT_CONFIRM_TEXT_REGION = (853, 831, 213, 38)
 _WEEKLY_RANK_SELECT_THRESHOLD = 0.88
-# 未选中时文字是灰的：2026-11-09 11:41 现场帧实测该区域 p99 亮度 153、
-# 白像素占比 0.0000；选中后文字转白。阈值取 0.01 = 「只要出现成片白字就算亮」。
-# ⚠️ 手上没有「已选中」的真机帧，这条是灰态实测 + 亮态推断；真机跑通后按实测值订正。
+# 未选中灰字标定 p99=153、白像素占比0；白字门槛0.01。
+# 白字只用于领取按钮亮态，选择意图还须核对卡片选中状态。
 _WEEKLY_RANK_SELECT_CONFIRM_LIT_RATIO = 0.01
 _WEEKLY_RANK_SELECT_LUMA = 170
 _WEEKLY_RANK_SELECT_SPREAD = 60
-# 「骑士团成长Rank提升」弹窗（2026-10-30 立，骑士团那一族的第 5 个）。
-#
-# 现场：19:48 世界首领战从大厅打开快捷菜单 → 点「骑士团」→ 弹出这一层盖住骑士团主页
-# ⇒ 导航判「画面已静止但仍认不出是哪一页」⇒ 只等 2 分钟 ⇒
-# 「导航转场 快捷菜单 → knights_home 失败」，那条路线整条记 ✗。
-#
-# 它不是新东西：全库复扫过阈的 5 张里，有一张是 **2026-10-08 骑士团捐赠**那次
-# 的 unknown 帧 —— 说明这层弹窗早就出现过，只是当时没登记，撞一次记一次 ✗。
-#
-# 区域比别的弹窗**宽得多**（标题是「骑士团成长Rank提升」10 个字 + 英文字母，432x54），
-# 关闭点也**更低**（y≈1033，而段位奖励那层在 y≈879）—— 因为这一层弹窗更高。
+# 骑士团成长Rank提升：长标题432×54，关闭点 y1033 附近；
+# 使用独立 ROI，避免与较低矮的段位奖励弹窗混淆。
 _KNIGHTS_GROWTH_TITLE_REGION = (720, 160, 500, 90)
 _KNIGHTS_GROWTH_CLOSE_REGION = (880, 995, 220, 90)
 _KNIGHTS_GROWTH_THRESHOLD = 0.88
-# 「宠物小屋礼物角标」：**不是盖住页面的模态弹窗**，而是挂在**快捷菜单页**上的一个小角标
-# （就是回家流程点那颗「啤酒杯 → 酒馆」的那一页）。宠物送礼时，宠物小屋图标旁边会挂出
-# 一个「紫金礼盒 + 对话气泡」的角标；**点它一下才会领取礼物、角标才消失**，
-# 不点就一直挂着，每天回家都会看见。
-#
-# ⚠️ 这条是**单锚点**（与上面几个弹窗不同）：那个角标没有「标题 + 关闭点」这对东西，
-# 整个角标本身就是可点的目标 —— 点它（或它上面任意位置）即可，所以「标题排他 + 关闭点」
-# 的结构在这里根本不成立，硬凑第二锚点只会引入无谓的脆弱。排他性改由
-# 「区域限定 + 图形本身独特」保证，并已实测：
-# 2026-09-28 用 `runtime_logs/_pet_badge_scan.py` 扫全库 213 张夹具 ——
-# **自身 1.0000，第二名只有 0.5017**（`epic7_labyrinth_stone/labyrinth_detail.png`），
-# 阈值 0.80 的余量 0.30+，比骑士团三个弹窗（第二名 0.32）还宽。
-# 若将来真出现误触，再补「宠物小屋图标」当第二锚点即可（它一直在这一页上）。
+# 宠物礼物角标位于快捷菜单，不是模态弹窗；本体即点击目标。
+# 213张夹具标定：自身1.0000、次高0.5017，门槛0.80。
 _PET_GIFT_BADGE_REGION = (1500, 300, 300, 220)
 _PET_GIFT_THRESHOLD = 0.80
 
-# ── 游戏内网页（WebView）的「网络错误」长条（2026-10-07 接）────────────────────
-#
-# 用户要求接进来的**第三种网络失败**。用户原话：「网络错误那个右上角是有一个叉的，
-# 可以把它给擦掉的，你就按照这个来做，就相当于这是也是一种情况嘛，对吧」。
-#
-# ⚠️⚠️ **三种网络失败千万别混成一个**（2026-10-07 实测三者互不相同，各有各的判据）：
-#
-# | # | 长什么样 | 在哪 | 归谁管 |
-# | --- | --- | --- | --- |
-# | ① | 断线弹窗「与服务器的连接已中断 / 点击重试」 | 任何横屏页 | ``find_network_retry``（判文案、点屏幕中央） |
-# | ② | 整页「网络连接异常，下拉刷新」1080x1920 | 社区 H5（竖屏） | ``community`` 那条路线（下加拉活）；本模块竖屏直接放行，够不到 |
-# | ③ | 黑底白字「网络错误」长条，**只有文案、没有按钮** | 网页活动列表（横屏） | **本条**；唯一出路是网页容器右上角那颗 X |
-#
-# ①在③的帧上**完全认不出来**（实测全帧最高 message 0.3147 / message_alt 0.3619，
-# 门槛 0.88）—— 两条判据不串味，这就是「不是同一个东西」的直接证据。
-#
-# 为什么要接③：2026-10-07 四次实跑里**两次**卡在这里。日志形状是
-# 「点击验收=无效 → 提前重试 → 转场失败」，现场帧上那个 H5 **其实已经渲染出来了**
-# （「RTA战绩查询网站上线啦」+ 侧栏），只是**缺了「游戏社区」那一项** ⇒
-# 导航要的 ``web_community`` 锚点拿不到 ⇒ 判失败。长条就是那次请求失败留下的。
-#
-# 排他余量（2026-10-07 全库扫描，脚本 ``.workbuddy/_probe_web_error_tpl.py``）：
-#
-# | 样本 | 长条 | 圆钮 X |
-# | --- | --- | --- |
-# | 真机正例 ×2（相隔 40 分钟、页面内容不同） | **1.0000** | 1.0000 |
-# | 「还在转圈」两张 | 0.2455 / 0.2450 | 0.9970 |
-# | 正常网页活动列表（10-06 夹具） | 0.2161 | 0.9739 |
-# | 全库 227 张横屏帧最高 | **0.4908** | 0.3155（非网页帧）|
-#
-# ⇒ 长条排他；圆钮 X **不排他**（网页上本来就有）⇒ 必须双锚点。
+# 网络失败分三类：横屏断线重试、竖屏社区网络异常、横屏 WebView 网络错误。
+# 本判据负责第三类，需黑底白字长条和网页关闭 X 同时成立。
+# 断线模板在此帧最高0.3147/0.3619，低于0.88。
+# 标定：两张正例长条/X均1.0000，加载中长条0.2455/0.2450、X0.9970；
+# 正常网页长条0.2161、X0.9739，227张横屏负例长条最高0.4908。
 _WEB_NETWORK_MESSAGE_REGION = (560, 500, 860, 190)
 _WEB_ERROR_CLOSE_REGION = (1790, 20, 192, 140)
 # 门槛取 0.80，比别的弹窗那两档（0.82 / 0.88）都宽，是**故意的** —— 代价不对称：
@@ -954,14 +841,8 @@ def find_friend_request_cancel(
     return Match(cancel.center, min(title.score, cancel.score))
 
 
-# ── 「领取支援物品」（骑士团支援资源领取后弹一次）─────────────────────────────
-#
-# 2026-11-02 10:06 世界首领战 PC 实跑：点「进入骑士团」后它盖住骑士团主页，
-# 页面判成「认不出的画面」，路线直接卡在入口（诊断帧 wb_knights.png）。
-#
-# 已登记的两类都对不上：``gift_support_title`` 0.4572、``worldboss_support_reward_title``
-# 0.2150（**文案不同**，不是同一层弹窗）；但两者的 close 锚点位置是对的
-# （0.6551 / 0.7082）—— 说明差的是标题这一句，不是坐标。
+# 领取支援物品独立于赠送支援及世界首领辅助奖励；交叉标题分0.4572/0.2150，
+# 对应关闭点0.6551/0.7082，故需专有标题证据。
 _GIFT_CLAIM_TITLE_REGION = (760, 250, 460, 120)
 _GIFT_CLAIM_CLOSE_REGION = (830, 800, 320, 120)
 _GIFT_CLAIM_THRESHOLD = 0.85
@@ -1071,19 +952,8 @@ def find_gift_claim_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 「账号 Rank 提升」（账号升级时弹一次）─────────────────────────────────────
-#
-# 2026-11-02 15:35 主线 PC 实跑：战斗打完弹这一层，战斗画面连续 45 秒认不出
-# ⇒「战斗画面持续无法识别超时」；接着回家它又挡着，连按 2 次 ESC 都没反应
-# ⇒「返回首页失败」，整轮以退出码 1 收场
-# （诊断帧 20261102_153533_607233_battle_unrecognized.png）。
-#
-# 锚「账号Rank提升」这半句 + 底部向下箭头，理由是**正文含会变的数字**：
-# 「已恢复176点行动力」的行动力、徽章里「RANK UP 45」的等级，每次升级都不同
-# ⇒ 模板一律只取不含数字的那一段（与「模板不含会变内容」同一条纪律）。
-#
-# ⚠️ 两张图都是**从 PC 帧裁的** —— 仓库里没有这张弹窗的模拟器样本。模拟器侧
-# 取到样本后要重裁共享图；PC 不受影响（有 ``global/pc/`` 同名图时优先用它）。
+# 账号 Rank 提升使用不含可变等级及行动力数字的固定标题和底部箭头。
+# 素材标定来源为 PC 帧；不据此宣称双端实机验收。
 _ACCOUNT_RANK_UP_TITLE_REGION = (600, 920, 800, 120)
 _ACCOUNT_RANK_UP_CLOSE_REGION = (760, 1000, 460, 140)
 _ACCOUNT_RANK_UP_THRESHOLD = 0.85
@@ -1134,19 +1004,8 @@ def find_account_rank_up_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 「账号升等」（账号等级提升，行动力上限提高）──────────────────────────────
-#
-# 2026-11-22 08:02 主线模拟器实跑：战斗打完弹这一层，盖住战斗画面 ⇒
-# 「战斗画面持续无法识别超时」45 秒收场（诊断帧
-# 20261122_080249_809608_battle_unrecognized.png）。
-#
-# ⚠️ 它和上面那条「账号 Rank 提升」**不是同一个弹窗**：那条是中央菱形徽章 +
-# 「RANK UP N」整屏；这条是「升级!」标题 + 「账号升等，行动力上限已提升。」+
-# 「161 ➜ 172」的小窗。标题、位置、文案全不同，两张图互不通用（实测旧的那对
-# 在这一帧上只有 0.72 / 0.51）。
-#
-# 锚正文整行 + 底部「点击关闭」：161 / 172 这两个数字每次升级都变，一个像素
-# 都不许进模板（与「模板不含会变内容」同一条纪律）。
+# 账号升等小窗不同于整屏 Rank 提升；交叉模板分0.72/0.51。
+# 使用固定正文及关闭控件，排除变化的行动力上限数字。
 _ACCOUNT_LEVEL_UP_TITLE_REGION = (700, 430, 600, 120)
 _ACCOUNT_LEVEL_UP_CLOSE_REGION = (860, 700, 300, 150)
 _ACCOUNT_LEVEL_UP_THRESHOLD = 0.85
@@ -1197,15 +1056,7 @@ def find_account_level_up_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 「支线故事通知」（新支线解锁时弹一次）─────────────────────────────────────
-#
-# 2026-11-01 22:05 主线 PC 实跑：战斗打完、结算页正要确认时它盖上来，
-# `等待结算` 45 秒无进展，最后整条路线以退出码 1 收场
-# （诊断帧 20261101_220554_360858_timeout_wait_results.png）。
-#
-# 为什么锚标题 + 「点击关闭」而不是锚正文：**正文与插画随解锁的支线变化**
-# （"支线故事「被选中的女巫」已解锁"），只有标题「支线故事通知」和底部
-# 「点击关闭」是固定文案。两锚点同时命中才算，避免「点击关闭」在别处撞车。
+# 支线故事解锁通知的正文和插画可变，只使用固定标题及关闭点双锚点。
 _SIDE_STORY_NOTICE_TITLE_REGION = (760, 240, 460, 120)
 _SIDE_STORY_NOTICE_CLOSE_REGION = (830, 840, 320, 120)
 _SIDE_STORY_NOTICE_THRESHOLD = 0.85
@@ -1262,14 +1113,8 @@ def find_side_story_notice_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 「获得奖励」通知（星星/任务奖励发放后弹一次）─────────────────────────────
-#
-# 2026-11-01 22:27 主线 PC 实跑：点完「通关提示」回到关卡入口，它盖上来，
-# `等待通关` 45 秒无进展（诊断帧 20261101_222757 ..._timeout_wait_complete.png）。
-# 同帧上 `bonus_reward` 只有 0.7724（阈 0.80）—— 差 0.028 就整条路线卡住。
-#
-# 正文（"获得星星奖励已正常发放。"）与奖励图标随奖励类型变化，只锚固定的
-# 标题「获得奖励」和底部「点击关闭」，两锚点同时命中才算。
+# 获得奖励通知的正文及奖励图标可变，使用固定标题与关闭双锚点。
+# bonus_reward 在该通知样本仅0.7724，低于0.80，不可混用。
 _REWARD_NOTICE_TITLE_REGION = (800, 240, 500, 120)
 _REWARD_NOTICE_CLOSE_REGION = (830, 780, 320, 120)
 _REWARD_NOTICE_THRESHOLD = 0.85
@@ -1355,8 +1200,7 @@ def find_knights_signin_close(
         )
         if close is not None:
             return Match(close.center, min(title.score, close.score))
-    # 2026-12-02：文字兜底改成两端共用（原先是 PC 专属）。两个条件都是精确文字，
-    # 本身就是证伪条件：读不到「骑士团签到达成度奖励」就不返回关闭点。
+    # 双端共用精确文字兜底；两项文字证据均须成立。
     close = confirm_text_template(
         screen, close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭", _REFERENCE_SIZE
     )
@@ -1476,41 +1320,14 @@ def find_worldboss_support_reward_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# ── 未知弹窗「点击关闭」兜底（2026-11-22 加；2026-11-30 改为守卫最后一档）──────
-#
-# 背景：主线在关卡入口被「圣域已解锁！请从大厅进入圣域」这类**没登记过**的模态弹窗
-# 盖住 ⇒ 状态机认不出页面 ⇒ 45 秒超时 ⇒ 回首页 ESC 又关不掉（模态窗不吃 ESC）⇒
-# 回首页失败。每接一个新弹窗都要走 10 个接触点，用户要求「不想单独分类」——
-# 很多模态弹窗底部都有同一行「点击关闭」灰字，点它就能关，不认标题也行。
-#
-# 2026-11-30 用户拍板：从「失败专用通道」改成**守卫匹配链的最后一档**
-# （``POPUP_KINDS`` 里的 ``unknown_popup``）。理由与代价：
-#   * 前 27 种登记弹窗永远排在它前面 ⇒ 已登记的弹窗（含二选一的「每周排名
-#     选择奖励」）碰不到兜底，不会被抢点成默认选项；
-#   * 代价是**未登记**但带「点击关闭」的弹窗会被它点掉，包括本意要二选一的 —
-#     用户接受，靠日志「未知弹窗」字样保证事后可追。
-#
-# 仍然保留的三条口径（改了会出事故）：
-#   ① 「点击关闭」四个字单独**完全不排他** —— 全库 515 张夹具里 22 张过 0.85、
-#      27 张过 0.80，全是领奖 / 结果弹窗（reward_popup 0.8993、popup_penguin
-#      0.8991…）。它之所以能进守卫，是因为**排在队尾 + 点击预算只有 2 次 +
-#      连续两帧稳定才点**（见 ``__call__``）；缺任何一条都会在正常领奖页乱点。
-#   ② **不限制落点区域** —— 各弹窗的「点击关闭」位置差很远（世界首领奖励 y≈770、
-#      「无法控制」y≈1040、圣域解锁 y≈834），框死一块会漏。全屏搜靠的是①的阈值：
-#      探针在 515 张夹具上确认过 0.85 的 22 张**全是弹窗/结果框**，正常业务页
-#      （大厅/战斗/关卡/结算列表）一个都没过线。
-#   ③ 原样 RGB 口径 —— 那行灰字峰值亮度 171 < 白掩膜 200 下界，走白掩膜会退化成
-#      处处 1.0000（见 WorldBossSupportRewardTemplates 的注释）。
-#
-# 模板复用 ``worldboss_support_reward_close.png``（116x28 的那行灰字），不新增素材。
-# 正例（圣域解锁帧）实测 0.9025（阈 0.85），落点 (902,820)；不必为这一个弹窗裁图。
+# 未知弹窗为匹配链最后一档：专有判据优先，受授权、稳定确认及独立预算约束。
+# 通用关闭字样不排他：515张夹具中22张过0.85、27张过0.80，均为弹窗或结果框。
+# 关闭 y 跨弹窗约770~1040，故全屏搜索；正例0.9025，落点(902,820)。
+# 原样 RGB 匹配；灰字峰值171低于白掩膜200，不能使用白掩膜。
+# 复用世界首领奖励关闭模板；不能用该证据独自证明业务回执。
 _GENERIC_CLOSE_THRESHOLD = 0.85
-# 「点击关闭」那行灰字下面还有一颗 ∨ 箭头，**箭头才是真正吃掉点击的开关**。
-# 通用模板只裁了灰字（116×28），模板中心落在文字上；历史两次兜底（2026-11-22
-# 主线 14:23 / 16:05）都点在文字行 (960,773)/(960,834)，游戏纹丝不动；同一批
-# 弹窗用专用判据点箭头 (960,885) 则成功 24+ 次。真机逐像素量：文字中心 y=834/843，
-# 箭头中心 y=887/889，相差 46~53px。取 +50 落在箭头上，且与历史成功落点一致。
-# ⚠️ 只偏移落点，不改匹配分数 —— 判据口径保持逐字节不变，反向护栏仍成立。
+# 通用关闭模板中心在文字，实际输入目标为下方箭头。
+# 标定文字中心 y834/843，箭头 y887/889，差46~53px；偏移+50只改变落点。
 _GENERIC_CLOSE_ARROW_OFFSET_Y = 50
 
 
@@ -1570,9 +1387,7 @@ def find_arena_rank_reward_close(
         if close is None:
             raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
         return Match(close.center, min(title.score, close.score))
-    # 非 shared 分支的共享模板在 PC 帧上**必须认不出来**（历史测试钉死）：
-    # 低通会把「升级奖励」在 PC 同一弹窗的另一套画法上抬过阈，这里保持原样口径。
-    # PC 的正解走上面的 ``shared_only`` + 精确文字佐证。
+    # 非 shared 分支保持原样口径；PC 通过 shared_only 与精确文字佐证。
     title = find_template(
         screen,
         title_template,
@@ -1772,9 +1587,7 @@ def find_weekly_rank_select_action(
     if confirm is None:
         return None
     wish_mystic = reward == "mystic"
-    # 领取要求「要的那张已选中」且「另一张没选中」：亮按钮本身不是选中证据。
-    # 旧版帧曾出现过「文字已白、两张卡都没金边」的状态（2026-12-04 复核），
-    # 那时点领取等于替用户确认一个看不出来的选择；双选同理，无法判断意图。
+    # 领取须确认目标卡已选中、另一张未选中；白字按钮不等于选择证据。
     selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic)
     selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic)
     if (
@@ -1783,9 +1596,7 @@ def find_weekly_rank_select_action(
         and not selected_other
     ):
         return Match(confirm.center, min(title.score, confirm.score)), "claim-weekly-rank-select"
-    # 用户 2026-11-16：默认仍选钻石（左侧 800 天空石），但可改成神秘书签。
-    # 认不出要选的那张卡就返回 None（守卫按"没认出"处理），**绝不退回另一张**——
-    # 一周只能领一次，领错就没了。
+    # 默认天空石，可配置神秘书签；未识别目标卡时返回 None，不替换奖励。
     card_template = templates.mystic if wish_mystic else templates.sky_stone
     card = find_template(
         screen,
@@ -1909,9 +1720,7 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "weekly_rank_select",
         "knights_growth_rank",
         "pet_gift",
-        # 2026-11-30：「未知弹窗」——前面所有登记类型都没命中时，用通用
-        # 「点击关闭」判据兜底。它不是一种具体弹窗，而是**最后一档**，
-        # 所以顺序永远在队尾，且点击预算只有 2 次（见 `__call__` 的 click_budget）。
+        # 通用关闭兜底始终位于匹配链末尾，使用独立点击预算。
         "unknown_popup",
     }
 )
@@ -1931,7 +1740,7 @@ class Epic7GlobalPopupGuard:
         reward_notice_templates: RewardNoticeTemplates | None = None,
         gift_claim_templates: GiftClaimTemplates | None = None,
         account_rank_up_templates: AccountRankUpTemplates | None = None,
-        # 2026-11-22：「账号升等」（等级提升、行动力上限提高），与上面那条 Rank 提升不同。
+        # 账号升等与整屏 Rank 提升分别识别。
         account_level_up_templates: AccountLevelUpTemplates | None = None,
         knights_signin_templates: KnightsSigninTemplates | None = None,
         gift_support_templates: GiftSupportTemplates | None = None,
@@ -1947,20 +1756,17 @@ class Epic7GlobalPopupGuard:
         knights_growth_rank_templates: KnightsGrowthRankTemplates | None = None,
         pet_gift_templates: PetGiftTemplates | None = None,
         web_network_error_templates: WebNetworkErrorTemplates | None = None,
-        # 2026-11-03：游戏自己按时间弹的两条（变更日期 / 获得登录奖励）。
-        # 模板只有 PC 版 ⇒ 模拟器口径下 load 成 None ⇒ 整段跳过，行为不变。
+        # 日期变更与登录奖励分别使用对应判据。
         date_change_templates: DateChangeTemplates | None = None,
-        # 2026-11-29：「战斗开始」确认（队伍页点开始战斗后多一道，「不再显示」直接开打）。
-        # 所有路线当天第一次开打都会撞上 ⇒ 归守卫，不在单条路线里加页面。
+        # 开战确认由共享守卫处理，须有当前动作授权。
         battle_start_confirm_templates: BattleStartConfirmTemplates | None = None,
         knights_activity_templates: KnightsActivityTemplates | None = None,
         uncontrollable_templates: UncontrollableTemplates | None = None,
         tutorial_unlock_templates: TutorialUnlockTemplates | None = None,
-        # 2026-11-06：新手账号大厅右上角的「跳过教学 ✕」（顶掉快捷菜单的那块）。
+        # 新手大厅跳过教学控件。
         tutorial_skip_templates: TutorialSkipTemplates | None = None,
         login_reward_templates: LoginRewardTemplates | None = None,
-        # 2026-11-17：「装备背包已满」。它不止是「点掉继续」，命中后还要让本路线收工
-        # （见 Runtime.blocking_popup 与 EquipmentBagFull）。
+        # 装备背包满取消弹窗后仍须传递资源限制结果。
         equipment_bag_full_templates: "EquipmentBagFullTemplates | None" = None,
         sleep: Callable[[float], None] = default_sleep,
         now: Callable[[], float] = monotonic,
@@ -2054,11 +1860,7 @@ class Epic7GlobalPopupGuard:
                     "web_network_error_failed",
                     f"网页「网络错误」右上角的 X 点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        # 2026-11-03：游戏按时间自己弹的两条。变更日期会把页面强制切回大厅
-        # （跑任何路线都会被打断），所以排在登录奖励前面 —— 先把它点掉再谈别的。
-        # 2026-11-06：主线在关卡入口页会被这个**居中模态**剧情弹窗整页盖住
-        # （Episode 3 第 10 章「无法控制」）⇒ 认不出关卡入口 ⇒ 45 秒超时整条失败。
-        # 它是标准弹窗（不是整屏页面），放这里安全。
+        # 日期变更优先于登录奖励；居中模态剧情窗也由共享守卫处理。
         if self.uncontrollable_templates is not None:
             match = find_uncontrollable_close(screen, self.uncontrollable_templates)
             if match is not None:
@@ -2069,11 +1871,7 @@ class Epic7GlobalPopupGuard:
                     "uncontrollable_failed",
                     f"「无法控制」弹窗底部「点击关闭」点了{_MAX_POPUP_CLICKS}次仍未关掉",
                 )
-        # 2026-11-06 12:29 真机：主线打到 Episode 4 第 11 关，弹「轻触后解锁
-        # 【觉醒者艾庭】」教学遮罩。它把「准备战斗」和 ESC 一起吞掉 ⇒
-        # prepare_battle 点 4 次不转场、收尾 ESC 2 次无效 ⇒ 主线 ✗ 且每日任务
-        # 「已中止」，后面 8 条路线全没跑。判据排他（全库 360 张反例最高 0.4323），
-        # 三张图只在 pc/ 里 ⇒ 模拟器整段跳过，放守卫安全。
+        # 解锁教学遮罩可能覆盖准备战斗及返回输入；360张反例最高0.4323。
         if self.tutorial_unlock_templates is not None:
             match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates)
             if match is not None:
@@ -2084,10 +1882,7 @@ class Epic7GlobalPopupGuard:
                     "tutorial_unlock_failed",
                     f"「轻触后解锁」教学遮罩点了{_MAX_POPUP_CLICKS}次仍未消失",
                 )
-        # 2026-11-06 22:27 真机：新手账号大厅右上角常驻一块「跳过教学 ✕」——
-        # 它把原来的**快捷菜单蓝四格顶掉**，导航层「打开快捷菜单」锚点找不到，
-        # 多条路线在这台机器上反复失败（老账号的模拟器从来没这个东西）。
-        # 点掉 ✕ 之后这一整块才消失、右上角才恢复成快捷菜单。
+        # 跳过教学控件覆盖快捷菜单位置，须先关闭再进入菜单。
         if self.tutorial_skip_templates is not None:
             point = find_tutorial_skip_point(screen, self.tutorial_skip_templates)
             if point is not None:
@@ -2395,32 +2190,9 @@ class Epic7GlobalPopupGuard:
     def __call__(
         self, runtime: "Runtime", screen: np.ndarray
     ) -> tuple[np.ndarray, bool]:
-        # ⚠️⚠️ **竖屏画面直接放行**（2026-10-07 修，用户点 2 的真凶）。
-        #
-        # 这一层所有判据（网络重连、亲密度升级、好友申请、骑士团签到弹窗……）
-        # 都是**横屏**控件，基准是横屏画布 1982x1132，定位时按
-        # ``screen.shape / _REFERENCE_SIZE`` 缩放，并有**宽高比守卫**
-        # （``evidence/sanctuary._scale_region``：``abs(scale_x - scale_y) > 0.02``
-        # 就抛「画面宽高比与模板基准不一致」）。
-        #
-        # 社区路线点进「游戏社区」后画面变成 **1080x1920** ⇒ 缩放比例
-        # 横向 1080/1982=0.545、纵向 1920/1132=1.696 ⇒ 守卫**必然抛错** ⇒
-        # 异常从 ``Runtime.capture`` 冒到主循环（它不在主循环的 ``try`` 里）
-        # ⇒ **失败收尾把刚打开的社区关掉**。实跑原文：
-        # ``14:50:10执行点击 enter_community → 14:50:13 收尾=人还在社区竖屏页面里``，
-        # 最后一行是 ``运行失败 模式=community 原因=画面宽高比与模板基准不一致``。
-        #
-        # 为什么放行是对的：这些弹窗是**游戏主界面**的弹窗，竖屏段是游戏内
-        # H5（社区），**根本不会有它们**；而竖屏段自己的弹窗（签到成功、
-        # 兑换成功、网络异常）由 ``community_pages`` 那套 1080x1920 判据管。
-        #
-        # ⚠️ 2026-10-07 新接的「网页网络错误」（``web_network_error``）同样够不到竖屏：
-        # 那条长条长在**横屏**的游戏内 WebView 上（网页活动列表 1982x1132）。
-        # 社区那半边的竖屏 H5 报网络异常是**另一张脸**（整页「网络连接异常，下拉刷新」），
-        # 归 ``community`` 路线管。别把两者当成一个。
-        #
-        # ⚠️ 判据是**画面自身的高宽比**，不依赖任何外部状态 ⇒ 窗口一进竖屏
-        # 它就自动停手，通道切回横屏后自动恢复。
+        # 本守卫只处理1982×1132横屏证据；1080×1920竖屏直接放行，
+        # 避免宽高比守卫失败。竖屏社区由 community_pages 独立识别。
+        # 横屏 WebView 网络错误与竖屏社区网络异常不是同一判据。
         height, width = screen.shape[:2]
         if width < height:
             return screen, False
@@ -2430,8 +2202,7 @@ class Epic7GlobalPopupGuard:
         last_click_at: float | None = None
         handled = False
         active_popup: str | None = None
-        # 提交账本跨抓帧：同一运行里这层弹窗可能因转场/遮罩消失一帧又回来，
-        # 局部变量会随每次 capture 归零 ⇒ 同一领取被提交第二次（2026-12-04 实测）。
+        # 提交账本跨抓帧保留，防止弹窗短暂消失又出现时重复提交。
         rank_claim_at: float | None = (
             float(getattr(runtime, "weekly_rank_claim_at", 0.0)) or None
         )
@@ -2550,27 +2321,9 @@ class Epic7GlobalPopupGuard:
             self.sleep(self.poll_seconds)
             screen = runtime.capture_unguarded()
 
-# ---------------------------------------------------------------------------
-# 2026-11-03 新增两条：游戏内「变更日期」「获得登录奖励」弹窗
-#
-# 两条都是**游戏自己按时间弹**的模态通知窗，谁在跑都会撞上：
-#   * 「变更日期：日期变更，将前往大厅。」—— 会把当前页面强制切回大厅；
-#   * 「获得登录奖励」—— 每日首次登录的 6 格奖励，底部「点击关闭」。
-#
-# 死法（2026-11-03 主线实跑，两条各犯一次）：
-#   * 18:00:42 变更日期弹窗 ⇒ 主线在「等待通关」上干等 46 秒无进展 ⇒ 超时放弃；
-#   * 18:01:57 登录奖励弹窗 ⇒ 收尾连按 2 次 ESC 页面不动（这层不吃 ESC）⇒「回首页失败」。
-#   两个页面都没登记 ⇒ guard 每帧过也看不见 ⇒ 只能等到超时。
-#
-# 判据口径沿用既有约定：**标题排他 + 关闭点只负责定位**。
-# 标题跨页排他实测（全库 364 张夹具，2026-11-03）：
-#   date_change_title 最高 0.5517（阈 0.82，余量 0.27）
-#   login_reward_title 最高 0.5703（阈 0.82，余量 0.25）
-# ⚠️ 「点击关闭」这四个字**完全不排他**（游戏里通用灰字控件，reward_popup 那批 0.9），
-# 所以它绝不能单独当判据；这里只用来确定「点哪」。
-# ⚠️ 标题在、关闭点找不到 ⇒ 返回 None **不动手**：这两层都是「必须点关闭」型，
-# 屏幕中心底下就是奖励格子（点下去可能领掉东西），不许拿一个猜的坐标顶上。
-# ---------------------------------------------------------------------------
+# 日期变更及登录奖励：固定标题排他、关闭点用于定位，两者缺一不输入。
+# 364张夹具标定标题负例最高0.5517/0.5703，门槛0.82。
+# 不使用屏幕中心猜测关闭点，避免点中奖励格子。
 
 # 两页的 ROI 都从 1982x1132 的 PC 真机帧上量：
 #   标题「变更日期」208x49 落在 (857,353)；「点击关闭」138x30 落在 (892,755)。
@@ -2584,9 +2337,8 @@ _KNIGHTS_ACTIVITY_CLOSE_REGION = (820, 1040, 400, 80)
 # —— 与「骑士团活动」那颗「点击关闭」是同一个控件（实测都命中 (933,1082) 92x21）。
 _UNCONTROLLABLE_TITLE_REGION = (820, 150, 340, 110)
 _UNCONTROLLABLE_CLOSE_REGION = (820, 1040, 400, 80)
-# 「轻触后解锁」教学遮罩（2026-11-06 主线 Episode 4 第 11 关）：
-#   黑框左半实测 bbox 880,810 260x170；右上「跳过教学」按钮 1605,50 315x100；
-#   底部被高亮的图标 1050,975 160x140。三块区域都留了一圈余量。
+# 教学遮罩三锚点标定 bbox：黑框(880,810,260,170)，
+# 跳过教学(1605,50,315,100)，高亮图标(1050,975,160,140)。
 _TUTORIAL_TITLE_REGION = (850, 780, 620, 230)
 _TUTORIAL_SKIP_REGION = (1580, 30, 400, 150)
 _TUTORIAL_HIGHLIGHT_REGION = (1020, 950, 240, 182)
@@ -2596,9 +2348,7 @@ _TUTORIAL_HIGHLIGHT_THRESHOLD = 0.70
 _DATE_CHANGE_CLOSE_REGION = (800, 720, 400, 110)
 _LOGIN_REWARD_TITLE_REGION = (760, 190, 480, 120)
 _LOGIN_REWARD_CLOSE_REGION = (860, 1040, 280, 90)
-# 「战斗开始」确认弹窗（2026-11-29 现场帧）。
-# ⚠️ 标题区**必须限定在弹窗中部**：队伍页右下角那颗绿色按钮上印的也是「战斗开始」，
-# 全图搜索会把没弹窗的队伍页认成弹窗。两块区域的取值来自现场帧实测。
+# 开战确认标题限定在弹窗中部，排除队伍页右下同名按钮。
 _BATTLE_START_CONFIRM_TITLE_REGION = (830, 280, 340, 140)
 _BATTLE_START_CONFIRM_CLOSE_REGION = (1090, 780, 400, 150)
 # 标题门槛 0.82：与 friendship / side_story_notice 同档；跨页最高 0.5703，余量 0.25。
@@ -2799,9 +2549,7 @@ def find_tutorial_unlock_skip(
             reference_size=_REFERENCE_SIZE,
         )
         if skip is not None:
-            # 点击点以那块按钮里的 **✕** 为准（用户 2026-11-06 明确「要点那个叉叉
-            # 才行」）。整块按钮 315 宽、中心落在「跳过教学」四个字上 —— 点文字只是
-            # 展开/收起说明，结束不了教学。✕ 定位不到时才退回中心（旧的保守行为）。
+            # 优先定位 ✕，文字区域只会展开/收起说明；缺失时回落中心。
             if templates.confirm is not None:
                 confirm = find_template(
                     screen,
@@ -2941,26 +2689,10 @@ def find_battle_start_confirm(
     )
 
 
-# ── 「装备背包已满」（2026-11-17 接，11-18 按模拟器真机帧重做素材）────────────────
-#
-# 文案：「装备背包已满。请整理或扩充装备背包后再重试。」
-#   这条弹窗：标题「背包空间不足」+ **取消 / 整理 / 扩充** 三颗按钮。
-#   只点「取消」—— 整理与扩充都会改用户的背包，这条路线无权替用户决定。
-#   素材两份，命名按平台覆盖约定（``<路线>/xxx.png`` 共享、``<路线>/pc/xxx.png`` 覆盖）：
-#   `equipment_bag_full_message.png`（正文两行）与 `equipment_bag_full_cancel.png`（「取消」）。
-# ⚠️ 2026-11-17 首版放的两张（正文 418x72 + 一颗蓝色「确认」）已删除：它们在真机弹窗帧上
-#   正文只有 0.8426（余量 0.023）、按钮 0.7100（阈 0.85）—— 弹窗根本没有「确认」这颗，
-#   最接近的反而是「整理」。留着只会让 PC 分支静默拿错图，比没有更危险。
-#   现在的两份素材：正文 0.9737、按钮 0.9718，四张无关帧最高 0.27 / 0.43。
-#   将来补 PC 素材时，放同名文件到 ``global/pc/`` 即可，代码一行不用改。
-# 触发者来自装备制作（一次做 10 件，几轮就撑满）与任何掉装备的战斗结算；
-# 2026-11-18 早上的每日任务里，迷宫「战斗开始」点了 4 次不动就是撞上它
-# （当时既没有可用素材、文件也放在 pc/ 下 ⇒ 守卫整段跳过 ⇒ 弹窗没人管 ⇒ 转场超时记 ✗）。
-#
-# ⚠️ 它和其它弹窗**语义不同**：别的弹窗点掉就能接着跑，这一条点掉了**也做不了事**
-# —— 背包还是满的。所以命中后不只点掉，还要在 ``Runtime.blocking_popup`` 留一句话，
-# 由主循环按 ``EquipmentBagFull``（ResourceExhausted 的子类）正常收工，退出码 2，
-# 不记失败。用户 2026-11-17 的原话：「这不是报错，就跟没门票一个意思」。
+# 装备背包空间不足：固定正文与取消按钮双锚点；禁止整理或扩充。
+# 标定正文0.9737、取消0.9718，四张负例最高0.27/0.43。
+# 取消后背包仍满，Runtime.blocking_popup 传递 EquipmentBagFull，
+# 走 ResourceExhausted 资源限制收尾通道。
 
 
 @dataclass(frozen=True)

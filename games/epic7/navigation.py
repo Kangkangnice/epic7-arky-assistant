@@ -445,9 +445,7 @@ class NavigationTemplates:
     knights_weekly_reward_close: np.ndarray
     worldboss_support_reward_title: np.ndarray
     worldboss_support_reward_close: np.ndarray
-    # 「段位升级奖励」弹窗（2026-10-20）。它是**段位提升弹窗的下一层**：
-    # 点掉「段位提升」之后马上弹出来，只在一路升到新段位时出现一次。
-    # 与上面那个世界首领弹窗同形同理 —— 盖住底页、把锚点压暗 ⇒ 必须先报出来让守卫点掉。
+    # 段位升级奖励覆盖段位提升页，须先识别上层通知。
     arena_rank_reward_title: np.ndarray
     arena_rank_reward_close: np.ndarray
     # ---- 社区签到路线 ----
@@ -464,34 +462,14 @@ class NavigationTemplates:
     # 横幅候选标定正例 0.9659~1.0000，反例最高 0.6496。判页门槛 0.90。
     # 活动列表与详情共用标题，必须通过内容区区分；标题不足时不得盲目点击。
     activity_page_shell: tuple[np.ndarray, ...]
-    # 「更多精彩活动」**选中态**那一行里的**白字**（橙底白字）。
-    #
-    # ⚠️⚠️ **为什么不用「前往活动页」按钮（``web_activity_gate``）当选中态判据**：
-    # 那颗按钮上有一团**会滑动的光球**。2026-10-06 光球罩住「活动」二字 ⇒
-    # 1.0000；2026-10-07 光球滑到右边罩住「动页」⇒ **同一位置 (1690,968) 掉到
-    # 0.7282** ⇒ 过不了 0.82 ⇒ 整页判 ``unknown``，导航第二步超时失败关闭。
-    # 这就是 ``docs/TRANSITION_CONTRACTS.md`` 明令禁止的「模板里放会动的元素」。
-    #
-    # 本模板只取**白字那一块**（52x154，2026-10-07 真机帧裁的），不含光球、
-    # 不含橙底渐变的边界、不含橙点。全库 369 张横屏帧实测：
-    # 选中态 0.8924~1.0000（跨两天两帧都过阈，含转场动画中那帧 0.8924），
-    # **未选中态只有 0.2482 / 0.3435，全库次高 0.3732** ⇒ 空档 0.37→0.89 极宽。
+    # 更多精彩活动选中态白字不含动态光球、橙点及渐变边缘。
+    # 369帧标定：选中0.8924~1.0000，未选中0.2482/0.3435，其他最高0.3732。
+    # 前往活动页按钮受光球遮挡可降至0.7282，不作为选中态判据。
     activity_more_selected: np.ndarray
-    # 与 ``activity_more_selected`` **同一张图、只换白掩膜口径**（2026-11-23）。
-    # 原样认的是「米黄底 + 白字」，新版行改成蓝底后只剩 0.6189；白掩膜只认那
-    # 一排白字笔画，跨底色稳定。它排在原样之后：原样过阈的帧结果逐字节不变。
+    # 同一选中态模板的白掩膜候选，原样优先；跨底色匹配白色笔画。
     activity_more_selected_white: np.ndarray
-    # 「更多精彩活动」在**新版蓝底页**上的白字（2026-11-22）。
-    #
-    # 为什么要补：新版活动页那一行是**蓝底白字**，上面那张旧模板（米黄底灰字）
-    # 在 10-30 的新版帧上只有 **0.4024**，`activity_more_selected` 也只有 0.6242
-    # ⇒ 两态都认不出 ⇒ 「选中更多精彩活动」这一步在 10-30 被整步删掉，改成
-    # 直接点右侧固定坐标。而 11-22 活动页第三次换版后，那个固定坐标落在了
-    # 「D-18 灰烬的默示 / 开启 5-1」的锁卡上，社区签到点 4 次全空。
-    #
-    # 白字口径：只认**白色笔画**，与底色（蓝/浅蓝/换皮）无关。模板 338x43，
-    # 白像素占比 0.1487（非纯色块，白掩膜安全）。实测（2026-11-22）：
-    #   10-30 列表页（选中态）1.0000；10-30 详情页 0.3782；今日新版 0.3414。
+    # 蓝底活动列表白字候选：338×43，白像素占比0.1487。
+    # 标定选中列表1.0000、详情0.3782、另一新版样本0.3414；不据此认全部外观。
     activity_more_text_white: np.ndarray
     # 「网页活动入口」那个**分组标题**（新版左列，蓝字 + 虚线 + ◇）。
     #
@@ -509,8 +487,7 @@ class NavigationTemplates:
     # 横屏「网页活动列表」页右侧的「游戏社区」按钮 —— **竖屏社区就从这里进**。
     web_community: np.ndarray
     shop_refresh_observer: ShopRefreshObserver
-    # 本套模板服务哪个后端。PC 专属的新增判据只在它为真时启用；
-    # 普通 ``Path`` / 模拟器构造出来的模板一律是 False，走原来的判定路径。
+    # PC 后端标记，控制明确登记的平台定位分支。
     shared_only: bool = False
 
 
@@ -642,11 +619,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         expedition_season_active=load_template(
             str(navigation / "expedition_season_active.png")
         ),
-        # 两张候选：「一般」标签在**赛季页**上的样子（源帧 2026-10-04 08:17，迷宫的
-        # 「切回一般页」就是照它写的）与在**第三页**上的样子（源帧 2026-10-12 23:02）。
-        # 模板取的都是「一般」处于**未选中**时的样子 —— 也正是需要点它时它的样子。
-        # 为什么必须是两张、各管哪个来源页，见
-        # ``NavigationTemplates.battle_general_tab``。
+        # 一般页签的两张未选中形态：赛季页及第三页，供切换定位。
         battle_general_tab=(
             load_template(str(navigation / "battle_general_tab.png")),
             load_template(str(navigation / "battle_general_tab_third_page.png")),
@@ -658,11 +631,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         ),
         expedition_entry=load_template(str(navigation / "expedition_entry.png")),
         expedition_home=load_template(str(navigation / "expedition_home.png")),
-        # 「故事入口」的点击点在命中中心之上加这个偏移。
-        # 2026-10-15：模板从 350x110 裁到 310x60（去掉上部会变的公告板背景 + 左侧门框，
-        # 见 docs/maintenance/template_dynamic_content_review.md 第七节），命中中心随之
-        # 从 (1725,315) 漂到 (1745,340)。这里把偏移由 (65,11) 调成 (45,-14)，
-        # 使**点击点保持原来的 (1790,326) 不动**，改动对真机点击零影响。
+        # 310×60 故事入口模板中心标定(1745,340)，偏移(45,-14)，目标(1790,326)。
         lobby_story_click_offset=(45, -14),
         lobby_side_story=load_template(str(navigation / "lobby_side_story.png")),
         lobby_side_story_text_white=load_template(
@@ -737,19 +706,15 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         arena_rank_reward_close=load_template(
             str(navigation / "arena_rank_reward_close.png")
         ),
-        # 社区签到路线（2026-10-06）。全部直接 ``load_template``：缺文件就抛
-        # ``FileNotFoundError``（fail closed），不写 ``exists() else None``。
+        # 社区导航模板全部必需，缺文件时加载失败。
         lobby_activity=(
             load_template(str(navigation / "lobby_activity.png")),
             load_template(str(navigation / "lobby_activity_label.png")),
-            # 少「光辉里程碑」的账号整列上移，前两张在 2026-11-21 失败帧上只有
-            # 0.31 / 0.39；这张按当前真机帧重裁，旧账号仍由前两张命中。
+            # 缺少光辉里程碑时入口列上移；前两候选在该样本仅0.31/0.39。
             load_template(str(navigation / "lobby_activity_alt.png")),
         ),
         activity_more=load_template(str(navigation / "activity_more.png")),
-        # 两版活动页骨架（旧版米黄横幅 / 新版蓝底标题栏），任一过阈即命中。
-        # ⚠️ 缺文件照旧抛 ``FileNotFoundError``（fail closed）—— 删掉任何一个候选
-        # 都等于让那一版页面**静默**变成认不出，必须当场炸。
+        # 两种活动页骨架候选任一过阈；均为必需资源。
         activity_page_shell=(
             load_template(str(navigation / "activity_page_shell.png")),
             load_template(str(navigation / "activity_page_shell_updated.png")),
@@ -773,11 +738,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
     )
 
 
-# ---- 活动页左列里「那一行」的三个态（2026-10-18）----
-#
-# 「更多精彩活动」这一行有两个态，两个态在画面上的**位置相同、长相不同**：
-# 未选中 = 灰字（``activity_more``）；选中 = 橙底白字（``activity_more_selected``）。
-# 扫描时两个都要认，否则「已经是选中态」会被误当成「这一行不在」。
+# 更多精彩活动有未选中灰字及选中白字两种态，扫描时均须识别。
 _ACTIVITY_ROW_ANCHORS = frozenset({"activity_more", "activity_more_selected"})
 _ACTIVITY_ROW_SIBLINGS = {
     "activity_more": "activity_more_selected",
@@ -788,41 +749,21 @@ _ACTIVITY_ROW_STATE = {
     "activity_more": "activity_menu",
     "activity_more_selected": "activity_web_promo",
 }
-# 「主锚点认不出 ⇒ 退到它所在分组的标题，点标题下方第一行」（2026-11-22）。
-#
-# 为什么需要：新版活动页那一行有**两种态** —— 选中是蓝底白字（白字模板能认），
-# 未选中是**浅底灰字**：白掩膜不认灰字，原样模板又是旧版米黄底 ⇒ 两态都认不出。
-# 而用户的要求是「不管进去停在哪一项，都要能找到更多精彩活动」。
-# 灰字没有可靠的跨背景口径，所以换一个稳定的锚：**分组结构**。
-# 「网页活动入口」是那一组的分组标题（蓝字），它下方第一行永远是「更多精彩活动」。
-# 实测 10-30 列表页：标题中心 y=172、那一行白字中心 y=280 ⇒ 偏移 +108。
-#
-# ⚠️ 兜底只在**扫完两个方向仍没找到**时用（见 ``_scan_activity_column``），
-# 正常帧不会走到；走错也只是切换了左列的选中项，不会打开别的东西。
+# 扫描两向均未找到入口时，可按网页活动入口分组标题定位其首行。
+# 标定标题中心y172、首行y280，偏移+108；不得代替页面身份确认。
 _ACTIVITY_ROW_FALLBACKS = {
     "activity_more": ("activity_web_entry", (0, 108)),
 }
-# ⚠️ 「原样不过阈 → 再用两端低通补一次」的锚点名单**只有一份**，放在
-# ``core/matcher.SMOOTH_FALLBACK_ANCHORS``（导航 / 路线 / 诊断三层共用同一把尺子）。
-#
-# 为什么是名单制而不是全开：低通会连带抬高冒牌货的分数，开在哪一颗上，
-# 就必须用全库夹具证明那一颗「不漏真页、不放冒牌」。
-#
-# 2026-11-01 实测（308 张夹具，真值 = 现行原样口径的判定结果）：
-#   * ``lobby_arena``：原样 0.794（阈 0.82 不过）→ 低通 0.858；翻转数 0
-#   * ``arena_ready``：原样 0.841（阈 0.88 不过）→ 低通 0.949；翻转数 0
-#   * ``lobby_battle`` 保持在名单之外。带 EVENT 角标的外观有单独的字样与位置验证。
+# 低通兜底名单由 core.matcher.SMOOTH_FALLBACK_ANCHORS 统一维护。
+# 308张夹具标定 lobby_arena 0.794→0.858、arena_ready 0.841→0.949，
+# 相对原样判定零翻转；lobby_battle 不在名单，需独立 EVENT 证据。
 
 
 class Epic7Navigator:
     """Return to the lobby, then follow a verified mode-specific route."""
 
     _BACK_RETRY_SECONDS = 15
-    # 「点一次、验收一次」的验收窗口：点完导航锚点后等这么久，如果还停在来源页上，
-    # 就认定这一下点击没有生效，立刻交给外层提前重试，而不是把整个转场窗口
-    # （transition_frames=90，实测约 92 秒）干等完、再点一次**同样的坐标**。
-    # 取值依据：实机成功转场约 4 秒（epic7_shop_refresh.log 2026-09-10
-    # 19:33:37 点击 → 19:33:41 转场确认），取 8 秒留 2 倍余量。
+    # 点击验收窗口8秒：成功转场样本约4秒；来源仍在则交外层重试。
     _CLICK_VERIFY_SECONDS = 8.0
     # 「受控返回」没效果时改用的页内返回箭头门槛。
     # 实测 176 张 1982×1132 夹具（runtime_logs/_probe_back_arrow.py）：
@@ -834,11 +775,7 @@ class Epic7Navigator:
     _HERO_DETAIL_TAB_POINT = HERO_INFORMATION_TAB_POINT
     _HERO_DETAIL_TAB_MAX_ATTEMPTS = 4
     _HERO_DETAIL_TAB_RETRY_SECONDS = 2.0
-    # 「锚点不在画面里」时，页内扫描最多滑几下（每个方向）。
-    #
-    # ⚠️ 2026-10-18：这个数**从 ``_SCROLL_RETRY_LIMIT`` 改名而来**，语义也变了 ——
-    # 旧的 3 是「总共滚 3 次」，现在是「**每个方向** 3 次」（反方向给 2 倍）。
-    # 这是必须的：只给总共 3 次的话，第二个方向分不到额度，等于还是单向扫描。
+    # 页内扫描预算：首方向3次，反方向给双倍额度。
     _SCAN_LIMIT_PER_DIRECTION = ACTIVITY_SCROLL_LIMIT_PER_DIRECTION
 
     _REGIONS = {
@@ -876,28 +813,12 @@ class Epic7Navigator:
         # 取值，实测两态互斥（一般页：选中态 1.0000 / 未选中态 0.3532；第三页：
         # 选中态 0.5259 / 未选中态 0.8185）。
         "battle_general_active": (100, 165, 250, 105),
-        # 赛季页那排卡片会随赛季换序：上赛季是「战术档案/远征队/考验殿堂」，
-        # 远征队居中；2026-09-17 新赛季多了一张「星座考验」，远征队被挤到最右。
-        # 原先区域 (850,240,500,260) 只罩住中间那张卡，远征队右移后只拿 0.4395
-        # （实机帧 runtime_diagnostics/epic7_expedition/20260917_185800）→ 赛季页整页
-        # 认不出来 → 落到「未知画面唤醒」点屏幕中央，而那正好压在新中间的卡上，
-        # 表现为「点了中间那张卡」。改为覆盖整行卡片，按「远征队」这个名字模板
-        # 命中哪里就点哪里，与卡片在第几号位无关。
-        # 实测三张卡标题对该模板的分数：远征队 0.9541 / 战术档案 0.3476 /
-        # 星座考验 0.3258（上赛季夹具仍为 1.0000），故放宽区域不会误点别的卡。
-        #
-        # ⚠️ 2026-10-08：本锚点**已降级为纯点击目标**，不再参与 ``observe()`` 判页。
-        # 原因是卡片内容会随赛季阶段变（那次换成了「暗影情报商人委托」，分数掉到
-        # 0.4734），把它绑进页面判据会让**整个赛季页**认不出来。判页改用页面骨架
-        # （``expedition_battle_title`` + ``expedition_season_active``），详见
-        # ``observe()`` 里那段说明。使用方只剩 ``modes.py`` 的
-        # ``NavigationStep(..., anchor="expedition_entry")``。
+        # 远征卡片会换位，覆盖整行；标题标定远征0.9541、战术0.3476、星座0.3258。
+        # 卡片内容也会随赛季变（暗影商人样本0.4734），仅作点击目标，不参与判页。
         "expedition_entry": (400, 240, 1580, 260),
         "expedition_home": (1400, 880, 582, 252),
-        # ⚠️ 搜索框必须比模板**宽**，否则匹配退化成"逐像素对齐"（2026-11-03 实测）。
-        # 这里模板正好 215x120、原搜索框也是 215x120 ⇒ 只能贴在左上角比一次，
-        # 拿到 0.8001（阈 0.82）差一点点；而同一个模板全屏能拿到 0.9805 @(1805,440)。
-        # 放宽到 400x220 让它在框内能滑到最佳位置，两端（模拟器/PC）都覆盖。
+        # 215×120模板同尺寸窗口仅0.8001，全屏0.9805 @(1805,440)；
+        # 400×220搜索区留足位移余量，覆盖两端。
         "lobby_side_story": (1700, 380, 215, 120),
         "side_story_special_book": (1520, 900, 385, 110),
         "special_book_episode": (790, 995, 500, 110),
@@ -909,11 +830,8 @@ class Epic7Navigator:
         # 见 runtime_logs/_wb_probe_nav.py）。也就是说它只能拿来「定位点击点」，
         # 不能拿来判「现在是哪一页」—— 判页要看世界首领战图标。
         "lobby_knights": (1150, 960, 420, 150),
-        # ---- 快捷菜单（2026-10-04）----
-        # 大厅右上那颗蓝四格（开菜单）。区域只罩住**那颗图标**——它是个
-        # **全局常驻控件**（几乎每页右上角都有，全库 218 张里 133 张命中），
-        # 所以它**不能判页**，只作**点击目标**（每页都在同一位置，点它都能开菜单）。
-        # 实测大厅类帧 0.9668~1.0000、非大厅/菜单已开 0.22~0.28 ⇒ 0.82 门槛余量充足。
+        # 四格为常驻点击控件：218张中133张命中，不能用于页面身份。
+        # 大厅类帧0.9668~1.0000，菜单已开等反例0.22~0.28。
         "lobby_quick_menu_button": (1795, 55, 190, 110),
         # 菜单第 1 行最右「英雄」。区域只罩那一格（含少量余量），避免蹭到相邻的「图鉴」。
         # 实测：菜单帧 0.9983~0.9987、全库次高 0.4097 ⇒ 余量 0.59。
@@ -962,61 +880,30 @@ class Epic7Navigator:
         # 「活动」二字 y 826~838 ⇒ 控件占 ~75..845），给大厅动画/节日装饰留余量。
         # ⚠️ 它**同时**是「进入活动」这个动作的点击目标（``_transition`` 用命中框中心）。
         "lobby_activity": LEFT_MENU_REGION,
-        # **活动页的页面骨架**（2026-10-18 立）—— ``activity_menu`` / ``activity_web_promo``
-        # 现在**只靠它**认页，与列表滚到哪儿完全无关。
-        #
-        # 区域必须**同时容下两版模板**（所以比单版时高得多）：
-        #   旧版 380x45 落在 (0,130) ⇒ 需要 y 130~175；
-        #   新版 330x60 落在 (15,72) ⇒ 需要 y 72~132。
-        # 取 y 66~187 一条带，两版都放得下。
-        #
-        # ⚠️ 区域变高之后**必须复扫**，否则就是「用放宽搜索范围换绿」：
-        # 2026-10-30 扫 550 张 1132x1982 横屏帧，两个模板过阈的**全部是活动页**
-        # （旧 8 张 / 新 10 张），其余帧最高 0.7001（``shop_refresh``）。
-        # 阈值仍 0.90（正样本最低 0.8957 落在**另一个候选**上，它由旧模板接管）。
+        # 活动骨架搜索带 y66~187 同时覆盖两版：380×45 @(0,130)、330×60 @(15,72)。
+        # 550帧标定：过阈旧8张/新10张均为活动页，其他最高0.7001，门槛0.90。
         "activity_page_shell": (0, 66, 400, 121),
-        # 「活动」页左列表那一列 —— **点击目标的搜索带，不再是判据**。
-        #
-        # 三次漂移史（10-06 y=425 / 10-07 y=686 / 10-18 y=258）证明这一行的位置
-        # 没有上界：游戏**记得上次点了哪个活动**，列表就停在那一个附近，于是它
-        # 既会被上方新活动挤下去、也会因为上方变空而漂上来。
-        # ⇒ 2026-10-18 起不再靠区域兜它：先由 ``activity_page_shell`` 确认
-        # 「我在活动页」，再交给 ``_scan_activity_column`` **上下扫**
-        # （``activity_column.py``），区域只管"扫到之后在哪一带里认"。
-        #
-        # 安全性实测（2026-10-18，全库 **440 张横屏帧**扫 y 150~320 这条争议窄条）：
-        # 区域内过阈的**只有 4 张，且是同一张画面**（当天 12:17 的活动页，被存成
-        # 诊断图/current/退出帧四份，0.9959 @ y=258）；其余 436 张**全在 0.20 以下**。
-        # 点击点仍取**命中框中心**（`_locate`），所以位置随行浮动不影响点击。
+        # 更多精彩活动位置随滚动变化，需在已确认活动页内扫描。
+        # 440张标定帧的 y150~320 窄带，仅同一活动帧的四份样本过阈
+        # （0.9959 @y258），其他436张均低于0.20。
         "activity_more": (0, 150, 420, 1000),
         # 新版那一行的白字、以及「网页活动入口」分组标题 —— 都在同一条左列带里找。
         # 白字模板属于**选中态**，所以与 ``activity_more_selected`` 同界；
         # 分组标题只服务兜底定位，不是判据（见 ``NavigationTemplates`` 上的说明）。
         "activity_more_text_white": (0, 150, 420, 1000),
         "activity_web_entry": (0, 150, 470, 1000),
-        # 「更多精彩活动」**选中态**那一行的白字。区域与 ``activity_more`` 共用同一块
-        # 搜索带（两态必须同界，否则会造出「这一态判得出、那一态判不出」的裂缝）。
-        #
-        # 位置漂移同样实测过：10-06 落 y=443、10-07 落 y=726（差 283px、往下），
-        # 10-18 未选中态落 y=258（往上）。所以上界跟 ``activity_more`` 一起放到 150。
-        # 安全性实测（2026-10-18，440 张横屏帧扫 y 150~320）：**0 张过阈**，
-        # 该窄条最高只有 0.1848。更早一次（369 张横屏帧，y 300~1150）过阈 6 张
-        # 全是选中态帧、次高 0.3732。
+        # 选中态与未选中态共用搜索带；实测位置y443/726/258。
+        # 440帧窄带最高0.1848；369帧宽带六张过阈均选中态，次高0.3732。
         "activity_more_selected": (0, 150, 420, 1000),
-        # 「前往活动页」按钮右下角那一段（只裁了光晕盖不到的部分）。
-        # 按钮整块约 x 1580~1770 / y 960~1020，这里把区域放宽到 420x140。
-        # ⚠️ **它只当点击目标、不当判据** —— 光球会滑动，同一位置跨帧 1.0000→0.7282，
-        # 当判据会把整页判成 ``unknown``（2026-10-07 实跑就是这样失败的）。
-        # 判「选中没选中」请用 ``activity_more_selected``。
+        # 前往活动页按钮为点击目标；光球遮挡导致跨帧1.0000→0.7282。
+        # 选中态由 activity_more_selected 独立确认。
         "web_activity_gate": (1500, 920, 420, 140),
         # 「网页活动列表」页右侧那一列按钮。「游戏社区」文字实测 x 1620~1732 /
         # y 245~267，区域罩住整列宽度以容纳左右留白。
         # ⚠️ 同上，**未复验**。
         "web_community": (1540, 180, 400, 160),
     }
-    # 锚点的点击点相对命中框中心的偏移。
-    # ``lobby_story`` 走 ``templates`` 上那份（见 ``_click_offset``），这里的同名条目只为
-    # 与历史写法一致而留着；``lobby_arena`` 用这里的。
+    # 点击偏移相对匹配中心；lobby_story 使用模板字段，lobby_arena 使用本表。
     _CLICK_OFFSETS = {"lobby_story": (45, -14), "lobby_arena": (0, -12)}
 
     @classmethod
@@ -1063,8 +950,7 @@ class Epic7Navigator:
         # 进竞技场时若游戏记住了上次页签、落在非对战页上，按这个选项切回：
         # ``player`` → 交战对手，``npc`` → NPC 对战。默认与路线选项默认值一致。
         self.arena_opponent_source = arena_opponent_source
-        # 「支线故事」入口的搜索框用放宽后的那一版（2026-12-02 两端共用）：
-        # 宽一点的框只是「给全」，不改变谁被选中；模拟器夹具仍命中同一处。
+        # 两端共用支线故事入口搜索区，保留原候选及阈值。
         self._REGIONS = {
             **self._REGIONS,
             "lobby_side_story": (1600, 350, 400, 220),
@@ -1234,11 +1120,7 @@ class Epic7Navigator:
         if popup_close is not None:
             return PageObservation("friendship_points_popup", popup_close.score)
 
-        # 骑士团签到达成度奖励弹窗（**每天第一次进骑士团**才出现）。
-        # ⚠️ 必须排在 worldboss_entry 判定**之前**：这个弹窗盖在骑士团主页上，
-        # 实测把 ``worldboss_entry`` 从 0.9890 压到 **0.4477**（低于 0.85 门槛），
-        # 所以弹窗开着时底下那一页**认不出来**。必须让 observe 先报出「这是签到弹窗」，
-        # 好让 Epic7GlobalPopupGuard 把它点掉，然后才会露出骑士团主页。
+        # 骑士团签到达成度弹窗优先于底页；覆盖使 worldboss_entry 从0.9890降至0.4477。
         signin_close = find_knights_signin_close(
             screen,
             self.templates.knights_signin_title,
@@ -1269,14 +1151,7 @@ class Epic7Navigator:
                 "knights_weekly_reward_popup", weekly_reward_close.score
             )
 
-        # 「世界首领辅助队伍奖励」弹窗（同僚团员借了你的辅助队伍并拿到奖励后，
-        # **进世界首领战主页时**弹出）。与上面三个骑士团弹窗同形同理由：它把底页
-        # 压暗，「选择队伍」那颗按钮直接认不出来 ⇒ 整页 unknown。
-        # ⚠️ 必须排在 ``worldboss_entry`` / ``lobby_worldboss_select_team`` 判定**之前** ——
-        # 2026-10-19 08:11 那次导航转场就是栽在「弹窗开着、底页认不出、一直 unknown」
-        # 上，一路等到 08:12:44 报 `骑士团主页 → worldboss_home 失败`。
-        # 报出页名是为了让 ``Epic7GlobalPopupGuard`` 把它点掉（守卫在 ``runtime.capture``
-        # 里跑，见 ``main.py`` 的装配），从而露出底下的世界首领战主页。
+        # 首领辅助奖励覆盖主页，须先于 worldboss_entry 和选择队伍判据识别。
         support_reward_close = find_worldboss_support_reward_close(
             screen,
             self.templates.worldboss_support_reward_title,
@@ -1287,13 +1162,7 @@ class Epic7Navigator:
                 "worldboss_support_reward_popup", support_reward_close.score
             )
 
-        # 「段位升级奖励」弹窗（2026-10-20）。竞技场打完一局、点掉「段位提升」之后
-        # **紧接着**弹出来的第二层，只在首次升至某段位时出现一次。
-        #
-        # ⚠️ 必须排在 ``arena_rank_promotion`` 判定**之前**：这一页上那颗「确认」按钮
-        # 仍在（实测 0.999），只是被弹窗压暗了；段位提升的判据要「箭头 + 确认」两个都中，
-        # 箭头已经消失 ⇒ 本来也不会误判成段位提升，但把更具体的一页放前面，
-        # 日志里报出来的就是「段位升级奖励弹窗」而不是「未知画面」。
+        # 段位升级奖励优先于段位提升，底层确认按钮仍可达0.999。
         reward_close = find_arena_rank_reward_close(
             screen,
             self.templates.arena_rank_reward_title,
@@ -1340,23 +1209,9 @@ class Epic7Navigator:
         if story_skip is not None:
             return PageObservation("story_playing", story_skip.score)
 
-        # 快捷菜单（右上角蓝四格打开的那层浮层，2026-10-04 新增）。
-        #
-        # ⚠️ **必须排在下面所有「底页判据」之前**。菜单是**盖在底页上的浮层**：
-        # 打开时底下那一页（大厅 / 骑士团…）的锚点**还看得见**（只是被压暗），
-        # 而模板匹配对压暗不敏感 —— 排在后面就会被判成「已在大厅」提前收工
-        # （迷宫那边写着同一条教训：「``quick_menu`` 排在 ``lobby`` 前面」）。
-        #
-        # 排在弹窗**之后**：弹窗是模态的，盖在菜单上时得先让守卫点掉它。
-        #
-        # 判据 = **菜单里两个入口图标同时命中**（「与大厅同一套双锚点做法」）。
-        #
-        # ⚠️ 这里**刻意不用**那块大网格 ``quick_menu_grid_top``：它罩住整片菜单底图，
-        # 对**底页不同 / 节日装饰浮层**敏感。实测三张菜单帧上它给出
-        # ``1.0000 / 0.9978 / **0.7987**``（第三张是 `pet_gift` 帧，画面上有一份
-        # 节日礼物装饰盖在菜单区）—— **0.7987 掉在 0.82 门槛之下**，那一帧就认不出菜单了。
-        # 而两个图标本身在三张帧上分别是 ``0.9983+ / 0.9970+``，**最低 0.997**，干净得多。
-        # 它们本身也是**菜单专属**（全库 218 张里各只过阈 3 张菜单帧，次高 0.41/0.44）。
+        # 模态弹窗 > 快捷菜单 > 底页；菜单以两个专有入口图标同时命中确认。
+        # 三张菜单帧网格分1.0000/0.9978/0.7987，低分为礼物遮挡；
+        # 两图标最低0.997，218张样本中各仅三张菜单帧过阈，次高0.41/0.44。
         menu_hero = self._locate(screen, "quick_menu_hero")
         menu_knights = self._locate(screen, "quick_menu_knights")
         if menu_hero and menu_knights:
@@ -1364,10 +1219,7 @@ class Epic7Navigator:
                 "quick_menu", min(menu_hero.score, menu_knights.score)
             )
 
-        # 成就页（2026-11-08）。排在快捷菜单**之后**：菜单开着时两个入口图标
-        # （hero / knights）就是身份，这一页不可能同时是菜单。
-        # 判据只有左上角「成就」两个字 —— 它与成就路线自己用的 ``page_title``
-        # 是**同一张图**（复用，不另存第二份）。
+        # 成就页使用路线共用标题模板，优先级低于快捷菜单。
         achievement_title = self._locate(screen, "achievement_page_title")
         if achievement_title is not None:
             return PageObservation("achievement", achievement_title.score)
@@ -1383,8 +1235,7 @@ class Epic7Navigator:
             if adopt is not None:
                 return PageObservation("pet_house", pet_house_title.score)
 
-        # 钢铁工坊·制作装备页（2026-11-17）。判据是左侧竖排第 1 格的蓝底高亮态：
-        # 左上「钢铁工坊」标题在工坊所有子页都有，区分不了制作 / 强化 / 提炼。
+        # 工坊制作子页使用首格选中态，不能仅凭所有子页共有的工坊标题。
         craft_tab = self._locate(screen, "craft_home_tab")
         if craft_tab is not None:
             return PageObservation("craft_home", craft_tab.score)
@@ -1399,23 +1250,14 @@ class Epic7Navigator:
             )
             return PageObservation("shop_refresh", confidence)
 
-        # ⚠️ 这三条必须排在 lobby 判定**之前**。骑士团主页和世界首领战主页都在顶部
-        # 保留了「世界首领战」标题栏、底部也**没有**大厅那排图标（实测骑士团页
-        # lobby_knights 0.3562 / 首领战页 0.4017，而大厅页恒在 0.86~0.96），
-        # 所以它们本来就过不了大厅的组合判据，会掉到「未知画面」被点屏幕中央。
-        #
-        # 判据只用两个排他锚点（跨页扫描见 runtime_logs/_wb_probe_nav.py）：
-        #   - worldboss_entry（骑士团主页的「世界首领战」骷髅盾牌）：本页 0.9890，
-        #     跨页最高 0.4210；
-        #   - 首领战主页右下角按钮：可打时「选择队伍」（本页 1.0000/0.9161，跨页最高
-        #     0.4192），未开放/次数用完时换成「管理辅助队伍」（2026-11-09 实跑帧，
-        #     旧图只有 0.5107）。两张候选任一过阈即认作 worldboss_home。
-        # **两页顶部标题完全相同**（实测都是 1.0000），所以只能靠这两个按钮区分。
+        # 骑士团及首领战主页顶部标题相同，按专有入口与按钮形态区分。
+        # 骑士团入口0.9890、跨页0.4210；首领选择队伍1.0000/0.9161、跨页0.4192。
+        # 管理辅助队伍为另一合法按钮形态；选择队伍模板在该样本仅0.5107。
         worldboss_entry = self._locate(screen, "worldboss_entry", KNIGHTS_ENTRY_THRESHOLD)
         if worldboss_entry:
             return PageObservation("knights_home", worldboss_entry.score)
         select_team = self._locate(screen, "lobby_worldboss_select_team")
-        # 2026-12-02：文字兜底改成两端共用（原先是 PC 专属）。
+        # 双端共用文字兜底。
         if select_team is None:
             select_team = confirm_text_template(
                 screen, self.templates.lobby_worldboss_select_team[0],
@@ -1465,36 +1307,19 @@ class Epic7Navigator:
         if expedition_home:
             return PageObservation("expedition_home", expedition_home.score)
 
-        # 月塔主页：右下角「入场」按钮 + 左上角「欧多马顿塔」标题**两维同时满足**。
-        # 与远征主页**互斥**（不同页面的不同按钮）；而月光剧场主页右下角也有一枚
-        # 同款绿色「入场」按钮（会把 ``home_enter`` 高分吃下），必须用专有标题证伪，
-        # 否则月光剧场主页会被误判成月塔主页（2026-11-04 实跑踩到）。
-        # 全库扫描见 tests/test_tower_resume.py 与 tests/test_navigation.py。
+        # 月塔以入场按钮与专有标题两维确认，排除月光剧场同形按钮。
         tower_home = self._locate(screen, "tower_home")
         if tower_home:
-            # 2026-12-02：第二维统一成「精确读标题」——原先模拟器拿 ``tower_home``
-            # 自己当第二维，等于没有证伪维度；月光剧场主页那枚同款「入场」按钮
-            # 会把它顶成月塔主页。
+            # 精确读标题提供独立证伪维度。
             tower_title = find_exact_text(
                 screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
             )
             if tower_title is not None:
                 return PageObservation("tower_home", tower_home.score)
 
-        # ---- 社区签到路线的活动页三态（2026-10-06 立，2026-10-07 改判据）----
-        #
-        # ⚠️ 这三条**都排在 ``lobby`` 判定之后**：``lobby_activity`` 在大厅帧上恒为
-        # 1.0000，若放在前面会把大厅判成活动页。
-        #
-        # ⚠️⚠️ **顺序在 2026-10-07 换了，原因是判据本身换了**：
-        # 选中态原来靠 ``web_activity_gate``（「前往活动页」按钮）认，而那颗按钮上
-        # 有一颗**会滑动的光球** —— 10-06 得 1.0000，10-07 同一位置掉到 **0.7282**
-        # ⇒ 过不了阈 ⇒ 选中态在代码里等于「不存在」，导航第二步必然失败关闭。
-        # 现在选中态改用 ``activity_more_selected``（那一行的**白字**，不含光球），
-        # 实测跨两天 0.8924~1.0000、未选中态只有 0.25~0.34。
-        # ⇒ ``web_activity_gate`` **降级为纯点击目标**，不再参与判页。
-        #
-        # 判据本体与全库扫描见 ``docs/maintenance/community_checkin.md``。
+        # 活动页判定低于大厅，lobby_activity 在大厅上可达1.0000。
+        # 选中态依据固定白字（0.8924~1.0000，未选中0.25~0.34），
+        # 前往活动页按钮只供点击定位。
         web_community = self._locate(screen, "web_community")
         if web_community:
             return PageObservation("web_activity_list", web_community.score)
@@ -1511,71 +1336,20 @@ class Epic7Navigator:
         if activity_more:
             return PageObservation("activity_menu", activity_more.score)
 
-        # ⚠️⚠️ **2026-10-18：判页从「那一行」换到「页面骨架」**（用户拍板）。
-        #
-        # 上面那条 ``activity_more`` 留作**快路径**（它只在活动页存在，是最精确的
-        # 证据），但它**不能当唯一判据** —— 那一行会随列表滚动上下跑：
-        #     10-06 y=425 → 10-07 y=686 → 10-18 y=258
-        # 而列表停在哪里由「游戏记得上次点了哪个活动」决定，位置**没有上界**。
-        # 拿它当判据的直接后果：那一行一旦滚出视野，**整页判 unknown**，
-        # ``_transition`` 连「页面认得出、锚点找不到」这个状态都进不去，
-        # 于是"滚一屏再找"的兜底在生产上**永远走不到**（这就是 10-08 踩过的
-        # 「判据写好了、生产走不到」）。
-        #
-        # 现在：只要页面骨架在，活动页就认得出 ⇒ 「找不到入口」变成一个**普通状态**
-        # ⇒ 才有资格在后面用扫描去解决（``_scan_activity_column``）。
-        #
-        # 这也是 ``expedition_entry``（10-08）、``web_activity_gate``（10-07）之后再
-        # 一次同一条铁律：**判据必须是页面骨架，不能是"那一步要点的东西"**。
+        # 入口行可能滚出视野；活动骨架独立确认页面，随后才允许页内扫描。
         activity_shell = self._locate(screen, "activity_page_shell", 0.90)
         if activity_shell:
             return PageObservation("activity_menu", activity_shell.score)
 
-        # ⚠️⚠️ **赛季页判据在 2026-10-08 摘掉了 ``expedition_entry``**（见下）。
-        #
-        # 页面判据只能由**页面骨架**构成：顶栏「战斗」标题 + 「赛季」标签条的选中态。
-        # 这两样是赛季页之所以是赛季页的东西，**不随赛季轮换变**。
-        #
-        # 之前第三个锚点用的是 ``expedition_entry``（模板内容是「远征队」三字 + 骷髅
-        # 图标），它的**本职是「进入远征队」那一跳的点击目标**，被顺手塞进页面判据
-        # 之后就埋了雷：**那排卡片的内容随赛季阶段变**。2026-10-08 跑到月塔时，
-        # 远征卡片已变成「暗影情报商人委托」，该模板掉到 **0.4734**（阈 0.82）⇒ 三缺
-        # 一 ⇒ 整页判 ``unknown`` ⇒ 点完「战斗」干等 20 秒、重试 2 轮 ⇒
-        # ``RuntimeError: 导航开始前应处于[大厅]``，月塔连自己代码都没跑到就被拦在门外
-        # （同一帧上**月塔自己的** ``season_tower_title`` 是 1.0000，满分）。
-        #
-        # ⇒ ``expedition_entry`` **降级为纯点击目标**（``modes.py`` 的
-        # ``NavigationStep.anchor`` 照旧用它），不再参与判页。这与 ``web_activity_gate``
-        # 的处理方式一致（也是「选中态改判据、旧锚点降级为纯点击目标」）。
-        #
-        # 全库正负样本复扫（25 张导航夹具 + 月塔报错实机帧，2026-10-08）：
-        #   真·赛季页 → 1.0000 / 0.9772 / 0.9772 / 0.9997（四张全部过阈）
-        #   最近负样本 → ``expedition_battle_menu`` 0.6006、``arena_list`` 0.5727
-        # 最小分离度 **+0.3772**（0.9772 - 0.6006）。
+        # 赛季页骨架为战斗标题及赛季选中态，远征卡片不参与判页。
+        # 25张导航夹具及现场帧：赛季四张1.0000/0.9772/0.9772/0.9997，
+        # 最近负例一般页0.6006、竞技场0.5727；最小分离度0.3772。
         expedition_title = self._locate(screen, "expedition_battle_title")
-        # ⚠️⚠️ 2026-10-12 起，这一页按「**哪个标签被选中**」分成三页
-        # （旧口径是「标题 + 『赛季』未选中」，把第三页也当成了 battle_menu）：
-        #
-        #   一般选中 -> ``battle_menu``       （迷宫入口在这一页）
-        #   赛季选中 -> ``season_menu``       （远征 / 月塔入口在这一页）
-        #   都不是   -> ``battle_other_menu`` （第三页；见 ``battle_general_active``）
-        #
-        # 三态互斥，**但判据强度不一样，所以下面的顺序是有讲究的**（2026-10-13 实测，
-        # 四张真机帧：一般页 x2 / 赛季页 / 第三页）：
-        #
-        #   ``battle_general_active``（一般选中）  一般页 1.0000 / 0.9734，其余 0.2891 / 0.5259
-        #   ``expedition_season_active``（赛季选中）赛季页 1.0000，第三页 0.7975、
-        #                                          一般页 **0.8129**（离 0.82 只差 0.0071）
-        #   ``expedition_season_tab``（赛季未选中）一般页 **0.8975** / 第三页 1.0000、
-        #                                          赛季页 0.6006 —— 它只说明「赛季没被选中」，
-        #                                          所以在**一般页**上也是过阈的
-        #
-        # 结论：``battle_general_active`` 必须**第一个**判（它最强、抓得最牢）；第三页那一条
-        # 必须排在 ``battle_menu`` **之后**（否则一般页会被它抢走 —— ``season_tab`` 在一般页
-        # 0.8975 是过阈的）。两处都靠顺序兜住，不能靠「三态分数天然分开」。
-        #
-        # ⚠️ 「标题没命中就整块不算」是**等价但更快**的写法：旧代码无条件算下面
-        # 三个锚点，而它们的结论全部以标题为与条件，title 为 None 时一个都不会成立。
+        # 战斗标题成立后，一般选中、赛季选中、两者皆非依次区分三态。
+        # 一般选中正例1.0000/0.9734，赛季/第三页0.2891/0.5259；
+        # 赛季选中正例1.0000，第三页0.7975、一般页0.8129；
+        # 赛季未选中在一般页0.8975、第三页1.0000、赛季页0.6006。
+        # 一般优先于第三页，不能只凭赛季未选中确认第三页。
         if expedition_title is not None:
             general_active = self._locate(screen, "battle_general_active")
             if general_active is not None:
@@ -1950,20 +1724,7 @@ class Epic7Navigator:
         scroll_before_retry: Optional[str] = None,
     ) -> np.ndarray:
         self.unknown_screen_wake.reset()
-        # ⚠️⚠️ **2026-10-18 拆掉了 `_wait_for_page_with_scroll`**，这里只等来源页。
-        #
-        # 旧写法是「等不到来源页 ⇒ 滚一屏再等」，理由是：活动页第 2 步的**判页锚点
-        # 就是这一步要找的那张模板**（``activity_menu`` 由 ``activity_more`` 认），
-        # 于是「那一行被挤出视野」的表现不是「页面认得出、锚点找不到」，而是
-        # **整页判 unknown** ⇒ 只能靠滚一屏把它滚回来。
-        #
-        # 那条兜底本身是对的，但它治的是症状：**判据长了腿**。既然现在判页交给
-        # ``activity_page_shell``（页面骨架，与列表滚动无关），「页面认不出」就不再
-        # 是滚动能解决的问题了（真认不出就是真认不出，滚动帮不上）⇒ 这一层
-        # 整层删掉，只保留 `_wait_for_page` 自己那套超时 + 唤醒。
-        #
-        # 「入口不在画面里」这个**真正的**问题下面单独处理（页内扫描），
-        # 而且此时页面是**认得出的**，所以那个分支终于在生产上走得通了。
+        # 等待来源页身份；仅已确认页面内允许对缺失点击目标扫描。
         source_screen = (
             source_screen if source_screen is not None else self._wait_for_page(source)
         )
@@ -2002,21 +1763,8 @@ class Epic7Navigator:
                     source_screen = self._wait_for_page(source)
                     match = self._locate(source_screen, anchor, threshold)
                     if match is None and scroll_before_retry is not None:
-                        # ⚠️⚠️ **「页面认得出、锚点不在画面里」—— 页内扫描**（2026-10-18 重写）。
-                        #
-                        # 活动页左列**记得上次点了哪个活动** ⇒ 再进来还停在那一个，
-                        # 「更多精彩活动」可能被挤到屏幕外（10-07 挤到 y=686）
-                        # 也可能因为上面变空而漂上去（10-18 漂到 y=258）。
-                        # 位置**没有上界**，所以不猜、也不放大搜索框 —— 上下扫。
-                        #
-                        # 扫描是**有界**的：回列表头 ``LIMIT`` 次 + 反方向 ``2 × LIMIT`` 次
-                        # （第二段多给一倍，专门用来「先抵消第一段滑出去的距离、
-                        # 再从另一头扫回来」⇒ 就算手势方向猜反了也照样扫得完全表）。
-                        # 扫完仍然没有 ⇒ 报错收手，**绝不蒙着点**。
-                        #
-                        # ⚠️ 关键前提（也是这一版最重要的结构变化）：**页面必须是认得出的**。
-                        # 判页还挂在那一行上的话，这里根本走不到（整页 unknown）。
-                        # 现在判页由页面骨架负责，所以这个分支在生产上真的会被执行到。
+                        # 已确认活动页内缺入口时，两方向有界扫描（LIMIT + 2×LIMIT）。
+                        # 扫描失败不猜测点击位置。
                         scanned, match, reached = self._scan_page(
                             scroll_before_retry, anchor, targets, source, action
                         )
@@ -2035,26 +1783,9 @@ class Epic7Navigator:
                         if match is not None:
                             source_screen = scanned
                     if match is None and scroll_before_retry is not None and not backed_off:
-                        # ⚠️⚠️ **扫完两个方向仍不在画面里 ⇒ 先退一层再试一次**（2026-10-30）。
-                        #
-                        # 现场：活动页现在**不止一种长相**。游戏记得上次点了哪个活动 ⇒
-                        # 点「活动」进来可能直接落在**那个活动的详情页**上（左侧整列都是
-                        # 它的子项：梅铃 / 与梅铃一起吧！/ 修行者兑换所 …），
-                        # 根本没有「更多精彩活动」那一行。
-                        #
-                        # 判页只靠「‹ 活动」标题条（两个页面都有）⇒ 判成活动页；
-                        # 于是这里以为「只是那一行滚出视野了」，上下扫满 9 屏 ——
-                        # 而那一行在这一页**不存在**，扫多少次都不会出现。
-                        #
-                        # 所以先按一次返回（活动详情页的「‹ 活动」= 退回列表首页），
-                        # 退完**当场看页面身份**：
-                        #   * 还是活动页 ⇒ 两页身份相同，说明退回的很可能就是列表首页，
-                        #     **就地再认一次**那一行（不重扫，理由见下）；
-                        #   * 变成别的页 ⇒ 说明这一页的上级不是活动列表，立刻报明确错误，
-                        #     **不白等 `_wait_for_page` 的超时**（那会让失败原因再次失传）。
-                        #
-                        # ⚠️ 只做一次（``backed_off``）：再退就退到大厅了，那变成了
-                        # 「回家」这件事，不属于本步骤。
+                        # 活动详情也可能共享活动标题但不含目标行。
+                        # 扫描耗尽后仅返回一层，再核对当前身份并就地识别；
+                        # 不在活动页则立即报错，不继续返回大厅。
                         backed_off = True
                         swipes = getattr(self, "_scan_swipes_done", 0)
                         self.runtime.log(
@@ -2158,27 +1889,9 @@ class Epic7Navigator:
                     if wake_result is UnknownWakeResult.WAITING:
                         self.sleep(self.poll_seconds)
                         continue
-                    # ⚠️ **表 D 第二档：「来源已离开、目标未稳 ⇒ 只等」**。
-                    #
-                    # 2026-10-07 实测踩到的坑：点「打开网页活动列表」之后那个 H5 要
-                    # **29 秒**才加载完（实跑日志 10:50:49 点击 → 10:51:18 才认出来），
-                    # 期间是**白屏且画面静止**。而 ``UnknownScreenWake`` 只在
-                    # 「画面还在变」时给 ``WAITING``，静止的未知页直接给
-                    # ``EXHAUSTED``（= 交还上层按失败收尾）⇒
-                    # **一次完全正常的加载被判成「点坏了」**，白等 29 秒还失败。
-                    #
-                    # 所以这里补一条判据：**点完这一下之后、画面已经认不出来源页了**
-                    # （``left_page(source, "unknown")`` 为真）⇒ 来源已离开，
-                    # 现在正处在「转场 / 加载中」，**只等**，不许当成失败。
-                    #
-                    # ⚠️ 为什么不直接看画面变化：转场期间**也可能真的静止**
-                    # （转场动画走完、H5 还没画完第一帧就是这个样子）。
-                    # 「来源还在」才是「没点中」与「正在加载」的唯一可靠区别。
-                    #
-                    # ⚠️ 为什么**放在 handle() 之后**而不是之前：``handle()`` 负责
-                    # 记账与留诊断帧（那张帧是事后查「当时到底长什么样」的唯一物证）。
-                    # 在它之前 ``continue`` 会把诊断帧一起跳过 —— 那正是 2026-09-26
-                    # 「不点任何地方」那条护栏要保的东西，不能为了社区这一条路线弄丢。
+                    # 来源已离开、目标未稳定时只等待；静止白屏也可能是正常加载。
+                    # H5实测加载29秒；handle() 仍负责未知画面记账及诊断，
+                    # 不因等待分支跳过留证。
                     if (
                         wake_result is UnknownWakeResult.EXHAUSTED
                         and verify_started is not None
@@ -2276,11 +1989,7 @@ class Epic7Navigator:
                     stable.reset()
                     self.sleep(self.poll_seconds)
                     continue
-                # 「点一次、验收一次」：点完等满验收窗口，如果还停在来源页上，
-                # 说明这一下点击压根没生效 —— 立刻结束本轮等待交给外层重试，
-                # 而不是把整个转场窗口（约 92 秒）干等完、再点一次同样的坐标。
-                # 实机日志 epic7_shop_refresh.log 2026-09-10：三次点同一个坐标
-                # (82,521)，前两次各白等 92 秒，第三次 4 秒就进去了。
+                # 验收窗口耗尽且来源仍在，结束本次等待，交外层重试。
                 if is_stable and verify_started is not None:
                     if left_page(source, observation.name):
                         self.runtime.log(
@@ -2299,9 +2008,7 @@ class Epic7Navigator:
                             f"状态=提前重试 尝试={attempt}/4"
                         )
                         if attempt == 2:
-                            # 连点两次都纹丝不动（不是单次偶发）⇒ 先确认模拟器输入
-                            # 通道还在不在，免得一路盲试到上限、最后只留下一句
-                            # 分不清病因的「导航转场失败」（2026-10-03 实测）。
+                            # 连续输入无效时先确认模拟器输入通道。
                             self.runtime.ensure_input_channel()
                         last_source = screen
                         break

@@ -1,11 +1,13 @@
-"""英雄合成：三星英雄自动合成（刻印记忆）状态机和 Runner。
+"""英雄合成（刻印记忆）及受控传送状态机与运行器。
 
-流程：大厅 → 英雄列表 → 筛选3星 → 自上而下遍历卡片：
-- 刻印按钮置灰（3S 已满级）→ 跳过；
-- 刻印按钮有红点且非 3S → 进入刻印界面，加入全部 Up 材料 → 合成 → 确认 → 返回；
-- 无红点 → 跳过；列表底部无更多卡片时完成一轮。
-
-当前规则只看当前卡：SSS 跳过，非 SSS 且有红点才合成。
+进入刻印前核对当前目标的三星与印记安全分档；SSS 本体跳过，
+非 SSS 且存在刻印机会才进入刻印流程。证据不足不猜测。
+添加材料时保护 SSS，发现风险材料先退出刻印，再核对原待刻印英雄；
+相邻同名 SSS 本体后的无红点副本按受控传送条件处理。
+当前三星门槛用于进入刻印的目标英雄，不等同于每张材料或传送卡的独立星级核验。
+传送须确认身份连续性、阶段与结果；覆盖层优先于底层操作。
+必需证据缺失在装配时失败关闭，转场须有来源及目标或同页变化证据。
+详细业务规则及待验范围见 docs/maintenance/hero_synthesis.md。
 """
 
 import hashlib
@@ -126,16 +128,9 @@ class HeroTemplates:
     story_back: np.ndarray
     rating_sss: np.ndarray
     rating_d: np.ndarray
-    # ⚠️ 下面 9 张**曾经是 `Optional[...] = None`**，缺文件就静默跳过。后果分三档：
-    #   - `sss_material`：缺失 → 判 UNKNOWN → 不点任何材料卡（fail-closed，还有救）
-    #   - `filter_attribute_label` / `filter_star3_unselected`：筛选面板认不出 →
-    #     反复点漏斗直到超时（不点错，但卡死）
-    #   - `sss_material_warning_title`/`_close`、`imprint_result_title`/`_close`、
-    #     `transmit_reward_title`/`_close`：**这三组是 fail-open** —— 覆盖层判据
-    #     缺失时 `_xxx_present()` 返回 False，于是「覆盖层必须先关掉」这条保护
-    #     **静默消失**，可能点到覆盖层底下的材料卡 / 返回箭头（合成消耗材料，不可逆）。
-    # 判据型模板缺一张就是配置故障，必须在**开跑前**报错，不许降级 ——
-    # 所以这里全是必需字段，配套门槛见 `HeroSynthStateMachine._assert_anchor_templates`。
+    # 筛选、SSS材料与三组覆盖层判据为必需证据，缺失必须在开跑前报错。
+    # 覆盖层识别失败可能暴露底层不可逆动作，禁止静默降级。
+    # 构造期门槛见 HeroSynthStateMachine._assert_anchor_templates。
     filter_attribute_label: np.ndarray
     filter_star3_unselected: np.ndarray
     # ⚠️ **元组**：同一个「SSS 材料」徽记有**两种长相**（判据语义 = 任一候选过阈即命中，
@@ -1525,18 +1520,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
 
 
 class HeroSynthRunner(ModeRunnerBase):
-    """两帧确认的英雄合成 Runner（主循环协议见 ModeRunnerBase）。
+    """使用 ModeRunnerBase 的两帧确认与强制转场契约。
 
-    ✅ **2026-10-04 打开转场契约开关**（继 `knights_donation` / `world_boss` /
-    `sanctuary` / `labyrinth_stone` 之后的第五条）。开它需要的前置是**字段名对齐**：
-    同页证据原先叫自造的 ``source_observation``，而开关读的是基类的
-    ``in_page_evidence`` —— 名字不齐时开关开着也**管不到那 12 个同页动作**
-    （它们靠 ``target_pages`` 里塞当前页过检查，契约「形式合规、实质没用」）。
-    对齐后每个动作都必须带 ``source_page`` ＋ （``target_pages`` 或
-    ``in_page_evidence``），少了在**发出前**直接报错。
-
-    开关只管「缺声明会抛错」；判据**准不准**靠 `tests/test_hero_synthesis.py`
-    的 AST 静态守 + 各页夹具跑一遍。
+    每个动作声明 source_page 及 target_pages 或 in_page_evidence，
+    缺声明时在发出前报错。同页变化必须使用独立证据而非原页面仍存在。
+    静态护栏与页面回放见 tests/test_hero_synthesis.py。
     """
 
     _REQUIRE_TRANSITION_CONTRACT = True

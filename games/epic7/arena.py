@@ -551,12 +551,7 @@ def _required_network_templates_for_weekly_reward(
 
 
 def build_templates(template_dir: Path) -> ArenaTemplates:
-    """竞技场模板。
-
-    ⚠️ 以前这里有个 ``backend`` 形参，只用来给结果页门槛按平台分叉（PC 0.93 /
-    模拟器 0.98）。分叉的原因是拿模拟器的图去认 PC 的按钮；现在阈值只剩共享基线
-    一套，平台差异由共享判据（原样 / 低通 / 受限尺度）处理。
-    """
+    """装配竞技场共享视觉证据；两端采用同一阈值与受控匹配策略。"""
     evidence = build_arena_evidence(template_dir)
     # ``arena_vs_confirm.png`` / ``rank_close_hint.png`` 原本只存在于 PC 覆盖目录，
     # 2026-12-01 随 PC 素材清理一并删除 ⇒ 这里取到的是不存在的共享路径，
@@ -2657,13 +2652,7 @@ class ArenaRunner(TransactionalRunnerBase):
         return False
 
     def _refresh_window_seconds(self) -> float:
-        """刷新等待器的总窗口：按**批数**推导，不写固定总时限。
-
-        ⚠️ 别再改成 ``min(180, _TIMEOUT_SECONDS[LIST])`` 那种写法：那个 40 秒是
-        「列表页认不出」的超时，语义不同（改了会连带把认不出等待从 40 秒拉到
-        95 秒）；而「刷新还要再刷几批」是业务量，只能由批数决定。2026-12-07
-        22:15:37 那次报错就是窗口只装下 4 批、第 5 批还没开始就到点收手。
-        """
+        """按刷新批数计算总时间预算，与列表页无进展超时独立。"""
         batches = (
             1 + self.max_gold_refreshes
             if self.refresh_mode == "gold"
@@ -2672,28 +2661,11 @@ class ArenaRunner(TransactionalRunnerBase):
         return self._REFRESH_LEAD_SECONDS + batches * self._REFRESH_BATCH_SECONDS
 
     def _wait_until_safe_list(self, action: Action | None = None) -> bool:
-        """等「含安全对手的对手列表」，批次用尽按业务空态抛出。
+        """等待稳定的新批次，直到有安全对手或批次预算用尽。
 
-        ## 为什么要等画面落定之后再判，而不是每帧都判
-
-        刷新一批的过程是「点刷新 → 金币/免费确认 → 新一批三行对手翻牌落定」。
-        翻牌过程中的帧里英雄立绘还没画完，而 ``judge_row`` 的口径是「认不出的
-        头像不计入任何一边」⇒ 少认出一个避战英雄，这一行就从「出局」变成
-        「普通组」，**名单判据被静默放宽**。2026-12-07 22:15:01、22:15:33 两次
-        都是刷新后三秒内的动画帧读出一行「可用」，下一帧又全否。
-
-        所以这里只认画面已经落定的帧（连续两帧没有可辨认的变化），并且
-        **每一批只下一个结论**：安全 / 不合格 / 业务空态。这样「安全」与「不合格」
-        天然互斥，不会出现同一帧既给成功计数加一、又给失败计数加一。
-
-        `docs/TRANSITION_CONTRACTS.md`「点击后的观测决策」要求「来源已离开、
-        目标未稳定 ⇒ 只等待」，落地形态就是下面的 ``settled`` 门槛。
-
-        ## 时间预算按批数推导
-
-        窗口必须装得下「批数 × 单批耗时」。2026-12-07 22:15:37 那次报错就是
-        窗口写死 40 秒、只装下 4 批（第 5 批还没开始就到点收手），而现场帧是
-        一张完全正常的对手列表。见 ``_REFRESH_BATCH_SECONDS``。
+        翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
+        连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
+        刷新总窗口按批数推导，列表无进展超时独立。
         """
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()

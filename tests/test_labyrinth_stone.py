@@ -950,6 +950,16 @@ def test_resume_refuses_to_take_over_a_purchase_dialog():
     assert detect_resume_point(machine, frame("buy_confirm")) is None
 
 
+def test_resume_refuses_the_global_quick_menu():
+    """停在快捷菜单上不接力：那是全路线共用的覆盖页，分不出哪条路线开的。
+
+    2026-12-08 07:31 实跑：回家流程为了回大厅自己打开了快捷菜单，接力把它认成
+    迷宫落点 ⇒ 跳过整条路线，回家后收尾报「未完成迷宫商店巡检」。
+    """
+    machine = build_machine()
+    assert detect_resume_point(machine, frame("quick_menu")) is None
+
+
 # ---- ⑧ 1 区域「完成探险」：今天这趟已经打过（2026-11-04 14:18 真机）---------------
 
 PC_LAB_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone_pc"

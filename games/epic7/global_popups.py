@@ -1823,9 +1823,8 @@ class Epic7GlobalPopupGuard:
         「不再显示」**点下去就是提交开战**，所以只有本轮已发出开战动作、正在等这
         一局的路线才拿得到它（见 ``Runtime.note_battle_entry_committed``）。
 
-        ``allow_unknown_popup`` 只控队尾那一档「未知弹窗」。默认放开；月光剧场在
-        「门票已提交、观览未确认」的窗口里关掉它 —— 那时点掉任何一层都可能掩盖
-        「票已花掉」这个事实，交回 ``PurchaseReceiptUnclear`` 对账（2026-11-30）。
+        ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
+        门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
         """
         match = find_network_retry(screen, self.templates)
         if match is not None:

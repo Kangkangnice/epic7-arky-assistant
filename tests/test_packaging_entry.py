@@ -1,7 +1,4 @@
-"""打包入口的分流：``--worker`` 走业务 CLI，默认才进界面。
-
-回归点（2026-11-19 审查 A1）：冻结版把 worker 参数送进 GUI，起第二个窗口。
-"""
+"""打包入口分流：--worker 进入业务 CLI，默认进入界面。"""
 
 from __future__ import annotations
 
@@ -71,11 +68,7 @@ def test_default_entry_still_launches_the_gui(monkeypatch):
 
 
 def test_frozen_entry_switches_stdio_to_utf8(monkeypatch):
-    """冻结版不认 PYTHONIOENCODING：worker 分支必须自己把输出改成 UTF-8。
-
-    否则父进程按 UTF-8 读到的会是系统代码页字节（2026-11-19 用真实产物复现：
-    ``--self-check`` 输出只能按 GBK 解码）。
-    """
+    """冻结版显式配置 UTF-8 标准输出与错误流，不依赖 PYTHONIOENCODING。"""
 
     class Stream:
         def __init__(self) -> None:

@@ -924,6 +924,30 @@ def test_blocked_detection_clears_previous_pass(desktop_window, monkeypatch, exc
     assert f"环境检测阻止：{reason}" in log
 
 
+def test_overseas_emulator_greys_out_and_unchecks_community(desktop_window):
+    """检测到外服后：社区签到取消勾选、置灰，并给出仅国服提供的说明。"""
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    window.consented = True
+    window._route_checks["community"].click()
+    assert "community" in window.controller.selection
+
+    window._on_check_done(
+        PreflightReport(
+            PreflightStatus.PASS,
+            "模拟器和截图检查通过",
+            emulator_package="com.stove.epic7.google",
+        )
+    )
+
+    assert "community" not in window.controller.selection
+    assert not window._route_checks["community"].isChecked()
+    assert not window._route_checks["community"].isEnabled()
+    assert "国服" in window._route_checks["community"].toolTip()
+    assert window._route_checks["arena"].isEnabled()
+
+
 def test_start_recheck_distinguishes_environment_and_task_failures(desktop_window, monkeypatch):
     from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
 

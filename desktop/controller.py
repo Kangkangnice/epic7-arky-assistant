@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from auto_game_unified.core.emulator_adb import REGION_OVERSEAS
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
     PC_INPUT_FOREGROUND,
@@ -20,6 +21,7 @@ from auto_game_unified.desktop.catalog import (
     ROUTES,
     route_by_name,
     routes_in_group,
+    unavailable_note,
 )
 from auto_game_unified.desktop.preflight import PreflightReport
 from auto_game_unified.desktop.worker import (
@@ -106,6 +108,29 @@ class DesktopController:
         """能不能开跑：至少勾了一条，且没有任务在跑。"""
         return bool(self.selection) and not self.worker.running
 
+    @property
+    def emulator_region(self) -> str | None:
+        """检测后命中的客户端区域；未检测、检测未通过或 PC 后端为 None。"""
+        report = self.preflight_report
+        if self.selected_backend != "emulator" or report is None:
+            return None
+        if not getattr(report, "can_start", False):
+            return None
+        return getattr(report, "emulator_region", None)
+
+    def region_allows(self, mode: str) -> bool:
+        """模拟器跑外服时，仅有国服提供的路线不可用。"""
+        return not (
+            self.emulator_region == REGION_OVERSEAS
+            and route_by_name(mode).cn_emulator_only
+        )
+
+    def route_note(self, mode: str) -> str:
+        """当前状态下这条路线被置灰或跳过的原因；可用时为空串。"""
+        return unavailable_note(
+            mode, self.selected_backend, emulator_region=self.emulator_region
+        )
+
     def toggle(self, mode: str, checked: bool) -> None:
         """勾上/取消一条路线。**勾上的时机就是它的执行位次。**
 
@@ -124,6 +149,7 @@ class DesktopController:
             mode in self.selection
             or not route.visible_on(self.selected_backend)
             or not route.selectable
+            or not self.region_allows(mode)
         ):
             return
         if route.standalone_only:
@@ -146,7 +172,7 @@ class DesktopController:
             raise RuntimeError("运行期间不能修改任务")
         routes = tuple(
             route for route in routes_in_group(group, self.selected_backend)
-            if route.selectable
+            if route.selectable and self.region_allows(route.mode)
         )
         if not routes:
             return
@@ -228,6 +254,27 @@ class DesktopController:
             unsupported = [mode for mode, _ in plan if mode not in PC_READY_ROUTES]
             reason = "还没有在 PC 客户端上通过验收"
         else:
+            # 外服模拟器：仅有国服提供的路线与其它路线一起勾选时跳过并说明。
+            if self.emulator_region == REGION_OVERSEAS:
+                cn_only = [
+                    mode for mode, _ in plan if route_by_name(mode).cn_emulator_only
+                ]
+                if cn_only:
+                    names = "、".join(
+                        route_by_name(mode).display_label for mode in cn_only
+                    )
+                    self.worker.notice(
+                        f"已跳过 {len(cn_only)} 条仅国服提供的路线：{names}"
+                        "（当前模拟器运行的是外服客户端）。"
+                    )
+                    plan = tuple(
+                        (mode, cycles) for mode, cycles in plan if mode not in cn_only
+                    )
+                    if not plan:
+                        raise RuntimeError(
+                            "所选路线仅在国服客户端提供；当前模拟器运行的是外服客户端，"
+                            "需改选其它路线。"
+                        )
             # 反过来：只在 PC 提供、模拟器上构造期就缺图的路线。
             unsupported = [mode for mode, _ in plan if mode in PC_ONLY_ROUTES]
             reason = "该路线当前仅在 PC 客户端提供"
@@ -283,6 +330,12 @@ class DesktopController:
 
     def apply_preflight(self, report: PreflightReport) -> None:
         self.preflight_report = report
+        # 外服模拟器：仅有国服提供的路线不再保留在勾选里，界面同步取消勾选。
+        if self.selected_backend == "emulator" and self.emulator_region == REGION_OVERSEAS:
+            self.selection = [
+                mode for mode in self.selection
+                if not route_by_name(mode).cn_emulator_only
+            ]
 
     def stop(self) -> None:
         self.worker.request_stop()

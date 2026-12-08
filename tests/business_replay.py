@@ -19,6 +19,7 @@ from auto_game_unified import main
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 
 TEMPLATES = (main.ROOT / "games" / "epic7" / "templates").resolve()
@@ -39,9 +40,60 @@ class InputEvent:
 
 
 @dataclass(frozen=True)
+class RecordedFrame:
+    """Immutable fixture reference; pixels are loaded only when a stage needs them."""
+
+    path: Path
+    crop_to_reference: bool = True
+
+    def load(self) -> np.ndarray:
+        return read_rgb_fixture(self.path, crop_to_reference=self.crop_to_reference)
+
+
+def _validate_frame(frame: np.ndarray) -> None:
+    assert frame.ndim == 3 and frame.shape[2] == 3
+
+
+class ReplayFrames:
+    """Keep one active decoded reference; the shared fixture LRU owns reuse."""
+
+    def __init__(self):
+        self._source: RecordedFrame | None = None
+        self._frame: np.ndarray | None = None
+        self._seen: set[RecordedFrame] = set()
+
+    def capture(self, source: RecordedFrame | np.ndarray) -> np.ndarray:
+        if isinstance(source, np.ndarray):
+            self._source = None
+            self._frame = None
+            _validate_frame(source)
+            return source.copy()
+        if self._source != source or self._frame is None:
+            self._source = None
+            self._frame = None
+            frame = source.load()
+            _validate_frame(frame)
+            self._frame = frame
+            self._source = source
+            self._seen.add(source)
+        return self._frame.copy()
+
+    def validate_unused(self, stages: tuple[Stage, ...]) -> None:
+        # A terminal stage can be reached without another capture. Missing or
+        # malformed declared input must still fail instead of being hidden.
+        self._source = None
+        self._frame = None
+        for stage in stages:
+            source = stage.frame
+            if isinstance(source, RecordedFrame) and source not in self._seen:
+                _validate_frame(source.load())
+                self._seen.add(source)
+
+
+@dataclass(frozen=True)
 class Stage:
     name: str
-    frame: np.ndarray
+    frame: RecordedFrame | np.ndarray
     events: tuple[InputEvent, ...] = ()
     # Waiting stages advance only after the declared capture count, never by input.
     wait_captures: int = 0
@@ -61,10 +113,12 @@ def run_replay(
     strip_action_fingerprint: bool = False,
     capture_limit: int = 2500,
 ):
-    # Decode every fixture before installing the imread spy: only production
-    # template reads belong in the evidence ledger.
+    # Recorded inputs use the shared fixture reader, independent of the
+    # production template-read spy; synthetic arrays are checked immediately.
+    frames = ReplayFrames()
     for stage in stages:
-        assert stage.frame.ndim == 3 and stage.frame.shape[2] == 3
+        if isinstance(stage.frame, np.ndarray):
+            _validate_frame(stage.frame)
         assert not (stage.wait_captures and stage.events), (
             f"{route}: 等待型分段 {stage.name} 不许声明窗口输入"
         )
@@ -89,7 +143,7 @@ def run_replay(
             f"last logs={logs[-12:]}"
         )
         stage = stages[stage_index]
-        frame = stage.frame.copy()
+        frame = frames.capture(stage.frame)
         if stage.wait_captures:
             waits[stage.name] = waits.get(stage.name, 0) + 1
             if waits[stage.name] >= stage.wait_captures:
@@ -224,4 +278,5 @@ def run_replay(
         assert result.closeout_warning is None
     if require_closeout_log:
         assert any("收尾=已回到首页" in line for line in logs)
+    frames.validate_unused(stages)
     return result, logs, observed, reads

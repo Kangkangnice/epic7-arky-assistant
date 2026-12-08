@@ -8,12 +8,10 @@ business receipts and closeout all consume the recorded frames in production ord
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
-from auto_game_unified.tests.business_replay import InputEvent, Stage, run_replay as _run_replay
+from auto_game_unified.tests.business_replay import InputEvent, RecordedFrame, Stage, run_replay as _run_replay
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -29,24 +27,8 @@ QUICK_MENU_BUTTON = (1780, 35, 1930, 165)
 STORY_BUTTON = (1440, 985, 1875, 1105)
 
 
-# Cache one decoded frame per fixture within a replay; capture returns a copy.
-_FRAME_CACHE: dict[tuple[str, str], np.ndarray] = {}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_frame_cache():
-    _FRAME_CACHE.clear()
-    yield
-    _FRAME_CACHE.clear()
-
-
-def _frame(group: str, name: str) -> np.ndarray:
-    key = (group, name)
-    cached = _FRAME_CACHE.get(key)
-    if cached is None:
-        cached = read_rgb_fixture(FIXTURES / group / f"{name}.png")
-        _FRAME_CACHE[key] = cached
-    return cached
+def _frame(group: str, name: str) -> RecordedFrame:
+    return RecordedFrame(FIXTURES / group / f"{name}.png")
 
 
 def _click(action: str, region: tuple[int, int, int, int]) -> InputEvent:

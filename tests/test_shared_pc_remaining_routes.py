@@ -8,13 +8,11 @@ business receipts, transition contracts and closeout remain production code.
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
 import pytest
 
 from auto_game_unified import main
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.business_replay import InputEvent, Stage, run_replay
+from auto_game_unified.tests.business_replay import InputEvent, RecordedFrame, Stage, run_replay
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -28,26 +26,8 @@ SIDE_STORY_ENTRY = (1700, 350, 1900, 520)
 HERO_MENU_ENTRY = (1720, 180, 1900, 350)
 
 
-# Cache one decoded frame per fixture within a replay; capture returns a copy.
-_FRAME_CACHE: dict[tuple[str, str], np.ndarray] = {}
-
-
-@pytest.fixture(autouse=True)
-def _fresh_frame_cache():
-    _FRAME_CACHE.clear()
-    yield
-    _FRAME_CACHE.clear()
-
-
-def _frame(group: str, name: str) -> np.ndarray:
-    key = (group, name)
-    cached = _FRAME_CACHE.get(key)
-    if cached is None:
-        image = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
-        assert image is not None, f"missing fixture {group}/{name}"
-        cached = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        _FRAME_CACHE[key] = cached
-    return cached
+def _frame(group: str, name: str) -> RecordedFrame:
+    return RecordedFrame(FIXTURES / group / f"{name}.png", crop_to_reference=False)
 
 
 def _click(action: str, region: tuple[int, int, int, int] = SCREEN) -> InputEvent:
@@ -581,11 +561,11 @@ def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeyp
     machine = spec.build_machine(root, spec.default_state)
 
     assert machine._classify_current_hero(
-        _frame("epic7_hero_pc", "list_reddot_pc_live_20261108")
+        _frame("epic7_hero_pc", "list_reddot_pc_live_20261108").load()
     ) is SafetyClass.NON_SSS
     assert machine._classify_current_hero(
-        _frame("epic7_hero", "list_grey_3s")
+        _frame("epic7_hero", "list_grey_3s").load()
     ) is SafetyClass.SSS
     assert machine._classify_current_hero(
-        _frame("epic7_hero_pc", "imprint_max_level_pc_live_20261108")
+        _frame("epic7_hero_pc", "imprint_max_level_pc_live_20261108").load()
     ) is SafetyClass.UNKNOWN

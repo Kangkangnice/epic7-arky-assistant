@@ -1,0 +1,55 @@
+name: layered-paired-benchmark
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/layered-paired-benchmark.yml'
+      - 'tools/measure_layered_pair.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-penguin:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'chore/test-layered-paired-benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: bf86550d93678f7a129d900a7d02d84c0600f1bd
+          path: original/auto_game_unified
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 42cf6e98b1400e96856be2afb2b3c94b55b52302
+          path: candidate/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - name: Verify same dependency declarations
+        shell: pwsh
+        run: |
+          $a = (Get-FileHash original/auto_game_unified/requirements-dev.txt).Hash
+          $b = (Get-FileHash candidate/auto_game_unified/requirements-dev.txt).Hash
+          if ($a -ne $b) { throw "Different development requirements" }
+          $a = (Get-FileHash original/auto_game_unified/requirements.txt).Hash
+          $b = (Get-FileHash candidate/auto_game_unified/requirements.txt).Hash
+          if ($a -ne $b) { throw "Different runtime requirements" }
+      - name: Install one shared environment
+        run: python -m pip install -r original/auto_game_unified/requirements-dev.txt
+      - name: Paired route comparison (ABBA, no release approval)
+        run: python harness/tools/measure_layered_pair.py --original original/auto_game_unified --candidate candidate/auto_game_unified --output "${{ runner.temp }}/arky-layered-pair"
+      - name: Preserve raw paired evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layered-paired-benchmark
+          path: ${{ runner.temp }}/arky-layered-pair/
+          if-no-files-found: warn

@@ -72,6 +72,12 @@ ROI 只对参考尺寸的单模板原子读法做对照：以声明 ROI 无损�
 
 [精确识别实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48042623799/job/147397638427) 10项 off/verify/reuse 均通过；墙钟116.97/120.86/102.55秒，reuse 单轮改善12.3%，OCR无命中。仅热点实验，正式全量继续关闭，不能据此推定全量收益。以分层迁移为主体，实验代码收尾决定去留。
 
+### 同机架构收益试验与公共战斗审计
+
+`core/battle_supervisor.py` 已有类型化 BattleObservation，`test_battle_supervisor.py` 已用结构化观察覆盖稳定结算、授权、超时、重试和安全停止。不可将这些既有分层计算重复计作新收益。世界首领 observe_battle 依赖 previous_screen 的 meaningful_change，而 next_action 混合宝箱、OCR次数、页面及状态，不能直接套用企鹅 atom seam；应先审查真实读数与业务契约，再对昂贵重复流程做候选。公共战斗安全矩阵仍需审查后端 scope；不删除旧反例。
+
+本候选新增独立 Windows 云端 ABBA 配对 job（同一 runner 和依赖，原始 bf86550、企鹅完整分层 42cf6e9），执行企鹅两测试文件及双端完整回放；候选额外执行公共证据证明。比较同名旧节点结果与耗时、候选额外证明成本、整体墙钟；原始节点不能缺失，候选新增证明不得失败或跳过。固定四轮新 pytest 进程，保留原始 JUnit/日志。它只回答该试点的收益，不是全量收益或显著性证明。临时工作流和实验脚本最终收敛，不作为永久第二门禁。
+
 ## 三、没做完的是什么
 
 - [ ] 对上述两个模块及公共回放框架执行回归；API 提交未执行本机检查。

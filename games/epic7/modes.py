@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -767,6 +767,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_story,
         runner_type=StoryRunner,
+        runner_options=_stamina_runner_options("story"),
         # 主线自动推进；999 是保护上限而非业务目标。
         # 体力预算及无法继续的关卡结论由路线自身判据处理。
         default_cycles=999,
@@ -874,6 +875,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
         runner_type=TowerRunner,
+        runner_options=_stamina_runner_options("tower"),
         # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。
         default_cycles=25,
         # 自动执行，固定轮次由 ModeSpec 与 session._clean_cycles 约束。
@@ -941,6 +943,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in RepeatState),
         build_machine=_build_repeat,
         runner_type=RepeatRunner,
+        runner_options=_stamina_runner_options("repeat"),
         # 用户先选择副本并停在可刷页面；本路线不导航，须单独运行。
         needs_navigation=False,
         contract=RouteContract(
@@ -963,6 +966,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_side_story,
         runner_type=SideStoryRunner,
+        runner_options=_stamina_runner_options("side_story"),
         # 自动推进本期关卡；99 是保护上限，真实终点由支线路线证据判定。
         default_cycles=99,
         cycles_editable=False,
@@ -1081,6 +1085,7 @@ MODE_SPECS = {
         states=frozenset({ShopPhase.SCAN_TOP.value}),
         build_machine=_build_shop_refresh,
         runner_type=ShopRefreshRunner,
+        runner_options=_shop_refresh_runner_options,
         # 默认**不付费刷新**（0 次）：秘密商店自己会随时间自动刷新，每天进去扫一遍、
         # 把自动刷出来的目标商品买掉即可 —— 0 次不花天空石，所以是安全默认值。
         # ⚠️ 这也是唯一 ``min_cycles=0`` 的路线，见 ``ModeSpec.min_cycles``。
@@ -1183,6 +1188,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in WorldBossState),
         build_machine=_build_world_boss,
         runner_type=WorldBossRunner,
+        runner_options=_stamina_runner_options("world_boss"),
         # 每天固定 2 次（主页「剩余/上限」就是 2），用户明确要求「不要让我选择次数」。
         default_cycles=2,
         cycles_editable=False,
@@ -1317,6 +1323,7 @@ MODE_SPECS = {
         ),
         build_machine=_build_labyrinth_stone,
         runner_type=LabyrinthStoneRunner,
+        runner_options=_labyrinth_runner_options,
         # 迷宫采购一天一次，跑一遍就结束 ⇒ 不给用户选。
         cycles_editable=False,
         # 开局不无脑回大厅：停在战斗菜单 / 迷宫列表 / 详情页 / 准备战斗页时接着往里走，
@@ -1472,6 +1479,7 @@ MODE_SPECS = {
         ),
         build_machine=_build_pet_adoption,
         runner_type=PetAdoptionRunner,
+        runner_options=_pet_adoption_runner_options,
         # 每天免费领养一次、商店用品按周刷新，跑一遍就够，不给用户选次数。
         cycles_editable=False,
         # 接力：停在宠物小屋 / 领养弹窗 / 宠物商店都能就地接管。
@@ -1605,6 +1613,7 @@ MODE_SPECS = {
         ),
         build_machine=_build_story_star,
         runner_type=StoryStarRunner,
+        runner_options=_stamina_runner_options("story_star"),
         # 一次运行 = 把 6 个 Episode 扫一遍，不是「打 N 关」⇒ 不给次数。
         cycles_editable=False,
         # 开局接力：只接篇章面板 / 小节列表两页（判据与运行期同源）。
@@ -1650,6 +1659,7 @@ MODE_SPECS = {
         ),
         build_machine=build_community_machine,
         runner_type=CommunityRunner,
+        runner_options=_community_runner_options,
         # 每天跑一遍就够：三条任务与兑换清单都是按天刷新的 ⇒ 不给用户选次数。
         cycles_editable=False,
         # ⚠️ 竖屏段要用的真机数据还没采齐 ⇒ **拦住实跑**（干跑照常）。
@@ -1709,45 +1719,6 @@ MODE_SPECS = {
         ),
     ),
 }
-
-# 六条消耗体力的路线：把「是否使用生命之叶 / 用几片」挂到执行层。
-# 统一在这里补挂，避免在 MODE_SPECS 里逐条抄同一段翻译函数。
-for _stamina_mode in (
-    "story",
-    "story_star",
-    "repeat",
-    "world_boss",
-    "side_story",
-    "tower",
-):
-    MODE_SPECS[_stamina_mode] = replace(
-        MODE_SPECS[_stamina_mode],
-        runner_options=_stamina_runner_options(_stamina_mode),
-    )
-
-# 刷书签：友情点数买不买、买几个交给使用者；誓约与神秘固定购入。
-MODE_SPECS["shop_refresh"] = replace(
-    MODE_SPECS["shop_refresh"],
-    runner_options=_shop_refresh_runner_options,
-)
-
-# 迷宫：友情点数买不买交给使用者；强化石与两类书签固定购入。
-MODE_SPECS["labyrinth_stone"] = replace(
-    MODE_SPECS["labyrinth_stone"],
-    runner_options=_labyrinth_runner_options,
-)
-
-# 社区签到：兑换行动力与两类强化石各自独立开关。
-MODE_SPECS["community"] = replace(
-    MODE_SPECS["community"],
-    runner_options=_community_runner_options,
-)
-
-# 宠物领养：一般饲料与宠物玩具各自独立开关，默认都不买。
-MODE_SPECS["pet_adoption"] = replace(
-    MODE_SPECS["pet_adoption"],
-    runner_options=_pet_adoption_runner_options,
-)
 
 # 中文名的**唯一来源**。``main`` / ``navigation`` 直接用它；桌面助手的
 # 菜单与面板也从这里取（见 ``desktop/catalog.py``）。⚠️ 别在别处再抄一份名字表 —— 抄了就会漂移，

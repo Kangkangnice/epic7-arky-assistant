@@ -247,6 +247,34 @@ class RouteHookRegistryTests(unittest.TestCase):
         self.assertEqual(("维多丽卡", "安洁莉卡"), chosen["hero_blacklist"])
         self.assertEqual("whitelist", chosen["hero_list_conflict"])
 
+    def test_runner_options_are_declared_in_their_registry_entries(self):
+        import ast
+
+        source = (ROOT / "games" / "epic7" / "modes.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        registry = next(
+            node.value for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "MODE_SPECS"
+                    for target in node.targets)
+        )
+        self.assertIsInstance(registry, ast.Dict)
+        declared = {}
+        for key, value in zip(registry.keys, registry.values, strict=True):
+            self.assertIsInstance(key, ast.Constant)
+            self.assertIsInstance(value, ast.Call)
+            options = [kw.value for kw in value.keywords if kw.arg == "runner_options"]
+            if options:
+                self.assertEqual(len(options), 1)
+                declared[key.value] = ast.unparse(options[0])
+        self.assertEqual(set(declared), {
+            name for name, spec in MODE_SPECS.items() if spec.runner_options is not None
+        })
+        for name in ("story", "story_star", "repeat", "world_boss", "side_story", "tower"):
+            self.assertEqual(declared[name], f"_stamina_runner_options('{name}')")
+        for name in ("shop_refresh", "labyrinth_stone", "community", "pet_adoption"):
+            self.assertEqual(declared[name], f"_{name}_runner_options")
+
     def test_routes_without_special_needs_declare_no_hooks(self):
         """没需求的路线不该挂钩子 —— 挂了就是「空转的配置」，读的人会以为它有意义。
 

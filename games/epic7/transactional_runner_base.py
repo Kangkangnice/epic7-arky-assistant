@@ -1,35 +1,13 @@
-"""「事务型主循环」的公共骨架（``arena`` / ``expedition`` 这一族）。
+"""TransactionalRunnerBase：按显式事务状态提交的路线公共执行器。
 
-与 ``runner_base.ModeRunnerBase`` 的差别是**两种模型**，不是「同一个东西抄了两遍」：
+ModeRunnerBase 每帧重新决策，以动作契约及页面对账确认转场；
+本类等待目标状态连续两帧成立，再调用 machine.commit()。
+来源稳定且可逆、尚未离开并满足重试门槛时才允许补点（最多四次）。
+可选画面冻结保护、无进展和绝对超时；业务差异由路线钩子负责。
 
-- ``ModeRunnerBase``（story / fodder / hero_synthesis / world_boss / knights_donation /
-  迷宫强化石）：点一次 → **每帧重新问状态机**「现在该点哪」→ 同一个动作要等满
-  ``_ACTION_RETRY_SECONDS`` 秒才允许再点（上限 4 次）→ 靠
-  ``machine._confirmed_page ∈ action.target_pages`` 判「转场完成」。
-- **本基类**：点一次 → 每隔一拍看一眼 → **目标页面连续两帧**出现才
-  ``machine.commit()`` → 源页面还在就问 ``_retry_block_reason``（默认放行，
-  ``_RETRY_REQUIRES_MOTION`` 的路线会在「画面完全冻结」时拦住）→ 放行才再点
-  （上限 4 次）→ 可选「画面长时间没变化就收手存档」。
-
-为什么要有这一族、而不是把两条并进 ``ModeRunnerBase``（2026-09-26 评估结论）：
-两条路线的状态机是 ``state-driven`` —— ``self.state`` 只在显式 ``commit()`` 里前进，
-主循环不调 ``commit()`` 就一步都走不动；而且它们对「转场成功」的定义（目标页连续两帧）
-与基类（动作签名两帧 + 页面名对账）不同，那套定义是有实测用例守着的
-（``tests/test_arena_runner.py`` 15 条）。硬并会换掉一整批判据。
-
-⚠️ 2026-09-26 之前，竞技场与远征**各抄了一份**这套东西（约 750 行重复），
-且已经开始各改各的（超时口径 40/40/60/60/120/45 对 45 秒一刀切、
-失败诊断一个叫 ``_save_failure_diagnostic`` 一个叫 ``_diagnostic``）。
-本文件就是把那份重复收成一处 —— 只收**两边真的一样**的东西。
-
-路线特例仍然留在各自文件里，通过钩子注入：买票「今天买过就不点」、刷新对手后
-等「含安全对手的列表」、战绩入账、收尾前关掉购买弹窗…… 见各类的覆写点。
-
-⚠️ 与 ``ModeRunnerBase`` 的关系：**刻意不继承它**。它是另一套主循环，继承过来会
-把「跳过了结论门槛」「主循环没接转场契约」两道加载期自查认反（``modes.py`` 里
-``_base_conclusion_gate_protected`` / ``_assert_transition_stance_declared`` 按
-``issubclass(ModeRunnerBase)`` 判定）。这一族的表态方式见
-``modes.CONCLUSION_GATE_DECLARATION`` 与 ``modes.TRANSITION_EXEMPT``。
+两种执行器的状态提交和结论门槛不同，本类不继承 ModeRunnerBase。
+加载期声明见 modes.CONCLUSION_GATE_DECLARATION 与 modes.TRANSITION_EXEMPT；
+回归见 tests/test_arena_runner.py，公共规范见 docs/TRANSITION_CONTRACTS.md。
 """
 
 import subprocess
@@ -86,21 +64,9 @@ class TransactionalRunnerBase:
     # ``None`` = 用 ``poll_seconds``：等价于「点完先睡一轮再截第一帧」。
     _SETTLE_SECONDS: Optional[float] = None
 
-    # ---- 重按闸门 ----
-    # 「源页仍在、要不要原地重按同一个坐标」之前，要不要先看**画面还在不在动**？
-    #
-    # * 画面还在动 ⇒ 这一下确实没生效（真没点到）⇒ 允许补点；
-    # * 画面完全冻结 ⇒ 游戏正忙（转场 / 加载），它不是没收到点击 ⇒ 只等；
-    #   这时候补的那一下会被游戏**攒着**，等下一屏出来一次性兑现（详见
-    #   ``_retry_block_reason``）。
-    #
-    # ⚠️ 默认 ``False`` = 沿用历史口径「源页仍在就补点」，**不改既有路线
-    # （远征 / 竞技场）的逐帧行为**。谁开谁负责，现在只有月塔开。
-    #
-    # ⚠️ 别觉得「更安全」就顺手改成默认 ``True``：竞技场的 5 条转场用例
-    # （``tests/test_arena_runner.py``）喂的就是**同一张静态夹具**，默认一开，
-    # 「源页仍在 ⇒ 重试」这条既有契约立刻集体变红 —— 那是行为变更，得单独评估、
-    # 单独取证，不能混在这一次里。
+    # 启用后，来源仍在也须确认画面有效且未冻结才能补点；冻结只等待。
+    # 默认 False；月塔显式启用。不得未经各路线回归及授权改变默认行为。
+    # 静态夹具上的允许重试契约见 tests/test_arena_runner.py。
     _RETRY_REQUIRES_MOTION = False
 
     # ---- 战斗移交 ----
@@ -109,17 +75,7 @@ class TransactionalRunnerBase:
     _RESULT_STATE = None
     # 无动作且停在该状态 ⇒ 直接移交战斗监督（局内接力的入口）。
     _SETTLED_BATTLE_STATE = None
-    # ⚠️ 这里曾经有一张「哪些动作名允许移交战斗监督」的名单
-    # （``_HANDOFF_AFTER_TRANSITION_ACTIONS``），2026-11-29 删除。理由：
-    #
-    # 移交与否，问的是**这一局现在在哪**，不是**它从哪道门进来的**。用动作名代理
-    # 状态，游戏每加一道入场门就要记得补一次名单；漏一次就退化成「状态卡在战斗中、
-    # 却没有人接手」。2026-11-29 就是这么炸的：队伍页点「开始战斗」多了一道确认框，
-    # 点掉的动作用了新名字，于是那一局绕过监督器、掉进状态机自建的开自动战斗分支，
-    # 45 秒死等一张永假模板后判失败。
-    #
-    # ⇒ 现在的规则只有一条：**转场确认落到 ``_BATTLE_STATE`` 就移交**。加门、删门、
-    #    改门都不用动这里。
+    # 转场确认落到 _BATTLE_STATE 即移交监督，不依赖入场动作名。
 
     # ---- 收尾 ----
     # 「收尾回首页」钩子：由 ``main.run_mode`` 在 ``runner.run()`` 返回前注入。
@@ -154,9 +110,7 @@ class TransactionalRunnerBase:
         self.sleep = sleep
         self.poll_seconds = poll_seconds
         self.now = now or runtime.now
-        # ⚠️ 这个闸门**只有**一个职责：已承诺战斗期间禁止打断（见 ``core.recovery``
-        # 的模块 docstring）。「回大厅恢复」那条通道 2026-09-26 已整段删除
-        # （用户拍板「回家就是结束」），所以这里不再接任何 ``recovery`` 回调。
+        # RecoveryGate 约束已承诺战斗期间的打断，不负责重新导航。
         self.recovery_gate = recovery_gate or RecoveryGate()
         self.unknown_screen_wake = UnknownScreenWake(
             runtime, recovery_gate=self.recovery_gate
@@ -249,47 +203,13 @@ class TransactionalRunnerBase:
         screen: np.ndarray,
         frozen: bool,
     ) -> Optional[str]:
-        """这一下「源页仍在」时，允许不允许**原地重按同一个坐标**？
+        """返回 None 表示此重试闸门放行；返回理由则禁止补点并记录日志。
 
-        返回 ``None`` ⇒ 允许补点；返回原因字符串 ⇒ **不补点**，并把这句话记进日志。
-
-        ⚠️ 默认实现直接返回 ``None``（等价于历史 ``_retry_is_safe()`` 恒 ``True``），
-        只有声明了 ``_RETRY_REQUIRES_MOTION = True`` 的路线才真的做判断。
-
-        ## 为什么要这道闸门（2026-10-09 月塔两次实跑 + 真机录帧取证）
-
-        重试的语义是「这一下没生效 ⇒ 再按一次**同一个坐标**」，前提是那个坐标上放的
-        还是原来那颗按钮。月塔右下角是**同一个绿色按钮槽**，而按钮本体宽 231~242px
-        （``.workbuddy/_retry_overlap.py`` 实测）：
-
-        ==============  ===============  ==============  =======
-        动作             落点             下一屏的按钮     偏差
-        ==============  ===============  ==============  =======
-        ``enter-tower`` (1640, 1055)     ``select-team`` 59 px
-        ``select-team`` (1698, 1044)     ``battle-start`` 28 px
-        ``next-floor``  (1787, 1041)     ``battle-start`` 61 px
-        ``battle-start``(1726, 1040)     （下一屏是战斗）  无害
-        ==============  ===============  ==============  =======
-
-        ⇒ 转场途中补点，那一下会被游戏**攒着**，等下一屏出来时一次性兑现 ——
-        直接按在「战斗开始」上开打，而状态机还在等「准备战斗」页，白等到超时。
-
-        ## 为什么判「画面冻没冻」，而不是列一份动作名单
-
-        * 名单只能覆盖**已知会换按钮**的槽位，但落点重叠是**布局的普遍属性**：
-          上表四条动作里三条都压住下一屏的按钮。
-        * 名单的尺子本身也不好定：第一版拿「两点距离 <= 40px」当判据，只抓到 28px
-          那条，59px / 61px 两条全部漏掉（旧注释甚至写着「别的按钮离得远、重按无害」，
-          是**错的**）。
-        * 用户明确否掉了「一律禁止重试」：那会把「真的没点到」也一起禁掉。
-
-        ⇒ 改问**当下这一下的危险程度**：
-
-        * **画面完全冻结** ⇒ 游戏正忙（转场 / 加载），它不是没收到点击 ⇒ 只等，
-          因为这时候补的那一下一定被攒着；
-        * **画面还在动** ⇒ 这一下确实没生效（真没点到）⇒ 允许补点。
-
-        依据与量化见 ``core.supervisor.screens_are_identical`` 的 docstring。
+        仅 _RETRY_REQUIRES_MOTION=True 的路线检查画面有效性与冻结状态。
+        来源稳定也不代表可以盲点：转场中的输入可能被缓存至下一页，
+        相邻页按钮槽重叠的标定见 tower.py 与 .workbuddy/_retry_overlap.py。
+        无效帧或完全冻结时只等待；有运动时此闸门放行，仍须满足外层转场契约。
+        画面比较依据见 core.supervisor.screens_are_identical。
         """
 
         if not self._RETRY_REQUIRES_MOTION:
@@ -319,14 +239,9 @@ class TransactionalRunnerBase:
         attempt: int = 1,
         conclusion: str = "页面识别失败",
     ) -> str:
-        """落盘「诊断帧 + 证据档案」，返回诊断路径。
+        """按 label 保存诊断帧及证据档案，返回诊断路径。
 
-        ⚠️ 入参是 **label（标签）**，不是已经存好的路径 —— 落盘这一步由本方法自己做。
-        历史上两条路线一个收 label（远征 ``_diagnostic``）、一个收路径
-        （竞技场 ``_save_failure_diagnostic``），是同一件事的两个签名。
-
-        未配置诊断目录时返回 ``"not-configured"`` 而不是抛错：这个返回值会被
-        嵌进抛给用户的错误文案里，说清「诊断没落盘」比直接崩掉有用。
+        未配置诊断目录返回 not-configured，避免存证错误覆盖原始故障。
         """
         if self.runtime.diagnostic_dir is None:
             return "not-configured"
@@ -426,12 +341,9 @@ class TransactionalRunnerBase:
     # ---- 转场验收 ----
 
     def _log_transition_start(self, action: Any) -> None:
-        """点击**之前**的两行日志。
+        """记录点击前来源、判断依据、动作、坐标及目标。
 
-        默认是远征口径（「当前页面 + 判断依据」＋「执行点击 …」）。
-        竞技场覆写成空：它在自己的主循环里已经每轮记过一行
-        「轮次/页面/动作候选/依据」，再来两行只是噪声（2026-09-26 抽取时**刻意**
-        保留这个差异 —— 抽取不允许顺手改日志）。
+        竞技场自行记录候选动作与依据，覆写此钩子以免重复。
         """
         self.runtime.log(
             f"模式={self._MODE_LABEL} 当前页面={self._action_source_page(action)} "
@@ -463,22 +375,12 @@ class TransactionalRunnerBase:
         del action, attempts, diagnostic
 
     def _execute_transition(self, action: Any) -> None:
-        """点击 + 等到目标页面稳定，确认后才 ``commit()`` 状态前进。
+        """执行事务动作，目标状态连续两帧成立后提交状态。
 
-        这是本族的**核心**，验收口径有两条硬规矩：
-
-        1. **目标页面必须连续两帧出现**才提交 —— 单帧命中多半是转场动画路过；
-        2. **源页面还在就说明这一下没生效** ⇒ 重试，但**上限 4 次**（别把
-           「再试一次」变成无限重试）。⚠️ **源页面离开过又回来**就不再点：
-           那已经不在「这一下没生效」的讨论里了，交给外层超时收尾。
-
-        失败处置交给 ``_transition_failure_message``（默认抛错，可覆写成只记诊断）。
-
-        ⚠️ **两处时钟刻意错开**（2026-09-26 抽取，为的是让两条路线都**逐字**保持原样）：
-        ``started``（绝对上限）从**点击前**起算 —— 远征原本就是这么算的；
-        ``progressed``（画面多久没动）从**静置完之后**起算 —— 竞技场原本就是这么算的。
-        远征的 ``no_progress`` 与 ``absolute`` 相等，这块计时对它根本不生效
-        （见 ``_transition_budget``），所以错开不改变远征任何行为。
+        仅来源仍稳定、未曾离开、可逆且满足重试契约时允许补点，最多四次。
+        失败由 _transition_failure_message 决定抛错或记录诊断。
+        started 从点击前起算绝对预算；progressed 从静置后起算无进展预算。
+        各路线预算见 _transition_budget。
         """
         if action.source_state is None or not action.target_states:
             raise RuntimeError(
@@ -608,28 +510,11 @@ class TransactionalRunnerBase:
         error: BaseException,
         last_screen: Optional[np.ndarray],
     ) -> None:
-        """不可逆动作已提交、读回执时取图超时：保留现场，停下对账。
+        """不可逆动作提交后读回执取图超时，保留现场并停止对账。
 
-        ## 为什么必须接在这里（2026-11-25 竞技场实跑，第二轮）
-
-        购买点击已发出，随后 ``adb exec-out screencap`` 超时 ⇒ ``runtime.capture()``
-        抛 ``subprocess.TimeoutExpired``。它**不是** ``RuntimeError``：
-
-        * 进不了路线主循环的「页面超时 / 未识别」分支；
-        * 转场执行器原先只把 ``irreversible`` 用在**重试**上，没用在**读回执**上；
-        * 于是一路冒到 ``main.run_mode`` 的通用异常分支 ⇒ ``_try_return_home_after_failure``
-          ⇒ **回大厅**。日志只剩「异常收尾=回首页失败」，看不出购买已经发出去一次。
-
-        处置与「弹窗没关」完全一致（``PurchaseReceiptUnclear``）：不回大厅、不点取消、
-        不重发同一个坐标，交给人对账。两个正式入口的停机分支在
-        ``main.run_mode`` 与 ``daily_tasks.run_daily_tasks``。
-
-        ## 证据为什么只能用「上一帧」
-
-        ⚠️ **不能**调 ``save_diagnostic(..., screen=None)``：它内部会再调一次
-        ``capture()``，只会再抛一次超时、把真正的错因盖掉。所以证据取
-        ``last_screen``（本循环上一拍成功读到的帧）；它为空时退回
-        ``Runtime.last_frame()`` —— 那是点击前那一帧（购票弹窗），正是对账要看的东西。
+        不回大厅、不取消、不重发；向正式入口传播 PurchaseReceiptUnclear。
+        证据仅用 last_screen 或 Runtime.last_frame()，禁止重新 capture，
+        避免二次取图错误掩盖原始超时。
         """
         evidence = last_screen
         if evidence is None:
@@ -774,20 +659,14 @@ class TransactionalRunnerBase:
                     continue
                 self.sleep(self.poll_seconds)
                 continue
-            # 「战斗开始」确认弹窗在本族路线里出现在**点击之后、落到战斗中之前**
-            # （2026-11-30 复验：原先等识别成「战斗中」才开授权 ⇒ 确认框把转场卡住，
-            # 授权永远等不到，只能超时）。授权要绑在这一下**实际发出的开战动作**上：
-            # 点之前打开窗口，转场（含守卫点掉确认）走完再关。
+            # 开战确认可能在转场中出现；授权必须绑定实际发出的开战动作，转场结束关闭。
             battle_entry = self._action_starts_battle(action)
             if battle_entry:
                 self._note_battle_window(True)
             try:
                 self._execute_transition(action)
                 state_started = self.now()
-                # 只要转场把状态落到了「战斗中」，就交给战斗监督 —— **只看落点，不看**
-                # **动作名**。动作名是「从哪道门进来的」，落点才是「这一局现在在哪」；
-                # 用动作名代理状态，游戏每加一道入场门就得记得补名单，漏一次就没人接手
-                # （2026-11-29 的事故，详见 ``_BATTLE_STATE`` 上面的注释）。
+                # 目标为局内时交战斗监督，不依赖入场动作名称。
                 if self.machine.state is self._BATTLE_STATE:
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 动作={action.name} "
@@ -812,9 +691,7 @@ class TransactionalRunnerBase:
                     return self.machine.completed_cycles
             timeout = self._timeout_for(state_before)
             if self.now() - state_started >= timeout:
-                # 这一段等太久 ⇒ **结束这条路线**（回家由 main 收尾）。
-                # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
-                # 用户拍板「回家就是结束，不可能再回来」。
+                # 状态等待超时后结束本路线；安全收尾由 main 负责。
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 页面={self._state_label(state_before)} "
                     f"停止=该段超过 {timeout:.0f} 秒未推进"

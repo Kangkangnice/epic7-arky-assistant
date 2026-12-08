@@ -72,12 +72,7 @@ def state_label(state: RepeatState) -> str:
 
 @dataclass(frozen=True)
 class RepeatAction(RouteAction):
-    """重复刷图的动作。
-
-    仍然只有 ``name`` / ``point`` 两个有效字段（其余继承自 ``RouteAction`` 的字段
-    一律留空），所以它照旧进 ``TRANSITION_EXEMPT`` —— 这是登记在册的欠债，
-    不是「用了别的验收机制」。
-    """
+    """重复刷图动作；共享出入口字段当前未填充，转场验收缺口见 TRANSITION_EXEMPT。"""
     point: tuple[int, int]
 
 
@@ -289,9 +284,7 @@ class RepeatStateMachine:
         if stamina is not None:
             return stamina
 
-        # ── 判据顺序就是接力的全部：越靠后的页越「像战斗中」 ───────────────
-        # 重开页残留战斗 UI，必须最先认；旧路线把它排在局内之后，于是停在结算页
-        # 启动会被当成「已在打」，白等一局。结算页同理（它也有战斗 HUD 残留）。
+        # 重开和结算页可能残留战斗 HUD，必须优先于局内判定。
         replay = self._locate(screen, "replay")
         if replay is not None:
             self.completed_cycles += 1

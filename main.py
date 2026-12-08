@@ -655,23 +655,17 @@ def run_mode(
                 web_network_error_templates=load_web_network_error_templates(
                     template_root / "navigation"
                 ),
-                # 2026-11-03：游戏按时间自己弹的两条，谁跑都会撞上。
-                #   变更日期：把页面强制切回大厅 ⇒ 主线在「等待通关」干等 46 秒超时；
-                #   登录奖励：不吃 ESC ⇒ 收尾「连按 2 次 ESC 页面不动」回首页失败。
-                # 模板只有 PC 版，模拟器口径下 load 成 None ⇒ 该条整段跳过（行为不变）。
+                # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
                 date_change_templates=load_date_change_templates(
                     template_root / "global"
                 ),
-                # 「战斗开始」确认（2026-11-29 游戏新增）：队伍页点「开始战斗」后弹一道，
-                # 点「不再显示」当日不再弹并直接开打。**不论哪条路线当天第一次开打都会
-                # 撞上**，所以归守卫；守卫在等待转场的循环里也会跑，业务看不到这一页。
+                # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
                 battle_start_confirm_templates=(
                     load_battle_start_confirm_templates(template_root / "global")
                     if allow_battle_start_confirm
                     else None
                 ),
-                # 「骑士团活动」整屏页（PC 上 ESC 关不掉，会导致回首页失败、整链中止）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过，行为不变。
+                # 骑士团整屏活动处理模板按实际资源装配。
                 knights_activity_templates=load_knights_activity_templates(
                     template_root / "global"
                 ),
@@ -700,10 +694,7 @@ def run_mode(
                 ),
             )
         )
-        # 「解锁缘分」弹窗：两端都注入（2026-11-22 模拟器主线也撞到了这层）。
-        # template_root / "global" 在 PC 下是 TemplateDir（自动优先 pc/ 的 PC 字形图），
-        # 模拟器下是普通 Path（用共享层的模拟器字形图）——loader / find / 阈值都不用分端。
-        # 走的是包装 _find_popup 的轻量方案：守卫构造参数一字未改。
+        # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
         guard = install_pc_only_popups(guard, template_root / "global")
         runtime.set_capture_guard(guard)
         if spec.needs_navigation:
@@ -716,11 +707,7 @@ def run_mode(
                 arena_opponent_source=str(
                     _popup_preference(spec.name, params, "opponent_source", "player")
                 ),
-                # ⚠️ 回放测试把等待换成空函数时，导航必须用**同一份**（2026-12-02）：
-                # 导航转场、ESC 收尾、等页面全是 `self.sleep(poll_seconds)` 上的真实
-                # 等待，不跟着换就仍然在睡 —— 实测世界首领双方那个用例 40 秒里绝大
-                # 部分都是这笔钱（全虚拟化后同一用例 7 秒，三方断言一字未改）。
-                # 生产不传 `sleep`，这里回落到原来那个 `time.sleep`。
+                # 测试注入 sleep 时，导航和回大厅沿用同一时间控制；生产使用真实等待。
                 sleep=time.sleep if sleep is None else sleep,
             )
             # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
@@ -730,11 +717,7 @@ def run_mode(
             except ManualStop:
                 raise
             except BaseException as error:
-                # ⚠️ ``_enter_mode``（含里面的 ``navigator.navigate``）跑在下面
-                # 「业务主循环」的 try 之外 —— 这里一旦炸，原本会直接逃出 ``run_mode``，
-                # 每日任务只收到一个无声的 ``✗``，连原因都没有（2026-09-26 刷书签
-                # 那次就是这么漏掉的）。所以这里先把原因记进日志、留一张诊断，
-                # 再原样抛出让上层照常判定「本路线失败」。
+                # 入场异常位于业务循环之外，先记真实原因与诊断，再传播原异常。
                 runtime.log(
                     f"模式={spec.name} 进入路线失败 "
                     f"原因={type(error).__name__}: {error}"
@@ -742,11 +725,7 @@ def run_mode(
                 runtime.record_failure(error)
                 raise
     runner_options: dict[str, Any] = {}
-    # ⚠️ 这里**只**给闸门，不给任何「恢复」回调：2026-09-26 用户拍板
-    # 「回家触发完之后，回到首页，说明这个就结束了，不可能会再回到这个任务」⇒
-    # 「回大厅重新导航、然后接着跑」整段删除（连带 ``recover_to_mode`` /
-    # ``report_blocked_recovery``）。闸门现在只剩「战斗中禁止打断」一个职责，
-    # 由 battle_supervisor 上锁/解锁、unknown_screen 读它（见 core/recovery.py）。
+    # RecoveryGate 仅约束已承诺战斗期间的打断；不提供重新导航恢复。
     runner_options["recovery_gate"] = RecoveryGate()
     if sleep is not None:
         runner_options["sleep"] = sleep
@@ -993,10 +972,7 @@ def _build_daily_probe_reading_account(
     return runtime, navigator
 
 
-# 「支线故事」入口右侧那把小锁：挂着它说明这个号的支线还没解锁。
-# 2026-11-22：新号跑到收尾巡检时，导航在这里报「页面[大厅]缺少导航锚点
-# lobby_side_story」，日志看着像故障，其实只是没解锁 —— 先看一眼锁，直接给一句
-# 「未解锁，已跳过」，不再让导航去撞一次。
+# 大厅支线入口锁为提前识别未解锁的辅助证据。
 _SIDE_STORY_LOCK_REGION = (1820, 400, 180, 80)
 _SIDE_STORY_LOCK_THRESHOLD = 0.85
 
@@ -1047,10 +1023,7 @@ def inspect_side_story_countdown(
     probe_runtime, _ = _build_daily_probe(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep
     )
-    # 这一帧本来就是判「入口是否解锁」用的，而巡检只从大厅走进支线 ⇒ **此刻必然
-    # 在大厅**，顺手拿它读一次「这次登录的是谁」，不额外截图、不额外等待。
-    # 读不到就是 None，后面按「未识别账号」落共用账本（用户 2026-11-23 定：
-    # 不沿用上次，避免把读数静默记到别人账上）。
+    # 复用入口检查帧读取账号；未知保持空值，不沿用上次账号。
     entry_frame = (
         probe_runtime.capture_unguarded()
         if respect_interval or window_backend == "pc"
@@ -1120,7 +1093,7 @@ def inspect_side_story_countdown(
         return reported
     save_countdown(
         int(payload["days"]),
-        # 「N分」读数（2026-11-29）：小时/分钟按原值各走各的键，不折算、不补假 0。
+        # 小时与分钟分别保留原始读数字段，不折算或补零。
         hours=payload.get("hours"),
         minutes=payload.get("minutes"),
         raw=str(payload.get("raw", "")),
@@ -1157,13 +1130,7 @@ def _notify_daily(
     # 整轮耗时以 ``_run_daily`` 记的为准；调用方没填时用传进来的这份兜底。
     if report.elapsed_seconds <= 0:
         report.elapsed_seconds = elapsed_seconds
-    # ⚠️ **用户手动按停止键 ⇒ 不发通知**（2026-10-30 用户要求）。
-    #
-    # 那是他自己做的事，人就在电脑前面 —— 再推一条"已手动停止"纯属打扰。
-    # 通知只留给**程序自己跑出来的结论**（失败 / 中止 / 完成），
-    # 也就是他不在看着的时候才需要手机响一下。
-    # 单路线那边早就是这个口径（``ManualStop`` 直接返回 130、不通知），
-    # 这里漏了，所以手动停也会推一条。
+    # 用户手动停止不发送结果通知。
     if report.stopped_by_user:
         return
     if report.aborted_reason:
@@ -1246,10 +1213,7 @@ def _run_daily_scoped(
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
             navigator, runtime, mode=mode
         ),
-        # 收尾巡检（用户 2026-11-12 要求）：所有路线跑完之后，额外走一趟支线故事，
-        # 把「剩余 N 天 N 小时」读下来。**只读**，一步战斗都不打；
-        # 读不到不影响本轮结论（编排层兜住了，见 daily_tasks._run_inspect）。
-        # 2026-11-30：界面「游戏提醒」关掉时整段不做；开着时同账号 24 小时只读一次。
+        # 游戏提醒开启时执行只读巡检，同账号按间隔读取，异常不覆盖整轮结果。
         inspect=(
             (
                 lambda: _inspect_countdown_with_interval(
@@ -1513,11 +1477,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # ⚠️ 控制台编码兜底（2026-09-30 实测踩到）：本机控制台是 GBK，日志里只要混进一个它编不出的
-    # 字符（例如 "⇒"），print 就抛 UnicodeEncodeError —— 那不是「少显示一个字」，而是**直接把
-    # 实跑打死**（异常从 runtime.log 里穿出来，整条路线报失败）。
-    # 这里让 stdout/stderr 遇到编不出的字符用 "?" 顶替。
-    # ⚠️ 只放在 __main__ 里：别的模块 import main 时（测试就是）不该动进程的 stdout。
+    # CLI 控制台不支持的字符采用替换输出，避免日志编码异常中断业务。
+    # 仅 CLI 入口配置，不在 import 时改变调用方 stdout/stderr。
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(errors="replace")

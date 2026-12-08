@@ -385,12 +385,7 @@ def state_label(state: StoryState) -> str:
 
 @dataclass(frozen=True)
 class StoryAction(RouteAction):
-    """主线的一个动作。
-
-    ``source_page`` / ``target_pages`` 是**无默认值的必填参数**（在 ``_action()`` 里统一构造），
-    所以这条路线不需要打开 ``_REQUIRE_TRANSITION_CONTRACT`` —— 漏填直接 ``TypeError``，
-    比开关更硬（见 ``modes.TRANSITION_EXEMPT``）。
-    """
+    """主线动作；共享字段来自 RouteAction，常规构造由 _action 统一声明来源和目标。"""
 
     source_state: StoryState | None = None
     target_states: tuple[StoryState, ...] = ()

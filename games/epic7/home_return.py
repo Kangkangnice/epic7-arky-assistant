@@ -79,28 +79,7 @@ _THRESHOLDS["lobby_story_tight_white"] = 0.90
 _OBSERVATION_SECONDS = 120.0
 _MAX_BACKS = 8
 
-# 按完 ESC 之后的退避（秒）。
-#
-# ⚠️ 这个值是**实跑**逼出来的，不是想出来的。原先是 ``sleep(1.0)``，
-# 2026-09-25 竞技场实跑日志暴露了后果：
-#
-#     19:25:04 模式=导航 流程=v2 动作=按ESC 原因=兜底 次数=1/8
-#     19:25:06 模式=导航 流程=v2 动作=按ESC 原因=兜底 次数=2/8
-#
-# 只隔 2 秒就按了第二下 —— **同一层退了两层**，白烧两次返回预算
-# （上限只有 8 次），层数深的时候可能直接把路线按到报错。
-#
-# 老流程没有这个问题，因为 ``navigation._BACK_RETRY_SECONDS = 15``：
-# 按完返回要等 15 秒才判定下一帧。15 秒对「每层都这么等」太慢，
-# 用户 2026-09-25 拍板取折中：**等 3~5 秒**，这里取中值 4 秒。
-#
-# 为什么不改成「等画面确实变了再走」：那需要为每一种可能的转场各配一份判据，
-# 而转场本来就认不出来（认得出就不会走兜底分支了）—— 用一个固定的等待
-# 换掉一整套判据，是这里划算的做法。
-#
-# ⚠️ 2026-09-25 补充：这个「固定等待」**不是**验收的替代品。等待只负责
-# 「让画面有机会翻过去」，**「到底翻没翻」由 ``_ActionVerifier`` 单独判**。
-# 两者是互补的，缺了后者就会重演「同一层连按两次」。
+# ESC 后固定4秒退避给画面转换时间，不代替 _ActionVerifier 的动作验收。
 _ESC_SETTLE_SECONDS = 4.0
 
 # 动作验收窗口（秒）：动作发出去之后，最多等这么久，看页面身份有没有变。
@@ -111,19 +90,10 @@ _ESC_SETTLE_SECONDS = 4.0
 # —— 老流程那个是「等满整个转场窗口」，这里只需要「确认有没有动」。
 _VERIFY_TIMEOUT_SECONDS = 12.0
 
-# 「画面是黑的 / 根本不是游戏帧」时最多等多少帧就放弃。
-#
-# ⚠️ 这是 2026-09-26 从**老流程搬过来**的能力：老 ``return_home`` 对无效画面
-# 只等不动手（连续黑屏满 ``transition_frames`` 帧就报错）。v2 原本没有这一段，
-# 黑屏会掉进「兜底按 ESC」—— 加载中的黑屏按 ESC 是**瞎按**。
-# 规格与老流程一致（90 帧 × poll_seconds）。
+# 无效帧只等待，超过90帧预算后报错，不向黑屏发送输入。
 _INVALID_FRAME_LIMIT = 90
 
-# 同一个**点击**动作在同一个页面上连续无效几次就停用（改走 ESC 兜底）。
-#
-# 取 2 与「连按两次 ESC 没反应就报错」同一口径：一次无效可能只是转场慢，
-# 两次无效就是这条判据在这一页上不成立。⚠️ 2026-10-19 事故：不设这个上限时，
-# 商店页上那颗被浮层盖住的「蓝色四格」被点了 8 次、每次空等 12 秒 ⇒ 120 秒超时。
+# 同一页同一点击连续两次无效即停用；可改走受控 ESC 兜底。
 _MAX_INEFFECTIVE_CLICKS = 2
 
 
@@ -142,18 +112,11 @@ class HomeReturnTemplates:
     pause_title: np.ndarray
     giveup_button: np.ndarray
     giveup_dialog_finish: np.ndarray
-    # 2026-11-05：「骑士团活动」整屏页（左上标题 + 底部「✕ 点击关闭」）。
-    # 骑士团捐赠跑完停在「每周任务」标签，**PC 上 ESC 关不掉这一页**（它不是弹窗），
-    # 收尾连按 2 次 ESC 纹丝不动 ⇒「回首页失败」⇒ 整条每日任务链中止。
-    # ⚠️ 只在 pc/ 里有图 ⇒ 模拟器加载成 None ⇒ 这一条整段跳过，行为不变。
-    # ⚠️ **不能**放进全局弹窗守卫：骑士团捐赠正常流程就会进这页，会被踢出去。
+    # 骑士团活动为整屏业务页，PC 上 ESC 可能无效；仅收尾处理，不能由常驻守卫关闭。
     knights_activity_title: np.ndarray | None = None
     knights_activity_close: np.ndarray | None = None
-    # 2026-11-22：章节打完弹出的「完成故事」/整屏提示底部的「点击关闭」。
-    # 与主线 ``story/complete_close.png`` **同一张图**（不另存第二份副本）。
-    # 只在回家路上「认不出任何页面」（observed == "unknown"）时点一次：
-    # 这行字本身不排他（远征胜利、等级提升等弹窗底部也有），所以**不能**放进
-    # 每帧调用的全局弹窗守卫，否则正常流程会被它打断。
+    # 主线完成故事等整屏通知复用 story/complete_close.png。
+    # 通用关闭控件不排他，仅回大厅且身份未知时使用。
     notice_close: np.ndarray | None = None
 
 
@@ -177,7 +140,7 @@ def build_home_return_templates(
         return load_template(str(labyrinth / f"{key}.png"))
 
     def global_optional(key: str):
-        """``templates/global`` 下的可选图：只有 pc/ 里有 ⇒ 模拟器取到 None。"""
+        """加载 global 下可选模板；文件缺失返回 None。"""
         path = template_root / "global" / f"{key}.png"
         return load_template(str(path)) if path.is_file() else None
 
@@ -246,10 +209,8 @@ def return_home_v2(
     就问一次，返回 True 就当场停下、把这一帧交还调用方）。它必须排在**所有动作之前**
     —— 排在后面的话，一个认不出页面的接力点会被 ESC 先按掉。
 
-    ``spectator_wake`` 是「大厅观赏模式」兜底（2026-11-22）：观赏模式整屏立绘、
-    没有任何 UI，``observe`` 报 unknown，回家流程会一路按 ESC 却回不去。注入这个
-    有界唤醒器后，unknown 稳定帧先问它 —— 判据与 2 次上限都在唤醒器里，点完本帧
-    交还、下一帧重新认页面。默认 None（老调用方 / 测试替身）时整段跳过，行为不变。
+    ``spectator_wake`` 用于回大厅路径中身份未知的有效帧；由注入的有界唤醒器确认条件，
+    输入后重新判页。未装配时跳过。
 
     返回「到家」的那一帧（或者接力命中的那一帧）。
     """
@@ -358,21 +319,9 @@ def return_home_v2(
             retry_recovered(runtime, "回大厅动作无效")
             return screen
 
-        # ③ 快捷菜单已展开 ⇒ 点酒馆（一步到家）。
-        #
-        # ⚠️ 四个点击分支都带 ``is_retired`` 闸门：同一个动作在同一页上连续两次
-        # 验收无效，就**不许再选它**，让流程落到 ⑧ 的 ESC 兜底。没有这道闸门，
-        # 2026-10-19 那次就在商店页上把「打开快捷菜单」点了 8 次、空耗 120 秒。
-        # ⚠️ 「菜单是否已展开」**不在这里自己判**，直接用 ``observe`` 给出的页面身份
-        # ``quick_menu`` —— 导航层那份判据是两颗菜单专属图标
-        # （``quick_menu_hero`` / ``quick_menu_knights``：菜单帧 0.997+，全库次高 0.41）。
-        #
-        # 旧写法要求 ``quick_menu_grid_top``（迷宫那块大网格）与酒杯**同时**命中，
-        # 2026-10-30 18:31 实跑就栽在这里：竞技场页上那块网格只有 **0.7977**、门槛 0.82，
-        # 差 0.0023 没过 ⇒ 酒杯明明 0.9979（满分）也点不了 ⇒ 只能 ESC 关菜单 →
-        # 回到竞技场 → 再开菜单，8 轮耗掉 120 秒，**后面 5 条路线全部没跑**。
-        # 那块网格罩住整片菜单底图，对底页不同 / 节日装饰敏感（`navigation` 里两处注释
-        # 早已写明「刻意不用」，只有这条回家路径漏改）。
+        # 菜单展开后点酒馆；各点击分支遵守 is_retired 停用闸门。
+        # 菜单身份由 observe 确认，图标标定0.997+，全库次高0.41。
+        # 不要求大网格模板命中：动态底图下可降至0.7977（阈0.82），酒杯仍0.9979。
         tavern = _locate(screen, templates.quick_menu_tavern, "quick_menu_tavern")
         if (
             observed == "quick_menu"
@@ -471,9 +420,7 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # 整屏提示底部的「点击关闭」（2026-11-22）：主线打完一章会弹
-        # 「完成故事」，这页盖在章节地图上、不吃 ESC。只在**认不出任何页面**时
-        # 试一次；同一页点两次仍无效就 retire，落到 ⑧ 的 ESC，不在这一页死磕。
+        # 未知整屏通知的关闭控件；按 is_retired 限制重复输入。
         notice = _notice_close_point(screen, templates) if observed == "unknown" else None
         if notice is not None and not verifier.is_retired("关闭整屏提示", observed):
             runtime.log(
@@ -508,10 +455,7 @@ def return_home_v2(
                 sleep(poll_seconds)
                 continue
 
-        # 大厅观赏模式兜底（2026-11-22）：整屏立绘、无任何 UI ⇒ observe 报
-        # unknown，上面七个点击分支全都认不出，会落到 ESC —— 而观赏模式下按 ESC
-        # 退不出去。只在 observe=unknown 时问有界唤醒器；点中心一次后交还，下一帧
-        # 重新认页面。默认没注入唤醒器时整段跳过，行为与历史一致。
+        # 身份未知时询问有界大厅观赏模式唤醒器；输入后交回主循环重新识别。
         if observed == "unknown" and spectator_wake is not None:
             spectator = spectator_wake.handle(screen, context="等大厅")
             if spectator is SpectatorWakeResult.CLICKED:
@@ -526,23 +470,10 @@ def return_home_v2(
 
 
 class _ActionVerifier:
-    """「动作发出去之后，回头看这一下到底生效没有」。
+    """验收动作是否改变页面身份，并维护无效点击与 ESC 账本。
 
-    这是 v2 的**眼睛**。2026-09-25 之前它不存在，于是实跑出现「同一层连按两次 ESC」
-    —— 详见模块 docstring。
-
-    ## 判据：页面身份，不是像素差
-
-    生效的定义是「**页面身份变了**」（``observe`` 给的字符串），不是「画面像素变了」。
-    真帧实测（``frac_gt8``）：同一页自己动可以到 0.9004，真实换页最低 0.7840
-    —— **两个区间完全重叠**，不看页面名分不出「换页」和「同页动画」。
-    这个结论已经写进项目统一口径（``core/supervisor.left_page``）。
-
-    ## 降级：没有 ``observe`` 时不装死
-
-    ``observe is None``（或它给不出页面名）时，本对象**明确记一行日志说验收降级了**，
-    然后按「画面有没有变」粗判。降级必须看得见 ——
-    悄悄跳过等于「没测到」冒充「没问题」。
+    同页动画 frac_gt8 可达0.9004，真实换页最低0.7840，像素差不能单独证明换页。
+    缺少有效页面身份时显式记录降级，并以画面变化粗判。
     """
 
     def __init__(
@@ -598,18 +529,7 @@ class _ActionVerifier:
     # ---- 「点了没用」的止损 -----------------------------------------------------
 
     def _record_click_verdict(self, action: str, changed: bool, page: str) -> None:
-        """记一次点击验收结果，连续无效就把这个动作**停用**。
-
-        ⚠️ 2026-10-19 真机事故：``return_home_v2`` 在迷宫的**商店页**（对导航层是
-        ``unknown``）上认出了「蓝色四格」（0.835，阈值 0.80 —— 那颗按钮其实被商店
-        浮层盖住了），于是点它。点一次无效、再点、再点……每一轮都要等满
-        ``_VERIFY_TIMEOUT_SECONDS``(12 秒)，**整整耗掉 120 秒预算**才报超时。
-        日志里 8 轮长得一模一样，事后完全看不出「它到底想干什么」。
-
-        止损口径与「连按两次 ESC 没反应就报错」同源：**同一个动作在同一个页面上
-        连续两次证明没用，就不许再选它**，让主循环落到 ESC 兜底那一档
-        （「未登记页必须有有界逃生门」）。
-        """
+        """记点击验收；同一页重复无效达到上限时停用动作，避免反复消耗预算。"""
         if changed:
             retry_recovered(self._runtime, "回大厅动作无效")
             self._click_ineffective.pop(action, None)
@@ -698,13 +618,7 @@ class _ActionVerifier:
             "状态=不重复按同一个ESC"
         )
         if self._esc_ineffective >= 2:
-            # ⚠️ 连续两次 ESC 都纹丝不动 ⇒ **先确认模拟器输入通道还在不在**。
-            #
-            # 2026-10-30 22:40 月塔那次就是这样收尾的：从「战斗开始」开始，
-            # 之后「打开快捷菜单」×2、「ESC」×2 **全部**无效 —— 说明不是某个按钮
-            # 点歪了，而是整条输入通道断了（画面本身完全正常，两张诊断图都能看清）。
-            # 当时日志里看不出这一点，只能事后翻诊断图猜。
-            # 与导航那边同一个口径（``navigation`` 在「连点两次纹丝不动」时也调这个）。
+            # ESC 连续两次无效，先复查模拟器输入通道再报告失败。
             self._runtime.ensure_input_channel()
             diagnostic = _save(self._runtime, "return_home_v2_esc_no_effect")
             note = getattr(self._runtime, "network_popup_note", None)
@@ -804,9 +718,8 @@ _ACTIVITY_CLOSE_THRESHOLD = 0.85
 # 「点击关闭」这一行字的搜索区，与主线 ``story._COMPLETE_CLOSE_REGION`` 必须一致：
 # 同一张图、同一个控件，框换了就会两边各自漂移。
 _NOTICE_CLOSE_REGION = (820, 700, 270, 140)
-# 实测（2026-11-22 章节完成帧）：正例 0.9553；同位置的反例全是**别的弹窗的同一行字**
-# （远征胜利 0.9528 / 等级提升 0.9145 / 世界首领支援奖励 0.8402），点下去都是关弹窗，
-# 不会误伤正常页面 —— 但仍只在 observed=unknown 时用，见调用点。
+# 章节完成帧0.9553；远征胜利/等级提升/首领支援奖励反例0.9528/0.9145/0.8402。
+# 仅在回大厅路径且 observed=unknown 时作为关闭位置。
 _NOTICE_CLOSE_THRESHOLD = 0.85
 
 
@@ -846,15 +759,7 @@ def _activity_close_point(
 def _notice_close_point(
     screen: np.ndarray, templates: "HomeReturnTemplates"
 ) -> Optional[Match]:
-    """整屏提示底部的「点击关闭」：只决定点哪，不决定「这是哪一页」。
-
-    现场（2026-11-22 12:50）：主线打完一章弹出「完成故事」，这页盖在章节地图上、
-    不吃 ESC。收尾连按 2 次 ESC 页面没动 ⇒「回首页失败」。这一行字四平八稳地
-    印在弹窗底部，点它就关掉。
-
-    ⚠️ **必须由调用方限定 observed=unknown**：这行字在远征胜利、等级提升等
-    多个弹窗上都有，无条件点会把正常流程打断（详见模块里 ⑦.5 的同类教训）。
-    """
+    """定位整屏通知的关闭控件，不作为页面身份判据；调用方须限定 observed=unknown。"""
     if templates.notice_close is None:
         return None
     return locate_with_fallback(
@@ -887,13 +792,8 @@ def _visible_quick_menu_button(screen: np.ndarray, template: np.ndarray) -> Matc
 def _locate(
     screen: np.ndarray, template: np.ndarray, name: str
 ) -> Optional[Match]:
-    # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
-    # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
-    # 名字不在任何名单里时，这里的判定与从前逐字节一致。
-    #
-    # ⚠️ 2026-11-04 00:09 那场事故就是在这里漏的：`lobby_story` 在 PC 上只有
-    # 0.7937（阈 0.80），直连 `find_template` 时兜底对它不生效 ⇒ 认不出「已经到家」
-    # ⇒ 点四格 → 判快捷菜单 → 找不到酒馆 → ESC → 又 `unknown`，死循环 120 秒。
+    # 共用导航定位口径：原样优先，按已登记锚点启用补救。
+    # PC lobby_story 原样标定0.7937（阈0.80），不能遗漏共享兜底。
     match = locate_with_fallback(
         name,
         screen,
@@ -922,17 +822,10 @@ def _save(runtime: Runtime, label: str) -> str:
 
 
 class _StableTwo:
-    """像素级两帧比对 —— **仅作降级用**。
+    """画面级变化比较仅用于缺少页面身份的降级验收。
 
-    ⚠️ 不复用 ``core.supervisor.StableObservation`` 那边按**页面名**比对的版本 ——
-    这里没有页面名，只能按**画面本身**比。按图片比对会让「淡入中的同一页」
-    被判成不稳定而白等，所以这里比的是「前后两帧是否几乎一样」。
-
-    ⚠️ 2026-09-26：**回家主循环已不再用本类**。`return_home_v2` 的稳定判据
-    统一改成了全局的 ``StableObservation(required=2)``（页面名两帧，与导航层
-    ``_wait_for_page`` 同一套）。本类的 ``update`` / ``reset`` 现在**完全没被调用**，
-    只保留 ``sees_change`` 给 ``_ActionVerifier`` 当「没有 observe 时的降级比对」
-    （没有页面身份时只能退而求其次看像素差）。
+    回大厅主循环使用按页面名的 StableObservation；_ActionVerifier 仅调用 sees_change。
+    update/reset 保留为兼容接口。
     """
 
     _TOLERANCE = 3.0

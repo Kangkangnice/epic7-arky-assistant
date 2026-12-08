@@ -163,6 +163,20 @@ def _isolate_matcher_backend():
 def replay_vision_cache():
     """Explicit experimental fixture for complete business orchestration only."""
     mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
+    probe_mode = os.environ.get("EPIC7_REPLAY_MATCH_PROBE", "off")
+    if probe_mode != "off":
+        if mode != "off" or probe_mode not in {"timing", "content"}:
+            pytest.fail("Match probe requires an isolated timing or content experiment")
+        from auto_game_unified.tests.match_probe import MatchProbe
+
+        probe = MatchProbe(content=probe_mode == "content")
+        with pytest.MonkeyPatch.context() as patch:
+            probe.install(patch)
+            try:
+                yield
+            finally:
+                print("[match-probe] " + json.dumps(probe.report()), flush=True)
+        return
     if mode == "off":
         yield
         return

@@ -3,7 +3,7 @@ route: 测试架构治理
 status: in-progress
 owner: ChatGPT
 started: 2026-12-08
-next_step: 独立配对验证只读回放来源、工作集回收和缓存预算；补齐 A5 调用方归因；不扩大路线迁移。
+next_step: 执行 A5 定向 owner/内容探针与 A4/B1 独占配对；按实测收益选择候选，不扩大路线迁移。
 ---
 
 # 交接单：测试架构重构
@@ -81,3 +81,8 @@ CI 的 PR 全量与发布补跑共用 `tools/measure_full_suite.py`，仍执行�
 基线源码确认普通 best_match 的缓存命中前仍有哈希与预处理；全局 matchTemplate 调用还包含独立严格及多目标入口，因此原报告的调用数之比不是实际命中率。Run D 夹具命中复制 16.34 GiB 是待优化信号，不等同可全部消除。
 
 仅 RecordedFrame 内部源加载可显式借用 bytes 支撑的不可写 RGB 数组；保留每次向 Runtime 提供独立可写副本。普通 RGB、cv2、PIL 读取契约不变；两种 RGB 键分离，统一受现有 LRU 预算控制。记录只读命中及字节量、冻结字节量。默认关闭。使用 measure_replay_vision 的 --readonly-source 进行定向对照；--fixture-factorial 对同一组热点回放比较 128/64 MiB 与回收开/关，独立于严格结果复用。保留 JUnit、日志、Windows 进程指标；目前仅单轮筛选入口，不能替代本地独占多轮 A4（含整机软硬缺页计数）或全量验收。缓存命中为零不认定只读实验有效。待验证，不推广或改变正式门禁。
+
+
+### A5 匹配调用方与 B3 准备开销探针
+
+`measure_replay_vision --match-probe --output <独立目录>` 分别执行 off、timing、content 三个独立进程，缓存复用及只读实验关闭。仅在显式回放夹具内包装真实匹配入口；按最近已包装 owner 记录累计/独占纳秒，普通 best_match 的成功且有 key 无 cv 调用归为命中，真实计算按 cache 开关区分，异常及未知单列。记录实际哈希输入和非连续输入字节（非实测内存复制流量），resize、预处理、minMaxLoc 等计时。内容探针只记录标准三参数 matchTemplate 的真实输入指纹，每用例最多 4096 个键，重复实际计算耗时为观察量，不直接等于可节省量。内容探针自耗时独立记录，普通 timing 轮不做额外内容哈希。直接导入别名和其他线程可能绕过包装；未归属调用单列，不推断全量覆盖。尚未验证真实回放结果或实测收益；不修改生产代码或正式门禁。

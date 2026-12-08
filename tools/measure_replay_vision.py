@@ -30,6 +30,8 @@ def main() -> int:
                             help="Compare internal immutable fixture borrowing with normal copies")
     experiment.add_argument("--fixture-factorial", action="store_true",
                             help="Compare working-set trim and 64/128 MiB fixture budgets")
+    experiment.add_argument("--match-probe", action="store_true",
+                            help="Measure match owners, cache paths and exact input repetition")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -42,7 +44,9 @@ def main() -> int:
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
     reports = {}
-    if args.readonly_source:
+    if args.match_probe:
+        modes = ("off", "probe-timing", "probe-content")
+    elif args.readonly_source:
         modes = ("off", "readonly-source")
     elif args.fixture_factorial:
         modes = ("trim1-128", "trim0-128", "trim1-64", "trim0-64")
@@ -54,6 +58,9 @@ def main() -> int:
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
         env.pop("EPIC7_REPLAY_READONLY_SOURCE", None)
+        env.pop("EPIC7_REPLAY_MATCH_PROBE", None)
+        if mode.startswith("probe-"):
+            env["EPIC7_REPLAY_MATCH_PROBE"] = mode.removeprefix("probe-")
         env["EPIC7_TEST_CACHE_STATS"] = "1"
         env["EPIC7_REPLAY_VISION_CACHE"] = mode if mode in (
             "verify", "reuse", "strict-verify", "strict-reuse",
@@ -84,6 +91,10 @@ def main() -> int:
             "wall_seconds": elapsed, "exit": result.returncode,
             "outcomes": outcomes(xml) if xml.exists() else [],
             "cache": records,
+            "match_probe": [
+                json.loads(line.split("[match-probe] ", 1)[1])
+                for line in log.splitlines() if "[match-probe] {" in line
+            ],
             "fixture_cache": [line for line in log.splitlines() if "[fixture-cache]" in line],
             "process_metrics": json.loads(metrics.read_text(encoding="utf-8")) if metrics.exists() else None,
         }
@@ -93,7 +104,22 @@ def main() -> int:
         item["exit"] == 0 and item["outcomes"] == baseline
         for item in reports.values()
     )
-    if args.readonly_source or args.fixture_factorial:
+    if args.match_probe:
+        valid = valid and all(
+            bool(reports[mode]["match_probe"]) and any(
+                record["counts"].get("best_match/best_match/calls", 0) > 0
+                for record in reports[mode]["match_probe"]
+            )
+            for mode in modes[1:]
+        )
+        valid = valid and all(
+            sum(record["counts"].get(f"best_match/{category}", 0)
+                for category in ("hit", "miss", "disabled", "error", "unclassified"))
+            == record["counts"].get("best_match/best_match/calls", 0)
+            and record["counts"].get("best_match/unclassified", 0) == 0
+            for mode in modes[1:] for record in reports[mode]["match_probe"]
+        )
+    elif args.readonly_source or args.fixture_factorial:
         valid = valid and all(bool(item["fixture_cache"]) for item in reports.values())
         if args.readonly_source:
             lines = reports["readonly-source"]["fixture_cache"]

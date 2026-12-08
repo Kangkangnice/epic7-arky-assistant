@@ -27,6 +27,7 @@ from auto_game_unified.core.matcher import Match, find_template, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.visual_geometry import scale_reference_point
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
@@ -207,10 +208,7 @@ class RepeatStateMachine:
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
-        return (
-            round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
-            round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
-        )
+        return scale_reference_point(screen, point, self._REFERENCE_SIZE)
 
     def _handle_stamina(self, screen: np.ndarray) -> Optional[RepeatAction]:
         decision = next_stamina_decision(

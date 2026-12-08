@@ -30,6 +30,7 @@ from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.visual_geometry import scale_reference_point
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
@@ -728,10 +729,7 @@ class StoryStateMachine:
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
-        return (
-            round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
-            round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
-        )
+        return scale_reference_point(screen, point, self._REFERENCE_SIZE)
 
     # 黄圈为队伍空位的可见证据；不满员时先处理编队。
     _TEAM_MAX_PLACEMENTS = 4

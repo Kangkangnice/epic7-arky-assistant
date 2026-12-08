@@ -22,7 +22,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     measure_template_score,
 )
-from auto_game_unified.core.visual_geometry import clipped_round_badge_present
+from auto_game_unified.core.visual_geometry import clipped_round_badge_present, scale_reference_point
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
 )
@@ -172,10 +172,7 @@ class HeroVisionMixin:
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
-        return (
-            round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
-            round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
-        )
+        return scale_reference_point(screen, point, self._REFERENCE_SIZE)
 
     def _scaled_zone(
         self, screen: np.ndarray, zone: tuple[int, int, int, int]

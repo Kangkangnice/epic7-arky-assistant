@@ -17,6 +17,29 @@ from auto_game_unified.core.matcher import (
 )
 
 
+class GlyphScoreTests(unittest.TestCase):
+    def test_route_exports_use_the_shared_score(self):
+        from auto_game_unified.games.epic7.community_numbers import glyph_score as community
+        from auto_game_unified.games.epic7.knights_support_digits import glyph_score as knights
+
+        self.assertIs(community, matcher.glyph_score)
+        self.assertIs(knights, matcher.glyph_score)
+        glyph = np.arange(18, dtype=np.uint8).reshape(3, 6)
+        template = glyph.copy()
+        expected, _ = best_match(glyph.astype(np.float32), template.astype(np.float32))
+        self.assertEqual(matcher.glyph_score(glyph, template), expected)
+
+    def test_nonfinite_scores_are_zero_and_matching_uses_float32(self):
+        glyph = np.ones((3, 6), dtype=np.uint8)
+        for score in (float("nan"), float("inf"), float("-inf"), -0.5, 0.75):
+            with mock.patch.object(matcher, "best_match", return_value=(score, (0, 0))) as match:
+                expected = score if np.isfinite(score) else 0.0
+                self.assertEqual(matcher.glyph_score(glyph, glyph), expected)
+                self.assertEqual(match.call_count, 1)
+                for arg in match.call_args.args:
+                    self.assertEqual(arg.dtype, np.float32)
+
+
 class TemplateMatchingTests(unittest.TestCase):
     def setUp(self):
         self.screen = np.zeros((80, 100, 3), dtype=np.uint8)

@@ -299,7 +299,7 @@ class SanctuaryStateMachine:
             if care.present
             else "画面里也没找到照料按钮"
         )
-        return f"精灵之森里已经没有「领取奖励」了（三行都在倒计时），{tail}"
+        return f"精灵之森当前未识别到「领取奖励」，{tail}"
 
     def _at_claim_popup(self, screen: np.ndarray):
         close = self._required(screen, "popup_close")
@@ -397,15 +397,10 @@ class SanctuaryRunner(ModeRunnerBase):
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话结论。
-
-        收工条件本身就是「三行都没有可领的了 + 照料按钮不亮」，所以这句是判据
-        保证的事实。它没有「领了几行」的累计计数（要加得改每帧试算的预览快照），
-        不编数字。
-        """
+        """汇总达到巡检终点的观察事实，不推断每项实际到账。"""
         if self.runtime.dry_run or self.machine.completed_cycles < 1:
             return ""
-        return "精灵之森三行产出与照料均已处理"
+        return "精灵之森未识别到可领产出；照料未见可用态"
 
     def __init__(
         self,

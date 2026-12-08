@@ -487,16 +487,16 @@ class AchievementRunner(ModeRunnerBase):
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话收获：复用状态机里现成的领取次数。"""
+        """汇总已记账的领取与升级决策次数，不代表实际到账。"""
         if self.runtime.dry_run:
             return ""
         claims = self.machine._claims
         effects = self.machine._effects
         if not claims and not effects:
-            return "无可领取的成就奖励"
-        text = f"领取成就奖励 {claims} 次"
+            return "本轮未记录成就领取或持续效果升级决策"
+        text = f"成就领取决策 {claims} 次"
         if effects:
-            text += f"；持续效果升级 {effects} 次"
+            text += f"；持续效果升级决策 {effects} 次"
         return text
 
     def _after_action_click(self, action: Any) -> None:

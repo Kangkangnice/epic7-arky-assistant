@@ -684,8 +684,7 @@ class MoonlightStateMachine:
         ):
             self._poster_signature = None
             self._finish(
-                "往右点了一下，中间那张海报没换（已到最右边那个剧场）；"
-                "免费额度与手上的剧场门票都处理完了，本周结束"
+                "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束"
             )
 
         self._poster_signature = poster
@@ -695,7 +694,7 @@ class MoonlightStateMachine:
             source_page=state_label(MoonlightState.LIST),
             in_page_evidence="下一张海报被选中（中间那张的画面必须变）",
             reason=(
-                f"当前剧场没有可用的免费或门票（{self.free_reason}），往右换一个"
+                f"当前剧场按免费、门票及已处理状态跳过（{self.free_reason}），往右切换"
             ),
         )
 
@@ -809,15 +808,8 @@ class MoonlightStateMachine:
                 reason="这一幕看完了，点下载图标领取观览奖励",
             )
 
-        # ⚠️⚠️ **刚看完这一幕的「没有橙点」不能当成「没有奖励」**。
-        #
-        # 橙点是脉动动画、而且奖励可能晚一拍才到账。真机上 0.5 秒的轮询很容易
-        # 在第一帧就看见「页面回来了、橙点还没亮」—— 于是判「没得领」直接撤，
-        # **这一集的奖励就漏了**（用户 2026-10-17：漏领就是没闭环，不许当可接受风险）。
-        #
-        # 所以先等 ``REWARD_GRACE_FRAMES`` 帧（0.5 秒轮询 ≈ 8 秒）：
-        # 本帧不下结论、不点任何东西，让主循环下一帧再看一眼橙点亮没亮。
-        # 等满了还是没有 ⇒ 那是**真的没有可领**（这个剧场的奖励之前就领过了），才撤。
+        # 剧情返回后橙点可能延迟或脉动；等待有界宽限再决定是否离开。
+        # 宽限结束未见橙点仅表示未识别到可领奖标记，不证明实际到账。
         if self.watched_current and not self.claimed_current and not self.must_leave:
             if self._reward_wait_since is None:
                 self._reward_wait_since = self.clock()
@@ -856,9 +848,9 @@ class MoonlightStateMachine:
                 source_page=state_label(MoonlightState.EPISODE),
                 target_pages=(state_label(MoonlightState.LIST),),
                 reason=(
-                    "本剧场这一幕已看完并领奖，返回剧场选择页"
+                    "当前幕已标记观览处理，未见可领奖橙点，返回剧场选择页"
                     if completed
-                    else "这一幕要花门票才让看，不花，退回剧场选择页换下一个"
+                    else "当前幕不继续观览，返回剧场选择页换下一个"
                 ),
             )
 
@@ -1389,17 +1381,17 @@ class MoonlightRunner(ModeRunnerBase):
         return outcome
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话收获：复用现成、带幂等保护的「完成几幕」。"""
+        """汇总本轮已记账的观览处理进度，不推断新增观览或实际领奖。"""
         if self.runtime.dry_run:
             return ""
         acts = self.machine.completed_cycles
         if not acts:
-            return "本周免费观览与门票均已处理完毕"
-        return f"完成观览 {acts} 幕"
+            return "本轮未记入观览处理进度"
+        return f"本轮观览处理记账 {acts} 幕"
 
     def _log_cycle_completed(self) -> None:
         self.runtime.log(
-            f"模式=月光剧场 完成第 {self.machine.completed_cycles} 幕"
+            f"模式=月光剧场 观览处理记账=第 {self.machine.completed_cycles} 幕"
         )
 
     # ---- 收尾：先把剧情推完，再回家 ----

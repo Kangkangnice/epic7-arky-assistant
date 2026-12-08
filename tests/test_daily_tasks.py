@@ -846,12 +846,12 @@ def test_note_is_empty_on_a_dry_run(route):
 
 def test_achievement_note_reports_claims_and_effects():
     runner = _note_runner("achievement", _claims=5, _effects=1)
-    assert runner.route_note() == "领取成就奖励 5 次；持续效果升级 1 次"
+    assert runner.route_note() == "成就领取决策 5 次；持续效果升级决策 1 次"
 
 
 def test_achievement_note_when_nothing_new():
     runner = _note_runner("achievement", _claims=0, _effects=0)
-    assert "无可领取的成就奖励" in runner.route_note()
+    assert runner.route_note() == "本轮未记录成就领取或持续效果升级决策"
 
 
 def test_labyrinth_note_reports_what_was_bought():
@@ -859,7 +859,7 @@ def test_labyrinth_note_reports_what_was_bought():
         "labyrinth_stone", bought=3,
         purchase_rows=[1, 3, 5],
     )
-    # 2026-11-16 用户要求：结算行不许出现「第 N 行」。
+    # 汇总仅展示商品，不携带过程账单行号。
     note = runner.route_note()
     assert note == "购入目标商品 3 件（强化石 / 友情点数 / 书签）"
     assert "行" not in note
@@ -873,12 +873,12 @@ def test_labyrinth_failure_is_not_a_confirmed_empty_shop():
 
 
 def test_moonlight_note_reports_acts():
-    assert _note_runner("moonlight_theater", completed_cycles=4).route_note() == "完成观览 4 幕"
+    assert _note_runner("moonlight_theater", completed_cycles=4).route_note() == "本轮观览处理记账 4 幕"
 
 
 def test_moonlight_note_when_no_new_act():
     runner = _note_runner("moonlight_theater", completed_cycles=0)
-    assert "均已处理完毕" in runner.route_note()
+    assert runner.route_note() == "本轮未记入观览处理进度"
 
 
 def test_story_star_note_never_claims_star_counts():
@@ -900,11 +900,7 @@ def test_world_boss_note_reports_battles_not_cycles():
 
 
 def test_world_boss_note_carries_the_stop_basis_when_nothing_was_fought():
-    """一场没打时必须写出收工依据。
-
-    2026-11-27 的误判就是这样藏住的：汇总里只有「次数已用尽」，
-    与「真的打完了」完全同形；写清「读到 0/2」之后，人才能复核。
-    """
+    """零场战斗必须展示实际收工依据，供人工核对。"""
     runner = _note_runner("world_boss", completed_cycles=0, stop_basis="主页按钮读到 0/2")
     runner.battles_done = 0
     assert runner.route_note() == "主页按钮读到 0/2，今日未出战"
@@ -914,14 +910,16 @@ def test_knights_note_reports_the_request():
     runner = _note_runner(
         "knights_donation", completed_cycles=1, request_done=True
     )
-    assert "已请求" in runner.route_note()
+    assert runner.route_note() == "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+    runner.machine.request_done = False
+    assert runner.route_note() == "支援与每周任务巡检结束"
 
 
 def test_sanctuary_note_only_after_a_finished_round():
     runner = _note_runner("sanctuary", completed_cycles=0)
     assert runner.route_note() == ""
     runner.machine.completed_cycles = 1
-    assert "三行产出与照料均已处理" in runner.route_note()
+    assert runner.route_note() == "精灵之森未识别到可领产出；照料未见可用态"
 
 
 def test_reported_cycles_prefers_the_runner_hook_over_the_raw_completed_count():

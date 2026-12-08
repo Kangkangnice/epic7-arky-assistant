@@ -622,9 +622,9 @@ class KnightsDonationStateMachine:
                         target_pages=(state_label(KnightsDonationState.REQUEST_POPUP),),
                         reason="资源支援页右上角「请求支援」，每天只能发一次",
                     )
-                # 今天已经请求过了 ⇒ 只把账记上、往下走去支援别人，**绝不点它**。
+                # 灰态不发请求；仅登记该环节不再执行。
                 self.request_done = True
-                request_note = "；今天已经请求过支援了（右上「请求支援」是灰的），跳过请求这一步"
+                request_note = "；右上「请求支援」按钮为灰态，跳过本轮请求"
         # 按当前列表重新定位候选，跳过已标记行。
         # 双端统一 OCR；只有明确读出持有 >= 需求才允许支援。
         # 材料不足、读数缺失及本人行均跳过。
@@ -743,7 +743,7 @@ class KnightsDonationStateMachine:
                 point=flower.center,
                 source_page=state_label(KnightsDonationState.REQUEST_POPUP),
                 in_page_evidence="该格变成金色选中框（flower_cell_selected 由不命中变命中）",
-                reason="在弹窗里选「下级精灵之花」（每天固定选它，永远不会缺）",
+                reason="在弹窗中选择下级精灵之花",
             )
         confirm = self._required(screen, "popup_confirm")
         self.request_pending = True
@@ -752,7 +752,7 @@ class KnightsDonationStateMachine:
             point=confirm.center,
             source_page=state_label(KnightsDonationState.REQUEST_POPUP),
             target_pages=(state_label(KnightsDonationState.RESOURCE_SUPPORT),),
-            reason="弹窗底部「请求支援」，发出即消耗今天的唯一一次额度",
+            reason="提交下级精灵之花请求，等待请求按钮灰态与本人请求行回执",
             irreversible=True,
         )
 
@@ -929,17 +929,12 @@ class KnightsDonationRunner(ModeRunnerBase):
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话结论。
-
-        这条路线没有「支援成功几行 / 领了几个档位」的累计计数：状态机每帧会试算
-        动作，在那里加计数必须同步改预览快照。宁可只报由收工判据保证的结论，
-        也不编一个看着像真的数字。
-        """
+        """汇总巡检结束状态；request_done 可来自开局灰态或本轮请求回执。"""
         if self.runtime.dry_run or self.machine.completed_cycles < 1:
             return ""
         if self.machine.request_done:
-            return "下级精灵之花已请求；逐行支援与每周任务奖励已处理"
-        return "逐行支援与每周任务奖励已处理"
+            return "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+        return "支援与每周任务巡检结束"
 
     def __init__(
         self,

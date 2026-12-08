@@ -91,6 +91,7 @@ def measure(output: Path) -> int:
                 "EPIC7_TEST_TRIM_WS", "EPIC7_MATCH_CACHE",
                 "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
                 "EPIC7_LOCAL_EVIDENCE_ROOT", "EPIC7_REQUIRE_LOCAL_EVIDENCE",
+                "EPIC7_TEST_CACHE_STATS",
             )
         },
         "process_metrics": None,

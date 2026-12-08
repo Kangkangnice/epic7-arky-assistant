@@ -103,3 +103,40 @@ def test_terminal_outcomes_reject_empty_evidence(tmp_path):
     path.write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError, match="Missing"):
         read_results(path)
+
+
+def test_trial_environment_matches_reference_and_clears_selection(monkeypatch):
+    monkeypatch.setattr(trial.check, "_pytest_env", lambda: {
+        "PYTEST_ADDOPTS": "-k narrow",
+        "EPIC7_REPLAY_VISION_CACHE": "reuse",
+        "EPIC7_TEST_TRIM_WS": "1",
+    })
+    baseline = {
+        "platform": trial.platform.platform(),
+        "python": trial.sys.version,
+        "logical_cpus": trial.os.cpu_count(),
+        "runner_image": trial.os.environ.get("ImageVersion"),
+        "settings": {
+            "EPIC7_TEST_TRIM_WS": "1",
+            "EPIC7_TEST_CACHE_STATS": "1",
+        },
+    }
+    env = trial.trial_environment(baseline)
+    assert env == {"EPIC7_TEST_TRIM_WS": "1", "EPIC7_TEST_CACHE_STATS": "1"}
+    with pytest.raises(ValueError, match="execution environment"):
+        trial.trial_environment(dict(baseline, python="another interpreter"))
+    with pytest.raises(ValueError, match="cache statistics"):
+        trial.trial_environment(dict(baseline, settings={}))
+    baseline["settings"]["EPIC7_TEST_TRIM_WS"] = "0"
+    with pytest.raises(ValueError, match="test settings"):
+        trial.trial_environment(baseline)
+
+
+@pytest.mark.parametrize("value", [None, True, 0, -1, float("nan"), float("inf"), "1"])
+def test_cpu_measurement_rejects_missing_or_invalid_values(value):
+    with pytest.raises(ValueError, match="CPU measurement"):
+        trial.cpu_seconds({"cpu_seconds": value})
+
+
+def test_cpu_measurement_preserves_seconds():
+    assert trial.cpu_seconds({"cpu_seconds": 2.5}) == 2.5

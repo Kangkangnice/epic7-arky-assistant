@@ -11,6 +11,8 @@ from collections import Counter
 from dataclasses import dataclass
 import json
 import math
+import os
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -154,6 +156,38 @@ def write_report(path: Path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def trial_environment(baseline: dict) -> dict[str, str]:
+    """Reject incomparable measurement settings before launching any worker."""
+    env = check._pytest_env()
+    for key in ("PYTEST_ADDOPTS", "EPIC7_TEST_COLLECTION", "EPIC7_PYTEST_METRICS",
+                "EPIC7_REPLAY_VISION_CACHE", "EPIC7_CI_PERFORMANCE_DIR",
+                "EPIC7_TEST_OUTCOMES"):
+        env.pop(key, None)
+    env["EPIC7_TEST_CACHE_STATS"] = "1"
+    identity = {
+        "platform": platform.platform(),
+        "python": sys.version,
+        "logical_cpus": os.cpu_count(),
+        "runner_image": os.environ.get("ImageVersion"),
+    }
+    if any(key not in baseline or baseline[key] != value for key, value in identity.items()):
+        raise ValueError("Current execution environment differs from the serial reference")
+    settings = baseline["settings"]
+    if settings.get("EPIC7_TEST_CACHE_STATS") != "1":
+        raise ValueError("Serial reference lacks matching cache statistics settings")
+    if any(env.get(key) != value for key, value in settings.items()):
+        raise ValueError("Current test settings differ from the serial reference")
+    return env
+
+
+def cpu_seconds(metrics: dict) -> float:
+    value = metrics.get("cpu_seconds")
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value <= 0):
+        raise ValueError("Invalid pytest CPU measurement")
+    return float(value)
+
+
 def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
     import psutil
 
@@ -166,15 +200,15 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
     reports = []
     errors = []
     started = time.perf_counter()
-    env = check._pytest_env()
-    for key in ("PYTEST_ADDOPTS", "EPIC7_TEST_COLLECTION", "EPIC7_PYTEST_METRICS",
-                "EPIC7_REPLAY_VISION_CACHE", "EPIC7_CI_PERFORMANCE_DIR"):
-        env.pop(key, None)
-    env.pop("EPIC7_TEST_OUTCOMES", None)
-    settings = read_json(reference / "performance.json")["settings"]
-    if any(env.get(key) != value for key, value in settings.items()):
-        raise ValueError("Current test settings differ from the serial reference")
+    baseline = read_json(reference / "performance.json")
+    env = trial_environment(baseline)
+    serial_cpu = cpu_seconds(baseline["process_metrics"])
+    worker_cpu = []
     for wave_no, wave in enumerate(waves):
+        free = check.available_memory_gb()
+        if free is None or free < check.MACHINE_FREE_FLOOR_GB:
+            errors.append("Machine memory floor unavailable or violated before wave")
+            break
         processes = []
         outputs = []
         for slot, bundle in enumerate(wave):
@@ -210,6 +244,7 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
                 terminal.update(read_results(outcomes))
                 values = read_json(metrics)
                 worker["metrics"] = values
+                worker_cpu.append(cpu_seconds(values))
                 if (not isinstance(values.get("peak_wset_bytes"), int)
                         or not 0 < values["peak_wset_bytes"] <= check.PEAK_MEMORY_LIMIT_MB * 1024**2):
                     errors.append(f"worker memory limit exceeded or invalid: {bundle.files}")
@@ -237,6 +272,10 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
     return {
         "status": "trial_passed" if not errors else "trial_failed",
         "wall_seconds": time.perf_counter() - started,
+        "serial_pytest_cpu_seconds": serial_cpu,
+        "observed_worker_cpu_seconds": sum(worker_cpu),
+        "worker_cpu_measurements": len(worker_cpu),
+        "worker_cpu_complete": len(worker_cpu) == sum(len(wave) for wave in waves),
         "collection_equal": collection_equal,
         "junit_outcomes_equal": results_equal,
         "pytest_terminal_outcomes_equal": terminal_equal,
@@ -307,7 +346,10 @@ def main() -> int:
     report = execute(waves, reference, output, args.budget_mib)
     report["revision"] = sha
     report["serial_wall_seconds"] = baseline["wall_seconds"]
-    report["effective_speedup"] = baseline["wall_seconds"] / report["wall_seconds"]
+    report["effective_speedup"] = (
+        baseline["wall_seconds"] / report["wall_seconds"]
+        if report["status"] == "trial_passed" else None
+    )
     write_report(output / "trial.json", report)
     print(f"[schedule-trial] {report['status']}; wall={report['wall_seconds']:.2f}s", flush=True)
     return 0 if report["status"] == "trial_passed" else 1

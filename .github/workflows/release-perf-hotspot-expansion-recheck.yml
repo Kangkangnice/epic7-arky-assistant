@@ -1,0 +1,72 @@
+name: release-perf-hotspot-expansion-recheck
+
+on:
+  push:
+    branches: ["chore/release-perf-hotspots"]
+    paths:
+      - '.github/workflows/release-perf-hotspot-expansion-recheck.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hotspot-expansion:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Independent safety tests
+        run: python -m pytest -q auto_game_unified/tests/test_hotspot_scope.py auto_game_unified/tests/test_popup_ladder_screen.py auto_game_unified/tests/test_prepared_keys.py auto_game_unified/tests/test_literal_reuse_screen.py auto_game_unified/tests/test_strict_reuse_screen.py auto_game_unified/tests/test_matcher.py
+      - name: Same hotspot nodes, scope expansion only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @('auto_game_unified/tests/test_labyrinth_stone.py',
+                       'auto_game_unified/tests/test_navigation.py',
+                       'auto_game_unified/tests/test_knights_donation.py')
+          New-Item -ItemType Directory -Path perf | Out-Null
+          foreach ($mode in @('off','verify','reuse')) {
+            $env:EPIC7_HOTSPOT_SCOPE = if ($mode -eq 'off') { '0' } else { '1' }
+            $env:EPIC7_RELEASE_PERF = $mode
+            $env:EPIC7_PYTEST_METRICS = "$pwd/perf/$mode-metrics.json"
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            python -m pytest -q -s -p auto_game_unified.tests.literal_reuse_screen -p auto_game_unified.tests.strict_reuse_screen --literal-reuse=$mode --strict-reuse=$mode --junitxml="perf/$mode.xml" @targets 2>&1 | Tee-Object "perf/$mode.log"
+            $code = $LASTEXITCODE
+            $watch.Stop()
+            Write-Output "[hotspot-expansion] $mode $($watch.Elapsed.TotalSeconds) s exit=$code"
+            if ($code -ne 0) { exit $code }
+            if ($mode -eq 'verify') {
+              foreach ($marker in @('[release-perf-keys]','[literal-reuse]','[strict-reuse]')) {
+                $line = Select-String -Path perf/verify.log -SimpleMatch $marker | Select-Object -Last 1
+                if (-not $line) { throw "Missing metrics $marker" }
+                $stats = $line.Line.Substring($line.Line.IndexOf($marker) + $marker.Length).Trim() | ConvertFrom-Json
+                $hits = if ($marker -eq '[release-perf-keys]') { $stats.known } else { $stats.hits }
+                if ($hits -le 0 -or $hits -ne $stats.verified) { throw "Incomplete verification $marker" }
+              }
+            }
+            [xml]$base = Get-Content perf/off.xml -Raw
+            [xml]$cur = Get-Content "perf/$mode.xml" -Raw
+            $left = @($base.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+            $right = @($cur.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+            if (Compare-Object $left $right) { throw 'Node outcomes differ' }
+            Get-Content "perf/$mode-metrics.json"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hotspot-expansion
+          path: perf/
+          if-no-files-found: ignore
+          retention-days: 14
+

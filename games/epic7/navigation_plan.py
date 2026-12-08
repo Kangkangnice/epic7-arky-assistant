@@ -1,34 +1,10 @@
-"""导航链的**声明式计划**：把「大厅 → 路线入口」这段路写成数据。
+"""声明式导航计划与接力数据契约。
 
-## 为什么要有它（2026-09-30）
-
-``Epic7Navigator.navigate()`` 以前是一张 ``if mode == "story" / elif mode == "arena" / ...``
-的分派链（约 250 行）：每加一条路线都要回去改那个共享方法，而 ``main.py`` 那条
-「不要在共享模块里写具名路线分支」的规矩，早就用 ``ModeSpec`` 的两个钩子清干净了
-—— 只剩它还留着。
-
-现在每条路线在自己模块里声明一份 ``NavigationPlan``（挂在 ``ModeSpec.navigation_plan``），
-``navigate()`` 退化成执行器：**新增路线不用再碰 ``navigation.py``**。
-
-## 这个模块只能是纯数据
-
-它 import 任何本项目模块都会把 ``navigation`` / ``modes`` 卷进来成环
-（``navigation`` 已经 import 了 ``modes`` 与 7 个路线模块，而路线模块 import 本模块）。
-所以这里只放 dataclass，**不要** import 路线、``modes`` 或 ``navigation``。
-
-## 字段怎么理解
-
-一个 ``NavigationStep`` 就是原来的一次 ``_transition(source, targets, anchor, label)`` 调用。
-执行器从第一步开始往下走，每一步：
-
-- 若这一步的某个 ``targets`` 正好等于 ``already_at``（人停在半路）⇒ **跳过它以及它前面的所有步**，
-  从下一步接着走，而且当前的画面帧直接沿用调用方给的那一帧；
-- 若这一步声明了 ``skip_if_observed``，且当前画面已被 ``observe()`` 认成其中某个页名 ⇒ 跳过本步
-  （目前只有远征的「已在赛季菜单」需要这条）；
-- 否则执行 ``_transition``，并把返回的新画面当作下一步的来源帧。
-
-⚠️ **顺序即优先级**：``already_at`` 命中哪一步就是「人停在哪一级」，所以多目标步骤的
-``targets`` 要按「由浅到深」写。
+本模块仅定义数据结构，不导入游戏路线、modes 或 navigation，避免循环依赖。
+每条需导航的路线通过 ModeSpec.navigation_plan 提供计划。
+NavigationStep 声明来源、目标、锚点与日志动作；already_at 命中目标时跳过该步及此前步骤，
+skip_if_observed 命中当前页面时跳过本步，否则由执行器完成转场并传递新画面。
+接力目标顺序由浅至深，允许接力的页面以显式白名单为准。
 """
 
 from __future__ import annotations
@@ -63,20 +39,12 @@ class NavigationStep:
     # —— 适用于「按钮上带会动的元素、模板裁不干净」的目标（社区路线的
     # 「前往活动页」按钮：上面有一颗来回滑动的光球，跨天从满分掉到 0.73，
     # 模板定位必然抛「缺少导航锚点」，连点都没点就整条路线进不去）。
-    # 为什么敢用固定坐标：**来源页身份仍由本步的 ``targets`` 验收把关**（点空了
-    # 目标页不出现 ⇒ 按额度重试 ⇒ 失败留诊断），页面身份这一道「眼睛」没有少。
+    # 固定落点不替代来源页和目标页验收；未确认目标页时按转场预算处理。
     fixed_point: tuple[int, int] | None = None
     # ⚠️ 可选：**重试前先滚一屏**的动作名（``Epic7Navigator`` 上必须有一个同名的
     # ``_scroll_<名字>`` 方法）。给「目标会被挤到视野外」的步骤用。
     #
-    # 为什么需要它（用户 2026-10-08）：活动页**记得上次点了哪个活动** ⇒ 再进来
-    # 还停在那一个；上次点的活动排在「更多精彩活动」下面时，那一行就被挤到屏幕外，
-    # 于是「找不到锚点」⇒ 抛错，整条路线进不去。执行器在**每次重试之前**调它
-    # 滚一屏，滚完重新定位 —— 找着了就正常点。
-    #
-    # 为什么放到 ``NavigationStep`` 上而不是写进 ``_transition``：
-    # ``_transition`` 是**所有路线共用**的，不能认识「活动页左列」这种东西；
-    # 这里只声明「重试前先滚动一下」，怎么滚由导航器自己的具名方法实现。
+    # 活动入口可能因列表滚动处于可视区域之外；由具名滚动方法执行，滚动后重新定位。
     scroll_before_retry: str | None = None
 
 
@@ -92,8 +60,7 @@ class NavigationPlan:
     resume_entries: frozenset[str] = frozenset()
     # 「导航完成」日志的 ``前提=`` 半句；空串表示不打（走通用的一行）。
     ready_note: str = ""
-    # 接力日志的 ``模式=``。默认「导航」；竞技场 / 骑士团捐赠 / 圣域收菜用各自的中文名
-    # （沿用 2026-09 之前逐字写死的那几行，日志口径不变）。
+    # 接力日志的模式字段默认「导航」，可由路线指定显示名称。
     resume_log_mode: str = "导航"
     resume_action: str = ""
     # 停在链条中间（不是末端）时的 ``动作=``；留空表示与 resume_action 相同。
@@ -119,8 +86,7 @@ class NavigationPlan:
                 )
         unknown = sorted(self.resume_entries - chain_pages)
         if unknown:
-            # 「白名单里有、链条上没有」= 声明可以从那一页接力，而导航压根到不了那里
-            # —— ``_RESUME_ENTRY_PAGES`` 的注释从 2026-09 就写着这条规矩，现在由它兜住。
+            # 接力白名单必须是导航目标页面的子集。
             raise ValueError(
                 f"路线 {self.mode} 的接力白名单里有链条之外的页面 {unknown}；"
                 f"导航链只到得了 {sorted(chain_pages)}"

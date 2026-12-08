@@ -189,7 +189,7 @@ auto_game_unified/
 ## 全局弹窗守卫
 
 `global_popups.py` 的 `Epic7GlobalPopupGuard` 在各模式轮询间隙统一处理全局弹窗，一次安装全模式共享。
-现行类别和优先级以 `_find_popup()` 的分支为准，PC 专属补充由 `install_pc_only_popups()` 安装。
+现行类别和优先级以 `_find_popup()` 的分支为准；解锁缘分扩展由 `install_pc_only_popups()` 安装，现行双端共用，函数名保留兼容。
 守卫仅处理横屏画面，竖屏社区由独立判页逻辑处理。
 
 下表为常见类型示例，普通弹窗点击预算为 4 次：
@@ -203,7 +203,7 @@ auto_game_unified/
 
 新增全局弹窗时优先扩展守卫处理链，不在单个模式内加本地分支。
 
-### 队尾「未知弹窗」（2026-11-30）
+### 队尾「未知弹窗」
 
 匹配链的最后一档：仅当 `Runtime.unknown_popup_allowed` 为真、所有已登记类别均未命中时，才允许匹配通用「点击关闭」判据，类别为 `unknown_popup`。默认关闭，须由路线显式授权；通用文字不能排除路线业务奖励层。
 

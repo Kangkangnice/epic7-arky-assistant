@@ -185,7 +185,7 @@ class RunProgress:
                 # 已发出不可逆输入但没拿到回执 / 收尾未稳定：待确认优先于完成与早停。
                 status = AWAITING_CONFIRMATION
             elif mark == "✓":
-                # 新版自然终点写纯 ✓；旧汇总的「✓(无剩余内容)」按同一档读入。
+                # 纯 ✓ 为成功；兼容既有汇总的 ✓(无剩余内容)，映射为资源耗尽。
                 status = {
                     "": SUCCESS,
                     "(无剩余内容)": RESOURCE_EXHAUSTED,
@@ -193,7 +193,7 @@ class RunProgress:
             elif mark == "✗":
                 status = FAILURE
             elif detail.startswith(("(未完成)", "(无剩余内容)", "(资源耗尽)")):
-                # 新格式右边可能还带限制原因：[挑战券不足]；旧格式是纯括号。
+                # 资源限制状态允许附加方括号原因。
                 status = RESOURCE_EXHAUSTED
             else:
                 status = STOPPED if detail == "(已停止)" else SKIPPED

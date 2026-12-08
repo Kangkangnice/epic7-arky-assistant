@@ -1,10 +1,7 @@
-"""路线可选项：一处声明，界面、存档与执行共用。
+"""路线选项由界面、会话存档与运行参数共同使用。
 
-2026-11-14 起，竞技场为首个试点。``key`` 同时是运行参数名；``default`` 一律等于
-本功能上线前的行为，旧会话存档缺字段时按默认补齐，不改变任何既有路线的结果。
-
-只声明「玩家在不同时期会给出不同答案」的选择。游戏自身写死的规则（友情点旗帜
-每日一次、竞技场每日 30 次付费刷新上限、资源单价）只写进 ``note``，不做成选项。
+key 为执行参数名，缺字段按 default 清洗。固定业务规则或资源单价由业务层定义，
+不作为用户可调参数；说明写在 note。
 """
 
 from __future__ import annotations
@@ -64,8 +61,7 @@ _STAMINA_OPTIONS = (
 
 ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     "arena": (
-        # 2026-11-28 确认稿：十项设置按「基础 / 玩家对战偏好 / 资源」三段展示。
-        # 键、默认值、值域一律未改；资源四项在 NPC 对战下仍然保留。
+        # 按基础、玩家对战偏好、资源分组；NPC 对战仍保留资源选项。
         RouteOption(
             key="weekly_reward",
             label="周结算奖励",
@@ -182,9 +178,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             group="资源设置",
         ),
     ),
-    # 2026-11-22 用户拍板：删掉「无后续关卡时重复同一关」这个选项。
-    # 主线正常推图是一关接一关往下走，重复刷同一关只对刷素材有意义，
-    # 那类需求后续从别的入口开（与狗粮路线更接近），不在主线设置里给。
+    # 主线向后推进，重复同一副本由 repeat 路线负责。
     "story": _STAMINA_OPTIONS,
     "story_star": _STAMINA_OPTIONS,
     "repeat": _STAMINA_OPTIONS,
@@ -257,7 +251,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
     ),
-    # 2026-11-17：装备制作。一次运行只做一个「讨伐 × 部位」组合。
+    # 装备制作每次只执行一个讨伐类型与部位组合。
     "craft_equipment": (
         RouteOption(
             key="hunt",

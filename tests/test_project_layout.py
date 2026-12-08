@@ -6,6 +6,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProjectLayoutTests(unittest.TestCase):
+    def test_desktop_icons_have_only_the_current_qt_source(self):
+        self.assertFalse((ROOT / "desktop" / "icons").exists())
+        self.assertTrue((ROOT / "desktop_qt" / "assets" / "icons").is_dir())
+
+
     def test_epic7_global_fixture_set_exists(self):
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_global"
         self.assertEqual(

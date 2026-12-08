@@ -2844,3 +2844,42 @@ def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
     with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="已提交一次"):
         runtime.capture()
     assert len(clicks) == 1, clicks
+
+
+
+@pytest.mark.parametrize(
+    ("results", "expected", "call_count"),
+    [
+        ([None], None, 1),
+        ([popups_module.Match((10, 20), 0.91), None], None, 2),
+        ([popups_module.Match((10, 20), 0.91), popups_module.Match((50, 60), 0.97, 1.1)],
+         popups_module.Match((50, 60), 0.91), 2),
+        ([popups_module.Match((10, 20), 0.97), popups_module.Match((50, 60), 0.91)],
+         popups_module.Match((50, 60), 0.91), 2),
+    ],
+)
+def test_shared_title_and_close_requires_both_anchors_in_order(monkeypatch, results, expected, call_count):
+    screen = np.zeros((4, 5, 3), dtype=np.uint8)
+    title = np.ones((1, 1, 3), dtype=np.uint8)
+    close = np.zeros((1, 1, 3), dtype=np.uint8)
+    title_region = (0, 0, 2, 2)
+    close_region = (2, 2, 2, 2)
+    calls = []
+    pending = iter(results)
+
+    def locate(frame, template, threshold, *, region, reference_size):
+        calls.append((frame, template, threshold, region, reference_size))
+        return next(pending)
+
+    monkeypatch.setattr(popups_module, "_locate_text", locate)
+    actual = popups_module._match_title_and_close(
+        screen, title, close, title_region, close_region,
+        title_threshold=0.89, close_threshold=0.84,
+    )
+    assert actual == expected
+    assert len(calls) == call_count
+    assert calls[0][0] is screen and calls[0][1] is title
+    assert calls[0][2:] == (0.89, title_region, popups_module._REFERENCE_SIZE)
+    if call_count == 2:
+        assert calls[1][0] is screen and calls[1][1] is close
+        assert calls[1][2:] == (0.84, close_region, popups_module._REFERENCE_SIZE)

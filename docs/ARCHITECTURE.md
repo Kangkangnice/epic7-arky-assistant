@@ -77,6 +77,20 @@ auto_game_unified/
 └─ main.py                  # 通用 CLI、Runtime 和导航器组装
 ```
 
+## 技术栈与运行边界
+
+| 层级 | 现行实现与权威配置 |
+| --- | --- |
+| 运行平台 | Windows x64；PC 客户端与安卓模拟器共用 Python 业务层。尚无原生安卓执行端。 |
+| 图形界面 | PySide6 / PySide6-Fluent-Widgets，入口 `desktop_qt/`；控制器和 Worker 位于 `desktop/`。 |
+| 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，业务文字解释由路线提供。Unicode 路径统一使用 `core/image_io.py`。 |
+| 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 生产抓帧采用 GDI BitBlt/DIBSection，按授权通道输入。WGC 是独立实验探针，不进入生产抓帧。 |
+| 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发测试及视觉 CI 使用 Python 3.11。 |
+| 发行构建 | [requirements-build.txt](../requirements-build.txt) 引入 PyInstaller；[打包 CI](../.github/workflows/package-smoke.yml) 固定 Python 3.13.14，以 ZIP 解包后的真实 EXE 验收。 |
+| 静态检查 | [pyproject.toml](../pyproject.toml) 定义 Python 3.11 检查基线、Ruff 规则与 mypy 的有限覆盖范围；不能将局部类型检查称为全仓类型检查。 |
+
+依赖声明含版本范围和间接依赖，实际安装版本以当前构建环境及 `pip freeze` 证据为准，不等同于完整锁文件。可选探针依赖不自动纳入发行环境。变更依赖、平台接口或构建解释器须同步复核[贡献指南](../CONTRIBUTING.md)、[发布手册](howto/release.md)与对应工作流。
+
 ## 分层边界
 
 一次操作的数据流为：
@@ -228,7 +242,7 @@ auto_game_unified/
 
 ## 日志规范
 
-所有日志使用中文键值对格式，从日志可直接判断当前模式和进程阶段：
+业务过程日志使用中文键值对格式；每日进度、汇总及结果明细使用独立固定前缀。
 
 ```text
 模式=重复刷图 轮次=1/2 页面=结算 动作=confirm_results 尝试=1/2
@@ -241,6 +255,18 @@ auto_game_unified/
 - 新增日志必须遵循同一格式，保证 grep 单个键（如 `模式=`）即可过滤整条链路。
 
 改变页面或业务状态的日志还应区分“动作候选、执行点击、等待确认、转场确认、业务成功”。目标证据出现前不得输出业务成功；具体字段见 [页面转场契约](TRANSITION_CONTRACTS.md)。
+
+### 日志消费者契约
+
+| 生产位置 | 固定格式 | 消费位置 |
+| --- | --- | --- |
+| `DailyOutcome.progress_line()` | `每日任务进度：<mode> <status>`；交易回执待确认使用 `purchase_pending`，收尾待确认使用 `awaiting_confirmation` | `desktop/run_progress.py::RunProgress.note_line` |
+| `main._print_run_report()` / `DailyReport` | `每日任务汇总：`；路线名、✓/✗/—、括号状态、方括号原因、`[收尾待确认]`、` / ` 与 ` ｜ 已中止：` | 桌面进度及会话结算 |
+| `main._print_run_report()` / `DailyReport.result_lines()` | `每日任务结果：`；名称、状态、轮次、业务文字、用时与原因按 ` · ` 分隔 | `extract_run_result`、`parse_result_details`、Worker 与界面结果卡 |
+| 导航点击验收 | `点击验收=无效`、`动作=`、`页面=` 与行首日期 | `tools/report_click_failures.py` |
+| 正常路线收尾 | `收尾=已回到首页`；验收时另核对实际完成量，`已完成=0` 不得申报正数实得 | `tools/check_route_acceptance.py` |
+
+上述字段及分隔符是解析契约，不是可自由替换的文案。修改前须复核生产者、消费者及测试。兼容已有存档和日志的解析词保留，未知结果不得回落成成功。参考 `tests/test_run_progress.py`、`tests/test_daily_tasks.py`、`tests/test_route_acceptance.py`。
 
 ## 远征特殊流程
 

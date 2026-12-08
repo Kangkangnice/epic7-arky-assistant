@@ -21,9 +21,7 @@ import sys
 from pathlib import Path
 
 # 源码直接跑 ``python packaging/entry.py`` 时，工作区还没进 sys.path。
-# parents[2] 才是工作区（entry.py -> packaging -> auto_game_unified -> 工作区）；
-# 早期写成 parents[1] 塞进去的是包目录，直跑自检会报
-# 「No module named 'auto_game_unified'」，打包后 frozen 分支不走所以一直没暴露。
+# parents[2] 为包目录的父目录，确保 auto_game_unified 可导入；冻结版不执行此分支。
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -34,8 +32,7 @@ def probe_image_io(data_dir: Path, template_root: Path) -> str:
     ⚠️ 为什么自检必须真的碰图片：用户目录常带中文（``%LOCALAPPDATA%`` 在中文
     用户名下就是 ``C:/Users/张三/AppData/Local``），而 Windows 版 OpenCV 的
     ``imread``/``imwrite`` 按 ANSI 窄字符路径打开文件，只返回 None/False、不抛错。
-    只写一个文本文件的自检对这条完全无感 —— 2026-12-06 的线上现象正是
-    「安装目录中文已修好、中文用户目录下诊断截图仍保存失败」。
+    文本报告可写不代表图片 I/O 可用，必须验证生产读写通道。
 
     写走 ``Runtime.save_current_frame``（诊断图的生产通道），读走
     ``matcher.load_template``（模板/帧的生产通道），并逐元素比对像素。
@@ -57,8 +54,7 @@ def probe_image_io(data_dir: Path, template_root: Path) -> str:
         read_back = load_template(str(written))
         if read_back.shape != frame.shape or not np.array_equal(read_back, frame):
             raise ValueError(f"回读像素与写入不一致：{read_back.shape} vs {frame.shape}")
-        # 安装目录里本来就有中文文件名素材（英雄头像），顺带证一遍「中文文件名也能
-        # 读」—— 中文用户名的机器上，安装路径本身也带中文。
+        # 额外读取一张路径含非 ASCII 字符的实际素材，验证安装资源的 Unicode 路径。
         chinese_named = None
         if template_root.is_dir():
             chinese_named = next(
@@ -150,14 +146,11 @@ def _self_check() -> int:
     paused = 0
     not_released = 0
     for route in ROUTES:
-        # 明确暂停的路线不参与检查：它们被界面置灰、不会进任何计划，缺图是
-        # **已知状态**而不是产物缺陷（2026-11-30 复验结论）。跳过而不是记失败，
-        # 否则「暂停路线只有 PC 素材」会把自检永久钉红，真正的缺图反而没人看。
+        # 暂停路线不进入执行计划，不纳入发布范围的模板加载检查。
         if route.mode in PAUSED_ROUTES:
             paused += 1
             continue
-        # 两个后端都要能装配模板；PC 专属路线本来就只有 PC 素材，模拟器下不查，
-        # 否则会把「设计上就跑不了」误报成产物缺图。
+        # 仅检查路线声明允许的后端组合，PC 专属路线不检查模拟器。
         backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
         for backend in backends:
             # PC 没放行的路线同理：界面会拦住、命令行也不该这么跑，
@@ -179,12 +172,8 @@ def _self_check() -> int:
         detail += f"（跳过 {not_released} 条 PC 未放行路线）"
     record(not broken, "路线模板加载", detail if not broken else "；".join(broken))
 
-    # ⚠️ 必须真的把引擎建起来，不能只查 import / 文件存在：
-    # RapidOCR 的 config.yaml 与模型是 PyInstaller 不会自动收的包数据（没有 hook），
-    # 0.1.1 就是这样出了厂 —— 模块收进去了、数据没进去，于是**所有 OCR 路线**
-    # （刷书签、支线倒计时、竞技场积分、账号信息）一进入就
-    # ``FileExistsError: ...rapidocr_onnxruntime\config.yaml does not exist!``。
-    # 构造期就会读 config.yaml、按它加载模型，正好把「缺数据 / onnxruntime 坏了」一起验掉。
+    # 自检必须实例化真实 OCR 引擎，验证 config.yaml、模型与 ONNX Runtime 均可加载；
+    # import 成功或文件存在不足以证明 OCR 可用。
     try:
         from auto_game_unified.core.vision_ocr import verify_ocr_installation
 

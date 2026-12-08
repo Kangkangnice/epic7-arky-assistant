@@ -19,8 +19,8 @@
   阈 0.95 且领先第二名 0.05 视为「同一张图已在库里」，默认拒绝写入 ——
   那是别名或错位，不是新英雄。
 - 中文名与英文名任一重复一律拒绝，除非 ``--force``。
-- 头像文件已存在时同样拒绝覆盖，除非 ``--force``；旧图不会自动进 ``_obsolete/``，
-  需要保留就先手动移过去。
+- 头像文件已存在时同样拒绝覆盖，除非 ``--force``；旧图通过 Git 恢复，
+  不在生产图鉴目录另存备份。
 """
 
 from __future__ import annotations
@@ -292,7 +292,7 @@ def main() -> int:
         print(f"头像沿用现有文件：{target}")
     else:
         if target.exists() and not args.force:
-            print(f"头像已存在：{target}；确认要覆盖请加 --force（旧图先移入 _obsolete/）")
+            print(f"头像已存在：{target}；确认要覆盖请加 --force（旧图由 Git 保留）")
             return 1
         raw = b""
         origin = ""

@@ -63,10 +63,10 @@ flowchart TD
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- 导航由活动页进入 H5，横竖屏切换仅在方向切换时轮询，底层 Runtime 的四个输入/取图通道切换而上层共用；仅在支持的模拟器入口装配，接力和平台状态见 STATUS。
+- 导航由活动页进入 H5，竖屏锁定后不再探测方向，横屏状态仍须核对实际方向，待定状态按真实方向切换；底层 Runtime 的四个输入/取图通道由同一开关分派。仅在支持的模拟器入口装配，接力和平台状态见 STATUS。
 - 叠层按 LAYER_ORDER 先判网络、成功、订单、分享和空列表等覆盖层再判底页；首页与商品详情栈根使用已知覆盖层的否证兜底。订单和成功提示靠专有正文，不能用共享按钮。
-- 进度和限购按归一化字形读数，未知不猜，缺判据字模报错；余额仅辅助诊断。商品详情打开失败限定5次，成功后清零。
-- 兑换提交只一次；成功提示等待上限90秒，同商品限购更新等待上限30秒。提交后冻结其他输入，禁止普通重试重发。初见灰色确认键属正常无法兑换，先退出到横屏再报告资源类结束。
+- 任务进度以已完成按钮验收，商品限购按归一化字形读数；未知不猜，缺必需字模报错。不读取积分余额作兑换决策。商品详情打开失败限定5次，成功后清零。
+- 兑换提交只一次；成功提示等待上限90秒，同商品限购更新等待上限30秒。提交后冻结其他输入，禁止普通重试重发。提交前未定位到可用确认键则按无法兑换退场，先确认横屏再报告资源类结束；这不等于实际积分余额已被读取。
 - 竖屏取图使用 adb exec-out screencap -p，不用设备文件加 adb pull；同一诊断帧重复先核实取图。滑动从左边空白起，图标只判存在，正文动态定位。图片查看器/H5网络异常/WebView错误分别用返回、刷新、关闭处理。未知页只作有界返回，不盲点。
 - CLOSING 阶段仅看方向，横屏确认后才能产生结束结论；动作和结论不得同帧。
 
@@ -82,17 +82,13 @@ flowchart TD
 <a id="已知缺口"></a>
 ### 验收证据
 
-国服模拟器正常批次已覆盖签到、浏览/分享、四笔兑换及横屏大厅；实际积分差额、目标候选版本、半途接力及历史回执漂移对应实机帧仍待核。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+国服模拟器已有正常批次覆盖签到、浏览/分享、四笔兑换及横屏大厅。四笔回执按记录单价合计140积分，不等于余额实测差额；实际积分差额、游戏与模拟器版本、候选工件及半途接力仍待核。验收状态见 [STATUS](../STATUS.md)，缺口见 [TODO](../TODO.md)。
 
-已记录的 2026-11-27 模拟器桌面每日批次（08:27:44–08:31:51 社区段）：`runtime_logs/epic7_community.log` 第 22848–22855 行签到、第 22869–22974 行浏览与分享、第 22978–23065 行四笔兑换、第 23066–23079 行退回横屏大厅；`runtime_logs/epic7_daily_probe.log` 第 2758 行记录下一任务大厅接手。四笔回执按记录单价合计 140 积分，尚非余额实测差额。以上是已入库摘要的原始日志定位，发行提交与客户端版本尚未绑定。
-
-原始验收记录保管线索见 [Git 版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)，不在现行文档重复保留过程。
+原始日志定位及验收摘要见 [Git 版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)。
 
 ### 源码与回归
 
 [core/portrait.py](../../core/portrait.py) · [desktop/catalog.py](../../desktop/catalog.py) · [games/epic7/activity_column.py](../../games/epic7/activity_column.py) · [games/epic7/community.py](../../games/epic7/community.py) · [games/epic7/community_numbers.py](../../games/epic7/community_numbers.py) · [games/epic7/community_pages.py](../../games/epic7/community_pages.py) · [games/epic7/daily_tasks.py](../../games/epic7/daily_tasks.py) · [games/epic7/finish_home.py](../../games/epic7/finish_home.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [games/epic7/navigation_plan.py](../../games/epic7/navigation_plan.py) · [games/epic7/runner_base.py](../../games/epic7/runner_base.py) · [tests/test_community.py](../../tests/test_community.py) · [tests/test_community_numbers.py](../../tests/test_community_numbers.py) · [tests/test_community_pages.py](../../tests/test_community_pages.py) · [tests/test_community_redeem_receipt.py](../../tests/test_community_redeem_receipt.py)
 
-- [games/epic7/community.py](../../games/epic7/community.py#L1769-L2084)
-- [games/epic7/community.py](../../games/epic7/community.py#L2092-L2229)
-- [games/epic7/community.py](../../games/epic7/community.py#L2758-L2946)
+源码定位以 `_on_tasks`、`_on_exchange_center`、`_register_swipe_emission`、`ChannelSwitch.use_portrait`、`_hold_until_receipt` 等符号为准。
 

@@ -186,10 +186,9 @@ def read_support_limit_used(
     region: tuple[int, int, int, int] = SUPPORT_LIMIT_REGION,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
 ) -> Optional[int]:
-    """读右上角「今日支援上限」的**已用点数 N**（``N/200`` 里的 N）。
+    """读取右上角已用支援点数 N（N/200）；读数无效返回 None。
 
-    认不出（被弹窗盖住、淡入、分辨率不符）返回 ``None`` —— 调用方必须据此
-    **跳过整个支援环节**（2026-12-07 拍板，不再退回「照旧点」）。
+    调用方遇到 None 必须跳过支援环节。
     """
     if screen.ndim != 3 or screen.shape[2] != 3:
         return None
@@ -691,10 +690,9 @@ class KnightsDonationStateMachine:
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
-        """读这一行的「持有：N」与按钮「支援 M 个」（读不出时两侧是 None）。
+        """双端共用 OCR 读取同行持有量和需求；无法读取返回 None。
 
-        2026-12-07 起模拟器与 PC 统一走 OCR；旧字模不再参与决策，
-        模板里的 ``digit_glyphs`` 仍加载只是为历史回归留证。
+        digit_glyphs 仅供回归，不参与主流程决策。
         """
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 
@@ -997,30 +995,11 @@ class KnightsDonationRunner(ModeRunnerBase):
         )
 
     def _on_action_exhausted(self, action: KnightsDonationAction, screen) -> bool:
-        """点 4 次都推不动：**支援这一节与别的动作处理不同**。
+        """动作耗尽后的处理：支援环节关闭，其他动作保存诊断并收尾。
 
-        ⚠️ 原注释写着「支撑到上限时列表里的绿按钮会自己变灰（同一玩家一天只能支援
-        一次），所以绿色按钮一直点不动 = 真的出了问题」—— 这条假设 **2026-09-25 晚
-        被实跑证伪**：那时右上角「今日支援上限 200/200」已经满了，而列表里的绿按钮
-        **照样是绿的**、点下去什么都不发生（游戏连提示都不弹）。
-        旧行为是返回 True 就地收尾 ⇒ **整条路线提前结束**，后面的「每周任务」领奖
-        跟着一起丢掉。
-
-        所以 ``support-one`` 推不动时：置上「支援这一节收工」，返回 False 交给
-        ``run()`` 去给一次「换个办法」的机会 —— 主循环**原地**重新决策一次，
-        状态机在资源支援页看到那个标志就把流程推进到「每周任务」。
-        代价为零（不用再回大厅重新导航那二十几秒），
-        换回的是「这一天的每周任务照做」。
-
-        ⚠️ 2026-09-26 更正：这段注释原来写的是「返回 False 放行走**恢复导航**
-        （回大厅重新导航再回来）」。用户当天拍板「回家就是结束，不可能再回到
-        这个任务」⇒ ``runner_base`` 那条「回大厅重新导航然后接着跑」整段删掉，
-        改成**原地**让路线重新决策一次。这条路线要的语义没变，只是少绕一趟大厅。
-
-        ⚠️ 「换个办法」**只给一次**（``runner_base._self_heal_used``）：重新决策
-        如果还是 ``support-one`` 本身，主循环立刻收手，**不会**再多点 4 次。
-
-        其它动作推不动 ⇒ 维持原样（优雅收尾）：那才是真的出了问题。
+        support-one 耗尽时返回 False，允许基类原地重新决策一次；
+        无待确认事务时转每周任务，不返回大厅重新进入。
+        若仍是同一动作，基类 _self_heal_used 禁止再次耗尽重试额度。
         """
         if action.name == "support-one":
             self.machine.support_closed = True

@@ -274,7 +274,7 @@ def test_bookmark_note_adds_initial_and_refreshed_purchases():
         initial_mystic=1, paid_mystic=1,
     )
 
-    # 2026-11-16 用户要求：三类数量要齐（补上友情），并带刷新次数与钻石花费。
+    # 汇总包括三类商品数量、刷新次数和天空石花费。
     assert stats.bookmark_note() == "购入 5 件（誓约 3 / 神秘 2 / 友情 0）｜刷新 0 次 · 钻石 0"
 
 
@@ -285,7 +285,7 @@ def test_bookmark_note_when_nothing_was_bought():
 
 
 def test_bookmark_note_reports_skystone_but_never_gold():
-    """结算报收获 + 钻石花费（2026-11-16 用户要求），金币仍留在过程日志里。"""
+    """结算显示收获与天空石花费，金币保留在过程日志。"""
     stats = ShopRunStats(
         target_refreshes=3,
         initial_covenant=1,
@@ -1239,11 +1239,7 @@ def test_friendship_total_counts_the_initial_batch_as_well():
 
 
 def test_friendship_purchases_stop_at_the_per_run_limit():
-    """用户 2026-11-01：友情点数出现太频繁、目前不缺，一轮最多买 10 个。
-
-    同一屏反复出现友情点数：前 10 次买、第 11 次跳过；跳过之后别的目标（誓约）
-    照买，整轮还能正常收尾 —— 上限只针对友情点数，不许把路线判死。
-    """
+    """友情点数每轮至多买10个；达到上限后仍购买其他授权商品并正常收尾。"""
 
     machine = ShopRefreshStateMachine(0)
     clock = _Clock()
@@ -1296,11 +1292,7 @@ def test_friendship_purchases_stop_at_the_per_run_limit():
 
 
 def test_the_friendship_limit_is_ten():
-    """用户 2026-11-01 的口径：一轮最多买 10 个友情点数。
-
-    常量是「改一个数字就生效」的那一处 —— 这条用例把那个数字钉住，
-    免得有人顺手把它调大又不当回事。
-    """
+    """固定每轮友情点数购买上限为10。"""
 
     assert FRIENDSHIP_PURCHASE_LIMIT == 10
 

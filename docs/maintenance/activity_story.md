@@ -72,6 +72,4 @@ flowchart TD
 
 [games/epic7/activity_story.py](../../games/epic7/activity_story.py) · [tests/test_epic7_activity_story.py](../../tests/test_epic7_activity_story.py)
 
-- [games/epic7/activity_story.py](../../games/epic7/activity_story.py#L465-L540)
-- [games/epic7/activity_story.py](../../games/epic7/activity_story.py#L569-L669)
 

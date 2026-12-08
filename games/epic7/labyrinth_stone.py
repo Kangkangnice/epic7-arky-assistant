@@ -1,97 +1,18 @@
-"""迷宫强化石（``labyrinth_stone``）路线：每天一次的迷宫强化石采购。
+"""迷宫商人采购：进入指定区域、到达流浪商人、按授权商品逐行购买后安全退出。
 
-## 这一轮要走的完整链路
+- 开局确认 1 区域选中；进场与真实战斗分别识别（morale_smiley / battle_turn_bar）。
+- 地图按出口及邻近松鼠、宝箱布局定位；出口搜索及西行有明确次数上限。
+- 走路、过场与控件淡入时等待；明确遇战或寻路失败才走失败退出，保留真实原因。
+- 强化石须同一行类别、石字及购买按钮白字；友情点数和书签须图标、品名及授权一致。
+- 确认窗复核商品、货币、价格和配额后仅提交一次，连续两帧同行扣减证据才入账。
+- 商店下滑只发手势；确认位移、次数和页底分别记账。达到扫描上限却未确认页底时保留现场。
+- 确认巡检完成才正常退出；回执未明、识别冲突不得当作成功或重复购买。
+- 已进入迷宫与退出后的同一详情页由 entered 进度标记区分。
 
-```
-大厅 → 战斗菜单（一般页）→ 迷宫卡片 → 迷宫列表「混乱的提雷尔城」→ 迷宫详情页
-  ├ 确保区域列表选中的是 **1 区域**（不是就切过去）
-  └ 「选择队伍」→ 准备战斗页 → 「战斗开始」
-进迷宫 → 开场剧情（可跳过）→ 十字路口房间
-  ├ 开地图 → 把视野拖到左上 → 找「左下蓝松鼠 / 右下宝箱」那个出口 pin → 传送（3 士气）
-  ├ 落地房 → 点左下 **W** 徽记赶路（最多 3 次）→ 流浪商人（蓝松鼠）的房间
-  └ 点**蓝松鼠本体** → 商店 → 买强化石，以及友情点数 / 圣约书签 / 神秘书签（买完那行变灰）
-收工 → 商店返回箭头 → 暂停菜单 → 放弃战斗 → 确认「结束」
-  → 落回迷宫详情页 → 右上角蓝色菜单 → 酒馆 → 大厅
-```
-
-## 什么时候才能「放弃」（2026-09-25 真机翻车后立的规矩）
-
-进迷宫有**两段走路**：进场走到第一个十字路口、传送落地后往西走到流浪商人。走路期间
-画面一直在变，控件还在淡入 —— 翻车那次就是在第一段走路的第 0.3 秒放弃的。
-
-**「还没到」和「做不成」是两件事，判据必须分开**（用户原话）：
-
-> 我们正常人为什么放弃？至少得先到流浪商人那边，进商店，发现里面的强化石都卖光了，
-> 才收工。**跟那个菱形有什么关系？**
-
-于是：
-
-| 情形 | 属于 | 处理 |
-| --- | --- | --- |
-| 走路 / 过场 / 控件淡入期间认不出锚点 | **还没到** | 抛 ``UnrecognizedScreen`` **等**，绝不放弃 |
-| 商店确认没有可买的强化石了 | **做成了**（唯一正当收工） | 正常放弃回家，算完成 |
-| 地图拖 3 次仍找不到出口 / 往西走 3 间房还没到商人 | **做不成**（有界重试走完） | 放弃回家，**记真实原因**，Runner 报错（退出码 1） |
-
-⚠️ **「没看见某个东西」永远不能当放弃的理由** —— 那等于闭着眼睛按不可逆按钮。
-放弃只能由**看见了的事实**（商店卖光）或**有界重试真的走完了**触发。
-迷宫不消耗门票（用户 2026-09-25 确认），所以「白跑一趟」的代价只是时间。
-
-⚠️ 整条链走完人已经回到**大厅**，所以 main 注入的「收尾回首页」是空转 ——
-这是刻意的：中途停在迷宫里时 ``return_home`` 只会反复按 ESC 在暂停菜单上进退。
-
-## 六条决定了写法的实测事实
-
-细节与实测数据都在 ``games/epic7/evidence/labyrinth_stone.py`` 的 docstring 里，这里只留结论：
-
-1. **迷宫房间会被 ``battle_scene_visible`` 误报成战斗中**，所以本路线
-   ``_BATTLE_ENTRY_ACTION = None``：我们只是「进了迷宫」，不存在已承诺战斗。
-   房间与真战斗靠 ``morale_smiley`` / ``battle_turn_bar`` 分开。
-2. **迷宫详情页会来两次**（进场前 / 放弃后），画面上一模一样、下一步却完全不同
-   ⇒ 用 ``entered`` 这个跨帧进度标记区分。它是唯一一个画面里看不出来的状态。
-3. **区域列表选中的是哪一区，只能靠「选中框和 1 区域标签的纵向落差」读**：
-   实测选中时落差 69，行高就有 141 ⇒ 容差 90 两边都留得下。
-4. **地图没有夹紧**，开图时视野停在右下角 ⇒ 只能「搜 → 拖 → 再搜」，正确出口 pin
-   靠**布局**认（目标 pin 的左下是蓝松鼠 pin、右下是宝箱 pin，偏移 (+171, −159)）。
-5. **商店买什么，要过两道锁**（2026-09-25 真机买错东西换来的，缺一不可）：
-   ① 这一行的**类别标签**写着「强化石」—— 类别中心 y = 购买按钮中心 y **−82**
-      （⚠️ 原来写成 **+139**，方向反了 ⇒ 每一行都拿下一行的类别判断自己是什么，
-      于是「强化拳套」18,000 被当成强化石**真的买了**）；
-   ② 这一行的**商品名里有一个「石」字**（强化石 0.94~1.00 / 强化拳套 0.51）。
-   再加**按钮相对亮度 ≥1.20** 认出「这一行买过了没」。认不出就**一律不点**。
-6. **左上角那颗地图按钮是半透明蓝菱形，模板分数在走路/淡入期间只有 0.34~0.49**
-   （站定才 1.000），所以开地图改判「左上角有没有一坨蓝色、重心在哪」：
-   模板 ≥0.30 **或** 蓝色占比 ≥0.15，两条取或。走路帧实测蓝色 0.20、站定 0.27~0.28。
-
-## 转场契约（``_REQUIRE_TRANSITION_CONTRACT = True``）
-
-| 动作 | source_page | 出口验收 |
-|---|---|---|
-| ``open-labyrinth`` | 战斗菜单·一般页 | 迷宫列表 |
-| ``open-labyrinth-entry`` | 迷宫列表 | 迷宫详情页 |
-| ``select-region-1`` | 迷宫详情页（1 区域**还能选**） | 页内：1 区域那一行出现金色选中框 |
-| ``open-team`` | 迷宫详情页 | 准备战斗页 |
-| ``start-battle`` | 准备战斗页 | 迷宫房间 / 开场剧情 / 迷宫内战斗 |
-| ``skip-story`` | 开场剧情 | 迷宫房间 |
-| ``open-map`` | 迷宫房间 | 地图页 |
-| ``pan-map`` | 地图页 | 页内：地图内容整体右下移（商人 pin 进入视口） |
-| ``use-exit-pin`` | 地图页 | 传送确认弹窗 |
-| ``confirm-teleport`` | 传送确认弹窗 | 迷宫房间 |
-| ``cancel-teleport`` | 传送确认弹窗 | 地图页 / 迷宫房间（弹窗不是本路线叫出来的） |
-| ``cancel-unknown-dialog`` | 认不出标题的双按钮弹窗 | 地图页 / 迷宫房间 / 商人房 / 商店页 |
-| ``close-map`` | 地图页 | 迷宫房间（拖 3 次仍找不到出口 ⇒ 收工） |
-| ``walk-west`` | 迷宫房间 | 页内：走进另一个房间（画面整体换掉 / 出现「流浪商人」标签） |
-| ``open-shop`` | 商人房 | 商店页 |
-| ``buy-stone`` | 商店页 | 购买确认弹窗 |
-| ``confirm-buy`` | 购买确认弹窗（**本路线刚点过「购买」**） | 商店页 |
-| ``cancel-buy`` | 购买确认弹窗（不是本路线叫出来的） | 商店页 |
-| ``scroll-shop`` | 商店页 | 页内：只发下滑手势，列表区域指纹出现可复核变化 |
-| ``leave-shop`` | 商店页 | 商人房 |
-| ``open-pause`` | 迷宫房间 / 迷宫内战斗 / 商人房 | 暂停菜单 |
-| ``give-up`` | 暂停菜单 | 放弃战斗确认框 |
-| ``confirm-give-up`` | 放弃战斗确认框 | 迷宫详情页 |
-| ``open-quick-menu`` | 迷宫详情页（**已进过迷宫**） | 右上角快捷菜单 |
-| ``go-tavern`` | 右上角快捷菜单 | 大厅 |
-
+关键标定：区域选中落差 69、行高 141、容差 90；地图蓝色控件在走路帧占比 0.20，
+站定 0.27~0.28。强化石类别位于购买按钮上方（-82），石字正例 0.94~1.00，拳套 0.51。
+具体动作契约见本模块，视觉证据见 evidence/labyrinth_stone.py，
+业务手册见 docs/maintenance/labyrinth_stone.md。
 """
 
 from dataclasses import dataclass
@@ -260,12 +181,7 @@ _AFTER_ENTRY_STATES = frozenset(
 # 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
 REGION_ROW_TOLERANCE = 90
 
-# ---- 有界重试的上限 -----------------------------------------------------------
-#
-# ⚠️ 一律 **不超过 3**：主循环对「同名动作连点」的账本上限是 4 次（``action_attempts > 4``
-# 之后先有一次**原地**「换个办法」的机会，再不行就直接安全停止；2026-09-26 之前是
-# 触发「回大厅重新导航」，等于这一趟迷宫从头再来）。把上限压在 3 下面是刻意的 ——
-# 「搜不到就收工」比「整条路线重跑一遍」便宜得多（迷宫不消耗门票，代价只是时间）。
+# 寻路重试上界不超过三次，与公共同名动作四次额度保持区分。
 
 MAX_MAP_DRAGS = 3  # 地图最多拖几次还看不到目标 pin
 MAX_PIN_CLICKS = 2  # 同一个出口 pin 最多点几次
@@ -323,8 +239,7 @@ class LabyrinthStoneAction(RouteAction):
 class LabyrinthStoneTemplates:
     labyrinth_card: np.ndarray
     labyrinth_entry: np.ndarray
-    # 2026-11-06：迷宫列表卡片「混乱的提雷尔城」的**第二种画法**。
-    # PC 专属（图只在 `pc/`），模拟器载入为 None。
+    # PC 迷宫列表卡片的另一外观；模拟器不装配此候选。
     labyrinth_entry_alt: np.ndarray | None
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
@@ -346,10 +261,7 @@ class LabyrinthStoneTemplates:
     shop_title: np.ndarray
     stone_category: np.ndarray
     stone_in_name: np.ndarray
-    # 除强化石外，目标商品一律认**图标**（2026-11-07 起三种）：
-    # 友情点数（绿心）/ 圣约书签（蓝星）/ 神秘书签（橙花）。
-    # ⚠️ 三张图全部与秘密商店**共用同一份**（`shop_refresh/`）：同一个商品、
-    # 同一个图标，另存第二份迟早漂移；类别标签反而会随商店变，不能当判据。
+    # 目标商品图标复用秘密商店同一素材；不同商店的类别标签可能不同。
     covenant_candidate: np.ndarray
     mystic_candidate: np.ndarray
     friendship_candidate: np.ndarray
@@ -482,8 +394,7 @@ class LabyrinthStoneStateMachine:
         # 这一行是哪种目标商品：stone / friendship / covenant / mystic。
         self.pending_kind: str | None = None
         self.pending_quote: ShopRow | None = None
-        # 2026-12-05：确认购买只是「提交一次」，此刻**还不算买到**。
-        # 这一行要等回到商店、核对配额真的从 N/N 变灰之后才计入 ``bought``。
+        # 确认购买只是提交；回店核实同行配额扣减后才入账。
         self.receipt_row: int | None = None
         # 回执成立时与 ``purchase_rows`` 同序记下品类，供收尾分项报账。
         self.receipt_kind: str | None = None
@@ -533,8 +444,7 @@ class LabyrinthStoneStateMachine:
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
-        # ⚠️ 2026-12-02 试过推广到两端：`test_the_list_page_fix_is_pc_only` 立刻红 ——
-        # 这张 PC 列表图在模拟器装配下**必须认不出来**，所以补救只能留在 PC。
+        # PC 列表补救仅在共享素材兼容分支启用；回归见 test_the_list_page_fix_is_pc_only。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
             return confirm_text_template(screen, template, region, literal, atom.reference_size)
@@ -588,16 +498,7 @@ class LabyrinthStoneStateMachine:
         return match
 
     def _required_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Match:
-        """页面判据走 ``any_of`` 认出来了，点击点就必须走**同一组候选**。
-
-        2026-11-06 17:28 实跑：``observe_page`` 已判成「迷宫列表」
-        （``labyrinth_entry_alt`` 1.0000），可 ``_at_labyrinth_list`` 还写死
-        ``_required("labyrinth_entry")``（那一帧主图为 None）⇒ 报「找不到锚点」。
-        判据与点击点用两把尺子，等于把已认出的页面又判成认不出。
-
-        模拟器下 ``labyrinth_entry_alt`` 是 None，且证据画像根本不登记这个原子，
-        所以这里先按模板字段跳过它，**整条候选链退化成原来的单图**，行为零改动。
-        """
+        """页面 any_of 与点击定位使用同一组候选；未装配的候选跳过。"""
         best: Optional[Match] = None
         best_name = ""
         for name in names:
@@ -639,38 +540,12 @@ class LabyrinthStoneStateMachine:
     # ---- 商店：哪一行还能买 -----------------------------------------------------
 
     def _buyable_row(self, screen: np.ndarray):
-        """从上往下找第一个**三道锁都过**的行。
+        """从上往下选择通过商品身份及可购买白字门槛的候选行。
 
-        返回 ``(匹配, 白字像素数, 品类)``，没有就 None。品类取
-        ``stone / friendship / covenant / mystic``，与购买回执一起记账。
-
-        ⚠️ **两条认商品的路 + 一道共同的锁**：
-
-        - **图标路**：这一行的商品图标是友情点数 / 圣约书签 / 神秘书签之一
-          （三张图借用 ``shop_refresh/``，与秘密商店同一个商品、同一张图）。
-        - **文字路**（只管强化石）：① 这一行的**类别标签**写着「强化石」
-          （``stone_category``，位置见 ``BUY_TO_CATEGORY_DY``）；② 这一行的
-          **商品名里有一个「石」字**（``stone_in_name``）。
-        - **共同锁**：这一行的**按钮上有一片白字**（``button_white_pixels`` ≥
-          ``BUY_BUTTON_WHITE_PIXELS``）。
-
-        为什么这些非强化石商品走图标：它们的类别标签会随商店变（友情点数在迷宫写
-        「召唤」、在秘密商店写「货币」），**图标不变**。两种书签实测真行 0.9815 / 0.966，
-        迷宫现有帧最高只有 0.559 / 0.391（阈 0.80）⇒ 不会把拳套之类认成书签。
-
-        为什么文字路要有两道：2026-09-25 第一次事故是类别那道单独失灵（偏移写反 ⇒
-        每一行都拿下一行的类别来判断自己），于是「强化拳套」被当成强化石买了。另一道
-        问的是完全不同的一件事（商品名里有没有「石」），两者不会一起错。
-
-        为什么共同锁是「数白字」而不是「取最亮一颗」：
-        - 2026-09-25 第二次事故：「相对亮度」在真机上把**已售罄**（0/1）判成「还能买」，
-          于是对着售罄行连点 4 次、整条路线卡死。
-        - 2026-10-19 第三次事故：「最亮一颗」被**一颗**游离白像素骗过 —— 底边被裁那行
-          的按钮块里混进了邻行天头的白字碎片（239 > 200），结果又对着售罄行点了 4 次。
-        现在的口径：窗口收进模板 footprint，且要求**一片**白字（亮行 800 多颗 /
-        售罄行 0~3 颗）。详见 ``button_white_pixels``。
-
-        认不出就**一律不点** —— 花的是真金白银，宁可少买一次。
+        强化石要求同行类别及石字；友情点数和书签共享秘密商店图标。
+        书签正例 0.9815/0.966，迷宫反例最高 0.559/0.391（阈 0.80）。
+        按钮白字需在模板 footprint 内形成足量像素；亮行约 800+，售罄行 0~3。
+        不以单个亮点或相对亮度判定可购买；报价、授权与回执由后续步骤复核。
         """
         categories = self._locate_all(screen, "stone_category")
         stones = self._locate_all(screen, "stone_in_name")
@@ -754,18 +629,9 @@ class LabyrinthStoneStateMachine:
         )
 
     def _open_pause(self, screen: np.ndarray, page: str) -> LabyrinthStoneAction:
-        """迷宫里所有「这一段到此为止」的分支，最后都汇到这儿：开暂停菜单。
+        """按确认巡检完成或明确失败退出的条件打开暂停菜单。
 
-        ⚠️ **只有两个地方可以调它**（2026-09-25 真机翻车后立下的规矩）：
-
-        1. **商店里确认买不到强化石了** —— 这是本路线唯一正当的收工理由，
-           也是正常人理解的「这一趟做完了」。
-        2. **中途卡死了要撤** —— 只能由 ``_give_up_because`` 发起，它会把
-           **真实原因**记下来，回家之后 Runner 照样报错（退出码 1）。
-           绝不能像翻车那次一样：刚进迷宫就放弃，日志却写「商店没有可买的强化石」。
-
-        「走路还没走完 / 控件还在淡入」这种**还没到**的情况**不许走这里** ——
-        那属于等待，见 ``_at_room`` 里抛的 ``UnrecognizedScreen``。
+        走路或控件淡入时等待，不能因为未看见锚点就放弃；失败原因保留至 Runner。
         """
         icon = self._required(screen, "pause_icon")
         return self._action(
@@ -799,10 +665,7 @@ class LabyrinthStoneStateMachine:
             "open-labyrinth",
             point=card.center,
             source_page=state_label(LabyrinthStoneState.BATTLE_MENU),
-            # ⚠️ PC 客户端上点「迷宫」卡片**直接进迷宫详情页**，中间那个「迷宫列表」
-            # 只在某些情况下出现（模拟器上是列表 → 再点条目才进详情）。
-            # 落点少写一项的后果与主线那几次一模一样：主循环判「没点成功」→ 丢掉动作
-            # → 干等 45 秒 → 报「迷宫列表未识别」（2026-11-03 08:48 实测）。
+            # PC 可直达迷宫详情，模拟器可先进入列表；均是合法转场出口。
             target_pages=(
                 state_label(LabyrinthStoneState.LABYRINTH_LIST),
                 state_label(LabyrinthStoneState.LABYRINTH_DETAIL),
@@ -1397,8 +1260,7 @@ class LabyrinthStoneStateMachine:
             self.pending_kind,
             self.pending_quote,
             self.buy_armed,
-            # 2026-12-05 回执核对 / 扫店位移都是**业务进度**：preview 试算后要原样还回去，
-            # 否则试算那一帧会把回执核销掉，真动作执行时对账就漏了。
+            # 预览还原回执与确认位移账本，避免试算核销真实业务进度。
             self.receipt_row,
             self.receipt_kind,
             list(self.unclear_rows),
@@ -1522,12 +1384,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
-        """``scroll-shop`` 只发下滑，**不点任何东西**。
-
-        2026-12-05 实机回归：以前这条动作先点一下商店标题（底部说明在 PC 上认不出
-        ⇒ 退到标题），标题一点就退回商人房，列表根本没滚，却照样记一次下滑、最后
-        按「翻完」收工 —— 扫店等于没扫。下滑由这里直接补发，动作自带的落点只作日志。
-        """
+        """scroll-shop 仅发送下滑手势；动作落点用于日志，不额外点击。"""
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,
@@ -1620,11 +1477,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         return super()._check_cycle_completed(cycles_before, max_cycles)
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话收获：只报件数。
-
-        ⚠️ 不写「第 N 行」（用户 2026-11-16 明确要求）：行号是程序内部的落点，
-        结算行是给人看收获的，混进去只是噪音。行号仍在过程日志与收尾账单里。
-        """
+        """每日结算仅汇总有回执的商品，行号保留在过程账单。"""
 
         if self.runtime.dry_run:
             return ""
@@ -1634,7 +1487,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         kinds = getattr(self.machine, "purchase_kinds", ())
         if breakdown and len(kinds) == self.machine.bought:
             return f"购入{breakdown}"
-        # 旧存档 / 替身机器没有分项账本：保持原来的概括说法。
+        # 分项账本不可用时只报告已确认总件数。
         return f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
 
     def _log_cycle_completed(self) -> None:

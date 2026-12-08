@@ -647,7 +647,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertEqual("support-one", action.name, "灰掉的「请求支援」又被点了")
         self.assertNotEqual((1654, 190), action.point)
         self.assertTrue(subject.request_done, "跳过一次之后不能让下一轮又来试一遍")
-        self.assertIn("今天已经请求过支援", action.reason)
+        self.assertIn("右上「请求支援」按钮为灰态，跳过本轮请求", action.reason)
 
     def test_an_alive_request_button_is_still_clicked_first(self):
         """对照：按钮还亮着时**照旧**先请求支援（顺序是用户定的）。"""
@@ -1569,7 +1569,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
         )
         # 「为什么没做请求支援」必须在日志里看得见。
         self.assertTrue(
-            any("今天已经请求过支援" in line for line in logs),
+            any("右上「请求支援」按钮为灰态，跳过本轮请求" in line for line in logs),
             "跳过请求这一步没写进日志，用户看不出为什么没请求",
         )
 

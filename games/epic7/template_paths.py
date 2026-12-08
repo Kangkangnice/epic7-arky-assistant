@@ -99,9 +99,7 @@ def is_template_root(value) -> bool:
     ``_from_parts`` 经 ``object.__new__`` 造出来，子类很难安全地带上自己的状态。
     ⇒ 这里显式认两种，业务代码不用知道 ``pc/`` 的存在。
 
-    实测（2026-09-28）：不改这四处的话，实跑时传进去的是 ``TemplateDir``，
-    ``isinstance`` 判 False ⇒ 把**目录当成已建好的模板对象**直接赋给
-    ``self.templates``，随后读 ``.evidence`` 才炸 —— 属于「类型看着对、语义错了」。
+    目录类型与已装配模板对象必须区分，避免将目录当作证据对象使用。
     """
     return isinstance(value, (Path, TemplateDir))
 
@@ -109,8 +107,7 @@ def is_template_root(value) -> bool:
 def is_pc(template_dir) -> bool:
     """模板目录是不是 PC 后端。普通 ``Path`` 一律按模拟器处理。
 
-    PC 移植新增的判据 / 状态分支只在这一项为真时启用；模拟器传进来的
-    要么是 ``TemplateDir(..., "emulator")``、要么是普通 ``Path``，都会走原路径。
+    后端标签仅供明确的平台适配与离线验证使用，不代表启用平台模板覆盖。
     """
     return getattr(template_dir, "backend", "emulator") == "pc"
 

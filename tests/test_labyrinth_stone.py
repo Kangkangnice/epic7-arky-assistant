@@ -232,17 +232,7 @@ def test_teleport_dialog_is_cancelled_when_the_route_did_not_ask_for_it():
 
 
 def test_a_room_that_has_not_settled_yet_waits_instead_of_giving_up():
-    """走路 / 淡入期间认不出开地图的按钮 ⇒ **等**，绝不能当成「这一趟做不成」。
-
-    2026-09-25 真机翻车：进迷宫第 0.3 秒那一帧菱形还没淡入完（模板 0.337，
-    而当时的阈值是 0.80）⇒ 被判「认不出」⇒ 直接放弃战斗回家。用户原话：
-
-    > 你放弃战斗的这一个理由是什么？你是看到了什么东西才去选择放弃？
-
-    ⚠️ 手上没有「淡入到一半」的真帧（抓到的时候已经站稳了），所以用**把左上角
-    那块用房间自己的背景盖住**的办法模拟。它守的是规则本身：**没看见 = 等**，
-    不是「没看见 = 放弃」。
-    """
+    """迷宫行走或淡入时地图按钮未命中须等待，不得直接放弃。真实淡入参考 0.337（阈值 0.80）；本测试用房间背景覆盖左上角模拟，不冒充真实淡入帧。"""
     machine = build_machine(entered=True)
     faded = frame("room").copy()
     faded[40:240, 0:260] = faded[600:800, 900:1160]
@@ -294,18 +284,7 @@ def test_walking_west_is_bounded():
 
 
 def test_shop_buys_friendship_points_first_when_they_sit_on_top():
-    """2026-10-31 需求变更：友情点数（18,000）**也买** —— 用户「这个材料我也缺了」。
-
-    ⚠️ 这条用例的前身是 2026-09-25 那次事故的守护：当时「类别 → 按钮」的偏移写反
-    （+139，实测应是 −82），每一行都拿**下一行**的类别标签来判断自己，于是友情点数
-    被**误**当成强化石真的买了。那时的断言是「第一行是友情点数，绝不能点」。
-
-    现在友情点数**本身就是目标商品**（走图标那一路，不看类别）：这一屏 5 行里
-    它排在最上面（友情点数 / 下级装备强化石 / 传说神器强化石 / 下级装备强化石 /
-    强化拳套），所以先买它，买完再买下面那两行强化石。
-
-    保留的守护（另有用例）：**仍然不买**强化拳套那种「类别不对、名字里也没石」的行。
-    """
+    """友情点数 18,000 属目标商品，按图标识别。混排顺序为友情点数、下级装备强化石、传说神器强化石、下级装备强化石、强化拳套；类别与按钮配对标定偏移 -82（错误反例 +139），强化拳套不得购买。"""
     machine = build_machine(entered=True, teleported=True)
 
     action = machine.next_action(frame("shop"))
@@ -339,17 +318,7 @@ def test_the_stone_name_lock_still_holds_when_the_category_pairing_slips(monkeyp
 
 
 def test_shop_skips_the_rows_that_are_already_bought(monkeypatch):
-    """卖完（按钮旁写着「0/1」）的行一律跳过 —— 只能靠**按钮上有没有白字**认出来。
-
-    灰按钮的模板分数照样过阈（0.95+），所以只能靠亮度判 —— 这是本文件
-    唯一一条能证明「卖没卖完」判据真的接在决策上的用例。
-
-    ⚠️ 2026-09-25 第二次真机事故：这里原来断言的是**相对亮度**，真机上它把
-    「已售罄」判成「还能买」⇒ 对着一行写着 0/1 的行连点 4 次、整条路线卡死。
-    ⚠️ 2026-10-19 第三次事故：改判「按钮区域的最亮像素」之后又被**一颗**游离白像素
-    骗过（底边被裁那行的按钮块混进邻行白字碎片，239 > 200）。
-    现在判「按钮上有多少颗白字像素」：亮行 817~844 颗，售罄行 0~3 颗。
-    """
+    """售罄行必须跳过：灰按钮模板仍可达 0.95+，邻行碎片可达 239；现行判据统计按钮白字像素，亮态 817~844，售罄 0~3。"""
     machine = build_machine(entered=True, teleported=True)
 
     assert machine.next_action(frame("shop")).name == "buy-stone"
@@ -367,19 +336,7 @@ def test_shop_skips_the_rows_that_are_already_bought(monkeypatch):
 
 
 def test_a_clipped_sold_out_row_is_not_bought(monkeypatch):
-    """**钉住 2026-10-19 真机事故**：窗口越界 + 「取最亮一颗」⇒ 对着售罄行连点 4 次。
-
-    现场帧 ``shop_clipped_bottom_row_live_20261019``（= 那次 ``retry_exhausted_buy-stone``
-    的诊断图）：商店列表滚到顶上半行被裁，最底下那行「下级装备强化石 0/1」的按钮被
-    窗口底边切掉，而它**右边**紧挨着下一行天头被切断的白字碎片（纯白）。
-
-    旧窗口 ``BUY_PAD_HALF`` = ±(80,32) 比按钮模板（116×46）左右各宽 22px ⇒ 把碎片圈了
-    进来，一整块 143 的灰按钮被量出 **239**（>200）⇒ 判「还亮着」⇒ 点 (1792,1061)
-    四次 ⇒ 重试耗尽 ⇒ 回家流程又在商店页上耗满 120 秒。
-
-    新口径（窗口收进模板 footprint + 数白字像素）在这帧上的读数：
-    亮行 **817 / 835 / 844** 颗，售罄行 **0** 颗，被裁的售罄行 **3** 颗（阈 400）。
-    """
+    """裁切售罄行反例 shop_clipped_bottom_row_live_20261019：116×46 按钮外的 ±(80,32) 区域混入白字碎片，灰块 143 被抬至 239（错误门槛 200）。现行 footprint 白字数亮行 817/835/844、售罄 0、裁切售罄 3，阈值 400。"""
     from auto_game_unified.games.epic7.evidence import labyrinth_stone as evidence
 
     screen = frame("shop_clipped_bottom_row_live_20261019")
@@ -419,18 +376,7 @@ def test_the_white_pixel_floor_and_ceiling_leave_a_wide_gap():
 def test_a_row_with_no_white_text_is_sold_out_even_at_the_old_ratio(
     monkeypatch,
 ):
-    """**钉住这次真机事故**：旧口径（相对亮度）在真机上把售罄行判成还能买。
-
-    真机诊断帧（``20260925_154655_382551_manual_stop.png``）实测：
-
-    | 行 | 按钮旁 | 最亮像素 | 旧口径 平均÷帧均值 |
-    |---|---|---|---|
-    | 亮 | 1/1 | 255 | 2.93 |
-    | 售罄 | 0/1 | 140~146 | **1.26~1.43** |
-
-    旧阈值是 1.20 ⇒ 售罄行**全部**被判成「还能买」。这条用例把那个后果钉住：
-    在售罄帧上，无论旧阈值调到哪里，新判据都必须给出 ``scroll-shop``。
-    """
+    """真实售罄反例 20260925_154655_382551_manual_stop.png：亮行 1/1 最亮 255、相对亮度 2.93；售罄 0/1 最亮 140~146、相对亮度 1.26~1.43，均高于旧反例门槛 1.20。现行判据须给 scroll-shop。"""
     monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 400)
     machine = build_machine(entered=True, teleported=True)
 
@@ -443,12 +389,7 @@ def test_a_row_with_no_white_text_is_sold_out_even_at_the_old_ratio(
 
 
 def test_shop_refuses_a_row_whose_category_cannot_be_paired(monkeypatch):
-    """类别配不上的**强化石行**不点；但友情点数走图标那一路，不受类别偏移影响。
-
-    2026-10-31：友情点数改由商品**图标**认（它的类别标签在迷宫写「召唤」、
-    在秘密商店写「货币」，会变）。所以把 ``BUY_TO_CATEGORY_DY`` 改坏之后，
-    仍然只会买友情点数那一行 —— 强化石行反而买不到了，这正是「认不出就不买」。
-    """
+    """强化石须按同一行类别配对；友情点数以商品图标识别（迷宫类别为召唤、秘密商店为货币）。破坏类别偏移后只能购买友情点数，不猜测强化石。"""
     machine = build_machine(entered=True, teleported=True)
     assert machine.next_action(frame("shop")).name == "buy-stone"
 
@@ -535,10 +476,7 @@ def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():
 
 
 def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
-    """2026-12-05：同一屏混排时也要知道买的是哪种。
-
-    这一帧最上面是可买的友情点数，下面几行是强化石；关掉友情点数后应直接落到强化石。
-    """
+    """同屏混排商品须识别具体种类；关闭友情点数购买后直接寻找强化石。"""
     machine = build_machine()
 
     first = machine._buyable_row(frame("shop"))

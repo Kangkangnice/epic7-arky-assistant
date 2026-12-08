@@ -3,10 +3,9 @@
 ## 为什么需要这个脚本
 
 助手是 Qt 图形程序，但用 ``python.exe`` 启动会自带一个**控制台黑窗**，
-而黑窗和程序是绑定的：关掉黑窗，Windows 会连带把助手一起结束掉
-（用户实机反馈就是「一关终端，助手就没了」）。
+而黑窗和程序是绑定的：关掉黑窗，Windows 会连带把助手一起结束掉。
 
-日常使用应该走 ``desktop_qt/launch.py`` + ``pythonw.exe``：**不创建任何窗口**。
+日常使用 ``desktop_qt/launch.py`` + ``pythonw.exe``：不创建额外控制台窗口。
 桌面图标指的正是这个组合。图标本身是机器本地的东西、不进仓库，
 所以把「怎么建」也留在仓库里，桌面重置或换机器时可以一键重建。
 
@@ -27,14 +26,13 @@ python auto_game_unified\\tools\\make_desktop_shortcut.py --remove   # 只删图
 
 ⚠️ 这个环境**必须装好** ``requirements.txt``（含 PySide6）。用一个没装 Qt 的
 Python 跑这里，建出来的图标双击会直接报 ModuleNotFoundError。
-想「用 A 环境的 pywin32 建图标、但让图标跑 B 环境」就传 ``--python B\\python.exe``
-（2026-11-09 起桌面图标指向工作区的正式 ``.venv``，不再依赖临时测量环境）。
+想「用 A 环境的 pywin32 建图标、但让图标跑 B 环境」就传 ``--python B\\python.exe``。
 
 **图标**：默认用仓库里的 ``desktop_qt/app.ico``（亚卡图标）；它不存在时才回落到
 游戏本体 ``EpicSeven.exe`` 的图标。想换就传 ``--icon 路径[,序号]``。
 
 **管理员**：默认勾上「以管理员身份运行」，因为 PC 客户端和游戏本体都以管理员运行，
-助手不提权就会被 UIPI 拦掉 ``SendInput``（详见项目记忆「PC 客户端」一节）。
+助手不提权就会被 UIPI 拦掉 ``SendInput``（目标进程权限高于助手时）。
 不想要就传 ``--no-admin``。⚠️ 这个开关**不在** ``WScript.Shell`` 的接口里，
 只能建完之后直接改 ``.lnk`` 文件的字节，见 ``set_run_as_admin()``。
 """
@@ -51,13 +49,10 @@ WORKSPACE = PACKAGE_DIR.parent
 DEFAULT_NAME = "亚卡助手"
 DESCRIPTION = "亚卡助手（无终端窗口启动）"
 
-# 助手自己的图标（亚卡）。**放在仓库里**，不再引用别的项目目录 ——
-# 2026-11-09 之前桌面图标指向 `similar_auto_project/qt_ui/preview.ico`，
-# 那个目录一删图标就变白板。
+# 助手图标使用仓库内资源，不依赖其他项目目录。
 APP_ICON = PACKAGE_DIR / "desktop_qt" / "app.ico"
 
-# 游戏本体的可执行文件。只在仓库图标缺失时兜底 —— 「第七史诗」这个图标用户
-# 一眼就认得，而 Python 自带的图标太丑（用户 2026-09-23 明确反馈）。
+# 本机游戏可执行文件为可选图标兜底，仅在仓库图标缺失时使用。
 GAME_ICON = Path(r"D:\AppData\Games\EpicSeven\EpicSeven.exe")
 
 
@@ -81,8 +76,7 @@ def pythonw_beside(executable: Path) -> Path:
 def pick_icon(requested: str | None) -> str:
     """决定图标：``--icon`` > 仓库里的 ``app.ico`` > 游戏本体 > 目标程序自带。
 
-    助手图标优先于游戏图标：两个图标长得一样，用户就分不清点哪个（2026-11-09
-    去掉「新外观（预览）」后缀之后，剩下的只有这一个图标，更要能一眼认出来）。
+    优先使用助手图标，区分助手和游戏启动入口。
     """
     if requested:
         return requested
@@ -98,8 +92,6 @@ def pick_icon(requested: str | None) -> str:
 # ⚠️ 它**不在** ``WScript.Shell`` 的接口里，只能落到文件字节上：
 # ``ShellLinkHeader`` 的 ``LinkFlags`` 是偏移 0x14 起的 4 字节，``0x15`` 是它的
 # 第二个字节，掩码 **0x20** 置位 = 需要提权。
-# （2026-09-23 我把掩码写成 0x40，于是把「本来就是管理员」的旧图标误判成「不是」，
-# 还顺手改错了一条本来对的笔记 —— 别再动这个数。）
 ADMIN_FLAG_OFFSET = 0x15
 ADMIN_FLAG_MASK = 0x20
 

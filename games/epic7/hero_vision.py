@@ -232,23 +232,15 @@ class HeroVisionMixin:
     # ---- 视觉判定 ----
 
     def _is_max_rating(self, screen: np.ndarray) -> bool:
-        """当前选中英雄是否已满级（SSS）。
+        """判断共享 SSS 徽章是否达到满评级门槛。
 
-        只判这一档：红色菱形+SSS 字符模板匹配高分即认定满级，
-        其他非满级评级（无评级/C/B/A/S/SS）均允许合成。
-
-        ⚠️ 两张模板**不是冗余**（2026-11-03 PC 实测）：刻印页和列表页的印记画法不同 ——
-        刻印页是「6 个红菱形 + 下方 SSS」，列表页是「蓝菱形 + 下方 SSS」，同一张图在另一个
-        页面只有 0.5593（阈 0.90）。只留一张的后果不是报错：满 SSS 的英雄判成 UNKNOWN
-        ⇒ 在列表页原地干等 63 秒到「等待画面超时」，整条路线收工。
+        非命中不单独授权合成；安全三态分类由 _classify_current_hero 处理。
         """
         if self.templates.assume_non_max_rating:
             return False
         if self._locate(screen, "rating_sss") is not None:
             return True
-        # 列表页那张 PC 专属印记图（``hero/pc/rating_sss_list.png``）随 2026-12-01 的
-        # 素材清理删除，判据现在直接量共享 ``rating_sss``（见 `_rating_score`）。
-        # 这条分支没有模板可读，删掉免得后来者以为列表页还有一层 PC 判据。
+        # 未命中共享徽章；本方法不提供独立列表页候选。
         return False
 
     def _is_max_rating_safe(self) -> bool:
@@ -260,18 +252,10 @@ class HeroVisionMixin:
     def _classify_current_hero(self, screen: np.ndarray) -> SafetyClass:
         if self.templates.assume_non_max_rating:
             return SafetyClass.NON_SSS
-        # ⚠️ 评级只在**英雄列表页**读得出（左侧「英雄信息」页签是列表页独有的页面证据）。
-        # 2026-11-08 PC 满刻印页（``imprint_max_level_pc_live_20261108.png``）：那上面
-        # 根本没有刻印按钮，底部挂的是橙色提示条「已达最高献身技能级别」——
-        # ``imprint_button_saturation`` 量到的是这条提示条（157），而共享评级图在
-        # 这一帧只有 0.19 ⇒ 旧逻辑把**满刻印英雄判成 NON_SSS**（= 可以当材料）。
-        # 不是列表页就当作「等级读不出来」，停在 UNKNOWN。
-        # 2026-12-01：PC 上没有列表页「满 SSS」那张 PC 专用图（随 PC 素材整体清理删除），
-        # 改用共享 ``rating_sss`` 直接量列表页那块徽章：模拟器正例 0.9999、
-        # 模拟器/PC 的普通英雄都只有 0.36~0.37。分档处理：
-        #   ≥ 阈 0.90  ⇒ SSS
-        #   0.55~0.90   ⇒ 像是有徽章但拿不准 ⇒ 未知（停下，不合成）
-        #   < 0.55      ⇒ 没有徽章，按原有按钮饱和度逻辑判普通英雄
+        # SSS 阈值通过即保护；未知或非有限分数不操作。
+        # 非 SSS 还需英雄信息页及按钮饱和度证据；灰区 >=0.55 须有 rating_d 正向证据。
+        # 共享徽章标定：模拟器 SSS 0.9999，双端普通英雄 0.36~0.37。
+        # 满刻印页提示条饱和度可达 157、徽章分 0.19，故不能用该页饱和度证明非 SSS。
         score = self._rating_score(screen)
         if score is None or not math.isfinite(score):
             return SafetyClass.UNKNOWN
@@ -356,22 +340,11 @@ class HeroVisionMixin:
         )
 
     def _star_grade(self, screen: np.ndarray) -> Optional[int]:
-        """数出左侧详情面板名称行右侧的星级；一个星形色块都认不出时返回 None。
+        """依据详情名称行星条带跨度识别品阶；无有效星形证据返回 None。
 
-        来历（2026-11-29）：传送流程结束回到列表后，游戏会把列表筛选清空 ⇒ 列表里
-        不再是清一色的三星，而是混着四星、五星。路线原先默认「列表只剩三星」，
-        于是会拿四星英雄去刻印合成（吃材料、不可逆）。名称行星级是**画面里唯一
-        直接写着品阶**的对象，用它当判据。
-
-        为什么用「条带总跨度」而不是数色块：同一排星星会互相粘连 —— PC 客户端
-        整排连成 **一个** 96px 宽的色块（实测），数连通域只能数到 1。而星星的
-        间距是固定的（参考尺寸下中心距 28.5px），**总跨度**才是不随粘连变化的量。
-        实测：三星 94~96、四星 124、六星 180，相邻档位各差一个星距（约 28px）。
-
-        为什么取「同一行里最长的一串」：名称行上方还有属性/职业/星座那排图标，
-        框内偶尔会落进同样高亮的色块；星星是唯一横向连成一串的对象。
-
-        阈值来历见 ``HeroSynthStateMachine`` 里 ``_STAR_*`` 那组常量。
+        列表筛选可能清空，不能假定当前都是三星。星形可粘连，按同一行跨度而非连通域个数。
+        标定：中心距 28.5px，三星 94~96、四星 124、六星 180；取最长同排条带，
+        避免名称上方的属性/职业图标干扰。阈值见 _STAR_*。
         """
         hsv = self._zone_hsv(screen, self._STAR_STRIP_ZONE)
         mask = cv2.inRange(hsv, self._STAR_HSV_LOWER, self._STAR_HSV_UPPER)
@@ -414,26 +387,12 @@ class HeroVisionMixin:
     def _sss_material_region_score(
         self, screen: np.ndarray, region: tuple[int, int, int, int]
     ) -> float:
-        """给「SSS 材料」徽记在指定区域里打分：**候选模板 × 尺度档位**逐对匹配，取最高分。
+        """材料 SSS 徽记的候选与尺度组合评分，取最高分。
 
-        为什么要多张候选：同一枚徽记有不同长相 —— 排在材料列表后面的卡上，整张
-        卡连同徽记一起被缩小、压暗。语义与 ``NavigationTemplates.lobby_shop_entry``
-        一致：**任一候选过阈即算命中**。
-
-        为什么要多档尺度：这张列表**在第几位就画多大**，而列表里有几张材料取决于
-        当时开到哪儿 ⇒ 尺寸档位不是固定的两三种，**补模板补不完**。2026-10-04
-        08:36 现场：只按原尺寸匹配量到 0.5928，正好落进 0.55~0.80 的不确定带，
-        判据**静默失效**（不出手、不打分、不报警），刻印页干等 90 秒超时。
-        实测同一张徽记至少被画成核心宽 56 / 50 / 45 三档。
-
-        内缩 ``_SSS_TEMPLATE_INSET`` 是为了去掉模板边缘的卡片背景，避免普通传送卡在
-        背景纹理上蹭到 0.55+。返回 -1.0 是哨兵值，含义是「一个候选位置都没匹配上」，
-        不是「分数低」。
-
-        成本：候选数 × 尺度数 次匹配。实测 2 × 6 档共 12 次约 73ms（单尺度 15ms）。
-        没有做「先按 1.00 倍量、落死区才展开」的省时优化 —— 那样会在
-        「原尺寸量到 ≤0.55（判 NON_SSS）、换个尺度其实过阈」时**漏判**，
-        而漏判 NON_SSS 会让 SSS 材料卡被当成普通材料点下去（合成消耗材料，不可逆）。
+        后排卡片缩小压暗，实测核心宽 56/50/45；原尺寸可能仅 0.5928。
+        内缩模板排除卡片背景，返回 -1.0 表示无匹配位置而非低分。
+        必须遍历各候选与尺度，不能在原尺寸低分时提前认定普通材料。
+        标定：2×6 次约 73ms，单尺度约 15ms；资源消耗不可逆，优先完整核对。
         """
         inset = self._SSS_TEMPLATE_INSET
         best = -1.0
@@ -479,12 +438,7 @@ class HeroVisionMixin:
         return self._classify_material_page(screen) is SafetyClass.SSS
 
     def _sss_material_warning_close(self, screen: np.ndarray) -> Optional[Match]:
-        """返回 SSS 材料风险提示层的关闭控件，避免点击覆盖层下的按钮。
-
-        ⚠️ 这两张模板**曾经是可选的**，缺了就直接 ``return None`` —— 于是
-        「提示层必须先关掉」这条覆盖层优先级**静默消失**，可能点到提示层底下的
-        材料卡（合成消耗材料，不可逆）。现在它们是必需模板，缺失在构造期被拦下。
-        """
+        """SSS 风险覆盖层须同时命中标题与关闭控件；两者均为必需模板。"""
         title = self._locate(screen, "sss_material_warning_title")
         close = self._locate(screen, "sss_material_warning_close")
         return close if title is not None and close is not None else None
@@ -718,12 +672,7 @@ class HeroVisionMixin:
         return low <= count <= high
 
     def _transmit_reward_present(self, screen: np.ndarray) -> bool:
-        """传送奖励覆盖层是否出现。
-
-        ⚠️ 曾经两张模板可选，缺了直接 ``return False`` —— 等于「奖励层没出现」，
-        于是 ``next_action`` 会跳过「先关奖励层」直接去点下面的东西。
-        现在它们必需，缺了在构造期就被拦下。
-        """
+        """传送奖励层须独立确认，必需标题/关闭证据缺失不得静默降级。"""
         if not self._reward_strip_present(screen):
             return False
         title = self._locate(screen, "transmit_reward_title")
@@ -767,11 +716,9 @@ class HeroVisionMixin:
         )
 
     def _auto_select_visible(self, screen: np.ndarray) -> bool:
-        """传送页的「自动选择」标签：先比图，认不出再读字。
+        """自动选择标签原样未过阈时，使用同区域精确文字佐证。
 
-        2026-12-01：PC 上这张标签的模板只有 0.6953（阈 0.85），点完「传送」会一直等到
-        转场超时。同一块区域的文字两端都读得出「自动选择」0.80，所以用共享 OCR 兜底，
-        不新增任何图片。
+        PC 原样标定 0.6953（阈值 0.85），双端同区域 OCR 可读。
         """
         if self._locate(screen, "auto_select_label") is not None:
             return True
@@ -861,11 +808,7 @@ class HeroVisionMixin:
         )
 
     def _observe_filter(self, screen: np.ndarray) -> FilterObservation:
-        """Classify only filter states backed by explicit simulator evidence.
-
-        ⚠️ 两张筛选模板曾经可选，缺了直接返回 ``UNKNOWN`` —— 表现是筛选面板永远
-        认不出、于是反复点漏斗直到超时（不点错，但卡死）。现在必需。
-        """
+        """筛选状态仅采用明确证据；筛选模板必须完整装配。"""
         keys = (
             "filter_level_label",
             "filter_attribute_label",

@@ -16,12 +16,10 @@
 每次构建成功后只保留最新一份 ZIP（和安装包）；上一次的版本会被清掉。
 这样 dist 里始终只有一个 ZIP，``verify_release.py`` 按缺省规则就能找到它。
 
-## 为什么只发免安装版
+## 发行形式
 
-2026-10-20 用户拍板：**只保留免安装版**。安装包（Inno Setup）体积更小（62.5 MB），
-但它只是「把同一个目录解到 %LOCALAPPDATA%\\Programs 并建快捷方式」，
-用户多走一道向导、我们还多维护一份 ``installer.iss`` 和简体中文语言包。
-给普通玩家一个「解压 → 双击 exe」就够了，所以 ``--installer`` 变成显式开关。
+正式发行仅使用 Windows x64 免安装 ZIP，解压后运行 EXE。
+Inno Setup 安装包仅在显式 --installer 时构建，非默认发行附件。
 
 ## 为什么冒烟要跑 ``--self-check`` 而不是「启动 GUI 看它有没有崩」
 
@@ -156,9 +154,7 @@ def directory_size(path: Path) -> int:
 def make_zip(version: str) -> Path:
     """打免安装版 ZIP。
 
-    ⚠️ 用 **DEFLATE** 不是为了省事：换 ``ZIP_LZMA`` 能再小 18 MB（63 → 45），
-    但 **Windows 资源管理器自带的「全部解压缩」不认 LZMA 的 zip**，
-    用户得先装 7-Zip —— 那就不是「解压即用」了。2026-10-20 实测过两种压缩率。
+    使用 DEFLATE 以兼容 Windows 资源管理器自带解压，不要求额外解压软件。
     """
     app_dir = DIST / APP_NAME
     for name in ("LICENSE", "NOTICE.md"):
@@ -225,10 +221,7 @@ def find_iscc() -> Path | None:
 
 
 def build_installer(version: str) -> Path | None:
-    """出安装包。**只有显式传 ``--installer`` 才编**（2026-10-20 起默认不要）。
-
-    没装 Inno Setup 6 就跳过 —— 免安装版本来就不依赖它。
-    """
+    """显式 --installer 时构建可选安装包；缺少 Inno Setup 6 则跳过。"""
     iscc = find_iscc()
     if iscc is None:
         print("[build] 没装 Inno Setup 6，跳过安装包（免安装版不受影响）", flush=True)

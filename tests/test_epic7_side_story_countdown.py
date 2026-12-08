@@ -1,18 +1,8 @@
-"""支线刷新倒计时：**只读巡检**那一支（2026-11-12 用户要求）。
+"""支线倒计时只读巡检回归。
 
-需求原话：「在所有的路线跑完的最后，额外跑一次这个支线路线，进入到这个页面看一下
-它还有多长时间，把它记下来」。
-
-两条铁律钉在这个文件里，改代码的人先读这两条再动手：
-
-1. **只读**。``countdown_only=True`` 之后，状态机只许点两下 —— 支线故事页的
-   「支线故事」标签、支线列表里普通条目的「入场」。地图 / 队伍 / 场景 / 战斗页上
-   **一个动作都不许产出**：那上面任何一次点击都是「开始打图」，与"只是看一眼"相反。
-   反向验证放在 ``test_countdown_mode_never_produces_a_click_on_any_other_page``，
-   它**遍历整个夹具目录**，别改成只测一两张。
-2. **读不到不猜**。Episode 详情页上 OCR 没读出「剩余 N 天 N 小时」就返回
-   ``(True, None)``（这一页归我管、但不动手），靠状态超时收场 —— 绝不用上一帧、
-   上一个页面或任何默认值顶替。
+仅在已知巡检入口链上推进；地图、队伍、场景、战斗及未知页不得产生业务输入。
+到达详情与 OCR 读数分开确认；读数缺失等待超时，结束态独立确认。
+全夹具目录负例验证不得缩减为少量样本。
 """
 
 from __future__ import annotations
@@ -38,17 +28,13 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_side_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "side_story"
 
 def list_page() -> np.ndarray:
-    """「可进入的支线故事」列表（2026-11-12 真机）。
-
-    两条活动条目左下角有绿色「剩余 N 天」，最上面那条普通支线只有右下角「入场」
-    ⇒ `enter_normal_sub_story` 应当挑中它（1842,767 一带）。
-    """
+    """支线列表：两条活动有剩余天数标记，顶部普通条目入口约(1842,767)。"""
 
     return _load(FIXTURES / "sub_story_list_live_20261112.png")
 
 
 def episode_page() -> np.ndarray:
-    """Episode 详情页（2026-11-12 真机）：左下角「剩余 13天 12小时」。"""
+    """Episode详情夹具，倒计时13天12小时。"""
 
     return _load(FIXTURES / "episode_countdown_live_20261112.png")
 
@@ -60,8 +46,7 @@ def story_hub_page() -> np.ndarray:
 
 
 def countdown_ended_page() -> np.ndarray:
-    """倒计时结束态（2026-11-26 真机）：Episode 页左下角只剩「开启其他支线故事」，
-    没有「剩余 N天N小时」——本期已到期、可开启新一期。"""
+    """Episode结束态，无剩余时间数字，允许提示开启其他支线。"""
 
     return _load(FIXTURES / "episode_countdown_ended_live_20261126.png")
 
@@ -72,15 +57,12 @@ _CHAIN_FIXTURES = frozenset(
         "side_story.png",
         "event_home_hub.png",
         "sub_story_list_live_20261112.png",
-        # 2026-11-27 的列表实拍（「入场」右下角多了一颗小绿装饰），同属巡检链上的
-        # 合法页面：巡检本来就要在列表上点「入场」，不在这条"不许动手"的护栏里。
+        # 普通列表带入口装饰，属于巡检合法输入页。
         "sub_story_list_entry_decoration_20261127.png",
         "episode_countdown_live_20261112.png",
-        # 2026-12-04 PC 实拍：列表页标题原样 0.57 不过阈，只能走文字兜底认页；
-        # 巡检本来就要在这一页点「入场」，属链上合法页面。
+        # PC列表标题原样0.57不过阈，文字兜底确认后才允许入场。
         "sub_story_list_pc_live_20261204.png",
-        # 2026-11-29 模拟器实拍：剩余不足一天时游戏把「N小时」换成「N分」
-        # （「剩余 11天 51分」）。同属巡检链上的合法终点页。
+        # 11天51分是合法终点读数。
         "episode_countdown_minutes_live_20261129.png",
         # 结束态也是巡检链上的合法终点（读不到数字但能正常收工），不是"其他页"。
         # 它的断言单列在 ①b，不在这条"不许动手"的护栏里。
@@ -94,13 +76,7 @@ def _machine():
 
 
 def _pc_machine():
-    """PC 模板根（`templates/side_story/pc/` 里才有期次主页那两颗判据图）。
-
-    模拟器侧它们必须是空元组 ⇒ 本函数只在「PC 专属中间页」那一条用例里用。
-    离线回放按历史规则直接构造 ``TemplateDir`` 读 ``pc/`` 素材，不走
-    ``resolve_template_dir`` —— 正常入口的取图策略（共享/覆盖）归 PC 迁移管，
-    本用例只验「认不出落点时不补点」，不跟着它的口径变。
-    """
+    """直接构造 PC TemplateDir 的离线巡检机；不代表生产入口解析策略。"""
 
     from auto_game_unified.games.epic7.template_paths import TemplateDir
 
@@ -215,9 +191,7 @@ def test_countdown_mode_never_produces_a_click_on_any_other_page():
     assert checked >= 20, "夹具目录没扫全，这条反向验证等于没跑"
 
 
-# --------------------------------------------------------------------------
-# ①b 倒计时结束态：左下角变成「开启其他支线故事」（2026-11-26 用户要求）
-# --------------------------------------------------------------------------
+# 倒计时结束态
 
 
 def test_countdown_ended_page_stops_cleanly_instead_of_waiting_forever():
@@ -362,13 +336,7 @@ def test_normal_mode_is_untouched_by_the_countdown_branch():
     assert action.name == "enter_adventure"
 
 
-# --------------------------------------------------------------------------
-# ③ 顺手读「月光剧场入口卡左上角有没有绿 F」（2026-11-15 用户要求）
-#
-# 用户原话：「同时看下月光剧场左上是否有绿 F 记录下来，写在刷新时间旁边」，
-# 补一句「不要进到里面，就看外面这个 F 就行」。所以这一趟**一步都不进剧场** ——
-# 那张卡就长在支线故事页右侧，站在原地看着读。
-# --------------------------------------------------------------------------
+# 只读外部月光剧场免费F角标，不进入剧场。
 
 
 def test_moonlight_free_badge_is_read_on_the_story_hub_page():
@@ -409,14 +377,7 @@ def test_moonlight_free_stays_unknown_when_the_card_was_never_seen():
 
 
 def test_normal_entry_point_ignores_the_small_decoration_on_the_button_edge():
-    """普通支线「入场」的点击点必须落在字上，不能取按钮右缘外的小装饰。
-
-    2026-11-27 实跑：这一版列表的「入场」右下角多了一个 10x13 的小绿块
-    （中心 1863,780，面积 43），而「入场」两个字是 22x23、面积 250、中心 1836。
-    原来按「最右」挑 + 右移 6，算出 (1869,767) —— 落在按钮外面，四次点击
-    全部无反应，整条路线卡在「来源页面=支线列表仍在」重试到失败。
-    改成按面积最大挑之后回到 (1842,767)，实测一击即入期次主页。
-    """
+    """入口点击落在文字而非小绿装饰；标定文字面积250、装饰43，目标约(1842,767)。"""
 
     screen = _load(FIXTURES / "sub_story_list_entry_decoration_20261127.png")
     point = _machine()._pick_normal_sub_story(screen)
@@ -440,27 +401,17 @@ def test_normal_entry_point_still_picks_the_plain_entry_on_the_old_list():
     assert 1825 <= x <= 1850
 
 
-# --------------------------------------------------------------------------
-# ④ 2026-11-29 两处实跑故障的回归
-#
-# 模拟器 10:12：详情页已到达（adventure 0.9996）、OCR 读出「剩余 11天 51分」，
-#   但旧 _COUNTDOWN_PATTERN 只认「天＋小时」⇒ 读数 None ⇒ 巡检把「读不到」当成
-#   「转场未确认」，主循环按过期来源页（支线列表）补点旧「入场」坐标四次。
-# PC 13:46：点期次主页「故事」后落在「观看故事」列表（右下「观看」、无倒计时）。
-#   该页没有任何已登记判据（watch_story 原始分仅 0.34），巡检返回 (True, None)
-#   却不清来源确认 ⇒ 主循环差点按过期来源页（期次主页）补点 (1710,440)。
-# 共同根因：「已到达详情页」与「已读取倒计时」没有分开确认。
-# --------------------------------------------------------------------------
+# 到达详情与倒计时读数分开确认；未知观看故事列表不得沿用旧来源补点。
 
 
 def minutes_page() -> np.ndarray:
-    """2026-11-29 10:12 模拟器现场帧：左下角「剩余 11天 51分」。"""
+    """模拟器分钟格式夹具：剩余11天51分。"""
 
     return _load(FIXTURES / "episode_countdown_minutes_live_20261129.png")
 
 
 def pc_watch_story_page() -> np.ndarray:
-    """2026-11-29 13:46 PC 停止帧：「观看故事」章节列表，右下「观看」，无倒计时。"""
+    """PC观看故事列表夹具：右下观看，无倒计时。"""
 
     return _load(FIXTURES / "pc_watch_story_list_live_20261129.png")
 
@@ -503,11 +454,7 @@ def test_minutes_reading_reaches_the_stop_message_and_the_ledger():
 
 
 def test_episode_arrival_is_confirmed_even_when_ocr_reads_nothing():
-    """「已到达详情页」与「已读取倒计时」分开确认：读不到字也要认页。
-
-    不认页的话 `_confirmed_page` 停留在上一个动作的来源页（支线列表），
-    主循环会判「来源仍在」而补点旧「入场」坐标 —— 2026-11-29 10:12 实跑形态。
-    """
+    """即使 OCR 无读数，也须确认已到达Episode详情，禁止补点旧入口。"""
 
     for frame in (episode_page(), minutes_page()):
         machine = _machine()
@@ -587,10 +534,7 @@ def _replay(machine, frames, monkeypatch=None):
 
 
 def test_main_loop_replay_emu_minutes_frame_clicks_entry_only_once():
-    """回放 2026-11-29 10:12：列表点一次入场 → 详情页读不到字只观察 → 超时留证。
-
-    旧行为在这里点四次旧「入场」坐标（日志 10:10:28 尝试=4/4）。
-    """
+    """主循环回放：仅点一次入场；详情读数缺失时等待超时并留证。"""
 
     machine = _machine()
     with _StubOCR(None):
@@ -623,12 +567,8 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     probe = _ReplayRuntime([np.zeros((1132, 1982, 3), dtype=np.uint8)])
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, None))
-    # ⚠️ 账号识别必须一起掐掉（2026-12-02）：`inspect_side_story_countdown` 会拿
-    # 大厅那一帧去 `read_account(...)` 认人，而它背后是**另一个** RapidOCR 实例
-    # （`account_profile._engine`，默认 `det_limit_type`，与倒计时那个引擎不共用）。
-    # 用例只验「账本 → 落盘 → 返回」，账号读数与本段无关；不掐掉就会在三条落盘用例里
-    # 各建一次引擎 —— 实测整文件峰值 831 MB，掐掉后 243 MB。真实账号 OCR 留给
-    # 需要它的边界（下面的用例自己 patch 同一入口）。
+    # 本用例仅验账本、落盘和返回；替代账号OCR避免初始化无关引擎。
+    # 标定峰值内存831MB，替代后243MB；真实账号OCR另有边界测试。
     monkeypatch.setattr(main_module, "read_account", lambda _screen: None)
 
     def fake_run_mode(*, spec, **kwargs):

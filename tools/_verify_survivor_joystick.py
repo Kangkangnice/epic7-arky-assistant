@@ -1,8 +1,7 @@
 """由用户运行：验证局内移动方式——靠连续短滑动累积位移。
 
-用户实测结论（2026-09-16，推翻了之前「必须按住摇杆」的假设）：adb 的 `input swipe`
-结束时必然松手，但**不需要一直按住**——每滑一次角色就前进一段，松手后还在继续走，
-再滑又前进一段。所以靠「重复滑动」就能持续移动，「保持按下」这个难题根本不用解。
+ADB input swipe 结束时释放输入；连续短滑动可累积角色位移。
+本探针用于验证当前画面中的移动效果，不要求持续按住摇杆。
 
 本脚本跑的就是正式 Runner 用的那份移动方案（`games/epic7/survivor.py` 的 `movement_steps`），
 免得测试和正式跑两处定义漂移：上右下左各连滑 **3~8 次随机**（`MOVE_REPEATS_RANGE`，每次运行重掷一次），
@@ -39,7 +38,7 @@ from auto_game_unified.games.epic7.survivor import (
     movement_steps,
 )
 
-# 两次滑动之间的空等现在挂在 Runner 上（`_MOVE_STEP_GAP_SECONDS`），这里读同一份。
+# 滑动间隔复用正式 Runner 的配置。
 MOVE_STEP_GAP_SECONDS = SurvivorRunner._MOVE_STEP_GAP_SECONDS
 
 

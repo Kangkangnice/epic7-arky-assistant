@@ -1,16 +1,4 @@
-"""竞技场「英雄黑名单 / 白名单」：筛选口径 + 识别层回归（2026-11-15）。
-
-三层：
-
-1. **口径**（``hero_match.judge_row``）：纯函数，喂识别结果与两份名单，问「这一行留不留」。
-   默认黑名单优先；两边都命中时不比数量，按 ``hero_list_conflict`` 处置。
-2. **识别**（``HeroMatcher``）：真帧上必须认出该认的，并且**弱证据必须被拒**——
-   同一页里有一行只拿到 good=15，它必须报「认不出」而不是猜一个名字。
-3. **刷新收尾**：整页都被名单否掉时继续请求刷新，由金币刷新次数上限收尾。
-
-⚠️ 识别层依赖图鉴库（``templates/arena/heroes_pokedex``，11 MB）。库在打包时随
-``datas`` 一起收；本地缺失时这一组跳过，而不是把「认不出」当通过。
-"""
+"""竞技场避战名单、优先名单的筛选契约与英雄识别回归。"""
 
 import unittest
 from pathlib import Path
@@ -116,11 +104,7 @@ class RecognitionTests(unittest.TestCase):
     """识别层：真帧上该认的认出、弱证据不许猜。"""
 
     # 这一页实际出现的英雄。
-    # ⚠️ 2026-11-17 修正：原记录是「2026-11-15 用 354 模板全量比对确认」，但当时库里的
-    # 「安洁莉卡.png」并不是安洁莉卡本人（与该英雄官方头像 ORB 内点 0），所以行 2 列 1、
-    # 行 3 列 2 两个格子被漏认。换成官方头像后，这两格对安洁莉卡模板 good=167/179、
-    # 内点 163/172、第二名仅 6/8，裁图目视也确认是同一人（粉发编发蓝眼）。
-    # 因此阵容以本文件为准，旧期望已订正。
+    # 官方头像标定：安洁莉卡两槽 good=167/179、内点 163/172、次名 6/8；阵容以整帧样本期望值为准。
     KNOWN = ["维多丽卡", "安洁莉卡", "蒙茉朗西", "泰妮布里雅", "卡麦萝兹", "克劳蒂亚"]
 
     def test_recorded_list_page_is_recognised(self):
@@ -135,12 +119,7 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(3, teams[0].unknown)
 
     def test_empty_slots_are_not_guessed(self):
-        """空槽位不许被猜成任何英雄。
-
-        ⚠️ 本条原先是「good=15 的安洁莉卡不许命中」，那是旧模板下的弱证据案例；
-        换官方头像后同一格变成强命中（内点 163），原前提已不存在。
-        改为盯空槽：第 1 行除首格外三个槽位都无人，必须全部计入 unknown。
-        """
+        """第 1 行除首格外三个空槽位必须全部计入 unknown，禁止猜测英雄身份。"""
         matcher = HeroMatcher(default_library_dir(), self.KNOWN)
         teams = matcher.identify_screen(load_frame("list"))
         self.assertEqual(3, teams[0].unknown)
@@ -202,7 +181,7 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual([1, 0, 2], kept)
 
     def test_missing_the_whitelist_still_leaves_the_page_playable(self):
-        """白名单一个都没撞上 ⇒ 整页照打，不是反复刷新（用户 2026-11-15 纠正）。"""
+        """未命中优先名单时保留普通组，不因此反复刷新。"""
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         runner = ArenaRunner(
             machine,

@@ -351,16 +351,10 @@ class AdbEmulatorClient:
         return ["-s", self.device.serial]
 
     def run_raw(self, command: str, *, timeout: float = _ADB_TIMEOUT) -> bytes:
-        """执行一条原始 adb 命令（如 ``shell input tap 1 2`` / ``pull a b``）。
+        """执行原始 adb 命令，按 POSIX shlex.split 解析参数。
 
-        竖屏通道 ``PortraitChannel`` 的命令正是这种形式（``shell input tap …``），
-        复用它就能让竖屏段不用再拼 ldconsole 私有格式。
-
-        ⚠️⚠️ **参数用 ``shlex.split`` 按 POSIX 规则切分：Windows 路径里的反斜杠会被
-        当转义符吃掉**（``D:\\Cache\\Temp\\x.png`` → ``D:CacheTempx.png``，落到当前目录）。
-        2026-11-24 的竖屏截图就是这么坏了整整三天：``pull`` 写到别处、读的却是旧文件，
-        adb 还返回 0。⇒ **带本地路径的命令一律别走这里**；要么用 ``screencap_bgr`` 这类
-        已经成形的方法，要么把路径写成 ``/`` 分隔（``C:/tmp/x.png``）。
+        Windows 反斜杠会被当作转义符；本地路径请使用专用方法或正斜杠，
+        避免 pull 写至非预期位置后读取陈旧文件。
         """
         args = shlex.split(command)
         result = self._runner(self.adb, [*self._base(), *args], timeout=timeout)
@@ -384,8 +378,7 @@ class AdbEmulatorClient:
             )
             if result.returncode == 0:
                 data = bytes(result.stdout)
-                # ⚠️ 用原始字节直接解码：本机实测 exec-out 出来的 PNG 头是合法的
-                # \x89PNG\r\n\x1a\n，做 \r\n→\n 替换反而会破坏它（2026-11-21 踩过）。
+                # exec-out PNG 头包含合法 CRLF，直接解码原始字节，禁止换行替换。
                 try:
                     frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
                 except Exception:  # noqa: BLE001 —— 解码失败按「调用失败」重试

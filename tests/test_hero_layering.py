@@ -1,14 +1,4 @@
-"""英雄合成拆层后的结构护栏（``hero_vision`` 与 ``hero_synthesis`` 的关系）。
-
-2026-09-30 把「只看画面、不做决策」的那 50 个方法抽成 ``hero_vision.HeroVisionMixin``
-（``hero_synthesis.py`` 2317 -> 1508 行）。这里钉住四件事：
-
-1. **分层方向**：``hero_vision`` 不许反过来 import ``hero_synthesis`` —— 那就是循环；
-2. 状态机真的混入了 mixin（不是搬完之后忘了继承）；
-3. **对外再导出的名字还在**（``navigation.py`` 按 ``hero_synthesis.xxx`` 取那几个视觉函数，
-   再导出断了它会在 import 时就炸）；
-4. 那 6 个视觉常量在 ``hero_synthesis`` 里是**别名**、不是复制值（同一控件只留一个来源）。
-"""
+"""英雄合成视觉与业务分层护栏：hero_vision 不反向导入 hero_synthesis；状态机混入 HeroVisionMixin；导航依赖的公开视觉函数仍可导入；六个共享视觉常量须为别名而非复制值。"""
 
 import ast
 from pathlib import Path

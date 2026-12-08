@@ -377,7 +377,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False
-    assert result.note and "逐行支援与每周任务奖励已处理" in result.note
+    assert result.note and "支援与每周任务巡检结束" in result.note
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入骑士团",
         "open-activity", "request-support", "select-flower",
@@ -440,7 +440,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
         "cancel-purchase", "next-theater", "open-quick-menu", "go-tavern",
     ]
     assert "accept-ticket" not in [action for _, action in observed]
-    assert any("本周结束" in line for line in logs)
+    assert any("达到列表停止条件；本轮巡检结束" in line for line in logs)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -504,7 +504,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
             (_click("close-reward", (880, 790, 1060, 900)),),
         ),
     ) + _closeout(
-        # 收工点在「关掉奖励弹窗」之后（日志「完成第 1 幕」），此时画面停在分集页。
+        # 关闭奖励弹窗后记入本轮观览处理进度，画面停在分集页。
         Stage(
             "theater_after_reward",
             _frame("epic7_moonlight_theater", "episode_claimed"),
@@ -521,7 +521,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
         "watch-episode", "advance-story", "advance-story", "advance-clear",
         "claim-reward", "close-reward", "open-quick-menu", "go-tavern",
     ]
-    assert any("完成第 1 幕" in line for line in logs)
+    assert any("模式=月光剧场 观览处理记账=第 1 幕" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 
 

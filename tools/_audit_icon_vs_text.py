@@ -3,7 +3,7 @@
 用途：判断哪些锚点**只用了图标**、而同一控件上其实还有文字可用。
 本脚本不改任何东西，只打印一张表（可选 `--csv` 落盘）。
 
-用法（仓库根 `D:\\AI\\codex\\auto_game`）：
+用法（仓库父目录）：
     python -m auto_game_unified.tools._audit_icon_vs_text
     python -m auto_game_unified.tools._audit_icon_vs_text --csv runtime_logs/anchors.csv
 """

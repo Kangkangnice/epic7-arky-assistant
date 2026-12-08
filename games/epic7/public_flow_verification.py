@@ -1,46 +1,11 @@
-"""公共流程的「动作验收」表态清单 + 加载期自查。
+"""公共流程动作验收声明及结构检查。
 
-## 这是什么，为什么要有它
-
-项目里有一条硬规矩：**每个动作都要长眼睛**
-（点/按完必须回头看，确认这一下真的生效了，不能靠等待时间糊）。
-
-惯例的落地在 ``runner_base._require_transition_contract``：路线 Runner 经
-``machine.next_action()`` 发的动作，必须带 ``source_page`` + ``target_pages`` /
-``in_page_evidence``，缺了直接报错。``modes._assert_transition_stance_declared``
-负责让每条路线对这件事**表态**（开开关，或进豁免名单写清理由）。
-
-⚠️ **但那套机制管不到「公共流程」** —— 这是 2026-09-25 实跑翻车暴露的盲区：
-
-``navigation.return_home`` / ``home_return.return_home_v2`` / ``global_popups`` /
-``unknown_screen`` 这些模块**同样在发动作、同样需要长眼睛**，但它们的动作
-**不经过任何路线的 ``machine.next_action()``**，所以：
-
-- 不用打开 ``_REQUIRE_TRANSITION_CONTRACT``；
-- 不用进 ``TRANSITION_EXEMPT``；
-- 动作点完不回头 → **不报错、空跑也不拦、加载期自查也不管**。
-
-而 ``return_home_v2`` 2026-09-25 重写时正好丢了老实现的验收，于是实跑出现
-「同一层连按两次 ESC」白烧返回预算。**没有任何机制能拦下这个改动。**
-
-## 这个模块干什么
-
-把公共流程也拉进同一套「表态」规矩：
-
-- ``PUBLIC_FLOW_VERIFICATION``：**模块 -> 表态**，每一条要么写清「用什么机制验收」，
-  要么写明「为什么不需要」（豁免要写理由，形状与 ``RESUME_EXEMPT`` / ``TRANSITION_EXEMPT`` 一致）。
-- ``assert_public_flow_verification_declared()``：加载期自查，遍历
-  ``ACTION_BEARING_MODULES``（**实际带动作的公共流程模块，写死在这里**），
-  逐个要求在表态表里出现；**两边都写、两边都不写、或写了个不存在的模块，都报错**。
-- ``assert_module_inventory_matches()``：**反向护栏** —— 拿真实源码扫一遍，
-  确认「带动作的公共流程模块」清单没有漏登记。这条防的是「新写了个公共流程模块，
-  忘了加进清单」，因为那种漏登记**不会让任何测试变红**，只会让护栏悄悄失效。
-
-## 边界（刻意不做的）
-
-- **不管路线 Runner**：那是 ``runner_base`` + ``modes`` 的职责，各有各的表。
-- **不查判据准不准**：判据准不准要靠拿真夹具跑（各模块自己的测试），
-  这里只查「有没有表态」—— 与 ``_assert_resume_declared`` 的定位一致。
+不经路线状态机发出的输入也须明确验收机制或豁免理由。
+ACTION_BEARING_MODULES 与 PUBLIC_FLOW_VERIFICATION 必须一致；
+assert_public_flow_verification_declared 检查每项声明二选一，
+assert_module_inventory_matches 用 AST 核对真实动作模块。
+路线及 Runner 基类由路线级契约负责。这里只检查声明与清单，
+识别准确性和实际验收由各模块回归测试负责。
 """
 
 from __future__ import annotations
@@ -71,8 +36,7 @@ class PublicFlowVerification:
     - ``exempt_reason``：**为什么不需要验收**。不许写「暂时没有」这种空话 ——
       豁免的代价是这里失去保护，所以理由要能站住。
 
-    ``actions``：该模块**发动作的行号**（仅作文档用途，便于人对照；
-    不参与自动校验 —— 行号会随改动漂移，硬校验会变成噪声）。
+    ``actions``：动作入口的定位说明，仅供维护者阅读，不参与结构校验。
     """
 
     module: str
@@ -96,10 +60,7 @@ ACTION_BEARING_MODULES = frozenset(
         "unknown_screen.py",
     }
 )
-# ⚠️ ``unknown_screen.py`` 曾因「点屏幕中央唤醒」被划掉（2026-09-26 用户抓包的
-# 「眼睛瞎了一直点中间」）。2026-11-22 新增 ``LobbySpectatorWake``：只在**等大厅**
-# 上下文、画面有判据地判定为「观赏模式」时才点安全区中央，且有次数上限；旧的
-# 无判据「认不出就点中间」没有回来。它有真实动作，所以重新登记并表态（见下表）。
+# unknown_screen 只有 LobbySpectatorWake 在明确上下文和有界判据下授权输入。
 
 
 # ---- 表态清单 ----------------------------------------------------------------
@@ -111,69 +72,49 @@ PUBLIC_FLOW_VERIFICATION = {
     "navigation.py": PublicFlowVerification(
         module="navigation.py",
         mechanism=(
-            "① ``_transition`` 走严格口径 `left_page` + `_CLICK_VERIFY_SECONDS=8`"
-            "（导航链上每一跳都走它）；"
-            "② ``_dismiss_roadblock`` 里的关弹窗/剧情回退沿用原来的验收；"
-            "③ ``return_home`` **自己不再有动作**——2026-09-26 起它整段转发给 "
-            "``home_return.return_home_v2``（老循环已删），验收由 v2 的 "
-            "``_ActionVerifier`` 负责，见下面 ``home_return.py`` 那条。"
-            "⚠️ 老实现的 ``_BACK_RETRY_SECONDS``/``page_or_picture_changed`` 回比"
-            "已经不在调用链上，别照着旧描述找它。"
+            "导航转场由 _transition 按 left_page 与 _CLICK_VERIFY_SECONDS 验收；"
+            "_dismiss_roadblock 负责弹窗与剧情回退；return_home 委托 "
+            "home_return.return_home_v2 的 _ActionVerifier。"
         ),
         actions=(
-            "_transition 有多处调用点（导航链每一跳）；"
-            "_dismiss_roadblock: 640(_dismiss_global_popup)/685(_recover_story)"
+            "_transition；_dismiss_roadblock（_dismiss_global_popup / _recover_story）"
         ),
     ),
     "home_return.py": PublicFlowVerification(
         module="home_return.py",
         mechanism=(
-            "**v2 走「动作前记页面身份、动作后等身份确实变了」**："
-            "``return_home_v2`` 吃一个 ``observe`` 回调（由 ``main.HomeReturn`` "
-            "传 ``navigator.observe(...).name``）；5 处动作全部经 ``_ActionVerifier`` "
-            "验收；判「无效」时**不重复同一个动作**，改换路或报错。"
-            "无 ``observe`` 时降级为整帧比对 ``_StableTwo``，**并记日志说明降级**。"
+            "return_home_v2 通过 observe 回调确认页面身份变化；"
+            "点击经 _ActionVerifier 验收，无效达到上限的动作停用，换路或报错。"
+            "没有有效来源身份时记录降级，并通过 _StableTwo 比对画面。"
         ),
-        actions="return_home_v2: 531/561/582/602/619/640（6 处 verifier.act）；_press_esc: 544/662",
+        actions="return_home_v2: verifier.act / verifier.press_esc",
     ),
     "global_popups.py": PublicFlowVerification(
         module="global_popups.py",
         mechanism=(
-            "自带「弹窗身份」级验收：点后重截图重新 `_find_popup`，"
-            "要求**连续 2 帧命中同一弹窗**才点，弹窗消失即返回；"
-            "另有 4 次上限 + 15 秒熔断。⚠️ 身份是**弹窗名**（如 `knights_signin`），"
-            "不是 navigation 的页面名 —— 对「关弹窗」这个用途足够（目标就是它消失）。"
+            "按弹窗身份重新抓帧验收；常规输入要求两帧稳定命中，"
+            "常规点击预算4次、未知弹窗2次、已承诺开战确认1次。"
+            "周奖领取提交后只等回执；装备背包满按阻断通知处理。"
+            "具体超时与授权见 GlobalPopupGuard 的实现。"
         ),
-        actions="509: __call__ 关闭各类全局弹窗",
+        actions="GlobalPopupGuard.__call__：弹窗处理及回执等待",
     ),
     "unknown_screen.py": PublicFlowVerification(
         module="unknown_screen.py",
         mechanism=(
-            "``LobbySpectatorWake.handle`` 只在 context 为「等大厅」、且 "
-            "``is_lobby_spectator`` 以「有效帧 + 连续两帧在动 + 不是战斗」判出"
-            "观赏模式时才点安全区中央 (1000,600)；点前查 ``recovery_gate`` 与 "
-            "``dry_run``，点后交还调用方重新 ``observe`` 验收（认出大厅才算成功），"
-            "自己不另造判据；最多 ``MAX_ATTEMPTS=2`` 次，与远征唤醒一致。"
-            "⚠️ 旧的「认不出就点中间」没有回来 —— 那是无判据瞎猜（2026-09-26 删）。"
+            "LobbySpectatorWake.handle 仅在等大厅、有效画布、非干跑、恢复未锁定、"
+            "有效帧且相邻帧有变化且非战斗时点击安全区(1000,600)。"
+            "最多2次，调用方重新识别大厅验收；普通未知画面不输入。"
         ),
-        actions="154: LobbySpectatorWake.handle 点安全区中央唤醒观赏模式",
+        actions="LobbySpectatorWake.handle",
     ),
 }
 
 
 def assert_public_flow_verification_declared() -> None:
-    """加载期自查：每个带动作的公共流程模块都必须表态。
+    """验证动作模块与声明表一致，每条声明必须在机制与豁免中二选一。
 
-    三种失败都会 ``raise``（fail-closed）：
-
-    1. 模块在 ``ACTION_BEARING_MODULES`` 里、却不在 ``PUBLIC_FLOW_VERIFICATION`` 里
-       —— **漏表态**（2026-09-25 `return_home_v2` 就是这种情况：新写的流程，
-       没有任何机制要求它对验收表态，于是丢了眼睛也没人拦）；
-    2. 模块在表态表里、却不在 ``ACTION_BEARING_MODULES`` 里 —— 表与清单不一致；
-    3. 一条表态里 ``mechanism`` 与 ``exempt_reason`` **都写或都不写** ——
-       两者只能选一个（与 ``RESUME_EXEMPT`` / ``TRANSITION_EXEMPT`` 同一规矩）。
-
-    ⚠️ 只查结构，不跑判据。判据准不准要靠各模块自己的真夹具测试。
+    只检查结构，实际判据由模块回归测试验证。
     """
     for name in sorted(ACTION_BEARING_MODULES):
         declared = PUBLIC_FLOW_VERIFICATION.get(name)
@@ -201,16 +142,9 @@ def assert_public_flow_verification_declared() -> None:
 
 
 def route_module_names() -> frozenset[str]:
-    """各路线 Runner 所在的**模块文件名**（这些模块由路线级那几张表管，不是公共流程）。
+    """从 MODE_SPECS 派生路线 Runner 模块名，排除路线级契约所管理的模块。
 
-    ⚠️ 从 ``modes.MODE_SPECS`` **派生**，不再手工维护那份清单。
-    手工那份在 2026-10-06 加社区签到时就被漏掉了 —— 后果不是「测试漏跑」，而是**反向**的：
-    新路线的模块只要碰一下 ``runtime.click`` 就会撞上本模块的反向护栏，被误报成
-    「带动作但没登记进 ACTION_BEARING_MODULES」，让人以为公共流程清单少了东西。
-    派生之后这类误报不会再出现（``test_public_flow_verification`` 也读同一个函数，
-    两处不会各写一份）。
-
-    惰性 import：本模块是纯数据模块，顶层 import ``modes`` 会把整条路线链拉进来。
+    惰性导入避免在公共声明加载时拉入所有路线。
     """
     from auto_game_unified.games.epic7.modes import MODE_SPECS
 
@@ -241,10 +175,7 @@ def assert_module_inventory_matches(package_dir: Path) -> None:
     """
 
     routes = route_module_names()
-    # ⚠️ 两个 Runner 基类都在 skip 里：它们是**路线 Runner 的骨架**，不是公共流程。
-    # 它们的动作验收口径由 ``modes.TRANSITION_EXEMPT`` / ``CONCLUSION_GATE_DECLARATION``
-    # 与 ``finish_home`` 三张路线级表管（2026-09-26 新增 ``transactional_runner_base.py``
-    # 时漏了这一格，``test_every_action_bearing_module_is_declared`` 当场变红）。
+    # Runner 基类由路线级转场、结论及收尾契约管理，不计入公共流程。
     skip = {
         "modes.py",
         "runner_base.py",

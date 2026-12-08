@@ -90,19 +90,10 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
     DailyTask(mode="shop_refresh"),
     DailyTask(mode="labyrinth_stone"),
     DailyTask(mode="arena"),
-    # 月光剧场：**周的**内容、但放在日常里跑（用户 2026-10-17 拍板）。
-    # 每天顺手看一眼是有意义的：免费额度是「存量」——别人先领完就没了，
-    # 所以越早跑越好。没有额度时它**也会**进剧场逐个探一遍（2026-11-06 改的口径：
-    # 有 F 没 F 都进去，手上已有的剧场门票也能接着看），撞到「购买剧场门票」就
-    # 退回换下一个；已完成的集不再重看（2026-11-29 补的判据 —— 已完成的集可以
-    # 免费重看，不拦就会把看过的剧情白看一遍）。出口仍是 ``ResourceExhausted``
-    # （汇总里记成 ``resource``，不是 ✗ 失败）。有额度时才变成「看几幕剧情」的
-    # 长流程，所以放整张表的最后。
+    # 月光剧场每日探查免费额度及已有门票；遇到购买门票则换下一个。
+    # 已完成集不重看；资源耗尽按正常业务收尾（resource）计入汇总。
     DailyTask(mode="moonlight_theater"),
-    # 成就领取（2026-11-08）。它是「有就领、没有就走」的类型，
-    # 没新成就时几秒收工，不会拖长整轮。
-    # ⚠️ 2026-11-09 模拟器图补齐后，两个后端都会真的跑它（原先只有 PC 素材，
-    # 模拟器下整条被跳过并记 ``not_supported``）。
+    # 成就领取：有奖励则领取，无新奖励则正常结束。
     DailyTask(mode="achievement"),
     # 宠物领养（2026-11-15）。放最后：同样是「有就领、没有就走」，且免费态
     # 判据尚未采到（采集当天免费额度已用完）。
@@ -270,9 +261,8 @@ class DailyReport:
     # **不是一条路线**，所以不进 ``outcomes``：它既没有成功/失败之分，也不该让
     # 「今天的每日任务」因为「没读到一行字」变成有失败的一轮。
     countdown_note: Optional[str] = None
-    # 这一轮登录的是谁（2026-11-23 用户要求：汇总最前面两行分别是昵称与账号等级）。
-    # ``account_seen`` 区分「这轮做过识别但没读出来」和「根本没做识别」：
-    # 前者要如实写「未识别账号」，后者一个字都不加（还没升级的用户看到的仍是原样）。
+    # 汇总先展示账号昵称和等级。account_seen 区分未识别成功与未执行识别；
+    # 前者显示「未识别账号」，后者不占汇总位置。
     account: str = ""
     account_rank: str = ""
     account_seen: bool = False
@@ -519,9 +509,7 @@ def run_daily_tasks(
     build_home_return: Optional[
         Callable[[object, object, str], Callable[..., object]]
     ] = None,
-    # 整轮跑完之后的**收尾巡检**（用户 2026-11-12 要求）：现在只有一项 ——
-    # 走一趟支线故事、把刷新倒计时读下来。**不跑游戏、不占次数的纯读**，
-    # 失败绝不影响本轮结论（读不到就是"这次没读到"，不是"今天没做完"）。
+    # 收尾巡检只读取支线刷新倒计时，不执行游戏任务、不消耗次数；失败不改变本轮结论。
     inspect: Optional[Callable[[], object]] = None,
     on_outcome: Callable[[DailyOutcome], None] | None = None,
 ) -> DailyReport:

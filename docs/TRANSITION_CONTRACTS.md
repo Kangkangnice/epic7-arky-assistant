@@ -51,7 +51,7 @@
 | 门槛本体 | `core/supervisor.py::ConclusionGate`（`admit(error)` / `reset()`） |
 | 接线（走基类主循环，6 条路线） | `games/epic7/runner_base.py::ModeRunnerBase._stable_next_action` |
 | 接线（**事务型**基类的 `run()`，远征） | `games/epic7/transactional_runner_base.py::TransactionalRunnerBase.run` |
-| 接线（继承**事务型**基类、但自带 `run()`，竞技场） | `arena.py::ArenaRunner.run` —— 2026-09-26 起继承 `TransactionalRunnerBase`（共享转场验收、失败诊断、战斗移交、收尾骨架），**循环策略不同所以保留自己的 `run()`**，结论门槛接在那儿 |
+| 接线（继承**事务型**基类、但自带 `run()`，竞技场） | `arena.py::ArenaRunner.run` —— 共享转场验收、失败诊断、战斗移交、收尾骨架；因循环策略不同保留独立 `run()` 并在其中接入结论门槛。 |
 | 非「每帧下结论」形态的路线 | `shop_refresh` / `survivor`：结论都在 `_wait_stable` 稳定之后或超时之后，见 `modes.CONCLUSION_GATE_DECLARATION` |
 
 ### 护栏（两道，缺一不可）
@@ -94,14 +94,9 @@
 4. 窗口结束后仍只有手动来源，按「来源仍在、目标未到」处理，允许在既有点击次数额度内重试一次。四次额度与无业务进展看门狗保持不变。
 5. 日志必须写出等待时的来源状态、已等时长、上限和当帧证据，不得把「已点击」写成「已开启」。
 
-这条规矩落在 `core/battle_supervisor.py` 的 `BattleConfig.auto_confirm_wait_seconds` 与战斗监督循环。反向护栏见 `tests/test_battle_supervisor.py` 中两条 `test_auto_toggle_*` 用例；它们在旧行为下会多点两次，因此必然失败。
+这条规则落在 `core/battle_supervisor.py` 的 `BattleConfig.auto_confirm_wait_seconds` 与战斗监督循环。反向护栏见 `tests/test_battle_supervisor.py` 中两条 `test_auto_toggle_*` 用例，约束待确认期间不得重复点击。
 
-⚠️ **这条只允许有一份实现，就在战斗监督里。** 2026-11-29 之前，远征状态机还自己写着
-一份「点右上角按钮 + 等一张整排图标模板命中」的确认，走的是**页面转场**那套机制
-（45 秒绝对超时、来源离开后永久禁用重试），而开关是原地动作，规范给的是 15 秒窗口。
-那份实现从入库到删除**一次都没成功过**，最终在 2026-11-29 的一次实跑里把一局正在
-自动战斗的远征判成了失败。⇒ 任何路线遇到「局内要不要开自动战斗」，一律交战斗监督，
-不许在状态机里再写一份。
+**局内自动战斗开关由战斗监督独占。** 开关是原地动作，使用 15 秒确认窗口，不使用页面转场的 45 秒绝对超时和来源离开后禁重试机制。各路线状态机不得实现独立的自动战斗开关。
 
 ## 契约模板
 

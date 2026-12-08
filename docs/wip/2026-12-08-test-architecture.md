@@ -72,6 +72,18 @@ ROI 只对参考尺寸的单模板原子读法做对照：以声明 ROI 无损�
 
 [精确识别实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48042623799/job/147397638427) 10项 off/verify/reuse 均通过；墙钟116.97/120.86/102.55秒，reuse 单轮改善12.3%，OCR无命中。仅热点实验，正式全量继续关闭，不能据此推定全量收益。以分层迁移为主体，实验代码收尾决定去留。
 
+### 执行架构候选与本地实验接口
+
+独立分支 `chore/test-full-schedule-trial` 基于 `e1ee0e8`。保留正式 check --full 单进程；`tools/full_schedule_trial.py` 仅用于隔离实验，复用 check.py 的命令、环境、耗时装箱与临时目录。与正式定向入口不同，实验不宽免非零退出码，按实际 collection 节点多重集及 JUnit 结果/跳过原因多重集逐项对照，采样同一时刻进程树 RSS/commit，不把历史峰值相加。每个 pytest 仍须满足400MiB，树采样预算不超过500MiB；超限或缺证据时停发新波次，报告未执行节点，不签发通过。采样峰值可能遗漏瞬时尖峰，不能代替 Windows 单进程自报峰值；仍须人工核对子测试汇总及顺序依赖。
+
+本地 Agent 可使用自己的基线/剖析脚本独立并行。若需复用此候选，固定同一SHA并以 `tools/measure_full_suite.py --output <serial-dir>` 获得完整 collection.json、junit.xml、performance.json；测量同一组文件作为一个进程的墙钟与同时进程树峰值。可用最小 profile JSON：
+
+```json
+{"revision":"<完整SHA>","bundles":[{"files":["test_shared_pc_business_replay.py"],"seconds":186.5,"peak_tree_mib":341.0}]}
+```
+
+上面数值仅是旧基线样例，不能当候选校准值。每组 files 必须精确、互不重叠；未知组只串行，禁止用单文件峰值简单推定组合峰值。默认仅计划：`python -m auto_game_unified.tools.full_schedule_trial --reference <serial-dir> --reference-sha <完整SHA> --profiles <profiles.json> --output <未存在目录>`；实际实验另加 `--execute`。完整候选比较须同机、同缓存设置、同证据根，独占多轮；当前无新性能结论。此入口是实验而非第二套永久门禁，收尾通过后只保留经验证的公共调度能力。
+
 ## 三、没做完的是什么
 
 - [ ] 对上述两个模块及公共回放框架执行回归；API 提交未执行本机检查。

@@ -93,11 +93,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
 
     def test_battle_guide_warning_on_pc_uses_the_title_literal(self):
-        """PC 帧：标题原样（蓝色前景掩膜）0.7374 不过 0.85，限区文字佐证后仍给「不再显示」。
-
-        2026-12-03 真机：同一行字在 PC 上比模拟器细一档，原样匹配差 0.11。
-        佐证只在原样失败后追加，且「不再显示」按钮仍走原来的白字检查。
-        """
+        """PC 标题原样分数 0.7374，低于 0.85；限区文字佐证仅在原样失败后使用，不再显示按钮仍须独立通过白字判据。"""
         frame = load_fixture("battle_guide_warning_pc_live_20261107")
         machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
 
@@ -112,11 +108,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertTrue(top <= point[1] <= top + height, point)
 
     def test_stamina_popup_blocks_battle_start(self):
-        """体力不足弹窗压在上面时零开战：弹窗后的「开始战斗」不可点。
-
-        2026-12-03 PC 复核：这帧仍会生成 `start_mission`；点下去要么被弹窗吞掉，
-        要么（PC 半透明遮罩）直接按在弹窗后面的按钮上。体力补给由上层处理。
-        """
+        """体力不足覆盖层存在时不得发出开战动作；补给由上层处理，不能点透遮罩。"""
         frame = load_fixture("stamina_popup_pc_live_20261101")
         machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
 
@@ -185,17 +177,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertNotIn("来源=", auto.auto_evidence)
 
     def test_auto_layout_is_not_overridden_by_a_stray_auto_off_icon(self):
-        """布局=自动开着时，右上角图标擦线命中不许改判手动。
-
-        2026-11-07 08:55 真机那场战斗的日志写的是
-        「布局=auto_controls 自动关图标=0.8268 来源=右上角自动关闭图标」——
-        四格底座全亮说明自动**确实开着**，却因为图标过了 0.80 就判手动、跑去点开关
-        （同一分钟点了两次：08:55:08 / 08:55:14）。
-
-        规则本身 2026-10-09 月塔事故后就定过：「图标只在布局看不出长相（transition）
-        时才作数」，月塔 / 远征 / 竞技场三条都换成了 `resolve_auto_state`，
-        **主线漏改**。这条用例把主线钉在同一条规则上。
-        """
+        """自动布局是强证据：右上关闭图标即便达到 0.8268（门槛 0.80），也不得覆盖自动布局结论。仅 transition 布局允许图标补充判定。"""
         machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
         frame = load_fixture("battle_auto_on_live_20260809")
 
@@ -420,11 +402,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("start_mission", start_mission.name)
 
     def test_team_page_survives_the_start_button_reskin(self):
-        """2026-09-17 改版：按钮从橙底「进行任务」换成绿底「战斗开始」。
-
-        旧模板在新画面上只有 0.36（门槛 0.80），实跑就卡在队伍准备页 46 秒后
-        被超时恢复拖走。这条守住「换皮后的画面也必须认得出来」。
-        """
+        """队伍准备页绿色战斗开始按钮须命中；橙底旧版样本模板在该帧仅 0.36（门槛 0.80），用于区分渲染变体。"""
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         start_mission = machine.next_action(load_fixture("team_live_20260917"))
@@ -628,22 +606,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertFalse(machine.auto_enabled)
 
     def test_enable_auto_reports_the_plain_battle_page_name(self):
-        """`enable_auto` 的 source_page 必须是「战斗中」，不许带修饰后缀。
-
-        它经 `_action` → `_confirm_page(source_page)` **每帧**改写「当前已确认页面」，
-        主循环再拿这个值比对上一个动作的 `target_pages`（`runner_base._transition_completed`）；
-        对不上就把状态机刚给出的动作置 None —— 状态机彻底失声。
-
-        2026-11-07 08:10 真机：这里原本写「战斗中（自动关闭）」，而
-        `skip_confirm.target_pages` 里只有「战斗中」⇒ 两者对不上 ⇒ 转场永远不完成
-        ⇒ `enable_auto` **一次都没发出去**（日志里完全没有这个动作）⇒ 干等到
-        60 秒报「转场超时 动作=skip_confirm」，而截图里战斗早就开始了、只是自动没开。
-
-        ⚠️ 期望值**独立写死**，不许读 `action.source_page` 自比（`topics/hazards.md`
-        的「护栏别写空」）。「自动是关的」这条信息归 `reason`，不归页面名。
-
-        两端使用同一页面身份，自动状态不参与页面命名。
-        """
+        """enable_auto 的 source_page 必须保持「战斗中」，与转场 target_pages 身份一致。自动开关状态写入 reason，不参与页面命名；断言独立期望值，不以实际值自比。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_BATTLE,
@@ -790,13 +753,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertIn("剧情播放", action.target_pages)
 
     def test_skip_confirmation_may_end_the_story_on_the_clear_prompt(self):
-        """跳过最后一段剧情后游戏直接给「通关提示」，不再回剧情播放。
-
-        2026-09-18 两次实跑（14:14:07、14:47:46）都卡在这一步：转场契约里没有
-        「通关提示」，于是干等 45 秒后整条路线以退出码 1 收场（证据包
-        complete=0.996 / next_stage=0.954，其余模板全部未命中）。通关提示是正牌
-        前进页，`complete` 动作专门处理它，必须算作 skip_confirm 的合法落点。
-        """
+        """通关提示是 skip_confirm 的合法目标页；样本 complete=0.996、next_stage=0.954，其余模板未命中。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
@@ -815,18 +772,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual(StoryState.WAIT_COMPLETE, machine.state)
 
     def test_skip_confirmation_may_end_the_story_on_the_results_page(self):
-        """跳过**战后最后一段**剧情后，游戏直接给「结算确认」，不经过战斗中。
-
-        2026-11-01 21:20 PC 实跑死在这（同一类契约漏落点的第五种形态）：
-        点击 → 页面变「结算确认」→ 不在 ``target_pages`` 里 → 主循环判"没点成功"
-        → 丢掉动作 → 干等 45 秒报 ``timeout_transition_skip_confirm`` → 收尾"回首页"
-        在结算页连按 ESC 无效 → 退出码 1。
-        证据包：``results_confirm=0.8600 observed=True``，其余锚点全部低于阈值。
-
-        ⚠️ 症状（点了没反应 / 等 45 秒）看起来像判据问题，实际是契约少一个落点。
-        分诊口诀：日志里 ``转场超时`` + ``当前已确认页面=X``，先去查上一个动作的
-        ``target_pages`` 有没有 X。
-        """
+        """跳过战后剧情可直接到结算确认，无需经过战斗中；results_confirm=0.8600，其他锚点未过阈。转场验收须接受该目标页。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
@@ -844,12 +790,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
 
     def test_results_actions_allow_a_post_battle_cutscene(self):
-        """战果链上的三下点击都可能接一段**战后过场**，不是直接进战果。
-
-        2026-11-01 22:55 实跑：点完「奖励结算」落到「剧情播放」，落点名单里没有它
-        ⇒ 主循环判「没点成功」→ 丢掉动作 → 干等 45 秒 → 整轮失败。
-        （同一类还撞过：跳过确认落到结算确认 / 通关结算，见上一条测试。）
-        """
+        """战果链上的三次点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""
         for fixture, name in (
             ("reward", "reward"),
             ("clear", "clear"),
@@ -871,19 +812,7 @@ if __name__ == "__main__":
 
 
 class TeamPageParityTests(unittest.TestCase):
-    """队伍页两端同动作 —— 以及「哪一半还没验」的明确记录。
-
-    2026-12-02 接手时查过：四张**真实**队伍帧（``team`` / 两张 2026 年 live /
-    quick battle）全是**满员**（黄圈占比 0.139%~0.507%，都低于 ``TEAM_RING_MIN_RATIO``，
-    没有紫加号），所以真实素材走不到「空位补人」那一支。空位分支目前只有
-    ``test_story_team_configure.py`` 里的**合成帧**覆盖（在阵型区画黄块、贴加号），
-    按验收口径那不能算实机证据。
-
-    ⇒ 这一节只钉住能验的部分：满员页上两个后端必须给出同一个动作、同一个落点。
-    「PC 到底该不该编队」（``StoryStateMachine._configure_team`` 里 ``pc_rules`` 的
-    提前返回）仍然缺一张**真实、带紫加号**的队伍页；拿到之前不许凭共享素材装配
-    成功就当作两端一致。
-    """
+    """真实满员队伍页双端须给出相同动作和落点。四张整屏样本的黄圈比例为 0.139%~0.507%，均无紫加号；空位补人目前只有 test_story_team_configure.py 的合成帧覆盖。缺少带紫加号的真实 PC 队伍页，不能据此宣称空位分支实机一致。"""
 
     FRAMES = (
         "team",

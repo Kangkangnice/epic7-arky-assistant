@@ -1,0 +1,66 @@
+name: release-literal-screen
+
+on:
+  push:
+    branches: ["chore/release-test-performance"]
+    paths:
+      - 'tests/literal_reuse_screen.py'
+      - 'tests/test_literal_reuse_screen.py'
+      - '.github/workflows/release-literal-screen.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  literal:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Independent safety regression
+        run: python -m pytest -q auto_game_unified/tests/test_literal_reuse_screen.py auto_game_unified/tests/test_vision_ocr.py
+      - name: Same real replay nodes and exact verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @('auto_game_unified/tests/test_shared_pc_business_replay.py',
+                       'auto_game_unified/tests/test_shared_pc_remaining_routes.py')
+          New-Item -ItemType Directory -Path perf | Out-Null
+          foreach ($mode in @('off','verify','reuse')) {
+            $env:EPIC7_RELEASE_PERF = 'off'
+            $env:EPIC7_PYTEST_METRICS = "$pwd/perf/$mode-metrics.json"
+            $watch = [System.Diagnostics.Stopwatch]::StartNew()
+            python -m pytest -q -s -p auto_game_unified.tests.literal_reuse_screen --literal-reuse=$mode --junitxml="perf/$mode.xml" @targets 2>&1 | Tee-Object "perf/$mode.log"
+            $code = $LASTEXITCODE
+            $watch.Stop()
+            Write-Output "[literal-screen] $mode $($watch.Elapsed.TotalSeconds) s exit=$code"
+            if ($code -ne 0) { exit $code }
+            if ($mode -eq 'verify') {
+              $line = Select-String -Path perf/verify.log -SimpleMatch '[literal-reuse]' | Select-Object -Last 1
+              if (-not $line) { throw 'No verification metrics' }
+              $stats = ($line.Line -replace '^.*\[literal-reuse\] ', '') | ConvertFrom-Json
+              if ($stats.verified -le 0 -or $stats.hits -ne $stats.verified) { throw 'Incomplete OCR verification' }
+            }
+            if ($mode -ne 'off') {
+              [xml]$baseline = Get-Content perf/off.xml -Raw
+              [xml]$candidate = Get-Content "perf/$mode.xml" -Raw
+              $left = @($baseline.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+              $right = @($candidate.SelectNodes('//testcase') | ForEach-Object { "$($_.classname)::$($_.name)::$($_.skipped.message)" } | Sort-Object)
+              if (Compare-Object $left $right) { throw 'Node outcomes differ' }
+            }
+            if (Test-Path "perf/$mode-metrics.json") { Get-Content "perf/$mode-metrics.json" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: literal-reuse-screen
+          path: perf/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -42,11 +42,7 @@ from auto_game_unified.games.epic7.pre_battle import (
     load_simulator_quick_battle_detector,
     observe_pre_battle,
 )
-# 友情点数弹窗识别已迁至全局弹窗守卫（global_popups），此处**保留导出以兼容旧引用**
-# （tests/test_epic7_story.py 就是按 ``story_module.find_friendship_points_popup_close``
-# 取的）⇒ 它在本模块里「没人用」是**故意的**，别让 ruff 的 F401 把它删掉。
-# 2026-09-30 实测被删过一次：那条自动修复把这行注释上方的导入一起删了，
-# 于是注释悬空、测试当场红（自动修复不认识「再导出」这种用法）。
+# 友情点数弹窗识别由全局守卫负责；保留公共函数再导出（test_epic7_story.py 使用）。
 from auto_game_unified.games.epic7.global_popups import (  # noqa: F401
     find_friendship_points_popup_close,
 )
@@ -87,12 +83,10 @@ _STORY_SKIP_CONFIRM_REGION = STORY_SKIP_CONFIRM_REGION
 _STORY_SKIP_PROMPT_REGION = (595, 465, 815, 135)
 _BATTLE_GUIDE_TITLE_REGION = BATTLE_GUIDE_TITLE_REGION
 _BATTLE_GUIDE_DONT_SHOW_REGION = BATTLE_GUIDE_DONT_SHOW_REGION
-#: 战斗指南弹窗的标题文字。原样（蓝色前景掩膜）在 PC 帧上 0.7374 不过 0.85，
-#: 2026-12-03 实测；此时用限区精确文字佐证，位置由模板区域给出，OCR 不另开搜索。
+# 战斗指南标题：PC 标定原样 0.7374（阈值 0.85）；未过阈时限区精确文字佐证。
 _BATTLE_GUIDE_TITLE_LITERAL = "战斗指南"
 
-# 布局判据 → 自动战斗状态。2026-11-07 抽成模块级常量：PC 分支要用「图标合并后」
-# 的那份控制值再查一次表，两处查同一张，避免长出第二份复制粘贴。
+# 战斗控制布局至自动战斗状态的共享映射。
 _AUTO_STATE_BY_CONTROLS = {
     BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
     BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
@@ -187,12 +181,9 @@ def find_prepare_battle_button(
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
 ) -> Optional[Match]:
-    """Find the stable white button glyph without depending on stage artwork.
+    """识别按钮白字；多个外观候选取最高有效分。
 
-    ``updated_template`` 允许是一组候选：PC 客户端把同一颗「准备战斗」按钮画成过
-    两套外观（2026-11-04 实测同一帧上甲图 1.0000 / 乙图 0.8515，换一批帧反过来），
-    单一模板必然在其中一批帧上掉到 0.90 以下。任一候选过阈即命中，取最高分；
-    阈值与「白掩膜口径」都不变。
+    PC 两套准备战斗外观交叉标定 1.0000 / 0.8515；各候选使用相同阈值。
     """
     scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
     scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
@@ -228,9 +219,7 @@ def find_prepare_battle_button(
     if matches:
         best = max(matches, key=lambda candidate: candidate.score)
         return Match((x + best.center[0], y + best.center[1]), best.score)
-    # 平滑会把压在弹窗底下的按钮也显出来 ⇒ 用它之前必须要求同一位置有亮描边。
-    # 2026-12-02：这段原先是 PC 专属，改成两端共用 —— 双重确认（白描边 ≥0.80
-    # 且平滑 ≥0.95 同中心）本身就是证伪条件，不该按平台分叉。
+    # 平滑可能显出被覆盖按钮；要求同中心白描边 >=0.80 且平滑 >=0.95。
     for template in updated:
         foreground = find_best_template(
             screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
@@ -255,20 +244,10 @@ def find_start_mission_button(
     region: tuple[int, int, int, int],
     reference_size: tuple[int, int],
 ) -> Optional[Match]:
-    """队伍准备页那颗开始按钮换过皮，两个模板都试，取分高的那个。
+    """开战按钮支持橙底进行任务、绿底战斗开始及编队绿底进行任务。
 
-    旧皮是橙底「进行任务」（`start_mission.png`），2026-09-17 起是绿底「战斗开始」
-    （`start_mission_updated.png`）——旧模板在新画面上只有 0.36。两个模板**共用
-    start_mission 的阈值**，不许给新模板单独放宽，否则等于偷偷降低判据。
-
-    2026-11-22 补第三套外观：**点「管理队伍」进编队后，按钮变成绿底「进行任务」**。
-    它既不是旧皮的橙金、也不是新皮的「战斗开始」文案，原样匹配只有 0.625~0.743。
-    这里不补第三张图，原因有二：
-      * 真正稳定的是**白字「进行任务」**：同一张 `start_mission.png` 走白掩膜，
-        橙底帧 0.919 / 编队绿底帧 0.897 / 满员帧 0.898，而关卡入口页只有 0.523；
-      * 以后游戏再换底色，白掩膜仍然认得出，补图则要一张一张追。
-    白掩膜是**兜底口径、不是放宽**：它用 0.85 的更高阈值，且只在原样两套都不过
-    时才启用。原样能过的帧，分数与改动前逐字节一致。
+    原样候选共用阈值，未过阈才使用限区精确文字及白掩膜。
+    白掩膜阈值 0.85；橙底/编队/满员标定 0.919/0.897/0.898，关卡入口 0.523。
     """
     matches = []
     for template in (primary_template, updated_template):
@@ -279,12 +258,8 @@ def find_start_mission_button(
             matches.append(match)
     if matches:
         return max(matches, key=lambda candidate: candidate.score)
-    # 2026-12-06：原样两套都不过时，先按**限区精确文字**佐证（「进行任务」/「战斗开始」），
-    # 再退到白掩膜。
-    #
-    # ⚠️ 这里不能整片启用文字低通：同区域里「准备战斗」与「进行任务」是同一颗金色按钮，
-    # 低通会让 `start_mission` 在关卡入口页也过阈（审计实测：`stage.png` 的首个动作会从
-    # `prepare_battle` 变成 `start_mission`）。精确文字佐证只认那一行字，不会串页。
+    # 原样未通过后限区精确文字佐证，再使用白掩膜。
+    # 禁止在此 ROI 整片低通：准备战斗与进行任务形状相同，可能误认关卡入口。
     for template, literal in (
         (primary_template, "进行任务"),
         (updated_template, "战斗开始"),
@@ -385,13 +360,7 @@ class StoryState(Enum):
 
 
 class StageTooHard(StaminaExhausted):
-    """这一关打不过（战斗 FAILED 结算页）= **正常业务退出**，不是故障。
-
-    与月塔 ``FloorTooHard`` 同一口径：继承 ``StaminaExhausted`` 借退出码 2，
-    不点「重新进行 / 继续战斗」重打、不点大厅，收尾照常回首页衔接下一条路线。
-    2026-11-06 17:15 主线实跑把这个页面报成 ``battle_unrecognized`` 故障，
-    根因是战斗监督的 ``result_visible`` 三选一里没有战败结算页。
-    """
+    """FAILED 结算页代表正常业务停止；不重打，按公共收尾处理。"""
 
     stop_label = "主线这一关打不过"
 
@@ -433,30 +402,14 @@ class StoryTemplates:
     battle_guide_dont_show: np.ndarray
     watch_story: np.ndarray
     prepare_battle: np.ndarray
-    # 「准备战斗」按钮的换皮版。PC 客户端还有第二套渲染（2026-11-04 下午那批帧），
-    # 两张互为候选：甲图在上午帧 1.0000 / 下午帧 0.8515，乙图正好反过来。
-    # 阈值与白掩膜口径一律不变，只是让任一套外观都能过阈。
-    # ⚠️ 第一张永远存在（模拟器和 PC 都有），第二张只在 PC 放图时才追加，
-    # 所以这不是「可选判据」，判据不会静默降级。
+    # 两套准备战斗外观候选共用阈值；首张双端必需，PC 可追加第二张。
     prepare_battle_updated: tuple[np.ndarray, ...]
     select_team: np.ndarray
     start_mission: np.ndarray
-    # 2026-09-17 游戏把这颗按钮换了皮（橙「进行任务」→ 绿「战斗开始」），
-    # 旧模板在新画面上只有 0.36。两个都留着，命中哪个用哪个。
+    # 开战按钮另一外观，与进行任务模板使用同一阈值。
     start_mission_updated: np.ndarray
-    # ── 队伍页「有空位就补人」（2026-11-22，用户实跑口径）────────────────────
-    # 故事关卡会给一支**不满员**的预设队伍：1 个剧情角色 + 3 个黄色空位光圈。
-    # 这种页面上点「进行任务」游戏不给反应（实测连点 4 次画面不动），必须先补人。
-    #
-    # 判据链条（缺一不可，任何一环认不出就不动手）：
-    #   1. 阵型区黄色高亮像素占比 ≥ TEAM_RING_MIN_RATIO ⇒ 确实还有空位（黄圈在闪）；
-    #   2. 左下角「管理队伍」⇒ 进编队的入口；
-    #   3. 右侧列表顶端「蓝底黄十字」⇒ 进入「可放置」状态，空位才会浮出紫加号；
-    #   4. 空位上的「紫底黄十字」⇒ 点它是**唯一**把英雄放上去的动作。
-    #
-    # ⚠️ 只按次数循环、不看黄圈是错的：配满后黄圈全变蓝圈，再点加号只会得到
-    #    「已配置的英雄」（那句话的意思是"这个英雄已上阵"，不是"队伍满了"）。
-    # ⚠️ 对同一颗加号连点而不换英雄，紫加号不会重现 —— 每配一人必须把列表下移一格。
+    # 不满员队伍：黄圈确认空位；管理队伍进入编队，列表加号激活放置，紫加号实际放人。
+    # 紫加号优先于黄圈；每放一人需换英雄，不按次数盲点。
     team_manage: np.ndarray
     team_list_plus: np.ndarray
     team_slot_plus: np.ndarray
@@ -470,11 +423,7 @@ class StoryTemplates:
     complete: np.ndarray
     bonus_reward: np.ndarray
     next_stage: np.ndarray
-    # 2026-11-04 加：PC 端「完成故事」弹窗的底部「点击关闭」标签。**只作点击目标、
-    # 不参与判据**（判据只看 ``complete`` 文案）。PC 端弹窗布局与模拟器不同，``complete``
-    # 模板中心落在奖励图标上、点了没反应；改用这枚标签的真实位置才点得动。
-    # 这枚图在共享层（``templates/story/complete_close.png``），两端共用；
-    # 文件缺失时才回落 ``match.center``。
+    # 弹窗关闭标签仅定位，不承担页面判据；共享素材缺失时使用原匹配中心。
     complete_close: Optional[np.ndarray] = None
     # 战斗 FAILED 结算页判据。**PC-only，且复用月塔那张图**（同一套战败 UI，
     # 不另存第二份）。模拟器为 None ⇒ 整条 FAILED 分支不启用，行为零改动。
@@ -514,15 +463,10 @@ def _load_complete_close(template_dir) -> Optional[np.ndarray]:
 
 
 def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
-    """双端主线的战败结算页判据：**复用月塔那张 ``tower/battle_failed.png``**。
+    """双端复用月塔 FAILED 模板；同一失败页面只授权停止，不授权重打。
 
-    月塔 2026-10-31 就为同一套「FAILED 大字 + 上下装饰线」建了这张图，
-    白掩膜口径在别处最高 0.22。主线 2026-11-06 17:15 的 FAILED 帧上实测
-    0.9811，全库 386 张夹具反例最高 0.2748、主线 38 张战斗/诊断帧除正例外
-    最高 0.1888 —— 这是**同一个游戏 UI**，没必要再存一份需要同步的副本。
-
-    同一失败页面只授予停止权，不授予任何点击或重打权限。两端均使用
-    已有白掩膜口径、区域和阈值；保留旧独立构造器的缺图兼容。
+    白掩膜标定：主线正例 0.9811，386 张夹具反例最高 0.2748，
+    38 张主线战斗/诊断反例最高 0.1888。保留独立构造器的缺图兼容。
     """
     candidate = template_dir.parent / "tower" / "battle_failed.png"
     if not Path(candidate).is_file():
@@ -635,8 +579,7 @@ class StoryStateMachine:
         # 「接力」进来的落点；None = 本轮是正常从关卡入口开始的。Runner 靠它判断
         # 「局内接力」要不要跳过状态机直接把这一局交给战斗监督。
         self.resumed_from: Optional[StoryState] = None
-        # ── 队伍页补人（2026-11-22）──────────────────────────────────────────
-        # 已经放上去的人数；只在「点完紫加号、紫加号确实消失」时 +1。
+        # 配队只在实际放置回执（紫加号消失）后增加计数。
         self._team_placements = 0
         # 点过几次列表顶端加号（= 向游戏问过几次「还有没有空位」）。
         self._team_asked = 0
@@ -652,15 +595,9 @@ class StoryStateMachine:
         self._team_same_count = 0
 
     def resume_from(self, state: StoryState) -> None:
-        """拨到用户停下的那一步，原样接管进度继续往下跑。
+        """接力保留当前业务进度，并重置战斗相关观测及自动开关账本。
 
-        与「从头再来」的区别：接力是「保留当前进度」—— 比如停在通关提示就继续收奖励，
-        而不是退回大厅把这一局的结算丢掉。（2026-09-26 之前另有一条「恢复导航」通道
-        专门做「退回关卡入口重开一轮」，随用户「回家就是结束」的拍板整段删除。）
-
-        战斗相关的标志一并复位：接力进来的这一局不是本进程点开的，
-        ``battle_controls`` 要从 TRANSITION 重新观测，``auto_click_attempted``
-        也不能带着上一局的账本（否则第一次观察就会跳过自动战斗点击）。
+        接力不是本轮新开战；从当前状态继续而非回大厅重打。
         """
         self.state = state
         self.resumed_from = state
@@ -743,10 +680,7 @@ class StoryStateMachine:
                 self._REGIONS[name],
                 self._REFERENCE_SIZE,
             )
-            # 2026-12-06：战斗指南弹窗盖在队伍页上时，底下那颗「进行任务」仍然读得出
-            # （08-15 实拍帧上文字佐证能命中），但它**不是可用的开战入口** —— 这一帧
-            # 的正确动作是先消弹窗。所以指南在场时不把开始按钮算作已识别，
-            # 也就不会让开局接力把「弹窗覆盖中」当成「停在队伍页」。
+            # 战斗指南覆盖层优先；底层开战按钮不得用作开战或接力证据。
             if match is not None and self._locate(screen, "battle_guide_title") is not None:
                 return None
             return match
@@ -765,14 +699,7 @@ class StoryStateMachine:
         atom = self._vision_profile.atoms.get(name)
         if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
             return read_profile_atom(screen, atom, getattr(self.templates, name)).candidate
-        # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
-        # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
-        # 名字不在任何名单里时，这里的判定与从前逐字节一致。
-        #
-        # ⚠️ 2026-11-04：不改这一处的话，主线那两颗登记进缩放兜底名单的锚点
-        # （``next_stage`` / ``stamina_material``）**根本走不到兜底** —— 名单是个开关，
-        # 开关装在 `matcher` 上，而电流得从路线自己的定位入口流进去。
-        # 名单里挂了名字却没人走这条路，症状就是「加了白名单还是认不出」，极难查。
+        # 共用定位入口按锚点配置执行原样、平滑及尺度回退。
         match = locate_with_fallback(
             name,
             screen,
@@ -811,10 +738,7 @@ class StoryStateMachine:
             round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
         )
 
-    # ── 队伍页补人（2026-11-22）────────────────────────────────────────────
-    # 用户口径：故事关卡会给一支不满员的预设队伍（1 个剧情角色 + 若干**黄色空位光圈**）。
-    # 空位上是会闪的黄色光圈，满员后全部变蓝圈 —— 这是「还需要补人」的唯一外观依据。
-    # 页面上直接点「进行任务」不会推进（实测连点 4 次画面不动），必须先把空位补上。
+    # 黄圈为队伍空位的可见证据；不满员时先处理编队。
     _TEAM_MAX_PLACEMENTS = 4
     _TEAM_SCROLL_POINT = (1550, 640)
     # 英雄列表指纹区（参考画布坐标）。取列表主体，避开顶部滚动公告与底部按钮。
@@ -923,18 +847,11 @@ class StoryStateMachine:
         return action
 
     def _configure_team(self, screen: np.ndarray) -> Optional[StoryAction]:
-        """队伍页补人：**黄圈在场就不能开打**，配到游戏说「没位置了」为止。
+        """按空位、英雄列表及放置回执补充队伍。
 
-        返回 ``None`` 表示放行「进行任务」（调用方把 ``_team_release_reason`` 写进日志）。
-
-        判据优先级（用户 2026-11-22 口径）：
-          1. **紫加号 > 黄圈**。只要空位上浮出紫加号，就说明还有位置，必须放人，
-             不管黄圈占比算出来多少；
-          2. 黄圈只做「要不要进编队问一次」的前置。闪烁让占比在 1.3%~5.3% 之间跳，
-             拿它当满员证据会把"只配了 1 个人"当成满员放行（09:15 实跑就是这么错的）；
-          3. 真正的满员证据：**换过英雄之后，点顶端加号仍不出紫加号**；
-          4. 每放一个人必须先把列表下移一格换英雄 —— 对同一颗加号连点只会得到
-             「已配置的英雄」（那句话的意思是"这个英雄已上阵"，不是"队伍满了"）。
+        紫加号优先于黄圈；黄圈闪烁占比标定 1.3%~5.3%。
+        每放一人换英雄；满员判断和有界放行理由由当前分支给出。
+        返回 None 时调用方可继续进行任务，理由见 _team_release_reason。
         """
         self._team_release_reason = ""
 
@@ -951,12 +868,7 @@ class StoryStateMachine:
                 f"{self._team_placements + 1} 个英雄",
             )
 
-        # ② 黄圈全部消失 = 满员终态，立刻放行，**不管问过几次加号**。
-        #
-        # ⚠️ 2026-11-22 10:15 实跑教训：这里原来多写了一个 `and self._team_asked == 0`，
-        # 本意是「只认进场那一眼」，结果补到第 3 个人时占比已经掉到 0.17%（全蓝），
-        # 却因为「已经问过 3 次加号」而不放行，继续去点第 4 次、第 5 次。
-        # 黄圈归零就是用户口径的满员终态，这一条必须无条件生效。
+        # 黄圈消失时放行，不受先前询问次数限制；满员实测占比 0.17%。
         ratio = self._team_ring_ratio(screen)
         if ratio < TEAM_RING_MIN_RATIO:
             if self._team_asked == 0:
@@ -1115,10 +1027,7 @@ class StoryStateMachine:
             for name in ("reward", "clear", "results_confirm")
         )
         if not result_visible and not battle_visible:
-            # 战败结算页（FAILED）：画面已不是战斗场景，三选一结算锚点也全不命中
-            # ⇒ 五项观察全假 ⇒ 监督干等 45 秒报 battle_unrecognized，把「打不过」
-            # 这个正常业务退出写成故障（2026-11-06 17:15 主线实跑即此死法）。
-            # 只在两项都假时补判：真战斗画面上一帧额外判据都不跑。
+            # 无其他结果或战斗证据时补判 FAILED；真实战斗帧不重复匹配。
             result_visible = self._battle_failed(screen) is not None
         # 只有手动状态才允许提供开关坐标，AUTO/UNKNOWN 均不授权点击。
         auto_point = (
@@ -1140,11 +1049,7 @@ class StoryStateMachine:
         )
 
     def _action_point(self, screen: np.ndarray, name: str, match: Match) -> tuple[int, int]:
-        # 2026-11-04 PC 主线修复：``complete`` 判据（通关提示文案）过了，但点在
-        # ``complete`` 模板中心（奖励图标）上，PC 客户端不认这一下，连点 4 次不推进。
-        # 改为优先点弹窗底部「点击关闭」标签的真实位置；这枚标签**只决定点哪，
-        # 不参与判据**（判据仍只看 ``complete``），与 global_popups 的既有模式一致。
-        # 找不到标签就原样回落 ``match.center``。
+        # 通关提示判据不变；关闭标签存在时优先取其位置，否则回落原匹配中心。
         if name == "complete" and self.templates.complete_close is not None:
             close = self._locate(screen, "complete_close")
             if close is not None:
@@ -1200,11 +1105,7 @@ class StoryStateMachine:
         )
 
     def next_action(self, screen: np.ndarray) -> Optional[StoryAction]:
-        # 战败结算页**优先于一切状态分派**（2026-11-06 接线）：它既不是任何一关的
-        # 前进页，也没有可以安全点的按钮 —— 右下「重新进行 / 继续战斗」都会重打
-        # 这一关，点了就是无限循环白耗体力。监督收手把状态拨到 WAIT_RESULTS 后，
-        # 这里直接按「打不过」正常收工（退出码 2、不重打、收尾照常回首页）。
-        # 与月塔 CARD 分支先判 FAILED 同一纪律：孤儿页排在业务页前面。
+        # 战败优先于状态分派；正常退出，不重打，由公共安全收尾处理。
         if self._battle_failed(screen) is not None:
             raise StageTooHard("主线这一关打不过（战斗 FAILED 结算页）")
         stamina_action = self._handle_stamina(screen)
@@ -1234,12 +1135,7 @@ class StoryStateMachine:
             (
                 "reward",
                 "奖励结算",
-                # ⚠️「剧情播放」是 2026-11-01 22:55 实跑撞出来的落点：点完领奖，
-                # 剧情关卡会接着放**战后过场**（不是直接进战果），原名单没有它 ⇒
-                # 主循环判「没点成功」→ 丢掉动作 → 干等 45 秒 → 整轮失败。
-                # 同一类的「通关结算 / 结算确认」也补了它：这三下都在战果链上，
-                # 点完接一段过场是同一个游戏行为（日志里那次 skip-confirm 超时也是这套）。
-                #
+                # 战后可能继续播放剧情，属于有效结算出口。
                 ("剧情播放", "通关结算", "结算确认"),
                 StoryState.WAIT_RESULTS,
                 (StoryState.WAIT_RESULTS, StoryState.ACTIVE),
@@ -1277,16 +1173,7 @@ class StoryStateMachine:
                 (StoryState.WAIT_NEXT_STAGE, StoryState.STAGE),
                 "额外奖励弹窗已识别",
             ),
-            # 2026-09-18 两次实跑（14:14:07、14:47:46）卡在同一处：把最后一段剧情
-            # 跳掉后游戏不回到剧情播放，而是直接给「通关提示」——原来这里没声明它，
-            # 于是转场契约永远不成立、干等 45 秒后整条路线以退出码 1 收场
-            # （证据包 complete=0.996 / next_stage=0.954，其余模板全部未命中）。
-            # 通关提示本来就是正牌前进页（`complete` 动作专门处理它），补进契约。
-            #
-            # 2026-11-01 一晚两次，同一个动作、不同落点：21:21 落到「结算确认」、
-            # 22:02 落到「通关结算」。两次都是主循环判「没点成功」→ 丢掉动作 →
-            # 干等 45 秒 → 收尾回首页在结算页按 ESC 无效 → 退出码 1。
-            # 这不是判据问题，是**落点名单漏了**（与 09-18 漏「通关提示」同一类）。
+            # 跳过确认可直接进入通关提示、通关结算或结算确认；按实际目标验收。
             (
                 "skip_confirm",
                 "跳过确认",
@@ -1501,13 +1388,7 @@ class StoryStateMachine:
             self._stamina_material_clicked,
             self._stamina_purchase_pending,
             self._confirmed_page,
-            # ⚠️ 配队这几个计数**必须一起回滚**。2026-11-22 10:00 实跑：
-            # 预览先跑一遍 next_action（_configure_team 在这里推进了计数、
-            # 还可能调 _team_ready 把 _team_last_action 清空），而快照没盖住这几个
-            # 字段 ⇒ 副作用泄漏到正式那一遍：
-            #   * 「第 3 次点顶端加号」下一帧变「第 6 次」（每帧翻倍）；
-            #   * _team_last_action 被清成空串 ⇒ 永远走「点顶端加号」分支，
-            #     再也不会滚动换英雄，对着列表顶端那颗加号连点到 4 次未转场。
+            # 预览必须完整恢复配队账本及动作状态，不能泄漏试算副作用。
             self._team_placements,
             self._team_asked,
             self._team_empty_asks,
@@ -1607,9 +1488,7 @@ def detect_resume_point(
     """
     if battle_scene_visible(screen):
         return ResumePoint("战斗中", StoryState.WAIT_BATTLE)
-    # 战败结算页：这一帧 ``_STORY_RESUME_ORDER`` 的 12 颗锚点**一颗都不命中**
-    # （2026-11-06 17:15 真机帧实测），必须在状态循环之前显式判，否则开局
-    # 停在 FAILED 页会被当成「认不出」→ 回大厅重走一遍 → 又打一遍同一关。
+    # FAILED 单独识别并接力至 WAIT_RESULTS，避免回大厅重打同一关。
     if machine._battle_failed(screen) is not None:
         return ResumePoint("战斗失败结算", StoryState.WAIT_RESULTS)
     if observed_page is not None and observed_page == STORY_ENTRY_PAGE:
@@ -1761,12 +1640,7 @@ class StoryRunner(ModeRunnerBase):
     def _transition_retry_reason(
         self, previous_action: StoryAction, current_action: StoryAction | None
     ) -> str:
-        """这一行是**补点之前**写的，必须说清两件事：等了多久、要再点哪里。
-
-        旧文案是「来源页面=结算确认仍在，目标未稳定」—— 那句话把「以为还在」写成了
-        「仍然在」：页面身份是上一次动作留下的字段，这一刻并没有重新验过。2026-11-27
-        的支线事故里，它就是误导来源（人以为画面还停在结算页，实际已经被换掉了）。
-        """
+        """补点理由记录上一次动作、等待时长及落点；不把旧来源标签当成本帧证据。"""
         wait_seconds = self._action_retry_seconds(previous_action.name)
         return (
             f"上一次点完「{previous_action.source_page}」后 {wait_seconds:.0f} 秒"

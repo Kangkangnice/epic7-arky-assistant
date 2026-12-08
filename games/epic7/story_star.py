@@ -1,54 +1,18 @@
 # -*- coding: utf-8 -*-
-"""主线补星（2026-11-09，PC 端路线）。
+"""主线补星的决策与运行逻辑；路线开放状态以 STATUS/TODO 为准。
 
-## 业务闭环（用户 2026-11-09 口述，当天实机逐步核对）
+- 范围为第6时代及 Episode 1–5，不含外传及 Episode 6；六章巡检为一轮。
+- 开场回篇章面板并显式选择首项；每次换章先将篇章滚回最左。
+- 满星篇章比较斜杠两侧数字形状；满星小节使用绿勾（正例 1.0000、反例 0.5376）。
+- 未满星才挑战，开战前复核；准备阶段含辅助选择与队伍页。
+- CLEAR、结算、完成故事及额外奖励逐页处理，回小节列表继续检查，
+  不使用主线下一关；未满足条件时按尝试上限跳过。
+- 回篇章面板点击时间轴图标，ESC 可能退到大厅。横翻用滚轮（标定每格约 15px，
+  拖拽画面差 2.4~3.9，不能有效移动卡片）。
+- 体力共享主线两阶段流程，使用开关及上限由运行设置决定。
+- 接力只接受篇章/小节列表，不接准备及结算页，以免越过目标章节。
 
-```
-关卡列表页 →（底部左起第三个图标：蓝色树状）→「选取Episode」面板
-  左列 8 项：第6时代 / Episode 1~5 / 外传 / Episode 6 —— **只补前 6 项**
-  对每个 Episode：
-      滚轮推到最左（滚不动为止）
-      逐屏看篇章卡片：左上角写「23/30」
-          满星（30/30）→ 跳过
-          未满        → 点进去
-                          逐个看小节徽章右下角有没有绿勾
-                              有勾 → 跳过
-                              没勾 → 点它 → 准备战斗 → 选择辅助英雄 → 选择队伍
-                                      → 战斗开始 → 跳过剧情
-                                      → CLEAR / 结算成绩 / 完成故事 / 额外奖励逐页点掉
-                                      → 自动回到小节列表，再看这一关
-                                           有勾 → 继续
-                                           没勾 → 报「配置可能不满足通关条件」，跳过
-                          全都有勾 → 点底部时间轴图标回篇章面板
-      本 Episode 所有篇章都满 → 点左列下一个 Episode
-六章扫完 → 收工（记一轮）
-
-**开场两步是硬约束（2026-11-10 用户纠正）**：无论从大厅干净启动、还是停在小节列表 /
-外层面板接力，开跑第一件事都是点底部时间轴回「选取Episode」，再**显式选中左列第 1 项**
-（第6时代），然后才扫篇章。否则游戏停在「外传 / Episode 6」时会直接在那儿找绿勾开打，
-越过补星范围；准备 / 结算页也不再就地接力 —— 认不出它属于哪个 Episode，接着打同样越界。
-每次开跑和每次换章，还要先把篇章滚回最左，才允许开卡片。
-
-**实机修正（2026-11-09/10 真打验证）**：准备战斗是两页（选辅助英雄、队伍）；
-战斗结束后最多四页要逐页点掉（CLEAR / 结算成绩 / 完成故事 / 额外奖励），点完才回小节列表，
-没有主线那条 ``next_stage``。从小节列表按 ESC 实测直接退回**大厅**，回篇章面板只能点
-底部那颗时间轴图标。
-
-## 三个判据（都在 ``evidence/story_star.py``）
-
-1. 页面身份：``episode_title``（选取Episode）/ ``stage_help``+``timeline_icon``（关卡列表）
-2. 篇章满星：星标定位 + **左右两串数字形状比对**（不识别具体数值，见 evidence 的 docstring）
-3. 小节满星：徽章右下角的绿勾（模板，满星 1.0000 / 未满 0.5376）
-
-## 横向滚动只能用滚轮
-
-2026-11-09 实测：篇章时间轴**拖拽完全无效**（卡片上、两排空隙、时间轴线上都试过，
-画面差 2.4~3.9），只有滚轮能滚（每格约 15 px）。见 ``core/pc_window.py::wheel``。
-
-## 体力：完全复用主线
-
-``stamina.py`` 那套（点生命之叶 → 确认），**不设补充次数上限**
-（用户 2026-11-09 拍板：「不限次数，补体力没有那么多」）。
+业务手册见 docs/maintenance/story_star.md。
 """
 from __future__ import annotations
 
@@ -119,7 +83,7 @@ EPISODE_ROW_POINTS: tuple[tuple[int, int], ...] = (
     (184, 740),
     (184, 842),
 )
-# 只补前 6 项：外传与 Episode 6 明确不补（用户 2026-11-09 口径）。
+# 只补前六项；外传与 Episode 6 不在范围内。
 EPISODE_COUNT = 6
 
 # 篇章卡片的滚动落点：上下两排之间的空白处（卡片上不行，会点开它）。
@@ -157,10 +121,7 @@ class StoryStarState(Enum):
     EPISODE = "episode"
     STAGE_LIST = "stage_list"
     PREPARE = "prepare"
-    # ⚠️ 战斗打完不是直接回到小节列表：先过「结算 / 完成故事 / 额外奖励」这几页，
-    # 每一页都要点一下才走。不认这一段的话，主循环拿到结算页就会抛
-    # ``UnrecognizedScreen`` 干等到超时 —— 2026-11-10 00:09:53 实跑即此
-    # （日志写着「阶段=结算 状态=已确认」紧接着「认不出当前页面」）。
+    # 战斗完成后逐页处理结算、完成故事及额外奖励，再返回小节列表。
     RESULTS = "results"
     DONE = "done"
 
@@ -169,10 +130,7 @@ def state_label(state: StoryStarState) -> str:
     return STATE_LABELS.get(getattr(state, "value", state), str(state))
 
 
-# 开局接力只允许停在最外层「选取Episode」或关卡列表（小节列表）。
-# ⚠️ 准备战斗 / 结算页刻意**不接**：画面认不出属于哪个 Episode，接着打会把
-# 外传 / Episode 6 这些不在补星范围内的关卡也打掉（2026-11-10 用户纠正）。
-# ``DONE`` 不是一页画面，也不在名单里。
+# 仅篇章面板和小节列表允许接力；准备及结算页无法确认章节归属。
 _RESUMABLE_STATES = frozenset(
     {
         StoryStarState.EPISODE,
@@ -212,10 +170,8 @@ def detect_story_star_resume_point(
 
 @dataclass(frozen=True)
 class StoryStarTemplates:
-    # 「选取Episode」标题有两套 PC 渲染（UI 画小约 3% 时字形会变），
-    # 实测同一张原模板在两帧上分别 1.0000 / 0.8040（阈 0.85 ⇒ 后者漏判，
-    # 2026-11-10 08:15 实跑就停在篇章面板上「认不出当前页面」干等到超时）。
-    # 两张候选任一过阈即算命中，阈值不动；反例（关卡列表 0.638 / 准备页 0.518）都不命中。
+    # 两套标题外观任一过阈即命中；交叉标定 1.0000/0.8040（阈 0.85），
+    # 小节列表及准备页反例 0.638/0.518。
     episode_title: np.ndarray
     episode_title_alt: np.ndarray
     stage_help: np.ndarray
@@ -384,12 +340,7 @@ class StoryStarStateMachine:
         )
 
     def _prepare_visible(self, screen: np.ndarray) -> bool:
-        """准备阶段：队伍页的「战斗开始」或选辅助页的「选择队伍」任一命中。
-
-        ⚠️ 「准备战斗」点下去之后是**两页**：先「选择辅助英雄」（右下是「选择队伍」），
-        再「队伍」（右下才是「战斗开始」）。只认 ``start_mission`` 的话，中间那页
-        会判成「认不出当前页面」—— 2026-11-09 23:40 实跑就卡在这一步。
-        """
+        """准备阶段接受辅助选择的选择队伍按钮或队伍页开战按钮。"""
         return (
             self._locate(screen, "battle_start") is not None
             or self.story._locate(screen, "select_team") is not None
@@ -433,11 +384,9 @@ class StoryStarStateMachine:
 
     # ---- 体力（复用主线那套两段式决策，不建第二套）--------------------------
     def _stamina_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        """体力不足时按 11-09 的设计用生命之叶补充，不限次数。
+        """按共享体力决策及运行预算执行补充；弹窗等待不代表任务结束。
 
-        素材点过之后确认按钮要一两秒才渲染，这一档必须让主循环继续等，
-        绝不能 ``return None``（那是宣布收工）。生命之叶耗尽时共享决策会抛
-        ``StaminaExhausted``，由主循环按「资源耗尽」干净收尾（退出码 2）。
+        关闭补充或达到上限时以 StaminaExhausted 正常停止。
         """
         if self.story.templates.stamina_popup is None:
             return None
@@ -467,7 +416,7 @@ class StoryStarStateMachine:
                 decision.point,
                 source_page="体力弹窗",
                 in_page_evidence="体力弹窗仍在，生命之叶已选中",
-                reason="体力不足：点生命之叶素材（按设计不限次数补充）",
+                reason="体力不足，补充预算允许：点生命之叶素材",
             )
         self._stamina_material_clicked = False
         self._stamina_purchase_pending = True
@@ -476,7 +425,7 @@ class StoryStarStateMachine:
             decision.point,
             source_page="体力弹窗",
             in_page_evidence="体力弹窗已关闭，回到队伍准备",
-            reason="体力不足：确认购买生命之叶",
+            reason="体力不足：确认使用生命之叶补充行动力，等待弹窗关闭",
         )
 
     # ---- 篇章归位 ---------------------------------------------------------
@@ -552,13 +501,10 @@ class StoryStarStateMachine:
         if page is None:
             raise UnrecognizedScreen("主线补星：认不出当前页面")
         self.state = page
-        # ⚠️ 主循环靠这个字段做转场验收（`runner_base._transition_completed` 拿它
-        # 和上一个动作的 ``target_pages`` 对账）。不设的话「点了没换页」永远成立，
-        # 每个带 target_pages 的动作都会干等到超时 —— 2026-11-09 23:48 实跑即此。
+        # 确认页面用于主循环核对上一动作的目标页。
         self._confirmed_page = page.value
 
-        # 开场两步：先把游戏拉回业务闭环的起点，再按前 6 项扫。
-        # 直接从小节列表开打，会让「外传 / Episode 6」也进补星范围（2026-11-10 用户纠正）。
+        # 开场先归位至业务范围起点，防止在范围外的小节开战。
         if not self.finished:
             if (
                 page is StoryStarState.STAGE_LIST
@@ -612,19 +558,11 @@ class StoryStarStateMachine:
         return self._stage_action(screen)
 
     def _results_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        """结算阶段：按「CLEAR → 结算成绩 → 完成故事 → 额外奖励」的顺序一页页点掉。
+        """逐页处理 CLEAR、结算成绩、完成故事及额外奖励。
 
-        ⚠️ **找不到按钮时必须抛 ``UnrecognizedScreen``，绝不能 return None** ——
-        主循环把 ``next_action`` 返回 ``None`` 读作「状态机宣布收工」，
-        当场结束整条路线回家。2026-11-10 07:36 那轮就是这么死的：
-        战斗刚打完（监督日志「阶段=结算 状态=已确认」）同一秒就开始导航回大厅。
+        结算锚点不足时抛 UnrecognizedScreen 等待，不能把无动作误作业务结束。
         """
-        # CLEAR 页（战斗刚结束那一下）不会自己过去 —— 必须先点右下那颗「>」。
-        #
-        # ⚠️ 这里用**页面内固定落点**，不拿模板定位那颗箭头：它在 CLEAR 页上是
-        # 淡入的动画元素，离线帧上模板 1.0000，实跑抓到的中间帧却够不到 0.85
-        # ⇒ 2026-11-10 07:45 那轮就停在「CLEAR 页认得出、箭头没定位到」，干等到超时。
-        # 落点与主线 `STORY_CLICK_POINT` 同一路做法（那一页的固定控件，不随内容变）。
+        # CLEAR 需点击推进；固定落点避免淡入箭头未过模板阈值。
         if self.story._locate(screen, "clear") is not None:
             return RouteAction(
                 "dismiss-clear",
@@ -772,10 +710,7 @@ class StoryStarStateMachine:
             prepare = self.story._locate(screen, "prepare_battle")
             if prepare is not None:
                 row = self._pending_stage_row
-                # 点「准备战斗」之前，用当前这个已经稳定的画面再核一次绿勾：
-                # 刚切进小节列表的转场中间帧绿勾可能还没渲染完，会把满星行看成
-                # 未满而白打一关（2026-11-10 20:33 实跑）。判据、阈值、模板都不改，
-                # 只是拿同一把尺子在稳定帧上再量一次。
+                # 开战前在稳定画面重新核验绿勾，避免渲染中误判未满星。
                 if row is not None and stage_is_full(
                     screen,
                     self.stage_checks(screen),
@@ -867,12 +802,7 @@ class StoryStarStateMachine:
 
             if not meaningful_change(self.stage_scroll_signature, screen):
                 self._stage_attempts.clear()
-                # ⚠️ 「回篇章面板」**不能按 ESC**：实测 2026-11-10 07:31 从关卡页按 ESC
-                # 直接退回了**大厅**（不是篇章面板），页面认不出 → 超时；
-                # 左上角那个「< Episode」箭头和篇章面板的返回箭头长得一模一样
-                # （同一模板互命中 0.9965），也没法当判据。
-                # 可靠的路只有一条：**点底部那颗蓝色树状图标**，它就地打开篇章面板
-                # （进来的时候也是点它）。
+                # 通过时间轴图标回篇章面板；ESC 可能退到大厅，两个返回箭头交叉分 0.9965。
                 back = self._locate(screen, "timeline_icon")
                 if back is None:
                     raise UnrecognizedScreen(
@@ -1043,8 +973,7 @@ class StoryStarRunner(ModeRunnerBase):
         }
     )
     _SHORT_RETRY_SECONDS = 6.0
-    # 滚动是页内动作，不需要按换页那样等 6 秒。20:27 实跑每章滚十几次、
-    # 每次白等 6 秒，一章耗掉三分钟。
+    # 横向滚动使用独立短重试窗口。
     _SCROLL_RETRY_SECONDS = 2.0
     # 一次运行最多开多少次章节/小节 —— 有界保护：万一判据把某个满星篇章看成未满，
     # 也只是多开几次，不会无限循环。取 200 足够覆盖 6 章 × 10 篇章 × 若干小节。
@@ -1082,14 +1011,7 @@ class StoryStarRunner(ModeRunnerBase):
         return STATE_LABELS.get(getattr(state, "value", state), str(state))
 
     def _perform_action(self, action: RouteAction) -> None:
-        """滚轮与返回键在这里换发 —— 它们不是「点一下」。
-
-        ⚠️ 要覆写的是基类的 ``_perform_action``（第 185 行，主循环真正调用的那个）。
-        2026-11-10 07:23 那一轮覆写成了 ``_click_action`` —— 基类里**确实还有**
-        一个同名方法，但它没有任何调用点（死代码），于是三个动作全被当成普通点击发出去：
-        「往下滚」变成在列表中间点一下、「退回篇章面板」变成点左上角 (60,100)
-        ⇒ 画面变成认不出的状态，实跑 07:24 / 07:28 两轮都死在这里。
-        """
+        """将滚轮和返回键动作发为相应输入，其余交公共点击路径。"""
         self._actions += 1
         if self._actions > self._MAX_ACTIONS:
             raise RuntimeError(

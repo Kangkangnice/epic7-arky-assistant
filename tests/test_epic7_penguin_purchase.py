@@ -38,6 +38,10 @@ from auto_game_unified.games.epic7.penguin_purchase import (
     detect_resume_point,
 )
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.route_evidence import EvidenceScenario, MeasuredScene, ReferenceROI
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_penguin_purchase"
@@ -45,12 +49,8 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
 def load(name: str) -> np.ndarray:
-    """读一张整屏夹具；走 imdecode 绕开 conftest 的图像缓存。"""
-    import cv2
-
-    data = (FIXTURES / f"{name}.png").read_bytes()
-    bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    """Read the same RGB reference canvas through the shared fixture reader."""
+    return read_rgb_fixture(FIXTURES / f"{name}.png")
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +74,31 @@ def drive(m, fixtures):
 
 def names(actions):
     return [action.name if action is not None else None for action in actions]
+
+
+@pytest.fixture(scope="module")
+def measured_scenes(templates):
+    """L2 consumes named real measurements; it does not repeat pixel inference."""
+    m = machine(templates)
+    with matching_backend("pc"):
+        return {
+            name: MeasuredScene.measure(
+                name, "pc", load(name), templates.evidence.atoms, m._read_atom,
+            )
+            for name in ("sanctuary_home", "forest_with_altar", "altar_popup",
+                         "quantity_initial", "quantity_max", "complete_popup")
+        }
+
+
+def scenario(m, scenes):
+    return EvidenceScenario(m, scenes, backend="pc")
+
+
+def assert_action_contract(action):
+    if action is not None:
+        assert action.source_page
+        assert action.target_pages or action.in_page_evidence
+        assert 0 <= action.point[0] < 1982 and 0 <= action.point[1] < 1132
 
 
 # ── 判据文件与页面识别 ──────────────────────────────────────────────────────
@@ -228,6 +253,8 @@ ONE_ROUND = [
 def test_one_round_buys_fifty_penguins(templates):
     m = machine(templates, cycles=1)
     actions = drive(m, ONE_ROUND)
+    for action in actions:
+        assert_action_contract(action)
     assert names(actions) == [
         "open-forest",
         "open-altar",
@@ -245,6 +272,8 @@ def test_second_round_skips_max_and_buys_another_fifty(templates):
     m = machine(templates, cycles=2)
     second_round = ["quantity_max", "complete_popup", "altar_popup"]
     actions = drive(m, ONE_ROUND + second_round)
+    for action in actions:
+        assert_action_contract(action)
     assert names(actions) == [
         "open-forest",
         "open-altar",
@@ -266,16 +295,21 @@ def test_default_is_ten_rounds_of_fifty_each():
     assert DEFAULT_CYCLES * PENGUINS_PER_CYCLE == 500
 
 
-def test_buy_is_never_repeated_when_the_transition_is_not_seen(templates):
+def test_buy_is_never_repeated_when_the_transition_is_not_seen(templates, measured_scenes, monkeypatch):
     m = machine(templates)
-    assert names(drive(m, ["quantity_max", "quantity_max"])) == ["buy", None]
+    replay = scenario(m, measured_scenes)
+    assert names([replay.advance("quantity_max", monkeypatch) for _ in range(2)]) == ["buy", None]
+    assert m.completed_cycles == 0
 
 
-def test_close_is_never_repeated(templates):
+def test_close_is_never_repeated(templates, measured_scenes, monkeypatch):
     m = machine(templates)
-    assert names(
-        drive(m, ["quantity_max", "complete_popup", "complete_popup"])
-    ) == ["buy", "close-complete", None]
+    replay = scenario(m, measured_scenes)
+    assert names([
+        replay.advance(name, monkeypatch)
+        for name in ("quantity_max", "complete_popup", "complete_popup")
+    ]) == ["buy", "close-complete", None]
+    assert m.completed_cycles == 0
 
 
 def test_unknown_page_stops_bounded_without_any_click(templates):
@@ -290,14 +324,12 @@ def test_pet_shop_purchase_button_never_produces_an_action(templates):
         m.next_action(load("negative_pet_shop_purchase"))
 
 
-def test_every_action_declares_its_transition_contract(templates):
+def test_every_action_declares_its_transition_contract(templates, measured_scenes, monkeypatch):
     m = machine(templates, cycles=2)
-    for action in drive(m, ONE_ROUND):
-        if action is None:
-            continue
-        assert action.source_page
-        assert action.target_pages or action.in_page_evidence
-        assert 0 <= action.point[0] < 1982 and 0 <= action.point[1] < 1132
+    replay = scenario(m, measured_scenes)
+    for name in ONE_ROUND:
+        assert_action_contract(replay.advance(name, monkeypatch))
+    assert m.completed_cycles == 1
 
 
 def test_runner_requires_the_transition_contract():
@@ -339,64 +371,26 @@ def test_runner_uses_the_requested_cycle_limit(templates):
     assert m.cycles == 20
 
 
-def test_machine_keeps_buying_past_the_default_ten_rounds(templates, monkeypatch):
-    """Measure one real cycle; replay typed evidence for the long-horizon contract.
-
-    Real vision, incorrect prices, unknown overlays and two consecutive real
-    rounds have separate witnesses. This test exercises the actual adapter's
-    page composition, preview, action contracts and purchase receipts for ten
-    cycles without repeatedly running the same pixel recognition.
-    """
+def test_machine_keeps_buying_past_the_default_ten_rounds(templates, measured_scenes, monkeypatch):
+    """Long-horizon accounting is a business contract, not 33 image inferences."""
     m = machine(templates, cycles=20)
-    original = m._read_atom
-    evidence = {}
-    active = ""
+    replay = scenario(m, measured_scenes)
 
-    def record(screen, key):
-        reading = original(screen, key)
-        evidence[(active, key)] = reading
-        return reading
-
-    def advance(screen):
-        preview, _ = m.preview(screen)
-        action = m.next_action(screen)
-        assert preview == action
+    def advance(name):
+        action = replay.advance(name, monkeypatch)
+        assert_action_contract(action)
         return action.name if action is not None else None
 
-    with monkeypatch.context() as patch:
-        patch.setattr(m, "_read_atom", record)
-        first = []
-        for active in ("sanctuary_home", "forest_with_altar",
-                       "altar_popup", "quantity_max", "complete_popup"):
-            first.append(advance(load(active)))
-    assert first == ["open-forest", "open-altar", "open-quantity", "buy", "close-complete"]
-    assert m.completed_cycles == 0
-
-    # The input token is intentionally not an image witness. Every requested
-    # atom must have been measured on the named real frame in the first cycle.
-    # New evidence dependencies fail instead of silently falling back.
-    tokens = {
-        name: np.full((1, 1, 3), index, dtype=np.uint8)
-        for index, name in enumerate(("altar_popup", "quantity_max", "complete_popup"))
-    }
-    names_by_id = {id(token): name for name, token in tokens.items()}
-
-    def replay(screen, key):
-        name = names_by_id[id(screen)]
-        assert (name, key) in evidence, f"unmeasured replay evidence: {name}/{key}"
-        return evidence[(name, key)]
-
-    with monkeypatch.context() as patch:
-        patch.setattr(m, "_read_atom", replay)
-        for cycle in range(1, 10):
-            assert advance(tokens["altar_popup"]) == "open-quantity"
-            assert m.completed_cycles == cycle
-            assert advance(tokens["quantity_max"]) == "buy"
-            assert m.completed_cycles == cycle
-            assert advance(tokens["complete_popup"]) == "close-complete"
-            assert m.completed_cycles == cycle
-        assert advance(tokens["altar_popup"]) == "open-quantity"
-
+    assert advance("sanctuary_home") == "open-forest"
+    assert advance("forest_with_altar") == "open-altar"
+    for cycle in range(10):
+        assert advance("altar_popup") == "open-quantity"
+        assert m.completed_cycles == cycle
+        assert advance("quantity_max") == "buy"
+        assert m.completed_cycles == cycle
+        assert advance("complete_popup") == "close-complete"
+        assert m.completed_cycles == cycle
+    assert advance("altar_popup") == "open-quantity"
     assert m.completed_cycles == 10
     assert m.total_penguins == 500
 
@@ -450,3 +444,34 @@ def test_unknown_completion_overlay_blocks_quantity_purchase(templates):
     with pytest.raises(UnrecognizedScreen):
         m.next_action(frame)
     assert not m._buy_issued and m.completed_cycles == 0
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize("fixture", ("quantity_initial", "quantity_max", "complete_popup",
+                                     "negative_pet_shop_purchase"))
+def test_native_roi_preserves_atom_truth_and_coordinates(templates, backend, fixture):
+    """L1 equivalence: real positive, negative and overlay pixels; no guessed scores."""
+    frame = load(fixture)
+    with matching_backend(backend):
+        for key, atom in templates.evidence.atoms.items():
+            template = getattr(templates, key)
+            whole = read_text_backed_atom(frame, atom, template)
+            roi = ReferenceROI.from_frame(frame, atom)
+            local = roi.read(atom, template, read_text_backed_atom)
+            assert local.truth is whole.truth, (fixture, backend, key)
+            assert local.attempt.rejection == whole.attempt.rejection, (fixture, backend, key)
+            assert local.attempt.mode == whole.attempt.mode
+            assert local.attempt.scale == whole.attempt.scale
+            assert local.attempt.threshold == whole.attempt.threshold
+            for actual, expected in (
+                (local.candidate, whole.candidate),
+                (local.attempt.match, whole.attempt.match),
+                (local.attempt.alternative, whole.attempt.alternative),
+            ):
+                if expected is None:
+                    assert actual is None, (fixture, backend, key)
+                else:
+                    assert actual is not None, (fixture, backend, key)
+                    assert actual.center == expected.center, (fixture, backend, key)
+                    assert actual.scale == expected.scale
+                    assert actual.score == pytest.approx(expected.score, abs=1e-6, rel=0)

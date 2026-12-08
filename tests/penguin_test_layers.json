@@ -1,0 +1,59 @@
+{
+  "route": "penguin_purchase",
+  "status": "pilot",
+  "layers": {
+    "L0": [
+      "test_penguin_purchase.py::test_default_is_ten_rounds_of_fifty_penguins_each",
+      "test_penguin_purchase.py::test_one_round_buys_fifty_penguins_and_needs_max_on_first_time",
+      "test_penguin_purchase.py::test_second_round_skips_max_when_quantity_stays_at_fifty",
+      "test_penguin_purchase.py::test_ten_rounds_buy_five_hundred_penguins_not_ten",
+      "test_penguin_purchase.py::test_cycles_are_adjustable",
+      "test_penguin_purchase.py::test_buy_is_issued_only_once_per_round",
+      "test_penguin_purchase.py::test_quantity_below_fifty_never_buys_before_max",
+      "test_penguin_purchase.py::test_max_is_bounded_and_stops_when_quantity_never_reaches_fifty",
+      "test_penguin_purchase.py::test_wrong_price_stops_instead_of_buying",
+      "test_penguin_purchase.py::test_insufficient_red_leaves_stops_without_partial_purchase",
+      "test_penguin_purchase.py::test_unknown_page_stops_bounded_instead_of_waiting_for_timeout",
+      "test_penguin_purchase.py::test_complete_popup_without_a_purchase_is_not_counted",
+      "test_penguin_purchase.py::test_complete_popup_close_is_issued_only_once",
+      "test_penguin_purchase.py::test_navigation_reuses_the_sanctuary_chain",
+      "test_penguin_purchase.py::test_cycles_must_be_at_least_one",
+      "test_epic7_penguin_purchase.py::test_default_is_ten_rounds_of_fifty_each"
+    ],
+    "L1": [
+      "test_epic7_penguin_purchase.py::test_every_required_template_is_a_real_file",
+      "test_epic7_penguin_purchase.py::test_recognizes_its_own_pages",
+      "test_epic7_penguin_purchase.py::test_other_pages_are_not_mistaken_for_route_pages",
+      "test_epic7_penguin_purchase.py::test_complete_popup_wins_over_the_altar_underneath",
+      "test_epic7_penguin_purchase.py::test_penguin_reuses_the_sanctuary_forest_title_evidence",
+      "test_epic7_penguin_purchase.py::test_other_prices_are_not_a_buy_target",
+      "test_epic7_penguin_purchase.py::test_quantity_and_price_are_judged_as_a_pair",
+      "test_epic7_penguin_purchase.py::test_unknown_page_stops_bounded_without_any_click",
+      "test_epic7_penguin_purchase.py::test_pet_shop_purchase_button_never_produces_an_action",
+      "test_epic7_penguin_purchase.py::test_resume_only_on_pages_that_cannot_spend_red_leaves",
+      "test_epic7_penguin_purchase.py::test_unknown_forbidden_overlay_is_not_proven_absent",
+      "test_epic7_penguin_purchase.py::test_unmeasured_quantity_never_authorizes_max_or_purchase",
+      "test_epic7_penguin_purchase.py::test_strict_native_diagnostics_agree_with_migrated_page_contract",
+      "test_epic7_penguin_purchase.py::test_unknown_completion_overlay_blocks_quantity_purchase",
+      "test_epic7_penguin_purchase.py::test_native_roi_preserves_atom_truth_and_coordinates"
+    ],
+    "L2": [
+      "test_epic7_penguin_purchase.py::test_buy_is_never_repeated_when_the_transition_is_not_seen",
+      "test_epic7_penguin_purchase.py::test_close_is_never_repeated",
+      "test_epic7_penguin_purchase.py::test_every_action_declares_its_transition_contract",
+      "test_epic7_penguin_purchase.py::test_runner_requires_the_transition_contract",
+      "test_epic7_penguin_purchase.py::test_runner_uses_the_requested_cycle_limit",
+      "test_epic7_penguin_purchase.py::test_machine_keeps_buying_past_the_default_ten_rounds"
+    ],
+    "L3": [
+      "test_shared_pc_business_replay.py::test_penguin_purchase_default_fifty_receipt_and_closeout",
+      "test_epic7_penguin_purchase.py::test_one_round_buys_fifty_penguins",
+      "test_epic7_penguin_purchase.py::test_second_round_skips_max_and_buys_another_fifty"
+    ],
+    "L4": [
+      "test_epic7_penguin_purchase.py::test_pc_live_forest_frame_still_opens_the_altar",
+      "test_epic7_penguin_purchase.py::test_both_pc_live_failure_frames_walk_home_forest_altar"
+    ]
+  },
+  "notes": "L3 includes state-machine real sequential integration and full runtime dual-backend replay; L4 adds actual PC frame variants. Real red-leaf shortage remains a known gap."
+}

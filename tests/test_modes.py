@@ -272,8 +272,13 @@ class RouteHookRegistryTests(unittest.TestCase):
         })
         for name in ("story", "story_star", "repeat", "world_boss", "side_story", "tower"):
             self.assertEqual(declared[name], f"_stamina_runner_options('{name}')")
-        for name in ("shop_refresh", "labyrinth_stone", "community", "pet_adoption"):
-            self.assertEqual(declared[name], f"_{name}_runner_options")
+        for name, hook in {
+            "shop_refresh": "_shop_refresh_runner_options",
+            "labyrinth_stone": "_labyrinth_runner_options",
+            "community": "_community_runner_options",
+            "pet_adoption": "_pet_adoption_runner_options",
+        }.items():
+            self.assertEqual(declared[name], hook)
 
     def test_routes_without_special_needs_declare_no_hooks(self):
         """没需求的路线不该挂钩子 —— 挂了就是「空转的配置」，读的人会以为它有意义。

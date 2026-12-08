@@ -206,8 +206,11 @@ class TransactionalRunnerBase:
         """返回 None 表示此重试闸门放行；返回理由则禁止补点并记录日志。
 
         仅 _RETRY_REQUIRES_MOTION=True 的路线检查画面有效性与冻结状态。
-        来源稳定也不代表可以盲点：转场中的输入可能被缓存至下一页，
-        相邻页按钮槽重叠的标定见 tower.py 与 .workbuddy/_retry_overlap.py。
+        来源稳定不代表可以盲点：转场中输入可能落到下一页。
+        月塔按钮宽231~242px；enter-tower (1640,1055) 到 select-team 偏59px，
+        select-team (1698,1044) 到 battle-start 偏28px，
+        next-floor (1787,1041) 到 battle-start 偏61px。
+        这些重叠样本说明不能只凭落点距离或动作名单放行。
         无效帧或完全冻结时只等待；有运动时此闸门放行，仍须满足外层转场契约。
         画面比较依据见 core.supervisor.screens_are_identical。
         """

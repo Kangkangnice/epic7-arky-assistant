@@ -143,7 +143,7 @@ def resolve_auto_state(
     AUTO_CONTROLS / MANUAL_CONTROLS 直接采用布局结论；
     仅 TRANSITION 且图标命中时推为手动，其余仍未知。
     四格底座布局标定：自动 0.83/0.85/0.80/0.67，手动 0.08/0.18/0.17/0.16。
-    auto_off.png 在深色背景上可在 0.77~0.81 波动，不能推翻强证据。
+    auto_off.png 在深色背景上可在0.77~0.81波动（标定门槛0.80），不能推翻强证据。
     """
     if controls is BattleControls.TRANSITION and auto_icon_hit:
         return BattleControls.MANUAL_CONTROLS

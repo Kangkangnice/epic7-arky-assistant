@@ -322,12 +322,7 @@ _SHARE_ROUND: tuple[TaskStep, ...] = (
         SHARE_COPY_LINK,
         "点「复制链接」（分享面板**不会**自己收起）",
         enter="在分享面板",
-        # ⚠️⚠️ 2026-11-23：这里原来写 ``next_page="post_detail"``，而真机实测
-        # 点完「复制链接」**分享面板保持不动**（H5 只弹一下复制提示，不关浮层）。
-        # 后果是每次跑分享任务都白点 4 次 + 等约 45 秒，然后靠
-        # ``back_to_tasks_dismiss_sheet`` 兜底，日志里留下一句假的
-        # 「四次点击未转场」——11-04 起每一次运行都在重复这一段。
-        # 复制链接是**页内动作**，它的验收只能是「面板还在」，不能声明一个不会发生的换页。
+        # 复制链接为页内动作；面板仍在不证明分享已计入任务，最终由任务页核对。
         evidence="分享面板仍然在（复制成功不会收起面板）",
     ),
     # 复制完必须**主动**点「取消」把面板收掉，下一步「返回」才点得到帖子详情。
@@ -380,23 +375,8 @@ TASK_SCRIPT: dict[str, tuple[TaskStep, ...]] = {
 # 任务 key → 中文名（日志用；与「我的任务」页面上的字一一对应）。
 TASK_LABELS = {row.key: row.label for row in pages.TASK_ROWS}
 
-# ── 「网络连接异常，下拉刷新」：**照它要求的做 —— 下拉刷新** ────────────────────
-#
-# 2026-10-07 用户拍板改掉旧做法（旧的是「退出去重进」），原话：
-# 「你就是应该按照他的要求下拉刷新」。两条理由：
-#
-#  ① 这一页**自己写了出路**，就照它写的做。退出重进的代价是「大厅 → 活动页 →
-#     网页活动列表 → 转竖屏」整条链重来（实跑一轮 90 秒以上），而重进之后落在
-#     信息流顶部，已经做完的任务进度全要重新对账。
-#  ② 旧做法在真机上**压根没生效**。实跑日志 20:31:35 点「兑换」→ 20:32:00
-#     连记 3 次「网络异常」，中间**一条 ``执行点击 动作=logout_community`` 都没有**：
-#     那个动作被主循环当成「转场中的杂音」丢掉了（见 ``CommunityRunner._transition_completed``
-#     的覆写）。而且它点的 ``FEED_CLOSE``=(937,92) 也**不是这一页的 X** ——
-#     这一页的 X 实测在 (1000, 78)（暗色连通域外接框 (984,62,33,33)，
-#     夹具 ``network_error_live_20261006``），(937,92) 落在空白上。
-#
-# 手势：从画面中上部**往下拖**（手指下移 = 内容下拉复位）。时长取 800ms 是刻意的 ——
-# 下拉刷新手势要**慢**，快甩会被当成惯性滑动，不会触发刷新。
+    # H5 网络异常使用慢速下拉刷新（800ms）。
+    # 关闭控件与刷新入口独立，关闭点 (1000,78)，标定框 (984,62,33,33)。
 NETWORK_PULL_START = (540, 560)
 NETWORK_PULL_END = (540, 1560)
 NETWORK_PULL_MS = 800
@@ -546,28 +526,10 @@ STRANGER_BACK_ARROW = (60, 95)
 STRANGER_ACTIONS = frozenset({"stranger_back", "stranger_back_arrow"})
 
 
-# ── 兑换事务：确认发出后先等这一笔的回执（2026-11-26 实跑重复提交后立）──────
-#
-# ## 现场（``runtime_logs/epic7_community.log`` 17:03~17:05）
-#
-# 17:03:48 第一次 ``confirm_redeem``；几秒后「兑换成功」弹窗的判据漂移
-# （0.6156 < 阈 0.82）⇒ 判 ``unknown`` ⇒ 陌生页逃生按返回 ⇒ 回兑换中心重新开单
-# ⇒ 17:04:20 **第二次** ``confirm_redeem``。实际业务已经扣了两次、商品
-# 「行动力*30」直接到 2/2，程序日志却还写着「已兑 0/2」。
-#
-# ## 规矩（用户 2026-11-26 明确）
-#
-# 确认兑换发出后**先等这一笔的结果**：
-#
-# - 只有**可信成功回执**（``redeem_done``）才继续后续兑换；
-# - 只有**明确失败证据**（订单确认页一进来「确认兑换」就是灰的）才走失败分支；
-# - 确认页没动 / 回到商品页 / 出现陌生页 / 截图超时**都不许**当成兑换失败，
-#   也不许按返回、重新开单、再次确认；
-# - 等到超时仍无法确认 ⇒ 记下商品与最后可用画面，**停在原地待人工对账**
-#   （见 ``CommunityRunner._hold_until_receipt`` 与 ``PurchaseReceiptUnclear``）。
-#
-# 这一档落在状态机的 ``redeem_pending`` 上：置位期间 ``next_action`` 只认
-# ``redeem_done``，其余页面（含 ``unknown``）一律**只等、不出手**。
+# 兑换提交后等待 redeem_done 回执，再核对对应商品限购计数。
+# 未确认回执或计数时保留现场，不继续兑换、不返回大厅。
+# 提交前未找到可用确认按钮才走兑换失败分支，提交后按钮缺失不作为失败证据。
+# 成功弹窗曾观测到相似度 0.6156，低于 0.82 门槛；未知页不能据此触发重提。
 
 #: 「打开商品 → 陌生页 → 返回 → 再打开」这个循环的**硬上限**。
 #:
@@ -612,12 +574,7 @@ class CommunityAction(RouteAction):
 
 @dataclass(frozen=True)
 class RedemptionTarget:
-    """清单里的一件商品。
-
-    ⚠️ ``daily_limit`` 是**每日限购上限**，也是这条路线要兑到的**目标次数** ——
-    不是「各兑一次」。用户 2026-10-06 明确纠正过：行动力 1/2 说明**还差一次**，
-    要兑到 2/2 才算完。
-    """
+    """商品的每日限购目标，按当前已兑换次数判断剩余额度。"""
 
     card: int
     name: str
@@ -635,15 +592,7 @@ REDEMPTION_PLAN: tuple[RedemptionTarget, ...] = (
 
 @dataclass(frozen=True)
 class ExchangeReadout:
-    """兑换中心一帧上读到的「每日限购」。
-
-    ``limits`` 里每张卡是 ``(已兑, 限购上限)``；读不出来的卡是 ``None``。
-    **读不出就是 None，不填 0** —— 后者会让路线以为「一次都没兑过」而重复兑换。
-
-    ⚠️ 2026-11-15 起**不再读积分余额**（用户拍板）：余额是任意数字，字形识别偶发
-    擦边就会让整轮兑换卡死（当天「5」只差 0.003），而余额本身每次兑换都在变。
-    改成「兑到失败为止」——失败时存现场帧，判据不必再围着余额转。
-    """
+    """读取商品限购计数 (已兑, 限购上限)；无法识别返回 None，不猜测余额。"""
 
     limits: dict[int, Optional[tuple[int, int]]]
 
@@ -685,15 +634,9 @@ def plan_redeem(
     *,
     plan: Sequence[RedemptionTarget] = REDEMPTION_PLAN,
 ) -> RedeemStep:
-    """按固定清单决定下一件要兑的商品。
+    """按清单顺序兑换至目标上限；读数缺失或游戏限购不足时阻塞。
 
-    规则（用户 2026-10-06 拍板）：
-    - 逐件兑到**每日限购上限**为止（不是各兑一次）；
-    - 余额不够下一件 ⇒ **停下来**（``insufficient``），不跳过去兑更便宜的；
-    - 限购读不出来的卡 ⇒ **不算完成、也不去点**，报 ``blocked`` 让人来看
-      （默认成「已兑满」会漏任务，默认成「没兑过」会重复兑换）。
-
-    ⚠️ ``readout=None`` 表示这一帧没读到（空列表态等），返回 ``retry_empty``。
+    readout 为 None 时返回 retry_empty。本函数不读取积分余额。
     """
     if readout is None:
         return RedeemStep("retry_empty", reason="兑换中心还没读到商品（多半是空列表态）")
@@ -801,23 +744,10 @@ def _box_patch(screen: np.ndarray, box: tuple[int, int, int, int]) -> Optional[n
 
 
 def feed_signin_state(screen: np.ndarray) -> str:
-    """信息流上「今天签没签」：``"todo"`` / ``"done"`` / ``"unknown"``。
+    """按签到控件颜色区分 todo、done 与 unknown。
 
-    ## 判据是颜色，不是形状
-
-    「每日签到」图标**未签到**时是彩色的（黄墨水瓶 + 棕羽毛笔，右上角还有红点），
-    **签到之后整块变灰**。真机两态的平均饱和度是 49.1 与 0.0 —— 中间没有灰带。
-
-    ## 三态，绝不猜
-
-    ``"unknown"`` 有两种来路，都必须说不知道、不许往两头猜：
-
-    1. 那一块**出界**（画面尺寸不对）；
-    2. 那一块**太暗**（``SIGNIN_ICON_MIN_VALUE``）—— 弹窗的压暗背板会把彩色图标
-       也压成 0 饱和度，照读会得出「已签到」这个**错结论**，于是当天漏签。
-
-    ⚠️ 亮度闸门不是洁癖：2026-10-07 实测「签到成功」弹窗那一帧这一块 S=0.0、V 也低，
-    而正常信息流这一块 V 是 200+。少了它，弹窗一出现就会被读成「已签到」。
+    彩色和灰态标定平均饱和度分别为 49.1 和 0.0，正常信息流亮度约 200 以上。
+    越界或低于 SIGNIN_ICON_MIN_VALUE 时返回 unknown，避免将压暗弹窗误读为灰态。
     """
     patch = _box_patch(screen, SIGNIN_ICON_BOX)
     if patch is None:
@@ -831,22 +761,7 @@ def feed_signin_state(screen: np.ndarray) -> str:
 
 
 def card_like_is_on(screen: np.ndarray, point: tuple[int, int]) -> Optional[bool]:
-    """``point`` 那颗 👍 现在是不是**已经点过**（实心青绿）。
-
-    读不出来（出界 / 画面尺寸不对）返回 ``None``。
-
-    ## ⚠️ 必须给「哪一颗」
-
-    老签名是 ``card_like_is_on(screen)``，读的是一个**写死的框**
-    ``FEED_CARD_LIKE_BOX = (880, 700, 70, 70)``。2026-10-07 真机复量：那一块是
-    tab 栏「骑士团」三个字，纯白 ⇒ 这个函数**恒返回 False**（=「没点过」），
-    两道用它做的判断（点之前别点已绿的、点之后要读到变绿）**两边都失效**。
-    现在框由 ``pages.card_like_reading_box(point)`` 按**实际点下去的那个点**现算，
-    所以这道读数终于落在真正要读的那颗 👍 上。
-
-    为什么必须读一下再点：那颗 👍 是**开关**。已绿的再点一次会把点赞**取消**，
-    计数不但不涨还会倒扣（2026-10-07 实测 `act01` 把一张已绿的卡片点灰、白花一次额度）。
-    """
+    """在实际点赞位置读取颜色；证据不可用返回 None，避免重复切换点赞状态。"""
     patch = _box_patch(screen, pages.card_like_reading_box(point))
     if patch is None:
         return None
@@ -904,8 +819,7 @@ class CommunityStateMachine:
         # 由网页决定，路线不假设一定是信息流；四个已知页都能接上（见 ``_COMMUNITY_ENTRY_PAGES``）。
         # 当前签到分支已改成只看 ``signed_in is None``，不再依赖这个标记；字段保留用于诊断。
         self.entry_page: str = ""
-        # 上一帧「为什么没出手 / 为什么这么出手」。给主循环的等待心跳用：
-        # 判据沉默时日志不能是空的（2026-10-04 那次的坑）。
+        # 当前等待原因，供运行心跳日志使用。
         self.last_reason = ""
         # 非空表示「要点码 2 退出」的原因（兑换失败 / 积分不够）。为什么用字段而不是直接抛：
         # 见 ``_on_exchange_center`` 的 insufficient 分支 —— 得先把社区关掉转回横屏。
@@ -916,13 +830,7 @@ class CommunityStateMachine:
         # 本页**已经点过**「确认兑换」没有。用来区分两种「按钮是灰的」：
         # 一进来就灰 = 兑不了；点过之后变灰 = 正在等结果（实测 3~40 秒），必须等。
         self._confirm_clicked = False
-        # ── 兑换事务在途（2026-11-26）───────────────────────────────────────
-        #: 「确认兑换」这一下**已经发出去**、这一笔的回执还没拿到。
-        #:
-        #: 置位期间 ``next_action`` 只认可信回执 ``redeem_done``，其余任何一页
-        #: （订单确认没动 / 回到商品详情 / 陌生页 / 信息流）一律**只等、不出手** ——
-        #: 不重复提交、不按返回、不重新开单。为什么必须这样：见
-        #: ``REDEEM_OPEN_ATTEMPT_LIMIT`` 上方那段现场。
+        # 确认兑换决策进入待回执状态；成功提示后仍需核对限购计数。
         self.redeem_pending = False
         #: 在途那一笔是清单里的哪张卡（对账日志要说清「哪件商品」，不能只说「一次兑换」）。
         self.redeem_pending_card: Optional[int] = None
@@ -937,9 +845,7 @@ class CommunityStateMachine:
         # 不是按帧 —— 按帧记的话计数器几秒就穿（旧写法实跑 21 秒涨了 3）。
         self._network_refreshes = 0
         self._confirmed_page = ""
-        # 「每日签到」那一下点过没有。点过就一直等弹窗（实测可能等到一分多钟）。
-        # ⚠️ 2026-11-23 起它只是「点过」的记录；**能不能不再点由下面三个计数决定** ——
-        # 旧写法把它当闸门，一次点空就永远不点了，只能等 150 秒超时。
+        # 签到决策及其有界重试账本，不等同于实际点击或签到成功。
         self.signin_clicked = False
         #: 签到点过几次（上限 ``SIGNIN_CLICK_LIMIT``）与距上一次点已等了几帧。
         self.signin_attempts = 0
@@ -971,11 +877,7 @@ class CommunityStateMachine:
         # 已经滑过好几屏，四宫格早滚出视野，钉死的那个坐标底下是帖子图片。
         # 计的是**连着**几次都没看见；看见并点下去就归零。
         self.feed_icon_reswipes = 0
-        # ⚠️ 2026-10-09：滑动手势的「账本证据」。上面两个 reswipe 计数器数的必须是
-        # **真的执行了的滑动**，而主循环对同名动作有重试节流 —— 节流窗口里每个帧
-        # 都会重新「想滑」。这里记着「上一次发出的是哪个滑动手势 + 发出时的正文带
-        # 位置表」：位置表变了 = 上一滑真的执行了 = 下一次发出才准记账。
-        # 详见 ``_register_swipe_emission`` 与 ``SWIPE_UNEXECUTED_FRAME_LIMIT``。
+        # 滑动账本以页面结构变化为证据；首次记账同时建立基线。
         self._pending_swipe_name: Optional[str] = None
         self._pending_swipe_tops: Optional[list[int]] = None
         self._pending_swipe_streak = 0
@@ -984,12 +886,7 @@ class CommunityStateMachine:
         self.stuck_tasks: set[str] = set()
         # 上一次在「我的任务」页读到的三行状态（用来判「刚跑完的那条涨没涨」）。
         self._tasks_before: dict[str, str] = {}
-        # ── 陌生页逃生门的三本账（2026-10-18 立，见 ``STRANGER_RECOVER_STEPS``）──
-        # ① 这一趟陌生页已经发过几级动作（决定下一级是返回键还是左上角箭头）；
-        # ② 发完动作之后等了几帧（「按一次判一次」用的：等满才准发下一级）；
-        # ③ 进陌生页那一刻跑的是哪条任务的第几步 —— 逃生成功后要**退回那一步重做**，
-        #    否则 ``task_step`` 已经翻过去，下一帧会拿"下一步该在帖子详情"去核信息流，
-        #    误判成"中间那一下没点中"把整轮作废。
+        # 陌生页恢复账本：恢复步骤、等待帧数与任务回退位置。
         self._stranger_attempts = 0
         self._stranger_waits = 0
         self._stranger_task: Optional[str] = None
@@ -1005,20 +902,7 @@ class CommunityStateMachine:
     # ---- 观察 ----
 
     def observe(self, screen: np.ndarray) -> pages.PageJudgement:
-        """判当前在哪一页。认不出时**返回 unknown**，不抛（上层据此等待/告警）。
-
-        ⚠️⚠️ **只许委托 ``pages.judge_page`` —— 不许在这里另抄一份判页逻辑。**
-
-        2026-10-08 亲手踩到：这个方法原先自己抄了一遍
-        「``observe_pages`` → ``top_page`` → 栈根兜底」，
-        于是往 ``judge_page`` 里新加的「图片查看器」判据**生产路径根本走不到** ——
-        单独跑 ``test_community_pages.py`` 全绿，真机却照旧认不出查看器、
-        照旧卡 150 秒。两份实现的代价就是这样：**测试守住了 A，生产跑的是 B**。
-
-        判据只留一份（与「判据不许静默降级」是同一条道理）。
-        ``test_community.py::test_the_machine_uses_the_shared_page_judgement``
-        验证主循环使用统一判页的结果。
-        """
+        """委托页面判定器识别当前页面，无法识别时返回 unknown。"""
         return pages.judge_page(screen, self.templates)
 
     # ---- 决策 ----
@@ -1048,18 +932,7 @@ class CommunityStateMachine:
             and page.name != "unknown"
         ):
             self.entry_page = page.name
-        # ⚠️ **入口的出口标志：方向对了 ≠ 社区打开了**（2026-10-07 补）。
-        #
-        # 刚转进竖屏的那一两秒，H5 往往还在加载：拿到的是 1080x1920 的画面，
-        # 但内容可能是一片白 / 半截骨架。此时 ``observe`` 判不出 ``feed_home``，
-        # 下面就会抛「认不出画面」，主循环按**失败**收尾 —— 而它其实只是**还没到**。
-        #
-        # 规范里那一档叫「来源已离开、目标未稳 ⇒ 只等」。这里落地成：
-        # **已点过入口 / 已发下拉刷新、画面还认不出 ⇒ 返回 None（只等）**，
-        # 由主循环的「认不出画面 → 等/唤醒」通道处理，够久才超时。
-        # ⚠️ 只放真的**在转场**的那几档（``_SETTLING_STATES``）：竖屏段别的状态认不出
-        #    仍然是硬错误 —— 那时页面早该在了，认不出就是真出问题了，
-        #    不该拿「可能是加载中」当借口。
+        # 横竖屏方向不能单独证明进入目标页；过渡阶段等待已知页面证据。
         if self.state in _SETTLING_STATES and page.name == "unknown":
             self.last_reason = {
                 CommunityState.ENTERING: "已转成竖屏但社区页面还没加载出来（转场中），只等不判失败",
@@ -1067,13 +940,7 @@ class CommunityStateMachine:
                 CommunityState.IMAGE_VIEWER: "已按返回键关图片查看器、H5 还没画回来，只等不判失败",
             }.get(self.state, "转场中，只等不判失败")
             return None
-        # ⚠️ 2026-11-26：**「确认兑换」已经发出、这一笔的回执还没拿到** ⇒ 只等，不出手。
-        #
-        # 这一条必须放在「陌生页逃生」**之前**：判据漂移的「兑换成功」弹窗会被判成
-        # ``unknown``，走逃生门就是按返回 —— 按返回等于放弃这一笔的回执，
-        # 紧接着回到兑换中心又会重新开单（现场 17:04:20 的第二次确认）。
-        # 也刻意**不**写在各个处理函数里：``order_confirm`` / ``item_detail`` /
-        # ``exchange_center`` 各写一遍必然漏一处，而漏一处就是一次重复提交。
+        # 待兑换回执的处理优先于陌生页恢复；未知画面不能触发返回操作。
         if self.redeem_pending and page.name != "redeem_done":
             self.last_reason = (
                 f"{self.redeem_item_label()}的「确认兑换」已发出，只等这一笔的回执"
@@ -1118,14 +985,7 @@ class CommunityStateMachine:
     # ---- 陌生页逃生门 ----
 
     def _stranger_report(self, page) -> str:
-        """陌生页的诊断文案：**最像的三页 + 真实分数**。
-
-        ⚠️ 这是整套修复里最便宜、也最重要的一条：2026-10-18 之前，这里写的是
-        ``最高分 {page.confidence:.4f}``，而 ``unknown`` 的 ``confidence`` 是
-        ``PageJudgement("unknown", 0.0, ...)`` 里**写死的 0**。于是 11 天 15 次失败，
-        日志里全是同一行 ``最高分 0.0000；已知观察=[]`` —— 事后连"差多少"都看不见。
-        现在把 ``page.scores``（全部锚点的真实分）里最靠前的三页写出来。
-        """
+        """记录陌生页的真实匹配分数及前三名候选，供定位判据问题。"""
         if not page.scores:
             return "最像的三页=无（连一个锚点都没算出分）"
         tops = "、".join(item.describe() for item in page.scores[:3])
@@ -1326,17 +1186,7 @@ class CommunityStateMachine:
     _PREVIEW_STABLE_FIELDS = frozenset({"templates", "glyphs", "plan"})
 
     def _snapshot(self) -> dict[str, Any]:
-        """``preview`` 前的业务状态快照。
-
-        ⚠️ 以前是 31 项手工元组：每加一个 ``next_action`` 会改的字段都得同步
-        两处，位置还必须一一对齐。2026-10-10 漏掉滑动手势账本；2026-11-19 复查
-        又发现 ``completed_cycles`` / ``redeem_failed`` / ``_confirm_clicked``
-        根本不在里面 —— 同一类事故反复发生。
-
-        现在按 ``vars(self)`` 自动快照，只排除三份运行期只读的基础设施。
-        以后新增业务字段**默认就在快照里**；真要排除，加进
-        ``_PREVIEW_STABLE_FIELDS`` 并写明为什么它是只读的。
-        """
+        """保存状态机字段供预览还原，仅排除 _PREVIEW_STABLE_FIELDS。"""
         return snapshot_state(self, stable=self._PREVIEW_STABLE_FIELDS)
 
     def _restore(self, snapshot: dict[str, Any]) -> None:
@@ -1346,25 +1196,9 @@ class CommunityStateMachine:
     # ---- 各页的处理 ----
 
     def _on_network_error(self, screen: np.ndarray, page) -> CommunityAction:
-        """H5 死了（整页「网络连接异常，下拉刷新」）⇒ **照它要求的做：下拉刷新**。
+        """在网络异常页执行有界刷新。
 
-        ## 为什么不是「退出去重进」（2026-10-07 用户拍板改掉）
-
-        用户原话：「你就是应该按照他的要求下拉刷新」。理由与真机证据见常量
-        ``NETWORK_PULL_START`` 上方那一段 —— 简洁版：① 页面自己写了出路就照它做，
-        退出重进的代价是整条入口链重来（90 秒起）且进度要重新对账；
-        ② 旧做法在真机上**连点都没点上**（动作被主循环丢掉 + 点的坐标也不是这页的 X）。
-
-        ## 两道闸门（都不许省）
-
-        - **同行**: 同一页连着几帧都报异常 ⇒ 只记**一次**账（按帧记的话计数器几秒就穿）。
-        - **跨页**: 一次运行里总共只拉活 ``NETWORK_REFRESH_LIMIT`` 次；
-          同一页反复拉活另由主循环那本「同一动作 4 次」的账兜住（动作名固定了，
-          记得到它 —— 这正是改掉旧写法顺带修好的一个洞）。
-
-        ⚠️ 发出去之后状态置 ``REFRESHING``：刷新期间 H5 会白屏一会儿，
-        ``observe`` 必然判 ``unknown``，那一档必须**只等**（见 ``_SETTLING_STATES``），
-        否则每一次正常的刷新都会被判成「认不出画面」。
+        同一异常页仅登记一次刷新；刷新阶段白屏或未知画面先等待。
         """
         if self.state is not CommunityState.REFRESHING:
             self._network_refreshes += 1
@@ -1389,30 +1223,9 @@ class CommunityStateMachine:
         )
 
     def _on_image_viewer(self, screen: np.ndarray, page) -> CommunityAction:
-        """有人把帖子里的图片**点开放大**了 ⇒ 按**返回键**关掉它，接着走。
+        """恢复图片查看器：通过返回键退出，不猜测固定目标页或关闭坐标。
 
-        ## 为什么值得单独立一档，而不是「认不出就报错」
-
-        这个坑一天咬了三次（2026-10-08 18:58 / 19:10，外加 2026-10-07 20:39 同形）。
-        每一次的代价都不只是「这一遍白跑」：人一直卡在查看器里 ⇒ **收尾那步连社区都关不掉**
-        （「退出社区」点的是信息流右上角，那一块正被查看器盖着）⇒ 模拟器留在竖屏 ⇒
-        回家那步报「画面宽高比与模板基准不一致」。2026-10-08 18:58 那次的日志原文：
-
-            19:00:48 收尾=人还在社区竖屏页面里 动作=先退出社区，等转回横屏再回首页
-            19:00:59 收尾=退出社区失败（已忽略） 原因=等待模拟器切成横屏超时（已等 8.0 秒）
-            19:01:02 异常收尾=回首页失败 原因=RuntimeError: 画面宽高比与模板基准不一致
-
-        ## 为什么是返回键，而不是点某个控件
-
-        实测那一屏上**没有任何可点的控件**：上下两条纯黑带占 83%（全黑行占比
-        0.828~0.837），中间只剩一张帖子里的图，**连返回箭头都没有**。
-        能消掉它的只有系统返回键 —— 竖屏段走 ``portrait.back()``，
-        与收尾那步用的是同一条通道。
-
-        ## 为什么出口只写 ``in_page_evidence``
-
-        查看器是从哪一页点开的**并不固定**（信息流、帖子详情都可能），关掉之后落回
-        哪一页也就不固定 ⇒ 这里**不能**声明 ``target_pages``，交给下一帧重新判页。
+        查看器标定黑色行占比约 0.828~0.837。
         """
         viewer = pages.detect_image_viewer(screen)
         point = (
@@ -1447,30 +1260,9 @@ class CommunityStateMachine:
         return f"卡{card}"
 
     def _on_redeem_done(self, screen: np.ndarray, page) -> CommunityAction:
-        """「兑换成功！」弹窗 ⇒ 点「确认」收起。
+        """确认兑换成功提示，并登记后续限购计数核对要求。
 
-        ⚠️⚠️ **出口目标曾被写错，代价是整条兑换流程卡死一次再失败**（2026-10-07 真机抓到）。
-
-        原来只声明 ``target_pages=("item_detail",)``。真机实测**收回的落点是兑换中心**：
-        「确认」一点，H5 是**一次退回两级**（订单确认 + 商品详情）落到兑换中心，
-        不是退回商品详情页。两轮实跑都在同一处转场超时，日志原文：
-
-            ack_redeem_done 原页面=redeem_done 期望页面=item_detail
-            当前已确认页面=exchange_center 内部状态=兑换中心
-
-        现场帧 ``runtime_diagnostics/epic7_community/20261007_212358_801234_timeout_transition_ack_redeem_done.png``
-        就是兑换中心本体（四张卡都在、行动力已经是「每日限购 2/2」）。
-
-        ⚠️ 为什么「目标写错」会**卡到超时**、而不是点不动就重试 —— 这一点必须写下来，
-        否则下次还会照同样的方式踩：主循环对「已发出、还没验收的换页动作」有一条规矩，
-        ``confirmed_page`` 既不是来源页也不是目标页时，**把状态机这一帧给出的动作丢掉**
-        （``runner_base`` 里 `elif last_transition_action is not None` 那一段）。
-        于是状态机明明已经认出「我在兑换中心、下一件该兑强化石」并给出了 ``open_item``，
-        那一下**根本没发出去** ⇒ 干等到状态超时（``EXCHANGE`` 60 秒）才报失败。
-
-        ⇒ 目标补上实测落点。两个都留着：兑的是最后一件时同样落回兑换中心，
-        而 ``item_detail`` 是这条流程上真实存在的一页，接受它不会让动作变错
-        （状态机每帧重新判页，落在哪一页就走哪一页的处理）。
+        收起弹窗后允许回到兑换中心或商品详情；提示本身不证明计数已经更新。
         """
         self.state = CommunityState.REDEEM_DONE
         # 可信回执到了 ⇒ 这一笔事务结束。**只有这里**能清掉在途标记：
@@ -1505,21 +1297,13 @@ class CommunityStateMachine:
             return None
         if point is None:
             if not self._confirm_clicked:
-                # ⚠️ 2026-11-15：**一进来按钮就是灰的** ⇒ 这次兑不了（多半积分不够）。
-                # 这与「点过之后变灰」是两件事，后者是正常的等结果。
-                # 不再读余额之后，「兑到失败为止」就靠这一条收口：置位 → 退社区 → 正常收工。
-                #
-                # ⚠️ 2026-11-26：这是**唯一**允许判「兑换失败」的证据。确认页没动、
-                # 回到商品页、陌生页、截图超时都不许往这里走（见 ``REDEEM_OPEN_ATTEMPT_LIMIT``
-                # 上方那段现场）。
+                # 仅提交前未识别到可用确认按钮时进入失败分支。
+                # 未识别到按钮不等于已经证实余额不足。
                 self.redeem_failed = True
                 self.stop_reason = (
                     "兑换失败：订单确认页的「确认兑换」是灰的（多半积分不够）"
                 )
-                # ⚠️ 2026-11-23：这里**不能**置 CLOSING。CLOSING 语义是「已点过退出社区、
-                # 只等转回横屏」——next_action 开头对它的竖屏帧一律返回 None、不判页。
-                # 失败这一刻人还卡在竖屏的商品详情，后面两级退回还没走；提前置 CLOSING
-                # 会让退场链断在这一帧，干等到超时。保持 ORDER_CONFIRM，按页逐层退。
+                # 此处仍在订单确认页，退出社区后才进入 CLOSING。
                 return CommunityAction(
                     "back_from_redeem_failed",
                     REDEEM_CONFIRM,
@@ -1558,10 +1342,7 @@ class CommunityStateMachine:
                 reason="上一笔已有成功回执，返回兑换中心核对限购计数",
             )
         if self.redeem_failed:
-            # 兑换失败后还要再退一级（订单确认 → 商品详情 → 兑换中心），
-            # 由 ``_on_exchange_center`` 接着点 ✕ 关社区。
-            # ⚠️ 2026-11-23：同上，这里也**不能**置 CLOSING —— 人还在竖屏商品详情，
-            # 退回兑换中心这一步还没走完。按当前页记 ITEM_DETAIL 即可。
+            # 从商品详情返回兑换中心；最终关闭社区前不进入 CLOSING。
             self.state = CommunityState.ITEM_DETAIL
             return CommunityAction(
                 "back_from_item_failed",
@@ -1595,19 +1376,9 @@ class CommunityStateMachine:
         )
 
     def _on_exchange_empty(self, screen: np.ndarray, page) -> CommunityAction:
-        """空列表态：退到信息流再进来一次。
-
-        ⚠️ 2026-11-22 补 ``target_pages``：这一下原来是**没有出口标志**的
-        （只有 ``in_page_evidence``），点完就算数 —— 万一 `<` 没生效、或者退到了
-        别的页，没有任何人会发现，下一步只会在错误的页面上继续点。
-        「进出都要有标志」是这条路线立得住的前提，所以补上 ``feed_home`` 这道验收。
-        """
+        """处理兑换空列表，H5 返回可能回到信息流或任务页。"""
         self.state = CommunityState.EXCHANGE
-        # ⚠️ 2026-11-23：`<` 是**H5 历史返回**，落点是「上一页」而不是写死的信息流：
-        # 正常流程是「我的任务 →「去兑换」→ 空列表」⇒ 退回的是**我的任务**；
-        # 入口直达时历史栈可能为空，也可能不为空 —— 不要替网页猜，两个落点都放行。
-        # 旧写法只写 ``feed_home`` ⇒ 退回「我的任务」时必判「转场超时」。
-        # 这里如实写两个可能落点，不猜是哪一种（两个都是合法上一层）。
+        # H5 历史栈允许返回 feed_home 或 tasks_page，不假定唯一入口。
         return CommunityAction(
             "leave_empty_exchange",
             EXCHANGE_BACK,
@@ -1632,9 +1403,7 @@ class CommunityStateMachine:
             self.redeem_card = None
         self.state = CommunityState.EXCHANGE
         if self.via_exchange:
-            # 只是路过：这条路线从信息流去「我的任务」的必经之路就是
-            # 兑换中心 →「获取积分卡」（底栏那个「我的」是社区个人主页，不是我的任务，
-            # 2026-10-07 实测点过去只得到一张认不出的页面）。
+            # 经兑换中心的获取积分入口进入任务页；底部「我的」不是任务入口。
             self.via_exchange = False
             return CommunityAction(
                 "goto_tasks_card",
@@ -1647,26 +1416,7 @@ class CommunityStateMachine:
             "exchange_center",
             "exchange_empty",
         ):
-            # 签到还没确认过，人却在兑换中心 ⇒ 这就是「进社区的第一步」。
-            #
-            # ⚠️ 2026-11-24：**判据只看 ``signed_in is None``，不再看 ``entry_page``**。
-            # 抢点入口（``_enter_community_immediately``）绕过了状态机的入口动作，
-            # ``entry_page`` 是空的；旧条件因此不成立，兑换中心被当成「正常路过」，
-            # 直接走兑换决策（「清单已跑满」→ 点 ✕ 收工），签到被静默跳过 ——
-            # 01:16 那次实跑就是这个形状。
-            # 正常流程里路过兑换中心时 ``signed_in`` 早就有值（签过 / 已判定），
-            # 所以这条不会误触发。
-            #
-            # ⚠️⚠️ **2026-11-24 订正（重要）**：这一支一度写成
-            # 「点 ✕ 退社区、点不动就报错」，依据是「入口直达时 `<`／获取积分卡／✕
-            # 全部不响应」。那个结论**是取图坏了造成的假象** —— 竖屏取图当时一直在读
-            # 2026-11-21 15:23 的旧截图（见 ``core/portrait.py::_screencap``），
-            # 判页和点击全按那张旧页面算，真实页面早就变了。
-            # 取图修好后的同一次实跑里，「获取积分卡」一点就进我的任务
-            # （2026-11-24 08:10:05 日志），签到也在那一页就地做完。
-            #
-            # ⇒ 恢复原本的设计：路过兑换中心去「我的任务」，在签到日历上就地签。
-            # 不走「关掉社区再重进」：那要多赌一次入口落点，没有必要。
+            # 签到状态尚未确认时，经兑换中心进入任务页就地签到。
             return CommunityAction(
                 "goto_tasks_card",
                 EXCHANGE_GAIN_POINTS_CARD,
@@ -1699,11 +1449,7 @@ class CommunityStateMachine:
         step = plan_redeem(readout, plan=self.plan)
         self.last_redeem = step
         if step.kind == "open_card" and step.point is not None:
-            # ⚠️ 2026-11-26：**有界恢复**。判页漂移时这一圈会转个没完 ——
-            # 「点开商品 → 判不出商品详情 → 陌生页按返回 → 回兑换中心 → 再点开」，
-            # 而每圈都把 ``state_started`` 重置一次 ⇒ 60 秒的 ``EXCHANGE`` 超时永远等不到
-            # （现场 400 帧里开了 25 次单）。走通一次商品详情就清零（见 ``_on_item_detail``），
-            # 所以连着 5 次都没到商品详情，就是这一页根本认不出 ⇒ 收手留证据。
+            # 有界尝试打开商品，识别到详情页后清理打开重试账本。
             self.redeem_open_attempts += 1
             if self.redeem_open_attempts > REDEEM_OPEN_ATTEMPT_LIMIT:
                 # 先写一句 ``last_reason``：结论要经门槛两帧确认，主循环随后还会等
@@ -1770,49 +1516,14 @@ class CommunityStateMachine:
         raise CommunityDataMissing(f"兑换中心无法决策：{step.reason}")
 
     def _on_tasks(self, screen: np.ndarray, page) -> CommunityAction:
-        """「我的任务」：三条每日任务 + 去兑换。
+        """在任务页处理签到、浏览三次和分享一次。
 
-        ## 循环的骨架（粒度是**一轮**，不是一次）
-
-        ```
-        我的任务 --点「去完成」--> 信息流 --一轮里连做 N 次--> (兑换中心 → 获取积分卡)
-             ^                    （浏览 3 篇 / 点赞 3 个 / 分享 1 次）          |
-             +---------- 回来对账：那一行变成「已完成」了吗？ ------------------+
-        ```
-
-        ⚠️ **一轮之内连续做完**，中途不回这一页。原因见 ``TASK_ROUND_TIMES``：
-        每次点「去完成」都重新落在信息流顶部，做一次就回来一趟的话，第二遍
-        「下滑一次」又滑到同一张卡/同一篇帖 —— 重复浏览，甚至把已点赞的赞取消掉。
-
-        ⚠️ 正常情况**第 1 轮**那一行就翻成「已完成」（3 次都是在这一轮里做完的），
-        ``TASK_ATTEMPT_LIMIT`` 留的两轮是纯容错。
-
-        ⚠️ 为什么必须**回来对账**：这三条任务的成败只有页面上那个按钮说得准 ——
-        脚本跑完不等于这一行变成「已完成」（2026-10-07 实测：同一套动作，一次涨、一次没涨）。
-        「已完成」是唯一权威，脚本只是手段。所以每条任务「跑完一轮 → 回来看这一行」，
-        成了才算数，没成再来一轮，连着 ``TASK_ATTEMPT_LIMIT`` **轮**都没成
-        就**记一笔、跳过它继续跑别的**（绝不死循环，也绝不无声跳过）。
-        ⚠️ 「一轮没跑完就回来了」也要记一笔 —— 不记就是死循环（那一串动作名相邻
-        两两都不同，主循环那本「同一动作 4 次」的账记不到它）。
-
-        ⚠️ **措辞纪律**：这里读的是**按钮长相**（``task_todo`` / ``task_done`` 两个锚点），
-        **不是** ``x/3`` 那个数字。写日志时别再写「计数没动」——
-        3 次制的任务里计数每遍都在动，只是按钮要到第 3 遍才翻成「已完成」；
-        照「计数没动」的说法排错会被带偏（2026-10-07 修正）。
+        每轮执行后回任务页以已完成按钮核对结果，不以脚本步数代替任务进度。
+        重试有上限；未完成的轮次按任务账本处理。
         """
         self.state = CommunityState.TASKS
         if self.progress.signed_in is None and self.active_task is None:
-            # 「我的任务」页自带每日签到日历：今日可领的那一格右上角有固定的
-            # 「领」角标。**就地签到**，不依赖 H5 历史返回。
-            #
-            # ⚠️ 旧写法是「退回兑换中心，再由兑换中心补签到」，而兑换中心那一步点的是
-            # 左上角 `<`（H5 历史返回）；当时记的「入口直达时无历史可退、连点 4 次不动」
-            # 属于 2026-11-24 那批**基于旧截图**的结论，现已作废（见本文件头与
-            # ``core/portrait.py::_screencap``）。无论旧写法为何失败，就地签到都不依赖
-            # H5 历史，保留这一支。
-            # 更糟的是：退回兑换中心后 ``entry_page`` 仍是 ``tasks_page``，
-            # 那边签到分支的条件（只认 exchange_center/exchange_empty）不成立
-            # ⇒ **签到被无声跳过**。这一条在 2026-11-23 复查时确认，是注释与实现不符。
+            # 使用任务页日历就地签到，不依赖 H5 历史返回。
             claim = pages.locate_tasks_signin_claim(screen, self.templates)
             if claim is not None:
                 self.signin_clicked = True
@@ -1846,11 +1557,7 @@ class CommunityStateMachine:
             why = ""
             if self.task_step < len(script):
                 if self.task_step == 0:
-                    # **一步都没走完**就回到了这一页 ⇒ 那一下「去完成」没点中。
-                    # 再点一次即可，**不记账** —— 一步都没做就记一轮，会把三次机会
-                    # 白白烧在「点击没生效」上（2026-10-07 写这一版时踩过）。
-                    # 一直点不动由主循环那本「同一动作 4 次」的账兜住：那几下
-                    # **动作名完全一样**（都是 ``start_task``），账记得上。
+                    # 尚未进入任务脚本时不登记已执行轮次，继续尝试启动任务。
                     return self._start_task(key, page)
                 # ⚠️ 走了一半作废 ⇒ **必须记账**，否则是**死循环**：
                 # 「作废 → 回任务页 → 重排 → 又作废」那一串动作名相邻两两都不同
@@ -1875,11 +1582,7 @@ class CommunityStateMachine:
             # 页面上有这一行、却没有对应脚本 ⇒ 记一笔「今天做不成」，别在这儿空转。
             self.stuck_tasks.add(pending.key)
             self.last_reason = f"任务「{pending.label}」没有执行脚本，跳过它继续"
-        # ⚠️ 已经决定不再兑换时（``stop_reason`` = 积分不够）**不许再去**：
-        # 「我的任务」与「兑换中心」互为历史上一页（两页的 `<` 各指对方），
-        # 少了这个条件就是**原地打转**（项目红线：绝不死循环）。
-        # 现在正常路径不会退到这一页（兑换中心那边是一步退出社区），
-        # 但**这道闸门得留着** —— 状态机可能从任意一帧被重新判页唤醒。
+        # 已有停止原因时不再进入兑换。
         if not self._redeem_finished() and not self.stop_reason:
             return CommunityAction(
                 "goto_exchange",
@@ -1888,16 +1591,7 @@ class CommunityStateMachine:
                 target_pages=("exchange_center", "exchange_empty"),
                 reason="三条任务都有结论了，走「去兑换」进兑换中心",
             )
-        # 任务与兑换都完成 ⇒ 收工。
-        # ⚠️ 不在这里直接 `_finish()`：收工前必须把社区页关掉、让模拟器转回横屏，
-        # 否则收尾「回大厅」那一步拿着横屏通道去取竖屏画面，会直接抛
-        # 「render size changed」——任务明明做完了，却报一个看不懂的失败。
-        #
-        # ⚠️⚠️ 2026-11-23：**不再点左上角 `<`**。它是 H5 历史返回，只在「从兑换中心
-        # 点「获取积分」进来」时才有兑换中心可退；其它入口下历史栈未必有那一页。
-        # 所以不拿 `<` 当收工动作（与「点不动就报错」那条旧结论无关，现已作废）。
-        # 这一页右上角有一颗**外壳**的 ✕（实测 (940,127)，点完 8 秒内转回横屏），
-        # 不依赖 H5 历史栈 ⇒ 一步关掉整个社区，收工少一跳、也少一个失效前提。
+        # 使用任务页关闭控件退出社区，等待实际横屏方向证据。
         self.state = CommunityState.CLOSING
         return CommunityAction(
             "leave_tasks",
@@ -1983,42 +1677,17 @@ class CommunityStateMachine:
         return self._start_task(key, page)
 
     def _drive_task(self, screen: np.ndarray, page) -> Optional[CommunityAction]:
-        """按脚本推一条每日任务（信息流 / 帖子详情 / 分享面板三页共用）。
+        """按当前任务步骤及来源页执行动作。
 
-        ⚠️ 脚本每一步都写着「必须停在哪一页」。对不上就说明中间某一下没点中 ——
-        这时**不许硬点**（拿错页的坐标点下去正是 2026-10-05 竞技场入口那种事故的形状），
-        本遍作废、原路退回「我的任务」交给对账去判。
-
-        ## 出口验收分两类，别混（``TRANSITION_CONTRACTS.md``）
-
-        - **换页的一步** ⇒ ``target_pages=(step.next_page, …)``，**不含本页**。
-          ⚠️ 把本页写进去 = 验收永远通过 = 分不出「点了没生效」和「点了生效了」
-          （2026-10-07 实跑：退回信息流那一步把本页 ``post_detail`` 写进目标集合，
-          于是**点空了也判完成**；真退回 ``feed_home`` 时又因集合里没有它而被判
-          「转场超时」⇒ 任务做成了、整条路线却失败）。
-        - **不换页的一步**（滑动 / 点赞）⇒ ``in_page_evidence=step.evidence``。
-          其中点赞还要**真的读到「变绿」**才准推进（``step.verify``）——
-          那颗 👍 是开关，重复点会把赞取消，所以只点一次、之后只等结果。
-
-        ⚠️ ``screen`` 是为了 ``tap_like`` 那一步**点之前读颜色**、点之后**读结果**用的。
+        换页步骤等待目标页面；页内步骤等待相应证据。点赞先定位未点赞控件，
+        再核对状态变化。来源不符时放弃当前尝试，不使用盲点坐标。
         """
         key = self.active_task
         if key is None:  # pragma: no cover - 调用方已经判过
             return None
         label = TASK_LABELS.get(key, key)
         script = TASK_SCRIPT.get(key, ())
-        # ⚠️ 这里**不清** ``active_task`` —— 「回我的任务对账」那一步要靠它认出
-        # 「刚跑的是哪一条」。清早了 `_on_tasks` 就会把任务当新的重排一遍，
-        # 计数永远对不上账（2026-10-07 写这一版时踩过）。清空只在 `_reconcile_task` 里做。
-        # ⚠️ 这一段必须在 ``task_step >= len(script)`` **之前**。
-        #
-        # 出手那一帧 ``task_step`` 就已经 +1 ⇒ 只要这一步正好是脚本最后一步，
-        # 写在后面就**永远够不到**：验真一次都没跑过，声明了却没人读。
-        # 2026-10-07 实测正是这样（点赞单元的「点 👍」是最后一步）——
-        # 点完立刻回「我的任务」，``pending_verify`` 一直挂着没人清。
-        #
-        # 用 ``script[task_step - 1]`` 取回**刚出手的那一步**，而不是 ``script[task_step]``
-        # （那是下一步，它的 evidence 文案会被拿错去等）。
+        # 保留 active_task 直到回任务页核对；脚本结束前先处理待验证步骤。
         if self.pending_verify:
             issued = script[self.task_step - 1] if self.task_step else None
             if issued is None:  # pragma: no cover - pending_verify 只由出手那一帧设置
@@ -2027,16 +1696,7 @@ class CommunityStateMachine:
                 verdict = self._await_step_result(screen, page, issued, label)
                 if verdict is not None:
                     return verdict
-                # ⚠️ 走到这里 = 验收函数返回了 ``None``，它有两种含义，靠
-                # ``pending_verify`` 是不是空的来区分（2026-10-07 实跑抓到的 P0）：
-                #   非空 ⇒ **还在等**结果，本帧不出手，下一帧再读；
-                #   已清空 ⇒ **验收通过** ⇒ **落回下面的主流程**，接着推本轮的下一步。
-                #
-                # 旧写法让 ``_await_step_result`` 在验收通过时**自己**
-                # ``return self._return_to_tasks(...)``，于是「一轮 N 次」永远只做第 1 次 ——
-                # 真机实测：点赞一轮只点了 1 个（日志里只有 ``task_like_1``，没有 ``_2``/``_3``），
-                # 回到任务页又因 ``task_step < len(script)`` 被判「这一轮没跑完就回来了」，
-                # 于是重排一轮、再点 1 个 …… 直到 ``TASK_ATTEMPT_LIMIT`` 轮烧完。
+            # 待验证步骤仍存在时继续等待，清空后推进同一轮任务。
                 if self.pending_verify:
                     return None
         if self.task_step >= len(script):
@@ -2056,16 +1716,7 @@ class CommunityStateMachine:
         if step.kind == "tap_like":
             found = pages.locate_card_like(screen, self.templates)
             if found is None:
-                # 这一屏**找不到**一颗还没点过的 👍（没卡片 / 卡片全点过了）。
-                # ⇒ 往下滑一屏再看（用户拍板的 C 方案原话：「找不到就继续下滑」）。
-                #
-                # ⚠️ 这里的 ``None`` 是「没找到」，**绝不能**当成「随便点一个」：
-                # 那颗 👍 是开关，点错一颗会把别人的赞取消掉。所以只有两条出路 ——
-                # 再滑一屏，或者滑满上限作废本遍回对账。
-                #
-                # ⚠️ 2026-10-09：账本按**执行了**记（``_register_swipe_emission``）——
-                # 主循环对同名动作有重试节流，按帧记的话上限几秒就烧穿，
-                # 实际却一屏都没滑（与 ``feed_scroll_back_for_exchange`` 同病）。
+                # 动态寻找未点赞控件；没有候选时有界滑动或结束当前尝试。
                 counted = self._register_swipe_emission(
                     "task_like_reswipe", pages.feed_band_tops(screen)
                 )
@@ -2107,18 +1758,7 @@ class CommunityStateMachine:
             self.like_point = found
             located = found
         elif step.kind == "tap_post":
-            # 点开一篇帖子：落点**现找**一段「通栏正文段落」。
-            #
-            # ⚠️ 2026-10-18 之前这里是「白底 + 有字 + 不是图片」，**作者名行也满足**
-            # ⇒ 点下去打开的是作者账号主页（一个没登记过的页面）⇒ 认不出 ⇒ 卡死 150 秒。
-            # 现在必须**同时通栏**（``pages.FEED_TAP_SPAN_MIN``）：实测只有正文段落通栏，
-            # 作者名 / 标题 / 标签都只有一小条。判据见 ``page.feed_tap_band_is_post_body``。
-            #
-            # ⚠️ 找不到就**收手**（本遍作废回「我的任务」），**绝不退回盲坐标**：
-            # 盲坐标正是 2026-10-08 两次实跑点到帖子图片、图片被放大成查看器、
-            # 整条路线卡死收场的原因（见 ``FEED_FIRST_POST`` 那段）。
-            # 这里没有「再滑一屏再找」的补偿：信息流往下滑只会换一批卡，
-            # 一屏里连一段通栏正文都没有说明**页本身不对**，再滑只是白花时间。
+            # 定位全宽正文区域；无候选时结束当前尝试，不使用盲点坐标。
             found = pages.locate_feed_post_tap(screen, FEED_FIRST_POST)
             if found is None:
                 return self._return_to_tasks(
@@ -2151,12 +1791,7 @@ class CommunityStateMachine:
             point=located,
         )
         if step.verify:
-            # 记下「等什么」，下一帧先核对再推进 —— 声明归声明，结果要真读到。
-            #
-            # ⚠️ 这一段**必须在 ``tap_like`` 那条路也走到**。它原先只挂在通用尾巴上，
-            # 而点赞分支是**提前 return** 的 ⇒ ``pending_verify`` 一直是空的、
-            # 「那颗 👍 变绿了没有」这道验收**一次都没跑过**（2026-10-07 写这一版时
-            # 被 ``test_like_step_clicks_the_point_it_just_located`` 当场抓住）。
+        # 页内动作登记待验证状态，后续根据页面证据推进。
             self.pending_verify = step.verify
             self._verify_frames = 0
         return action
@@ -2230,10 +1865,7 @@ class CommunityStateMachine:
             self.pending_verify = ""
             self._verify_frames = 0
             self.last_reason = f"任务「{label}」：已看到「{step.evidence}」，这一步做成了"
-            # ⚠️ **不要在这里回「我的任务」**（2026-10-07 真机实跑抓到的 P0）：
-            # 本轮是把 ``TASK_ROUND_TIMES`` 次拼起来的，验收通过只说明**这一步**做成了。
-            # 这里回 ``None``，让 ``_drive_task`` 接着推本轮的下一步；脚本真走完了，
-            # 那里自会用 ``task_step >= len(script)`` 回对账。
+            # 单步验证通过后继续当前任务轮次，不提前返回任务页。
             return None
         self._verify_frames += 1
         if self._verify_frames >= _VERIFY_FRAME_LIMIT:
@@ -2273,30 +1905,10 @@ class CommunityStateMachine:
         return True
 
     def _register_swipe_emission(self, name: str, tops: list[int]) -> bool:
-        """发出滑动手势前对账：这一滑**要不要在「已滑 N 屏」的账本上记一笔**。
+        """根据页面结构变化更新滑动账本。
 
-        ⚠️ 只在「上一滑**真的执行了**」时才准记 —— 主循环对**同名动作**有重试节流
-        （默认 45 秒内只执行一次），节流窗口里状态机**每一帧**都会重新想滑；
-        按帧记账的话，上限几秒就烧穿，实际却一屏都没滑。2026-10-09 13:04 实跑：
-        日志里只有 **1** 次「执行滑动」，却报了「往回滚了 3 屏」。
-
-        「真的执行了」的证据是**页面结构动了**：正文带位置表
-        （``pages.feed_band_tops``，与生产点帖判据同一套实现）变了。
-        滚 800px 会整体换一批正文带；头像/动图那种局部动画不会。
-
-        返回 ``True`` = 记账；``False`` = 上一滑还没生效，只重发、不记账。
-        连 ``SWIPE_UNEXECUTED_FRAME_LIMIT`` 帧都没看到页面动 ⇒ 如实报错
-        （是「手势没被执行/页面锁滚动」，**不是**「滚了几屏没找到」—— 两回事）。
-
-        ⚠️⚠️ **它碰的三个字段必须留在 ``_snapshot`` / ``_restore`` 里**（2026-10-10，
-        上线一小时就被真机抓到）：主循环**每帧先 ``preview`` 再真跑 ``next_action``，
-        两次喂的是同一帧画面**（``transactional_runner_base.run``）。preview 会把基线
-        设成本帧、再回滚 —— 只要账本**没被回滚**，真跑那次就是拿「刚刚试算时写下的
-        基线」跟「同一帧」比，**恒等 ⇒ 恒判「页面没动」**。症状极具误导性：
-        日志里全是「上一滑还没执行」和「仍在等第 0 屏生效」，
-        而实际上页面滚得好好的（同一段日志里点赞点坐标一直在变、也拿回过四宫格）。
-        ⇒ 凡是「跨帧对比」的账本，进了 ``next_action`` 就必须进快照；
-        护栏见 ``tests/test_community.py`` 的 ``PreviewKeepsSwipeLedgerTests``。
+        首次记账同时建立基线；后续正文带变化才推进计数，未变化则累计等待帧。
+        预览与实际决策共用同一帧，跨帧账本必须由快照机制完整恢复。
         """
         if self._pending_swipe_name != name or self._pending_swipe_tops is None:
             # 第一滑（或上一个手势已被别的动作打断）⇒ 记账并立基线。
@@ -2325,37 +1937,9 @@ class CommunityStateMachine:
         return False
 
     def _return_to_tasks(self, screen: np.ndarray, page, reason: str) -> CommunityAction:
-        """从任意一页把路线带回「我的任务」。
+        """通过兑换入口返回任务页。
 
-        路径是**信息流 → 兑换中心 →「获取积分卡」→ 我的任务**。⚠️ 底栏那个「我的」
-        不是我的任务，是社区个人主页（2026-10-07 实测：点过去得到一张认不出的页面）。
-
-        ⚠️ **2026-10-07 真机实跑加的一道闸门**：``FEED_ICON_EXCHANGE`` 那个点击点
-        只在**未滚动的信息流**上成立。而任务做完时信息流多半已经滑过好几屏
-        （点赞要下滑找 👍、浏览要点开帖子）⇒ 四宫格早滚出视野，那个坐标底下已经是
-        **帖子里的图片**：点下去打开了图片查看器、画面认不出、整条路线卡到超时
-        （20:39 实跑现场帧 ``..._timeout_feed.png`` 就是那张「平衡性调整公告」大图）。
-
-        所以先问一句 ``pages.feed_exchange_icon_visible``：看不见就**往回滚**再问一次；
-        真滚满 ``FEED_ICON_RESWIPE_LIMIT`` 次、或者**画面连着几次纹丝不动**（滚到顶了）
-        还看不见，就报错收手 —— **绝不蒙着点**（那一按的代价是不可逆的：
-        图片查看器一旦打开就卡死）。
-
-        ⚠️ **2026-10-09**：「滚了几屏」的账本改按**执行了**记（``_register_swipe_emission``）。
-        旧写法按帧记，主循环节流窗口里几秒就烧穿 —— 实跑只滑 1 屏就报「滚了 3 屏」。
-
-        ⚠️⚠️ **2026-10-10 收口（用户拍板「滚到顶为止」）**：一天之内这里修了两处，
-        别把它们当成一回事 ——
-
-        ① **账本被自己污染**：``_pending_swipe_*`` 没进 ``_snapshot`` ⇒ 主循环
-           「先试算再真跑、两次同一帧」让真跑**恒判「画面没动」** ⇒ 计数永远是 0
-           ⇒ 下面那两条闸门**根本没生效过**（症状：日志满屏「上一滑还没执行」，
-           而画面明明在滚）。修法与护栏见 ``_snapshot``。
-        ② **闸门即使生效也不够宽**：一次滚 800px、上限 3 ⇒ 最多退 2400px，
-           而实跑里任务段往下滚过 6 屏（≈4800px）。⇒ 行程加大到 ~1390px、
-           上限提到 4（与主循环的 4 次对齐，别让它先炸）；
-           并且**不再只靠次数**：加了「滚不动了」这条判据
-           （``FEED_ICON_STUCK_FRAMES``）—— 到顶的页面再往下拖就是不动。
+        依据入口可见性决定点击或有界回滑；达到预算或停滞条件时结束尝试。
         """
         if page.name == "feed_home":
             if not pages.feed_exchange_icon_visible(screen, self.templates):
@@ -2371,17 +1955,7 @@ class CommunityStateMachine:
                     self.feed_icon_reswipes += 1
                     note = f"（第 {self.feed_icon_reswipes}/{FEED_ICON_RESWIPE_LIMIT} 次）"
                 else:
-                    # 走到这里 = 上一次滑动**没有让画面动**（真跑那一遍；
-                    # 试算造成的假「没动」已在 2026-10-10 由 ``_snapshot`` 修掉）。
-                    #
-                    # ⚠️ 必须把「滚到顶了」和「手势根本没执行」分开（两者画面都不动，
-                    # 但一个是正常到底、一个是通道/节流故障）：
-                    #   * ``feed_icon_reswipes >= 2`` = **画面确实滚动过**
-                    #     （第 1 笔是立基线、不算「动过」，所以 2 才是「至少动过一次」）
-                    #     ⇒ 手势是好的，现在不动只能是**到底了**；
-                    #   * 一直只停在 1 ⇒ 从头到尾没动过 ⇒ 不在这里报，
-                    #     交给 ``_register_swipe_emission`` 的 30 帧上限如实报
-                    #     「滑动手势一直没被执行」。
+                # 区分已有结构变化后的停滞与始终没有变化，分别使用对应等待预算。
                     if (
                         self.feed_icon_reswipes >= 2
                         and self._pending_swipe_streak >= FEED_ICON_STUCK_FRAMES
@@ -2523,12 +2097,7 @@ class CommunityStateMachine:
         )
 
     def _on_signin_done(self, screen: np.ndarray, page) -> CommunityAction:
-        """「签到成功！」弹窗：点绿「关闭」收起。
-
-        ⚠️ 这一步**必须有**：弹窗是**模态**的，不关掉的话后面点的每一处都被它吃掉。
-        2026-10-07 实测：弹窗帧被判成 ``feed_home``（判据缺这一层）⇒ 路线照常去点底栏，
-        两下点击全部无反应，而日志里看不出为什么。
-        """
+        """关闭签到成功弹窗，后续重新识别页面。"""
         self.state = CommunityState.SIGNIN_DONE
         # 弹窗出现就是「签到成功」这个事实本身 —— 无论入口是信息流图标还是
         # 我的任务签到格，都该把进度记下来。
@@ -2641,14 +2210,7 @@ class RedeemBudgetExhausted(ResourceExhausted):
 
 # ── 实跑许可 ──────────────────────────────────────────────────────────────────
 
-#: 竖屏段要用的真机数据是否已经采齐。没齐就**不许实跑**（干跑照常）。
-#
-# ⚠️ 它由 ``modes._preflight_community`` 在**调用时**读（不是 import 期绑一份名字）——
-# 项目里同形的刷书签闸门踩过这个坑：import 期绑名字之后测试 patch 不动，
-# 闸门会悄悄退化成空转。
-#: 2026-10-07 真机采齐：签到两态（彩色/灰）、签到入口与弹窗关闭、三条任务的
-#: 执行脚本与脚本要用的坐标、「去完成」落点、帖子详情与分享面板的处理。
-#: 因此翻成 ``True`` —— 实跑闸门放行，改由状态机自己的判据把关。
+#: 预检放行标记，由 modes._preflight_community 调用时读取；不代替运行时判据。
 LIVE_RUN_READY = True
 
 #: 还**只**有单次样本、没被第二天真机复验过的地方。闸门放行之后它只当注释用；
@@ -2700,11 +2262,7 @@ class ChannelSwitch:
     PORTRAIT = "portrait"
     PENDING_PORTRAIT = "pending_portrait"
     PENDING_LANDSCAPE = "pending_landscape"
-    #: 下一步方向**不确定**：按返回键退出兑换中心时，可能退回信息流（竖屏），
-    #: 也可能直接关掉社区（横屏）。这一档不猜，下一帧按真实方向锁定。
-    #: ⚠️ 没有它就会白等：返回键已经转回横屏，开关却还在 PENDING_PORTRAIT，
-    #: ``wait_for_portrait`` 会干等 20 秒然后判「社区未真正打开」
-    #: （2026-11-24 00:02 实跑就是这个形状）。
+            # PENDING_EITHER 根据实际方向决定返回后的通道。
     PENDING_EITHER = "pending_either"
 
     def __init__(
@@ -2732,28 +2290,9 @@ class ChannelSwitch:
         self.state = self.PENDING_EITHER
 
     def use_portrait(self) -> bool:
-        """本帧该走竖屏通道吗（换向中会问一次窗口方向）。
+        """根据通道状态及实际设备方向决定竖屏采集路径。
 
-        ## ⚠️⚠️ 已锁定的状态也必须**核对真实方向**（2026-10-07 修，用户点 2 的真根）
-
-        这个开关的设计是「只在换向的那几秒里问窗口方向，之后锁定、一帧都不再问」
-        （省掉每帧一次 ``GetClientRect``）。**但它只被两个时机更新**：
-        点完「游戏社区」拨成 ``PENDING_PORTRAIT``、点完「退出社区」拨成
-        ``PENDING_LANDSCAPE``。于是会出现一个要命的错位：
-
-        **开关说「横屏」，而窗口真的已经是竖屏** —— 实测就是这么撞上的：
-        ``switch.state=landscape`` 而 ``is_portrait()=True``，
-        于是 ``capture`` 走横屏那一套，横屏模板撞上竖屏画面 ⇒
-        ``RuntimeError: LDPlayer render size changed: 1023x1820; expected 1920x1080``
-        ⇒ 异常冒到主循环 ⇒ **失败收尾把刚打开的社区关掉**
-        （用户原话：「进入社区之后又会退回来」）。
-
-        错位是怎么来的：收尾那一段会把开关拨成「等横屏」，可**人还在竖屏里**；
-        下一轮取图就按「横屏」去拿，直接崩。**记录与现实不一致，而代码从不核对。**
-
-        ⇒ 所以 ``LANDSCAPE`` 这一支也问一次窗口方向，**不一致就纠正并记一笔**。
-        代价是每帧一次 ``GetClientRect``（微秒级，比一次 ``screencap`` 便宜几个数量级），
-        换来的是「开关永远不会把人带进错误的通道」。
+        PORTRAIT 沿用当前通道，LANDSCAPE 探测方向并纠正，待定状态以实际方向消歧。
         """
         if self.state == self.PORTRAIT:
             return True
@@ -2833,47 +2372,14 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
     switch = ChannelSwitch(portrait, log=runtime.log)
 
     def _fallback_to_landscape(reason: str) -> np.ndarray:
-        """竖屏取图失败后的退路 —— 但**先确认窗口真的已经是横屏**。
-
-        ## ⚠️⚠️ 为什么必须先问方向（2026-10-07 修，用户点 2 的另一半）
-
-        旧代码在 ``portrait.capture()`` 抛错后**无条件**退回横屏，理由写在注释里是
-        「此刻窗口多半仍是横屏，横屏取图安全」。实跑打脸了这个假设：
-
-        -12:45:02 点「游戏社区」→ 12:45:05 就「收尾=人还在社区竖屏页面里」。
-
-        也就是说那一刻窗口**已经是竖屏**（``is_portrait()`` 为真，所以收尾才说要
-        退出社区）。此时 ``landscape_capture()`` 会撞上
-        ``RuntimeError: render size changed``（横屏模板基准1920x1080 vs 竖屏画面），
-        异常一路冒到主循环 → **失败收尾把刚打开的社区又关掉** ——
-        正是用户说的「进入社区之后又会退回来」。
-
-        代价还不止崩这一下：``demote_to_landscape()`` 把通道改回横屏，
-        而窗口真的是竖屏 ⇒ 后面每一帧都在拿竖屏画面撞横屏模板。
-
-        ⇒ 所以退路改成**先问方向**（``is_portrait()`` 只是一次 ``GetClientRect``，
-        微秒级，不值得为省它冒崩整条路线的风险）：
-
-        - **窗口已是竖屏** ⇒ 说明社区**真的打开了**，只是画面还没稳定。
-          此时**不能**退回横屏（会把刚打开的社区关掉），应当**留在竖屏**继续等 ——
-          也就是把这一帧的失败交回上层，让它按「转场中、只等不判失败」处理。
-        - **窗口确实还是横屏** ⇒ 老逻辑成立，退回横屏让状态机再点一次入口。
-        """
+        """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
         if portrait.is_portrait():
             runtime.log(
                 f"竖屏通道 方向=已是竖屏 处理=不退回横屏、留在竖屏继续等 "
                 f"原因={reason} 后果=退回横屏会拿竖屏画面撞横屏模板、"
                 f"并触发失败收尾把社区关掉"
             )
-            # 仍按竖屏再取一帧：多数情况下这一帧画幅已经跟上了（``core/portrait.py``
-            # 内部已有有界等待，这里是最后一道）。
-            #
-            # ⚠️ 2026-10-07 补：这一下**救得回来一部分**，但不能指望它 ——
-            # 它再失败时抛出的异常在这一层**没人兜**（发生在 except 块里，
-            # 不会被同一个 try 接住），会一路冒到主循环取图那一行（在 try 之外）
-            # ⇒ 整条路线秒失败、把刚打开的社区关掉（一天 8 次，连诊断帧都没有）。
-            # 所以兜底放在 ``CommunityRunner._capture_frame``：那里按
-            # 「转场中、只等」有界重试，等满才允许失败，且期间会说清在等什么。
+                # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
             return portrait.capture()
         switch.demote_to_landscape()
         runtime.log(
@@ -2887,15 +2393,7 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
         try:
             return portrait.capture()
         except OrientationError as error:
-            # 等满 20 秒还没转过去（``wait_for_portrait`` 超时）**或**转过去了但
-            # 截图尺寸还不是 1080x1920（转屏动画中间帧）⇒ 这两种都可能是
-            # 「社区还没真正打开」。到底是哪种，由 ``_fallback_to_landscape``
-            # **问窗口方向**来分辨，不再假设。
-            #
-            # ⚠️ 2026-10-07 修：原先 ``portrait.capture()`` 在「尺寸不对」时抛的是
-            # **裸 ``RuntimeError``**，漏过这个 ``except`` 一路冒到主循环 ——
-            # 实跑表现为「点完 2 秒就崩」，而方向其实已经变了。现在
-            # ``core/portrait.py`` 把那一支也改成抛 ``OrientationError``。
+            # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
             return _fallback_to_landscape(str(error))
         except RuntimeError as error:
             # ⚠️ **兜底的兜底**（2026-10-07 加，见 ``tests/test_community.py``
@@ -2972,9 +2470,7 @@ class CommunityRunner(ModeRunnerBase):
         # 转屏实测 3 秒内完成；给 60 秒是因为竖屏通道自己会先等满 20 秒
         # （等不到就退回横屏重试一次），这一档要罩得住那几轮。
         CommunityState.ENTERING: 120,
-        # ⚠️ 这一档要罩住「点完签到、等签到弹窗出来」那段 —— 2026-10-07 实测最慢
-        # 74 秒才出（点后 3 秒 / 9 秒看都还是原样，画面一直不动）。
-        # 给 60 秒的话，一次正常的慢签到就会被判成「画面无动作超时」。
+        # 签到响应曾观测到 74 秒等待，不能以短暂无变化判定失败。
         CommunityState.FEED: 150,
         CommunityState.POST_DETAIL: 45,
         CommunityState.SHARE_SHEET: 45,
@@ -3039,12 +2535,7 @@ class CommunityRunner(ModeRunnerBase):
         }
     )
     _QUICK_RETRY_SECONDS = 8.0
-    # ⚠️ 2026-10-09：滑动手势（`task_like_reswipe` / `feed_scroll_back_for_exchange`）
-    # 的重试窗口给 **3 秒**。默认 45 秒是给「换页点击」定的；手势的效果**下一帧**
-    # 就看得见（页面滚没滚），45 秒纯是把「滚回去找入口」拖成一分钟一屏 ——
-    # 2026-10-09 13:04 实跑里 3 屏预算只来得及执行 1 屏，就是被它卡住的。
-    # 「账记得诚实」由状态机的「页面动了才算数」（``_register_swipe_emission``）保证，
-    # 不靠这个窗口；这里只管节奏。3 秒 ≥ 两帧竖屏采集的间隔，不会连着帧连滑。
+        # 滑动重试窗口为 3 秒；与页面结构变化账本分别约束。
     _SWIPE_RETRY_SECONDS = 3.0
     _SWIPE_ACTIONS = frozenset({"task_like_reswipe", "feed_scroll_back_for_exchange"})
     #: 盖住整屏、**可能出现在任何一步之后**的浮层页。
@@ -3146,25 +2637,9 @@ class CommunityRunner(ModeRunnerBase):
                 self._leave_portrait_if_needed()
 
     def _enter_community_immediately(self) -> None:
-        """导航刚验收完，**立刻**点一次社区入口，省掉主循环那两帧稳定确认的等待。
+        """导航后尝试提前点击社区入口以缩短等待。
 
-        ## ⚠️ 2026-11-24 订正：原有的「必须抢点」依据全部作废
-
-        旧注释写的是「探针 1 秒内点落信息流、主循环 5 秒后点落兑换中心，十次对比全部如此」，
-        并据此断言「入口直达兑换中心时没有任何可靠出路」。这些都是**取图坏掉造成的假象**：
-        竖屏通道当时每帧都读到 2026-11-21 15:23 的旧截图（见 ``core/portrait.py::_screencap``），
-        探针走的是另一条取图路径、看到的是真画面，生产链路看的是旧图 —— 两边差在取图，
-        不在点击时机，也不在点击通道。取图修好后，同一次实跑从正常节奏进入社区，
-        落的就是信息流，整套流程一次跑通（08:09–08:14）。
-
-        ⇒ 这里保留「早一点点」只是为了少等几秒，**不再声称它会改变入口落点**。
-        落点由网页决定；无论落在哪个已知页，状态机都能接上（见 ``_COMMUNITY_ENTRY_PAGES``）。
-
-        ## 边界
-
-        - 只在「横屏 + 还没进社区」时动手；干跑不碰；
-        - 点完只等 3 秒，**不验收**：成功了后面状态机判页接上，失败了大不了状态机再点一次；
-        - 整个过程包在 try 里：这是加速，不是必经步骤，出错绝不挡主流程。
+        不保证落点；后续由状态机确认页面。干跑跳过，异常不阻断正常入口流程。
         """
         if self.runtime.dry_run:
             return
@@ -3182,13 +2657,7 @@ class CommunityRunner(ModeRunnerBase):
             f"模式={self._MODE_LABEL} 入口=导航已验收，提前点一次「游戏社区」（只为省几秒，不改变落点）"
         )
         try:
-            # ⚠️ 这里**绕开方向开关**，直接用横屏窗口点：``runtime.click`` 会先过
-            # ``ChannelSwitch.use_portrait()``，而它在这一刻还要再问一次窗口方向。
-            # 入口这一步只可能发生在横屏，直接用横屏窗口省一次方向探测。
-            #
-            # ⚠️ 2026-11-24 订正：旧注释说「走通道落兑换中心、直连落信息流，十次对比」，
-            # 那是取图读旧文件造成的假象（见本方法 docstring），**不是点击通道的差别**。
-            # 现在两种点击通道都不影响入口落点，选直连只因为这里少一次查询。
+            # 横屏直连窗口时可省去一次方向探测；不据此推断入口落点。
             window = self._landscape_window()
             clicker = getattr(window, "click", None)
             if callable(clicker):
@@ -3204,13 +2673,7 @@ class CommunityRunner(ModeRunnerBase):
         self.sleep(3.0)
 
     def _collapse_status_bar(self) -> None:
-        """进社区前收起已拉下的通知面板 —— 它会盖住页面顶部标题，把判页变成 unknown。
-
-        ⚠️ 作用**有边界**：只收「已经拉下来/被点开」的通知面板，对刚弹出的
-        heads-up 横幅无效。那一档的规避办法是「别在失败通知刚到的几秒内立刻重跑」。
-        实测 2026-11-23：一次失败通知的横幅压在「我的任务」标题上，判页直接 unknown。
-        成本只有一次 shell 调用，失败也绝不打断主流程。
-        """
+        """尝试关闭通知面板，不用于处理 heads-up 通知。"""
         window = self._landscape_window()
         client = getattr(window, "adb_client", None)
         if client is None:
@@ -3240,9 +2703,7 @@ class CommunityRunner(ModeRunnerBase):
             )
         portrait = self._portrait or PortraitChannel(window=window)
         self._portrait = portrait
-        # ⚠️ 竖屏通道自己的诊断日志（等转屏、画幅没跟上）必须接到运行日志上。
-        # 不接的后果：入口段失败时日志**一片空白**——它到底在等什么、等了多久，
-        # 一行都看不到，2026-10-07 一天 8 次「点完入口 2 秒就收尾」就是这么查不出原因的。
+        # 竖屏采集诊断接入运行日志。
         portrait.set_event_sink(self.runtime.log)
         self._switch = attach_dual_channel(self.runtime, portrait)
         self.runtime.log(
@@ -3252,17 +2713,7 @@ class CommunityRunner(ModeRunnerBase):
         )
 
     def _landscape_window(self) -> Any:
-        """横屏那条通道用的窗口对象（取不到返回 None）。
-
-        ⚠️⚠️ 2026-11-24 修：**先问竖屏通道手里的窗口**。
-        原先只从 ``runtime._capture.__self__`` 上取，而 ``attach_dual_channel``
-        把 ``_capture`` 换成了一个闭包函数 —— 函数没有 ``__self__`` ⇒ 这里**恒返回 None**
-        ⇒ 依赖它的两处全部退化成「另建一个新窗口对象」：
-        ``PortraitChannel(window=None)``（多一次设备发现）与入口抢点（拿不到窗口，
-        只能退回通道点击）。这个 bug 本身是真的，但与入口落点无关 —— 旧注释把它当成
-        「探针落信息流、生产落兑换中心」那 10 次对比的最后一个差异，那批对比其实是
-        竖屏取图读旧文件造成的假象（见 ``core/portrait.py::_screencap``）。
-        """
+        """优先获取竖屏通道窗口，其次获取运行采集函数所属窗口。"""
         portrait = getattr(self, "_portrait", None)
         if portrait is not None:
             window = getattr(portrait, "_window", None)
@@ -3288,24 +2739,7 @@ class CommunityRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _perform_action(self, action: Any) -> None:
-        """按 ``action`` 的三面旗子分派：**返回键 / 滑动 / 点击**。
-
-        ⚠️ 为什么必须覆写：主循环（``runner_base``）只会 ``runtime.click``，而社区
-        那两条脚本里的「往下滑一次」是**状态机产出的动作**、没法像商店刷新那样
-        自己绕开主循环去调 ``swipe``。不换发的话，滑动会变成「在起点点一下」——
-        点在信息流中部会**点开一张帖子**，于是下一步要求的页对不上、本遍作废，
-        一天三次机会就这么白烧掉（2026-10-07 实测）。
-
-        ## 三条路各治什么
-
-        - ``press_back`` —— **图片查看器**。那一屏上下两条全黑带占 83%、中间只有一张
-          帖子里的图、**连返回箭头都没有**，能消掉它的只有系统返回键。不换发的话
-          会去点 ``point``（图片正中），运气好顺手关掉、运气不好**再放大一层**，
-          而这一屏的判据已经命中 ⇒ 状态机会一直等一个不会发生的变化。
-          判定**放在最前**：``swipe_end`` 与 ``point`` 都不该在这次里生效。
-        - ``swipe_end`` —— 信息流里上下滑。
-        - 其余 —— 照旧点击（``super()._perform_action``）。
-        """
+        """依次处理返回键、滑动及父类点击路径，保持各自执行条件。"""
         if action.name == "confirm_redeem":
             if self._receipt_started is not None:
                 self._stop_on_receipt_unclear(
@@ -3368,13 +2802,7 @@ class CommunityRunner(ModeRunnerBase):
         self.runtime.log(f"模式={self._MODE_LABEL} 兑换失败现场={path}")
 
     def _capture_frame(self) -> np.ndarray:
-        """取一帧；**读过回执之前取图超时**按「回执未明」停机，其余照原样。
-
-        ⚠️ 2026-11-26：``subprocess.TimeoutExpired`` 是 ``SubprocessError``、
-        **不是** ``RuntimeError``，所以它不会进主循环的「页面超时」分支，
-        而会直接冒到 ``main`` 的通用异常收尾 ⇒ **回大厅**。确认兑换已经发出去时
-        这么干等于抹掉对账现场（与竞技场 2026-11-25 那次同形）。
-        """
+        """采集画面；待兑换回执期间截图超时按回执未明处理，保留对账现场。"""
         try:
             return self._capture_with_rotation_wait()
         except subprocess.TimeoutExpired as error:
@@ -3385,23 +2813,7 @@ class CommunityRunner(ModeRunnerBase):
             )
 
     def _capture_with_rotation_wait(self) -> np.ndarray:
-        """取一帧；**换向那一两秒里取不到图属于转场中，不是失败**。
-
-        ## 为什么这一条社区路线必须自己兜
-
-        主循环取图那一行在 ``try`` 之外 ⇒ 取图一旦抛异常，整条路线**立刻**失败收尾，
-        而那时社区**其实已经打开了** ⇒ 收尾把刚打开的社区又关掉，且一张诊断帧都留不下。
-        2026-10-07 一天 8 次都是这个形状（点完入口 2~3 秒就「收尾=人还在社区竖屏页面里」）。
-
-        转屏是**分两步**的：先转窗口、再由安卓 ``rotation`` 生效。中间那一瞬
-        ``screencap`` 拿到的还是旧尺寸 ⇒ 竖屏通道报错。按转场契约
-        「来源已离开、目标未稳定 ⇒ **只等待**，禁止重复旧动作」—— 这里就该等。
-
-        ⚠️ **有界**：等满 ``_CAPTURE_SETTLE_SECONDS`` 仍不成，说明社区确实没打开，
-        那时才允许失败（日志会把「在等什么、等了多久」写清楚）。
-        ⚠️ **只兜方向类异常**：``ManualStop`` / 截图命令真失败都不是 OrientationError，
-        不会被这里吞掉。
-        """
+        """方向切换期间有界重试 OrientationError，不以暂时画布异常判断业务失败。"""
         # 正式入口的全局弹窗守卫可能发出点击。兑换对账期间只读取画面。
         capture = (
             self.runtime.capture_unguarded if self._receipt_started is not None
@@ -3438,17 +2850,7 @@ class CommunityRunner(ModeRunnerBase):
                 reason = str(error)
 
     def _after_action_click(self, action: Any) -> None:
-        """点完「进/出社区」之后把通道方向预期拨过去。
-
-        为什么必须在这里拨：这几下点击是**唯一**会改变屏幕方向的动作，而方向一变，
-        取图/点击的坐标系就整个换了（横屏 1982x1132 vs 竖屏 1080x1920）。
-        拨晚了会拿错坐标系点一下，拨早了会在转屏动画中途取图。
-
-        ⚠️ 2026-10-09 补 ``leave_exchange``：兑换中心右上角那颗 ✕ 真机实测**关的是
-        整个社区**（点完 3 秒内窗口就回 1920x1080）。漏了它，通道记录会一直停在
-        竖屏 —— 19:58 那次实跑就是这么白等 20 秒「等待切换为竖屏」的：
-        窗口明明已经横屏，代码却拿竖屏链路去取图。
-        """
+        """根据已执行的入口或退出动作更新通道方向预期。"""
         name = getattr(action, "name", "")
         if self._switch is None:
             return
@@ -3458,8 +2860,7 @@ class CommunityRunner(ModeRunnerBase):
             "close_community",
             "logout_community",
             "leave_exchange",
-            # 2026-11-23：我的任务收工改成点 ✕ 一步关社区（不再点 `<` 退兑换中心），
-            # 所以它现在也会转回横屏，必须拨通道预期。
+            # 任务页关闭动作预期切回横屏。
             "leave_tasks",
         ):
             self._switch.expect("landscape")
@@ -3467,40 +2868,10 @@ class CommunityRunner(ModeRunnerBase):
     def _transition_completed(
         self, previous_action: Any, current_action: Any, confirmed_page: str
     ) -> bool:
-        """把**盖住整屏的全局浮层**当成一个**转场终止**处理（2026-10-07 立，10-08 扩）。
+        """处理转场验收及特殊覆盖层。
 
-        ## 为什么必须在这里动手
-
-        主循环对「已经发出、还没验收的换页动作」有一条规矩：``confirmed_page``
-        **既不是来源页也不是目标页**时，就把状态机这一帧给出的**新动作丢掉**
-        （``runner_base`` 里 `elif last_transition_action is not None` 那一段，
-        注释写的是「有目标契约的动作遇到短暂未知帧时保留同一重试账本」）。
-
-        平时它是对的（转场动画中途认出的杂乱页面不该当真），但这几层浮层出现时它是错的：
-        等着的那个目标**永远不会到**，而被丢掉的正是唯一能收场的动作。
-
-        ## 两次实跑各自留下的证据
-
-        ① **``network_error``（2026-10-07 20:31）**：点完 ``goto_tasks_via_exchange``
-        网页就死了，状态机连记 3 次「网络异常」，日志里**一条
-        ``执行点击 动作=logout_community`` 都没有** —— 补救动作全被丢掉，最后只能干等到
-        状态超时（现场帧 ``20261007_203326_943958_timeout_web_entry.png``）。
-        改成下拉刷新之后同样如此：不在这里放行，刷新动作一样发不出去。
-
-        ② **``image_viewer``（2026-10-08 18:58 / 19:10）**：任务「浏览帖子」那一指点在
-        帖子的图片上 ⇒ 图被放大成全屏查看器 ⇒ 状态机认出来了、也给出了
-        ``dismiss_image_viewer``（按返回键），但那一下同样被丢掉 ⇒ 干等 150 秒
-        （``FEED`` 那档）⇒ 收尾时人还卡在查看器里，**连社区都关不掉**
-        （``RuntimeError: 画面宽高比与模板基准不一致``）。
-        日志形状：``结论待确认=UnrecognizedCommunityScreen`` 之后再无一条日志。
-
-        ⇒ 浮层一出现就宣布「这个转场到此为止」，把账清掉
-        （基类那一支会顺手 ``last_transition_action = None``），让收场动作真的发得出去。
-        代价是日志里会多一行 `完成=<动作> 目标页面=<浮层>` —— 那**不是**「本步做成了」，
-        所以 ``_transition_success_detail`` 补一句说明，别被它误导。
-
-        ⚠️ 名单在 ``_GLOBAL_OVERLAY_PAGES``。往里加人之前先确认那一页**真能推得动**
-        （``next_action`` 里有收场动作），否则只是把死锁从主循环搬到状态机里。
+        覆盖层或陌生页恢复可以结束旧转场账本，但不表示业务成功。
+        待兑换回执时终止旧确认动作的重放，继续等待回执。
         """
         if confirmed_page in self._GLOBAL_OVERLAY_PAGES:
             self.runtime.log(
@@ -3508,15 +2879,7 @@ class CommunityRunner(ModeRunnerBase):
                 f"原因=被「{confirmed_page}」这层盖住了落点，先收掉它再重来"
             )
             return True
-        # ⚠️⚠️ 2026-11-26：**「确认兑换」已发出、回执还没到 ⇒ 这个转场到此为止。**
-        #
-        # 不这么做的话，主循环会**自己**把 ``confirm_redeem`` 重发一遍 —— 它有一条规矩：
-        # 「``confirmed_page`` 仍等于来源页 ⇒ 把上一次那个动作原样再发一次」
-        # （``runner_base`` 里 `elif last_transition_action is not None` 那一段）。
-        # 订单确认页在回执到之前**本来就该停在原地**，于是这条规矩把「等结果」
-        # 变成「每 45 秒再点一次确认兑换」。状态机返回 None 拦不住它 —— 那一层
-        # 在上游，改写动作又会被结论门槛判成「绕过」。只能在这里宣布转场结束。
-        # 现场：17:03:48 与 17:04:20 两次 ``confirm_redeem``，商品直接到 2/2。
+            # 确认兑换已经提交后停止旧转场重放；等待业务回执。
         if (
             previous_action is not None
             and getattr(previous_action, "name", "") == "confirm_redeem"
@@ -3527,22 +2890,14 @@ class CommunityRunner(ModeRunnerBase):
                 "原因=这一笔已经提交，先等它的回执（不重发、不按返回）"
             )
             return True
-        # ⚠️ 2026-10-18：**陌生页也要在这里放行**。
-        # 场景：``task_browse_5``（点了「点开一篇帖子」，期望 post_detail）点歪进了作者主页
-        # ⇒ 判页 ``unknown`` ⇒ 状态机给出 ``stranger_back``。此时 ``confirmed_page``
-        # 既不是来源页也不是目标页，基类会把**这一下逃生动词直接丢掉** ——
-        # 正是 ``network_error`` / ``image_viewer`` 踩过的同一个坑（见本方法上面的两段）。
-        # 丢掉之后就是干等 150 秒。
+            # 陌生页恢复动作结束旧转场账本，以允许有界恢复。
         if getattr(current_action, "name", "") in STRANGER_ACTIONS:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 转场作废={previous_action.name} "
                 "原因=落点上是个认不出的陌生页，先按返回把它退掉再重来"
             )
             return True
-        # ⚠️ 2026-11-24：这里的 `escape_exchange_with_x/_back`「换动作」分支已删除。
-        # 那一套动作建立在「入口直达兑换中心时这一页点不动」上，而那是竖屏取图读旧文件
-        # 造成的假象（见 ``core/portrait.py::_screencap``）。现在落兑换中心就直接点
-        # 「获取积分卡」去我的任务，不存在"换下一级动作"这回事。
+        # 其他转场委托公共验收。
         return super()._transition_completed(
             previous_action, current_action, confirmed_page
         )
@@ -3566,28 +2921,11 @@ class CommunityRunner(ModeRunnerBase):
         return super()._transition_success_detail(previous_action, current_action)
 
     def _stable_next_action(self, screen: np.ndarray, stable: Any):
-        """基类流程 + 一条**等待心跳**。
-
-        ⚠️ 必须 ``super()`` 进去 —— 「结论门槛」接在基类里，绕过去等于
-        「一帧就能宣布收工 / 一帧认不出就去点屏幕中间」。
-
-        ⚠️ 为什么要有心跳：这条路线有两处**正常的长等待**（等转屏、等兑换结果），
-        不出手、不打分、不报警，日志会一直空到超时 —— 2026-10-04 那次就是这么
-        事后翻现场帧才知道卡在哪的。这里每 10 秒吐一行，带上「当前页面 + 为什么没出手」，
-        判据沉默 10 秒内就能看出来。
-        """
+        """复用公共稳定判定，并按当前等待原因输出心跳。"""
         result = super()._stable_next_action(screen, stable)
-        # ⚠️ 2026-11-26：确认兑换发出后，**先等这一笔的回执**。
-        # 放在 ``super()`` 之后是因为：结论门槛要先进基类（见 ``_stable_next_action_checked``），
-        # 在它之前抛的 ``PurchaseReceiptUnclear`` 会被包装成「结论门槛被绕过」，
-        # 真正的原因（这笔兑换要人工对账）就丢了。
+        # 先完成公共结论判定，再检查兑换回执。
         result = self._hold_until_receipt(screen, result)
-        # ⚠️ 2026-10-18：**恢复成功要有自己的一行日志**。
-        # 状态机是纯决策（不认识 Runtime），它只能把这件事写进 ``last_reason``，
-        # 而下一步的处理函数会立刻把 ``last_reason`` 覆盖成「任务第 N 步」之类的文案
-        # ⇒ "陌生页退出来了"这句话**永远进不了日志**。
-        # 于是走到这里由 Runner 取一次、记一次。
-        # ⚠️ ``getattr`` 是为了离线桩（有些用例拿一个只实现 ``next_action`` 的假机器跑收尾流程）。
+        # 独立记录一次恢复事件，不依赖 last_reason 的后续覆盖。
         taker = getattr(self.machine, "take_recovered_note", None)
         recovered = taker() if callable(taker) else ""
         if recovered:
@@ -3679,12 +3017,7 @@ class CommunityRunner(ModeRunnerBase):
         return result
 
     def _stop_on_receipt_unclear(self, screen: Optional[np.ndarray], waited: float) -> None:
-        """等满仍拿不到回执 ⇒ 记商品 + 最后可用画面，**原地停手**待人工对账。
-
-        ⚠️ 三个「不许」是用户 2026-11-26 点名的：不按返回、不重新开单、不回大厅。
-        所以先置 ``_hold_scene`` 再抛 —— ``run()`` 的 ``finally`` 与 ``_close_out``
-        都会读它，从而**一个字都不发给游戏**。
-        """
+        """回执或限购计数等待超时：保留现场及证据，不再输入或返回大厅。"""
         self._hold_scene = True
         page = getattr(self.machine, "last_page", None)
         last_page = getattr(page, "label", "") or getattr(page, "name", "") or "未知"
@@ -3738,33 +3071,9 @@ class CommunityRunner(ModeRunnerBase):
         ) from error
 
     def _close_out(self) -> None:
-        """收尾：先把社区页关掉、等模拟器转回横屏，再交给基类做「回首页」。
+        """普通收尾先退出社区、确认横屏，再委托公共回大厅流程。
 
-        ⚠️⚠️ **本路线的终点契约 = 大厅（首页）**（用户 2026-10-09 明确补充：
-        「这条路线它的终点有点特殊，它一定要回到首页，因为不然的话，它很多按键
-        都没有掉了」）⇒ **「退出社区」只是中途，不是终点**：社区（尤其 H5 网页
-        活动列表）上没有大厅那套按钮，停在那儿下一个任务接不上。
-
-        完整链路四棒，缺一棒都到不了终点：
-
-            状态机 DONE → 基类主循环 ``_close_out()`` → 本方法（退社区 + 等转回横屏）
-                        → ``super()._close_out()`` → ``_finish_home()``
-                        → ``home_return()`` → 大厅
-
-        最后一棒是**通用回家流程**（横屏通道）：从网页活动列表按两次 ESC
-        （``web_activity_list`` → ``activity_web_promo`` → 大厅）。2026-10-09 20:01
-        那次实跑日志就是这么到家的 —— 20:01:40 / 20:01:48 两次「按ESC 点击验收=生效」，
-        20:01:57「页面=大厅 状态=已确认」，紧接着「异常收尾=已回到首页」。
-
-        ⚠️ 为什么需要本方法：**异常路径**（缺数据 / 认不出 / 判据 blocked）也会走到
-        这里，而那时人可能还停在社区的竖屏页面里。基类的收尾要拿横屏通道去取图
-        （``return_home``），在竖屏下会直接抛「render size changed」——
-        于是「异常也回家」这条规矩在这条路线上**实际做不到**，模拟器还会被留在竖屏。
-
-        正常路径下本方法**只做中途那一棒**（状态机会在横屏那一帧才收工），
-        终点仍由 ``super()._close_out()`` 那一棒决定 —— 见上面那张链路图。
-
-        契约与基类一致：**绝不抛异常** —— 关不掉就记一笔，让基类那步照常失败并留下原因。
+        待对账现场不执行任何退出动作；普通收尾失败记录原因，不覆盖原运行结论。
         """
         if self._hold_scene:
             # 确认兑换已提交、回执未明 ⇒ 这一屏就是**对账现场**。

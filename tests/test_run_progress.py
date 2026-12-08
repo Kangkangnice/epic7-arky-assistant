@@ -216,7 +216,7 @@ def test_extract_run_result_without_a_summary_is_empty() -> None:
 
 
 def test_extract_run_result_tolerates_a_summary_without_details() -> None:
-    """旧版子进程 / 干跑异常时只有那一行汇总，界面回落成一行即可。"""
+    """只有汇总而无明细时，保留汇总并返回空明细。"""
     assert extract_run_result(["每日任务汇总：竞技场 ✓"]) == ("竞技场 ✓", ())
 
 

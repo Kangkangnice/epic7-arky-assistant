@@ -894,7 +894,7 @@ def test_world_boss_note_carries_the_stop_basis_when_nothing_was_fought():
     """零场战斗必须展示实际收工依据，供人工核对。"""
     runner = _note_runner("world_boss", completed_cycles=0, stop_basis="主页按钮读到 0/2")
     runner.battles_done = 0
-    assert runner.route_note() == "主页按钮读到 0/2，今日未出战"
+    assert runner.route_note() == "主页按钮读到 0/2，本轮未记录首领战结算"
 
 
 def test_knights_note_reports_the_request():

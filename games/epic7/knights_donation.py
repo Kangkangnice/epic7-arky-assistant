@@ -690,9 +690,8 @@ class KnightsDonationStateMachine:
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
-        """双端共用 OCR 读取同行持有量和需求；无法读取返回 None。
-
-        digit_glyphs 仅供回归，不参与主流程决策。
+        """双端共用 OCR 读取同行持有量与需求。
+        无法读取的字段为 None；digit_glyphs 仅供回归。
         """
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 

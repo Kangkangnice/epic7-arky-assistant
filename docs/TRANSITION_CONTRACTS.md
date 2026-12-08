@@ -409,7 +409,7 @@
 | `expedition` | 远征 | 事务型执行器，使用来源与目标页面。 |
 | `tower` | 月塔 | 事务型执行器，使用来源与目标页面。 |
 | `hero_synthesis` | 英雄合成 | 同构主循环，按声明确认目标页面或页内状态。 |
-| `story` | 主线 | 同构主循环，动作构造时必填来源和目标页面。 |
+| `story` | 主线 | 同构主循环，常用动作工厂要求来源和目标；未启用基类强制开关。 |
 | `story_star` | 主线补星 | 同构主循环，按声明确认目标页面或页内状态。 |
 | `side_story` | 支线故事 | 同构主循环，按声明确认目标页面或页内状态。 |
 | `world_boss` | 世界首领战 | 同构主循环，按声明确认目标页面或页内状态。 |
@@ -474,7 +474,7 @@
 
 ```python
 class NewRouteRunner(ModeRunnerBase):
-    _REQUIRE_TRANSITION_CONTRACT = True   # 默认 False，老路线行为不变
+    _REQUIRE_TRANSITION_CONTRACT = True   # 基类默认关闭，路线显式启用
 ```
 
 打开后，主循环在发出动作前逐个校验：缺 `source_page`，或 `target_pages` 与 `in_page_evidence`
@@ -486,26 +486,9 @@ class NewRouteRunner(ModeRunnerBase):
 刷书签用自己的 `_wait_stable`。⚠️ 名单里标着**已知欠债**的条目（`survivor` / `repeat`）
 是真缺判据，不是「用了别的机制」—— 写在那里是为了让缺口在明处。
 
-`hero_synthesis` 曾经也在这份欠债名单里，**2026-10-03 移出**：那 3 个缺契约的动作补齐后，
-它的每个动作都带 `source_page` ＋ `target_pages`。它一度留在豁免名单里，理由是
-「判据齐全、开关尚未打开」＋「页内证据字段名 `source_observation` 与机器认的
-`in_page_evidence` 还没对齐」——**性质不同**，不是欠债。
+英雄合成启用基类强制开关，同页材料变更通过共享字段 `in_page_evidence` 声明槽位数与材料行位置（`slots=N;rows=…`）。不能把当前页塞进目标页集合充作变化证据：页面身份没有改变时，这种声明无法验收实际动作结果。
 
-✅ **2026-10-04 已从豁免名单整条删除**（第五个打开机器强制的路线，继
-`knights_donation` / `world_boss` / `sanctuary` / `labyrinth_stone` 之后）：
-先做**字段名对齐**（`HeroAction.source_observation` 删除，改用基类 `RouteAction.in_page_evidence`，
-全文件 34 处 + 测试 33 处 + `runner_base` 2 处），再打开 `_REQUIRE_TRANSITION_CONTRACT = True`。
-
-⚠️ **为什么要先对齐字段名 —— 不对齐时开关「开着也管不到」那 12 个同页动作**：
-开关读的是基类的 `in_page_evidence`，而英雄合成当时用的是自造名 `source_observation`。
-名字不齐时，12 个 `material_change` 同页动作只能靠 `target_pages=("刻印加材料", "刻印SSS材料")`
-里**塞当前页**过检查 —— 形式合规，实质没用（本页永远在集合里，分不出「点了没生效」
-和「点了生效了」）。对齐后这 12 个动作**真的带上了** `in_page_evidence='slots=N;rows=…'`
-（槽位数 + 材料行位置，纯色块统计、不依赖任何判据模板）。
-
-这条给出一个通用检查动作：**打开某条路线的开关之前，先跑一遍那个检查函数，别只看字段填没填**
-——尤其要确认「路线自造的证据字段名」和「开关读的字段名」是不是同一个。`world_boss`
-打开时踩的是另一种同构坑（`WorldBossAction` 连 `in_page_evidence` 字段都不存在）。
+启用开关前须核对执行器读取的字段、各动作真实出口及页内证据，并运行对应契约回归。
 
 **两道关同时存在**：
 
@@ -514,13 +497,7 @@ class NewRouteRunner(ModeRunnerBase):
 | 加载期自查 | `modes._assert_transition_stance_declared()`，import 时执行 | **报错，程序起不来** |
 | 护栏测试 | `tests/test_transition_contracts.py::TransitionStanceTests` | 自查被人删掉时兜住 |
 
-⚠️ **开关只对继承 `ModeRunnerBase` 的路线有意义**。`shop_refresh` / `survivor` 是
-自带独立主循环的裸定义，那段校验它们**走不到**；`arena` / `expedition` 继承的是
-**另一族**基类 `TransactionalRunnerBase`（2026-09-26 起：远征先搬、竞技场随后），
-开关的读取点在 `ModeRunnerBase.run()` 里，对它俩一样无效。五者（两条裸定义 + 三条另一族基类：arena / expedition / tower）的共同点是「属性设了**没人读**」—— 既不拦也不报错。
-所以别看到「它的动作没有 `target_pages`」就推断「打开开关会抛错」，
-还要问一句「它的 runner 走得到那段代码吗」（2026-09-24 实测踩过这个坑，
-护栏测试里有一条专门钉住它）。
+**开关只由 `ModeRunnerBase` 主循环读取。** `shop_refresh` / `survivor` 使用独立主循环，`arena` / `expedition` / `tower` 使用 `TransactionalRunnerBase`；这些路线须按各自执行器的验收机制检查，不能仅凭设置同名属性认定已强制校验。
 
 `in_page_evidence` 目前是**声明性字段**：机器能校验“填了没有”，不能校验“填得对不对”。
 所以填它的同时，仍要按上面契约模板的字段说明把证据写清楚，别拿一句“页面变了”敷衍。

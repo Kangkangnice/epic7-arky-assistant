@@ -88,18 +88,8 @@ from auto_game_unified.games.epic7.template_paths import is_template_root
 
 
 class AttemptsExhausted(ResourceExhausted):
-    """今天的挑战次数打完了：主页「选择队伍」已经变灰，或换成「管理辅助队伍」。
-
-    ⚠️ **这条判据写好了很久、却一直没接上**（2026-09-23 实跑暴露）：
-    ``select_team_enabled`` 只在单元测试和设计文档里出现过，``next_action`` 从来不问它，
-    于是主页在 ``0/2`` 时照样返回 ``open-team-select`` —— 点一颗灰按钮点不动，
-    45 秒转场超时 → 重试 4 次 → 回大厅恢复 → 再点，**看起来就是「一直在点」**。
-    口径从第一天就是「看游戏给的次数、不看进程跑了几轮」（见模块 docstring），
-    这里把它接到实际的决策路径上。
-
-    走 ``ResourceExhausted``（与竞技场「门票耗尽」同一条通道）保留退出码 2；但这
-    是**自然终点**（``natural_end``），结果词按「完成」显示，实际打了几场由
-    ``battles_done`` 报出，不冒充满轮也不写成资源不足。
+    """挑战次数自然耗尽或未开放；沿 ResourceExhausted 通道退出。
+    实际结算场次由 battles_done 单独记录。
     """
 
     stop_label = "今日次数已用完"
@@ -149,26 +139,15 @@ CLICK_POINTS = {
 _LEVEL_REWARD_OPENED_PAGE = "战斗级别奖励（已开箱）"
 _LEVEL_REWARD_BUTTON_TEXT = (880, 960, 160, 65)
 
-# 「选择队伍」按钮底板那条绿色高亮带（基准画布坐标）。
-# 2026-09-21 自 worldboss_home.png 的绿色连通块实测：(1550,1066)-(1894,1099)。
+# 选择队伍按钮绿色条带 ROI：基准画布 (1550,1066) 至 (1894,1099)。
 SELECT_TEAM_BAR = (1550, 1066, 344, 33)
 
 # 绿条判据（第一道）：绿色像素占比达到此值即认为按钮可点。
 SELECT_TEAM_ENABLED_GREEN_RATIO = 0.10
 
-# 绿条判据（第二道）：绿条区域亮度 ÷ 整幅画面亮度。
-#
-# ⚠️ **为什么第一道不够**（2026-09-23 用 `runtime_logs/_wb_fade_probe.py` 实测钉死）：
-# 第一道是 HSV 的绝对亮度（`V >= 90`），**页面淡入时整幅画面一起压暗，它跟着塌**；
-# 而页面识别用的 `TM_CCOEFF_NORMED` 对亮度缩放**不敏感** —— 于是「淡入暗帧」会同时
-# 满足「认得出是主页」+「绿条判灰」，把**还有次数**误判成「次数用完」⇒ 提前退出。
-# 实测 `worldboss_home.png`（1/2）压到 50% 亮度：绿占比 0.5924 → **0.0102**（低于 0.10），
-# 而这一刻页面**仍被识别成主页**。这比原来的「一直点」更伤，所以必须堵上。
-#
-# 相对亮度对整屏压暗免疫（实测，亮度系数 1.0 → 0.1 全程）：
-# - 1/2 可点：**1.900 ~ 1.952**（几乎不动）
-# - 0/2 真灰：**0.568 ~ 0.615**
-# 两侧差 3 倍，阈值 1.2 取在中间。**改阈值前先重跑那个探针。**
+# 绝对绿占比在淡入暗帧会下降：亮度减半时 0.5924→0.0102，低于 0.10。
+# 相对亮度标定：可点 1.900~1.952、不可点 0.568~0.615，门槛 1.2。
+# 两者为次数 OCR 未知时的颜色兜底，不等于可靠读到 0/2。
 SELECT_TEAM_BAR_RELATIVE_V = 1.2
 
 # HSV 绿色范围，与 fodder 判「亮色按钮」用的是同一套。
@@ -227,21 +206,9 @@ WEEKLY_CHEST_REGION = (1535, 250, 250, 250)
 # ⇒ 0.80 下方余量 0.14、上方余量 0.31。**改这个数前先重跑那个探针。**
 WEEKLY_CHEST_THRESHOLD = 0.80
 
-# 「有没有在发光」这道判据：宝箱区亮度 ÷ 整幅画面亮度。
-#
-# 2026-09-25 实跑暴露：**光靠模板得分守不住**。真机上「已领（绿勾）」那一态对模板得
-# **0.8069**，越过了 0.80 的阈值 ⇒ 程序把已领的箱子当成可领，点 4 次不生效、回大厅重来、
-# 再点 4 次，把整条路线拖死；而局内 0/2 本该收场，因为宝箱分支在前，永远走不到次数判断。
-# 夹具上同一个「已领」态只有 0.7085 —— 当初按它算出的「下方余量 0.09」在真机上并不存在。
-#
-# 改用**两道取「与」**（用户的话：「外面有一圈光环才代表可以点」）：
-#   ① 形状像不像那个发光宝箱（模板得分 ≥ ``WEEKLY_CHEST_THRESHOLD``）
-#   ② 那一块在不在发光（亮度比 ≥ 本常量）
-# 全库 227 张实测（`runtime_logs/_wb_chest_brightness_scan.py`）：
-#   可领发光 **2.013**、真机已领 **1.081**；
-#   别的页面也有很亮的（最高 1.760），但它们形状分只有 0.10~0.31，被 ① 挡掉。
-# ⇒ 这两个数**必须成对使用**：单独放宽任一个都会误判（只放亮度 ⇒ 别的明亮页面中招；
-#   只放形状 ⇒ 真机已领中招）。
+# 宝箱形状与亮度须同时满足：已领宝箱形状分实测 0.8069，高于 0.80。
+# 227 帧标定：可领亮度比 2.013、已领 1.081；其他页最高 1.760，
+# 但形状分只有 0.10~0.31，故不可只凭亮度判断。
 WEEKLY_CHEST_BRIGHTNESS_RATIO = 1.5
 
 # 宝箱是「同页动作」：点完不换页，只能靠它自己不再发光来判断生效。
@@ -254,24 +221,10 @@ WEEKLY_CHEST_BRIGHTNESS_RATIO = 1.5
 # 磨不动通常意味着判据本身出了偏差，此时两个槽位一起撒手是更保守的选择。
 WEEKLY_CHEST_MAX_CLICKS = 3
 
-# ── 宝箱 #2（`44,000,000`，进度条右侧那一档）────────────────────────────────
-#
-# 2026-09-25 晚上补上了这条一直挂着的欠账所需的样本：用户把游戏停在
-# 「#1 已领（绿勾）/ #2 可领（发光）」的主页上，用 `tools/capture_fixture.py`
-# **只读**截下整幅画布（没有点击、没有改游戏状态）。
-#
-# 包围盒由**亮度峰值**定位（不是拿 #1 的模板去套）：发光箱体 + 金色光环是这块
-# 最亮的东西 —— 在候选区里滑一个 126x128 窗口找平均 V 最大的位置，峰值中心
-# **(1824, 527)**，与「#1 模板在 #2 处的最佳匹配」只差几个像素，互为佐证。
-#
-# ⚠️ **#2 不能复用 #1 的模板**：实测 #2 发光态对 `weekly_chest_lit.png` 只有
-# **0.5161**（#1 对它是 1.0000）—— 两档宝箱的外观不是同一个东西。当初 #1 的
-# 搜索区右边界收在 1785，本来也就是为了避开 #2；两个槽位必须各管一段。
-#
-# 全库 234 张 1982x1132 夹具实测（`runtime_logs/_wb_chest2_assets.py`）：
-#   正例（#2 可领）**1.0000**；次高 0.4928（#1 已领的暗帧）、#1 的三种态 0.4873；
-#   **两版未点亮主页 0.2593（= #2 未到档）** ⇒ 阈值 0.80 下方余量 0.31、上方余量 0.20。
-# 比 #1 还干净（#1 的真机「已领」态会顶到 0.80 以上，得靠亮度比第二道挡）。
+# 第二宝箱对应 4400 万贡献度，中心 (1824,527)，局部峰值窗口 126×128。
+# 第一宝箱模板在第二位置仅 0.5161；使用独立模板及 ROI。
+# 234 帧标定：正例 1.0000、负例最高 0.4928、第一宝箱 0.4873、
+# 未开启状态 0.2593；门槛 0.80。
 WEEKLY_CHEST2_BOX = (1761, 463, 126, 128)
 # 搜索区只套住 #2：x 上界 1920 就是模拟器渲染区的右边界，不再往外扩到画布黑边
 # （黑边是固定内容，扩进去只会让搜索窗口失去「只框这一个槽位」的意义）。
@@ -339,19 +292,14 @@ def find_weekly_chest(
     )
 
 
-# 主页「选择队伍」按钮上「x/2」的次数区（基准画布坐标，左边界到右边界）。
-# 实测（2026-11-27）：数字字形高 24~28、宽 10~16；「选择队伍」四个字在 x>=1700，
-# 不在本区内 ⇒ 切出来的最左字形一定是次数本身。
+# 次数字符实测高 24~28、宽 10~16；按钮正文位于 x>=1700，排除在 ROI 外。
 SELECT_TEAM_COUNT_REGION = (1555, 1038, 1680, 1082)
 
-# 次数读数的采信下限。
-# 2026-11-27 用本路线主页帧实测（3 张 0/2、1 张 1/2、1 张 2/2、1 张压暗帧）：
-# 正确数字 0.95~1.00；错配最高 0.30（2/2 帧上读「0」得 0.287、0/2 帧上读「1」得 0.047）。
-# ⇒ 0.80 两侧余量 0.15 / 0.50。
+# 六张标定帧（0/2 三张、1/2、2/2、暗帧各一）：正确分 0.95~1.00，
+# 错配最高 0.30（示例 0.287、0.047）；读取门槛 0.80。
 SELECT_TEAM_COUNT_MIN_SCORE = 0.80
 
-# 「x/2」里会出现的次数字形。0 = 没得打，1/2 = 还能打。
-# 业务口径由用户 2026-11-27 明确：「2/2、1/2 都算，只有 0/2 才是真的打完了」。
+# 0/2 为次数耗尽，1/2、2/2 为仍有次数。
 SELECT_TEAM_COUNT_DIGITS = (0, 1, 2)
 
 
@@ -392,12 +340,7 @@ def read_select_team_attempts(
     *,
     reference_size=WORLD_BOSS_REFERENCE_SIZE,
 ) -> Optional[int]:
-    """读「x/2」的次数；**读不出就返回 None，绝不猜**。
-
-    这是「还有没有次数」的第一判据（2026-11-27 用户要求）：按钮上写着 0 才是真的
-    打完了，1 和 2 都能打。颜色判据 ``select_team_enabled`` 退居兜底 —— 它分不清
-    「真变灰」与「画面还没亮起来」，11-25 / 11-27 两次实跑都在暗帧上误判成 0/2 收工。
-    """
+    """优先读取 x/2 的次数，证据不足返回 None，不猜测数字。"""
     glyph = select_team_count_glyph(screen, reference_size=reference_size)
     if glyph is None:
         return None
@@ -432,15 +375,8 @@ def load_select_team_digits(template_dir) -> dict[int, np.ndarray]:
 
 
 def select_team_enabled(screen: np.ndarray) -> bool:
-    """主页「选择队伍」按钮是否还可点（= 今天还有次数）。
-
-    ⚠️ **2026-11-27 起这只是兜底判据**：`HOME` 分支先调 ``read_select_team_attempts``
-    读按钮上的数字，只有读不出时才回落到这里（理由见模块 docstring）。
-
-    ⚠️ **必须是「或」，不能改成「且」**：两道判据分别对付两种情形 ——
-    ① 绿得明显（含轻微压暗）⇒ 第一道直接放行，省掉整幅 HSV 的开销；
-    ② 不够绿 ⇒ 第二道区分「真变灰」和「只是整屏在淡入变暗」。
-    用「且」的话，淡入暗帧仍然会掉在第一道外面 ⇒ 误判「次数用完」⇒ 提前退出。
+    """次数 OCR 未知时，按绿占比或相对亮度判断按钮可用性。
+    两项为或关系；暗帧可能压低绝对绿占比，不能改为同时满足。
     """
     if select_team_green_ratio(screen) >= SELECT_TEAM_ENABLED_GREEN_RATIO:
         return True
@@ -450,26 +386,9 @@ def select_team_enabled(screen: np.ndarray) -> bool:
 # 配置队伍页的「三队槽位区」（基准画布坐标）：1/2/3 队的底座与战斗力数字。
 TEAM_SLOTS_ROI = (30, 660, 1450, 900)
 
-# 三队**是否真的配好了**，靠槽位区的**画面细节量**（拉普拉斯方差）判断：
-# 空槽位只有暗背景 + 一组细描边，画面平滑；配好后是英雄头像，细节密集。
-#
-# 2026-09-22 实测（画布 1982x1132）：
-# | 画面 | 细节量 |
-# |---|---|
-# | 空队伍（`team_config.png`、实跑失败帧） | 347 ~ 451 |
-# | 点过「自动配置」后（`team_config_configured.png`，三队各 5 人，战斗力 58~67 万） | **1181** |
-#
-# ⇒ 阈值 700 落在两簇正中，两侧余量 249 / 481，非常宽。
-#
-# ⚠️⚠️ **别再拿「自动配置」按钮的颜色当判据**（2026-09-22 实跑踩过）：
-# 那颗按钮（连同三个队伍底座的描边）会在**橙 / 蓝之间整体翻转**
-# （同一块区域橙色像素 784 对蓝色像素 16767，两帧完全对称互换），
-# 但**与「队伍配没配」毫无关系** —— 同一个「三队全空、战斗力 0」的页面，
-# 15:04 抓到的是蓝色、15:11 抓到的是橙色；9 秒内连抓 9 帧颜色不变，
-# 说明也不是动画。
-# 之前误把「蓝色」读成「已配置」（还把实跑失败帧当成了正样本），
-# 于是**跳过了自动配置**，直接去点一个打不起来的「战斗开始」，
-# 白等 45 秒后安全停止。**判据要落在「队伍真的被填上了」这件事上。**
+# 队伍槽位区域细节量标定：空队伍 347~451、已配置样本 1181，门槛 700。
+# 按钮颜色与配置状态无稳定对应；同为空队伍的样本可出现橙像素 784、
+# 蓝像素 16767 等显著差异，因此不以按钮颜色验收配置。
 TEAM_CONFIGURED_DETAIL = 700.0
 
 
@@ -558,19 +477,7 @@ def world_boss_battle_visible(
 
 @dataclass(frozen=True)
 class WorldBossAction(RouteAction):
-    """世界首领战的一个动作，**必须声明出处与去处**。
-
-    ``source_page`` / ``target_pages`` 是主循环的转场契约（见
-    ``runner_base.ModeRunnerBase._transition_completed``）：发出动作 = 声明
-    「我现在确认站在 source_page，点完之后应该到 target_pages」，
-    下一帧主循环拿 ``machine._confirmed_page`` 与它对账。
-
-    ⚠️ 2026-09-22 之前这个类只有 ``name`` + ``point``，于是主循环**点完不回头验收**，
-    表现就是「进入配置队伍页的同一秒直接点战斗开始」——中间该不该先点自动配置、
-    点了到底生效没有，程序毫无概念，一路蒙到战斗画面认不出才被兜住。
-    ``in_page_evidence`` 那条更细的教训（它 2026-09-24 才补上）记在
-    ``route_action`` 的模块 docstring 里 —— 那里是字段的唯一出处，以后只改那一处。
-    """
+    """世界首领战动作；由 RouteAction 声明来源、出口或页内变化证据。"""
     in_page_evidence: str = ""
 
 
@@ -688,10 +595,7 @@ class WorldBossStateMachine:
                 atom.threshold for atom in self.templates.evidence.atoms.values()
             )
         self.completed_cycles = 0
-        # 收工依据（给人复核用）：例如「主页按钮读到 0/2」。由 HOME 分支在抛
-        # ``AttemptsExhausted`` 之前写下，``route_note`` 把它带进每日任务汇总 ——
-        # 只写「次数已用尽」等于让判据自证，事后分不清「真打完了」和「判据看错了」
-        # （2026-11-27 那次误判就是这么藏了一周）。
+        # 保留本次自然收工依据，供结果汇总与视觉判据复核。
         self.stop_basis = ""
         self.stamina_replenished = 0
         # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
@@ -713,28 +617,13 @@ class WorldBossStateMachine:
         self.resumed_from: Optional[WorldBossState] = None
 
     def resume_from(self, state: WorldBossState) -> None:
-        """拨到用户停下的那一步，原样接管进度继续往下跑。
-
-        与「从头再来」的区别：接力是「保留当前进度」—— 停在奖励弹窗就接着领，
-        而不是退回大厅把这一局的结算丢掉。（2026-09-26 之前另有一条「恢复导航」通道
-        专门做「退回主页重开一轮」，随用户「回家就是结束」的拍板整段删除。）
-
-        ⚠️ 本状态机**几乎不需要**拨状态：``next_action`` 每一页都用 ``observe_page``
-        现判并覆盖 ``self.state``。结算页还需要本轮的开箱进度。
-        接力刻意走「未领奖励」那一支，见
-        ``detect_resume_point``）。这个方法真正的作用是**留下 ``resumed_from`` 记号**。
-        """
+        """接管已确认的当前业务进度，保留接力来源并清空旧页面确认。"""
         self.state = state
         self.resumed_from = state
         self._confirmed_page = ""
 
     def _confirm_page(self, page: str) -> None:
-        """记下「我发出这个动作时确认站在哪一页」。
-
-        主循环 ``runner_base`` 靠这个字段对账转场契约：``_transition_completed``
-        要求 ``_confirmed_page ∈ action.target_pages``。不写这个字段，
-        所有 ``target_pages`` 都是空转（2026-09-22 之前就是这个状态）。
-        """
+        """登记当前已确认页面，供主循环核对动作转场。"""
         self._confirmed_page = page
 
     def _action(
@@ -839,20 +728,8 @@ class WorldBossStateMachine:
         )
 
     def observe_page(self, screen: np.ndarray) -> Optional[WorldBossState]:
-        """按 evidence 页面组合认出当前是哪一页，认不出返回 None。
-
-        判定顺序即 ``_PAGE_STATES`` 的顺序：先判弹窗（奖励 / 结算，它们会盖住底页），
-        再判业务页。页面组合之间已经实测互斥（见 ``evidence/world_boss.py``）。
-
-        ⚠️ **战斗页不是模板页，是算出来的**：战斗演出没有稳定标题可裁模板，靠
-        ``battle_controls.battle_scene_visible``（右上控制区 + 左侧行动顺序两条
-        独立锚点）判断。它必须排在最前 —— 战斗画面上残留的上一页 UI 不该赢过它。
-        没有这一步，「战斗开始」的转场契约（target=战斗中）**永远等不到目标**，
-        主循环只能靠 45 秒超时收场，表现就是「点完不看结果、盲目重试」。
-
-        ⚠️ 2026-09-22 起再加一条判据：右上角「跳过」。世界首领战的战斗画面是团本
-        布局，``battle_scene_visible`` 在它上面恒为 False —— 只靠它的话，整场战斗
-        都认不出来，监督会以「战斗画面持续无法识别 45 秒」安全停止（实跑踩过）。
+        """优先识别战斗，再按 _PAGE_STATES 的页面证据顺序识别弹窗及业务页。
+        世界首领战战斗证据含通用 HUD 或专用跳过按钮；无法识别返回 None。
         """
         if self.battle_visible(screen):
             return WorldBossState.BATTLE
@@ -944,20 +821,8 @@ class WorldBossStateMachine:
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[controls]
-        # 「这一局的战斗结束了」有两个地面：结算页，以及盖在它上面的
-        # 「战斗级别奖励」弹窗 —— 两个都算。
-        #
-        # ⚠️ 奖励弹窗**必须**算数（2026-09-23 实跑踩坑）：点完「跳过」游戏会**直接**
-        # 弹出奖励弹窗，弹窗把结算页压暗，于是 ``result_title`` 掉到 0.7103
-        # （够不到 0.80 门槛）、``battle_visible`` 也变 False（跳过按钮已经没了）、
-        # ``allowed_action`` 为 None ⇒ 监督的 ``recognized`` 五条判据**全假**
-        # ⇒ 45 秒后以 ``battle_unrecognized`` 安全停止，而状态机里
-        # ``LEVEL_REWARD → open-all-chests`` 那条分支一直没人来调。
-        #
-        # 原来写的是 ``result_title and level_reward_title is None``。那个排他是
-        # **页面身份**的需求（``evidence/world_boss.py`` 靠 ``forbidden`` 把
-        # world_boss.result 与 world_boss.level_reward 分开），不该被搬到
-        # 「战斗结束没有」这个判据上 —— 这里要的恰恰是「两页都算结束」。
+        # 结算标题或战斗级别奖励标题均可作为战斗出口证据。
+        # 奖励覆盖底页时结算标题实测仅 0.7103，低于 0.80，故不可只认底页。
         result_visible = (
             self._locate(screen, "result_title") is not None
             or self._locate(screen, "level_reward_title") is not None
@@ -1006,16 +871,7 @@ class WorldBossStateMachine:
         return None, ""
 
     def _chest_scan_report(self, screen: np.ndarray) -> str:
-        """主页上「没有可领宝箱」时的一句话结论，**只用于写日志**。
-
-        ⚠️ 2026-09-26：这一步以前是**哑判** —— 没找到宝箱就什么都不说，直接往下判
-        次数。2026-09-25 23:01 那次实跑就是这么收的场：日志里一句关于宝箱的话都没
-        有，事后**根本分不清**「当时确实没有宝箱」和「判据漏了（本来该领没领）」。
-        所以现在把两个槽位的**实测数字**写进日志：形状得分、亮度比、以及各自的门槛。
-
-        数字的作用是让人一眼看出「差得远」还是「差一点」—— 后者意味着判据需要修，
-        前者说明当时就是没有宝箱。⇒ **不许只写「没有宝箱」四个字**。
-        """
+        """记录两个宝箱槽位的形状分、亮度比及门槛，便于复核未命中原因。"""
         parts = []
         for slot, template, region, box in (
             ("#1", self.templates.weekly_chest, WEEKLY_CHEST_REGION, WEEKLY_CHEST_BOX),
@@ -1032,7 +888,7 @@ class WorldBossStateMachine:
         return (
             "宝箱扫描=" + "，".join(parts)
             + f"（可领门槛：形状≥{WEEKLY_CHEST_THRESHOLD} 且 亮度比≥{WEEKLY_CHEST_BRIGHTNESS_RATIO}）"
-            "⇒ 这一屏没有可领的宝箱"
+            "⇒ 这一屏未识别到可领宝箱"
         )
 
     def next_action(self, screen: np.ndarray) -> Optional[WorldBossAction]:
@@ -1076,22 +932,7 @@ class WorldBossStateMachine:
             )
 
         if page is WorldBossState.TEAM_CONFIG:
-            # 这一页要分两个阶段走，**不能进页就点战斗开始**：
-            # ① 三队槽位还是空的 ⇒ 先点「自动配置」；
-            # ② 槽位里已经有英雄了 ⇒ 才点「战斗开始」。
-            #
-            # 为什么只靠「槽位细节量」、不给 auto-configure 声明 target_pages：
-            # 这一步**不换页**，目标页写本页的话，主循环的转场验收会永远通过
-            # （confirmed_page 一直是「配置队伍」，落在 target_pages 里），
-            # 「验收」就形同虚设 —— 分不出「点了没生效」与「点了生效了」。
-            # 而**槽位被填上英雄**本身就是最直接的验收证据（画面状态）：
-            # 还是空的 ⇒ next_action 仍返回 auto-configure，主循环按
-            # ``_ACTION_RETRY_SECONDS``（45 秒）窗口有界重试；填满了就自然推进到
-            # battle-start。这正是「按一次、验收一次」的落地方式。
-            #
-            # ⚠️ **判据必须落在「队伍真的被填上了」**，不能看按钮颜色 ——
-            # 那颗按钮的橙/蓝与队伍配没配无关（2026-09-22 实跑踩坑，详见
-            # ``TEAM_CONFIGURED_DETAIL`` 的注释）。
+            # 先验收队伍槽位细节量，再授权开战；配置不通过时仍在本页配置。
             self.state = WorldBossState.TEAM_CONFIG
             if not team_configured(screen):
                 return self._action(
@@ -1106,33 +947,21 @@ class WorldBossStateMachine:
                 "battle-start",
                 source_page=state_label(WorldBossState.TEAM_CONFIG),
                 target_pages=(state_label(WorldBossState.BATTLE),),
-                reason="三队槽位已填满=可以开战",
+                reason="队伍槽位区域通过配置判据，提交开战",
             )
 
         if page is WorldBossState.BATTLE:
-            # 战斗画面 —— 这是「战斗开始」这个动作的**出口标志**（``target_pages`` 里
-            # 写的「战斗中」），主循环 ``_transition_completed`` 靠它验收转场。
-            #
-            # ⚠️ **必须 ``_confirm_page``**：主循环是在**拍完这一帧、调 next_action
-            # 之前**读 ``_confirmed_page`` 的，所以「我现在站在战斗中」这件事要被写下来，
-            # 下一帧才能被读成「已到达目标页」。不写的话 target_pages 永远匹配不上
-            # （``_confirmed_page`` 一直停在上一个动作的 source_page）⇒ 契约空转、
-            # 45 秒后走「转场超时」。这正是 2026-09-22 之前 story 死过的那个坑。
+            # 确认战斗页后交给监督，不再重发开战动作。
             self.state = WorldBossState.BATTLE
             self._confirm_page(state_label(WorldBossState.BATTLE))
             return None
 
         if page is WorldBossState.HOME:
             self.state = WorldBossState.HOME
-            # ⚠️ **宝箱要排在次数前面**（2026-09-23 用户明确要求：「先领宝箱，再判次数」，
-            # 「领完宝箱之后才是一轮结束」）。用户的实拍截图正是「0/2 + 有宝箱可领」
-            # 这个状态 —— 顺序反了会在次数用完那一刻直接收摊，宝箱就永远领不到。
-            # 两个槽位**一帧只处理一个**：#1 优先，领完它下一帧再领 #2
-            # （#1 领掉之后 #2 该发光还是照样发光，不会被漏掉）。
+            # 先处理可领宝箱，再判次数；即使读到 0/2 也不能跳过宝箱。
             chest, chest_slot = self._find_claimable_chest(screen)
             if chest is None and not self._chest_scan_note:
-                # ⚠️ 不许哑判（2026-09-26 用户要求）：「没有宝箱」也是一条结论，
-                # 必须带着实测数字进日志，理由见 ``_chest_scan_report``。
+                # 保留未命中的实测分数，供收工依据和日志复核。
                 self._chest_scan_note = self._chest_scan_report(screen)
             if chest is not None and not self._chest_given_up:
                 # 同页动作（点完箱子不发光，页面不变）⇒ ``target_pages`` 留空。
@@ -1150,33 +979,17 @@ class WorldBossStateMachine:
                         "宝箱不再发光（weekly_chest 模板由命中变成不命中）"
                     ),
                 )
-            # ``_chest_given_up`` 为真 = 已经点够次数、箱子却还亮着 ⇒ **撒手**，
-            # 落到下面的次数判断。不让它落进「点 4 次 → 回大厅 → 重新导航 → 再点 4 次」
-            # 那个环 —— 那个环在 2026-09-25 的实跑里把整条路线拖死，而当时局内已经 0/2、
-            # 本该直接收场。
-            # ⚠️ 先看次数，再决定要不要点「选择队伍」（2026-09-23 实跑暴露的漏判）。
-            # 少了这一步，主页在 0/2 时会一直报 open-team-select：
-            # 灰按钮点不动 ⇒ 45 秒转场超时 ⇒ 重试 4 次 ⇒ 回大厅恢复 ⇒ 再点……
-            # 表现就是「明明没次数了还在一直点」。
-            #
-            # 单帧就敢下结论，是因为 ``select_team_enabled`` 已经对「淡入变暗」免疫
-            # （两道判据取或，见它的 docstring）—— 不必再叠一层「连续两帧」的门。
-            # ⚠️ 把这个结论带进日志（2026-09-26）：停在「次数用完」时更要带上 ——
-            # 那正是 2026-09-25 23:01 那次实跑的路径，日志里一句宝箱的话都没有，
-            # 事后无从判断「没领」是没得领还是判据漏了。
+            # 宝箱点击预算耗尽后不再追加输入，转入次数判定。
+            # 判据及自然收工仍受主循环稳定确认约束。
             note, self._chest_scan_note = self._chest_scan_note, ""
-            # 2026-11-23：按钮换成「管理辅助队伍」= 今日次数用完/未开放，是正常终点。
-            # 这张帧的按钮高亮带相对亮度很高，select_team_enabled 会误判成还有次数，
-            # 所以由按钮变体显式收工；颜色判据只继续负责「选择队伍」变灰那一版。
+            # 管理辅助队伍是独立按钮形态，优先于次数 OCR 与颜色兜底。
             if self._locate(screen, "manage_support_team") is not None:
                 self.stop_basis = "主页按钮为「管理辅助队伍」"
                 raise AttemptsExhausted(
                     "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
                     + (f"；{note}" if note else "")
                 )
-            # 2026-11-27：先读按钮上的「x/2」。用户口径 —— **1/2、2/2 都算能打，
-            # 只有 0/2 才是真的打完了**。颜色判据退居兜底：它分不清「真变灰」与
-            # 「画面还没亮起来」，11-25 / 11-27 两次实跑都在暗帧上误判成 0/2 收工。
+            # 优先读次数；仅 OCR 未知时使用颜色判据。
             attempts = read_select_team_attempts(screen, self.templates.digits)
             if attempts is not None:
                 if attempts <= 0:
@@ -1306,17 +1119,7 @@ class WorldBossRunner(ModeRunnerBase):
     """世界首领战固定循环 Runner（主循环协议见 ModeRunnerBase）。"""
 
     _MODE_LABEL = "世界首领战"
-    # 转场契约机器强制（2026-09-24 打开；本路线是继 knights_donation 之后第二条）。
-    #
-    # 打开之前，这条路线是「动作看起来都带判据、但机器问不出来」的状态：换页动作带
-    # ``target_pages``，同页动作的验收依据写在 ``next_action`` 的代码里、**没登记成字段**，
-    # 于是漏写一个判据不会有任何报错。打开后每个动作在**发出去之前**逐个校验：
-    # 缺 ``source_page``，或 ``target_pages`` 与 ``in_page_evidence`` 两者皆空，直接抛错；
-    # **空跑同样会拦**（校验点在两个战斗入口之前，任何分支发出的动作都跑不掉）。
-    #
-    # ⚠️ 别把这个开关直接抄到别的老路线上：不同路线用的判据载体不一样
-    # （``arena`` 用 ``source_state`` / ``target_states``，一个动作都不带
-    # ``target_pages``），抄过去会每个动作都抛错。详见 docs/TRANSITION_CONTRACTS.md。
+    # 普通动作强制声明来源及目标页面或页内证据。
     _REQUIRE_TRANSITION_CONTRACT = True
     _HOLD_IRREVERSIBLE_RECEIPT = True
     _TIMEOUT_SECONDS = {
@@ -1328,13 +1131,7 @@ class WorldBossRunner(ModeRunnerBase):
         WorldBossState.LEVEL_REWARD: 45,
         WorldBossState.RESULT_CONFIRM: 45,
     }
-    # 战斗入口与竞技场同构（``ArenaRunner`` 也是 ``_BATTLE_ENTRY_ACTION="battle-start"``
-    # + ``_CLICK_BEFORE_BATTLE`` 默认 True）：
-    # 主循环点「战斗开始」→ 立刻把这一局交给战斗监督，由监督一路跟到结算页。
-    # 监督内部用 ``observe_battle`` 判「战斗已进入 / 已到结算」，不需要主循环
-    # 再额外报一个「我看到战斗画面了」的动作 —— 那会把控制权在**战斗已开打之后**
-    # 才交给监督，而监督要靠结算页才能正常退出，等于让它在一个看不到终点的
-    # 画面上空转到超时（2026-09-22 实测）。
+    # 开战后交由战斗监督验收，防止主循环在战斗过程中重复开战。
     _BATTLE_ENTRY_ACTION = "battle-start"
     _CLICK_BEFORE_BATTLE = True
     _SETTLED_BATTLE_STATE = None  # 战斗入口靠上面两条，不走「无动作直接移交」
@@ -1393,48 +1190,31 @@ class WorldBossRunner(ModeRunnerBase):
         self.battles_done = 0
 
     def reported_cycles(self, completed: int) -> int:
-        """给每日汇总用的**实际场次**：状态机 ``completed_cycles`` 恒为 0。
-
-        这条路线靠「今日次数用完」收工（``AttemptsExhausted``），打了几场另记在
-        ``battles_done``。2026-12-05 现场因此显示「0/2 轮 · 完成首领战 2 场」——
-        场次账本明明记了 2 场，汇总却取了恒为 0 的状态机计数。这里把真实场次
-        交给 ``main._reported_cycles``，预期显示「2/2 轮」。
-        """
+        """汇总实际结算场次，不只采用状态机轮次计数。"""
         return max(int(completed), int(self.battles_done))
 
     def route_note(self) -> str:
-        """给每日任务结算用的一句话收获：打了今天几次里的几场。
-
-        ⚠️ 一场都没打时**必须带上收工依据**（2026-11-27 用户要求「对账」）：
-        只写「次数已用尽」是判据自证 —— 2026-11-27 那次误判，界面上与「真的打完了」
-        一模一样，靠人打开游戏才发现还有 2 次。写清「读到 0/2」之后，
-        「0 场 + 依据」摆在汇总里，人和日志都能复核。
-        """
+        """汇总本次结算场次；零场时附上本次收工判据。"""
         if self.runtime.dry_run:
             return ""
         if not self.battles_done:
             basis = self.machine.stop_basis or "未记录收工依据"
-            return f"{basis}，今日未出战"
+            return f"{basis}，本轮未记录首领战结算"
         return f"完成首领战 {self.battles_done} 场"
 
     def _state_label(self, state: WorldBossState) -> str:
         return state_label(state)
 
     def _after_action_click(self, action) -> None:
-        """宝箱连点够次数还在发光 ⇒ 撒手，别再原地磨。
-
-        ⚠️ 计数必须挂在这里而不是状态机里：状态机数的是「被问了几次 next_action」，
-        而主循环在等重试窗口的那几秒里每帧都会问一次，两者差着好几倍
-        （实测按状态机数 3 次，第 2 次点击后就撒手了）。
-        """
+        """按实际发出的宝箱点击计数，达到预算后停止追加领取输入。"""
         if getattr(action, "name", "") != "claim-weekly-chest":
             return
         self._chest_clicks += 1
         if self._chest_clicks >= WEEKLY_CHEST_MAX_CLICKS:
             self.machine._chest_given_up = True
             self.runtime.log(
-                f"模式=世界首领战 宝箱=连点 {self._chest_clicks} 次仍在发光 "
-                "-> 放弃领取，转去判次数（不再回大厅重来）"
+                f"模式=世界首领战 宝箱=已发出 {self._chest_clicks} 次领取点击 "
+                "处理=达到点击预算，停止追加领取输入，转入次数检查"
             )
 
     def _action_retry_seconds(self, action_name: str) -> float:

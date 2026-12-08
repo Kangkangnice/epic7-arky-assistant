@@ -14,6 +14,7 @@ from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.activity_column import ACTIVITY_SCROLL_STEP
 from auto_game_unified.games.epic7.navigation import (
+    EXTRA_WHITE_CANDIDATES,
     LEFT_MENU_REGION,
     REFERENCE_SIZE,
     Epic7Navigator,
@@ -1287,6 +1288,36 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertAlmostEqual(match.score, 1.0, places=4)
         self.assertEqual(match.center, (85, 797))
+
+    def test_badged_activity_entry_is_rescued_by_white_text_candidate(self):
+        """2026-12-08 模拟器现场：入口挂橙红圆点、蓝底，原样三候选全不过阈。
+
+        原样最高 0.7897（阈 0.82），白字候选 1.0000@(93,722)。
+        老帧原样照样 1.0000@(85,797)，白字候选只是兜底，不改老判定。
+        """
+        navigator = self.navigator([])
+        templates = build_navigation_templates(TEMPLATES)
+        self.assertIn("lobby_activity", EXTRA_WHITE_CANDIDATES)
+        self.assertEqual(
+            EXTRA_WHITE_CANDIDATES["lobby_activity"], ("lobby_activity_text_white",)
+        )
+        self.assertEqual(len(templates.lobby_activity), 3)
+
+        screen = fixture("lobby_activity_badge_live_20261208_205934")
+        raw_best = max(
+            matcher.locate_with_fallback(
+                "lobby_activity", screen, template, 0.0,
+                region=navigator._REGIONS["lobby_activity"],
+                reference_size=REFERENCE_SIZE,
+            ).score
+            for template in templates.lobby_activity
+        )
+        self.assertLess(raw_best, 0.82)
+
+        match = navigator._locate(screen, "lobby_activity")
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(match.score, 0.90)
+        self.assertEqual(match.center, (93, 722))
 
     def test_the_raised_row_is_invisible_to_the_old_band(self):
         """独立 OpenCV 对照：y=300~1150 的窄区域须低于阈值，现行区域须过阈；不调用被测定位函数自证。"""
@@ -3467,6 +3498,28 @@ def test_current_event_badge_lobby_battle_anchor_excludes_non_lobby_pages(backen
         assert navigator._locate(without_badge, "lobby_battle") is None
         for negative in ("exit_dialog", "exit_dialog_updated", "quick_menu_over_lobby"):
             assert navigator.observe(fixture(negative)).name != "lobby"
+
+
+def test_pc_lobby_activity_entry_survives_wood_floor_background():
+    """PC 木地板底图上原样候选贴着 0.82 飘，文字锚点的低通兜底把它稳住。
+
+    贴线帧 `lobby_sanctuary_pc_live_20261203_noon` 原样最高 0.8177（不过阈），
+    PC 后端低通 0.8397；活动页/竞技场/剧情反例全部不得命中。
+    模拟器后端在这张 PC 帧上认不出属预期——它只对自己的现场帧生效。
+    """
+    lobby = fixture("lobby_sanctuary_pc_live_20261203_noon")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
+    with matcher.matching_backend("pc"):
+        match = navigator._locate(lobby, "lobby_activity")
+        assert match is not None
+        assert abs(match.center[0] - 86) <= 6
+        assert abs(match.center[1] - 795) <= 6
+        for negative in (
+            "activity_menu_live_20261006",
+            "arena_mode",
+            "story_stage",
+        ):
+            assert navigator._locate(fixture(negative), "lobby_activity") is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

@@ -158,6 +158,8 @@ EXTRA_WHITE_CANDIDATES = {
         "activity_more_text_white",
     ),
     "lobby_shop_entry": ("lobby_shop_entry_text_white",),
+    # 活动入口带角标/底色变化时原样三候选全不过阈，由白字兜底。
+    "lobby_activity": ("lobby_activity_text_white",),
     "lobby_side_story": ("lobby_side_story_text_white",),
     "lobby_sanctuary": ("lobby_sanctuary_text_white",),
     # 大厅底部那排入口（钢铁工坊 / 骑士团 / 欧勒毕斯指南）同样是「图标 + 中文名」。
@@ -174,6 +176,10 @@ EXTRA_WHITE_CANDIDATES = {
 # 扩展登记须有现场帧、正反回归及点击位置验收。
 NAV_TEXT_ANCHORS: frozenset[str] = frozenset({
     "expedition_entry", "expedition_home",
+    # 2026-12-08 PC 实机：活动入口三张原样候选在木地板底图上贴着 0.82 飘
+    # （0.8177~0.8237）。低通兜底把不过线的一张救回 0.8397；
+    # 活动页/竞技场/剧情反例全为 None，落点仍在大厅左列入口。
+    "lobby_activity",
 })
 # ⚠️ lobby_battle / exit_* 不在列：lobby_battle 是带状态角标的图标（去掉角标后
 # 低通仍能过阈 ⇒ 测试明确要求 None）；exit_* 会在「跳过剧情确认」上假命中，
@@ -453,6 +459,11 @@ class NavigationTemplates:
     # 两种候选覆盖图标角标及位置变化；文字候选避开动态角标。
     # 标定：2471 张画布帧中，文字候选新增 22 张大厅类命中，未新增其他页面误认。
     lobby_activity: tuple[np.ndarray, ...]
+    # 活动入口「活动」二字的白字候选，只在三张原样模板全不过阈时启用。
+    # 现场帧（入口带橙红圆点角标、蓝底）原样最高 0.7897、阈 0.82；
+    # 该候选 1.0000@(93,722)。全库 547 帧过阈的 20 张全是大厅类画面，
+    # 活动页/竞技场/剧情反例最高 0.3109。裁自 2026-12-08 真机帧。
+    lobby_activity_text_white: np.ndarray
     # 更多精彩活动未选中态，仅作点击目标；列表滚动及记忆选项会改变位置。
     # 选中态另用白字模板，未选中模板在选中态分数为 0.25~0.34。
     activity_more: np.ndarray
@@ -712,6 +723,9 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             load_template(str(navigation / "lobby_activity_label.png")),
             # 缺少光辉里程碑时入口列上移；前两候选在该样本仅0.31/0.39。
             load_template(str(navigation / "lobby_activity_alt.png")),
+        ),
+        lobby_activity_text_white=load_template(
+            str(navigation / "lobby_activity_text_white.png")
         ),
         activity_more=load_template(str(navigation / "activity_more.png")),
         # 两种活动页骨架候选任一过阈；均为必需资源。

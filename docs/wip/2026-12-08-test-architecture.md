@@ -72,6 +72,10 @@ ROI 只对参考尺寸的单模板原子读法做对照：以声明 ROI 无损�
 
 [精确识别实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48042623799/job/147397638427) 10项 off/verify/reuse 均通过；墙钟116.97/120.86/102.55秒，reuse 单轮改善12.3%，OCR无命中。仅热点实验，正式全量继续关闭，不能据此推定全量收益。以分层迁移为主体，实验代码收尾决定去留。
 
+### 公共覆盖审计
+
+独立候选 `chore/test-shared-coverage-audit`，详见 `docs/wip/shared-coverage-audit.md`。明确公共导航、接力、双端判页、完整业务与每日组合的不同覆盖义务。修正 parity 与两处共享导航测试缺少实际 matching_backend 上下文的问题；保持原见证和断言，不改生产策略，不以同图为重复覆盖依据。CI待验。精确样本清单及收益测算等待本机数据，不阻塞独立审计。
+
 ## 三、没做完的是什么
 
 - [ ] 对上述两个模块及公共回放框架执行回归；API 提交未执行本机检查。

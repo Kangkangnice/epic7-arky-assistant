@@ -3386,33 +3386,34 @@ def test_shared_backend_lobby_entry_points_agree_on_existing_layouts():
 
     anchors = ("lobby_side_story", "lobby_battle", "lobby_sanctuary")
     for backend in ("emulator", "pc"):
-        root = resolve_template_dir(TEMPLATES, backend)
-        navigator = Epic7Navigator(
-            build_navigation_templates(root),
-            Runtime(lambda: fixture("lobby"), lambda point: None),
-            template_root=root,
-        )
-        for name, centers in (
-            ("lobby", ((1808, 440), (1819, 537), (85, 339))),
-            ("lobby_menu_items_missing_20261121", ((1807, 440), (1818, 538), (83, 364))),
-        ):
-            screen = fixture(name)
-            assert navigator.observe(screen).name == "lobby"
-            for anchor, expected in zip(anchors, centers, strict=True):
-                match = navigator._locate(screen, anchor)
-                assert match is not None, (backend, name, anchor)
-                assert all(abs(actual - target) <= 6 for actual, target in
-                           zip(match.center, expected, strict=True)), (backend, name, anchor)
+        with matcher.matching_backend(backend):
+            root = resolve_template_dir(TEMPLATES, backend)
+            navigator = Epic7Navigator(
+                build_navigation_templates(root),
+                Runtime(lambda: fixture("lobby"), lambda point: None),
+                template_root=root,
+            )
+            for name, centers in (
+                ("lobby", ((1808, 440), (1819, 537), (85, 339))),
+                ("lobby_menu_items_missing_20261121", ((1807, 440), (1818, 538), (83, 364))),
+            ):
+                screen = fixture(name)
+                assert navigator.observe(screen).name == "lobby"
+                for anchor, expected in zip(anchors, centers, strict=True):
+                    match = navigator._locate(screen, anchor)
+                    assert match is not None, (backend, name, anchor)
+                    assert all(abs(actual - target) <= 6 for actual, target in
+                               zip(match.center, expected, strict=True)), (backend, name, anchor)
 
-        locked = fixture("lobby_no_newstory_badge_live_20261122")
-        assert navigator.observe(locked).name == "lobby"
-        assert navigator._locate(locked, "lobby_side_story") is None
-        assert navigator._locate(locked, "lobby_battle") is not None
+            locked = fixture("lobby_no_newstory_badge_live_20261122")
+            assert navigator.observe(locked).name == "lobby"
+            assert navigator._locate(locked, "lobby_side_story") is None
+            assert navigator._locate(locked, "lobby_battle") is not None
 
-        covered = fixture("quick_menu_over_lobby")
-        assert navigator.observe(covered).name == "quick_menu"
-        assert navigator._locate(covered, "lobby_side_story") is None
-        assert navigator._locate(covered, "lobby_battle") is None
+            covered = fixture("quick_menu_over_lobby")
+            assert navigator.observe(covered).name == "quick_menu"
+            assert navigator._locate(covered, "lobby_side_story") is None
+            assert navigator._locate(covered, "lobby_battle") is None
 
 
 def test_season_transition_closes_current_commission_notice_once():
@@ -3540,21 +3541,22 @@ def test_shared_lobby_entries_emit_the_verified_click_and_confirm_target(
     images = iter([target_frame] * 12)
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
-    root = resolve_template_dir(TEMPLATES, backend)
-    navigator = Epic7Navigator(
-        build_navigation_templates(root),
-        Runtime(lambda: next(images, target_frame), clicks.append, emit=logs.append),
-        sleep=lambda _: None,
-        transition_frames=12,
-        template_root=root,
-    )
+    with matcher.matching_backend(backend):
+        root = resolve_template_dir(TEMPLATES, backend)
+        navigator = Epic7Navigator(
+            build_navigation_templates(root),
+            Runtime(lambda: next(images, target_frame), clicks.append, emit=logs.append),
+            sleep=lambda _: None,
+            transition_frames=12,
+            template_root=root,
+        )
 
-    result = navigator._transition(
-        "lobby", targets, anchor, label, source_screen=lobby
-    )
+        result = navigator._transition(
+            "lobby", targets, anchor, label, source_screen=lobby
+        )
 
-    assert len(clicks) == 1, clicks
-    assert all(abs(actual - expected) <= 8 for actual, expected in
-               zip(clicks[0], expected_center, strict=True)), (backend, anchor, clicks)
-    assert navigator.observe(result).name in targets
-    assert any("状态=转场确认" in line for line in logs), logs
+        assert len(clicks) == 1, clicks
+        assert all(abs(actual - expected) <= 8 for actual, expected in
+                   zip(clicks[0], expected_center, strict=True)), (backend, anchor, clicks)
+        assert navigator.observe(result).name in targets
+        assert any("状态=转场确认" in line for line in logs), logs

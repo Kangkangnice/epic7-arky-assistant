@@ -17,6 +17,7 @@ from auto_game_unified.tests.business_replay import InputEvent, RecordedFrame, S
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
 BACKENDS = ("emulator", "pc")
+pytestmark = pytest.mark.usefixtures("replay_vision_cache")
 
 SCREEN = (0, 0, 1982, 1132)
 LOBBY_MENU = (1785, 45, 2005, 175)

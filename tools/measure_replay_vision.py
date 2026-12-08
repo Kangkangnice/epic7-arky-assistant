@@ -1,0 +1,76 @@
+"""Run a focused, explicit replay experiment; never issue full-suite approval."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree
+
+from auto_game_unified.tools import check
+
+
+def outcomes(path: Path) -> list[tuple[str, str, str]]:
+    result = []
+    for case in ElementTree.parse(path).getroot().iter("testcase"):
+        state = next((tag for tag in ("failure", "error", "skipped") if case.find(tag) is not None), "passed")
+        result.append((case.get("classname", ""), case.get("name", ""), state))
+    return sorted(result)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    prefix = f"{check.PACKAGE}/tests"
+    targets = [
+        f"{prefix}/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout",
+        f"{prefix}/test_shared_pc_remaining_routes.py::test_world_boss_last_attempt_receipt_and_back_closeout",
+        f"{prefix}/test_shared_pc_business_replay.py::test_penguin_purchase_default_fifty_receipt_and_closeout",
+        f"{prefix}/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
+        f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
+    ]
+    reports = {}
+    for mode in ("off", "verify", "reuse"):
+        xml = output / f"{mode}.xml"
+        xml.unlink(missing_ok=True)
+        env = dict(os.environ)
+        env.pop("PYTEST_ADDOPTS", None)
+        env["EPIC7_REPLAY_VISION_CACHE"] = mode
+        command = [sys.executable, "-m", "pytest", "-q", "-s", f"--junitxml={xml}", *targets]
+        started = time.perf_counter()
+        result = subprocess.run(command, cwd=check.WORKSPACE, env=env, check=False,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        elapsed = time.perf_counter() - started
+        log = result.stdout.decode("utf-8", errors="replace")
+        (output / f"{mode}.log").write_text(log, encoding="utf-8")
+        print(log, flush=True)
+        records = [
+            json.loads(line.split("[replay-vision-cache] ", 1)[1])
+            for line in log.splitlines() if "[replay-vision-cache] {" in line
+        ]
+        reports[mode] = {
+            "wall_seconds": elapsed, "exit": result.returncode,
+            "outcomes": outcomes(xml) if xml.exists() else [],
+            "cache": records,
+        }
+        (output / "comparison.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
+    baseline = reports["off"]["outcomes"]
+    valid = bool(baseline) and all(
+        item["exit"] == 0 and item["outcomes"] == baseline
+        for item in reports.values()
+    )
+    valid = valid and bool(reports["verify"]["cache"]) and bool(reports["reuse"]["cache"])
+    print(f"[replay-experiment] outcomes_equal={valid}", flush=True)
+    for mode, item in reports.items():
+        print(f"[replay-experiment] {mode}: {item['wall_seconds']:.2f}s", flush=True)
+    return 0 if valid else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

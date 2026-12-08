@@ -28,6 +28,7 @@ from auto_game_unified.tests.test_navigation import fixture as navigation_fixtur
 FIXTURES = main.ROOT / "tests" / "fixtures"
 TEMPLATES = (main.ROOT / "games" / "epic7" / "templates").resolve()
 BACKENDS = ("emulator", "pc")
+pytestmark = pytest.mark.usefixtures("replay_vision_cache")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -16,6 +16,7 @@ from auto_game_unified.tests.business_replay import InputEvent, RecordedFrame, S
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
 BACKENDS = ("emulator", "pc")
+pytestmark = pytest.mark.usefixtures("replay_vision_cache")
 
 # Regions are the production control regions, with only a small anti-aliasing margin.
 LOBBY_MENU = (1785, 45, 2005, 175)

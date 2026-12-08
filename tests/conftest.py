@@ -154,3 +154,23 @@ def _isolate_matcher_backend():
         yield
     finally:
         matcher.set_active_backend("pc")
+
+
+@pytest.fixture
+def replay_vision_cache():
+    """Explicit experimental fixture for complete business orchestration only."""
+    mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
+    if mode == "off":
+        yield
+        return
+    if mode not in {"verify", "reuse"}:
+        pytest.fail(f"Invalid replay vision cache experiment: {mode}")
+    from auto_game_unified.tests.replay_vision_cache import ReplayVisionCache
+
+    cache = ReplayVisionCache(verify=mode == "verify")
+    with pytest.MonkeyPatch.context() as patch:
+        cache.install(patch)
+        yield
+    print("[replay-vision-cache] " + json.dumps({
+        "mode": mode, "peak_payload_bytes": cache.peak_bytes, **cache.stats,
+    }), flush=True)

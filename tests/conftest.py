@@ -167,8 +167,18 @@ def replay_template_decode_cache():
     return ReplayVisionCache(verify=mode == "decode-verify")
 
 
+@pytest.fixture(scope="session")
+def replay_native_observation_cache():
+    mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
+    if mode not in {"atom-verify", "atom-reuse"}:
+        return None
+    from auto_game_unified.tests.replay_vision_cache import NativeObservationCache
+
+    return NativeObservationCache(verify=mode == "atom-verify")
+
+
 @pytest.fixture
-def replay_vision_cache(replay_template_decode_cache):
+def replay_vision_cache(replay_template_decode_cache, replay_native_observation_cache, request):
     """Explicit experimental fixture for complete business orchestration only."""
     mode = os.environ.get("EPIC7_REPLAY_VISION_CACHE", "off")
     probe_mode = os.environ.get("EPIC7_REPLAY_MATCH_PROBE", "off")
@@ -205,13 +215,43 @@ def replay_vision_cache(replay_template_decode_cache):
     if mode not in {"verify", "reuse", "strict-verify", "strict-reuse",
                     "prepare-verify", "prepare-reuse",
                     "early-verify", "early-reuse", "resize-verify", "resize-reuse",
-                    "decode-verify", "decode-reuse"}:
+                    "decode-verify", "decode-reuse", "atom-verify", "atom-reuse"}:
         pytest.fail(f"Invalid replay vision cache experiment: {mode}")
     from auto_game_unified.tests.replay_vision_cache import (
         ReplayVisionCache, StrictResultCache,
     )
 
-    if mode.startswith("decode-"):
+    if mode.startswith("atom-"):
+        # Explicit complete replay only; never intercept independent visual,
+        # missing-evidence, or fault-injection cases in these same modules.
+        allowed = {
+            "test_world_boss_default_two_battles_receipt_and_closeout",
+            "test_world_boss_default_two_battle_receipts",
+            "test_penguin_purchase_default_fifty_receipt_and_closeout",
+            "test_craft_equipment_default_ten_item_receipt_and_closeout",
+            "test_real_daily_combo_waits_for_lobby_before_next_route",
+            "test_pet_adoption_default_no_purchase_receipt_and_closeout",
+            "test_sanctuary_default_claim_receipts_and_closeout",
+            "test_story_default_battle_to_reward_and_next_stage",
+            "test_arena_default_battle_to_result_receipt",
+            "test_knights_donation_default_support_and_weekly_receipts",
+            "test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
+            "test_side_story_default_exhausted_entry_terminal",
+        }
+        if getattr(request.node, "originalname", None) not in allowed:
+            yield
+            return
+        atom = replay_native_observation_cache
+        assert atom is not None
+        atom.begin_case()
+        before = atom.stats.copy()
+        with pytest.MonkeyPatch.context() as patch:
+            atom.install(patch)
+            yield
+        stats = {key: value - before[key] for key, value in atom.stats.items()
+                 if key != "atom_peak_entries"}
+        stats["atom_peak_entries"] = atom.stats["atom_peak_entries"]
+    elif mode.startswith("decode-"):
         cache = replay_template_decode_cache
         assert cache is not None
         before = cache.stats.copy()

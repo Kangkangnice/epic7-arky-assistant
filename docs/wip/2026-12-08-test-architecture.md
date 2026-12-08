@@ -3,7 +3,7 @@ route: 测试架构治理
 status: in-progress
 owner: ChatGPT
 started: 2026-12-08
-next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对最终覆盖和全量性能。
+next_step: 取得跨用例原子观测完整链路实验与本机B筛选；停止低收益微优化，优先审计高耗时文件职责。
 ---
 
 # 交接单：全量测试性能专项
@@ -36,12 +36,12 @@ next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对�
 | --strict | 117.47→111.34s；3720次命中逐次一致 | 保留候选；[扩大路线](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)及原覆盖恢复后验证待取 |
 | --prepare | [142.81→138.65s；69618次验证一致](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076238131) | 保留候选；与前置匹配比较，防重叠收益 |
 | 只读来源共享（已移除候选） | 140.90→141.08s | 无提速证据；原实验保留在 b7f0908 及首轮CI |
-| --fixture-factorial | 128MiB回收开116.58s、关114.83s；64MiB回收开117.49s、关117.80s | 等本机A4；不改默认内存设置 |
+| --fixture-factorial | 128MiB回收开116.58s、关114.83s；64MiB回收开117.49s、关117.80s | 本机A4支持保留128MiB与逐测修剪 |
 | --match-probe | 普通90519调用、84582命中；键12.47s、普通高斯17.21s；24954真实计算/15816内容重复/14.06s | 归因已取得；不把重复耗时当可全消除 |
 | --ocr-probe | 366实际调用，26重复正向结果一致，3.08s；2个原样本跳过 | 暂停扩大OCR缓存 |
 | 流式哈希（已移除候选） | [120.71→121.49s；29641次原键一致；流式7.77s vs 原键6.44s](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48076938060) | 无提速证据；原实验保留在 0b3ced6，恢复既有哈希 |
 | --early-best | [148.58→133.43s，47164次逐次一致；工作集352.2→351.1MiB](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432/job/147516394364) | 首选候选；非raw输入键控最终score/location，命中前避免预处理和旧键；与prepare同样本择优、不可相加 |
-| --resize-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432)待取 | 仅 _template_search 内相同模板、尺寸、插值法复用 |
+| --resize-template | [167.75→168.17s](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48077538432/job/147516393750) | 无提速证据，停止扩大 |
 | --decode-template | [独立实验](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48078084068)待取 | 真实读取后、编码内容精确相同才复用；不跳过路径/版本检查 |
 
 保留候选通过 `python -m auto_game_unified.tools.measure_replay_vision <入口> --output <独立目录>` 执行。已移除的仅是本专项新增、无收益证据的实验开关和专属测试，基线原有夹具、复制隔离和匹配缓存测试不删。verify 真实重算逐字段或逐像素核验，reuse 才省略重复计算；独立视觉、安全、异常注入测试不受影响。普通匹配原缓存保持，前置匹配实验会改变实验内旧LRU访问序列，不能应用于依赖该序列的测试。严格结果限4096条/用例；其余图像缓存共用8MiB/512条有界实现，输出独立副本；解码实验仅在 load_template 调用栈、同线程且标准 imdecode 输入生效，会话级有界共享，仍读文件。直接 imread、非标准输入、其他线程、直接导入别名可能不在部分实验覆盖内。缓存预算仅有效载荷，不等于进程内存峰值。探针只观察真实计算，不参与正常执行。实验默认 off。
@@ -57,3 +57,11 @@ next_step: 取得独立候选运行结果及本机A4，筛选有益项并核对�
 ## 五、当前验证与限制
 
 普通分支CI仅静态、编译、治理检查，不能当全量通过。前置匹配与解码提交静态检查曾报两处 B905；显式设置 zip(strict=True) 后 [静态复核通过](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48078888992)，最新收敛提交仍须复核。临时 replay-performance-screen 工作流仅该分支、工作流文件变更触发，各候选独立 job，失效不取消其他候选；原始日志、JUnit、可得的Windows进程指标保存到 artifact。恢复前的云端数据仅用于方向筛选。尚未取得本机A4或最终候选全量结果。合并前删除临时工作流与本交接单，保留现行有用契约及可核验的证据链接。
+
+## 六、优先级调整：完整原子观测与A4
+
+维护者提供本机A4同节点46用例单轮顺序对照：128MiB+修剪308.9s / WSET339.1MiB / commit661.6MiB；关修剪321.7s / 700.8 / 667.4；64MiB328.4s / 319.2 / 606.5；关缓存331.7s / 276.9 / 554.5。硬缺页占比<0.1%。保持默认128MiB与逐测修剪；不推断全量幅度，不为微小收益再重复A4。本地Agent已开始六文件B筛选，云端不重复同一组。
+
+--native-atoms 针对 core.vision_session.VisionSession.read_native_atom 的完整观测结果（含三态、attempt、候选、分数、缩放、拒绝原因），仅在12个显式真实回放函数内安装，双端样本保持；跨用例8192条LRU只保存指纹、不可变结果和首见用例编号，不保留原图。原生画布、标准uint8 RGB、有限ROI、模板、模式、阈值、cardinality、fallback、后端与策略配置全部参与键，未知或异常不缓存。verify 逐次真实完整观测对比，reuse才省略整条原子计算；单独统计跨用例命中与真实重复计算耗时。首次/不同后端/不同内容/不同参数仍走原函数；独立识别、故障注入、缺证据及不在白名单的用例不接入。内存实际峰值以进程指标为准，条数限制不等于实际字节预算。当前仅候选，必须比较全量外推风险和本地B筛选后决定是否继续扩大；不叠加旧的前置匹配/严格复用缓存。
+
+大头职责审计顺序按现有Run D热点（不是同次A_attrib1排序）：共享业务回放、其余路线回放、迷宫、支线、导航、接续契约、远征、宠物、主线、视觉一致性。先取得A_attrib1逐文件/节点独占时间，明确每节点的真实图像、状态转移、交易/安全义务及独立反例；只有证明重复职责并具备故障注入等价证据才替换，原始双端完整回放和真实视觉反例不缩短。

@@ -58,6 +58,8 @@ def main() -> int:
                             help="Compare exact small template resampling reuse")
     experiment.add_argument("--decode-template", action="store_true",
                             help="Compare exact template decoding across real replays")
+    experiment.add_argument("--native-atoms", action="store_true",
+                            help="Cross-case exact native atom observations on complete route replays")
     parser.add_argument("--expanded", action="store_true",
                         help="Include additional complete real route replays")
     parser.add_argument("--paired", action="store_true",
@@ -66,7 +68,7 @@ def main() -> int:
     candidate = next((name for selected, name in (
         (args.prepare, "prepare"), (args.strict, "strict"),
         (args.early_best, "early"), (args.resize_template, "resize"),
-        (args.decode_template, "decode"),
+        (args.decode_template, "decode"), (args.native_atoms, "atom"),
     ) if selected), None)
     if args.paired and candidate is None:
         parser.error("--paired requires an explicit exact-reuse candidate")
@@ -82,7 +84,7 @@ def main() -> int:
         f"{prefix}/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
         f"{prefix}/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route",
     ]
-    if args.expanded:
+    if args.expanded or args.native_atoms:
         targets.extend([
             f"{prefix}/test_shared_pc_business_replay.py::test_pet_adoption_default_no_purchase_receipt_and_closeout",
             f"{prefix}/test_shared_pc_business_replay.py::test_sanctuary_default_claim_receipts_and_closeout",
@@ -93,7 +95,9 @@ def main() -> int:
             f"{prefix}/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal",
         ])
     reports = {}
-    if args.decode_template:
+    if args.native_atoms:
+        modes = ("off", "atom-verify", "atom-reuse")
+    elif args.decode_template:
         modes = ("off", "decode-verify", "decode-reuse")
     elif args.early_best:
         modes = ("off", "early-verify", "early-reuse")
@@ -147,7 +151,7 @@ def main() -> int:
             "verify", "reuse", "strict-verify", "strict-reuse",
             "prepare-verify", "prepare-reuse",
             "early-verify", "early-reuse", "resize-verify", "resize-reuse",
-            "decode-verify", "decode-reuse",
+            "decode-verify", "decode-reuse", "atom-verify", "atom-reuse",
         ) else "off"
         if args.fixture_factorial:
             trim, budget = mode.split("-")
@@ -241,6 +245,11 @@ def main() -> int:
         valid = valid and all(
             sum(record.get(f"{candidate}_hits", 0) for record in item["cache"]) > 0
             for item in reports.values() if item["mode"] == f"{candidate}-reuse"
+        )
+    if args.native_atoms:
+        valid = valid and all(
+            sum(record.get("atom_cross_case_hits", 0) for record in item["cache"]) > 0
+            for item in reports.values() if item["mode"] != "off"
         )
     if args.paired:
         baseline_times = [reports[label]["wall_seconds"] for label in ("off", "off-2")]

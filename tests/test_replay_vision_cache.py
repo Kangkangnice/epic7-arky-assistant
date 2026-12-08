@@ -374,3 +374,77 @@ def test_paired_replay_schedule_and_verify_gate():
     assert not verification_ok([{"strict_hits": 0, "strict_verified": 0}], "strict")
     assert not verification_ok([{"strict_hits": 2, "strict_verified": 1}], "strict")
     assert verification_ok([{"strict_hits": 2, "strict_verified": 2}, {}], "strict")
+
+
+def test_native_atom_cross_case_exact_results_and_roi_mutation(monkeypatch):
+    from auto_game_unified.core import vision_session
+    from auto_game_unified.tests.replay_vision_cache import NativeObservationCache
+
+    rng = np.random.default_rng(105)
+    screen = rng.integers(0, 256, (48, 64, 3), dtype=np.uint8)
+    template = screen[8:17, 12:21].copy()
+    anchor = vision_session.Anchor(template, (4, 4, 32, 32), 0.95, (64, 48))
+    session = vision_session.VisionSession()
+    original = vision_session.VisionSession.read_native_atom
+    cache = NativeObservationCache(verify=True)
+    cache.begin_case()
+    cache.install(monkeypatch)
+    expected = original(session, screen, anchor)
+    assert session.read_native_atom(screen, anchor) == expected
+    cache.begin_case()
+    screen[47, 63] ^= 255
+    assert session.read_native_atom(screen, anchor) == expected
+    assert cache.stats["atom_cross_case_hits"] == 1
+    assert cache.stats["atom_verified"] == 1
+    screen[8, 12] ^= 255
+    assert session.read_native_atom(screen, anchor) == original(session, screen, anchor)
+    assert cache.stats["atom_misses"] == 2
+
+
+def test_native_atom_policy_and_unknown_never_share(monkeypatch):
+    from auto_game_unified.core import vision_session
+    from auto_game_unified.tests.replay_vision_cache import NativeObservationCache
+
+    rng = np.random.default_rng(106)
+    screen = rng.integers(0, 256, (32, 40, 3), dtype=np.uint8)
+    anchor = vision_session.Anchor(screen[4:12, 5:13].copy(), (0, 0, 40, 32),
+                                   0.99, (40, 32))
+    session = vision_session.VisionSession()
+    cache = NativeObservationCache(verify=False)
+    cache.begin_case()
+    original = vision_session.VisionSession.read_native_atom
+    for backend in ("pc", "emulator"):
+        monkeypatch.setattr(matcher, "ACTIVE_BACKEND", backend)
+        for fallback in (False, True):
+            for cardinality in ("single", "repeated"):
+                assert cache.read(original, session, screen, anchor,
+                                  cardinality=cardinality, text_fallback=fallback) == (
+                    original(session, screen, anchor, cardinality=cardinality,
+                             text_fallback=fallback))
+    assert cache.stats["atom_hits"] == 0
+    unknown = vision_session.Anchor(np.zeros((8, 8, 3), dtype=np.uint8),
+                                    anchor.region, anchor.threshold, anchor.reference_size)
+    for _ in range(2):
+        assert cache.read(original, session, screen, unknown).truth is (
+            vision_session.EvidenceTruth.UNKNOWN)
+    assert cache.stats["atom_unretained"] == 2
+
+
+def test_native_atom_verify_and_capacity():
+    from auto_game_unified.core import vision_session
+    from auto_game_unified.tests.replay_vision_cache import NativeObservationCache
+
+    rng = np.random.default_rng(107)
+    screen = rng.integers(0, 256, (24, 32, 3), dtype=np.uint8)
+    anchor = vision_session.Anchor(screen[4:12, 5:13].copy(), (0, 0, 32, 24),
+                                   0.99, (32, 24))
+    session = vision_session.VisionSession()
+    original = vision_session.VisionSession.read_native_atom
+    cache = NativeObservationCache(verify=True, max_entries=1)
+    cache.begin_case()
+    cache.read(original, session, screen, anchor)
+    with pytest.raises(AssertionError, match="diverged"):
+        cache.read(lambda *a, **kw: None, session, screen, anchor)
+    cache.read(original, session, screen, anchor, cardinality="repeated")
+    assert len(cache.entries) == 1
+    assert cache.stats["atom_evictions"] == 1

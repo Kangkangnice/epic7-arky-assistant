@@ -19,9 +19,9 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - name: coverage-restored-strict
-            option: --strict
-            tests: 'auto_game_unified/tests/test_replay_vision_cache.py auto_game_unified/tests/test_epic7_penguin_purchase.py::test_machine_keeps_buying_past_the_default_ten_rounds auto_game_unified/tests/test_world_boss_runner.py'
+          - name: native-atoms
+            option: --native-atoms
+            tests: 'auto_game_unified/tests/test_replay_vision_cache.py'
     name: screen-${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 45

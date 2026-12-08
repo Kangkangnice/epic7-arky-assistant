@@ -17,7 +17,8 @@ from time import perf_counter
 import cv2
 import numpy as np
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import matcher, vision_session
+from auto_game_unified.core.visual_evidence import EvidenceTruth
 
 
 def fingerprint(image: np.ndarray) -> tuple:
@@ -462,3 +463,108 @@ class StrictResultCache:
 
         patch.setattr(matcher, "scan_unique_template", scan)
 
+
+
+class NativeObservationCache:
+    """Cross-case experiment at the complete native atom observation boundary.
+
+    Only the explicitly selected business replays install this wrapper. Keep
+    no images, actions, mutable state, or unknown observations across cases.
+    """
+
+    def __init__(self, *, verify: bool, max_entries: int = 8192):
+        if not 1 <= max_entries <= 8192:
+            raise ValueError("Invalid native observation capacity")
+        self.verify = verify
+        self.max_entries = max_entries
+        self.entries = OrderedDict()
+        self.stats = Counter()
+        self.case = 0
+        self.thread = get_ident()
+
+    def begin_case(self):
+        self.case += 1
+
+    def read(self, original, session, screen, anchor, *, cardinality="single",
+             text_fallback=False):
+        options = dict(cardinality=cardinality, text_fallback=text_fallback)
+        self.stats["atom_calls"] += 1
+        if not (
+            get_ident() == self.thread
+            and type(session) is vision_session.VisionSession
+            and type(anchor) is vision_session.Anchor
+            and type(screen) is np.ndarray and screen.dtype == np.uint8
+            and screen.ndim == 3 and screen.shape[2] == 3 and screen.size
+            and anchor.reference_size == (screen.shape[1], screen.shape[0])
+            and type(anchor.template) is np.ndarray and anchor.template.dtype == np.uint8
+            and anchor.template.ndim == 3 and anchor.template.shape[2] == 3
+            and 0 < anchor.template.nbytes <= 256 * 1024
+            and type(anchor.region) is tuple and len(anchor.region) == 4
+            and all(type(n) is int for n in anchor.region)
+            and type(text_fallback) is bool and cardinality in ("single", "repeated")
+            and anchor.mode in matcher.MATCH_MODES
+            and math.isfinite(anchor.threshold) and -1 <= anchor.threshold <= 1
+        ):
+            self.stats["atom_bypassed"] += 1
+            return original(session, screen, anchor, **options)
+        x, y, w, h = anchor.region
+        roi = screen[y:y + h, x:x + w]
+        if not (min(x, y) >= 0 and min(w, h) > 0 and roi.size
+                and roi.nbytes <= 2 * 1024**2):
+            self.stats["atom_bypassed"] += 1
+            return original(session, screen, anchor, **options)
+        started = perf_counter()
+        key = (
+            screen.shape, roi.strides, anchor.template.strides,
+            anchor.region, anchor.reference_size, anchor.threshold, anchor.mode,
+            cardinality, text_fallback, session.candidate_tolerance,
+            matcher.active_backend(), matcher.TEXT_FALLBACK_NEAR_MISS,
+            tuple(matcher.TEXT_FALLBACK_SCALES), matcher.SMOOTH_SIGMA,
+            matcher.white_mask.__defaults__, cv2.getNumThreads(), cv2.useOptimized(),
+            fingerprint(roi), fingerprint(anchor.template),
+        )
+        entry = self.entries.get(key)
+        self.stats["atom_key_seconds"] += perf_counter() - started
+        if entry is not None:
+            cached, first_case = entry
+            self.entries.move_to_end(key)
+            self.stats["atom_hits"] += 1
+            if first_case != self.case:
+                self.stats["atom_cross_case_hits"] += 1
+            if not self.verify:
+                return cached
+        else:
+            self.stats["atom_misses"] += 1
+        started = perf_counter()
+        result = original(session, screen, anchor, **options)
+        elapsed = perf_counter() - started
+        self.stats["atom_compute_seconds"] += elapsed
+        self.stats["atom_computations"] += 1
+        if entry is not None:
+            assert result == cached, "native atom replay diverged"
+            self.stats["atom_verified"] += 1
+            self.stats["atom_repeat_compute_seconds"] += elapsed
+        elif (
+            type(result) is vision_session.NativeAtomReading
+            and result.truth in (EvidenceTruth.PRESENT, EvidenceTruth.ABSENT)
+            and result.attempt.rejection is None
+            and result.attempt.match is not None
+            and math.isfinite(result.attempt.match.score)
+        ):
+            self.entries[key] = (result, self.case)
+            if len(self.entries) > self.max_entries:
+                self.entries.popitem(last=False)
+                self.stats["atom_evictions"] += 1
+            self.stats["atom_peak_entries"] = max(
+                self.stats["atom_peak_entries"], len(self.entries))
+        else:
+            self.stats["atom_unretained"] += 1
+        return result
+
+    def install(self, patch):
+        original = vision_session.VisionSession.read_native_atom
+
+        def read(session, screen, anchor, **kwargs):
+            return self.read(original, session, screen, anchor, **kwargs)
+
+        patch.setattr(vision_session.VisionSession, "read_native_atom", read)

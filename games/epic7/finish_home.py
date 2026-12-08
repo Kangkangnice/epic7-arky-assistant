@@ -21,11 +21,9 @@ from auto_game_unified.games.epic7.transactional_runner_base import (
 
 FINISH_HOME_EXEMPT = {
     "survivor": (
-        "本路线 ``needs_navigation=False`` —— 起点是用户**人工**把游戏推进到活动小游戏"
-        "内部再启动，连导航器都不会构建（``run_mode`` 里 navigator 恒为 None）。"
-        "而且整轮都在小游戏内部，`survivor.py` 写死了「任何 Back 都可能退回活动主页"
-        "那个未知状态」⇒ 强行回首页要从**从没勘探过**的页面里摸路，风险大于收益。"
-        "串任务时把 survivor 放最后一个，或它后面接的任务需要人工先回一下首页。"
+        "刻意例外：活动小游戏须人工进入后单独执行，needs_navigation=False，"
+        "没有已声明的回大厅导航链。执行器仅管理小游戏内部循环；"
+        "结束时停在当前页，不授权从未识别的活动页面返回大厅。"
     ),
 }
 

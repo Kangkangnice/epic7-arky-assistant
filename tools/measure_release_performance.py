@@ -111,12 +111,18 @@ def compare(reports):
         "baseline_seconds": baseline, "candidate_seconds": candidate,
         "saving_seconds": baseline - candidate,
         "saving_percent": 100 * (baseline - candidate) / baseline,
+        "positive_net_benefit": candidate < baseline,
         "candidate_peak_wset_mib": peak,
         "release_trial_900s": candidate <= 900,
         "existing_400mib_target": peak <= 400,
         "reports": reports,
         "note": "Experimental paired comparison; not formal CI or release approval.",
     }
+
+
+def trial_exit_code(result):
+    """A completed experiment is not a positive performance result."""
+    return 0 if result["existing_400mib_target"] and result["positive_net_benefit"] else 1
 
 
 def main():
@@ -171,7 +177,7 @@ def main():
     result = compare(reports)
     (root / "summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2), flush=True)
-    return 0 if result["existing_400mib_target"] else 1
+    return trial_exit_code(result)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ next_step: 三项独立screen通过，容量已淘汰；核对组合ABBA及精�
 python -m auto_game_unified.tools.measure_release_performance --match reuse --literal --strict --output ../release-perf-pair
 ```
 
-只取通过screen的候选。工具将产生environment.json、dependencies.txt、各轮log、JUnit、metrics和summary.json；比较失败即停止。需另外对比新增候选之外的原始节点与最新main（不能用9af43f4旧节点数硬套）；子测试数一致不等于逐条断言证明。900秒为本周试验目标，不能把15分钟当作已经达到、或用它替代现行check.py的正式目标。若达不到，不削覆盖/阈值/PC兜底。 
+只取通过screen的候选。工具将产生environment.json、dependencies.txt、各轮log、JUnit、metrics和summary.json；比较失败即停止；全量对照工具将无正向净收益或候选工作集超400MiB判为非零退出，仍写入summary.json。900s试验目标单独记录，不修改正式门禁。需另外对比新增候选之外的原始节点与最新main（不能用9af43f4旧节点数硬套）；子测试数一致不等于逐条断言证明。900秒为本周试验目标，不能把15分钟当作已经达到、或用它替代现行check.py的正式目标。若达不到，不削覆盖/阈值/PC兜底。 
 4. 收敛时将有效实现提取为最小且可逆的正式候选；移除临时workflow、opt-in探针与WIP、无效候选，核对正式默认测试执行路径及所有独立安全回归。候选共用名单已独立于OCR插件，按实际取舍保留。按0016最终PR全量与视觉专项，未过门禁不得合并。无授权不合并main或发布。
 
 ## 四、已排除及未解决事项

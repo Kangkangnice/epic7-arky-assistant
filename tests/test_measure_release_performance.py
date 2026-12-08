@@ -34,7 +34,21 @@ def test_paired_summary_uses_max_candidate_memory_and_rejects_changes():
     assert result["saving_seconds"] == 380
     assert result["release_trial_900s"] is True
     assert result["existing_400mib_target"] is False
+    assert result["positive_net_benefit"] is True
+    assert measure.trial_exit_code(result) == 1
     with pytest.raises(ValueError, match="outcomes"):
         measure.compare([rows[0], report("candidate-1", 900, 395, digest="different")])
     with pytest.raises(ValueError, match="subtests"):
         measure.compare([rows[0], report("candidate-1", 900, 395, subtests=1356)])
+
+
+@pytest.mark.parametrize(
+    "seconds, peak, expected",
+    [(1000, 399, 1), (999, 399, 0), (1001, 399, 1), (999, 401, 1)],
+)
+def test_paired_trial_rejects_no_gain_or_over_budget(seconds, peak, expected):
+    result = measure.compare([report("off-1", 1000, 350),
+                              report("candidate-1", seconds, peak)])
+    assert measure.trial_exit_code(result) == expected
+    # 900s is an aspirational trial target, not a changed formal gate.
+    assert result["release_trial_900s"] is False

@@ -46,12 +46,13 @@ def test_measure_preserves_failure_and_never_invents_missing_metrics(tmp_path, m
         return Mock(returncode=2)
 
     monkeypatch.setattr(measure.subprocess, "run", run)
+    monkeypatch.setattr(measure.subprocess, "check_output", lambda *args, **kwargs: "candidate-sha\n")
     assert measure.measure(tmp_path) == 2
     data = json.loads((tmp_path / "performance.json").read_text(encoding="utf-8"))
     assert data["exit_code"] == 2
     assert data["process_metrics"] is None
     assert data["junit"] is None
-    assert len(data["measurement_errors"]) == 3
+    assert len(data["measurement_errors"]) == 4
 
 
 def test_pr_full_measurement_keeps_failure_and_targeted_scope(tmp_path, monkeypatch):

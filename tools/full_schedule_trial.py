@@ -18,6 +18,7 @@ import time
 from xml.etree import ElementTree
 
 from auto_game_unified.tools import check
+from auto_game_unified.tests.report_outcomes import read_results
 
 
 @dataclass(frozen=True)
@@ -158,8 +159,10 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
 
     expected = collection_keys(read_json(reference / "collection.json"))
     expected_results = junit_outcomes(reference / "junit.xml")
+    expected_terminal = read_results(reference / "pytest-outcomes.json")
     actual = Counter()
     results = Counter()
+    terminal = Counter()
     reports = []
     errors = []
     started = time.perf_counter()
@@ -167,8 +170,10 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
     for key in ("PYTEST_ADDOPTS", "EPIC7_TEST_COLLECTION", "EPIC7_PYTEST_METRICS",
                 "EPIC7_REPLAY_VISION_CACHE", "EPIC7_CI_PERFORMANCE_DIR"):
         env.pop(key, None)
-    env["OPENBLAS_NUM_THREADS"] = "1"
-    env["OMP_NUM_THREADS"] = "1"
+    env.pop("EPIC7_TEST_OUTCOMES", None)
+    settings = read_json(reference / "performance.json")["settings"]
+    if any(env.get(key) != value for key, value in settings.items()):
+        raise ValueError("Current test settings differ from the serial reference")
     for wave_no, wave in enumerate(waves):
         processes = []
         outputs = []
@@ -178,9 +183,11 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
             base = folder / "pytest-temp"
             collection = folder / "collection.json"
             metrics = folder / "metrics.json"
+            outcomes = folder / "pytest-outcomes.json"
             log = folder / "pytest.log"
             child_env = dict(env, EPIC7_TEST_COLLECTION=str(collection),
-                             EPIC7_PYTEST_METRICS=str(metrics))
+                             EPIC7_PYTEST_METRICS=str(metrics),
+                             EPIC7_TEST_OUTCOMES=str(outcomes))
             targets = [f"{check.PACKAGE}/tests/{name}" for name in bundle.files]
             with log.open("w", encoding="utf-8", errors="replace") as sink:
                 process = subprocess.Popen(
@@ -188,18 +195,19 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
                     cwd=check.WORKSPACE, env=child_env, stdout=sink, stderr=subprocess.STDOUT,
                 )
             processes.append(process)
-            outputs.append((bundle, base, collection, metrics))
+            outputs.append((bundle, base, collection, metrics, outcomes))
         wave_report = wait_wave(processes, psutil=psutil, budget_mib=budget_mib)
         wave_report["workers"] = []
         if wave_report["budget_exceeded"] or not wave_report["samples"] or not wave_report["sampled_peak_tree_rss_bytes"]:
             errors.append(f"wave {wave_no}: tree memory budget exceeded or measurement missing")
-        for process, (bundle, base, collection, metrics) in zip(processes, outputs, strict=True):
+        for process, (bundle, base, collection, metrics, outcomes) in zip(processes, outputs, strict=True):
             worker = {"files": bundle.files, "exit_code": process.wait()}
             if worker["exit_code"] != 0:
                 errors.append(f"worker failed: {bundle.files}")
             try:
                 actual.update(collection_keys(read_json(collection)))
                 results.update(junit_outcomes(base / "junit.xml"))
+                terminal.update(read_results(outcomes))
                 values = read_json(metrics)
                 worker["metrics"] = values
                 if (not isinstance(values.get("peak_wset_bytes"), int)
@@ -219,15 +227,21 @@ def execute(waves, reference: Path, output: Path, budget_mib: int) -> dict:
             break
     collection_equal = actual == expected
     results_equal = results == expected_results
+    terminal_equal = terminal == expected_terminal
     if not collection_equal:
         errors.append("Collected node multiset differs from the serial reference")
     if not results_equal:
         errors.append("JUnit outcome multiset differs from the serial reference")
+    if not terminal_equal:
+        errors.append("Pytest terminal outcomes differ from the serial reference")
     return {
         "status": "trial_passed" if not errors else "trial_failed",
         "wall_seconds": time.perf_counter() - started,
         "collection_equal": collection_equal,
         "junit_outcomes_equal": results_equal,
+        "pytest_terminal_outcomes_equal": terminal_equal,
+        "missing_terminal_outcomes": list((expected_terminal - terminal).items()),
+        "extra_terminal_outcomes": list((terminal - expected_terminal).items()),
         "missing_nodes": list((expected - actual).items()),
         "extra_nodes": list((actual - expected).items()),
         "missing_outcomes": list((expected_results - results).items()),
@@ -254,6 +268,8 @@ def main() -> int:
         raise ValueError("Reference SHA must match the candidate checkout exactly")
     reference = args.reference.resolve()
     baseline = read_json(reference / "performance.json")
+    if baseline.get("revision") != sha:
+        raise ValueError("Measured serial reference SHA differs from checkout")
     if baseline["exit_code"] != 0 or baseline.get("measurement_errors"):
         raise ValueError("Reference must be a successful measured complete run")
     records = read_json(reference / "collection.json")

@@ -13,6 +13,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from auto_game_unified.tools import check
+from auto_game_unified.tests.report_outcomes import read_results
 
 
 def junit_summary(path: Path) -> dict:
@@ -56,16 +57,19 @@ def measure(output: Path) -> int:
     report = output / "performance.json"
     collection = output / "collection.json"
     inventory = output / "test-inventory.json"
-    for path in (xml, metrics, report, collection, inventory):
+    outcomes = output / "pytest-outcomes.json"
+    for path in (xml, metrics, report, collection, inventory, outcomes):
         path.unlink(missing_ok=True)
 
-    env = dict(os.environ)
+    env = check._pytest_env()
     # Neither local selection flags nor this runner's output directory may
     # leak into pytest or auxiliary pytest instances launched by tests.
     env.pop("PYTEST_ADDOPTS", None)
     env.pop("EPIC7_CI_PERFORMANCE_DIR", None)
     env["EPIC7_PYTEST_METRICS"] = str(metrics)
     env["EPIC7_TEST_COLLECTION"] = str(collection)
+    env["EPIC7_TEST_OUTCOMES"] = str(outcomes)
+    env.pop("EPIC7_REPLAY_VISION_CACHE", None)
     env["EPIC7_TEST_CACHE_STATS"] = "1"
 
     command = full_command(xml)
@@ -78,7 +82,7 @@ def measure(output: Path) -> int:
         "platform": platform.platform(),
         "python": sys.version,
         "logical_cpus": os.cpu_count(),
-        "revision": os.environ.get("GITHUB_SHA"),
+        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=check.PACKAGE_DIR, text=True).strip(),
         "runner_image": os.environ.get("ImageVersion"),
         "execution": "single-process-complete-suite",
         "settings": {
@@ -86,6 +90,7 @@ def measure(output: Path) -> int:
                 "EPIC7_TEST_FIXTURE_CACHE", "EPIC7_TEST_FIXTURE_CACHE_MIB",
                 "EPIC7_TEST_TRIM_WS", "EPIC7_MATCH_CACHE",
                 "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                "EPIC7_LOCAL_EVIDENCE_ROOT", "EPIC7_REQUIRE_LOCAL_EVIDENCE",
             )
         },
         "process_metrics": None,
@@ -114,6 +119,15 @@ def measure(output: Path) -> int:
         print(f"[inventory] {data['collection_summary']}", flush=True)
     except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
         data["measurement_errors"].append(f"Test inventory unavailable: {error}")
+    try:
+        from collections import Counter
+
+        summary = Counter()
+        for key, count in read_results(outcomes).items():
+            summary[key[1]] += count
+        data["pytest_terminal_categories"] = dict(summary)
+    except (OSError, ValueError, TypeError) as error:
+        data["measurement_errors"].append(f"Pytest outcomes unavailable: {error}")
     report.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"[performance] Full suite wall time: {elapsed:.2f}s; exit={result.returncode}", flush=True)

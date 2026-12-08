@@ -73,3 +73,33 @@ def test_tree_sampling_counts_current_rss_not_historical_peak():
     fake = SimpleNamespace(Process=lambda pid: {1: parent, 2: second}[pid],
                            NoSuchProcess=ProcessLookupError)
     assert trial.sample_tree([SimpleNamespace(pid=1), SimpleNamespace(pid=2)], fake) == (120, 250)
+
+
+def test_terminal_reports_detect_missing_subtests_even_when_parent_passes(tmp_path):
+    from auto_game_unified.tests.report_outcomes import read_results, terminal_records
+    import json
+
+    class SubTestReport(SimpleNamespace):
+        pass
+
+    ordinary = SimpleNamespace(nodeid="tests/test_route.py::test_one", when="call", outcome="passed")
+    first = SubTestReport(nodeid=ordinary.nodeid, when="call", outcome="passed", context="case 1")
+    second = SubTestReport(nodeid=ordinary.nodeid, when="call", outcome="passed", context="case 2")
+    path = tmp_path / "outcomes.json"
+    path.write_text(json.dumps(terminal_records({"passed": [ordinary], "subtests passed": [first, second]})),
+                    encoding="utf-8")
+    reference = read_results(path)
+    path.write_text(json.dumps(terminal_records({"passed": [ordinary], "subtests passed": [first]})),
+                    encoding="utf-8")
+    candidate = read_results(path)
+    assert reference != candidate
+    assert sum((reference - candidate).values()) == 1
+
+
+def test_terminal_outcomes_reject_empty_evidence(tmp_path):
+    from auto_game_unified.tests.report_outcomes import read_results
+
+    path = tmp_path / "outcomes.json"
+    path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing"):
+        read_results(path)

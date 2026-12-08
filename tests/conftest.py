@@ -32,6 +32,7 @@ if os.environ.get("EPIC7_MATCH_CACHE", "1") != "0":
 # 只由正式 Windows 全量入口传入。取走路径，避免测试启动的辅助 pytest 写入同一份报告。
 _METRICS_PATH = os.environ.pop("EPIC7_PYTEST_METRICS", None)
 _COLLECTION_PATH = os.environ.pop("EPIC7_TEST_COLLECTION", None)
+_OUTCOME_PATH = os.environ.pop("EPIC7_TEST_OUTCOMES", None)
 
 
 def pytest_configure(config):
@@ -95,6 +96,14 @@ def pytest_collection_finish(session):
         root = Path(__file__).resolve().parent
         records = [collected_record(item, root) for item in session.items]
         Path(_COLLECTION_PATH).write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+
+def pytest_terminal_summary(terminalreporter):
+    if _OUTCOME_PATH is not None:
+        from auto_game_unified.tests.report_outcomes import terminal_records
+
+        records = terminal_records(terminalreporter.stats)
+        Path(_OUTCOME_PATH).write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
 
 
 def pytest_sessionfinish(session, exitstatus):

@@ -1746,15 +1746,7 @@ class CommunityEntryAndCloseTests(unittest.TestCase):
         self.assertEqual(machine.state, cm.CommunityState.ORDER_CONFIRM)
 
     def test_finished_route_leaves_the_community_before_finishing(self):
-        """任务与兑换都做完 ⇒ 点 ✕ 一步关社区，**在竖屏段不许收官**。
-
-        如果这一帧直接收官，主循环会在竖屏下执行「回大厅」，拿到的是横屏通道 ——
-        直接抛「render size changed」。任务明明做完了，却报一个看不懂的失败。
-
-        ⚠️ 2026-11-23：``leave_tasks`` 从「点 `<` 退回兑换中心」改成「点 ✕ 一步关社区」，
-        所以它之后的状态就是 ``CLOSING``：再喂竖屏帧只等，不发第二个动作
-        （旧版会再点一次 ``close_community``，那一跳现在省掉了）。
-        """
+        """任务及兑换完成后关闭社区，竖屏CLOSING阶段只等待，不发第二个动作。"""
         machine = self.machine(state=cm.CommunityState.TASKS)
         machine.progress.tasks = {"browse": "done", "like": "done", "share": "done"}
         machine.progress.redeemed = {1: 2, 2: 1, 4: 1}
@@ -1770,13 +1762,7 @@ class CommunityEntryAndCloseTests(unittest.TestCase):
 
 
 class _FakePortrait:
-    """竖屏通道替身：只记「被调了什么」，方向由测试拨。
-
-    ⚠️ 2026-10-07 补了 ``wait_for_landscape`` / ``wait_for_portrait``：
-    之前收尾那一步**只点不等**（点完 X 与返回键就 return），所以替身没有等待
-    方法也照样全绿 —— 这就是「跑不到的分支」的典型形态。补上之后，那条
-    「必须等转回横屏再交棒」才有得测。
-    """
+    """记录调用序列的竖屏通道替身，方向及转屏等待由测试控制。"""
 
     def __init__(self, portrait: bool = True) -> None:
         self.portrait = portrait
@@ -1802,11 +1788,7 @@ class _FakePortrait:
         return self.portrait
 
     def set_event_sink(self, sink) -> None:
-        """``ChannelSwitch`` 装配时会调它（把竖屏通道的等转屏日志接到运行日志上）。
-
-        ⚠️ 2026-10-09 补：以前只有不用 ``runner.run()`` 的测试，替身缺这个方法也照样全绿
-        —— 一旦有测试真的跑主循环（装配那一步），缺它就会当场 ``AttributeError``。
-        """
+        """提供装配时的竖屏通道日志接入接口。"""
         self.sink = sink
 
     def _wait(self, target_portrait: bool, label: str) -> None:
@@ -1869,16 +1851,7 @@ class _Clock:
 
 
 class ChannelSwitchTests(unittest.TestCase):
-    """方向开关：只在**换向的那几秒**里问窗口方向。
-
-    每问一次要跑 `ldconsole list2`（约 100ms 的子进程），每帧都问等于给主循环
-    白加一份开销 —— 所以「**锁定竖屏**之后不再问」是一条要有用例钉住的省时约定。
-
-    ⚠️⚠️ 但「锁定**横屏**」不一样：**必须核对真实方向**（2026-10-07 修，用户点 2）。
-    原来两个方向都无条件信任记录，于是「记录说横屏、窗口真的竖屏」这个错位
-    一路带到取图那一步 ⇒ ``render size changed`` ⇒ 失败收尾**把社区关掉**。
-    核对成本是一次 ``GetClientRect``（微秒级），远比事后崩一条路线便宜。
-    """
+    """验证方向通道：锁定竖屏后不再探测，横屏状态仍核对真实窗口方向。"""
 
     def test_landscape_by_default_and_asks_nothing(self):
         """默认横屏、窗口**确实**是横屏 ⇒ 判定横屏（问一次以核对）。"""
@@ -1899,11 +1872,7 @@ class ChannelSwitchTests(unittest.TestCase):
         self.assertEqual(switch.state, cm.ChannelSwitch.PORTRAIT)
 
     def test_expect_either_follows_the_real_direction(self):
-        """按返回键之后方向不确定（回信息流=竖屏 / 关社区=横屏）⇒ 按真实方向锁定。
-
-        ⚠️ 2026-11-24 00:02 实跑：返回键已经把社区关掉、窗口回到横屏，但开关还停在
-        ``PENDING_PORTRAIT`` ⇒ 竖屏通道白等 20 秒，最后判「社区未真正打开」。
-        """
+        """返回动作可能改变方向，PENDING_EITHER 按真实方向锁定通道。"""
         fake = _FakePortrait(portrait=False)
         switch = cm.ChannelSwitch(fake)
         switch.expect_either()
@@ -2001,12 +1970,7 @@ class DualChannelTests(unittest.TestCase):
         return runtime, calls
 
     def test_landscape_segment_forwards_to_the_window_chain(self):
-        """横屏段（窗口**确实**是横屏）⇒ 原样转发给窗口链路。
-
-        ⚠️2026-10-07：替身必须给 ``portrait=False``。默认是 ``True``（竖屏），
-        而 ``ChannelSwitch`` 现在会**核对真实方向**（用户点 2 的修复）——
-        窗口真是竖屏时它就纠正成竖屏、不再走横屏，那是正确行为、不是这条要测的。
-        """
+        """窗口实际处于横屏时，调用原横屏链路。"""
         runtime, calls = self.make_runtime()
         cm.attach_dual_channel(runtime, _FakePortrait(portrait=False))
         runtime.capture()
@@ -2055,24 +2019,10 @@ class DualChannelTests(unittest.TestCase):
         self.assertTrue(any("退回横屏" in line for line in lines), lines)
 
     def test_wrong_canvas_size_also_falls_back_instead_of_crashing(self):
-        """截图尺寸不对**且窗口确实还在横屏** ⇒ 退回横屏，不许崩掉整条路线。
-
-        ⚠️ 2026-10-07 10:51 那次实跑崩溃的**原样复现**：
-        ``portrait.capture()`` 在截图不是 1080x1920 时抛的是**裸
-        ``RuntimeError``**，而 ``attach_dual_channel.capture`` 只 ``except
-        OrientationError`` ⇒ 漏过 ⇒ 一路冒到主循环 ⇒ 整条路线崩掉。
-
-        ⚠️⚠️ **窗口方向是这条的前置条件**（2026-10-07 第二次修）。
-        这条测试原来写成 ``_FakePortrait(portrait=True)``（窗口**已是竖屏**）
-        却断言「退回横屏」—— 那正是用户点 2 的病根：
-        窗口已是竖屏时退回横屏 ⇒ 拿竖屏画面撞横屏模板 ⇒ 失败收尾**把刚打开的
-        社区又关掉**。所以这里的替身必须是 ``portrait=False``：
-        **只有窗口还在横屏**，「社区没打开、回去重点一次入口」才成立。
-        窗口已是竖屏的那一支由下面两条测。
-        """
+        """竖屏取图抛RuntimeError而窗口实际仍是横屏时，回退横屏链路。"""
         runtime, calls = self.make_runtime()
         portrait = _FakePortrait(portrait=False)
-        # 旧行为：尺寸不对时抛的是裸 RuntimeError。
+        # 注入竖屏采集器可能抛普通RuntimeError。
         portrait.capture_error = RuntimeError(
             "竖屏截图尺寸不对：1920x1080，应为 1080x1920；多半是模拟器方向又变了"
         )
@@ -2090,17 +2040,7 @@ class DualChannelTests(unittest.TestCase):
         self.assertTrue(any("退回横屏" in line for line in lines), lines)
 
     def test_never_falls_back_to_landscape_once_the_window_is_already_portrait(self):
-        """⚠️⚠️ 用户点 2 的正样：窗口**已是竖屏**时，取图失败**不许**退回横屏。
-
-        12:45 实跑：12:45:02 点「游戏社区」→ 12:45:05 就
-        「收尾=人还在社区竖屏页面里」⇒ 那一刻 ``is_portrait()`` 为真。
-        旧代码无条件退回横屏 ⇒ ``RuntimeError: render size changed``
-        ⇒ 失败收尾**把刚打开的社区关掉**（用户原话：「进入社区之后又会退回来」）。
-
-        这条钉住「先问方向、再决定退不退」这个**判据本身**：
-        - 不许调横屏取图（``calls`` 里不许出现 ``landscape-capture``）；
-        - 不许把通道降级（否则后面每帧都拿竖屏画面撞横屏模板）。
-        """
+        """实际仍为竖屏时，取图失败不得调用横屏采集或降级通道。"""
         runtime, calls = self.make_runtime()
         portrait = _FakePortrait(portrait=True)
         portrait.capture_error = OrientationError("截图尺寸不对（假的）")
@@ -2164,7 +2104,7 @@ class DualChannelTests(unittest.TestCase):
             "OrientationError",
             source,
             "PortraitChannel.capture() 在截图尺寸不对时必须抛 OrientationError，"
-            "否则上层「等不到转屏就退回横屏」的兜底接不到（2026-10-07 实跑崩溃）",
+            "方向切换异常须由上层等待或方向回退分支接收",
         )
 
     def test_refuses_to_attach_when_the_runtime_shape_changed(self):
@@ -2194,18 +2134,7 @@ class CommunityRunnerTests(unittest.TestCase):
         return cm.CommunityRunner(machine, runtime, portrait=portrait, sleep=lambda _: None)
 
     def test_the_web_dying_ends_the_pending_transition(self):
-        """网页死掉时，把「等着的那个转场」判成**已结束**，否则补救动作会被主循环丢掉。
-
-        ⚠️ 这是 2026-10-07 实跑抓到的形状，也是**旧下加拉活（退出去重进）压根没点出去**
-        的原因：主循环对「已发出、还没验收的换页动作」有一条规矩 —— ``confirmed_page``
-        既不是来源页也不是目标页时，**把状态机这一帧给出的动作丢掉**
-        （``runner_base`` 里 `elif last_transition_action is not None` 那一段）。
-
-        实跑日志 20:31:35 点「兑换」→ 20:32:00 连记 3 次「网络异常」，
-        中间**一条 ``执行点击 动作=logout_community`` 都没有** —— 全被丢掉了。
-
-        断言：pending 的动作在哪一种 ``confirmed_page`` 下会被判「结束」。
-        """
+        """H5网络覆盖层结束待验转场账本，使刷新动作能够执行，不表示业务成功。"""
         runner = self.make_runner(dry_run=True)
         pending = cm.CommunityAction(
             "goto_tasks_via_exchange",
@@ -2242,17 +2171,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertIn("网络连接异常", detail)
 
     def test_the_image_viewer_ends_the_pending_transition_too(self):
-        """图片查看器盖上来时，同样要把「等着的那个转场」判成已结束。
-
-        ⚠️ 这是 2026-10-08 两次实跑（18:58 / 19:10）的死锁：任务「浏览帖子」那一指
-        点在帖子的图片上 ⇒ 图被放大成全屏查看器 ⇒ 状态机认出来了、也给出了
-        ``dismiss_image_viewer``（按返回键），但主循环一看 ``confirmed_page`` 既不是
-        来源页（``feed_home``）也不在目标集合里 ⇒ **把这一下丢掉** ⇒ 干等 150 秒，
-        收尾时人还卡在查看器里，连社区都关不掉。
-
-        旧写法只认 ``network_error``，查看器就漏在网里了 —— 所以这条用例存在的意义是
-        「名单里每一个都得有」而不是「再补一个特例」。
-        """
+        """图片查看器覆盖层结束待验转场账本，使返回恢复动作能够执行。"""
         runner = self.make_runner(dry_run=True)
         pending = cm.CommunityAction(
             "task_browse_1",
@@ -2284,7 +2203,7 @@ class CommunityRunnerTests(unittest.TestCase):
         )
 
     def test_the_machine_uses_the_shared_page_judgement(self):
-        """2026-10-08 曾绕开统一判页，导致新加的图片查看器判据进不了主循环。"""
+        """状态机复用统一判页，图片查看器必须能进入恢复分支。"""
         machine = cm.CommunityStateMachine(self.templates, self.glyphs)
         machine.state = cm.CommunityState.FEED
         screen = np.zeros((1920, 1080, 3), dtype=np.uint8)
@@ -2307,7 +2226,7 @@ class CommunityRunnerTests(unittest.TestCase):
         machine = cm.CommunityStateMachine(self.templates, self.glyphs)
         machine.state = cm.CommunityState.FEED
         action = machine.next_action(fixture("image_viewer_live_20261008"))
-        self.assertIsNotNone(action, "认不出查看器（又回到 2026-10-08 那个死锁）")
+        self.assertIsNotNone(action, "图片查看器应产生恢复动作")
         assert action is not None
         self.assertEqual(action.name, "dismiss_image_viewer")
         self.assertTrue(action.press_back, "查看器那一屏没有可点控件，只能按返回键")
@@ -2408,15 +2327,7 @@ class CommunityRunnerTests(unittest.TestCase):
         )
 
     def test_swipe_actions_get_a_window_short_enough_to_keep_going(self):
-        """两个滑动动作的重试间隔必须**远短于**默认那 45 秒。
-
-        ⚠️ 2026-10-09 实跑：``feed_scroll_back_for_exchange`` / ``task_like_reswipe``
-        是「发一次手势 → 看画面动没动 → 再发」的循环。走默认 45 秒窗口的话，
-        滑完一屏后要干等 45 秒才准再滑 ⇒ 三屏的预算全耗在等待里，日志里只有
-        1 次「执行滑动」，结尾却报「往回滚了 3 屏」。
-
-        阈值独立写死（10 秒 / 0.5 秒），**不拿 ``_SWIPE_RETRY_SECONDS`` 自己当尺子**。
-        """
+        """滑动动作重试间隔显著短于普通动作；独立断言0.5~10秒，不从被测值反推。"""
         runner = self.make_runner()
         for name in ("feed_scroll_back_for_exchange", "task_like_reswipe"):
             seconds = runner._action_retry_seconds(name)
@@ -2428,13 +2339,7 @@ class CommunityRunnerTests(unittest.TestCase):
             )
 
     def test_clicking_the_entry_and_exit_arms_the_switch(self):
-        """进/出社区那几下点击要顺手把**通道方向预期**拨过去。
-
-        ⚠️ ``leave_exchange`` 必须在内（2026-10-09 补）：兑换中心那颗 ✕ 真机实测
-        **关的是整个社区**（点完 3 秒内窗口回 1920x1080）。漏了它，通道记录会一直
-        停在竖屏 —— 19:58 那次实跑就是这么白等 20 秒「等待切换为竖屏」的：
-        窗口明明已经横屏，代码却拿竖屏链路去取图。
-        """
+        """进出社区动作同步方向预期，包含兑换中心关闭后的横屏切换。"""
         runner = self.make_runner(dry_run=True)
         runner._switch = cm.ChannelSwitch(_FakePortrait())
         runner._after_action_click(cm.CommunityAction("enter_community", (1, 1)))
@@ -2455,17 +2360,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertIsNone(runner._switch)
 
     def test_closing_out_waits_for_the_screen_to_turn_back_before_handing_over(self):
-        """收尾点完退出社区之后**必须等方向真的转回横屏**，才能交棒给「回首页」。
-
-        ⚠️ 这是 2026-10-07 10:51 那次「异常也回家失败」的**直接原因**：
-        旧代码点完 X 与两下返回键就 ``return``，方向转没转完不管 ⇒
-        ``super()._close_out()`` 紧接着调 ``return_home`` 取图，那一刻窗口
-        往往还在竖屏 ⇒ 横屏模板被喂竖屏画面 ⇒
-        ``RuntimeError: 画面宽高比与模板基准不一致``。
-
-        断言的是**顺序**（先点后等、等完才返回），不是「等了几秒」——
-        那是实现细节，改秒数不该让这条红。
-        """
+        """收尾先关闭社区、再确认实际横屏，最后交接回大厅；验证调用顺序。"""
         portrait = _FakePortrait(portrait=True)
         portrait.turns_while_waiting = True
         runner = self.make_runner(portrait=portrait)
@@ -2510,15 +2405,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertEqual(portrait.calls, [])
 
     def test_closing_out_hands_the_landscape_record_to_the_next_step(self):
-        """异常收尾把方向等回来了 ⇒ **通道记录也必须跟着回到横屏**。
-
-        ⚠️ 2026-10-09 实跑日志：13:07:52「收尾=人还在社区竖屏页面里」，
-        13:07:54「已退出社区且方向已转回横屏」—— 方向明明已经对了，
-        13:08:18 却又冒出「竖屏通道 方向=等待切换为竖屏 … 超时」，白等 20 秒
-        才由竖屏通道退回横屏。原因正是**方向回来了、记录没回来**：异常收尾时
-        没人点过「退出社区」，没人把记录拨成 ``PENDING_LANDSCAPE``，
-        它还停在 ``PENDING_PORTRAIT`` ⇒ 下一步回首页取图先等一次不可能的转屏。
-        """
+        """收尾实际转回横屏后，通道记录也同步为横屏。"""
         portrait = _FakePortrait(portrait=True)
         portrait.turns_while_waiting = True
         runner = self.make_runner(portrait=portrait)
@@ -2543,17 +2430,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertEqual(switch.state, cm.ChannelSwitch.LANDSCAPE)
 
     def test_closing_out_tries_the_other_close_buttons_when_the_first_one_misses(self):
-        """收尾点第一颗 ⊗ 关不掉这一屏时，要**换下一颗试**，不能就此认输。
-
-        ⚠️ 2026-10-09 真机量出来社区里有**三颗**同义的 ⊗，位置各不相同
-        （信息流 (937,92) / 兑换中心 (989,123) / H5 死掉那屏 (1000,78)；
-        外径 44/48/33 互不相等 ⇒ 是三颗不同的钮，不是同一颗挪了位置）。
-        异常收尾时状态机可能停在**任意一页**，只点信息流那颗在别的页上等于点空 ⇒
-        收尾关不掉 ⇒ 模拟器留在竖屏 ⇒ 紧接着回家报
-        「画面宽高比与模板基准不一致」（10-07 / 10-08 连撞多次的就是这条链）。
-
-        断言的是**换了一颗**（点了两次、两次的坐标不同），不是绕过第几颗的写法。
-        """
+        """收尾首个关闭位置未生效时尝试下一位置；断言实际调用坐标不同。"""
         portrait = _FakePortrait(portrait=True)
         portrait.turns_while_waiting = True
         portrait.wait_failures_left = 1  # 第一颗点了没用（等满超时）
@@ -2601,18 +2478,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertIn("模拟器后端", str(ctx.exception))
 
     def test_a_swipe_step_is_sent_through_the_swipe_channel_not_as_a_click(self):
-        """脚本里的**滑动步**：不许被当成「在起点点一下」。
-
-        ⚠️ 2026-10-07 实跑：主循环只会 ``runtime.click`` ⇒ 滑动变成「在信息流中部
-        点一下」⇒ **点开一张帖子** ⇒ 下一步要求 ``feed_home`` 对不上 ⇒ 任务
-        三遍机会全废。修法是 Runner 认 ``swipe_end`` 换发 ``runtime.swipe``。
-        这条钉的是「脚本 → 动作 → 真的走滑动通道」整条链，不是只看动作字段。
-
-        ⚠️ 2026-10-11：载体从「点赞」换成「浏览」（点赞已摘出生产清单）。
-        浏览脚本第 3 步是 ``feed_home`` 上的一次滑动（终点 ``FEED_TASK_SCROLL_END``），
-        与点赞原来用的那条滑动是同一条常量 —— 换成浏览后，这条护栏**盯的是
-        真在生产跑的路径**，比原来更有意义。
-        """
+        """生产浏览脚本的滑动步必须实际分派到滑动通道，不退化成点击起点。"""
         clicks: list = []
         swipes: list = []
         runtime = Runtime(
@@ -2667,12 +2533,7 @@ class CommunityRunnerTests(unittest.TestCase):
         self.assertEqual([(250, 639)], clicks)
 
     def test_capture_waits_out_a_rotation_instead_of_failing_the_route(self):
-        """换向那一两秒取不到图 ⇒ **有界等待**，不是秒失败收尾。
-
-        ⚠️ 主循环取图那一行在 ``try`` 之外 ⇒ 取图一抛，整条路线立刻失败收尾，
-        把**刚打开的社区**又关掉（2026-10-07 一天 8 次、连诊断帧都没留下）。
-        所以断言：前两帧抛方向错、第三帧好 ⇒ 正常拿到画面。
-        """
+        """换向期间两帧方向异常后第三帧成功，允许有界等待并取得画面。"""
         clock = _Clock()
         left = [2]
 
@@ -2795,21 +2656,9 @@ class _ExhaustedAfterFirstLook:
 
 
 class CommunityEndpointMustBeHomeTests(unittest.TestCase):
-    """终点契约：社区这条路跑完**必须停在大厅**（用户 2026-10-09 明确补充）。
-
-    原话：「这条路线它的终点有点特殊，它一定要回到首页，因为不然的话，它很多按键
-    都没有掉了」—— 社区走完停的是**横屏的网页活动列表**（H5），大厅那套按钮一个都
-    不在；收尾那一棒没接上，整条路线照样报「成功」，人却留在网页上，下一个任务接不上。
-
-    ⚠️ 与 ``CommunityRunnerTests.test_the_run_loop_is_delegated_to_the_base_class``
-    的分工：那条是**静态**读源码（覆写了 run 有没有委托回基类）；这里补的是**动态**
-    那一半 —— 真跑一轮主循环，看退出口上「回家」那一棒有没有**真的被调到**。
-    两者都不能省：静态能拦住「没委托」，拦不住「委托了但回家钩子没装 / 被跳过」。
-
-    守两件，判据**独立写死、不读被测常量**：
-
-    ① 这条路线不该躺在「不回首页」的豁免名单里；
-    ② 真跑一轮到「积分不够」（正常业务退出，退出码 2）：末棒**确实是回家**。
+    """社区普通收尾的终点契约是大厅，而非横屏网页活动列表。
+    静态验证路线不在回大厅豁免表；动态运行资源类退场，验证实际调用回家钩子。
+    待对账保留现场的例外由兑换回执专项回归覆盖。
     """
 
     @classmethod

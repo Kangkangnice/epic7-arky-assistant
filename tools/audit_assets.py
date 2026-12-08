@@ -41,9 +41,8 @@ def tracked_paths(root: Path) -> list[str]:
     return sorted(set(result.stdout.decode("utf-8").rstrip("\0").split("\0")) - {""})
 
 
-def inventory(root: Path, paths: list[str]) -> dict:
-    """Inventory working-tree bytes of tracked paths; never modify resources."""
-    images = sorted(p for p in paths if Path(p).suffix.lower() in IMAGE_SUFFIXES)
+def reference_candidates(root: Path, paths: list[str], images: list[str]):
+    """Find possible consumers without decoding or reading image payloads."""
     tokens = {token for p in images for token in (Path(p).name, Path(p).stem)}
     references = defaultdict(set)
     dynamic_sources = set()
@@ -64,6 +63,14 @@ def inventory(root: Path, paths: list[str]) -> dict:
             references[token].add(path)
         if DYNAMIC.search(content):
             dynamic_sources.add(path)
+
+    return references, dynamic_sources, missing
+
+
+def inventory(root: Path, paths: list[str]) -> dict:
+    """Inventory working-tree bytes of tracked paths; never modify resources."""
+    images = sorted(p for p in paths if Path(p).suffix.lower() in IMAGE_SUFFIXES)
+    references, dynamic_sources, missing = reference_candidates(root, paths, images)
 
     assets = []
     hashes = defaultdict(list)

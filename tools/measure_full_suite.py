@@ -54,7 +54,9 @@ def measure(output: Path) -> int:
     xml = output / "junit.xml"
     metrics = output / "pytest-metrics.json"
     report = output / "performance.json"
-    for path in (xml, metrics, report):
+    collection = output / "collection.json"
+    inventory = output / "test-inventory.json"
+    for path in (xml, metrics, report, collection, inventory):
         path.unlink(missing_ok=True)
 
     env = dict(os.environ)
@@ -63,6 +65,7 @@ def measure(output: Path) -> int:
     env.pop("PYTEST_ADDOPTS", None)
     env.pop("EPIC7_CI_PERFORMANCE_DIR", None)
     env["EPIC7_PYTEST_METRICS"] = str(metrics)
+    env["EPIC7_TEST_COLLECTION"] = str(collection)
     env["EPIC7_TEST_CACHE_STATS"] = "1"
 
     command = full_command(xml)
@@ -100,6 +103,17 @@ def measure(output: Path) -> int:
         data["process_metrics"] = values
     except (OSError, ValueError, TypeError, AttributeError) as error:
         data["measurement_errors"].append(f"Process metrics unavailable: {error}")
+    try:
+        from auto_game_unified.tools.test_inventory import build_report
+
+        coverage = build_report(check.PACKAGE_DIR, collection)
+        inventory.write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
+        data["collection_summary"] = {
+            key: coverage[key] for key in ("collected", "files", "layer_counts", "declared_not_collected")
+        }
+        print(f"[inventory] {data['collection_summary']}", flush=True)
+    except (OSError, ValueError, KeyError, TypeError, SyntaxError) as error:
+        data["measurement_errors"].append(f"Test inventory unavailable: {error}")
     report.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"[performance] Full suite wall time: {elapsed:.2f}s; exit={result.returncode}", flush=True)

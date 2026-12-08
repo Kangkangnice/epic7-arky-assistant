@@ -1,29 +1,51 @@
-"""Route-layer registry: every pilot-local test has one declared responsibility."""
-import ast
-import json
+"""Test the common registry and exact collection-to-responsibility mapping."""
+
 from pathlib import Path
+from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parent
+import pytest
+
+from auto_game_unified.games.epic7.modes import MODE_SPECS
+from auto_game_unified.tools import test_inventory
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_penguin_pilot_registry_covers_every_route_local_test():
-    registry = json.loads((ROOT / "penguin_test_layers.json").read_text(encoding="utf-8"))
-    assert registry["route"] == "penguin_purchase"
-    assert set(registry["layers"]) == {"L0", "L1", "L2", "L3", "L4"}
-    registered = []
-    for entries in registry["layers"].values():
-        assert entries
-        registered.extend(entries)
-    assert len(registered) == len(set(registered))
+def test_route_registry_matches_production_and_reviewed_tests():
+    registry = test_inventory.load_registry(ROOT)
+    assert set(registry["routes"]) == set(MODE_SPECS)
+    index = test_inventory.registry_index(ROOT, registry)
+    assert index
+    assert all(layer in test_inventory.LAYERS for _, layer in index.values())
 
-    def functions(filename):
-        tree = ast.parse((ROOT / filename).read_text(encoding="utf-8-sig"))
-        return {
-            f"{filename}::{node.name}" for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
-        }
 
-    for filename in ("test_penguin_purchase.py", "test_epic7_penguin_purchase.py"):
-        assert {item for item in registered if item.startswith(filename + "::")} == functions(filename)
-    for entry in registered:
-        assert entry in functions(entry.split("::", 1)[0])
+def test_parameterized_nodes_keep_exact_identity_and_unreviewed_status(tmp_path):
+    path = tmp_path / "test_route.py"
+    items = [
+        SimpleNamespace(path=path, nodeid="tests/test_route.py::TestRoute::test_one[pc::case]", fixturenames=["frame"]),
+        SimpleNamespace(path=path, nodeid="tests/test_route.py::TestRoute::test_one[emulator]", fixturenames=[]),
+        SimpleNamespace(path=path, nodeid="tests/test_route.py::test_unreviewed", fixturenames=[]),
+    ]
+    records = [test_inventory.collected_record(item, tmp_path) for item in items]
+    report = test_inventory.summarize_collection(records, {
+        "test_route.py::TestRoute::test_one": ("route", "L4"),
+        "test_route.py::test_missing": ("route", "L2"),
+    })
+    assert report["collected"] == 3
+    assert report["layer_counts"] == {"L4": 2, "unreviewed": 1}
+    assert report["declared_not_collected"] == ["test_route.py::test_missing"]
+    assert records[0]["nodeid"].endswith("[pc::case]")
+    assert records[2]["layer"] is None
+
+
+def test_registry_does_not_accept_an_unmapped_local_test(tmp_path):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_route.py").write_text(
+        "def test_one(): pass\ndef test_two(): pass\n", encoding="utf-8",
+    )
+    spec = {"status": "pilot", "local_files": ["test_route.py"],
+            "layers": {layer: [] for layer in test_inventory.LAYERS}}
+    spec["layers"]["L0"] = ["test_route.py::test_one"]
+    with pytest.raises(ValueError, match="incomplete"):
+        test_inventory.registry_index(tmp_path, {"schema": 1, "routes": {"route": spec}})

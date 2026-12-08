@@ -51,7 +51,7 @@ def test_measure_preserves_failure_and_never_invents_missing_metrics(tmp_path, m
     assert data["exit_code"] == 2
     assert data["process_metrics"] is None
     assert data["junit"] is None
-    assert len(data["measurement_errors"]) == 2
+    assert len(data["measurement_errors"]) == 3
 
 
 def test_pr_full_measurement_keeps_failure_and_targeted_scope(tmp_path, monkeypatch):

@@ -106,6 +106,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/pre_battle.py": (
         "pre_battle", "quick_battle", "story", "arena", "expedition", "repeat",
     ),
+    "games/epic7/popup_assembly.py": (
+        "popup_assembly", "global_popups", "daily_tasks", "home_return_failure", "navigation", "arena",
+    ),
     "games/epic7/global_popups.py": (
         "global_popups", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",

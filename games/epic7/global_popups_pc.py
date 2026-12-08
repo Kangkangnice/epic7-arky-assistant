@@ -1,6 +1,6 @@
 """「解锁缘分」全局弹窗扩展（包装 ``_find_popup`` 的轻量方案，双端通用）。
 
-当前双端都由 main.py 安装 ``install_pc_only_popups``（保留既有函数名）。
+完整路线守卫由 popup_assembly.py 为双端安装 ``install_pc_only_popups``（保留既有函数名）。
 包装 ``Epic7GlobalPopupGuard._find_popup``，复用连续两帧确认、点击预算、间隔、熔断、
 诊断与异常机制。双端使用同一模板路径；PC 完整帧保留在测试夹具。
 标题与 OK 必须同时命中，缺失则不发动作。
@@ -112,7 +112,7 @@ def install_pc_only_popups(
     templates = load_relationship_unlock_templates(template_dir)
     if templates.title is None:
         return guard
-    # 防重入：同一实例重复安装会套出多层闭包（虽然 main.py 只调一次）。
+    # 同一实例只安装一次，避免重复包装判据链。
     if getattr(guard, "_pc_only_popups_installed", False):
         return guard
 

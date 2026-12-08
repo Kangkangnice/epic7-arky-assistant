@@ -59,41 +59,8 @@ from auto_game_unified.games.epic7.modes import (
 )
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
 from auto_game_unified.games.epic7.side_story import build_side_story_machine
-from auto_game_unified.games.epic7.global_popups import (
-    Epic7GlobalPopupGuard,
-    SharedNoticeCloseUnconfirmed,
-    load_account_level_up_templates,
-    load_account_rank_up_templates,
-    load_arena_rank_reward_templates,
-    load_battle_record_templates,
-    load_weekly_rank_start_templates,
-    load_weekly_rank_select_templates,
-    load_friend_request_templates,
-    load_friendship_points_templates,
-    load_gift_claim_templates,
-    load_gift_support_templates,
-    load_intimacy_level_up_templates,
-    load_knights_growth_rank_templates,
-    load_knights_signin_templates,
-    load_knights_weekly_reward_templates,
-    load_uncontrollable_templates,
-    load_tutorial_skip_templates,
-    load_tutorial_unlock_templates,
-    load_date_change_templates,
-    load_battle_start_confirm_templates,
-    load_knights_activity_templates,
-    load_equipment_bag_full_templates,
-    load_login_reward_templates,
-    load_network_reconnect_templates,
-    load_pet_gift_templates,
-    load_reward_notice_templates,
-    load_side_story_notice_templates,
-    load_web_network_error_templates,
-    load_worldboss_support_reward_templates,
-)
-# 「解锁缘分」弹窗扩展：判据与模板集中在这个模块，双端都注入
-# （PC 模板在 global/pc/，模拟器模板在 global/，由 TemplateDir 自动分流）。
-from auto_game_unified.games.epic7.global_popups_pc import install_pc_only_popups
+from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
+from auto_game_unified.games.epic7.popup_assembly import build_daily_popup_guard, build_route_popup_guard
 
 
 ROOT = Path(__file__).resolve().parent
@@ -567,135 +534,12 @@ def run_mode(
     navigator = None
     home_return = None
     if not dry_run:
-        guard = (
-            Epic7GlobalPopupGuard(
-                load_network_reconnect_templates(template_root / "global"),
-                intimacy_templates=load_intimacy_level_up_templates(
-                    template_root / "global"
-                ),
-                friendship_templates=load_friendship_points_templates(
-                    template_root / "global"
-                ),
-                friend_request_templates=load_friend_request_templates(
-                    template_root / "story"
-                ),
-                # 「支线故事通知」（新支线解锁时弹一次，盖在结算页上 ⇒ 等待结算 45 秒无进展）。
-                side_story_notice_templates=load_side_story_notice_templates(
-                    template_root / "global"
-                ),
-                # 「获得奖励」通知（星星/任务奖励发放时弹一次，盖住关卡入口）。
-                # ⚠️ 路线可声明关闭：英雄合成的「传送奖励」层、骑士团捐赠的
-                # 「支援成功奖励」层与它是同一套 UI，守卫抢在状态机之前点掉会让
-                # 对应动作的 target_pages 永远不成立（4 次重试后提前收工）。
-                # 走 spec 字段而不是 ``if spec.name == ...``，新路线只改自己的声明。
-                reward_notice_templates=(
-                    load_reward_notice_templates(template_root / "global")
-                    if spec.reward_notice_guard
-                    else None
-                ),
-                # 「领取支援物品」（骑士团支援资源领取后弹一次，盖住骑士团主页）。
-                gift_claim_templates=load_gift_claim_templates(
-                    template_root / "global"
-                ),
-                # 「账号 Rank 提升」（账号升级时弹一次，盖住战斗画面与回家路径）。
-                account_rank_up_templates=load_account_rank_up_templates(
-                    template_root / "global"
-                ),
-                # 「账号升等」（等级提升、行动力上限提高）——与上面那条是两层不同的弹窗。
-                account_level_up_templates=load_account_level_up_templates(
-                    template_root / "global"
-                ),
-                # 骑士团签到弹窗（每天第一次进骑士团出现），模板放在 navigation 下，
-                # 与骑士团/世界首领战那两个导航锚点同目录。
-                knights_signin_templates=load_knights_signin_templates(
-                    template_root / "navigation"
-                ),
-                # 「领取支援物品」弹窗（进骑士团时团员支援到账），同放 navigation 下。
-                gift_support_templates=load_gift_support_templates(
-                    template_root / "navigation"
-                ),
-                # 「获得每周骑士团点数奖励」弹窗（每周一结算），同放 navigation 下。
-                knights_weekly_reward_templates=load_knights_weekly_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 辅助队伍借用奖励会遮挡世界首领战主页，由公共守卫处理。
-                worldboss_support_reward_templates=load_worldboss_support_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 首次晋级后的段位升级奖励，独立于段位提升弹窗。
-                arena_rank_reward_templates=load_arena_rank_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 进入竞技场时的防守战报及段位变动通知。
-                battle_record_templates=load_battle_record_templates(
-                    template_root / "navigation"
-                ),
-                # 每周结算后进入竞技场时的排名重置通知。
-                weekly_rank_start_templates=load_weekly_rank_start_templates(
-                    template_root / "navigation"
-                ),
-                # 每周排名奖励需先选卡片再领取，以领取按钮亮态为证据。
-                # weekly_reward 支持天空石或神秘书签，缺省为天空石。
-                weekly_rank_select_templates=load_weekly_rank_select_templates(
-                    template_root / "navigation"
-                ),
-                weekly_reward=str(
-                    _popup_preference(spec.name, params, "weekly_reward", "diamond")
-                ),
-                # 骑士团成长等级提升通知可能遮挡骑士团入口。
-                knights_growth_rank_templates=load_knights_growth_rank_templates(
-                    template_root / "navigation"
-                ),
-                # 宠物小屋礼物角标（快捷菜单页，宠物送礼时挂出的小角标），放 global 下。
-                pet_gift_templates=load_pet_gift_templates(template_root / "global"),
-                # 「网页网络错误」那条黑底白字的长条（游戏内 WebView 上，横屏）。
-                # ⚠️ 放 **navigation** 下，与它管的那两张网页锚点
-                # （``web_activity_gate`` / ``web_community``）同目录 ——
-                # 它们说的是同一个 WebView 上的事，模板别散到两处去。
-                web_network_error_templates=load_web_network_error_templates(
-                    template_root / "navigation"
-                ),
-                # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
-                date_change_templates=load_date_change_templates(
-                    template_root / "global"
-                ),
-                # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
-                battle_start_confirm_templates=(
-                    load_battle_start_confirm_templates(template_root / "global")
-                    if allow_battle_start_confirm
-                    else None
-                ),
-                # 骑士团整屏活动处理模板按实际资源装配。
-                knights_activity_templates=load_knights_activity_templates(
-                    template_root / "global"
-                ),
-                # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                uncontrollable_templates=load_uncontrollable_templates(
-                    template_root / "global"
-                ),
-                # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                tutorial_unlock_templates=load_tutorial_unlock_templates(
-                    template_root / "global"
-                ),
-                # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                tutorial_skip_templates=load_tutorial_skip_templates(
-                    template_root / "global"
-                ),
-                login_reward_templates=load_login_reward_templates(
-                    template_root / "global"
-                ),
-                # 「装备背包已满」：PC 用「确认」、模拟器用「取消」，两套图齐了。
-                # 文案区与关闭点区取两平台的并集，业务动作一致（关掉即按资源耗尽收工）。
-                equipment_bag_full_templates=load_equipment_bag_full_templates(
-                    template_root / "global"
-                ),
-            )
+        guard = build_route_popup_guard(
+            template_root,
+            reward_notice_guard=spec.reward_notice_guard,
+            weekly_reward=lambda: str(_popup_preference(spec.name, params, "weekly_reward", "diamond")),
+            allow_battle_start_confirm=allow_battle_start_confirm,
         )
-        # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
-        guard = install_pc_only_popups(guard, template_root / "global")
         runtime.set_capture_guard(guard)
         if spec.needs_navigation:
             navigator = Epic7Navigator(
@@ -929,15 +773,7 @@ def _build_daily_probe(
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
     if template_root.shared_only:
-        global_root = template_root / "global"
-        navigation_root = template_root / "navigation"
-        runtime.set_capture_guard(Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(global_root),
-            date_change_templates=load_date_change_templates(global_root),
-            login_reward_templates=load_login_reward_templates(global_root),
-            knights_signin_templates=load_knights_signin_templates(navigation_root),
-            arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
-        ))
+        runtime.set_capture_guard(build_daily_popup_guard(template_root))
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,

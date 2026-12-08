@@ -1240,7 +1240,7 @@ def _run_daily_scoped(
 
 
 def _print_run_report(report: DailyReport) -> None:
-    # 「每日任务汇总：」这一行是进度条与会话存档的老契约，格式不动。
+    # 进度条与会话存档依赖「每日任务汇总：」前缀。
     print(f"每日任务汇总：{report.summary_line()}", flush=True)
     # 逐条明细另走一组行：界面结果卡只读这些行，不去解析任何路线日志。
     for line in report.result_lines():

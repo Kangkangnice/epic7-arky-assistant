@@ -356,3 +356,21 @@ def test_template_decode_unsupported_invalid_and_divergent_results():
     with pytest.raises(AssertionError, match="diverged"):
         cache.decode_template(lambda *a: np.zeros((10, 10, 3), dtype=np.uint8),
                               encoded, cv2.IMREAD_COLOR)
+
+
+def test_paired_replay_schedule_and_verify_gate():
+    from auto_game_unified.tools.measure_replay_vision import run_order, verification_ok
+
+    modes = ("off", "strict-verify", "strict-reuse")
+    assert run_order(modes, paired=False) == [(mode, mode) for mode in modes]
+    assert run_order(modes, paired=True) == [
+        ("strict-verify", "strict-verify"),
+        ("off", "off"),
+        ("strict-reuse", "strict-reuse"),
+        ("strict-reuse-2", "strict-reuse"),
+        ("off-2", "off"),
+    ]
+    assert not verification_ok([], "strict")
+    assert not verification_ok([{"strict_hits": 0, "strict_verified": 0}], "strict")
+    assert not verification_ok([{"strict_hits": 2, "strict_verified": 1}], "strict")
+    assert verification_ok([{"strict_hits": 2, "strict_verified": 2}, {}], "strict")

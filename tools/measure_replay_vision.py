@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
+from statistics import median
 import subprocess
 import sys
 import time
@@ -19,6 +21,22 @@ def outcomes(path: Path) -> list[tuple[str, str, str]]:
         state = next((tag for tag in ("failure", "error", "skipped") if case.find(tag) is not None), "passed")
         result.append((case.get("classname", ""), case.get("name", ""), state))
     return sorted(result)
+
+
+def verification_ok(records, candidate: str) -> bool:
+    return (
+        sum(record.get(f"{candidate}_verified", 0) for record in records) > 0
+        and all(record.get(f"{candidate}_hits", 0)
+                == record.get(f"{candidate}_verified", 0) for record in records)
+    )
+
+
+def run_order(modes: tuple[str, ...], *, paired: bool) -> list[tuple[str, str]]:
+    if not paired:
+        return [(mode, mode) for mode in modes]
+    baseline, verify, reuse = modes
+    return [(verify, verify), (baseline, baseline), (reuse, reuse),
+            (f"{reuse}-2", reuse), (f"{baseline}-2", baseline)]
 
 
 def main() -> int:
@@ -42,9 +60,20 @@ def main() -> int:
                             help="Compare exact template decoding across real replays")
     parser.add_argument("--expanded", action="store_true",
                         help="Include additional complete real route replays")
+    parser.add_argument("--paired", action="store_true",
+                        help="Verify once, then measure independent ABBA processes")
     args = parser.parse_args()
+    candidate = next((name for selected, name in (
+        (args.prepare, "prepare"), (args.strict, "strict"),
+        (args.early_best, "early"), (args.resize_template, "resize"),
+        (args.decode_template, "decode"),
+    ) if selected), None)
+    if args.paired and candidate is None:
+        parser.error("--paired requires an explicit exact-reuse candidate")
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        parser.error("--output must be an empty directory; preserve prior evidence")
     prefix = f"{check.PACKAGE}/tests"
     targets = [
         f"{prefix}/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout",
@@ -84,9 +113,26 @@ def main() -> int:
         modes = ("trim1-128", "trim0-128", "trim1-64", "trim0-64")
     else:
         modes = ("off", "strict-verify", "strict-reuse") if args.strict else ("off", "verify", "reuse")
-    for mode in modes:
-        xml = output / f"{mode}.xml"
-        xml.unlink(missing_ok=True)
+    order = run_order(modes, paired=args.paired)
+    try:
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=check.WORKSPACE / check.PACKAGE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+        )
+        head = revision.stdout.strip() if revision.returncode == 0 else None
+    except OSError:
+        head = None
+    (output / "environment.json").write_text(json.dumps({
+        "head": head, "python": sys.version, "platform": platform.platform(),
+        "targets": targets, "order": order,
+        "settings": {name: os.environ.get(name) for name in (
+            "EPIC7_MATCH_CACHE", "EPIC7_TEST_FIXTURE_CACHE",
+            "EPIC7_TEST_FIXTURE_CACHE_MIB", "EPIC7_TEST_TRIM_WS",
+            "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+        )},
+    }, indent=2), encoding="utf-8")
+    for label, mode in order:
+        xml = output / f"{label}.xml"
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
         env.pop("EPIC7_REPLAY_READONLY_SOURCE", None)
@@ -108,8 +154,7 @@ def main() -> int:
             env["EPIC7_TEST_TRIM_WS"] = trim[-1]
             env["EPIC7_TEST_FIXTURE_CACHE"] = "1"
             env["EPIC7_TEST_FIXTURE_CACHE_MIB"] = budget
-        metrics = output / f"{mode}-metrics.json"
-        metrics.unlink(missing_ok=True)
+        metrics = output / f"{label}-metrics.json"
         env["EPIC7_PYTEST_METRICS"] = str(metrics)
         command = [sys.executable, "-m", "pytest", "-q", "-s", f"--junitxml={xml}", *targets]
         started = time.perf_counter()
@@ -117,14 +162,14 @@ def main() -> int:
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         elapsed = time.perf_counter() - started
         log = result.stdout.decode("utf-8", errors="replace")
-        (output / f"{mode}.log").write_text(log, encoding="utf-8")
+        (output / f"{label}.log").write_text(log, encoding="utf-8")
         print(log, flush=True)
         records = [
             json.loads(line.split("[replay-vision-cache] ", 1)[1])
             for line in log.splitlines() if "[replay-vision-cache] {" in line
         ]
-        reports[mode] = {
-            "wall_seconds": elapsed, "exit": result.returncode,
+        reports[label] = {
+            "mode": mode, "wall_seconds": elapsed, "exit": result.returncode,
             "outcomes": outcomes(xml) if xml.exists() else [],
             "cache": records,
             "match_probe": [
@@ -139,8 +184,16 @@ def main() -> int:
             "process_metrics": json.loads(metrics.read_text(encoding="utf-8")) if metrics.exists() else None,
         }
         (output / "comparison.json").write_text(json.dumps(reports, indent=2), encoding="utf-8")
+        if candidate and mode == f"{candidate}-verify" and (
+            result.returncode != 0 or not verification_ok(records, candidate)
+        ):
+            print("[replay-experiment] verification failed; reuse not executed", flush=True)
+            return 1
+        if result.returncode != 0:
+            print(f"[replay-experiment] {label} failed; stopping this experiment", flush=True)
+            return 1
     baseline = reports[modes[0]]["outcomes"]
-    valid = bool(baseline) and all(
+    valid = any(case[2] == "passed" for case in baseline) and all(
         item["exit"] == 0 and item["outcomes"] == baseline
         for item in reports.values()
     )
@@ -182,20 +235,31 @@ def main() -> int:
         valid = valid and all(bool(item["fixture_cache"]) for item in reports.values())
     else:
         valid = valid and all(bool(reports[mode]["cache"]) for mode in modes[1:])
-    candidate = next((name for selected, name in (
-        (args.prepare, "prepare"), (args.strict, "strict"),
-        (args.early_best, "early"), (args.resize_template, "resize"),
-        (args.decode_template, "decode"),
-    ) if selected), None)
     if candidate:
         verify = reports[f"{candidate}-verify"]["cache"]
-        reuse = reports[f"{candidate}-reuse"]["cache"]
-        valid = valid and sum(r.get(f"{candidate}_verified", 0) for r in verify) > 0
-        valid = valid and sum(r.get(f"{candidate}_hits", 0) for r in reuse) > 0
+        valid = valid and verification_ok(verify, candidate)
         valid = valid and all(
-            r.get(f"{candidate}_hits", 0) == r.get(f"{candidate}_verified", 0)
-            for r in verify
+            sum(record.get(f"{candidate}_hits", 0) for record in item["cache"]) > 0
+            for item in reports.values() if item["mode"] == f"{candidate}-reuse"
         )
+    if args.paired:
+        baseline_times = [reports[label]["wall_seconds"] for label in ("off", "off-2")]
+        reuse_mode = modes[2]
+        reuse_times = [reports[label]["wall_seconds"] for label in (reuse_mode, f"{reuse_mode}-2")]
+        summary = {
+            "order": order, "outcomes_equal": valid,
+            "baseline_seconds": baseline_times, "reuse_seconds": reuse_times,
+            "baseline_median_seconds": median(baseline_times),
+            "reuse_median_seconds": median(reuse_times),
+            "paired_reductions_seconds": [
+                baseline_times[0] - reuse_times[0],
+                baseline_times[1] - reuse_times[1],
+            ],
+            "process_metrics_complete": all(item["process_metrics"] is not None
+                                            for item in reports.values()),
+        }
+        (output / "paired-summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        print("[replay-paired] " + json.dumps(summary), flush=True)
     print(f"[replay-experiment] outcomes_equal={valid}", flush=True)
     for mode, item in reports.items():
         print(f"[replay-experiment] {mode}: {item['wall_seconds']:.2f}s", flush=True)

@@ -61,11 +61,10 @@ class DesktopController:
         }
 
     def apply_session(self, state: session.SessionState) -> None:
-        """把上次的勾选 / 次数 / 后端套回来（界面打开时调一次）。
+        """恢复会话；运行期间不应用存档。
 
-        非法值已经在 ``session.load`` 里挡掉了（未知路线、越界次数、只读路线被改）。
-        这里只再守一条**界面自己的规矩**：「单独」这类只能单跑的路线不能和别的共存
-        —— 文件可能是旧版本存的，也可能是路线后来才改成 ``standalone_only`` 的。
+        按当前后端、路线可选性与独立执行约束过滤勾选；次数由 session.load 校验，
+        路线参数按现行声明清洗。
         """
         if self.worker.running:
             return

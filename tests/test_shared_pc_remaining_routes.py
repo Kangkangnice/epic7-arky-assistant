@@ -8,22 +8,20 @@ business receipts, transition contracts and closeout remain production code.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
-import re
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 
 
+from auto_game_unified.tests.business_replay import InputEvent, Stage, run_replay
+
+
 FIXTURES = main.ROOT / "tests" / "fixtures"
-TEMPLATES = (main.ROOT / "games" / "epic7" / "templates").resolve()
 BACKENDS = ("emulator", "pc")
 
 SCREEN = (0, 0, 1982, 1132)
@@ -32,27 +30,6 @@ TAVERN = (1580, 850, 1830, 1070)
 QUICK_MENU_BUTTON = (1780, 35, 1930, 165)
 SIDE_STORY_ENTRY = (1700, 350, 1900, 520)
 HERO_MENU_ENTRY = (1720, 180, 1900, 350)
-
-
-class EndOfRecordedFrames(BaseException):
-    """The next real transition has no recorded frame in this repository."""
-
-
-@dataclass(frozen=True)
-class InputEvent:
-    kind: str
-    action: str
-    region: tuple[int, int, int, int] | None = None
-    start: tuple[int, int] | None = None
-    end: tuple[int, int] | None = None
-    duration_ms: int | None = None
-
-
-@dataclass(frozen=True)
-class Stage:
-    name: str
-    frame: np.ndarray
-    events: tuple[InputEvent, ...] = ()
 
 
 #: 同一条用例里「同一张录制帧」只解码一份 —— 理由与数值见
@@ -115,169 +92,13 @@ def _closeout(terminal: Stage) -> tuple[Stage, ...]:
     )
 
 
-def _run_replay(
-    monkeypatch,
-    tmp_path,
-    route: str,
-    stages: tuple[Stage, ...],
-    *,
-    backend: str,
-    max_cycles=1,
-):
-    # Decode all fixtures before installing the imread spy.  Only production
-    # template reads belong in the evidence ledger.
-    for stage in stages:
-        assert stage.frame.ndim == 3 and stage.frame.shape[2] == 3
-
-    logs: list[str] = []
-    observed: list[tuple[str, str]] = []
-    reads: list[Path] = []
-    ticks = 0
-    stage_index = 0
-    event_index = 0
-
-    def capture() -> np.ndarray:
-        nonlocal ticks
-        ticks += 1
-        if stage_index >= len(stages):
-            raise EndOfRecordedFrames(
-                f"{route}: missing frame after {stages[-1].name}"
-            )
-        assert ticks < 3500, (
-            f"{route}: replay stalled at {stages[stage_index].name}; "
-            f"last logs={logs[-12:]}"
-        )
-        return stages[stage_index].frame.copy()
-
-    def consume(kind: str, action: str, **payload) -> None:
-        nonlocal stage_index, event_index
-        # Poster actions carry a fingerprint suffix in production logs.
-        action = action.split("#", 1)[0]
-        if stage_index >= len(stages):
-            raise EndOfRecordedFrames(
-                f"{route}: unexpected {kind} {action} after {stages[-1].name}"
-            )
-        stage = stages[stage_index]
-        if event_index >= len(stage.events):
-            pytest.fail(
-                f"{route}: unexpected {kind} {action} on {stage.name}; "
-                f"expected terminal/no input; logs={logs[-8:]}"
-            )
-        expected = stage.events[event_index]
-        assert (kind, action) == (expected.kind, expected.action), (
-            f"{route}: action order mismatch on {stage.name}: "
-            f"got {kind}/{action}, expected {expected.kind}/{expected.action}; "
-            f"logs={logs[-20:]}"
-        )
-        if kind == "click":
-            point = payload["point"]
-            assert expected.region is not None
-            left, top, right, bottom = expected.region
-            assert left <= point[0] <= right and top <= point[1] <= bottom, (
-                f"{route}: {action} clicked {point}, outside {expected.region} "
-                f"on {stage.name}"
-            )
-        elif kind == "swipe":
-            assert payload["start"] == expected.start
-            assert payload["end"] == expected.end
-            assert payload["duration_ms"] == expected.duration_ms
-        observed.append((stage.name, action))
-        event_index += 1
-        if event_index == len(stage.events):
-            stage_index += 1
-            event_index = 0
-
-    def action_from_log() -> str:
-        match = re.search(r"动作=(\S+)", logs[-1])
-        assert match is not None, logs[-1]
-        return match.group(1)
-
-    def click(point):
-        consume("click", action_from_log(), point=point)
-
-    def back():
-        consume("back", action_from_log())
-
-    def swipe(start, end, duration_ms):
-        consume(
-            "swipe", action_from_log(), start=start, end=end,
-            duration_ms=duration_ms,
-        )
-
-    def wheel(point, notches):
-        consume("wheel", action_from_log(), point=point, notches=notches)
-
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=swipe,
-        wheel=wheel,
-        emit=logs.append,
-        monotonic=lambda: ticks / 4,
-        diagnostic_dir=tmp_path,
+def _run_replay(monkeypatch, tmp_path, route, stages, *, backend, max_cycles=1):
+    return run_replay(
+        monkeypatch, tmp_path, route, stages, backend=backend,
+        max_cycles=max_cycles, capture_limit=3500,
+        strip_action_fingerprint=True, verify_virtual_sleep=True,
+        require_closeout_log=True,
     )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-
-    imread = cv2.imread
-
-    def track_read(filename, *args, **kwargs):
-        path = Path(filename).absolute()
-        if path.is_relative_to(TEMPLATES):
-            reads.append(path.relative_to(TEMPLATES))
-        return imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", track_read)
-    monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
-
-    # 依赖透传护栏（2026-12-02）：回放里的等待只能是**虚拟**那一份。
-    # 导航器所有的等页面/转场/ESC 收尾都走 `self.sleep`，只要有一个导航器没拿到
-    # 这个替身，它就会按真实 `poll_seconds` 睡 —— 这正是世界首领双方用例花掉
-    # 40 秒的原因（同一用例全虚拟化后 7 秒，断言一字未改）。
-    # 断言盯「传没传」，不盯秒数：机器快慢不该让普通单元测试变红。
-    def virtual_sleep(_seconds: float) -> None:
-        return None
-
-    navigator_sleeps: list[object] = []
-    real_navigator = main.Epic7Navigator
-
-    class RecordingNavigator(real_navigator):  # type: ignore[misc, valid-type]
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            navigator_sleeps.append(self.sleep)
-
-    monkeypatch.setattr(main, "Epic7Navigator", RecordingNavigator)
-
-    spec = get_mode(route)
-    result = main.run_mode(
-        spec=spec,
-        dry_run=False,
-        max_cycles=max_cycles,
-        start_state=spec.default_state,
-        window_backend=backend,
-        # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
-        sleep=virtual_sleep,
-    )
-    assert navigator_sleeps, f"{route}: 这次回放根本没建导航器，护栏等于没跑"
-    assert all(entry is virtual_sleep for entry in navigator_sleeps), (
-        f"{route}: 导航器没拿到回放的虚拟等待，仍在按真实间隔睡"
-    )
-    expected_index = len(stages) - (0 if stages[-1].events else 1)
-    assert stage_index == expected_index, (
-        f"{route}: replay stopped at {stages[stage_index].name}, "
-        f"before all recorded inputs were consumed; result={result}; "
-        f"logs={logs[-20:]}"
-    )
-    assert reads, f"{route}: production read no templates"
-    overlays = [
-        path for path in reads
-        if "pc" in {part.casefold() for part in path.parts}
-    ]
-    assert overlays == [], f"{route}: shared run read pc/ overlays: {overlays}"
-    assert result.closeout_warning is None
-    assert any("收尾=已回到首页" in line for line in logs)
-    return result, logs, observed, reads
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

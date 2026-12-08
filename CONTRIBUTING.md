@@ -71,6 +71,12 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 本机性能验收使用 `python -m auto_game_unified.tools.check --full`。Windows 门禁按执行 pytest 的进程自报的工作集峰值核对 400 MiB，并单独记录 pytest 墙钟。进程指标、JUnit 和日志可用同一轮临时目录名对应。回放使用 OpenCV 和 ONNX 单线程，真实 OCR 输入和判据沿用现有用例。
 
+### 可选现场证据
+
+未入库的实机采集图属于补充验收证据，不属于可移植的固定回归素材。测试只从当前检出的 `runtime_diagnostics/`、`runtime_logs/` 读取，禁止硬编码另一工作副本的目录。跨工作树复验时可显式设置绝对路径 `EPIC7_LOCAL_EVIDENCE_ROOT`，指向包含这两个目录的证据根；不存在的配置路径报错，不自动回退。
+
+普通离线回归缺少这类证据时保留明确的跳过原因；需要验收这些现场用例时另设 `EPIC7_REQUIRE_LOCAL_EVIDENCE=1`，任何缺图或未找到的序列直接失败。记录现场证据根、实际用例与跳过数量；不可用不同现场证据范围的结果直接比较。重要历史故障应将脱敏的真实证据按素材规范纳入可版本化回归集，不能用可选本机文件替代固定门禁。
+
 ## 路线与素材
 
 业务范围和通过条件见[路线开发与验收](docs/howto/route_change.md)，注册和实现见[新增路线指南](docs/EXTENDING.md)。截图与模板的取材、脱敏和入库压缩见[截图与模板采集](docs/TEMPLATE_CAPTURE.md)。跨会话协作优先用独立分支和工作树，共用工作树时按负责人精确暂存。

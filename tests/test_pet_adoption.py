@@ -34,6 +34,8 @@ from auto_game_unified.games.epic7.pet_adoption import (
 )
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_pet_adoption"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
@@ -572,9 +574,7 @@ def test_unknown_shop_row_evidence_never_authorizes_purchase_or_finish(templates
 
 
 # ---- 2026-12-04 现场：PC 免费领养弹窗（原仓库诊断帧，未入库）----------------
-PC_DIAGNOSTICS = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_pet_adoption"
-)
+PC_DIAGNOSTICS = local_evidence_dir("runtime_diagnostics", "epic7_pet_adoption")
 _FREE_LIVE = PC_DIAGNOSTICS / "20261204_084904_037289_timeout_house.png"
 
 
@@ -586,7 +586,7 @@ def _live_frame(path: Path) -> np.ndarray:
     return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
 
 
-@pytest.mark.skipif(not _FREE_LIVE.is_file(), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
+@pytest.mark.skipif(not evidence_available(_FREE_LIVE), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
 def test_pc_free_popup_is_read_from_title_and_quota_text(templates):
     """PC 免费领养弹窗：标题 0.6924、免费说明 0.5755，低于 0.80，按钮免费文字 0.9360；须在同页证据成立时生成 adopt-free。"""
     frame = _live_frame(_FREE_LIVE)
@@ -604,7 +604,7 @@ def test_pc_free_popup_is_read_from_title_and_quota_text(templates):
     assert 580 <= action.point[0] <= 900 and 920 <= action.point[1] <= 1020, action.point
 
 
-@pytest.mark.skipif(not _FREE_LIVE.is_file(), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
+@pytest.mark.skipif(not evidence_available(_FREE_LIVE), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
 def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
     """反例：免费额度文案读不到时不点免费，按证据冲突停手。"""
     frame = _live_frame(_FREE_LIVE)

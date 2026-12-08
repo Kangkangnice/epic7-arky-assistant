@@ -40,6 +40,8 @@ from auto_game_unified.games.epic7.runner_base import NOT_STABLE
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero"
 NAV_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
@@ -112,17 +114,14 @@ def shifted_list(screen, pixels):
 
 class CardSwitchMotionObserverTests(unittest.TestCase):
     def test_pc_same_name_copy_shift_is_confirmed_after_the_list_settles(self):
-        recordings = (
-            Path("D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics")
-            / "epic7_hero_synthesis"
-        )
+        recordings = local_evidence_dir("runtime_diagnostics", "epic7_hero_synthesis")
         for time in ("090755", "090813", "090830"):
             with self.subTest(time=time):
                 frames = [
                     next(recordings.glob(f"20261204_{time}*switch_{stage}.png"), None)
                     for stage in ("before", "departure", "final")
                 ]
-                if any(path is None for path in frames):
+                if not evidence_available(*frames):
                     self.skipTest("本机没有同名副本切换的原始诊断帧")
                 before, movement, settled = (live_fixture(path) for path in frames)
                 no_departure = CardSwitchMotionObserver(before)
@@ -3715,9 +3714,7 @@ class BlackScreenTests(unittest.TestCase):
 
 
 # ---- 2026-12-04 现场：伊顿只有 D 级印记（原仓库诊断帧，未入库）--------------
-PC_DIAGNOSTICS = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_hero_synthesis"
-)
+PC_DIAGNOSTICS = local_evidence_dir("runtime_diagnostics", "epic7_hero_synthesis")
 D_RATING_LIVE = PC_DIAGNOSTICS / "20261204_091136_540331_timeout_hero_list.png"
 PC_HERO_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero_pc"
 
@@ -3737,7 +3734,7 @@ class PcVisibleRatingTests(unittest.TestCase):
         self.machine.filter_verified = True
 
     def test_visible_d_rating_is_non_sss(self):
-        if not D_RATING_LIVE.is_file():
+        if not evidence_available(D_RATING_LIVE):
             self.skipTest("本机没有 2026-12-04 的伊顿帧")
         screen = live_fixture(D_RATING_LIVE)
 

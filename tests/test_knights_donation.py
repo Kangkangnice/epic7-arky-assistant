@@ -68,6 +68,8 @@ from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "knights_donation"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation"
@@ -1942,9 +1944,7 @@ def test_shared_support_reward_clears_pending_without_resubmitting():
 
 
 # ---- 2026-12-04 现场：支援成功后的奖励回执（原仓库诊断帧，未入库）----------
-PC_RECEIPT_DIAGNOSTICS = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_knights_donation"
-)
+PC_RECEIPT_DIAGNOSTICS = local_evidence_dir("runtime_diagnostics", "epic7_knights_donation")
 LIVE_RECEIPTS = (
     PC_RECEIPT_DIAGNOSTICS / "20261203_170158_560961_timeout_transition_support-one.png",
     PC_RECEIPT_DIAGNOSTICS / "20261204_083533_249985_timeout_transition_support-one.png",
@@ -1972,7 +1972,7 @@ class PcSupportReceiptTests(unittest.TestCase):
 
     def test_both_live_receipts_dismiss_and_count_one_support(self) -> None:
         for path in LIVE_RECEIPTS:
-            if not path.is_file():
+            if not evidence_available(path):
                 self.skipTest(f"本机没有现场帧 {path.name}")
             subject = self._machine()
             subject.support_receipt_pending = True

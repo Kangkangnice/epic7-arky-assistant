@@ -36,6 +36,8 @@ from auto_game_unified.games.epic7.sanctuary import (
     detect_resume_point,
 )
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_sanctuary"
@@ -705,9 +707,7 @@ def test_unknown_action_evidence_does_not_finish_as_empty(key):
 
 
 # ---- 2026-12-04 现场：PC 圣域主页（原仓库诊断帧，未入库）--------------------
-PC_DIAGNOSTICS = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_sanctuary"
-)
+PC_DIAGNOSTICS = local_evidence_dir("runtime_diagnostics", "epic7_sanctuary")
 LIVE_HOME_FRAMES = (
     PC_DIAGNOSTICS / "20261204_084300_739216_unknown_animated_page.png",
     PC_DIAGNOSTICS / "20261204_084707_711767_expected_lobby.png",
@@ -722,7 +722,7 @@ def _live_frame(path: Path) -> np.ndarray:
 
 
 @pytest.mark.skipif(
-    not all(path.is_file() for path in LIVE_HOME_FRAMES),
+    not evidence_available(*LIVE_HOME_FRAMES),
     reason="本机没有 2026-12-04 的 PC 圣域主页帧",
 )
 @pytest.mark.parametrize("path", LIVE_HOME_FRAMES, ids=lambda p: p.stem)

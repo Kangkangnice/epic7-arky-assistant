@@ -21,6 +21,8 @@ from auto_game_unified.games.epic7.craft_equipment import (
 )
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_craft_equipment"
@@ -155,9 +157,7 @@ if __name__ == "__main__":
 
 
 # ---- 2026-12-04 现场：PC 钢铁工坊「未选部位」页（原仓库诊断帧，未入库）----
-PC_DIAGNOSTICS = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_diagnostics/epic7_craft_equipment"
-)
+PC_DIAGNOSTICS = local_evidence_dir("runtime_diagnostics", "epic7_craft_equipment")
 _UNSELECTED_LIVE = PC_DIAGNOSTICS / "20261204_091735_296533_unknown_animated_page.png"
 
 
@@ -169,7 +169,7 @@ class PcHomePageTests(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        if not _UNSELECTED_LIVE.is_file():
+        if not evidence_available(_UNSELECTED_LIVE):
             self.skipTest("本机没有 2026-12-04 的未选部位帧")
         raw = cv2.imread(str(_UNSELECTED_LIVE), cv2.IMREAD_COLOR)
         assert raw is not None

@@ -33,6 +33,8 @@ from auto_game_unified.games.epic7.labyrinth_stone import (
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.tests.fixture_images import iter_named_frames
 
+from auto_game_unified.tests.local_evidence import evidence_available, local_evidence_dir
+
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
@@ -1023,10 +1025,7 @@ def test_emulator_never_registers_the_pc_alt_anchor():
 
 # 2026-12-04 现场采集（原仓库 runtime_logs，未入库）：PC 商店顶部 / 滚动后 /
 # 购买确认 / 取消后四帧。采集帧留在忽略目录，CI 上整组跳过。
-PC_COLLECTION = Path(
-    r"D:/AI/codex/auto_game/auto_game_unified/runtime_logs/pc-visual-migration"
-    r"/pc-collection-20261204"
-)
+PC_COLLECTION = local_evidence_dir("runtime_logs", "pc-visual-migration", "pc-collection-20261204")
 
 
 def _collection_frame(name: str) -> np.ndarray:
@@ -1042,14 +1041,14 @@ def _pc_shop_machine():
 
 
 _needs_collection = pytest.mark.skipif(
-    not all(
-        (PC_COLLECTION / f"{name}.png").is_file()
+    not evidence_available(*(
+        PC_COLLECTION / f"{name}.png"
         for name in (
             "labyrinth-shop-confirm-pc",
             "labyrinth-shop-top-pc",
             "labyrinth-shop-scrolled-pc",
         )
-    ),
+    )),
     reason="本机没有 2026-12-04 的迷宫商店采集帧",
 )
 

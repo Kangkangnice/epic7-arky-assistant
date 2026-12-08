@@ -1168,11 +1168,7 @@ class RetrySuppressionTests(unittest.TestCase):
         return len(clicks), runtime.messages
 
     def test_a_frozen_screen_is_never_clicked_twice(self):
-        """画面完全冻结（模拟器不重绘）⇒ 判为游戏正忙：**只点一次**。
-
-        ⚠️ 这正是 2026-10-09 那两次事故的现场形态：源页判据在**陈旧帧**上一直命中
-        （实测 21:03:43 点完，源页被判「仍在」整整 11 秒），而画面其实早就冻住了。
-        """
+        """陈旧冻结帧即使源页仍命中也不可重复输入；实测源页保持 11 秒，测试要求只点一次。"""
         count, messages = self._run_select_team((recorded_screen("floor_list"),))
 
         self.assertEqual(
@@ -1271,17 +1267,7 @@ if __name__ == "__main__":
 
 
 class StaminaShortageTests(unittest.TestCase):
-    """「行动力不足」：能补就按选项补，不许补就正常收工（2026-11-04 14:05 真机）。
-
-    点「战斗开始」时行动力不够，游戏弹一层模态框盖住准备战斗页。旧代码
-    ``_overlay_kind`` 只认「战斗指南 / 英雄恢复」⇒ 主循环把「来源=准备战斗仍在」
-    当成「没点动」，对 (1726,1040) 补点 4 次（全被弹窗吞掉），45 秒后报
-    ``动作[battle-start]未稳定进入[...]``，每日任务记 ✗。
-
-    2026-11-15 起口径与主线 / 狗粮 / 支线一致：弹窗是同一个，补充走
-    ``stamina.py`` 的两段式决策；只有「关掉补充」或「达到上限」时才抛
-    ``StaminaShortage``（退出码 2，正常业务退出）。
-    """
+    """行动力不足覆盖层优先于准备战斗底页，按 stamina.py 两段式决策及补充预算处理；禁止补充或额度耗尽时抛 StaminaShortage，正常业务退出。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
 
@@ -1346,20 +1332,7 @@ class StaminaShortageTests(unittest.TestCase):
 
 
 class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
-    """第 25 层打完**直接进 CLEAR 结算页**，没有三选一装置页（2026-11-04 23:52 真机）。
-
-    事故链：PC 客户端打满 25 层后落在「CLEAR / 占领奖励 / 征服」屏上 ⇒
-    ``card_decide``+``card_hint`` 不成立、``battle_failed`` 也不成立 ⇒
-    ``observe_battle.result_visible`` 全 False，监督干等 216 秒后报
-    「战斗画面持续无法识别」，把正常通关记成故障，每日任务 ✗。
-
-    修法是把 ``result_clear`` 接进双端共享的 ``result_visible``：
-    普通先三选一与直接结算均保留；以实际页面证据决定，不按平台决定。
-
-    反例证据（同一批真机帧扫描）：CLEAR 页的 ``card_decide`` 0.31 / ``card_hint``
-    0.27，三选一判据确实不成立；而 ``battle_failed`` 在三选一页才是主判据，
-    两组互不覆盖 ⇒ 加这一条不会把「打不过」误判成「打完了」。
-    """
+    """第 25 层可能直接进入 CLEAR 结算，须以 result_clear 作为共享监督交接证据，不按平台分叉。该帧 card_decide 0.31、card_hint 0.27，三选一不成立；须与 FAILED 业务结局区分。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CLEAR_FRAME = "battle_clear_pc_20261104"
@@ -1448,18 +1421,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
 
 
 class ConqueredFloorListTests(unittest.TestCase):
-    """本阶段 25 层全部占领后，楼层列表的按钮从「选择队伍」变成「编队」。
-
-    事故（2026-11-05 00:26 真机）：上一轮把第 25 层打完并领取后，再跑月塔
-    ``enter-tower`` **转场验收就失败** —— 目标页判据 `FLOOR_LIST` 只认
-    `floor_select_team`，而这一页上是「编队」，原样只有 **0.5897**（阈 0.88）。
-    于是干等 60 秒报 `no_transition_enter-tower`，把「今天已经打满」报成故障。
-    这条 ✗ 会**每天重复**，直到阶段重置为止。
-
-    判据的可证伪性：`floor_select_team` 与 `floor_team_edit` 是**同一枚按钮**
-    （落点中心同为 (1744,1040)、尺寸同为 280x76，只差文字）⇒ 不存在
-    「模型认错了地方」这一层怀疑，只能解释为「按钮换字了」。
-    """
+    """全部占领后楼层列表显示编队；floor_select_team 在该帧 0.5897（阈 0.88），floor_team_edit 是同一按钮文字变体，中心 (1744,1040)、尺寸 280×76。须识别楼层列表并区分完成态。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CONQUERED_FRAME = "floor_list_conquered_pc_20261105"
@@ -1504,16 +1466,7 @@ class ConqueredFloorListTests(unittest.TestCase):
 
 
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):
-    """开战落点只有一份：模拟器 2026-10-08 实测的那个点，PC 也用它。
-
-    2026-12-02 统一。原先 PC 点当帧识别到的按钮中心、模拟器点固定点，同一条业务
-    规则按平台分成两支。
-
-    ⚠️ 这里**没有**「同一帧喂两个后端」的断言：PC 的「准备战斗」页在模拟器装配下
-    根本认不出来（模板原样 0.7295，阈 0.88，只有走 PC 的文字补救才到 0.9397），
-    拿它去对比两种后端等于要求模拟器认一张它没有的版面。跨端一致性由「常量只有
-    一份、判据仍然要认出按钮」两个事实共同保证，见下面两条用例。
-    """
+    """开战固定落点共享，PC 两种准备页须先通过按钮识别，且落点在框内。参考 PC 原样 0.7295（阈 0.88）、文字佐证 0.9397；本组只运行 PC 装配，不等同于同帧双端对照。"""
 
     POINT = (1726, 1040)
     FRAMES = ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104")

@@ -3102,12 +3102,7 @@ class RunnerFlowTests(unittest.TestCase):
         )
 
     def test_silent_wait_saves_a_frame_once_and_survives_a_disk_failure(self):
-        """等判据出货时留一张现场帧；只留首帧；存不下来也不许炸。
-
-        判据沉默的形态是「什么都不做」⇒ 不会走到超时分支 ⇒ 一张图都不会留。
-        2026-10-04 那次能挖出 0.593 纯属侥幸（它恰好超时了）；沉默若发生在转场
-        验收里（走「重试 4 次」的正常路径），就彻底盲了。
-        """
+        """材料判据无动作时保存首张诊断帧，保存失败不影响主流程；等待及重试期间也须保留证据。"""
         from pathlib import Path as _Path
         import tempfile
 
@@ -3202,13 +3197,7 @@ class RunnerFlowTests(unittest.TestCase):
         )
 
     def test_successful_card_transitions_do_not_arm_loop_recovery(self):
-        """连续 16 次成功的同动作转场不许被当成「原地打转」。
-
-        ⚠️ 2026-09-26 起这条不再靠「看 recovery 有没有被调」来断言 ——
-        回大厅恢复那条通道整段删除了。现在只看两条：**抛的是什么错**
-        （这里是测试自己喂完 preview 触发的 ``StopIteration``，不是循环检测）与
-        **日志里有没有循环检测**。
-        """
+        """连续 16 次同动作成功转场不属于循环故障；序列耗尽的 StopIteration 与循环检测异常、日志须区分。"""
         clock = FakeClock()
         logs = []
         screen = fixture("list_no_reddot")
@@ -3740,11 +3729,7 @@ def live_fixture(path: Path):
 
 
 class PcVisibleRatingTests(unittest.TestCase):
-    """09:11 实跑：伊顿的评级徽章原样 0.5694，落在 0.55–0.90 的灰区。
-
-    灰区一律判未知会让这批普通英雄永远停手；判据改为「灰区里必须真的看到
-    D 级印记才算非 SSS」。D 印记读不到就仍然停手，不能反向放开。
-    """
+    """伊顿评级真实样本原样 0.5694，处于 0.55~0.90 灰区；须有 D 级印记独立证据才认非 SSS，证据不足仍停手。"""
 
     def setUp(self):
         self.enterContext(matching_backend("pc"))

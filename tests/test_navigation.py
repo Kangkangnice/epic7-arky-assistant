@@ -1881,16 +1881,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_blue_selected_row_is_recognized_and_never_clicked_again(self):
-        """2026-11-23 真机：新版蓝底选中态认不出，社区签到连点 4 次进不去。
-
-        诊断帧上「更多精彩活动」已高亮、右侧「前往活动页」已出现；但旧米黄底
-        模板原样只有 0.6189、当时唯一的白字候选只有 0.8631，两样都过不了线。
-        导航于是判「未选中」，扫描退到分组标题兜底又点同一行，把选中取消了。
-
-        这条用例钉三件事：① 判页认 ``activity_web_promo``；② 命中确实来自新增的
-        白掩膜候选（原样在这一帧必须**仍不过阈**，否则本用例证明不了新候选的价值，
-        也不能偷偷把老帧的口径改掉）；③ 扫描报「目标态已达成」且**一击不发**。
-        """
+        """蓝底选中态已显示前往活动页；米黄底原样 0.6189、单白字候选 0.8631，均未过阈。须识别 activity_web_promo，独立验证原样不过阈、白掩膜候选命中，扫描确认目标已达成且不发点击。"""
         frame = fixture("activity_web_promo_blue_selected_live_20261123")
         navigator = self.navigator([frame] * 30)
 
@@ -2208,12 +2199,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([], backs)
 
     def test_unknown_page_never_clicks_the_screen_centre(self):
-        """认不出的页面**不许去点屏幕中央** —— 这是事故，不是功能。
-
-        ⚠️ 这条用例 2026-09-26 整个翻过来了：它以前守的是「点中央唤醒 4 次」，
-        那正是用户当场抓包的现象（「眼睛瞎了一直点中间」）。回家现在只有一套
-        实现（v2），认不出就按 ESC 兜底 —— **屏幕中央一个点都不许落**。
-        """
+        """回大厅遇未知页面仅按契约进行 ESC 兜底，不猜测中央点击。"""
         clicks: list[tuple[int, int]] = []
         backs: list[bool] = []
         unknown = fixture("story_stage").copy()
@@ -2235,11 +2221,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_story_ready_does_not_click_the_in_page_back_arrow(self):
-        """关卡页回家不点左上角那颗页内返回箭头 —— 一律按 ESC。
-
-        用户 2026-09-25 定下的口径：「新开发的这个一定要都按 ESC 来」，
-        点死坐标（页内箭头那颗）换分辨率 / UI 微调就崩。
-        """
+        """关卡页回大厅使用 ESC，不以固定坐标点击页内返回箭头。"""
         clicks: list[tuple[int, int]] = []
         backs: list[bool] = []
         navigator = self.navigator(
@@ -2280,12 +2262,7 @@ class NavigationTests(unittest.TestCase):
         self.assertLess(len(backs), 8, f"卡住的页面上把 ESC 按满了：{len(backs)} 次")
 
     def test_ineffective_navigation_click_is_retried_after_the_verify_window(self):
-        """点了导航锚点但页面纹丝不动：验收窗口一到就提前重试。
-
-        实机日志 epic7_shop_refresh.log 2026-09-10 里三次点同一个坐标 (82,521)，
-        前两次各白等 92 秒才重试。这条用例盯的就是「第一次没生效到第二次点击之间
-        只隔了验收窗口，而不是整个转场窗口（48 帧 ≈ 24 秒）」。
-        """
+        """导航输入未生效时按点击验收窗口重试，而非等待完整转场预算；反例坐标 (82,521)，重复等待曾达 92 秒。测试序列 48 帧约 24 秒。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         click_times: list[float] = []
@@ -2334,13 +2311,7 @@ class NavigationTests(unittest.TestCase):
         self.assertLess(gap, 12.0)
 
     def test_repeated_ineffective_clicks_probe_the_input_channel_once(self):
-        """连点两次都纹丝不动 ⇒ 补一次模拟器输入通道自检，且**只补一次**。
-
-        2026-10-03 实测：远征与英雄合成各连点 4 次无效，诊断图却是完好的大厅画面，
-        光看日志**分不清「通道断了」还是「游戏没响应」**。通道自检此前只在开跑前跑
-        一次（``main._build_runtime``），跑到一半坏掉就再没人查 —— 这条用例盯的就是
-        「连续无效时补一次自检」，位置在第 2 次重试，不是每次重试都补。
-        """
+        """连续两次无效输入后补一次模拟器输入通道自检，仅在第二次重试触发，以区分通道故障与游戏未响应。"""
         clicks: list[tuple[int, int]] = []
         probes: list[int] = []
         logs: list[str] = []
@@ -2395,11 +2366,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([(1790, 326)], clicks)
 
     def test_navigation_transition_never_clicks_a_static_unknown_screen(self):
-        """转场里出现「静止但认不出」的画面：只等，不点（曾点屏幕中央 = 瞎猜）。
-
-        ⚠️ 2026-09-26 翻转：以前这条守的是「点屏幕中央 (991, 566) 三次」，
-        那正是用户抓包的「眼睛瞎了一直点中间」。点中央没有判据，现在只等画面自己变。
-        """
+        """转场遇静止未知页面只等待有效证据，不猜测中央坐标。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         unknown = fixture("story_stage").copy()
@@ -2429,13 +2396,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(1, len(clicks))
 
     def test_dark_portrait_lobby_is_recognized_by_the_white_text_candidate(self):
-        """换大厅背景后仍能认出大厅，靠的是抗背景的紧白字模板。
-
-        2026-11-21：用户把大厅换成紫黑角色立绘，原 `lobby_story` 模板含旧背景，
-        分数从 0.93 掉到 0.84（阈 0.80）。新增的紧白字模板只认「Episode」四字，
-        在新紫黑 / 旧木桌 / 旧动画三帧上白字口径 1.00 / 1.00 / 0.93；全库 18 张
-        过 0.90 全是真大厅页。这条测试钉住「新背景能认出」与「非大厅不误认」。
-        """
+        """大厅背景变体：原样 lobby_story 0.93→0.84（阈 0.80）；紧白字 Episode 在紫黑、木桌及动画三帧上为 1.00/1.00/0.93。标定全库 18 张超过 0.90 的帧均为大厅；同时验证非大厅排他。"""
         navigator = self.navigator([])
         for lobby_fixture in (
             "lobby_dark_portrait_live_20261121",
@@ -2449,14 +2410,7 @@ class NavigationTests(unittest.TestCase):
             self.assertNotEqual("lobby", navigator.observe(fixture(other)).name)
 
     def test_lobby_story_click_anchor_falls_back_to_white_text(self):
-        """主线入口 `lobby_story` 在「没有 New Story 角标」时仍能点中（2026-11-22）。
-
-        真机帧 20261122_114740：原模板 310x60 裁了会变的橙色 "New Story" 角标，
-        角标消失后裸分 0.7630（阈 0.80）⇒ 观察层靠 tight_white 认出大厅，但导航
-        点击锚点写死 `lobby_story` 只走原模板 ⇒ 报「缺少导航锚点」、进不去主线。
-        本测试钉住白字兜底登记进 EXTRA_WHITE_CANDIDATES 后：失败帧命中、点击落点在
-        Episode 按钮内、历史夹具原样路径逐字节不变、观赏模式帧不受影响。
-        """
+        """无 New Story 角标真实帧 20261122_114740：含角标的 310x60 模板得分 0.7630（阈 0.80）。白字候选须支持导航定位，落点在 Episode 按钮内，并保持原样夹具路径及观赏模式行为。"""
         navigator = self.navigator([])
 
         failed = fixture("lobby_no_newstory_badge_live_20261122")
@@ -2480,12 +2434,7 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNone(navigator._locate(spectator, "lobby_story"))
 
     def test_the_smooth_fallback_stays_an_audited_allowlist(self):
-        """低通兜底**只能按名单开**，且名单里的锚点必须事先登记过搜索区域。
-
-        名单写死在这条测试里 ⇒ 以后想给别的锚点开，必须回来改这里，也就逼着自己
-        先跑一遍全库扫描证明「不漏真页、不放冒牌」（2026-11-01：``lobby_battle``
-        就是因为「退出确认弹窗」被抬到 0.843 而被拒之门外的）。
-        """
+        """本测试锁定 SMOOTH_FALLBACK_ANCHORS 的显式名单及已登记搜索区域，不代表所有类别级文字兜底仅依赖该名单。新增名单须有正反例依据；lobby_battle 的退出确认反例低通可达 0.843。"""
         self.assertEqual(
             frozenset(
                 {
@@ -2543,14 +2492,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([(1795, 635), (710, 995)], clicks)
 
     def test_community_navigation_goes_through_the_more_activities_row(self):
-        """常规情形：大厅 → 活动页（未选中）→ 点「更多精彩活动」→ 点「前往活动页」。
-
-        2026-11-22：这是 10-30 那版「直接点固定坐标」的反转。活动页第三次换版后，
-        右下角不再是网页活动宣传位，必须先选中那一行才会出现按钮
-        （用户原话：「点击更多精彩活动，然后再点击右下角的有一个前往活动页」）。
-
-        ⇒ 三步：大厅点「活动」→ 活动页点那一行 → 推广态点「前往活动页」。
-        """
+        """社区导航从大厅进入未选中活动页，选中更多精彩活动后再点击前往活动页，须按三步执行。"""
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
@@ -2581,14 +2523,7 @@ class NavigationTests(unittest.TestCase):
 
 
     def test_new_blue_activity_page_selected_state_and_group_title_fallback(self):
-        """2026-11-22 新版蓝底活动页：选中态靠白字认；灰字态靠分组标题兜底。
-
-        背景：活动页第三次换版后，右下角不再是「前往活动页」，而是
-        「D-18 灰烬的默示 / 开启 5-1」的锁卡 —— 固定坐标点 4 次全空。
-        新版那一行**选中态是蓝底白字**、**未选中态是浅底灰字**：
-        白字口径只认前者；后者没有可靠口径，只能退到「网页活动入口」分组标题、
-        点标题下方第一行（结构稳定，颜色不稳定）。
-        """
+        """活动页蓝底白字选中态由文字判定，浅底灰字未选中态可按网页活动入口分组定位第一行；未选中时右下可能是 D-18 锁卡，禁止固定坐标直接进入网页。"""
         selected = load_template(str(FIXTURES / "activity_menu_blue_ui_live_20261030.png"))
         scrolled = load_template(str(FIXTURES / "activity_menu_scrolled_live_20261122.png"))
         navigator = Epic7Navigator(
@@ -2617,20 +2552,7 @@ class NavigationTests(unittest.TestCase):
         assert navigator._locate(scrolled, "activity_web_entry") is None
 
     def test_community_navigation_works_when_the_row_is_already_selected(self):
-        """⚠️ 进活动页时那一行**已经是选中态** ⇒ 一样要走通。
-
-        ⚠️⚠️ 这是 2026-10-07 用户实跑发现的（12:44 那次测试）：
-        「如果我一点到活动就在那个更多精彩里面，它就识别不到了，
-        就是他一定得说我一开始不在这一个更多精彩活动」。
-
-        真因：游戏**记得**上次在活动页上选没选「更多精彩活动」⇒ 点进来的画面
-        可能直接是选中态（那一行已经变橙）。而导航链第一步原来只声明
-        ``("activity_menu",)``（**只有未选中态**）⇒ ``_wait_for_page`` 会一直等
-        一个**永远不会出现**的页面直到超时。
-
-        ⇒ 现在第一步的出口是**两个态**。这条用例喂「进页面就是选中态」的帧序，
-        断言**只点两下**（跳过「选中」那一步）。
-        """
+        """活动入口可能直接进入已选中推广态；第一步须接受两种合法目标页，已选中时跳过选中动作，总共两次点击。"""
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
@@ -2710,13 +2632,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([(1819, 537), (1080, 357)], clicks)
 
     def test_labyrinth_navigation_switches_back_from_the_remembered_season_tab(self):
-        """游戏记住上次停在哪一栏：跑过远征之后，迷宫进战斗页会直接落在赛季页。
-
-        2026-10-04 每日任务**卡死在这里** —— 迷宫的链当时只认 battle_menu，落到
-        season_menu 之后没有下一步可走，干等约 92 秒报「导航开始前应处于[大厅]」，
-        当天强化石一根都没买。夹具 ``season_menu_general_tab_20261004`` 就是那次
-        失败的实机卡帧（runtime_diagnostics/epic7_labyrinth_stone/20261004_081751）。
-        """
+        """战斗页可能记住赛季标签；迷宫导航须从 season_menu 切回一般页。真实夹具 season_menu_general_tab_20261004 来源 runtime_diagnostics/epic7_labyrinth_stone/20261004_081751。"""
         clicks: list[tuple[int, int]] = []
         stuck_frame = fixture("season_menu_general_tab_20261004")
         navigator = self.navigator(
@@ -2754,22 +2670,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([(1819, 537)], clicks)
 
     def test_general_tab_candidates_cover_both_source_pages(self):
-        """「一般」标签是**两张候选图**，各管一个来源页 —— 缺一张那一步就点不下去。
-
-        这一步（``modes.py`` 迷宫链的「切回一般页」）的来源页有两个：赛季页与第三页，
-        而「一般」标签在两者上的底纹不同。同框 (105,175,240,90) 实测（246 张全扫）：
-
-            截自赛季页的那张：赛季页 0.8668 / 第三页 **0.8185**（差 0.0015 不到 0.82）
-            截自第三页的那张：第三页 1.0000 / 赛季页 0.7154
-
-        只留第一张时，第三页上 ``_locate`` 返回 None ⇒ ``_transition`` 抛
-        「缺少导航锚点」，连点都点不下去 —— 这是 2026-10-12 那次失败的第二个成因
-        （现场帧 ``tests/fixtures/epic7_navigation/battle_menu_third_tab_20261012.png``）。
-
-        ⚠️ 敢用「哪张胜出都行」是因为**命中中心恒在同一格**：锚点区域
-        (100,165,250,105) 只比模板大 10x15 像素 ⇒ 中心必在 (225±5, 222±3) 之内，
-        两张候选都落在「一般」标签那一格里。所以这一步不需要固定坐标。
-        """
+        """一般标签在赛季页与第三页背景不同。246 张样本标定：赛季图两页 0.8668/0.8185，第三页图 0.7154/1.0000（阈 0.82）；区域 (100,165,250,105) 约束落点在 (225±5,222±3)，不得猜固定坐标。第三页正例 battle_menu_third_tab_20261012.png。"""
         navigator = self.navigator([])
         season_page = fixture("season_menu_general_tab_20261004")
         third_page = fixture("battle_menu_third_tab_20261012")
@@ -2807,17 +2708,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertIsNone(navigator._locate(fixture("exit_dialog"), "battle_general_tab"))
 
     def test_pc_fodder_side_story_is_recognized_on_pc_side_story_page(self):
-        """PC 移植回归（2026-11-04 每日任务实跑）：导航 大厅 → fodder_side_story 失败，
-        根因是 ``side_story_special_book`` 的 PC 覆盖图 385×110 与搜索区 (1520,900,385,110)
-        **等大**，模板只能摆一次、中心被锁死在 (1712,955)，而真机按钮中心在 (1694,946)，
-        偏 (-18,-9) ⇒ 分数从 0.7176 塌到 0.1781（阈 0.82）⇒ 导航永远以为还在转场。
-
-        修复：把 PC 覆盖图重裁成只含「特别的时间之书」文字的 196×68（远小于区域），
-        能在区域里滑到真中心，该 PC 帧上实测 1.0000。全库 476 张夹具扫描**仅**两张
-        支线故事真机帧命中、零误报（含月光剧场主页）。
-
-        这条测试钉住：PC 支线故事真机帧必须 ``observe() == "fodder_side_story"``。
-        """
+        """PC 支线真实帧须判 fodder_side_story。历史几何反例：385×110 模板与 (1520,900,385,110) 区域等大，中心 (1712,955) 偏离真实 (1694,946)，分数 0.7176→0.1781（阈 0.82）；196×68 文字裁剪标定 1.0000，476 帧中仅两张支线正例命中。运行素材按共享路径解析。"""
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
@@ -2831,13 +2722,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual("fodder_side_story", observation.name)
 
     def test_pc_side_story_special_book_covers_both_renderings(self):
-        """P3 续（2026-11-04 14:19 实跑）：早上重裁的 PC 图只认 07:27 那批帧。
-        下午同一颗「特别的时间之书」按钮换了另一套渲染，互比只有 **0.7720**
-        （阈 0.82）⇒ 第一跳判 unknown ⇒ 重试再点，落进月光剧场主页。
-
-        两张图互为候选（任一张过阈即命中、取最高分），阈值与区域都不变。
-        全库 517 帧扫描：除支线故事页外最高 0.6024，零冒牌。
-        """
+        """两种 PC 支线故事整帧均须判 fodder_side_story；渲染互比分数 0.7720（阈 0.82），517 帧扫描的非支线最高 0.6024。"""
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
@@ -2854,11 +2739,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual("fodder_side_story", observation.name)
 
     def test_pc_story_ready_covers_both_button_renderings(self):
-        """P4 续（2026-11-04 14:25 / 14:44 实跑）：导航 大厅 → story_ready 失败，
-        日志写「画面已静止但仍认不出是哪一页」。白掩膜口径下两张旧模板在下午帧
-        分别只有 0.7378 / 0.8515（阈 0.90）；而 01:59 那批帧用旧图是 1.0000。
-        ⇒ 两套渲染都得留着，补第三张候选、阈值不动。
-        """
+        """PC 主线关卡详情不同渲染帧须判 story_ready；白掩膜参考分数 0.7378/0.8515（阈 0.90），另一变体 1.0000；以共享运行判据验证。"""
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
@@ -2879,10 +2760,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertEqual("story_ready", navigator.observe(frame).name)
 
     def test_pc_moonlight_theater_home_is_not_fodder_side_story(self):
-        """排他性回归（2026-11-04）：月光剧场**主页**上没有「特别的时间之书」按钮，
-        所以绝不能被 ``side_story_special_book`` 认成支线故事页。全库扫描已确认该主页帧
-        对 ``side_story_special_book`` 不过阈。
-        """
+        """月光剧场主页不含特别的时间之书，不得识别为 fodder_side_story；全库标定该主页未过 side_story_special_book 阈值。"""
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
@@ -2896,17 +2774,7 @@ class NavigationTests(unittest.TestCase):
         self.assertNotEqual("fodder_side_story", observation.name)
 
     def test_pc_moonlight_theater_home_is_not_tower_home(self):
-        """PC 移植回归（2026-11-04 每日任务实跑）：月光剧场主页右下角也有一枚**同款绿色
-        「入场」按钮**，把 ``tower_home`` 的 ``home_enter`` 锚点高分吃下
-        （月光剧场主页帧 0.9266 @ (1693,1008) 落在 region 内）⇒ 月光剧场主页被误判成月塔主页，
-        导航转场合同彻底走偏。
-
-        修复：给 ``tower_home`` 判定加第二维证伪 —— 月塔主页**专有**的左上角标题
-        「欧多马顿塔」(``tower_home_title``)。两枚锚点同时过阈才认月塔主页。全库扫描确认
-        真实月塔主页帧仍过阈、月光剧场主页帧（无此标题）不过阈。
-
-        这条测试钉住：月光剧场主页帧 ``observe()`` 绝不能是 ``"tower_home"``。
-        """
+        """月光剧场同款绿色入场按钮在 home_enter 区域命中 0.9266、中心 (1693,1008)；月塔须同时有专属标题 tower_home_title，月光剧场不得判 tower_home。"""
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         navigator = Epic7Navigator(
@@ -2937,11 +2805,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual("tower_home", observation.name)
 
     def test_battle_menu_identity_is_decided_by_which_tab_is_selected(self):
-        """同一屏按「哪个标签被选中」分成三页，五张真机帧各归各的。
-
-        旧口径是「顶栏标题 + 『赛季』**未**选中」—— 一般页与第三页都满足它，
-        于是第三页被当成一般页（2026-10-12 迷宫失败的根因）。
-        """
+        """五张真实战斗页帧按实际选中标签分别识别三页；仅赛季未选中不能区分一般页与第三页。"""
         navigator = self.navigator([])
         cases = (
             (labyrinth_fixture("battle_menu"), "battle_menu"),
@@ -2958,17 +2822,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertGreaterEqual(observation.confidence, 0.95)
 
     def test_the_old_season_tab_judgement_would_have_mistaken_the_third_page(self):
-        """把「旧口径为什么错」钉死，顺带钉住**三条判据的先后顺序**是判据的一部分。
-
-        机制本身：旧代码问「顶栏标题在 **且** 『赛季』没被选中」，第三页答「是」
-        ⇒ ``observe()`` 报 ``battle_menu`` ⇒ ``skip_if_observed`` 把「切回一般页」
-        跳过 ⇒ 迷宫路线在第三页上找不到一般页那四张卡片 ⇒ 判「认不出」干等超时。
-
-        所以这里同时钉两件事：第三页上「赛季未选中」**过阈**（旧口径的错因），
-        而「一般选中」**不过阈**（新口径的依据）；再加一条顺序约束 ——
-        「赛季未选中」在**一般页**上也过阈，所以第三页那一条必须排在
-        ``battle_menu`` 之后，挪到前面就会把一般页抢走。
-        """
+        """第三页的赛季未选中证据可过阈，而一般选中证据不过阈；第三页判据须排在 battle_menu 之后，防止抢占一般页。"""
         navigator = self.navigator([])
         third_page = fixture("battle_menu_third_tab_20261012")
         general_page = labyrinth_fixture("battle_menu")
@@ -2996,13 +2850,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_labyrinth_navigation_switches_back_from_the_remembered_third_tab(self):
-        """游戏记住的是**第三个**标签页时，迷宫也要能自己切回「一般」页。
-
-        2026-10-12 每日任务卡死在这里：那天落点是第三页（当天写着「事件」），
-        旧口径把它当成一般页 ⇒ 这一步被 ``skip_if_observed`` 跳过 ⇒ 迷宫路线接手后
-        在第三页上找不到一般页那四张卡片 ⇒ 判「认不出」⇒ 干等 60 秒超时
-        （runtime_diagnostics/epic7_labyrinth_stone/20261012_230202_433099）。
-        """
+        """迷宫导航须从第三标签页切回一般页；真实反例来源 runtime_diagnostics/epic7_labyrinth_stone/20261012_230202_433099。"""
         clicks: list[tuple[int, int]] = []
         third_frame = fixture("battle_menu_third_tab_20261012")
         navigator = self.navigator(
@@ -3023,12 +2871,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([(1819, 537), (225, 220)], clicks)
 
     def test_classifies_season_menu_after_the_expedition_card_moved_to_the_right(self):
-        """赛季轮换把「远征队」从中间挤到最右，赛季页仍须被识别。
-
-        实机帧 runtime_diagnostics/epic7_expedition/20260917_185800：新赛季那排卡片
-        是「战术档案/星座考验/远征队」（新增了星座考验），锚点搜索区域原先只罩中间
-        那张卡 → 整页认不出来 → 落到未知画面唤醒点屏幕中央，表现成「点了中间那张卡」。
-        """
+        """赛季轮换卡片布局变化时仍须识别赛季页；真实帧 runtime_diagnostics/epic7_expedition/20260917_185800 的远征队位于最右侧。"""
         navigator = self.navigator([])
 
         observation = navigator.observe(
@@ -3261,11 +3104,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         self.assertEqual("worldboss_home", exhausted.name)
 
     def test_world_boss_home_manage_support_team_variant_is_recognized(self):
-        """未开放/次数用完时右下角换成「管理辅助队伍」，导航仍要认出这一页。
-
-        前提断言：旧的单张「选择队伍」图在这一帧上确实不成立（实测 0.5107 < 0.82），
-        否则夹具过期后这条测试会绿着却什么也没守（2026-10-30 的教训）。
-        """
+        """世界首领未开放或次数用尽时显示管理辅助队伍，仍须识别主页；选择队伍原样反例 0.5107（阈 0.82）。"""
         navigator = self.navigator([])
         frame = world_boss_fixture("worldboss_home_manage_support_team")
         old = matcher.load_template(
@@ -3313,12 +3152,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         self.assertNotEqual("unknown", popup.name)
 
     def test_gift_support_popup_is_reported_instead_of_unknown(self):
-        """进骑士团时团员赠送的支援资源到账弹窗（标题「领取支援物品」）。
-
-        与签到弹窗同理：盖在骑士团主页上、压暗底页锚点，弹窗期间认不出底页。
-        observe 必须先报出「这是领取支援弹窗」，交给全局弹窗守卫点掉；
-        否则会掉到「未知画面」→ 连点中央 4 次都唤醒失败（2026-09-22 实跑就是这样卡住的）。
-        """
+        """领取支援物品覆盖层压暗骑士团底页；observe 须报告覆盖层身份，交由全局守卫处理。"""
         navigator = self.navigator([])
 
         popup = navigator.observe(world_boss_fixture("gift_support_popup"))
@@ -3327,12 +3161,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         self.assertNotEqual("unknown", popup.name)
 
     def test_knights_weekly_reward_popup_is_reported_instead_of_unknown(self):
-        """每周一骑士团点数结算弹窗（标题「获得每周骑士团点数奖励」）。
-
-        与签到/支援弹窗同理：盖在骑士团主页上、压暗底页锚点，弹窗期间认不出底页。
-        observe 必须先报出「这是周结算奖励弹窗」，交给全局弹窗守卫点掉；
-        否则会掉到「未知画面」→ 连点中央 4 次都唤醒失败（2026-09-28 实跑就是这样卡住的）。
-        """
+        """每周骑士团点数奖励覆盖层优先于底页识别，由全局守卫处理。"""
         navigator = self.navigator([])
 
         popup = navigator.observe(world_boss_fixture("knights_weekly_reward_popup"))
@@ -3341,15 +3170,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         self.assertNotEqual("unknown", popup.name)
 
     def test_worldboss_support_reward_popup_is_reported_instead_of_unknown(self):
-        """「世界首领辅助队伍奖励」弹窗必须被单独报出来，而不是掉进「未知画面」。
-
-        ⚠️ 2026-10-19 08:11 每日任务「世界首领战 ✗」的现场：同僚团员借了辅助队伍
-        并拿到奖励，进世界首领战主页时弹这层。它把底页压暗（右下角「选择队伍」直接
-        认不出来）⇒ ``observe()`` 报 unknown ⇒ 导航转场
-        `骑士团主页 → worldboss_home` 一路等到 08:12:44 失败。
-
-        报出页名是为了让 ``Epic7GlobalPopupGuard``（装在 ``runtime.capture`` 上）点掉它。
-        """
+        """辅助队伍奖励覆盖层遮挡世界首领入口时，observe 须报告独立弹窗身份，交由 capture 守卫处理，不误判未知页面。"""
         navigator = self.navigator([])
 
         popup = navigator.observe(world_boss_fixture("worldboss_support_reward_live_20261019"))
@@ -3432,9 +3253,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         self.assertEqual("knights_home", after.name)
 
     def test_navigation_walks_lobby_then_knights_then_world_boss(self):
-        """2026-10-04 起：大厅不再点右下角那条横排（那是账号自定义的快捷栏），
-        改成「点右上蓝四格开菜单 → 点菜单里的骑士团 → 点世界首领战入口」三下。
-        """
+        """世界首领导航经大厅右上快捷菜单、骑士团入口、世界首领入口；不依赖账号自定义底栏。"""
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
@@ -3511,13 +3330,7 @@ class WorldBossNavigationTests(unittest.TestCase):
 
 
 def test_left_menu_entries_survive_a_missing_milestone_item():
-    """账号缺少「光辉里程碑」时左侧菜单整列上移约 93px，三颗入口都必须还能定位。
-
-    原区域按单项写死 y（shop 430~660 / sanctuary 270~400 / activity 700~900），
-    只覆盖有里程碑项的账号。2026-11-21 的新账号三颗分别掉到
-    0.2755 / 0.7415 / 0.2467，全部低于 0.82。改为整条菜单带扫描并补候选后，
-    三颗在两种账号布局上都应命中，且点击点跟着画面走，不用写死坐标。
-    """
+    """缺少光辉里程碑账号左菜单上移约 93px；窄区 shop 430~660、sanctuary 270~400、activity 700~900 的参考分数 0.2755/0.7415/0.2467（阈 0.82）。整列搜索须覆盖两种布局，落点随画面变化。"""
     shifted = fixture("lobby_menu_items_missing_20261121")
     original = shop_fixture("lobby_shop_entry")
     navigator = Epic7Navigator(
@@ -3540,13 +3353,7 @@ def test_left_menu_entries_survive_a_missing_milestone_item():
 
 
 def test_white_text_candidates_click_the_text_center_not_the_template_middle():
-    """白字候选的落点必须是**文字中心**，不是模板几何中心（2026-11-22）。
-
-    现场：``lobby_sanctuary_text_white`` 105x35，文字只占上面 0~18 行、下面空了
-    16 行 ⇒ 几何中心比文字中心低 8px。13:28 实跑据此点了 (82,372)，而「圣域」
-    二字在 y=353~373（中心 363）—— 落在文字底边的缝上，连点 4 次都没进圣域。
-    同帧原样模板给 (84,364) 是对的，但只有 0.7396 没过阈（大厅换成浅色主题）。
-    """
+    """白字候选须使用文字中心而非模板中心。lobby_sanctuary_text_white 105×35，文字占 y=0~18，底部空 16 行；几何中心偏低约 8px。样本文字 y=353~373、中心 363，原样中心 (84,364) 但分数 0.7396；(82,372) 为边缘反例。"""
     templates = build_navigation_templates(TEMPLATES)
 
     # ① 校正表与模板必须对得上：模板被重裁后这条会红，提示重算

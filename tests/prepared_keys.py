@@ -1,5 +1,6 @@
 """Opt-in prepared-key reuse for audited real replay tests, not production."""
 from collections import Counter, OrderedDict
+import os
 from time import perf_counter
 from threading import get_ident
 
@@ -40,12 +41,47 @@ REMAINING = frozenset({
 })
 
 
+# Explicitly reviewed real Runner/navigation cases. No standalone vision
+# calibration, fake matcher, OCR fault injection, or direct observer tests.
+HOTSPOT_CASES = {
+    ("test_labyrinth_stone.py", None): frozenset({
+        "test_runner_records_real_swipes_and_requires_verified_shop_bottom",
+        "test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows",
+    }),
+    ("test_navigation.py", "NavigationTests"): frozenset({
+        "test_arena_navigation_uses_mode_selection_page",
+        "test_expedition_navigation_uses_verified_three_step_route",
+        "test_labyrinth_navigation_switches_back_from_the_remembered_season_tab",
+        "test_labyrinth_navigation_switches_back_from_the_remembered_third_tab",
+        "test_expedition_navigation_follows_the_card_after_season_rotation",
+    }),
+    ("test_navigation.py", "WorldBossNavigationTests"): frozenset({
+        "test_worldboss_home_is_reached_after_the_support_reward_popup_is_closed",
+        "test_navigation_walks_lobby_then_knights_then_world_boss",
+    }),
+    ("test_knights_donation.py", "KnightsDonationRunnerTests"): frozenset({
+        "test_pc_request_receipt_resumes_support_after_one_submission",
+        "test_the_whole_route_walks_through_without_a_single_blind_click",
+        "test_the_greyed_request_button_is_never_clicked_by_the_real_runner",
+    }),
+}
+
+
+def is_hotspot_node(node):
+    name = getattr(node, "originalname", None) or node.name.split("[", 1)[0]
+    cls = getattr(node, "cls", None)
+    return name in HOTSPOT_CASES.get(
+        (node.path.name, None if cls is None else cls.__name__), (),
+    )
+
+
 def is_replay_node(node, *, daily=False):
     """Match only reviewed real business replay functions, not entire files."""
     name = getattr(node, "originalname", None)
     file = node.path.name
     return (
-        (file == REPLAY_FILE and name in REPLAY_NAMES)
+        (os.environ.get("EPIC7_HOTSPOT_SCOPE") == "1" and is_hotspot_node(node))
+        or (file == REPLAY_FILE and name in REPLAY_NAMES)
         or (file == "test_shared_pc_remaining_routes.py" and name in REMAINING)
         or (daily and file == "test_shared_pc_daily_combo.py"
             and name == "test_real_daily_combo_waits_for_lobby_before_next_route")

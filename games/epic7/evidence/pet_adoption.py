@@ -223,6 +223,19 @@ _VISUAL_KINDS = {
     "confirm_question": VisualKind.TEXT,
 }
 
+# 文案佐证（0009 第二条通道）：视觉分只当位置提示，最终由**限区内唯一且一字不差**
+# 的文字确认。用于「原样认不出、但画面上的字是确定的」这类锚点 —— 不碰阈值、不换口径。
+#
+# ⚠️ ``confirm_question``（2026-12-08 补）：购买确认弹窗第三次改版，多出
+# 「剩余可购买次数」与数量滑条，问句比登记过的两版高约 27px。该帧实测原样
+# 主模板 0.666 / 备选 0.639（阈 0.80）；它是变体组，按 0009 不启用文字类兜底，
+# 所以低通救不回来。文案佐证在同一帧上：候选 0.908，OCR 读出「确定要购买该商品吗？」
+# 唯一命中 0.875、位置与候选一致 —— 认得出，且不动任何阈值。
+_TITLE_LITERALS = {
+    "adopt_modal_title": "领养宠物",
+    "confirm_question": "确定要购买该商品吗？",
+}
+
 _TEXT_FALLBACK_ATOMS = frozenset({
     "house_shop_button",
     "adopt_modal_title",
@@ -247,7 +260,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            title_literal="领养宠物" if key == "adopt_modal_title" else "",
+            title_literal=_TITLE_LITERALS.get(key, ""),
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
             visual_kind=_VISUAL_KINDS[key],

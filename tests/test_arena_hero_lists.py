@@ -226,6 +226,68 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual([1, 0, 2], kept)
 
 
+class NpcBattlePreferenceTests(unittest.TestCase):
+    """NPC 对战不套用玩家名单与积分偏好（2026-12-09 日志误报回归）。"""
+
+    def test_npc_source_skips_install_and_says_so(self):
+        """显式 NPC 对战不加载英雄名单：不挂过滤器，并在启动日志如实说明。"""
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        runtime = _FakeRuntime()
+        ArenaRunner(
+            machine,
+            runtime,  # type: ignore[arg-type]
+            opponent_source="npc",
+            opponent_preference="lowest",
+            hero_blacklist=["维多丽卡"],
+            hero_whitelist=["艾丝黛"],
+        )
+        self.assertIsNone(machine.opponent_filter)
+        self.assertFalse(machine._player_preferences_active(load_frame("npc_list")))
+        self.assertTrue(
+            any("不套用英雄名单" in message for message in runtime.messages)
+        )
+
+    def test_npc_list_page_does_not_report_whitelist_sorting(self):
+        """玩家页留下的名单说明不得带到 NPC 页，也不得再调用过滤器。"""
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        calls: list[int] = []
+
+        def stub_filter(screen, safe):
+            calls.append(1)
+            return list(safe)
+
+        machine.opponent_filter = stub_filter
+        machine.filter_note = "优先名单组=[1] 普通组=[0]"
+        machine.choose_opponent = lambda safe: safe[0]
+
+        action = machine._list_action(load_frame("npc_list"))
+
+        self.assertEqual([], calls)
+        self.assertNotIn("已按优先名单", action.reason)
+        self.assertIn("NPC 对战不套用", action.reason)
+
+    def test_npc_source_picks_a_challengeable_row_without_preferences(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        machine.opponent_source = "npc"
+        machine.choose_opponent = lambda safe: safe[0]
+        frame = load_frame("npc_list")
+
+        action = machine._list_action(frame)
+
+        self.assertIn("NPC 对战不套用", action.reason)
+        self.assertEqual(machine._opponent_point(frame, 0), action.point)
+
+    def test_player_list_keeps_the_whitelist_sorting_note(self):
+        """玩家页的名单排序说明必须保留，不能被 NPC 修复顺手改掉。"""
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        machine.opponent_filter = lambda screen, safe: list(safe)
+        machine.filter_note = "优先名单组=[1] 普通组=[0]"
+
+        action = machine._list_action(load_frame("list"))
+
+        self.assertIn("优先名单组=[1]", action.reason)
+
+
 class EmptyPageStopTests(unittest.TestCase):
     """整页被否掉时继续刷新，不由名单页数提前收尾。"""
 

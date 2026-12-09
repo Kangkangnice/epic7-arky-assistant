@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Mapping
 
+from auto_game_unified.core.emulator_adb import REGION_OVERSEAS
 from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
@@ -140,11 +141,16 @@ BACKEND_UNAVAILABLE_NOTES: dict[str, str] = {
 _ROUTE_UNAVAILABLE_REASONS: dict[tuple[str, str], str] = {}
 
 
-def unavailable_note(mode: str, backend: str) -> str:
+def unavailable_note(
+    mode: str,
+    backend: str,
+    *,
+    emulator_region: str | None = None,
+) -> str:
     """这条路线在当前后端会不会被跳过：能跑返回空串。
 
     判据与 ``desktop/controller.py::resolve_plan`` **同一份名单**
-    （``PC_READY_ROUTES`` / ``PC_ONLY_ROUTES``），不在这里另立标准 ——
+    （``PC_READY_ROUTES`` / ``PC_ONLY_ROUTES``）及同一份外服限制，不在这里另立标准 ——
     否则会出现「界面说不跳过、跑起来却被跳过」。
     """
     if backend == "pc":
@@ -156,9 +162,11 @@ def unavailable_note(mode: str, backend: str) -> str:
             (mode, "pc"), BACKEND_UNAVAILABLE_NOTES["pc"]
         )
     if backend == "emulator":
-        return (
-            BACKEND_UNAVAILABLE_NOTES["emulator"] if mode in PC_ONLY_ROUTES else ""
-        )
+        if mode in PC_ONLY_ROUTES:
+            return BACKEND_UNAVAILABLE_NOTES["emulator"]
+        if emulator_region == REGION_OVERSEAS and route_by_name(mode).cn_emulator_only:
+            return "仅在国服客户端提供，当前模拟器运行的是外服客户端。"
+        return ""
     raise ValueError(f"未知窗口后端：{backend}")
 
 

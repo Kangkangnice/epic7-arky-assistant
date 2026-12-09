@@ -3,7 +3,8 @@
 DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或显式覆盖决定。
 刷书签轮次表示付费刷新次数，默认零次仍检查当前商店。
 路线之间在实跑时确认大厅，必要时受控返回；无法确认则中止余下任务。
-手动停止、不可逆回执不明及指定证据不明时保留现场，不继续段间返回或巡检。
+单条路线的证据不足（购买回执未明、商店扫描未确认、关闭点未确认）只结束这一条，
+其余任务照常跑；手动停止与段间回不到大厅才中止余下任务。
 编排不属于单条路线，不注册为 ModeSpec。
 """
 
@@ -231,7 +232,7 @@ class DailyReport:
 
     @property
     def any_failed(self) -> bool:
-        # 回执待确认仍会中止整轮，失败统计保留给已知失败。
+        # 回执待确认单列为「待确认」，不算失败；失败统计只计已知失败。
         return any(
             not outcome.ok and outcome.status != "awaiting_confirmation"
             for outcome in self.outcomes
@@ -574,25 +575,20 @@ def run_daily_tasks(
             )
             break
         except (PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
-            # 保留购买对账现场或无法确认关闭点的前景弹窗。
+            # 这一条的证据不足只停它自己：购买对账现场已由 Runner 留证，其余任务照常跑。
+            # ⚠️ 整轮中止只留给两类：用户手动停止，以及段间回不到大厅（人不在大厅，
+            # 后面的路线无法开始）。
             purchase_pending = isinstance(error, PurchaseReceiptUnclear)
-            detail = f"{type(error).__name__}: {error}"
             record(
                 DailyOutcome(
                     mode=mode,
                     label=label,
                     status="awaiting_confirmation" if purchase_pending else "failed",
-                    detail=detail,
+                    detail=f"{type(error).__name__}: {error}",
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
-            reason = (
-                "购买回执未明，保留对账现场，整轮到此为止"
-                if purchase_pending
-                else str(error)
-            )
-            report.aborted_reason = f"{label} {reason}"
-            break
+            continue
         except Exception as error:  # noqa: BLE001 —— 单条失败不该带崩整轮
             record(
                 DailyOutcome(
@@ -635,9 +631,8 @@ def run_daily_tasks(
         if getattr(result, "stopped_during_closeout", False) is True:
             report.stopped_by_user = True
             break
-        if getattr(result, "closeout_aborted", False) is True:
-            report.aborted_reason = f"{label} {closeout_warning}"
-            break
+        # 收尾被前景弹窗阻断同样是这一条自己的事：结论已记成「收尾待确认」，
+        # 下一条照常跑；真回不到大厅由段间检查拦下。
 
     if inspect is not None and _should_inspect(report, dry_run=dry_run):
         report.countdown_note = _run_inspect(inspect, report)

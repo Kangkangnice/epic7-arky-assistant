@@ -38,12 +38,26 @@ flowchart TD
     J -->|达到名单上限| H2(["无合适对手<br/>提前结束任务"])
     F --> T["挑战对手<br/>准备战斗"]
     T --> U{"旗帜不足？"}
-    U -->|否| W[["自动战斗流程"]]
+    U -->|否| Q1{"快速战斗<br/>选项开启？"}
     U -->|是| P[["资源补充流程"]]
     P -->|补充成功| T
     P -->|无法继续| X(["按补充结果结束"])
+    Q1 -->|是| QA{"队伍页已是<br/>快速战斗？"}
+    Q1 -->|否| QN{"队伍页已是<br/>快速战斗？"}
+    QA -->|是| QB["点击快速战斗"]
+    QA -->|否| QC{"快速战斗<br/>次数用尽？"}
+    QC -->|否| SWQ["切换到快速战斗"]
+    SWQ --> QB
+    QC -->|是| W[["自动战斗流程"]]
+    QN -->|是| SN["切回普通战斗"]
+    SN --> W
+    QN -->|否| W
+    QB --> QR{"等到快速<br/>结算页？"}
+    QR -->|是| QS["快速结算<br/>确认并记录战绩"]
+    QR -->|超时或未知| QX(["未知画面<br/>停止并留诊断"])
+    QS --> N["返回对手列表<br/>累计完成场次"]
     W --> M["战斗结算<br/>记录战绩"]
-    M --> N["返回对手列表<br/>累计完成场次"]
+    M --> N
     N --> O{"达到设定场次？"}
     O -->|否| D
     O -->|是| Q[["汇总战绩<br/>返回大厅"]]
@@ -75,13 +89,24 @@ flowchart TD
 
 公共流程引用：[自动战斗流程](../flowcharts/common.md#战斗监督) / [返回大厅](../flowcharts/common.md#返回大厅)。
 
+快速战斗分支的读法（**选项优先于队伍页当前状态**）：
+
+- 先看设置：选项开启就以快速战斗为目标，关闭就以普通战斗为目标；队伍页当前是什么模式不改变目标，只决定要不要先切换。
+- 选项开启而队伍页不是快速战斗时：次数没用尽就**切换到快速战斗**再开战；**次数用尽就自动改普通战斗继续，不停下来**（用尽时宽按钮变回普通「战斗开始」、快速入口带「+」角标）。
+- 选项关闭而队伍页是快速战斗时，先切回普通战斗再开战。
+- 快速战斗不使用钻石：出现钻石购买弹窗或任何未识别覆盖层，不购买、不确认，按未知画面停止并保存诊断。
+- 点击快速战斗后进入等待过场，时长不定，这一段只读不点；等到快速结算页才点确认并记录战绩。
+- 快速结算确认后可能弹段位变化弹窗（全局机制，胜场升段、负场掉段都可能出现），沿用现有段位判据与确认中处理，不另立口径。
+- 判据：等待页用过场框锚点；快速结算页用绿色「确认」键（普通结算的 `confirm` 区域认不到它）；「+」角标与暗闪电切换入口互斥，用来区分「次数可用」与「次数用尽」；次数用尽购买弹窗用标题 + 「取消」双锚点认定，仅两者同时命中才判成该弹窗。
+- 等待段是**只读**的：点击快速战斗后进入等待过场（时长不定，内部动画一直在动，不做 no_progress 判定），只取图不点击，等快速结算页连续两帧成立才点确认并记一次战绩；等待段独立 300 秒绝对上限，不受共享 180 秒转场预算影响。等待页消失却落回列表/队伍页或认不出任何已知页，都按转场失败安全停止，不重发同一坐标。
+
 ### 业务规则
 
 - 对战类型可选玩家或 NPC；默认玩家。切换失败时按当前对战类型继续。每周排名奖励按设置选择（默认天空石，也可选神秘奖牌），每周对战奖励在选敌前领取。
-- 玩家对战先排除避战名单，再按优先名单命中数和积分偏好排序；未命中优先名单仍可挑战。名单冲突按设置处理（默认避战），NPC 对战不套用玩家名单。积分无法读取时按现有回退规则选择。
+- 玩家对战先排除避战名单，再按优先名单命中数和积分偏好排序；未命中优先名单仍可挑战。名单冲突按设置处理（默认避战），NPC 对战不套用玩家名单。积分无法读取时按现有回退规则选择。选 NPC 对战时 Runner 不加载英雄名单，启动日志写明「不套用英雄名单与积分偏好」；NPC 页的动作依据固定写明「NPC 对战不套用避战/优先名单与积分偏好」，不得出现「已按优先名单…排序」的说法。
 - 找不到合适对手就刷新，刷新后重新筛选；刷一批查一批，不因某一批失败就收手。金币模式最多 6 批（免费首批 + 金币 5 批），金币花满后不再点刷新去试探免费；免费模式下第二批会弹出金币框，此时不点、不花金币，按业务空态收工。批次用尽仍无对手是正常结果（`NoEligibleOpponent` 或 `FreeRefreshCooling`，退出码 2），不是刷新失败；真正的刷新失败指超时、画面长时间无变化、确认框点不掉这类判据故障。
 - 旗帜不足时按设置补充资源：友情点购买为 100 友情点换 5 旗；天空石购旗和金币刷新当前暂不支持。补充成功回队伍页继续开战，结果不明时原地停止全部任务。
-- 遇到快速战斗先切回普通战斗，再按当前页面继续；若游戏已经进入战斗，则接手该场战斗，不重复开战。
+- 快速战斗设置默认关闭：关闭时先切回普通战斗再按当前页面继续（改动前的口径）；开启时优先点队伍页的快速战斗按钮直接入战，普通页则先点暗闪电入口切到快速战斗。不使用钻石购买次数，点击后不再重发同一坐标。次数用尽的「+」角标判成用尽，自动改普通战斗继续、不停下来。出现「购买快速对战次数」弹窗时只点「取消」关闭，按资源类正常收尾（退出码 2），不购买、不确认。若游戏已经进入战斗，则接手该场战斗，不重复开战。
 - 确认回到对手列表才累计场次，分别统计胜、负、未知；达到设定场次或资源类提前结束后保留战绩，正常收尾回大厅。
 
 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
@@ -95,13 +120,16 @@ flowchart TD
 - 全局排名弹窗采用标题与关闭点双锚；选择奖励先选卡再领，按授权选项，不退回另一奖励。周对战奖励以标题定位、红点判可领，确认连续两帧红点消失且标题可读、网络遮罩不存在；不可重发领取。相关 ROI、像素阈值和偏移以 evidence/arena.py 的现行常量为准。
 - 选敌三态判定与积分 OCR 分离，缺数为 None，积分只排序不替代可挑战性。英雄头像采用 ORB + RANSAC，good≥40、内点≥30、第二名 good≤第一名/3、中心区域相关≥0.80；只载入配置目标，同帧缓存。弱证据拒认，四个头像均未识别按普通组处理并记录缺图。图鉴维护见 [英雄数据](hero_roster.md)。
 - 刷新确认弹窗在场时屏蔽底层列表判据；免费报价须确认，刷新后 has_safe_opponent 同时应用可挑战性及名单。判定只在**画面落定之后**做（连续两帧没有可辨认变化，一次落定只下一个结论）：翻牌动画中的帧英雄立绘尚未画完，认不出的头像按 judge_row 第 3 条不计入任何一边，逐帧判会把名单静默放宽。等待窗口按批数推导（`ArenaRunner._REFRESH_BATCH_SECONDS` 与 `_refresh_window_seconds()`），不写固定总时限 —— 2026-12-07 22:15:37 的报错就是 40 秒窗口只装下 4 批。`NoEligibleOpponent` 与 `FreeRefreshCooling` 在 `ArenaRunner.run()` 的刷新分支就地收成 resource_exhausted（退出码 2、无失败诊断）；放任它们冒到 `main._run_route` 会掉进 `except BaseException`，被记成「异常收尾」的失败。
-- 快速战斗切换使用独立动作 switch-to-normal-battle；来源须仍为 QUICK，目标为普通开战可见或已进入战斗。切换不授权开战确认；只有实际 battle-start 输入才开启授权，并在监督返回后关闭。接力或切换直接进入局内时只监督。
+- 快速战斗切换使用独立动作 switch-to-normal-battle / switch-to-quick-battle（选项优先）；两者都不授权开战确认。开启快速战斗选项后改用 start-quick-battle：来源仍须为 QUICK（切换控件连续两帧成立），点击点取快速战斗宽按钮的模板匹配中心（模拟器原样匹配，PC 走共享文字兜底，阈值不放宽），目标为 QUICK_WAIT / 已进入战斗 / 直接结算页，均需连续两帧。快速战斗点击后即使来源页仍在也不重发同一坐标，防止坐标落到次数用尽购买弹窗；监督器的 allowed_action 仍保持切回普通战斗。等待段由专用只读等待器推进，快速结算页确认沿用段位弹窗的确认中处理；接力落在等待页或快速结算页时从对应段继续，落在购买弹窗上不接力。接力或切换直接进入局内时只监督。开启选项而次数用尽（入口带「+」角标）时不报错、直接打普通战斗，动作依据会写明「快速战斗次数已用尽（入口带 + 角标），本轮改用普通战斗」，从日志即可解释为何这一局没走快速战斗。
 - 自动战斗由共享监督接手。战绩以 VICTORY/DEFEAT 为主，识别不出最多读三帧后单列未知并存诊断；接力无法确认来源时不猜玩家/NPC。每局正常结算不落全屏图。
+- 快速战斗素材 PC 暂用公共映射（无 pc 覆盖目录，两端共用同一套模板），按同类型素材的既有做法登记：宽按钮、等待框「战斗=快速」、快速结算胜利/失败横幅、弹窗标题属文字锚点，进类别级文字兜底；绿色结算确认与弹窗「取消」按路线内 PC 低通再量（不动全局白名单）；「+」角标与切回普通战斗图标属状态锚点，保持原样匹配。已用现有 PC 实机帧反向扫描（等待/快速结算/次数弹窗均无误判），次数弹窗在 PC 上走「取消」低通 + 标题精确文字双锚，只取消不购买。正向检出待补 PC 实机帧后复核，见[待办与缺口](../TODO.md)。
 
 <a id="危险边界"></a>
 ### 安全约束
 
-- 购旗必须确认前景弹窗、所选报价及购买键；提交仅一次，弹窗未退出即使底页可见也不算成功。回执或取图超时抛 PurchaseReceiptUnclear，保存最后可靠画面，不回大厅、不执行后续任务、不巡检。
+- 购旗必须确认前景弹窗、所选报价及购买键；提交仅一次，弹窗未退出即使底页可见也不算成功。回执或取图超时抛 PurchaseReceiptUnclear，保存最后可靠画面，本路线不回大厅、不巡检；每日编排只把这一条标为待确认，其余任务照常执行。
+- 快速战斗不使用钻石：次数用尽的「购买快速对战次数」弹窗按标题 + 「取消」双锚点认定，只点「取消」关闭后按资源类收尾；认不出任何已知页面时按未知画面停止并保存诊断。任何情况下都不点购买、不点确认；快速战斗坐标点击后不再重试。
+- 旗帜购买弹窗只认「100 友情点换 5 旗帜」报价：报价认不出（如今日已购买后的冷却倒计时）、购买键认不出、两者都认不出三种情况分别以中文停止原因说明，均未做任何购买，只点「取消」收尾；不退回天空石报价。
 - 禁止默认改成自动择优选奖；天空石购旗/金币刷新缺报价模板，未补齐报价与授权实机证据前不放行。
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
@@ -115,7 +143,7 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/arena.py](../../games/epic7/arena.py) · [games/epic7/arena_points.py](../../games/epic7/arena_points.py) · [games/epic7/evidence/arena.py](../../games/epic7/evidence/arena.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_match.py](../../games/epic7/hero_match.py) · [games/epic7/transactional_runner_base.py](../../games/epic7/transactional_runner_base.py) · [tests/test_arena_evidence_guards.py](../../tests/test_arena_evidence_guards.py) · [tests/test_arena_hero_lists.py](../../tests/test_arena_hero_lists.py) · [tests/test_arena_outcome.py](../../tests/test_arena_outcome.py) · [tests/test_arena_points.py](../../tests/test_arena_points.py) · [tests/test_arena_purchase_capture_timeout.py](../../tests/test_arena_purchase_capture_timeout.py) · [tests/test_arena_purchase_popup.py](../../tests/test_arena_purchase_popup.py) · [tests/test_arena_resume.py](../../tests/test_arena_resume.py) · [tests/test_arena_runner.py](../../tests/test_arena_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)
+[games/epic7/arena.py](../../games/epic7/arena.py) · [games/epic7/arena_points.py](../../games/epic7/arena_points.py) · [games/epic7/evidence/arena.py](../../games/epic7/evidence/arena.py) · [games/epic7/pre_battle.py](../../games/epic7/pre_battle.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_match.py](../../games/epic7/hero_match.py) · [games/epic7/transactional_runner_base.py](../../games/epic7/transactional_runner_base.py) · [tests/test_epic7_pre_battle.py](../../tests/test_epic7_pre_battle.py) · [tests/test_quick_battle_route_integration.py](../../tests/test_quick_battle_route_integration.py) · [tests/test_arena_quick_battle_flow.py](../../tests/test_arena_quick_battle_flow.py) · [tests/test_arena_evidence_guards.py](../../tests/test_arena_evidence_guards.py) · [tests/test_arena_hero_lists.py](../../tests/test_arena_hero_lists.py) · [tests/test_arena_outcome.py](../../tests/test_arena_outcome.py) · [tests/test_arena_points.py](../../tests/test_arena_points.py) · [tests/test_arena_purchase_capture_timeout.py](../../tests/test_arena_purchase_capture_timeout.py) · [tests/test_arena_purchase_popup.py](../../tests/test_arena_purchase_popup.py) · [tests/test_arena_resume.py](../../tests/test_arena_resume.py) · [tests/test_arena_runner.py](../../tests/test_arena_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)
 
 - [现行维护契约](../maintenance/arena.md)
 

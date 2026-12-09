@@ -210,8 +210,8 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             f"超时现场必须留一张可用证据：{shots}",
         )
 
-    def test_daily_batch_stops_and_keeps_scene_after_receipt_capture_timeout(self):
-        """经每日编排：记 failed、停整轮、不段间回大厅、不跑下一条、不巡检。
+    def test_daily_batch_marks_pending_and_keeps_going_after_receipt_capture_timeout(self):
+        """经每日编排：记待确认、其余任务照常跑、不段间回大厅。
 
         ⚠️ 两条注入都是为了让用例**对准现场**，不改变被测行为：
 
@@ -219,7 +219,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
           「人停在战斗前的购买弹窗上、点击购买之后读回执」，从列表页起是另一条流程；
         * 第二条路线用 ``story_star``：它是 ``PC_ONLY_ROUTES``，模拟器口径下编排层
           直接记 ``not_supported`` 并跳过、**不碰游戏**，这样「有没有跑下一条」
-          能被断言看见（旧代码会追加一条 ``story_star``），又不用真跑一条路线。
+          能被断言看见，又不用真跑一条路线。
         """
         window, runtime, logs, _directory = self._scene()
         home_return = mock.MagicMock()
@@ -240,17 +240,17 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            ["arena"],
+            ["arena", "story_star"],
             [outcome.mode for outcome in report.outcomes],
-            f"回执未明必须停整轮，不许跑下一条：{[o.mode for o in report.outcomes]}",
+            f"其余任务必须照常跑：{[o.mode for o in report.outcomes]}",
         )
         outcome = report.outcomes[0]
         self.assertEqual("awaiting_confirmation", outcome.status)
         self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
         self.assertIn("对账", outcome.detail, outcome.detail)
         self.assertFalse(report.stopped_by_user, "这不是用户取消")
-        self.assertIn("对账现场", report.aborted_reason, report.aborted_reason)
-        self.assertEqual([], inspected, "收尾巡检会移动现场，必须跳过")
+        self.assertIsNone(report.aborted_reason)
+        self.assertEqual([True], inspected, "其余任务跑完后照常收尾巡检")
         home_return.assert_not_called()
         self.assertEqual([PURCHASE_POINT], window.clicks, window.clicks)
 

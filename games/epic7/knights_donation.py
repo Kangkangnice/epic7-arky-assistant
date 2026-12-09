@@ -56,6 +56,7 @@ from auto_game_unified.games.epic7.shared_text import (
     _read_region,
     confirm_text_template,
     find_exact_text,
+    scan_repeated_by_literal,
 )
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
@@ -137,16 +138,19 @@ SUPPORT_ROW_SKIP_TOLERANCE = 40
 #
 # 为什么不能靠"报一声"收工：报一声只是把问题挪到人眼，机器人该点还是没点。
 #
-# 修法：**行身份改由文字判定，像素只负责给位置**。
+# 修法：**行身份改由文字判定，像素只负责给位置**（公共入口
+# ``shared_text.scan_repeated_by_literal``，本路线只声明下面这三样）。
 #   ① 像素按低门槛（0.55）找「可能有按钮」的位置 —— 这一步容忍尺寸/渲染差异；
-#   ② 对每个位置读出按钮上的字：读出「支援1个」就是可支援行（即使像素没过 0.80
+#   ② 对每个位置读出按钮上的字：读出「支援N个」就是可支援行（即使像素没过 0.80
 #      也照样点）；读出别的东西（「本人」、持有数）就不是这一行，静默跳过；
 #      读不出 ⇒ 身份未知，不点，写进日志与动作理由供人工核对。
 # 实测（同一帧同一行，2026-12-08）：把按钮缩到 0.90 时像素分从 0.928 掉到 0.569
 # （连近失带都出局），而文字仍读出「支援1个」；模糊 σ=2.0 时像素 0.803、文字正常。
 # 文字标定的门槛沿用项目既有 OCR 口径 0.62（``find_exact_text`` 同值）。
 SUPPORT_CANDIDATE_PROBE = 0.55
-SUPPORT_ROW_LABEL = "支援1个"
+# ⚠️ 需求个数是**会变的**：``support_page_short_material`` 实测读出「支援2个」「支援4个」。
+# 写成「支援1个」全等会把这些行判成身份未确认 —— 少救一行，就是这个机制要修的病。
+SUPPORT_ROW_LABEL = re.compile(r"支援\d+个")
 SUPPORT_LABEL_MIN_SCORE = 0.62
 # 明确的「不是支援行」：本人行写「本人」，已满行旁边写「持有：N」。
 # ⚠️ 只有**读成这几种已知非支援标签**才静默跳过；读成别的字（如「支覆1个」这类
@@ -378,6 +382,9 @@ class KnightsDonationStateMachine:
         self._support_label_cache: dict[int, str] = {}
         # 本次判帧里「像支援按钮但读不出身份」的位置，供动作理由报出去。
         self._support_unlabelled: list[Match] = []
+        # 本轮**累计**出现过「读不出身份」的位置（按行去重）：逐帧判据会覆盖上一帧，
+        # 收尾要按这一张报出去 —— 只写进动作理由的话，不看日志的人永远不知道漏了行。
+        self._support_unlabelled_seen: list[Match] = []
         # 本次判帧里「像素没过阈、但文字确认是「支援1个」」被救回来的行。
         self._support_rescued: list[Match] = []
         # 本轮已经点下去、还在等结果的支援（按钮中心的 y）。它表达的是
@@ -534,7 +541,7 @@ class KnightsDonationStateMachine:
         )
 
     def _support_candidates(self, screen: np.ndarray) -> list[Match]:
-        """整列里**所有**绿色「支援1个」按钮，按分数从高到低。
+        """整列里**所有**绿色「支援N个」按钮，按分数从高到低。
 
         为什么不能只取最高分那个：一屏可能有多个一模一样的按钮，而业务要逐个点过去。
 
@@ -542,7 +549,7 @@ class KnightsDonationStateMachine:
 
         * **像素给位置**：先按锚点阈值找（这一段的判定与从前一字不差）；不够时再按
           低门槛找候选，容忍尺寸与渲染差异。
-        * **文字给身份**：低门槛捞出来的位置必须读出「支援1个」才算这一行。读成别的
+        * **文字给身份**：低门槛捞出来的位置必须读出「支援N个」才算这一行。读成别的
           （「本人」、持有数）⇒ 静默跳过；读不出 ⇒ 身份未知，不点，留给
           ``_support_unlabelled_note`` 报出去。这样「漏行」要么被救回、要么被看见。
         """
@@ -570,67 +577,31 @@ class KnightsDonationStateMachine:
             )
             if scan.rejection is not None:
                 raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
-        passed = list(scan.matches)
 
-        probe = scan_repeated_templates(
+        rows = scan_repeated_by_literal(
             screen,
             self.templates.support_one_button,
-            SUPPORT_CANDIDATE_PROBE,
             region=atom.region,
             reference_size=atom.reference_size,
+            passed=scan.matches,
+            probe_threshold=SUPPORT_CANDIDATE_PROBE,
             min_gap=SUPPORT_PEAK_MIN_GAP,
+            accept=SUPPORT_ROW_LABEL,
+            reject_prefixes=SUPPORT_NON_ROW_LABELS,
+            label_min_score=SUPPORT_LABEL_MIN_SCORE,
+            label_cache=self._support_label_cache,
         )
-        if probe.rejection is not None:
-            raise UnrecognizedScreen(f"骑士团支援行判据未知：{probe.rejection}")
-
-        rescued: list[Match] = []
-        unlabelled: list[Match] = []
-        for match in probe.matches:
-            if any(abs(match.center[1] - row.center[1]) < SUPPORT_PEAK_MIN_GAP for row in passed):
-                continue
-            label = self._support_row_label(screen, match.center)
-            if label == SUPPORT_ROW_LABEL:
-                rescued.append(match)
-            elif label is not None and label.startswith(SUPPORT_NON_ROW_LABELS):
-                # 读成「本人」「持有：N」「已满」⇒ 这一行本就不该支援，静默跳过。
-                continue
-            else:
-                # 读不出、或读成一个既不是支援也不是已知非支援的字（多半是误读）：
-                # 身份未确认 ⇒ 不点，报出去，绝不静默当成「这行没得支援」。
-                unlabelled.append(match)
-        self._support_unlabelled = unlabelled
-        self._support_rescued = rescued
-        return [*passed, *rescued]
-
-    def _support_row_label(self, screen: np.ndarray, center: tuple[int, int]) -> str | None:
-        """读出这一行按钮上写的字；读不出返回 None。
-
-        只裁按钮本体（模板尺寸）—— 同一列上方还有「持有：N」，裁进来说明取错了地方。
-        按行 y 缓存：同一行在一屏里会被逐帧重判，没必要反复花钱读字；列表滚动后清空
-        （``_at_resource_support`` 的下滑分支负责）。
-        """
-        cached = self._support_label_cache.get(center[1])
-        if cached is not None:
-            return cached if cached != "" else None
-        template = self.templates.support_one_button
-        height, width = template.shape[:2]
-        left, top = center[0] - width // 2, center[1] - height // 2
-        if left < 0 or top < 0:
-            return None
-        patch = screen[top:top + height, left:left + width]
-        if patch.shape[0] != height or patch.shape[1] != width:
-            return None
-        try:
-            hits = _read_region(patch.tobytes(), patch.shape)
-        except Exception:  # noqa: BLE001 - 读字失败按「读不出」处理，不许影响判据
-            return None
-        for text, score, _center in hits:
-            if score < SUPPORT_LABEL_MIN_SCORE:
-                continue
-            self._support_label_cache[center[1]] = text.strip()
-            return text.strip()
-        self._support_label_cache[center[1]] = ""
-        return None
+        if rows.rejection is not None:
+            raise UnrecognizedScreen(f"骑士团支援行判据未知：{rows.rejection}")
+        self._support_unlabelled = list(rows.unconfirmed)
+        self._support_rescued = list(rows.rescued)
+        for match in rows.unconfirmed:
+            if not any(
+                abs(match.center[1] - seen.center[1]) <= SUPPORT_ROW_SKIP_TOLERANCE
+                for seen in self._support_unlabelled_seen
+            ):
+                self._support_unlabelled_seen.append(match)
+        return list(rows.candidates)
 
     def _support_unlabelled_note(self) -> str:
         """身份读不出的候选：报出去，别让它静默变成「这行没得支援」。"""
@@ -982,6 +953,7 @@ class KnightsDonationStateMachine:
             self.support_submitted,
             self.support_receipt_pending,
             self.supported_count,
+            list(self._support_unlabelled_seen),
         )
         try:
             action = self.next_action(screen)
@@ -1001,6 +973,7 @@ class KnightsDonationStateMachine:
                 self.support_submitted,
                 self.support_receipt_pending,
                 self.supported_count,
+                self._support_unlabelled_seen,
             ) = snapshot
 
 
@@ -1047,9 +1020,16 @@ class KnightsDonationRunner(ModeRunnerBase):
         """汇总巡检结束状态；request_done 可来自开局灰态或本轮请求回执。"""
         if self.runtime.dry_run or self.machine.completed_cycles < 1:
             return ""
-        if self.machine.request_done:
-            return "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
-        return "支援与每周任务巡检结束"
+        note = (
+            "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+            if self.machine.request_done
+            else "支援与每周任务巡检结束"
+        )
+        unseen = getattr(self.machine, "_support_unlabelled_seen", ())
+        if unseen:
+            where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in unseen[:3])
+            note += f"；另有 {len(unseen)} 处像支援按钮但读不出文字（{where}），未点击"
+        return note
 
     def __init__(
         self,

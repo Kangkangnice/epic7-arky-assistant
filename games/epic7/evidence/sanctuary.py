@@ -112,6 +112,7 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.shared_text import scan_repeated_by_literal
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
@@ -173,6 +174,18 @@ CLAIM_ROW_TOLERANCE = 80
 # ``find_all_templates`` 的非极大值抑制半径（基准画布像素）。
 # 模板 110×31、行距 173 ⇒ 60 既不会把同一次命中报两次，也不会把相邻两行并成一个。
 CLAIM_MIN_GAP = 60
+
+# ---- 可领行的身份判据（2026-12-08）----------------------------------------------
+#
+# 像素给位置、按钮文字给身份：没过阈的候选要读出「领取奖励」才算这一行。
+#
+# 候选门槛 **0.70** 由全目录夹具实测定（``epic7_sanctuary`` 19 张，0.40 起扫）：
+# - 真行：0.9733 ~ 1.0000，全部读出「领取奖励」（OCR 置信度 0.795~0.797）；
+# - 非本行最高：**0.550**（``popup_penguin``，弹窗把底页压暗），读不出字；
+# - 其余噪声 0.242 ~ 0.355。
+# ⇒ 0.70 对噪声余量 0.15、对真行余量 0.27。**改这个数前先重跑那个扫描。**
+CLAIM_ROW_LABEL = "领取奖励"
+CLAIM_CANDIDATE_PROBE = 0.70
 
 CLAIM_ROW_NAMES = ("第1行·企鹅巢穴", "第2行·精灵之泉", "第3行·魔罗戈拉种植地")
 
@@ -279,6 +292,10 @@ def claimable_rows(
     按分数排会**在几行之间来回跳**。所以这里按 y 排序 —— 位置是恒定的。
 
     ⚠️ 返回的是**点击点**（模板命中框中心），直接可用于 ``runtime.click``。
+
+    身份判据（2026-12-08 起）：像素没过阈的候选要读出「领取奖励」才算这一行；
+    读不出就是**认不全** —— 旧口径把它当成「这页没得领」提前收工，漏领且无人知晓。
+    现在按 fail-closed 抛 ``InvalidVisualMeasurement``，由路线安全停止并留证。
     """
     measured = scan_repeated_with_fallback(
         "claim_text", screen, template, threshold, region=region,
@@ -287,7 +304,21 @@ def claimable_rows(
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")
-    return sorted(measured.matches, key=lambda match: (match.center[1], match.center[0]))
+    rows = scan_repeated_by_literal(
+        screen, template, region=region, reference_size=reference_size,
+        passed=measured.matches, probe_threshold=CLAIM_CANDIDATE_PROBE,
+        min_gap=CLAIM_MIN_GAP, accept=CLAIM_ROW_LABEL,
+        max_matches=len(CLAIM_ROW_CENTERS),
+    )
+    if rows.rejection is not None:
+        raise InvalidVisualMeasurement(f"Claim rows: {rows.rejection}")
+    if rows.unconfirmed:
+        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
+        raise InvalidVisualMeasurement(
+            f"圣域可领行身份未确认 {len(rows.unconfirmed)} 处（{where}）："
+            "既不点也不当作没有，停止留证"
+        )
+    return sorted(rows.candidates, key=lambda match: (match.center[1], match.center[0]))
 
 
 def find_claim_row(

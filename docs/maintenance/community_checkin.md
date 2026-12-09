@@ -73,7 +73,7 @@ flowchart TD
 <a id="危险边界"></a>
 ### 安全约束
 
-- 回执不明抛 PurchaseReceiptUnclear，保留现场，停止整轮及巡检。用户停止立即停止输入。兑换实机需单独授权。
+- 回执不明抛 PurchaseReceiptUnclear，保留现场并标为待确认；每日编排只结束这一条，其余任务照常执行。用户停止立即停止输入。兑换实机需单独授权。
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
 

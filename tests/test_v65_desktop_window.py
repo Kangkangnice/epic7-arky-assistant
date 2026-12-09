@@ -710,14 +710,14 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
     source = dialog._controls["opponent_source"]
     try:
         assert tuple(option.key for option in dialog._options) == (
-            "weekly_reward", "opponent_source",
+            "weekly_reward", "opponent_source", "quick_battle",
             "opponent_preference", "hero_blacklist", "hero_whitelist",
             "hero_list_conflict",
             "refresh_mode", "max_gold_refreshes", "ticket_mode",
             "max_skystone_purchases",
         )
         assert [option.group for option in dialog._options] == (
-            ["基础设置"] * 2 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
+            ["基础设置"] * 3 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
         )
 
         source.setCurrentIndex(source.findData("npc"))
@@ -728,7 +728,10 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
         ):
             assert not dialog._rows[key].isHidden(), key
             assert not dialog._rows[key].isEnabled(), key
-        for key in ("weekly_reward", "opponent_source", "refresh_mode", "ticket_mode"):
+        for key in (
+            "weekly_reward", "opponent_source", "quick_battle",
+            "refresh_mode", "ticket_mode",
+        ):
             assert dialog._rows[key].isEnabled(), key
         # 资源默认「仅免费刷新 / 仅友情点」，对应次数上限仍置灰。
         for key in ("max_gold_refreshes", "max_skystone_purchases"):
@@ -922,6 +925,30 @@ def test_blocked_detection_clears_previous_pass(desktop_window, monkeypatch, exc
     log = (window.data_root / "runtime_logs" / "desktop_preflight.log").read_text(encoding="utf-8")
     assert "环境检测通过：通过" in log
     assert f"环境检测阻止：{reason}" in log
+
+
+def test_overseas_emulator_greys_out_and_unchecks_community(desktop_window):
+    """检测到外服后：社区签到取消勾选、置灰，并给出仅国服提供的说明。"""
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    window.consented = True
+    window._route_checks["community"].click()
+    assert "community" in window.controller.selection
+
+    window._on_check_done(
+        PreflightReport(
+            PreflightStatus.PASS,
+            "模拟器和截图检查通过",
+            emulator_package="com.stove.epic7.google",
+        )
+    )
+
+    assert "community" not in window.controller.selection
+    assert not window._route_checks["community"].isChecked()
+    assert not window._route_checks["community"].isEnabled()
+    assert "国服" in window._route_checks["community"].toolTip()
+    assert window._route_checks["arena"].isEnabled()
 
 
 def test_start_recheck_distinguishes_environment_and_task_failures(desktop_window, monkeypatch):

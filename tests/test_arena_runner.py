@@ -228,6 +228,53 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(ArenaState.BATTLE, machine.state)
 
+    def test_quick_battle_click_is_never_repeated_when_quick_page_remains(self):
+        """来源仍是快速页时不补点：次数用尽弹窗会盖在同一片区域上。"""
+        quick = fixture("quick_battle_selected_live_20260826")
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+        )
+        machine.quick_battle_enabled = True
+        action = machine.next_action(quick)
+        screens = iter(
+            [quick, quick, fixture("battle"), fixture("battle")]
+        )
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+        )
+        runner._current_action = action
+
+        runner._execute_transition(action)
+
+        self.assertEqual([action.point], clicks)
+        self.assertEqual(ArenaState.BATTLE, machine.state)
+
+    def test_quick_battle_can_land_directly_on_result(self):
+        quick = fixture("quick_battle_selected_live_20260826")
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+        )
+        machine.quick_battle_enabled = True
+        action = machine.next_action(quick)
+        screens = iter(
+            [quick, quick, fixture("result"), fixture("result")]
+        )
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+            sleep=lambda seconds: None,
+        )
+        runner._current_action = action
+
+        runner._execute_transition(action)
+
+        self.assertEqual([action.point], clicks)
+        self.assertEqual(ArenaState.RESULT, machine.state)
+
     def test_one_recorded_cycle_clicks_each_action_once(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),

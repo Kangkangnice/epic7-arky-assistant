@@ -22,7 +22,7 @@ from auto_game_unified.core.portrait import OrientationError
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
-from auto_game_unified.main import _make_stop_requested
+from auto_game_unified.main import RunResult, _make_stop_requested
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -550,10 +550,10 @@ class StopRequestTests(_RedeemCase):
         self.assertTrue(stop_file.is_file())
 
 
-class DailyBatchStopsTests(_RedeemCase):
-    """每日编排：社区回执未明 ⇒ 停整轮，不启动下一条、不巡检。"""
+class DailyBatchKeepsGoingTests(_RedeemCase):
+    """每日编排：社区回执未明 ⇒ 只停这一条，下一条照常跑。"""
 
-    def test_the_daily_batch_stops_at_community_and_does_not_start_the_next_route(self):
+    def test_the_daily_batch_marks_community_pending_and_still_runs_the_next_route(self):
         class Frozen(_Scene):
             def on_click(self, point: tuple[int, int]) -> None:
                 if point == case.open_point:
@@ -576,9 +576,9 @@ class DailyBatchStopsTests(_RedeemCase):
 
         def run_mode(**kwargs: Any) -> object:
             started.append(kwargs["spec"].name)
-            if kwargs["spec"].name != "community":  # pragma: no cover
-                raise AssertionError("回执未明之后不许再启动下一条路线")
-            return runner.run(max_cycles=1)
+            if kwargs["spec"].name == "community":
+                return runner.run(max_cycles=1)
+            return RunResult(completed_cycles=1)
 
         report = run_daily_tasks(
             selected=["community", "arena"],
@@ -588,18 +588,17 @@ class DailyBatchStopsTests(_RedeemCase):
             inspect=lambda: inspected.append(True),
         )
 
-        self.assertEqual(["community"], started, f"多跑了一条：{started}")
+        self.assertEqual(["community", "arena"], started, f"少跑或多跑了一条：{started}")
         self.assertEqual(
-            ["community"],
+            ["community", "arena"],
             [outcome.mode for outcome in report.outcomes],
-            "回执未明必须停整轮",
         )
         outcome = report.outcomes[0]
         self.assertEqual("awaiting_confirmation", outcome.status)
         self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
         self.assertIn("对账", outcome.detail, outcome.detail)
-        self.assertIn("对账现场", report.aborted_reason, report.aborted_reason)
-        self.assertEqual([], inspected, "收尾巡检会移动现场，必须跳过")
+        self.assertIsNone(report.aborted_reason)
+        self.assertEqual([True], inspected, "其余任务跑完后照常收尾巡检")
         self.assertEqual(
             [self.open_point, self.order_point, self.confirm_point], scene.clicks
         )

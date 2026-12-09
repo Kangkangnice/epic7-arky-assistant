@@ -533,6 +533,7 @@ def _arena_runner_options(
         "max_skystone_purchases": values["max_skystone_purchases"],
         "opponent_source": values["opponent_source"],
         "opponent_preference": values["opponent_preference"],
+        "quick_battle": values["quick_battle"] == "yes",
         "hero_blacklist": values["hero_blacklist"],
         "hero_whitelist": values["hero_whitelist"],
         "hero_list_conflict": values["hero_list_conflict"],

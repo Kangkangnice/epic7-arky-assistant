@@ -54,14 +54,17 @@
 | `web_activity_list` | 网页活动列表 |
 | `fodder_episode_detail` | 支线详情 |
 
-## 二、竞技场（10 页）
+## 二、竞技场（12 页）
 
 | 页面 | 关键判据 | 优先 | 状态 |
 |---|---|---|---|
 | `arena.list` 对手列表（未选对手） | `list_ready` | P0 | ✅ 已有 |
 | `arena.npc_list` NPC 对战页签（标题「NPC交战对手」） | `arena_npc_title` | P0 | ❌ 缺（2026-11-21 登记：PC 无专属图，沿用模拟器图，能否过阈未验证；认不出时按玩家对战记账） |
 | `arena.selected` 已选中对手（挑战按钮亮） | `challenge` | P0 | ✅ 已有 |
-| `arena.team` 队伍选择（战斗开始） | `battle_start` | P0 | ✅ 已有 |
+| `arena.team` 队伍选择（战斗开始） | `battle_start`；快速战斗按钮 + 切换控件 | P0 | ✅ 已有（快速按钮走文字兜底，2026-12-08 离线帧 0.9141 过阈） |
+| `arena.quick_wait` 快速战斗等待过场 | 过场框 | P2 | ❌ 缺（PC 未采；模拟器 2026-12-09 已有 `arena_quick_wait_frame.png`。注意等待页背景是压暗的列表，判定须先于对手列表） |
+| `arena.quick_result` 快速结算 | 绿色「确认」键 + 胜利/失败横幅 | P1 | ❌ 缺（PC 未采；模拟器已有 confirm / victory / defeat 三张模板；普通结算的 `confirm` 区域认不到快速结算） |
+| `arena.quick_battle_exhausted` 快速战斗次数用尽购买弹窗 | 弹窗标题 + 「取消」双锚点（+「+」角标与暗闪电互斥） | P1 | ❌ 缺（PC 未采；模拟器 2026-12-09 已加 `arena_quick_count_title/cancel` 与 `arena_quick_exhausted_badge`。⚠️ 无专有锚点时底页「战斗开始」透过遮罩仍判成队伍页，`ticket_purchase_button` 在该弹窗上 0.9123 逼近 0.92 阈值；未认出不点、按未知画面停止） |
 | `arena.battle` 战斗中（自动开着） | `auto_off` | P2 | ❌ 缺 |
 | `arena.result` 结算页 | `confirm` | P2 | ❌ 缺 |
 | `arena.rank_promotion` 段位晋升弹窗 | `rank_confirm` / 箭头 | P1 | ✅ 已有（2026-11-03 从 PC 实拍帧裁 `templates/pc/rank_confirm.png`） |

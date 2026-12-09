@@ -240,9 +240,10 @@ class CloseOutDismissTests(unittest.TestCase):
     def test_close_out_clicks_cancel_then_home(self):
         """停在购买弹窗上收尾 ⇒ 先点「取消」，画面离开弹窗后才回家。"""
         popup = canvas(ARENA_FIXTURES / "ticket_exhausted_popup.png")
-        # 喂帧顺序：第 1 张给 _dismiss 判弹窗；点完取消后的复检给「无弹窗」的画面。
+        # 喂帧顺序：收尾先探「快速次数购买」再探「旗帜购买」，两次探测各取一帧同一弹窗；
+        # 点完取消后的复检给「无弹窗」的画面。
         list_page = canvas(LABYRINTH_FIXTURES / "labyrinth_list.png")
-        frames = _Frames([popup, list_page, list_page])
+        frames = _Frames([popup, popup, list_page, list_page])
         runner, recorder = make_runner(frames)
         homed: list[bool] = []
         runner.finish_home = lambda: homed.append(True) or None

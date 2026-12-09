@@ -21,6 +21,7 @@
 
 import tempfile
 import unittest
+from types import SimpleNamespace
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -2123,3 +2124,36 @@ def test_support_row_with_unreadable_label_is_reported_not_silently_skipped():
     action = subject.next_action(degraded)
     assert action is not None
     assert "读不出按钮文字" in action.reason
+
+
+def test_unreadable_support_rows_reach_the_route_note():
+    """读不出身份的行要进结算与通知，不能只留在动作理由里。"""
+    image = screen("support_page_two_buttons")
+    subject = machine()
+    degraded = _blur_one_row(image, subject, 3.0)
+
+    subject._support_candidates(degraded)
+    subject._support_candidates(degraded)
+
+    assert len(subject._support_unlabelled_seen) == 1, "同一行逐帧重判只记一次"
+
+    subject.completed_cycles = 1
+    # route_note 只读 runtime.dry_run 与 machine：直接按未绑定方法调，不必造整只 Runner。
+    note = KnightsDonationRunner.route_note(
+        SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
+    )
+
+    assert "读不出文字" in note
+    assert "未点击" in note
+
+
+def test_route_note_stays_clean_when_every_row_was_identified():
+    image = screen("support_page_two_buttons")
+    subject = machine()
+    subject._support_candidates(image)
+    subject.completed_cycles = 1
+    note = KnightsDonationRunner.route_note(
+        SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
+    )
+
+    assert "读不出文字" not in note

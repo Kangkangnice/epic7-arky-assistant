@@ -403,6 +403,9 @@ class LabyrinthStoneStateMachine:
         self.unclear_rows: list[int] = []
         # 已经提交过购买的行：无论回执成不成立都不再点（防重复扣费）。
         self.handled_rows: list[int] = []
+        # 按钮可买（白字足）却没认出卖的是什么的行：这一行被跳过、不买，
+        # 收尾时如实报出去 —— 少买一行不能没人知道。
+        self.unrecognised_buyable_rows: list[int] = []
         # 有界重试账本（上限见模块常量）。
         self.map_drags = 0
         self.pin_clicks = 0
@@ -570,6 +573,9 @@ class LabyrinthStoneStateMachine:
             ):
                 # 这一行已经提交过购买：不管回执核对结果如何都不再点，防重复扣费。
                 continue
+            live = button_white_pixels(screen, button.center)
+            if live < BUY_BUTTON_WHITE_PIXELS:
+                continue  # 这一行已经卖完了（按钮旁写着 0/1，按钮上没有白字）
             icon_kind = next(
                 (
                     kind
@@ -590,10 +596,13 @@ class LabyrinthStoneStateMachine:
                 for stone in stones
             )
             if icon_kind is None and not (category_ok and name_ok):
+                # 按钮可买却没认出货：这一行不买，记下来由收尾报出去。
+                if not any(
+                    abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
+                    for y in self.unrecognised_buyable_rows
+                ):
+                    self.unrecognised_buyable_rows.append(button.center[1])
                 continue
-            live = button_white_pixels(screen, button.center)
-            if live < BUY_BUTTON_WHITE_PIXELS:
-                continue  # 这一行已经卖完了（按钮旁写着 0/1，按钮上没有白字）
             return button, live, icon_kind or "stone"
         return None
 
@@ -1265,6 +1274,7 @@ class LabyrinthStoneStateMachine:
             self.receipt_kind,
             list(self.unclear_rows),
             list(self.handled_rows),
+            list(self.unrecognised_buyable_rows),
             self.shop_scroll_verified,
             self.shop_scan_unproven,
             self._shop_scroll_pending,
@@ -1301,6 +1311,7 @@ class LabyrinthStoneStateMachine:
                 self.receipt_kind,
                 self.unclear_rows,
                 self.handled_rows,
+                self.unrecognised_buyable_rows,
                 self.shop_scroll_verified,
                 self.shop_scan_unproven,
                 self._shop_scroll_pending,
@@ -1482,13 +1493,21 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         if self.runtime.dry_run:
             return ""
         if not self.machine.bought:
-            return "" if self.machine.blocked_reason else "本轮未购入目标商品"
-        breakdown = getattr(self.machine, "purchase_breakdown", lambda: "")()
-        kinds = getattr(self.machine, "purchase_kinds", ())
-        if breakdown and len(kinds) == self.machine.bought:
-            return f"购入{breakdown}"
-        # 分项账本不可用时只报告已确认总件数。
-        return f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
+            note = "" if self.machine.blocked_reason else "本轮未购入目标商品"
+        else:
+            breakdown = getattr(self.machine, "purchase_breakdown", lambda: "")()
+            kinds = getattr(self.machine, "purchase_kinds", ())
+            if breakdown and len(kinds) == self.machine.bought:
+                note = f"购入{breakdown}"
+            else:
+                # 分项账本不可用时只报告已确认总件数。
+                note = f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
+        missed = getattr(self.machine, "unrecognised_buyable_rows", ())
+        if missed:
+            where = "、".join(f"y={y}" for y in missed[:3])
+            missed_note = f"另有 {len(missed)} 行可买按钮没认出商品类别（{where}），未购买"
+            note = f"{note}；{missed_note}" if note else missed_note
+        return note
 
     def _log_cycle_completed(self) -> None:
         reason = getattr(self.machine, "finish_reason", "")

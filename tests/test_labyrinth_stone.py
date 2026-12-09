@@ -1140,3 +1140,49 @@ def test_runner_retains_shop_when_open_row_quote_is_obscured():
 
     assert not runtime.clicks and not runtime.swipes
     assert not machine.shop_done and machine.bought == 0
+
+
+def test_a_buyable_row_without_a_recognised_kind_is_recorded_not_silently_skipped(monkeypatch):
+    """按钮可买却没认出卖的是什么：不买，但必须记下来由收尾报出去。"""
+    machine = build_machine(entered=True, teleported=True)
+    real = machine._locate_all
+
+    def only_buttons(image, name):
+        return real(image, name) if name == "buy_button" else []
+
+    monkeypatch.setattr(machine, "_locate_all", only_buttons)
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unrecognised_buyable_rows, "可买却没认出货的行必须记下来"
+
+    before = len(machine.unrecognised_buyable_rows)
+    machine._buyable_row(frame("shop"))
+    assert len(machine.unrecognised_buyable_rows) == before, "同一行逐帧重判只记一次"
+
+
+def test_a_sold_out_row_is_not_recorded_as_unrecognised(monkeypatch):
+    """售罄行是正常跳过，不许混进「没认出货」的账本。"""
+    machine = build_machine(entered=True, teleported=True)
+    real = machine._locate_all
+
+    def only_buttons(image, name):
+        return real(image, name) if name == "buy_button" else []
+
+    monkeypatch.setattr(machine, "_locate_all", only_buttons)
+    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 10**9)
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unrecognised_buyable_rows == []
+
+
+def test_route_note_reports_rows_skipped_without_a_recognised_kind():
+    """结算与通知里要看得见「有几行可买却没认出货」。"""
+    machine = build_machine(entered=True, teleported=True)
+    runtime = FakeRuntime([], step=1.0)
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+    machine.unrecognised_buyable_rows.append(843)
+
+    note = runner.route_note()
+
+    assert "没认出商品类别" in note
+    assert "y=843" in note

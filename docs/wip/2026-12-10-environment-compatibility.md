@@ -1,0 +1,48 @@
+---
+route: 运行环境兼容性与故障自诊断
+status: in-progress
+owner: 云端 Agent / 实机验证者
+started: 2026-12-10
+next_step: 落地 WP01 构建身份，随后统一检测协议和证据留存
+---
+
+# 环境兼容性与故障自诊断专项实施单
+
+> 进行中凭证；专项合并后删除，现行契约归入现有文档。总任务见 [#104](https://github.com/Kangkangnice/epic7-arky-assistant/issues/104)。
+
+## 一、范围与基线
+
+基线 main：`c15f09bb973e8d649dd06925dd061fe15f189633`。四份私有反馈包仅有环境日志和元数据，均未进入游戏任务。历史构建身份、Steam 实际窗口身份和失败现场设备列表尚未取得；不上传原始私有材料，不推断用户区服。既有五个游戏包名保留。并行 PR #98、#76、#96 分别涉及发行、桌面放行、反馈入口，合并前复核交叉影响。
+
+## 二、设计与实施顺序
+
+| 包 | 交付与验收 |
+| --- | --- |
+| WP01 | 构建时生成身份（版本、完整提交、源码洁净状态、构建标识、时间），不将重打包时 HEAD 冒充来源；关于、环境和任务诊断共用；无证据明确未知。发行工件验收与 #98 对齐。 |
+| WP02 | 明确系统/发现/连接/游戏身份/窗口校准/抓帧/输入条件阶段，稳定错误码与用户文案分离，区分未执行、未证实与失败；现有放行条件不放宽。 |
+| WP03 | 检测开始即分配编号，保留当次候选、拒绝原因、命令结果、耗时、修复前后事实及证据缺口；限量、脱敏、写盘失败不影响安全停止；导出不重新探测。 |
+| WP04 | 以厂商公开接口、同行发现事实及本地证据构建版本化规则清单，记录来源、适用版本和验证状态；不复制受许可约束的实现；规则是候选而非放行依据。 |
+| WP05 | 离线评估 MaaFramework Toolkit 发现接口；对比依赖/许可、Windows 工件大小、性能、失败隔离及共享 ADB 副作用。无实测及维护者授权不引入重大依赖。 |
+| WP06 | 复用标准 ADB 后端，支持有界候选验证和明确设备状态；优先可信实例配置/已有设备，支持手动路径和本机地址，禁止无关端口扫描、未经确认的共享服务重启和误选目标。 |
+| WP07 | PC 发行身份集中声明，保持唯一窗口、权限、尺寸、抓帧及输入契约；Steam 真实进程、标题与窗口属性验证后才纳入可用候选。 |
+| WP08 | 默认紧凑界面，失败可展开具体步骤、自助指引和手动连接设置；只读诊断不自动点击游戏。 |
+| WP09 | 扩展现有 triage_report 工具兼容旧包、环境包和任务包；专项 Skill 按实际构建和证据排查，不以最新代码解释历史构建。 |
+| WP10 | GitHub 每周检查固定上游路径变化，输出候选差异和出处；审核、测试后随发行更新，不自动下发或执行上游代码。 |
+| WP11 | 正反例、故障注入、历史包回放、Windows CI 打包、真实雷电/MuMu/STOVE/Steam 及原故障用户验证；记录首次通过率、耗时、证据完整率、旧环境回归；未知标待验。 |
+
+阶段门禁：WP01–03 后可准备诊断增强测试候选；WP04–07 提升兼容；WP08–10 降低维护成本；WP11 验收后由维护者授权合并与发布。测试遵循 [0016](../decisions/0016-test-regression-policy.md)，不重复启动全量。云端完成离线可验证开发，实机验证另行交接。
+
+## 三、上游参考与约束
+
+- [MaaFramework Windows 发现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)：版本化进程/路径、实例查询。
+- [MaaFramework Python Toolkit](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/binding/Python/maa/toolkit.py)：发现接口可行性参考，LGPL-3.0。
+- [ALAS 模拟器发现](https://github.com/LmeSzinc/AzurLaneAutoScript/blob/4c00b7dbd68a9be8c88679e5f6c2e370b4bb27b5/module/device/platform/emulator_windows.py)：Python 分层参考，GPL-3.0。
+- [MAA 排障规范](https://github.com/MaaAssistantArknights/MaaAssistantArknights/blob/754140bc54a8cb1db740ec61bfff45dd6721b4a4/.agents/skills/maa-issue-log-analysis/SKILL.md)：证据优先和版本还原，AGPL-3.0。
+- [BetterGI PC 发现](https://github.com/babalae/better-genshin-impact/blob/dd8293cbb2d37b822b22001c539a458091dd00f8/BetterGenshinImpact/GameTask/SystemControl.cs)：多候选识别。
+- [M9A 连接指南](https://github.com/MAA1999/M9A/blob/3aabaf91d76f12daa24a2b0fcedece2c71057d82/docs/zh_cn/manual/connection.md)：自动与手动兜底。
+
+禁止引入未经许可审查的第三方代码或数据，禁止修改游戏逻辑、识别阈值、模板、资源授权和默认设置。诊断不采集无关进程、凭据、完整环境变量和无关网络信息。支持状态不得超出真实验收证据。
+
+## 四、当前状态和下一步
+
+已立项并隔离主题分支，尚无生产改动；从 WP01 开始。实机证据缺口不阻塞离线诊断工作。验证前不宣称支持。

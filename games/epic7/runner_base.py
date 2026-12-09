@@ -25,6 +25,7 @@ from auto_game_unified.core.runtime import (
     ShopScanUnconfirmed,
 )
 from auto_game_unified.core.supervisor import ConclusionGate, StableObservation
+from auto_game_unified.games.epic7.runner_common import record_resource_exit, run_finish_home
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownScreenWake,
@@ -204,28 +205,8 @@ class ModeRunnerBase:
         return False
 
     def _close_out(self) -> None:
-        """收尾回首页。
-
-        ⚠️ **只挂在「正常跑完」这一条路上** —— 下面 ``run()`` 里四处 return 前面
-        统一调用它。三类出口**刻意不接**：
-
-        - **``ManualStop``（退出码 130）**：用户喊停，这时候再动游戏是添乱。
-        - **异常退出（退出码 1）**：跑到一半挂了，硬按 Back 可能把已承诺的战斗
-          弄丢（尤其 world_boss 停在局内时）。安全 > 整齐。
-        - **``ResourceExhausted``（退出码 2）**：这是「还能干、但没本钱了」的
-          **正常业务退出**，所以**接**（停在购买弹窗/次数用完页上都该回家）。
-
-        ⚠️ 收尾失败**绝不改退出码**：任务本身已经成功了，不能因为「没走回家」
-        就报失败。失败由 ``_finish_home`` 实现方记日志并返回原因，这里只记账。
-        """
-        if self._finish_home is None:
-            return
-        failure = self._finish_home()
-        if failure is not None:
-            self.runtime.log(
-                f"模式={self._MODE_LABEL} 收尾=回首页失败 "
-                f"原因={failure} 处理=已忽略（不影响本次运行结论）"
-            )
+        """正常完成或资源退出时调用已装配的回首页钩子。"""
+        run_finish_home(self.runtime, self._MODE_LABEL, self._finish_home)
 
     def _decision_hint(self, action_name: str, state: Any) -> str:
         """子模式可在覆写里给当前动作附加决策原因摘要。"""
@@ -641,9 +622,7 @@ class ModeRunnerBase:
                 # 空跑碰上「没本钱了」也是一个正常结论，别被下面那条包装成
                 # 「空跑未识别画面」—— 空跑本来就是给用户先看一眼用的，
                 # 报「认不出这一页」会把人往错的方向带。
-                self.resource_exhausted = True
-                self.natural_end = bool(getattr(confirmed, "natural_end", False))
-                self.resource_reason = str(confirmed) or confirmed.stop_label
+                record_resource_exit(self, confirmed)
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
                     f"详情={confirmed}"
@@ -821,9 +800,7 @@ class ModeRunnerBase:
                 # （``stop_label``），这里不写死 —— 日志要能一眼看出缺的是什么。
                 if receipt_pending and not isinstance(error, EquipmentBagFull):
                     raise self._unconfirmed_receipt(last_transition_action, screen) from error
-                self.resource_exhausted = True
-                self.natural_end = bool(getattr(error, "natural_end", False))
-                self.resource_reason = str(error) or error.stop_label
+                record_resource_exit(self, error)
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 停止={error.stop_label} "
                     f"已完成={self.machine.completed_cycles} 详情={error}"

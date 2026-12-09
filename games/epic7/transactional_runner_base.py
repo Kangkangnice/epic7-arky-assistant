@@ -40,6 +40,7 @@ from auto_game_unified.core.supervisor import (
     meaningful_change,
     screens_are_identical,
 )
+from auto_game_unified.games.epic7.runner_common import record_resource_exit, run_finish_home
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownScreenWake,
@@ -268,31 +269,8 @@ class TransactionalRunnerBase:
         return diagnostic
 
     def _close_out(self) -> None:
-        """收尾回首页。
-
-        ⚠️ **只挂在「正常跑完」这一条路上** —— ``run()`` 里四处 return 前面统一调用它。
-        三类出口**刻意不接**：
-
-        - **``ManualStop``（退出码 130）**：用户喊停，这时候再动游戏是添乱。
-        - **异常退出（退出码 1）**：跑到一半挂了，硬按 Back 可能把已承诺的战斗弄丢。
-          安全 > 整齐。
-        - 干跑（``runtime.dry_run``）：``run()`` 在**调用本方法之前**就 return 了
-          （只观察一帧的诊断路径，不点任何东西，也就不该动游戏）。
-
-        ``ResourceExhausted``（退出码 2）**接**：那是「还能干、但没本钱了」的
-        正常业务退出，停在购买弹窗/次数用完页上都该回家。
-
-        ⚠️ 收尾失败**绝不改退出码**：任务本身已经成功了，不能因为「没走回家」
-        就报失败。失败由 ``finish_home`` 实现方记日志并返回原因，这里只记账。
-        """
-        if self.finish_home is None:
-            return
-        failure = self.finish_home()
-        if failure is not None:
-            self.runtime.log(
-                f"模式={self._MODE_LABEL} 收尾=回首页失败 原因={failure} "
-                "处理=已忽略（不影响本次运行结论）"
-            )
+        """正常完成或资源退出时调用已装配的回首页钩子。"""
+        run_finish_home(self.runtime, self._MODE_LABEL, self.finish_home)
 
     # ---- 战斗移交 ----
 
@@ -623,9 +601,7 @@ class TransactionalRunnerBase:
             except ResourceExhausted as error:
                 # 「还能干、但没本钱了」（生命之叶 / 通缉传单……）：正常业务退出，
                 # 退出码 2，照样收尾回首页。缺的是什么由异常自己的 ``stop_label`` 带。
-                self.resource_exhausted = True
-                self.natural_end = bool(getattr(error, "natural_end", False))
-                self.resource_reason = str(error) or error.stop_label
+                record_resource_exit(self, error)
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 停止={error.stop_label} 详情={error}"
                 )

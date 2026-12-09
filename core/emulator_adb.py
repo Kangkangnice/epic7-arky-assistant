@@ -65,6 +65,7 @@ _ADB_SCAN_DEPTH = 5
 _ADB_SCAN_DIRECTORIES = 512
 _ADB_MAX_CANDIDATES = 8
 _ADB_VERSION_TIMEOUT = 3.0
+_MAX_LOCAL_CONNECTS = 16
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -264,7 +265,12 @@ def _probe_devices(
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
 ) -> tuple[list[AdbDeviceSpec], list[str], str, list[str]]:
     """列一次设备，返回（运行游戏的实例、离线设备、原始输出、在线设备）。"""
-    listed = runner(adb, ["devices"])
+    try:
+        listed = runner(adb, ["devices"])
+    except subprocess.TimeoutExpired as error:
+        raise ProbeError("ADB 设备列表查询超时。", "ENV-ADB-006") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ProbeError("ADB 设备列表查询执行失败。", "ENV-ADB-002") from error
     note("adb_devices_result", returncode=listed.returncode)
     try:
         _raise_on_adb_error(listed, "设备发现")
@@ -301,9 +307,11 @@ def _probe_devices(
         pids: list[int] = []
         for package in game_packages:
             pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
-            pid_text = _output_bytes(pid_result).decode("utf-8", "replace").strip()
+            pid_text = (pid_result.stdout or b"").decode("utf-8", "replace").strip()
             # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
-            pids = [int(token) for token in pid_text.split() if token.isdigit()]
+            pids = ([int(token) for token in pid_text.split() if token.isascii() and token.isdigit()]
+                    if pid_result.returncode == 0 and pid_text.split()
+                    and all(token.isascii() and token.isdigit() for token in pid_text.split()) else [])
             note("game_process_query", device=device_alias(serial), package=package,
                  returncode=pid_result.returncode, numeric_pid_count=len(pids))
             if pids:
@@ -368,6 +376,7 @@ def discover_game_device(
     *,
     game_packages: tuple[str, ...] = GAME_PACKAGES,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess] = _run,
+    allow_global_repair: bool = False,
 ) -> AdbDeviceSpec:
     """找到唯一一个「正在跑第七史诗」的 adb 设备（国服与外服包名都认）。
 
@@ -375,14 +384,14 @@ def discover_game_device(
     ``adb devices`` 因此列出多个设备号；它们指向同一个游戏进程（pidof 同 PID）。
     游戏 PID 相同时再比对安卓启动标识，避免把不同实例误当成同一个。
 
-    设备 offline 或 adb 服务刚冷启动时，先有界自修连接（重连 → 重建服务）再判定；
-    没有在线设备时，尝试连接已知模拟器正在监听的本机端口。只支持单开。
+    默认不执行影响共享 ADB 服务的全局重连或重建；仅经明确授权的调用方可启用。
+    未识别到游戏时，有限尝试已知模拟器进程拥有的本机回环端口。只支持单开。
     """
     note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
     game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
     repairs = 0
 
-    if not game_devices and (
+    if allow_global_repair and not game_devices and not online and (
         offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)
     ):
         _repair_adb(adb, runner, (["reconnect", "offline"],))
@@ -390,14 +399,26 @@ def discover_game_device(
         game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
 
         # 重连后设备已在线却没游戏进程 ⇒ 是「游戏没开」，不是连接故障，不再折腾服务。
-        if not game_devices and (not online or offline):
+        if not game_devices and not online:
             _repair_adb(adb, runner, (["kill-server"], ["start-server"]))
             repairs = 2
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
 
-    if not game_devices and not online:
-        ports = _local_emulator_ports()
+    if not game_devices:
+        if not allow_global_repair and (offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)):
+            note("adb_global_repair_skipped", reason="not_authorized")
+        # An unrelated online device must not prevent discovery of an unconnected
+        # emulator. Only use existing, process-owned loopback listeners.
+        unauthorized = {fields[0] for line in output.splitlines()
+                        if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
+        known = set(online) | unauthorized
+        ports = [port for port in _local_emulator_ports()
+                 if f"127.0.0.1:{port}" not in known
+                 and f"emulator-{port - 1}" not in known]
         note("adb_local_ports", ports=ports[:32], total=len(ports))
+        if len(ports) > _MAX_LOCAL_CONNECTS:
+            raise EmulatorNotFound("发现过多模拟器监听端口，无法安全确定连接目标。请关闭不用的模拟器后重试。",
+                                   "ENV-ADB-007")
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
         if commands:
             _repair_adb(adb, runner, commands)

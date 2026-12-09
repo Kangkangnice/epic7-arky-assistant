@@ -2,7 +2,7 @@
 
 Only the discovery layer interprets vendor layouts. ADB transport and
 game identity verification remain shared. Source and validation scope:
-docs/wip/2026-12-10-environment-compatibility.md (until acceptance).
+docs/ARCHITECTURE.md.
 """
 from __future__ import annotations
 

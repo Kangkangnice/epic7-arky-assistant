@@ -167,7 +167,7 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             calls.append(args)
             return result
 
-        device = discover_game_device(Path("adb.exe"), runner=runner)
+        device = discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
         self.assertEqual(
             AdbDeviceSpec(
                 serial="emulator-5554",
@@ -193,7 +193,7 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             return _result()
 
         with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
-            discover_game_device(Path("adb.exe"), runner=runner)
+            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
         self.assertIn(["reconnect", "offline"], calls)
         self.assertNotIn(["kill-server"], calls)
         self.assertNotIn(["start-server"], calls)
@@ -263,7 +263,7 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             return _result(b"List of devices attached\nemulator-5554\toffline\n")
 
         with self.assertRaisesRegex(EmulatorNotFound, "offline") as caught:
-            discover_game_device(Path("adb.exe"), runner=runner)
+            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
         self.assertIn("自动修复 ADB 连接 2 次仍未恢复", str(caught.exception))
         self.assertIn(["reconnect", "offline"], calls)
         self.assertIn(["kill-server"], calls)
@@ -450,3 +450,78 @@ def test_vendor_rules_preserve_existing_listener_scope():
         "ldvboxheadless.exe", "hd-player.exe", "nox.exe", "noxvmhandle.exe",
         "memu.exe", "memuheadless.exe",
     }
+
+
+def test_default_offline_probe_does_not_restart_shared_adb(monkeypatch):
+    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [])
+    calls = []
+
+    def runner(_adb, args):
+        calls.append(args)
+        return _result(b"emulator-5554\toffline\n")
+
+    with pytest.raises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-ADB-004"
+    assert calls == [["devices"]]
+
+
+def test_online_unrelated_device_does_not_prevent_local_discovery(monkeypatch):
+    from auto_game_unified.core import emulator_adb as mod
+
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [16384])
+    connected = False
+    calls = []
+
+    def runner(_adb, args):
+        nonlocal connected
+        calls.append(args)
+        if args == ["devices"]:
+            return _result(b"unrelated\tdevice\n" +
+                           (b"127.0.0.1:16384\tdevice\n" if connected else b""))
+        if args == ["connect", "127.0.0.1:16384"]:
+            connected = True
+            return _result(b"connected")
+        if args[:2] == ["-s", "127.0.0.1:16384"] and args[-1] == GAME_PACKAGES[0]:
+            return _result(b"123\n")
+        return _result()
+
+    device = discover_game_device(Path("adb.exe"), runner=runner)
+    assert device.serial == "127.0.0.1:16384"
+    assert ["kill-server"] not in calls
+
+
+def test_failed_pidof_cannot_select_game(monkeypatch):
+    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [])
+
+    def runner(_adb, args):
+        if args == ["devices"]:
+            return _result(b"target\tdevice\n")
+        return _result(b"123\n", returncode=1)
+
+    with pytest.raises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-GAME-001"
+
+
+def test_excessive_local_ports_block_without_connecting(monkeypatch):
+    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: list(range(16000, 16017)))
+    calls = []
+
+    def runner(_adb, args):
+        calls.append(args)
+        return _result()
+
+    with pytest.raises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-ADB-007"
+    assert calls == [["devices"]]

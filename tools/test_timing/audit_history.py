@@ -40,9 +40,7 @@ CASES = {
     ),
     "test_navigation.py": (
         "test_arena_navigation_uses_mode_selection_page",
-        "test_expedition_navigation_uses_verified_three_step_route",
         "test_worldboss_home_is_reached_after_the_support_reward_popup_is_closed",
-        "test_expedition_navigation_follows_the_card_after_season_rotation",
     ),
 }
 
@@ -153,7 +151,7 @@ def main():
         expected = {name for names in CASES.values() for name in names}
         actual = {node.rsplit("::", 1)[-1].split("[", 1)[0] for node in data["nodes"]}
         if actual != expected:
-            raise RuntimeError(f"{label}: selected function set differs")
+            raise RuntimeError(f"{label}: missing={sorted(expected-actual)}, unexpected={sorted(actual-expected)}")
     first = results[0]
     for row in results[1:]:
         if row["nodes"] != first["nodes"] or row["outcomes"] != first["outcomes"]:

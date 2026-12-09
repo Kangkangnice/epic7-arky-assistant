@@ -19,7 +19,7 @@ review_when: 发布权限、桌面版本来源、打包入口、工件内容或�
 
 ## 本地生成与验收
 
-在与[打包工作流](../../.github/workflows/package-smoke.yml)一致的独立 Windows x64 Python 环境安装 `requirements-build.txt`，按贡献指南生成免安装版，按需加做安装版。记下构建提交、Python、PyInstaller 和实际解析的依赖版本。运行依赖仍含版本范围与间接依赖，不把构建工具的精确版本声明当作完整依赖锁。[打包命令与安装版](../../CONTRIBUTING.md#打包改动了打包配置才需要)
+在与[打包工作流](../../.github/workflows/package-smoke.yml)一致的独立 Windows x64 Python 环境安装 `requirements-build.txt`，按贡献指南生成免安装版，按需加做安装版。构建前核对 `git rev-parse HEAD`、`git status --porcelain --untracked-files=all`，确认候选提交属于 `main` 且源码工作树干净，不混用未提交代码或其他分支产物。记录完整构建提交 SHA、Python、PyInstaller 和实际解析的依赖版本；构建结束再核对源码状态及提交未变。运行依赖仍含版本范围与间接依赖，不把构建工具的精确版本声明当作完整依赖锁。[打包命令与安装版](../../CONTRIBUTING.md#打包改动了打包配置才需要)
 
 执行 `python packaging/verify_release.py`，将候选 ZIP 解压到中文安装目录，运行无窗口自检（含 Qt 运行库、路线模板与 RapidOCR 初始化），验证 worker 正常退出和停止信号。OCR 初始化通过只证明资源可加载，并非真实识别准确性已验收；变更 OCR 时另用固定正反例验证识别。核对顶层目录并从中文安装目录实际启动桌面界面；在无本机 Python 环境的隔离 Windows 条件下确认候选 EXE 可运行。用候选工件验证本次变更影响的桌面入口和目标路线，按业务标准复用未受影响范围的已有证据。发布附件来自同一次验收的产物。GitHub 会为发行附件生成 SHA256 摘要，发布前用构建打印的哈希核对一致即可，无需另外上传校验文件。[实机验证](live_verification.md)
 
@@ -27,7 +27,9 @@ review_when: 发布权限、桌面版本来源、打包入口、工件内容或�
 
 ## 发布和回退
 
-维护者在 GitHub 创建 Release 草稿，关联 `main` 的目标提交和对应 tag，只上传一个 Windows x64 免安装 ZIP，文件名为 `ArkyAssistant-v<版本>-win-x64.zip`。PC 客户端与安卓模拟器共用。发行说明写明解压后运行 `ArkyAssistant.exe`，README 的「快速下载」同步直连该附件。公开前核对附件大小和 GitHub 生成的 SHA256 摘要。
+维护者在 GitHub 创建 Release 草稿，关联 `main` 的目标提交和对应 tag，只上传一个 Windows x64 免安装 ZIP，文件名为 `ArkyAssistant-v<版本>-win-x64.zip`。PC 客户端与安卓模拟器共用。发行说明写明解压后运行 `ArkyAssistant.exe`，README 的「快速下载」同步直连该附件。公开前核对实际 tag 解引用后的提交（`git rev-parse "refs/tags/v<版本>^{commit}"`）、构建记录及验收记录对应同一候选提交，核对附件大小和 GitHub 生成的 SHA256 摘要与本地验收工件一致。Release 的 `target_commitish` 字段不能代替实际 tag 指向的核验。
+
+发行说明保留该工件的完整构建提交 SHA、ZIP SHA256、大小、完整回归运行链接及适用验收结论；本地或 CI 的 `release-evidence/manifest.json` 与依赖记录由维护者按同一次构建保管。现有 manifest 中的 ZIP 摘要只证明工件身份，不单独证明构建源码。缺少构建对应关系或记录不一致时暂停发布，不能根据当前 `main` 或版本号猜测旧包来源。已公开的版本使用固定 tag 与对应工件；修复后发布新修订版本，不移动既有公开标签或以同版本同名 ZIP 悄悄覆盖旧工件。历史版本若证据不足，明确标注来源待核，不补造记录。
 
 新版发布后，验证 README 的直链及应用内更新所用的 GitHub 最新正式发行入口均能到达新版，再清理本地旧包、历史 Release 中的旧包附件及其校验文件。保留历史 Release、标签和 GitHub 自动生成的源代码归档。旧包附件移除后，其直链失效。
 

@@ -2,11 +2,13 @@ name: release-perf-unit
 
 on:
   push:
-    branches: ["chore/release-test-performance"]
+    branches: ["chore/release-perf-popup-increment"]
     paths:
       - '.github/workflows/release-perf-unit.yml'
       - 'tools/measure_release_performance.py'
       - 'tests/test_measure_release_performance.py'
+      - 'tests/popup_ladder_screen.py'
+      - 'tests/test_popup_ladder_screen.py'
 
 permissions:
   contents: read
@@ -25,4 +27,4 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r auto_game_unified/requirements-dev.txt
       - name: Verify all candidate safety and acceptance tool contracts
-        run: python -m pytest -q auto_game_unified/tests/test_prepared_keys.py auto_game_unified/tests/test_literal_reuse_screen.py auto_game_unified/tests/test_strict_reuse_screen.py auto_game_unified/tests/test_measure_release_performance.py
+        run: python -m pytest -q auto_game_unified/tests/test_prepared_keys.py auto_game_unified/tests/test_literal_reuse_screen.py auto_game_unified/tests/test_strict_reuse_screen.py auto_game_unified/tests/test_measure_release_performance.py auto_game_unified/tests/test_popup_ladder_screen.py

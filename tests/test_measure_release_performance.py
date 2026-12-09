@@ -52,3 +52,17 @@ def test_paired_trial_rejects_no_gain_or_over_budget(seconds, peak, expected):
     assert measure.trial_exit_code(result) == expected
     # 900s is an aspirational trial target, not a changed formal gate.
     assert result["release_trial_900s"] is False
+
+
+def test_incremental_popup_is_the_only_changed_setting():
+    baseline, candidate = measure.select_settings("off", False, False, False, True)
+    assert baseline == ("reuse", "reuse", "reuse", "off")
+    assert candidate == ("reuse", "reuse", "reuse", "reuse")
+    with pytest.raises(ValueError, match="do not mix"):
+        measure.select_settings("reuse", False, False, False, True)
+    assert measure.select_settings("reuse", True, True, True, False) == (
+        ("off", "off", "off", "off"), candidate)
+    result = measure.compare([report("baseline-1", 1000, 350),
+                              report("candidate-1", 980, 360)])
+    assert result["saving_seconds"] == 20
+    assert measure.trial_exit_code(result) == 0

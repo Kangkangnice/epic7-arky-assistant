@@ -40,12 +40,21 @@ def subtests(log):
     return int(matches[-1])
 
 
-def config(match, literal, strict):
-    return (match, "reuse" if literal else "off", "reuse" if strict else "off")
+def config(match, literal, strict, popup=False):
+    return (match, "reuse" if literal else "off", "reuse" if strict else "off",
+            "reuse" if popup else "off")
+
+
+def select_settings(match, literal, strict, popup, incremental_popup):
+    if incremental_popup:
+        if match != "off" or literal or strict or popup:
+            raise ValueError("Incremental popup selects both arms; do not mix other candidate flags")
+        return config("reuse", True, True), config("reuse", True, True, True)
+    return config("off", False, False), config(match, literal, strict, popup)
 
 
 def run(root, name, settings, targets):
-    match, literal, strict = settings
+    match, literal, strict, popup = settings
     basetemp = root / (name + "-pytest")
     metrics = root / (name + "-metrics.json")
     log = root / (name + ".log")
@@ -58,13 +67,17 @@ def run(root, name, settings, targets):
         "EPIC7_TEST_FIXTURE_CACHE_MIB": "128",
         "EPIC7_PYTEST_METRICS": str(metrics),
         "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1",
+        "EPIC7_POPUP_LADDER_ROWS": "",
     })
     cmd = check._pytest_command([sys.executable], basetemp, targets)
     # Identical plugin imports in both variants, no pytest selection filters.
     cmd = cmd[:-len(targets)] + [
         "-p", "auto_game_unified.tests.literal_reuse_screen",
         "-p", "auto_game_unified.tests.strict_reuse_screen",
+        "-p", "auto_game_unified.tests.popup_ladder_screen",
         "--literal-reuse=" + literal, "--strict-reuse=" + strict,
+        "--popup-ladder=" + popup,
     ] + targets
     print(f"[paired-full] {name}: {settings}; log={log}", flush=True)
     started = perf_counter()
@@ -103,7 +116,7 @@ def compare(reports):
            (reference["outcomes_sha256"], reference["subtests_passed"])
            for r in reports[1:]):
         raise ValueError("Full node outcomes or subtests differ")
-    baseline = statistics.median(r["seconds"] for r in reports if r["variant"].startswith("off"))
+    baseline = statistics.median(r["seconds"] for r in reports if r["variant"].startswith(("off", "baseline")))
     candidate = statistics.median(r["seconds"] for r in reports if r["variant"].startswith("candidate"))
     peak = max(r["metrics"]["peak_wset_bytes"] for r in reports
                if r["variant"].startswith("candidate")) / 1024**2
@@ -130,12 +143,19 @@ def main():
     parser.add_argument("--match", choices=("off", "reuse"), default="off")
     parser.add_argument("--literal", action="store_true")
     parser.add_argument("--strict", action="store_true")
+    parser.add_argument("--popup", action="store_true")
+    parser.add_argument("--incremental-popup", action="store_true",
+                        help="Compare the screened three-candidate baseline against that same baseline plus popup reuse")
     parser.add_argument("--abba", action="store_true",
                         help="Run two fresh pairs instead of the first screening pair")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    candidate = config(args.match, args.literal, args.strict)
-    if candidate == ("off", "off", "off"):
+    try:
+        baseline, candidate = select_settings(args.match, args.literal, args.strict,
+                                              args.popup, args.incremental_popup)
+    except ValueError as error:
+        parser.error(str(error))
+    if candidate == baseline:
         parser.error("Select at least one independently verified candidate")
     if sys.platform != "win32":
         parser.error("Windows required for comparable peak working-set metrics")
@@ -157,14 +177,15 @@ def main():
         parser.error("No complete test suite found")
     metadata = {"head": head, "python": sys.version, "executable": sys.executable,
                 "platform": platform.platform(), "targets": targets, "candidate": candidate,
+                "baseline": baseline, "incremental_popup": args.incremental_popup,
                 "abba": args.abba}
     (root / "environment.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     with (root / "dependencies.txt").open("w", encoding="utf-8") as sink:
         subprocess.run([sys.executable, "-m", "pip", "freeze"], stdout=sink, check=True)
-    off = ("off", "off", "off")
-    order = [("off-1", off), ("candidate-1", candidate)]
+    label = "baseline" if args.incremental_popup else "off"
+    order = [(label + "-1", baseline), ("candidate-1", candidate)]
     if args.abba:
-        order += [("candidate-2", candidate), ("off-2", off)]
+        order += [("candidate-2", candidate), (label + "-2", baseline)]
     reports = []
     for name, settings in order:
         reports.append(run(root, name, settings, targets))

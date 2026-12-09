@@ -87,9 +87,9 @@ auto_game_unified/
 | 图形界面 | PySide6 / PySide6-Fluent-Widgets，入口 `desktop_qt/`；控制器和 Worker 位于 `desktop/`。 |
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，业务文字解释由路线提供。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 生产抓帧采用 GDI BitBlt/DIBSection，按授权通道输入。WGC 是独立实验探针，不进入生产抓帧。 |
-| 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发测试及视觉 CI 使用 Python 3.11。 |
-| 发行构建 | [requirements-build.txt](../requirements-build.txt) 引入 PyInstaller；[打包 CI](../.github/workflows/package-smoke.yml) 固定 Python 3.13.14，以 ZIP 解包后的真实 EXE 验收。 |
-| 静态检查 | [pyproject.toml](../pyproject.toml) 定义 Python 3.11 检查基线、Ruff 规则与 mypy 的有限覆盖范围；不能将局部类型检查称为全仓类型检查。 |
+| 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
+| 发行构建 | [requirements-build.txt](../requirements-build.txt) 引入 PyInstaller；[打包 CI](../.github/workflows/package-smoke.yml) 读取同一固定解释器版本，以 ZIP 解包后的真实 EXE 验收。 |
+| 静态检查 | [pyproject.toml](../pyproject.toml) 定义 Python 3.13 语言级检查基线、Ruff 规则与 mypy 的有限覆盖范围；不能将局部类型检查称为全仓类型检查。 |
 
 依赖声明含版本范围和间接依赖，实际安装版本以当前构建环境及 `pip freeze` 证据为准，不等同于完整锁文件。可选探针依赖不自动纳入发行环境。变更依赖、平台接口或构建解释器须同步复核[贡献指南](../CONTRIBUTING.md)、[发布手册](howto/release.md)与对应工作流。
 

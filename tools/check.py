@@ -559,9 +559,15 @@ def run_static_checks() -> int:
     return 0
 
 
+def required_python_version() -> tuple[int, ...]:
+    """读取项目固定解释器版本。"""
+    return tuple(map(int, (PACKAGE_DIR / ".python-version").read_text(encoding="utf-8").strip().split(".")))
+
+
 def _has_pytest(executable: list[str]) -> bool:
+    version = required_python_version()
     probe = subprocess.run(
-        [*executable, "-c", "import pytest"],
+        [*executable, "-c", f"import sys; sys.exit(1) if sys.version_info[:3] != {version!r} else None; import pytest"],
         cwd=WORKSPACE,
         capture_output=True,
         text=True,
@@ -571,20 +577,21 @@ def _has_pytest(executable: list[str]) -> bool:
 
 
 def find_python_with_pytest() -> list[str] | None:
-    """查找可导入 pytest 的解释器，避免测试依赖缺失时只执行编译。"""
+    """仅选择固定版本且可导入 pytest 的解释器。"""
     candidates: list[list[str]] = []
     override = os.environ.get("AUTO_GAME_PYTHON")
     if override:
         candidates.append([override])
     candidates.append([sys.executable])
     candidates.append(["python"])
-    candidates.append(["py", "-3"])
-    # 常见安装位置兜底（同一台机器上装了多个解释器很常见）
+    major, minor, _ = required_python_version()
+    candidates.append(["py", f"-{major}.{minor}"])
     if os.name == "nt":
-        candidates.append([r"D:\anaconda\python.exe"])
+        for root in (WORKSPACE, PACKAGE_DIR):
+            candidates.append([str(root / ".venv" / "Scripts" / "python.exe")])
         local = os.environ.get("LOCALAPPDATA", "")
         if local:
-            candidates.append([os.path.join(local, "Programs", "Python", "Python311", "python.exe")])
+            candidates.append([os.path.join(local, "Programs", "Python", f"Python{major}{minor}", "python.exe")])
     seen: set[str] = set()
     for candidate in candidates:
         key = " ".join(candidate)
@@ -1098,6 +1105,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    required = required_python_version()
+    if sys.version_info[:3] != required:
+        print(f"[check] Python 版本不符：需要 {'.'.join(map(str, required))}，当前 {sys.version.split()[0]}；请用固定版本解释器重新执行，Git 钩子可设置 AUTO_GAME_PYTHON。")
+        return 1
+
     if args.plan and (args.install_hook or args.skip_tests):
         parser.error("--plan 不能与 --install-hook 或 --skip-tests 同用")
     if args.install_hook:
@@ -1180,7 +1192,7 @@ def main() -> int:
             f"（依据：{reason}）"
         )
         print("[check] 可用 AUTO_GAME_PYTHON 指定解释器，")
-        print("[check] 例如：AUTO_GAME_PYTHON=D:\\anaconda\\python.exe python tools/check.py")
+        print("[check] 指定已安装开发依赖的固定版本解释器后重试。")
         print("[check] 治理规矩不能因为「这台机器没装依赖」就静默失效；CI 一定会装，别绕过。")
         return 1
 

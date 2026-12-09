@@ -1,7 +1,7 @@
 import json
 from zipfile import ZipFile
 
-from auto_game_unified.desktop.diagnostics import export_diagnostics
+from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
 
 
 def test_export_contains_selected_mode_only_and_redacts_home(tmp_path):
@@ -79,3 +79,19 @@ def test_export_redacts_qqbot_credentials_and_openid(tmp_path):
     assert "LEAK" not in text
     assert "%REDACTED%" in text
     assert "%OPENID%" in text
+
+
+def test_preflight_build_identity_is_retained_at_detection_time(tmp_path, monkeypatch):
+    from auto_game_unified.desktop import diagnostics
+
+    build = {"build_id": "a" * 32, "source_commit": "b" * 40}
+    monkeypatch.setattr(diagnostics, "current_build_identity", lambda version: build)
+    append_preflight_log(tmp_path, "emulator", "环境检测开始")
+    monkeypatch.setattr(diagnostics, "current_build_identity", lambda version: {"build_id": "c" * 32})
+    output = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(output) as archive:
+        log = archive.read("logs/desktop_preflight.log").decode("utf-8")
+        metadata = json.loads(archive.read("metadata.json"))
+    assert "a" * 32 in log
+    assert "c" * 32 not in log
+    assert metadata["build_identity"]["build_id"] == "c" * 32

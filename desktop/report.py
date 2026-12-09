@@ -38,6 +38,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
+from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.failure_history import MAX_FRAMES
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
@@ -191,6 +192,7 @@ def export_failure_report(
         "short_code": code,
         "created_at": created_at.isoformat(timespec="seconds"),
         "product_version": PRODUCT_VERSION,
+        "build_identity": current_build_identity(PRODUCT_VERSION),
         "modes": list(modes),
         "backend": backend,
         "pc_input_mode": pc_input_mode,

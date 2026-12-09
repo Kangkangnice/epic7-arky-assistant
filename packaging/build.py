@@ -250,12 +250,20 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    sys.path.insert(0, str(REPO.parent))
+    from auto_game_unified.core import build_identity
+
     version = product_version()
     print(f"[build] 版本 {version}", flush=True)
 
     exe = DIST / APP_NAME / f"{APP_NAME}.exe"
     if not args.no_build:
+        before = build_identity.source_snapshot(REPO)
         exe = run_pyinstaller()
+        identity = build_identity.write_build_identity(
+            exe, version, before, build_identity.source_snapshot(REPO),
+        )
+        print(f"[build] 构建标识：{identity['build_id']} 源码状态：{identity['source_state']}")
         # 先确认剔掉的东西真没进产物，再花时间跑自检 —— 顺序反了会白跑一遍。
         check_pruned_binaries()
         if not args.skip_smoke:
@@ -263,6 +271,11 @@ def main() -> int:
 
     if not exe.is_file():
         raise SystemExit(f"没有可打包的产物：{exe}")
+
+    if args.no_build and (exe.parent / build_identity.BUILD_IDENTITY_NAME).exists():
+        identity = build_identity.read_build_identity(exe, version)
+        if identity["build_id"] is None:
+            raise SystemExit("已有工件的构建身份与 EXE 或版本不一致，请重新构建")
 
     archive = make_zip(version)
     installer = build_installer(version) if args.installer else None

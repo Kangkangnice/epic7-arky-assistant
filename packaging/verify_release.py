@@ -27,6 +27,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -193,6 +194,7 @@ def write_evidence(
     versions: dict[str, str | None],
     zip_size: int,
     zip_sha: str,
+    build_identity: dict | None = None,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     members_sorted = sorted(
@@ -206,6 +208,7 @@ def write_evidence(
             "member_count": len(members),
             "uncompressed_bytes": sum(int(row["uncompressed"]) for row in members),
         },
+        "build_identity": build_identity,
         "python": python_version,
         "platform": platform_text,
         "dependencies": versions,
@@ -263,6 +266,14 @@ def main(argv: list[str] | None = None) -> int:
         env = os.environ.copy()
         env["EPIC7_DATA_DIR"] = str(data_dir)
         self_check = verify_self_check(exe, env=env, data_dir=data_dir)
+        sys.path.insert(0, str(REPO.parent))
+        from auto_game_unified.core.build_identity import read_build_identity
+        header = self_check.splitlines()[0].rsplit(" ", 2)
+        if len(header) != 3 or header[-1] != "自检":
+            raise SystemExit("自检报告缺少可验证的产品版本")
+        identity = read_build_identity(exe, header[-2])
+        if identity["source_state"] != "clean":
+            raise SystemExit("发行工件缺少与 EXE 一致的洁净源码构建身份")
         verify_worker_exit_zero(exe, env=env)
         verify_stop_signal(exe, env=env, work=work)
         write_evidence(
@@ -275,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
             versions=dependency_versions(),
             zip_size=zip_size,
             zip_sha=zip_sha,
+            build_identity=identity,
         )
     finally:
         if args.keep_work:

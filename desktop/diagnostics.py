@@ -7,6 +7,7 @@ import platform
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 
@@ -20,6 +21,9 @@ _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
 def append_preflight_log(root: Path, backend: str, message: str) -> None:
     path = root / "runtime_logs" / PREFLIGHT_LOG_NAME
     line = f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} {message}\n".encode("utf-8")
+    if message in {"环境检测开始", "运行环境复检开始"}:
+        identity = json.dumps(current_build_identity(PRODUCT_VERSION), ensure_ascii=False)
+        line += f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} 构建身份={identity}\n".encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file() and path.stat().st_size + len(line) > _PREFLIGHT_LOG_LIMIT:
         path.replace(path.with_suffix(".log.1"))
@@ -44,6 +48,7 @@ def export_diagnostics(
     home = user_home or Path.home()
     metadata = {
         "product_version": PRODUCT_VERSION,
+        "build_identity": current_build_identity(PRODUCT_VERSION),
         "mode": mode,
         "exported_at": exported_at.isoformat(timespec="seconds"),
         "python_version": platform.python_version(),

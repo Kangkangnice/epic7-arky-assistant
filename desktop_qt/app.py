@@ -83,6 +83,7 @@ from auto_game_unified.desktop.catalog import (
     unavailable_note,
     visible_backends,
 )
+from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
 from auto_game_unified.desktop.report import short_code_of
@@ -1338,6 +1339,10 @@ class QtDesktopWindow(FluentWindow):
         info.addWidget(TitleLabel(brand.APP_NAME, identity))
         info.addWidget(BodyLabel(brand.APP_SUBTITLE, identity))
         info.addWidget(CaptionLabel(f"版本：{PRODUCT_VERSION}", identity))
+        build = current_build_identity(PRODUCT_VERSION)
+        build_id = build["build_id"] or "未知"
+        commit = build["source_commit"] or "未验证"
+        info.addWidget(CaptionLabel(f"构建：{build_id[:12]} · 源码：{commit[:12]}", identity))
         slogan = BodyLabel("让重复的日常交给亚卡，把游戏的乐趣留给自己。", identity)
         slogan.setWordWrap(True)
         info.addWidget(slogan)

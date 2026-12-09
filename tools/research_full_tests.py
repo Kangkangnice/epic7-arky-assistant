@@ -82,12 +82,13 @@ def validate_plugin_args(args):
         seen.add(plugin)
 
 
-def load_plan(path, targets, *, maximum_workers):
+def load_plan(path, targets, *, maximum_workers, profile):
     frozen = json.loads(path.read_text(encoding="utf-8"))
     workers = frozen.get("workers")
     if workers not in (2, 4) or workers > maximum_workers:
         raise ValueError("Worker profile differs")
-    if (not frozen.get("equivalent") or frozen.get("targets") != targets
+    if (frozen.get("profile") != profile
+            or not frozen.get("equivalent") or frozen.get("targets") != targets
             or set(frozen.get("serial_outcomes", {})) != set(OUTCOME_KEYS)):
         raise ValueError("Plan not qualified or current test inventory changed")
     validate_partition(targets, frozen["waves"], workers)
@@ -528,7 +529,7 @@ def main():
     if args.local_run:
         frozen = None
         if args.plan:
-            frozen = load_plan(args.plan, targets, maximum_workers=2)
+            frozen = load_plan(args.plan, targets, maximum_workers=2, profile="local")
         workers = local_workers(psutil.virtual_memory().available / MIB,
                                 len(psutil.Process().cpu_affinity()), frozen is not None)
         waves = frozen["waves"] if workers == 2 else plan(targets, 1, {})
@@ -584,7 +585,9 @@ def main():
                          for r in [serial, *candidates]],
         }), flush=True)
         return 0 if best else 1
-    frozen = load_plan(args.plan, targets, maximum_workers=4 if args.profile == "cloud" else 2)
+    frozen = load_plan(args.plan, targets,
+                       maximum_workers=4 if args.profile == "cloud" else 2,
+                       profile=args.profile)
     workers = frozen["workers"]
     if args.workers and args.workers != workers:
         parser.error("Worker profile differs")

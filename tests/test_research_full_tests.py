@@ -88,15 +88,17 @@ def test_frozen_plan_requires_full_serial_outcomes(tmp_path):
     path = tmp_path / "plan.json"
     expected = dict.fromkeys(research.OUTCOME_KEYS, "proof")
     frozen = {"workers": 2, "waves": [[["a"], ["b"]]], "targets": targets,
-              "equivalent": True, "serial_outcomes": expected}
+              "equivalent": True, "serial_outcomes": expected, "profile": "local"}
     path.write_text(json.dumps(frozen), encoding="utf-8")
-    assert research.load_plan(path, targets, maximum_workers=2) == frozen
+    assert research.load_plan(path, targets, maximum_workers=2, profile="local") == frozen
+    with pytest.raises(ValueError):
+        research.load_plan(path, targets, maximum_workers=4, profile="cloud")
     with pytest.raises(RuntimeError):
         research.require_serial_outcomes(frozen, dict(expected, reports_digest="other"))
     frozen.pop("serial_outcomes")
     path.write_text(json.dumps(frozen), encoding="utf-8")
     with pytest.raises(ValueError):
-        research.load_plan(path, targets, maximum_workers=2)
+        research.load_plan(path, targets, maximum_workers=2, profile="local")
 
 
 def test_worker_targets_are_separate_from_formal_gate():

@@ -13,7 +13,7 @@
 
 与其写一段说明让人记住，不如给一条命令；这条命令跑完就知道结论和下一步。
 
-它只做**只读**检查：不点击、不改窗口、不启动任何自动化。
+不发送游戏点击、不启动路线；调用生产预检，可能校准 PC 窗口和尝试 ADB 连接。
 """
 
 from __future__ import annotations
@@ -21,9 +21,11 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from auto_game_unified.core import elevation
 from auto_game_unified.desktop import preflight
+from auto_game_unified.desktop.diagnostics import recorded_preflight, export_diagnostics
 
 
 @dataclass
@@ -47,9 +49,12 @@ def _describe_elevation() -> tuple[bool, str]:
     return False, "查不到当前进程的提权状态（不是 Windows，或令牌读取被拒）。"
 
 
-def run_check(backend: str) -> CheckResult:
+def run_check(backend: str, record_dir: Path | None = None) -> CheckResult:
     try:
-        report = preflight.run_preflight(window_backend=backend)
+        if record_dir is not None:
+            report = recorded_preflight(record_dir, backend, "live_check", lambda: preflight.run_preflight(window_backend=backend))
+        else:
+            report = preflight.run_preflight(window_backend=backend)
     except Exception as error:  # 窗口没开、游戏没启动，都会走到这里
         return CheckResult(backend, "错误", False, f"{type(error).__name__}: {error}")
     # ⚠️ 判定只认 ``report.can_start``，**不要**拿字符串前缀去猜：
@@ -60,13 +65,14 @@ def run_check(backend: str) -> CheckResult:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="实机验证前置自检（只读，不点击）")
+    parser = argparse.ArgumentParser(description="实机验证前置自检（不点击，可能校准窗口/连接 ADB）")
     parser.add_argument(
         "--backend",
         choices=("pc", "emulator", "both"),
         default="both",
         help="查哪个后端（默认两个都查）",
     )
+    parser.add_argument("--record-dir", type=Path, help="独立证据目录；写入检测快照并导出环境诊断包")
     args = parser.parse_args(argv)
 
     elevated, note = _describe_elevation()
@@ -74,13 +80,20 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     backends = ("pc", "emulator") if args.backend == "both" else (args.backend,)
-    results = [run_check(name) for name in backends]
+    results = [run_check(name, args.record_dir) for name in backends]
 
     for result in results:
         mark = "OK  " if result.ok else "FAIL"
         print(f"【{result.backend}】{mark} {result.status}: {result.message}")
 
     print()
+    if args.record_dir is not None:
+        try:
+            archive = export_diagnostics(None, root=args.record_dir, output_dir=args.record_dir / "exports")
+            print(f"环境诊断包：{archive}（分享前检查脱敏）")
+        except OSError as error:
+            print(f"诊断包导出失败：{error}")
+            return 2
     usable = [r for r in results if r.ok]
     if not usable:
         print("结论：没有可用的后端。先把游戏/模拟器开到目标页面，再跑一次。")

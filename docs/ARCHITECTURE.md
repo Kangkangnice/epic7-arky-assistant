@@ -90,6 +90,8 @@ auto_game_unified/
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 生产抓帧采用 GDI BitBlt/DIBSection，按授权通道输入。WGC 是独立实验探针，不进入生产抓帧。 |
 
 模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再检查匹配厂商布局和有界安装根搜索；版本验证通过才进入标准连接。默认不重建共享 ADB 服务，不因无关在线设备跳过已有模拟器回环监听端口；连接候选过多时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。
+
+完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
 | 发行构建 | [requirements-build.txt](../requirements-build.txt) 引入 PyInstaller；[打包 CI](../.github/workflows/package-smoke.yml) 读取同一固定解释器版本，以 ZIP 解包后的真实 EXE 验收。 |
 | 静态检查 | [pyproject.toml](../pyproject.toml) 定义 Python 3.13 语言级检查基线、Ruff 规则与 mypy 的有限覆盖范围；不能将局部类型检查称为全仓类型检查。 |
@@ -346,10 +348,3 @@ auto_game_unified/
 
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 
-模拟器实例端口发现补充：`core/emulator_discovery.py` 从应用宝注册表解析版本化 ADB 目录，从蓝叠注册表定位 `bluestacks.conf` 并读取每实例 ADB 端口；MuMuManager 的实例信息和雷电 list2 根据匹配的运行进程安装位置发现管理工具，不从无关 PATH ADB 同目录启动厂商程序；夜神、逍遥、旧版 MuMu 的实例配置转发记录也可提供端口证据。只优先连接与实际本机回环监听及厂商进程所有权吻合的端口；旧的已知进程监听兜底仍保留。应用宝仅采用注册表安装根内进程拥有的文档端口 5555。所有候选继续由标准 ADB 和游戏身份验证决定。来源：[MaaFramework 发现实现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)、[ALAS 配置发现](https://github.com/LmeSzinc/AzurLaneAutoScript/blob/4c00b7dbd68a9be8c88679e5f6c2e370b4bb27b5/module/device/platform/emulator_windows.py)、[MAA Windows 兼容清单](https://docs.maa.plus/zh-cn/manual/device/windows.html)。尚无新厂商实机通过声明。
-
-显式 ADB 连接配置由 `core/adb_connection.py` 管理，设备地址、独立服务端口和程序路径在检测及 Worker 之间传递。独立服务使用明确的本机 `-H/-P`，不继承其他 ADB server socket。检测成功后传递实际 ADB 程序、设备号与游戏包名，Worker 仍重新验证，不静默切换目标。输入通道恢复只复查目标连接，不重启共享 ADB 服务。高级配置界面和实机验收仍以专项门禁为准。
-
-上游兼容规则巡检：`tools/check_emulator_upstream.py` 与 `.github/workflows/emulator-upstream-review.yml` 每周比较固定上游文件的 Git blob 身份，固定每次巡检的上游提交。仅报告待审核差异、来源链接或检查失败；不执行上游代码、不改本地规则、不向客户端自动下发。审核兼容事实、许可证和回归后通过 PR 同步规则及已审阅基线。工作流需进入默认分支后才有定时运行。
-
-启动复检优先沿用上次检测确认的连接；设备号、游戏包名变化时要求重新检测。多别名指向同一实例时优先保留已选别名，仍执行实例唯一性验证。

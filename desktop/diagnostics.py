@@ -111,6 +111,36 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                 persist(_trace_path(root, backend, failed=True))
 
 
+def environment_summary(root: Path, backend: str, detection_id: str | None) -> str:
+    """Summarize the exact current detection without probing the device again."""
+    if not detection_id:
+        return ""
+    try:
+        with _trace_path(root, backend).open("rb") as stream:
+            raw = stream.read(_TRACE_LIMIT + 1)
+        if len(raw) > _TRACE_LIMIT:
+            return ""
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or payload.get("detection_id") != detection_id:
+            return ""
+        stage_names = {
+            "system": "系统", "emulator_discovery": "模拟器发现与连接",
+            "pc_initialization": "PC 初始化", "pc_calibration": "PC 窗口校准与身份",
+            "capture": "画面检查", "input_condition": "输入条件",
+        }
+        stage_name = payload.get("last_stage")
+        if not isinstance(stage_name, str):
+            stage_name = ""
+        elapsed = payload.get("elapsed_ms")
+        duration = f"{elapsed / 1000:.1f} 秒" if type(elapsed) in (int, float) and elapsed >= 0 else "未知"
+        code = payload.get("error_code") or "无"
+        return (f"检测阶段：{stage_names.get(stage_name, '未知')} · 耗时：{duration}\n"
+                f"错误码：{code} · 检测编号：{detection_id}\n"
+                "需要反馈时，请到「运行日志」导出诊断包。")
+    except (OSError, ValueError, TypeError, RecursionError):
+        return ""
+
+
 def export_diagnostics(
     mode: str | None,
     *,

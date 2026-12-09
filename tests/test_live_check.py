@@ -115,3 +115,15 @@ def test_no_backend_is_reported_ready_when_its_check_blocks(monkeypatch, backend
 
     assert result.ok is False
     assert result.status == preflight.PreflightStatus.BLOCK.value
+
+
+def test_record_dir_exports_actual_preflight(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    monkeypatch.setattr(live_check.preflight, "run_preflight",
+                        lambda window_backend: _report(preflight.PreflightStatus.BLOCK, "阻止"))
+    assert live_check.main(["--backend", "emulator", "--record-dir", str(tmp_path)]) == 1
+    files = list((tmp_path / "exports").glob("*.zip"))
+    assert len(files) == 1
+    with ZipFile(files[0]) as archive:
+        assert "environment/environment-emulator-failure.json" in archive.namelist()

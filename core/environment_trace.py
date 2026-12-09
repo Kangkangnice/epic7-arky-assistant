@@ -67,6 +67,10 @@ def collect_environment(trace: EnvironmentTrace) -> Iterator[EnvironmentTrace]:
         _ACTIVE.reset(token)
 
 
+def tracing_environment() -> bool:
+    return _ACTIVE.get() is not None
+
+
 def note(name: str, **fields: object) -> None:
     trace = _ACTIVE.get()
     if trace is not None:

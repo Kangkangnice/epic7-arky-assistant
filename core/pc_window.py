@@ -17,7 +17,7 @@ import numpy as np
 import psutil
 import pyautogui
 
-from .environment_trace import ProbeError, note
+from .environment_trace import ProbeError, note, tracing_environment
 from .pc_client_rules import admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
@@ -268,6 +268,8 @@ class Epic7PcWindow:
                      client=rule.key if rule else "unknown",
                      process_matches=rule is not None, title_matches=title == self._TITLE,
                      identity_admitted=allowed)
+                if tracing_environment():
+                    self._observe_candidate_geometry(hwnd)
             if not allowed or any(marker in title for marker in self._SUBWINDOW_MARKERS):
                 continue
             matches.append(hwnd)
@@ -278,6 +280,21 @@ class Epic7PcWindow:
                 f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个", code,
             )
         return matches[0]
+
+    def _observe_candidate_geometry(self, hwnd) -> None:
+        """Record only window properties, without changing or capturing the candidate."""
+        try:
+            rect = wintypes.RECT()
+            has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
+            buf = ctypes.create_unicode_buffer(256)
+            has_class = bool(self._user32.GetClassNameW(hwnd, buf, len(buf)))
+            note("pc_window_properties", window_class=buf.value if has_class else None,
+                 width=rect.right - rect.left if has_rect else None,
+                 height=rect.bottom - rect.top if has_rect else None,
+                 minimized=bool(self._user32.IsIconic(hwnd)),
+                 maximized=bool(self._user32.IsZoomed(hwnd)))
+        except Exception as error:
+            note("pc_window_properties_unavailable", exception_type=type(error).__name__)
 
     # ---- geometry ---------------------------------------------------------
 

@@ -86,7 +86,7 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics, recorded_preflight
+from auto_game_unified.desktop.diagnostics import append_preflight_log, environment_summary, export_diagnostics, recorded_preflight
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -633,7 +633,10 @@ class QtDesktopWindow(FluentWindow):
         # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。
         status = self.status_label.toolTip() or self.status_label.text()
         startup = self.hint_label.toolTip()
-        self._notify("info", "运行环境提示", f"{status}\n{startup}" if startup else status)
+        report = self.controller.preflight_report
+        summary = environment_summary(self.data_root, self.controller.selected_backend,
+                                      getattr(report, "detection_id", None))
+        self._notify("info", "运行环境提示", "\n".join(item for item in (status, summary, startup) if item))
 
     def _on_reminder_toggled(self, checked: bool) -> None:
         if self._suspend_events:

@@ -71,11 +71,13 @@
 <details>
 <summary>从源码运行（适合有 Python 基础的用户）</summary>
 
-安装 Git 和 Python 3.13，在 PowerShell 中执行：
+安装 Git 和 Windows x64 Python 3.13.14（项目统一版本见 [.python-version](.python-version)），在 PowerShell 中执行：
 
 ```powershell
 git clone https://github.com/Kangkangnice/epic7-arky-assistant.git auto_game_unified
 py -3.13 -m venv auto_game_unified\.venv
+.\auto_game_unified\.venv\Scripts\python.exe -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text(encoding='utf-8').strip(), sys.version"
+if ($LASTEXITCODE -ne 0) { throw 'Python 版本不符，请使用固定版本新建独立环境' }
 .\auto_game_unified\.venv\Scripts\python.exe -m pip install -r auto_game_unified\requirements.txt
 .\auto_game_unified\.venv\Scripts\python.exe -u -m auto_game_unified.desktop
 ```

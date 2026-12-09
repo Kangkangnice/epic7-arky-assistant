@@ -451,7 +451,9 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
-    with ladder_preparation():
+    if not retries:
+        return best
+    with ladder_preparation() if len(retries) > 1 else nullcontext():
         for retry_mode, scale in retries:
             candidate = find_best_template(
                 screen,

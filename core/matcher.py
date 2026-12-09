@@ -760,6 +760,17 @@ class CandidateScan:
     rejection: str | None = None
 
 
+# Optional exact strict-result computation resolver for offline measurement.
+_StrictScanResolver = Callable[
+    [np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    CandidateScan | None,
+]
+_STRICT_SCAN_RESOLVER: ContextVar[_StrictScanResolver | None] = ContextVar(
+    "strict_scan_resolver", default=None,
+)
+
+
 def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:
     """Reject malformed observations before OpenCV or array geometry access."""
     if (
@@ -838,6 +849,22 @@ def scan_unique_template(
     _note_match_entry("scan_unique_template")
     if not math.isfinite(threshold) or not -1 <= threshold <= 1:
         raise ValueError("Invalid unique-template threshold")
+    resolver = _STRICT_SCAN_RESOLVER.get()
+    if resolver is not None:
+        resolved = resolver(screen, template, threshold, region, reference_size, mode, template_scale)
+        if resolved is not None:
+            return resolved
+    return _scan_unique_uncached(
+        screen, template, threshold, region, reference_size, mode, template_scale,
+    )
+
+
+def _scan_unique_uncached(
+    screen: np.ndarray, template: np.ndarray, threshold: float,
+    region: tuple[int, int, int, int] | None, reference_size: tuple[int, int] | None,
+    mode: str, template_scale: float,
+) -> CandidateScan:
+    """Execute the complete strict measurement, without a resolver."""
     prepared, rejection = _strict_scan_response(
         screen, template, region, reference_size, template_scale, mode,
     )

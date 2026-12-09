@@ -1,0 +1,55 @@
+name: full-suite-strict-peaks
+on:
+  push:
+    branches: ["chore/full-suite-strict-peaks"]
+    paths:
+      - 'core/matcher.py'
+      - 'tests/strict_peak_trial.py'
+      - 'tests/test_strict_peak_trial.py'
+      - 'tools/measure_strict_peaks.py'
+      - '.github/workflows/full-suite-strict-peaks.yml'
+permissions:
+  contents: read
+jobs:
+  full-pair:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Align core local dependency versions
+        run: python -m pip install -r auto_game_unified/requirements-dev.txt pytest==9.2.0 onnxruntime==1.31.1 PySide6==6.12.0 PySide6-Fluent-Widgets==1.11.3 PySideSix-Frameless-Window==0.8.2
+      - name: Independent contracts and actual fresh-hit verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pytest -q auto_game_unified/tests/test_strict_peak_trial.py auto_game_unified/tests/test_matcher.py auto_game_unified/tests/test_matcher_nonfinite.py auto_game_unified/tests/test_vision_policy.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path strict-verify | Out-Null
+          $env:EPIC7_STRICT_PEAK_STATS = "$pwd/strict-verify/stats.json"
+          python -m pytest -q -p auto_game_unified.tests.strict_peak_trial --strict-peaks=verify auto_game_unified/tests/test_shared_pc_business_replay.py auto_game_unified/tests/test_shared_pc_remaining_routes.py auto_game_unified/tests/test_shared_pc_daily_combo.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stats = Get-Content strict-verify/stats.json -Raw | ConvertFrom-Json
+          if ($stats.stats.hits -le 0 -or $stats.stats.hits -ne $stats.stats.verified) { throw 'Unverified strict peaks' }
+      - name: Full A/B, reverse pair and fresh full verification if positive
+        run: python -m auto_game_unified.tools.measure_strict_peaks --output full-strict-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-suite-strict-peaks
+          path: |
+            strict-verify/*.json
+            full-strict-results/*.json
+            full-strict-results/*.log
+            full-strict-results/dependencies.txt
+            full-strict-results/*-pytest/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14

@@ -25,9 +25,15 @@ from auto_game_unified.core.window import (
 
 def _client(adb_path="D:/epic7/adb.exe", serial="emulator-5554", pid=4321):
     """造一个假 ADB client，让窗口层测试不碰真机。"""
-    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.emulator_adb import (
+        GAME_PACKAGES,
+        AdbDeviceSpec,
+        AdbEmulatorClient,
+    )
 
-    device = AdbDeviceSpec(serial=serial, game_pid=pid)
+    device = AdbDeviceSpec(
+        serial=serial, game_pid=pid, game_package=GAME_PACKAGES[0]
+    )
     client = AdbEmulatorClient(
         Path(adb_path), device,
         runner=lambda *_a, **_kw: None,

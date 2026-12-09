@@ -12,8 +12,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import sys
+import tomllib
 
-from auto_game_unified.tools import doc_review
+from auto_game_unified.tools import check, doc_review
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,3 +128,35 @@ def test_the_index_explains_the_two_new_boundaries() -> None:
     assert "草稿期可改正文" in src
     template = _text("docs/decisions/_TEMPLATE.md")
     assert "草稿期" in template
+
+
+def test_python_baseline_matches_ci_and_static_targets() -> None:
+    version = _text(".python-version").strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert ".".join(map(str, sys.version_info[:3])) == version
+    major, minor, _ = version.split(".")
+    required_workflows = {"tests.yml", "vision-baseline.yml", "package-smoke.yml", "research-performance.yml"}
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+    assert required_workflows <= {path.name for path in workflows}
+    for path in workflows:
+        filename = path.name
+        src = path.read_text(encoding="utf-8")
+        if filename not in required_workflows and "uses: actions/setup-python@" not in src:
+            continue
+        assert src.count("uses: actions/setup-python@") == src.count(
+            "python-version-file: auto_game_unified/.python-version"
+        )
+        assert "uses: actions/setup-python@" in src
+        assert not re.search(r"^\s*python-version:", src, flags=re.MULTILINE)
+        if filename != "tests.yml":
+            if filename in required_workflows:
+                assert re.search(r"""^\s*-\s+['"]\.python-version['"]\s*$""", src.split("jobs:", 1)[0], flags=re.MULTILINE)
+    config = tomllib.loads(_text("pyproject.toml"))["tool"]
+    assert config["ruff"]["target-version"] == f"py{major}{minor}"
+    assert config["mypy"]["python_version"] == f"{major}.{minor}"
+
+
+def test_local_pytest_probe_rejects_other_python_versions(monkeypatch) -> None:
+    assert check._has_pytest([sys.executable])
+    monkeypatch.setattr(check, "required_python_version", lambda: (0, 0, 0))
+    assert not check._has_pytest([sys.executable])

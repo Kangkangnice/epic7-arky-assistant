@@ -267,7 +267,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     assert sum("执行点击 动作=claim-all " in line for line in logs) == 1
     assert sum("执行点击 动作=close-reward-popup " in line for line in logs) == 1
     assert result.completed_cycles == 1
-    assert result.note == "领取成就奖励 1 次"
+    assert result.note == "成就领取决策 1 次"
     assert result.closeout_warning is None
     assert any("收尾=已回到首页" in line for line in logs)
     assert reads and not [path for path in reads if "pc" in path.parts]
@@ -495,7 +495,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     ]
     assert len(set(switch_clicks)) == 3, f"三次切换落在同一个点上：{switch_clicks}"
     assert result.completed_cycles == 1
-    assert result.note == "领取成就奖励 1 次"
+    assert result.note == "成就领取决策 1 次"
     assert result.closeout_warning is None
     assert any("收尾=已回到首页" in line for line in logs)
     assert sum("执行点击 动作=claim-all " in line for line in logs) == 1

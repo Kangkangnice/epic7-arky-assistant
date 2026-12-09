@@ -30,13 +30,8 @@ def test_hero_profile_reports_required_template_missing_from_empty_directory(tmp
     )
 
 
-# 2026-10-03 起英雄合成**没有「可选模板」**。这 9 张曾经可选，缺一张的后果分三档：
-#   - sss_material：判 UNKNOWN、不点任何卡（还有救）
-#   - filter_attribute_label / filter_star3_unselected：筛选面板认不出、反复点漏斗直到超时
-#   - sss_material_warning_* / imprint_result_* / transmit_reward_*：**fail-open** ——
-#     覆盖层判据缺失时 `_xxx_present()` 返回 False，于是「覆盖层必须先关掉」静默失效，
-#     可能点到覆盖层底下的材料卡（合成消耗材料，不可逆）
-# 所以它们全部改成 required，空目录里必须一条不落地报出来。
+# 九张关键模板必须存在：材料 SSS 防误选；筛选面板判页；警告、合成结果和传送奖励覆盖层识别。
+# 缺少覆盖层判据会放开不可逆材料点击，必须在装配期失败关闭。
 _FORMERLY_OPTIONAL_TEMPLATES = (
     "filter_attribute_label",
     "filter_star3_unselected",
@@ -51,11 +46,7 @@ _FORMERLY_OPTIONAL_TEMPLATES = (
 
 
 def test_hero_profile_has_no_optional_templates(tmp_path):
-    """曾经的 9 张「可选模板」现在全部必需：空目录里一张都不许被放过。
-
-    反向输入就是空目录本身（模板全缺）。旧代码走这条路径时只会报必需的那批，
-    这 9 张被静默跳过 —— 而它们缺了正是「判据静默降级」的源头。
-    """
+    """九张关键模板均为必需；空目录必须逐张报告缺失，避免识别与覆盖层护栏静默降级。"""
     errors = validate_profile(build_hero_evidence(tmp_path), tmp_path)
 
     for name in _FORMERLY_OPTIONAL_TEMPLATES:

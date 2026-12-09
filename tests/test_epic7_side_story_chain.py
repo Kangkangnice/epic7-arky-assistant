@@ -1,20 +1,8 @@
-"""支线连打链路：①→②→③→④ 一条龙（2026-11-01 要求段间自动衔接，2026-11-12 订正顺序）。
+"""支线四段连打及段间转场回归。
 
-段位顺序以 `side_story.py::_SEG_LABELS` 为准（用户 2026-11-12 拍板）：
-    ① 普通关卡 → ② 摩罗戈拉据点 → ③ 哥布林据点 → ④ BOSS 难度阶梯
-
-链路（每一步都由「有明确证据的动作」推进，不靠猜）：
-    ① 场景页 12 帧无箭头（= ①打完）→ 点「离开」回地图，段落切 ②
-    → ② 摩罗戈拉据点（点节点 → 画面稳定后点「准备战斗」→ 打完点「离开」）
-    → ③ 哥布林据点（同上）→ 回地图切 ④
-    → ④ 地图找骷髅节点 → 点它（角色走过去）→ 画面稳定后点「准备战斗」
-    → BOSS 首进场三拍：变更 → 中级行 → 选择队伍
-    → 阶梯（下一个难度 → 上级 → 地狱级「重新进行」打满入场次数）
-    → 「次数用尽」→ 点「返回」退场 → 地狱级场景页点「离开」
-    → 回地图 ⇒ SideStoryCleared 收工。
-
-本文件钉的是**转场关节**：每一段的出口动作、段落推进、地图导航三步
-（找节点 / 平移扫寻 / 稳定后点准备战斗），以及 BOSS 首进场三拍。
+普通关卡连续 _ARROW_MISS_LIMIT 帧未见箭头后离开，回地图先检查跨图门；
+无门则进入摩罗戈拉、哥布林及 BOSS 阶梯。覆盖节点定位、有界平移、
+移动稳定验收、难度选择、实际点击记账及最终退场。
 """
 
 from pathlib import Path
@@ -72,9 +60,7 @@ def map_goblin_selected() -> np.ndarray:
 
 
 def map_without_any_node() -> np.ndarray:
-    # map.png：三个节点模板**都不命中**的一张地图帧 —— 钉「有界平移扫寻」用它。
-    # ⚠️ 别用 map_default_view：2026-11-12 补了「S.哥布林据点」名条模板后，
-    # 那张图上哥布林也能识别（0.856），平移分支根本走不到。
+    # map.png 三个节点均不命中；map_default_view 哥布林分数0.856，不适用于无候选分支。
     return _load(FIXTURES / "epic7_side_story" / "map.png")
 
 
@@ -114,12 +100,7 @@ class _Runtime:
 
 class NormalToBossChainTests(unittest.TestCase):
     def test_normal_done_clicks_leave_and_switches_to_first_outpost(self):
-        """① 这一层小地图打完 ⇒ 点「离开」；**回地图先查跨图门**，没有门才切 ②摩罗戈拉。
-
-        ⚠️ 2026-11-12 顺序订正：②是摩罗戈拉据点（旧版是 BOSS 段）。
-        ⚠️ 2026-11-27 用户新增：大地图可能分好几张小地图，离开之后要先看地图上
-        有没有跨图传送门。所以**点完离开那一刻段落还不切**，等地图查完没有门才切。
-        """
+        """普通段离开后先查跨图门，确认无门才推进至摩罗戈拉。"""
 
         machine = build_side_story_machine(TEMPLATES)
         action = None
@@ -148,13 +129,10 @@ class NormalToBossChainTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("pick_node_boss_node", action.name)
-        # 点的是**骷髅本体**的中心（模板 2026-11-27 收紧到 40x40 后的落点）。
+        # 骷髅本体40×40模板的中心。
         self.assertEqual((1021, 586), action.point)
         self.assertTrue(machine._node_clicked)
-        # 点节点走**推进型的开放口径**（2026-11-28 订正）：不列落点名单。
-        # 理由 —— 同一个双击，角色站在节点上会直接弹「选择难度」，站在远处只瞬移、
-        # 仍留在关卡地图，模拟器卡不卡还会改变结果。名单只要漏了一边，那一拍算好的
-        # 下一步动作就会被主循环丢掉，最后干等到超时（2026-11-28 07:15 实跑形态）。
+        # 节点双击可留在地图或直接进入难度页，使用 advance_any。
         self.assertTrue(action.advance_any)
         self.assertEqual(("关卡地图",), action.target_pages)
 
@@ -175,13 +153,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertFalse(machine._node_clicked)
 
     def test_difficulty_list_after_the_node_tap_takes_over_and_clears_the_walk(self):
-        """双击节点瞬移进出场页 ⇒ 难度列表当场接管，地图上那笔「走过去」要清掉。
-
-        2026-11-28 07:15 实跑形态：`pick_node_boss_node` 双击骷髅，游戏直接进
-        「选择难度」。两件事必须成立 —— ① 认出难度列表并给出 `boss_pick_tier`
-        （否则主循环只能干等）；② `_node_clicked` 归零，否则下次回到地图会先按
-        「准备战斗」，把角色送进上一次选中的那一关（人根本没走到新节点）。
-        """
+        """双击后直接进入难度列表时，接管选档并清除节点移动等待标记。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -196,12 +168,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertFalse(machine._node_clicked)
 
     def test_node_click_counts_as_done_on_either_landing(self):
-        """点节点走开放口径：落到难度页算完成，留在关卡地图也算完成。
-
-        2026-11-28 07:15 实跑的失败形态是「已经落到难度页、却判没完成」，于是这一拍
-        算好的 `boss_pick_tier` 被主循环丢掉、45 秒后报超时。反过来，角色离节点有
-        距离时双击只瞬移过去、画面仍是关卡地图 —— 那是正常中间态，不能判失败。
-        """
+        """节点双击的开放式验收接受已识别地图和难度页。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -242,12 +209,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertTrue(runner._transition_completed(enter, None, "队伍准备"))
 
     def test_next_difficulty_lands_on_the_mainline_page_name(self):
-        """推档位之后落的是「助手选择」，名单必须写主线的名字（2026-11-28 09:34）。
-
-        同一页（标题「准备战斗」、左侧难度列、右下「选择队伍」）主线 `select_team`
-        报的是「助手选择」；支线曾经自造第二个名字「选择辅助英雄」写进名单，
-        验收就永远对不上 —— 实跑卡了 45 秒，报「现在停的「助手选择」不在期望名单里」。
-        """
+        """推进难度后的助手页使用主线共享身份。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -264,12 +226,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertTrue(runner._transition_completed(action, None, "助手选择"))
 
     def test_the_self_invented_page_alias_never_comes_back(self):
-        """页面名只认主线那一份：「选择辅助英雄」不许再当页面名进契约。
-
-        同一页（标题「准备战斗」、左侧难度列、右下「选择队伍」）主线 `select_team`
-        报的是「助手选择」。支线自造第二个名字写进 source_page / target_pages，
-        落点验收就永远对不上 —— 实跑代价是两次 45 秒超时（2026-11-28 07:15、09:34）。
-        """
+        """来源和目标使用统一页面身份「助手选择」，不使用按钮文案代替。"""
 
         import ast
 
@@ -299,11 +256,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertEqual([], offenders, "页面名要写主线的「助手选择」")
 
     def test_node_not_on_screen_pans_with_bounded_attempts(self):
-        """目标节点不在视野 ⇒ 有界平移扫寻。
-
-        ⚠️ 2026-11-12 顺序订正：③哥布林是 `_SEG_OUTPOST_2`（旧版是 `_SEG_OUTPOST_1`）。
-        用的帧换成 `map.png`（三个节点模板都不命中）；`map_default_view` 现在能认出哥布林。
-        """
+        """哥布林节点不可见时有界平移扫寻；使用三个节点均未命中的地图帧。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_OUTPOST_2  # 找哥布林，map.png 上没有
@@ -325,10 +278,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertEqual(len(set(names)), _PAN_LIMIT)  # 每次动作名都不同，防重发
 
     def test_panned_map_picks_goblin_when_visible(self):
-        """哥布林在视野内时（01_selected），③③段直接点中它。
-
-        ⚠️ 2026-11-12 顺序订正：③哥布林是 `_SEG_OUTPOST_2`。
-        """
+        """哥布林节点可见时直接选择该节点。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_OUTPOST_2
@@ -341,13 +291,7 @@ class NormalToBossChainTests(unittest.TestCase):
 
 
 class PanSweepGeometryTests(unittest.TestCase):
-    """扫寻几何：每个拖动终点都必须落在画布安全区内。
-
-    2026-11-05 PC 真机就死在这一条 —— `(0, -680)` / `(0, 680)` 配起点 y=560
-    算出的终点是 **-120 / 1240**，后者越过画布底边 1132。拖动终点落到画面外，
-    这一拖在游戏侧被吞掉（或只走半程），六次扫寻全空 ⇒ 地图上永远找不到 BOSS
-    节点 ⇒ 干等状态超时。日志特征：`pan_map_1..6` 都发了，之后一条业务动作都没有。
-    """
+    """平移扫寻的每个终点须位于画布安全区。"""
 
     def test_every_pan_endpoint_stays_inside_the_canvas(self):
         for index, delta in enumerate(_PAN_SWEEPS, start=1):
@@ -398,11 +342,7 @@ class BossExhaustedChainTests(unittest.TestCase):
         self.assertTrue(machine._boss_done)
 
     def test_boss_done_scene_clicks_leave_and_terminates(self):
-        """④ BOSS 打满退场（最后一段）：地狱级场景页点「离开」，回地图即收工。
-
-        ⚠️ 2026-11-12 顺序订正：BOSS 从"第二段"改成"最后一段"，
-        打满后不再切去据点（那是旧顺序的行为），而是置 `_final_leave`。
-        """
+        """BOSS 打满后离开地狱级场景页，置最终退场标记。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -418,7 +358,7 @@ class BossExhaustedChainTests(unittest.TestCase):
         self.assertTrue(machine._leaving)
 
     def test_exhausted_outside_boss_segment_still_terminates(self):
-        """非 ② 段（如③据点次数用尽/未知段）命中「次数用尽」仍收工（旧语义保留）。"""
+        """普通段命中入场次数耗尽时走自然终点；本用例未设置据点或 BOSS 段。"""
 
         machine = build_side_story_machine(TEMPLATES)
         with pytest.raises(SideStoryCleared):
@@ -427,12 +367,7 @@ class BossExhaustedChainTests(unittest.TestCase):
 
 class BossFirstEntryTests(unittest.TestCase):
     def test_helper_page_clicks_change(self):
-        """BOSS 首进场第一拍：helper 页点左下「变更」。
-
-        ⚠️ 2026-11-12 21:52 实跑：这一页是**慢转场**（页面滑入），必须等画面停稳再点，
-        否则点到还没就位的按钮 ⇒ 落到「助手选择」⇒ 45 秒超时。
-        所以第一帧只建稳定基准、不点；第二帧（同一画面）才点。
-        """
+        """BOSS 辅助页第一帧建立稳定基准，第二帧稳定后点变更。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -449,12 +384,7 @@ class BossFirstEntryTests(unittest.TestCase):
         self.assertFalse(machine._boss_entered)
 
     def test_difficulty_list_clicks_the_unchecked_tier_then_confirm(self):
-        """BOSS 进场第二/三拍：列表页点**没打勾的那一档**，下一拍点「选择队伍」。
-
-        ⚠️ 2026-11-12 用户口径：不再死点「中级行」，而是看勾 —— 夹具
-        `boss_difficulty_list.png` 上初级/中级打勾、上级没勾，所以该点的是**上级**。
-        中途从上级接力时计数器是 0（以为还在中级），但勾是游戏画的真相。
-        """
+        """初级和中级已有绿勾的列表应选择上级，再选择队伍。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -471,12 +401,7 @@ class BossFirstEntryTests(unittest.TestCase):
         self.assertTrue(machine._boss_entered)
 
     def test_no_check_at_all_means_judgement_broken(self):
-        """**一个勾都没有 ⇒ 判据失效，停手**（用户口径：初级一定是打勾的）。
-
-        2026-11-12 22:10 用户纠正：这期活动初级打完就永远打勾，下次进来最少从中级开始，
-        所以"四档全没勾"在实际游戏里不会出现 —— 只可能是勾模板失效（换皮/缩放/遮挡）。
-        这种时候必须停在原地等超时，**绝不默认从初级打起**（白烧一整轮体力）。
-        """
+        """四档绿勾均未识别时停手，不默认选择初级。"""
 
         machine = build_side_story_machine(TEMPLATES)
         screen = boss_difficulty_list().copy()
@@ -487,13 +412,7 @@ class BossFirstEntryTests(unittest.TestCase):
         self.assertIsNone(machine._first_unchecked_tier(screen))
 
     def test_helper_page_is_taken_over_without_segment_state(self):
-        """接力/中途启动时 `_segment` 是普通段 —— 只要画面自证是 BOSS 进场页就接管。
-
-        2026-11-12 22:19 用户拍板：「中断之后再往下走也要走得通」。
-        旧写法要求 `_segment == _SEG_BOSS`，接力进来就漏接 ⇒ 主线把难度列表
-        误认成「助手选择」⇒ 卡死。新契约：画面能证明身份，就不依赖状态位，并顺手把
-        段位拨到 BOSS（自愈）。
-        """
+        """BOSS 进场页证据成立时即接管并恢复段位，不依赖接力初值。"""
 
         machine = build_side_story_machine(TEMPLATES)
         self.assertNotEqual(_SEG_BOSS, machine._segment)  # 新机器默认是①段
@@ -532,12 +451,7 @@ class LedgerHygieneTests(unittest.TestCase):
 
 
 class MapEntryWithoutCursorTests(unittest.TestCase):
-    """① 段从地图起步：本期不画青色菱形时，改点「准备战斗」。
-
-    2026-11-07 真机（用户手动停在支线地图）实测：颜色区间里最大的青色候选
-    面积只有 102，判据要求 ≥150 ⇒ 旧行为返回 None 干等状态超时。用户手动
-    停在地图再启动是接力的典型落点，这一卡住看起来就是「整条链没串起来」。
-    """
+    """普通地图无光标时使用准备战斗兜底；样本青色最大面积102低于150。"""
 
     def test_map_without_cursor_clicks_prepare_battle(self):
         machine = build_side_story_machine(TEMPLATES)

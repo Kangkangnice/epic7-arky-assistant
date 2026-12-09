@@ -1,22 +1,8 @@
-"""支线 ②③ 据点：连打链路下的据点模式状态制。
+"""支线据点状态与段落推进回归。
 
-关键结论（2026-11-01 收口；2026-11-12 随段位顺序订正同步更新）：
-- 据点场景页与普通①「打完」场景页**长得一模一样**（都有离开/大厅/重新进行、
-  都没箭头、都没「下一个难度」）—— 纯页面识别分不出两者。
-- ⇒ ②③ 必须走**状态制**：据点队伍页的「可完成1次。」(`outpost_team`) 置位
-  ``_in_outpost``；置位后场景页改点「离开」(`outpost_leave`) 回地图，而不是走①的
-  箭头收工逻辑。⚠️ ④ 地狱级队伍页也有这颗气泡，置位必须带段位门禁。
-- 连打链路下（用户拍板 ①→②→③→④ 一条龙，顺序见 `_SEG_LABELS`）：
-  * ② 摩罗戈拉打满 ⇒ 回地图推进到 ③ 哥布林；
-  * ③ 哥布林打满 ⇒ 回地图推进到 ④ BOSS 阶梯；
-  * ④ BOSS 打满 ⇒ `_final_leave`，回地图才抛 ``SideStoryCleared``。
-
-本文件钉四件事（2026-11-12 顺序订正后同步更新）：
-1. 据点队伍页 `outpost_team` 能置位 `_in_outpost`，且对①队伍页不误报；
-2. 据点模式里场景页改点「离开」、并推进段落（②摩罗戈拉 → ③哥布林 → ④BOSS）；
-3. **没有**据点模式时，据点场景页被当成①（走 replay/箭头逻辑），绝不误点「离开」；
-4. ④ BOSS 段一律不进据点模式（地狱级队伍页也有气泡）；据点打满回地图**不收工**，
-   正常地图页重置据点模式；收工是 ④ 打满之后的事，不在本文件里。
+据点场景与普通段结束场景外观相同，依靠据点队伍页证据保持模式。
+地狱级队伍也有次数气泡，因此 BOSS 段不得进入据点模式。
+摩罗戈拉、哥布林依次推进，BOSS 完成后才收尾；地图气泡支持重建段落进度。
 """
 
 from pathlib import Path
@@ -115,10 +101,7 @@ class OutpostTests(unittest.TestCase):
         self.assertFalse(machine._final_leave)
 
     def test_outpost2_scene_clicks_leave_switches_to_boss(self):
-        """据点②（哥布林）场景页点「离开」⇒ 段落切 ④BOSS（**不再收工**）。
-
-        ⚠️ 2026-11-12 顺序订正：BOSS 是最后一段，哥布林之后还有一个目标。
-        """
+        """哥布林场景页离开后推进至 BOSS，不提前收尾。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._in_outpost = True
@@ -152,10 +135,7 @@ class OutpostTests(unittest.TestCase):
         self.assertFalse(machine._in_outpost)
 
     def test_outpost2_leave_then_map_navigates_boss(self):
-        """据点②（哥布林）离开回地图 ⇒ 不收工，切 ④BOSS 去找骷髅。
-
-        ⚠️ 2026-11-12 顺序订正：BOSS 是最后一段，所以这里还**不该**收工。
-        """
+        """哥布林离开回地图后继续定位 BOSS 骷髅节点。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._in_outpost = True
@@ -201,12 +181,7 @@ class OutpostTests(unittest.TestCase):
         self.assertFalse(machine._in_outpost)
 
     def test_boss_segment_never_enters_outpost_mode(self):
-        """④ BOSS 段即使队伍页有次数气泡，也**不许**置「据点模式」。
-
-        2026-11-12 22:11 实跑：地狱级队伍页也有次数气泡（那一档要打 5 次），
-        `outpost_team` 照样命中 ⇒ 打完一把落回场景页被当成「据点打完」直接点「离开」
-        回地图 —— 本该「重新进行」把 5 次打满。
-        """
+        """BOSS 地狱级的次数气泡不得置据点模式。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -216,12 +191,7 @@ class OutpostTests(unittest.TestCase):
         self.assertFalse(machine._in_outpost)
 
     def test_results_confirm_accepts_side_scene_pages(self):
-        """结算确认的落点白名单必须含本路线自有场景页（据点/地狱级）。
-
-        2026-11-12 20:38 实跑：摩罗戈拉打完落回据点场景页（只剩「离开/大厅/重新进行」），
-        这一页不在主线那五个落点里 ⇒ 主循环判「没点成功」⇒ 状态机刚给出的「离开」被
-        整个丢掉 ⇒ 干等 45 秒、退出码 1。漏声明的代价与主线 11-01 那两次同类。
-        """
+        """结算确认必须包含据点、地狱级及难度场景三个合法出口。"""
 
         machine = build_side_story_machine(TEMPLATES)
 
@@ -231,22 +201,14 @@ class OutpostTests(unittest.TestCase):
         self.assertEqual("results_confirm", action.name)
         self.assertIn("据点场景页", action.target_pages)
         self.assertIn("地狱级场景页", action.target_pages)
-        # 2026-11-12 21:43 实跑：打完上级落回「难度场景页」（有「下一个难度」的那一屏），
-        # 前两版名单漏了它 ⇒ 同样干等 45 秒。三个自有场景页一个都不能少。
+        # 难度场景页同样是合法结算出口。
         self.assertIn("难度场景页", action.target_pages)
-        # ⚠️ 「助手选择」**不进**名单（用户 2026-11-27 否决）：那一页不是结算确认的
-        # 正常落点，出现它说明前面的补点按错了按钮。修前面，不在后面放行。
+        # 助手选择不是合法结算出口。
         self.assertNotIn("助手选择", action.target_pages)
 
 
 class SegmentLedgerTests(unittest.TestCase):
-    """段落账本要能从「游戏自己画的进度」重建，不能只靠记一笔（2026-11-27 定）。
-
-    旧的账本只在「①段无箭头 → 离开」时写；一旦据点是从别处（中途接力、顺着蓝箭头）
-    进去的，那一笔就漏了，据点场景页会落入 else 分支、把哥布林整段跳过去。
-    现在：① 地图上的「入场限制 0/1」气泡就是进度真相；② 段落不可信时**不猜**，
-    退场后按气泡重判。
-    """
+    """据点段落由地图 0/1 气泡重建；上下文未知时退场后重新确认。"""
 
     def test_map_bubbles_tell_which_segment_is_next(self):
         machine = build_side_story_machine(TEMPLATES)
@@ -279,12 +241,7 @@ class SegmentLedgerTests(unittest.TestCase):
 
 
 class OutpostExhaustedTests(unittest.TestCase):
-    """据点次数用尽：**退场接下一段**，不就地收工。
-
-    旧行为在这里直接 ``SideStoryCleared``：中途重跑、据点①已用尽时，据点②会被
-    静默跳过 —— 代码里曾把这条写成「已知局限」。新语义是点「返回」退场，回地图后
-    由地图分支推进（据点① → 据点②，据点② → 收工）。
-    """
+    """据点次数耗尽后退场并推进下一段，不提前结束整期。"""
 
     def test_outpost1_exhausted_backs_out_and_advances_to_outpost2(self):
         machine = build_side_story_machine(TEMPLATES)
@@ -306,10 +263,7 @@ class OutpostExhaustedTests(unittest.TestCase):
         self.assertFalse(machine._final_leave)
 
     def test_outpost2_exhausted_backs_out_then_map_switches_to_boss(self):
-        """据点②（哥布林）次数用尽退场回地图 ⇒ 切 ④BOSS，**不收工**。
-
-        ⚠️ 2026-11-12 顺序订正：哥布林不是最后一段，后面还有骷髅阶梯。
-        """
+        """哥布林次数耗尽退场后仍须推进 BOSS。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_OUTPOST_2

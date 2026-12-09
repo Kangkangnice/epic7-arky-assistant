@@ -1,8 +1,10 @@
 """Confirm text in a small region using the bundled offline OCR."""
 
-from dataclasses import replace
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
+import re
 
 import cv2
 import numpy as np
@@ -12,6 +14,7 @@ from auto_game_unified.core.matcher import (
     TEXT_FALLBACK_SCALES,
     Match,
     find_best_template,
+    scan_repeated_templates,
     white_mask,
 )
 
@@ -240,3 +243,145 @@ def read_text_backed_atom(
         match=match, alternative=None, rejection=None,
     )
     return NativeAtomReading(EvidenceTruth.PRESENT, attempt, match)
+
+
+# ---- 逐行控件的身份判据：像素给位置，文字给身份 --------------------------
+#
+# 为什么需要它：``scan_repeated_*`` 一律按像素分认行，而像素比对**不具备尺度
+# 不变性** —— 同一行画小 6%，分数可以从 0.928 掉到 0.683（阈 0.80），整行静默
+# 消失，业务分不出「这行没有控件」与「这行没认出来」。
+#
+# 为什么不能靠 ``scan_repeated_with_fallback`` 补：它的补测条件是**原样空手**。
+# 一屏四行认出三行、漏掉一行时原样并非空手，不会触发任何补测 —— 而「部分命中」
+# 恰恰是漏行最常见的形态。
+#
+# 边界（改之前先读这三条）：
+#   ① 不改任何阈值。``passed`` 仍由调用方自己的像素口径给出，本入口不参与判定。
+#   ② 位置永远来自模板。文字只回答「这一行是不是它」，**不用文字坐标去点**
+#      （0009 §3「不允许 OCR 单独点击」）。
+#   ③ 不静默。既不 accept 也不 reject 的读数一律进 ``unconfirmed``，调用方必须
+#      报出去，不许当成「这一行没有控件」。
+
+
+@dataclass(frozen=True)
+class RepeatedRowScan:
+    """一屏多行控件的读数结果，按「身份怎么定下来的」分开记。
+
+    ``candidates`` 是业务可用的行（调用方像素已确认的 + 文字确认救回的）；
+    ``rescued`` 是像素没过阈、靠文字救回的那些；
+    ``rejected`` 是读成明确非本行文案的行（业务上就该跳过）；
+    ``unconfirmed`` 是身份没定下来的行 —— 不许用，但**必须报出去**。
+    ``rejection`` 只在结构性失败（比例不符 / 模板大于区域 / 候选预算耗尽）时非空。
+    """
+
+    candidates: tuple[Match, ...] = ()
+    rescued: tuple[Match, ...] = ()
+    rejected: tuple[Match, ...] = ()
+    unconfirmed: tuple[Match, ...] = ()
+    rejection: str | None = None
+
+
+def scan_repeated_by_literal(
+    screen: np.ndarray,
+    template: np.ndarray,
+    *,
+    region: tuple[int, int, int, int],
+    reference_size: tuple[int, int],
+    passed: Sequence[Match],
+    probe_threshold: float,
+    min_gap: int,
+    accept: str | re.Pattern[str],
+    reject_prefixes: tuple[str, ...] = (),
+    label_min_score: float = 0.62,
+    label_cache: dict[int, str] | None = None,
+    max_matches: int = 128,
+) -> RepeatedRowScan:
+    """逐行控件：**像素给位置，控件本体的文字给身份**。
+
+    调用方给三样东西：``passed``（自己那套像素口径已经确认的行，判定与从前一字
+    不差）、``accept``（这一行该写什么字；``str`` 为全等，``re.Pattern`` 为
+    ``fullmatch``）、``reject_prefixes``（明确不属于本行的文案前缀）。
+
+    其余读数一律归 ``unconfirmed``：读不出、或读成一个既不 accept 也 reject 不掉
+    的字（多为误读，如「支援1个」被读成「支覆1个」）—— 这种必须报出去，否则一次
+    误读就把真控件吞了。
+
+    ``label_cache`` 按行 y 缓存读数：同一行会被逐帧重判，而读字很贵（首次约
+    1.3 秒，同帧同区域第二次起 0 毫秒）；列表滚动或重排后**调用方负责清空**。
+    """
+
+    probe = scan_repeated_templates(
+        screen, template, probe_threshold, region=region,
+        reference_size=reference_size, min_gap=min_gap, max_matches=max_matches,
+    )
+    if probe.rejection is not None:
+        return RepeatedRowScan(rejection=probe.rejection)
+    height, width = template.shape[:2]
+    # 与 ``scan_repeated_templates`` 的方形抑制同一把尺子：它按画布比例放大
+    # ``min_gap``，这里若用未缩放的值，窗口尺度 ≠ 1 时同一行会被算两次。
+    gap = max(1, round(min_gap * screen.shape[1] / reference_size[0]))
+    rescued: list[Match] = []
+    rejected: list[Match] = []
+    unconfirmed: list[Match] = []
+    for match in probe.matches:
+        if any(abs(match.center[1] - row.center[1]) < gap for row in passed):
+            continue
+        label = read_row_label(
+            screen, (int(match.center[0]), int(match.center[1])), (width, height),
+            label_cache, label_min_score,
+        )
+        if label is not None and _label_accepts(label, accept):
+            rescued.append(match)
+        elif label is not None and reject_prefixes and label.startswith(reject_prefixes):
+            rejected.append(match)
+        else:
+            unconfirmed.append(match)
+    return RepeatedRowScan(
+        candidates=(*passed, *rescued),
+        rescued=tuple(rescued),
+        rejected=tuple(rejected),
+        unconfirmed=tuple(unconfirmed),
+    )
+
+
+def _label_accepts(label: str, accept: str | re.Pattern[str]) -> bool:
+    return accept.fullmatch(label) is not None if isinstance(accept, re.Pattern) else label == accept
+
+
+def read_row_label(
+    screen: np.ndarray,
+    center: tuple[int, int],
+    size: tuple[int, int],
+    cache: dict[int, str] | None = None,
+    min_score: float = 0.62,
+) -> str | None:
+    """读出一行控件本体上的字；读不出返回 ``None``。
+
+    只裁控件本体（按模板宽高），**不扩边**：同一列上方常有计数之类的文字
+    （如「持有：N」），裁进来说明取错了地方。
+
+    读字失败按「读不出」处理，不外抛 —— OCR 故障不许影响判据本身。
+    """
+
+    width, height = size
+    if cache is not None and center[1] in cache:
+        return cache[center[1]] or None
+    left, top = center[0] - width // 2, center[1] - height // 2
+    if left < 0 or top < 0:
+        return None
+    patch = screen[top:top + height, left:left + width]
+    if patch.ndim != 3 or patch.shape[0] != height or patch.shape[1] != width:
+        return None
+    try:
+        hits = _read_region(patch.tobytes(), patch.shape)
+    except Exception:  # noqa: BLE001 - 读字失败按「读不出」处理，不许影响判据
+        return None
+    for text, score, _center in hits:
+        if score < min_score:
+            continue
+        if cache is not None:
+            cache[center[1]] = text
+        return text
+    if cache is not None:
+        cache[center[1]] = ""
+    return None

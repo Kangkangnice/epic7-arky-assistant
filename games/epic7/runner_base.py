@@ -1,17 +1,10 @@
-"""story/fodder 两条同构线的公共 Runner 骨架。
+"""ModeRunnerBase：每帧重新决策的路线公共执行器。
 
-主循环协议在此统一实现：
-- 空跑短路（单帧诊断）
-- 两帧稳定确认 + 同动作 45 秒转场等待 + 4 次点击上限
-- 上限用尽 → 给路线**一次**原地「换个办法」的机会（``_self_heal_used``）；
-  换回来的还是同一个动作就直接安全停止
-- 未知画面唤醒（UnknownScreenWake）
-- 唤醒持续 WAITING（画面变化无法触发唤醒点击）同样受状态超时约束
-- 状态超时 / 循环检测 → **直接安全停止**（回家由 ``main`` 收尾）
-  ⚠️ 2026-09-26 用户拍板：回家就是结束，程序**不会**再回家重新导航接着跑
-  —— 原先那套 ``recovery()``（回大厅重开）已整段删除，见 ``run()`` 里的注释。
-- 结算等待超时与绝对超时熔断
-各模式仅通过钩子注入差异（战斗移交方式、超时表等）。
+统一空跑、两帧稳定确认、同动作转场等待及四次点击上限。
+耗尽后只允许一次原地换策，不增加同一动作的预算。
+未知画面唤醒、状态超时、循环检测及战斗监督按各自契约执行。
+超时或循环检测结束路线；安全返回大厅属于收尾，不重新进入本路线。
+路线差异通过战斗移交、超时表等钩子注入。
 """
 
 from time import sleep as default_sleep
@@ -70,11 +63,8 @@ class ModeRunnerBase:
     _HOLD_IRREVERSIBLE_RECEIPT = False
     _SHOP_PURCHASE_ACTIONS: frozenset[str] = frozenset()
     _ACTION_RETRY_SECONDS = 45
-    # 允许同名动作**连续重复**的动作名；默认空，老路线行为一点不变。
-    # 滚动翻页这类页内动作本来就要连发好几下才能翻到头，页面始终不换，
-    # 主循环的「同一动作最多 4 次」会把「还在滚」误判成「点了没生效」而报错
-    # （2026-11-10 补星换到第 2 章后归位连滚 4 次即此）。这些动作由状态机
-    # 自己判「滚到头没有」收尾，另有 Runner 的总动作数上界兜底。
+    # 滚动等页内动作允许同名连续执行，由状态机判定完成，Runner 总动作数上限兜底。
+    # 默认空集合。
     _REPEATABLE_ACTIONS: frozenset[str] = frozenset()
     _ABSOLUTE_TIMEOUT_SECONDS: Optional[int] = 180  # None 表示无绝对超时
     _TIMEOUT_SECONDS: dict[Any, int] = {}
@@ -113,9 +103,7 @@ class ModeRunnerBase:
         self.sleep = sleep
         self.now = runtime.now
         self.poll_seconds = poll_seconds
-        # ⚠️ 这个闸门现在**只有一个职责**：已承诺战斗期间禁止打断（见
-        # ``core.recovery`` 的模块 docstring）。「回大厅恢复」那条通道
-        # 2026-09-26 已整段删除（用户拍板「回家就是结束」）。
+        # RecoveryGate 约束已承诺战斗期间的打断；不负责重新导航。
         self.recovery_gate = recovery_gate or RecoveryGate()
         self.unknown_screen_wake = UnknownScreenWake(
             runtime, recovery_gate=self.recovery_gate
@@ -169,7 +157,7 @@ class ModeRunnerBase:
         点下去就是提交开战）。入口三（点完确切的开战动作后移交）显式传 True；
         入口一（开局接力落在战斗中、没有动作）和入口二（监督器代点，授权由
         监督器在真正输入处开）都保持关闭 —— 否则残留确认会被点掉、替用户白打
-        一场（2026-11-30 复验）。窗口按「移交开始 → 监督返回」闭合。
+        一场。窗口按「移交开始 → 监督返回」闭合。
 
         ``getattr`` 取方法而不是直接调：测试里的 ``FakeRuntime`` 只实现取图与点击，
         没有这个记号就等于「窗口从不打开」—— 对它来说守卫本来也没装，行为不变。
@@ -257,13 +245,9 @@ class ModeRunnerBase:
         return self.runtime.capture()
 
     def _perform_action(self, action: Any) -> None:
-        """把状态机给的动作**真正发出去**。
+        """执行状态机产生的动作；默认单次点击。
 
-        默认就是一次点击。留成可覆写的方法，是因为**主循环没有滑动通道**：
-        需要滑动的路线（商店刷新 / 生存者 / 迷宫 / 骑士团捐赠）都是自己直接调
-        ``runtime.swipe`` 绕开动作循环；而动作由状态机产出、绕不开的路线
-        （社区那几条每日任务脚本）就得在这里换发，否则「滑动」会被当成
-        「在起点点一下」—— 2026-10-07 社区点赞任务三遍全废就是这么来的。
+        需要滑动等不同输入方式的路线覆写此钩子，不能将滑动误发为起点点击。
         """
         self.runtime.click(action.point, action.name)
 
@@ -298,10 +282,9 @@ class ModeRunnerBase:
     def _in_page_evidence_matches(
         previous_action: Any, current_action: Any
     ) -> bool:
-        """同页动作重新决策时，页面内证据是否仍是同一份。
+        """核对同页动作重新决策时的 in_page_evidence。
 
-        读的是契约字段 ``in_page_evidence``（原英雄合成自造的 ``source_observation``，
-        2026-10-04 对齐）。没有该字段的动作恒真 —— 那些动作本来就不靠页内证据验收。
+        没有声明页内证据的动作不使用此门槛。
         """
         previous = getattr(previous_action, "in_page_evidence", "")
         if not previous:
@@ -475,12 +458,9 @@ class ModeRunnerBase:
         )
 
     def _log_idle_wait(self, screen: Any, state_started: float) -> None:
-        """「认得出这一页、但这一帧没有动作」时，写一句在等什么。
+        """记录当前页面无动作时的明确等待语义。
 
-        默认不写。多数路线的空转没有明确语义，硬写只会刷屏；有明确等待语义的
-        路线在子类里覆写（例：支线故事在场景页等「下一关」箭头凑满既定帧数）。
-        这一段等待此前在日志里**一行都没有**，用户看到的现象是「卡在这页不动」，
-        事后也查不出它到底在等什么。
+        默认不写以避免刷屏；有明确等待条件的路线覆写此钩子。
         """
 
     def _reset_observation(self, stable: StableObservation) -> None:
@@ -822,10 +802,7 @@ class ModeRunnerBase:
                 and recent_actions[-1] == "next_card"
                 and self.now() - state_started >= 30.0
             ):
-                # 卡在同一个动作上原地打转 ⇒ **结束这条路线**（回家由 main 收尾）。
-                #
-                # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
-                # 用户拍板「回家就是结束，不可能再回来」。
+                # 动作循环检测触发后结束本路线，安全收尾由 main 负责。
                 diagnostic = None
                 if self.runtime.diagnostic_dir is not None:
                     diagnostic = self.runtime.save_diagnostic(
@@ -875,12 +852,7 @@ class ModeRunnerBase:
                 self._close_out()
                 return self.machine.completed_cycles
             except PurchaseReceiptUnclear:
-                # 不可逆购买已提交一次、回执未明 ⇒ **直接穿透**，绝不当成「页面超时」
-                # 再跑一轮。留在 ``except RuntimeError`` 里会被当成「这页认不出」，
-                # 于是原地再等 150 秒、下一轮又把同一个提交动作生成并发出去
-                # （2026-11-26 社区签到：商品直接到 2/2，日志却还写「已兑 0/2」）。
-                # 竞技场有自己的 ``run()``，早就单列了这一条；这里补上是为了让
-                # 委托基类主循环的路线（社区签到）也不会把它吞掉。
+                # 不可逆购买回执未明必须直接传播，禁止按未知页面或超时重试重新提交。
                 raise
             except ManualStop:
                 # ⚠️ 必须排在 `except RuntimeError` 前面。`ManualStop` 是 `RuntimeError`
@@ -927,10 +899,7 @@ class ModeRunnerBase:
                 if elapsed >= self._timeout_for(self.machine.state):
                     if receipt_pending:
                         raise self._unconfirmed_receipt(last_transition_action, screen) from error
-                    # 认不出这一页、等到超时 ⇒ **结束这条路线**（回家由 main 收尾）。
-                    #
-                    # ⚠️ 2026-09-26：以前这里是「回大厅重新导航、然后接着跑」，
-                    # 用户拍板「回家就是结束，不可能再回来」。
+                    # 页面无法识别且等待超时，结束路线；安全收尾由 main 负责。
                     diagnostic = self.runtime.save_diagnostic(
                         f"timeout_{self.machine.state.value}", screen
                     )
@@ -1018,16 +987,8 @@ class ModeRunnerBase:
             if action is not None:
                 self._require_transition_contract(action)
 
-            # 入口二：**不点击**直接移交战斗监督。
-            #
-            # 只有 ``_CLICK_BEFORE_BATTLE=False`` 的模式走这里：它让战斗监督
-            # 自己去点开战按钮（狗粮 ``start_battle``）。
-            #
-            # ⚠️ 别把「我看到战斗画面了」这种**观察动作**做成移交入口。
-            # 2026-09-22 试过一次，后果是控制权在**战斗已经开打之后**才交给监督，
-            # 而监督要靠「结算页出现」才能正常退出 —— 战斗画面这一帧根本看不到
-            # 结算页，于是只能一路磨到绝对超时。正确做法是「点开战按钮时移交」
-            # （入口三），战斗画面只作为那个动作的**转场验收依据**。
+            # 入口二：_CLICK_BEFORE_BATTLE=False 时直接移交，由监督器发出实际开战输入。
+            # 单纯观察到战斗画面不是开战授权；接力与已提交动作按各自入口处理。
             if (
                 action is not None
                 and not self._CLICK_BEFORE_BATTLE
@@ -1103,14 +1064,7 @@ class ModeRunnerBase:
                         self._close_out()
                         return self.machine.completed_cycles
                     if not self._self_heal_used:
-                        # 路线说自己还有别的办法（例：捐赠支援这一节收工了 ⇒
-                        # **原地**切去每周任务）⇒ 不再回大厅重来，让它用新的判据
-                        # 重新决策一次。
-                        #
-                        # ⚠️ 2026-09-26 用户拍板：回家就是结束，「回大厅重新导航
-                        # 然后接着跑」这套要删掉 —— 实跑里它表现为「又从头做了一遍」。
-                        # ⚠️ 只给**一次**机会：再来一次同样的耗尽就直接结束，
-                        # 否则会在原地无限打转。完成一轮业务后机会重置。
+                        # 路线可原地换策一次；不返回大厅重跑。业务完成一轮后重置机会。
                         self._self_heal_used = True
                         self.runtime.log(
                             f"模式={self._MODE_LABEL} 动作={action.name} "
@@ -1122,17 +1076,8 @@ class ModeRunnerBase:
                         retry_wait_logged = False
                         self._reset_observation(stable)
                         recent_actions.clear()
-                        # ⚠️ **动作账本刻意不重置**（``last_action_name`` /
-                        # ``last_action_clicked_at`` / ``action_attempts``）：
-                        # 自救多给的是「**换个办法**」的机会，不是「再点 4 次」的预算。
-                        #   ① 换成别的动作 ⇒ ``action.name == last_action_name`` 不成立，
-                        #      主循环按新动作自然开一本新账（``action_attempts`` 归 1）、
-                        #      照常点，一次不少；
-                        #   ② 换回来还是同一个动作 ⇒ 它并没有别的办法，账本仍是
-                        #      「已耗尽」⇒ 下一帧直接收手，**一次都不多点**。
-                        # 这里若跟着清零，同一个动作会被再点 4 次（实测 4 → 8 次点击，
-                        # story 那档每点白等 45 秒转场 ⇒ 多耗约 3 分钟），
-                        # 而「4 次之后退回出来」是用户 2026-09-26 明确的口径。
+                        # 原地换策不清动作账本：新动作独立计次；同一动作仍按已耗尽处理。
+                        # 不额外赠送四次点击预算。
                         continue
                     diagnostic = self.runtime.save_diagnostic(
                         f"retry_exhausted_{action.name}", screen

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from auto_game_unified.core.emulator_adb import REGION_OVERSEAS
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
     PC_INPUT_FOREGROUND,
@@ -20,6 +21,7 @@ from auto_game_unified.desktop.catalog import (
     ROUTES,
     route_by_name,
     routes_in_group,
+    unavailable_note,
 )
 from auto_game_unified.desktop.preflight import PreflightReport
 from auto_game_unified.desktop.worker import (
@@ -31,17 +33,15 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.route_options import ROUTE_OPTIONS, clean, clean_all, defaults_for
 
 class DesktopController:
-    """界面状态：勾了哪几条路线、每条跑几次。
+    """维护路线选择、执行顺序、次数与界面配置。
 
-    ⚠️ 「勾选」是**有序**的 —— 用户 2026-09-29 拍板「按勾选先后确定顺序」，
-    所以这里用 ``list`` 而不是 ``set``。取消再重新勾 = 排到最后。
+    选择为有序列表；取消后重新勾选排在末尾。
     """
 
     def __init__(self, *, worker: WorkerController) -> None:
         self.worker = worker
         self.selected_backend = "emulator"
-        # PC 端输入通道。默认后台（2026-11-09 用户拍板，后台点击已实跑正常）。
-        # 模拟器后端下这个值原样保留（用户切回 PC 还在），但不生效。
+        # PC 默认后台输入；模拟器后端保留该设置但不使用。
         self.pc_input_mode = PC_INPUT_BACKGROUND
         # 跑完是否读取支线倒计时（「游戏提醒」开关），默认开。
         # 关掉后整轮不做收尾巡检；开着时同账号 24 小时只读一次（见 core.countdown）。
@@ -50,8 +50,7 @@ class DesktopController:
         # ``core/qqbot_config`` 的加密文件里，界面保存后灌到这里，开跑时传给子进程。
         self.qqbot_env: dict[str, str] = {}
         self.preflight_report: PreflightReport | None = None
-        # 默认**一条都不勾**（用户 2026-09-29 拍板）：每次自己挑。顺带当一道
-        # 「点开始前先想一下」的确认 —— 世界首领战会花体力、刷书签会花天空石。
+        # 初始不选任何路线；由用户明确选择涉及业务与资源的任务。
         self.selection: list[str] = []
         # 每条路线跑几次。默认取各路线自己的默认值；界面上能改的那几条可变，
         # 游戏本身有每日上限的（世界首领战、骑士团捐赠、迷宫强化石、英雄合成）改不动。
@@ -64,11 +63,10 @@ class DesktopController:
         }
 
     def apply_session(self, state: session.SessionState) -> None:
-        """把上次的勾选 / 次数 / 后端套回来（界面打开时调一次）。
+        """恢复会话；运行期间不应用存档。
 
-        非法值已经在 ``session.load`` 里挡掉了（未知路线、越界次数、只读路线被改）。
-        这里只再守一条**界面自己的规矩**：「单独」这类只能单跑的路线不能和别的共存
-        —— 文件可能是旧版本存的，也可能是路线后来才改成 ``standalone_only`` 的。
+        按当前后端、路线可选性与独立执行约束过滤勾选；次数由 session.load 校验，
+        路线参数按现行声明清洗。
         """
         if self.worker.running:
             return
@@ -110,6 +108,29 @@ class DesktopController:
         """能不能开跑：至少勾了一条，且没有任务在跑。"""
         return bool(self.selection) and not self.worker.running
 
+    @property
+    def emulator_region(self) -> str | None:
+        """检测后命中的客户端区域；未检测、检测未通过或 PC 后端为 None。"""
+        report = self.preflight_report
+        if self.selected_backend != "emulator" or report is None:
+            return None
+        if not getattr(report, "can_start", False):
+            return None
+        return getattr(report, "emulator_region", None)
+
+    def region_allows(self, mode: str) -> bool:
+        """模拟器跑外服时，仅有国服提供的路线不可用。"""
+        return not (
+            self.emulator_region == REGION_OVERSEAS
+            and route_by_name(mode).cn_emulator_only
+        )
+
+    def route_note(self, mode: str) -> str:
+        """当前状态下这条路线被置灰或跳过的原因；可用时为空串。"""
+        return unavailable_note(
+            mode, self.selected_backend, emulator_region=self.emulator_region
+        )
+
     def toggle(self, mode: str, checked: bool) -> None:
         """勾上/取消一条路线。**勾上的时机就是它的执行位次。**
 
@@ -128,6 +149,7 @@ class DesktopController:
             mode in self.selection
             or not route.visible_on(self.selected_backend)
             or not route.selectable
+            or not self.region_allows(mode)
         ):
             return
         if route.standalone_only:
@@ -141,28 +163,16 @@ class DesktopController:
         self.selection.append(mode)
 
     def select_group(self, group: str) -> None:
-        """整组勾上：把该组每一条都加进选择，**已勾的跳过、新来的排在末尾**。
+        """整组勾选：已选跳过，新选追加，保留已有执行顺序。
 
-        这是界面上「点分类名 = 整组勾上」的唯一实现（2026-10-18 取代了原来卡头那
-        三颗「全选 / 全选（不含单独任务）/ 取消全选」按钮）。
-
-        ⚠️ 为什么是「追加到末尾」而不是像旧的 ``select_all`` 那样整体替换：用户拍板
-        的语义是「勾选先后就是执行顺序」。用户点某一组的勾选框，等于**现在才开始勾
-        这一组** ⇒ 它们排到已勾的后面。整体替换会把用户先前手挑的顺序抹掉。
-
-        ⚠️ ``standalone_only``（单独组）互斥仍然成立，且是**双向**的：
-        - 这一组里只要有一条只能单跑 ⇒ 结果**就只剩这一组**，组外的全清；
-          但组内**也只能留一条** —— 单独组现在有「重复刷图」「活动小游戏」和
-          「活动剧情」，几条都要求人先把游戏停在各自那一页，串着跑时后一条的起点
-          早被前一条破坏了 ⇒ 组勾选只勾**该组的第一条**（要跑另一条就单独点它的
-          勾选框，那条走 ``toggle``，会把这一条清掉）。
-        - 这一组没有这种路线 ⇒ 先把 selection 里那条「只能单独跑」的踢掉，再追加。
+        standalone_only 双向互斥：组内有独立路线时只选第一条独立路线；
+        选择普通组时先排除独立路线。
         """
         if self.worker.running:
             raise RuntimeError("运行期间不能修改任务")
         routes = tuple(
             route for route in routes_in_group(group, self.selected_backend)
-            if route.selectable
+            if route.selectable and self.region_allows(route.mode)
         )
         if not routes:
             return
@@ -244,6 +254,27 @@ class DesktopController:
             unsupported = [mode for mode, _ in plan if mode not in PC_READY_ROUTES]
             reason = "还没有在 PC 客户端上通过验收"
         else:
+            # 外服模拟器：仅有国服提供的路线与其它路线一起勾选时跳过并说明。
+            if self.emulator_region == REGION_OVERSEAS:
+                cn_only = [
+                    mode for mode, _ in plan if route_by_name(mode).cn_emulator_only
+                ]
+                if cn_only:
+                    names = "、".join(
+                        route_by_name(mode).display_label for mode in cn_only
+                    )
+                    self.worker.notice(
+                        f"已跳过 {len(cn_only)} 条仅国服提供的路线：{names}"
+                        "（当前模拟器运行的是外服客户端）。"
+                    )
+                    plan = tuple(
+                        (mode, cycles) for mode, cycles in plan if mode not in cn_only
+                    )
+                    if not plan:
+                        raise RuntimeError(
+                            "所选路线仅在国服客户端提供；当前模拟器运行的是外服客户端，"
+                            "需改选其它路线。"
+                        )
             # 反过来：只在 PC 提供、模拟器上构造期就缺图的路线。
             unsupported = [mode for mode, _ in plan if mode in PC_ONLY_ROUTES]
             reason = "该路线当前仅在 PC 客户端提供"
@@ -273,7 +304,7 @@ class DesktopController:
                 modes=tuple(mode for mode, _ in plan),
                 cycles=dict(plan),
                 backend=self.selected_backend,
-                # 只有 PC 后端才有「输入通道」这回事；模拟器一律走原来的路径。
+                # PC 输入通道仅适用于 PC 后端。
                 pc_input_mode=(
                     PC_INPUT_BACKGROUND
                     if self.selected_backend == "pc"
@@ -299,6 +330,12 @@ class DesktopController:
 
     def apply_preflight(self, report: PreflightReport) -> None:
         self.preflight_report = report
+        # 外服模拟器：仅有国服提供的路线不再保留在勾选里，界面同步取消勾选。
+        if self.selected_backend == "emulator" and self.emulator_region == REGION_OVERSEAS:
+            self.selection = [
+                mode for mode in self.selection
+                if not route_by_name(mode).cn_emulator_only
+            ]
 
     def stop(self) -> None:
         self.worker.request_stop()

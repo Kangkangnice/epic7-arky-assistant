@@ -56,11 +56,7 @@ def make_all_failed_screen(machine: ArenaStateMachine) -> np.ndarray:
 
 class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_team_page_uses_the_emulator_baseline_threshold(self):
-        """竞技场结果页门槛只有模拟器基线一档（0.90）。
-
-        以前这里还有一档「PC 专用 0.70」，那是拿模拟器图去认 PC 按钮的止痛药；
-        平台差异现在由 ``templates/arena/pc/*.png`` 承担，门槛不再分平台。
-        """
+        """队伍准备页 battle_start 的阈值统一为 0.90；双端共享运行模板，不另设 PC 阈值。"""
         machine = ArenaStateMachine(build_templates(TEMPLATES))
 
         self.assertEqual(0.90, machine._THRESHOLDS["battle_start"])
@@ -506,7 +502,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_selected_sky_stone_offer(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
 
-        with self.assertRaisesRegex(TicketExhausted, "100 friendship points"):
+        with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
             machine.next_action(load_fixture("no_ticket"))
 
     def test_ticket_purchase_rejects_missing_fixed_friendship_offer_evidence(self):
@@ -514,12 +510,29 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
         screen[508:660, 568:920] = 0
 
-        with self.assertRaises(TicketExhausted):
+        with self.assertRaisesRegex(TicketExhausted, "未识别到可购买的友情点报价"):
+            machine.next_action(screen)
+
+    def test_ticket_purchase_rejects_missing_purchase_button_evidence(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
+        screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
+        screen[760:1020, 900:1400] = 0
+
+        with self.assertRaisesRegex(TicketExhausted, "友情点报价已确认，但购买键认不出"):
+            machine.next_action(screen)
+
+    def test_ticket_purchase_rejects_both_offer_and_button_evidence(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
+        screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
+        screen[508:660, 568:920] = 0
+        screen[760:1020, 900:1400] = 0
+
+        with self.assertRaisesRegex(TicketExhausted, "友情点报价与购买键都认不出"):
             machine.next_action(screen)
 
 
 class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
-    """2026-11-17 新增：对手列表左侧「每周对战奖励」有红点就先领取。"""
+    """每周对战奖励存在红点时优先领取。"""
 
     def setUp(self):
         self.machine = ArenaStateMachine(build_templates(TEMPLATES))
@@ -536,12 +549,7 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
         self.assertGreaterEqual(weekly_reward_dot_pixels(claimable), 240)
 
     def test_claim_point_lands_on_the_gem_not_on_the_counter_text(self):
-        """点击点必须落在宝石图案上。
-
-        2026-11-18 真机失败：旧实现把 `(1/3)` 次数文字当宝石模板，点击点
-        (245,696) 落在宝石左侧 74 像素的背景上 —— 点了 33 秒、红点一动没动。
-        宝石是青蓝色（蓝通道比红通道高 100 以上），背景/文字都做不到，用它证伪。
-        """
+        """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,696) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
         screen = load_fixture("weekly_reward_claimable_live_20261117")
         x, y = self.machine.next_action(screen).point
 

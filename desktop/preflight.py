@@ -11,6 +11,7 @@ from typing import Any, Callable
 import numpy as np
 
 from auto_game_unified.core.elevation import privilege_warning_for
+from auto_game_unified.core.emulator_adb import region_for_package
 from auto_game_unified.core.pc_window import Epic7PcWindow
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7.modes import get_mode
@@ -31,14 +32,20 @@ class PreflightReport:
     status: PreflightStatus
     message: str
     screen_size: tuple[int, int] | None = None
-    #: 「能跑，但大概率点不动」的提示（目前只有一种：模拟器权限比本程序高，
-    #: 点击会被 UIPI 拦掉）。**它不影响 ``can_start``** —— 检测是通过的，
-    #: 只是需要用户以管理员身份重启一次。空字符串与 None 都表示没有提示。
+    #: 模拟器后端命中的游戏包名；PC 后端与旧调用方为空。
+    emulator_package: str = ""
+    #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
+    #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
 
     @property
     def can_start(self) -> bool:
         return self.status is PreflightStatus.PASS
+
+    @property
+    def emulator_region(self) -> str | None:
+        """命中的客户端区域（国服/外服）；未知时 None。"""
+        return region_for_package(self.emulator_package)
 
 
 def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
@@ -101,15 +108,7 @@ def validate_start_plan(
     controller: Any,
     template_root: Path | TemplateDir,
 ) -> tuple[tuple[tuple[str, int], ...], tuple[str, ...]]:
-    """按当前后端筛掉用不了的路线，只对**真正要跑**的那几条验模板。
-
-    2026-11-10 事故：界面开跑前拿 ``controller.plan()``（未过滤）逐条
-    ``validate_route_templates``。模拟器下勾了只有 PC 素材的 story_star，
-    在普通 Path 模板根上必然 FileNotFoundError；虽然 ``controller.start()``
-    本来会跳过它，但界面在调用 start() 之前就被这道复检挡死，后面 7 条老路线
-    一条都启动不了。这里与 start() 共用 ``resolve_plan()``，保证「验的」和
-    「跑的」是同一份计划。
-    """
+    """与 controller.start() 共用 resolve_plan()，只验证实际可执行路线的模板。"""
     runnable, skipped = controller.resolve_plan()
     for mode, _cycles in runnable:
         try:
@@ -158,7 +157,7 @@ def run_preflight(
     platform_name: str | None = None,
 ) -> PreflightReport:
     if (platform_name or platform.system()) != "Windows" or struct.calcsize("P") != 8:
-        return PreflightReport(PreflightStatus.BLOCK, "首版仅支持 64 位 Windows")
+        return PreflightReport(PreflightStatus.BLOCK, "当前仅支持 64 位 Windows")
 
     if window_backend == "pc":
         return _probe_pc(pc_window_factory())
@@ -184,5 +183,6 @@ def run_preflight(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
         (width, height),
+        emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
     )

@@ -165,12 +165,7 @@ def test_full_round_action_sequence_and_points(templates):
 
 
 def test_scrolled_shop_still_ends_the_round_without_extra_scrolls(templates):
-    """实跑事故回归：列表滚动位置偏移时，不许再盲目下滑。
-
-    2026-11-15 两轮连跑，第二轮开局停在商店底部但滚动位置比夹具高约 40px，
-    窄搜索区把「已经到底」判成「还没到底」，连滑 3 次后状态超时（退出码 1）。
-    宽区域把这帧从 0.2797 救到 0.9878，且未滑帧仍只有 0.4242。
-    """
+    """商店底部滚动位置偏移约 40px 的正例，宽区域匹配 0.9878，窄区域 0.2797；未滑到底反例 0.4242。不得在已到边界时继续盲滑。"""
     m = machine(templates)
     m.adopt_checked = True
     action = m.next_action(load("shop_bottom_scrolled"))
@@ -181,11 +176,7 @@ def test_scrolled_shop_still_ends_the_round_without_extra_scrolls(templates):
 
 
 def test_two_rounds_each_count_once(templates):
-    """主循环每帧先 preview（还原）、再真正提交一次 ⇒ 一轮只 +1。
-
-    状态机自身**不加永久收工锁**：加了会让 ``--max-cycles 2`` 的第二轮
-    等不到轮次递增、干等到状态超时（2026-11-15 实跑复现）。
-    """
+    """preview 必须还原业务状态，正式提交每轮只计一次；多轮运行不设置永久收工锁。"""
     m = machine(templates)
     m.adopt_checked = True
     m.shop_scrolls = 1
@@ -297,12 +288,7 @@ def test_purchase_dialog_confirms_on_the_green_button(templates):
 
 
 def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
-    """2026-11-23 弹窗改版：标题/问句上移、绿色「购买」从 y=801 下移到 y=921。
-
-    那一帧上旧模板只有 0.7897 / 0.6048（阈 0.80），按钮又在旧搜索带
-    y 740~840 之外 ⇒ 弹窗明明开了却判 UNKNOWN，卡到超时退出码 1。
-    候选模板接住判页之后，点击落点也必须跟着按钮走，不能沿用旧坐标。
-    """
+    """购买弹窗渲染变体：标题/问句参考分数 0.7897/0.6048（门槛 0.80），购买按钮中心从 y=801 移至 y=921。判页与点击落点均须跟随当前证据。"""
     m = machine(templates, buy_food=True)
     assert m.next_action(load("shop_bottom_bright")).name == "open-purchase"
     action = m.next_action(load("purchase_modal_v2"))
@@ -348,12 +334,7 @@ def test_grey_rows_never_buy_even_with_options_on(templates):
 
 
 def test_weekly_cooldown_rows_never_buy(templates):
-    """周额度用尽的「3天后可购买」帧同样三行全灰，开了购入也不点灰按钮。
-
-    2026-11-19 实跑报错根因：旧模板只认「N小时后可购买」，周用尽变体「N天后」
-    漏检 ⇒ 三行被误判亮态 ⇒ 对着灰按钮连点 4 次不推进。模板改裁两态共有的
-    「后可购买」后，本帧三行必须全部识别为冷却并正常收工。
-    """
+    """周额度用尽时三行灰态不得购买；小时与天数的冷却变体均依靠共有文字「后可购买」判定。"""
     m = machine(templates, buy_food=True, buy_toys=True)
     assert m.next_action(load("shop_bottom_weekly_cooldown")) is None
     assert m.completed_cycles == 1
@@ -394,11 +375,7 @@ def test_toys_buy_the_topmost_bright_row(templates):
 
 
 def test_row_still_looks_buyable_after_one_purchase(templates):
-    """买过一次的饲料行仍是亮态（2/3）—— 挡住回购的是按行记账，不是冷却文字。
-
-    这张帧（2026-11-16 08:00 真机，确认购买后 1 秒）就是证据：次数从 3/3 变 2/3，
-    行还是绿的、还是可点的。所以「一轮只买一次」必须落在账本上。
-    """
+    """购买后配额由 3/3 变 2/3，但按钮仍亮；同轮禁止回购依赖逐行记账，而非冷却文字。"""
     m = machine(templates, buy_food=True)
     assert m.observe_page(load("purchase_done")) is PetAdoptionState.SHOP
     assert m.next_action(load("purchase_done")).name == "open-purchase"
@@ -646,11 +623,7 @@ def _live_frame(path: Path) -> np.ndarray:
 
 @pytest.mark.skipif(not _FREE_LIVE.is_file(), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
 def test_pc_free_popup_is_read_from_title_and_quota_text(templates):
-    """PC 免费弹窗：标题与额度文案原样不过阈，仍要靠同页文字证据确认免费。
-
-    2026-12-04 08:49 实跑：标题 0.6924、免费说明 0.5755，都低于 0.80，
-    而按钮上的「免费」二字 0.9360 正常。判据要能在这张真帧上走到 `adopt-free`。
-    """
+    """PC 免费领养弹窗：标题 0.6924、免费说明 0.5755，低于 0.80，按钮免费文字 0.9360；须在同页证据成立时生成 adopt-free。"""
     frame = _live_frame(_FREE_LIVE)
     m = machine(templates)
 

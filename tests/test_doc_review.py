@@ -61,11 +61,7 @@ def test_shared_modules_pull_in_the_contract_docs() -> None:
 
 
 def test_pc_changes_remind_you_of_the_pc_guide() -> None:
-    """反向验证：PC 主文档自称唯一权威，改了窗口层就必须提醒复审它。
-
-    2026-11-08 治理时发现映射表 0 条指向它 —— 也就是说这份 666 行文档
-    当时没有任何机制会让人回头看。守卫的就是「补了规则又悄悄删掉」。
-    """
+    """窗口、模板、桌面和入口变更须触发 PC 接入文档复审。"""
     for changed in (
         "core/pc_window.py",
         "games/epic7/template_paths.py",
@@ -110,8 +106,7 @@ def test_windows_separators_are_handled() -> None:
 def test_every_mapped_document_really_exists() -> None:
     """映射表里点到的文档必须真的存在。
 
-    守的是「手册改名 / 搬家之后，映射表还指着旧路径」——那种情况工具不会报错，
-    只会静默少提醒一份文档，正是这次治理要防的那类失效。
+    失效路径可能导致复审提醒缺失，因此每个目标均须存在。
     """
     missing = []
     for _prefix, targets in doc_review.DOC_RULES:
@@ -131,8 +126,7 @@ def test_every_mapped_document_really_exists() -> None:
 def test_every_critical_path_has_a_review_target() -> None:
     """映射表不许漏掉关键路径。
 
-    守的是「新加了一个模块 / 改了某条通道，映射表却没登记」—— 工具不会报错，
-    只会静默少提醒一份文档。2026-11-09 就漏过 ``core/pc_window.py``。
+    每个 MUST_MAP 路径须命中至少一条复审规则。
     """
     missing = [path for path in doc_review.MUST_MAP if not doc_review.affected_docs([path])]
     assert not missing, (
@@ -143,7 +137,7 @@ def test_every_critical_path_has_a_review_target() -> None:
 
 
 def test_staged_mode_reads_the_index_not_a_cursor(monkeypatch) -> None:
-    """复审只看本次改动，不再依赖任何「上次审到哪」的状态。"""
+    """暂存区复审以 Git index 为输入。"""
     calls: list[tuple[str, ...]] = []
 
     def fake_git(*args: str) -> str:

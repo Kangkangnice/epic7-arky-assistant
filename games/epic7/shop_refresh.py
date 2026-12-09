@@ -34,12 +34,7 @@ MYSTIC_PRICE = PURCHASE_PRICES[ShopItemKind.MYSTIC]
 FRIENDSHIP_PRICE = PURCHASE_PRICES[ShopItemKind.FRIENDSHIP]
 REFRESH_PRICE = 3
 
-# 一轮最多买多少个友情点数（用户 2026-11-01 要求）。
-#
-# 原话：「友情点数一次最多买 10 个，它出现得比较频繁，目前不是很缺。我刷 100 次
-# 它会出现很多次，但我不需要那么多 ⇒ 无论刷多少次，友情点数最多买 10 个」。
-#
-# ⚠️ 上限按**整轮**算（初始那一批 + 后面刷出来的都计入），不是「每次刷新最多 10 个」。
+# 友情点数购买上限按整轮计算（包含初始批次及所有刷新批次）。
 # 计数口径见 `ShopRunStats.friendship_bought`。
 FRIENDSHIP_PURCHASE_LIMIT = 10
 
@@ -148,17 +143,7 @@ class ShopRunStats:
         )
 
     def bookmark_note(self) -> str:
-        """给结算用的一句话收获：三类各几件，外加刷新花掉的钻石。
-
-        ⚠️ 口径变过两次，改之前先读：
-
-        - 2026-11-12 用户口径「结算只报收获、不做收支账」⇒ 原来只报誓约 / 神秘两张，
-          金币与命中率留在 ``summary()`` 的过程日志里。
-        - 2026-11-16 用户补了两条：**钻石花费要显示**（这是本路线唯一的硬支出），
-          **三类数量要齐**（原来漏了友情点数）。
-
-        所以现在这一行 = 三类件数 + 刷新次数 + 钻石，仍然不报金币。
-        """
+        """结算汇总三类商品件数、刷新次数及钻石花费；金币和命中率保留在过程日志。"""
 
         covenant = self.initial_covenant + self.paid_covenant
         mystic = self.initial_mystic + self.paid_mystic
@@ -504,12 +489,8 @@ class ShopRefreshRunner:
             observation = self.observer.observe(screen)
             last_observation = observation
             signature = self._observation_signature(observation)
-            # ⚠️ **画面画出来才算「稳定」**（2026-11-26 21:34 实跑的教训）：断网重连时抓到
-            # 一张近乎全黑的帧，页面判据对亮度不敏感、照样认成「秘密商店」，两帧签名也一致，
-            # 于是这张黑帧被当成有效观察交下去 —— 后面「找不到购买按钮」就被判成
-            # 「这一行没有按钮」，整轮以「目标商品缺少同行购买按钮」收场。
-            # 黑帧在这里一直等下去，最坏是 45 秒后报「等待页面超时」并带诊断帧，
-            # 这比在无效画面上编一个业务结论准确。
+            # 页面签名稳定之外，还须确认画面可读；黑帧不能用于推断商品或购买按钮缺失。
+            # 不可读帧继续等待，超时保留诊断帧。
             if (
                 stable.update(signature)
                 and observation.page is page
@@ -597,9 +578,7 @@ class ShopRefreshRunner:
         deadline = clicked_at + self.transaction_timeout
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
-        # 超时时把「这 20 秒里到底看到过哪些页面」写进日志。
-        # 2026-11-06 23:19 那次就吃亏在这：日志只有「点了一下」和「21 秒后超时」，
-        # 中间一帧都没留，只能靠猜。去重后保序，最多十几项。
+        # 记录等待期间连续去重的页面序列，供转场超时诊断。
         seen_pages: list[str] = []
         while self.now() < deadline:
             screen = self.runtime.capture()
@@ -860,14 +839,9 @@ class ShopRefreshRunner:
             if difference > peak_difference:
                 peak_difference = difference
                 peak_screen = screen
-            # 「这一批商品换了」有两条路，满足任一条即可：
-            # ① 整块指纹够远（历史 100~132 位，铁证）；
-            # ② **逐行**指纹显示大多数行都变了。2026-11-06 22:21 那次整批换只差
-            #    60 位（阈 64），刚好卡在阈下 —— 那批 5 行里 4 行都是
-            #    「4 星英雄 + 29,000 金币」，版面结构一样、低频分量抓不到差别，
-            #    整块指纹和画面差（6.68，比「买掉一行」的 7.10 还小）双双失效。
-            # ⚠️ ② 走的是**双条件**（行数 + 距离总和），只满足一个不算：
-            #    一次买掉两三行也能把「变了的行数」顶上去，那会误判成刷新、多花 3 钻。
+            # 刷新回执可由整体指纹变化或逐行指纹变化确认。
+            # 相似商品布局可能使整体指纹距离不足（标定例：60 位，阈值 64）。
+            # 逐行判据要求变化行数和距离总和同时达标，防止将购买导致的局部变化误认作刷新。
             changed_rows, row_distance = changed_shop_rows(
                 source.row_fingerprints, observation.row_fingerprints
             )

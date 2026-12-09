@@ -47,20 +47,7 @@ class DeclarationGateTests(unittest.TestCase):
         pfv.assert_public_flow_verification_declared()
 
     def test_the_load_time_check_is_wired_into_production_code(self):
-        """加载期自查必须**真的被生产代码调用** —— 只在测试里跑等于没做。
-
-        ⚠️ 这条守的是一个**已经真的发生过**的坑：项目里
-        ``modes._assert_resume_declared()`` 与 ``_assert_transition_stance_declared()``
-        **生产代码一处都没调**，只在测试里跑 —— 于是文档承诺的「import 阶段就报错」
-        是一句空话（2026-09-25 核对发现）。
-
-        所以本模块的自查**必须**接进 ``main._install_finish_home``，
-        与既有的 ``_assert_finish_home_declared()`` 并排。
-        这条测试就是钉住那个接线：谁把它删了，这里立刻红。
-
-        用 AST 查**调用**而不是文本查名字 —— 名字会出现在 import 行和注释里，
-        文本匹配分不清「导入了」和「调用了」。
-        """
+        """AST 验证 main._install_finish_home 实际调用公共流程声明检查，而非只导入。"""
         source = (PACKAGE_DIR.parents[1] / "main.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
 
@@ -160,9 +147,7 @@ class InventoryMatchesSourceTests(unittest.TestCase):
 
     def test_every_action_bearing_module_is_declared(self):
         """源码里所有真正调用 ``X.click/back/swipe`` 的公共流程模块都要在清单里。"""
-        # ⚠️ **读生产代码里那个派生函数**，不再在本用例里抄一份路线清单：
-        # 抄一份的后果是「路线清单改了、这里没跟上」，而那时本用例会**误报**
-        # 新路线模块「带动作但没登记」（2026-10-06 社区签到就撞过一次）。
+        # 从生产派生函数取路线模块，避免测试另维护名单。
         routes = pfv.route_module_names()
         # 与 ``pfv.assert_module_inventory_matches`` 的 skip 保持一致：两个 Runner
         # 基类都是「路线 Runner 的骨架」，由路线级的三张表管，不算公共流程。
@@ -212,32 +197,9 @@ class StanceContentTests(unittest.TestCase):
     """表态的内容要能对上真实代码，不能是空话。"""
 
     def test_home_return_declares_the_observe_mechanism(self):
-        """``home_return.py`` 的表态声称用「页面身份」验收 ⇒ 代码里必须真有这条链路。
+        """核对页面身份验收器的真实 AST 调用：点击、ESC、停用门槛及 observe 参数。
 
-        这条守的是 2026-09-25 的教训：**判据对了、但没接进主循环 = 白做**。
-        光在表态表里写「我有机制」不算数，得真在代码里找得到。
-
-        ⚠️ **断言的是真实符号和真实调用形状与次数，不是关键词**。第一版写的是
-        ``assertIn("_verify_action", source)`` —— 结果它在**注释里**就能满足，
-        而当时真正的类叫 ``_ActionVerifier``，代码一行验收都没有。
-        关键词断言会被注释骗过去，等于没测。
-
-        第二版改成「收集 ``verifier.X`` 的**方法名集合**」，仍然被变异逃掉了：
-        拿掉一处 ``verifier.act(...)`` 之后，集合还是 ``{"act", "press_esc"}``，
-        少的那一次没被看见。**所以现在数的是调用次数。**
-
-        三条一起才成立：
-
-        1. ``_ActionVerifier`` 这个类真的存在；
-        2. 4 处点击**逐个**都经过 ``act``（少一处就红）；
-        3. 2 处 ESC **逐个**都经过 ``press_esc``（少一处就红）；
-        4. 4 处点击**逐个**都先查一次 ``is_retired``（少一处就红）；
-        5. ``observe`` 真的是函数的形参（而不是写在文档里的词）。
-
-        ⚠️ 第 4 条是 2026-10-19 事故之后加的闸门：**光验收不够，还得能换招**。
-        那次商店页上「打开快捷菜单」每轮都被判「无效」，但主循环下一轮又选中它，
-        重复 8 次、空耗 120 秒。``is_retired`` 就是那个「别再选它」的开关 ——
-        哪一天有人新加一个点击分支却忘了查它，这条会红。
+        统计调用次数而非关键词或方法名集合，避免漏掉某个输入分支。
         """
         source = (PACKAGE_DIR / "home_return.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -257,11 +219,8 @@ class StanceContentTests(unittest.TestCase):
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "verifier"
         )
-        # 6 处点击：点酒馆 / 打开快捷菜单 / 放弃战斗 / 结束 / 关闭骑士团活动 / 关闭整屏提示
-        # （骑士团活动 2026-11-06 加：整屏页 PC 上 ESC 关不掉；整屏提示 2026-11-22 加：
-        #  主线打完一章的「完成故事」页盖在章节地图上、不吃 ESC。两者都只在有图时命中，
-        #  但**调用点是静态存在的**，所以这里数 6。模拟器行为不受影响 —— 模板为 None
-        #  时 `_activity_close_point` / `_notice_close_point` 直接返回 None。）
+        # 六个点击入口：酒馆、快捷菜单、放弃战斗、结束、骑士团活动及整屏提示。
+        # 后两项需模板存在；静态调用仍须全部经过验收。
         self.assertEqual(
             6,
             calls["act"],
@@ -303,17 +262,7 @@ class StanceContentTests(unittest.TestCase):
         self.assertIn("observe", arguments, "页面识别必须是真形参")
 
     def test_no_public_flow_module_is_exempt_from_the_rule(self):
-        """豁免名单必须是**空的** —— 「未知画面」那条豁免已经随着「点屏幕中央」一起删掉。
-
-        ⚠️ 这里原来断言「**唯一**豁免是 ``unknown_screen.py``」：它当时会「点屏幕中央
-        唤醒」，那一下没有判据（中央常常落在列表空白处），所以只能给它开豁免。
-        2026-09-26 用户抓包「眼睛瞎了一直点中间」⇒ 那段整段删掉，它现在**不发任何
-        动作**（只观察、记诊断、交还上层）⇒ ``ACTION_BEARING_MODULES`` 与表态表里
-        都划掉 ⇒ 豁免名单必须空着。
-
-        这条防「豁免被偷着加回来」：以后想拿像素兜底，必须显式改表态表、
-        被这条测试看见。
-        """
+        """所有登记公共流程均须有验收机制，不允许静默新增豁免。"""
         exempt = {
             name
             for name, entry in pfv.PUBLIC_FLOW_VERIFICATION.items()

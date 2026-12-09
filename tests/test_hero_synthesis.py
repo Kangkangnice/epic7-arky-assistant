@@ -694,13 +694,7 @@ class FrameScopedEvidenceTests(unittest.TestCase):
         )
 
     def test_material_transition_survives_a_silent_next_frame(self):
-        """判据沉默（这一帧生不出动作）时，转场仍要能判出成功。
-
-        复刻 2026-10-04 07:22 的卡死形态：点完材料后，下一页 SSS 徽记落进死区
-        ⇒ `next_action` 返回 None ⇒ 原来从动作对象取观察值取不到 ⇒ 转场**永远**
-        判不出成功，一路重试到超时。修法 = 机器每帧现算的
-        `_current_material_observation` 兜底。
-        """
+        """next_action 无动作时仍须用 _current_material_observation 的当前帧证据验收材料转场。"""
         m = machine()
         runner = HeroSynthRunner(
             m,
@@ -804,17 +798,7 @@ class TransmitTransactionTests(unittest.TestCase):
         self.assertTrue(runner._transition_completed(selected, abort, "传送选择"))
 
     def test_a_broken_picture_never_clears_the_unfinished_transmit_target(self):
-        """画面在传送途中被换掉（连续性断了）⇒ **一个键都不许点**，但目标也不许清掉。
-
-        ⚠️ 这条原来叫 ``test_recovery_does_not_clear_unfinished_transmit_target``：
-        那时靠 ``_apply_recovery_state``（随恢复导航一起删除）把
-        ``transmit_continuity_intact`` 置假。现在连续性由状态机自己守
-        （``transmit_continuity_intact`` 默认假、只有本进程真的走到那一步才置真），
-        所以这里**直接**把它置假 —— 这正是「换了进程 / 画面被换掉」的真实状态。
-
-        清掉目标＝把玩家那一次没做完的传送忘掉，下一次会拿别的卡当目标重传；
-        所以「拒绝点击」与「目标还在」必须在同一条用例里一起守。
-        """
+        """传送连续性中断时不得发输入，同时保留未完成目标。transmit_continuity_intact 默认假，仅实际走过授权步骤后置真。"""
         m = machine(verify_filter=True)
         m.transmit_phase = TransmitPhase.CONFIRMING
         m.transmit_target_observation = "card-copy-7"
@@ -1469,12 +1453,7 @@ class HeroListDecisionTests(unittest.TestCase):
 
 
 class StarGradeGuardTests(unittest.TestCase):
-    """2026-11-29：传送流程结束后游戏会把列表筛选清空，列表里混进四星。
-
-    现场表现：传送英雄退出选择页后，列表不再只有三星；原逻辑默认「列表只剩
-    三星」，会把带红点的四星英雄拿去刻印合成（吃材料、不可逆）。
-    修法：进刻印之前先数左侧名称行的星级，不是三星就翻下一张。
-    """
+    """传送结束后列表可能混入四星；进入刻印前按名称行复核三星身份，否则跳过，避免不可逆材料消耗。"""
 
     @staticmethod
     def four_star_list_frame():
@@ -2074,24 +2053,7 @@ class ImprintDecisionTests(unittest.TestCase):
         self.assertFalse(action.name.startswith("add_material_"))
 
     def test_behind_card_sss_material_is_recognized_by_its_own_candidate(self):
-        """「后排小卡」上的 SSS 徽记只有前排的 ~90%，必须照样认出来。
-
-        现场（夹具 ``imprint_sss_material_behind_card_20261004``，2026-10-04 07:22
-        转场超时那一刻）：前排展开的大卡是普通材料，**SSS 徽记盖在它后面那张被压暗
-        的小卡上**，整体比前排小约 10%。
-
-        只按前排剪的那张模板在这一帧只量到 **0.5957** —— 高于「明确排除」线 0.55、
-        低于 SSS 门槛 0.80，正好落进 0.55~0.80 的不确定带。后果不是「点错」而是
-        「沉默」：`next_action()` 直接返回 None，不打分、不报警；转场验收要靠
-        「下一个动作」的观察值来比对，拿不到 ⇒ 90 秒转场超时 ⇒ 回大厅又认不出页面
-        ⇒ 整条流程停在刻印页直到人手动停。同形态在 2026-09-03 14:05 就有，跨了一个月。
-
-        ⚠️ 断言必须写到**依据**（分数 / 分类），只断言「动作对不对」抓不住判据失效：
-        这条路径在降级时**照样能返回 None 而不报错**。
-
-        ⚠️ 模板与夹具刻意**跨帧**：候选模板从 ``..._behind_card_20261003`` 上剪，
-        这条断言用 ``..._20261004`` 验收（两帧是不同次抓屏，逐像素并不相同）。
-        """
+        """后排压暗小卡约为前排 90%；前排模板在 imprint_sss_material_behind_card_20261004 上为 0.5957，位于 0.55~0.80 不确定带。跨帧候选来源 behind_card_20261003，验收使用 20261004；须断言分数及 SSS 分类。"""
         screen = fixture("imprint_sss_material_behind_card_20261004")
         m = machine()
         m._active_card_observation = "test-card"
@@ -2110,11 +2072,7 @@ class ImprintDecisionTests(unittest.TestCase):
         self.assertEqual("刻印SSS材料", m._confirmed_page)
 
     def test_ordinary_material_pages_stay_out_of_sss_after_adding_candidate(self):
-        """加了「后排小卡」候选之后，普通材料页一张都不许被误判成 SSS。
-
-        只证明「认得准」不够：候选模板比原来那张小 10%，越小越容易误伤。
-        这里锁住的是**负样本的判定结果**（不是分数高低）。
-        """
+        """后排约缩小 10% 的候选不得将普通材料反例判成 SSS；断言分类结果。"""
         m = machine()
 
         for name in (
@@ -2132,20 +2090,7 @@ class ImprintDecisionTests(unittest.TestCase):
                 )
 
     def test_small_card_sss_material_is_recognized_by_multiscale(self):
-        """徽记被画到**比模板小 20%** 时也必须认出来（2026-10-04 08:36 现场）。
-
-        现场：进「刻印加材料」页后右侧三张材料卡，SSS 徽记在**最下面那张被压暗的
-        小卡**上 —— 整张卡连徽记只有模板的约 **80%**（核心宽 45，模板 56）。
-        只按原尺寸匹配量到 **0.5928**，落进 0.55~0.80 死区 ⇒ ``next_action()``
-        返回 None、日志一行不出、刻印页干等 90 秒超时（``timeout_imprint_add``）。
-
-        为什么不能靠「再补一张模板」解决：同一枚徽记已实测到核心宽 **56 / 50 / 45**
-        三档，画多大取决于它排在材料列表第几位，而列表里有几张材料是动态的
-        ⇒ 档位补不完。这里锁的是**多尺度扫描**这条路。
-
-        ⚠️ 断言写到**依据**：除了断言判成 SSS，还断言「只按 1.00 倍确实量不到」——
-        否则把多尺度退化回单尺度时，这条测试会照样绿（正是上次没抓到的原因）。
-        """
+        """SSS 材料徽记核心宽度 56/50/45px，最小约 80%；单尺度分数 0.5928，处于 0.55~0.80 不确定带。验证多尺度分类为 SSS，并独立断言 1.00 倍不足。"""
         screen = fixture("imprint_sss_material_small_card_20261004")
         m = machine()
         m._active_card_observation = "test-card"
@@ -2210,16 +2155,7 @@ class ImprintDecisionTests(unittest.TestCase):
                 )
 
     def test_multiscale_does_not_push_negative_pages_into_sss(self):
-        """多尺度放大了判据的宽容度，但一张负样本都不许被推进 SSS。
-
-        尺度越小越容易在随机纹理上蹭出高分，所以要同时锁住两处：
-        ① 材料页负样本；② **传送页** —— 传送页调用的是同一个打分函数（只是区域
-        不同），历史上是最容易被误伤的地方（``transmit_selected`` 换个区域就能
-        蹭到 0.96）。
-
-        ⚠️ 传送页必须走**生产口径**（``_transmit_target_card`` 定出的真实卡片 y），
-        不能自己穷举 y 去量 —— 穷举会把区域挪到能蹭到别处内容的位置，量出假误判。
-        """
+        """多尺度识别须排除普通材料及传送页反例。transmit_selected 在错误区域可达 0.96；传送必须使用 _transmit_target_card 的生产 y 坐标，不穷举位置。"""
         m = machine()
 
         for name in (
@@ -2249,12 +2185,7 @@ class ImprintDecisionTests(unittest.TestCase):
                 )
 
     def test_missing_sss_template_is_refused_at_construction(self):
-        """失去 SSS 检测能力的状态**根本构造不出来**，不是「降级成未知继续跑」。
-
-        2026-10-03 起 `sss_material` 是必需模板：缺了在构造期就 `ValueError`。
-        它以前是可选的，缺了就静静判 `UNKNOWN` —— 判据没了却不报错，
-        正是「判据静默降级」这一类（同一天装备子页就是这么丢了半年）。
-        """
+        """sss_material 是必要模板，缺失在构造期抛 ValueError；不得静默退化为 UNKNOWN。"""
         templates = replace(build_hero_templates(TEMPLATES), sss_material=None)
 
         with self.assertRaises(ValueError) as caught:
@@ -2733,7 +2664,7 @@ def hero_action_contract_violations(source: str) -> list[tuple[int, str]]:
 
 
 class TransitionContractSwitchTests(unittest.TestCase):
-    """转场契约开关已打开（2026-10-04），且同页动作**真的有**验收依据。"""
+    """英雄合成转场契约启用，同页动作必须有验收证据。"""
 
     def test_switch_is_on_and_the_route_left_the_exempt_list(self):
         from auto_game_unified.games.epic7.modes import TRANSITION_EXEMPT
@@ -2865,13 +2796,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual((770, 96), action2.point)
 
     def test_every_hero_action_construction_declares_its_transition_contract(self):
-        """每个 ``HeroAction`` 构造点都必须带转场契约（来源页 + 到哪去）。
-
-        为什么用静态检查而不是跑一遍夹具：跑夹具只覆盖**采样得到**的分支 ——
-        2026-10-03 审计发现的那 3 个缺契约动作（两处 ``open_filter``、刻印页那个
-        裸 ``return back``）跑遍 25 张夹具 × 全部状态都进不去，它们要特定的内部
-        上下文才触发。真出问题的恰恰是这些跑不到的角落。
-        """
+        """每个 HeroAction 构造点须声明来源与目标页；静态检查覆盖夹具无法触达的内部上下文。"""
         source = (ROOT / "games" / "epic7" / "hero_synthesis.py").read_text(
             encoding="utf-8"
         )
@@ -2962,11 +2887,7 @@ class GuardTests(unittest.TestCase):
         )
 
     def test_back_arrow_lookup_returns_a_point_and_not_an_action(self):
-        """返回箭头只给坐标：契约必须由调用方声明，不能自带一个裸动作。
-
-        历史上它返回一个裸 ``HeroAction``，于是有个调用点顺手 ``return back`` ——
-        那个「返回」点完不回头看，没生效也没人知道。
-        """
+        """返回箭头定位仅提供坐标，转场契约由调用方声明，不返回无契约动作。"""
         m = machine(verify_filter=True)
 
         point = m._back_point(fixture("imprint_after_synth"))
@@ -3013,11 +2934,7 @@ class NavigationTests(unittest.TestCase):
 
 class RunnerFlowTests(unittest.TestCase):
     def test_a_capture_failure_during_navigation_settle_keeps_its_real_cause(self):
-        """审查 C 反例：真实 HeroSynthRunner 在进基类之前截帧失败。
-
-        改前：``OSError`` 被 ``_stable_next_action_checked`` 改报成
-        「子类没有调用 super」，真正的故障原因（截图通道）反而不见了。
-        """
+        """真实 HeroSynthRunner 进入基类前抓帧失败时须保留原始 OSError，不误报子类未调用 super。"""
 
         screen = fixture("live_equipment_subpage_20260825")
         m = machine()
@@ -3136,18 +3053,7 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("未知Up材料=0", joined)
 
     def test_imprint_add_wait_emits_a_ten_second_heartbeat(self):
-        """「刻印加材料」页判不出结果时，日志必须**当场出声**，不能空等 90 秒。
-
-        2026-10-04 08:36 现场：08:34:30 进页 → 08:36:02 超时，中间**一行日志都没有** ——
-        判据落进死区后 `next_action()` 直接返回 None（不出手、不打分、不报警），
-        人只能事后翻现场帧才知道卡在哪一档。这条心跳把「卡住」变成立刻可见。
-
-        复现方式：把尺度档位收成 `(1.00,)`，那张 45 档现场帧就落回 0.55~0.80 死区 ——
-        和 08:36 卡死时**同一个形态**（`SSS页评级=unknown`、`SSS最高分≈0.59`、无动作）。
-
-        ⚠️ 断言写到**依据**（评级 / 分数确实进了日志），不是「有没有日志」——
-        心跳打出来但内容是空的，等于没打。
-        """
+        """刻印材料判据不确定时须及时记录评级及分数。仅 1.00 尺度的 45px 夹具落入 0.55~0.80，评级 unknown、最高分约 0.59、无动作；日志断言须包含实测字段。"""
         clock = FakeClock()
         logs = []
         m = machine()
@@ -3196,12 +3102,7 @@ class RunnerFlowTests(unittest.TestCase):
         )
 
     def test_silent_wait_saves_a_frame_once_and_survives_a_disk_failure(self):
-        """等判据出货时留一张现场帧；只留首帧；存不下来也不许炸。
-
-        判据沉默的形态是「什么都不做」⇒ 不会走到超时分支 ⇒ 一张图都不会留。
-        2026-10-04 那次能挖出 0.593 纯属侥幸（它恰好超时了）；沉默若发生在转场
-        验收里（走「重试 4 次」的正常路径），就彻底盲了。
-        """
+        """材料判据无动作时保存首张诊断帧，保存失败不影响主流程；等待及重试期间也须保留证据。"""
         from pathlib import Path as _Path
         import tempfile
 
@@ -3296,13 +3197,7 @@ class RunnerFlowTests(unittest.TestCase):
         )
 
     def test_successful_card_transitions_do_not_arm_loop_recovery(self):
-        """连续 16 次成功的同动作转场不许被当成「原地打转」。
-
-        ⚠️ 2026-09-26 起这条不再靠「看 recovery 有没有被调」来断言 ——
-        回大厅恢复那条通道整段删除了。现在只看两条：**抛的是什么错**
-        （这里是测试自己喂完 preview 触发的 ``StopIteration``，不是循环检测）与
-        **日志里有没有循环检测**。
-        """
+        """连续 16 次同动作成功转场不属于循环故障；序列耗尽的 StopIteration 与循环检测异常、日志须区分。"""
         clock = FakeClock()
         logs = []
         screen = fixture("list_no_reddot")
@@ -3834,11 +3729,7 @@ def live_fixture(path: Path):
 
 
 class PcVisibleRatingTests(unittest.TestCase):
-    """09:11 实跑：伊顿的评级徽章原样 0.5694，落在 0.55–0.90 的灰区。
-
-    灰区一律判未知会让这批普通英雄永远停手；判据改为「灰区里必须真的看到
-    D 级印记才算非 SSS」。D 印记读不到就仍然停手，不能反向放开。
-    """
+    """伊顿评级真实样本原样 0.5694，处于 0.55~0.90 灰区；须有 D 级印记独立证据才认非 SSS，证据不足仍停手。"""
 
     def setUp(self):
         self.enterContext(matching_backend("pc"))

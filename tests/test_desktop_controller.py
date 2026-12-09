@@ -1,10 +1,4 @@
-"""桌面控制器：勾选顺序、活动互斥、次数规则与 PC 输入通道。
-
-2026-11-09 补建。``DesktopController`` 原来**唯一**的测试在 ``test_desktop_app.py``
-里，删 Tk 界面时那个文件被整个带走，于是「构造时少导一个常量」这种错一路漏到桌面
-图标：``pythonw`` 下没有控制台，用户看到的就是「双击没反应」。本文件只守业务规则，
-不碰 Qt，也不真的开界面。
-"""
+"""桌面控制器的无界面测试：勾选顺序、路线互斥、次数规则与 PC 输入通道。"""
 
 from __future__ import annotations
 
@@ -48,11 +42,11 @@ class DesktopControllerTest(unittest.TestCase):
         )
 
     def test_constructs_with_the_documented_defaults(self) -> None:
-        """守住事故点：默认输入通道是「后台」，且构造过程本身不抛异常。"""
+        """控制器可独立构造，默认使用后台输入。"""
         c = self.controller
         self.assertEqual(c.selected_backend, "emulator")
         self.assertEqual(c.pc_input_mode, PC_INPUT_BACKGROUND)
-        # 默认一条都不勾（用户 2026-09-29 拍板），次数取各路线自己的默认值。
+        # 默认不勾选路线；次数使用路线声明的默认值。
         self.assertEqual(c.selection, [])
         self.assertEqual(
             c.cycles["story"], route_by_name("story").default_cycles
@@ -90,7 +84,7 @@ class DesktopControllerTest(unittest.TestCase):
         c.toggle("survivor", True)
         self.assertEqual(c.selection, [])
 
-        # 单独组只能留一条 ⇒ 整组勾选只勾该组第一条可用的（现在是重复刷图）。
+        # 单独组整组勾选只选择第一条可用路线：重复刷图。
         c.select_group("单独")
         self.assertEqual(c.selection, ["repeat"])
         self.assertNotIn("survivor", c.selection)
@@ -155,8 +149,7 @@ class DesktopControllerTest(unittest.TestCase):
         self.assertEqual(c.cycles["world_boss"], default)
 
     def test_cycles_below_minimum_are_rejected(self) -> None:
-        # ⚠️ 样例不能再用主线：2026-11-29 起主线次数固定为「自动执行」，
-        # set_cycles 会直接打回默认值、不抛错。用同样可调次数的远征。
+        # 远征支持编辑次数；固定次数路线直接使用默认值。
         with self.assertRaises(ValueError):
             self.controller.set_cycles("expedition", 0)
 
@@ -229,6 +222,52 @@ class DesktopControllerTest(unittest.TestCase):
         c.select_backend("emulator")
         c.toggle("community", True)
         self.assertEqual(c.selection, ["arena", "community"])
+
+    def test_overseas_emulator_blocks_the_cn_only_community_route(self) -> None:
+        """模拟器跑外服时，社区签到不可选；残留勾选在执行计划里跳过并说明。"""
+        worker = _RecordingWorker()
+        c = DesktopController(worker=worker)
+        c.apply_preflight(SimpleNamespace(can_start=True, emulator_region="overseas"))
+        self.assertFalse(c.region_allows("community"))
+        self.assertIn("国服", c.route_note("community"))
+        c.toggle("community", True)
+        self.assertNotIn("community", c.selection)
+        c.select_group(route_by_name("community").group)
+        self.assertNotIn("community", c.selection)
+        c.toggle("arena", True)
+        self.assertIn("arena", c.selection)
+
+        # 绕过界面残留的勾选：执行计划跳过并如实说明，其余路线照常跑。
+        c.selection = ["community", "arena"]
+        c.start()
+        self.assertEqual(worker.requests[0].modes, ("arena",))
+        self.assertTrue(any("仅国服" in note for note in worker.notices))
+
+        only = DesktopController(worker=_RecordingWorker())
+        only.apply_preflight(
+            SimpleNamespace(can_start=True, emulator_region="overseas")
+        )
+        only.selection = ["community"]
+        with self.assertRaises(RuntimeError) as caught:
+            only.resolve_plan()
+        self.assertIn("外服", str(caught.exception))
+
+    def test_cn_or_unknown_region_keeps_the_community_route(self) -> None:
+        """国服与未识别区域保持原行为：社区签到照常可选。"""
+        for region in ("cn", None):
+            c = DesktopController(worker=_RecordingWorker())
+            c.apply_preflight(SimpleNamespace(can_start=True, emulator_region=region))
+            self.assertTrue(c.region_allows("community"))
+            c.toggle("community", True)
+            self.assertIn("community", c.selection)
+
+    def test_overseas_preflight_drops_selected_community(self) -> None:
+        """检测到外服后，已勾选的社区签到立即从选择里移除。"""
+        c = self.controller
+        c.toggle("community", True)
+        c.toggle("arena", True)
+        c.apply_preflight(SimpleNamespace(can_start=True, emulator_region="overseas"))
+        self.assertEqual(c.selection, ["arena"])
 
     def test_empty_selection_still_raises_instead_of_silently_doing_nothing(self) -> None:
         worker = _RecordingWorker()

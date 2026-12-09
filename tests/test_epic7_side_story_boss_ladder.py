@@ -1,13 +1,7 @@
-"""支线 BOSS 阶梯：档位推进 + 「次数用尽」终点。
+"""支线 BOSS 难度阶梯与次数耗尽回归。
 
-2026-11-01 用户补的终点：地狱级 5 次打满后，队伍准备页出现「可入场次数已全部耗尽。」
-（气泡中心画布 (1672,930)）。②③ 据点次数用尽与 ④ BOSS 地狱级打满**共用这一句**；
-顺序订正后（2026-11-12）只有 ④ 打满才收工，②③ 打满只推进下一段。
-
-本文件钉三件事：
-1. BOSS 场景页的「下一个难度」只推进 中级→上级→地狱级 两次，到地狱级后改走「重新进行」；
-2. 地狱级场景页不再误点「下一个难度」空转；
-3. 「可入场次数已全部耗尽。」出现即 ``SideStoryCleared``，且对可打态页面不误报。
+验证实际点击才推进档位、地狱级重复进行及次数耗尽判据排他性。
+普通段耗尽直接走自然终点；BOSS 与据点的退场推进另由段落回归覆盖。
 """
 
 from pathlib import Path
@@ -43,15 +37,7 @@ def ready_prep() -> np.ndarray:
 
 class BossLadderTests(unittest.TestCase):
     def test_fresh_machine_advances_tier_on_boss_scene(self):
-        """BOSS 场景页（中级打完）→ 点「下一个难度」，**点出去之后**档位 +1。
-
-        前置：这一页只在 ④ 段出现，单页用例要自己把 `_segment` 摆到 BOSS 段
-        （真实链路由哥布林据点「离开」回地图时推进）。
-
-        ⚠️ 2026-11-12 21:21：记账从 `next_action` 挪到 `action_clicked` ——
-        决策路径会被主循环空转重复调用（上一动作未验收时动作被丢掉），
-        在那里自增会让「没点」也算推过一档。
-        """
+        """BOSS 段中级结束后请求升档，实际点击后才更新档位。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -82,12 +68,7 @@ class BossLadderTests(unittest.TestCase):
         self.assertEqual("replay", action.name)
 
     def test_idle_decisions_do_not_advance_tier(self):
-        """转场等待期的空转决策**不许**推档（2026-11-12「一直打中级」的真因）。
-
-        主循环在「上一动作还没验收通过」时仍每帧调一次 `next_action`，算出来的动作
-        被整个丢掉；若在这里 `+= 1`，点完结算确认等场景页的那几秒就会把档位顶到 2，
-        之后一路「重新进行」，中级打了一遍又一遍。
-        """
+        """等待转场时反复计算决策不得累计实际推进档位。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -100,7 +81,7 @@ class BossLadderTests(unittest.TestCase):
         self.assertEqual(0, machine._boss_advances)
 
     def test_at_hell_tier_next_difficulty_is_not_clicked(self):
-        """已推满到地狱级（advances==2）：BOSS 场景页改走「重新进行」，不点「下一个难度」。"""
+        """地狱级档位序号3时走重新进行，不再选择下一难度。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._boss_advances = 3  # 已站上地狱级（档位序号 3）
@@ -112,7 +93,7 @@ class BossLadderTests(unittest.TestCase):
         # 「下一个难度」这一支必须被跳过，否则会空转（地狱级已是最高档）。
 
     def test_entry_exhausted_terminates_route(self):
-        """「可入场次数已全部耗尽。」出现 ⇒ 路线收工（SideStoryCleared）。"""
+        """默认普通段检测到次数耗尽时抛 SideStoryCleared。"""
 
         machine = build_side_story_machine(TEMPLATES)
         with pytest.raises(SideStoryCleared):

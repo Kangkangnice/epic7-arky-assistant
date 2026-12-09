@@ -1,10 +1,4 @@
-"""返工统计口径的护栏。
-
-这套口径会被拿来判「路线达标没有」，算错就会给出假结论：
-把子路线记到父路线、把公共层算成路线、把第 8 天的修复算进 7 天窗口，
-或者像 2026-11-24 第一版那样**只数标题带 fix 的提交**（社区签到只算出 2 次，
-实际修正 5 次）——每一种都会让数字失去意义。
-"""
+"""返工统计护栏：按路线归属、七日窗口及真实修正内容计数，不只看 fix 标题。"""
 
 from __future__ import annotations
 
@@ -42,7 +36,7 @@ def test_structural_commits_are_not_rework() -> None:
 
 
 def test_community_is_not_two_fixes() -> None:
-    """用户 2026-11-24 指出的反例：标题只有 2 个 fix，实际修正 5 次。"""
+    """标题只有两个 fix，但实际有五个修正提交。"""
     commits = [
         _commit("2026-10-07", "feat(epic7): 新增社区签到路线", "games/epic7/community.py"),
         _commit("2026-10-10", "fix(epic7): 滑动账本", "games/epic7/community.py"),

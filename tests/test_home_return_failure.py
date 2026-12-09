@@ -1,31 +1,4 @@
-"""「出岔子也回大厅」的契约测试。
-
-## 这件事的来龙去脉
-
-用户 2026-09-25 拍板：
-
-> 异常了也该走回大厅，**包括战斗里，直接放弃这一局**。
-
-以前异常退出是**撒手不管**的（`runner_base._close_out` 只挂在「正常跑完」和
-「资源耗尽」两条路上），理由是「跑到一半挂了，硬按 Back 可能把已承诺的战斗弄丢」。
-新流程处理这个顾虑的办法不是撒手不管，而是**显式放弃**（暂停 → 放弃战斗 →
-放弃确认），所以异常也回家更干净。
-
-## 守三件事
-
-1. **出岔子就回家，而且回家本身不吞掉错因** —— 回家之后原异常照旧往外抛，
-   结论还是「运行失败」。
-2. **你按 P 停就不许动游戏** —— `ManualStop` 不是「出岔子」，是「我要停了」，
-   这时候再操作游戏是添乱。这是全线统一口径，不能因为「异常也回家」被带偏。
-3. **白名单外的路线一个字都不变** —— 这条新行为**只对切到 v2 的路线生效**，
-   推进节奏是「先在竞技场验收，验收一条加一条」。
-
-## 为什么必须是真 Runner 级
-
-2026-09-25 那两次事故（骑士团捐赠）都发生在**状态机与主循环之间**：判据本身是对的，
-但主循环压根没用它。所以这里不测「判据存不存在」，而是真的把 `run_mode` 跑一遍，
-看它有没有真去调用「回大厅」。
-"""
+"""异常收尾与回大厅契约。普通故障在允许安全退场时尝试回大厅，并保留原异常；ManualStop 不发后续游戏输入。交易回执未明等保留现场的异常不得进入通用收尾。使用真实 run_mode 接线验证。"""
 
 import unittest
 from io import BytesIO
@@ -78,12 +51,7 @@ def _indoor_frame() -> np.ndarray:
 
 
 def _quick_menu_over_arena_frame() -> np.ndarray:
-    """快捷菜单展开在**竞技场**底页上的真帧 —— 2026-10-30 18:31 卡死 120 秒的现场。
-
-    与 ``quick_menu_over_lobby.png`` 的差别只有「底页是谁」：菜单还是那一套，
-    但底图从大厅换成了竞技场（还带着段位变更弹窗的压暗）。那块大网格
-    ``quick_menu_grid_top`` 罩住整片菜单底图，换底页就掉分 —— 正是这次事故的成因。
-    """
+    """竞技场底页上的快捷菜单真实帧；与大厅底页样本的区别是底图及段位变更压暗，菜单结构一致，大网格匹配受底图影响。"""
     image = np.asarray(
         Image.open(NAVIGATION_FIXTURES / "quick_menu_over_arena_live_20261030.png").convert(
             "RGB"
@@ -382,11 +350,7 @@ class FailureReturnHomeTests(unittest.TestCase):
         home_return.assert_not_called()
 
     def test_purchase_receipt_unclear_preserves_reconciliation_scene(self):
-        """购买回执未明 ⇒ 弹窗与当前页就是对账现场，一个动作都不许发。
-
-        2026-11-26 二次验收退回：这条异常以前落进通用 `BaseException` 分支，
-        `main.run_mode` 会走 `_try_return_home_after_failure` 把现场抹掉。
-        """
+        """购买回执未明时保留弹窗与当前对账页面，不进入通用异常回大厅，不发后续游戏输入。"""
         error = PurchaseReceiptUnclear("购买已提交一次，回执未明")
         home_return = _run_mode_with_exception(mode="arena", raised=error)
 
@@ -452,11 +416,7 @@ class FailureReturnHomeTests(unittest.TestCase):
         self.assertEqual(2, interrupted_cycles(caught.exception))
 
     def test_every_route_goes_home_after_a_failure(self):
-        """**没有例外路线**：2026-09-26 起白名单整表删除，10 条路线一律回家。
-
-        ⚠️ 这条用例以前是「白名单外不回家」，语义正好相反。留着它、把断言翻过来，
-        是为了守住「别再把分叉加回来」—— 一旦有人又写了 ``if mode in ...``，这里就红。
-        """
+        """普通异常的安全收尾不按具名路线白名单分叉；保留停止及交易回执待确认等安全例外。"""
         error = RuntimeError("页面认不出来")
         home_return = _run_mode_with_exception(mode="labyrinth_stone", raised=error)
 
@@ -538,19 +498,7 @@ class CloseoutReportingTests(unittest.TestCase):
 
 
 class RealWiringTests(unittest.TestCase):
-    """**不 mock `HomeReturn`**，让它走真代码 —— 专抓「替身永远发现不了」的接口错配。
-
-    2026-09-25 实跑抓到的两个 bug 都落在这个盲区里：
-
-    1. `HomeReturn` 里写了 `self._runtime.sleep`，而 `Runtime` **压根没有这个属性**
-       ⇒ 一实跑就 `AttributeError` 崩掉。单元测试全绿，因为测试统统把 `HomeReturn`
-       整个 mock 掉了，真代码一行没跑。
-    2. 开局就在大厅时，v2 提前返回、没问接力探针 ⇒ `_enter_mode` 的接线检查误报
-       「接线断了」。测试里没造过这个场景。
-
-    所以这一组**只 mock 窗口层**（截图/点击/返回），`Runtime` / `Epic7Navigator` /
-    `HomeReturn` 全用真的。
-    """
+    """仅替换窗口截图、点击、返回，使用真实 Runtime、Epic7Navigator、HomeReturn 验证接口接线及开局大厅接力探针。"""
 
     def test_a_real_home_return_object_can_be_built_and_called(self):
         """真对象真跑一遍：能构造、能调用、最后能落到大厅。
@@ -592,11 +540,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertEqual(1, len(asked), "到家那一步必须问过探针")
 
     def test_another_route_uses_the_same_single_flow(self):
-        """换一条路线（狗粮）走**同一套**流程，行为必须一模一样。
-
-        以前这里测的是「白名单外的路线走老流程」；老流程 2026-09-26 已删，
-        现在只剩一套实现，这条用例改守「换路线不会走出第二种行为」。
-        """
+        """换用狗粮路线时仍须满足同一普通故障收尾契约。"""
         navigator = _real_navigator(LOBBY_FRAME)
         home_return = main_module.HomeReturn(
             navigator, navigator.runtime, mode="repeat"
@@ -606,19 +550,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertEqual([], navigator.runtime.clicks)
 
     def test_home_return_v2_returns_on_second_consecutive_lobby_frame_not_the_first(self):
-        """回家必须「连续两帧稳定认出大厅」（页面名 "lobby"）才返回，
-        与导航层 ``StableObservation(required=2)`` 同一套约定 —— 不能「第一帧认出大厅就返回」。
-
-        「第一帧就返回」是之前那个孤例：会把还在动画的过渡大厅帧交出去，导航层再认不到
-        左侧入口（``lobby_shop_entry``）就 ✗。这条把「两帧」这个全局约定钉死。
-
-        喂两张**不同的**大厅帧（页面名都是 "lobby"）：断言回家返回的是**第 2 帧**，
-        绝不可能是第 1 帧。
-
-        变异验证：把 ``return_home_v2`` 的返回条件改回「第一帧认出大厅就返回」
-        （即 ``if observed == "lobby"`` 去掉 ``and is_stable``）⇒ 这条立刻红
-        （返回的是第 1 帧而不是第 2 帧）。
-        """
+        """回大厅须连续两帧稳定识别 lobby 后返回第二帧；两个不同大厅帧避免首帧过渡导致下游锚点未命中。"""
         lobby_a = LOBBY_FRAME
         lobby_b = LOBBY_FRAME.copy()
 
@@ -640,26 +572,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertIs(lobby_b, result)
 
     def test_the_tavern_is_clicked_when_the_page_says_the_menu_is_open(self):
-        """菜单开着、酒杯满分 ⇒ **必须点酒馆**，不许因为一块网格图而退回去按 ESC。
-
-        2026-10-30 18:31 实跑：竞技场那条 ✗，回家 8 轮「打开快捷菜单 → 按 ESC」
-        耗掉 120 秒，**后面 5 条路线（世界首领 / 骑士团 / 迷宫 / 圣域 / 社区）
-        一条都没跑**。日志里 8 轮长得一模一样，看不出它在等什么。
-
-        根因不是酒杯：那一帧上它 **0.9979**（满分）。是旧写法要求大网格
-        ``quick_menu_grid_top`` **也命中**，而这块网格在竞技场底页上只有
-        **0.7977**，离 0.82 的门槛差 0.0023 ⇒ 条件永远不成立 ⇒ 只剩 ESC 兜底，
-        而 ESC 只会关掉菜单、回到竞技场，于是原地打转。
-
-        夹具就是那一帧（``quick_menu_over_arena_live_20261030.png``）。
-
-        ⚠️ 先钉住前提：这一帧上大网格**确实**过不了 0.82。没有这条断言，
-        哪天底图变了、网格又能过了，这条测试就会「绿着但什么也没守」——
-        那正是本项目最忌讳的假绿。
-
-        变异验证：把 ``observed == "quick_menu"`` 换回 ``grid is not None``
-        （旧写法）⇒ 下面两条断言立刻红（点击 0 次、ESC 若干次）。
-        """
+        """竞技场底页菜单样本 quick_menu_over_arena_live_20261030.png：酒杯 0.9979、大网格 0.7977（阈值 0.82）。独立断言大网格不过阈；有效菜单身份和酒杯须允许点酒馆，而非重复 ESC。"""
         menu = QUICK_MENU_OVER_ARENA_FRAME
         self.assertIsNone(
             find_template(
@@ -703,22 +616,7 @@ class RealWiringTests(unittest.TestCase):
         )
 
     def test_esc_waits_long_enough_for_the_screen_to_turn_over(self):
-        """按完 ESC 之后必须**等够时间**再判下一帧，否则同一层会退两层。
-
-        这条守的是 2026-09-25 实跑暴露的第三件事（前两件见类 docstring）。
-        实机日志：
-
-            19:25:04 模式=导航 流程=v2 动作=按ESC 原因=兜底 次数=1/8
-            19:25:06 模式=导航 流程=v2 动作=按ESC 原因=兜底 次数=2/8
-
-        只隔 2 秒就按了第二下 —— **同一层退了两层**，白烧两次返回预算
-        （上限 8 次）。老流程等 15 秒（``navigation._BACK_RETRY_SECONDS``），
-        慢但不会重复按；v2 原先只等 1 秒，快但会重复按。
-        用户 2026-09-25 拍板取折中 **3~5 秒**。
-
-        ⚠️ 断言的是**区间**不是某个具体数字：以后在 3~5 秒内微调不该打红，
-        但退回 1 秒（也就是重犯这个错）必须红。
-        """
+        """ESC 后须等待转场，防止同一层退两层。真实两次输入间隔 2 秒不足，等待范围独立断言 3~5 秒，拒绝 1 秒。"""
         waited: list[float] = []
         navigator = _real_navigator(INDOOR_FRAME, sleeps=waited)
         home_return = main_module.HomeReturn(
@@ -743,28 +641,7 @@ class RealWiringTests(unittest.TestCase):
             self.assertLessEqual(seconds, 5.0, f"等得太久（比老流程还慢）：{seconds}")
 
     def test_repeated_esc_on_a_page_that_does_not_move_is_stopped(self):
-        """**按了 ESC、但页面纹丝不动 ⇒ 不许一直按下去。**
-
-        这条是整个 2026-09-25 加固的**核心**，专门抓「验收被拿掉」的退化。
-
-        夹具就是一个「按 ESC 不管用」的页面：``INDOOR_FRAME``（迷宫房间，
-        右上角有 ``‖``，走的是「局内按 ESC」那条分支），而截图器**永远回放同一帧**
-        ⇒ 页面身份永远是同一个 ⇒ 每一次按 ESC 都被判「无效」。
-
-        期望行为：**连按两次无效就止损报错**，而不是把 8 次预算全烧光。
-
-        | 版本 | 按 ESC 次数 | 结果 |
-        | --- | --- | --- |
-        | 加固前（按完不验收） | **8 次**（撞上限） | 8 次全白按，最后才报错 |
-        | 加固后（验收 + 止损） | **2 次** | 第 2 次就认定「ESC 在这儿不管用」 |
-
-        ⚠️ 断言上界用的是 **3**（不是 2）：给实现留一点余地（比如以后想在两次之间
-        插一次别的尝试），但**必须显著小于 8** —— 只要退回「按完不验收」，
-        次数立刻回到 8，这条就红。
-
-        变异验证：把 ``press_esc`` 里的 ``_wait_for_change`` 判定删掉、
-        改成无条件 ``return back_count`` ⇒ 立刻红（实测 8 != 期望）。
-        """
+        """INDOOR_FRAME 恒定回放模拟 ESC 无效；连续两次无效应止损，断言最多 3 次，显著小于总预算 8 次。"""
         navigator = _real_navigator(INDOOR_FRAME)
         home_return = main_module.HomeReturn(
             navigator, navigator.runtime, mode="arena"
@@ -785,13 +662,7 @@ class RealWiringTests(unittest.TestCase):
         )
 
     def test_a_click_that_does_not_move_the_page_is_reported(self):
-        """点了东西但页面没动 ⇒ 日志里必须留下「点击验收=无效」。
-
-        与上一条互补：上一条数**次数**（防重复按），这条查**痕迹**（防静默）。
-        没有这一行日志，事后翻记录分不清「点生效了」和「点了没用」——
-        2026-09-25 那次翻车之所以难查，就是因为日志里只有「动作=点酒馆」，
-        没有「点完到底怎么样了」。
-        """
+        """点击后页面无变化须记录固定字段「点击验收=无效」，与点击次数护栏共同覆盖动作验收。"""
         logs: list[str] = []
         navigator = _real_navigator(INDOOR_FRAME, logs=logs)
         home_return = main_module.HomeReturn(

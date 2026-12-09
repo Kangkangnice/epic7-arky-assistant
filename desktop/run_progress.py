@@ -185,7 +185,7 @@ class RunProgress:
                 # 已发出不可逆输入但没拿到回执 / 收尾未稳定：待确认优先于完成与早停。
                 status = AWAITING_CONFIRMATION
             elif mark == "✓":
-                # 新版自然终点写纯 ✓；旧汇总的「✓(无剩余内容)」按同一档读入。
+                # 纯 ✓ 为成功；兼容既有汇总的 ✓(无剩余内容)，映射为资源耗尽。
                 status = {
                     "": SUCCESS,
                     "(无剩余内容)": RESOURCE_EXHAUSTED,
@@ -193,7 +193,7 @@ class RunProgress:
             elif mark == "✗":
                 status = FAILURE
             elif detail.startswith(("(未完成)", "(无剩余内容)", "(资源耗尽)")):
-                # 新格式右边可能还带限制原因：[挑战券不足]；旧格式是纯括号。
+                # 资源限制状态允许附加方括号原因。
                 status = RESOURCE_EXHAUSTED
             else:
                 status = STOPPED if detail == "(已停止)" else SKIPPED
@@ -248,13 +248,12 @@ class RunProgress:
 # ``daily_tasks.result_lines()`` 打出来的是「名称 · 状态 · 轮次 · 用时 · 原因」这种
 # 给人看的短句。结果卡要把一条路线排成一行，就得把这几段拆开。
 #
-# ⚠️ 状态词在这里**再写一遍**，没有 import ``games.epic7.daily_tasks`` —— 那会把整条
-# 运行链路拖进界面进程。词表对不上时 ``parse_result_line`` 返回 None，界面回落成
-# 整段文本，一个字都不丢（宁可退回老样子，也不静默吞掉一行）。
+# 独立维护解析词表，避免桌面进程导入任务执行链路。
+# 未知状态返回 None，由界面保留原始文本。
 RESULT_STATUS_WORDS = frozenset(
     {"完成", "未完成", "失败", "已停止", "未执行", "待确认", "无剩余内容", "当前环境不支持"}
 )
-# 旧版结果行 / 旧存档里的状态词映射到当前显示（2026-12-05 统一用词）。
+# 兼容仍可能从既有运行产物读到的结果状态词。
 _LEGACY_STATUS_WORDS = {"无剩余内容": "未完成", "当前环境不支持": "未执行"}
 _REASON_WORDS = frozenset({"失败", "已停止", "未执行", "未完成", "待确认"})
 _NOT_SUPPORTED_NOTE = "当前运行环境不提供此路线"
@@ -315,7 +314,7 @@ def parse_result_details(
 ) -> tuple[tuple[ResultLine, ...], str, tuple[str, ...]]:
     """把多行明细拆成（逐条结果, 总账行, 其余说明）。
 
-    其余说明目前包含账号两行、中止原因与收尾巡检那句 —— 界面只用得上中止原因。
+    其余说明保留账号、中止原因、巡检等非明细文本。
     """
     rows: list[ResultLine] = []
     extra: list[str] = []
@@ -342,9 +341,9 @@ def elapsed_of(headline: str) -> str:
 def extract_run_result(
     lines: Iterable[str],
 ) -> tuple[str | None, tuple[str, ...]]:
-    """从最近日志里取**最后一次**整轮结算：一行老摘要 + 逐条明细。
+    """从最近日志提取最后一次整轮结算：汇总与逐条明细。
 
-    只认 ``main._run_daily`` 打印的这两组前缀。以最后一行「每日任务汇总」为界，
+    只识别 ``main._print_run_report`` 输出的两组前缀。以最后一行「每日任务汇总」为界，
     往后的明细才算数 —— 免得把上一次运行残留的行混进结果卡。
     认不出来返回 ``(None, ())``，界面回落成不显示，不会误操作。
     """

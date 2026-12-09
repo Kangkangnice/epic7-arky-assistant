@@ -40,26 +40,9 @@ _RESIZE_CHECK_DELAY = 0.1
 # 最小化还原用的两个 ShowWindow 档位（照 core/window.py 的口径）。
 _SW_SHOWNOACTIVATE = 0x0004
 _SW_RESTORE = 0x0009
-# 后台抓帧的重试次数与间隔（见 ``capture``：偶发失败，重试一次基本就好）。
-#
-# 原为 3 次 × 0.2 秒（最坏 0.4 秒）。2026-11-01 移植主线时实测不够：
-# 「大厅 → 主线入口」这种**带加载的转场**里，客户端有约 0.6~0.8 秒拿不到可 BitBlt
-# 的画面，两轮实跑一共失手 3 次，其中一次连试 3 次全败 ⇒ 整轮以
-# 「PC 后台截图失败」中止（不是认不出页面，纯粹是抓不到帧）。
-# 改成 6 次 × 0.3 秒 = 1.8 秒上限：仍是有界的，且只在**真的抓不到**时才等这么久。
-#
-# 2026-11-02 又加到 10 次（= 3.0 秒）：点「进入骑士团」后，骑士团主页加载期间
-# 连续 6 次抓到的都是黑帧（``capture`` 对 std<1.0 返回 None）⇒ 世界首领战直接
-# 以「PC 后台截图失败」中止。加载类转场比页面切换更久，预算必须留够。
-#
-# ⚠️ 2026-11-08 第三次撞上，这次是**线路重连**：竞技场跑到第 6 轮时网络断开，
-# 游戏整块黑屏重连，10 次 × 0.3 秒 = 3.0 秒在**两秒多**里就打光了
-# （``epic7_arena.log`` 00:38:55~00:38:58 十连败），随后的「回首页」也跟着失败。
-# 光加**次数**治不了这一类：黑屏的时长是「重连要多久」，不是「抖一下」。
-# 所以从这一版起改为**指数退避**：
-#   首次仍只等 0.3 秒（偶发一次重绘失败的代价不变）
-#   之后每跳 ×1.5，封顶 2.5 秒 ⇒ 总预算约 **13.7 秒**，够覆盖一次线路重连
-# 仍然是有界的，试满照旧抛错（fail-closed 性质不变）。
+# 后台抓帧采用有界指数退避：10 次尝试，间隔从 0.3 秒起，每次乘 1.5、封顶 2.5 秒。
+# 九次等待合计约 13.7 秒（不含抓帧耗时）；覆盖短时重绘、加载及重连黑帧。
+# 无有效帧不得继续识别或输入，尝试耗尽时抛错；不因抓帧失败抢占前台。
 CAPTURE_ATTEMPTS = 10
 CAPTURE_RETRY_DELAY = 0.3
 # 退避倍率与单跳上限：只在这两个数上做文章，不要再去加 ``CAPTURE_ATTEMPTS``。
@@ -71,22 +54,10 @@ CAPTURE_MAX_DELAY = 2.5
 TRANSITION_WINDOW_SECONDS = 12.0
 # 置前同样有界重试（见 ``activate``）。
 ACTIVATE_ATTEMPTS = 3
-# ---- 输入通道 ---------------------------------------------------------------
-#
-# ``foreground``：SetForegroundWindow + SendInput —— 一直以来的做法，**必须抢前台**。
-# ``background``：SetCursorPos + WM_ACTIVATE + PostMessage —— 不抢前台。
-#
-# ⚠️ 只发消息一定不生效：本客户端是 GLFW（导入表里有 GetCursorPos / SetCursorPos /
-# RegisterRawInputDevices / GetRawInputData），它的 UI 每帧读的是**真实光标位置**，
-# 不是消息参数。所以必须先把系统光标挪过去（SetCursorPos 不需要前台），
-# 再投递消息 —— 两者缺一都表现为「点了没反应」。
-#
-# ⚠️ 键盘没有后台方案（游戏走 GetAsyncKeyState / Raw Input），``back()`` 在后台通道下
-# 会自动改走前台并记一行日志，不做静默降级。
-#
-# ⚠️ **滑动也没有后台方案**（2026-11-08 实跑定案）：鼠标走 Raw Input，而 Raw Input
-# 只喂前台窗口 ⇒ 后台拖拽 / 后台滚轮全过不去。``swipe()`` 在任何通道下都抢前台，
-# 理由与实测对照写在那个方法的 docstring 里。点击不受影响，仍可留在后台。
+# 输入通道：foreground 使用 SetForegroundWindow + SendInput；background 使用
+# SetCursorPos + WM_ACTIVATE + PostMessage。GLFW 读取真实系统光标，因此后台点击
+# 同时需要定位系统光标和投递消息。键盘、拖拽、滚轮使用前台系统输入，见各自方法；
+# 后台通道不等于所有动作均不占用前台。
 PC_INPUT_FOREGROUND = "foreground"
 PC_INPUT_BACKGROUND = "background"
 PC_INPUT_MODES = (PC_INPUT_FOREGROUND, PC_INPUT_BACKGROUND)
@@ -205,10 +176,7 @@ class Epic7PcWindow:
         self._user32.MonitorFromWindow.restype = wintypes.HANDLE
         self._user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
         self._user32.GetMonitorInfoW.restype = wintypes.BOOL
-        # 默认后台（2026-11-09 用户拍板）：后台点击已多次实跑正常 —— 2026-11-08 起
-        # 每日任务全程走 background，进商店 / 骑士团 / 成就页的点击全部生效。
-        # 用户要求默认打开、不必每次手动切。拖拽与 ESC 仍按各自规则改走前台
-        # （见 ``swipe`` / ``back``），这条默认值不影响它们。
+        # 默认后台点击；拖拽与 ESC 仍按各自的前台输入约束执行。
         self._input_mode: str = PC_INPUT_BACKGROUND
         # 后台动作结束后光标停在哪个屏幕坐标；None = 还没发过后台动作。
         # 用来判断「用户是不是动过鼠标」，见 _background_cursor_begin()。
@@ -336,9 +304,7 @@ class Epic7PcWindow:
         )
 
     def activate(self):
-        # ⚠️ ``SetForegroundWindow`` 也会**偶发**失败（2026-11-01 助手实跑时遇到过一次
-        # 「游戏窗口=未知 前置=失败」）：Windows 不让一个不是前台的进程随便抢前台。
-        # 与截图同理 —— 有界重试几轮，试满才报。
+        # Windows 前台授权可能失败；有界重试耗尽才报错。
         hwnd = self._find_window()
         self._ensure_windowed(hwnd)
         if self._user32.GetForegroundWindow() == hwnd:
@@ -360,35 +326,22 @@ class Epic7PcWindow:
         raise RuntimeError("PC 游戏窗口未能置前，已拒绝截图或输入")
 
     def _nudge_foreground_permission(self) -> None:
-        """发一次「空 ALT」骗过 Windows 的前台限制。
+        """发送一次单独 ALT 按下和抬起，尝试取得 Windows 前台授权。
 
-        ``SetForegroundWindow`` 只在「调用进程是前台 / 刚收到用户输入」时才允许抢前台。
-        自动化进程两条都不满足，所以只要用户把窗口切走（比如去看助手界面），
-        置前就会连续失败 —— 2026-11-03 早上一小时内撞了 3 次，整套实跑直接退出。
-
-        发一个**只有按下与抬起、不带任何其它键**的 ALT，会让系统把本进程当成
-        「刚收到用户输入」，随后的 ``SetForegroundWindow`` 就能成功。
-        这是 Win32 自动化的常规做法，不改变任何业务语义，也不留按键副作用
-        （ALT 单独按下抬起不会触发菜单或快捷键）。
+        后续仍须验证 SetForegroundWindow 的结果；不把授权尝试当成成功。
         """
         try:
             self._user32.keybd_event(0x12, 0, 0, 0)  # ALT down
             self._user32.keybd_event(0x12, 0, 2, 0)  # ALT up
         except Exception:
-            # 骗不到就算了，后面 SetForegroundWindow 照旧尝试；失败仍然按老路报错。
+            # 授权辅助失败时仍由后续置前及校验决定结果。
             pass
 
     def _restore_if_minimized(self, hwnd) -> None:
-        """最小化就还原。**这是唯一真正取不到画面的情况**。
+        """发现最小化时有界还原；先不抢焦点，必要时再 SW_RESTORE。
 
-        遮挡不影响抓帧（2026-11-08 实测：拿一块纯色窗口把游戏整个盖住，
-        BitBlt 仍返回完整的大厅画面，std 62.2 与未遮挡时的 63.7 几乎一致）——
-        因为 BitBlt 要的是窗口自己那份绘制内容，不是拍屏幕。
-        但最小化时客户区直接变成 0×0，那份画布被系统收走了，除了还原没有别的解法。
-
-        与 ``core/window.py::WindowManager._restore_if_minimized`` 同口径：
-        先 ``SW_SHOWNOACTIVATE``（还原但不抢焦点，用户正在干别的就别打断他），
-        不生效才 ``SW_RESTORE``。有界，试满照旧抛错。
+        遮挡不等于无画面：BitBlt 遮挡/未遮挡实测 std 62.2/63.7。
+        最小化可能失去有效客户区；其他抓帧失败仍由 capture 处理。
         """
         if not self._user32.IsIconic(hwnd):
             return
@@ -531,13 +484,7 @@ class Epic7PcWindow:
         return canvas
 
     def capture(self) -> np.ndarray:
-        # ⚠️ 后台抓帧会**偶发**失败（2026-11-01 实测：40 拍里失败 2 次，
-        # 而且当时游戏既没最小化、甚至就在前台）。原因不是前台，是客户端正在重绘时
-        # 那一帧拿不到内容。它不是「游戏关了」，一次重试基本就能拿到。
-        #
-        # 所以这里**有界重试**，而不是把第一次失败直接抛给上层 —— 上层会当成致命错误，
-        # 整条路线就此中断（实测竞技场就是死在这一下）。试满仍然失败才照旧抛错，
-        # 该 fail-closed 的性质一点没变。
+        # 重绘、加载或接口异常可使本帧无效；有界重试，耗尽后安全停止。
         self._check_capture_stop()
         hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
@@ -582,8 +529,7 @@ class Epic7PcWindow:
                         f"原因={reason} 动作=稍后重试 等待={delay:.2f}秒"
                     )
                 self._wait_capture_retry(delay)
-                # 指数退避：第一次仍然只等 0.3 秒（偶发重绘失败照旧一等到位），
-                # 后面每跳拉长，用于扛住「重连黑屏十几秒」这一类（见上方常量注释）。
+                # 指数退避降低长时间无有效帧时的重复取图频率。
                 delay = min(delay * CAPTURE_BACKOFF_FACTOR, CAPTURE_MAX_DELAY)
         raise RuntimeError(
             "PC 后台截图失败：连续取不到画面，为避免抢占前台已安全停止。"
@@ -615,36 +561,12 @@ class Epic7PcWindow:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        """用 SendInput 拖拽一次（画布坐标 → 客户区 → 桌面绝对坐标）。
+        """使用 SendInput 执行前台拖拽；画布坐标转换为客户区及桌面坐标。
 
-        ⚠️ **滑动没有后台方案**，``background`` 通道下也必须抢前台
-        （2026-11-08 实跑定案，别再试后台拖拽 / 后台滚轮）：
-
-        本客户端导入表里有 ``RegisterRawInputDevices`` / ``GetRawInputData`` ——
-        鼠标是走 **Raw Input** 读的，而 Raw Input 只喂**前台**窗口。
-        所以「按住 + 连续移动」这套轨迹，发窗口消息（``PostMessage``）过不去、
-        发滚轮（``WM_MOUSEWHEEL``）同样过不去：它们都要经过系统那条
-        只对前台开放的输入通道。
-
-        实测对照（同一天、同一客户端、同一条路线）：
-        - 21:08 后台拖拽：消息全部发出去了，列表**一个像素没动**。
-          诊断图 ``scroll_source.png`` 与 ``scroll_peak.png`` 的商品行完全相同，
-          那 25.8 的「画面差」全是商人对话气泡弹出又消失；
-        - 13:31 前台真鼠标拖拽：连续 5 次全部滚动成功，画面差 30~33，
-          刷书签一路跑到 96/100。
-
-        **参考项目的做法也抄过了、同样无效**（2026-11-08 23:05 实测）：
-        `similar_auto_project/_reference/zzz-od/.../pc_controller_base.py` 的
-        ``_background_drag`` 与我们的实现只有两处差异 —— ``WM_LBUTTONDOWN/UP`` 的
-        lParam 传 0、拖动过程**不发** ``WM_MOUSEMOVE``（只靠 ``SetCursorPos``）。
-        照抄这两点后重测：商品栏差 **0.319**，仍然没动。
-        差别在客户端：绝区零的 UI 读真实光标，epic7 走 Raw Input。
-        参考项目的滚轮 ``win_scroll`` 本身也是 ``pyautogui.scroll``（前台），
-        它的后台能力只有「点击 + 拖拽」，没有可借的后台滚动方案。
-
-        点击能留在后台，是因为点击只要「一个真实位置 + 一对按下/抬起消息」；
-        拖拽还多一个「按住不放」的**系统全局状态**，消息伪造不了。
-        所以这里不再按通道分支 —— 一律走前台，**滑完立刻把前台还回去**。
+        客户端的 Raw Input 不接受仅投递窗口消息的拖拽。
+        对照标定：后台拖拽商品行未移位，替代消息方案的区域差 0.319；
+        前台连续五次有效滚动，区域差 30~33。
+        任何输入通道均须前台执行拖拽，结束后尝试还原原前台。
         """
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
@@ -668,10 +590,7 @@ class Epic7PcWindow:
             self._send_swipe(points[0], points[1], duration_ms)
             succeeded = True
         finally:
-            # 滑动会把游戏窗口顶到最前。**滑完立刻把用户原来的窗口还回去**。
-            # 点击不还原（2026-11-01 用户拍板，避免窗口来回闪）；滑动不一样：
-            # 刷书签一轮滑 2 次、300 轮就是 600 次，不还原等于整轮都把屏幕占住。
-            # 还原之后每次占用前台的时长 ≈ 滑动本身（0.5 秒 + 一次切换）。
+            # 滑动结束后尝试还原原前台，减少连续手势占用用户窗口。
             restored = self._restore_foreground(previous_foreground, hwnd)
             self._emit(
                 f"模式=PC输入 类型=滑动 原前台={previous_foreground} "
@@ -683,15 +602,9 @@ class Epic7PcWindow:
             )
 
     def wheel(self, point: tuple[int, int], notches: int) -> None:
-        """在画布坐标 ``point`` 处滚动鼠标滚轮（``notches`` > 0 向上、< 0 向下）。
+        """在画布位置发送滚轮：正值向上，负值向下；使用前台系统输入。
 
-        ## 为什么需要它
-
-        2026-11-09 实测：Episode 的篇章时间轴**拖拽完全无效**（在卡片上、两排之间的
-        空隙、时间轴线上各试过一次，画面差只有 2.4~3.9），只有滚轮能横向滚动
-        （每格约 15 px）。滚轮走系统输入通道，因此和 ``swipe`` 同一条限制：**必须前台**。
-
-        ⚠️ 别拿 ``swipe`` 去凑 —— 那条路子对这个列表无效，理由与实测见 ``swipe`` 的 docstring。
+        篇章时间轴的滚轮标定每格约 15px，拖拽无有效位移（画面差 2.4~3.9）。
         """
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = self.activate()
@@ -762,12 +675,7 @@ class Epic7PcWindow:
         if self._input_mode == PC_INPUT_BACKGROUND:
             self._background_click(point)
             return
-        # ⚠️ **点完不把焦点还回去**（2026-11-01 用户拍板）：原来每次点击都要
-        # 「前置 → 注入 → 还原原来的窗口」，窗口来回切换会**一闪一闪**，很烦。
-        # 助手被游戏盖住不影响任何事（日志照常落盘），所以就让游戏一直待在最前。
-        #
-        # 注意：这与「截图不前置」是两件事 —— 抓帧走 BitBlt，不需要窗口在最前；
-        # 只有 SendInput 需要，所以只有点击/按键这两个入口才置前。
+        # 前台点击不主动还原原窗口；抓帧本身不要求置前。
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False
@@ -810,17 +718,9 @@ class Epic7PcWindow:
         return False
 
     def _background_cursor_begin(self) -> tuple[int, int] | None:
-        """决定本次后台动作结束后要不要把光标还回去。
+        """后台点击前保存需要还原的用户光标位置。
 
-        本客户端是 GLFW，UI 每帧读**真实系统光标**（GetCursorPos），后台点击
-        必须 SetCursorPos 到目标点 —— 参考项目 ``_background_click`` 也是这么做的。
-        但参考项目**不还原**光标：绝区零锁鼠标、系统光标本来不可见；第七史诗
-        PC 客户端能看见光标，原先「移过去 + 移回来」两次瞬移在密集点击时就
-        成了用户反馈的「鼠标一直在抖」。
-
-        折中：只有**用户动过鼠标**时才还原到他的新位置；若光标还停在我们
-        上次放的地方，就只从上一个目标点移到下一个目标点（一次瞬移），
-        不来回跳。用户任何时候动一下鼠标，下一次动作后会立刻把光标还给他。
+        仅在当前光标与上次助手锚点不同时保存，避免密集点击来回跳动。
         """
         current = wintypes.POINT()
         self._user32.GetCursorPos(ctypes.byref(current))

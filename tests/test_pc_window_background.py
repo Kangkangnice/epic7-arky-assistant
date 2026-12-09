@@ -50,12 +50,7 @@ class InputModeSwitchTests(unittest.TestCase):
         self.assertTrue(any("通道=background" in line for line in messages))
 
     def test_minimized_window_is_restored_before_touching_it(self):
-        """最小化是**唯一**真正取不到画面的情况：客户区变成 0×0，必须先还原。
-
-        （遮挡不影响 —— 2026-11-08 实测把游戏整个盖住，BitBlt 仍返回完整画面。）
-        照 ``core/window.py`` 的口径：先 ``SW_SHOWNOACTIVATE``（还原但不抢焦点），
-        不生效才 ``SW_RESTORE``。
-        """
+        """最小化导致客户区 0×0 时需还原；先 SW_SHOWNOACTIVATE，失败再 SW_RESTORE。遮挡不是最小化，真实全遮挡样本仍可 BitBlt 抓帧。"""
         messages: list[str] = []
         self.game.set_event_sink(messages.append)
         self.game._user32 = MagicMock()
@@ -135,17 +130,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             self.game._background_click((900, LEGACY_TOP - 1))
 
     def test_swipe_goes_foreground_even_in_background_mode(self):
-        """滑动**没有**后台方案：Raw Input 只喂前台窗口。
-
-        2026-11-08 实跑对照（同一客户端、同一条刷书签路线）：
-        - 21:08 后台拖拽：消息全发出去了，列表一个像素没动
-          （诊断图 ``scroll_source`` 与 ``scroll_peak`` 的商品行完全相同，
-          那 25.8 的「画面差」全是商人对话气泡弹出又消失）；
-        - 13:31 前台真鼠标拖拽：连续 5 次全部滚动成功，画面差 30~33。
-
-        所以后台通道下也必须激活窗口走 SendInput，**不许再发 PostMessage 轨迹**。
-        这条反向护栏钉的就是「别再退回后台拖拽」。
-        """
+        """PC 拖拽须激活窗口走 SendInput，不以 PostMessage 轨迹替代。后台实测商品行不动，画面差 25.8 来自气泡；前台连续 5 次滚动成功，画面差 30~33。"""
         self.game.set_input_mode(PC_INPUT_BACKGROUND)
         with (
             patch.object(self.game, "_find_window", return_value=123),
@@ -244,12 +229,7 @@ class InputModeConstantsTests(unittest.TestCase):
 
 
 class InputModeWiringTests(unittest.TestCase):
-    """CLI ⇄ 环境变量 ⇄ 窗口 的接线。
-
-    回归点：``main()`` 曾经无条件把 ``--pc-input-mode`` 的**默认值** foreground
-    写进环境变量，导致桌面界面选的 background 在子进程里被悄悄抹掉
-    （界面显示「不占用前台」，实际照旧抢前台）。
-    """
+    """CLI、环境变量与 PC 窗口输入模式接线：未显式指定 CLI 时不得覆盖桌面进程传入的 background。"""
 
     def test_cli_without_flag_does_not_claim_a_mode(self):
         self.assertIsNone(main_module.parse_args([]).pc_input_mode)
@@ -298,11 +278,7 @@ class InputModeWiringTests(unittest.TestCase):
         fake_window.set_input_mode.assert_called_once_with(PC_INPUT_BACKGROUND)
 
     def test_build_runtime_defaults_to_background_when_env_missing(self):
-        """环境变量没设时必须落到后台。
-
-        回归点：``main.py`` 里原先写死 ``PC_INPUT_FOREGROUND`` 兜底 —— 只改窗口层
-        的类默认值会被它顶掉，这条钉子盯的就是那层兜底。
-        """
+        """CLI 与环境变量均未指定时默认 background；窗口层和入口兜底一致。"""
         fake_window = MagicMock()
         with (
             patch.dict(os.environ, {}, clear=False),

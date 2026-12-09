@@ -375,7 +375,7 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
         monkeypatch, tmp_path, "sanctuary", stages, backend=backend
     )
     assert result.completed_cycles == 1
-    assert result.note and "三行产出与照料均已处理" in result.note
+    assert result.note and "精灵之森未识别到可领产出；照料未见可用态" in result.note
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "进入圣域", "open-forest", "claim-row", "dismiss-claim",

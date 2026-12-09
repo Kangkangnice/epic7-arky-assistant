@@ -1,46 +1,15 @@
 # -*- coding: utf-8 -*-
-"""宠物领养的视觉证据（2026-11-15 模拟器实机帧采集）。
+"""宠物领养视觉证据：免费标记、覆盖层、用品及购买确认。
 
-## 判据为什么这么设计
+免费按钮文字与额度提示须同时成立；券图标两态共有，不独立证明额度耗尽。
+仅双免费证据明确缺失且券图标命中时关闭；未知或冲突不授权领养。
+券图标本页1.0000、117张其他帧最高0.1572，仅为身份参考。
+半透明领养覆盖层下小屋标题仍0.9996，覆盖层须优先；商店与小屋标题交叉0.6472。
 
-用户口述里最要紧的一条：**领养弹窗里只点带「免费」字样的那颗按钮**。
-没有免费标记的领养会消耗宠物领养券，属于不可逆花费。所以这一页不能用
-「左边第一颗按钮」这种位置判据，也不能靠「没找到免费」反推「已经领完」。
-
-因此领养弹窗的两态各有**独立的正向证据**：
-
-* 今日免费额度已用完 —— 左按钮上出现紫色券图标（``paid_ticket_icon``）。
-  实测本页 1.0000，全库 117 张其它帧最高 0.1572，是干净的排他判据。
-* 今日可免费领养 —— 免费态已于 2026-11-16 采到并接线：金色「免费」二字
-  （``free_adopt_text``）+「N/N可免费领养！」提示条（``free_adopt_hint``）。
-  两态都不认得时安全停止并留证，不点任何按钮，见路线模块与 TODO 登记。
-
-两态都不认得 = 陌生页，绝不猜测。这是「判据唯一 + 陌生页可恢复」的落地。
-
-## 页面判定顺序
-
-领养弹窗是半透明遮罩，实测底下宠物小屋的 ``house_title`` 在弹窗帧上仍有
-0.9996。所以弹窗必须排在宠物小屋之前判，否则会对着被盖住的小屋按钮点。
-
-``shop_title`` 与 ``house_title`` 是四个形近的中文字，互相只有 0.6472，
-阈值 0.80 两侧余量 0.20 / 0.15，不靠顺序也能分开。
-
-## 模板不含会变内容
-
-* 左上标题只裁四个字，避开模拟器绿色 FPS 数字与返回箭头。
-* 快捷菜单入口只裁小房子图标本体，避开会出现的红点角标。
-* 冷却文字只取两种文案共有的「后可购买」四字（2026-11-19 定稿）：游戏日刷新
-  显示「N小时后可购买」、周额度用尽显示「N天后可购买」，前缀会变且长度不同，
-  所以模板只裁不变的尾部，避开会变的小时数 / 天数，用宽区域滑窗吸收文字平移。
-  一张模板同时覆盖两态：实测新帧「3天后」三行 1.0000/0.9474/0.9962、
-  老帧「1小时后」三行 0.9622/0.9190/0.9625，亮态帧 0 命中（排他）。
-* 券图标只裁图标，不裁按钮里的数量与右上角会变的券余额。
-
-## 商店三行
-
-滑到底后三行宠物用品依次为：一般饲料（一周 3 次）、宠物玩具（一周 1 次）、
-宠物玩具（一周 1 次）。三行「小时后可购买」用 ``find_all_templates`` 逐行检出，
-实测分数 1.000 / 0.995 / 0.956。三行全灰 = 本周买不了，正常收工。
+标题、入口图标和券图标排除 FPS、角标与可变数量。
+冷却统一裁「后可购买」，不含可变小时/天数；宽区域吸收文字平移。
+三行天冷却标定1.0000/0.9474/0.9962，小时0.9622/0.9190/0.9625，亮态0命中。
+底部用品为一般饲料一行、玩具两行；逐行证据及授权由路线复核。
 """
 from __future__ import annotations
 
@@ -56,6 +25,7 @@ from auto_game_unified.core.matcher import (
     scan_repeated_templates,
 )
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.shared_text import scan_repeated_by_literal
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -77,45 +47,26 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "paid_ticket_icon": (545, 910, 110, 110),
     # 领养弹窗底部「点击关闭」。
     "adopt_modal_close": (850, 1040, 300, 80),
-    # 免费态（2026-11-16 采到，额度刷新当天）：左按钮上的**金色「免费」二字**，
-    # 以及按钮上方「N/N可免费领养！」的提示条 —— 模板只裁「可免费领养！」，
-    # 不含会变的数字。⚠️ 券图标两态都有（付费态是券 + 数字，免费态是券 + 免费），
-    # **不能拿它判"今日已领完"**：2026-11-15 版就是这么误判的，白丢一天免费领养。
+    # 免费文字与额度提示为独立证据；券图标两态都有，不单独判断耗尽。
     "free_adopt_text": (580, 920, 320, 100),
     "free_adopt_hint": (650, 850, 260, 80),
     # 领养结果弹窗顶部紫色横幅「领养结果」。
     "adopt_result_title": (820, 160, 280, 90),
     # 商店左上「宠物商店」四字。
     "shop_title": (60, 45, 240, 100),
-    # 滑到底的证据：第一行「宠物用品 / 一般饲料」固定文字。
-    # ⚠️ 区域必须**罩住整个商品列表**，不能只罩第一次采集时的那一行位置：
-    # 第二轮连跑时列表已停在上次的位置、再进商店滚动位置略有不同，
-    # 实测窄区域把 1.0000 掉到 0.2797，状态机误判「还没滑到底」又滑 3 次，
-    # 越滑越偏直到状态超时（2026-11-15 实跑复现）。宽区域实测：
-    # 正常底部 1.0000 / 滚动位置偏移帧 0.9878 / 未滑帧 0.4242 ⇒ 0.80 门槛
-    # 两侧余量 0.19 与 0.38，仍然能证伪。
+    # 底部用品区域须覆盖滚动位置变化；窄框偏移帧0.2797，宽框底部/偏移/未滑
+    # 标定1.0000/0.9878/0.4242（阈0.80）。
     "shop_supplies_section": (950, 200, 400, 900),
     # 灰态冷却文字；三行共用一个宽区域逐行检出。模板只裁两态共有的「后可购买」
     # （日刷新「N小时后」/ 周用尽「N天后」前缀不同，见模块 docstring）。
     # 同理放宽到整列，避免滚动位置变化后漏检某几行。
     "shop_cooldown": (720, 200, 320, 920),
-    # 三件用品的**商品名**（2026-11-16 采到的亮态帧）：「一般饲料」1 行、
-    # 「宠物玩具」2 行。为什么用名字定位而不是「购买」两个字：领养券那两行也有
-    # 「购买」，只有商品名能把"用品行"与"券行"分开，避免误点 500 天空石的礼包。
-    # 区域罩整列（高 620）而不是只罩某一行：滚动落点差几十像素是常态。
+    # 商品名定位用品行，避开也有购买按钮的领养券行；搜索区域覆盖滚动变化。
     "supply_food_name": (1020, 500, 210, 620),
     "supply_toy_name": (1020, 500, 210, 620),
-    # 购买确认框（2026-11-17 实跑诊断帧采集）。
-    # ⚠️ 2026-11-16 曾**借用企鹅购买**的「数量」弹窗模板，实跑时标题只有
-    # 0.2736、购买按钮 0.0000 ⇒ 认不出弹窗、卡到超时（退出码 1）。两个弹窗
-    # 长得像但不是同一个：宠物商店是「购买商品 / 确定要购买该商品吗？」。
-    # 已从真机诊断帧重裁，本页 1.0000 / 商店底部 ≤0.25。
-    # 2026-11-23 弹窗改版：标题上移到 y=242、问句到 y=337（旧版 y=287/392），
-    # 绿色「购买」从 y=801 下移到 y=921。三条搜索带都要同时罩住新旧两版：
-    # 旧窗口标题/问句区域从 y=220/340 起，会把新版那一行截掉上半截；
-    # 购买按钮旧窗口只到 y=840，新版按钮落在框外 ⇒ 点了却认不出，卡到超时。
-    # 全库 479 帧复扫：放宽后的「购买」过阈 12 张，全是各路线**共用同一颗按钮**
-    # 的购买确认弹窗 ⇒ 排他交给下面的 ``shop_title``（宠物商店底页独有）。
+    # 购买确认须使用本路线正文；与企鹅数量弹窗外观不同。
+# 两种布局标题y242/287、问句337/392、购买按钮921/801，搜索区域同时覆盖。
+# 479帧扫描中共12张购买按钮过阈，均为通用确认控件，靠宠物商店底页排他。
     "confirm_title": (780, 180, 420, 190),
     "confirm_buy": (1140, 740, 180, 230),
     # 「确定要购买该商品吗？」固定提示，与标题一起证伪「相似但不同」的弹窗。
@@ -149,13 +100,8 @@ _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 # 三行冷却共用同一张模板；逐行检出用 ``cooldown_rows``，不走页面组合。
 _TEMPLATE_PATHS["shop_cooldown"] = "shop_cooldown.png"
 
-# 同一控件的第二长相（2026-11-23）。判定语义是「任一过阈即命中」，所以旧版帧
-# 仍由原模板负责、新版帧由 *_v2 接住，谁都不用调阈值：
-#   新版帧 旧模板 0.7897/0.6048（阈 0.80）→ v2 双 1.0000；
-#   旧版帧 原模板双 1.0000 → v2 0.7897/0.6048。
-# 新模板从当日失败帧裁；全库 479 帧里过阈的只有企鹅数量弹窗 / 月塔购买页
-# （共用同款弹窗皮肤），它们没有宠物商店底页标题 ⇒ 由 purchase 页的
-# ``shop_title`` 排他（宠物弹窗 0.9998，那两类最高 0.7514）。
+# 两种确认框外观任一过阈；各自在对应帧1.0000、交叉0.7897/0.6048。
+# 通用弹窗跨路线不排他；商店底页标题本路线0.9998、其他最高0.7514。
 _ALT_TEMPLATES = {
     "confirm_title": ("confirm_title_v2.png",),
     "confirm_question": ("confirm_question_v2.png",),
@@ -165,14 +111,10 @@ _PAGES = (
     # 领养结果弹窗在最前：它盖在领养弹窗上，领养弹窗标题在这帧掉到 0.7815，
     # 顺序反了就会把结果页当成"还可以领"的弹窗。
     PageEvidence("pet_adoption.adopt_result", required=("adopt_result_title",)),
-    # 购买确认框：标题 + 固定问句 + 绿色「购买」三锚点同时命中才认。
-    # ⚠️ 2026-11-16 用「标题 + 购买 + 商店标题」，买错了模板（企鹅数量弹窗）
-    # 且商店标题在遮罩下不稳；改成自采三锚点后正例全 1.0000、反例全 ≤0.25。
+    # 购买确认需标题、问句、购买按钮与宠物商店底页证据共同成立。
     PageEvidence(
         "pet_adoption.purchase",
-        # shop_title 是排他锚点：宠物商店购买弹窗 0.9998，企鹅/月塔/迷宫/刷书签
-        # 那些同款弹窗最高只有 0.7514（阈 0.80），不会串到这条路线来。
-        # 它在 11-16 曾被摘掉（当时遮罩下不稳），现两版实测都满分，恢复它。
+        # 底页标题本路线0.9998，其他同款弹窗最高0.7514（阈0.80）。
         required=("confirm_title", "confirm_question", "confirm_buy", "shop_title"),
         forbidden=("adopt_result_title",),
     ),
@@ -204,6 +146,19 @@ _PAGES = (
 COOLDOWN_ROW_MIN_GAP = 120
 COOLDOWN_ROW_COUNT = 3
 
+# ---- 冷却行的身份判据（2026-12-08）----------------------------------------------
+#
+# 像素给位置、文字给身份：没过阈的候选要读出「后可购买」才算冷却行。
+#
+# 候选门槛 **0.75** 由全目录夹具实测定（``epic7_pet_adoption`` 19 张，0.40 起扫）：
+# - 真行：0.919 ~ 1.000，全部读出「后可购买」（OCR 置信度 0.706~0.796）；
+# - 商店页内噪声 0.333 ~ 0.344（``shop_top`` / ``shop_bottom_bright``，本页没有冷却行）；
+# - **跨页**最高 0.681（``purchase_modal``，购买确认弹窗，读出「定要购买」）。
+# ⇒ 0.75 对跨页噪声余量 0.07、对真行余量 0.17。门槛取在跨页噪声之上，是因为
+# 弹窗淡入时页面判定可能还停在商店页。**改这个数前先重跑那个扫描。**
+COOLDOWN_ROW_LABEL = "后可购买"
+COOLDOWN_CANDIDATE_PROBE = 0.75
+
 
 _VISUAL_KINDS = {
     "house_shop_button": VisualKind.COMPOSITE,
@@ -221,6 +176,19 @@ _VISUAL_KINDS = {
     "confirm_title": VisualKind.TEXT,
     "confirm_buy": VisualKind.TEXT,
     "confirm_question": VisualKind.TEXT,
+}
+
+# 文案佐证（0009 第二条通道）：视觉分只当位置提示，最终由**限区内唯一且一字不差**
+# 的文字确认。用于「原样认不出、但画面上的字是确定的」这类锚点 —— 不碰阈值、不换口径。
+#
+# ⚠️ ``confirm_question``（2026-12-08 补）：购买确认弹窗第三次改版，多出
+# 「剩余可购买次数」与数量滑条，问句比登记过的两版高约 27px。该帧实测原样
+# 主模板 0.666 / 备选 0.639（阈 0.80）；它是变体组，按 0009 不启用文字类兜底，
+# 所以低通救不回来。文案佐证在同一帧上：候选 0.908，OCR 读出「确定要购买该商品吗？」
+# 唯一命中 0.875、位置与候选一致 —— 认得出，且不动任何阈值。
+_TITLE_LITERALS = {
+    "adopt_modal_title": "领养宠物",
+    "confirm_question": "确定要购买该商品吗？",
 }
 
 _TEXT_FALLBACK_ATOMS = frozenset({
@@ -247,7 +215,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            title_literal="领养宠物" if key == "adopt_modal_title" else "",
+            title_literal=_TITLE_LITERALS.get(key, ""),
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
             visual_kind=_VISUAL_KINDS[key],
@@ -274,6 +242,10 @@ def cooldown_rows(
 
     三行是同一种固定文字，只靠 ``find_template`` 永远只能看到分数最高的那一个。
     宽区域 + 非极大值抑制把三行都找出来，业务才能回答「三件是不是都买不了」。
+
+    身份判据（2026-12-08 起）：像素没过阈的候选要读出「后可购买」才算冷却行；
+    读不出就是**认不全** —— 旧口径少认一行，那一行会被当成「可买」而去点（白点）。
+    现在按 fail-closed 抛 ``InvalidVisualMeasurement``，由路线安全停止并留证。
     """
     scale_y = screen.shape[0] / reference_size[1]
     gap = max(1, round(COOLDOWN_ROW_MIN_GAP * scale_y))
@@ -288,4 +260,18 @@ def cooldown_rows(
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
-    return sorted(scan.matches, key=lambda match: match.center[1])
+    rows = scan_repeated_by_literal(
+        screen, template, region=REGIONS["shop_cooldown"],
+        reference_size=reference_size, passed=scan.matches,
+        probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
+        accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,
+    )
+    if rows.rejection is not None:
+        raise InvalidVisualMeasurement(f"Pet cooldown rows: {rows.rejection}")
+    if rows.unconfirmed:
+        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
+        raise InvalidVisualMeasurement(
+            f"宠物冷却行身份未确认 {len(rows.unconfirmed)} 处（{where}）："
+            "既不当作可买也不当作没有，停止留证"
+        )
+    return sorted(rows.candidates, key=lambda match: match.center[1])

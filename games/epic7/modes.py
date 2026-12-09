@@ -195,35 +195,20 @@ class ResumePoint:
 # 传导航器是因为有些页面（比如竞技场模式选择页）只有导航器认得出来。
 ResumeProbe = Callable[[Any, np.ndarray, Any], Optional[ResumePoint]]
 
-# 「运行前校验」：给 (本路线名, 是否干跑)，返回拒绝文案就拒绝运行（None = 放行）。
-# 有些路线在「证据还没在**当前客户端**上实证过」之前不该实跑（比如刷书签会真花钱）。
-# 这条闸门以前写成 ``main.run_mode`` 里的 ``if spec.name == "shop_refresh"``，
-# 结果是每加一条这样的路线就要往 ``main.py`` 里再插一个 ``if`` —— 直接违背
-# ``docs/EXTENDING.md`` 的「不要在 main.py 添加新的条件分支」。
+# 运行前校验：返回拒绝原因则拦截实跑，None 表示放行。
+# 路线自行声明实跑前置证据，不在主入口追加具名路线分支。
 Preflight = Callable[[str, bool], Optional[str]]
 
-# 「路线级额外构造参数」：给 (仓库根, 是否干跑, 界面传下来的该路线参数)，
-# 返回要转发给 Runner 构造函数的关键字参数。像落盘位置这种「只有实跑才需要」的参数
-# 走这里，``main`` 不再认具名路线。
-#
-# ⚠️ 第三个入参是**通道**，不是义务：现在没有任何路线读它（竞技场也不用）。
-# 留着是为了将来第一条要参数的路线（深渊从第几层开始、竞技场打不打 NPC）只改自己
-# 那一处，不用回头动 ``RunRequest`` / 命令行 / ``main``。
-# 竞品对应：``功能参数初始化`` 先把 ``ui`` 表整理好，再交给各路线读 —— 时序照搬，
-# 参数名与取值规则由各路线自己定。
+# 路线构造选项：由仓库根、干跑标志及路线参数生成 Runner 关键字参数。
+# 参数名、默认值及清洗由 route_options 与各路线负责。
 RunnerOptions = Callable[[Path, bool, Mapping[str, Any]], dict[str, Any]]
 
 
 @dataclass(frozen=True)
 class ModeSpec:
-    """一条路线的全部「事实」。同名信息（中文名、默认次数）**只在这里定义一次**。
+    """路线注册事实的唯一来源：名称、默认次数、构造、导航与执行选项。
 
-    ⚠️ 中文名 ``label`` 与次数（``default_cycles`` / ``cycles_editable`` /
-    ``min_cycles``）以前各自抄在 CLI / 交互菜单 / 桌面助手 / 每日任务好几处，
-    改一处漏一处不会报错
-    （实测出现过 ``survivor`` 在界面叫「活动」、在通知里叫「幸存者」；
-    ``shop_refresh`` 在每日任务里叫「商店刷新」、别处叫「刷书签」）。
-    2026-09-27 收敛到这里，其余入口一律从这里派生 —— 别再往别处抄一份。
+    CLI、桌面和每日编排均从此派生中文名与次数规则，避免重复声明。
     """
 
     name: str
@@ -256,9 +241,7 @@ class ModeSpec:
     runner_options: Optional[RunnerOptions] = None
     # 通知和业务回执可能有相同外观；路线拥有回执时由路线自己验证和关闭。
     reward_notice_guard: bool = True
-    # 路线级最低声明（终点 / 覆盖层 / 空态 / 回执 / 危险动作）。
-    # ⚠️ 新路线必须写；老路线先统一进 ``CONTRACT_BACKLOG``，逐条落实是第二阶段。
-    # 漏了在 import 阶段就报错（``_assert_route_contract_declared``），不空着上线。
+    # 路线最低契约声明；缺失或与欠债名单冲突时加载期报错。
     contract: Optional[RouteContract] = None
 
     def resolve_state(self, requested: str | None) -> str:
@@ -299,9 +282,7 @@ def _build_tower(template_root: Path, state: str) -> TowerStateMachine:
 
 
 def _build_repeat(template_root: Path, state: str) -> RepeatStateMachine:
-    # 素材目录 templates/repeat：2026-11-30 随路线改名，从 templates/fodder 迁过来。
-    # `pre_battle` 靠目录名 {"story", "repeat", "expedition"} 决定要不要去父目录找
-    # global/quick_battle_*.png —— 那条判定已同步改好，别再单改一边。
+    # repeat 素材目录与 pre_battle 的共享开战控件加载约定一致。
     return RepeatStateMachine(
         build_repeat_templates(template_root / "repeat"),
         initial_state=RepeatState(state),
@@ -506,10 +487,7 @@ def _build_moonlight_theater(
     )
 
 
-# ── 路线级钩子的实现（``ModeSpec.preflight`` / ``ModeSpec.runner_options``）─────────
-# ⚠️ 这两个函数原先就活在 ``main.run_mode`` 里，只是当时写成了 ``if spec.name == ...``。
-# 现在只是把它们搬回各自的路线旁边，**行为逐字不变**（包括报错文案与「在创建 runtime
-# 之前就拦下」这个顺序 —— 有测试钉着 ``_build_runtime`` 不许被调用）。
+# 路线级实跑闸门在创建 Runtime 前执行；选项钩子负责构造参数翻译。
 
 
 def _preflight_shop_refresh(mode: str, dry_run: bool) -> Optional[str]:
@@ -524,20 +502,10 @@ def _preflight_shop_refresh(mode: str, dry_run: bool) -> Optional[str]:
 
 
 def _preflight_community(mode: str, dry_run: bool) -> Optional[str]:
-    """社区签到的实跑闸门：竖屏段要用的真机数据没采齐就不许实跑。
+    """社区实跑准入由竖屏链路的证据就绪标志决定。
 
-    这道闸门是 2026-10-06 立的，当时的理由是「三条每日任务的执行段**根本写不出来**」
-    —— 信息流里「点开第几条帖子 / 点赞按钮在哪 / 滚多远」一个坐标都没量过，
-    「签到未完成」那一态也没有样本；如实跑只会得到一次**必然失败**的运行，
-    而失败原因看起来像程序坏了（与 PC 后端被收起来同一个理由）。
-
-    **2026-10-07 真机采齐**（签到两态、签到入口与弹窗、三条任务的执行脚本、
-    「去完成」落点、帖子详情与分享面板），``LIVE_RUN_READY`` 翻成 ``True``，
-    闸门放行 —— 闸门本身留着，客户端改版或者哪天要重新验证时把它翻回 ``False`` 即可。
-
-    ⚠️ 标志位必须**在调用时**从 ``community`` 的模块属性上读，不能
-    ``from ... import LIVE_RUN_READY`` 在 import 期绑一份到本模块 —— 绑了之后测试改成
-    ``patch.object(community, "LIVE_RUN_READY", True)`` 就拦不住它，闸门会悄悄退化成空转。
+    调用时读取 community.LIVE_RUN_READY，未就绪只允许干跑。
+    不在导入期复制标志，以便证据状态和测试使用同一来源。
     """
     if dry_run or _community.LIVE_RUN_READY:
         return None
@@ -565,13 +533,12 @@ def _arena_runner_options(
         "max_skystone_purchases": values["max_skystone_purchases"],
         "opponent_source": values["opponent_source"],
         "opponent_preference": values["opponent_preference"],
+        "quick_battle": values["quick_battle"] == "yes",
         "hero_blacklist": values["hero_blacklist"],
         "hero_whitelist": values["hero_whitelist"],
         "hero_list_conflict": values["hero_list_conflict"],
     }
-    # ⚠️ 曾经在这里下发「买票日期戳」文件，2026-11-23 用户拍板删除：那个做法假设
-    # 「本机零点 = 游戏每日重置点」，跨服务器（国服/亚服/美服/欧服）必然错位，而且
-    # 它替游戏回答了「今天还能不能买」这个只有游戏知道的问题。
+    # 购买额度由游戏页面决定，不用本地日期推断服务器重置状态。
     return options
 
 
@@ -659,10 +626,9 @@ def _community_runner_options(
 # 游戏推进到活动内部再启动，连「回大厅」这条路径都没有，谈不上接力。
 RESUME_EXEMPT = {
     "hero_synthesis": (
-        "缺的不是「顺序跑得动」的锚点，而是**排他**锚点：`auto_select_label` 在"
-        "「传送选择 / 传送确认 / 传送奖励」三页上同时可见（实测都是 1.000）。"
-        "运行期靠状态上下文分得开，**接力只有一帧、没有这个上下文** —— 把它误认成"
-        "「传送选择」会重复点一次不可逆的传送确认。PC 端的英雄列表连锚点都没有。"
+        "传送选择、确认与奖励页的 auto_select_label 均可达1.000；"
+        "运行期需要状态上下文区分这些页面。开局缺少该上下文，"
+        "误接力可能重复提交不可逆传送，因此不提供接力探针。"
     ),
     "community": (
         "接力的**判据**其实够用（活动页三态与网页活动列表都有专有锚点），缺的是"
@@ -675,11 +641,9 @@ RESUME_EXEMPT = {
         "在那之前挂探针等于给用户一个「看起来能接力、实际一起步就炸」的假承诺。"
     ),
     "moonlight_theater": (
-        "用户 2026-10-17 明确「不做」。这条路线**一轮自己就能跑完**（从入口扫到最右端），"
-        "半路接力的收益远小于风险：它的分集页在「刚入场」和「领完奖励」两种状态下长得"
-        "一模一样，只靠一帧认不出该点「进行观览」还是「返回」，而点错「进行观览」"
-        "会弹出 500,000 金币的购买门票确认（用户明确不许花金币）。"
-        "⇒ 宁可不接，也不要给一个会误点花钱的接力点。"
+        "从入口按剧场顺序巡检；分集页仅凭一帧无法可靠区分刚入场与本轮处理后返回。"
+        "缺少本轮观览及门票账本的接力可能重复观览或消耗已有门票，"
+        "因此不提供半途接力。"
     ),
 }
 
@@ -706,10 +670,9 @@ TRANSITION_EXEMPT = {
         "**直接 raise**，且目标页要连续两帧才算转场成功 —— 比开关更严。"
     ),
     "expedition": (
-        "继承**事务型主循环基类** `TransactionalRunnerBase`（2026-09-26 从裸定义搬过去的），"
-        "**不是** `ModeRunnerBase` ⇒ 这个开关的读取点在基类 `run()` 里，对它一样无效。"
-        "它走 `ExpeditionAction.source_page` / `target_pages` ＋ 基类 `_execute_transition`："
-        "来源/目标合同缺任一**直接 raise**，且目标页要连续两帧才算转场成功。"
+        "继承 TransactionalRunnerBase，ModeRunnerBase 的强制开关不适用。"
+        "动作由 _execute_transition 核对来源与目标，目标状态连续两帧成立后提交；"
+        "缺少必要契约时拒绝执行。"
     ),
     "tower": (
         "与 `expedition` 同族：继承**事务型主循环基类** `TransactionalRunnerBase`，"
@@ -727,24 +690,21 @@ TRANSITION_EXEMPT = {
         "`_BATTLE_TIMEOUT_SECONDS=1800` 兜（那是安全网，不是判据）。"
     ),
     "repeat": (
-        "⚠️ **已知欠债**：走基类主循环，但 `RepeatAction` 只有 `name` / `point` 两个字段，"
-        "**完全没有判据** —— 漏写不会有任何报错。补法见 docs/TRANSITION_CONTRACTS.md。"
+        "已知欠债：走 ModeRunnerBase，但 RepeatAction 继承的来源与出口字段未填充，"
+        "目前不具备动作级出入口声明；开战授权及稳定判页不替代完整转场验收。"
     ),
     "story": (
-        "走基类主循环、未开开关，但**不需要**：`StoryAction` 全项目只有 1 个构造点"
-        "（在 `_action()` 内），而它的 `source_page` / `target_pages` 是**无默认值的必填参数**"
-        "⇒ 漏填直接 `TypeError`，比开关更硬。开它属于冗余。"
+        "走 ModeRunnerBase；常规主线动作统一由 _action 构造，"
+        "工厂要求显式传入 source_page、target_pages 和 reason。"
+        "共享 RouteAction 的字段本身有默认值，当前未开启基类强制校验；"
+        "工厂约束不等于所有调用点均受运行时强制保护。"
     ),
 }
 
 
-# 「路线通用契约」欠债名单：只收下机制建立之前就已登记的 21 条老路线。
-# ⚠️ **只减不增**：新增路线必须一次写全 contract，想进这张表在 import 阶段就报错
-# （``_assert_route_contract_declared``）。路线补完契约后必须把这一行划掉。
-# 缺口统一为五项声明全缺；逐条确认终点与覆盖层属于第二阶段（见 docs/ROUTE_CONTRACT.md）。
+# 路线契约欠债名单当前为空；新路线不得借此省略最低契约声明。
 _CONTRACT_BACKLOG_REASON = "待第二阶段逐条确认终点与覆盖层；五项声明均未写入 contract"
-# 2026-11-24：21 条老路线分四批补完，本表清空。
-# 空表仍要保留：新路线漏契约想进这张表，加载期照样报错（只减不增的规矩不变）。
+# 保留结构检查，见 _assert_route_contract_declared。
 CONTRACT_BACKLOG: dict[str, str] = {}
 
 
@@ -754,15 +714,11 @@ MODE_SPECS = {
         label="竞技场",
         default_state=ArenaState.LIST.value,
         states=frozenset(state.value for state in ArenaState),
-        # ⚠️ 默认 **10 次**（用户 2026-10-18 拍板）：竞技场每天能免费打的场次
-        # 就在 10 场上下，原来默认 1 次等于「点开只打一场就走」。
-        # 次数仍然可改（下面 `cycles_editable` 默认 True）—— 只想打几场清个体力也合理。
+        # 竞技场默认10场，可按用户需要调整。
         default_cycles=10,
         build_machine=_build_arena,
         runner_type=ArenaRunner,
-        # 开局不无脑回大厅：先看一眼停在哪一步，停在对战详情/准备战斗/对手列表
-        # 就直接从那一步接着跑；停在别的支线页面才退回原来的「一直返回」流程。
-        # 判据要问导航器认出的页名 —— 接力点里有「竞技场模式选择页」这个导航链中间站。
+        # 已确认接力页面直接接管；其他起点走公共导航。
         resume_probe=_resume_probe(detect_resume_point, use_navigator=True),
         # 买票不再落盘记账：当天还能不能买由游戏判定，见
         # ArenaRunner._transition_failure_message。路径只有主线装配层知道仓库根。
@@ -772,9 +728,7 @@ MODE_SPECS = {
             steps=(
                 NavigationStep("lobby", ("arena_mode",), "lobby_arena", "进入竞技场"),
                 NavigationStep(
-                    # 锚点名沿用历史 `novice_arena`（改名的波及面比收益大），
-                    # 它指的是这一页底部那个入口按钮 —— 2026-10-05 起该锚点同时
-                    # 认「新手竞技场」和「竞技场」两种长相，见 `NavigationTemplates`。
+                    # novice_arena 是入口锚点名，覆盖新手竞技场与普通竞技场外观。
                     "arena_mode", ("arena_ready",), "novice_arena", "进入竞技场"
                 ),
             ),
@@ -814,12 +768,8 @@ MODE_SPECS = {
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_story,
         runner_type=StoryRunner,
-        # 次数**不给用户选**（用户 2026-11-29 要求）：主线是「一直往下推」，
-        # 没有「打几遍」的概念 —— 界面上从「填次数」改成固定的「自动执行」。
-        # 真实终点是**体力见底**（`StaminaExhausted`，退出码 2 = 干完了但没得干了，
-        # 基类会顺手把游戏带回首页），还有「关卡打不过」那条 `StageTooHard`。
-        # 999 只是兜底：万一轮次记账出错，不至于永远不收工。它不是业务目标。
-        # 与支线故事 / 月光剧场 / 活动剧情同一个口径（那三条也是 cycles_editable=False）。
+        # 主线自动推进；999 是保护上限而非业务目标。
+        # 体力预算及无法继续的关卡结论由路线自身判据处理。
         default_cycles=999,
         cycles_editable=False,
         # 开局不无脑回大厅：先看停在主线哪一步。关卡入口直接接管，队伍准备/战斗中
@@ -858,8 +808,7 @@ MODE_SPECS = {
                 }
             ),
             empty_states=(),
-            # 未开基类开关（理由见 TRANSITION_EXEMPT）；StoryAction 的
-            # source_page / target_pages 是必填参数，漏填在构造时就 TypeError。
+            # 主线 _action 工厂要求显式传入来源与目标；基类强制开关未开启。
             action_evidence="transition_contract",
         ),
     ),
@@ -879,11 +828,7 @@ MODE_SPECS = {
             mode="expedition",
             steps=(
                 NavigationStep(
-                    # ⚠️ ``battle_other_menu`` 必须在这份落点名单里（2026-10-12 补）：
-                    # 判页改成「按哪个标签被选中分三页」之后，落在**第三个标签页**上
-                    # 返回的就是这个名字；不写进来，这一跳会「目标页未出现」而重试到失败。
-                    # 后面「切换到赛季」那一步不受影响（''skip_if_observed'' 只跳赛季页，
-                    # 第三页会照常点「赛季」标签 —— 那枚锚点在第三页上是过阈的）。
+                    # 战斗入口可落在一般、赛季或其他页签；其他页签仍需点赛季。
                     "lobby",
                     (EXPEDITION_BATTLE_MENU_PAGE, EXPEDITION_SEASON_PAGE, "battle_other_menu"),
                     "lobby_battle",
@@ -930,15 +875,9 @@ MODE_SPECS = {
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
         runner_type=TowerRunner,
-        # ⚠️ 默认 **25 层**（用户 2026-10-08 拍板）：月塔一个赛季总共约 25 层，
-        # 「默认打满」就是连打 25 层。每层耗 **15 点体力**（实测逐层 -15），
-        # 所以 25 层不是「次数」而是「打满整座塔」。
-        # 体力不足时按路线选项补充（默认使用、不限），关闭或达到上限后走
-        # `StaminaShortage`（退出码 2，正常业务退出）。
+        # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。
         default_cycles=25,
-        # 2026-11-28 用户拍板改为自动执行：默认就是打满顶层，次数框去掉。
-        # 只读路线的次数由 session._clean_cycles 归回默认值 25，旧存档里的自定义
-        # 次数会被忽略（用户不再需要按层清体力）。
+        # 自动执行，固定轮次由 ModeSpec 与 session._clean_cycles 约束。
         cycles_editable=False,
         # 开局不无脑回大厅：导航链四级（战斗菜单/赛季菜单/月塔主页）都开放接力，
         # 业务页从楼层列表一路到结算页也都接得住。
@@ -948,16 +887,7 @@ MODE_SPECS = {
             mode="tower",
             steps=(
                 NavigationStep(
-                    # ⚠️ ``battle_other_menu`` 必须在这份落点名单里（2026-10-12 补）：
-                    # 判页改成「按哪个标签被选中分三页」之后，从大厅点进「战斗」落在
-                    # **第三个标签页**上时返回的就是这个名字。不写进来，这一跳会一直
-                    # 「目标页未出现」直到报「导航开始前应处于[大厅]」。
-                    #
-                    # 与远征链同形同理由；为什么第三页不必单独处理，见
-                    # ``navigation.NavigationTemplates.battle_general_active``
-                    # 与远征链那一段注释。下面「切换到赛季」这一步**不用改**：
-                    # 它用的 ``expedition_season_tab`` 在第三页实测 1.0000、
-                    # 一般页 0.8975，两页都过阈，点下去都进赛季页。
+                    # 战斗入口接受三个页签；赛季锚点在其他页/一般页标定1.0000/0.8975。
                     "lobby",
                     (TOWER_BATTLE_MENU_PAGE, TOWER_SEASON_PAGE, "battle_other_menu"),
                     "lobby_battle",
@@ -1012,11 +942,7 @@ MODE_SPECS = {
         states=frozenset(state.value for state in RepeatState),
         build_machine=_build_repeat,
         runner_type=RepeatRunner,
-        # 2026-11-30 用户拍板：把「狗粮」扩成通用重复刷图，并**去掉进关那一段**。
-        # 副本选择、难度、是否已解锁都不归本路线管 —— 起点由用户人工停在
-        # 「辅助队伍 / 队伍编成 / 战斗中 / 结算」任一页，路线只负责从这页接着打。
-        # ⇒ ``needs_navigation=False``：界面据此判 ``standalone_only``，
-        #   不能与其他路线同跑（那个「人已停在关内」的前置条件，串一条就没了）。
+        # 用户先选择副本并停在可刷页面；本路线不导航，须单独运行。
         needs_navigation=False,
         contract=RouteContract(
             mode="repeat",
@@ -1034,23 +960,14 @@ MODE_SPECS = {
         name="side_story",
         label="支线故事",
         default_state=StoryState.STAGE.value,
-        # 复用主线的状态集：本路线的状态机就是 `StoryStateMachine` 的子类，
-        # 独有页面（关卡地图 / 场景页）不占新状态 —— 它们每帧靠画面现判
-        # （用户 2026-10-15 的要求：地图布局每期都变，位置绝不能写死）。
+        # 复用主线状态集；地图及场景位置按当前画面识别。
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_side_story,
         runner_type=SideStoryRunner,
-        # 次数**不给用户选**（用户 2026-10-15 明确）：这条路线是「一次把本期所有关卡
-        # 打光」，没有「打几遍」的概念。所以只给一个兜底上限；真实终点是场景页上
-        # 看不到蓝色三箭头，那一步抛 `SideStoryCleared` 提前收工（退出码 2 = 干完了
-        # 但没得干了，基类会顺手把游戏带回首页）。
+        # 自动推进本期关卡；99 是保护上限，真实终点由支线路线证据判定。
         default_cycles=99,
         cycles_editable=False,
-        # 开局接力（2026-10-31 用户要求）：有活动的时候大厅那颗入口会被活动顶替，
-        # 导航进不去 ⇒ 用户会自己把故事点进去、停在准备战斗/地图/场景页再启动。
-        # 判据全部复用本路线运行期那六条（与导航器同源的那一套，不另定阈值），
-        # 顺序上**场景页排在 `battle_scene_visible` 之前**——那一页会被判成局内，
-        # 排在后面就会被当成「已承诺战斗」交给监督、一路磨到超时（见路线模块头）。
+        # 接力复用运行期页面证据；场景页优先于共享战斗布局，避免误接战斗。
         resume_probe=_resume_probe(detect_side_story_resume_point),
         navigation_plan=NavigationPlan(
             mode="side_story",
@@ -1088,18 +1005,11 @@ MODE_SPECS = {
         build_machine=_build_moonlight_theater,
         runner_type=MoonlightRunner,
         reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
-        # 「一次把本周能看的都打完」⇒ 没有「打几遍」的概念，次数不给用户选。
-        # 「能看」= 免费额度 + **手上已有的剧场门票**（2026-11-06 用户拍板：
-        # 没有免费额度的剧场也要进去看看有没有券；券只花已持有的，永不花金币买）。
-        # 真实终点是「往右换不动了（已经是最右边那个剧场）」，那一步抛
-        # ``MoonlightCleared`` 提前收工（退出码 2 = 干完了但没得干了）。
-        #
-        # ⚠️ 给的是**兜底上限**，不是「跑一幕」：``completed_cycles`` 记的是**幕**
-        # （一个剧场一幕），写 1 就变成「打完第一个剧场就收工」，剩下的剧场白放着。
-        # 与 ``side_story`` 同一个口径（它也是「一次打光」⇒ 99）。
+        # 巡检免费与已有门票，不购买金币门票；99 为保护上限。
+        # 观览进度由状态机记账，列表停止条件由路线确认。
         default_cycles=99,
         cycles_editable=False,
-        # 接力：用户 2026-10-17 明确不做，理由写在 ``RESUME_EXEMPT``。
+        # 半途接力豁免及原因见 RESUME_EXEMPT。
         navigation_plan=NavigationPlan(
             mode="moonlight_theater",
             steps=(
@@ -1132,21 +1042,15 @@ MODE_SPECS = {
         states=frozenset(state.value for state in HeroSynthState),
         build_machine=_build_hero_synthesis,
         runner_type=HeroSynthRunner,
-        # 传送完成后游戏弹的「获得奖励」层与全局「获得奖励」通知是同一套 UI：
-        # 同标题、同「点击关闭」(960,843)。2026-11-06 19:06 真机里守卫在
-        # confirm_transmit 后 3 秒就把这层点掉（日志 动作=dismiss-reward-notice），
-        # 状态机一帧都看不到「传送奖励」⇒ target_pages 永远不成立 ⇒ 47 秒超时，
-        # 画面停在空的传送选择页 = 用户看到的「传送完退不出来」。
-        # 模拟器没有这组 PC 专属模板，本来就不存在这个守卫 ⇒ 这里关掉是恢复模拟器语义。
+        # 传送奖励属于不可逆交易回执；同外观的公共奖励守卫必须让路线先核验。
+        # 共享关闭控件标定中心(960,843)。
         reward_notice_guard=False,
         # 英雄合成跑完一遍列表就结束，没有「跑几遍」这件事 ⇒ 不给用户选。
         cycles_editable=False,
         navigation_plan=NavigationPlan(
             mode="hero_synthesis",
             steps=(
-                # 2026-10-04：不再点大厅右下角那条**横排快捷栏**（「英雄」在那儿）——
-                # 那条是**账号自己排的**，不同账号位置不同（用户明确要求改）。
-                # 改走**右上蓝四格 → 快捷菜单 → 菜单里的「英雄」**（菜单固定布局）。
+                # 使用布局固定的快捷菜单英雄入口，不使用账号自定义横排。
                 NavigationStep(
                     "lobby", (QUICK_MENU_PAGE,), "lobby_quick_menu_button", "打开快捷菜单"
                 ),
@@ -1293,9 +1197,7 @@ MODE_SPECS = {
         navigation_plan=NavigationPlan(
             mode="world_boss",
             steps=(
-                # 2026-10-04：不再点大厅右下角那条**横排快捷栏**（「骑士团」在那儿）
-                # —— 那条是账号自己排的。改走**右上蓝四格 → 快捷菜单 → 菜单里的
-                # 「骑士团」**（菜单固定布局，与底部那颗到的是同一个骑士团主页）。
+                # 骑士团通过固定快捷菜单进入，不使用账号自定义横排。
                 NavigationStep(
                     "lobby", (QUICK_MENU_PAGE,), "lobby_quick_menu_button", "打开快捷菜单"
                 ),
@@ -1351,18 +1253,9 @@ MODE_SPECS = {
         ),
         build_machine=_build_knights_donation,
         runner_type=KnightsDonationRunner,
-        # ⚠️ 关掉 PC 专属「获得奖励」全局守卫（2026-11-08 23:23 实跑事故）。
-        # 支援成功后游戏弹的「获得奖励」层，和全局守卫认的是**同一个弹窗**：
-        # 同一张 PC 真帧上骑士团 ``reward_title`` 0.99999 @(960,302)、
-        # 守卫关闭按钮 1.0000 @(960,843)。守卫抢在状态机前点掉它（日志
-        # ``动作=dismiss-reward-notice``），于是 ``support-one`` 的
-        # ``target_pages=(支援资源确认框, 获得奖励弹窗)`` 一帧都没成立过
-        # ⇒ 旧坐标重试 4 次 ⇒ ``support_closed`` ⇒ 整节支援收工，
-        # 列表里其余绿色「支援1个」一个都没点到 = 用户说的「别人要什么我并没有给」。
-        # 模拟器没有这组 PC 模板，本来就不存在这个守卫 ⇒ 关掉是**恢复模拟器语义**，
-        # 不是改业务规则（与 hero_synthesis 2026-11-06 同一处理）。
-        # 路线自己的 ``_at_reward_popup`` 会清跳过表、清零下滑账本再关弹窗，
-        # 关掉守卫之后这条正确的收尾链路才会被走到。
+        # 骑士团支援奖励属于路线自身回执，不允许公共奖励守卫抢先关闭。
+        # 同帧 reward_title 0.99999 @(960,302)、通用关闭1.0000 @(960,843)。
+        # _at_reward_popup 核验回执并维护支援巡检账本。
         reward_notice_guard=False,
         # 每天跑一遍就够：请求支援一天只能发一次、红点领完就没了 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1375,8 +1268,7 @@ MODE_SPECS = {
         navigation_plan=NavigationPlan(
             mode="knights_donation",
             steps=(
-                # 2026-10-04：与 world_boss 同步改走「右上蓝四格 → 快捷菜单 →
-                # 菜单里的骑士团」（底部那条横排是账号自定义的，不可靠）。
+                # 与世界首领战共用固定快捷菜单的骑士团入口。
                 NavigationStep(
                     "lobby", (QUICK_MENU_PAGE,), "lobby_quick_menu_button", "打开快捷菜单"
                 ),
@@ -1437,21 +1329,9 @@ MODE_SPECS = {
             mode="labyrinth_stone",
             steps=(
                 NavigationStep(
-                    # **三个落点都接**：游戏**记住**上次停在哪个标签页。
-                    #   2026-10-04 落在「赛季」页（前一趟跑过远征，它要点「赛季」）；
-                    #   2026-10-12 落在**第三个标签页**（那天它的文字是「事件」）。
-                    # 只认 battle_menu 的那一版：落到赛季页后「没有下一步可走」，
-                    # 干等 92 秒报「导航开始前应处于[大厅]」（远征那条链早就写全了）。
-                    # 只补了 season_menu 的那一版：落到第三页时会被**误判成一般页**
-                    # —— 旧判据问的是「『赛季』有没有被选中」，第三页同样满足
-                    # => 下面的「切回一般页」被 skip_if_observed 跳过 => 迷宫路线
-                    # 接手后只认一般页那四张卡片 => 判「认不出」=> 干等 60 秒超时。
-                    # 三页怎么分、为什么不能拿第三个标签的文字当判据，见
-                    # ``navigation.NavigationTemplates.battle_general_active``。
-                    # 10-12 那张现场帧已升为夹具
-                    # ``tests/fixtures/epic7_navigation/battle_menu_third_tab_20261012.png``
-                    # （原图 runtime_diagnostics/epic7_labyrinth_stone/
-                    # 20261012_230202_433099_timeout_battle_menu.png）。
+                    # 游戏保留战斗菜单页签；允许一般、赛季和其他三个落点。
+                    # 其他页签必须独立识别，避免误跳过切回一般页。
+                    # 反例夹具 battle_menu_third_tab_20261012.png。
                     "lobby",
                     ("battle_menu", "season_menu", "battle_other_menu"),
                     "lobby_battle",
@@ -1468,12 +1348,8 @@ MODE_SPECS = {
                     "battle_general_tab",
                     "切回一般页",
                     skip_if_observed=("battle_menu",),
-                    # 位置由 ``battle_general_tab`` 定位（**不用固定坐标**，2026-10-13）：
-                    # 这一步可能在赛季页或第三页上被调起来，「一般」标签在这两页上的
-                    # 底纹不同，所以那枚锚点配了**两张候选图**，各管一个来源页
-                    # （第三页上原来那张只有 0.8185，差 0.0015 过不了 0.82 的阈 ——
-                    # 改进经过见 ``navigation.NavigationTemplates.battle_general_tab``）。
-                    # 两张候选命中的中心恒在 (225±5, 222±3)，都落在「一般」标签那一格里。
+                    # 按 battle_general_tab 定位；赛季与其他页签底纹不同，使用两候选。
+                    # 其他页单候选标定0.8185（阈0.82）；两候选中心(225±5,222±3)。
                 ),
             ),
             ready_note="战斗菜单「一般」页已就绪",
@@ -1537,12 +1413,12 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-08：成就领取（**PC 端首条路线**，按用户口径先只放 PC 素材）。
+    # 成就领取：平台状态见 STATUS。
     "achievement": ModeSpec(
         name="achievement",
         label="成就领取",
         default_state=AchievementState.PAGE.value,
-        # 终态 ``DONE`` 不给当起始状态：它是「4 个分类都没红点了」的记号，不是一页画面。
+        # DONE 为四分类巡检结束的业务标记，不是起始页面。
         states=frozenset(
             state.value
             for state in AchievementState
@@ -1583,7 +1459,7 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-15：宠物领养（模拟器实机走查；PC 未放行）。
+    # 宠物领养：平台及回执验收状态见 STATUS。
     "pet_adoption": ModeSpec(
         name="pet_adoption",
         label="宠物领养",
@@ -1628,7 +1504,7 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-15：企鹅购买（模拟器实机闭环；PC 未放行）。
+    # 企鹅购买：平台及实机验收状态见 STATUS。
     "penguin_purchase": ModeSpec(
         name="penguin_purchase",
         label=PENGUIN_LABEL,
@@ -1670,7 +1546,7 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-17：装备制作（模拟器实机走查；PC 未放行）。
+    # 装备制作：平台及实机验收状态见 STATUS。
     "craft_equipment": ModeSpec(
         name="craft_equipment",
         label="装备制作",
@@ -1717,7 +1593,7 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 2026-11-09：主线补星（PC 端；素材只有 PC，业务逻辑与模拟器共通）。
+    # 主线补星当前暂缓；平台范围与恢复条件见 STATUS/TODO。
     "story_star": ModeSpec(
         name="story_star",
         label="主线补星",
@@ -1784,42 +1660,16 @@ MODE_SPECS = {
             navigation_plan=NavigationPlan(
                 mode="community",
                 steps=(
-                    # ⚠️⚠️ 第一步的目标是**两个态**，不是只有未选中态（2026-10-07 修）。
-                    #
-                    # 游戏**记得**上次在活动页上选没选「更多精彩活动」⇒ 点进来的
-                    # 画面**可能就是选中态**（那一行已经变橙）。旧写法只写
-                    # ``("activity_menu",)`` ⇒ 进页面若已是选中态，``_wait_for_page``
-                    # 会一直等一个**永远不会出现**的 `activity_menu` 直到超时
-                    # （用户原话：「如果我一点到活动就在那个更多精彩里面，它就识别不到了」）。
-                    #
-                    # 为什么这一步**不写** ``skip_if_observed``：那玩意只在**手上已有
-                    # 一帧**时检查（见 ``navigate`` 的循环），而这一步点之前手上是
-                    # **大厅**帧 —— 「进活动页之后会看到什么」正是这一步的**出口**。
-                    # 所以正确做法是**把两个态都声明成出口**，让 `_transition` 自己
-                    # 认出哪一个就是走通；后面两步再各带自己的 ``skip_if_observed``。
+                    # 活动页保留上次选中状态；未选中及已选中均为有效导航出口。
+                    # 此跳从大厅出发，不能用 skip_if_observed 代替目标页声明。
                     NavigationStep(
                         "lobby",
                         ("activity_menu", "activity_web_promo"),
                         "lobby_activity",
                         "进入活动",
                     ),
-                    # ⚠️⚠️ **2026-11-22：把「选中更多精彩活动」这一步加回来。**
-                    #
-                    # 10-30 删它的理由是「新版那一行只有 0.4024、认不出，上下扫满 9 屏
-                    # 全是白扫」，当时成立；替代方案是「不管左边选中哪个，右侧按钮都在
-                    # 同一位置」。而 11-22 活动页第三次换版后这个前提失效：右下角那块
-                    # 变成了「D-18 灰烬的默示 / 开启 5-1」的锁卡，固定坐标点 4 次全空。
-                    #
-                    # 现在能加回来：**新版那一行的白字有模板了**
-                    # （``activity_more_text_white``，10-30 列表页 1.0000）。
-                    # 选中态走白字口径；未选中态（浅底灰字）认不出时，由
-                    # ``_ACTIVITY_ROW_FALLBACKS`` 退到「网页活动入口」分组标题、
-                    # 点标题下方第一行 —— 分组结构（标题 + 首行）比文字颜色稳定。
-                    #
-                    # 用户 2026-11-22 的原话：「进到活动页之后先滑到顶，找两个东西：
-                    # 网页活动入口、以及下面的更多精彩活动；点击更多精彩活动，
-                    # 再点右下角那个『前往活动页』」。滑到顶由 ``_scan_activity_column``
-                    # 的第一阶段（回列表头方向）负责，位置一律不写死。
+                    # 先扫描到活动列顶部，再按「网页活动入口」分组定位更多精彩活动。
+                    # 选中态有白字锚点；灰字无法匹配时用分组标题下第一行的结构补救。
                     NavigationStep(
                         "activity_menu",
                         ("activity_web_promo",),
@@ -1836,28 +1686,9 @@ MODE_SPECS = {
                         "web_activity_gate",
                         "打开网页活动列表",
                         skip_if_observed=("web_activity_list",),
-                    # ⚠️ 2026-11-22：这一步现在**两版活动页都会走到** ——
-                    # 上一步把「更多精彩活动」选中之后，页面身份变成
-                    # ``activity_web_promo``，进来点右侧那颗按钮。
-                    # ⚠️ 2026-10-18：**这一行原来的 ``scroll_before_retry`` 删掉了**。
-                    # 它当年是为了「选中态那一行被挤出视野 ⇒ 点了也白点」而加的，
-                    # 但这一步**不找那一行了**（用固定坐标点右侧的按钮）。
-                        # ⚠️⚠️ **固定坐标点击**，不再用模板定位这颗按钮。
-                        #
-                        # 为什么：按钮上有一颗**来回滑动的光球**。2026-10-06 光球
-                        # 罩住「活动」二字时模板 1.0000，2026-10-07 滑到右边罩住
-                        # 「动页」⇒ 同一位置掉到 0.7282，过不了 0.82 ⇒ 抛
-                        # 「缺少导航锚点」⇒ **连点都没点**，整条路线进不去
-                        # （13:37 / 14:55 两次实跑就是这么失败的）。
-                        # 「模板里不放会动的元素」只保住了**判页**（选中态已改用
-                        # ``activity_more_selected`` 白字，跨两天 0.89~1.00），
-                        # 但**点击目标**同样不能押在会动的按钮上。
-                        #
-                        # 为什么敢用固定坐标 (1722, 985)：按钮位置固定 —— 2026-10-30
-                        # 在新版两个页面（活动列表首页 / 某个活动的详情页）上，
-                        # ``web_activity_gate`` 模板都命中 **0.9673 @ (1722, 985)**。
-                        # 而**页面身份这道眼睛没有少**：点空了 ``web_activity_list``
-                        # 不出现 ⇒ 按额度重试 ⇒ 失败留诊断，而不是无声跳过。
+                    # 选中更多精彩活动后按固定入口坐标(1722,985)点击；
+                    # 按钮光球遮字使分数可降至0.7282（阈0.82），两页位置标定0.9673。
+                    # 必须验收 web_activity_list，未出现则按预算重试并失败留证。
                         fixed_point=(1722, 985),
                     ),
                 ),
@@ -1958,19 +1789,8 @@ def _assert_resume_declared() -> None:
             )
 
 
-# 「结论门槛」的登记表：**必须写明这条路线靠什么保证「不一帧下结论」**。
-#
-# ⚠️ 背景（2026-09-25 实跑）：动作要连续两帧一致才敢点，这条规矩早就有了；但
-# **收工 / 认不出画面这类终止性结论**是从 ``preview()`` 里直接抛到主循环的，
-# 压根没过那道门槛 ⇒ 一帧就能宣布「今天打完了」、一帧没认出画面就去点屏幕中间。
-# 动作要两帧、结论只要一帧，等于门只掩了一半。
-#
-# 判定规则（``_assert_conclusion_gate_declared``）：继承 ``ModeRunnerBase`` **且
-# 没有重写 ``run()``** 的路线自动达标 —— 基类主循环会在运行时确认结论门槛真的
-# 执行过（重写绕过去就失败关闭）。自己写了 ``run()`` 的路线光凭继承不算：
-# 它可能根本不进基类循环，必须在这张表里写明「run 只是前置/收尾，主循环转调基类」。
-# 其余（自带独立主循环的，以及 2026-09-26 起的 ``TransactionalRunnerBase`` 那一族）
-# 必须在这张表里写明自己靠什么达标。
+# 结论门槛：动作和终止结论均不得以单帧未知或单帧判定直接放行。
+# ModeRunnerBase.run 原样继承时自动满足结构声明，覆写及其他执行器须显式声明。
 CONCLUSION_GATE_DECLARATION = {
     "arena": (
         "继承**事务型主循环基类** ``TransactionalRunnerBase``，但**保留自己的 "
@@ -2037,17 +1857,9 @@ CONCLUSION_GATE_DECLARATION = {
 
 
 def _base_conclusion_gate_protected(runner_type: type) -> bool:
-    """这条路线的 Runner 是否**自动**落在基类主循环的结论门槛下。
+    """只有原样继承 ModeRunnerBase.run 才自动获得结论门槛声明。
 
-    ⚠️ 光看继承不够（审查 C，2026-11-19 复验）：路线可以继承
-    ``ModeRunnerBase`` 却重写 ``run()`` 完全不进基类循环 —— 那样门槛一次都
-    不会执行，注册表却说它「已保护」。这里的判据因此收紧成
-    **``run`` 仍是基类那一份**；重写过的路线必须进 ``CONCLUSION_GATE_DECLARATION``
-    写明自己的保证（多数是「只做前置/收尾，主循环仍转调 ``super().run()``」）。
-
-    判据仍然只看类型结构，不读源码文本：``ModeRunnerBase.run`` 在调用
-    ``_stable_next_action`` 时用运行时标记确认基类实现真的执行过（见
-    ``runner_base._stable_next_action_checked``）。
+    覆写主循环须显式声明保障机制；运行时另检查稳定确认是否实际执行。
     """
 
     return (
@@ -2087,23 +1899,10 @@ def _assert_conclusion_gate_declared() -> None:
 
 
 def _assert_transition_stance_declared() -> None:
-    """加载期自查：每条路线都必须对「动作的出口验收」表态。
+    """校验转场强制开关与 TRANSITION_EXEMPT 二选一。
 
-    两种合法表态，二选一，**不能两边都写、也不能两边都不写**：
-
-    - 打开 ``_REQUIRE_TRANSITION_CONTRACT``（此后每个动作必须带 ``source_page`` +
-      ``target_pages`` / ``in_page_evidence``）；
-    - 进 ``TRANSITION_EXEMPT`` 并写清「用自己的什么机制验收」。
-
-    ⚠️ **只认继承 ``ModeRunnerBase`` 的路线**（读开关的代码在那儿）。
-    ``shop_refresh`` / ``survivor`` 是自带独立主循环的裸定义，连这个属性都没有；
-    ``arena`` / ``expedition`` 继承的是 ``TransactionalRunnerBase``（另一族基类，
-    2026-09-26 起）—— 四者的共同点是「属性设了也没人读」⇒ 必然落在豁免名单里，
-    理由写「用自己的哪套机制」。别把「它的动作没有 ``target_pages``」直接推成
-    「打开开关会抛错」—— 还要问一句「它的 runner 走得到那段代码吗」。
-
-    只查结构，不跑判据 —— 判据准不准要靠拿真夹具跑一遍
-    （``tests/test_transition_contracts.py`` 与各路线自己的 ``test_*_runner``）。
+    只有 ModeRunnerBase 主循环读取该开关；其他执行器的验收机制由各自声明。
+    此处只检查声明结构，实际行为见各路线回归。
     """
     for name, spec in MODE_SPECS.items():
         enforced = (
@@ -2125,18 +1924,7 @@ def _assert_transition_stance_declared() -> None:
             )
 
 def _assert_navigation_declared() -> None:
-    """加载期自查：每条「有导航」的路线都必须声明导航链。
-
-    两种合法表态，二选一：
-
-    - 声明 ``navigation_plan``（有链）；
-    - ``needs_navigation=False``（起点是人工推进到活动内部，压根不走导航）。
-
-    ⚠️ 2026-09-30 之前这段路是一张 ``if mode == "story" / elif ...`` 的分派链、
-    写在 ``navigation.py`` 里 —— 漏写一条路线**不会报错**，只会走到那个 ``else``
-    抛「导航不支持的模式」，而且要等到实跑开局才现形。现在它是数据，漏了在
-    **模块加载**就报错。
-    """
+    """需要导航的路线必须声明 navigation_plan；无需导航的路线必须留空。"""
     for name, spec in MODE_SPECS.items():
         plan = spec.navigation_plan
         if not spec.needs_navigation:
@@ -2209,31 +1997,13 @@ def _assert_route_contract_declared() -> None:
             )
 
 
-# 只有 PC 素材、**模拟器上跑必然缺图**的路线（2026-11-08 立）。
-#
-# 为什么不靠探测模板：探测要真去 build 一次状态机（会抛 ``FileNotFoundError``），
-# 而界面和每日任务连打在**勾选/编排阶段**就要回答这个问题，那时候还不该启动任何东西。
-#
-# ⚠️ 写进这里等于声明「模拟器没有素材」。模拟器补完图之后要把它移出去，
-# 否则界面会一直拦着、连打也会一直跳过它。
-# ⚠️ 放在 ``modes`` 而不是 ``desktop.catalog``：它是**路线属性**（素材有没有），
-# 不是界面偏好；``games/`` 也不能反向 import ``desktop/``。
-#
-# 2026-11-09：``achievement`` 移出（模拟器侧 5 张页面图 + 导航入口图已补齐），
-# 同日又加回 ``story_star``（主线补星，只做了 PC 素材；模拟器以后要用再补图并实测）。
-# 保留这个集合是因为界面与每日任务连打都还在读它。
+# PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
+# 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
 PC_ONLY_ROUTES: frozenset[str] = frozenset({"story_star"})
 
 
 def _run_load_time_checks() -> None:
-    """把所有「路线准入表态」的自查接在**模块加载**上。
-
-    ⚠️ 2026-09-30 之前 ``_assert_resume_declared`` / ``_assert_transition_stance_declared``
-    / ``_assert_conclusion_gate_declared`` **只有测试在调**，生产代码一处都没有 ——
-    文档承诺的「漏了在 import 阶段就报错」是一句空话（项目自己早在
-    ``docs/maintenance/action_verification_plan.md`` 里记成「发现但未处理」）。
-    三者在全量测试里都是绿的，挂到加载上没有额外风险，顺手把这笔欠债还掉。
-    """
+    """加载时执行路线导航、接力、转场、结论及最低契约的结构检查。"""
     _assert_navigation_declared()
     _assert_resume_declared()
     _assert_transition_stance_declared()

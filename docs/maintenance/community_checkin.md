@@ -7,15 +7,17 @@
 <a id="这条路线在游戏里干什么"></a>
 ### 功能简介
 
-国服社区每日签到、完成支持的任务并按设置兑换奖励。
+自动完成国服游戏社区签到、浏览与分享任务，并按设置兑换奖励。
 
 <a id="页面链路"></a>
 <a id="兑换分支"></a>
 ### 业务流程图
 
-![业务流程图](../flowcharts/assets/community.svg)
+#### 社区签到主流程
 
-[放大查看](../flowcharts/assets/community.svg)
+![社区签到主流程](../flowcharts/assets/community.svg)
+
+[放大查看](../flowcharts/assets/community.svg) · [进入游戏社区子流程](#大厅进入游戏社区)
 
 <details>
 <summary>Mermaid 源码（维护用）</summary>
@@ -23,27 +25,78 @@
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
-    A(["大厅进入游戏社区"]) --> B["进入社区页面"]
-    B --> C{"已签到?"}
-    C -->|否| D["签到并关闭成功提示"]
-    C -->|是| E["进入我的任务"]
+    A(["从大厅开始"]) --> B[["进入游戏社区"]]
+    B --> C{"签到状态？"}
+    C -->|未签到| D["签到并确认结果"]
+    C -->|已签到| E["进入我的任务"]
+    C -->|无法确认| X(["异常停止任务"])
     D --> E
-    E --> F{"① 有可自动完成的未完成任务？"}
-    F -->|有| G["完成社区任务"]
-    G --> H["返回任务列表查看进度"]
-    H --> R9(["返回 ①"])
-    F -->|没有| I["② 进入兑换中心"]
-    I --> J{"有设置兑换且未达限购的商品？"}
-    J -->|有| K["选择兑换商品"]
+    E --> F{"① 待执行任务检查？"}
+    F -->|有| G["③ 执行社区任务"]
+    F -->|无法确认| X
+    G --> H["返回任务列表核对进度"]
+    H --> V{"任务完成情况？"}
+    V -->|已完成| R1(["返回 ①"])
+    V -->|未完成，可重试| R2(["返回 ③"])
+    V -->|尝试耗尽| S["记录并跳过该任务"]
+    S --> R3(["返回 ①"])
+    F -->|无| I["② 检查兑换清单"]
+    I --> J{"兑换清单检查结果？"}
+    J -->|有待兑换商品| K["选择兑换商品"]
+    J -->|无法确认| X
+    J -->|无待兑换商品| O["退出社区并转回横屏"]
     K --> L{"可以兑换？"}
-    L -->|是| M["兑换商品"]
-    M --> N{"确认兑换成功？"}
-    N -->|是| R16(["返回 ②"])
-    N -->|兑换结果不明| X(["原地停止全部任务"])
-    L -->|否| O["退出社区并转回横屏"]
-    J -->|无| O
+    L -->|是| M["提交兑换"]
+    L -->|否| O
+    M --> N{"成功回执及限购计数<br/>均已确认？"}
+    N -->|是| R4(["返回 ②"])
+    N -->|结果不明| Y(["原地结束本条，待确认"])
     O --> P[["返回大厅"]]
     P --> Q(["结束"])
+```
+
+</details>
+
+#### 大厅进入游戏社区
+
+![大厅进入游戏社区](../flowcharts/assets/community-2.svg)
+
+[放大查看](../flowcharts/assets/community-2.svg)
+
+<details>
+<summary>Mermaid 源码（维护用）</summary>
+
+```mermaid
+%%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
+flowchart TD
+    A(["游戏大厅"]) --> B["进入活动页面"]
+    B --> C{"已选中更多精彩活动？"}
+    C -->|是| H["③ 点击前往活动页"]
+    C -->|否| D{"能定位更多精彩活动？"}
+    D -->|能| G["选中更多精彩活动"]
+    D -->|不能| E["上下滑动活动列表查找"]
+    E --> F{"查找结果？"}
+    F -->|已选中| H
+    F -->|找到入口| G
+    F -->|未找到| T["返回一层并重新识别"]
+    T --> U{"确认活动页及入口？"}
+    U -->|是| G
+    U -->|否| X(["异常停止任务"])
+    G -->|确认选中| H
+    G -->|转场失败| X
+    H --> I{"进入网页活动列表？"}
+    I -->|未进入，可重试| R3(["返回 ③"])
+    I -->|重试耗尽| X
+    I -->|是| K["① 点击游戏社区"]
+    K --> L["② 等待加载及转屏"]
+    L --> M{"实际画面方向？"}
+    M -->|横屏| N{"仍允许重试入口？"}
+    N -->|是| R1(["返回 ①"])
+    N -->|否| X
+    M -->|竖屏| O{"确认有效社区页面？"}
+    O -->|是| Z(["进入社区成功"])
+    O -->|未确认且未超时| R2(["返回 ②"])
+    O -->|超时| X
 ```
 
 </details>
@@ -52,47 +105,49 @@ flowchart TD
 
 ### 业务规则
 
-- 已签到或已完成任务跳过；当前自动完成浏览与分享，不执行点赞。进入任务列表经过兑换中心时不提前兑换。
-- 默认兑换行动力及两类下级万能强化石，按每日限购；两类设置可关闭，金币卡不在兑换清单。确认成功提示并核对该商品限购次数增加后才继续。
-- 正常完成退出竖屏社区并返回横屏大厅；兑换提交后结果不明，原地停止全部任务，玩家核对积分和商品。
+- **入口**：从大厅进入活动，查找并选中「更多精彩活动」，再打开网页活动列表并点击「游戏社区」。已选中的活动不重复点击；入口不在当前画面时有界上下扫描，找不到时仅返回一层重新识别。转为竖屏且识别到社区有效页面才算进入成功。
+- **签到**：在社区信息流或我的任务页确认当日签到状态，已签到则跳过；经过兑换中心前往任务页时不提前兑换。
+- **每日任务**：仅自动执行浏览与分享，不执行点赞。每轮连续浏览3篇或分享1次，再回任务页确认完成状态；每项最多尝试3轮，达到上限仍未完成则记录并跳过，不阻断其他任务和兑换。任务状态无法识别按异常处理。
+- **兑换设置**：行动力与强化石两组默认开启，均可关闭；金币卡不在兑换清单。按下列顺序兑换至目标上限，已达目标的商品跳过；限购读数缺失或游戏限购已满但未达目标时停止。
 
-平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+| 商品 | 单次积分 | 每日目标上限 |
+| --- | ---: | ---: |
+| 行动力×30 | 20 | 2 |
+| 下级万能装备强化石 | 50 | 1 |
+| 下级万能饰品强化石 | 50 | 1 |
+
+- **兑换结果**：不直接读取积分余额作兑换决策；订单提交前无法定位可用的确认兑换按钮，按无法兑换退场，不等于已确认积分不足。每笔兑换须取得成功提示并确认对应商品限购计数恰好增加1，才允许继续。
+- **结束条件**：任务与兑换均已有结论，或提交前确认按钮不可用时，退出社区并确认横屏后返回大厅。已知兑换清单完成时可从任务页直接退出。提交后成功回执或限购计数无法确认时，保留现场并结束本条，记录待确认；玩家核对积分及商品。
+
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md#社区签到)。
 
 ## 二、技术开发
 
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- 导航由活动页进入 H5，横竖屏切换仅在方向切换时轮询，底层 Runtime 的四个输入/取图通道切换而上层共用；仅在支持的模拟器入口装配，接力和平台状态见 STATUS。
-- 叠层按 LAYER_ORDER 先判网络、成功、订单、分享和空列表等覆盖层再判底页；首页与商品详情栈根使用已知覆盖层的否证兜底。订单和成功提示靠专有正文，不能用共享按钮。
-- 进度和限购按归一化字形读数，未知不猜，缺判据字模报错；余额仅辅助诊断。商品详情打开失败限定5次，成功后清零。
-- 兑换提交只一次；成功提示等待上限90秒，同商品限购更新等待上限30秒。提交后冻结其他输入，禁止普通重试重发。初见灰色确认键属正常无法兑换，先退出到横屏再报告资源类结束。
-- 竖屏取图使用 adb exec-out screencap -p，不用设备文件加 adb pull；同一诊断帧重复先核实取图。滑动从左边空白起，图标只判存在，正文动态定位。图片查看器/H5网络异常/WebView错误分别用返回、刷新、关闭处理。未知页只作有界返回，不盲点。
-- CLOSING 阶段仅看方向，横屏确认后才能产生结束结论；动作和结论不得同帧。
+- 活动导航以页面身份为前提；当前帧未定位到目标行时重新确认来源页，再扫描活动列。扫描依次匹配未选中行、已选中行、分组标题下首行的兜底位置；扫描耗尽仅返回一层，仍判为来源活动页才就地重新识别，不重复完整扫描。前往活动页使用固定入口坐标，必须验收网页活动列表，失败按预算重试。
+- 横屏网页活动列表就绪后，入口允许提前点击；状态机仍按实际页面确认。四种有效入口为信息流、任务页、兑换中心及兑换中心空列表；空列表按有界恢复处理。转屏未就绪时等待；确认实际仍是横屏且入口预算允许才重试，实际竖屏时不得退回横屏采集。入口转屏等待20秒、入口动作重试间隔25秒，画布方向异常按有界等待处理。
+- Runtime 的取图、点击、滑动、返回四个通道由同一方向开关分派；锁定竖屏后沿用竖屏通道，横屏状态仍核对实际方向，待定状态按方向消歧。竖屏取图使用 `adb exec-out screencap -p`；滑动从左侧空白区起，图标判存在，正文动态定位。
+- 叠层按 `LAYER_ORDER` 先判网络异常、成功提示、订单、分享、空列表等覆盖层，再判底页。首页与商品详情栈根使用已知覆盖层否证兜底；订单和成功提示依赖专有正文而非共享按钮。图片查看器、H5网络异常及WebView错误分别执行返回、刷新、关闭，未知页只作有界恢复。
+- 信息流签到按图标颜色区分状态，任务页签到按今日可领角标判断；任务进度以行内已完成按钮核对，未完成或中途作废的轮次记入任务账本。商品限购使用归一化字形读数，缺必需字模或未知读数不猜；商品详情打开最多5次，确认详情后清零。
+- 兑换成功提示等待上限90秒，同商品限购计数更新等待上限30秒；提交后只读等待，取得成功提示后仅放行收起回执和返回核对计数的动作。关闭社区后仅在确认横屏时产生结束结论，动作和结论不得同帧。
 
 <a id="危险边界"></a>
 ### 安全约束
 
-- 回执不明抛 PurchaseReceiptUnclear，保留现场，停止整轮及巡检。用户停止立即停止输入。兑换实机需单独授权。
+- 兑换确认仅提交一次；提交后回执不明、计数不符或取图中断抛 `PurchaseReceiptUnclear`，保留现场并结束本条，记录待确认；每日编排按段间大厅检查决定后续任务，见[多任务编排](../flowcharts/common.md#多任务编排)。用户停止立即停止输入；兑换实机需单独授权。
 
-遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
-
+遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)。
 
 <a id="现行事实不写数字链机器产出"></a>
 <a id="已知缺口"></a>
 ### 验收证据
 
-国服模拟器正常批次已覆盖签到、浏览/分享、四笔兑换及横屏大厅；实际积分差额、目标候选版本、半途接力及历史回执漂移对应实机帧仍待核。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
-
-已记录的 2026-11-27 模拟器桌面每日批次（08:27:44–08:31:51 社区段）：`runtime_logs/epic7_community.log` 第 22848–22855 行签到、第 22869–22974 行浏览与分享、第 22978–23065 行四笔兑换、第 23066–23079 行退回横屏大厅；`runtime_logs/epic7_daily_probe.log` 第 2758 行记录下一任务大厅接手。四笔回执按记录单价合计 140 积分，尚非余额实测差额。以上是已入库摘要的原始日志定位，发行提交与客户端版本尚未绑定。
-
-原始验收记录保管线索见 [Git 版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)，不在现行文档重复保留过程。
+国服模拟器已有正常批次覆盖签到、浏览与分享、四笔兑换及横屏大厅；四笔回执按记录单价合计140积分，不等于余额实测差额。原始日志定位及验收摘要见[Git 版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)。当前验收范围及缺口见本手册上方链接。
 
 ### 源码与回归
 
-[core/portrait.py](../../core/portrait.py) · [desktop/catalog.py](../../desktop/catalog.py) · [games/epic7/activity_column.py](../../games/epic7/activity_column.py) · [games/epic7/community.py](../../games/epic7/community.py) · [games/epic7/community_numbers.py](../../games/epic7/community_numbers.py) · [games/epic7/community_pages.py](../../games/epic7/community_pages.py) · [games/epic7/daily_tasks.py](../../games/epic7/daily_tasks.py) · [games/epic7/finish_home.py](../../games/epic7/finish_home.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [games/epic7/navigation_plan.py](../../games/epic7/navigation_plan.py) · [games/epic7/runner_base.py](../../games/epic7/runner_base.py) · [tests/test_community.py](../../tests/test_community.py) · [tests/test_community_numbers.py](../../tests/test_community_numbers.py) · [tests/test_community_pages.py](../../tests/test_community_pages.py) · [tests/test_community_redeem_receipt.py](../../tests/test_community_redeem_receipt.py)
+[入口装配](../../games/epic7/modes.py) · [路线设置](../../games/epic7/route_options.py) · [活动导航](../../games/epic7/navigation.py) · [活动列扫描](../../games/epic7/activity_column.py) · [社区状态机及运行器](../../games/epic7/community.py) · [竖屏通道](../../core/portrait.py) · [页面识别](../../games/epic7/community_pages.py) · [限购读数](../../games/epic7/community_numbers.py) · [社区回归](../../tests/test_community.py) · [数字回归](../../tests/test_community_numbers.py) · [页面回归](../../tests/test_community_pages.py) · [回执回归](../../tests/test_community_redeem_receipt.py)
 
-- [games/epic7/community.py](../../games/epic7/community.py#L1769-L2084)
-- [games/epic7/community.py](../../games/epic7/community.py#L2092-L2229)
-- [games/epic7/community.py](../../games/epic7/community.py#L2758-L2946)
-
+源码定位以 `_scan_activity_column`、`_on_landscape`、`ChannelSwitch.use_portrait`、`_on_tasks`、`_on_exchange_center`、`_hold_until_receipt` 等符号为准。

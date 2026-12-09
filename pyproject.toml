@@ -3,7 +3,7 @@
 # 扩大检查范围前先处理实际问题，避免无依据扩大豁免。
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py313"
 line-length = 100
 # 生成物与历史快照不参与检查。
 extend-exclude = [
@@ -39,7 +39,7 @@ ignore = [
 "tools/_verify_pc_input_elevated.py" = ["E402"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.13"
 # 依赖没带类型标注（numpy/opencv/PIL/pyautogui 等），别让「缺 stub」淹没真问题。
 ignore_missing_imports = true
 # 让 auto_game_unified 这个包名可导入（配置在包目录里，包根在上一层）。

@@ -1,0 +1,51 @@
+name: popup-fallback-evidence
+on:
+  push:
+    branches: ["chore/popup-fallback-evidence"]
+    paths:
+      - 'tests/popup_fallback_evidence.py'
+      - 'tests/test_popup_fallback_evidence.py'
+      - '.github/workflows/popup-fallback-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - run: python -m pip install -r auto_game_unified/requirements-dev.txt pytest==9.2.0 onnxruntime==1.31.1 PySide6==6.12.0 PySide6-Fluent-Widgets==1.11.3 PySideSix-Frameless-Window==0.8.2
+      - name: Check evidence classification
+        run: python -m pytest -q auto_game_unified/tests/test_popup_fallback_evidence.py
+      - name: Record actual popup positives and negatives without a gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:EPIC7_POPUP_EVIDENCE = "$pwd/popup-evidence"
+          $targets = @(Get-ChildItem auto_game_unified/tests/test_*.py | Where-Object { $_.Name -match '^test_global_popups|^test_.*shared.*notice|^test_.*popup' -and $_.Name -ne 'test_popup_fallback_evidence.py' } | Sort-Object Name | ForEach-Object { $_.FullName })
+          if ($targets.Count -lt 1) { throw 'No existing popup regression files' }
+          $targets | Write-Output
+          python -m pytest -q -p auto_game_unified.tests.popup_fallback_evidence --junitxml=popup-evidence.xml @targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $s = Get-Content popup-evidence/summary.json -Raw | ConvertFrom-Json
+          if ($s.counts.native_positive -le 0 -or $s.counts.ladder_negative -le 0) { throw 'Missing real positive/negative observations' }
+          Write-Output ("[popup-evidence-result] " + ($s.counts | ConvertTo-Json -Compress))
+          Write-Output ("[popup-evidence-rescues] " + $s.rescues.Count)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: popup-fallback-evidence
+          path: |
+            popup-evidence/
+            popup-evidence.xml
+          if-no-files-found: ignore
+          retention-days: 14

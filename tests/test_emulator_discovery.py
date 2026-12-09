@@ -58,3 +58,28 @@ def test_androws_only_uses_documented_port_with_install_owner(tmp_path, monkeypa
         for port in (5555, 12345)
     ])
     assert emulator_adb._local_emulator_ports(Path("not-installed.exe")) == [5555]
+
+
+def test_forwarding_config_rejects_non_adb_or_remote():
+    text = """<Machine><Forwarding name="adb" proto="1" hostip="127.0.0.1" hostport="62026" guestport="5555"/>
+    <Forwarding proto="1" hostip="192.168.1.1" hostport="62027" guestport="5555"/>
+    <Forwarding proto="1" hostport="62028" guestport="80"/>
+    <Forwarding proto="0" hostport="62029" guestport="5555"/></Machine>"""
+    assert discovery.parse_forwarded_adb_ports(text) == {62026}
+    assert discovery.parse_forwarded_adb_ports('<!DOCTYPE foo [<!ENTITY x "bad">]><foo/>') == set()
+    assert discovery.parse_forwarded_adb_ports("invalid") == set()
+
+
+def test_vendor_query_uses_running_process_install_not_unrelated_adb(tmp_path, monkeypatch):
+    vendor = tmp_path / "LDPlayer9"
+    vendor.mkdir()
+    (vendor / "ldconsole.exe").write_bytes(b"fake")
+    calls = []
+
+    def query(path, args):
+        calls.append((path, args))
+        return "0,雷电模拟器,10,20,1,123,456" if path == vendor / "ldconsole.exe" else ""
+
+    monkeypatch.setattr(discovery, "_query", query)
+    assert discovery.reported_ports({"ldplayer": {vendor / "dnplayer.exe"}}) == {"ldplayer": {5555}}
+    assert (vendor / "ldconsole.exe", ("list2",)) in calls

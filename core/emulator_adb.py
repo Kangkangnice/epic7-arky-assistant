@@ -355,11 +355,17 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
     """Find live local listeners; prefer corroborated per-family endpoints."""
     emulator_names = listener_process_names()
     owners: dict[int, str] = {}
+    processes: dict[str, set[Path]] = {}
     androws_roots = androws_install_roots()
     try:
         for process in psutil.process_iter(["name", "exe"]):
             name = (process.info.get("name") or "").casefold()
             rule = rule_for_process(name)
+            if rule is not None:
+                executables = processes.setdefault(rule.key, set())
+                exe = process.info.get("exe")
+                if exe:
+                    executables.add(Path(exe))
             if name in emulator_names and rule is not None:
                 owners[process.pid] = rule.key
                 continue
@@ -378,7 +384,7 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
     except (OSError, psutil.Error) as error:
         note("adb_port_discovery_error", exception_type=type(error).__name__)
         return []
-    evidence = reported_ports(adb, owners.values()) if adb is not None and adb.is_file() else {}
+    evidence = reported_ports(processes) if adb is not None and adb.is_file() else {}
     preferred: set[int] = set()
     fallback: set[int] = set()
     for connection in listeners:

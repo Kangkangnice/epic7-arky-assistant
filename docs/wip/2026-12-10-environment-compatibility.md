@@ -60,3 +60,7 @@ WP06 默认环境发现不执行全局 reconnect offline/kill-server/start-serve
 ### 主流模拟器精确发现候选
 
 Androws 即腾讯应用宝，不重复计为品牌。补应用宝注册表、蓝叠配置文件、MuMuManager 与雷电 list2 候选查询；只使用本机有效监听证据，保留原有兜底。蓝叠 4 进程名、MuMu 旧路径补充；版本级矩阵、夜神/逍遥转发配置、ModAVD、Google Play 开发版、GameLoop 待核实，WSA 与 Google Play 玩家版不承诺。上一提交 mypy 集合/布尔变量类型冲突已修正，最新 CI 待验。
+
+### 扩展环境边界
+
+夜神、逍遥和旧版 MuMu 转发配置解析已纳入候选，仅接受目标 guestport 5555 的 TCP 记录与本机实际监听交叉验证。ModAVD 官方文档说明其使用独立 ADB server（https://modavd.github.io/components/manager），需要先实现显式服务端口隔离，不能混用默认 5037；Google Play 游戏开发者版官方文档给出 6520 和版本化 ADB 目录（https://developer.android.com/games/playgames/pg-emulator），纳入手动配置待验，不盲连固定端口。GameLoop 尚无可靠通用自动发现依据，保留通用入口，不写猜测规则；WSA/Google Play 玩家版不承诺支持。

@@ -10,7 +10,10 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Iterable
+from typing import Mapping
+from xml.etree import ElementTree
+
+from .emulator_rules import adb_paths_for_process
 
 from .environment_trace import note
 
@@ -152,19 +155,82 @@ def _query(executable: Path, args: tuple[str, ...]) -> str:
     return output.decode("utf-8-sig", errors="replace")
 
 
-def reported_ports(adb: Path, families: Iterable[str]) -> dict[str, set[int]]:
-    """Query only known running families and tools adjacent to the selected ADB."""
-    active = set(families)
+def parse_forwarded_adb_ports(text: str) -> set[int]:
+    """Read explicit TCP forward records to guest adbd; reject external endpoints."""
+    if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+        return set()
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, ValueError):
+        return set()
+    ports: set[int] = set()
+    for row in root.iter():
+        if row.tag.rsplit("}", 1)[-1] != "Forwarding":
+            continue
+        if row.get("guestport") != "5555" or row.get("proto", "1") not in {"1", "tcp", "TCP"}:
+            continue
+        if row.get("hostip", "") not in {"", "127.0.0.1"}:
+            continue
+        port = _port(row.get("hostport"))
+        if port is not None:
+            ports.add(port)
+    return ports
+
+
+def _instance_configs(root: Path, extension: str) -> set[int]:
+    """Read only one instance-directory level with a total entry limit."""
+    ports: set[int] = set()
+    remaining = _MAX_INSTANCES
+    try:
+        for directory in root.iterdir():
+            remaining -= 1
+            if remaining < 0:
+                break
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            for path in directory.iterdir():
+                remaining -= 1
+                if remaining < 0:
+                    return ports
+                if path.suffix.casefold() == extension and path.is_file() and not path.is_symlink():
+                    ports.update(parse_forwarded_adb_ports(_read_config(path)))
+    except OSError:
+        pass
+    return ports
+
+
+def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[int]]:
+    """Use only tools/configs located relative to matched running vendor processes."""
     evidence: dict[str, set[int]] = {}
-    if "bluestacks" in active:
-        evidence["bluestacks"] = bluestacks_ports()
-    if "ldplayer" in active:
-        evidence["ldplayer"] = parse_ldplayer_ports(_query(adb.parent / "ldconsole.exe", ("list2",)))
-    if active & {"mumu_legacy", "mumu_nx"}:
-        manager = adb.parent / "MuMuManager.exe"
-        ports = parse_mumu_ports(_query(manager, ("info", "--vmindex", "all")))
-        if not ports:
-            ports = parse_mumu_ports(_query(manager, ("adb", "--vmindex", "all")))
-        evidence["mumu_legacy"] = ports
-        evidence["mumu_nx"] = ports
+    for family, executables in processes.items():
+        ports: set[int] = set()
+        if family == "bluestacks":
+            ports.update(bluestacks_ports())
+        elif family in {"ldplayer", "mumu_legacy", "mumu_nx"}:
+            tools: set[Path] = set()
+            for executable in sorted(executables)[:4]:
+                if family == "ldplayer":
+                    tools.add(executable.parent / "ldconsole.exe")
+                    tools.add(executable.parent.parent / "ldconsole.exe")
+                else:
+                    tools.update(candidate.parent / "MuMuManager.exe"
+                                 for candidate in adb_paths_for_process(executable))
+            for tool in sorted(tools)[:2]:
+                if family == "ldplayer":
+                    ports.update(parse_ldplayer_ports(_query(tool, ("list2",))))
+                else:
+                    found = parse_mumu_ports(_query(tool, ("info", "--vmindex", "all")))
+                    if not found:
+                        found = parse_mumu_ports(_query(tool, ("adb", "--vmindex", "all")))
+                    ports.update(found)
+        if family in {"nox", "memu", "mumu_legacy"}:
+            for executable in sorted(executables)[:2]:
+                if family == "nox":
+                    root, extension = executable.parent / "BignoxVMS", ".vbox"
+                elif family == "memu":
+                    root, extension = executable.parent / "MemuHyperv VMs", ".memu"
+                else:
+                    root, extension = executable.parent.parent / "vms", ".nemu"
+                ports.update(_instance_configs(root, extension))
+        evidence[family] = ports
     return evidence

@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import perf_counter
-from typing import Iterator
+from typing import Callable, Iterator
 from uuid import uuid4
 
 
@@ -31,6 +31,7 @@ class EnvironmentTrace:
     status: str = "incomplete"
     error_code: str | None = None
     _device_aliases: dict[str, str] = field(default_factory=dict)
+    checkpoint: Callable[[str], None] | None = field(default=None, repr=False)
 
     def event(self, name: str, **fields: object) -> None:
         if len(self.events) >= 200:
@@ -40,6 +41,8 @@ class EnvironmentTrace:
             **fields, "event": name, "stage": self.stage,
             "at_ms": round((perf_counter() - self.started) * 1000),
         })
+        if self.checkpoint is not None:
+            self.checkpoint(name)
 
     def snapshot(self) -> dict:
         return {

@@ -133,3 +133,35 @@ def test_environment_exception_retained(tmp_path):
     assert snapshot["status"] == "exception"
     assert snapshot["error_code"] == "ENV-UNKNOWN"
     assert "private details" not in json.dumps(snapshot)
+
+
+def test_stage_checkpoint_exists_before_probe_returns(tmp_path):
+    from auto_game_unified.core.environment_trace import stage
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        stage("capture")
+        path = tmp_path / "runtime_logs" / "environment-pc-latest.json"
+        partial = json.loads(path.read_text(encoding="utf-8"))
+        assert partial["status"] == "incomplete"
+        assert partial["last_stage"] == "capture"
+        return PreflightReport(PreflightStatus.PASS, "ok")
+
+    result = recorded_preflight(tmp_path, "pc", "manual", probe)
+    final = json.loads((tmp_path / "runtime_logs" / "environment-pc-latest.json").read_text(encoding="utf-8"))
+    assert final["detection_id"] == result.detection_id
+    assert final["status"] == "passed"
+
+
+def test_trace_write_failure_does_not_change_admission(tmp_path, monkeypatch):
+    from auto_game_unified.desktop import diagnostics
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def fail(*args, **kwargs):
+        raise OSError("no storage")
+
+    monkeypatch.setattr(diagnostics, "_save_trace", fail)
+    result = diagnostics.recorded_preflight(tmp_path, "pc", "manual",
+                                           lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    assert result.can_start

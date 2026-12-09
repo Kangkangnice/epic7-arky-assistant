@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 import json
 from pathlib import Path
 import platform
 import re
 from tempfile import NamedTemporaryFile
+from time import perf_counter
 from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -80,19 +82,30 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                 pass
 
     persist(latest)
+    last_checkpoint = perf_counter()
+
+    def checkpoint(event: str) -> None:
+        nonlocal last_checkpoint
+        now = perf_counter()
+        if event in {"stage_started", "adb_repair_started"} or now - last_checkpoint >= 1.0:
+            persist(latest)
+            last_checkpoint = now
+
+    trace.checkpoint = checkpoint
     with collect_environment(trace):
         try:
             report = probe()
             trace.status = "passed" if report.can_start else "blocked"
             trace.error_code = report.error_code or (None if report.can_start else "ENV-UNKNOWN")
             trace.event("detection_finished", warning=bool(report.warning))
-            return report
+            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code)
         except Exception as error:
             trace.status = "exception"
             trace.error_code = "ENV-UNKNOWN"
             trace.event("detection_exception", exception_type=type(error).__name__)
             raise
         finally:
+            trace.checkpoint = None
             persist(latest)
             if trace.status != "passed":
                 persist(_trace_path(root, backend, failed=True))

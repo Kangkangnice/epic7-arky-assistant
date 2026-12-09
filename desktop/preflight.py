@@ -39,6 +39,7 @@ class PreflightReport:
     #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
     error_code: str | None = None
+    detection_id: str | None = None
 
     @property
     def can_start(self) -> bool:

@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
                 output = _render(_load_report(archive))
             else:
                 output = _render_environment(archive)
-    except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as error:
+    except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError, TypeError, AttributeError, KeyError) as error:
         print(f"读取失败：{error}")
         return 2
     print(output)
@@ -59,8 +59,7 @@ def _read_object(archive: ZipFile, name: str, *, limit: int = 256 * 1024) -> dic
     entry = archive.getinfo(name)
     if entry.file_size > limit:
         raise ValueError(f"条目过大：{name}")
-    with archive.open(entry) as stream:
-        data = stream.read(limit + 1)
+    data = archive.read(entry)
     if len(data) > limit:
         raise ValueError(f"条目过大：{name}")
     payload = json.loads(data)
@@ -107,6 +106,7 @@ def _render_environment(archive: ZipFile) -> str:
                         "event", "stage", "error_code", "state", "package", "source",
                         "executable", "command", "returncode", "exception_type", "client",
                         "process", "title", "identity_admitted", "count", "width", "height",
+                        "window_class", "minimized", "maximized", "device", "candidate",
                     ) if key in event}
                     lines.append("  " + _clip(json.dumps(fields, ensure_ascii=False), 500))
             if report.get("omitted_events"):
@@ -119,8 +119,10 @@ def _render_environment(archive: ZipFile) -> str:
     lines.append("环境日志（按实际时间核对，重试次数不等于用户数）：")
     for name in ("logs/desktop_preflight.log.1", "logs/desktop_preflight.log"):
         if name in names:
-            with archive.open(name) as stream:
-                raw = stream.read(256 * 1024 + 1)
+            if archive.getinfo(name).file_size > 256 * 1024:
+                lines.append(f"  {name}：超过读取上限，需人工核对")
+                continue
+            raw = archive.read(name)
             if len(raw) > 256 * 1024:
                 lines.append(f"  {name}：超过读取上限，需人工核对")
                 continue

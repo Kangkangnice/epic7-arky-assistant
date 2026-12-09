@@ -308,7 +308,7 @@ def _probe_devices(
     # Prefer the selected alias when several serials refer to the same instance.
     rows = output.splitlines()
     if selected_serial:
-        rows.sort(key=lambda row: not row.startswith(selected_serial + "\t"))
+        rows.sort(key=lambda row: row.split()[:1] != [selected_serial])
     for line in rows:
         fields = line.split()
         if len(fields) < 2:

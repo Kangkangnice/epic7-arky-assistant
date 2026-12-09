@@ -115,3 +115,11 @@ def test_corrupt_zip_returns_error(tmp_path, capsys):
     path.write_bytes(b"not zip")
     assert main([str(path)]) == 2
     assert "读取失败" in capsys.readouterr().out
+
+
+def test_oversize_environment_metadata_is_rejected(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", "x" * (256 * 1024 + 1))
+    assert main([str(path)]) == 2
+    assert "条目过大" in capsys.readouterr().out

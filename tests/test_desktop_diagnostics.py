@@ -165,3 +165,15 @@ def test_trace_write_failure_does_not_change_admission(tmp_path, monkeypatch):
     result = diagnostics.recorded_preflight(tmp_path, "pc", "manual",
                                            lambda: PreflightReport(PreflightStatus.PASS, "ok"))
     assert result.can_start
+
+
+def test_environment_summary_only_uses_matching_detection(tmp_path):
+    from auto_game_unified.desktop.diagnostics import environment_summary, recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    report = recorded_preflight(tmp_path, "pc", "manual",
+                               lambda: PreflightReport(PreflightStatus.BLOCK, "blocked", error_code="ENV-PC-002"))
+    summary = environment_summary(tmp_path, "pc", report.detection_id)
+    assert "ENV-PC-002" in summary
+    assert report.detection_id in summary
+    assert environment_summary(tmp_path, "pc", "older") == ""

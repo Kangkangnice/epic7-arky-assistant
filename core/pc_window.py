@@ -264,12 +264,12 @@ class Epic7PcWindow:
             allowed = admitted_window(name, title)
             if rule is not None or title == self._TITLE:
                 candidate_count += 1
-                note("pc_window_candidate", process=name, title=title[:120] if rule else self._TITLE,
+                note("pc_window_candidate", candidate=candidate_count, process=name, title=title[:120] if rule else self._TITLE,
                      client=rule.key if rule else "unknown",
                      process_matches=rule is not None, title_matches=title == self._TITLE,
                      identity_admitted=allowed)
                 if tracing_environment():
-                    self._observe_candidate_geometry(hwnd)
+                    self._observe_candidate_geometry(hwnd, candidate_count)
             if not allowed or any(marker in title for marker in self._SUBWINDOW_MARKERS):
                 continue
             matches.append(hwnd)
@@ -281,20 +281,20 @@ class Epic7PcWindow:
             )
         return matches[0]
 
-    def _observe_candidate_geometry(self, hwnd) -> None:
+    def _observe_candidate_geometry(self, hwnd, candidate: int) -> None:
         """Record only window properties, without changing or capturing the candidate."""
         try:
             rect = wintypes.RECT()
             has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
             buf = ctypes.create_unicode_buffer(256)
             has_class = bool(self._user32.GetClassNameW(hwnd, buf, len(buf)))
-            note("pc_window_properties", window_class=buf.value if has_class else None,
+            note("pc_window_properties", candidate=candidate, window_class=buf.value if has_class else None,
                  width=rect.right - rect.left if has_rect else None,
                  height=rect.bottom - rect.top if has_rect else None,
                  minimized=bool(self._user32.IsIconic(hwnd)),
                  maximized=bool(self._user32.IsZoomed(hwnd)))
         except Exception as error:
-            note("pc_window_properties_unavailable", exception_type=type(error).__name__)
+            note("pc_window_properties_unavailable", candidate=candidate, exception_type=type(error).__name__)
 
     # ---- geometry ---------------------------------------------------------
 

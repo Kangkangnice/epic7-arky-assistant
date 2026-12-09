@@ -40,8 +40,8 @@ def test_cold_ladder_transforms_and_warm_source_hits(isolated, verify):
     matcher._MATCH_CACHE.clear()
     source = SourceMatch(verify=verify)
     ladder = LadderTrial(verify=verify)
-    s = matcher._SOURCE_MATCH_RESOLVER.set(source.resolve)
-    l = matcher._LADDER_FACTORY.set(ladder.scope)
+    source_token = matcher._SOURCE_MATCH_RESOLVER.set(source.resolve)
+    ladder_token = matcher._LADDER_FACTORY.set(ladder.scope)
     try:
         assert scan() == expected
         assert source.stats["misses"] == len(scales)
@@ -58,8 +58,8 @@ def test_cold_ladder_transforms_and_warm_source_hits(isolated, verify):
         changed = scan()
         assert source.stats["misses"] == 2 * len(scales)
     finally:
-        matcher._LADDER_FACTORY.reset(l)
-        matcher._SOURCE_MATCH_RESOLVER.reset(s)
+        matcher._LADDER_FACTORY.reset(ladder_token)
+        matcher._SOURCE_MATCH_RESOLVER.reset(source_token)
     matcher._MATCH_CACHE.clear()
     assert changed == scan()
 
@@ -82,15 +82,15 @@ def test_strict_ambiguity_still_uses_real_strict_measurements(isolated):
     assert all(row.rejection == "multiple_peaks" for row in expected)
     source = SourceMatch(verify=True)
     ladder = LadderTrial(verify=True)
-    s = matcher._SOURCE_MATCH_RESOLVER.set(source.resolve)
-    l = matcher._LADDER_FACTORY.set(ladder.scope)
+    source_token = matcher._SOURCE_MATCH_RESOLVER.set(source.resolve)
+    ladder_token = matcher._LADDER_FACTORY.set(ladder.scope)
     try:
         assert strict() == expected
         assert not source.stats
         assert ladder.stats["prepare_hits"] == ladder.stats["prepare_verified"] == 1
     finally:
-        matcher._LADDER_FACTORY.reset(l)
-        matcher._SOURCE_MATCH_RESOLVER.reset(s)
+        matcher._LADDER_FACTORY.reset(ladder_token)
+        matcher._SOURCE_MATCH_RESOLVER.reset(source_token)
 
 
 def test_source_verify_bypasses_resize_resolver(isolated):

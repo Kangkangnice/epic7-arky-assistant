@@ -126,6 +126,29 @@ P2_full 深探针：
 
 #47新增11936次严格原生匹配；#50相对#48普通原生匹配+3599，GaussianBlur+61764（3.37倍），resize+29160（3.29倍），严格+356，OCR不变，普通matchTemplate+11.65s、模糊+15.08s。#77墙钟回落但这些原生计数仍高，后期其他优化/虚拟等待/辅助变化有混杂；不得用墙钟直接归因单函数，亦不能从27节点外推全量。结合现阶段原始数据，下一步优先精确区分同一区域/同一模板的重复预处理与真实不同尺度计算，严格匹配应维护独立完整证据语义；匿名阶梯门需要补兜底救回正例，未经证据与授权不缩减安全判据。历史测试只读审计完成；正式实现仍需独立开发/验收。
 
+### 公共弹窗救回证据及测试职责审计
+
+[专门弹窗回归 CI 48200723024](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48200723024/job/147952062410) 153通过7子测试，原始artifact 16235517076已读取逐次602行（79实际调用节点、26组、92不同完整帧摘要），434原生正向、7救回、161完整阴性，无不可分类。7次救回实际只有3个不同帧-模板-ROI-阈值组合：账号Rank标题原生分差0.066086，骑士团每周奖励同一PC实拍的标题分差0.361986、关闭文字0.140583，后两者各重复3次。最大真实救回分差0.361986距0.4仅0.038014，不能将7次重复视作7种场景。分差门0.1/0.2/0.3分别丢6/3/3次现行正向，否决；0.4/0.5样本内零损失，分别潜在省680/645次追加尝试，但不能凭该样本启用，特别是0.4余量很薄。原先9441阴性阶梯样本仍保留，两组来源/运行环境不同，不直接外推总秒数。下一步如要改变门或尺度，需逐模板跨真实尺寸/版本救回正例与动作完整契约、独立用户授权；本轮无生产判据变更。
+
+按本机off-1原JUnit重新审查实际高耗时测试（节点时间含setup/call/teardown）与main源码：
+
+| 对象 | off-1实际s | 职责及取舍 |
+| --- | ---: | --- |
+| test_shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout[pc/emulator] | 20.254/13.217 | 两场完整交易链、动作序列、耗尽管理辅助队伍页、快捷菜单回大厅 |
+| test_shared_pc_remaining_routes::test_world_boss_default_two_battle_receipts[pc/emulator] | 17.303/9.382 | 相同前19个输入（大厅→骑士团→首领、两次九输入战斗），不同耗尽夹具、两次受控返回；验证自然耗尽、两次结果/奖励回执与导航虚拟等待透传 |
+| test_resume_contracts::test_the_registered_probe_adopts_each_witness_state[labyrinth_stone] | 12.865 | 15个接力见证的注册resume_probe真实状态/页面落点，状态机必须更新；不能以页面一致性代替 |
+| test_vision_backend_parity::test_page_observation_matches_across_backends[labyrinth_stone] | 12.420 | 每路至多12整屏、两套模板装配的observe_page一致性；不验证接力、输入或收尾。源码实际只切换模板目录，未显式进入matching_backend，真实策略双端隔离需独立正确性审计，不能据此删除一端或声称已覆盖所有双端差异 |
+| test_shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route[pc/emulator] | 13.339/9.481 | 每日跨路线实际动作、真实收尾回执后才能启动下条、最后倒计时；单条回放不能替代 |
+| test_labyrinth_stone::test_runner_leaves_shop_when_scroll_reaches_verified_bottom | 7.997 | 滑动证据/底部确认/退出放弃，专门隔离购买判据（_buyable_row替身）；不是完整采购回执用例 |
+| test_community_redeem_receipt::BoundedRecoveryTests::test_the_open_item_stranger_loop_stops_within_the_attempt_limit | 7.917 | 陌生页有限恢复，真实尝试上界、不确认购买、特定异常类型 |
+| test_story_runner::StoryRunnerTests::test_delayed_stage_transition_does_not_repeat_the_click | candidate-1 8.602 | 延迟8帧不重复提交准备战斗；不能因重复截图减少帧数，真实时钟与虚拟sleep边界需审查 |
+
+两个世界首领完整用例共60.156s，前缀相同是职责重叠证据而非可省60秒；终态/收尾契约不同，必须保留。目前两套_run_replay的时钟、模板读取、动作驱动阶段均真实验证，remaining额外导航sleep透传断言；business采用虚拟sleep参数但无该断言。两套均保留，不能用“从最终页面起跑”替代其端到端验证；日常链不裁剪。正式门禁0016已有按影响定向与结果复用制度，不用测试分层偷偷降低全量。后续仅在完整职责矩阵（入口、真实输入/帧、动作/异常、状态、两端、断言）及故障注入可证同等覆盖后提出结构调整；优先复用纯计算，不复制状态机或跳过真实guard。此次审计未找到可直接安全删除的高耗时测试。
+
+### 新一轮独立全量研发
+
+第一批本机全量失败后，停止叠加旧插件，以main 75fe24b分别建三条独立实验： [源输入普通LRU](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48196654190) 73b9603；[扫描内共享准备](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48197989337) b8ce906；[严格峰值证据](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48200223928) 347c5a9。三项均已完成独立前置验证并进入完整单进程A/B，当前无最终净收益结果。核心本机依赖对齐、同runner配对、完整节点与WSET<=400MiB；首对正收益才反序复验。严格候选再做全量fresh verify。早期多尺度e1fa9c9任务不可由当前接口取消，不作为新提交的放行结果。三项不相加、不盲目启动更多全量；下一步核实际原生调用/命中和耗时，淘汰负收益，必要时补完整fresh验证与组合对照；未获真实全量正收益不默认启用。本机仅最终验收，main不动。
+
 本机A4保持128MiB夹具缓存与逐测工作集修剪：基线308.9s/WSET339.1MiB；关修剪321.7s/700.8MiB；64MiB缓存328.4s/319.2MiB；关缓存331.7s/276.9MiB。单轮顺序执行有预热/顺序混淆；硬缺页整机上界<0.1%，不把大量软缺页认作磁盘换页。不再单独投入内存调参；组合候选仍需实测。
 
 ## 5. 短期发布与长期任务

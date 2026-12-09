@@ -118,6 +118,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/hero_catalog.py": HERO_ROSTER_TESTS,
     "games/epic7/hero_match.py": HERO_ROSTER_TESTS,
     "desktop_qt/route_options_dialog.py": (*HERO_ROSTER_TESTS, "route_options", "ui_copy_style"),
+    # 选项声明的文案由任务中心那份「已确认文案」表逐字核对；只按 stem 匹配会漏掉它，
+    # 增删选项时本地门禁全绿而 PR 的全量回归失败。
+    "games/epic7/route_options.py": ("route_options", "task_center"),
     "desktop_qt/floating.py": ("run_progress", "ui_copy_style"),
     "desktop_qt/app.py": ("desktop_catalog", "desktop_session", "desktop_worker", "ui_copy_style"),
     "tools/add_hero.py": ("add_hero", "hero_roster_check"),

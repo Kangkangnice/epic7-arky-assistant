@@ -13,6 +13,8 @@ def test_packing_covers_files_once_and_respects_workers():
         waves = research.plan(targets, workers, weights)
         research.validate_partition(targets, waves, workers)
         assert waves == research.plan(targets, workers, weights)
+        assert len(waves) == 1 and len(waves[0]) == workers
+        assert all(group == sorted(group) for group in waves[0])
     assert research.plan(targets, 1, weights) == [[[f"{research.check.PACKAGE}/tests"]]]
 
 
@@ -44,3 +46,14 @@ def test_ledger_digest_preserves_subtest_identity_and_multiplicity(tmp_path):
     assert research.digest(one) == research.digest(research.read_reports(tmp_path))
     path.write_text("\n".join(json.dumps(x) for x in [row, row]), encoding="utf-8")
     assert research.digest(one) != research.digest(research.read_reports(tmp_path))
+
+
+def test_native_desktop_family_stays_together_in_lexical_order():
+    targets = ["test_desktop_qqbot_dialog.py", "test_desktop_qt_arky.py",
+               "test_desktop_preflight.py", "test_v65_desktop_window.py",
+               "test_heavy.py", "test_other.py"]
+    weights = dict.fromkeys(targets, 10.0)
+    waves = research.plan(targets, 2, weights)
+    group = next(g for g in waves[0] if targets[0] in g)
+    assert set(targets[:4]) <= set(group)
+    assert group == sorted(group)

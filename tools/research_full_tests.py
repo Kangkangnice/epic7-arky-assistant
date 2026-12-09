@@ -87,9 +87,22 @@ def plan(targets, workers, weights):
         target: weights.get(Path(target).name, fallback) + check.PER_FILE_OVERHEAD_SECONDS
         for target in targets
     }
-    bundles = sorted(check._pack_by_time(estimates),
-                     key=lambda group: sum(estimates[t] for t in group), reverse=True)
-    waves = [bundles[i:i + workers] for i in range(0, len(bundles), workers)]
+    # Keep desktop UI tests together in original lexical order. They share
+    # native GUI process state. Other files remain indivisible scheduling units.
+    desktop = sorted(t for t in targets if Path(t).name.startswith("test_desktop_")
+                     or Path(t).name == "test_v65_desktop_window.py")
+    groups = [[t] for t in targets if t not in desktop]
+    if desktop:
+        groups.append(desktop)
+    loads = [0.0] * workers
+    lanes = [[] for _ in range(workers)]
+    for group in sorted(groups, key=lambda g: (-sum(estimates[t] for t in g), tuple(g))):
+        slot = min(range(workers), key=lambda i: (loads[i], i))
+        lanes[slot].extend(group)
+        loads[slot] += sum(estimates[t] for t in group)
+    # Few long-lived processes remove repeated collection/import, per-worker
+    # cache cold starts, and the barrier between dozens of tiny waves.
+    waves = [[sorted(lane) for lane in lanes if lane]]
     validate_partition(targets, waves, workers)
     return waves
 
@@ -166,7 +179,7 @@ def worker_env(root, workers):
     env = check._pytest_env()
     env.pop("PYTEST_ADDOPTS", None)
     env.update({
-        "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "PYTHONFAULTHANDLER": "1",
         "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1",
         "EPIC7_MATCH_CACHE": "1", "EPIC7_TEST_FIXTURE_CACHE": "1",
@@ -279,6 +292,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--diagnose-shard", action="store_true")
     parser.add_argument("--workers", type=int, choices=(2, 4))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--baseline-arg", action="append", default=[])
@@ -288,10 +302,11 @@ def main():
         parser.error("Cloud Windows research only, not the formal local gate")
     if os.environ.get("PYTEST_ADDOPTS"):
         parser.error("Unexpected PYTEST_ADDOPTS")
-    if args.calibrate == bool(args.plan):
-        parser.error("Choose calibration or a verified frozen plan")
-    if args.calibrate and (args.baseline_arg or args.candidate_arg or args.workers):
-        parser.error("Calibration uses unmodified tests and fixed profiles")
+    if sum((args.calibrate, args.diagnose_shard, bool(args.plan))) != 1:
+        parser.error("Choose calibration, failed-shard diagnosis or a verified frozen plan")
+    if (args.calibrate or args.diagnose_shard) and (
+            args.baseline_arg or args.candidate_arg or args.workers):
+        parser.error("Calibration/diagnosis uses unmodified tests and fixed profiles")
     output = args.output.resolve()
     if output.is_relative_to(check.PACKAGE_DIR) or (output.exists() and any(output.iterdir())):
         parser.error("Output must be new/empty outside checkout")
@@ -309,15 +324,62 @@ def main():
         "cloud_research_limit_mib": RESEARCH_LIMIT_MIB,
         "formal_gate": False,
     })
+    if args.diagnose_shard:
+        # Exact file order from the failed calibration plan, artifact
+        # 16241594398, wave index 16. No failure is converted to success.
+        original_names = (
+            "test_unknown_screen.py", "test_evidence_diagnostics.py",
+            "test_epic7_side_story_boss_ladder.py", "test_template_paths.py",
+            "test_desktop_qt_arky.py", "test_desktop_qqbot_dialog.py",
+            "test_daily_tasks.py", "test_finish_at_home.py", "test_vision_policy.py",
+            "test_public_flow_verification.py", "test_desktop_preflight.py",
+            "test_vision_tracking.py", "test_arena_outcome.py",
+            "test_pc_capture_gdi.py", "test_docs_index.py",
+        )
+        prefix = f"{check.PACKAGE}/tests/"
+        original = [prefix + name for name in original_names]
+        peer = [prefix + "test_epic7_side_story_countdown.py"]
+        if not set(original + peer) <= set(targets):
+            raise RuntimeError("Failed-shard evidence inventory changed")
+        observed = []
+        for label, group in (("original-order", original),
+                             ("sorted-order-1", sorted(original)),
+                             ("sorted-order-2", sorted(original))):
+            try:
+                result = run(output, label, 2, [[group, peer]], [])
+            except RuntimeError as exc:
+                observed.append({"label": label, "error": str(exc), "success": False})
+            else:
+                observed.append({"label": label, "success": True, "result": result})
+            write_json(output / "diagnosis.json", observed)
+        sorted_runs = observed[1:]
+        stable = all(row["success"] for row in sorted_runs)
+        if stable:
+            stable = same_outcomes(sorted_runs[0]["result"], sorted_runs[1]["result"])
+            if observed[0]["success"]:
+                stable = stable and same_outcomes(observed[0]["result"], sorted_runs[0]["result"])
+        print("[research-shard-diagnosis] " + json.dumps({
+            "runs": [{"label": row["label"], "success": row["success"],
+                      "error": row.get("error")} for row in observed],
+            "sorted_stable": stable,
+        }), flush=True)
+        return 0 if stable else 1
     if args.calibrate:
         serial = run(output, "serial", 1, plan(targets, 1, {}), [])
         candidates = []
-        for workers in (2, 4):
+        for workers in (4, 2):
             if workers > len(psutil.Process().cpu_affinity()):
                 print(f"[research] {workers} workers exceeds CPU affinity; skip", flush=True)
                 continue
             waves = plan(targets, workers, serial["weights"])
-            result = run(output, f"workers-{workers}", workers, waves, [])
+            try:
+                result = run(output, f"workers-{workers}", workers, waves, [])
+            except RuntimeError as exc:
+                candidates.append({"workers": workers, "equivalent": False,
+                                   "error": str(exc)})
+                write_json(output / "summary.json", {"serial": serial, "candidates": candidates})
+                print(f"[research-profile-failed] workers={workers}: {exc}", flush=True)
+                continue
             result["equivalent"] = same_outcomes(serial, result)
             result["saving_percent"] = 100 * (1 - result["seconds"] / serial["seconds"])
             candidates.append(result)

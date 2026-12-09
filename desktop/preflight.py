@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import region_for_package
@@ -40,6 +41,7 @@ class PreflightReport:
     warning: str | None = None
     error_code: str | None = None
     detection_id: str | None = None
+    adb_connection: AdbConnection | None = None
 
     @property
     def can_start(self) -> bool:
@@ -169,6 +171,7 @@ def run_preflight(
     window_factory: Callable[[], Epic7Window] = Epic7Window,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
+    adb_connection: AdbConnection | None = None,
 ) -> PreflightReport:
     stage("system")
     system = platform_name or platform.system()
@@ -189,7 +192,8 @@ def run_preflight(
 
     stage("emulator_discovery")
     try:
-        probe = window_factory()
+        probe = (Epic7Window(connection=adb_connection)
+                 if adb_connection is not None and window_factory is Epic7Window else window_factory())
     except Exception as error:
         return _blocked(str(error), "ENV-UNKNOWN", error)
     finish_stage(package=getattr(probe, "game_package", ""))
@@ -217,4 +221,5 @@ def run_preflight(
         (width, height),
         emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
+        adb_connection=getattr(probe, "connection", None),
     )

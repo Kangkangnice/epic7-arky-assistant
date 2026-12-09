@@ -347,3 +347,5 @@ auto_game_unified/
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
 
 模拟器实例端口发现补充：`core/emulator_discovery.py` 从应用宝注册表解析版本化 ADB 目录，从蓝叠注册表定位 `bluestacks.conf` 并读取每实例 ADB 端口；MuMuManager 的实例信息和雷电 list2 根据匹配的运行进程安装位置发现管理工具，不从无关 PATH ADB 同目录启动厂商程序；夜神、逍遥、旧版 MuMu 的实例配置转发记录也可提供端口证据。只优先连接与实际本机回环监听及厂商进程所有权吻合的端口；旧的已知进程监听兜底仍保留。应用宝仅采用注册表安装根内进程拥有的文档端口 5555。所有候选继续由标准 ADB 和游戏身份验证决定。来源：[MaaFramework 发现实现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)、[ALAS 配置发现](https://github.com/LmeSzinc/AzurLaneAutoScript/blob/4c00b7dbd68a9be8c88679e5f6c2e370b4bb27b5/module/device/platform/emulator_windows.py)、[MAA Windows 兼容清单](https://docs.maa.plus/zh-cn/manual/device/windows.html)。尚无新厂商实机通过声明。
+
+显式 ADB 连接配置由 `core/adb_connection.py` 管理，设备地址、独立服务端口和程序路径在检测及 Worker 之间传递。独立服务使用明确的本机 `-H/-P`，不继承其他 ADB server socket。检测成功后传递实际 ADB 程序、设备号与游戏包名，Worker 仍重新验证，不静默切换目标。输入通道恢复只复查目标连接，不重启共享 ADB 服务。高级配置界面和实机验收仍以专项门禁为准。

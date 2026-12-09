@@ -64,3 +64,7 @@ Androws 即腾讯应用宝，不重复计为品牌。补应用宝注册表、蓝
 ### 扩展环境边界
 
 夜神、逍遥和旧版 MuMu 转发配置解析已纳入候选，仅接受目标 guestport 5555 的 TCP 记录与本机实际监听交叉验证。ModAVD 官方文档说明其使用独立 ADB server（https://modavd.github.io/components/manager），需要先实现显式服务端口隔离，不能混用默认 5037；Google Play 游戏开发者版官方文档给出 6520 和版本化 ADB 目录（https://developer.android.com/games/playgames/pg-emulator），纳入手动配置待验，不盲连固定端口。GameLoop 尚无可靠通用自动发现依据，保留通用入口，不写猜测规则；WSA/Google Play 玩家版不承诺支持。
+
+### 显式连接及运行期恢复候选
+
+新增 AdbConnection（可指定本机服务端口与目标地址），前端检测/启动复检预留同一配置入口，成功复检的 ADB 路径、设备号及包名传递给 Worker，重新检查目标而非自动改选。运行期通道失败仅复查原目标，不重启共享服务。尚需完成高级配置 UI、存档及端到端 Windows 验证；设备号和包名并非跨重启的物理实例证明，不能宣称解决所有多服务冲突。

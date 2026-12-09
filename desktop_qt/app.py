@@ -1826,11 +1826,12 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("环境检测开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
+        connection = self.controller.adb_connection if backend == "emulator" else None
 
         def job() -> None:
             try:
                 result: object = recorded_preflight(
-                    self.data_root, backend, "manual", lambda: run_preflight(window_backend=backend),
+                    self.data_root, backend, "manual", lambda: run_preflight(window_backend=backend, adb_connection=connection),
                 )
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
@@ -1923,6 +1924,7 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("运行环境复检开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
+        connection = self.controller.adb_connection if backend == "emulator" else None
         # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
         # 普通 Path 会让只有 PC 素材的成就领取被误判成缺图。
         template_root = template_root_for_backend(self.template_root, backend)
@@ -1932,7 +1934,7 @@ class QtDesktopWindow(FluentWindow):
             error = None
             try:
                 report = recorded_preflight(
-                    self.data_root, backend, "start_recheck", lambda: run_preflight(window_backend=backend),
+                    self.data_root, backend, "start_recheck", lambda: run_preflight(window_backend=backend, adb_connection=connection),
                 )
                 if report.can_start:
                     # 只验真正要跑的路线；被后端筛掉的不许挡住其余勾选。

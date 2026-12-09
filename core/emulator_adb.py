@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 import psutil
 
+from .adb_connection import is_loopback_serial
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
 from .emulator_rules import (
@@ -102,15 +103,25 @@ def _run(
     args: list[str],
     *,
     timeout: float = _ADB_TIMEOUT,
+    server_port: int | None = None,
 ) -> subprocess.CompletedProcess:
     """统一执行 adb 命令，屏蔽窗口。
 
     超时做成关键字参数，测试里用二参数替身时也能接住 ``capture_render`` 的调用。
     """
     started = perf_counter()
+    # Explicit local server selection must not inherit a different server socket.
+    env = None
+    prefix: list[str] = []
+    if server_port is not None:
+        env = os.environ.copy()
+        for name in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT"):
+            env.pop(name, None)
+        prefix = ["-H", "127.0.0.1", "-P", str(server_port)]
     try:
         result = subprocess.run(
-            [str(adb), *args],
+            [str(adb), *prefix, *args],
+            **({"env": env} if env is not None else {}),
             check=False,
             capture_output=True,
             timeout=timeout,
@@ -411,6 +422,8 @@ def discover_game_device(
     game_packages: tuple[str, ...] = GAME_PACKAGES,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess] = _run,
     allow_global_repair: bool = False,
+    selected_serial: str = "",
+    expected_package: str = "",
 ) -> AdbDeviceSpec:
     """找到唯一一个「正在跑第七史诗」的 adb 设备（国服与外服包名都认）。
 
@@ -438,7 +451,15 @@ def discover_game_device(
             repairs = 2
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
 
-    if not game_devices:
+    if selected_serial and not game_devices and is_loopback_serial(selected_serial):
+        unauthorized_serials = {parts[0] for line in output.splitlines()
+                                if len(parts := line.split()) >= 2 and parts[1] == "unauthorized"}
+        if selected_serial not in set(online) | unauthorized_serials:
+            _repair_adb(adb, runner, (["connect", selected_serial],))
+            repairs += 1
+            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
+
+    if not selected_serial and not game_devices:
         if not allow_global_repair and (offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)):
             note("adb_global_repair_skipped", reason="not_authorized")
         # An unrelated online device must not prevent discovery of an unconnected
@@ -486,8 +507,13 @@ def discover_game_device(
             "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。",
             "ENV-ADB-005" if has_unauthorized else "ENV-ADB-003",
         )
-    note("adb_target_selected", device=device_alias(game_devices[0].serial), package=game_devices[0].game_package)
-    return game_devices[0]
+    selected = game_devices[0]
+    if selected_serial and selected.serial != selected_serial:
+        raise EmulatorNotFound("已检测到的游戏与指定设备不一致，请重新检测或修改连接配置。", "ENV-GAME-002")
+    if expected_package and selected.game_package != expected_package:
+        raise EmulatorNotFound("游戏发行版本已变化，请重新检测环境。", "ENV-GAME-002")
+    note("adb_target_selected", device=device_alias(selected.serial), package=selected.game_package)
+    return selected
 
 
 class AdbEmulatorClient:
@@ -592,6 +618,16 @@ class AdbEmulatorClient:
         _raise_on_adb_error(result, "通道探测")
         if b"ping" not in _output_bytes(result).lower():
             raise RuntimeError("模拟器输入通道探测无回显")
+
+    def recover_target(self) -> None:
+        """Reconnect only this explicit local endpoint, without restarting the server."""
+        if is_loopback_serial(self.device.serial):
+            self._runner(self.adb, ["connect", self.device.serial])
+        self.probe()
+        result = self._runner(self.adb, [*self._base(), "shell", "pidof", self.device.game_package])
+        pids = (result.stdout or b"").split()
+        if result.returncode != 0 or str(self.device.game_pid).encode("ascii") not in pids:
+            raise RuntimeError("模拟器游戏进程身份已变化，请重新检测环境")
 
     def description(self) -> str:
         return f"ADB 设备 {self.device.serial}（游戏进程 {self.device.game_pid}）"

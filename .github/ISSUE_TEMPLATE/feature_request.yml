@@ -68,8 +68,10 @@ body:
       label: 适用的游戏客户端
       options:
         - 雷电模拟器
+        - MuMu 模拟器
+        - 其他模拟器
         - PC 客户端
-        - 两个客户端
+        - 多个客户端
         - 不涉及游戏客户端
         - 不确定
     validations:
@@ -79,4 +81,4 @@ body:
     id: detail
     attributes:
       label: 补充说明
-      description: 入口在哪、每天/每周限制几次、什么时候刷新、有没有必须先满足的条件
+      description: 入口在哪、适用区服、每天/每周限制几次、什么时候刷新、有没有必须先满足的条件；涉及多个客户端时请列出。

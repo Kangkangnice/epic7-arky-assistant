@@ -47,7 +47,21 @@ body:
       label: 游戏客户端
       options:
         - 雷电模拟器
+        - MuMu 模拟器
+        - 其他模拟器
         - PC 客户端
+        - 不涉及游戏客户端
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server
+    attributes:
+      label: 游戏区服
+      options:
+        - 国服
+        - 外服（请在运行环境注明具体区服）
         - 不涉及游戏客户端
         - 不确定
     validations:
@@ -57,7 +71,7 @@ body:
     id: env
     attributes:
       label: 运行环境
-      description: 填写 Windows 版本、客户端版本、渲染区分辨率和缩放比例。源码运行请加上 Python 版本。
+      description: 填写 Windows 版本、游戏及客户端版本、具体区服、渲染区分辨率和缩放比例。源码运行请加上 Python 版本。
       placeholder: Windows 11，PC 客户端，1920x1080，缩放 100%，Python 3.11
     validations:
       required: true
@@ -71,6 +85,7 @@ body:
         - "1：运行故障 / 认不出页面 / 超时"
         - "2：资源耗尽停止"
         - "130：我手动停止的"
+        - 其他退出码（请在补充信息注明原值）
         - 没有退出码或不确定
     validations:
       required: true

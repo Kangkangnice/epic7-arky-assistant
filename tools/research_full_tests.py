@@ -1,8 +1,8 @@
-"""Cloud-only full-suite research harness, independent of the release gate.
+"""Full-suite research harness, independent of the release gate.
 
-Run from the package parent. Reuse check's measured file packing, require
-complete outcomes and sample concurrent process-tree working sets. The same
-frozen plan can be used for baseline/candidate plugin comparisons.
+Cloud uses a qualified four-worker plan; local research caps itself at two
+workers and falls back to serial when memory or qualification is insufficient.
+Paired comparisons freeze the plan, verify outcomes and enforce memory guards.
 """
 from __future__ import annotations
 
@@ -27,6 +27,76 @@ from auto_game_unified.tools import check
 MIB = 1024**2
 RESEARCH_LIMIT_MIB = 2048
 FREE_FLOOR_MIB = 1024
+LOCAL_START_MIB = 1024
+LOCAL_TWO_START_MIB = 3072
+LOCAL_FREE_FLOOR_MIB = 768
+# Research targets, not release acceptance thresholds.
+RESEARCH_TARGET_SECONDS = {1: 900, 2: 600, 4: 360}
+RESEARCH_STRETCH_SECONDS = {1: 720, 2: 450, 4: 300}
+OUTCOME_KEYS = ("collection_digest", "reports_digest", "junit_digest", "subtests",
+                "collected_count", "report_count", "junit_count")
+PLUGIN_OPTIONS = {
+    "auto_game_unified.tests.source_match_trial": "--source-match",
+    "auto_game_unified.tests.ladder_preparation_trial": "--ladder-preparation",
+    "auto_game_unified.tests.strict_peak_trial": "--strict-peaks",
+}
+
+
+def local_workers(available_mib, logical_cpus, qualified_two):
+    if available_mib < LOCAL_START_MIB:
+        raise RuntimeError("Local research needs at least 1 GiB available memory")
+    return 2 if (qualified_two and available_mib >= LOCAL_TWO_START_MIB
+                 and logical_cpus >= 2) else 1
+
+
+def memory_limits(profile, workers):
+    if profile == "cloud":
+        return RESEARCH_LIMIT_MIB, None, FREE_FLOOR_MIB
+    if profile != "local" or workers not in (1, 2):
+        raise ValueError("Invalid research memory profile")
+    return (512, 1536, LOCAL_FREE_FLOOR_MIB) if workers == 1 else (
+        768, 2048, LOCAL_FREE_FLOOR_MIB)
+
+
+def check_start_memory(profile, workers):
+    if profile == "local":
+        available = psutil.virtual_memory().available / MIB
+        if local_workers(available, len(psutil.Process().cpu_affinity()), True) < workers:
+            raise RuntimeError("Local memory/CPU insufficient for fixed two-worker plan")
+
+
+def validate_plugin_args(args):
+    # Exact opt-in research switches only, not arbitrary pytest selectors,
+    # collection modifiers, maxfail, or other coverage-changing arguments.
+    remaining = list(args)
+    seen = set()
+    while remaining:
+        if len(remaining) < 3 or remaining[0] != "-p":
+            raise ValueError("Use registered -p PLUGIN --option=off|reuse|verify triples")
+        _, plugin, option = remaining[:3]
+        del remaining[:3]
+        prefix = PLUGIN_OPTIONS.get(plugin)
+        if not prefix or plugin in seen or option not in {
+                prefix + "=" + mode for mode in ("off", "reuse", "verify")}:
+            raise ValueError("Unregistered or repeated research plugin option")
+        seen.add(plugin)
+
+
+def load_plan(path, targets, *, maximum_workers):
+    frozen = json.loads(path.read_text(encoding="utf-8"))
+    workers = frozen.get("workers")
+    if workers not in (2, 4) or workers > maximum_workers:
+        raise ValueError("Worker profile differs")
+    if (not frozen.get("equivalent") or frozen.get("targets") != targets
+            or set(frozen.get("serial_outcomes", {})) != set(OUTCOME_KEYS)):
+        raise ValueError("Plan not qualified or current test inventory changed")
+    validate_partition(targets, frozen["waves"], workers)
+    return frozen
+
+
+def require_serial_outcomes(frozen, result):
+    if not same_outcomes(frozen["serial_outcomes"], result):
+        raise RuntimeError("Full research ledger differs from qualified serial reference")
 
 
 def write_json(path, data):
@@ -108,9 +178,7 @@ def plan(targets, workers, weights):
 
 
 def same_outcomes(baseline, candidate):
-    keys = ("collection_digest", "reports_digest", "junit_digest", "subtests",
-            "collected_count", "report_count", "junit_count")
-    return all(baseline[k] == candidate[k] for k in keys)
+    return all(baseline[k] == candidate[k] for k in OUTCOME_KEYS)
 
 
 def terminate_all(processes):
@@ -129,7 +197,8 @@ def terminate_all(processes):
         process.wait()
 
 
-def watch(processes):
+def watch(processes, profile, workers):
+    rss_limit, private_limit, free_floor = memory_limits(profile, workers)
     peak_rss = 0
     peak_private = 0
     historical_sum = 0
@@ -162,8 +231,12 @@ def watch(processes):
         historical_sum = max(historical_sum, historical)
         free = psutil.virtual_memory().available
         minimum_available = min(minimum_available, free)
-        if rss > RESEARCH_LIMIT_MIB * MIB or free < FREE_FLOOR_MIB * MIB:
-            raise RuntimeError("Cloud research memory guard exceeded")
+        if (rss > rss_limit * MIB or free < free_floor * MIB
+                or (private_limit is not None and private > private_limit * MIB)):
+            raise RuntimeError(
+                f"{profile} research memory guard: RSS={rss/MIB:.1f} MiB, "
+                f"private={private/MIB:.1f} MiB, available={free/MIB:.1f} MiB"
+            )
         sleep(0.2)
     if not samples:
         raise RuntimeError("No concurrent memory samples")
@@ -193,10 +266,12 @@ def worker_env(root, workers):
     return env
 
 
-def run(output, label, workers, waves, extra):
+def run(output, label, workers, waves, extra, *, profile="cloud"):
+    check_start_memory(profile, workers)
     root = output / label
     root.mkdir()
-    write_json(root / "plan.json", {"workers": workers, "waves": waves, "extra": extra})
+    write_json(root / "plan.json", {"workers": workers, "waves": waves, "extra": extra,
+                                    "profile": profile})
     collected = Counter()
     reports = Counter()
     junit = Counter()
@@ -225,7 +300,7 @@ def run(output, label, workers, waves, extra):
                         cmd, cwd=check.WORKSPACE, env=worker_env(worker, workers),
                         stdout=sink, stderr=subprocess.STDOUT,
                     ))
-            sample = watch(children)
+            sample = watch(children, profile, workers)
         finally:
             if any(process.poll() is None for process in children):
                 terminate_all(children)
@@ -271,6 +346,9 @@ def run(output, label, workers, waves, extra):
         raise RuntimeError("Collected and executed node sets differ")
     result = {
         "label": label, "workers": workers, "seconds": monotonic() - began,
+        "profile": profile,
+        "target_seconds": RESEARCH_TARGET_SECONDS[workers],
+        "stretch_seconds": RESEARCH_STRETCH_SECONDS[workers],
         "cpu_seconds": cpu, "worker_peak_wset_mib": worker_peak,
         "worker_peak_commit_mib": worker_commit,
         "sampled_peak_tree_rss_mib": max(s["sampled_peak_tree_rss_mib"] for s in stats),
@@ -282,6 +360,8 @@ def run(output, label, workers, waves, extra):
         "report_count": sum(reports.values()), "junit_count": sum(junit.values()),
         "subtests": subtests, "weights": dict(weights),
     }
+    result["target_met"] = result["seconds"] <= result["target_seconds"]
+    result["stretch_met"] = result["seconds"] <= result["stretch_seconds"]
     write_json(root / "report.json", result)
     print("[research-result] " + json.dumps({k: v for k, v in result.items()
           if k != "weights"}), flush=True)
@@ -293,20 +373,38 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--diagnose-shard", action="store_true")
+    parser.add_argument("--profile", choices=("cloud", "local"),
+                        default="cloud" if os.environ.get("GITHUB_ACTIONS") == "true" else "local")
+    parser.add_argument("--local-run", action="store_true",
+                        help="Auto-select one or qualified two workers; --plan optional")
     parser.add_argument("--workers", type=int, choices=(2, 4))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--baseline-arg", action="append", default=[])
     parser.add_argument("--candidate-arg", action="append", default=[])
     args = parser.parse_args()
-    if sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
-        parser.error("Cloud Windows research only, not the formal local gate")
+    if sys.platform != "win32":
+        parser.error("Windows research only, not the formal gate")
+    if args.profile == "cloud" and os.environ.get("GITHUB_ACTIONS") != "true":
+        parser.error("Four-worker cloud profile is restricted to GitHub Actions")
+    if args.local_run and args.profile != "local":
+        parser.error("Local auto mode requires local profile")
+    if args.diagnose_shard and args.profile != "cloud":
+        parser.error("Native crash reproduction is cloud-only")
     if os.environ.get("PYTEST_ADDOPTS"):
         parser.error("Unexpected PYTEST_ADDOPTS")
-    if sum((args.calibrate, args.diagnose_shard, bool(args.plan))) != 1:
-        parser.error("Choose calibration, failed-shard diagnosis or a verified frozen plan")
+    if sum((args.calibrate, args.diagnose_shard, args.local_run,
+            bool(args.plan) and not args.local_run)) != 1:
+        parser.error("Choose calibration, diagnosis, local auto run or a qualified paired plan")
     if (args.calibrate or args.diagnose_shard) and (
-            args.baseline_arg or args.candidate_arg or args.workers):
+            args.baseline_arg or args.candidate_arg or args.workers or args.plan):
         parser.error("Calibration/diagnosis uses unmodified tests and fixed profiles")
+    if args.local_run and (args.baseline_arg or args.workers):
+        parser.error("Local auto run chooses workers itself")
+    try:
+        validate_plugin_args(args.baseline_arg)
+        validate_plugin_args(args.candidate_arg)
+    except ValueError as exc:
+        parser.error(str(exc))
     output = args.output.resolve()
     if output.is_relative_to(check.PACKAGE_DIR) or (output.exists() and any(output.iterdir())):
         parser.error("Output must be new/empty outside checkout")
@@ -321,6 +419,10 @@ def main():
         "sha": head, "python": sys.version, "targets": targets,
         "cpu_count": psutil.cpu_count(), "affinity": psutil.Process().cpu_affinity(),
         "total_mib": psutil.virtual_memory().total / MIB,
+        "profile": args.profile,
+        "research_target_seconds": RESEARCH_TARGET_SECONDS,
+        "research_stretch_seconds": RESEARCH_STRETCH_SECONDS,
+        "formal_target_seconds": 360, "formal_worker_peak_mib": 400,
         "cloud_research_limit_mib": RESEARCH_LIMIT_MIB,
         "formal_gate": False,
     })
@@ -423,16 +525,35 @@ def main():
             "equivalent": equivalent,
         }), flush=True)
         return 0 if reproduced and stable else 1
+    if args.local_run:
+        frozen = None
+        if args.plan:
+            frozen = load_plan(args.plan, targets, maximum_workers=2)
+        workers = local_workers(psutil.virtual_memory().available / MIB,
+                                len(psutil.Process().cpu_affinity()), frozen is not None)
+        waves = frozen["waves"] if workers == 2 else plan(targets, 1, {})
+        result = run(output, "local-research", workers, waves, args.candidate_arg,
+                     profile="local")
+        if frozen is not None:
+            require_serial_outcomes(frozen, result)
+        write_json(output / "summary.json", {"result": result, "formal_gate": False})
+        return 0
     if args.calibrate:
-        serial = run(output, "serial", 1, plan(targets, 1, {}), [])
+        serial = run(output, "serial", 1, plan(targets, 1, {}), [], profile=args.profile)
         candidates = []
-        for workers in (4, 2):
+        for workers in ((4, 2) if args.profile == "cloud" else (2,)):
+            if (args.profile == "local" and local_workers(
+                    psutil.virtual_memory().available / MIB,
+                    len(psutil.Process().cpu_affinity()), True) < 2):
+                print("[research] Local memory insufficient for two-worker qualification", flush=True)
+                continue
             if workers > len(psutil.Process().cpu_affinity()):
                 print(f"[research] {workers} workers exceeds CPU affinity; skip", flush=True)
                 continue
             waves = plan(targets, workers, serial["weights"])
             try:
-                result = run(output, f"workers-{workers}", workers, waves, [])
+                result = run(output, f"workers-{workers}", workers, waves, [],
+                             profile=args.profile)
             except RuntimeError as exc:
                 candidates.append({"workers": workers, "equivalent": False,
                                    "error": str(exc)})
@@ -445,6 +566,8 @@ def main():
             write_json(output / f"plan-{workers}.json", {
                 "targets": targets, "workers": workers, "waves": waves,
                 "equivalent": result["equivalent"], "calibrated_sha": head,
+                "profile": args.profile,
+                "serial_outcomes": {key: serial[key] for key in OUTCOME_KEYS},
             })
             write_json(output / "summary.json", {"serial": serial, "candidates": candidates})
         eligible = [r for r in candidates if r["equivalent"] and r["saving_percent"] > 0]
@@ -461,12 +584,10 @@ def main():
                          for r in [serial, *candidates]],
         }), flush=True)
         return 0 if best else 1
-    frozen = json.loads(args.plan.read_text(encoding="utf-8"))
+    frozen = load_plan(args.plan, targets, maximum_workers=4 if args.profile == "cloud" else 2)
     workers = frozen["workers"]
-    if workers not in (2, 4) or (args.workers and args.workers != workers):
+    if args.workers and args.workers != workers:
         parser.error("Worker profile differs")
-    if not frozen["equivalent"] or frozen["targets"] != targets:
-        parser.error("Plan not equivalent or current test inventory changed")
     if workers > len(psutil.Process().cpu_affinity()):
         parser.error("Profile exceeds available logical CPUs")
     waves = frozen["waves"]
@@ -475,18 +596,22 @@ def main():
         parser.error("Specify distinct opt-in baseline and candidate settings")
     # Keep the plan fixed across every paired run; no adaptive replanning.
     rows = [
-        run(output, "off-1", workers, waves, args.baseline_arg),
-        run(output, "candidate-1", workers, waves, args.candidate_arg),
+        run(output, "off-1", workers, waves, args.baseline_arg, profile=args.profile),
+        run(output, "candidate-1", workers, waves, args.candidate_arg, profile=args.profile),
     ]
+    for row in rows:
+        require_serial_outcomes(frozen, row)
     for r in rows[1:]:
         if not same_outcomes(rows[0], r):
             raise RuntimeError("Research A/B outcomes differ")
     positive = rows[1]["seconds"] < rows[0]["seconds"]
     if positive:
         rows.extend([
-            run(output, "candidate-2", workers, waves, args.candidate_arg),
-            run(output, "off-2", workers, waves, args.baseline_arg),
+            run(output, "candidate-2", workers, waves, args.candidate_arg, profile=args.profile),
+            run(output, "off-2", workers, waves, args.baseline_arg, profile=args.profile),
         ])
+        for row in rows[2:]:
+            require_serial_outcomes(frozen, row)
         if not all(same_outcomes(rows[0], r) for r in rows[1:]):
             raise RuntimeError("Research reverse-pair outcomes differ")
         positive = rows[2]["seconds"] < rows[3]["seconds"]

@@ -56,7 +56,9 @@ class RouteContractValidationTests(unittest.TestCase):
             mode="legacy_route", action_evidence="自己的稳定帧等待"
         )
         for contract in (by_transition, by_exempt):
-            with self.subTest(contract=contract):
+            # Distinct mode names identify the two unchanged contracts without
+            # the process-dependent repr ordering of their frozenset overlays.
+            with self.subTest(mode=contract.mode):
                 self.assertEqual(
                     [], validate_contract(contract, STATES, POPUPS, EXEMPT)
                 )

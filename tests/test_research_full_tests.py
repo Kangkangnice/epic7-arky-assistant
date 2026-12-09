@@ -57,3 +57,49 @@ def test_native_desktop_family_stays_together_in_lexical_order():
     group = next(g for g in waves[0] if targets[0] in g)
     assert set(targets[:4]) <= set(group)
     assert group == sorted(group)
+
+
+def test_local_profile_refuses_low_memory_and_never_exceeds_two():
+    with pytest.raises(RuntimeError, match="at least"):
+        research.local_workers(1023, 16, True)
+    assert research.local_workers(1024, 16, True) == 1
+    assert research.local_workers(3071, 16, True) == 1
+    assert research.local_workers(3072, 16, False) == 1
+    assert research.local_workers(3072, 1, True) == 1
+    assert research.local_workers(3072, 16, True) == 2
+    assert research.memory_limits("local", 1) == (512, 1536, 768)
+    assert research.memory_limits("local", 2) == (768, 2048, 768)
+    with pytest.raises(ValueError):
+        research.memory_limits("local", 4)
+
+
+def test_research_plugin_options_cannot_change_collection():
+    plugin = "auto_game_unified.tests.source_match_trial"
+    research.validate_plugin_args(["-p", plugin, "--source-match=reuse"])
+    for bad in (["-k", "one"], ["--maxfail=1"], ["-p", plugin, "--source-match=no"],
+                ["-p", "unknown", "--source-match=reuse"],
+                ["-p", plugin, "--source-match=off", "-k", "one"]):
+        with pytest.raises(ValueError):
+            research.validate_plugin_args(bad)
+
+
+def test_frozen_plan_requires_full_serial_outcomes(tmp_path):
+    targets = ["a", "b"]
+    path = tmp_path / "plan.json"
+    expected = dict.fromkeys(research.OUTCOME_KEYS, "proof")
+    frozen = {"workers": 2, "waves": [[["a"], ["b"]]], "targets": targets,
+              "equivalent": True, "serial_outcomes": expected}
+    path.write_text(json.dumps(frozen), encoding="utf-8")
+    assert research.load_plan(path, targets, maximum_workers=2) == frozen
+    with pytest.raises(RuntimeError):
+        research.require_serial_outcomes(frozen, dict(expected, reports_digest="other"))
+    frozen.pop("serial_outcomes")
+    path.write_text(json.dumps(frozen), encoding="utf-8")
+    with pytest.raises(ValueError):
+        research.load_plan(path, targets, maximum_workers=2)
+
+
+def test_worker_targets_are_separate_from_formal_gate():
+    assert research.RESEARCH_TARGET_SECONDS == {1: 900, 2: 600, 4: 360}
+    assert research.RESEARCH_STRETCH_SECONDS == {1: 720, 2: 450, 4: 300}
+    assert research.check.PEAK_MEMORY_LIMIT_MB == 400

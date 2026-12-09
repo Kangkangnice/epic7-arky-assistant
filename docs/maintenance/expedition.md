@@ -22,12 +22,13 @@
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
-    A(["进入远征"]) --> B["① 查看自己的通缉传单"]
+    A[["经赛季菜单进入远征"]] --> B["① 查看自己的通缉传单"]
     B --> C{"有可用传单?"}
     C -->|无| Z[["返回大厅"]]
     C -->|有| D["选择可开启的远征"]
-    D --> E["选择远征难度"]
-    E --> F["准备战斗"]
+    D --> E["核对阶段并选择难度"]
+    E -->|选中且标签一致| F["准备战斗"]
+    E -->|证据冲突或未知| X(["保留弹窗，停止本条"])
     F --> G{"需要选择队伍？"}
     G -->|是| H["使用现有队伍开战"]
     G -->|否| I[["自动战斗流程"]]
@@ -50,9 +51,10 @@ flowchart TD
 
 ### 业务规则
 
-- 选择第一张可出发的传单，阶段从三到一确定最高可用目标，高阶明确锁定才回退，高阶未知或证据冲突则停在弹窗。只有目标槽已选、阶段标签一致且确认按钮启用时才提交，使用现有队伍。若为快速战斗，先切换到普通战斗，已进入战斗则直接接手。战斗结束后已胜利则确认结算；未完成且允许公开招募时发起招募。按次数或传单耗尽结束。
+- **入口**：从大厅进入战斗菜单，切至赛季页后进入远征队，见[赛季路线入口](../flowcharts/common.md#赛季路线入口)。
+- 选择第一张可出发的传单，阶段从三到一确定最高可用目标，高阶明确锁定才回退，高阶未知或证据冲突则停在弹窗并结束本条；后续任务须经过公共段间大厅检查。只有目标槽已选、阶段标签一致且确认按钮启用时才提交，使用现有队伍。若为快速战斗，先切换到普通战斗，已进入战斗则直接接手。战斗结束后已胜利则确认结算；未完成且允许公开招募时发起招募。按次数或传单耗尽结束。
 
-平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
 
 ## 二、技术开发
 
@@ -71,15 +73,12 @@ flowchart TD
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
 
-
 <a id="现行事实不写数字链机器产出"></a>
 <a id="已知缺口"></a>
 ### 验收证据
 
-正常招募、连续远征及赛季页区分待目标候选复验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+正常招募、连续远征及赛季页区分待目标候选复验。
 
 ### 源码与回归
 
 [games/epic7/evidence/expedition.py](../../games/epic7/evidence/expedition.py) · [games/epic7/expedition.py](../../games/epic7/expedition.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [tests/test_epic7_expedition.py](../../tests/test_epic7_expedition.py) · [tests/test_expedition_evidence.py](../../tests/test_expedition_evidence.py) · [tests/test_expedition_resume.py](../../tests/test_expedition_resume.py) · [tests/test_expedition_runner.py](../../tests/test_expedition_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)
-
-

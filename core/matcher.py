@@ -3,7 +3,7 @@ import math
 import os
 import sys
 from collections import Counter, OrderedDict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
@@ -451,19 +451,22 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
-    for retry_mode, scale in retries:
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=retry_mode,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    if not retries:
+        return best
+    with ladder_preparation() if len(retries) > 1 else nullcontext():
+        for retry_mode, scale in retries:
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=retry_mode,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     return best
 
 
@@ -514,21 +517,22 @@ def locate_with_fallback(
     ):
         return None
     best = match
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=MATCH_MODE_SMOOTH,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    with ladder_preparation():
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale == 1.0:
+                continue
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=MATCH_MODE_SMOOTH,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     observer = _MATCH_OBSERVER.get()
@@ -538,6 +542,37 @@ def locate_with_fallback(
             MATCH_MODE_SMOOTH, best,
         )
     return best
+
+
+# Opt-in per-ladder computation sharing; no default production resolver.
+_LadderFactory = Callable[[], AbstractContextManager[None]]
+_LADDER_FACTORY: ContextVar[_LadderFactory | None] = ContextVar(
+    "ladder_factory", default=None,
+)
+_LADDER_PREPARE_SEARCH: ContextVar[Callable[[np.ndarray, str], np.ndarray] | None] = ContextVar(
+    "ladder_prepare_search", default=None,
+)
+_LADDER_RESIZE: ContextVar[
+    Callable[[np.ndarray, tuple[int, int], int], np.ndarray] | None
+] = ContextVar("ladder_resize", default=None)
+
+
+def ladder_preparation() -> AbstractContextManager[None]:
+    """Limit optional transform sharing to a single synchronous scale ladder."""
+    factory = _LADDER_FACTORY.get()
+    return nullcontext() if factory is None else factory()
+
+
+def _prepare_search(image: np.ndarray, mode: str) -> np.ndarray:
+    resolver = _LADDER_PREPARE_SEARCH.get()
+    return _prepare(image, mode) if resolver is None else resolver(image, mode)
+
+
+def _resize_template(image: np.ndarray, size: tuple[int, int], interpolation: int) -> np.ndarray:
+    resolver = _LADDER_RESIZE.get()
+    if resolver is None:
+        return cv2.resize(image, size, interpolation=interpolation)
+    return resolver(image, size, interpolation)
 
 
 def _prepare(image: np.ndarray, mode: str) -> np.ndarray:
@@ -570,6 +605,16 @@ _TEMPLATE_CACHE: dict[str, tuple[tuple[int, int], np.ndarray]] = {}
 # 不缓存响应图以控制内存占用。
 MATCH_CACHE_ENABLED = False
 MATCH_CACHE_SIZE = 20000
+# Optional test-only source-input resolver. Production and the ordinary
+# matcher continue to use the original prepared-input cache.
+_SourceMatchResolver = Callable[
+    [np.ndarray, np.ndarray, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    tuple[bool, Match | None],
+]
+_SOURCE_MATCH_RESOLVER: ContextVar[_SourceMatchResolver | None] = ContextVar(
+    "source_match_resolver", default=None,
+)
 _MATCH_CACHE: "OrderedDict[bytes, tuple[float, tuple[int, int]]]" = OrderedDict()
 
 
@@ -593,6 +638,7 @@ def best_match(
     template: np.ndarray,
     *,
     mode: str = MATCH_MODE_RAW,
+    _source_key: bytes | None = None,
 ) -> tuple[float, tuple[int, int]]:
     """在 ``search`` 里找 ``template`` 的最佳匹配 -> ``(score, (x, y))``，结果按内容缓存。
 
@@ -605,15 +651,27 @@ def best_match(
     """
     _note_match_entry("best_match")
     if mode != MATCH_MODE_RAW:
-        search = _prepare(search, mode)
+        search = _prepare_search(search, mode)
         template = _prepare(template, mode)
     key: bytes | None = None
     if MATCH_CACHE_ENABLED:
-        key = _match_key(search, template)
+        key = _source_key if _source_key is not None else _match_key(search, template)
         cached = _MATCH_CACHE.get(key)
         if cached is not None:
             _MATCH_CACHE.move_to_end(key)
             return cached
+    value = _compute_best_match(search, template, mode)
+    if key is not None:
+        _MATCH_CACHE[key] = value
+        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
+            _MATCH_CACHE.popitem(last=False)
+    return value
+
+
+def _compute_best_match(
+    search: np.ndarray, template: np.ndarray, mode: str,
+) -> tuple[float, tuple[int, int]]:
+    """Measure the already prepared input without consulting a cache."""
     result = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
     if mode != MATCH_MODE_RAW:
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
@@ -622,12 +680,7 @@ def best_match(
         # 只在非原始口径上加这一步：raw 路径保持与原实现逐字节一致。
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, score, _, location = cv2.minMaxLoc(result)
-    value = (float(score), (int(location[0]), int(location[1])))
-    if key is not None:
-        _MATCH_CACHE[key] = value
-        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
-            _MATCH_CACHE.popitem(last=False)
-    return value
+    return float(score), (int(location[0]), int(location[1]))
 
 
 def _imdecode_bytes(path: str) -> Optional[np.ndarray]:
@@ -699,8 +752,8 @@ def _template_search(
         target_width = max(1, round(template.shape[1] * scale_x))
         target_height = max(1, round(template.shape[0] * scale_y))
         interpolation = cv2.INTER_AREA if scale_x < 1 else cv2.INTER_CUBIC
-        template = cv2.resize(
-            template, (target_width, target_height), interpolation=interpolation
+        template = _resize_template(
+            template, (target_width, target_height), interpolation
         )
     offset_x = offset_y = 0
     search = screen
@@ -740,6 +793,11 @@ def find_best_template(
     to the already-cropped, already-resized pair.
     """
     _note_match_entry("find_best_template")
+    resolver = _SOURCE_MATCH_RESOLVER.get()
+    if resolver is not None and MATCH_CACHE_ENABLED:
+        handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
+        if handled:
+            return match
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return None
@@ -758,6 +816,17 @@ class CandidateScan:
     best: Match | None
     alternative: Match | None = None
     rejection: str | None = None
+
+
+# Optional exact strict-result computation resolver for offline measurement.
+_StrictScanResolver = Callable[
+    [np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    CandidateScan | None,
+]
+_STRICT_SCAN_RESOLVER: ContextVar[_StrictScanResolver | None] = ContextVar(
+    "strict_scan_resolver", default=None,
+)
 
 
 def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:
@@ -806,7 +875,7 @@ def _strict_scan_response(
         search, template, offset_x, offset_y = prepared
         height, width = template.shape[:2]
         if mode != MATCH_MODE_RAW:
-            search = _prepare(search, mode)
+            search = _prepare_search(search, mode)
             template = _prepare(template, mode)
         pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
         if not np.any(np.ptp(pixels, axis=0)):
@@ -838,6 +907,22 @@ def scan_unique_template(
     _note_match_entry("scan_unique_template")
     if not math.isfinite(threshold) or not -1 <= threshold <= 1:
         raise ValueError("Invalid unique-template threshold")
+    resolver = _STRICT_SCAN_RESOLVER.get()
+    if resolver is not None:
+        resolved = resolver(screen, template, threshold, region, reference_size, mode, template_scale)
+        if resolved is not None:
+            return resolved
+    return _scan_unique_uncached(
+        screen, template, threshold, region, reference_size, mode, template_scale,
+    )
+
+
+def _scan_unique_uncached(
+    screen: np.ndarray, template: np.ndarray, threshold: float,
+    region: tuple[int, int, int, int] | None, reference_size: tuple[int, int] | None,
+    mode: str, template_scale: float,
+) -> CandidateScan:
+    """Execute the complete strict measurement, without a resolver."""
     prepared, rejection = _strict_scan_response(
         screen, template, region, reference_size, template_scale, mode,
     )
@@ -979,24 +1064,25 @@ def scan_repeated_with_fallback(
             if scale != 1.0:
                 attempts.append((MATCH_MODE_SMOOTH, scale))
     best = first
-    for attempt_mode, scale in attempts:
-        attempt = scan_repeated_templates(
-            screen, template, threshold, region=region, reference_size=reference_size,
-            min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
-            template_scale=scale,
-        )
-        if attempt.rejection == "candidate_budget":
-            return attempt
-        if attempt.rejection is not None:
-            continue
-        if (
-            len(attempt.matches) > len(best.matches)
-            or (
-                len(attempt.matches) == len(best.matches) and attempt.matches
-                and attempt.matches[0].score > best.matches[0].score
+    with ladder_preparation() if len(attempts) > 1 else nullcontext():
+        for attempt_mode, scale in attempts:
+            attempt = scan_repeated_templates(
+                screen, template, threshold, region=region, reference_size=reference_size,
+                min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
+                template_scale=scale,
             )
-        ):
-            best = attempt
+            if attempt.rejection == "candidate_budget":
+                return attempt
+            if attempt.rejection is not None:
+                continue
+            if (
+                len(attempt.matches) > len(best.matches)
+                or (
+                    len(attempt.matches) == len(best.matches) and attempt.matches
+                    and attempt.matches[0].score > best.matches[0].score
+                )
+            ):
+                best = attempt
     return best
 
 

@@ -28,8 +28,13 @@ flowchart TD
     C -->|否| E["② 查看关卡列表"]
     E --> F{"关卡满星或达到挑战上限？"}
     F -->|是| G["查看下一关"]
-    F -->|否| H["进入关卡准备战斗"]
-    H --> I[["自动战斗流程"]]
+    F -->|否| H["③ 进入关卡准备战斗"]
+    H --> T{"出现体力补充弹窗？"}
+    T -->|是| U[["资源补充流程"]]
+    U -->|可继续| R1(["返回 ③"])
+    U -->|不再补充| M
+    U -->|证据未知| X(["等待识别，超时停止"])
+    T -->|否| I[["自动战斗流程"]]
     I --> J["战斗结算并检查星数"]
     J --> R10(["返回 ②"])
     G --> K{"本章关卡已查看完？"}
@@ -43,13 +48,13 @@ flowchart TD
 
 </details>
 
-公共流程引用：[自动战斗流程](../flowcharts/common.md#战斗监督) / [资源补充流程](../flowcharts/common.md#生命之叶补充) / [返回大厅](../flowcharts/common.md#返回大厅)。
+公共流程引用：[资源补充](../flowcharts/common.md#生命之叶补充) · [自动战斗流程](../flowcharts/common.md#战斗监督) / [资源补充流程](../flowcharts/common.md#生命之叶补充) / [返回大厅](../flowcharts/common.md#返回大厅)。
 
 ### 业务规则
 
-- 范围仅第6时代和 Episode 1–5，外传及 Episode 6 不补。一轮扫完六个目标章节，次数不可调；满星篇章和满星关卡跳过，未满星才挑战，达到尝试上限或条件不满足可跳过。体力按设置补充。
+- 范围仅第6时代和 Episode 1–5，外传及 Episode 6 不补。一轮扫完六个目标章节，次数不可调；满星篇章和满星关卡跳过，未满星才挑战，达到尝试上限或条件不满足可跳过。体力按设置补充，预算耗尽按资源类结束；补充按钮尚不可确认时等待或按识别异常停止。
 
-平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
 
 ## 二、技术开发
 
@@ -72,18 +77,12 @@ flowchart TD
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
 
-
 <a id="五现行事实"></a>
 <a id="六已知缺口"></a>
 ### 验收证据
 
-六章闭环、换章归位、满星矛盾、奖励入口与补体力仍待实机复验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+六章闭环、换章归位、满星矛盾、奖励入口与补体力仍待实机复验。
 
 ### 源码与回归
 
 [core/pc_window.py](../../core/pc_window.py) · [core/runtime.py](../../core/runtime.py) · [games/epic7/evidence/story_star.py](../../games/epic7/evidence/story_star.py) · [games/epic7/stamina.py](../../games/epic7/stamina.py) · [games/epic7/story_star.py](../../games/epic7/story_star.py) · [games/epic7/story_star_cards.py](../../games/epic7/story_star_cards.py) · [tests/test_story_star.py](../../tests/test_story_star.py)
-
-- [games/epic7/story_star.py](../../games/epic7/story_star.py#L692-L895)
-- [games/epic7/story_star.py](../../games/epic7/story_star.py#L442-L475)
-- [games/epic7/story_star.py](../../games/epic7/story_star.py#L1120-L1139)
-

@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - ".python-version"
       - "packaging/**"
       - "desktop/worker.py"
       - "desktop_qt/**"
@@ -33,10 +34,10 @@ jobs:
         with:
           path: auto_game_unified
 
-      # 发行构建使用固定 Python 3.13.14；与 3.11 开发测试环境的 wheel 解析可能不同。
+      # 发行与开发测试共用仓库固定解释器版本。
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13.14"
+          python-version-file: auto_game_unified/.python-version
           cache: pip
           cache-dependency-path: |
             auto_game_unified/requirements.txt

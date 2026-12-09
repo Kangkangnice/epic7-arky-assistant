@@ -118,6 +118,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/hero_catalog.py": HERO_ROSTER_TESTS,
     "games/epic7/hero_match.py": HERO_ROSTER_TESTS,
     "desktop_qt/route_options_dialog.py": (*HERO_ROSTER_TESTS, "route_options", "ui_copy_style"),
+    # 选项声明的文案由任务中心那份「已确认文案」表逐字核对；只按 stem 匹配会漏掉它，
+    # 增删选项时本地门禁全绿而 PR 的全量回归失败。
+    "games/epic7/route_options.py": ("route_options", "task_center"),
     "desktop_qt/floating.py": ("run_progress", "ui_copy_style"),
     "desktop_qt/app.py": ("desktop_catalog", "desktop_session", "desktop_worker", "ui_copy_style"),
     "tools/add_hero.py": ("add_hero", "hero_roster_check"),
@@ -141,6 +144,16 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/evidence/pet_adoption.py": ("pet_adoption", "safety_fail_closed"),
     "games/epic7/evidence/common.py": VISUAL_EVIDENCE_TESTS,
     "core/visual_evidence.py": VISUAL_EVIDENCE_TESTS,
+    # 文字佐证的共享层：``confirm_text_template`` / ``find_exact_text`` /
+    # ``read_text_backed_atom`` 被远征、竞技场、骑士团、圣域、宠物等多条路线消费，
+    # 2026-12-08 起还承载逐行身份判据 ``scan_repeated_by_literal``。
+    # ⚠️ 名字里没有路线关键词，不登记的话改它只会跑 unicode 路径护栏 + 一条警告，
+    # 定向门禁静默失效（实测 ``--plan`` 只挑出 ``test_unicode_path_guard.py``）。
+    "games/epic7/shared_text.py": (
+        "repeated_row_identity", "vision_ocr", "vision_text_mapping",
+        "arena_evidence", "pc_text_transitions", "expedition",
+        "knights_donation", "sanctuary", "pet_adoption",
+    ),
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching"),

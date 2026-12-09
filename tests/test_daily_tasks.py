@@ -617,61 +617,60 @@ def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
     assert "收尾待确认（用户手动停止）" in report.result_lines()[1]
 
 
-def test_purchase_receipt_unclear_stops_daily_batch_and_keeps_scene():
-    """购买回执未明：记待确认、停整轮、不巡检、不动对账现场。
+def test_purchase_receipt_unclear_only_stops_its_own_route():
+    """购买回执未明：这一条记待确认，其余任务照常跑完。
 
-    2026-11-26 二次验收退回：这条异常以前落进通用 `except Exception` 分支，
-    每日编排会 `continue` 跑下一条，段间再回大厅、整轮结束还做收尾巡检 ——
-    三处动作都会抹掉弹窗对账现场。
+    口径：单条路线的证据不足只结束它自己 —— 对账现场已由 Runner 留证，
+    整轮中止只留给用户手动停止与段间回不到大厅。
     """
     from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+    from auto_game_unified.main import RunResult
 
     called = []
-    home_calls = []
 
     def run_mode(**kwargs):
         called.append(kwargs["spec"].name)
-        raise PurchaseReceiptUnclear("购买已提交一次，回执未明")
-
-    def build_home_return(navigator, runtime, mode):
-        return lambda: home_calls.append(mode)
+        if kwargs["spec"].name == "arena":
+            raise PurchaseReceiptUnclear("购买已提交一次，回执未明")
+        return RunResult(completed_cycles=1)
 
     report = run_daily_tasks(
         selected=("arena", "sanctuary"), dry_run=False, run_mode=run_mode,
-        build_home_return=build_home_return,
-        inspect=lambda: pytest.fail("回执未明不得做收尾巡检"),
+        inspect=lambda: None,
     )
 
-    assert called == ["arena"], f"不得继续跑下一条：{called}"
-    assert home_calls == [], f"不得回大厅抹掉对账现场：{home_calls}"
+    assert called == ["arena", "sanctuary"], f"其余任务必须照常跑：{called}"
     assert report.outcomes[0].status == "awaiting_confirmation"
     assert "PurchaseReceiptUnclear" in report.outcomes[0].detail
-    assert report.aborted_reason is not None and "对账现场" in report.aborted_reason
-    assert len(report.outcomes) == 1
+    assert report.outcomes[1].status == "completed"
+    assert report.aborted_reason is None
     assert "待确认" in report.result_lines()[1]
 
 
 
-def test_unconfirmed_shop_scan_aborts_without_reporting_a_pending_purchase():
+def test_unconfirmed_shop_scan_only_stops_its_own_route():
     from auto_game_unified.core.runtime import ShopScanUnconfirmed
+    from auto_game_unified.main import RunResult
 
     attempted = []
 
     def run_mode(**kwargs):
         attempted.append(kwargs["spec"].name)
-        raise ShopScanUnconfirmed("商店扫描未确认，保留商店现场")
+        if kwargs["spec"].name == "labyrinth_stone":
+            raise ShopScanUnconfirmed("商店扫描未确认，保留商店现场")
+        return RunResult(completed_cycles=1)
 
     report = run_daily_tasks(
         selected=("labyrinth_stone", "sanctuary"),
         dry_run=False,
         run_mode=run_mode,
-        build_probe=lambda: pytest.fail("扫描未确认时不得尝试回家"),
-        inspect=lambda: pytest.fail("扫描未确认时不得巡检"),
+        inspect=lambda: None,
     )
-    assert attempted == ["labyrinth_stone"]
+    assert attempted == ["labyrinth_stone", "sanctuary"]
     assert report.outcomes[0].status == "failed"
     assert "商店扫描未确认" in report.result_lines()[1]
-    assert report.aborted_reason is not None
+    assert report.outcomes[1].status == "completed"
+    assert report.aborted_reason is None
 
 
 def test_single_purchase_unclear_keeps_exit_code_and_prints_result(monkeypatch, capsys):
@@ -697,46 +696,53 @@ def test_single_purchase_unclear_keeps_exit_code_and_prints_result(monkeypatch, 
     assert rows[0].reason == "友情点数已提交一次，未见额度扣减"
 
 
-def test_shared_notice_with_unconfirmed_close_stops_the_batch():
+def test_shared_notice_with_unconfirmed_close_only_stops_its_own_route():
     from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
+    from auto_game_unified.main import RunResult
 
     attempted = []
 
     def run_mode(**kwargs):
         attempted.append(kwargs["spec"].name)
-        raise SharedNoticeCloseUnconfirmed("变更日期的关闭标签无法确认")
+        if kwargs["spec"].name == "world_boss":
+            raise SharedNoticeCloseUnconfirmed("变更日期的关闭标签无法确认")
+        return RunResult(completed_cycles=1)
 
     report = run_daily_tasks(
         selected=("world_boss", "sanctuary"),
         dry_run=False,
         run_mode=run_mode,
-        build_probe=lambda: pytest.fail("关闭点未确认时不得执行段间返回"),
-        inspect=lambda: pytest.fail("关闭点未确认时不得执行巡检"),
+        inspect=lambda: None,
     )
 
-    assert attempted == ["world_boss"]
-    assert [outcome.status for outcome in report.outcomes] == ["failed"]
-    assert report.aborted_reason is not None
-    assert "关闭标签无法确认" in report.aborted_reason
+    assert attempted == ["world_boss", "sanctuary"]
+    assert [outcome.status for outcome in report.outcomes] == ["failed", "completed"]
+    assert report.aborted_reason is None
+    assert "关闭标签无法确认" in report.result_lines()[1]
 
 
-def test_shared_notice_during_closeout_preserves_completed_work_and_stops_batch():
+def test_shared_notice_during_closeout_preserves_completed_work_and_keeps_going():
     from auto_game_unified.main import RunResult
+
+    def run_mode(**kwargs):
+        if kwargs["spec"].name == "world_boss":
+            return RunResult(
+                completed_cycles=1, closeout_warning="关闭标签无法确认", closeout_aborted=True,
+            )
+        return RunResult(completed_cycles=1)
 
     report = run_daily_tasks(
         selected=("world_boss", "sanctuary"),
         dry_run=False,
-        run_mode=lambda **_: RunResult(
-            completed_cycles=1, closeout_warning="关闭标签无法确认", closeout_aborted=True,
-        ),
-        build_probe=lambda: pytest.fail("收尾被前景弹窗阻断后不得返回"),
-        inspect=lambda: pytest.fail("收尾被前景弹窗阻断后不得巡检"),
+        run_mode=run_mode,
+        inspect=lambda: None,
     )
 
-    assert len(report.outcomes) == 1
+    assert [outcome.mode for outcome in report.outcomes] == ["world_boss", "sanctuary"]
     assert report.outcomes[0].cycles == 1
     assert report.outcomes[0].closeout_warning == "关闭标签无法确认"
-    assert report.aborted_reason is not None
+    assert report.outcomes[1].status == "completed"
+    assert report.aborted_reason is None
 
 
 def test_run_daily_tasks_fills_cycles_time_and_outcome():

@@ -87,6 +87,15 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             group="基础设置",
         ),
         RouteOption(
+            key="quick_battle",
+            label="快速战斗",
+            kind="choice",
+            default="no",
+            note="开启后优先使用快速战斗；关闭时使用普通战斗。不会使用钻石购买快速战斗次数。",
+            choices=(("yes", "使用"), ("no", "不使用")),
+            group="基础设置",
+        ),
+        RouteOption(
             key="opponent_preference",
             label="积分偏好",
             kind="choice",

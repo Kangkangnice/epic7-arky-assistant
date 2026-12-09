@@ -215,7 +215,8 @@ RESUME_WITNESSES = {
         ('map.png', None, '地图页'),
         ('merchant_room.png', None, '商人房'),
         ('pause_menu.png', None, '暂停菜单'),
-        ('quick_menu.png', None, '右上角快捷菜单'),
+        # ⚠️ 快捷菜单不在接力范围（2026-12-08 撤销）：那是全路线共用的覆盖页，
+        # 回家流程自己会打开它，认成迷宫落点会跳过整条路线。
         ('room.png', None, '迷宫房间'),
         ('shop.png', None, '商店页'),
         ('story.png', None, '开场剧情'),

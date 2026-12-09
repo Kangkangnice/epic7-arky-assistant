@@ -13,7 +13,7 @@ community_pages 提供页面证据，community_numbers 提供数字读数。
 
 兑换按配置与商品限购执行。确认提交一次后冻结其他业务动作，等待成功提示及同商品
 限购计数更新；确认按钮缺失或变暗不能证明失败，不重发、不回大厅。
-回执不明抛 PurchaseReceiptUnclear 保留现场，停止整轮。
+回执不明抛 PurchaseReceiptUnclear 保留现场，只结束这一条任务，其余任务照常执行。
 签到延迟不能用短时画面不变判断失败；连续未知及超时按状态机门槛处理。
 现行流程、安全约束与待验证范围见 docs/maintenance/community_checkin.md。
 """
@@ -2904,7 +2904,7 @@ class CommunityRunner(ModeRunnerBase):
     #    因为「一次都不许发」比「尽量不发」贵不了多少，而漏一次就是多扣一笔）；
     # ② 等满 ``_RECEIPT_WAIT_SECONDS`` 仍没回执 ⇒ 留现场 + ``PurchaseReceiptUnclear``，
     #    与竞技场购票共用同一套停机语义（``main.run_mode`` 不回大厅、
-    #    ``run_daily_tasks`` 停整轮）。
+    #    ``run_daily_tasks`` 只结束这一条、其余任务照常跑）。
 
     def _hold_until_receipt(self, screen: np.ndarray, result: Any) -> Any:
         """在途期间只放行「收起回执」；等不到就停手待对账。

@@ -24,13 +24,14 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.matcher import (
+    InvalidVisualMeasurement,
     Match,
     best_match,
-    find_all_templates,
     find_best_template,
     load_template,
     locate_with_fallback,
     scan_repeated_templates,
+    scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
@@ -152,6 +153,11 @@ _RESUMABLE_STATES = tuple(
         LabyrinthStoneState.LOBBY,
         LabyrinthStoneState.FINISHED,
         LabyrinthStoneState.BUY_CONFIRM,
+        # 2026-12-08：快捷菜单**不是迷宫专属页**。回家流程为了回大厅会自己打开它，
+        # 而接力探测排在「点酒馆」之前 ⇒ 把这一帧认成迷宫接力点、跳过整条路线，
+        # 回家后收尾对账「商店巡检没做」再报错（12-08 07:31 实跑复现）。
+        # 停在菜单上按「不在迷宫」处理：回大厅重走一遍，代价只是时间。
+        LabyrinthStoneState.QUICK_MENU,
     )
 )
 
@@ -168,7 +174,6 @@ _AFTER_ENTRY_STATES = frozenset(
         LabyrinthStoneState.BATTLE,
         LabyrinthStoneState.PAUSE,
         LabyrinthStoneState.GIVEUP,
-        LabyrinthStoneState.QUICK_MENU,
     }
 )
 
@@ -398,6 +403,9 @@ class LabyrinthStoneStateMachine:
         self.unclear_rows: list[int] = []
         # 已经提交过购买的行：无论回执成不成立都不再点（防重复扣费）。
         self.handled_rows: list[int] = []
+        # 按钮可买（白字足）却没认出卖的是什么的行：这一行被跳过、不买，
+        # 收尾时如实报出去 —— 少买一行不能没人知道。
+        self.unrecognised_buyable_rows: list[int] = []
         # 有界重试账本（上限见模块常量）。
         self.map_drags = 0
         self.pin_clicks = 0
@@ -461,15 +469,26 @@ class LabyrinthStoneStateMachine:
         )
 
     def _locate_all(self, screen: np.ndarray, name: str) -> list[Match]:
-        """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。"""
+        """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。
+
+        走逐行读取的公共入口（原样优先，PC 上原样空手且峰值近失时才按锚点自己的
+        许可补测），返回顺序仍是分数从高到低 —— 与旧 ``find_all_templates`` 一致。
+        """
         atom = self.templates.evidence.atom(name)
-        return find_all_templates(
+        scan = scan_repeated_with_fallback(
+            name,
             screen,
             getattr(self.templates, name),
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
+            text=atom.text_fallback,
         )
+        if scan.rejection is not None:
+            # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被
+            # 当成「这一页没有这几行」，否则商店会静默变成「无可购买项」。
+            raise InvalidVisualMeasurement(f"迷宫逐行锚点 {name}: {scan.rejection}")
+        return list(scan.matches)
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -554,6 +573,9 @@ class LabyrinthStoneStateMachine:
             ):
                 # 这一行已经提交过购买：不管回执核对结果如何都不再点，防重复扣费。
                 continue
+            live = button_white_pixels(screen, button.center)
+            if live < BUY_BUTTON_WHITE_PIXELS:
+                continue  # 这一行已经卖完了（按钮旁写着 0/1，按钮上没有白字）
             icon_kind = next(
                 (
                     kind
@@ -574,10 +596,13 @@ class LabyrinthStoneStateMachine:
                 for stone in stones
             )
             if icon_kind is None and not (category_ok and name_ok):
+                # 按钮可买却没认出货：这一行不买，记下来由收尾报出去。
+                if not any(
+                    abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
+                    for y in self.unrecognised_buyable_rows
+                ):
+                    self.unrecognised_buyable_rows.append(button.center[1])
                 continue
-            live = button_white_pixels(screen, button.center)
-            if live < BUY_BUTTON_WHITE_PIXELS:
-                continue  # 这一行已经卖完了（按钮旁写着 0/1，按钮上没有白字）
             return button, live, icon_kind or "stone"
         return None
 
@@ -1249,6 +1274,7 @@ class LabyrinthStoneStateMachine:
             self.receipt_kind,
             list(self.unclear_rows),
             list(self.handled_rows),
+            list(self.unrecognised_buyable_rows),
             self.shop_scroll_verified,
             self.shop_scan_unproven,
             self._shop_scroll_pending,
@@ -1285,6 +1311,7 @@ class LabyrinthStoneStateMachine:
                 self.receipt_kind,
                 self.unclear_rows,
                 self.handled_rows,
+                self.unrecognised_buyable_rows,
                 self.shop_scroll_verified,
                 self.shop_scan_unproven,
                 self._shop_scroll_pending,
@@ -1466,13 +1493,21 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         if self.runtime.dry_run:
             return ""
         if not self.machine.bought:
-            return "" if self.machine.blocked_reason else "本轮未购入目标商品"
-        breakdown = getattr(self.machine, "purchase_breakdown", lambda: "")()
-        kinds = getattr(self.machine, "purchase_kinds", ())
-        if breakdown and len(kinds) == self.machine.bought:
-            return f"购入{breakdown}"
-        # 分项账本不可用时只报告已确认总件数。
-        return f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
+            note = "" if self.machine.blocked_reason else "本轮未购入目标商品"
+        else:
+            breakdown = getattr(self.machine, "purchase_breakdown", lambda: "")()
+            kinds = getattr(self.machine, "purchase_kinds", ())
+            if breakdown and len(kinds) == self.machine.bought:
+                note = f"购入{breakdown}"
+            else:
+                # 分项账本不可用时只报告已确认总件数。
+                note = f"购入目标商品 {self.machine.bought} 件（强化石 / 友情点数 / 书签）"
+        missed = getattr(self.machine, "unrecognised_buyable_rows", ())
+        if missed:
+            where = "、".join(f"y={y}" for y in missed[:3])
+            missed_note = f"另有 {len(missed)} 行可买按钮没认出商品类别（{where}），未购买"
+            note = f"{note}；{missed_note}" if note else missed_note
+        return note
 
     def _log_cycle_completed(self) -> None:
         reason = getattr(self.machine, "finish_reason", "")
@@ -1498,8 +1533,13 @@ def detect_resume_point(
     **判据与运行期同源** —— 直接调状态机自己的 ``observe_page``，不另定阈值、不加新锚点。
 
     ⚠️ 停在**已经进过迷宫**的那几页（房间 / 地图 / 传送框 / 商人房 / 商店 /
-    战斗 / 暂停 / 放弃确认 / 快捷菜单）时，必须调 ``mark_entered()``：否则回到迷宫详情页
+    战斗 / 暂停 / 放弃确认）时，必须调 ``mark_entered()``：否则回到迷宫详情页
     会被当成「还没进场」，又点一次「选择队伍」把人送进迷宫 —— 与接力「就地接着做」的本意相反。
+
+    ⚠️ 停在**右上角快捷菜单**上返回 None：那是所有路线共用的全局覆盖页，
+    分不出「在迷宫里按的」还是「在大厅按的」；而回家流程为了回大厅会自己把
+    它打开，接力若认这一页，就会跳过整条路线、回家后才报「商店巡检没做」
+    （2026-12-08 07:31 实跑复现）。
 
     ⚠️ 停在大厅上返回 None：那一页是本路线的**终点**也是所有路线的起点，
     认不出才对（否则每次开跑都会跳过导航）。

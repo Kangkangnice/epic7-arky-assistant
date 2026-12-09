@@ -253,7 +253,7 @@ TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
 #
 # `locate_with_fallback(text=True)` 不再重复这道门：调用方显式声明 TEXT 本身
 # 就是许可，且原样结果仍要过锚点自己的阈值。本常量用于「空结果也必须报告峰值」
-# 的入口（`scan_repeated_text_templates`、严格证据读取），那里没有单点候选可复核。
+# 的入口（`scan_repeated_with_fallback`、严格证据读取），那里没有单点候选可复核。
 TEXT_FALLBACK_NEAR_MISS = 0.40
 
 
@@ -923,7 +923,8 @@ def scan_repeated_templates(
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
 
 
-def scan_repeated_text_templates(
+def scan_repeated_with_fallback(
+    name: str | None,
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float,
@@ -933,14 +934,29 @@ def scan_repeated_text_templates(
     min_gap: int = 40,
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
+    text: bool = False,
 ) -> RepeatedScan:
-    """Repeated text rows: raw first, then bounded smooth rescale on PC.
+    """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
-    An empty raw result is a measured absence unless its own peak was a near
-    miss (``TEXT_FALLBACK_NEAR_MISS``); only then is the text representation
-    retried. A candidate-budget rejection at any attempted scale stops the scan.
-    Emulator and white-mask calls stay single-pass.
+    为什么单独开一个入口：``scan_repeated_templates`` 是原样单遍，既不认按锚点名
+    登记的两份兜底名单，也不认证据表里的文字许可 ⇒ 凡是「一屏里找多行同款元素」
+    的地方都吃不到任何补偿。2026-12-08 宠物商店的商品名就栽在这里：真实 PC 帧
+    原样 0.699/0.714（阈 0.80）⇒ 一行都没认出，走了这个入口之后 0.902/0.895。
+
+    口径（三档，各自仍用调用方自己的阈值验收）：
+
+    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回，判定与从前一字不差。
+    * PC 上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
+      ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
+      锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
+    * 模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。
+
+    ``text`` 只对**显式声明为文字**的锚点传 True（``AtomEvidence.text_fallback``）；
+    它不是全局模糊的开关，加白名单也走不到这里。除此之外本入口**不接受**为单颗锚点
+    就地开口子：跨端渲染差异归公共引擎（见 0009 §6），确有差异的锚点走证据表声明、
+    按锚点名名单或文案佐证三条既有通道，不另设开关。
     """
+
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=min_gap, max_matches=max_matches, mode=mode,
@@ -954,13 +970,19 @@ def scan_repeated_text_templates(
         or first.best_score < threshold - TEXT_FALLBACK_NEAR_MISS
     ):
         return first
+    attempts: list[tuple[str, float]] = []
+    if name is not None and name in SMOOTH_FALLBACK_ANCHORS:
+        # 按锚点名登记过的「同一尺寸、像素画法不同」：原尺寸换低通口径。
+        attempts.append((MATCH_MODE_SMOOTH, 1.0))
+    if text or (name is not None and name in SCALE_FALLBACK_ANCHORS):
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale != 1.0:
+                attempts.append((MATCH_MODE_SMOOTH, scale))
     best = first
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
+    for attempt_mode, scale in attempts:
         attempt = scan_repeated_templates(
             screen, template, threshold, region=region, reference_size=reference_size,
-            min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
+            min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
             template_scale=scale,
         )
         if attempt.rejection == "candidate_budget":

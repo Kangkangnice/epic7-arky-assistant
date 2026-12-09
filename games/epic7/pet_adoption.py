@@ -29,7 +29,7 @@ from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
     load_template,
-    scan_repeated_templates,
+    scan_repeated_with_fallback,
 )
 from auto_game_unified.core.vision_session import NativeGroupReading, read_profile_group
 from auto_game_unified.core.visual_evidence import EvidenceTruth
@@ -482,7 +482,11 @@ class PetAdoptionStateMachine:
         for key, label, atom in wanted:
             expected_rows = 1 if key == "food" else 2
             evidence = self.templates.evidence.atom(atom)
-            scan = scan_repeated_templates(
+            # 商品名是文字锚点（证据表里已登记 ``text_fallback``），逐行读取必须走
+            # 公共入口，否则 PC 上那 2~3% 的尺度差一压就一行都认不出（12-08 实测
+            # 原样 0.699/0.714、切尺度后 0.902/0.895）。
+            scan = scan_repeated_with_fallback(
+                atom,
                 screen,
                 getattr(self.templates, atom),
                 evidence.threshold,
@@ -490,6 +494,7 @@ class PetAdoptionStateMachine:
                 reference_size=self._REFERENCE_SIZE,
                 min_gap=SHOP_ROW_TOLERANCE,
                 max_matches=expected_rows,
+                text=evidence.text_fallback,
             )
             if scan.rejection is not None:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")

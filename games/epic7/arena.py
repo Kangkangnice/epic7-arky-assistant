@@ -350,6 +350,10 @@ class ArenaState(Enum):
     BATTLE = "battle"
     RESULT = "result"
     CONFIRMING = "confirming"
+    # 快速战斗点击后的只读等待段：过场动画一直在动、页面没有任何按钮。
+    QUICK_WAIT = "quick_wait"
+    # 快速结算页：布局与普通结算不同，确认键在正中偏左。
+    QUICK_RESULT = "quick_result"
 
 
 # 日志用画面名：state.value -> 中文画面描述
@@ -360,6 +364,8 @@ STATE_LABELS = {
     ArenaState.BATTLE: "战斗中",
     ArenaState.RESULT: "战斗结果",
     ArenaState.CONFIRMING: "结果确认中",
+    ArenaState.QUICK_WAIT: "快速战斗等待中",
+    ArenaState.QUICK_RESULT: "快速战斗结算",
 }
 
 
@@ -411,6 +417,21 @@ _VS_CONFIRM_THRESHOLD = 0.90
 
 class TicketExhausted(RuntimeError):
     """The game presented its ticket-purchase popup instead of entering battle."""
+
+
+class QuickCountExhausted(ResourceExhausted):
+    """快速对战次数用尽，游戏弹出「购买快速对战次数」钻石弹窗 —— 绝不购买。
+
+    与 ``TicketExhausted`` 分开：后者是旗帜购买弹窗（可确认报价后购买），
+    这个弹窗**没有**任何合法选项（不允许用钻石），认出后只关掉弹窗收工。
+    ``screen`` 带着判定那一帧，run() 直接用它存诊断，不必再截一张。
+    """
+
+    stop_label = "快速对战次数用尽（不花钻石）"
+
+    def __init__(self, message: str, *, screen: "np.ndarray | None" = None) -> None:
+        super().__init__(message)
+        self.screen = screen
 
 
 # 「点下去就花资源」的两颗按钮。这两颗是不可逆动作：只提交一次，回执未明停下对账，
@@ -478,6 +499,16 @@ class ArenaTemplates:
     result_defeat: np.ndarray
     # 每周对战奖励使用标题及红点；宝石图案亮度随领取状态变化。
     weekly_reward_title: np.ndarray
+    # 快速战斗：等待页边框、结算确认键、胜/负横幅、次数用尽弹窗双锚点、
+    # 右侧闪电入口（次数可用）与橙色「+」角标（次数用尽）。
+    quick_wait_frame: np.ndarray
+    quick_result_confirm: np.ndarray
+    quick_result_victory: np.ndarray
+    quick_result_defeat: np.ndarray
+    quick_count_title: np.ndarray
+    quick_count_cancel: np.ndarray
+    quick_switch_off: np.ndarray
+    quick_exhausted_badge: np.ndarray
     # VS 段位确认页（PC 独有）：点完「战斗开始」后、真正进战斗前的一道拦截页。
     # 只裁绿色「确认」按钮本身（段位无关，满足"公共部分"要求）；模拟器无此页 → None。
     vs_confirm: "np.ndarray | None" = None
@@ -573,6 +604,30 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         weekly_reward_title=load_template(
             str(template_dir / "arena_weekly_reward_title.png")
         ),
+        quick_wait_frame=load_template(
+            str(template_dir / "arena_quick_wait_frame.png")
+        ),
+        quick_result_confirm=load_template(
+            str(template_dir / "arena_quick_result_confirm.png")
+        ),
+        quick_result_victory=load_template(
+            str(template_dir / "arena_quick_result_victory.png")
+        ),
+        quick_result_defeat=load_template(
+            str(template_dir / "arena_quick_result_defeat.png")
+        ),
+        quick_count_title=load_template(
+            str(template_dir / "arena_quick_count_title.png")
+        ),
+        quick_count_cancel=load_template(
+            str(template_dir / "arena_quick_count_cancel.png")
+        ),
+        quick_switch_off=load_template(
+            str(template_dir / "arena_quick_switch_off.png")
+        ),
+        quick_exhausted_badge=load_template(
+            str(template_dir / "arena_quick_exhausted_badge.png")
+        ),
         # VS 段位确认页：PC 独有。``template_dir`` 已按平台挑图（pc/ 优先），
         # 模拟器回落共享目录本就没有这张图 → 加载成 None，业务上整段跳过，零影响。
         vs_confirm=(
@@ -664,6 +719,9 @@ class ArenaStateMachine:
     opponent_preference = "none"
     # 名单过滤器返回有序行时，顺手把「为什么是这一行」写在这里，供动作依据引用。
     filter_note = ""
+    # 用户选项：开启后队伍页遇到快速战斗直接使用快速战斗；关闭时维持
+    # 「先切回普通战斗」的既有行为。默认关闭 = 改动前逐字一致。
+    quick_battle_enabled = False
 
     # 积分读数最多尝试几帧。第一次读往往撞上列表还在渲染（数字未出），
     # 只读一次会把「暂时没画出来」误当「读不出」；读满了还缺就按缺的处理。
@@ -695,12 +753,16 @@ class ArenaStateMachine:
         ArenaState.TEAM: "battle_start",
         ArenaState.BATTLE: "auto_off",
         ArenaState.RESULT: "confirm",
+        ArenaState.QUICK_WAIT: "quick_wait_frame",
+        ArenaState.QUICK_RESULT: "quick_result_confirm",
     }
     _ACTION_NAME = {
         ArenaState.SELECTED: "challenge",
         ArenaState.TEAM: "battle-start",
         ArenaState.BATTLE: "enable-auto",
         ArenaState.RESULT: "confirm-result",
+        # 等待段（QUICK_WAIT）没有动作：只读观察，由 Runner 的专用等待器推进。
+        ArenaState.QUICK_RESULT: "quick-confirm-result",
     }
 
     def __init__(
@@ -758,7 +820,7 @@ class ArenaStateMachine:
             raise RuntimeError("竞技场动作来源状态与当前状态不一致")
         if target not in action.target_states:
             raise RuntimeError("竞技场动作目标状态不在合同中")
-        if action.name == "confirm-result":
+        if action.name in ("confirm-result", "quick-confirm-result"):
             self._cycle_pending = True
         self.state = target
         if action.name == "challenge" and target is ArenaState.TEAM:
@@ -766,7 +828,7 @@ class ArenaStateMachine:
         if (
             target is ArenaState.LIST
             and self._cycle_pending
-            and action.name in {"confirm-result", "confirm-rank"}
+            and action.name in {"confirm-result", "confirm-rank", "quick-confirm-result"}
         ):
             self.completed_cycles += 1
             self._cycle_pending = False
@@ -787,10 +849,15 @@ class ArenaStateMachine:
         self._reset_points()
         self._cycle_pending = state is ArenaState.CONFIRMING
 
+    #: PC 后端下按同类型映射补低通的锚点：快速结算的绿色确认键与「取消」按钮，
+    #: 与 ``confirm`` / ``purchase_cancel`` 同一类（PC 原样约 0.87 / 0.78，低通 ≥0.95）。
+    #: 只在本类所辖的 PC 后端生效，模拟器与反例判定口径不变。
+    _PC_SHARED_SMOOTH = frozenset({"quick_result_confirm", "quick_count_cancel"})
+
     def _locate(self, screen: np.ndarray, template_name: str) -> Optional[Match]:
         threshold = self._THRESHOLDS.get(template_name, self.templates.threshold)
         # 共用定位策略；列表 PC 标定原样0.841低于0.88，须按登记候选补救。
-        return locate_with_fallback(
+        match = locate_with_fallback(
             template_name,
             screen,
             getattr(self.templates, template_name),
@@ -798,9 +865,75 @@ class ArenaStateMachine:
             region=self._REGIONS[template_name],
             reference_size=self._REFERENCE_SIZE,
         )
+        if (
+            match is None
+            and self.templates.shared_only
+            and template_name in self._PC_SHARED_SMOOTH
+        ):
+            match = find_template(
+                screen,
+                getattr(self.templates, template_name),
+                threshold,
+                region=self._REGIONS[template_name],
+                reference_size=self._REFERENCE_SIZE,
+                mode=MATCH_MODE_SMOOTH,
+            )
+        return match
 
     def _visible(self, screen: np.ndarray, template_name: str) -> bool:
         return self._locate(screen, template_name) is not None
+
+    def _quick_wait_visible(self, screen: np.ndarray) -> bool:
+        """快速战斗等待页（过场框）。判定必须先于对手列表：等待页背景是
+        压暗的列表，``list_ready`` 实测 0.9263 仍在阈上。"""
+        return self._visible(screen, "quick_wait_frame")
+
+    def _quick_result_visible(self, screen: np.ndarray) -> bool:
+        """快速结算页（绿色「确认」键在正中偏左，普通 ``confirm`` 认不到）。"""
+        return self._visible(screen, "quick_result_confirm")
+
+    def _quick_overlay_visible(self, screen: np.ndarray) -> bool:
+        return self._quick_wait_visible(screen) or self._quick_result_visible(screen)
+
+    def _quick_count_title_visible(self, screen: np.ndarray) -> bool:
+        """弹窗标题：模板匹配不过阈时，PC 后端按同类型映射退回精确文字。
+
+        与 ``purchase_title`` 一样，PC 文案渲染原样约 0.73，模板过不了 0.90；
+        标题是这张弹窗的专有判据，必须认得出，否则只能落到未知画面停止。
+        """
+        if self._visible(screen, "quick_count_title"):
+            return True
+        if not self.templates.shared_only:
+            return False
+        return (
+            find_exact_text(
+                screen,
+                ARENA_REGIONS["quick_count_title"],
+                "购买快速对战次数",
+                ARENA_REFERENCE_SIZE,
+            )
+            is not None
+        )
+
+    def _quick_count_popup_visible(self, screen: np.ndarray) -> bool:
+        """「购买快速对战次数」弹窗 —— 「取消」+ 标题双锚点。
+
+        ⚠️ 单靠「取消」会串门（宠物领养 / 商店刷新 / 迷宫都能 1.0000），
+        标题是专有判据（全库反例 ≤0.3067）。认出来也**绝不点「购买」**。
+        先量「取消」再量标题：PC 标题要在认不出时退回 OCR（约 1.3 秒），
+        用按钮先做便宜的预筛，别让每帧队伍页都去读字。
+        """
+        if not self._visible(screen, "quick_count_cancel"):
+            return False
+        return self._quick_count_title_visible(screen)
+
+    def _quick_counts_exhausted(self, screen: np.ndarray) -> bool:
+        """右侧闪电入口带橙色「+」= 快速对战次数用尽（点了会弹钻石购买框）。
+
+        正常队伍页是暗闪电（``quick_switch_off``），与「+」角标互斥：
+        实测正例 1.0000、最近反例 0.7149/0.7244，阈值 0.90 双向可分。
+        """
+        return self._visible(screen, "quick_exhausted_badge")
 
     def _ticket_popup_visible(self, screen: np.ndarray) -> bool:
         if self._visible(screen, "no_ticket"):
@@ -842,11 +975,27 @@ class ArenaStateMachine:
             and not self._on_npc_page(screen)
         )
 
-    def outcome_scores(self, screen: np.ndarray) -> dict[str, float]:
-        """三个结果锚点的原始最高分（只给"认不出"时的诊断用，不参与判定）。"""
+    def _preferences_skipped_reason(self, screen: np.ndarray) -> str:
+        """不套用玩家偏好时的动作依据：NPC 页不得冒充「已按名单排序」。"""
+        if self.opponent_source == "npc" or self._on_npc_page(screen):
+            return "NPC 对战不套用避战/优先名单与积分偏好，按可挑战行直接挑选"
+        return "已尝试切换对手页签，本轮不套用玩家偏好，按可挑战行直接挑选"
 
+    def outcome_scores(
+        self, screen: np.ndarray, *, quick: bool = False
+    ) -> dict[str, float]:
+        """结果锚点的原始最高分（只给"认不出"时的诊断用，不参与判定）。
+
+        ``quick=True`` 读快速结算页的胜负横幅；页面判据（绿色确认键）与此无关。
+        """
+
+        names = (
+            ("quick_result_victory", "quick_result_defeat")
+            if quick
+            else ("result_victory", "result_defeat", "result_rating")
+        )
         scores: dict[str, float] = {}
-        for name in ("result_victory", "result_defeat", "result_rating"):
+        for name in names:
             match = find_best_template(
                 screen,
                 getattr(self.templates, name),
@@ -856,7 +1005,9 @@ class ArenaStateMachine:
             scores[name] = 0.0 if match is None else match.score
         return scores
 
-    def observe_outcome(self, screen: np.ndarray) -> ArenaOutcome:
+    def observe_outcome(
+        self, screen: np.ndarray, *, quick: bool = False
+    ) -> ArenaOutcome:
         """读出这一局是赢、输，还是认不出。
 
         判据**与接力同源**（同一对结果页模板、同一组阈值，见 ``detect_resume_state``），
@@ -867,7 +1018,16 @@ class ArenaStateMachine:
         真机上只有 0.38（见 ``evidence/arena.py``），留着是为了「横幅还在淡入」的那几帧
         还有个依据，不是主判据。三个都不在，说明画面还不是结算页（多半停在结算动画里），
         返回 ``UNKNOWN`` 而不是硬算成输。
+
+        快速结算页（``quick=True``）布局不同：只认专有的胜/负横幅，不用普通结算的
+        ``result_rating``（快速页没有积分大数字）。认不出同样返回 ``UNKNOWN``。
         """
+        if quick:
+            if self._visible(screen, "quick_result_victory"):
+                return ArenaOutcome.WIN
+            if self._visible(screen, "quick_result_defeat"):
+                return ArenaOutcome.LOSE
+            return ArenaOutcome.UNKNOWN
         if self._visible(screen, "result_victory"):
             return ArenaOutcome.WIN
         if self._visible(screen, "result_defeat"):
@@ -1097,7 +1257,13 @@ class ArenaStateMachine:
                 normal_start=normal_start,
             ).mode is not PreBattleMode.UNKNOWN
         return self._visible(screen, self._STATE_TEMPLATE[state]) and not (
-            state == ArenaState.LIST and self._shared_refresh_popup_visible(screen)
+            state == ArenaState.LIST
+            and (
+                self._shared_refresh_popup_visible(screen)
+                # 快速等待页背景是压暗的对手列表（list_ready 实测 0.9263）；
+                # 快速结算页同理。两者在场时都不许把这一帧当成可点列表。
+                or self._quick_overlay_visible(screen)
+            )
         )
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
@@ -1127,6 +1293,36 @@ class ArenaStateMachine:
                 screen,
                 normal_start=normal_start,
             ).mode is PreBattleMode.QUICK
+        if action.name == "start-quick-battle":
+            # 只有「快速页仍在、且按钮还能定位」才算来源未离开。来源仍在时
+            # Runner 也不会补点（见 ArenaRunner._retry_block_reason）：次数用尽
+            # 弹窗可能盖在同一片区域上，重发可能落到购买入口。
+            normal_start = self._locate(screen, "battle_start")
+            pre_battle = observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            )
+            return (
+                pre_battle.mode is PreBattleMode.QUICK
+                and pre_battle.quick_point is not None
+            )
+        if action.name == "switch-to-quick-battle":
+            # 来源仍在 = 还是普通战斗队伍页、闪电入口可见且没有「+」角标。
+            # 有「+」时同一颗入口会弹钻石购买框：Runner 也不补点（见 _retry_block_reason）。
+            normal_start = self._locate(screen, "battle_start")
+            pre_battle = observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            )
+            return (
+                pre_battle.mode is PreBattleMode.NORMAL
+                and self._visible(screen, "quick_switch_off")
+            )
+        if action.name == "quick-confirm-result":
+            # 快速结算的确认键在正中偏左，普通 ``confirm``（右下角）不命中。
+            return self._quick_result_visible(screen)
         if action.name == "refresh-opponents":
             return self.is_in_state(screen, ArenaState.LIST) and all(
                 value is False for value in self.opponent_availability(screen)
@@ -1169,6 +1365,41 @@ class ArenaStateMachine:
             # 切换控件偶尔直接把这一局带进战斗；照常监督，但授权保持关闭。
             if self.is_in_state(screen, ArenaState.BATTLE):
                 return ArenaState.BATTLE
+            return None
+        if action.name == "start-quick-battle":
+            # 快速战斗先进入只读等待页（过场），也可能直接进战斗或直接到结算页。
+            # 三种落点都算这一下已经生效；其余画面（含无法识别的次数弹窗）
+            # 一律不确认，只等待超时留证。
+            if self.is_in_state(screen, ArenaState.QUICK_WAIT):
+                return ArenaState.QUICK_WAIT
+            if self.is_in_state(screen, ArenaState.BATTLE):
+                return ArenaState.BATTLE
+            if self.is_in_state(screen, ArenaState.RESULT):
+                return ArenaState.RESULT
+            return None
+        if action.name == "switch-to-quick-battle":
+            # 切换生效 = 队伍页变成快速战斗版（宽按钮 + 白色切换控件）。
+            # 只认 QUICK：普通页仍在（含被弹窗遮住、battle_start 透过遮罩命中）
+            # 都不算生效，避免把钻石购买弹窗误当成功。
+            normal_start = self._locate(screen, "battle_start")
+            pre_battle = observe_pre_battle(
+                self.templates.quick_battle,
+                screen,
+                normal_start=normal_start,
+            )
+            if pre_battle.mode is PreBattleMode.QUICK:
+                return ArenaState.TEAM
+            # 与切回普通对称：偶尔直接把这一局带进战斗，照常监督但不给开战授权。
+            if self.is_in_state(screen, ArenaState.BATTLE):
+                return ArenaState.BATTLE
+            return None
+        if action.name == "quick-confirm-result":
+            if self.is_in_state(screen, ArenaState.LIST):
+                return ArenaState.LIST
+            # 段位变化弹窗是全局机制（胜场升段、负场掉段），目标含 CONFIRMING，
+            # 复用现成的列表 / 段位弹窗处理。
+            if self._rank_promotion_match(screen) is not None:
+                return ArenaState.CONFIRMING
             return None
         if action.name == "claim-weekly-reward":
             return (
@@ -1237,9 +1468,10 @@ class ArenaStateMachine:
     def _list_action(self, screen: np.ndarray) -> Action:
         availability = self.opponent_availability(screen)
         safe = [index for index, value in enumerate(availability) if value is True]
+        preferences = self._player_preferences_active(screen)
         filtered_out = False
         note = ""
-        if self.opponent_filter is not None and safe:
+        if preferences and self.opponent_filter is not None and safe:
             # 过滤器返回的是**排好序**的行：优先名单组在前，普通组在后。
             filtered = list(self.opponent_filter(screen, safe))
             filtered_out = len(filtered) < len(safe)
@@ -1255,14 +1487,23 @@ class ArenaStateMachine:
                     target_states=(ArenaState.SELECTED,),
                     reason="已选定对手行，等待对手详情页",
                 )
-            if self.opponent_filter is not None:
+            if preferences and self.opponent_filter is not None:
                 # 顺序已由过滤器定好（优先名单组 → 组内按积分），直接取第一行。
                 self._selected_opponent = safe[0]
                 why = note or "已按优先名单与积分偏好排序"
-            else:
+            elif preferences:
                 ranked, why = self.rank_opponents(screen, safe)
                 self._selected_opponent = (
                     ranked[0] if ranked else self.choose_opponent(safe)
+                )
+            else:
+                # NPC 页 / 显式 NPC / 切页签失败后：名单与积分偏好都不适用，
+                # 动作依据必须如实说明，不能借用「已按优先名单排序」的说法。
+                why = self._preferences_skipped_reason(screen)
+                self._selected_opponent = (
+                    safe[0]
+                    if self.opponent_filter is not None
+                    else self.choose_opponent(safe)
                 )
             # 记下这一局是从哪个页签选的：结算行要能说清打的是玩家还是 NPC。
             self.battle_kinds.add("npc" if self._on_npc_page(screen) else "player")
@@ -1325,6 +1566,8 @@ class ArenaStateMachine:
         )
         controls = observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
+        # 次数用尽购买弹窗若压在前景：监督只观察、不代点任何东西（底下可能是队伍页）。
+        quick_count_popup = self._quick_count_popup_visible(screen)
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
         # 共享 resolve_auto_state 合并布局强证据与图标弱证据。
         resolved = resolve_auto_state(controls, auto_match is not None)
@@ -1379,7 +1622,9 @@ class ArenaStateMachine:
             ),
             business_progress=progressing,
             allowed_action=(
-                ("confirm-vs", vs_confirm.center)
+                None
+                if quick_count_popup
+                else ("confirm-vs", vs_confirm.center)
                 if vs_confirm is not None
                 else None
                 if ticket_popup_visible
@@ -1390,11 +1635,25 @@ class ArenaStateMachine:
                 if pre_battle.mode is PreBattleMode.NORMAL and start is not None
                 else None
             ),
-            pre_battle_business_visible=ticket_popup_visible,
+            pre_battle_business_visible=ticket_popup_visible or quick_count_popup,
             auto_evidence=auto_evidence,
         )
 
     def next_action(self, screen: np.ndarray) -> Action:
+        # 「购买快速对战次数」弹窗（次数用尽）：压住队伍页时 battle_start 仍会透过
+        # 遮罩命中 0.9993，继续按队伍页分派就会点到被遮住的按钮上。它是**没有任何
+        # 合法选项**的弹窗（不允许用钻石），认出即 fail-closed 停、只关不买。
+        # ⚠️ 必须先于旗帜购买弹窗判定：ticket_purchase_button 在这张弹窗上只差
+        # 0.008 过阈（0.9123 / 0.92，区域正好盖住它的「购买」键）。
+        if self.state in (
+            ArenaState.TEAM,
+            ArenaState.BATTLE,
+            ArenaState.QUICK_WAIT,
+        ) and self._quick_count_popup_visible(screen):
+            raise QuickCountExhausted(
+                "竞技场出现「购买快速对战次数」弹窗：次数已用尽，不使用钻石购买",
+                screen=screen,
+            )
         if self.state in (ArenaState.LIST, ArenaState.SELECTED) and self._shared_refresh_popup_visible(screen):
             raise RuntimeError("「更新交战对手」确认窗仍在，等待当前刷新流程处理")
         # 购买旗帜弹窗：旗帜耗尽时由游戏弹出，压在「队伍选择」(TEAM) 或战斗前 (BATTLE)
@@ -1443,10 +1702,16 @@ class ArenaStateMachine:
             offer = self._locate(screen, "friendship_ticket_offer")
             purchase = self._locate(screen, "ticket_purchase_button")
             if offer is None or purchase is None:
-                raise TicketExhausted(
-                    "ticket popup did not match the selected "
-                    "100 friendship points -> 5 flags offer"
-                )
+                if offer is not None:
+                    detail = "友情点报价已确认，但购买键认不出"
+                elif purchase is not None:
+                    detail = (
+                        "未识别到可购买的友情点报价"
+                        "（应为 100 友情点换 5 旗帜；今日已购买时会显示冷却倒计时）"
+                    )
+                else:
+                    detail = "友情点报价与购买键都认不出（应为 100 友情点换 5 旗帜）"
+                raise TicketExhausted(f"旗帜已用尽：{detail}；未做任何购买")
             return Action(
                 name="purchase-friendship-ticket",
                 point=purchase.center,
@@ -1464,6 +1729,17 @@ class ArenaStateMachine:
                     self._cycle_pending = False
                 self.state = ArenaState.LIST
                 return self._list_action(screen)
+            quick_confirm = self._locate(screen, "quick_result_confirm")
+            if quick_confirm is not None:
+                # 快速结算页仍在（确认那一下没点生效）：用快速专用锚点续点，
+                # 普通 ``confirm`` 在右下角不会命中这一页。
+                return Action(
+                    name="quick-confirm-result",
+                    point=quick_confirm.center,
+                    source_state=ArenaState.CONFIRMING,
+                    target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
+                    reason="快速结算确认按钮仍在，等待列表或段位弹窗",
+                )
             if self._visible(screen, "confirm"):
                 return Action(
                     name="confirm-result",
@@ -1483,24 +1759,86 @@ class ArenaStateMachine:
                 )
             raise RuntimeError("结果确认后应回到对手列表")
 
+        quick_fallback = False
         if self.state == ArenaState.TEAM:
             pre_battle = observe_pre_battle(
                 self.templates.quick_battle,
                 screen,
                 normal_start=self._locate(screen, "battle_start"),
             )
-            if (
-                pre_battle.mode is PreBattleMode.QUICK
-                and pre_battle.switch_point is not None
-            ):
-                return Action(
-                    name="switch-to-normal-battle",
-                    point=pre_battle.switch_point,
-                    source_state=ArenaState.TEAM,
-                    target_states=(ArenaState.TEAM, ArenaState.BATTLE),
-                    starts_battle=False,
-                    reason="快速战斗覆盖普通按钮，先切换到普通战斗，不产生开战授权",
-                )
+            if self.quick_battle_enabled:
+                # 选项优先于队伍页现状（用户口径）：开启 ⇒ 必须是快速战斗；
+                # 次数用尽 ⇒ 自动转普通战斗，不停下来；都不成立才继续往下走普通开战。
+                if pre_battle.mode is PreBattleMode.QUICK:
+                    if pre_battle.quick_point is None:
+                        # 认不出快速按钮时不猜坐标，也不静默降级成普通战斗。
+                        raise UnrecognizedScreen(
+                            "已开启快速战斗，但快速战斗按钮无法定位；"
+                            "不使用钻石购买次数，也不盲点"
+                        )
+                    return Action(
+                        name="start-quick-battle",
+                        point=pre_battle.quick_point,
+                        source_state=ArenaState.TEAM,
+                        # 先进入只读等待页；也可能直接进战斗或直接到结算页。
+                        target_states=(
+                            ArenaState.QUICK_WAIT,
+                            ArenaState.BATTLE,
+                            ArenaState.RESULT,
+                        ),
+                        reason=(
+                            "已开启快速战斗，点击快速战斗按钮进入战斗；"
+                            "不使用钻石购买次数"
+                        ),
+                    )
+                if pre_battle.mode is PreBattleMode.NORMAL:
+                    if self._quick_counts_exhausted(screen):
+                        # 次数用尽：同一颗入口会弹钻石购买框 ⇒ 只打普通战斗。
+                        # 这里**不是错误**，直接落到下面的普通开战分派；记下原因，
+                        # 让动作依据能说明「为什么这一局没走快速战斗」。
+                        quick_fallback = True
+                    else:
+                        switch = self._locate(screen, "quick_switch_off")
+                        if switch is None:
+                            raise UnrecognizedScreen(
+                                "已开启快速战斗，但队伍页既没有快速按钮也认不出切换入口"
+                            )
+                        return Action(
+                            name="switch-to-quick-battle",
+                            point=switch.center,
+                            source_state=ArenaState.TEAM,
+                            target_states=(ArenaState.TEAM, ArenaState.BATTLE),
+                            starts_battle=False,
+                            reason="已开启快速战斗；先把队伍页切换到快速战斗，不产生开战授权",
+                        )
+            elif pre_battle.mode is PreBattleMode.QUICK:
+                if pre_battle.switch_point is not None:
+                    return Action(
+                        name="switch-to-normal-battle",
+                        point=pre_battle.switch_point,
+                        source_state=ArenaState.TEAM,
+                        target_states=(ArenaState.TEAM, ArenaState.BATTLE),
+                        starts_battle=False,
+                        reason="快速战斗覆盖普通按钮，先切换到普通战斗，不产生开战授权",
+                    )
+
+        if self.state is ArenaState.QUICK_WAIT:
+            # 只读等待段由 Runner 的专用等待器推进；走到这里说明有人绕过了它，
+            # 宁可如实报「未识别」，也不在这里发明点击。
+            raise UnrecognizedScreen("竞技场画面[快速战斗等待中]只读，不产生点击")
+
+        if self.state is ArenaState.QUICK_RESULT:
+            match = self._locate(screen, "quick_result_confirm")
+            if match is None:
+                raise UnrecognizedScreen("竞技场画面[快速战斗结算]未识别")
+            return Action(
+                name="quick-confirm-result",
+                point=match.center,
+                source_state=ArenaState.QUICK_RESULT,
+                # 段位变化弹窗是全局机制（升段/掉段），目标含 CONFIRMING 复用现成处理。
+                target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
+                reason="快速结算确认按钮已确认，等待对手列表或段位弹窗",
+            )
 
         if (
             self.state == ArenaState.SELECTED
@@ -1593,12 +1931,17 @@ class ArenaStateMachine:
             if name == "confirm-result"
             else (target,)
         )
+        reason = f"来源画面[{state_label(self.state)}]锚点已确认"
+        if quick_fallback:
+            reason = (
+                "快速战斗次数已用尽（入口带 + 角标），本轮改用普通战斗；" + reason
+            )
         return Action(
             name=name,
             point=match.center,
             source_state=self.state,
             target_states=target_states,
-            reason=f"来源画面[{state_label(self.state)}]锚点已确认",
+            reason=reason,
         )
 
     def preview(self, screen: np.ndarray):
@@ -1658,12 +2001,13 @@ def _resume_evidence_flags(
     machine: "ArenaStateMachine",
     screen: np.ndarray,
 ) -> dict[str, bool]:
-    """接力专用：把结果页 / 段位弹窗相关锚点的可见性算成布尔 flags。
+    """接力专用：把结果页 / 段位弹窗 / 快速战斗相关锚点的可见性算成布尔 flags。
 
     段位弹窗那两项用 `find_rank_promotion_confirm` 的整体结论一起置位 ——
     这条判据带 HSV 颜色过滤，不是两个独立模板命中的简单与。
     """
     promotion = _rank_promotion_visible(machine, screen)
+    quick_count_cancel = machine._locate(screen, "quick_count_cancel") is not None
     return {
         "confirm": machine._locate(screen, "confirm") is not None,
         "result_rating": machine._locate(screen, "result_rating") is not None,
@@ -1671,6 +2015,13 @@ def _resume_evidence_flags(
         "result_defeat": machine._locate(screen, "result_defeat") is not None,
         "rank_promotion_arrow": promotion,
         "rank_confirm": promotion,
+        "quick_wait_frame": machine._quick_wait_visible(screen),
+        "quick_result_confirm": machine._quick_result_visible(screen),
+        # 证据页要求标题与「取消」同时命中，先看便宜的按钮再读字，PC 上别每帧 OCR。
+        "quick_count_title": (
+            machine._quick_count_title_visible(screen) if quick_count_cancel else False
+        ),
+        "quick_count_cancel": quick_count_cancel,
     }
 
 
@@ -1683,8 +2034,17 @@ def detect_resume_state(
     结果页须有竞技场专有证据，确认中须有段位箭头及确认锚点。
     标定结果页 list/challenge/start 为0.2722/0.2624/0.2302；
     段位页 list/challenge 为0.6425/0.6857。局内由 detect_resume_point 另判。
+    快速战斗排在列表前面：等待页背景是压暗的列表（list_ready 0.9263），
+    次序颠倒会把过场页接力成「可点列表」。
     """
     if machine.templates.shared_only and machine._ticket_popup_visible(screen):
+        return None
+    if machine._quick_result_visible(screen):
+        return ArenaState.QUICK_RESULT, state_label(ArenaState.QUICK_RESULT)
+    if machine._quick_wait_visible(screen):
+        return ArenaState.QUICK_WAIT, state_label(ArenaState.QUICK_WAIT)
+    if machine._quick_count_popup_visible(screen):
+        # 次数用尽的钻石购买弹窗：不接力、不给任何点击授权（绝不点购买）。
         return None
     for state in _ARENA_RESUME_ORDER:
         if not machine.is_in_state(screen, state):
@@ -1767,6 +2127,12 @@ class ArenaRunner(TransactionalRunnerBase):
         ArenaState.BATTLE: 60,
         ArenaState.RESULT: 120,
         ArenaState.CONFIRMING: 45,
+        # 等待段是**独立绝对上限**（用户口径：快速战斗等待 3 秒到几十秒）：
+        # 过场动画一直在动，meaningful_change 恒成立，no_progress 预算不会触发，
+        # 只能靠这个上限兜底。转场预算那边的 180 秒共享上限不受影响
+        # （_transition_budget 仍然 min(180, …)）。
+        ArenaState.QUICK_WAIT: 300,
+        ArenaState.QUICK_RESULT: 120,
     }
 
     # Wait this long after a click before polling, to skip the post-click animation
@@ -1801,6 +2167,7 @@ class ArenaRunner(TransactionalRunnerBase):
         max_skystone_purchases: int = 0,
         opponent_source: str = "player",
         opponent_preference: str = "none",
+        quick_battle: bool = False,
         hero_blacklist: Sequence[str] | None = None,
         hero_whitelist: Sequence[str] | None = None,
         hero_list_conflict: str = "blacklist",
@@ -1835,6 +2202,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self.machine.ticket_mode = ticket_mode
         self.machine.max_skystone_purchases = max_skystone_purchases
         self.machine.opponent_preference = opponent_preference
+        self.machine.quick_battle_enabled = quick_battle
         self.machine.gold_refresh_count = 0
         self.machine.skystone_purchase_count = 0
         # 本进程的战绩：胜 / 负 / 认不出。「认不出」单列，不并入负（见 ArenaOutcome）。
@@ -1845,7 +2213,14 @@ class ArenaRunner(TransactionalRunnerBase):
         self.hero_list_conflict = hero_list_conflict
         self._hero_filter_empty_streak = 0
         self._hero_matcher = None
-        if self.hero_blacklist or self.hero_whitelist:
+        if self.opponent_source == "npc":
+            # 显式 NPC 对战：阵容由游戏生成，不参与玩家名单匹配，也不读积分偏好。
+            if self.hero_blacklist or self.hero_whitelist:
+                self.runtime.log(
+                    "模式=竞技场 对手类型=NPC 对战 不套用英雄名单与积分偏好"
+                    "（避战/优先仅用于玩家对战）"
+                )
+        elif self.hero_blacklist or self.hero_whitelist:
             self._install_opponent_filter(hero_library_dir)
 
     def _install_opponent_filter(self, library_dir: Path | None) -> None:
@@ -2014,6 +2389,13 @@ class ArenaRunner(TransactionalRunnerBase):
         action = self._current_action
         if action is not None and getattr(action, "irreversible", False):
             return "不可逆动作已提交一次，回执未明前禁止重发同一坐标"
+        if action is not None and action.name == "start-quick-battle":
+            # 快速战斗次数用尽时，同一片区域会出现钻石购买弹窗；重发坐标
+            # 可能落到购买入口。宁可停下留证，也不在这里补点。
+            return "快速战斗点击后可能出现次数购买弹窗，回执未明前禁止重发同一坐标"
+        if action is not None and action.name == "switch-to-quick-battle":
+            # 同一颗闪电入口：次数用尽时它就是钻石购买入口。来源仍在时也不补点。
+            return "快速战斗切换入口在次数用尽时会弹购买框，回执未明前禁止重发同一坐标"
         return super()._retry_block_reason(screen, frozen)
 
     def _transition_failure_message(
@@ -2038,6 +2420,97 @@ class ArenaRunner(TransactionalRunnerBase):
             f"[{'/'.join(state_label(target) for target in action.target_states)}]；"
             f"已保存诊断 {diagnostic}"
         )
+
+    def _quick_count_cancel(self, screen: np.ndarray) -> Match | None:
+        """「购买快速对战次数」弹窗的「取消」——**双锚点**，不经过 ``machine._visible``。
+
+        与 ``_purchase_popup_cancel`` 同一套写法：收尾路径会被测试用
+        ``MagicMock()`` 当状态机跑，自己量更稳；量不出来一律当「不在弹窗上」。
+        ⚠️ 只返回「取消」，**永远不碰「购买」**。
+        """
+        try:
+            templates = self.machine.templates
+            title = templates.quick_count_title
+            cancel = templates.quick_count_cancel
+            shared_only = bool(getattr(templates, "shared_only", False))
+        except AttributeError:
+            return None
+        if not isinstance(screen, np.ndarray):
+            return None
+        if not isinstance(title, np.ndarray) or not isinstance(cancel, np.ndarray):
+            return None
+        cancel_match = find_template(
+            screen,
+            cancel,
+            ARENA_THRESHOLDS["quick_count_cancel"],
+            region=ARENA_REGIONS["quick_count_cancel"],
+            reference_size=ARENA_REFERENCE_SIZE,
+        )
+        if cancel_match is None and shared_only:
+            # 与 _shared_purchase_cancel 同类型映射：PC「取消」原样约 0.78，低通再量。
+            cancel_match = find_template(
+                screen,
+                cancel,
+                ARENA_THRESHOLDS["quick_count_cancel"],
+                region=ARENA_REGIONS["quick_count_cancel"],
+                reference_size=ARENA_REFERENCE_SIZE,
+                mode=MATCH_MODE_SMOOTH,
+            )
+        if cancel_match is None:
+            return None
+        title_match = find_template(
+            screen,
+            title,
+            ARENA_THRESHOLDS["quick_count_title"],
+            region=ARENA_REGIONS["quick_count_title"],
+            reference_size=ARENA_REFERENCE_SIZE,
+        )
+        if title_match is None and shared_only:
+            # 与 purchase_title 同类型映射：PC 文案原样过不了阈，退回精确文字。
+            title_match = find_exact_text(
+                screen,
+                ARENA_REGIONS["quick_count_title"],
+                "购买快速对战次数",
+                ARENA_REFERENCE_SIZE,
+            )
+        if title_match is None:
+            return None
+        return cancel_match
+
+    def _dismiss_quick_count_popup(self) -> bool:
+        """次数用尽时只点「取消」关掉钻石购买弹窗，避免在浮层上回大厅。
+
+        True = 确认已关闭；False = 不在弹窗上或未确认关闭。关不掉也不硬来。
+        """
+        try:
+            screen = self.runtime.capture()
+        except SharedNoticeCloseUnconfirmed:
+            raise
+        except Exception:  # noqa: BLE001 —— 收尾阶段不因读不到画面而中断
+            return False
+        cancel = self._quick_count_cancel(screen)
+        if cancel is None:
+            return False
+        self.runtime.log(
+            "模式=竞技场 收尾=关闭快速次数购买弹窗 动作=dismiss-quick-count "
+            f"坐标={cancel.center} 目标页面=队伍选择（不购买）"
+        )
+        self.runtime.click(cancel.center, "dismiss-quick-count")
+        for _ in range(10):
+            self.sleep(self.poll_seconds)
+            try:
+                screen = self.runtime.capture()
+            except SharedNoticeCloseUnconfirmed:
+                raise
+            except Exception:  # noqa: BLE001
+                return False
+            if self._quick_count_cancel(screen) is None:
+                self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗已关闭")
+                return True
+        self.runtime.log(
+            "模式=竞技场 收尾=快速次数购买弹窗未关闭 处理=照旧收尾（终点可能仍在浮层里）"
+        )
+        return False
 
     def _dismiss_purchase_popup(self) -> bool:
         """票耗尽时确认购买弹窗并尝试取消，避免在浮层上启动回大厅。
@@ -2112,9 +2585,11 @@ class ArenaRunner(TransactionalRunnerBase):
         return _confirmed_purchase_cancel(screen, templates)
 
     def _close_out(self) -> None:
-        """正常收尾先取消仍在的购买旗帜弹窗，再委托基类回大厅。
+        """正常收尾先取消仍在的购买弹窗，再委托基类回大厅。
         接力结束同样执行；手动停止及异常不走此正常出口。
         """
+        # 快速次数购买弹窗先于旗帜弹窗：两者不会同时出现，但顺序固定便于复盘。
+        self._dismiss_quick_count_popup()
         self._dismiss_purchase_popup()
         super()._close_out()
 
@@ -2125,18 +2600,19 @@ class ArenaRunner(TransactionalRunnerBase):
         """
         self._record_outcome(cycle=cycle)
 
-    def _record_outcome(self, *, cycle: int) -> None:
+    def _record_outcome(self, *, cycle: int, quick: bool = False) -> None:
         """结算页刚确认，就地记下这一局的胜负。
 
-        **每局恰好走一次**：调用点只有 ``_after_result_state``（由基类
-        ``_run_committed_battle`` 在正常打到结算页时调，每局一次），
-        不像 ``next_action`` 那样每帧都会被问、也不会被 ``preview`` 的空跑回滚。
+        **每局恰好走一次**：调用点分别是 ``_after_result_state``（基类
+        ``_run_committed_battle`` 正常打到普通结算页时）、快速战斗直接落到普通
+        结算页时 ``run`` 循环里的一次补记（与接手战斗的分支互斥），以及
+        ``_enter_quick_result``（快速结算页）。三条路互斥，不会记两笔。
 
         判定复用 ``machine.observe_outcome``（与接力同源）。认不出照样入账，进 ``未知``
         那一格，绝不硬塞给「负」—— 战绩要能反映「我不知道」，而不是给个好看的数字。
         """
         screen = self.runtime.capture()
-        result = self.machine.observe_outcome(screen)
+        result = self.machine.observe_outcome(screen, quick=quick)
         # 结算页刚确认的那一拍，VICTORY / DEFEAT 横幅可能还在淡入 —— 两个都认不出时
         # 再看两帧（间隔半秒），别把「还没画完」记成「不知道」。三次都认不出才是真认不出。
         for _ in range(2):
@@ -2144,16 +2620,19 @@ class ArenaRunner(TransactionalRunnerBase):
                 break
             self.sleep(0.5)
             screen = self.runtime.capture()
-            result = self.machine.observe_outcome(screen)
+            result = self.machine.observe_outcome(screen, quick=quick)
         self.outcome_tally[result] += 1
-        self.runtime.log(f"模式=竞技场 轮次={cycle} 战绩={OUTCOME_LABELS[result]}")
+        self.runtime.log(
+            f"模式=竞技场 轮次={cycle} 战绩={OUTCOME_LABELS[result]}"
+            + (" 战斗=快速" if quick else "")
+        )
         if result is ArenaOutcome.UNKNOWN:
-            self._save_unknown_outcome(cycle=cycle, screen=screen)
+            self._save_unknown_outcome(cycle=cycle, screen=screen, quick=quick)
 
-    def _save_unknown_outcome(self, *, cycle: int, screen) -> None:
-        """胜负未知时记录三个锚点实测分数及诊断帧。"""
+    def _save_unknown_outcome(self, *, cycle: int, screen, quick: bool = False) -> None:
+        """胜负未知时记录锚点实测分数及诊断帧。"""
 
-        scores = self.machine.outcome_scores(screen)
+        scores = self.machine.outcome_scores(screen, quick=quick)
         detail = " ".join(f"{name}={value:.4f}" for name, value in scores.items())
         self.runtime.log(f"模式=竞技场 轮次={cycle} 战绩认不出 锚点分数 {detail}")
         try:
@@ -2161,6 +2640,114 @@ class ArenaRunner(TransactionalRunnerBase):
         except RuntimeError:
             # 没配诊断目录（单测 / 干跑）就不留证 —— 这条不是业务，不许反过来带崩记账。
             pass
+
+    def _enter_quick_result(self) -> None:
+        """落进快速结算页：拨状态并**就地记一次**战绩（每局只走一次）。"""
+        self.machine.state = ArenaState.QUICK_RESULT
+        self._record_outcome(cycle=self.machine.completed_cycles + 1, quick=True)
+
+    def _await_quick_result(self) -> None:
+        """快速战斗只读等待段：只看不点，等结算页连续两帧成立。
+
+        「进 / 在 / 出」三段判据（2026-12-09 实测）：
+
+        - 在：等待页边框仍成立。内部过场动画一直在动 ⇒ ``meaningful_change`` 恒成立，
+          ``no_progress`` 预算不会触发 ⇒ **只靠本方法的独立绝对上限**兜底。
+        - 出①：快速结算页成立（绿色确认键）⇒ 进 ``QUICK_RESULT`` 并记战绩。
+        - 出②：等待页消失、落到已知安全页（列表 / 队伍页）⇒ 这一下没生效或被取消，
+          按转场失败停止，**不重发同一坐标**（次数用尽时那里就是购买入口）。
+        - 出③：等待页消失、认不出任何已知页 ⇒ fail-closed 停并留证。
+          次数用尽购买弹窗单独识别，只走「取消」收尾，**绝不点购买**。
+
+        未知必须连续两帧才成立：等待页与结算页之间可能夹着过渡帧。
+        """
+        started = self.now()
+        result_stable = StableObservation(required=2)
+        gone_stable = StableObservation(required=2)
+        screen: np.ndarray | None = None
+        while self.now() - started < self._TIMEOUT_SECONDS[ArenaState.QUICK_WAIT]:
+            screen = self.runtime.capture()
+            self._save_frame(screen)
+            if self.machine._quick_count_popup_visible(screen):
+                raise QuickCountExhausted(
+                    "快速战斗点击后出现「购买快速对战次数」弹窗：次数已用尽，"
+                    "不使用钻石购买",
+                    screen=screen,
+                )
+            if self.machine.is_in_state(screen, ArenaState.QUICK_RESULT):
+                gone_stable.reset()
+                if result_stable.update("quick-result"):
+                    self.runtime.log(
+                        "模式=竞技场 转场确认 动作=quick-wait 目标=快速战斗结算 目标连续=2"
+                    )
+                    self._enter_quick_result()
+                    return
+            elif self.machine.is_in_state(screen, ArenaState.QUICK_WAIT):
+                result_stable.reset()
+                gone_stable.reset()
+            else:
+                result_stable.reset()
+                landed = self.machine.is_in_state(
+                    screen, ArenaState.LIST
+                ) or self.machine.is_in_state(screen, ArenaState.TEAM)
+                if gone_stable.update("known" if landed else "unknown"):
+                    self._stop_quick_wait_unexpected(screen, landed=landed)
+            self.sleep(self.poll_seconds)
+        diagnostic = self._save_failure_diagnostic(
+            "quick_wait_timeout",
+            screen,
+            conclusion="快速战斗等待页超过绝对上限仍未出现结算页",
+        )
+        self.runtime.log(
+            "模式=竞技场 页面=快速战斗等待中 停止=等待超时 "
+            f"上限={self._TIMEOUT_SECONDS[ArenaState.QUICK_WAIT]}秒 现场={diagnostic}"
+        )
+        raise RuntimeError(
+            f"快速战斗等待页超时（{self._TIMEOUT_SECONDS[ArenaState.QUICK_WAIT]} 秒）；"
+            f"已安全停止并保存诊断 {diagnostic}"
+        )
+
+    def _stop_quick_wait_unexpected(
+        self, screen: np.ndarray, *, landed: bool
+    ) -> None:
+        """等待页消失却没到结算页：按转场失败安全停止，不重发、不猜页面。"""
+        diagnostic = self._save_failure_diagnostic(
+            "quick_wait_ended_known" if landed else "quick_wait_ended_unknown",
+            screen,
+            conclusion=(
+                "快速战斗等待页消失后落回已知页面（点击可能未生效或被取消）"
+                if landed
+                else "快速战斗等待页消失后未识别到任何已知页面"
+            ),
+        )
+        reason = "落回已知页面" if landed else "未能识别的前景画面"
+        self.runtime.log(
+            f"模式=竞技场 页面=快速战斗等待中 停止=等待页消失（{reason}） "
+            f"处理=不重发同一坐标 现场={diagnostic}"
+        )
+        raise RuntimeError(
+            f"快速战斗等待页消失后{reason}；已安全停止并保存诊断 {diagnostic}"
+        )
+
+    def _stop_quick_count_exhausted(
+        self, error: QuickCountExhausted, screen: np.ndarray | None
+    ) -> int:
+        """次数用尽弹窗：存证、按资源类正常收尾（只用「取消」关弹窗，绝不购买）。"""
+        evidence = error.screen if error.screen is not None else screen
+        diagnostic = None
+        if self.runtime.diagnostic_dir is not None and evidence is not None:
+            diagnostic = self.runtime.save_diagnostic(
+                "quick_count_purchase_popup", evidence
+            )
+        self.resource_exhausted = True
+        self.natural_end = False
+        self.resource_reason = str(error) or error.stop_label
+        self.runtime.log(
+            f"模式=竞技场 停止={error.stop_label} 已完成={self.machine.completed_cycles} "
+            f"详情={error} 处理=只关弹窗不购买 现场={diagnostic}"
+        )
+        self._close_out()
+        return self.machine.completed_cycles
 
     def outcome_summary(self) -> str:
         """汇总已确认对手来源及胜负；接力来源未知时不猜测。"""
@@ -2209,8 +2796,22 @@ class ArenaRunner(TransactionalRunnerBase):
             # 会拿一个陈旧的起点，一进 RESULT 就直接判超时。
             self._resume_into_committed_battle()
             state_started = self.now()
+        if self.machine.resumed_from is ArenaState.QUICK_RESULT:
+            # 接力落在快速结算页：这一局已经打完，补记一次战绩后交给确认动作。
+            self._enter_quick_result()
+            state_started = self.now()
         while max_cycles is None or self.machine.completed_cycles < max_cycles:
             state_before = self.machine.state
+            if self.machine.state is ArenaState.QUICK_WAIT:
+                # 只读等待段：本段没有任何可点控件，拒绝走转场/点击那条路。
+                try:
+                    self._await_quick_result()
+                except QuickCountExhausted as error:
+                    return self._stop_quick_count_exhausted(error, None)
+                state_started = self.now()
+                stable.reset()
+                conclusion_gate.reset()
+                continue
             try:
                 screen = self.runtime.capture()
                 if self.runtime.diagnostic_dir is not None:
@@ -2240,6 +2841,9 @@ class ArenaRunner(TransactionalRunnerBase):
             except SharedNoticeCloseUnconfirmed:
                 # 前景尚未安全关闭，停止输入并让编排保留现场。
                 raise
+            except QuickCountExhausted as error:
+                # 次数用尽购买弹窗：正常业务收尾（只点「取消」），绝不购买。
+                return self._stop_quick_count_exhausted(error, screen)
             except TicketExhausted as error:
                 diagnostic = None
                 if self.runtime.diagnostic_dir is not None:
@@ -2390,7 +2994,20 @@ class ArenaRunner(TransactionalRunnerBase):
             self._current_action = action
             self._execute_transition(action)
             if (
-                action.name == "switch-to-normal-battle"
+                action.name == "start-quick-battle"
+                and self.machine.state is ArenaState.RESULT
+            ):
+                # 快速战斗可能跳过战斗画面直接到**普通**结算页：没有监督进程可记账，
+                # 在这里补记一次；随后照常走结果确认。落到 QUICK_WAIT 的那条路由
+                # 等待器在结算页记战绩，两处互斥（if/elif），不会记两笔。
+                self._record_outcome(cycle=self.machine.completed_cycles + 1)
+            elif (
+                action.name
+                in {
+                    "switch-to-normal-battle",
+                    "switch-to-quick-battle",
+                    "start-quick-battle",
+                }
                 and self.machine.state is ArenaState.BATTLE
             ):
                 self._run_committed_battle(cycle=self.machine.completed_cycles + 1)

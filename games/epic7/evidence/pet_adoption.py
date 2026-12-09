@@ -25,6 +25,7 @@ from auto_game_unified.core.matcher import (
     scan_repeated_templates,
 )
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.shared_text import scan_repeated_by_literal
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
@@ -145,6 +146,19 @@ _PAGES = (
 COOLDOWN_ROW_MIN_GAP = 120
 COOLDOWN_ROW_COUNT = 3
 
+# ---- 冷却行的身份判据（2026-12-08）----------------------------------------------
+#
+# 像素给位置、文字给身份：没过阈的候选要读出「后可购买」才算冷却行。
+#
+# 候选门槛 **0.75** 由全目录夹具实测定（``epic7_pet_adoption`` 19 张，0.40 起扫）：
+# - 真行：0.919 ~ 1.000，全部读出「后可购买」（OCR 置信度 0.706~0.796）；
+# - 商店页内噪声 0.333 ~ 0.344（``shop_top`` / ``shop_bottom_bright``，本页没有冷却行）；
+# - **跨页**最高 0.681（``purchase_modal``，购买确认弹窗，读出「定要购买」）。
+# ⇒ 0.75 对跨页噪声余量 0.07、对真行余量 0.17。门槛取在跨页噪声之上，是因为
+# 弹窗淡入时页面判定可能还停在商店页。**改这个数前先重跑那个扫描。**
+COOLDOWN_ROW_LABEL = "后可购买"
+COOLDOWN_CANDIDATE_PROBE = 0.75
+
 
 _VISUAL_KINDS = {
     "house_shop_button": VisualKind.COMPOSITE,
@@ -162,6 +176,19 @@ _VISUAL_KINDS = {
     "confirm_title": VisualKind.TEXT,
     "confirm_buy": VisualKind.TEXT,
     "confirm_question": VisualKind.TEXT,
+}
+
+# 文案佐证（0009 第二条通道）：视觉分只当位置提示，最终由**限区内唯一且一字不差**
+# 的文字确认。用于「原样认不出、但画面上的字是确定的」这类锚点 —— 不碰阈值、不换口径。
+#
+# ⚠️ ``confirm_question``（2026-12-08 补）：购买确认弹窗第三次改版，多出
+# 「剩余可购买次数」与数量滑条，问句比登记过的两版高约 27px。该帧实测原样
+# 主模板 0.666 / 备选 0.639（阈 0.80）；它是变体组，按 0009 不启用文字类兜底，
+# 所以低通救不回来。文案佐证在同一帧上：候选 0.908，OCR 读出「确定要购买该商品吗？」
+# 唯一命中 0.875、位置与候选一致 —— 认得出，且不动任何阈值。
+_TITLE_LITERALS = {
+    "adopt_modal_title": "领养宠物",
+    "confirm_question": "确定要购买该商品吗？",
 }
 
 _TEXT_FALLBACK_ATOMS = frozenset({
@@ -188,7 +215,7 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
-            title_literal="领养宠物" if key == "adopt_modal_title" else "",
+            title_literal=_TITLE_LITERALS.get(key, ""),
             alt_template_paths=_ALT_TEMPLATES.get(key, ()),
             cardinality=("repeated" if key in ("shop_cooldown", "supply_toy_name") else "single"),
             visual_kind=_VISUAL_KINDS[key],
@@ -215,6 +242,10 @@ def cooldown_rows(
 
     三行是同一种固定文字，只靠 ``find_template`` 永远只能看到分数最高的那一个。
     宽区域 + 非极大值抑制把三行都找出来，业务才能回答「三件是不是都买不了」。
+
+    身份判据（2026-12-08 起）：像素没过阈的候选要读出「后可购买」才算冷却行；
+    读不出就是**认不全** —— 旧口径少认一行，那一行会被当成「可买」而去点（白点）。
+    现在按 fail-closed 抛 ``InvalidVisualMeasurement``，由路线安全停止并留证。
     """
     scale_y = screen.shape[0] / reference_size[1]
     gap = max(1, round(COOLDOWN_ROW_MIN_GAP * scale_y))
@@ -229,4 +260,18 @@ def cooldown_rows(
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
-    return sorted(scan.matches, key=lambda match: match.center[1])
+    rows = scan_repeated_by_literal(
+        screen, template, region=REGIONS["shop_cooldown"],
+        reference_size=reference_size, passed=scan.matches,
+        probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
+        accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,
+    )
+    if rows.rejection is not None:
+        raise InvalidVisualMeasurement(f"Pet cooldown rows: {rows.rejection}")
+    if rows.unconfirmed:
+        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
+        raise InvalidVisualMeasurement(
+            f"宠物冷却行身份未确认 {len(rows.unconfirmed)} 处（{where}）："
+            "既不当作可买也不当作没有，停止留证"
+        )
+    return sorted(rows.candidates, key=lambda match: match.center[1])

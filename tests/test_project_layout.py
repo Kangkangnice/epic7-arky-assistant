@@ -105,6 +105,17 @@ class ProjectLayoutTests(unittest.TestCase):
             "gold_refresh_confirm_pc_live_20261206.png",
             "quick_battle_selected_live_20260826.png",
             "normal_battle_ready_live_20260826.png",
+            # 快速战斗实机：点击后仍停在队伍页、等待页过场动画两帧、胜场结算两帧、负场结算。
+            "quick_vs_after_click_live_20261209.png",
+            "quick_wait_early_live_20261209.png",
+            "quick_wait_live_20261209.png",
+            "quick_result_victory_particles_live_20261209.png",
+            "quick_result_victory_live_20261209.png",
+            "quick_result_defeat_live_20261209.png",
+            # 快速对战次数用尽：宽按钮变回普通「战斗开始」、闪电入口带「+」角标；
+            # 点击后弹出的天空石购买弹窗（只留证，不购买）。
+            "quick_exhausted_team_live_20261209.png",
+            "quick_count_purchase_popup_live_20261209.png",
             # 购买旗帜弹窗及次数耗尽收尾证据。
             "ticket_exhausted_popup.png",
             # PC 购买旗帜弹窗回放正例。

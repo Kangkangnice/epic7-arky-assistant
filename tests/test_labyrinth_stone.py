@@ -888,6 +888,16 @@ def test_resume_refuses_to_take_over_a_purchase_dialog():
     assert detect_resume_point(machine, frame("buy_confirm")) is None
 
 
+def test_resume_refuses_the_global_quick_menu():
+    """停在快捷菜单上不接力：那是全路线共用的覆盖页，分不出哪条路线开的。
+
+    2026-12-08 07:31 实跑：回家流程为了回大厅自己打开了快捷菜单，接力把它认成
+    迷宫落点 ⇒ 跳过整条路线，回家后收尾报「未完成迷宫商店巡检」。
+    """
+    machine = build_machine()
+    assert detect_resume_point(machine, frame("quick_menu")) is None
+
+
 # ---- ⑧ 1 区域「完成探险」：今天这趟已经打过（2026-11-04 14:18 真机）---------------
 
 PC_LAB_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone_pc"
@@ -1130,3 +1140,49 @@ def test_runner_retains_shop_when_open_row_quote_is_obscured():
 
     assert not runtime.clicks and not runtime.swipes
     assert not machine.shop_done and machine.bought == 0
+
+
+def test_a_buyable_row_without_a_recognised_kind_is_recorded_not_silently_skipped(monkeypatch):
+    """按钮可买却没认出卖的是什么：不买，但必须记下来由收尾报出去。"""
+    machine = build_machine(entered=True, teleported=True)
+    real = machine._locate_all
+
+    def only_buttons(image, name):
+        return real(image, name) if name == "buy_button" else []
+
+    monkeypatch.setattr(machine, "_locate_all", only_buttons)
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unrecognised_buyable_rows, "可买却没认出货的行必须记下来"
+
+    before = len(machine.unrecognised_buyable_rows)
+    machine._buyable_row(frame("shop"))
+    assert len(machine.unrecognised_buyable_rows) == before, "同一行逐帧重判只记一次"
+
+
+def test_a_sold_out_row_is_not_recorded_as_unrecognised(monkeypatch):
+    """售罄行是正常跳过，不许混进「没认出货」的账本。"""
+    machine = build_machine(entered=True, teleported=True)
+    real = machine._locate_all
+
+    def only_buttons(image, name):
+        return real(image, name) if name == "buy_button" else []
+
+    monkeypatch.setattr(machine, "_locate_all", only_buttons)
+    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 10**9)
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unrecognised_buyable_rows == []
+
+
+def test_route_note_reports_rows_skipped_without_a_recognised_kind():
+    """结算与通知里要看得见「有几行可买却没认出货」。"""
+    machine = build_machine(entered=True, teleported=True)
+    runtime = FakeRuntime([], step=1.0)
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+    machine.unrecognised_buyable_rows.append(843)
+
+    note = runner.route_note()
+
+    assert "没认出商品类别" in note
+    assert "y=843" in note

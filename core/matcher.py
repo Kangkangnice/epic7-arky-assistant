@@ -570,6 +570,16 @@ _TEMPLATE_CACHE: dict[str, tuple[tuple[int, int], np.ndarray]] = {}
 # 不缓存响应图以控制内存占用。
 MATCH_CACHE_ENABLED = False
 MATCH_CACHE_SIZE = 20000
+# Optional test-only source-input resolver. Production and the ordinary
+# matcher continue to use the original prepared-input cache.
+_SourceMatchResolver = Callable[
+    [np.ndarray, np.ndarray, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    tuple[bool, Match | None],
+]
+_SOURCE_MATCH_RESOLVER: ContextVar[_SourceMatchResolver | None] = ContextVar(
+    "source_match_resolver", default=None,
+)
 _MATCH_CACHE: "OrderedDict[bytes, tuple[float, tuple[int, int]]]" = OrderedDict()
 
 
@@ -593,6 +603,7 @@ def best_match(
     template: np.ndarray,
     *,
     mode: str = MATCH_MODE_RAW,
+    _source_key: bytes | None = None,
 ) -> tuple[float, tuple[int, int]]:
     """在 ``search`` 里找 ``template`` 的最佳匹配 -> ``(score, (x, y))``，结果按内容缓存。
 
@@ -609,11 +620,23 @@ def best_match(
         template = _prepare(template, mode)
     key: bytes | None = None
     if MATCH_CACHE_ENABLED:
-        key = _match_key(search, template)
+        key = _source_key if _source_key is not None else _match_key(search, template)
         cached = _MATCH_CACHE.get(key)
         if cached is not None:
             _MATCH_CACHE.move_to_end(key)
             return cached
+    value = _compute_best_match(search, template, mode)
+    if key is not None:
+        _MATCH_CACHE[key] = value
+        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
+            _MATCH_CACHE.popitem(last=False)
+    return value
+
+
+def _compute_best_match(
+    search: np.ndarray, template: np.ndarray, mode: str,
+) -> tuple[float, tuple[int, int]]:
+    """Measure the already prepared input without consulting a cache."""
     result = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
     if mode != MATCH_MODE_RAW:
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
@@ -622,12 +645,7 @@ def best_match(
         # 只在非原始口径上加这一步：raw 路径保持与原实现逐字节一致。
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, score, _, location = cv2.minMaxLoc(result)
-    value = (float(score), (int(location[0]), int(location[1])))
-    if key is not None:
-        _MATCH_CACHE[key] = value
-        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
-            _MATCH_CACHE.popitem(last=False)
-    return value
+    return float(score), (int(location[0]), int(location[1]))
 
 
 def _imdecode_bytes(path: str) -> Optional[np.ndarray]:
@@ -740,6 +758,11 @@ def find_best_template(
     to the already-cropped, already-resized pair.
     """
     _note_match_entry("find_best_template")
+    resolver = _SOURCE_MATCH_RESOLVER.get()
+    if resolver is not None and MATCH_CACHE_ENABLED:
+        handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
+        if handled:
+            return match
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return None

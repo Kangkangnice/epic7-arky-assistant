@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-RULESET_VERSION = 1
+RULESET_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -27,11 +27,12 @@ EMULATOR_RULES = (
     EmulatorRule("ldplayer", ("dnplayer.exe", "ldvboxheadless.exe"),
                  ("adb.exe", "../adb.exe"), ("dnplayer.exe", "ldvboxheadless.exe")),
     EmulatorRule("mumu_legacy", ("nemuplayer.exe", "nemuheadless.exe", "mumuplayer.exe"),
-                 ("adb.exe", "vmonitor/bin/adb_server.exe", "../vmonitor/bin/adb_server.exe"),
+                 ("adb.exe", "vmonitor/bin/adb_server.exe", "../vmonitor/bin/adb_server.exe",
+                  "MuMu/emulator/nemu/vmonitor/bin/adb_server.exe"),
                  ("nemuheadless.exe",)),
     EmulatorRule("mumu_nx", ("mumunxdevice.exe", "mumunxmain.exe"),
-                 ("adb.exe", "../../../nx_main/adb.exe"), ("mumunxdevice.exe",)),
-    EmulatorRule("bluestacks", ("hd-player.exe",),
+                 ("adb.exe", "../../../nx_main/adb.exe", "../nx_main/adb.exe"), ("mumunxdevice.exe",)),
+    EmulatorRule("bluestacks", ("hd-player.exe", "bluestacks.exe", "bluestacksgp.exe"),
                  ("HD-Adb.exe", "Engine/ProgramFiles/HD-Adb.exe", "adb.exe"),
                  ("hd-player.exe",)),
     EmulatorRule("nox", ("nox.exe", "noxvmhandle.exe"),

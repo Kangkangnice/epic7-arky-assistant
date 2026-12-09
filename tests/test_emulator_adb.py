@@ -399,7 +399,7 @@ def test_unauthorized_device_evidence_without_serial(monkeypatch):
     from auto_game_unified.core import emulator_adb
     from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 
-    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda: [])
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [])
     trace = EnvironmentTrace("emulator", "manual")
     with collect_environment(trace):
         try:
@@ -456,7 +456,7 @@ def test_default_offline_probe_does_not_restart_shared_adb(monkeypatch):
     import pytest
     from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [])
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [])
     calls = []
 
     def runner(_adb, args):
@@ -472,7 +472,7 @@ def test_default_offline_probe_does_not_restart_shared_adb(monkeypatch):
 def test_online_unrelated_device_does_not_prevent_local_discovery(monkeypatch):
     from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [16384])
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [16384])
     connected = False
     calls = []
 
@@ -498,7 +498,7 @@ def test_failed_pidof_cannot_select_game(monkeypatch):
     import pytest
     from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: [])
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [])
 
     def runner(_adb, args):
         if args == ["devices"]:
@@ -514,7 +514,7 @@ def test_excessive_local_ports_block_without_connecting(monkeypatch):
     import pytest
     from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda: list(range(16000, 16017)))
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: list(range(16000, 16017)))
     calls = []
 
     def runner(_adb, args):

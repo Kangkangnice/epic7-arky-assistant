@@ -345,3 +345,5 @@ auto_game_unified/
 终端和滚动文件日志记录模式、轮次、页面、动作、重试、等待、恢复和停止原因。只保留当前监控帧，失败诊断按上限轮换，避免内存和磁盘无限增长。
 
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
+
+模拟器实例端口发现补充：`core/emulator_discovery.py` 从应用宝注册表解析版本化 ADB 目录，从蓝叠注册表定位 `bluestacks.conf` 并读取每实例 ADB 端口；MuMuManager 的实例信息和雷电 list2 在选定 ADB 同目录存在相应管理工具时作为候选证据。只优先连接与实际本机回环监听及厂商进程所有权吻合的端口；旧的已知进程监听兜底仍保留。应用宝仅采用注册表安装根内进程拥有的文档端口 5555。所有候选继续由标准 ADB 和游戏身份验证决定。来源：[MaaFramework 发现实现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)、[ALAS 配置发现](https://github.com/LmeSzinc/AzurLaneAutoScript/blob/4c00b7dbd68a9be8c88679e5f6c2e370b4bb27b5/module/device/platform/emulator_windows.py)、[MAA Windows 兼容清单](https://docs.maa.plus/zh-cn/manual/device/windows.html)。尚无新厂商实机通过声明。

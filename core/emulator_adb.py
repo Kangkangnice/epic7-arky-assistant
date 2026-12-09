@@ -24,6 +24,7 @@ import numpy as np
 import psutil
 
 from .environment_trace import ProbeError, device_alias, note
+from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
 from .emulator_rules import (
     RULESET_VERSION, adb_paths_for_process, listener_process_names, rule_for_process,
 )
@@ -182,6 +183,9 @@ def _adb_candidates() -> Iterator[tuple[Path, str]]:
                     yield candidate, rule.key
     except (OSError, psutil.Error) as error:
         note("adb_process_discovery_error", exception_type=type(error).__name__)
+
+    for candidate in androws_adb_paths():
+        yield candidate, "androws_registry"
 
     for root in _ADB_SEARCH_ROOTS:
         if Path(root).is_dir():
@@ -347,28 +351,52 @@ def _repair_adb(
             note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
 
 
-def _local_emulator_ports() -> list[int]:
-    """只检查已知模拟器进程拥有的本机回环监听端口。"""
+def _local_emulator_ports(adb: Path | None = None) -> list[int]:
+    """Find live local listeners; prefer corroborated per-family endpoints."""
     emulator_names = listener_process_names()
-    pids = {
-        process.pid
-        for process in psutil.process_iter(["name"])
-        if (process.info["name"] or "").casefold() in emulator_names
-    }
-    if not pids:
+    owners: dict[int, str] = {}
+    androws_roots = androws_install_roots()
+    try:
+        for process in psutil.process_iter(["name", "exe"]):
+            name = (process.info.get("name") or "").casefold()
+            rule = rule_for_process(name)
+            if name in emulator_names and rule is not None:
+                owners[process.pid] = rule.key
+                continue
+            # Tencent can use versioned executable names. Only a process within
+            # its registry-confirmed installation may own its documented port.
+            exe = process.info.get("exe")
+            if exe and any(Path(exe).is_relative_to(root) for root in androws_roots):
+                owners[process.pid] = "androws"
+    except (OSError, psutil.Error) as error:
+        note("adb_port_owner_discovery_error", exception_type=type(error).__name__)
+        return []
+    if not owners:
         return []
     try:
         listeners = psutil.net_connections(kind="tcp4")
     except (OSError, psutil.Error) as error:
         note("adb_port_discovery_error", exception_type=type(error).__name__)
         return []
-    return sorted({
-        connection.laddr.port
-        for connection in listeners
-        if connection.pid in pids
-        and connection.status == psutil.CONN_LISTEN
-        and connection.laddr.ip == "127.0.0.1"
-    })
+    evidence = reported_ports(adb, owners.values()) if adb is not None and adb.is_file() else {}
+    preferred: set[int] = set()
+    fallback: set[int] = set()
+    for connection in listeners:
+        family = owners.get(connection.pid)
+        if (family is None or connection.status != psutil.CONN_LISTEN
+                or connection.laddr.ip != "127.0.0.1"):
+            continue
+        port = connection.laddr.port
+        if family == "androws":
+            if port == 5555:
+                preferred.add(port)
+        elif port in evidence.get(family, set()):
+            preferred.add(port)
+        else:
+            fallback.add(port)
+    note("adb_port_evidence", confirmed=sorted(preferred)[:32],
+         fallback_count=len(fallback), reported_families=sorted(evidence))
+    return sorted(preferred) + sorted(fallback - preferred)
 
 
 def discover_game_device(
@@ -412,7 +440,7 @@ def discover_game_device(
         unauthorized = {fields[0] for line in output.splitlines()
                         if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
         known = set(online) | unauthorized
-        ports = [port for port in _local_emulator_ports()
+        ports = [port for port in _local_emulator_ports(adb)
                  if f"127.0.0.1:{port}" not in known
                  and f"emulator-{port - 1}" not in known]
         note("adb_local_ports", ports=ports[:32], total=len(ports))
@@ -445,12 +473,12 @@ def discover_game_device(
                 f"ADB 设备 {', '.join(offline)} 处于 offline（离线）。"
                 f"{repaired}请重启模拟器后再点「检测环境」。", "ENV-ADB-004"
             )
-        unauthorized = any(len(fields := line.split()) >= 2 and fields[1] == "unauthorized"
+        has_unauthorized = any(len(fields := line.split()) >= 2 and fields[1] == "unauthorized"
                            for line in output.splitlines())
         raise EmulatorNotFound(
             f"ADB 未连接到安卓设备。{repaired}"
             "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。",
-            "ENV-ADB-005" if unauthorized else "ENV-ADB-003",
+            "ENV-ADB-005" if has_unauthorized else "ENV-ADB-003",
         )
     note("adb_target_selected", device=device_alias(game_devices[0].serial), package=game_devices[0].game_package)
     return game_devices[0]

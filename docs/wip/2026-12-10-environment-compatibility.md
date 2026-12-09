@@ -56,3 +56,7 @@ next_step: 复核候选版本验证及发现规则，继续连接恢复与安全
 MaaFramework 的 Python Toolkit 调用原生动态库（Windows MaaToolkit.dll），Python 包依赖 numpy、strenum、MaaAgentBinary；其发现代码会执行 adb connect 等操作，不能假定为纯只读或可直接独立部署。当前不引入原生依赖，优先自有规则与标准协议。独立组件真实 Windows 工件增量、运行耗时、失败隔离和 LGPL 分发条件仍须验证，若要引入需维护者授权。
 
 WP06 默认环境发现不执行全局 reconnect offline/kill-server/start-server；保留显式授权接口，现有输入恢复通道尚未改造。没有匹配游戏时可检查已有模拟器进程的本机监听端口，即使有无关在线设备；最多 16 个候选，超出直接阻止。PID 查询失败或非纯数字输出不能建立游戏身份。连接规则仍缺厂商实例查询、明确端口协议证据、多 ADB 服务隔离和手动配置的端到端验证。不得据此承诺全品牌可用。
+
+### 主流模拟器精确发现候选
+
+Androws 即腾讯应用宝，不重复计为品牌。补应用宝注册表、蓝叠配置文件、MuMuManager 与雷电 list2 候选查询；只使用本机有效监听证据，保留原有兜底。蓝叠 4 进程名、MuMu 旧路径补充；版本级矩阵、夜神/逍遥转发配置、ModAVD、Google Play 开发版、GameLoop 待核实，WSA 与 Google Play 玩家版不承诺。上一提交 mypy 集合/布尔变量类型冲突已修正，最新 CI 待验。

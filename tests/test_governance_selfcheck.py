@@ -12,8 +12,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
+import sys
+import tomllib
 
-from auto_game_unified.tools import doc_review
+from auto_game_unified.tools import check, doc_review
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,3 +128,28 @@ def test_the_index_explains_the_two_new_boundaries() -> None:
     assert "草稿期可改正文" in src
     template = _text("docs/decisions/_TEMPLATE.md")
     assert "草稿期" in template
+
+
+def test_python_baseline_matches_ci_and_static_targets() -> None:
+    version = _text(".python-version").strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert ".".join(map(str, sys.version_info[:3])) == version
+    major, minor, _ = version.split(".")
+    for filename in ("tests.yml", "vision-baseline.yml", "package-smoke.yml", "research-performance.yml"):
+        src = _text(f".github/workflows/{filename}")
+        assert src.count("uses: actions/setup-python@") == src.count(
+            "python-version-file: auto_game_unified/.python-version"
+        )
+        assert "uses: actions/setup-python@" in src
+        assert not re.search(r"^\s*python-version:", src, flags=re.MULTILINE)
+        if filename != "tests.yml":
+            assert ".python-version" in src.split("permissions:", 1)[0] or filename == "package-smoke.yml"
+    config = tomllib.loads(_text("pyproject.toml"))["tool"]
+    assert config["ruff"]["target-version"] == f"py{major}{minor}"
+    assert config["mypy"]["python_version"] == f"{major}.{minor}"
+
+
+def test_local_pytest_probe_rejects_other_python_versions(monkeypatch) -> None:
+    assert check._has_pytest([sys.executable])
+    monkeypatch.setattr(check, "required_python_version", lambda: (0, 0, 0))
+    assert not check._has_pytest([sys.executable])

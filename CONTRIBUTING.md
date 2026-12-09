@@ -9,13 +9,15 @@
 
 ## 本地开发
 
-在 Windows 64 位上使用 CI 基线 Python 3.11，先 fork 再克隆。仓库目录命名为
+在 Windows 64 位上使用统一基线 Python 3.13.14（[版本来源](.python-version)），先 fork 再克隆。仓库目录命名为
 `auto_game_unified`。在它的父目录运行 Python 模块和测试。
 
 ```powershell
 git clone <你的 fork 地址> auto_game_unified
-py -3.11 -m venv .venv
+py -3.13 -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
+& $python -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text().strip(), sys.version"
+if ($LASTEXITCODE -ne 0) { throw 'Python 版本不符，请使用固定版本新建独立环境' }
 & $python -m pip install -r auto_game_unified\requirements-dev.txt
 & $python auto_game_unified/tools/check.py --install-hook
 $env:Path = (Resolve-Path -LiteralPath .\.venv\Scripts).Path + ';' + $env:Path
@@ -93,7 +95,7 @@ gh pr create --base main --fill
 
 在仓库根目录、与打包 CI 一致的独立 Windows x64 Python 环境中运行（解释器版本见
 [打包工作流](.github/workflows/package-smoke.yml)）。构建依赖与 CI 共用 `requirements-build.txt`，
-无需另行安装或升级 PyInstaller。常规开发测试使用前文的 Python 3.11 环境。
+无需另行安装或升级 PyInstaller。开发、视觉回归和发行使用同一固定 Python 版本，但各自独立虚拟环境与依赖清单。
 
 ```powershell
 python -m pip install -r requirements-build.txt

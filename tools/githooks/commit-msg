@@ -13,10 +13,13 @@
 #
 # $1 = git 传进来的提交信息文件路径（一般是 .git/COMMIT_EDITMSG）。
 
-if command -v python >/dev/null 2>&1; then
+if [ -n "${AUTO_GAME_PYTHON:-}" ]; then
+    "$AUTO_GAME_PYTHON" tools/doc_review.py --staged --require-note "$1"
+    exit $?
+elif command -v python >/dev/null 2>&1; then
     PY=python
 elif command -v py >/dev/null 2>&1; then
-    PY="py -3"
+    PY="py -3.13"
 else
     echo "[commit-msg] 找不到 python，检查无法执行 —— 拒绝提交。" >&2
     exit 1

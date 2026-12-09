@@ -18,6 +18,9 @@ on:
       - "requirements-build.txt"
       - ".github/workflows/package-smoke.yml"
 
+permissions:
+  contents: read
+
 jobs:
   package-smoke:
     # 打包会跑 PyInstaller + 真实 exe 探针，必须 Windows。
@@ -32,6 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: auto_game_unified
+          persist-credentials: false
 
       # 发行构建使用固定 Python 3.13.14；与 3.11 开发测试环境的 wheel 解析可能不同。
       - uses: actions/setup-python@v5

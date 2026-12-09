@@ -6,6 +6,7 @@ on:
       - 'tools/research_full_tests.py'
       - 'tests/research_ledger.py'
       - 'tests/test_research_full_tests.py'
+      - 'tests/test_desktop_qt_arky.py'
       - '.github/workflows/cloud-research-test-harness.yml'
 permissions:
   contents: read
@@ -21,6 +22,7 @@ jobs:
         with:
           path: auto_game_unified
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13.14"
@@ -28,7 +30,7 @@ jobs:
         run: python -m pip install -r auto_game_unified/requirements-dev.txt pytest==9.2.0 onnxruntime==1.31.1 PySide6==6.12.0 PySide6-Fluent-Widgets==1.11.3 PySideSix-Frameless-Window==0.8.2
       - name: Verify scheduler contracts
         run: python -m pytest -q auto_game_unified/tests/test_research_full_tests.py
-      - name: Reproduce failed shard and verify lexical ordering twice
+      - name: Isolate native exit and compare exact test-only window teardown
         run: python -m auto_game_unified.tools.research_full_tests --diagnose-shard --output shard-diagnosis
       - name: Same-runner full serial and balanced four/two worker calibration
         run: python -m auto_game_unified.tools.research_full_tests --calibrate --output cloud-research-results
@@ -50,6 +52,7 @@ jobs:
             cloud-research-results/*/wave-*/pytest.log
             cloud-research-results/*/wave-*/pytest/junit.xml
             shard-diagnosis/diagnosis.json
+            shard-diagnosis/teardown-summary.json
             shard-diagnosis/*/report.json
             shard-diagnosis/*/plan.json
             shard-diagnosis/*/wave-*/collected.json

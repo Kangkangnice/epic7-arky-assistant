@@ -342,28 +342,87 @@ def main():
         if not set(original + peer) <= set(targets):
             raise RuntimeError("Failed-shard evidence inventory changed")
         observed = []
-        for label, group in (("original-order", original),
-                             ("sorted-order-1", sorted(original)),
-                             ("sorted-order-2", sorted(original))):
+        test_path = check.PACKAGE_DIR / "tests" / "test_desktop_qt_arky.py"
+        patched = test_path.read_bytes()
+        baseline = subprocess.check_output(
+            ["git", "show", "cfe774f42e6ac54e5e4af9afaf83e098ffedbdac:tests/test_desktop_qt_arky.py"],
+            cwd=check.PACKAGE_DIR,
+        )
+        if baseline == patched:
+            raise RuntimeError("Missing cleanup candidate")
+        arky = [prefix + "test_desktop_qt_arky.py"]
+        qq = [prefix + "test_desktop_qqbot_dialog.py"]
+        # Same runner, identical settings and exact test targets. The only
+        # source change in the paired diagnosis is the Arky window teardown.
+        def attempt(label, groups, workers):
             try:
-                result = run(output, label, 2, [[group, peer]], [])
+                result = run(output, label, workers, [groups], [])
             except RuntimeError as exc:
                 observed.append({"label": label, "error": str(exc), "success": False})
             else:
                 observed.append({"label": label, "success": True, "result": result})
             write_json(output / "diagnosis.json", observed)
-        sorted_runs = observed[1:]
-        stable = all(row["success"] for row in sorted_runs)
-        if stable:
-            stable = same_outcomes(sorted_runs[0]["result"], sorted_runs[1]["result"])
-            if observed[0]["success"]:
-                stable = stable and same_outcomes(observed[0]["result"], sorted_runs[0]["result"])
-        print("[research-shard-diagnosis] " + json.dumps({
-            "runs": [{"label": row["label"], "success": row["success"],
-                      "error": row.get("error")} for row in observed],
-            "sorted_stable": stable,
+            print("[research-teardown-case] " + json.dumps({
+                "label": label, "success": observed[-1]["success"],
+                "error": observed[-1].get("error"),
+            }), flush=True)
+
+        try:
+            test_path.write_bytes(baseline)
+            attempt("before-arky-alone", [arky], 1)
+            attempt("before-qq-alone", [qq], 1)
+            attempt("before-qt-pair", [arky + qq], 1)
+            attempt("before-shard-alone", [original], 2)
+            attempt("before-shard-parallel", [original, peer], 2)
+            test_path.write_bytes(patched)
+            attempt("after-arky-alone", [arky], 1)
+            attempt("after-qt-pair", [arky + qq], 1)
+            attempt("after-shard-alone", [original], 2)
+            attempt("after-shard-parallel-1", [original, peer], 2)
+            attempt("after-shard-parallel-2", [original, peer], 2)
+        finally:
+            test_path.write_bytes(patched)
+        # Failed baseline may have completed reports before native shutdown.
+        # Compare exact node/report/JUnit ledgers even in that case; never
+        # change the recorded exit status or count a crash as success.
+        def evidence(label):
+            root = output / label
+            collection = Counter()
+            reports = Counter()
+            junit = Counter()
+            for worker in sorted(root.glob("wave-*")):
+                collection.update(json.loads(
+                    (worker / "collected.json").read_text(encoding="utf-8")))
+                reports.update(read_reports(worker))
+                junit.update(read_junit(worker / "pytest" / "junit.xml"))
+            if not collection or not reports or not junit:
+                raise RuntimeError(f"Missing completed evidence: {label}")
+            return digest(collection), digest(reports), digest(junit)
+
+        by_label = {row["label"]: row for row in observed}
+        pairs = (
+            ("before-arky-alone", "after-arky-alone"),
+            ("before-qt-pair", "after-qt-pair"),
+            ("before-shard-alone", "after-shard-alone"),
+            ("before-shard-parallel", "after-shard-parallel-1"),
+            ("before-shard-parallel", "after-shard-parallel-2"),
+        )
+        equivalent = {}
+        for before, after in pairs:
+            try:
+                equivalent[after] = evidence(before) == evidence(after)
+            except (OSError, ValueError, RuntimeError, ElementTree.ParseError):
+                equivalent[after] = False
+        stable = all(by_label[after]["success"] and equivalent[after] for _, after in pairs)
+        reproduced = not by_label["before-shard-parallel"]["success"]
+        summary = {"cases": observed, "equivalent": equivalent,
+                   "reproduced": reproduced, "fixed_cases_stable": stable}
+        write_json(output / "teardown-summary.json", summary)
+        print("[research-teardown-summary] " + json.dumps({
+            "reproduced": reproduced, "fixed_cases_stable": stable,
+            "equivalent": equivalent,
         }), flush=True)
-        return 0 if stable else 1
+        return 0 if reproduced and stable else 1
     if args.calibrate:
         serial = run(output, "serial", 1, plan(targets, 1, {}), [])
         candidates = []

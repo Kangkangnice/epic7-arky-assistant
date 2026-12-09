@@ -10,13 +10,16 @@ on:
       - 'tests/source_match_trial.py'
       - 'tests/test_source_match_trial.py'
       - 'tests/test_source_ladder_combination.py'
+      - 'tests/strict_peak_trial.py'
+      - 'tests/test_strict_peak_trial.py'
+      - 'tools/measure_combined_vision_reuse.py'
       - '.github/workflows/release-source-ladder-combination.yml'
 permissions:
   contents: read
 jobs:
   verify-combination:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
     env:
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: '1'
@@ -31,30 +34,42 @@ jobs:
       - name: Align core local dependency versions
         run: python -m pip install -r auto_game_unified/requirements-dev.txt pytest==9.2.0 onnxruntime==1.31.1 PySide6==6.12.0 PySide6-Fluent-Widgets==1.11.3 PySideSix-Frameless-Window==0.8.2
       - name: Independent and combined contracts
-        run: python -m pytest -q auto_game_unified/tests/test_source_match_trial.py auto_game_unified/tests/test_ladder_preparation_trial.py auto_game_unified/tests/test_source_ladder_combination.py auto_game_unified/tests/test_matcher.py auto_game_unified/tests/test_matcher_nonfinite.py auto_game_unified/tests/test_vision_policy.py
-      - name: Actual shared replay with both independent fresh verifiers
+        run: python -m pytest -q auto_game_unified/tests/test_source_match_trial.py auto_game_unified/tests/test_ladder_preparation_trial.py auto_game_unified/tests/test_source_ladder_combination.py auto_game_unified/tests/test_strict_peak_trial.py auto_game_unified/tests/test_matcher.py auto_game_unified/tests/test_matcher_nonfinite.py auto_game_unified/tests/test_vision_policy.py
+      - name: Actual shared replay with all three independent fresh verifiers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path combined-verify | Out-Null
           $env:EPIC7_SOURCE_MATCH_STATS = "$pwd/combined-verify/source.json"
           $env:EPIC7_LADDER_PREPARATION_STATS = "$pwd/combined-verify/ladder.json"
+          $env:EPIC7_STRICT_PEAK_STATS = "$pwd/combined-verify/strict.json"
           $env:EPIC7_MATCH_CACHE = '1'
           $env:EPIC7_TEST_FIXTURE_CACHE_MIB = '128'
           $env:EPIC7_TEST_TRIM_WS = '1'
-          python -m pytest -q -p auto_game_unified.tests.source_match_trial --source-match=verify -p auto_game_unified.tests.ladder_preparation_trial --ladder-preparation=verify --junitxml=combined-verify/junit.xml auto_game_unified/tests/test_shared_pc_business_replay.py auto_game_unified/tests/test_shared_pc_remaining_routes.py auto_game_unified/tests/test_shared_pc_daily_combo.py
+          python -m pytest -q -p auto_game_unified.tests.source_match_trial --source-match=verify -p auto_game_unified.tests.ladder_preparation_trial --ladder-preparation=verify -p auto_game_unified.tests.strict_peak_trial --strict-peaks=verify --junitxml=combined-verify/junit.xml auto_game_unified/tests/test_shared_pc_business_replay.py auto_game_unified/tests/test_shared_pc_remaining_routes.py auto_game_unified/tests/test_shared_pc_daily_combo.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $s = Get-Content combined-verify/source.json -Raw | ConvertFrom-Json
           $l = Get-Content combined-verify/ladder.json -Raw | ConvertFrom-Json
+          $p = Get-Content combined-verify/strict.json -Raw | ConvertFrom-Json
+          if ($p.stats.hits -le 0 -or $p.stats.hits -ne $p.stats.verified) { throw 'Missing or unverified strict peak hits' }
           if ($s.stats.hits -le 0 -or $s.stats.hits -ne $s.stats.verified) { throw 'Missing or unverified source hits' }
           if ($l.stats.prepare_hits -le 0 -or $l.stats.prepare_hits -ne $l.stats.prepare_verified) { throw 'Missing or unverified search transforms' }
           if ([int]$l.stats.resize_hits -ne [int]$l.stats.resize_verified) { throw 'Unverified resize transforms' }
           Write-Output ("[combination-source-verify] " + ($s | ConvertTo-Json -Compress -Depth 5))
           Write-Output ("[combination-ladder-verify] " + ($l | ConvertTo-Json -Compress -Depth 5))
+          Write-Output ("[combination-strict-verify] " + ($p | ConvertTo-Json -Compress -Depth 5))
+      - name: Full three-way A/B and reverse pair then independent full verification if positive
+        run: python -m auto_game_unified.tools.measure_combined_vision_reuse --output full-combined-results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: source-ladder-combined-verification
-          path: combined-verify/
+          path: |
+            combined-verify/*.json
+            combined-verify/junit.xml
+            full-combined-results/*.json
+            full-combined-results/*.log
+            full-combined-results/dependencies.txt
+            full-combined-results/*-pytest/junit.xml
           if-no-files-found: ignore
           retention-days: 14

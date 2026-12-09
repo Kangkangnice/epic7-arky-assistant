@@ -53,8 +53,22 @@ class PreflightReport:
         return region_for_package(self.emulator_package)
 
 
-def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
-    """将已知底层错误转换成操作提示，原始内容仍由调用方记录。"""
+def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: str | None = None) -> str:
+    """Use source error codes when available; preserve legacy message fallback."""
+    hints = {
+        "ENV-ADB-001": "未找到 ADB 程序。请启动模拟器，或在高级连接设置中选择模拟器自带 ADB。",
+        "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
+        "ENV-ADB-003": "未连接安卓设备，请开启模拟器 ADB 调试并重新检测；必要时使用高级连接设置。",
+        "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
+        "ENV-ADB-005": "设备尚未授权 ADB 调试，请在模拟器中确认调试授权后重试。",
+        "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
+        "ENV-ADB-007": "发现过多本机监听端口，请关闭无关模拟器或使用高级连接设置。",
+        "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
+        "ENV-GAME-002": "检测到的游戏与指定连接不一致，请核对高级连接设置并重新检测。",
+        "ENV-PC-002": "发现相关 PC 窗口，但未满足已验证的客户端身份。请导出环境诊断包反馈客户端版本。",
+    }
+    if error_code in hints:
+        return hints[error_code]
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
     if "多个正在运行第七史诗的模拟器实例" in detail or (
         pc_count and int(pc_count[1]) > 1

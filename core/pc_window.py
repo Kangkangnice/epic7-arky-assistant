@@ -18,6 +18,7 @@ import psutil
 import pyautogui
 
 from .environment_trace import ProbeError, note
+from .pc_client_rules import admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
@@ -257,22 +258,24 @@ class Epic7PcWindow:
 
     def _find_window(self):
         matches = []
+        candidate_count = 0
         for hwnd, title, name in self._all_windows():
-            if name in {self._PROCESS_NAME, "epicseven_steam.exe"} or title == self._TITLE:
-                note("pc_window_candidate", process=name, title=title[:120],
-                     process_matches=name == self._PROCESS_NAME, title_matches=title == self._TITLE)
-            if name != self._PROCESS_NAME:
-                continue
-            if title != self._TITLE:
-                continue
-            if any(marker in title for marker in self._SUBWINDOW_MARKERS):
+            rule = client_rule(name)
+            allowed = admitted_window(name, title)
+            if rule is not None or title == self._TITLE:
+                candidate_count += 1
+                note("pc_window_candidate", process=name, title=title[:120] if rule else self._TITLE,
+                     client=rule.key if rule else "unknown",
+                     process_matches=rule is not None, title_matches=title == self._TITLE,
+                     identity_admitted=allowed)
+            if not allowed or any(marker in title for marker in self._SUBWINDOW_MARKERS):
                 continue
             matches.append(hwnd)
-        note("pc_window_match_count", count=len(matches))
+        note("pc_window_match_count", count=len(matches), candidate_count=candidate_count)
         if len(matches) != 1:
+            code = "ENV-GAME-003" if matches else "ENV-PC-002" if candidate_count else "ENV-PC-001"
             raise ProbeError(
-                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个",
-                "ENV-PC-001" if not matches else "ENV-GAME-003",
+                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个", code,
             )
         return matches[0]
 

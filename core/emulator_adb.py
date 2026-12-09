@@ -121,7 +121,7 @@ def _run(
     try:
         result = subprocess.run(
             [str(adb), *prefix, *args],
-            **({"env": env} if env is not None else {}),
+            env=env,
             check=False,
             capture_output=True,
             timeout=timeout,

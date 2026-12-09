@@ -1874,7 +1874,7 @@ class QtDesktopWindow(FluentWindow):
             self._log_preflight(f"检测编号={result.detection_id} 错误码={result.error_code or '无'}")
         if not result.can_start:
             self._set_log_expanded(True)
-            hint = preflight_failure_hint(result.message, recheck=recheck)
+            hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
             self._set_environment_status("error", f"{stage}失败", hint)
             self._notify("error", f"{stage}失败", hint)
         elif result.warning:

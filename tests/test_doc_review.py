@@ -172,6 +172,21 @@ def test_a_commit_with_the_note_passes(tmp_path: Path) -> None:
     assert not doc_review.review_note_missing(message, ["docs/PC_TEMPLATE_MIGRATION.md"])
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "Doc-reviewed:\n",
+        "Doc-reviewed: \t\n",
+        "提到 Doc-reviewed: 无变化，但没有独立复审行\n",
+        "# Doc-reviewed: 无变化\n",
+    ],
+)
+def test_empty_or_quoted_review_note_is_rejected(tmp_path: Path, content: str) -> None:
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(content, encoding="utf-8")
+    assert doc_review.review_note_missing(message, ["docs/STATUS.md"])
+
+
 def test_a_commit_that_touches_nothing_mapped_needs_no_note(tmp_path: Path) -> None:
     """没命中规则就不该逼人写标记，否则大家会学会无脑复制。"""
     message = tmp_path / "COMMIT_EDITMSG"

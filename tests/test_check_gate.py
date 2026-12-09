@@ -301,6 +301,20 @@ class TestLayerSelection(unittest.TestCase):
         self.assertNotIn("test_navigation.py", local)
         self.assertIsNone(plan_pr([*files, "core/matcher.py"])[0])
 
+    def test_pr_template_uses_governance_scope_without_relaxing_runtime_checks(self):
+        from auto_game_unified.tools.pr_tests import plan_pr
+
+        files = ["AGENTS.md", ".github/PULL_REQUEST_TEMPLATE.md"]
+        suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+        local, _, warnings = check_module.plan_tests(files, suite)
+        merged, _ = plan_pr(files)
+        self.assertEqual([], warnings)
+        self.assertEqual(local, merged)
+        self.assertTrue({"test_docs_index.py", "test_status_doc.py", "test_governance_selfcheck.py"}.issubset(local))
+        self.assertNotIn("test_navigation.py", local)
+        for extra in ("core/matcher.py", ".github/workflows/tests.yml", ".github/unregistered.md"):
+            self.assertIsNone(plan_pr([*files, extra])[0], extra)
+
     def test_pr_records_only_a_successful_full_suite(self):
         from auto_game_unified.tools import pr_tests
 

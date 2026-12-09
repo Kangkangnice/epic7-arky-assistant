@@ -439,7 +439,7 @@ def working_files() -> list[str]:
 def review_note_missing(message_path: Path, docs: list[str]) -> bool:
     """命中了复审规则、但提交信息没留痕 ⇒ 返回 True（应当拒绝提交）。
 
-    只验证「有没有留痕」，不假装能验证「有没有真读」—— 后者是人的判断。
+    只检查独立标记行有非空结果，是否实际复审由评审确认。
     """
     if not docs:
         return False
@@ -447,7 +447,10 @@ def review_note_missing(message_path: Path, docs: list[str]) -> bool:
         message = Path(message_path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return True
-    return REVIEW_NOTE not in message
+    return not any(
+        line.startswith(REVIEW_NOTE) and line[len(REVIEW_NOTE):].strip()
+        for line in message.splitlines()
+    )
 
 
 def _step_line(step: DocStep) -> str:

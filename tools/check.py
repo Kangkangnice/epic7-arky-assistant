@@ -402,7 +402,10 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def is_project_doc(path: str) -> bool:
-    if path in {"docs/images/app-preview.png", "docs/images/run-results.png"}:
+    if path in {
+        "docs/images/app-preview.png", "docs/images/run-results.png",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+    }:
         return True
     return (
         path.endswith(".md")

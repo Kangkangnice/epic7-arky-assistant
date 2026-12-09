@@ -95,3 +95,41 @@ def test_preflight_build_identity_is_retained_at_detection_time(tmp_path, monkey
     assert "a" * 32 in log
     assert "c" * 32 not in log
     assert metadata["build_identity"]["build_id"] == "c" * 32
+
+
+def test_environment_trace_keeps_failure_after_success(tmp_path):
+    from auto_game_unified.core.environment_trace import stage, note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        stage("adb")
+        note("device", state="offline")
+        return PreflightReport(PreflightStatus.BLOCK, "failure", error_code="ENV-ADB-004")
+
+    recorded_preflight(tmp_path, "emulator", "manual", probe)
+    recorded_preflight(tmp_path, "emulator", "manual",
+                       lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    output = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(output) as archive:
+        failure = json.loads(archive.read("environment/environment-emulator-failure.json"))
+        latest = json.loads(archive.read("environment/environment-emulator-latest.json"))
+    assert latest["status"] == "passed"
+    assert failure["error_code"] == "ENV-ADB-004"
+    assert failure["events"][1]["state"] == "offline"
+    assert latest["detection_id"] != failure["detection_id"]
+
+
+def test_environment_exception_retained(tmp_path):
+    import pytest
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+
+    def broken():
+        raise RuntimeError("private details")
+
+    with pytest.raises(RuntimeError):
+        recorded_preflight(tmp_path, "pc", "manual", broken)
+    snapshot = json.loads((tmp_path / "runtime_logs" / "environment-pc-failure.json").read_text(encoding="utf-8"))
+    assert snapshot["status"] == "exception"
+    assert snapshot["error_code"] == "ENV-UNKNOWN"
+    assert "private details" not in json.dumps(snapshot)

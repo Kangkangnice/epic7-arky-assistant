@@ -85,7 +85,7 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
+from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics, recorded_preflight
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -1829,7 +1829,9 @@ class QtDesktopWindow(FluentWindow):
 
         def job() -> None:
             try:
-                result: object = run_preflight(window_backend=backend)
+                result: object = recorded_preflight(
+                    self.data_root, backend, "manual", lambda: run_preflight(window_backend=backend),
+                )
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
             self._bridge.check_done.emit(result)
@@ -1927,7 +1929,9 @@ class QtDesktopWindow(FluentWindow):
             report = None
             error = None
             try:
-                report = run_preflight(window_backend=backend)
+                report = recorded_preflight(
+                    self.data_root, backend, "start_recheck", lambda: run_preflight(window_backend=backend),
+                )
                 if report.can_start:
                     # 只验真正要跑的路线；被后端筛掉的不许挡住其余勾选。
                     validate_start_plan(self.controller, template_root)

@@ -11,6 +11,7 @@ from typing import Any, Callable
 import numpy as np
 
 from auto_game_unified.core.elevation import privilege_warning_for
+from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import region_for_package
 from auto_game_unified.core.pc_window import Epic7PcWindow
 from auto_game_unified.core.window import Epic7Window
@@ -37,6 +38,7 @@ class PreflightReport:
     #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
     #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
+    error_code: str | None = None
 
     @property
     def can_start(self) -> bool:
@@ -119,28 +121,39 @@ def validate_start_plan(
     return runnable, skipped
 
 
+def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
+    if isinstance(error, ProbeError):
+        code = error.code
+    note("stage_failed", error_code=code, exception_type=type(error).__name__ if error else None)
+    return PreflightReport(PreflightStatus.BLOCK, message, error_code=code)
+
+
 def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
 
+    stage("pc_calibration")
     try:
         calibration = window.ensure_render_size()
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, f"PC 客户端检查未通过：{error}")
+        return _blocked(f"PC 客户端检查未通过：{error}", "ENV-PC-004", error)
 
+    finish_stage(before=[calibration.before.width, calibration.before.height],
+                 after=[calibration.after.width, calibration.after.height])
+    stage("capture")
     try:
         screen = window.capture()
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, f"PC 截图失败：{error}")
+        return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
 
     height, width = screen.shape[:2]
+    note("frame_dimensions", width=width, height=height)
     if (width, height) != (1982, 1132):
-        return PreflightReport(
-            PreflightStatus.BLOCK,
-            f"PC 画布尺寸异常：{width}x{height}，预期 1982x1132",
-        )
+        return _blocked(f"PC 画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
     if float(np.asarray(screen).std()) < 1.0:
-        return PreflightReport(PreflightStatus.BLOCK, "游戏截图为黑屏或纯色画面")
+        return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
 
+    finish_stage(width=width, height=height)
+    note("input_condition", status="not_live_tested")
     return PreflightReport(
         PreflightStatus.PASS,
         f"PC 客户端检查通过：客户区 {calibration.before.width}x{calibration.before.height}"
@@ -156,29 +169,47 @@ def run_preflight(
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
 ) -> PreflightReport:
-    if (platform_name or platform.system()) != "Windows" or struct.calcsize("P") != 8:
-        return PreflightReport(PreflightStatus.BLOCK, "当前仅支持 64 位 Windows")
+    stage("system")
+    system = platform_name or platform.system()
+    bits = struct.calcsize("P") * 8
+    note("system", platform=system, bits=bits)
+    if system != "Windows" or bits != 64:
+        return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
+    finish_stage()
 
     if window_backend == "pc":
-        return _probe_pc(pc_window_factory())
+        stage("pc_initialization")
+        try:
+            window = pc_window_factory()
+        except Exception as error:
+            return _blocked(str(error), "ENV-PC-INIT", error)
+        finish_stage()
+        return _probe_pc(window)
 
-    probe: Epic7Window | None = None
+    stage("emulator_discovery")
     try:
         probe = window_factory()
+    except Exception as error:
+        return _blocked(str(error), "ENV-UNKNOWN", error)
+    finish_stage(package=getattr(probe, "game_package", ""))
+    stage("capture")
+    try:
         screen = probe.capture()
         height, width = screen.shape[:2]
+        note("frame_dimensions", width=width, height=height)
         if (width, height) != (1982, 1132):
-            raise RuntimeError(
-                f"画布尺寸异常：{width}x{height}，预期 1982x1132"
-            )
+            return _blocked(f"画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
         if float(np.asarray(screen).std()) < 1.0:
-            raise RuntimeError("游戏截图为黑屏或纯色画面")
+            return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, str(error))
+        return _blocked(str(error), "ENV-CAP-001", error)
 
     # 截图能过、点击未必能过：模拟器若以管理员启动，输入会被 UIPI 静默拦掉。
     # 这一步只提示、不阻断 —— 检测本身是成功的，见 PreflightReport.warning。
+    finish_stage(width=width, height=height)
+    stage("input_condition")
     warning = privilege_warning_for(probe) if probe is not None else None
+    note("input_condition", status="warning" if warning else "not_live_tested")
     return PreflightReport(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",

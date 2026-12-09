@@ -5,11 +5,15 @@ import json
 from pathlib import Path
 import platform
 import re
+from tempfile import NamedTemporaryFile
+from typing import Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from auto_game_unified.core.build_identity import current_build_identity
+from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
+from auto_game_unified.desktop.preflight import PreflightReport
 
 PREFLIGHT_LOG_NAME = "desktop_preflight.log"
 _PREFLIGHT_LOG_LIMIT = 256 * 1024
@@ -29,6 +33,66 @@ def append_preflight_log(root: Path, backend: str, message: str) -> None:
         path.replace(path.with_suffix(".log.1"))
     with path.open("ab") as log:
         log.write(line)
+
+
+_TRACE_LIMIT = 256 * 1024
+
+
+def _trace_path(root: Path, backend: str, failed: bool = False) -> Path:
+    if backend not in {"emulator", "pc"}:
+        raise ValueError("unsupported environment backend")
+    suffix = "failure" if failed else "latest"
+    return root / "runtime_logs" / f"environment-{backend}-{suffix}.json"
+
+
+def _save_trace(path: Path, trace: EnvironmentTrace, build: dict) -> None:
+    payload = {**trace.snapshot(), "build_identity": build}
+    temporary = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(payload, stream, ensure_ascii=False)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def recorded_preflight(root: Path, backend: str, purpose: str,
+                       probe: Callable[[], PreflightReport]) -> PreflightReport:
+    """Retain the actual detection, never rerun it when exporting."""
+    trace = EnvironmentTrace(backend, purpose)
+    build = current_build_identity(PRODUCT_VERSION)
+    latest = _trace_path(root, backend)
+
+    def persist(path: Path) -> None:
+        try:
+            _save_trace(path, trace, build)
+        except OSError as error:
+            try:
+                append_preflight_log(root, backend, f"检测证据写入失败：{type(error).__name__}")
+            except OSError:
+                pass
+
+    persist(latest)
+    with collect_environment(trace):
+        try:
+            report = probe()
+            trace.status = "passed" if report.can_start else "blocked"
+            trace.error_code = report.error_code or (None if report.can_start else "ENV-UNKNOWN")
+            trace.event("detection_finished", warning=bool(report.warning))
+            return report
+        except Exception as error:
+            trace.status = "exception"
+            trace.error_code = "ENV-UNKNOWN"
+            trace.event("detection_exception", exception_type=type(error).__name__)
+            raise
+        finally:
+            persist(latest)
+            if trace.status != "passed":
+                persist(_trace_path(root, backend, failed=True))
 
 
 def export_diagnostics(
@@ -60,6 +124,21 @@ def export_diagnostics(
             "metadata.json",
             json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
         )
+        for backend in ("emulator", "pc"):
+            for failed in (False, True):
+                path = _trace_path(root, backend, failed)
+                try:
+                    with path.open("rb") as stream:
+                        raw = stream.read(_TRACE_LIMIT + 1)
+                    if len(raw) > _TRACE_LIMIT:
+                        continue
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        continue
+                    text = json.dumps(parsed, ensure_ascii=False, indent=2)
+                    archive.writestr(f"environment/{path.name}", _redact_home(text, home))
+                except (OSError, ValueError, UnicodeError):
+                    continue
         logs = root / "runtime_logs"
         log_paths = [logs / PREFLIGHT_LOG_NAME, logs / f"{PREFLIGHT_LOG_NAME}.1"]
         if mode is not None:

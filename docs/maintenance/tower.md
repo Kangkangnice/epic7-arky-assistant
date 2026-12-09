@@ -22,11 +22,11 @@
 ```mermaid
 %%{init: {"flowchart": {"curve": "stepAfter", "htmlLabels": false, "nodeSpacing": 24, "rankSpacing": 34}}}%%
 flowchart TD
-    A(["进入月塔"]) --> B["处理月塔重置提示"]
+    A[["经赛季菜单进入月塔"]] --> B["处理月塔重置提示"]
     B --> C["打开楼层列表"]
     C --> D{"有楼层可挑战？"}
     D -->|无或已通关| Z[["返回大厅"]]
-    D -->|有| E["① 准备战斗"]
+    D -->|有| E["① 准备战斗，处理战斗指南及英雄恢复"]
     E --> F{"体力不足?"}
     F -->|是| G[["资源补充流程"]]
     G -->|允许继续| R8(["返回 ①"])
@@ -37,6 +37,7 @@ flowchart TD
     J -->|失败| Z
     J -->|全部通关| Z
     J -->|可选择装置| K["选择装置"]
+    J -->|直接结算| L
     K --> L["结算并挑战下一层"]
     L --> R17(["返回 ①"])
     Z --> M(["结束"])
@@ -48,9 +49,10 @@ flowchart TD
 
 ### 业务规则
 
-- 使用现有队伍，处理重置、战斗指南和恢复提示；体力不足按设置补充。胜利后当前固定选中间装置继续下一层；失败不重打，征服第25层即结束。
+- **入口**：从大厅进入战斗菜单，切至赛季页进入月塔，见[赛季路线入口](../flowcharts/common.md#赛季路线入口)。
+- 使用现有队伍，处理重置、战斗指南和恢复提示；体力不足按设置补充。出现三选一时固定选中间装置，直接出现 CLEAR 则直接处理结算；继续下一层；失败不重打，征服第25层即结束。
 
-平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
 
 ## 二、技术开发
 
@@ -69,15 +71,12 @@ flowchart TD
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)；识别证据不足须按当前契约处理，不以点击代替业务结果。
 
-
 <a id="现行事实不写数字链机器产出"></a>
 <a id="已知缺口"></a>
 ### 验收证据
 
-完整25层及连续两轮、首月阶段和 PC 顶层结算待验。 平台支持、接力范围和验收状态以[现状速查](../STATUS.md)为准；未完成事项统一见[待办与缺口](../TODO.md)。流程图表达主要业务分支，不作为实机验收证明。
+完整25层及连续两轮、首月阶段和 PC 顶层结算待验。
 
 ### 源码与回归
 
 [core/matcher.py](../../core/matcher.py) · [core/supervisor.py](../../core/supervisor.py) · [games/epic7/evidence/tower.py](../../games/epic7/evidence/tower.py) · [games/epic7/stamina.py](../../games/epic7/stamina.py) · [games/epic7/tower.py](../../games/epic7/tower.py) · [tests/test_epic7_tower.py](../../tests/test_epic7_tower.py) · [tests/test_tower_evidence.py](../../tests/test_tower_evidence.py) · [tests/test_tower_resume.py](../../tests/test_tower_resume.py)
-
-

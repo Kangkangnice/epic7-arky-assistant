@@ -9,7 +9,7 @@
 | 路线 | 危险动作 | 拦截条件与回执 | 对应测试 |
 |---|---|---|---|
 | 英雄合成 `hero_synthesis` | 融合消耗材料，传送不可逆 | 材料卡被覆盖时停手，满 SSS 保护；刻印前确认目标三星，传送按当前高亮目标与事务连续性确认，禁止传送 SSS。PC 缺必需列表 SSS 判据，未放行 | `test_hero_synthesis.py`、`test_hero_evidence.py` |
-| 竞技场 `arena` | 开战消耗旗帜、友情点购旗、刷新对手、领取每周对战奖励；开启快速战斗后直点快速按钮入战。天空石购旗和金币刷新暂不支持 | 核对购买弹窗、友情点报价和选中态后只提交一次。回执不明或取图超时时保留现场并结束这一条任务，每日编排继续其余任务。快速战斗默认关闭，不使用钻石购买次数，点击后不重发同一坐标；次数用尽自动改普通战斗继续，出现「购买快速对战次数」弹窗时用标题 + 「取消」双锚点认定，只点取消后按资源类收尾，认不出时按未知画面停止留证，禁止点购买或确认。周对战奖励仅以标题和红点判可领，点击点按标题偏移定位，不使用宝石图案作判据，提交后确认列表可读、无断网遮罩且红点消失 | `test_arena_purchase_popup.py`、`test_arena_purchase_capture_timeout.py`、`test_arena_evidence_guards.py`、`test_quick_battle_route_integration.py`、`test_arena_quick_battle_flow.py` |
+| 竞技场 `arena` | 开战消耗旗帜、友情点购旗、刷新对手、领取每周对战奖励；开启快速战斗后直点快速按钮入战。天空石购旗暂不支持；金币刷新已有按配置次数执行的分支，具体金额及扣费回执待核 | 核对购买弹窗、友情点报价和选中态后只提交一次。回执不明或取图超时时保留现场并结束这一条任务，每日编排继续其余任务。快速战斗默认关闭，不使用钻石购买次数，点击后不重发同一坐标；次数用尽自动改普通战斗继续，出现「购买快速对战次数」弹窗时用标题 + 「取消」双锚点认定，只点取消后按资源类收尾，认不出时按未知画面停止留证，禁止点购买或确认。周对战奖励仅以标题和红点判可领，点击点按标题偏移定位，不使用宝石图案作判据，提交后确认列表可读、无断网遮罩且红点消失 | `test_arena_purchase_popup.py`、`test_arena_purchase_capture_timeout.py`、`test_arena_evidence_guards.py`、`test_quick_battle_route_integration.py`、`test_arena_quick_battle_flow.py` |
 | 刷书签 `shop_refresh` | 金币购买、天空石付费刷新 | 购买和刷新各自锁定一次确认，核对价格、同行购买条件和货架变化。回执不明停止本路线，仍可能进入公共失败收尾。 | [刷书签手册](maintenance/shop_refresh.md#异常与收尾) · `test_shop_refresh_runner.py`、`test_shop_refresh_evidence.py` |
 | 远征 `expedition` | 进入副本消耗体力、招募 | 阶段明确锁定才向下回退，仅确认最高可用且已选、标签一致的阶段。选择后按原定阶段核对两帧，证据未知或冲突时保留弹窗。游戏确认海报耗尽时按预期停止 | `test_expedition_runner.py`、`test_expedition_resume.py` |
 | 剧情（主线） `story` | 进关卡和快速战斗消耗体力 | 共用体力判断。生命之叶达到上限时停止，设置为 0 表示不限，关闭购买时体力不足即停止 | `test_epic7_story.py`、`test_ticket_exhaustion.py` |

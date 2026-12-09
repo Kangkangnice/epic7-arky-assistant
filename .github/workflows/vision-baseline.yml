@@ -3,6 +3,7 @@ name: vision-baseline
 on:
   pull_request:
     paths:
+      - '.python-version'
       - 'tools/vision_baseline.py'
       - 'tools/vision_category_probe.py'
       - 'tests/fixtures/vision_category_cases.json'
@@ -84,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.11"
+          python-version-file: auto_game_unified/.python-version
           cache: pip
           cache-dependency-path: auto_game_unified/requirements-dev.txt
       - name: Install dependencies
@@ -120,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.11"
+          python-version-file: auto_game_unified/.python-version
           cache: pip
           cache-dependency-path: auto_game_unified/requirements-dev.txt
       - name: Install dependencies
@@ -160,7 +161,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.11"
+          python-version-file: auto_game_unified/.python-version
           cache: pip
           cache-dependency-path: auto_game_unified/requirements-dev.txt
       - name: Install dependencies

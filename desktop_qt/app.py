@@ -131,14 +131,8 @@ REPO_PARENT = ROOT.parent
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 DATA_ROOT = data_root()
 
-# 点了「安全停止」之后的宽限期：过了还不退，就强行结束这个卡住的运行。
-#
-# 依据（2026-08-31 ~ 2026-09-28 的 ``desktop_worker.log``）：88 次正常停止**全部**
-# 在 1~2 秒内以退出码 130 结束，只有 2 次「停止请求之后没有任何结束」——都是运行
-# 卡在**一次底层调用内部**（等一次点击的回执），永远轮不到「动作之间查停止信号」。
-# 所以 30 秒 = 正常路径的十几倍。
-# ⚠️ **别调小**：万一停止正好落在一次**正常收尾**的动作里，强行结束会让它跳过回家
-# 流程（游戏停在半路）。宁可多等，也不误杀。
+# 停止宽限30秒，防止工作进程卡在底层调用而无法轮询停止信号。
+# 实测88次正常停止均在1~2秒退出、2次没有结束记录；保留宽限，避免误杀正常退出。
 STOP_GRACE_MS = 30_000
 # 宽限期内的轮询间隔 —— 只决定「多久发现它其实已经退了」，不是超时精度。
 STOP_POLL_MS = 500
@@ -205,9 +199,7 @@ _ROW_WORDS = {
     "running": "进行中",
     "pending": "待执行",
 }
-# 颜色跟**最终显示的那个词**走，不跟进度状态走：两者一旦分开算，就会出现
-# 「词写着失败、行是灰的」（2026-11-28 实测：进度漏了某条时，明细说失败，
-# 行色却按 pending 上灰）。词与色同源，就没有这种错位。
+# 行颜色与最终显示词同源，避免进度状态与结果明细不一致。
 _WORD_TONES = {
     "完成": "success",
     # 旧存档 / 旧日志里的词仍按历史成功色显示，读入时会被归一成「未完成」。
@@ -223,7 +215,7 @@ _WORD_TONES = {
 }
 # 统计行按这个顺序排；顺序固定，用户每次扫一眼都在同一列。
 # 失败排在最前：出问题的那一轮，读者要先看到红色那个数。
-# 「无剩余内容」不再单列：自然终点已并入完成，资源限制进未完成。
+# 自然终点计入完成，资源限制计入未完成。
 _STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "未完成", "进行中", "待执行")
 _VERDICT_COLORS = {
     "success": t.SUCCESS,
@@ -417,12 +409,9 @@ class QtDesktopWindow(FluentWindow):
         # 业务状态全在 core/autoclicker.py。这里只持有它，好让两件事互斥：
         # 每日任务在跑时不许开连点，连点在跑时不许开始任务。
         self.autoclicker = AutoClicker()
-        # 「跑完自动关机」：默认关闭，而且**不写进会话存档** —— 关机是不可逆操作，
-        # 「上次开着」不该让下一次也开着（用户 2026-11-12 要求「默认是关闭的」）。
-        # 每次打开助手都是关的，要关机的那个晚上自己拨一下。
+        # 自动关机默认关闭且不持久化；每次启动须用户显式开启。
         self.shutdown = ShutdownScheduler()
-        # 关机前先把模拟器请出去（2026-11-14 事故：模拟器还开着就被 shutdown，
-        # 强关留下半截的驱动状态，次日开机进「启动修复」）。
+        # 关机前请求模拟器退出，避免强制关机损坏驱动状态。
         self.emulator_quit = EmulatorQuitGate()
         # 用户点过「安全停止」⇒ 这一轮不是「跑完」，不触发关机。
         # 单独记标记而不是只看退出码：卡死被强杀时退出码是 1（与「运行失败」同码），
@@ -943,7 +932,7 @@ class QtDesktopWindow(FluentWindow):
         title = self._route_tile_controls[mode][1]
         route = route_by_name(mode)
         label = route.display_label
-        note = unavailable_note(mode, self.controller.selected_backend) or route.disabled_hint
+        note = self.controller.route_note(mode) or route.disabled_hint
         skipped = index >= 0 and bool(note)
         marker = f"{order}!" if skipped else order
         title.set_label(f"{marker}  {label}" if not self._list_view and index >= 0 else label)
@@ -1065,8 +1054,7 @@ class QtDesktopWindow(FluentWindow):
         shutdown_row.addWidget(self.shutdown_switch)
         followup.addLayout(shutdown_row)
         followup.addSpacing(t.SPACE_LG)
-        # 「游戏提醒」贴在底部这一行（用户 2026-11-30 要求）：开关后面只跟一句
-        # 「支线 13天12时 · 月光有免费次数」，支线到期或免费次数用完时加粗高亮。
+        # 游戏提醒单行显示支线倒计时及月光免费状态。
         reminder_row = QHBoxLayout()
         reminder_row.setSpacing(6)
         self.reminder_switch = SwitchButton(self)
@@ -1143,9 +1131,7 @@ class QtDesktopWindow(FluentWindow):
         layout.addLayout(heading)
 
         # ── 块一：结论带 ────────────────────────────────────────────────────
-        # 完结后第一眼只要两个答案：成了没有、卡在哪。状态词 + 一句原因 + 时间与
-        # 用时；进度条与百分比**只在运行中出现** —— 已经结束了还留着 50% 的进度条，
-        # 会让人以为没跑完（原来的状态卡就是这样）。
+        # 结束后展示结论、原因与时间；进度条仅在运行中显示。
         status = self.verdict_panel = PixelPanel(page)
         status_layout = QHBoxLayout(status)
         status_layout.setContentsMargins(11, 7, 12, 7)
@@ -1278,11 +1264,7 @@ class QtDesktopWindow(FluentWindow):
         self.addSubInterface(page, brand.icon("nav-logs"), "运行日志", isTransparent=True)
 
     def _build_tools_page(self) -> None:
-        """「实用工具」：与游戏路线无关的通用小工具，第一个是连点器。
-
-        位置就是导航栏第三项（``关于`` 在 BOTTOM，不算主功能）——
-        用户 2026-11-09 要求「放最后」，即「运行日志」之后。
-        """
+        """实用工具入口：独立于游戏路线，位于运行日志之后。"""
         page = QWidget(self)
         page.setObjectName("toolsView")
         layout = QVBoxLayout(page)
@@ -1453,8 +1435,13 @@ class QtDesktopWindow(FluentWindow):
                 box.setChecked(mode in selection)
             for group, box in self._group_checks.items():
                 routes = routes_in_group(group, backend)
-                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选。
-                selectable = tuple(route for route in routes if route.selectable)
+                # 已结束的活动仍留在列表里说明历史，但不参与分母与整组勾选；
+                # 外服模拟器上仅国服提供的路线同样不参与。
+                selectable = tuple(
+                    route
+                    for route in routes
+                    if route.selectable and self.controller.region_allows(route.mode)
+                )
                 selected = sum(route.mode in selection for route in selectable)
                 self.route_tabs.widget(group).setText(
                     f"{group} {selected}/{len(selectable)}"
@@ -1505,13 +1492,32 @@ class QtDesktopWindow(FluentWindow):
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
         for mode, box in self._route_checks.items():
-            box.setEnabled(editable and route_by_name(mode).selectable)
+            route = route_by_name(mode)
+            enabled = (
+                editable
+                and route.selectable
+                and self.controller.region_allows(mode)
+            )
+            box.setEnabled(enabled)
+            box.setToolTip(
+                ""
+                if enabled
+                else (route.disabled_hint or self.controller.route_note(mode))
+            )
         for box in self._group_checks.values():
             box.setEnabled(editable)
         for mode, spin in self._route_spins.items():
-            spin.setEnabled(editable and route_by_name(mode).selectable)
+            spin.setEnabled(
+                editable
+                and route_by_name(mode).selectable
+                and self.controller.region_allows(mode)
+            )
         for mode, button in self._route_option_buttons.items():
-            button.setEnabled(editable and route_by_name(mode).selectable)
+            button.setEnabled(
+                editable
+                and route_by_name(mode).selectable
+                and self.controller.region_allows(mode)
+            )
         self.run_state_label.setText(f"状态：{'进行中' if running else '待执行'}")
         self.run_state_label.setToolTip("按勾选顺序执行")
         set_label_color(self.run_state_label, t.INFO if running else t.MUTED)
@@ -1830,7 +1836,7 @@ class QtDesktopWindow(FluentWindow):
         if isinstance(result, Exception):
             result = PreflightReport(PreflightStatus.BLOCK, str(result))
         self._show_preflight_result(result)
-        self._refresh_actions()
+        self._sync_from_controller()
 
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
@@ -2008,16 +2014,7 @@ class QtDesktopWindow(FluentWindow):
         self._start_stop_watchdog()
 
     def _start_stop_watchdog(self) -> None:
-        """停止请求之后再加一道兜底：宽限期内不退就强行结束。
-
-        为什么必须有（2026-09-28 实机取证）：停止是「在两次动作**之间**查一次信号
-        文件」，而工作进程有可能**卡在一次底层调用的内部**（等一次点击的回执）——
-        卡在里面就永远轮不到下一次检查，信号写了也白写。只写信号、只把按钮变灰，
-        界面就只能一直等下去。
-
-        ⚠️ 用 QTimer 而不是后台线程：这是纯计时 + 一次 force_stop，主线程足够，
-        也省掉「跨线程收界面状态」那一步。
-        """
+        """用主线程 QTimer 检查停止宽限；卡在底层调用时到期强制结束。"""
         self._stop_deadline = time.monotonic() + STOP_GRACE_MS / 1000
         if self._stop_timer is None:
             self._stop_timer = QTimer(self)
@@ -2146,14 +2143,15 @@ class QtDesktopWindow(FluentWindow):
         self._update_pc_note(mode)
 
     def _update_pc_note(self, mode: str | None = None) -> None:
-        """路线标题下面那行「这条能不能在当前后端跑」。
-
-        ⚠️ 2026-11-13 起由 ``catalog.unavailable_note()`` 按名单算，**不再写死
-        在任何一条路线的说明里** —— 写死的那些句子在 PC 放行新路线后必然过期，
-        用户照说明勾上、跑起来才发现被跳过。这里只负责显示。
-        """
+        """根据 catalog.unavailable_note 展示当前后端的路线支持说明。"""
         backend = self.controller.selected_backend
-        note = unavailable_note(mode, backend) if mode is not None else ""
+        note = (
+            unavailable_note(
+                mode, backend, emulator_region=self.controller.emulator_region
+            )
+            if mode is not None
+            else ""
+        )
         self.pc_note.setText(note)
         self.pc_note.setVisible(bool(note))
 
@@ -2328,13 +2326,7 @@ class QtDesktopWindow(FluentWindow):
         return OUTCOME_LABELS[key], _VERDICT_COLORS[key]
 
     def _set_log_expanded(self, expanded: bool) -> None:
-        """日志展开 / 收起。
-
-        ⚠️ 三处一起改，缺一处收起后就会留一大块空白（2026-11-28 真实截图发现）：
-        ① 文本框隐藏；② 文本框的**最大高度压到 0** —— 它是 Expanding，即使隐藏、
-        stretch 归零，布局仍把剩余高度分给它（实测 250px 的卡片里 229px 给了它）；
-        ③ 卡片自身在页面布局里的 stretch 与高度上下限（``_apply_log_height``）。
-        """
+        """同步日志文本可见性、高度上限及布局伸缩，收起时释放空间。"""
         self._log_expanded = expanded
         self.log_text.setVisible(expanded)
         self.log_text.setMaximumHeight(16777215 if expanded else 0)
@@ -2370,20 +2362,13 @@ class QtDesktopWindow(FluentWindow):
         self._cancel_shutdown()
 
     def _maybe_schedule_shutdown(self, exit_code: int | None) -> None:
-        """这一轮跑完了，按开关决定要不要关机。
-
-        只有**用户没插手**的结束才排定（2026-11-12 用户拍板）：
-        正常完成、某条路线失败、资源耗尽都算「跑完了」—— 夜里挂着没有任何收益，
-        第二天打开助手就能在「运行结果」卡里看到跑到哪、错在哪；
-        但自己点过「安全停止」的不算，那说明人就在电脑前。
-        """
+        """按本轮显式开关决定自动关机；手动停止不触发。"""
         if not self.shutdown_switch.isChecked():
             return
         if exit_code == 130 or self._stop_requested_by_user:
             self._append_log("本次为手动停止，不执行自动关机。")
             return
-        # 2026-11-14 事故：模拟器还开着就关机，它被强行结束后驱动状态留在半截，
-        # 次日开机 Windows 进「启动修复」。所以先请它自己退出，退干净再关。
+        # 请求模拟器退出后再按既定关机策略处理。
         action = self.emulator_quit.begin()
         if action == "waiting":
             self._append_log("关机前等待模拟器自行退出，退出后进入关机倒计时。")

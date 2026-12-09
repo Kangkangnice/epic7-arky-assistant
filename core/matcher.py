@@ -3,7 +3,7 @@ import math
 import os
 import sys
 from collections import Counter, OrderedDict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
@@ -151,28 +151,12 @@ def white_mask(
     return bright.astype(np.uint8) * 255
 
 
-# ── 「原样不过阈，才用低通补一次」的锚点名单（**分层共用同一把尺子**）──────────
-#
-# 名单里的名字是**锚点名**，不是模板名：导航层叫 ``arena_ready``、竞技场路线叫
-# ``list_ready``，指的都是同一张图，所以两个名字都要在（差一个就会长出
-# 「导航认得出、跑起来认不出」的第二种说法 —— 2026-11-01 真踩过）。
-#
-# ⚠️ 想加名字进来，必须先用全库夹具证明「漏掉真页 = 0、放进冒牌 = 0」，
-#   并把护栏测试里的名单一起改掉（见 ``tests/test_navigation.py``）。
-#
-# 现有五颗的实测依据（308 张夹具，真值 = 原样口径的判定结果，**σ=2.0**）：
-#   ``lobby_arena`` 0.794→0.872（阈 0.82）· ``arena_ready``/``list_ready`` 0.841→0.977（阈 0.88）
-#   ``challenge``  0.877→0.939（阈 0.90）· ``battle_start`` 0.711→0.939（阈 0.90）
-#   —— 五颗**翻转数都是 0**；``lobby_battle`` 仍是反例，不许加。
-#
-# ``confirm``（2026-11-01 补入，PC 实跑两次都卡在它）：
-#   PC 结算帧原样 0.864 / 0.871（阈 0.90）→ σ=2.0 下 0.970 / 0.976。
-#   全库审计（12 条路线里 confirm 原子仅此一颗；308 张夹具，find_best_template
-#   权威口径）：漏掉真页 0；唯一升过阈的是 ``epic7_repeat/results.png``
-#   （0.8955→0.9073），它是粮坑路线**自己的战斗结算页**、右下角是同一个
-#   「确认」按钮 —— 与**原样口径下本来就过阈**的 ``epic7_side_story/results.png``
-#   （0.9138）同类，且 ``arena.py`` 头注早有先例（「远征结算页也会命中这一条，
-#   但不影响运行」）。故这 1 次数值翻转是**同类页面并入**，不是放进冒牌。
+# 传统低通兜底登记：原样未过阈才尝试，阈值不放宽。
+# 登记使用锚点名，导航 arena_ready 与路线 list_ready 共用图形但须分别声明。
+# 标定（sigma=2.0）：lobby_arena 0.794→0.872，arena_ready/list_ready 0.841→0.977，
+# challenge 0.877→0.939，battle_start 0.711→0.939；confirm 0.864/0.871→0.970/0.976。
+# lobby_battle 是反例，不得加入。confirm 同类结算页可共用，不应扩大至异类页面。
+# 增补登记须验证正反例与独立留出；现行共享文字策略另见 vision_session。
 SMOOTH_FALLBACK_ANCHORS: frozenset[str] = frozenset(
     {
         "lobby_arena",   # 判大厅
@@ -185,30 +169,10 @@ SMOOTH_FALLBACK_ANCHORS: frozenset[str] = frozenset(
 )
 
 
-# ── 「同一块 UI 画小了一点点」的兜底：模板缩放扫描 ─────────────────────────────
-#
-# 与上面的低通口径**是两回事**，别混：低通修的是「同一尺寸、像素刻画不同」；
-# 这里修的是「整块 UI 的物理尺寸就不一样」。
-#
-# 2026-11-04 彻夜实跑踩到：PC 客户端**两次启动之间**，同一颗按钮的像素尺寸会变
-# （`战斗开始` 476x69 → 461x67，即 ×0.9685）。`TM_CCOEFF_NORMED` 归一化的是
-# 亮度均值，**不归一化尺度** —— 差 2% 就能把 1.0000 打到 0.6448。
-# 实测（模板按下面每一步重采样，同一帧同一区域）：
-#
-#   锚点                真值档  ×1.00    ×0.99    ×0.98    备注
-#   ----------------    ------   ------   ------   ------
-#   ``card_hint``       1.00     0.9998   0.8576   0.6661   23:44 帧
-#   ``card_hint``       0.98     0.6448   0.7738   0.9404   00:12 帧 ← 同一锚点两档真值
-#   ``card_decide``     1.00     1.0000   0.9618   0.9391
-#   ``card_decide``     0.98     0.8974   0.9563   0.9808
-#
-# ⇒ **没有任何单一缩放能同时服务两档**（`card_hint` 在 0.99 上是 0.8576/0.7738，
-# 两边都不过阈）。所以只能「原样先比，不过阈才扫一遍尺寸，取最高分」。
-#
-# ⚠️ 与低通一样，扫尺寸也会抬高**冒牌货**的分数（多试几个假设，总有蒙对一点的）。
-# 因此名单**必须逐锚点登记**，加名字前必须先用全库夹具证明
-# 「漏掉真页 = 0、放进冒牌 = 0」，并把护栏测试（``tests/test_navigation.py``）
-# 里的名单一起改掉。
+# 尺度扫描处理物理尺寸变化，与同尺寸低通不同。原样不达阈才扫描候选尺度。
+# 归一化相关匹配不归一化尺度；card_hint 标定 1.00 时 0.9998/0.6448，
+# 0.98 时 0.6661/0.9404，两档真值不能由单一缩放覆盖。
+# 多候选可能抬高反例分数，须逐锚点登记，并通过正反例及护栏回归。
 SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
     {
         # ── 月塔 ────────────────────────────────────────────────────────────
@@ -289,7 +253,7 @@ TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
 #
 # `locate_with_fallback(text=True)` 不再重复这道门：调用方显式声明 TEXT 本身
 # 就是许可，且原样结果仍要过锚点自己的阈值。本常量用于「空结果也必须报告峰值」
-# 的入口（`scan_repeated_text_templates`、严格证据读取），那里没有单点候选可复核。
+# 的入口（`scan_repeated_with_fallback`、严格证据读取），那里没有单点候选可复核。
 TEXT_FALLBACK_NEAR_MISS = 0.40
 
 
@@ -487,19 +451,22 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
-    for retry_mode, scale in retries:
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=retry_mode,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    if not retries:
+        return best
+    with ladder_preparation() if len(retries) > 1 else nullcontext():
+        for retry_mode, scale in retries:
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=retry_mode,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     return best
 
 
@@ -550,21 +517,22 @@ def locate_with_fallback(
     ):
         return None
     best = match
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=MATCH_MODE_SMOOTH,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    with ladder_preparation():
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale == 1.0:
+                continue
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=MATCH_MODE_SMOOTH,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     observer = _MATCH_OBSERVER.get()
@@ -574,6 +542,37 @@ def locate_with_fallback(
             MATCH_MODE_SMOOTH, best,
         )
     return best
+
+
+# Opt-in per-ladder computation sharing; no default production resolver.
+_LadderFactory = Callable[[], AbstractContextManager[None]]
+_LADDER_FACTORY: ContextVar[_LadderFactory | None] = ContextVar(
+    "ladder_factory", default=None,
+)
+_LADDER_PREPARE_SEARCH: ContextVar[Callable[[np.ndarray, str], np.ndarray] | None] = ContextVar(
+    "ladder_prepare_search", default=None,
+)
+_LADDER_RESIZE: ContextVar[
+    Callable[[np.ndarray, tuple[int, int], int], np.ndarray] | None
+] = ContextVar("ladder_resize", default=None)
+
+
+def ladder_preparation() -> AbstractContextManager[None]:
+    """Limit optional transform sharing to a single synchronous scale ladder."""
+    factory = _LADDER_FACTORY.get()
+    return nullcontext() if factory is None else factory()
+
+
+def _prepare_search(image: np.ndarray, mode: str) -> np.ndarray:
+    resolver = _LADDER_PREPARE_SEARCH.get()
+    return _prepare(image, mode) if resolver is None else resolver(image, mode)
+
+
+def _resize_template(image: np.ndarray, size: tuple[int, int], interpolation: int) -> np.ndarray:
+    resolver = _LADDER_RESIZE.get()
+    if resolver is None:
+        return cv2.resize(image, size, interpolation=interpolation)
+    return resolver(image, size, interpolation)
 
 
 def _prepare(image: np.ndarray, mode: str) -> np.ndarray:
@@ -600,27 +599,22 @@ def _prepare(image: np.ndarray, mode: str) -> np.ndarray:
 _TEMPLATE_CACHE: dict[str, tuple[tuple[int, int], np.ndarray]] = {}
 
 
-# ── 匹配结果缓存 ───────────────────────────────────────────────────────────────
-#
-# 「同一块搜索区 + 同一个模板」的匹配结果是**纯函数**：重复问一次不必再算一次。
-#
-# 为什么需要它（2026-09-30 实测，不是估算）：
-#   * 单次匹配 1982x1132 要 102 ms；同一个模板限制在 400x200 的区域里只要 3.2 ms；
-#   * 全量测试的墙钟时间里匹配占大头，而**同一查询的重复率高达 88%~94%** ——
-#     ``tests/test_navigation.py`` 一个文件 18,575 次调用里只有 1,141 次是新的；
-#   * 打开本缓存后该文件 122.7 s -> 67.7 s，命中率 93.9%，真正落回匹配引擎只剩 4.7 s；
-#   * 取指纹的开销只有匹配的 **8%~12%**（整屏 11 ms 对 102 ms，小区域同样比例），
-#     所以**不设面积门槛** —— 小到字形、大到整屏，缓存都是净赚。
-#
-# ⚠️ 两个刻意的设计，别改：
-#   1. **默认关闭**，由 ``tests/conftest.py`` 打开（那里也写明了理由）。实跑时画面每帧
-#      都在变，缓存几乎不会命中，只会白付指纹钱；收益全在离线测试那边。
-#      这与 ``conftest`` 里那个截图解码缓存是同一套理由。
-#   2. 只缓存 ``(分数, 位置)`` 这两个**极小**的值，**绝不**缓存 ``cv2.matchTemplate`` 的
-#      返回数组 —— 那是 float32 结果图，整屏一次 8.5 MB。实测缓存它会让进程内存从
-#      961 MB 涨到 4.1 GB、全量跑到一半开始换页，比不加缓存还慢（2026-09-30 踩过）。
+# 匹配结果缓存按搜索区与模板内容指纹区分，只存分数和位置，不存 float32 响应图。
+# 默认关闭，离线测试启用；实跑帧持续变化，重复率低且需付指纹开销。
+# 离线标定重复率 88%~94%，指纹开销约匹配的 8%~12%；整屏响应图约 8.5 MB，
+# 不缓存响应图以控制内存占用。
 MATCH_CACHE_ENABLED = False
 MATCH_CACHE_SIZE = 20000
+# Optional test-only source-input resolver. Production and the ordinary
+# matcher continue to use the original prepared-input cache.
+_SourceMatchResolver = Callable[
+    [np.ndarray, np.ndarray, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    tuple[bool, Match | None],
+]
+_SOURCE_MATCH_RESOLVER: ContextVar[_SourceMatchResolver | None] = ContextVar(
+    "source_match_resolver", default=None,
+)
 _MATCH_CACHE: "OrderedDict[bytes, tuple[float, tuple[int, int]]]" = OrderedDict()
 
 
@@ -644,6 +638,7 @@ def best_match(
     template: np.ndarray,
     *,
     mode: str = MATCH_MODE_RAW,
+    _source_key: bytes | None = None,
 ) -> tuple[float, tuple[int, int]]:
     """在 ``search`` 里找 ``template`` 的最佳匹配 -> ``(score, (x, y))``，结果按内容缓存。
 
@@ -656,15 +651,27 @@ def best_match(
     """
     _note_match_entry("best_match")
     if mode != MATCH_MODE_RAW:
-        search = _prepare(search, mode)
+        search = _prepare_search(search, mode)
         template = _prepare(template, mode)
     key: bytes | None = None
     if MATCH_CACHE_ENABLED:
-        key = _match_key(search, template)
+        key = _source_key if _source_key is not None else _match_key(search, template)
         cached = _MATCH_CACHE.get(key)
         if cached is not None:
             _MATCH_CACHE.move_to_end(key)
             return cached
+    value = _compute_best_match(search, template, mode)
+    if key is not None:
+        _MATCH_CACHE[key] = value
+        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
+            _MATCH_CACHE.popitem(last=False)
+    return value
+
+
+def _compute_best_match(
+    search: np.ndarray, template: np.ndarray, mode: str,
+) -> tuple[float, tuple[int, int]]:
+    """Measure the already prepared input without consulting a cache."""
     result = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
     if mode != MATCH_MODE_RAW:
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
@@ -673,12 +680,7 @@ def best_match(
         # 只在非原始口径上加这一步：raw 路径保持与原实现逐字节一致。
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, score, _, location = cv2.minMaxLoc(result)
-    value = (float(score), (int(location[0]), int(location[1])))
-    if key is not None:
-        _MATCH_CACHE[key] = value
-        if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
-            _MATCH_CACHE.popitem(last=False)
-    return value
+    return float(score), (int(location[0]), int(location[1]))
 
 
 def _imdecode_bytes(path: str) -> Optional[np.ndarray]:
@@ -750,8 +752,8 @@ def _template_search(
         target_width = max(1, round(template.shape[1] * scale_x))
         target_height = max(1, round(template.shape[0] * scale_y))
         interpolation = cv2.INTER_AREA if scale_x < 1 else cv2.INTER_CUBIC
-        template = cv2.resize(
-            template, (target_width, target_height), interpolation=interpolation
+        template = _resize_template(
+            template, (target_width, target_height), interpolation
         )
     offset_x = offset_y = 0
     search = screen
@@ -791,6 +793,11 @@ def find_best_template(
     to the already-cropped, already-resized pair.
     """
     _note_match_entry("find_best_template")
+    resolver = _SOURCE_MATCH_RESOLVER.get()
+    if resolver is not None and MATCH_CACHE_ENABLED:
+        handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
+        if handled:
+            return match
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return None
@@ -809,6 +816,17 @@ class CandidateScan:
     best: Match | None
     alternative: Match | None = None
     rejection: str | None = None
+
+
+# Optional exact strict-result computation resolver for offline measurement.
+_StrictScanResolver = Callable[
+    [np.ndarray, np.ndarray, float, tuple[int, int, int, int] | None,
+     tuple[int, int] | None, str, float],
+    CandidateScan | None,
+]
+_STRICT_SCAN_RESOLVER: ContextVar[_StrictScanResolver | None] = ContextVar(
+    "strict_scan_resolver", default=None,
+)
 
 
 def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:
@@ -857,7 +875,7 @@ def _strict_scan_response(
         search, template, offset_x, offset_y = prepared
         height, width = template.shape[:2]
         if mode != MATCH_MODE_RAW:
-            search = _prepare(search, mode)
+            search = _prepare_search(search, mode)
             template = _prepare(template, mode)
         pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
         if not np.any(np.ptp(pixels, axis=0)):
@@ -889,6 +907,22 @@ def scan_unique_template(
     _note_match_entry("scan_unique_template")
     if not math.isfinite(threshold) or not -1 <= threshold <= 1:
         raise ValueError("Invalid unique-template threshold")
+    resolver = _STRICT_SCAN_RESOLVER.get()
+    if resolver is not None:
+        resolved = resolver(screen, template, threshold, region, reference_size, mode, template_scale)
+        if resolved is not None:
+            return resolved
+    return _scan_unique_uncached(
+        screen, template, threshold, region, reference_size, mode, template_scale,
+    )
+
+
+def _scan_unique_uncached(
+    screen: np.ndarray, template: np.ndarray, threshold: float,
+    region: tuple[int, int, int, int] | None, reference_size: tuple[int, int] | None,
+    mode: str, template_scale: float,
+) -> CandidateScan:
+    """Execute the complete strict measurement, without a resolver."""
     prepared, rejection = _strict_scan_response(
         screen, template, region, reference_size, template_scale, mode,
     )
@@ -974,7 +1008,8 @@ def scan_repeated_templates(
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
 
 
-def scan_repeated_text_templates(
+def scan_repeated_with_fallback(
+    name: str | None,
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float,
@@ -984,14 +1019,29 @@ def scan_repeated_text_templates(
     min_gap: int = 40,
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
+    text: bool = False,
 ) -> RepeatedScan:
-    """Repeated text rows: raw first, then bounded smooth rescale on PC.
+    """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
-    An empty raw result is a measured absence unless its own peak was a near
-    miss (``TEXT_FALLBACK_NEAR_MISS``); only then is the text representation
-    retried. A candidate-budget rejection at any attempted scale stops the scan.
-    Emulator and white-mask calls stay single-pass.
+    为什么单独开一个入口：``scan_repeated_templates`` 是原样单遍，既不认按锚点名
+    登记的两份兜底名单，也不认证据表里的文字许可 ⇒ 凡是「一屏里找多行同款元素」
+    的地方都吃不到任何补偿。2026-12-08 宠物商店的商品名就栽在这里：真实 PC 帧
+    原样 0.699/0.714（阈 0.80）⇒ 一行都没认出，走了这个入口之后 0.902/0.895。
+
+    口径（三档，各自仍用调用方自己的阈值验收）：
+
+    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回，判定与从前一字不差。
+    * PC 上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
+      ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
+      锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
+    * 模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。
+
+    ``text`` 只对**显式声明为文字**的锚点传 True（``AtomEvidence.text_fallback``）；
+    它不是全局模糊的开关，加白名单也走不到这里。除此之外本入口**不接受**为单颗锚点
+    就地开口子：跨端渲染差异归公共引擎（见 0009 §6），确有差异的锚点走证据表声明、
+    按锚点名名单或文案佐证三条既有通道，不另设开关。
     """
+
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=min_gap, max_matches=max_matches, mode=mode,
@@ -1005,27 +1055,34 @@ def scan_repeated_text_templates(
         or first.best_score < threshold - TEXT_FALLBACK_NEAR_MISS
     ):
         return first
+    attempts: list[tuple[str, float]] = []
+    if name is not None and name in SMOOTH_FALLBACK_ANCHORS:
+        # 按锚点名登记过的「同一尺寸、像素画法不同」：原尺寸换低通口径。
+        attempts.append((MATCH_MODE_SMOOTH, 1.0))
+    if text or (name is not None and name in SCALE_FALLBACK_ANCHORS):
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale != 1.0:
+                attempts.append((MATCH_MODE_SMOOTH, scale))
     best = first
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
-        attempt = scan_repeated_templates(
-            screen, template, threshold, region=region, reference_size=reference_size,
-            min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
-            template_scale=scale,
-        )
-        if attempt.rejection == "candidate_budget":
-            return attempt
-        if attempt.rejection is not None:
-            continue
-        if (
-            len(attempt.matches) > len(best.matches)
-            or (
-                len(attempt.matches) == len(best.matches) and attempt.matches
-                and attempt.matches[0].score > best.matches[0].score
+    with ladder_preparation() if len(attempts) > 1 else nullcontext():
+        for attempt_mode, scale in attempts:
+            attempt = scan_repeated_templates(
+                screen, template, threshold, region=region, reference_size=reference_size,
+                min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
+                template_scale=scale,
             )
-        ):
-            best = attempt
+            if attempt.rejection == "candidate_budget":
+                return attempt
+            if attempt.rejection is not None:
+                continue
+            if (
+                len(attempt.matches) > len(best.matches)
+                or (
+                    len(attempt.matches) == len(best.matches) and attempt.matches
+                    and attempt.matches[0].score > best.matches[0].score
+                )
+            ):
+                best = attempt
     return best
 
 

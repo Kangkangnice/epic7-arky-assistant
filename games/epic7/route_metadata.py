@@ -1,59 +1,11 @@
-"""路线「元数据多处一致」的加载期自查。
+"""路线元数据一致性及主入口结构护栏。
 
-## 为什么要单独立这么一份
-
-「一条路线」这件事被拆成好几份事实，散在不同层。它们服务不同界面，形状本来就
-不一样，所以**刻意保留各自的副本**（不是复制粘贴的偷懒，是各入口的展示需要在
-不同数据结构里）：
-
-| 副本 | 服务什么 | 覆盖范围 |
-| --- | --- | --- |
-| ``modes.MODE_SPECS`` | 路线**是什么**（状态机、Runner、起始状态、接力探针）—— 权威清单 | 10 条 |
-| 各 Runner 的 ``_MODE_LABEL`` | 运行日志里那个中文名 | 只有继承 ``ModeRunnerBase`` / ``TransactionalRunnerBase`` 的 8 条 |
-| ``main.MODE_LABELS`` | CLI 输出与 QQ 通知里的中文名 | 10 条 |
-| ``navigation.MODE_LABELS`` | 导航完成日志里的中文名 | 只有 ``needs_navigation=True`` 的 9 条 |
-| ``desktop.catalog.ROUTES`` | 桌面助手的中文名 | 10 条 |
-
-由此带来一类**没有任何机制能发现**的错。2026-09-27 审查时实测到一个活例子：
-**模式中文名漂移**：``main.MODE_LABELS`` 有 ``survivor: "幸存者"``，
-而 ``navigation.MODE_LABELS`` **整条漏了 survivor** ⇒
-``MODE_LABELS.get(mode, mode)`` 悄悄退化成英文名。因为 survivor
-``needs_navigation=False`` 走不到那条日志，所以一直没人发现。
-
-⇒ 本模块把「同一事实的多处副本必须一致」变成 **import 阶段报错**。
-
-## ⚠️ 批次 2 之后本模块的重心变了（2026-09-27）
-
-审查报告的 **批次 2**（A1 + B1）已经把**次数**收敛成单一来源：固定次数现在只在
-``ModeSpec.default_cycles`` 里定义，``main.py`` / ``desktop/catalog.py``
-全部从它读 —— **没有副本了**。
-
-所以 ``default_cycles_consistency_errors`` 不再是「多处比对」，改成**防回潮**：
-``main.py`` 的源码里不该再冒出写死的次数（有人从旧代码抄回来就会跟
-``MODE_SPECS`` 各说各话）。
-
-**中文名**则仍有真副本 —— 上面那几张表现在都是**从 ``MODE_SPECS.label`` 派生**的，
-比对它们等于「验证派生链没被谁改成写死的」。各 Runner 的 ``_MODE_LABEL`` 是唯一
-无法派生的（Runner 不能 import ``modes``，会成环），必须靠本模块盯着。
-
-## 第三块：``main.py`` 里不许再出现路线特判（批次 3，2026-09-27）
-
-审查报告的 **批次 3**（C1）把 ``main.run_mode`` 里仅有的两处路线特判
-（``if spec.name == "shop_refresh"`` 的实跑闸门、``if spec.name == "arena"`` 的
-落盘参数）挪进了 ``ModeSpec.preflight`` / ``ModeSpec.runner_options``。
-那两处本来就违反 ``docs/EXTENDING.md`` 的「不要在 ``main.py`` 添加新的条件分支」，
-而且会随路线数量线性膨胀。
-
-挪完之后加这道**防回潮**（同 ``default_cycles`` 那条的思路）：``main.py`` 里再出现
-拿 ``spec.name`` 跟具体路线名比的分支就报错，逼作者改走注册钩子。
-
-## 边界（刻意不做的）
-
-- **只查一致性，不查对不对**：不判断「世界首领战该 2 次还是 3 次」，
-  只判断「各处说的是不是同一个数」。业务判断归人。
-- **不查判据准不准**：同 ``modes._assert_resume_declared`` 的定位。
-- **不要求「所有副本覆盖所有路线」**：每个副本各有各的正当覆盖范围
-  （见上表），硬要求全覆盖会把「刻意不登记」误报成漏改。
+ModeSpec.label 与 default_cycles 为名称和默认轮次的权威来源。
+核对 main、navigation、desktop 及各 Runner 的显示名称与适用范围；
+Runner 不反向导入 modes，以避免循环依赖。
+通过 AST 检查 main 中是否硬编码路线次数或按 spec.name 分叉；
+路线差异由 ModeSpec 注册钩子表达。这里只检查一致性和结构，
+不决定业务次数、判据或路线支持范围。
 """
 
 from __future__ import annotations
@@ -78,28 +30,9 @@ def label_consistency_errors(
     copies: dict[str, dict[str, str]],
     required_in: dict[str, frozenset[str]],
 ) -> list[str]:
-    """校验「模式中文名」的各处副本；返回错误文案列表（空 = 全一致）。
+    """对比名称映射：必须覆盖 required_in、名称与 authoritative 一致、无未知键。
 
-    抽成**纯函数**（不 import 任何业务模块、不碰磁盘）是为了可测：
-    测试可以直接喂字典验判据，不必改磁盘源码再重载模块。
-
-    参数说明：
-
-    - ``authoritative``：以哪本账为准（本模块传 ``main.MODE_LABELS``，
-      它是覆盖面最全的一份：10 条路线全在）。
-    - ``copies``：``{副本显示名: {模式: 中文名}}``。只比对**该副本自己登记了**
-      的路线，不要求它登记全部 —— 覆盖范围由 ``required_in`` 单独管。
-    - ``required_in``：``{副本显示名: 该副本必须覆盖的模式集合}``。
-      没列进来的副本视为「不需要覆盖任何特定路线」（有几个算几个）。
-
-    规则三条：
-
-    1. **该覆盖的必须覆盖**：``required_in[副本]`` 里的模式，副本里不能缺
-       （survivor 漏在 navigation 里就是这条抓的）；
-    2. **值必须与 authoritative 相同**：同一路线在不同界面显示两个名字，
-       用户会以为选择没生效；
-    3. **不能出现不存在的路线名**：副本里写了 ``MODE_SPECS`` 里没有的键
-       ⇒ 那条路线的名字根本没人会读到，是改漏后的残留。
+    纯函数不依赖业务导入或文件系统，供加载期自查与回归复用。
     """
     errors: list[str] = []
 
@@ -133,18 +66,9 @@ def label_consistency_errors(
 
 
 def default_cycles_consistency_errors(*, main_defaults: dict[str, int]) -> list[str]:
-    """校验「``main.py`` 里**没有**写死的固定次数」；返回错误文案（空 = 干净）。
+    """禁止 main.py 硬编码路线默认次数，即使与 ModeSpec 当前值相同。
 
-    ⚠️ 2026-09-27 起，固定次数只由 ``modes.MODE_SPECS`` 定义一次，
-    ``main.py`` / ``desktop/catalog.py`` 全部从它读。
-    所以本判据**不再是「多处比对」**（没有副本了），而是**防回潮**：
-    源码里不该再出现 ``if <mode> == "...": ... = <次数>`` 这种硬编码 ——
-    一旦出现，说明有人从旧代码/旧注释里抄回来了，那就会与 ``MODE_SPECS`` 各说各话。
-
-    **写死就报错，哪怕值与 spec 恰好相同** —— 那是一份会漂移的副本，
-    留着它等于把刚拆掉的坑重新挖开。要固定次数请改 ``ModeSpec.default_cycles``。
-
-    读源码而不是读运行时值，是因为要抓的正是「源码里写死了什么」。
+    只检查源码中的固定次数赋值，返回不一致原因。
     """
     errors: list[str] = []
     for mode in sorted(main_defaults):
@@ -305,26 +229,9 @@ def _parsed_source(path: Path) -> Optional[ast.Module]:
 
 
 def _fixed_cycles_from_source(path: Path, subject: tuple[str, ...]) -> dict[str, int]:
-    """从一份 py 源码里刮出「写死的固定次数」→ {模式: 次数}。
+    """通过 AST 提取按模式分支赋予 max_cycles 或 cycles 的整数常量。
 
-    要抓的就是这种（2026-09-27 批次 2 之前 ``main.py`` 里真实存在过、
-    后来改成从 ``MODE_SPECS`` 读了）：
-
-    ```python
-    # main.py
-    if args.mode == "world_boss" and args.max_cycles is None:
-        args.max_cycles = 2
-    if args.mode in ("knights_donation", "labyrinth_stone") and args.max_cycles is None:
-        args.max_cycles = 1
-    ```
-
-    ⚠️ **只认赋给 ``max_cycles`` / ``cycles`` 的整数常量**（见
-    ``_assigned_int_constant``）—— 否则 ``if args.mode == "story": retries = 3``
-    会被误报成「写死了 story 跑 3 次」。
-
-    ⚠️ 刮不到就返回空字典（``OSError`` / ``SyntaxError`` 也吞）：这里要的是
-    「源码里写死了什么」，程序**正常状态下就该是空的**。解析失败不该升级成
-    「程序起不来」—— 真出了问题，``main`` 自己的行为会先露馅。
+    不把其他整数赋值（例如 retries）算成轮次；无法解析时返回空映射。
     """
     tree = _parsed_source(path)
     if tree is None:

@@ -137,7 +137,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual(ExpeditionState.HOME, machine.state)
 
     def test_pc_live_home_frame_opens_my_wanted_posters(self):
-        """2026-12-04 PC 现场帧：赛季菜单曾报缺少 expedition_entry，必须继续开传单。"""
+        """PC 赛季菜单正例须识别远征入口并继续打开传单。"""
         machine = real_machine()
         screen = recorded_screen("home_pc_live_20261204")
 
@@ -215,11 +215,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertIsNotNone(machine._locate(screen, "campfire_idle"))
 
     def test_phase_one_live_frame_confirms_without_switching_phase(self):
-        """2026-12-05 21:13:59 PC 实帧：只有阶段一解锁并已选中。
-
-        旧实现固定去点第三阶段（该帧第三阶段证据仅 0.1881 / 0.88）⇒ 点不动、等超时。
-        现在应识别「阶段:1 + 选中槽 + 确认按钮」直接确认，不再发选择第三阶段的动作。
-        """
+        """仅阶段一解锁且已选中时，须凭阶段文字、选中槽和确认按钮直接确认；第三阶段样本分数 0.1881（门槛 0.88），不发选第三阶段动作。"""
         machine = real_machine(ExpeditionState.DIFFICULTY)
         frame = recorded_screen("difficulty_pc_live_20261205_phase1")
 
@@ -411,12 +407,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual(ExpeditionState.HOME, machine.state)
 
     def test_prepare_battle_may_land_directly_on_the_battle_page(self):
-        """2026-09-18：点完「准备战斗」游戏**可能直接进战斗**（队伍已保存时跳过队伍选择）。
-
-        四张失败收尾帧（09-17 23:39 / 09-18 19:42、20:00、20:16）全是局内，
-        且 `battle_scene_visible=True` 在四帧上都成立 —— 判据认得出战斗页，
-        是转场契约只写了「队伍选择」，于是白等 45 秒后抛错退出（退出码 1）。
-        """
+        """准备战斗可直接进入战斗（已保存队伍时）；四张真实局内帧均满足 battle_scene_visible，须作为合法转场目标。"""
         machine = real_machine(ExpeditionState.READY)
         action = machine.next_action(recorded_screen("ready"))
 
@@ -512,24 +503,12 @@ class ExpeditionStateMachineTests(unittest.TestCase):
             ROOT / "games" / "epic7" / "templates" / "expedition"
         )
 
-        # ⚠️ 2026-10-04 前这里断言 `empty_posters is None` —— 那是把**缺陷**当预期
-        # 写进了测试：模板文件不存在，收工判据静默失效，实机空等超时 6 次
-        # （2026-09-19~10-03）。现已补模板并改为必需，这里断言它**存在**。
-        #
-        # ⚠️ 同日稍后：唯一还在「可选」名单里的战败确认也整个删掉了 —— 远征没有
-        # 「输」这回事（打完伤害直接进结算，只有一种结局），不存在需要单独认的页面。
-        # 现在本路线**一张模板都不许缺席**，`_OPTIONAL_TEMPLATES` 已清空。
+        # 空传单与其他必要模板均须装配；当前远征无可选模板。
         self.assertIsNotNone(templates.empty_posters)
         self.assertEqual(frozenset(), ExpeditionStateMachine._OPTIONAL_TEMPLATES)
 
     def test_empty_posters_matches_the_live_empty_list_and_nothing_else(self):
-        """「未持有通缉传单」判据：现场帧命中，其余全部夹具零误报。
-
-        正样本 `empty_posters_live.png` 取自 2026-10-03 那次超时诊断图
-        （`20261003_193135_215503_no_transition_open-my-posters`）—— 那次正是这个
-        判据失灵导致的空等。模板从它裁出，但**分离度由负样本那一半证明**：
-        有传单的 `posters.png` 必须不命中，否则模板根本没在区分两种状态。
-        """
+        """空传单正例 empty_posters_live.png（来源诊断帧 20261003_193135_215503_no_transition_open-my-posters）；持有传单的 posters.png 与其余反例不得命中。"""
         templates = build_expedition_templates(
             ROOT / "games" / "epic7" / "templates" / "expedition"
         )
@@ -668,17 +647,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual(ExpeditionState.OUTCOME, machine.state)
 
     def test_battle_page_never_enables_auto_battle_by_itself(self):
-        """局内「开自动战斗」只由战斗监督做，状态机不再自己发这个动作。
-
-        2026-11-29 07:51 事故：走完新增的「战斗开始确认」进战斗后，状态机自己发出
-        `enable-auto-battle`，确认条件要求「自动关闭图标消失 **且** `battle_anchor`
-        命中」——那张模板带着白闪背景，正常战斗帧只有 0.5080（阈值 0.88），
-        于是 45 秒绝对超时、以「未稳定进入战斗中」收尾并 ESC 弃战。
-
-        现在这一格必须**什么动作都不发**（`None`），由主循环把这一局交给战斗监督
-        （`_SETTLED_BATTLE_STATE`）。两帧都给：手动布局帧（自动关着）和事故帧
-        （自动已经开着、画面深色）。
-        """
+        """手动布局与自动布局的局内帧均移交战斗监督，不由状态机重复发开自动动作；白闪背景 battle_anchor 在正常战斗帧得分 0.5080（门槛 0.88），不可作为唯一验收依据。"""
         machine = real_machine(ExpeditionState.BATTLE)
 
         for name in ("battle_manual_waiting_live", "battle"):
@@ -705,11 +674,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
 
 class OptionalTemplateGuardTests(unittest.TestCase):
-    """把「静默降级」钉死在代码门槛上（2026-10-04）。
-
-    `empty_posters` 的教训：模板文件不存在 ⇒ `_locate()` 静默返回 None ⇒
-    「模板没了」伪装成「画面上没这个控件」⇒ 收工判据失灵、空等超时 6 次。
-    """
+    """必要模板缺失必须明确失败，不能将资源缺失解释为画面未命中。"""
 
     def test_locator_refuses_a_missing_template_that_is_not_whitelisted(self):
         """未登记为可选的模板若为 None，`_locate` 必须**报错点名**，不许静默。
@@ -726,11 +691,7 @@ class OptionalTemplateGuardTests(unittest.TestCase):
             machine._locate(np.zeros(SIZE, dtype=np.uint8), "empty_posters")
 
     def test_every_template_is_now_required(self):
-        """白名单已清空 ⇒ **任何**模板缺席都必须报错点名，没有例外。
-
-        背景：原先唯一在册的战败确认已删除（远征没有「输」这回事）。这条测试钉住
-        「不能悄悄再往白名单里塞东西」—— 谁想加，必须先想清楚为什么这里允许少一张图。
-        """
+        """远征当前没有可选模板；任何必要模板缺失须报告名称并失败关闭。"""
         templates = build_expedition_templates(
             ROOT / "games" / "epic7" / "templates" / "expedition"
         )

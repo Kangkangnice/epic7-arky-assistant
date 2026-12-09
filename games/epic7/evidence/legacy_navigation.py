@@ -103,6 +103,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "arena_rank_reward_title": VisualKind.TEXT,
         "arena_rank_reward_close": VisualKind.TEXT,
         "lobby_activity": VisualKind.COMPOSITE,  # Calendar/clock + 活动 across all crops.
+        "lobby_activity_text_white": VisualKind.TEXT,
         "activity_more": VisualKind.STATE,  # Gray text on the unselected row.
         "activity_page_shell": VisualKind.COMPOSITE,  # Art strip or back arrow + 活动 header.
         "activity_more_selected": VisualKind.STATE,

@@ -355,17 +355,10 @@ class ExpeditionRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "未稳定进入"):
             runner.run(max_cycles=1)
 
-        # ⚠️ 这里原先是 `self.assertEqual([], recoveries)`（「一次恢复都没调」）。
-        # 2026-09-26 起那条通道整段删除 ⇒ 只剩「抛错结束」这一个断言，
-        # 而「有没有退路」由 test_story_runner 与 test_battle_safety_invariants 守。
+        # 战斗承诺后的恢复边界由 test_story_runner 与 test_battle_safety_invariants 验证。
 
     def test_failed_transition_clicks_four_times_then_stops(self):
-        """海报页卡住 ⇒ 点 4 次就**收工**，不换别的办法、更不回大厅重来。
-
-        ⚠️ 这里原本还有一条 ``test_failed_transition_uses_only_one_recovery_for_a_poster``
-        （「同一张海报最多只恢复一次」）。2026-09-26 恢复通道整段删除 ⇒ 那条用例
-        与这条完全等价，已合并进来。
-        """
+        """海报转场卡住时至多四次点击，失败结束而非返回大厅重试。"""
         clock = Clock()
         clicks = []
         machine = ActionMachine(transition=False)

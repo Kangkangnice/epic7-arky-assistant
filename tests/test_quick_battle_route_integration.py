@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
@@ -24,6 +25,7 @@ from auto_game_unified.games.epic7.story import (
     StoryStateMachine,
     build_story_templates,
 )
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +162,93 @@ def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
         assert tuple(getattr(action, "target_states", ())) == target_states
         assert bool(getattr(action, "starts_battle", False)) is starts_battle
         assert machine.state is final_state
+
+
+def test_arena_quick_option_uses_the_quick_button_when_enabled():
+    quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+
+    action = machine.next_action(quick)
+
+    assert action is not None
+    assert action.name == "start-quick-battle"
+    assert action.target_states == (
+        ArenaState.QUICK_WAIT,
+        ArenaState.BATTLE,
+        ArenaState.RESULT,
+    )
+    # 快速战斗点击是真实开战输入，但不打开「战斗开始」确认授权窗口。
+    assert action.starts_battle is False
+    assert 1200 <= action.point[0] <= 1320
+    assert 1000 <= action.point[1] <= 1090
+    assert machine.state is ArenaState.TEAM
+
+
+def test_arena_quick_option_fails_closed_when_quick_button_is_missing():
+    """选项开启但认不出快速按钮：不猜坐标、不静默降级成普通战斗。"""
+    quick = fixture("epic7_arena", "quick_battle_selected_live_20260826").copy()
+    quick[995:1105, 1000:1380] = 0
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(quick)
+
+
+def test_option_on_switches_normal_page_to_quick_battle():
+    """选项优先于队伍页现状：普通页 + 选项开 ⇒ 先点暗闪电切到快速战斗。"""
+    normal = fixture("epic7_arena", "normal_battle_ready_live_20260826")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+
+    action = machine.next_action(normal)
+
+    assert action is not None
+    assert action.name == "switch-to-quick-battle"
+    assert action.target_states == (ArenaState.TEAM, ArenaState.BATTLE)
+    assert action.starts_battle is False
+    assert 1380 <= action.point[0] <= 1480
+    assert 990 <= action.point[1] <= 1080
+    assert machine.state is ArenaState.TEAM
+
+
+def test_option_on_falls_back_to_normal_battle_when_counts_exhausted():
+    """次数用尽（「+」角标）不是错误：自动打普通战斗，不停下来。"""
+    exhausted = fixture("epic7_arena", "quick_exhausted_team_live_20261209")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+
+    action = machine.next_action(exhausted)
+
+    assert action is not None
+    assert action.name == "battle-start"
+    assert action.target_states == (ArenaState.BATTLE,)
+    assert "快速战斗次数已用尽" in action.reason
+    assert "改用普通战斗" in action.reason
+    assert machine.state is ArenaState.TEAM
+
+
+def test_arena_quick_option_does_not_change_supervisor_allowed_action():
+    """监督器代点路径仍只允许切回普通：次数弹窗无法识别时不得在浮层上补点。"""
+    quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+
+    observation = machine.observe_battle(quick, None)
+
+    assert observation.allowed_action is not None
+    assert observation.allowed_action[0] == "switch-to-normal-battle"
 
 
 def test_simulator_routes_use_auto_off_icon_before_player_skill_turn():

@@ -201,16 +201,7 @@ def test_manual_auto_state_clicks_once_and_requires_confirmation():
 
 
 def test_auto_toggle_waits_for_target_confirmation_before_another_click():
-    """点击后未确认自动开启时，MANUAL 复现也不能立刻再拨开关。
-
-    2026-11-26 竞技场第 7 场：12:58:05 点第 1 下，12:58:10 又点第 2 下，
-    两次都还看到自动关闭图标；第 7 场卡在 VS 入场帧 900 秒。
-    2026-11-11 同类现场在来源离开 5 秒后重复点击，随后图标再次出现。
-
-    实跑统计（runtime_logs/_auto_confirm_gaps.txt）：1215 次点击后确认自动开启
-    最长 13 秒，15 秒确认窗口足够覆盖成功路径；旧行为在 3 秒冷却后就重复点击，
-    本用例在旧行为下会点 4 次，必须变红。
-    """
+    """开自动点击后未确认目标时，MANUAL 再现不得立即重复输入。1215 次点击的确认最长 13 秒，15 秒窗口覆盖该样本；3 秒冷却反例会产生 4 次点击。"""
     manual = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, (1693, 93)
     )
@@ -229,11 +220,7 @@ def test_auto_toggle_waits_for_target_confirmation_before_another_click():
 
 
 def test_auto_toggle_does_not_repeat_after_source_leaves_without_target():
-    """来源消失后目标未稳定，中途又看到 MANUAL 也不许重复旧动作。
-
-    2026-11-11 08:00:17 点击后 5 秒重复点击；11-26 12:58:10 同样是来源
-    还在/刚离开时补的第二下。按转场契约，这段只能等目标连续两帧确认。
-    """
+    """来源消失而目标尚未连续两帧稳定时，即使 MANUAL 再现也只等待目标确认，不重发旧动作。"""
     manual = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, (1693, 93)
     )
@@ -274,11 +261,7 @@ def test_manual_auto_state_retries_once_when_first_click_is_swallowed():
 
 
 def test_four_failed_auto_clicks_stop_clicking_but_keep_supervising():
-    """4 次拨不动只是停手，不再把整条路线判失败；画面恢复后这一场仍能打完。
-
-    2026-11-11 模拟器竞技场第 2 轮：卡在 VS 入场演出，图标擦着门槛被判手动，
-    连点 4 次开关没确认就整条路线报错。战斗本身没坏，不该判死刑。
-    """
+    """自动开关点击预算 4 次耗尽只停止追加输入，不直接判整场失败；画面恢复后仍可完成战斗。"""
     manual = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, (900, 80)
     )
@@ -347,11 +330,7 @@ def test_auto_click_log_names_the_evidence_that_triggered_it():
 
 
 def test_repeated_auto_recovery_stops_interfering_with_the_toggle():
-    """自动被反复关掉时，不能整场都在拨开关——拨够次数就停手并说明原因。
-
-    现象（2026-09-18 实跑）：一场战斗里 9 轮「点开→说已开启→又被关掉」，
-    每轮 2 下点击，因为「已开启」会把计数清零，4 次上限永远触发不了。
-    """
+    """开关确认不得清零整场点击预算；反例为 9 轮反复开关、每轮 2 次输入，必须被总预算约束。"""
     manual = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, (900, 80)
     )
@@ -531,11 +510,7 @@ def test_auto_source_disappears_then_enemy_actions_do_not_timeout():
 
 
 def test_prep_disappearing_without_battle_hud_never_claims_battle():
-    """战前页消失 + 画面在动 + 没有 HUD ⇒ 不许写「已进入战斗」。
-
-    2026-11-22 口径：软推断（画面变了就算进战斗）已删掉。主线 531 次「已进入」里
-    47% 后面还在点跳过，就是因为剧情过场每切一句台词都满足那条推断。
-    """
+    """战前页消失、画面变化而无 HUD 不足以确认进入战斗；剧情过场属于反例。"""
     transition = BattleObservation(
         False,
         False,
@@ -727,13 +702,7 @@ def test_dynamic_battle_still_has_an_absolute_limit():
 
 
 def test_the_battle_lock_is_engaged_while_observing():
-    """战斗中**每一帧**都必须是锁上的 —— 这就是「不许有任何东西打断这一局」。
-
-    ⚠️ 2026-09-26 之前这里叫 ``test_recovery_request_is_blocked_during_observation``：
-    那时锁的作用是「挡住回大厅恢复的回调」。用户拍板「回家就是结束」之后那条通道
-    整段删除（连 ``recover()`` 一起）⇒ 锁成了**唯一**还活着的那一半，
-    这条改成直接盯锁本身：观察期间它必须一直是锁着的。
-    """
+    """战斗观察期间每一帧均须保持恢复锁，禁止无授权打断已承诺战斗。"""
     auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
     result = replace(auto, battle_visible=False, result_visible=True)
     supervisor, gate, base_observe, clicks, logs, diagnostics = make_supervisor(
@@ -753,15 +722,7 @@ def test_the_battle_lock_is_engaged_while_observing():
 
 
 def test_manual_without_a_toggle_point_waits_instead_of_failing_at_once():
-    """★ 2026-10-09 月塔事故：一帧「判成手动又给不出坐标」就 _fail 是错的。
-
-    判据各自都会在真假之间跳：布局靠底座颜色数活人（技能特效会盖住底座），
-    图标是共享模板（背景一换分数就掉进死区）。单帧的结论本来就不可信 ——
-    旧代码却拿它当死刑判决，于是整条路线当场回首页、白打一层。
-
-    这里喂「手动但没坐标」只持续 3 帧，然后判据抖回来（给出坐标并能点开）。
-    期望：**不失败**，且等抖回来之后正常把自动点开。
-    """
+    """手动布局但无自动开关坐标的三帧暂态不得立即判失败；待证据恢复后再按合法坐标启用自动。"""
     manual_no_point = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, None
     )
@@ -805,17 +766,7 @@ def test_manual_without_a_toggle_point_still_fails_after_the_grace_window():
 
 
 class TestNoBusyLoop:
-    """主循环里不许出现绕过 ``sleep`` 的 ``continue``。
-
-    ⚠️ 2026-10-09 我自己踩的：给 ``auto_point is None`` 加「有界等待」时图省事写了
-    ``continue``，而 ``self.sleep(self.config.poll_seconds)`` 在**循环最末尾**
-    ⇒ 那一支会跳过 sleep，变成**每秒成百上千次截图**的忙循环。
-    真机上这比原来的 bug 更糟（截图是最贵的操作），而单测里看不出来 ——
-    假 clock 的 ``sleep`` 是空操作，跑得飞快，测试全绿。
-
-    判据落在**源码结构**上：``BattleSupervisor.run`` 的 ``while True`` 循环体内
-    不得出现 ``continue``。这条不依赖运行时行为，所以拦得住上面那种「测试照绿」的写法。
-    """
+    """BattleSupervisor.run 的 while True 不得以 continue 绕过轮询 sleep；静态结构检查防止假时钟测试漏掉截图忙循环。"""
 
     def test_the_observation_loop_never_continues_past_the_sleep(self):
         import ast

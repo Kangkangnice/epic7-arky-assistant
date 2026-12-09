@@ -1,44 +1,9 @@
-"""社区兑换「确认发出后先等这一笔回执」的离线回归（2026-11-26 实跑重复提交后立）。
+"""社区兑换事务的离线回归。
 
-## 现场
-
-``runtime_logs/epic7_community.log`` 17:03~17:05：
-
-* 17:03:48 第一次 ``confirm_redeem``；
-* 几秒后「兑换成功」弹窗的判据漂移（0.6156 < 阈 0.82）⇒ 判 ``unknown``；
-* 陌生页逃生**按返回** ⇒ 回兑换中心 ⇒ 重新开单 ⇒ 17:04:20 **第二次**
-  ``confirm_redeem``；此后 ``open_item → unknown → stranger_back → exchange_center``
-  一路转圈。
-
-实际业务：商品「行动力*30」已经 ``每日限购 2/2``、余额 930，程序日志却还写着
-「已兑 0/2」。这一次启动按 ``unsafe`` 记，不是 ``completed``。
-
-## 旧代码的两条失败路径（本文件前两条用例就是它们）
-
-1. **确认页一直停在原地会重复点击**：``_on_order_confirm`` 只要还能定位到绿按钮
-   就再给一次 ``confirm_redeem``，而主循环对「来源页仍被确认」的动作会**原样重发**。
-   离线实测（真执行器 + 假窗口、120 帧）：同一点被点 **4 次**（主循环 4 次上限）。
-2. **确认后遇到陌生页 ⇒ 返回 ⇒ 重新开单 ⇒ 再次确认**：离线实测 120 帧内
-   ``confirm_redeem`` 被点 **8 次**、按返回 7 次；把帧放长到 400 帧就是 25 次 ——
-   **没有任何上界**，因为每圈都回 ``EXCHANGE`` 把状态计时重置了。
-
-## 修完以后的规矩（用户 2026-11-26 明确）
-
-确认兑换发出后**先等这一笔的结果**：
-
-* 只有**可信成功回执**（``redeem_done``）才继续后续兑换；
-* 只有**明确失败证据**（订单确认页一进来「确认兑换」就是灰的）才走失败分支；
-* 确认页没动 / 回到商品页 / 陌生页 / 截图超时**都不许**当成兑换失败，
-  也不许按返回、重新开单、再次确认；
-* 等满 ``_RECEIPT_WAIT_SECONDS`` 仍无法确认 ⇒ 记商品与最后可用画面、
-  **停在原地待人工对账**（``PurchaseReceiptUnclear``，与竞技场购票同一套停机语义）。
-
-## 为什么用真执行器 + 假输入
-
-只断言 ``CommunityAction`` 的字段守不住这一条：真正扣费的是主循环发出的那一下点击，
-而它的去处由「主循环的重发机制 + 状态机的决策 + 执行层的拦截」三处共同决定。
-所以这里用**真 ``CommunityRunner`` + 真 ``Runtime`` + 假窗口**，断言的是
-**实际点击/返回序列**，不是动作字段。
+确认只提交一次；未取得可信成功回执及同商品限购计数时禁止再次提交、返回或开新单。
+提交前缺少可用确认键与提交后回执未明分别处理；后者超时保留对账现场。
+使用真实 CommunityRunner 与 Runtime、替代窗口输入，验证实际点击/返回序列，
+而非仅检查动作字段。
 """
 
 from __future__ import annotations
@@ -57,7 +22,7 @@ from auto_game_unified.core.portrait import OrientationError
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
-from auto_game_unified.main import _make_stop_requested
+from auto_game_unified.main import RunResult, _make_stop_requested
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -585,10 +550,10 @@ class StopRequestTests(_RedeemCase):
         self.assertTrue(stop_file.is_file())
 
 
-class DailyBatchStopsTests(_RedeemCase):
-    """每日编排：社区回执未明 ⇒ 停整轮，不启动下一条、不巡检。"""
+class DailyBatchKeepsGoingTests(_RedeemCase):
+    """每日编排：社区回执未明 ⇒ 只停这一条，下一条照常跑。"""
 
-    def test_the_daily_batch_stops_at_community_and_does_not_start_the_next_route(self):
+    def test_the_daily_batch_marks_community_pending_and_still_runs_the_next_route(self):
         class Frozen(_Scene):
             def on_click(self, point: tuple[int, int]) -> None:
                 if point == case.open_point:
@@ -611,9 +576,9 @@ class DailyBatchStopsTests(_RedeemCase):
 
         def run_mode(**kwargs: Any) -> object:
             started.append(kwargs["spec"].name)
-            if kwargs["spec"].name != "community":  # pragma: no cover
-                raise AssertionError("回执未明之后不许再启动下一条路线")
-            return runner.run(max_cycles=1)
+            if kwargs["spec"].name == "community":
+                return runner.run(max_cycles=1)
+            return RunResult(completed_cycles=1)
 
         report = run_daily_tasks(
             selected=["community", "arena"],
@@ -623,18 +588,17 @@ class DailyBatchStopsTests(_RedeemCase):
             inspect=lambda: inspected.append(True),
         )
 
-        self.assertEqual(["community"], started, f"多跑了一条：{started}")
+        self.assertEqual(["community", "arena"], started, f"少跑或多跑了一条：{started}")
         self.assertEqual(
-            ["community"],
+            ["community", "arena"],
             [outcome.mode for outcome in report.outcomes],
-            "回执未明必须停整轮",
         )
         outcome = report.outcomes[0]
         self.assertEqual("awaiting_confirmation", outcome.status)
         self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
         self.assertIn("对账", outcome.detail, outcome.detail)
-        self.assertIn("对账现场", report.aborted_reason, report.aborted_reason)
-        self.assertEqual([], inspected, "收尾巡检会移动现场，必须跳过")
+        self.assertIsNone(report.aborted_reason)
+        self.assertEqual([True], inspected, "其余任务跑完后照常收尾巡检")
         self.assertEqual(
             [self.open_point, self.order_point, self.confirm_point], scene.clicks
         )

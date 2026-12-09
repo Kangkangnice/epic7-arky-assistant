@@ -4,7 +4,11 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.matcher import (
+    Match,
+    load_template,
+    locate_with_fallback,
+)
 from auto_game_unified.games.epic7.evidence.pre_battle import (
     QUICK_BUTTON_THRESHOLD,
     QUICK_SWITCH_THRESHOLD,
@@ -34,6 +38,10 @@ class PreBattleObservation:
     quick_score: float = 0.0
     switch_score: float = 0.0
     switch_point: tuple[int, int] | None = None
+    # 快速战斗宽按钮的点击中心。只有按钮模板过阈才有值；模拟器上主线那版宽按钮
+    # 不达阈（见下方注释），PC 由共享文字兜底定位到同一按钮；未匹配时为 None，
+    # 调用方应退回切换动作。
+    quick_point: tuple[int, int] | None = None
 
 
 def load_quick_battle_templates(template_dir: Path) -> QuickBattleTemplates:
@@ -69,13 +77,25 @@ class QuickBattleDetector:
     def __init__(self, templates: QuickBattleTemplates) -> None:
         self.templates = templates
 
-    def _locate(self, screen: np.ndarray, template: np.ndarray, threshold: float):
-        return find_template(
+    def _locate(
+        self,
+        screen: np.ndarray,
+        name: str,
+        template: np.ndarray,
+        threshold: float,
+        *,
+        text: bool = False,
+    ):
+        # 与路线共用同一套兜底口径：模拟器仍是原样比对；PC 文字类锚点按
+        # AtomEvidence.text_fallback 的方式走低通 + 近原生尺度，阈值不放宽。
+        return locate_with_fallback(
+            name,
             screen,
             template,
             threshold,
             region=self._REGION,
             reference_size=self._REFERENCE_SIZE,
+            text=text,
         )
 
     def observe(
@@ -86,11 +106,14 @@ class QuickBattleDetector:
     ) -> PreBattleObservation:
         quick = self._locate(
             screen,
+            "quick_battle_button",
             self.templates.quick_button,
             self._BUTTON_THRESHOLD,
+            text=True,
         )
         switch = self._locate(
             screen,
+            "quick_battle_switch",
             self.templates.quick_switch,
             self._SWITCH_THRESHOLD,
         )
@@ -105,13 +128,15 @@ class QuickBattleDetector:
                 normal_score=normal_start.score,
             )
         if state is PreBattleEvidenceState.QUICK:
-            # QUICK 现在只由「切换控件」保证（见 classify_pre_battle_evidence），
-            # 按钮模板可能根本没过阈——主线队伍准备页的宽按钮只有 0.7341。
+            # QUICK 只由「切换控件」保证（见 classify_pre_battle_evidence）。
+            # 按钮模板不参与判定：模拟器主线宽按钮只有 0.7341，PC 靠文字兜底
+            # 才认得出（0.9141）；没认出来时 quick_point 为 None，退回切换动作。
             return PreBattleObservation(
                 PreBattleMode.QUICK,
                 quick_score=quick.score if quick is not None else 0.0,
                 switch_score=switch.score if switch is not None else 0.0,
                 switch_point=switch.center if switch is not None else None,
+                quick_point=quick.center if quick is not None else None,
             )
         return PreBattleObservation(PreBattleMode.UNKNOWN)
 

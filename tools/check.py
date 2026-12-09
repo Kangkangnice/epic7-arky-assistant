@@ -1,51 +1,25 @@
-"""项目提交前检查：把「验证门槛」从文档约定变成机器执行。
+"""提交前检查：按暂存区、显式路径或 Git 差异选择测试范围。
 
-门槛（与 docs/RESUME_COVERAGE.md 及项目约定一致，按改动范围决定跑多少）：
-- **维护文档**：运行索引和相关契约测试。
-- **只改某条路线内部**（`games/epic7/<route>.py`、`evidence/<route>.py`）：
-  编译检查 + 该路线的测试（按文件名关键词匹配）。
-- **改了测试或夹具/模板**：跑改动到的测试文件，夹具/模板带上布局检查和已知消费者的回归。
-- **改了共享模块**（`core/**`、`desktop/**`、`runner_base`、`navigation`、`modes`、
-  `battle_controls`、`pre_battle`、`unknown_screen`、`global_popups`、`stamina`、
-  `hero_transition`、`evidence/common`、`main.py`、`games/epic7/daily_tasks.py`）：
-  按**文件 stem** 映射到定向测试（如 `daily_tasks.py` → `test_daily_tasks.py`，
-  `core/matcher.py` → `test_matcher.py`）；映射不到的**只提示、不自动跑全量**，
-  静态检查照常执行。
-- **改了带显式映射的工具、依赖或打包规则**：跑对应回归。
-- **全量是显式选项**：`--full`（CI / 发布前 / 想一次兜底时用）。全量只启动**一次**
-  pytest，目标整个 `tests` 目录（不分片、不多路），功能结论与峰值内存分开判定。
-- **静态检查（2026-09-30 起，每次都跑）**：ruff + mypy，规则与范围见 `auto_game_unified/pyproject.toml`。
-  没装就**大声跳过**（不阻塞提交），装了就必须过 —— CI 一定会装。
+维护文档、路线、共享模块、素材、测试及已登记工具由路径规则映射到定向检查。
+未映射路径提示人工核对消费者，不自动扩大为全量。ruff/mypy 已安装时必须通过；
+缺失时明确提示跳过，CI 负责安装。需要测试却找不到 pytest 解释器时拒绝提交。
 
-用法（在仓库根 `auto_game_unified` 下执行）：
-    python tools/check.py                # 按 git 暂存区（pre-commit 钩子用这个；日常首选）
-    python tools/check.py --files a.py b.py   # 小改动首选：只验改到的文件（约 1~2 分钟）
-    python tools/check.py --vs HEAD      # 按工作区相对 HEAD 的改动（见下方警告）
+全量 --full 只启动一个 pytest 进程覆盖 tests；功能结果与性能验收独立。
+定向多文件按耗时分波，依据当前可用内存决定并行度。
+
+在仓库根执行：
+    python tools/check.py
+    python tools/check.py --files a.py b.py
+    python tools/check.py --vs HEAD
     python tools/check.py --since origin/main
-    python tools/check.py --plan --files a.py b.py  # 只列出测试
-    python tools/check.py --full         # 强制全量
-    python tools/check.py --install-hook # 装上 pre-commit 钩子（每 clone 一次）
+    python tools/check.py --plan --files a.py b.py
+    python tools/check.py --full
+    python tools/check.py --install-hook
 
-⚠️ **小改动别用 `--vs HEAD`**：它取的是「工作区相对 HEAD 的**全部**改动」，上一轮没提交
-的东西也算进去，可能选中多条与本次修改无关的路线。
-日常姿势是「先 `git add` 本次的文件，再不带参数跑」，或直接 `--files`。
-护栏：`tests/test_check_gate.py`。
-
-装上钩子后，每次 `git commit` 都会自动跑本检查；`git commit --no-verify` 可跳过。
-
-⚠️ **同一次提交只跑一遍 —— 提交那一次归钩子（2026-09-29 用户拍板）**：
-提交前**不要再手工跑一遍当「预检」**，那是同一份暂存内容、同一套测试，白等一次全量
-（2026-09-29 实测 10m29s + 11m04s，其中一次纯属重复）。手工跑本脚本只用于
-「开发过程中、还不打算提交」时早看结果；**手工跑完只要又改了文件，那次结论就作废**，
-以钩子的结论为准（钩子看的是提交那一刻的暂存区）。`--no-verify` 默认禁止；
-要省时间就省在别处 —— 把「要动共享模块」的几件事攒成一次提交。
-
-本地定向结果仅代表选中的测试。PR 的独立分层入口见 tools/pr_tests.py。
-
-本机会自动找一个真的装了 pytest 的解释器来跑测试（PATH 上的 `python` 可能没有依赖）。
-可用环境变量 `AUTO_GAME_PYTHON` 覆盖。**找不到就拒绝提交（退出码 1）** ——
-「没装依赖」不能成为治理规矩静默失效的理由；CI 一定装了依赖，别用 `--no-verify` 绕过。
-静态检查（ruff / mypy）仍按原有降级口径：没装就大声跳过，装了就必须过。
+--vs HEAD 包括所有已跟踪工作区改动；多任务并行时优先显式路径或精确暂存。
+提交时以钩子对实际暂存内容的检查为准，不重复执行同一范围；不绕过钩子。
+AUTO_GAME_PYTHON 可指定解释器。PR 独立入口见 tools/pr_tests.py，
+测试范围及性能验收环境见 CONTRIBUTING.md。
 """
 
 from __future__ import annotations
@@ -61,9 +35,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-# ⚠️ 控制台编码兜底（2026-09-30 实测踩到）：本机控制台是 GBK，遇到它编不出的字符
-# （例如 "⇒" "⚠️"）print 会抛 UnicodeEncodeError —— **把整个门禁打死**，而不是少显示一个字。
-# 门禁宁可显示成 "?"，也不能因为一句日志挂掉。只在真的支持 reconfigure 时动它。
+# 控制台无法编码的字符采用替换输出，避免检查因日志编码异常终止。
 try:
     sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
 except Exception:  # pragma: no cover - 老解释器 / 被重定向的 stdout
@@ -146,6 +118,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/hero_catalog.py": HERO_ROSTER_TESTS,
     "games/epic7/hero_match.py": HERO_ROSTER_TESTS,
     "desktop_qt/route_options_dialog.py": (*HERO_ROSTER_TESTS, "route_options", "ui_copy_style"),
+    # 选项声明的文案由任务中心那份「已确认文案」表逐字核对；只按 stem 匹配会漏掉它，
+    # 增删选项时本地门禁全绿而 PR 的全量回归失败。
+    "games/epic7/route_options.py": ("route_options", "task_center"),
     "desktop_qt/floating.py": ("run_progress", "ui_copy_style"),
     "desktop_qt/app.py": ("desktop_catalog", "desktop_session", "desktop_worker", "ui_copy_style"),
     "tools/add_hero.py": ("add_hero", "hero_roster_check"),
@@ -169,6 +144,16 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/evidence/pet_adoption.py": ("pet_adoption", "safety_fail_closed"),
     "games/epic7/evidence/common.py": VISUAL_EVIDENCE_TESTS,
     "core/visual_evidence.py": VISUAL_EVIDENCE_TESTS,
+    # 文字佐证的共享层：``confirm_text_template`` / ``find_exact_text`` /
+    # ``read_text_backed_atom`` 被远征、竞技场、骑士团、圣域、宠物等多条路线消费，
+    # 2026-12-08 起还承载逐行身份判据 ``scan_repeated_by_literal``。
+    # ⚠️ 名字里没有路线关键词，不登记的话改它只会跑 unicode 路径护栏 + 一条警告，
+    # 定向门禁静默失效（实测 ``--plan`` 只挑出 ``test_unicode_path_guard.py``）。
+    "games/epic7/shared_text.py": (
+        "repeated_row_identity", "vision_ocr", "vision_text_mapping",
+        "arena_evidence", "pc_text_transitions", "expedition",
+        "knights_donation", "sanctuary", "pet_adoption",
+    ),
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching"),
@@ -216,27 +201,21 @@ ROUTE_KEYWORDS = {
     # 护栏：`test_project_layout.py::test_every_route_is_known_to_the_local_check_gate`。
     "world_boss": "world_boss",
     "knights_donation": "knights_donation",
-    # 骑士团支援列表的「读数字」判据（前置判据：材料不足就跳过）。它不是路线文件、
-    # 名字里也没有路线关键词 ⇒ 不登记的话改它会让定向判定退回全量。
+    # 骑士团独立读数模块归属同一路线测试。
     "knights_support_digits": "knights_donation",
     "labyrinth_stone": "labyrinth_stone",
     "sanctuary": "sanctuary",
-    # 成就领取（2026-11-08，PC 端首条路线）。主模块 `achievement.py`、
-    # 证据 `evidence/achievement.py`、模板 `templates/achievement/pc/`、
-    # 测试 `test_achievement.py` —— 文件名都带 achievement ⇒ 一条就够。
+    # 成就路线及证据、共享素材和同名测试使用同一关键词。
     "achievement": "achievement",
-    # 主线补星（2026-11-09）。主模块 `story_star.py`、证据 `evidence/story_star.py`、
-    # 测试 `test_story_star.py` —— 文件名都带 story_star ⇒ 一条就够。
+    # 主线补星主模块、证据及同名测试。
     "story_star": "story_star",
-    # 宠物领养（2026-11-15）：主模块、证据、模板、测试文件名都带这个词。
+    # 宠物领养主模块、证据、素材及测试。
     "pet_adoption": "pet_adoption",
-    # 企鹅购买（2026-11-15）：主模块、证据、模板、测试文件名都带这个词。
+    # 企鹅购买主模块、证据、素材及测试。
     "penguin_purchase": "penguin_purchase",
-    # 装备制作（2026-11-17）：主模块、证据、模板、测试文件名都带这个词。
+    # 装备制作主模块、证据、素材及测试。
     "craft_equipment": "craft_equipment",
-    # 社区签到这一组：主模块 + 两个判据模块。`route_of()` 是按**文件名**查表的，
-    # 所以三个都要登记 —— 漏了 `community_pages` 会让「只改了判据模板区」这种
-    # 最小的改动静默退回全量（9 分钟），而且理由看不出来。
+    # 社区主模块及两个独立判据模块均映射到社区测试。
     "community": "community",
     "community_pages": "community",
     "community_numbers": "community",
@@ -265,26 +244,20 @@ NAVIGATION_TEMPLATE_FOLDERS = frozenset({
     "shop_refresh", "tower", "world_boss",
 })
 
-# 测试并行度：**按当下的可用内存自适应**，并有内存预算上限（2026-12-01 重定）。
-#
-# 历史：2026-09-23 定成恒定 1（内存吃紧时多进程会退化：4 片之和 382 秒 -> 502 秒）；
-# 2026-09-30 改成按内存自适应。当时「每路 1.2 GB」是照**整套测试一个进程连着跑**的
-# 峰值 961 MB 定的 —— 那个峰值主要来自界面用例的窗口没释放、越跑越胖。
-# 2026-12-01 修掉那处泄漏后重测：单进程 120~250 MB，两路并发 399 MB，三路 511 MB。
-#
-# ⇒ 按「峰值 400 MB」这条线定档：默认最多两路；要更快只能显式放开（会打印提示）。
+# 定向测试根据可用内存选择并行度。标定单进程120~250MiB、两路399MiB、三路511MiB。
+# 默认最多两路；显式提高路数仍受硬上限及目标数限制。
 PARALLEL_MAX_WORKERS = 4
 #: 默认档位上限：两路实测 399 MB，正好卡在 400 MB 预算内。
 PARALLEL_DEFAULT_MAX = 2
-#: 一个 pytest 进程的峰值内存（2026-12-01 实测 120~250 MB），取上沿再留余量。
+#: 每路内存估算0.35GiB，覆盖标定单进程峰值120~250MiB并留余量。
 PARALLEL_PER_WORKER_GB = 0.35
 #: 留给系统与其它程序；低于这个余量就宁可单进程。
 PARALLEL_RESERVE_GB = 0.45
-#: 单个 pytest 进程的峰值内存目标（MB）。2026-12-01 定的验收线：单进程不超过 400 MB。
+#: Windows 本机全量验收：实际 pytest 进程工作集峰值上限400MiB。
 PEAK_MEMORY_LIMIT_MB = 400
-#: 峰值越过这条线判本次失败：说明有东西在进程里累积没释放（历史 961 MB 那次就是窗口没销毁）。
+#: 非上述全量测量路径的进程树历史工作集峰值之和上限500MiB。
 PEAK_MEMORY_FAIL_MB = 500
-#: 跑到一半可用内存跌破这个数就中止剩余波次，别把模拟器/编辑器换页拖死（2026-11-25 教训）。
+#: 可用内存低于此值时中止剩余波次。
 MACHINE_FREE_FLOOR_GB = 0.5
 
 # 每文件耗时的实测快照 —— 分片按「秒」装箱，不再按文件字节。
@@ -557,16 +530,7 @@ def _has_module(executable: list[str], module: str) -> bool:
 
 
 def run_static_checks() -> int:
-    """ruff + mypy（规则与范围见 pyproject.toml）。
-
-    放在**编译之后、测试之前**：这两件工具几秒钟就能跑完，让「未使用 import /
-    未定义名字 / 类型与标注冲突」这类问题在最早的位置暴露，不必先等十分钟的全量测试。
-    2026-09-30 上线第一次跑就靠它抓到 ``core/window.py`` 里一个真 bug
-    （``@staticmethod`` 里用 ``self`` ⇒ NameError 被静默吞掉）。
-
-    ⚠️ 工具**没装就大声跳过**、不阻塞提交：钩子的职责是「装了就必须过」，
-    不是「逼所有人装 lint」。CI 一定会装（``requirements-dev.txt``）⇒ 漏网逃不掉。
-    """
+    """编译后、测试前执行 ruff/mypy；已安装必须通过，缺失明确提示。"""
     interpreter = find_python_with_pytest() or [sys.executable]
     planned = [
         ("ruff", [*interpreter, "-m", "ruff", "check", PACKAGE]),
@@ -595,9 +559,15 @@ def run_static_checks() -> int:
     return 0
 
 
+def required_python_version() -> tuple[int, ...]:
+    """读取项目固定解释器版本。"""
+    return tuple(map(int, (PACKAGE_DIR / ".python-version").read_text(encoding="utf-8").strip().split(".")))
+
+
 def _has_pytest(executable: list[str]) -> bool:
+    version = required_python_version()
     probe = subprocess.run(
-        [*executable, "-c", "import pytest"],
+        [*executable, "-c", f"import sys; sys.exit(1) if sys.version_info[:3] != {version!r} else None; import pytest"],
         cwd=WORKSPACE,
         capture_output=True,
         text=True,
@@ -607,25 +577,21 @@ def _has_pytest(executable: list[str]) -> bool:
 
 
 def find_python_with_pytest() -> list[str] | None:
-    """找一个真的装了 pytest 的解释器。
-
-    本机踩过的坑：PATH 上的 `python` 是托管的 3.13（没装依赖），
-    于是一个「装好了的」pre-commit 钩子会安静地退化成只做编译检查 ——
-    看着跑了，其实没验。所以这里主动去找带 pytest 的那个。
-    """
+    """仅选择固定版本且可导入 pytest 的解释器。"""
     candidates: list[list[str]] = []
     override = os.environ.get("AUTO_GAME_PYTHON")
     if override:
         candidates.append([override])
     candidates.append([sys.executable])
     candidates.append(["python"])
-    candidates.append(["py", "-3"])
-    # 常见安装位置兜底（同一台机器上装了多个解释器很常见）
+    major, minor, _ = required_python_version()
+    candidates.append(["py", f"-{major}.{minor}"])
     if os.name == "nt":
-        candidates.append([r"D:\anaconda\python.exe"])
+        for root in (WORKSPACE, PACKAGE_DIR):
+            candidates.append([str(root / ".venv" / "Scripts" / "python.exe")])
         local = os.environ.get("LOCALAPPDATA", "")
         if local:
-            candidates.append([os.path.join(local, "Programs", "Python", "Python311", "python.exe")])
+            candidates.append([os.path.join(local, "Programs", "Python", f"Python{major}{minor}", "python.exe")])
     seen: set[str] = set()
     for candidate in candidates:
         key = " ".join(candidate)
@@ -641,26 +607,10 @@ def find_python_with_pytest() -> list[str] | None:
 
 
 def _pick_fresh_basetemp() -> Path:
-    """挑一个**尚不存在**的临时目录给 pytest 用。
+    """选择未存在的 pytest 临时目录基名，同时检查分片后缀。
 
-    ⚠️ 必须是不存在的名字，**不能**是「先建好再复用」的固定目录。原因（2026-09-23 定位）：
-
-    pytest 对**已存在**的 `--basetemp` 会先删掉再 `mkdir(exist_ok=False)`。
-    本机沙箱把「删除」改道送去回收站，而 pytest 那次删除用的是 Windows 长路径写法，
-    回收站认不了 ⇒ 删除被 fail-closed 拒掉 ⇒ 目录还在 ⇒ 重建抛 `FileExistsError`
-    ⇒ **接下来凡是用 `tmp_path` 的用例全部 `ERROR at setup`**（不是 `FAILED`，
-    连用例体都没进去），看上去像大面积回归。之前那条「pytest 跑完会清空 basetemp，
-    所以下次进来本来就是空的」的推断是**错的** —— 目录只要存在就会先删，跟空不空无关。
-
-    给一个不存在的名字，pytest 只 `mkdir`、**完全不碰删除**，链条从源头断开。
-
-    ⚠️ 代价：**每跑一次留一个目录（实测 54 个文件 / 2.83 MB）**。
-    这里**故意不自动清** —— 清理正是本机最脆弱的动作（删除被重定向到回收站、
-    还受「单轮删除条数」限制）。
-    **清理策略：只留最新一次，更早的可以整个目录删掉**（跑完之后删是安全的；
-    **别在跑测试之前删**，也别改回固定名，否则又会踩上面那条链）。
-    实测清理命令（用原生删除，避免又走回收站）：
-        CODEBUDDY_SAFE_DELETE_ENABLED=0 python -c "import shutil;shutil.rmtree(r'...\\runtime_logs\\_basetemp_0')"
+    pytest 会先清理已存在的 basetemp；新目录避免删除受阻导致 setup 失败。
+    本函数不自动删除以前的测试产物。
     """
     root = PACKAGE_DIR / "runtime_logs"
     root.mkdir(parents=True, exist_ok=True)
@@ -676,22 +626,10 @@ def _pick_fresh_basetemp() -> Path:
 
 
 def _pytest_env() -> dict[str, str]:
-    """给 pytest 子进程准备环境变量。
+    """准备 pytest 子进程环境。
 
-    ⚠️ **只在确实处于 WorkBuddy 沙箱时才动**（靠 `CODEBUDDY_SAFE_DELETE_SANDBOX` 判断），
-    普通开发机、CI 上完全不受影响 —— 那里本来就没有这道拦截。
-
-    为什么要动（2026-09-23 实测，两种后果都踩过）：本机沙箱把「删除文件」改道送去回收站，
-    并给「同一次请求里删太多」设了一条确认线（默认 50）。而测试套件清理自己的临时目录时
-    本来就会删几十个文件，于是：
-
-    ① 删除被拒 ⇒ 目录还在 ⇒ 重建时报「已存在」⇒ 一批 `ERROR at setup`（看着像大面积回归）；
-    ② 越过确认线后**整个套件直接卡住** —— 实测跑了 51 分钟、CPU 只用了 190 秒，
-       开跑 2 分钟之后再没有任何文件写入。**卡住比报错更难查**，所以这条必须一起修。
-
-    关掉范围仅限「跑测试的这个子进程」：测试只删自己 `tmp_path` 里的东西，
-    在普通开发机上本来就是原生删除，这里只是让它恢复成原生行为。
-    这也顺带避免了把几千个临时文件塞进回收站。
+    仅检测到明确 WorkBuddy 沙箱标记时调整该测试子进程的临时文件清理行为，
+    不改变普通开发机、CI、父进程或游戏运行进程的环境。
     """
     env = dict(os.environ)
     if env.get("CODEBUDDY_SAFE_DELETE_SANDBOX") == "1":
@@ -789,15 +727,10 @@ def _pack_by_time(estimates: dict[str, float]) -> list[list[str]]:
 
 
 def _plan_waves(targets: list[str], workers: int) -> list[list[list[str]]]:
-    """把测试按耗时装箱，再排成若干「波」；每波内最多 ``workers`` 个进程同时跑。
+    """按耗时装箱并组织波次，每波最多 workers 个新进程。
 
-    为什么是「波」而不是「把整套切成 workers 片各跑到底」（2026-12-01 实测）：
-    一个 pytest 进程连着跑上百个文件会**越跑越胖** —— 实测跑到一半 753 MB，
-    而每波换一个新进程时单进程峰值只有 120~250 MB。想守住内存峰值，就得让进程
-    别活太久；代价是每波重开一次 pytest（约 1.7 秒），这笔钱换内存是划算的。
-
-    波的配法是「厚薄相近的凑一波」：一波里两个进程同时开工、也差不多同时收工，
-    浪费的时间最少（总时长由每一波最慢那个决定）。
+    相近耗时的包同波运行以缩短尾部等待；新进程限制长时间运行的内存累积。
+    标定单个短进程峰值120~250MiB、长进程可达753MiB，启动约1.7秒。
     """
 
     estimates = _estimate_seconds(targets)
@@ -888,19 +821,10 @@ def _run_parallel(
     env: dict[str, str],
     workers: int,
 ) -> int:
-    """按波次跑：每波最多 ``workers`` 个新起的 pytest 进程，跑完这一波再开下一波。
+    """分波启动独立 pytest 进程，每波结束后再开下一波。
 
-    ⚠️ **为什么不用 pytest-xdist**（2026-09-23 实测，别再试回去）：
-    `-n 4` 无论配 `--dist load` 还是 `--dist loadfile`，都会出现用例失败
-    （日志里的 `F`）并**卡死**，最后停在
-    `PluggyTeardownRaisedWarning: Hook: pytest_sessionfinish, OSError: cannot send (already closed?)`
-    ——worker 断连，主进程一直等。同一批测试**手工按文件切 4 片却三次全绿**，
-    所以走「自己分片 + 多进程」这条路，顺带也不引入新依赖。
-
-    ⚠️ **为什么每波要换新进程**（2026-12-01 实测）：让一个 pytest 进程连着跑上百个
-    文件，内存会一路涨到 753 MB（Qt 控件、解码缓存、内存碎片都在累积），
-    而每波新起进程时单进程峰值只有 120~250 MB。守住内存峰值只能靠「让进程活短一点」，
-    代价是每波多一次启动（约 1.7 秒）。
+    当前不依赖 pytest-xdist；分文件、进程寿命、输出及内存采样均由本工具管理。
+    分波仅适用于定向测试；全量单进程见 run_tests。
     """
 
     waves = _plan_waves(targets, workers)
@@ -910,9 +834,7 @@ def _run_parallel(
         flush=True,
     )
 
-    # ⚠️ 每个进程的输出**必须写文件，不能走管道**（2026-09-23 实测）：
-    # 用 `stdout=PIPE` 时子进程会在管道写满后阻塞，而主进程还在等它结束，
-    # 于是整套卡死 —— 症状是「进程都在、CPU 几乎不动」（10 分钟只烧 300 秒 CPU）。
+    # 每个进程输出写入文件，避免未读取的 stdout 管道写满后阻塞。
     xml_paths: list[Path] = []
     all_codes: list[int] = []
     all_outputs: list[str] = []
@@ -971,16 +893,8 @@ def _run_parallel(
 
 
 def _wait_with_memory_watch(processes: list[subprocess.Popen]) -> int:
-    """等这批进程跑完，采**整棵进程树**的峰值工作集（MB），返回其中最大的一个。
-
-    ⚠️ 为什么必须连子进程一起采：`Popen` 拿到的 pid 并不一定是真正跑 pytest 的那个。
-    2026-12-01 实测，只盯这个 pid 会读到 9 MB 的假数（真的那个已经 250 MB 以上），
-    于是「峰值有没有超 400 MB」这个问题会被一个 9 MB 糊弄过去。
-
-    ⚠️ 为什么必须边跑边采、不能等结束再问：进程一退出，工作集就归零了。
-
-    读不到 psutil、或者进程刚好在这一瞬间退出，都只是「这次没采到」，
-    **绝不能让门禁因此失败**；返回 0 表示没采到。
+    """运行时采样各进程树的历史工作集峰值之和，返回观测最大值（MiB）。
+    仅采父进程可能遗漏实际 pytest；采样不可用返回0，不冒充已测峰值。
     """
 
     try:
@@ -1027,13 +941,8 @@ def available_memory_gb() -> float | None:
 
 
 def choose_workers(target_count: int) -> int:
-    """按**这一次**的可用内存决定并行几路测试。
-
-    ⚠️ 为什么不是写死一个数：2026-09-23 实测，内存吃紧时 4 片耗时之和
-    382 秒 → 502 秒（开始换页），比单进程还慢。所以每次都重新看内存，
-    宁可退回单进程，也不要一边换页一边跑。
-
-    `EPIC7_CHECK_WORKERS` 可以强制指定路数（调试用；照样受上限与目标数约束）。
+    """按当前可用内存选择定向并行度；未知时单进程。
+    EPIC7_CHECK_WORKERS 显式指定时仍限制在硬上限与目标数内。
     """
     override = os.environ.get("EPIC7_CHECK_WORKERS")
     if override:
@@ -1105,19 +1014,10 @@ def _check_full_run_metrics(report: Path, wall_seconds: float) -> int:
 
 
 def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False) -> int:
-    """跑 pytest，并按「结果行」而不是单看退出码判定成败。
-
-    本机有个已知干扰：pytest 结束时清理临时目录会撞上 safe-delete 守卫，
-    以致 `SystemExit: 1` —— 退出码非 0 但测试其实是全绿的。
-    钩子里误拦提交比漏测更烦人，所以这里以结果行为准，并把判断依据打印出来。
-
-    ``full=True`` 是**全量的唯一形态**（2026-12-02 用户口径）：只启动一次 pytest，
-    目标就是整个 ``auto_game_unified/tests`` 目录。此前全量被按文件装箱拆成十几波
-    串行重启，每波都要重新导入模块（实测 19 次启动 / 1715 秒），单进程一次跑完才是
-    用户要的「一个持续的测试进程」。
-    定向的多个文件仍按文件分片并行（见 `_run_parallel`），那条路不变。
-
-    `--basetemp` 为什么必须是「新名字」，见 `_pick_fresh_basetemp()` 的说明。
+    """执行 pytest，分别判定功能及性能结果。
+    full=True 单进程运行整个 tests；定向多文件按波次调度。
+    功能结论使用 _judge 核对退出码及测试汇总，性能不受退出清理误报口径影响。
+    临时目录使用未存在的基名。
     """
     basetemp = _pick_fresh_basetemp()
     env = _pytest_env()
@@ -1133,9 +1033,7 @@ def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False)
         print(f"[check] 全量：单个 pytest 进程跑 {targets[0]}", flush=True)
     else:
         workers = choose_workers(len(targets))
-        # 多目标一律走分波：**哪怕只有 1 路**。原因是单进程一口气跑完全量，
-        # 实测峰值会从 250 MB 一路涨到 1149 MB（2026-12-01 18:5x 实测，3924 条）。
-        # 「1 路」指的是同时只有一个进程，不是从头到尾只用一个进程。
+        # 定向多目标分波，即使并行度为1也限制单进程寿命。
         if len(targets) > 1:
             return _run_parallel(targets, interpreter, basetemp, env, workers)
 
@@ -1163,9 +1061,7 @@ def run_tests(targets: list[str], interpreter: list[str], *, full: bool = False)
         if performance:
             print(f"[check] 进程树历史峰值之和超过 {PEAK_MEMORY_FAIL_MB} MiB", flush=True)
     _record_timings([basetemp / "junit.xml"])
-    # ⚠️ 功能结论与性能结论分开算（2026-12-02）。旧实现把「峰值超线」折成退出码 1，
-    # 紧接着又被 `_judge` 的「非零退出码 + N passed = 临时目录清理误报」放了进去 ——
-    # 于是 1159 MB 的那轮全量照样判通过。清理误报该放行，性能超线不该。
+    # 功能和性能独立判定；退出清理误报规则不得放行性能超限。
     functional = _judge([process.returncode], [log.read_text(encoding="utf-8", errors="replace")])
     return functional or performance
 
@@ -1208,6 +1104,11 @@ def main() -> int:
         help="把 core.hooksPath 指向 tools/githooks 后退出（每 clone 执行一次）",
     )
     args = parser.parse_args()
+
+    required = required_python_version()
+    if sys.version_info[:3] != required:
+        print(f"[check] Python 版本不符：需要 {'.'.join(map(str, required))}，当前 {sys.version.split()[0]}；请用固定版本解释器重新执行，Git 钩子可设置 AUTO_GAME_PYTHON。")
+        return 1
 
     if args.plan and (args.install_hook or args.skip_tests):
         parser.error("--plan 不能与 --install-hook 或 --skip-tests 同用")
@@ -1291,7 +1192,7 @@ def main() -> int:
             f"（依据：{reason}）"
         )
         print("[check] 可用 AUTO_GAME_PYTHON 指定解释器，")
-        print("[check] 例如：AUTO_GAME_PYTHON=D:\\anaconda\\python.exe python tools/check.py")
+        print("[check] 指定已安装开发依赖的固定版本解释器后重试。")
         print("[check] 治理规矩不能因为「这台机器没装依赖」就静默失效；CI 一定会装，别绕过。")
         return 1
 

@@ -48,16 +48,9 @@ class BattleConfig:
     no_business_progress_seconds: float = 900
     absolute_seconds: float = 900
     unrecognized_seconds: float = 45
-    # 「认不出，但画面一直在动」的容忍时长；0 = 不启用（保持 45 秒硬判）。
-    #
-    # 2026-11-22：剧情过场（演出在播、无 HUD、无战前按钮、无可点动作）会被
-    # ``unrecognized_seconds`` 当成"卡死"误杀。过场的真实特征不是"某个 UI 长什么样"，
-    # 而是**画面在动但一直认不出**。启用后：
-    #   * 认不出 + 画面在动 ⇒ 不计「识别失败」；
-    #   * 认不出 + 画面不动 ⇒ 照旧 45 秒报 battle_unrecognized；
-    #   * 一直在动也认不出，累计到本时限 ⇒ 报 scene_unrecognized（有界逃生门）；
-    #   * 同时停用 ``entry_absolute_seconds`` 那条收场，避免同一个现场被两套超时争抢。
-    # 只给主线配（其余路线保持 0 = 改动前行为）。
+    # 未识别但画面持续变化时的有界容忍时长；0 表示不启用。
+    # 静止未识别仍受 unrecognized_seconds 约束；启用后持续运动也受本时限限制，
+    # 不与 entry_absolute_seconds 重复争抢结论。不能仅凭画面变化认定进入战斗。
     unrecognized_motion_grace_seconds: float = 0.0
     black_seconds: float = 45
     allowed_action_retry_seconds: float = 3
@@ -65,7 +58,7 @@ class BattleConfig:
     # 由监督器代点的开战动作名（狗粮 ``start_battle``、主线 ``start_mission``）。
     # None = 这条路线的 allowed_action 里没有开战输入。只比较**实际点击的动作名**：
     # 快速页的 ``switch-to-normal-battle`` 虽由监督器点，却不是开战；按路线级布尔
-    # 一刀切会把切换后的残留确认框点掉，等于替用户白打一场（2026-11-30 复验）。
+    # 一刀切可能把切换后的残留确认框误当成开战授权。
     # 只有真的点下这个名字的那一刻才创建开战授权。
     battle_start_action_name: str | None = None
     heartbeat_seconds: float = 30
@@ -136,13 +129,8 @@ class BattleSupervisor:
         self.sleep = sleep
 
     def _fail(self, label: str, message: str, screen: np.ndarray) -> NoReturn:
-        """记日志 + 存诊断，然后**一定抛**。
-
-        ⚠️ 返回类型必须是 ``NoReturn``、不能写 ``None``：调用点后面紧接着就用「到这里
-        已经确认非 None」的值（例如 ``observation.auto_point``：上面刚判过
-        ``is None -> _fail(...)``，下面直接拿它去点击）。写成 ``None`` 的话类型检查器
-        不知道这里会终止，会把那次点击标成「可能传入 None」—— 而那正是会崩的写法。
-        ``mypy`` 在 2026-09-30 上线时就是这么把这条链揪出来的。
+        """记录诊断并抛出异常；NoReturn 表明调用点在此终止，
+        供类型检查器确认后续代码的非空条件。
         """
         path = (
             self.runtime.save_diagnostic(label, screen)
@@ -238,12 +226,7 @@ class BattleSupervisor:
                     None if business_pending else observation.allowed_action
                 )
 
-                # 只认硬判据：战斗 HUD 真的出现才算进入战斗。
-                # 2026-11-22 删掉原先那条「画面变了 + 没有战前页 + 没有可点动作」
-                # 的软推断 —— 剧情过场每切一句台词都满足它，于是日志里出现大量
-                # 假的「已进入战斗」（主线 531 次里 47% 后面还在点跳过）。
-                # 那个推断对业务判定零贡献，只免掉「战斗进入未能确认」这条超时，
-                # 代价是日志失去排查价值。
+                # 只有战斗 HUD 可确认进入战斗；剧情切帧或缺少战前控件不构成证据。
                 entered = observation.battle_visible
                 if (
                     battle_stable.update("battle" if entered else "other")
@@ -393,29 +376,9 @@ class BattleSupervisor:
                     stable_auto
                     and observation.auto_state is AutoBattleState.MANUAL
                 ):
-                    # ---- 「判成手动、但给不出开关坐标」不是故障，是判据抖动 ----
-                    #
-                    # ⚠️ 2026-10-09 月塔实跑事故：这一支原来**一帧就 _fail**，
-                    # 于是整条路线当场安全停止、放弃本层回首页。复盘三帧分数：
-                    #
-                    #   13:59:13 「自动战斗已开启」   ← 布局判据说 auto_controls
-                    #   13:59:29 「开启自动战斗 1/4」 ← 同一场战斗，布局又判 manual
-                    #   13:59:43 auto_point is None  ← 图标那一下没过阈，坐标没了
-                    #
-                    # 两个判据**各自**都会在真假之间跳，本来就不该由**单帧**定生死：
-                    #   * 布局判据（`observe_battle_controls`）靠底座颜色数活人，
-                    #     月塔这种底座偏暗的画面会在 auto/manual 之间来回；
-                    #     实测该帧四格底座 blue 只有 0.021~0.118，
-                    #     而手动三钮的边框白占比 0.716/0.165/0.618 又凑出了 3 个圆。
-                    #   * 图标判据（共享 `story/auto_off.png`）背景是**亮灰底**，
-                    #     叠在月塔深色书架背景上只剩 0.7704（阈值 0.80）——
-                    #     同一帧换用背景更贴的 `auto_off.png` 是 0.9114。
-                    #
-                    # ⇒ 处理：**只在坐标确实拿得到时才动手**；拿不到就**有界等待**，
-                    # 让判据自己抖回来（下一帧布局认回 auto、或图标过阈给出坐标）。
-                    # 等满 `auto_point_grace_seconds` 仍拿不到，才认为真的没救了。
-                    # ⚠️ 为什么不是「干等更久」：这是**有界**窗口，与无进展看门狗
-                    # 各自独立计时，赌的是「判据抖回来」而不是「游戏自己想通」。
+                    # 布局判据与开关定位可能独立波动；手动状态没有可信坐标时不点击。
+                    # 月塔暗色底座及背景会影响匹配，须在 auto_point_grace_seconds 内等待
+                    # 可定位的开关或自动状态；超时才失败，与无进展超时独立计时。
                     if observation.auto_point is None:
                         if auto_point_missing_since is None:
                             auto_point_missing_since = current
@@ -527,9 +490,7 @@ class BattleSupervisor:
                         ):
                             # 4 次拨不动：与「自动战斗反复被关闭」同一口径 —— 停手、
                             # 不再拨，继续监督本场战斗，由无进展 / 绝对超时看门狗兜底。
-                            # 2026-11-11 模拟器竞技场第 2 轮卡在 VS 入场演出帧：
-                            # 战斗本身没坏，判据只是擦着门槛读成手动，不该当场判整条
-                            # 路线失败。判据、阈值、业务规则都不动，也不冒充「自动已开」。
+                            # 开关未确认不等于战斗失败，也不能冒充自动已开启。
                             auto_interference_stopped = True
                             auto_interference_logged = True
                             if not auto_clicks_exhausted_logged:

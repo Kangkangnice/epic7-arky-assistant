@@ -14,12 +14,16 @@ from unittest.mock import patch
 import numpy as np
 
 from auto_game_unified.core.emulator_adb import (
-    GAME_PACKAGE,
+    CN_GAME_PACKAGES,
+    GAME_PACKAGES,
+    REGION_CN,
+    REGION_OVERSEAS,
     AdbDeviceSpec,
     AdbEmulatorClient,
     EmulatorNotFound,
     discover_game_device,
     find_adb,
+    region_for_package,
 )
 from auto_game_unified.core.window import Epic7Window
 
@@ -119,6 +123,31 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
             discover_game_device(Path("adb.exe"), runner=lambda _a, args: _result(b"online\tdevice\n" if args == ["devices"] else b""))
 
+    def test_overseas_package_is_recognized(self):
+        listed = _result(b"List of devices attached\nemulator-5554\tdevice\n")
+
+        def runner(_adb, args, **_kwargs):
+            if args == ["devices"]:
+                return listed
+            return _result(b"4321\n" if "com.stove.epic7.google" in args else b"")
+
+        device = discover_game_device(Path("adb.exe"), runner=runner)
+        self.assertEqual(
+            AdbDeviceSpec(
+                serial="emulator-5554",
+                game_pid=4321,
+                game_package="com.stove.epic7.google",
+            ),
+            device,
+        )
+
+    def test_cn_package_region_label(self):
+        self.assertEqual(REGION_CN, region_for_package(CN_GAME_PACKAGES[0]))
+        self.assertEqual(
+            REGION_OVERSEAS, region_for_package("com.stove.epic7.google")
+        )
+        self.assertIsNone(region_for_package(""))
+
     def test_offline_device_is_repaired_automatically(self):
         steps = [
             (["devices"], _result(b"List of devices attached\nemulator-5554\toffline\n")),
@@ -127,7 +156,7 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             (["kill-server"], _result()),
             (["start-server"], _result(stdout=b"* daemon started successfully\n")),
             (["devices"], _result(b"List of devices attached\nemulator-5554\tdevice\n")),
-            (["-s", "emulator-5554", "shell", "pidof", GAME_PACKAGE], _result(b"2247\n")),
+            (["-s", "emulator-5554", "shell", "pidof", GAME_PACKAGES[0]], _result(b"2247\n")),
         ]
         calls: list[list[str]] = []
 
@@ -138,7 +167,14 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             return result
 
         device = discover_game_device(Path("adb.exe"), runner=runner)
-        self.assertEqual(AdbDeviceSpec(serial="emulator-5554", game_pid=2247), device)
+        self.assertEqual(
+            AdbDeviceSpec(
+                serial="emulator-5554",
+                game_pid=2247,
+                game_package=GAME_PACKAGES[0],
+            ),
+            device,
+        )
         self.assertEqual([], steps)
         self.assertIn(["reconnect", "offline"], calls)
         self.assertIn(["kill-server"], calls)
@@ -197,8 +233,11 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             (["connect", ld], _result(b"connected\n")),
             (["connect", mumu], _result(b"connected\n")),
             (["devices"], _result(f"{ld}\tdevice\n{mumu}\tdevice\n".encode())),
-            (["-s", ld, "shell", "pidof", GAME_PACKAGE], _result()),
-            (["-s", mumu, "shell", "pidof", GAME_PACKAGE], _result(b"1943\n")),
+            *(
+                (["-s", ld, "shell", "pidof", package], _result())
+                for package in GAME_PACKAGES
+            ),
+            (["-s", mumu, "shell", "pidof", GAME_PACKAGES[0]], _result(b"1943\n")),
         ]
 
         def runner(_adb, args):
@@ -207,7 +246,9 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             return response
 
         self.assertEqual(
-            AdbDeviceSpec(serial=mumu, game_pid=1943),
+            AdbDeviceSpec(
+                serial=mumu, game_pid=1943, game_package=GAME_PACKAGES[0]
+            ),
             discover_game_device(Path("adb.exe"), runner=runner),
         )
         self.assertEqual([], steps)
@@ -231,7 +272,9 @@ class AdbEmulatorClientTests(unittest.TestCase):
     """命令构造与失败可见性 —— 全是标准 adb 命令，与品牌无关。"""
 
     def setUp(self):
-        self.device = AdbDeviceSpec(serial="127.0.0.1:7555", game_pid=42)
+        self.device = AdbDeviceSpec(
+            serial="127.0.0.1:7555", game_pid=42, game_package=GAME_PACKAGES[0]
+        )
         self.calls: list[list[str]] = []
 
     def _client(self, runner):
@@ -307,7 +350,9 @@ class UnifiedWindowTests(unittest.TestCase):
     """Epic7Window 就是统一后端：画布、坐标、接口与历史完全一致。"""
 
     def setUp(self):
-        self.device = AdbDeviceSpec(serial="s", game_pid=1)
+        self.device = AdbDeviceSpec(
+            serial="s", game_pid=1, game_package=GAME_PACKAGES[0]
+        )
         self.client = AdbEmulatorClient(
             Path("adb.exe"),
             self.device,

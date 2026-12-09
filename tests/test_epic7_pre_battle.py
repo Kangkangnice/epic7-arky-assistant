@@ -40,6 +40,11 @@ def test_live_quick_page_requires_button_and_white_switch():
     assert observation.switch_point is not None
     assert 1380 <= observation.switch_point[0] <= 1490
     assert 995 <= observation.switch_point[1] <= 1100
+    # 快速战斗宽按钮的落点：实测 1.0000 @ (1257,1045)；点击点取自模板中心，
+    # 不在路线里另写坐标。
+    assert observation.quick_point is not None
+    assert 1200 <= observation.quick_point[0] <= 1320
+    assert 1000 <= observation.quick_point[1] <= 1090
 
 
 def test_live_normal_page_uses_route_start_anchor():
@@ -72,12 +77,17 @@ def test_switch_control_alone_identifies_the_quick_page():
 
     assert observation.mode is mode.QUICK
     assert observation.quick_score == 0.0
+    assert observation.quick_point is None
     assert observation.switch_point is not None
     assert 1380 <= observation.switch_point[0] <= 1490
 
 
-def test_story_wide_quick_button_is_identified_by_its_switch_control():
-    """真实现场（PC 主线队伍准备页）：宽按钮 0.7341 < 0.88，切换控件 0.9883。"""
+def test_story_wide_quick_button_is_located_by_the_shared_text_fallback():
+    """真实现场（PC 主线队伍准备页）：宽按钮原样 0.7341，低通兜底 0.9141。
+
+    兜底只在 PC 生效，且只是把按钮认出来；QUICK 仍只由切换控件授权 ——
+    同一帧抹掉切换控件后，按钮匹配不作数，必须判成 UNKNOWN。
+    """
     mode, detector_type, load_templates = detector_api()
     detector = detector_type(load_templates(TEMPLATES))
     path = (
@@ -92,11 +102,18 @@ def test_story_wide_quick_button_is_identified_by_its_switch_control():
     observation = detector.observe(screen, normal_start=None)
 
     assert observation.mode is mode.QUICK
-    assert observation.quick_score < 0.88
+    assert observation.quick_score >= 0.88
+    assert observation.quick_point is not None
+    assert 1600 <= observation.quick_point[0] <= 1780
+    assert 1000 <= observation.quick_point[1] <= 1090
     assert observation.switch_score > 0.95
     assert observation.switch_point is not None
     assert 1800 <= observation.switch_point[0] <= 1930
     assert 995 <= observation.switch_point[1] <= 1100
+
+    without_switch = screen.copy()
+    without_switch[995:1105, 1800:1935] = 0
+    assert detector.observe(without_switch, normal_start=None).mode is mode.UNKNOWN
 
 
 def test_quick_source_is_unknown_when_switch_anchor_is_removed():

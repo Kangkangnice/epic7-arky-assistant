@@ -1,6 +1,6 @@
 """模拟器窗口：通过标准 ADB 发现、抓图和输入，不按模拟器品牌分叉。
 
-实际使用要求 ADB 可发现、唯一运行中的国服游戏实例及符合路线的画面与输入口径；
+实际使用要求 ADB 可发现、唯一运行中的游戏实例及符合路线的画面与输入口径；
 兼容和放行范围以 docs/STATUS.md 与用户手册为准。
 对上层提供 capture / click / swipe / wake / back / activate / process_id /
 ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982x1132 基准画布，
@@ -105,6 +105,11 @@ class Epic7Window:
     def description(self) -> str:
         return self._client.description()
 
+    @property
+    def game_package(self) -> str:
+        """检测时命中的游戏包名，用来区分国服与外服。"""
+        return self._client.device.game_package
+
     # ── 抓图 ────────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -119,12 +124,8 @@ class Epic7Window:
         return canvas
 
     def capture(self) -> np.ndarray:
-        # ⚠️ ADB 解码出来是 **BGR**（``capture_render`` 的 docstring 写明了），
-        # 而本模块对外的画面契约是 **RGB**：``load_template`` 把模板转成 RGB、
-        # ``Runtime.save_diagnostic`` 按 RGB→BGR 存盘、全库模板也都是同一口径。
-        # 2026-11-22：直接透传 BGR 时，原样匹配整体掉分（橙金「进行任务」0.75 不过 0.80），
-        # 同时诊断图被写反色 —— 看上去像「游戏换了配色」，实际是这里漏了一次转换。
-        # 竖屏通道 ``portrait.py`` 早就转了（BGR2RGB），横屏这条与它对齐。
+        # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
+        # 标定：BGR 透传时进行任务原样分数约 0.75（阈 0.80），诊断图也会反色。
         render = cv2.cvtColor(self._client.capture_render(), cv2.COLOR_BGR2RGB)
         return self._legacy_canvas(render)
 

@@ -9,17 +9,20 @@
 #   ⚠️ 本地能跳，服务端跳不过：CI 会再跑一遍同样的门禁，失败就合不进 main。
 # 手工排查：python tools/check.py --files a.py b.py
 
-if command -v python >/dev/null 2>&1; then
+if [ -n "${AUTO_GAME_PYTHON:-}" ]; then
+    "$AUTO_GAME_PYTHON" tools/check.py
+    exit $?
+elif command -v python >/dev/null 2>&1; then
     PY=python
 elif command -v py >/dev/null 2>&1; then
-    PY="py -3"
+    PY="py -3.13"
 else
     echo "[pre-commit] 找不到 python，检查无法执行 —— 拒绝提交。" >&2
     echo "[pre-commit] 装好 Python 或设置 AUTO_GAME_PYTHON 后重试；别靠 --no-verify 绕过（CI 会拦）。" >&2
     exit 1
 fi
 
-# 用装了 pytest/opencv 的解释器；缺依赖时 check.py 会降级为只做编译检查。
+# check.py 核对固定 Python 版本；需要测试但缺 pytest 时拒绝提交。
 # shellcheck disable=SC2086
 $PY tools/check.py
 exit $?

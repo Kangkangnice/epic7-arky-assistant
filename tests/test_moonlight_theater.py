@@ -264,7 +264,8 @@ class TheaterListTests(unittest.TestCase):
         probe.next_action(frame)
         with self.assertRaises(MoonlightCleared):
             probe.next_action(frame)
-        self.assertIn("本周结束", probe.finish_reason)
+        self.assertIn("本轮巡检结束", probe.finish_reason)
+        self.assertNotIn("都处理完了", probe.finish_reason)
 
     def test_a_new_theater_is_snapshotted_once(self) -> None:
         """遇到没见过的剧场存一张样张，同一张海报只存一次。
@@ -1166,7 +1167,7 @@ def test_runner_walks_a_whole_theater_and_stops_at_the_right_edge():
         "next-theater",
     ]
     assert "cancel-purchase" not in names
-    assert any("本周结束" in message for message in runtime.messages)
+    assert any("本轮巡检结束" in message for message in runtime.messages)
 
 
 def test_runner_never_watches_the_same_episode_twice():

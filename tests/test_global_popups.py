@@ -86,17 +86,12 @@ def _centre_of(screen: np.ndarray) -> tuple[int, int]:
         "network_reconnect.png",
         "network_reconnect_navigation.png",
         "network_disconnected.png",
-        # 2026-10-04 真机：那一帧是「文案乙 + 按钮甲」的交叉搭配，
-        # 老的双锚点判定两组各缺一半 ⇒ 整层弹窗被漏掉，竞技场连点 4 次
-        # 「战斗开始」都没反应 ⇒ 那条任务记 ✗。
+        # 断网提示与按钮的交叉渲染正例。
         "network_disconnected_live_20261004.png",
     ],
 )
 def test_network_retry_points_at_the_screen_centre(fixture_name):
-    """老契约是「文案 + 按钮都在」才出手、并且点的是按钮中心。今天那次事故证明
-    这两种画法会**交叉**出现（历史上只见过甲配甲、乙配乙，第一次出现乙配甲就漏了），
-    所以现在只看文案，Central click 即可。
-    """
+    """断网提示文字命中即可，点击屏幕中央；按钮组合不参与判页。"""
     screen = load_screen(fixture_name)
     templates = load_network_reconnect_templates(TEMPLATES)
 
@@ -130,13 +125,7 @@ def test_account_rank_up_requires_both_anchors():
 
 
 def test_account_level_up_is_dismissed_from_its_arrow():
-    """「账号升等」：正文整行 + 底部「点击关闭」双锚。
-
-    2026-11-22 08:02 主线模拟器实跑：战斗打完弹这一层，盖住战斗画面 ⇒
-    「战斗画面持续无法识别超时」45 秒。它与「账号 Rank 提升」**不是同一个弹窗**
-    （那条是菱形徽章 + RANK UP N 整屏），两张图互不通用。
-    正文里的 161 / 172 每次升级都变，模板一个数字都没进。
-    """
+    """账号升等需正文和关闭双锚；与 Rank 提升通知区分，正文排除可变数字。"""
     screen = np.asarray(
         Image.open(
             FIXTURES / "account_level_up_emulator_live_20261122.png"
@@ -183,7 +172,7 @@ def test_account_level_up_requires_both_anchors():
 
 
 def test_network_retry_only_needs_the_message_anchor():
-    """按钮不再参与判定：**抹掉按钮照样要认出来**（这正是今天漏掉的那一步）。"""
+    """断网判页只需要提示文字，按钮缺失不影响识别。"""
     screen = load_screen()
     templates = load_network_reconnect_templates(TEMPLATES)
     without_message = screen.copy()
@@ -196,11 +185,7 @@ def test_network_retry_only_needs_the_message_anchor():
 
 
 def test_network_retry_catches_the_pairing_that_used_to_slip_through():
-    """今天那张帧四个锚点的实测分数（扫描脚本 runtime_logs/_probe_network_popup.py）：
-
-    message 0.5001（不过阈）/ retry 0.9854 / message_alt 0.9992 / retry_alt 0.4196
-    ⇒ 旧的两两配对两组都不成立。这条把**那张真机帧**钉住，防止再退回去。
-    """
+    """交叉变体回归：message_alt 得分约 0.999，按钮组合不作为判页门槛。"""
     screen = load_screen("network_disconnected_live_20261004.png")
     templates = load_network_reconnect_templates(TEMPLATES)
 
@@ -401,11 +386,7 @@ def test_global_guard_dismisses_friendship_and_friend_request_popups():
 
 
 def test_guard_records_network_popup_so_failure_can_name_the_real_cause():
-    """守卫点断网重试时要记下事实，失败文案才能说「本次已断网」而非只报表象。
-
-    2026-11-21 竞技场实跑：中途连点 5 次 retry-network 没恢复，最终报错却是
-    「连按 2 次 ESC 页面都没有变化」——助手明明知道断过网却没写进报错。
-    """
+    """断网重试点击须记录真实次数，供故障原因说明使用。"""
     popup = load_screen("network_disconnected_live_20261004.png")
     normal = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
@@ -438,18 +419,7 @@ class FakeClock:
         self.value += seconds
 
 
-# ──⚠️⚠️ 竖屏画面必须放行（2026-10-07 修，用户点 2 的真凶）─────────────────
-#
-# 这一层所有判据都是**横屏**控件（基准 1982x1132），定位时按画面尺寸缩放，
-# 并有宽高比守卫（``evidence/sanctuary._scale_region``：横向与纵向缩放比例
-# 相差超过 2% 就抛「画面宽高比与模板基准不一致」）。
-#
-# 社区路线点进「游戏社区」后画面是 1080x1920 ⇒ 横向缩放 0.545、纵向 1.696
-# ⇒ 守卫**必然抛错**，异常从 ``Runtime.capture`` 冒到主循环（它不在主循环的
-# ``try`` 里）⇒ **失败收尾把刚打开的社区关掉**。实跑原文：
-#   14:50:10 执行点击 enter_community
-#   14:50:13 收尾=人还在社区竖屏页面里
-#   运行失败 模式=community 原因=画面宽高比与模板基准不一致
+# 横屏守卫必须放行竖屏社区画面；不同宽高比不得送入横屏模板定位。
 
 
 def _portrait_screen(height: int = 1920, width: int = 1080) -> np.ndarray:
@@ -827,12 +797,7 @@ def test_global_guard_dismisses_knights_weekly_reward_popup():
 
 
 def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
-    """2026-12-04 骑士团捐赠实跑：周结算弹窗盖住每周任务页，45 秒超时。
-
-    这一帧上标题/「点击关闭」原样匹配只有 0.44 / 0.63（阈值 0.80）⇒ 守卫的
-    raw 单遍永远看不见它。只有 PC 文字回退（白底掩码多尺度）能拿到 0.86。
-    锁住回退链，防止守卫再退回「raw 单遍」把实机弹窗漏掉。
-    """
+    """PC 周结算弹窗回归：原样标题/关闭分数 0.44/0.63（阈值 0.80），文字回退可达 0.86。"""
     popup = np.asarray(
         Image.open(
             KNIGHTS_PC_FIXTURES / "weekly_reward_popup_pc_live_20261204.png"
@@ -874,11 +839,7 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
 
 
 def test_worldboss_support_reward_popup_is_recognized_from_both_anchors():
-    """「世界首领辅助队伍奖励」弹窗：标题 + 「点击关闭」双锚点都要命中。
-
-    现场帧是 2026-10-19 08:11 那次「世界首领战 ✗」的诊断图 —— 它盖在**世界首领战
-    主页**上，把右下角「选择队伍」压得认不出来，导航转场一路等到超时。
-    """
+    """世界首领辅助队伍奖励需标题与关闭双锚；覆盖层遮挡底页入口。"""
     popup = _world_boss_screen("worldboss_support_reward_live_20261019.png")
     templates = load_worldboss_support_reward_templates(NAVIGATION_TEMPLATES)
 
@@ -1396,11 +1357,7 @@ def test_global_guard_dismisses_web_network_error():
     assert any("动作=dismiss-web-network-error" in line for line in logs)
 
 
-# ── 第 11 个全局弹窗：竞技场「段位升级奖励」（2026-10-20）────────────────────
-#
-# 它是竞技场「段位提升」的**下一层**：点掉段位提升之后马上弹出来，只在首次升至
-# 某段位时出现一次。2026-10-20 08:02 那次它把底页压暗、竞技场一条判据都认不出它
-# ⇒ 转场一路等到 45 秒上限、整条竞技场记 ✗（当天唯一失败的路线）。
+# 段位升级奖励：首次升至某段位后出现的第二层弹窗。
 
 
 def _global_screen(name: str) -> np.ndarray:
@@ -1415,14 +1372,7 @@ def _hero_screen(name: str) -> np.ndarray:
     return np.asarray(Image.open(HERO_FIXTURES / name).convert("RGB"))
 
 
-# ---- 2026-11-06 17:29 批量：这颗弹窗的 **PC 字形** ----------------------------
-#
-# 这颗全局弹窗 2026-10-20 就接好了（标题 + 点击关闭双锚点 / 守卫 / 装配齐全），
-# 但两张锚点图是模拟器字形。PC 帧上只有 0.6604 / 0.6861（阈 0.88）⇒ 守卫
-# 返回 None、不出手，竞技场点掉「段位提升」后紧跟的第二层没人关，
-# 底页被压暗（list_ready 0.8240 < 0.88）⇒ 转场干等 40 秒报 ✗。
-# 11-03 起每一次升新段位都会复现（诊断帧 11-03/11-04/11-05x2/11-06x2 共 6 组）。
-# 修法只补两张 PC 覆盖图，代码一行不改；模拟器继续读共享图。
+# PC 段位升级奖励文字变体；PC 和模拟器判页口径分别回归。
 PC_NAVIGATION_TEMPLATES = TemplateDir(NAVIGATION_TEMPLATES, "pc")
 
 
@@ -1602,22 +1552,11 @@ def test_guard_dismisses_the_arena_rank_reward_popup():
     assert any("动作=close-arena-rank-reward" in line for line in logs)
 
 
-# ── 第 12 个全局弹窗：竞技场「战斗记录」（2026-10-30）────────────────────────
-#
-# 与上面那层「段位升级奖励」**不是一件事**：那个是打完一局后的流程内弹窗，
-# 这个是**进竞技场时就弹**的防守战报 / 段位变动通知（「根据防御队的战斗结果和
-# 排名变动，段位变更如下。」）。
-#
-# 2026-10-30 18:27 现场：点「进入竞技场」后它盖住对手列表 ⇒ 竞技场一条判据都认不出它
-# ⇒ 导航"只等"到 129 秒报「转场失败」；随后回家又栽在快捷菜单上（另一处），
-# 整轮每日任务**只跑完竞技场一条就中止**，后面 5 条路线一条没跑。
+# 战斗记录是竞技场入口的防守战报及段位变动通知，与战后升级奖励不同。
 
 
 def test_battle_record_popup_is_recognized_from_both_anchors():
-    """标题「战斗记录」+ 底部「点击关闭」，两个锚点都命中才算。
-
-    夹具就是那次失败帧：`20261030_182911_007868_navigation_arena_mode_to_arena_ready_failed.png`。
-    """
+    """战斗记录标题与底部关闭控件双锚均须命中。"""
     popup = _global_screen("battle_record_live_20261030.png")
     templates = load_battle_record_templates(NAVIGATION_TEMPLATES)
 
@@ -1706,12 +1645,7 @@ def test_guard_dismisses_the_battle_record_popup():
     assert any("动作=close-battle-record" in line for line in logs)
 
 
-# ── 第 13 个全局弹窗：骑士团「成长Rank提升」（2026-10-30）────────────────────
-#
-# 骑士团那一族（签到 / 领取支援 / 每周点数奖励）的第 5 个。只在骑士团成长等级提升时出现，
-# 但撞上就必然卡住整条路线：2026-10-30 19:48 世界首领战从快捷菜单点「骑士团」之后，
-# 它盖住骑士团主页 ⇒ 导航只等到 2 分钟上限，报「导航转场 快捷菜单 → knights_home 失败」。
-# 同一层弹窗在 2026-10-08 的骑士团捐赠诊断帧里也出现过，一直没登记。
+# 骑士团成长 Rank 提升通知：覆盖骑士团主页的独立弹窗。
 
 
 def test_knights_growth_rank_popup_is_recognized_from_both_anchors():
@@ -1809,7 +1743,7 @@ def test_guard_dismisses_the_knights_growth_rank_popup():
 
 
 
-# ---- 「轻触后解锁」教学遮罩（2026-11-06 主线 Episode 4 第 11 关） ------------
+# 轻触后解锁教学遮罩。
 
 
 
@@ -1829,18 +1763,13 @@ def test_tutorial_unlock_does_not_fire_on_other_global_popups():
 
 
 
-# ---- 大厅右上角常驻的「跳过教学 ✕」（2026-11-06 22:27 真机，新手账号）--------
+# 新手教学期间常驻的跳过教学控件。
 
 
 
 
 def test_tutorial_skip_button_is_recognised_on_emulator_and_points_at_the_cross():
-    """模拟器的同一块「跳过教学 ✕」：模板按模拟器画面重裁（PC 那张在本帧只有 0.71）。
-
-    2026-11-22 08:23 主线：新号教学期这块常驻右上角，界面被锁在英雄详情 / 准备战斗
-    之类的页面，状态机认不出 ⇒ 45 秒超时。判据只裁「跳过教学」四个字（不含旁边那颗
-    会变的角标数字），✕ 单独一张决定点哪里 —— 用户要求点 ✕，不点文字。
-    """
+    """跳过教学以不含可变角标的文字判页，独立 X 控件决定点击落点。"""
     screen = load_screen("tutorial_skip_emulator_live_20261122.png")
     templates = load_tutorial_skip_templates(TemplateDir(TEMPLATES, "emulator"))
 
@@ -1881,9 +1810,7 @@ def test_shared_tutorial_skip_on_pc_still_clicks_the_cross():
 
 
 
-# ── 「新的每周排名开始！」弹窗（2026-11-09，第 24 类）──────────────────────
-# 现场：08:52 模拟器每日任务，点进竞技场后这一层盖住对手列表；守卫清单里没有它
-# ⇒ 导航「画面已静止但仍认不出是哪一页」⇒ 只等 106 秒 ⇒ 转场失败。
+# 每周排名开始通知覆盖竞技场对手列表。
 
 
 def test_weekly_rank_start_popup_is_recognized_from_both_anchors():
@@ -1966,10 +1893,7 @@ def test_guard_dismisses_weekly_rank_start_popup():
     assert any("动作=close-weekly-rank-start" in line for line in logs)
 
 
-# ── 「每周排名选择奖励」弹窗（2026-11-09，第 25 类）────────────────────────
-# 现场：11:41 模拟器每日任务，紧接在上一类通知之后弹出；它点一下关不掉，
-# 必须先选一个奖励再领。守卫按「领取按钮亮没亮」决定这一步点哪。
-# 选哪个由用户 2026-11-09 拍板：默认钻石（左侧 800 天空石）。
+# 每周排名选择奖励：默认钻石，须按偏好选择奖励并核实选中状态后提交。
 
 
 def _lit_claim_confirm(frame: np.ndarray) -> np.ndarray:
@@ -2025,11 +1949,7 @@ def test_current_weekly_rank_popup_submits_claim_only_once_when_receipt_stalls()
 
 
 def test_weekly_rank_select_popup_can_be_switched_to_the_mystic_card():
-    """2026-11-16 用户要求：周结算奖励可选，改选神秘书签时点右侧那张卡。
-
-    默认仍是钻石（上一条钉着），这条只验"换了偏好就点对地方" ——
-    一周只能领一次，点错等于白丢一张。
-    """
+    """选择神秘书签偏好时点击右侧奖励卡；不得代选其它奖励。"""
     popup = _arena_screen("weekly_rank_select_popup.png")
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
 
@@ -2055,11 +1975,7 @@ def test_weekly_rank_select_popup_never_falls_back_to_the_other_card():
 
 
 def test_weekly_rank_claim_needs_the_card_selected_not_just_a_lit_button():
-    """亮按钮不是选中证据：文字转白但两张卡都没金边时只选卡，不提交领取。
-
-    2026-12-04 复核：旧版帧出现过「按钮已白、左右都未选中」的状态，
-    那时点领取等于替用户确认一个看不出来的选择。
-    """
+    """亮按钮不是选中证据：两张卡均无金边时只选卡，不提交领取。"""
     popup = _arena_screen("weekly_rank_select_popup.png")
     lit = _lit_claim_confirm(popup)
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
@@ -2158,13 +2074,7 @@ def test_guard_selects_the_diamond_then_claims_the_reward():
     assert any("动作=claim-weekly-rank-select" in line for line in logs)
 
 
-# ── 「装备背包已满」模拟器口径（2026-11-18）──────────────────────────────────
-#
-# 2026-11-17 首版只有 PC 素材（``global/pc/``）：模拟器加载成 None ⇒ 守卫整段跳过。
-# 11-18 早上就撞上了 —— 迷宫「战斗开始」连点 4 次画面不动，诊断帧里弹的正是这一屏
-# 「背包空间不足 / 装备背包已满」，而没人认得它。
-# PC 那颗按钮写「确认」，模拟器是三颗（取消 / 整理 / 扩充）⇒ 只点「取消」：
-# 整理与扩充都会改用户的背包，这条路线无权替用户决定。
+# 背包已满：模拟器三按钮中只允许点击取消，不整理或扩充背包。
 
 
 def test_equipment_bag_full_emulator_frame_closes_with_cancel():
@@ -2188,11 +2098,7 @@ def test_equipment_bag_full_does_not_fire_on_an_unrelated_page():
 
 
 def test_guard_closes_the_bag_full_popup_and_records_the_stop():
-    """守卫层闭环：点「取消」一次、记下阻断、把干净帧交给路线。
-
-    2026-11-18 之前的模拟器口径下这条守卫整段跳过，弹窗会一直盖在准备战斗页上，
-    路线只能对着被遮住的按钮重试到超时。
-    """
+    """守卫只点取消一次，记录资源阻断并返回触发帧供路线收尾。"""
     popup = _global_screen("equipment_bag_full_emulator_live_20261118.png")
     # 阻断弹窗**不追求交还干净帧**：点掉这一层，主循环立刻按资源耗尽收工，
     # 所以守卫原样返回触发那一帧（对比普通弹窗会一直 recapture 到干净为止）。
@@ -2227,12 +2133,8 @@ def test_guard_closes_the_bag_full_popup_and_records_the_stop():
     assert any("弹出=装备背包已满" in line for line in logs)
 
 
-# ── 队尾兜底：未知弹窗「点击关闭」（2026-11-22 加，2026-11-30 进守卫）─────────
-#
-# 判据本身不排他（那行灰字 515 张夹具里 22 张过 0.85，全是弹窗），它能进每帧
-# 守卫靠的是位置与预算：**排在 27 种登记弹窗之后**、连续两帧稳定才点、只给 2 次。
-# 下面几条钉住：正例能点、正常业务页不点、2 次还在就按「已尝试清理未成功」收工、
-# 月光剧场可以把这一档整体关掉。
+# 未知弹窗兜底默认关闭，显式授权后作为最后匹配项；两帧稳定、两次点击预算。
+# 通用关闭文字不排他，原 515 张夹具中 22 张弹窗超过 0.85，不能代替业务判页。
 
 
 def _unknown_close_guard(clock):
@@ -2295,12 +2197,7 @@ def test_generic_click_close_rejects_normal_game_frames(fixture):
     ],
 )
 def test_generic_click_close_point_lands_on_the_arrow_not_the_label(fixture):
-    """兜底必须点在「点击关闭」下方的 ∨ 箭头，不能只点那行灰字。
-
-    2026-11-22 主线两次兜底都点在文字行（834 / 843），游戏不响应；同一通知
-    用专用判据点箭头 (960,885) 历史上成功 24+ 次。文字行与箭头中心相差 46~53px，
-    只裁文字的通用模板会把落点算到文字上，这就是兜底失效的根因。
-    """
+    """关闭落点应为文字下方箭头；样本文字与箭头中心相差 46~53px。"""
     screen = load_screen(fixture)
     match = find_generic_click_close(
         screen,
@@ -2313,11 +2210,7 @@ def test_generic_click_close_point_lands_on_the_arrow_not_the_label(fixture):
 
 
 def test_unknown_popup_is_dismissed_when_nothing_else_matches():
-    """队尾兜底：前面的登记弹窗全落空 ⇒ 认成 unknown_popup 并点掉。
-
-    2026-11-30 用户拍板：从「Runner 超时前的显式调用」改成守卫匹配链的最后一档。
-    这里用「带 ∨ 箭头的那条陌生通知」当正例，点完画面换成正常业务页 ⇒ 守卫返回。
-    """
+    """显式授权且登记类别均未命中时才清理未知通知，关闭后返回正常业务页。"""
     popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
     normal = np.asarray(
         Image.open(STORY_FIXTURES / "battle_auto_on_live_20260809.png").convert("RGB")
@@ -2477,12 +2370,7 @@ def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
     assert clicks == []
 
 
-# ──「战斗开始」确认弹窗（2026-11-29 游戏新增）──────────────────────────────
-#
-# 为什么它是全局弹窗而不是远征的一页：**只要点「开始战斗」就会弹**，远征、竞技场、
-# 塔、剧情、世界王当天第一次开打都会撞上。放进某条路线的状态机，其余路线每天各卡
-# 一次（等满 45 秒转场预算才报「未稳定进入战斗中」）。守卫挂在取画面那一层，每帧都过，
-# 包括等待转场的循环 —— 详见 `BattleStartConfirmTemplates` 的 docstring。
+# 开战确认由全局守卫处理，必须在已授权的开战窗口内只提交一次。
 
 EXPEDITION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_expedition"
 BATTLE_START_CONFIRM_FIXTURE = "battle_start_confirm_emulator_live_20261129.png"
@@ -2913,12 +2801,7 @@ def test_shared_notice_guard_emits_one_close_and_returns_next_frame(key, filenam
 
 
 def test_weekly_rank_claim_is_not_resubmitted_after_a_blank_frame():
-    """同一运行内弹窗因转场消失一帧又回来：领取只提交一次。
-
-    2026-12-04 独立验收实测：两次 capture 之间插入空白帧后，旧实现把
-    「领取选择的奖励」又点了一次（提交点相同）。提交账本必须跨抓帧保留，
-    否则转场/遮罩造成的短暂空白就会变成第二次提交。
-    """
+    """领取提交账本跨抓帧保留；短暂空白后同一弹窗重现时不得重复提交。"""
     popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
     blank = np.zeros_like(popup)
     clicks = []

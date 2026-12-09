@@ -373,6 +373,21 @@ def test_unavailable_note_agrees_with_the_plan_filter():
         )
 
 
+def test_overseas_region_note_agrees_with_the_plan_filter():
+    """外服模拟器的跳过说明必须与 resolve_plan 的外服过滤同口径。"""
+
+    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
+
+    for route in catalog.ROUTES:
+        note = catalog.unavailable_note(
+            route.mode, "emulator", emulator_region="overseas"
+        )
+        expected = route.mode in PC_ONLY_ROUTES or route.cn_emulator_only
+        assert bool(note) == expected, (
+            f"{route.mode} 在外服模拟器上的说明与实际过滤不一致"
+        )
+
+
 def test_unavailable_note_never_names_a_route():
     """说明只陈述规则，不点名路线 —— 点名就会随名单变动过期。"""
 

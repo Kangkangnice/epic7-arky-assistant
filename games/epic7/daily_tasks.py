@@ -1,28 +1,11 @@
-"""「每日任务」：把勾上的几条路线串起来一次跑完。
+"""每日任务编排：按选中顺序执行已登记路线并汇总运行结论。
 
-用户诉求（2026-09-25）：每天点一下，把该做的日常任务依次跑完。
-用户诉求（2026-09-29）改判：**次序不再写死，由界面上的勾选先后决定**；
-可勾的也不再限于下面这五条 —— 除了「活动」，其余九条都能串。
-``DAILY_TASKS`` 因此退化成**默认清单**：只有「调用方没说要跑哪几条」时
-（命令行 ``--daily`` 不带 ``--daily-tasks``）才按它的次序全跑。
-
-**为什么不塞进 ``MODE_SPECS``**：路线是「一个状态机 + 一个 Runner」的固定形状，
-而这里是**编排**（循环调用 ``main.run_mode``）。硬塞进去会污染 ``--mode`` 的
-枚举、``ROUTES``、接力 ``ResumePoint`` 这些本该只管真路线的机制。
-
-⚠️ 刷书签的 ``cycles`` 是「付费刷新次数」，**花天空石、点了不可撤销**，所以
-默认 **0 次**（只进店扫一遍、把自动刷出来的买掉，一次都不刷新）且界面上可改，
-别在这里写大数。0 是各路线里唯一合法的「零次」（见 ``ModeSpec.min_cycles``）。
-
-**每段之间「确保在首页」**（用户拍板：先看再拉）：
-上一条不管正常结束还是异常结束，本条开跑前先看一眼当前帧 —— 已在大厅就跳过
-（大厅上 ``return_home`` 约 1.3 秒、零点击，几乎无感，但省下这一趟）；不在大厅
-才调 ``return_home()`` 拉回来。拉不回来就**放弃剩余任务**并在汇总里写明停在哪儿
-—— 而不是让下一条去撞同一堵墙（那会连锁失败）。
-
-⚠️ 这里的「段间回大厅」与路线自己的「收尾回首页」是**两件事**：
-后者只在正常完成 / 资源耗尽时触发（异常与手动停刻意不回家，怕丢局），
-所以不能指望它把异常后的残局收拾干净 —— 那正是本模块存在的理由。
+DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或显式覆盖决定。
+刷书签轮次表示付费刷新次数，默认零次仍检查当前商店。
+路线之间在实跑时确认大厅，必要时受控返回；无法确认则中止余下任务。
+单条路线的证据不足（购买回执未明、商店扫描未确认、关闭点未确认）只结束这一条，
+其余任务照常跑；手动停止与段间回不到大厅才中止余下任务。
+编排不属于单条路线，不注册为 ModeSpec。
 """
 
 from __future__ import annotations
@@ -68,21 +51,10 @@ class DailyTask:
         return get_mode(self.mode).default_cycles
 
 
-# **默认清单**：调用方没说跑哪几条时按这个次序全跑（命令行 ``--daily`` 的兜底）。
-# 界面不读它 —— 界面把用户勾的那几条按勾选先后传下来（见 ``normalize_selection``）。
-# 次序本身仍有讲究：世界首领战与骑士团捐赠都从骑士团进、路径相近放一起；
-# 刷书签（秘密商店）与迷宫强化石各自独立；竞技场入口不同、最灵活，放最后。
-# 圣域收菜与骑士团那两条无关，但它和刷书签一样是「进菜单点几下就出来」的短流程，
-# 且入口都在大厅左侧那排菜单上 ⇒ 放在骑士团之后、刷书签之前。
-# 次数不写在这儿 —— 它跟着 ``MODE_SPECS`` 的 default_cycles 走（界面上可以改，
-# 改的值走 ``run_daily_tasks(cycles_override=...)``）。各路线为什么是那个次数，
-# 写在各自的 ModeSpec 上。
-#
-# ⚠️ **「社区签到」刻意不在这张默认清单里**（它已经在 ``MODE_SPECS`` 与 ``ROUTES``
-# 里登记了，界面能勾、命令行能点名，只是不该被默认带上）。理由：它的竖屏段还缺真机
-# 数据，实跑被 ``modes._preflight_community`` 拦住 —— 放进来会让**每一次**裸跑
-# ``--daily`` 都多出一个必然失败的 ✗，人会很快学会无视那个 ✗。
-# 等数据采齐、``community.LIVE_RUN_READY`` 打开之后，再按它该在的位置加进来。
+# 默认清单用于未显式选择的调用；界面顺序以 normalize_selection 为准。
+# 骑士团两条路线相邻，圣域与秘密商店同属短菜单流程。
+# 次数统一取 ModeSpec.default_cycles；调用方可显式覆盖。
+# 社区签到不在默认清单；支持范围以 STATUS、modes 与 catalog 为准，显式选择后按准入检查执行。
 DAILY_TASKS: tuple[DailyTask, ...] = (
     DailyTask(mode="world_boss"),
     DailyTask(mode="knights_donation"),
@@ -90,27 +62,12 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
     DailyTask(mode="shop_refresh"),
     DailyTask(mode="labyrinth_stone"),
     DailyTask(mode="arena"),
-    # 月光剧场：**周的**内容、但放在日常里跑（用户 2026-10-17 拍板）。
-    # 每天顺手看一眼是有意义的：免费额度是「存量」——别人先领完就没了，
-    # 所以越早跑越好。没有额度时它**也会**进剧场逐个探一遍（2026-11-06 改的口径：
-    # 有 F 没 F 都进去，手上已有的剧场门票也能接着看），撞到「购买剧场门票」就
-    # 退回换下一个；已完成的集不再重看（2026-11-29 补的判据 —— 已完成的集可以
-    # 免费重看，不拦就会把看过的剧情白看一遍）。出口仍是 ``ResourceExhausted``
-    # （汇总里记成 ``resource``，不是 ✗ 失败）。有额度时才变成「看几幕剧情」的
-    # 长流程，所以放整张表的最后。
+    # 月光剧场每日探查免费额度及已有门票；遇到购买门票则换下一个。
+    # 已完成集不重看；资源耗尽按正常业务收尾（resource）计入汇总。
     DailyTask(mode="moonlight_theater"),
-    # 成就领取（2026-11-08）。它是「有就领、没有就走」的类型，
-    # 没新成就时几秒收工，不会拖长整轮。
-    # ⚠️ 2026-11-09 模拟器图补齐后，两个后端都会真的跑它（原先只有 PC 素材，
-    # 模拟器下整条被跳过并记 ``not_supported``）。
+    # 成就领取：有奖励则领取，无新奖励则正常结束。
     DailyTask(mode="achievement"),
-    # 宠物领养（2026-11-15）。放最后：同样是「有就领、没有就走」，且免费态
-    # 判据尚未采到（采集当天免费额度已用完）。
-    # ⚠️ 用户 2026-11-15 明确要求**明知可能失败也要放进默认清单**：目的是
-    # 明天跑一次就能测到这条路线，报错时按诊断帧采图补判据。
-    # 这是刻意保留的测试入口，不是遗漏 —— 别照上面「社区签到」那条理由把它删掉。
-    # 单条失败不会带崩整轮（编排里 ``except Exception`` 记 failed 后继续下一条），
-    # 且失败出口会同时保存整屏帧与 ``evidence.json``，够采图用。
+    # 宠物领养及用品巡检：免费与购买授权由路线证据确认。
     DailyTask(mode="pet_adoption"),
 )
 
@@ -133,12 +90,7 @@ STATUS_WORDS: dict[str, str] = {
 
 @dataclass
 class DailyOutcome:
-    """一条任务的结局。
-
-    后面几个字段是 2026-11-12 补的**展示用事实**：这条到底跑了几轮、本来说好
-    几轮、卡了多久、竞技场那种现成战绩、路线自己那句结果（如刷书签买到了什么）。
-    都只由编排层从 ``run_mode`` 的返回值抄过来，路线内部不用为结算改判据。
-    """
+    """单条任务的结局及展示事实，由 run_mode 返回值生成。"""
 
     mode: str
     label: str
@@ -220,14 +172,7 @@ def _network_headline(detail: str) -> str:
 
 
 def _short_failure(detail: str, limit: int = 90) -> str:
-    """把失败原因压成一句：去掉「已保存诊断 …」那串长路径，再截断。
-
-    ⚠️ 诊断路径动辄 120+ 字符，原样塞进汇总行会把日志和手机通知都撑爆，
-    而**路径本身对「为什么失败」没有信息量**（要找诊断，日志里那条
-    ``已保存诊断 …`` 已经写全了）。
-    ⚠️ 断网事实优先：本次点过断网重试时，它才是用户能看懂的根因。
-    转场/导航失败只是表象，不能占住结论主句（2026-11-24 用户指出）。
-    """
+    """压缩失败原因，优先展示本次断网事实；诊断路径仍留在详细日志。"""
     headline = _network_headline(detail)
     if headline:
         return headline
@@ -270,9 +215,8 @@ class DailyReport:
     # **不是一条路线**，所以不进 ``outcomes``：它既没有成功/失败之分，也不该让
     # 「今天的每日任务」因为「没读到一行字」变成有失败的一轮。
     countdown_note: Optional[str] = None
-    # 这一轮登录的是谁（2026-11-23 用户要求：汇总最前面两行分别是昵称与账号等级）。
-    # ``account_seen`` 区分「这轮做过识别但没读出来」和「根本没做识别」：
-    # 前者要如实写「未识别账号」，后者一个字都不加（还没升级的用户看到的仍是原样）。
+    # 汇总先展示账号昵称和等级。account_seen 区分未识别成功与未执行识别；
+    # 前者显示「未识别账号」，后者不占汇总位置。
     account: str = ""
     account_rank: str = ""
     account_seen: bool = False
@@ -288,7 +232,7 @@ class DailyReport:
 
     @property
     def any_failed(self) -> bool:
-        # 回执待确认仍会中止整轮，失败统计保留给已知失败。
+        # 回执待确认单列为「待确认」，不算失败；失败统计只计已知失败。
         return any(
             not outcome.ok and outcome.status != "awaiting_confirmation"
             for outcome in self.outcomes
@@ -304,16 +248,10 @@ class DailyReport:
         )
 
     def summary_line(self) -> str:
-        """一行给日志/通知用的汇总，例：``世界首领战 ✓ / 骑士团捐赠 ✗ / 竞技场 ✓``。
+        """紧凑汇总供日志、通知及桌面进度解析。
 
-        ⚠️ **失败的条目必须带一句原因**（2026-10-24 补）。原先只打一个 ✗ ——
-        2026-10-24 月光剧场连续失败三次，日志里全是 ``月光剧场 ✗``，真因
-        （静默异常 / 收尾失败）一个字都看不到，只能靠翻子进程日志猜。
-        ``detail`` 早就记下来了，只是没打出来。
-
-        资源退出不再统一打 ``✓(无剩余内容)``：自然终点写 ``✓``（桌面按成功记），
-        已证明的资源限制写 ``—(未完成)``（桌面按未完成记）。旧日志里的
-        ``(无剩余内容)`` 仍由 ``desktop.run_progress`` 兼容读取。
+        自然终点用 ✓，资源限制用 —(未完成)，失败附原因。
+        收尾待确认保留独立标记；旧汇总由 desktop.run_progress 兼容解析。
         """
         marks = {
             "completed": "✓",
@@ -345,8 +283,8 @@ class DailyReport:
     def _headline(self) -> str:
         """总账：本轮任务数、各类结论的条数与整轮耗时。
 
-        按**显示词**计数（完成 / 未完成 / 失败 / 已停止 / 未执行），不再单列
-        「无剩余内容」：自然终点已并入完成，资源限制进未完成，总数与逐条明细一致。
+        按显示词计数，含待确认；自然终点归完成，资源限制归未完成。
+        总数与逐条明细一致，收尾待确认独立统计。
         """
         words = ("完成", "未完成", "失败", "已停止", "未执行", "待确认")
         counts = {word: 0 for word in words}
@@ -391,11 +329,7 @@ class DailyReport:
         return " · ".join(parts)
 
     def result_lines(self) -> list[str]:
-        """界面结果卡 / 日志用的逐条明细。
-
-        最前面是「这轮是谁」的两行（用户 2026-11-23 定：账号名一行、等级一行，
-        后面接原来的输出），其余内容与加账号之前完全一致。
-        """
+        """界面及日志明细：账号、总账、逐条结论、中止和巡检说明。"""
 
         lines = self._account_lines()
         lines.append(self._headline())
@@ -441,8 +375,7 @@ def normalize_selection(selected: object) -> tuple[str, ...]:
 
     - ``None`` ⇒ 默认清单（``DAILY_TASKS``）。这是命令行 ``--daily`` 不带
       ``--daily-tasks`` 时的兜底；界面永远显式传自己勾的那几条。
-    - 显式传入 ⇒ **严格按传入顺序保留**：勾选先后就是执行顺序（用户 2026-09-29
-      拍板：次序由他定，不再由本模块写死）。同一个模式名出现两次只算第一次。
+    - 显式选择保留传入顺序并去重；重复模式只保留首次。
     - 空 ⇒ 报错（fail-closed）：一条都不勾不该静默变成「全跑」。
     - 认不出的模式名直接报错（fail-closed）：界面/命令行传错名字属于接线问题，
       静默忽略会让「勾了却没跑」变成一个没人发现的坑。
@@ -519,9 +452,7 @@ def run_daily_tasks(
     build_home_return: Optional[
         Callable[[object, object, str], Callable[..., object]]
     ] = None,
-    # 整轮跑完之后的**收尾巡检**（用户 2026-11-12 要求）：现在只有一项 ——
-    # 走一趟支线故事、把刷新倒计时读下来。**不跑游戏、不占次数的纯读**，
-    # 失败绝不影响本轮结论（读不到就是"这次没读到"，不是"今天没做完"）。
+    # 收尾巡检只读取支线刷新倒计时，不执行游戏任务、不消耗次数；失败不改变本轮结论。
     inspect: Optional[Callable[[], object]] = None,
     on_outcome: Callable[[DailyOutcome], None] | None = None,
 ) -> DailyReport:
@@ -577,9 +508,7 @@ def run_daily_tasks(
         label = spec.label
         cycles = overrides.get(mode, spec.default_cycles)
 
-        # 只放 PC 素材的路线在模拟器上必然缺图（构造期 FileNotFoundError）⇒
-        # 直接跳过并记一笔，不让一条「素材还没做」的路线把整轮连打打断。
-        # ⚠️ 记成 ``skipped`` 而不是失败：这不是故障，是素材边界（见 ``PC_ONLY_ROUTES``）。
+        # 平台限制按 PC_ONLY_ROUTES 声明处理，记录为当前环境不支持，不作为运行故障。
         if window_backend != "pc" and mode in PC_ONLY_ROUTES:
             record(
                 DailyOutcome(
@@ -646,25 +575,20 @@ def run_daily_tasks(
             )
             break
         except (PurchaseReceiptUnclear, SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
-            # 保留购买对账现场或无法确认关闭点的前景弹窗。
+            # 这一条的证据不足只停它自己：购买对账现场已由 Runner 留证，其余任务照常跑。
+            # ⚠️ 整轮中止只留给两类：用户手动停止，以及段间回不到大厅（人不在大厅，
+            # 后面的路线无法开始）。
             purchase_pending = isinstance(error, PurchaseReceiptUnclear)
-            detail = f"{type(error).__name__}: {error}"
             record(
                 DailyOutcome(
                     mode=mode,
                     label=label,
                     status="awaiting_confirmation" if purchase_pending else "failed",
-                    detail=detail,
+                    detail=f"{type(error).__name__}: {error}",
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
-            reason = (
-                "购买回执未明，保留对账现场，整轮到此为止"
-                if purchase_pending
-                else str(error)
-            )
-            report.aborted_reason = f"{label} {reason}"
-            break
+            continue
         except Exception as error:  # noqa: BLE001 —— 单条失败不该带崩整轮
             record(
                 DailyOutcome(
@@ -707,9 +631,8 @@ def run_daily_tasks(
         if getattr(result, "stopped_during_closeout", False) is True:
             report.stopped_by_user = True
             break
-        if getattr(result, "closeout_aborted", False) is True:
-            report.aborted_reason = f"{label} {closeout_warning}"
-            break
+        # 收尾被前景弹窗阻断同样是这一条自己的事：结论已记成「收尾待确认」，
+        # 下一条照常跑；真回不到大厅由段间检查拦下。
 
     if inspect is not None and _should_inspect(report, dry_run=dry_run):
         report.countdown_note = _run_inspect(inspect, report)

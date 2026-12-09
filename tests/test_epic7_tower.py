@@ -179,20 +179,7 @@ class TowerStateMachineTests(unittest.TestCase):
     # ---- 判据分离度 ----
 
     def test_the_reset_confirm_popup_is_answered_with_confirm(self):
-        """点入场后若弹出「确认重置阶段」，必须点「确认」，不能当没看见。
-
-        2026-10-30 现场：所选阶段**已经征服** ⇒ 点「入场」弹出
-        「确定要从选择的阶段开始吗？……重置阶段后，将从1层开始进行。」
-        之前没有这条判据，导航以为还停在月塔主页（弹窗压暗了页面，但
-        ``home_enter`` 在这张帧上仍有 **0.9995**），于是连点 4 次入场 ⇒
-        「动作[enter-tower]未稳定进入[楼层列表]」。
-
-        用户 2026-10-30 拍板：「就是要从头开始打的，这个没问题」⇒ 点「确认」。
-
-        ⚠️ 这条同时钉住**判定顺序**：弹窗帧上 ``home_enter`` 也是成立的，
-        所以 ``reset_confirm_title`` 必须排在 ``_required(home_enter)`` **之前**。
-        把顺序调回去 ⇒ 这条立刻红（会返回 ``enter-tower`` 而不是 ``confirm-reset``）。
-        """
+        """已征服阶段的重置确认覆盖层优先于主页入场；底页 home_enter 仍为 0.9995，须产生 confirm-reset 而非 enter-tower。"""
         machine = self.machine()
         screen = screen_with((machine.templates.reset_confirm_title, (775, 523)))
 
@@ -258,17 +245,7 @@ class TowerStateMachineTests(unittest.TestCase):
     # ---- 页面唯一性 ----
 
     def test_every_fixture_matches_exactly_one_page(self):
-        """17 张夹具逐帧判页：**每张只许命中自己的那一个状态**。
-
-        这是「零误报」的正面证据。``result`` 命中 BATTLE 是**设计如此**
-        （``is_in_state(BATTLE)`` 接受「结算页可见」，好让战斗监督收手），
-        所以 BATTLE 从这条唯一性检查里排除，它的交叉放行单独由下面
-        ``test_result_page_is_also_a_valid_battle_handoff_frame`` 守。
-
-        ⚠️ ``pages`` 名单是**独立写死**的，不遍历 ``TowerState`` —— 否则将来
-        加一个状态、断言跟着自动放行，等于没守（2026-10-08 反向验证抓过这类空护栏）。
-        新增 ``CONQUERED`` 时这里也同步补上，是有意为之的那一次「手改」。
-        """
+        """17 张夹具使用独立期望状态表验证互斥。BATTLE 允许结算页作为交接证据，由单独测试覆盖；不能从枚举自动生成期望。"""
         machine = self.machine()
         pages = [
             TowerState.HOME,
@@ -358,13 +335,7 @@ class TowerStateMachineTests(unittest.TestCase):
 
 
     def test_the_power_warning_interrupts_the_transition_instead_of_retrying(self):
-        """弹窗一冒出来，这次转场就该判「页面变了」，让主循环**重新决策**。
-
-        ⚠️ 2026-10-31 09:45 第二次事故：`transactional_runner_base` 的重试路径是
-        **原地重发同一个点击**、不重新问状态机 ⇒ 只把弹窗分支写在 `next_action` 里
-        根本轮不到执行，连点 4 次 `battle-start` 后判
-        `动作[battle-start]未稳定进入[战斗中]`。
-        """
+        """覆盖层出现须结束原转场并重新决策，不得在准备页已被遮挡后重复 battle-start。"""
         machine = real_machine(TowerState.TEAM)
         action = machine.next_action(recorded_screen("team"))
         guide = recorded_screen("battle_guide")
@@ -380,12 +351,7 @@ class TowerStateMachineTests(unittest.TestCase):
             )
 
     def test_the_power_warning_confirms_instead_of_re_clicking_battle_start(self):
-        """2026-10-31 第 20 层事故：敌方战力 107 万 vs 我方 80 万 ⇒ 弹「战斗指南」警告。
-
-        弹窗是**半透明**的，底下 `team_battle_start` / `prepare_title` 照样命中
-        ⇒ 旧逻辑一直以为「还在准备战斗」，连点 4 次「战斗开始」（全点在弹窗上），
-        最后报 `动作[battle-start]未稳定进入[战斗中]`（退出码 1）。
-        """
+        """战斗指南半透明警告正例：敌方战力 107 万、我方 80 万，底页 team_battle_start 和 prepare_title 仍命中；优先处理覆盖层，不重复开战。"""
         machine = real_machine(TowerState.TEAM)
 
         action = machine.next_action(recorded_screen("battle_guide"))
@@ -409,12 +375,7 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertFalse(machine.action_source_visible(recorded_screen("team"), action))
 
     def test_a_dead_hero_restores_instead_of_looping_on_battle_start(self):
-        """2026-10-31 第 22 层：队伍里有**阵亡角色**。
-
-        这时点「战斗开始」既不进战斗、也不弹战力警告，而是跳到「英雄恢复」页
-        （消耗雌蕊圣叶把角色救活）。旧逻辑不认这一页 ⇒ 连点 4 次「战斗开始」
-        （全点在恢复页上）⇒ `动作[battle-start]未稳定进入[战斗中]`。
-        """
+        """队伍有阵亡角色时，开战可能进入英雄恢复页而非战斗。恢复涉及雌蕊圣叶，不在该页重复开战。"""
         machine = real_machine(TowerState.TEAM)
 
         action = machine.next_action(recorded_screen("hero_restore"))
@@ -440,23 +401,7 @@ class TowerStateMachineTests(unittest.TestCase):
         )
 
     def test_select_team_source_page_cannot_survive_the_team_page(self):
-        """⚠️ 事故护栏（2026-10-09）：源页判据在两页之间必须**互斥**，否则重试会误开战斗。
-
-        实机经过：点「选择队伍」后主循环等 ``settle`` 才截第一帧，当时用的是默认
-        ``poll_seconds``（1.0 秒）—— **短于实测转场时长（2~3 秒）** ⇒ 源页被判
-        「仍在」⇒ 基类按「这一下没生效」**重试点击**。
-
-        而 ``select-team`` 与 ``battle-start`` 的点击点只差 **28 px**
-        （(1698,1044) vs (1726,1040)，**同一个绿色按钮槽位**）⇒ 重试那一下正好按在
-        已经切过去的「战斗开始」上 ⇒ **直接开打**，状态机还以为在等准备战斗页
-        ⇒ 那一层白等到 60 秒超时（日志 ``no_transition_select-team``）。
-
-        修法是把 ``settle`` 提到不小于实测转场时长上界（见下一条用例）。**这条守的是
-        修法成立的前提**：准备战斗页上 ``floor_select_team`` 必须**不过阈**，否则
-        「源页仍在」永远为真 ⇒ 无论等多久都会重试 ⇒ 修法失效。
-
-        ⚠️ 阈值与锚点名**独立写死**，不从被测模块取。
-        """
+        """楼层选择队伍与准备战斗必须互斥。转场样本 2~3 秒，按钮落点 (1698,1044)/(1726,1040) 相距约 28px；准备页 floor_select_team 不得过阈，防止重试误开战。独立声明锚点与阈值。"""
         machine = self.machine(TowerState.FLOOR_LIST)
         action = machine.next_action(recorded_screen("floor_list"))
 
@@ -514,19 +459,7 @@ class TowerStateMachineTests(unittest.TestCase):
         )
 
     def test_settle_window_outlasts_the_recorded_tower_transitions(self):
-        """``_SETTLE_SECONDS`` 不小于实测转场时长（3.1 秒）—— 只是**少空转几帧**。
-
-        依据来自 2026-10-09 一次真机每日任务的日志（``runtime_logs/epic7_tower.log``）：
-            00:18:43 点「战斗」→ 00:18:46 点击验收 耗时=2.0秒
-            00:18:48 点「进入月塔」→ 00:18:51 点击验收 耗时=3.1秒
-            00:18:53 点「入场」→ 00:18:56 转场确认（约 3 秒）
-        阈值 **独立写死**（不从被测模块取），改回默认 ``None``（⇒1.0 秒）会红。
-
-        ⚠️ 这条**不是**安全护栏，别当它是：settle 加大到 3.0 之后实跑**照样重试**
-        （该转场实测 >5 秒、源页 21 秒才离开）。安全职责在
-        ``_RETRY_REQUIRES_MOTION`` / ``screens_are_identical`` 那道闸门上，
-        这条只管「别把第一帧白白扔在转场动画里」。
-        """
+        """稳定等待至少覆盖参考转场 3.1 秒（导航样本 2.0/3.1/约3秒）。等待并非安全授权：另有转场超过 5 秒、来源 21 秒才离开，须由运动及画面一致性护栏阻止重复输入。"""
         self.assertIsNotNone(TowerRunner._SETTLE_SECONDS)
         self.assertGreaterEqual(TowerRunner._SETTLE_SECONDS, 3.0)
 
@@ -621,15 +554,7 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertEqual(TowerState.TEAM, machine.state)
 
     def test_next_floor_goes_back_to_team_not_straight_into_battle(self):
-        """⚠️ 实测 2026-10-08（逐秒连拍 20 帧）：点「下一层」约 7 秒后落到**准备战斗页**。
-
-        早先一次勘察误判成「直接开打」，是看帧时机太早。这条断言钉住正确的那条边 ——
-        写成 BATTLE 会让状态机白等 60 秒超时，然后整条路线报失败。
-
-        ⚠️ 2026-10-09 起这条边**多了一个出口**：打满 25 层时同一个按钮变成「征服」，
-        点下去落到 ``CONQUERED``（终点屏）。所以 ``target_states`` 现在是两个 ——
-        断言按「两个都在、且 CONQUERED 在前」写死（名单独立写，不从实现取）。
-        """
+        """下一层点击约 7 秒后进入准备战斗；25 层征服按钮进入 CONQUERED。目标列表独立断言两个合法出口且 CONQUERED 优先。"""
         machine = self.machine(TowerState.RESULT)
 
         action = machine.next_action(recorded_screen("result"))
@@ -657,13 +582,7 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertEqual((1787, 1041), conquered.point)
 
     def test_the_conquered_screen_is_the_end_of_the_route(self):
-        """⚠️⚠️ 终点屏：认出「征服欧多马顿塔」⇒ **立刻收工、一个按钮都不点**。
-
-        用户 2026-10-09 实机拍板：「一碰到这个界面就代表要结束了，就是整个环节的
-        最终的一个终点」。实现方式是**抛 ``FloorsConquered``**（退出码 2，走
-        ``ResourceExhausted`` 那条正常业务退出通道）—— **不是**返回 None
-        （那会让主循环空转到 60 秒超时，把「打满了」报成故障）。
-        """
+        """征服终点不再发输入，抛 FloorsConquered，通过 ResourceExhausted 正常业务退出通道结束。"""
         machine = self.machine(TowerState.CONQUERED)
 
         with self.assertRaises(FloorsConquered) as caught:
@@ -715,14 +634,7 @@ class TowerStateMachineTests(unittest.TestCase):
     # ---- 打不过（FAILED 结算页，2026-11-01 接线）----
 
     def test_the_failed_screen_is_a_normal_business_stop(self):
-        """⚠️⚠️ 打不过（FAILED 结算页）⇒ **正常业务退出**，不是故障。
-
-        2026-10-31 第 22 层实跑：战斗失败落在 FAILED 结算页，监督两个判据
-        （三选一锚点、战斗场面）全 False ⇒ 干等 45 秒报 `battle_unrecognized`
-        （退出码 1 假故障）。接线后：监督收手把状态拨到 CARD，CARD 分支先判
-        FAILED ⇒ 抛 `FloorTooHard`（退出码 2，「月塔这一层打不过」）。
-        与「打满」是两件事：打满是完成、打不过是实力不够 —— 但对主循环语义一样。
-        """
+        """FAILED 是正常业务限制而非识别故障：监督移交 CARD，状态机抛 FloorTooHard；与征服完成的业务结论区分。"""
         machine = self.machine(TowerState.CARD)
 
         with self.assertRaises(FloorTooHard) as caught:
@@ -759,11 +671,7 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertIsNone(point.entry)
 
     def test_battle_adapter_hands_control_back_on_the_failed_screen(self):
-        """监督必须在 FAILED 页收手（`result_visible`）—— 否则干等到 battle_unrecognized。
-
-        那一帧上 `battle_scene_visible` 已是 False、三选一锚点也不命中，两个判据
-        原本全 False ⇒ 监督永远等不到「打完」。2026-10-31 实跑即此死法。
-        """
+        """FAILED 帧须被 result_visible 识别为交接证据；battle_scene_visible 和三选一均为假，不能因而空等 battle_unrecognized。"""
         machine = self.machine(TowerState.BATTLE)
 
         observation = machine.observe_battle(recorded_screen("battle_failed"), None)
@@ -976,20 +884,7 @@ NON_BATTLE_FIXTURES = (
 
 
 class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
-    """右上角「自动战斗已关闭」图标：判据只认图标的白色形状，与底图无关。
-
-    ## 为什么要换尺子（2026-10-09 月塔实跑事故）
-
-    这张模板是**共享**的（`templates/story/auto_off.png`，主线那边裁的），
-    生在亮灰雾天场景里。原样 RGB 比的时候 `TM_CCOEFF_NORMED` 把底图的**纹理**
-    一起算进相似度 —— 同一枚图标叠到月塔的深色书架上只剩 **0.7492**（阈 0.80）
-    ⇒ 判据失效 ⇒ 12 秒后 `auto_point_missing`，整条路线卡死在第一层开头。
-
-    换成「白像素掩膜」口径（两侧先二值化成白色像素再比）后，同一帧回到 **0.9214**。
-
-    ⚠️ 这条用例守的是「**同一枚控件换场景也认得出**」。谁把 `match_mode` 摘了、
-    或者把阈值放水到 0.80 以下来「修」，都会在这里变红。
-    """
+    """共享 story/auto_off.png 的 RGB 原样匹配在深色书架样本为 0.7492（阈值 0.80），白像素掩膜为 0.9214；验证形状判据，不放宽阈值。"""
 
     #: 事故帧的真机夹具。自动化诊断目录里那两张（19:34 / 13:59）原帧与它同分，
     #: 但诊断目录按路线滚动清理，所以钉夹具这一张。
@@ -1199,21 +1094,7 @@ class FloorStopTests(unittest.TestCase):
 
 
 class RetrySuppressionTests(unittest.TestCase):
-    """「源页仍在」时，月塔**先看画面冻没冻**，再决定要不要原地重按。
-
-    2026-10-09 两次实跑：点完 ``select-team`` 后基类按「源页连续 2 帧仍在 =
-    这一下没生效」补点，而转场中途补的那一下会被游戏**攒着**、等下一屏出来时一次性
-    兑现 ⇒ 直接按在「战斗开始」上开打，状态机还在等「准备战斗」页，白等到超时。
-
-    ⚠️ 判据是**现象**（画面冻没冻），不是动作名单：落点重叠是布局的普遍属性，
-    实测四条动作里三条压住下一屏按钮（``enter-tower`` 59px / ``select-team`` 28px /
-    ``next-floor`` 61px，按钮本体宽 231~242px），列名单列不全 —— 第一版就是名单，
-    用「两点距离 <= 40px」当尺子，只抓到 28px 那条。
-
-    ⚠️ 这一组是**行为测试**：真的跑 ``_execute_transition`` 的循环、数真点了几次。
-    只断言「``_SETTLE_SECONDS`` 够大」是**空护栏** —— 第一版就是这么写的，
-    把 settle 从 1.0 加到 3.0 之后实跑照样重试（该转场实测 >5 秒、源页 21 秒才离开）。
-    """
+    """源页仍在时须确认画面冻结才能重试。落点与下一页按钮相距 enter-tower 59px/select-team 28px/next-floor 61px，按钮宽 231~242px；不能按动作名单替代运动护栏。真实 _execute_transition 循环验证点击次数；样本转场 >5 秒、源页 21 秒才离开。"""
 
     class _FakeRuntime:
         """按给定序列**循环**回帧的假运行时：专门逼出「源页仍在」这条分支。
@@ -1287,11 +1168,7 @@ class RetrySuppressionTests(unittest.TestCase):
         return len(clicks), runtime.messages
 
     def test_a_frozen_screen_is_never_clicked_twice(self):
-        """画面完全冻结（模拟器不重绘）⇒ 判为游戏正忙：**只点一次**。
-
-        ⚠️ 这正是 2026-10-09 那两次事故的现场形态：源页判据在**陈旧帧**上一直命中
-        （实测 21:03:43 点完，源页被判「仍在」整整 11 秒），而画面其实早就冻住了。
-        """
+        """陈旧冻结帧即使源页仍命中也不可重复输入；实测源页保持 11 秒，测试要求只点一次。"""
         count, messages = self._run_select_team((recorded_screen("floor_list"),))
 
         self.assertEqual(
@@ -1390,17 +1267,7 @@ if __name__ == "__main__":
 
 
 class StaminaShortageTests(unittest.TestCase):
-    """「行动力不足」：能补就按选项补，不许补就正常收工（2026-11-04 14:05 真机）。
-
-    点「战斗开始」时行动力不够，游戏弹一层模态框盖住准备战斗页。旧代码
-    ``_overlay_kind`` 只认「战斗指南 / 英雄恢复」⇒ 主循环把「来源=准备战斗仍在」
-    当成「没点动」，对 (1726,1040) 补点 4 次（全被弹窗吞掉），45 秒后报
-    ``动作[battle-start]未稳定进入[...]``，每日任务记 ✗。
-
-    2026-11-15 起口径与主线 / 狗粮 / 支线一致：弹窗是同一个，补充走
-    ``stamina.py`` 的两段式决策；只有「关掉补充」或「达到上限」时才抛
-    ``StaminaShortage``（退出码 2，正常业务退出）。
-    """
+    """行动力不足覆盖层优先于准备战斗底页，按 stamina.py 两段式决策及补充预算处理；禁止补充或额度耗尽时抛 StaminaShortage，正常业务退出。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
 
@@ -1465,20 +1332,7 @@ class StaminaShortageTests(unittest.TestCase):
 
 
 class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
-    """第 25 层打完**直接进 CLEAR 结算页**，没有三选一装置页（2026-11-04 23:52 真机）。
-
-    事故链：PC 客户端打满 25 层后落在「CLEAR / 占领奖励 / 征服」屏上 ⇒
-    ``card_decide``+``card_hint`` 不成立、``battle_failed`` 也不成立 ⇒
-    ``observe_battle.result_visible`` 全 False，监督干等 216 秒后报
-    「战斗画面持续无法识别」，把正常通关记成故障，每日任务 ✗。
-
-    修法是把 ``result_clear`` 接进双端共享的 ``result_visible``：
-    普通先三选一与直接结算均保留；以实际页面证据决定，不按平台决定。
-
-    反例证据（同一批真机帧扫描）：CLEAR 页的 ``card_decide`` 0.31 / ``card_hint``
-    0.27，三选一判据确实不成立；而 ``battle_failed`` 在三选一页才是主判据，
-    两组互不覆盖 ⇒ 加这一条不会把「打不过」误判成「打完了」。
-    """
+    """第 25 层可能直接进入 CLEAR 结算，须以 result_clear 作为共享监督交接证据，不按平台分叉。该帧 card_decide 0.31、card_hint 0.27，三选一不成立；须与 FAILED 业务结局区分。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CLEAR_FRAME = "battle_clear_pc_20261104"
@@ -1567,18 +1421,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
 
 
 class ConqueredFloorListTests(unittest.TestCase):
-    """本阶段 25 层全部占领后，楼层列表的按钮从「选择队伍」变成「编队」。
-
-    事故（2026-11-05 00:26 真机）：上一轮把第 25 层打完并领取后，再跑月塔
-    ``enter-tower`` **转场验收就失败** —— 目标页判据 `FLOOR_LIST` 只认
-    `floor_select_team`，而这一页上是「编队」，原样只有 **0.5897**（阈 0.88）。
-    于是干等 60 秒报 `no_transition_enter-tower`，把「今天已经打满」报成故障。
-    这条 ✗ 会**每天重复**，直到阶段重置为止。
-
-    判据的可证伪性：`floor_select_team` 与 `floor_team_edit` 是**同一枚按钮**
-    （落点中心同为 (1744,1040)、尺寸同为 280x76，只差文字）⇒ 不存在
-    「模型认错了地方」这一层怀疑，只能解释为「按钮换字了」。
-    """
+    """全部占领后楼层列表显示编队；floor_select_team 在该帧 0.5897（阈 0.88），floor_team_edit 是同一按钮文字变体，中心 (1744,1040)、尺寸 280×76。须识别楼层列表并区分完成态。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CONQUERED_FRAME = "floor_list_conquered_pc_20261105"
@@ -1623,16 +1466,7 @@ class ConqueredFloorListTests(unittest.TestCase):
 
 
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):
-    """开战落点只有一份：模拟器 2026-10-08 实测的那个点，PC 也用它。
-
-    2026-12-02 统一。原先 PC 点当帧识别到的按钮中心、模拟器点固定点，同一条业务
-    规则按平台分成两支。
-
-    ⚠️ 这里**没有**「同一帧喂两个后端」的断言：PC 的「准备战斗」页在模拟器装配下
-    根本认不出来（模板原样 0.7295，阈 0.88，只有走 PC 的文字补救才到 0.9397），
-    拿它去对比两种后端等于要求模拟器认一张它没有的版面。跨端一致性由「常量只有
-    一份、判据仍然要认出按钮」两个事实共同保证，见下面两条用例。
-    """
+    """开战固定落点共享，PC 两种准备页须先通过按钮识别，且落点在框内。参考 PC 原样 0.7295（阈 0.88）、文字佐证 0.9397；本组只运行 PC 装配，不等同于同帧双端对照。"""
 
     POINT = (1726, 1040)
     FRAMES = ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104")

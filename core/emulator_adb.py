@@ -1,4 +1,4 @@
-"""通用 ADB 模拟器后端：发现正在运行国服第七史诗的安卓设备。
+"""通用 ADB 模拟器后端：发现正在运行第七史诗（国服与外服）的安卓设备。
 
 ADB 发现、抓图与输入不依赖模拟器品牌或私有控制台；需可访问的 adb.exe、已连接设备、
 游戏包名匹配及受支持的画面尺寸。按游戏 PID 和安卓启动标识去重后仍有多个实例则报错。
@@ -22,8 +22,29 @@ import cv2
 import numpy as np
 import psutil
 
-#: 第七史诗包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
-GAME_PACKAGE = "com.zlongame.cn.epicseven"
+#: 第七史诗各发行版本的应用包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
+#: 国服由紫龙发行（官方包及 vivo/应用宝等渠道包），外服由 STOVE 统一发行
+#: （国际/亚/欧/美/日/韩服同一包名）。
+CN_GAME_PACKAGES = (
+    "com.zlongame.cn.epicseven",              # 国服官方
+    "com.zlongame.cn.epicseven.vivo",         # 国服 vivo 渠道
+    "com.tencent.tmgp.zlongame.cn.epicseven", # 国服应用宝渠道
+)
+OVERSEAS_GAME_PACKAGES = (
+    "com.stove.epic7.google",                 # 外服（STOVE：国际/亚/欧/美/日/韩服）
+    "com.stove.epic7.google.kbinstaller",     # 外服分发变体
+)
+GAME_PACKAGES = (*CN_GAME_PACKAGES, *OVERSEAS_GAME_PACKAGES)
+
+#: 命中的包名映射出的客户端区域。未知包名（空串）返回 None。
+REGION_CN = "cn"
+REGION_OVERSEAS = "overseas"
+
+
+def region_for_package(package: str) -> str | None:
+    if not package:
+        return None
+    return REGION_CN if package in CN_GAME_PACKAGES else REGION_OVERSEAS
 
 #: 在哪里找 adb.exe —— **不认任何模拟器品牌**。
 #: 各模拟器都自带 adb.exe，且都装在「程序安装目录」下。这里扫描常见的程序安装根目录，
@@ -167,15 +188,16 @@ def _find_adb_near(directory: Path, *, max_depth: int = 2) -> Path | None:
 
 @dataclass(frozen=True)
 class AdbDeviceSpec:
-    """一个 adb 设备号 + 它所属的游戏进程 PID。"""
+    """一个 adb 设备号 + 它所属的游戏进程 PID + 命中的游戏包名。"""
 
     serial: str
     game_pid: int
+    game_package: str
 
 
 def _probe_devices(
     adb: Path,
-    game_package: str,
+    game_packages: tuple[str, ...],
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
 ) -> tuple[list[AdbDeviceSpec], list[str], str, list[str]]:
     """列一次设备，返回（运行游戏的实例、离线设备、原始输出、在线设备）。"""
@@ -205,10 +227,17 @@ def _probe_devices(
         if state != "device":
             continue
         online.append(serial)
-        pid_result = runner(adb, ["-s", serial, "shell", "pidof", game_package])
-        pid_text = _output_bytes(pid_result).decode("utf-8", "replace").strip()
-        # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
-        pids = [int(token) for token in pid_text.split() if token.isdigit()]
+        # 逐个包名查进程：命中哪个包名就知道是国服还是外服。
+        matched_package = ""
+        pids: list[int] = []
+        for package in game_packages:
+            pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
+            pid_text = _output_bytes(pid_result).decode("utf-8", "replace").strip()
+            # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
+            pids = [int(token) for token in pid_text.split() if token.isdigit()]
+            if pids:
+                matched_package = package
+                break
         if not pids:
             continue
         same_pid = [device for device in devices if device.game_pid == pids[0]]
@@ -216,7 +245,9 @@ def _probe_devices(
             boot_id(device.serial) == identity for device in same_pid
         ):
             continue
-        devices.append(AdbDeviceSpec(serial=serial, game_pid=pids[0]))
+        devices.append(
+            AdbDeviceSpec(serial=serial, game_pid=pids[0], game_package=matched_package)
+        )
     return devices, offline, output, online
 
 
@@ -269,10 +300,10 @@ def _local_emulator_ports() -> list[int]:
 def discover_game_device(
     adb: Path,
     *,
-    game_package: str = GAME_PACKAGE,
+    game_packages: tuple[str, ...] = GAME_PACKAGES,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess] = _run,
 ) -> AdbDeviceSpec:
-    """找到唯一一个「正在跑第七史诗」的 adb 设备。
+    """找到唯一一个「正在跑第七史诗」的 adb 设备（国服与外服包名都认）。
 
     MuMu 单实例会监听多个端口（7555 / 16384 / 5555 / emulator-5554），
     ``adb devices`` 因此列出多个设备号；它们指向同一个游戏进程（pidof 同 PID）。
@@ -281,7 +312,7 @@ def discover_game_device(
     设备 offline 或 adb 服务刚冷启动时，先有界自修连接（重连 → 重建服务）再判定；
     没有在线设备时，尝试连接已知模拟器正在监听的本机端口。只支持单开。
     """
-    game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
+    game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
     repairs = 0
 
     if not game_devices and (
@@ -289,20 +320,20 @@ def discover_game_device(
     ):
         _repair_adb(adb, runner, (["reconnect", "offline"],))
         repairs = 1
-        game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
+        game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
 
         # 重连后设备已在线却没游戏进程 ⇒ 是「游戏没开」，不是连接故障，不再折腾服务。
         if not game_devices and (not online or offline):
             _repair_adb(adb, runner, (["kill-server"], ["start-server"]))
             repairs = 2
-            game_devices, offline, output, online = _probe_devices(adb, game_package, runner)
+            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
 
     if not game_devices and not online:
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in _local_emulator_ports())
         if commands:
             _repair_adb(adb, runner, commands)
             repairs += 1
-            game_devices, offline, _, online = _probe_devices(adb, game_package, runner)
+            game_devices, offline, _, online = _probe_devices(adb, game_packages, runner)
 
     if len(game_devices) > 1:
         devices = ", ".join(sorted(device.serial for device in game_devices))
@@ -313,8 +344,8 @@ def discover_game_device(
     if not game_devices:
         if online:
             raise EmulatorNotFound(
-                "ADB 已连接，但未找到正在运行第七史诗国服的安卓设备。"
-                "请在模拟器中打开国服游戏并进入大厅，再点「检测环境」。"
+                "ADB 已连接，但未找到正在运行第七史诗的安卓设备。"
+                "请在模拟器中打开游戏（国服或外服）并进入大厅，再点「检测环境」。"
             )
         repaired = f"已自动修复 ADB 连接 {repairs} 次仍未恢复。" if repairs else ""
         if offline:
@@ -351,16 +382,10 @@ class AdbEmulatorClient:
         return ["-s", self.device.serial]
 
     def run_raw(self, command: str, *, timeout: float = _ADB_TIMEOUT) -> bytes:
-        """执行一条原始 adb 命令（如 ``shell input tap 1 2`` / ``pull a b``）。
+        """执行原始 adb 命令，按 POSIX shlex.split 解析参数。
 
-        竖屏通道 ``PortraitChannel`` 的命令正是这种形式（``shell input tap …``），
-        复用它就能让竖屏段不用再拼 ldconsole 私有格式。
-
-        ⚠️⚠️ **参数用 ``shlex.split`` 按 POSIX 规则切分：Windows 路径里的反斜杠会被
-        当转义符吃掉**（``D:\\Cache\\Temp\\x.png`` → ``D:CacheTempx.png``，落到当前目录）。
-        2026-11-24 的竖屏截图就是这么坏了整整三天：``pull`` 写到别处、读的却是旧文件，
-        adb 还返回 0。⇒ **带本地路径的命令一律别走这里**；要么用 ``screencap_bgr`` 这类
-        已经成形的方法，要么把路径写成 ``/`` 分隔（``C:/tmp/x.png``）。
+        Windows 反斜杠会被当作转义符；本地路径请使用专用方法或正斜杠，
+        避免 pull 写至非预期位置后读取陈旧文件。
         """
         args = shlex.split(command)
         result = self._runner(self.adb, [*self._base(), *args], timeout=timeout)
@@ -384,8 +409,7 @@ class AdbEmulatorClient:
             )
             if result.returncode == 0:
                 data = bytes(result.stdout)
-                # ⚠️ 用原始字节直接解码：本机实测 exec-out 出来的 PNG 头是合法的
-                # \x89PNG\r\n\x1a\n，做 \r\n→\n 替换反而会破坏它（2026-11-21 踩过）。
+                # exec-out PNG 头包含合法 CRLF，直接解码原始字节，禁止换行替换。
                 try:
                     frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
                 except Exception:  # noqa: BLE001 —— 解码失败按「调用失败」重试
@@ -445,8 +469,13 @@ class AdbEmulatorClient:
 __all__ = [
     "AdbDeviceSpec",
     "AdbEmulatorClient",
+    "CN_GAME_PACKAGES",
     "EmulatorNotFound",
-    "GAME_PACKAGE",
+    "GAME_PACKAGES",
+    "OVERSEAS_GAME_PACKAGES",
+    "REGION_CN",
+    "REGION_OVERSEAS",
     "discover_game_device",
     "find_adb",
+    "region_for_package",
 ]

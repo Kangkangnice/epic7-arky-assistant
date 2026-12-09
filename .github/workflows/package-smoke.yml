@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - ".python-version"
       - "packaging/**"
       - "desktop/worker.py"
       - "desktop_qt/**"
@@ -33,11 +34,10 @@ jobs:
         with:
           path: auto_game_unified
 
-      # 3.13.14 是上一轮实际构建通过的打包解释器（3.11 也能跑测试，但 PySide6
-      # 的 wheel 集合不同；打包验证要跟已验证的环境一致）。
+      # 发行与开发测试共用仓库固定解释器版本。
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13.14"
+          python-version-file: auto_game_unified/.python-version
           cache: pip
           cache-dependency-path: |
             auto_game_unified/requirements.txt

@@ -20,6 +20,7 @@ def qt_app(monkeypatch):
 
 
 def test_task_page_shows_brand_art_and_every_route_icon(qt_app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QLabel
     from qfluentwidgets import SegmentedWidget
@@ -83,6 +84,9 @@ def test_task_page_shows_brand_art_and_every_route_icon(qt_app, tmp_path, monkey
         assert window.run_progress_bar.value() == 100
     finally:
         window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        qt_app.processEvents()
 
 
 def test_the_window_title_and_the_packaged_product_share_one_name():

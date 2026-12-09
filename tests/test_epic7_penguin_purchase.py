@@ -118,7 +118,7 @@ def test_complete_popup_wins_over_the_altar_underneath(templates):
 
 
 def test_pc_live_forest_frame_still_opens_the_altar(templates):
-    """2026-12-04 PC 现场帧：整页曾判「未识别」，必须识别成精灵之森并给出动作。"""
+    """PC 精灵之森整屏正例，须识别森林并给出合法动作。"""
     frame = load("forest_pc_live_20261204")
     m = machine(templates)
     assert m.observe_page(frame) is PenguinPage.FOREST
@@ -129,12 +129,7 @@ def test_pc_live_forest_frame_still_opens_the_altar(templates):
     "fixture", ["forest_pc_live_20261205_a", "forest_pc_live_20261205_b"]
 )
 def test_both_pc_live_failure_frames_walk_home_forest_altar(templates, fixture):
-    """2026-12-05 两帧 PC 失败实帧（21:08:22 / 21:09:35）。
-
-    旧实现里企鹅自裁的森林标题低通只有 0.7966（< 0.80），两帧都判「未识别」，
-    实际卡在进入森林之后、没走到成长祭坛。改用与圣域共用的森林标题证据后，
-    必须走完 HOME → FOREST → open-altar，并且恰好发一次 open-altar。
-    """
+    """两张 PC 森林渲染变体的独立标题低通参考分数 0.7966，低于 0.80；共享森林标题须支持 HOME → FOREST → open-altar，并且只发一次 open-altar。"""
     m = machine(templates, cycles=1)
     home = load("sanctuary_home")
     assert m.preview(home)[0].name == "open-forest"

@@ -1,22 +1,8 @@
-"""验证门槛（`tools/check.py`）的护栏。
+"""开发门禁护栏：范围选择、全量提示、内存预算、单进程全量及输出编码。
 
-守的是 2026-09-25 定的规矩：**改多少验多少，小改动不许白跑全量**。
-
-门槛本身会按改动范围选测试，但日常爱敲的 `check.py --vs HEAD` 取的是「工作区相对 HEAD 的
-**全部**改动」⇒ 上一轮没提交的共享模块会把判定永久拖成全量（2026-09-25 实测：只想验一行
-改动，连跑两次全量 408s / 457s，而局部只要 28.7 秒）。
-
-所以这里守住三件事：
-
-1. 判成全量时**一定会**喊话（为什么全量 + 怎么改成定向）—— 让「白跑 7 分钟」在屏幕上
-   变得刺眼；
-2. 暂存区为空、退化成「整个工作区判定」时**一定会**提醒 —— 这是白跑的头号成因；
-3. **默认不再自动跑全量**（2026-10-25 用户拍板）：共享模块按文件名定向，映射不到
-   只提示；全量是 `--full` 的显式选项。
-
-⚠️ 项目里的经验：**没护栏的规矩守不住**（唯一从来没被违反的规矩都带护栏测试）。
-下面这些断言针对的是「提示还在、还接在门槛上」，不是措辞本身 —— 措辞可以改，
-但别让提示悄悄消失、或者留着函数却把调用删了。
+全量提示须说明原因和定向入口；暂存区为空使用工作区时须提示。
+默认按文件映射定向检查，未映射时提示，显式 --full 执行完整测试。
+测试既验证提示内容，也验证门禁实际调用提示。
 """
 
 from __future__ import annotations
@@ -68,7 +54,7 @@ class FullRunNoticeTests(unittest.TestCase):
 
 
 class TargetedSelectionTests(unittest.TestCase):
-    """共享模块按文件名定向，映射不到只提示 —— **默认不再自动跑全量**。"""
+    """共享模块按文件名定向；无映射时提示。"""
 
     ALL_TESTS = [
         "test_daily_tasks.py",
@@ -360,8 +346,7 @@ class TestLayerSelection(unittest.TestCase):
             self.assertEqual(2, pr_tests.main())
         diff.assert_called_once_with("HEAD^1", "HEAD")
         self.assertEqual("auto_game_unified/tests", run.call_args.args[0][-1])
-        # 回退全量也只能起**一次** pytest，且目标就是整个目录 —— 与本地 --full 同口径
-        # （2026-12-02：全量一旦被拆成多波，墙钟与峰值都会失真）。
+        # 回退全量与本地 --full 一致：单次 pytest 覆盖完整目录。
         run.assert_called_once()
         command = run.call_args.args[0]
         self.assertIn("pytest", command)
@@ -388,16 +373,14 @@ class WorkspaceModeNoticeTests(unittest.TestCase):
 #  - raise：异常消息进 traceback（stderr）。
 # ⚠️ 「任意调用」不行：像 `PublicFlowVerification(mechanism="…⚠️…")` 那种是**文档数据**，
 #    还有 `report_workspace_tidy.add("| **⚠️ 别删** | …")` 是**写进 UTF-8 文件**的表格 ——
-#    它们根本不会被编码到控制台，按「任意调用」判会把它们全部误报（第一版就是这样）。
+#    文档数据与 UTF-8 文件输出不属于控制台编码检查范围。
 _CONSOLE_CALL_NAMES = ("print", "log")
 
 
 def _console_bound_strings(path: Path) -> list[tuple[int, str]]:
     """文件里**真的会进控制台或断言报告**的字符串字面量 -> [(行号, 内容)]。
 
-    走 AST 而不是按行扫：注释与 docstring 里的 "⇒" 完全无害，按行扫会把它们一起判违规
-    —— 包括本文件自己要举例说明这件事的那句 docstring（2026-09-30 第一版就是这么自己
-    撞自己的）。
+    使用 AST 限定实际控制台调用及异常消息，排除注释和 docstring。
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     found: list[tuple[int, str]] = []
@@ -423,12 +406,9 @@ def _console_bound_strings(path: Path) -> list[tuple[int, str]]:
 class AdaptiveWorkerCountTests(unittest.TestCase):
     """并行度必须**按当下的可用内存**决定，不能写死，并受峰值内存预算封顶。
 
-    实测教训（都在这台机器上量过）：
-      * 恒定 4 路 —— 内存吃紧时 4 片耗时之和 382 秒 -> 502 秒（开始换页），比单进程还慢；
-      * 恒定 1 路 —— 把空闲时的收益一起丢掉了（空闲 4 路 382 秒 -> 191 秒）；
-      * 2026-12-01 修掉界面用例的窗口泄漏后重测：单进程 120~250 MB，两路 399 MB、
-        三路 511 MB ⇒ 峰值 400 MB 的预算只够两路，所以默认档位封在
-        ``PARALLEL_DEFAULT_MAX``，要更多路必须用 ``EPIC7_CHECK_WORKERS`` 显式放开。
+    默认两路上限对应 400 MB 峰值预算的标定参考：单进程 120~250 MB、
+    两路 399 MB、三路 511 MB。显式 EPIC7_CHECK_WORKERS 可覆盖默认并行度。
+    这些参考值不替代当前机器的可用内存判断。
     """
 
     def _with_memory(self, gigabytes):
@@ -490,10 +470,8 @@ class AdaptiveWorkerCountTests(unittest.TestCase):
 class SingleProcessFullRunTests(unittest.TestCase):
     """全量只启动**一次** pytest，目标整个 `auto_game_unified/tests`。
 
-    2026-12-01 实测：分波多进程虽然压住了单进程峰值，却把全量拆成 19 次串行
-    重启（加上每次约 1.7 秒的进程启动与重复导入），累计墙钟 1715 秒。用户口径改成
-    「全量默认一个持续进程跑完整套」，所以全量分支必须跳过 ``choose_workers`` 与
-    ``_run_parallel``，一次把事情做完。
+    全量分支跳过 choose_workers 与 _run_parallel，避免重复进程启动和导入，
+    并保持整套测试的连续墙钟和峰值统计口径。
 
     这些断言盯的是「启动了几次 pytest、目标是什么」，不真的跑测试：用一个假进程
     接住 ``subprocess.Popen``。
@@ -674,9 +652,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
 class ConsoleEncodingTests(unittest.TestCase):
     """控制台编码兜底：编不出的字符只能变成 "?"，不能把门禁或实跑打死。
 
-    实测（2026-09-30）：本机控制台是 GBK，`print("⇒")` 抛 UnicodeEncodeError。
-    在门禁里那是「提交失败但看不出原因」；在实跑里那是**整条路线报失败**
-    （异常从 runtime.log 里穿出来）。所以有两道防线，各钉一条。
+    开发门禁和业务 CLI 均须防止 GBK 等控制台编码异常中断执行。
     """
 
     def test_the_gate_hardens_its_stdout(self):
@@ -691,11 +667,8 @@ class ConsoleEncodingTests(unittest.TestCase):
     def test_no_printable_string_carries_a_non_console_character(self):
         """源码里随便用 ⇒ / ⚠️；但**会被打印或抛出**的字符串里不许有。
 
-        ⚠️ 判据必须走 AST，不能按行扫：注释和 docstring 里写 "⇒" 完全无害，而按行扫会
-        把**本用例自己的 docstring**（它要举例说明这件事）当成违规 —— 2026-09-30 第一版
-        就是这么自己撞自己的。AST 天然分得清「字符串常量」与「注释」。
-
-        这个审计写成用例，是为了让新加的日志自己撞上来 —— 人工 review 抓不住。
+        使用 AST 限定实际输出与异常消息，不将注释、docstring 当作违规。
+        静态检查覆盖新增日志。
         """
         offenders: list[str] = []
         root = Path(__file__).resolve().parents[1]

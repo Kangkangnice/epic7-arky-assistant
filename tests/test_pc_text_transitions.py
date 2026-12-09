@@ -1,4 +1,4 @@
-"""PC action transitions from 2026-12-05 incident frames."""
+"""PC text-anchor action transitions on captured regression frames."""
 
 from pathlib import Path
 

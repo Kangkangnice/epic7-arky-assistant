@@ -403,6 +403,47 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertEqual(1, len(clicks))
         self.assertEqual(1, machine.gold_refresh_count)
 
+    def test_safe_list_waiter_counts_one_gold_batch_after_two_confirm_attempts(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        confirmation = fixture("gold_refresh_confirm_live_20261207")
+        screens = iter(_settled(confirmation, repeat=5) + _settled(fixture("list")))
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: next(screens),
+                clicks.append,
+                emit=lambda line: None,
+            ),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+
+        self.assertTrue(runner._wait_until_safe_list())
+        self.assertEqual(2, len(clicks))
+        self.assertEqual(1, machine.gold_refresh_count)
+
+    def test_safe_list_waiter_keeps_four_confirm_attempts_without_counting_unfinished_batch(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES))
+        confirmation = fixture("gold_refresh_confirm_live_20261207")
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: confirmation,
+                clicks.append,
+                emit=lambda line: None,
+            ),
+            sleep=lambda seconds: None,
+            refresh_mode="gold",
+            max_gold_refreshes=5,
+        )
+
+        self.assertFalse(runner._wait_until_safe_list())
+        self.assertEqual(4, len(clicks))
+        self.assertEqual(0, machine.gold_refresh_count)
+
     def test_safe_list_waiter_stops_when_gold_limit_is_reached(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("gold_refresh_confirm_live_20261207")

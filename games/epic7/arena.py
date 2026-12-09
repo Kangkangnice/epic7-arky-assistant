@@ -3104,6 +3104,7 @@ class ArenaRunner(TransactionalRunnerBase):
         # 确认框关掉、翻牌还没开始之间有一段静止画面，那还是上一批的列表。
         await_change = False
         refresh_confirm_clicks = 0
+        pending_gold_refresh = False
         refresh_attempts = 1 if action is not None else 0
         # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
         # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
@@ -3185,7 +3186,7 @@ class ArenaRunner(TransactionalRunnerBase):
                     )
                     return False
                 if using_paid:
-                    self.machine.gold_refresh_count += 1
+                    pending_gold_refresh = True
                 refresh_confirm_clicks += 1
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
@@ -3210,6 +3211,9 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 卡死由上面「画面持续无变化」的看门狗兜住。
                 self.sleep(self.poll_seconds)
                 continue
+            if pending_gold_refresh:
+                self.machine.gold_refresh_count += 1
+                pending_gold_refresh = False
             if self.machine.has_safe_opponent(screen):
                 if action is not None:
                     self.machine.commit(action, ArenaState.LIST)

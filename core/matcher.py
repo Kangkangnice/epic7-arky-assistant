@@ -3,7 +3,7 @@ import math
 import os
 import sys
 from collections import Counter, OrderedDict
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
@@ -451,19 +451,20 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
-    for retry_mode, scale in retries:
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=retry_mode,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    with ladder_preparation():
+        for retry_mode, scale in retries:
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=retry_mode,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     return best
 
 
@@ -514,21 +515,22 @@ def locate_with_fallback(
     ):
         return None
     best = match
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
-        candidate = find_best_template(
-            screen,
-            template,
-            region=region,
-            reference_size=reference_size,
-            mode=MATCH_MODE_SMOOTH,
-            template_scale=scale,
-        )
-        if candidate is not None and math.isfinite(candidate.score) and (
-            best is None or not math.isfinite(best.score) or candidate.score > best.score
-        ):
-            best = candidate
+    with ladder_preparation():
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale == 1.0:
+                continue
+            candidate = find_best_template(
+                screen,
+                template,
+                region=region,
+                reference_size=reference_size,
+                mode=MATCH_MODE_SMOOTH,
+                template_scale=scale,
+            )
+            if candidate is not None and math.isfinite(candidate.score) and (
+                best is None or not math.isfinite(best.score) or candidate.score > best.score
+            ):
+                best = candidate
     if best is None or not math.isfinite(best.score) or best.score < threshold:
         return None
     observer = _MATCH_OBSERVER.get()
@@ -538,6 +540,37 @@ def locate_with_fallback(
             MATCH_MODE_SMOOTH, best,
         )
     return best
+
+
+# Opt-in per-ladder computation sharing; no default production resolver.
+_LadderFactory = Callable[[], AbstractContextManager[None]]
+_LADDER_FACTORY: ContextVar[_LadderFactory | None] = ContextVar(
+    "ladder_factory", default=None,
+)
+_LADDER_PREPARE_SEARCH: ContextVar[Callable[[np.ndarray, str], np.ndarray] | None] = ContextVar(
+    "ladder_prepare_search", default=None,
+)
+_LADDER_RESIZE: ContextVar[
+    Callable[[np.ndarray, tuple[int, int], int], np.ndarray] | None
+] = ContextVar("ladder_resize", default=None)
+
+
+def ladder_preparation() -> AbstractContextManager[None]:
+    """Limit optional transform sharing to a single synchronous scale ladder."""
+    factory = _LADDER_FACTORY.get()
+    return nullcontext() if factory is None else factory()
+
+
+def _prepare_search(image: np.ndarray, mode: str) -> np.ndarray:
+    resolver = _LADDER_PREPARE_SEARCH.get()
+    return _prepare(image, mode) if resolver is None else resolver(image, mode)
+
+
+def _resize_template(image: np.ndarray, size: tuple[int, int], interpolation: int) -> np.ndarray:
+    resolver = _LADDER_RESIZE.get()
+    if resolver is None:
+        return cv2.resize(image, size, interpolation=interpolation)
+    return resolver(image, size, interpolation)
 
 
 def _prepare(image: np.ndarray, mode: str) -> np.ndarray:
@@ -605,7 +638,7 @@ def best_match(
     """
     _note_match_entry("best_match")
     if mode != MATCH_MODE_RAW:
-        search = _prepare(search, mode)
+        search = _prepare_search(search, mode)
         template = _prepare(template, mode)
     key: bytes | None = None
     if MATCH_CACHE_ENABLED:
@@ -699,8 +732,8 @@ def _template_search(
         target_width = max(1, round(template.shape[1] * scale_x))
         target_height = max(1, round(template.shape[0] * scale_y))
         interpolation = cv2.INTER_AREA if scale_x < 1 else cv2.INTER_CUBIC
-        template = cv2.resize(
-            template, (target_width, target_height), interpolation=interpolation
+        template = _resize_template(
+            template, (target_width, target_height), interpolation
         )
     offset_x = offset_y = 0
     search = screen
@@ -806,7 +839,7 @@ def _strict_scan_response(
         search, template, offset_x, offset_y = prepared
         height, width = template.shape[:2]
         if mode != MATCH_MODE_RAW:
-            search = _prepare(search, mode)
+            search = _prepare_search(search, mode)
             template = _prepare(template, mode)
         pixels = template.reshape(-1, 1 if template.ndim == 2 else template.shape[2])
         if not np.any(np.ptp(pixels, axis=0)):
@@ -955,26 +988,27 @@ def scan_repeated_text_templates(
     ):
         return first
     best = first
-    for scale in TEXT_FALLBACK_SCALES:
-        if scale == 1.0:
-            continue
-        attempt = scan_repeated_templates(
-            screen, template, threshold, region=region, reference_size=reference_size,
-            min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
-            template_scale=scale,
-        )
-        if attempt.rejection == "candidate_budget":
-            return attempt
-        if attempt.rejection is not None:
-            continue
-        if (
-            len(attempt.matches) > len(best.matches)
-            or (
-                len(attempt.matches) == len(best.matches) and attempt.matches
-                and attempt.matches[0].score > best.matches[0].score
+    with ladder_preparation():
+        for scale in TEXT_FALLBACK_SCALES:
+            if scale == 1.0:
+                continue
+            attempt = scan_repeated_templates(
+                screen, template, threshold, region=region, reference_size=reference_size,
+                min_gap=min_gap, max_matches=max_matches, mode=MATCH_MODE_SMOOTH,
+                template_scale=scale,
             )
-        ):
-            best = attempt
+            if attempt.rejection == "candidate_budget":
+                return attempt
+            if attempt.rejection is not None:
+                continue
+            if (
+                len(attempt.matches) > len(best.matches)
+                or (
+                    len(attempt.matches) == len(best.matches) and attempt.matches
+                    and attempt.matches[0].score > best.matches[0].score
+                )
+            ):
+                best = attempt
     return best
 
 

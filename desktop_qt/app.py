@@ -1944,7 +1944,7 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("运行环境复检开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
-        connection = self.controller.adb_connection if backend == "emulator" else None
+        connection = self.controller.recheck_connection() if backend == "emulator" else None
         # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
         # 普通 Path 会让只有 PC 素材的成就领取被误判成缺图。
         template_root = template_root_for_backend(self.template_root, backend)

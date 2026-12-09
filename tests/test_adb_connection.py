@@ -57,3 +57,17 @@ def test_manual_local_reconnect_requires_verified_game():
                                                selected_serial="127.0.0.1:6520")
     assert target.serial == "127.0.0.1:6520"
     assert ["kill-server"] not in calls
+
+
+def test_selected_alias_is_preserved_when_same_instance_has_two_serials():
+    def runner(adb, args):
+        if args == ["devices"]:
+            output = b"127.0.0.1:5555\tdevice\n127.0.0.1:6520\tdevice\n"
+        elif "boot_id" in args[-1]:
+            output = b"same-boot"
+        else:
+            output = b"123\n"
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    target = emulator_adb.discover_game_device(Path("adb.exe"), runner=runner,
+                                               selected_serial="127.0.0.1:6520")
+    assert target.serial == "127.0.0.1:6520"

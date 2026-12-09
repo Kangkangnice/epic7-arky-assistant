@@ -3,7 +3,7 @@ route: 运行环境兼容性与故障自诊断
 status: in-progress
 owner: 云端 Agent / 实机验证者
 started: 2026-12-10
-next_step: 复核候选版本验证及发现规则，继续连接恢复与安全边界
+next_step: 云端完整回归、独立审查与实机证据交接
 ---
 
 # 环境兼容性与故障自诊断专项实施单

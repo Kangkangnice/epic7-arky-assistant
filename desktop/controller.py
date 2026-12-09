@@ -91,6 +91,11 @@ class DesktopController:
         for mode, values in clean_all(state.params).items():
             self.options[mode] = values
 
+    def recheck_connection(self) -> AdbConnection:
+        """Recheck the admitted device, rather than rediscover another target."""
+        confirmed = getattr(self.preflight_report, "adb_connection", None)
+        return confirmed if confirmed is not None else self.adb_connection
+
     def set_adb_connection(self, connection: AdbConnection) -> None:
         if self.worker.running:
             raise RuntimeError("运行期间不能修改连接配置")
@@ -324,8 +329,8 @@ class DesktopController:
                 params={mode: dict(values) for mode, values in self.options.items()},
                 countdown_reminder=self.countdown_reminder,
                 qqbot=dict(self.qqbot_env),
-                adb_connection=(self.preflight_report.adb_connection if self.preflight_report
-                                and self.selected_backend == "emulator" else None),
+                adb_connection=(getattr(self.preflight_report, "adb_connection", None)
+                                if self.selected_backend == "emulator" else None),
             )
         )
 

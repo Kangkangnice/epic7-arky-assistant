@@ -17,6 +17,7 @@ import numpy as np
 import psutil
 import pyautogui
 
+from .environment_trace import ProbeError, note
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
@@ -257,6 +258,9 @@ class Epic7PcWindow:
     def _find_window(self):
         matches = []
         for hwnd, title, name in self._all_windows():
+            if name in {self._PROCESS_NAME, "epicseven_steam.exe"} or title == self._TITLE:
+                note("pc_window_candidate", process=name, title=title[:120],
+                     process_matches=name == self._PROCESS_NAME, title_matches=title == self._TITLE)
             if name != self._PROCESS_NAME:
                 continue
             if title != self._TITLE:
@@ -264,9 +268,11 @@ class Epic7PcWindow:
             if any(marker in title for marker in self._SUBWINDOW_MARKERS):
                 continue
             matches.append(hwnd)
+        note("pc_window_match_count", count=len(matches))
         if len(matches) != 1:
-            raise RuntimeError(
-                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个"
+            raise ProbeError(
+                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个",
+                "ENV-PC-001" if not matches else "ENV-GAME-003",
             )
         return matches[0]
 
@@ -397,9 +403,9 @@ class Epic7PcWindow:
         if not self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
             raise RuntimeError("无法读取 PC 游戏窗口的进程标识")
         if _is_process_elevated(pid.value) and not _is_process_elevated(os.getpid()):
-            raise RuntimeError(
+            raise ProbeError(
                 "PC 客户端以管理员权限运行，而当前自动化未提升权限；"
-                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。"
+                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。", "ENV-PC-003"
             )
 
     def ensure_render_size(self) -> WindowCalibration:
@@ -502,6 +508,8 @@ class Epic7PcWindow:
             self._validated_rect(hwnd)
             self._last_capture_reason = "UNKNOWN"
             frame = self._capture_client_bitblt(hwnd)
+            note("pc_capture_attempt", attempt=attempt, channel="GDI",
+                 result="frame" if frame is not None else self._last_capture_reason)
             self._check_capture_stop()
             if frame is not None:
                 canvas = self._legacy_canvas(frame)

@@ -392,3 +392,20 @@ class UnifiedWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_unauthorized_device_evidence_without_serial(monkeypatch):
+    from auto_game_unified.core import emulator_adb
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda: [])
+    trace = EnvironmentTrace("emulator", "manual")
+    with collect_environment(trace):
+        try:
+            discover_game_device(Path("adb.exe"), runner=lambda _a, _args: _result(b"private-device-id\tunauthorized\n"))
+        except emulator_adb.EmulatorNotFound as error:
+            assert error.code == "ENV-ADB-005"
+        else:
+            raise AssertionError("unauthorized device must block")
+    assert "private-device-id" not in str(trace.snapshot())
+    assert any(e.get("state") == "unauthorized" for e in trace.events)

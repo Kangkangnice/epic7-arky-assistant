@@ -257,3 +257,14 @@ def test_unfiltered_story_star_template_check_would_block_emulator():
     """直接验证补星路线的模拟器模板会因缺失素材而失败。"""
     with pytest.raises(FileNotFoundError):
         validate_route_templates("story_star", TEMPLATE_ROOT)
+
+
+def test_preflight_error_code_comes_from_source():
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    def missing():
+        raise ProbeError("arbitrary message", "ENV-ADB-001")
+
+    report = run_preflight(window_factory=missing, platform_name="Windows")
+    assert not report.can_start
+    assert report.error_code == "ENV-ADB-001"

@@ -30,6 +30,7 @@ class EnvironmentTrace:
     stage: str = "system"
     status: str = "incomplete"
     error_code: str | None = None
+    _device_aliases: dict[str, str] = field(default_factory=dict)
 
     def event(self, name: str, **fields: object) -> None:
         if len(self.events) >= 200:
@@ -78,3 +79,10 @@ def stage(name: str) -> None:
 
 def finish_stage(**fields: object) -> None:
     note("stage_passed", **fields)
+
+
+def device_alias(serial: str) -> str:
+    trace = _ACTIVE.get()
+    if trace is None:
+        return "not-recorded"
+    return trace._device_aliases.setdefault(serial, f"device-{len(trace._device_aliases) + 1}")

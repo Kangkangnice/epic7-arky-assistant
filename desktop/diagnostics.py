@@ -1,19 +1,22 @@
 """Create a user-reviewed, local diagnostic archive."""
 
+from __future__ import annotations
+
 from datetime import datetime
 import json
 from pathlib import Path
 import platform
 import re
 from tempfile import NamedTemporaryFile
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
-from auto_game_unified.desktop.preflight import PreflightReport
+if TYPE_CHECKING:
+    from auto_game_unified.desktop.preflight import PreflightReport
 
 PREFLIGHT_LOG_NAME = "desktop_preflight.log"
 _PREFLIGHT_LOG_LIMIT = 256 * 1024
@@ -135,8 +138,8 @@ def export_diagnostics(
                     parsed = json.loads(raw)
                     if not isinstance(parsed, dict):
                         continue
-                    text = json.dumps(parsed, ensure_ascii=False, indent=2)
-                    archive.writestr(f"environment/{path.name}", _redact_home(text, home))
+                    text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
+                    archive.writestr(f"environment/{path.name}", text)
                 except (OSError, ValueError, UnicodeError):
                     continue
         logs = root / "runtime_logs"
@@ -167,3 +170,13 @@ def _redact_home(text: str, user_home: Path) -> str:
     # 诊断包可能被贴到群里：凭证与接收者 openid 一律脱敏后再打包。
     redacted = redact_secrets(redacted)
     return _OPENID_PATH.sub(r"\1%OPENID%\2", redacted)
+
+
+def _redact_trace(value, home: Path):
+    if isinstance(value, str):
+        return _redact_home(value, home)
+    if isinstance(value, dict):
+        return {key: _redact_trace(item, home) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_trace(item, home) for item in value]
+    return value

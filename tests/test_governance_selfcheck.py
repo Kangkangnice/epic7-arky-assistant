@@ -135,15 +135,22 @@ def test_python_baseline_matches_ci_and_static_targets() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+", version)
     assert ".".join(map(str, sys.version_info[:3])) == version
     major, minor, _ = version.split(".")
-    for filename in ("tests.yml", "vision-baseline.yml", "package-smoke.yml", "research-performance.yml"):
-        src = _text(f".github/workflows/{filename}")
+    required_workflows = {"tests.yml", "vision-baseline.yml", "package-smoke.yml", "research-performance.yml"}
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
+    assert required_workflows <= {path.name for path in workflows}
+    for path in workflows:
+        filename = path.name
+        src = path.read_text(encoding="utf-8")
+        if filename not in required_workflows and "uses: actions/setup-python@" not in src:
+            continue
         assert src.count("uses: actions/setup-python@") == src.count(
             "python-version-file: auto_game_unified/.python-version"
         )
         assert "uses: actions/setup-python@" in src
         assert not re.search(r"^\s*python-version:", src, flags=re.MULTILINE)
         if filename != "tests.yml":
-            assert ".python-version" in src.split("permissions:", 1)[0] or filename == "package-smoke.yml"
+            if filename in required_workflows:
+                assert re.search(r"""^\s*-\s+['"]\.python-version['"]\s*$""", src.split("jobs:", 1)[0], flags=re.MULTILINE)
     config = tomllib.loads(_text("pyproject.toml"))["tool"]
     assert config["ruff"]["target-version"] == f"py{major}{minor}"
     assert config["mypy"]["python_version"] == f"{major}.{minor}"

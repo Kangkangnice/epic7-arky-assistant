@@ -1107,7 +1107,7 @@ def main() -> int:
 
     required = required_python_version()
     if sys.version_info[:3] != required:
-        print(f"[check] Python 版本不符：需要 {'.'.join(map(str, required))}，当前 {sys.version.split()[0]}；请激活项目环境或设置 AUTO_GAME_PYTHON。")
+        print(f"[check] Python 版本不符：需要 {'.'.join(map(str, required))}，当前 {sys.version.split()[0]}；请用固定版本解释器重新执行，Git 钩子可设置 AUTO_GAME_PYTHON。")
         return 1
 
     if args.plan and (args.install_hook or args.skip_tests):

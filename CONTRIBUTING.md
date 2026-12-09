@@ -16,7 +16,7 @@
 git clone <你的 fork 地址> auto_game_unified
 py -3.13 -m venv .venv
 $python = '.\.venv\Scripts\python.exe'
-& $python -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text().strip(), sys.version"
+& $python -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text(encoding='utf-8').strip(), sys.version"
 if ($LASTEXITCODE -ne 0) { throw 'Python 版本不符，请使用固定版本新建独立环境' }
 & $python -m pip install -r auto_game_unified\requirements-dev.txt
 & $python auto_game_unified/tools/check.py --install-hook

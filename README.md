@@ -76,8 +76,8 @@
 ```powershell
 git clone https://github.com/Kangkangnice/epic7-arky-assistant.git auto_game_unified
 py -3.13 -m venv auto_game_unified\.venv
-.\auto_game_unified\.venv\Scripts\python.exe -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text().strip(), sys.version"
-# 上一步版本核对失败时停止，改用正确解释器新建环境。
+.\auto_game_unified\.venv\Scripts\python.exe -c "import sys; from pathlib import Path; assert '.'.join(map(str, sys.version_info[:3])) == Path('auto_game_unified/.python-version').read_text(encoding='utf-8').strip(), sys.version"
+if ($LASTEXITCODE -ne 0) { throw 'Python 版本不符，请使用固定版本新建独立环境' }
 .\auto_game_unified\.venv\Scripts\python.exe -m pip install -r auto_game_unified\requirements.txt
 .\auto_game_unified\.venv\Scripts\python.exe -u -m auto_game_unified.desktop
 ```

@@ -373,11 +373,12 @@ class VisionSession:
                 anchor.threshold - matcher.TEXT_FALLBACK_NEAR_MISS
             )
         ):
-            for scale in matcher.TEXT_FALLBACK_SCALES:
-                if scale != 1.0:
-                    attempts.append(_locate(
-                        screen, anchor, matcher.MATCH_MODE_SMOOTH, scale,
-                    ))
+            with matcher.ladder_preparation():
+                for scale in matcher.TEXT_FALLBACK_SCALES:
+                    if scale != 1.0:
+                        attempts.append(_locate(
+                            screen, anchor, matcher.MATCH_MODE_SMOOTH, scale,
+                        ))
         invalid = [a for a in attempts if a.rejection not in (None, "multiple_peaks")]
         if invalid:
             return NativeAtomReading(EvidenceTruth.UNKNOWN, invalid[0])

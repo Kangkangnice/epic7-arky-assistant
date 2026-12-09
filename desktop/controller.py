@@ -75,6 +75,8 @@ class DesktopController:
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
         self.countdown_reminder = state.countdown_reminder
+        self.adb_connection = state.adb_connection
+        self.preflight_report = None
         names = [
             mode for mode in state.selection
             if mode in MODE_SPECS
@@ -88,6 +90,13 @@ class DesktopController:
                 self.cycles[mode] = cycles
         for mode, values in clean_all(state.params).items():
             self.options[mode] = values
+
+    def set_adb_connection(self, connection: AdbConnection) -> None:
+        if self.worker.running:
+            raise RuntimeError("运行期间不能修改连接配置")
+        if connection != self.adb_connection:
+            self.adb_connection = connection
+            self.preflight_report = None
 
     def set_options(self, mode: str, values: Mapping[str, object]) -> None:
         """改某条路线的可选项。非法值、越界值与未满足依赖按声明退回默认。"""

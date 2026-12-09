@@ -287,3 +287,14 @@ def test_broken_countdown_reminder_falls_back_to_on(tmp_path: Path) -> None:
         loaded = session.load(_write(tmp_path / f"{index}.json", {"countdown_reminder": raw}))
         assert loaded is not None
         assert loaded.countdown_reminder is True
+
+
+def test_adb_connection_session_roundtrip_and_old_default(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+
+    path = tmp_path / "session.json"
+    config = AdbConnection.manual(str(tmp_path / "中文 adb.exe"), "127.0.0.1:6520", 5038)
+    session.save(path, session.SessionState(adb_connection=config))
+    assert session.load(path).adb_connection == config
+    path.write_text('{"selection":[]}', encoding="utf-8")
+    assert session.load(path).adb_connection == AdbConnection()

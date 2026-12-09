@@ -61,6 +61,7 @@ from auto_game_unified.desktop_qt.typography import (
 )
 
 from auto_game_unified.core.autoclicker import AutoClicker
+from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core import qqbot_config
@@ -604,12 +605,29 @@ class QtDesktopWindow(FluentWindow):
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
+        self.adb_settings_button = PushButton(brand.icon("settings"), "", card)
+        self.adb_settings_button.setAccessibleName("模拟器高级连接设置")
+        self.adb_settings_button.setToolTip("模拟器高级连接设置")
+        self.adb_settings_button.setFixedWidth(30)
+        self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
+        layout.addWidget(self.adb_settings_button)
         self.hint_label = PushButton("ⓘ", card)
         self.hint_label.setAccessibleName("运行环境提示")
         self.hint_label.setFixedWidth(30)
         self.hint_label.clicked.connect(self._show_environment_hint)
         layout.addWidget(self.hint_label)
         return card
+
+    def _on_adb_settings_clicked(self) -> None:
+        if self._checking or self.worker.running or self.controller.selected_backend != "emulator":
+            return
+        dialog = AdbConnectionDialog(self, self.controller.adb_connection)
+        if dialog.exec():
+            self.controller.set_adb_connection(dialog.connection)
+            if self.controller.preflight_report is None:
+                self._set_environment_status("pending", "等待环境检测")
+            self._save_session()
+            self._sync_from_controller()
 
     def _show_environment_hint(self) -> None:
         # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。
@@ -1493,6 +1511,8 @@ class QtDesktopWindow(FluentWindow):
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
+        self.adb_settings_button.setVisible(self.controller.selected_backend == "emulator")
+        self.adb_settings_button.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -2238,6 +2258,7 @@ class QtDesktopWindow(FluentWindow):
                     for mode, values in self.controller.options.items()
                 },
                 countdown_reminder=self.controller.countdown_reminder,
+                adb_connection=self.controller.adb_connection,
             ),
         )
 

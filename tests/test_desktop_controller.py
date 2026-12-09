@@ -284,3 +284,15 @@ class DesktopControllerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_connection_change_invalidates_preflight(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    controller = DesktopController(worker=_RecordingWorker())
+    controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "ok"))
+    assert controller.can_start
+    controller.set_adb_connection(AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555"))
+    assert controller.preflight_report is None
+    assert not controller.can_start

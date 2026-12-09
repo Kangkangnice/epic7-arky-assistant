@@ -721,3 +721,18 @@ def test_other_exit_codes_leave_no_report(tmp_path: Path, exit_code: int):
     assert not [
         event for event in worker.drain_events() if event.kind == "report"
     ]
+
+
+def test_worker_passes_connection_only_to_emulator(tmp_path, monkeypatch):
+    from auto_game_unified.core.adb_connection import AdbConnection, CONNECTION_ENV
+
+    config = AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:6520", 5038)
+    monkeypatch.setenv(CONNECTION_ENV, "stale")
+    calls = []
+    worker = WorkerController(repo_parent=tmp_path, popen=lambda command, **kwargs: calls.append(kwargs) or FakeProcess())
+    worker.start(RunRequest(("story",), {"story": 1}, adb_connection=config))
+    worker.join_reader()
+    assert AdbConnection.decode(calls[0]["env"][CONNECTION_ENV]) == config
+    worker.start(RunRequest(("story",), {"story": 1}, backend="pc", adb_connection=config))
+    worker.join_reader()
+    assert CONNECTION_ENV not in calls[1]["env"]

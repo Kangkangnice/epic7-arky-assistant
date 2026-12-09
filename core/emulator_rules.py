@@ -1,0 +1,61 @@
+"""Discovery hints, not a claim of device or game compatibility.
+
+Only the discovery layer interprets vendor layouts. ADB transport and
+game identity verification remain shared. Source and validation scope:
+docs/wip/2026-12-10-environment-compatibility.md (until acceptance).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+RULESET_VERSION = 1
+
+
+@dataclass(frozen=True)
+class EmulatorRule:
+    key: str
+    process_names: tuple[str, ...]
+    adb_paths: tuple[str, ...]
+    listener_owners: tuple[str, ...] = ()
+
+
+# Executable names and relative installation layouts are discovery facts.
+# No guessed fixed port is contacted from this catalog.
+EMULATOR_RULES = (
+    EmulatorRule("ldplayer", ("dnplayer.exe", "ldvboxheadless.exe"),
+                 ("adb.exe", "../adb.exe"), ("dnplayer.exe", "ldvboxheadless.exe")),
+    EmulatorRule("mumu_legacy", ("nemuplayer.exe", "nemuheadless.exe", "mumuplayer.exe"),
+                 ("adb.exe", "vmonitor/bin/adb_server.exe", "../vmonitor/bin/adb_server.exe"),
+                 ("nemuheadless.exe",)),
+    EmulatorRule("mumu_nx", ("mumunxdevice.exe", "mumunxmain.exe"),
+                 ("adb.exe", "../../../nx_main/adb.exe"), ("mumunxdevice.exe",)),
+    EmulatorRule("bluestacks", ("hd-player.exe",),
+                 ("HD-Adb.exe", "Engine/ProgramFiles/HD-Adb.exe", "adb.exe"),
+                 ("hd-player.exe",)),
+    EmulatorRule("nox", ("nox.exe", "noxvmhandle.exe"),
+                 ("nox_adb.exe", "adb.exe", "../nox_adb.exe"),
+                 ("nox.exe", "noxvmhandle.exe")),
+    EmulatorRule("memu", ("memu.exe", "memuheadless.exe"),
+                 ("adb.exe", "../adb.exe"), ("memu.exe", "memuheadless.exe")),
+    EmulatorRule("avd", ("qemu-system-x86_64.exe", "qemu-system-aarch64.exe"),
+                 ("../../../platform-tools/adb.exe",)),
+    EmulatorRule("androws", ("androws.exe",), ("adb.exe",)),
+)
+
+
+def rule_for_process(name: str) -> EmulatorRule | None:
+    key = name.casefold()
+    return next((rule for rule in EMULATOR_RULES if key in rule.process_names), None)
+
+
+def adb_paths_for_process(executable: Path) -> tuple[Path, ...]:
+    rule = rule_for_process(executable.name)
+    if rule is None:
+        return ()
+    return tuple(executable.parent / path for path in rule.adb_paths)
+
+
+def listener_process_names() -> frozenset[str]:
+    return frozenset(name for rule in EMULATOR_RULES for name in rule.listener_owners)

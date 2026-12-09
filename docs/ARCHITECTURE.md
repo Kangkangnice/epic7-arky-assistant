@@ -47,7 +47,8 @@ auto_game_unified/
 │  ├─ autoclicker.py        # 固定点连点器（「实用工具」页；与路线无关，不认画面）
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
-│  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（不按品牌分叉，兼容范围需验收）
+│  ├─ emulator_rules.py     # 模拟器进程与 ADB 安装路径候选清单（不是支持声明）
+│  ├─ emulator_adb.py       # 候选版本验证、标准 ADB 设备发现、screencap 和输入
 │  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）

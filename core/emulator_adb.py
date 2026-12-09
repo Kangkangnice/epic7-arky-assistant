@@ -1,6 +1,6 @@
 """通用 ADB 模拟器后端：发现正在运行第七史诗（国服与外服）的安卓设备。
 
-ADB 发现、抓图与输入不依赖模拟器品牌或私有控制台；需可访问的 adb.exe、已连接设备、
+ADB 发现使用有限的厂商安装线索，抓图与输入统一走标准协议；需可访问的 ADB、已连接设备、
 游戏包名匹配及受支持的画面尺寸。按游戏 PID 和安卓启动标识去重后仍有多个实例则报错。
 既有 MuMu 实测：渲染区 1920x1080、screencap 与 tap 坐标一致、同一实例可暴露多个
 设备号；抓帧约 1.1 秒。品牌无关的协议不等于所有模拟器都已实机验收。
@@ -10,19 +10,23 @@ ADB 发现、抓图与输入不依赖模拟器品牌或私有控制台；需可�
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter, sleep
-from typing import Callable
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
 import psutil
 
 from .environment_trace import ProbeError, device_alias, note
+from .emulator_rules import (
+    RULESET_VERSION, adb_paths_for_process, listener_process_names, rule_for_process,
+)
 
 #: 第七史诗各发行版本的应用包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
 #: 国服由紫龙发行（官方包及 vivo/应用宝等渠道包），外服由 STOVE 统一发行
@@ -48,9 +52,7 @@ def region_for_package(package: str) -> str | None:
         return None
     return REGION_CN if package in CN_GAME_PACKAGES else REGION_OVERSEAS
 
-#: 在哪里找 adb.exe —— **不认任何模拟器品牌**。
-#: 各模拟器都自带 adb.exe，且都装在「程序安装目录」下。这里扫描常见的程序安装根目录，
-#: 在有限深度内找任意 adb.exe；新增模拟器无需改这里。顺序：先 PATH，再这些根目录。
+#: 未匹配安装布局时，在常见安装根有限搜索标准 adb.exe。
 _ADB_SEARCH_ROOTS = (
     r"C:\Program Files",
     r"C:\Program Files (x86)",
@@ -60,6 +62,9 @@ _ADB_SEARCH_ROOTS = (
 
 #: 只在安装根的浅层找（够覆盖各模拟器布局，又不至于扫爆整个盘）。
 _ADB_SCAN_DEPTH = 5
+_ADB_SCAN_DIRECTORIES = 512
+_ADB_MAX_CANDIDATES = 8
+_ADB_VERSION_TIMEOUT = 3.0
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -155,63 +160,93 @@ def _raise_on_adb_error(result: subprocess.CompletedProcess, action: str) -> Non
         )
 
 
-def find_adb() -> Path:
-    """找一个可用的 adb.exe —— **不认任何模拟器品牌**。
-
-    顺序：PATH → 从运行中的模拟器进程反推 → 扫描常见程序安装目录。
-    返回发现的候选 adb.exe；是否可连接目标游戏设备由后续发现流程验证。
-    找不到候选时抛 ``EmulatorNotFound``。
-    """
+def _adb_candidates() -> Iterator[tuple[Path, str]]:
+    """Yield candidate paths lazily; avoid searching unrelated running processes."""
     on_path = shutil.which("adb")
     if on_path:
-        note("adb_selected", source="PATH", executable=Path(on_path).name)
-        return Path(on_path)
+        yield Path(on_path), "PATH"
 
-    # 从正在运行的模拟器进程反推：adb.exe 通常就在这个进程 exe 的目录树下。
-    # 不认进程名，而是扫所有进程的 exe 路径里带 adb.exe 的同级/子目录。
     try:
-        seen_roots: set[Path] = set()
         for process in psutil.process_iter(["exe"]):
             exe = process.info.get("exe")
             if not exe:
                 continue
-            directory = Path(exe).parent
-            if directory in seen_roots:
+            executable = Path(exe)
+            rule = rule_for_process(executable.name)
+            if rule is None:
                 continue
-            seen_roots.add(directory)
-            found = _find_adb_near(directory)
-            if found is not None:
-                note("adb_selected", source="running_process_directory", executable=found.name)
-                return found
-    except Exception as error:  # noqa: BLE001 —— psutil 失败不该挡住后续兜底
+            note("emulator_rule_matched", rule=rule.key, process=executable.name)
+            for candidate in adb_paths_for_process(executable):
+                if candidate.is_file():
+                    yield candidate, rule.key
+    except (OSError, psutil.Error) as error:
         note("adb_process_discovery_error", exception_type=type(error).__name__)
 
-    # 兜底：扫描常见程序安装根目录（有限深度，找到即停，不认品牌）。
     for root in _ADB_SEARCH_ROOTS:
-        if not Path(root).is_dir():
-            continue
-        found = _find_adb_near(Path(root), max_depth=_ADB_SCAN_DEPTH)
-        if found is not None:
-            note("adb_selected", source="installation_root", executable=found.name)
-            return found
-
-    raise EmulatorNotFound(
-        "未找到 adb.exe：请把 adb.exe 所在目录加入系统 PATH 后重试。"
-        "（各安卓模拟器都自带 adb.exe）", "ENV-ADB-001"
-    )
+        if Path(root).is_dir():
+            for candidate in _installed_adb_candidates(Path(root)):
+                yield candidate, "installation_root"
 
 
-def _find_adb_near(directory: Path, *, max_depth: int = 2) -> Path | None:
-    """在 ``directory`` 下有限深度内找 adb.exe，找到第一个就返回。"""
+def _installed_adb_candidates(directory: Path) -> Iterator[Path]:
+    for index, (current, dirs, files) in enumerate(os.walk(directory)):
+        if index >= _ADB_SCAN_DIRECTORIES:
+            note("adb_scan_limit", directories=index)
+            return
+        if "adb.exe" in files:
+            yield Path(current) / "adb.exe"
+        if len(Path(current).relative_to(directory).parts) >= _ADB_SCAN_DEPTH:
+            dirs[:] = []
+
+
+def _adb_version(adb: Path) -> str | None:
+    """Validate the executable without contacting or restarting the ADB server."""
     try:
-        for depth, (current, dirs, files) in enumerate(os.walk(directory)):
-            if "adb.exe" in files:
-                return Path(current) / "adb.exe"
-            if depth >= max_depth:
-                dirs[:] = []
-    except OSError:
+        result = _run(adb, ["version"], timeout=_ADB_VERSION_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        note("adb_candidate_rejected", executable=adb.name, reason=type(error).__name__)
         return None
-    return None
+    match = re.search(rb"Android Debug Bridge version ([0-9]+\.[0-9]+\.[0-9]+)",
+                      _output_bytes(result))
+    if result.returncode != 0 or match is None:
+        note("adb_candidate_rejected", executable=adb.name, reason="invalid_version",
+             returncode=result.returncode)
+        return None
+    return match[1].decode("ascii")
+
+
+def find_adb() -> Path:
+    """Select the first bounded candidate that answers the standard version probe.
+
+    Version success does not establish a device connection. Do not cycle several
+    ADB servers merely because the selected client cannot see a game.
+    """
+    note("adb_ruleset", version=RULESET_VERSION)
+    seen: set[Path] = set()
+    for candidate, source in _adb_candidates():
+        try:
+            adb = candidate.resolve()
+        except OSError:
+            note("adb_candidate_rejected", executable=candidate.name, reason="path_resolution")
+            continue
+        if adb in seen:
+            continue
+        if len(seen) >= _ADB_MAX_CANDIDATES:
+            note("adb_candidate_limit", limit=_ADB_MAX_CANDIDATES)
+            break
+        seen.add(adb)
+        note("adb_candidate", source=source, executable=adb.name)
+        version = _adb_version(adb)
+        if version is not None:
+            note("adb_selected", source=source, executable=adb.name, version=version)
+            return adb
+
+    if seen:
+        raise EmulatorNotFound("发现 ADB 文件，但没有通过版本验证的候选。", "ENV-ADB-002")
+    raise EmulatorNotFound(
+        "未找到 adb.exe 或已知模拟器的 ADB 程序，请检查模拟器安装及系统 PATH。",
+        "ENV-ADB-001",
+    )
 
 
 @dataclass(frozen=True)
@@ -306,17 +341,7 @@ def _repair_adb(
 
 def _local_emulator_ports() -> list[int]:
     """只检查已知模拟器进程拥有的本机回环监听端口。"""
-    emulator_names = {
-        "mumunxdevice.exe",
-        "nemuheadless.exe",
-        "dnplayer.exe",
-        "ldvboxheadless.exe",
-        "hd-player.exe",
-        "nox.exe",
-        "noxvmhandle.exe",
-        "memu.exe",
-        "memuheadless.exe",
-    }
+    emulator_names = listener_process_names()
     pids = {
         process.pid
         for process in psutil.process_iter(["name"])

@@ -41,15 +41,16 @@ def _png_bytes(width: int = 1920, height: int = 1080) -> bytes:
 
 
 class FindAdbTests(unittest.TestCase):
-    """找 adb.exe：先 PATH，兜底从运行中进程/安装目录反推，不认品牌。"""
+    """候选发现与标准版本验证。"""
 
     def test_path_takes_priority(self):
-        with patch(
-            "auto_game_unified.core.emulator_adb.shutil.which",
-            return_value=r"C:\tools\adb.exe",
+        with (
+            patch("auto_game_unified.core.emulator_adb.shutil.which",
+                  return_value=r"C:\tools\adb.exe"),
+            patch("auto_game_unified.core.emulator_adb._adb_version", return_value="1.0.41"),
         ):
             found = find_adb()
-        self.assertEqual(Path(r"C:\tools\adb.exe"), found)
+        self.assertEqual(Path(r"C:\tools\adb.exe").resolve(), found)
 
     def test_reports_clearly_when_no_adb_anywhere(self):
         import auto_game_unified.core.emulator_adb as mod
@@ -409,3 +410,43 @@ def test_unauthorized_device_evidence_without_serial(monkeypatch):
             raise AssertionError("unauthorized device must block")
     assert "private-device-id" not in str(trace.snapshot())
     assert any(e.get("state") == "unauthorized" for e in trace.events)
+
+
+def test_vendor_adb_candidates_fallback_from_invalid_path(tmp_path, monkeypatch):
+    from auto_game_unified.core import emulator_adb as mod
+
+    invalid = tmp_path / "adb.exe"
+    invalid.write_bytes(b"not adb")
+    install = tmp_path / "蓝叠"
+    install.mkdir()
+    process = install / "HD-Player.exe"
+    vendor_adb = install / "HD-Adb.exe"
+    vendor_adb.write_bytes(b"mock")
+    monkeypatch.setattr(mod.shutil, "which", lambda _: str(invalid))
+    monkeypatch.setattr(mod.psutil, "process_iter",
+                        lambda _: [SimpleNamespace(info={"exe": str(process)})])
+    calls = []
+
+    def version(adb, args, **kwargs):
+        calls.append((adb, args, kwargs))
+        return _result(b"Android Debug Bridge version 1.0.41" if adb == vendor_adb else b"invalid")
+
+    monkeypatch.setattr(mod, "_run", version)
+    assert find_adb() == vendor_adb.resolve()
+    assert [call[1] for call in calls] == [["version"], ["version"]]
+
+
+def test_unknown_process_does_not_supply_executables(tmp_path):
+    from auto_game_unified.core.emulator_rules import adb_paths_for_process
+
+    assert adb_paths_for_process(tmp_path / "unrelated.exe") == ()
+
+
+def test_vendor_rules_preserve_existing_listener_scope():
+    from auto_game_unified.core.emulator_rules import listener_process_names
+
+    assert listener_process_names() == {
+        "mumunxdevice.exe", "nemuheadless.exe", "dnplayer.exe",
+        "ldvboxheadless.exe", "hd-player.exe", "nox.exe", "noxvmhandle.exe",
+        "memu.exe", "memuheadless.exe",
+    }

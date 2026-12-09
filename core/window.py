@@ -64,7 +64,7 @@ class WindowViewport:
 class Epic7Window:
     """使用 ADB 的模拟器窗口对象。
 
-    找设备、抓图、点击全走 ADB；不读窗口标题、不看进程名、不碰私有控制台。
+    发现层可使用模拟器安装线索；设备确认、抓图、点击统一走标准 ADB。
     """
 
     _RENDER_SIZE = (1920, 1080)

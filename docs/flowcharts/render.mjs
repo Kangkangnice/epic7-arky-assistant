@@ -213,7 +213,7 @@ for(const {file,name} of sources){
  const md=readText(file);let i=0;
  for(const match of md.matchAll(/```mermaid\n([\s\S]*?)```/g)){
   i++;count++;const filename=name+(name==='common'||i>1?'-'+i:'')+'.svg';
-  const title=name==='common'?["自动战斗流程","资源补充流程","返回大厅","多任务连续执行"][i-1]:name==='arena'&&i===2?'竞技场补旗':name==='arena'&&i===3?'竞技场对战及结算':i>1?([...md.slice(0,match.index).matchAll(/^#### (.+)$/gm)].at(-1)?.[1]??`${name} ${i}`):md.split('\n')[0].replace(/^# /,'');
+  const title=name==='common'?["自动战斗流程","资源补充流程","返回大厅","多任务连续执行","赛季路线入口"][i-1]:name==='arena'&&i===2?'竞技场补旗':name==='arena'&&i===3?'竞技场对战及结算':i>1?([...md.slice(0,match.index).matchAll(/^#### (.+)$/gm)].at(-1)?.[1]??`${name} ${i}`):md.split('\n')[0].replace(/^# /,'');
   if(generated.has(filename))throw Error('重复流程图：'+filename);
   generated.add(filename);
   const r=render(match[1],title),p=join(dir,'assets',filename);

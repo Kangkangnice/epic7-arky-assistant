@@ -506,15 +506,20 @@ class ShopRefreshRunner:
             last_screen,
         )
 
-    def _pending_row_visible(self, observation: ShopObservation) -> bool:
+    def _pending_slot_is_sold_out(self, observation: ShopObservation) -> bool:
         pending = self.machine.pending_purchase
         if pending is None:
             return False
-        return any(
-            row.kind is pending.row.kind
-            and row.buy_point is not None
-            and abs(row.item_center[1] - pending.row.item_center[1]) <= 90
+        candidates = [
+            row
             for row in observation.rows
+            if abs(row.item_center[1] - pending.row.item_center[1]) <= 90
+        ]
+        return (
+            len(candidates) == 1
+            and candidates[0].kind is pending.row.kind
+            and candidates[0].sold_out
+            and candidates[0].buy_point is None
         )
 
     def _sold_slot_key(
@@ -672,7 +677,7 @@ class ShopRefreshRunner:
                 return
             if observation.page is ShopPage.SHOP:
                 signature = self._observation_signature(observation)
-                if stable.update(signature) and not self._pending_row_visible(
+                if stable.update(signature) and self._pending_slot_is_sold_out(
                     observation
                 ):
                     self.machine.complete_purchase(

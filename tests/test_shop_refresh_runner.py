@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -21,6 +22,8 @@ from auto_game_unified.games.epic7.shop_refresh import (
     ShopRefreshStateMachine,
     ShopRunStats,
 )
+
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -332,6 +335,7 @@ def test_purchase_transaction_confirms_once_and_commits_after_shop_returns():
         item_score=0.91,
         alternate_score=0.20,
         row_key="row-sold",
+        sold_out=True,
     )
     returned = ShopObservation(
         page=ShopPage.SHOP,
@@ -364,8 +368,9 @@ def test_purchase_transaction_confirms_once_and_commits_after_shop_returns():
     assert runner._is_known_sold(sold_row)
 
 
-def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
-    observer = build_shop_refresh_observer(TEMPLATES)
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_current_mystic_purchase_fixtures_complete_one_real_transaction(backend):
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
     source_screen = _fixture("mystic_row_live_20260831")
     popup_screen = _fixture("mystic_purchase_confirm_live_20260831")
     sold_screen = _fixture("mystic_purchased_row_live_20260831")
@@ -398,7 +403,7 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
     assert runner._is_known_sold(sold_row)
 
 
-def test_current_pc_friendship_popup_completes_one_purchase():
+def test_current_pc_friendship_popup_cannot_commit_a_different_slot():
     observer = build_shop_refresh_observer(TEMPLATES)
     source_screen = _fixture("friendship_row_live_20261031")
     popup_screen = _fixture("friendship_purchase_confirm_pc_live_20261203")
@@ -410,7 +415,7 @@ def test_current_pc_friendship_popup_completes_one_purchase():
     runner = ShopRefreshRunner(
         ShopRefreshStateMachine(1),
         _runtime(
-            [popup_screen, popup_screen, popup_screen, sold_screen, sold_screen],
+            [popup_screen] * 3 + [sold_screen] * 16,
             clock=clock,
             clicks=clicks,
             swipes=[],
@@ -419,19 +424,22 @@ def test_current_pc_friendship_popup_completes_one_purchase():
         observer=observer,
         sleep=clock.sleep,
         poll_seconds=0.1,
+        transaction_timeout=0.7,
     )
 
-    runner._purchase_transaction(row, source, source_screen=source_screen)
+    with pytest.raises(RuntimeError, match="购买结果不明确"):
+        runner._purchase_transaction(row, source, source_screen=source_screen)
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_purchase_confirm") == 1
     assert actions.count("confirm_purchase") == 1
-    assert runner.machine.stats.initial_friendship == 1
-    assert runner.machine.stats.friendship_gold == 18_000
+    assert runner.machine.stats.initial_friendship == 0
+    assert runner.machine.stats.friendship_gold == 0
 
 
-def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
-    observer = build_shop_refresh_observer(TEMPLATES)
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_current_covenant_purchase_fixtures_complete_one_real_transaction(backend):
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
     source_screen = _fixture("covenant_row_live_20260831")
     popup_screen = _fixture("covenant_purchase_confirm_live_20260831")
     sold_screen = _fixture("covenant_purchased_row_live_20260831")
@@ -499,6 +507,50 @@ def test_purchase_result_unknown_never_repeats_irreversible_confirm():
     assert runner.machine.stats.initial_mystic == 0
 
 
+@pytest.mark.parametrize("case", ["missing", "no_marker", "other_slot", "ambiguous"])
+def test_purchase_requires_positive_sold_evidence_in_the_target_slot(case):
+    row = _row(ShopItemKind.COVENANT)
+    source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
+    confirm = ShopObservation(
+        page=ShopPage.PURCHASE_CONFIRM,
+        confirm_point=(1220, 815),
+        purchase_kind=ShopItemKind.COVENANT,
+        purchase_price=COVENANT_PRICE,
+    )
+    x, y = row.item_center
+    sold = replace(row, sold_out=True, buy_point=None)
+    rows = {
+        "missing": (),
+        "no_marker": (replace(row, buy_point=None),),
+        "other_slot": (replace(sold, item_center=(x, y + 200)),),
+        "ambiguous": (sold, replace(sold, item_center=(x, y + 40))),
+    }[case]
+    returned = ShopObservation(page=ShopPage.SHOP, rows=rows)
+    clock = _Clock()
+    clicks: list[tuple[tuple[int, int], str]] = []
+    runner = ShopRefreshRunner(
+        ShopRefreshStateMachine(1),
+        _runtime(
+            [_frame(1)] * 2 + [_frame(2)] * 16,
+            clock=clock,
+            clicks=clicks,
+            swipes=[],
+            logs=[],
+        ),
+        observer=_Observer({1: confirm, 2: returned}),
+        sleep=clock.sleep,
+        poll_seconds=0.1,
+        transaction_timeout=0.6,
+    )
+    with pytest.raises(RuntimeError, match="购买结果不明确"):
+        runner._purchase_transaction(row, source)
+
+    assert [action for _, action in clicks if action != "backend"] == [
+        "open_purchase_confirm", "confirm_purchase",
+    ]
+    assert runner.machine.stats.initial_covenant == 0
+
+
 def test_open_purchase_retries_when_the_same_source_row_remains():
     row = _row(ShopItemKind.COVENANT)
     source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
@@ -509,7 +561,11 @@ def test_open_purchase_retries_when_the_same_source_row_remains():
         purchase_kind=ShopItemKind.COVENANT,
         purchase_price=COVENANT_PRICE,
     )
-    returned = ShopObservation(page=ShopPage.SHOP, rows=(), list_fingerprint="sold")
+    returned = ShopObservation(
+        page=ShopPage.SHOP,
+        rows=(replace(row, buy_point=None, sold_out=True),),
+        list_fingerprint="sold",
+    )
     clock = _Clock()
     clicks: list[tuple[tuple[int, int], str]] = []
     runner = ShopRefreshRunner(

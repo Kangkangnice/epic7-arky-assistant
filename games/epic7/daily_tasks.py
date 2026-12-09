@@ -24,6 +24,7 @@ from auto_game_unified.core.countdown import (
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.safety_reporting import RecoveryStopped, interrupted_cycles
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
@@ -560,7 +561,7 @@ def run_daily_tasks(
                 stop_file=stop_file,
                 params=(params or {}).get(mode),
             )
-        except ManualStop:
+        except ManualStop as error:
             # 用户按了 P：停下来的语义是「别跑了」，整轮到此为止，
             # 但**不改已经跑完那几条的结论**。
             report.stopped_by_user = True
@@ -568,8 +569,10 @@ def run_daily_tasks(
                 DailyOutcome(
                     mode=mode,
                     label=label,
-                    status="stopped",
-                    detail="用户手动停止",
+                    status="failed" if isinstance(error, RecoveryStopped) else "stopped",
+                    detail=str(error) if isinstance(error, RecoveryStopped) else "用户手动停止",
+                    cycles=interrupted_cycles(error),
+                    target_cycles=cycles,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -585,6 +588,8 @@ def run_daily_tasks(
                     label=label,
                     status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=f"{type(error).__name__}: {error}",
+                    cycles=interrupted_cycles(error),
+                    target_cycles=cycles,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -596,6 +601,8 @@ def run_daily_tasks(
                     label=label,
                     status="failed",
                     detail=f"{type(error).__name__}: {error}",
+                    cycles=interrupted_cycles(error),
+                    target_cycles=cycles,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )

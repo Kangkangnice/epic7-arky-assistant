@@ -366,6 +366,55 @@ class FailureReturnHomeTests(unittest.TestCase):
                 home_return = _run_mode_with_exception(mode=mode, raised=error)
                 home_return.assert_not_called()
 
+    def test_failure_recovery_stop_preserves_original_and_confirmed_cycles(self):
+        from auto_game_unified.core.safety_reporting import RecoveryStopped, interrupted_cycles
+        from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
+
+        spec = get_mode("arena")
+        original = RuntimeError("页面故障")
+        attempted = []
+
+        def fail_after_two(runner, *, max_cycles):
+            runner.machine.completed_cycles = 2
+            raise original
+
+        def run_mode(**kwargs):
+            attempted.append(kwargs["spec"].name)
+            return main_module.run_mode(**kwargs)
+
+        with (
+            mock.patch.object(main_module, "_build_runtime"),
+            mock.patch.object(main_module, "Epic7Navigator"),
+            mock.patch.object(main_module, "HomeReturn") as builder,
+            mock.patch.object(main_module, "_enter_mode"),
+            mock.patch.object(spec.runner_type, "run", fail_after_two),
+        ):
+            builder.return_value.side_effect = ManualStop("P")
+            report = run_daily_tasks(
+                selected=("arena", "sanctuary"), dry_run=False,
+                cycles_override={"arena": 5}, run_mode=run_mode,
+                inspect=lambda: self.fail("人工停止不得巡检"),
+            )
+
+        self.assertEqual(["arena"], attempted)
+        self.assertTrue(report.stopped_by_user)
+        self.assertEqual("failed", report.outcomes[0].status)
+        self.assertEqual(2, report.outcomes[0].cycles)
+        self.assertEqual(5, report.outcomes[0].target_cycles)
+        self.assertIn("页面故障", report.outcomes[0].detail)
+        self.assertIn("2/5 轮", report.result_lines()[1])
+        self.assertEqual(2, interrupted_cycles(original))
+        builder.return_value.assert_called_once_with()
+
+        runtime = mock.Mock()
+        runtime.log.side_effect = OSError("disk full")
+        with self.assertRaises(RecoveryStopped) as caught:
+            main_module._try_return_home_after_failure(
+                mock.Mock(side_effect=ManualStop("P")), runtime, mode="arena", cause=original,
+            )
+        self.assertIs(original, caught.exception.__cause__)
+        self.assertEqual(2, interrupted_cycles(caught.exception))
+
     def test_every_route_goes_home_after_a_failure(self):
         """普通异常的安全收尾不按具名路线白名单分叉；保留停止及交易回执待确认等安全例外。"""
         error = RuntimeError("页面认不出来")
@@ -408,6 +457,43 @@ class CloseoutReportingTests(unittest.TestCase):
                 self.assertEqual(result.closeout_warning, warning)
                 self.assertEqual(result.stopped_during_closeout, stopped)
                 self.assertEqual(result.closeout_aborted, aborted)
+                builder.return_value.assert_called_once_with()
+
+
+    def test_closeout_reporting_failure_does_not_erase_completed_business(self):
+        spec = get_mode("story")
+
+        def run_to_closeout(runner, *, max_cycles):
+            runner._close_out()
+            return max_cycles
+
+        cases = (
+            (ManualStop("P"), True, False),
+            (SceneEvidenceUnconfirmed("前景证据未确认"), False, True),
+            (RuntimeError("回大厅超时"), False, False),
+            (None, False, False),
+        )
+        for failure, stopped, aborted in cases:
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(main_module, "_build_runtime") as runtime_builder,
+                mock.patch.object(main_module, "Epic7Navigator"),
+                mock.patch.object(main_module, "HomeReturn") as builder,
+                mock.patch.object(main_module, "_enter_mode"),
+                mock.patch.object(spec.runner_type, "run", run_to_closeout),
+            ):
+                builder.return_value.side_effect = failure
+                runtime_builder.return_value.log.side_effect = OSError("disk full")
+                runtime_builder.return_value.record_failure.side_effect = OSError("disk full")
+                result = main_module.run_mode(
+                    spec=spec, dry_run=False, max_cycles=2, start_state=spec.default_state,
+                )
+                self.assertEqual(2, result.completed_cycles)
+                self.assertEqual(stopped, result.stopped_during_closeout)
+                self.assertEqual(aborted, result.closeout_aborted)
+                self.assertTrue(result.closeout_warning)
+                if failure is None:
+                    self.assertIn("已确认回首页", result.closeout_warning)
                 builder.return_value.assert_called_once_with()
 
 

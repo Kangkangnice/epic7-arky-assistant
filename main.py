@@ -23,6 +23,10 @@ from auto_game_unified.core.vision_session import current_tracker, route_vision_
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import (
+    RecoveryStopped, interrupted_cycles, preserve_terminal_error, remember_completed_cycles,
+    report_closeout_log,
+)
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -135,6 +139,16 @@ def _reported_cycles(runner: object, completed: int) -> int:
         if isinstance(measured, int):
             return measured
     return completed
+
+
+def _remember_runner_progress(error: BaseException, runner: Any) -> None:
+    """Snapshot only the existing confirmed counter, before any recovery input."""
+    try:
+        completed = getattr(getattr(runner, "machine", None), "completed_cycles", None)
+        if type(completed) is int and completed >= 0:
+            remember_completed_cycles(error, _reported_cycles(runner, completed))
+    except Exception as snapshot_error:
+        error.add_note(f"已完成量读取失败：{snapshot_error}")
 
 
 def _elapsed_seconds(started_at: float) -> int:
@@ -374,8 +388,7 @@ def _try_return_home_after_failure(
 ) -> None:
     """异常退出前，尽力把游戏带回大厅。
 
-    与收尾（``_install_finish_home``）的差别：**失败一律吞掉**。异常已经在往外抛了，
-    这里再抛一个只会把真正的错因盖掉，用户看到的还是「回不了家」而不是「为什么挂」。
+    普通收尾失败不得替换原故障。但人工停止必须结束整轮，并保留原故障及已完成量。
 
     另外**不再问用户**、也不重试 —— 异常现场已经存档（diagnostic），回家只是顺手
     收拾一下，不是纠错。``cause`` 只写进日志，用来按首个故障归类；不在这里处理它。
@@ -383,20 +396,26 @@ def _try_return_home_after_failure(
     cause_fields = _cause_fields(cause)
     try:
         home_return()
-    except ManualStop:
-        runtime.log(
-            f"模式={mode} 异常收尾=回首页被手动停止 处理=放弃收尾{cause_fields}"
+    except ManualStop as stop:
+        stopped = RecoveryStopped(stop, cause)
+        preserve_terminal_error(
+            stopped, runtime.log,
+            f"模式={mode} 异常收尾=回首页被手动停止 处理=放弃收尾{cause_fields}",
         )
+        raise stopped from (cause if cause is not None else stop)
     except Exception as error:  # noqa: BLE001 —— 绝不能盖掉真正的错因
-        runtime.log(
+        message = (
             f"模式={mode} 异常收尾=回首页失败 "
             f"原因={type(error).__name__}: {_exception_summary(error)} "
             f"处理=已忽略（原异常照旧抛出）{cause_fields}"
         )
+        preserve_terminal_error(cause if cause is not None else error, runtime.log, message)
     else:
-        runtime.log(
-            f"模式={mode} 异常收尾=已回到首页 状态=可以衔接下一个任务{cause_fields}"
-        )
+        message = f"模式={mode} 异常收尾=已回到首页 状态=可以衔接下一个任务{cause_fields}"
+        if cause is not None:
+            preserve_terminal_error(cause, runtime.log, message)
+        else:
+            runtime.log(message)
 
 
 def _enter_mode(
@@ -480,23 +499,27 @@ def _install_finish_home(
         try:
             home_return()
         except ManualStop:
-            # 用户在收尾阶段按了 P：这不是「回不了家」，是「别动了」。
-            # 照实记一笔就收手，既不重试也不改结论。
-            runtime.log(f"模式={mode} 收尾=回首页被手动停止 处理=放弃收尾")
+            # 先登记停止事实；附加日志失败不能把已完成的业务改成失败。
             warning = "用户手动停止"
             on_warning(warning, True, False)
+            report_closeout_log(runtime, f"模式={mode} 收尾=回首页被手动停止 处理=放弃收尾")
             return warning
-        except SharedNoticeCloseUnconfirmed as error:
-            runtime.record_failure(error)
+        except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
             warning = str(error)
             on_warning(warning, False, True)
+            preserve_terminal_error(error, runtime.record_failure, error)
             return warning
         except Exception as error:  # noqa: BLE001 —— 契约要求绝不外抛
             warning = f"{type(error).__name__}: {error}"
             on_warning(warning, False, False)
             return warning
-        runtime.log(f"模式={mode} 收尾=已回到首页 状态=可以衔接下一个任务")
-        return None
+        warning = report_closeout_log(
+            runtime, f"模式={mode} 收尾=已回到首页 状态=可以衔接下一个任务",
+        )
+        if warning is not None:
+            warning = f"已确认回首页；{warning}"
+            on_warning(warning, False, False)
+        return warning
 
     # ⚠️ **必须是实例级 hasattr，不能查类**：`finish_home` 是在 ``__init__`` 里赋值的
     # 实例属性，`hasattr(ArenaRunner, "finish_home")` 恒为 False（类上看不到）。
@@ -747,23 +770,28 @@ def run_mode(
     _install_finish_home(runner, home_return, runtime, mode=spec.name, on_warning=report_closeout_warning)
     try:
         completed = runner.run(max_cycles=max_cycles)
-    except ManualStop:
+    except ManualStop as error:
         # 用户按 P 喊停 ⇒ 一个字都不动游戏（这是全线统一口径，见 runner_base._close_out）。
+        _remember_runner_progress(error, runner)
         raise
     except PurchaseReceiptUnclear as error:
-        runtime.record_failure(error)
+        _remember_runner_progress(error, runner)
+        preserve_terminal_error(error, runtime.record_failure, error)
         # 不可逆购买回执未明：保留当前对账现场，不走通用回大厅路径。
-        runtime.log(
-            f"模式={spec.name} 异常收尾=保留购买对账现场 原因={_exception_summary(error)} 处理=不回大厅直接结束"
+        preserve_terminal_error(
+            error, runtime.log,
+            f"模式={spec.name} 异常收尾=保留购买对账现场 原因={_exception_summary(error)} 处理=不回大厅直接结束",
         )
         raise
     except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
-        runtime.record_failure(error)
+        _remember_runner_progress(error, runner)
+        preserve_terminal_error(error, runtime.record_failure, error)
         raise
     except BaseException as error:
+        _remember_runner_progress(error, runner)
         # 其余异常按允许的公共路径尝试回大厅，保留原始异常及退出结果。
         # 手动停止、购买回执未明及指定证据不明情形由前置分支处理。
-        runtime.record_failure(error)
+        preserve_terminal_error(error, runtime.record_failure, error)
         if home_return is not None:
             _try_return_home_after_failure(
                 home_return, runtime, mode=spec.name, cause=error
@@ -1383,15 +1411,19 @@ def main(argv: list[str] | None = None) -> int:
 
     def report_outcome(
         status: str, elapsed: int, detail: str = "", result: RunResult | None = None,
+        error: BaseException | None = None,
     ) -> None:
+        measured = result.completed_cycles if result is not None else (
+            interrupted_cycles(error) if error is not None else None
+        )
         outcome = DailyOutcome(
             mode=args.mode,
             label=spec.label,
             status=status,
             detail=detail,
             elapsed_seconds=elapsed,
-            cycles=result.completed_cycles if result is not None else None,
-            target_cycles=args.max_cycles if result is not None else None,
+            cycles=measured,
+            target_cycles=args.max_cycles if measured is not None else None,
             outcome_summary=result.outcome_summary if result is not None else None,
             note=getattr(result, "note", None),
             closeout_warning=result.closeout_warning if result is not None else None,
@@ -1413,7 +1445,10 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ManualStop as error:
         print(f"手动停止 模式={args.mode} 原因={error}", flush=True)
-        report_outcome("stopped", _elapsed_seconds(started_at), str(error))
+        report_outcome(
+            "failed" if isinstance(error, RecoveryStopped) else "stopped",
+            _elapsed_seconds(started_at), str(error), error=error,
+        )
         return 130
     except PurchaseReceiptUnclear as error:
         elapsed = _elapsed_seconds(started_at)
@@ -1422,9 +1457,11 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             status="awaiting_confirmation",
             elapsed_seconds=elapsed,
+            completed_cycles=interrupted_cycles(error),
+            target_cycles=args.max_cycles,
             error=error,
         )
-        report_outcome("awaiting_confirmation", elapsed, str(error))
+        report_outcome("awaiting_confirmation", elapsed, str(error), error=error)
         return 1
     except RuntimeError as error:
         elapsed = _elapsed_seconds(started_at)
@@ -1433,10 +1470,12 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             status="failed",
             elapsed_seconds=elapsed,
+            completed_cycles=interrupted_cycles(error),
+            target_cycles=args.max_cycles,
             error=error,
         )
         print(f"运行失败 模式={args.mode} 原因={error}", flush=True)
-        report_outcome("failed", elapsed, str(error))
+        report_outcome("failed", elapsed, str(error), error=error)
         return 1
     except Exception as error:
         elapsed = _elapsed_seconds(started_at)
@@ -1445,24 +1484,28 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             status="failed",
             elapsed_seconds=elapsed,
+            completed_cycles=interrupted_cycles(error),
+            target_cycles=args.max_cycles,
             error=error,
         )
-        report_outcome("failed", elapsed, str(error))
+        report_outcome("failed", elapsed, str(error), error=error)
         raise
 
     # 自然终点（今日次数/内容已到底）与正常完成同发「已完成」；退出码仍按协议保留。
     completed_like = not result.resource_exhausted or result.natural_end
     status = "completed" if completed_like else "resource"
     elapsed = _elapsed_seconds(started_at)
-    _notify_live(
-        live=args.live,
-        mode=args.mode,
-        status=status,
-        elapsed_seconds=elapsed,
-        completed_cycles=result.completed_cycles,
-        target_cycles=args.max_cycles,
-        outcome_summary=result.outcome_summary,
-    )
+    stopped_at_closeout = getattr(result, "stopped_during_closeout", False) is True
+    if not stopped_at_closeout:
+        _notify_live(
+            live=args.live,
+            mode=args.mode,
+            status=status,
+            elapsed_seconds=elapsed,
+            completed_cycles=result.completed_cycles,
+            target_cycles=args.max_cycles,
+            outcome_summary=result.outcome_summary,
+        )
     record = f" 战绩=({result.outcome_summary})" if result.outcome_summary else ""
     print(
         f"完成 模式={args.mode} 轮次={result.completed_cycles}{record}",
@@ -1471,6 +1514,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.closeout_warning:
         print(f"收尾待确认 模式={args.mode} 原因={result.closeout_warning}", flush=True)
     report_outcome(status, elapsed, result=result)
+    if stopped_at_closeout:
+        return 130
     if getattr(result, "closeout_aborted", False) is True:
         return 1
     return 2 if result.resource_exhausted else 0

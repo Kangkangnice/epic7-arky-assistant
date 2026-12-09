@@ -15,6 +15,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import interrupted_purchase, report_closeout_log
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     EquipmentBagFull,
@@ -222,9 +223,10 @@ class ModeRunnerBase:
             return
         failure = self._finish_home()
         if failure is not None:
-            self.runtime.log(
+            report_closeout_log(
+                self.runtime,
                 f"模式={self._MODE_LABEL} 收尾=回首页失败 "
-                f"原因={failure} 处理=已忽略（不影响本次运行结论）"
+                f"原因={failure} 处理=已忽略（不影响本次运行结论）",
             )
 
     def _decision_hint(self, action_name: str, state: Any) -> str:
@@ -328,8 +330,8 @@ class ModeRunnerBase:
         if screen is not None and self.runtime.diagnostic_dir is not None:
             try:
                 diagnostic = self.runtime.save_diagnostic(f"receipt_timeout_{action.name}", screen)
-            except (OSError, RuntimeError) as error:
-                self.runtime.log(f"模式={self._MODE_LABEL} 回执未明诊断保存失败 {error}")
+            except Exception as save_error:
+                diagnostic = f"保存失败({type(save_error).__name__}: {save_error})"
         return PurchaseReceiptUnclear(
             f"动作[{action.name}]已提交一次，回执未明；已停止并保留现场。诊断={diagnostic}"
         )
@@ -338,6 +340,18 @@ class ModeRunnerBase:
         self, verify: Callable[[Any], bool], purchase: str, quota: tuple[int, int],
     ) -> None:
         """Poll without page recovery or popup input after a shop submission."""
+        try:
+            self._poll_shop_receipt(verify, purchase, quota)
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except Exception as error:
+            raise interrupted_purchase(
+                self.runtime, purchase, error, stage="已提交一次，核对同行配额或记录回执中断",
+            ) from error
+
+    def _poll_shop_receipt(
+        self, verify: Callable[[Any], bool], purchase: str, quota: tuple[int, int],
+    ) -> None:
         deadline = self.now() + self._timeout_for(self.machine.state)
         capture = getattr(self.runtime, "capture_unguarded", self._capture_frame)
         last_screen = None
@@ -372,8 +386,8 @@ class ModeRunnerBase:
         if last_screen is not None:
             try:
                 diagnostic = self.runtime.save_diagnostic("shop_purchase_receipt_timeout", last_screen)
-            except (OSError, RuntimeError) as error:
-                self.runtime.log(f"模式={self._MODE_LABEL} 购买回执诊断保存失败 {error}")
+            except Exception as save_error:
+                diagnostic = f"保存失败({type(save_error).__name__}: {save_error})"
         raise PurchaseReceiptUnclear(
             f"「{purchase}」已提交一次，等待后无法核对同一商品的配额扣减，"
             f"已停止并保留现场。诊断={diagnostic}"
@@ -707,7 +721,14 @@ class ModeRunnerBase:
                     raise self._unconfirmed_receipt(last_transition_action, self.runtime.last_frame()) from error
                 raise
             if self.runtime.diagnostic_dir is not None:
-                self.runtime.save_current_frame(screen)
+                try:
+                    self.runtime.save_current_frame(screen)
+                except ManualStop:
+                    raise
+                except Exception as error:
+                    if receipt_pending:
+                        raise self._unconfirmed_receipt(last_transition_action, screen) from error
+                    raise
             if receipt_pending and self.now() - state_started >= self._timeout_for(state_before):
                 raise self._unconfirmed_receipt(last_transition_action, screen)
 
@@ -1109,7 +1130,19 @@ class ModeRunnerBase:
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
                     )
-                self._perform_action(action)
+                try:
+                    self._perform_action(action)
+                except (ManualStop, PurchaseReceiptUnclear):
+                    raise
+                except Exception as error:
+                    # Only the registered shop confirmation owns this purchase
+                    # contract. Opening an offer and other irreversible actions
+                    # retain their existing route-specific behavior.
+                    if action.name in self._SHOP_PURCHASE_ACTIONS and getattr(action, "irreversible", False):
+                        raise interrupted_purchase(
+                            self.runtime, action.name, error, stage="尝试发送一次，设备是否收到未知",
+                        ) from error
+                    raise
                 self._after_action_click(action)
                 last_transition_action = action if target_pages else None
                 last_action_clicked_at = self.now()

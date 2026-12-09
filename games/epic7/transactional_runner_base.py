@@ -26,6 +26,9 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import (
+    interrupted_purchase, preserve_terminal_error, report_closeout_log,
+)
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -289,9 +292,10 @@ class TransactionalRunnerBase:
             return
         failure = self.finish_home()
         if failure is not None:
-            self.runtime.log(
+            report_closeout_log(
+                self.runtime,
                 f"模式={self._MODE_LABEL} 收尾=回首页失败 原因={failure} "
-                "处理=已忽略（不影响本次运行结论）"
+                "处理=已忽略（不影响本次运行结论）",
             )
 
     # ---- 战斗移交 ----
@@ -403,7 +407,17 @@ class TransactionalRunnerBase:
             else self.poll_seconds
         )
         self._log_transition_start(action)
-        self.runtime.click(action.point, action.name)
+        irreversible = bool(getattr(action, "irreversible", False))
+        try:
+            self.runtime.click(action.point, action.name)
+        except (ManualStop, PurchaseReceiptUnclear):
+            raise
+        except Exception as error:
+            if irreversible:
+                raise interrupted_purchase(
+                    self.runtime, action.name, error, stage="尝试发送一次，设备是否收到未知",
+                ) from error
+            raise
         # 点完先静置一轮，跳过「下一屏还没渲染出来」那一帧。
         # ⚠️ 睡在**这里**（不是循环头上），下面重试分支才能各自睡够同样的时长。
         self.sleep(settle)
@@ -424,10 +438,28 @@ class TransactionalRunnerBase:
                 # （能进这个循环就说明 ``runtime.click`` 已返回），回执还一帧没读到；
                 # 超时既不是游戏拒绝、也不是普通导航失败，处置见
                 # ``_stop_on_receipt_capture_timeout``。其余动作照原样抛。
-                if getattr(action, "irreversible", False):
+                if irreversible:
                     self._stop_on_receipt_capture_timeout(action, error, last_screen)
                 raise
-            self._save_frame(screen)
+            except (ManualStop, PurchaseReceiptUnclear):
+                raise
+            except Exception as error:
+                if irreversible:
+                    raise interrupted_purchase(
+                        self.runtime, action.name, error, stage="已提交一次，读取回执中断",
+                    ) from error
+                raise
+            try:
+                self._save_frame(screen)
+            except ManualStop:
+                raise
+            except Exception as error:
+                if getattr(action, "irreversible", False):
+                    raise PurchaseReceiptUnclear(
+                        f"不可逆动作 {action.name} 已提交一次，回执未明；"
+                        f"当前帧保存失败：{error}。已停止并保留现场，请对账实际扣费。"
+                    ) from error
+                raise
             frozen = screens_are_identical(last_screen, screen)
             last_screen = screen
             target = self.machine.action_target_state(screen, action)
@@ -494,14 +526,32 @@ class TransactionalRunnerBase:
                 if self.now() - progressed >= no_progress:
                     break
             self.sleep(self.poll_seconds)
-        diagnostic = self._save_failure_diagnostic(
-            self._transition_diagnostic_label(action),
-            screen,
-            action=action,
-            attempt=attempts,
-            conclusion="来源页面未退出或目标页面未稳定出现",
-        )
-        self._log_transition_failed(action, attempts, diagnostic)
+        try:
+            if getattr(action, "irreversible", False) and screen is None:
+                # No new capture on an unresolved transaction's terminal path.
+                read_last = getattr(self.runtime, "last_frame", None)
+                screen = read_last() if callable(read_last) else None
+            diagnostic = (
+                "not-available"
+                if getattr(action, "irreversible", False) and screen is None
+                else self._save_failure_diagnostic(
+                    self._transition_diagnostic_label(action),
+                    screen,
+                    action=action,
+                    attempt=attempts,
+                    conclusion="来源页面未退出或目标页面未稳定出现",
+                )
+            )
+            self._log_transition_failed(action, attempts, diagnostic)
+        except ManualStop:
+            raise
+        except Exception as error:
+            if getattr(action, "irreversible", False):
+                raise PurchaseReceiptUnclear(
+                    f"不可逆动作 {action.name} 已提交一次，回执未明；"
+                    f"失败诊断或日志保存失败：{error}。已停止并保留现场，请对账实际扣费。"
+                ) from error
+            raise
         message = self._transition_failure_message(action, attempts, diagnostic)
         if message is not None:
             raise RuntimeError(message)
@@ -539,17 +589,19 @@ class TransactionalRunnerBase:
             except Exception as save_error:  # noqa: BLE001
                 diagnostic = f"保存失败({type(save_error).__name__}: {save_error})"
         summary = f"{type(error).__name__}: {error}"
-        self.runtime.log(
-            f"模式={self._MODE_LABEL} 动作={action.name} "
-            f"结果=不可逆动作已提交一次 回执=读取时截图超时 "
-            f"原异常={summary} 最后可用证据={diagnostic} "
-            "处理=停下对账 现场保留"
-        )
-        raise PurchaseReceiptUnclear(
+        pending = PurchaseReceiptUnclear(
             f"不可逆动作 {action.name} 已提交一次，但读取回执时截图超时（{summary}）；"
             "未拿到游戏回执，禁止重发或点取消，请对账实际扣费。"
             f"最后可用证据={diagnostic}"
-        ) from error
+        )
+        preserve_terminal_error(
+            pending, self.runtime.log,
+            f"模式={self._MODE_LABEL} 动作={action.name} "
+            f"结果=不可逆动作已提交一次 回执=读取时截图超时 "
+            f"原异常={summary} 最后可用证据={diagnostic} "
+            "处理=停下对账 现场保留",
+        )
+        raise pending from error
 
     # ---- 主循环 ----
 

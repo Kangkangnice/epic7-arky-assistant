@@ -617,6 +617,27 @@ def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
     assert "收尾待确认（用户手动停止）" in report.result_lines()[1]
 
 
+@pytest.mark.parametrize("exhausted", [False, True])
+def test_single_closeout_stop_preserves_business_and_suppresses_notification(monkeypatch, capsys, exhausted):
+    from auto_game_unified import main
+    from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
+
+    result = main.RunResult(
+        2, resource_exhausted=exhausted, closeout_warning="用户手动停止",
+        stopped_during_closeout=True,
+    )
+    monkeypatch.setattr(main, "run_mode", lambda **kwargs: result)
+    notify = Mock()
+    monkeypatch.setattr(main, "_notify_live", notify)
+    assert main.main(["--mode", "arena", "--max-cycles", "5"]) == 130
+    notify.assert_not_called()
+    _, details = extract_run_result(capsys.readouterr().out.splitlines())
+    rows, _, _ = parse_result_details(details)
+    assert rows[0].status == ("未完成" if exhausted else "完成")
+    assert "2/5 轮" in rows[0].meta
+    assert "用户手动停止" in rows[0].note
+
+
 def test_purchase_receipt_unclear_only_stops_its_own_route():
     """购买回执未明：这一条记待确认，其余任务照常跑完。
 
@@ -646,6 +667,33 @@ def test_purchase_receipt_unclear_only_stops_its_own_route():
     assert report.aborted_reason is None
     assert "待确认" in report.result_lines()[1]
 
+
+
+@pytest.mark.parametrize("kind,status,code", [
+    ("failure", "失败", 1), ("pending", "待确认", 1), ("stop", "已停止", 130),
+])
+def test_single_interruption_reports_only_confirmed_cycles(monkeypatch, capsys, kind, status, code):
+    from auto_game_unified import main
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+    from auto_game_unified.core.safety_reporting import remember_completed_cycles
+    from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
+
+    error = {
+        "failure": RuntimeError("页面故障"),
+        "pending": PurchaseReceiptUnclear("回执未明"),
+        "stop": ManualStop("用户手动停止"),
+    }[kind]
+    remember_completed_cycles(error, 2)
+
+    def run_mode(**_kwargs):
+        raise error
+
+    monkeypatch.setattr(main, "run_mode", run_mode)
+    assert main.main(["--mode", "arena", "--max-cycles", "5"]) == code
+    _, details = extract_run_result(capsys.readouterr().out.splitlines())
+    rows, _, _ = parse_result_details(details)
+    assert rows[0].status == status
+    assert "2/5 轮" in rows[0].meta
 
 
 def test_unconfirmed_shop_scan_only_stops_its_own_route():

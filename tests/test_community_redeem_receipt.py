@@ -292,6 +292,29 @@ class FrozenConfirmPageTests(_RedeemCase):
         )
 
 
+    def test_terminal_report_failure_keeps_receipt_error_and_scene(self):
+        scene = _Scene([fixture(CONFIRM)])
+        runner, _machine = self.build(scene, portrait=_NoInputPortrait())
+        screen = fixture(CONFIRM)
+        cause = subprocess.TimeoutExpired(["adb", "screencap"], 20)
+        with (
+            patch.object(runner.runtime, "save_diagnostic", side_effect=OSError("PNG disk full")),
+            patch.object(runner.runtime, "log", side_effect=OSError("log disk full")),
+            patch.object(runner.runtime, "last_frame", return_value=screen),
+        ):
+            with self.assertRaises(PurchaseReceiptUnclear) as caught:
+                runner._stop_on_receipt_error(cause, "截图超时")
+            self.assertIs(cause, caught.exception.__cause__)
+            self.assertIn("保存失败", str(caught.exception))
+            with self.assertRaises(PurchaseReceiptUnclear) as caught:
+                runner._stop_on_receipt_unclear(screen, 90)
+            self.assertIn("保存失败", str(caught.exception))
+
+        self.assertTrue(runner._hold_scene)
+        self.assertEqual([], scene.clicks)
+        self.assertEqual(0, scene.backs)
+
+
 class StrangerAfterConfirmTests(_RedeemCase):
     """旧失败路径二：确认后落陌生页 ⇒ 旧代码按返回、重新开单、再确认一次。"""
 

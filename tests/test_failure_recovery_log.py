@@ -1,13 +1,14 @@
 """异常收尾日志的原始异常字段。
 
 回归目标：异常已经把游戏带回大厅时，运行日志仍要能按首个故障归类。
-只加观测字段，不改回家动作、退出码与异常传播。
+普通收尾失败保留首个异常；人工停止必须传播并保留原始故障。
 """
 
 import unittest
 from unittest.mock import Mock
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core.safety_reporting import RecoveryStopped
 
 
 class _LogCollector:
@@ -53,12 +54,17 @@ class FailureRecoveryLogTests(unittest.TestCase):
         runtime = _LogCollector()
         cause = RuntimeError("首个故障：周奖励红点未消失")
 
-        main_module._try_return_home_after_failure(
-            Mock(side_effect=main_module.ManualStop()),
-            runtime,
-            mode="arena",
-            cause=cause,
-        )
+        stop = main_module.ManualStop()
+        with self.assertRaises(RecoveryStopped) as caught:
+            main_module._try_return_home_after_failure(
+                Mock(side_effect=stop),
+                runtime,
+                mode="arena",
+                cause=cause,
+            )
+        self.assertIs(cause, caught.exception.__cause__)
+        self.assertIs(cause, caught.exception.original)
+        self.assertIsInstance(caught.exception, main_module.ManualStop)
 
         self.assertIn("回首页被手动停止", runtime.text)
         self.assertIn("原异常类型=RuntimeError", runtime.text)

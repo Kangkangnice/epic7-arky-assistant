@@ -25,6 +25,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.safety_reporting import preserve_terminal_error
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -2405,15 +2406,17 @@ class ArenaRunner(TransactionalRunnerBase):
             # 弹窗没关只是「回执未明」，不是「游戏明确拒绝」—— 没有拒绝证据就不能
             # 按资源耗尽收尾，更不能点取消抹掉现场。抛专用异常穿透主循环，停下对账。
             # 该异常在主循环里单独捕获后直接 raise，不会被当成「页面超时」继续下一轮。
-            self.runtime.log(
-                f"模式=竞技场 动作={action.name} 结果=购买已提交一次 回执=未明 "
-                f"处理=停下对账 现场保留 诊断={diagnostic}"
-            )
-            raise PurchaseReceiptUnclear(
+            pending = PurchaseReceiptUnclear(
                 f"购买 {action.name} 已提交一次，但游戏回执未明（弹窗未关闭）；"
                 f"未拿到明确拒绝证据，禁止重发或点取消，请对账实际扣费。"
-                f"已保存诊断 {diagnostic}"
+                f"诊断={diagnostic}"
             )
+            preserve_terminal_error(
+                pending, self.runtime.log,
+                f"模式=竞技场 动作={action.name} 结果=购买已提交一次 回执=未明 "
+                f"处理=停下对账 现场保留 诊断={diagnostic}",
+            )
+            raise pending
         del attempts
         return (
             f"点击 {action.name} 后画面未稳定进入"
@@ -2520,7 +2523,7 @@ class ArenaRunner(TransactionalRunnerBase):
         """
         try:
             screen = self.runtime.capture()
-        except SharedNoticeCloseUnconfirmed:
+        except (ManualStop, SharedNoticeCloseUnconfirmed):
             raise
         except Exception:  # noqa: BLE001 —— 收尾阶段不因读不到画面而中断
             return False
@@ -2538,7 +2541,7 @@ class ArenaRunner(TransactionalRunnerBase):
             self.sleep(self.poll_seconds)
             try:
                 screen = self.runtime.capture()
-            except SharedNoticeCloseUnconfirmed:
+            except (ManualStop, SharedNoticeCloseUnconfirmed):
                 raise
             except Exception:  # noqa: BLE001
                 return False

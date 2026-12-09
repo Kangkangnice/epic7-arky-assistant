@@ -81,10 +81,16 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 ## 从提交到合并
 
-从最新 `main` 建主题分支，逐个暂存本次改动，使用 `类型(范围): 一句话` 提交，正文写明原因。推送后开 PR，说明变更、实际验证、证据及尚待复核的范围。合并前通过名为 `pytest` 的必需检查并处理评审意见。职责和发布权限见[项目治理](GOVERNANCE.md)，字段见[PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
+先按[分支与 PR 生命周期](GOVERNANCE.md#分支与-pr-生命周期) 检查是否已有相同任务，确认范围及基线。外部贡献者通过自己的 fork 推送；以下 Git 命令在仓库根目录运行（Python 模块和测试仍从父目录运行）。第一次使用 fork 时登记主仓为 upstream；已有 upstream 时先检查 URL，不重复添加。只在当前工作树干净时切换分支，已有未提交工作先隔离，不使用 reset --hard 清理他人改动。
+
+逐个暂存本次改动，使用 `类型(范围): 一句话` 提交，正文写明原因。推送后开 PR，说明变更、实际验证、证据及尚待复核的范围。合并前通过名为 `pytest` 的必需检查并处理评审意见。职责和发布权限见[项目治理](GOVERNANCE.md)，字段见[PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 
 ```powershell
-git switch -c fix/arena-team-page
+git remote -v
+# 仅第一次配置 upstream 时执行下一行
+git remote add upstream https://github.com/Kangkangnice/epic7-arky-assistant.git
+git fetch upstream
+git switch -c fix/arena-team-page upstream/main
 git add -- games/epic7/arena.py
 git commit -m "fix(arena): 修复队伍页识别"
 git push -u origin HEAD

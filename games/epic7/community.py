@@ -2430,8 +2430,7 @@ class CommunityRunner(ModeRunnerBase):
     # 这条路线不打架，没有「已承诺战斗」环节。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 默认 45 秒是给「换页」定的。这几个动作点完**立刻**能看出生效没有
-    # （弹窗收起来 / 面板关掉 / 退回上一页），45 秒纯属白等。
+    # 普通及快速按钮共用公共重试间隔；名单保留给覆盖层契约检查。
     _QUICK_ACTIONS = frozenset(
         {
             "ack_redeem_done",
@@ -2446,17 +2445,14 @@ class CommunityRunner(ModeRunnerBase):
             "close_community",
             "logout_community",
             # 下拉刷新的效果看得很快：手势一松，要么页面消失、要么还是那一页。
-            # 按默认 45 秒等，白白把「拉活→再看一眼」的循环拖成一分钟一次。
             "refresh_community_page",
             # 关图片查看器同理：返回键按下去，那一屏要么没了、要么还在。
             "dismiss_image_viewer",
             # 签到：点完 4~6 秒内必出弹窗或图标变灰（实测 07:15:42→07:15:48）。
-            # 走默认 45 秒的话，「点空 → 等 8 帧 → 再点」这条自愈链会被节流拖死。
             "tap_signin",
             # 我的任务页签到格同理（实测点完 4 秒内出弹窗）。
             "tap_signin_in_tasks",
             # 陌生页逃生门的两级动作：返回键按下去，要么退回上一层、要么没动。
-            # 按默认 45 秒等，一轮逃生要拖成两分多钟，而它总共只有 3 级。
             "stranger_back",
             "stranger_back_arrow",
         }
@@ -2657,8 +2653,7 @@ class CommunityRunner(ModeRunnerBase):
     def _action_retry_seconds(self, action_name: str) -> float:
         if action_name == "enter_community":
             return self._ENTRY_RETRY_SECONDS
-        # 任务脚本那几步（点开帖子 / 返回 / 点赞 / 复制链接 / 再滑一次）点完**立刻**
-        # 能看出生效没有，按 45 秒等就是白等 —— 一天三条任务各来几遍，时间全耗在这。
+        # 滑动独立计时，普通与快速按钮共用公共间隔。
         if action_name in self._SWIPE_ACTIONS:
             return self._SWIPE_RETRY_SECONDS
         if action_name in self._QUICK_ACTIONS or action_name.startswith("task_"):

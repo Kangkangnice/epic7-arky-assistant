@@ -22,6 +22,7 @@ from auto_game_unified.core.countdown import (
     remaining_text,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.run_events import progress_line
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
@@ -112,7 +113,7 @@ class DailyOutcome:
             status = "purchase_pending"
         elif self.closeout_warning and status in {"completed", "resource"}:
             status = "awaiting_confirmation"
-        return f"每日任务进度：{self.mode} {status}"
+        return progress_line(self.mode, status)
 
     def reached_target(self) -> bool:
         """计划轮次已兑现（世界首领这种状态机计数恒 0 的路线另报实际场次）。"""
@@ -429,6 +430,7 @@ def run_daily_tasks(
     # 收尾巡检只读取支线刷新倒计时，不执行游戏任务、不消耗次数；失败不改变本轮结论。
     inspect: Optional[Callable[[], object]] = None,
     on_outcome: Callable[[DailyOutcome], None] | None = None,
+    on_start: Callable[[str], None] | None = None,
 ) -> DailyReport:
     """把 ``selected`` 里的路线**按它给的次序**逐条跑完，返回汇总。
 
@@ -524,6 +526,8 @@ def run_daily_tasks(
                 )
                 break
 
+        if on_start is not None:
+            on_start(mode)
         try:
             result = run_mode(
                 spec=spec,

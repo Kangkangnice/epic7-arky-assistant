@@ -6,6 +6,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 import re
 
+from auto_game_unified.core.run_events import (
+    PROGRESS_PREFIX, RESULT_PREFIX, STARTED, SUMMARY_PREFIX,
+)
+
 PENDING = "pending"
 RUNNING = "running"
 DONE = "done"
@@ -39,9 +43,6 @@ RESULT_STATUS_LABELS = {
     SKIPPED: "跳过",
 }
 
-SUMMARY_PREFIX = "每日任务汇总："
-RESULT_PREFIX = "每日任务结果："
-PROGRESS_PREFIX = "每日任务进度："
 _SUMMARY_ITEM = re.compile(r"(.+?) ([✓✗—])(?=$|\(|\[)")
 _CLOSEOUT_WARNING = "[收尾待确认]"
 _LIVE_OUTCOMES = {
@@ -68,11 +69,12 @@ class RouteProgress:
 class RunProgress:
     """记录执行顺序与正式汇总确认的路线结果。"""
 
-    def __init__(self, routes: Iterable[tuple[str, str]]) -> None:
+    def __init__(self, routes: Iterable[tuple[str, str]], *, legacy_mode_lines: bool = True) -> None:
         self._routes = tuple(RouteProgress(mode, label, PENDING) for mode, label in routes)
         self._statuses = [PENDING] * len(self._routes)
         self._current = -1
         self._current_observed = False
+        self._legacy_mode_lines = legacy_mode_lines
         self._finished = False
         self._aborted = False
         self._receipt_pending = False
@@ -141,6 +143,10 @@ class RunProgress:
         if line.startswith(PROGRESS_PREFIX):
             mode, _, outcome = line.removeprefix(PROGRESS_PREFIX).partition(" ")
             index = self._index_by_token.get(mode)
+            if outcome == STARTED:
+                if index is not None:
+                    self._note_started(index)
+                return
             status = _LIVE_OUTCOMES.get(outcome)
             if index is not None and status is not None:
                 if outcome == "purchase_pending":
@@ -150,6 +156,8 @@ class RunProgress:
         if line.startswith(SUMMARY_PREFIX):
             self._note_summary(line.removeprefix(SUMMARY_PREFIX))
             return
+        if not self._legacy_mode_lines:
+            return
         tail = line.partition("模式=")[2]
         if not tail:
             return
@@ -157,7 +165,11 @@ class RunProgress:
         if not parts:
             return
         index = self._index_by_token.get(parts[0])
-        if index is None or index < self._current or self._routes[index].mode in self._reported:
+        if index is not None:
+            self._note_started(index)
+
+    def _note_started(self, index: int) -> None:
+        if index < self._current or self._routes[index].mode in self._reported:
             return
         if index > self._current:
             self._close_current()

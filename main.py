@@ -23,6 +23,9 @@ from auto_game_unified.core.vision_session import current_tracker, route_vision_
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.run_events import (
+    RESULT_PREFIX, STARTED, SUMMARY_PREFIX, progress_line,
+)
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -1226,6 +1229,7 @@ def _run_daily_scoped(
             else None
         ),
         on_outcome=report_outcome if args.stop_file else None,
+        on_start=(lambda mode: print(progress_line(mode, STARTED), flush=True)) if args.stop_file else None,
     )
     elapsed = _elapsed_seconds(started_at)
     if report.elapsed_seconds <= 0:
@@ -1241,10 +1245,10 @@ def _run_daily_scoped(
 
 def _print_run_report(report: DailyReport) -> None:
     # 进度条与会话存档依赖「每日任务汇总：」前缀。
-    print(f"每日任务汇总：{report.summary_line()}", flush=True)
+    print(f"{SUMMARY_PREFIX}{report.summary_line()}", flush=True)
     # 逐条明细另走一组行：界面结果卡只读这些行，不去解析任何路线日志。
     for line in report.result_lines():
-        print(f"每日任务结果：{line}", flush=True)
+        print(f"{RESULT_PREFIX}{line}", flush=True)
 
 
 def _apply_fixed_cycles(args: argparse.Namespace) -> None:
@@ -1400,6 +1404,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_run_report(DailyReport(outcomes=[outcome], elapsed_seconds=elapsed))
 
+    if args.stop_file:
+        print(progress_line(args.mode, STARTED), flush=True)
     try:
         result = run_mode(
             spec=spec,

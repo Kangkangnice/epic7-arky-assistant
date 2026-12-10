@@ -32,7 +32,9 @@ from auto_game_unified.core.runtime import (
     Runtime,
 )
 from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
     ConclusionGate,
+    SourceRetryGate,
     StableObservation,
     meaningful_change,
 )
@@ -1987,6 +1989,7 @@ class ArenaStateMachine:
             self._npc_tab_checked,
             self._npc_fallback,
             self.weekly_reward_checked,
+            self.skystone_purchase_count,
             set(self.battle_kinds),
         )
         try:
@@ -2001,6 +2004,7 @@ class ArenaStateMachine:
                 self._npc_tab_checked,
                 self._npc_fallback,
                 self.weekly_reward_checked,
+                self.skystone_purchase_count,
                 self.battle_kinds,
             ) = snapshot
 
@@ -2151,6 +2155,9 @@ class ArenaRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "竞技场"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "challenge", "confirm-result", "purchase-friendship-ticket",
+    })
 
     _TIMEOUT_SECONDS = {
         ArenaState.LIST: 40,
@@ -2159,11 +2166,8 @@ class ArenaRunner(TransactionalRunnerBase):
         ArenaState.BATTLE: 60,
         ArenaState.RESULT: 120,
         ArenaState.CONFIRMING: 45,
-        # 等待段是**独立绝对上限**（用户口径：快速战斗等待 3 秒到几十秒）：
-        # 过场动画一直在动，meaningful_change 恒成立，no_progress 预算不会触发，
-        # 只能靠这个上限兜底。转场预算那边的 180 秒共享上限不受影响
-        # （_transition_budget 仍然 min(180, …)）。
-        ArenaState.QUICK_WAIT: 300,
+        # 快速等待段只读，过场动画持续变化不能替代业务进展。
+        ArenaState.QUICK_WAIT: 120,
         ArenaState.QUICK_RESULT: 120,
     }
 
@@ -2175,9 +2179,8 @@ class ArenaRunner(TransactionalRunnerBase):
     # 没落盘到等待页，失败图已经是结算页），5 秒可能整段错过，1 秒太密；取 2 秒。
     _QUICK_WAIT_PROBE_SECONDS = 2.0
 
-    # 刷新批次标定约16秒（六批共96秒），按1.25倍余量取20秒，
-    # 含确认框、翻牌稳定及名单判定。
-    _REFRESH_BATCH_SECONDS = 20.0
+    # 单批覆盖确认框、翻牌稳定及名单判定；另有整轮有界预算。
+    _REFRESH_BATCH_SECONDS = 30.0
     # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
     _REFRESH_LEAD_SECONDS = 5.0
     # 免费模式最多两批：首批免费，第二批冷却未好会弹金币框，那时就收工。
@@ -2190,6 +2193,13 @@ class ArenaRunner(TransactionalRunnerBase):
 
     # 购旗点下去就花友情点/天空石：提交后读回执时取图超时，按「已提交」停下对账。
     _RECEIPT_PENDING_ACTIONS = frozenset(_PURCHASE_ACTIONS)
+
+    def _retry_point(self, action: Action, screen: np.ndarray) -> Optional[tuple[int, int]]:
+        """购旗报价或按钮未确认时，本帧不给出补点坐标。"""
+        try:
+            return super()._retry_point(action, screen)
+        except TicketExhausted:
+            return None
 
     def __init__(
         self,
@@ -3205,8 +3215,9 @@ class ArenaRunner(TransactionalRunnerBase):
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
-        刷新总窗口按批数推导，列表无进展超时独立。
+        每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
         """
+        batch_started = self.now()
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
         last_progress = started
@@ -3217,7 +3228,8 @@ class ArenaRunner(TransactionalRunnerBase):
         # 点完刷新/确认之后，必须先看到画面真的变过，才允许拿这几帧去判：
         # 确认框关掉、翻牌还没开始之间有一段静止画面，那还是上一批的列表。
         await_change = False
-        refresh_confirm_clicks = 0
+        confirm_retry: SourceRetryGate | None = None
+        confirmed_paid: bool | None = None
         refresh_attempts = 1 if action is not None else 0
         # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
         # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
@@ -3225,6 +3237,12 @@ class ArenaRunner(TransactionalRunnerBase):
             1 + self.max_gold_refreshes if self.refresh_mode == "gold" else None
         )
         while self.now() - started < absolute:
+            if self.now() - batch_started >= self._REFRESH_BATCH_SECONDS:
+                self.runtime.log(
+                    "模式=竞技场 页面=对手列表 动作=安全停止 "
+                    f"原因=本批刷新验收超时 {self._REFRESH_BATCH_SECONDS:.0f}秒"
+                )
+                return False
             screen = self.runtime.capture()
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
@@ -3254,6 +3272,8 @@ class ArenaRunner(TransactionalRunnerBase):
             # 只认落定的帧：连续两帧没有可辨认的变化，才允许下结论。
             still = not changed
             if not (settled.update("still" if still else "moving") and still):
+                if confirm_retry is not None:
+                    confirm_retry.observe(None)
                 self.sleep(self.poll_seconds)
                 continue
             # 前景确认窗否决底层列表：遮罩会压暗红色状态像素，不能把
@@ -3267,6 +3287,12 @@ class ArenaRunner(TransactionalRunnerBase):
                     refresh_confirm = paid_confirm
                     using_paid = True
             if refresh_confirm is not None:
+                if confirm_retry is not None:
+                    # 同一批只能重试原报价类型；不因弹窗变更而授权另一种刷新。
+                    confirm_retry.observe(using_paid == confirmed_paid)
+                    if not confirm_retry.can_retry:
+                        self.sleep(self.poll_seconds)
+                        continue
                 if using_paid and self.refresh_mode == "free":
                     # 免费是冷却制：弹金币框说明免费还没好。免费模式不花金币，
                     # 按业务空态收工，不点这个框，也不在那干等冷却。
@@ -3290,20 +3316,18 @@ class ArenaRunner(TransactionalRunnerBase):
                         f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes}），仍无安全对手"
                     )
-                if refresh_confirm_clicks >= 4:
-                    # 同一批点四帧框还在：不是「没对手」，是点击没落到按钮上。
-                    # 这条路留给故障，不当成业务空态。
-                    self.runtime.log(
-                        "模式=竞技场 页面=刷新确认 动作=安全停止 "
-                        f"连点={refresh_confirm_clicks}/4 原因=确认框点不掉"
+                if confirm_retry is None:
+                    confirm_retry = SourceRetryGate(
+                        retry_seconds=DEFAULT_ACTION_RETRY_SECONDS, now=self.now,
                     )
-                    return False
+                    confirmed_paid = using_paid
+                else:
+                    confirm_retry.record_retry()
                 if using_paid:
                     self.machine.gold_refresh_count += 1
-                refresh_confirm_clicks += 1
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
-                    f"动作=confirm-free-refresh 尝试={refresh_confirm_clicks}/4 "
+                    f"动作=confirm-free-refresh 尝试={confirm_retry.attempts}/{confirm_retry.max_attempts} "
                     f"金币刷新={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
@@ -3315,6 +3339,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 await_change = True
                 self.sleep(self._SETTLE_SECONDS)
                 continue
+            if confirm_retry is not None:
+                # 明确落到列表即结束原确认框的补点授权；未知帧只清稳定计数。
+                confirm_retry.observe(
+                    False if self.machine.is_in_state(screen, ArenaState.LIST) else None
+                )
             if await_change:
                 # 点完还没看到画面变过：这一帧仍是上一批的列表，不判。
                 self.sleep(self.poll_seconds)
@@ -3367,19 +3396,18 @@ class ArenaRunner(TransactionalRunnerBase):
                     f"金币刷新已花满（{self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes}），仍无安全对手"
                 )
-            # 每开启一批新对手，确认框连点计数清零：4 次保护是「同一批别空点
-            # 4 次」，不是「整轮最多点 4 次」。
-            refresh_confirm_clicks = 0
+            # 只有开启新批次，才能建立新的确认输入预算。
+            confirm_retry = None
+            confirmed_paid = None
             refresh_attempts += 1
             self.runtime.log(
                 "模式=竞技场 转场重试 动作=refresh-opponents "
                 f"来源=新一批对手仍无安全选项 尝试={refresh_attempts}/"
                 f"{max_refresh_attempts or '不限'} 坐标={action.point}"
             )
+            batch_started = self.now()
             self.runtime.click(action.point, action.name)
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)
-            continue
-            self.sleep(self.poll_seconds)
         return False

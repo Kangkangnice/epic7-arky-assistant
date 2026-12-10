@@ -124,19 +124,73 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
         action = machine.next_action(fixture("selected"))
-        screens = iter(
-            [fixture("selected"), fixture("selected"), fixture("team"), fixture("team")]
-        )
+        selected, team = fixture("selected"), fixture("team")
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
+        times = []
+
+        def click(point):
+            clicks.append(point)
+            times.append(clock[0])
+
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: selected if len(clicks) < 2 else team,
+                click, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)
 
         self.assertEqual([action.point, action.point], clicks)
+        self.assertGreaterEqual(times[1] - times[0], 5.0)
+        self.assertEqual(ArenaState.TEAM, machine.state)
+
+    def test_challenge_retries_at_fresh_coordinate_not_old_point(self):
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES), initial_state=ArenaState.SELECTED,
+        )
+        selected, team = fixture("selected"), fixture("team")
+        current = machine.next_action(selected)
+        old = replace(current, point=(10, 10))
+        clock = [0.0]
+        clicks = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: selected if len(clicks) < 2 else team,
+                clicks.append, emit=lambda _: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        runner._execute_transition(old)
+        self.assertEqual([old.point, current.point], clicks)
+        self.assertEqual(ArenaState.TEAM, machine.state)
+
+    def test_first_target_frame_blocks_retry_even_when_source_also_matches(self):
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES),
+            initial_state=ArenaState.SELECTED,
+        )
+        action = machine.next_action(fixture("selected"))
+        screens = iter([fixture("selected"), fixture("team"), fixture("team")])
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda _: None),
+            sleep=lambda _: None,
+        )
+        # 模拟目标与来源判据重叠，不允许在目标第一帧补点。
+        from unittest.mock import patch
+
+        with patch.object(machine, "action_source_visible", return_value=True):
+            runner._execute_transition(action)
+
+        self.assertEqual([action.point], clicks)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_challenge_does_not_reclick_after_selected_source_disappears(self):
@@ -185,14 +239,17 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.RESULT,
         )
         action = machine.next_action(fixture("result"))
-        screens = iter(
-            [fixture("result"), fixture("result"), fixture("list"), fixture("list")]
-        )
+        result, lobby = fixture("result"), fixture("list")
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: result if len(clicks) < 2 else lobby,
+                clicks.append, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)
@@ -206,25 +263,31 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.BATTLE,
         )
-        action = machine.next_action(fixture("friendship_ticket_offer_live_20260826"))
-        screens = iter(
-            [
-                fixture("friendship_ticket_offer_live_20260826"),
-                fixture("friendship_ticket_offer_live_20260826"),
-                fixture("team"),
-                fixture("team"),
-            ]
-        )
+        popup, team = fixture("friendship_ticket_offer_live_20260826"), fixture("team")
+        current = machine.next_action(popup)
+        action = replace(current, point=(10, 10))
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
+        times = []
+
+        def click(point):
+            clicks.append(point)
+            times.append(clock[0])
+
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: popup if len(clicks) < 2 else team,
+                click, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)
 
-        self.assertEqual([action.point, action.point], clicks)
+        self.assertEqual([action.point, current.point], clicks)
+        self.assertGreaterEqual(times[1] - times[0], 5)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_refresh_retries_initial_click_and_requires_stable_safe_list(self):
@@ -742,6 +805,70 @@ class ArenaRunnerTests(unittest.TestCase):
             2 * measured_batch_seconds,
         )
 
+    def test_refresh_batch_timeout_is_independent_of_total_batch_allowance(self):
+        clock = [0.0]
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        frames = itertools.cycle([
+            np.full((60, 100, 3), 10, dtype=np.uint8),
+            np.full((60, 100, 3), 100, dtype=np.uint8),
+        ])
+        clicks = []
+        runtime = Runtime(
+            lambda: next(frames), clicks.append, emit=lambda _: None,
+            monotonic=lambda: clock[0],
+        )
+        runner = ArenaRunner(
+            machine, runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5, refresh_mode="gold", max_gold_refreshes=5,
+        )
+        self.assertFalse(runner._wait_until_safe_list(action))
+        self.assertEqual(30.0, clock[0])
+        self.assertEqual([], clicks)
+        self.assertEqual(0, machine.gold_refresh_count)
+
+    def test_new_refresh_batch_gets_its_own_observation_window(self):
+        clock = [0.0]
+        batch_clicks = []
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.return_value = None
+        machine.is_in_state.return_value = True
+        action = Action("refresh-opponents", (1344, 225))
+        rejected = np.full((60, 100, 3), 20, dtype=np.uint8)
+        safe = np.full((60, 100, 3), 30, dtype=np.uint8)
+        moving = itertools.cycle([
+            np.full((60, 100, 3), 100, dtype=np.uint8),
+            np.full((60, 100, 3), 200, dtype=np.uint8),
+        ])
+
+        def capture():
+            if not batch_clicks:
+                return next(moving) if clock[0] < 20 else rejected
+            return next(moving) if clock[0] - batch_clicks[-1] < 20 else safe
+
+        machine.has_safe_opponent.side_effect = lambda frame: frame is safe
+        runtime = Runtime(
+            capture, lambda _: batch_clicks.append(clock[0]), emit=lambda _: None,
+            monotonic=lambda: clock[0],
+        )
+        runner = ArenaRunner(
+            machine, runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5, refresh_mode="gold", max_gold_refreshes=5,
+        )
+        self.assertTrue(runner._wait_until_safe_list(action))
+        self.assertEqual(1, len(batch_clicks))
+        self.assertGreater(clock[0], 30)
+        self.assertLess(clock[0] - batch_clicks[0], 30)
+        self.assertEqual(0, machine.gold_refresh_count)
+        machine.commit.assert_called_once_with(action, ArenaState.LIST)
+
     def test_batches_exhausted_finishes_as_resource_stop_not_failure(self):
         """批次用尽是业务空态：收成 resource_exhausted，不抛 RuntimeError、不留失败诊断。
 
@@ -782,19 +909,54 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_safe_list_waiter_clicks_persisted_free_confirmation_at_most_four_times(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("free_refresh_confirm_live_20260814")
-        clicks: list[tuple[int, int]] = []
+        clock = [0.0]
+        times = []
         runner = ArenaRunner(
             machine,
             Runtime(
                 lambda: confirmation,
-                clicks.append,
+                lambda _: times.append(clock[0]),
                 emit=lambda line: None,
+                monotonic=lambda: clock[0],
             ),
-            sleep=lambda seconds: None,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         self.assertFalse(runner._wait_until_safe_list())
-        self.assertEqual(4, len(clicks))
+        self.assertEqual(4, len(times))
+        self.assertTrue(all(b - a >= 5 for a, b in zip(times, times[1:], strict=False)))
+
+    def test_refresh_confirmation_is_not_replayed_after_confirmed_list_exit(self):
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        confirmation = np.full((60, 100, 3), 10, dtype=np.uint8)
+        opponents = np.full((60, 100, 3), 100, dtype=np.uint8)
+        mark = MagicMock(center=(1230, 800), score=1.0)
+        machine.free_refresh_confirm.side_effect = (
+            lambda screen: mark if screen is confirmation else None
+        )
+        machine.paid_refresh_confirm.return_value = None
+        machine.is_in_state.side_effect = lambda screen, _: screen is opponents
+        machine.has_safe_opponent.return_value = False
+        clock = [0.0]
+        clicks = []
+
+        def capture():
+            return opponents if 6 <= clock[0] < 10 else confirmation
+
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                capture, clicks.append, emit=lambda _: None,
+                monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        self.assertFalse(runner._wait_until_safe_list())
+        self.assertEqual([(1230, 800)], clicks)
 
     def test_refresh_that_never_produces_a_safe_opponent_stops_with_diagnostic(self):
         machine = MagicMock()

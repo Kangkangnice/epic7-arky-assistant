@@ -749,8 +749,8 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
     """确认框点完还挂着 = 这一下没生效：按公共口径同名补点。
 
     第二下必须拿得到「这一笔买的是哪一行」——点击钩子把行记账清掉的话，
-    补点会直接断言失败，这里就是钉住那条路径。补点窗口是公共的 45 秒，
-    假时钟每抓一帧走 5 秒，所以确认框要喂够 14 帧才等得到那一次补点。
+    补点会直接断言失败，这里就是钉住那条路径。补点使用公共5秒间隔，
+    假时钟每抓一帧走5秒，持续确认框最多发出四次输入。
     """
     shop = frame("shop")
     modal = friendship_confirmation(shop)
@@ -766,7 +766,7 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
 
     names = [name for _, name in runtime.clicks]
     assert names[:2] == ["buy-stone", "confirm-buy"]
-    assert names.count("confirm-buy") >= 2, f"框一直挂着，应当补点：{names}"
+    assert names.count("confirm-buy") == 4, f"框一直挂着，应按公共额度补点：{names}"
     assert names[-1] == "buy-stone"
     assert machine.purchase_rows == [299]
     assert machine.purchase_kinds == ["friendship"]
@@ -822,21 +822,19 @@ def test_runner_refuses_a_mismatching_maze_purchase_dialog():
 
 
 def test_open_shop_uses_short_retry_not_the_45s_transition_window():
-    """回归守卫：点蓝松鼠本体开店若被入场过场遮罩吃掉，必须 8 秒就重点。
-
-    ⚠️ 当初的毛病是 open-shop 走默认 45 秒转场重试窗口：遮罩一两秒就散，
-    但主循环要等满 45 秒才重新点，体感就是「一直点不到、过好一会又能点到」。
-    谁把 open-shop 移出 ``_SHORT_RETRY_ACTIONS``，这条会变红把它拦住。
-    """
+    """开店点击被短暂入场遮罩吞掉后，按公共5秒间隔复核来源再补点。"""
     runner = LabyrinthStoneRunner(
         build_machine(),
         FakeRuntime([]),
         sleep=lambda _: None,
         poll_seconds=0.0,
     )
-    assert "open-shop" in LabyrinthStoneRunner._SHORT_RETRY_ACTIONS
-    assert runner._action_retry_seconds("open-shop") == 8.0
-    # 顺带确认：真正的转场动作仍是 45 秒（不被短重试带偏）。
+    assert "open-shop" in LabyrinthStoneRunner._ORDINARY_TRANSITION_ACTIONS
+    assert runner._action_retry_seconds("open-shop") == 5.0
+    assert runner._action_retry_seconds("confirm-buy") == 5.0
+    assert runner._action_retry_seconds("buy-stone") == 5.0
+    assert runner._action_retry_seconds("scroll-shop") == 8.0
+    # 传送等未审查动作沿用原预算。
     assert runner._action_retry_seconds("confirm-teleport") == 45
 
 

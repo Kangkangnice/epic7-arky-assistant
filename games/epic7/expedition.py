@@ -1123,6 +1123,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "远征"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"open-my-posters", "prepare-battle"})
     _UNSTABLE_PREVIEW_TIMEOUT_STATES = (ExpeditionState.DIFFICULTY,)
     # 一个 45 秒走天下（不分页面档）。
     _STATE_TIMEOUT_SECONDS = 45
@@ -1142,16 +1143,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
         return message
 
     def _battle_config(self) -> BattleConfig:
-        """战斗看护的两条时限按远征的实际节奏放宽到 20 分钟。
-
-        远征一局比竞技场长得多（要打满难度三的整场伤害才进结算），用
-        ``BattleConfig`` 的默认值会在打到一半时被判「无业务进展」而收手。
-        """
-        return BattleConfig(
-            mode="expedition",
-            absolute_seconds=20 * 60,
-            no_business_progress_seconds=20 * 60,
-        )
+        return BattleConfig(mode="expedition")
 
     def _state_label(self, state: ExpeditionState) -> str:
         """用远征自己的中文页面名，别退回枚举的 ``value``（日志和诊断都靠它）。"""

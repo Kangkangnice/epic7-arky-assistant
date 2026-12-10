@@ -801,7 +801,7 @@ class KnightsDonationStateMachine:
 
         ⚠️ 这里**不做「按钮是不是灰的」判断**（没有可靠判据）：确认之后到底生效没有，
         靠「获得奖励」回执入账。确认框仍在只说明这一下没生效 —— 与其余动作一样
-        由主循环按公共口径同名补点（45 秒窗口、最多 4 次）；回执到了就换页。
+        由主循环按公共口径重新核对当前动作并补点（5秒间隔、最多4次）；回执到了就换页。
         ``target_pages`` 声明两种可见落点，列表落点本身不证明业务成功或失败。
         材料不足提示转瞬即逝，不用作回执。前置数字判据只是部分覆盖，
         进入确认框不代表数字一定未知。
@@ -997,20 +997,13 @@ class KnightsDonationRunner(ModeRunnerBase):
     # 这条路线不打架，没有「已承诺战斗」环节。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 弹窗内步骤与同页领奖使用短确认窗口，区别于普通页面转场。
-    # 提交类动作（``support-one`` / ``confirm-support`` / ``confirm-request``）刻意不在表里：
-    # 它们要等的是服务器回执，短窗口是给「点完立刻看得出动没动」的可逆动作定的。
-    _SHORT_RETRY_ACTIONS = frozenset(
-        {
-            "select-flower",
-            "claim-milestone",
-            "claim-task",
-            # 下滑是**同一个动作名连发两次**（账本上限 2 次），第二次点击会走「同名动作
-            # 等待重试窗口」那条路；用默认 45 秒就是白等 45 秒。它没有「点了没生效」
-            # 的补救动作（滑不动也会照账本往下走），所以短窗口没有副作用。
-            "scroll-support",
-        }
-    )
+    # 普通转场按统一重试间隔；同页多档奖励、选中与下滑保留原有节奏。
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "open-activity", "open-resource-tab", "open-weekly-tab",
+        "request-support", "support-one", "confirm-support", "confirm-request",
+        "dismiss-reward", "claim-task",
+    })
+    _SHORT_RETRY_ACTIONS = frozenset({"select-flower", "claim-milestone", "scroll-support"})
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:

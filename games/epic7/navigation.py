@@ -21,6 +21,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
     StableObservation,
     left_page,
 )
@@ -777,8 +778,9 @@ class Epic7Navigator:
     """Return to the lobby, then follow a verified mode-specific route."""
 
     _BACK_RETRY_SECONDS = 15
-    # 点击验收窗口8秒：成功转场样本约4秒；来源仍在则交外层重试。
-    _CLICK_VERIFY_SECONDS = 8.0
+    _CLICK_VERIFY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
+    # 委托提示只关闭一次，保持独立的关闭验收窗口。
+    _COMMISSION_CLOSE_TIMEOUT_SECONDS = 8.0
     # 「受控返回」没效果时改用的页内返回箭头门槛。
     # 实测 176 张 1982×1132 夹具（runtime_logs/_probe_back_arrow.py）：
     # 真有箭头的页面大多 0.99+，深层页面偏低但仍属同源控件
@@ -1860,6 +1862,7 @@ class Epic7Navigator:
             hero_container_logged = False
             # 「来源已离开、目标未到，只等」这一档只记一次日志（否则每轮都刷）。
             transition_wait_logged = False
+            input_channel_checked = False
             last_source: Optional[np.ndarray] = None
             for _ in range(self.transition_frames):
                 screen, observation = self._capture()
@@ -1870,7 +1873,7 @@ class Epic7Navigator:
                         if commission_close_at is None:
                             self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
                             commission_close_at = self.now()
-                        elif self.now() - commission_close_at >= self._CLICK_VERIFY_SECONDS:
+                        elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
                         stable.reset()
                         self.sleep(self.poll_seconds)
@@ -1999,7 +2002,7 @@ class Epic7Navigator:
                     stable.reset()
                     self.sleep(self.poll_seconds)
                     continue
-                # 验收窗口耗尽且来源仍在，结束本次等待，交外层重试。
+                # 验收窗口耗尽且来源仍在，有剩余点击预算才交外层重试。
                 if is_stable and verify_started is not None:
                     if left_page(source, observation.name):
                         self.runtime.log(
@@ -2009,7 +2012,11 @@ class Epic7Navigator:
                             f"耗时={self.now() - verify_started:.1f}秒"
                         )
                         verify_started = None
-                    elif self.now() - verify_started >= self._CLICK_VERIFY_SECONDS:
+                    elif (
+                        attempt < 4
+                        and observation.name not in targets
+                        and self.now() - verify_started >= self._CLICK_VERIFY_SECONDS
+                    ):
                         freeze_before_retry(self.runtime, retry_reason)
                         self.runtime.log(
                             f"模式=导航 点击验收=无效 "
@@ -2017,9 +2024,12 @@ class Epic7Navigator:
                             f"已等={self._CLICK_VERIFY_SECONDS:.0f}秒 "
                             f"状态=提前重试 尝试={attempt}/4"
                         )
-                        if attempt == 2:
-                            # 连续输入无效时先确认模拟器输入通道。
+                        if attempt == 2 and not input_channel_checked:
+                            # 通道探测可能耗时；完成后重新确认来源，不能沿用探测前的帧。
                             self.runtime.ensure_input_channel()
+                            input_channel_checked = True
+                            stable.reset()
+                            continue
                         last_source = screen
                         break
                 if is_stable and observation.name in targets:
@@ -2045,15 +2055,13 @@ class Epic7Navigator:
                     )
                     retry_recovered(self.runtime, retry_reason)
                     return screen
-                if observation.name == source:
-                    last_source = screen
                 self.sleep(self.poll_seconds)
-            if last_source is not None:
-                freeze_before_retry(self.runtime, retry_reason)
+            # 只使用本轮验收明确允许重试的稳定来源帧，不使用转场前缓存。
+            if last_source is not None and attempt < 4:
                 source_screen = last_source
                 self.runtime.log(
                     f"模式=导航 页面={page_label(source)} 等待=无转场 "
-                    f"重试={attempt}/2"
+                    f"重试={attempt}/4"
                 )
                 continue
             break

@@ -2,7 +2,7 @@
 
 ModeRunnerBase 每帧重新决策，以动作契约及页面对账确认转场；
 本类等待目标状态连续两帧成立，再调用 machine.commit()。
-来源稳定且可逆、尚未离开并满足重试门槛时才允许补点（最多四次）。
+来源稳定、尚未离开并满足重试门槛时允许补点（最多四次）。
 可选画面冻结保护、无进展和绝对超时；业务差异由路线钩子负责。
 
 两种执行器的状态提交和结论门槛不同，本类不继承 ModeRunnerBase。
@@ -35,7 +35,9 @@ from auto_game_unified.core.runtime import (
     SceneEvidenceUnconfirmed,
 )
 from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
     ConclusionGate,
+    SourceRetryGate,
     StableObservation,
     meaningful_change,
     screens_are_identical,
@@ -63,6 +65,7 @@ class TransactionalRunnerBase:
     # 点击后**第一帧**之前先静置多久（跳过点击后的动画帧）。
     # ``None`` = 用 ``poll_seconds``：等价于「点完先睡一轮再截第一帧」。
     _SETTLE_SECONDS: Optional[float] = None
+    _ORDINARY_TRANSITION_ACTIONS: frozenset[str] = frozenset()
 
     # 启用后，来源仍在也须确认画面有效且未冻结才能补点；冻结只等待。
     # 默认 False；月塔显式启用。不得未经各路线回归及授权改变默认行为。
@@ -393,10 +396,29 @@ class TransactionalRunnerBase:
         """
         del action, screen, source_left
 
+    def _retry_point(self, action: Any, screen: np.ndarray) -> Optional[tuple[int, int]]:
+        """普通转场补点重新核对同一契约及当前控件；特殊动作沿用独立判据。"""
+        if action.name not in self._ORDINARY_TRANSITION_ACTIONS:
+            return action.point
+        try:
+            current, _ = self.machine.preview(screen)
+        except (UnrecognizedScreen, ResourceExhausted, SceneEvidenceUnconfirmed):
+            # 本帧不能证明原操作可执行；不能用一次试算替代待确认转场的结果。
+            return None
+        if (
+            current is None
+            or current.name != action.name
+            or current.source_state != action.source_state
+            or current.target_states != action.target_states
+            or self._action_source_page(current) != self._action_source_page(action)
+        ):
+            return None
+        return current.point
+
     def _execute_transition(self, action: Any) -> None:
         """执行事务动作，目标状态连续两帧成立后提交状态。
 
-        仅来源仍稳定、未曾离开、可逆且满足重试契约时允许补点，最多四次。
+        仅来源仍稳定、未曾离开且满足重试契约时允许补点，最多四次。
         失败由 _transition_failure_message 决定抛错或记录诊断。
         started 从点击前起算绝对预算；progressed 从静置后起算无进展预算。
         各路线预算见 _transition_budget。
@@ -407,10 +429,15 @@ class TransactionalRunnerBase:
             )
         source_page = self._action_source_page(action)
         target_pages = self._action_target_pages(action)
-        attempts = 1
-        source_stable = StableObservation(required=2)
+        retry = SourceRetryGate(
+            retry_seconds=(
+                DEFAULT_ACTION_RETRY_SECONDS
+                if action.name in self._ORDINARY_TRANSITION_ACTIONS
+                else 0.0
+            ),
+            now=self.now,
+        )
         target_stable = StableObservation(required=2)
-        source_left = False
         started = self.now()
         absolute, no_progress = self._transition_budget(action)
         settle = (
@@ -455,49 +482,40 @@ class TransactionalRunnerBase:
                     f"从={source_page} 到={self._state_label(target)} 目标连续=2"
                 )
                 return
-            source_visible = self.machine.action_source_visible(screen, action)
-            if (
-                source_stable.update("source" if source_visible else "other")
-                and source_visible
-            ):
-                # ⚠️ ``source_left`` 也在这里判 —— **不要**写成
-                # 「``if source_left: continue``」：那会连下面「画面有没有在动」
-                # 的计时一起跳过，正好是竞技场那条会生效的判据。
-                #
-                # ``_retry_block_reason`` 是「重按会落到下一屏按钮上」的刹车：
-                # 画面冻住 = 这一下会被游戏攒着 = 唯一危险的时刻。
-                # 默认返回 None（允许补点），只有 ``_RETRY_REQUIRES_MOTION`` 的
-                # 路线才真的判断。
-                if not source_left:
-                    block_reason = self._retry_block_reason(screen, frozen)
-                    if block_reason is not None:
-                        # 「不动手」也要留证据，否则复盘只看到「一直没重试」。
-                        # 每个动作只记一次，别每帧刷屏。
-                        if self._retry_blocked_action != action.name:
-                            self._retry_blocked_action = action.name
-                            self.runtime.log(
-                                f"模式={self._MODE_LABEL} 不重试 动作={action.name} "
-                                f"来源={source_page}仍在 原因={block_reason}"
-                            )
-                    elif attempts < 4:
-                        attempts += 1
+            # 第一帧正向目标尚待复核时禁止补点，即使底层来源判据仍命中。
+            source_visible = (
+                None if target is not None
+                else self.machine.action_source_visible(screen, action)
+            )
+            source_left_before = retry.source_left
+            if retry.observe(source_visible):
+                block_reason = self._retry_block_reason(screen, frozen)
+                if block_reason is not None:
+                    if self._retry_blocked_action != action.name:
+                        self._retry_blocked_action = action.name
+                        self.runtime.log(
+                            f"模式={self._MODE_LABEL} 不重试 动作={action.name} "
+                            f"来源={source_page}仍在 原因={block_reason}"
+                        )
+                elif retry.can_retry:
+                    point = self._retry_point(action, screen)
+                    if point is not None:
                         freeze_before_retry(self.runtime, f"转场重试 {action.name}")
+                        retry.record_retry()
                         self.runtime.log(
                             f"模式={self._MODE_LABEL} 转场重试 动作={action.name} "
-                            f"来源={source_page}仍在 尝试={attempts}/4 坐标={action.point}"
+                            f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
                         )
-                        self.runtime.click(action.point, action.name)
-                        source_stable.reset()
+                        self.runtime.click(point, action.name)
                         self.sleep(settle)
                         continue
-            elif not source_visible and not source_left:
-                source_left = True
+            elif retry.source_left and not source_left_before:
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 等待转场 动作={action.name} "
                     f"来源={source_page}已离开 "
                     f"目标={'/'.join(target_pages)}待稳定"
                 )
-            self._on_transition_poll(action, screen, source_left)
+            self._on_transition_poll(action, screen, retry.source_left)
             # 「画面一动不动」判据只在它**严于**绝对上限时才生效（见
             # ``_transition_budget``）：远征两档相等 ⇒ 这条分支根本不跑，
             # 行为与抽取之前**逐帧一致**；竞技场 ``no_progress`` 更短，才真的在兜底。
@@ -512,11 +530,11 @@ class TransactionalRunnerBase:
             self._transition_diagnostic_label(action),
             screen,
             action=action,
-            attempt=attempts,
+            attempt=retry.attempts,
             conclusion="来源页面未退出或目标页面未稳定出现",
         )
-        self._log_transition_failed(action, attempts, diagnostic)
-        message = self._transition_failure_message(action, attempts, diagnostic)
+        self._log_transition_failed(action, retry.attempts, diagnostic)
+        message = self._transition_failure_message(action, retry.attempts, diagnostic)
         if message is not None:
             raise RuntimeError(message)
         retry_recovered(self.runtime, f"转场重试 {action.name}")

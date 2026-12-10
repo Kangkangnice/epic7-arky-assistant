@@ -603,10 +603,8 @@ class TowerStateMachine:
             # 所以这一条是**同一页内的验证**（落点见 `action_target_state`）。
             return self._stamina_shortage(screen)
         if action.name == "stamina-confirm":
-            # ⚠️ 购买类动作**绝不允许重复点击**：这里恒报「来源已离开」，
-            # 主循环就不会对同一个坐标补第二下。真被吞掉时由转场超时暴露成
-            # 故障（退出码 1），而不是刷成两次购买。
-            return False
+            # 仍有完整体力弹窗、已选素材及可定位确认键时，沿用公共补点。
+            return self._stamina_material_clicked and self._stamina_shortage(screen)
         if action.name in ("confirm-battle-guide", "restore-heroes"):
             # 「来源还在不在」要按**那层子页面**判，不能按 TEAM 判：子页面关掉之后
             # 底下仍然是准备战斗页，`is_in_state(TEAM)` 照样成立 ⇒ 会被当成没点动。
@@ -1023,6 +1021,7 @@ class TowerRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "月塔"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"enter-tower", "select-team", "next-floor", "stamina-confirm"})
 
     # 月塔的转场比远征慢：实测「结算页 -> 准备战斗页」约 **7 秒**，
     # 而「战斗开始 -> 进战斗」还要转场动画。统一给 60 秒（比远征的 45 秒宽），
@@ -1089,16 +1088,7 @@ class TowerRunner(TransactionalRunnerBase):
         )
 
     def _battle_config(self) -> BattleConfig:
-        """战斗看护的两条时限放宽到 20 分钟。
-
-        月塔一层要打完一队怪（可能三波），比竞技场长得多；用 ``BattleConfig``
-        的默认值会在打到一半时被判「无业务进展」而收手。
-        """
-        return BattleConfig(
-            mode="tower",
-            absolute_seconds=20 * 60,
-            no_business_progress_seconds=20 * 60,
-        )
+        return BattleConfig(mode="tower")
 
     def _after_result_state(self, *, cycle: int) -> None:
         """监督打完一层、状态被拨到**三选一页**之后：把「本层已选卡」的闸门复位。

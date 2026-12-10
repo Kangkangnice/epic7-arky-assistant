@@ -155,12 +155,19 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
     assert detect_resume_point(machine, screen) is None
     assert machine.action_source_visible(screen, purchase)
     assert machine.action_target_state(screen, purchase) is None
+    runner = ArenaRunner(machine, _Recorder(_Frames([screen])), sleep=lambda _: None)
     if offer_confirmed:
         action = machine.next_action(screen)
         assert action.name == purchase.name
+        assert runner._retry_point(action, screen) == action.point
     else:
         with pytest.raises(TicketExhausted):
             machine.next_action(screen)
+        original = Action(
+            purchase.name, purchase.point,
+            source_state=ArenaState.TEAM, target_states=(ArenaState.TEAM,),
+        )
+        assert runner._retry_point(original, screen) is None
 
 
 def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
@@ -325,24 +332,26 @@ class PurchaseRefusalTests(unittest.TestCase):
         frames = _Frames([popup] * 30, max_captures=60)
 
         class _TickingRecorder(_Recorder):
-            """``now()`` 按调用次数前进，让转场预算能在几步内走完。"""
+            """用假时钟覆盖实际重试间隔和最终验收窗口。"""
 
             def __init__(self, source: _Frames) -> None:
                 super().__init__(source)
-                self.ticks = 0
+                self.ticks = 0.0
 
             def now(self) -> float:
-                self.ticks += 1
-                return float(self.ticks)
+                return self.ticks
+
+            def sleep(self, seconds: float) -> None:
+                self.ticks += seconds
 
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
         )
         recorder = _TickingRecorder(frames)
-        runner = ArenaRunner(machine, recorder, sleep=lambda seconds: None)
+        runner = ArenaRunner(machine, recorder, sleep=recorder.sleep)
         runner._TIMEOUT_SECONDS = {
             **runner._TIMEOUT_SECONDS,
-            ArenaState.TEAM: 10,
+            ArenaState.TEAM: 30,
         }
         homed: list[bool] = []
         runner.finish_home = lambda: homed.append(True) or None

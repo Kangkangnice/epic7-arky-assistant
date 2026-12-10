@@ -903,19 +903,54 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_safe_list_waiter_clicks_persisted_free_confirmation_at_most_four_times(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("free_refresh_confirm_live_20260814")
-        clicks: list[tuple[int, int]] = []
+        clock = [0.0]
+        times = []
         runner = ArenaRunner(
             machine,
             Runtime(
                 lambda: confirmation,
-                clicks.append,
+                lambda _: times.append(clock[0]),
                 emit=lambda line: None,
+                monotonic=lambda: clock[0],
             ),
-            sleep=lambda seconds: None,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         self.assertFalse(runner._wait_until_safe_list())
-        self.assertEqual(4, len(clicks))
+        self.assertEqual(4, len(times))
+        self.assertTrue(all(b - a >= 5 for a, b in zip(times, times[1:], strict=False)))
+
+    def test_refresh_confirmation_is_not_replayed_after_confirmed_list_exit(self):
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        confirmation = np.full((60, 100, 3), 10, dtype=np.uint8)
+        opponents = np.full((60, 100, 3), 100, dtype=np.uint8)
+        mark = MagicMock(center=(1230, 800), score=1.0)
+        machine.free_refresh_confirm.side_effect = (
+            lambda screen: mark if screen is confirmation else None
+        )
+        machine.paid_refresh_confirm.return_value = None
+        machine.is_in_state.side_effect = lambda screen, _: screen is opponents
+        machine.has_safe_opponent.return_value = False
+        clock = [0.0]
+        clicks = []
+
+        def capture():
+            return opponents if 6 <= clock[0] < 10 else confirmation
+
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                capture, clicks.append, emit=lambda _: None,
+                monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        self.assertFalse(runner._wait_until_safe_list())
+        self.assertEqual([(1230, 800)], clicks)
 
     def test_refresh_that_never_produces_a_safe_opponent_stops_with_diagnostic(self):
         machine = MagicMock()

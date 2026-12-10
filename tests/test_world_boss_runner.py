@@ -1444,7 +1444,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         message = str(caught.exception)
         # 终局必须是「点了几次都没进战斗」这个业务结论，而不是「点击 4 次没转场」
         # 这种兜底错误 —— 前者说明程序知道自己在等什么。
-        self.assertIn("仍未进入战斗", message)
+        self.assertIn("仍未确认进入战斗", message)
         # 关键断言：移交次数必须被**上限**截住，而不是无限循环。
         self.assertLessEqual(
             supervisor.run.call_count,

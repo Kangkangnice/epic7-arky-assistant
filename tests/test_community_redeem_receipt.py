@@ -385,7 +385,7 @@ class TrustedReceiptTests(_RedeemCase):
         self.assertFalse(machine.redeem_pending, "回执到了必须清掉在途标记")
         joined = "\n".join(self.logs)
         # 两笔都走到了「回执 → 收起 → 回到兑换中心 → 再开单」这条正常链上。
-        self.assertEqual(2, joined.count("执行点击 动作=confirm_redeem"), joined)
+        self.assertEqual(2, joined.count("发起点击 动作=confirm_redeem"), joined)
         self.assertEqual(2, joined.count("完成=confirm_redeem 目标页面=redeem_done"), joined)
         self.assertEqual(2, machine.progress.redeemed[1])
 

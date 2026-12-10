@@ -1805,7 +1805,7 @@ class Epic7Navigator:
                         self.runtime.log(
                             f"模式=导航 页面={page_label(source)} "
                             f"目标={target_label} 动作={action} 锚点={anchor} "
-                            "原因=上下扫完仍不在画面里 动作=按返回退一层再试一次"
+                            "原因=上下扫描后仍未识别到锚点 动作=按返回退一层再试一次"
                         )
                         self.runtime.back()
                         screen_after = None
@@ -1818,11 +1818,10 @@ class Epic7Navigator:
                         if observation_after.name != source:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
                                 "按一次返回后退到了"
                                 f"[{page_label(observation_after.name)}] —— "
-                                "这一页很可能**确实没有**这个入口，例如停在某个"
-                                "活动的详情页上、它的上级并不是活动列表）"
+                                "返回后识别的页面已不再是来源页）"
                             )
                         # 退回后**仍判为活动页** ⇒ 说明退回的很可能就是活动列表首页
                         # （两页的身份都是 ``activity_menu``）。就地再认一次；
@@ -1832,18 +1831,17 @@ class Epic7Navigator:
                         if match is None:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
                                 "按一次返回退了一层、仍判为活动页之后，"
-                                "那一行还是不出现 —— 这一页很可能**确实没有**这个入口）"
+                                "仍未识别到目标锚点）"
                             )
                         source_screen = screen_after
                     if match is None:
                         swipes = getattr(self, "_scan_swipes_done", 0)
                         raise RuntimeError(
                             f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                            f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                            f"这一页很可能**确实没有**这个入口，"
-                            f"或者入口被游戏改版搬走了。诊断图已存）"
+                            f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
+                            "扫描结束仍未识别到目标锚点。诊断图已存）"
                         )
                 offset = self._click_offset(anchor)
                 click_point = (match.center[0] + offset[0], match.center[1] + offset[1])

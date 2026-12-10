@@ -2596,7 +2596,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗已关闭")
                 return True
         self.runtime.log(
-            "模式=竞技场 收尾=快速次数购买弹窗未关闭 处理=照旧收尾（终点可能仍在浮层里）"
+            "模式=竞技场 收尾=快速次数购买弹窗关闭未确认"
         )
         return False
 
@@ -2640,7 +2640,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log("模式=竞技场 收尾=购买弹窗已关闭 状态=人已退回对手列表")
                 return True
         self.runtime.log(
-            "模式=竞技场 收尾=购买弹窗未关闭 处理=照旧收尾（终点可能仍在浮层里）"
+            "模式=竞技场 收尾=购买弹窗关闭未确认"
         )
         return False
 
@@ -2823,11 +2823,11 @@ class ArenaRunner(TransactionalRunnerBase):
         )
 
     def _stop_quick_wait_unexpected(self, screen: np.ndarray) -> None:
-        """等待页消失却落回已知页面：这一下没生效或被取消，按转场失败安全停止。"""
+        """等待页消失却落回已知页面：未确认预期结算，按转场失败安全停止。"""
         diagnostic = self._save_failure_diagnostic(
             "quick_wait_ended_known",
             screen,
-            conclusion="快速战斗等待页消失后落回已知页面（点击可能未生效或被取消）",
+            conclusion="快速战斗等待页消失后落回已知页面",
         )
         self.runtime.log(
             f"模式=竞技场 页面=快速战斗等待中 停止=等待页消失（落回已知页面） "

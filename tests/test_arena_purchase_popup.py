@@ -293,7 +293,7 @@ class CloseOutDismissTests(unittest.TestCase):
         )
         self.assertEqual([True], homed, "关不掉也要照旧回家（不改结论）")
         self.assertTrue(
-            any("购买弹窗未关闭" in line for line in recorder.lines),
+            any("购买弹窗关闭未确认" in line for line in recorder.lines),
             f"关不掉必须留痕：{recorder.lines}",
         )
 

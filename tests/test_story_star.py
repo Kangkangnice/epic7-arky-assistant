@@ -480,7 +480,7 @@ def test_stage_attempt_book_is_not_keyed_by_screen_row(fresh_machine, monkeypatc
 
 
 def test_stage_that_stays_uncleared_is_reported(fresh_machine, monkeypatch):
-    """打过回来还是没满星：要报「配置可能不满足通关条件」，不能静默略过。"""
+    """达到尝试上限仍未识别满星标志，须记录跳过依据。"""
     screen = load("31_ch10_stages.png")
     monkeypatch.setattr(fresh_machine, "stage_checks", lambda _s: [])
     monkeypatch.setattr(
@@ -497,7 +497,7 @@ def test_stage_that_stays_uncleared_is_reported(fresh_machine, monkeypatch):
         opened += 1
     assert opened > 0, "这一屏本来就有没满星的小节"
     assert action.name != "open-stage"
-    assert "通关条件" in action.reason, (
+    assert "达到尝试上限仍未识别满星标志" in action.reason, (
         f"打过仍未满星的小节没有被明确提示：{action.reason}"
     )
 

@@ -17,7 +17,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import best_match, load_template
+from auto_game_unified.core.matcher import best_match, glyph_score as glyph_score, load_template
 
 # 竖屏基准画布（宽, 高）—— 与 ``core.portrait.PORTRAIT_CANVAS`` 同值。
 # 不直接 import 是为了让本模块能脱离模拟器环境单独测试；改一处要改两处，
@@ -126,17 +126,6 @@ def normalize_glyph(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndar
     left = (canvas_width - scaled_width) // 2
     canvas[:, left : left + scaled_width] = resized
     return canvas
-
-
-def glyph_score(glyph: np.ndarray, template: np.ndarray) -> float:
-    """同尺寸两图的归一化互相关（与 ``cv2.TM_CCOEFF_NORMED`` 同义）。"""
-    score, _location = best_match(
-        glyph.astype(np.float32), template.astype(np.float32)
-    )
-    value = float(score)
-    if not np.isfinite(value):
-        return 0.0
-    return value
 
 
 def load_digit_glyphs(template_dir: Path) -> dict[int, np.ndarray]:

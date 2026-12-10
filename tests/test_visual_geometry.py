@@ -3,6 +3,7 @@ import numpy as np
 
 from auto_game_unified.core.visual_geometry import (
     clipped_round_badge_present, gray_fraction_above, hsv_fraction, relative_value_ratio,
+    scale_reference_point,
 )
 
 
@@ -52,3 +53,17 @@ def test_hsv_and_relative_value_keep_valid_zero_separate_from_unmeasured():
     assert relative_value_ratio(np.zeros_like(image), (10, 10, 10, 10), ref) is None
     image[0:5, 0:5] = 0
     assert relative_value_ratio(image, (0, 0, 5, 5), ref) == 0
+
+
+
+def test_reference_point_scaling_preserves_axis_rounding_and_unclipped_coordinates():
+    for width, height in ((1982, 1132), (1920, 1080), (997, 571), (1080, 1920)):
+        frame = np.zeros((height, width), dtype=np.uint8)
+        for ref in ((1982, 1132), (1080, 1920), (2, 2)):
+            for point in ((0, 0), (1, 1), (539, 1665), (ref[0] - 1, ref[1] - 1), (-3, 4), ref):
+                expected = (
+                    round(point[0] * width / ref[0]),
+                    round(point[1] * height / ref[1]),
+                )
+                assert scale_reference_point(frame, point, ref) == expected
+    assert scale_reference_point(np.zeros((5, 5)), (1, 1), (2, 2)) == (2, 2)

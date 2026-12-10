@@ -633,6 +633,17 @@ def _match_key(search: np.ndarray, template: np.ndarray) -> bytes:
     return digest.digest()[:16]
 
 
+def glyph_score(glyph: np.ndarray, template: np.ndarray) -> float:
+    """Score normalized glyph images using shared matching; non-finite scores are zero."""
+    score, _location = best_match(
+        glyph.astype(np.float32), template.astype(np.float32)
+    )
+    value = float(score)
+    if not np.isfinite(value):
+        return 0.0
+    return value
+
+
 def best_match(
     search: np.ndarray,
     template: np.ndarray,

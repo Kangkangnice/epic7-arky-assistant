@@ -1,8 +1,24 @@
-"""Backend-independent color and shape measurements; no action permission."""
+"""Backend-independent geometry, color and shape measurements; no action permission."""
 import math
 
 import cv2
 import numpy as np
+
+
+def scale_reference_point(
+    screen: np.ndarray,
+    point: tuple[int, int],
+    reference_size: tuple[int, int],
+) -> tuple[int, int]:
+    """Scale each axis with multiply-then-divide rounding.
+
+    This only converts coordinates; validation and action permission belong to
+    the caller. No clipping or aspect-ratio policy is introduced here.
+    """
+    return (
+        round(point[0] * screen.shape[1] / reference_size[0]),
+        round(point[1] * screen.shape[0] / reference_size[1]),
+    )
 
 
 def clipped_round_badge_present(

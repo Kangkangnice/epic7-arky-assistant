@@ -9,12 +9,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, Protocol
 
 import numpy as np
 
 from auto_game_unified.core import matcher
 from auto_game_unified.core.vision_session import Anchor, ViewportProfile, calibrate
-from .navigation import Epic7Navigator, NavigationTemplates, REFERENCE_SIZE
+from .navigation_geometry import LOBBY_ANCHOR_REGIONS, REFERENCE_SIZE
+
+
+class LobbyAnchorTemplates(Protocol):
+    """Read-only lobby templates supplied by the caller."""
+
+    @property
+    def lobby_story(self) -> np.ndarray: ...
+
+    @property
+    def lobby_story_tight_white(self) -> np.ndarray: ...
+
+    @property
+    def lobby_arena(self) -> np.ndarray: ...
+
+    @property
+    def lobby_battle(self) -> np.ndarray: ...
+
+    @property
+    def lobby_quick_menu_button(self) -> np.ndarray: ...
 
 
 @dataclass(frozen=True)
@@ -26,17 +46,14 @@ class LobbyCalibration:
     menu: Anchor
 
     @classmethod
-    def load(cls, template_root: Path) -> LobbyCalibration:
-        directory = template_root / "navigation"
-
+    def _from_templates(cls, template_for: Callable[[str], np.ndarray]) -> LobbyCalibration:
+        """Both constructors use the same calibrated anchors, in the same order."""
         def anchor(name: str, threshold: float, mode: str = matcher.MATCH_MODE_RAW) -> Anchor:
             return Anchor(
-                matcher.load_template(str(directory / f"{name}.png")),
-                Epic7Navigator._REGIONS[name], threshold, REFERENCE_SIZE, mode,
+                template_for(name), LOBBY_ANCHOR_REGIONS[name],
+                threshold, REFERENCE_SIZE, mode,
             )
 
-        # Reuse the existing lobby identity's thresholds. The menu icon is
-        # independent of the two lobby labels, and is never white-masked.
         return cls(
             anchor("lobby_story", 0.80),
             anchor("lobby_story_tight_white", 0.90, matcher.MATCH_MODE_WHITE_MASK),
@@ -46,18 +63,16 @@ class LobbyCalibration:
         )
 
     @classmethod
-    def from_navigation(cls, templates: NavigationTemplates) -> LobbyCalibration:
-        """Reuse the already loaded shared templates, without extra file I/O."""
-        def anchor(name: str, threshold: float, mode: str = matcher.MATCH_MODE_RAW) -> Anchor:
-            return Anchor(getattr(templates, name), Epic7Navigator._REGIONS[name],
-                          threshold, REFERENCE_SIZE, mode)
-        return cls(
-            anchor("lobby_story", 0.80),
-            anchor("lobby_story_tight_white", 0.90, matcher.MATCH_MODE_WHITE_MASK),
-            anchor("lobby_arena", 0.82),
-            anchor("lobby_battle", 0.82),
-            anchor("lobby_quick_menu_button", 0.82),
+    def load(cls, template_root: Path) -> LobbyCalibration:
+        directory = template_root / "navigation"
+        return cls._from_templates(
+            lambda name: matcher.load_template(str(directory / f"{name}.png")),
         )
+
+    @classmethod
+    def from_navigation(cls, templates: LobbyAnchorTemplates) -> LobbyCalibration:
+        """Reuse the already loaded shared templates, without extra file I/O."""
+        return cls._from_templates(lambda name: getattr(templates, name))
 
     def _visible(self, screen: np.ndarray, anchor: Anchor) -> bool:
         scan = matcher.scan_unique_template(

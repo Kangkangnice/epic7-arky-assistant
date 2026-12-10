@@ -94,6 +94,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "arena", "expedition", "runner", "resume", "manual_stop_propagation",
         "transition_contracts", "conclusion_gate",
     ),
+    "games/epic7/navigation_geometry.py": ("navigation", "vision_calibration", "vision_session"),
+    "games/epic7/vision_calibration.py": ("vision_calibration", "vision_session", "navigation"),
     "games/epic7/navigation.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
         "ticket_exhaustion",

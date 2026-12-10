@@ -476,8 +476,13 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine.action_clicked(confirm)
 
         self.assertEqual(0, machine.stamina_replenished)
+        for _ in range(2):
+            machine.preview(load_fixture("team"))
+        self.assertEqual(0, machine.stamina_budget.used)
+        self.assertEqual(0, machine.stamina_replenished)
         machine.next_action(load_fixture("team"))
         self.assertEqual(1, machine.stamina_replenished)
+        self.assertEqual(1, machine.stamina_budget.used)
 
     def test_story_background_variant_still_recognizes_skip(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))

@@ -107,6 +107,29 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual(1, machine.completed_cycles)
         self.assertEqual(RepeatState.TEAM, machine.state)
 
+    def test_persistent_replay_counts_only_one_cycle_until_another_battle(self):
+        machine = self.machine()
+        replay = fixture("replay")
+        self.assertEqual("replay", machine.next_action(replay).name)
+        self.assertEqual("replay", machine.next_action(replay).name)
+        self.assertEqual(1, machine.completed_cycles)
+        machine.next_action(fixture("battle"))
+        machine.next_action(replay)
+        self.assertEqual(2, machine.completed_cycles)
+
+    def test_stamina_receipt_preview_does_not_spend_budget(self):
+        machine = self.machine()
+        popup = story_fixture("stamina_popup_live_20260809")
+        machine.next_action(popup)
+        machine.next_action(popup)
+        for _ in range(2):
+            machine.preview(fixture("team"))
+        self.assertEqual(0, machine.stamina_budget.used)
+        self.assertEqual(0, machine.stamina_replenished)
+        machine.next_action(fixture("team"))
+        self.assertEqual(1, machine.stamina_budget.used)
+        self.assertEqual(1, machine.stamina_replenished)
+
     def test_main_story_clear_page_uses_the_shared_story_template(self):
         """主线 CLEAR 位置变体使用共享 story/clear.png 及主线搜索区。"""
         machine = self.machine()

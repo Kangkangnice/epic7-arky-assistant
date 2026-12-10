@@ -695,6 +695,17 @@ class WorldBossStateMachineTests(unittest.TestCase):
         self.assertIn(action.name, {"stamina_material", "stamina_confirm"})
         self.assertNotEqual(CLICK_POINTS["battle-start"], action.point)
 
+    def test_stamina_receipt_preview_does_not_spend_budget(self):
+        machine = WorldBossStateMachine(TEMPLATES)
+        machine.next_action(fixture("stamina_popup"))
+        for _ in range(2):
+            machine.preview(fixture("team_config"))
+        self.assertEqual(0, machine.stamina_budget.used)
+        self.assertEqual(0, machine.stamina_replenished)
+        machine.next_action(fixture("team_config"))
+        self.assertEqual(1, machine.stamina_budget.used)
+        self.assertEqual(1, machine.stamina_replenished)
+
     def test_every_action_declares_its_source_page(self):
         """每个动作都必须声明出处，换页的动作还要声明去处（转场契约）。
 

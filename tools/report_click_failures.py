@@ -68,7 +68,7 @@ def _report(title: str, counter: Counter[str], top: int) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="点击失灵横向统计（只读）")
+    parser = argparse.ArgumentParser(description="点击验收未通过横向统计（只读）")
     parser.add_argument("--top", type=int, default=15, help="每组最多列几条（默认 15）")
     parser.add_argument("--logs", default=str(LOGS_DIR), help="日志目录")
     args = parser.parse_args()
@@ -87,14 +87,13 @@ def main() -> int:
         print("[click] 没有记录。若刚清过日志属正常。")
         return 0
 
-    _report(f"按动作 Top {args.top}（点哪儿点不动）", data["by_action"], args.top)
+    _report(f"按动作 Top {args.top}（哪些动作验收未通过）", data["by_action"], args.top)
     _report(f"按页面 Top {args.top}（卡在哪个页面）", data["by_page"], args.top)
-    _report("按来源日志（哪条路线在踩）", data["by_log"], args.top)
-    _report("按日期（最近的在最上）", data["by_date"], args.top)
+    _report("按来源日志（涉及哪些路线）", data["by_log"], args.top)
+    _report("按日期", data["by_date"], args.top)
     print(
-        "\n[click] 说明：这里只统计「点了一下但页面没变」。其中一部分可能是"
-        "验收判据偏严（覆盖层不改变底层页面身份，典型是快捷菜单），"
-        "不全是点击真的没送达 —— 需要配合当时那条 `点击验收=生效` 与诊断图判断。"
+        "\n[click] 说明：这里只统计日志标记「点击验收=无效」的次数。"
+        "该标记不证明输入未送达；结合来源、目标、后续验收及诊断图核查。"
     )
     return 0
 

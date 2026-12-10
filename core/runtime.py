@@ -119,6 +119,7 @@ class Runtime:
         self.diagnostic_dir = diagnostic_dir
         self.failure_history = FailureHistory() if diagnostic_dir is not None else None
         self.log_path = log_path
+        self._log_write_failed = False
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
@@ -317,16 +318,26 @@ class Runtime:
         raise ManualStop(message)
 
     def log(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        timestamp = datetime.now().isoformat(sep=" ", timespec="milliseconds")
         line = f"{timestamp} {message}"
         self._emit(line)
         if self.log_path is not None:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            encoded_size = len((line + "\n").encode("utf-8"))
-            if self.log_path.exists() and self.log_path.stat().st_size + encoded_size > self.max_log_bytes:
-                self._rotate_logs()
-            with self.log_path.open("a", encoding="utf-8") as file:
-                file.write(line + "\n")
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                encoded_size = len((line + "\n").encode("utf-8"))
+                if self.log_path.exists() and self.log_path.stat().st_size + encoded_size > self.max_log_bytes:
+                    self._rotate_logs()
+                with self.log_path.open("a", encoding="utf-8") as file:
+                    file.write(line + "\n")
+            except OSError as error:
+                if not self._log_write_failed:
+                    self._log_write_failed = True
+                    self._emit(f"{timestamp} 运行日志写入失败 原因={error}")
+            else:
+                if self._log_write_failed:
+                    self._log_write_failed = False
+                    self._emit(f"{timestamp} 运行日志写入恢复")
+
 
     def save_diagnostic(self, label: str, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:

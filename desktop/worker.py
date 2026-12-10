@@ -84,6 +84,7 @@ class WorkerController:
         self._reader: threading.Thread | None = None
         self._events: queue.Queue[WorkerEvent] = queue.Queue()
         self._evidence_lock = threading.Lock()
+        self._evidence_write_failed = False
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self.stop_file: Path | None = None
         self._last_output = "-"
@@ -357,18 +358,28 @@ class WorkerController:
             self._cleanup_temporary()
 
     def _write_evidence(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        timestamp = datetime.now().isoformat(sep=" ", timespec="milliseconds")
         line = f"{timestamp} {message}\n"
         with self._evidence_lock:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            if (
-                self.log_path.exists()
-                and self.log_path.stat().st_size + len(line.encode("utf-8"))
-                > self.max_log_bytes
-            ):
-                self._rotate_evidence_logs()
-            with self.log_path.open("a", encoding="utf-8") as file:
-                file.write(line)
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                if (
+                    self.log_path.exists()
+                    and self.log_path.stat().st_size + len(line.encode("utf-8"))
+                    > self.max_log_bytes
+                ):
+                    self._rotate_evidence_logs()
+                with self.log_path.open("a", encoding="utf-8") as file:
+                    file.write(line)
+            except OSError as error:
+                if not self._evidence_write_failed:
+                    self._evidence_write_failed = True
+                    self._events.put(WorkerEvent("log", f"桌面日志写入失败 原因={error}"))
+            else:
+                if self._evidence_write_failed:
+                    self._evidence_write_failed = False
+                    self._events.put(WorkerEvent("log", "桌面日志写入恢复"))
+
 
     def _rotate_evidence_logs(self) -> None:
         oldest = Path(f"{self.log_path}.{self.log_backups}")
@@ -404,7 +415,9 @@ class WorkerController:
                 incident_path=self.stop_file.with_name("first_failure.zip") if self.stop_file else None,
             )
         except Exception as error:  # 成包失败不改写退出码与结束事件
-            self._write_evidence(f"事件=诊断包生成失败 原因={error}")
+            message = f"事件=诊断包生成失败 原因={error}"
+            self._events.put(WorkerEvent("log", message))
+            self._write_evidence(message)
             return
         self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
         self._write_evidence(f"事件=诊断包 路径={path}")

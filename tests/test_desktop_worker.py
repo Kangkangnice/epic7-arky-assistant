@@ -736,3 +736,18 @@ def test_worker_passes_connection_only_to_emulator(tmp_path, monkeypatch):
     worker.start(RunRequest(("story",), {"story": 1}, backend="pc", adb_connection=config))
     worker.join_reader()
     assert CONNECTION_ENV not in calls[1]["env"]
+
+
+def test_evidence_write_failure_does_not_hide_finished_event(tmp_path):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    worker = WorkerController(repo_parent=tmp_path, log_path=blocked / "run.log")
+    worker._process = FakeProcess(exit_code=1)
+    worker._read_output()
+    events = worker.drain_events()
+    assert sum("桌面日志写入失败" in event.message for event in events) == 1
+    assert any(event.kind == "finished" and event.exit_code == 1 for event in events)
+    blocked.unlink()
+    worker._write_evidence("恢复后的记录")
+    assert (blocked / "run.log").is_file()
+    assert any("桌面日志写入恢复" in event.message for event in worker.drain_events())

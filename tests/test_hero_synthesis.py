@@ -1248,6 +1248,31 @@ class HeroPageEvidenceTests(unittest.TestCase):
 
         self.assertEqual("合成结果", m._confirmed_page)
 
+    def test_imprint_result_pc_frame_recognized_by_body_copy(self):
+        """PC 上标题模板压不住（0.7289 vs 阈 0.82）时，由本页正文句补充。"""
+        screen = load_template(
+            str(FIXTURES.parent / "epic7_hero_pc" / "imprint_result_pc_live_20261210.png")
+        )
+        m = machine(verify_filter=True)
+
+        action = settled_next(m, screen)
+
+        self.assertEqual("合成结果", m._confirmed_page)
+        self.assertIsNotNone(action)
+        self.assertEqual("close_imprint_result", action.name)
+
+    def test_imprint_result_pc_frame_unknown_without_body_copy(self):
+        """正文句抹掉后必须回到未识别，不得靠关闭控件单独判页。"""
+        screen = load_template(
+            str(FIXTURES.parent / "epic7_hero_pc" / "imprint_result_pc_live_20261210.png")
+        )
+        screen[395:465, 620:1320] = 0
+        m = machine(verify_filter=True)
+
+        m.next_action(screen)
+
+        self.assertEqual("", m._confirmed_page)
+
     def test_transmit_pages_set_confirmed_page(self):
         m = machine(verify_filter=True)
         m.state = HeroSynthState.TRANSMIT_SELECT

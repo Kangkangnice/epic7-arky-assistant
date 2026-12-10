@@ -490,6 +490,7 @@ class QtDesktopWindow(FluentWindow):
         self.setMinimumSize(860, 560)
         self.resize(*self._initial_size())
         self._restore_geometry(previous)
+        QTimer.singleShot(0, self._clamp_window_frame)
         self.navigationInterface.expand(useAni=False)
         apply_pixel_style(self)
 
@@ -2565,20 +2566,32 @@ class QtDesktopWindow(FluentWindow):
                     geometry = (x, y, w, h)
             except (KeyError, TypeError, ValueError):
                 pass
-        if geometry is None:
-            if available is None or available.isEmpty():
-                return
-            w, h = self.width(), self.height()
-            x = available.left() + (available.width() - w) // 2
-            y = available.top() + (available.height() - h) // 2
-        else:
+        if geometry is not None:
             x, y, w, h = geometry
-        self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
-        if available is not None and not available.isEmpty():
-            # Clamp the actual size, including minimum-size constraints.
-            x = max(available.left(), min(x, available.left() + available.width() - self.width()))
-            y = max(available.top(), min(y, available.top() + available.height() - self.height()))
-        self.move(x, y)
+            self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
+            # Session coordinates are client geometry; QWidget.move positions the outer frame.
+            offset = self.geometry().topLeft() - self.frameGeometry().topLeft()
+            self.move(x - offset.x(), y - offset.y())
+        elif available is not None and not available.isEmpty():
+            frame = self.frameGeometry()
+            self.move(available.left() + (available.width() - frame.width()) // 2,
+                      available.top() + (available.height() - frame.height()) // 2)
+        self._clamp_window_frame()
+
+    def _clamp_window_frame(self) -> None:
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        if available is None or available.isEmpty():
+            return
+        frame = self.frameGeometry()
+        # Include native decorations and the actual minimum client size.
+        extra_width = max(0, frame.width() - self.width())
+        extra_height = max(0, frame.height() - self.height())
+        self.resize(max(self.minimumWidth(), min(self.width(), available.width() - extra_width)),
+                    max(self.minimumHeight(), min(self.height(), available.height() - extra_height)))
+        frame = self.frameGeometry()
+        self.move(max(available.left(), min(frame.left(), available.right() - frame.width() + 1)),
+                  max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1)))
 
     def _notify(self, kind: str, title: str, content: str) -> None:
         """InfoBar 的版本间签名有差异；挂了就退回日志，绝不让提示把界面弄崩。"""

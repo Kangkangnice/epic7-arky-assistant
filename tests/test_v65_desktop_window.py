@@ -1123,8 +1123,14 @@ def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch
     window.move(1600, 900)
     window._restore_geometry(None)
     assert available.contains(window.geometry())
-    assert abs(window.geometry().center().x() - available.center().x()) <= 2
+    assert available.contains(window.frameGeometry())
+    assert abs(window.frameGeometry().center().x() - available.center().x()) <= 2
     window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 900, "h": 600}))
     assert available.contains(window.geometry())
+    assert available.contains(window.frameGeometry())
     window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 2000, "h": 2000}))
     assert available.contains(window.geometry())
+    assert available.contains(window.frameGeometry())
+    window._restore_geometry(session.SessionState(window={"x": 300, "y": 200, "w": 900, "h": 600}))
+    assert window.geometry().topLeft().x() == 300
+    assert window.geometry().topLeft().y() == 200

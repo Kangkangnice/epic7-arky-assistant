@@ -194,7 +194,7 @@ class StoryRunnerTests(unittest.TestCase):
                 runner.run(max_cycles=1)
 
         self.assertEqual(4, len(clicks))
-        self.assertTrue(all(b - a >= 5 for a, b in zip(clicks, clicks[1:])))
+        self.assertTrue(all(b - a >= 5 for a, b in zip(clicks, clicks[1:], strict=False)))
         self.assertEqual(30.0, clock[0] - clicks[0])
 
     def test_dry_run_rejects_unknown_screen_without_polling(self):

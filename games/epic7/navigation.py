@@ -21,6 +21,8 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
+    DEFAULT_TRANSITION_TIMEOUT_SECONDS,
     StableObservation,
     left_page,
 )
@@ -777,8 +779,10 @@ class Epic7Navigator:
     """Return to the lobby, then follow a verified mode-specific route."""
 
     _BACK_RETRY_SECONDS = 15
-    # 点击验收窗口8秒：成功转场样本约4秒；来源仍在则交外层重试。
-    _CLICK_VERIFY_SECONDS = 8.0
+    _CLICK_VERIFY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
+    _TRANSITION_TIMEOUT_SECONDS = DEFAULT_TRANSITION_TIMEOUT_SECONDS
+    # 委托提示只关闭一次，保持独立的关闭验收窗口。
+    _COMMISSION_CLOSE_TIMEOUT_SECONDS = 8.0
     # 「受控返回」没效果时改用的页内返回箭头门槛。
     # 实测 176 张 1982×1132 夹具（runtime_logs/_probe_back_arrow.py）：
     # 真有箭头的页面大多 0.99+，深层页面偏低但仍属同源控件
@@ -1748,6 +1752,7 @@ class Epic7Navigator:
         # 「扫完仍找不到 ⇒ 先退一层再试」只做一次（见下面的分支）。
         backed_off = False
         commission_close_at: float | None = None
+        transition_started: Optional[float] = None
         for attempt in range(1, 5):
             threshold = 0.80 if anchor == "lobby_story" else 0.82
             if fixed_point is not None:                # ⚠️ **固定坐标点击**：按钮上有会动的元素时，模板定位跨天必然掉出阈
@@ -1854,6 +1859,8 @@ class Epic7Navigator:
             self.runtime.click(click_point, action)
             # 「点一次、验收一次」：记住点击时刻，循环里回头比一次页面身份。
             verify_started = self.now()
+            if transition_started is None:
+                transition_started = verify_started
             stable = StableObservation(required=2)
             story_recovery = _StoryRecoveryAttempts()
             arena_tab_recovery = _ArenaTabRecoveryAttempts()
@@ -1866,6 +1873,8 @@ class Epic7Navigator:
             transition_wait_logged = False
             last_source: Optional[np.ndarray] = None
             for _ in range(self.transition_frames):
+                if self.now() - transition_started >= self._TRANSITION_TIMEOUT_SECONDS:
+                    break
                 screen, observation = self._capture()
                 is_stable = stable.update(observation.name)
                 if is_stable and "season_menu" in targets and observation.name in ("unknown", "season_menu"):
@@ -1874,7 +1883,7 @@ class Epic7Navigator:
                         if commission_close_at is None:
                             self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
                             commission_close_at = self.now()
-                        elif self.now() - commission_close_at >= self._CLICK_VERIFY_SECONDS:
+                        elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
                         stable.reset()
                         self.sleep(self.poll_seconds)
@@ -2049,15 +2058,18 @@ class Epic7Navigator:
                     )
                     retry_recovered(self.runtime, retry_reason)
                     return screen
-                if observation.name == source:
-                    last_source = screen
                 self.sleep(self.poll_seconds)
-            if last_source is not None:
+            # 只使用本轮验收明确允许重试的稳定来源帧，不使用转场前缓存。
+            if (
+                last_source is not None
+                and attempt < 4
+                and self.now() - transition_started < self._TRANSITION_TIMEOUT_SECONDS
+            ):
                 freeze_before_retry(self.runtime, retry_reason)
                 source_screen = last_source
                 self.runtime.log(
                     f"模式=导航 页面={page_label(source)} 等待=无转场 "
-                    f"重试={attempt}/2"
+                    f"重试={attempt}/4"
                 )
                 continue
             break

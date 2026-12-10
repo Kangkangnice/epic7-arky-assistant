@@ -128,7 +128,7 @@ class Runtime:
         # 主循环读到它就把这一轮按 ``ResourceExhausted`` 正常收工。
         # 空串 = 没有阻断。
         self.blocking_popup: str = ""
-        # 本次运行的断网重连按钮点击次数，仅供失败诊断文案使用，不参与验收或重试决策。
+        # 本次运行网络异常提示的重试操作次数，不参与验收或重试决策。
         self.network_popup_clicks: int = 0
         # 「本轮已经发出开战动作、正在等这一局的确认」窗口。
         # 只有窗口内全局守卫才允许点「战斗开始」确认的「不再显示」——那颗按钮
@@ -217,21 +217,15 @@ class Runtime:
         self.battle_entry_committed = committed
 
     def note_network_popup(self) -> None:
-        """记下「本次运行又点了一次断网弹窗重试」的事实（只用于失败文案）。"""
+        """记录网络异常提示的重试操作次数。"""
         self.network_popup_clicks += 1
 
     def network_popup_note(self) -> str:
-        """给失败文案用的事实句：本次运行有没有断过网、点了几次重试。
-
-        返回空串表示没有装配守卫/没断过网（老行为不变）。有则以「；」开头，
-        直接拼到既有报错后面，且用「可确认/未确认」陈述事实，不写推测。
-        """
+        """补充本次网络提示处理记录，不替代失败原因。"""
         if self.network_popup_clicks <= 0:
             return ""
-        return (
-            f"；本次已断网、自动重试 {self.network_popup_clicks} 次"
-            "（网络问题可确认，需恢复后重跑）"
-        )
+        return f"；本次处理网络异常提示 {self.network_popup_clicks} 次"
+
 
     def consume_blocking_popup(self) -> str:
         """取一次就清空：一条路线的阻断不该传染给下一条。"""

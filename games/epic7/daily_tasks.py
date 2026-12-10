@@ -10,7 +10,6 @@ DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或�
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -152,30 +151,8 @@ class DailyOutcome:
         return self.status in {"completed", "resource", "stopped", "not_supported"}
 
 
-# 运行期由 Runtime.network_popup_note() 拼进失败原因的断网事实句式。
-# 只在文案层读取它、把网络问题提升为结论，不参与任何验收或重试判据。
-_NETWORK_NOTE_RE = re.compile(r"本次已断网、自动重试\s*(\d+)\s*次")
-
-
-def _network_headline(detail: str) -> str:
-    """从失败原因里取出断网次数，写成给用户看的首要结论。
-
-    返回空串表示这次没有断网事实，沿用原有文案。有则返回一句完整结论，
-    直接作为结果卡/通知的失败说明，不会被字数截断切掉。
-    """
-    match = _NETWORK_NOTE_RE.search(detail)
-    if match is None:
-        return ""
-    return (
-        f"网络连接中断，已自动重试 {match.group(1)} 次，需恢复网络后重新运行"
-    )
-
-
 def _short_failure(detail: str, limit: int = 90) -> str:
-    """压缩失败原因，优先展示本次断网事实；诊断路径仍留在详细日志。"""
-    headline = _network_headline(detail)
-    if headline:
-        return headline
+    """压缩失败原因，保留原始失败表述；诊断路径留在详细日志。"""
     text = detail.split("；已保存诊断")[0].split("; 已保存诊断")[0].strip()
     if not text:
         return "原因未记录"
@@ -184,9 +161,6 @@ def _short_failure(detail: str, limit: int = 90) -> str:
 
 def _human_reason(detail: str) -> str:
     """给人看的失败原因：``RuntimeError: xxx`` 里的异常类型不写给玩家看。"""
-    headline = _network_headline(detail)
-    if headline:
-        return headline
     text = _short_failure(detail, 48)
     prefix, sep, rest = text.partition(": ")
     return rest if sep and prefix.isidentifier() and rest else text

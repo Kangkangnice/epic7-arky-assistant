@@ -2194,6 +2194,13 @@ class ArenaRunner(TransactionalRunnerBase):
     # 购旗点下去就花友情点/天空石：提交后读回执时取图超时，按「已提交」停下对账。
     _RECEIPT_PENDING_ACTIONS = frozenset(_PURCHASE_ACTIONS)
 
+    def _retry_point(self, action: Action, screen: np.ndarray) -> Optional[tuple[int, int]]:
+        """购旗报价或按钮未确认时，本帧不给出补点坐标。"""
+        try:
+            return super()._retry_point(action, screen)
+        except TicketExhausted:
+            return None
+
     def __init__(
         self,
         machine: ArenaStateMachine,

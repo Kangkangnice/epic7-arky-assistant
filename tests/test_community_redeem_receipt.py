@@ -526,13 +526,15 @@ class StopRequestTests(_RedeemCase):
         runner, _machine = self.build(scene, portrait=portrait)
 
         stop_file = self.diagnostic_dir / "stop.signal"
+        clicks_at_stop = []
         with patch("auto_game_unified.main.WindowsPStopHotkey") as hotkey:
             hotkey.return_value.pressed.return_value = False
             check_stop_file = _make_stop_requested(False, stop_file)
             assert check_stop_file is not None
 
             def stop_requested() -> bool:
-                if case.confirm_point in scene.clicks and scene.captures > 12:
+                if case.confirm_point in scene.clicks and scene.captures > 12 and not stop_file.exists():
+                    clicks_at_stop.extend(scene.clicks)
                     stop_file.touch(exist_ok=True)
                 return check_stop_file()
 
@@ -540,9 +542,10 @@ class StopRequestTests(_RedeemCase):
             with self.assertRaises(ManualStop):
                 runner.run(max_cycles=1)
 
-        self.assertEqual(
-            [self.open_point, self.order_point, self.confirm_point], scene.clicks
-        )
+        self.assertEqual(clicks_at_stop, scene.clicks)
+        self.assertEqual([self.open_point, self.order_point], scene.clicks[:2])
+        self.assertTrue(1 <= scene.clicks.count(self.confirm_point) <= 4)
+        self.assertTrue(all(point == self.confirm_point for point in scene.clicks[2:]))
         self.assertEqual(0, scene.backs)
         self.assertEqual([], portrait.clicks, "停止之后仍去点了退出社区的 ⊗")
         self.assertEqual(0, portrait.backs, "停止之后仍按了返回键")

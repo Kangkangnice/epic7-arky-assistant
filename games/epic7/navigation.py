@@ -2012,7 +2012,7 @@ class Epic7Navigator:
                     stable.reset()
                     self.sleep(self.poll_seconds)
                     continue
-                # 验收窗口耗尽且来源仍在，结束本次等待，交外层重试。
+                # 验收窗口耗尽且来源仍在，有剩余点击预算才交外层重试。
                 if is_stable and verify_started is not None:
                     if left_page(source, observation.name):
                         self.runtime.log(
@@ -2022,7 +2022,10 @@ class Epic7Navigator:
                             f"耗时={self.now() - verify_started:.1f}秒"
                         )
                         verify_started = None
-                    elif self.now() - verify_started >= self._CLICK_VERIFY_SECONDS:
+                    elif (
+                        attempt < 4
+                        and self.now() - verify_started >= self._CLICK_VERIFY_SECONDS
+                    ):
                         freeze_before_retry(self.runtime, retry_reason)
                         self.runtime.log(
                             f"模式=导航 点击验收=无效 "

@@ -2392,7 +2392,29 @@ class NavigationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
             navigator._transition("lobby", "story_stage", "lobby_story", "open-story", source_screen=lobby)
         self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
-        self.assertLessEqual(clock[0], 30.0)
+        self.assertEqual(30.0, clock[0])
+
+    def test_navigation_accepts_late_target_after_last_click(self):
+        clock = [0.0]
+        times = []
+        lobby = fixture("lobby")
+        target = fixture("story_stage")
+        runtime = Runtime(
+            lambda: target if clock[0] >= 24.0 else lobby,
+            lambda point: times.append(clock[0]),
+            emit=lambda _: None,
+            monotonic=lambda: clock[0],
+        )
+        navigator = Epic7Navigator(
+            build_navigation_templates(TEMPLATES), runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        navigator._transition(
+            "lobby", "story_stage", "lobby_story", "open-story", source_screen=lobby
+        )
+        self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
+        self.assertEqual(24.5, clock[0])
 
     def test_navigation_does_not_replay_cached_source_after_exit(self):
         clock = [0.0]

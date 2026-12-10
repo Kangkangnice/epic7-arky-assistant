@@ -1183,13 +1183,9 @@ class WorldBossRunner(ModeRunnerBase):
             BattleConfig(
                 mode="world_boss",
                 mode_label="世界首领战",
-                # 「跳过」是**战斗内**动作，用的是 ``allowed_action`` 这条通道。
-                # 默认那把尺子（3 秒重试 / 15 秒判失败）是给战前弹窗定的：真点下去
-                # 一次没用就 15 秒收场，会把一场好端端的战斗判成失败。
-                # 这里给足时间 —— 战斗本来就要几十秒，结算页才是真正的终点，
-                # 跳过只是加速；即使跳过一直不生效，也要能自然等到结算页。
+                # 跳过只是加速，四次尝试后仍可等待自然结算，最长再等 120 秒。
                 allowed_action_retry_seconds=5,
-                allowed_action_failure_seconds=90,
+                allowed_action_failure_seconds=120,
             ),
             now=self.now,
             sleep=sleep,

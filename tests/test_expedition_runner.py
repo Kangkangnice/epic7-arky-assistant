@@ -282,7 +282,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         self.assertEqual(0, completed)
         self.assertTrue(runner.resource_exhausted)
 
-    def test_default_supervisor_keeps_expedition_twenty_minute_limit(self):
+    def test_default_supervisor_uses_common_battle_limits(self):
         runner = ExpeditionRunner(
             BattleMachine(),
             Runtime(
@@ -291,9 +291,9 @@ class ExpeditionRunnerTests(unittest.TestCase):
             ),
         )
 
-        self.assertEqual(20 * 60, runner.battle_supervisor.config.absolute_seconds)
+        self.assertEqual(15 * 60, runner.battle_supervisor.config.absolute_seconds)
         self.assertEqual(
-            20 * 60,
+            15 * 60,
             runner.battle_supervisor.config.no_business_progress_seconds,
         )
         self.assertIs(runner.recovery_gate, runner.battle_supervisor.gate)

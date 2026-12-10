@@ -1596,6 +1596,8 @@ class WorldBossBattleScreenTests(unittest.TestCase):
             sleep=clock.sleep,
         )
 
+        self.assertEqual(5, runner.battle_supervisor.config.allowed_action_retry_seconds)
+        self.assertEqual(120, runner.battle_supervisor.config.allowed_action_failure_seconds)
         outcome = runner._run_committed_battle(cycle=1)
 
         self.assertIs(BattleOutcome.RESULT_REACHED, outcome)

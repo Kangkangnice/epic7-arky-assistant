@@ -34,6 +34,14 @@ def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
     assert valid_game_frame(frame) is expected
 
 
+def test_default_battle_budgets():
+    config = BattleConfig(mode="test")
+    assert config.entry_absolute_seconds == 120
+    assert config.absolute_seconds == 15 * 60
+    assert config.no_business_progress_seconds == 15 * 60
+    assert config.auto_confirm_wait_seconds == 15
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.value = 0.0

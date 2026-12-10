@@ -1089,16 +1089,7 @@ class TowerRunner(TransactionalRunnerBase):
         )
 
     def _battle_config(self) -> BattleConfig:
-        """战斗看护的两条时限放宽到 20 分钟。
-
-        月塔一层要打完一队怪（可能三波），比竞技场长得多；用 ``BattleConfig``
-        的默认值会在打到一半时被判「无业务进展」而收手。
-        """
-        return BattleConfig(
-            mode="tower",
-            absolute_seconds=20 * 60,
-            no_business_progress_seconds=20 * 60,
-        )
+        return BattleConfig(mode="tower")
 
     def _after_result_state(self, *, cycle: int) -> None:
         """监督打完一层、状态被拨到**三选一页**之后：把「本层已选卡」的闸门复位。

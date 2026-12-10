@@ -42,6 +42,21 @@ class SupervisorTests(unittest.TestCase):
         retry.observe(True)
         self.assertFalse(retry.can_retry)
 
+    def test_untimed_retry_does_not_read_clock(self):
+        def unexpected_clock_read():
+            self.fail("untimed retry must not read the clock")
+
+        retry = SourceRetryGate(now=unexpected_clock_read)
+        for attempt in (2, 3, 4):
+            retry.observe(True)
+            retry.observe(True)
+            self.assertTrue(retry.can_retry)
+            retry.record_retry()
+            self.assertEqual(attempt, retry.attempts)
+        retry.observe(True)
+        retry.observe(True)
+        self.assertFalse(retry.can_retry)
+
     def test_unknown_resets_observation_and_known_exit_blocks_old_input(self):
         retry = SourceRetryGate()
         retry.observe(True)

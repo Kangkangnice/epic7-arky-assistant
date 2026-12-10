@@ -43,7 +43,7 @@ class BattleConfig:
     mode: str
     mode_label: str = ""
     poll_seconds: float = 1.0
-    entry_absolute_seconds: float = 180
+    entry_absolute_seconds: float = 120
     no_activity_seconds: float = 180
     no_business_progress_seconds: float = 900
     absolute_seconds: float = 900

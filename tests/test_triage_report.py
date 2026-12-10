@@ -138,3 +138,29 @@ def test_environment_manifest_explains_missing_evidence(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "结构无效" in output
     assert "清单标记存在但包内缺失" in output
+
+
+def test_environment_timing_summary_does_not_infer_missing_cost(tmp_path, capsys):
+    path = tmp_path / "timing.zip"
+    report = {
+        "schema_version": 1, "detection_id": "timing", "status": "passed",
+        "elapsed_ms": 2000, "omitted_events": 1,
+        "events": [
+            {"event": "adb_command_result", "command": "shell pidof", "duration_ms": 300},
+            {"event": "adb_command_exception", "command": "shell pidof", "duration_ms": 500},
+            {"event": "vendor_query_result", "executable": "MuMuManager.exe", "duration_ms": 100},
+            {"event": "vendor_query_failed", "executable": "ldconsole.exe"},
+            {"event": "adb_command_result", "command": "devices", "duration_ms": True},
+            {"event": "adb_repair_result", "command": "connect", "duration_ms": 999},
+        ],
+    }
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", "{}")
+        archive.writestr("environment/environment-emulator-latest.json", json.dumps(report))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "ADB / shell pidof：2 次，累计 800 ms，最长 500 ms" in output
+    assert "厂商查询 / MuMuManager.exe：1 次，累计 100 ms，最长 100 ms" in output
+    assert "统计不完整：2 条命令事件缺少有效耗时" in output
+    assert "事件记录有截断" in output
+    assert "累计 999 ms" not in output

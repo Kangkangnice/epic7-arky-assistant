@@ -68,6 +68,37 @@ def _read_object(archive: ZipFile, name: str, *, limit: int = 256 * 1024) -> dic
     return payload
 
 
+def _command_timing_lines(events: list, *, truncated: bool) -> list[str]:
+    """Aggregate recorded command costs only; absent or truncated evidence is not zero."""
+    groups: dict[str, list[int]] = {}
+    missing = 0
+    for event in events[:200]:
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("event")
+        if kind in ("adb_command_result", "adb_command_exception"):
+            label = "ADB / " + _clip(event.get("command"), 60)
+        elif kind in ("vendor_query_result", "vendor_query_failed"):
+            label = "厂商查询 / " + _clip(event.get("executable"), 60)
+        else:
+            continue
+        duration = event.get("duration_ms")
+        if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
+            missing += 1
+            continue
+        groups.setdefault(label, []).append(duration)
+    if not groups and not missing and not truncated:
+        return []
+    lines = ["  命令耗时汇总（已记录值，不等于检测总耗时）："]
+    for label, times in sorted(groups.items(), key=lambda row: (-sum(row[1]), row[0])):
+        lines.append(f"    {label}：{len(times)} 次，累计 {sum(times)} ms，最长 {max(times)} ms")
+    if missing or truncated:
+        lines.append(f"    统计不完整：{missing} 条命令事件缺少有效耗时"
+                     + ("；事件记录有截断" if truncated else ""))
+    lines.append("    未计入未单独测量的发现、解析、写盘与其他开销。")
+    return lines
+
+
 def _render_environment(archive: ZipFile) -> str:
     names = archive.namelist()
     if "metadata.json" not in names:
@@ -111,6 +142,9 @@ def _render_environment(archive: ZipFile) -> str:
                           f"最后阶段 {_clip(report.get('last_stage'), 80)} · 耗时 {_clip(report.get('elapsed_ms'), 30)} ms"])
             events = report.get("events")
             if isinstance(events, list):
+                lines.extend(_command_timing_lines(
+                    events, truncated=bool(report.get("omitted_events")) or len(events) > 200,
+                ))
                 for event in events[:200]:
                     if not isinstance(event, dict):
                         continue

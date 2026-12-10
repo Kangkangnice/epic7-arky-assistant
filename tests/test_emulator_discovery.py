@@ -83,3 +83,56 @@ def test_vendor_query_uses_running_process_install_not_unrelated_adb(tmp_path, m
     monkeypatch.setattr(discovery, "_query", query)
     assert discovery.reported_ports({"ldplayer": {vendor / "dnplayer.exe"}}) == {"ldplayer": {5555}}
     assert (vendor / "ldconsole.exe", ("list2",)) in calls
+
+
+def test_vendor_queries_skip_families_without_eligible_listeners(tmp_path, monkeypatch):
+    adb = tmp_path / "adb.exe"
+    adb.write_bytes(b"fake")
+    monkeypatch.setattr(emulator_adb, "androws_install_roots", lambda: ())
+    monkeypatch.setattr(emulator_adb.psutil, "process_iter", lambda *_: [
+        SimpleNamespace(pid=1, info={"name": "HD-Player.exe", "exe": str(tmp_path / "HD-Player.exe")}),
+        SimpleNamespace(pid=2, info={"name": "dnplayer.exe", "exe": str(tmp_path / "dnplayer.exe")}),
+    ])
+    monkeypatch.setattr(emulator_adb.psutil, "net_connections", lambda **_: [
+        SimpleNamespace(pid=1, status="LISTEN", laddr=SimpleNamespace(ip="127.0.0.1", port=5556)),
+        SimpleNamespace(pid=1, status="LISTEN", laddr=SimpleNamespace(ip="127.0.0.1", port=5555)),
+        SimpleNamespace(pid=2, status="LISTEN", laddr=SimpleNamespace(ip="192.168.1.2", port=5557)),
+    ])
+    calls = []
+
+    def report(processes):
+        calls.append(set(processes))
+        return {"bluestacks": {5556}}
+
+    monkeypatch.setattr(emulator_adb, "reported_ports", report)
+    assert emulator_adb._local_emulator_ports(adb) == [5556, 5555]
+    assert calls == [{"bluestacks"}]
+    monkeypatch.setattr(emulator_adb.psutil, "net_connections", lambda **_: [])
+    assert emulator_adb._local_emulator_ports(adb) == []
+    assert calls == [{"bluestacks"}]
+
+
+def test_vendor_query_records_elapsed_on_success_and_timeout(tmp_path, monkeypatch):
+    import subprocess
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    executable = tmp_path / "MuMuManager.exe"
+    executable.write_bytes(b"fake")
+    ticks = iter([1.0, 1.25, 2.0, 5.0])
+    monkeypatch.setattr(discovery, "perf_counter", lambda: next(ticks))
+    outcomes = iter([subprocess.CompletedProcess([], 0, b"{}", b""), subprocess.TimeoutExpired([], 3)])
+
+    def run(*_args, **_kwargs):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(discovery.subprocess, "run", run)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        assert discovery._query(executable, ("info",)) == "{}"
+        assert discovery._query(executable, ("info",)) == ""
+    assert [(row["event"], row["duration_ms"]) for row in trace.events] == [
+        ("vendor_query_result", 250), ("vendor_query_failed", 3000),
+    ]

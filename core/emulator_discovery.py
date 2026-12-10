@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from time import perf_counter
 from typing import Mapping
 from xml.etree import ElementTree
 
@@ -141,15 +142,17 @@ def bluestacks_ports() -> set[int]:
 def _query(executable: Path, args: tuple[str, ...]) -> str:
     if not executable.is_file():
         return ""
+    started = perf_counter()
     try:
         result = subprocess.run([str(executable), *args], capture_output=True, check=False,
                                 timeout=3.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
-        note("vendor_query_failed", executable=executable.name, exception_type=type(error).__name__)
+        note("vendor_query_failed", executable=executable.name, exception_type=type(error).__name__,
+             duration_ms=round((perf_counter() - started) * 1000))
         return ""
     output = result.stdout or b""
     note("vendor_query_result", executable=executable.name, returncode=result.returncode,
-         stdout_bytes=len(output))
+         stdout_bytes=len(output), duration_ms=round((perf_counter() - started) * 1000))
     if result.returncode != 0 or len(output) > _MAX_QUERY:
         return ""
     return output.decode("utf-8-sig", errors="replace")

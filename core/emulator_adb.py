@@ -454,15 +454,21 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
     except (OSError, psutil.Error) as error:
         note("adb_port_discovery_error", exception_type=type(error).__name__)
         return []
-    evidence = reported_ports(processes) if adb is not None and adb.is_file() else {}
-    preferred: set[int] = set()
-    fallback: set[int] = set()
+    live_ports: list[tuple[str, int]] = []
     for connection in listeners:
         family = owners.get(connection.pid)
         if (family is None or connection.status != psutil.CONN_LISTEN
                 or connection.laddr.ip != "127.0.0.1"):
             continue
-        port = connection.laddr.port
+        live_ports.append((family, connection.laddr.port))
+    # Vendor evidence only orders eligible listeners; a family without one
+    # cannot contribute a connection candidate in this snapshot.
+    eligible_families = {family for family, _ in live_ports if family != "androws"}
+    relevant = {family: paths for family, paths in processes.items() if family in eligible_families}
+    evidence = reported_ports(relevant) if relevant and adb is not None and adb.is_file() else {}
+    preferred: set[int] = set()
+    fallback: set[int] = set()
+    for family, port in live_ports:
         if family == "androws":
             if port == 5555:
                 preferred.add(port)

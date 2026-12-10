@@ -245,7 +245,7 @@ class Runtime:
     def click(self, point: tuple[int, int], action: str) -> None:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行点击 动作={action} 坐标={point}")
+        self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
             if action == "wake-campfire-ui" and self._wake is not None:
                 self._wake(point)
@@ -272,7 +272,7 @@ class Runtime:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
         self.log(
-            f"{prefix}执行滑动 动作={action} 起点={start} 终点={end} "
+            f"{prefix}发起滑动 动作={action} 起点={start} 终点={end} "
             f"时长={duration_ms}ms"
         )
         if self.dry_run:
@@ -285,7 +285,7 @@ class Runtime:
         """在画布坐标 ``point`` 处滚动鼠标滚轮（正数向上、负数向下）。"""
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行滚轮 动作={action} 点={point} 格数={notches}")
+        self.log(f"{prefix}发起滚轮操作 动作={action} 点={point} 格数={notches}")
         if self.dry_run:
             return
         if self._wheel is None:
@@ -295,7 +295,7 @@ class Runtime:
     def back(self, action: str = "back") -> None:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行返回 动作={action} 按键=ESC")
+        self.log(f"{prefix}发起返回操作 动作={action} 按键=ESC")
         if not self.dry_run:
             if self._back is None:
                 raise RuntimeError("未配置返回键动作")
@@ -314,7 +314,7 @@ class Runtime:
         """
         if self._stop_requested is None or not self._stop_requested():
             return
-        message = "用户按下 P，正在中断自动化"
+        message = "收到停止请求，正在中断自动化"
         if not self._stop_reported:
             self._stop_reported = True
             self.log(message)

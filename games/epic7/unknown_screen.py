@@ -188,7 +188,7 @@ class UnknownScreenWake:
         if not self._exhausted_reported:
             self._save_diagnostic("unknown_screen_unresolved", screen)
             self.runtime.log(
-                f"页面={context} 状态=画面已静止但仍认不出是哪一页 "
+                f"页面={context} 状态=相邻画面未检测到明显变化，仍未识别页面 "
                 "动作=不点任何地方，交给上层超时收尾"
             )
             self._exhausted_reported = True

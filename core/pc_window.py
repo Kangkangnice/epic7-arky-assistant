@@ -547,7 +547,7 @@ class Epic7PcWindow:
                     and since_input <= TRANSITION_WINDOW_SECONDS
                 ):
                     self._emit(
-                        f"模式=PC截图 事件=等待画面就绪 第={attempt}/{CAPTURE_ATTEMPTS}次 "
+                        f"模式=PC截图 事件=未取得有效画面，等待重试 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                         f"原因={reason} 距上次动作={since_input:.1f}秒 "
                         f"动作=稍后重试 等待={delay:.2f}秒"
                     )

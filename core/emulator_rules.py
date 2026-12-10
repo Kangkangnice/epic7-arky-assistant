@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-RULESET_VERSION = 2
+RULESET_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,31 @@ EMULATOR_RULES = (
                  ("../../../platform-tools/adb.exe",)),
     EmulatorRule("androws", ("androws.exe",), ("adb.exe",)),
 )
+
+
+# UI labels and underlying discovery families share one catalog.
+EMULATOR_BRANDS = {
+    "ldplayer": ("雷电", ("ldplayer",)),
+    "mumu": ("MuMu", ("mumu_legacy", "mumu_nx")),
+    "bluestacks": ("蓝叠", ("bluestacks",)),
+    "nox": ("夜神", ("nox",)),
+    "memu": ("逍遥", ("memu",)),
+    "androws": ("腾讯应用宝", ("androws",)),
+    "avd": ("Android Studio 模拟器", ("avd",)),
+}
+
+
+def discovery_families(brand: str) -> tuple[str, ...]:
+    return EMULATOR_BRANDS[brand][1] if brand else ()
+
+
+def discovery_executable_names(brand: str) -> frozenset[str]:
+    families = discovery_families(brand)
+    return frozenset(
+        Path(path).name.casefold()
+        for rule in EMULATOR_RULES if not families or rule.key in families
+        for path in rule.adb_paths
+    )
 
 
 def rule_for_process(name: str) -> EmulatorRule | None:

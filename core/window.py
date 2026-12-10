@@ -93,8 +93,13 @@ class Epic7Window:
             self._client = client
         else:
             note("adb_connection_config", explicit_path=bool(config.adb_path),
-                 explicit_device=bool(config.serial), server_port=config.server_port)
-            adb = adb_path or (Path(config.adb_path) if config.adb_path else find_adb())
+                 explicit_device=bool(config.serial), server_port=config.server_port,
+                 guided_brand=config.discovery_brand or None, selected_installation=bool(config.install_directory))
+            adb = adb_path or (
+                Path(config.adb_path) if config.adb_path else
+                find_adb(brand=config.discovery_brand, directory=config.install_directory)
+                if config.discovery_brand or config.install_directory else find_adb()
+            )
             if config.adb_path and _adb_version(adb) is None:
                 raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
             runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run

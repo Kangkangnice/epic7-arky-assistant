@@ -298,3 +298,12 @@ def test_adb_connection_session_roundtrip_and_old_default(tmp_path):
     assert session.load(path).adb_connection == config
     path.write_text('{"selection":[]}', encoding="utf-8")
     assert session.load(path).adb_connection == AdbConnection()
+
+
+def test_guided_connection_session_roundtrip(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+
+    path = tmp_path / "session.json"
+    config = AdbConnection.guided("bluestacks", str(tmp_path / "安装目录"))
+    session.save(path, session.SessionState(adb_connection=config))
+    assert session.load(path).adb_connection == config

@@ -185,10 +185,15 @@ def load(path: Path) -> SessionState | None:
     connection = AdbConnection()
     if isinstance(raw_connection, dict):
         try:
-            connection = AdbConnection.manual(
-                raw_connection.get("adb_path", ""), raw_connection.get("serial", ""),
-                raw_connection.get("server_port"),
-            )
+            if raw_connection.get("discovery_brand") or raw_connection.get("install_directory"):
+                connection = AdbConnection.guided(
+                    raw_connection.get("discovery_brand", ""), raw_connection.get("install_directory", ""),
+                )
+            else:
+                connection = AdbConnection.manual(
+                    raw_connection.get("adb_path", ""), raw_connection.get("serial", ""),
+                    raw_connection.get("server_port"),
+                )
         except (AttributeError, TypeError, ValueError):
             pass
 
@@ -224,6 +229,8 @@ def save(path: Path, state: SessionState) -> None:
             "adb_path": state.adb_connection.adb_path,
             "serial": state.adb_connection.serial,
             "server_port": state.adb_connection.server_port,
+            "discovery_brand": state.adb_connection.discovery_brand,
+            "install_directory": state.adb_connection.install_directory,
         },
         "last_run": (
             None

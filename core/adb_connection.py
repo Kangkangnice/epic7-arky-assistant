@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 
+from .emulator_rules import EMULATOR_BRANDS
+
 
 CONNECTION_ENV = "EPIC7_ADB_CONNECTION"
 
@@ -23,8 +25,23 @@ class AdbConnection:
     server_port: int | None = None
     expected_package: str = ""
     expected_boot_identity: str = ""
+    discovery_brand: str = ""
+    install_directory: str = ""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.discovery_brand, str) or (
+            self.discovery_brand and self.discovery_brand not in EMULATOR_BRANDS
+        ):
+            raise ValueError("模拟器品牌无效")
+        if not isinstance(self.install_directory, str) or (self.install_directory and (
+            not Path(self.install_directory).is_absolute()
+            or Path(self.install_directory).parent == Path(self.install_directory)
+        )):
+            raise ValueError("安装目录须为模拟器文件夹，不能选择磁盘根目录")
+        if (self.discovery_brand or self.install_directory) and (
+            self.adb_path or self.serial or self.server_port is not None or self.expected_package
+        ):
+            raise ValueError("引导式连接与高级手动连接不能同时使用")
         if not isinstance(self.adb_path, str) or (self.adb_path and (
             not Path(self.adb_path).is_absolute() or Path(self.adb_path).suffix.casefold() != ".exe"
         )):
@@ -55,6 +72,10 @@ class AdbConnection:
         if not adb_path.strip() and (serial or server_port is not None):
             raise ValueError("手动连接请同时指定 ADB 程序路径")
         return cls(adb_path.strip(), serial, server_port)
+
+    @classmethod
+    def guided(cls, brand: str = "", directory: str = "") -> AdbConnection:
+        return cls(discovery_brand=brand, install_directory=directory.strip())
 
     def encode(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)

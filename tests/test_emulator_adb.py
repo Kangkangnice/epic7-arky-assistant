@@ -566,3 +566,46 @@ def test_boot_query_timeout_does_not_merge_devices():
     with unittest.TestCase().assertRaises(EmulatorNotFound) as caught:
         discover_game_device(Path("adb.exe"), runner=runner)
     assert caught.exception.code == "ENV-GAME-003"
+
+
+def test_guided_brand_uses_vendor_adb_before_unrelated_path(tmp_path, monkeypatch):
+    from auto_game_unified.core import emulator_adb as mod
+
+    ld = tmp_path / "ld" / "dnplayer.exe"
+    other = tmp_path / "nox" / "nox.exe"
+    for executable in (ld, other):
+        executable.parent.mkdir()
+        executable.touch()
+    vendor = ld.parent / "adb.exe"
+    vendor.touch()
+    (other.parent / "nox_adb.exe").touch()
+    monkeypatch.setattr(mod.shutil, "which", lambda *_: str(other.parent / "nox_adb.exe"))
+    monkeypatch.setattr(mod.psutil, "process_iter", lambda *_: [
+        SimpleNamespace(info={"exe": str(other)}), SimpleNamespace(info={"exe": str(ld)}),
+    ])
+    checked = []
+    def version(path):
+        checked.append(path)
+        return "1.0.41"
+    monkeypatch.setattr(mod, "_adb_version", version)
+    assert find_adb(brand="ldplayer") == vendor.resolve()
+    assert checked == [vendor.resolve()]
+
+
+def test_guided_directory_finds_vendor_filename_and_does_not_fallback(tmp_path, monkeypatch):
+    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    root = tmp_path / "中文安装"
+    root.mkdir()
+    target = root / "HD-Adb.exe"
+    target.touch()
+    unrelated = tmp_path / "adb.exe"
+    unrelated.touch()
+    monkeypatch.setattr(mod.shutil, "which", lambda *_: str(unrelated))
+    monkeypatch.setattr(mod, "_adb_version", lambda *_: "1.0.41")
+    assert find_adb(brand="bluestacks", directory=str(root)) == target.resolve()
+    target.unlink()
+    with pytest.raises(EmulatorNotFound) as caught:
+        find_adb(brand="bluestacks", directory=str(root))
+    assert caught.value.code == "ENV-ADB-001"

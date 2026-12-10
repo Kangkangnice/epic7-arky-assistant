@@ -56,9 +56,9 @@ class PreflightReport:
 def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: str | None = None) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
-        "ENV-ADB-001": "未找到 ADB 程序。请启动模拟器，或在高级连接设置中选择模拟器自带 ADB。",
+        "ENV-ADB-001": "未找到模拟器连接工具。可启动模拟器后重试，或在模拟器连接助手中选择品牌、安装目录。",
         "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
-        "ENV-ADB-003": "未连接安卓设备，请开启模拟器 ADB 调试并重新检测；必要时使用高级连接设置。",
+        "ENV-ADB-003": "未连接安卓设备，需开启模拟器的 ADB 调试。可使用模拟器连接助手选择品牌或安装目录后重新检测。",
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备尚未授权 ADB 调试，请在模拟器中确认调试授权后重试。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",

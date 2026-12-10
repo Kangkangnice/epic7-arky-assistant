@@ -144,3 +144,43 @@ def test_window_revalidates_expected_boot_identity(tmp_path, monkeypatch):
                         subprocess.CompletedProcess(args, 0, b"12345678-1234-1234-1234-123456789abc", b""))
     with pytest.raises(emulator_adb.ProbeError, match="重新检测"):
         window.Epic7Window(connection=config)
+
+
+def test_guided_configuration_is_separate_from_manual(tmp_path):
+    config = AdbConnection.guided("mumu", str(tmp_path / "中文目录"))
+    assert AdbConnection.decode(config.encode()) == config
+    assert not config.adb_path and not config.serial
+    with pytest.raises(ValueError):
+        AdbConnection.guided("unknown")
+    with pytest.raises(ValueError):
+        AdbConnection.guided("ldplayer", "relative")
+    with pytest.raises(ValueError):
+        AdbConnection(adb_path=str(tmp_path / "adb.exe"), discovery_brand="ldplayer")
+
+
+def test_guided_window_reuses_shared_identity_validation(tmp_path, monkeypatch):
+    from auto_game_unified.core import window
+
+    directory = str(tmp_path)
+    config = AdbConnection.guided("ldplayer", directory)
+    adb = tmp_path / "adb.exe"
+    calls = []
+
+    def find(**kwargs):
+        calls.append(kwargs)
+        return adb
+
+    def discover(path, **kwargs):
+        assert path == adb
+        calls.append(kwargs)
+        return emulator_adb.AdbDeviceSpec("emulator-5554", 123, emulator_adb.GAME_PACKAGES[0])
+
+    monkeypatch.setattr(window, "find_adb", find)
+    monkeypatch.setattr(window, "discover_game_device", discover)
+    monkeypatch.setattr(window, "_run", lambda *args, **kwargs:
+                        subprocess.CompletedProcess(args, 0, b"12345678-1234-1234-1234-123456789abc", b""))
+    result = window.Epic7Window(connection=config).connection
+    assert calls[0] == {"brand": "ldplayer", "directory": directory}
+    assert calls[1]["selected_serial"] == ""
+    assert result.serial == "emulator-5554" and result.expected_boot_identity
+    assert not result.discovery_brand and not result.install_directory

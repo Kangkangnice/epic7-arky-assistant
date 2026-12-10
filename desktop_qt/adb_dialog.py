@@ -1,10 +1,11 @@
-"""Optional manual connection settings; no game commands are sent here."""
+"""Guided discovery and optional advanced connection configuration."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QVBoxLayout
-from qfluentwidgets import LineEdit, PrimaryPushButton, PushButton
+from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
 
 from auto_game_unified.core.adb_connection import AdbConnection
+from auto_game_unified.core.emulator_rules import EMULATOR_BRANDS
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.typography import CaptionLabel, StrongBodyLabel
 
@@ -13,40 +14,74 @@ class AdbConnectionDialog(QDialog):
     def __init__(self, parent, connection: AdbConnection) -> None:
         super().__init__(parent)
         self.connection = connection
-        self.setWindowTitle("模拟器高级连接设置")
+        self.setWindowTitle("模拟器连接助手")
         self.setWindowIcon(brand.app_icon())
         self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        intro = CaptionLabel("默认自动检测。仅在自动连接失败或使用独立 ADB 服务时填写。保存后需重新检测环境。", self)
+        intro = CaptionLabel("默认自动检测。连接失败时，可选择模拟器品牌或安装目录。仅保留一个运行中的游戏实例。", self)
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        layout.addWidget(StrongBodyLabel("ADB 程序路径", self))
+        self.guided_panel = QWidget(self)
+        guided = QVBoxLayout(self.guided_panel)
+        guided.setContentsMargins(0, 0, 0, 0)
+        guided.addWidget(StrongBodyLabel("模拟器品牌", self.guided_panel))
+        self.brand_combo = ComboBox(self.guided_panel)
+        self.brand_combo.addItem("自动查找 / 其他模拟器", userData="")
+        for key, (label, _) in EMULATOR_BRANDS.items():
+            self.brand_combo.addItem(label, userData=key)
+        self.brand_combo.setCurrentIndex(max(0, self.brand_combo.findData(connection.discovery_brand)))
+        guided.addWidget(self.brand_combo)
+        guided.addWidget(StrongBodyLabel("模拟器安装目录（可选）", self.guided_panel))
+        folder_row = QHBoxLayout()
+        self.directory_edit = LineEdit(self.guided_panel)
+        self.directory_edit.setText(connection.install_directory)
+        self.directory_edit.setPlaceholderText("未找到连接工具时选择安装文件夹")
+        self.directory_edit.setAccessibleName("模拟器安装目录")
+        folder_browse = PushButton("浏览", self.guided_panel)
+        folder_browse.clicked.connect(self._browse_directory)
+        folder_row.addWidget(self.directory_edit, 1)
+        folder_row.addWidget(folder_browse)
+        guided.addLayout(folder_row)
+        guide = CaptionLabel("品牌与目录用于查找连接工具，不指定游戏实例。检测会再次确认游戏及画面。", self.guided_panel)
+        guide.setWordWrap(True)
+        guided.addWidget(guide)
+        layout.addWidget(self.guided_panel)
+
+        self.advanced_toggle = PushButton("高级连接设置", self)
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.toggled.connect(self._set_advanced)
+        layout.addWidget(self.advanced_toggle)
+        self.advanced_panel = QWidget(self)
+        advanced = QVBoxLayout(self.advanced_panel)
+        advanced.setContentsMargins(0, 0, 0, 0)
+        advanced.addWidget(StrongBodyLabel("ADB 程序路径", self.advanced_panel))
         row = QHBoxLayout()
-        self.path_edit = LineEdit(self)
+        self.path_edit = LineEdit(self.advanced_panel)
         self.path_edit.setText(connection.adb_path)
         self.path_edit.setPlaceholderText("留空：自动发现")
         self.path_edit.setAccessibleName("ADB 程序路径")
-        browse = PushButton("浏览", self)
+        browse = PushButton("浏览", self.advanced_panel)
         browse.clicked.connect(self._browse)
         row.addWidget(self.path_edit, 1)
         row.addWidget(browse)
-        layout.addLayout(row)
+        advanced.addLayout(row)
 
-        layout.addWidget(StrongBodyLabel("设备地址", self))
-        self.serial_edit = LineEdit(self)
+        advanced.addWidget(StrongBodyLabel("设备地址", self.advanced_panel))
+        self.serial_edit = LineEdit(self.advanced_panel)
         self.serial_edit.setText(connection.serial)
         self.serial_edit.setPlaceholderText("127.0.0.1:5555 或 emulator-5554")
         self.serial_edit.setAccessibleName("ADB 设备地址")
-        layout.addWidget(self.serial_edit)
+        advanced.addWidget(self.serial_edit)
 
-        layout.addWidget(StrongBodyLabel("独立 ADB 服务端口（可选）", self))
-        self.port_edit = LineEdit(self)
+        advanced.addWidget(StrongBodyLabel("独立 ADB 服务端口（可选）", self.advanced_panel))
+        self.port_edit = LineEdit(self.advanced_panel)
         self.port_edit.setText(str(connection.server_port) if connection.server_port is not None else "")
         self.port_edit.setPlaceholderText("留空：默认 ADB 服务")
         self.port_edit.setAccessibleName("ADB 服务端口")
-        layout.addWidget(self.port_edit)
+        advanced.addWidget(self.port_edit)
+        layout.addWidget(self.advanced_panel)
 
         self.error = CaptionLabel("", self)
         self.error.setWordWrap(True)
@@ -59,10 +94,25 @@ class AdbConnectionDialog(QDialog):
         cancel = PushButton("取消", self)
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)
-        save = PrimaryPushButton("保存", self)
+        save = PrimaryPushButton("检测并连接", self)
         save.clicked.connect(self._save)
         actions.addWidget(save)
         layout.addLayout(actions)
+        advanced_selected = bool(connection.adb_path or connection.serial or connection.server_port is not None)
+        self.advanced_toggle.setChecked(advanced_selected)
+        self._set_advanced(advanced_selected)
+
+    def _set_advanced(self, enabled: bool) -> None:
+        self.guided_panel.setVisible(not enabled)
+        self.advanced_panel.setVisible(enabled)
+        self.advanced_toggle.setText("返回引导式连接" if enabled else "高级连接设置")
+        self.error.clear()
+        self.adjustSize()
+
+    def _browse_directory(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "选择模拟器安装文件夹", self.directory_edit.text())
+        if path:
+            self.directory_edit.setText(path)
 
     def _browse(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择 ADB 程序", self.path_edit.text(), "程序 (*.exe)")
@@ -70,16 +120,22 @@ class AdbConnectionDialog(QDialog):
             self.path_edit.setText(path)
 
     def _automatic(self) -> None:
+        self.brand_combo.setCurrentIndex(0)
+        self.directory_edit.clear()
         self.path_edit.clear()
         self.serial_edit.clear()
         self.port_edit.clear()
+        self.advanced_toggle.setChecked(False)
         self.error.clear()
 
     def _save(self) -> None:
         try:
-            raw = self.port_edit.text().strip()
-            port = int(raw) if raw else None
-            self.connection = AdbConnection.manual(self.path_edit.text(), self.serial_edit.text(), port)
+            if self.advanced_toggle.isChecked():
+                raw = self.port_edit.text().strip()
+                port = int(raw) if raw else None
+                self.connection = AdbConnection.manual(self.path_edit.text(), self.serial_edit.text(), port)
+            else:
+                self.connection = AdbConnection.guided(self.brand_combo.currentData() or "", self.directory_edit.text())
         except ValueError as error:
             self.error.setText(str(error))
             return

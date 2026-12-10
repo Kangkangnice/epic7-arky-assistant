@@ -606,8 +606,8 @@ class QtDesktopWindow(FluentWindow):
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
         self.adb_settings_button = PushButton(brand.icon("settings"), "", card)
-        self.adb_settings_button.setAccessibleName("模拟器高级连接设置")
-        self.adb_settings_button.setToolTip("模拟器高级连接设置")
+        self.adb_settings_button.setAccessibleName("模拟器连接助手")
+        self.adb_settings_button.setToolTip("模拟器连接助手")
         self.adb_settings_button.setFixedWidth(30)
         self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
         layout.addWidget(self.adb_settings_button)
@@ -628,6 +628,7 @@ class QtDesktopWindow(FluentWindow):
                 self._set_environment_status("pending", "等待环境检测")
             self._save_session()
             self._sync_from_controller()
+            self._on_check_clicked()
 
     def _show_environment_hint(self) -> None:
         # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。

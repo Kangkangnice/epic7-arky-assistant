@@ -2318,13 +2318,12 @@ class CommunityRunnerTests(unittest.TestCase):
             _DEFAULT_ORIENTATION_TIMEOUT,
         )
 
-    def test_quick_actions_do_not_wait_45_seconds(self):
+    def test_ordinary_and_quick_buttons_share_five_second_retry(self):
         runner = self.make_runner()
-        self.assertLess(runner._action_retry_seconds("ack_redeem_done"), 20)
-        self.assertEqual(
-            runner._action_retry_seconds("open_item"),
-            cm.ModeRunnerBase._ACTION_RETRY_SECONDS,
-        )
+        for action in ("ack_redeem_done", "open_item", "task_open_post"):
+            with self.subTest(action=action):
+                self.assertEqual(runner._action_retry_seconds(action), 5.0)
+        self.assertEqual(runner._RECEIPT_WAIT_SECONDS, 60.0)
 
     def test_swipe_actions_get_a_window_short_enough_to_keep_going(self):
         """滑动动作重试间隔显著短于普通动作；独立断言0.5~10秒，不从被测值反推。"""

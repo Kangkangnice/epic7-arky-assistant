@@ -275,19 +275,21 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_same_action_stops_after_four_failed_clicks(self):
         clicks: list[tuple[int, int]] = []
+        clock = [0.0]
+        stage = fixture("stage")
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: fixture("stage"),
+                lambda: stage,
                 clicks.append,
                 diagnostic_dir=Path(directory),
                 emit=lambda _: None,
+                monotonic=lambda: clock[0],
             )
             runner = StoryRunner(
                 StoryStateMachine(build_story_templates(TEMPLATES)),
                 runtime,
-                sleep=lambda _: None,
+                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
             )
-            runner._ACTION_RETRY_SECONDS = 0
 
             with self.assertRaisesRegex(
                 RuntimeError, r"动作 prepare_battle 点击4次后画面未推进"

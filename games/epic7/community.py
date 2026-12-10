@@ -42,6 +42,7 @@ from auto_game_unified.core.runtime import (
     ResourceExhausted,
     Runtime,
 )
+from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import community_pages as pages
 from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
@@ -793,8 +794,9 @@ class CommunityStateMachine:
         # 本页**已经点过**「确认兑换」没有。用来区分两种「按钮是灰的」：
         # 一进来就灰 = 兑不了；点过之后变灰 = 正在等结果（实测 3~40 秒），必须等。
         self._confirm_clicked = False
-        # 确认兑换决策进入待回执状态；成功提示后仍需核对限购计数。
+        # 输入发送后进入待回执状态；已观察到处理中的事务不再补点。
         self.redeem_pending = False
+        self._redeem_processing = False
         #: 在途那一笔是清单里的哪张卡（对账日志要说清「哪件商品」，不能只说「一次兑换」）。
         self.redeem_pending_card: Optional[int] = None
         # 成功弹窗收起后，必须在兑换中心看到这一笔对应的限购计数。
@@ -905,6 +907,10 @@ class CommunityStateMachine:
             return None
         # 待兑换回执的处理优先于陌生页恢复；未知画面不能触发返回操作。
         if self.redeem_pending and page.name != "redeem_done":
+            if page.name == "order_confirm":
+                return self._on_order_confirm(screen, page)
+            if page.name != "unknown":
+                self._redeem_processing = True
             self.last_reason = (
                 f"{self.redeem_item_label()}的「确认兑换」已发出，只等这一笔的回执"
                 f"（当前页面={page.label}）；不重复提交、不按返回、不重新开单"
@@ -1209,14 +1215,14 @@ class CommunityStateMachine:
         收起弹窗后允许回到兑换中心或商品详情；提示本身不证明计数已经更新。
         """
         self.state = CommunityState.REDEEM_DONE
-        # 可信回执到了 ⇒ 这一笔事务结束。**只有这里**能清掉在途标记：
-        # 于是「同一笔只提交一次」不靠各页自觉，而靠这一个入口收口。
+        # 可信回执到了才清除在途标记，并进入限购计数核验。
         if self.redeem_pending:
             card = self.redeem_pending_card
             before = self.progress.redeemed.get(card) if card is not None else None
             if before is not None:
                 self.redeem_expected_count = before + 1
             self.redeem_pending = False
+            self._redeem_processing = False
             self.redeem_pending_card = None
             self._confirm_clicked = False
             # 走到回执 = 这一圈真的有业务结果，循环账清零。
@@ -1233,12 +1239,18 @@ class CommunityStateMachine:
         self.state = CommunityState.ORDER_CONFIRM
         point = locate_green_button(screen)
         if self.redeem_pending:
-            # 常态下走不到这里（``next_action`` 的「事务在途」闸门已先一步返回 None）。
-            # 留着是为了「闸门被谁调换顺序也不会有第二次提交」—— 它守的是钱。
-            self.last_reason = (
-                f"{self.redeem_item_label()}的「确认兑换」已发出，只等这一笔的回执"
-            )
-            return None
+            if point is None:
+                self._redeem_processing = True
+            if (
+                self._redeem_processing
+                or self.redeem_pending_card is None
+                or self.redeem_pending_card != self.redeem_card
+                or self.redeem_pending_card not in self.progress.redeemed
+            ):
+                self.last_reason = (
+                    f"{self.redeem_item_label()}的「确认兑换」已发出，只等这一笔的回执；不重复提交"
+                )
+                return None
         if point is None:
             if not self._confirm_clicked:
                 # 仅提交前未识别到可用确认按钮时进入失败分支。
@@ -1263,16 +1275,13 @@ class CommunityStateMachine:
             # 状态超时（`_TIMEOUT_SECONDS` 里给得比最长等待更宽）才是这条等待的上限。
             self.last_reason = "订单确认页按钮已是禁用态，等兑换结果（实测 3~40 秒）"
             return None
-        self._confirm_clicked = True
-        # 事务在途：从这里开始到 ``redeem_done`` 之间，**不再发任何输入**。
-        self.redeem_pending = True
-        self.redeem_pending_card = self.redeem_card
+        # 这里只产生候选动作；在执行器实际开始发送时登记在途事务。
         return CommunityAction(
             "confirm_redeem",
             point,
             source_page=page.name,
             target_pages=("redeem_done", "item_detail"),
-            reason="订单确认页，点「确认兑换」（位置逐帧现量；这一笔只提交一次）",
+            reason="订单确认页，点当前可用的「确认兑换」",
         )
 
     def _on_item_detail(self, screen: np.ndarray, page) -> CommunityAction:
@@ -2389,6 +2398,8 @@ class CommunityRunner(ModeRunnerBase):
     """
 
     _MODE_LABEL = "社区签到"
+    _ACTION_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"confirm_redeem"})
     _REQUIRE_TRANSITION_CONTRACT = True
     _TIMEOUT_SECONDS = {
         CommunityState.WEB_ENTRY: 90,
@@ -2428,8 +2439,7 @@ class CommunityRunner(ModeRunnerBase):
     # 这条路线不打架，没有「已承诺战斗」环节。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 默认 45 秒是给「换页」定的。这几个动作点完**立刻**能看出生效没有
-    # （弹窗收起来 / 面板关掉 / 退回上一页），45 秒纯属白等。
+    # 普通及快速按钮共用公共重试间隔；名单保留给覆盖层契约检查。
     _QUICK_ACTIONS = frozenset(
         {
             "ack_redeem_done",
@@ -2444,22 +2454,19 @@ class CommunityRunner(ModeRunnerBase):
             "close_community",
             "logout_community",
             # 下拉刷新的效果看得很快：手势一松，要么页面消失、要么还是那一页。
-            # 按默认 45 秒等，白白把「拉活→再看一眼」的循环拖成一分钟一次。
             "refresh_community_page",
             # 关图片查看器同理：返回键按下去，那一屏要么没了、要么还在。
             "dismiss_image_viewer",
             # 签到：点完 4~6 秒内必出弹窗或图标变灰（实测 07:15:42→07:15:48）。
-            # 走默认 45 秒的话，「点空 → 等 8 帧 → 再点」这条自愈链会被节流拖死。
             "tap_signin",
             # 我的任务页签到格同理（实测点完 4 秒内出弹窗）。
             "tap_signin_in_tasks",
             # 陌生页逃生门的两级动作：返回键按下去，要么退回上一层、要么没动。
-            # 按默认 45 秒等，一轮逃生要拖成两分多钟，而它总共只有 3 级。
             "stranger_back",
             "stranger_back_arrow",
         }
     )
-    _QUICK_RETRY_SECONDS = 8.0
+    _QUICK_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
         # 滑动重试窗口为 3 秒；与页面结构变化账本分别约束。
     _SWIPE_RETRY_SECONDS = 3.0
     _SWIPE_ACTIONS = frozenset({"task_like_reswipe", "feed_scroll_back_for_exchange"})
@@ -2484,10 +2491,10 @@ class CommunityRunner(ModeRunnerBase):
     _CAPTURE_SETTLE_LOG_SECONDS = 5.0
     #: 「确认兑换已发出、这一笔的回执还没拿到」时的最长等待。
     #:
-    #: ⚠️ 上界实测 3~40 秒（见 ``ORDER_CONFIRM`` 那一段），给 90 秒罩住慢回执；
+    #: 上界实测 3~40 秒（见 ``ORDER_CONFIRM`` 那一段），60 秒覆盖已知慢回执；
     #: 同时**必须小于** ``_TIMEOUT_SECONDS[ORDER_CONFIRM] = 150`` —— 否则先撞状态超时，
     #: 报出来的是「画面没有动作」，而真正该说的是「这笔兑换要人工对账」。
-    _RECEIPT_WAIT_SECONDS = 90.0
+    _RECEIPT_WAIT_SECONDS = 60.0
     # 收到回执后，给兑换中心回显计数留出时间，并在 REDEEM_DONE 的状态超时前停止。
     _REDEEM_COUNT_WAIT_SECONDS = 30.0
     _RECEIPT_SAFE_ACTIONS = frozenset({"ack_redeem_done", "back_to_check_redeem_count"})
@@ -2655,8 +2662,7 @@ class CommunityRunner(ModeRunnerBase):
     def _action_retry_seconds(self, action_name: str) -> float:
         if action_name == "enter_community":
             return self._ENTRY_RETRY_SECONDS
-        # 任务脚本那几步（点开帖子 / 返回 / 点赞 / 复制链接 / 再滑一次）点完**立刻**
-        # 能看出生效没有，按 45 秒等就是白等 —— 一天三条任务各来几遍，时间全耗在这。
+        # 滑动独立计时，普通与快速按钮共用公共间隔。
         if action_name in self._SWIPE_ACTIONS:
             return self._SWIPE_RETRY_SECONDS
         if action_name in self._QUICK_ACTIONS or action_name.startswith("task_"):
@@ -2666,14 +2672,23 @@ class CommunityRunner(ModeRunnerBase):
     def _perform_action(self, action: Any) -> None:
         """依次处理返回键、滑动及父类点击路径，保持各自执行条件。"""
         if action.name == "confirm_redeem":
-            if self._receipt_started is not None:
+            card = self.machine.redeem_card
+            if self._receipt_started is not None and (
+                not self.machine.redeem_pending
+                or self.machine._redeem_processing
+                or self.machine.redeem_pending_card != card
+            ):
                 self._stop_on_receipt_unclear(
                     self.runtime.last_frame(), self.now() - self._receipt_started
                 )
-            card = self.machine.redeem_pending_card
             if card is None or card not in self.machine.progress.redeemed:
                 raise UnrecognizedCommunityScreen("订单确认页的商品来源未核实，停止兑换")
-            self._receipt_started = self.now()
+            # 仅实际进入输入发送路径才登记；发送异常也须按回执未明处理。
+            self.machine._confirm_clicked = True
+            self.machine.redeem_pending = True
+            self.machine.redeem_pending_card = card
+            if self._receipt_started is None:
+                self._receipt_started = self.now()
         if getattr(action, "press_back", False):
             if action.name == "back_from_redeem_failed":
                 # 动作还没发出去，此刻的画面就是「兑不了」的现场 —— 用户点名要的
@@ -2796,23 +2811,14 @@ class CommunityRunner(ModeRunnerBase):
         """处理转场验收及特殊覆盖层。
 
         覆盖层或陌生页恢复可以结束旧转场账本，但不表示业务成功。
-        待兑换回执时终止旧确认动作的重放，继续等待回执。
+        待兑换回执时保留原确认契约，不能将覆盖层误认作业务完成。
         """
+        if previous_action.name == "confirm_redeem" and self.machine.redeem_pending:
+            return False
         if confirmed_page in self._GLOBAL_OVERLAY_PAGES:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 转场作废={previous_action.name} "
                 f"原因=被「{confirmed_page}」这层盖住了落点，先收掉它再重来"
-            )
-            return True
-            # 确认兑换已经提交后停止旧转场重放；等待业务回执。
-        if (
-            previous_action is not None
-            and getattr(previous_action, "name", "") == "confirm_redeem"
-            and getattr(self.machine, "redeem_pending", False)
-        ):
-            self.runtime.log(
-                f"模式={self._MODE_LABEL} 转场作废=confirm_redeem "
-                "原因=这一笔已经提交，先等它的回执（不重发、不按返回）"
             )
             return True
             # 陌生页恢复动作结束旧转场账本，以允许有界恢复。
@@ -2830,13 +2836,6 @@ class CommunityRunner(ModeRunnerBase):
     def _transition_success_detail(
         self, previous_action: Any, current_action: Any
     ) -> str:
-        if getattr(previous_action, "name", "") == "confirm_redeem" and getattr(
-            self.machine, "redeem_pending", False
-        ):
-            return (
-                "（实为「确认兑换」已提交、回执还没到：本步**不算做成**，"
-                "只是不再重发，等这一笔的结果）"
-            )
         if getattr(current_action, "source_page", "") == "network_error":
             return "（实为 H5 报「网络连接异常」：这个转场作废，改走下加拉活）"
         if getattr(current_action, "source_page", "") == "image_viewer":
@@ -2900,22 +2899,13 @@ class CommunityRunner(ModeRunnerBase):
     # ---- 兑换事务：确认发出后先等这一笔的回执 ----
     #
     # 现场与规矩见 ``REDEEM_OPEN_ATTEMPT_LIMIT`` 上方那段。这里只落到执行层：
-    # ① 在途期间**拦下所有输入**（状态机已经把动作收敛成 None，这一层再兜一次，
-    #    因为「一次都不许发」比「尽量不发」贵不了多少，而漏一次就是多扣一笔）；
+    # ① 在途仅允许同一有效确认动作按公共预算补点；进入处理后只等待；
     # ② 等满 ``_RECEIPT_WAIT_SECONDS`` 仍没回执 ⇒ 留现场 + ``PurchaseReceiptUnclear``，
     #    与竞技场购票共用同一套停机语义（``main.run_mode`` 不回大厅、
     #    ``run_daily_tasks`` 只结束这一条、其余任务照常跑）。
 
     def _hold_until_receipt(self, screen: np.ndarray, result: Any) -> Any:
-        """在途期间只放行「收起回执」；等不到就停手待对账。
-
-        ⚠️ 这里**不许把动作改写成 None 再返回**：那是「改写判定」，会被
-        ``_stable_next_action_checked`` 判成绕过结论门槛，整条路线按失败关闭。
-        真正让主循环停手的是两处：① 状态机在途期间只返回 None；
-        ② ``_transition_completed`` 把这一步的转场判成**已结束**，
-        于是主循环不会把 ``confirm_redeem`` 原样重发（它才是重复点击的源头）。
-        这一层只留最强的一条：**看到不许发的动作 ⇒ 直接对账停机**，不发那一下。
-        """
+        """在途只允许当前同一确认动作或回执核对动作；超时保留现场。"""
         if self._receipt_started is None:
             return result
         pending = self.machine.redeem_pending
@@ -2935,6 +2925,9 @@ class CommunityRunner(ModeRunnerBase):
         waited = self.now() - started
         allowed = result is None or result is NOT_STABLE or (
             checking_count and result.name in self._RECEIPT_SAFE_ACTIONS
+        ) or (
+            pending and not self.machine._redeem_processing
+            and result.name == "confirm_redeem"
         )
         limit = self._RECEIPT_WAIT_SECONDS if pending else self._REDEEM_COUNT_WAIT_SECONDS
         if not allowed or waited >= limit:
@@ -2963,7 +2956,7 @@ class CommunityRunner(ModeRunnerBase):
             "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）"
         )
         raise PurchaseReceiptUnclear(
-            f"{item} 的「确认兑换」已提交一次，等待 {waited:.0f} 秒后{reason}"
+            f"{item} 的「确认兑换」已发送确认，等待 {waited:.0f} 秒后{reason}"
             f"（最后页面={last_page}）；已停止发送输入、保留现场待人工对账。"
             f"最后可用画面={diagnostic}"
         )
@@ -2990,7 +2983,7 @@ class CommunityRunner(ModeRunnerBase):
             "处理=停在原地待人工对账（不按返回、不重新开单、不回大厅）"
         )
         raise PurchaseReceiptUnclear(
-            f"{item} 的「确认兑换」已尝试发送一次，{reason}（{summary}）；"
+            f"{item} 的「确认兑换」已尝试发送确认，{reason}（{summary}）；"
             "未能确认本笔对账结果，请核对实际扣费。"
             f"最后可用证据={diagnostic}"
         ) from error
@@ -3006,7 +2999,7 @@ class CommunityRunner(ModeRunnerBase):
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 收尾=保留对账现场 "
                 "动作=不退出社区、不按返回、不回大厅 "
-                "原因=「确认兑换」已提交一次、回执未明"
+                "原因=「确认兑换」已发送确认、回执未明"
             )
             return
         if self._finish_home is None and not self.runtime.dry_run:
@@ -3034,7 +3027,7 @@ class CommunityRunner(ModeRunnerBase):
             # ``run()`` 的 ``finally`` 会调到这里，所以这道闸门必须在本方法里也有。
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 收尾=保留对账现场 动作=不尝试退出社区 "
-                "原因=「确认兑换」已提交一次、回执未明"
+                "原因=「确认兑换」已发送确认、回执未明"
             )
             return
         try:

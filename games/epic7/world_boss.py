@@ -1041,6 +1041,7 @@ class WorldBossStateMachine:
             self.state,
             self.completed_cycles,
             self.stamina_replenished,
+            self.stamina_budget.used,
             self.auto_click_attempted,
             self._confirmed_page,
             self._stamina_material_clicked,
@@ -1054,6 +1055,7 @@ class WorldBossStateMachine:
                 self.state,
                 self.completed_cycles,
                 self.stamina_replenished,
+                self.stamina_budget.used,
                 self.auto_click_attempted,
                 self._confirmed_page,
                 self._stamina_material_clicked,
@@ -1131,6 +1133,10 @@ class WorldBossRunner(ModeRunnerBase):
     """世界首领战固定循环 Runner（主循环协议见 ModeRunnerBase）。"""
 
     _MODE_LABEL = "世界首领战"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "open-team-select", "build-team", "open-level-reward",
+        "open-all-chests", "confirm-level-reward", "confirm-result",
+    })
     # 普通动作强制声明来源及目标页面或页内证据。
     _REQUIRE_TRANSITION_CONTRACT = True
     _TIMEOUT_SECONDS = {
@@ -1152,7 +1158,7 @@ class WorldBossRunner(ModeRunnerBase):
     # 「每周贡献度宝箱」的同名重试窗口。宝箱是**同页动作**：点完它就不发光了、页面不变，
     # 所以「还亮着」= 这一下没生效，该早一点再点 —— 用默认 45 秒会把领宝箱拖成两三分钟。
     # 点一个宝箱多按几次没有副作用（不是购买/确认类按钮），窗口短一点是安全的。
-    # ``open-all-chests`` 是提交类动作，刻意不走这个短窗口：它要等的是服务器回执。
+    # 每周宝箱是连续同页领取；奖励弹窗转场使用公共间隔。
     _WEEKLY_CHEST_RETRY_SECONDS = 3.0
 
     def __init__(
@@ -1183,13 +1189,10 @@ class WorldBossRunner(ModeRunnerBase):
             BattleConfig(
                 mode="world_boss",
                 mode_label="世界首领战",
-                # 「跳过」是**战斗内**动作，用的是 ``allowed_action`` 这条通道。
-                # 默认那把尺子（3 秒重试 / 15 秒判失败）是给战前弹窗定的：真点下去
-                # 一次没用就 15 秒收场，会把一场好端端的战斗判成失败。
-                # 这里给足时间 —— 战斗本来就要几十秒，结算页才是真正的终点，
-                # 跳过只是加速；即使跳过一直不生效，也要能自然等到结算页。
+                # 跳过只是加速，四次尝试后仍可等待自然结算，最长再等 120 秒。
                 allowed_action_retry_seconds=5,
-                allowed_action_failure_seconds=90,
+                allowed_action_failure_seconds=120,
+                auto_action_failure_seconds=90,
             ),
             now=self.now,
             sleep=sleep,

@@ -1409,7 +1409,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
     def test_pc_request_receipt_resumes_support_after_the_public_retry(self):
         receipt = screen("request_receipt_pc_live_20261203", directory=PC_FIXTURES)
         frames = [screen(POP_SEL), receipt, screen(REWARD), screen(WK_DONE)]
-        clock = _Clock(frames, hold={0: 50, 1: 3, 2: 3})
+        clock = _Clock(frames, hold={0: 10, 1: 3, 2: 3})
         runtime = _PairRecordingRuntime(
             clock.capture, lambda point: None, emit=lambda line: None,
             monotonic=lambda: clock.now,
@@ -1418,7 +1418,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
         runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
 
         self.assertEqual(1, runner.run(max_cycles=1))
-        # 请求弹窗按住 50 秒 > 45 秒公共窗口 ⇒ 按公共口径补点一次后回执才到。
+        # 持续显示请求弹窗10秒，覆盖一次5秒补点；回执到达后继续支援。
         self.assertEqual(
             ["confirm-request", "confirm-request", "support-one", "dismiss-reward"],
             runtime.actions,
@@ -1589,19 +1589,14 @@ class KnightsDonationRunnerTests(unittest.TestCase):
         )
 
     def test_the_support_confirm_is_retried_after_the_public_window(self):
-        """确认框持续可见 ⇒ 按公共口径补点（45 秒窗口），而不是只提交一次。
-
-        2026-11-29 现场是「服务器回执慢、确认框停十几秒」。2026-12-09 用户拍板：
-        确认框还在只说明这一下没生效，与其余动作一样补点到 4 次；回执到了
-        （画面换页）就停。这里按住 50 个周期（1 秒一个），断言恰好补了一次。
-        """
+        """确认框仍可操作时按公共5秒间隔补点；回执到达只入账一次。"""
         frames = [
             screen(SUP_TWO),  # 今天已请求过（右上按钮已灰）⇒ 直接挑行 → support-one
-            screen(SCONF),  # 「支援资源」确认框：45 秒窗口后补点一次
+            screen(SCONF),  # 持续确认框覆盖一次公共补点
             screen(REWARD),  # 回执到 → 入账 → dismiss-reward
             screen(WK_DONE),  # 收工
         ]
-        clock = _Clock(frames, hold={0: 3, 1: 50, 2: 3, 3: 3})
+        clock = _Clock(frames, hold={0: 3, 1: 10, 2: 3, 3: 3})
         runtime = _RecordingRuntime(
             clock.capture,
             lambda point: None,
@@ -1614,6 +1609,10 @@ class KnightsDonationRunnerTests(unittest.TestCase):
         completed = runner.run(max_cycles=1)
 
         self.assertEqual(1, completed)
+        self.assertEqual(5.0, runner._action_retry_seconds("confirm-support"))
+        self.assertEqual(5.0, runner._action_retry_seconds("confirm-request"))
+        self.assertEqual(5.0, runner._action_retry_seconds("support-one"))
+        self.assertEqual(8.0, runner._action_retry_seconds("scroll-support"))
         self.assertEqual(2, runtime.actions.count("confirm-support"))
         self.assertEqual(1, runtime.actions.count("dismiss-reward"))
         self.assertEqual(1, subject.supported_count)

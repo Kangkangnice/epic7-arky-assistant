@@ -150,7 +150,7 @@ def test_quick_wait_ended_on_known_page_stops_without_reclick():
 
 
 def test_quick_wait_unknown_page_waits_for_public_timeout():
-    """认不出画面不自行判死：断网交给全局守卫，其余等到本段 300 秒公共上限。"""
+    """认不出画面不自行判死：断网交给全局守卫，其余等到本段 120 秒公共上限。"""
     wait = fixture("quick_wait_live_20261209")
     blank = np.zeros_like(wait)
     runner = make_runner([wait, blank, blank])
@@ -160,6 +160,7 @@ def test_quick_wait_unknown_page_waits_for_public_timeout():
 
     with pytest.raises(RuntimeError, match="快速战斗等待页超时"):
         runner._await_quick_result()
+    assert clock[0] == 120.0
 
 
 def test_quick_wait_unknown_screen_recovers_when_result_arrives():

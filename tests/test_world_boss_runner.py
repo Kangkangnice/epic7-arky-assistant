@@ -695,6 +695,17 @@ class WorldBossStateMachineTests(unittest.TestCase):
         self.assertIn(action.name, {"stamina_material", "stamina_confirm"})
         self.assertNotEqual(CLICK_POINTS["battle-start"], action.point)
 
+    def test_stamina_receipt_preview_does_not_spend_budget(self):
+        machine = WorldBossStateMachine(TEMPLATES)
+        machine.next_action(fixture("stamina_popup"))
+        for _ in range(2):
+            machine.preview(fixture("team_config"))
+        self.assertEqual(0, machine.stamina_budget.used)
+        self.assertEqual(0, machine.stamina_replenished)
+        machine.next_action(fixture("team_config"))
+        self.assertEqual(1, machine.stamina_budget.used)
+        self.assertEqual(1, machine.stamina_replenished)
+
     def test_every_action_declares_its_source_page(self):
         """每个动作都必须声明出处，换页的动作还要声明去处（转场契约）。
 
@@ -1000,9 +1011,8 @@ class WorldBossRunnerTests(unittest.TestCase):
         waiting = before.copy()
         waiting[945:1045, 750:1170] = 0
         opened = fixture("level_reward_opened_pc_live_20261205")
-        # 「全部开启」是提交类动作，补点走公共 45 秒窗口（假时钟一帧一秒），
-        # 所以按钮页要按住够久才等得到那一次补点。
-        held = 52
+        # 原奖励按钮持续可用，覆盖一次公共5秒补点后再模拟开箱回执。
+        held = 10
         frames = (
             [before] * held
             + [waiting] * 4
@@ -1032,7 +1042,10 @@ class WorldBossRunnerTests(unittest.TestCase):
         with matching_backend("pc"), self.assertRaises(Finished):
             runner.run(max_cycles=1)
 
-        # 「全部开启」还在 ⇒ 按公共口径同名补点（同一颗按钮），不是只点一次。
+        self.assertEqual(5.0, runner._action_retry_seconds("open-all-chests"))
+        self.assertEqual(5.0, runner._action_retry_seconds("build-team"))
+        self.assertEqual(3.0, runner._action_retry_seconds("claim-weekly-chest"))
+        # 原按钮仍可用时按同一动作补点；确认出现后才关闭。
         # 按钮中心是 OCR 现量的，两帧之间可能差 1 像素，按容差比。
         self.assertLess(clicks[0][0], 9)
         self.assertLessEqual(
@@ -1596,6 +1609,9 @@ class WorldBossBattleScreenTests(unittest.TestCase):
             sleep=clock.sleep,
         )
 
+        self.assertEqual(5, runner.battle_supervisor.config.allowed_action_retry_seconds)
+        self.assertEqual(120, runner.battle_supervisor.config.allowed_action_failure_seconds)
+        self.assertEqual(90, runner.battle_supervisor.config.auto_action_failure_seconds)
         outcome = runner._run_committed_battle(cycle=1)
 
         self.assertIs(BattleOutcome.RESULT_REACHED, outcome)

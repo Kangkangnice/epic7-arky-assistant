@@ -378,7 +378,7 @@ def test_shop_unclear_receipt_never_repeats_confirmation():
         transaction_timeout=0.05,
     )
 
-    with pytest.raises(RuntimeError, match="购买结果不明确，禁止重复确认"):
+    with pytest.raises(RuntimeError, match="购买结果不明确，未取得购买回执"):
         runner._purchase_transaction(row, source, source_screen=source_screen)
 
     actions = [action for _point, action in clicks]

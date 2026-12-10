@@ -16,6 +16,7 @@
 import contextlib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -114,6 +115,111 @@ def _run(action: FakeAction, runner_class) -> tuple[FakeRuntime, Exception | Non
     except RuntimeError as exc:  # 契约缺失就是走这里
         error = exc
     return runtime, error
+
+
+class CurrentDecisionRetryTests(unittest.TestCase):
+    def _clicks_for(self, current):
+        first = FakeAction(
+            "open", source_page="source", target_pages=("target",)
+        )
+        machine = FakeMachine(first)
+        machine._confirmed_page = "source"
+        runtime = FakeRuntime()
+        runner = _DefaultRunner(machine, runtime, sleep=lambda _: None)
+        runner._ACTION_RETRY_SECONDS = 0
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+        with patch.object(
+            runner, "_stable_next_action",
+            side_effect=[first, current, _LoopStop()],
+        ):
+            with self.assertRaises(_LoopStop):
+                runner.run()
+        return runtime.clicks
+
+    def test_source_page_without_current_action_never_replays_old_click(self):
+        self.assertEqual([((10, 10), "open")], self._clicks_for(None))
+
+    def test_unrelated_current_action_never_replays_old_click(self):
+        current = FakeAction(
+            "different", source_page="source", target_pages=("other",)
+        )
+        self.assertEqual([((10, 10), "open")], self._clicks_for(current))
+
+    def test_same_current_action_retries_at_current_coordinate(self):
+        current = FakeAction(
+            "open", point=(20, 30), source_page="source", target_pages=("target",)
+        )
+        self.assertEqual(
+            [((10, 10), "open"), ((20, 30), "open")],
+            self._clicks_for(current),
+        )
+
+
+class SourceDepartureRetryTests(unittest.TestCase):
+    def _clicks_after_observations(self, intermediate_page):
+        action = FakeAction("open", source_page="source", target_pages=("target",))
+        machine = FakeMachine(action)
+        runtime = FakeRuntime()
+        runner = _DefaultRunner(machine, runtime, sleep=lambda _: None)
+        runner._ACTION_RETRY_SECONDS = 0
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+        observations = iter([
+            ("source", action),
+            (intermediate_page, None),
+            ("source", action),
+        ])
+
+        def decide(*_):
+            try:
+                page, current = next(observations)
+            except StopIteration:
+                raise _LoopStop from None
+            machine._confirmed_page = page
+            return current
+
+        with patch.object(runner, "_stable_next_action", side_effect=decide):
+            with self.assertRaises(_LoopStop):
+                runner.run()
+        return runtime.clicks
+
+    def test_confirmed_source_departure_blocks_replay_even_if_source_reappears(self):
+        self.assertEqual([((10, 10), "open")], self._clicks_after_observations("other"))
+
+    def test_unknown_frame_alone_does_not_prove_source_departure(self):
+        self.assertEqual(
+            [((10, 10), "open"), ((10, 10), "open")],
+            self._clicks_after_observations(""),
+        )
+
+
+class OrdinaryTransitionRetryTests(unittest.TestCase):
+    def test_late_target_is_accepted_after_four_clicks(self):
+        first = FakeAction("open", source_page="source", target_pages=("target",))
+        machine = FakeMachine(first)
+        runtime = FakeRuntime()
+        times = []
+        runner = _DefaultRunner(
+            machine, runtime,
+            sleep=lambda seconds: setattr(runtime, "now_value", runtime.now_value + seconds),
+        )
+        runner._ORDINARY_TRANSITION_ACTIONS = frozenset({"open"})
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+
+        def decide(*_):
+            if runtime.now_value >= 35:
+                machine._confirmed_page = "target"
+                machine.completed_cycles = 1
+                return None
+            machine._confirmed_page = "source"
+            return first
+
+        with (
+            patch.object(runner, "_stable_next_action", side_effect=decide),
+            patch.object(runtime, "click", side_effect=lambda *_: times.append(runtime.now_value)),
+        ):
+            self.assertEqual(1, runner.run(max_cycles=1))
+        self.assertEqual([0, 5, 10, 15], times)
+        self.assertEqual(35, runtime.now_value)
 
 
 class TransitionContractRegistryTests(unittest.TestCase):

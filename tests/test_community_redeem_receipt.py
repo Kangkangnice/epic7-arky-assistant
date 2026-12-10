@@ -1,6 +1,6 @@
 """社区兑换事务的离线回归。
 
-确认只提交一次；未取得可信成功回执及同商品限购计数时禁止再次提交、返回或开新单。
+确认键仍有效时按公共预算补点；已进入处理或离开来源后禁止重发、返回或开新单。
 提交前缺少可用确认键与提交后回执未明分别处理；后者超时保留对账现场。
 使用真实 CommunityRunner 与 Runtime、替代窗口输入，验证实际点击/返回序列，
 而非仅检查动作字段。
@@ -183,7 +183,7 @@ class _RedeemCase(unittest.TestCase):
             self.templates, self.glyphs, state=cm.CommunityState.EXCHANGE
         )
         machine.progress.signed_in = True
-        # 睡眠按 5 秒/帧推进假时钟：等回执 90 秒 ≈ 18 帧，用例才不会跑成分钟级。
+        # 睡眠按 5 秒/帧推进假时钟：等回执 60 秒 ≈ 12 帧，用例才不会跑成分钟级。
         runner = _OfflineCommunityRunner(
             machine, runtime, sleep=lambda seconds: clock.advance(max(seconds, 5.0))
         )
@@ -198,9 +198,9 @@ class _RedeemCase(unittest.TestCase):
 
 
 class FrozenConfirmPageTests(_RedeemCase):
-    """旧失败路径一：确认页一直停在原地 ⇒ 旧代码连点 4 次「确认兑换」。"""
+    """原确认键持续有效时最多四次输入，之后等待回执。"""
 
-    def test_a_frozen_confirm_page_is_submitted_once_and_then_held_for_reconciliation(self):
+    def test_a_frozen_confirm_page_retries_four_times_then_waits_for_reconciliation(self):
         class Frozen(_Scene):
             def on_click(self, point: tuple[int, int]) -> None:
                 if point == case.open_point:
@@ -225,11 +225,10 @@ class FrozenConfirmPageTests(_RedeemCase):
         with self.assertRaises(PurchaseReceiptUnclear) as caught:
             runner.run(max_cycles=1)
 
-        # ① 实际输入序列：开单、进确认页、确认 —— 各一次，到此为止。
+        # 开单、进入确认页各一次；原确认键持续有效时最多四次。
         self.assertEqual(
-            [self.open_point, self.order_point, self.confirm_point],
+            [self.open_point, self.order_point] + [self.confirm_point] * 4,
             scene.clicks,
-            f"「确认兑换」被重复提交了：{scene.clicks}",
         )
         self.assertEqual(0, scene.backs, "回执未明时按了返回键")
         # ② 退场链一个字都没发（竖屏通道替身全程可点，这是真的「没发」）。
@@ -245,7 +244,7 @@ class FrozenConfirmPageTests(_RedeemCase):
             f"超时对账必须留一张现场帧：{self.shots()}",
         )
         joined = "\n".join(self.logs)
-        self.assertIn("不重复提交", joined, joined)
+        self.assertIn("兑换回执未明", joined, joined)
 
     def test_a_capture_timeout_after_submit_is_also_receipt_unclear(self):
         """截图超时不是「页面认不出」，更不是「兑换失败」——同样是未拿到回执。"""
@@ -527,13 +526,15 @@ class StopRequestTests(_RedeemCase):
         runner, _machine = self.build(scene, portrait=portrait)
 
         stop_file = self.diagnostic_dir / "stop.signal"
+        clicks_at_stop = []
         with patch("auto_game_unified.main.WindowsPStopHotkey") as hotkey:
             hotkey.return_value.pressed.return_value = False
             check_stop_file = _make_stop_requested(False, stop_file)
             assert check_stop_file is not None
 
             def stop_requested() -> bool:
-                if case.confirm_point in scene.clicks and scene.captures > 12:
+                if case.confirm_point in scene.clicks and scene.captures > 12 and not stop_file.exists():
+                    clicks_at_stop.extend(scene.clicks)
                     stop_file.touch(exist_ok=True)
                 return check_stop_file()
 
@@ -541,9 +542,10 @@ class StopRequestTests(_RedeemCase):
             with self.assertRaises(ManualStop):
                 runner.run(max_cycles=1)
 
-        self.assertEqual(
-            [self.open_point, self.order_point, self.confirm_point], scene.clicks
-        )
+        self.assertEqual(clicks_at_stop, scene.clicks)
+        self.assertEqual([self.open_point, self.order_point], scene.clicks[:2])
+        self.assertTrue(1 <= scene.clicks.count(self.confirm_point) <= 4)
+        self.assertTrue(all(point == self.confirm_point for point in scene.clicks[2:]))
         self.assertEqual(0, scene.backs)
         self.assertEqual([], portrait.clicks, "停止之后仍去点了退出社区的 ⊗")
         self.assertEqual(0, portrait.backs, "停止之后仍按了返回键")
@@ -600,7 +602,7 @@ class DailyBatchKeepsGoingTests(_RedeemCase):
         self.assertIsNone(report.aborted_reason)
         self.assertEqual([True], inspected, "其余任务跑完后照常收尾巡检")
         self.assertEqual(
-            [self.open_point, self.order_point, self.confirm_point], scene.clicks
+            [self.open_point, self.order_point] + [self.confirm_point] * 4, scene.clicks
         )
 
 
@@ -623,6 +625,35 @@ class PendingDecisionTests(unittest.TestCase):
         machine.redeem_pending = True
         machine.redeem_pending_card = 1
         return machine
+
+    def test_candidate_confirmation_does_not_register_a_pending_input(self):
+        machine = self.machine()
+        machine.redeem_pending = False
+        machine.redeem_pending_card = None
+        machine.redeem_card = 1
+        machine.progress.redeemed[1] = 1
+        for _ in range(2):
+            action = machine.next_action(fixture(CONFIRM))
+            self.assertIsNotNone(action)
+            assert action is not None
+            self.assertEqual("confirm_redeem", action.name)
+            self.assertFalse(machine.redeem_pending)
+            self.assertIsNone(machine.redeem_pending_card)
+            self.assertFalse(machine._confirm_clicked)
+            self.assertEqual(1, machine.progress.redeemed[1])
+
+    def test_disabled_confirmation_latches_processing(self):
+        machine = self.machine()
+        machine.redeem_card = 1
+        machine.progress.redeemed[1] = 1
+        action = machine.next_action(fixture(CONFIRM))
+        self.assertIsNotNone(action)
+        disabled = fixture(CONFIRM).copy()
+        x, y, width, height = cm.GREEN_BUTTON_BAND
+        disabled[y:y + height, x:x + width] = 0
+        self.assertIsNone(machine.next_action(disabled))
+        self.assertTrue(machine._redeem_processing)
+        self.assertIsNone(machine.next_action(fixture(CONFIRM)))
 
     def test_no_page_produces_an_input_while_a_receipt_is_pending(self):
         for name in (

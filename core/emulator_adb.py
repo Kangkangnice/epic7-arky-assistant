@@ -214,9 +214,9 @@ def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path
     # A guided brand retry must not silently select an unrelated PATH/install-root ADB.
     if brand:
         return
-    for root in _ADB_SEARCH_ROOTS:
-        if Path(root).is_dir():
-            for candidate in _installed_adb_candidates(Path(root)):
+    for search_root in _ADB_SEARCH_ROOTS:
+        if Path(search_root).is_dir():
+            for candidate in _installed_adb_candidates(Path(search_root)):
                 yield candidate, "installation_root"
 
 

@@ -624,6 +624,22 @@ class PendingDecisionTests(unittest.TestCase):
         machine.redeem_pending_card = 1
         return machine
 
+    def test_candidate_confirmation_does_not_register_a_pending_input(self):
+        machine = self.machine()
+        machine.redeem_pending = False
+        machine.redeem_pending_card = None
+        machine.redeem_card = 1
+        machine.progress.redeemed[1] = 1
+        for _ in range(2):
+            action = machine.next_action(fixture(CONFIRM))
+            self.assertIsNotNone(action)
+            assert action is not None
+            self.assertEqual("confirm_redeem", action.name)
+            self.assertFalse(machine.redeem_pending)
+            self.assertIsNone(machine.redeem_pending_card)
+            self.assertFalse(machine._confirm_clicked)
+            self.assertEqual(1, machine.progress.redeemed[1])
+
     def test_no_page_produces_an_input_while_a_receipt_is_pending(self):
         for name in (
             "order_confirm_live_20261006",

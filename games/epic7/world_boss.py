@@ -1133,6 +1133,10 @@ class WorldBossRunner(ModeRunnerBase):
     """世界首领战固定循环 Runner（主循环协议见 ModeRunnerBase）。"""
 
     _MODE_LABEL = "世界首领战"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "open-team-select", "build-team", "open-level-reward",
+        "open-all-chests", "confirm-level-reward", "confirm-result",
+    })
     # 普通动作强制声明来源及目标页面或页内证据。
     _REQUIRE_TRANSITION_CONTRACT = True
     _TIMEOUT_SECONDS = {
@@ -1154,7 +1158,7 @@ class WorldBossRunner(ModeRunnerBase):
     # 「每周贡献度宝箱」的同名重试窗口。宝箱是**同页动作**：点完它就不发光了、页面不变，
     # 所以「还亮着」= 这一下没生效，该早一点再点 —— 用默认 45 秒会把领宝箱拖成两三分钟。
     # 点一个宝箱多按几次没有副作用（不是购买/确认类按钮），窗口短一点是安全的。
-    # ``open-all-chests`` 是提交类动作，刻意不走这个短窗口：它要等的是服务器回执。
+    # 每周宝箱是连续同页领取；奖励弹窗转场使用公共间隔。
     _WEEKLY_CHEST_RETRY_SECONDS = 3.0
 
     def __init__(

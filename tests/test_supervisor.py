@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from auto_game_unified.core.supervisor import (
+    SourceRetryGate,
     StableObservation,
     Watchdog,
     left_page,
@@ -21,6 +22,38 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(stable.update("stage"))
         self.assertTrue(stable.update("stage"))
         self.assertFalse(stable.update("team"))
+
+    def test_source_retry_requires_stability_interval_and_budget(self):
+        now = [0.0]
+        retry = SourceRetryGate(retry_seconds=2, now=lambda: now[0])
+        self.assertFalse(retry.observe(True))
+        self.assertTrue(retry.observe(True))
+        self.assertFalse(retry.can_retry)
+        for expected in (2, 3, 4):
+            now[0] += 2
+            retry.observe(True)
+            retry.observe(True)
+            self.assertTrue(retry.can_retry)
+            retry.record_retry()
+            self.assertEqual(expected, retry.attempts)
+            self.assertFalse(retry.can_retry)
+        now[0] += 2
+        retry.observe(True)
+        retry.observe(True)
+        self.assertFalse(retry.can_retry)
+
+    def test_unknown_resets_observation_and_known_exit_blocks_old_input(self):
+        retry = SourceRetryGate()
+        retry.observe(True)
+        self.assertFalse(retry.observe(None))
+        self.assertFalse(retry.observe(True))
+        self.assertTrue(retry.observe(True))
+        self.assertTrue(retry.can_retry)
+        retry.observe(False)
+        retry.observe(True)
+        retry.observe(True)
+        self.assertTrue(retry.source_left)
+        self.assertFalse(retry.can_retry)
 
     def test_watchdog_tracks_progress_and_absolute_deadline(self):
         now = [0.0]

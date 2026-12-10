@@ -29,6 +29,54 @@ class StableObservation:
 
 
 @dataclass
+class SourceRetryGate:
+    """Bound retries of one input while its authorized source stays available.
+
+    True means the original action is still supported by the current frame;
+    False means its source is no longer available; None means unknown.
+    After a known exit, only a new action may establish a new retry budget.
+    """
+
+    retry_seconds: float = 0.0
+    max_attempts: int = 4
+    now: Callable[[], float] = monotonic
+    attempts: int = field(default=1, init=False)
+    source_left: bool = field(default=False, init=False)
+    _stable: StableObservation = field(default_factory=StableObservation, init=False)
+    _ready: bool = field(default=False, init=False)
+    _last_attempt_at: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._last_attempt_at = self.now()
+
+    def observe(self, source_available: Optional[bool]) -> bool:
+        if source_available is not True:
+            self._stable.reset()
+            self._ready = False
+            if source_available is False:
+                self.source_left = True
+        else:
+            self._ready = self._stable.update("source") and not self.source_left
+        return self._ready
+
+    @property
+    def can_retry(self) -> bool:
+        return (
+            self._ready
+            and self.attempts < self.max_attempts
+            and self.now() - self._last_attempt_at >= self.retry_seconds
+        )
+
+    def record_retry(self) -> None:
+        if not self.can_retry:
+            raise RuntimeError("Retry requires stable source and available budget")
+        self.attempts += 1
+        self._last_attempt_at = self.now()
+        self._stable.reset()
+        self._ready = False
+
+
+@dataclass
 class ConclusionGate:
     """终止性结论必须连续两帧确认，防止单帧误判导致过早收工或唤醒。
 

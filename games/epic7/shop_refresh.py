@@ -10,7 +10,7 @@ import numpy as np
 
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
-from auto_game_unified.core.supervisor import StableObservation
+from auto_game_unified.core.supervisor import SourceRetryGate, StableObservation
 
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
@@ -263,13 +263,14 @@ class ShopRefreshStateMachine:
     ) -> bool:
         pending = self.pending_purchase
         return bool(
-            self.phase is ShopPhase.WAIT_PURCHASE_CONFIRM
+            self.phase in {ShopPhase.WAIT_PURCHASE_CONFIRM, ShopPhase.WAIT_PURCHASE_RESULT}
             and pending is not None
             and kind is pending.row.kind
             and price == pending.price
         )
 
     def mark_purchase_confirm_clicked(self) -> bool:
+        """Record the first input; the runner owns the retry budget."""
         pending = self.pending_purchase
         if pending is None or self.phase not in {
             ShopPhase.WAIT_PURCHASE_CONFIRM,
@@ -307,12 +308,13 @@ class ShopRefreshStateMachine:
     @property
     def can_confirm_refresh(self) -> bool:
         return bool(
-            self.phase is ShopPhase.WAIT_REFRESH_CONFIRM
+            self.phase in {ShopPhase.WAIT_REFRESH_CONFIRM, ShopPhase.WAIT_REFRESH_RESULT}
             and self.pending_refresh is not None
             and self.pending_refresh.source_price == REFRESH_PRICE
         )
 
     def mark_refresh_confirm_clicked(self) -> bool:
+        """Record the first input; the runner owns the retry budget."""
         pending = self.pending_refresh
         if pending is None or self.phase not in {
             ShopPhase.WAIT_REFRESH_CONFIRM,
@@ -610,6 +612,35 @@ class ShopRefreshRunner:
             last_screen,
         )
 
+    def _retry_confirmation(
+        self,
+        retry: SourceRetryGate,
+        observation: ShopObservation,
+        *,
+        expected_page: ShopPage,
+        action: str,
+        matches_transaction: bool,
+    ) -> None:
+        """Retry only a freshly observed, still authorized confirmation."""
+        if observation.page is ShopPage.UNKNOWN:
+            retry.observe(None)
+            return
+        point = observation.confirm_point
+        retry.observe(
+            observation.page is expected_page
+            and matches_transaction
+            and point is not None
+        )
+        if point is None or not retry.can_retry:
+            return
+        freeze_before_retry(self.runtime, f"商店重试 {action}")
+        retry.record_retry()
+        self.runtime.log(
+            f"模式=刷书签 执行动作={action} "
+            f"尝试={retry.attempts}/{retry.max_attempts}"
+        )
+        self.runtime.click(point, action)
+
     def _purchase_transaction(
         self,
         row: ShopRowObservation,
@@ -651,9 +682,10 @@ class ShopRefreshRunner:
             raise self._failure("购买弹窗缺少确认按钮", _popup_screen)
         if not self.machine.mark_purchase_confirm_clicked():
             raise self._failure("购买确认闩锁未能建立", _popup_screen)
+        retry = SourceRetryGate(retry_seconds=self.open_retry_seconds, now=self.now)
         self.runtime.log(
-            f"模式=刷书签 执行不可逆动作=confirm_purchase "
-            f"目标={row.kind.value} 尝试=1/1 价格={popup.purchase_price}"
+            f"模式=刷书签 执行动作=confirm_purchase "
+            f"目标={row.kind.value} 尝试=1/{retry.max_attempts} 价格={popup.purchase_price}"
         )
         self.runtime.click(popup.confirm_point, "confirm_purchase")
 
@@ -670,6 +702,14 @@ class ShopRefreshRunner:
                 self.machine.stop("金币不足")
                 self.runtime.log("模式=刷书签 停止=金币不足")
                 return
+            self._retry_confirmation(
+                retry, observation,
+                expected_page=ShopPage.PURCHASE_CONFIRM,
+                action="confirm_purchase",
+                matches_transaction=self.machine.validate_purchase_popup(
+                    observation.purchase_kind, observation.purchase_price
+                ),
+            )
             if observation.page is ShopPage.SHOP:
                 signature = self._observation_signature(observation)
                 if stable.update(signature) and not self._pending_row_visible(
@@ -679,6 +719,7 @@ class ShopRefreshRunner:
                         target_row_still_visible=False
                     )
                     self._remember_sold(row, observation)
+                    retry_recovered(self.runtime, "商店重试 confirm_purchase")
                     self.runtime.log(
                         f"模式=刷书签 业务成功=购买 目标={row.kind.value} "
                         f"本轮统计={self.machine.stats.summary()}"
@@ -691,7 +732,7 @@ class ShopRefreshRunner:
         if source_screen is not None:
             purchase_evidence["purchase_source"] = source_screen
         raise self._failure(
-            "购买结果不明确，禁止重复确认",
+            "购买结果不明确，未取得购买回执",
             last_screen,
             evidence=purchase_evidence,
         )
@@ -808,8 +849,9 @@ class ShopRefreshRunner:
             raise self._failure("刷新弹窗缺少确认按钮", popup_screen)
         if not self.machine.mark_refresh_confirm_clicked():
             raise self._failure("刷新确认闩锁未能建立", popup_screen)
+        retry = SourceRetryGate(retry_seconds=self.open_retry_seconds, now=self.now)
         self.runtime.log(
-            "模式=刷书签 执行不可逆动作=confirm_refresh 尝试=1/1 价格=3"
+            f"模式=刷书签 执行动作=confirm_refresh 尝试=1/{retry.max_attempts} 价格=3"
         )
         self.runtime.click(popup.confirm_point, "confirm_refresh")
 
@@ -824,6 +866,12 @@ class ShopRefreshRunner:
             screen = self.runtime.capture()
             last_screen = screen
             observation = self.observer.observe(screen)
+            self._retry_confirmation(
+                retry, observation,
+                expected_page=ShopPage.REFRESH_CONFIRM,
+                action="confirm_refresh",
+                matches_transaction=self.machine.can_confirm_refresh,
+            )
             if observation.page is ShopPage.REFRESH_CONFIRM:
                 stable.reset()
                 self.sleep(self.poll_seconds)
@@ -868,6 +916,7 @@ class ShopRefreshRunner:
             ):
                 if stable.update(self._observation_signature(observation)):
                     self.machine.complete_refresh()
+                    retry_recovered(self.runtime, "商店重试 confirm_refresh")
                     self.runtime.log(
                         "模式=刷书签 业务成功=刷新 "
                         f"已完成={self.machine.stats.completed_refreshes}/"
@@ -894,7 +943,7 @@ class ShopRefreshRunner:
             else "none"
         )
         raise self._failure(
-            "刷新结果不明确，禁止重复确认 "
+            "刷新结果不明确，未取得刷新回执 "
             f"来源指纹={source.list_fingerprint} "
             f"最终={final_fingerprint} "
             f"峰值画面差={peak_difference:.3f}",

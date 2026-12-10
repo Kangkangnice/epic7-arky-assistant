@@ -1011,9 +1011,8 @@ class WorldBossRunnerTests(unittest.TestCase):
         waiting = before.copy()
         waiting[945:1045, 750:1170] = 0
         opened = fixture("level_reward_opened_pc_live_20261205")
-        # 「全部开启」是提交类动作，补点走公共 45 秒窗口（假时钟一帧一秒），
-        # 所以按钮页要按住够久才等得到那一次补点。
-        held = 52
+        # 原奖励按钮持续可用，覆盖一次公共5秒补点后再模拟开箱回执。
+        held = 10
         frames = (
             [before] * held
             + [waiting] * 4
@@ -1043,7 +1042,10 @@ class WorldBossRunnerTests(unittest.TestCase):
         with matching_backend("pc"), self.assertRaises(Finished):
             runner.run(max_cycles=1)
 
-        # 「全部开启」还在 ⇒ 按公共口径同名补点（同一颗按钮），不是只点一次。
+        self.assertEqual(5.0, runner._action_retry_seconds("open-all-chests"))
+        self.assertEqual(5.0, runner._action_retry_seconds("build-team"))
+        self.assertEqual(3.0, runner._action_retry_seconds("claim-weekly-chest"))
+        # 原按钮仍可用时按同一动作补点；确认出现后才关闭。
         # 按钮中心是 OCR 现量的，两帧之间可能差 1 像素，按容差比。
         self.assertLess(clicks[0][0], 9)
         self.assertLessEqual(

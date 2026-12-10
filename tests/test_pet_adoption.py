@@ -470,7 +470,10 @@ def test_still_visible_purchase_modal_is_retried_by_the_public_path(templates):
     with pytest.raises(PurchaseReceiptUnclear):
         runner.run(max_cycles=1)
 
-    assert len(actions) > 2, f"弹窗一直没关，应该补点：{actions}"
+    assert len(actions) == 5, f"一次打开弹窗、四次确认输入：{actions}"
+    assert runner._action_retry_seconds("confirm-purchase") == 5.0
+    assert runner._action_retry_seconds("open-purchase") == 5.0
+    assert runner._action_retry_seconds("scroll-shop") == 8.0
     assert m.bought_rows == []
     assert m.receipt_buy == ("food", 587)
 

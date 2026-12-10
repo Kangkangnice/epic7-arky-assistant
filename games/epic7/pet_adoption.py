@@ -694,20 +694,12 @@ class PetAdoptionRunner(ModeRunnerBase):
     # 这条路线不打架。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 这几个动作点完一两秒就能看出生效，不给 45 秒白等。
-    # 提交类动作（``confirm-purchase``）刻意不在表里：它要等的是服务器回执，
-    # 短窗口是给「点完立刻看得出动没动」的可逆动作定的。
-    _SHORT_RETRY_ACTIONS = frozenset(
-        {
-            "open-adopt",
-            "adopt-free",
-            "dismiss-result",
-            "close-adopt",
-            "open-shop",
-            "scroll-shop",
-            "open-purchase",
-        }
-    )
+    # 普通点击统一使用公共间隔；连续下滑仍沿用商店手势节奏。
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "open-adopt", "adopt-free", "dismiss-result", "close-adopt",
+        "open-shop", "open-purchase", "confirm-purchase",
+    })
+    _SHORT_RETRY_ACTIONS = frozenset({"scroll-shop"})
     _SHORT_RETRY_SECONDS = 8.0
 
     def __init__(

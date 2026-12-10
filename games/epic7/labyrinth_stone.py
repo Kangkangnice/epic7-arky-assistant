@@ -1369,28 +1369,10 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     # 这条路线不打架：只是「进了迷宫」，没有已承诺战斗可移交。
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
-    # 这几个动作点完原地就能看出动没动，等 45 秒纯属白等：切区域、拖地图、
-    # 商店下滑、往西赶路 —— 再加上「点蓝松鼠本体开店」。
-    #
-    # ⚠️ 为什么 open-shop 也得进短重试：走到商人房有一小段**入场过场遮罩**，
-    # 蓝松鼠本体在遮罩下仍能匹配到（于是稳定两帧、点击照常发出），但那一瞬间的
-    # tap 被遮罩吃掉 ⇒ 画面仍是商人房 ⇒ 主循环因同名动作进入 45 秒重试门 ⇒
-    # 体感就是「一直点不到、过好一会又能点到」。被遮罩吃掉属于「点了没生效」，
-    # 应当 8 秒就重点，而不是干等 45 秒（遮罩一两秒就散，散了再点必中）。
-    # 8 秒也远小于商人房 60 秒状态超时，不会误触发超时失败。
-    #
-    # 提交类动作（``confirm-buy``）刻意**不在**这张表里：它要等的是服务器回执，
-    # 短窗口是给「遮罩一两秒就散」的可逆动作定的，对提交类不适用。
-    _SHORT_RETRY_ACTIONS = frozenset(
-        {
-            "select-region-1",
-            "pan-map",
-            "scroll-shop",
-            "walk-west",
-            "open-shop",
-            "buy-stone",
-        }
-    )
+    # 商人房入场遮罩可能吞掉开店点击，按普通转场补点；购买沿用同一规则。
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"open-shop", "buy-stone", "confirm-buy"})
+    # 双击、拖图、滚动和寻路有自己的输入节奏，不当成普通单击。
+    _SHORT_RETRY_ACTIONS = frozenset({"select-region-1", "pan-map", "scroll-shop", "walk-west"})
     _SHORT_RETRY_SECONDS = 8.0
 
     def __init__(

@@ -10,7 +10,7 @@ from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import matching_backend
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaOutcome,
@@ -258,7 +258,7 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertEqual(ArenaState.LIST, machine.state)
         self.assertEqual(1, machine.completed_cycles)
 
-    def test_ticket_purchase_waits_for_delayed_receipt_without_resubmitting(self):
+    def test_ticket_purchase_retries_only_while_purchase_popup_remains(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
             initial_state=ArenaState.BATTLE,
@@ -281,7 +281,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         runner._execute_transition(action)
 
-        self.assertEqual([action.point], clicks)
+        self.assertEqual([action.point, action.point], clicks)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_refresh_retries_initial_click_and_requires_stable_safe_list(self):
@@ -900,25 +900,22 @@ class ArenaRunnerTests(unittest.TestCase):
         )
         runtime.save_diagnostic.assert_not_called()
 
-    def test_safe_list_waiter_submits_persisted_free_confirmation_once(self):
+    def test_safe_list_waiter_clicks_persisted_free_confirmation_at_most_four_times(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("free_refresh_confirm_live_20260814")
         clicks: list[tuple[int, int]] = []
-        clock = [0.0]
         runner = ArenaRunner(
             machine,
             Runtime(
                 lambda: confirmation,
                 clicks.append,
                 emit=lambda line: None,
-                monotonic=lambda: clock[0],
             ),
-            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            sleep=lambda seconds: None,
         )
 
-        with self.assertRaises(PurchaseReceiptUnclear):
-            runner._wait_until_safe_list()
-        self.assertEqual(1, len(clicks))
+        self.assertFalse(runner._wait_until_safe_list())
+        self.assertEqual(4, len(clicks))
 
     def test_refresh_that_never_produces_a_safe_opponent_stops_with_diagnostic(self):
         machine = MagicMock()

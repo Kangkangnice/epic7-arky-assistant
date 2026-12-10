@@ -28,7 +28,6 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
-    PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
 )
@@ -3203,7 +3202,7 @@ class ArenaRunner(TransactionalRunnerBase):
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
-        每批独立验收期限，确认只提交一次；总窗口和无进展超时独立。
+        每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
         """
         batch_started = self.now()
         self.sleep(self._SETTLE_SECONDS)
@@ -3216,7 +3215,7 @@ class ArenaRunner(TransactionalRunnerBase):
         # 点完刷新/确认之后，必须先看到画面真的变过，才允许拿这几帧去判：
         # 确认框关掉、翻牌还没开始之间有一段静止画面，那还是上一批的列表。
         await_change = False
-        refresh_submitted = False
+        refresh_confirm_clicks = 0
         refresh_attempts = 1 if action is not None else 0
         # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
         # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
@@ -3229,17 +3228,8 @@ class ArenaRunner(TransactionalRunnerBase):
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"原因=本批刷新验收超时 {self._REFRESH_BATCH_SECONDS:.0f}秒"
                 )
-                if refresh_submitted:
-                    raise PurchaseReceiptUnclear("竞技场刷新已提交，本批回执未明")
                 return False
-            try:
-                screen = self.runtime.capture()
-            except ManualStop:
-                raise
-            except Exception as error:
-                if refresh_submitted:
-                    raise PurchaseReceiptUnclear("竞技场刷新已提交，读取回执失败") from error
-                raise
+            screen = self.runtime.capture()
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
             have_previous = previous is not None
@@ -3260,8 +3250,6 @@ class ArenaRunner(TransactionalRunnerBase):
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"原因=刷新等待期间画面持续无变化 {no_progress:.0f}秒"
                 )
-                if refresh_submitted:
-                    raise PurchaseReceiptUnclear("竞技场刷新已提交，画面无进展，回执未明")
                 return False
             if not have_previous:
                 # 首帧没有可比的前一帧，不算「落定」的证据（也不能当「在动」）。
@@ -3283,9 +3271,6 @@ class ArenaRunner(TransactionalRunnerBase):
                     refresh_confirm = paid_confirm
                     using_paid = True
             if refresh_confirm is not None:
-                if refresh_submitted:
-                    self.sleep(self.poll_seconds)
-                    continue
                 if using_paid and self.refresh_mode == "free":
                     # 免费是冷却制：弹金币框说明免费还没好。免费模式不花金币，
                     # 按业务空态收工，不点这个框，也不在那干等冷却。
@@ -3309,21 +3294,27 @@ class ArenaRunner(TransactionalRunnerBase):
                         f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes}），仍无安全对手"
                     )
+                if refresh_confirm_clicks >= 4:
+                    # 同一批点四帧框还在：不是「没对手」，是点击没落到按钮上。
+                    # 这条路留给故障，不当成业务空态。
+                    self.runtime.log(
+                        "模式=竞技场 页面=刷新确认 动作=安全停止 "
+                        f"连点={refresh_confirm_clicks}/4 原因=确认框点不掉"
+                    )
+                    return False
                 if using_paid:
                     self.machine.gold_refresh_count += 1
-                refresh_submitted = True
+                refresh_confirm_clicks += 1
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
-                    f"动作=confirm-free-refresh 尝试=1/1 "
+                    f"动作=confirm-free-refresh 尝试={refresh_confirm_clicks}/4 "
                     f"金币刷新={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
-                try:
-                    self.runtime.click(refresh_confirm.center, "confirm-free-refresh")
-                except ManualStop:
-                    raise
-                except Exception as error:
-                    raise PurchaseReceiptUnclear("竞技场刷新提交状态不明，禁止重发") from error
+                self.runtime.click(
+                    refresh_confirm.center,
+                    "confirm-free-refresh",
+                )
                 settled.reset()
                 await_change = True
                 self.sleep(self._SETTLE_SECONDS)
@@ -3380,8 +3371,9 @@ class ArenaRunner(TransactionalRunnerBase):
                     f"金币刷新已花满（{self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes}），仍无安全对手"
                 )
-            # 已稳定验收本批列表，下一笔独立刷新才重置提交状态。
-            refresh_submitted = False
+            # 每开启一批新对手，确认框连点计数清零：4 次保护是「同一批别空点
+            # 4 次」，不是「整轮最多点 4 次」。
+            refresh_confirm_clicks = 0
             refresh_attempts += 1
             self.runtime.log(
                 "模式=竞技场 转场重试 动作=refresh-opponents "
@@ -3393,6 +3385,4 @@ class ArenaRunner(TransactionalRunnerBase):
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)
-        if refresh_submitted:
-            raise PurchaseReceiptUnclear("竞技场刷新已提交，整轮等待上限内未确认回执")
         return False

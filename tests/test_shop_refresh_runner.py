@@ -311,7 +311,7 @@ def test_route_note_stays_empty_on_a_dry_run():
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
-def test_purchase_transaction_waits_for_delayed_receipt_and_commits_once(dropped_input):
+def test_purchase_transaction_retries_only_if_needed_and_commits_once(dropped_input):
     row = _row(ShopItemKind.COVENANT)
     source = ShopObservation(
         page=ShopPage.SHOP,
@@ -363,7 +363,7 @@ def test_purchase_transaction_waits_for_delayed_receipt_and_commits_once(dropped
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_purchase_confirm") == 1
-    assert actions.count("confirm_purchase") == 1
+    assert actions.count("confirm_purchase") == (2 if dropped_input else 1)
     assert runner.machine.stats.initial_covenant == 1
     assert runner._is_known_sold(sold_row)
 
@@ -468,8 +468,8 @@ def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
     assert runner._is_known_sold(sold_row)
 
 
-@pytest.mark.parametrize("scenario", ["stalled", "exited", "wrong_item"])
-def test_purchase_confirmation_never_resubmits_without_receipt(scenario):
+@pytest.mark.parametrize("scenario,expected_attempts", [("stalled", 4), ("exited", 1), ("wrong_item", 1)])
+def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, expected_attempts):
     row = _row(ShopItemKind.MYSTIC)
     source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
     confirm = ShopObservation(
@@ -508,7 +508,7 @@ def test_purchase_confirmation_never_resubmits_without_receipt(scenario):
         runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
-    assert actions.count("confirm_purchase") == 1
+    assert actions.count("confirm_purchase") == expected_attempts
     assert runner.machine.stats.initial_mystic == 0
 
 
@@ -575,7 +575,7 @@ def test_scroll_requires_motion_then_two_stable_shop_frames():
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
-def test_refresh_transaction_waits_for_delayed_receipt_and_commits_once(dropped_input):
+def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_input):
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
     machine.complete_scroll()
@@ -621,7 +621,7 @@ def test_refresh_transaction_waits_for_delayed_receipt_and_commits_once(dropped_
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_refresh_confirm") == 1
-    assert actions.count("confirm_refresh") == 1
+    assert actions.count("confirm_refresh") == (2 if dropped_input else 1)
     assert machine.stats.completed_refreshes == 1
     assert machine.phase is ShopPhase.SCAN_TOP
 

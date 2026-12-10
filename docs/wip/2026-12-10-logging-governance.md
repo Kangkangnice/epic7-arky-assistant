@@ -3,7 +3,7 @@ route: 日志治理
 status: in-progress
 owner: cloud-agent
 started: 2026-12-10
-next_step: 继续审计日志消费者和剩余生产模块，核对同行故障案例，形成正式实施方案
+next_step: 第一批公共日志语义修复，先核对消费端与回归测试
 ---
 
 # 日志治理专项交接
@@ -19,7 +19,7 @@ next_step: 继续审计日志消费者和剩余生产模块，核对同行故障
 - 三月七助手：[源码](https://github.com/moesnow/March7thAssistant/tree/10680a2736bc3949275f719b022a173df561a631)，utils/logger/logger.py、utils/crash_log.py、module/screen/screen.py：日志分级、崩溃记录、匹配得分、点按回执和页面验收。
 - BetterGI：[源码](https://github.com/babalae/better-genshin-impact/tree/1ec7f389a8f0a2612e6eb95a63dbc33cd8c25f20)，GameTask/AutoDomain/AutoDomainTask.cs、GameTask/TaskProgress/TaskProgress.cs、GameTask/LogParse/ExecutionRecord.cs、GameTask/LogParse/LogParse.cs（BetterGenshinImpact/ 下）：业务步骤、识别文字、独立执行记录、文本解析兼容性。
 
-同行也有推测性文案和文本耦合，不照搬。真实故障 Issue 和维护者回复尚未系统调研。
+同行也有推测性文案和文本耦合，不照搬。真实故障案例已完成首轮调研，见下节。
 
 ## 已核实问题与候选
 
@@ -42,18 +42,37 @@ next_step: 继续审计日志消费者和剩余生产模块，核对同行故障
 | L15 | core/pc_window.py:542-565 | 无效帧且距输入较近被命名为等待画面就绪；保留现有重试 |
 | L16 | desktop/preflight.py:56-85; desktop/run_progress.py:42-56 | 固定文案及错误码消费契约，改动前核对兼容性 |
 
-## 暂定原则与边界
+## 实施原则与边界
 
 保留现有日志入口、轮转、诊断包、环境结构化事件和脱敏。优先记录业务阶段、实际观测、动作发起、可取得回执、规则及结束条件。推测仅可作为明确标识的独立排查建议，不进原始结论。不得增加取图/OCR，不改变重试、判页、任务流程及资源规则。不新增日志框架作为默认方案。保留已有消费契约或同步迁移并补回归。
 
 ## 待完成
 
 - [ ] 核对剩余生产模块、异常出口、决策理由及所有消费者；建立逐调用点覆盖矩阵。
-- [ ] 研究同行真实故障案例，记录可核查链接和维护者依据。
+- [x] 同行真实故障案例首轮调研。
 - [ ] 核实 L04/L05/L11/L16 影响；完成其他问题精确上下文与验收条件。
-- [ ] 综合正式方案、划分提交批次、定向测试及独立审阅。
+- [x] 综合方案、划分提交批次。
+- [ ] 各批定向测试及独立审阅。
 - [ ] 合并前移除交接单，将长期规则写入现行规范。
 
 ## 下一个人第一步
 
 核对 main 与专项分支 SHA，读取 AGENTS.md、docs/STATUS.md、docs/README.md，再继续审计。不得将本交接单当作全量审计完成报告。
+
+## 真实故障案例与实施依据
+
+- [三月七 #1408](https://github.com/moesnow/March7thAssistant/issues/1408#issuecomment-6998368949)：作者要求查看 DEBUG 模板分数；用户反馈目标画面已出现，不能把转场验收失败等同输入失败。
+- [BetterGI #4014](https://github.com/babalae/better-genshin-impact/issues/4014#issuecomment-7285311421)：排查回复指出正常的图标缺失日志并非根因，实际两个失败出口未记细节；发行版源码身份仍需确认。
+- [MAA #19298](https://github.com/MaaAssistantArknights/MaaAssistantArknights/issues/19298)：任务链、前序任务、待识别目标和重试事件可定位失败环节；不据此断言触发原因。
+- [ALAS #1315](https://github.com/LmeSzinc/AzurLaneAutoScript/issues/1315)：用户报告截图8.7GB、日志超过1GB，保留有界记录和轮转。
+
+## 实施批次（维护者授权开始）
+
+1. 公共语义 L01/L02/L03/L15：操作发起、停止信号、视觉变化、抓帧；不改调用顺序及重试。
+2. 故障归因 L12：网络提示与实际断网分开，原始失败原因不被历史弹窗覆盖；同步汇总、通知和测试。
+3. 路线语义 L06–L11 及 repeat：按实际判据修正文案，不改状态机。
+4. 诊断及消费者 L13/L14/L16：缺失证据不可当未命中；区分排查建议和事实，保持解析兼容。
+5. 基础能力 L04/L05 及关键 OCR 失败出口：先证实收益和影响；无必要不改，禁止新增抓帧、OCR 或匹配。
+6. 剩余覆盖复核、现行规范、回归、独立审阅与本地交接。未经授权不合并。
+
+验收：每条关键结论有对应代码判据；不改变任务、输入、资源、超时、重试及退出条件；保持前端和通知契约；不增加识别负担或无界日志；真实报告测试状态。API 提交不能代替本地检查。

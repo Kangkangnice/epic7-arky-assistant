@@ -1501,6 +1501,7 @@ class StoryRunner(ModeRunnerBase):
     """主线短轮询、失败即停 Runner（主循环协议见 ModeRunnerBase）。"""
 
     _MODE_LABEL = "主线"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"prepare_battle", "select_team"})
     _TIMEOUT_SECONDS = {
         StoryState.STAGE: 45,
         StoryState.TEAM: 45,
@@ -1601,11 +1602,7 @@ class StoryRunner(ModeRunnerBase):
         self.runtime.click(action.point, action.name)
 
     def _action_retry_seconds(self, action_name: str) -> float:
-        """配队是一串「点一下、看一帧」的短动作，不能按 45 秒重试。
-
-        45 秒是给「换页动作没反应」留的观察窗；配队动作不换页，按 45 秒重试
-        会让补一个人卡半分钟。1.5 秒足够让画面刷出紫加号/列表位移。
-        """
+        """配队页内动作采用 1.5 秒；已审查的普通转场采用公共间隔。"""
         if action_name.startswith("team_"):
             return 1.5
         return super()._action_retry_seconds(action_name)

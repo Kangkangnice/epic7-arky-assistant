@@ -155,6 +155,36 @@ class CurrentDecisionRetryTests(unittest.TestCase):
         )
 
 
+class OrdinaryTransitionDeadlineTests(unittest.TestCase):
+    def test_late_target_is_accepted_after_four_clicks(self):
+        first = FakeAction("open", source_page="source", target_pages=("target",))
+        machine = FakeMachine(first)
+        runtime = FakeRuntime()
+        times = []
+        runner = _DefaultRunner(
+            machine, runtime,
+            sleep=lambda seconds: setattr(runtime, "now_value", runtime.now_value + seconds),
+        )
+        runner._ORDINARY_TRANSITION_ACTIONS = frozenset({"open"})
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+
+        def decide(*_):
+            if runtime.now_value >= 24:
+                machine._confirmed_page = "target"
+                machine.completed_cycles = 1
+                return None
+            machine._confirmed_page = "source"
+            return first
+
+        with (
+            patch.object(runner, "_stable_next_action", side_effect=decide),
+            patch.object(runtime, "click", side_effect=lambda *_: times.append(runtime.now_value)),
+        ):
+            self.assertEqual(1, runner.run(max_cycles=1))
+        self.assertEqual([0, 5, 10, 15], times)
+        self.assertEqual(24, runtime.now_value)
+
+
 class TransitionContractRegistryTests(unittest.TestCase):
     def test_every_route_has_a_row_in_the_registry_section(self):
         """防「新路线加进来了，登记表里却没有它」。"""

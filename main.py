@@ -471,7 +471,7 @@ def _install_finish_home(
     # 但比 public_flow_verification 的反向护栏便宜得多（只 parse 两个小文件），
     # 所以放在生产路径上跑 —— 这样「新路线漏改中文名」在实跑启动时就报错，
     # 而不是等用户从另一个入口启动才发现。
-    assert_route_metadata_consistent()
+    assert_route_metadata_consistent(main_labels=MODE_LABELS)
 
     if home_return is None:
         return

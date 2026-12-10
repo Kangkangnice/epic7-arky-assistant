@@ -164,3 +164,19 @@ def test_environment_timing_summary_does_not_infer_missing_cost(tmp_path, capsys
     assert "统计不完整：2 条命令事件缺少有效耗时" in output
     assert "事件记录有截断" in output
     assert "累计 999 ms" not in output
+
+
+def test_missing_score_and_observation_are_not_reported_as_misses(tmp_path, capsys):
+    report = {
+        "top_scores": [
+            {"atom": "not_recorded", "score": None, "threshold": 0.9},
+            {"atom": "no_score", "score": None, "threshold": 0.9, "observed": False},
+        ],
+    }
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    rows = [line for line in output.splitlines() if "not_recorded" in line or "no_score" in line]
+    assert len(rows) == 2
+    assert all("??" in row and "<" not in row for row in rows)
+    assert "unknown" in rows[0]
+    assert "miss" in rows[1]

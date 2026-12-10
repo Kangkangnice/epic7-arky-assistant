@@ -221,8 +221,10 @@ def _render(report: dict) -> str:
     for row in scores:
         score = _num(row.get("score"))
         threshold = _num(row.get("threshold"))
-        relation = ">=" if _passes(row) else "< "
-        state = "observed" if row.get("observed") else "miss    "
+        passed = _passes(row)
+        relation = "??" if passed is None else (">=" if passed else "< ")
+        observed = row.get("observed")
+        state = "observed" if observed is True else ("miss    " if observed is False else "unknown ")
         lines.append(
             f"  {score} {relation} {threshold}  {state}  {row.get('atom', '-')}"
         )
@@ -258,12 +260,12 @@ def _num(value: object) -> str:
     return "  -  "
 
 
-def _passes(row: dict) -> bool:
+def _passes(row: dict) -> bool | None:
     score = row.get("score")
     threshold = row.get("threshold")
     if isinstance(score, (int, float)) and isinstance(threshold, (int, float)):
         return score >= threshold
-    return False
+    return None
 
 
 def _clip(value: object, limit: int) -> str:

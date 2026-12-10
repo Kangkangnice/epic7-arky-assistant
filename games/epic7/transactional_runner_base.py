@@ -359,7 +359,7 @@ class TransactionalRunnerBase:
             f"判断依据={action.reason}"
         )
         self.runtime.log(
-            f"模式={self._MODE_LABEL} 执行点击 动作={action.name} 尝试=1/4 "
+            f"模式={self._MODE_LABEL} 计划点击 动作={action.name} 尝试=1/4 "
             f"坐标={action.point} "
             f"目标页面={'/'.join(self._action_target_pages(action))}"
         )

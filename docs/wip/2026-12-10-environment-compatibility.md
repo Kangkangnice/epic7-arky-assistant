@@ -65,7 +65,7 @@ python -m auto_game_unified.tools.live_check --backend pc --record-dir evidence/
 python -m auto_game_unified.tools.live_check --backend pc --record-dir evidence/pc-steam
 ```
 
-以上不发送游戏点击，但会执行正常预检（PC 校准、ADB 连接）。也必须走候选 EXE 界面检测、复检与日志导出，源码自检与打包实测不互相替代。源码构建身份可能未知，此时附实际 git SHA，不伪造 sidecar。
+以上不发送游戏点击，但会执行正常预检（PC 校准、ADB 连接）。模拟器可加 `--bound-recheck`（必须指定 `--backend emulator --record-dir <新目录>`），在一次进程内把首次检测确认的连接交给同一生产预检，分别在 `initial/` 与 `bound-recheck/` 留证；首次未确认设备时不再自动发现。此入口仅用于只读绑定复检，不能替代桌面启动复检、Worker 目标传递或输入验证。也必须走候选 EXE 界面检测、复检与日志导出，源码自检与打包实测不互相替代。源码构建身份可能未知，此时附实际 git SHA，不伪造 sidecar。
 
 | 优先级 | 场景 | 验收与证据 |
 | --- | --- | --- |

@@ -115,3 +115,61 @@ def test_no_backend_is_reported_ready_when_its_check_blocks(monkeypatch, backend
 
     assert result.ok is False
     assert result.status == preflight.PreflightStatus.BLOCK.value
+
+
+def test_record_dir_exports_actual_preflight(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    monkeypatch.setattr(live_check.preflight, "run_preflight",
+                        lambda window_backend: _report(preflight.PreflightStatus.BLOCK, "阻止"))
+    assert live_check.main(["--backend", "emulator", "--record-dir", str(tmp_path)]) == 1
+    files = list((tmp_path / "exports").glob("*.zip"))
+    assert len(files) == 1
+    with ZipFile(files[0]) as archive:
+        assert "environment/environment-emulator-failure.json" in archive.namelist()
+
+
+def test_bound_recheck_uses_exact_confirmed_connection(tmp_path, monkeypatch, capsys):
+    import json
+    from auto_game_unified.core.adb_connection import AdbConnection
+
+    confirmed = AdbConnection(
+        str(tmp_path / "adb.exe"), "127.0.0.1:16384",
+        expected_package="com.zlongame.cn.epicseven", expected_boot_identity="a" * 64,
+    )
+    calls = []
+
+    def probe(window_backend, adb_connection=None):
+        calls.append((window_backend, adb_connection))
+        if adb_connection is None:
+            return preflight.PreflightReport(preflight.PreflightStatus.PASS, "通过",
+                                             adb_connection=confirmed)
+        return preflight.PreflightReport(preflight.PreflightStatus.BLOCK, "身份变化",
+                                         error_code="ENV-GAME-002")
+
+    monkeypatch.setattr(live_check.preflight, "run_preflight", probe)
+    assert live_check.main(["--backend", "emulator", "--bound-recheck", "--record-dir", str(tmp_path)]) == 1
+    assert calls == [("emulator", None), ("emulator", confirmed)]
+    initial = json.loads((tmp_path / "initial/runtime_logs/environment-emulator-latest.json").read_text(encoding="utf-8"))
+    recheck = json.loads((tmp_path / "bound-recheck/runtime_logs/environment-emulator-latest.json").read_text(encoding="utf-8"))
+    assert initial["status"] == "passed"
+    assert recheck["purpose"] == "live_check_bound_recheck"
+    assert recheck["error_code"] == "ENV-GAME-002"
+    assert initial["detection_id"] != recheck["detection_id"]
+    assert "a" * 64 not in capsys.readouterr().out
+    assert live_check.main(["--backend", "emulator", "--bound-recheck", "--record-dir", str(tmp_path)]) == 2
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("status", [preflight.PreflightStatus.BLOCK, preflight.PreflightStatus.PASS])
+def test_bound_recheck_never_rediscovers_when_initial_identity_missing(tmp_path, monkeypatch, status):
+    calls = []
+
+    def probe(window_backend):
+        calls.append(window_backend)
+        return _report(status, "未确认连接")
+
+    monkeypatch.setattr(live_check.preflight, "run_preflight", probe)
+    assert live_check.main(["--backend", "emulator", "--bound-recheck", "--record-dir", str(tmp_path)]) == 1
+    assert calls == ["emulator"]
+    assert not (tmp_path / "bound-recheck").exists()

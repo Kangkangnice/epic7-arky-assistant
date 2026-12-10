@@ -81,3 +81,86 @@ def test_missing_archive_is_reported(tmp_path, capsys):
     code = main([str(tmp_path / "不存在.zip")])
     assert code == 2
     assert "找不到诊断包" in capsys.readouterr().out
+
+
+def test_old_environment_package_does_not_infer_source(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", '{"product_version":"0.1.4"}')
+        archive.writestr("logs/desktop_preflight.log", "ADB 未连接到安卓设备")
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "证据不足" in output
+    assert "ADB 未连接" in output
+
+
+def test_structured_environment_uses_incident_build_and_deduplicates(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    report = {"schema_version": 1, "detection_id": "abc", "status": "blocked",
+              "error_code": "ENV-ADB-005", "build_identity": {"source_commit": "old"},
+              "events": [{"event": "adb_device", "state": "unauthorized"}]}
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", '{"product_version":"0.1.4","build_identity":{"source_commit":"new"}}')
+        for kind in ("latest", "failure"):
+            archive.writestr(f"environment/environment-emulator-{kind}.json", json.dumps(report))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "发生时源码 old" in output
+    assert output.count("ENV-ADB-005") == 1
+    assert "unauthorized" in output
+
+
+def test_corrupt_zip_returns_error(tmp_path, capsys):
+    path = tmp_path / "bad.zip"
+    path.write_bytes(b"not zip")
+    assert main([str(path)]) == 2
+    assert "读取失败" in capsys.readouterr().out
+
+
+def test_oversize_environment_metadata_is_rejected(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", "x" * (256 * 1024 + 1))
+    assert main([str(path)]) == 2
+    assert "条目过大" in capsys.readouterr().out
+
+
+def test_environment_manifest_explains_missing_evidence(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", json.dumps({
+            "environment_evidence": {
+                "environment/environment-pc-latest.json": "invalid",
+                "environment/environment-emulator-latest.json": "available",
+            },
+        }))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "结构无效" in output
+    assert "清单标记存在但包内缺失" in output
+
+
+def test_environment_timing_summary_does_not_infer_missing_cost(tmp_path, capsys):
+    path = tmp_path / "timing.zip"
+    report = {
+        "schema_version": 1, "detection_id": "timing", "status": "passed",
+        "elapsed_ms": 2000, "omitted_events": 1,
+        "events": [
+            {"event": "adb_command_result", "command": "shell pidof", "duration_ms": 300},
+            {"event": "adb_command_exception", "command": "shell pidof", "duration_ms": 500},
+            {"event": "vendor_query_result", "executable": "MuMuManager.exe", "duration_ms": 100},
+            {"event": "vendor_query_failed", "executable": "ldconsole.exe"},
+            {"event": "adb_command_result", "command": "devices", "duration_ms": True},
+            {"event": "adb_repair_result", "command": "connect", "duration_ms": 999},
+        ],
+    }
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", "{}")
+        archive.writestr("environment/environment-emulator-latest.json", json.dumps(report))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "ADB / shell pidof：2 次，累计 800 ms，最长 500 ms" in output
+    assert "厂商查询 / MuMuManager.exe：1 次，累计 100 ms，最长 100 ms" in output
+    assert "统计不完整：2 条命令事件缺少有效耗时" in output
+    assert "事件记录有截断" in output
+    assert "累计 999 ms" not in output

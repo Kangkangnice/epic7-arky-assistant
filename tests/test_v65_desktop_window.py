@@ -1047,3 +1047,90 @@ def test_reminder_line_highlights_an_ended_countdown(desktop_window, monkeypatch
     assert "支线已到期" in window.reminder_label.toolTip()
     assert "月光无免费次数" in window.reminder_label.toolTip()
     assert "font-weight: 600" in window.reminder_label.styleSheet()
+
+
+def test_guided_adb_dialog_switches_modes_and_clears_old_values(desktop_window, tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
+
+    manual = AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555", 5038)
+    dialog = AdbConnectionDialog(desktop_window, manual)
+    try:
+        assert dialog.advanced_toggle.isChecked()
+        assert dialog.guided_panel.isHidden()
+        dialog.advanced_toggle.click()
+        assert dialog.advanced_panel.isHidden()
+        dialog.brand_combo.setCurrentIndex(dialog.brand_combo.findData("mumu"))
+        dialog.directory_edit.setText(str(tmp_path / "中文安装"))
+        dialog._save()
+        assert dialog.connection == AdbConnection.guided("mumu", str(tmp_path / "中文安装"))
+        dialog._automatic()
+        dialog._save()
+        assert dialog.connection == AdbConnection()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_connection_assistant_applies_settings_and_starts_one_preflight(desktop_window, monkeypatch, tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+    from auto_game_unified.desktop_qt import app as qt_app
+    from types import SimpleNamespace
+
+    window = desktop_window
+    window.controller.select_backend("emulator")
+    window.controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "通过"))
+    config = AdbConnection.guided("ldplayer", str(tmp_path))
+    monkeypatch.setattr(qt_app, "AdbConnectionDialog",
+                        lambda *_: SimpleNamespace(exec=lambda: 1, connection=config))
+    checked = []
+    monkeypatch.setattr(window, "_on_check_clicked", lambda: checked.append(window.controller.adb_connection))
+    window._on_adb_settings_clicked()
+    assert checked == [config]
+    assert window.controller.preflight_report is None
+
+
+def test_adb_dialog_error_label_only_occupies_space_on_error(desktop_window):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
+
+    dialog = AdbConnectionDialog(desktop_window, AdbConnection())
+    try:
+        assert dialog.error.isHidden()
+        dialog.advanced_toggle.click()
+        dialog.serial_edit.setText("192.168.1.10:5555")
+        dialog._save()
+        assert not dialog.error.isHidden()
+        assert dialog.error.text()
+        dialog._automatic()
+        assert dialog.error.isHidden()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtCore import QRect
+    from auto_game_unified.desktop_qt import app as qt_app
+    from auto_game_unified.desktop import session
+
+    available = QRect(100, 40, 1600, 1000)
+    monkeypatch.setattr(qt_app.QApplication, "primaryScreen", lambda: SimpleNamespace(availableGeometry=lambda: available))
+    window = desktop_window
+    window.resize(1216, 817)
+    window.move(1600, 900)
+    window._restore_geometry(None)
+    assert available.contains(window.geometry())
+    assert available.contains(window.frameGeometry())
+    assert abs(window.frameGeometry().center().x() - available.center().x()) <= 2
+    window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 900, "h": 600}))
+    assert available.contains(window.geometry())
+    assert available.contains(window.frameGeometry())
+    window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 2000, "h": 2000}))
+    assert available.contains(window.geometry())
+    assert available.contains(window.frameGeometry())
+    window._restore_geometry(session.SessionState(window={"x": 300, "y": 200, "w": 900, "h": 600}))
+    assert window.geometry().topLeft().x() == 300
+    assert window.geometry().topLeft().y() == 200

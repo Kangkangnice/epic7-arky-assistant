@@ -10,6 +10,7 @@
 ## 2. 开发闭环
 - 开工先确认需求、影响范围和验收条件，查看 Git 状态，阅读 [现状](docs/STATUS.md)、[文档索引](docs/README.md)、相关实现、测试及路线手册。
 - 按任务选读专项规范：路线和视觉动作读 [开发与验收](docs/howto/route_change.md)、[架构](docs/ARCHITECTURE.md)、[转场契约](docs/TRANSITION_CONTRACTS.md)；新增路线读 [扩展指南](docs/EXTENDING.md)；跨端、实机、改版分别读 [PC 接入](docs/PC_TEMPLATE_MIGRATION.md)、[实机验证](docs/howto/live_verification.md)、[游戏更新](docs/howto/game_update.md)。
+- 环境故障先按 [失败诊断包与排查流程](docs/INCIDENT_TRIAGE.md) 读取实际发生时证据与构建，使用 [环境排障 Skill](.agents/skills/environment-triage/SKILL.md) 与 `tools/triage_report.py`；证据不足先补采。
 - 证据先于修改：以当前源码、日志、完整截图及回放为依据；真实故障先写能复现问题的回归，再修复。最小必要修改，复用公共能力，不做无关重构，不破坏其他路线或客户端。
 - 完成后从原始需求反向复核代码差异、业务分支、边界及副作用；不能只依赖自己新增的测试。共享模块及不可逆操作优先独立评审。
 

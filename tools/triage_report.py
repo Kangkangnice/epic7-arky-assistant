@@ -15,7 +15,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,29 +30,162 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         with ZipFile(args.archive) as archive:
-            report = _load_report(archive)
-    except (OSError, ValueError) as error:
+            names = archive.namelist()
+            if any(name.endswith('/report.json') or name == 'report.json' for name in names):
+                output = _render(_load_report(archive))
+            else:
+                output = _render_environment(archive)
+    except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError, TypeError, AttributeError, KeyError) as error:
         print(f"读取失败：{error}")
         return 2
-    print(_render(report))
+    print(output)
     return 0
 
 
 def _load_report(archive: ZipFile) -> dict:
     names = archive.namelist()
     target = next(
-        (name for name in names if name.endswith("/report.json")), None
+        (name for name in names if name.endswith("/report.json") or name == "report.json"), None
     )
     if target is None:
         raise ValueError("包内没有 report.json")
-    payload = json.loads(archive.read(target).decode("utf-8"))
+    payload = _read_object(archive, target, limit=4 * 1024 * 1024)
     if not isinstance(payload, dict):
         raise ValueError("report.json 不是对象")
     return payload
 
 
+def _read_object(archive: ZipFile, name: str, *, limit: int = 256 * 1024) -> dict:
+    entry = archive.getinfo(name)
+    if entry.file_size > limit:
+        raise ValueError(f"条目过大：{name}")
+    data = archive.read(entry)
+    if len(data) > limit:
+        raise ValueError(f"条目过大：{name}")
+    payload = json.loads(data)
+    if not isinstance(payload, dict):
+        raise ValueError(f"条目不是 JSON 对象：{name}")
+    return payload
+
+
+def _command_timing_lines(events: list, *, truncated: bool) -> list[str]:
+    """Aggregate recorded command costs only; absent or truncated evidence is not zero."""
+    groups: dict[str, list[int]] = {}
+    missing = 0
+    for event in events[:200]:
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("event")
+        if kind in ("adb_command_result", "adb_command_exception"):
+            label = "ADB / " + _clip(event.get("command"), 60)
+        elif kind in ("vendor_query_result", "vendor_query_failed"):
+            label = "厂商查询 / " + _clip(event.get("executable"), 60)
+        else:
+            continue
+        duration = event.get("duration_ms")
+        if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
+            missing += 1
+            continue
+        groups.setdefault(label, []).append(duration)
+    if not groups and not missing and not truncated:
+        return []
+    lines = ["  命令耗时汇总（已记录值，不等于检测总耗时）："]
+    for label, times in sorted(groups.items(), key=lambda row: (-sum(row[1]), row[0])):
+        lines.append(f"    {label}：{len(times)} 次，累计 {sum(times)} ms，最长 {max(times)} ms")
+    if missing or truncated:
+        lines.append(f"    统计不完整：{missing} 条命令事件缺少有效耗时"
+                     + ("；事件记录有截断" if truncated else ""))
+    lines.append("    未计入未单独测量的发现、解析、写盘与其他开销。")
+    return lines
+
+
+def _render_environment(archive: ZipFile) -> str:
+    names = archive.namelist()
+    if "metadata.json" not in names:
+        raise ValueError("包内没有 report.json 或 metadata.json")
+    metadata = _read_object(archive, "metadata.json")
+    lines = ["环境诊断包", f"导出时版本 {_clip(metadata.get('product_version'), 80)}",
+             "导出身份不代替故障发生时身份。"]
+    evidence_status = metadata.get("environment_evidence")
+    if isinstance(evidence_status, dict):
+        labels = {"absent": "不存在", "oversize": "超过大小上限",
+                  "invalid": "结构无效", "unreadable": "读取失败"}
+        for backend in ("emulator", "pc"):
+            for kind in ("failure", "latest"):
+                name = f"environment/environment-{backend}-{kind}.json"
+                state = evidence_status.get(name)
+                if isinstance(state, str) and state in labels and state != "absent":
+                    lines.append(f"证据缺口：{name} · {labels[state]}")
+                elif state == "available" and name not in names:
+                    lines.append(f"证据缺口：{name} · 清单标记存在但包内缺失")
+    seen: set[str] = set()
+    for backend in ("emulator", "pc"):
+        for kind in ("failure", "latest"):
+            name = f"environment/environment-{backend}-{kind}.json"
+            if name not in names:
+                continue
+            report = _read_object(archive, name)
+            if report.get("schema_version") != 1:
+                lines.append(f"{name}：未知报告结构，需人工核对")
+                continue
+            detection_id = report.get("detection_id")
+            if isinstance(detection_id, str) and detection_id:
+                if detection_id in seen:
+                    continue
+                seen.add(detection_id)
+            build = report.get("build_identity")
+            build = build if isinstance(build, dict) else {}
+            lines.extend(["", f"{backend} / {kind} / 检测 {_clip(detection_id, 80)}",
+                          f"发生时间 {_clip(report.get('started_at'), 80)}",
+                          f"发生时源码 {_clip(build.get('source_commit') or '未知', 80)}",
+                          f"状态 {_clip(report.get('status'), 40)} · 错误 {_clip(report.get('error_code'), 40)}",
+                          f"最后阶段 {_clip(report.get('last_stage'), 80)} · 耗时 {_clip(report.get('elapsed_ms'), 30)} ms"])
+            events = report.get("events")
+            if isinstance(events, list):
+                lines.extend(_command_timing_lines(
+                    events, truncated=bool(report.get("omitted_events")) or len(events) > 200,
+                ))
+                for event in events[:200]:
+                    if not isinstance(event, dict):
+                        continue
+                    fields = {key: event[key] for key in (
+                        "event", "stage", "error_code", "state", "package", "source",
+                        "executable", "command", "returncode", "exception_type", "client",
+                        "process", "title", "identity_admitted", "count", "width", "height",
+                        "window_class", "minimized", "maximized", "device", "candidate",
+                        "before", "after", "before_reference",
+                        "available", "expected", "matches", "server_port", "duration_ms",
+                        "numeric_pid_count", "reason", "version", "confirmed", "fallback_count",
+                    ) if key in event}
+                    lines.append("  " + _clip(json.dumps(fields, ensure_ascii=False), 500))
+            if report.get("omitted_events"):
+                lines.append("证据有截断；未记录步骤不能当作已通过。")
+            if report.get("status") == "incomplete":
+                lines.append("检测未记录结束，不可判定通过。")
+    if not seen:
+        lines.extend(["无可关联检测编号的结构化现场；按旧包/证据不足处理。",
+                      "不能仅凭错误文案确定设备身份、版本或根因。"])
+    lines.append("环境日志（按实际时间核对，重试次数不等于用户数）：")
+    for name in ("logs/desktop_preflight.log.1", "logs/desktop_preflight.log"):
+        if name in names:
+            if archive.getinfo(name).file_size > 256 * 1024:
+                lines.append(f"  {name}：超过读取上限，需人工核对")
+                continue
+            raw = archive.read(name)
+            if len(raw) > 256 * 1024:
+                lines.append(f"  {name}：超过读取上限，需人工核对")
+                continue
+            records = raw.decode("utf-8", "replace").splitlines()
+            lines.append(f"  {name}：{len(records)} 行，末尾 12 行")
+            lines.extend("    " + _clip(row, 500) for row in records[-12:])
+    lines.append("下一步：按发生时构建核对实际源码；缺少证据先补采，不修改视觉阈值或猜测根因。")
+    return "\n".join(lines)
+
+
 def _render(report: dict) -> str:
     failure = report.get("failure") or {}
+    if not isinstance(failure, dict):
+        raise ValueError("failure 字段无效")
     lines = [
         f"诊断包 {report.get('short_code', '-')}",
         (

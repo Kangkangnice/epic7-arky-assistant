@@ -171,55 +171,35 @@ class WindowCaptureTests(unittest.TestCase):
 
 
 class InputChannelSelfCheckTests(unittest.TestCase):
-    """通道自检：正常只探一次；失败重建后必须再探；修不好显式报错并给指引。"""
+    """Channel recovery uses the selected target only."""
 
     def setUp(self):
         self.client = _client()
 
-    def test_healthy_channel_probes_once_without_rebuilding(self):
-        calls = []
+    def test_healthy_channel_probes_once_without_recovery(self):
         with (
-            patch.object(self.client, "probe", side_effect=lambda: calls.append("probe")),
-            patch(
-                "auto_game_unified.core.window.subprocess_run",
-                side_effect=AssertionError("must not rebuild"),
-            ),
+            patch.object(self.client, "probe") as probe,
+            patch.object(self.client, "recover_target") as recovery,
         ):
             Epic7Window(client=self.client).ensure_input_channel()
-        self.assertEqual(["probe"], calls)
+        probe.assert_called_once()
+        recovery.assert_not_called()
 
-    def test_offline_channel_is_rebuilt_and_reprobed(self):
-        calls = []
-        probes = [RuntimeError("device offline"), None]
-
-        def probe():
-            result = probes.pop(0)
-            calls.append("probe")
-            if result is not None:
-                raise result
-
+    def test_offline_channel_recovers_same_target(self):
         with (
-            patch.object(self.client, "probe", side_effect=probe),
-            patch(
-                "auto_game_unified.core.window.subprocess_run",
-                side_effect=lambda _adb, cmd: calls.append(" ".join(cmd)),
-            ),
+            patch.object(self.client, "probe", side_effect=RuntimeError("device offline")),
+            patch.object(self.client, "recover_target") as recovery,
         ):
             Epic7Window(client=self.client).ensure_input_channel()
-        self.assertEqual(["probe", "kill-server", "start-server", "probe"], calls)
+        recovery.assert_called_once()
 
     def test_unrecoverable_channel_fails_loudly_with_next_step(self):
-        messages = []
-        window = Epic7Window(client=self.client)
-        window.set_event_sink(messages.append)
         with (
             patch.object(self.client, "probe", side_effect=RuntimeError("offline")),
-            patch("auto_game_unified.core.window.subprocess_run"),
+            patch.object(self.client, "recover_target", side_effect=RuntimeError("offline")),
             self.assertRaisesRegex(RuntimeError, "重新打开"),
         ):
-            window.ensure_input_channel()
-        joined = "\n".join(messages)
-        self.assertIn("重建连接服务", joined)
+            Epic7Window(client=self.client).ensure_input_channel()
 
 
 if __name__ == "__main__":

@@ -284,3 +284,25 @@ class DesktopControllerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_connection_change_invalidates_preflight(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    controller = DesktopController(worker=_RecordingWorker())
+    controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "ok"))
+    assert controller.can_start
+    controller.set_adb_connection(AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555"))
+    assert controller.preflight_report is None
+    assert not controller.can_start
+
+
+def test_recheck_uses_confirmed_connection(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    controller = DesktopController(worker=_RecordingWorker())
+    confirmed = AdbConnection(str(tmp_path / "adb.exe"), "emulator-5554", expected_package="com.stove.epic7.google")
+    controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "ok", adb_connection=confirmed))
+    assert controller.recheck_connection() == confirmed

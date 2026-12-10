@@ -107,3 +107,26 @@ def test_release_verifier_requires_a_passing_qt_check(
 
     with pytest.raises(SystemExit, match=expected):
         verifier.verify_self_check(tmp_path / "ArkyAssistant.exe", env={}, data_dir=tmp_path)
+
+
+def test_repack_does_not_relabel_existing_build(tmp_path, monkeypatch):
+    from auto_game_unified.core import build_identity
+
+    build = _load_build()
+    build.DIST = tmp_path / "dist"
+    exe = build.DIST / build.APP_NAME / f"{build.APP_NAME}.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"old exe")
+    source = ("a" * 40, True)
+    original = build_identity.write_build_identity(exe, "0.1.4", source, source)
+    monkeypatch.setattr(build, "product_version", lambda: "0.1.4")
+    monkeypatch.setattr(sys, "argv", ["build.py", "--no-build"])
+    archive = build.DIST / "candidate.zip"
+    archive.write_bytes(b"zip")
+    monkeypatch.setattr(build, "make_zip", lambda version: archive)
+    monkeypatch.setattr(build, "prune_old_artifacts", lambda keep: None)
+    assert build.main() == 0
+    assert build_identity.read_build_identity(exe, "0.1.4") == original
+    monkeypatch.setattr(build, "product_version", lambda: "0.1.5")
+    with pytest.raises(SystemExit, match="构建身份"):
+        build.main()

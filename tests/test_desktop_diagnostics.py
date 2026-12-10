@@ -1,7 +1,7 @@
 import json
 from zipfile import ZipFile
 
-from auto_game_unified.desktop.diagnostics import export_diagnostics
+from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
 
 
 def test_export_contains_selected_mode_only_and_redacts_home(tmp_path):
@@ -79,3 +79,158 @@ def test_export_redacts_qqbot_credentials_and_openid(tmp_path):
     assert "LEAK" not in text
     assert "%REDACTED%" in text
     assert "%OPENID%" in text
+
+
+def test_preflight_build_identity_is_retained_at_detection_time(tmp_path, monkeypatch):
+    from auto_game_unified.desktop import diagnostics
+
+    build = {"build_id": "a" * 32, "source_commit": "b" * 40}
+    monkeypatch.setattr(diagnostics, "current_build_identity", lambda version: build)
+    append_preflight_log(tmp_path, "emulator", "环境检测开始")
+    monkeypatch.setattr(diagnostics, "current_build_identity", lambda version: {"build_id": "c" * 32})
+    output = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(output) as archive:
+        log = archive.read("logs/desktop_preflight.log").decode("utf-8")
+        metadata = json.loads(archive.read("metadata.json"))
+    assert "a" * 32 in log
+    assert "c" * 32 not in log
+    assert metadata["build_identity"]["build_id"] == "c" * 32
+
+
+def test_environment_trace_keeps_failure_after_success(tmp_path):
+    from auto_game_unified.core.environment_trace import stage, note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        stage("adb")
+        note("device", state="offline")
+        return PreflightReport(PreflightStatus.BLOCK, "failure", error_code="ENV-ADB-004")
+
+    recorded_preflight(tmp_path, "emulator", "manual", probe)
+    recorded_preflight(tmp_path, "emulator", "manual",
+                       lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    output = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(output) as archive:
+        failure = json.loads(archive.read("environment/environment-emulator-failure.json"))
+        latest = json.loads(archive.read("environment/environment-emulator-latest.json"))
+    assert latest["status"] == "passed"
+    assert failure["error_code"] == "ENV-ADB-004"
+    assert failure["events"][1]["state"] == "offline"
+    assert latest["detection_id"] != failure["detection_id"]
+
+
+def test_environment_exception_retained(tmp_path):
+    import pytest
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+
+    def broken():
+        raise RuntimeError("private details")
+
+    with pytest.raises(RuntimeError):
+        recorded_preflight(tmp_path, "pc", "manual", broken)
+    snapshot = json.loads((tmp_path / "runtime_logs" / "environment-pc-failure.json").read_text(encoding="utf-8"))
+    assert snapshot["status"] == "exception"
+    assert snapshot["error_code"] == "ENV-UNKNOWN"
+    assert "private details" not in json.dumps(snapshot)
+
+
+def test_stage_checkpoint_exists_before_probe_returns(tmp_path):
+    from auto_game_unified.core.environment_trace import stage
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        stage("capture")
+        path = tmp_path / "runtime_logs" / "environment-pc-latest.json"
+        partial = json.loads(path.read_text(encoding="utf-8"))
+        assert partial["status"] == "incomplete"
+        assert partial["last_stage"] == "capture"
+        return PreflightReport(PreflightStatus.PASS, "ok")
+
+    result = recorded_preflight(tmp_path, "pc", "manual", probe)
+    final = json.loads((tmp_path / "runtime_logs" / "environment-pc-latest.json").read_text(encoding="utf-8"))
+    assert final["detection_id"] == result.detection_id
+    assert final["status"] == "passed"
+
+
+def test_trace_write_failure_does_not_change_admission(tmp_path, monkeypatch):
+    from auto_game_unified.desktop import diagnostics
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def fail(*args, **kwargs):
+        raise OSError("no storage")
+
+    monkeypatch.setattr(diagnostics, "_save_trace", fail)
+    result = diagnostics.recorded_preflight(tmp_path, "pc", "manual",
+                                           lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    assert result.can_start
+
+
+def test_environment_summary_only_uses_matching_detection(tmp_path):
+    from auto_game_unified.desktop.diagnostics import environment_summary, recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    report = recorded_preflight(tmp_path, "pc", "manual",
+                               lambda: PreflightReport(PreflightStatus.BLOCK, "blocked", error_code="ENV-PC-002"))
+    summary = environment_summary(tmp_path, "pc", report.detection_id)
+    assert "ENV-PC-002" in summary
+    assert report.detection_id in summary
+    assert environment_summary(tmp_path, "pc", "older") == ""
+
+
+def test_next_detection_preserves_interrupted_snapshot(tmp_path):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace
+    from auto_game_unified.desktop import diagnostics
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    trace = EnvironmentTrace("pc", "manual")
+    trace.stage = "capture"
+    trace.event("capture_started")
+    diagnostics._save_trace(diagnostics._trace_path(tmp_path, "pc"), trace, {"source_commit": "old"})
+    report = diagnostics.recorded_preflight(tmp_path, "pc", "manual",
+                                           lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    assert report.can_start
+    previous, state = diagnostics._read_trace(diagnostics._trace_path(tmp_path, "pc", True))
+    assert state == "available"
+    assert previous["status"] == "incomplete"
+    assert previous["detection_id"] == trace.detection_id
+    assert previous["build_identity"]["source_commit"] == "old"
+
+
+def test_export_explains_invalid_oversize_and_absent_evidence(tmp_path):
+    from auto_game_unified.desktop import diagnostics
+
+    invalid = diagnostics._trace_path(tmp_path, "pc")
+    invalid.parent.mkdir(parents=True)
+    invalid.write_text("{broken", encoding="utf-8")
+    oversized = diagnostics._trace_path(tmp_path, "emulator")
+    oversized.write_bytes(b"x" * (diagnostics._TRACE_LIMIT + 1))
+    archive_path = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(archive_path) as archive:
+        meta = json.loads(archive.read("metadata.json"))
+        assert meta["environment_evidence"] == {
+            "environment/environment-emulator-latest.json": "oversize",
+            "environment/environment-emulator-failure.json": "absent",
+            "environment/environment-pc-latest.json": "invalid",
+            "environment/environment-pc-failure.json": "absent",
+        }
+        assert archive.namelist() == ["metadata.json"]
+
+
+def test_trace_checkpoint_still_updates_after_event_limit(tmp_path):
+    from auto_game_unified.core.environment_trace import note, stage
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        for _ in range(201):
+            note("sample")
+        stage("capture")
+        partial = json.loads((tmp_path / "runtime_logs" / "environment-pc-latest.json").read_text(encoding="utf-8"))
+        assert partial["last_stage"] == "capture"
+        assert len(partial["events"]) == 200
+        assert partial["omitted_events"] == 2
+        return PreflightReport(PreflightStatus.PASS, "ok")
+
+    assert recorded_preflight(tmp_path, "pc", "manual", probe).can_start

@@ -257,3 +257,31 @@ def test_unfiltered_story_star_template_check_would_block_emulator():
     """直接验证补星路线的模拟器模板会因缺失素材而失败。"""
     with pytest.raises(FileNotFoundError):
         validate_route_templates("story_star", TEMPLATE_ROOT)
+
+
+def test_preflight_error_code_comes_from_source():
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    def missing():
+        raise ProbeError("arbitrary message", "ENV-ADB-001")
+
+    report = run_preflight(window_factory=missing, platform_name="Windows")
+    assert not report.can_start
+    assert report.error_code == "ENV-ADB-001"
+
+
+def test_selected_device_hint_names_the_explicit_address():
+    hint = preflight_module.preflight_failure_hint("未确认指定设备连接，请核对高级连接设置。", error_code="ENV-ADB-003")
+    assert "指定设备未连接" in hint and "设备地址" in hint
+
+
+def test_pc_calibration_evidence_identifies_post_restore_reference():
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    trace = EnvironmentTrace("pc", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_backend="pc", pc_window_factory=FakePcWindow, platform_name="Windows")
+    assert report.can_start
+    calibration = next(event for event in trace.events if event["event"] == "stage_passed" and event["stage"] == "pc_calibration")
+    assert calibration["before"] == [1920, 1080]
+    assert calibration["before_reference"] == "after_window_restore_before_resize"

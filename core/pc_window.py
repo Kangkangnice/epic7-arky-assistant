@@ -17,6 +17,8 @@ import numpy as np
 import psutil
 import pyautogui
 
+from .environment_trace import ProbeError, note, tracing_environment
+from .pc_client_rules import admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
@@ -256,19 +258,43 @@ class Epic7PcWindow:
 
     def _find_window(self):
         matches = []
+        candidate_count = 0
         for hwnd, title, name in self._all_windows():
-            if name != self._PROCESS_NAME:
-                continue
-            if title != self._TITLE:
-                continue
-            if any(marker in title for marker in self._SUBWINDOW_MARKERS):
+            rule = client_rule(name)
+            allowed = admitted_window(name, title)
+            if rule is not None or title == self._TITLE:
+                candidate_count += 1
+                note("pc_window_candidate", candidate=candidate_count, process=name, title=title[:120] if rule else self._TITLE,
+                     client=rule.key if rule else "unknown",
+                     process_matches=rule is not None, title_matches=title == self._TITLE,
+                     identity_admitted=allowed)
+                if tracing_environment():
+                    self._observe_candidate_geometry(hwnd, candidate_count)
+            if not allowed or any(marker in title for marker in self._SUBWINDOW_MARKERS):
                 continue
             matches.append(hwnd)
+        note("pc_window_match_count", count=len(matches), candidate_count=candidate_count)
         if len(matches) != 1:
-            raise RuntimeError(
-                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个"
+            code = "ENV-GAME-003" if matches else "ENV-PC-002" if candidate_count else "ENV-PC-001"
+            raise ProbeError(
+                f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个", code,
             )
         return matches[0]
+
+    def _observe_candidate_geometry(self, hwnd, candidate: int) -> None:
+        """Record only window properties, without changing or capturing the candidate."""
+        try:
+            rect = wintypes.RECT()
+            has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
+            buf = ctypes.create_unicode_buffer(256)
+            has_class = bool(self._user32.GetClassNameW(hwnd, buf, len(buf)))
+            note("pc_window_properties", candidate=candidate, window_class=buf.value if has_class else None,
+                 width=rect.right - rect.left if has_rect else None,
+                 height=rect.bottom - rect.top if has_rect else None,
+                 minimized=bool(self._user32.IsIconic(hwnd)),
+                 maximized=bool(self._user32.IsZoomed(hwnd)))
+        except Exception as error:
+            note("pc_window_properties_unavailable", candidate=candidate, exception_type=type(error).__name__)
 
     # ---- geometry ---------------------------------------------------------
 
@@ -397,9 +423,9 @@ class Epic7PcWindow:
         if not self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
             raise RuntimeError("无法读取 PC 游戏窗口的进程标识")
         if _is_process_elevated(pid.value) and not _is_process_elevated(os.getpid()):
-            raise RuntimeError(
+            raise ProbeError(
                 "PC 客户端以管理员权限运行，而当前自动化未提升权限；"
-                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。"
+                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。", "ENV-PC-003"
             )
 
     def ensure_render_size(self) -> WindowCalibration:
@@ -502,6 +528,8 @@ class Epic7PcWindow:
             self._validated_rect(hwnd)
             self._last_capture_reason = "UNKNOWN"
             frame = self._capture_client_bitblt(hwnd)
+            note("pc_capture_attempt", attempt=attempt, channel="GDI",
+                 result="frame" if frame is not None else self._last_capture_reason)
             self._check_capture_stop()
             if frame is not None:
                 canvas = self._legacy_canvas(frame)

@@ -1,6 +1,6 @@
 """通用 ADB 模拟器后端：发现正在运行第七史诗（国服与外服）的安卓设备。
 
-ADB 发现、抓图与输入不依赖模拟器品牌或私有控制台；需可访问的 adb.exe、已连接设备、
+ADB 发现使用有限的厂商安装线索，抓图与输入统一走标准协议；需可访问的 ADB、已连接设备、
 游戏包名匹配及受支持的画面尺寸。按游戏 PID 和安卓启动标识去重后仍有多个实例则报错。
 既有 MuMu 实测：渲染区 1920x1080、screencap 与 tap 坐标一致、同一实例可暴露多个
 设备号；抓帧约 1.1 秒。品牌无关的协议不等于所有模拟器都已实机验收。
@@ -9,18 +9,28 @@ ADB 发现、抓图与输入不依赖模拟器品牌或私有控制台；需可�
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from time import sleep
-from typing import Callable
+from time import perf_counter, sleep
+from typing import Callable, Iterator
 
 import cv2
 import numpy as np
 import psutil
+
+from .adb_connection import is_loopback_serial
+from .environment_trace import ProbeError, device_alias, note
+from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
+from .emulator_rules import (
+    RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
+    listener_process_names, rule_for_process,
+)
 
 #: 第七史诗各发行版本的应用包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
 #: 国服由紫龙发行（官方包及 vivo/应用宝等渠道包），外服由 STOVE 统一发行
@@ -46,9 +56,7 @@ def region_for_package(package: str) -> str | None:
         return None
     return REGION_CN if package in CN_GAME_PACKAGES else REGION_OVERSEAS
 
-#: 在哪里找 adb.exe —— **不认任何模拟器品牌**。
-#: 各模拟器都自带 adb.exe，且都装在「程序安装目录」下。这里扫描常见的程序安装根目录，
-#: 在有限深度内找任意 adb.exe；新增模拟器无需改这里。顺序：先 PATH，再这些根目录。
+#: 未匹配安装布局时，在常见安装根有限搜索标准 adb.exe。
 _ADB_SEARCH_ROOTS = (
     r"C:\Program Files",
     r"C:\Program Files (x86)",
@@ -58,6 +66,10 @@ _ADB_SEARCH_ROOTS = (
 
 #: 只在安装根的浅层找（够覆盖各模拟器布局，又不至于扫爆整个盘）。
 _ADB_SCAN_DEPTH = 5
+_ADB_SCAN_DIRECTORIES = 512
+_ADB_MAX_CANDIDATES = 8
+_ADB_VERSION_TIMEOUT = 3.0
+_MAX_LOCAL_CONNECTS = 16
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -84,7 +96,7 @@ _INPUT_FAILURE_MARKERS = (
 _DAEMON_START_MARKERS = ("daemon not running", "daemon started successfully")
 
 
-class EmulatorNotFound(RuntimeError):
+class EmulatorNotFound(ProbeError):
     """找不到正在运行第七史诗的安卓模拟器。"""
 
 
@@ -93,18 +105,51 @@ def _run(
     args: list[str],
     *,
     timeout: float = _ADB_TIMEOUT,
+    server_port: int | None = None,
 ) -> subprocess.CompletedProcess:
     """统一执行 adb 命令，屏蔽窗口。
 
     超时做成关键字参数，测试里用二参数替身时也能接住 ``capture_render`` 的调用。
     """
-    return subprocess.run(
-        [str(adb), *args],
-        check=False,
-        capture_output=True,
-        timeout=timeout,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    started = perf_counter()
+    # Explicit local server selection must not inherit a different server socket.
+    env = None
+    prefix: list[str] = []
+    if server_port is not None:
+        env = os.environ.copy()
+        for name in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT"):
+            env.pop(name, None)
+        prefix = ["-H", "127.0.0.1", "-P", str(server_port)]
+    try:
+        result = subprocess.run(
+            [str(adb), *prefix, *args],
+            env=env,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        note("adb_command_exception", command=_command_kind(args), exception_type=type(error).__name__,
+             duration_ms=round((perf_counter() - started) * 1000))
+        raise
+    note("adb_command_result", command=_command_kind(args), returncode=result.returncode,
+         duration_ms=round((perf_counter() - started) * 1000),
+         stdout_bytes=len(result.stdout or b""), stderr_bytes=len(result.stderr or b""))
+    return result
+
+
+def _command_kind(args: list[str]) -> str:
+    command = args[2:] if args[:1] == ["-s"] else args
+    if command[:2] == ["shell", "pidof"]:
+        return "shell pidof"
+    if command[:2] == ["shell", "cat"]:
+        return "shell boot identity"
+    if command[:2] == ["exec-out", "screencap"]:
+        return "screencap"
+    return command[0] if command and command[0] in {
+        "devices", "connect", "reconnect", "kill-server", "start-server", "version",
+    } else "other"
 
 
 def _output_bytes(result: subprocess.CompletedProcess) -> bytes:
@@ -130,60 +175,132 @@ def _raise_on_adb_error(result: subprocess.CompletedProcess, action: str) -> Non
         )
 
 
-def find_adb() -> Path:
-    """找一个可用的 adb.exe —— **不认任何模拟器品牌**。
+def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path, str]]:
+    """Guide executable discovery only; device admission stays shared."""
+    families = discovery_families(brand)
+    if directory:
+        root = Path(directory)
+        if not root.is_dir():
+            raise EmulatorNotFound("指定的模拟器安装目录不存在或无法访问。", "ENV-ADB-001")
+        for candidate in _installed_adb_candidates(root, names=discovery_executable_names(brand),
+                                                   confined=True):
+            yield candidate, "selected_installation"
+        return
+    if not brand:
+        on_path = shutil.which("adb")
+        if on_path:
+            yield Path(on_path), "PATH"
 
-    顺序：PATH → 从运行中的模拟器进程反推 → 扫描常见程序安装目录。
-    返回发现的候选 adb.exe；是否可连接目标游戏设备由后续发现流程验证。
-    找不到候选时抛 ``EmulatorNotFound``。
-    """
-    on_path = shutil.which("adb")
-    if on_path:
-        return Path(on_path)
-
-    # 从正在运行的模拟器进程反推：adb.exe 通常就在这个进程 exe 的目录树下。
-    # 不认进程名，而是扫所有进程的 exe 路径里带 adb.exe 的同级/子目录。
     try:
-        seen_roots: set[Path] = set()
         for process in psutil.process_iter(["exe"]):
             exe = process.info.get("exe")
             if not exe:
                 continue
-            directory = Path(exe).parent
-            if directory in seen_roots:
+            executable = Path(exe)
+            rule = rule_for_process(executable.name)
+            if rule is None or (families and rule.key not in families):
                 continue
-            seen_roots.add(directory)
-            found = _find_adb_near(directory)
-            if found is not None:
-                return found
-    except Exception:  # noqa: BLE001 —— psutil 失败不该挡住后续兜底
-        pass
+            note("emulator_rule_matched", rule=rule.key, process=executable.name)
+            for candidate in adb_paths_for_process(executable):
+                if candidate.is_file():
+                    yield candidate, rule.key
+    except (OSError, psutil.Error) as error:
+        note("adb_process_discovery_error", exception_type=type(error).__name__)
 
-    # 兜底：扫描常见程序安装根目录（有限深度，找到即停，不认品牌）。
-    for root in _ADB_SEARCH_ROOTS:
-        if not Path(root).is_dir():
-            continue
-        found = _find_adb_near(Path(root), max_depth=_ADB_SCAN_DEPTH)
-        if found is not None:
-            return found
+    if not families or "androws" in families:
+        for candidate in androws_adb_paths():
+            yield candidate, "androws_registry"
 
-    raise EmulatorNotFound(
-        "未找到 adb.exe：请把 adb.exe 所在目录加入系统 PATH 后重试。"
-        "（各安卓模拟器都自带 adb.exe）"
-    )
+    # A guided brand retry must not silently select an unrelated PATH/install-root ADB.
+    if brand:
+        return
+    for search_root in _ADB_SEARCH_ROOTS:
+        if Path(search_root).is_dir():
+            for candidate in _installed_adb_candidates(Path(search_root)):
+                yield candidate, "installation_root"
 
 
-def _find_adb_near(directory: Path, *, max_depth: int = 2) -> Path | None:
-    """在 ``directory`` 下有限深度内找 adb.exe，找到第一个就返回。"""
+def _installed_adb_candidates(
+    directory: Path, *, names: frozenset[str] = frozenset({"adb.exe"}), confined: bool = False,
+) -> Iterator[Path]:
+    root = directory.resolve() if confined else directory
+    if confined and (root.parent == root or root.is_symlink()):
+        raise EmulatorNotFound("需选择具体模拟器安装目录。", "ENV-ADB-001")
+    for index, (current, dirs, files) in enumerate(os.walk(root)):
+        if index >= _ADB_SCAN_DIRECTORIES:
+            note("adb_scan_limit", directories=index)
+            return
+        current_path = Path(current)
+        if confined:
+            dirs[:] = sorted(name for name in dirs
+                             if not (current_path / name).is_symlink()
+                             and not (current_path / name).is_junction())
+        for filename in sorted(files):
+            if filename.casefold() not in names:
+                continue
+            candidate = current_path / filename
+            if confined:
+                try:
+                    if candidate.is_symlink() or not candidate.resolve().is_relative_to(root):
+                        continue
+                except OSError:
+                    continue
+            yield candidate
+        if len(current_path.relative_to(root).parts) >= _ADB_SCAN_DEPTH:
+            dirs[:] = []
+
+
+def _adb_version(adb: Path) -> str | None:
+    """Validate the executable without contacting or restarting the ADB server."""
     try:
-        for depth, (current, dirs, files) in enumerate(os.walk(directory)):
-            if "adb.exe" in files:
-                return Path(current) / "adb.exe"
-            if depth >= max_depth:
-                dirs[:] = []
-    except OSError:
+        result = _run(adb, ["version"], timeout=_ADB_VERSION_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        note("adb_candidate_rejected", executable=adb.name, reason=type(error).__name__)
         return None
-    return None
+    match = re.search(rb"Android Debug Bridge version ([0-9]+\.[0-9]+\.[0-9]+)",
+                      _output_bytes(result))
+    if result.returncode != 0 or match is None:
+        note("adb_candidate_rejected", executable=adb.name, reason="invalid_version",
+             returncode=result.returncode)
+        return None
+    return match[1].decode("ascii")
+
+
+def find_adb(*, brand: str = "", directory: str = "") -> Path:
+    """Select the first bounded candidate that answers the standard version probe.
+
+    Version success does not establish a device connection. Do not cycle several
+    ADB servers merely because the selected client cannot see a game.
+    """
+    note("adb_ruleset", version=RULESET_VERSION, guided_brand=brand or None,
+         selected_installation=bool(directory))
+    seen: set[Path] = set()
+    for candidate, source in _adb_candidates(brand, directory):
+        try:
+            adb = candidate.resolve()
+        except OSError:
+            note("adb_candidate_rejected", executable=candidate.name, reason="path_resolution")
+            continue
+        if adb in seen:
+            continue
+        if len(seen) >= _ADB_MAX_CANDIDATES:
+            note("adb_candidate_limit", limit=_ADB_MAX_CANDIDATES)
+            break
+        seen.add(adb)
+        note("adb_candidate", source=source, executable=adb.name)
+        version = _adb_version(adb)
+        if version is not None:
+            note("adb_selected", source=source, executable=adb.name, version=version)
+            return adb
+
+    if seen:
+        raise EmulatorNotFound("发现 ADB 文件，但没有通过版本验证的候选。", "ENV-ADB-002")
+    if brand or directory:
+        raise EmulatorNotFound("未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。", "ENV-ADB-001")
+    raise EmulatorNotFound(
+        "未找到 adb.exe 或已知模拟器的 ADB 程序，请检查模拟器安装及系统 PATH。",
+        "ENV-ADB-001",
+    )
 
 
 @dataclass(frozen=True)
@@ -195,32 +312,63 @@ class AdbDeviceSpec:
     game_package: str
 
 
+def _boot_identity_digest(result: subprocess.CompletedProcess) -> str:
+    """Accept only a successful, non-nil Android boot UUID; never use error text."""
+    raw = (result.stdout or b"").strip().lower()
+    if (result.returncode != 0 or raw == b"00000000-0000-0000-0000-000000000000"
+            or not re.fullmatch(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", raw)):
+        return ""
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _probe_devices(
     adb: Path,
     game_packages: tuple[str, ...],
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
+    selected_serial: str = "",
 ) -> tuple[list[AdbDeviceSpec], list[str], str, list[str]]:
     """列一次设备，返回（运行游戏的实例、离线设备、原始输出、在线设备）。"""
-    listed = runner(adb, ["devices"])
-    _raise_on_adb_error(listed, "设备发现")
+    try:
+        listed = runner(adb, ["devices"])
+    except subprocess.TimeoutExpired as error:
+        raise ProbeError("ADB 设备列表查询超时。", "ENV-ADB-006") from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ProbeError("ADB 设备列表查询执行失败。", "ENV-ADB-002") from error
+    note("adb_devices_result", returncode=listed.returncode)
+    try:
+        _raise_on_adb_error(listed, "设备发现")
+    except RuntimeError as error:
+        raise ProbeError(str(error), "ENV-ADB-002") from error
     output = _output_bytes(listed).decode("utf-8", "replace")
 
     devices: list[AdbDeviceSpec] = []
-    boot_ids: dict[str, bytes] = {}
+    boot_ids: dict[str, str] = {}
 
-    def boot_id(serial: str) -> bytes:
+    def boot_id(serial: str) -> str:
         if serial not in boot_ids:
-            result = runner(adb, ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"])
-            boot_ids[serial] = result.stdout.strip() if result.returncode == 0 else b""
+            try:
+                result = runner(adb, ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"])
+                boot_ids[serial] = _boot_identity_digest(result)
+            except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+                boot_ids[serial] = ""
+                note("adb_boot_identity_query_failed", device=device_alias(serial),
+                     exception_type=type(error).__name__)
+            note("adb_alias_identity", device=device_alias(serial), available=bool(boot_ids[serial]))
         return boot_ids[serial]
 
     offline: list[str] = []
     online: list[str] = []
-    for line in output.splitlines():
+    # Prefer the selected alias when several serials refer to the same instance.
+    rows = output.splitlines()
+    if selected_serial:
+        rows.sort(key=lambda row: row.split()[:1] != [selected_serial])
+    for line in rows:
         fields = line.split()
         if len(fields) < 2:
             continue
         serial, state = fields[0], fields[1]
+        if state in {"device", "offline", "unauthorized", "recovery", "bootloader"}:
+            note("adb_device", device=device_alias(serial), state=state)
         if state == "offline":
             offline.append(serial)
             continue
@@ -232,19 +380,26 @@ def _probe_devices(
         pids: list[int] = []
         for package in game_packages:
             pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
-            pid_text = _output_bytes(pid_result).decode("utf-8", "replace").strip()
+            pid_text = (pid_result.stdout or b"").decode("utf-8", "replace").strip()
             # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
-            pids = [int(token) for token in pid_text.split() if token.isdigit()]
+            pids = ([int(token) for token in pid_text.split() if 0 < int(token) <= 2147483647]
+                    if pid_result.returncode == 0 and pid_text.split()
+                    and all(token.isascii() and token.isdigit() and len(token) <= 10 for token in pid_text.split()) else [])
+            note("game_process_query", device=device_alias(serial), package=package,
+                 returncode=pid_result.returncode, numeric_pid_count=len(pids))
             if pids:
                 matched_package = package
                 break
         if not pids:
             continue
-        same_pid = [device for device in devices if device.game_pid == pids[0]]
-        if same_pid and (identity := boot_id(serial)) and any(
-            boot_id(device.serial) == identity for device in same_pid
+        same_process = [device for device in devices if device.game_pid == pids[0]
+                        and device.game_package == matched_package]
+        if same_process and (identity := boot_id(serial)) and any(
+            boot_id(device.serial) == identity for device in same_process
         ):
+            note("adb_duplicate_instance", device=device_alias(serial))
             continue
+        note("adb_game_candidate", device=device_alias(serial), package=matched_package)
         devices.append(
             AdbDeviceSpec(serial=serial, game_pid=pids[0], game_package=matched_package)
         )
@@ -258,43 +413,72 @@ def _repair_adb(
 ) -> None:
     """有界修复 ADB 连接；修没修好由随后那次``devices``复查判定，不在这里猜。"""
     for command in commands:
+        note("adb_repair_started", command=_command_kind(command))
         try:
-            runner(adb, command)
-        except (OSError, subprocess.SubprocessError, RuntimeError):
-            pass
+            result = runner(adb, command)
+            note("adb_repair_result", command=_command_kind(command), returncode=result.returncode)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+            note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
 
 
-def _local_emulator_ports() -> list[int]:
-    """只检查已知模拟器进程拥有的本机回环监听端口。"""
-    emulator_names = {
-        "mumunxdevice.exe",
-        "nemuheadless.exe",
-        "dnplayer.exe",
-        "ldvboxheadless.exe",
-        "hd-player.exe",
-        "nox.exe",
-        "noxvmhandle.exe",
-        "memu.exe",
-        "memuheadless.exe",
-    }
-    pids = {
-        process.pid
-        for process in psutil.process_iter(["name"])
-        if (process.info["name"] or "").casefold() in emulator_names
-    }
-    if not pids:
+def _local_emulator_ports(adb: Path | None = None) -> list[int]:
+    """Find live local listeners; prefer corroborated per-family endpoints."""
+    emulator_names = listener_process_names()
+    owners: dict[int, str] = {}
+    processes: dict[str, set[Path]] = {}
+    androws_roots = androws_install_roots()
+    try:
+        for process in psutil.process_iter(["name", "exe"]):
+            name = (process.info.get("name") or "").casefold()
+            rule = rule_for_process(name)
+            if rule is not None:
+                executables = processes.setdefault(rule.key, set())
+                exe = process.info.get("exe")
+                if exe:
+                    executables.add(Path(exe))
+            if name in emulator_names and rule is not None:
+                owners[process.pid] = rule.key
+                continue
+            # Tencent can use versioned executable names. Only a process within
+            # its registry-confirmed installation may own its documented port.
+            exe = process.info.get("exe")
+            if exe and any(Path(exe).is_relative_to(root) for root in androws_roots):
+                owners[process.pid] = "androws"
+    except (OSError, psutil.Error) as error:
+        note("adb_port_owner_discovery_error", exception_type=type(error).__name__)
+        return []
+    if not owners:
         return []
     try:
         listeners = psutil.net_connections(kind="tcp4")
-    except (OSError, psutil.Error):
+    except (OSError, psutil.Error) as error:
+        note("adb_port_discovery_error", exception_type=type(error).__name__)
         return []
-    return sorted({
-        connection.laddr.port
-        for connection in listeners
-        if connection.pid in pids
-        and connection.status == psutil.CONN_LISTEN
-        and connection.laddr.ip == "127.0.0.1"
-    })
+    live_ports: list[tuple[str, int]] = []
+    for connection in listeners:
+        family = owners.get(connection.pid)
+        if (family is None or connection.status != psutil.CONN_LISTEN
+                or connection.laddr.ip != "127.0.0.1"):
+            continue
+        live_ports.append((family, connection.laddr.port))
+    # Vendor evidence only orders eligible listeners; a family without one
+    # cannot contribute a connection candidate in this snapshot.
+    eligible_families = {family for family, _ in live_ports if family != "androws"}
+    relevant = {family: paths for family, paths in processes.items() if family in eligible_families}
+    evidence = reported_ports(relevant) if relevant and adb is not None and adb.is_file() else {}
+    preferred: set[int] = set()
+    fallback: set[int] = set()
+    for family, port in live_ports:
+        if family == "androws":
+            if port == 5555:
+                preferred.add(port)
+        elif port in evidence.get(family, set()):
+            preferred.add(port)
+        else:
+            fallback.add(port)
+    note("adb_port_evidence", confirmed=sorted(preferred)[:32],
+         fallback_count=len(fallback), reported_families=sorted(evidence))
+    return sorted(preferred) + sorted(fallback - preferred)
 
 
 def discover_game_device(
@@ -302,6 +486,9 @@ def discover_game_device(
     *,
     game_packages: tuple[str, ...] = GAME_PACKAGES,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess] = _run,
+    allow_global_repair: bool = False,
+    selected_serial: str = "",
+    expected_package: str = "",
 ) -> AdbDeviceSpec:
     """找到唯一一个「正在跑第七史诗」的 adb 设备（国服与外服包名都认）。
 
@@ -309,55 +496,95 @@ def discover_game_device(
     ``adb devices`` 因此列出多个设备号；它们指向同一个游戏进程（pidof 同 PID）。
     游戏 PID 相同时再比对安卓启动标识，避免把不同实例误当成同一个。
 
-    设备 offline 或 adb 服务刚冷启动时，先有界自修连接（重连 → 重建服务）再判定；
-    没有在线设备时，尝试连接已知模拟器正在监听的本机端口。只支持单开。
+    默认不执行影响共享 ADB 服务的全局重连或重建；仅经明确授权的调用方可启用。
+    未识别到游戏时，有限尝试已知模拟器进程拥有的本机回环端口。只支持单开。
     """
-    game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
+    note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
+    game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
     repairs = 0
 
-    if not game_devices and (
+    if allow_global_repair and not selected_serial and not game_devices and not online and (
         offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)
     ):
         _repair_adb(adb, runner, (["reconnect", "offline"],))
         repairs = 1
-        game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
+        game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
 
         # 重连后设备已在线却没游戏进程 ⇒ 是「游戏没开」，不是连接故障，不再折腾服务。
-        if not game_devices and (not online or offline):
+        if not game_devices and not online:
             _repair_adb(adb, runner, (["kill-server"], ["start-server"]))
             repairs = 2
-            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner)
+            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
 
-    if not game_devices and not online:
-        commands = tuple(["connect", f"127.0.0.1:{port}"] for port in _local_emulator_ports())
+    if selected_serial and not any(d.serial == selected_serial for d in game_devices) and is_loopback_serial(selected_serial):
+        unauthorized_serials = {parts[0] for line in output.splitlines()
+                                if len(parts := line.split()) >= 2 and parts[1] == "unauthorized"}
+        if selected_serial not in set(online) | unauthorized_serials:
+            _repair_adb(adb, runner, (["connect", selected_serial],))
+            repairs += 1
+            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
+
+    if not selected_serial and not game_devices:
+        if not allow_global_repair and (offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)):
+            note("adb_global_repair_skipped", reason="not_authorized")
+        # An unrelated online device must not prevent discovery of an unconnected
+        # emulator. Only use existing, process-owned loopback listeners.
+        unauthorized = {fields[0] for line in output.splitlines()
+                        if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
+        known = set(online) | unauthorized
+        ports = [port for port in _local_emulator_ports(adb)
+                 if f"127.0.0.1:{port}" not in known
+                 and f"emulator-{port - 1}" not in known]
+        note("adb_local_ports", ports=ports[:32], total=len(ports))
+        if len(ports) > _MAX_LOCAL_CONNECTS:
+            raise EmulatorNotFound("发现过多模拟器监听端口，无法安全确定连接目标。请关闭不用的模拟器后重试。",
+                                   "ENV-ADB-007")
+        commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
         if commands:
             _repair_adb(adb, runner, commands)
             repairs += 1
-            game_devices, offline, _, online = _probe_devices(adb, game_packages, runner)
+            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
 
+    note("adb_probe_finished", game_candidates=len(game_devices), online=len(online),
+         offline=len(offline), repair_rounds=repairs)
     if len(game_devices) > 1:
         devices = ", ".join(sorted(device.serial for device in game_devices))
         raise EmulatorNotFound(
             "检测到多个正在运行第七史诗的模拟器实例，当前只支持单开。"
-            f"请只保留一个（在线设备：{devices}）后重试"
+            f"请只保留一个（在线设备：{devices}）后重试", "ENV-GAME-003"
         )
+    if selected_serial and selected_serial not in online:
+        if selected_serial in offline:
+            raise EmulatorNotFound("指定设备离线，请检查模拟器连接。", "ENV-ADB-004")
+        if any(len(parts := line.split()) >= 2 and parts[0] == selected_serial and parts[1] == "unauthorized" for line in output.splitlines()):
+            raise EmulatorNotFound("指定设备尚未授权 ADB 调试。", "ENV-ADB-005")
+        raise EmulatorNotFound("未确认指定设备连接，请核对高级连接设置。", "ENV-ADB-003")
     if not game_devices:
         if online:
             raise EmulatorNotFound(
                 "ADB 已连接，但未找到正在运行第七史诗的安卓设备。"
-                "请在模拟器中打开游戏（国服或外服）并进入大厅，再点「检测环境」。"
+                "请在模拟器中打开游戏（国服或外服）并进入大厅，再点「检测环境」。", "ENV-GAME-001"
             )
         repaired = f"已自动修复 ADB 连接 {repairs} 次仍未恢复。" if repairs else ""
         if offline:
             raise EmulatorNotFound(
                 f"ADB 设备 {', '.join(offline)} 处于 offline（离线）。"
-                f"{repaired}请重启模拟器后再点「检测环境」。"
+                f"{repaired}请重启模拟器后再点「检测环境」。", "ENV-ADB-004"
             )
+        has_unauthorized = any(len(fields := line.split()) >= 2 and fields[1] == "unauthorized"
+                           for line in output.splitlines())
         raise EmulatorNotFound(
             f"ADB 未连接到安卓设备。{repaired}"
-            "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。"
+            "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。",
+            "ENV-ADB-005" if has_unauthorized else "ENV-ADB-003",
         )
-    return game_devices[0]
+    selected = game_devices[0]
+    if selected_serial and selected.serial != selected_serial:
+        raise EmulatorNotFound("已检测到的游戏与指定设备不一致，请重新检测或修改连接配置。", "ENV-GAME-002")
+    if expected_package and selected.game_package != expected_package:
+        raise EmulatorNotFound("游戏发行版本已变化，请重新检测环境。", "ENV-GAME-002")
+    note("adb_target_selected", device=device_alias(selected.serial), package=selected.game_package)
+    return selected
 
 
 class AdbEmulatorClient:
@@ -377,6 +604,7 @@ class AdbEmulatorClient:
         self._emit = emit or (lambda _message: None)
         self._runner = runner
         self._sleep = sleep_fn
+        self.boot_identity = ""
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -431,10 +659,11 @@ class AdbEmulatorClient:
         """抓一帧 1920x1080 的 BGR 渲染画面（横屏段用；尺寸不对明确报错）。"""
         frame = self.screencap_bgr()
         if tuple(frame.shape[1::-1]) != _RENDER_SIZE:
-            raise RuntimeError(
+            note("adb_render_dimensions", width=frame.shape[1], height=frame.shape[0])
+            raise ProbeError(
                 f"模拟器画面尺寸异常：{frame.shape[1]}x{frame.shape[0]}，"
                 f"应为 {_RENDER_SIZE[0]}x{_RENDER_SIZE[1]}；"
-                "请在模拟器设置里把分辨率调为 1920x1080（横屏）"
+                "请在模拟器设置里把分辨率调为 1920x1080（横屏）", "ENV-CAP-003"
             )
         return frame
 
@@ -461,6 +690,36 @@ class AdbEmulatorClient:
         _raise_on_adb_error(result, "通道探测")
         if b"ping" not in _output_bytes(result).lower():
             raise RuntimeError("模拟器输入通道探测无回显")
+
+    def confirm_boot_identity(self, expected: str = "") -> str:
+        """Pin the observed Android boot, without exporting its raw ID or digest."""
+        try:
+            result = self._runner(
+                self.adb, [*self._base(), "shell", "cat", "/proc/sys/kernel/random/boot_id"],
+                timeout=_ADB_VERSION_TIMEOUT,
+            )
+            observed = _boot_identity_digest(result)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+            note("adb_boot_identity_query_failed", exception_type=type(error).__name__)
+            observed = ""
+        note("adb_boot_identity", available=bool(observed), expected=bool(expected),
+             matches=(observed == expected) if expected and observed else None)
+        if expected and observed != expected:
+            raise ProbeError("无法确认原模拟器启动身份（可能已重启或切换），请重新检测环境。", "ENV-GAME-002")
+        self.boot_identity = observed
+        return observed
+
+    def recover_target(self) -> None:
+        """Reconnect only this explicit local endpoint, without restarting the server."""
+        if is_loopback_serial(self.device.serial):
+            self._runner(self.adb, ["connect", self.device.serial])
+        self.probe()
+        if self.boot_identity:
+            self.confirm_boot_identity(self.boot_identity)
+        result = self._runner(self.adb, [*self._base(), "shell", "pidof", self.device.game_package])
+        pids = (result.stdout or b"").split()
+        if result.returncode != 0 or str(self.device.game_pid).encode("ascii") not in pids:
+            raise RuntimeError("模拟器游戏进程身份已变化，请重新检测环境")
 
     def description(self) -> str:
         return f"ADB 设备 {self.device.serial}（游戏进程 {self.device.game_pid}）"

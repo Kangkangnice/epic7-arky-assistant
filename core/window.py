@@ -10,13 +10,18 @@ ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+import subprocess
 from typing import Callable
 
 import cv2
 import numpy as np
 
+from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
+from auto_game_unified.core.environment_trace import note
 from auto_game_unified.core.emulator_adb import (
+    _adb_version, _run,
     AdbDeviceSpec,
     AdbEmulatorClient,
     EmulatorNotFound,
@@ -64,7 +69,7 @@ class WindowViewport:
 class Epic7Window:
     """使用 ADB 的模拟器窗口对象。
 
-    找设备、抓图、点击全走 ADB；不读窗口标题、不看进程名、不碰私有控制台。
+    发现层可使用模拟器安装线索；设备确认、抓图、点击统一走标准 ADB。
     """
 
     _RENDER_SIZE = (1920, 1080)
@@ -78,16 +83,36 @@ class Epic7Window:
         adb_path: Path | None = None,
         device: AdbDeviceSpec | None = None,
         client: AdbEmulatorClient | None = None,
+        connection: AdbConnection | None = None,
     ) -> None:
         # title 只为兼容历史调用签名保留，不参与任何判断。
         self.title = title
         self.viewport = WindowViewport(self._rect)
+        config = connection if connection is not None else environment_connection()
         if client is not None:
             self._client = client
         else:
-            adb = adb_path or find_adb()
-            chosen = device or discover_game_device(adb)
-            self._client = AdbEmulatorClient(adb, chosen)
+            note("adb_connection_config", explicit_path=bool(config.adb_path),
+                 explicit_device=bool(config.serial), server_port=config.server_port,
+                 guided_brand=config.discovery_brand or None, selected_installation=bool(config.install_directory))
+            adb = adb_path or (
+                Path(config.adb_path) if config.adb_path else
+                find_adb(brand=config.discovery_brand, directory=config.install_directory)
+                if config.discovery_brand or config.install_directory else find_adb()
+            )
+            if config.adb_path and _adb_version(adb) is None:
+                raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
+            runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run
+            chosen = device or discover_game_device(
+                adb, runner=runner, selected_serial=config.serial, expected_package=config.expected_package,
+            )
+            self._client = AdbEmulatorClient(adb, chosen, runner=runner)
+            self._client.confirm_boot_identity(config.expected_boot_identity)
+        self.connection = AdbConnection(
+            str(self._client.adb.resolve()), self._client.device.serial,
+            config.server_port, self._client.device.game_package,
+            self._client.boot_identity,
+        )
         self._event_sink: Callable[[str], None] | None = None
 
     def set_event_sink(self, sink: Callable[[str], None] | None) -> None:
@@ -179,39 +204,21 @@ class Epic7Window:
         return self._client.device.game_pid
 
     def ensure_input_channel(self) -> None:
-        """探测输入通道，坏了重建 adb 服务再探；仍不通则显式报错。"""
+        """Probe and recover the same target without restarting a shared ADB server."""
         try:
             self._client.probe()
             self._emit("模拟器通道 状态=可用")
             return
-        except (RuntimeError, OSError) as error:
-            self._emit(f"模拟器通道 状态=探测失败 原因={error} 动作=重建连接服务")
-
-        adb = self._client.adb
-        for command in (["kill-server"], ["start-server"]):
-            subprocess_run(adb, command)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            self._emit(f"模拟器通道 状态=探测失败 原因={error} 动作=目标连接复查")
         try:
-            self._client.probe()
-            self._emit("模拟器通道 状态=已恢复 动作=重建连接服务")
-        except (RuntimeError, OSError) as error:
+            self._client.recover_target()
+            self._emit("模拟器通道 状态=已恢复 动作=目标连接复查")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             raise RuntimeError(
-                "模拟器输入通道一直没恢复：已尝试重建连接服务仍无响应。"
-                "请关闭模拟器重新打开，等游戏回到大厅后重新开始"
+                "模拟器输入通道一直没恢复，请关闭模拟器重新打开，等游戏回到大厅后重新检测。"
                 f"（底层信息：{error}）"
             ) from error
-
-
-def subprocess_run(adb: Path, command: list[str]) -> None:
-    """重建 adb 服务用：检查=False，失败由随后的一次探测判定。"""
-    import subprocess
-
-    subprocess.run(
-        [str(adb), *command],
-        check=False,
-        capture_output=True,
-        timeout=20,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
 
 
 __all__ = [

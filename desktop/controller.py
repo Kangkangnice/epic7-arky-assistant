@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.emulator_adb import REGION_OVERSEAS
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
@@ -41,6 +42,7 @@ class DesktopController:
     def __init__(self, *, worker: WorkerController) -> None:
         self.worker = worker
         self.selected_backend = "emulator"
+        self.adb_connection = AdbConnection()
         # PC 默认后台输入；模拟器后端保留该设置但不使用。
         self.pc_input_mode = PC_INPUT_BACKGROUND
         # 跑完是否读取支线倒计时（「游戏提醒」开关），默认开。
@@ -73,6 +75,8 @@ class DesktopController:
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
         self.countdown_reminder = state.countdown_reminder
+        self.adb_connection = state.adb_connection
+        self.preflight_report = None
         names = [
             mode for mode in state.selection
             if mode in MODE_SPECS
@@ -86,6 +90,18 @@ class DesktopController:
                 self.cycles[mode] = cycles
         for mode, values in clean_all(state.params).items():
             self.options[mode] = values
+
+    def recheck_connection(self) -> AdbConnection:
+        """Recheck the admitted device, rather than rediscover another target."""
+        confirmed = getattr(self.preflight_report, "adb_connection", None)
+        return confirmed if confirmed is not None else self.adb_connection
+
+    def set_adb_connection(self, connection: AdbConnection) -> None:
+        if self.worker.running:
+            raise RuntimeError("运行期间不能修改连接配置")
+        if connection != self.adb_connection:
+            self.adb_connection = connection
+            self.preflight_report = None
 
     def set_options(self, mode: str, values: Mapping[str, object]) -> None:
         """改某条路线的可选项。非法值、越界值与未满足依赖按声明退回默认。"""
@@ -313,6 +329,8 @@ class DesktopController:
                 params={mode: dict(values) for mode, values in self.options.items()},
                 countdown_reminder=self.countdown_reminder,
                 qqbot=dict(self.qqbot_env),
+                adb_connection=(getattr(self.preflight_report, "adb_connection", None)
+                                if self.selected_backend == "emulator" else None),
             )
         )
 

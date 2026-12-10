@@ -10,7 +10,9 @@ from typing import Any, Callable
 
 import numpy as np
 
+from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
+from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import region_for_package
 from auto_game_unified.core.pc_window import Epic7PcWindow
 from auto_game_unified.core.window import Epic7Window
@@ -37,6 +39,9 @@ class PreflightReport:
     #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
     #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
     warning: str | None = None
+    error_code: str | None = None
+    detection_id: str | None = None
+    adb_connection: AdbConnection | None = None
 
     @property
     def can_start(self) -> bool:
@@ -48,8 +53,24 @@ class PreflightReport:
         return region_for_package(self.emulator_package)
 
 
-def preflight_failure_hint(detail: str, *, recheck: bool = False) -> str:
-    """将已知底层错误转换成操作提示，原始内容仍由调用方记录。"""
+def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: str | None = None) -> str:
+    """Use source error codes when available; preserve legacy message fallback."""
+    hints = {
+        "ENV-ADB-001": "未找到模拟器连接工具。可启动模拟器后重试，或在模拟器连接助手中选择品牌、安装目录。",
+        "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
+        "ENV-ADB-003": "未连接安卓设备，需开启模拟器的 ADB 调试。可使用模拟器连接助手选择品牌或安装目录后重新检测。",
+        "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
+        "ENV-ADB-005": "设备尚未授权 ADB 调试，请在模拟器中确认调试授权后重试。",
+        "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
+        "ENV-ADB-007": "发现过多本机监听端口，请关闭无关模拟器或使用高级连接设置。",
+        "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
+        "ENV-GAME-002": "检测到的游戏与指定连接不一致，请核对高级连接设置并重新检测。",
+        "ENV-PC-002": "发现相关 PC 窗口，但未满足已验证的客户端身份。请导出环境诊断包反馈客户端版本。",
+    }
+    if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
+        return "指定设备未连接，请核对高级连接设置中的设备地址并重新检测。"
+    if error_code in hints:
+        return hints[error_code]
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
     if "多个正在运行第七史诗的模拟器实例" in detail or (
         pc_count and int(pc_count[1]) > 1
@@ -119,28 +140,40 @@ def validate_start_plan(
     return runnable, skipped
 
 
+def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
+    if isinstance(error, ProbeError):
+        code = error.code
+    note("stage_failed", error_code=code, exception_type=type(error).__name__ if error else None)
+    return PreflightReport(PreflightStatus.BLOCK, message, error_code=code)
+
+
 def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
 
+    stage("pc_calibration")
     try:
         calibration = window.ensure_render_size()
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, f"PC 客户端检查未通过：{error}")
+        return _blocked(f"PC 客户端检查未通过：{error}", "ENV-PC-004", error)
 
+    finish_stage(before=[calibration.before.width, calibration.before.height],
+                 after=[calibration.after.width, calibration.after.height],
+                 before_reference="after_window_restore_before_resize")
+    stage("capture")
     try:
         screen = window.capture()
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, f"PC 截图失败：{error}")
+        return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
 
     height, width = screen.shape[:2]
+    note("frame_dimensions", width=width, height=height)
     if (width, height) != (1982, 1132):
-        return PreflightReport(
-            PreflightStatus.BLOCK,
-            f"PC 画布尺寸异常：{width}x{height}，预期 1982x1132",
-        )
+        return _blocked(f"PC 画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
     if float(np.asarray(screen).std()) < 1.0:
-        return PreflightReport(PreflightStatus.BLOCK, "游戏截图为黑屏或纯色画面")
+        return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
 
+    finish_stage(width=width, height=height)
+    note("input_condition", status="not_live_tested")
     return PreflightReport(
         PreflightStatus.PASS,
         f"PC 客户端检查通过：客户区 {calibration.before.width}x{calibration.before.height}"
@@ -155,34 +188,55 @@ def run_preflight(
     window_factory: Callable[[], Epic7Window] = Epic7Window,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
+    adb_connection: AdbConnection | None = None,
 ) -> PreflightReport:
-    if (platform_name or platform.system()) != "Windows" or struct.calcsize("P") != 8:
-        return PreflightReport(PreflightStatus.BLOCK, "当前仅支持 64 位 Windows")
+    stage("system")
+    system = platform_name or platform.system()
+    bits = struct.calcsize("P") * 8
+    note("system", platform=system, bits=bits)
+    if system != "Windows" or bits != 64:
+        return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
+    finish_stage()
 
     if window_backend == "pc":
-        return _probe_pc(pc_window_factory())
+        stage("pc_initialization")
+        try:
+            window = pc_window_factory()
+        except Exception as error:
+            return _blocked(str(error), "ENV-PC-INIT", error)
+        finish_stage()
+        return _probe_pc(window)
 
-    probe: Epic7Window | None = None
+    stage("emulator_discovery")
     try:
-        probe = window_factory()
+        probe = (Epic7Window(connection=adb_connection)
+                 if adb_connection is not None and window_factory is Epic7Window else window_factory())
+    except Exception as error:
+        return _blocked(str(error), "ENV-UNKNOWN", error)
+    finish_stage(package=getattr(probe, "game_package", ""))
+    stage("capture")
+    try:
         screen = probe.capture()
         height, width = screen.shape[:2]
+        note("frame_dimensions", width=width, height=height)
         if (width, height) != (1982, 1132):
-            raise RuntimeError(
-                f"画布尺寸异常：{width}x{height}，预期 1982x1132"
-            )
+            return _blocked(f"画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
         if float(np.asarray(screen).std()) < 1.0:
-            raise RuntimeError("游戏截图为黑屏或纯色画面")
+            return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
     except Exception as error:
-        return PreflightReport(PreflightStatus.BLOCK, str(error))
+        return _blocked(str(error), "ENV-CAP-001", error)
 
     # 截图能过、点击未必能过：模拟器若以管理员启动，输入会被 UIPI 静默拦掉。
     # 这一步只提示、不阻断 —— 检测本身是成功的，见 PreflightReport.warning。
+    finish_stage(width=width, height=height)
+    stage("input_condition")
     warning = privilege_warning_for(probe) if probe is not None else None
+    note("input_condition", status="warning" if warning else "not_live_tested")
     return PreflightReport(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
         (width, height),
         emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
+        adb_connection=getattr(probe, "connection", None),
     )

@@ -47,7 +47,8 @@ auto_game_unified/
 │  ├─ autoclicker.py        # 固定点连点器（「实用工具」页；与路线无关，不认画面）
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
-│  ├─ emulator_adb.py       # 通用 ADB 后端：按游戏 PID 发现设备、screencap 取图、注入输入（不按品牌分叉，兼容范围需验收）
+│  ├─ emulator_rules.py     # 模拟器进程与 ADB 安装路径候选清单（不是支持声明）
+│  ├─ emulator_adb.py       # 候选版本验证、标准 ADB 设备发现、screencap 和输入
 │  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）
@@ -87,6 +88,10 @@ auto_game_unified/
 | 图形界面 | PySide6 / PySide6-Fluent-Widgets，入口 `desktop_qt/`；控制器和 Worker 位于 `desktop/`。 |
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，业务文字解释由路线提供。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 生产抓帧采用 GDI BitBlt/DIBSection，按授权通道输入。WGC 是独立实验探针，不进入生产抓帧。 |
+
+模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再检查匹配厂商布局和有界安装根搜索；版本验证通过才进入标准连接。默认不重建共享 ADB 服务，不因无关在线设备跳过已有模拟器回环监听端口；连接候选过多时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。
+
+完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
 | 发行构建 | [requirements-build.txt](../requirements-build.txt) 引入 PyInstaller；[打包 CI](../.github/workflows/package-smoke.yml) 读取同一固定解释器版本，以 ZIP 解包后的真实 EXE 验收。 |
 | 静态检查 | [pyproject.toml](../pyproject.toml) 定义 Python 3.13 语言级检查基线、Ruff 规则与 mypy 的有限覆盖范围；不能将局部类型检查称为全仓类型检查。 |
@@ -342,3 +347,4 @@ auto_game_unified/
 终端和滚动文件日志记录模式、轮次、页面、动作、重试、等待、恢复和停止原因。只保留当前监控帧，失败诊断按上限轮换，避免内存和磁盘无限增长。
 
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
+

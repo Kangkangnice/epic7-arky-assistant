@@ -61,6 +61,7 @@ from auto_game_unified.desktop_qt.typography import (
 )
 
 from auto_game_unified.core.autoclicker import AutoClicker
+from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core import qqbot_config
@@ -83,8 +84,9 @@ from auto_game_unified.desktop.catalog import (
     unavailable_note,
     visible_backends,
 )
+from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
+from auto_game_unified.desktop.diagnostics import append_preflight_log, environment_summary, export_diagnostics, recorded_preflight
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -488,6 +490,7 @@ class QtDesktopWindow(FluentWindow):
         self.setMinimumSize(860, 560)
         self.resize(*self._initial_size())
         self._restore_geometry(previous)
+        QTimer.singleShot(0, self._clamp_window_frame)
         self.navigationInterface.expand(useAni=False)
         apply_pixel_style(self)
 
@@ -603,6 +606,12 @@ class QtDesktopWindow(FluentWindow):
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
+        self.adb_settings_button = PushButton(brand.icon("settings"), "", card)
+        self.adb_settings_button.setAccessibleName("模拟器连接助手")
+        self.adb_settings_button.setToolTip("模拟器连接助手")
+        self.adb_settings_button.setFixedWidth(30)
+        self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
+        layout.addWidget(self.adb_settings_button)
         self.hint_label = PushButton("ⓘ", card)
         self.hint_label.setAccessibleName("运行环境提示")
         self.hint_label.setFixedWidth(30)
@@ -610,11 +619,26 @@ class QtDesktopWindow(FluentWindow):
         layout.addWidget(self.hint_label)
         return card
 
+    def _on_adb_settings_clicked(self) -> None:
+        if self._checking or self.worker.running or self.controller.selected_backend != "emulator":
+            return
+        dialog = AdbConnectionDialog(self, self.controller.adb_connection)
+        if dialog.exec():
+            self.controller.set_adb_connection(dialog.connection)
+            if self.controller.preflight_report is None:
+                self._set_environment_status("pending", "等待环境检测")
+            self._save_session()
+            self._sync_from_controller()
+            self._on_check_clicked()
+
     def _show_environment_hint(self) -> None:
         # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。
         status = self.status_label.toolTip() or self.status_label.text()
         startup = self.hint_label.toolTip()
-        self._notify("info", "运行环境提示", f"{status}\n{startup}" if startup else status)
+        report = self.controller.preflight_report
+        summary = environment_summary(self.data_root, self.controller.selected_backend,
+                                      getattr(report, "detection_id", None))
+        self._notify("info", "运行环境提示", "\n".join(item for item in (status, summary, startup) if item))
 
     def _on_reminder_toggled(self, checked: bool) -> None:
         if self._suspend_events:
@@ -1338,6 +1362,10 @@ class QtDesktopWindow(FluentWindow):
         info.addWidget(TitleLabel(brand.APP_NAME, identity))
         info.addWidget(BodyLabel(brand.APP_SUBTITLE, identity))
         info.addWidget(CaptionLabel(f"版本：{PRODUCT_VERSION}", identity))
+        build = current_build_identity(PRODUCT_VERSION)
+        build_id = build["build_id"] or "未知"
+        commit = build["source_commit"] or "未验证"
+        info.addWidget(CaptionLabel(f"构建：{build_id[:12]} · 源码：{commit[:12]}", identity))
         slogan = BodyLabel("让重复的日常交给亚卡，把游戏的乐趣留给自己。", identity)
         slogan.setWordWrap(True)
         info.addWidget(slogan)
@@ -1488,6 +1516,8 @@ class QtDesktopWindow(FluentWindow):
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
+        self.adb_settings_button.setVisible(self.controller.selected_backend == "emulator")
+        self.adb_settings_button.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1821,10 +1851,13 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("环境检测开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
+        connection = self.controller.adb_connection if backend == "emulator" else None
 
         def job() -> None:
             try:
-                result: object = run_preflight(window_backend=backend)
+                result: object = recorded_preflight(
+                    self.data_root, backend, "manual", lambda: run_preflight(window_backend=backend, adb_connection=connection),
+                )
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
             self._bridge.check_done.emit(result)
@@ -1842,9 +1875,11 @@ class QtDesktopWindow(FluentWindow):
         self.controller.apply_preflight(result)
         stage = "运行环境复检" if recheck else "环境检测"
         self._log_preflight(f"{stage}{result.status.value}：{result.message}")
+        if result.detection_id:
+            self._log_preflight(f"检测编号={result.detection_id} 错误码={result.error_code or '无'}")
         if not result.can_start:
             self._set_log_expanded(True)
-            hint = preflight_failure_hint(result.message, recheck=recheck)
+            hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
             self._set_environment_status("error", f"{stage}失败", hint)
             self._notify("error", f"{stage}失败", hint)
         elif result.warning:
@@ -1914,6 +1949,7 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("运行环境复检开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
+        connection = self.controller.recheck_connection() if backend == "emulator" else None
         # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
         # 普通 Path 会让只有 PC 素材的成就领取被误判成缺图。
         template_root = template_root_for_backend(self.template_root, backend)
@@ -1922,7 +1958,9 @@ class QtDesktopWindow(FluentWindow):
             report = None
             error = None
             try:
-                report = run_preflight(window_backend=backend)
+                report = recorded_preflight(
+                    self.data_root, backend, "start_recheck", lambda: run_preflight(window_backend=backend, adb_connection=connection),
+                )
                 if report.can_start:
                     # 只验真正要跑的路线；被后端筛掉的不许挡住其余勾选。
                     validate_start_plan(self.controller, template_root)
@@ -2225,6 +2263,7 @@ class QtDesktopWindow(FluentWindow):
                     for mode, values in self.controller.options.items()
                 },
                 countdown_reminder=self.controller.countdown_reminder,
+                adb_connection=self.controller.adb_connection,
             ),
         )
 
@@ -2513,27 +2552,46 @@ class QtDesktopWindow(FluentWindow):
             self._apply_log_height()
 
     def _restore_geometry(self, previous: session.SessionState | None) -> None:
-        if previous is None or previous.window is None:
-            return
-        window = previous.window
-        try:
-            x, y = int(window["x"]), int(window["y"])
-            w, h = int(window["w"]), int(window["h"])
-        except (KeyError, TypeError, ValueError):
-            return
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else None
-        if available is not None:
-            # 会话文件是跨版本共用的，以前那套界面存下来的可能是最大化 /
-            # 接近全屏的几何，直接继承就会「一打开非常大」。超过可用区 85%
-            # 一律不认，回退到上面按屏幕比例算的首屏尺寸。
-            if w > available.width() * 0.85 or h > available.height() * 0.85:
-                return
-            # 换显示器 / 拔副屏后坐标可能落在屏幕外，夹回可见范围。
-            x = max(available.left(), min(x, available.right() - w))
-            y = max(available.top(), min(y, available.bottom() - h))
-        self.move(x, y)
-        self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
+        saved = previous.window if previous is not None else None
+        geometry = None
+        if saved is not None:
+            try:
+                x, y, w, h = (int(saved[key]) for key in ("x", "y", "w", "h"))
+                if w > 200 and h > 150 and (
+                    available is None
+                    or (w <= available.width() * 0.85 and h <= available.height() * 0.85)
+                ):
+                    geometry = (x, y, w, h)
+            except (KeyError, TypeError, ValueError):
+                pass
+        if geometry is not None:
+            x, y, w, h = geometry
+            self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
+            # Session coordinates are client geometry; QWidget.move positions the outer frame.
+            offset = self.geometry().topLeft() - self.frameGeometry().topLeft()
+            self.move(x - offset.x(), y - offset.y())
+        elif available is not None and not available.isEmpty():
+            frame = self.frameGeometry()
+            self.move(available.left() + (available.width() - frame.width()) // 2,
+                      available.top() + (available.height() - frame.height()) // 2)
+        self._clamp_window_frame()
+
+    def _clamp_window_frame(self) -> None:
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        if available is None or available.isEmpty():
+            return
+        frame = self.frameGeometry()
+        # Include native decorations and the actual minimum client size.
+        extra_width = max(0, frame.width() - self.width())
+        extra_height = max(0, frame.height() - self.height())
+        self.resize(max(self.minimumWidth(), min(self.width(), available.width() - extra_width)),
+                    max(self.minimumHeight(), min(self.height(), available.height() - extra_height)))
+        frame = self.frameGeometry()
+        self.move(max(available.left(), min(frame.left(), available.right() - frame.width() + 1)),
+                  max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1)))
 
     def _notify(self, kind: str, title: str, content: str) -> None:
         """InfoBar 的版本间签名有差异；挂了就退回日志，绝不让提示把界面弄崩。"""

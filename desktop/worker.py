@@ -14,6 +14,7 @@ import tempfile
 import threading
 from typing import Callable, Mapping
 
+from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
 from auto_game_unified.desktop.report import export_failure_report
@@ -46,6 +47,7 @@ class RunRequest:
     # 走环境变量而不是命令行：AppSecret 不该出现在进程列表里。
     # 空字典 = 界面上没配，子进程沿用系统环境变量（老用户的配置照旧生效）。
     qqbot: Mapping[str, str] = field(default_factory=dict)
+    adb_connection: AdbConnection | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +205,9 @@ class WorkerController:
             *cli_args,
         ]
         environment = os.environ.copy()
+        environment.pop(CONNECTION_ENV, None)
+        if request.backend == "emulator" and request.adb_connection is not None:
+            environment[CONNECTION_ENV] = request.adb_connection.encode()
         environment["PYTHONIOENCODING"] = "utf-8"
         # 冻结版子进程没有 ``-u``：不设这个，输出会攒在缓冲区里，界面看不到进度。
         environment["PYTHONUNBUFFERED"] = "1"

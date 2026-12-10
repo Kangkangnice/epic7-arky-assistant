@@ -47,7 +47,7 @@ class SourceRetryGate:
     _last_attempt_at: float = field(init=False)
 
     def __post_init__(self) -> None:
-        self._last_attempt_at = self.now()
+        self._last_attempt_at = self.now() if self.retry_seconds > 0 else 0.0
 
     def observe(self, source_available: Optional[bool]) -> bool:
         if source_available is not True:
@@ -64,14 +64,18 @@ class SourceRetryGate:
         return (
             self._ready
             and self.attempts < self.max_attempts
-            and self.now() - self._last_attempt_at >= self.retry_seconds
+            and (
+                self.retry_seconds <= 0
+                or self.now() - self._last_attempt_at >= self.retry_seconds
+            )
         )
 
     def record_retry(self) -> None:
         if not self.can_retry:
             raise RuntimeError("Retry requires stable source and available budget")
         self.attempts += 1
-        self._last_attempt_at = self.now()
+        if self.retry_seconds > 0:
+            self._last_attempt_at = self.now()
         self._stable.reset()
         self._ready = False
 

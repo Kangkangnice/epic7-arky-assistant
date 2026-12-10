@@ -2159,11 +2159,8 @@ class ArenaRunner(TransactionalRunnerBase):
         ArenaState.BATTLE: 60,
         ArenaState.RESULT: 120,
         ArenaState.CONFIRMING: 45,
-        # 等待段是**独立绝对上限**（用户口径：快速战斗等待 3 秒到几十秒）：
-        # 过场动画一直在动，meaningful_change 恒成立，no_progress 预算不会触发，
-        # 只能靠这个上限兜底。转场预算那边的 180 秒共享上限不受影响
-        # （_transition_budget 仍然 min(180, …)）。
-        ArenaState.QUICK_WAIT: 300,
+        # 快速等待段只读，过场动画持续变化不能替代业务进展。
+        ArenaState.QUICK_WAIT: 120,
         ArenaState.QUICK_RESULT: 120,
     }
 
@@ -2175,9 +2172,8 @@ class ArenaRunner(TransactionalRunnerBase):
     # 没落盘到等待页，失败图已经是结算页），5 秒可能整段错过，1 秒太密；取 2 秒。
     _QUICK_WAIT_PROBE_SECONDS = 2.0
 
-    # 刷新批次标定约16秒（六批共96秒），按1.25倍余量取20秒，
-    # 含确认框、翻牌稳定及名单判定。
-    _REFRESH_BATCH_SECONDS = 20.0
+    # 单批覆盖确认框、翻牌稳定及名单判定；另有整轮有界预算。
+    _REFRESH_BATCH_SECONDS = 30.0
     # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
     _REFRESH_LEAD_SECONDS = 5.0
     # 免费模式最多两批：首批免费，第二批冷却未好会弹金币框，那时就收工。
@@ -3205,8 +3201,9 @@ class ArenaRunner(TransactionalRunnerBase):
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
-        刷新总窗口按批数推导，列表无进展超时独立。
+        每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
         """
+        batch_started = self.now()
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
         last_progress = started
@@ -3225,6 +3222,12 @@ class ArenaRunner(TransactionalRunnerBase):
             1 + self.max_gold_refreshes if self.refresh_mode == "gold" else None
         )
         while self.now() - started < absolute:
+            if self.now() - batch_started >= self._REFRESH_BATCH_SECONDS:
+                self.runtime.log(
+                    "模式=竞技场 页面=对手列表 动作=安全停止 "
+                    f"原因=本批刷新验收超时 {self._REFRESH_BATCH_SECONDS:.0f}秒"
+                )
+                return False
             screen = self.runtime.capture()
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
@@ -3376,10 +3379,9 @@ class ArenaRunner(TransactionalRunnerBase):
                 f"来源=新一批对手仍无安全选项 尝试={refresh_attempts}/"
                 f"{max_refresh_attempts or '不限'} 坐标={action.point}"
             )
+            batch_started = self.now()
             self.runtime.click(action.point, action.name)
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)
-            continue
-            self.sleep(self.poll_seconds)
         return False

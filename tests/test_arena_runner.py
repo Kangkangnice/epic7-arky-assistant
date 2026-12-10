@@ -764,6 +764,70 @@ class ArenaRunnerTests(unittest.TestCase):
             2 * measured_batch_seconds,
         )
 
+    def test_refresh_batch_timeout_is_independent_of_total_batch_allowance(self):
+        clock = [0.0]
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        action = Action("refresh-opponents", (1344, 225))
+        frames = itertools.cycle([
+            np.full((60, 100, 3), 10, dtype=np.uint8),
+            np.full((60, 100, 3), 100, dtype=np.uint8),
+        ])
+        clicks = []
+        runtime = Runtime(
+            lambda: next(frames), clicks.append, emit=lambda _: None,
+            monotonic=lambda: clock[0],
+        )
+        runner = ArenaRunner(
+            machine, runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5, refresh_mode="gold", max_gold_refreshes=5,
+        )
+        self.assertFalse(runner._wait_until_safe_list(action))
+        self.assertEqual(30.0, clock[0])
+        self.assertEqual([], clicks)
+        self.assertEqual(0, machine.gold_refresh_count)
+
+    def test_new_refresh_batch_gets_its_own_observation_window(self):
+        clock = [0.0]
+        batch_clicks = []
+        machine = MagicMock()
+        machine.state = ArenaState.LIST
+        machine.gold_refresh_count = 0
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.return_value = None
+        machine.is_in_state.return_value = True
+        action = Action("refresh-opponents", (1344, 225))
+        rejected = np.full((60, 100, 3), 20, dtype=np.uint8)
+        safe = np.full((60, 100, 3), 30, dtype=np.uint8)
+        moving = itertools.cycle([
+            np.full((60, 100, 3), 100, dtype=np.uint8),
+            np.full((60, 100, 3), 200, dtype=np.uint8),
+        ])
+
+        def capture():
+            if not batch_clicks:
+                return next(moving) if clock[0] < 20 else rejected
+            return next(moving) if clock[0] - batch_clicks[-1] < 20 else safe
+
+        machine.has_safe_opponent.side_effect = lambda frame: frame is safe
+        runtime = Runtime(
+            capture, lambda _: batch_clicks.append(clock[0]), emit=lambda _: None,
+            monotonic=lambda: clock[0],
+        )
+        runner = ArenaRunner(
+            machine, runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5, refresh_mode="gold", max_gold_refreshes=5,
+        )
+        self.assertTrue(runner._wait_until_safe_list(action))
+        self.assertEqual(1, len(batch_clicks))
+        self.assertGreater(clock[0], 30)
+        self.assertLess(clock[0] - batch_clicks[0], 30)
+        self.assertEqual(0, machine.gold_refresh_count)
+        machine.commit.assert_called_once_with(action, ArenaState.LIST)
+
     def test_batches_exhausted_finishes_as_resource_stop_not_failure(self):
         """批次用尽是业务空态：收成 resource_exhausted，不抛 RuntimeError、不留失败诊断。
 

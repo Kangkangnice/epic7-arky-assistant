@@ -2593,7 +2593,7 @@ class ArenaRunner(TransactionalRunnerBase):
             except Exception:  # noqa: BLE001
                 return False
             if self._quick_count_cancel(screen) is None:
-                self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗已关闭")
+                self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗未再识别到")
                 return True
         self.runtime.log(
             "模式=竞技场 收尾=快速次数购买弹窗关闭未确认"
@@ -2637,7 +2637,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 else self._purchase_popup_cancel(screen) is not None
             )
             if not still_visible:
-                self.runtime.log("模式=竞技场 收尾=购买弹窗已关闭 状态=人已退回对手列表")
+                self.runtime.log("模式=竞技场 收尾=购买弹窗未再识别到")
                 return True
         self.runtime.log(
             "模式=竞技场 收尾=购买弹窗关闭未确认"

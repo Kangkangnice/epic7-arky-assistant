@@ -1308,7 +1308,7 @@ class WorldBossRunner(ModeRunnerBase):
             screen,
             action=action,
             attempt=self._battle_attempts,
-            conclusion="多次点击战斗开始后战斗画面始终未出现",
+            conclusion="多次点击战斗开始后始终未识别到战斗画面",
         )
         self.runtime.log(
             f"模式={self._MODE_LABEL} 停止=始终未识别到战斗画面 "

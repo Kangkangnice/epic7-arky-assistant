@@ -227,7 +227,6 @@ class Runtime:
             return ""
         return f"；本次处理网络异常提示 {self.network_popup_clicks} 次"
 
-
     def consume_blocking_popup(self) -> str:
         """取一次就清空：一条路线的阻断不该传染给下一条。"""
         label = self.blocking_popup
@@ -337,7 +336,6 @@ class Runtime:
                 if self._log_write_failed:
                     self._log_write_failed = False
                     self._emit(f"{timestamp} 运行日志写入恢复")
-
 
     def save_diagnostic(self, label: str, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:

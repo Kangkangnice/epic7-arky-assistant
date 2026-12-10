@@ -380,7 +380,6 @@ class WorkerController:
                     self._evidence_write_failed = False
                     self._events.put(WorkerEvent("log", "桌面日志写入恢复"))
 
-
     def _rotate_evidence_logs(self) -> None:
         oldest = Path(f"{self.log_path}.{self.log_backups}")
         if oldest.exists():

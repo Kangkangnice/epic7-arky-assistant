@@ -1772,7 +1772,7 @@ class Epic7Navigator:
                     freeze_before_retry(self.runtime, retry_reason)
                     self.runtime.log(
                         f"模式=导航 页面={page_label(source)} 目标={target_label} "
-                        f"动作={action} 重试=重新等待稳定来源页（过渡帧锚点未过阈）"
+                        f"动作={action} 重试=重新等待稳定来源页（锚点未识别）"
                     )
                     source_screen = self._wait_for_page(source)
                     match = self._locate(source_screen, anchor, threshold)
@@ -1819,9 +1819,8 @@ class Epic7Navigator:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
                                 f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
-                                "按一次返回后退到了"
-                                f"[{page_label(observation_after.name)}] —— "
-                                "返回后识别的页面已不再是来源页）"
+                                "按一次返回后识别到"
+                                f"[{page_label(observation_after.name)}]，不再判为来源页）"
                             )
                         # 退回后**仍判为活动页** ⇒ 说明退回的很可能就是活动列表首页
                         # （两页的身份都是 ``activity_menu``）。就地再认一次；
@@ -1832,7 +1831,7 @@ class Epic7Navigator:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
                                 f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
-                                "按一次返回退了一层、仍判为活动页之后，"
+                                "按一次返回后仍判为活动页，"
                                 "仍未识别到目标锚点）"
                             )
                         source_screen = screen_after
@@ -1840,8 +1839,7 @@ class Epic7Navigator:
                         swipes = getattr(self, "_scan_swipes_done", 0)
                         raise RuntimeError(
                             f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                            f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
-                            "扫描结束仍未识别到目标锚点。诊断图已存）"
+                            f"（页内扫描次数={swipes}，仍未识别到锚点）"
                         )
                 offset = self._click_offset(anchor)
                 click_point = (match.center[0] + offset[0], match.center[1] + offset[1])

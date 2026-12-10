@@ -609,3 +609,17 @@ def test_guided_directory_finds_vendor_filename_and_does_not_fallback(tmp_path, 
     with pytest.raises(EmulatorNotFound) as caught:
         find_adb(brand="bluestacks", directory=str(root))
     assert caught.value.code == "ENV-ADB-001"
+
+
+def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypatch):
+    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    root = tmp_path / "selected"
+    root.mkdir()
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    (sibling / "adb.exe").touch()
+    monkeypatch.setattr(mod, "_adb_version", lambda *_: pytest.fail("unrelated executable must not run"))
+    with pytest.raises(EmulatorNotFound):
+        find_adb(directory=str(root))

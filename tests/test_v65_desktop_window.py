@@ -1047,3 +1047,45 @@ def test_reminder_line_highlights_an_ended_countdown(desktop_window, monkeypatch
     assert "支线已到期" in window.reminder_label.toolTip()
     assert "月光无免费次数" in window.reminder_label.toolTip()
     assert "font-weight: 600" in window.reminder_label.styleSheet()
+
+
+def test_guided_adb_dialog_switches_modes_and_clears_old_values(desktop_window, tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
+
+    manual = AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555", 5038)
+    dialog = AdbConnectionDialog(desktop_window, manual)
+    try:
+        assert dialog.advanced_toggle.isChecked()
+        assert dialog.guided_panel.isHidden()
+        dialog.advanced_toggle.click()
+        assert dialog.advanced_panel.isHidden()
+        dialog.brand_combo.setCurrentIndex(dialog.brand_combo.findData("mumu"))
+        dialog.directory_edit.setText(str(tmp_path / "中文安装"))
+        dialog._save()
+        assert dialog.connection == AdbConnection.guided("mumu", str(tmp_path / "中文安装"))
+        dialog._automatic()
+        dialog._save()
+        assert dialog.connection == AdbConnection()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_connection_assistant_applies_settings_and_starts_one_preflight(desktop_window, monkeypatch, tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+    from auto_game_unified.desktop_qt import app as qt_app
+    from types import SimpleNamespace
+
+    window = desktop_window
+    window.controller.select_backend("emulator")
+    window.controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "通过"))
+    config = AdbConnection.guided("ldplayer", str(tmp_path))
+    monkeypatch.setattr(qt_app, "AdbConnectionDialog",
+                        lambda *_: SimpleNamespace(exec=lambda: 1, connection=config))
+    checked = []
+    monkeypatch.setattr(window, "_on_check_clicked", lambda: checked.append(window.controller.adb_connection))
+    window._on_adb_settings_clicked()
+    assert checked == [config]
+    assert window.controller.preflight_report is None

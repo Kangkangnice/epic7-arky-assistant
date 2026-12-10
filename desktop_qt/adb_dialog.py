@@ -44,7 +44,7 @@ class AdbConnectionDialog(QDialog):
         folder_row.addWidget(self.directory_edit, 1)
         folder_row.addWidget(folder_browse)
         guided.addLayout(folder_row)
-        guide = CaptionLabel("品牌与目录用于查找连接工具，不指定游戏实例。检测会再次确认游戏及画面。", self.guided_panel)
+        guide = CaptionLabel("安装目录可通过模拟器快捷方式的「打开文件所在的位置」查找。品牌与目录仅用于发现连接工具，检测仍会确认唯一游戏实例及画面。", self.guided_panel)
         guide.setWordWrap(True)
         guided.addWidget(guide)
         layout.addWidget(self.guided_panel)

@@ -1,0 +1,59 @@
+---
+route: 日志治理
+status: in-progress
+owner: cloud-agent
+started: 2026-12-10
+next_step: 继续审计日志消费者和剩余生产模块，核对同行故障案例，形成正式实施方案
+---
+
+# 日志治理专项交接
+
+## 当前状态
+
+固定审计基线 1502c5bb1ead1d96144c121444e79fc4076197eb，创建独立分支。盘点150个生产 Python 文件，不代表逐条审计完成。尚未修改生产代码或运行测试。
+
+## 同行调研
+
+- MAA：[任务回调协议](https://docs.maa.plus/zh-cn/protocol/callback-schema.html)，任务链、子任务、识别目标、重试上下文。
+- ALAS：[源码](https://github.com/LmeSzinc/AzurLaneAutoScript/tree/1be8b436e4039c5df2de6aef66df2f9142bf0f66)，module/logger.py、module/device/control.py、module/device/screenshot.py：毫秒时间戳、异常堆栈、操作参数、拒绝原因、实际尺寸和抓帧结果。
+- 三月七助手：[源码](https://github.com/moesnow/March7thAssistant/tree/10680a2736bc3949275f719b022a173df561a631)，utils/logger/logger.py、utils/crash_log.py、module/screen/screen.py：日志分级、崩溃记录、匹配得分、点按回执和页面验收。
+- BetterGI：[源码](https://github.com/babalae/better-genshin-impact/tree/1ec7f389a8f0a2612e6eb95a63dbc33cd8c25f20)，GameTask/AutoDomain/AutoDomainTask.cs、GameTask/TaskProgress/TaskProgress.cs、GameTask/LogParse/ExecutionRecord.cs、GameTask/LogParse/LogParse.cs（BetterGenshinImpact/ 下）：业务步骤、识别文字、独立执行记录、文本解析兼容性。
+
+同行也有推测性文案和文本耦合，不照搬。真实故障 Issue 和维护者回复尚未系统调研。
+
+## 已核实问题与候选
+
+| 编号 | 基线位置 | 证据及方向 |
+|---|---|---|
+| L01 | core/runtime.py:245-302 | 操作日志先于底层调用；区分发起与结果 |
+| L02 | core/runtime.py:315-323 | 通用停止信号被写成按 P |
+| L03 | games/epic7/unknown_screen.py:181-193 | 未检测到明显变化被写成画面静止 |
+| L04 | core/runtime.py:325-335 | 秒级时间戳；毫秒精度候选，先核对消费者 |
+| L05 | core/runtime.py:328-335 | 日志 I/O 异常传播风险候选，需核对上层 |
+| L06 | games/epic7/navigation.py:1799-1847 | 锚点未命中被推测为入口不存在或改版迁移 |
+| L07 | games/epic7/arena.py:2599,2643,2830 | 收尾文案含猜测，快速战斗落点被推测为点击未生效或取消 |
+| L08 | games/epic7/community.py:684-685,1152-1154,1895-1911 | 颜色识别未命中推测按钮状态，网络提示推测断网或维护，入口未命中推测搬迁 |
+| L09 | games/epic7/story_star.py:777-783 | 尝试达到上限推测配置不满足通关条件 |
+| L10 | games/epic7/knights_donation.py:1086-1097 | 未见出口证据与未生效表述不一致 |
+| L11 | games/epic7/world_boss.py:1310-1330 | 未见战斗画面或动作回执被扩大为未开启/未生效；需核对业务契约 |
+| L12 | core/runtime.py:219-234; games/epic7/global_popups.py:2291-2306; games/epic7/daily_tasks.py:155-178 | 弹窗处理计数被写成断网并覆盖结果卡首要原因；现有测试固化错误归因 |
+| L13 | desktop/report.py:87-91; docs/INCIDENT_TRIAGE.md | 低匹配分数被直接归因为页面不符或模板失效，判错归因为排他性不足 |
+| L14 | tools/triage_report.py:221-227,261-266 | 缺失数值被显示为低于阈值，缺失 observed 被显示为 miss |
+| L15 | core/pc_window.py:542-565 | 无效帧且距输入较近被命名为等待画面就绪；保留现有重试 |
+| L16 | desktop/preflight.py:56-85; desktop/run_progress.py:42-56 | 固定文案及错误码消费契约，改动前核对兼容性 |
+
+## 暂定原则与边界
+
+保留现有日志入口、轮转、诊断包、环境结构化事件和脱敏。优先记录业务阶段、实际观测、动作发起、可取得回执、规则及结束条件。推测仅可作为明确标识的独立排查建议，不进原始结论。不得增加取图/OCR，不改变重试、判页、任务流程及资源规则。不新增日志框架作为默认方案。保留已有消费契约或同步迁移并补回归。
+
+## 待完成
+
+- [ ] 核对剩余生产模块、异常出口、决策理由及所有消费者；建立逐调用点覆盖矩阵。
+- [ ] 研究同行真实故障案例，记录可核查链接和维护者依据。
+- [ ] 核实 L04/L05/L11/L16 影响；完成其他问题精确上下文与验收条件。
+- [ ] 综合正式方案、划分提交批次、定向测试及独立审阅。
+- [ ] 合并前移除交接单，将长期规则写入现行规范。
+
+## 下一个人第一步
+
+核对 main 与专项分支 SHA，读取 AGENTS.md、docs/STATUS.md、docs/README.md，再继续审计。不得将本交接单当作全量审计完成报告。

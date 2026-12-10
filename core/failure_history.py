@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
 from auto_game_unified.core.logging_service import log_parts
+from auto_game_unified.core.recognition_trace import RecognitionEvent
 
 if TYPE_CHECKING:
     import numpy as np
@@ -62,7 +63,8 @@ class FailureHistory:
             self._before_retry = None
 
     def save(self, directory: Path, error: str, log_path: Path | None = None, *,
-             stack: list[StackFrame] | None = None) -> None:
+             stack: list[StackFrame] | None = None,
+             recognition: list[RecognitionEvent] | None = None) -> None:
         import cv2
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
@@ -79,6 +81,7 @@ class FailureHistory:
                     "route": directory.name.removeprefix("epic7_"),
                     "error": error,
                     "exception_stack": stack or [],
+                    "recognition_trace": recognition or [],
                     "reason": self._detail or self.reason or "路线抛出异常",
                     "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
                     "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",

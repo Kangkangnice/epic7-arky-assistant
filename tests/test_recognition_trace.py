@@ -1,0 +1,32 @@
+from auto_game_unified.core.matcher import Match
+from auto_game_unified.core.recognition_trace import (
+    MAX_EVENTS, note_frame, recognition_scope, recognition_snapshot, record_match,
+)
+
+
+def test_trace_preserves_miss_and_method_and_scope():
+    frame = object()
+    with recognition_scope():
+        note_frame(frame)
+        record_match("entry", "raw", .82, (1, 2, 3, 4), Match((2, 3), .71), frame=frame)
+        record_match("entry", "smooth", .82, None, Match((2, 3), .93, .98), frame=frame)
+        record_match("missing", "raw", .82, None, None, frame=object())
+        events = recognition_snapshot()
+        assert [e["result"] for e in events] == ["below_threshold", "hit", "unavailable"]
+        assert events[0]["score"] == .71
+        assert events[1]["method"] == "smooth"
+        assert events[1]["scale"] == .98
+        assert events[0]["frame"] == 1
+        assert events[2]["frame"] is None
+        with recognition_scope():
+            assert recognition_snapshot() == []
+        assert recognition_snapshot() == events
+    assert recognition_snapshot() == []
+
+
+def test_trace_is_bounded():
+    frame = object()
+    with recognition_scope():
+        for _ in range(MAX_EVENTS + 10):
+            record_match("entry", "raw", .82, None, None, frame=frame)
+        assert len(recognition_snapshot()) == MAX_EVENTS

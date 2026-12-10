@@ -90,6 +90,7 @@ _INVESTIGATE = """# 诊断包阅读顺序
   - 分数低于阈值：该次匹配分数未达阈值；结合画面、搜索区、缩放与模板核查原因。
   - `observed=true` 仅表示该项判据命中；结合页面组合规则及其他证据核查判页。
 - `recent_output`：外层进程记录的最后若干行。
+- `recognition_trace`：故障前有限条实际匹配测量；frame 为运行内采集序号，未关联原始采集对象时为空；不是重新计算的失败帧分数。
 - `exception_stack`：实际异常的调用位置（最多32帧），没有堆栈证据时为空；不包含局部变量或源码文本。
 - `frames_compressed`：帧已转为 JPG，尺寸不变。
 
@@ -201,6 +202,7 @@ def export_failure_report(
         "failed_route": route,
         "first_error": _redact(incident.get("error", ""), home, account),
         "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
+        "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
         "window_reason": _redact(incident.get("reason", ""), home, account),
         "last_output": _redact(last_output, home, account),
         "recent_output": [

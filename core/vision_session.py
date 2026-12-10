@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+
+from auto_game_unified.core.recognition_trace import recognition_scope
 from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
@@ -631,7 +633,7 @@ def vision_execution(backend: str) -> Iterator[VisionTracker]:
     tracker = VisionTracker()
     token = _TRACKER_SCOPE.set(tracker)
     try:
-        with matcher.matching_backend(backend):
+        with matcher.matching_backend(backend), recognition_scope():
             yield tracker
     finally:
         _TRACKER_SCOPE.reset(token)

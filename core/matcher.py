@@ -12,6 +12,8 @@ from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 import cv2
 import numpy as np
 
+from auto_game_unified.core.recognition_trace import record_match
+
 
 # Compatibility default for standalone historical replay tools. Production uses
 # a scoped backend; an inner route cannot overwrite the outer daily run or a
@@ -431,6 +433,7 @@ def _legacy_best_match_with_fallback(
         mode=mode,
     )
     # 过了阈就收工：热路径（绝大多数帧）仍然只有一次匹配，兜底不付钱。
+    record_match(name, mode, threshold, region, best, frame=screen)
     if best is not None and best.score >= threshold:
         return best
 
@@ -463,6 +466,7 @@ def _legacy_best_match_with_fallback(
                 mode=retry_mode,
                 template_scale=scale,
             )
+            record_match(name, retry_mode, threshold, region, candidate, frame=screen)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -529,6 +533,7 @@ def locate_with_fallback(
                 mode=MATCH_MODE_SMOOTH,
                 template_scale=scale,
             )
+            record_match(name, MATCH_MODE_SMOOTH, threshold, region, candidate, frame=screen)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -1125,11 +1130,12 @@ def find_template(
         reference_size=reference_size,
         mode=mode,
     )
+    caller = sys._getframe(1)
+    name = (f"direct:{caller.f_globals.get('__name__', '')}:"
+            f"{caller.f_code.co_name}:{caller.f_lineno}")
+    record_match(name, mode, threshold, region, best, frame=screen)
     observer = _DIRECT_MATCH_OBSERVER.get()
     if observer is not None:
-        caller = sys._getframe(1)
-        name = (f"direct:{caller.f_globals.get('__name__', '')}:"
-                f"{caller.f_code.co_name}:{caller.f_lineno}")
         _notify_match_observer(observer, name, screen, template, threshold, region,
                                reference_size, mode, best)
     if best is None or not math.isfinite(best.score) or best.score < threshold:

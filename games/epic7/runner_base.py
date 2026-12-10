@@ -635,6 +635,7 @@ class ModeRunnerBase:
         last_action_name: Optional[str] = None
         last_action_clicked_at: Optional[float] = None
         last_transition_action: Any = None
+        transition_source_left = False
         retry_wait_logged = False
         action_attempts = 0
         black_started: Optional[float] = None
@@ -855,10 +856,13 @@ class ModeRunnerBase:
                 recent_actions.clear()
             elif last_transition_action is not None:
                 source_page = getattr(last_transition_action, "source_page", "")
+                if source_page and confirmed_page and confirmed_page != source_page:
+                    transition_source_left = True
                 # 旧契约只用于验收及计次；补点必须由当前帧重新授权，
                 # 并使用当前动作的坐标。仅来源页仍在不足以证明按钮可点。
                 if not (
-                    action is not None
+                    not transition_source_left
+                    and action is not None
                     and action.name == last_transition_action.name
                     and source_page
                     and confirmed_page == source_page
@@ -1050,6 +1054,8 @@ class ModeRunnerBase:
                     )
                 self._perform_action(action)
                 self._after_action_click(action)
+                if last_transition_action is None:
+                    transition_source_left = False
                 last_transition_action = action if target_pages else None
                 last_action_clicked_at = self.now()
                 state_started = last_action_clicked_at

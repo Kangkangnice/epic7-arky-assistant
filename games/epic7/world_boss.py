@@ -1186,6 +1186,7 @@ class WorldBossRunner(ModeRunnerBase):
                 # 跳过只是加速，四次尝试后仍可等待自然结算，最长再等 120 秒。
                 allowed_action_retry_seconds=5,
                 allowed_action_failure_seconds=120,
+                auto_action_failure_seconds=90,
             ),
             now=self.now,
             sleep=sleep,

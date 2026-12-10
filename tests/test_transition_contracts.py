@@ -155,6 +155,43 @@ class CurrentDecisionRetryTests(unittest.TestCase):
         )
 
 
+class SourceDepartureRetryTests(unittest.TestCase):
+    def _clicks_after_observations(self, intermediate_page):
+        action = FakeAction("open", source_page="source", target_pages=("target",))
+        machine = FakeMachine(action)
+        runtime = FakeRuntime()
+        runner = _DefaultRunner(machine, runtime, sleep=lambda _: None)
+        runner._ACTION_RETRY_SECONDS = 0
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+        observations = iter([
+            ("source", action),
+            (intermediate_page, None),
+            ("source", action),
+        ])
+
+        def decide(*_):
+            try:
+                page, current = next(observations)
+            except StopIteration:
+                raise _LoopStop from None
+            machine._confirmed_page = page
+            return current
+
+        with patch.object(runner, "_stable_next_action", side_effect=decide):
+            with self.assertRaises(_LoopStop):
+                runner.run()
+        return runtime.clicks
+
+    def test_confirmed_source_departure_blocks_replay_even_if_source_reappears(self):
+        self.assertEqual([((10, 10), "open")], self._clicks_after_observations("other"))
+
+    def test_unknown_frame_alone_does_not_prove_source_departure(self):
+        self.assertEqual(
+            [((10, 10), "open"), ((10, 10), "open")],
+            self._clicks_after_observations(""),
+        )
+
+
 class OrdinaryTransitionRetryTests(unittest.TestCase):
     def test_late_target_is_accepted_after_four_clicks(self):
         first = FakeAction("open", source_page="source", target_pages=("target",))

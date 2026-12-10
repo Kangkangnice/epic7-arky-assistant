@@ -79,6 +79,8 @@ class BattleConfig:
     # 一下，把可能已经拨开的自动战斗又拨回手动。15 秒覆盖全部成功样本。
     # 超过窗口仍只见 MANUAL 才按「来源仍在、目标未到」的契约重试。
     auto_confirm_wait_seconds: float = 15.0
+    # 四次自动开关输入耗尽后只停止追加输入；不复用战斗内跳过的失败时限。
+    auto_action_failure_seconds: float = 15.0
 
 
 BattleObserver = Callable[[np.ndarray, np.ndarray | None], BattleObservation]
@@ -486,7 +488,7 @@ class BattleSupervisor:
                             auto_clicks >= 4
                             and since_auto_click is not None
                             and since_auto_click
-                            >= self.config.allowed_action_failure_seconds
+                            >= self.config.auto_action_failure_seconds
                         ):
                             # 4 次拨不动：与「自动战斗反复被关闭」同一口径 —— 停手、
                             # 不再拨，继续监督本场战斗，由无进展 / 绝对超时看门狗兜底。

@@ -381,6 +381,36 @@ class SideStoryBattleObservationTests(unittest.TestCase):
         )
 
 
+class SideStoryBattleBudgetTests(unittest.TestCase):
+    """支线的开战阶段口径与主线一致。
+
+    支线入场与主线同形：剧情分多段播放、跳过逐段生效，段间与演出帧里既无
+    战斗 HUD 也无战前按钮。沿用默认配置时，整段剧情被「战斗进入未能确认」的
+    绝对上限截断，监督器在战斗开场的过渡帧上收手。两个参数缺一个都会退回旧
+    形态，这里把它们钉住。
+    """
+
+    @staticmethod
+    def _runner():
+        runtime = Runtime(
+            lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+            lambda point: None,
+            emit=lambda line: None,
+        )
+        return SideStoryRunner(
+            SideStoryStateMachine(templates()), runtime, sleep=lambda seconds: None
+        )
+
+    def test_the_story_motion_grace_is_enabled_like_main_story(self):
+        config = self._runner().battle_supervisor.config
+        # >0 才停用「战斗进入未能确认」的绝对上限；180 秒与主线一致。
+        self.assertEqual(180, config.unrecognized_motion_grace_seconds)
+
+    def test_the_supervisor_may_reissue_the_start_mission_input(self):
+        config = self._runner().battle_supervisor.config
+        self.assertEqual("start_mission", config.battle_start_action_name)
+
+
 class SideStoryClearRulerTests(unittest.TestCase):
     """战斗关 CLEAR 的**尺子本身** —— 2026-10-15 第三次实跑修的就是它。
 

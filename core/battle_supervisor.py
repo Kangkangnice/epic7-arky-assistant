@@ -55,7 +55,7 @@ class BattleConfig:
     black_seconds: float = 45
     allowed_action_retry_seconds: float = 3
     allowed_action_failure_seconds: float = 15
-    # 由监督器代点的开战动作名（狗粮 ``start_battle``、主线 ``start_mission``）。
+    # 由监督器代点的开战动作名（狗粮 ``start_battle``、主线与支线 ``start_mission``）。
     # None = 这条路线的 allowed_action 里没有开战输入。只比较**实际点击的动作名**：
     # 快速页的 ``switch-to-normal-battle`` 虽由监督器点，却不是开战；按路线级布尔
     # 一刀切可能把切换后的残留确认框误当成开战授权。

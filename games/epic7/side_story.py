@@ -2221,7 +2221,19 @@ class SideStoryRunner(StoryRunner):
             self.battle_supervisor = BattleSupervisor(
                 runtime,
                 self.recovery_gate,
-                BattleConfig(mode="side_story", mode_label="支线故事"),
+                BattleConfig(
+                    mode="side_story",
+                    mode_label="支线故事",
+                    # 支线入场与主线同形：剧情分多段播放、跳过逐段生效，段间与
+                    # 演出帧里既无战斗 HUD 也无战前按钮。启用后：认不出但画面
+                    # 在动就继续等，连续 180 秒一直在动仍认不出才报
+                    # scene_unrecognized；同时停用「战斗进入未能确认」的绝对
+                    # 上限，避免长剧情把开战窗口吃光。
+                    unrecognized_motion_grace_seconds=180,
+                    # 与主线同口径：监督器代点 ``start_mission`` 的那一刻才开
+                    # 「已承诺开战」窗口，供全局守卫点掉开战确认。
+                    battle_start_action_name="start_mission",
+                ),
                 now=self.now,
                 sleep=sleep,
             )

@@ -1264,10 +1264,7 @@ class CommunityStateMachine:
             # 状态超时（`_TIMEOUT_SECONDS` 里给得比最长等待更宽）才是这条等待的上限。
             self.last_reason = "订单确认页按钮已是禁用态，等兑换结果（实测 3~40 秒）"
             return None
-        self._confirm_clicked = True
-        # 事务在途：从这里开始到 ``redeem_done`` 之间，**不再发任何输入**。
-        self.redeem_pending = True
-        self.redeem_pending_card = self.redeem_card
+        # 这里只产生候选动作；在执行器实际开始发送时登记在途事务。
         return CommunityAction(
             "confirm_redeem",
             point,
@@ -2667,9 +2664,13 @@ class CommunityRunner(ModeRunnerBase):
                 self._stop_on_receipt_unclear(
                     self.runtime.last_frame(), self.now() - self._receipt_started
                 )
-            card = self.machine.redeem_pending_card
+            card = self.machine.redeem_card
             if card is None or card not in self.machine.progress.redeemed:
                 raise UnrecognizedCommunityScreen("订单确认页的商品来源未核实，停止兑换")
+            # 仅实际进入输入发送路径才登记；发送异常也须按回执未明处理。
+            self.machine._confirm_clicked = True
+            self.machine.redeem_pending = True
+            self.machine.redeem_pending_card = card
             self._receipt_started = self.now()
         if getattr(action, "press_back", False):
             if action.name == "back_from_redeem_failed":

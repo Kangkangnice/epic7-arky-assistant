@@ -317,7 +317,7 @@ class Runtime:
         raise ManualStop(message)
 
     def log(self, message: str) -> None:
-        timestamp = datetime.now().isoformat(sep=" ", timespec="milliseconds")
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         line = f"{timestamp} {message}"
         self._emit(line)
         if self.log_path is not None:

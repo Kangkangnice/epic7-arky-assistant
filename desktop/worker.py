@@ -358,7 +358,7 @@ class WorkerController:
             self._cleanup_temporary()
 
     def _write_evidence(self, message: str) -> None:
-        timestamp = datetime.now().isoformat(sep=" ", timespec="milliseconds")
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         line = f"{timestamp} {message}\n"
         with self._evidence_lock:
             try:

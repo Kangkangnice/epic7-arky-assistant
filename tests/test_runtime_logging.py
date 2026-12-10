@@ -23,7 +23,7 @@ class RuntimeLoggingTests(unittest.TestCase):
 
             self.assertIn("state=team action=battle-start", log_path.read_text(encoding="utf-8"))
             self.assertTrue(any("state=team action=battle-start" in message for message in messages))
-            self.assertRegex(messages[0], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} ")
+            self.assertRegex(messages[0], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ")
 
     def test_log_file_error_is_reported_once_and_recovers(self):
         with TemporaryDirectory() as directory:

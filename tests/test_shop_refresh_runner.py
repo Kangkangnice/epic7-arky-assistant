@@ -34,11 +34,11 @@ def _fixture(name: str) -> np.ndarray:
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-def _row(kind: ShopItemKind, row_key: str = "row-a") -> ShopRowObservation:
+def _row(kind: ShopItemKind, row_key: str = "row-a", y: int = 300) -> ShopRowObservation:
     return ShopRowObservation(
         kind=kind,
-        item_center=(850, 300),
-        buy_point=(1770, 300),
+        item_center=(850, y),
+        buy_point=(1770, y),
         item_score=0.92,
         alternate_score=0.20,
         row_key=row_key,
@@ -200,8 +200,13 @@ def test_open_purchase_retry_requires_original_row_to_remain():
     machine.begin_purchase(original)
 
     assert machine.can_retry_open_purchase(original)
+    # 光效/动画会改写逐像素哈希，同一行必须仍认作同一行，否则补点预算会被永久锁死。
+    assert machine.can_retry_open_purchase(_row(ShopItemKind.COVENANT, "row-b"))
     assert not machine.can_retry_open_purchase(
-        _row(ShopItemKind.COVENANT, "row-b")
+        _row(ShopItemKind.COVENANT, "row-b", y=734)
+    )
+    assert not machine.can_retry_open_purchase(
+        _row(ShopItemKind.MYSTIC, "row-b")
     )
 
 
@@ -468,7 +473,10 @@ def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
     assert runner._is_known_sold(sold_row)
 
 
-@pytest.mark.parametrize("scenario,expected_attempts", [("stalled", 4), ("exited", 1), ("wrong_item", 1)])
+@pytest.mark.parametrize(
+    "scenario,expected_attempts",
+    [("stalled", 4), ("exited", 1), ("wrong_item", 1), ("recovered", 4)],
+)
 def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, expected_attempts):
     row = _row(ShopItemKind.MYSTIC)
     source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
@@ -481,12 +489,18 @@ def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, ex
     )
     clock = _Clock()
     clicks: list[tuple[tuple[int, int], str]] = []
+    frames = {
+        "stalled": [_frame(1)] * 42,
+        "exited": [_frame(1), _frame(1)] + [_frame(2)] + [_frame(1)] * 40,
+        # 弹窗打开正确、但确认阶段内容始终不是目标商品：一次确认都不许点。
+        "wrong_item": [_frame(1), _frame(1)] + [_frame(3)] * 40,
+        # 来源页仍在、控件有一帧认不出，之后恢复：预算不得被永久锁死。
+        "recovered": [_frame(1), _frame(1), _frame(3)] + [_frame(1)] * 40,
+    }[scenario]
     runner = ShopRefreshRunner(
         ShopRefreshStateMachine(1),
         _runtime(
-            [_frame(1), _frame(1)]
-            + ([_frame(2)] if scenario == "exited" else [_frame(3)] if scenario == "wrong_item" else [])
-            + [_frame(1)] * 40,
+            frames,
             clock=clock,
             clicks=clicks,
             swipes=[],

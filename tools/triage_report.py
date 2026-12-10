@@ -75,6 +75,18 @@ def _render_environment(archive: ZipFile) -> str:
     metadata = _read_object(archive, "metadata.json")
     lines = ["环境诊断包", f"导出时版本 {_clip(metadata.get('product_version'), 80)}",
              "导出身份不代替故障发生时身份。"]
+    evidence_status = metadata.get("environment_evidence")
+    if isinstance(evidence_status, dict):
+        labels = {"absent": "不存在", "oversize": "超过大小上限",
+                  "invalid": "结构无效", "unreadable": "读取失败"}
+        for backend in ("emulator", "pc"):
+            for kind in ("failure", "latest"):
+                name = f"environment/environment-{backend}-{kind}.json"
+                state = evidence_status.get(name)
+                if isinstance(state, str) and state in labels and state != "absent":
+                    lines.append(f"证据缺口：{name} · {labels[state]}")
+                elif state == "available" and name not in names:
+                    lines.append(f"证据缺口：{name} · 清单标记存在但包内缺失")
     seen: set[str] = set()
     for backend in ("emulator", "pc"):
         for kind in ("failure", "latest"):
@@ -107,6 +119,8 @@ def _render_environment(archive: ZipFile) -> str:
                         "executable", "command", "returncode", "exception_type", "client",
                         "process", "title", "identity_admitted", "count", "width", "height",
                         "window_class", "minimized", "maximized", "device", "candidate",
+                        "available", "expected", "matches", "server_port", "duration_ms",
+                        "numeric_pid_count", "reason", "version", "confirmed", "fallback_count",
                     ) if key in event}
                     lines.append("  " + _clip(json.dumps(fields, ensure_ascii=False), 500))
             if report.get("omitted_events"):

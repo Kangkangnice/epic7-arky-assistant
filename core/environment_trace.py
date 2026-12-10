@@ -36,6 +36,9 @@ class EnvironmentTrace:
     def event(self, name: str, **fields: object) -> None:
         if len(self.events) >= 200:
             self.omitted_events += 1
+            # Stage/status checkpoints still update the bounded snapshot.
+            if self.checkpoint is not None:
+                self.checkpoint(name)
             return
         self.events.append({
             **fields, "event": name, "stage": self.stage,

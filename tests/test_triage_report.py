@@ -123,3 +123,18 @@ def test_oversize_environment_metadata_is_rejected(tmp_path, capsys):
         archive.writestr("metadata.json", "x" * (256 * 1024 + 1))
     assert main([str(path)]) == 2
     assert "条目过大" in capsys.readouterr().out
+
+
+def test_environment_manifest_explains_missing_evidence(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", json.dumps({
+            "environment_evidence": {
+                "environment/environment-pc-latest.json": "invalid",
+                "environment/environment-emulator-latest.json": "available",
+            },
+        }))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "结构无效" in output
+    assert "清单标记存在但包内缺失" in output

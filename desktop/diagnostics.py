@@ -51,7 +51,10 @@ def _trace_path(root: Path, backend: str, failed: bool = False) -> Path:
 
 
 def _save_trace(path: Path, trace: EnvironmentTrace, build: dict) -> None:
-    payload = {**trace.snapshot(), "build_identity": build}
+    _write_trace_payload(path, {**trace.snapshot(), "build_identity": build})
+
+
+def _write_trace_payload(path: Path, payload: dict) -> None:
     temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +66,29 @@ def _save_trace(path: Path, trace: EnvironmentTrace, build: dict) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def _read_trace(path: Path) -> tuple[dict | None, str]:
+    """Read a bounded snapshot and distinguish absent from unusable evidence."""
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_TRACE_LIMIT + 1)
+        if len(raw) > _TRACE_LIMIT:
+            return None, "oversize"
+        payload = json.loads(raw)
+        if (not isinstance(payload, dict) or payload.get("schema_version") != 1
+                or not isinstance(payload.get("detection_id"), str)
+                or not payload["detection_id"]
+                or payload.get("status") not in ("incomplete", "passed", "blocked", "exception")
+                or not isinstance(payload.get("events"), list)):
+            return None, "invalid"
+        return payload, "available"
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    except (ValueError, RecursionError, TypeError):
+        return None, "invalid"
 
 
 def recorded_preflight(root: Path, backend: str, purpose: str,
@@ -78,6 +104,18 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
         except OSError as error:
             try:
                 append_preflight_log(root, backend, f"检测证据写入失败：{type(error).__name__}")
+            except OSError:
+                pass
+
+    # A process may have exited before its finally block. Preserve the last
+    # observed incomplete attempt before replacing the latest snapshot.
+    previous, _ = _read_trace(latest)
+    if previous is not None and previous.get("status") == "incomplete":
+        try:
+            _write_trace_payload(_trace_path(root, backend, failed=True), previous)
+        except OSError as error:
+            try:
+                append_preflight_log(root, backend, f"中断检测证据保存失败：{type(error).__name__}")
             except OSError:
                 pass
 
@@ -166,25 +204,27 @@ def export_diagnostics(
     }
 
     with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
+        evidence_status: dict[str, str] = {}
+        for backend in ("emulator", "pc"):
+            for failed in (False, True):
+                path = _trace_path(root, backend, failed)
+                parsed, state = _read_trace(path)
+                name = f"environment/{path.name}"
+                if parsed is not None:
+                    try:
+                        text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
+                        if len(text.encode("utf-8")) > _TRACE_LIMIT:
+                            state = "oversize"
+                        else:
+                            archive.writestr(name, text)
+                    except (ValueError, RecursionError, TypeError):
+                        state = "invalid"
+                evidence_status[name] = state
+        metadata["environment_evidence"] = evidence_status
         archive.writestr(
             "metadata.json",
             json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
         )
-        for backend in ("emulator", "pc"):
-            for failed in (False, True):
-                path = _trace_path(root, backend, failed)
-                try:
-                    with path.open("rb") as stream:
-                        raw = stream.read(_TRACE_LIMIT + 1)
-                    if len(raw) > _TRACE_LIMIT:
-                        continue
-                    parsed = json.loads(raw)
-                    if not isinstance(parsed, dict):
-                        continue
-                    text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
-                    archive.writestr(f"environment/{path.name}", text)
-                except (OSError, ValueError, UnicodeError):
-                    continue
         logs = root / "runtime_logs"
         log_paths = [logs / PREFLIGHT_LOG_NAME, logs / f"{PREFLIGHT_LOG_NAME}.1"]
         if mode is not None:

@@ -177,3 +177,60 @@ def test_environment_summary_only_uses_matching_detection(tmp_path):
     assert "ENV-PC-002" in summary
     assert report.detection_id in summary
     assert environment_summary(tmp_path, "pc", "older") == ""
+
+
+def test_next_detection_preserves_interrupted_snapshot(tmp_path):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace
+    from auto_game_unified.desktop import diagnostics
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    trace = EnvironmentTrace("pc", "manual")
+    trace.stage = "capture"
+    trace.event("capture_started")
+    diagnostics._save_trace(diagnostics._trace_path(tmp_path, "pc"), trace, {"source_commit": "old"})
+    report = diagnostics.recorded_preflight(tmp_path, "pc", "manual",
+                                           lambda: PreflightReport(PreflightStatus.PASS, "ok"))
+    assert report.can_start
+    previous, state = diagnostics._read_trace(diagnostics._trace_path(tmp_path, "pc", True))
+    assert state == "available"
+    assert previous["status"] == "incomplete"
+    assert previous["detection_id"] == trace.detection_id
+    assert previous["build_identity"]["source_commit"] == "old"
+
+
+def test_export_explains_invalid_oversize_and_absent_evidence(tmp_path):
+    from auto_game_unified.desktop import diagnostics
+
+    invalid = diagnostics._trace_path(tmp_path, "pc")
+    invalid.parent.mkdir(parents=True)
+    invalid.write_text("{broken", encoding="utf-8")
+    oversized = diagnostics._trace_path(tmp_path, "emulator")
+    oversized.write_bytes(b"x" * (diagnostics._TRACE_LIMIT + 1))
+    archive_path = export_diagnostics(None, root=tmp_path, output_dir=tmp_path / "exports")
+    with ZipFile(archive_path) as archive:
+        meta = json.loads(archive.read("metadata.json"))
+        assert meta["environment_evidence"] == {
+            "environment/environment-emulator-latest.json": "oversize",
+            "environment/environment-emulator-failure.json": "absent",
+            "environment/environment-pc-latest.json": "invalid",
+            "environment/environment-pc-failure.json": "absent",
+        }
+        assert archive.namelist() == ["metadata.json"]
+
+
+def test_trace_checkpoint_still_updates_after_event_limit(tmp_path):
+    from auto_game_unified.core.environment_trace import note, stage
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        for _ in range(201):
+            note("sample")
+        stage("capture")
+        partial = json.loads((tmp_path / "runtime_logs" / "environment-pc-latest.json").read_text(encoding="utf-8"))
+        assert partial["last_stage"] == "capture"
+        assert len(partial["events"]) == 200
+        assert partial["omitted_events"] == 2
+        return PreflightReport(PreflightStatus.PASS, "ok")
+
+    assert recorded_preflight(tmp_path, "pc", "manual", probe).can_start

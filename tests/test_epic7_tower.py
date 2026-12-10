@@ -1316,6 +1316,22 @@ class StaminaShortageTests(unittest.TestCase):
 
 
 
+    def test_stamina_confirm_source_requires_selected_material_and_current_popup(self):
+        machine = self.pc_machine()
+        screen = self.pc_frame("stamina_shortage_pc_20261104")
+        machine._stamina_material_clicked = True
+        action = machine.next_action(screen)
+        self.assertIsNotNone(action)
+        assert action is not None
+        self.assertEqual("stamina-confirm", action.name)
+        self.assertTrue(machine.action_source_visible(screen, action))
+        self.assertIn(action.name, TowerRunner._ORDINARY_TRANSITION_ACTIONS)
+        self.assertEqual(0, machine.stamina_budget.used)
+        machine._stamina_material_clicked = False
+        self.assertFalse(machine.action_source_visible(screen, action))
+        machine._stamina_material_clicked = True
+        self.assertFalse(machine.action_source_visible(recorded_screen("team"), action))
+
     def test_shortage_requires_all_three_stamina_atoms(self):
         """证伪：三颗缺一就不认 —— 不许拿「弹窗标题像」当判据。"""
         machine = self.pc_machine()

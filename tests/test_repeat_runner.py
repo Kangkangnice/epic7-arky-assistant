@@ -153,6 +153,20 @@ class RepeatRunnerTests(unittest.TestCase):
         self.assertEqual(1, sum("动作=replay 坐标=" in line for line in logs))
         self.assertEqual(2, supervisor.run.call_count)
 
+    def test_persistent_replay_does_not_finish_second_cycle_early(self):
+        clicks = []
+        logs = []
+        supervisor = MagicMock()
+        supervisor.run.return_value = BattleOutcome.RESULT_REACHED
+        runner = self.runner_for(
+            ["team", "clear", "results", "replay", "replay",
+             "team", "clear", "results", "replay"],
+            clicks=clicks, supervisor=supervisor, logs=logs,
+        )
+        self.assertEqual(2, runner.run(max_cycles=2))
+        self.assertEqual(2, supervisor.run.call_count)
+        self.assertEqual(1, sum("动作=replay 坐标=" in line for line in logs))
+
     def test_stamina_exhaustion_is_a_normal_resource_stop(self):
         machine = MagicMock()
         machine.state = RepeatState.TEAM

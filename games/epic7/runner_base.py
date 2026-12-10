@@ -24,7 +24,11 @@ from auto_game_unified.core.runtime import (
     Runtime,
     ShopScanUnconfirmed,
 )
-from auto_game_unified.core.supervisor import ConclusionGate, StableObservation
+from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
+    ConclusionGate,
+    StableObservation,
+)
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownScreenWake,
@@ -60,6 +64,8 @@ class ModeRunnerBase:
     _MODE_LABEL = ""  # 日志用模式名（如 "重复刷图"），子类必填
     _SHOP_PURCHASE_ACTIONS: frozenset[str] = frozenset()
     _ACTION_RETRY_SECONDS = 45
+    # 已逐动作审查的普通转场；其他动作保留路线现行等待契约。
+    _ORDINARY_TRANSITION_ACTIONS: frozenset[str] = frozenset()
     # 滚动等页内动作允许同名连续执行，由状态机判定完成，Runner 总动作数上限兜底。
     # 默认空集合。
     _REPEATABLE_ACTIONS: frozenset[str] = frozenset()
@@ -311,6 +317,8 @@ class ModeRunnerBase:
 
     def _action_retry_seconds(self, action_name: str) -> float:
         """返回同一动作再次尝试前的等待时间。"""
+        if action_name in self._ORDINARY_TRANSITION_ACTIONS:
+            return DEFAULT_ACTION_RETRY_SECONDS
         return self._ACTION_RETRY_SECONDS
 
     def _log_cycle_completed(self) -> None:
@@ -627,6 +635,7 @@ class ModeRunnerBase:
         last_action_name: Optional[str] = None
         last_action_clicked_at: Optional[float] = None
         last_transition_action: Any = None
+        transition_source_left = False
         retry_wait_logged = False
         action_attempts = 0
         black_started: Optional[float] = None
@@ -847,17 +856,22 @@ class ModeRunnerBase:
                 recent_actions.clear()
             elif last_transition_action is not None:
                 source_page = getattr(last_transition_action, "source_page", "")
-                # 来源页仍在 ⇒ 这一下没生效，按同名动作重发（最多 4 次）；
-                # 但**不吞掉状态机刚算出来的新决策**：它可能已经决定换页或收工。
-                action = (
-                    last_transition_action
-                    if source_page
+                if source_page and confirmed_page and confirmed_page != source_page:
+                    transition_source_left = True
+                # 旧契约只用于验收及计次；补点必须由当前帧重新授权，
+                # 并使用当前动作的坐标。仅来源页仍在不足以证明按钮可点。
+                if not (
+                    not transition_source_left
+                    and action is not None
+                    and action.name == last_transition_action.name
+                    and source_page
                     and confirmed_page == source_page
+                    and getattr(action, "source_page", "") == source_page
                     and self._in_page_evidence_matches(
                         last_transition_action, action
                     )
-                    else None
-                )
+                ):
+                    action = None
 
             if self._check_cycle_completed(cycles_before, max_cycles):
                 self._close_out()
@@ -929,6 +943,13 @@ class ModeRunnerBase:
                         else self._action_retry_seconds(action.name)
                     )
                     retry_seconds = self._action_retry_seconds(action.name)
+                    if (
+                        last_transition_action is not None
+                        and action.name in self._ORDINARY_TRANSITION_ACTIONS
+                        and action_attempts >= 4
+                    ):
+                        # 第四次输入后保留该状态原有验收窗口，不按补点冷却提前收场。
+                        retry_seconds = max(retry_seconds, self._timeout_for(self.machine.state))
                     if since_click < retry_seconds:
                         if not retry_wait_logged:
                             remaining = retry_seconds - since_click
@@ -1033,6 +1054,8 @@ class ModeRunnerBase:
                     )
                 self._perform_action(action)
                 self._after_action_click(action)
+                if last_transition_action is None:
+                    transition_source_left = False
                 last_transition_action = action if target_pages else None
                 last_action_clicked_at = self.now()
                 state_started = last_action_clicked_at

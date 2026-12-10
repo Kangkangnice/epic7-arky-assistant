@@ -34,6 +34,14 @@ def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
     assert valid_game_frame(frame) is expected
 
 
+def test_default_battle_budgets():
+    config = BattleConfig(mode="test")
+    assert config.entry_absolute_seconds == 120
+    assert config.absolute_seconds == 15 * 60
+    assert config.no_business_progress_seconds == 15 * 60
+    assert config.auto_confirm_wait_seconds == 15
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.value = 0.0
@@ -271,7 +279,8 @@ def test_four_failed_auto_clicks_stop_clicking_but_keep_supervising():
         [manual] * 8 + [auto, auto, result, result],
         config_overrides={
             "allowed_action_retry_seconds": 1,
-            "allowed_action_failure_seconds": 2,
+            "auto_action_failure_seconds": 2,
+            "allowed_action_failure_seconds": 120,
             "auto_confirm_wait_seconds": 1,
         },
     )
@@ -290,7 +299,8 @@ def test_persisted_manual_state_is_still_bounded_by_the_watchdog():
         [manual] * 40,
         config_overrides={
             "allowed_action_retry_seconds": 1,
-            "allowed_action_failure_seconds": 2,
+            "auto_action_failure_seconds": 2,
+            "allowed_action_failure_seconds": 120,
             "auto_confirm_wait_seconds": 1,
             "no_business_progress_seconds": 30,
         },

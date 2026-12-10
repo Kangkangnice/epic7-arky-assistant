@@ -144,6 +144,7 @@ class RepeatStateMachine:
         self.templates = templates
         self.state = initial_state
         self.completed_cycles = 0
+        self._replay_counted = False
         self.stamina_replenished = 0
         # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
         self.stamina_budget = StaminaBudget()
@@ -287,7 +288,9 @@ class RepeatStateMachine:
         # 重开和结算页可能残留战斗 HUD，必须优先于局内判定。
         replay = self._locate(screen, "replay")
         if replay is not None:
-            self.completed_cycles += 1
+            if not self._replay_counted:
+                self.completed_cycles += 1
+                self._replay_counted = True
             self.state = RepeatState.TEAM
             # 复用支线那张模板时，命中中心会落在按钮右边缘（1830 / 边界 1835）。
             # 统一点搜索区中心：两种版式都落在按钮正中，不吃边界运气。
@@ -342,6 +345,7 @@ class RepeatStateMachine:
 
         # 已经在局内：不发动作，由基类交给战斗监督。
         if battle_scene_visible(screen):
+            self._replay_counted = False
             self.state = RepeatState.BATTLE
             return None
 
@@ -352,6 +356,8 @@ class RepeatStateMachine:
             self.state,
             self.completed_cycles,
             self.stamina_replenished,
+            self.stamina_budget.used,
+            self._replay_counted,
             self._stamina_material_clicked,
         )
         try:
@@ -362,6 +368,8 @@ class RepeatStateMachine:
                 self.state,
                 self.completed_cycles,
                 self.stamina_replenished,
+                self.stamina_budget.used,
+                self._replay_counted,
                 self._stamina_material_clicked,
             ) = snapshot
 
@@ -439,6 +447,7 @@ class RepeatRunner(ModeRunnerBase):
             return
         if outcome is not BattleOutcome.RESULT_REACHED:
             raise RuntimeError(f"重复刷图战斗出现意外结果：{outcome.value}")
+        self.machine._replay_counted = False
         self.machine.state = RepeatState.RESULTS
 
     def _on_action_exhausted(self, action: RepeatAction, screen) -> bool:

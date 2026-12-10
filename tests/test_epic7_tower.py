@@ -17,7 +17,7 @@ import numpy as np
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState, valid_game_frame
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
-from auto_game_unified.core.matcher import find_best_template, load_template
+from auto_game_unified.core.matcher import find_best_template, load_template, matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
@@ -1315,6 +1315,26 @@ class StaminaShortageTests(unittest.TestCase):
 
 
 
+
+    def test_stamina_confirm_source_requires_selected_material_and_current_popup(self):
+        # 使用共享体力三件套已有的正样本；PC 月塔历史帧的适配另行实机核验。
+        path = ROOT / "tests" / "fixtures" / "epic7_story" / "stamina_popup_live_20260809.png"
+        screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+        machine = TowerStateMachine(build_tower_templates(TEMPLATES_DIR), initial_state=TowerState.TEAM)
+        with matching_backend("emulator"):
+            self.assertTrue(machine._stamina_shortage(screen))
+            machine._stamina_material_clicked = True
+            action = machine.next_action(screen)
+            self.assertIsNotNone(action)
+            assert action is not None
+            self.assertEqual("stamina-confirm", action.name)
+            self.assertTrue(machine.action_source_visible(screen, action))
+            self.assertIn(action.name, TowerRunner._ORDINARY_TRANSITION_ACTIONS)
+            self.assertEqual(0, machine.stamina_budget.used)
+            machine._stamina_material_clicked = False
+            self.assertFalse(machine.action_source_visible(screen, action))
+            machine._stamina_material_clicked = True
+            self.assertFalse(machine.action_source_visible(recorded_screen("team"), action))
 
     def test_shortage_requires_all_three_stamina_atoms(self):
         """证伪：三颗缺一就不认 —— 不许拿「弹窗标题像」当判据。"""

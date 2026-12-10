@@ -1380,6 +1380,7 @@ class StoryStateMachine:
             self.battle_controls,
             self.completed_cycles,
             self.stamina_replenished,
+            self.stamina_budget.used,
             self._stamina_material_clicked,
             self._stamina_purchase_pending,
             self._confirmed_page,
@@ -1404,6 +1405,7 @@ class StoryStateMachine:
                 self.battle_controls,
                 self.completed_cycles,
                 self.stamina_replenished,
+                self.stamina_budget.used,
                 self._stamina_material_clicked,
                 self._stamina_purchase_pending,
                 self._confirmed_page,
@@ -1501,6 +1503,7 @@ class StoryRunner(ModeRunnerBase):
     """主线短轮询、失败即停 Runner（主循环协议见 ModeRunnerBase）。"""
 
     _MODE_LABEL = "主线"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"prepare_battle", "select_team"})
     _TIMEOUT_SECONDS = {
         StoryState.STAGE: 45,
         StoryState.TEAM: 45,
@@ -1601,11 +1604,7 @@ class StoryRunner(ModeRunnerBase):
         self.runtime.click(action.point, action.name)
 
     def _action_retry_seconds(self, action_name: str) -> float:
-        """配队是一串「点一下、看一帧」的短动作，不能按 45 秒重试。
-
-        45 秒是给「换页动作没反应」留的观察窗；配队动作不换页，按 45 秒重试
-        会让补一个人卡半分钟。1.5 秒足够让画面刷出紫加号/列表位移。
-        """
+        """配队页内动作采用 1.5 秒；已审查的普通转场采用公共间隔。"""
         if action_name.startswith("team_"):
             return 1.5
         return super()._action_retry_seconds(action_name)
@@ -1636,11 +1635,13 @@ class StoryRunner(ModeRunnerBase):
         self, previous_action: StoryAction, current_action: StoryAction | None
     ) -> str:
         """补点理由记录上一次动作、等待时长及落点；不把旧来源标签当成本帧证据。"""
-        wait_seconds = self._action_retry_seconds(previous_action.name)
+        if current_action is None:
+            return super()._transition_retry_reason(previous_action, current_action)
+        wait_seconds = self._action_retry_seconds(current_action.name)
         return (
-            f"上一次点完「{previous_action.source_page}」后 {wait_seconds:.0f} 秒"
-            f"没等到下一页，把同一个位置再点一次（{previous_action.point}）；"
-            f"这一次补点不会先确认那颗按钮是否还在原位"
+            f"点击后已等待至少 {wait_seconds:g} 秒，"
+            f"当前「{current_action.source_page}」仍确认同一操作可执行，"
+            f"按本帧决策坐标补点（{current_action.point}）"
         )
 
     def _run_committed_battle(self, *, cycle: int) -> None:

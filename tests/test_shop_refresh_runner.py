@@ -310,7 +310,8 @@ def test_route_note_stays_empty_on_a_dry_run():
     assert runner.route_note() == ""
 
 
-def test_purchase_transaction_confirms_once_and_commits_after_shop_returns():
+@pytest.mark.parametrize("dropped_input", [False, True])
+def test_purchase_transaction_retries_only_if_needed_and_commits_once(dropped_input):
     row = _row(ShopItemKind.COVENANT)
     source = ShopObservation(
         page=ShopPage.SHOP,
@@ -344,7 +345,9 @@ def test_purchase_transaction_confirms_once_and_commits_after_shop_returns():
     runner = ShopRefreshRunner(
         ShopRefreshStateMachine(1),
         _runtime(
-            [_frame(1), _frame(1), _frame(2), _frame(2)],
+            [_frame(1), _frame(1)]
+            + ([_frame(1), _frame(1)] if dropped_input else [])
+            + [_frame(2), _frame(2)],
             clock=clock,
             clicks=clicks,
             swipes=[],
@@ -353,13 +356,14 @@ def test_purchase_transaction_confirms_once_and_commits_after_shop_returns():
         observer=_Observer({1: confirm, 2: returned}),
         sleep=clock.sleep,
         poll_seconds=0.1,
+        open_retry_seconds=0.1,
     )
 
     runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_purchase_confirm") == 1
-    assert actions.count("confirm_purchase") == 1
+    assert actions.count("confirm_purchase") == (2 if dropped_input else 1)
     assert runner.machine.stats.initial_covenant == 1
     assert runner._is_known_sold(sold_row)
 
@@ -464,7 +468,8 @@ def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
     assert runner._is_known_sold(sold_row)
 
 
-def test_purchase_result_unknown_never_repeats_irreversible_confirm():
+@pytest.mark.parametrize("scenario,expected_attempts", [("stalled", 4), ("exited", 1), ("wrong_item", 1)])
+def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, expected_attempts):
     row = _row(ShopItemKind.MYSTIC)
     source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
     confirm = ShopObservation(
@@ -479,23 +484,31 @@ def test_purchase_result_unknown_never_repeats_irreversible_confirm():
     runner = ShopRefreshRunner(
         ShopRefreshStateMachine(1),
         _runtime(
-            [_frame(1)] * 40,
+            [_frame(1), _frame(1)]
+            + ([_frame(2)] if scenario == "exited" else [_frame(3)] if scenario == "wrong_item" else [])
+            + [_frame(1)] * 40,
             clock=clock,
             clicks=clicks,
             swipes=[],
             logs=[],
         ),
-        observer=_Observer({1: confirm}),
+        observer=_Observer({
+            1: confirm,
+            2: source,
+            3: ShopObservation(page=ShopPage.PURCHASE_CONFIRM, confirm_point=(1220, 815),
+                               purchase_kind=ShopItemKind.COVENANT, purchase_price=COVENANT_PRICE),
+        }),
         sleep=clock.sleep,
         poll_seconds=1.0,
-        transaction_timeout=5.0,
+        transaction_timeout=9.0,
+        open_retry_seconds=1.0,
     )
 
     with pytest.raises(RuntimeError, match="购买结果不明确"):
         runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
-    assert actions.count("confirm_purchase") == 1
+    assert actions.count("confirm_purchase") == expected_attempts
     assert runner.machine.stats.initial_mystic == 0
 
 
@@ -561,7 +574,8 @@ def test_scroll_requires_motion_then_two_stable_shop_frames():
     assert machine.phase is ShopPhase.SCAN_BOTTOM
 
 
-def test_refresh_transaction_confirms_once_after_dynamic_transition():
+@pytest.mark.parametrize("dropped_input", [False, True])
+def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_input):
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
     machine.complete_scroll()
@@ -589,7 +603,9 @@ def test_refresh_transaction_confirms_once_after_dynamic_transition():
     runner = ShopRefreshRunner(
         machine,
         _runtime(
-            [_frame(1), _frame(1), _frame(90), _frame(20), _frame(20)],
+            [_frame(1), _frame(1)]
+            + ([_frame(1), _frame(1)] if dropped_input else [])
+            + [_frame(90), _frame(20), _frame(20)],
             clock=clock,
             clicks=clicks,
             swipes=[],
@@ -598,13 +614,14 @@ def test_refresh_transaction_confirms_once_after_dynamic_transition():
         observer=_Observer({1: confirm, 90: unknown, 20: new_shop}),
         sleep=clock.sleep,
         poll_seconds=0.1,
+        open_retry_seconds=0.1,
     )
 
     runner._refresh_transaction(_frame(10), source)
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_refresh_confirm") == 1
-    assert actions.count("confirm_refresh") == 1
+    assert actions.count("confirm_refresh") == (2 if dropped_input else 1)
     assert machine.stats.completed_refreshes == 1
     assert machine.phase is ShopPhase.SCAN_TOP
 

@@ -61,7 +61,7 @@ flowchart TD
 
 - `repeat` 注册为 `needs_navigation=False`、`finish_at_home=False`，不走大厅导航及公共收尾，直接以当前帧判断关内进度。状态为 TEAM / BATTLE / RESULTS / REPLAY；优先识别重开、结算，再认战前和局内，避免残留 HUD 抢占结算。
 - 战前按钮优先使用白掩膜。未命中时，分别核对「选择辅助英雄 / 选择队伍」与「准备战斗 / 战斗开始」的页面和按钮文字。体力弹窗出现时交回体力处理。CLEAR 支持两种布局，重开复用支线模板。快速战斗切换动作不换状态、不授权开战。只有监督器实际执行 `start_battle` 才产生开战确认授权。
-- 重开页的 `next_action` 增加轮次并生成 replay 候选，基类在最终轮拦截重开。当前 `RepeatAction` 包含 name、point 及可选 reason，登记为转场契约豁免，不能宣称已经有完整来源及目标页契约。
+- 重开页的 `next_action` 每轮只登记一次并生成 replay 候选；同一重开页持续存在不重复记账，新战斗观察或监督确认结算后才开放下一轮登记。基类在最终轮拦截重开。当前 `RepeatAction` 包含 name、point 及可选 reason，登记为转场契约豁免，不能宣称已经有完整来源及目标页契约。
 
 ### 安全约束
 

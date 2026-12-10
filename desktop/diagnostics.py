@@ -136,7 +136,7 @@ def environment_summary(root: Path, backend: str, detection_id: str | None) -> s
         code = payload.get("error_code") or "无"
         return (f"检测阶段：{stage_names.get(stage_name, '未知')} · 耗时：{duration}\n"
                 f"错误码：{code} · 检测编号：{detection_id}\n"
-                "需要反馈时，请到「运行日志」导出诊断包。")
+                "如需反馈，可在「运行日志」导出诊断包。")
     except (OSError, ValueError, TypeError, RecursionError):
         return ""
 

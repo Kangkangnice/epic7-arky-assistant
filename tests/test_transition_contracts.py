@@ -16,6 +16,7 @@
 import contextlib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -114,6 +115,44 @@ def _run(action: FakeAction, runner_class) -> tuple[FakeRuntime, Exception | Non
     except RuntimeError as exc:  # 契约缺失就是走这里
         error = exc
     return runtime, error
+
+
+class CurrentDecisionRetryTests(unittest.TestCase):
+    def _clicks_for(self, current):
+        first = FakeAction(
+            "open", source_page="source", target_pages=("target",)
+        )
+        machine = FakeMachine(first)
+        machine._confirmed_page = "source"
+        runtime = FakeRuntime()
+        runner = _DefaultRunner(machine, runtime, sleep=lambda _: None)
+        runner._ACTION_RETRY_SECONDS = 0
+        runner._TIMEOUT_SECONDS = {"fake.page": 100}
+        with patch.object(
+            runner, "_stable_next_action",
+            side_effect=[first, current, _LoopStop()],
+        ):
+            with self.assertRaises(_LoopStop):
+                runner.run()
+        return runtime.clicks
+
+    def test_source_page_without_current_action_never_replays_old_click(self):
+        self.assertEqual([((10, 10), "open")], self._clicks_for(None))
+
+    def test_unrelated_current_action_never_replays_old_click(self):
+        current = FakeAction(
+            "different", source_page="source", target_pages=("other",)
+        )
+        self.assertEqual([((10, 10), "open")], self._clicks_for(current))
+
+    def test_same_current_action_retries_at_current_coordinate(self):
+        current = FakeAction(
+            "open", point=(20, 30), source_page="source", target_pages=("target",)
+        )
+        self.assertEqual(
+            [((10, 10), "open"), ((20, 30), "open")],
+            self._clicks_for(current),
+        )
 
 
 class TransitionContractRegistryTests(unittest.TestCase):

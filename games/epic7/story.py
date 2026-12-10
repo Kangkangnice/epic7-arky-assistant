@@ -1636,11 +1636,13 @@ class StoryRunner(ModeRunnerBase):
         self, previous_action: StoryAction, current_action: StoryAction | None
     ) -> str:
         """补点理由记录上一次动作、等待时长及落点；不把旧来源标签当成本帧证据。"""
-        wait_seconds = self._action_retry_seconds(previous_action.name)
+        if current_action is None:
+            return super()._transition_retry_reason(previous_action, current_action)
+        wait_seconds = self._action_retry_seconds(current_action.name)
         return (
-            f"上一次点完「{previous_action.source_page}」后 {wait_seconds:.0f} 秒"
-            f"没等到下一页，把同一个位置再点一次（{previous_action.point}）；"
-            f"这一次补点不会先确认那颗按钮是否还在原位"
+            f"点击后已等待至少 {wait_seconds:g} 秒，"
+            f"当前「{current_action.source_page}」仍确认同一操作可执行，"
+            f"按本帧决策坐标补点（{current_action.point}）"
         )
 
     def _run_committed_battle(self, *, cycle: int) -> None:

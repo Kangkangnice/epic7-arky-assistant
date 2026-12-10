@@ -847,17 +847,19 @@ class ModeRunnerBase:
                 recent_actions.clear()
             elif last_transition_action is not None:
                 source_page = getattr(last_transition_action, "source_page", "")
-                # 来源页仍在 ⇒ 这一下没生效，按同名动作重发（最多 4 次）；
-                # 但**不吞掉状态机刚算出来的新决策**：它可能已经决定换页或收工。
-                action = (
-                    last_transition_action
-                    if source_page
+                # 旧契约只用于验收及计次；补点必须由当前帧重新授权，
+                # 并使用当前动作的坐标。仅来源页仍在不足以证明按钮可点。
+                if not (
+                    action is not None
+                    and action.name == last_transition_action.name
+                    and source_page
                     and confirmed_page == source_page
+                    and getattr(action, "source_page", "") == source_page
                     and self._in_page_evidence_matches(
                         last_transition_action, action
                     )
-                    else None
-                )
+                ):
+                    action = None
 
             if self._check_cycle_completed(cycles_before, max_cycles):
                 self._close_out()

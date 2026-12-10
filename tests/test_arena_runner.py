@@ -139,6 +139,28 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertEqual([action.point, action.point], clicks)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
+    def test_first_target_frame_blocks_retry_even_when_source_also_matches(self):
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES),
+            initial_state=ArenaState.SELECTED,
+        )
+        action = machine.next_action(fixture("selected"))
+        screens = iter([fixture("selected"), fixture("team"), fixture("team")])
+        clicks: list[tuple[int, int]] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(screens), clicks.append, emit=lambda _: None),
+            sleep=lambda _: None,
+        )
+        # 模拟目标与来源判据重叠，不允许在目标第一帧补点。
+        from unittest.mock import patch
+
+        with patch.object(machine, "action_source_visible", return_value=True):
+            runner._execute_transition(action)
+
+        self.assertEqual([action.point], clicks)
+        self.assertEqual(ArenaState.TEAM, machine.state)
+
     def test_challenge_does_not_reclick_after_selected_source_disappears(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),

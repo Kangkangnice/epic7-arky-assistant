@@ -454,7 +454,11 @@ class TransactionalRunnerBase:
                     f"从={source_page} 到={self._state_label(target)} 目标连续=2"
                 )
                 return
-            source_visible = self.machine.action_source_visible(screen, action)
+            # 第一帧正向目标尚待复核时禁止补点，即使底层来源判据仍命中。
+            source_visible = (
+                None if target is not None
+                else self.machine.action_source_visible(screen, action)
+            )
             source_left_before = retry.source_left
             if retry.observe(source_visible):
                 block_reason = self._retry_block_reason(screen, frozen)

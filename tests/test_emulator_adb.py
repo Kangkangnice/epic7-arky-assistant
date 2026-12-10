@@ -532,7 +532,7 @@ def test_excessive_local_ports_block_without_connecting(monkeypatch):
 
 def test_invalid_boot_identity_never_merges_devices():
     for invalid in (b"", b"3286", b"Permission denied", b"00000000-0000-0000-0000-000000000000"):
-        def runner(_adb, args):
+        def runner(_adb, args, invalid=invalid):
             if args == ["devices"]:
                 return _result(b"a\tdevice\nb\tdevice\n")
             if "boot_id" in args[-1]:

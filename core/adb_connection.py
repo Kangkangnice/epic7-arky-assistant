@@ -22,6 +22,7 @@ class AdbConnection:
     serial: str = ""
     server_port: int | None = None
     expected_package: str = ""
+    expected_boot_identity: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.adb_path, str) or (self.adb_path and (
@@ -40,6 +41,11 @@ class AdbConnection:
             raise ValueError("独立 ADB 服务需要有效端口、完整 ADB 路径和设备地址")
         if not isinstance(self.expected_package, str):
             raise ValueError("游戏包名无效")
+        if not isinstance(self.expected_boot_identity, str) or (self.expected_boot_identity and (
+            not re.fullmatch(r"[0-9a-f]{64}", self.expected_boot_identity)
+            or not self.serial or not self.expected_package
+        )):
+            raise ValueError("安卓启动身份无效")
 
     @classmethod
     def manual(cls, adb_path: str, serial: str, server_port: int | None = None) -> AdbConnection:

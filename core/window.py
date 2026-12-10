@@ -12,12 +12,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+import subprocess
 from typing import Callable
 
 import cv2
 import numpy as np
 
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
+from auto_game_unified.core.environment_trace import note
 from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
     AdbDeviceSpec,
@@ -90,6 +92,8 @@ class Epic7Window:
         if client is not None:
             self._client = client
         else:
+            note("adb_connection_config", explicit_path=bool(config.adb_path),
+                 explicit_device=bool(config.serial), server_port=config.server_port)
             adb = adb_path or (Path(config.adb_path) if config.adb_path else find_adb())
             if config.adb_path and _adb_version(adb) is None:
                 raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
@@ -98,9 +102,11 @@ class Epic7Window:
                 adb, runner=runner, selected_serial=config.serial, expected_package=config.expected_package,
             )
             self._client = AdbEmulatorClient(adb, chosen, runner=runner)
+            self._client.confirm_boot_identity(config.expected_boot_identity)
         self.connection = AdbConnection(
             str(self._client.adb.resolve()), self._client.device.serial,
             config.server_port, self._client.device.game_package,
+            self._client.boot_identity,
         )
         self._event_sink: Callable[[str], None] | None = None
 
@@ -198,12 +204,12 @@ class Epic7Window:
             self._client.probe()
             self._emit("模拟器通道 状态=可用")
             return
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             self._emit(f"模拟器通道 状态=探测失败 原因={error} 动作=目标连接复查")
         try:
             self._client.recover_target()
             self._emit("模拟器通道 状态=已恢复 动作=目标连接复查")
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             raise RuntimeError(
                 "模拟器输入通道一直没恢复，请关闭模拟器重新打开，等游戏回到大厅后重新检测。"
                 f"（底层信息：{error}）"

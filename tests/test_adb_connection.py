@@ -71,3 +71,76 @@ def test_selected_alias_is_preserved_when_same_instance_has_two_serials():
     target = emulator_adb.discover_game_device(Path("adb.exe"), runner=runner,
                                                selected_serial="127.0.0.1:6520")
     assert target.serial == "127.0.0.1:6520"
+
+
+def test_boot_identity_is_pinned_without_exporting_id(tmp_path):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+    import hashlib
+
+    raw = b"12345678-1234-1234-1234-123456789abc"
+    current = raw
+    def runner(adb, args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, current + b"\n", b"")
+    client = emulator_adb.AdbEmulatorClient(
+        Path("adb.exe"), emulator_adb.AdbDeviceSpec("emulator-5554", 123, emulator_adb.GAME_PACKAGES[0]),
+        runner=runner,
+    )
+    trace = EnvironmentTrace("emulator", "manual")
+    with collect_environment(trace):
+        digest = client.confirm_boot_identity()
+        assert digest == hashlib.sha256(raw).hexdigest()
+        assert client.confirm_boot_identity(digest) == digest
+        current = b"abcdefab-1234-1234-1234-123456789abc"
+        with pytest.raises(emulator_adb.ProbeError, match="重新检测") as caught:
+            client.confirm_boot_identity(digest)
+        assert caught.value.code == "ENV-GAME-002"
+    assert raw.decode() not in str(trace.snapshot())
+    assert digest not in str(trace.snapshot())
+    connection = AdbConnection(str(tmp_path / "adb.exe"), "emulator-5554",
+                               expected_package=emulator_adb.GAME_PACKAGES[0],
+                               expected_boot_identity=digest)
+    assert AdbConnection.decode(connection.encode()) == connection
+
+
+def test_unavailable_boot_identity_cannot_replace_confirmed_identity():
+    def runner(adb, args, **kwargs):
+        return subprocess.CompletedProcess(args, 1, b"", b"permission denied")
+    client = emulator_adb.AdbEmulatorClient(
+        Path("adb.exe"), emulator_adb.AdbDeviceSpec("emulator-5554", 123, emulator_adb.GAME_PACKAGES[0]),
+        runner=runner,
+    )
+    assert client.confirm_boot_identity() == ""
+    with pytest.raises(emulator_adb.ProbeError):
+        client.confirm_boot_identity("a" * 64)
+
+
+def test_recovery_rejects_reboot_before_pid_check():
+    calls = []
+    def runner(adb, args, **kwargs):
+        calls.append(args)
+        output = b"ping" if "echo" in args else b"12345678-1234-1234-1234-123456789abc"
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    client = emulator_adb.AdbEmulatorClient(
+        Path("adb.exe"), emulator_adb.AdbDeviceSpec("127.0.0.1:5555", 123, emulator_adb.GAME_PACKAGES[0]),
+        runner=runner,
+    )
+    client.boot_identity = "a" * 64
+    with pytest.raises(emulator_adb.ProbeError, match="重新检测"):
+        client.recover_target()
+    assert not any("pidof" in args for args in calls)
+    assert ["kill-server"] not in calls
+
+
+def test_window_revalidates_expected_boot_identity(tmp_path, monkeypatch):
+    from auto_game_unified.core import window
+
+    adb = tmp_path / "adb.exe"
+    config = AdbConnection(str(adb), "emulator-5554", expected_package=emulator_adb.GAME_PACKAGES[0],
+                           expected_boot_identity="a" * 64)
+    monkeypatch.setattr(window, "_adb_version", lambda path: "1.0.41")
+    monkeypatch.setattr(window, "discover_game_device",
+                        lambda *args, **kwargs: emulator_adb.AdbDeviceSpec(config.serial, 123, config.expected_package))
+    monkeypatch.setattr(window, "_run", lambda adb, args, **kwargs:
+                        subprocess.CompletedProcess(args, 0, b"12345678-1234-1234-1234-123456789abc", b""))
+    with pytest.raises(emulator_adb.ProbeError, match="重新检测"):
+        window.Epic7Window(connection=config)

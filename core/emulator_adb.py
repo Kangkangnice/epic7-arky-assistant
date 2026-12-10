@@ -9,6 +9,7 @@ ADB 发现使用有限的厂商安装线索，抓图与输入统一走标准协�
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
@@ -544,6 +545,7 @@ class AdbEmulatorClient:
         self._emit = emit or (lambda _message: None)
         self._runner = runner
         self._sleep = sleep_fn
+        self.boot_identity = ""
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -630,11 +632,35 @@ class AdbEmulatorClient:
         if b"ping" not in _output_bytes(result).lower():
             raise RuntimeError("模拟器输入通道探测无回显")
 
+    def confirm_boot_identity(self, expected: str = "") -> str:
+        """Pin the observed Android boot, without exporting its raw ID or digest."""
+        try:
+            result = self._runner(
+                self.adb, [*self._base(), "shell", "cat", "/proc/sys/kernel/random/boot_id"],
+                timeout=_ADB_VERSION_TIMEOUT,
+            )
+            raw = (result.stdout or b"").strip().lower()
+            valid = result.returncode == 0 and re.fullmatch(
+                rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", raw,
+            )
+            observed = hashlib.sha256(raw).hexdigest() if valid else ""
+        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+            note("adb_boot_identity_query_failed", exception_type=type(error).__name__)
+            observed = ""
+        note("adb_boot_identity", available=bool(observed), expected=bool(expected),
+             matches=(observed == expected) if expected and observed else None)
+        if expected and observed != expected:
+            raise ProbeError("无法确认原模拟器启动身份（可能已重启或切换），请重新检测环境。", "ENV-GAME-002")
+        self.boot_identity = observed
+        return observed
+
     def recover_target(self) -> None:
         """Reconnect only this explicit local endpoint, without restarting the server."""
         if is_loopback_serial(self.device.serial):
             self._runner(self.adb, ["connect", self.device.serial])
         self.probe()
+        if self.boot_identity:
+            self.confirm_boot_identity(self.boot_identity)
         result = self._runner(self.adb, [*self._base(), "shell", "pidof", self.device.game_package])
         pids = (result.stdout or b"").split()
         if result.returncode != 0 or str(self.device.game_pid).encode("ascii") not in pids:

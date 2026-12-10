@@ -183,7 +183,7 @@ class _RedeemCase(unittest.TestCase):
             self.templates, self.glyphs, state=cm.CommunityState.EXCHANGE
         )
         machine.progress.signed_in = True
-        # 睡眠按 5 秒/帧推进假时钟：等回执 90 秒 ≈ 18 帧，用例才不会跑成分钟级。
+        # 睡眠按 5 秒/帧推进假时钟：等回执 60 秒 ≈ 12 帧，用例才不会跑成分钟级。
         runner = _OfflineCommunityRunner(
             machine, runtime, sleep=lambda seconds: clock.advance(max(seconds, 5.0))
         )

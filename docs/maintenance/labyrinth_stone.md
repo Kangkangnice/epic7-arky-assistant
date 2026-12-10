@@ -124,7 +124,7 @@ flowchart TD
 <a id="危险边界"></a>
 ### 安全约束
 
-- 传送、购买和放弃战斗须核对来源及动作条件。购买确认按通用口径补点；`PurchaseReceiptUnclear` 或 `ShopScanUnconfirmed` 保留现场并结束本条、不由本路线回大厅；每日编排按[公共编排契约](../flowcharts/common.md#多任务编排)处理。只在商店确认巡检完成或明确战斗、寻路阻断时执行相应撤退出口。
+- 传送、购买和放弃战斗须核对来源及动作条件。开店、购买及购买确认按公共5秒间隔、最多4次补点；双击、拖图、滚动及寻路仍保留各自节奏；`PurchaseReceiptUnclear` 或 `ShopScanUnconfirmed` 保留现场并结束本条、不由本路线回大厅；每日编排按[公共编排契约](../flowcharts/common.md#多任务编排)处理。只在商店确认巡检完成或明确战斗、寻路阻断时执行相应撤退出口。
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)。
 

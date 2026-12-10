@@ -42,6 +42,7 @@ from auto_game_unified.core.runtime import (
     ResourceExhausted,
     Runtime,
 )
+from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import community_pages as pages
 from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
@@ -2389,6 +2390,7 @@ class CommunityRunner(ModeRunnerBase):
     """
 
     _MODE_LABEL = "社区签到"
+    _ACTION_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
     _REQUIRE_TRANSITION_CONTRACT = True
     _TIMEOUT_SECONDS = {
         CommunityState.WEB_ENTRY: 90,
@@ -2459,7 +2461,7 @@ class CommunityRunner(ModeRunnerBase):
             "stranger_back_arrow",
         }
     )
-    _QUICK_RETRY_SECONDS = 8.0
+    _QUICK_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
         # 滑动重试窗口为 3 秒；与页面结构变化账本分别约束。
     _SWIPE_RETRY_SECONDS = 3.0
     _SWIPE_ACTIONS = frozenset({"task_like_reswipe", "feed_scroll_back_for_exchange"})
@@ -2484,10 +2486,10 @@ class CommunityRunner(ModeRunnerBase):
     _CAPTURE_SETTLE_LOG_SECONDS = 5.0
     #: 「确认兑换已发出、这一笔的回执还没拿到」时的最长等待。
     #:
-    #: ⚠️ 上界实测 3~40 秒（见 ``ORDER_CONFIRM`` 那一段），给 90 秒罩住慢回执；
+    #: 上界实测 3~40 秒（见 ``ORDER_CONFIRM`` 那一段），60 秒覆盖已知慢回执；
     #: 同时**必须小于** ``_TIMEOUT_SECONDS[ORDER_CONFIRM] = 150`` —— 否则先撞状态超时，
     #: 报出来的是「画面没有动作」，而真正该说的是「这笔兑换要人工对账」。
-    _RECEIPT_WAIT_SECONDS = 90.0
+    _RECEIPT_WAIT_SECONDS = 60.0
     # 收到回执后，给兑换中心回显计数留出时间，并在 REDEEM_DONE 的状态超时前停止。
     _REDEEM_COUNT_WAIT_SECONDS = 30.0
     _RECEIPT_SAFE_ACTIONS = frozenset({"ack_redeem_done", "back_to_check_redeem_count"})

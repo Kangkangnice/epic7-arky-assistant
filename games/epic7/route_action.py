@@ -31,9 +31,6 @@ class RouteAction:
     # 例如双击支线节点可能只移动角色，也可能进入难度列表。
     # confirmed_page 为空仍须等待或超时留证；下一步由状态机重新决定。
     advance_any: bool = False
-    # 不可逆提交：即使仍在来源页也不得重复发出，只等待真实回执。
-    # 回执超时按失败关闭并保留对账现场，见 AGENTS.md。
-    irreversible: bool = False
     # 仅实际开战点击才声明此字段，并在发出前授权全局守卫处理开战确认。
     # 不从目标页含战斗中推断授权，避免队伍等中间页误确认残留弹窗。
     starts_battle: bool = False

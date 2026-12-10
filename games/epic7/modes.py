@@ -1829,10 +1829,6 @@ CONCLUSION_GATE_DECLARATION = {
         "重写 ``run()`` 只处理「接力落在局内」的战后监督（``resumed_from``），"
         "随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
-    "knights_donation": (
-        "转调 ``super().run()`` 保留基类两帧结论门槛，仅在已提交请求"
-        "且回执未明时转换退出异常，以保留核对现场。"
-    ),
     "penguin_purchase": (
         "重写 ``run()`` 只把界面次数同步给状态机，随后转调 ``super().run()`` —— "
         "主循环与结论门槛仍在 ``ModeRunnerBase``。"
@@ -1840,6 +1836,14 @@ CONCLUSION_GATE_DECLARATION = {
     "craft_equipment": (
         "重写 ``run()`` 只把界面轮数同步给状态机，随后转调 ``super().run()`` —— "
         "主循环与结论门槛仍在 ``ModeRunnerBase``。"
+    ),
+    "labyrinth_stone": (
+        "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
+        "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
+    ),
+    "pet_adoption": (
+        "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
+        "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
     "community": (
         "重写 ``run()`` 只接竖屏通道与失败兜底，主循环仍转调 ``super().run()`` —— "

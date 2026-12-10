@@ -155,8 +155,8 @@ class Observation:
 class CraftEquipmentMachine:
     """每帧重判页面的循环决策；业务进度只由 ``commit`` 推进。
 
-    ``mark_issued`` 在动作发出瞬间调用，锁住不可逆动作；``commit`` 只在
-    「结果页第一帧」调用，用来推进轮数。两者分开，避免「点被吞掉」被算成做成一炉。
+    ``mark_issued`` 在动作发出瞬间登记；``commit`` 只在「结果页第一帧」调用，
+    用来推进轮数。两者分开，避免「点被吞掉」被算成做成一炉。
     """
 
     def __init__(self, plan: CraftPlan) -> None:
@@ -192,6 +192,10 @@ class CraftEquipmentMachine:
         if page is CraftPage.UNKNOWN:
             return "stop-unknown"
         if self._craft_issued:
+            # 确认框还挂着 = 这一下没生效，按公共口径补点（最多 4 次）；
+            # 真做成了会落到结果页，再按「结果页第一帧」记这一炉。
+            if page is CraftPage.CONFIRM:
+                return "confirm-craft"
             if page is not CraftPage.RESULT:
                 return None
             self.completed_cycles += 1
@@ -237,7 +241,7 @@ class CraftEquipmentMachine:
         return ""
 
     def mark_issued(self, name: str) -> None:
-        """Runner 发出动作后登记：不可逆动作只发一次，停止类立即收工。"""
+        """Runner 发出动作后登记：提交过的确认等结果页核对成立，停止类立即收工。"""
         if name == "select-hunt":
             self._hunt_selected = True
         elif name == "select-slot":
@@ -536,7 +540,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 reason="确认弹窗点「制作」，本轮开始消耗材料",
             )
             self.mark_issued(step)
-            return replace(action, irreversible=True)
+            return action
         if step == "open-tidy":
             return self._by_template(
                 screen,
@@ -646,11 +650,11 @@ class CraftEquipmentRunner(ModeRunnerBase):
 
     _MODE_LABEL = "装备制作"
     _REQUIRE_TRANSITION_CONTRACT = True
-    _HOLD_IRREVERSIBLE_RECEIPT = True
     _TIMEOUT_SECONDS = {page: 60 for page in CraftPage}
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
     # 这些动作点完一两秒就能看出生效，不给 60 秒白等。
+    # 提交类动作（``confirm-craft``）刻意不在表里：它要等的是服务器回执。
     _SHORT_RETRY_ACTIONS = frozenset(
         {
             "select-hunt",

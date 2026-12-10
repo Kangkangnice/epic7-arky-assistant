@@ -89,7 +89,7 @@ class ShopRow:
     neighbors: tuple[tuple[Box, np.ndarray], ...]
 
     def authorizes(
-        self, screen: np.ndarray, *, name: Box, price: Box,
+        self, screen: np.ndarray, *, name: Box, price: Box | None,
         currency: tuple[int, int], quantity: Box | None = None,
     ) -> bool:
         if quantity is not None:
@@ -98,7 +98,7 @@ class ShopRow:
                 return False
         return (
             read_shop_text(screen, name) == self.name
-            and _price(screen, price) == self.price
+            and (price is None or _price(screen, price) == self.price)
             and _same_currency(screen, currency, self.currency)
         )
 

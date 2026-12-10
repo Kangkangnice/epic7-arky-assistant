@@ -6,8 +6,8 @@
   额度提示正例 1.0000、其他帧最高 0.5912。
 - 领养结果关闭后回底层领养弹窗，再关闭回小屋；不重复领养。
 - 不购买上半部领养券；即使用品开关关闭也巡检底部三件用品。
-- 饲料与玩具按选项、同行身份、货币、价格及配额核对；每行每轮只提交一次。
-- 确认窗须属于本路线已发起的交易，复核数量与报价；同行扣减两帧确认后入账。
+- 饲料与玩具按选项、同行身份、货币及配额核对（单价不参与确认授权）；提交后来源页仍在即按公共口径补点。
+- 确认窗须属于本路线已发起的交易，复核商品名、货币与数量；同行扣减两帧确认后入账。
 - 冷却统一识别「后可购买」（标定 1.000/0.995/0.956）；未知不视为可买。
 - 覆盖层优先：领养遮罩下小屋标题仍可达 0.9996，确认窗下商店标题 0.9998；
   通用关闭文字跨页可达 0.9971，只定位，不单独判页。
@@ -34,7 +34,13 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.vision_session import NativeGroupReading, read_profile_group
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
+from auto_game_unified.core.runtime import (
+    ManualStop,
+    PurchaseReceiptUnclear,
+    ResourceExhausted,
+    Runtime,
+    ShopScanUnconfirmed,
+)
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.pet_adoption import (
     COOLDOWN_ROW_COUNT,
@@ -230,8 +236,6 @@ class PetAdoptionStateMachine:
         self.receipt_buy: Optional[tuple[str, int]] = None
         # 已提交购买的行（不管回执核对成没成立）：都不再点，防重复扣费一次花光额度。
         self.submitted_rows: list[tuple[str, int]] = []
-        # 回执未明的行：不计入已买，收尾如实报。
-        self.unclear_rows: list[tuple[str, int]] = []
         # 开框那一刻该行的像素指纹：回店后比对，变了才算「这一行真的变了」。
         self.pending_quote: ShopRow | None = None
         self._confirmed_page = ""
@@ -312,7 +316,6 @@ class PetAdoptionStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            irreversible=name == "confirm-purchase",
         )
 
     # ---- 各页决策 ----
@@ -409,6 +412,15 @@ class PetAdoptionStateMachine:
         )
 
     def _at_shop(self, screen: np.ndarray):
+        if self.receipt_buy is not None:
+            # 确认框已关掉（回到商店）：核对同行配额扣减后才算这一笔买成；
+            # 没核对到就继续等，买过的行已在 submitted_rows 里，不会重复点。
+            if not self._verify_purchase_receipt(screen):
+                return None
+            self.bought_rows.append(self.receipt_buy)
+            self.receipt_buy = None
+            self.pending_buy = None
+            self.pending_quote = None
         if not self._at_shop_bottom(screen):
             if self.shop_scrolls >= MAX_SHOP_SCROLLS:
                 raise UnrecognizedScreen(
@@ -534,14 +546,15 @@ class PetAdoptionStateMachine:
         label = "一般饲料" if key == "food" else "宠物玩具"
         quote = self.pending_quote
         redesigned = buy.center[1] > 860
+        # 单价不参与授权：同行商品、货币与授权数量已足以绑定这一单。
         if quote is None or not quote.authorizes(
             screen,
             name=(955, 495 if redesigned else 550, 300, 52),
-            price=(982, 912, 140, 53) if redesigned else (968, 791, 140, 53),
+            price=None,
             currency=(922, 938) if redesigned else (942, 816),
             quantity=(894, 658, 134, 85) if redesigned else None,
         ):
-            raise ShopScanUnconfirmed(f"「{label}」确认框与同行商品、货币、价格或授权数量不一致")
+            raise ShopScanUnconfirmed(f"「{label}」确认框与同行商品、货币或授权数量不一致")
         return self._action(
             "confirm-purchase",
             point=buy.center,
@@ -565,13 +578,6 @@ class PetAdoptionStateMachine:
             if toys:
                 parts.append(f"宠物玩具 {toys} 件")
             tail = f"本轮已购入 {'、'.join(parts)}（同一行一轮只买一次）"
-            if self.unclear_rows:
-                tail += f"；另有 {len(self.unclear_rows)} 笔回执未明（未计入）"
-        elif self.unclear_rows:
-            tail = (
-                f"{len(self.unclear_rows)} 笔购买已提交但回执未明"
-                "（配额变化没核对到，未计入已买，需人工核对）"
-            )
         elif not wanted:
             tail = "用品未开启购买（饲料与玩具购入均未开启，本轮只确认状态）"
         else:
@@ -627,7 +633,6 @@ class PetAdoptionStateMachine:
             # 预览必须还原待确认购买账本，不能在试算中核销回执。
             self.receipt_buy,
             list(self.submitted_rows),
-            list(self.unclear_rows),
             self.pending_quote,
         )
         try:
@@ -645,7 +650,6 @@ class PetAdoptionStateMachine:
                 self.pending_buy,
                 self.receipt_buy,
                 self.submitted_rows,
-                self.unclear_rows,
                 self.pending_quote,
             ) = snapshot
 
@@ -691,6 +695,8 @@ class PetAdoptionRunner(ModeRunnerBase):
     _BATTLE_ENTRY_ACTION = None
     _SETTLED_BATTLE_STATE = None
     # 这几个动作点完一两秒就能看出生效，不给 45 秒白等。
+    # 提交类动作（``confirm-purchase``）刻意不在表里：它要等的是服务器回执，
+    # 短窗口是给「点完立刻看得出动没动」的可逆动作定的。
     _SHORT_RETRY_ACTIONS = frozenset(
         {
             "open-adopt",
@@ -700,7 +706,6 @@ class PetAdoptionRunner(ModeRunnerBase):
             "open-shop",
             "scroll-shop",
             "open-purchase",
-            "confirm-purchase",
         }
     )
     _SHORT_RETRY_SECONDS = 8.0
@@ -733,6 +738,25 @@ class PetAdoptionRunner(ModeRunnerBase):
             return ""
         return self.machine.finish_reason or "宠物领养与商店用品均已处理"
 
+    def run(self, max_cycles: Optional[int] = None) -> int:
+        """已提交购买却没核对到同行配额扣减时，按「待确认」收尾。
+
+        补点与超时仍走基类主循环；这里只把结论从普通失败改成对账现场：
+        正式入口遇到 ``PurchaseReceiptUnclear`` 不回大厅、标待确认，
+        否则钱可能已经花了，用户却只看到一条普通超时。
+        """
+        try:
+            return super().run(max_cycles)
+        except (ManualStop, PurchaseReceiptUnclear, ResourceExhausted):
+            raise
+        except RuntimeError as error:
+            if self.machine.receipt_buy is None:
+                raise
+            raise PurchaseReceiptUnclear(
+                f"宠物商店 {self.machine.receipt_buy} 的购买已提交，"
+                f"未核对到同行配额扣减；请对账实际扣费。{error}"
+            ) from error
+
     def _state_label(self, state: PetAdoptionState) -> str:
         return state_label(state)
 
@@ -748,21 +772,12 @@ class PetAdoptionRunner(ModeRunnerBase):
         """
         if action.name == "confirm-purchase":
             purchase = self.machine.pending_buy
-            quote = self.machine.pending_quote
-            assert purchase is not None and quote is not None
-            self.machine.pending_buy = None
+            assert purchase is not None
+            # 提交后不在点击钩子里等回执：确认框还挂着就由主循环按公共口径补点，
+            # 关了回到商店再核对同行配额扣减（见 ``_at_shop``）。
             self.machine.receipt_buy = purchase
-            self.machine.submitted_rows.append(purchase)
-            try:
-                self._wait_for_shop_receipt(
-                    self.machine._verify_purchase_receipt, f"{quote.name}（{quote.price}）", quote.quota,
-                )
-            except PurchaseReceiptUnclear:
-                self.machine.unclear_rows.append(purchase)
-                raise
-            self.machine.bought_rows.append(purchase)
-            self.machine.receipt_buy = None
-            self.machine.pending_quote = None
+            if purchase not in self.machine.submitted_rows:
+                self.machine.submitted_rows.append(purchase)
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,

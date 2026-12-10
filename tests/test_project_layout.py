@@ -291,6 +291,9 @@ class ProjectLayoutTests(unittest.TestCase):
             # 2/2、1/2、0/2 次数读取与准入回归。
             "worldboss_home_2of2_live_20261127.png",
             "level_reward_opened_pc_live_20261205.png",
+            # A+ 结算帧：半透明面板底色随战斗画面变，result_title 原样/低通
+            # 仅 0.51~0.55，是前景白字身份通道的正例。
+            "battle_result_a_plus_live_20261210.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_world_boss"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})

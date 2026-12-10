@@ -51,6 +51,27 @@ def make_runner(
     )
 
 
+def make_retry_runner(
+    frames: list[np.ndarray],
+    *,
+    clicks: list[tuple[int, int]] | None = None,
+    logs: list[str] | None = None,
+) -> tuple[ArenaRunner, ArenaStateMachine]:
+    """队伍页起步的 Runner + 状态机，用来验证转场补点行为。"""
+    clicks = [] if clicks is None else clicks
+    logs = [] if logs is None else logs
+    screens = iter(itertools.chain(frames, itertools.repeat(frames[-1], 50)))
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    runner = ArenaRunner(
+        machine,
+        Runtime(lambda: next(screens), clicks.append, emit=logs.append),
+        sleep=lambda seconds: None,
+    )
+    return runner, machine
+
+
 def test_quick_wait_enters_quick_result_and_records_outcome_once():
     wait = fixture("quick_wait_live_20261209")
     victory = fixture("quick_result_victory_live_20261209")
@@ -102,13 +123,131 @@ def test_quick_wait_ended_on_known_page_stops_without_reclick():
         runner._await_quick_result()
 
 
-def test_quick_wait_ended_on_unknown_page_fails_closed():
+def test_quick_wait_unknown_page_waits_for_public_timeout():
+    """认不出画面不自行判死：断网交给全局守卫，其余等到本段 300 秒公共上限。"""
     wait = fixture("quick_wait_live_20261209")
     blank = np.zeros_like(wait)
     runner = make_runner([wait, blank, blank])
+    clock = [0.0]
+    runner.now = lambda: clock[0]
+    runner.sleep = lambda seconds: clock.__setitem__(0, clock[0] + 60.0)
 
-    with pytest.raises(RuntimeError, match="未能识别"):
+    with pytest.raises(RuntimeError, match="快速战斗等待页超时"):
         runner._await_quick_result()
+
+
+def test_quick_wait_unknown_screen_recovers_when_result_arrives():
+    """等待页判据掉线不等于战斗结束：结算页到了就正常记账，不等宽限期。"""
+    wait = fixture("quick_wait_live_20261209")
+    victory = fixture("quick_result_victory_live_20261209")
+    blank = np.zeros_like(wait)
+    runner = make_runner([wait, blank, blank, victory, victory])
+
+    runner._await_quick_result()
+
+    assert runner.machine.state is ArenaState.QUICK_RESULT
+    assert runner.outcome_tally[ArenaOutcome.WIN] == 1
+
+
+def test_start_quick_battle_accepts_quick_result_for_both_outcomes():
+    """等待页只亮 1~3 秒；错过窗口时直接落在快速结算页，胜/负都要能落地。"""
+    team = fixture("quick_battle_selected_live_20260826")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    machine.quick_battle_enabled = True
+    action = machine.next_action(team)
+    assert action is not None and action.name == "start-quick-battle"
+
+    for name in (
+        "quick_result_victory_live_20261209",
+        "quick_result_defeat_live_20261209",
+    ):
+        assert (
+            machine.action_target_state(fixture(name), action)
+            is ArenaState.QUICK_RESULT
+        )
+
+
+def test_quick_entry_direct_landing_records_outcome_once_and_continues():
+    """错过等待页亮帧、直接落在快速结算页：提交后主循环补记一次战绩并继续确认。"""
+    team = fixture("quick_battle_selected_live_20260826")
+    victory = fixture("quick_result_victory_live_20261209")
+    opponents = fixture("list")
+    frames = [team] * 6 + [victory] * 24 + [opponents] * 12
+    screens = iter(
+        itertools.chain(frames, itertools.repeat(frames[-1], 50))
+    )
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+    logs: list[str] = []
+    runner = ArenaRunner(
+        machine,
+        Runtime(lambda: next(screens), lambda point: None, emit=logs.append),
+        sleep=lambda seconds: None,
+        quick_battle=True,
+    )
+
+    cycles = runner.run(max_cycles=1)
+
+    assert cycles == 1
+    assert machine.state is ArenaState.LIST
+    assert runner.outcome_tally[ArenaOutcome.WIN] == 1
+    assert runner.outcome_tally[ArenaOutcome.LOSE] == 0
+    assert any("战绩=胜 战斗=快速" in line for line in logs)
+
+
+def test_quick_entry_retries_when_click_has_no_effect():
+    """开战/切换点击被卡顿吞掉时，来源页仍成立应像其他动作一样补点。"""
+    team = fixture("quick_battle_selected_live_20260826")
+    wait = fixture("quick_wait_live_20261209")
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    runner, machine = make_retry_runner(
+        [team, team, team, wait, wait, wait], clicks=clicks, logs=logs
+    )
+    machine.quick_battle_enabled = True
+    action = machine.next_action(team)
+    assert action is not None and action.name == "start-quick-battle"
+
+    runner._current_action = action
+    runner._execute_transition(action)
+
+    assert len(clicks) >= 2
+    assert machine.state is ArenaState.QUICK_WAIT
+
+
+def test_quick_entry_blocks_retry_when_purchase_popup_is_up():
+    """画面已是次数购买弹窗时不得补点；同坐标下可能是购买入口。"""
+    popup = fixture("quick_count_purchase_popup_live_20261209")
+    team = fixture("quick_battle_selected_live_20260826")
+    runner, machine = make_retry_runner([team])
+    machine.quick_battle_enabled = True
+    action = machine.next_action(team)
+    assert action is not None
+
+    runner._current_action = action
+    reason = runner._retry_block_reason(popup, frozen=False)
+
+    assert reason is not None
+    assert "禁止补点" in reason
+
+
+def test_quick_entry_blocks_retry_when_counts_exhausted_badge_is_up():
+    """次数用尽角标（「+」）出现时同样禁止补点，避免打开钻石购买框。"""
+    exhausted = fixture("quick_exhausted_team_live_20261209")
+    team = fixture("quick_battle_selected_live_20260826")
+    runner, machine = make_retry_runner([team])
+    machine.quick_battle_enabled = True
+    action = machine.next_action(team)
+    assert action is not None
+
+    runner._current_action = action
+    reason = runner._retry_block_reason(exhausted, frozen=False)
+
+    assert reason is not None
+    assert "禁止补点" in reason
 
 
 def test_run_stops_on_purchase_popup_and_only_cancels_it():

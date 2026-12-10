@@ -19,7 +19,7 @@
 现行流程及验收范围见 docs/maintenance/world_boss.md。
 """
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
@@ -634,6 +634,7 @@ class WorldBossStateMachine:
         reason: str,
         target_pages: tuple[str, ...] = (),
         in_page_evidence: str = "",
+        advance_any: bool = False,
         point: tuple[int, int] | None = None,
     ) -> WorldBossAction:
         """构造动作并登记出处，确保转场契约有对账依据。
@@ -657,6 +658,7 @@ class WorldBossStateMachine:
             target_pages=target_pages,
             reason=reason,
             in_page_evidence=in_page_evidence,
+            advance_any=advance_any,
         )
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -675,13 +677,22 @@ class WorldBossStateMachine:
             reference_size=self._REFERENCE_SIZE,
         )
         if match is None and name in SHARED_TEXT_ANCHORS:
-            return confirm_text_template(
+            match = confirm_text_template(
                 screen, template, self._REGIONS[name],
                 SHARED_TEXT_ANCHORS[name], self._REFERENCE_SIZE,
             )
         if match is None and name == "level_reward_title":
             return find_foreground_white_text(
                 screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE,
+            )
+        if match is None and name == "result_title":
+            # 结算面板是半透明的，底色跟着战斗画面走：同一张模板在 2026-12-10 A+ 帧
+            # 只到 0.51~0.55（位置正确、背景不相关）。身份改由前景白字确认，
+            # 位置仍限本页搜索区；页面组合里 ``world_boss.result`` 照旧受
+            # ``level_reward_title`` 排他，低通口径与阈值都不动。
+            return find_foreground_white_text(
+                screen, self._REGIONS[name], SHARED_TEXT_ANCHORS[name],
+                self._REFERENCE_SIZE,
             )
         return match
 
@@ -715,9 +726,10 @@ class WorldBossStateMachine:
                 source_page=state_label(WorldBossState.LEVEL_REWARD),
                 target_pages=(_LEVEL_REWARD_OPENED_PAGE,),
                 reason="奖励弹窗「全部开启」，等待按钮换成「确认」",
+                advance_any=True,
                 point=unopened.center,
             )
-            return replace(action, irreversible=True)
+            return action
         self._confirm_page("")
         return None
 
@@ -1121,7 +1133,6 @@ class WorldBossRunner(ModeRunnerBase):
     _MODE_LABEL = "世界首领战"
     # 普通动作强制声明来源及目标页面或页内证据。
     _REQUIRE_TRANSITION_CONTRACT = True
-    _HOLD_IRREVERSIBLE_RECEIPT = True
     _TIMEOUT_SECONDS = {
         WorldBossState.HOME: 45,
         WorldBossState.TEAM_SELECT: 45,
@@ -1141,6 +1152,7 @@ class WorldBossRunner(ModeRunnerBase):
     # 「每周贡献度宝箱」的同名重试窗口。宝箱是**同页动作**：点完它就不发光了、页面不变，
     # 所以「还亮着」= 这一下没生效，该早一点再点 —— 用默认 45 秒会把领宝箱拖成两三分钟。
     # 点一个宝箱多按几次没有副作用（不是购买/确认类按钮），窗口短一点是安全的。
+    # ``open-all-chests`` 是提交类动作，刻意不走这个短窗口：它要等的是服务器回执。
     _WEEKLY_CHEST_RETRY_SECONDS = 3.0
 
     def __init__(

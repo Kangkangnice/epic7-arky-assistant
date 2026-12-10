@@ -52,9 +52,6 @@ DEFAULTED_FIELDS = {
     # 推进型动作的开放出口（2026-11-28）：认得出当前是哪一页就算这一步结束。
     # 适用条件与「不许拿它当挡箭牌」的边界见 docs/TRANSITION_CONTRACTS.md。
     "advance_any": False,
-    # 提交即生效、不可撤销（2026-11-30）：来源页还在也不许重发，只等回执。
-    # 首个用户是骑士团捐赠的「确认支援」。
-    "irreversible": False,
     # 这一下就是开战（2026-11-30）：开战确认的授权窗口从点击前开始算。
     # 用户是远征与月塔的「battle-start」。
     "starts_battle": False,
@@ -123,9 +120,9 @@ def test_no_action_call_passes_more_than_two_positional_arguments():
 
 
 def test_arena_keeps_the_field_names_the_transactional_runner_reads():
-    """``TransactionalRunnerBase`` 按名字读这三个字段，改名就等于静默改契约。"""
+    """``TransactionalRunnerBase`` 按名字读这两个字段，改名就等于静默改契约。"""
     names = {field.name for field in fields(arena.Action)}
-    assert {"source_state", "target_states", "irreversible"} <= names
+    assert {"source_state", "target_states"} <= names
 
 
 def test_hero_synthesis_no_longer_drifts_from_the_contract_field_names():

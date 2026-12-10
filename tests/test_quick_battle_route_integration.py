@@ -178,6 +178,7 @@ def test_arena_quick_option_uses_the_quick_button_when_enabled():
     assert action.target_states == (
         ArenaState.QUICK_WAIT,
         ArenaState.BATTLE,
+        ArenaState.QUICK_RESULT,
         ArenaState.RESULT,
     )
     # 快速战斗点击是真实开战输入，但不打开「战斗开始」确认授权窗口。

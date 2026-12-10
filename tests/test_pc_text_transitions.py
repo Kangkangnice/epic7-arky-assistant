@@ -57,7 +57,7 @@ def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card()
         assert machine.next_action(opened) is None
 
 
-def test_craft_waits_for_one_pc_result_receipt_without_resubmitting():
+def test_craft_retries_confirm_while_dialog_remains_and_counts_only_after_result():
     machine = CraftEquipmentStateMachine(TEMPLATES, plan=CraftPlan(cycles=2))
     with matching_backend("pc"):
         confirmation = frame("epic7_craft_equipment", "confirm_from_result")
@@ -65,7 +65,8 @@ def test_craft_waits_for_one_pc_result_receipt_without_resubmitting():
         assert machine.observe_page(confirmation) is CraftPage.CONFIRM
         action = machine.next_action(confirmation)
         assert action.name == "confirm-craft"
-        assert machine.next_action(confirmation) is None
+        # 确认框还挂着 = 这一下没生效，按公共口径同名补点。
+        assert machine.next_action(confirmation).name == "confirm-craft"
         assert machine.next_action(frame("epic7_craft_equipment", "tidy")) is None
         assert machine.completed_cycles == 0
         assert machine.observe_page(result) is CraftPage.RESULT

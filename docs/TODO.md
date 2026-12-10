@@ -14,7 +14,7 @@
 
 <a id="刷书签"></a>
 
-- [ ] **刷书签交易回执**。分别对账「已提交、回执不明」和「已记购买成功、流水待核」两笔扣款。将购买与刷新回执不明路径接入原地对账；回放证明无第二次提交、无公共回大厅、无后续任务或巡检。覆盖取图超时及目标商品因识别遗漏消失（非真实售罄或已购）的反例，不得误记成功。目标候选实机覆盖零刷新、已购、售罄、遮挡、同排商品、金币与天空石不足。[路线及证据](maintenance/shop_refresh.md#验收证据)
+- [ ] **刷书签交易回执**。分别对账「已提交、回执不明」和「已记购买成功、流水待核」两笔扣款。将购买与刷新回执不明路径接入原地对账；按公共转场契约验证有效来源下输入丢失可补点、来源退出后不重发旧坐标；回执未明按公共编排契约报告，不虚报完成。覆盖取图超时及目标商品因识别遗漏消失（非真实售罄或已购）的反例，不得误记成功。目标候选实机覆盖零刷新、已购、售罄、遮挡、同排商品、金币与天空石不足。[路线及证据](maintenance/shop_refresh.md#验收证据)
 - [ ] **竞技场金币刷新**。当前付费判据不读具体金额，同一确认框允许有限重试，确认输入计入次数但未核实际扣款。先复现并核对报价、实际扣款、回执和单次提交安全边界；以安全契约和经授权的对账为关闭条件，不以选项存在或输入计数代替验收。[竞技场](maintenance/arena.md)
 - [ ] **英雄合成材料星级**。本体进刻印前须确认为三星；右侧材料卡星级尚未独立确认。先核实三星本体与四星同名副本的可消耗反例，评估材料星级护栏；涉及消耗范围变更须经维护者决定，不能以本体星级证明材料安全。[英雄合成](maintenance/hero_synthesis.md)
 - [ ] **迷宫强化石：回顶定位入口并确认 1 区域**。两层列表均先确认当前页面并查看目标，看到完整目标就直接选，否则仅在对应列表内有界回顶，每次画面停稳后再识别。外层迷宫列表可能停在后续迷宫，回顶找第一座「混乱的提雷尔城」；内层区域列表可能停在 4、5 区域或只露出半个 1 区域，回顶找完整「1 区域」。到顶仍认不出或列表不动就停，不盲点；只在 1 区域与选中标记同行成立后进入「选择队伍」。验收：两层分别覆盖目标已可见、停在后段后回顶；内层覆盖 1 区域半露且 4 区域选中时不误进，并保留「完成探险」与地图标记验证。[Issue #58](https://github.com/Kangkangnice/epic7-arky-assistant/issues/58) · [迷宫](maintenance/labyrinth_stone.md)
@@ -114,6 +114,7 @@
 | 方向 | 入口 |
 | --- | --- |
 | Git 与开源协作、外部贡献 | [Issue #93](https://github.com/Kangkangnice/epic7-arky-assistant/issues/93) · [Issue #97](https://github.com/Kangkangnice/epic7-arky-assistant/issues/97) |
+| 公共动作执行架构与过度防御 | [Issue #107](https://github.com/Kangkangnice/epic7-arky-assistant/issues/107) |
 | 架构复杂度、运行时与共享导航 | [PR #68（审计基线）](https://github.com/Kangkangnice/epic7-arky-assistant/pull/68) · [PR #83（公共覆盖）](https://github.com/Kangkangnice/epic7-arky-assistant/pull/83) |
 | 双端画布及素材、测试截图治理 | [PR #64](https://github.com/Kangkangnice/epic7-arky-assistant/pull/64) · [PR #77](https://github.com/Kangkangnice/epic7-arky-assistant/pull/77) |
 | 刷书签性能 | [PR #60](https://github.com/Kangkangnice/epic7-arky-assistant/pull/60)（先核对安全与回归证据，不与交易回执缺口混同） |

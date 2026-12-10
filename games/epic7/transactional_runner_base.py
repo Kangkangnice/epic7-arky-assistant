@@ -2,7 +2,7 @@
 
 ModeRunnerBase 每帧重新决策，以动作契约及页面对账确认转场；
 本类等待目标状态连续两帧成立，再调用 machine.commit()。
-来源稳定且可逆、尚未离开并满足重试门槛时才允许补点（最多四次）。
+来源稳定、尚未离开并满足重试门槛时允许补点（最多四次）。
 可选画面冻结保护、无进展和绝对超时；业务差异由路线钩子负责。
 
 两种执行器的状态提交和结论门槛不同，本类不继承 ModeRunnerBase。
@@ -396,7 +396,7 @@ class TransactionalRunnerBase:
     def _execute_transition(self, action: Any) -> None:
         """执行事务动作，目标状态连续两帧成立后提交状态。
 
-        仅来源仍稳定、未曾离开、可逆且满足重试契约时允许补点，最多四次。
+        仅来源仍稳定、未曾离开且满足重试契约时允许补点，最多四次。
         失败由 _transition_failure_message 决定抛错或记录诊断。
         started 从点击前起算绝对预算；progressed 从静置后起算无进展预算。
         各路线预算见 _transition_budget。

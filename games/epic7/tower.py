@@ -760,7 +760,7 @@ class TowerStateMachine:
             return self._action(
                 "select-team", self._POINT_SELECT_TEAM,
                 source_page="楼层列表",
-                target_states=(TowerState.TEAM,),
+                target_states=(TowerState.TEAM, TowerState.BATTLE),
                 reason="识别到楼层列表，点击选择队伍",
             )
 

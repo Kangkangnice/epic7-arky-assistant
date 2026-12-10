@@ -86,6 +86,32 @@ def test_quick_wait_enters_quick_result_and_records_outcome_once():
     assert any("战斗=快速" in line for line in logs)
 
 
+def test_quick_wait_accepts_normal_result_and_records_once():
+    wait = fixture("quick_wait_live_20261209")
+    result = fixture("result")
+    clicks: list[tuple[int, int]] = []
+    runner = make_runner([wait, wait, result, result, result], clicks=clicks)
+    runner._await_quick_result()
+    assert runner.machine.state is ArenaState.RESULT
+    assert sum(runner.outcome_tally.values()) == 1
+    assert runner.machine.completed_cycles == 0
+    assert clicks == []
+
+
+def test_quick_wait_accepts_normal_battle_and_hands_off_once():
+    wait = fixture("quick_wait_live_20261209")
+    battle = fixture("battle")
+    clicks: list[tuple[int, int]] = []
+    runner = make_runner([wait, wait, battle, battle], clicks=clicks)
+    handoffs: list[int] = []
+    runner._run_committed_battle = lambda *, cycle: handoffs.append(cycle)
+    runner._await_quick_result()
+    assert runner.machine.state is ArenaState.BATTLE
+    assert handoffs == [1]
+    assert clicks == []
+    assert sum(runner.outcome_tally.values()) == 0
+
+
 def test_quick_wait_detects_purchase_popup_and_never_touches_it():
     popup = fixture("quick_count_purchase_popup_live_20261209")
     clicks: list[tuple[int, int]] = []

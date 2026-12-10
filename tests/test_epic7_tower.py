@@ -1149,6 +1149,18 @@ class RetrySuppressionTests(unittest.TestCase):
         )
         return runner, runtime
 
+    def test_select_team_accepts_direct_battle_without_reclick(self):
+        source = recorded_screen("floor_list")
+        battle = recorded_screen("battle_manual_auto_icon_dead_zone")
+        runner, runtime = self._runner((source, battle, battle))
+        action = runner.machine.next_action(source)
+        self.assertFalse(action.starts_battle)
+        self.assertFalse(runner.machine.action_source_visible(battle, action))
+        runner._execute_transition(action)
+        self.assertEqual(TowerState.BATTLE, runner.machine.state)
+        self.assertEqual(["select-team"], [name for _, name in runtime.clicks])
+        self.assertEqual(0, runner.machine.completed_cycles)
+
     def _run_select_team(
         self, screens: tuple[np.ndarray, ...]
     ) -> tuple[int, list[str]]:

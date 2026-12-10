@@ -26,7 +26,6 @@ from auto_game_unified.core.runtime import (
 )
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
-    DEFAULT_TRANSITION_TIMEOUT_SECONDS,
     ConclusionGate,
     StableObservation,
 )
@@ -636,7 +635,6 @@ class ModeRunnerBase:
         last_action_name: Optional[str] = None
         last_action_clicked_at: Optional[float] = None
         last_transition_action: Any = None
-        transition_deadline: Optional[float] = None
         retry_wait_logged = False
         action_attempts = 0
         black_started: Optional[float] = None
@@ -653,29 +651,6 @@ class ModeRunnerBase:
                 raise
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
-
-            # 普通转场的期限独立于最近点击、状态变更和黑屏计时；
-            # 所有观察分支（含未稳定、未知画面）共用这一上限。
-            if (
-                last_transition_action is not None
-                and transition_deadline is not None
-                and self.now() >= transition_deadline
-            ):
-                diagnostic = self.runtime.save_diagnostic(
-                    f"timeout_transition_{last_transition_action.name}", screen
-                )
-                self._save_failure_diagnostic(
-                    diagnostic,
-                    screen,
-                    action=last_transition_action,
-                    attempt=action_attempts,
-                    conclusion="普通转场超过首次点击期限，目标未确认",
-                )
-                raise RuntimeError(
-                    f"页面无进展：等待动作[{last_transition_action.name}]"
-                    f"转场超时（{DEFAULT_TRANSITION_TIMEOUT_SECONDS:.0f} 秒）；"
-                    f"已安全停止并保存诊断 {diagnostic}"
-                )
 
             black_timeout = self._BLACK_SCREEN_TIMEOUT_SECONDS
             if black_timeout is not None and self._is_black_screen(screen):
@@ -876,7 +851,6 @@ class ModeRunnerBase:
                     + (f" {detail}" if detail else "")
                 )
                 last_transition_action = None
-                transition_deadline = None
                 retry_recovered(self.runtime, f"动作重试 {last_action_name}")
                 recent_actions.clear()
             elif last_transition_action is not None:
@@ -958,14 +932,6 @@ class ModeRunnerBase:
                 continue
 
             if action is not None:
-                if (
-                    last_transition_action is not None
-                    and transition_deadline is not None
-                    and action_attempts >= 4
-                ):
-                    # 点击已用完，剩余期限只验收，不赠送输入或提前换策。
-                    self.sleep(self.poll_seconds)
-                    continue
                 if action.name == last_action_name:
                     since_click = (
                         self.now() - last_action_clicked_at
@@ -973,6 +939,13 @@ class ModeRunnerBase:
                         else self._action_retry_seconds(action.name)
                     )
                     retry_seconds = self._action_retry_seconds(action.name)
+                    if (
+                        last_transition_action is not None
+                        and action.name in self._ORDINARY_TRANSITION_ACTIONS
+                        and action_attempts >= 4
+                    ):
+                        # 第四次输入后保留该状态原有验收窗口，不按补点冷却提前收场。
+                        retry_seconds = max(retry_seconds, self._timeout_for(self.machine.state))
                     if since_click < retry_seconds:
                         if not retry_wait_logged:
                             remaining = retry_seconds - since_click
@@ -1074,12 +1047,6 @@ class ModeRunnerBase:
                 if decision_hint:
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
-                    )
-                if last_transition_action is None:
-                    transition_deadline = (
-                        self.now() + DEFAULT_TRANSITION_TIMEOUT_SECONDS
-                        if target_pages and action.name in self._ORDINARY_TRANSITION_ACTIONS
-                        else None
                     )
                 self._perform_action(action)
                 self._after_action_click(action)

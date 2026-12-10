@@ -8,7 +8,6 @@ import numpy as np
 
 
 DEFAULT_ACTION_RETRY_SECONDS = 5.0
-DEFAULT_TRANSITION_TIMEOUT_SECONDS = 30.0
 
 
 @dataclass

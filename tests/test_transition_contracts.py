@@ -155,7 +155,7 @@ class CurrentDecisionRetryTests(unittest.TestCase):
         )
 
 
-class OrdinaryTransitionDeadlineTests(unittest.TestCase):
+class OrdinaryTransitionRetryTests(unittest.TestCase):
     def test_late_target_is_accepted_after_four_clicks(self):
         first = FakeAction("open", source_page="source", target_pages=("target",))
         machine = FakeMachine(first)
@@ -169,7 +169,7 @@ class OrdinaryTransitionDeadlineTests(unittest.TestCase):
         runner._TIMEOUT_SECONDS = {"fake.page": 100}
 
         def decide(*_):
-            if runtime.now_value >= 24:
+            if runtime.now_value >= 35:
                 machine._confirmed_page = "target"
                 machine.completed_cycles = 1
                 return None
@@ -182,7 +182,7 @@ class OrdinaryTransitionDeadlineTests(unittest.TestCase):
         ):
             self.assertEqual(1, runner.run(max_cycles=1))
         self.assertEqual([0, 5, 10, 15], times)
-        self.assertEqual(24, runtime.now_value)
+        self.assertEqual(35, runtime.now_value)
 
 
 class TransitionContractRegistryTests(unittest.TestCase):

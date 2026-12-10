@@ -2374,7 +2374,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(any("点击验收=无效" in log for log in logs))
         self.assertEqual(1, len(probes), f"通道自检应只补一次，实际 {len(probes)} 次")
 
-    def test_navigation_four_click_budget_and_common_deadline(self):
+    def test_navigation_four_click_budget_and_last_observation_window(self):
         clock = [0.0]
         times = []
         lobby = fixture("lobby")
@@ -2390,9 +2390,9 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
-            navigator._transition("lobby", "story_stage", "lobby_story", "open-story", source_screen=lobby)
+            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby)
         self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
-        self.assertEqual(30.0, clock[0])
+        self.assertEqual(60.0, clock[0])
 
     def test_navigation_accepts_late_target_after_last_click(self):
         clock = [0.0]
@@ -2400,7 +2400,7 @@ class NavigationTests(unittest.TestCase):
         lobby = fixture("lobby")
         target = fixture("story_stage")
         runtime = Runtime(
-            lambda: target if clock[0] >= 24.0 else lobby,
+            lambda: target if clock[0] >= 35.0 else lobby,
             lambda point: times.append(clock[0]),
             emit=lambda _: None,
             monotonic=lambda: clock[0],
@@ -2411,10 +2411,10 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         navigator._transition(
-            "lobby", "story_stage", "lobby_story", "open-story", source_screen=lobby
+            "lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby
         )
         self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
-        self.assertEqual(24.5, clock[0])
+        self.assertEqual(35.5, clock[0])
 
     def test_navigation_does_not_replay_cached_source_after_exit(self):
         clock = [0.0]
@@ -2432,9 +2432,9 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
-            navigator._transition("lobby", "story_stage", "lobby_story", "open-story", source_screen=lobby)
+            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby)
         self.assertEqual(1, len(clicks))
-        self.assertEqual(30.0, clock[0])
+        self.assertEqual(45.0, clock[0])
 
     def test_absent_input_channel_probe_is_silently_skipped(self):
         """没装配探针时（干跑 / 测试替身）自检静默跳过，不抛错、不改变行为。"""

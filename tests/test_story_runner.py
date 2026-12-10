@@ -174,28 +174,36 @@ class StoryRunnerTests(unittest.TestCase):
             1, sum("执行点击 动作=prepare_battle 坐标=" in event for event in logs)
         )
 
-    def test_ordinary_transition_retry_does_not_extend_first_click_deadline(self):
-        clock = [0.0]
-        clicks = []
-        stage = fixture("stage")
-        with TemporaryDirectory() as directory:
-            runner = StoryRunner(
-                StoryStateMachine(build_story_templates(TEMPLATES)),
-                Runtime(
-                    lambda: stage,
-                    lambda _: clicks.append(clock[0]),
-                    emit=lambda _: None,
-                    diagnostic_dir=Path(directory),
-                    monotonic=lambda: clock[0],
-                ),
-                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
-            )
-            with self.assertRaisesRegex(RuntimeError, r"prepare_battle.*转场超时"):
-                runner.run(max_cycles=1)
+    def test_retry_click_gets_a_fresh_transition_timeout(self):
+        names = [
+            "assistant", "team", "story", "skip_confirm",
+            "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
+            "reward", "clear", "results", "complete", "next_stage",
+        ]
+        screens = iter(
+            [fixture("stage")] * 6
+            + [np.zeros((1132, 1982, 3), dtype=np.uint8)]
+            + [screen for screen in map(fixture, names) for _ in range(2)]
+        )
+        now = [0.0]
 
-        self.assertEqual(4, len(clicks))
-        self.assertTrue(all(b - a >= 5 for a, b in zip(clicks, clicks[1:], strict=False)))
-        self.assertEqual(30.0, clock[0] - clicks[0])
+        def wait(_: float) -> None:
+            now[0] += 20.0
+
+        runner = StoryRunner(
+            StoryStateMachine(build_story_templates(TEMPLATES)),
+            Runtime(
+                lambda: next(screens),
+                lambda _: None,
+                emit=lambda _: None,
+                monotonic=lambda: now[0],
+            ),
+            sleep=wait,
+        )
+
+        completed = runner.run(max_cycles=1)
+
+        self.assertEqual(1, completed)
 
     def test_dry_run_rejects_unknown_screen_without_polling(self):
         sleeps: list[float] = []
@@ -284,7 +292,7 @@ class StoryRunnerTests(unittest.TestCase):
             )
 
             with self.assertRaisesRegex(
-                RuntimeError, r"prepare_battle.*转场超时"
+                RuntimeError, r"动作 prepare_battle 点击4次后画面未推进"
             ):
                 runner.run(max_cycles=1)
 

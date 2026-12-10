@@ -7,7 +7,7 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
-from auto_game_unified.core.failure_history import FailureHistory
+from auto_game_unified.core.failure_history import FailureHistory, exception_stack
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogWriter, format_log_line,
@@ -350,7 +350,8 @@ class Runtime:
             return
         try:
             self.failure_history.save(
-                self.diagnostic_dir, f"{type(error).__name__}: {error}", self.log_path
+                self.diagnostic_dir, f"{type(error).__name__}: {error}", self.log_path,
+                stack=exception_stack(error),
             )
         except Exception as diagnostic_error:
             # Even when the disk is full the original route exception must survive.

@@ -21,7 +21,9 @@ from auto_game_unified.core.countdown import (
     moonlight_suffix,
     remaining_text,
 )
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import (
+    StackFrame, exception_stack, freeze_before_retry, retry_recovered,
+)
 from auto_game_unified.core.run_events import progress_line
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
@@ -106,6 +108,7 @@ class DailyOutcome:
     # 缺的是什么。显示词只看这两个字段与轮次，不解析日志中文。
     natural_end: bool = False
     resource_reason: str | None = None
+    failure_stack: list[StackFrame] = field(default_factory=list, repr=False, compare=False)
 
     def progress_line(self) -> str:
         status = "completed" if self.is_natural_end() else self.status
@@ -563,6 +566,7 @@ def run_daily_tasks(
                     label=label,
                     status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=f"{type(error).__name__}: {error}",
+                    failure_stack=exception_stack(error),
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -574,6 +578,7 @@ def run_daily_tasks(
                     label=label,
                     status="failed",
                     detail=f"{type(error).__name__}: {error}",
+                    failure_stack=exception_stack(error),
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )

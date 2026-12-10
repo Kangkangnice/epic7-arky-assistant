@@ -18,6 +18,21 @@ if TYPE_CHECKING:
 
 FAILURE_WINDOW_ENV = "EPIC7_FAILURE_WINDOW"
 MAX_FRAMES = 5
+MAX_STACK_FRAMES = 32
+StackFrame = dict[str, str | int]
+
+
+def exception_stack(error: BaseException) -> list[StackFrame]:
+    """Keep actual traceback locations without source text, locals or absolute paths."""
+    frames: deque[StackFrame] = deque(maxlen=MAX_STACK_FRAMES)
+    tb = error.__traceback__
+    while tb is not None:
+        code = tb.tb_frame.f_code
+        module = tb.tb_frame.f_globals.get("__name__", "")
+        frames.append({"module": str(module), "file": Path(code.co_filename).name,
+                       "function": code.co_name, "line": tb.tb_lineno})
+        tb = tb.tb_next
+    return list(frames)
 
 
 class FailureHistory:
@@ -45,7 +60,8 @@ class FailureHistory:
             self._detail = ""
             self._before_retry = None
 
-    def save(self, directory: Path, error: str, log_path: Path | None = None) -> None:
+    def save(self, directory: Path, error: str, log_path: Path | None = None, *,
+             stack: list[StackFrame] | None = None) -> None:
         import cv2
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
@@ -61,6 +77,7 @@ class FailureHistory:
                 archive.writestr("incident.json", json.dumps({
                     "route": directory.name.removeprefix("epic7_"),
                     "error": error,
+                    "exception_stack": stack or [],
                     "reason": self._detail or self.reason or "路线抛出异常",
                     "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
                     "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",

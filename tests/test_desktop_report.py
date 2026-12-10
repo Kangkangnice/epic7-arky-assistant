@@ -324,3 +324,31 @@ def test_report_prunes_older_archives(tmp_path):
     remaining = sorted(path.name for path in reports.glob("E7-*.zip"))
     assert len(remaining) == 2
     assert output.name in remaining
+
+
+def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    runtime = Runtime(lambda: np.zeros((2, 2, 3), dtype=np.uint8), lambda _: None,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+
+    def failing_call():
+        raise RuntimeError("test failure")
+
+    try:
+        failing_call()
+    except RuntimeError as error:
+        runtime.record_failure(error)
+    output = export_failure_report(root=root, modes=("story",), backend="pc",
+                                   pc_input_mode="background", exit_code=1,
+                                   last_output="failed", user_home=home, incident_path=incident)
+    report = json.loads(_read(output, "report.json"))
+    stack = report["exception_stack"]
+    assert stack[-1]["function"] == "failing_call"
+    assert stack[-1]["file"] == "test_desktop_report.py"
+    assert stack[-1]["line"] > 0
+    assert all(set(frame) == {"module", "file", "function", "line"} for frame in stack)
+    assert str(tmp_path) not in json.dumps(stack)

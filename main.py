@@ -1190,7 +1190,8 @@ def _run_daily_scoped(
         if outcome.status == "failed" and os.environ.get(FAILURE_WINDOW_ENV):
             try:
                 FailureHistory().save(
-                    DATA_ROOT / "runtime_diagnostics" / f"epic7_{outcome.mode}", outcome.detail
+                    DATA_ROOT / "runtime_diagnostics" / f"epic7_{outcome.mode}", outcome.detail,
+                    stack=outcome.failure_stack,
                 )
             except OSError as error:
                 print(f"故障信息留存失败：{error}", flush=True)

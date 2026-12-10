@@ -74,8 +74,7 @@ class TransactionalRunnerBase:
 
     # 点下去就花资源、提交后必须凭回执对账的动作名。
     # 这些动作点击发出之后**读回执时取图超时**，按「已提交」收尾：停下对账、
-    # 保留现场，不回大厅。补点口径不受影响 —— 只有画面取不到、无法判断这一下
-    # 有没有生效时才走这条。
+    # 保留现场，不回大厅；每笔不可逆提交只发送一次，不能用仍在的弹窗授权重发。
     _RECEIPT_PENDING_ACTIONS: frozenset[str] = frozenset()
 
     # ---- 战斗移交 ----
@@ -429,7 +428,9 @@ class TransactionalRunnerBase:
             )
         source_page = self._action_source_page(action)
         target_pages = self._action_target_pages(action)
+        receipt_pending = action.name in self._RECEIPT_PENDING_ACTIONS
         retry = SourceRetryGate(
+            max_attempts=1 if receipt_pending else 4,
             retry_seconds=(
                 DEFAULT_ACTION_RETRY_SECONDS
                 if action.name in self._ORDINARY_TRANSITION_ACTIONS
@@ -534,6 +535,11 @@ class TransactionalRunnerBase:
             conclusion="来源页面未退出或目标页面未稳定出现",
         )
         self._log_transition_failed(action, retry.attempts, diagnostic)
+        if receipt_pending:
+            raise PurchaseReceiptUnclear(
+                f"动作 {action.name} 已提交，未稳定进入目标页面，回执未明；"
+                f"禁止重发，保留现场。诊断={diagnostic}"
+            )
         message = self._transition_failure_message(action, retry.attempts, diagnostic)
         if message is not None:
             raise RuntimeError(message)

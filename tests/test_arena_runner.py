@@ -258,7 +258,7 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertEqual(ArenaState.LIST, machine.state)
         self.assertEqual(1, machine.completed_cycles)
 
-    def test_ticket_purchase_retries_only_while_purchase_popup_remains(self):
+    def test_ticket_purchase_waits_for_delayed_receipt_without_resubmitting(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
             initial_state=ArenaState.BATTLE,
@@ -281,7 +281,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         runner._execute_transition(action)
 
-        self.assertEqual([action.point, action.point], clicks)
+        self.assertEqual([action.point], clicks)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_refresh_retries_initial_click_and_requires_stable_safe_list(self):

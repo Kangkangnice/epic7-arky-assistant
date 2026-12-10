@@ -319,7 +319,7 @@ class PurchaseRefusalTests(unittest.TestCase):
     仍停在来源页才失败，不按资源耗尽收尾。
     """
 
-    def test_purchase_retries_four_times_then_fails(self):
+    def test_purchase_submits_once_then_stops_on_unclear_receipt(self):
         popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
         frames = _Frames([popup] * 30, max_captures=60)
 
@@ -351,9 +351,9 @@ class PurchaseRefusalTests(unittest.TestCase):
 
         actions = [action for _, action in recorder.clicks]
         self.assertEqual(
-            4,
+            1,
             actions.count("purchase-friendship-ticket"),
-            f"购买应按公共口径补点到 4 次：{actions}",
+            f"同一笔购买只允许提交一次：{actions}",
         )
         self.assertEqual(
             0,
@@ -363,10 +363,7 @@ class PurchaseRefusalTests(unittest.TestCase):
         self.assertEqual([], homed, "失败收工不执行正常收尾回家")
         self.assertFalse(runner.resource_exhausted, "没有明确拒绝证据，不能记资源耗尽")
         self.assertIn("未稳定进入", str(caught.exception), str(caught.exception))
-        self.assertTrue(
-            any("尝试=4/4" in line for line in recorder.lines),
-            f"没记下第 4 次补点：{recorder.lines}",
-        )
+        self.assertIn("回执未明", str(caught.exception))
 
 
 if __name__ == "__main__":

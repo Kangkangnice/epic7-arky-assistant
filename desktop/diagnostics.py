@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from auto_game_unified.desktop.preflight import PreflightReport
 
 PREFLIGHT_LOG_NAME = "desktop_preflight.log"
+_TRACE_LIMIT = 256 * 1024
 
 # QQ 通知出错时日志里可能带出 C2C 请求地址；openid 是接收者的个人标识，导出前抹掉。
 _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")

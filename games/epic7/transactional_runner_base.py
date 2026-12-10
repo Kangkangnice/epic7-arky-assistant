@@ -35,6 +35,7 @@ from auto_game_unified.core.runtime import (
     SceneEvidenceUnconfirmed,
 )
 from auto_game_unified.core.supervisor import (
+    DEFAULT_ACTION_RETRY_SECONDS,
     ConclusionGate,
     SourceRetryGate,
     StableObservation,
@@ -64,6 +65,7 @@ class TransactionalRunnerBase:
     # 点击后**第一帧**之前先静置多久（跳过点击后的动画帧）。
     # ``None`` = 用 ``poll_seconds``：等价于「点完先睡一轮再截第一帧」。
     _SETTLE_SECONDS: Optional[float] = None
+    _ORDINARY_TRANSITION_ACTIONS: frozenset[str] = frozenset()
 
     # 启用后，来源仍在也须确认画面有效且未冻结才能补点；冻结只等待。
     # 默认 False；月塔显式启用。不得未经各路线回归及授权改变默认行为。
@@ -394,6 +396,25 @@ class TransactionalRunnerBase:
         """
         del action, screen, source_left
 
+    def _retry_point(self, action: Any, screen: np.ndarray) -> Optional[tuple[int, int]]:
+        """普通转场补点重新核对同一契约及当前控件；特殊动作沿用独立判据。"""
+        if action.name not in self._ORDINARY_TRANSITION_ACTIONS:
+            return action.point
+        try:
+            current, _ = self.machine.preview(screen)
+        except (UnrecognizedScreen, ResourceExhausted, SceneEvidenceUnconfirmed):
+            # 本帧不能证明原操作可执行；不能用一次试算替代待确认转场的结果。
+            return None
+        if (
+            current is None
+            or current.name != action.name
+            or current.source_state != action.source_state
+            or current.target_states != action.target_states
+            or self._action_source_page(current) != self._action_source_page(action)
+        ):
+            return None
+        return current.point
+
     def _execute_transition(self, action: Any) -> None:
         """执行事务动作，目标状态连续两帧成立后提交状态。
 
@@ -408,7 +429,14 @@ class TransactionalRunnerBase:
             )
         source_page = self._action_source_page(action)
         target_pages = self._action_target_pages(action)
-        retry = SourceRetryGate(now=self.now)
+        retry = SourceRetryGate(
+            retry_seconds=(
+                DEFAULT_ACTION_RETRY_SECONDS
+                if action.name in self._ORDINARY_TRANSITION_ACTIONS
+                else 0.0
+            ),
+            now=self.now,
+        )
         target_stable = StableObservation(required=2)
         started = self.now()
         absolute, no_progress = self._transition_budget(action)
@@ -470,15 +498,17 @@ class TransactionalRunnerBase:
                             f"来源={source_page}仍在 原因={block_reason}"
                         )
                 elif retry.can_retry:
-                    freeze_before_retry(self.runtime, f"转场重试 {action.name}")
-                    retry.record_retry()
-                    self.runtime.log(
-                        f"模式={self._MODE_LABEL} 转场重试 动作={action.name} "
-                        f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={action.point}"
-                    )
-                    self.runtime.click(action.point, action.name)
-                    self.sleep(settle)
-                    continue
+                    point = self._retry_point(action, screen)
+                    if point is not None:
+                        freeze_before_retry(self.runtime, f"转场重试 {action.name}")
+                        retry.record_retry()
+                        self.runtime.log(
+                            f"模式={self._MODE_LABEL} 转场重试 动作={action.name} "
+                            f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
+                        )
+                        self.runtime.click(point, action.name)
+                        self.sleep(settle)
+                        continue
             elif retry.source_left and not source_left_before:
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 等待转场 动作={action.name} "

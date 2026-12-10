@@ -2151,6 +2151,7 @@ class ArenaRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "竞技场"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"challenge", "confirm-result"})
 
     _TIMEOUT_SECONDS = {
         ArenaState.LIST: 40,

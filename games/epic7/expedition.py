@@ -1123,6 +1123,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "远征"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"open-my-posters", "prepare-battle"})
     _UNSTABLE_PREVIEW_TIMEOUT_STATES = (ExpeditionState.DIFFICULTY,)
     # 一个 45 秒走天下（不分页面档）。
     _STATE_TIMEOUT_SECONDS = 45

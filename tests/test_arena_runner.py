@@ -124,19 +124,51 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
         action = machine.next_action(fixture("selected"))
-        screens = iter(
-            [fixture("selected"), fixture("selected"), fixture("team"), fixture("team")]
-        )
+        selected, team = fixture("selected"), fixture("team")
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
+        times = []
+
+        def click(point):
+            clicks.append(point)
+            times.append(clock[0])
+
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: selected if len(clicks) < 2 else team,
+                click, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)
 
         self.assertEqual([action.point, action.point], clicks)
+        self.assertGreaterEqual(times[1] - times[0], 5.0)
+        self.assertEqual(ArenaState.TEAM, machine.state)
+
+    def test_challenge_retries_at_fresh_coordinate_not_old_point(self):
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES), initial_state=ArenaState.SELECTED,
+        )
+        selected, team = fixture("selected"), fixture("team")
+        current = machine.next_action(selected)
+        old = replace(current, point=(10, 10))
+        clock = [0.0]
+        clicks = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: selected if len(clicks) < 2 else team,
+                clicks.append, emit=lambda _: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        runner._execute_transition(old)
+        self.assertEqual([old.point, current.point], clicks)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_first_target_frame_blocks_retry_even_when_source_also_matches(self):
@@ -207,14 +239,17 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.RESULT,
         )
         action = machine.next_action(fixture("result"))
-        screens = iter(
-            [fixture("result"), fixture("result"), fixture("list"), fixture("list")]
-        )
+        result, lobby = fixture("result"), fixture("list")
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: result if len(clicks) < 2 else lobby,
+                clicks.append, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)

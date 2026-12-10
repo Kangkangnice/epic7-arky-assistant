@@ -1023,6 +1023,7 @@ class TowerRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "月塔"
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({"enter-tower", "select-team", "next-floor"})
 
     # 月塔的转场比远征慢：实测「结算页 -> 准备战斗页」约 **7 秒**，
     # 而「战斗开始 -> 进战斗」还要转场动画。统一给 60 秒（比远征的 45 秒宽），

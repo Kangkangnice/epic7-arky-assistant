@@ -2374,6 +2374,33 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(any("点击验收=无效" in log for log in logs))
         self.assertEqual(1, len(probes), f"通道自检应只补一次，实际 {len(probes)} 次")
 
+    def test_navigation_does_not_reclick_when_input_probe_finishes_on_target(self):
+        clock = [0.0]
+        clicks = []
+        probes = []
+        lobby, target = fixture("lobby"), fixture("story_stage")
+
+        def probe():
+            probes.append(clock[0])
+            clock[0] += 3.0
+
+        runtime = Runtime(
+            lambda: target if probes else lobby,
+            clicks.append, emit=lambda _: None, monotonic=lambda: clock[0],
+            input_channel_probe=probe,
+        )
+        navigator = Epic7Navigator(
+            build_navigation_templates(TEMPLATES), runtime,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
+        )
+        reached = navigator._transition(
+            "lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby
+        )
+        self.assertIs(reached, target)
+        self.assertEqual(2, len(clicks))
+        self.assertEqual(1, len(probes))
+
     def test_navigation_four_click_budget_and_last_observation_window(self):
         clock = [0.0]
         times = []
@@ -2391,8 +2418,8 @@ class NavigationTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
             navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby)
-        self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
-        self.assertEqual(60.0, clock[0])
+        self.assertEqual([0.0, 5.0, 10.5, 15.5], times)
+        self.assertEqual(60.5, clock[0])
 
     def test_navigation_accepts_late_target_after_last_click(self):
         clock = [0.0]
@@ -2413,7 +2440,7 @@ class NavigationTests(unittest.TestCase):
         navigator._transition(
             "lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby
         )
-        self.assertEqual([0.0, 5.0, 10.0, 15.0], times)
+        self.assertEqual([0.0, 5.0, 10.5, 15.5], times)
         self.assertEqual(35.5, clock[0])
 
     def test_navigation_does_not_replay_cached_source_after_exit(self):

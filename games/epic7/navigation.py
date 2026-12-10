@@ -1866,6 +1866,7 @@ class Epic7Navigator:
             hero_container_logged = False
             # 「来源已离开、目标未到，只等」这一档只记一次日志（否则每轮都刷）。
             transition_wait_logged = False
+            input_channel_checked = False
             last_source: Optional[np.ndarray] = None
             for _ in range(self.transition_frames):
                 screen, observation = self._capture()
@@ -2017,6 +2018,7 @@ class Epic7Navigator:
                         verify_started = None
                     elif (
                         attempt < 4
+                        and observation.name not in targets
                         and self.now() - verify_started >= self._CLICK_VERIFY_SECONDS
                     ):
                         freeze_before_retry(self.runtime, retry_reason)
@@ -2026,9 +2028,12 @@ class Epic7Navigator:
                             f"已等={self._CLICK_VERIFY_SECONDS:.0f}秒 "
                             f"状态=提前重试 尝试={attempt}/4"
                         )
-                        if attempt == 2:
-                            # 连续输入无效时先确认模拟器输入通道。
+                        if attempt == 2 and not input_channel_checked:
+                            # 通道探测可能耗时；完成后重新确认来源，不能沿用探测前的帧。
                             self.runtime.ensure_input_channel()
+                            input_channel_checked = True
+                            stable.reset()
+                            continue
                         last_source = screen
                         break
                 if is_stable and observation.name in targets:
@@ -2057,7 +2062,6 @@ class Epic7Navigator:
                 self.sleep(self.poll_seconds)
             # 只使用本轮验收明确允许重试的稳定来源帧，不使用转场前缓存。
             if last_source is not None and attempt < 4:
-                freeze_before_retry(self.runtime, retry_reason)
                 source_screen = last_source
                 self.runtime.log(
                     f"模式=导航 页面={page_label(source)} 等待=无转场 "

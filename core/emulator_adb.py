@@ -275,6 +275,15 @@ class AdbDeviceSpec:
     game_package: str
 
 
+def _boot_identity_digest(result: subprocess.CompletedProcess) -> str:
+    """Accept only a successful, non-nil Android boot UUID; never use error text."""
+    raw = (result.stdout or b"").strip().lower()
+    if (result.returncode != 0 or raw == b"00000000-0000-0000-0000-000000000000"
+            or not re.fullmatch(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", raw)):
+        return ""
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _probe_devices(
     adb: Path,
     game_packages: tuple[str, ...],
@@ -296,12 +305,18 @@ def _probe_devices(
     output = _output_bytes(listed).decode("utf-8", "replace")
 
     devices: list[AdbDeviceSpec] = []
-    boot_ids: dict[str, bytes] = {}
+    boot_ids: dict[str, str] = {}
 
-    def boot_id(serial: str) -> bytes:
+    def boot_id(serial: str) -> str:
         if serial not in boot_ids:
-            result = runner(adb, ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"])
-            boot_ids[serial] = result.stdout.strip() if result.returncode == 0 else b""
+            try:
+                result = runner(adb, ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"])
+                boot_ids[serial] = _boot_identity_digest(result)
+            except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+                boot_ids[serial] = ""
+                note("adb_boot_identity_query_failed", device=device_alias(serial),
+                     exception_type=type(error).__name__)
+            note("adb_alias_identity", device=device_alias(serial), available=bool(boot_ids[serial]))
         return boot_ids[serial]
 
     offline: list[str] = []
@@ -340,9 +355,10 @@ def _probe_devices(
                 break
         if not pids:
             continue
-        same_pid = [device for device in devices if device.game_pid == pids[0]]
-        if same_pid and (identity := boot_id(serial)) and any(
-            boot_id(device.serial) == identity for device in same_pid
+        same_process = [device for device in devices if device.game_pid == pids[0]
+                        and device.game_package == matched_package]
+        if same_process and (identity := boot_id(serial)) and any(
+            boot_id(device.serial) == identity for device in same_process
         ):
             note("adb_duplicate_instance", device=device_alias(serial))
             continue
@@ -639,11 +655,7 @@ class AdbEmulatorClient:
                 self.adb, [*self._base(), "shell", "cat", "/proc/sys/kernel/random/boot_id"],
                 timeout=_ADB_VERSION_TIMEOUT,
             )
-            raw = (result.stdout or b"").strip().lower()
-            valid = result.returncode == 0 and re.fullmatch(
-                rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", raw,
-            )
-            observed = hashlib.sha256(raw).hexdigest() if valid else ""
+            observed = _boot_identity_digest(result)
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             note("adb_boot_identity_query_failed", exception_type=type(error).__name__)
             observed = ""

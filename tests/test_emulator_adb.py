@@ -65,7 +65,7 @@ class FindAdbTests(unittest.TestCase):
 
 
 class DiscoverGameDeviceTests(unittest.TestCase):
-    """按游戏 PID 去重：一个模拟器的多端口 = 一个实例；多 PID = 多开。"""
+    """仅在游戏包、PID 和有效启动身份一致时合并设备别名。"""
 
     def test_multiple_ports_same_pid_collapse_to_one_device(self):
         listed = _result(
@@ -78,6 +78,8 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         def runner(_adb, args, **_kwargs):
             if args == ["devices"]:
                 return listed
+            if "boot_id" in args[-1]:
+                return _result(b"12345678-1234-1234-1234-123456789abc\n")
             return _result(b"3286\n")
 
         device = discover_game_device(Path("adb.exe"), runner=runner)
@@ -114,7 +116,8 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             if args == ["devices"]:
                 return _result(b"a\tdevice\nb\tdevice\n")
             if "boot_id" in args[-1]:
-                return _result(args[1].encode())
+                return _result(b"12345678-1234-1234-1234-123456789abc" if args[1] == "a"
+                               else b"abcdefab-1234-1234-1234-123456789abc")
             return _result(b"111\n")
 
         with self.assertRaisesRegex(EmulatorNotFound, "多个正在运行第七史诗"):
@@ -525,3 +528,41 @@ def test_excessive_local_ports_block_without_connecting(monkeypatch):
         discover_game_device(Path("adb.exe"), runner=runner)
     assert caught.value.code == "ENV-ADB-007"
     assert calls == [["devices"]]
+
+
+def test_invalid_boot_identity_never_merges_devices():
+    for invalid in (b"", b"3286", b"Permission denied", b"00000000-0000-0000-0000-000000000000"):
+        def runner(_adb, args):
+            if args == ["devices"]:
+                return _result(b"a\tdevice\nb\tdevice\n")
+            if "boot_id" in args[-1]:
+                return _result(invalid)
+            return _result(b"3286")
+        with unittest.TestCase().assertRaises(EmulatorNotFound) as caught:
+            discover_game_device(Path("adb.exe"), runner=runner)
+        assert caught.exception.code == "ENV-GAME-003"
+
+
+def test_same_boot_and_pid_different_packages_are_not_merged():
+    def runner(_adb, args):
+        if args == ["devices"]:
+            return _result(b"a\tdevice\nb\tdevice\n")
+        if "boot_id" in args[-1]:
+            return _result(b"12345678-1234-1234-1234-123456789abc")
+        target = GAME_PACKAGES[0] if args[1] == "a" else GAME_PACKAGES[-1]
+        return _result(b"123" if args[-1] == target else b"", returncode=0 if args[-1] == target else 1)
+    with unittest.TestCase().assertRaises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.exception.code == "ENV-GAME-003"
+
+
+def test_boot_query_timeout_does_not_merge_devices():
+    def runner(_adb, args):
+        if args == ["devices"]:
+            return _result(b"a\tdevice\nb\tdevice\n")
+        if "boot_id" in args[-1]:
+            raise subprocess.TimeoutExpired("adb", 3)
+        return _result(b"123")
+    with unittest.TestCase().assertRaises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.exception.code == "ENV-GAME-003"

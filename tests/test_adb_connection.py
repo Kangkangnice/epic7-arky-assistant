@@ -64,7 +64,7 @@ def test_selected_alias_is_preserved_when_same_instance_has_two_serials():
         if args == ["devices"]:
             output = b"127.0.0.1:5555\tdevice\n127.0.0.1:6520\tdevice\n"
         elif "boot_id" in args[-1]:
-            output = b"same-boot"
+            output = b"12345678-1234-1234-1234-123456789abc"
         else:
             output = b"123\n"
         return subprocess.CompletedProcess(args, 0, output, b"")

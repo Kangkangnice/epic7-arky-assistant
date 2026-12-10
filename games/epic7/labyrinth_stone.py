@@ -4,7 +4,8 @@
 - 地图按出口及邻近松鼠、宝箱布局定位；出口搜索及西行有明确次数上限。
 - 走路、过场与控件淡入时等待；明确遇战或寻路失败才走失败退出，保留真实原因。
 - 强化石须同一行类别、石字及购买按钮白字；友情点数和书签须图标、品名及授权一致。
-- 确认窗复核商品、货币、价格和配额后仅提交一次，连续两帧同行扣减证据才入账。
+- 确认窗复核商品、货币、价格和配额；提交后来源页仍在即按公共口径补点，
+  连续两帧同行扣减证据才入账。
 - 商店下滑只发手势；确认位移、次数和页底分别记账。达到扫描上限却未确认页底时保留现场。
 - 确认巡检完成才正常退出；回执未明、识别冲突不得当作成功或重复购买。
 - 已进入迷宫与退出后的同一详情页由 entered 进度标记区分。
@@ -34,7 +35,13 @@ from auto_game_unified.core.matcher import (
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
+from auto_game_unified.core.runtime import (
+    ManualStop,
+    PurchaseReceiptUnclear,
+    ResourceExhausted,
+    Runtime,
+    ShopScanUnconfirmed,
+)
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     BUY_BUTTON_WHITE_PIXELS,
@@ -180,6 +187,11 @@ _AFTER_ENTRY_STATES = frozenset(
 # 区域 1 是否被选中：金色选中框中心 y 与「1 区域」标签中心 y 的落差上限。
 # 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
 REGION_ROW_TOLERANCE = 90
+
+# 「选择 1 区域」按双击发：PC 客户端上区域行单击常被吞掉（12-10 现场同一坐标
+# 补点 4 次仍停在原页）。口径与支线地图节点相同（0.12 秒内同一坐标再点一下）；
+# 成败仍由页内判据与主循环补点复核，重试次数不变。
+_REGION_DOUBLE_TAP_GAP_SECONDS = 0.12
 
 # 寻路重试上界不超过三次，与公共同名动作四次额度保持区分。
 
@@ -399,8 +411,6 @@ class LabyrinthStoneStateMachine:
         # 回执成立时与 ``purchase_rows`` 同序记下品类，供收尾分项报账。
         self.receipt_kind: str | None = None
         self.purchase_kinds: list[str] = []
-        # 回执未明的行（按钮没变灰 / 那行找不到了）：不计入已买，收尾如实报错。
-        self.unclear_rows: list[int] = []
         # 已经提交过购买的行：无论回执成不成立都不再点（防重复扣费）。
         self.handled_rows: list[int] = []
         # 按钮可买（白字足）却没认出卖的是什么的行：这一行被跳过、不买，
@@ -634,7 +644,6 @@ class LabyrinthStoneStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            irreversible=name == "confirm-buy",
         )
 
     def _open_pause(self, screen: np.ndarray, page: str) -> LabyrinthStoneAction:
@@ -995,6 +1004,20 @@ class LabyrinthStoneStateMachine:
 
     def _at_shop(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.SHOP)
+        if self.receipt_row is not None:
+            # 确认框已关掉（回到商店）：核对同行配额扣减后才算这一笔买成。
+            # 没核对到就继续等；买过的行已在 handled_rows 里，不会重复点。
+            if not self._verify_receipt(screen):
+                return None
+            self.bought += 1
+            self.purchase_rows.append(self.receipt_row)
+            self.purchase_kinds.append(self.receipt_kind)
+            self.receipt_row = None
+            self.receipt_kind = None
+            self.pending_row = None
+            self.pending_kind = None
+            self.pending_quote = None
+            self.buy_armed = False
         if self._shop_scroll_pending and self._shop_list_moved(screen):
             self.shop_scroll_verified += 1
             self._shop_scroll_pending = False
@@ -1152,11 +1175,6 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_lobby(self, screen: np.ndarray):
-        # 回执未明是「提交了但没核对到配额扣减」⇒ 绝不当成普通成功，收尾如实报错。
-        if self.unclear_rows and not self.blocked_reason:
-            self.blocked_reason = (
-                f"{len(self.unclear_rows)} 笔购买回执未明（未计入已买，需人工核对）"
-            )
         if not self.shop_done and not self.blocked_reason:
             self.blocked_reason = "未完成迷宫商店巡检"
         if self.blocked_reason:
@@ -1272,7 +1290,6 @@ class LabyrinthStoneStateMachine:
             # 预览还原回执与确认位移账本，避免试算核销真实业务进度。
             self.receipt_row,
             self.receipt_kind,
-            list(self.unclear_rows),
             list(self.handled_rows),
             list(self.unrecognised_buyable_rows),
             self.shop_scroll_verified,
@@ -1309,7 +1326,6 @@ class LabyrinthStoneStateMachine:
                 self.buy_armed,
                 self.receipt_row,
                 self.receipt_kind,
-                self.unclear_rows,
                 self.handled_rows,
                 self.unrecognised_buyable_rows,
                 self.shop_scroll_verified,
@@ -1362,8 +1378,18 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     # 体感就是「一直点不到、过好一会又能点到」。被遮罩吃掉属于「点了没生效」，
     # 应当 8 秒就重点，而不是干等 45 秒（遮罩一两秒就散，散了再点必中）。
     # 8 秒也远小于商人房 60 秒状态超时，不会误触发超时失败。
+    #
+    # 提交类动作（``confirm-buy``）刻意**不在**这张表里：它要等的是服务器回执，
+    # 短窗口是给「遮罩一两秒就散」的可逆动作定的，对提交类不适用。
     _SHORT_RETRY_ACTIONS = frozenset(
-        {"select-region-1", "pan-map", "scroll-shop", "walk-west", "open-shop"}
+        {
+            "select-region-1",
+            "pan-map",
+            "scroll-shop",
+            "walk-west",
+            "open-shop",
+            "buy-stone",
+        }
     )
     _SHORT_RETRY_SECONDS = 8.0
 
@@ -1386,6 +1412,25 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         )
         machine.buy_friendship = buy_friendship
 
+    def run(self, max_cycles: Optional[int] = None) -> int:
+        """已提交购买却没核对到同行配额扣减时，按「待确认」收尾。
+
+        补点与超时仍走基类主循环；这里只把结论从普通失败改成对账现场：
+        正式入口遇到 ``PurchaseReceiptUnclear`` 不回大厅、标待确认，
+        否则钱可能已经花了，用户却只看到一条普通超时。
+        """
+        try:
+            return super().run(max_cycles)
+        except (ManualStop, PurchaseReceiptUnclear, ResourceExhausted):
+            raise
+        except RuntimeError as error:
+            if self.machine.receipt_row is None:
+                raise
+            raise PurchaseReceiptUnclear(
+                f"迷宫商店第 {self.machine.receipt_row} 行的购买已提交，"
+                f"未核对到同行配额扣减；请对账实际扣费。{error}"
+            ) from error
+
     def _state_label(self, state: LabyrinthStoneState) -> str:
         return state_label(state)
 
@@ -1395,7 +1440,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
-        """scroll-shop 仅发送下滑手势；动作落点用于日志，不额外点击。"""
+        """scroll-shop 仅发送下滑手势；select-region-1 按双击发。"""
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,
@@ -1403,6 +1448,11 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 SHOP_SCROLL_DURATION_MS,
                 "labyrinth-shop-scroll",
             )
+            return
+        if action.name == "select-region-1":
+            self.runtime.click(action.point, action.name)
+            self.sleep(_REGION_DOUBLE_TAP_GAP_SECONDS)
+            self.runtime.click(action.point, f"{action.name}_2")
             return
         super()._perform_action(action)
 
@@ -1415,27 +1465,15 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         """
         if action.name == "confirm-buy":
             row_y, kind = self.machine.pending_row, self.machine.pending_kind
-            quote = self.machine.pending_quote
-            assert row_y is not None and kind is not None and quote is not None
-            self.machine.buy_armed = False
-            self.machine.pending_row = None
-            self.machine.pending_kind = None
+            assert row_y is not None and kind is not None
+            # 提交后不在点击钩子里等回执：确认框还挂着就由主循环按公共口径补点，
+            # 关了回到商店再核对同行配额扣减（见 ``_at_shop``）。
+            # ⚠️ ``pending_row`` / ``pending_kind`` 必须留到回执核对成立：
+            # 补点会再次进到这里，清掉就拿不到「这一笔买的是哪一行」。
             self.machine.receipt_row = row_y
             self.machine.receipt_kind = kind
-            self.machine.handled_rows.append(row_y)
-            try:
-                self._wait_for_shop_receipt(
-                    self.machine._verify_receipt, f"{quote.name}（{quote.price}）", quote.quota,
-                )
-            except PurchaseReceiptUnclear:
-                self.machine.unclear_rows.append(row_y)
-                raise
-            self.machine.bought += 1
-            self.machine.purchase_rows.append(row_y)
-            self.machine.purchase_kinds.append(kind)
-            self.machine.receipt_row = None
-            self.machine.receipt_kind = None
-            self.machine.pending_quote = None
+            if row_y not in self.machine.handled_rows:
+                self.machine.handled_rows.append(row_y)
         if action.name == "scroll-shop":
             if self.machine.shop_scrolls == 0 and self.machine._shop_rows_match(
                 [y for y, _ in self.machine._shop_scroll_candidate], SHOP_TOP_BUY_ROWS,

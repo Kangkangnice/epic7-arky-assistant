@@ -47,6 +47,77 @@ def fixture(name: str) -> np.ndarray:
 
 
 class ArenaRunnerTests(unittest.TestCase):
+    def test_transition_failure_log_reports_machine_wait_scores(self):
+        """等待页认不出时，失败行要写出真实三项得分（状态机缓存），不是默认值。
+
+        12-10 07:45:44 的日志印的是 0.000/255/0.000 —— Runner 自己从没缓存过这份
+        得分，读到的只是默认值；复盘时据此判断「边框没到 / 火焰没到」会完全跑偏。
+        """
+        machine = _npc_machine()
+        machine._quick_wait_last_scores = (0.612, 18.0, 0.41)
+        lines: list[str] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: None, lambda *_: None, emit=lines.append),
+            sleep=lambda seconds: None,
+        )
+        action = Action(
+            "start-quick-battle",
+            (1257, 1045),
+            source_state=ArenaState.TEAM,
+            target_states=(ArenaState.QUICK_WAIT, ArenaState.BATTLE, ArenaState.RESULT),
+        )
+
+        runner._log_transition_failed(action, 1, "diag")
+
+        line = next(line for line in lines if "模式=竞技场 状态=转场失败" in line)
+        self.assertIn("上边框0.612", line)
+        self.assertIn("邻域18", line)
+        self.assertIn("火焰0.410", line)
+
+    def test_quick_battle_transition_probe_logs_wait_scores_every_two_seconds(self):
+        """开战转场期间每 2 秒打一行等待页得分，覆盖「失败日志只剩最后一张图」的空档。"""
+        machine = _npc_machine()
+        machine._quick_wait_last_scores = (0.41, 120.0, 0.05)
+        clock = [100.0]
+        lines: list[str] = []
+        runner = ArenaRunner(
+            machine,
+            Runtime(
+                lambda: None,
+                lambda *_: None,
+                emit=lines.append,
+                monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: None,
+        )
+        action = Action(
+            "start-quick-battle",
+            (1257, 1045),
+            source_state=ArenaState.TEAM,
+            target_states=(ArenaState.QUICK_WAIT, ArenaState.BATTLE, ArenaState.RESULT),
+        )
+
+        runner._log_transition_start(action)
+        runner._on_transition_poll(action, None, True)
+        probes = [line for line in lines if "等待页探测" in line]
+        self.assertEqual([], probes)
+
+        clock[0] += 2.5
+        runner._on_transition_poll(action, None, True)
+        probes = [line for line in lines if "等待页探测" in line]
+        self.assertEqual(1, len(probes))
+        self.assertIn("上边框0.410(需0.90)", probes[0])
+        self.assertIn("邻域120(需<=40)", probes[0])
+        self.assertIn("火焰0.050(需0.35)", probes[0])
+        self.assertIn("已等待=2秒", probes[0])
+
+        runner._on_transition_poll(action, None, False)
+        clock[0] += 10.0
+        runner._on_transition_poll(action, None, True)
+        probes = [line for line in lines if "等待页探测" in line]
+        self.assertEqual(2, len(probes))
+
     def test_challenge_retries_same_click_when_selected_source_remains(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
@@ -228,8 +299,8 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(ArenaState.BATTLE, machine.state)
 
-    def test_quick_battle_click_is_never_repeated_when_quick_page_remains(self):
-        """来源仍是快速页时不补点：次数用尽弹窗会盖在同一片区域上。"""
+    def test_quick_battle_click_retries_when_quick_page_remains(self):
+        """来源仍是快速页时按基类口径补点（最多 4 次），不原地干等。"""
         quick = fixture("quick_battle_selected_live_20260826")
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.TEAM
@@ -249,7 +320,8 @@ class ArenaRunnerTests(unittest.TestCase):
 
         runner._execute_transition(action)
 
-        self.assertEqual([action.point], clicks)
+        self.assertEqual(2, len(clicks))
+        self.assertEqual({action.point}, set(clicks))
         self.assertEqual(ArenaState.BATTLE, machine.state)
 
     def test_quick_battle_can_land_directly_on_result(self):
@@ -260,7 +332,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.quick_battle_enabled = True
         action = machine.next_action(quick)
         screens = iter(
-            [quick, quick, fixture("result"), fixture("result")]
+            [quick, fixture("result"), fixture("result")]
         )
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(

@@ -1,14 +1,14 @@
-"""购买旗帜：回执未明时怎么收口。
+"""购买旗帜：点击没反应时按公共口径补点。
 
 ## 语义沿革
 
 - 2026-11-23（用户拍板删本机日期锁）：不再用本机零点猜「今天能不能买」，改为
   真的点一次购买、由游戏决定是否接受。
-- 2026-11-26（独立验收退回）：「弹窗不关」只证明**回执未明**，不是游戏明确拒绝。
-  购买是不可逆动作，只提交一次；回执未明即抛 `PurchaseReceiptUnclear` 停下对账，
-  不重发、不点取消、不按资源耗尽收工。只有拿到明确拒绝证据才可按资源耗尽收尾。
+- 2026-12-09（用户拍板统一重试口径）：不再区分「不可逆购买只提交一次」。
+  与其余动作一样：来源页仍在 ⇒ 同一坐标补点，最多 4 次；仍不进目标页才失败收工。
+  购买弹窗还在只说明这一下没生效，不是「游戏明确拒绝」。
 
-本用例钉住：确实点了一次购买按钮，其余动作都不发生，且停下对账。
+本用例钉住：弹出购买框后确实按公共口径点了 4 次，然后失败收工（不是收入耗尽）。
 """
 
 from pathlib import Path
@@ -17,12 +17,11 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7.arena import (
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
-    PurchaseReceiptUnclear,
     build_templates,
 )
 from auto_game_unified.games.epic7.evidence.arena import REGIONS
@@ -34,8 +33,8 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
 class TicketExhaustionTests(unittest.TestCase):
-    def test_purchase_receipt_unclear_stops_for_reconciliation(self):
-        # 一整帧都是「购买旗帜」弹窗：点购买后画面不变，只说明回执未明，不是拒绝证据。
+    def test_purchase_retries_public_four_times_then_fails(self):
+        # 一整帧都是「购买旗帜」弹窗：点购买后画面不变 ⇒ 这一下没生效，按公共口径补点。
         screen = np.asarray(
             Image.open(
                 FIXTURES / "friendship_ticket_offer_live_20260826.png"
@@ -57,12 +56,13 @@ class TicketExhaustionTests(unittest.TestCase):
             sleep=sleep,
         )
 
-        # 回执未明 -> 停下对账，不按资源耗尽正常收工。
-        with self.assertRaises(PurchaseReceiptUnclear):
+        # 四次补点后仍停在来源页 ⇒ 正常失败收工，不再按资源耗尽收尾。
+        with self.assertRaises(RuntimeError) as caught:
             runner.run()
+        self.assertNotIsInstance(caught.exception, PurchaseReceiptUnclear)
         self.assertFalse(runner.resource_exhausted)
 
-        # 不可逆购买只提交一次：确实点过购买按钮，且只有这一次。
+        # 公共重试口径：确实点了购买按钮 4 次。
         left, top, width, height = REGIONS["ticket_purchase_button"]
         purchase_clicks = [
             point
@@ -70,7 +70,7 @@ class TicketExhaustionTests(unittest.TestCase):
             if left <= point[0] < left + width and top <= point[1] < top + height
         ]
         self.assertEqual(
-            1, len(purchase_clicks), f"购买只提交一次，实际点击 {clicks}"
+            4, len(purchase_clicks), f"购买应按公共口径补点到 4 次，实际点击 {clicks}"
         )
 
 

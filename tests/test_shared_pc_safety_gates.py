@@ -519,7 +519,7 @@ def test_arena_skystone_flag_purchase_fails_closed(template_root):
         TicketExhausted, match="已开启天空石购旗，但缺少右侧报价的画面证据"
     ):
         action = machine.next_action(runtime.capture())
-        if action is not None and action.irreversible:
+        if action is not None:
             runtime.click(action.point, action.name)
 
     assert clicks == []

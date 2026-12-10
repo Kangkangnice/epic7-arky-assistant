@@ -49,13 +49,13 @@ ARENA_RESULT_DEFEAT_REGION = ARENA_RESULT_BANNER_REGION
 
 # 快速战斗三段（2026-12-09 模拟器实采，胜/负各一局；标定口径见
 # docs/wip 交接单与 _calib_quick.py 全库 556 帧扫描）：
-#   * 等待页：过场框左上角，两场 4 帧坐标一致，正例 1.0000、全库最高反例 0.6864；
+#   * 等待页：运行判据是「上边框 + 火焰」双判据（见下方 ARENA_QUICK_WAIT_*），
+#     不登记模板；旧的左上角模板在判据升级后已删除（实跑里连续数帧认不出）。
 #     等待页背景是压暗的对手列表（list_ready 0.9263）⇒ **判据必须先于 LIST**。
 #   * 结算页：绿色「确认」键区域在粒子/稳定/胜/负四种帧上逐像素一致 ⇒ 页面判据，
 #     胜/负横幅只做战绩；棕色「战斗结果」键永不点击。
 #   * 次数用尽购买弹窗：标题专有（全库反例 ≤0.3067）；「取消」是通用文字
 #     （宠物领养/商店刷新/迷宫都能 1.0000）⇒ 必须与标题组成双锚点。
-ARENA_QUICK_WAIT_REGION = (120, 160, 280, 240)
 ARENA_QUICK_RESULT_CONFIRM_REGION = (900, 930, 450, 160)
 ARENA_QUICK_RESULT_VICTORY_REGION = (500, 180, 960, 240)
 ARENA_QUICK_RESULT_DEFEAT_REGION = (700, 220, 520, 170)
@@ -64,6 +64,29 @@ ARENA_QUICK_COUNT_CANCEL_REGION = (500, 740, 450, 150)
 # 右侧闪电入口与「+」角标共用同一搜索区。正常队伍页（次数可用）暗闪电 1.0000、
 # 带「+」0.7149；次数用尽页正好反过来（0.7236 / 1.0000）⇒ 阈值 0.90 双向可分。
 ARENA_QUICK_SWITCH_REGION = (1330, 960, 200, 150)
+
+# 等待页运行判据（2026-12-09 实跑补）：旧判据只看左上角一小块边框模板，实跑里
+# 等待页在屏数秒、采了数帧仍没连续两帧命中，转场等到超时。等待页内部是动画
+# （小人拔剑、火焰变形），所以不认形状，只认两件稳定的东西，必须同时成立：
+#   A 上边框：一条亮线（实测只有 ~185 灰度，不是纯白），所在行覆盖率 >= 0.90，
+#     且亮线上下 8~26 像素必须是暗的（<40）——这是「黑色过场框的亮边」，大厅、
+#     剧情、商店等画面虽然也有亮行，但上下邻域是亮的（>=75），据此排除。
+#   B 火焰：框中下部橙黄占比 >= 0.35（两帧正例 0.66/0.75，全库反例 <= 0.03）。
+# 单用火焰不行：全库 557 张帧扫描里，大厅/剧情观看/教学跳过等画面底部也有
+# 0.38~0.45 的橙黄面积，单判据会在这些页面上误判成等待页。
+# 跨端依据：两端画布同为 1982×1132 补边口径；PC 渲染的 UI 可能整体偏大 1%~3%、
+# 并带重采样模糊，故横带取 170 像素高（±3% 位移约 ±10 像素）、亮线门槛取 100。
+# 2026-12-09 离线模拟：缩放 0.97~1.03 × 高斯模糊 σ<=2，正例三项仍为
+# 覆盖率 >= 0.97 / 邻域 <= 18 / 火焰 >= 0.66；全库仅两张等待页原图通过。
+ARENA_QUICK_WAIT_EDGE_BAND = (190, 150, 1545, 170)  # x, y, w, h
+ARENA_QUICK_WAIT_EDGE_BRIGHT = 100
+ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE = 0.90
+ARENA_QUICK_WAIT_EDGE_SURROUND_MAX = 40
+ARENA_QUICK_WAIT_EDGE_SURROUND_GAP = 8
+ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN = 26
+ARENA_QUICK_WAIT_FIRE_BOX = (250, 780, 1400, 175)  # x, y, w, h
+ARENA_QUICK_WAIT_FIRE_MIN_RATIO = 0.35
+ARENA_QUICK_WAIT_FIRE_HSV = ((5, 120, 120), (35, 255, 255))
 
 REGIONS = {
     "list_ready": (700, 900, 520, 250),
@@ -97,8 +120,8 @@ REGIONS = {
     # `(1/3)` 次数文字更糟（会变，还把点击点带到宝石左侧 74 像素的空白上）。
     # 所以只有标题做页面定位，能不能领全靠红点像素（evidence 里 WEEKLY_REWARD_DOT_*）。
     "weekly_reward_title": (10, 670, 220, 60),
-    # 快速战斗：等待页 / 结算页 / 次数用尽购买弹窗 / 右侧闪电入口与「+」角标。
-    "quick_wait_frame": ARENA_QUICK_WAIT_REGION,
+    # 快速战斗：结算页 / 次数用尽购买弹窗 / 右侧闪电入口与「+」角标。
+    # 等待页不走模板（判据见 ARENA_QUICK_WAIT_* 与 quick_wait_frame_scores）。
     "quick_result_confirm": ARENA_QUICK_RESULT_CONFIRM_REGION,
     "quick_result_victory": ARENA_QUICK_RESULT_VICTORY_REGION,
     "quick_result_defeat": ARENA_QUICK_RESULT_DEFEAT_REGION,
@@ -128,9 +151,7 @@ THRESHOLDS = {
     "result_victory": 0.80,
     "result_defeat": 0.80,
     "weekly_reward_title": 0.90,
-    # 等待页边框正例 1.0000、全库最高反例 0.6864；结算确认键四类帧逐像素一致
-    # （1.0000，全库最高反例 0.6099）。0.90 留足两成余量。
-    "quick_wait_frame": 0.90,
+    # 结算确认键四类帧逐像素一致（1.0000，全库最高反例 0.6099），0.90 留足两成余量。
     "quick_result_confirm": 0.90,
     # 胜/负横幅有粒子淡入，按结算文字类锚点取 0.80（正例 1.0000/0.9713，
     # 全库最高反例 0.5779/0.3764 —— 与 result_victory/defeat 同档）。
@@ -168,7 +189,6 @@ _TEMPLATE_PATHS = {
     "result_victory": "arena_result_victory.png",
     "result_defeat": "arena_result_defeat.png",
     "weekly_reward_title": "arena_weekly_reward_title.png",
-    "quick_wait_frame": "arena_quick_wait_frame.png",
     "quick_result_confirm": "arena_quick_result_confirm.png",
     "quick_result_victory": "arena_quick_result_victory.png",
     "quick_result_defeat": "arena_quick_result_defeat.png",
@@ -200,7 +220,6 @@ _VISUAL_KINDS = {
     "result_victory": VisualKind.TEXT,
     "result_defeat": VisualKind.TEXT,
     "weekly_reward_title": VisualKind.TEXT,
-    "quick_wait_frame": VisualKind.STATE,
     "quick_result_confirm": VisualKind.TEXT,
     "quick_result_victory": VisualKind.TEXT,
     "quick_result_defeat": VisualKind.TEXT,
@@ -309,9 +328,8 @@ _PAGES = (
         "arena.refresh_confirmation",
         required=("refresh_title", "refresh_free", "refresh_confirm"),
     ),
-    # 快速战斗等待页：过场框边框稳定、内部动画一直在动；页面无任何按钮。
-    # ⚠️ 判据必须先于 ``arena.list``（等待页背景是压暗的列表，list_ready 0.9263）。
-    PageEvidence("arena.quick_wait", required=("quick_wait_frame",)),
+    # 等待页没有页面条目：它没有模板锚点，运行判据是「上边框 + 火焰」双判据
+    # （``_quick_wait_visible``）；接力识别已把它显式排在列表之前。
     # 快速结算页：绿色「确认」键区域在粒子/稳定/胜/负帧上逐像素一致。
     PageEvidence("arena.quick_result", required=("quick_result_confirm",)),
     # 快速对战次数用尽购买弹窗：标题专有 + 「取消」（通用文字）双锚点。
@@ -406,3 +424,57 @@ def weekly_reward_title_bright_pixels(
     low, high = _WEEKLY_REWARD_TITLE_BRIGHT_HSV
     mask = cv2.inRange(hsv, np.array(low), np.array(high))
     return int(mask.sum()) // 255
+
+
+def quick_wait_frame_scores(
+    screen: np.ndarray,
+    *,
+    reference_size: tuple[int, int] = REFERENCE_SIZE,
+) -> tuple[float, float, float]:
+    """快速战斗等待页判据得分：``(上边框亮线覆盖率, 亮线邻域亮度, 框底橙黄占比)``。
+
+    三个值都要过 ``ARENA_QUICK_WAIT_*`` 门槛才算等待页；与其它像素判据一样，
+    按参考尺寸等比换算，模拟器与 PC 共用同一份口径。
+    """
+    scale_x = screen.shape[1] / reference_size[0]
+    scale_y = screen.shape[0] / reference_size[1]
+
+    def patch(region: tuple[int, int, int, int]) -> np.ndarray:
+        x, y, width, height = region
+        return screen[
+            round(y * scale_y) : round((y + height) * scale_y),
+            round(x * scale_x) : round((x + width) * scale_x),
+        ]
+
+    gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
+    x, y, width, height = ARENA_QUICK_WAIT_EDGE_BAND
+    x0 = round(x * scale_x)
+    x1 = round((x + width) * scale_x)
+    band = gray[round(y * scale_y) : round((y + height) * scale_y), x0:x1]
+    edge_cover = 0.0
+    surround = 255.0
+    if band.size:
+        rows = (band > ARENA_QUICK_WAIT_EDGE_BRIGHT).mean(axis=1)
+        best = int(rows.argmax())
+        edge_cover = float(rows[best])
+        line_y = round(y * scale_y) + best
+        gap = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_GAP * scale_y))
+        span = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN * scale_y))
+        above = gray[max(0, line_y - gap - span) : max(0, line_y - gap), x0:x1]
+        below = gray[line_y + gap : min(gray.shape[0], line_y + gap + span), x0:x1]
+        neighbours = [part.mean() for part in (above, below) if part.size]
+        surround = float(max(neighbours)) if neighbours else 255.0
+
+    fire = patch(ARENA_QUICK_WAIT_FIRE_BOX)
+    if fire.size and fire.ndim == 3:
+        low, high = ARENA_QUICK_WAIT_FIRE_HSV
+        mask = cv2.inRange(
+            cv2.cvtColor(fire, cv2.COLOR_RGB2HSV),
+            np.array(low, dtype=np.uint8),
+            np.array(high, dtype=np.uint8),
+        )
+        fire_ratio = float(np.count_nonzero(mask)) / mask.size
+    else:
+        fire_ratio = 0.0
+
+    return edge_cover, surround, fire_ratio

@@ -69,6 +69,12 @@ class TransactionalRunnerBase:
     # 静态夹具上的允许重试契约见 tests/test_arena_runner.py。
     _RETRY_REQUIRES_MOTION = False
 
+    # 点下去就花资源、提交后必须凭回执对账的动作名。
+    # 这些动作点击发出之后**读回执时取图超时**，按「已提交」收尾：停下对账、
+    # 保留现场，不回大厅。补点口径不受影响 —— 只有画面取不到、无法判断这一下
+    # 有没有生效时才走这条。
+    _RECEIPT_PENDING_ACTIONS: frozenset[str] = frozenset()
+
     # ---- 战斗移交 ----
     # 状态枚举由子类填（基类不认识具体游戏的状态）。
     _BATTLE_STATE = None
@@ -377,6 +383,16 @@ class TransactionalRunnerBase:
         """
         del action, attempts, diagnostic
 
+    def _on_transition_poll(
+        self, action: Any, screen: np.ndarray, source_left: bool
+    ) -> None:
+        """每轮转场轮询的观察钩子，默认不记。
+
+        失败日志只覆盖「最后一帧」，而等待页这类只停数秒的中间页可能整段
+        窗口一帧都没落盘（12-10 竞技场就是如此）。需要过程数据的路线自行覆写。
+        """
+        del action, screen, source_left
+
     def _execute_transition(self, action: Any) -> None:
         """执行事务动作，目标状态连续两帧成立后提交状态。
 
@@ -420,12 +436,9 @@ class TransactionalRunnerBase:
             try:
                 screen = self.runtime.capture()
             except subprocess.TimeoutExpired as error:
-                # ⚠️ 只有**不可逆动作**才在这里转成「回执未明」。点击已经发出
-                # （能进这个循环就说明 ``runtime.click`` 已返回），回执还一帧没读到；
-                # 超时既不是游戏拒绝、也不是普通导航失败，处置见
-                # ``_stop_on_receipt_capture_timeout``。其余动作照原样抛。
-                if getattr(action, "irreversible", False):
+                if action.name in self._RECEIPT_PENDING_ACTIONS:
                     self._stop_on_receipt_capture_timeout(action, error, last_screen)
+                # 取图超时既不是游戏拒绝、也不是普通导航失败；原样抛出，由上层留证收尾。
                 raise
             self._save_frame(screen)
             frozen = screens_are_identical(last_screen, screen)
@@ -484,6 +497,7 @@ class TransactionalRunnerBase:
                     f"来源={source_page}已离开 "
                     f"目标={'/'.join(target_pages)}待稳定"
                 )
+            self._on_transition_poll(action, screen, source_left)
             # 「画面一动不动」判据只在它**严于**绝对上限时才生效（见
             # ``_transition_budget``）：远征两档相等 ⇒ 这条分支根本不跑，
             # 行为与抽取之前**逐帧一致**；竞技场 ``no_progress`` 更短，才真的在兜底。
@@ -513,7 +527,7 @@ class TransactionalRunnerBase:
         error: BaseException,
         last_screen: Optional[np.ndarray],
     ) -> None:
-        """不可逆动作提交后读回执取图超时，保留现场并停止对账。
+        """花资源的动作提交后读回执取图超时，保留现场并停止对账。
 
         不回大厅、不取消、不重发；向正式入口传播 PurchaseReceiptUnclear。
         证据仅用 last_screen 或 Runtime.last_frame()，禁止重新 capture，
@@ -541,12 +555,12 @@ class TransactionalRunnerBase:
         summary = f"{type(error).__name__}: {error}"
         self.runtime.log(
             f"模式={self._MODE_LABEL} 动作={action.name} "
-            f"结果=不可逆动作已提交一次 回执=读取时截图超时 "
+            f"结果=动作已提交 回执=读取时截图超时 "
             f"原异常={summary} 最后可用证据={diagnostic} "
             "处理=停下对账 现场保留"
         )
         raise PurchaseReceiptUnclear(
-            f"不可逆动作 {action.name} 已提交一次，但读取回执时截图超时（{summary}）；"
+            f"动作 {action.name} 已提交，但读取回执时截图超时（{summary}）；"
             "未拿到游戏回执，禁止重发或点取消，请对账实际扣费。"
             f"最后可用证据={diagnostic}"
         ) from error

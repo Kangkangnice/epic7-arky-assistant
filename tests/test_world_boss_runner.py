@@ -1000,7 +1000,18 @@ class WorldBossRunnerTests(unittest.TestCase):
         waiting = before.copy()
         waiting[945:1045, 750:1170] = 0
         opened = fixture("level_reward_opened_pc_live_20261205")
-        clock = _FakeClock([before] * 9 + [waiting] * 4 + [opened] * 5 + [fixture("battle_result")])
+        # 「全部开启」是提交类动作，补点走公共 45 秒窗口（假时钟一帧一秒），
+        # 所以按钮页要按住够久才等得到那一次补点。
+        held = 52
+        frames = (
+            [before] * held
+            + [waiting] * 4
+            + [opened] * 5
+            + [fixture("battle_result")]
+        )
+        opened_from = held + 4
+        result_at = opened_from + 5
+        clock = _FakeClock(frames)
         machine = WorldBossStateMachine(TEMPLATES)
         clicks = []
 
@@ -1009,7 +1020,7 @@ class WorldBossRunnerTests(unittest.TestCase):
 
         def record(point):
             clicks.append((clock.frame, point))
-            if len(clicks) == 3:
+            if len(clicks) == 4:
                 raise Finished
 
         runner = WorldBossRunner(
@@ -1021,28 +1032,68 @@ class WorldBossRunnerTests(unittest.TestCase):
         with matching_backend("pc"), self.assertRaises(Finished):
             runner.run(max_cycles=1)
 
+        # 「全部开启」还在 ⇒ 按公共口径同名补点（同一颗按钮），不是只点一次。
+        # 按钮中心是 OCR 现量的，两帧之间可能差 1 像素，按容差比。
         self.assertLess(clicks[0][0], 9)
-        self.assertTrue(13 <= clicks[1][0] < 18)
-        self.assertEqual(clicks[2][0], 18)
-        self.assertEqual(clicks[2][1], CLICK_POINTS["confirm-result"])
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(clicks[0][1], clicks[1][1], strict=True)),
+            3,
+            f"补点应当落在同一颗按钮上，实际 {clicks[0][1]} / {clicks[1][1]}",
+        )
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(clicks[0][1], CLICK_POINTS["open-all-chests"], strict=True)),
+            3,
+            f"OCR 按钮中心应与静态表一致，实际 {clicks[0][1]}",
+        )
+        # 换成「确认」之后才点关闭，再回结算页点确认。
+        self.assertTrue(opened_from <= clicks[2][0] < result_at, clicks[2])
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(clicks[2][1], CLICK_POINTS["confirm-level-reward"], strict=True)),
+            3,
+            f"OCR 按钮中心应与静态表一致，实际 {clicks[2][1]}",
+        )
+        self.assertEqual(clicks[3][0], result_at)
+        self.assertEqual(clicks[3][1], CLICK_POINTS["confirm-result"])
 
-    def test_unconfirmed_opening_preserves_scene_even_if_another_page_is_recognized(self):
+    def test_unconfirmed_opening_does_not_block_the_recognised_page(self):
+        """开箱没见到回执、画面却认出了别的页：按公共口径继续走，不再停下对账。
+
+        2026-12-09 用户拍板取消「回执未明保留现场」：入口/出口标志已经说明
+        这一下发出过；认出辅助队伍页就按该页发下一动作，由主循环的正常重试
+        与超时兜底，不再包装成 ``PurchaseReceiptUnclear``。
+        """
         before = fixture("level_reward_pc_live_20261203")
         clock = _FakeClock([before] * 4 + [fixture("team_select")])
         machine = WorldBossStateMachine(TEMPLATES)
         clicks = []
-        runner = WorldBossRunner(
-            machine,
-            Runtime(clock.capture, clicks.append, emit=lambda _: None, monotonic=lambda: clock.now),
-            sleep=clock.sleep,
+        with TemporaryDirectory() as workspace:
+            runtime = Runtime(
+                clock.capture,
+                clicks.append,
+                emit=lambda _: None,
+                monotonic=lambda: clock.now,
+                diagnostic_dir=Path(workspace),
+            )
+            runner = WorldBossRunner(machine, runtime, sleep=clock.sleep)
+            runner._TIMEOUT_SECONDS = {
+                WorldBossState.LEVEL_REWARD: 8,
+                WorldBossState.TEAM_SELECT: 8,
+            }
+            runner._finish_home = lambda: self.fail("识别到辅助队伍页时不该直接回家")
+
+            with matching_backend("pc"), self.assertRaises(RuntimeError) as caught:
+                runner.run(max_cycles=1)
+
+        self.assertNotIsInstance(caught.exception, PurchaseReceiptUnclear)
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(clicks[0], CLICK_POINTS["open-all-chests"], strict=True)),
+            3,
+            f"OCR 按钮中心应与静态表一致，实际 {clicks[0]}",
         )
-        runner._TIMEOUT_SECONDS = {WorldBossState.LEVEL_REWARD: 8, WorldBossState.TEAM_SELECT: 8}
-        runner._finish_home = lambda: self.fail("回执不明时应保留现场")
-
-        with matching_backend("pc"), self.assertRaises(PurchaseReceiptUnclear):
-            runner.run(max_cycles=1)
-
-        self.assertEqual(len(clicks), 1)
+        self.assertEqual(
+            CLICK_POINTS["build-team"], clicks[1],
+            "认出「辅助队伍」页后应该按该页继续发动作",
+        )
 
     def test_dry_run_on_home_reports_the_open_team_select_action(self):
         """空跑只拍一帧、只做一次识别，不进入轮询。

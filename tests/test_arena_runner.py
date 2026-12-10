@@ -263,25 +263,31 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.BATTLE,
         )
-        action = machine.next_action(fixture("friendship_ticket_offer_live_20260826"))
-        screens = iter(
-            [
-                fixture("friendship_ticket_offer_live_20260826"),
-                fixture("friendship_ticket_offer_live_20260826"),
-                fixture("team"),
-                fixture("team"),
-            ]
-        )
+        popup, team = fixture("friendship_ticket_offer_live_20260826"), fixture("team")
+        current = machine.next_action(popup)
+        action = replace(current, point=(10, 10))
+        clock = [0.0]
         clicks: list[tuple[int, int]] = []
+        times = []
+
+        def click(point):
+            clicks.append(point)
+            times.append(clock[0])
+
         runner = ArenaRunner(
             machine,
-            Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-            sleep=lambda seconds: None,
+            Runtime(
+                lambda: popup if len(clicks) < 2 else team,
+                click, emit=lambda line: None, monotonic=lambda: clock[0],
+            ),
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+            poll_seconds=0.5,
         )
 
         runner._execute_transition(action)
 
-        self.assertEqual([action.point, action.point], clicks)
+        self.assertEqual([action.point, current.point], clicks)
+        self.assertGreaterEqual(times[1] - times[0], 5)
         self.assertEqual(ArenaState.TEAM, machine.state)
 
     def test_refresh_retries_initial_click_and_requires_stable_safe_list(self):

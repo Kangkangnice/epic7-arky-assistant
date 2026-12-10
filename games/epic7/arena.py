@@ -1989,6 +1989,7 @@ class ArenaStateMachine:
             self._npc_tab_checked,
             self._npc_fallback,
             self.weekly_reward_checked,
+            self.skystone_purchase_count,
             set(self.battle_kinds),
         )
         try:
@@ -2003,6 +2004,7 @@ class ArenaStateMachine:
                 self._npc_tab_checked,
                 self._npc_fallback,
                 self.weekly_reward_checked,
+                self.skystone_purchase_count,
                 self.battle_kinds,
             ) = snapshot
 
@@ -2153,7 +2155,9 @@ class ArenaRunner(TransactionalRunnerBase):
     """
 
     _MODE_LABEL = "竞技场"
-    _ORDINARY_TRANSITION_ACTIONS = frozenset({"challenge", "confirm-result"})
+    _ORDINARY_TRANSITION_ACTIONS = frozenset({
+        "challenge", "confirm-result", "purchase-friendship-ticket",
+    })
 
     _TIMEOUT_SECONDS = {
         ArenaState.LIST: 40,

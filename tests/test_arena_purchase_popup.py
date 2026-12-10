@@ -147,7 +147,6 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
     purchase = Action(
         "purchase-friendship-ticket", (1126, 883),
         source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,),
-        irreversible=True,
     )
 
     observation = machine.observe_battle(screen, previous_screen=None)
@@ -159,7 +158,6 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
     if offer_confirmed:
         action = machine.next_action(screen)
         assert action.name == purchase.name
-        assert action.irreversible
     else:
         with pytest.raises(TicketExhausted):
             machine.next_action(screen)
@@ -314,14 +312,14 @@ class RegionSanityTests(unittest.TestCase):
 
 
 class PurchaseRefusalTests(unittest.TestCase):
-    """购买回执未明：只提交一次、不重发、不按资源耗尽收工，停下对账。
+    """购买点击没反应：按公共口径补点到 4 次，仍不前进才失败收工。
 
-    验收退回项（2026-11-26）：弹窗还在只证明回执未确认，**不是**游戏明确拒绝。
-    只有拿到游戏明确拒绝的证据才可按资源耗尽收尾；当前没有这种证据的判据，
-    因此回执未明一律抛错停下、保留弹窗现场与诊断，等待人工对账。
+    2026-12-09 用户拍板：不再区分「不可逆购买只提交一次」。弹窗还在只说明
+    这一下没生效（进入/退出标志都认得），与其余动作一样补点最多 4 次；
+    仍停在来源页才失败，不按资源耗尽收尾。
     """
 
-    def test_purchase_submitted_once_and_stops_for_reconciliation(self):
+    def test_purchase_retries_four_times_then_fails(self):
         popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
         frames = _Frames([popup] * 30, max_captures=60)
 
@@ -353,21 +351,21 @@ class PurchaseRefusalTests(unittest.TestCase):
 
         actions = [action for _, action in recorder.clicks]
         self.assertEqual(
-            1,
+            4,
             actions.count("purchase-friendship-ticket"),
-            f"不可逆购买只能提交一次：{actions}",
+            f"购买应按公共口径补点到 4 次：{actions}",
         )
         self.assertEqual(
             0,
             actions.count("dismiss-purchase"),
-            f"回执未明时不得点取消关掉对账现场：{actions}",
+            f"失败收口不点取消抹掉现场：{actions}",
         )
-        self.assertEqual([], homed, "停下对账不执行正常收尾回家")
+        self.assertEqual([], homed, "失败收工不执行正常收尾回家")
         self.assertFalse(runner.resource_exhausted, "没有明确拒绝证据，不能记资源耗尽")
-        self.assertIn("对账", str(caught.exception), str(caught.exception))
+        self.assertIn("未稳定进入", str(caught.exception), str(caught.exception))
         self.assertTrue(
-            any("不重试" in line and "不可逆动作" in line for line in recorder.lines),
-            f"没记下不重试的原因：{recorder.lines}",
+            any("尝试=4/4" in line for line in recorder.lines),
+            f"没记下第 4 次补点：{recorder.lines}",
         )
 
 

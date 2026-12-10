@@ -195,6 +195,41 @@ def test_switches_to_region_one_when_it_is_not_selected(monkeypatch):
     assert switched.in_page_evidence, "同页动作必须写清页内验收依据"
 
 
+def test_selecting_region_one_is_sent_as_a_double_click():
+    """区域行单击在 PC 上常被吞：同一坐标按人手节奏连点两下（与支线节点同口径）。
+
+    12-10 现场同一坐标补点 4 次仍停在原页；双击是同一动作内的第二下，不改变
+    主循环的重试次数与页内验收依据。
+    """
+    machine = build_machine()
+    runtime = FakeRuntime([])
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+
+    runner._perform_action(
+        machine._action(
+            "select-region-1",
+            point=(1080, 621),
+            source_page="迷宫详情页",
+            reason="测试",
+        )
+    )
+    runner._perform_action(
+        machine._action(
+            "open-team",
+            point=(1666, 1046),
+            source_page="迷宫详情页",
+            target_pages=("准备战斗页",),
+            reason="测试",
+        )
+    )
+
+    assert runtime.clicks == [
+        ((1080, 621), "select-region-1"),
+        ((1080, 621), "select-region-1_2"),
+        ((1666, 1046), "open-team"),
+    ]
+
+
 # ---- ④ 地图：搜 → 拖 → 再搜，认不出就收工 --------------------------------------
 
 
@@ -690,10 +725,10 @@ def test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows():
     shop = frame("shop")
     modal = friendship_confirmation(shop)
     done = changed_quota(shop, 299)
-    # Two old-quantity frames, then four identical 0/1 frames. Continue to the
-    # next distinct stone row, whose supplied window intentionally does not match.
+    # 两张原配额帧等确认框，两张 0/1 帧核对扣减；随后立刻进入下一行（强化石）。
+    # 不能多喂同配额帧：那会被公共补点当成「这一下没生效」再点一次下一行。
     machine, runtime, runner = replay_shop(
-        shop, shop, modal, modal, modal, shop, shop, done, done, done, done,
+        shop, shop, modal, modal, modal, shop, shop, done, done,
         frame("buy_confirm"), frame("buy_confirm"), entered=True,
     )
 
@@ -710,8 +745,36 @@ def test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows():
     assert "友情点数 1 件" in machine.purchase_breakdown()
 
 
+def test_runner_retries_confirm_while_the_dialog_is_still_open():
+    """确认框点完还挂着 = 这一下没生效：按公共口径同名补点。
+
+    第二下必须拿得到「这一笔买的是哪一行」——点击钩子把行记账清掉的话，
+    补点会直接断言失败，这里就是钉住那条路径。补点窗口是公共的 45 秒，
+    假时钟每抓一帧走 5 秒，所以确认框要喂够 14 帧才等得到那一次补点。
+    """
+    shop = frame("shop")
+    modal = friendship_confirmation(shop)
+    done = changed_quota(shop, 299)
+    machine, runtime, runner = replay_shop(
+        shop, shop, *([modal] * 14),
+        shop, shop, done, done,
+        frame("buy_confirm"), frame("buy_confirm"), entered=True,
+    )
+
+    with pytest.raises(ShopScanUnconfirmed, match="购买确认未匹配"):
+        runner.run(max_cycles=1)
+
+    names = [name for _, name in runtime.clicks]
+    assert names[:2] == ["buy-stone", "confirm-buy"]
+    assert names.count("confirm-buy") >= 2, f"框一直挂着，应当补点：{names}"
+    assert names[-1] == "buy-stone"
+    assert machine.purchase_rows == [299]
+    assert machine.purchase_kinds == ["friendship"]
+    assert machine.bought == 1
+
+
 @pytest.mark.parametrize("change", ["dim_button", "neighbor", "unchanged"])
-def test_runner_keeps_friendship_submission_pending_without_same_row_debit(change):
+def test_runner_waits_for_same_row_debit_then_times_out(change):
     shop = frame("shop")
     modal = friendship_confirmation(shop)
     changed = shop.copy()
@@ -723,12 +786,14 @@ def test_runner_keeps_friendship_submission_pending_without_same_row_debit(chang
         shop, shop, modal, modal, changed, entered=True,
     )
 
-    with pytest.raises(PurchaseReceiptUnclear, match="友情点数.*已提交一次"):
+    # 确认框已关、同行配额却没扣：这一下发出过，但不重买、不重发；
+    # 等不到回执就按「待确认」收尾（不回大厅、标待对账）。
+    with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
 
     assert [name for _, name in runtime.clicks] == ["buy-stone", "confirm-buy"]
     assert not runtime.swipes
-    assert machine.receipt_row == 299 and machine.unclear_rows == [299]
+    assert machine.receipt_row == 299
     assert machine.bought == 0 and not machine.purchase_rows
 
 
@@ -742,7 +807,7 @@ def test_matching_real_stone_modal_authorizes_only_the_observed_price():
     assert confirmation.name == "confirm-buy"
     assert confirmation.point == (1127, 822)
     assert confirmation.target_pages == ("商店页",)
-    assert confirmation.irreversible and machine.bought == 0 and machine.receipt_row is None
+    assert machine.bought == 0 and machine.receipt_row is None
 
 
 def test_runner_refuses_a_mismatching_maze_purchase_dialog():

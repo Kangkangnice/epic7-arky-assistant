@@ -1,45 +1,31 @@
-"""竞技场购票「已发出、读回执时截图超时」的收口回归（2026-11-26 三次退回后的追加项）。
+"""竞技场「点击已发出、读回执时截图超时」的收口回归。
 
 ## 现场
 
-2026-11-25 第二轮实跑（``runtime_logs/epic7_arena.log:7220``）：购买点击已经发出，
-随后 ``adb exec-out screencap`` 超时 20 秒 ⇒ ``subprocess.TimeoutExpired``。
+购买点击已经发出，随后 ``adb exec-out screencap`` 超时 ⇒ ``subprocess.TimeoutExpired``。
 
-## 旧代码为什么失控
+## 为什么不能原样冒上去
 
-``TimeoutExpired`` 是 ``SubprocessError``，**不是** ``RuntimeError``：
-
-* 不进 ``ArenaRunner.run()`` 的 ``except RuntimeError``（页面超时/未识别那一条）；
-* 也不带任何「购买已提交」语义（转场执行器只把 ``irreversible`` 用在**重试**上，
-  没用在**读回执**上）；
-* 于是一路冒到 ``main.run_mode`` 的通用异常分支 ⇒ ``_try_return_home_after_failure``
-  ⇒ **回大厅**。日志只剩 ``异常收尾=回首页失败``，看不出「购买已经发出去一次」。
+``TimeoutExpired`` 是 ``SubprocessError``，**不是** ``RuntimeError``：不进路线
+``run()`` 的 ``except RuntimeError``，也不带任何「购买已提交」语义，于是一路冒到
+``main.run_mode`` 的通用异常分支 ⇒ 回大厅。日志只剩一条通用异常，看不出钱已经花出去。
 
 ## 守什么
 
-1. 购买恰好提交 **1 次**；
-2. 抛 ``PurchaseReceiptUnclear``，且 ``__cause__`` 是可追溯的 ``TimeoutExpired``；
-3. **不点取消、不回大厅、不记资源耗尽、不跑下一条、不巡检**；
-4. 现场证据：日志写动作名、原异常、最后一张可用画面。
-
-## 为什么必须让真代码走到超时
-
-直接让替身抛 ``PurchaseReceiptUnclear`` 只能测接收方，覆盖不了「为什么绕过了护栏」。
-所以这里用真 ``ArenaRunner`` + 真 ``Runtime`` + 假窗口：截图器在购票点击发生后
-**第一次**取图就抛 ``subprocess.TimeoutExpired``。
+1. 购旗：点击发出后第一次取图超时 ⇒ 抛 ``PurchaseReceiptUnclear``，``__cause__``
+   是可追溯的 ``TimeoutExpired``；不补点、不点取消；
+2. 非购旗动作：同样的超时原样抛出，不套「回执未明」语义；
+3. 对照组：弹窗关闭、目标页连续两帧稳定时照常 commit 前进。
 """
 
-import contextlib
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import cv2
 import numpy as np
 
-from auto_game_unified import main as main_module
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7.arena import (
@@ -49,8 +35,6 @@ from auto_game_unified.games.epic7.arena import (
     ArenaStateMachine,
     build_templates,
 )
-from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
-from auto_game_unified.games.epic7.modes import get_mode
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,10 +73,10 @@ class _Clock:
 
 
 class _ReceiptTimeoutWindow:
-    """假窗口：购票点击发出之后，**第一次**取图就抛截图超时。
+    """假窗口：点击发出之后，**第一次**取图就抛截图超时。
 
     点击之前照常回放报价弹窗帧（识别要连续两帧稳定）；点击之后第一拍立刻超时 ——
-    这正是 2026-11-25 实跑的顺序：点击成功返回 → 读回执 → adb 超时。
+    顺序就是：点击成功返回 → 读回执 → adb 超时。
 
     ⚠️ 这里**不抛** ``PurchaseReceiptUnclear``：那只能测「接收方」，
     覆盖不了「读帧边界没有把截图超时当回执未明」这个真原因。
@@ -118,34 +102,8 @@ class _ReceiptTimeoutWindow:
         self.clicks.append(point)
 
 
-class _PassThroughGuard:
-    """直通守卫：这一层与购票回执无关，且它对夹具帧的任何动作都会污染点击计数。"""
-
-    def __init__(self, *_args, **_kwargs) -> None:
-        pass
-
-    def __call__(self, runtime, screen):
-        return screen, False
-
-
-@contextlib.contextmanager
-def _window_layer_replaced(*, runtime: Runtime, home_return: mock.MagicMock):
-    """只替换窗口层装配，``run_mode`` 的业务代码全用真的。"""
-    with (
-        mock.patch.object(main_module, "_build_runtime", return_value=runtime),
-        mock.patch.object(main_module, "Epic7GlobalPopupGuard", _PassThroughGuard),
-        mock.patch.object(
-            main_module, "install_pc_only_popups", lambda guard, _dir: guard
-        ),
-        mock.patch.object(main_module, "Epic7Navigator"),
-        mock.patch.object(main_module, "HomeReturn", return_value=home_return),
-        mock.patch.object(main_module, "_enter_mode"),
-    ):
-        yield
-
-
 class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
-    """截图超时不得被当成「页面超时」继续跑，也不得回大厅抹掉对账现场。"""
+    """花资源的动作读回执超时 ⇒ 停下对账；其余动作 ⇒ 原样抛出。"""
 
     def setUp(self) -> None:
         self._backend = matcher.ACTIVE_BACKEND
@@ -153,106 +111,63 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
     def tearDown(self) -> None:
         matcher.set_active_backend(self._backend)
 
-    def _scene(self):
-        popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
-        window = _ReceiptTimeoutWindow(popup)
-        logs: list[str] = []
+    def _runner(self, window: _ReceiptTimeoutWindow, logs: list[str]):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        clock = _Clock()
         runtime = Runtime(
             window.capture,
             window.click,
             emit=logs.append,
             diagnostic_dir=Path(directory.name),
-            monotonic=_Clock(),
+            monotonic=clock,
         )
-        return window, runtime, logs, Path(directory.name)
+        machine = ArenaStateMachine(
+            build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
+        )
+        return ArenaRunner(machine, runtime, sleep=clock.advance)
 
-    def test_single_route_keeps_scene_after_receipt_capture_timeout(self):
-        """经 ``main.run_mode``：购买 1 次、抛对账异常、不回大厅、不留取消动作。"""
-        window, runtime, logs, diagnostic_dir = self._scene()
-        home_return = mock.MagicMock()
+    def test_purchase_capture_timeout_stops_for_reconciliation(self):
+        popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
+        window = _ReceiptTimeoutWindow(popup)
+        logs: list[str] = []
+        runner = self._runner(window, logs)
+        action = Action(
+            name="purchase-friendship-ticket",
+            point=PURCHASE_POINT,
+            source_state=ArenaState.BATTLE,
+            target_states=(ArenaState.TEAM,),
+        )
 
         with self.assertRaises(PurchaseReceiptUnclear) as caught:
-            with _window_layer_replaced(runtime=runtime, home_return=home_return):
-                main_module.run_mode(
-                    spec=get_mode("arena"),
-                    dry_run=False,
-                    max_cycles=1,
-                    start_state=ArenaState.BATTLE.value,
-                    window_backend="emulator",
-                )
+            runner._execute_transition(action)
 
-        error = caught.exception
-        self.assertIsInstance(
-            error.__cause__,
-            subprocess.TimeoutExpired,
-            f"必须用异常链保留原始截图超时，实际 cause={error.__cause__!r}",
-        )
+        self.assertIsInstance(caught.exception.__cause__, subprocess.TimeoutExpired)
         self.assertTrue(window.timed_out, "假窗口根本没超时 —— 用例没走到读回执那一步")
         self.assertEqual(
             [PURCHASE_POINT],
             window.clicks,
-            f"购买只能提交一次、且不许点取消：{window.clicks}",
+            f"这一下确实发出过，且没有补点/取消：{window.clicks}",
         )
-        home_return.assert_not_called()
+        self.assertIn("停下对账", "\n".join(logs), logs)
 
-        joined = "\n".join(logs)
-        self.assertIn("purchase-friendship-ticket", joined, joined)
-        self.assertIn("TimeoutExpired", joined, joined)
-        self.assertIn("对账", joined, joined)
-        self.assertNotIn("dismiss-purchase", joined, joined)
-        self.assertNotIn("资源耗尽", joined, joined)
-
-        shots = sorted(path.name for path in diagnostic_dir.glob("*.png"))
-        self.assertTrue(
-            any("receipt_timeout" in name for name in shots),
-            f"超时现场必须留一张可用证据：{shots}",
+    def test_other_action_capture_timeout_propagates_unchanged(self):
+        popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
+        window = _ReceiptTimeoutWindow(popup)
+        logs: list[str] = []
+        runner = self._runner(window, logs)
+        action = Action(
+            name="switch-to-quick-battle",
+            point=PURCHASE_POINT,
+            source_state=ArenaState.BATTLE,
+            target_states=(ArenaState.TEAM,),
         )
 
-    def test_daily_batch_marks_pending_and_keeps_going_after_receipt_capture_timeout(self):
-        """经每日编排：记待确认、其余任务照常跑、不段间回大厅。
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            runner._execute_transition(action)
 
-        ⚠️ 两条注入都是为了让用例**对准现场**，不改变被测行为：
-
-        * ``start_state`` 固定到 ``battle``（编排层默认从列表页起）—— 现场就是
-          「人停在战斗前的购买弹窗上、点击购买之后读回执」，从列表页起是另一条流程；
-        * 第二条路线用 ``story_star``：它是 ``PC_ONLY_ROUTES``，模拟器口径下编排层
-          直接记 ``not_supported`` 并跳过、**不碰游戏**，这样「有没有跑下一条」
-          能被断言看见，又不用真跑一条路线。
-        """
-        window, runtime, logs, _directory = self._scene()
-        home_return = mock.MagicMock()
-        inspected: list[bool] = []
-
-        def arena_from_purchase_popup(**kwargs):
-            """把起点定在购票弹窗那一页，其余全部走真的 ``main.run_mode``。"""
-            kwargs["start_state"] = ArenaState.BATTLE.value
-            return main_module.run_mode(**kwargs)
-
-        with _window_layer_replaced(runtime=runtime, home_return=home_return):
-            report = run_daily_tasks(
-                selected=["arena", "story_star"],
-                cycles_override={"arena": 1},
-                dry_run=False,
-                run_mode=arena_from_purchase_popup,
-                inspect=lambda: inspected.append(True),
-            )
-
-        self.assertEqual(
-            ["arena", "story_star"],
-            [outcome.mode for outcome in report.outcomes],
-            f"其余任务必须照常跑：{[o.mode for o in report.outcomes]}",
-        )
-        outcome = report.outcomes[0]
-        self.assertEqual("awaiting_confirmation", outcome.status)
-        self.assertIn("PurchaseReceiptUnclear", outcome.detail, outcome.detail)
-        self.assertIn("对账", outcome.detail, outcome.detail)
-        self.assertFalse(report.stopped_by_user, "这不是用户取消")
-        self.assertIsNone(report.aborted_reason)
-        self.assertEqual([True], inspected, "其余任务跑完后照常收尾巡检")
-        home_return.assert_not_called()
-        self.assertEqual([PURCHASE_POINT], window.clicks, window.clicks)
+        self.assertNotIsInstance(caught.exception, PurchaseReceiptUnclear)
+        self.assertTrue(window.timed_out, "假窗口根本没超时 —— 用例没走到读回执那一步")
 
 
 class NormalReceiptStillProceedsTests(unittest.TestCase):
@@ -292,7 +207,6 @@ class NormalReceiptStillProceedsTests(unittest.TestCase):
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
             target_states=(ArenaState.TEAM,),
-            irreversible=True,
         )
 
         runner._current_action = action

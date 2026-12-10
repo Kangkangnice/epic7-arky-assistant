@@ -21,7 +21,11 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core.matcher import matching_backend
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, ShopScanUnconfirmed
+from auto_game_unified.core.runtime import (
+    PurchaseReceiptUnclear,
+    Runtime,
+    ShopScanUnconfirmed,
+)
 from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
@@ -76,6 +80,9 @@ def machine(templates, **kwargs) -> PetAdoptionStateMachine:
         ("purchase_modal", PetAdoptionState.PURCHASE),
         # 2026-11-23 弹窗改版：标题/问句上移、绿色按钮下移 120px。
         ("purchase_modal_v2", PetAdoptionState.PURCHASE),
+        # 2026-12-10 实机玩具单件确认：同一套弹窗压在滚动后的列表上，半透明底图
+        # 让标题模板原样只剩 0.7378；靠 ``confirm_title`` 的「购买商品」文字佐证认回。
+        ("purchase_modal_toy_live_20261210", PetAdoptionState.PURCHASE),
         ("adopt_popup_free", PetAdoptionState.ADOPT_POPUP),
         ("adopt_result", PetAdoptionState.ADOPT_RESULT),
     ],
@@ -284,7 +291,6 @@ def test_purchase_dialog_confirms_on_the_green_button(templates):
     assert m.bought_rows == []
     assert m.receipt_buy is None
     assert m.pending_buy == ("food", 587)
-    assert action.irreversible
 
 
 def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
@@ -295,6 +301,17 @@ def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
     assert 1180 <= action.point[0] <= 1300 and 890 <= action.point[1] <= 950, action.point
+
+
+def test_toy_dialog_confirms_when_single_digit_price_is_unreadable(templates):
+    """玩具单件确认框的单价读不出也不拦，同行商品、货币与授权数量仍须一致。"""
+    m = machine(templates, buy_food=False, buy_toys=True)
+    trigger = m.next_action(load("shop_bottom_bright"))
+    assert trigger.name == "open-purchase" and m.pending_buy[0] == "toys"
+    action = m.next_action(load("purchase_modal_toy_live_20261210"))
+    assert action.name == "confirm-purchase"
+    assert action.target_pages == ("宠物商店",)
+    assert 1180 <= action.point[0] <= 1300 and 760 <= action.point[1] <= 850, action.point
 
 
 def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
@@ -412,35 +429,50 @@ def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
         "shop_bottom_bright", "purchase_modal", "purchase_done",
     ))
     m, runner, actions = replay_purchase(templates, [
-        modal, OSError("temporary capture failure"), bright, done, done, done, done,
+        modal, bright, done, done, done, done,
     ])
 
     assert runner.run(max_cycles=1) == 1
     assert len(actions) == 2
     assert m.bought_rows == m.submitted_rows == [("food", 587)]
-    assert m.receipt_buy is None and not m.unclear_rows
+    assert m.receipt_buy is None
     assert "一般饲料 1 件" in runner.route_note()
 
 
-@pytest.mark.parametrize("change", ["unchanged", "left", "neighbor", "modal"])
-def test_same_quota_frame_stops_for_receipt_review_and_never_rebuys(templates, change):
+@pytest.mark.parametrize("change", ["unchanged", "left", "neighbor"])
+def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
+    """确认框已关、同行配额却没扣：不重买、不重发，按「待确认」收尾。
+
+    入口/出口标志已表明这一下发出过，但配额读数不支持入账 ⇒ 等回执；
+    等不到就是待对账现场（不回大厅、标待确认），不是普通失败。
+    """
     bright = load("shop_bottom_bright")
     changed = bright.copy()
     if change == "left":
         changed[568:599, 805:905] = 255 - changed[568:599, 805:905]
     elif change == "neighbor":
         changed[824:872, 1480:1564] = load("shop_bottom")[824:872, 1480:1564]
-    elif change == "modal":
-        changed = load("purchase_modal")
     m, runner, actions = replay_purchase(templates, [changed])
 
-    with pytest.raises(PurchaseReceiptUnclear, match="一般饲料.*已提交一次"):
+    with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
 
     assert len(actions) == 2
     assert m.bought_rows == []
     assert m.receipt_buy == ("food", 587)
-    assert m.unclear_rows == m.submitted_rows == [("food", 587)]
+    assert m.submitted_rows == [("food", 587)]
+
+
+def test_still_visible_purchase_modal_is_retried_by_the_public_path(templates):
+    """购买弹窗点完还挂着 = 这一下没生效：按公共口径同名补点，而不是只提交一次。"""
+    m, runner, actions = replay_purchase(templates, [load("purchase_modal")])
+
+    with pytest.raises(PurchaseReceiptUnclear):
+        runner.run(max_cycles=1)
+
+    assert len(actions) > 2, f"弹窗一直没关，应该补点：{actions}"
+    assert m.bought_rows == []
+    assert m.receipt_buy == ("food", 587)
 
 
 def test_runner_cannot_confirm_a_modal_for_another_item(templates):

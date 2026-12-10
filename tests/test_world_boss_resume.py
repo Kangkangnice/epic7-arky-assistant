@@ -69,6 +69,9 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "battle": ("战斗中", WorldBossState.BATTLE),
     "battle_live_skip": ("战斗中", WorldBossState.BATTLE),
     "battle_result": ("战斗结算", WorldBossState.RESULT),
+    # 2026-12-10 实机 A+ 结算帧：半透明面板底色随战斗画面变，``result_title``
+    # 原样/低通只有 0.51~0.55，靠同区前景白字「战斗结果」认回本页。
+    "battle_result_a_plus_live_20261210": ("战斗结算", WorldBossState.RESULT),
     "level_reward": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     "level_reward_pc_live_20261203": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     "level_reward_opened_pc_live_20261205": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),

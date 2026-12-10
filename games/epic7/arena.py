@@ -2694,7 +2694,8 @@ class ArenaRunner(TransactionalRunnerBase):
         **每局恰好走一次**：调用点分别是 ``_after_result_state``（基类
         ``_run_committed_battle`` 正常打到普通结算页时）、快速战斗直接落到普通
         结算页时 ``run`` 循环里的一次补记（与接手战斗的分支互斥），以及
-        ``_enter_quick_result``（快速结算页）。三条路互斥，不会记两笔。
+        ``_enter_quick_result``（快速结算页）、等待段直接落到普通结算页。
+        各落点互斥，不会记两笔。
 
         判定复用 ``machine.observe_outcome``（与接力同源）。认不出照样入账，进 ``未知``
         那一格，绝不硬塞给「负」—— 战绩要能反映「我不知道」，而不是给个好看的数字。
@@ -2741,7 +2742,8 @@ class ArenaRunner(TransactionalRunnerBase):
 
         - 在：等待页边框仍成立。内部过场动画一直在动 ⇒ ``meaningful_change`` 恒成立，
           ``no_progress`` 预算不会触发 ⇒ **只靠本方法的独立绝对上限**兜底。
-        - 出①：快速结算页成立（绿色确认键）⇒ 进 ``QUICK_RESULT`` 并记战绩。
+        - 出①：快速结算页成立 ⇒ 进 ``QUICK_RESULT`` 并记战绩；
+          普通结算或普通局内同样是开战契约的合法后续落点，分别记账或移交监督。
         - 出②：等待页消失、落到已知安全页（列表 / 队伍页）⇒ 这一下没生效或被取消，
           按转场失败停止，**不重发同一坐标**（次数用尽时那里就是购买入口）。
         - 出③：等待页消失、认不出任何已知页 ⇒ 不自行判死，和其他路线一样等：
@@ -2775,6 +2777,24 @@ class ArenaRunner(TransactionalRunnerBase):
             elif self.machine.is_in_state(screen, ArenaState.QUICK_WAIT):
                 result_stable.reset()
                 landed_stable.reset()
+            elif self.machine.is_in_state(screen, ArenaState.RESULT):
+                landed_stable.reset()
+                if result_stable.update("normal-result"):
+                    self.machine.state = ArenaState.RESULT
+                    self.runtime.log(
+                        "模式=竞技场 转场确认 动作=quick-wait 目标=普通战斗结算 目标连续=2"
+                    )
+                    self._record_outcome(cycle=self.machine.completed_cycles + 1)
+                    return
+            elif self.machine.is_in_state(screen, ArenaState.BATTLE):
+                landed_stable.reset()
+                if result_stable.update("normal-battle"):
+                    self.machine.state = ArenaState.BATTLE
+                    self.runtime.log(
+                        "模式=竞技场 转场确认 动作=quick-wait 目标=普通战斗 目标连续=2"
+                    )
+                    self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
+                    return
             else:
                 result_stable.reset()
                 landed = self.machine.is_in_state(

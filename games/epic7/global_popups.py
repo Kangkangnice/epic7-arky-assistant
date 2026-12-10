@@ -931,25 +931,11 @@ def find_gift_claim_close(
             screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
             _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
         )
-    title = _locate_text(
-        screen,
-        templates.title,
-        _GIFT_CLAIM_THRESHOLD,
-        region=_GIFT_CLAIM_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, templates.title, templates.close,
+        _GIFT_CLAIM_TITLE_REGION, _GIFT_CLAIM_CLOSE_REGION,
+        title_threshold=_GIFT_CLAIM_THRESHOLD, close_threshold=_GIFT_CLAIM_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _GIFT_CLAIM_THRESHOLD,
-        region=_GIFT_CLAIM_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 账号 Rank 提升使用不含可变等级及行动力数字的固定标题和底部箭头。
@@ -983,25 +969,11 @@ def find_account_rank_up_close(
     templates: AccountRankUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号 Rank 提升 anchors are present."""
-    title = _locate_text(
-        screen,
-        templates.title,
-        _ACCOUNT_RANK_UP_THRESHOLD,
-        region=_ACCOUNT_RANK_UP_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, templates.title, templates.close,
+        _ACCOUNT_RANK_UP_TITLE_REGION, _ACCOUNT_RANK_UP_CLOSE_REGION,
+        title_threshold=_ACCOUNT_RANK_UP_THRESHOLD, close_threshold=_ACCOUNT_RANK_UP_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _ACCOUNT_RANK_UP_THRESHOLD,
-        region=_ACCOUNT_RANK_UP_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 账号升等小窗不同于整屏 Rank 提升；交叉模板分0.72/0.51。
@@ -1035,25 +1007,11 @@ def find_account_level_up_close(
     templates: AccountLevelUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号升等 anchors are present."""
-    title = _locate_text(
-        screen,
-        templates.title,
-        _ACCOUNT_LEVEL_UP_THRESHOLD,
-        region=_ACCOUNT_LEVEL_UP_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, templates.title, templates.close,
+        _ACCOUNT_LEVEL_UP_TITLE_REGION, _ACCOUNT_LEVEL_UP_CLOSE_REGION,
+        title_threshold=_ACCOUNT_LEVEL_UP_THRESHOLD, close_threshold=_ACCOUNT_LEVEL_UP_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _ACCOUNT_LEVEL_UP_THRESHOLD,
-        region=_ACCOUNT_LEVEL_UP_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 支线故事解锁通知的正文和插画可变，只使用固定标题及关闭点双锚点。
@@ -1092,25 +1050,11 @@ def find_side_story_notice_close(
             screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
             _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
         )
-    title = _locate_text(
-        screen,
-        templates.title,
-        _SIDE_STORY_NOTICE_THRESHOLD,
-        region=_SIDE_STORY_NOTICE_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, templates.title, templates.close,
+        _SIDE_STORY_NOTICE_TITLE_REGION, _SIDE_STORY_NOTICE_CLOSE_REGION,
+        title_threshold=_SIDE_STORY_NOTICE_THRESHOLD, close_threshold=_SIDE_STORY_NOTICE_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _SIDE_STORY_NOTICE_THRESHOLD,
-        region=_SIDE_STORY_NOTICE_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 获得奖励通知的正文及奖励图标可变，使用固定标题与关闭双锚点。
@@ -1148,25 +1092,11 @@ def find_reward_notice_close(
             screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
             _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
         )
-    title = _locate_text(
-        screen,
-        templates.title,
-        _REWARD_NOTICE_THRESHOLD,
-        region=_REWARD_NOTICE_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, templates.title, templates.close,
+        _REWARD_NOTICE_TITLE_REGION, _REWARD_NOTICE_CLOSE_REGION,
+        title_threshold=_REWARD_NOTICE_THRESHOLD, close_threshold=_REWARD_NOTICE_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _REWARD_NOTICE_THRESHOLD,
-        region=_REWARD_NOTICE_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 def find_knights_signin_close(
@@ -1227,25 +1157,11 @@ def find_gift_support_close(
     所以必须靠标题把「点击关闭」的乱命中挡掉。
     实测弹窗帧双锚点都是 1.0000。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _GIFT_SUPPORT_THRESHOLD,
-        region=_GIFT_SUPPORT_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, title_template, close_template,
+        _GIFT_SUPPORT_TITLE_REGION, _GIFT_SUPPORT_CLOSE_REGION,
+        title_threshold=_GIFT_SUPPORT_THRESHOLD, close_threshold=_GIFT_SUPPORT_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _GIFT_SUPPORT_THRESHOLD,
-        region=_GIFT_SUPPORT_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 def find_knights_weekly_reward_close(
@@ -1263,25 +1179,11 @@ def find_knights_weekly_reward_close(
     但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
     所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
-        region=_KNIGHTS_WEEKLY_REWARD_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, title_template, close_template,
+        _KNIGHTS_WEEKLY_REWARD_TITLE_REGION, _KNIGHTS_WEEKLY_REWARD_CLOSE_REGION,
+        title_threshold=_KNIGHTS_WEEKLY_REWARD_THRESHOLD, close_threshold=_KNIGHTS_WEEKLY_REWARD_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
-        region=_KNIGHTS_WEEKLY_REWARD_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 def find_worldboss_support_reward_close(
@@ -1299,25 +1201,11 @@ def find_worldboss_support_reward_close(
     ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
     —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _WORLDBOSS_SUPPORT_THRESHOLD,
-        region=_WORLDBOSS_SUPPORT_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _match_title_and_close(
+        screen, title_template, close_template,
+        _WORLDBOSS_SUPPORT_TITLE_REGION, _WORLDBOSS_SUPPORT_CLOSE_REGION,
+        title_threshold=_WORLDBOSS_SUPPORT_THRESHOLD, close_threshold=_WORLDBOSS_SUPPORT_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _WORLDBOSS_SUPPORT_THRESHOLD,
-        region=_WORLDBOSS_SUPPORT_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 未知弹窗为匹配链最后一档：专有判据优先，受授权、稳定确认及独立预算约束。
@@ -2396,6 +2284,32 @@ def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
     )
 
 
+def _match_title_and_close(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    close_template: np.ndarray,
+    title_region: tuple[int, int, int, int],
+    close_region: tuple[int, int, int, int],
+    *,
+    title_threshold: float,
+    close_threshold: float,
+) -> Match | None:
+    """Require both anchors in order; return the close center and weaker score."""
+    title = _locate_text(
+        screen, title_template, title_threshold,
+        region=title_region, reference_size=_REFERENCE_SIZE,
+    )
+    if title is None:
+        return None
+    close = _locate_text(
+        screen, close_template, close_threshold,
+        region=close_region, reference_size=_REFERENCE_SIZE,
+    )
+    if close is None:
+        return None
+    return Match(close.center, min(title.score, close.score))
+
+
 def _find_titled_popup_close(
     screen: np.ndarray,
     title_template: np.ndarray,
@@ -2403,26 +2317,12 @@ def _find_titled_popup_close(
     title_region: tuple[int, int, int, int],
     close_region: tuple[int, int, int, int],
 ) -> Match | None:
-    """标题成立且关闭点定位得到 ⇒ 返回关闭点；任一不成立 ⇒ None（不动手）。"""
-    title = _locate_text(
-        screen,
-        title_template,
-        _GAME_NOTICE_TITLE_THRESHOLD,
-        region=title_region,
-        reference_size=_REFERENCE_SIZE,
+    """Use the game notice's distinct title and close thresholds."""
+    return _match_title_and_close(
+        screen, title_template, close_template, title_region, close_region,
+        title_threshold=_GAME_NOTICE_TITLE_THRESHOLD,
+        close_threshold=_GAME_NOTICE_CLOSE_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _GAME_NOTICE_CLOSE_THRESHOLD,
-        region=close_region,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 def load_uncontrollable_templates(template_dir: Path) -> UncontrollableTemplates:

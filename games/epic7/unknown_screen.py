@@ -205,8 +205,8 @@ class UnknownScreenWake:
         if not self._exhausted_reported:
             self._save_diagnostic("unknown_animated_page", screen)
             self.runtime.log(
-                f"页面={self._context} 画面持续变化超过{self.max_waiting_frames}帧"
-                "=按未知画面交给上层按超时收尾"
+                f"页面={self._context} 未知画面等待达到{self.max_waiting_frames}帧 "
+                "动作=交给上层按超时收尾"
             )
             self._exhausted_reported = True
         return UnknownWakeResult.EXHAUSTED

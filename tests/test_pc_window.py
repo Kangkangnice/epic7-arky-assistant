@@ -696,7 +696,7 @@ class PcCaptureRetryTests(unittest.TestCase):
             # 断言里引用常量而不是写死「3 次」：重试预算随实测调过（3→6），
             # 这条测的是「试满就报错」，不是「试几次」。
             with self.assertRaisesRegex(
-                RuntimeError, f"已重试 {pc_window.CAPTURE_ATTEMPTS} 次"
+                RuntimeError, f"共尝试 {pc_window.CAPTURE_ATTEMPTS} 次"
             ):
                 self.game.capture()
 

@@ -561,7 +561,7 @@ class Epic7PcWindow:
                 delay = min(delay * CAPTURE_BACKOFF_FACTOR, CAPTURE_MAX_DELAY)
         raise RuntimeError(
             "PC 后台截图失败：连续取不到画面，为避免抢占前台已安全停止。"
-            f"已重试 {CAPTURE_ATTEMPTS} 次；最后原因={self._last_capture_reason}；"
+            f"共尝试 {CAPTURE_ATTEMPTS} 次；最后原因={self._last_capture_reason}；"
             "可核查项：窗口是否被最小化、游戏是否正在加载或重新连接"
         )
 

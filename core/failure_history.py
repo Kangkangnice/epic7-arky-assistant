@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
+from auto_game_unified.core.logging_service import log_parts
 
 if TYPE_CHECKING:
     import numpy as np
@@ -89,9 +90,8 @@ class FailureHistory:
                         raise OSError("诊断帧编码失败")
                     archive.writestr(f"frames/{index:02d}_{stamp}.png", encoded.tobytes())
                 if log_path is not None:
-                    for path in (log_path, Path(f"{log_path}.1")):
-                        if path.is_file():
-                            archive.write(path, f"logs/{path.name}")
+                    for path in log_parts(log_path, backups=1):
+                        archive.write(path, f"logs/{path.name}")
                 if self.evidence_frame:
                     for name in ("evidence.json", "source.png", "target.png"):
                         path = self.evidence_frame.with_suffix("") / name

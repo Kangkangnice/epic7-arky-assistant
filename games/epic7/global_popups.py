@@ -2308,14 +2308,12 @@ class Epic7GlobalPopupGuard:
                     and last_click_at is not None
                     and current - last_click_at >= self.failure_seconds
                 ):
-                    path = (
-                        runtime.save_diagnostic(diagnostic_label, screen)
+                    detail = (
+                        f"已保存诊断 {runtime.save_diagnostic(diagnostic_label, screen)}"
                         if runtime.diagnostic_dir is not None
-                        else "not-configured"
+                        else "未配置诊断目录"
                     )
-                    raise RuntimeError(
-                        f"{failure_message}；已保存诊断 {path}"
-                    )
+                    raise RuntimeError(f"{failure_message}；{detail}")
             self.sleep(self.poll_seconds)
             screen = runtime.capture_unguarded()
 

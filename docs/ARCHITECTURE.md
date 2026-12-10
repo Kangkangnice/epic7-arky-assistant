@@ -44,6 +44,8 @@ flowchart TD
 
 - 正常文本日志不增加 INFO 前缀；明确的基础设施异常使用 WARNING/ERROR。诊断导出复用公共轮转文件枚举，保留各自的取证范围。Worker 的异常退出最近输出保留，避免无故障包时丢失唯一的子进程证据。
 
+- 回归护栏见 [公共日志架构](../tests/test_logging_architecture.py)，约束 Runtime、Worker、预检、故障包与导出路径的公共接入，并禁止在这几处重新实现日志追加与轮转。
+
 ## 目录职责
 
 ```text

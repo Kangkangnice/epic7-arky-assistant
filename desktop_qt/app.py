@@ -2551,27 +2551,34 @@ class QtDesktopWindow(FluentWindow):
             self._apply_log_height()
 
     def _restore_geometry(self, previous: session.SessionState | None) -> None:
-        if previous is None or previous.window is None:
-            return
-        window = previous.window
-        try:
-            x, y = int(window["x"]), int(window["y"])
-            w, h = int(window["w"]), int(window["h"])
-        except (KeyError, TypeError, ValueError):
-            return
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else None
-        if available is not None:
-            # 会话文件是跨版本共用的，以前那套界面存下来的可能是最大化 /
-            # 接近全屏的几何，直接继承就会「一打开非常大」。超过可用区 85%
-            # 一律不认，回退到上面按屏幕比例算的首屏尺寸。
-            if w > available.width() * 0.85 or h > available.height() * 0.85:
+        saved = previous.window if previous is not None else None
+        geometry = None
+        if saved is not None:
+            try:
+                x, y, w, h = (int(saved[key]) for key in ("x", "y", "w", "h"))
+                if w > 200 and h > 150 and (
+                    available is None
+                    or (w <= available.width() * 0.85 and h <= available.height() * 0.85)
+                ):
+                    geometry = (x, y, w, h)
+            except (KeyError, TypeError, ValueError):
+                pass
+        if geometry is None:
+            if available is None or available.isEmpty():
                 return
-            # 换显示器 / 拔副屏后坐标可能落在屏幕外，夹回可见范围。
-            x = max(available.left(), min(x, available.right() - w))
-            y = max(available.top(), min(y, available.bottom() - h))
-        self.move(x, y)
+            w, h = self.width(), self.height()
+            x = available.left() + (available.width() - w) // 2
+            y = available.top() + (available.height() - h) // 2
+        else:
+            x, y, w, h = geometry
         self.resize(max(w, self.minimumWidth()), max(h, self.minimumHeight()))
+        if available is not None and not available.isEmpty():
+            # Clamp the actual size, including minimum-size constraints.
+            x = max(available.left(), min(x, available.left() + available.width() - self.width()))
+            y = max(available.top(), min(y, available.top() + available.height() - self.height()))
+        self.move(x, y)
 
     def _notify(self, kind: str, title: str, content: str) -> None:
         """InfoBar 的版本间签名有差异；挂了就退回日志，绝不让提示把界面弄崩。"""

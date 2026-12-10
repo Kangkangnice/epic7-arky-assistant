@@ -119,6 +119,7 @@ def _render_environment(archive: ZipFile) -> str:
                         "executable", "command", "returncode", "exception_type", "client",
                         "process", "title", "identity_admitted", "count", "width", "height",
                         "window_class", "minimized", "maximized", "device", "candidate",
+                        "before", "after", "before_reference",
                         "available", "expected", "matches", "server_port", "duration_ms",
                         "numeric_pid_count", "reason", "version", "confirmed", "fallback_count",
                     ) if key in event}

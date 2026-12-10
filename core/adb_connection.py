@@ -58,6 +58,13 @@ class AdbConnection:
             raise ValueError("独立 ADB 服务需要有效端口、完整 ADB 路径和设备地址")
         if not isinstance(self.expected_package, str):
             raise ValueError("游戏包名无效")
+        if self.expected_package and (not self.adb_path or not self.serial):
+            raise ValueError("已绑定连接需要完整 ADB 路径和设备编号")
+        if not self.expected_package:
+            if self.serial and not (is_loopback_serial(self.serial) or re.fullmatch(r"emulator-[0-9]{1,5}", self.serial)):
+                raise ValueError("手动设备地址仅支持 127.0.0.1:端口 或 emulator-编号")
+            if self.serial and not self.adb_path:
+                raise ValueError("手动连接请同时指定 ADB 程序路径")
         if not isinstance(self.expected_boot_identity, str) or (self.expected_boot_identity and (
             not re.fullmatch(r"[0-9a-f]{64}", self.expected_boot_identity)
             or not self.serial or not self.expected_package

@@ -67,6 +67,8 @@ def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: st
         "ENV-GAME-002": "检测到的游戏与指定连接不一致，请核对高级连接设置并重新检测。",
         "ENV-PC-002": "发现相关 PC 窗口，但未满足已验证的客户端身份。请导出环境诊断包反馈客户端版本。",
     }
+    if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
+        return "指定设备未连接，请核对高级连接设置中的设备地址并重新检测。"
     if error_code in hints:
         return hints[error_code]
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
@@ -155,7 +157,8 @@ def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
         return _blocked(f"PC 客户端检查未通过：{error}", "ENV-PC-004", error)
 
     finish_stage(before=[calibration.before.width, calibration.before.height],
-                 after=[calibration.after.width, calibration.after.height])
+                 after=[calibration.after.width, calibration.after.height],
+                 before_reference="after_window_restore_before_resize")
     stage("capture")
     try:
         screen = window.capture()

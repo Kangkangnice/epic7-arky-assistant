@@ -36,7 +36,40 @@ def test_manual_target_never_falls_back_to_other_game(monkeypatch):
     with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
         emulator_adb.discover_game_device(Path("adb.exe"), runner=runner,
                                          selected_serial="127.0.0.1:6520")
-    assert caught.value.code == "ENV-GAME-002"
+    assert caught.value.code == "ENV-ADB-003"
+
+
+@pytest.mark.parametrize(("state", "code"), [("offline", "ENV-ADB-004"), ("unauthorized", "ENV-ADB-005"), ("device", "ENV-GAME-002")])
+def test_selected_device_status_with_other_game(state, code):
+    serial = "127.0.0.1:6520"
+
+    def runner(_adb, args):
+        if args == ["devices"]:
+            output = f"{serial}\t{state}\nother\tdevice\n".encode()
+        elif args[:2] == ["-s", "other"]:
+            output = b"123\n"
+        else:
+            output = b""
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
+        emulator_adb.discover_game_device(Path("adb.exe"), runner=runner, selected_serial=serial)
+    assert caught.value.code == code
+
+
+def test_unbound_decode_and_constructor_reject_nonlocal_manual_address(tmp_path):
+    import json
+
+    data = {"adb_path": str(tmp_path / "adb.exe"), "serial": "192.168.1.10:5555"}
+    with pytest.raises(ValueError, match="手动设备地址"):
+        AdbConnection(**data)
+    with pytest.raises(ValueError, match="手动设备地址"):
+        AdbConnection.decode(json.dumps(data))
+    with pytest.raises(ValueError, match="同时指定"):
+        AdbConnection(serial="emulator-5554")
+    # A previously discovered opaque serial must survive Worker transport.
+    confirmed = AdbConnection(data["adb_path"], "opaque-adb-id", expected_package=emulator_adb.GAME_PACKAGES[0])
+    assert AdbConnection.decode(confirmed.encode()) == confirmed
 
 
 def test_manual_local_reconnect_requires_verified_game():

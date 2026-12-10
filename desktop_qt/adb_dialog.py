@@ -85,6 +85,7 @@ class AdbConnectionDialog(QDialog):
 
         self.error = CaptionLabel("", self)
         self.error.setWordWrap(True)
+        self.error.hide()
         layout.addWidget(self.error)
         actions = QHBoxLayout()
         automatic = PushButton("恢复自动检测", self)
@@ -107,6 +108,7 @@ class AdbConnectionDialog(QDialog):
         self.advanced_panel.setVisible(enabled)
         self.advanced_toggle.setText("返回引导式连接" if enabled else "高级连接设置")
         self.error.clear()
+        self.error.hide()
         self.adjustSize()
 
     def _browse_directory(self) -> None:
@@ -127,6 +129,7 @@ class AdbConnectionDialog(QDialog):
         self.port_edit.clear()
         self.advanced_toggle.setChecked(False)
         self.error.clear()
+        self.error.hide()
 
     def _save(self) -> None:
         try:
@@ -138,5 +141,7 @@ class AdbConnectionDialog(QDialog):
                 self.connection = AdbConnection.guided(self.brand_combo.currentData() or "", self.directory_edit.text())
         except ValueError as error:
             self.error.setText(str(error))
+            self.error.show()
+            self.adjustSize()
             return
         self.accept()

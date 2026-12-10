@@ -1089,3 +1089,42 @@ def test_connection_assistant_applies_settings_and_starts_one_preflight(desktop_
     window._on_adb_settings_clicked()
     assert checked == [config]
     assert window.controller.preflight_report is None
+
+
+def test_adb_dialog_error_label_only_occupies_space_on_error(desktop_window):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
+
+    dialog = AdbConnectionDialog(desktop_window, AdbConnection())
+    try:
+        assert dialog.error.isHidden()
+        dialog.advanced_toggle.click()
+        dialog.serial_edit.setText("192.168.1.10:5555")
+        dialog._save()
+        assert not dialog.error.isHidden()
+        assert dialog.error.text()
+        dialog._automatic()
+        assert dialog.error.isHidden()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch):
+    from types import SimpleNamespace
+    from PySide6.QtCore import QRect
+    from auto_game_unified.desktop_qt import app as qt_app
+    from auto_game_unified.desktop import session
+
+    available = QRect(100, 40, 1600, 1000)
+    monkeypatch.setattr(qt_app.QApplication, "primaryScreen", lambda: SimpleNamespace(availableGeometry=lambda: available))
+    window = desktop_window
+    window.resize(1216, 817)
+    window.move(1600, 900)
+    window._restore_geometry(None)
+    assert available.contains(window.geometry())
+    assert abs(window.geometry().center().x() - available.center().x()) <= 2
+    window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 900, "h": 600}))
+    assert available.contains(window.geometry())
+    window._restore_geometry(session.SessionState(window={"x": 2000, "y": 2000, "w": 2000, "h": 2000}))
+    assert available.contains(window.geometry())

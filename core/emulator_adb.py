@@ -547,13 +547,13 @@ def discover_game_device(
             "检测到多个正在运行第七史诗的模拟器实例，当前只支持单开。"
             f"请只保留一个（在线设备：{devices}）后重试", "ENV-GAME-003"
         )
+    if selected_serial and selected_serial not in online:
+        if selected_serial in offline:
+            raise EmulatorNotFound("指定设备离线，请检查模拟器连接。", "ENV-ADB-004")
+        if any(len(parts := line.split()) >= 2 and parts[0] == selected_serial and parts[1] == "unauthorized" for line in output.splitlines()):
+            raise EmulatorNotFound("指定设备尚未授权 ADB 调试。", "ENV-ADB-005")
+        raise EmulatorNotFound("未确认指定设备连接，请核对高级连接设置。", "ENV-ADB-003")
     if not game_devices:
-        if selected_serial and selected_serial not in online:
-            if selected_serial in offline:
-                raise EmulatorNotFound("指定设备离线，请检查模拟器连接。", "ENV-ADB-004")
-            if any(len(parts := line.split()) >= 2 and parts[0] == selected_serial and parts[1] == "unauthorized" for line in output.splitlines()):
-                raise EmulatorNotFound("指定设备尚未授权 ADB 调试。", "ENV-ADB-005")
-            raise EmulatorNotFound("未确认指定设备连接，请核对高级连接设置。", "ENV-ADB-003")
         if online:
             raise EmulatorNotFound(
                 "ADB 已连接，但未找到正在运行第七史诗的安卓设备。"

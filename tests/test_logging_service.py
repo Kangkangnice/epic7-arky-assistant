@@ -5,7 +5,9 @@ import re
 
 import pytest
 
-from auto_game_unified.core.logging_service import LogWriter, append_log, format_log_line
+from auto_game_unified.core.logging_service import (
+    LogLevel, LogWriter, append_log, format_log_line, log_parts,
+)
 
 
 def test_format_preserves_second_resolution():
@@ -66,3 +68,16 @@ def test_one_writer_serializes_concurrent_records(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(write, range(40)))
     assert sorted(map(int, path.read_text(encoding="utf-8").splitlines())) == list(range(40))
+
+
+def test_levels_keep_normal_lines_short():
+    assert format_log_line("正常")[20:] == "正常"
+    assert format_log_line("异常", level=LogLevel.WARNING)[20:] == "[WARNING] 异常"
+    assert format_log_line("失败", level=LogLevel.ERROR)[20:] == "[ERROR] 失败"
+
+
+def test_log_parts_respects_retention_and_missing_files(tmp_path):
+    path = tmp_path / "run.log"
+    for item in (path, path.with_suffix(".log.2"), path.with_suffix(".log.4")):
+        item.write_text("x", encoding="utf-8")
+    assert log_parts(path, backups=2) == [path, path.with_suffix(".log.2")]

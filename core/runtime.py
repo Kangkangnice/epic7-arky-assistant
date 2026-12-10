@@ -10,7 +10,7 @@ import numpy as np
 from auto_game_unified.core.failure_history import FailureHistory, exception_stack
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
-    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogWriter, format_log_line,
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
 )
 from auto_game_unified.core.vision_session import VisionTracker
 
@@ -319,15 +319,15 @@ class Runtime:
                 self.save_diagnostic("manual_stop", self._last_screen)
         raise ManualStop(message)
 
-    def log(self, message: str) -> None:
-        line = format_log_line(message)
+    def log(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:
+        line = format_log_line(message, level=level)
         self._emit(line)
         if self.log_path is not None:
             timestamp = line[:19]
             self._log_writer.write(
                 self.log_path, line + "\n",
                 max_bytes=self.max_log_bytes, backups=self.log_backups,
-                on_failure=lambda error: self._emit(f"{timestamp} 运行日志写入失败 原因={error}"),
+                on_failure=lambda error: self._emit(f"{timestamp} [WARNING] 运行日志写入失败 原因={error}"),
                 on_recovery=lambda: self._emit(f"{timestamp} 运行日志写入恢复"),
             )
 

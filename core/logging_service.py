@@ -1,6 +1,7 @@
 """Shared text log formatting, bounded storage and write-failure reporting."""
 
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from threading import Lock
 from typing import Callable
@@ -11,8 +12,22 @@ PREFLIGHT_LOG_BYTES = 256 * 1024
 PREFLIGHT_LOG_BACKUPS = 1
 
 
-def format_log_line(message: str) -> str:
-    return f"{datetime.now():%Y-%m-%d %H:%M:%S} {message}"
+class LogLevel(Enum):
+    INFO = "INFO"
+    WARNING = "WARNING"
+    ERROR = "ERROR"
+
+
+def format_log_line(message: str, *, level: LogLevel = LogLevel.INFO) -> str:
+    prefix = "" if level is LogLevel.INFO else f"[{level.value}] "
+    return f"{datetime.now():%Y-%m-%d %H:%M:%S} {prefix}{message}"
+
+
+def log_parts(path: Path, *, backups: int) -> list[Path]:
+    """Existing log files in current-to-oldest order."""
+    return [candidate for candidate in
+            (path, *(Path(f"{path}.{index}") for index in range(1, backups + 1)))
+            if candidate.is_file()]
 
 
 def append_log(

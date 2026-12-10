@@ -18,7 +18,7 @@ from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
 from auto_game_unified.core.logging_service import (
-    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogWriter, format_log_line,
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
 )
 from auto_game_unified.desktop.report import export_failure_report
 from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
@@ -330,7 +330,7 @@ class WorkerController:
                 snapshot = self._snapshot_current_frame(exit_code) if exit_code != 1 else None
             except OSError as error:
                 snapshot = None
-                self._write_evidence(f"事件=退出快照保存失败 原因={error}")
+                self._write_evidence(f"事件=退出快照保存失败 原因={error}", level=LogLevel.WARNING)
             # 只有运行失败才留诊断包。完成、资源耗尽、用户停止都不留：这三类
             # 每次都会发生，留包只会把真正失败的那次埋掉。
             if exit_code not in {0, 2, 130}:
@@ -359,11 +359,11 @@ class WorkerController:
         finally:
             self._cleanup_temporary()
 
-    def _write_evidence(self, message: str) -> None:
+    def _write_evidence(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:
         self._log_writer.write(
-            self.log_path, format_log_line(message) + "\n",
+            self.log_path, format_log_line(message, level=level) + "\n",
             max_bytes=self.max_log_bytes, backups=self.log_backups,
-            on_failure=lambda error: self.notice(f"桌面日志写入失败 原因={error}"),
+            on_failure=lambda error: self.notice(f"[WARNING] 桌面日志写入失败 原因={error}"),
             on_recovery=lambda: self.notice("桌面日志写入恢复"),
         )
 
@@ -392,7 +392,7 @@ class WorkerController:
         except Exception as error:  # 成包失败不改写退出码与结束事件
             message = f"事件=诊断包生成失败 原因={error}"
             self._events.put(WorkerEvent("log", message))
-            self._write_evidence(message)
+            self._write_evidence(message, level=LogLevel.ERROR)
             return
         self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
         self._write_evidence(f"事件=诊断包 路径={path}")

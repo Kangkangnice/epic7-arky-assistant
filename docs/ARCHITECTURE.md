@@ -42,6 +42,8 @@ flowchart TD
 
 - 故障调用位置随 [FailureHistory](../core/failure_history.py) 的首个失败现场保存，导出到 `report.json` 的 `exception_stack`。最多32帧，不记录源码文本、局部变量或绝对文件路径；不增加正常运行日志。
 
+- 正常文本日志不增加 INFO 前缀；明确的基础设施异常使用 WARNING/ERROR。诊断导出复用公共轮转文件枚举，保留各自的取证范围。Worker 的异常退出最近输出保留，避免无故障包时丢失唯一的子进程证据。
+
 ## 目录职责
 
 ```text

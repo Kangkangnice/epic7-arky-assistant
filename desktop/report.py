@@ -42,6 +42,7 @@ from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.failure_history import MAX_FRAMES
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
+from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
 #: 保留最近几份诊断包。十份覆盖一段时间的反馈，又不至于让目录无限增长。
 DEFAULT_KEEP = 10
@@ -485,15 +486,12 @@ def _log_files(root: Path, route: str) -> list[Path]:
     if route:
         selected.extend(_with_rotations(logs / f"epic7_{route}.log", LOG_PARTS))
     selected.extend(_with_rotations(logs / "desktop_worker.log", LOG_PARTS))
-    selected.extend(_with_rotations(logs / PREFLIGHT_LOG_NAME, 2))
+    selected.extend(log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS))
     return selected
 
 
 def _with_rotations(path: Path, parts: int) -> list[Path]:
-    candidates = [path, *(
-        Path(f"{path}.{index}") for index in range(1, parts)
-    )]
-    return [candidate for candidate in candidates if candidate.is_file()]
+    return log_parts(path, backups=parts - 1)
 
 
 def _environment(

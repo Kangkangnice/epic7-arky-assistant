@@ -17,7 +17,8 @@ from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.core.logging_service import (
-    PREFLIGHT_LOG_BYTES, PREFLIGHT_LOG_BACKUPS, append_log, format_log_line,
+    DEFAULT_LOG_BACKUPS, PREFLIGHT_LOG_BYTES, PREFLIGHT_LOG_BACKUPS,
+    append_log, format_log_line, log_parts,
 )
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 if TYPE_CHECKING:
@@ -222,10 +223,10 @@ def export_diagnostics(
             json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
         )
         logs = root / "runtime_logs"
-        log_paths = [logs / PREFLIGHT_LOG_NAME, logs / f"{PREFLIGHT_LOG_NAME}.1"]
+        log_paths = log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS)
         if mode is not None:
             route_log = logs / f"epic7_{mode}.log"
-            log_paths.extend([route_log, *(Path(f"{route_log}.{index}") for index in range(1, 5))])
+            log_paths.extend(log_parts(route_log, backups=DEFAULT_LOG_BACKUPS))
         for path in log_paths:
             if not path.is_file():
                 continue

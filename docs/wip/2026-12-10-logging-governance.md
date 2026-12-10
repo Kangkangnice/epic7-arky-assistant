@@ -3,7 +3,7 @@ route: 日志治理
 status: in-progress
 owner: cloud-agent
 started: 2026-12-10
-next_step: A1/A2 公共日志迁移后核对 CI；审计任务状态协议、分级与异常证据
+next_step: 核对最新 CI、任务事件消费者与日志架构护栏，完成独立差异复审
 ---
 
 # 日志治理专项交接
@@ -93,3 +93,5 @@ next_step: A1/A2 公共日志迁移后核对 CI；审计任务状态协议、分
 固定同行源码：ALAS 1be8b436（module/logger.py、alas.py、gui.py）；三月七 10680a27（utils/logger/logger.py、appendfilehandler.py、crash_log.py、module/logger/__init__.py、main.py）；BetterGI 1ec7f389（App.xaml.cs、ConditionalLogEventSink.cs、TaskProgressManager.cs、ExecutionRecordStorage.cs）；MAA [43027d5e](https://github.com/MaaAssistantArknights/MaaAssistantArknights/tree/43027d5e83b7621f1631eabb9d24d564f30aa7d2)（Logger.hpp、AsstMsg.h、Assistant.cpp、回调协议）。共同原则是集中日志基础能力、保留独立业务事件和必要诊断产物。不复制全局单例、Rich、Serilog 或 C++ 实现。
 
 A1/A2：公共 logging_service，Runtime、Worker、preflight 迁移，保留现有秒级时间戳、文件名、大小及备份数量、UTF-8 和环境日志 LF。环境检测结构化快照和任务进度协议不变。新增公共存储回归；API 提交待 CI。A3 事件解耦须先确认所有生产与消费端；A4 分级和异常留证按真实缺口；A5 冗余和 A6 架构护栏按实际收益。禁止无关业务修改。
+
+A3：显式 started 事件及共享协议，桌面实时进度禁用普通模式行解析。A4：首故障保留最多32个实际调用位置，不记录局部变量；明确基础设施异常分级，正常日志格式不变。A5：统一轮转文件枚举；异常退出尾部输出有独立留证价值，不删除。A6：规范接入，待静态护栏与完整回归。上述为提交内容，验收以实际 CI 为准。

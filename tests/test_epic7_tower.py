@@ -432,39 +432,6 @@ class TowerStateMachineTests(unittest.TestCase):
                 score = match.score if match is not None else 0.0
                 self.assertLess(score, 0.88)
 
-    def test_select_team_accepts_later_positive_battle_and_result_evidence(self):
-        for name, target in (
-            ("team", TowerState.TEAM),
-            ("card_unselected", TowerState.CARD),
-            ("battle_failed", TowerState.CARD),
-            ("result", TowerState.BATTLE),
-        ):
-            with self.subTest(frame=name):
-                machine = self.machine(TowerState.FLOOR_LIST)
-                action = machine.next_action(recorded_screen("floor_list"))
-                screen = recorded_screen(name)
-                self.assertIn(target, action.target_states)
-                self.assertEqual(target, machine.action_target_state(screen, action))
-                self.assertFalse(machine.action_source_visible(screen, action))
-                machine.commit(action, target)
-                self.assertEqual(target, machine.state)
-                self.assertEqual(0, machine.completed_cycles)
-                self.assertFalse(action.starts_battle)
-        machine = self.machine(TowerState.FLOOR_LIST)
-        action = machine.next_action(recorded_screen("floor_list"))
-        for name in ("home", "season", "floor_list"):
-            with self.subTest(non_target=name):
-                self.assertIsNone(machine.action_target_state(recorded_screen(name), action))
-
-    def test_battle_start_accepts_direct_failed_result(self):
-        machine = self.machine(TowerState.TEAM)
-        action = machine.next_action(recorded_screen("team"))
-        failed = recorded_screen("battle_failed")
-        self.assertEqual(TowerState.CARD, machine.action_target_state(failed, action))
-        machine.commit(action, TowerState.CARD)
-        with self.assertRaises(FloorTooHard):
-            machine.next_action(failed)
-
     def test_the_second_click_of_select_team_would_land_on_battle_start(self):
         """把「重按 = 误开战斗」这条**前提**钉住：两个点击点落在同一颗按钮上。
 
@@ -1182,16 +1149,17 @@ class RetrySuppressionTests(unittest.TestCase):
         )
         return runner, runtime
 
-    def test_select_team_transitions_to_later_result_without_reclick(self):
+    def test_select_team_accepts_direct_battle_without_reclick(self):
         source = recorded_screen("floor_list")
-        card = recorded_screen("card_unselected")
-        runner, runtime = self._runner((source, card, card))
+        battle = recorded_screen("battle_manual_auto_icon_dead_zone")
+        runner, runtime = self._runner((source, battle, battle))
         action = runner.machine.next_action(source)
+        self.assertFalse(action.starts_battle)
+        self.assertFalse(runner.machine.action_source_visible(battle, action))
         runner._execute_transition(action)
-        self.assertEqual(TowerState.CARD, runner.machine.state)
+        self.assertEqual(TowerState.BATTLE, runner.machine.state)
         self.assertEqual(["select-team"], [name for _, name in runtime.clicks])
         self.assertEqual(0, runner.machine.completed_cycles)
-        self.assertEqual("pick-middle-card", runner.machine.next_action(card).name)
 
     def _run_select_team(
         self, screens: tuple[np.ndarray, ...]

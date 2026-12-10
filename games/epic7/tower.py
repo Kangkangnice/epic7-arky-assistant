@@ -596,12 +596,6 @@ class TowerStateMachine:
         return None
 
     def action_source_visible(self, screen: np.ndarray, action: TowerAction) -> bool:
-        if action.name == "select-team":
-            # 后续环节的正向证据优先于旧的选择队伍按钮；编队按钮不是本动作来源。
-            return (
-                self._locate(screen, "floor_select_team") is not None
-                and self.action_target_state(screen, action) is None
-            )
         if action.name == "enable-auto-battle":
             return self._locate(screen, "auto_off") is not None
         if action.name == "stamina-material":
@@ -661,10 +655,6 @@ class TowerStateMachine:
                 # 转场、把控制权交回主循环重新决策（下一帧就会发那两条子页面动作）；
                 # 另外两条则是「这一下还没点动」，两种都不算转场成功。
                 return TowerState.TEAM if action.name == "battle-start" else None
-        if action.name in ("select-team", "battle-start") and TowerState.CARD in action.target_states:
-            # 战斗可能在两次观察之间结束；复用 CARD 的失败/直接 CLEAR 分派。
-            if self._locate(screen, "battle_failed") is not None:
-                return TowerState.CARD
         for target in action.target_states:
             if target is TowerState.TEAM and action.name == "battle-start":
                 # 只有**子页面在场**时才认 TEAM（上面那个分支已经处理）。
@@ -770,9 +760,7 @@ class TowerStateMachine:
             return self._action(
                 "select-team", self._POINT_SELECT_TEAM,
                 source_page="楼层列表",
-                # 已进入局内或到达结算同样证明楼层列表已退出。
-                # 只接续当前战斗/结算，不授予新的开战确认权限。
-                target_states=(TowerState.TEAM, TowerState.CARD, TowerState.BATTLE),
+                target_states=(TowerState.TEAM, TowerState.BATTLE),
                 reason="识别到楼层列表，点击选择队伍",
             )
 

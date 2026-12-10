@@ -25,6 +25,9 @@ def inspect_roster(library: Path) -> list[str]:
     heroes = payload["heroes"]
     names = set(library_names(library))
     errors: list[str] = []
+    for path in sorted(library.rglob("*")):
+        if "_obsolete" in (part.casefold() for part in path.relative_to(library).parts):
+            errors.append(f"生产图鉴不得保留废弃素材：{path.relative_to(library)}")
     if not names:
         errors.append("图鉴库中没有可选的英雄头像")
     if type(payload.get("count")) is not int or payload["count"] != len(heroes):

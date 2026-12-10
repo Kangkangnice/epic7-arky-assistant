@@ -1,0 +1,30 @@
+{
+  "2a61bb1f1cf26a92edbb86968d1809565362ea54": [
+    "tests/fixtures/epic7_expedition/home.png",
+    "tests/fixtures/epic7_navigation/expedition_home.png"
+  ],
+  "60a2e868285d9eb491cd980a0abebc5eba4801d2": [
+    "docs/manual_review/knights_donation/08_after_close_activity.png",
+    "tests/fixtures/epic7_knights_donation/guild_home_with_dot.png"
+  ],
+  "60cda9e4107f8e4ba6b446ecdd6189bb92c144c6": [
+    "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png",
+    "tests/fixtures/epic7_world_boss/worldboss_home_chest2_claimable.png"
+  ],
+  "6c849e39fd61225023b8f5a3a267291d3d3c06a2": [
+    "docs/manual_review/knights_donation/10_weekly_tasks_claimable_at_1500.png",
+    "tests/fixtures/epic7_knights_donation/weekly_tasks_claimable_at_1500.png"
+  ],
+  "72e7510ab9b642f3ad7b19126ac0727197fda478": [
+    "docs/manual_review/knights_donation/03_request_popup.png",
+    "tests/fixtures/epic7_knights_donation/request_popup.png"
+  ],
+  "b563e95859184a5567310836e748fbfcad79d266": [
+    "tests/fixtures/epic7_arena/battle_auto_dead_one_live_20260814.png",
+    "tests/fixtures/epic7_world_boss/battle.png"
+  ],
+  "c220c2133d2e8bd0cbe2090a5183e3ede6a46f2f": [
+    "docs/manual_review/knights_donation/04_flower_selected.png",
+    "tests/fixtures/epic7_knights_donation/request_popup_selected.png"
+  ]
+}

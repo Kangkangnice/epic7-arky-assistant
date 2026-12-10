@@ -109,6 +109,26 @@ def test_terminal_animation_shows_all_frames_then_holds_the_approved_pose(
         animation.stop()
 
 
+def test_identical_failure_frames_reuse_one_pixmap_without_losing_timing(qt_app, monkeypatch):
+    from auto_game_unified.desktop_qt import brand, mascot
+
+    animation = mascot.ArkyAnimation()
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    animation.set_state("failure")
+    try:
+        for _ in range(4):
+            animation._advance()
+        assert animation.frame_index == 4
+        key = animation.pixmap().cacheKey()
+        animation._advance()
+        assert animation.frame_index == 5
+        assert animation.pixmap().cacheKey() == key
+        assert mascot._ANIMATIONS["failure"]["duration_ms"] == [150, 180, 220, 250, 300, 650]
+        assert mascot._ANIMATIONS["failure"]["hold_frame"] == 5
+    finally:
+        animation.stop()
+
+
 def test_reduced_motion_shows_approved_key_frames(qt_app, monkeypatch):
     from PySide6.QtTest import QSignalSpy
 

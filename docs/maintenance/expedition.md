@@ -81,4 +81,6 @@ flowchart TD
 
 ### 源码与回归
 
+远征主页使用 `templates/navigation/expedition_home.png` 作为共享图像来源；导航与远征状态机分别保留自身的搜索区域、阈值与业务判据。
+
 [games/epic7/evidence/expedition.py](../../games/epic7/evidence/expedition.py) · [games/epic7/expedition.py](../../games/epic7/expedition.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [tests/test_epic7_expedition.py](../../tests/test_epic7_expedition.py) · [tests/test_expedition_evidence.py](../../tests/test_expedition_evidence.py) · [tests/test_expedition_resume.py](../../tests/test_expedition_resume.py) · [tests/test_expedition_runner.py](../../tests/test_expedition_runner.py) · [tests/test_navigation.py](../../tests/test_navigation.py)

@@ -45,3 +45,19 @@ def test_reports_invalid_classification_and_bad_images(tmp_path: Path) -> None:
     assert any("尺寸不对" in error and "分类" in error for error in errors)
     assert any("尺寸不对" in error and "112" in error for error in errors)
     assert any("无法解码" in error for error in errors)
+
+
+def test_reports_obsolete_assets_even_when_current_roster_is_complete(tmp_path: Path) -> None:
+    Image.new("RGB", (112, 112)).save(tmp_path / "英雄.png")
+    payload = {
+        "count": 1,
+        "heroes": {"英雄": {"en": "Example", "job": "战士", "element": "火", "stars": 5}},
+    }
+    (tmp_path / "meta.json").write_text(json.dumps(payload), encoding="utf-8")
+    obsolete = tmp_path / "_Obsolete"
+    obsolete.mkdir()
+    Image.new("RGB", (112, 112)).save(obsolete / "旧头像.png")
+
+    errors = inspect_roster(tmp_path)
+
+    assert any("废弃素材" in error and "旧头像.png" in error for error in errors)

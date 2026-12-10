@@ -76,7 +76,7 @@ def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         name: AtomEvidence(
             key=name,
-            template_path=f"{name}.png",
+            template_path="../navigation/expedition_home.png" if name == "home" else f"{name}.png",
             region=REGIONS[name],
             threshold=thresholds.get(name, 0.88),
             required=name not in _OPTIONAL_TEMPLATES,

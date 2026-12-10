@@ -216,8 +216,9 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
     def load(name: str) -> np.ndarray:
         return load_template(str(template_dir / f"{name}.png"))
 
+    evidence = build_expedition_evidence(template_dir)
     return ExpeditionTemplates(
-        home=load("home"),
+        home=load_template(str(template_dir / evidence.atom("home").template_path)),
         poster_embark=load("poster_embark"),
         empty_posters=load("empty_posters"),
         difficulty_title=load("difficulty_title"),
@@ -237,7 +238,7 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
         expedition_list=load("expedition_list"),
         back=load("back"),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
-        evidence=build_expedition_evidence(template_dir),
+        evidence=evidence,
     )
 
 

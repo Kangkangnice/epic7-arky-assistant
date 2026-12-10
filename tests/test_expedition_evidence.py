@@ -27,7 +27,7 @@ def test_expedition_profile_reports_required_template_missing_from_empty_directo
 
     assert "home" in profile.atoms
     errors = validate_profile(profile, tmp_path)
-    assert any("home.png" in error and "模板不存在" in error for error in errors)
+    assert any("expedition_home.png" in error and "模板不存在" in error for error in errors)
     # ⚠️ `empty_posters` 于 2026-10-04 从可选改为**必需**：它缺席时收工判据整个
     # 失效（空等超时 6 次），必须在「模板不存在」错误里点名。这条断言是那次改动的
     # 反向钉子 —— 谁把它改回可选，这里立刻变红。
@@ -38,3 +38,22 @@ def test_expedition_profile_reports_required_template_missing_from_empty_directo
         assert any(
             f"{name}.png" in error and "模板不存在" in error for error in errors
         ), name
+
+
+
+def test_expedition_and_navigation_share_home_pixels_without_sharing_regions():
+    import numpy as np
+
+    from auto_game_unified.games.epic7.expedition import build_expedition_templates
+    from auto_game_unified.games.epic7.navigation import build_navigation_templates
+
+    profile = build_expedition_evidence(TEMPLATES)
+    home = profile.atom("home")
+    assert home.template_path == "../navigation/expedition_home.png"
+    assert home.region == (1350, 850, 632, 282)
+    assert home.threshold == 0.88
+    assert home.required
+    assert not (TEMPLATES / "home.png").exists()
+    expedition = build_expedition_templates(TEMPLATES)
+    navigation = build_navigation_templates(TEMPLATES.parent)
+    assert np.array_equal(expedition.home, navigation.expedition_home)

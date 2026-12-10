@@ -3,7 +3,7 @@ route: 日志治理
 status: in-progress
 owner: cloud-agent
 started: 2026-12-10
-next_step: 核对剩余消费端、关键 OCR 失败证据及完整差异，执行回归或交接本地验收
+next_step: A1/A2 公共日志迁移后核对 CI；审计任务状态协议、分级与异常证据
 ---
 
 # 日志治理专项交接
@@ -87,3 +87,9 @@ next_step: 核对剩余消费端、关键 OCR 失败证据及完整差异，执�
 - 06 本提交：现行规范、诊断根因未确认口径、事务执行器候选动作与模拟器身份提示。
 
 剩余：全量调用点和解析契约覆盖仍未证实；OCR失败出口按实际收益评估，不变更引擎接口；执行定向及共享回归、文档复审和独立差异审核。未通过验收不合并。API 提交未执行本地门禁。
+
+## 第二阶段：日志架构治理
+
+固定同行源码：ALAS 1be8b436（module/logger.py、alas.py、gui.py）；三月七 10680a27（utils/logger/logger.py、appendfilehandler.py、crash_log.py、module/logger/__init__.py、main.py）；BetterGI 1ec7f389（App.xaml.cs、ConditionalLogEventSink.cs、TaskProgressManager.cs、ExecutionRecordStorage.cs）；MAA [43027d5e](https://github.com/MaaAssistantArknights/MaaAssistantArknights/tree/43027d5e83b7621f1631eabb9d24d564f30aa7d2)（Logger.hpp、AsstMsg.h、Assistant.cpp、回调协议）。共同原则是集中日志基础能力、保留独立业务事件和必要诊断产物。不复制全局单例、Rich、Serilog 或 C++ 实现。
+
+A1/A2：公共 logging_service，Runtime、Worker、preflight 迁移，保留现有秒级时间戳、文件名、大小及备份数量、UTF-8 和环境日志 LF。环境检测结构化快照和任务进度协议不变。新增公共存储回归；API 提交待 CI。A3 事件解耦须先确认所有生产与消费端；A4 分级和异常留证按真实缺口；A5 冗余和 A6 架构护栏按实际收益。禁止无关业务修改。

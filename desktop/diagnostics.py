@@ -16,12 +16,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
+from auto_game_unified.core.logging_service import (
+    PREFLIGHT_LOG_BYTES, PREFLIGHT_LOG_BACKUPS, append_log, format_log_line,
+)
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 if TYPE_CHECKING:
     from auto_game_unified.desktop.preflight import PreflightReport
 
 PREFLIGHT_LOG_NAME = "desktop_preflight.log"
-_PREFLIGHT_LOG_LIMIT = 256 * 1024
 
 # QQ 通知出错时日志里可能带出 C2C 请求地址；openid 是接收者的个人标识，导出前抹掉。
 _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
@@ -29,18 +31,11 @@ _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
 
 def append_preflight_log(root: Path, backend: str, message: str) -> None:
     path = root / "runtime_logs" / PREFLIGHT_LOG_NAME
-    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} {message}\n".encode("utf-8")
+    line = format_log_line(f"后端={backend} {message}") + "\n"
     if message in {"环境检测开始", "运行环境复检开始"}:
         identity = json.dumps(current_build_identity(PRODUCT_VERSION), ensure_ascii=False)
-        line += f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} 构建身份={identity}\n".encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file() and path.stat().st_size + len(line) > _PREFLIGHT_LOG_LIMIT:
-        path.replace(path.with_suffix(".log.1"))
-    with path.open("ab") as log:
-        log.write(line)
-
-
-_TRACE_LIMIT = 256 * 1024
+        line += format_log_line(f"后端={backend} 构建身份={identity}") + "\n"
+    append_log(path, line, max_bytes=PREFLIGHT_LOG_BYTES, backups=PREFLIGHT_LOG_BACKUPS, binary=True)
 
 
 def _trace_path(root: Path, backend: str, failed: bool = False) -> Path:

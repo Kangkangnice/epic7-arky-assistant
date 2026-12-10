@@ -9,6 +9,9 @@ import numpy as np
 
 from auto_game_unified.core.failure_history import FailureHistory
 from auto_game_unified.core.image_io import imwrite as write_image
+from auto_game_unified.core.logging_service import (
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogWriter, format_log_line,
+)
 from auto_game_unified.core.vision_session import VisionTracker
 
 
@@ -105,8 +108,8 @@ class Runtime:
         stop_requested: Callable[[], bool] | None = None,
         input_channel_probe: Callable[[], None] | None = None,
         diagnostic_limit: int = 30,
-        max_log_bytes: int = 5 * 1024 * 1024,
-        log_backups: int = 4,
+        max_log_bytes: int = DEFAULT_LOG_BYTES,
+        log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
     ) -> None:
         self._capture = capture
@@ -119,7 +122,7 @@ class Runtime:
         self.diagnostic_dir = diagnostic_dir
         self.failure_history = FailureHistory() if diagnostic_dir is not None else None
         self.log_path = log_path
-        self._log_write_failed = False
+        self._log_writer = LogWriter()
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
@@ -317,25 +320,16 @@ class Runtime:
         raise ManualStop(message)
 
     def log(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        line = f"{timestamp} {message}"
+        line = format_log_line(message)
         self._emit(line)
         if self.log_path is not None:
-            try:
-                self.log_path.parent.mkdir(parents=True, exist_ok=True)
-                encoded_size = len((line + "\n").encode("utf-8"))
-                if self.log_path.exists() and self.log_path.stat().st_size + encoded_size > self.max_log_bytes:
-                    self._rotate_logs()
-                with self.log_path.open("a", encoding="utf-8") as file:
-                    file.write(line + "\n")
-            except OSError as error:
-                if not self._log_write_failed:
-                    self._log_write_failed = True
-                    self._emit(f"{timestamp} 运行日志写入失败 原因={error}")
-            else:
-                if self._log_write_failed:
-                    self._log_write_failed = False
-                    self._emit(f"{timestamp} 运行日志写入恢复")
+            timestamp = line[:19]
+            self._log_writer.write(
+                self.log_path, line + "\n",
+                max_bytes=self.max_log_bytes, backups=self.log_backups,
+                on_failure=lambda error: self._emit(f"{timestamp} 运行日志写入失败 原因={error}"),
+                on_recovery=lambda: self._emit(f"{timestamp} 运行日志写入恢复"),
+            )
 
     def save_diagnostic(self, label: str, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
@@ -394,16 +388,3 @@ class Runtime:
                 evidence_directory.unlink()
             elif evidence_directory.is_dir():
                 shutil.rmtree(evidence_directory)
-
-    def _rotate_logs(self) -> None:
-        if self.log_path is None:
-            return
-        oldest = Path(f"{self.log_path}.{self.log_backups}")
-        if oldest.exists():
-            oldest.unlink()
-        for index in range(self.log_backups - 1, 0, -1):
-            source = Path(f"{self.log_path}.{index}")
-            if source.exists():
-                source.replace(Path(f"{self.log_path}.{index + 1}"))
-        if self.log_path.exists():
-            self.log_path.replace(Path(f"{self.log_path}.1"))

@@ -17,6 +17,9 @@ from typing import Callable, Mapping
 from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+from auto_game_unified.core.logging_service import (
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogWriter, format_log_line,
+)
 from auto_game_unified.desktop.report import export_failure_report
 from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
 
@@ -65,8 +68,8 @@ class WorkerController:
         data_root: Path | None = None,
         popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
         log_path: Path | None = None,
-        max_log_bytes: int = 5 * 1024 * 1024,
-        log_backups: int = 4,
+        max_log_bytes: int = DEFAULT_LOG_BYTES,
+        log_backups: int = DEFAULT_LOG_BACKUPS,
         snapshot_limit: int = 30,
     ) -> None:
         self.repo_parent = repo_parent
@@ -83,8 +86,7 @@ class WorkerController:
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
         self._events: queue.Queue[WorkerEvent] = queue.Queue()
-        self._evidence_lock = threading.Lock()
-        self._evidence_write_failed = False
+        self._log_writer = LogWriter()
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self.stop_file: Path | None = None
         self._last_output = "-"
@@ -358,38 +360,12 @@ class WorkerController:
             self._cleanup_temporary()
 
     def _write_evidence(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        line = f"{timestamp} {message}\n"
-        with self._evidence_lock:
-            try:
-                self.log_path.parent.mkdir(parents=True, exist_ok=True)
-                if (
-                    self.log_path.exists()
-                    and self.log_path.stat().st_size + len(line.encode("utf-8"))
-                    > self.max_log_bytes
-                ):
-                    self._rotate_evidence_logs()
-                with self.log_path.open("a", encoding="utf-8") as file:
-                    file.write(line)
-            except OSError as error:
-                if not self._evidence_write_failed:
-                    self._evidence_write_failed = True
-                    self._events.put(WorkerEvent("log", f"桌面日志写入失败 原因={error}"))
-            else:
-                if self._evidence_write_failed:
-                    self._evidence_write_failed = False
-                    self._events.put(WorkerEvent("log", "桌面日志写入恢复"))
-
-    def _rotate_evidence_logs(self) -> None:
-        oldest = Path(f"{self.log_path}.{self.log_backups}")
-        if oldest.exists():
-            oldest.unlink()
-        for index in range(self.log_backups - 1, 0, -1):
-            source = Path(f"{self.log_path}.{index}")
-            if source.exists():
-                source.replace(Path(f"{self.log_path}.{index + 1}"))
-        if self.log_path.exists():
-            self.log_path.replace(Path(f"{self.log_path}.1"))
+        self._log_writer.write(
+            self.log_path, format_log_line(message) + "\n",
+            max_bytes=self.max_log_bytes, backups=self.log_backups,
+            on_failure=lambda error: self.notice(f"桌面日志写入失败 原因={error}"),
+            on_recovery=lambda: self.notice("桌面日志写入恢复"),
+        )
 
     def _emit_failure_report(self, exit_code: int) -> None:
         """把失败现场收成诊断包，并通知界面。

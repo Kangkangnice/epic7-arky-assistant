@@ -75,14 +75,14 @@ def _quota(screen: np.ndarray, box: Box) -> tuple[int, int] | None:
 class ShopRowLayout:
     name: Box
     quota: Box
-    price: Box
+    price: Box | None
     currency: tuple[int, int]
 
 
 @dataclass(frozen=True)
 class ShopRow:
     name: str
-    price: int
+    price: int | None
     currency: np.ndarray
     quota: tuple[int, int]
     y: int
@@ -102,18 +102,23 @@ class ShopRow:
             and _same_currency(screen, currency, self.currency)
         )
 
-    def debited(self, screen: np.ndarray, after: "ShopRow | None") -> bool:
-        if after is None or self.y != after.y:
-            return False
-        # A repeated name and quote can appear at the same screen position
-        # after scrolling. Bind the position to a neighboring stationary row.
-        stable_neighbor = any(
+    def stable_neighbors(self, screen: np.ndarray) -> bool:
+        """邻行仍在原位：证明列表没滚动，当前 y 还是买入时那一行。
+
+        重复的商品名与报价在滚动后可能落在同一屏幕位置，光看本行分不出是不是同一行，
+        所以把位置绑到一条没动的邻行上。
+        """
+        return any(
             _correlation(_patch(screen, box), before) >= 0.85
             for box, before in self.neighbors
         )
+
+    def debited(self, screen: np.ndarray, after: "ShopRow | None") -> bool:
+        if after is None or self.y != after.y:
+            return False
         remaining, limit = self.quota
         return (
-            stable_neighbor
+            self.stable_neighbors(screen)
             and self.name == after.name
             and self.price == after.price
             and _correlation(after.currency, self.currency) >= 0.85
@@ -145,11 +150,13 @@ def read_shop_row(screen: np.ndarray, y: int, layout: ShopRowLayout) -> ShopRow 
     if remaining > limit or limit <= 0:
         return None
     name = read_shop_text(screen, at_row(layout.name))
-    price = _price(screen, at_row(layout.price))
+    price = None if layout.price is None else _price(screen, at_row(layout.price))
     x, dy = layout.currency
     # Centrally crop the icon so the colored button background cannot supply the match.
     currency = _patch(screen, (x - 14, y + dy - 14, 28, 28))
-    if not name or price is None or not currency.size or currency.std() < 20:
+    if not name or (layout.price is not None and price is None):
+        return None
+    if not currency.size or currency.std() < 20:
         return None
     neighbors = []
     for anchor in (at_row(layout.name), (x - 14, y + dy - 14, 28, 28)):
@@ -166,3 +173,12 @@ def read_shop_row(screen: np.ndarray, y: int, layout: ShopRowLayout) -> ShopRow 
     if not neighbors:
         return None
     return ShopRow(name, price, currency.copy(), (remaining, limit), y, tuple(neighbors))
+
+
+def read_shop_row_name(screen: np.ndarray, y: int, layout: ShopRowLayout) -> str | None:
+    """只读这一行的商品名（OCR），不依赖配额/报价能否读出。
+
+    名字是文字：用 OCR 读整行名判定「这一行是不是强化石」，比单字模板更稳。
+    """
+    left, top, width, height = layout.name
+    return read_shop_text(screen, (left, y + top, width, height))

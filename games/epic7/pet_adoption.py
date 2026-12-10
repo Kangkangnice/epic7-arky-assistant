@@ -6,9 +6,9 @@
   额度提示正例 1.0000、其他帧最高 0.5912。
 - 领养结果关闭后回底层领养弹窗，再关闭回小屋；不重复领养。
 - 不购买上半部领养券；即使用品开关关闭也巡检底部三件用品。
-- 饲料与玩具按选项、同行身份、货币及配额核对（单价不参与确认授权）；提交后来源页仍在即按公共口径补点。
-- 确认窗须属于本路线已发起的交易，复核商品名、货币与数量；同行扣减两帧确认后入账。
-- 冷却统一识别「后可购买」（标定 1.000/0.995/0.956）；未知不视为可买。
+- 饲料与玩具按选项、商品名、货币与授权数量核对（报价全程不读不核）；提交后来源页仍在即按公共口径补点。
+- 确认窗须属于本路线已发起的交易，复核商品名、货币与数量；同行配额减一或整行买空后入账。
+- 买空判据只有两条：这一行有冷却文字，或右侧「购买」按钮变灰；任一成立即跳过看下一件，认不准不停路线。
 - 覆盖层优先：领养遮罩下小屋标题仍可达 0.9996，确认窗下商店标题 0.9998；
   通用关闭文字跨页可达 0.9971，只定位，不单独判页。
 - 结果、购买与页内滑动按显式动作契约验收；异常或回执不明留现场。
@@ -23,6 +23,7 @@ from pathlib import Path
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
+import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import (
@@ -56,7 +57,11 @@ from auto_game_unified.games.epic7.evidence.shop_purchase import (
     ShopRowLayout,
     read_shop_row,
 )
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    button_highlight_visible,
+    confirm_text_template,
+    find_exact_text,
+)
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
@@ -107,7 +112,7 @@ _RESUMABLE_STATES = frozenset(
 SUPPLY_ROW = ShopRowLayout(
     name=(1010, -23, 310, 48),
     quota=(1480, 20, 84, 48),
-    price=(1600, -68, 112, 60),
+    price=None,
     currency=(1488, -37),
 )
 SHOP_SCROLL_START = (1400, 900)
@@ -120,6 +125,8 @@ MAX_SHOP_SCROLLS = 3
 # 三行一致的 (531, 40)，纵向抖动 ±1。
 SHOP_BUY_DX = 531
 SHOP_BUY_DY = 40
+# 三行购买按钮同一列（2026-11-16 实测 x=1647~1650）；回执核对时只有行 y 会变。
+SHOP_BUY_X = 1650
 # 同一行「名字」与冷却文字「后可购买」的纵向容差：行距 217，取 90 既不会跨行，
 # 也容得下滚动落点差几十像素。
 SHOP_ROW_TOLERANCE = 90
@@ -238,6 +245,8 @@ class PetAdoptionStateMachine:
         self.submitted_rows: list[tuple[str, int]] = []
         # 开框那一刻该行的像素指纹：回店后比对，变了才算「这一行真的变了」。
         self.pending_quote: ShopRow | None = None
+        # 读数不完整而没买的行：随收工结论报出去，不拦整条路线。
+        self.scan_notes: list[str] = []
         self._confirmed_page = ""
 
     # ---- 视觉判据 ----
@@ -285,17 +294,40 @@ class PetAdoptionStateMachine:
         return reading.truth is EvidenceTruth.PRESENT
 
     def _cooldowns(self, screen: np.ndarray) -> list[Match]:
-        return cooldown_rows(
-            screen,
-            self.templates.shop_cooldown,
-            reference_size=self._REFERENCE_SIZE,
-        )
+        """冷却文字只是辅助信号：买空由右侧按钮灰度兜底，认不准不在这里停路线。"""
+        try:
+            return cooldown_rows(
+                screen,
+                self.templates.shop_cooldown,
+                reference_size=self._REFERENCE_SIZE,
+            )
+        except (InvalidVisualMeasurement, cv2.error):
+            return []
 
     def _verify_purchase_receipt(self, screen: np.ndarray) -> bool:
+        """买成回执：同行配额减 1，或整行买空，满足其一即可。"""
         quote = self.pending_quote
         if quote is None or self.observe_page(screen) is not PetAdoptionState.SHOP:
             return False
-        return quote.debited(screen, read_shop_row(screen, quote.y, SUPPLY_ROW))
+        after = read_shop_row(screen, quote.y, SUPPLY_ROW)
+        if after is not None:
+            # 商品名不参与同行证明：行位置、邻行、货币和配额已足够绑定。
+            if quote.debited(screen, replace(after, name=quote.name, price=quote.price)):
+                return True
+        return self._row_bought_out(screen, quote)
+
+    def _row_bought_out(self, screen: np.ndarray, quote: ShopRow) -> bool:
+        """整行买空：位置没滚动，这一行有冷却文字，或右侧「购买」按钮变灰。"""
+        if not quote.stable_neighbors(screen):
+            return False
+        if any(
+            abs(match.center[1] - quote.y) <= SHOP_ROW_TOLERANCE
+            for match in self._cooldowns(screen)
+        ):
+            return True
+        return not button_highlight_visible(
+            screen, (SHOP_BUY_X, quote.y + SHOP_BUY_DY), self._REFERENCE_SIZE
+        )
 
     # ---- 动作构造 ----
 
@@ -442,13 +474,15 @@ class PetAdoptionStateMachine:
 
         cooldowns = self._cooldowns(screen)
         wanted = self._wanted_items()
-        pick = self._pick_bright_item(screen, cooldowns, wanted)
-        if pick is not None:
-            key, label, row_y, point = pick
+        for key, label, row_y, point in self._buyable_rows(screen, cooldowns, wanted):
+            quote = self._supply_quote(screen, label, row_y)
+            if quote is None:
+                # 这一行读数不完整就不买它，继续看下一件；不因此停整条路线。
+                note = f"「{label}」第 {row_y} 行读数不完整，未购买"
+                if note not in self.scan_notes:
+                    self.scan_notes.append(note)
+                continue
             self.pending_buy = (key, row_y)
-            quote = read_shop_row(screen, row_y, SUPPLY_ROW)
-            if quote is None or quote.name != label or quote.quota[0] <= 0:
-                raise ShopScanUnconfirmed(f"「{label}」第 {row_y} 行商品报价或配额未确认")
             self.pending_quote = quote
             return self._action(
                 "open-purchase",
@@ -456,7 +490,7 @@ class PetAdoptionStateMachine:
                 source_page=state_label(PetAdoptionState.SHOP),
                 target_pages=(state_label(PetAdoptionState.PURCHASE),),
                 reason=(
-                    f"「{label}」报价 {quote.price}，同一行余量 {quote.quota[0]}，"
+                    f"「{label}」同一行余量 {quote.quota[0]}，"
                     f"点购买@{point}进入确认"
                 ),
             )
@@ -473,21 +507,16 @@ class PetAdoptionStateMachine:
             wanted.append(("toys", "宠物玩具", "supply_toy_name"))
         return wanted
 
-    def _pick_bright_item(
+    def _buyable_rows(
         self,
         screen: np.ndarray,
         cooldowns: list[Match],
         wanted: list[tuple[str, str, str]],
-    ) -> Optional[tuple[str, str, int, tuple[int, int]]]:
-        """挑一行「可购买」的用品，返回 ``(品类键, 中文名, 名字中心 y, 点击点)``。
+    ):
+        """按品类顺序给出这一轮还能买的用品行。
 
-        三条判据缺一不可：
-
-        1. **商品名先命中** —— 上面两行领养券也有「购买」，只有商品名能把
-           用品行与券行分开（误点就是 500 天空石）。
-        2. 这一行**没有**「后可购买」冷却文字（日刷新「N小时后」/ 周用尽「N天后」
-           两态共用）—— 冷却文字与名字同一行（±90 px）。
-        3. 算出来的按钮落点**必须在画布内** —— 越界点击在窗口层是致命错误。
+        逐行只回答「能不能买」：名字先命中定位，买空（冷却文字或右侧按钮变灰）
+        和本轮已买过的行直接跳过，交给下一个候选。读数是否完整由调用方再看。
         """
 
         height, width = screen.shape[:2]
@@ -512,26 +541,41 @@ class PetAdoptionStateMachine:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")
             if len(scan.matches) < expected_rows:
                 raise ShopScanUnconfirmed(f"宠物商店无法完整识别「{label}」的同类商品行")
-            for name_match in scan.matches:
-                if any(
-                    abs(name_match.center[1] - row.center[1]) < SHOP_ROW_TOLERANCE
-                    for row in cooldowns
-                ):
-                    continue
+            for name_match in sorted(scan.matches, key=lambda match: match.center[1]):
+                row_y = int(name_match.center[1])
                 if any(
                     kind == key
-                    and abs(name_match.center[1] - handled_y) < SHOP_ROW_TOLERANCE
+                    and abs(row_y - handled_y) < SHOP_ROW_TOLERANCE
                     for kind, handled_y in (*self.bought_rows, *self.submitted_rows)
                 ):
                     continue
                 point = (
-                    name_match.center[0] + SHOP_BUY_DX,
-                    name_match.center[1] + SHOP_BUY_DY,
+                    int(name_match.center[0]) + SHOP_BUY_DX,
+                    row_y + SHOP_BUY_DY,
                 )
                 if not (0 <= point[0] < width and 0 <= point[1] < height):
                     continue
-                return key, label, name_match.center[1], point
-        return None
+                if self._row_sold_out(screen, row_y, point, cooldowns):
+                    continue
+                yield key, label, row_y, point
+
+    def _row_sold_out(
+        self,
+        screen: np.ndarray,
+        row_y: int,
+        button_point: tuple[int, int],
+        cooldowns: list[Match],
+    ) -> bool:
+        """已经买完：这一行有冷却文字，或右侧「购买」按钮是灰的。"""
+        if any(abs(row_y - row.center[1]) < SHOP_ROW_TOLERANCE for row in cooldowns):
+            return True
+        return not button_highlight_visible(screen, button_point, self._REFERENCE_SIZE)
+
+    def _supply_quote(self, screen: np.ndarray, label: str, row_y: int) -> ShopRow | None:
+        quote = read_shop_row(screen, row_y, SUPPLY_ROW)
+        if quote is None:
+            return None
+        return quote if quote.name == label else replace(quote, name=label)
 
     def _at_purchase(self, screen: np.ndarray):
         """购买确认框：先确认这一单是自己发起的，再点右下绿色「购买」。"""
@@ -582,9 +626,11 @@ class PetAdoptionStateMachine:
             tail = "用品未开启购买（饲料与玩具购入均未开启，本轮只确认状态）"
         else:
             tail = f"{'、'.join(label for _key, label, _atom in wanted)}本轮无可购买项"
+        notes = "；".join(self.scan_notes)
         return (
             f"三件宠物用品中 {len(cooldowns)}/{COOLDOWN_ROW_COUNT} 行在冷却或本周已购入，"
             + tail
+            + (f"；{notes}" if notes else "")
         )
 
     def _finish(self, reason: str) -> None:
@@ -634,6 +680,7 @@ class PetAdoptionStateMachine:
             self.receipt_buy,
             list(self.submitted_rows),
             self.pending_quote,
+            list(self.scan_notes),
         )
         try:
             action = self.next_action(screen)
@@ -651,6 +698,7 @@ class PetAdoptionStateMachine:
                 self.receipt_buy,
                 self.submitted_rows,
                 self.pending_quote,
+                self.scan_notes,
             ) = snapshot
 
 

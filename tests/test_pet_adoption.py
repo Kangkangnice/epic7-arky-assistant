@@ -30,12 +30,14 @@ from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
 from auto_game_unified.games.epic7.pet_adoption import (
+    SUPPLY_ROW,
     PetAdoptionRunner,
     PetAdoptionState,
     PetAdoptionStateMachine,
     build_pet_adoption_templates,
     detect_resume_point,
 )
+from auto_game_unified.games.epic7.evidence.shop_purchase import read_shop_row
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -439,6 +441,42 @@ def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
     assert "一般饲料 1 件" in runner.route_note()
 
 
+def test_greyed_out_row_counts_as_purchased(templates):
+    """买完最后一次整行变灰：数字读不出走不通「数额减 1」，靠冷却标记兜住仍算买成。"""
+    bright = load("shop_bottom_bright")
+    cooldown = load("shop_bottom_weekly_cooldown")
+    m = machine(templates)
+    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    assert quote is not None and quote.name == "一般饲料"
+    m.pending_quote = quote
+
+    assert m._verify_purchase_receipt(cooldown)
+
+
+def test_greyed_out_row_counts_as_purchased_by_gray_button(templates):
+    """冷却文字认不出时，整行买空靠购买按钮变灰兜住（模拟器灰态夹具）。"""
+    bad = replace(templates, shop_cooldown=np.full_like(templates.shop_cooldown, 255))
+    bright = load("shop_bottom_bright")
+    grey = load("shop_bottom_weekly_cooldown")
+    m = machine(bad)
+    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    assert quote is not None
+    m.pending_quote = quote
+
+    assert m._verify_purchase_receipt(grey)
+
+
+def test_bright_row_is_not_mistaken_for_greyed_out(templates):
+    """同行还亮着（没买到）时不得被当成变灰买成，否则漏买会被记成买过。"""
+    bright = load("shop_bottom_bright")
+    m = machine(templates)
+    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    assert quote is not None
+    m.pending_quote = quote
+
+    assert not m._verify_purchase_receipt(bright)
+
+
 @pytest.mark.parametrize("change", ["unchanged", "left", "neighbor"])
 def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
     """确认框已关、同行配额却没扣：不重买、不重发，按「待确认」收尾。
@@ -597,13 +635,51 @@ def test_unknown_free_indicator_is_not_exhausted_free_allowance(templates):
     assert not m.adopt_checked
 
 
-@pytest.mark.parametrize("key", ("shop_cooldown", "supply_food_name", "supply_toy_name"))
-def test_unknown_shop_row_evidence_never_authorizes_purchase_or_finish(templates, key):
+@pytest.mark.parametrize("key", ("supply_food_name", "supply_toy_name"))
+def test_unknown_supply_name_never_authorizes_purchase_or_finish(templates, key):
     bad = replace(templates, **{key: np.full_like(getattr(templates, key), 255)})
     m = machine(bad, buy_food=(key != "supply_toy_name"), buy_toys=(key == "supply_toy_name"))
     with pytest.raises(UnrecognizedScreen):
         m.next_action(load("shop_bottom_bright"))
     assert m.pending_buy is None and m.completed_cycles == 0 and not m.finish_reason
+
+
+def test_sold_out_detection_does_not_depend_on_cooldown_text(templates):
+    """冷却文字认不出时，购买按钮变灰仍能把三行判成买空，不停路线也不误买。"""
+    bad = replace(templates, shop_cooldown=np.full_like(templates.shop_cooldown, 255))
+    m = machine(bad, buy_food=True, buy_toys=True)
+    assert m.next_action(load("shop_bottom")) is None
+    assert m.pending_buy is None and m.completed_cycles == 1
+
+
+def _blank_currency(screen: np.ndarray, row_y: int) -> np.ndarray:
+    """在现有亮态夹具上抹掉指定行的货币图标，模拟「这一行读不出来」。"""
+    out = screen.copy()
+    x, dy = SUPPLY_ROW.currency
+    # 行 y 有 ±2px 抖动，抹一块比图标更宽的带，确保任何落点都量不到图标。
+    out[row_y + dy - 26 : row_y + dy + 26, x - 24 : x + 24] = 0
+    return out
+
+
+def test_unreadable_row_is_skipped_and_next_item_still_considered(templates):
+    """饲料行读数不完整：只跳过这一行，继续看玩具，不因单行停整条路线。"""
+    screen = _blank_currency(load("shop_bottom_bright"), 587)
+    m = machine(templates, buy_food=True, buy_toys=True)
+    action = m.next_action(screen)
+    assert action.name == "open-purchase"
+    assert m.pending_buy is not None and m.pending_buy[0] == "toys"
+    assert any("读数不完整" in note for note in m.scan_notes)
+
+
+def test_all_unreadable_rows_finish_with_notes_instead_of_stopping(templates):
+    """三行都读不出来：不抛异常、不误买，收工结论里逐行报「未购买」。"""
+    screen = load("shop_bottom_bright")
+    for row_y in (587, 806, 1024):
+        screen = _blank_currency(screen, row_y)
+    m = machine(templates, buy_food=True, buy_toys=True)
+    assert m.next_action(screen) is None
+    assert m.pending_buy is None and m.completed_cycles == 1
+    assert "读数不完整" in m.finish_reason
 
 
 # ---- 2026-12-04 现场：PC 免费领养弹窗（原仓库诊断帧，未入库）----------------

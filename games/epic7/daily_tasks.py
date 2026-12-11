@@ -38,8 +38,7 @@ from auto_game_unified.games.epic7.modes import (
 class DailyTask:
     """每日任务里的一项：跑哪条路线。
 
-    ⚠️ **只存模式名**。中文名与默认次数都从 ``modes.MODE_SPECS`` 取 —— 以前它们是
-    本类的字段，等于又抄了一份，实测漂移过（这里写「商店刷新」、别处写「刷书签」）。
+    仅存模式名；中文名与默认次数统一从 ``modes.MODE_SPECS`` 读取。
     """
 
     mode: str

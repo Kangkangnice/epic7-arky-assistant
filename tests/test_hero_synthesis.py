@@ -2717,8 +2717,7 @@ class TransitionContractSwitchTests(unittest.TestCase):
             runner._require_transition_contract(
                 HeroAction("y", (0, 0), source_page="刻印加材料", target_pages=())
             )
-        # 同页动作**带证据**才算合法 —— 这正是本次对齐要解决的问题：
-        # 以前它们靠 target_pages 里塞当前页过检查，契约形同虚设。
+        # 同页动作须提供页内变化证据才符合转场契约。
         runner._require_transition_contract(
             HeroAction(
                 "z",

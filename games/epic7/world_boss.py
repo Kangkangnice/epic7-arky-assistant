@@ -686,10 +686,8 @@ class WorldBossStateMachine:
                 screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE,
             )
         if match is None and name == "result_title":
-            # 结算面板是半透明的，底色跟着战斗画面走：同一张模板在 2026-12-10 A+ 帧
-            # 只到 0.51~0.55（位置正确、背景不相关）。身份改由前景白字确认，
-            # 位置仍限本页搜索区；页面组合里 ``world_boss.result`` 照旧受
-            # ``level_reward_title`` 排他，低通口径与阈值都不动。
+            # 半透明结算面板的底色随战斗画面变化。原匹配失败时在本页区域以
+            # 前景白字确认；页面组合仍排除战斗级别奖励面板。
             return find_foreground_white_text(
                 screen, self._REGIONS[name], SHARED_TEXT_ANCHORS[name],
                 self._REFERENCE_SIZE,

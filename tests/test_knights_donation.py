@@ -1440,7 +1440,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
                 monotonic=lambda: clock.now, diagnostic_dir=Path(workspace),
             )
             runner = KnightsDonationRunner(subject, runtime, sleep=clock.sleep)
-            # 2026-12-09 起不再包装成「购买回执未明」：等待超时就是普通失败。
+            # 等待超时走普通失败出口，并保留超时现场。
             with self.assertRaises(RuntimeError):
                 runner.run(max_cycles=1)
             self.assertTrue(list(Path(workspace).glob("*timeout*")))

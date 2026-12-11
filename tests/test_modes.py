@@ -220,8 +220,7 @@ class RouteHookRegistryTests(unittest.TestCase):
             "max_skystone_purchases": 0,
         }
         self.assertEqual(expected, arena.runner_options(ROOT, True, {}))
-        # 实跑与干跑交给 Runner 的东西**完全一致**：2026-11-23 删掉「买票日期戳」之后，
-        # 竞技场不再有任何只在实跑时才下发的文件路径（那个做法跨服务器时区必错）。
+        # 实跑与干跑向竞技场 Runner 提供相同的参数。
         self.assertEqual(expected, arena.runner_options(ROOT, False, {}))
 
         # 可选项生效：只把声明过的键交给 Runner，非法值与未满足依赖在 clean 里退回默认。
@@ -264,11 +263,9 @@ class RouteHookRegistryTests(unittest.TestCase):
             # 社区签到同理，而且更硬：竖屏段那三条每日任务的坐标根本还没采到，
             # 放进实跑就是一次**必然失败**。
             "community": {"preflight", "runner_options"},
-            # 竞技场实跑要落一个盘（买票记账），路径只有 main 知道。
+            # 竞技场将路线选项交给执行层。
             "arena": {"runner_options"},
-            # 以下六条都会消耗体力：把「是否使用生命之叶 / 用几片」交给执行层，
-            # 默认值与改动前一致（使用、不限）。月塔 2026-11-15 起并入这一组
-            # ——它撞上的是同一个「行动力不足」弹窗，模板与区域全部复用主线。
+            # 这些路线向执行层传递生命之叶开关及使用上限。
             "story": {"runner_options"},
             "story_star": {"runner_options"},
             "repeat": {"runner_options"},

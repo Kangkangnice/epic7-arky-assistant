@@ -22,8 +22,7 @@ class PcWindowSafetyTests(unittest.TestCase):
     def setUp(self):
         self.game = Epic7PcWindow()
         # 本类守的是**前台通道**的安全语义（点前必须置前、点完不还原、权限不够绝不点）。
-        # 2026-11-09 起窗口层默认改走后台通道，所以这里显式声明测哪一条 ——
-        # 默认值本身由 test_pc_window_background.py 守，不在这里重复测。
+        # 显式选前台，默认通道由 test_pc_window_background.py 验证。
         self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
 
     def test_activate_rejects_a_window_that_does_not_become_foreground(self):

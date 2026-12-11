@@ -416,7 +416,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._imprint_escape_observations = 0
         if templates.pc:
             # 「加材料」的进展跟踪：上一次动作时的已填槽位数，以及连续无进展的次数。
-            # 槽位数始终不增加 ⇒ 这个英雄加不进材料（多半是刻印已满），换下一个。
+            # 连续未观察到槽位数增加时切换英雄。
             self._imprint_add_last_slots = -1
             self._imprint_add_no_progress = 0
         self._list_end_observations = 0
@@ -1256,8 +1256,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
             return None
 
         # 8. 英雄列表：评级是唯一决策依据（SSS 满级 → 跳过，否则看是否有红点）
-        # 上一版靠"按钮灰/蓝颜色"和"上一张是不是 SSS"的双保险推断都被颜色变种击穿；
-        # 直接看左侧详情面板上的评级字符更稳。
         self.state = HeroSynthState.HERO_LIST
         if self.pending_transmit_target:
             if not self._hero_list_ready(screen):

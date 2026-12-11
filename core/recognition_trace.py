@@ -71,9 +71,28 @@ def note_frame(frame: object) -> None:
             pass
 
 
+_TEMPLATE_SOURCES: dict[int, tuple[ReferenceType[object], str]] = {}
+
+
+def register_template_source(template: object, path: str) -> None:
+    """Associate the loaded array with its actual file without retaining the array."""
+    key = id(template)
+    def release(reference: ReferenceType[object]) -> None:
+        current = _TEMPLATE_SOURCES.get(key)
+        if current is not None and current[0] is reference:
+            _TEMPLATE_SOURCES.pop(key, None)
+    _TEMPLATE_SOURCES[key] = (ref(template, release), path)
+
+
+def template_source(template: object | None) -> str | None:
+    entry = _TEMPLATE_SOURCES.get(id(template))
+    return entry[1] if entry is not None and entry[0]() is template else None
+
+
 def record_match(name: str, method: str, threshold: float,
                  region: tuple[int, int, int, int] | None,
-                 match: MatchMeasurement | None, *, frame: object) -> None:
+                 match: MatchMeasurement | None, *, frame: object,
+                 template: object | None = None) -> None:
     trace = _TRACE.get()
     if trace is None:
         return
@@ -84,6 +103,7 @@ def record_match(name: str, method: str, threshold: float,
         "center": match.center if match is not None else None, "region": region,
         "result": "unavailable" if score is None else ("hit" if score >= threshold else "below_threshold"),
         "frame": frame_id(frame),
+        "details": {"template": template_source(template)},
     })
 
 

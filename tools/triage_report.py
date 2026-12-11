@@ -261,6 +261,11 @@ def _render(report: dict) -> str:
         lines.append(f"容量省略 {_clip(item.get('path'), 180)}")
     for item in report.get("session_omitted_entries") or []:
         lines.append(f"临时容量省略 {_clip(item.get('path'), 180)}")
+    for name in report.get("memory_omitted_entries") or []:
+        lines.append(f"内存容量省略 {_clip(name, 180)}")
+    if report.get("snapshot_kind") == "checkpoint":
+        lines.append(f"崩溃兜底检查点 {_clip(report.get('captured_at'), 80)} · "
+                     f"观察路线 {_clip(report.get('observed_route'), 80)}（非故障瞬间）")
     lines.append("")
     lines.append("识别分数")
     scores = report.get("top_scores") or []

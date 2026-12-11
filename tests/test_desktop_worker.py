@@ -373,7 +373,9 @@ def test_worker_reports_and_persists_abnormal_exit_code(tmp_path):
         metadata_name = next(name for name in archive.namelist() if name.endswith("/report.json"))
         metadata = json.loads(archive.read(metadata_name))
         assert metadata["snapshot_kind"] == "checkpoint"
+        assert metadata["failed_route"] == ""
         assert metadata["observed_route"] == "arena"
+        assert metadata["frames_compressed"] is False
         assert metadata["exit_code"] == 23
         frame = next(name for name in archive.namelist() if name.endswith("/frames/checkpoint.png"))
         assert archive.read(frame) == b"latest arena frame"

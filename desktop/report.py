@@ -222,7 +222,7 @@ def export_failure_report(
         "backend": backend,
         "pc_input_mode": pc_input_mode,
         "exit_code": exit_code,
-        "failed_route": "" if latest_snapshot else route,
+        "failed_route": "" if latest_snapshot or incident.get("snapshot_kind") == "checkpoint" else route,
         "observed_route": route,
         "report_kind": "latest_run" if latest_snapshot else "failure",
         "snapshot_kind": incident.get("snapshot_kind"),
@@ -243,7 +243,9 @@ def export_failure_report(
         "frames": [f"frames/{name}" for name, _ in frames],
         "logs": [name for name, _ in frozen_logs] + [f"logs/{path.name}" for path in log_files],
         "frames_compressed": False,
-        "note": ("最近运行现场不代表发生故障。" if latest_snapshot else
+        "note": ("崩溃兜底图是最近一次检查点，不是故障发生瞬间；失败路线未确认。"
+                 if incident.get("snapshot_kind") == "checkpoint" else
+                 "最近运行现场不代表发生故障。" if latest_snapshot else
                  "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。"),
     }
 
@@ -304,7 +306,7 @@ def export_failure_report(
         entries.append((name, data))
 
     # Operation evidence is lossless; legacy historical frames keep their old policy.
-    payload["frames_compressed"] = not operation_entries and _over_limit(
+    payload["frames_compressed"] = incident_path is None and not operation_entries and _over_limit(
         entries, image_entries, max_bytes
     )
     if payload["frames_compressed"]:
@@ -699,6 +701,8 @@ def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]
     # optional entries. Keep the explicit failure screen until last.
     def priority(name: str) -> tuple[int, str]:
         if (name.startswith("logs/") or "/logs/" in name) and name.endswith(".1"):
+            return (0, name)
+        if name.startswith("samples/") or "/samples/" in name:
             return (0, name)
         if name.startswith("operations/") or "/operations/" in name:
             return (1, name)

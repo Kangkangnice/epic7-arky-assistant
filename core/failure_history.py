@@ -331,6 +331,8 @@ def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> 
     def priority(name: str) -> tuple[int, str]:
         if name.startswith("logs/") and name.endswith(".1"):
             return (0, name)
+        if name.startswith("samples/"):
+            return (0, name)
         if name.startswith("operations/"):
             return (1, name)
         if name.startswith("frames/") and name != frames[-1]:

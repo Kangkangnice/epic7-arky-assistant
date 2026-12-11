@@ -294,10 +294,23 @@ def _render(report: dict) -> str:
             f"  {score} {relation} {threshold}  {state}  {row.get('atom', '-')}"
         )
     lines.append("")
+    lines.append("运行时实际识别（末20条，完整记录见 report.json）")
+    trace = report.get("recognition_trace") or []
+    if not trace:
+        lines.append("  无运行时识别记录")
+    for event in trace[-20:]:
+        if isinstance(event, dict):
+            lines.append("  " + _recognition_line(event))
+    lines.append("")
     lines.append("操作记录")
     for item in report.get("operations") or []:
+        measurements = item.get("same_frame_measurements") or []
         lines.append(f"  #{item.get('operation', '-')} {_clip(item.get('action'), 100)} "
-                     f"· {item.get('frame_relation', '-')} · {item.get('image') or '无图'}")
+                     f"· {item.get('frame_relation', '-')} · {item.get('image') or '无图'}"
+                     f" · 同帧测量 {len(measurements)} 条（不等同决策依据）")
+        for event in measurements[-3:]:
+            if isinstance(event, dict):
+                lines.append("    " + _recognition_line(event))
     lines.append("")
     lines.append("画面")
     for name in report.get("frames") or []:
@@ -316,6 +329,18 @@ def _render(report: dict) -> str:
     if report.get("note"):
         lines.append(f"说明 {report['note']}")
     return "\n".join(lines)
+
+
+def _recognition_line(event: dict) -> str:
+    details = event.get("details") or {}
+    if not isinstance(details, dict):
+        details = {}
+    return (f"帧={event.get('frame')} {_clip(event.get('name'), 100)} "
+            f"方法={_clip(event.get('method'), 40)} "
+            f"分数={_num(event.get('score')).strip()} 阈值={_num(event.get('threshold')).strip()} "
+            f"结果={_clip(event.get('result'), 40)} "
+            f"模板={_clip(details.get('template'), 120)} "
+            f"拒绝={_clip(details.get('rejection'), 80)}")
 
 
 def _targets(value: object) -> str:

@@ -599,16 +599,37 @@ def current_session() -> VisionSession:
 
 
 def read_profile_atom(
-    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray, *,
+    template_path: str | None = None,
 ) -> NativeAtomReading:
     """One strict native declaration adapter shared by routes and diagnostics."""
-    return current_session().read_native_atom(
+    reading = current_session().read_native_atom(
         screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Variant groups distinguish near-identical renderings by their native
         # peak; a smooth retry would collapse every variant onto the primary.
         text_fallback=atom.text_fallback and not atom.alt_template_paths,
     )
+    attempt = reading.attempt
+    match = attempt.match
+    record_observation(
+        atom.key, attempt.mode, reading.truth.value, frame=screen, region=atom.region,
+        threshold=atom.threshold if attempt.threshold is None else attempt.threshold,
+        score=None if match is None else float(match.score),
+        scale=attempt.scale,
+        center=None if match is None else match.center,
+        details={
+            "template": template_path or atom.template_path,
+            "reference_size": atom.reference_size,
+            "rejection": attempt.rejection,
+            "cardinality": atom.cardinality,
+            "candidate": None if reading.candidate is None else reading.candidate.center,
+            "alternative_score": (None if attempt.alternative is None
+                                  or not math.isfinite(attempt.alternative.score)
+                                  else float(attempt.alternative.score)),
+        },
+    )
+    return reading
 
 
 def read_profile_group(
@@ -619,8 +640,10 @@ def read_profile_group(
     if screen.ndim not in (2, 3) or not screen.size:
         return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "invalid_image")
     readings = tuple(
-        None if template is None else read_profile_atom(screen, atom, template)
-        for template in templates
+        None if template is None else read_profile_atom(
+            screen, atom, template, template_path=path,
+        )
+        for path, template in zip((atom.template_path, *atom.alt_template_paths), templates)
     )
     result = combine_native_readings(
         readings, (screen.shape[1], screen.shape[0]), atom.reference_size,

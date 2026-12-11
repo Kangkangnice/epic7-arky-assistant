@@ -86,13 +86,18 @@ def record_match(name: str, method: str, threshold: float,
 def record_observation(name: str, method: str, result: str, *,
                        frame: object, details: dict[str, object],
                        region: tuple[int, int, int, int] | None = None,
-                       threshold: float | None = None) -> None:
+                       threshold: float | None = None,
+                       score: float | None = None,
+                       scale: float | None = None,
+                       center: tuple[int, int] | None = None) -> None:
     trace = _TRACE.get()
     if trace is None:
         return
     trace.events.append({
         "name": name, "method": method, "threshold": threshold,
-        "score": None, "scale": None, "center": None, "region": region,
+        "score": score if score is not None and math.isfinite(score) else None,
+        "scale": scale if scale is not None and math.isfinite(scale) else None,
+        "center": center, "region": region,
         "result": result, "frame": frame_id(frame), "details": details,
     })
 

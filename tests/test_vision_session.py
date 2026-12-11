@@ -506,3 +506,29 @@ def test_text_fallback_exceptions_are_still_real():
             if atom is None or atom.text_fallback:
                 stale.setdefault(route, []).append(key)
     assert stale == {}, f"例外名单与代码现状不符（已登记或已不存在）：{stale}"
+
+
+def test_native_group_trace_identifies_actual_variant_measurements():
+    from auto_game_unified.core.recognition_trace import recognition_scope, note_frame
+    from auto_game_unified.core.vision_session import read_profile_group
+    from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
+
+    rng = np.random.default_rng(419)
+    a = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 160, 3), dtype=np.uint8)
+    screen[10:28, 20:42] = b
+    atom = AtomEvidence("variant", "a.png", (0, 0, 160, 100), 0.95,
+                        reference_size=(160, 100), alt_template_paths=("b.png",))
+    with recognition_scope() as trace:
+        note_frame(screen)
+        result = read_profile_group(screen, atom, (a, b))
+    assert result.truth is EvidenceTruth.PRESENT
+    assert result.selected_index == 1
+    actual = [event for event in trace.events
+              if event["name"] == "variant" and "template" in event.get("details", {})]
+    assert [event["details"]["template"] for event in actual] == ["a.png", "b.png"]
+    assert actual[0]["score"] < atom.threshold
+    assert actual[1]["score"] >= atom.threshold
+    assert actual[1]["frame"] == 1
+    assert actual[1]["center"] == (31, 19)

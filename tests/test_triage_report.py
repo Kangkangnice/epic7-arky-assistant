@@ -105,7 +105,8 @@ def test_structured_environment_uses_incident_build_and_deduplicates(tmp_path, c
             archive.writestr(f"environment/environment-emulator-{kind}.json", json.dumps(report))
     assert main([str(path)]) == 0
     output = capsys.readouterr().out
-    assert "发生时源码 old" in output
+    assert "发生时软件版本" in output
+    assert "发生时源码 old" not in output
     assert output.count("ENV-ADB-005") == 1
     assert "unauthorized" in output
 
@@ -216,3 +217,19 @@ def test_triage_checks_image_references_without_extracting(tmp_path, capsys):
     assert "证据完整性：存在未找到的引用" in output
     assert "缺失 E7-20261123-2315-A3F9/operations/0001.png" in output
     assert "临时容量省略 operations/0002.png" in output
+
+
+def test_triage_prints_actual_runtime_match_and_not_only_failure_probe(tmp_path, capsys):
+    event = {"frame": 7, "name": "battle_title", "method": "raw",
+             "score": 0.71, "threshold": 0.82, "result": "absent",
+             "details": {"template": "battle/title.png", "rejection": "below_threshold"}}
+    report = {"recognition_trace": [event], "operations": [{
+        "operation": 4, "action": "battle entry", "frame_relation": "decision_frame",
+        "same_frame_measurements": [event],
+    }]}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "运行时实际识别" in output
+    assert "分数=0.710 阈值=0.820" in output
+    assert "模板=battle/title.png" in output
+    assert "同帧测量 1 条（不等同决策依据）" in output

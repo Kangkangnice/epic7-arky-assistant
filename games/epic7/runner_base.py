@@ -273,7 +273,7 @@ class ModeRunnerBase:
         )
 
     def _transition_retry_reason(self, previous_action: Any, current_action: Any) -> str:
-        return "原页面仍存在且目标页面未出现"
+        return "来源页面仍被识别，目标页面未通过验收"
 
     def _transition_success_detail(
         self, previous_action: Any, current_action: Any
@@ -327,7 +327,7 @@ class ModeRunnerBase:
         )
 
     def _timeout_error_message(self, error: Exception, diagnostic) -> str:
-        return f"页面无进展：{error}；已安全停止并保存诊断 {diagnostic}"
+        return f"页面无进展：{error}；已停止；诊断={diagnostic}"
 
     def _save_failure_diagnostic(
         self,
@@ -593,7 +593,7 @@ class ModeRunnerBase:
             )
             raise RuntimeError(
                 f"空跑未识别画面[{self._state_label(self.machine.state)}]；"
-                f"已保存诊断 {diagnostic}"
+                f"诊断={diagnostic}"
             ) from confirmed
         if action is not None:
             self.runtime.log(
@@ -664,7 +664,7 @@ class ModeRunnerBase:
                     )
                     message = (
                         f"黑屏时间过长（{black_timeout:.0f}秒），程序已安全停止；"
-                        f"已保存诊断 {diagnostic}"
+                        f"诊断={diagnostic}"
                     )
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 停止=黑屏时间过长 "
@@ -726,7 +726,7 @@ class ModeRunnerBase:
                 )
                 raise RuntimeError(
                     f"动作 {recent_actions[-1]} 连续 15 次、30 秒未推进；"
-                    f"已保存诊断 {diagnostic}"
+                    f"诊断={diagnostic}"
                 )
             try:
                 # 全局弹窗守卫认出「装备背包已满」时只点掉弹窗、留一句话，
@@ -993,13 +993,13 @@ class ModeRunnerBase:
                         screen,
                         action=action,
                         attempt=action_attempts,
-                        conclusion="来源页面持续存在，点击四次仍未进入目标页面",
+                        conclusion="来源页面仍被识别，点击四次后目标页面未通过验收",
                     )
                     note = getattr(self.runtime, "network_popup_note", None)
                     network_note = note() if callable(note) else ""
                     raise RuntimeError(
                         f"动作 {action.name} 点击4次后画面未推进"
-                        f"{network_note}；已保存诊断 {diagnostic}"
+                        f"{network_note}；诊断={diagnostic}"
                     )
 
                 self.runtime.log(
@@ -1138,12 +1138,12 @@ class ModeRunnerBase:
                     raise RuntimeError(
                         f"等待动作[{last_transition_action.name}]"
                         f"目标画面[{targets}]超时；"
-                        f"已安全停止并保存诊断 {diagnostic}"
+                        f"已停止；诊断={diagnostic}"
                     )
                 self._log_settled_timeout(self.machine.state, diagnostic)
                 raise RuntimeError(
                     f"等待画面[{self._state_label(self.machine.state)}]超时无进展；"
-                    f"已安全停止并保存诊断 {diagnostic}"
+                    f"已停止；诊断={diagnostic}"
                 )
 
             if self.machine.state != state_before:
@@ -1165,7 +1165,7 @@ class ModeRunnerBase:
                 )
                 raise RuntimeError(
                     f"页面[{self._state_label(self.machine.state)}]绝对超时；"
-                    f"已安全停止并保存诊断 {diagnostic}"
+                    f"已停止；诊断={diagnostic}"
                 )
             self.sleep(self.poll_seconds)
 

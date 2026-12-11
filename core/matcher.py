@@ -12,7 +12,10 @@ from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 import cv2
 import numpy as np
 
-from auto_game_unified.core.recognition_trace import record_match, register_template_source
+from auto_game_unified.core.recognition_trace import (
+    recognition_active, record_match, record_observation, register_template_source,
+    template_source,
+)
 
 
 # Compatibility default for standalone historical replay tools. Production uses
@@ -985,13 +988,32 @@ def scan_repeated_templates(
     Invalid data or exhausted candidate budget cannot mean "nothing left".
     """
     _note_match_entry("scan_repeated_templates")
+
+    def finish(scan: RepeatedScan) -> RepeatedScan:
+        if recognition_active():
+            record_observation(
+                "repeated_scan", mode,
+                "rejected" if scan.rejection is not None else
+                "hit" if scan.matches else "below_threshold" if scan.best_score is not None
+                and math.isfinite(scan.best_score) else "unavailable",
+                frame=screen, region=region, threshold=threshold, scale=template_scale,
+                score=scan.matches[0].score if scan.matches else scan.best_score,
+                details={"template": template_source(template),
+                         "rejection": scan.rejection,
+                         "reference_size": reference_size,
+                         "count": len(scan.matches),
+                         "matches": [{"center": match.center, "score": match.score}
+                                     for match in scan.matches]},
+            )
+        return scan
+
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
     prepared, rejection = _strict_scan_response(
         screen, template, region, reference_size, template_scale, mode,
     )
     if prepared is None:
-        return RepeatedScan(rejection=rejection)
+        return finish(RepeatedScan(rejection=rejection))
     work, offset_x, offset_y, width, height = prepared
     scale_x = 1.0 if reference_size is None else screen.shape[1] / reference_size[0]
     gap = max(1, round(min_gap * scale_x))
@@ -999,11 +1021,11 @@ def scan_repeated_templates(
     while True:
         _, score, _, (column, row) = cv2.minMaxLoc(work)
         if not math.isfinite(score) or score < threshold:
-            return RepeatedScan(
+            return finish(RepeatedScan(
                 tuple(found), best_score=None if found else float(score),
-            )
+            ))
         if len(found) >= max_matches:
-            return RepeatedScan(rejection="candidate_budget")
+            return finish(RepeatedScan(rejection="candidate_budget"))
         found.append(Match(
             (offset_x + column + width // 2, offset_y + row + height // 2),
             float(score), float(template_scale),
@@ -1105,7 +1127,16 @@ def measure_template_score(
     match = find_best_template(
         screen, template, region=region, reference_size=reference_size, mode=mode,
     )
-    return float(match.score) if match is not None and math.isfinite(match.score) else None
+    score = float(match.score) if match is not None and math.isfinite(match.score) else None
+    if recognition_active():
+        record_observation(
+            "template_score", mode, "measured" if score is not None else "unavailable",
+            frame=screen, region=region, score=score,
+            scale=match.scale if match is not None else None,
+            center=match.center if match is not None else None,
+            details={"template": template_source(template), "reference_size": reference_size},
+        )
+    return score
 
 
 def find_template(

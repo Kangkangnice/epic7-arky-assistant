@@ -323,6 +323,14 @@ class AdbEmulatorClientTests(unittest.TestCase):
         self.assertNotIn("未送达游戏", str(caught.exception))
         self.assertNotIn("连接已断开", str(caught.exception))
 
+    def test_nonzero_exit_without_error_marker_preserves_return_code(self):
+        def runner(_adb, args, **_kwargs):
+            return _result(returncode=1)
+
+        with self.assertRaisesRegex(RuntimeError, "退出码=1；错误标记=无") as caught:
+            self._client(runner).tap(100, 100)
+        self.assertNotIn("连接已断开", str(caught.exception))
+
     def test_healthy_channel_is_not_false_positive(self):
         self._client(lambda _adb, _args, **_kw: _result()).tap(100, 100)
 

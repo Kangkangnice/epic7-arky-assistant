@@ -604,7 +604,7 @@ def plan_redeem(
     readout 为 None 时返回 retry_empty。本函数不读取积分余额。
     """
     if readout is None:
-        return RedeemStep("retry_empty", reason="兑换中心还没读到商品（多半是空列表态）")
+        return RedeemStep("retry_empty", reason="兑换中心未读取到商品")
     for target in plan:
         current = readout.limits.get(target.card)
         if current is None:
@@ -1256,7 +1256,7 @@ class CommunityStateMachine:
                 # 未识别到按钮不等于已经证实余额不足。
                 self.redeem_failed = True
                 self.stop_reason = (
-                    "兑换失败：订单确认页的「确认兑换」是灰的（多半积分不够）"
+                    "兑换失败：订单确认页未识别到可用的「确认兑换」按钮"
                 )
                 # 此处仍在订单确认页，退出社区后才进入 CLOSING。
                 return CommunityAction(
@@ -1925,7 +1925,7 @@ class CommunityStateMachine:
                     source_page=page.name,
                     in_page_evidence="信息流往回滚一屏，把顶部四宫格露出来（本页不变）",
                     reason=(
-                        f"{reason}；这一屏看不见「兑换」图标（八成滚下去了），"
+                        f"{reason}；当前画面未识别到「兑换」图标，"
                         f"先往回滚一屏再问{note}"
                     ),
                 )
@@ -2768,7 +2768,7 @@ class CommunityRunner(ModeRunnerBase):
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 取图=转场中等满 "
                     f"已等={elapsed:.0f}秒 原因={reason} "
-                    "处理=按失败收尾（社区多半没真正打开）"
+                    "处理=按失败收尾"
                 )
                 raise OrientationError(reason)
             if elapsed - logged_at >= self._CAPTURE_SETTLE_LOG_SECONDS:
@@ -3068,7 +3068,6 @@ class CommunityRunner(ModeRunnerBase):
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 收尾=等回横屏超时，当前仍在竖屏 "
                 f"已等={_EXIT_ROTATION_WAIT_SECONDS:.0f}秒 "
-                "影响=随后的回首页大概率失败（横屏通道取不到竖屏画面）"
                 "处理=已忽略，不改本次运行结论"
             )
             return

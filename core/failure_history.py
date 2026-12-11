@@ -1,6 +1,6 @@
 """Keep the captures leading up to an unresolved failure and its last observation."""
 
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -28,6 +28,8 @@ MAX_OPERATIONS = 10
 MAX_STACK_FRAMES = 32
 # Worker session spool is bounded separately from the published reports.
 SESSION_ARCHIVE_BYTES = 50_000_000
+EXTRA_EVIDENCE_BYTES = 12_000_000
+CHECKPOINT_BYTES = 5_000_000
 StackFrame = dict[str, str | int]
 
 
@@ -79,6 +81,35 @@ class FailureHistory:
         self._operations: deque[OperationEvidence] = deque(maxlen=MAX_OPERATIONS)
         self._operation_sequence = 0
         self._basis: np.ndarray | None = None
+        self._extra: OrderedDict[str, bytes] = OrderedDict()
+        self._extra_size = 0
+        self._extra_omitted: deque[str] = deque(maxlen=30)
+        self._evidence: dict[str, bytes] = {}
+
+    def retain_image(self, name: str, screen: "np.ndarray", *, unique: bool = False) -> bool:
+        if unique and name in self._extra:
+            return False
+        data = encode_rgb_png(screen)
+        if len(data) > EXTRA_EVIDENCE_BYTES:
+            self._extra_omitted.append(name)
+            return False
+        old = self._extra.pop(name, None)
+        if old is not None:
+            self._extra_size -= len(old)
+        while self._extra and self._extra_size + len(data) > EXTRA_EVIDENCE_BYTES:
+            removed, value = self._extra.popitem(last=False)
+            self._extra_size -= len(value)
+            self._extra_omitted.append(removed)
+        self._extra[name] = data
+        self._extra_size += len(data)
+        return True
+
+    def retain_evidence(self, path: Path, entries: dict[str, bytes]) -> None:
+        self.evidence_frame = path
+        self._evidence = entries
+
+    def has_retained_image(self, name: str) -> bool:
+        return name in self._extra
 
     @contextmanager
     def operation_basis(self, screen: "np.ndarray") -> Iterator[None]:
@@ -149,6 +180,7 @@ class FailureHistory:
 
     def observe(self, screen: "np.ndarray") -> None:
         self.evidence_frame = None
+        self._evidence = {}
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self._recent.append((stamp, screen.copy()))
 
@@ -183,7 +215,7 @@ class FailureHistory:
         if destination is None:
             return
         destination.parent.mkdir(parents=True, exist_ok=True)
-        entries: dict[str, bytes] = {}
+        entries: dict[str, bytes] = dict(self._extra)
         operations = self._archive_operations(entries)
         metadata = {
             "operations": operations,
@@ -196,6 +228,7 @@ class FailureHistory:
             "reason": (snapshot_kind or self._detail or self.reason or "路线抛出异常"),
             "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
             "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",
+            "memory_omitted_entries": list(self._extra_omitted),
         }
         frames = tuple(self._recent) if self._before_retry is None else self._before_retry
         if operations:
@@ -214,7 +247,9 @@ class FailureHistory:
         if log_path is not None:
             for path in log_parts(log_path, backups=1):
                 entries[f"logs/{path.name}"] = path.read_bytes()
-        if self.evidence_frame:
+        if self._evidence:
+            entries.update({f"evidence/{name}": content for name, content in self._evidence.items()})
+        elif self.evidence_frame:
             for name in ("evidence.json", "screen.png", "source.png", "target.png"):
                 path = self.evidence_frame.with_suffix("") / name
                 if path.is_file():
@@ -227,7 +262,8 @@ class FailureHistory:
             latest_path = first.with_name("latest_run.zip")
             if snapshot_kind is not None and first.exists():
                 return
-            siblings = [path for path in [first, *additional_incident_paths(first), latest_path]
+            checkpoint = first.with_name("current_checkpoint.zip")
+            siblings = [path for path in [first, *additional_incident_paths(first), latest_path, checkpoint]
                         if path != destination and path.is_file()]
             if snapshot_kind is None and latest_path in siblings:
                 latest_path.unlink()
@@ -249,6 +285,40 @@ class FailureHistory:
             staging.replace(destination)
         finally:
             staging.unlink(missing_ok=True)
+
+
+def encode_rgb_png(screen: "np.ndarray") -> bytes:
+    import cv2
+
+    ok, encoded = cv2.imencode(".png", cv2.cvtColor(screen, cv2.COLOR_RGB2BGR))
+    if not ok:
+        raise OSError("诊断帧编码失败")
+    return encoded.tobytes()
+
+
+def save_crash_checkpoint(first: Path, route: str, screen: "np.ndarray") -> None:
+    """One current-session, single-frame ZIP, never a standalone image."""
+    destination = first.with_name("current_checkpoint.zip")
+    siblings = [first, *additional_incident_paths(first), first.with_name("latest_run.zip")]
+    available = min(CHECKPOINT_BYTES, SESSION_ARCHIVE_BYTES -
+                    sum(path.stat().st_size for path in siblings if path.is_file()))
+    if available <= 0:
+        return
+    metadata = {
+        "route": route, "error": "", "snapshot_kind": "checkpoint",
+        "captured_at": datetime.now().isoformat(timespec="microseconds"),
+        "evidence_dir": "", "operations": [],
+        "worker_account": os.environ.get(ACCOUNT_ENV, ""),
+    }
+    data = _bounded_incident(metadata, {"frames/checkpoint.png": encode_rgb_png(screen)}, available)
+    destination.unlink(missing_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, suffix=".zip", delete=False) as tmp:
+        staging = Path(tmp.name)
+    try:
+        staging.write_bytes(data)
+        staging.replace(destination)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> bytes:

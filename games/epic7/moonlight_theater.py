@@ -32,6 +32,8 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame,
 )
 from auto_game_unified.core.image_io import imwrite as write_image
+from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
+import os
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
@@ -502,6 +504,14 @@ class MoonlightStateMachine:
         if runtime is None or directory is None or not key:
             return
         path = directory / "theater_samples" / f"{kind}_{key}.png"
+        history = getattr(runtime, "failure_history", None)
+        if os.environ.get(FAILURE_WINDOW_ENV) and isinstance(history, FailureHistory):
+            try:
+                if history.retain_image(f"samples/theater/{path.name}", screen, unique=True):
+                    runtime.log(f"模式=月光剧场 缓存样张={kind} 剧场={key}")
+            except Exception as error:
+                runtime.log(f"模式=月光剧场 样张缓存失败={kind} 原因={error}")
+            return
         if path.exists():
             return
         try:

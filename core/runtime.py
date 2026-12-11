@@ -9,7 +9,9 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
-from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory, exception_stack
+from auto_game_unified.core.failure_history import (
+    FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
+)
 from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
@@ -159,6 +161,7 @@ class Runtime:
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
         self._stop_reported = False
         self._snapshot_kind: str | None = None
+        self._checkpoint_at: float | None = None
         self._current_frame_identity: tuple[tuple[int, ...], str, bytes, int] | None = None
 
     def capture(self) -> np.ndarray:
@@ -359,6 +362,15 @@ class Runtime:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         path = self.diagnostic_dir / f"{timestamp}_{_safe_label(label)}.png"
         screen = self.capture() if screen is None else screen
+        if os.environ.get(FAILURE_WINDOW_ENV) and self.failure_history is not None:
+            try:
+                self.failure_history.retain_image(f"samples/{path.name}", screen)
+                if screen is self._last_screen:
+                    self.failure_history.evidence_frame = path
+                self.log(f"已缓存诊断证据 {path.name}")
+            except Exception as error:
+                self._emit(f"诊断证据缓存失败：{error}")
+            return path
         self._write_image(path, screen)
         if self.failure_history is not None and screen is self._last_screen:
             self.failure_history.evidence_frame = path
@@ -398,6 +410,17 @@ class Runtime:
         self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         path = self.diagnostic_dir / "current.png"
         frame = self.capture() if screen is None else screen
+        session_file = os.environ.get(FAILURE_WINDOW_ENV)
+        if session_file:
+            now = default_monotonic()
+            if self._checkpoint_at is None or now - self._checkpoint_at >= 30:
+                try:
+                    save_crash_checkpoint(Path(session_file),
+                                          self.diagnostic_dir.name.removeprefix("epic7_"), frame)
+                except Exception as error:
+                    self._emit(f"崩溃兜底现场留存失败：{error}")
+                self._checkpoint_at = now
+            return Path(session_file).with_name("current_checkpoint.zip")
         identity = (frame.shape, frame.dtype.str, sha256(frame.tobytes()).digest())
         previous = self._current_frame_identity
         if previous is not None and previous[:3] == identity and path.is_file():

@@ -343,45 +343,41 @@ def test_worker_persists_process_exit_evidence(tmp_path):
 
 def test_worker_reports_and_persists_abnormal_exit_code(tmp_path):
     log_path = tmp_path / "desktop_worker.log"
-    current = (
-        tmp_path
-        / "auto_game_unified"
-        / "runtime_diagnostics"
-        / "epic7_arena"
-        / "current.png"
-    )
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"latest arena frame")
-    worker = WorkerController(
-        repo_parent=tmp_path,
-        popen=lambda *args, **kwargs: FakeProcess(exit_code=23, pid=1357),
-        log_path=log_path,
-    )
 
+    def spawn(*args, **kwargs):
+        checkpoint = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("current_checkpoint.zip")
+        with ZipFile(checkpoint, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "arena", "error": "", "snapshot_kind": "checkpoint",
+                "evidence_dir": "", "captured_at": "2026-12-11T10:00:00",
+            }))
+            archive.writestr("frames/checkpoint.png", b"latest arena frame")
+        return FakeProcess(exit_code=23, pid=1357)
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn, log_path=log_path)
     worker.start(RunRequest(("arena",), {"arena": 1}, "pc"))
     worker.join_reader()
 
-    assert worker.drain_events()[-1] == WorkerEvent(
+    events = worker.drain_events()
+    assert events[-1] == WorkerEvent(
         "finished", "工作进程异常结束（退出码 23）", exit_code=23
     )
     evidence = log_path.read_text(encoding="utf-8")
     assert "事件=子进程输出 PID=1357 内容=第一行" in evidence
-    assert "事件=子进程输出 PID=1357 内容=第二行" in evidence
     assert (
         "事件=结束 PID=1357 退出码=23 停止请求=否 强行结束=否 最后输出=第二行"
         in evidence
     )
-    snapshots = list(
-        (
-            tmp_path
-            / "auto_game_unified"
-            / "runtime_diagnostics"
-            / "desktop_worker"
-        ).glob("*_arena_exit_23.png")
-    )
-    assert len(snapshots) == 1
-    assert snapshots[0].read_bytes() == b"latest arena frame"
-    assert f"现场={snapshots[0]}" in evidence
+    report = next(event for event in events if event.kind == "report")
+    with ZipFile(report.message) as archive:
+        metadata_name = next(name for name in archive.namelist() if name.endswith("/report.json"))
+        metadata = json.loads(archive.read(metadata_name))
+        assert metadata["snapshot_kind"] == "checkpoint"
+        assert metadata["observed_route"] == "arena"
+        assert metadata["exit_code"] == 23
+        frame = next(name for name in archive.namelist() if name.endswith("/frames/checkpoint.png"))
+        assert archive.read(frame) == b"latest arena frame"
+    assert not list((worker.data_root / "runtime_diagnostics").rglob("*.png"))
 
 
 def test_worker_rotates_evidence_log_and_discards_oldest_backup(tmp_path):

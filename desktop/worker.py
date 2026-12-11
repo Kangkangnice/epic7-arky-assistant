@@ -329,7 +329,10 @@ class WorkerController:
                     if any(row.status == "待确认" for row in rows):
                         message = "结果待确认"
             try:
-                snapshot = self._snapshot_current_frame(exit_code) if exit_code != 1 else None
+                checkpoint = self.stop_file.with_name("current_checkpoint.zip") if self.stop_file else None
+                snapshot = checkpoint if checkpoint is not None and checkpoint.is_file() and (
+                    self._force_stopped or exit_code not in {0, 1, 2, 130}
+                ) else None
             except OSError as error:
                 snapshot = None
                 self._write_evidence(f"事件=退出快照保存失败 原因={error}", level=LogLevel.WARNING)
@@ -352,8 +355,11 @@ class WorkerController:
             if not self._force_stopped and self.stop_file is not None:
                 first = self.stop_file.with_name("first_failure.zip")
                 latest = self.stop_file.with_name("latest_run.zip")
-                if exit_code == 1 or first.is_file():
-                    self._emit_failure_report(exit_code)
+                if first.is_file() or exit_code not in {0, 2, 130}:
+                    checkpoint = self.stop_file.with_name("current_checkpoint.zip")
+                    self._emit_failure_report(exit_code, incident_override=(
+                        checkpoint if not first.is_file() and checkpoint.is_file() else None
+                    ))
                 elif latest.is_file():
                     self._emit_failure_report(exit_code, latest_snapshot=True)
             self._events.put(
@@ -374,7 +380,8 @@ class WorkerController:
             on_recovery=lambda: self.notice("桌面日志写入恢复"),
         )
 
-    def _emit_failure_report(self, exit_code: int, *, latest_snapshot: bool = False) -> None:
+    def _emit_failure_report(self, exit_code: int, *, latest_snapshot: bool = False,
+                             incident_override: Path | None = None) -> None:
         """把失败现场收成诊断包，并通知界面。
 
         诊断包是附加产物：写盘失败只记一行日志，不能顶掉 ``finished`` 事件，
@@ -394,9 +401,9 @@ class WorkerController:
                 exit_code=exit_code,
                 last_output=self._last_output,
                 recent_output=tuple(self._recent_output),
-                incident_path=self.stop_file.with_name(
+                incident_path=incident_override or (self.stop_file.with_name(
                     "latest_run.zip" if latest_snapshot else "first_failure.zip"
-                ) if self.stop_file else None,
+                ) if self.stop_file else None),
                 latest_snapshot=latest_snapshot,
             )
         except Exception as error:  # 成包失败不改写退出码与结束事件

@@ -167,6 +167,7 @@ def export_failure_report(
     incident: dict = {}
     frozen_logs: list[tuple[str, bytes]] = []
     operation_entries: list[tuple[str, bytes]] = []
+    sample_entries: list[tuple[str, bytes]] = []
     if incident_path is None:
         # Standalone exports of existing data predate per-run failure windows.
         frame, route = _failure_frame(root, modes, exit_code)
@@ -187,6 +188,8 @@ def export_failure_report(
                                if name.startswith("logs/")]
                 operation_entries = [(name, window.read(name)) for name in window.namelist()
                                      if name.startswith("operations/")]
+                sample_entries = [(name, window.read(name)) for name in window.namelist()
+                                  if name.startswith("samples/")]
                 if incident["evidence_dir"]:
                     evidence_dir = Path(incident["evidence_dir"])
                     evidence_entries = [
@@ -228,6 +231,8 @@ def export_failure_report(
         "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
         "operations": _redact_json(incident.get("operations", []), home, account),
         "session_omitted_entries": _redact_json(incident.get("omitted_entries", []), home, account),
+        "memory_omitted_entries": _redact_json(incident.get("memory_omitted_entries", []), home, account),
+        "captured_at": incident.get("captured_at"),
         "window_reason": _redact(incident.get("reason", ""), home, account),
         "last_output": _redact(last_output, home, account),
         "recent_output": [
@@ -310,6 +315,7 @@ def export_failure_report(
         payload["frames"] = [name for name, _ in image_entries]
 
     entries.extend(operation_entries)
+    entries.extend(sample_entries)
     additional, secondary_entries = _additional_incidents(incident_path, home)
     payload["additional_incidents"] = additional
     entries.extend(secondary_entries)
@@ -611,7 +617,7 @@ def _additional_incidents(first: Path | None, home: Path) -> tuple[list[dict], l
                 members = []
                 files = []
                 for name in window.namelist():
-                    if not name.startswith(("frames/", "operations/", "evidence/", "logs/")):
+                    if not name.startswith(("frames/", "operations/", "evidence/", "logs/", "samples/")):
                         continue
                     data = window.read(name)
                     if name.startswith("logs/"):

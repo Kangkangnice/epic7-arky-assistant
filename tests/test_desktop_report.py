@@ -583,3 +583,33 @@ def test_session_spool_budget_counts_actual_zip_bytes(tmp_path, monkeypatch):
         assert all(item["image"] is None or item["image"] in archive.namelist()
                    for item in incident["operations"])
         assert any(name.startswith("frames/") for name in archive.namelist())
+
+
+def test_desktop_runtime_buffers_diagnostics_and_evidence_in_zip_only(tmp_path, monkeypatch):
+    from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.core.evidence_diagnostics import evidence_entries
+
+    first = tmp_path / "session" / "first_failure.zip"
+    first.parent.mkdir()
+    monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
+    root = tmp_path / "runtime_diagnostics" / "epic7_story"
+    screen = np.full((8, 8, 3), 44, dtype=np.uint8)
+    runtime = Runtime(lambda: screen, lambda _: None, diagnostic_dir=root)
+    runtime.capture()
+    path = runtime.save_diagnostic("failure", screen)
+    assert not path.exists()
+    runtime.failure_history.retain_evidence(path, evidence_entries(
+        screen, mode="story", action="entry", source="home", targets=["battle"],
+        attempt=1, evidence={}, conclusion="timeout",
+    ))
+    checkpoint = runtime.save_current_frame(screen)
+    assert checkpoint.name == "current_checkpoint.zip"
+    runtime.record_failure(RuntimeError("超时"))
+    assert not list(root.rglob("*.png"))
+    with ZipFile(first) as archive:
+        assert "evidence/screen.png" in archive.namelist()
+        assert "evidence/evidence.json" in archive.namelist()
+        assert any(name.startswith("samples/") for name in archive.namelist())
+    with ZipFile(checkpoint) as archive:
+        assert "frames/checkpoint.png" in archive.namelist()

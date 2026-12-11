@@ -535,3 +535,21 @@ def test_manual_stop_snapshot_contains_recent_input_without_new_capture(tmp_path
         assert metadata["error"] == ""
         assert len(metadata["operations"]) == 1
         assert archive.read(metadata["operations"][0]["image"])
+
+
+def test_automatic_report_redacts_notification_credentials(tmp_path):
+    root, home = _root(tmp_path)
+    (root / "runtime_logs" / "desktop_worker.log").write_text(
+        "Authorization: QQBot TOKEN123\n"
+        "请求 https://api.sgroup.qq.com/v2/users/OPENID-XYZ/messages\n",
+        encoding="utf-8",
+    )
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="Authorization: QQBot TOKEN123", user_home=home,
+    )
+    log = _read(output, "logs/desktop_worker.log").decode()
+    report = json.loads(_read(output, "report.json"))
+    assert "TOKEN123" not in log
+    assert "OPENID-XYZ" not in log
+    assert "TOKEN123" not in report["last_output"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from auto_game_unified.core.recognition_trace import recognition_scope
+from auto_game_unified.core.recognition_trace import recognition_scope, record_observation
 from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
@@ -622,10 +622,18 @@ def read_profile_group(
         None if template is None else read_profile_atom(screen, atom, template)
         for template in templates
     )
-    return combine_native_readings(
+    result = combine_native_readings(
         readings, (screen.shape[1], screen.shape[0]), atom.reference_size,
         cardinality=atom.cardinality,
     )
+    record_observation(atom.key, "variant_group", result.truth.value,
+                       frame=screen, region=atom.region, threshold=atom.threshold,
+                       details={"templates": (atom.template_path, *atom.alt_template_paths),
+                                "variant_truths": [None if reading is None else reading.truth.value
+                                                   for reading in readings],
+                                "selected_index": result.selected_index,
+                                "rejection": result.rejection})
+    return result
 
 
 @contextmanager

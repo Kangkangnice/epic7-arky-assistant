@@ -129,3 +129,24 @@ def test_text_corroboration_never_substitutes_ocr_click_location(monkeypatch):
     assert shared_text.corroborate_text_candidate(
         screen, template, (10, 10, 140, 80), "确认", (160, 100), candidate,
     ) is None
+
+
+def test_literal_and_color_diagnostics_record_observed_values(monkeypatch):
+    from auto_game_unified.core.recognition_trace import (
+        note_frame, recognition_scope, recognition_snapshot,
+    )
+
+    frame = np.full((50, 60, 3), 140, dtype=np.uint8)
+    monkeypatch.setattr(shared_text, "_read_region", lambda *args: (
+        ("取消", 0.99, (10, 10)), ("确认", 0.61, (20, 20)),
+    ))
+    with recognition_scope():
+        note_frame(frame)
+        assert shared_text.find_exact_text(frame, (0, 0, 60, 50), "确认", (60, 50)) is None
+        assert shared_text.foreground_text_is_bright(frame, (30, 25), (60, 50))
+        events = recognition_snapshot()
+        assert events[0]["frame"] == 1
+        assert events[0]["result"] == "not_accepted"
+        assert events[0]["details"]["lines"][1] == {"text": "确认", "confidence": 0.61}
+        assert events[1]["details"]["percentile_99"] == 140
+        assert events[1]["threshold"] == 130

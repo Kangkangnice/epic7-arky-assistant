@@ -169,6 +169,7 @@ class FailureHistory:
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
         route = directory.name.removeprefix("epic7_")
+        destination: Path | None
         if snapshot_kind is not None:
             if not session_file:
                 return

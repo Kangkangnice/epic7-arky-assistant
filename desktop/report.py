@@ -44,7 +44,7 @@ from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.failure_history import MAX_FRAMES, additional_incident_paths
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
-from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
+from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
 DEFAULT_KEEP = 20
@@ -577,8 +577,7 @@ def _account_names(worker_account: str = "") -> tuple[str, ...]:
 
 
 def _redact(text: str, home: Path, account: Sequence[str]) -> str:
-    redacted = text.replace(str(home), "%USERPROFILE%")
-    redacted = redacted.replace(home.as_posix(), "%USERPROFILE%")
+    redacted = _redact_home(text, home)
     for name in account:
         redacted = redacted.replace(name, "账号A")
     return redacted

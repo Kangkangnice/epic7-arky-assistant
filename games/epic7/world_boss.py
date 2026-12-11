@@ -1117,7 +1117,7 @@ def detect_resume_point(
        **不丢奖励、不误点**。
 
     骑士团主页用 ``machine.at_knights_home`` 单独判：它是导航链的中间站，落 ``entry``
-    让导航从那一级接着往下走（``navigation`` 里那条分支本来就写好了，此前没有调用方）。
+    让导航从该中间站继续执行。
     """
     page = machine.observe_page(screen)
     if page is WorldBossState.BATTLE:

@@ -515,7 +515,7 @@ class VisionTracker:
     """Run-local calibration lifecycle. The old action matcher remains authoritative.
 
     No additional game capture is requested. A known foreground lobby is the
-    only calibration opportunity; reconnect or geometry changes invalidate it.
+    only calibration opportunity; network-popup counter or geometry changes invalidate it.
     The immutable VisionSession is replaced, never mutated in another run.
     """
     def __init__(self) -> None:
@@ -540,7 +540,7 @@ class VisionTracker:
         if self.frame_size is not None and size != self.frame_size:
             self.invalidate("viewport_changed")
         if self.network_generation is not None and network_generation != self.network_generation:
-            self.invalidate("network_reconnected")
+            self.invalidate("network_popup_count_changed")
         self.frame_size = size
         self.network_generation = network_generation
 
@@ -579,7 +579,7 @@ class VisionTracker:
             "frame_size": self.frame_size,
             "network_generation": self.network_generation,
             "profile": None if self.session.profile is None else asdict(self.session.profile),
-            "scope": "read-only calibration; no newly approved production fallback",
+            "scope": "read-only calibration",
         }
 
 

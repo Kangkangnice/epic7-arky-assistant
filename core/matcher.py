@@ -1002,8 +1002,9 @@ def scan_repeated_templates(
                          "rejection": scan.rejection,
                          "reference_size": reference_size,
                          "count": len(scan.matches),
+                         "retained_count": min(len(scan.matches), 32),
                          "matches": [{"center": match.center, "score": match.score}
-                                     for match in scan.matches]},
+                                     for match in scan.matches[:32]]},
             )
         return scan
 
@@ -1216,14 +1217,27 @@ def scan_competing_templates(
     for response in responses[1:]:
         np.maximum(combined, response, out=combined)
     peaks: list[tuple[tuple[int, int], tuple[float, ...]]] = []
+    first_score: float | None = None
     while True:
         _, score, _, location = cv2.minMaxLoc(combined)
+        if first_score is None:
+            first_score = float(score)
         if score < threshold:
             break
         left, top = int(location[0]), int(location[1])
         peaks.append(((left, top), tuple(float(r[top, left]) for r in responses)))
         combined[max(0, top - ry):min(height, top + ry),
                  max(0, left - rx):min(width, left + rx)] = -1.0
+    if recognition_active():
+        record_observation(
+            "competing_scan", "raw", "candidates" if peaks else "below_threshold",
+            frame=search, threshold=threshold, score=first_score,
+            details={"templates": [template_source(template) for template in templates],
+                     "coordinate_space": "search_patch_top_left",
+                     "count": len(peaks), "retained_count": min(len(peaks), 32),
+                     "candidates": [{"origin": origin, "scores": scores}
+                                    for origin, scores in peaks[:32]]},
+        )
     return peaks
 
 

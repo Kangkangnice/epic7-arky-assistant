@@ -413,7 +413,7 @@ class ModeRunnerBase:
     def _dispatch(self, result: Any) -> Any:
         """记下基类这一帧派发的结果，供主循环核对子类有没有改写。
 
-        审查 C 的反例：基类第一帧返回 ``NOT_STABLE``，子类若直接返回一个动作，
+        基类返回 ``NOT_STABLE`` 时，若子类直接返回一个动作，
         主循环会照点不误。结果对象（含 ``NOT_STABLE`` 单例与 ``None``）在这里
         留痕，``_stable_next_action_checked`` 用 ``is`` 对账。
         """
@@ -424,9 +424,8 @@ class ModeRunnerBase:
     def _stable_next_action(self, screen, stable: StableObservation):
         """两帧稳定确认后返回 next_action；未稳定时返回 NOT_STABLE。
 
-        ⚠️ **结论也要过这道门槛**。``preview`` 里抛出的终止性异常（收工 / 认不出
-        画面）过去是直接穿到主循环的 —— 动作要两帧、结论只要一帧，一帧就能宣布
-        整条路线结束。这里先把结论变成签名交给门槛，两帧一致才允许穿出去。
+        ``preview`` 抛出的终止性异常（收工 / 认不出画面）也必须通过结论门槛，
+        连续两帧签名一致才允许抛出。
         规矩见 docs/TRANSITION_CONTRACTS.md「结论门槛（全局强制）」。
         """
         # 给主循环的运行时标记：子类覆写必须走到这里，否则 ``run`` 会失败关闭。
@@ -448,7 +447,7 @@ class ModeRunnerBase:
                 )
                 return self._dispatch(NOT_STABLE)
             # 只有从这一行抛出去的结论才是「过了门槛」的。主循环拿这个对象
-            # 对账，防止子类把被拒的结论换个位置再抛一次（审查 C 的反例）。
+            # 对账，防止子类把被拒的结论换个位置再抛一次。
             self._admitted_conclusion = error
             raise
         self.unknown_screen_wake.reset()
@@ -475,7 +474,7 @@ class ModeRunnerBase:
     def _stable_next_action_checked(self, screen, stable: StableObservation):
         """调用子类实现，并确认交给主循环的结论真的过了门槛。
 
-        ⚠️ 审查 C 的运行时保护分两层：
+        运行时保护分三项：
 
         1. **进过基类**：子类重写后没调 ``super()`` ⇒ 没有标记 ⇒ 失败关闭；
         2. **结论归属**：进了基类也不够 —— 第一帧被门槛拒绝时基类返回

@@ -1822,7 +1822,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(1, len(backs), f"应当只退一层，实际按了 {len(backs)} 次返回")
         self.assertEqual([], clicks, "退一层之前不该点任何地方")
         self.assertIn(
-            "退到了[大厅]",
+            "识别到[大厅]",
             str(caught.exception),
             f"报错没点名退到了哪一页，事后查不到底：{caught.exception}",
         )

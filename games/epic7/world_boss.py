@@ -1311,14 +1311,14 @@ class WorldBossRunner(ModeRunnerBase):
             screen,
             action=action,
             attempt=self._battle_attempts,
-            conclusion="多次点击战斗开始后战斗画面始终未出现",
+            conclusion="多次点击战斗开始后始终未识别到战斗画面",
         )
         self.runtime.log(
-            f"模式={self._MODE_LABEL} 停止=战斗始终未开启 "
+            f"模式={self._MODE_LABEL} 停止=始终未识别到战斗画面 "
             f"尝试={self._battle_attempts}次 现场={diagnostic}"
         )
         raise RuntimeError(
-            f"点「战斗开始」{self._battle_attempts} 次仍未进入战斗；"
+            f"点「战斗开始」{self._battle_attempts} 次仍未确认进入战斗；"
             f"已安全停止并保存诊断 {diagnostic}"
         )
 
@@ -1329,7 +1329,7 @@ class WorldBossRunner(ModeRunnerBase):
     def _on_action_exhausted(self, action: WorldBossAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
-            self.resource_reason = "生命之叶确认多次未生效"
-            self.runtime.log("模式=世界首领战 停止=生命之叶确认多次未生效")
+            self.resource_reason = "生命之叶确认多次后未见动作出口证据"
+            self.runtime.log("模式=世界首领战 停止=生命之叶确认多次后未见动作出口证据")
             return True
         return False

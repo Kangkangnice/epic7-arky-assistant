@@ -1085,7 +1085,7 @@ class KnightsDonationRunner(ModeRunnerBase):
             conclusion=f"动作 {action.name} 连续 4 次未能看到出口证据",
         )
         self.runtime.log(
-            f"模式={self._MODE_LABEL} 停止=动作[{action.name}]连续 4 次未生效 "
+            f"模式={self._MODE_LABEL} 停止=动作[{action.name}]连续 4 次未观察到出口证据 "
             f"现场={diagnostic}"
         )
         return True

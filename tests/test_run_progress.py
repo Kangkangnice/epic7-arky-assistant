@@ -359,7 +359,9 @@ def test_desktop_worker_command_emits_the_settlement_before_the_next_route(monke
     ])
     assert main._run_daily(args) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert lines.index("每日任务进度：world_boss failed") < lines.index("开始路线：竞技场")
+    assert lines.index("每日任务进度：world_boss started") < lines.index("开始路线：世界首领战")
+    assert lines.index("每日任务进度：world_boss failed") < lines.index("每日任务进度：arena started")
+    assert lines.index("每日任务进度：arena started") < lines.index("开始路线：竞技场")
     assert "每日任务进度：arena completed" in lines
 
 
@@ -371,3 +373,18 @@ def test_live_purchase_pending_remains_pending_if_summary_is_lost() -> None:
     assert progress.result_items[0].status == "awaiting_confirmation"
     assert progress.outcome(1) == "awaiting_confirmation"
     assert progress.outcome(130) == "stopped"
+
+
+def test_live_progress_ignores_ordinary_mode_logs():
+    progress = RunProgress(ROUTES, legacy_mode_lines=False)
+    progress.note_line("模式=arena 状态=段间检查")
+    assert progress.active_mode == "world_boss"
+    progress.note_line("每日任务进度：world_boss started")
+    progress.note_line("每日任务进度：world_boss completed")
+    progress.note_line("模式=arena 状态=准备")
+    assert progress.active_mode == ""
+    progress.note_line("每日任务进度：shop_refresh started")
+    assert progress.active_mode == "shop_refresh"
+    progress.note_line("每日任务进度：world_boss started")
+    assert progress.active_mode == "shop_refresh"
+    assert progress.completed_count == 1

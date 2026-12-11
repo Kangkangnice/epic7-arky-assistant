@@ -705,7 +705,7 @@ class AdbEmulatorClient:
         note("adb_boot_identity", available=bool(observed), expected=bool(expected),
              matches=(observed == expected) if expected and observed else None)
         if expected and observed != expected:
-            raise ProbeError("无法确认原模拟器启动身份（可能已重启或切换），请重新检测环境。", "ENV-GAME-002")
+            raise ProbeError("无法确认原模拟器启动身份，请重新检测环境。", "ENV-GAME-002")
         self.boot_identity = observed
         return observed
 

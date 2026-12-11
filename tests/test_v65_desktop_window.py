@@ -992,7 +992,8 @@ def test_exports_pc_environment_failure_without_selecting_a_route(desktop_window
     assert window.export_button.isVisible()
     window.export_button.click()
 
-    archive_path, = (window.data_root / "diagnostics").glob("*.zip")
+    archive_path, = (window.data_root / "reports").glob("*.zip")
+    assert not list((window.data_root / "diagnostics").glob("*.zip"))
     with ZipFile(archive_path) as archive:
         assert f"后端=pc 环境检测阻止：{reason}" in archive.read(
             "logs/desktop_preflight.log"

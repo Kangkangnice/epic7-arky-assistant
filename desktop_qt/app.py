@@ -86,7 +86,9 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.desktop.diagnostics import append_preflight_log, environment_summary, export_diagnostics, recorded_preflight
+from auto_game_unified.desktop.diagnostics import (
+    append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
+)
 from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
@@ -1877,7 +1879,12 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight(f"{stage}{result.status.value}：{result.message}")
         if result.detection_id:
             self._log_preflight(f"检测编号={result.detection_id} 错误码={result.error_code or '无'}")
+            for line in environment_log_lines(self.data_root, self.controller.selected_backend,
+                                              result.detection_id):
+                self._log_preflight(line)
         if not result.can_start:
+            # A newer environment failure takes priority over the previous task report.
+            self.worker.latest_report = None
             self._set_log_expanded(True)
             hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
             self._set_environment_status("error", f"{stage}失败", hint)
@@ -1977,6 +1984,7 @@ class QtDesktopWindow(FluentWindow):
             if error is not None:
                 if report is not None and report.can_start:
                     self._show_preflight_result(report, recheck=True)
+                    self.worker.latest_report = None
                     self._log_preflight(f"任务检查失败：{error}")
                     self._set_log_expanded(True)
                     self._notify("error", "任务检查失败", str(error))
@@ -2125,12 +2133,20 @@ class QtDesktopWindow(FluentWindow):
         self._notify("success", "提交说明已复制", "含包名、短码与版本。")
 
     def _on_export_clicked(self) -> None:
+        # A completed run already has a self-contained archive. Do not rebuild
+        # it from potentially unrelated route selections or current screenshots.
+        latest = self.worker.latest_report
+        if not self.worker.running and latest is not None and latest.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(latest.parent)))
+            self._append_log(f"诊断包已导出：{latest}")
+            self._notify("success", "本次运行诊断包", str(latest))
+            return
         selection = self.controller.selection
         try:
             path = export_diagnostics(
                 selection[0] if selection else None,
                 root=self.data_root,
-                output_dir=self.data_root / "diagnostics",
+                output_dir=self.data_root / "reports",
             )
         except Exception as error:
             self._notify("error", "导出失败", str(error))

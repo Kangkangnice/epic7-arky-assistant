@@ -385,8 +385,8 @@ def test_global_guard_dismisses_friendship_and_friend_request_popups():
     assert any("动作=cancel-friend-request" in line for line in logs)
 
 
-def test_guard_records_network_popup_so_failure_can_name_the_real_cause():
-    """断网重试点击须记录真实次数，供故障原因说明使用。"""
+def test_guard_records_network_popup_retry_count():
+    """网络提示重试操作须记录实际次数。"""
     popup = load_screen("network_disconnected_live_20261004.png")
     normal = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
@@ -405,7 +405,7 @@ def test_guard_records_network_popup_so_failure_can_name_the_real_cause():
     assert runtime.network_popup_clicks == 0
     runtime.capture()
     assert runtime.network_popup_clicks == 1
-    assert "本次已断网、自动重试 1 次" in runtime.network_popup_note()
+    assert "本次处理网络异常提示 1 次" in runtime.network_popup_note()
 
 
 class FakeClock:
@@ -1164,7 +1164,7 @@ def test_global_guard_clicks_four_times_then_safely_stops_if_popup_persists(tmp_
 
     with pytest.raises(
         RuntimeError,
-        match=f"断网重连弹窗点击{popups_module._MAX_POPUP_CLICKS}次后仍未消失",
+        match=f"网络异常提示重试操作{popups_module._MAX_POPUP_CLICKS}次后仍未消失",
     ) as failure:
         runtime.capture()
 

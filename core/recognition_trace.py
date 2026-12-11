@@ -1,0 +1,123 @@
+"""Bounded route-local observations of actual recognition measurements."""
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
+import math
+from typing import Iterator, NotRequired, Protocol, TypedDict
+from weakref import ReferenceType, ref
+
+MAX_EVENTS = 4096
+MAX_FRAME_IDENTITIES = 64
+
+
+class MatchMeasurement(Protocol):
+    @property
+    def score(self) -> float: ...
+    @property
+    def scale(self) -> float: ...
+    @property
+    def center(self) -> tuple[int, int]: ...
+
+
+class RecognitionEvent(TypedDict):
+    name: str
+    method: str
+    threshold: float | None
+    score: float | None
+    scale: float | None
+    center: tuple[int, int] | None
+    region: tuple[int, int, int, int] | None
+    result: str
+    frame: int | None
+    details: NotRequired[dict[str, object]]
+
+
+class RecognitionTrace:
+    def __init__(self) -> None:
+        self.events: deque[RecognitionEvent] = deque(maxlen=MAX_EVENTS)
+        self.frame: object | None = None
+        self.sequence = 0
+        self.frame_identities: deque[tuple[ReferenceType[object], int]] = deque(
+            maxlen=MAX_FRAME_IDENTITIES
+        )
+
+
+_TRACE: ContextVar[RecognitionTrace | None] = ContextVar("recognition_trace", default=None)
+
+
+@contextmanager
+def recognition_scope() -> Iterator[RecognitionTrace]:
+    trace = RecognitionTrace()
+    token = _TRACE.set(trace)
+    try:
+        yield trace
+    finally:
+        _TRACE.reset(token)
+
+
+def recognition_active() -> bool:
+    return _TRACE.get() is not None
+
+
+def note_frame(frame: object) -> None:
+    trace = _TRACE.get()
+    if trace is not None:
+        trace.sequence += 1
+        trace.frame = frame
+        try:
+            trace.frame_identities.append((ref(frame), trace.sequence))
+        except TypeError:
+            # Non-weak-referenceable objects can only be associated while current.
+            pass
+
+
+def record_match(name: str, method: str, threshold: float,
+                 region: tuple[int, int, int, int] | None,
+                 match: MatchMeasurement | None, *, frame: object) -> None:
+    trace = _TRACE.get()
+    if trace is None:
+        return
+    score = float(match.score) if match is not None and math.isfinite(match.score) else None
+    trace.events.append({
+        "name": name, "method": method, "threshold": float(threshold),
+        "score": score, "scale": float(match.scale) if match is not None else None,
+        "center": match.center if match is not None else None, "region": region,
+        "result": "unavailable" if score is None else ("hit" if score >= threshold else "below_threshold"),
+        "frame": frame_id(frame),
+    })
+
+
+def record_observation(name: str, method: str, result: str, *,
+                       frame: object, details: dict[str, object],
+                       region: tuple[int, int, int, int] | None = None,
+                       threshold: float | None = None,
+                       score: float | None = None,
+                       scale: float | None = None,
+                       center: tuple[int, int] | None = None) -> None:
+    trace = _TRACE.get()
+    if trace is None:
+        return
+    trace.events.append({
+        "name": name, "method": method, "threshold": threshold,
+        "score": score if score is not None and math.isfinite(score) else None,
+        "scale": scale if scale is not None and math.isfinite(scale) else None,
+        "center": center, "region": region,
+        "result": result, "frame": frame_id(frame), "details": details,
+    })
+
+
+def frame_id(frame: object) -> int | None:
+    trace = _TRACE.get()
+    if trace is None or frame is None:
+        return None
+    if frame is trace.frame:
+        return trace.sequence
+    for captured, sequence in reversed(trace.frame_identities):
+        if captured() is frame:
+            return sequence
+    return None
+
+
+def recognition_snapshot() -> list[RecognitionEvent]:
+    trace = _TRACE.get()
+    return list(trace.events) if trace is not None else []

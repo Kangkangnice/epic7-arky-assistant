@@ -105,7 +105,8 @@ def test_structured_environment_uses_incident_build_and_deduplicates(tmp_path, c
             archive.writestr(f"environment/environment-emulator-{kind}.json", json.dumps(report))
     assert main([str(path)]) == 0
     output = capsys.readouterr().out
-    assert "发生时源码 old" in output
+    assert "发生时软件版本" in output
+    assert "发生时源码 old" not in output
     assert output.count("ENV-ADB-005") == 1
     assert "unauthorized" in output
 
@@ -164,3 +165,71 @@ def test_environment_timing_summary_does_not_infer_missing_cost(tmp_path, capsys
     assert "统计不完整：2 条命令事件缺少有效耗时" in output
     assert "事件记录有截断" in output
     assert "累计 999 ms" not in output
+
+
+def test_missing_score_and_observation_are_not_reported_as_misses(tmp_path, capsys):
+    report = {
+        "top_scores": [
+            {"atom": "not_recorded", "score": None, "threshold": 0.9},
+            {"atom": "no_score", "score": None, "threshold": 0.9, "observed": False},
+        ],
+    }
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    rows = [line for line in output.splitlines() if "not_recorded" in line or "no_score" in line]
+    assert len(rows) == 2
+    assert all("??" in row and "<" not in row for row in rows)
+    assert "unknown" in rows[0]
+    assert "miss" in rows[1]
+
+
+def test_triage_lists_secondary_failures_and_capacity_omissions(tmp_path, capsys):
+    report = {
+        "failed_route": "story",
+        "additional_incidents": [{"route": "arena", "error": "超时", "status": "captured",
+                                  "path": "incidents/02/incident.json"}],
+        "omitted_entries": [{"path": "operations/0001.png", "reason": "archive_capacity"}],
+        "operations": [{"operation": 1, "action": "entry", "frame_relation": "decision_frame",
+                        "image": None, "image_status": "omitted_capacity"}],
+    }
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "其他故障 arena" in output
+    assert "incidents/02/incident.json" in output
+    assert "容量省略 operations/0001.png" in output
+    assert "decision_frame · 无图" in output
+
+
+def test_latest_run_is_not_a_failed_route(tmp_path, capsys):
+    report = {"report_kind": "latest_run", "observed_route": "story", "exit_code": 130}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "退出码 130 · 最近运行路线 story" in output
+    assert "失败路线" not in output
+
+
+def test_triage_checks_image_references_without_extracting(tmp_path, capsys):
+    report = {"operations": [{"operation": 1, "image": "operations/0001.png"}],
+              "frames": ["frames/failure.png"],
+              "session_omitted_entries": [{"path": "operations/0002.png"}]}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "证据完整性：存在未找到的引用" in output
+    assert "缺失 E7-20261123-2315-A3F9/operations/0001.png" in output
+    assert "临时容量省略 operations/0002.png" in output
+
+
+def test_triage_prints_actual_runtime_match_and_not_only_failure_probe(tmp_path, capsys):
+    event = {"frame": 7, "name": "battle_title", "method": "raw",
+             "score": 0.71, "threshold": 0.82, "result": "absent",
+             "details": {"template": "battle/title.png", "rejection": "below_threshold"}}
+    report = {"recognition_trace": [event], "operations": [{
+        "operation": 4, "action": "battle entry", "frame_relation": "decision_frame",
+        "same_frame_measurements": [event],
+    }]}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "运行时实际识别" in output
+    assert "分数=0.710 阈值=0.820" in output
+    assert "模板=battle/title.png" in output
+    assert "同帧测量 1 条（不等同决策依据）" in output

@@ -1,4 +1,6 @@
 from pathlib import Path
+from hashlib import sha256
+import os
 from datetime import datetime
 import shutil
 from time import monotonic as default_monotonic
@@ -7,8 +9,14 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
-from auto_game_unified.core.failure_history import FailureHistory
+from auto_game_unified.core.failure_history import (
+    DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
+)
+from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
+from auto_game_unified.core.logging_service import (
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
+)
 from auto_game_unified.core.vision_session import VisionTracker
 
 
@@ -104,8 +112,8 @@ class Runtime:
         stop_requested: Callable[[], bool] | None = None,
         input_channel_probe: Callable[[], None] | None = None,
         diagnostic_limit: int = 30,
-        max_log_bytes: int = 5 * 1024 * 1024,
-        log_backups: int = 4,
+        max_log_bytes: int = DEFAULT_LOG_BYTES,
+        log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
     ) -> None:
         self._capture = capture
@@ -118,6 +126,7 @@ class Runtime:
         self.diagnostic_dir = diagnostic_dir
         self.failure_history = FailureHistory() if diagnostic_dir is not None else None
         self.log_path = log_path
+        self._log_writer = LogWriter()
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
@@ -127,7 +136,7 @@ class Runtime:
         # 主循环读到它就把这一轮按 ``ResourceExhausted`` 正常收工。
         # 空串 = 没有阻断。
         self.blocking_popup: str = ""
-        # 本次运行的断网重连按钮点击次数，仅供失败诊断文案使用，不参与验收或重试决策。
+        # 本次运行网络异常提示的重试操作次数，不参与验收或重试决策。
         self.network_popup_clicks: int = 0
         # 「本轮已经发出开战动作、正在等这一局的确认」窗口。
         # 只有窗口内全局守卫才允许点「战斗开始」确认的「不再显示」——那颗按钮
@@ -151,6 +160,9 @@ class Runtime:
         # stop.signal 文件一旦写出就一直在）。日志和诊断图只在第一次报一次，
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
         self._stop_reported = False
+        self._snapshot_kind: str | None = None
+        self._checkpoint_at: float | None = None
+        self._current_frame_identity: tuple[tuple[int, ...], str, bytes, int] | None = None
 
     def capture(self) -> np.ndarray:
         screen = self.capture_unguarded()
@@ -168,6 +180,7 @@ class Runtime:
     def capture_unguarded(self) -> np.ndarray:
         self._stop_if_requested()
         screen = self._capture()
+        note_frame(screen)
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         if self.failure_history is not None:
@@ -216,21 +229,14 @@ class Runtime:
         self.battle_entry_committed = committed
 
     def note_network_popup(self) -> None:
-        """记下「本次运行又点了一次断网弹窗重试」的事实（只用于失败文案）。"""
+        """记录网络异常提示的重试操作次数。"""
         self.network_popup_clicks += 1
 
     def network_popup_note(self) -> str:
-        """给失败文案用的事实句：本次运行有没有断过网、点了几次重试。
-
-        返回空串表示没有装配守卫/没断过网（老行为不变）。有则以「；」开头，
-        直接拼到既有报错后面，且用「可确认/未确认」陈述事实，不写推测。
-        """
+        """补充本次网络提示处理记录，不替代失败原因。"""
         if self.network_popup_clicks <= 0:
             return ""
-        return (
-            f"；本次已断网、自动重试 {self.network_popup_clicks} 次"
-            "（网络问题可确认，需恢复后重跑）"
-        )
+        return f"；本次处理网络异常提示 {self.network_popup_clicks} 次"
 
     def consume_blocking_popup(self) -> str:
         """取一次就清空：一条路线的阻断不该传染给下一条。"""
@@ -241,11 +247,19 @@ class Runtime:
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 
+    def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
+        if self.failure_history is not None:
+            try:
+                self.failure_history.record_operation(kind, action, parameters)
+            except Exception as error:
+                self._emit(f"操作证据留存失败：{error}")
+
     def click(self, point: tuple[int, int], action: str) -> None:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行点击 动作={action} 坐标={point}")
+        self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
+            self._record_operation("click", action, {"point": point})
             if action == "wake-campfire-ui" and self._wake is not None:
                 self._wake(point)
             else:
@@ -271,33 +285,36 @@ class Runtime:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
         self.log(
-            f"{prefix}执行滑动 动作={action} 起点={start} 终点={end} "
+            f"{prefix}发起滑动 动作={action} 起点={start} 终点={end} "
             f"时长={duration_ms}ms"
         )
         if self.dry_run:
             return
         if self._swipe is None:
             raise RuntimeError("未配置滑动动作")
+        self._record_operation("swipe", action, {"start": start, "end": end, "duration_ms": duration_ms})
         self._swipe(start, end, duration_ms)
 
     def wheel(self, point: tuple[int, int], notches: int, action: str) -> None:
         """在画布坐标 ``point`` 处滚动鼠标滚轮（正数向上、负数向下）。"""
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行滚轮 动作={action} 点={point} 格数={notches}")
+        self.log(f"{prefix}发起滚轮操作 动作={action} 点={point} 格数={notches}")
         if self.dry_run:
             return
         if self._wheel is None:
             raise RuntimeError("未配置滚轮动作")
+        self._record_operation("wheel", action, {"point": point, "notches": notches})
         self._wheel(point, notches)
 
     def back(self, action: str = "back") -> None:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
-        self.log(f"{prefix}执行返回 动作={action} 按键=ESC")
+        self.log(f"{prefix}发起返回操作 动作={action} 按键=ESC")
         if not self.dry_run:
             if self._back is None:
                 raise RuntimeError("未配置返回键动作")
+            self._record_operation("back", action, {"key": "ESC"})
             self._back()
 
     def check_stop(self) -> None:
@@ -313,33 +330,47 @@ class Runtime:
         """
         if self._stop_requested is None or not self._stop_requested():
             return
-        message = "用户按下 P，正在中断自动化"
+        message = "收到停止请求，正在中断自动化"
         if not self._stop_reported:
             self._stop_reported = True
             self.log(message)
-            if self.diagnostic_dir is not None and self._last_screen is not None:
-                self.save_diagnostic("manual_stop", self._last_screen)
+            if os.environ.get(FAILURE_WINDOW_ENV):
+                self.record_snapshot("stopped")
+            elif self.diagnostic_dir is not None and self._last_screen is not None:
+                try:
+                    self.save_diagnostic("manual_stop", self._last_screen)
+                except Exception as error:
+                    self._emit(f"停止现场留存失败：{error}")
         raise ManualStop(message)
 
-    def log(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        line = f"{timestamp} {message}"
+    def log(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:
+        line = format_log_line(message, level=level)
         self._emit(line)
         if self.log_path is not None:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            encoded_size = len((line + "\n").encode("utf-8"))
-            if self.log_path.exists() and self.log_path.stat().st_size + encoded_size > self.max_log_bytes:
-                self._rotate_logs()
-            with self.log_path.open("a", encoding="utf-8") as file:
-                file.write(line + "\n")
+            timestamp = line[:19]
+            self._log_writer.write(
+                self.log_path, line + "\n",
+                max_bytes=self.max_log_bytes, backups=self.log_backups,
+                on_failure=lambda error: self._emit(f"{timestamp} [WARNING] 运行日志写入失败 原因={error}"),
+                on_recovery=lambda: self._emit(f"{timestamp} 运行日志写入恢复"),
+            )
 
     def save_diagnostic(self, label: str, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
             raise RuntimeError("未配置诊断截图目录")
-        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         path = self.diagnostic_dir / f"{timestamp}_{_safe_label(label)}.png"
         screen = self.capture() if screen is None else screen
+        if os.environ.get(FAILURE_WINDOW_ENV) and self.failure_history is not None:
+            try:
+                self.failure_history.retain_image(f"samples/{path.name}", screen)
+                if screen is self._last_screen:
+                    self.failure_history.evidence_frame = path
+                self.log(f"已缓存诊断证据 {path.name}")
+            except Exception as error:
+                self._emit(f"诊断证据缓存失败：{error}")
+            return path
+        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         self._write_image(path, screen)
         if self.failure_history is not None and screen is self._last_screen:
             self.failure_history.evidence_frame = path
@@ -352,18 +383,59 @@ class Runtime:
             return
         try:
             self.failure_history.save(
-                self.diagnostic_dir, f"{type(error).__name__}: {error}", self.log_path
+                self.diagnostic_dir, f"{type(error).__name__}: {error}", self.log_path,
+                stack=exception_stack(error), recognition=recognition_snapshot(),
             )
         except Exception as diagnostic_error:
             # Even when the disk is full the original route exception must survive.
             self._emit(f"故障截图留存失败：{diagnostic_error}")
 
+    def record_snapshot(self, kind: str) -> None:
+        """Keep the latest route completion/stop evidence without labeling it a fault."""
+        if (not os.environ.get(FAILURE_WINDOW_ENV) or self.failure_history is None
+                or self.diagnostic_dir is None or self._snapshot_kind == kind):
+            return
+        try:
+            self.failure_history.save(
+                self.diagnostic_dir, "", self.log_path,
+                recognition=recognition_snapshot(), snapshot_kind=kind,
+            )
+            self._snapshot_kind = kind
+        except Exception as error:
+            self._emit(f"运行现场留存失败：{error}")
+
     def save_current_frame(self, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
             raise RuntimeError("未配置诊断截图目录")
-        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         path = self.diagnostic_dir / "current.png"
-        self._write_image(path, self.capture() if screen is None else screen)
+        frame = self.capture() if screen is None else screen
+        session_file = os.environ.get(FAILURE_WINDOW_ENV)
+        if session_file == DISABLED_SESSION:
+            return self.diagnostic_dir / "current_checkpoint.zip"
+        if session_file:
+            now = default_monotonic()
+            if self._checkpoint_at is None or now - self._checkpoint_at >= 30:
+                try:
+                    save_crash_checkpoint(Path(session_file),
+                                          self.diagnostic_dir.name.removeprefix("epic7_"), frame)
+                except Exception as error:
+                    self._emit(f"崩溃兜底现场留存失败：{error}")
+                self._checkpoint_at = now
+            return Path(session_file).with_name("current_checkpoint.zip")
+        identity = (frame.shape, frame.dtype.str, sha256(frame.tobytes()).digest())
+        previous = self._current_frame_identity
+        try:
+            self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
+            if previous is not None and previous[:3] == identity and path.is_file():
+                if path.stat().st_mtime_ns == previous[3]:
+                    path.touch()
+                    self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
+                    return path
+            self._write_image(path, frame)
+            self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
+        except (OSError, RuntimeError, cv2.error) as error:
+            self._current_frame_identity = None
+            self._emit(f"崩溃兜底现场留存失败：{error}")
         return path
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:
@@ -390,16 +462,3 @@ class Runtime:
                 evidence_directory.unlink()
             elif evidence_directory.is_dir():
                 shutil.rmtree(evidence_directory)
-
-    def _rotate_logs(self) -> None:
-        if self.log_path is None:
-            return
-        oldest = Path(f"{self.log_path}.{self.log_backups}")
-        if oldest.exists():
-            oldest.unlink()
-        for index in range(self.log_backups - 1, 0, -1):
-            source = Path(f"{self.log_path}.{index}")
-            if source.exists():
-                source.replace(Path(f"{self.log_path}.{index + 1}"))
-        if self.log_path.exists():
-            self.log_path.replace(Path(f"{self.log_path}.1"))

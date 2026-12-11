@@ -171,7 +171,7 @@ class StoryRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual(
-            1, sum("执行点击 动作=prepare_battle 坐标=" in event for event in logs)
+            1, sum("发起点击 动作=prepare_battle 坐标=" in event for event in logs)
         )
 
     def test_retry_click_gets_a_fresh_transition_timeout(self):
@@ -248,9 +248,9 @@ class StoryRunnerTests(unittest.TestCase):
         self.assertEqual(2, completed)
         self.assertEqual(
             2,
-            sum("执行点击 动作=enable-auto-battle 坐标=" in event for event in logs),
+            sum("发起点击 动作=enable-auto-battle 坐标=" in event for event in logs),
         )
-        self.assertEqual(2, sum("执行点击 动作=reward 坐标=" in event for event in logs))
+        self.assertEqual(2, sum("发起点击 动作=reward 坐标=" in event for event in logs))
         self.assertEqual(2, sum("状态=自动战斗已开启" in event for event in logs))
         self.assertEqual(22, len(clicks))
 

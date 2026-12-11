@@ -80,6 +80,7 @@ def _root(tmp_path: Path) -> tuple[Path, Path]:
         template_root=str(home / "repo" / "templates" / "pc"),
     )
     _write_png(frame.with_suffix("") / "source.png")
+    _write_png(frame.with_suffix("") / "screen.png", noisy=True)
     return root, home
 
 
@@ -126,6 +127,11 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
     assert not any("epic7_arena.log" in name for name in names)
     assert any(name.endswith("failure.png") for name in names)
     assert any(name.endswith("evidence.json") for name in names)
+    evidence_screen = next(name for name in names if name.endswith("/screen.png"))
+    assert _read(output, evidence_screen.split("/", 1)[1]) == (
+        root / "runtime_diagnostics" / "epic7_story"
+        / "20261123_120000_123456_failure" / "screen.png"
+    ).read_bytes()
 
     report = json.loads(_read(output, "report.json"))
     assert report["failed_route"] == "story"
@@ -225,7 +231,11 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     other = Runtime(lambda: pixels, lambda _: None,
                     diagnostic_dir=root / "runtime_diagnostics" / "epic7_arena")
     other.capture()
+    other.click((1, 2), "arena-entry")
     other.record_failure(RuntimeError("另一条路线"))
+    # The daily outcome callback must not replace the actual Runtime evidence.
+    from auto_game_unified.core.failure_history import FailureHistory
+    FailureHistory().save(root / "runtime_diagnostics" / "epic7_arena", "重复汇总")
     output = export_failure_report(
         root=root, modes=("story", "arena"), backend="pc", pc_input_mode="background",
         exit_code=1, last_output="已回大厅", user_home=home, incident_path=incident,
@@ -241,7 +251,47 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     assert "康康626" not in _read(output, "logs/epic7_story.log").decode()
     values = [cv2.imdecode(np.frombuffer(_read(output, name), np.uint8), 1)[0, 0, 0]
               for name in report["frames"]]
-    assert values == [3, 4, 5, 6, 7]
+    assert values == [3, 4, 5, 6, 7, 29]
+    assert len(report["additional_incidents"]) == 1
+    secondary = report["additional_incidents"][0]
+    assert secondary["route"] == "arena"
+    assert secondary["error"] == "RuntimeError: 另一条路线"
+    metadata = json.loads(_read(output, secondary["path"]))
+    assert metadata["operations"][0]["action"] == "arena-entry"
+    folder = secondary["path"].rsplit("/", 1)[0]
+    assert _read(output, f"{folder}/{metadata['operations'][0]['image']}")
+    assert "worker_account" not in metadata
+
+
+def test_incident_preserves_exact_evidence_screen_when_frozen(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    runtime = Runtime(lambda: pixels, lambda _: None,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+    runtime.capture()
+    runtime.failure_history.freeze("点击后未转场")
+    pixels.fill(50)
+    screen = runtime.capture()
+    frame = runtime.save_diagnostic("timeout", screen)
+    evidence_dir = frame.with_suffix("")
+    _evidence(evidence_dir / "evidence.json", template_root=str(home))
+    _write_png(evidence_dir / "screen.png", noisy=True)
+    runtime.record_failure(RuntimeError("超时"))
+
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, incident_path=incident,
+        max_bytes=1,
+    )
+    report = json.loads(_read(output, "report.json"))
+    assert report["failure"]["evidence_dir"] == evidence_dir.name
+    assert _read(output, f"frames/{evidence_dir.name}/screen.png") == (
+        evidence_dir / "screen.png"
+    ).read_bytes()
 
 
 def test_missing_current_incident_does_not_import_previous_run(tmp_path):
@@ -308,7 +358,9 @@ def test_report_prunes_older_archives(tmp_path):
     for index in range(3):
         old = reports / f"E7-2026010{index}-0000-AAAA.zip"
         old.write_bytes(b"old")
-        os.utime(old, (1_700_000_000 + index, 1_700_000_000 + index))
+        from time import time
+        stamp = time() - 100 + index
+        os.utime(old, (stamp, stamp))
 
     output = export_failure_report(
         root=root,
@@ -324,3 +376,262 @@ def test_report_prunes_older_archives(tmp_path):
     remaining = sorted(path.name for path in reports.glob("E7-*.zip"))
     assert len(remaining) == 2
     assert output.name in remaining
+
+
+def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    runtime = Runtime(lambda: np.zeros((2, 2, 3), dtype=np.uint8), lambda _: None,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+
+    def failing_call():
+        raise RuntimeError("test failure")
+
+    try:
+        failing_call()
+    except RuntimeError as error:
+        runtime.record_failure(error)
+    output = export_failure_report(root=root, modes=("story",), backend="pc",
+                                   pc_input_mode="background", exit_code=1,
+                                   last_output="failed", user_home=home, incident_path=incident)
+    report = json.loads(_read(output, "report.json"))
+    stack = report["exception_stack"]
+    assert stack[-1]["function"] == "failing_call"
+    assert stack[-1]["file"] == "test_desktop_report.py"
+    assert stack[-1]["line"] > 0
+    assert all(set(frame) == {"module", "file", "function", "line"} for frame in stack)
+    assert str(tmp_path) not in json.dumps(stack)
+
+
+def test_operation_window_keeps_ten_inputs_and_lossless_evidence(tmp_path, monkeypatch):
+    from auto_game_unified.core.failure_history import operation_basis
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.core.recognition_trace import recognition_scope, record_match
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    calls = []
+    runtime = Runtime(lambda: pixels.copy(), calls.append,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+    with recognition_scope():
+        for index in range(12):
+            pixels.fill(index)
+            screen = runtime.capture()
+            record_match("entry", "raw", .8, None, Match((2, 3), .9), frame=screen)
+            with operation_basis(runtime, screen):
+                runtime.click((2, 3), f"action-{index}")
+            for _ in range(8):
+                runtime.capture()
+        pixels.fill(99)
+        runtime.capture()
+        runtime.record_failure(RuntimeError("超时"))
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, incident_path=incident,
+        max_bytes=1,
+    )
+    report = json.loads(_read(output, "report.json"))
+    operations = report["operations"]
+    assert len(calls) == 12
+    assert [item["operation"] for item in operations] == list(range(3, 13))
+    assert all(item["frame_relation"] == "decision_frame" for item in operations)
+    assert all(item["status"] == "dispatch_attempt" for item in operations)
+    assert all(item["same_frame_measurements"][0]["frame"] == item["frame"] for item in operations)
+    values = [cv2.imdecode(np.frombuffer(_read(output, item["image"]), np.uint8), 1)[0, 0, 0]
+              for item in operations]
+    assert values == list(range(2, 12))
+    assert report["frames_compressed"] is False
+    assert len(report["frames"]) == 1
+    assert cv2.imdecode(np.frombuffer(_read(output, report["frames"][0]), np.uint8), 1)[0, 0, 0] == 99
+
+
+def test_operation_window_marks_fallback_and_deduplicates(tmp_path):
+    from auto_game_unified.core.runtime import Runtime
+
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    runtime = Runtime(lambda: pixels, lambda _: None, diagnostic_dir=tmp_path)
+    runtime.capture()
+    runtime.click((1, 2), "first")
+    runtime.click((1, 2), "retry")
+    runtime.dry_run = True
+    runtime.click((1, 2), "dry")
+    runtime.record_failure(RuntimeError("超时"))
+    with ZipFile(tmp_path / "last_failure.zip") as window:
+        operations = json.loads(window.read("incident.json"))["operations"]
+        assert len(operations) == 2
+        assert all(item["frame_relation"] == "last_capture_only" for item in operations)
+        assert operations[0]["image"] == operations[1]["image"]
+        assert len([name for name in window.namelist() if name.startswith("operations/")]) == 1
+
+
+def test_report_capacity_uses_actual_zip_bytes_and_marks_omissions(tmp_path):
+    root, home = _root(tmp_path)
+    frame = root / "runtime_diagnostics" / "epic7_story" / "20261123_120000_123456_failure.png"
+    _write_png(frame, size=420, noisy=True)
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, max_bytes=10**9,
+        archive_max_bytes=100_000,
+    )
+    report = json.loads(_read(output, "report.json"))
+    assert output.stat().st_size <= 100_000
+    assert report["omitted_entries"]
+    assert report["frames"] == []
+    assert any(item["reason"] == "archive_capacity" for item in report["omitted_entries"])
+    assert any(name.endswith("/screen.png") for name in _names(output))
+
+
+def test_report_prunes_by_age_and_total_bytes_before_publish(tmp_path):
+    from time import time
+
+    root, home = _root(tmp_path)
+    reports = root / "reports"
+    reports.mkdir()
+    expired = reports / "E7-expired.zip"
+    expired.write_bytes(b"x")
+    stamp = time() - 31 * 86400
+    os.utime(expired, (stamp, stamp))
+    large = reports / "E7-large.zip"
+    large.write_bytes(b"x" * 99_999)
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, total_max_bytes=100_000,
+    )
+    assert not expired.exists()
+    assert not large.exists()
+    assert output.exists()
+    assert sum(path.stat().st_size for path in reports.glob("E7-*.zip")) <= 100_000
+    assert not list(reports.glob("*.report.tmp"))
+
+
+def test_manual_stop_snapshot_contains_recent_input_without_new_capture(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import ManualStop, Runtime
+    import pytest
+
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    stop = [False]
+    frames = iter([np.zeros((8, 8, 3), dtype=np.uint8)])
+    clicks = []
+    runtime = Runtime(lambda: next(frames), clicks.append,
+                      diagnostic_dir=tmp_path / "epic7_story",
+                      stop_requested=lambda: stop[0])
+    runtime.capture()
+    runtime.click((1, 2), "entry")
+    stop[0] = True
+    with pytest.raises(ManualStop):
+        runtime.click((2, 3), "blocked")
+    assert clicks == [(1, 2)]
+    assert not incident.exists()
+    with ZipFile(tmp_path / "latest_run.zip") as archive:
+        metadata = json.loads(archive.read("incident.json"))
+        assert metadata["snapshot_kind"] == "stopped"
+        assert metadata["error"] == ""
+        assert len(metadata["operations"]) == 1
+        assert archive.read(metadata["operations"][0]["image"])
+
+
+def test_automatic_report_redacts_notification_credentials(tmp_path):
+    root, home = _root(tmp_path)
+    (root / "runtime_logs" / "desktop_worker.log").write_text(
+        "Authorization: QQBot TOKEN123\n"
+        "请求 https://api.sgroup.qq.com/v2/users/OPENID-XYZ/messages\n",
+        encoding="utf-8",
+    )
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="Authorization: QQBot TOKEN123", user_home=home,
+    )
+    log = _read(output, "logs/desktop_worker.log").decode()
+    report = json.loads(_read(output, "report.json"))
+    assert "TOKEN123" not in log
+    assert "OPENID-XYZ" not in log
+    assert "TOKEN123" not in report["last_output"]
+
+
+def test_session_spool_budget_counts_actual_zip_bytes(tmp_path, monkeypatch):
+    from auto_game_unified.core import failure_history
+    from auto_game_unified.core.runtime import Runtime
+
+    first = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(first))
+    monkeypatch.setattr(failure_history, "SESSION_ARCHIVE_BYTES", 45_000)
+    rng = np.random.default_rng(21)
+    runtime = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+                      lambda _: None, diagnostic_dir=tmp_path / "epic7_story")
+    for _ in range(4):
+        runtime.capture()
+        runtime.click((1, 2), "entry")
+    runtime.capture()
+    runtime.record_failure(RuntimeError("first"))
+    assert first.exists()
+    other = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+                    lambda _: None, diagnostic_dir=tmp_path / "epic7_arena")
+    other.capture()
+    other.record_failure(RuntimeError("second"))
+    assert len(list(tmp_path.glob("first_failure.route-*.zip"))) == 1
+    assert sum(path.stat().st_size for path in tmp_path.glob("*.zip")) <= 45_000
+    with ZipFile(first) as archive:
+        incident = json.loads(archive.read("incident.json"))
+        assert incident["omitted_entries"]
+        assert all(item["image"] is None or item["image"] in archive.namelist()
+                   for item in incident["operations"])
+        assert any(name.startswith("frames/") for name in archive.namelist())
+
+
+def test_desktop_runtime_buffers_diagnostics_and_evidence_in_zip_only(tmp_path, monkeypatch):
+    from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.core.evidence_diagnostics import evidence_entries
+
+    first = tmp_path / "session" / "first_failure.zip"
+    first.parent.mkdir()
+    monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
+    root = tmp_path / "runtime_diagnostics" / "epic7_story"
+    screen = np.full((8, 8, 3), 44, dtype=np.uint8)
+    runtime = Runtime(lambda: screen, lambda _: None, diagnostic_dir=root)
+    runtime.capture()
+    path = runtime.save_diagnostic("failure", screen)
+    assert not path.exists()
+    runtime.failure_history.retain_evidence(path, evidence_entries(
+        screen, mode="story", action="entry", source="home", targets=["battle"],
+        attempt=1, evidence={}, conclusion="timeout",
+    ))
+    checkpoint = runtime.save_current_frame(screen)
+    assert checkpoint.name == "current_checkpoint.zip"
+    runtime.record_failure(RuntimeError("超时"))
+    assert not list(root.rglob("*.png"))
+    with ZipFile(first) as archive:
+        assert "evidence/screen.png" in archive.namelist()
+        assert "evidence/evidence.json" in archive.namelist()
+        assert any(name.startswith("samples/") for name in archive.namelist())
+    with ZipFile(checkpoint) as archive:
+        assert "frames/checkpoint.png" in archive.namelist()
+
+
+def test_runtime_report_contains_structured_environment_evidence(tmp_path):
+    from auto_game_unified.core.environment_trace import note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    root, home = _root(tmp_path)
+    def probe():
+        note("pc_window_match_count", count=1, candidate_count=1)
+        return PreflightReport(PreflightStatus.PASS, "ok")
+    result = recorded_preflight(root, "pc", "start_recheck", probe)
+    output = export_failure_report(root=root, modes=("story",), backend="pc",
+                                   pc_input_mode="background", exit_code=1,
+                                   last_output="超时", user_home=home)
+    report = json.loads(_read(output, "report.json"))
+    name = "environment/environment-pc-latest.json"
+    assert report["environment_evidence"][name] == "available"
+    trace = json.loads(_read(output, name))
+    assert trace["detection_id"] == result.detection_id
+    assert trace["events"][0]["count"] == 1
+    assert "source_commit" not in trace["build_identity"]

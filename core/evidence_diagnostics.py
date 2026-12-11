@@ -12,22 +12,9 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-import cv2
 import numpy as np
 
-from auto_game_unified.core.image_io import imwrite as write_image
-
-
-def _write_rgb_png(path: Path, image: np.ndarray) -> None:
-    """写一张 RGB 诊断图。
-
-    ⚠️ 不走 ``cv2.imwrite``：Windows 版 OpenCV 用 ANSI 窄字符路径打开文件，路径含
-    中文时只返回 False、不抛错（中文用户目录 / 中文临时目录都踩得到）。
-    ``core/image_io.py`` 编成 PNG 字节后落盘，像素逐字节一致。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not write_image(path, cv2.cvtColor(image, cv2.COLOR_RGB2BGR)):
-        raise OSError(f"无法写入诊断图片: {path}")
+from auto_game_unified.core.failure_history import encode_rgb_png
 
 
 def _crop(
@@ -42,8 +29,7 @@ def _crop(
     return screen[y1:y2, x1:x2]
 
 
-def write_evidence_diagnostic(
-    directory: Path,
+def evidence_entries(
     screen: np.ndarray,
     *,
     mode: str,
@@ -55,13 +41,12 @@ def write_evidence_diagnostic(
     conclusion: str,
     source_region: tuple[int, int, int, int] | None = None,
     target_region: tuple[int, int, int, int] | None = None,
-) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    _write_rgb_png(directory / "screen.png", screen)
+) -> dict[str, bytes]:
+    entries = {"screen.png": encode_rgb_png(screen)}
     if source_region is not None:
-        _write_rgb_png(directory / "source.png", _crop(screen, source_region))
+        entries["source.png"] = encode_rgb_png(_crop(screen, source_region))
     if target_region is not None:
-        _write_rgb_png(directory / "target.png", _crop(screen, target_region))
+        entries["target.png"] = encode_rgb_png(_crop(screen, target_region))
 
     payload = {
         "mode": mode,
@@ -72,9 +57,13 @@ def write_evidence_diagnostic(
         "evidence": evidence,
         "conclusion": conclusion,
     }
-    output = directory / "evidence.json"
-    output.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    return output
+    entries["evidence.json"] = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    return entries
+
+
+def write_evidence_diagnostic(directory: Path, screen: np.ndarray, **kwargs: Any) -> Path:
+    entries = evidence_entries(screen, **kwargs)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, content in entries.items():
+        (directory / name).write_bytes(content)
+    return directory / "evidence.json"

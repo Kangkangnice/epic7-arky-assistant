@@ -18,7 +18,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
@@ -1504,7 +1504,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} "
             f"置信度={close.score:.3f} 动作={action}"
         )
-        self.runtime.click(close.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(close.center, action)
         return True
 
     def _recover_story(
@@ -1549,7 +1550,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} 动作={action} "
             f"尝试={attempts.clicks}/4 置信度={match.score:.3f}"
         )
-        self.runtime.click(match.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(match.center, action)
         return True
 
     def return_home(
@@ -1613,7 +1615,8 @@ class Epic7Navigator:
             )
             if cancel is None:
                 raise RuntimeError("退出确认框缺少取消按钮锚点")
-            self.runtime.click(cancel.center, "取消退出游戏")
+            with operation_basis(self.runtime, screen):
+                self.runtime.click(cancel.center, "取消退出游戏")
             return True
         return False
 
@@ -1725,7 +1728,8 @@ class Epic7Navigator:
             f"动作={action} 坐标={point} 尝试={attempts.clicks}/"
             f"{_ARENA_TAB_RECOVERY_LIMIT}"
         )
-        self.runtime.click(point, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(point, action)
         return True
 
     def _transition(
@@ -1774,7 +1778,7 @@ class Epic7Navigator:
                     freeze_before_retry(self.runtime, retry_reason)
                     self.runtime.log(
                         f"模式=导航 页面={page_label(source)} 目标={target_label} "
-                        f"动作={action} 重试=重新等待稳定来源页（过渡帧锚点未过阈）"
+                        f"动作={action} 重试=重新等待稳定来源页（锚点未识别）"
                     )
                     source_screen = self._wait_for_page(source)
                     match = self._locate(source_screen, anchor, threshold)
@@ -1807,7 +1811,7 @@ class Epic7Navigator:
                         self.runtime.log(
                             f"模式=导航 页面={page_label(source)} "
                             f"目标={target_label} 动作={action} 锚点={anchor} "
-                            "原因=上下扫完仍不在画面里 动作=按返回退一层再试一次"
+                            "原因=上下扫描后仍未识别到锚点 动作=按返回退一层再试一次"
                         )
                         self.runtime.back()
                         screen_after = None
@@ -1820,11 +1824,9 @@ class Epic7Navigator:
                         if observation_after.name != source:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                                "按一次返回后退到了"
-                                f"[{page_label(observation_after.name)}] —— "
-                                "这一页很可能**确实没有**这个入口，例如停在某个"
-                                "活动的详情页上、它的上级并不是活动列表）"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
+                                "按一次返回后识别到"
+                                f"[{page_label(observation_after.name)}]，不再判为来源页）"
                             )
                         # 退回后**仍判为活动页** ⇒ 说明退回的很可能就是活动列表首页
                         # （两页的身份都是 ``activity_menu``）。就地再认一次；
@@ -1834,18 +1836,16 @@ class Epic7Navigator:
                         if match is None:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                                "按一次返回退了一层、仍判为活动页之后，"
-                                "那一行还是不出现 —— 这一页很可能**确实没有**这个入口）"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
+                                "按一次返回后仍判为活动页，"
+                                "仍未识别到目标锚点）"
                             )
                         source_screen = screen_after
                     if match is None:
                         swipes = getattr(self, "_scan_swipes_done", 0)
                         raise RuntimeError(
                             f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                            f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                            f"这一页很可能**确实没有**这个入口，"
-                            f"或者入口被游戏改版搬走了。诊断图已存）"
+                            f"（页内扫描次数={swipes}，仍未识别到锚点）"
                         )
                 offset = self._click_offset(anchor)
                 click_point = (match.center[0] + offset[0], match.center[1] + offset[1])
@@ -1853,7 +1853,8 @@ class Epic7Navigator:
                 f"模式=导航 页面={page_label(source)} 目标={target_label} "
                 f"动作={action} 尝试={attempt}/4"
             )
-            self.runtime.click(click_point, action)
+            with operation_basis(self.runtime, source_screen):
+                self.runtime.click(click_point, action)
             # 「点一次、验收一次」：记住点击时刻，循环里回头比一次页面身份。
             verify_started = self.now()
             stable = StableObservation(required=2)
@@ -1875,7 +1876,8 @@ class Epic7Navigator:
                     notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
-                            self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
+                            with operation_basis(self.runtime, screen):
+                                self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
                             commission_close_at = self.now()
                         elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
@@ -1998,9 +2000,10 @@ class Epic7Navigator:
                         f"尝试={hero_detail_tab_clicks}/"
                         f"{self._HERO_DETAIL_TAB_MAX_ATTEMPTS}"
                     )
-                    self.runtime.click(
-                        self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
-                    )
+                    with operation_basis(self.runtime, screen):
+                        self.runtime.click(
+                            self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
+                        )
                     hero_detail_last_click_at = self.now()
                     hero_detail_wait_logged = False
                     stable.reset()
@@ -2268,12 +2271,13 @@ class Epic7Navigator:
                 f"锚点={anchor} 原因=入口不在画面里 动作=活动页左列上下扫 "
                 f"方向={direction} 第={index}/{len(plan)}次"
             )
-            self.runtime.swipe(
-                (ACTIVITY_SCROLL_X, start_y),
-                (ACTIVITY_SCROLL_X, end_y),
-                ACTIVITY_SCROLL_MS,
-                f"活动页左列{direction}",
-            )
+            with operation_basis(self.runtime, screen):
+                self.runtime.swipe(
+                    (ACTIVITY_SCROLL_X, start_y),
+                    (ACTIVITY_SCROLL_X, end_y),
+                    ACTIVITY_SCROLL_MS,
+                    f"活动页左列{direction}",
+                )
             self._scan_swipes_done = index
             screen = self.runtime.capture()
             match, reached = _probe(screen)

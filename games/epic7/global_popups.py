@@ -1833,7 +1833,7 @@ class Epic7GlobalPopupGuard:
                 "network",
                 "retry-network",
                 "network_retry_failed",
-                f"断网重连弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                f"网络异常提示重试操作{_MAX_POPUP_CLICKS}次后仍未消失",
             )
         if self.equipment_bag_full_templates is not None:
             match = find_equipment_bag_full_close(
@@ -2298,8 +2298,7 @@ class Epic7GlobalPopupGuard:
                     if popup == "battle_start_confirm":
                         runtime.battle_confirm_submitted = True
                         runtime.battle_confirm_submitted_at = self.now()
-                    # 记下「本次运行确实弹过断网窗」这个事实，供后续失败文案如实引用。
-                    # 放点击之后：只有真的点出去了才算，识别到但没点不记。
+                    # 输入调用返回后记录网络提示处理次数，不据此判断实际网络状态。
                     if popup == "network":
                         note = getattr(runtime, "note_network_popup", None)
                         if callable(note):
@@ -2309,14 +2308,12 @@ class Epic7GlobalPopupGuard:
                     and last_click_at is not None
                     and current - last_click_at >= self.failure_seconds
                 ):
-                    path = (
-                        runtime.save_diagnostic(diagnostic_label, screen)
+                    detail = (
+                        f"已保存诊断 {runtime.save_diagnostic(diagnostic_label, screen)}"
                         if runtime.diagnostic_dir is not None
-                        else "not-configured"
+                        else "未配置诊断目录"
                     )
-                    raise RuntimeError(
-                        f"{failure_message}；已保存诊断 {path}"
-                    )
+                    raise RuntimeError(f"{failure_message}；{detail}")
             self.sleep(self.poll_seconds)
             screen = runtime.capture_unguarded()
 

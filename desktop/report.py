@@ -27,25 +27,27 @@
 from __future__ import annotations
 
 from datetime import datetime
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import platform
 import sys
-from tempfile import NamedTemporaryFile
 from typing import Mapping, Sequence
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
-from auto_game_unified.core.failure_history import MAX_FRAMES
+from auto_game_unified.core.failure_history import MAX_FRAMES, additional_incident_paths
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
-from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
+from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home, environment_entries
+from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
-#: 保留最近几份诊断包。十份覆盖一段时间的反馈，又不至于让目录无限增长。
-DEFAULT_KEEP = 10
-#: 超过这个体积目标时，将整屏图转为 JPEG。
+from auto_game_unified.desktop.report_storage import (
+    DEFAULT_KEEP, DEFAULT_MAX_AGE_DAYS, DEFAULT_ARCHIVE_BYTES, DEFAULT_TOTAL_BYTES, publish_archive,
+)
+# Legacy historical frame conversion threshold, not the ZIP size limit.
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
 #: 日志随包只取最新两份（本体与一份轮转）。
 LOG_PARTS = 2
@@ -56,7 +58,8 @@ _README = """第七史诗助手 运行诊断包
 生成时间  {created_at}
 版本      {version}
 失败路线  {route}
-退出码    1
+退出码    {exit_code}
+现场类型  {report_kind}
 
 提交方式
 1. 分享前检查截图和日志，遮盖昵称、通知等个人信息。
@@ -82,22 +85,26 @@ _INVESTIGATE = """# 诊断包阅读顺序
 
 ## 1. report.json
 
-- `exit_code`：1 为运行失败。0、2、130 不生成诊断包。
+- `exit_code`：实际工作进程退出码；report_kind 区分故障与最近运行现场，正常结束或停止不等于故障。
 - `failed_route`：失败路线。为空表示未能从文件名判定。
 - `failure`：失败动作、来源页、目标页、尝试次数、结论，来自失败帧的 evidence.json。
 - `top_scores`：失败帧上各锚点的实际分数与阈值，按分数降序。
-  - 分数略低于阈值：判据边缘，检查画质、缩放与比对口径。
-  - 分数显著低于阈值：页面不符或模板已失效。
-  - `observed=true` 但页面仍判错：排他性不足，检查同页其他锚点。
+  - 分数低于阈值：该次匹配分数未达阈值；结合画面、搜索区、缩放与模板核查原因。
+  - `observed=true` 仅表示该项判据命中；结合页面组合规则及其他证据核查判页。
 - `recent_output`：外层进程记录的最后若干行。
+- `operations`：最近10次输入尝试，image 指向无损图片；decision_frame 是调用方明确提供的决策图，last_capture_only 仅是最近抓帧；same_frame_measurements 是同帧实际测量，不代表全部参与决策。
+- `recognition_trace`：故障前有限条实际匹配测量；frame 为运行内采集序号，未关联原始采集对象时为空；不是重新计算的失败帧分数。
+- `exception_stack`：实际异常的调用位置（最多32帧），没有堆栈证据时为空；不包含局部变量或源码文本。
 - `frames_compressed`：帧已转为 JPG，尺寸不变。
+- `additional_incidents`：同次运行其他失败路线的现场索引；各子目录内 incident.json 独立记录该路线的操作与识别证据，图片路径相对子目录。不能把不同路线的帧或分数混用。
+- `omitted_entries`：因单包容量限制未收入的文件；缺失图片不能当作识别失败。
 
 ## 2. frames/
 
 - 整屏图确认游戏停留页面、弹窗、黑屏与遮挡。
 - 证据目录（名称见 report.json 的 failure.evidence_dir）内的 evidence.json 是
-  全部锚点观测；source.png 与 target.png 为来源区与目标区的裁剪。
-- 查看 report.json 中的 first_error 与 window_reason，再按 frames 列表顺序读本次故障前的画面。文件名含采集时间，可对照路线日志。旧包需单独核对路线和时间。
+  全部锚点观测；screen.png 为该次证据检查使用的完整画面，source.png 与 target.png 为来源区与目标区的裁剪。
+- 查看 report.json 中的 first_error 与 window_reason，再按 frames 列表顺序读本次故障前的画面。冻结的重试前画面之后可能附有最后一次成功取图；取图失败时它不是失败瞬间的画面。文件名含采集时间，可对照路线日志。旧包需单独核对路线和时间。
 
 ## 3. logs/
 
@@ -131,8 +138,13 @@ def export_failure_report(
     cycles: Mapping[str, int] | None = None,
     keep: int = DEFAULT_KEEP,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    archive_max_bytes: int = DEFAULT_ARCHIVE_BYTES,
+    total_max_bytes: int = DEFAULT_TOTAL_BYTES,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
     user_home: Path | None = None,
     incident_path: Path | None = None,
+    latest_snapshot: bool = False,
+    forced_stop: bool = False,
 ) -> Path:
     """收一次失败的现场，返回生成的压缩包路径。
 
@@ -145,11 +157,13 @@ def export_failure_report(
     output_dir = root / "reports"
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / (
-        f"E7-{created_at:%Y%m%d-%H%M}-{code}.zip"
+        f"E7-{'latest-' if latest_snapshot else ''}{created_at:%Y%m%d-%H%M}-{code}.zip"
     )
 
     incident: dict = {}
     frozen_logs: list[tuple[str, bytes]] = []
+    operation_entries: list[tuple[str, bytes]] = []
+    sample_entries: list[tuple[str, bytes]] = []
     if incident_path is None:
         # Standalone exports of existing data predate per-run failure windows.
         frame, route = _failure_frame(root, modes, exit_code)
@@ -168,6 +182,10 @@ def export_failure_report(
                 ]
                 frozen_logs = [(name, window.read(name)) for name in window.namelist()
                                if name.startswith("logs/")]
+                operation_entries = [(name, window.read(name)) for name in window.namelist()
+                                     if name.startswith("operations/")]
+                sample_entries = [(name, window.read(name)) for name in window.namelist()
+                                  if name.startswith("samples/")]
                 if incident["evidence_dir"]:
                     evidence_dir = Path(incident["evidence_dir"])
                     evidence_entries = [
@@ -187,29 +205,47 @@ def export_failure_report(
                 pass
 
     top_scores = _top_scores(evidence)
+    build = current_build_identity(PRODUCT_VERSION)
+    build.pop("source_commit", None)
+    build.pop("source_state", None)
     log_files = _log_files(root, route if incident_path is None else "")
     payload = {
         "short_code": code,
         "created_at": created_at.isoformat(timespec="seconds"),
         "product_version": PRODUCT_VERSION,
-        "build_identity": current_build_identity(PRODUCT_VERSION),
+        "build_identity": build,
         "modes": list(modes),
         "backend": backend,
         "pc_input_mode": pc_input_mode,
         "exit_code": exit_code,
-        "failed_route": route,
+        "failed_route": "" if latest_snapshot or incident.get("snapshot_kind") == "checkpoint" else route,
+        "observed_route": route,
+        "report_kind": "latest_run" if latest_snapshot else "failure",
+        "snapshot_kind": "forced_stop" if forced_stop else incident.get("snapshot_kind"),
+        "source_snapshot_kind": incident.get("snapshot_kind"),
         "first_error": _redact(incident.get("error", ""), home, account),
+        "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
+        "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
+        "operations": _redact_json(incident.get("operations", []), home, account),
+        "session_omitted_entries": _redact_json(incident.get("omitted_entries", []), home, account),
+        "memory_omitted_entries": _redact_json(incident.get("memory_omitted_entries", []), home, account),
+        "captured_at": incident.get("captured_at"),
         "window_reason": _redact(incident.get("reason", ""), home, account),
         "last_output": _redact(last_output, home, account),
         "recent_output": [
             _redact(line, home, account) for line in recent_output
         ],
-        "failure": _failure_summary(evidence, evidence_dir, home, account),
+        "failure": {} if latest_snapshot else _failure_summary(evidence, evidence_dir, home, account),
         "top_scores": top_scores,
         "frames": [f"frames/{name}" for name, _ in frames],
         "logs": [name for name, _ in frozen_logs] + [f"logs/{path.name}" for path in log_files],
         "frames_compressed": False,
-        "note": "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。",
+        "note": ("用户强行结束；此包为已有检查点或此前完成现场，不是停止瞬间画面。"
+                 if forced_stop else
+                 "崩溃兜底图是最近一次检查点，不是故障发生瞬间；失败路线未确认。"
+                 if incident.get("snapshot_kind") == "checkpoint" else
+                 "最近运行现场不代表发生故障。" if latest_snapshot else
+                 "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。"),
     }
 
     entries: list[tuple[str, bytes]] = []
@@ -222,11 +258,16 @@ def export_failure_report(
                     created_at=payload["created_at"].replace("T", " "),
                     version=PRODUCT_VERSION,
                     route=_route_label(route),
+                    exit_code=exit_code,
+                    report_kind="最近运行现场" if latest_snapshot else "故障",
                 )
             ),
         )
     )
     entries.append(("investigate.md", _encode(_INVESTIGATE)))
+    environment_status, environment_files = environment_entries(root, home)
+    payload["environment_evidence"] = environment_status
+    entries.extend(environment_files)
     entries.append(
         (
             "config/run.json",
@@ -266,7 +307,8 @@ def export_failure_report(
             data = _encode(json.dumps(evidence, ensure_ascii=False, indent=2))
         entries.append((name, data))
 
-    payload["frames_compressed"] = _over_limit(
+    # Operation evidence is lossless; legacy historical frames keep their old policy.
+    payload["frames_compressed"] = incident_path is None and not operation_entries and _over_limit(
         entries, image_entries, max_bytes
     )
     if payload["frames_compressed"]:
@@ -276,21 +318,22 @@ def export_failure_report(
         ]
         payload["frames"] = [name for name, _ in image_entries]
 
-    entries.insert(
-        1, ("report.json", _encode(json.dumps(payload, ensure_ascii=False, indent=2)))
+    entries.extend(operation_entries)
+    entries.extend(sample_entries)
+    additional, secondary_entries = _additional_incidents(incident_path, home)
+    payload["additional_incidents"] = additional
+    entries.extend(secondary_entries)
+    if min(archive_max_bytes, total_max_bytes, keep, max_age_days) <= 0:
+        raise ValueError("诊断包容量、数量及期限必须为正数")
+    data = _bounded_archive(
+        archive_path.stem, payload, [*entries, *image_entries],
+        min(archive_max_bytes, total_max_bytes),
     )
-
-    with NamedTemporaryFile(dir=output_dir, delete=False) as tmp:
-        staging = Path(tmp.name)
-    try:
-        with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
-            for name, data in [*entries, *image_entries]:
-                archive.writestr(f"{archive_path.stem}/{name}", data)
-        staging.replace(archive_path)
-    finally:
-        staging.unlink(missing_ok=True)
-
-    _prune(output_dir, keep)
+    publish_archive(
+        archive_path, data, keep=keep, max_age_days=max_age_days,
+        total_max_bytes=total_max_bytes, archive_max_bytes=archive_max_bytes,
+        legacy_directory=root / "diagnostics", replace_latest=True,
+    )
     return archive_path
 
 
@@ -417,13 +460,13 @@ def _evidence_entries(
     """把证据包收进 ``frames/<证据目录名>/``。
 
     evidence.json 是定位的核心（分数、阈值、页面结论），必须随包走；
-    source/target 是来源区与目标区的裁剪，体积小，同样保留。
+    screen.png 是完整证据检查画面，source/target 是来源区与目标区的裁剪，同样保留。
     """
 
     if directory is None:
         return []
     entries: list[tuple[str, bytes]] = []
-    for child in ("evidence.json", "source.png", "target.png"):
+    for child in ("evidence.json", "screen.png", "source.png", "target.png"):
         path = directory / child
         if path.is_file():
             entries.append(
@@ -484,15 +527,12 @@ def _log_files(root: Path, route: str) -> list[Path]:
     if route:
         selected.extend(_with_rotations(logs / f"epic7_{route}.log", LOG_PARTS))
     selected.extend(_with_rotations(logs / "desktop_worker.log", LOG_PARTS))
-    selected.extend(_with_rotations(logs / PREFLIGHT_LOG_NAME, 2))
+    selected.extend(log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS))
     return selected
 
 
 def _with_rotations(path: Path, parts: int) -> list[Path]:
-    candidates = [path, *(
-        Path(f"{path}.{index}") for index in range(1, parts)
-    )]
-    return [candidate for candidate in candidates if candidate.is_file()]
+    return log_parts(path, backups=parts - 1)
 
 
 def _environment(
@@ -539,8 +579,7 @@ def _account_names(worker_account: str = "") -> tuple[str, ...]:
 
 
 def _redact(text: str, home: Path, account: Sequence[str]) -> str:
-    redacted = text.replace(str(home), "%USERPROFILE%")
-    redacted = redacted.replace(home.as_posix(), "%USERPROFILE%")
+    redacted = _redact_home(text, home)
     for name in account:
         redacted = redacted.replace(name, "账号A")
     return redacted
@@ -554,6 +593,48 @@ def _redact_json(value, home: Path, account: Sequence[str]):
     if isinstance(value, dict):
         return {key: _redact_json(item, home, account) for key, item in value.items()}
     return value
+
+
+def _additional_incidents(first: Path | None, home: Path) -> tuple[list[dict], list[tuple[str, bytes]]]:
+    if first is None or not first.is_file():
+        return [], []
+    summaries: list[dict] = []
+    entries: list[tuple[str, bytes]] = []
+    for index, path in enumerate(additional_incident_paths(first), 2):
+        folder = f"incidents/{index:02d}"
+        try:
+            with ZipFile(path) as window:
+                incident = json.loads(window.read("incident.json"))
+                account = _account_names(incident.pop("worker_account", ""))
+                metadata = _redact_json(incident, home, account)
+                # Internal paths are generated by FailureHistory. Keep each
+                # route's image references relative to its incident directory.
+                members = []
+                files = []
+                for name in window.namelist():
+                    if not name.startswith(("frames/", "operations/", "evidence/", "logs/", "samples/")):
+                        continue
+                    data = window.read(name)
+                    if name.startswith("logs/"):
+                        data = _encode(_redact(data.decode("utf-8", errors="replace"), home, account))
+                    elif name.endswith(".json"):
+                        data = _encode(json.dumps(_redact_json(json.loads(data), home, account),
+                                                  ensure_ascii=False, indent=2))
+                    members.append((f"{folder}/{name}", data))
+                    files.append(name)
+                metadata["files"] = files
+                members.append((f"{folder}/incident.json", _encode(
+                    json.dumps(metadata, ensure_ascii=False, indent=2)
+                )))
+                summaries.append({
+                    "route": metadata["route"], "error": metadata["error"],
+                    "captured_at": metadata.get("captured_at"),
+                    "path": f"{folder}/incident.json", "status": "captured",
+                })
+                entries.extend(members)
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
+            summaries.append({"status": "unreadable", "error_type": type(error).__name__})
+    return summaries, entries
 
 
 def _over_limit(
@@ -589,12 +670,96 @@ def _mtime(path: Path) -> int:
         return 0
 
 
-def _prune(output_dir: Path, keep: int) -> None:
-    if keep < 1:
-        return
-    archives = sorted(output_dir.glob("E7-*.zip"), key=_mtime)
-    for path in archives[:-keep]:
+class _ArchiveLimitExceeded(OSError):
+    pass
+
+
+class _LimitedBuffer(BytesIO):
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.limit = limit
+
+    def write(self, data) -> int:
+        if self.tell() + len(data) > self.limit:
+            raise _ArchiveLimitExceeded("诊断ZIP超过单包容量")
+        return super().write(data)
+
+
+def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]],
+                     limit: int) -> bytes:
+    """Use actual ZIP bytes, including central-directory overhead."""
+    remaining = dict(entries)
+    omitted: list[str] = []
+    # Drop rotated logs first, then older operation/history images, then other
+    # optional entries. Keep the explicit failure screen until last.
+    def priority(name: str) -> tuple[int, str]:
+        if (name.startswith("logs/") or "/logs/" in name) and name.endswith(".1"):
+            return (0, name)
+        if name.startswith("samples/") or "/samples/" in name:
+            return (0, name)
+        if name.startswith("operations/") or "/operations/" in name:
+            return (1, name)
+        if name.endswith("/screen.png"):
+            return (6, name)
+        if name in payload["frames"] or "/frames/" in name:
+            return (5 if payload["frames"] and name == payload["frames"][-1] else 2, name)
+        if name.startswith("logs/") or "/logs/" in name:
+            return (3, name)
+        if name.endswith(("/source.png", "/target.png")):
+            return (4, name)
+        return (5, name)
+
+    optional = sorted(
+        (name for name in remaining if name not in {
+            "README.txt", "investigate.md", "config/run.json", "config/environment.txt"
+        } and not name.endswith(("/evidence.json", "/incident.json"))),
+        key=priority,
+    )
+    while True:
+        manifest = dict(payload)
+        manifest["frames"] = [name for name in payload["frames"] if name in remaining]
+        manifest["logs"] = [name for name in payload["logs"] if name in remaining]
+        manifest["environment_evidence"] = {
+            name: "omitted_capacity" if name in omitted else state
+            for name, state in payload.get("environment_evidence", {}).items()
+        }
+        manifest["operations"] = [
+            {**item, "image": None, "image_status": "omitted_capacity"}
+            if item.get("image") in omitted else item
+            for item in payload["operations"]
+        ]
+        manifest["omitted_entries"] = [
+            {"path": name, "reason": "archive_capacity"} for name in omitted
+        ]
         try:
-            path.unlink()
-        except OSError:
-            pass
+            with _LimitedBuffer(limit) as buffer:
+                with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                    archive.writestr(f"{prefix}/report.json", _encode(
+                        json.dumps(manifest, ensure_ascii=False, indent=2)
+                    ))
+                    for name, data in remaining.items():
+                        if name.startswith("incidents/") and name.endswith("/incident.json"):
+                            secondary = json.loads(data)
+                            folder = name.removesuffix("/incident.json")
+                            missing = [item for item in secondary["files"]
+                                       if f"{folder}/{item}" not in remaining]
+                            secondary["files"] = [item for item in secondary["files"]
+                                                  if item not in missing]
+                            secondary["omitted_files"] = missing
+                            secondary["operations"] = [
+                                {**item, "image": None, "image_status": "omitted_capacity"}
+                                if item.get("image") in missing else item
+                                for item in secondary.get("operations", [])
+                            ]
+                            data = _encode(json.dumps(secondary, ensure_ascii=False, indent=2))
+                        compression = ZIP_STORED if name.endswith((".png", ".jpg")) else ZIP_DEFLATED
+                        archive.writestr(f"{prefix}/{name}", data, compress_type=compression)
+                return buffer.getvalue()
+        except _ArchiveLimitExceeded:
+            if not optional:
+                raise
+            name = optional.pop(0)
+            del remaining[name]
+            omitted.append(name)
+
+

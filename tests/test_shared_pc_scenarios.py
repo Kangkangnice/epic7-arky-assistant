@@ -152,8 +152,8 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         )
 
     assert len(clicks) == len(regions)
-    assert sum("执行点击 动作=claim-all " in line for line in logs) == 1
-    assert sum("执行点击 动作=close-reward-popup " in line for line in logs) == 1
+    assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
+    assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
     assert reads
     assert not [path for path in reads if "pc" in path.parts]
 
@@ -223,7 +223,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
         assert left <= point[0] <= right and top <= point[1] <= bottom, (
             f"第 {stage} 格点击落点不对 {point}：{logs[-8:]}"
         )
-        match = re.search(r"执行点击 动作=(\S+)", logs[-1])
+        match = re.search(r"发起点击 动作=(\S+)", logs[-1])
         assert match is not None, logs[-1]
         actions.append(match.group(1))
         clicks.append(point)
@@ -264,8 +264,8 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     ]
     assert len(switch_clicks) == 3
     assert len(set(switch_clicks)) == 3, f"三次切换落在同一个点上：{switch_clicks}"
-    assert sum("执行点击 动作=claim-all " in line for line in logs) == 1
-    assert sum("执行点击 动作=close-reward-popup " in line for line in logs) == 1
+    assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
+    assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
     assert result.completed_cycles == 1
     assert result.note == "成就领取决策 1 次"
     assert result.closeout_warning is None
@@ -367,7 +367,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     for key, value in expected.items():
         assert reported[key] == value
     assert [item[0] for item in clicks][:3] == [0, 1, 2]
-    assert not any("执行点击 动作=start" in line for line in logs)
+    assert not any("发起点击 动作=start" in line for line in logs)
     (tmp_path / "countdown.log").write_text("\n".join(logs), encoding="utf-8")
     assert any("收尾=已回到首页" in line for line in logs), (tmp_path / "countdown.log")
     stored = countdown.load_countdown()
@@ -454,7 +454,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
         assert left <= point[0] <= right and top <= point[1] <= bottom, (
             f"第 {stage} 格点击落点不对 {point}：{logs[-8:]}"
         )
-        match = re.search(r"执行点击 动作=(\S+)", logs[-1])
+        match = re.search(r"发起点击 动作=(\S+)", logs[-1])
         assert match is not None, logs[-1]
         actions.append(match.group(1))
         clicks.append(point)
@@ -498,7 +498,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     assert result.note == "成就领取决策 1 次"
     assert result.closeout_warning is None
     assert any("收尾=已回到首页" in line for line in logs)
-    assert sum("执行点击 动作=claim-all " in line for line in logs) == 1
-    assert sum("执行点击 动作=close-reward-popup " in line for line in logs) == 1
+    assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
+    assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
     assert reads
     assert not [path for path in reads if "pc" in path.parts]

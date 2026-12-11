@@ -682,8 +682,7 @@ def locate_bottom_green_button(screen: np.ndarray) -> tuple[int, int]:
     point = locate_green_button(screen)
     if point is None:
         raise RuntimeError(
-            "底部绿按钮没找到（按颜色定位）；可能是这页根本不是商品详情/订单确认，"
-            "也可能是按钮已被点过、处在禁用暗绿态"
+            "底部绿色按钮未通过颜色定位判据"
         )
     return point
 
@@ -1156,7 +1155,7 @@ class CommunityStateMachine:
             self.state = CommunityState.BLOCKED
             raise RuntimeError(
                 f"社区网页这次运行里已经拉了 {self._network_refreshes - 1} 次活，"
-                "每次还是「网络连接异常」；H5 起不来了（网络断了 / 活动页维护中），"
+                "仍识别到「网络连接异常」提示，"
                 "停止并留诊断"
             )
         self.state = CommunityState.REFRESHING
@@ -1902,8 +1901,8 @@ class CommunityStateMachine:
                 if counted:
                     if self.feed_icon_reswipes >= FEED_ICON_RESWIPE_LIMIT:
                         raise CommunityDataMissing(
-                            f"往回滚了 {self.feed_icon_reswipes} 次，信息流顶部还是看不见"
-                            "「兑换」图标，没法经兑换中心回我的任务（入口可能搬家了）"
+                            f"往回滚了 {self.feed_icon_reswipes} 次，信息流仍未识别到"
+                            "「兑换」图标，未能经兑换中心返回我的任务"
                         )
                     self.feed_icon_reswipes += 1
                     note = f"（第 {self.feed_icon_reswipes}/{FEED_ICON_RESWIPE_LIMIT} 次）"
@@ -1915,9 +1914,8 @@ class CommunityStateMachine:
                     ):
                         raise CommunityDataMissing(
                             f"往回滚了 {self.feed_icon_reswipes} 次，画面上又连着 "
-                            f"{self._pending_swipe_streak} 次纹丝不动（已经滚到顶了），"
-                            "信息流顶部还是看不见「兑换」图标，没法经兑换中心回我的任务"
-                            "（入口可能搬家了）"
+                            f"{self._pending_swipe_streak} 次未检测到列表结构变化，"
+                            "信息流仍未识别到「兑换」图标，未能经兑换中心返回我的任务"
                         )
                     note = (
                         f"（第 {self.feed_icon_reswipes} 次滑出去之后画面还没落定，"

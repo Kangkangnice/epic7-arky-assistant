@@ -25,7 +25,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
     ResourceExhausted,
@@ -2593,7 +2593,8 @@ class ArenaRunner(TransactionalRunnerBase):
             "模式=竞技场 收尾=关闭快速次数购买弹窗 动作=dismiss-quick-count "
             f"坐标={cancel.center} 目标页面=队伍选择（不购买）"
         )
-        self.runtime.click(cancel.center, "dismiss-quick-count")
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(cancel.center, "dismiss-quick-count")
         for _ in range(10):
             self.sleep(self.poll_seconds)
             try:
@@ -2603,10 +2604,10 @@ class ArenaRunner(TransactionalRunnerBase):
             except Exception:  # noqa: BLE001
                 return False
             if self._quick_count_cancel(screen) is None:
-                self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗已关闭")
+                self.runtime.log("模式=竞技场 收尾=快速次数购买弹窗未再识别到")
                 return True
         self.runtime.log(
-            "模式=竞技场 收尾=快速次数购买弹窗未关闭 处理=照旧收尾（终点可能仍在浮层里）"
+            "模式=竞技场 收尾=快速次数购买弹窗关闭未确认"
         )
         return False
 
@@ -2629,7 +2630,8 @@ class ArenaRunner(TransactionalRunnerBase):
             f"模式=竞技场 收尾=关闭购买弹窗 动作=dismiss-purchase "
             f"坐标={cancel.center} 目标页面=对手列表"
         )
-        self.runtime.click(cancel.center, "dismiss-purchase")
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(cancel.center, "dismiss-purchase")
         # 等画面真的离开弹窗（最多 5 秒）：关掉了才算终点已下移。
         # 关不掉也不硬来 —— 返回 False，让上层照旧收尾并把这个事实记进日志。
         for _ in range(10):
@@ -2647,10 +2649,10 @@ class ArenaRunner(TransactionalRunnerBase):
                 else self._purchase_popup_cancel(screen) is not None
             )
             if not still_visible:
-                self.runtime.log("模式=竞技场 收尾=购买弹窗已关闭 状态=人已退回对手列表")
+                self.runtime.log("模式=竞技场 收尾=购买弹窗未再识别到")
                 return True
         self.runtime.log(
-            "模式=竞技场 收尾=购买弹窗未关闭 处理=照旧收尾（终点可能仍在浮层里）"
+            "模式=竞技场 收尾=购买弹窗关闭未确认"
         )
         return False
 
@@ -2833,11 +2835,11 @@ class ArenaRunner(TransactionalRunnerBase):
         )
 
     def _stop_quick_wait_unexpected(self, screen: np.ndarray) -> None:
-        """等待页消失却落回已知页面：这一下没生效或被取消，按转场失败安全停止。"""
+        """等待页消失却落回已知页面：未确认预期结算，按转场失败安全停止。"""
         diagnostic = self._save_failure_diagnostic(
             "quick_wait_ended_known",
             screen,
-            conclusion="快速战斗等待页消失后落回已知页面（点击可能未生效或被取消）",
+            conclusion="快速战斗等待页消失后落回已知页面",
         )
         self.runtime.log(
             f"模式=竞技场 页面=快速战斗等待中 停止=等待页消失（落回已知页面） "
@@ -3032,7 +3034,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 都由这一份授权覆盖；切换控件走下面的 `_execute_transition`。
                 self._note_battle_window(True)
                 try:
-                    self.runtime.click(action.point, action.name)
+                    with operation_basis(self.runtime, screen):
+                        self.runtime.click(action.point, action.name)
                     self._run_committed_battle(
                         cycle=self.machine.completed_cycles + 1,
                     )
@@ -3044,7 +3047,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             if action.name == "refresh-opponents":
-                self.runtime.click(action.point, action.name)
+                with operation_basis(self.runtime, screen):
+                    self.runtime.click(action.point, action.name)
                 try:
                     safe = self._wait_until_safe_list(action)
                 except ResourceExhausted as error:
@@ -3082,7 +3086,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             if action.name == "claim-weekly-reward":
-                self.runtime.click(action.point, action.name)
+                with operation_basis(self.runtime, screen):
+                    self.runtime.click(action.point, action.name)
                 if not self._wait_until_weekly_reward_claimed(action):
                     failure_screen = self.runtime.capture()
                     diagnostic = self._save_failure_diagnostic(
@@ -3106,7 +3111,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             self._current_action = action
-            self._execute_transition(action)
+            with operation_basis(self.runtime, screen):
+                self._execute_transition(action)
             if (
                 action.name == "start-quick-battle"
                 and self.machine.state is ArenaState.RESULT
@@ -3331,10 +3337,11 @@ class ArenaRunner(TransactionalRunnerBase):
                     f"金币刷新={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
-                self.runtime.click(
-                    refresh_confirm.center,
-                    "confirm-free-refresh",
-                )
+                with operation_basis(self.runtime, screen):
+                    self.runtime.click(
+                        refresh_confirm.center,
+                        "confirm-free-refresh",
+                    )
                 settled.reset()
                 await_change = True
                 self.sleep(self._SETTLE_SECONDS)
@@ -3406,7 +3413,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 f"{max_refresh_attempts or '不限'} 坐标={action.point}"
             )
             batch_started = self.now()
-            self.runtime.click(action.point, action.name)
+            with operation_basis(self.runtime, screen):
+                self.runtime.click(action.point, action.name)
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)

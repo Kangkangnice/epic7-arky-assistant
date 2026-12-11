@@ -23,6 +23,28 @@ class RuntimeLoggingTests(unittest.TestCase):
 
             self.assertIn("state=team action=battle-start", log_path.read_text(encoding="utf-8"))
             self.assertTrue(any("state=team action=battle-start" in message for message in messages))
+            self.assertRegex(messages[0], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ")
+
+    def test_log_file_error_is_reported_once_and_recovers(self):
+        with TemporaryDirectory() as directory:
+            blocked = Path(directory) / "blocked"
+            blocked.write_text("not a directory", encoding="utf-8")
+            messages = []
+            clicks = []
+            runtime = Runtime(
+                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                clicks.append,
+                log_path=blocked / "run.log",
+                emit=messages.append,
+            )
+            runtime.click((1, 2), "first")
+            runtime.click((1, 2), "second")
+            self.assertEqual([(1, 2), (1, 2)], clicks)
+            self.assertEqual(1, sum("运行日志写入失败" in line for line in messages))
+            blocked.unlink()
+            runtime.log("third")
+            self.assertTrue((blocked / "run.log").is_file())
+            self.assertEqual(1, sum("运行日志写入恢复" in line for line in messages))
 
     def test_rotates_logs_at_the_configured_size(self):
         with TemporaryDirectory() as directory:

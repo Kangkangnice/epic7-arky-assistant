@@ -109,8 +109,8 @@ class PortraitCanvasSettleTests(unittest.TestCase):
             "画幅跟上之后应当返回 1080x1920",
         )
         self.assertTrue(
-            any("画幅还没跟上" in line for line in self.emitted),
-            f"应当记一笔「画幅还没跟上、等」：{self.emitted}",
+            any("画幅不符" in line for line in self.emitted),
+            f"应当记一笔「画幅不符、等」：{self.emitted}",
         )
 
     def test_survives_several_stale_frames(self):

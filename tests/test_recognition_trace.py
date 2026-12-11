@@ -54,3 +54,19 @@ def test_trace_associates_reused_capture_without_pinning_frames():
         del first
         gc.collect()
         assert weak() is None
+
+
+def test_non_template_observation_preserves_real_details_without_fabricated_score():
+    from auto_game_unified.core.recognition_trace import record_observation
+
+    frame = object()
+    with recognition_scope():
+        note_frame(frame)
+        record_observation("shop_quota", "ocr_and_glyph", "conflict", frame=frame,
+                           region=(1, 2, 3, 4), details={"ocr": (1, 1), "glyph": (0, 1)})
+        event = recognition_snapshot()[0]
+        assert event["frame"] == 1
+        assert event["score"] is None
+        assert event["threshold"] is None
+        assert event["result"] == "conflict"
+        assert event["details"] == {"ocr": (1, 1), "glyph": (0, 1)}

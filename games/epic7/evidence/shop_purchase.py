@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import best_match
+from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.community_numbers import load_digit_glyphs, read_digits, read_pair
 from auto_game_unified.games.epic7.shared_text import _read_region
 
@@ -27,11 +28,22 @@ def _patch(screen: np.ndarray, box: Box) -> np.ndarray:
 def read_shop_text(screen: np.ndarray, box: Box) -> str | None:
     patch = _patch(screen, box)
     if not patch.size:
+        record_observation("shop_text", "ocr", "invalid_region", frame=screen,
+                           details={}, region=box, threshold=0.62)
         return None
     try:
         lines = _read_region(patch.tobytes(), patch.shape)
-    except (RuntimeError, ValueError, OSError, cv2.error):
+    except (RuntimeError, ValueError, OSError, cv2.error) as error:
+        record_observation("shop_text", "ocr", "unavailable", frame=screen,
+                           details={"error_type": type(error).__name__}, region=box, threshold=0.62)
         return None
+    accepted = len(lines) == 1 and lines[0][1] >= 0.62
+    record_observation("shop_text", "ocr", "accepted" if accepted else "not_accepted",
+                       frame=screen, region=box, threshold=0.62,
+                       details={"line_count": len(lines), "lines": [
+                           {"text": text, "confidence": float(score)}
+                           for text, score, _ in lines
+                       ]})
     if len(lines) != 1:
         return None
     value, score, _ = lines[0]
@@ -66,7 +78,11 @@ def _quota(screen: np.ndarray, box: Box) -> tuple[int, int] | None:
     text = (int(match[1]), int(match[2])) if match is not None else None
     measured = read_pair(screen, box, _digit_glyphs(), light_on_dark=True)
     visual = measured.value if isinstance(measured.value, tuple) else None
-    if text is not None and visual is not None and text != visual:
+    conflict = text is not None and visual is not None and text != visual
+    record_observation("shop_quota", "ocr_and_glyph", "conflict" if conflict else
+                       ("accepted" if text or visual else "unavailable"),
+                       frame=screen, region=box, details={"ocr": text, "glyph": visual})
+    if conflict:
         return None
     return text or visual
 
@@ -140,16 +156,25 @@ def read_shop_row(screen: np.ndarray, y: int, layout: ShopRowLayout) -> ShopRow 
 
     quota = _quota(screen, at_row(layout.quota))
     if quota is None:
+        record_observation("shop_row", "combined", "quota_unavailable", frame=screen,
+                           details={"row_y": y})
         return None
     remaining, limit = quota
     if remaining > limit or limit <= 0:
+        record_observation("shop_row", "combined", "quota_invalid", frame=screen,
+                           details={"row_y": y, "quota": quota})
         return None
     name = read_shop_text(screen, at_row(layout.name))
     price = _price(screen, at_row(layout.price))
     x, dy = layout.currency
     # Centrally crop the icon so the colored button background cannot supply the match.
     currency = _patch(screen, (x - 14, y + dy - 14, 28, 28))
-    if not name or price is None or not currency.size or currency.std() < 20:
+    # Preserve the original short-circuit evaluation and measurement.
+    currency_std = float(currency.std()) if name and price is not None and currency.size else None
+    if not name or price is None or not currency.size or (currency_std is not None and currency_std < 20):
+        record_observation("shop_row", "combined", "quote_unconfirmed", frame=screen,
+                           details={"row_y": y, "name": name, "price": price,
+                                    "quota": quota, "currency_std": currency_std})
         return None
     neighbors = []
     for anchor in (at_row(layout.name), (x - 14, y + dy - 14, 28, 28)):
@@ -163,6 +188,10 @@ def read_shop_row(screen: np.ndarray, y: int, layout: ShopRowLayout) -> ShopRow 
                 and _correlation(neighbor, selected) < 0.85
             ):
                 neighbors.append((box, neighbor.copy()))
+    record_observation("shop_row", "combined", "accepted" if neighbors else "neighbor_unconfirmed",
+                       frame=screen, details={"row_y": y, "name": name, "price": price,
+                                              "quota": quota, "currency_std": currency_std,
+                                              "neighbor_count": len(neighbors)})
     if not neighbors:
         return None
     return ShopRow(name, price, currency.copy(), (remaining, limit), y, tuple(neighbors))

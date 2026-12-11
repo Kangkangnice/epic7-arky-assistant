@@ -345,7 +345,9 @@ def test_report_prunes_older_archives(tmp_path):
     for index in range(3):
         old = reports / f"E7-2026010{index}-0000-AAAA.zip"
         old.write_bytes(b"old")
-        os.utime(old, (1_700_000_000 + index, 1_700_000_000 + index))
+        from time import time
+        stamp = time() - 100 + index
+        os.utime(old, (stamp, stamp))
 
     output = export_failure_report(
         root=root,
@@ -453,3 +455,43 @@ def test_operation_window_marks_fallback_and_deduplicates(tmp_path):
         assert all(item["frame_relation"] == "last_capture_only" for item in operations)
         assert operations[0]["image"] == operations[1]["image"]
         assert len([name for name in window.namelist() if name.startswith("operations/")]) == 1
+
+
+def test_report_capacity_uses_actual_zip_bytes_and_marks_omissions(tmp_path):
+    root, home = _root(tmp_path)
+    frame = root / "runtime_diagnostics" / "epic7_story" / "20261123_120000_123456_failure.png"
+    _write_png(frame, size=420, noisy=True)
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, max_bytes=10**9,
+        archive_max_bytes=100_000,
+    )
+    report = json.loads(_read(output, "report.json"))
+    assert output.stat().st_size <= 100_000
+    assert report["omitted_entries"]
+    assert report["frames"] == []
+    assert any(item["reason"] == "archive_capacity" for item in report["omitted_entries"])
+    assert any(name.endswith("/screen.png") for name in _names(output))
+
+
+def test_report_prunes_by_age_and_total_bytes_before_publish(tmp_path):
+    from time import time
+
+    root, home = _root(tmp_path)
+    reports = root / "reports"
+    reports.mkdir()
+    expired = reports / "E7-expired.zip"
+    expired.write_bytes(b"x")
+    stamp = time() - 31 * 86400
+    os.utime(expired, (stamp, stamp))
+    large = reports / "E7-large.zip"
+    large.write_bytes(b"x" * 90_000)
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, total_max_bytes=100_000,
+    )
+    assert not expired.exists()
+    assert not large.exists()
+    assert output.exists()
+    assert sum(path.stat().st_size for path in reports.glob("E7-*.zip")) <= 100_000
+    assert not list(reports.glob("*.report.tmp"))

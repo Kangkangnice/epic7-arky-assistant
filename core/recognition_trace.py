@@ -3,7 +3,7 @@ from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
-from typing import Iterator, Protocol, TypedDict
+from typing import Iterator, NotRequired, Protocol, TypedDict
 from weakref import ReferenceType, ref
 
 MAX_EVENTS = 4096
@@ -22,13 +22,14 @@ class MatchMeasurement(Protocol):
 class RecognitionEvent(TypedDict):
     name: str
     method: str
-    threshold: float
+    threshold: float | None
     score: float | None
     scale: float | None
     center: tuple[int, int] | None
     region: tuple[int, int, int, int] | None
     result: str
     frame: int | None
+    details: NotRequired[dict[str, object]]
 
 
 class RecognitionTrace:
@@ -79,6 +80,20 @@ def record_match(name: str, method: str, threshold: float,
         "center": match.center if match is not None else None, "region": region,
         "result": "unavailable" if score is None else ("hit" if score >= threshold else "below_threshold"),
         "frame": frame_id(frame),
+    })
+
+
+def record_observation(name: str, method: str, result: str, *,
+                       frame: object, details: dict[str, object],
+                       region: tuple[int, int, int, int] | None = None,
+                       threshold: float | None = None) -> None:
+    trace = _TRACE.get()
+    if trace is None:
+        return
+    trace.events.append({
+        "name": name, "method": method, "threshold": threshold,
+        "score": None, "scale": None, "center": None, "region": region,
+        "result": result, "frame": frame_id(frame), "details": details,
     })
 
 

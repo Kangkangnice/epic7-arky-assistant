@@ -27,15 +27,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import platform
 import sys
 from tempfile import NamedTemporaryFile
+from threading import RLock
+from time import time
 from typing import Mapping, Sequence
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
@@ -44,10 +47,13 @@ from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
-#: 保留最近几份诊断包。十份覆盖一段时间的反馈，又不至于让目录无限增长。
-DEFAULT_KEEP = 10
-#: 超过这个体积目标时，将整屏图转为 JPEG。
+DEFAULT_KEEP = 20
+DEFAULT_MAX_AGE_DAYS = 30
+DEFAULT_ARCHIVE_BYTES = 50_000_000
+DEFAULT_TOTAL_BYTES = 1_000_000_000
+# Legacy historical frame conversion threshold, not the ZIP size limit.
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
+_REPORT_LOCK = RLock()
 #: 日志随包只取最新两份（本体与一份轮转）。
 LOG_PARTS = 2
 
@@ -134,6 +140,9 @@ def export_failure_report(
     cycles: Mapping[str, int] | None = None,
     keep: int = DEFAULT_KEEP,
     max_bytes: int = DEFAULT_MAX_BYTES,
+    archive_max_bytes: int = DEFAULT_ARCHIVE_BYTES,
+    total_max_bytes: int = DEFAULT_TOTAL_BYTES,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
     user_home: Path | None = None,
     incident_path: Path | None = None,
 ) -> Path:
@@ -287,21 +296,23 @@ def export_failure_report(
         payload["frames"] = [name for name, _ in image_entries]
 
     entries.extend(operation_entries)
-    entries.insert(
-        1, ("report.json", _encode(json.dumps(payload, ensure_ascii=False, indent=2)))
+    if min(archive_max_bytes, total_max_bytes, keep, max_age_days) <= 0:
+        raise ValueError("诊断包容量、数量及期限必须为正数")
+    data = _bounded_archive(
+        archive_path.stem, payload, [*entries, *image_entries],
+        min(archive_max_bytes, total_max_bytes),
     )
-
-    with NamedTemporaryFile(dir=output_dir, delete=False) as tmp:
-        staging = Path(tmp.name)
-    try:
-        with ZipFile(staging, "w", compression=ZIP_DEFLATED) as archive:
-            for name, data in [*entries, *image_entries]:
-                archive.writestr(f"{archive_path.stem}/{name}", data)
-        staging.replace(archive_path)
-    finally:
-        staging.unlink(missing_ok=True)
-
-    _prune(output_dir, keep)
+    with _REPORT_LOCK:
+        # Reserve the final ZIP's actual bytes before opening a disk staging file.
+        _prune(output_dir, keep, max_age_days=max_age_days,
+               total_max_bytes=total_max_bytes, reserve_bytes=len(data))
+        with NamedTemporaryFile(dir=output_dir, suffix=".report.tmp", delete=False) as tmp:
+            staging = Path(tmp.name)
+        try:
+            staging.write_bytes(data)
+            staging.replace(archive_path)
+        finally:
+            staging.unlink(missing_ok=True)
     return archive_path
 
 
@@ -597,12 +608,95 @@ def _mtime(path: Path) -> int:
         return 0
 
 
-def _prune(output_dir: Path, keep: int) -> None:
-    if keep < 1:
-        return
-    archives = sorted(output_dir.glob("E7-*.zip"), key=_mtime)
-    for path in archives[:-keep]:
+class _ArchiveLimitExceeded(OSError):
+    pass
+
+
+class _LimitedBuffer(BytesIO):
+    def __init__(self, limit: int) -> None:
+        super().__init__()
+        self.limit = limit
+
+    def write(self, data) -> int:
+        if self.tell() + len(data) > self.limit:
+            raise _ArchiveLimitExceeded("诊断ZIP超过单包容量")
+        return super().write(data)
+
+
+def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]],
+                     limit: int) -> bytes:
+    """Use actual ZIP bytes, including central-directory overhead."""
+    remaining = dict(entries)
+    omitted: list[str] = []
+    # Drop rotated logs first, then older operation/history images, then other
+    # optional entries. Keep the explicit failure screen until last.
+    def priority(name: str) -> tuple[int, str]:
+        if name.startswith("logs/") and name.endswith(".1"):
+            return (0, name)
+        if name.startswith("operations/"):
+            return (1, name)
+        if name in payload["frames"]:
+            return (2, name)
+        if name.startswith("logs/"):
+            return (3, name)
+        if name.endswith(("/source.png", "/target.png")):
+            return (4, name)
+        if name.endswith("/screen.png"):
+            return (6, name)
+        return (5, name)
+
+    optional = sorted(
+        (name for name in remaining if name not in {
+            "README.txt", "investigate.md", "config/run.json", "config/environment.txt"
+        } and not name.endswith("/evidence.json")),
+        key=priority,
+    )
+    while True:
+        manifest = dict(payload)
+        manifest["frames"] = [name for name in payload["frames"] if name in remaining]
+        manifest["logs"] = [name for name in payload["logs"] if name in remaining]
+        manifest["operations"] = [
+            {**item, "image": None, "image_status": "omitted_capacity"}
+            if item.get("image") in omitted else item
+            for item in payload["operations"]
+        ]
+        manifest["omitted_entries"] = [
+            {"path": name, "reason": "archive_capacity"} for name in omitted
+        ]
         try:
+            with _LimitedBuffer(limit) as buffer:
+                with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                    archive.writestr(f"{prefix}/report.json", _encode(
+                        json.dumps(manifest, ensure_ascii=False, indent=2)
+                    ))
+                    for name, data in remaining.items():
+                        compression = ZIP_STORED if name.endswith((".png", ".jpg")) else ZIP_DEFLATED
+                        archive.writestr(f"{prefix}/{name}", data, compress_type=compression)
+                return buffer.getvalue()
+        except _ArchiveLimitExceeded:
+            if not optional:
+                raise
+            name = optional.pop(0)
+            del remaining[name]
+            omitted.append(name)
+
+
+def _prune(output_dir: Path, keep: int, *, max_age_days: int,
+           total_max_bytes: int, reserve_bytes: int = 0) -> None:
+    cutoff = time() - max_age_days * 86400
+    archives = sorted(output_dir.glob("E7-*.zip"), key=lambda path: (_mtime(path), path.name))
+    retained = []
+    for path in archives:
+        stat = path.stat()
+        if stat.st_mtime < cutoff:
             path.unlink()
-        except OSError:
-            pass
+        else:
+            retained.append((path, stat.st_size))
+    total = sum(size for _, size in retained)
+    reserved_count = 1 if reserve_bytes else 0
+    while len(retained) + reserved_count > keep or total + reserve_bytes > total_max_bytes:
+        if not retained:
+            raise _ArchiveLimitExceeded("诊断目录容量不足")
+        path, size = retained.pop(0)
+        path.unlink()
+        total -= size

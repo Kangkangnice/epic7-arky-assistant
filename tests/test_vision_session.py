@@ -565,3 +565,25 @@ def test_native_group_trace_identifies_actual_variant_measurements():
     assert actual[1]["score"] >= atom.threshold
     assert actual[1]["frame"] == 1
     assert actual[1]["center"] == (31, 19)
+
+
+def test_competing_scan_trace_preserves_candidate_scores_and_rejection(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    rng = np.random.default_rng(42)
+    a = rng.integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (40, 40, 3), dtype=np.uint8)
+    screen[10:18, 10:18] = a
+    with recognition_scope():
+        peaks = matcher.scan_competing_templates(screen, (a, b), 0.95, suppression_radius=(8, 8))
+        with pytest.raises(matcher.InvalidVisualMeasurement):
+            matcher.scan_competing_templates(screen, (a, b[:0]), 0.95, suppression_radius=(8, 8))
+        events = recognition_snapshot()
+    assert events[0]["details"]["count"] == len(peaks)
+    assert events[0]["details"]["candidates"] == [
+        {"origin": origin, "scores": scores} for origin, scores in peaks[:32]
+    ]
+    assert events[1]["result"] == "rejected"
+    assert events[1]["details"]["rejection"] == "invalid_search_area"
+    assert events[1]["score"] is None

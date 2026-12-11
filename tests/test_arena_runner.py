@@ -48,13 +48,8 @@ def fixture(name: str) -> np.ndarray:
 
 class ArenaRunnerTests(unittest.TestCase):
     def test_transition_failure_log_reports_machine_wait_scores(self):
-        """等待页认不出时，失败行要写出真实三项得分（状态机缓存），不是默认值。
-
-        12-10 07:45:44 的日志印的是 0.000/255/0.000 —— Runner 自己从没缓存过这份
-        得分，读到的只是默认值；复盘时据此判断「边框没到 / 火焰没到」会完全跑偏。
-        """
+        """失败行区分未测和最近一次状态机测得的三项分数。"""
         machine = _npc_machine()
-        machine._quick_wait_last_scores = (0.612, 18.0, 0.41)
         lines: list[str] = []
         runner = ArenaRunner(
             machine,
@@ -69,8 +64,13 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         runner._log_transition_failed(action, 1, "diag")
+        self.assertIn("等待页=未取得测量", lines[-1])
+        self.assertNotIn("邻域255", lines[-1])
 
-        line = next(line for line in lines if "模式=竞技场 状态=转场失败" in line)
+        machine._quick_wait_last_scores = (0.612, 18.0, 0.41)
+        runner._log_transition_failed(action, 1, "diag")
+        line = lines[-1]
+        self.assertIn("等待页最近测量=", line)
         self.assertIn("上边框0.612", line)
         self.assertIn("邻域18", line)
         self.assertIn("火焰0.410", line)

@@ -38,7 +38,8 @@ def test_round_trip_keeps_every_field(tmp_path: Path) -> None:
         cycles={"arena": 3},
         backend="pc",
         last_run=session.LastRun(
-            at="2026-10-22 19:40", summary="竞技场 ✓ / 圣域 ✓", exit_code=0
+            at="2026-10-22 19:40", summary="竞技场 ✓ / 圣域 ✓", exit_code=0,
+            report_name="E7-20261022-1940-ABCD.zip",
         ),
         params={"arena": {"only_npc": True}},
     )
@@ -82,6 +83,13 @@ def test_old_last_run_without_details_still_loads(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded.last_run is not None
     assert loaded.last_run.details == ""
+
+
+def test_run_report_filename_cannot_point_to_another_directory() -> None:
+    assert session.run_report_name("E7-latest-20261022-1940-ABCD.zip")
+    assert session.run_report_name("../E7-20261022-1940-ABCD.zip") is None
+    assert session.run_report_name(r"C:\logs\E7-20261022-1940-ABCD.zip") is None
+    assert session.run_report_name("epic7-arena-diagnostics.zip") is None
 
 
 def test_unknown_route_dropped_and_duplicates_collapsed(tmp_path: Path) -> None:

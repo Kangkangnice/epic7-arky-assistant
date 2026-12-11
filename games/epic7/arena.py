@@ -797,7 +797,7 @@ class ArenaStateMachine:
             }
         self._selected_opponent: int | None = None
         # 最近一帧等待页判据得分（上边框覆盖率, 亮线邻域亮度, 火焰占比），供失败归因。
-        self._quick_wait_last_scores: tuple[float, float, float] = (0.0, 255.0, 0.0)
+        self._quick_wait_last_scores: tuple[float, float, float] | None = None
         # 本页三行积分的读数缓存（OCR 一次约 0.4 秒，不能每帧都跑）。
         # ``None`` = 还没读；``_points_attempts`` 记已试过几帧，避免「一直在读」。
         self._points: tuple[Optional[int], Optional[int], Optional[int]] | None = None
@@ -1399,8 +1399,7 @@ class ArenaStateMachine:
             # 快速战斗先进入只读等待页（过场），也可能直接进战斗或直接到结算页。
             # 四种落点都算这一下已经生效；其余画面（含无法识别的次数弹窗）
             # 一律不确认，只等待超时留证。
-            # 快速结算先判：等待页只亮 1~3 秒，错过窗口时屏幕就是这一页，
-            # 胜/负都要能落地（12-10 实跑：错过窗口后停在 Victory 页干等）。
+            # 先确认胜负结算：等待页可能在两次采样之间结束。
             if self.is_in_state(screen, ArenaState.QUICK_RESULT):
                 return ArenaState.QUICK_RESULT
             if self.is_in_state(screen, ArenaState.QUICK_WAIT):
@@ -2174,8 +2173,7 @@ class ArenaRunner(TransactionalRunnerBase):
     # frame where the next screen has not rendered yet.
     _SETTLE_SECONDS = 1.5
 
-    # 等待页探测打点间隔。PC 上快速战斗等待页只停数秒（12-10 那局整段窗口
-    # 没落盘到等待页，失败图已经是结算页），5 秒可能整段错过，1 秒太密；取 2 秒。
+    # 等待页可能只显示数秒；每两秒记录一次探测，避免每帧写日志。
     _QUICK_WAIT_PROBE_SECONDS = 2.0
 
     # 单批覆盖确认框、翻牌稳定及名单判定；另有整轮有界预算。
@@ -2431,9 +2429,7 @@ class ArenaRunner(TransactionalRunnerBase):
     ) -> None:
         """开战转场期间每 2 秒记一行等待页得分，并留存一张等待页现场帧。
 
-        等待页判据要同时满足上边框/邻域/火焰三项，失败日志只写得下最后一帧
-        （12-10 那帧已经是结算页），没有过程数据就分不清哪一项没到。首帧只存
-        一次，避免正常跑完也刷满诊断目录。
+        等待页判据包含上边框、邻域和火焰三项；首个探测点只留一帧作为现场证据。
         """
         if action.name != "start-quick-battle" or not source_left:
             return
@@ -2444,9 +2440,6 @@ class ArenaRunner(TransactionalRunnerBase):
         ):
             return
         self._quick_wait_probe_at = now
-        edge_cover, surround, fire_ratio = getattr(
-            self.machine, "_quick_wait_last_scores", (0.0, 255.0, 0.0)
-        )
         elapsed = 0.0
         if self._quick_wait_probe_started is not None:
             elapsed = now - self._quick_wait_probe_started
@@ -2457,28 +2450,24 @@ class ArenaRunner(TransactionalRunnerBase):
                 saved = f" 现场={self.runtime.save_diagnostic('quick_wait_probe', screen)}"
         self.runtime.log(
             f"模式=竞技场 等待页探测 动作=start-quick-battle "
-            f"已等待={elapsed:.0f}秒 "
-            f"上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
+            f"已等待={elapsed:.0f}秒 {self._quick_wait_evidence()}{saved}"
+        )
+
+    def _quick_wait_evidence(self) -> str:
+        scores = getattr(self.machine, "_quick_wait_last_scores", None)
+        if scores is None:
+            return "等待页=未取得测量"
+        edge_cover, surround, fire_ratio = scores
+        return (
+            f"等待页最近测量=上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
             f"/邻域{surround:.0f}(需<={ARENA_QUICK_WAIT_EDGE_SURROUND_MAX})"
-            f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f}){saved}"
+            f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f})"
         )
 
     def _log_transition_failed(
         self, action: Action, attempts: int, diagnostic: Any
     ) -> None:
-        extra = ""
-        if action.name == "start-quick-battle":
-            # 等待页认不出时要能分辨「边框没到」还是「火焰没到」，否则只能看到超时。
-            # 得分缓存记在**状态机**上（``_quick_wait_visible`` 每帧覆盖）；Runner 没有
-            # 这份缓存，读自己只会永远拿到默认值（12-10 07:45:44 那行 0.000/255/0.000）。
-            edge_cover, surround, fire_ratio = getattr(
-                self.machine, "_quick_wait_last_scores", (0.0, 255.0, 0.0)
-            )
-            extra = (
-                f" 等待页=上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
-                f"/邻域{surround:.0f}(需<={ARENA_QUICK_WAIT_EDGE_SURROUND_MAX})"
-                f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f})"
-            )
+        extra = f" {self._quick_wait_evidence()}" if action.name == "start-quick-battle" else ""
         self.runtime.log(
             f"模式=竞技场 状态=转场失败 动作={action.name} "
             f"从={state_label(action.source_state)} "

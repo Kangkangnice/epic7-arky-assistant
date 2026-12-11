@@ -184,9 +184,7 @@ _AFTER_ENTRY_STATES = frozenset(
 # 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
 REGION_ROW_TOLERANCE = 90
 
-# 「选择 1 区域」按双击发：PC 客户端上区域行单击常被吞掉（12-10 现场同一坐标
-# 补点 4 次仍停在原页）。口径与支线地图节点相同（0.12 秒内同一坐标再点一下）；
-# 成败仍由页内判据与主循环补点复核，重试次数不变。
+# 「选择 1 区域」使用同一坐标双击；是否选中仍由页内判据复核。
 _REGION_DOUBLE_TAP_GAP_SECONDS = 0.12
 
 # 寻路重试上界不超过三次，与公共同名动作四次额度保持区分。
@@ -1079,7 +1077,7 @@ class LabyrinthStoneStateMachine:
                     point=arrow.center,
                     source_page=page,
                     target_pages=(state_label(LabyrinthStoneState.MERCHANT_ROOM),),
-                    reason="已核对商品行向上位移和末屏布局，当前没有可买的目标商品",
+                    reason="已核对商品行向上位移和末屏布局，当前未识别到符合购买条件的目标商品",
                 )
         if self.shop_scrolls < MAX_SHOP_SCROLLS:
             self._shop_scroll_candidate = self._shop_signature(screen)
@@ -1221,7 +1219,7 @@ class LabyrinthStoneStateMachine:
         ``docs/maintenance/labyrinth_stone.md`` 的已知缺口）；品类只报有对账回执的。
         """
         if not self.bought:
-            return "（目标商品都买过了 / 商店里没有可买的强化石、友情点数或书签，一件没买）"
+            return "（本轮确认购买 0 件）"
         rows = "、".join(f"第 {row} 行" for row in self.purchase_rows)
         bought = self.purchase_breakdown() or f"目标商品 {self.bought} 件"
         return f"，买了 {bought}（{rows}）"

@@ -433,6 +433,9 @@ class QtDesktopWindow(FluentWindow):
         self._stop_deadline = 0.0
 
         previous = session.load(self._session_path)
+        self._restored_report_name = (
+            previous.last_run.report_name if previous is not None and previous.last_run else None
+        )
         if previous is not None:
             controller.apply_session(previous)
         # QQ 通知凭证存在独立的加密文件里。未保存本机配置时，子进程沿用系统环境变量。
@@ -1879,6 +1882,7 @@ class QtDesktopWindow(FluentWindow):
         if not result.can_start:
             # A newer environment failure takes priority over the previous task report.
             self.worker.latest_report = None
+            self._restored_report_name = None
             self._set_log_expanded(True)
             hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
             self._set_environment_status("error", f"{stage}失败", hint)
@@ -1979,6 +1983,7 @@ class QtDesktopWindow(FluentWindow):
                 if report is not None and report.can_start:
                     self._show_preflight_result(report, recheck=True)
                     self.worker.latest_report = None
+                    self._restored_report_name = None
                     self._log_preflight(f"任务检查失败：{error}")
                     self._set_log_expanded(True)
                     self._notify("error", "任务检查失败", str(error))
@@ -2127,26 +2132,29 @@ class QtDesktopWindow(FluentWindow):
         self._notify("success", "提交说明已复制", "含包名、短码与版本。")
 
     def _on_export_clicked(self) -> None:
-        # A completed run already has a self-contained archive. Do not rebuild
-        # it from potentially unrelated route selections or current screenshots.
-        latest = self.worker.latest_report
-        if not self.worker.running and latest is not None and latest.is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(latest.parent)))
-            self._append_log(f"诊断包已导出：{latest}")
-            self._notify("success", "本次运行诊断包", str(latest))
+        if self.worker.running:
+            self._notify("warning", "本次运行尚未结束", "结束后可导出本次运行的诊断包。")
             return
-        selection = self.controller.selection
+        # Run evidence is tied to that run, never to the current task selection.
+        latest = self.worker.latest_report
+        if latest is None and self._restored_report_name is not None:
+            latest = self.data_root / "reports" / self._restored_report_name
+        if latest is not None and latest.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(latest.parent)))
+            self._append_log(f"运行诊断包：{latest}")
+            self._notify("success", "运行诊断包", str(latest))
+            return
         try:
             path = export_diagnostics(
-                selection[0] if selection else None,
+                None,
                 root=self.data_root,
                 output_dir=self.data_root / "reports",
             )
         except Exception as error:
             self._notify("error", "导出失败", str(error))
             return
-        self._append_log(f"诊断包已导出：{path}")
-        self._notify("success", "诊断包已导出", str(path))
+        self._append_log(f"没有可用的运行诊断包，仅导出环境诊断：{path}")
+        self._notify("success", "仅导出环境诊断（不含运行现场）", str(path))
 
     # ── 说明区 / 日志 / 会话 ────────────────────────────────────────────────
 
@@ -2222,6 +2230,7 @@ class QtDesktopWindow(FluentWindow):
                 self._append_log(event.message)
                 self.floating.note_line(event.message)
             elif event.kind == "started":
+                self._restored_report_name = None
                 # 新一轮开跑：先把上一次的结果收起来，免得两轮结论叠在一起。
                 self.result_title.setText("本次运行进度")
                 self.result_text.clear()
@@ -2282,8 +2291,21 @@ class QtDesktopWindow(FluentWindow):
 
         previous = session.load(self._session_path) or session.SessionState()
         summary, detail_lines = extract_run_result(self.worker.recent_output)
+        report = self.worker.latest_report
+        report_name = (
+            session.run_report_name(report.name)
+            if report is not None and report.parent == self.data_root / "reports"
+            else None
+        )
         if summary is None:
-            return
+            if report_name is None:
+                if previous.last_run is not None and previous.last_run.report_name is not None:
+                    session.save(
+                        self._session_path,
+                        replace(previous, last_run=replace(previous.last_run, report_name=None)),
+                    )
+                return
+            summary = "本次运行未输出结果摘要"
         details = "\n".join(detail_lines)
         at = datetime.now().strftime("%Y-%m-%d %H:%M")
         session.save(
@@ -2295,6 +2317,7 @@ class QtDesktopWindow(FluentWindow):
                     summary=summary,
                     exit_code=exit_code,
                     details=details,
+                    report_name=report_name,
                 ),
             ),
         )

@@ -1001,6 +1001,65 @@ def test_exports_pc_environment_failure_without_selecting_a_route(desktop_window
         assert all(not name.startswith("diagnostics/") for name in archive.namelist())
 
 
+def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeypatch):
+    from zipfile import ZipFile
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.controller import DesktopController
+    from auto_game_unified.desktop.worker import WorkerController
+    from auto_game_unified.desktop_qt import app
+
+    original = desktop_window
+    root = original.data_root
+    reports = root / "reports"
+    reports.mkdir(exist_ok=True)
+    archive = reports / "E7-20261210-1200-ABCD.zip"
+    with ZipFile(archive, "w") as saved:
+        saved.writestr("metadata.json", '{"run": "A"}')
+    original.worker.latest_report = archive
+    monkeypatch.setattr(app, "extract_run_result", lambda _lines: ("竞技场", ()))
+    original._save_last_run(0)
+    original._route_checks["world_boss"].click()
+    original._save_session()
+    assert session.load(original._session_path).last_run.report_name == archive.name
+
+    worker = WorkerController(repo_parent=root, data_root=root)
+    restarted = app.QtDesktopWindow(
+        controller=DesktopController(worker=worker), worker=worker,
+        data_root=root, template_root=root,
+    )
+    try:
+        notices = []
+        monkeypatch.setattr(restarted, "_notify", lambda *args: notices.append(args))
+        monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda _: True)
+        assert tuple(restarted.controller.selection) == ("world_boss",)
+        assert worker.latest_report is None
+
+        restarted._on_export_clicked()
+        assert notices[-1] == ("success", "运行诊断包", str(archive))
+        assert list(reports.glob("*.zip")) == [archive]
+
+        archive.unlink()
+        restarted._on_export_clicked()
+        assert "不含运行现场" in notices[-1][1]
+        with ZipFile(notices[-1][2]) as fallback:
+            assert '"mode": null' in fallback.read("metadata.json").decode()
+            assert all("world_boss" not in name for name in fallback.namelist())
+
+        before = list(reports.glob("*.zip"))
+        with monkeypatch.context() as active:
+            active.setattr(WorkerController, "running", property(lambda _self: True))
+            restarted._on_export_clicked()
+        assert notices[-1][1] == "本次运行尚未结束"
+        assert list(reports.glob("*.zip")) == before
+    finally:
+        restarted.close()
+        restarted.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(
     desktop_window, monkeypatch
 ):

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
@@ -30,6 +31,7 @@ class LastRun:
     exit_code: int | None = None
     # 结果卡的逐条明细（多行文本）。旧存档没有这个字段，读成空串即可。
     details: str = ""
+    report_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,15 @@ class SessionState:
     # 缺少此字段时默认开启。
     countdown_reminder: bool = True
     adb_connection: AdbConnection = field(default_factory=AdbConnection)
+
+
+def run_report_name(raw: object) -> str | None:
+    """Accept only the filename of a generated run archive, never a path."""
+    if isinstance(raw, str) and re.fullmatch(
+        r"E7-(?:latest-)?[0-9]{8}-[0-9]{4}-[0-9A-F]{4}\.zip", raw
+    ):
+        return raw
+    return None
 
 
 def session_path(root: Path) -> Path:
@@ -156,6 +167,7 @@ def load(path: Path) -> SessionState | None:
                 summary=summary,
                 exit_code=code if isinstance(code, int) else None,
                 details=details if isinstance(details, str) else "",
+                report_name=run_report_name(raw_last.get("report_name")),
             )
 
     window: dict[str, int] | None = None
@@ -240,6 +252,7 @@ def save(path: Path, state: SessionState) -> None:
                 "summary": state.last_run.summary,
                 "exit_code": state.last_run.exit_code,
                 "details": state.last_run.details,
+                "report_name": run_report_name(state.last_run.report_name),
             }
         ),
     }

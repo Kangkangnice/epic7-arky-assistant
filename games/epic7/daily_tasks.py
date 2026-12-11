@@ -156,7 +156,10 @@ class DailyOutcome:
 
 def _short_failure(detail: str, limit: int = 90) -> str:
     """压缩失败原因，保留原始失败表述；诊断路径留在详细日志。"""
-    text = detail.split("；已保存诊断")[0].split("; 已保存诊断")[0].strip()
+    text = detail
+    for marker in ("；已保存诊断", "; 已保存诊断", "；诊断=", "; 诊断="):
+        text = text.split(marker, 1)[0]
+    text = text.strip()
     if not text:
         return "原因未记录"
     return text if len(text) <= limit else text[: limit - 1] + "…"

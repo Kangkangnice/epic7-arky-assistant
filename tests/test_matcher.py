@@ -361,6 +361,28 @@ class TemplateLoadingTests(unittest.TestCase):
                 )
                 np.testing.assert_array_equal(expected, load_template(path))
 
+    def test_recognition_trace_preserves_actual_loaded_template_identity(self):
+        from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            first = os.path.join(folder, "first.png")
+            second = os.path.join(folder, "second.png")
+            pixels = np.arange(75, dtype=np.uint8).reshape(5, 5, 3)
+            imwrite(first, pixels)
+            imwrite(second, pixels[::-1].copy())
+            template_a = load_template(first)
+            template_b = load_template(second)
+            screen = np.zeros((40, 40, 3), dtype=np.uint8)
+            screen[10:15, 10:15] = template_a
+            with recognition_scope():
+                matcher.best_match_with_fallback("same_anchor", screen, template_a, 0.8)
+                matcher.best_match_with_fallback("same_anchor", screen, template_b, 0.8)
+                matcher.best_match_with_fallback("unregistered", screen, template_a.copy(), 0.8)
+                rows = recognition_snapshot()
+            self.assertEqual(first, rows[0]["details"]["template"])
+            self.assertEqual(second, rows[1]["details"]["template"])
+            self.assertIsNone(rows[2]["details"]["template"])
+            self.assertIs(load_template(first), template_a)
+
     def test_reloads_when_the_file_is_replaced(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "t.png")

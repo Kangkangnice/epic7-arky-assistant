@@ -1018,9 +1018,8 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
     archive = reports / "E7-20261210-1200-ABCD.zip"
     with ZipFile(archive, "w") as saved:
         saved.writestr("metadata.json", '{"run": "A"}')
-    original.worker.latest_report = archive
-    monkeypatch.setattr(app, "extract_run_result", lambda _lines: ("竞技场", ()))
-    original._save_last_run(0)
+    original.worker.latest_report = reports / "E7-20261210-1300-FFFF.zip"
+    original._save_last_run(0, output=("每日任务汇总：竞技场 ✓",), report=archive)
     original._route_checks["world_boss"].click()
     original._save_session()
     assert session.load(original._session_path).last_run.report_name == archive.name
@@ -1054,6 +1053,15 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
             restarted._on_export_clicked()
         assert notices[-1][1] == "本次运行尚未结束"
         assert list(reports.glob("*.zip")) == before
+
+        with monkeypatch.context() as finalizing:
+            finalizing.setattr(WorkerController, "finalizing", property(lambda _self: True))
+            restarted._on_export_clicked()
+        assert notices[-1][1] == "正在整理诊断包"
+        assert list(reports.glob("*.zip")) == before
+
+        restarted._on_check_done(RuntimeError("窗口不可用"))
+        assert session.load(restarted._session_path).last_run.report_name is None
     finally:
         restarted.close()
         restarted.deleteLater()

@@ -678,3 +678,26 @@ class BackendIsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_repeated_scan_retains_candidate_budget_evidence(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    response = np.full((20, 20), -1.0, dtype=np.float32)
+    response[2, 2], response[15, 15] = 0.99, 0.91
+    monkeypatch.setattr(
+        matcher, "_strict_scan_response", lambda *_: ((response, 0, 0, 3, 3), None)
+    )
+    screen = np.zeros((24, 24, 3), dtype=np.uint8)
+    with recognition_scope():
+        scan = matcher.scan_repeated_templates(
+            screen, screen[:3, :3], 0.8, min_gap=3, max_matches=1
+        )
+        event, = recognition_snapshot()
+    assert not scan.matches and scan.rejection == "candidate_budget"
+    assert event["result"] == "rejected"
+    details = event["details"]
+    assert details["candidate_limit"] == 1
+    assert details["count"] is None
+    assert details["observed_count_at_least"] == 2
+    assert abs(details["overflow_score"] - 0.91) < 1e-5

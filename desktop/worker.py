@@ -57,6 +57,8 @@ class WorkerEvent:
     kind: str
     message: str
     exit_code: int | None = None
+    finished_output: tuple[str, ...] | None = field(default=None, compare=False)
+    finished_report: Path | None = field(default=None, compare=False)
 
 
 class WorkerController:
@@ -98,6 +100,12 @@ class WorkerController:
     @property
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    @property
+    def finalizing(self) -> bool:
+        """The child has exited, but its reader may still be publishing a report."""
+        reader = self._reader
+        return reader is not None and reader.is_alive() and not self.running
 
     @property
     def recent_output(self) -> tuple[str, ...]:
@@ -379,6 +387,8 @@ class WorkerController:
                     "finished",
                     message,
                     exit_code=exit_code,
+                    finished_output=tuple(self._recent_output),
+                    finished_report=self.latest_report,
                 )
             )
         finally:

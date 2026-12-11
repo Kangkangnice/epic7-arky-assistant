@@ -19,7 +19,7 @@ from auto_game_unified.core.matcher import (
 )
 
 
-from auto_game_unified.core.recognition_trace import record_observation
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
@@ -72,15 +72,29 @@ def find_exact_text(
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
         ]
-        record_observation("literal_text", "ocr", "unique" if len(hits) == 1 else
-                           "ambiguous" if hits else "not_accepted", frame=screen,
-                           region=region, threshold=0.62,
-                           details={"expected": expected, "representation": representation,
-                                    "reference_size": reference_size,
-                                    "lines": [{"text": text,
-                                               "confidence": float(score) if math.isfinite(score) else None}
-                                              for text, score, _ in lines],
-                                    "accepted_count": len(hits)})
+        if recognition_active():
+            cap = 32
+            record_observation(
+                "literal_text", "ocr", "unique" if len(hits) == 1 else
+                "ambiguous" if hits else "not_accepted", frame=screen,
+                region=region, threshold=0.62,
+                score=hits[0].score if len(hits) == 1 else None,
+                center=hits[0].center if len(hits) == 1 else None,
+                details={
+                    "expected": expected, "representation": representation,
+                    "reference_size": reference_size,
+                    "line_count": len(lines),
+                    "retained_line_count": min(len(lines), cap),
+                    "lines": [
+                        {"text": text[:160], "text_truncated": len(text) > 160,
+                         "confidence": float(score) if math.isfinite(score) else None,
+                         "center": (left + round(cx), top + round(cy))
+                         if math.isfinite(cx) and math.isfinite(cy) else None}
+                        for text, score, (cx, cy) in lines[:cap]
+                    ],
+                    "accepted_count": len(hits),
+                },
+            )
         return hits
 
     try:

@@ -1881,8 +1881,7 @@ class QtDesktopWindow(FluentWindow):
                 self._log_preflight(line)
         if not result.can_start:
             # A newer environment failure takes priority over the previous task report.
-            self.worker.latest_report = None
-            self._restored_report_name = None
+            self._clear_run_report_for_preflight()
             self._set_log_expanded(True)
             hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
             self._set_environment_status("error", f"{stage}失败", hint)
@@ -1982,8 +1981,7 @@ class QtDesktopWindow(FluentWindow):
             if error is not None:
                 if report is not None and report.can_start:
                     self._show_preflight_result(report, recheck=True)
-                    self.worker.latest_report = None
-                    self._restored_report_name = None
+                    self._clear_run_report_for_preflight()
                     self._log_preflight(f"任务检查失败：{error}")
                     self._set_log_expanded(True)
                     self._notify("error", "任务检查失败", str(error))
@@ -2131,9 +2129,24 @@ class QtDesktopWindow(FluentWindow):
         )
         self._notify("success", "提交说明已复制", "含包名、短码与版本。")
 
+    def _clear_run_report_for_preflight(self) -> None:
+        """Keep the newer environment failure as the export target after restart."""
+        self.worker.latest_report = None
+        self._restored_report_name = None
+        self._hide_report_card()
+        previous = session.load(self._session_path)
+        if previous is not None and previous.last_run is not None and previous.last_run.report_name:
+            session.save(
+                self._session_path,
+                replace(previous, last_run=replace(previous.last_run, report_name=None)),
+            )
+
     def _on_export_clicked(self) -> None:
         if self.worker.running:
             self._notify("warning", "本次运行尚未结束", "结束后可导出本次运行的诊断包。")
+            return
+        if self.worker.finalizing:
+            self._notify("warning", "正在整理诊断包", "运行已退出，整理结束后再导出。")
             return
         # Run evidence is tied to that run, never to the current task selection.
         latest = self.worker.latest_report
@@ -2258,7 +2271,9 @@ class QtDesktopWindow(FluentWindow):
                     self._stopped_route = self.floating.progress.active_mode
                 self.floating.note_line(event.message or f"运行结束（退出码 {event.exit_code}）。")
                 self.floating.finish(exit_code)
-                self._save_last_run(event.exit_code)
+                self._save_last_run(
+                    event.exit_code, output=event.finished_output, report=event.finished_report,
+                )
                 # 收尾巡检刚写完新的读数：提醒条立刻换成本轮结果。
                 self._refresh_reminder()
                 self._maybe_schedule_shutdown(event.exit_code)
@@ -2286,12 +2301,16 @@ class QtDesktopWindow(FluentWindow):
             ),
         )
 
-    def _save_last_run(self, exit_code: int | None) -> None:
+    def _save_last_run(
+        self, exit_code: int | None, *, output: tuple[str, ...] | None = None,
+        report: Path | None = None,
+    ) -> None:
         from datetime import datetime
 
         previous = session.load(self._session_path) or session.SessionState()
-        summary, detail_lines = extract_run_result(self.worker.recent_output)
-        report = self.worker.latest_report
+        if output is None:
+            output, report = self.worker.recent_output, self.worker.latest_report
+        summary, detail_lines = extract_run_result(output)
         report_name = (
             session.run_report_name(report.name)
             if report is not None and report.parent == self.data_root / "reports"

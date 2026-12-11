@@ -336,3 +336,19 @@ class _FakeRuntime:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_unmeasured_hero_correlation_not_reported_as_zero(tmp_path):
+    from auto_game_unified.core.image_io import imwrite
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    imwrite(tmp_path / "hero.png", np.zeros((112, 112, 3), dtype=np.uint8))
+    match = HeroMatcher(tmp_path, ["hero"])
+    screen = np.zeros((1000, 1400, 3), dtype=np.uint8)
+    with recognition_scope():
+        teams = match.identify_screen(screen)
+        records = recognition_snapshot()
+    assert all(team.unknown == 4 for team in teams)
+    assert len(records) == 12
+    assert all(event["score"] is None for event in records)
+    assert all(event["details"]["warp_measured"] is False for event in records)

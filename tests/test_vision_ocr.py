@@ -147,6 +147,28 @@ def test_literal_and_color_diagnostics_record_observed_values(monkeypatch):
         events = recognition_snapshot()
         assert events[0]["frame"] == 1
         assert events[0]["result"] == "not_accepted"
-        assert events[0]["details"]["lines"][1] == {"text": "确认", "confidence": 0.61}
+        assert events[0]["details"]["lines"][1] == {
+            "text": "确认", "confidence": 0.61, "center": (20, 20), "text_truncated": False,
+        }
         assert events[1]["details"]["percentile_99"] == 140
         assert events[1]["threshold"] == 130
+
+
+def test_literal_ocr_bounds_details_without_hiding_accepted_line(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+    from auto_game_unified.games.epic7 import shared_text
+
+    candidates = tuple(("错" * 170, 0.9, (5, 5)) for _ in range(39))
+    monkeypatch.setattr(shared_text, "_read_region", lambda *_: (*candidates, ("确认", 0.99, (8, 6))))
+    screen = np.zeros((50, 60, 3), dtype=np.uint8)
+    with recognition_scope():
+        hit = shared_text.find_exact_text(screen, (0, 0, 60, 50), "确认", (60, 50))
+        event, = recognition_snapshot()
+
+    assert hit.center == event["center"] == (8, 6)
+    assert hit.score == event["score"] == 0.99
+    details = event["details"]
+    assert details["line_count"] == 40
+    assert details["retained_line_count"] == len(details["lines"]) == 32
+    assert details["lines"][0]["text_truncated"]
+    assert details["accepted_count"] == 1

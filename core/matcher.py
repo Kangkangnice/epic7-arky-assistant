@@ -989,7 +989,9 @@ def scan_repeated_templates(
     """
     _note_match_entry("scan_repeated_templates")
 
-    def finish(scan: RepeatedScan) -> RepeatedScan:
+    def finish(
+        scan: RepeatedScan, *, overflow: tuple[int, float] | None = None,
+    ) -> RepeatedScan:
         if recognition_active():
             record_observation(
                 "repeated_scan", mode,
@@ -1001,7 +1003,10 @@ def scan_repeated_templates(
                 details={"template": template_source(template),
                          "rejection": scan.rejection,
                          "reference_size": reference_size,
-                         "count": len(scan.matches),
+                         "count": len(scan.matches) if overflow is None else None,
+                         "candidate_limit": max_matches,
+                         "observed_count_at_least": overflow[0] if overflow else None,
+                         "overflow_score": overflow[1] if overflow else None,
                          "retained_count": min(len(scan.matches), 32),
                          "matches": [{"center": match.center, "score": match.score}
                                      for match in scan.matches[:32]]},
@@ -1026,7 +1031,10 @@ def scan_repeated_templates(
                 tuple(found), best_score=None if found else float(score),
             ))
         if len(found) >= max_matches:
-            return finish(RepeatedScan(rejection="candidate_budget"))
+            return finish(
+                RepeatedScan(rejection="candidate_budget"),
+                overflow=(len(found) + 1, float(score)),
+            )
         found.append(Match(
             (offset_x + column + width // 2, offset_y + row + height // 2),
             float(score), float(template_scale),

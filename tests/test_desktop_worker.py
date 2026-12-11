@@ -110,6 +110,8 @@ def test_worker_builds_the_live_cli_and_streams_logs(tmp_path):
         "第二行",
     ]
     assert events[-1] == WorkerEvent("finished", "运行完成", exit_code=0)
+    assert events[-1].finished_output == ("第一行", "第二行")
+    assert events[-1].finished_report is None
 
 
 

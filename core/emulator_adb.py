@@ -166,6 +166,8 @@ def _raise_on_adb_error(result: subprocess.CompletedProcess, action: str) -> Non
     lowered = output.lower()
     if result.returncode != 0 or any(marker in lowered for marker in _INPUT_FAILURE_MARKERS):
         detail = output.decode("utf-8", "replace").strip().replace("\n", " ")
+        if len(detail) > 100:
+            detail = detail[:100] + "…（输出已截断）"
         markers = [marker.decode("ascii") for marker in _INPUT_FAILURE_MARKERS if marker in lowered]
         raise RuntimeError(
             f"ADB {action}返回异常；退出码={result.returncode}；"

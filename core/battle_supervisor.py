@@ -500,7 +500,6 @@ class BattleSupervisor:
                                 self.runtime.log(
                                     f"模式={self.label} 轮次={cycle} 阶段=战斗 "
                                     "状态=自动开关连点4次未确认 处理=停手继续监督 "
-                                    "判定=入场演出或画面卡顿，等战斗自己推进 "
                                     f"证据={observation.auto_evidence or '未标注'}"
                                 )
                 elif (

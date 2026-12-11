@@ -582,8 +582,7 @@ class PetAdoptionStateMachine:
 
         if self.pending_buy is None:
             raise ShopScanUnconfirmed(
-                "屏幕上出现了「购买商品」确认框，但本轮并没有发起购买"
-                "（多半是上次中断留下的）；确认与取消都不点，安全停止留证"
+                "识别到「购买商品」确认框，但无待确认购买记录；不点击确认或取消"
             )
         buy = self._required(screen, "confirm_buy")
         key, _row_y = self.pending_buy

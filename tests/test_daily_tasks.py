@@ -2347,3 +2347,14 @@ def test_offline_combo_marks_story_star_unsupported_without_stopping_the_rest():
     ]
     assert report.aborted_reason is None
     assert report.any_failed is False
+
+
+def test_summary_omits_diagnostic_reference_without_claiming_saved():
+    report = DailyReport(outcomes=[
+        DailyOutcome("arena", "竞技场", "failed",
+                     "RuntimeError: 转场超时；诊断=D:/runtime_diagnostics/arena/x.png")
+    ])
+    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+        assert "转场超时" in line
+        assert "runtime_diagnostics" not in line
+        assert ".png" not in line

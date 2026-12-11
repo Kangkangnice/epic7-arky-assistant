@@ -554,9 +554,7 @@ _PAGE_STATES = (
 class WorldBossStateMachine:
     """世界首领战一轮循环的纯视觉决策。
 
-    页面识别统一走 ``evidence/world_boss.py`` 的页面组合（锚点已做过全库排他性
-    扫描），状态机不再自己写「靠上下文猜这是哪一页」的判据 —— 那种判据在
-    「状态拨错」时不会自愈，只会卡到超时。
+    页面识别使用 ``evidence/world_boss.py`` 的页面证据组合，不从状态机上下文推定页面。
     """
 
     _REFERENCE_SIZE = WORLD_BOSS_REFERENCE_SIZE
@@ -598,7 +596,7 @@ class WorldBossStateMachine:
         # 保留本次自然收工依据，供结果汇总与视觉判据复核。
         self.stop_basis = ""
         self.stamina_replenished = 0
-        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
+        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」。
         self.stamina_budget = StaminaBudget()
         self.auto_click_attempted = False
         self._confirmed_page = ""

@@ -18,9 +18,8 @@ from auto_game_unified.core.recognition_trace import (
 )
 
 
-# Compatibility default for standalone historical replay tools. Production uses
-# a scoped backend; an inner route cannot overwrite the outer daily run or a
-# concurrent session. This selects the legacy strategy only, not game rules.
+# Default for standalone replay tools; production scopes the backend per run.
+# It selects a matching strategy, not game rules.
 ACTIVE_BACKEND = "pc"
 _BACKEND_SCOPE: ContextVar[str | None] = ContextVar("matching_backend", default=None)
 _P = ParamSpec("_P")
@@ -77,16 +76,8 @@ class Match:
 # 场景底图上，分数会掉到阈值以下 —— 判据「看着好好的」，其实已经失效，而且
 # 失效方式很隐蔽：分数只是「低了一点」，不是报错。
 #
-# 实测（2026-10-09，`story/auto_off.png` 叠在月塔的深色书架底图上）：
-#
-#   ==========================  ==============  =============
-#   同一帧 / 同一区域            原样比（raw）   白像素掩膜
-#   ==========================  ==============  =============
-#   月塔实跑事故帧 19:34          0.7492          0.9214
-#   月塔实跑事故帧 13:59          0.7704          0.9214
-#   月塔真机夹具                  0.7704          0.9214
-#   竞技场真机帧（auto 关）        0.7953          0.9280
-#   ==========================  ==============  =============
+# 标定样本：`story/auto_off.png` 在月塔深色底图上的原样分数为 0.7492~0.7704，
+# 白掩膜为 0.9214；竞技场自动关闭帧为 0.7953 → 0.9280。
 #
 # 为什么「白色像素」是对的：右上那排图标（倍速 / 自动 / 聊天）是**纯白矢量图**，
 # 背景是照片或渐变。把两侧都压成「哪些像素是白的」之后，留下的只有**控件形状**，
@@ -96,9 +87,8 @@ class Match:
 # 实测 `epic7_expedition/battle.png`（浅灰天空）同一帧 180 只剩 0.4085、
 # 200 有 0.8347 —— 掩膜糊成一整块白，图标反而认不出来。亮场景下 180 等于瞎。
 #
-# ⚠️ 换口径**必须同时重定阈值**：两种口径的分数不在同一个量纲上（raw 的真阳性
-# 可以低到 0.44，白掩膜的真阳性最低 0.92）。沿用旧门槛不是「保守」，是让判据
-# 变成永假或永真。
+# 原样和白掩膜须单独标定阈值；两种口径的分数不在同一量纲。
+# 标定样本中，原样正例可低至 0.44，白掩膜正例最低为 0.92。
 MATCH_MODE_RAW = "raw"
 MATCH_MODE_WHITE_MASK = "white_mask"
 # ── 「同一块 UI 被另一个客户端换个画法」的兜底口径 ─────────────────────────────
@@ -106,7 +96,7 @@ MATCH_MODE_WHITE_MASK = "white_mask"
 # PC 客户端与模拟器里的画面**位置一致、尺寸一致**（实测落点差 1~2 像素），
 # 但同一颗按钮的**像素级刻画方式**不同（抗锯齿 / 栅格化取整），差异全部挤在
 # 文字笔画那一圈薄边上 —— 那圈边只占 1%~13% 的像素，其中约一半差得很大。
-# 于是同一张模板在 PC 上会从 1.000 掉到 0.58~0.84（2026-11-01 实测）。
+# 标定样本中，同一张模板在 PC 上的原样分数为 0.58~0.84。
 #
 # 两端同时轻微低通（高斯）能把这些高频差别抹平，分数显著回升，
 # 这也是自动化圈里成熟的做法（「给模板做 0.5~1 像素模糊以模拟抗锯齿」）。
@@ -118,7 +108,7 @@ MATCH_MODE_WHITE_MASK = "white_mask"
 MATCH_MODE_SMOOTH = "smooth"
 MATCH_MODES = (MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK, MATCH_MODE_SMOOTH)
 WHITE_PIXEL_THRESHOLD = 200
-# 为什么是 **2.0**（2026-11-01 逐档实测，真值 = 308 张夹具上原样口径的结论）：
+# σ=2.0 的标定依据（308 张夹具，以原样口径结论为基准）：
 #   * 1.3 时「开始战斗」只有 0.879（阈 0.90）—— 救不动；
 #   * 2.0 时它到 **0.939**，且**翻转数 0**；
 #   * **2.5 起就有翻转**（「选择队伍」那两张会被误放进来），3.0 更是放到 14 张。
@@ -181,10 +171,10 @@ SMOOTH_FALLBACK_ANCHORS: frozenset[str] = frozenset(
 SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
     {
         # ── 月塔 ────────────────────────────────────────────────────────────
-        # 「准备战斗」页。2026-11-04 00:05 实跑卡在这两颗上。
+        # 「准备战斗」页的开始按钮与标题。
         "team_battle_start",
         "prepare_title",
-        # 「三选一装置」页。2026-11-03 23:44 / 11-04 00:12 两档真值。
+        # 「三选一装置」页提示与确认按钮，覆盖上方两档尺寸。
         "card_hint",
         "card_decide",
         # 战斗失败页 / 打满 25 层的终点屏 / 赛季入口标题：三颗都是纯文字模板，
@@ -202,14 +192,10 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         "battle_clear",        # ±0.01
         "entry_card",          # ±0.02
         "reward_popup_close",  # ±0.02
-        # 「进行观览」（分集页唯一的页面判据）。2026-11-06 21:42 真机：
-        # PC 上原样 white_mask **0.7658**（阈 0.80，差 0.034）⇒ 分集页认不出 ⇒
-        # 点「入场」后转场永不成立、重试 4 次失败。同一帧 ×1.02 → **0.8504**。
-        # 白字包围盒实测 123x30 vs 模板 120x29（×1.025/×1.035）—— 正是「同一块 UI
-        # 画大了一点点」，与 ``card_hint`` 那两颗同一种病。
-        # ⚠️ 不能改走 raw：raw 在这帧 0.8636 能过，但它在「观览指南 / 购买门票 /
-        # 获得奖励」三张压暗弹窗帧上是 0.974~1.000 ⇒ 页面排他性当场破掉。
-        # 反例：同一颗在模拟器 ``episode_fresh`` 上 ×1.02 只有 0.5859，不放冒牌。
+        # 分集页「进行观览」：PC 白字包围盒 123×30，模板 120×29。
+        # 白掩膜原样 0.7658、×1.02 为 0.8504（阈 0.80）；反例 episode_fresh
+        # 在 ×1.02 为 0.5859。raw 口径会在指南、购票、奖励覆盖帧上给出
+        # 0.974~1.000，不用于此锚点。
         "watch_button",        # ±0.03
         # ── 世界首领战 ──────────────────────────────────────────────────────
         "result_title",       # ±0.02
@@ -220,16 +206,8 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         # 判据。它只有 0.9214 对阈 0.85（余量 0.07），平台半宽 ±0.02 —— 三处里
         # 任何一处漂移都会让「自动战斗没开」判不出来，进而**整场战斗不点自动**。
         "auto_off",
-        # ── 导航层：大厅主锚点（「Episode / 支线故事」那条横幅）──────────────
-        #
-        # ⚠️ 这颗不是「可选优化」，它是 **2026-11-04 00:09 那场 120 秒超时的正主**。
-        # 真实事故链：PC 上这颗只有 **0.7937**（阈 0.80，差 **0.0063**）⇒
-        # `navigator.observe()` 报 `unknown` 而不是 `lobby` ⇒ 回家流程认不出到家了
-        # ⇒ 去点右上蓝四格 ⇒ 菜单打开后判 `quick_menu`、但找不到酒馆 ⇒ 按 ESC 关菜单
-        # ⇒ 又是 `unknown` ⇒ 再点四格 …… 死循环烧完 120 秒预算，报
-        # 「返回首页失败」，**整条每日任务从这里中止，后面 8 条路线一条都没跑**。
-        # 扫尺寸后同一帧 ×0.97 = **0.8718**，`observe` 直接报 `lobby`。
-        # 全库审计（335 张夹具）：原样过阈 13 张，被扫尺寸抬过阈 **0 张**。
+        # 导航层大厅横幅（Episode / 支线故事）：PC 正例原样 0.7937、×0.97
+        # 为 0.8718（阈 0.80）。另以 335 张夹具核对，补扫未新增过阈样本。
         "lobby_story",
     }
 )
@@ -682,7 +660,7 @@ def _compute_best_match(
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
         # 而 nan 会把 minMaxLoc 整个带偏。二值口径下这种窗口的语义很明确：
         # 「一块白都没有」= 负样本，压到 -1.0。
-        # 只在非原始口径上加这一步：raw 路径保持与原实现逐字节一致。
+        # 非原样口径统一将非有限分数设为 -1.0；原样口径直接使用 OpenCV 响应。
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, score, _, location = cv2.minMaxLoc(result)
     return float(score), (int(location[0]), int(location[1]))

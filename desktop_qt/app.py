@@ -404,6 +404,7 @@ class QtDesktopWindow(FluentWindow):
         self._suspend_events = False
         self._checking = False
         self._closing = False
+        self._close_after_report = False
         self._last_running = False
         # 「使用须知」确认状态。判定与落盘都在 desktop/onboarding.py（产品条款），
         # 这里只管「没同意就别让开始任务亮起来」。
@@ -504,7 +505,7 @@ class QtDesktopWindow(FluentWindow):
         self._poll_timer.start(120)
 
         # 先让主界面画出来再弹须知：反过来的话，对话框后面是一片空白，
-        # 用户会以为自己只打开了对话框、根本没装上东西（Tk 版当年同一条理由）。
+        # 保持界面可见，让用户知道助手仍然开着。
         QTimer.singleShot(150, self._ensure_consent)
         # 版本检查排在须知之后、且更晚：先把该看到的画出来，再在后台悄悄问一次。
         # 它没有任何阻塞行为，慢也不会影响使用。
@@ -1504,6 +1505,7 @@ class QtDesktopWindow(FluentWindow):
             self.controller.can_start
             and self.controller.ready
             and not self._checking
+            and not self._close_after_report
             and self.consented
         )
         can_stop = running and not self._stop_requested_by_user and self.floating.outcome != "stopping"
@@ -1908,7 +1910,7 @@ class QtDesktopWindow(FluentWindow):
         }.get(icon, t.INK))
 
     def _on_start_clicked(self) -> None:
-        if self._checking or self.worker.running:
+        if self._checking or self._close_after_report or self.worker.running:
             return
         # 正在请模拟器退出：这时开跑会跟它抢，而且模拟器马上就要没了。
         # 拦在这里、并且**不撤销**等待流程，让它按自己的节奏收尾。
@@ -1976,7 +1978,7 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_start_done(self, report: object, error: object) -> None:
         try:
-            if self._closing:
+            if self._closing or self._close_after_report:
                 return
             if error is not None:
                 if report is not None and report.can_start:
@@ -2146,7 +2148,7 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "本次运行尚未结束", "结束后可导出本次运行的诊断包。")
             return
         if self.worker.finalizing:
-            self._notify("warning", "正在整理诊断包", "运行已退出，整理结束后再导出。")
+            self._notify("warning", "本次运行正在收尾", "收尾结束后再导出诊断包。")
             return
         # Run evidence is tied to that run, never to the current task selection.
         latest = self.worker.latest_report
@@ -2281,6 +2283,9 @@ class QtDesktopWindow(FluentWindow):
         if running != self._last_running:
             self._last_running = running
             self._refresh_actions()
+        if self._close_after_report and not running and not self.worker.finalizing:
+            self._close_after_report = False
+            self.close()
 
     def _save_session(self) -> None:
         previous = session.load(self._session_path) or session.SessionState()
@@ -2670,6 +2675,16 @@ class QtDesktopWindow(FluentWindow):
             self._append_log("窗口已收至运行横条，任务继续运行；退出前需先执行「安全停止」。")
             self._enter_floating_mode_again()
             return
+        if self.worker.finalizing:
+            event.ignore()
+            if not self._close_after_report:
+                self._close_after_report = True
+                self._refresh_actions()
+                self._notify("info", "本次运行正在收尾", "收尾结束后会自动关闭窗口。")
+            return
+        self._close_after_report = False
+        # The reader can finish between timer ticks; persist its queued result before quitting.
+        self._poll_worker()
         self.floating.hide_all()
         self.run_animation.stop()
         self._closing = True

@@ -1,13 +1,7 @@
 """模拟器窗口层验收（统一 ADB 后端）。
 
-2026-11-21：后端从「雷电专属 ldconsole + PrintWindow」改为「统一 ADB，不认品牌」。
-本文件保留两类测试：
-1. 与后端无关的几何契约（WindowViewport / 画布合成 / 坐标换算）；
-2. 关键安全不变量（失败必须可见、坐标越界拒绝、通道自检显式报错）。
-
-被删掉的是「钉住雷电私有命令格式」的旧测试 —— 它们测的实现（ldconsole 命令、
-PrintWindow、reboot 实例、最小化真窗口还原）在统一后端里已不存在；这些实现的等价
-新测试在 test_emulator_adb.py。安全不变量一条不少地保留下来。
+覆盖画布与坐标换算、取图失败与坐标越界，以及目标 ADB 通道自检。
+ADB 设备发现及命令协议由 test_emulator_adb.py 覆盖。
 """
 
 import unittest
@@ -193,13 +187,19 @@ class InputChannelSelfCheckTests(unittest.TestCase):
             Epic7Window(client=self.client).ensure_input_channel()
         recovery.assert_called_once()
 
-    def test_unrecoverable_channel_fails_loudly_with_next_step(self):
+    def test_unrecoverable_channel_reports_recovery_failure_and_cause(self):
+        recovery_error = RuntimeError("target offline")
         with (
-            patch.object(self.client, "probe", side_effect=RuntimeError("offline")),
-            patch.object(self.client, "recover_target", side_effect=RuntimeError("offline")),
-            self.assertRaisesRegex(RuntimeError, "重新打开"),
+            patch.object(self.client, "probe", side_effect=RuntimeError("probe offline")) as probe,
+            patch.object(self.client, "recover_target", side_effect=recovery_error) as recovery,
+            self.assertRaisesRegex(
+                RuntimeError, r"^模拟器目标连接复查失败。（底层信息：target offline）$"
+            ) as raised,
         ):
             Epic7Window(client=self.client).ensure_input_channel()
+        probe.assert_called_once()
+        recovery.assert_called_once()
+        self.assertIs(raised.exception.__cause__, recovery_error)
 
 
 if __name__ == "__main__":

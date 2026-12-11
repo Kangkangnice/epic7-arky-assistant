@@ -129,7 +129,7 @@ DIFFICULTY_SLOT_HEIGHT = 82
 DIFFICULTY_SELECTED_WHITE_LEVEL = 200
 DIFFICULTY_SELECTED_WHITE_MIN = 2500
 # 「可用（已解锁未选中）」= 亮红色爪痕；「锁定」= 同一图标但压暗。
-# 实测 2026-12-05 PC 锁定槽亮红像素 0；模拟器第三阶段帧另两槽 360~444。
+# 标定帧中 PC 锁定槽亮红像素为 0，模拟器可用槽为 360~444。
 # ⚠️ 只用**亮红出现**来授权选择；槽位暗 / 背景传单 / 截图颜色都不能单独推出解锁。
 DIFFICULTY_AVAILABLE_RED_VALUE = 150
 DIFFICULTY_AVAILABLE_RED_MIN = 100
@@ -244,9 +244,8 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
 class ExpeditionStateMachine:
     _REFERENCE_SIZE = EXPEDITION_REFERENCE_SIZE
     _THRESHOLD = 0.88
-    # 实机画面会动画/色彩漂移：远征“营地待机”锚点在实时帧最低约 0.835
-    # （见 runtime_diagnostics 实机帧 20260826_081022），故对其单独放宽到 0.82；
-    # 其余锚点沿用 0.88（出发按钮在实时帧稳定命中 1.0，无需放宽）。
+    # 营地待机锚点受动画和色彩影响：标定最低约 0.835，门槛为 0.82。
+    # 其余锚点用 0.88；标定帧的出发按钮得分为 1.0。
     _THRESHOLDS = EXPEDITION_THRESHOLDS
     _REGIONS = EXPEDITION_REGIONS
 
@@ -536,10 +535,8 @@ class ExpeditionStateMachine:
     def _on_posters_list(self, screen: np.ndarray) -> bool:
         """通缉传单列表已稳定出现。
 
-        实机帧中“出发”按钮会随列表滑入动画延迟出现（runtime_diagnostics
-        20260826_081147 中出发按钮低于阈值、但列表标题+返回键稳定命中 ~0.99），
-        故同时接受“出发按钮已就位”或“列表标题+返回键齐备”两种信号，使列表
-        动画期间也能被识别为通缉传单列表。
+        接受“出发按钮已就位”或“列表标题与返回键齐备”。
+        列表滑入时按钮可能低于阈值，标定帧中标题和返回键仍约为 0.99。
         """
         if self.is_in_state(screen, ExpeditionState.DIFFICULTY):
             return False

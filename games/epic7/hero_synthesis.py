@@ -156,8 +156,7 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
     hero = template_root / "hero"
     navigation = template_root / "navigation"
     evidence = build_hero_evidence(template_root)
-    # 「SSS 材料」徽记的候选模板从证据画像里取，不再手写路径 —— 路径只留一个来源，
-    # 免得「画像说有两张、加载器只读一张」这种口径漂移（本路线踩过同类坑）。
+    # 「SSS 材料」徽记的全部候选模板统一从证据画像读取。
     sss_material = evidence.atom("sss_material")
     # 最高献身技能级别通知：可选共享模板。
     notice_path = hero / "imprint_max_level_notice.png"
@@ -253,9 +252,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
         (970, 845, 370, 110),
     )
     _UP_BADGE_ZONE = (1370, 390, 95, 600)
-    # 右侧卡片条区域。⚠️ 生产判据已改成「Up 角标行 + 可见材料卡轮廓」
-    # （``_up_badge_rows`` / ``_find_visible_material_card``），不再靠这块区域找卡片；
-    # 现在只有测试用它构造「右边缘被遮住」的画面，别当成死常量删掉。
+    # 测试仅用此区域构造「右边缘被遮住」的画面；材料定位使用
+    # Up 角标行与可见卡片轮廓（``_up_badge_rows`` / ``_find_visible_material_card``）。
     _UP_STRIP_ZONE = (1880, 380, 50, 620)
     _IMPRINT_COST_ZONE = (1020, 1025, 75, 50)
     _GREEN_BTN_ZONE = (900, 1020, 500, 90)

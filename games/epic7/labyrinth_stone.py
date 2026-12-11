@@ -147,7 +147,7 @@ _PAGE_STATES = (
 # （放弃战斗确认框不在此列：放弃本来就是这条路线自己要做的事，没有额外代价。）
 #
 # ⚠️ 传送确认框**接**，但接上去一律按取消（见 ``_at_teleport_confirm``）：
-# 没有 ``teleport_armed`` 就不是本路线叫出来的传送，而传送要花 3 士气。
+# 没有 ``teleport_armed`` 就没有确认授权，而传送要花 3 士气。
 #
 # ⚠️ ``entered`` 的拨法见 ``mark_entered``：进过迷宫之后再落到详情页，
 # 下一步是「回大厅」而不是「再进一次迷宫」。
@@ -287,7 +287,7 @@ class LabyrinthStoneTemplates:
     pause_icon: np.ndarray
     quick_menu_button: np.ndarray
     evidence: object = None
-    # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
+    # PC 专属判据仅在 pc 为真时启用。
     pc: bool = False
     shared_only: bool = False
 
@@ -380,7 +380,7 @@ class LabyrinthStoneStateMachine:
         )
         self.state = initial_state
         self.completed_cycles = 0
-        # 友情点数买不买由路线选项注入；默认买 = 改动前行为。
+        # 友情点数由路线选项控制，默认购买。
         self.buy_friendship = True
         # 「已经点过战斗开始、人在迷宫里了」。见类 docstring。
         self.entered = False
@@ -392,8 +392,7 @@ class LabyrinthStoneStateMachine:
         self.bought = 0
         # 每一笔买的是商店里哪一行（类别标签的 y，用来在收尾时汇报「买了哪几行」）。
         self.purchase_rows: list[int] = []
-        # 「刚才那个购买确认框是不是本路线点出来的」：不是就按取消，
-        # 绝不在认不出买的是什么的情况下替人按「确定」（花的是真金白银）。
+        # 记录本路线的购买授权；无授权时取消确认框。
         self.buy_armed = False
         # 刚点的那一行（购买按钮中心 y），确认框确认后记进 ``purchase_rows``。
         self.pending_row: int | None = None
@@ -426,8 +425,7 @@ class LabyrinthStoneStateMachine:
         self._shop_sig_at_top: tuple[tuple[int, np.ndarray], ...] = ()
         self._shop_sig_before_scroll: tuple[tuple[int, np.ndarray], ...] = ()
         self._shop_scroll_candidate: tuple[tuple[int, np.ndarray], ...] = ()
-        # 「刚才那一下是不是本路线叫出来的传送」：拖地图时万一空点戳到别的 pin，
-        # 弹出来的传送框会因为没有这个标记而被**取消**掉。
+        # 点击指定出口时记录传送授权；无授权时取消传送确认框。
         self.teleport_armed = False
         self.finish_reason = ""
         # 「中途做不下去了」的**真实原因**。非空 = 这一趟不算完成，回家后 Runner 报错。

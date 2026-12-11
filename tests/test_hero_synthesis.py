@@ -3316,7 +3316,7 @@ class RunnerFlowTests(unittest.TestCase):
 
         self.assertEqual(2, len(clicks))
         self.assertIn(
-            "重试=open_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=open_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             "\n".join(logs),
         )
 
@@ -3372,7 +3372,7 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("当前页面=筛选面板（三星已选中）", output)
         self.assertIn("目标页面=英雄列表", output)
         self.assertIn(
-            "重试=close_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=close_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             output,
         )
         self.assertIn("完成=close_filter 目标页面=英雄列表", output)

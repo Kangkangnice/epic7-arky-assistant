@@ -541,15 +541,11 @@ class ArenaTemplates:
 def _required_network_templates_for_weekly_reward(
     template_dir: Path,
 ) -> NetworkReconnectTemplates:
-    """判奖护栏的断网模板：必须含「与服务器的连接已中断」那张变体。
+    """周奖护栏要求「与服务器的连接已中断」变体，缺失时禁止启动路线。
 
-    全局守卫的 loader 把两张文案都当可选/多候选，缺一张仍能启动（它还有别的弹窗要管）。
-    判奖护栏不行：11-18 遮罩帧实测只有 ``network_disconnected_message.png`` 命中 0.9992，
-    ``network_message.png`` 完全不匹配 —— 少了这张变体，护栏就挡不住那次误判，等于
-    判据静默消失。因此这里在装配期强制它存在，缺了直接抛，路线起不来（fail closed）。
-
-    ⚠️ 不改共享 loader：全局守卫的语义是「能认几种认几种」，判奖的语义是
-    「少一种就会误判完成」，两者不能共用同一档可选性。
+    遮罩标定帧上 ``network_disconnected_message.png`` 得分 0.9992，
+    而 ``network_message.png`` 未命中。共享守卫允许缺少文案变体，
+    周奖护栏须在装配时单独校验。
     """
     templates = load_network_reconnect_templates(template_dir / "global")
     if templates.message_alt is None:
@@ -712,7 +708,7 @@ class ArenaStateMachine:
     _REGIONS = ARENA_REGIONS
 
     # 路线可选项由 Runner 装配后注入；默认值与 ``route_options`` 的声明一致。
-    # 放在类上是为了让「不经过 Runner」的状态机测试也保持改动前的行为。
+    # 类属性提供未由 Runner 注入选项时的缺省值。
     refresh_mode = "free"
     max_gold_refreshes = 0
     ticket_mode = "friendship"
@@ -725,7 +721,7 @@ class ArenaStateMachine:
     # 名单过滤器返回有序行时，顺手把「为什么是这一行」写在这里，供动作依据引用。
     filter_note = ""
     # 用户选项：开启后队伍页遇到快速战斗直接使用快速战斗；关闭时维持
-    # 「先切回普通战斗」的既有行为。默认关闭 = 改动前逐字一致。
+    # 「先切回普通战斗」；默认关闭。
     quick_battle_enabled = False
 
     # 积分读数最多尝试几帧。第一次读往往撞上列表还在渲染（数字未出），
@@ -813,7 +809,7 @@ class ArenaStateMachine:
         # 这一轮此后不再应用玩家偏好（积分与英雄名单），避免把偏好误用到 NPC。
         self._npc_fallback = False
         # 用户选定的对手来源：``player`` = 交战对手页签，``npc`` = NPC 对战页签。
-        # 默认 ``player`` 与改动前行为一致（先切回交战对手，切不动就打 NPC）。
+        # 默认 ``player``：先切回交战对手，切不动就打 NPC。
         # 选 ``npc`` 时反过来：停在交战对手页就点一次「NPC对战」，之后照常选行。
         self.opponent_source = "player"
         # 记录本轮已识别的对手来源，汇总区分玩家与 NPC。
@@ -2238,7 +2234,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self._quick_wait_probe_at: float | None = None
         self._quick_wait_probe_frame_saved = False
         # 可选项：同一份值交给 Runner 与状态机（动作由状态机生成，上限在这里守）。
-        # 默认值与 route_options 的声明一致，未开启时所有分支都与改动前相同。
+        # 默认值与 route_options 的声明一致。
         self.refresh_mode = refresh_mode
         self.max_gold_refreshes = max_gold_refreshes
         self.ticket_mode = ticket_mode
@@ -2257,7 +2253,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self.machine.skystone_purchase_count = 0
         # 本进程的战绩：胜 / 负 / 认不出。「认不出」单列，不并入负（见 ArenaOutcome）。
         self.outcome_tally = {outcome: 0 for outcome in ArenaOutcome}
-        # 名单筛选：两份都空就不挂筛选器，行为与改动前逐字相同。
+        # 黑名单和白名单均为空时不挂筛选器。
         self.hero_blacklist = tuple(hero_blacklist or ())
         self.hero_whitelist = tuple(hero_whitelist or ())
         self.hero_list_conflict = hero_list_conflict

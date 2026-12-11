@@ -425,7 +425,7 @@ class ShopRefreshRunner:
         self.poll_seconds = poll_seconds
         self.transaction_timeout = transaction_timeout
         self.open_retry_seconds = open_retry_seconds
-        # 友情点数：买不买、最多买几个；默认与改动前一致（买、最多 10 个）。
+        # 友情点数可设置是否购买和购买上限；默认购买，最多 10 个。
         self.friendship_enabled = friendship_enabled
         self.friendship_limit = friendship_limit
         self.now = runtime.now

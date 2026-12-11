@@ -72,7 +72,7 @@ ARENA_QUICK_SWITCH_REGION = (1330, 960, 200, 150)
 # 0.38~0.45 的橙黄面积，单判据会在这些页面上误判成等待页。
 # 跨端依据：两端画布同为 1982×1132 补边口径；PC 渲染的 UI 可能整体偏大 1%~3%、
 # 并带重采样模糊，故横带取 170 像素高（±3% 位移约 ±10 像素）、亮线门槛取 100。
-# 2026-12-09 离线模拟：缩放 0.97~1.03 × 高斯模糊 σ<=2，正例三项仍为
+# 跨端标定（离线缩放 0.97~1.03、模糊 σ≤2）：正例三项为
 # 覆盖率 >= 0.97 / 邻域 <= 18 / 火焰 >= 0.66；全库仅两张等待页原图通过。
 ARENA_QUICK_WAIT_EDGE_BAND = (190, 150, 1545, 170)  # x, y, w, h
 ARENA_QUICK_WAIT_EDGE_BRIGHT = 100
@@ -324,7 +324,7 @@ _PAGES = (
         required=("refresh_title", "refresh_free", "refresh_confirm"),
     ),
     # 等待页没有页面条目：它没有模板锚点，运行判据是「上边框 + 火焰」双判据
-    # （``_quick_wait_visible``）；接力识别已把它显式排在列表之前。
+    # （``_quick_wait_visible``）；接力识别先于对手列表检查等待页。
     # 快速结算页：绿色「确认」键区域在粒子/稳定/胜/负帧上逐像素一致。
     PageEvidence("arena.quick_result", required=("quick_result_confirm",)),
     # 快速对战次数用尽购买弹窗：标题专有 + 「取消」（通用文字）双锚点。
@@ -337,12 +337,7 @@ _PAGES = (
 
 
 def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
-    """竞技场证据画像。
-
-    ⚠️ 阈值只有模拟器基线一套。以前的 `PC_THRESHOLD_OVERRIDES` 是「拿模拟器的图
-    去认 PC 的按钮」导致的补丁（队伍页「战斗开始」PC 实测只有 0.711，所以才降到
-    0.70）；现在阈值不分平台，平台差异由共享判据处理。
-    """
+    """构建竞技场证据画像；两端共用阈值，平台外观差异由共享判据处理。"""
     thresholds = THRESHOLDS
     default_threshold = DEFAULT_THRESHOLD
     atoms = {

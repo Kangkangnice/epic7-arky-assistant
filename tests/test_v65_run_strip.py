@@ -43,6 +43,8 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
 
         runner.note_line("每日任务进度：arena failed")
         runner.note_line("2026-11-26 10:01:04 模式=world_boss 状态=进入路线")
+        assert runner.status_text == "正在确认运行结果"
+        runner.note_line("每日任务进度：world_boss started")
         assert runner.status_text == "执行中 · 世界首领战"
         assert panel.findChild(ArkyMascot).animation is runner.animation
         title = panel.findChild(QLabel, "runStripTitle")

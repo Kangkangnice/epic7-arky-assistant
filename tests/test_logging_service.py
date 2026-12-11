@@ -101,7 +101,10 @@ def test_managed_logs_share_real_byte_budget_and_expire(tmp_path, monkeypatch):
         append_log(root / f"epic7_{mode}.log", "x" * 12, max_bytes=100, backups=1, binary=True)
     assert not expired.exists()
     assert unrelated.read_bytes() == b"keep"
-    assert sum(p.stat().st_size for p in root.glob("*.log*")) <= 24
+    # The byte budget covers managed log content, not the cross-process
+    # lock's one-byte control record (a dotfile also matches glob("*.log*")).
+    assert sum(p.stat().st_size for p in root.glob("epic7_*.log*")) <= 24
+    assert (root / ".logs.lock").stat().st_size == 1
     assert (root / "epic7_story.log").read_bytes().endswith(b"x" * 12)
 
 

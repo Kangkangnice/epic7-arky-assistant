@@ -238,7 +238,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     assert "支线刷新倒计时：剩余 11 天 51 分" in output
     assert countdown_inputs == 3
     assert "back" in actions
-    assert sum("执行点击 动作=claim-all " in line for line in logs) == 1
+    assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
     # 成就段：先领一次、关一次奖励，再 3 次 switch-class 落在 3 个不同分类图标上，
     # 之后才允许「完成一轮」。
     assert actions[:achievement_action_count] == [
@@ -253,5 +253,5 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     sanctuary_done = next(i for i, line in enumerate(logs) if "模式=sanctuary 收尾=已回到首页" in line)
     countdown_read = next(i for i, line in enumerate(logs) if "停止=支线刷新倒计时已读取" in line)
     assert achievement_done < lobby_check < sanctuary_start < sanctuary_done < countdown_read
-    assert not any("执行点击 动作=start" in line for line in logs)
+    assert not any("发起点击 动作=start" in line for line in logs)
     assert reads and not [path for path in reads if "pc" in path.parts]

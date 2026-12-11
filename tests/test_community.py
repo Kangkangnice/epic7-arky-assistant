@@ -884,7 +884,8 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertEqual(machine.feed_icon_reswipes, 4)
         with self.assertRaises(cm.CommunityDataMissing) as ctx:
             machine._return_to_tasks(scrolled_feed(scrolled_a, 360), page, "任务做完了")
-        self.assertIn("看不见", str(ctx.exception))
+        self.assertIn("往回滚了 4 次", str(ctx.exception))
+        self.assertIn("未识别到「兑换」图标", str(ctx.exception))
 
     def test_a_still_frame_does_not_burn_the_scroll_back_ledger(self):
         """同一帧反复观察只保留首次滑动账本，不按决策帧耗尽滚动预算。"""
@@ -958,7 +959,8 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine._return_to_tasks(scrolled_b, page, "任务做完了")  # 没动：只是「还没落定」
         with self.assertRaises(cm.CommunityDataMissing) as ctx:
             machine._return_to_tasks(scrolled_b, page, "任务做完了")  # 又没动 ⇒ 到底了
-        self.assertIn("滚到顶", str(ctx.exception))
+        self.assertIn("连续 2 次未检测到列表结构变化", str(ctx.exception))
+        self.assertIn("未识别到「兑换」图标", str(ctx.exception))
         self.assertEqual(
             2,
             machine.feed_icon_reswipes,

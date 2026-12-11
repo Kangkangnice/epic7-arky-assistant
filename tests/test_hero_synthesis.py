@@ -992,7 +992,7 @@ def test_sss_material_transmit_returns_once_and_continues_cycle():
     names = [
         line.split("动作=")[1].split()[0]
         for line in logs
-        if "执行点击" in line and "动作=" in line
+        if "发起点击" in line and "动作=" in line
     ]
     assert completed == 1
     assert names.count("confirm_transmit") == 1
@@ -3449,7 +3449,7 @@ class RunnerFlowTests(unittest.TestCase):
             runner.run(max_cycles=1)
 
         clicked = [
-            line for line in logs if "执行点击" in line and "动作=" in line
+            line for line in logs if "发起点击" in line and "动作=" in line
         ]
         self.assertTrue(any("动作=open_imprint" in line for line in clicked))
         self.assertFalse(any("动作=next_card" in line for line in clicked))
@@ -3563,7 +3563,7 @@ class RunnerFlowTests(unittest.TestCase):
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs
-            if "执行点击" in line and "动作=" in line
+            if "发起点击" in line and "动作=" in line
         ]
         self.assertEqual(1, completed)
         self.assertEqual("open_filter", names[0])
@@ -3617,7 +3617,7 @@ class RunnerFlowTests(unittest.TestCase):
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs
-            if "执行点击" in line and "动作=" in line
+            if "发起点击" in line and "动作=" in line
         ]
         self.assertEqual(
             [

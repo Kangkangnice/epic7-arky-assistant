@@ -508,3 +508,30 @@ def test_report_prunes_by_age_and_total_bytes_before_publish(tmp_path):
     assert output.exists()
     assert sum(path.stat().st_size for path in reports.glob("E7-*.zip")) <= 100_000
     assert not list(reports.glob("*.report.tmp"))
+
+
+def test_manual_stop_snapshot_contains_recent_input_without_new_capture(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import ManualStop, Runtime
+    import pytest
+
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    stop = [False]
+    frames = iter([np.zeros((8, 8, 3), dtype=np.uint8)])
+    clicks = []
+    runtime = Runtime(lambda: next(frames), clicks.append,
+                      diagnostic_dir=tmp_path / "epic7_story",
+                      stop_requested=lambda: stop[0])
+    runtime.capture()
+    runtime.click((1, 2), "entry")
+    stop[0] = True
+    with pytest.raises(ManualStop):
+        runtime.click((2, 3), "blocked")
+    assert clicks == [(1, 2)]
+    assert not incident.exists()
+    with ZipFile(tmp_path / "latest_run.zip") as archive:
+        metadata = json.loads(archive.read("incident.json"))
+        assert metadata["snapshot_kind"] == "stopped"
+        assert metadata["error"] == ""
+        assert len(metadata["operations"]) == 1
+        assert archive.read(metadata["operations"][0]["image"])

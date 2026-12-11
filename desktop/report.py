@@ -63,7 +63,8 @@ _README = """第七史诗助手 运行诊断包
 生成时间  {created_at}
 版本      {version}
 失败路线  {route}
-退出码    1
+退出码    {exit_code}
+现场类型  {report_kind}
 
 提交方式
 1. 分享前检查截图和日志，遮盖昵称、通知等个人信息。
@@ -89,7 +90,7 @@ _INVESTIGATE = """# 诊断包阅读顺序
 
 ## 1. report.json
 
-- `exit_code`：1 为运行失败。0、2、130 不生成诊断包。
+- `exit_code`：实际工作进程退出码；report_kind 区分故障与最近运行现场，正常结束或停止不等于故障。
 - `failed_route`：失败路线。为空表示未能从文件名判定。
 - `failure`：失败动作、来源页、目标页、尝试次数、结论，来自失败帧的 evidence.json。
 - `top_scores`：失败帧上各锚点的实际分数与阈值，按分数降序。
@@ -147,6 +148,7 @@ def export_failure_report(
     max_age_days: int = DEFAULT_MAX_AGE_DAYS,
     user_home: Path | None = None,
     incident_path: Path | None = None,
+    latest_snapshot: bool = False,
 ) -> Path:
     """收一次失败的现场，返回生成的压缩包路径。
 
@@ -159,7 +161,7 @@ def export_failure_report(
     output_dir = root / "reports"
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / (
-        f"E7-{created_at:%Y%m%d-%H%M}-{code}.zip"
+        f"E7-{'latest-' if latest_snapshot else ''}{created_at:%Y%m%d-%H%M}-{code}.zip"
     )
 
     incident: dict = {}
@@ -214,7 +216,10 @@ def export_failure_report(
         "backend": backend,
         "pc_input_mode": pc_input_mode,
         "exit_code": exit_code,
-        "failed_route": route,
+        "failed_route": "" if latest_snapshot else route,
+        "observed_route": route,
+        "report_kind": "latest_run" if latest_snapshot else "failure",
+        "snapshot_kind": incident.get("snapshot_kind"),
         "first_error": _redact(incident.get("error", ""), home, account),
         "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
         "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
@@ -224,7 +229,7 @@ def export_failure_report(
         "recent_output": [
             _redact(line, home, account) for line in recent_output
         ],
-        "failure": _failure_summary(evidence, evidence_dir, home, account),
+        "failure": {} if latest_snapshot else _failure_summary(evidence, evidence_dir, home, account),
         "top_scores": top_scores,
         "frames": [f"frames/{name}" for name, _ in frames],
         "logs": [name for name, _ in frozen_logs] + [f"logs/{path.name}" for path in log_files],
@@ -242,6 +247,8 @@ def export_failure_report(
                     created_at=payload["created_at"].replace("T", " "),
                     version=PRODUCT_VERSION,
                     route=_route_label(route),
+                    exit_code=exit_code,
+                    report_kind="最近运行现场" if latest_snapshot else "故障",
                 )
             ),
         )
@@ -308,6 +315,9 @@ def export_failure_report(
         min(archive_max_bytes, total_max_bytes),
     )
     with _REPORT_LOCK:
+        # Only one latest-run report; a new fault supersedes the older snapshot.
+        for previous in output_dir.glob("E7-latest-*.zip"):
+            previous.unlink()
         # Reserve the final ZIP's actual bytes before opening a disk staging file.
         _prune(output_dir, keep, max_age_days=max_age_days,
                total_max_bytes=total_max_bytes, reserve_bytes=len(data))

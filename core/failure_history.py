@@ -115,6 +115,12 @@ class FailureHistory:
             "frame": identity,
             "same_frame_measurements": measurements,
         }, screen))
+        # Once actual inputs exist, historical polling frames are redundant.
+        # Preserve the first frozen observation and latest valid frame only.
+        if self._recent.maxlen != 1:
+            self._recent = deque(self._recent, maxlen=1)
+            if self._before_retry:
+                self._before_retry = self._before_retry[-1:]
 
     def _archive_operations(self, archive: ZipFile) -> list[dict[str, object]]:
         import cv2
@@ -157,13 +163,19 @@ class FailureHistory:
 
     def save(self, directory: Path, error: str, log_path: Path | None = None, *,
              stack: list[StackFrame] | None = None,
-             recognition: list[RecognitionEvent] | None = None) -> None:
+             recognition: list[RecognitionEvent] | None = None,
+             snapshot_kind: str | None = None) -> None:
         import cv2
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
         route = directory.name.removeprefix("epic7_")
-        destination = (_session_destination(Path(session_file), route)
-                       if session_file else directory / "last_failure.zip")
+        if snapshot_kind is not None:
+            if not session_file:
+                return
+            destination = Path(session_file).with_name("latest_run.zip")
+        else:
+            destination = (_session_destination(Path(session_file), route)
+                           if session_file else directory / "last_failure.zip")
         if destination is None:
             return
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -177,9 +189,10 @@ class FailureHistory:
                     "route": route,
                     "captured_at": datetime.now().isoformat(timespec="microseconds"),
                     "error": error,
+                    "snapshot_kind": snapshot_kind,
                     "exception_stack": stack or [],
                     "recognition_trace": recognition or [],
-                    "reason": self._detail or self.reason or "路线抛出异常",
+                    "reason": (snapshot_kind or self._detail or self.reason or "路线抛出异常"),
                     "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
                     "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",
                 }, ensure_ascii=False))

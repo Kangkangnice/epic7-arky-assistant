@@ -718,6 +718,8 @@ def run_mode(
             try:
                 _enter_mode(spec, machine, navigator, runtime, home_return)
             except ManualStop:
+                if os.environ.get(FAILURE_WINDOW_ENV):
+                    runtime.record_snapshot("stopped")
                 raise
             except BaseException as error:
                 # 入场异常位于业务循环之外，先记真实原因与诊断，再传播原异常。
@@ -751,7 +753,9 @@ def run_mode(
     try:
         completed = runner.run(max_cycles=max_cycles)
     except ManualStop:
-        # 用户按 P 喊停 ⇒ 一个字都不动游戏（这是全线统一口径，见 runner_base._close_out）。
+        # 用户停止后不再执行游戏输入；留证不触发抓帧。
+        if os.environ.get(FAILURE_WINDOW_ENV):
+            runtime.record_snapshot("stopped")
         raise
     except PurchaseReceiptUnclear as error:
         runtime.record_failure(error)
@@ -772,6 +776,11 @@ def run_mode(
                 home_return, runtime, mode=spec.name, cause=error
             )
         raise
+    if os.environ.get(FAILURE_WINDOW_ENV):
+        runtime.record_snapshot(
+            "stopped" if stopped_during_closeout else
+            "resource_end" if getattr(runner, "resource_exhausted", False) else "completed"
+        )
     # 竞技场给胜负；每天会跑的那几条给「这条干成了什么」。没有这两个方法就留 None。
     summary = getattr(runner, "outcome_summary", None)
     note = getattr(runner, "route_note", None)

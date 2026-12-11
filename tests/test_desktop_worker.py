@@ -751,3 +751,30 @@ def test_evidence_write_failure_does_not_hide_finished_event(tmp_path):
     worker._write_evidence("恢复后的记录")
     assert (blocked / "run.log").is_file()
     assert any("桌面日志写入恢复" in event.message for event in worker.drain_events())
+
+
+@pytest.mark.parametrize("exit_code,kind", [(0, "completed"), (130, "stopped")])
+def test_worker_publishes_latest_snapshot_without_failure_event(tmp_path, exit_code, kind):
+    def spawn(command, **kwargs):
+        incident = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("latest_run.zip")
+        with ZipFile(incident, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "", "evidence_dir": "", "snapshot_kind": kind,
+            }))
+        return FakeProcess(exit_code=exit_code)
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn)
+    for _ in range(2):
+        worker.start(RunRequest(("story",), {"story": 1}))
+        worker.join_reader()
+        assert worker.latest_report is not None
+        with ZipFile(worker.latest_report) as archive:
+            name = next(name for name in archive.namelist() if name.endswith("/report.json"))
+            report = json.loads(archive.read(name))
+        assert report["report_kind"] == "latest_run"
+        assert report["snapshot_kind"] == kind
+        assert report["observed_route"] == "story"
+        assert report["failed_route"] == ""
+        assert report["exit_code"] == exit_code
+        assert not any(event.kind == "report" for event in worker.drain_events())
+        assert len(list((worker.data_root / "reports").glob("E7-latest-*.zip"))) == 1

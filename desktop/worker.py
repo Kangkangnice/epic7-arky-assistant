@@ -96,6 +96,7 @@ class WorkerController:
         # 本次运行的启动条件。收尾成包要用（勾了哪几条、后端、输入通道、次数），
         # 这些信息只在这里有，子进程的输出里不完整。
         self._request: RunRequest | None = None
+        self.latest_report: Path | None = None
 
     @property
     def running(self) -> bool:
@@ -159,6 +160,7 @@ class WorkerController:
         self._stop_requested = False
         self._force_stopped = False
         self._request = request
+        self.latest_report = None
         # 次数写在 ``--daily-tasks`` 里（``世界首领战:2,竞技场:3``）；界面每次都把
         # 勾选那几条的次数原样传下来 ⇒ 命令行里写的就是界面上看到的。
         # 界面**没有**传次的路线（命令行 ``--daily`` 的用法）就用该路线自己的默认值。
@@ -347,8 +349,13 @@ class WorkerController:
                 f"最后输出={self._last_output} "
                 f"现场={snapshot if snapshot is not None else '-'}"
             )
-            if exit_code == 1 and not self._force_stopped:
-                self._emit_failure_report(exit_code)
+            if not self._force_stopped and self.stop_file is not None:
+                first = self.stop_file.with_name("first_failure.zip")
+                latest = self.stop_file.with_name("latest_run.zip")
+                if exit_code == 1 or first.is_file():
+                    self._emit_failure_report(exit_code)
+                elif latest.is_file():
+                    self._emit_failure_report(exit_code, latest_snapshot=True)
             self._events.put(
                 WorkerEvent(
                     "finished",
@@ -367,7 +374,7 @@ class WorkerController:
             on_recovery=lambda: self.notice("桌面日志写入恢复"),
         )
 
-    def _emit_failure_report(self, exit_code: int) -> None:
+    def _emit_failure_report(self, exit_code: int, *, latest_snapshot: bool = False) -> None:
         """把失败现场收成诊断包，并通知界面。
 
         诊断包是附加产物：写盘失败只记一行日志，不能顶掉 ``finished`` 事件，
@@ -387,15 +394,20 @@ class WorkerController:
                 exit_code=exit_code,
                 last_output=self._last_output,
                 recent_output=tuple(self._recent_output),
-                incident_path=self.stop_file.with_name("first_failure.zip") if self.stop_file else None,
+                incident_path=self.stop_file.with_name(
+                    "latest_run.zip" if latest_snapshot else "first_failure.zip"
+                ) if self.stop_file else None,
+                latest_snapshot=latest_snapshot,
             )
         except Exception as error:  # 成包失败不改写退出码与结束事件
             message = f"事件=诊断包生成失败 原因={error}"
             self._events.put(WorkerEvent("log", message))
             self._write_evidence(message, level=LogLevel.ERROR)
             return
-        self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
-        self._write_evidence(f"事件=诊断包 路径={path}")
+        self.latest_report = path
+        if not latest_snapshot:
+            self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
+        self._write_evidence(f"事件={'最近运行现场' if latest_snapshot else '诊断包'} 路径={path}")
 
     def _snapshot_current_frame(self, exit_code: int) -> Path | None:
         if exit_code in {0, 2, 130}:

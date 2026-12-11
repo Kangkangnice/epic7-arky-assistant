@@ -2125,6 +2125,14 @@ class QtDesktopWindow(FluentWindow):
         self._notify("success", "提交说明已复制", "含包名、短码与版本。")
 
     def _on_export_clicked(self) -> None:
+        # A completed run already has a self-contained archive. Do not rebuild
+        # it from potentially unrelated route selections or current screenshots.
+        latest = self.worker.latest_report
+        if not self.worker.running and latest is not None and latest.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(latest.parent)))
+            self._append_log(f"诊断包已导出：{latest}")
+            self._notify("success", "本次运行诊断包", str(latest))
+            return
         selection = self.controller.selection
         try:
             path = export_diagnostics(

@@ -1,4 +1,6 @@
 from pathlib import Path
+from hashlib import sha256
+import os
 from datetime import datetime
 import shutil
 from time import monotonic as default_monotonic
@@ -7,7 +9,7 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
-from auto_game_unified.core.failure_history import FailureHistory, exception_stack
+from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory, exception_stack
 from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
@@ -156,6 +158,8 @@ class Runtime:
         # stop.signal 文件一旦写出就一直在）。日志和诊断图只在第一次报一次，
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
         self._stop_reported = False
+        self._snapshot_kind: str | None = None
+        self._current_frame_identity: tuple[bytes, int] | None = None
 
     def capture(self) -> np.ndarray:
         screen = self.capture_unguarded()
@@ -327,8 +331,13 @@ class Runtime:
         if not self._stop_reported:
             self._stop_reported = True
             self.log(message)
-            if self.diagnostic_dir is not None and self._last_screen is not None:
-                self.save_diagnostic("manual_stop", self._last_screen)
+            if os.environ.get(FAILURE_WINDOW_ENV):
+                self.record_snapshot("stopped")
+            elif self.diagnostic_dir is not None and self._last_screen is not None:
+                try:
+                    self.save_diagnostic("manual_stop", self._last_screen)
+                except Exception as error:
+                    self._emit(f"停止现场留存失败：{error}")
         raise ManualStop(message)
 
     def log(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:
@@ -369,12 +378,36 @@ class Runtime:
             # Even when the disk is full the original route exception must survive.
             self._emit(f"故障截图留存失败：{diagnostic_error}")
 
+    def record_snapshot(self, kind: str) -> None:
+        """Keep the latest route completion/stop evidence without labeling it a fault."""
+        if (not os.environ.get(FAILURE_WINDOW_ENV) or self.failure_history is None
+                or self.diagnostic_dir is None or self._snapshot_kind == kind):
+            return
+        try:
+            self.failure_history.save(
+                self.diagnostic_dir, "", self.log_path,
+                recognition=recognition_snapshot(), snapshot_kind=kind,
+            )
+            self._snapshot_kind = kind
+        except Exception as error:
+            self._emit(f"运行现场留存失败：{error}")
+
     def save_current_frame(self, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
             raise RuntimeError("未配置诊断截图目录")
         self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         path = self.diagnostic_dir / "current.png"
-        self._write_image(path, self.capture() if screen is None else screen)
+        frame = self.capture() if screen is None else screen
+        digest = sha256(frame.tobytes()).digest()
+        previous = self._current_frame_identity
+        if previous is not None and previous[0] == digest and path.is_file():
+            if path.stat().st_mtime_ns == previous[1]:
+                # Keep crash-fallback recency without encoding unchanged pixels.
+                path.touch()
+                self._current_frame_identity = (digest, path.stat().st_mtime_ns)
+                return path
+        self._write_image(path, frame)
+        self._current_frame_identity = (digest, path.stat().st_mtime_ns)
         return path
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:

@@ -744,7 +744,7 @@ class KnightsDonationStateMachine:
                     f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
             )
-        # 3) 视口内没有可点的 ⇒ 可能一屏放不下，下滑再看（有界）。
+        # 当前视口没有通过支援条件的候选时，有界下滑。
         if self.support_scrolls < MAX_SUPPORT_SCROLLS:
             self.support_scrolls += 1
             # 滑动手势会让整列位移 ⇒ 跳过表里的 y 键失效，必须清空（否则会误跳过
@@ -761,7 +761,7 @@ class KnightsDonationStateMachine:
                 source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
                 in_page_evidence="列表整体上移（按钮行的 y 坐标变小 / 出现此前不可见的新行）",
                 reason=(
-                    f"视口内没有可支援的成员，下滑第 {self.support_scrolls}/{MAX_SUPPORT_SCROLLS} 次"
+                    f"当前视口无通过支援条件的候选，下滑第 {self.support_scrolls}/{MAX_SUPPORT_SCROLLS} 次"
                     f"{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
             )
@@ -772,7 +772,7 @@ class KnightsDonationStateMachine:
             point=tab.center,
             source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
             target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
-            reason=f"已经没有可支援的成员了，切到「每周任务」{self._skipped_note(short_rows)}{request_note}{near_miss_note}",
+            reason=f"支援扫描次数达到上限，当前无通过条件的候选，切到「每周任务」{self._skipped_note(short_rows)}{request_note}{near_miss_note}",
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
@@ -882,7 +882,7 @@ class KnightsDonationStateMachine:
                 target_pages=(state_label(KnightsDonationState.REWARD_POPUP),),
                 reason=f"有已完成的每周任务可领（绿色「领取」@{claim.center}）",
             )
-        self._finish("每周任务已经没有可领的点数档位和可领的任务了")
+        self._finish("每周任务未识别到可领档位角标或领取按钮")
         return None
 
     def _finish(self, reason: str) -> None:

@@ -240,11 +240,19 @@ class Runtime:
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 
+    def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
+        if self.failure_history is not None:
+            try:
+                self.failure_history.record_operation(kind, action, parameters)
+            except Exception as error:
+                self._emit(f"操作证据留存失败：{error}")
+
     def click(self, point: tuple[int, int], action: str) -> None:
         self._stop_if_requested()
         prefix = "空跑 " if self.dry_run else ""
         self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
+            self._record_operation("click", action, {"point": point})
             if action == "wake-campfire-ui" and self._wake is not None:
                 self._wake(point)
             else:
@@ -277,6 +285,7 @@ class Runtime:
             return
         if self._swipe is None:
             raise RuntimeError("未配置滑动动作")
+        self._record_operation("swipe", action, {"start": start, "end": end, "duration_ms": duration_ms})
         self._swipe(start, end, duration_ms)
 
     def wheel(self, point: tuple[int, int], notches: int, action: str) -> None:
@@ -288,6 +297,7 @@ class Runtime:
             return
         if self._wheel is None:
             raise RuntimeError("未配置滚轮动作")
+        self._record_operation("wheel", action, {"point": point, "notches": notches})
         self._wheel(point, notches)
 
     def back(self, action: str = "back") -> None:
@@ -297,6 +307,7 @@ class Runtime:
         if not self.dry_run:
             if self._back is None:
                 raise RuntimeError("未配置返回键动作")
+            self._record_operation("back", action, {"key": "ESC"})
             self._back()
 
     def check_stop(self) -> None:

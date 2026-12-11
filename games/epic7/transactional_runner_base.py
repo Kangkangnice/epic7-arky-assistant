@@ -26,7 +26,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
     PurchaseReceiptUnclear,
@@ -506,7 +506,8 @@ class TransactionalRunnerBase:
                             f"模式={self._MODE_LABEL} 转场重试 动作={action.name} "
                             f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
                         )
-                        self.runtime.click(point, action.name)
+                        with operation_basis(self.runtime, screen):
+                            self.runtime.click(point, action.name)
                         self.sleep(settle)
                         continue
             elif retry.source_left and not source_left_before:
@@ -699,7 +700,8 @@ class TransactionalRunnerBase:
             if battle_entry:
                 self._note_battle_window(True)
             try:
-                self._execute_transition(action)
+                with operation_basis(self.runtime, screen):
+                    self._execute_transition(action)
                 state_started = self.now()
                 # 目标为局内时交战斗监督，不依赖入场动作名称。
                 if self.machine.state is self._BATTLE_STATE:

@@ -389,3 +389,67 @@ def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeyp
     assert stack[-1]["line"] > 0
     assert all(set(frame) == {"module", "file", "function", "line"} for frame in stack)
     assert str(tmp_path) not in json.dumps(stack)
+
+
+def test_operation_window_keeps_ten_inputs_and_lossless_evidence(tmp_path, monkeypatch):
+    from auto_game_unified.core.failure_history import operation_basis
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.core.recognition_trace import recognition_scope, record_match
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    calls = []
+    runtime = Runtime(lambda: pixels.copy(), calls.append,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+    with recognition_scope():
+        for index in range(12):
+            pixels.fill(index)
+            screen = runtime.capture()
+            record_match("entry", "raw", .8, None, Match((2, 3), .9), frame=screen)
+            with operation_basis(runtime, screen):
+                runtime.click((2, 3), f"action-{index}")
+            for _ in range(8):
+                runtime.capture()
+        pixels.fill(99)
+        runtime.capture()
+        runtime.record_failure(RuntimeError("超时"))
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, incident_path=incident,
+        max_bytes=1,
+    )
+    report = json.loads(_read(output, "report.json"))
+    operations = report["operations"]
+    assert len(calls) == 12
+    assert [item["operation"] for item in operations] == list(range(3, 13))
+    assert all(item["frame_relation"] == "decision_frame" for item in operations)
+    assert all(item["status"] == "dispatch_attempt" for item in operations)
+    assert all(item["same_frame_measurements"][0]["frame"] == item["frame"] for item in operations)
+    values = [cv2.imdecode(np.frombuffer(_read(output, item["image"]), np.uint8), 1)[0, 0, 0]
+              for item in operations]
+    assert values == list(range(2, 12))
+    assert report["frames_compressed"] is False
+    assert len(report["frames"]) == 1
+    assert cv2.imdecode(np.frombuffer(_read(output, report["frames"][0]), np.uint8), 1)[0, 0, 0] == 99
+
+
+def test_operation_window_marks_fallback_and_deduplicates(tmp_path):
+    from auto_game_unified.core.runtime import Runtime
+
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    runtime = Runtime(lambda: pixels, lambda _: None, diagnostic_dir=tmp_path)
+    runtime.capture()
+    runtime.click((1, 2), "first")
+    runtime.click((1, 2), "retry")
+    runtime.dry_run = True
+    runtime.click((1, 2), "dry")
+    runtime.record_failure(RuntimeError("超时"))
+    with ZipFile(tmp_path / "last_failure.zip") as window:
+        operations = json.loads(window.read("incident.json"))["operations"]
+        assert len(operations) == 2
+        assert all(item["frame_relation"] == "last_capture_only" for item in operations)
+        assert operations[0]["image"] == operations[1]["image"]
+        assert len([name for name in window.namelist() if name.startswith("operations/")]) == 1

@@ -5,7 +5,7 @@ from contextvars import ContextVar
 import math
 from typing import Iterator, Protocol, TypedDict
 
-MAX_EVENTS = 256
+MAX_EVENTS = 4096
 
 
 class MatchMeasurement(Protocol):
@@ -70,6 +70,11 @@ def record_match(name: str, method: str, threshold: float,
         "result": "unavailable" if score is None else ("hit" if score >= threshold else "below_threshold"),
         "frame": trace.sequence if frame is trace.frame else None,
     })
+
+
+def frame_id(frame: object) -> int | None:
+    trace = _TRACE.get()
+    return trace.sequence if trace is not None and frame is trace.frame else None
 
 
 def recognition_snapshot() -> list[RecognitionEvent]:

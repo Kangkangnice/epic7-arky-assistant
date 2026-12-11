@@ -90,6 +90,7 @@ _INVESTIGATE = """# 诊断包阅读顺序
   - 分数低于阈值：该次匹配分数未达阈值；结合画面、搜索区、缩放与模板核查原因。
   - `observed=true` 仅表示该项判据命中；结合页面组合规则及其他证据核查判页。
 - `recent_output`：外层进程记录的最后若干行。
+- `operations`：最近10次输入尝试，image 指向无损图片；decision_frame 是调用方明确提供的决策图，last_capture_only 仅是最近抓帧；same_frame_measurements 是同帧实际测量，不代表全部参与决策。
 - `recognition_trace`：故障前有限条实际匹配测量；frame 为运行内采集序号，未关联原始采集对象时为空；不是重新计算的失败帧分数。
 - `exception_stack`：实际异常的调用位置（最多32帧），没有堆栈证据时为空；不包含局部变量或源码文本。
 - `frames_compressed`：帧已转为 JPG，尺寸不变。
@@ -152,6 +153,7 @@ def export_failure_report(
 
     incident: dict = {}
     frozen_logs: list[tuple[str, bytes]] = []
+    operation_entries: list[tuple[str, bytes]] = []
     if incident_path is None:
         # Standalone exports of existing data predate per-run failure windows.
         frame, route = _failure_frame(root, modes, exit_code)
@@ -170,6 +172,8 @@ def export_failure_report(
                 ]
                 frozen_logs = [(name, window.read(name)) for name in window.namelist()
                                if name.startswith("logs/")]
+                operation_entries = [(name, window.read(name)) for name in window.namelist()
+                                     if name.startswith("operations/")]
                 if incident["evidence_dir"]:
                     evidence_dir = Path(incident["evidence_dir"])
                     evidence_entries = [
@@ -203,6 +207,7 @@ def export_failure_report(
         "first_error": _redact(incident.get("error", ""), home, account),
         "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
         "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
+        "operations": _redact_json(incident.get("operations", []), home, account),
         "window_reason": _redact(incident.get("reason", ""), home, account),
         "last_output": _redact(last_output, home, account),
         "recent_output": [
@@ -270,7 +275,8 @@ def export_failure_report(
             data = _encode(json.dumps(evidence, ensure_ascii=False, indent=2))
         entries.append((name, data))
 
-    payload["frames_compressed"] = _over_limit(
+    # Operation evidence is lossless; legacy historical frames keep their old policy.
+    payload["frames_compressed"] = not operation_entries and _over_limit(
         entries, image_entries, max_bytes
     )
     if payload["frames_compressed"]:
@@ -280,6 +286,7 @@ def export_failure_report(
         ]
         payload["frames"] = [name for name, _ in image_entries]
 
+    entries.extend(operation_entries)
     entries.insert(
         1, ("report.json", _encode(json.dumps(payload, ensure_ascii=False, indent=2)))
     )

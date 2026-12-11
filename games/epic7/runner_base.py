@@ -15,7 +15,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.runtime import (
     EquipmentBagFull,
     ManualStop,
@@ -463,7 +463,8 @@ class ModeRunnerBase:
             ):
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
-            self.runtime.click(committed_action.point, committed_action.name)
+            with operation_basis(self.runtime, screen):
+                self.runtime.click(committed_action.point, committed_action.name)
             self._reset_observation(stable)
             # 状态由真正 next_action 提交；下一帧重新观察点击结果。
             return self._dispatch(NOT_STABLE)
@@ -1052,7 +1053,8 @@ class ModeRunnerBase:
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
                     )
-                self._perform_action(action)
+                with operation_basis(self.runtime, screen):
+                    self._perform_action(action)
                 self._after_action_click(action)
                 if last_transition_action is None:
                     transition_source_left = False

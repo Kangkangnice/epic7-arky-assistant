@@ -197,7 +197,7 @@ class TransactionalRunnerBase:
         """转场验收失败时的处置：返回文案 ⇒ 抛 ``RuntimeError``；返回 None ⇒ 不抛。
 
         默认抛错（远征口径：没到位就是故障，安全停止）。
-        竞技场那边只记诊断不抛（它靠下一步的状态超时兜），迁移时覆写本方法返回 None。
+        竞技场通过覆写本方法返回 None，仅记录诊断，由后续状态超时处理。
         """
         targets = "/".join(self._action_target_pages(action))
         return (

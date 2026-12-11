@@ -220,9 +220,9 @@ def confirm_text_template(
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
-    ``threshold`` 是**调用方页面自己的**视觉门槛（默认沿用本函数历史的 0.80）。
+    ``threshold`` 是**调用方页面自己的**视觉门槛（默认 0.80）。
     低通扫描与文字佐证的语义不随它改变：先低通、再过阈、再要求限区文字唯一且
-    与该候选位置一致。标题类锚点可传自己原有的阈值，不必改成 0.80。
+    与该候选位置一致。标题类锚点可传入自身阈值。
     """
     if not math.isfinite(threshold) or not 0 < threshold <= 1:
         raise ValueError(f"Invalid text-template threshold: {threshold!r}")

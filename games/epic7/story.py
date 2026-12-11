@@ -780,9 +780,7 @@ class StoryStateMachine:
     def _team_guard_blocked(self, name: str) -> bool:
         """同一个配队动作连续第 3 次被要求发出 ⇒ 这一支在这页上行不通。
 
-        正常节奏是「点一下 → 下一帧画面就变，动作名跟着变」，所以同名连续出现
-        只可能是：加号点了不出现紫加号（本关不允许配队）、管理队伍点了不进编队。
-        与其等满无进展看门狗，不如当场放弃补人、直接把「进行任务」原样发出去。
+        同一配队动作连续达到请求上限时，退出补人分支，进入任务流程。
         """
         if name != self._team_last_action:
             return False
@@ -929,7 +927,7 @@ class StoryStateMachine:
                 "左下角「管理队伍」已识别，进入编队",
             )
 
-        self._team_ready("队伍页上没有可用的配队入口（管理队伍与顶端加号都不在）")
+        self._team_ready("队伍页未识别到可用的管理队伍或顶端加号入口")
         return None
 
     def observe_battle_controls(self, screen: np.ndarray) -> BattleControls:

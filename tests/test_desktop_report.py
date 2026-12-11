@@ -613,3 +613,25 @@ def test_desktop_runtime_buffers_diagnostics_and_evidence_in_zip_only(tmp_path, 
         assert any(name.startswith("samples/") for name in archive.namelist())
     with ZipFile(checkpoint) as archive:
         assert "frames/checkpoint.png" in archive.namelist()
+
+
+def test_runtime_report_contains_structured_environment_evidence(tmp_path):
+    from auto_game_unified.core.environment_trace import note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    root, home = _root(tmp_path)
+    def probe():
+        note("pc_window_match_count", count=1, candidate_count=1)
+        return PreflightReport(PreflightStatus.PASS, "ok")
+    result = recorded_preflight(root, "pc", "start_recheck", probe)
+    output = export_failure_report(root=root, modes=("story",), backend="pc",
+                                   pc_input_mode="background", exit_code=1,
+                                   last_output="超时", user_home=home)
+    report = json.loads(_read(output, "report.json"))
+    name = "environment/environment-pc-latest.json"
+    assert report["environment_evidence"][name] == "available"
+    trace = json.loads(_read(output, name))
+    assert trace["detection_id"] == result.detection_id
+    assert trace["events"][0]["count"] == 1
+    assert "source_commit" not in trace["build_identity"]

@@ -193,8 +193,11 @@ def save_runtime_evidence_diagnostic(
             evidence["vision_session"] = tracker.snapshot()
         arguments = dict(mode=mode, action=action, source=source, targets=targets,
                          attempt=attempt, evidence=evidence, conclusion=conclusion)
-        if buffered:
-            history.retain_evidence(resolved_legacy, evidence_entries(screen, **arguments))
+        if buffered and isinstance(history, FailureHistory):
+            history.retain_evidence(resolved_legacy, evidence_entries(
+                screen, mode=mode, action=action, source=source, targets=targets,
+                attempt=attempt, evidence=evidence, conclusion=conclusion,
+            ))
             output = resolved_legacy.with_suffix("") / "evidence.json"
             runtime.log(f"已缓存视觉证据 {resolved_legacy.stem}")
         else:

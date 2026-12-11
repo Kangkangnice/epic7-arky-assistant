@@ -44,7 +44,7 @@ from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.failure_history import MAX_FRAMES, additional_incident_paths
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
-from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home
+from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home, environment_entries
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
 DEFAULT_KEEP = 20
@@ -266,6 +266,9 @@ def export_failure_report(
         )
     )
     entries.append(("investigate.md", _encode(_INVESTIGATE)))
+    environment_status, environment_files = environment_entries(root, home)
+    payload["environment_evidence"] = environment_status
+    entries.extend(environment_files)
     entries.append(
         (
             "config/run.json",
@@ -726,6 +729,10 @@ def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]
         manifest = dict(payload)
         manifest["frames"] = [name for name in payload["frames"] if name in remaining]
         manifest["logs"] = [name for name in payload["logs"] if name in remaining]
+        manifest["environment_evidence"] = {
+            name: "omitted_capacity" if name in omitted else state
+            for name, state in payload.get("environment_evidence", {}).items()
+        }
         manifest["operations"] = [
             {**item, "image": None, "image_status": "omitted_capacity"}
             if item.get("image") in omitted else item

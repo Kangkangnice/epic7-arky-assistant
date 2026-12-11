@@ -34,6 +34,12 @@ def main(argv: list[str] | None = None) -> int:
             if any(name.endswith('/report.json') or name == 'report.json' for name in names):
                 report = _load_report(archive)
                 output = _render(report)
+                if report.get("environment_evidence"):
+                    report_name = next(name for name in names
+                                       if name.endswith("/report.json") or name == "report.json")
+                    output += "\n\n" + _render_environment(
+                        archive, report, report_name.removesuffix("report.json"),
+                    )
                 missing = _missing_evidence(archive, report)
                 if missing:
                     output += "\n证据完整性：存在未找到的引用（不能据此判定识别失败）\n"
@@ -134,17 +140,18 @@ def _command_timing_lines(events: list, *, truncated: bool) -> list[str]:
     return lines
 
 
-def _render_environment(archive: ZipFile) -> str:
-    names = archive.namelist()
-    if "metadata.json" not in names:
-        raise ValueError("包内没有 report.json 或 metadata.json")
-    metadata = _read_object(archive, "metadata.json")
+def _render_environment(archive: ZipFile, metadata: dict | None = None, prefix: str = "") -> str:
+    names = {name.removeprefix(prefix) for name in archive.namelist() if name.startswith(prefix)}
+    if metadata is None:
+        if "metadata.json" not in names:
+            raise ValueError("包内没有 report.json 或 metadata.json")
+        metadata = _read_object(archive, prefix + "metadata.json")
     lines = ["环境诊断包", f"导出时版本 {_clip(metadata.get('product_version'), 80)}",
              "导出身份不代替故障发生时身份。"]
     evidence_status = metadata.get("environment_evidence")
     if isinstance(evidence_status, dict):
         labels = {"absent": "不存在", "oversize": "超过大小上限",
-                  "invalid": "结构无效", "unreadable": "读取失败"}
+                  "invalid": "结构无效", "unreadable": "读取失败", "omitted_capacity": "容量省略"}
         for backend in ("emulator", "pc"):
             for kind in ("failure", "latest"):
                 name = f"environment/environment-{backend}-{kind}.json"
@@ -159,7 +166,7 @@ def _render_environment(archive: ZipFile) -> str:
             name = f"environment/environment-{backend}-{kind}.json"
             if name not in names:
                 continue
-            report = _read_object(archive, name)
+            report = _read_object(archive, prefix + name)
             if report.get("schema_version") != 1:
                 lines.append(f"{name}：未知报告结构，需人工核对")
                 continue
@@ -172,7 +179,7 @@ def _render_environment(archive: ZipFile) -> str:
             build = build if isinstance(build, dict) else {}
             lines.extend(["", f"{backend} / {kind} / 检测 {_clip(detection_id, 80)}",
                           f"发生时间 {_clip(report.get('started_at'), 80)}",
-                          f"发生时源码 {_clip(build.get('source_commit') or '未知', 80)}",
+                          f"发生时软件版本 {_clip(build.get('product_version') or '未知', 80)}",
                           f"状态 {_clip(report.get('status'), 40)} · 错误 {_clip(report.get('error_code'), 40)}",
                           f"最后阶段 {_clip(report.get('last_stage'), 80)} · 耗时 {_clip(report.get('elapsed_ms'), 30)} ms"])
             events = report.get("events")
@@ -203,10 +210,10 @@ def _render_environment(archive: ZipFile) -> str:
     lines.append("环境日志（按实际时间核对，重试次数不等于用户数）：")
     for name in ("logs/desktop_preflight.log.1", "logs/desktop_preflight.log"):
         if name in names:
-            if archive.getinfo(name).file_size > 256 * 1024:
+            if archive.getinfo(prefix + name).file_size > 256 * 1024:
                 lines.append(f"  {name}：超过读取上限，需人工核对")
                 continue
-            raw = archive.read(name)
+            raw = archive.read(prefix + name)
             if len(raw) > 256 * 1024:
                 lines.append(f"  {name}：超过读取上限，需人工核对")
                 continue

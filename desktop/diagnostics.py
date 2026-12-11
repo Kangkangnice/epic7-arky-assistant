@@ -35,7 +35,7 @@ def append_preflight_log(root: Path, backend: str, message: str) -> None:
     path = root / "runtime_logs" / PREFLIGHT_LOG_NAME
     line = format_log_line(f"后端={backend} {message}") + "\n"
     if message in {"环境检测开始", "运行环境复检开始"}:
-        identity = json.dumps(current_build_identity(PRODUCT_VERSION), ensure_ascii=False)
+        identity = json.dumps(diagnostic_build_identity(), ensure_ascii=False)
         line += format_log_line(f"后端={backend} 构建身份={identity}") + "\n"
     append_log(path, line, max_bytes=PREFLIGHT_LOG_BYTES, backups=PREFLIGHT_LOG_BACKUPS, binary=True)
 
@@ -92,7 +92,7 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                        probe: Callable[[], PreflightReport]) -> PreflightReport:
     """Retain the actual detection, never rerun it when exporting."""
     trace = EnvironmentTrace(backend, purpose)
-    build = current_build_identity(PRODUCT_VERSION)
+    build = diagnostic_build_identity()
     latest = _trace_path(root, backend)
 
     def persist(path: Path) -> None:
@@ -176,6 +176,52 @@ def environment_summary(root: Path, backend: str, detection_id: str | None) -> s
         return ""
 
 
+def environment_log_lines(root: Path, backend: str, detection_id: str | None) -> list[str]:
+    """Render observed events from the exact completed check, without re-probing."""
+    payload, _ = _read_trace(_trace_path(root, backend))
+    if not detection_id or payload is None or payload["detection_id"] != detection_id:
+        return []
+    lines = []
+    for event in payload["events"]:
+        if not isinstance(event, dict):
+            continue
+        lines.append("环境证据 " + json.dumps(_redact_trace(event, Path.home()), ensure_ascii=False))
+    if payload.get("omitted_events"):
+        lines.append(f"环境证据截断 未记录事件={payload['omitted_events']}")
+    lines.append(f"环境检测结束 阶段={payload['last_stage']} 状态={payload['status']} "
+                 f"耗时={payload['elapsed_ms']}ms 错误码={payload['error_code'] or '无'}")
+    return lines
+
+
+def environment_entries(root: Path, home: Path) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
+    status: dict[str, str] = {}
+    entries: list[tuple[str, bytes]] = []
+    for backend in ("emulator", "pc"):
+        for failed in (False, True):
+            path = _trace_path(root, backend, failed)
+            parsed, state = _read_trace(path)
+            name = f"environment/{path.name}"
+            if parsed is not None:
+                try:
+                    text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
+                    data = text.encode("utf-8")
+                    if len(data) > _TRACE_LIMIT:
+                        state = "oversize"
+                    else:
+                        entries.append((name, data))
+                except (ValueError, RecursionError, TypeError):
+                    state = "invalid"
+            status[name] = state
+    return status, entries
+
+
+def diagnostic_build_identity() -> dict:
+    identity = dict(current_build_identity(PRODUCT_VERSION))
+    identity.pop("source_commit", None)
+    identity.pop("source_state", None)
+    return identity
+
+
 def export_diagnostics(
     mode: str | None,
     *,
@@ -193,7 +239,7 @@ def export_diagnostics(
     home = user_home or Path.home()
     metadata = {
         "product_version": PRODUCT_VERSION,
-        "build_identity": current_build_identity(PRODUCT_VERSION),
+        "build_identity": diagnostic_build_identity(),
         "mode": mode,
         "exported_at": exported_at.isoformat(timespec="seconds"),
         "python_version": platform.python_version(),
@@ -201,22 +247,9 @@ def export_diagnostics(
     }
 
     with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
-        evidence_status: dict[str, str] = {}
-        for backend in ("emulator", "pc"):
-            for failed in (False, True):
-                path = _trace_path(root, backend, failed)
-                parsed, state = _read_trace(path)
-                name = f"environment/{path.name}"
-                if parsed is not None:
-                    try:
-                        text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
-                        if len(text.encode("utf-8")) > _TRACE_LIMIT:
-                            state = "oversize"
-                        else:
-                            archive.writestr(name, text)
-                    except (ValueError, RecursionError, TypeError):
-                        state = "invalid"
-                evidence_status[name] = state
+        evidence_status, entries = environment_entries(root, home)
+        for name, content in entries:
+            archive.writestr(name, content)
         metadata["environment_evidence"] = evidence_status
         archive.writestr(
             "metadata.json",
@@ -256,7 +289,8 @@ def _redact_trace(value, home: Path):
     if isinstance(value, str):
         return _redact_home(value, home)
     if isinstance(value, dict):
-        return {key: _redact_trace(item, home) for key, item in value.items()}
+        return {key: _redact_trace(item, home) for key, item in value.items()
+                if key not in {"source_commit", "source_state"}}
     if isinstance(value, list):
         return [_redact_trace(item, home) for item in value]
     return value

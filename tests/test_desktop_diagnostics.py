@@ -93,6 +93,7 @@ def test_preflight_build_identity_is_retained_at_detection_time(tmp_path, monkey
         log = archive.read("logs/desktop_preflight.log").decode("utf-8")
         metadata = json.loads(archive.read("metadata.json"))
     assert "a" * 32 in log
+    assert "b" * 40 not in log
     assert "c" * 32 not in log
     assert metadata["build_identity"]["build_id"] == "c" * 32
 
@@ -234,3 +235,20 @@ def test_trace_checkpoint_still_updates_after_event_limit(tmp_path):
         return PreflightReport(PreflightStatus.PASS, "ok")
 
     assert recorded_preflight(tmp_path, "pc", "manual", probe).can_start
+
+
+def test_environment_log_lines_use_exact_detection_and_actual_events(tmp_path):
+    from auto_game_unified.core.environment_trace import stage, note
+    from auto_game_unified.desktop.diagnostics import environment_log_lines, recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        stage("pc_initialization")
+        note("pc_window_match_count", count=0, candidate_count=1)
+        return PreflightReport(PreflightStatus.BLOCK, "blocked", error_code="ENV-PC-002")
+
+    result = recorded_preflight(tmp_path, "pc", "manual", probe)
+    lines = environment_log_lines(tmp_path, "pc", result.detection_id)
+    assert any('"candidate_count": 1' in line for line in lines)
+    assert any("ENV-PC-002" in line for line in lines)
+    assert environment_log_lines(tmp_path, "pc", "older") == []

@@ -47,8 +47,6 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     BUY_BUTTON_WHITE_PIXELS,
     BUY_ROW_PAIR_TOLERANCE,
     BUY_TO_CATEGORY_DY,
-    STONE_NAME_TOLERANCE,
-    STONE_NAME_TO_BUY_DY,
     MAP_BUTTON_BLUE_RATIO,
     MAP_BUTTON_MIN_SCORE,
     MAP_CANVAS,
@@ -66,6 +64,7 @@ from auto_game_unified.games.epic7.evidence.shop_purchase import (
     ShopRow,
     ShopRowLayout,
     read_shop_row,
+    read_shop_row_name,
 )
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -416,6 +415,9 @@ class LabyrinthStoneStateMachine:
         # 按钮可买（白字足）却没认出卖的是什么的行：这一行被跳过、不买，
         # 收尾时如实报出去 —— 少买一行不能没人知道。
         self.unrecognised_buyable_rows: list[int] = []
+        # 按钮白字没量够、连同行配额也读不出来的行：无法判定卖没卖完，跳过不买，
+        # 收尾时如实报出去 —— 与「认出是别的商品」分开写，别混成一笔糊涂账。
+        self.unmeasured_buy_rows: list[int] = []
         # 有界重试账本（上限见模块常量）。
         self.map_drags = 0
         self.pin_clicks = 0
@@ -561,7 +563,6 @@ class LabyrinthStoneStateMachine:
         不以单个亮点或相对亮度判定可购买；报价、授权与回执由后续步骤复核。
         """
         categories = self._locate_all(screen, "stone_category")
-        stones = self._locate_all(screen, "stone_in_name")
         # 图标路：三张图共用同一个搜索区、同一把尺子，命中任意一个就算目标商品。
         # 友情点数可关闭；关闭后它不进入目标名单，也不会被当成「缺购买按钮」。
         icon_kinds = [
@@ -584,8 +585,21 @@ class LabyrinthStoneStateMachine:
                 # 这一行已经提交过购买：不管回执核对结果如何都不再点，防重复扣费。
                 continue
             live = button_white_pixels(screen, button.center)
+            quote = None
             if live < BUY_BUTTON_WHITE_PIXELS:
-                continue  # 这一行已经卖完了（按钮旁写着 0/1，按钮上没有白字）
+                # 白字只是「按钮亮不亮」的代理，会被指针/UI 遮挡失真（实机首屏 y=734
+                # 一帧量不足、下滑后同一行却量到 771）。可买与否改用同行配额复核：
+                # 有余量就是还能买，配额 0/1 才是售罄。
+                quote = read_shop_row(screen, button.center[1], MERCHANT_ROW)
+                if quote is None:
+                    if not any(
+                        abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
+                        for y in self.unmeasured_buy_rows
+                    ):
+                        self.unmeasured_buy_rows.append(button.center[1])
+                    continue
+                if quote.quota[0] <= 0:
+                    continue  # 配额 0/1，售罄
             icon_kind = next(
                 (
                     kind
@@ -600,12 +614,14 @@ class LabyrinthStoneStateMachine:
                 <= BUY_ROW_PAIR_TOLERANCE
                 for category in categories
             )
-            name_ok = any(
-                abs(stone.center[1] - (button.center[1] + STONE_NAME_TO_BUY_DY))
-                <= STONE_NAME_TOLERANCE
-                for stone in stones
-            )
-            if icon_kind is None and not (category_ok and name_ok):
+            # 名字判据走 OCR：读整行名，含「强化石」才算强化石行。
+            # 名字本身就是文字，OCR 不受字体画法/单个字形缩放影响；
+            # 单字模板在 PC 上会失配（实测 0.599 < 0.8），模拟器与 PC 统一用 OCR。
+            name_ok = False
+            if icon_kind is None and category_ok:
+                name = read_shop_row_name(screen, button.center[1], MERCHANT_ROW)
+                name_ok = name is not None and name.endswith("强化石")
+            if icon_kind is None and not name_ok:
                 # 按钮可买却没认出货：这一行不买，记下来由收尾报出去。
                 if not any(
                     abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
@@ -613,7 +629,7 @@ class LabyrinthStoneStateMachine:
                 ):
                     self.unrecognised_buyable_rows.append(button.center[1])
                 continue
-            return button, live, icon_kind or "stone"
+            return button, live, icon_kind or "stone", quote
         return None
 
     # ---- 动作构造 ----
@@ -1026,8 +1042,8 @@ class LabyrinthStoneStateMachine:
             self.handled_rows.clear()
         row = self._buyable_row(screen)
         if row is not None:
-            button, live, kind = row
-            quote = read_shop_row(screen, button.center[1], MERCHANT_ROW)
+            button, live, kind, row_quote = row
+            quote = row_quote or read_shop_row(screen, button.center[1], MERCHANT_ROW)
             names = {
                 "friendship": {"友情点数"},
                 "covenant": {"圣约书签", "誓约书签"},
@@ -1096,7 +1112,6 @@ class LabyrinthStoneStateMachine:
         「这几行我认出来了、只是卖完了」，而不是「我没认出来」。
         """
         categories = self._locate_all(screen, "stone_category")
-        stones = self._locate_all(screen, "stone_in_name")
         buttons = self._locate_all(screen, "buy_button")
         sold: list[tuple[int, int]] = []
         for button in sorted(buttons, key=lambda match: match.center[1]):
@@ -1105,12 +1120,10 @@ class LabyrinthStoneStateMachine:
                 <= BUY_ROW_PAIR_TOLERANCE
                 for category in categories
             )
-            name_ok = any(
-                abs(stone.center[1] - (button.center[1] + STONE_NAME_TO_BUY_DY))
-                <= STONE_NAME_TOLERANCE
-                for stone in stones
-            )
-            if not (category_ok and name_ok):
+            if not category_ok:
+                continue
+            name = read_shop_row_name(screen, button.center[1], MERCHANT_ROW)
+            if name is None or not name.endswith("强化石"):
                 continue
             if button_white_pixels(screen, button.center) < BUY_BUTTON_WHITE_PIXELS:
                 sold.append(button.center)
@@ -1292,6 +1305,7 @@ class LabyrinthStoneStateMachine:
             self.receipt_kind,
             list(self.handled_rows),
             list(self.unrecognised_buyable_rows),
+            list(self.unmeasured_buy_rows),
             self.shop_scroll_verified,
             self.shop_scan_unproven,
             self._shop_scroll_pending,
@@ -1328,6 +1342,7 @@ class LabyrinthStoneStateMachine:
                 self.receipt_kind,
                 self.handled_rows,
                 self.unrecognised_buyable_rows,
+                self.unmeasured_buy_rows,
                 self.shop_scroll_verified,
                 self.shop_scan_unproven,
                 self._shop_scroll_pending,
@@ -1527,6 +1542,14 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             where = "、".join(f"y={y}" for y in missed[:3])
             missed_note = f"另有 {len(missed)} 行可买按钮没认出商品类别（{where}），未购买"
             note = f"{note}；{missed_note}" if note else missed_note
+        unmeasured = getattr(self.machine, "unmeasured_buy_rows", ())
+        if unmeasured:
+            where = "、".join(f"y={y}" for y in unmeasured[:3])
+            unmeasured_note = (
+                f"另有 {len(unmeasured)} 行按钮白字与配额都没读出（{where}），"
+                "无法判定是否售罄，未购买"
+            )
+            note = f"{note}；{unmeasured_note}" if note else unmeasured_note
         return note
 
     def _log_cycle_completed(self) -> None:

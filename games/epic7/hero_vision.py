@@ -37,6 +37,12 @@ BUTTON_DISC_RADIUS = 58
 HERO_INFO_TAB_ZONE = (0, 150, 127, 105)
 EQUIPMENT_TAB_ZONE = (0, 255, 127, 105)
 SELECTED_TAB_BLUE_MIN = 1000
+# 合成结果层正文句：标题模板压不住时唯一可用的文字佐证。
+# 2026-12-10 PC 实测：标题模板 0.7289（阈 0.82，实机「刻印记忆」比模板宽 2.8%/高 2.3%），
+# 同帧这行正文 OCR 0.9277、关闭控件模板 0.8108（阈 0.78）。
+# 「点击关闭」是跨页同形的通用控件，按既有纪律不得判页，故只认这行本页独有文案。
+IMPRINT_RESULT_COPY_ZONE = (620, 395, 700, 70)
+IMPRINT_RESULT_COPY = "找回了遗失的记忆碎片，献身技能的等级提升了。"
 
 
 class FilterObservation(Enum):
@@ -694,10 +700,23 @@ class HeroVisionMixin:
         ⚠️ 同上：模板可选时缺了会返回 False，于是
         「合成结果覆盖层必须先关闭，不能点击覆盖层下的返回箭头」这条保护**静默消失**。
         现在必需。
+
+        模板压不住时用本页正文句补充：PC 把同一块 UI 画大了约 2.5%，标题模板实测
+        0.7289 而阈值 0.82，模拟器同源帧是 1.0000。文字佐证只在**关闭控件这个结构
+        锚点先成立**时才采信（0009：OCR 命中须另有结构证据），且不认通用「点击关闭」。
         """
         title = self._locate(screen, "imprint_result_title")
         close = self._locate(screen, "imprint_result_close")
-        return title is not None and close is not None
+        if title is not None and close is not None:
+            return True
+        if close is None:
+            return False
+        return find_exact_text(
+            screen,
+            IMPRINT_RESULT_COPY_ZONE,
+            IMPRINT_RESULT_COPY,
+            self._REFERENCE_SIZE,
+        ) is not None
 
     def _transmit_grid_filled(self, screen: np.ndarray) -> bool:
         gray = self._zone_gray(screen, self._TRANSMIT_GRID_ZONE)

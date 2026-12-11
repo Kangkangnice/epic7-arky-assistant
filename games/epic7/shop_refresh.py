@@ -254,12 +254,15 @@ class ShopRefreshStateMachine:
         self.phase = ShopPhase.WAIT_PURCHASE_CONFIRM
 
     def can_retry_open_purchase(self, visible_row: ShopRowObservation) -> bool:
+        # 跨帧认行用 kind + 位置容差，与 _pending_row_visible / _remember_sold 同口径。
+        # row_key 是逐像素 SHA1，只适合判「变了没有」，点击没生效而光效在动时它必然变，
+        # 拿它当「还是不是同一行」会把补点预算永久锁死。
         pending = self.pending_purchase
         return bool(
             self.phase is ShopPhase.WAIT_PURCHASE_CONFIRM
             and pending is not None
-            and visible_row.row_key == pending.row.row_key
             and visible_row.kind is pending.row.kind
+            and abs(visible_row.item_center[1] - pending.row.item_center[1]) <= 90
         )
 
     def validate_purchase_popup(
@@ -573,6 +576,7 @@ class ShopRefreshRunner:
         point: tuple[int, int],
         action: str,
         target_page: ShopPage,
+        source_page: ShopPage,
         source_point: Callable[[ShopObservation], tuple[int, int] | None],
         source_screen: np.ndarray | None = None,
     ) -> tuple[np.ndarray, ShopObservation]:
@@ -598,8 +602,8 @@ class ShopRefreshRunner:
                 retry_recovered(self.runtime, f"商店重试 {action}")
                 return screen, observation
             if self._retry_input(
-                retry, observation, action=action, screen=screen,
-                point=source_point(observation) if observation.page is not target_page else None,
+                retry, observation, action=action, screen=screen, source_page=source_page,
+                point=source_point(observation) if observation.page is source_page else None,
             ):
                 stable.reset()
             self.sleep(self.poll_seconds)
@@ -615,11 +619,18 @@ class ShopRefreshRunner:
         observation: ShopObservation,
         *,
         action: str,
+        source_page: ShopPage,
         point: tuple[int, int] | None,
         screen: np.ndarray | None = None,
     ) -> bool:
-        """来源连续成立、当前控件可操作且预算尚在时补点。"""
-        retry.observe(None if observation.page is ShopPage.UNKNOWN else point is not None)
+        """来源页仍在、当前控件可操作且预算尚在时补点。
+
+        来源是否还在只按页面身份判定，不按控件是否可定位判定。
+        """
+        if observation.page is ShopPage.UNKNOWN:
+            retry.observe(None)
+        else:
+            retry.observe(observation.page is source_page)
         if point is None or not retry.can_retry:
             return False
         freeze_before_retry(self.runtime, f"商店重试 {action}")
@@ -649,6 +660,7 @@ class ShopRefreshRunner:
             point=row.buy_point,
             action="open_purchase_confirm",
             target_page=ShopPage.PURCHASE_CONFIRM,
+            source_page=ShopPage.SHOP,
             source_screen=source_screen,
             source_point=lambda observation: next(
                 (
@@ -704,6 +716,7 @@ class ShopRefreshRunner:
                 return
             self._retry_input(
                 retry, observation, action="confirm_purchase", screen=screen,
+                source_page=ShopPage.PURCHASE_CONFIRM,
                 point=(
                     observation.confirm_point
                     if observation.page is ShopPage.PURCHASE_CONFIRM
@@ -841,6 +854,7 @@ class ShopRefreshRunner:
             point=source.refresh_point,
             action="open_refresh_confirm",
             target_page=ShopPage.REFRESH_CONFIRM,
+            source_page=ShopPage.SHOP,
             source_screen=source_screen,
             source_point=lambda observation: (
                 observation.refresh_point
@@ -878,6 +892,7 @@ class ShopRefreshRunner:
             observation = self.observer.observe(screen)
             self._retry_input(
                 retry, observation, action="confirm_refresh", screen=screen,
+                source_page=ShopPage.REFRESH_CONFIRM,
                 point=(
                     observation.confirm_point
                     if observation.page is ShopPage.REFRESH_CONFIRM

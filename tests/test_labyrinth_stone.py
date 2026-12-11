@@ -516,7 +516,7 @@ def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
 
     first = machine._buyable_row(frame("shop"))
     assert first is not None
-    button, _live, kind = first
+    button, _live, kind, _quote = first
     assert button.center == (1792, 299)
     assert kind == "friendship"
 
@@ -530,6 +530,46 @@ def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
     without_friendship = machine._buyable_row(frame("shop"))
     assert without_friendship is not None
     assert without_friendship[2] == "stone"
+
+
+def test_stone_identity_is_decided_by_the_ocr_row_name(monkeypatch):
+    """名字判据就是同行 OCR 整行名：读成强化石才买，别的名字不买。"""
+    machine = build_machine(entered=True, teleported=True, buy_friendship=False)
+
+    def name_by_row(screen, y, layout):
+        return "下级饰品强化石" if y == 516 else "下级强化拳套"
+
+    monkeypatch.setattr(labyrinth_stone, "read_shop_row_name", name_by_row)
+
+    row = machine._buyable_row(frame("shop"))
+    assert row is not None
+    assert row[0].center[1] == 516
+    assert row[2] == "stone"
+
+
+def test_unreadable_ocr_name_records_the_row_instead_of_buying(monkeypatch):
+    """OCR 读不出名字：不买，但必须记账，不能静默跳过。"""
+    machine = build_machine(entered=True, teleported=True, buy_friendship=False)
+    monkeypatch.setattr(
+        labyrinth_stone, "read_shop_row_name", lambda screen, y, layout: None
+    )
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unrecognised_buyable_rows, "认不出名字的行必须记账"
+
+
+def test_sold_out_rows_use_the_ocr_row_name(monkeypatch):
+    """卖完的强化石行也要靠 OCR 名字认出并计入，而不是「没认出来」。"""
+    machine = build_machine(entered=True, teleported=True)
+    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 0)
+    monkeypatch.setattr(
+        labyrinth_stone,
+        "read_shop_row_name",
+        lambda screen, y, layout: "下级饰品强化石" if y == 516 else None,
+    )
+
+    sold = [center[1] for center in machine._sold_out_stone_rows(frame("shop"))]
+    assert 516 in sold
 
 
 def test_leaving_the_shop_closes_the_pass_instead_of_reopening_it():
@@ -662,8 +702,11 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
     mid = top.copy()
     mid[154:1024, 652:1870] = top[262:1132, 652:1870]
     sold_out_button = bottom[603:649, 1747:1837]
+    # 售罄行必须按钮与配额一起售罄（配额 0/1），否则「按钮灰、配额还在」是自相矛盾的帧。
+    sold_out_quota = bottom[383:431, 1630:1710]
     for y in (191, 408, 626, 843, 1061):
         mid[y - 23:y + 23, 1747:1837] = sold_out_button
+        mid[y - 25:y + 23, 1630:1710] = sold_out_quota
     machine, _, runner = replay_shop(entered=True)
     machine._shop_scroll_candidate = machine._shop_signature(top)
     runner._after_action_click(
@@ -1232,10 +1275,40 @@ def test_a_sold_out_row_is_not_recorded_as_unrecognised(monkeypatch):
         return real(image, name) if name == "buy_button" else []
 
     monkeypatch.setattr(machine, "_locate_all", only_buttons)
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 10**9)
+    # 售罄的真正判据是同行配额 0/1：白字不足时配额没了就不买，也不记「没认出货」。
+    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 0)
+
+    class _SoldOut:
+        quota = (0, 1)
+
+    monkeypatch.setattr(
+        labyrinth_stone, "read_shop_row", lambda screen, y, layout: _SoldOut()
+    )
 
     assert machine._buyable_row(frame("shop")) is None
     assert machine.unrecognised_buyable_rows == []
+
+
+def test_under_measured_row_still_bought_when_quota_remains(monkeypatch):
+    """白字落在 4~399 是量歪了：配额还有余量就按可买，别把首屏行静默漏掉。"""
+    machine = build_machine(entered=True, teleported=True)
+    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 200)
+
+    row = machine._buyable_row(frame("shop"))
+    assert row is not None, "白字量歪但配额有余量的行不能被当成售罄跳过"
+    assert row[0].center[1] == 299
+    assert row[3] is not None and row[3].quota[0] > 0
+    assert machine.unmeasured_buy_rows == []
+
+
+def test_under_measured_row_with_unreadable_quota_is_recorded(monkeypatch):
+    """白字量歪、配额也读不出：无法判定售罄，跳过但如实记账。"""
+    machine = build_machine(entered=True, teleported=True)
+    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 200)
+    monkeypatch.setattr(labyrinth_stone, "read_shop_row", lambda screen, y, layout: None)
+
+    assert machine._buyable_row(frame("shop")) is None
+    assert machine.unmeasured_buy_rows, "白字与配额都没读出的行必须记下来"
 
 
 def test_route_note_reports_rows_skipped_without_a_recognised_kind():
@@ -1249,3 +1322,16 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
 
     assert "没认出商品类别" in note
     assert "y=843" in note
+
+
+def test_route_note_reports_rows_with_no_readable_button_or_quota():
+    """白字与配额都没读出的行：无法判定售罄，收尾要单独报出来。"""
+    machine = build_machine(entered=True, teleported=True)
+    runtime = FakeRuntime([], step=1.0)
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+    machine.unmeasured_buy_rows.append(299)
+
+    note = runner.route_note()
+
+    assert "无法判定是否售罄" in note
+    assert "y=299" in note

@@ -719,7 +719,7 @@ class AdbEmulatorClient:
         result = self._runner(self.adb, [*self._base(), "shell", "pidof", self.device.game_package])
         pids = (result.stdout or b"").split()
         if result.returncode != 0 or str(self.device.game_pid).encode("ascii") not in pids:
-            raise RuntimeError("模拟器游戏进程身份已变化，请重新检测环境")
+            raise RuntimeError(f"原游戏进程 PID 未通过复查；退出码={result.returncode}；期望PID={self.device.game_pid}；读取PID={pids!r}")
 
     def description(self) -> str:
         return f"ADB 设备 {self.device.serial}（游戏进程 {self.device.game_pid}）"

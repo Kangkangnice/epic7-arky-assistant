@@ -159,10 +159,7 @@ _RESUMABLE_STATES = tuple(
         LabyrinthStoneState.LOBBY,
         LabyrinthStoneState.FINISHED,
         LabyrinthStoneState.BUY_CONFIRM,
-        # 2026-12-08：快捷菜单**不是迷宫专属页**。回家流程为了回大厅会自己打开它，
-        # 而接力探测排在「点酒馆」之前 ⇒ 把这一帧认成迷宫接力点、跳过整条路线，
-        # 回家后收尾对账「商店巡检没做」再报错（12-08 07:31 实跑复现）。
-        # 停在菜单上按「不在迷宫」处理：回大厅重走一遍，代价只是时间。
+        # 快捷菜单是全局覆盖页，不能证明迷宫接力身份。
         LabyrinthStoneState.QUICK_MENU,
     )
 )
@@ -922,7 +919,7 @@ class LabyrinthStoneStateMachine:
                 target_pages=(state_label(LabyrinthStoneState.ROOM),),
                 reason=f"传送确认框「确定」（消耗 3 士气，中心={button.center}）",
             )
-        # 没点过出口 pin 却冒出传送框 ⇒ 多半是拖地图那一下空点戳到了别的 pin。
+        # 未取得传送授权时不确认传送弹窗。
         # 按取消退回地图，绝不替它确认（传送到不知道哪儿去是最贵的错）。
         self.teleport_armed = False
         cancel = self._required(screen, "teleport_cancel_button")
@@ -934,7 +931,7 @@ class LabyrinthStoneStateMachine:
                 state_label(LabyrinthStoneState.MAP),
                 state_label(LabyrinthStoneState.ROOM),
             ),
-            reason=f"这个传送框不是本路线叫出来的，按取消（中心={cancel.center}）",
+            reason=f"无传送授权记录，按取消（中心={cancel.center}）",
         )
 
     def _at_unknown_dialog(self, screen: np.ndarray):
@@ -1132,7 +1129,7 @@ class LabyrinthStoneStateMachine:
     def _at_buy_confirm(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.BUY_CONFIRM)
         if not self.buy_armed:
-            # 没点过「购买」却冒出确认框 ⇒ 不是本路线叫出来的（多半是你自己手动点的）。
+            # 无购买授权记录时禁止确认购买。
             # 认不出这一行买的是什么，就**绝不替人按确定** —— 花的是真金白银。
             cancel = self._required(screen, "buy_dialog_cancel")
             return self._action(
@@ -1140,7 +1137,7 @@ class LabyrinthStoneStateMachine:
                 point=cancel.center,
                 source_page=page,
                 target_pages=(state_label(LabyrinthStoneState.SHOP),),
-                reason=f"这个购买框不是本路线点出来的，按取消（中心={cancel.center}）",
+                reason=f"无购买授权记录，按取消（中心={cancel.center}）",
             )
         button = self._required(screen, "buy_dialog_confirm")
         quote = self.pending_quote
@@ -1580,9 +1577,7 @@ def detect_resume_point(
     会被当成「还没进场」，又点一次「选择队伍」把人送进迷宫 —— 与接力「就地接着做」的本意相反。
 
     ⚠️ 停在**右上角快捷菜单**上返回 None：那是所有路线共用的全局覆盖页，
-    分不出「在迷宫里按的」还是「在大厅按的」；而回家流程为了回大厅会自己把
-    它打开，接力若认这一页，就会跳过整条路线、回家后才报「商店巡检没做」
-    （2026-12-08 07:31 实跑复现）。
+    无法单凭该页面确认迷宫接力身份。
 
     ⚠️ 停在大厅上返回 None：那一页是本路线的**终点**也是所有路线的起点，
     认不出才对（否则每次开跑都会跳过导航）。

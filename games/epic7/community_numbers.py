@@ -108,7 +108,7 @@ def normalize_glyph(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndar
     """裁出字形、按高度缩放到 ``GLYPH_CANVAS``、水平居中放进固定画布（0/255）。
 
     高度归一让**同一字体的不同字号**共用一套模板 —— 社区页上余额是 26px、限购角标
-    是 16px，切出来都进同一张 18x24 画布。
+    是 16px，切出来都进同一张 22x30 画布。
     """
     x, y, width, height = box
     crop = mask[y : y + height, x : x + width]
@@ -204,8 +204,14 @@ def read_digits(
     mask = binarize(patch, light_on_dark=light_on_dark)
     found = glyph_boxes(mask)
     if not found:
+        record_observation("community_number", "normalized_glyph", "unavailable",
+                           frame=screen, region=box, threshold=min_score,
+                           details={"component_count": 0, "reason": "no_glyphs"})
         return Readout(None, 0.0, "没切到字形")
     if len(found) > GLYPH_MAX_COUNT:
+        record_observation("community_number", "normalized_glyph", "unavailable",
+                           frame=screen, region=box, threshold=min_score,
+                           details={"component_count": len(found), "reason": "component_limit"})
         return Readout(None, 0.0, f"字形过多({len(found)})")
 
     text = ""
@@ -257,6 +263,9 @@ def read_pair(
     mask = binarize(patch, light_on_dark=light_on_dark)
     found = glyph_boxes(mask)
     if len(found) != 3:
+        record_observation("community_pair", "normalized_glyph", "unavailable",
+                           frame=screen, region=region, threshold=min_score,
+                           details={"component_count": len(found), "expected_components": 3})
         return Readout(None, 0.0, f"应当切出 3 个组件，实际 {len(found)} 个")
 
     digits: list[int] = []

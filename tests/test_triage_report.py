@@ -205,3 +205,14 @@ def test_latest_run_is_not_a_failed_route(tmp_path, capsys):
     output = capsys.readouterr().out
     assert "退出码 130 · 最近运行路线 story" in output
     assert "失败路线" not in output
+
+
+def test_triage_checks_image_references_without_extracting(tmp_path, capsys):
+    report = {"operations": [{"operation": 1, "image": "operations/0001.png"}],
+              "frames": ["frames/failure.png"],
+              "session_omitted_entries": [{"path": "operations/0002.png"}]}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "证据完整性：存在未找到的引用" in output
+    assert "缺失 E7-20261123-2315-A3F9/operations/0001.png" in output
+    assert "临时容量省略 operations/0002.png" in output

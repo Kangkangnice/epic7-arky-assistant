@@ -553,3 +553,33 @@ def test_automatic_report_redacts_notification_credentials(tmp_path):
     assert "TOKEN123" not in log
     assert "OPENID-XYZ" not in log
     assert "TOKEN123" not in report["last_output"]
+
+
+def test_session_spool_budget_counts_actual_zip_bytes(tmp_path, monkeypatch):
+    from auto_game_unified.core import failure_history
+    from auto_game_unified.core.runtime import Runtime
+
+    first = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(first))
+    monkeypatch.setattr(failure_history, "SESSION_ARCHIVE_BYTES", 45_000)
+    rng = np.random.default_rng(21)
+    runtime = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+                      lambda _: None, diagnostic_dir=tmp_path / "epic7_story")
+    for _ in range(4):
+        runtime.capture()
+        runtime.click((1, 2), "entry")
+    runtime.capture()
+    runtime.record_failure(RuntimeError("first"))
+    assert first.exists()
+    other = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+                    lambda _: None, diagnostic_dir=tmp_path / "epic7_arena")
+    other.capture()
+    other.record_failure(RuntimeError("second"))
+    assert len(list(tmp_path.glob("first_failure.route-*.zip"))) == 1
+    assert sum(path.stat().st_size for path in tmp_path.glob("*.zip")) <= 45_000
+    with ZipFile(first) as archive:
+        incident = json.loads(archive.read("incident.json"))
+        assert incident["omitted_entries"]
+        assert all(item["image"] is None or item["image"] in archive.namelist()
+                   for item in incident["operations"])
+        assert any(name.startswith("frames/") for name in archive.namelist())

@@ -227,6 +227,7 @@ def export_failure_report(
         "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
         "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
         "operations": _redact_json(incident.get("operations", []), home, account),
+        "session_omitted_entries": _redact_json(incident.get("omitted_entries", []), home, account),
         "window_reason": _redact(incident.get("reason", ""), home, account),
         "last_output": _redact(last_output, home, account),
         "recent_output": [

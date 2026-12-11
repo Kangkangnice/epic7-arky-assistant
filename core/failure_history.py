@@ -4,13 +4,14 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Iterator
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
 from auto_game_unified.core.logging_service import log_parts
@@ -25,6 +26,8 @@ FAILURE_WINDOW_ENV = "EPIC7_FAILURE_WINDOW"
 MAX_FRAMES = 5
 MAX_OPERATIONS = 10
 MAX_STACK_FRAMES = 32
+# Worker session spool is bounded separately from the published reports.
+SESSION_ARCHIVE_BYTES = 50_000_000
 StackFrame = dict[str, str | int]
 
 
@@ -122,7 +125,7 @@ class FailureHistory:
             if self._before_retry:
                 self._before_retry = self._before_retry[-1:]
 
-    def _archive_operations(self, archive: ZipFile) -> list[dict[str, object]]:
+    def _archive_operations(self, entries: dict[str, bytes]) -> list[dict[str, object]]:
         import cv2
 
         result: list[dict[str, object]] = []
@@ -138,7 +141,7 @@ class FailureHistory:
                     if not ok:
                         raise OSError("操作证据帧编码失败")
                     name = f"operations/{str(metadata['operation']).zfill(4)}.png"
-                    archive.writestr(name, encoded.tobytes())
+                    entries[name] = encoded.tobytes()
                     images[key] = name
                 metadata["image"] = name
             result.append(metadata)
@@ -180,48 +183,118 @@ class FailureHistory:
         if destination is None:
             return
         destination.parent.mkdir(parents=True, exist_ok=True)
+        entries: dict[str, bytes] = {}
+        operations = self._archive_operations(entries)
+        metadata = {
+            "operations": operations,
+            "route": route,
+            "captured_at": datetime.now().isoformat(timespec="microseconds"),
+            "error": error,
+            "snapshot_kind": snapshot_kind,
+            "exception_stack": stack or [],
+            "recognition_trace": recognition or [],
+            "reason": (snapshot_kind or self._detail or self.reason or "路线抛出异常"),
+            "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
+            "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",
+        }
+        frames = tuple(self._recent) if self._before_retry is None else self._before_retry
+        if operations:
+            frames = self._before_retry[-1:] if self._before_retry else ()
+            if self._recent and (not frames or frames[-1][0] != self._recent[-1][0]):
+                frames = (*frames, self._recent[-1])
+        elif self._before_retry is not None and self._recent:
+            latest = self._recent[-1]
+            if not frames or frames[-1][0] != latest[0]:
+                frames = (*frames, latest)
+        for index, (stamp, rgb) in enumerate(frames, 1):
+            ok, encoded = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+            if not ok:
+                raise OSError("诊断帧编码失败")
+            entries[f"frames/{index:02d}_{stamp}.png"] = encoded.tobytes()
+        if log_path is not None:
+            for path in log_parts(log_path, backups=1):
+                entries[f"logs/{path.name}"] = path.read_bytes()
+        if self.evidence_frame:
+            for name in ("evidence.json", "screen.png", "source.png", "target.png"):
+                path = self.evidence_frame.with_suffix("") / name
+                if path.is_file():
+                    entries[f"evidence/{name}"] = path.read_bytes()
+
+        # The worker owns this temporary directory; route writes are sequential.
+        # A latest-run snapshot must not crowd out a later fault.
+        if session_file:
+            first = Path(session_file)
+            latest_path = first.with_name("latest_run.zip")
+            if snapshot_kind is not None and first.exists():
+                return
+            siblings = [path for path in [first, *additional_incident_paths(first), latest_path]
+                        if path != destination and path.is_file()]
+            if snapshot_kind is None and latest_path in siblings:
+                latest_path.unlink()
+                siblings.remove(latest_path)
+            available = SESSION_ARCHIVE_BYTES - sum(path.stat().st_size for path in siblings)
+            # Leave room for subsequent routes' metadata, even if the first
+            # failure contains unusually large full-screen images.
+            if destination == first or snapshot_kind is not None:
+                available = min(available, SESSION_ARCHIVE_BYTES * 9 // 10)
+        else:
+            available = SESSION_ARCHIVE_BYTES
+        data = _bounded_incident(metadata, entries, available)
+        # Replacing a latest snapshot must not temporarily double its disk use.
+        destination.unlink(missing_ok=True)
         with NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
             staging = Path(tmp.name)
         try:
-            with ZipFile(staging, "w") as archive:
-                operations = self._archive_operations(archive)
-                archive.writestr("incident.json", json.dumps({
-                    "operations": operations,
-                    "route": route,
-                    "captured_at": datetime.now().isoformat(timespec="microseconds"),
-                    "error": error,
-                    "snapshot_kind": snapshot_kind,
-                    "exception_stack": stack or [],
-                    "recognition_trace": recognition or [],
-                    "reason": (snapshot_kind or self._detail or self.reason or "路线抛出异常"),
-                    "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
-                    "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",
-                }, ensure_ascii=False))
-                frames = tuple(self._recent) if self._before_retry is None else self._before_retry
-                if operations:
-                    frames = self._before_retry[-1:] if self._before_retry else ()
-                    if self._recent and (not frames or frames[-1][0] != self._recent[-1][0]):
-                        frames = (*frames, self._recent[-1])
-                elif self._before_retry is not None and self._recent:
-                    latest = self._recent[-1]
-                    if not frames or frames[-1][0] != latest[0]:
-                        frames = (*frames, latest)
-                for index, (stamp, rgb) in enumerate(frames, 1):
-                    ok, encoded = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-                    if not ok:
-                        raise OSError("诊断帧编码失败")
-                    archive.writestr(f"frames/{index:02d}_{stamp}.png", encoded.tobytes())
-                if log_path is not None:
-                    for path in log_parts(log_path, backups=1):
-                        archive.write(path, f"logs/{path.name}")
-                if self.evidence_frame:
-                    for name in ("evidence.json", "screen.png", "source.png", "target.png"):
-                        path = self.evidence_frame.with_suffix("") / name
-                        if path.is_file():
-                            archive.write(path, f"evidence/{name}")
+            staging.write_bytes(data)
             staging.replace(destination)
         finally:
             staging.unlink(missing_ok=True)
+
+
+def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> bytes:
+    """Fit actual ZIP bytes; never rescale or JPEG-encode evidence to save space."""
+    if limit <= 0:
+        raise OSError("临时诊断容量已耗尽")
+    remaining = dict(entries)
+    omitted: list[str] = []
+    frames = sorted(name for name in entries if name.startswith("frames/"))
+    def priority(name: str) -> tuple[int, str]:
+        if name.startswith("logs/") and name.endswith(".1"):
+            return (0, name)
+        if name.startswith("operations/"):
+            return (1, name)
+        if name.startswith("frames/") and name != frames[-1]:
+            return (2, name)
+        if name.startswith("logs/"):
+            return (3, name)
+        if name.endswith(("/source.png", "/target.png")):
+            return (4, name)
+        if name == "evidence/screen.png":
+            return (6, name)
+        return (5, name)
+    optional = sorted((name for name in entries if name != "evidence/evidence.json"), key=priority)
+    while True:
+        manifest = dict(metadata)
+        manifest["operations"] = [
+            {**item, "image": None, "image_status": "omitted_capacity"}
+            if item.get("image") in omitted else item
+            for item in metadata["operations"]
+        ]
+        manifest["omitted_entries"] = [{"path": name, "reason": "session_capacity"}
+                                       for name in omitted]
+        with BytesIO() as buffer:
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                archive.writestr("incident.json", json.dumps(manifest, ensure_ascii=False))
+                for name, content in remaining.items():
+                    archive.writestr(name, content,
+                                     compress_type=ZIP_STORED if name.endswith(".png") else ZIP_DEFLATED)
+            if buffer.tell() <= limit:
+                return buffer.getvalue()
+        if not optional:
+            raise OSError("临时诊断容量不足以保存故障清单")
+        name = optional.pop(0)
+        del remaining[name]
+        omitted.append(name)
 
 
 @contextmanager

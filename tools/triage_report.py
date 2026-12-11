@@ -32,7 +32,12 @@ def main(argv: list[str] | None = None) -> int:
         with ZipFile(args.archive) as archive:
             names = archive.namelist()
             if any(name.endswith('/report.json') or name == 'report.json' for name in names):
-                output = _render(_load_report(archive))
+                report = _load_report(archive)
+                output = _render(report)
+                missing = _missing_evidence(archive, report)
+                if missing:
+                    output += "\n证据完整性：存在未找到的引用（不能据此判定识别失败）\n"
+                    output += "\n".join(f"  缺失 {name}" for name in missing)
             else:
                 output = _render_environment(archive)
     except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError, TypeError, AttributeError, KeyError) as error:
@@ -53,6 +58,36 @@ def _load_report(archive: ZipFile) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("report.json 不是对象")
     return payload
+
+
+def _missing_evidence(archive: ZipFile, report: dict) -> list[str]:
+    names = set(archive.namelist())
+    target = next(name for name in names if name.endswith("/report.json") or name == "report.json")
+    prefix = target.removesuffix("report.json")
+    missing: list[str] = []
+
+    def check(folder: str, name: object) -> None:
+        if isinstance(name, str) and name and folder + name not in names:
+            missing.append(folder + name)
+
+    for name in [*(report.get("frames") or []), *(report.get("logs") or [])]:
+        check(prefix, name)
+    for operation in report.get("operations") or []:
+        check(prefix, operation.get("image"))
+    for item in report.get("additional_incidents") or []:
+        path = item.get("path")
+        if item.get("status") != "captured" or not isinstance(path, str):
+            continue
+        check(prefix, path)
+        if prefix + path not in names:
+            continue
+        incident = _read_object(archive, prefix + path, limit=4 * 1024 * 1024)
+        folder = prefix + path.removesuffix("incident.json")
+        for name in incident.get("files") or []:
+            check(folder, name)
+        for operation in incident.get("operations") or []:
+            check(folder, operation.get("image"))
+    return sorted(set(missing))
 
 
 def _read_object(archive: ZipFile, name: str, *, limit: int = 256 * 1024) -> dict:
@@ -224,6 +259,8 @@ def _render(report: dict) -> str:
             lines.append(f"其他故障 证据读取失败 · {_clip(item.get('error_type'), 80)}")
     for item in report.get("omitted_entries") or []:
         lines.append(f"容量省略 {_clip(item.get('path'), 180)}")
+    for item in report.get("session_omitted_entries") or []:
+        lines.append(f"临时容量省略 {_clip(item.get('path'), 180)}")
     lines.append("")
     lines.append("识别分数")
     scores = report.get("top_scores") or []

@@ -328,7 +328,7 @@ def _ocr_number(
     region: tuple[int, int, int, int] | None = None,
     field: str = "number",
 ) -> Optional[int]:
-    """在一小块画面里读数字：原图优先，读不出再换颜色掩膜 / 放大倍率。
+    """在小块画面中遍历原图、颜色掩膜与配置的放大倍率。
 
     每个候选都要同时满足「整串匹配」与置信度门槛；任一步抛错都算读不出。
     多个候选读到不同数字时取**置信度最高**的，不取最大数值。
@@ -379,8 +379,8 @@ def read_row_numbers_ocr(
 ) -> RowNumbers:
     """用 OCR 读一行「持有：N」与「支援 M 个」；模拟器与 PC 共用这一条。
 
-    与原字模路径的差别：覆盖全部数字（不再限于 0~5）、不依赖模板字模、
-    两种后端同一判据。读不出的一侧是 ``None``，调用方必须跳过该行而不是点它。
+    两种后端共用 OCR 判据，不依赖数字模板。读不出的一侧返回 ``None``，
+    调用方跳过该行。
     """
     if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
         screen.shape[0] / reference_size[1] - 1

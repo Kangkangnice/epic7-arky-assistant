@@ -34,6 +34,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 
 
 # 整列一条：三行「积分N」都在这一条里，一次 OCR 拿全。
@@ -84,17 +85,25 @@ def read_opponent_points(
     """
     engine = _ocr_engine()
     if engine is None or screen is None or screen.size == 0:
+        record_observation("arena_points", "ocr", "unavailable", frame=screen,
+                           details={"engine_available": engine is not None,
+                                    "frame_available": screen is not None and bool(screen.size)})
         return (None, None, None)
     x, y, width, height = _scaled_strip(screen, reference_size)
     crop = screen[y : y + height, x : x + width]
     if crop.size == 0:
+        record_observation("arena_points", "ocr", "invalid_region", frame=screen,
+                           region=(x, y, width, height), details={})
         return (None, None, None)
     crop = cv2.resize(
         crop, (width * _SCALE, height * _SCALE), interpolation=cv2.INTER_CUBIC
     )
     try:
         result, _elapse = run_ocr(engine, crop)
-    except Exception:  # noqa: BLE001 - OCR 内部错误不该把整条路线打挂
+    except Exception as error:  # noqa: BLE001 - OCR failure yields no reading
+        record_observation("arena_points", "ocr", "unavailable", frame=screen,
+                           region=(x, y, width, height),
+                           details={"error_type": type(error).__name__, "error": str(error)[:200]})
         return (None, None, None)
 
     scale_y = screen.shape[0] / reference_size[1]
@@ -117,4 +126,10 @@ def read_opponent_points(
         # 同一行出现两个候选时取更靠近基线的那个。
         if row not in found or offset < found[row][0]:
             found[row] = (offset, int(match.group(1)))
-    return tuple(found[row][1] if row in found else None for row in range(3))
+    values = tuple(found[row][1] if row in found else None for row in range(3))
+    if recognition_active():
+        record_observation("arena_points", "ocr", "read" if found else "not_accepted",
+                           frame=screen, region=(x, y, width, height),
+                           details={"values": values, "ocr_line_count": len(result or []),
+                                    "row_offsets": {row: item[0] for row, item in found.items()}})
+    return values

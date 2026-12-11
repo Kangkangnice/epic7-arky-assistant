@@ -1361,13 +1361,13 @@ class SideStoryStateMachine(StoryStateMachine):
                     reason="支线故事页：点右上「支线故事」标签，进可进入列表（不走快速入场）",
                     target_states=(StoryState.STAGE,),
                 )
-            # 标签没认出来：保留旧路（快速入场），失败关闭而不是干等。
+            # 标签未识别时使用已识别的快速入场按钮。
             return True, self._action(
                 "enter_quick_entry",
                 entry.center,
                 source_page="支线故事",
                 target_pages=("Episode详情", "关卡地图", "期次主页"),
-                reason="支线故事页的快速入场按钮已识别（标签未认出，退回旧路）",
+                reason="支线故事标签未识别，快速入场按钮已识别",
                 target_states=(StoryState.STAGE,),
             )
 

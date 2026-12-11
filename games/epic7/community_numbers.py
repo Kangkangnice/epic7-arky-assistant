@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import best_match, load_template
+from auto_game_unified.core.recognition_trace import record_observation
 
 # 竖屏基准画布（宽, 高）—— 与 ``core.portrait.PORTRAIT_CANVAS`` 同值。
 # 不直接 import 是为了让本模块能脱离模拟器环境单独测试；改一处要改两处，
@@ -67,7 +68,7 @@ class Readout:
 
     def describe(self) -> str:
         if self.value is None:
-            return f"读不出（{self.source}，最高分 {self.score:.3f}）"
+            return f"读不出（{self.source}）"
         return f"{self.value}（{self.source}，{self.score:.3f}）"
 
 
@@ -216,12 +217,24 @@ def read_digits(
             score = glyph_score(glyph, template)
             if score > best_score:
                 best_digit, best_score = digit, score
+        record_observation(
+            "community_digit", "normalized_glyph",
+            "accepted" if best_digit is not None and best_score >= min_score else "not_accepted",
+            frame=screen, region=box, threshold=min_score,
+            score=best_score if best_digit is not None else None,
+            details={"position": len(text) + 1, "candidate_digit": best_digit,
+                     "glyph_box": glyph_box},
+        )
         if best_digit is None or best_score < min_score:
             return Readout(None, max(best_score, 0.0), f"第{len(text) + 1}位认不出")
         text += str(best_digit)
         worst = min(worst, best_score)
 
-    return Readout(int(text), worst, f"{len(found)} 位")
+    value = int(text)
+    record_observation("community_number", "normalized_glyph", "read", frame=screen,
+                       region=box, threshold=min_score, score=worst,
+                       details={"value": value, "score_kind": "minimum_digit_score"})
+    return Readout(value, worst, f"{len(found)} 位")
 
 
 def read_pair(
@@ -255,6 +268,14 @@ def read_pair(
             score = glyph_score(glyph, template)
             if score > best_score:
                 best_digit, best_score = digit, score
+        record_observation(
+            "community_pair_digit", "normalized_glyph",
+            "accepted" if best_digit is not None and best_score >= min_score else "not_accepted",
+            frame=screen, region=region, threshold=min_score,
+            score=best_score if best_digit is not None else None,
+            details={"position": index + 1, "candidate_digit": best_digit,
+                     "glyph_box": glyph_box},
+        )
         if best_digit is None or best_score < min_score:
             return Readout(
                 None,
@@ -264,7 +285,11 @@ def read_pair(
         digits.append(best_digit)
         worst = min(worst, best_score)
 
-    return Readout((digits[0], digits[1]), worst, "字形×2")
+    value = (digits[0], digits[1])
+    record_observation("community_pair", "normalized_glyph", "read", frame=screen,
+                       region=region, threshold=min_score, score=worst,
+                       details={"value": value, "score_kind": "minimum_digit_score"})
+    return Readout(value, worst, "字形×2")
 
 
 def read_string(

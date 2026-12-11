@@ -1,4 +1,4 @@
-"""竞技场对手行「积分」的读数，供「对手偏好」排序使用（2026-11-15）。
+"""竞技场对手行「积分」的读数，供「对手偏好」排序使用。
 
 ## 为什么读积分
 
@@ -114,7 +114,7 @@ def read_opponent_points(
         if abs(baselines[row] - top) > tolerance:
             continue
         offset = abs(baselines[row] - top)
-        # 同一行出现两个候选时取更靠近基线的那个（另一条多半是昵称里的「积分」）。
+        # 同一行出现两个候选时取更靠近基线的那个。
         if row not in found or offset < found[row][0]:
             found[row] = (offset, int(match.group(1)))
     return tuple(found[row][1] if row in found else None for row in range(3))

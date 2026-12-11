@@ -1061,8 +1061,7 @@ class QtDesktopWindow(FluentWindow):
         followup.addSpacing(t.SPACE_MD)
         # 「完成后关机」是本次运行之后做什么，和「开始任务」放在一起，
         # 点开始前一眼能看见；不放进上面的环境卡（那张卡说的是怎么连游戏）。
-        # 每组「文字在左、开关在右」并紧挨着；开关本身就是开/关状态，
-        # 不再显示 On/Off 文案，也避免两组之间被空档拉开距离。
+        # 每组文字与开关相邻，开关自身表达状态，无需 On/Off 文案。
         shutdown_row = QHBoxLayout()
         shutdown_row.setSpacing(6)
         self.shutdown_switch = SwitchButton(self)
@@ -1194,9 +1193,7 @@ class QtDesktopWindow(FluentWindow):
         layout.addWidget(status)
 
         # ── 块二：结果明细 ──────────────────────────────────────────────────
-        # 一条路线一行（状态、轮次、用时、原因），不再是把整轮塞成一段话；
-        # 统计行的各项相加等于本轮项数 —— 待确认 / 未完成 / 未执行都单列，
-        # 不会再出现「10 项只交代得出 6 项」。
+        # 每条路线单列状态、轮次、用时和原因；各状态统计之和等于本轮项数。
         self.result_card = PixelPanel(page)
         result_layout = QVBoxLayout(self.result_card)
         result_layout.setContentsMargins(11, 6, 11, 7)
@@ -1226,9 +1223,7 @@ class QtDesktopWindow(FluentWindow):
         self.run_routes.setAccessibleName("本次路线进度")
         result_layout.addWidget(self.run_routes, 1)
 
-        # 诊断包操作条：贴在结果卡底部，不再单独成卡 —— 它只在要提交时才用得上，
-        # 单独一张卡会跟「本轮结果」抢同一层注意力。也没有「关闭」：关掉就等于
-        # 把这两个按钮一起收走，要等下轮失败才能再拿到。
+        # 诊断包操作条位于结果卡底部，保留诊断操作入口。
         self.report_strip = QFrame(self.result_card)
         self.report_strip.setObjectName("reportStrip")
         self.report_strip.setStyleSheet(
@@ -1587,8 +1582,7 @@ class QtDesktopWindow(FluentWindow):
         default_color = t.WARNING if outcome == "stopping" else t.INFO if outcome == "running" else t.INK
         set_label_color(self.run_title, _VERDICT_COLORS.get(outcome, default_color))
         self.run_count.setText(f"已处理 {done} / {total} 项" if total else "")
-        # 完结后不再显示「已处理 N / M」：结果卡标题右侧已经有同一个数，
-        # 而且进度若没收到汇总（崩溃早退），这里会与结果卡的统计对不上。
+        # 运行结束后仅由结果卡展示统计，避免未收到汇总时出现两套计数。
         self.run_count.setVisible(bool(total) and not finished)
         percent = round(100 * done / total) if total else 0
         self.run_progress_bar.setValue(percent)

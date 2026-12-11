@@ -959,7 +959,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine._return_to_tasks(scrolled_b, page, "任务做完了")  # 没动：只是「还没落定」
         with self.assertRaises(cm.CommunityDataMissing) as ctx:
             machine._return_to_tasks(scrolled_b, page, "任务做完了")  # 又没动 ⇒ 到底了
-        self.assertIn("连续 2 次未检测到列表结构变化", str(ctx.exception))
+        self.assertIn("又连着 2 次未检测到列表结构变化", str(ctx.exception))
         self.assertIn("未识别到「兑换」图标", str(ctx.exception))
         self.assertEqual(
             2,

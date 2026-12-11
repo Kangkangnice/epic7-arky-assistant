@@ -15,6 +15,7 @@ from typing import Callable, Mapping
 from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
 )
@@ -138,9 +139,7 @@ class WorkerController:
                     "运行次数不能为负数" if minimum == 0 else "运行次数必须是正整数"
                 )
 
-        self._temporary = tempfile.TemporaryDirectory(
-            prefix="epic7-auto-assistant-"
-        )
+        self._temporary = create_session(self.data_root)
         self.stop_file = Path(self._temporary.name) / "stop.signal"
         # 路线参数走**文件**、不走命令行：Windows 下命令行要过一遍引号与编码，
         # 中文和引号容易被吃掉（本项目在中文路径上踩过这类坑）。

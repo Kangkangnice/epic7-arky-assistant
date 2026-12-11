@@ -3,7 +3,6 @@ import functools
 import json
 import os
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -19,6 +18,7 @@ from auto_game_unified.core.countdown import (
 )
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
+from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
@@ -1503,7 +1503,7 @@ def cli_entry(argv: list[str] | None = None) -> int:
     # Keep the CLI's original validation and exit semantics. Diagnostic errors
     # must never replace a task failure or prevent it from starting.
     try:
-        temporary = tempfile.TemporaryDirectory(prefix="epic7-auto-assistant-")
+        temporary = create_session(DATA_ROOT)
     except OSError as error:
         print(f"诊断会话创建失败：{error}", flush=True)
         raise

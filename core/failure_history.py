@@ -15,6 +15,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
 from auto_game_unified.core.logging_service import log_parts
+from auto_game_unified.core.diagnostic_spool import STAGING_SUFFIX, spool_capacity
 from auto_game_unified.core.recognition_trace import RecognitionEvent, frame_id, recognition_snapshot
 
 if TYPE_CHECKING:
@@ -275,16 +276,7 @@ class FailureHistory:
                 available = min(available, SESSION_ARCHIVE_BYTES * 9 // 10)
         else:
             available = SESSION_ARCHIVE_BYTES
-        data = _bounded_incident(metadata, entries, available)
-        # Replacing a latest snapshot must not temporarily double its disk use.
-        destination.unlink(missing_ok=True)
-        with NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
-            staging = Path(tmp.name)
-        try:
-            staging.write_bytes(data)
-            staging.replace(destination)
-        finally:
-            staging.unlink(missing_ok=True)
+        _publish_incident(destination, metadata, entries, available)
 
 
 def encode_rgb_png(screen: "np.ndarray") -> bytes:
@@ -310,15 +302,22 @@ def save_crash_checkpoint(first: Path, route: str, screen: "np.ndarray") -> None
         "evidence_dir": "", "operations": [],
         "worker_account": os.environ.get(ACCOUNT_ENV, ""),
     }
-    data = _bounded_incident(metadata, {"frames/checkpoint.png": encode_rgb_png(screen)}, available)
-    destination.unlink(missing_ok=True)
-    with NamedTemporaryFile(dir=destination.parent, suffix=".zip", delete=False) as tmp:
-        staging = Path(tmp.name)
-    try:
-        staging.write_bytes(data)
-        staging.replace(destination)
-    finally:
-        staging.unlink(missing_ok=True)
+    _publish_incident(destination, metadata, {"frames/checkpoint.png": encode_rgb_png(screen)}, available)
+
+
+def _publish_incident(destination: Path, metadata: dict, entries: dict[str, bytes],
+                      available: int) -> None:
+    with spool_capacity(destination, available) as limit:
+        data = _bounded_incident(metadata, entries, limit)
+        # Do not temporarily double the reserved disk usage on replacement.
+        destination.unlink(missing_ok=True)
+        with NamedTemporaryFile(dir=destination.parent, suffix=STAGING_SUFFIX, delete=False) as tmp:
+            staging = Path(tmp.name)
+        try:
+            staging.write_bytes(data)
+            staging.replace(destination)
+        finally:
+            staging.unlink(missing_ok=True)
 
 
 def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> bytes:

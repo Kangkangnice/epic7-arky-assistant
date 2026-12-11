@@ -47,6 +47,25 @@ class OperationEvidence:
     screen: "np.ndarray | None"
 
 
+def additional_incident_paths(first: Path) -> list[Path]:
+    """List secondary route incidents in their capture order within this session."""
+    return sorted(first.parent.glob(f"{first.stem}.route-*.zip"),
+                  key=lambda path: (path.stat().st_mtime_ns, path.name))
+
+
+def _session_destination(first: Path, route: str) -> Path | None:
+    if not first.exists():
+        return first
+    with ZipFile(first) as archive:
+        primary = json.loads(archive.read("incident.json"))
+    if primary["route"] == route:
+        return None
+    # A daily outcome may report a route already captured by Runtime. Keep
+    # its earlier evidence rather than replacing it with an empty snapshot.
+    secondary = first.with_name(f"{first.stem}.route-{route}.zip")
+    return None if secondary.exists() else secondary
+
+
 class FailureHistory:
     def __init__(self) -> None:
         self._recent: deque[tuple[str, np.ndarray]] = deque(maxlen=MAX_FRAMES)
@@ -142,9 +161,10 @@ class FailureHistory:
         import cv2
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
-        destination = Path(session_file) if session_file else directory / "last_failure.zip"
-        # Daily routes run sequentially in the worker. Later failures share this destination.
-        if session_file and destination.exists():
+        route = directory.name.removeprefix("epic7_")
+        destination = (_session_destination(Path(session_file), route)
+                       if session_file else directory / "last_failure.zip")
+        if destination is None:
             return
         destination.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:
@@ -154,7 +174,8 @@ class FailureHistory:
                 operations = self._archive_operations(archive)
                 archive.writestr("incident.json", json.dumps({
                     "operations": operations,
-                    "route": directory.name.removeprefix("epic7_"),
+                    "route": route,
+                    "captured_at": datetime.now().isoformat(timespec="microseconds"),
                     "error": error,
                     "exception_stack": stack or [],
                     "recognition_trace": recognition or [],

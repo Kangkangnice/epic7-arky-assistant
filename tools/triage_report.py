@@ -213,6 +213,14 @@ def _render(report: dict) -> str:
         lines.append(f"首个故障 {report['first_error']}")
         lines.append(f"截帧时机 {report['window_reason']}")
     lines.append(f"最后输出 {_clip(report.get('last_output'), 160)}")
+    for item in report.get("additional_incidents") or []:
+        if item.get("status") == "captured":
+            lines.append(f"其他故障 {_clip(item.get('route'), 80)} · "
+                         f"{_clip(item.get('error'), 160)} · {item.get('path', '-')}")
+        else:
+            lines.append(f"其他故障 证据读取失败 · {_clip(item.get('error_type'), 80)}")
+    for item in report.get("omitted_entries") or []:
+        lines.append(f"容量省略 {_clip(item.get('path'), 180)}")
     lines.append("")
     lines.append("识别分数")
     scores = report.get("top_scores") or []
@@ -228,6 +236,11 @@ def _render(report: dict) -> str:
         lines.append(
             f"  {score} {relation} {threshold}  {state}  {row.get('atom', '-')}"
         )
+    lines.append("")
+    lines.append("操作记录")
+    for item in report.get("operations") or []:
+        lines.append(f"  #{item.get('operation', '-')} {_clip(item.get('action'), 100)} "
+                     f"· {item.get('frame_relation', '-')} · {item.get('image') or '无图'}")
     lines.append("")
     lines.append("画面")
     for name in report.get("frames") or []:

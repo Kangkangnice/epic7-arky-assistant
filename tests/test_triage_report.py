@@ -180,3 +180,20 @@ def test_missing_score_and_observation_are_not_reported_as_misses(tmp_path, caps
     assert all("??" in row and "<" not in row for row in rows)
     assert "unknown" in rows[0]
     assert "miss" in rows[1]
+
+
+def test_triage_lists_secondary_failures_and_capacity_omissions(tmp_path, capsys):
+    report = {
+        "failed_route": "story",
+        "additional_incidents": [{"route": "arena", "error": "超时", "status": "captured",
+                                  "path": "incidents/02/incident.json"}],
+        "omitted_entries": [{"path": "operations/0001.png", "reason": "archive_capacity"}],
+        "operations": [{"operation": 1, "action": "entry", "frame_relation": "decision_frame",
+                        "image": None, "image_status": "omitted_capacity"}],
+    }
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "其他故障 arena" in output
+    assert "incidents/02/incident.json" in output
+    assert "容量省略 operations/0001.png" in output
+    assert "decision_frame · 无图" in output

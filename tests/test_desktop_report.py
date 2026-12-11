@@ -231,7 +231,11 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     other = Runtime(lambda: pixels, lambda _: None,
                     diagnostic_dir=root / "runtime_diagnostics" / "epic7_arena")
     other.capture()
+    other.click((1, 2), "arena-entry")
     other.record_failure(RuntimeError("另一条路线"))
+    # The daily outcome callback must not replace the actual Runtime evidence.
+    from auto_game_unified.core.failure_history import FailureHistory
+    FailureHistory().save(root / "runtime_diagnostics" / "epic7_arena", "重复汇总")
     output = export_failure_report(
         root=root, modes=("story", "arena"), backend="pc", pc_input_mode="background",
         exit_code=1, last_output="已回大厅", user_home=home, incident_path=incident,
@@ -248,6 +252,15 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     values = [cv2.imdecode(np.frombuffer(_read(output, name), np.uint8), 1)[0, 0, 0]
               for name in report["frames"]]
     assert values == [3, 4, 5, 6, 7, 29]
+    assert len(report["additional_incidents"]) == 1
+    secondary = report["additional_incidents"][0]
+    assert secondary["route"] == "arena"
+    assert secondary["error"] == "RuntimeError: 另一条路线"
+    metadata = json.loads(_read(output, secondary["path"]))
+    assert metadata["operations"][0]["action"] == "arena-entry"
+    folder = secondary["path"].rsplit("/", 1)[0]
+    assert _read(output, f"{folder}/{metadata['operations'][0]['image']}")
+    assert "worker_account" not in metadata
 
 
 def test_incident_preserves_exact_evidence_screen_when_frozen(tmp_path, monkeypatch):
@@ -485,7 +498,7 @@ def test_report_prunes_by_age_and_total_bytes_before_publish(tmp_path):
     stamp = time() - 31 * 86400
     os.utime(expired, (stamp, stamp))
     large = reports / "E7-large.zip"
-    large.write_bytes(b"x" * 90_000)
+    large.write_bytes(b"x" * 99_999)
     output = export_failure_report(
         root=root, modes=("story",), backend="pc", pc_input_mode="background",
         exit_code=1, last_output="超时", user_home=home, total_max_bytes=100_000,

@@ -282,14 +282,22 @@ def _render(report: dict) -> str:
     lines.append("识别分数")
     scores = report.get("top_scores") or []
     if not scores:
-        lines.append("  无（未找到失败帧的证据包）")
+        lines.append("  无可展示的识别分数")
     for row in scores:
         score = _num(row.get("score"))
         threshold = _num(row.get("threshold"))
         passed = _passes(row)
         relation = "??" if passed is None else (">=" if passed else "< ")
         observed = row.get("observed")
-        state = "observed" if observed is True else ("miss    " if observed is False else "unknown ")
+        truth = row.get("truth")
+        if truth in {"PRESENT", "ABSENT", "UNKNOWN"}:
+            state = {"PRESENT": "observed", "ABSENT": "miss    ", "UNKNOWN": "unknown "}[truth]
+        elif observed is True:
+            state = "observed"
+        elif observed is False and passed is not None:
+            state = "miss    "
+        else:
+            state = "unknown "
         lines.append(
             f"  {score} {relation} {threshold}  {state}  {row.get('atom', '-')}"
         )

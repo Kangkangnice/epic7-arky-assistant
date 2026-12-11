@@ -33,9 +33,6 @@ import os
 from pathlib import Path
 import platform
 import sys
-from tempfile import NamedTemporaryFile
-from threading import RLock
-from time import time
 from typing import Mapping, Sequence
 from uuid import uuid4
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -47,13 +44,11 @@ from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home, environment_entries
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
 
-DEFAULT_KEEP = 20
-DEFAULT_MAX_AGE_DAYS = 30
-DEFAULT_ARCHIVE_BYTES = 50_000_000
-DEFAULT_TOTAL_BYTES = 1_000_000_000
+from auto_game_unified.desktop.report_storage import (
+    DEFAULT_KEEP, DEFAULT_MAX_AGE_DAYS, DEFAULT_ARCHIVE_BYTES, DEFAULT_TOTAL_BYTES, publish_archive,
+)
 # Legacy historical frame conversion threshold, not the ZIP size limit.
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
-_REPORT_LOCK = RLock()
 #: 日志随包只取最新两份（本体与一份轮转）。
 LOG_PARTS = 2
 
@@ -330,20 +325,11 @@ def export_failure_report(
         archive_path.stem, payload, [*entries, *image_entries],
         min(archive_max_bytes, total_max_bytes),
     )
-    with _REPORT_LOCK:
-        # Only one latest-run report; a new fault supersedes the older snapshot.
-        for previous in output_dir.glob("E7-latest-*.zip"):
-            previous.unlink()
-        # Reserve the final ZIP's actual bytes before opening a disk staging file.
-        _prune(output_dir, keep, max_age_days=max_age_days,
-               total_max_bytes=total_max_bytes, reserve_bytes=len(data))
-        with NamedTemporaryFile(dir=output_dir, suffix=".report.tmp", delete=False) as tmp:
-            staging = Path(tmp.name)
-        try:
-            staging.write_bytes(data)
-            staging.replace(archive_path)
-        finally:
-            staging.unlink(missing_ok=True)
+    publish_archive(
+        archive_path, data, keep=keep, max_age_days=max_age_days,
+        total_max_bytes=total_max_bytes, archive_max_bytes=archive_max_bytes,
+        legacy_directory=root / "diagnostics", replace_latest=True,
+    )
     return archive_path
 
 
@@ -773,22 +759,3 @@ def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]
             omitted.append(name)
 
 
-def _prune(output_dir: Path, keep: int, *, max_age_days: int,
-           total_max_bytes: int, reserve_bytes: int = 0) -> None:
-    cutoff = time() - max_age_days * 86400
-    archives = sorted(output_dir.glob("E7-*.zip"), key=lambda path: (_mtime(path), path.name))
-    retained = []
-    for path in archives:
-        stat = path.stat()
-        if stat.st_mtime < cutoff:
-            path.unlink()
-        else:
-            retained.append((path, stat.st_size))
-    total = sum(size for _, size in retained)
-    reserved_count = 1 if reserve_bytes else 0
-    while len(retained) + reserved_count > keep or total + reserve_bytes > total_max_bytes:
-        if not retained:
-            raise _ArchiveLimitExceeded("诊断目录容量不足")
-        path, size = retained.pop(0)
-        path.unlink()
-        total -= size

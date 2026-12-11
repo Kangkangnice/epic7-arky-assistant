@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from io import BytesIO
 import json
 from pathlib import Path
 import platform
@@ -21,6 +22,9 @@ from auto_game_unified.core.logging_service import (
     append_log, format_log_line, log_parts,
 )
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
+from auto_game_unified.desktop.report_storage import (
+    DEFAULT_ARCHIVE_BYTES, DEFAULT_KEEP, DEFAULT_MAX_AGE_DAYS, DEFAULT_TOTAL_BYTES, publish_archive,
+)
 if TYPE_CHECKING:
     from auto_game_unified.desktop.preflight import PreflightReport
 
@@ -228,13 +232,17 @@ def export_diagnostics(
     root: Path,
     output_dir: Path,
     user_home: Path | None = None,
+    keep: int = DEFAULT_KEEP,
+    archive_max_bytes: int = DEFAULT_ARCHIVE_BYTES,
+    total_max_bytes: int = DEFAULT_TOTAL_BYTES,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
 ) -> Path:
     if mode is not None:
         route_by_name(mode)
     exported_at = datetime.now()
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / (
-        f"epic7-{mode or 'environment'}-diagnostics-{exported_at:%Y%m%d-%H%M%S}.zip"
+        f"epic7-{mode or 'environment'}-diagnostics-{exported_at:%Y%m%d-%H%M%S-%f}.zip"
     )
     home = user_home or Path.home()
     metadata = {
@@ -246,34 +254,54 @@ def export_diagnostics(
         "platform": platform.platform(),
     }
 
-    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
-        evidence_status, entries = environment_entries(root, home)
-        for name, content in entries:
-            archive.writestr(name, content)
-        metadata["environment_evidence"] = evidence_status
-        archive.writestr(
-            "metadata.json",
-            json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-        logs = root / "runtime_logs"
-        log_paths = log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS)
-        if mode is not None:
-            route_log = logs / f"epic7_{mode}.log"
-            log_paths.extend(log_parts(route_log, backups=DEFAULT_LOG_BACKUPS))
-        for path in log_paths:
-            if not path.is_file():
-                continue
+    if min(keep, archive_max_bytes, total_max_bytes, max_age_days) <= 0:
+        raise ValueError("诊断归档容量、数量及期限必须为正数")
+    evidence_status, files = environment_entries(root, home)
+    metadata["environment_evidence"] = evidence_status
+    logs = root / "runtime_logs"
+    log_paths = log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS)
+    if mode is not None:
+        log_paths.extend(log_parts(logs / f"epic7_{mode}.log", backups=DEFAULT_LOG_BACKUPS))
+    for path in log_paths:
+        if path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace")
-            archive.writestr(
-                f"logs/{path.name}",
-                _redact_home(text, home).encode("utf-8"),
-            )
-
-        if mode is not None:
-            diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
-            for path in sorted(diagnostic_dir.glob("*.png")):
-                archive.write(path, f"diagnostics/{path.name}")
-
+            files.append((f"logs/{path.name}", _redact_home(text, home).encode("utf-8")))
+    # Legacy files are readable for explicit exports; new desktop exports do
+    # not recreate or collect standalone screenshots.
+    if mode is not None and output_dir != root / "reports":
+        diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
+        for path in sorted(diagnostic_dir.glob("*.png")):
+            if path.stat().st_size <= archive_max_bytes:
+                files.append((f"diagnostics/{path.name}", path.read_bytes()))
+    limit = min(archive_max_bytes, total_max_bytes)
+    omitted = []
+    remaining = dict(files)
+    optional = sorted(remaining, key=lambda name: (
+        2 if name.startswith("environment/") else 0 if name.startswith("diagnostics/") else 1,
+        name,
+    ))
+    while True:
+        metadata["omitted_entries"] = [{"path": name, "reason": "archive_capacity"} for name in omitted]
+        metadata["environment_evidence"] = {
+            name: "omitted_capacity" if name in omitted else state
+            for name, state in evidence_status.items()
+        }
+        with BytesIO() as buffer:
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                for name, content in remaining.items():
+                    archive.writestr(name, content)
+                archive.writestr("metadata.json", json.dumps(metadata, ensure_ascii=False, indent=2))
+            if buffer.tell() <= limit:
+                data = buffer.getvalue()
+                break
+        if not optional:
+            raise OSError("诊断容量不足以保存环境清单")
+        name = optional.pop(0)
+        del remaining[name]
+        omitted.append(name)
+    publish_archive(archive_path, data, keep=keep, archive_max_bytes=archive_max_bytes,
+                    total_max_bytes=total_max_bytes, max_age_days=max_age_days,
+                    legacy_directory=root / "diagnostics" if output_dir == root / "reports" else None)
     return archive_path
 
 

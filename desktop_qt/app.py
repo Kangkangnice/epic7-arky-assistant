@@ -2146,7 +2146,7 @@ class QtDesktopWindow(FluentWindow):
             path = export_diagnostics(
                 selection[0] if selection else None,
                 root=self.data_root,
-                output_dir=self.data_root / "diagnostics",
+                output_dir=self.data_root / "reports",
             )
         except Exception as error:
             self._notify("error", "导出失败", str(error))

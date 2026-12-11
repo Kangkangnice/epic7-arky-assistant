@@ -252,3 +252,34 @@ def test_environment_log_lines_use_exact_detection_and_actual_events(tmp_path):
     assert any('"candidate_count": 1' in line for line in lines)
     assert any("ENV-PC-002" in line for line in lines)
     assert environment_log_lines(tmp_path, "pc", "older") == []
+
+
+def test_managed_environment_and_runtime_reports_share_count_and_bytes(tmp_path):
+    from auto_game_unified.desktop.report import export_failure_report
+
+    root = tmp_path / "data"
+    reports = root / "reports"
+    legacy = root / "diagnostics"
+    legacy.mkdir(parents=True)
+    old = legacy / "epic7-environment-diagnostics-20261201-120000.zip"
+    old.write_bytes(b"x" * 99_999)
+    env = export_diagnostics(None, root=root, output_dir=reports,
+                             total_max_bytes=100_000, keep=2)
+    assert not old.exists()
+    assert env.exists()
+    runtime = export_failure_report(root=root, modes=("story",), backend="pc",
+                                    pc_input_mode="background", exit_code=1,
+                                    last_output="超时", total_max_bytes=100_000, keep=1)
+    assert runtime.exists()
+    assert not env.exists()
+    assert sum(path.stat().st_size for path in reports.glob("*.zip")) <= 100_000
+
+
+def test_managed_environment_export_does_not_collect_legacy_png(tmp_path):
+    root = tmp_path / "data"
+    directory = root / "runtime_diagnostics" / "epic7_story"
+    directory.mkdir(parents=True)
+    (directory / "current.png").write_bytes(b"old screenshot")
+    output = export_diagnostics("story", root=root, output_dir=root / "reports")
+    with ZipFile(output) as archive:
+        assert not any(name.endswith(".png") for name in archive.namelist())

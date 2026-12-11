@@ -29,7 +29,7 @@ def test_capture_invalidation_and_lobby_visit_remeasurement():
     assert tracker.attempts == 1
     tracker.note_capture(frame, 1)
     assert tracker.session.profile is None
-    assert tracker.status == "network_reconnected"
+    assert tracker.status == "network_popup_count_changed"
     assert tracker.observe_page("lobby", frame, measure)
     tracker.observe_page("arena_ready", frame, measure)
     assert tracker.observe_page("lobby", frame, measure)

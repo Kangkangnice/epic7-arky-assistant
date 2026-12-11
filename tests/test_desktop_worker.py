@@ -1,5 +1,4 @@
 import json
-import os
 import sys
 import threading
 from pathlib import Path
@@ -502,78 +501,31 @@ def test_worker_evidence_labels_the_run(tmp_path):
     assert "事件=启动 模式=每日任务(arena,world_boss) 后端=pc PID=777" in evidence
 
 
-def test_worker_keeps_only_latest_failure_snapshots(tmp_path):
-    current = (
-        tmp_path
-        / "auto_game_unified"
-        / "runtime_diagnostics"
-        / "epic7_arena"
-        / "current.png"
-    )
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"latest arena frame")
-    worker = WorkerController(
-        repo_parent=tmp_path,
-        snapshot_limit=2,
-    )
-
-    for exit_code in (21, 22, 23):
-        worker._snapshot_current_frame(exit_code)
-
-    snapshots = sorted(
-        (
-            tmp_path
-            / "auto_game_unified"
-            / "runtime_diagnostics"
-            / "desktop_worker"
-        ).glob("*.png")
-    )
-    assert len(snapshots) == 2
-    assert snapshots[0].name.endswith("_arena_exit_22.png")
-    assert snapshots[1].name.endswith("_arena_exit_23.png")
-
-
-def test_failure_snapshot_comes_from_the_route_that_wrote_last(tmp_path):
-    """多路线连跑时，出问题的那条一定是刚写过 ``current.png`` 的那条 ⇒ 取最新。
-
-    以前是拿「本次运行的主路线」去硬拼目录，勾了多条时会把**别的路线的旧帧**
-    当成现场存下来 —— 那比没有现场更坏（会把人引到错的方向）。
-    """
-    diagnostics = tmp_path / "auto_game_unified" / "runtime_diagnostics"
-    arena = diagnostics / "epic7_arena" / "current.png"
-    story = diagnostics / "epic7_story" / "current.png"
-    arena.parent.mkdir(parents=True)
-    story.parent.mkdir(parents=True)
-    arena.write_bytes(b"old arena frame")
-    story.write_bytes(b"new story frame")
-    os.utime(arena, (1_600_000_000, 1_600_000_000))
-    worker = WorkerController(repo_parent=tmp_path)
-
-    snapshot = worker._snapshot_current_frame(23)
-
-    assert snapshot is not None
-    assert snapshot.read_bytes() == b"new story frame"
-    assert snapshot.name.endswith("_story_exit_23.png")
+def test_worker_does_not_reuse_legacy_png_as_current_failure(tmp_path):
+    root = tmp_path / "auto_game_unified"
+    legacy = root / "runtime_diagnostics" / "epic7_story" / "current.png"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"old run, unrelated")
+    worker = WorkerController(repo_parent=tmp_path,
+                              popen=lambda *a, **kw: FakeProcess(exit_code=23))
+    worker.start(RunRequest(("story",), {"story": 1}, "pc"))
+    worker.join_reader()
+    assert worker.latest_report is not None
+    with ZipFile(worker.latest_report) as archive:
+        assert not any(name.endswith(".png") for name in archive.namelist())
+    assert not (root / "runtime_diagnostics" / "desktop_worker").exists()
 
 
 def test_data_root_keeps_artifacts_out_of_the_install_dir(tmp_path):
-    """装进只读目录时，工作进程的日志与失败快照必须落到用户目录。
-
-    这是「安装目录视为只读」的唯一可验证形态：跑完之后安装目录里**一个字节都不该多**。
-    """
     install = tmp_path / "Program Files" / "ArkyAssistant"
     data = tmp_path / "LocalAppData" / "ArkyAssistant"
-    worker = WorkerController(repo_parent=install, data_root=data)
-
+    worker = WorkerController(repo_parent=install, data_root=data,
+                              popen=lambda *a, **kw: FakeProcess(exit_code=1))
+    worker.start(RunRequest(("story",), {"story": 1}, "pc"))
+    worker.join_reader()
     assert worker.log_path == data / "runtime_logs" / "desktop_worker.log"
-
-    current = data / "runtime_diagnostics" / "epic7_story" / "current.png"
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"frame")
-    snapshot = worker._snapshot_current_frame(1)
-
-    assert snapshot is not None
-    assert snapshot.parent == data / "runtime_diagnostics" / "desktop_worker"
+    assert worker.latest_report is not None
+    assert worker.latest_report.parent == data / "reports"
     assert not install.exists()
 
 

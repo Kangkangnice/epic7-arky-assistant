@@ -1,13 +1,11 @@
 """Run the existing CLI in a child process and stream its output to the GUI."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from collections import deque
 import json
 import os
 from pathlib import Path
 import queue
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -70,7 +68,6 @@ class WorkerController:
         log_path: Path | None = None,
         max_log_bytes: int = DEFAULT_LOG_BYTES,
         log_backups: int = DEFAULT_LOG_BACKUPS,
-        snapshot_limit: int = 30,
     ) -> None:
         self.repo_parent = repo_parent
         # 运行产物（工作进程日志、失败快照）的根目录。打包安装后由 app 传入
@@ -82,7 +79,6 @@ class WorkerController:
         )
         self.max_log_bytes = max_log_bytes
         self.log_backups = log_backups
-        self.snapshot_limit = snapshot_limit
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
         self._events: queue.Queue[WorkerEvent] = queue.Queue()
@@ -336,8 +332,7 @@ class WorkerController:
             except OSError as error:
                 snapshot = None
                 self._write_evidence(f"事件=退出快照保存失败 原因={error}", level=LogLevel.WARNING)
-            # 只有运行失败才留诊断包。完成、资源耗尽、用户停止都不留：这三类
-            # 每次都会发生，留包只会把真正失败的那次埋掉。
+            # 仅异常退出追加近期子进程输出，正常现场使用独立的最近运行包。
             if exit_code not in {0, 2, 130}:
                 for output in self._recent_output:
                     self._write_evidence(
@@ -415,41 +410,6 @@ class WorkerController:
         if not latest_snapshot:
             self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
         self._write_evidence(f"事件={'最近运行现场' if latest_snapshot else '诊断包'} 路径={path}")
-
-    def _snapshot_current_frame(self, exit_code: int) -> Path | None:
-        if exit_code in {0, 2, 130}:
-            return None
-        root = self.data_root
-        # 一次可能跑了好几条路线，每条各写各的 ``epic7_<模式>/current.png``。
-        # 出问题的那条一定是刚写过的那条 ⇒ 取**最新**的一张存下来，
-        # 不去猜「是哪条路线挂的」（猜错会把别的路线的旧帧当成现场）。
-        candidates = list(
-            (root / "runtime_diagnostics").glob("epic7_*/current.png")
-        )
-        if not candidates:
-            return None
-        try:
-            source = max(candidates, key=lambda path: path.stat().st_mtime_ns)
-        except OSError:
-            return None
-        destination_dir = root / "runtime_diagnostics" / "desktop_worker"
-        destination_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        route = source.parent.name.removeprefix("epic7_")
-        destination = destination_dir / f"{timestamp}_{route}_exit_{exit_code}.png"
-        shutil.copy2(source, destination)
-        self._prune_failure_snapshots(destination_dir)
-        return destination
-
-    def _prune_failure_snapshots(self, destination_dir: Path) -> None:
-        if self.snapshot_limit < 1:
-            return
-        snapshots = sorted(
-            destination_dir.glob("*.png"),
-            key=lambda path: (path.stat().st_mtime_ns, path.name),
-        )
-        for path in snapshots[: -self.snapshot_limit]:
-            path.unlink()
 
     def _cleanup_temporary(self) -> None:
         if self._temporary is not None:

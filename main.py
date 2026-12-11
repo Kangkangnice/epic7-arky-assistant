@@ -3,6 +3,7 @@ import functools
 import json
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -1492,6 +1493,55 @@ def main(argv: list[str] | None = None) -> int:
     return 2 if result.resource_exhausted else 0
 
 
+def cli_entry(argv: list[str] | None = None) -> int:
+    """Direct command-line runs use the same bounded incident session as the GUI."""
+    if os.environ.get(FAILURE_WINDOW_ENV):
+        return main(argv)
+    args = parse_args(argv)
+    if args.offline_probe is not None:
+        return main(argv)
+    # Keep the CLI's original validation and exit semantics. Diagnostic errors
+    # must never replace a task failure or prevent it from starting.
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix="epic7-auto-assistant-")
+    except OSError as error:
+        print(f"诊断会话创建失败：{error}", flush=True)
+        raise
+    with temporary as directory:
+        first = Path(directory) / "first_failure.zip"
+        os.environ[FAILURE_WINDOW_ENV] = str(first)
+        exit_code = 1
+        try:
+            exit_code = main(argv)
+            return exit_code
+        except KeyboardInterrupt:
+            exit_code = 130
+            raise
+        finally:
+            os.environ.pop(FAILURE_WINDOW_ENV, None)
+            latest = first.with_name("latest_run.zip")
+            checkpoint = first.with_name("current_checkpoint.zip")
+            incident = next((path for path in (first, latest, checkpoint) if path.is_file()), None)
+            if incident is not None:
+                try:
+                    from auto_game_unified.desktop.report import export_failure_report
+
+                    modes = _parse_daily_selection(args.daily_tasks) if args.daily else [args.mode]
+                    cycles = (_parse_daily_cycles(args.daily_tasks) if args.daily else
+                              {args.mode: args.max_cycles} if args.max_cycles is not None else {})
+                    path = export_failure_report(
+                        root=DATA_ROOT, modes=modes, cycles=cycles, backend=args.window_backend,
+                        pc_input_mode=args.pc_input_mode or os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND),
+                        exit_code=exit_code, last_output="",
+                        incident_path=incident, latest_snapshot=(
+                            incident != first and exit_code in {0, 2, 130}
+                        ),
+                    )
+                    print(f"诊断包={path}", flush=True)
+                except Exception as error:
+                    print(f"诊断包生成失败：{error}", flush=True)
+
+
 if __name__ == "__main__":
     # CLI 控制台不支持的字符采用替换输出，避免日志编码异常中断业务。
     # 仅 CLI 入口配置，不在 import 时改变调用方 stdout/stderr。
@@ -1500,4 +1550,4 @@ if __name__ == "__main__":
             stream.reconfigure(errors="replace")
         except Exception:
             pass
-    raise SystemExit(main())
+    raise SystemExit(cli_entry())

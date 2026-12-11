@@ -982,5 +982,32 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(0, exit_code)
 
 
+def test_cli_entry_publishes_session_zip_and_restores_environment(tmp_path, monkeypatch):
+    import json
+    import os
+    from zipfile import ZipFile
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+
+    monkeypatch.delenv(FAILURE_WINDOW_ENV, raising=False)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    def fake_main(argv):
+        first = Path(os.environ[FAILURE_WINDOW_ENV])
+        with ZipFile(first, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "timeout", "evidence_dir": "",
+            }))
+            archive.writestr("frames/01_frame.png", b"frame")
+        return 1
+    monkeypatch.setattr(main_module, "main", fake_main)
+    assert main_module.cli_entry(["--mode", "story"]) == 1
+    assert FAILURE_WINDOW_ENV not in os.environ
+    reports = list((tmp_path / "reports").glob("E7-*.zip"))
+    assert len(reports) == 1
+    with ZipFile(reports[0]) as archive:
+        assert any(name.endswith("/frames/01_frame.png") for name in archive.namelist())
+    assert not list(tmp_path.rglob("*.png"))
+
+
 if __name__ == "__main__":
     unittest.main()

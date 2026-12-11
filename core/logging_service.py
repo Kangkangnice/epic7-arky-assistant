@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime
 import os
 import re
+import sys
 from enum import Enum
 from pathlib import Path
 from threading import Lock
@@ -27,7 +28,7 @@ def _managed_log_lock(directory: Path) -> Iterator[None]:
             stream.write(b"0")
             stream.flush()
         stream.seek(0)
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
@@ -39,7 +40,7 @@ def _managed_log_lock(directory: Path) -> Iterator[None]:
             yield
         finally:
             stream.seek(0)
-            if os.name == "nt":
+            if sys.platform == "win32":
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_UN)

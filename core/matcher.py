@@ -12,7 +12,7 @@ from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 import cv2
 import numpy as np
 
-from auto_game_unified.core.recognition_trace import record_match
+from auto_game_unified.core.recognition_trace import record_match, register_template_source
 
 
 # Compatibility default for standalone historical replay tools. Production uses
@@ -416,12 +416,11 @@ def _legacy_best_match_with_fallback(
 ) -> Optional[Match]:
     """按上面的口径取**最高分**（不按阈值过滤）—— 诊断要看真实分数时用这个。
 
-    ⚠️ 诊断包里若把「没过阈」写成 ``score=None``，会被误读成「模板文件不见了」
-    （本项目里 ``score=None`` 就是这个含义），所以诊断必须拿得到分数。
+    保留低于阈值的实际分数；``score=None`` 仅表示未取得有效分数。
 
     ``mode`` 是**首选**口径（默认原样）。兜底只在这条首选口径不过阈时才追加：
     先按 `SMOOTH_FALLBACK_ANCHORS` 换口径，再按 `SCALE_FALLBACK_ANCHORS` 扫尺寸。
-    两个名单都不含的锚点 ⇒ 这里退化成「一次原样匹配」，与从前逐字节一致。
+    不满足回退条件的锚点只执行首选匹配。
     """
     best = find_best_template(
         screen,
@@ -431,7 +430,7 @@ def _legacy_best_match_with_fallback(
         mode=mode,
     )
     # 过了阈就收工：热路径（绝大多数帧）仍然只有一次匹配，兜底不付钱。
-    record_match(name, mode, threshold, region, best, frame=screen)
+    record_match(name, mode, threshold, region, best, frame=screen, template=template)
     if best is not None and best.score >= threshold:
         return best
 
@@ -464,7 +463,7 @@ def _legacy_best_match_with_fallback(
                 mode=retry_mode,
                 template_scale=scale,
             )
-            record_match(name, retry_mode, threshold, region, candidate, frame=screen)
+            record_match(name, retry_mode, threshold, region, candidate, frame=screen, template=template)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -531,7 +530,7 @@ def locate_with_fallback(
                 mode=MATCH_MODE_SMOOTH,
                 template_scale=scale,
             )
-            record_match(name, MATCH_MODE_SMOOTH, threshold, region, candidate, frame=screen)
+            record_match(name, MATCH_MODE_SMOOTH, threshold, region, candidate, frame=screen, template=template)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -720,6 +719,7 @@ def load_template(path: str) -> np.ndarray:
     if image is None:
         raise FileNotFoundError(path)
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    register_template_source(image, os.fspath(path))
     if stamp is not None:
         _TEMPLATE_CACHE[path] = (stamp, image)
     return image
@@ -1026,14 +1026,12 @@ def scan_repeated_with_fallback(
 ) -> RepeatedScan:
     """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
-    为什么单独开一个入口：``scan_repeated_templates`` 是原样单遍，既不认按锚点名
-    登记的两份兜底名单，也不认证据表里的文字许可 ⇒ 凡是「一屏里找多行同款元素」
-    的地方都吃不到任何补偿。2026-12-08 宠物商店的商品名就栽在这里：真实 PC 帧
-    原样 0.699/0.714（阈 0.80）⇒ 一行都没认出，走了这个入口之后 0.902/0.895。
+    重复控件按锚点声明执行有界回退。宠物商店标定：原样 0.699/0.714，
+    回退 0.902/0.895，阈值 0.80。
 
     口径（三档，各自仍用调用方自己的阈值验收）：
 
-    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回，判定与从前一字不差。
+    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回。
     * PC 上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
       ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
       锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
@@ -1131,7 +1129,7 @@ def find_template(
     caller = sys._getframe(1)
     name = (f"direct:{caller.f_globals.get('__name__', '')}:"
             f"{caller.f_code.co_name}:{caller.f_lineno}")
-    record_match(name, mode, threshold, region, best, frame=screen)
+    record_match(name, mode, threshold, region, best, frame=screen, template=template)
     observer = _DIRECT_MATCH_OBSERVER.get()
     if observer is not None:
         _notify_match_observer(observer, name, screen, template, threshold, region,

@@ -369,27 +369,13 @@ class ModeRunnerBase:
         target_list = tuple(getattr(action, "target_pages", ()) or ())
         targets = "/".join(target_list) or "未声明"
         if getattr(action, "advance_any", False):
-            # 推进型动作以任意已识别页的稳定验收为目标。
-            targets = "任意已识别页（推进型）"
-            verdict = (
-                "推进型动作转场验收超时，已有页面识别记录"
-                if confirmed_page
-                else "推进型动作转场验收超时，无已确认页面"
-            )
-        # 一句人话结论：光看「期望页面 / 当前已确认页面」两串名字，读日志的人得
-        # 自己在脑子里比对才知道死因。这里把比对结果直接写出来。
-        elif confirmed_page and target_list and confirmed_page not in target_list:
-            verdict = f"已确认页面「{confirmed_page}」不在期望名单中"
-        elif confirmed_page:
-            verdict = "已有期望页面识别记录，转场验收未通过"
-        else:
-            verdict = "无已确认页面，转场验收未通过"
+            targets = "任意已识别页"
         self.runtime.log(
             f"模式={self._MODE_LABEL} 转场超时 动作={action.name} "
             f"原页面={getattr(action, 'source_page', '') or '未声明'} "
             f"期望页面={targets} 当前已确认页面={confirmed_page or '无'} "
             f"内部状态={self._state_label(self.machine.state)} "
-            f"结论={verdict} 诊断={diagnostic}"
+            f"诊断={diagnostic}"
         )
 
     def _log_idle_wait(self, screen: Any, state_started: float) -> None:
@@ -1132,7 +1118,7 @@ class ModeRunnerBase:
                     action=last_transition_action,
                     attempt=action_attempts,
                     conclusion=(
-                        "目标页面未出现"
+                        "目标页面转场验收超时"
                         if last_transition_action is not None
                         else "当前页面无动作且等待超时"
                     ),

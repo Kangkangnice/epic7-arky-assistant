@@ -39,7 +39,7 @@ class WindowRect:
 
 
 class WindowViewport:
-    """桌面像素与游戏局部坐标的换算（保留给历史调用方）。"""
+    """桌面像素与游戏局部坐标的换算。"""
 
     def __init__(self, rect_provider: Callable[[], WindowRect]) -> None:
         self._rect_provider = rect_provider
@@ -85,7 +85,7 @@ class Epic7Window:
         client: AdbEmulatorClient | None = None,
         connection: AdbConnection | None = None,
     ) -> None:
-        # title 只为兼容历史调用签名保留，不参与任何判断。
+        # title 为兼容参数，不参与判断。
         self.title = title
         self.viewport = WindowViewport(self._rect)
         config = connection if connection is not None else environment_connection()
@@ -139,7 +139,7 @@ class Epic7Window:
 
     @staticmethod
     def _legacy_canvas(render: np.ndarray) -> np.ndarray:
-        """把 1920x1080 渲染帧合成 1982x1132 画布（与历史完全一致）。"""
+        """把 1920x1080 渲染帧合成 1982x1132 画布。"""
         if render.shape[:2] != (1080, 1920):
             raise RuntimeError(
                 f"模拟器画面尺寸异常：{render.shape[1]}x{render.shape[0]}；应为 1920x1080"
@@ -213,10 +213,10 @@ class Epic7Window:
             self._emit(f"模拟器通道 状态=探测失败 原因={error} 动作=目标连接复查")
         try:
             self._client.recover_target()
-            self._emit("模拟器通道 状态=已恢复 动作=目标连接复查")
+            self._emit("模拟器通道 状态=目标连接复查通过")
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             raise RuntimeError(
-                "模拟器输入通道一直没恢复，请关闭模拟器重新打开，等游戏回到大厅后重新检测。"
+                "模拟器目标连接复查失败。"
                 f"（底层信息：{error}）"
             ) from error
 

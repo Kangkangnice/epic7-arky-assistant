@@ -18,7 +18,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
@@ -1504,7 +1504,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} "
             f"置信度={close.score:.3f} 动作={action}"
         )
-        self.runtime.click(close.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(close.center, action)
         return True
 
     def _recover_story(
@@ -1549,7 +1550,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} 动作={action} "
             f"尝试={attempts.clicks}/4 置信度={match.score:.3f}"
         )
-        self.runtime.click(match.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(match.center, action)
         return True
 
     def return_home(
@@ -1613,7 +1615,8 @@ class Epic7Navigator:
             )
             if cancel is None:
                 raise RuntimeError("退出确认框缺少取消按钮锚点")
-            self.runtime.click(cancel.center, "取消退出游戏")
+            with operation_basis(self.runtime, screen):
+                self.runtime.click(cancel.center, "取消退出游戏")
             return True
         return False
 
@@ -1725,7 +1728,8 @@ class Epic7Navigator:
             f"动作={action} 坐标={point} 尝试={attempts.clicks}/"
             f"{_ARENA_TAB_RECOVERY_LIMIT}"
         )
-        self.runtime.click(point, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(point, action)
         return True
 
     def _transition(
@@ -1849,7 +1853,8 @@ class Epic7Navigator:
                 f"模式=导航 页面={page_label(source)} 目标={target_label} "
                 f"动作={action} 尝试={attempt}/4"
             )
-            self.runtime.click(click_point, action)
+            with operation_basis(self.runtime, source_screen):
+                self.runtime.click(click_point, action)
             # 「点一次、验收一次」：记住点击时刻，循环里回头比一次页面身份。
             verify_started = self.now()
             stable = StableObservation(required=2)
@@ -1871,7 +1876,8 @@ class Epic7Navigator:
                     notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
-                            self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
+                            with operation_basis(self.runtime, screen):
+                                self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
                             commission_close_at = self.now()
                         elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
@@ -1994,9 +2000,10 @@ class Epic7Navigator:
                         f"尝试={hero_detail_tab_clicks}/"
                         f"{self._HERO_DETAIL_TAB_MAX_ATTEMPTS}"
                     )
-                    self.runtime.click(
-                        self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
-                    )
+                    with operation_basis(self.runtime, screen):
+                        self.runtime.click(
+                            self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
+                        )
                     hero_detail_last_click_at = self.now()
                     hero_detail_wait_logged = False
                     stable.reset()
@@ -2264,12 +2271,13 @@ class Epic7Navigator:
                 f"锚点={anchor} 原因=入口不在画面里 动作=活动页左列上下扫 "
                 f"方向={direction} 第={index}/{len(plan)}次"
             )
-            self.runtime.swipe(
-                (ACTIVITY_SCROLL_X, start_y),
-                (ACTIVITY_SCROLL_X, end_y),
-                ACTIVITY_SCROLL_MS,
-                f"活动页左列{direction}",
-            )
+            with operation_basis(self.runtime, screen):
+                self.runtime.swipe(
+                    (ACTIVITY_SCROLL_X, start_y),
+                    (ACTIVITY_SCROLL_X, end_y),
+                    ACTIVITY_SCROLL_MS,
+                    f"活动页左列{direction}",
+                )
             self._scan_swipes_done = index
             screen = self.runtime.capture()
             match, reached = _probe(screen)

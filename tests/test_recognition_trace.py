@@ -30,3 +30,27 @@ def test_trace_is_bounded():
         for _ in range(MAX_EVENTS + 10):
             record_match("entry", "raw", .82, None, None, frame=frame)
         assert len(recognition_snapshot()) == MAX_EVENTS
+
+
+
+def test_trace_associates_reused_capture_without_pinning_frames():
+    import gc
+    from weakref import ref
+
+    import numpy as np
+
+    from auto_game_unified.core.recognition_trace import frame_id
+
+    with recognition_scope():
+        first = np.zeros((2, 2, 3), dtype=np.uint8)
+        note_frame(first)
+        second = first.copy()
+        note_frame(second)
+        record_match("entry", "raw", .8, None, Match((1, 1), .9), frame=first)
+        assert recognition_snapshot()[-1]["frame"] == 1
+        assert frame_id(second) == 2
+        assert frame_id(first.copy()) is None
+        weak = ref(first)
+        del first
+        gc.collect()
+        assert weak() is None

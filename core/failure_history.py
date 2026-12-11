@@ -190,9 +190,9 @@ class FailureHistory:
 
 
 @contextmanager
-def operation_basis(runtime: "Runtime", screen: "np.ndarray") -> Iterator[None]:
+def operation_basis(runtime: "Runtime", screen: "np.ndarray | None") -> Iterator[None]:
     history = getattr(runtime, "failure_history", None)
-    if isinstance(history, FailureHistory):
+    if isinstance(history, FailureHistory) and screen is not None:
         with history.operation_basis(screen):
             yield
     else:

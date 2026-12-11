@@ -4,8 +4,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import math
 from typing import Iterator, Protocol, TypedDict
+from weakref import ReferenceType, ref
 
 MAX_EVENTS = 4096
+MAX_FRAME_IDENTITIES = 64
 
 
 class MatchMeasurement(Protocol):
@@ -34,6 +36,9 @@ class RecognitionTrace:
         self.events: deque[RecognitionEvent] = deque(maxlen=MAX_EVENTS)
         self.frame: object | None = None
         self.sequence = 0
+        self.frame_identities: deque[tuple[ReferenceType[object], int]] = deque(
+            maxlen=MAX_FRAME_IDENTITIES
+        )
 
 
 _TRACE: ContextVar[RecognitionTrace | None] = ContextVar("recognition_trace", default=None)
@@ -54,6 +59,11 @@ def note_frame(frame: object) -> None:
     if trace is not None:
         trace.sequence += 1
         trace.frame = frame
+        try:
+            trace.frame_identities.append((ref(frame), trace.sequence))
+        except TypeError:
+            # Non-weak-referenceable objects can only be associated while current.
+            pass
 
 
 def record_match(name: str, method: str, threshold: float,
@@ -68,13 +78,20 @@ def record_match(name: str, method: str, threshold: float,
         "score": score, "scale": float(match.scale) if match is not None else None,
         "center": match.center if match is not None else None, "region": region,
         "result": "unavailable" if score is None else ("hit" if score >= threshold else "below_threshold"),
-        "frame": trace.sequence if frame is trace.frame else None,
+        "frame": frame_id(frame),
     })
 
 
 def frame_id(frame: object) -> int | None:
     trace = _TRACE.get()
-    return trace.sequence if trace is not None and frame is trace.frame else None
+    if trace is None or frame is None:
+        return None
+    if frame is trace.frame:
+        return trace.sequence
+    for captured, sequence in reversed(trace.frame_identities):
+        if captured() is frame:
+            return sequence
+    return None
 
 
 def recognition_snapshot() -> list[RecognitionEvent]:

@@ -30,7 +30,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
@@ -521,7 +521,8 @@ class _ActionVerifier:
         self._runtime.log(
             f"模式=导航 流程=v2 动作={action} 状态=已发出 动作前页面={before or '未知'}"
         )
-        perform()
+        with operation_basis(self._runtime, before_screen):
+            perform()
         changed = self._wait_for_change(action, before, before_screen)
         self._record_click_verdict(action, changed, before)
         return changed
@@ -603,7 +604,8 @@ class _ActionVerifier:
             f"次数={back_count}/{_MAX_BACKS}"
         )
         before = before_page
-        self._runtime.back("受控返回大厅")
+        with operation_basis(self._runtime, before_screen):
+            self._runtime.back("受控返回大厅")
         self._sleep(_ESC_SETTLE_SECONDS)
         if self._wait_for_change("按ESC", before, before_screen):
             retry_recovered(self._runtime, "回大厅动作无效")

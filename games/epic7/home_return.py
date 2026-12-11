@@ -131,8 +131,7 @@ def build_home_return_templates(
     ⚠️ 迷宫那五个**直接读同一批模板文件**（``templates/labyrinth_stone/``），
     与迷宫路线同源，**不另存第二份** —— 同一个控件维护两份迟早漂移。
 
-    ⚠️ 那块大网格 ``quick_menu_grid_top`` **刻意不在这里加载**：它已经不是判据了
-    （判「菜单已展开」改用页面身份 ``quick_menu``），详见 ``return_home_v2`` 第 ③ 段。
+    菜单展开以页面身份 ``quick_menu`` 为判据，详见 ``return_home_v2`` 第 ③ 段。
     """
     labyrinth = template_root / "labyrinth_stone"
 
@@ -228,8 +227,7 @@ def return_home_v2(
         """取页面身份字符串（与导航层 ``observe`` 同一套口径）。
 
         有 ``observe`` 时直接用它的页面名；没有（降级场景）时用模板 ``_at_lobby``
-        认大厅、其余记为非大厅 —— 这样降级也走「页面名两帧」的稳定约定，
-        不再退化到像素比对。
+        认大厅、其余记为非大厅；两种情况均使用页面名连续两帧稳定约定。
         """
         if observe is None:
             return "lobby" if _at_lobby(screen, templates) else "unknown"
@@ -250,15 +248,8 @@ def return_home_v2(
         if runtime.diagnostic_dir is not None:
             runtime.save_current_frame(screen)
 
-        # ⓪ 黑屏 / 不是游戏帧：**什么都不做，只等**。
-        #
-        # ⚠️ 这段是从老流程搬过来的（v2 原本没有）：黑屏通常是加载中，
-        # 而 v2 的所有判据在黑屏上都命中不了 ⇒ 会掉进「兜底按 ESC」，
-        # 那就是对着加载画面瞎按键。一直黑着就报错。
-        #
-        # 判据直接用 ``valid_game_frame``（与导航层同一个口径），**不再多问一次
-        # 页面识别**：每帧问几次页面识别是有约定的（替身、验收都按它对齐），
-        # 多问一次会让「前两帧真、之后假」这类替身提前失效。
+        # 无效游戏帧只等，不执行返回动作；持续无效时退出并保留诊断。
+        # 帧有效性与导航层共用，每个有效帧只进行一次判页。
         if not valid_game_frame(screen):
             invalid_count += 1
             if invalid_count >= invalid_frame_limit:
@@ -277,15 +268,8 @@ def return_home_v2(
 
         # ① 大厅 —— **必须第一个问**。大厅右上角也有蓝色四格，晚一步就会去点它。
         #
-        # ⚠️ 到家**也要问一次接力探针**（答案必然是「不命中」）—— 不是为了结果，
-        # 是为了接口形状与老流程一致：`main._enter_mode` 有一条接线检查
-        # （「挂了探针却一次没问过 ⇒ 接线断了」），那是骑士团捐赠两次事故后立的规矩。
-        # 这里图省事提前返回的话，那条检查会在「开局就在大厅」这个最常见的情况下误报，
-        # 逼着人放松检查 —— 那是拿掉护栏换方便，不划算。
-        #
-        # ⚠️ 返回条件：**连续两帧稳定认出「大厅」页面名才返回**（与导航层
-        # ``StableObservation(required=2)`` 同一套）。「第一帧认出大厅就返回」是
-        # 之前那个孤例 —— 会把还在动画的过渡大厅帧交出去，导航层认不到左侧入口就 ✗。
+        # 正常返回前必须调用已提供的接力探针，供入口检查确认探针参与过判定。
+        # 连续两帧认出大厅才可返回，避免把转场中的大厅交给下一步导航。
         if observed == "lobby" and is_stable:
             if stop_probe is not None:
                 stop_probe(screen)
@@ -730,7 +714,7 @@ def _activity_close_point(
 ) -> Optional[Match]:
     """「骑士团活动」页底部「点击关闭」。
 
-    两张图任一缺失（模拟器就是这样）⇒ 直接 None，整段跳过，行为与历史一致。
+    两张模板任一缺失时返回 None，跳过该识别。
     标题不成立 ⇒ 也返回 None —— **不许**只凭「有个关闭按钮」就点。
     """
     if (

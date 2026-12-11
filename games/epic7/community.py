@@ -604,7 +604,7 @@ def plan_redeem(
     readout 为 None 时返回 retry_empty。本函数不读取积分余额。
     """
     if readout is None:
-        return RedeemStep("retry_empty", reason="兑换中心还没读到商品（多半是空列表态）")
+        return RedeemStep("retry_empty", reason="兑换中心未读取到商品")
     for target in plan:
         current = readout.limits.get(target.card)
         if current is None:
@@ -1256,7 +1256,7 @@ class CommunityStateMachine:
                 # 未识别到按钮不等于已经证实余额不足。
                 self.redeem_failed = True
                 self.stop_reason = (
-                    "兑换失败：订单确认页的「确认兑换」是灰的（多半积分不够）"
+                    "兑换失败：订单确认页未识别到可用的「确认兑换」按钮"
                 )
                 # 此处仍在订单确认页，退出社区后才进入 CLOSING。
                 return CommunityAction(
@@ -1841,17 +1841,14 @@ class CommunityStateMachine:
         ⚠️ 只认有实测依据的检查项。没有检查项（``verify=""``）意味着这一步的验收
         靠换页或下一帧重判画面，这里不拦 ⇒ 返回 True。
 
-        ⚠️ 是**实例方法**（不再是 ``staticmethod``）：「变绿了没有」必须读
-        **刚点下去的那一颗**（``self.like_point``）。老写法读的是写死的框，
-        而那一块是 tab 栏 ⇒ 这道验收恒为「没变」，每遍都会白等 8 帧再作废。
+        点赞变绿验收必须读取本次点击位置 ``self.like_point``。
         """
         if verify == _VERIFY_LIKE_ON:
             if self.like_point is None:
                 # 没点过任何一颗却要验「变绿了」⇒ 接线断了（只有出手那一帧会设它）。
                 # 报错而不是猜：猜「绿了」会把没做的事记成做成了。
                 raise RuntimeError(
-                    "要验收「👍 变绿了」，但这一轮一次都没点过（like_point 为空）；"
-                    "接线断了（见 _drive_task 的 tap_like 分支）"
+                    "点赞变绿验收缺少点击位置（like_point 为空）"
                 )
             return card_like_is_on(screen, self.like_point) is True
         return True
@@ -1928,7 +1925,7 @@ class CommunityStateMachine:
                     source_page=page.name,
                     in_page_evidence="信息流往回滚一屏，把顶部四宫格露出来（本页不变）",
                     reason=(
-                        f"{reason}；这一屏看不见「兑换」图标（八成滚下去了），"
+                        f"{reason}；当前画面未识别到「兑换」图标，"
                         f"先往回滚一屏再问{note}"
                     ),
                 )
@@ -2771,7 +2768,7 @@ class CommunityRunner(ModeRunnerBase):
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 取图=转场中等满 "
                     f"已等={elapsed:.0f}秒 原因={reason} "
-                    "处理=按失败收尾（社区多半没真正打开）"
+                    "处理=按失败收尾"
                 )
                 raise OrientationError(reason)
             if elapsed - logged_at >= self._CAPTURE_SETTLE_LOG_SECONDS:
@@ -3071,7 +3068,6 @@ class CommunityRunner(ModeRunnerBase):
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 收尾=等回横屏超时，当前仍在竖屏 "
                 f"已等={_EXIT_ROTATION_WAIT_SECONDS:.0f}秒 "
-                "影响=随后的回首页大概率失败（横屏通道取不到竖屏画面）"
                 "处理=已忽略，不改本次运行结论"
             )
             return

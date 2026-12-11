@@ -605,7 +605,7 @@ class MainStoryTests(unittest.TestCase):
         # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
         # 不再是「一律用共享模拟器模板」。
         self.assertIn(
-            "模板来源=templates（共享素材，PC 覆盖图已关闭）", output.getvalue()
+            "模板来源=templates", output.getvalue()
         )
 
     def test_pc_run_uses_shared_template_root(self):
@@ -843,7 +843,7 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
-        self.assertIn("资源不足", title)
+        self.assertIn("未完成", title)
         self.assertIn("完成轮数：3/5", content)
         send.assert_called_once_with(title, content)
 

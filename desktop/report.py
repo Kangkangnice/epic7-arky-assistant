@@ -8,8 +8,7 @@
 
 ## 触发条件
 
-只有退出码 1（运行失败）成包。0 是达到目标、2 是资源耗尽、130 是用户停止，
-这三种不需要诊断包；每次正常结束都留一个包，会让真正失败的那次被埋掉。
+支持故障诊断包与最近运行现场包；最近运行现场不代表故障。
 
 ## 包内固定五项
 
@@ -148,8 +147,7 @@ def export_failure_report(
 ) -> Path:
     """收一次失败的现场，返回生成的压缩包路径。
 
-    调用方只在退出码为 1 时调用。本函数不抛业务异常给界面：写盘失败由调用方
-    记一行日志，``finished`` 事件照常发出。
+    调用方通过 latest_snapshot 区分故障与最近运行现场，写盘失败由调用方处理。
     """
 
     created_at = datetime.now()
@@ -514,6 +512,7 @@ def _top_scores(evidence: dict, limit: int = 8) -> list[dict]:
                 "score": atom.get("score"),
                 "threshold": atom.get("threshold"),
                 "observed": atom.get("observed"),
+                "truth": atom.get("truth"),
                 "region": atom.get("region"),
             }
         )

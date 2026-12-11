@@ -361,6 +361,28 @@ class TemplateLoadingTests(unittest.TestCase):
                 )
                 np.testing.assert_array_equal(expected, load_template(path))
 
+    def test_recognition_trace_preserves_actual_loaded_template_identity(self):
+        from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            first = os.path.join(folder, "first.png")
+            second = os.path.join(folder, "second.png")
+            pixels = np.arange(75, dtype=np.uint8).reshape(5, 5, 3)
+            imwrite(first, pixels)
+            imwrite(second, pixels[::-1].copy())
+            template_a = load_template(first)
+            template_b = load_template(second)
+            screen = np.zeros((40, 40, 3), dtype=np.uint8)
+            screen[10:15, 10:15] = template_a
+            with recognition_scope():
+                matcher.best_match_with_fallback("same_anchor", screen, template_a, 0.8)
+                matcher.best_match_with_fallback("same_anchor", screen, template_b, 0.8)
+                matcher.best_match_with_fallback("unregistered", screen, template_a.copy(), 0.8)
+                rows = recognition_snapshot()
+            self.assertEqual(first, rows[0]["details"]["template"])
+            self.assertEqual(second, rows[1]["details"]["template"])
+            self.assertIsNone(rows[2]["details"]["template"])
+            self.assertIs(load_template(first), template_a)
+
     def test_reloads_when_the_file_is_replaced(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "t.png")
@@ -656,3 +678,26 @@ class BackendIsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_repeated_scan_retains_candidate_budget_evidence(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    response = np.full((20, 20), -1.0, dtype=np.float32)
+    response[2, 2], response[15, 15] = 0.99, 0.91
+    monkeypatch.setattr(
+        matcher, "_strict_scan_response", lambda *_: ((response, 0, 0, 3, 3), None)
+    )
+    screen = np.zeros((24, 24, 3), dtype=np.uint8)
+    with recognition_scope():
+        scan = matcher.scan_repeated_templates(
+            screen, screen[:3, :3], 0.8, min_gap=3, max_matches=1
+        )
+        event, = recognition_snapshot()
+    assert not scan.matches and scan.rejection == "candidate_budget"
+    assert event["result"] == "rejected"
+    details = event["details"]
+    assert details["candidate_limit"] == 1
+    assert details["count"] is None
+    assert details["observed_count_at_least"] == 2
+    assert abs(details["overflow_score"] - 0.91) < 1e-5

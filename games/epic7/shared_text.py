@@ -19,7 +19,7 @@ from auto_game_unified.core.matcher import (
 )
 
 
-from auto_game_unified.core.recognition_trace import record_observation
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
@@ -72,15 +72,29 @@ def find_exact_text(
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
         ]
-        record_observation("literal_text", "ocr", "unique" if len(hits) == 1 else
-                           "ambiguous" if hits else "not_accepted", frame=screen,
-                           region=region, threshold=0.62,
-                           details={"expected": expected, "representation": representation,
-                                    "reference_size": reference_size,
-                                    "lines": [{"text": text,
-                                               "confidence": float(score) if math.isfinite(score) else None}
-                                              for text, score, _ in lines],
-                                    "accepted_count": len(hits)})
+        if recognition_active():
+            cap = 32
+            record_observation(
+                "literal_text", "ocr", "unique" if len(hits) == 1 else
+                "ambiguous" if hits else "not_accepted", frame=screen,
+                region=region, threshold=0.62,
+                score=hits[0].score if len(hits) == 1 else None,
+                center=hits[0].center if len(hits) == 1 else None,
+                details={
+                    "expected": expected, "representation": representation,
+                    "reference_size": reference_size,
+                    "line_count": len(lines),
+                    "retained_line_count": min(len(lines), cap),
+                    "lines": [
+                        {"text": text[:160], "text_truncated": len(text) > 160,
+                         "confidence": float(score) if math.isfinite(score) else None,
+                         "center": (left + round(cx), top + round(cy))
+                         if math.isfinite(cx) and math.isfinite(cy) else None}
+                        for text, score, (cx, cy) in lines[:cap]
+                    ],
+                    "accepted_count": len(hits),
+                },
+            )
         return hits
 
     try:
@@ -220,9 +234,9 @@ def confirm_text_template(
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
-    ``threshold`` 是**调用方页面自己的**视觉门槛（默认沿用本函数历史的 0.80）。
+    ``threshold`` 是**调用方页面自己的**视觉门槛（默认 0.80）。
     低通扫描与文字佐证的语义不随它改变：先低通、再过阈、再要求限区文字唯一且
-    与该候选位置一致。标题类锚点可传自己原有的阈值，不必改成 0.80。
+    与该候选位置一致。标题类锚点可传入自身阈值。
     """
     if not math.isfinite(threshold) or not 0 < threshold <= 1:
         raise ValueError(f"Invalid text-template threshold: {threshold!r}")

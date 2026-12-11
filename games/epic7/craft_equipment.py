@@ -472,7 +472,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             self.state = CraftPage.UNKNOWN
             self._confirmed_page = ""
             raise UnrecognizedScreen(
-                "装备制作画面未识别；未登记页面已安全停止并留证，不猜测坐标"
+                "装备制作画面未通过页面识别"
             )
         self.state = page
         self._confirmed_page = page.value
@@ -482,7 +482,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             return None
         if step == "":
             raise UnrecognizedScreen(
-                f"装备制作在「{page.value}」没有可执行的动作；已安全停止并留证"
+                f"装备制作在「{page.value}」未取得下一步动作"
             )
         if step.startswith("stop-"):
             self.mark_issued(step)

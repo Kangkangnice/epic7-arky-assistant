@@ -363,10 +363,13 @@ class Runtime:
         screen = self.capture() if screen is None else screen
         if os.environ.get(FAILURE_WINDOW_ENV) and self.failure_history is not None:
             try:
-                self.failure_history.retain_image(f"samples/{path.name}", screen)
-                if screen is self._last_screen:
-                    self.failure_history.evidence_frame = path
-                self.log(f"已缓存诊断证据 {path.name}")
+                retained = self.failure_history.retain_image(f"samples/{path.name}", screen)
+                if retained:
+                    if screen is self._last_screen:
+                        self.failure_history.evidence_frame = path
+                    self.log(f"已缓存诊断证据 {path.name}")
+                else:
+                    self.log(f"诊断证据未缓存：超过缓存容量上限 {path.name}")
             except Exception as error:
                 self._emit(f"诊断证据缓存失败：{error}")
             return path

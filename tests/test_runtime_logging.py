@@ -1,10 +1,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
 
 
 class RuntimeLoggingTests(unittest.TestCase):
@@ -45,6 +47,24 @@ class RuntimeLoggingTests(unittest.TestCase):
             runtime.log("third")
             self.assertTrue((blocked / "run.log").is_file())
             self.assertEqual(1, sum("运行日志写入恢复" in line for line in messages))
+
+    def test_diagnostic_cache_rejection_is_not_reported_as_success(self):
+        with TemporaryDirectory() as directory:
+            messages = []
+            runtime = Runtime(
+                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                lambda _: None,
+                diagnostic_dir=Path(directory),
+                emit=messages.append,
+            )
+            screen = runtime.capture()
+            with patch.dict("os.environ", {FAILURE_WINDOW_ENV: str(Path(directory) / "session.zip")}), \
+                    patch.object(runtime.failure_history, "retain_image", return_value=False):
+                path = runtime.save_diagnostic("test", screen)
+            self.assertTrue(any("诊断证据未缓存" in line for line in messages))
+            self.assertFalse(any("已缓存诊断证据" in line for line in messages))
+            self.assertIsNone(runtime.failure_history.evidence_frame)
+            self.assertFalse(path.exists())
 
     def test_rotates_logs_at_the_configured_size(self):
         with TemporaryDirectory() as directory:

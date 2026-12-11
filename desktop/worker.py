@@ -57,6 +57,8 @@ class WorkerEvent:
     kind: str
     message: str
     exit_code: int | None = None
+    finished_output: tuple[str, ...] | None = field(default=None, compare=False)
+    finished_report: Path | None = field(default=None, compare=False)
 
 
 class WorkerController:
@@ -98,6 +100,12 @@ class WorkerController:
     @property
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    @property
+    def finalizing(self) -> bool:
+        """The child has exited, but its reader may still be publishing a report."""
+        reader = self._reader
+        return reader is not None and reader.is_alive() and not self.running
 
     @property
     def recent_output(self) -> tuple[str, ...]:
@@ -150,7 +158,7 @@ class WorkerController:
         self._temporary = create_session(self.data_root)
         self.stop_file = Path(self._temporary.name) / "stop.signal"
         # 路线参数走**文件**、不走命令行：Windows 下命令行要过一遍引号与编码，
-        # 中文和引号容易被吃掉（本项目在中文路径上踩过这类坑）。
+        # 避免命令行转义影响中文和引号。
         # 文件写在这一次运行专用的临时目录里，子进程结束后随目录一起清掉。
         params_file: Path | None = None
         if request.params:
@@ -379,6 +387,8 @@ class WorkerController:
                     "finished",
                     message,
                     exit_code=exit_code,
+                    finished_output=tuple(self._recent_output),
+                    finished_report=self.latest_report,
                 )
             )
         finally:

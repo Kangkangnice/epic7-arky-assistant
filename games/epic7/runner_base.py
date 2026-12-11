@@ -120,13 +120,13 @@ class ModeRunnerBase:
         # 否则一帧就能结束整条路线（详见 core.supervisor.ConclusionGate）。
         self.conclusion_gate = ConclusionGate()
         # 运行时标记：基类 ``_stable_next_action`` 每次进入都会置真。主循环据此
-        # 判定子类覆写有没有把基类实现调回去 —— 不读源码文本（审查 C）。
+        # 判定子类覆写有没有把基类实现调回去，无需读取源码文本。
         self._conclusion_gate_entered = False
         # 基类**采信**并抛出的那个结论对象。主循环只认它：进了基类不等于
-        # 这个结论过了门槛 —— 第一帧被拒后子类自己再抛一个，不算数（审查 C）。
+        # 这个结论过了门槛 —— 第一帧被拒后子类自己再抛一个，不算数。
         self._admitted_conclusion: Optional[BaseException] = None
         # 这一帧被门槛**拒绝**的结论。只有它存在时才追究「子类重抛」；
-        # 基类自己在 ``next_action`` 里抛的结论不算（那是既有行为，不在本次范围）。
+        # 基类自己在 ``next_action`` 里抛的结论不算。
         self._rejected_conclusion: Optional[BaseException] = None
         # 基类这一帧**派发**给子类的结果（NOT_STABLE / None / 动作对象）。
         # 主循环用它核对子类有没有把「未稳定」改写成某个动作 —— 那会直接触发点击。
@@ -273,7 +273,7 @@ class ModeRunnerBase:
         )
 
     def _transition_retry_reason(self, previous_action: Any, current_action: Any) -> str:
-        return "原页面仍存在且目标页面未出现"
+        return "来源页面仍被识别，目标页面未通过验收"
 
     def _transition_success_detail(
         self, previous_action: Any, current_action: Any
@@ -327,7 +327,7 @@ class ModeRunnerBase:
         )
 
     def _timeout_error_message(self, error: Exception, diagnostic) -> str:
-        return f"页面无进展：{error}；已安全停止并保存诊断 {diagnostic}"
+        return f"页面无进展：{error}；已停止；诊断={diagnostic}"
 
     def _save_failure_diagnostic(
         self,
@@ -369,28 +369,13 @@ class ModeRunnerBase:
         target_list = tuple(getattr(action, "target_pages", ()) or ())
         targets = "/".join(target_list) or "未声明"
         if getattr(action, "advance_any", False):
-            # 推进型动作没有「期望名单」，超时只可能是两件事：一页都认不出，
-            # 或者画面反复变化、始终没稳定到能认的程度。别套用白名单那套说法。
-            targets = "任意已识别页（推进型）"
-            verdict = (
-                "推进型动作只要求认得出当前页面；这一帧认到了，但没有稳定下来"
-                if confirmed_page
-                else "画面始终没认出是哪一页（取图或识别失效）"
-            )
-        # 一句人话结论：光看「期望页面 / 当前已确认页面」两串名字，读日志的人得
-        # 自己在脑子里比对才知道死因。这里把比对结果直接写出来。
-        elif confirmed_page and target_list and confirmed_page not in target_list:
-            verdict = f"现在停的「{confirmed_page}」不在期望名单里，这一步永远等不到"
-        elif confirmed_page:
-            verdict = "画面回到过期望名单里的某一页，但没稳定住"
-        else:
-            verdict = "画面没认出是哪一页，所以谈不上到达"
+            targets = "任意已识别页"
         self.runtime.log(
             f"模式={self._MODE_LABEL} 转场超时 动作={action.name} "
             f"原页面={getattr(action, 'source_page', '') or '未声明'} "
             f"期望页面={targets} 当前已确认页面={confirmed_page or '无'} "
             f"内部状态={self._state_label(self.machine.state)} "
-            f"结论={verdict} 诊断={diagnostic}"
+            f"诊断={diagnostic}"
         )
 
     def _log_idle_wait(self, screen: Any, state_started: float) -> None:
@@ -413,7 +398,7 @@ class ModeRunnerBase:
     def _dispatch(self, result: Any) -> Any:
         """记下基类这一帧派发的结果，供主循环核对子类有没有改写。
 
-        审查 C 的反例：基类第一帧返回 ``NOT_STABLE``，子类若直接返回一个动作，
+        基类返回 ``NOT_STABLE`` 时，若子类直接返回一个动作，
         主循环会照点不误。结果对象（含 ``NOT_STABLE`` 单例与 ``None``）在这里
         留痕，``_stable_next_action_checked`` 用 ``is`` 对账。
         """
@@ -424,9 +409,8 @@ class ModeRunnerBase:
     def _stable_next_action(self, screen, stable: StableObservation):
         """两帧稳定确认后返回 next_action；未稳定时返回 NOT_STABLE。
 
-        ⚠️ **结论也要过这道门槛**。``preview`` 里抛出的终止性异常（收工 / 认不出
-        画面）过去是直接穿到主循环的 —— 动作要两帧、结论只要一帧，一帧就能宣布
-        整条路线结束。这里先把结论变成签名交给门槛，两帧一致才允许穿出去。
+        ``preview`` 抛出的终止性异常（收工 / 认不出画面）也必须通过结论门槛，
+        连续两帧签名一致才允许抛出。
         规矩见 docs/TRANSITION_CONTRACTS.md「结论门槛（全局强制）」。
         """
         # 给主循环的运行时标记：子类覆写必须走到这里，否则 ``run`` 会失败关闭。
@@ -448,7 +432,7 @@ class ModeRunnerBase:
                 )
                 return self._dispatch(NOT_STABLE)
             # 只有从这一行抛出去的结论才是「过了门槛」的。主循环拿这个对象
-            # 对账，防止子类把被拒的结论换个位置再抛一次（审查 C 的反例）。
+            # 对账，防止子类把被拒的结论换个位置再抛一次。
             self._admitted_conclusion = error
             raise
         self.unknown_screen_wake.reset()
@@ -475,7 +459,7 @@ class ModeRunnerBase:
     def _stable_next_action_checked(self, screen, stable: StableObservation):
         """调用子类实现，并确认交给主循环的结论真的过了门槛。
 
-        ⚠️ 审查 C 的运行时保护分两层：
+        运行时保护分三项：
 
         1. **进过基类**：子类重写后没调 ``super()`` ⇒ 没有标记 ⇒ 失败关闭；
         2. **结论归属**：进了基类也不够 —— 第一帧被门槛拒绝时基类返回
@@ -584,8 +568,7 @@ class ModeRunnerBase:
                     break
                 screen = self.runtime.capture()
         if confirmed is None and pending is not None:
-            # 两帧结论不一致（多半正卡在转场动画里）：不拿任何一帧下结论，
-            # 按「没认出来」报出去，让用户自己看诊断图。
+            # 结论门槛未通过时保留最近的异常供后续处理。
             confirmed = pending
         if confirmed is not None:
             if isinstance(confirmed, ResourceExhausted):
@@ -610,7 +593,7 @@ class ModeRunnerBase:
             )
             raise RuntimeError(
                 f"空跑未识别画面[{self._state_label(self.machine.state)}]；"
-                f"已保存诊断 {diagnostic}"
+                f"诊断={diagnostic}"
             ) from confirmed
         if action is not None:
             self.runtime.log(
@@ -681,7 +664,7 @@ class ModeRunnerBase:
                     )
                     message = (
                         f"黑屏时间过长（{black_timeout:.0f}秒），程序已安全停止；"
-                        f"已保存诊断 {diagnostic}"
+                        f"诊断={diagnostic}"
                     )
                     self.runtime.log(
                         f"模式={self._MODE_LABEL} 停止=黑屏时间过长 "
@@ -743,7 +726,7 @@ class ModeRunnerBase:
                 )
                 raise RuntimeError(
                     f"动作 {recent_actions[-1]} 连续 15 次、30 秒未推进；"
-                    f"已保存诊断 {diagnostic}"
+                    f"诊断={diagnostic}"
                 )
             try:
                 # 全局弹窗守卫认出「装备背包已满」时只点掉弹窗、留一句话，
@@ -1010,13 +993,13 @@ class ModeRunnerBase:
                         screen,
                         action=action,
                         attempt=action_attempts,
-                        conclusion="来源页面持续存在，点击四次仍未进入目标页面",
+                        conclusion="来源页面仍被识别，点击四次后目标页面未通过验收",
                     )
                     note = getattr(self.runtime, "network_popup_note", None)
                     network_note = note() if callable(note) else ""
                     raise RuntimeError(
                         f"动作 {action.name} 点击4次后画面未推进"
-                        f"{network_note}；已保存诊断 {diagnostic}"
+                        f"{network_note}；诊断={diagnostic}"
                     )
 
                 self.runtime.log(
@@ -1135,7 +1118,7 @@ class ModeRunnerBase:
                     action=last_transition_action,
                     attempt=action_attempts,
                     conclusion=(
-                        "目标页面未出现"
+                        "目标页面转场验收超时"
                         if last_transition_action is not None
                         else "当前页面无动作且等待超时"
                     ),
@@ -1155,12 +1138,12 @@ class ModeRunnerBase:
                     raise RuntimeError(
                         f"等待动作[{last_transition_action.name}]"
                         f"目标画面[{targets}]超时；"
-                        f"已安全停止并保存诊断 {diagnostic}"
+                        f"已停止；诊断={diagnostic}"
                     )
                 self._log_settled_timeout(self.machine.state, diagnostic)
                 raise RuntimeError(
                     f"等待画面[{self._state_label(self.machine.state)}]超时无进展；"
-                    f"已安全停止并保存诊断 {diagnostic}"
+                    f"已停止；诊断={diagnostic}"
                 )
 
             if self.machine.state != state_before:
@@ -1182,7 +1165,7 @@ class ModeRunnerBase:
                 )
                 raise RuntimeError(
                     f"页面[{self._state_label(self.machine.state)}]绝对超时；"
-                    f"已安全停止并保存诊断 {diagnostic}"
+                    f"已停止；诊断={diagnostic}"
                 )
             self.sleep(self.poll_seconds)
 

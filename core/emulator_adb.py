@@ -161,17 +161,17 @@ def _output_bytes(result: subprocess.CompletedProcess) -> bytes:
 
 
 def _raise_on_adb_error(result: subprocess.CompletedProcess, action: str) -> None:
-    """把「退出码 0、指令其实没送达」转成显式失败。"""
+    """ADB 退出码非零或输出包含错误标记时抛出异常。"""
     output = _output_bytes(result)
     lowered = output.lower()
     if result.returncode != 0 or any(marker in lowered for marker in _INPUT_FAILURE_MARKERS):
         detail = output.decode("utf-8", "replace").strip().replace("\n", " ")
         if len(detail) > 100:
-            detail = detail[:99] + "…"
+            detail = detail[:100] + "…（输出已截断）"
+        markers = [marker.decode("ascii") for marker in _INPUT_FAILURE_MARKERS if marker in lowered]
         raise RuntimeError(
-            f"模拟器连接已断开，本次{action}未送达游戏。"
-            "请确认模拟器仍在运行、游戏停在大厅后重新开始"
-            f"（底层信息：{detail}）"
+            f"ADB {action}返回异常；退出码={result.returncode}；"
+            f"错误标记={','.join(markers) or '无'}；底层信息={detail or '无'}"
         )
 
 
@@ -565,7 +565,7 @@ def discover_game_device(
                 "ADB 已连接，但未找到正在运行第七史诗的安卓设备。"
                 "请在模拟器中打开游戏（国服或外服）并进入大厅，再点「检测环境」。", "ENV-GAME-001"
             )
-        repaired = f"已自动修复 ADB 连接 {repairs} 次仍未恢复。" if repairs else ""
+        repaired = f"已尝试修复 ADB 连接 {repairs} 次，仍未确认在线设备。" if repairs else ""
         if offline:
             raise EmulatorNotFound(
                 f"ADB 设备 {', '.join(offline)} 处于 offline（离线）。"
@@ -719,7 +719,7 @@ class AdbEmulatorClient:
         result = self._runner(self.adb, [*self._base(), "shell", "pidof", self.device.game_package])
         pids = (result.stdout or b"").split()
         if result.returncode != 0 or str(self.device.game_pid).encode("ascii") not in pids:
-            raise RuntimeError("模拟器游戏进程身份已变化，请重新检测环境")
+            raise RuntimeError(f"原游戏进程 PID 未通过复查；退出码={result.returncode}；期望PID={self.device.game_pid}；读取PID={pids!r}")
 
     def description(self) -> str:
         return f"ADB 设备 {self.device.serial}（游戏进程 {self.device.game_pid}）"

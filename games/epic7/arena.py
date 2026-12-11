@@ -541,15 +541,11 @@ class ArenaTemplates:
 def _required_network_templates_for_weekly_reward(
     template_dir: Path,
 ) -> NetworkReconnectTemplates:
-    """判奖护栏的断网模板：必须含「与服务器的连接已中断」那张变体。
+    """周奖护栏要求「与服务器的连接已中断」变体，缺失时禁止启动路线。
 
-    全局守卫的 loader 把两张文案都当可选/多候选，缺一张仍能启动（它还有别的弹窗要管）。
-    判奖护栏不行：11-18 遮罩帧实测只有 ``network_disconnected_message.png`` 命中 0.9992，
-    ``network_message.png`` 完全不匹配 —— 少了这张变体，护栏就挡不住那次误判，等于
-    判据静默消失。因此这里在装配期强制它存在，缺了直接抛，路线起不来（fail closed）。
-
-    ⚠️ 不改共享 loader：全局守卫的语义是「能认几种认几种」，判奖的语义是
-    「少一种就会误判完成」，两者不能共用同一档可选性。
+    遮罩标定帧上 ``network_disconnected_message.png`` 得分 0.9992，
+    而 ``network_message.png`` 未命中。共享守卫允许缺少文案变体，
+    周奖护栏须在装配时单独校验。
     """
     templates = load_network_reconnect_templates(template_dir / "global")
     if templates.message_alt is None:
@@ -712,7 +708,7 @@ class ArenaStateMachine:
     _REGIONS = ARENA_REGIONS
 
     # 路线可选项由 Runner 装配后注入；默认值与 ``route_options`` 的声明一致。
-    # 放在类上是为了让「不经过 Runner」的状态机测试也保持改动前的行为。
+    # 类属性提供未由 Runner 注入选项时的缺省值。
     refresh_mode = "free"
     max_gold_refreshes = 0
     ticket_mode = "friendship"
@@ -725,7 +721,7 @@ class ArenaStateMachine:
     # 名单过滤器返回有序行时，顺手把「为什么是这一行」写在这里，供动作依据引用。
     filter_note = ""
     # 用户选项：开启后队伍页遇到快速战斗直接使用快速战斗；关闭时维持
-    # 「先切回普通战斗」的既有行为。默认关闭 = 改动前逐字一致。
+    # 「先切回普通战斗」；默认关闭。
     quick_battle_enabled = False
 
     # 积分读数最多尝试几帧。第一次读往往撞上列表还在渲染（数字未出），
@@ -797,7 +793,7 @@ class ArenaStateMachine:
             }
         self._selected_opponent: int | None = None
         # 最近一帧等待页判据得分（上边框覆盖率, 亮线邻域亮度, 火焰占比），供失败归因。
-        self._quick_wait_last_scores: tuple[float, float, float] = (0.0, 255.0, 0.0)
+        self._quick_wait_last_scores: tuple[float, float, float] | None = None
         # 本页三行积分的读数缓存（OCR 一次约 0.4 秒，不能每帧都跑）。
         # ``None`` = 还没读；``_points_attempts`` 记已试过几帧，避免「一直在读」。
         self._points: tuple[Optional[int], Optional[int], Optional[int]] | None = None
@@ -813,7 +809,7 @@ class ArenaStateMachine:
         # 这一轮此后不再应用玩家偏好（积分与英雄名单），避免把偏好误用到 NPC。
         self._npc_fallback = False
         # 用户选定的对手来源：``player`` = 交战对手页签，``npc`` = NPC 对战页签。
-        # 默认 ``player`` 与改动前行为一致（先切回交战对手，切不动就打 NPC）。
+        # 默认 ``player``：先切回交战对手，切不动就打 NPC。
         # 选 ``npc`` 时反过来：停在交战对手页就点一次「NPC对战」，之后照常选行。
         self.opponent_source = "player"
         # 记录本轮已识别的对手来源，汇总区分玩家与 NPC。
@@ -1041,8 +1037,7 @@ class ArenaStateMachine:
         顺序不能颠倒：先看 ``result_victory``（只有赢才有），再看 ``result_defeat``
         （只有输才有）。``result_rating`` 留在最后兜底 —— 它只在旧基准夹具上有效、
         真机上只有 0.38（见 ``evidence/arena.py``），留着是为了「横幅还在淡入」的那几帧
-        还有个依据，不是主判据。三个都不在，说明画面还不是结算页（多半停在结算动画里），
-        返回 ``UNKNOWN`` 而不是硬算成输。
+        作为辅助判据。三个判据均未命中时返回 ``UNKNOWN``。
 
         快速结算页（``quick=True``）布局不同：只认专有的胜/负横幅，不用普通结算的
         ``result_rating``（快速页没有积分大数字）。认不出同样返回 ``UNKNOWN``。
@@ -1400,8 +1395,7 @@ class ArenaStateMachine:
             # 快速战斗先进入只读等待页（过场），也可能直接进战斗或直接到结算页。
             # 四种落点都算这一下已经生效；其余画面（含无法识别的次数弹窗）
             # 一律不确认，只等待超时留证。
-            # 快速结算先判：等待页只亮 1~3 秒，错过窗口时屏幕就是这一页，
-            # 胜/负都要能落地（12-10 实跑：错过窗口后停在 Victory 页干等）。
+            # 先确认胜负结算：等待页可能在两次采样之间结束。
             if self.is_in_state(screen, ArenaState.QUICK_RESULT):
                 return ArenaState.QUICK_RESULT
             if self.is_in_state(screen, ArenaState.QUICK_WAIT):
@@ -2175,8 +2169,7 @@ class ArenaRunner(TransactionalRunnerBase):
     # frame where the next screen has not rendered yet.
     _SETTLE_SECONDS = 1.5
 
-    # 等待页探测打点间隔。PC 上快速战斗等待页只停数秒（12-10 那局整段窗口
-    # 没落盘到等待页，失败图已经是结算页），5 秒可能整段错过，1 秒太密；取 2 秒。
+    # 等待页可能只显示数秒；每两秒记录一次探测，避免每帧写日志。
     _QUICK_WAIT_PROBE_SECONDS = 2.0
 
     # 单批覆盖确认框、翻牌稳定及名单判定；另有整轮有界预算。
@@ -2241,7 +2234,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self._quick_wait_probe_at: float | None = None
         self._quick_wait_probe_frame_saved = False
         # 可选项：同一份值交给 Runner 与状态机（动作由状态机生成，上限在这里守）。
-        # 默认值与 route_options 的声明一致，未开启时所有分支都与改动前相同。
+        # 默认值与 route_options 的声明一致。
         self.refresh_mode = refresh_mode
         self.max_gold_refreshes = max_gold_refreshes
         self.ticket_mode = ticket_mode
@@ -2260,7 +2253,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self.machine.skystone_purchase_count = 0
         # 本进程的战绩：胜 / 负 / 认不出。「认不出」单列，不并入负（见 ArenaOutcome）。
         self.outcome_tally = {outcome: 0 for outcome in ArenaOutcome}
-        # 名单筛选：两份都空就不挂筛选器，行为与改动前逐字相同。
+        # 黑名单和白名单均为空时不挂筛选器。
         self.hero_blacklist = tuple(hero_blacklist or ())
         self.hero_whitelist = tuple(hero_whitelist or ())
         self.hero_list_conflict = hero_list_conflict
@@ -2432,9 +2425,7 @@ class ArenaRunner(TransactionalRunnerBase):
     ) -> None:
         """开战转场期间每 2 秒记一行等待页得分，并留存一张等待页现场帧。
 
-        等待页判据要同时满足上边框/邻域/火焰三项，失败日志只写得下最后一帧
-        （12-10 那帧已经是结算页），没有过程数据就分不清哪一项没到。首帧只存
-        一次，避免正常跑完也刷满诊断目录。
+        等待页判据包含上边框、邻域和火焰三项；首个探测点只留一帧作为现场证据。
         """
         if action.name != "start-quick-battle" or not source_left:
             return
@@ -2445,9 +2436,6 @@ class ArenaRunner(TransactionalRunnerBase):
         ):
             return
         self._quick_wait_probe_at = now
-        edge_cover, surround, fire_ratio = getattr(
-            self.machine, "_quick_wait_last_scores", (0.0, 255.0, 0.0)
-        )
         elapsed = 0.0
         if self._quick_wait_probe_started is not None:
             elapsed = now - self._quick_wait_probe_started
@@ -2458,28 +2446,24 @@ class ArenaRunner(TransactionalRunnerBase):
                 saved = f" 现场={self.runtime.save_diagnostic('quick_wait_probe', screen)}"
         self.runtime.log(
             f"模式=竞技场 等待页探测 动作=start-quick-battle "
-            f"已等待={elapsed:.0f}秒 "
-            f"上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
+            f"已等待={elapsed:.0f}秒 {self._quick_wait_evidence()}{saved}"
+        )
+
+    def _quick_wait_evidence(self) -> str:
+        scores = getattr(self.machine, "_quick_wait_last_scores", None)
+        if scores is None:
+            return "等待页=未取得测量"
+        edge_cover, surround, fire_ratio = scores
+        return (
+            f"等待页最近测量=上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
             f"/邻域{surround:.0f}(需<={ARENA_QUICK_WAIT_EDGE_SURROUND_MAX})"
-            f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f}){saved}"
+            f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f})"
         )
 
     def _log_transition_failed(
         self, action: Action, attempts: int, diagnostic: Any
     ) -> None:
-        extra = ""
-        if action.name == "start-quick-battle":
-            # 等待页认不出时要能分辨「边框没到」还是「火焰没到」，否则只能看到超时。
-            # 得分缓存记在**状态机**上（``_quick_wait_visible`` 每帧覆盖）；Runner 没有
-            # 这份缓存，读自己只会永远拿到默认值（12-10 07:45:44 那行 0.000/255/0.000）。
-            edge_cover, surround, fire_ratio = getattr(
-                self.machine, "_quick_wait_last_scores", (0.0, 255.0, 0.0)
-            )
-            extra = (
-                f" 等待页=上边框{edge_cover:.3f}(需{ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE:.2f})"
-                f"/邻域{surround:.0f}(需<={ARENA_QUICK_WAIT_EDGE_SURROUND_MAX})"
-                f"/火焰{fire_ratio:.3f}(需{ARENA_QUICK_WAIT_FIRE_MIN_RATIO:.2f})"
-            )
+        extra = f" {self._quick_wait_evidence()}" if action.name == "start-quick-battle" else ""
         self.runtime.log(
             f"模式=竞技场 状态=转场失败 动作={action.name} "
             f"从={state_label(action.source_state)} "
@@ -2750,16 +2734,16 @@ class ArenaRunner(TransactionalRunnerBase):
     def _await_quick_result(self) -> None:
         """快速战斗只读等待段：只看不点，等结算页连续两帧成立。
 
-        「进 / 在 / 出」三段判据（2026-12-09 实测）：
+        等待段判据：
 
         - 在：等待页边框仍成立。内部过场动画一直在动 ⇒ ``meaningful_change`` 恒成立，
           ``no_progress`` 预算不会触发 ⇒ **只靠本方法的独立绝对上限**兜底。
         - 出①：快速结算页成立 ⇒ 进 ``QUICK_RESULT`` 并记战绩；
           普通结算或普通局内同样是开战契约的合法后续落点，分别记账或移交监督。
-        - 出②：等待页消失、落到已知安全页（列表 / 队伍页）⇒ 这一下没生效或被取消，
+        - 出②：等待页未命中、已知安全页（列表 / 队伍页）通过验收，
           按转场失败停止，**不重发同一坐标**（次数用尽时那里就是购买入口）。
         - 出③：等待页消失、认不出任何已知页 ⇒ 不自行判死，和其他路线一样等：
-          断网重连弹窗由全局守卫按公共点击预算处理（4 次、3 秒间隔、15 秒熔断），
+          网络异常提示由全局守卫按公共点击预算处理，
           守卫撑不住会自己抛错；其余未知形态等到本段公共绝对上限才停并留证。
           次数用尽购买弹窗单独识别，只走「取消」收尾，**绝不点购买**。
 
@@ -3315,11 +3299,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 ):
                     self.runtime.log(
                         "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
-                        f"金币刷新={self.machine.gold_refresh_count}/"
+                        f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
                     )
                     raise NoEligibleOpponent(
-                        f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
+                        f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes}），仍无安全对手"
                     )
                 if confirm_retry is None:
@@ -3334,7 +3318,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
                     f"动作=confirm-free-refresh 尝试={confirm_retry.attempts}/{confirm_retry.max_attempts} "
-                    f"金币刷新={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
                 with operation_basis(self.runtime, screen):
@@ -3382,7 +3366,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"刷新批次={refresh_attempts}/{max_refresh_attempts} "
-                    f"金币刷新={self.machine.gold_refresh_count}/"
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes} 原因=次数用尽仍无安全对手"
                 )
                 raise NoEligibleOpponent(
@@ -3396,11 +3380,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 金币刷新额度耗尽即停止，不额外试探免费刷新。
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
-                    f"金币刷新={self.machine.gold_refresh_count}/"
-                    f"{self.max_gold_refreshes} 原因=次数已花满仍无安全对手"
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes} 原因=确认尝试达上限且未识别到符合条件的对手"
                 )
                 raise NoEligibleOpponent(
-                    f"金币刷新已花满（{self.machine.gold_refresh_count}/"
+                    f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes}），仍无安全对手"
                 )
             # 只有开启新批次，才能建立新的确认输入预算。

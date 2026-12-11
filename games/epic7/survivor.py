@@ -242,7 +242,7 @@ class SurvivorRunner:
         self.machine.stop(message)
         if self.runtime.diagnostic_dir is not None:
             diagnostic = self.runtime.save_diagnostic("survivor_unknown", screen)
-            message = f"{message}；已保存诊断 {diagnostic}"
+            message = f"{message}；诊断={diagnostic}"
         self.runtime.log(f"模式=幸存者 结论=UNKNOWN 原因={message}")
         return RuntimeError(message)
 

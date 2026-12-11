@@ -370,18 +370,19 @@ class OutcomeNotificationTests(unittest.TestCase):
 
         self.assertEqual(0, exit_code)
         self.assertIn(
-            "完成 模式=arena 轮次=3 战绩=(胜 2 / 负 1)",
-            buffer.getvalue(),
+            "运行结束 模式=arena 轮次=3 战绩=(胜 2 / 负 1)",
+            buffer.getvalue().splitlines(),
         )
 
-    def test_the_final_line_is_unchanged_without_a_record(self):
+    def test_the_final_line_omits_the_record_when_not_reported(self):
         buffer = io.StringIO()
         with mock.patch.object(
             main_module, "run_mode", return_value=RunResult(2)
         ), mock.patch.object(main_module, "send_qqbot_c2c"), redirect_stdout(buffer):
-            main_module.main(["--mode", "story", "--max-cycles", "2"])
+            exit_code = main_module.main(["--mode", "story", "--max-cycles", "2"])
 
-        self.assertIn("完成 模式=story 轮次=2\n", buffer.getvalue())
+        self.assertEqual(0, exit_code)
+        self.assertIn("运行结束 模式=story 轮次=2", buffer.getvalue().splitlines())
 
 
 if __name__ == "__main__":

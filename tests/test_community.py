@@ -285,13 +285,15 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine = self.machine(state=cm.CommunityState.ORDER_CONFIRM)
         frame = fixture("order_confirm_live_20261006").copy()
         x, y, width, height = cm.GREEN_BUTTON_BAND
-        frame[y : y + height, x : x + width] = 0  # 绿按钮抹掉 = 一进来就是灰的
+        frame[y : y + height, x : x + width] = 0  # 抹掉确认按钮的颜色证据，验证未识别到可用按钮的分支。
 
         action = machine.next_action(frame)
         self.assertEqual(action.name, "back_from_redeem_failed")
         self.assertTrue(action.press_back, "退这一步走系统返回，不猜坐标")
         self.assertTrue(machine.redeem_failed)
-        self.assertIn("灰", machine.stop_reason)
+        self.assertEqual(
+            "兑换失败：订单确认页未识别到可用的「确认兑换」按钮", machine.stop_reason
+        )
         # 退场这一下必须有出口标志，否则被强制契约拦在发出之前
         self.assertEqual(action.target_pages, ("item_detail",))
         # 仍需逐页退出，不能提前进入只等横屏的CLOSING。
@@ -850,7 +852,10 @@ class CommunityStateMachineTests(unittest.TestCase):
         # 写死之后，改行程会立刻顶红这条，逼人来看一眼「新行程真的是想要的吗」。
         self.assertEqual(action.point, (60, 360))
         self.assertEqual(action.swipe_end, (60, 1750))
-        self.assertIn("看不见", action.reason)
+        self.assertEqual(
+            "任务做完了；当前画面未识别到「兑换」图标，先往回滚一屏再问（第 1/4 次）",
+            action.reason,
+        )
 
     def test_returning_to_tasks_clicks_once_the_exchange_icon_is_back(self):
         """四宫格在视野里 ⇒ 直接点那个实测有效的坐标（判据只管在不在，点不变）。"""
@@ -1021,7 +1026,7 @@ class CommunityStateMachineTests(unittest.TestCase):
             machine._evidence_seen(
                 fixture("feed_cards_mixed_live_20261007"), cm._VERIFY_LIKE_ON
             )
-        self.assertIn("接线断了", str(ctx.exception))
+        self.assertIn("like_point 为空", str(ctx.exception))
 
     def test_the_last_allowed_round_still_gets_checked_before_being_declared_impossible(self):
         """第 ``TASK_ATTEMPT_LIMIT`` 轮**同时**是最后一轮 ⇒ 顺序必须是

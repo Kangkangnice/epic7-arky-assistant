@@ -155,16 +155,8 @@ _ARROW_MISS_LIMIT = 4
 # 箭头位置在所有场景页上几乎不动（实测 1840/1774/1897，y 749~751）。点它的中心。
 _ARROW_CLICK_POINT = (1820, 750)
 
-# 命中中心必须落在这个 x 之后才算数。目前只有 ``battle_clear`` 需要它：
-# 旧尺子（横幅发光区 + 原样 RGB）下，场景页也能拿 0.8427（25_after_confirm2.png），
-# 而真 CLEAR 页的命中恒在 **(830,410)**、那一处旁命中在 (579,374) —— 横坐标是当时
-# 唯一分得开两者的一维（旧阈值 0.92 比那处旁命中高，但比真 CLEAR 里最弱的一张
-# 0.8223 也高，两头都夹着，判据是间歇的）。
-#
-# ⚠️ 换尺子之后（字标带 + 白掩膜，见 `_SIDE_MATCH_MODES`）这一条**不再是防线**：
-# 新模板的命中恒在 **(967,480)**，而非 CLEAR 帧的全库天花板只有 0.3036，阈值
-# 0.80 自己就挡住了。留着它是第二道 —— 这个判据的误判代价是「在非 CLEAR 页上
-# 点 (1820,750)」。**别**因为「阈值已经够了」就删掉它。
+# 战斗 CLEAR 的命中中心还必须跨过 x 下限，避免非 CLEAR 帧触发 (1820,750)。
+# 字标带加白掩膜的标定正例中心在 (967,480)，非 CLEAR 得分最高 0.3036。
 _LOCATE_MIN_X = {"battle_clear": 700}
 
 _SIDE_TEMPLATE_NAMES = (
@@ -310,11 +302,7 @@ _SIDE_THRESHOLDS = {
     "countdown_ended": _COUNTDOWN_ENDED_THRESHOLD,
     "map_panel": 0.82,
     "replay": 0.82,
-    # ⚠️ 0.80 是**在新尺子上重新扫全库**定出来的（`_probe_battle_clear_ruler2.py`，
-    # 全库 456 张），不是把旧值搬过来 —— 旧值 0.92 在两个意义上都是错的：
-    #   * 它比真阳性里最弱的一张（0.9115，第三次实跑诊断帧）还高 ⇒ 判据间歇失效；
-    #   * 它配的那张模板（横幅发光区）根本**分不开**真 CLEAR 与剧情关 CLEAR。
-    # 实测（新模板 = 字标带 + 白掩膜口径）：
+    # 0.80 基于字标带和白掩膜在 456 张标定画面中的正反例分离：
     #   * 真·战斗结算横幅（13 帧，跨 4 种以上底图）…………… 0.9398 ~ 1.0000
     #       · 本路线自己那 6 帧更稳：0.9754 ~ 1.0000
     #   * **剧情关 CLEAR**（必须挡住，`_side_decision` 里它排在后面）… 0.2133 ~ 0.2138
@@ -378,7 +366,7 @@ _SIDE_THRESHOLDS = {
     # 全库 533 张夹具扫过（`_probe_eval_all.py`）：负例天花板 **0.6408**
     # （worldboss_support_reward 那张，支线走不到那页）⇒ 0.85 两头各留 0.15 / 0.21。
     # 两颗按钮**同一个落点**（都在右下那颗绿胶囊里），认错了也不会点歪；
-    # 分开两张是为了让日志能说清当时是哪种状态。
+    # 分用两张模板以便日志区分命中的状态。
     "boss_select_helper": 0.85,
     # 366帧标定：奖励420×105，正例1.0000、反例最高0.4285；
     # PV220×130，正例1.0000、反例最高0.5288；同期hub分别最高0.3668/0.3629。
@@ -563,13 +551,9 @@ class SideStoryTemplates:
     # ── 连打链路 ──
     # BOSS 节点的**骷髅徽章**。⚠️ 只裁徽章：城堡主体会被角色遮挡（实测掉到
     # 0.60），红标签横幅所有节点同形（混出 0.60 假阳性）；徽章 BOSS 独有、遮挡态仍 0.973。
-    # **只裁骷髅本体（40x40）**，一年三期通用：
-    # 以前几版把「底座 / 外圈白框 / 旁边的图标」一起裁进来，跨期就掉到 0.69~0.73
-    # （门槛 0.80）—— 看起来像「每期换皮」，其实变的是**背景与裁框**，骷髅本身
-    # 三期一模一样。按最大白块紧裁后实测（同一张模板）：
-    #   11-01 期 1.0000 / 11-12 期 0.9557 / 11-27 期 0.9540 / 选中态 0.9385；
-    #   地图类负例最高 0.5451（远征结算页）。0.80 两头都宽。
-    # ⚠️ 以后认不出骷髅，先量「白块紧裁」这件事，**别再往候选表里加图、也不要降阈值**。
+    # 按最大白块紧裁骷髅本体（40x40），不带底座、外框或相邻图标。
+    # 三期标定正例 0.9540~1.0000，选中态 0.9385；地图类负例最高 0.5451。
+    # 识别不足时先核对裁图边界，不靠追加候选或降低 0.80 门槛补偿背景差异。
     boss_node: np.ndarray
     # 哥布林据点候选：营地图标90×90与名称条162×46，角色遮挡时可用名称条。
     goblin_node: tuple[np.ndarray, ...]
@@ -1151,7 +1135,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 # 这页归我管（连等待也返回 (True, None)，不给主线误点「选择队伍」的机会）。
                 return True, self._boss_first_entry_action(screen, change)
 
-        # ① 场景页：点箭头进下一关；箭头连着多帧不见 ⇒ **不再收工**，接力去 ②。
+        # ① 场景页：点箭头进下一关；箭头连着多帧不见时，转入 ②。
         # ③ 在据点模式里，这同一页是「据点场景页」，必须改点「离开」回地图，
         #    绝不能走箭头逻辑（据点场景页没有箭头，会误判整期结束）。
         # ② 打满退场（`_boss_done`）落回地狱级场景页时，同样改点「离开」。
@@ -1168,9 +1152,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._confirm_page("下一关入口")
             return True, self._scene_action(screen, replay)
 
-        # ② 战斗关的 CLEAR（判据 = CLEAR 字标带 + 白掩膜，见 `_SIDE_MATCH_MODES`；
-        #     6 帧实测过：12_battle_later / 13_clear / 30_battle3 / 38_battle4b /
-        #     以及第三次实跑的那张诊断帧）。
+        # ② 战斗关的 CLEAR：判据为 CLEAR 字标带加白掩膜，见 `_SIDE_MATCH_MODES`。
         #
         # ⚠️ 点的是右下角那支箭头，不是屏幕中央：CLEAR 画面整幅被压暗，箭头颜色
         # 塌到 HSV≈(90,28,73)，**颜色判据在这里无效**，所以直接给固定点 ——
@@ -1195,17 +1177,8 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.WAIT_RESULTS, StoryState.WAIT_COMPLETE),
             )
 
-        # ②b 剧情关的 CLEAR。判据与主线**完全同一份**（走 `story_clear` 别名），
-        #     自己写的只有契约。
-        #
-        # ⚠️ 为什么要自己接这一手，而不是像原来那样委托给主线的 ``clear``：
-        #     主线的 ``clear`` 把 ``target_pages`` 写死成「结算确认/通关提示」，
-        #     而这条支线的实际落点是「完成故事」弹窗 —— 契约不成立时主循环的行为是
-        #     「把当前动作置成 None 继续干等」（`runner_base` 里那段
-        #     `elif last_transition_action is not None: action = ... else None`），
-        #     于是弹窗明明认出来了（实测 0.9995）却没人去关它，一路等到
-        #     `WAIT_RESULTS` 的 45 秒超时，整条路线以退出码 1 收场。
-        #     ⇒ 判据复用、契约自有，是这个项目里已经用过的办法（同 `battle_clear`）。
+        # ②b 剧情关 CLEAR 复用主线的识别（`story_clear`），但转场契约必须包含
+        # 支线「完成故事」弹窗，不能复用主线的「结算确认/通关提示」落点。
         story_clear = self._locate(screen, "story_clear")
         if story_clear is not None:
             return True, self._action(
@@ -1361,13 +1334,13 @@ class SideStoryStateMachine(StoryStateMachine):
                     reason="支线故事页：点右上「支线故事」标签，进可进入列表（不走快速入场）",
                     target_states=(StoryState.STAGE,),
                 )
-            # 标签没认出来：保留旧路（快速入场），失败关闭而不是干等。
+            # 标签未识别时使用已识别的快速入场按钮。
             return True, self._action(
                 "enter_quick_entry",
                 entry.center,
                 source_page="支线故事",
                 target_pages=("Episode详情", "关卡地图", "期次主页"),
-                reason="支线故事页的快速入场按钮已识别（标签未认出，退回旧路）",
+                reason="支线故事标签未识别，快速入场按钮已识别",
                 target_states=(StoryState.STAGE,),
             )
 
@@ -1580,7 +1553,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 leave = self._locate(screen, "outpost_leave")
                 if leave is None:
                     return None
-                # ⚠️ 这里**不再直接切据点段**：先挂「待判下一张小地图」，
+                # 先挂「待判下一张小地图」，
                 # 由地图分支的 `_submap_decision` 读到门就跨图、读不到才切据点。
                 self._pending_submap = True
                 self._leaving = True

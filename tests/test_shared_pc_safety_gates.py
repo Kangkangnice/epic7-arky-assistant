@@ -533,13 +533,13 @@ def test_arena_skystone_flag_purchase_fails_closed(template_root):
             "teleport_confirm.png",
             LabyrinthStoneState.TELEPORT_CONFIRM,
             "cancel-teleport",
-            "不是本路线叫出来的",
+            "无传送授权记录",
         ),
         (
             "buy_confirm.png",
             LabyrinthStoneState.BUY_CONFIRM,
             "cancel-buy",
-            "不是本路线点出来的",
+            "无购买授权记录",
         ),
     ],
     ids=["teleport", "purchase"],
@@ -557,7 +557,7 @@ def test_labyrinth_unarmed_dialog_only_cancels(
     action = machine.next_action(frame)
     assert action is not None
     assert action.name == expected_action
-    assert reason in action.reason
+    assert action.reason == f"{reason}，按取消（中心={action.point}）"
 
     runtime, _replay, _clock, clicks, backend_clicks, _swipes, _logs = _runtime(
         [frame]

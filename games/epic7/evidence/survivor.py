@@ -193,9 +193,7 @@ class SurvivorObserver:
         return match
 
     def observe(self, screen: np.ndarray) -> SurvivorObservation:
-        # 先把每个锚点都定位一次，再把布尔结果交给 `PageEvidence.evaluate` 判页：
-        # required / any_of / forbidden 的语义只在 `common.py` 里有一份实现，
-        # 这里不再抄一遍（2026-09-16 加了 any_of 之后，抄的那份漏判会让每帧都命中升级页）。
+        # 锚点只定位一次；由 PageEvidence 统一应用 required / any_of / forbidden。
         matches = {key: self.locate(screen, key) for key in self.profile.atoms}
         flags = {key: match is not None for key, match in matches.items()}
         for page_key, click_key in _PAGE_ORDER:

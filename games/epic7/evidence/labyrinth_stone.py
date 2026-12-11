@@ -55,10 +55,8 @@ REGIONS = {
     # 区域列表里的金色圆角选中框（页内证据：判断选中的是不是区域 1）。
     # ⚠️ 区域必须**卡在区域列表这一栏**（x 990~1390 / y 400~1120）：
     # 写满全屏时它会在跳过剧情的帧上、暂停菜单帧上命中 0.8368~0.8618。
-    # y 从 400 起：PC 第 1 行标签中心 y≈468（12-10 诊断帧、PC 完成探险夹具同位置），
-    # 选中框按模拟器标定的落差 69 应落在 y≈537，原来 555 起把 PC 首行排除在外 ⇒
-    # PC 上永远看不到「1 区域被选中」。模拟器首行（标签 621 / 框 690）仍在范围内；
-    # 选中别的区域时落差 >90，由 ``REGION_ROW_TOLERANCE`` 排除，不受这次放宽影响。
+    # 搜索区覆盖 PC 首行参考框 y≈537 与模拟器首行参考框 y≈690。
+    # ``REGION_ROW_TOLERANCE`` 独立校验选中框与首行标签的距离。
     "region_selected_box": (990, 400, 400, 720),
     # 准备战斗页右下角绿色「战斗开始」。这一页的排他锚点。
     "battle_start_button": (1350, 960, 632, 172),
@@ -113,7 +111,7 @@ REGIONS = {
     # 购买二次确认弹窗。
     "buy_dialog_title": (800, 220, 400, 150),
     "buy_dialog_confirm": (880, 740, 490, 140),
-    # 弹窗左边的「取消」。**只做退路用**：不是本路线叫出来的购买框一律按它退出去。
+    # 弹窗左侧「取消」用于退出无购买授权的确认框。
     "buy_dialog_cancel": (600, 740, 400, 140),
     # ---- 退出链路 ----
     "pause_title": (850, 270, 240, 130),
@@ -155,7 +153,7 @@ SHARED_TEXT_ANCHORS = {
     "buy_dialog_cancel": (REGIONS["buy_dialog_cancel"], "取消"),
 }
 
-# 旧 PC 列表图已删除，保留其搜索区域给入口候选。
+# 额外入口候选只声明搜索区域，没有独立的共享模板。
 _NO_SHARED_TEMPLATE = frozenset({"labyrinth_entry_alt"})
 _TEMPLATE_PATHS = {
     key: f"{key}.png" for key in REGIONS if key not in _NO_SHARED_TEMPLATE

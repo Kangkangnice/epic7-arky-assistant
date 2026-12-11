@@ -31,6 +31,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
+
 # 竞技场对手列表页的头像网格（1982x1132 画布口径，实测标定）
 OPPONENT_COLUMNS = (917, 1045, 1168, 1292)
 OPPONENT_ROWS = (390, 583, 775)
@@ -51,7 +53,7 @@ RATIO_TEST = 0.75
 RANSAC_REPROJ = 5.0
 
 
-def _center_corr(warped: np.ndarray, target: np.ndarray) -> float:
+def _center_corr(warped: np.ndarray, target: np.ndarray) -> float | None:
     """把模板拉回目标视角后，只比中心区域的灰度相关。
 
     模板里的纯黑像素（圆形头像的透明四角）不计入，避免空区域把相关稀释掉。
@@ -63,14 +65,14 @@ def _center_corr(warped: np.ndarray, target: np.ndarray) -> float:
     side_h = int(height * CORR_CENTER_RATIO)
     side_w = int(width * CORR_CENTER_RATIO)
     if side_h <= 0 or side_w <= 0:
-        return 0.0
+        return None
     y0 = (height - side_h) // 2
     x0 = (width - side_w) // 2
     gray_w = gray_w[y0:y0 + side_h, x0:x0 + side_w]
     gray_t = gray_t[y0:y0 + side_h, x0:x0 + side_w]
     valid = gray_w > 0
     if valid.sum() < gray_w.size * 0.3:
-        return 0.0
+        return None
     return float(np.corrcoef(gray_w[valid], gray_t[valid])[0, 1])
 
 
@@ -90,6 +92,7 @@ class HeroHit:
     inliers: int
     warp_corr: float
     rival_good: int
+    warp_measured: bool = True
 
     @property
     def matched(self) -> bool:
@@ -162,8 +165,8 @@ class HeroMatcher:
         target_keypoints,
         target_desc: np.ndarray | None,
         index: int,
-    ) -> tuple[int, int, float]:
-        """比对目标头像与第 ``index`` 个模板，返回 (good, 内点, 变换后相关)。
+    ) -> tuple[int, int, float | None]:
+        """比对目标头像与第 ``index`` 个模板，返回 (good, 内点, 变换后相关)；未测相关时返回 None。
 
         ⚠️ 目标头像的特征点由调用方算好传进来 —— ``identify_one`` 要拿同一个头像
         比对**全部**模板，在 ``_score`` 里算会把同一张图的特征点重复算 N 遍
@@ -173,7 +176,7 @@ class HeroMatcher:
         template = self._templates[index][1]
         kp_t, desc_t = self._keypoints[index]
         if desc_t is None or target_desc is None:
-            return 0, 0, 0.0
+            return 0, 0, None
         matches = self._bf.knnMatch(target_desc, desc_t, k=2)
         good = [
             pair[0]
@@ -181,12 +184,12 @@ class HeroMatcher:
             if len(pair) == 2 and pair[0].distance < RATIO_TEST * pair[1].distance
         ]
         if len(good) < 8:
-            return len(good), 0, 0.0
+            return len(good), 0, None
         src = np.float32([target_keypoints[m.queryIdx].pt for m in good])
         dst = np.float32([kp_t[m.trainIdx].pt for m in good])
         homography, mask = cv2.findHomography(src, dst, cv2.RANSAC, RANSAC_REPROJ)
         if homography is None:
-            return len(good), 0, 0.0
+            return len(good), 0, None
         inliers = int(mask.sum())
         height, width = target.shape[:2]
         # homography 是 竞技场->模板 方向；把模板拉回竞技场视角要用逆变换。
@@ -200,7 +203,7 @@ class HeroMatcher:
         if not self._templates:
             return None
         keypoints, desc = self._orb.detectAndCompute(crop, None)
-        scored: list[tuple[int, int, float, int]] = []
+        scored: list[tuple[int, int, float | None, int]] = []
         for index in range(len(self._templates)):
             good, inliers, corr = self._score(crop, keypoints, desc, index)
             scored.append((good, inliers, corr, index))
@@ -208,7 +211,12 @@ class HeroMatcher:
         best = scored[0]
         rival = scored[1][0] if len(scored) > 1 else 0
         name = self._templates[best[3]][0]
-        return HeroHit(name=name, good=best[0], inliers=best[1], warp_corr=best[2], rival_good=rival)
+        corr = best[2]
+        return HeroHit(
+            name=name, good=best[0], inliers=best[1],
+            warp_corr=0.0 if corr is None else corr, rival_good=rival,
+            warp_measured=corr is not None,
+        )
 
     def identify_screen(self, screen: np.ndarray) -> list[OpponentTeam]:
         """识别整页（3 个对手 x 4 个英雄）。"""
@@ -224,6 +232,22 @@ class HeroMatcher:
                     continue
                 crop = screen[y0:y1, x0:x1]
                 hit = self.identify_one(crop)
+                if recognition_active():
+                    record_observation(
+                        "arena_hero", "ORB_RANSAC", "unavailable" if hit is None else
+                        "accepted" if hit.matched else "not_accepted",
+                        frame=screen, region=(x0, y0, x1 - x0, y1 - y0),
+                        score=hit.warp_corr if hit is not None and hit.warp_measured else None,
+                        threshold=MIN_WARP_CORR,
+                        details={"candidate": hit.name if hit is not None else None,
+                                 "template": str(self._dir / f"{hit.name}.png") if hit is not None else None,
+                                 "good": hit.good if hit is not None else None,
+                                 "inliers": hit.inliers if hit is not None else None,
+                                 "rival_good": hit.rival_good if hit is not None else None,
+                                 "warp_measured": hit.warp_measured if hit is not None else None,
+                                 "min_good": MIN_GOOD, "min_inliers": MIN_INLIERS,
+                                 "rival_ratio": RIVAL_RATIO, "row": row_index},
+                    )
                 if hit is None or not hit.matched:
                     team.unknown += 1
                     continue

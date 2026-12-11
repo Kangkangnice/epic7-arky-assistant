@@ -124,6 +124,20 @@ class CommunityNumberTests(unittest.TestCase):
         pair = cn.read_pair(blank, (100, 100, 80, 40), self.glyphs)
         self.assertIsNone(pair.value)
 
+    def test_readout_trace_does_not_report_unmeasured_zero_score(self):
+        from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+        blank = np.full((1920, 1080, 3), 255, np.uint8)
+        with recognition_scope():
+            readout = cn.read_digits(blank, (100, 100, 80, 40), self.glyphs)
+            pair = cn.read_pair(blank, (100, 100, 80, 40), self.glyphs)
+            rows = recognition_snapshot()
+        self.assertIsNone(readout.value)
+        self.assertIsNone(pair.value)
+        self.assertEqual(2, len(rows))
+        self.assertTrue(all(row["score"] is None for row in rows))
+        self.assertTrue(all(row["result"] == "unavailable" for row in rows))
+        self.assertNotIn("最高分", readout.describe())
+
     def test_pair_needs_exactly_three_components(self):
         """括号之类的多余组件会被高度上限挡掉，所以「切出 3 个」这条判据成立。
 

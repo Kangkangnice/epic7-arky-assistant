@@ -2717,8 +2717,7 @@ class TransitionContractSwitchTests(unittest.TestCase):
             runner._require_transition_contract(
                 HeroAction("y", (0, 0), source_page="刻印加材料", target_pages=())
             )
-        # 同页动作**带证据**才算合法 —— 这正是本次对齐要解决的问题：
-        # 以前它们靠 target_pages 里塞当前页过检查，契约形同虚设。
+        # 同页动作须提供页内变化证据才符合转场契约。
         runner._require_transition_contract(
             HeroAction(
                 "z",
@@ -3317,7 +3316,7 @@ class RunnerFlowTests(unittest.TestCase):
 
         self.assertEqual(2, len(clicks))
         self.assertIn(
-            "重试=open_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=open_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             "\n".join(logs),
         )
 
@@ -3373,7 +3372,7 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("当前页面=筛选面板（三星已选中）", output)
         self.assertIn("目标页面=英雄列表", output)
         self.assertIn(
-            "重试=close_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=close_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             output,
         )
         self.assertIn("完成=close_filter 目标页面=英雄列表", output)

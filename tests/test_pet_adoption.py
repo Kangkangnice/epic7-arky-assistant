@@ -339,9 +339,9 @@ def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
 
 
 def test_purchase_dialog_without_a_pending_buy_stops(templates):
-    """不是本路线发起的确认框：两颗按钮都不许点。"""
+    """无待确认购买记录时，两颗按钮都不点击。"""
     m = machine(templates)
-    with pytest.raises(ShopScanUnconfirmed, match="并没有发起购买"):
+    with pytest.raises(ShopScanUnconfirmed, match="无待确认购买记录"):
         m.next_action(load("purchase_modal"))
 
 

@@ -425,7 +425,7 @@ class ShopRefreshRunner:
         self.poll_seconds = poll_seconds
         self.transaction_timeout = transaction_timeout
         self.open_retry_seconds = open_retry_seconds
-        # 友情点数：买不买、最多买几个；默认与改动前一致（买、最多 10 个）。
+        # 友情点数可设置是否购买和购买上限；默认购买，最多 10 个。
         self.friendship_enabled = friendship_enabled
         self.friendship_limit = friendship_limit
         self.now = runtime.now
@@ -737,7 +737,8 @@ class ShopRefreshRunner:
                     self._remember_sold(row, observation)
                     retry_recovered(self.runtime, "商店重试 confirm_purchase")
                     self.runtime.log(
-                        f"模式=刷书签 业务成功=购买 目标={row.kind.value} "
+                        f"模式=刷书签 流程统计=记为购买 目标={row.kind.value} "
+                        "判定依据=货架稳定且未识别到原可买货位 "
                         f"本轮统计={self.machine.stats.summary()}"
                     )
                     return

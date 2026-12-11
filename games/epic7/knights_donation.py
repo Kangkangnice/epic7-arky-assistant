@@ -129,26 +129,18 @@ SUPPORT_PEAK_MIN_GAP = 60
 # 「已经被判定吃不下的行」的纵向匹配容差：新挑到的按钮中心离它这么近就视为同一行。
 SUPPORT_ROW_SKIP_TOLERANCE = 40
 
-# ---- 「漏行」是怎么修的（2026-12-08，第二版）----------------------------------
-#
-# 缺陷：这一页每行的按钮本来是**逐行按像素分认出来再点的**，认几行就点几行。某一行
-# 的按钮没过阈，那一行就被当成「这行没有可支援的」，**漏支援且无人知晓** ——
-# 变量行数的列表没法用固定行数对账（同页还有「本人」灰按钮与「已满」勾，本就不该点）。
-#
-# 为什么不能靠"报一声"收工：报一声只是把问题挪到人眼，机器人该点还是没点。
-#
-# 修法：**行身份改由文字判定，像素只负责给位置**（公共入口
-# ``shared_text.scan_repeated_by_literal``，本路线只声明下面这三样）。
+# 支援列表行数可变，行身份由文字判定，像素负责定位候选。
+# 公共入口：``shared_text.scan_repeated_by_literal``。
 #   ① 像素按低门槛（0.55）找「可能有按钮」的位置 —— 这一步容忍尺寸/渲染差异；
 #   ② 对每个位置读出按钮上的字：读出「支援N个」就是可支援行（即使像素没过 0.80
 #      也照样点）；读出别的东西（「本人」、持有数）就不是这一行，静默跳过；
 #      读不出 ⇒ 身份未知，不点，写进日志与动作理由供人工核对。
-# 实测（同一帧同一行，2026-12-08）：把按钮缩到 0.90 时像素分从 0.928 掉到 0.569
+# 标定（同帧同行）：把按钮缩到 0.90 时像素分从 0.928 掉到 0.569
 # （连近失带都出局），而文字仍读出「支援1个」；模糊 σ=2.0 时像素 0.803、文字正常。
-# 文字标定的门槛沿用项目既有 OCR 口径 0.62（``find_exact_text`` 同值）。
+# 文字标定门槛为 0.62（``find_exact_text`` 同值）。
 SUPPORT_CANDIDATE_PROBE = 0.55
 # ⚠️ 需求个数是**会变的**：``support_page_short_material`` 实测读出「支援2个」「支援4个」。
-# 写成「支援1个」全等会把这些行判成身份未确认 —— 少救一行，就是这个机制要修的病。
+# 支援行身份匹配任意有效需求个数。
 SUPPORT_ROW_LABEL = re.compile(r"支援\d+个")
 SUPPORT_LABEL_MIN_SCORE = 0.62
 # 明确的「不是支援行」：本人行写「本人」，已满行旁边写「持有：N」。
@@ -752,7 +744,7 @@ class KnightsDonationStateMachine:
                     f"{numbers.describe()}）{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
             )
-        # 3) 视口内没有可点的 ⇒ 可能一屏放不下，下滑再看（有界）。
+        # 当前视口没有通过支援条件的候选时，有界下滑。
         if self.support_scrolls < MAX_SUPPORT_SCROLLS:
             self.support_scrolls += 1
             # 滑动手势会让整列位移 ⇒ 跳过表里的 y 键失效，必须清空（否则会误跳过
@@ -769,7 +761,7 @@ class KnightsDonationStateMachine:
                 source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
                 in_page_evidence="列表整体上移（按钮行的 y 坐标变小 / 出现此前不可见的新行）",
                 reason=(
-                    f"视口内没有可支援的成员，下滑第 {self.support_scrolls}/{MAX_SUPPORT_SCROLLS} 次"
+                    f"当前视口无通过支援条件的候选，下滑第 {self.support_scrolls}/{MAX_SUPPORT_SCROLLS} 次"
                     f"{self._skipped_note(short_rows)}{request_note}{near_miss_note}"
                 ),
             )
@@ -780,7 +772,7 @@ class KnightsDonationStateMachine:
             point=tab.center,
             source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
             target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
-            reason=f"已经没有可支援的成员了，切到「每周任务」{self._skipped_note(short_rows)}{request_note}{near_miss_note}",
+            reason=f"支援扫描次数达到上限，当前无通过条件的候选，切到「每周任务」{self._skipped_note(short_rows)}{request_note}{near_miss_note}",
         )
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
@@ -890,7 +882,7 @@ class KnightsDonationStateMachine:
                 target_pages=(state_label(KnightsDonationState.REWARD_POPUP),),
                 reason=f"有已完成的每周任务可领（绿色「领取」@{claim.center}）",
             )
-        self._finish("每周任务已经没有可领的点数档位和可领的任务了")
+        self._finish("每周任务未识别到可领档位角标或领取按钮")
         return None
 
     def _finish(self, reason: str) -> None:

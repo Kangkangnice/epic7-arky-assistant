@@ -1021,7 +1021,7 @@ class CommunityStateMachineTests(unittest.TestCase):
             machine._evidence_seen(
                 fixture("feed_cards_mixed_live_20261007"), cm._VERIFY_LIKE_ON
             )
-        self.assertIn("接线断了", str(ctx.exception))
+        self.assertIn("like_point 为空", str(ctx.exception))
 
     def test_the_last_allowed_round_still_gets_checked_before_being_declared_impossible(self):
         """第 ``TASK_ATTEMPT_LIMIT`` 轮**同时**是最后一轮 ⇒ 顺序必须是

@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.failure_history import (
-    FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
+    DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
 )
 from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
@@ -358,7 +358,6 @@ class Runtime:
     def save_diagnostic(self, label: str, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
             raise RuntimeError("未配置诊断截图目录")
-        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         path = self.diagnostic_dir / f"{timestamp}_{_safe_label(label)}.png"
         screen = self.capture() if screen is None else screen
@@ -371,6 +370,7 @@ class Runtime:
             except Exception as error:
                 self._emit(f"诊断证据缓存失败：{error}")
             return path
+        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         self._write_image(path, screen)
         if self.failure_history is not None and screen is self._last_screen:
             self.failure_history.evidence_frame = path
@@ -407,10 +407,11 @@ class Runtime:
     def save_current_frame(self, screen: np.ndarray | None = None) -> Path:
         if self.diagnostic_dir is None:
             raise RuntimeError("未配置诊断截图目录")
-        self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         path = self.diagnostic_dir / "current.png"
         frame = self.capture() if screen is None else screen
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
+        if session_file == DISABLED_SESSION:
+            return self.diagnostic_dir / "current_checkpoint.zip"
         if session_file:
             now = default_monotonic()
             if self._checkpoint_at is None or now - self._checkpoint_at >= 30:
@@ -424,6 +425,7 @@ class Runtime:
         identity = (frame.shape, frame.dtype.str, sha256(frame.tobytes()).digest())
         previous = self._current_frame_identity
         try:
+            self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
             if previous is not None and previous[:3] == identity and path.is_file():
                 if path.stat().st_mtime_ns == previous[3]:
                     path.touch()

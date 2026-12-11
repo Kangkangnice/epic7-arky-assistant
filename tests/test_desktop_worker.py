@@ -728,3 +728,34 @@ def test_worker_publishes_latest_snapshot_without_failure_event(tmp_path, exit_c
         assert report["exit_code"] == exit_code
         assert not any(event.kind == "report" for event in worker.drain_events())
         assert len(list((worker.data_root / "reports").glob("E7-latest-*.zip"))) == 1
+
+
+def test_force_stop_keeps_checkpoint_without_reporting_failure(tmp_path):
+    release = threading.Event()
+    process = StuckProcess(release=release)
+
+    def spawn(*args, **kwargs):
+        checkpoint = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("current_checkpoint.zip")
+        with ZipFile(checkpoint, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "", "snapshot_kind": "checkpoint", "evidence_dir": "",
+            }))
+            archive.writestr("frames/checkpoint.png", b"checkpoint")
+        return process
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn)
+    worker.start(RunRequest(("story",), {"story": 1}))
+    worker.request_stop()
+    assert worker.force_stop()
+    release.set()
+    worker.join_reader()
+    assert worker.latest_report is not None
+    with ZipFile(worker.latest_report) as archive:
+        metadata = json.loads(archive.read(next(
+            name for name in archive.namelist() if name.endswith("/report.json")
+        )))
+        assert metadata["report_kind"] == "latest_run"
+        assert metadata["snapshot_kind"] == "forced_stop"
+        assert metadata["source_snapshot_kind"] == "checkpoint"
+        assert metadata["failed_route"] == ""
+    assert not any(event.kind == "report" for event in worker.drain_events())

@@ -354,13 +354,23 @@ class WorkerController:
                 f"最后输出={self._last_output} "
                 f"现场={snapshot if snapshot is not None else '-'}"
             )
-            if not self._force_stopped and self.stop_file is not None:
+            if self.stop_file is not None:
                 first = self.stop_file.with_name("first_failure.zip")
                 latest = self.stop_file.with_name("latest_run.zip")
-                if first.is_file() or exit_code not in {0, 2, 130}:
-                    checkpoint = self.stop_file.with_name("current_checkpoint.zip")
+                checkpoint = self.stop_file.with_name("current_checkpoint.zip")
+                if first.is_file():
+                    # A real failure may have occurred earlier in the same run.
+                    self._emit_failure_report(exit_code)
+                elif self._force_stopped:
+                    if checkpoint.is_file() or latest.is_file():
+                        self._emit_failure_report(
+                            exit_code, latest_snapshot=True,
+                            incident_override=checkpoint if checkpoint.is_file() else latest,
+                            forced_stop=True,
+                        )
+                elif exit_code not in {0, 2, 130}:
                     self._emit_failure_report(exit_code, incident_override=(
-                        checkpoint if not first.is_file() and checkpoint.is_file() else None
+                        checkpoint if checkpoint.is_file() else None
                     ))
                 elif latest.is_file():
                     self._emit_failure_report(exit_code, latest_snapshot=True)
@@ -383,7 +393,8 @@ class WorkerController:
         )
 
     def _emit_failure_report(self, exit_code: int, *, latest_snapshot: bool = False,
-                             incident_override: Path | None = None) -> None:
+                             incident_override: Path | None = None,
+                             forced_stop: bool = False) -> None:
         """把失败现场收成诊断包，并通知界面。
 
         诊断包是附加产物：写盘失败只记一行日志，不能顶掉 ``finished`` 事件，
@@ -407,6 +418,7 @@ class WorkerController:
                     "latest_run.zip" if latest_snapshot else "first_failure.zip"
                 ) if self.stop_file else None),
                 latest_snapshot=latest_snapshot,
+                forced_stop=forced_stop,
             )
         except Exception as error:  # 成包失败不改写退出码与结束事件
             message = f"事件=诊断包生成失败 原因={error}"

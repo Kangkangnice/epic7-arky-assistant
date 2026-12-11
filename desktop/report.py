@@ -144,6 +144,7 @@ def export_failure_report(
     user_home: Path | None = None,
     incident_path: Path | None = None,
     latest_snapshot: bool = False,
+    forced_stop: bool = False,
 ) -> Path:
     """收一次失败的现场，返回生成的压缩包路径。
 
@@ -220,7 +221,8 @@ def export_failure_report(
         "failed_route": "" if latest_snapshot or incident.get("snapshot_kind") == "checkpoint" else route,
         "observed_route": route,
         "report_kind": "latest_run" if latest_snapshot else "failure",
-        "snapshot_kind": incident.get("snapshot_kind"),
+        "snapshot_kind": "forced_stop" if forced_stop else incident.get("snapshot_kind"),
+        "source_snapshot_kind": incident.get("snapshot_kind"),
         "first_error": _redact(incident.get("error", ""), home, account),
         "exception_stack": _redact_json(incident.get("exception_stack", []), home, account),
         "recognition_trace": _redact_json(incident.get("recognition_trace", []), home, account),
@@ -238,7 +240,9 @@ def export_failure_report(
         "frames": [f"frames/{name}" for name, _ in frames],
         "logs": [name for name, _ in frozen_logs] + [f"logs/{path.name}" for path in log_files],
         "frames_compressed": False,
-        "note": ("崩溃兜底图是最近一次检查点，不是故障发生瞬间；失败路线未确认。"
+        "note": ("用户强行结束；此包为已有检查点或此前完成现场，不是停止瞬间画面。"
+                 if forced_stop else
+                 "崩溃兜底图是最近一次检查点，不是故障发生瞬间；失败路线未确认。"
                  if incident.get("snapshot_kind") == "checkpoint" else
                  "最近运行现场不代表发生故障。" if latest_snapshot else
                  "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。"),

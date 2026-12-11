@@ -17,7 +17,7 @@ from auto_game_unified.core.countdown import (
     save_ended,
 )
 from auto_game_unified.core.data_paths import data_root
-from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
+from auto_game_unified.core.failure_history import DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory
 from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
@@ -1513,8 +1513,13 @@ def cli_entry(argv: list[str] | None = None) -> int:
     try:
         temporary = create_session(DATA_ROOT)
     except OSError as error:
-        print(f"诊断会话创建失败：{error}", flush=True)
-        raise
+        print(f"诊断会话创建失败，诊断归档不可用：{error}", flush=True)
+        # Never fall back to independent PNG writes when ZIP storage is unavailable.
+        os.environ[FAILURE_WINDOW_ENV] = DISABLED_SESSION
+        try:
+            return main(argv)
+        finally:
+            os.environ.pop(FAILURE_WINDOW_ENV, None)
     with temporary as directory:
         first = Path(directory) / "first_failure.zip"
         os.environ[FAILURE_WINDOW_ENV] = str(first)

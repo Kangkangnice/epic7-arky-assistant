@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 
 FAILURE_WINDOW_ENV = "EPIC7_FAILURE_WINDOW"
+DISABLED_SESSION = ":diagnostics-disabled:"
 MAX_FRAMES = 5
 MAX_OPERATIONS = 10
 MAX_STACK_FRAMES = 32
@@ -204,12 +205,17 @@ class FailureHistory:
         import cv2
 
         session_file = os.environ.get(FAILURE_WINDOW_ENV)
+        if session_file == DISABLED_SESSION:
+            return
         route = directory.name.removeprefix("epic7_")
         destination: Path | None
         if snapshot_kind is not None:
             if not session_file:
                 return
-            destination = Path(session_file).with_name("latest_run.zip")
+            first = Path(session_file)
+            if first.is_file():
+                return
+            destination = first.with_name("latest_run.zip")
         else:
             destination = (_session_destination(Path(session_file), route)
                            if session_file else directory / "last_failure.zip")

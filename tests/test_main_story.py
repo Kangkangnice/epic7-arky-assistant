@@ -843,7 +843,7 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
-        self.assertIn("资源不足", title)
+        self.assertIn("未完成", title)
         self.assertIn("完成轮数：3/5", content)
         send.assert_called_once_with(title, content)
 

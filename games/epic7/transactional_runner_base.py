@@ -201,7 +201,7 @@ class TransactionalRunnerBase:
         """
         targets = "/".join(self._action_target_pages(action))
         return (
-            f"动作[{action.name}]未稳定进入[{targets}]；已保存诊断 {diagnostic}"
+            f"动作[{action.name}]未稳定进入[{targets}]；诊断={diagnostic}"
         )
 
     def _after_result_state(self, *, cycle: int) -> None:
@@ -681,7 +681,7 @@ class TransactionalRunnerBase:
                     conclusion=f"未知页面持续超时：{error}",
                 )
                 raise RuntimeError(
-                    f"{self._MODE_LABEL}未知页面：{error}；已保存诊断 {diagnostic}"
+                    f"{self._MODE_LABEL}未知页面：{error}；诊断={diagnostic}"
                 ) from error
             retry_recovered(self.runtime, "页面识别异常")
             if action is None:

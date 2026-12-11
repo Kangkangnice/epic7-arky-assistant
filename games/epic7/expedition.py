@@ -1110,13 +1110,10 @@ def detect_resume_point(
 class ExpeditionRunner(TransactionalRunnerBase):
     """远征 Runner：**事务型主循环**（见 ``transactional_runner_base``）。
 
-    ⚠️ 2026-09-26 之前，本类是「自带独立主循环」的裸定义（``super()`` 0 次）——
-    与 ``ArenaRunner`` **各抄了一份**主循环、转场验收、失败诊断、收尾回首页、
-    战斗看护接线（约 750 行重复），而且两份已经开始各改各的（超时口径
-    40/40/60/60/120/45 对 45 秒一刀切、失败诊断函数两个名字）。
-    现在这些都来自 ``TransactionalRunnerBase``，本类只剩**远征自己的业务规则**。
+    公共主循环、转场验收、诊断和战斗监督由 ``TransactionalRunnerBase`` 提供；
+    本类声明远征业务规则。
 
-    ⚠️ 收尾回首页的注入契约**没变**：``finish_home`` 仍是实例属性
+    ⚠️ 收尾回首页使用实例属性 ``finish_home``
     （基类 ``__init__`` 里赋值），由 ``main._install_finish_home`` 注入。
     ⚠️ 它**不是** ``ModeRunnerBase`` 的子类 —— 那是另一套主循环，理由见基类模块
     docstring 与 ``modes.TRANSITION_EXEMPT`` / ``CONCLUSION_GATE_DECLARATION`` 里的表态。

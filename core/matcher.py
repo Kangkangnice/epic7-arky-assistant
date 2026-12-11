@@ -1196,18 +1196,29 @@ def scan_competing_templates(
         raise ValueError("Invalid competing-template policy")
     if min(rx, ry) < 1:
         raise ValueError("Invalid suppression radius")
+    def reject(reason: str, index: int) -> None:
+        if recognition_active():
+            record_observation(
+                "competing_scan", "raw", "rejected", frame=search, threshold=threshold,
+                details={"templates": [template_source(template) for template in templates],
+                         "rejection": reason, "template_index": index},
+            )
+
     responses: list[np.ndarray] = []
-    for template in templates:
+    for index, template in enumerate(templates):
         if (search.ndim != template.ndim or template.size == 0 or
                 search.shape[0] < template.shape[0] or search.shape[1] < template.shape[1]):
+            reject("invalid_search_area", index)
             raise InvalidVisualMeasurement("No common template search area")
         try:
             response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
         except cv2.error as error:
+            reject("opencv_error", index)
             raise InvalidVisualMeasurement("Competing-template measurement failed") from error
         if not np.isfinite(response).all():
             # A missing competing score cannot be treated as a losing class,
             # and an invalid response is not an empty shelf.
+            reject("nonfinite_response", index)
             raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
         responses.append(response)
     height = min(response.shape[0] for response in responses)

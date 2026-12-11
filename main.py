@@ -105,9 +105,7 @@ ROOT = Path(__file__).resolve().parent
 # 打包安装后变成 %LOCALAPPDATA%\ArkyAssistant（安装目录只读，写不进去）。
 # 规则见 core/data_paths.py。
 DATA_ROOT = data_root()
-# 中文名从 ``modes.MODE_SPECS`` 派生（那边是唯一来源），本模块不再自己写一份。
-# 以前这里是第二张表，与 ``navigation.MODE_LABELS`` 各自维护 ⇒ 实测漂移过
-# （survivor 一处有、一处没有）。
+# 路线中文名统一从 ``modes.MODE_SPECS`` 派生。
 
 
 @dataclass(frozen=True)
@@ -285,7 +283,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            "识别画布=1982x1132 模板来源=templates（共享素材，PC 覆盖图已关闭）"
+            "识别画布=1982x1132 模板来源=templates"
         )
     return runtime
 
@@ -1268,9 +1266,7 @@ def _apply_fixed_cycles(args: argparse.Namespace) -> None:
     例：世界首领战每天上限就是 2 次、英雄合成跑完一遍列表就结束 —— 这些路线
     命令行**不必**再传 ``--max-cycles``。
 
-    ⚠️ 次数只在 ``modes.MODE_SPECS`` 里定义一次。以前这里是三条写死的 ``if``
-    （各带一个魔数），与交互菜单 / ``desktop/catalog.py`` 三处手工对齐；
-    注释虽写着「都被测试钉住」，实际只钉住了 catalog 一处，另两处改漏了没人知道。
+    次数统一由 ``modes.MODE_SPECS`` 定义。
 
     ⚠️ 用 ``.get()`` 而不是 ``get_mode()``：``--mode`` 写了不存在的名字时，要让它
     照旧在后面 ``get_mode()`` 那里报错，不能在这里提前抛 —— 否则会抢在
@@ -1310,9 +1306,7 @@ def _pc_live_precondition(window_backend: str) -> str | None:
 def _validate_live_args(args: argparse.Namespace) -> None:
     """实跑的**纯参数**校验：只读命令行，不枚举窗口。
 
-    审查 B 复验反例：``--max-cycles 0`` 与实跑传 ``--start-state`` 都是命令本身
-    不合法。以前先做 PC 预检，用户看到的是「PC 未就绪」；照着提示修好环境，
-    命令仍然不合法。这里把参数校验提到预检之前 —— 参数错了先报参数错。
+    ``--max-cycles 0`` 与实跑传 ``--start-state`` 均不合法；参数校验先于环境预检。
 
     ``--daily`` 的次数写在 ``--daily-tasks`` 里，由 ``_parse_daily_cycles`` 在
     编排入口解析；这里不重复判。
@@ -1339,9 +1333,6 @@ def _validate_live_args(args: argparse.Namespace) -> None:
 
 def _guard_live_entry(args: argparse.Namespace) -> None:
     """实跑分发边界：参数校验 + PC 窗口/权限预检（单路线与每日任务共用）。
-
-    审查 B：daily 分支原来在这里提前返回，跳过了单路线才有的 PC 检查 ——
-    窗口/权限不通过时仍会进编排、建 runtime，然后把输入静默丢掉。
 
     四条边界：
     - 只在 ``--live`` 时生效，干跑不枚举窗口；
@@ -1378,8 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
             args.offline_probe,
             Path(args.stop_file) if args.stop_file else None,
         )
-    # 实跑准入在分发前统一判一次：确认口令 → PC 预检。两条入口共用，
-    # 避免 daily 提前 return 又把检查漏掉（审查 B）。
+    # 单路线和每日任务在分发前统一校验实跑参数及 PC 环境。
     if not args.daily:
         _apply_fixed_cycles(args)
     _guard_live_entry(args)
@@ -1387,8 +1377,7 @@ def main(argv: list[str] | None = None) -> int:
         # `--mode` 此时无意义（它有默认值 "arena"，无法可靠区分「用户显式传了」），
         # 所以不报错、直接忽略 —— 界面与命令行都不会同时传这两个。
         return _run_daily(args)
-    # 实跑的次数下限与 --start-state 已由 _guard_live_entry 的纯参数校验判过；
-    # 这里不再重复，避免同一规则两处实现（审查 B 的顺序要求也靠这一点）。
+    # 实跑次数下限与 --start-state 由 _guard_live_entry 校验。
     spec = get_mode(args.mode)
     try:
         start_state = spec.resolve_state(args.start_state)

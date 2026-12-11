@@ -139,6 +139,14 @@ class WorkerController:
                     "运行次数不能为负数" if minimum == 0 else "运行次数必须是正整数"
                 )
 
+        from auto_game_unified.desktop.legacy_diagnostics import migrate_legacy_diagnostics
+
+        try:
+            removed, omitted = migrate_legacy_diagnostics(self.data_root, MODE_SPECS)
+            if removed:
+                self._write_evidence(f"旧诊断归档 清理文件={removed} 保留策略省略={omitted}")
+        except OSError as error:
+            self._write_evidence(f"旧诊断归档失败：{error}", level=LogLevel.WARNING)
         self._temporary = create_session(self.data_root)
         self.stop_file = Path(self._temporary.name) / "stop.signal"
         # 路线参数走**文件**、不走命令行：Windows 下命令行要过一遍引号与编码，

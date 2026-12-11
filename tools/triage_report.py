@@ -146,6 +146,11 @@ def _render_environment(archive: ZipFile, metadata: dict | None = None, prefix: 
         if "metadata.json" not in names:
             raise ValueError("包内没有 report.json 或 metadata.json")
         metadata = _read_object(archive, prefix + "metadata.json")
+    if metadata.get("report_kind") == "legacy_migration":
+        return ("历史诊断归档（非本次运行现场）\n"
+                + f"归档文件 {len(metadata.get('files', []))} 项，"
+                + f"按保留策略省略 {len(metadata.get('omitted_entries', []))} 项。\n"
+                + "请按 legacy/ 内的原始路径及发生时间单独核对，不能据此判定当前故障。")
     lines = ["环境诊断包", f"导出时版本 {_clip(metadata.get('product_version'), 80)}",
              "导出身份不代替故障发生时身份。"]
     evidence_status = metadata.get("environment_evidence")

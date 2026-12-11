@@ -1503,6 +1503,14 @@ def cli_entry(argv: list[str] | None = None) -> int:
     # Keep the CLI's original validation and exit semantics. Diagnostic errors
     # must never replace a task failure or prevent it from starting.
     try:
+        from auto_game_unified.desktop.legacy_diagnostics import migrate_legacy_diagnostics
+
+        removed, omitted = migrate_legacy_diagnostics(DATA_ROOT, MODE_SPECS)
+        if removed:
+            print(f"旧诊断归档 清理文件={removed} 保留策略省略={omitted}", flush=True)
+    except OSError as error:
+        print(f"旧诊断归档失败：{error}", flush=True)
+    try:
         temporary = create_session(DATA_ROOT)
     except OSError as error:
         print(f"诊断会话创建失败：{error}", flush=True)

@@ -7,6 +7,7 @@ import re
 import sys
 from enum import Enum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
 from time import time
 from typing import Callable, Iterator
@@ -19,6 +20,8 @@ MANAGED_LOG_BYTES = 100_000_000
 MANAGED_LOG_AGE_DAYS = 7
 _MANAGED_LOG = re.compile(r"(?:epic7_[\w-]+|desktop_worker|desktop_preflight)\.log(?:\.\d+)?$")
 _DIRECTORY_LOCK = Lock()
+_MANAGED_TRACE = re.compile(r"environment-(?:pc|emulator)-(?:latest|failure)\.json$")
+_TRACE_STAGING = ".environment.tmp"
 
 
 @contextmanager
@@ -53,7 +56,12 @@ def _reserve_managed_logs(path: Path, size: int) -> None:
     cutoff = time() - MANAGED_LOG_AGE_DAYS * 86400
     candidates = []
     for item in path.parent.iterdir():
-        if not _MANAGED_LOG.fullmatch(item.name) or not item.is_file() or item.is_symlink():
+        if item.is_symlink() or not item.is_file():
+            continue
+        if item.name.endswith(_TRACE_STAGING):
+            item.unlink()
+            continue
+        if not (_MANAGED_LOG.fullmatch(item.name) or _MANAGED_TRACE.fullmatch(item.name)):
             continue
         stat = item.stat()
         if stat.st_mtime < cutoff:
@@ -85,6 +93,22 @@ def log_parts(path: Path, *, backups: int) -> list[Path]:
     return [candidate for candidate in
             (path, *(Path(f"{path}.{index}") for index in range(1, backups + 1)))
             if candidate.is_file()]
+
+
+def write_environment_snapshot(path: Path, data: bytes) -> None:
+    """Environment JSON and staging bytes share the runtime log budget."""
+    if not _MANAGED_TRACE.fullmatch(path.name):
+        raise ValueError("unsupported environment snapshot")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _managed_log_lock(path.parent):
+        _reserve_managed_logs(path, len(data))
+        with NamedTemporaryFile(dir=path.parent, suffix=_TRACE_STAGING, delete=False) as stream:
+            staging = Path(stream.name)
+        try:
+            staging.write_bytes(data)
+            staging.replace(path)
+        finally:
+            staging.unlink(missing_ok=True)
 
 
 def append_log(

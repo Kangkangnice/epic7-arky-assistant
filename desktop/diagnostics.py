@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import platform
 import re
-from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -19,7 +18,7 @@ from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_e
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, PREFLIGHT_LOG_BYTES, PREFLIGHT_LOG_BACKUPS,
-    append_log, format_log_line, log_parts,
+    append_log, format_log_line, log_parts, write_environment_snapshot,
 )
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.report_storage import (
@@ -56,18 +55,15 @@ def _save_trace(path: Path, trace: EnvironmentTrace, build: dict) -> None:
 
 
 def _write_trace_payload(path: Path, payload: dict) -> None:
-    temporary = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(payload, stream, ensure_ascii=False)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if len(data) > _TRACE_LIMIT:
+        # Keep the failure/stage identity and the fact that events were omitted.
+        payload = {**payload, "events": [],
+                   "omitted_events": payload.get("omitted_events", 0) + len(payload.get("events", []))}
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if len(data) > _TRACE_LIMIT:
+            raise OSError("环境检测清单超过大小上限")
+    write_environment_snapshot(path, data)
 
 def _read_trace(path: Path) -> tuple[dict | None, str]:
     """Read a bounded snapshot and distinguish absent from unusable evidence."""

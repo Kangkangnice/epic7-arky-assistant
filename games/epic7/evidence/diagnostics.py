@@ -32,6 +32,7 @@ class ProfileInspection:
     pages: dict[str, EvidenceState]
     candidate_details: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     strict_pages: dict[str, EvidenceState] = field(default_factory=dict)
+    atom_truths: dict[str, EvidenceTruth] = field(default_factory=dict)
 
 
 def inspect_profile(
@@ -126,7 +127,7 @@ def inspect_profile(
             strict_pages[key] = EvidenceState.UNSAFE
         elif state is EvidenceState.SAFE and pages.get(key) is not EvidenceState.SAFE:
             strict_pages[key] = EvidenceState.UNKNOWN
-    return ProfileInspection(observations, pages, candidate_details, strict_pages)
+    return ProfileInspection(observations, pages, candidate_details, strict_pages, truths)
 
 
 
@@ -175,7 +176,14 @@ def save_runtime_evidence_diagnostic(
                 "template_root": str(profile.template_root),
             },
             "atoms": {
-                key: asdict(observation)
+                key: {
+                    **asdict(observation),
+                    "truth": inspection.atom_truths.get(key, EvidenceTruth.UNKNOWN).value,
+                    "observed": (
+                        None if inspection.atom_truths.get(key, EvidenceTruth.UNKNOWN) is EvidenceTruth.UNKNOWN
+                        else inspection.atom_truths[key] is EvidenceTruth.PRESENT
+                    ),
+                }
                 for key, observation in inspection.atoms.items()
             },
             "candidate_details": inspection.candidate_details,

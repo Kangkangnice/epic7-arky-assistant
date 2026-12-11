@@ -241,5 +241,20 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(1, len(list(Path(directory).glob("current*.png"))))
 
 
+    def test_current_frame_skips_identical_pixels_but_not_changed_shape(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
+        with TemporaryDirectory() as directory:
+            runtime = Runtime(lambda: frame, lambda _: None,
+                              diagnostic_dir=Path(directory), emit=lambda _: None)
+            with patch.object(runtime, "_write_image", wraps=runtime._write_image) as writer:
+                runtime.save_current_frame(frame)
+                runtime.save_current_frame(frame.copy())
+                self.assertEqual(writer.call_count, 1)
+                runtime.save_current_frame(frame.reshape(4, 3, 3))
+                self.assertEqual(writer.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

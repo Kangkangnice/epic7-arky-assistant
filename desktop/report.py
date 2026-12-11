@@ -206,12 +206,15 @@ def export_failure_report(
                 pass
 
     top_scores = _top_scores(evidence)
+    build = current_build_identity(PRODUCT_VERSION)
+    build.pop("source_commit", None)
+    build.pop("source_state", None)
     log_files = _log_files(root, route if incident_path is None else "")
     payload = {
         "short_code": code,
         "created_at": created_at.isoformat(timespec="seconds"),
         "product_version": PRODUCT_VERSION,
-        "build_identity": current_build_identity(PRODUCT_VERSION),
+        "build_identity": build,
         "modes": list(modes),
         "backend": backend,
         "pc_input_mode": pc_input_mode,
@@ -234,7 +237,8 @@ def export_failure_report(
         "frames": [f"frames/{name}" for name, _ in frames],
         "logs": [name for name, _ in frozen_logs] + [f"logs/{path.name}" for path in log_files],
         "frames_compressed": False,
-        "note": "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。",
+        "note": ("最近运行现场不代表发生故障。" if latest_snapshot else
+                 "" if evidence else "未找到失败帧的证据包，failure 与 top_scores 为空。"),
     }
 
     entries: list[tuple[str, bytes]] = []
@@ -692,14 +696,14 @@ def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]
             return (0, name)
         if name.startswith("operations/") or "/operations/" in name:
             return (1, name)
+        if name.endswith("/screen.png"):
+            return (6, name)
         if name in payload["frames"] or "/frames/" in name:
-            return (2, name)
+            return (5 if payload["frames"] and name == payload["frames"][-1] else 2, name)
         if name.startswith("logs/") or "/logs/" in name:
             return (3, name)
         if name.endswith(("/source.png", "/target.png")):
             return (4, name)
-        if name.endswith("/screen.png"):
-            return (6, name)
         return (5, name)
 
     optional = sorted(

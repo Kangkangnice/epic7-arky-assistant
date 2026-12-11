@@ -159,7 +159,7 @@ class Runtime:
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
         self._stop_reported = False
         self._snapshot_kind: str | None = None
-        self._current_frame_identity: tuple[bytes, int] | None = None
+        self._current_frame_identity: tuple[tuple[int, ...], str, bytes, int] | None = None
 
     def capture(self) -> np.ndarray:
         screen = self.capture_unguarded()
@@ -398,16 +398,16 @@ class Runtime:
         self.diagnostic_dir.mkdir(parents=True, exist_ok=True)
         path = self.diagnostic_dir / "current.png"
         frame = self.capture() if screen is None else screen
-        digest = sha256(frame.tobytes()).digest()
+        identity = (frame.shape, frame.dtype.str, sha256(frame.tobytes()).digest())
         previous = self._current_frame_identity
-        if previous is not None and previous[0] == digest and path.is_file():
-            if path.stat().st_mtime_ns == previous[1]:
+        if previous is not None and previous[:3] == identity and path.is_file():
+            if path.stat().st_mtime_ns == previous[3]:
                 # Keep crash-fallback recency without encoding unchanged pixels.
                 path.touch()
-                self._current_frame_identity = (digest, path.stat().st_mtime_ns)
+                self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
                 return path
         self._write_image(path, frame)
-        self._current_frame_identity = (digest, path.stat().st_mtime_ns)
+        self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
         return path
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:

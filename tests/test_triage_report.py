@@ -197,3 +197,11 @@ def test_triage_lists_secondary_failures_and_capacity_omissions(tmp_path, capsys
     assert "incidents/02/incident.json" in output
     assert "容量省略 operations/0001.png" in output
     assert "decision_frame · 无图" in output
+
+
+def test_latest_run_is_not_a_failed_route(tmp_path, capsys):
+    report = {"report_kind": "latest_run", "observed_route": "story", "exit_code": 130}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    output = capsys.readouterr().out
+    assert "退出码 130 · 最近运行路线 story" in output
+    assert "失败路线" not in output

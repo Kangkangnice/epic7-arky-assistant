@@ -195,6 +195,9 @@ def _render(report: dict) -> str:
         ),
         (
             f"退出码 {report.get('exit_code', '-')}"
+            f" · 最近运行路线 {report.get('observed_route') or '未记录'}"
+            if report.get("report_kind") == "latest_run" else
+            f"退出码 {report.get('exit_code', '-')}"
             f" · 失败路线 {report.get('failed_route') or '未判定'}"
         ),
         (

@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import best_match, load_template
+from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.shared_text import _read_region
 
 # 与 matcher 同口径的基准画布（所有区域常量都按这个口径量）。
@@ -323,6 +324,9 @@ def _ocr_number(
     pattern: str,
     *,
     masks: tuple[np.ndarray, ...] = (),
+    frame: np.ndarray | None = None,
+    region: tuple[int, int, int, int] | None = None,
+    field: str = "number",
 ) -> Optional[int]:
     """在一小块画面里读数字：原图优先，读不出再换颜色掩膜 / 放大倍率。
 
@@ -330,12 +334,18 @@ def _ocr_number(
     多个候选读到不同数字时取**置信度最高**的，不取最大数值。
     """
     best: Optional[tuple[float, int]] = None
+    selected_representation: int | None = None
+    selected_scale: float | None = None
+    attempts = 0
+    errors = 0
     candidates: tuple[np.ndarray, ...] = (patch,) + masks
-    for data in candidates:
+    for representation, data in enumerate(candidates):
         for scale in OCR_SCALES:
+            attempts += 1
             try:
                 lines = _read_region(data.tobytes(), data.shape, scale)
             except Exception:  # noqa: BLE001 - OCR 失败 ⇒ 这条候选没有读数
+                errors += 1
                 continue
             for text, confidence, _center in lines:
                 if confidence < OCR_MIN_CONFIDENCE:
@@ -346,6 +356,18 @@ def _ocr_number(
                 value = int(match[1].replace(",", ""))
                 if best is None or confidence > best[0]:
                     best = (confidence, value)
+                    selected_representation = representation
+                    selected_scale = scale
+    if frame is not None:
+        record_observation(
+            f"knights_{field}", "ocr", "accepted" if best is not None else
+            "unavailable" if errors == attempts else "not_accepted",
+            frame=frame, region=region, threshold=OCR_MIN_CONFIDENCE,
+            score=None if best is None else best[0], scale=selected_scale,
+            details={"value": None if best is None else best[1],
+                     "representation_index": selected_representation,
+                     "attempts": attempts, "exception_count": errors},
+        )
     return None if best is None else best[1]
 
 
@@ -371,15 +393,22 @@ def read_row_numbers_ocr(
     def to_rgb(mask: np.ndarray) -> np.ndarray:
         return cv2.cvtColor(mask.astype(np.uint8) * 255, cv2.COLOR_GRAY2RGB)
 
+    bx, by = button_center
     return RowNumbers(
         _ocr_number(
             holdings_patch,
             HOLDINGS_PATTERN,
             masks=(to_rgb(green_mask(holdings_patch)),),
+            frame=screen, field="holdings",
+            region=(bx + HOLDINGS_DX[0], by + HOLDINGS_DY[0],
+                    HOLDINGS_DX[1] - HOLDINGS_DX[0], HOLDINGS_DY[1] - HOLDINGS_DY[0]),
         ),
         _ocr_number(
             required_patch,
             REQUIRED_PATTERN,
             masks=(to_rgb(white_mask(required_patch)),),
+            frame=screen, field="required",
+            region=(bx + REQUIRED_DX[0], by + REQUIRED_DY[0],
+                    REQUIRED_DX[1] - REQUIRED_DX[0], REQUIRED_DY[1] - REQUIRED_DY[0]),
         ),
     )

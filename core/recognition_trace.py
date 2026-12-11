@@ -55,6 +55,10 @@ def recognition_scope() -> Iterator[RecognitionTrace]:
         _TRACE.reset(token)
 
 
+def recognition_active() -> bool:
+    return _TRACE.get() is not None
+
+
 def note_frame(frame: object) -> None:
     trace = _TRACE.get()
     if trace is not None:

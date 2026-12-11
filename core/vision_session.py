@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from auto_game_unified.core.recognition_trace import recognition_scope, record_observation
+from auto_game_unified.core.recognition_trace import recognition_active, recognition_scope, record_observation
 from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
@@ -610,6 +610,8 @@ def read_profile_atom(
         # peak; a smooth retry would collapse every variant onto the primary.
         text_fallback=atom.text_fallback and not atom.alt_template_paths,
     )
+    if not recognition_active():
+        return reading
     attempt = reading.attempt
     match = attempt.match
     record_observation(
@@ -643,7 +645,7 @@ def read_profile_group(
         None if template is None else read_profile_atom(
             screen, atom, template, template_path=path,
         )
-        for path, template in zip((atom.template_path, *atom.alt_template_paths), templates)
+        for path, template in zip((atom.template_path, *atom.alt_template_paths), templates, strict=True)
     )
     result = combine_native_readings(
         readings, (screen.shape[1], screen.shape[0]), atom.reference_size,

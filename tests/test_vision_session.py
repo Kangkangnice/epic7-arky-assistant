@@ -67,12 +67,17 @@ def test_profile_text_retry_requires_its_own_policy(monkeypatch, kind, allowed, 
         visual_kind=kind, text_fallback=allowed, alt_template_paths=variants,
     )
 
+    original = VisionSession.read_native_atom
+
     def read_native(self, *args, cardinality, text_fallback):
         assert cardinality == "single"
         assert text_fallback is expected
+        return original(self, *args, cardinality=cardinality, text_fallback=text_fallback)
 
     monkeypatch.setattr(VisionSession, "read_native_atom", read_native)
-    read_profile_atom(screen, atom, anchor.template)
+    from auto_game_unified.core.recognition_trace import recognition_scope
+    with recognition_scope():
+        read_profile_atom(screen, atom, anchor.template)
 
 
 def test_calibrated_icon_candidate_preserves_threshold():

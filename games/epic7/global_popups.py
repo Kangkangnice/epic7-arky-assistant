@@ -668,8 +668,7 @@ def load_web_network_error_templates(
     """读「网页网络错误」的两个锚点（``templates/navigation`` 下）。
 
     ⚠️ **fail closed**：两张都直接 ``load_template``，缺一张就当场抛 —— 不做
-    ``if exists() else None``。判据型模板静默降级过一次就走了一个月弯路
-    （2026-10-03 血泪），这里不再重演。
+    ``if exists() else None`` 静默降级。
     """
     return WebNetworkErrorTemplates(
         message=load_template(str(template_dir / "web_network_message.png")),

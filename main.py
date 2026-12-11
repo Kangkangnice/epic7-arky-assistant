@@ -160,7 +160,7 @@ def _notify_live(
     label = MODE_LABELS[mode]
     titles = {
         "completed": f"第七史诗：{label}已完成",
-        "resource": f"第七史诗：{label}资源不足",
+        "resource": f"第七史诗：{label}未完成",
         "failed": f"第七史诗：{label}运行失败",
         "awaiting_confirmation": f"第七史诗：{label}结果待确认",
     }
@@ -1471,7 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     record = f" 战绩=({result.outcome_summary})" if result.outcome_summary else ""
     print(
-        f"完成 模式={args.mode} 轮次={result.completed_cycles}{record}",
+        f"运行结束 模式={args.mode} 轮次={result.completed_cycles}{record}",
         flush=True,
     )
     if result.closeout_warning:

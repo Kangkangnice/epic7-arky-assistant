@@ -31,6 +31,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
+
 # 竞技场对手列表页的头像网格（1982x1132 画布口径，实测标定）
 OPPONENT_COLUMNS = (917, 1045, 1168, 1292)
 OPPONENT_ROWS = (390, 583, 775)
@@ -224,6 +226,21 @@ class HeroMatcher:
                     continue
                 crop = screen[y0:y1, x0:x1]
                 hit = self.identify_one(crop)
+                if recognition_active():
+                    record_observation(
+                        "arena_hero", "ORB_RANSAC", "unavailable" if hit is None else
+                        "accepted" if hit.matched else "not_accepted",
+                        frame=screen, region=(x0, y0, x1 - x0, y1 - y0),
+                        score=hit.warp_corr if hit is not None else None,
+                        threshold=MIN_WARP_CORR,
+                        details={"candidate": hit.name if hit is not None else None,
+                                 "template": str(self._dir / f"{hit.name}.png") if hit is not None else None,
+                                 "good": hit.good if hit is not None else None,
+                                 "inliers": hit.inliers if hit is not None else None,
+                                 "rival_good": hit.rival_good if hit is not None else None,
+                                 "min_good": MIN_GOOD, "min_inliers": MIN_INLIERS,
+                                 "rival_ratio": RIVAL_RATIO, "row": row_index},
+                    )
                 if hit is None or not hit.matched:
                     team.unknown += 1
                     continue

@@ -423,14 +423,17 @@ class Runtime:
             return Path(session_file).with_name("current_checkpoint.zip")
         identity = (frame.shape, frame.dtype.str, sha256(frame.tobytes()).digest())
         previous = self._current_frame_identity
-        if previous is not None and previous[:3] == identity and path.is_file():
-            if path.stat().st_mtime_ns == previous[3]:
-                # Keep crash-fallback recency without encoding unchanged pixels.
-                path.touch()
-                self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
-                return path
-        self._write_image(path, frame)
-        self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
+        try:
+            if previous is not None and previous[:3] == identity and path.is_file():
+                if path.stat().st_mtime_ns == previous[3]:
+                    path.touch()
+                    self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
+                    return path
+            self._write_image(path, frame)
+            self._current_frame_identity = (*identity, path.stat().st_mtime_ns)
+        except (OSError, RuntimeError, cv2.error) as error:
+            self._current_frame_identity = None
+            self._emit(f"崩溃兜底现场留存失败：{error}")
         return path
 
     def _write_image(self, path: Path, screen: np.ndarray) -> None:

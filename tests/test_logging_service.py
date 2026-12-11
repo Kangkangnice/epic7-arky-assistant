@@ -81,3 +81,35 @@ def test_log_parts_respects_retention_and_missing_files(tmp_path):
     for item in (path, path.with_suffix(".log.2"), path.with_suffix(".log.4")):
         item.write_text("x", encoding="utf-8")
     assert log_parts(path, backups=2) == [path, path.with_suffix(".log.2")]
+
+
+def test_managed_logs_share_real_byte_budget_and_expire(tmp_path, monkeypatch):
+    import os
+    from time import time
+    from auto_game_unified.core import logging_service
+
+    root = tmp_path / "runtime_logs"
+    root.mkdir()
+    monkeypatch.setattr(logging_service, "MANAGED_LOG_BYTES", 24)
+    expired = root / "epic7_expired.log"
+    expired.write_bytes(b"old")
+    stamp = time() - 8 * 86400
+    os.utime(expired, (stamp, stamp))
+    unrelated = root / "settings.txt"
+    unrelated.write_bytes(b"keep")
+    for mode in ("story", "arena", "shop", "story"):
+        append_log(root / f"epic7_{mode}.log", "x" * 12, max_bytes=100, backups=1, binary=True)
+    assert not expired.exists()
+    assert unrelated.read_bytes() == b"keep"
+    assert sum(p.stat().st_size for p in root.glob("*.log*")) <= 24
+    assert (root / "epic7_story.log").read_bytes().endswith(b"x" * 12)
+
+
+def test_managed_log_oversize_record_fails_without_writing(tmp_path, monkeypatch):
+    from auto_game_unified.core import logging_service
+
+    monkeypatch.setattr(logging_service, "MANAGED_LOG_BYTES", 5)
+    path = tmp_path / "runtime_logs" / "epic7_story.log"
+    with pytest.raises(OSError, match="总容量"):
+        append_log(path, "x" * 6, max_bytes=20, backups=1)
+    assert not path.exists()

@@ -256,5 +256,17 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(writer.call_count, 2)
 
 
+    def test_current_frame_no_file_does_not_interrupt_route(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
+        with TemporaryDirectory() as directory:
+            runtime = Runtime(lambda: frame, lambda _: None,
+                              diagnostic_dir=Path(directory), emit=lambda _: None)
+            with patch.object(runtime, "_write_image", return_value=None):
+                runtime.save_current_frame(frame)
+            self.assertIsNone(runtime._current_frame_identity)
+
+
 if __name__ == "__main__":
     unittest.main()

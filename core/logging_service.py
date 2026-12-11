@@ -1,15 +1,71 @@
 """Shared text log formatting, bounded storage and write-failure reporting."""
 
+from contextlib import contextmanager
 from datetime import datetime
+import os
+import re
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from typing import Callable
+from time import time
+from typing import Callable, Iterator
 
 DEFAULT_LOG_BYTES = 5 * 1024 * 1024
 DEFAULT_LOG_BACKUPS = 4
 PREFLIGHT_LOG_BYTES = 256 * 1024
 PREFLIGHT_LOG_BACKUPS = 1
+MANAGED_LOG_BYTES = 100_000_000
+MANAGED_LOG_AGE_DAYS = 7
+_MANAGED_LOG = re.compile(r"(?:epic7_[\w-]+|desktop_worker|desktop_preflight)\.log(?:\.\d+)?$")
+_DIRECTORY_LOCK = Lock()
+
+
+@contextmanager
+def _managed_log_lock(directory: Path) -> Iterator[None]:
+    with _DIRECTORY_LOCK, (directory / ".logs.lock").open("a+b") as stream:
+        if stream.seek(0, os.SEEK_END) == 0:
+            stream.write(b"0")
+            stream.flush()
+        stream.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def _reserve_managed_logs(path: Path, size: int) -> None:
+    """Retain the newest records under one directory-wide actual-byte budget."""
+    if size > MANAGED_LOG_BYTES:
+        raise OSError("单条运行日志超过总容量限制")
+    cutoff = time() - MANAGED_LOG_AGE_DAYS * 86400
+    candidates = []
+    for item in path.parent.iterdir():
+        if not _MANAGED_LOG.fullmatch(item.name) or not item.is_file() or item.is_symlink():
+            continue
+        stat = item.stat()
+        if stat.st_mtime < cutoff:
+            item.unlink()
+            continue
+        candidates.append((item == path, stat.st_mtime_ns, item.name, item, stat.st_size))
+    total = sum(item[4] for item in candidates)
+    for _, _, _, item, length in sorted(candidates):
+        if total + size <= MANAGED_LOG_BYTES:
+            break
+        item.unlink()
+        total -= length
+
 
 
 class LogLevel(Enum):
@@ -39,7 +95,17 @@ def append_log(
     An oversized single record is retained intact.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = text.encode("utf-8")
+    # Explicit newline conversion makes capacity accounting match actual bytes.
+    payload = (text if binary else text.replace("\n", os.linesep)).encode("utf-8")
+    if path.parent.name == "runtime_logs" and _MANAGED_LOG.fullmatch(path.name):
+        with _managed_log_lock(path.parent):
+            _reserve_managed_logs(path, len(payload))
+            _append_bytes(path, payload, max_bytes, backups)
+    else:
+        _append_bytes(path, payload, max_bytes, backups)
+
+
+def _append_bytes(path: Path, payload: bytes, max_bytes: int, backups: int) -> None:
     if path.exists() and path.stat().st_size + len(payload) > max_bytes:
         if backups > 0:
             oldest = Path(f"{path}.{backups}")
@@ -52,12 +118,8 @@ def append_log(
             path.replace(Path(f"{path}.1"))
         else:
             path.unlink()
-    if binary:
-        with path.open("ab") as stream:
-            stream.write(payload)
-    else:
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(text)
+    with path.open("ab") as stream:
+        stream.write(payload)
 
 
 class LogWriter:

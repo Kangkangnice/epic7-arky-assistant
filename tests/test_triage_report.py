@@ -180,7 +180,7 @@ def test_missing_score_and_observation_are_not_reported_as_misses(tmp_path, caps
     assert len(rows) == 2
     assert all("??" in row and "<" not in row for row in rows)
     assert "unknown" in rows[0]
-    assert "miss" in rows[1]
+    assert "unknown" in rows[1]
 
 
 def test_triage_lists_secondary_failures_and_capacity_omissions(tmp_path, capsys):

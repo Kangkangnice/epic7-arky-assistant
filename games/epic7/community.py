@@ -1841,17 +1841,14 @@ class CommunityStateMachine:
         ⚠️ 只认有实测依据的检查项。没有检查项（``verify=""``）意味着这一步的验收
         靠换页或下一帧重判画面，这里不拦 ⇒ 返回 True。
 
-        ⚠️ 是**实例方法**（不再是 ``staticmethod``）：「变绿了没有」必须读
-        **刚点下去的那一颗**（``self.like_point``）。老写法读的是写死的框，
-        而那一块是 tab 栏 ⇒ 这道验收恒为「没变」，每遍都会白等 8 帧再作废。
+        点赞变绿验收必须读取本次点击位置 ``self.like_point``。
         """
         if verify == _VERIFY_LIKE_ON:
             if self.like_point is None:
                 # 没点过任何一颗却要验「变绿了」⇒ 接线断了（只有出手那一帧会设它）。
                 # 报错而不是猜：猜「绿了」会把没做的事记成做成了。
                 raise RuntimeError(
-                    "要验收「👍 变绿了」，但这一轮一次都没点过（like_point 为空）；"
-                    "接线断了（见 _drive_task 的 tap_like 分支）"
+                    "点赞变绿验收缺少点击位置（like_point 为空）"
                 )
             return card_like_is_on(screen, self.like_point) is True
         return True

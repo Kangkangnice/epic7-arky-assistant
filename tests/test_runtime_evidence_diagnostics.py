@@ -10,6 +10,9 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
 )
 from auto_game_unified.core.image_io import imwrite
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.recognition_trace import (
+    recognition_scope, recognition_snapshot, record_observation,
+)
 from auto_game_unified.games.epic7.arena import ArenaRunner, ArenaState
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
@@ -289,3 +292,19 @@ def test_missing_optional_template_is_exported_as_unknown(tmp_path):
     assert atoms["missing"]["truth"] == "UNKNOWN"
     assert atoms["missing"]["observed"] is None
     assert atoms["missing"]["score"] is None
+
+
+def test_diagnostic_remeasurement_does_not_enter_runtime_recognition_trace(tmp_path):
+    profile, screen = _profile(tmp_path)
+    runtime = FakeRuntime(tmp_path / "diagnostics")
+    legacy = runtime.save_diagnostic("trace", screen)
+    with recognition_scope():
+        record_observation("runtime_anchor", "raw", "hit", frame=screen, details={})
+        before = recognition_snapshot()
+        output = save_runtime_evidence_diagnostic(
+            runtime, screen, profile, legacy_path=legacy, mode="主线",
+            action="observe", source="story.page", targets=(), attempt=1,
+            conclusion="页面验收未通过",
+        )
+        assert output is not None
+        assert recognition_snapshot() == before

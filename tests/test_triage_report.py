@@ -233,3 +233,16 @@ def test_triage_prints_actual_runtime_match_and_not_only_failure_probe(tmp_path,
     assert "分数=0.710 阈值=0.820" in output
     assert "模板=battle/title.png" in output
     assert "同帧测量 1 条（不等同决策依据）" in output
+
+
+def test_explicit_unknown_overrides_score_relation_and_legacy_boolean(tmp_path, capsys):
+    report = {"top_scores": [
+        {"atom": "ambiguous", "score": 0.97, "threshold": 0.9,
+         "truth": "UNKNOWN", "observed": False},
+        {"atom": "measured_absent", "score": 0.2, "threshold": 0.9,
+         "truth": "ABSENT", "observed": False},
+    ]}
+    assert main([str(_archive(tmp_path, report))]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert "unknown" in next(row for row in rows if "ambiguous" in row)
+    assert "miss" in next(row for row in rows if "measured_absent" in row)

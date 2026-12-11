@@ -131,8 +131,7 @@ def build_home_return_templates(
     ⚠️ 迷宫那五个**直接读同一批模板文件**（``templates/labyrinth_stone/``），
     与迷宫路线同源，**不另存第二份** —— 同一个控件维护两份迟早漂移。
 
-    ⚠️ 那块大网格 ``quick_menu_grid_top`` **刻意不在这里加载**：它已经不是判据了
-    （判「菜单已展开」改用页面身份 ``quick_menu``），详见 ``return_home_v2`` 第 ③ 段。
+    菜单展开以页面身份 ``quick_menu`` 为判据，详见 ``return_home_v2`` 第 ③ 段。
     """
     labyrinth = template_root / "labyrinth_stone"
 
@@ -228,8 +227,7 @@ def return_home_v2(
         """取页面身份字符串（与导航层 ``observe`` 同一套口径）。
 
         有 ``observe`` 时直接用它的页面名；没有（降级场景）时用模板 ``_at_lobby``
-        认大厅、其余记为非大厅 —— 这样降级也走「页面名两帧」的稳定约定，
-        不再退化到像素比对。
+        认大厅、其余记为非大厅；两种情况均使用页面名连续两帧稳定约定。
         """
         if observe is None:
             return "lobby" if _at_lobby(screen, templates) else "unknown"
@@ -730,7 +728,7 @@ def _activity_close_point(
 ) -> Optional[Match]:
     """「骑士团活动」页底部「点击关闭」。
 
-    两张图任一缺失（模拟器就是这样）⇒ 直接 None，整段跳过，行为与历史一致。
+    两张模板任一缺失时返回 None，跳过该识别。
     标题不成立 ⇒ 也返回 None —— **不许**只凭「有个关闭按钮」就点。
     """
     if (

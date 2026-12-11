@@ -120,13 +120,13 @@ class ModeRunnerBase:
         # 否则一帧就能结束整条路线（详见 core.supervisor.ConclusionGate）。
         self.conclusion_gate = ConclusionGate()
         # 运行时标记：基类 ``_stable_next_action`` 每次进入都会置真。主循环据此
-        # 判定子类覆写有没有把基类实现调回去 —— 不读源码文本（审查 C）。
+        # 判定子类覆写有没有把基类实现调回去，无需读取源码文本。
         self._conclusion_gate_entered = False
         # 基类**采信**并抛出的那个结论对象。主循环只认它：进了基类不等于
-        # 这个结论过了门槛 —— 第一帧被拒后子类自己再抛一个，不算数（审查 C）。
+        # 这个结论过了门槛 —— 第一帧被拒后子类自己再抛一个，不算数。
         self._admitted_conclusion: Optional[BaseException] = None
         # 这一帧被门槛**拒绝**的结论。只有它存在时才追究「子类重抛」；
-        # 基类自己在 ``next_action`` 里抛的结论不算（那是既有行为，不在本次范围）。
+        # 基类自己在 ``next_action`` 里抛的结论不算。
         self._rejected_conclusion: Optional[BaseException] = None
         # 基类这一帧**派发**给子类的结果（NOT_STABLE / None / 动作对象）。
         # 主循环用它核对子类有没有把「未稳定」改写成某个动作 —— 那会直接触发点击。
@@ -369,22 +369,21 @@ class ModeRunnerBase:
         target_list = tuple(getattr(action, "target_pages", ()) or ())
         targets = "/".join(target_list) or "未声明"
         if getattr(action, "advance_any", False):
-            # 推进型动作没有「期望名单」，超时只可能是两件事：一页都认不出，
-            # 或者画面反复变化、始终没稳定到能认的程度。别套用白名单那套说法。
+            # 推进型动作以任意已识别页的稳定验收为目标。
             targets = "任意已识别页（推进型）"
             verdict = (
-                "推进型动作只要求认得出当前页面；这一帧认到了，但没有稳定下来"
+                "推进型动作转场验收超时，已有页面识别记录"
                 if confirmed_page
-                else "画面始终没认出是哪一页（取图或识别失效）"
+                else "推进型动作转场验收超时，无已确认页面"
             )
         # 一句人话结论：光看「期望页面 / 当前已确认页面」两串名字，读日志的人得
         # 自己在脑子里比对才知道死因。这里把比对结果直接写出来。
         elif confirmed_page and target_list and confirmed_page not in target_list:
-            verdict = f"现在停的「{confirmed_page}」不在期望名单里，这一步永远等不到"
+            verdict = f"已确认页面「{confirmed_page}」不在期望名单中"
         elif confirmed_page:
-            verdict = "画面回到过期望名单里的某一页，但没稳定住"
+            verdict = "已有期望页面识别记录，转场验收未通过"
         else:
-            verdict = "画面没认出是哪一页，所以谈不上到达"
+            verdict = "无已确认页面，转场验收未通过"
         self.runtime.log(
             f"模式={self._MODE_LABEL} 转场超时 动作={action.name} "
             f"原页面={getattr(action, 'source_page', '') or '未声明'} "
@@ -583,8 +582,7 @@ class ModeRunnerBase:
                     break
                 screen = self.runtime.capture()
         if confirmed is None and pending is not None:
-            # 两帧结论不一致（多半正卡在转场动画里）：不拿任何一帧下结论，
-            # 按「没认出来」报出去，让用户自己看诊断图。
+            # 结论门槛未通过时保留最近的异常供后续处理。
             confirmed = pending
         if confirmed is not None:
             if isinstance(confirmed, ResourceExhausted):

@@ -98,8 +98,8 @@ _INVESTIGATE = """# 诊断包阅读顺序
 
 - 整屏图确认游戏停留页面、弹窗、黑屏与遮挡。
 - 证据目录（名称见 report.json 的 failure.evidence_dir）内的 evidence.json 是
-  全部锚点观测；source.png 与 target.png 为来源区与目标区的裁剪。
-- 查看 report.json 中的 first_error 与 window_reason，再按 frames 列表顺序读本次故障前的画面。文件名含采集时间，可对照路线日志。旧包需单独核对路线和时间。
+  全部锚点观测；screen.png 为该次证据检查使用的完整画面，source.png 与 target.png 为来源区与目标区的裁剪。
+- 查看 report.json 中的 first_error 与 window_reason，再按 frames 列表顺序读本次故障前的画面。冻结的重试前画面之后可能附有最后一次成功取图；取图失败时它不是失败瞬间的画面。文件名含采集时间，可对照路线日志。旧包需单独核对路线和时间。
 
 ## 3. logs/
 
@@ -421,13 +421,13 @@ def _evidence_entries(
     """把证据包收进 ``frames/<证据目录名>/``。
 
     evidence.json 是定位的核心（分数、阈值、页面结论），必须随包走；
-    source/target 是来源区与目标区的裁剪，体积小，同样保留。
+    screen.png 是完整证据检查画面，source/target 是来源区与目标区的裁剪，同样保留。
     """
 
     if directory is None:
         return []
     entries: list[tuple[str, bytes]] = []
-    for child in ("evidence.json", "source.png", "target.png"):
+    for child in ("evidence.json", "screen.png", "source.png", "target.png"):
         path = directory / child
         if path.is_file():
             entries.append(

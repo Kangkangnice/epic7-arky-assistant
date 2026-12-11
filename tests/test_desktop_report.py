@@ -80,6 +80,7 @@ def _root(tmp_path: Path) -> tuple[Path, Path]:
         template_root=str(home / "repo" / "templates" / "pc"),
     )
     _write_png(frame.with_suffix("") / "source.png")
+    _write_png(frame.with_suffix("") / "screen.png", noisy=True)
     return root, home
 
 
@@ -126,6 +127,11 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
     assert not any("epic7_arena.log" in name for name in names)
     assert any(name.endswith("failure.png") for name in names)
     assert any(name.endswith("evidence.json") for name in names)
+    evidence_screen = next(name for name in names if name.endswith("/screen.png"))
+    assert _read(output, evidence_screen.split("/", 1)[1]) == (
+        root / "runtime_diagnostics" / "epic7_story"
+        / "20261123_120000_123456_failure" / "screen.png"
+    ).read_bytes()
 
     report = json.loads(_read(output, "report.json"))
     assert report["failed_route"] == "story"
@@ -241,7 +247,38 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     assert "康康626" not in _read(output, "logs/epic7_story.log").decode()
     values = [cv2.imdecode(np.frombuffer(_read(output, name), np.uint8), 1)[0, 0, 0]
               for name in report["frames"]]
-    assert values == [3, 4, 5, 6, 7]
+    assert values == [3, 4, 5, 6, 7, 29]
+
+
+def test_incident_preserves_exact_evidence_screen_when_frozen(tmp_path, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+
+    root, home = _root(tmp_path)
+    incident = tmp_path / "first_failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    runtime = Runtime(lambda: pixels, lambda _: None,
+                      diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
+    runtime.capture()
+    runtime.failure_history.freeze("点击后未转场")
+    pixels.fill(50)
+    screen = runtime.capture()
+    frame = runtime.save_diagnostic("timeout", screen)
+    evidence_dir = frame.with_suffix("")
+    _evidence(evidence_dir / "evidence.json", template_root=str(home))
+    _write_png(evidence_dir / "screen.png", noisy=True)
+    runtime.record_failure(RuntimeError("超时"))
+
+    output = export_failure_report(
+        root=root, modes=("story",), backend="pc", pc_input_mode="background",
+        exit_code=1, last_output="超时", user_home=home, incident_path=incident,
+        max_bytes=1,
+    )
+    report = json.loads(_read(output, "report.json"))
+    assert report["failure"]["evidence_dir"] == evidence_dir.name
+    assert _read(output, f"frames/{evidence_dir.name}/screen.png") == (
+        evidence_dir / "screen.png"
+    ).read_bytes()
 
 
 def test_missing_current_incident_does_not_import_previous_run(tmp_path):

@@ -1,4 +1,4 @@
-"""Keep the five captures leading up to an unresolved failure."""
+"""Keep the captures leading up to an unresolved failure and its last observation."""
 
 from collections import deque
 from datetime import datetime
@@ -86,7 +86,11 @@ class FailureHistory:
                     "worker_account": os.environ.get(ACCOUNT_ENV, "") if session_file else "",
                     "evidence_dir": self.evidence_frame.stem if self.evidence_frame else "",
                 }, ensure_ascii=False))
-                frames = self._recent if self._before_retry is None else self._before_retry
+                frames = tuple(self._recent) if self._before_retry is None else self._before_retry
+                if self._before_retry is not None and self._recent:
+                    latest = self._recent[-1]
+                    if not frames or frames[-1][0] != latest[0]:
+                        frames = (*frames, latest)
                 for index, (stamp, rgb) in enumerate(frames, 1):
                     ok, encoded = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
                     if not ok:
@@ -96,7 +100,7 @@ class FailureHistory:
                     for path in log_parts(log_path, backups=1):
                         archive.write(path, f"logs/{path.name}")
                 if self.evidence_frame:
-                    for name in ("evidence.json", "source.png", "target.png"):
+                    for name in ("evidence.json", "screen.png", "source.png", "target.png"):
                         path = self.evidence_frame.with_suffix("") / name
                         if path.is_file():
                             archive.write(path, f"evidence/{name}")

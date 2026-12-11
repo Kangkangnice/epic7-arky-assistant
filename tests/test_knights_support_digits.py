@@ -281,3 +281,17 @@ def test_ocr_trace_reports_selected_value_and_confidence(monkeypatch):
     assert event["threshold"] == digits.OCR_MIN_CONFIDENCE
     assert event["result"] == "accepted"
     assert event["details"]["exception_count"] == 0
+
+def test_ocr_evidence_distinguishes_nonfinite_confidence_from_no_reading(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+    from auto_game_unified.games.epic7 import knights_support_digits as digits
+
+    patch = np.zeros((18, 24, 3), dtype=np.uint8)
+    monkeypatch.setattr(digits, "_read_region", lambda *_: (("17", float("nan"), (4, 4)),))
+    with recognition_scope():
+        digits._ocr_number(patch, r"(\d+)", frame=patch)
+        observed, = recognition_snapshot()
+
+    assert observed["score"] is None
+    assert observed["details"]["value"] == 17
+    assert observed["details"]["confidence_is_finite"] is False

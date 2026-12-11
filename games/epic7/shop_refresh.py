@@ -737,7 +737,8 @@ class ShopRefreshRunner:
                     self._remember_sold(row, observation)
                     retry_recovered(self.runtime, "商店重试 confirm_purchase")
                     self.runtime.log(
-                        f"模式=刷书签 业务成功=购买 目标={row.kind.value} "
+                        f"模式=刷书签 流程统计=记为购买 目标={row.kind.value} "
+                        "判定依据=货架稳定且未识别到原可买货位 "
                         f"本轮统计={self.machine.stats.summary()}"
                     )
                     return

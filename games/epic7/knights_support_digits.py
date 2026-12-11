@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import re
 from typing import Optional
@@ -366,6 +367,7 @@ def _ocr_number(
             score=None if best is None else best[0], scale=selected_scale,
             details={"value": None if best is None else best[1],
                      "representation_index": selected_representation,
+                     "confidence_is_finite": None if best is None else math.isfinite(best[0]),
                      "attempts": attempts, "exception_count": errors},
         )
     return None if best is None else best[1]

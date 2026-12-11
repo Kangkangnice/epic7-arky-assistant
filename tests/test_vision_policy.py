@@ -72,7 +72,7 @@ def test_measured_geometry_does_not_promote_a_single_anchor_peak():
     trial = geometry_candidate(screen, anchor, bounded_trial=True)
     assert trial.candidate is not None and trial.candidate.scale == 0.97
 
-def test_calibrated_trial_uses_run_local_profile_and_refuses_reconnect():
+def test_calibrated_trial_invalidates_on_network_popup_count_change():
     from auto_game_unified.core.vision_session import vision_execution
     from auto_game_unified.tools.vision_policy_replay import Trial
 
@@ -104,7 +104,7 @@ def test_calibrated_trial_uses_run_local_profile_and_refuses_reconnect():
     assert counts["unmeasured_calls"] == 2
     assert counts["measured_native_misses"] == 1
     assert counts["measured_geometry_hits"] == 1
-    assert counts["tracker:network_reconnected"] == 1
+    assert counts["tracker:network_popup_count_changed"] == 1
 
 def test_trial_records_actual_fixture_and_candidate_not_inferred_label():
     from auto_game_unified.tools.vision_policy_replay import Trial

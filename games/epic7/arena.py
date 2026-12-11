@@ -3303,11 +3303,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 ):
                     self.runtime.log(
                         "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
-                        f"金币刷新={self.machine.gold_refresh_count}/"
+                        f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
                     )
                     raise NoEligibleOpponent(
-                        f"金币刷新次数已用尽（{self.machine.gold_refresh_count}/"
+                        f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes}），仍无安全对手"
                     )
                 if confirm_retry is None:
@@ -3322,7 +3322,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
                     f"动作=confirm-free-refresh 尝试={confirm_retry.attempts}/{confirm_retry.max_attempts} "
-                    f"金币刷新={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
                 with operation_basis(self.runtime, screen):
@@ -3370,7 +3370,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"刷新批次={refresh_attempts}/{max_refresh_attempts} "
-                    f"金币刷新={self.machine.gold_refresh_count}/"
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes} 原因=次数用尽仍无安全对手"
                 )
                 raise NoEligibleOpponent(
@@ -3384,11 +3384,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 金币刷新额度耗尽即停止，不额外试探免费刷新。
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
-                    f"金币刷新={self.machine.gold_refresh_count}/"
-                    f"{self.max_gold_refreshes} 原因=次数已花满仍无安全对手"
+                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes} 原因=确认尝试达上限且未识别到符合条件的对手"
                 )
                 raise NoEligibleOpponent(
-                    f"金币刷新已花满（{self.machine.gold_refresh_count}/"
+                    f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes}），仍无安全对手"
                 )
             # 只有开启新批次，才能建立新的确认输入预算。

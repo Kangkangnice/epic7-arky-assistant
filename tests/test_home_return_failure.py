@@ -432,13 +432,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertEqual([], navigator.runtime.clicks)
 
     def test_lobby_start_still_asks_the_resume_probe(self):
-        """开局就在大厅时，v2 **也要问一次接力探针**（答案必然是「不命中」）。
-
-        这条抓 bug ②：`_enter_mode` 有一条接线检查 ——「挂了探针却一次没问过
-        ⇒ 接线断了」。v2 如果在家时图省事提前返回，那条检查会在
-        **「开局就在大厅」这个最常见的情况下**误报，逼着人放松检查。
-        问一次的成本是零，收益是接线检查继续有效。
-        """
+        """开局在大厅时，正常返回前仍须调用已提供的接力探针。"""
         navigator = _real_navigator(LOBBY_FRAME)
         home_return = main_module.HomeReturn(
             navigator, navigator.runtime, mode="arena"

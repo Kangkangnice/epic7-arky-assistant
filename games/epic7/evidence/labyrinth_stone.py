@@ -153,7 +153,7 @@ SHARED_TEXT_ANCHORS = {
     "buy_dialog_cancel": (REGIONS["buy_dialog_cancel"], "取消"),
 }
 
-# 旧 PC 列表图已删除，保留其搜索区域给入口候选。
+# 额外入口候选只声明搜索区域，没有独立的共享模板。
 _NO_SHARED_TEMPLATE = frozenset({"labyrinth_entry_alt"})
 _TEMPLATE_PATHS = {
     key: f"{key}.png" for key in REGIONS if key not in _NO_SHARED_TEMPLATE

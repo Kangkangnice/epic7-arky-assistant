@@ -126,7 +126,9 @@ def read_opponent_points(
         # 同一行出现两个候选时取更靠近基线的那个。
         if row not in found or offset < found[row][0]:
             found[row] = (offset, int(match.group(1)))
-    values = tuple(found[row][1] if row in found else None for row in range(3))
+    values = (found[0][1] if 0 in found else None,
+              found[1][1] if 1 in found else None,
+              found[2][1] if 2 in found else None)
     if recognition_active():
         record_observation("arena_points", "ocr", "read" if found else "not_accepted",
                            frame=screen, region=(x, y, width, height),

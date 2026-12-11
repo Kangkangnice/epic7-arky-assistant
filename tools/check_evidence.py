@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             f"region={observation.region} "
             f"reference_size={observation.reference_size} "
             f"observed={int(observation.observed)} "
+            f"truth={report.atom_truths[observation.key].value} "
             f"score={observation.score if observation.score is not None else '-'} "
             f"threshold={observation.threshold} "
             f"center={observation.center if observation.center is not None else '-'} "

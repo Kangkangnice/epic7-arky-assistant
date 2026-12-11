@@ -2,8 +2,7 @@
 
 ⚠️ 这里**只放与游戏无关的写盘逻辑**（图 + JSON）。Epic7 的「证据画像」检查
 （``inspect_profile`` / ``save_runtime_evidence_diagnostic``）在
-``games/epic7/evidence/diagnostics.py`` —— core 不反向依赖 games（审查 D，
-见 ``tests/test_core_import_boundary.py``）。
+``games/epic7/evidence/diagnostics.py``；core 不反向依赖 games。
 """
 
 from __future__ import annotations

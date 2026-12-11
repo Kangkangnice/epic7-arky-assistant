@@ -259,3 +259,33 @@ def test_formal_route_failure_entry_points_write_evidence_packs(tmp_path):
     # 远征走的是**另一族**主循环 —— 它是本用例唯一不继承 ModeRunnerBase 的路线。
     assert issubclass(ExpeditionRunner, TransactionalRunnerBase)
     assert not issubclass(ExpeditionRunner, ModeRunnerBase)
+
+
+def test_missing_optional_template_is_exported_as_unknown(tmp_path):
+    profile, screen = _profile(tmp_path)
+    profile = EvidenceProfile(
+        atoms={
+            **profile.atoms,
+            "missing": AtomEvidence(
+                "missing", "missing.png", (0, 0, 20, 20), 0.90,
+                required=False, reference_size=(40, 40),
+            ),
+        },
+        pages=profile.pages,
+        config_path=profile.config_path,
+        template_root=tmp_path,
+    )
+    runtime = FakeRuntime(tmp_path / "diagnostics")
+    legacy = runtime.save_diagnostic("missing", screen)
+    output = save_runtime_evidence_diagnostic(
+        runtime, screen, profile, legacy_path=legacy, mode="主线",
+        action="observe", source="story.page", targets=(), attempt=1,
+        conclusion="页面验收未通过",
+    )
+    assert output is not None
+    atoms = json.loads(output.read_text(encoding="utf-8"))["evidence"]["atoms"]
+    assert atoms["anchor"]["truth"] == "PRESENT"
+    assert atoms["anchor"]["observed"] is True
+    assert atoms["missing"]["truth"] == "UNKNOWN"
+    assert atoms["missing"]["observed"] is None
+    assert atoms["missing"]["score"] is None

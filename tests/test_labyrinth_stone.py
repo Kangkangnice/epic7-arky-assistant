@@ -24,6 +24,7 @@ import pytest
 
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
+from auto_game_unified.games.epic7.evidence.shop_refresh import yellow_mask
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
     LabyrinthStoneRunner,
@@ -189,10 +190,17 @@ def test_switches_to_region_one_when_it_is_not_selected(monkeypatch):
     machine.entered = False
     switched = machine.next_action(screen)
 
-    assert switched.name == "select-region-1"
-    assert switched.point == (1080, 621)  # 区域 1 标签的中心（模板量出来的）
+    # 新口径：先把区域列表拖回顶部（拖的过程中固定选中槽逐行套过去），
+    # 拖到上界仍不满足才退回点选。回落点仍是模板量出来的区域 1 标签中心。
+    assert switched.name == "scroll-regions"
+    assert switched.point == (1080, 621)
     assert switched.target_pages == ()
     assert switched.in_page_evidence, "同页动作必须写清页内验收依据"
+
+    machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
+    fallback = machine.next_action(screen)
+    assert fallback.name == "select-region-1"
+    assert fallback.point == (1080, 621)
 
 
 def test_selecting_region_one_is_sent_as_a_double_click():
@@ -353,25 +361,22 @@ def test_the_stone_name_lock_still_holds_when_the_category_pairing_slips(monkeyp
 
 
 def test_shop_skips_the_rows_that_are_already_bought(monkeypatch):
-    """售罄行必须跳过：灰按钮模板仍可达 0.95+，邻行碎片可达 239；现行判据统计按钮白字像素，亮态 817~844，售罄 0~3。"""
+    """售罄行必须跳过：与秘密商店共用的 0/1 黄模板判售罄（实测售罄 0.93~0.99、可买 0.57，阈 0.72）。"""
     machine = build_machine(entered=True, teleported=True)
 
     assert machine.next_action(frame("shop")).name == "buy-stone"
 
-    # 反证：把「有没有白字」这条判据撤掉（门槛设为 0），已经卖完的行就会被当成还能买。
-    #
-    # ⚠️ 2026-09-26 实测（``runtime_logs/_probe_shop_rows.py``）：门槛归零后它选中的是
-    # **(1792, 408)** 那一行，**白字像素只有 0 颗** —— 正是「已售罄」的灰按钮
-    # （还能买的按钮是 800 多颗 ⇒ 0 就是事故现场）。
-    # 不是早先断言的 (1789,186)：那一行的按钮在这一帧上另有判据挡着，拿它做反证
-    # 等于拿一张不存在的后果去吓人 —— 反证必须指着**真会发生的那个后果**。
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 0)
+    # 反证：把售罄门槛抬到 1 以上（等于撤掉这条判据），已经卖完的行就会被当成还能买。
+    # shop_mostly_bought 上第一行名字读得出的售罄行是 (1792,408)「传说饰品强化石」。
+    monkeypatch.setattr(labyrinth_stone, "SOLD_OUT_THRESHOLD", 1.01)
     machine = build_machine(entered=True, teleported=True)
-    assert machine._buyable_row(frame("shop_mostly_bought"))[0].center == (1792, 408)
+    row = machine._buyable_row(frame("shop_mostly_bought"))
+    assert row is not None
+    assert row[0].center == (1792, 408)
 
 
-def test_a_clipped_sold_out_row_is_not_bought(monkeypatch):
-    """裁切售罄行反例 shop_clipped_bottom_row_live_20261019：116×46 按钮外的 ±(80,32) 区域混入白字碎片，灰块 143 被抬至 239（错误门槛 200）。现行 footprint 白字数亮行 817/835/844、售罄 0、裁切售罄 3，阈值 400。"""
+def test_a_clipped_sold_out_row_is_not_bought():
+    """裁切售罄行反例 shop_clipped_bottom_row_live_20261019：旧白字口径被邻行碎片抬到 239，现行 0/1 模板仍判售罄（0.9766），那行不许点。"""
     from auto_game_unified.games.epic7.evidence import labyrinth_stone as evidence
 
     screen = frame("shop_clipped_bottom_row_live_20261019")
@@ -394,33 +399,34 @@ def test_a_clipped_sold_out_row_is_not_bought(monkeypatch):
     assert action.point != (cx, cy), "被裁的售罄行（3 颗白字）居然被点了"
 
 
-def test_the_white_pixel_floor_and_ceiling_leave_a_wide_gap():
-    """真阳性地板 ↔ 必须挡住的天花板：阈值必须两头都留够，不许贴着任何一边。"""
-    from auto_game_unified.games.epic7.evidence import labyrinth_stone as evidence
+def test_sold_template_separates_sold_and_buyable_rows():
+    """同一张 0/1 模板：售罄行 0.93+、可买行 0.57，阈值 0.72 两头都留够。"""
+    machine = build_machine()
+    sold = [
+        machine._row_sold_out_score(yellow_mask(frame("shop_mostly_bought")), y)
+        for y in (191, 408, 626, 1061)
+    ]
+    live = [
+        machine._row_sold_out_score(yellow_mask(frame("shop")), y)
+        for y in (299, 516, 734, 951)
+    ]
+    threshold = labyrinth_stone.SOLD_OUT_THRESHOLD
 
-    live = evidence.button_white_pixels(frame("shop"), (1792, 299))
-    clipped = evidence.button_white_pixels(
-        frame("shop_clipped_bottom_row_live_20261019"), (1792, 1061)
-    )
-
-    assert live >= evidence.BUY_BUTTON_WHITE_PIXELS * 2, "真阳性地板离阈值太近"
-    assert clipped <= 10, "必须挡住的那类行给出了太多白像素"
-    assert evidence.BUY_BUTTON_WHITE_PIXELS > clipped * 40, "离噪声太近"
+    assert min(sold) >= threshold + 0.1, sold
+    assert max(live) <= threshold - 0.1, live
 
 
-def test_a_row_with_no_white_text_is_sold_out_even_at_the_old_ratio(
-    monkeypatch,
-):
-    """真实售罄反例 20260925_154655_382551_manual_stop.png：亮行 1/1 最亮 255、相对亮度 2.93；售罄 0/1 最亮 140~146、相对亮度 1.26~1.43，均高于旧反例门槛 1.20。现行判据须给 scroll-shop。"""
-    monkeypatch.setattr(labyrinth_stone, "BUY_BUTTON_WHITE_PIXELS", 400)
+def test_bottom_shelf_sold_stones_are_skipped_instead_of_bought():
+    """末屏唯一可买的是「强化拳套」（不是强化石）；三条已售罄强化石一律跳过。"""
     machine = build_machine(entered=True, teleported=True)
 
     action = machine.next_action(frame("shop_mostly_bought"))
 
-    # 上一帧唯一一行「强化石」是第 1789,186 那行（0/1，已售罄）；
-    # 剩下唯一亮着的是「强化拳套」（名字里没有「石」）⇒ 必须一路滑到底。
     assert action.name == "scroll-shop"
     assert machine.buy_armed is False
+    assert [center[1] for center in machine._sold_out_stone_rows(frame("shop_mostly_bought"))] == [
+        408, 626, 1061,
+    ]
 
 
 def test_shop_refuses_a_row_whose_category_cannot_be_paired(monkeypatch):
@@ -496,7 +502,7 @@ def test_bookmark_icon_without_a_matching_item_name_cannot_authorize_purchase(ki
     machine = build_machine(entered=True, teleported=True)
     screen = shop_frame_with_bookmark_icon(kind)
     assert machine._buyable_row(screen)[0].center == (1792, 843)
-    with pytest.raises(ShopScanUnconfirmed, match="商品、报价或配额未确认"):
+    with pytest.raises(ShopScanUnconfirmed, match="商品名未确认"):
         machine.next_action(screen)
 
 
@@ -516,9 +522,10 @@ def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
 
     first = machine._buyable_row(frame("shop"))
     assert first is not None
-    button, _live, kind, _quote = first
+    button, _live, kind, name = first
     assert button.center == (1792, 299)
     assert kind == "friendship"
+    assert name == "友情点数"
 
     machine.handled_rows.append(button.center[1])
     second = machine._buyable_row(frame("shop"))
@@ -558,18 +565,16 @@ def test_unreadable_ocr_name_records_the_row_instead_of_buying(monkeypatch):
     assert machine.unrecognised_buyable_rows, "认不出名字的行必须记账"
 
 
-def test_sold_out_rows_use_the_ocr_row_name(monkeypatch):
-    """卖完的强化石行也要靠 OCR 名字认出并计入，而不是「没认出来」。"""
-    machine = build_machine(entered=True, teleported=True)
-    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 0)
-    monkeypatch.setattr(
-        labyrinth_stone,
-        "read_shop_row_name",
-        lambda screen, y, layout: "下级饰品强化石" if y == 516 else None,
-    )
+def test_sold_out_rows_use_the_ocr_row_name():
+    """卖完的强化石行也要靠 OCR 名字认出并计入，而不是「没认出来」。
 
-    sold = [center[1] for center in machine._sold_out_stone_rows(frame("shop"))]
-    assert 516 in sold
+    同一帧 (1792,191) 售罄但名字读不出、(1792,843) 名字是「强化拳套」：都不计入。
+    """
+    machine = build_machine(entered=True, teleported=True)
+
+    sold = [center[1] for center in machine._sold_out_stone_rows(frame("shop_mostly_bought"))]
+
+    assert sold == [408, 626, 1061]
 
 
 def test_leaving_the_shop_closes_the_pass_instead_of_reopening_it():
@@ -711,6 +716,7 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
         mid[y - 25:y + 23, 1630:1710] = sold_out_quota
     machine, _, runner = replay_shop(entered=True)
     machine._shop_scroll_candidate = machine._shop_signature(top)
+    machine._shop_fp_candidate = machine._shop_list_fingerprint(top)
     runner._after_action_click(
         labyrinth_stone.LabyrinthStoneAction(
             "scroll-shop", (0, 0)
@@ -753,10 +759,9 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
 
 
 def friendship_confirmation(shop):
-    """拼接友情点数商品名和报价。原实拍确认框属于传说神器强化石。"""
+    """拼接友情点数购买确认框：只认商品名（实拍确认框属于传说神器强化石）。"""
     modal = frame("buy_confirm")
     modal[550:602, 950:1260] = shop[235:287, 1010:1320]
-    modal[791:844, 970:1110] = shop[192:245, 1735:1875]
     return modal
 
 
@@ -766,11 +771,20 @@ def changed_quota(screen, y):
     return updated
 
 
-def test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows():
+def sold_row(screen, y):
+    """把末屏一条真售罄行（按钮 + 0/1 配额）贴到 ``y``，商品名保留原样。"""
+    bottom = frame("shop_mostly_bought")
+    updated = screen.copy()
+    updated[y - 95:y + 95, 1500:1920] = bottom[313:503, 1500:1920]
+    updated[y - 61:y - 13, 1010:1320] = screen[y - 61:y - 13, 1010:1320]
+    return updated
+
+
+def test_runner_buys_friendship_only_after_the_same_row_turns_sold():
     shop = frame("shop")
     modal = friendship_confirmation(shop)
-    done = changed_quota(shop, 299)
-    # 两张原配额帧等确认框，两张 0/1 帧核对扣减；随后立刻进入下一行（强化石）。
+    done = sold_row(shop, 299)
+    # 两张原售罄前帧等确认框，两张售罄帧核对回执；随后立刻进入下一行（强化石）。
     # 不能多喂同配额帧：那会被公共补点当成「这一下没生效」再点一次下一行。
     machine, runtime, runner = replay_shop(
         shop, shop, modal, modal, modal, shop, shop, done, done,
@@ -781,7 +795,7 @@ def test_runner_buys_friendship_only_after_quota_drops_and_keeps_stone_rows():
         runner.run(max_cycles=1)
 
     assert runtime.clicks == [
-        ((1792, 299), "buy-stone"), ((1126, 821), "confirm-buy"), ((1792, 516), "buy-stone"),
+        ((1792, 299), "buy-stone"), ((1127, 822), "confirm-buy"), ((1792, 516), "buy-stone"),
     ]
     assert not runtime.swipes
     assert machine.purchase_rows == [299]
@@ -799,7 +813,7 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
     """
     shop = frame("shop")
     modal = friendship_confirmation(shop)
-    done = changed_quota(shop, 299)
+    done = sold_row(shop, 299)
     machine, runtime, runner = replay_shop(
         shop, shop, *([modal] * 14),
         shop, shop, done, done,
@@ -819,7 +833,7 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
 
 
 @pytest.mark.parametrize("change", ["dim_button", "neighbor", "unchanged"])
-def test_runner_waits_for_same_row_debit_then_times_out(change):
+def test_runner_waits_for_the_same_row_to_turn_sold_then_times_out(change):
     shop = frame("shop")
     modal = friendship_confirmation(shop)
     changed = shop.copy()
@@ -831,7 +845,7 @@ def test_runner_waits_for_same_row_debit_then_times_out(change):
         shop, shop, modal, modal, changed, entered=True,
     )
 
-    # 确认框已关、同行配额却没扣：这一下发出过，但不重买、不重发；
+    # 确认框已关、同行却没变售罄：这一下发出过，但不重买、不重发；
     # 等不到回执就按「待确认」收尾（不回大厅、标待对账）。
     with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
@@ -1056,10 +1070,14 @@ def test_shared_pc_completed_first_region_still_selects_it(monkeypatch):
     completed = pc_lab_frame("region1_completed_pc_20261104")
 
     assert machine.observe_page(completed) is LabyrinthStoneState.LABYRINTH_DETAIL
-    assert machine.next_action(completed).name == "select-region-1"
+    # 该帧的区域列表不在顶部（标签 y≈468、选中框 y≈691）：先把列表拖回顶部。
+    assert machine.next_action(completed).name == "scroll-regions"
     assert not machine.blocked_reason
     assert not machine.entered
 
+    # 拖到上界仍选不中 ⇒ 退回原有的点选，之后照常开队伍。
+    machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
+    assert machine.next_action(completed).name == "select-region-1"
     assert machine.next_action(frame("labyrinth_detail")).name == "open-team"
 
 
@@ -1083,6 +1101,9 @@ def test_shared_pc_selects_first_region_before_opening_team(monkeypatch):
 
     monkeypatch.setattr(machine, "_locate", miss_selected_box)
 
+    # 量不出选中框就当「没选中」：先把列表拖回顶部，上界后仍不能证明选中才点选。
+    assert machine.next_action(frame("labyrinth_detail")).name == "scroll-regions"
+    machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
     assert machine.next_action(frame("labyrinth_detail")).name == "select-region-1"
     assert not machine.entered
 
@@ -1137,6 +1158,94 @@ def test_emulator_never_registers_the_pc_alt_anchor():
 
     assert machine.templates.labyrinth_entry_alt is None
     assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
+
+
+# ---- ⑩ 入口段：列表 / 区域列表被滚离顶部（2026-12-12 实机）--------------------
+#
+# 列表条目的唯一锚点就是目标标题本身：列表停在任何位置都可能把「混乱的提雷尔城」
+# 滚出视口，页面随之整页认不出 ⇒ 主循环干等 60 秒后报「未识别」。
+# 固定标题栏「进行中的迷宫」跟着面板走，用来证明「列表页还在」，再靠一次向下的
+# 拖拽把列表拖回顶部。区域列表同理：固定选中槽套过每一行，拖到上顶正好选中 1 区。
+
+def list_without_entry() -> np.ndarray:
+    """盖掉条目与下方卡片，只留 y≤250 的固定标题栏：模拟「列表停在下半页」。"""
+    screen = frame("labyrinth_list").copy()
+    screen[300:, 1500:] = 0
+    return screen
+
+
+def test_list_page_is_recognised_by_its_fixed_header_when_entry_is_offscreen():
+    machine = build_machine()
+    hidden = list_without_entry()
+
+    assert machine.observe_page(hidden) is LabyrinthStoneState.LABYRINTH_LIST
+
+    action = machine.next_action(hidden)
+    assert action.name == "scroll-labyrinth-list"
+    assert action.target_pages == ()
+    assert action.in_page_evidence, "同页动作必须写清页内验收依据"
+    assert 1540 <= action.point[0] <= 1790 and 180 <= action.point[1] <= 240
+
+
+def test_list_scroll_is_bounded_and_fails_closed():
+    machine = build_machine()
+    machine.list_scrolls = labyrinth_stone.MAX_LIST_SCROLLS
+
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍找不到"):
+        machine.next_action(list_without_entry())
+
+
+def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
+    machine = build_machine()
+    locate = machine._locate
+    monkeypatch.setattr(
+        machine, "_locate",
+        lambda screen, name: None
+        if name in ("region_row1_label", "region_selected_box")
+        else locate(screen, name),
+    )
+    machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
+
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍看不到"):
+        machine._at_labyrinth_detail(frame("labyrinth_detail"))
+
+
+def test_pc_list_header_is_recognised_through_the_text_fallback(monkeypatch):
+    """PC 上标题栏原样只有 0.57~0.71：靠声明式的低通+近原生尺度兜底过阈。"""
+    machine = shared_lab_machine(monkeypatch)
+
+    for name in PC_LIST_FIXTURES:
+        screen = pc_lab_frame(name)
+        header = machine._locate(screen, "labyrinth_list_header")
+        assert header is not None, name
+        assert header.score >= 0.80, (name, header.score)
+        assert 1600 <= header.center[0] <= 1790, (name, header.center)
+        assert machine.observe_page(screen) is LabyrinthStoneState.LABYRINTH_LIST
+
+    for name in ("region1_completed_pc_20261104", "season_menu_pc_20261104"):
+        assert machine._locate(
+            pc_lab_frame(name), "labyrinth_list_header"
+        ) is None, name
+
+
+def test_runner_scrolls_the_list_back_to_top_before_clicking_the_entry():
+    """列表停在下半页时：先发一次向下拖的手势，再把条目带进视口后点击。"""
+    machine = build_machine()
+    hidden = list_without_entry()
+    runtime = FakeRuntime([
+        *([hidden] * 2), *_script("labyrinth_list", "labyrinth_detail"),
+    ])
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+
+    with pytest.raises(RuntimeError):
+        runner.run(max_cycles=1)
+
+    assert machine.list_scrolls == 1
+    assert runtime.swipes == [
+        (labyrinth_stone.LIST_SCROLL_START, labyrinth_stone.LIST_SCROLL_END,
+         labyrinth_stone.LIST_SCROLL_DURATION_MS, "labyrinth-list-scroll"),
+    ]
+    assert "open-labyrinth-entry" in [name for _, name in runtime.clicks]
 
 
 # 2026-12-04 现场采集（原仓库 runtime_logs，未入库）：PC 商店顶部 / 滚动后 /
@@ -1238,16 +1347,17 @@ def test_runner_shop_pixel_change_cannot_prove_the_scan_complete():
     assert not machine.shop_done
     assert not {"leave-shop", "give-up"} & {name for _, name in runtime.clicks}
 
-def test_runner_retains_shop_when_open_row_quote_is_obscured():
+def test_open_rows_with_unreadable_names_are_not_bought():
+    """整行名字读不出：不猜、不买，只记账并继续扫描，绝不按名字盲买。"""
     shop = frame("shop")
-    shop[190:251, 1696:1853] = 0
-    machine, runtime, runner = replay_shop(shop, shop, entered=True)
+    for y in (299, 516, 734, 951):
+        shop[y - 61:y - 13, 1010:1320] = 0
+    machine = build_machine(entered=True, teleported=True)
 
-    with pytest.raises(ShopScanUnconfirmed, match="商品、报价或配额未确认"):
-        runner.run(max_cycles=1)
-
-    assert not runtime.clicks and not runtime.swipes
-    assert not machine.shop_done and machine.bought == 0
+    assert machine._buyable_row(shop) is None
+    assert machine.next_action(shop).name == "scroll-shop"
+    assert machine.buy_armed is False and machine.bought == 0
+    assert machine.unrecognised_buyable_rows == [299, 516, 734, 951]
 
 
 def test_a_buyable_row_without_a_recognised_kind_is_recorded_not_silently_skipped(monkeypatch):
@@ -1277,40 +1387,9 @@ def test_a_sold_out_row_is_not_recorded_as_unrecognised(monkeypatch):
         return real(image, name) if name == "buy_button" else []
 
     monkeypatch.setattr(machine, "_locate_all", only_buttons)
-    # 售罄的真正判据是同行配额 0/1：白字不足时配额没了就不买，也不记「没认出货」。
-    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 0)
 
-    class _SoldOut:
-        quota = (0, 1)
-
-    monkeypatch.setattr(
-        labyrinth_stone, "read_shop_row", lambda screen, y, layout: _SoldOut()
-    )
-
-    assert machine._buyable_row(frame("shop")) is None
-    assert machine.unrecognised_buyable_rows == []
-
-
-def test_under_measured_row_still_bought_when_quota_remains(monkeypatch):
-    """白字落在 4~399 是量歪了：配额还有余量就按可买，别把首屏行静默漏掉。"""
-    machine = build_machine(entered=True, teleported=True)
-    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 200)
-
-    row = machine._buyable_row(frame("shop"))
-    assert row is not None, "白字量歪但配额有余量的行不能被当成售罄跳过"
-    assert row[0].center[1] == 299
-    assert row[3] is not None and row[3].quota[0] > 0
-    assert machine.unmeasured_buy_rows == []
-
-
-def test_under_measured_row_with_unreadable_quota_is_recorded(monkeypatch):
-    """白字量歪、配额也读不出：无法判定售罄，跳过但如实记账。"""
-    machine = build_machine(entered=True, teleported=True)
-    monkeypatch.setattr(labyrinth_stone, "button_white_pixels", lambda screen, center: 200)
-    monkeypatch.setattr(labyrinth_stone, "read_shop_row", lambda screen, y, layout: None)
-
-    assert machine._buyable_row(frame("shop")) is None
-    assert machine.unmeasured_buy_rows, "白字与配额都没读出的行必须记下来"
+    assert machine._buyable_row(frame("shop_mostly_bought")) is None
+    assert not set(machine.unrecognised_buyable_rows) & {408, 626, 1061}
 
 
 def test_route_note_reports_rows_skipped_without_a_recognised_kind():
@@ -1324,16 +1403,3 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
 
     assert "没认出商品类别" in note
     assert "y=843" in note
-
-
-def test_route_note_reports_rows_with_no_readable_button_or_quota():
-    """白字与配额都没读出的行：无法判定售罄，收尾要单独报出来。"""
-    machine = build_machine(entered=True, teleported=True)
-    runtime = FakeRuntime([], step=1.0)
-    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
-    machine.unmeasured_buy_rows.append(299)
-
-    note = runner.route_note()
-
-    assert "无法判定是否售罄" in note
-    assert "y=299" in note

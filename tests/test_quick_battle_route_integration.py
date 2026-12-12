@@ -180,7 +180,12 @@ def test_arena_quick_option_uses_the_quick_button_when_enabled():
         ArenaState.BATTLE,
         ArenaState.QUICK_RESULT,
         ArenaState.RESULT,
+        ArenaState.TEAM,
     )
+    # 只有开战被购旗弹窗拒绝时才交回队伍页决策，按钮仍在原位不算生效。
+    popup = fixture("epic7_arena", "ticket_exhausted_popup")
+    assert machine.action_target_state(popup, action) is ArenaState.TEAM
+    assert machine.action_target_state(quick, action) is None
     # 快速战斗点击是真实开战输入，但不打开「战斗开始」确认授权窗口。
     assert action.starts_battle is False
     assert 1200 <= action.point[0] <= 1320

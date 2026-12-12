@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
     WindowCalibration,
@@ -285,3 +286,67 @@ def test_pc_calibration_evidence_identifies_post_restore_reference():
     calibration = next(event for event in trace.events if event["event"] == "stage_passed" and event["stage"] == "pc_calibration")
     assert calibration["before"] == [1920, 1080]
     assert calibration["before_reference"] == "after_window_restore_before_resize"
+
+
+@pytest.mark.parametrize("backend,code,expected", [
+    ("emulator", "ENV-ADB-001", "pc"),
+    ("emulator", "ENV-GAME-001", "pc"),
+    ("pc", "ENV-PC-001", "emulator"),
+    ("emulator", "ENV-CAP-003", "emulator"),
+    ("emulator", "ENV-ADB-005", "emulator"),
+])
+def test_auto_detection_only_switches_when_target_missing(backend, code, expected):
+    def probe(target):
+        if target == backend:
+            return preflight_module.PreflightReport(PreflightStatus.BLOCK, "missing", error_code=code)
+        return preflight_module.PreflightReport(PreflightStatus.PASS, "ok")
+
+    detect = preflight_module.detect_environment
+    assert detect(backend, AdbConnection(), probe)[0] == expected
+    assert detect("emulator", AdbConnection.guided("mumu"), probe)[0] == "emulator"
+
+
+@pytest.mark.parametrize(("brand", "step"), [
+    ("bluestacks", "Android Debug Bridge"), ("ldplayer", "开启本地连接"),
+    ("androws", "应用宝"), ("mumu", "设置中心"), ("", "模拟器连接助手"),
+])
+def test_adb_help_identifies_brand_without_assuming_switch_is_off(brand, step):
+    hint = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003", brand=brand)
+    assert step in hint
+    assert "需开启" not in hint
+
+
+def test_adb_help_distinguishes_authorization_from_connection():
+    hint = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-005")
+    assert "允许 USB 调试" in hint and "信任" in hint
+
+
+def test_initialization_failure_has_stage_code_and_private_source(tmp_path):
+    import json
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+
+    def broken():
+        raise RuntimeError("初始化失败")
+
+    report = recorded_preflight(tmp_path, "emulator", "manual", lambda: run_preflight(
+        window_factory=broken, platform_name="Windows",
+    ))
+    assert report.error_code == "ENV-ADB-INIT"
+    data = json.loads((tmp_path / "runtime_logs/environment-emulator-failure.json").read_text(encoding="utf-8"))
+    event = next(e for e in data["events"] if e["event"] == "stage_failed")
+    assert event["exception_type"] == "RuntimeError"
+    assert event["source"].startswith("test_desktop_preflight.py:") and "broken" in event["source"]
+    assert str(tmp_path) not in event["source"]
+
+
+def test_double_failure_retains_both_platforms_and_detection_ids():
+    def probe(target):
+        return preflight_module.PreflightReport(
+            PreflightStatus.BLOCK, "未连接" if target == "emulator" else "窗口异常",
+            error_code="ENV-ADB-003" if target == "emulator" else "ENV-PC-002",
+            detection_id=target + "-check",
+        )
+
+    target, report = preflight_module.detect_environment("emulator", AdbConnection(), probe)
+    assert target == "emulator" and report.detection_id == "emulator-check"
+    assert "ENV-PC-002" in report.message and "pc-check" in report.message and "窗口异常" in report.message

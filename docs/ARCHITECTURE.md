@@ -103,7 +103,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，业务文字解释由路线提供。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 生产抓帧采用 GDI BitBlt/DIBSection，按授权通道输入。WGC 是独立实验探针，不进入生产抓帧。 |
 
-模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再检查匹配厂商布局和有界安装根搜索；版本验证通过才进入标准连接。默认不重建共享 ADB 服务，不因无关在线设备跳过已有模拟器回环监听端口；连接候选过多时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。
+模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再检查运行中的连接工具、匹配厂商布局和有界安装根搜索；版本验证通过才进入标准连接。默认不重建共享 ADB 服务，不因无关在线设备跳过已有模拟器回环监听端口；连接候选过多时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |

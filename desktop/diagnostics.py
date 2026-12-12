@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from auto_game_unified.core.build_identity import current_build_identity
+from auto_game_unified.core.emulator_rules import EMULATOR_BRANDS
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.core.logging_service import (
@@ -133,7 +134,14 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
             trace.status = "passed" if report.can_start else "blocked"
             trace.error_code = report.error_code or (None if report.can_start else "ENV-UNKNOWN")
             trace.event("detection_finished", warning=bool(report.warning))
-            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code)
+            brand = report.brand
+            if trace.error_code == "ENV-ADB-003":
+                families = {family for e in trace.events if e["event"] == "emulator_processes"
+                            for family in e["families"]}
+                brands = [key for key, (_, rules) in EMULATOR_BRANDS.items() if families.intersection(rules)]
+                if len(brands) == 1:
+                    brand = brands[0]
+            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code, brand=brand)
         except Exception as error:
             trace.status = "exception"
             trace.error_code = "ENV-UNKNOWN"

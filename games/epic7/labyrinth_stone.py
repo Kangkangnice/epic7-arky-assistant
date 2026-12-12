@@ -3,15 +3,17 @@
 - 开局确认 1 区域选中；进场与真实战斗分别识别（morale_smiley / battle_turn_bar）。
 - 地图按出口及邻近松鼠、宝箱布局定位；出口搜索及西行有明确次数上限。
 - 走路、过场与控件淡入时等待；明确遇战或寻路失败才走失败退出，保留真实原因。
-- 强化石须同一行类别、石字及购买按钮白字；友情点数和书签须图标、品名及授权一致。
-- 确认窗复核商品、货币、价格和配额；提交后来源页仍在即按公共口径补点，
-  连续两帧同行扣减证据才入账。
-- 商店下滑只发手势；确认位移、次数和页底分别记账。达到扫描上限却未确认页底时保留现场。
+- 强化石须同一行类别与 OCR 行名含「强化石」；友情点数和书签须图标与精确品名一致。
+- 售罄与秘密商店共用黄色 0/1 模板；购买前保存同行商品名与配额快照，确认窗只复核商品名。
+- 提交后来源页仍在即按公共口径补点；同行由可买变为售罄才入账，配额减一为冗余证据。
+- 商店下滑只发手势；列表指纹核对位移，页底核对末屏按钮行与整页位移。
+  达到扫描上限却未确认页底时保留现场。
 - 确认巡检完成才正常退出；回执未明、识别冲突不得当作成功或重复购买。
 - 已进入迷宫与退出后的同一详情页由 entered 进度标记区分。
 
 关键标定：区域选中落差 69、行高 141、容差 90；地图蓝色控件在走路帧占比 0.20，
-站定 0.27~0.28。强化石类别位于购买按钮上方（-82），石字正例 0.94~1.00，拳套 0.51。
+站定 0.27~0.28。强化石类别位于购买按钮上方（-82）。售罄 0/1 黄色掩膜得分
+0.93~0.99、可买行 0.57，阈值 0.72。
 具体动作契约见本模块，视觉证据见 evidence/labyrinth_stone.py，
 业务手册见 docs/maintenance/labyrinth_stone.md。
 """
@@ -44,7 +46,6 @@ from auto_game_unified.core.runtime import (
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
-    BUY_BUTTON_WHITE_PIXELS,
     BUY_ROW_PAIR_TOLERANCE,
     BUY_TO_CATEGORY_DY,
     MAP_BUTTON_BLUE_RATIO,
@@ -61,10 +62,17 @@ from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.evidence.shop_purchase import (
-    ShopRow,
     ShopRowLayout,
-    read_shop_row,
     read_shop_row_name,
+    read_shop_row_quota,
+    read_shop_text,
+)
+from auto_game_unified.games.epic7.evidence.shop_refresh import (
+    LIST_FINGERPRINT_CHANGE_BITS,
+    SOLD_OUT_THRESHOLD,
+    list_fingerprint,
+    shop_fingerprint_distance,
+    yellow_mask,
 )
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -207,6 +215,22 @@ MAP_PAN_START = (300, 620)
 MAP_PAN_END = (676, 917)
 MAP_PAN_DURATION_MS = 600
 
+# 迷宫列表 / 区域列表「拖回顶部」：手指**向下**拖，列表内容才往上走。
+# 实测（列表停在最底）：向上拖两次画面不动；向下拖一次「混乱的提雷尔城」就进了视口。
+# 区域面板同理：手指向下拖时整列跟着走，固定的选中槽会依次套过每一行，
+# 拖到最顶时「1 区域」正好落进槽里（金色选中框与首行标签落差实测 69 ≤ 90）。
+LIST_SCROLL_START = (1700, 380)
+LIST_SCROLL_END = (1700, 900)
+LIST_SCROLL_DURATION_MS = 600
+MAX_LIST_SCROLLS = 3  # 列表拖回顶部最多几次
+REGION_SCROLL_START = (1180, 500)
+REGION_SCROLL_END = (1180, 920)
+REGION_SCROLL_DURATION_MS = 600
+MAX_REGION_SCROLLS = 3  # 区域列表拖回顶部最多几次
+# 滑动动作携带的落点只进日志（真正的输入是 Runner 补发的手势，不点这个坐标）。
+LIST_SCROLL_POINT = (1690, 210)
+REGION_SCROLL_POINT = (1180, 620)
+
 # 商店列表下滑：起点在「类别列」和「购买列」中间那条商品区里。
 MERCHANT_ROW = ShopRowLayout(
     name=(1010, -61, 310, 48),
@@ -217,6 +241,10 @@ MERCHANT_ROW = ShopRowLayout(
 SHOP_SCROLL_START = (1400, 880)
 SHOP_SCROLL_END = (1400, 580)
 SHOP_SCROLL_DURATION_MS = 500
+# 售罄 0/1 与秘密商店是同一个控件：模板、黄色掩膜和阈值都借用秘密商店那一份。
+SHOP_SOLD_OUT_REGION = (1500, 140, 420, 992)
+# 列表指纹只取商品图标/名字列，避开右侧配额与按钮列（买入后只有那两列会变）。
+SHOP_LIST_FINGERPRINT_REGION = (833, 120, 447, 940)
 # 同一份实拍货架的两行锚点向上移动了 325、326 像素，两份末屏实拍的按钮等距排列。
 # 列表下滑约 108 像素也会出现同样的末屏按钮位置，必须同时核对相对首屏的位移。
 SHOP_TOP_BUY_ROWS = (299, 516, 734, 951)
@@ -247,6 +275,8 @@ class LabyrinthStoneTemplates:
     labyrinth_entry: np.ndarray
     # PC 迷宫列表卡片的另一外观；模拟器不装配此候选。
     labyrinth_entry_alt: np.ndarray | None
+    # 列表页固定的「进行中的迷宫」标题栏：条目滚出视口后仍能认出这一页。
+    labyrinth_list_header: np.ndarray
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
     region_selected_box: np.ndarray
@@ -271,6 +301,8 @@ class LabyrinthStoneTemplates:
     covenant_candidate: np.ndarray
     mystic_candidate: np.ndarray
     friendship_candidate: np.ndarray
+    # 售罄 0/1 与秘密商店共用同一素材与黄色掩膜口径。
+    sold_out_0_of_1_current: np.ndarray
     buy_button: np.ndarray
     shop_footer: np.ndarray
     buy_dialog_title: np.ndarray
@@ -309,6 +341,7 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         labyrinth_entry=load("labyrinth_entry"),
         # 备选画法：用 `load_optional` —— 模拟器没有这张图，必须拿到 None 而不是抛错。
         labyrinth_entry_alt=load_optional("labyrinth_entry_alt"),
+        labyrinth_list_header=load("labyrinth_list_header"),
         select_team_button=load("select_team_button"),
         region_row1_label=load("region_row1_label"),
         region_selected_box=load("region_selected_box"),
@@ -331,6 +364,7 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         covenant_candidate=load_shared("covenant_candidate"),
         mystic_candidate=load_shared("mystic_candidate"),
         friendship_candidate=load_shared("friendship_candidate"),
+        sold_out_0_of_1_current=load_shared("sold_out_0_of_1_current"),
         buy_button=load("buy_button"),
         shop_footer=load("shop_footer"),
         buy_dialog_title=load("buy_dialog_title"),
@@ -398,7 +432,9 @@ class LabyrinthStoneStateMachine:
         self.pending_row: int | None = None
         # 这一行是哪种目标商品：stone / friendship / covenant / mystic。
         self.pending_kind: str | None = None
-        self.pending_quote: ShopRow | None = None
+        # 买入前快照：商品名绑定同一行，配额只作回执的冗余证据。
+        self.pending_name: str | None = None
+        self.pending_quota: tuple[int, int] | None = None
         # 确认购买只是提交；回店核实同行配额扣减后才入账。
         self.receipt_row: int | None = None
         # 回执成立时与 ``purchase_rows`` 同序记下品类，供收尾分项报账。
@@ -406,16 +442,16 @@ class LabyrinthStoneStateMachine:
         self.purchase_kinds: list[str] = []
         # 已经提交过购买的行：无论回执成不成立都不再点（防重复扣费）。
         self.handled_rows: list[int] = []
-        # 按钮可买（白字足）却没认出卖的是什么的行：这一行被跳过、不买，
+        # 没售罄却没认出卖的是什么的行：这一行被跳过、不买，
         # 收尾时如实报出去 —— 少买一行不能没人知道。
         self.unrecognised_buyable_rows: list[int] = []
-        # 按钮白字没量够、连同行配额也读不出来的行：无法判定卖没卖完，跳过不买，
-        # 收尾时如实报出去 —— 与「认出是别的商品」分开写，别混成一笔糊涂账。
-        self.unmeasured_buy_rows: list[int] = []
         # 有界重试账本（上限见模块常量）。
         self.map_drags = 0
         self.pin_clicks = 0
         self.walks = 0
+        # 入口段：列表 / 区域列表各「拖回顶部」了几次（拖到上界仍不满足就失败关闭）。
+        self.list_scrolls = 0
+        self.region_scrolls = 0
         # ``shop_scrolls`` 是「下滑了几次」的上限账本；``shop_scroll_verified`` 才是
         # 「核对到列表真的移动了几次」。收尾据此如实措辞：没核对到位移就不许说「翻完了」。
         self.shop_scrolls = 0
@@ -423,8 +459,13 @@ class LabyrinthStoneStateMachine:
         self.shop_scan_unproven = False
         self._shop_scroll_pending = False
         self._shop_sig_at_top: tuple[tuple[int, np.ndarray], ...] = ()
-        self._shop_sig_before_scroll: tuple[tuple[int, np.ndarray], ...] = ()
         self._shop_scroll_candidate: tuple[tuple[int, np.ndarray], ...] = ()
+        # 下滑前后各记一次列表指纹：只判列表是否真的动了。
+        self._shop_fp_candidate = ""
+        self._shop_fp_before_scroll = ""
+        self._sold_template_mask = yellow_mask(
+            self.templates.sold_out_0_of_1_current
+        )
         # 点击指定出口时记录传送授权；无授权时取消传送确认框。
         self.teleport_armed = False
         self.finish_reason = ""
@@ -505,8 +546,8 @@ class LabyrinthStoneStateMachine:
             )
         return match
 
-    def _required_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Match:
-        """页面 any_of 与点击定位使用同一组候选；未装配的候选跳过。"""
+    def _locate_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Optional[Match]:
+        """同组候选里分最高的一颗；未装配的候选跳过。找不到返回 None。"""
         best: Optional[Match] = None
         best_name = ""
         for name in names:
@@ -515,12 +556,18 @@ class LabyrinthStoneStateMachine:
             match = self._locate(screen, name)
             if match is not None and (best is None or match.score > best.score):
                 best, best_name = match, name
+        if best is not None:
+            self._last_entry_candidate = best_name
+        return best
+
+    def _required_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Match:
+        """页面 any_of 与点击定位使用同一组候选；未装配的候选跳过。"""
+        best = self._locate_any(screen, names)
         if best is None:
             raise UnrecognizedScreen(
                 f"迷宫强化石画面[{state_label(self.state)}]里找不到锚点 "
                 f"{'/'.join(names)}；为避免点到不知名的位置，已安全停止"
             )
-        self._last_entry_candidate = best_name
         return best
 
     def observe_page(self, screen: np.ndarray) -> Optional[LabyrinthStoneState]:
@@ -547,13 +594,41 @@ class LabyrinthStoneStateMachine:
 
     # ---- 商店：哪一行还能买 -----------------------------------------------------
 
-    def _buyable_row(self, screen: np.ndarray):
-        """从上往下选择通过商品身份及可购买白字门槛的候选行。
+    def _row_sold_out_score(self, yellow: np.ndarray, y: int) -> float:
+        """这一行的售罄 0/1 得分：黄色掩膜 + 秘密商店同一张模板。"""
+        region = (
+            SHOP_SOLD_OUT_REGION[0],
+            max(SHOP_SOLD_OUT_REGION[1], y - 95),
+            SHOP_SOLD_OUT_REGION[2],
+            190,
+        )
+        match = find_best_template(
+            yellow,
+            self._sold_template_mask,
+            region=region,
+            reference_size=self._REFERENCE_SIZE,
+        )
+        if match is None or abs(match.center[1] - y) > BUY_ROW_PAIR_TOLERANCE:
+            return 0.0
+        return float(match.score)
 
-        强化石要求同行类别及石字；友情点数和书签共享秘密商店图标。
-        书签正例 0.9815/0.966，迷宫反例最高 0.559/0.391（阈 0.80）。
-        按钮白字需在模板 footprint 内形成足量像素；亮行约 800+，售罄行 0~3。
-        不以单个亮点或相对亮度判定可购买；报价、授权与回执由后续步骤复核。
+    def _row_sold_out(self, yellow: np.ndarray, y: int) -> bool:
+        return self._row_sold_out_score(yellow, y) >= SOLD_OUT_THRESHOLD
+
+    def _record_unrecognised(self, y: int) -> None:
+        if not any(
+            abs(y - known) <= BUY_ROW_PAIR_TOLERANCE
+            for known in self.unrecognised_buyable_rows
+        ):
+            self.unrecognised_buyable_rows.append(y)
+
+    def _buyable_row(self, screen: np.ndarray):
+        """从上往下选择未售罄且商品身份明确的行。
+
+        售罄由与秘密商店共用的黄色 0/1 模板判定（售罄 0.93~0.99、可买 0.57，
+        阈 0.72），不再用按钮白字或配额代理。强化石要求同行类别及 OCR 行名含
+        「强化石」；友情点数和书签要求共享图标与精确品名。名字读不出或对不上
+        目标商品的行不买，按位置记账由收尾报出。
         """
         categories = self._locate_all(screen, "stone_category")
         # 图标路：三张图共用同一个搜索区、同一把尺子，命中任意一个就算目标商品。
@@ -570,59 +645,48 @@ class LabyrinthStoneStateMachine:
             for match in self._locate_all(screen, name)
         ]
         buttons = self._locate_all(screen, "buy_button")
+        yellow = yellow_mask(screen)
         for button in sorted(buttons, key=lambda match: match.center[1]):
+            y = button.center[1]
             if any(
-                abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
-                for y in self.handled_rows
+                abs(y - handled) <= BUY_ROW_PAIR_TOLERANCE
+                for handled in self.handled_rows
             ):
                 # 这一行已经提交过购买：不管回执核对结果如何都不再点，防重复扣费。
                 continue
+            if self._row_sold_out(yellow, y):
+                continue
             live = button_white_pixels(screen, button.center)
-            quote = None
-            if live < BUY_BUTTON_WHITE_PIXELS:
-                # 白字只是「按钮亮不亮」的代理，会被指针/UI 遮挡失真（实机首屏 y=734
-                # 一帧量不足、下滑后同一行却量到 771）。可买与否改用同行配额复核：
-                # 有余量就是还能买，配额 0/1 才是售罄。
-                quote = read_shop_row(screen, button.center[1], MERCHANT_ROW)
-                if quote is None:
-                    if not any(
-                        abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
-                        for y in self.unmeasured_buy_rows
-                    ):
-                        self.unmeasured_buy_rows.append(button.center[1])
-                    continue
-                if quote.quota[0] <= 0:
-                    continue  # 配额 0/1，售罄
             icon_kind = next(
                 (
                     kind
                     for kind, icon in icons
-                    if abs(icon.center[1] - button.center[1])
-                    <= BUY_ROW_PAIR_TOLERANCE
+                    if abs(icon.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
                 ),
                 None,
             )
             category_ok = any(
-                abs(category.center[1] - (button.center[1] + BUY_TO_CATEGORY_DY))
+                abs(category.center[1] - (y + BUY_TO_CATEGORY_DY))
                 <= BUY_ROW_PAIR_TOLERANCE
                 for category in categories
             )
             # 名字判据走 OCR：读整行名，含「强化石」才算强化石行。
             # 名字本身就是文字，OCR 不受字体画法/单个字形缩放影响；
             # 单字模板在 PC 上会失配（实测 0.599 < 0.8），模拟器与 PC 统一用 OCR。
-            name_ok = False
-            if icon_kind is None and category_ok:
-                name = read_shop_row_name(screen, button.center[1], MERCHANT_ROW)
-                name_ok = name is not None and name.endswith("强化石")
-            if icon_kind is None and not name_ok:
-                # 按钮可买却没认出货：这一行不买，记下来由收尾报出去。
-                if not any(
-                    abs(button.center[1] - y) <= BUY_ROW_PAIR_TOLERANCE
-                    for y in self.unrecognised_buyable_rows
-                ):
-                    self.unrecognised_buyable_rows.append(button.center[1])
-                continue
-            return button, live, icon_kind or "stone", quote
+            name = read_shop_row_name(screen, y, MERCHANT_ROW)
+            if icon_kind is None:
+                if not (category_ok and name is not None and name.endswith("强化石")):
+                    # 没售罄却没认出货：这一行不买，记下来由收尾报出去。
+                    self._record_unrecognised(y)
+                    continue
+                kind = "stone"
+            else:
+                if name is None:
+                    # 名字读不出，确认框无法按商品名授权，跳过并记账。
+                    self._record_unrecognised(y)
+                    continue
+                kind = icon_kind
+            return button, live, kind, name
         return None
 
     # ---- 动作构造 ----
@@ -701,15 +765,28 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_labyrinth_list(self, screen: np.ndarray):
-        # 页面判据是 any_of(labyrinth_entry, labyrinth_entry_alt)，点击点必须同组：
-        # 只认主图时，PC 那一帧「页面认得出、入口找不到」，白等 60 秒后报故障。
-        entry = self._required_any(
-            screen, ("labyrinth_entry", "labyrinth_entry_alt")
-        )
+        page = state_label(LabyrinthStoneState.LABYRINTH_LIST)
+        # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。列表可能停在
+        # 任何位置：条目被滚出视口时只有标题栏「进行中的迷宫」在 ⇒ 先拖回顶部。
+        entry = self._locate_any(screen, ("labyrinth_entry", "labyrinth_entry_alt"))
+        if entry is None:
+            if self.list_scrolls < MAX_LIST_SCROLLS:
+                header = self._locate(screen, "labyrinth_list_header")
+                return self._action(
+                    "scroll-labyrinth-list",
+                    point=header.center if header is not None else LIST_SCROLL_POINT,
+                    source_page=page,
+                    in_page_evidence="列表页固定标题栏「进行中的迷宫」仍在（目标条目可能在视口外）",
+                    reason=f"列表里没看到「混乱的提雷尔城」，向下拖（列表回顶部）"
+                           f"第 {self.list_scrolls + 1}/{MAX_LIST_SCROLLS} 次",
+                )
+            raise UnrecognizedScreen(
+                "迷宫列表拖到上界仍找不到「混乱的提雷尔城」；为避免点到不知名的位置，已安全停止"
+            )
         return self._action(
             "open-labyrinth-entry",
             point=entry.center,
-            source_page=state_label(LabyrinthStoneState.LABYRINTH_LIST),
+            source_page=page,
             target_pages=(state_label(LabyrinthStoneState.LABYRINTH_DETAIL),),
             reason=f"迷宫列表里的「混乱的提雷尔城」（候选={self._last_entry_candidate} "
             f"分数={entry.score:.4f} 中心={entry.center}）",
@@ -719,7 +796,23 @@ class LabyrinthStoneStateMachine:
         page = state_label(LabyrinthStoneState.LABYRINTH_DETAIL)
         if not self.entered:
             if not self._region1_selected(screen):
-                label = self._required(screen, "region_row1_label")
+                # 每个玩家的区域列表停的位置不同；选中槽固定在列表里，拖到最顶时
+                # 「1 区域」正好进槽（有金色边框）。先拖回顶部，拖到上界仍选不中
+                # 才退回原来的点选（点已选中的行没有副作用）。
+                label = self._locate(screen, "region_row1_label")
+                if self.region_scrolls < MAX_REGION_SCROLLS:
+                    return self._action(
+                        "scroll-regions",
+                        point=label.center if label is not None else REGION_SCROLL_POINT,
+                        source_page=page,
+                        in_page_evidence="「1 区域」尚未进入固定选中槽（选中框与首行标签落差 >90）",
+                        reason=f"区域列表不在顶部，向下拖（列表回顶部并逐行选过去）"
+                               f"第 {self.region_scrolls + 1}/{MAX_REGION_SCROLLS} 次",
+                    )
+                if label is None:
+                    raise UnrecognizedScreen(
+                        "迷宫详情页区域列表拖到上界仍看不到「1 区域」；已安全停止"
+                    )
                 return self._action(
                     "select-region-1",
                     point=label.center,
@@ -728,7 +821,7 @@ class LabyrinthStoneStateMachine:
                         "「1 区域」那一行出现金色选中框（region_selected_box 与 "
                         "region_row1_label 的纵向落差 ≤90 像素；实测选中时落差 69）"
                     ),
-                    reason=f"区域列表当前选中的不是 1 区域，先切过去（点「1 区域」@{label.center}）",
+                    reason=f"区域列表已拖到上界但仍未选中 1 区域，点「1 区域」@{label.center}",
                 )
             button = self._required(screen, "select_team_button")
             return self._action(
@@ -975,10 +1068,27 @@ class LabyrinthStoneStateMachine:
             for actual, wanted in zip(sorted(observed), expected, strict=True)
         )
 
-    def _shop_list_moved(self, screen: np.ndarray, *, from_top: bool = False) -> bool:
+    def _shop_list_fingerprint(self, screen: np.ndarray) -> str:
+        return list_fingerprint(screen, SHOP_LIST_FINGERPRINT_REGION)
+
+    def _shop_scroll_moved(self, screen: np.ndarray) -> bool:
+        """下滑后列表指纹变了没有：与秘密商店同一把尺子和同一个阈值。"""
+        if not self._shop_fp_before_scroll:
+            return False
+        return (
+            shop_fingerprint_distance(
+                self._shop_list_fingerprint(screen), self._shop_fp_before_scroll
+            )
+            >= LIST_FINGERPRINT_CHANGE_BITS
+        )
+
+    def _shop_full_page_moved(self, screen: np.ndarray) -> bool:
+        """相对首屏核对整页位移：两行都要向上移动 ``SHOP_BOTTOM_OFFSET``。
+
+        相邻的约 108 像素滚动也会出现同样的末屏按钮位置，只有整页位移才能证明页底。
+        """
         offsets: list[int] = []
-        signature = self._shop_sig_at_top if from_top else self._shop_sig_before_scroll
-        for before_y, before in signature:
+        for before_y, before in self._shop_sig_at_top:
             # Search only further up the same merchant list. Require two rows
             # agreeing on displacement, so a changing overlay or one icon is insufficient.
             top, bottom = 166, before_y - 35
@@ -995,8 +1105,9 @@ class LabyrinthStoneStateMachine:
                 continue
             match_y = candidate.matches[0].center[1] - before.shape[0] // 2
             displacement = before_y - 70 - (top + match_y)
-            if displacement >= 35 and (
-                not from_top or abs(displacement - SHOP_BOTTOM_OFFSET) <= SHOP_BOTTOM_ROW_TOLERANCE
+            if (
+                displacement >= 35
+                and abs(displacement - SHOP_BOTTOM_OFFSET) <= SHOP_BOTTOM_ROW_TOLERANCE
             ):
                 offsets.append(displacement)
         return any(
@@ -1006,10 +1117,24 @@ class LabyrinthStoneStateMachine:
         )
 
     def _verify_receipt(self, screen: np.ndarray) -> bool:
-        quote = self.pending_quote
-        if quote is None or self.observe_page(screen) is not LabyrinthStoneState.SHOP:
+        """同一行由可买变为售罄即成交；配额减一若读得出必须同时成立。"""
+        if (
+            self.pending_name is None
+            or self.pending_row is None
+            or self.observe_page(screen) is not LabyrinthStoneState.SHOP
+        ):
             return False
-        return quote.debited(screen, read_shop_row(screen, quote.y, MERCHANT_ROW))
+        y = self.pending_row
+        if read_shop_row_name(screen, y, MERCHANT_ROW) != self.pending_name:
+            return False
+        if not self._row_sold_out(yellow_mask(screen), y):
+            return False
+        quota = read_shop_row_quota(screen, y, MERCHANT_ROW)
+        if quota is not None and self.pending_quota is not None:
+            remaining, limit = self.pending_quota
+            if quota != (remaining - 1, limit):
+                return False
+        return True
 
     def _at_shop(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.SHOP)
@@ -1025,30 +1150,31 @@ class LabyrinthStoneStateMachine:
             self.receipt_kind = None
             self.pending_row = None
             self.pending_kind = None
-            self.pending_quote = None
+            self.pending_name = None
+            self.pending_quota = None
             self.buy_armed = False
-        if self._shop_scroll_pending and self._shop_list_moved(screen):
+        if self._shop_scroll_pending and self._shop_scroll_moved(screen):
             self.shop_scroll_verified += 1
             self._shop_scroll_pending = False
-            self._shop_sig_before_scroll = ()
             # Positions identify submitted rows only in their original viewport.
             self.handled_rows.clear()
         row = self._buyable_row(screen)
         if row is not None:
-            button, live, kind, row_quote = row
-            quote = row_quote or read_shop_row(screen, button.center[1], MERCHANT_ROW)
+            button, live, kind, name = row
             names = {
                 "friendship": {"友情点数"},
                 "covenant": {"圣约书签", "誓约书签"},
                 "mystic": {"神秘书签"},
             }
-            if (
-                quote is None or quote.quota[0] <= 0
-                or (kind == "stone" and not quote.name.endswith("强化石"))
-                or (kind != "stone" and quote.name not in names[kind])
+            if (kind == "stone" and not name.endswith("强化石")) or (
+                kind != "stone" and name not in names[kind]
             ):
-                raise ShopScanUnconfirmed(f"迷宫商店第 {button.center[1]} 行商品、报价或配额未确认")
-            self.pending_quote = quote
+                raise ShopScanUnconfirmed(
+                    f"迷宫商店第 {button.center[1]} 行商品名未确认：{name}"
+                )
+            quota = read_shop_row_quota(screen, button.center[1], MERCHANT_ROW)
+            self.pending_name = name
+            self.pending_quota = quota
             self.buy_armed = True
             self.pending_row = button.center[1]
             self.pending_kind = kind
@@ -1057,17 +1183,16 @@ class LabyrinthStoneStateMachine:
                 point=button.center,
                 source_page=page,
                 target_pages=(state_label(LabyrinthStoneState.BUY_CONFIRM),),
-                reason=f"「{quote.name}」报价 {quote.price}，"
-                       f"同一行余量 {quote.quota[0]}，按钮白字={live}，"
-                       f"点购买@{button.center}进入确认",
+                reason=f"「{name}」同一行余量 {quota[0] if quota else '未知'}，"
+                       f"按钮白字={live}，点购买@{button.center}进入确认",
             )
         if self._shop_sig_at_top:
             button_rows = [
                 button.center[1] for button in self._locate_all(screen, "buy_button")
             ]
-            if self._shop_rows_match(button_rows, SHOP_BOTTOM_BUY_ROWS) and self._shop_list_moved(
-                screen, from_top=True,
-            ):
+            if self._shop_rows_match(
+                button_rows, SHOP_BOTTOM_BUY_ROWS
+            ) and self._shop_full_page_moved(screen):
                 arrow = self._required(screen, "back_arrow")
                 self.shop_done = True
                 return self._action(
@@ -1079,6 +1204,7 @@ class LabyrinthStoneStateMachine:
                 )
         if self.shop_scrolls < MAX_SHOP_SCROLLS:
             self._shop_scroll_candidate = self._shop_signature(screen)
+            self._shop_fp_candidate = self._shop_list_fingerprint(screen)
             sold_out = self._sold_out_stone_rows(screen)
             footer = self._locate(screen, "shop_footer") or self._required(screen, "shop_title")
             return self._action(
@@ -1099,26 +1225,28 @@ class LabyrinthStoneStateMachine:
         return None
 
     def _sold_out_stone_rows(self, screen: np.ndarray) -> list[tuple[int, int]]:
-        """列出**类别与名字都判定是强化石、但按钮已经卖完**的行（返回按钮中心）。
+        """列出**类别与名字都判定是强化石、但已经售罄**的行（返回按钮中心）。
 
-        只用来写日志与「什么时候可以走了」的判断：能让用户一眼看出
-        「这几行我认出来了、只是卖完了」，而不是「我没认出来」。
+        只用来写日志：能让用户一眼看出「这几行我认出来了、只是卖完了」，
+        而不是「我没认出来」。
         """
         categories = self._locate_all(screen, "stone_category")
         buttons = self._locate_all(screen, "buy_button")
+        yellow = yellow_mask(screen)
         sold: list[tuple[int, int]] = []
         for button in sorted(buttons, key=lambda match: match.center[1]):
+            y = button.center[1]
             category_ok = any(
-                abs(category.center[1] - (button.center[1] + BUY_TO_CATEGORY_DY))
+                abs(category.center[1] - (y + BUY_TO_CATEGORY_DY))
                 <= BUY_ROW_PAIR_TOLERANCE
                 for category in categories
             )
             if not category_ok:
                 continue
-            name = read_shop_row_name(screen, button.center[1], MERCHANT_ROW)
+            name = read_shop_row_name(screen, y, MERCHANT_ROW)
             if name is None or not name.endswith("强化石"):
                 continue
-            if button_white_pixels(screen, button.center) < BUY_BUTTON_WHITE_PIXELS:
+            if self._row_sold_out(yellow, y):
                 sold.append(button.center)
         return sold
 
@@ -1136,18 +1264,16 @@ class LabyrinthStoneStateMachine:
                 reason=f"无购买授权记录，按取消（中心={cancel.center}）",
             )
         button = self._required(screen, "buy_dialog_confirm")
-        quote = self.pending_quote
-        if quote is None or not quote.authorizes(
-            screen, name=(950, 550, 310, 52), price=(970, 791, 140, 53),
-            currency=(942, 816),
+        if self.pending_name is None or (
+            read_shop_text(screen, (950, 550, 310, 52)) != self.pending_name
         ):
-            raise ShopScanUnconfirmed("迷宫商店购买确认未匹配本次商品和授权报价，保留现场")
+            raise ShopScanUnconfirmed("迷宫商店购买确认未匹配本次商品，保留现场")
         return self._action(
             "confirm-buy",
             point=button.center,
             source_page=page,
             target_pages=(state_label(LabyrinthStoneState.SHOP),),
-            reason=f"提交购买「{quote.name}」1 件，回店核对同行配额",
+            reason=f"提交购买「{self.pending_name}」1 件，回店核对同行售罄",
         )
 
     def _at_pause(self, screen: np.ndarray):
@@ -1213,8 +1339,7 @@ class LabyrinthStoneStateMachine:
     def _purchase_tally(self) -> str:
         """收尾汇报用的**账单**：各类买了几件、分别是商店里哪几行。
 
-        ⚠️ **报不出金额**（读价格要另做数字字模，见
-        ``docs/maintenance/labyrinth_stone.md`` 的已知缺口）；品类只报有对账回执的。
+        迷宫商店不读报价，账单只报件数与行号；品类只报有对账回执的。
         """
         if not self.bought:
             return "（本轮确认购买 0 件）"
@@ -1282,6 +1407,8 @@ class LabyrinthStoneStateMachine:
             self.map_drags,
             self.pin_clicks,
             self.walks,
+            self.list_scrolls,
+            self.region_scrolls,
             self.shop_scrolls,
             self.teleport_armed,
             self.finish_reason,
@@ -1291,19 +1418,20 @@ class LabyrinthStoneStateMachine:
             list(self.purchase_kinds),
             self.pending_row,
             self.pending_kind,
-            self.pending_quote,
+            self.pending_name,
+            self.pending_quota,
             self.buy_armed,
             # 预览还原回执与确认位移账本，避免试算核销真实业务进度。
             self.receipt_row,
             self.receipt_kind,
             list(self.handled_rows),
             list(self.unrecognised_buyable_rows),
-            list(self.unmeasured_buy_rows),
             self.shop_scroll_verified,
             self.shop_scan_unproven,
             self._shop_scroll_pending,
-            self._shop_sig_before_scroll,
             self._shop_scroll_candidate,
+            self._shop_fp_candidate,
+            self._shop_fp_before_scroll,
         )
         try:
             action = self.next_action(screen)
@@ -1320,6 +1448,8 @@ class LabyrinthStoneStateMachine:
                 self.map_drags,
                 self.pin_clicks,
                 self.walks,
+                self.list_scrolls,
+                self.region_scrolls,
                 self.shop_scrolls,
                 self.teleport_armed,
                 self.finish_reason,
@@ -1329,18 +1459,19 @@ class LabyrinthStoneStateMachine:
                 self.purchase_kinds,
                 self.pending_row,
                 self.pending_kind,
-                self.pending_quote,
+                self.pending_name,
+                self.pending_quota,
                 self.buy_armed,
                 self.receipt_row,
                 self.receipt_kind,
                 self.handled_rows,
                 self.unrecognised_buyable_rows,
-                self.unmeasured_buy_rows,
                 self.shop_scroll_verified,
                 self.shop_scan_unproven,
                 self._shop_scroll_pending,
-                self._shop_sig_before_scroll,
                 self._shop_scroll_candidate,
+                self._shop_fp_candidate,
+                self._shop_fp_before_scroll,
             ) = snapshot
 
 
@@ -1380,7 +1511,10 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     # 商人房入场遮罩可能吞掉开店点击，按普通转场补点；购买沿用同一规则。
     _ORDINARY_TRANSITION_ACTIONS = frozenset({"open-shop", "buy-stone", "confirm-buy"})
     # 双击、拖图、滚动和寻路有自己的输入节奏，不当成普通单击。
-    _SHORT_RETRY_ACTIONS = frozenset({"select-region-1", "pan-map", "scroll-shop", "walk-west"})
+    _SHORT_RETRY_ACTIONS = frozenset({
+        "select-region-1", "pan-map", "scroll-shop", "walk-west",
+        "scroll-labyrinth-list", "scroll-regions",
+    })
     _SHORT_RETRY_SECONDS = 8.0
 
     def __init__(
@@ -1430,13 +1564,31 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
-        """scroll-shop 仅发送下滑手势；select-region-1 按双击发。"""
+        """滚动类动作只发手势；select-region-1 按双击发。"""
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,
                 SHOP_SCROLL_END,
                 SHOP_SCROLL_DURATION_MS,
                 "labyrinth-shop-scroll",
+            )
+            return
+        if action.name == "scroll-labyrinth-list":
+            # 手指向下拖 = 列表回顶部；条目被滚出视口时靠这一下把它带回视口。
+            self.runtime.swipe(
+                LIST_SCROLL_START,
+                LIST_SCROLL_END,
+                LIST_SCROLL_DURATION_MS,
+                "labyrinth-list-scroll",
+            )
+            return
+        if action.name == "scroll-regions":
+            # 手指向下拖 = 区域列表回顶部；拖的过程中固定选中槽逐行套过去。
+            self.runtime.swipe(
+                REGION_SCROLL_START,
+                REGION_SCROLL_END,
+                REGION_SCROLL_DURATION_MS,
+                "labyrinth-region-scroll",
             )
             return
         if action.name == "select-region-1":
@@ -1471,7 +1623,11 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 self.machine._shop_sig_at_top = self.machine._shop_scroll_candidate
             self.machine.shop_scrolls += 1
             self.machine._shop_scroll_pending = True
-            self.machine._shop_sig_before_scroll = self.machine._shop_scroll_candidate
+            self.machine._shop_fp_before_scroll = self.machine._shop_fp_candidate
+        if action.name == "scroll-labyrinth-list":
+            self.machine.list_scrolls += 1
+        if action.name == "scroll-regions":
+            self.machine.region_scrolls += 1
         if action.name == "pan-map":
             self.runtime.swipe(
                 MAP_PAN_START,
@@ -1535,14 +1691,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             where = "、".join(f"y={y}" for y in missed[:3])
             missed_note = f"另有 {len(missed)} 行可买按钮没认出商品类别（{where}），未购买"
             note = f"{note}；{missed_note}" if note else missed_note
-        unmeasured = getattr(self.machine, "unmeasured_buy_rows", ())
-        if unmeasured:
-            where = "、".join(f"y={y}" for y in unmeasured[:3])
-            unmeasured_note = (
-                f"另有 {len(unmeasured)} 行按钮白字与配额都没读出（{where}），"
-                "无法判定是否售罄，未购买"
-            )
-            note = f"{note}；{unmeasured_note}" if note else unmeasured_note
         return note
 
     def _log_cycle_completed(self) -> None:

@@ -213,3 +213,15 @@ def read_shop_row_name(screen: np.ndarray, y: int, layout: ShopRowLayout) -> str
     """
     left, top, width, height = layout.name
     return read_shop_text(screen, (left, y + top, width, height))
+
+
+def read_shop_row_quota(
+    screen: np.ndarray, y: int, layout: ShopRowLayout
+) -> tuple[int, int] | None:
+    """只读这一行的配额；读不出或数值非法返回 ``None``。"""
+    left, top, width, height = layout.quota
+    quota = _quota(screen, (left, y + top, width, height))
+    if quota is None:
+        return None
+    remaining, limit = quota
+    return quota if 0 <= remaining <= limit and limit > 0 else None

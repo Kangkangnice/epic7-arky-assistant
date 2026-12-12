@@ -158,12 +158,12 @@ ROW_BUY_WHITE_THRESHOLD = 0.70
 READABLE_TITLE_SCORE = 0.60
 
 
-def _yellow_mask(image: np.ndarray) -> np.ndarray:
+def yellow_mask(image: np.ndarray) -> np.ndarray:
     """提取黄色售罄文字，分离白色可买数字及快捷键提示。
 
     标定：受空格提示/鼠标遮挡的售罄数字原样 0.5818/0.7313，
     黄色掩膜 0.8590/0.8975；可买 1/1 为 0.5730~0.5744。
-    售罄判据阈值 0.72。
+    售罄判据阈值见 ``SOLD_OUT_THRESHOLD``。
     """
     hsv = cv2.cvtColor(image, cv2.COLOR_RGB2HSV)
     return (
@@ -172,6 +172,10 @@ def _yellow_mask(image: np.ndarray) -> np.ndarray:
         & (hsv[:, :, 1] >= 60)
         & (hsv[:, :, 2] >= 60)
     ).astype(np.uint8) * 255
+
+
+# 售罄 0/1 的黄色掩膜得分阈值：秘密商店与迷宫流浪商人共用同一个控件和模板。
+SOLD_OUT_THRESHOLD = 0.72
 
 REGIONS = {
     # 菜单随账号进度移动：商店中心约 (82,521)/(82,428)，扫描整条菜单带。
@@ -213,10 +217,10 @@ THRESHOLDS = {
     "mystic_price_current": 0.92,
     "covenant_price_current": 0.92,
     "friendship_price_current": 0.92,
-    # ⚠️ 这颗锚点**只按黄色掩膜口径**比对（唯一消费者是 `_sold_for_row`），
+    # ⚠️ 这颗锚点**只按黄色掩膜口径**比对（消费者是 `_sold_for_row` 与迷宫商店），
     # 0.72 也只在这个口径下成立：原样口径下售罄行是 0.58~0.73（被「空格」标签
     # 或鼠标箭头盖住），可买行 0.68 —— 两档贴在一起，原样口径没有安全阈值可用。
-    "sold_out_0_of_1_current": 0.72,
+    "sold_out_0_of_1_current": SOLD_OUT_THRESHOLD,
 }
 
 
@@ -378,6 +382,26 @@ def shop_row_fingerprints(screen: np.ndarray) -> tuple[str, ...]:
     return tuple(fingerprints)
 
 
+def list_fingerprint(
+    screen: np.ndarray, region: tuple[int, int, int, int]
+) -> str:
+    """列表区域的 DCT 指纹：只判「列表变没变」，不证明滚动了多少。"""
+    x, y, width, height = region
+    crop = screen[y : y + height, x : x + width]
+    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    reduced = cv2.resize(
+        gray,
+        (LIST_FINGERPRINT_RESOLUTION, LIST_FINGERPRINT_RESOLUTION),
+        interpolation=cv2.INTER_AREA,
+    )
+    coefficients = cv2.dct(reduced.astype(np.float32))[
+        :LIST_FINGERPRINT_BLOCK, :LIST_FINGERPRINT_BLOCK
+    ].flatten()
+    median = float(np.median(coefficients[1:]))
+    bits = (coefficients > median).astype(np.uint8)
+    return np.packbits(bits).tobytes().hex()
+
+
 def changed_shop_rows(
     left: tuple[str, ...], right: tuple[str, ...]
 ) -> tuple[int, int]:
@@ -412,8 +436,8 @@ class ShopRefreshObserver:
             key: load_template(str(template_root / atom.template_path))
             for key, atom in profile.atoms.items()
         }
-        # 售罄标记 `0/1` 只按黄色掩膜比对（见 `_yellow_mask` 的注释），模板侧同样预处理一次。
-        self._sold_template_mask = _yellow_mask(self.templates["sold_out_0_of_1_current"])
+        # 售罄标记 `0/1` 只按黄色掩膜比对（见 `yellow_mask` 的注释），模板侧同样预处理一次。
+        self._sold_template_mask = yellow_mask(self.templates["sold_out_0_of_1_current"])
         # 可选备选购买按钮模板；未提供时仅使用共享主图。生产根目录为 templates/。
         # 按行渲染差异标定：同帧主图 0.9013/0.6718，备选图 0.5227/1.0000；
         # 另一样本主图 0.4195、备选 0.9715 @ (1729,842)，仅作候选差异依据。
@@ -461,20 +485,7 @@ class ShopRefreshObserver:
 
     @staticmethod
     def _fingerprint(screen: np.ndarray) -> str:
-        x, y, width, height = ShopRefreshObserver._LIST_REGION
-        crop = screen[y : y + height, x : x + width]
-        gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-        reduced = cv2.resize(
-            gray,
-            (LIST_FINGERPRINT_RESOLUTION, LIST_FINGERPRINT_RESOLUTION),
-            interpolation=cv2.INTER_AREA,
-        )
-        coefficients = cv2.dct(reduced.astype(np.float32))[
-            :LIST_FINGERPRINT_BLOCK, :LIST_FINGERPRINT_BLOCK
-        ].flatten()
-        median = float(np.median(coefficients[1:]))
-        bits = (coefficients > median).astype(np.uint8)
-        return np.packbits(bits).tobytes().hex()
+        return list_fingerprint(screen, ShopRefreshObserver._LIST_REGION)
 
     @staticmethod
     def _row_key(screen: np.ndarray, center_y: int) -> str:
@@ -569,7 +580,7 @@ class ShopRefreshObserver:
     def _rows(self, screen: np.ndarray) -> tuple[ShopRowObservation, ...]:
         rows: list[ShopRowObservation] = []
         # 整屏只转一次黄色掩膜：7 行共用，别在 `_sold_for_row` 里各转一遍。
-        yellow_screen = _yellow_mask(screen)
+        yellow_screen = yellow_mask(screen)
         for center, covenant_score, mystic_score, friendship_score in (
             self._target_peaks(screen)
         ):

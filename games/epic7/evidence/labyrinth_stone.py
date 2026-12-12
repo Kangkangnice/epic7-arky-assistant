@@ -47,6 +47,12 @@ REGIONS = {
     # PC 列表卡片另一外观；原候选0.7138、另一候选1.0000（阈0.85）。
     # 仅 PC 画像装配该候选，页面 any_of 与定位一致。
     "labyrinth_entry_alt": (1400, 190, 582, 940),
+    # 列表右栏顶部固定的「进行中的迷宫」标题栏。条目标题会被滚出视口，
+    # 这一行跟着面板走、不随列表滚动 ⇒ 它是「列表页还在」的唯一排他证据。
+    # 模板只裁六个字（不含「：N」）：进行中的迷宫数量按玩家进度变化。
+    # 原样：模拟器1.000、详情/商店/快捷菜单≤0.322；PC原样0.57~0.71、
+    # 低通×1.01为0.888~0.937（阈0.80），反例≤0.55。
+    "labyrinth_list_header": (1540, 170, 442, 80),
     # 迷宫详情页右下角绿色「选择队伍」。这一页的排他锚点。
     "select_team_button": (1350, 960, 632, 172),
     # 1区域标签 PC y≈467、模拟器y555~745，搜索区覆盖两端。
@@ -207,8 +213,9 @@ _PAGES = (
     PageEvidence("labyrinth_stone.labyrinth_detail", required=("select_team_button",)),
     PageEvidence(
         "labyrinth_stone.labyrinth_list",
-        # 两张「混乱的提雷尔城」条目图任一命中即可（PC 上这张卡片有两种画法）。
-        any_of=(("labyrinth_entry", "labyrinth_entry_alt"),),
+        # 两张「混乱的提雷尔城」条目图任一命中即可（PC 上这张卡片有两种画法）；
+        # 条目被滚出视口时，靠固定标题栏「进行中的迷宫」仍能认出这是列表页。
+        any_of=(("labyrinth_entry", "labyrinth_list_header"),),
     ),
     PageEvidence("labyrinth_stone.battle_menu", required=("labyrinth_card",)),
     PageEvidence("labyrinth_stone.lobby", required=("lobby_episode_menu",)),
@@ -227,6 +234,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     # ⚠️ select_team_button / battle_start_button 不在列：两页同一位置各有一颗
     # 绿色按钮、只有文字不同（「选择队伍」/「战斗开始」），低通会把它们互相抬过阈。
     "labyrinth_entry",
+    "labyrinth_list_header",
     "region_row1_label", "skip_button",
     "teleport_title", "teleport_confirm_button", "teleport_cancel_button",
     "merchant_label", "shop_title", "buy_dialog_title", "buy_dialog_confirm",
@@ -239,6 +247,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 _VISUAL_KINDS = {
     "labyrinth_card": VisualKind.COMPOSITE,
     "labyrinth_entry": VisualKind.TEXT,
+    "labyrinth_list_header": VisualKind.TEXT,
     "select_team_button": VisualKind.TEXT,
     "region_row1_label": VisualKind.TEXT,
     "region_selected_box": VisualKind.STATE,
@@ -293,7 +302,7 @@ def build_labyrinth_stone_evidence(template_dir: Path) -> EvidenceProfile:
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
     pages = tuple(
-        replace(page, any_of=(("labyrinth_entry",),))
+        replace(page, any_of=(("labyrinth_entry", "labyrinth_list_header"),))
         if page.key == "labyrinth_stone.labyrinth_list"
         else replace(page, required=(*page.required, "region_row1_label"))
         if page.key == "labyrinth_stone.labyrinth_detail"

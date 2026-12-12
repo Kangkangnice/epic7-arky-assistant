@@ -191,6 +191,8 @@ class ProjectLayoutTests(unittest.TestCase):
             # PC 队伍准备页上的战斗指南警告。
             "battle_guide_warning_pc_live_20261107.png",
             "story_team_stage_five_pc_live_20261203.png",
+            # 编队绿底进行任务（开战按钮第三种长相）的模拟器正例。
+            "team_green_start_live_20261211.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_story"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})

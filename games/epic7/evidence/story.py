@@ -120,8 +120,11 @@ def battle_auto_glyph(key: str, template_path: str) -> AtomEvidence:
 #: 只给「标题就是页面身份」的锚点声明文字语义。
 #: 体力不足弹窗的唯一判据是那条「行动力不足」标题（``stamina_popup``），
 #: PC 上同一行字的渲染比模拟器细一档：原样 0.7623 不过 0.80，低通能到 0.8886。
+#: ``battle_guide_title`` 同理：PC 原样 0.7374 不过 0.85，限区文字能到 0.8898。
+#: 登记后「弹窗在场不得用底层开战按钮」这条保护与点「不再显示」共用同一判据。
 TITLE_LITERALS = {
     "stamina_popup": "行动力不足",
+    "battle_guide_title": "战斗指南",
 }
 
 # PC 文字类锚点使用公共低通与近原生尺度补救；队伍准备按钮原样0.757，补救0.891。

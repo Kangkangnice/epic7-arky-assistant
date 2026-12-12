@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
+from auto_game_unified.core.matcher import white_mask
 from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.story import (
@@ -106,6 +107,19 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         left, top, width, height = story_module._BATTLE_GUIDE_DONT_SHOW_REGION
         self.assertTrue(left <= point[0] <= left + width, point)
         self.assertTrue(top <= point[1] <= top + height, point)
+
+    def test_battle_guide_warning_on_pc_blocks_the_underlying_start_button(self):
+        """PC 弹窗在场时底层开战按钮不得作为依据：标题走限区文字后保护必须生效。"""
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+
+        popup = load_fixture("battle_guide_warning_pc_live_20261107")
+        self.assertIsNotNone(machine._locate(popup, "battle_guide_title"))
+        self.assertIsNone(machine._locate(popup, "start_mission"))
+
+        for name in ("stamina_popup_pc_live_20261101", "team_green_start_live_20261211"):
+            with self.subTest(name=name):
+                frame = load_fixture(name)
+                self.assertIsNone(machine._locate(frame, "battle_guide_title"))
 
     def test_stamina_popup_blocks_battle_start(self):
         """体力不足覆盖层存在时不得发出开战动作；补给由上层处理，不能点透遮罩。"""
@@ -432,8 +446,47 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                     story_module.STORY_THRESHOLDS.get("start_mission", 0.80),
                     story_module.STORY_REGIONS["start_mission"],
                     story_module.STORY_REFERENCE_SIZE,
+                    team_template=templates.start_mission_team,
                 )
                 self.assertIsNone(match)
+
+    def test_green_start_mission_skin_is_recognized(self):
+        """编队绿底进行任务这一档长相须命中；模板文件缺失会当场报错，不许静默降级。"""
+        templates = build_story_templates(TEMPLATES)
+        self.assertIsNotNone(templates.start_mission_team)
+
+        match = story_module.find_start_mission_button(
+            load_fixture("team_green_start_live_20261211"),
+            templates.start_mission,
+            templates.start_mission_updated,
+            story_module.STORY_THRESHOLDS.get("start_mission", 0.80),
+            story_module.STORY_REGIONS["start_mission"],
+            story_module.STORY_REFERENCE_SIZE,
+            team_template=templates.start_mission_team,
+        )
+
+        self.assertIsNotNone(match)
+
+    def test_green_start_mission_needs_its_own_text(self):
+        """抹掉按钮文字后整条开战判据必须落空：判的是字，不是绿底形状。"""
+        templates = build_story_templates(TEMPLATES)
+        frame = load_fixture("team_green_start_live_20261211").copy()
+        x, y, width, height = 1581, 991, 200, 110
+        button = frame[y:y + height, x:x + width]
+        glyphs = white_mask(button) > 0
+        button[glyphs] = np.median(button[~glyphs], axis=0).astype(np.uint8)
+
+        match = story_module.find_start_mission_button(
+            frame,
+            templates.start_mission,
+            templates.start_mission_updated,
+            story_module.STORY_THRESHOLDS.get("start_mission", 0.80),
+            story_module.STORY_REGIONS["start_mission"],
+            story_module.STORY_REFERENCE_SIZE,
+            team_template=templates.start_mission_team,
+        )
+
+        self.assertIsNone(match)
 
     def test_stamina_popup_selects_only_the_leaf_then_confirms_purchase(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))

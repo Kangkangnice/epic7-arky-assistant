@@ -243,14 +243,20 @@ def find_start_mission_button(
     threshold: float,
     region: tuple[int, int, int, int],
     reference_size: tuple[int, int],
+    *,
+    team_template: np.ndarray,
 ) -> Optional[Match]:
     """开战按钮支持橙底进行任务、绿底战斗开始及编队绿底进行任务。
 
     原样候选共用阈值，未过阈才使用限区精确文字及白掩膜。
     白掩膜阈值 0.85；橙底/编队/满员标定 0.919/0.897/0.898，关卡入口 0.523。
+
+    ``team_template`` 是编队绿底进行任务那一档长相（共享素材，取自模拟器帧）：
+    模拟器原样 1.0000、PC 原样 0.7920 不过阈但限区文字佐证 0.9601，
+    全库 871 帧里只有队伍准备页过阈，故只进原样与文字佐证两级。
     """
     matches = []
-    for template in (primary_template, updated_template):
+    for template in (primary_template, updated_template, team_template):
         match = find_template(
             screen, template, threshold, region=region, reference_size=reference_size
         )
@@ -263,6 +269,7 @@ def find_start_mission_button(
     for template, literal in (
         (primary_template, "进行任务"),
         (updated_template, "战斗开始"),
+        (team_template, "进行任务"),
     ):
         match = confirm_text_template(
             screen, template, region, literal, reference_size, threshold=threshold,
@@ -403,6 +410,8 @@ class StoryTemplates:
     start_mission: np.ndarray
     # 开战按钮另一外观，与进行任务模板使用同一阈值。
     start_mission_updated: np.ndarray
+    # 编队绿底进行任务（固定队伍编成时的第三种长相），与上面两张同阈值。
+    start_mission_team: np.ndarray
     # 不满员队伍：黄圈确认空位；管理队伍进入编队，列表加号激活放置，紫加号实际放人。
     # 紫加号优先于黄圈；每放一人需换英雄，不按次数盲点。
     team_manage: np.ndarray
@@ -484,6 +493,9 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         start_mission=load_template(str(template_dir / "start_mission.png")),
         start_mission_updated=load_template(
             str(template_dir / "start_mission_updated.png")
+        ),
+        start_mission_team=load_template(
+            str(template_dir / "start_mission_team.png")
         ),
         team_manage=load_template(str(template_dir / "team_manage.png")),
         team_list_plus=load_template(str(template_dir / "team_list_plus.png")),
@@ -672,6 +684,7 @@ class StoryStateMachine:
                 self._THRESHOLDS.get(name, self.templates.threshold),
                 self._REGIONS[name],
                 self._REFERENCE_SIZE,
+                team_template=self.templates.start_mission_team,
             )
             # 战斗指南覆盖层优先；底层开战按钮不得用作开战或接力证据。
             if match is not None and self._locate(screen, "battle_guide_title") is not None:

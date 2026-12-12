@@ -10,7 +10,6 @@ DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或�
 
 from __future__ import annotations
 
-import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,7 +21,10 @@ from auto_game_unified.core.countdown import (
     moonlight_suffix,
     remaining_text,
 )
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import (
+    StackFrame, exception_stack, freeze_before_retry, retry_recovered,
+)
+from auto_game_unified.core.run_events import progress_line
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
@@ -36,8 +38,7 @@ from auto_game_unified.games.epic7.modes import (
 class DailyTask:
     """每日任务里的一项：跑哪条路线。
 
-    ⚠️ **只存模式名**。中文名与默认次数都从 ``modes.MODE_SPECS`` 取 —— 以前它们是
-    本类的字段，等于又抄了一份，实测漂移过（这里写「商店刷新」、别处写「刷书签」）。
+    仅存模式名；中文名与默认次数统一从 ``modes.MODE_SPECS`` 读取。
     """
 
     mode: str
@@ -106,6 +107,7 @@ class DailyOutcome:
     # 缺的是什么。显示词只看这两个字段与轮次，不解析日志中文。
     natural_end: bool = False
     resource_reason: str | None = None
+    failure_stack: list[StackFrame] = field(default_factory=list, repr=False, compare=False)
 
     def progress_line(self) -> str:
         status = "completed" if self.is_natural_end() else self.status
@@ -113,7 +115,7 @@ class DailyOutcome:
             status = "purchase_pending"
         elif self.closeout_warning and status in {"completed", "resource"}:
             status = "awaiting_confirmation"
-        return f"每日任务进度：{self.mode} {status}"
+        return progress_line(self.mode, status)
 
     def reached_target(self) -> bool:
         """计划轮次已兑现（世界首领这种状态机计数恒 0 的路线另报实际场次）。"""
@@ -152,31 +154,12 @@ class DailyOutcome:
         return self.status in {"completed", "resource", "stopped", "not_supported"}
 
 
-# 运行期由 Runtime.network_popup_note() 拼进失败原因的断网事实句式。
-# 只在文案层读取它、把网络问题提升为结论，不参与任何验收或重试判据。
-_NETWORK_NOTE_RE = re.compile(r"本次已断网、自动重试\s*(\d+)\s*次")
-
-
-def _network_headline(detail: str) -> str:
-    """从失败原因里取出断网次数，写成给用户看的首要结论。
-
-    返回空串表示这次没有断网事实，沿用原有文案。有则返回一句完整结论，
-    直接作为结果卡/通知的失败说明，不会被字数截断切掉。
-    """
-    match = _NETWORK_NOTE_RE.search(detail)
-    if match is None:
-        return ""
-    return (
-        f"网络连接中断，已自动重试 {match.group(1)} 次，需恢复网络后重新运行"
-    )
-
-
 def _short_failure(detail: str, limit: int = 90) -> str:
-    """压缩失败原因，优先展示本次断网事实；诊断路径仍留在详细日志。"""
-    headline = _network_headline(detail)
-    if headline:
-        return headline
-    text = detail.split("；已保存诊断")[0].split("; 已保存诊断")[0].strip()
+    """压缩失败原因，保留原始失败表述；诊断路径留在详细日志。"""
+    text = detail
+    for marker in ("；已保存诊断", "; 已保存诊断", "；诊断=", "; 诊断="):
+        text = text.split(marker, 1)[0]
+    text = text.strip()
     if not text:
         return "原因未记录"
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -184,9 +167,6 @@ def _short_failure(detail: str, limit: int = 90) -> str:
 
 def _human_reason(detail: str) -> str:
     """给人看的失败原因：``RuntimeError: xxx`` 里的异常类型不写给玩家看。"""
-    headline = _network_headline(detail)
-    if headline:
-        return headline
     text = _short_failure(detail, 48)
     prefix, sep, rest = text.partition(": ")
     return rest if sep and prefix.isidentifier() and rest else text
@@ -455,6 +435,7 @@ def run_daily_tasks(
     # 收尾巡检只读取支线刷新倒计时，不执行游戏任务、不消耗次数；失败不改变本轮结论。
     inspect: Optional[Callable[[], object]] = None,
     on_outcome: Callable[[DailyOutcome], None] | None = None,
+    on_start: Callable[[str], None] | None = None,
 ) -> DailyReport:
     """把 ``selected`` 里的路线**按它给的次序**逐条跑完，返回汇总。
 
@@ -550,6 +531,8 @@ def run_daily_tasks(
                 )
                 break
 
+        if on_start is not None:
+            on_start(mode)
         try:
             result = run_mode(
                 spec=spec,
@@ -585,6 +568,7 @@ def run_daily_tasks(
                     label=label,
                     status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=f"{type(error).__name__}: {error}",
+                    failure_stack=exception_stack(error),
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -596,6 +580,7 @@ def run_daily_tasks(
                     label=label,
                     status="failed",
                     detail=f"{type(error).__name__}: {error}",
+                    failure_stack=exception_stack(error),
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )

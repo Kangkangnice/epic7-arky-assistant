@@ -23,7 +23,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([((1300, 850), (1300, 220), 500)], swipes)
         self.assertTrue(
             any(
-                "执行滑动 动作=shop-scroll-bottom" in line
+                "发起滑动 动作=shop-scroll-bottom" in line
                 and "起点=(1300, 850)" in line
                 and "终点=(1300, 220)" in line
                 for line in lines
@@ -44,7 +44,7 @@ class RuntimeTests(unittest.TestCase):
         runtime.swipe((1300, 850), (1300, 220), 500, "shop-scroll-bottom")
 
         self.assertEqual([], swipes)
-        self.assertTrue(any("空跑 执行滑动" in line for line in lines))
+        self.assertTrue(any("空跑 发起滑动" in line for line in lines))
 
     def test_wheel_is_logged_and_sent_once(self):
         """滚轮通道是主线补星新增的能力，老路线没有它也不该被改到。"""
@@ -62,7 +62,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([((200, 700), -3)], wheels)
         self.assertTrue(
             any(
-                "执行滚轮 动作=scroll-chapters" in line
+                "发起滚轮操作 动作=scroll-chapters" in line
                 and "点=(200, 700)" in line
                 and "格数=-3" in line
                 for line in lines
@@ -83,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
         runtime.wheel((200, 700), -3, "scroll-stages")
 
         self.assertEqual([], wheels)
-        self.assertTrue(any("空跑 执行滚轮" in line for line in lines))
+        self.assertTrue(any("空跑 发起滚轮操作" in line for line in lines))
 
     def test_wheel_without_a_channel_fails_loudly(self):
         runtime = Runtime(lambda: np.zeros((10, 10, 3), dtype=np.uint8), lambda _: None)
@@ -133,7 +133,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(1, len(diagnostics))
         self.assertEqual(
             1,
-            sum("用户按下 P，正在中断自动化" in line for line in lines),
+            sum("收到停止请求，正在中断自动化" in line for line in lines),
         )
 
     def test_back_is_logged_and_not_sent_in_dry_run(self):
@@ -150,7 +150,7 @@ class RuntimeTests(unittest.TestCase):
         runtime.back("return-home")
 
         self.assertEqual([], backs)
-        self.assertTrue(any("执行返回 动作=return-home" in line for line in lines))
+        self.assertTrue(any("发起返回操作 动作=return-home" in line for line in lines))
 
     def test_dry_run_streams_but_does_not_click(self):
         clicks: list[tuple[int, int]] = []
@@ -166,6 +166,23 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual([], clicks)
         self.assertTrue(any("空跑" in message and "动作=select-first-row" in message for message in messages))
+
+    def test_click_failure_logs_attempt_not_success(self):
+        lines = []
+
+        def fail(_point):
+            raise RuntimeError("input failed")
+
+        runtime = Runtime(
+            lambda: np.zeros((3, 4, 3), dtype=np.uint8),
+            fail,
+            emit=lines.append,
+        )
+        with self.assertRaisesRegex(RuntimeError, "input failed"):
+            runtime.click((12, 34), "challenge")
+        self.assertEqual(1, len(lines))
+        self.assertIn("发起点击 动作=challenge", lines[0])
+        self.assertNotIn("成功", lines[0])
 
     def test_live_run_clicks_and_diagnostic_is_saved(self):
         clicks: list[tuple[int, int]] = []
@@ -222,6 +239,33 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertEqual("current.png", second.name)
             self.assertEqual(1, len(list(Path(directory).glob("current*.png"))))
+
+
+    def test_current_frame_skips_identical_pixels_but_not_changed_shape(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
+        with TemporaryDirectory() as directory:
+            runtime = Runtime(lambda: frame, lambda _: None,
+                              diagnostic_dir=Path(directory), emit=lambda _: None)
+            with patch.object(runtime, "_write_image", wraps=runtime._write_image) as writer:
+                runtime.save_current_frame(frame)
+                runtime.save_current_frame(frame.copy())
+                self.assertEqual(writer.call_count, 1)
+                runtime.save_current_frame(frame.reshape(4, 3, 3))
+                self.assertEqual(writer.call_count, 2)
+
+
+    def test_current_frame_no_file_does_not_interrupt_route(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((3, 4, 3), dtype=np.uint8)
+        with TemporaryDirectory() as directory:
+            runtime = Runtime(lambda: frame, lambda _: None,
+                              diagnostic_dir=Path(directory), emit=lambda _: None)
+            with patch.object(runtime, "_write_image", return_value=None):
+                runtime.save_current_frame(frame)
+            self.assertIsNone(runtime._current_frame_identity)
 
 
 if __name__ == "__main__":

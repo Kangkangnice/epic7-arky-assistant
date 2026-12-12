@@ -26,7 +26,7 @@ from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.runtime import (
     ManualStop,
     PurchaseReceiptUnclear,
@@ -197,11 +197,11 @@ class TransactionalRunnerBase:
         """转场验收失败时的处置：返回文案 ⇒ 抛 ``RuntimeError``；返回 None ⇒ 不抛。
 
         默认抛错（远征口径：没到位就是故障，安全停止）。
-        竞技场那边只记诊断不抛（它靠下一步的状态超时兜），迁移时覆写本方法返回 None。
+        竞技场通过覆写本方法返回 None，仅记录诊断，由后续状态超时处理。
         """
         targets = "/".join(self._action_target_pages(action))
         return (
-            f"动作[{action.name}]未稳定进入[{targets}]；已保存诊断 {diagnostic}"
+            f"动作[{action.name}]未稳定进入[{targets}]；诊断={diagnostic}"
         )
 
     def _after_result_state(self, *, cycle: int) -> None:
@@ -362,7 +362,7 @@ class TransactionalRunnerBase:
             f"判断依据={action.reason}"
         )
         self.runtime.log(
-            f"模式={self._MODE_LABEL} 执行点击 动作={action.name} 尝试=1/4 "
+            f"模式={self._MODE_LABEL} 计划点击 动作={action.name} 尝试=1/4 "
             f"坐标={action.point} "
             f"目标页面={'/'.join(self._action_target_pages(action))}"
         )
@@ -506,7 +506,8 @@ class TransactionalRunnerBase:
                             f"模式={self._MODE_LABEL} 转场重试 动作={action.name} "
                             f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
                         )
-                        self.runtime.click(point, action.name)
+                        with operation_basis(self.runtime, screen):
+                            self.runtime.click(point, action.name)
                         self.sleep(settle)
                         continue
             elif retry.source_left and not source_left_before:
@@ -680,7 +681,7 @@ class TransactionalRunnerBase:
                     conclusion=f"未知页面持续超时：{error}",
                 )
                 raise RuntimeError(
-                    f"{self._MODE_LABEL}未知页面：{error}；已保存诊断 {diagnostic}"
+                    f"{self._MODE_LABEL}未知页面：{error}；诊断={diagnostic}"
                 ) from error
             retry_recovered(self.runtime, "页面识别异常")
             if action is None:
@@ -699,7 +700,8 @@ class TransactionalRunnerBase:
             if battle_entry:
                 self._note_battle_window(True)
             try:
-                self._execute_transition(action)
+                with operation_basis(self.runtime, screen):
+                    self._execute_transition(action)
                 state_started = self.now()
                 # 目标为局内时交战斗监督，不依赖入场动作名称。
                 if self.machine.state is self._BATTLE_STATE:

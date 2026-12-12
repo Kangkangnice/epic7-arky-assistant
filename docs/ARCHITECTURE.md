@@ -33,13 +33,27 @@ flowchart TD
 - [任务入口](../main.py)把业务量与收尾告警分别放进结果。收尾时收到停止请求，编排先登记已有完成量再结束整轮。常规收尾失败后，下一项只有在段间检查确认大厅时才能执行。购买或兑换抛出交易回执不明时，编排只结束这一条并标为待确认，其余任务照常执行。单路线和每日编排用结构化结果保留「待确认」及对账原因，退出码沿用 1。刷书签当前把回执超时报作普通故障，走图中「其他故障」。[刷书签异常处置](maintenance/shop_refresh.md#异常与收尾)
 - 回归入口为[桌面启动与停止](../tests/test_desktop_controller.py)、[段间准入和结果保留](../tests/test_daily_tasks.py)、[收尾失败](../tests/test_home_return_failure.py)与[社区交易](../tests/test_community_redeem_receipt.py)。
 
+## 日志与诊断职责
+
+- [公共日志基础设施](../core/logging_service.py)统一秒级格式、UTF-8 写入、按大小轮转；路线与桌面工作进程使用独立写入器，连续写入失败只提示一次，恢复后提示恢复。环境检测批量文本记录沿用上层异常处理。
+- [Runtime](../core/runtime.py)负责路线和窗口 I/O 事件的实时输出及分路线文件；[Worker](../desktop/worker.py)接收子进程输出并记录进程生命周期；[环境检测](../desktop/diagnostics.py)保留独立文本日志和结构化检测快照。
+- 路线及桌面日志默认 5 MiB、4 份备份；环境文本日志 256 KiB、1 份备份。保留文件名、实时输出顺序、任务进度协议及诊断包读取契约。日志不决定业务结果。
+- [任务事件协议](../core/run_events.py)集中管理进度、汇总和明细前缀。编排层在段间准入后、调用路线前发出 started，结果仍由原业务回执生成。桌面实时进度只消费协议消息，普通 `模式=` 日志不推进路线；历史文本兼容解析独立保留。
+
+- 故障调用位置随 [FailureHistory](../core/failure_history.py) 的首个失败现场保存，导出到 `report.json` 的 `exception_stack`。最多32帧，不记录源码文本、局部变量或绝对文件路径；不增加正常运行日志。
+
+- 正常文本日志不增加 INFO 前缀；明确的基础设施异常使用 WARNING/ERROR。诊断导出复用公共轮转文件枚举，保留各自的取证范围。Worker 的异常退出最近输出保留，避免无故障包时丢失唯一的子进程证据。
+
+- 回归护栏见 [公共日志架构](../tests/test_logging_architecture.py)，约束 Runtime、Worker、预检、故障包与导出路径的公共接入，并禁止在这几处重新实现日志追加与轮转。
+
 ## 目录职责
 
 ```text
 auto_game_unified/
 ├─ core/
 │  ├─ matcher.py            # 限定区域、缩放感知的 OpenCV 模板匹配
-│  ├─ runtime.py            # 截图、点击、中文日志、当前帧和失败诊断
+│  ├─ runtime.py            # 截图、点击、运行日志入口、当前帧和失败诊断
+│  ├─ logging_service.py    # 文本日志格式、写入、轮转及写入异常隔离
 │  ├─ supervisor.py         # 两帧稳定、画面变化、状态轮询和超时监督
 │  ├─ battle_supervisor.py  # 战斗监控：心跳、画面变化进展、结算移交
 │  ├─ recovery.py           # 战斗锁：已承诺战斗期间禁止打断（只有 lock/unlock）

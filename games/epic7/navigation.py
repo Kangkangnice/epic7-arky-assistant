@@ -18,7 +18,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
@@ -177,9 +177,8 @@ EXTRA_WHITE_CANDIDATES = {
 # 扩展登记须有现场帧、正反回归及点击位置验收。
 NAV_TEXT_ANCHORS: frozenset[str] = frozenset({
     "expedition_entry", "expedition_home",
-    # 2026-12-08 PC 实机：活动入口三张原样候选在木地板底图上贴着 0.82 飘
-    # （0.8177~0.8237）。低通兜底把不过线的一张救回 0.8397；
-    # 活动页/竞技场/剧情反例全为 None，落点仍在大厅左列入口。
+    # PC 活动入口标定：木地板底图原样 0.8177~0.8237（阈 0.82），
+    # 未过阈候选低通后 0.8397，落点位于大厅左列。活动页、竞技场、剧情反例未命中。
     "lobby_activity",
 })
 # ⚠️ lobby_battle / exit_* 不在列：lobby_battle 是带状态角标的图标（去掉角标后
@@ -200,7 +199,7 @@ _WHITE_TEXT_CENTER_FIX = {
 # 支线入口白字候选用于变化外观：原样0.7048、换通道0.7040、白掩膜0.8987。
 # 候选变更前先排除通道问题；错误通道样本0.7261，正确通道0.8945。
 
-# 「回家」那套模板（v2 要用，其中六个直接复用迷宫那条路的模板文件）。
+# 返回大厅与各路线共享的模板根目录。
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 
 
@@ -220,9 +219,7 @@ PAGE_LABELS = {
     "story_playing": "剧情播放中",
     "lobby": "大厅",
     "battle_menu": "战斗菜单",
-    # 「战斗」菜单的**第三个**标签页（既不是「一般」也不是「赛季」）。它的文字会变
-    # （09-25 写着「活动」、10-12 写着「事件」），所以名字只按**位置**取，
-    # 判据只用「一般与赛季都没被选中」这个骨架条件。见 ``battle_general_active``。
+    # 第三个标签的名称会变化；以「一般」与「赛季」均未选中的布局判定。
     "battle_other_menu": "战斗菜单·其他标签页",
     "season_menu": "赛季菜单",
     "expedition_home": "远征主页",
@@ -463,7 +460,7 @@ class NavigationTemplates:
     # 活动入口「活动」二字的白字候选，只在三张原样模板全不过阈时启用。
     # 现场帧（入口带橙红圆点角标、蓝底）原样最高 0.7897、阈 0.82；
     # 该候选 1.0000@(93,722)。全库 547 帧过阈的 20 张全是大厅类画面，
-    # 活动页/竞技场/剧情反例最高 0.3109。裁自 2026-12-08 真机帧。
+    # 活动页、竞技场、剧情反例最高 0.3109。
     lobby_activity_text_white: np.ndarray
     # 更多精彩活动未选中态，仅作点击目标；列表滚动及记忆选项会改变位置。
     # 选中态另用白字模板，未选中模板在选中态分数为 0.25~0.34。
@@ -481,20 +478,18 @@ class NavigationTemplates:
     # 同一选中态模板的白掩膜候选，原样优先；跨底色匹配白色笔画。
     activity_more_selected_white: np.ndarray
     # 蓝底活动列表白字候选：338×43，白像素占比0.1487。
-    # 标定选中列表1.0000、详情0.3782、另一新版样本0.3414；不据此认全部外观。
+    # 标定选中列表 1.0000、详情 0.3782、另一列表外观 0.3414；只覆盖所裁外观。
     activity_more_text_white: np.ndarray
-    # 「网页活动入口」那个**分组标题**（新版左列，蓝字 + 虚线 + ◇）。
+    # 左列「网页活动入口」分组标题（蓝字、虚线、◇）。
     #
     # 只在 ``_ACTIVITY_ROW_FALLBACKS`` 里当**兜底定位**用：当「更多精彩活动」
     # 那一行是**未选中态（灰字）**、原样与白字都认不出时，退一步认出它所在分组
     # 的标题，再点标题下方第一行。分组结构（标题 + 首行）比文字颜色稳定。
     #
     # ⚠️ 它**不是判据**，也不参与 ``observe``：只有网页活动那一组有这个标题，
-    # 普通活动页没有（实测 10-30 详情页 0.3954、11-22 新版 0.6659，都低于 0.82）。
+    # 普通活动详情页反例分数为 0.3954 / 0.6659，低于 0.82。
     activity_web_entry: np.ndarray
-    # 「前往活动页」按钮 —— **只当点击目标**（第 3 步要按它），**不当判据**
-    # （光球会滑动，见上）。⚠️ 正是这一点让它在 10-07 掉到 0.7282。
-    # 只裁了光晕盖不到的右段（65x34），整钮是半透明的、背后横幅会呼吸发光。
+    # 「前往活动页」只用于点击，不用于判页；取不受动态光晕影响的右段。
     web_activity_gate: np.ndarray
     # 横屏「网页活动列表」页右侧的「游戏社区」按钮 —— **竖屏社区就从这里进**。
     web_community: np.ndarray
@@ -513,13 +508,9 @@ def _load_navigation_candidates(directory, basename: str) -> tuple[np.ndarray, .
 
     两种用途，机制同一条：
 
-    * **PC 同一控件有两套画法**（alt 放在 ``pc/`` 下，模拟器解析到的是不存在
-      的同名文件 ⇒ 只有一张主图，行为零改动）。2026-11-04 实测「特别的时间之书」
-      两套互比 0.7720、「准备战斗」0.8515。
-    * **同一控件真有第二种外观**（alt 与主图并列放在共享目录）。⚠️ 2026-11-22
-      那次「大厅四格方块换配色」的经验**不能照抄**：它是抓图通道错乱造成的假象，
-      不是第二长相。加 alt 之前先排除抓图口径（见 ``WHITE_MASK_ANCHORS`` 上方的
-      第二层教训）。
+    * PC 专用候选位于 ``pc/``；模拟器缺少该候选时只加载主图。
+      标定互比分数：特别的时间之书 0.7720，准备战斗 0.8515。
+    * 跨端共享的另一种真实外观与主图并列；登记前须排除抓图通道差异。
 
     ⚠️ 这里**不做存在性 fail-closed**：alt 是「另一种长相」，不是判据本体，
     缺了顶多少一档长相，主图照旧工作。主图缺失仍由 ``load_template`` 抛错。
@@ -801,8 +792,7 @@ class Epic7Navigator:
         "lobby_arena": (1600, 520, 330, 220),
         "lobby_battle": (1650, 430, 332, 220),
         "lobby_hero": (1400, 980, 180, 130),
-        # 装备图标选中态（蓝色高亮+剑盾）。区域按真机实测高亮块 y 263~358 定，
-        # 旧值 (0, 200, 130, 140) 下界只到 340，模板放不进正确位置。
+        # 装备图标选中态（蓝色高亮+剑盾）；搜索区完整覆盖高亮块 y 263~358。
         "hero_equipment_tab_active": (0, 235, 155, 150),
         "imprint_button_normal": (1000, 900, 250, 200),
         "exit_title": (650, 400, 700, 280),
@@ -897,13 +887,13 @@ class Epic7Navigator:
         # ⚠️ 它**同时**是「进入活动」这个动作的点击目标（``_transition`` 用命中框中心）。
         "lobby_activity": LEFT_MENU_REGION,
         # 活动骨架搜索带 y66~187 同时覆盖两版：380×45 @(0,130)、330×60 @(15,72)。
-        # 550帧标定：过阈旧8张/新10张均为活动页，其他最高0.7001，门槛0.90。
+        # 550 帧标定：两种候选各有 8 / 10 张活动页过阈，反例最高 0.7001（阈 0.90）。
         "activity_page_shell": (0, 66, 400, 121),
         # 更多精彩活动位置随滚动变化，需在已确认活动页内扫描。
         # 440张标定帧的 y150~320 窄带，仅同一活动帧的四份样本过阈
         # （0.9959 @y258），其他436张均低于0.20。
         "activity_more": (0, 150, 420, 1000),
-        # 新版那一行的白字、以及「网页活动入口」分组标题 —— 都在同一条左列带里找。
+        # 活动选中态白字和「网页活动入口」分组标题在同一左列搜索带。
         # 白字模板属于**选中态**，所以与 ``activity_more_selected`` 同界；
         # 分组标题只服务兜底定位，不是判据（见 ``NavigationTemplates`` 上的说明）。
         "activity_more_text_white": (0, 150, 420, 1000),
@@ -928,8 +918,7 @@ class Epic7Navigator:
 
         ``_REGIONS`` 的每个键都是 ``observe()`` / ``_transition`` 用来**认页**的
         锚点。锚点模板一旦缺失，判据不会报错、只会**静默消失**：页面认不出来，
-        日志上退化成「未知画面」，看不出任何异常，直到游戏改版才暴露
-        （2026-10-03 装备子页 ``hero_equipment_tab_active`` 就是这么丢的）。
+        日志会退化成「未知画面」，无法直接反映模板缺失。
 
         所以这里 fail closed：宁可开跑前起不来，也不要带着一个悄悄失效的判据
         跑到真机上。同一个取向见 ``docs/TRANSITION_CONTRACTS.md`` 原则 4 ——
@@ -996,7 +985,7 @@ class Epic7Navigator:
         # 上一次页内扫描实际滑了几下（只用来把失败文案写成人话：
         # 「已经在页内上下扫过 N 屏，仍不在画面里」）。
         self._scan_swipes_done = 0
-        # 「回家」用的那套模板（v2）。懒构建：大部分路线压根不回家，别白读 10 张图。
+        # 首次调用返回大厅时才加载相应模板。
         self._home_return_templates: Optional[HomeReturnTemplates] = None
 
     def _locate(self, screen: np.ndarray, name: str, threshold: float = 0.82) -> Optional[Match]:
@@ -1007,9 +996,8 @@ class Epic7Navigator:
         「未读新内容」的红 N 角标，和干净模板的相似度只有 ~0.81（门槛 0.82）。
         多条候选之间任一过阈即算命中，命中取过阈候选里分数最高的那个。
 
-        原样候选全部不过阈时，才轮到 ``EXTRA_WHITE_CANDIDATES`` 里登记的白字文字候选。
-        两种口径各有自己的线（原样 0.82 / 白字 0.90），**不拿白字分去和原样分比高低**；
-        原样能认出来的画面继续走老路径，判定结果逐字节不变（见 decisions/0012）。
+        主候选全部未通过时，才尝试 ``EXTRA_WHITE_CANDIDATES`` 登记的额外白字候选。
+        白字候选使用 0.90 的专用阈值，不与主候选分数比较（见 decisions/0012）。
 
         ``WHITE_MASK_ANCHORS`` 里登记的锚点**整颗**走白掩膜，且门槛以表里那条为准
         （调用点传的 ``threshold`` 对它无效）—— 口径与阈值必须同一个出处。
@@ -1025,7 +1013,7 @@ class Epic7Navigator:
             # 走 ``locate_with_fallback``：原样优先，不过阈才用低通补一次。
             # 与竞技场路线、视觉诊断**同一把尺子**，别在这里另写一套。
             # ⚠️ 白字锚点必须走白字口径，且阈值要单定（0.90 而非 0.80）——
-            # 两种口径分数不在同一量纲，沿用旧线会把冒牌放进来（项目红线）。
+            # 两种口径分数不可直接比较，白掩膜使用自己的阈值。
             mode = (
                 MATCH_MODE_WHITE_MASK
                 if name in WHITE_MASK_ANCHORS
@@ -1298,7 +1286,7 @@ class Epic7Navigator:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 
         # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
-        #   原模板 lobby_story 310×60 / 原样口径 / 0.80（模拟器与旧背景一直走它，结果不变）
+        #   lobby_story 310×60 / 原样口径 / 0.80
         #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
         # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
         # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
@@ -1504,7 +1492,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} "
             f"置信度={close.score:.3f} 动作={action}"
         )
-        self.runtime.click(close.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(close.center, action)
         return True
 
     def _recover_story(
@@ -1549,7 +1538,8 @@ class Epic7Navigator:
             f"模式=导航 页面={page_label(observation.name)} 动作={action} "
             f"尝试={attempts.clicks}/4 置信度={match.score:.3f}"
         )
-        self.runtime.click(match.center, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(match.center, action)
         return True
 
     def return_home(
@@ -1557,19 +1547,10 @@ class Epic7Navigator:
         *,
         stop_probe: Optional[Callable[[np.ndarray], bool]] = None,
     ) -> np.ndarray:
-        """受控返回大厅 —— **实现就是 v2**（``home_return.return_home_v2``）。
+        """调用公共返回大厅流程，注入页面观察、路障处理和接力钩子。
 
-        ⚠️ 2026-09-26：老的那套循环（只会按 ESC、认不出就点屏幕中央）已**整段删除**，
-        10 条路线现在只有一套回家实现。这里保留方法名与签名，是为了让调用方
-        （``main.HomeReturn`` / ``daily_tasks`` / 一众测试替身）**一个字都不用改** ——
-        它现在是 v2 的薄封装，负责把**只有导航层才有**的三样能力喂进去：
-
-        - ``observe``：页面身份（v2 靠它做「动作发出去之后回头看生效没有」）；
-        - ``dismiss``：清路障（系统弹窗 / 退出确认框 / 剧情演出）；
-        - ``stop_probe``：接力钩子（原样转发，语义不变）。
-
-        ⚠️ 不要把这三样改回「v2 自己认一遍」：那等于把判据抄成两份，迟早漂移
-        （退出确认框那份更要命 —— 那种框上按 ESC 等于「确认退出游戏」）。
+        页面身份与弹窗判据由导航层维护。退出确认框应显式点「取消」，
+        不走通用 ESC 兜底。
         """
         if self._home_return_templates is None:
             self._home_return_templates = build_home_return_templates(
@@ -1583,7 +1564,7 @@ class Epic7Navigator:
             observe=lambda screen: self.observe(screen).name,
             dismiss=lambda screen: self._dismiss_roadblock(screen, story_recovery),
             stop_probe=stop_probe,
-            # 黑屏上限沿用本导航器的转场规格（老流程就是 ``transition_frames``）。
+            # 返回大厅的无效帧上限使用本导航器的转场预算。
             invalid_frame_limit=self.transition_frames,
             sleep=self.sleep,
             poll_seconds=self.poll_seconds,
@@ -1593,14 +1574,9 @@ class Epic7Navigator:
     def _dismiss_roadblock(
         self, screen: np.ndarray, story_recovery: _StoryRecoveryAttempts
     ) -> bool:
-        """清掉挡在回家路上的东西；返回 True 表示这一帧已经动过手，重新观察。
+        """处理系统弹窗、剧情演出或退出确认框；已处理则返回 True，要求重新观察。
 
-        三样都是**老流程有、v2 不认识**的：
-
-        1. 系统弹窗（友情点数 / 竞技场段位晋升）—— 点掉它，不然它一直盖着页面；
-        2. 剧情演出（播放中 / 跳过确认）—— 跳完，不然一直停在剧情页；
-        3. **退出确认框** —— 必须点「取消」。⚠️ 这一条最要命：那种框上按 ESC
-           在很多游戏里等同于「确认」，v2 的 ESC 兜底会把游戏**真的退掉**。
+        对退出确认框，只点击识别到的「取消」按钮；缺少取消锚点时报错。
         """
         observation = self.observe(screen)
         if self._dismiss_global_popup(screen, observation):
@@ -1613,7 +1589,8 @@ class Epic7Navigator:
             )
             if cancel is None:
                 raise RuntimeError("退出确认框缺少取消按钮锚点")
-            self.runtime.click(cancel.center, "取消退出游戏")
+            with operation_basis(self.runtime, screen):
+                self.runtime.click(cancel.center, "取消退出游戏")
             return True
         return False
 
@@ -1627,10 +1604,7 @@ class Epic7Navigator:
     ) -> None:
         """按路线受控导航：执行这条路线自己声明的 ``NavigationPlan``。
 
-        ⚠️ 本方法**不认识任何具名路线**。2026-09-30 之前它是一张
-        ``if mode == "story" / elif mode == "arena" / ...`` 的分派链（约 250 行），
-        每加一条路线都要回来改这里；现在链条是数据，声明在
-        ``modes.MODE_SPECS[...].navigation_plan`` 里 —— 新增路线**不用再动本文件**。
+        执行器按 ``modes.MODE_SPECS[...].navigation_plan`` 执行路线声明，不包含具名路线分派。
 
         ``already_at`` 是「接力」用的入口：表示当前画面**已经**落在导航链的哪个页面上。
         执行器据此跳过「到达那一页」以及它前面的所有步，从下一步接着走（已经站在链条
@@ -1688,10 +1662,8 @@ class Epic7Navigator:
     ) -> bool:
         """进竞技场时游戏记住了上次的非对战页签 ⇒ 按对手来源切回对应页签。
 
-        2026-11-24 现场：从模式选择页点「竞技场」后落在「战斗记录」（右侧菜单
-        高亮第三项），没有 `list_ready` 也没有 `novice_arena` ⇒ observe 判 unknown
-        ⇒ 只等 3 分钟后报「进入竞技场失败」。这里在转场等待循环里认枢纽页签，
-        按路线选项点回「交战对手」或「NPC对战」，让原 `arena_ready` 判据接着验收。
+        转场等待期间识别竞技场枢纽页签，按路线选项切换到交战对手或 NPC 对战，
+        随后由 ``arena_ready`` 判据验收。
 
         ⚠️ 只处理「进竞技场」这一步（`arena_ready` 在 targets 里）：其它转场的
         unknown 不许被这里接管。判据是**三者的合取**——枢纽锚点在、两个页签锚点
@@ -1725,7 +1697,8 @@ class Epic7Navigator:
             f"动作={action} 坐标={point} 尝试={attempts.clicks}/"
             f"{_ARENA_TAB_RECOVERY_LIMIT}"
         )
-        self.runtime.click(point, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(point, action)
         return True
 
     def _transition(
@@ -1752,29 +1725,20 @@ class Epic7Navigator:
         commission_close_at: float | None = None
         for attempt in range(1, 5):
             threshold = 0.80 if anchor == "lobby_story" else 0.82
-            if fixed_point is not None:                # ⚠️ **固定坐标点击**：按钮上有会动的元素时，模板定位跨天必然掉出阈
-                # （社区路线的「前往活动页」按钮：上面有一颗来回滑动的光球，
-                # 跨天从 1.0000 掉到 0.7282 ⇒ 抛「缺少导航锚点」，连点都没点）。
-                # 为什么敢用固定坐标：**页面身份这道「眼睛」没有少** —— 本步的
-                # ``source`` 与 ``targets`` 验收照旧，点空了目标页不出现 ⇒
-                # 按额度重试 ⇒ 失败留诊断，而不是无声跳过。
+            if fixed_point is not None:
+                # 固定点适用于已确认来源页的控件；动态遮挡可能压低模板分数
+                # （活动按钮光球遮挡样本为 0.7282）。仍按同一目标页验收与重试预算执行。
                 offset = self._click_offset(anchor)
                 click_point = (fixed_point[0] + offset[0], fixed_point[1] + offset[1])
             else:
                 match = self._locate(source_screen, anchor, threshold)
                 if match is None:
-                    # ⚠️ 传入的 ``source_screen`` 可能是刚回家时的**过渡帧**（大厅还在
-                    # 动画 / 未稳定）—— 老 ``return_home`` 会等「连续两帧稳定认出大厅」
-                    # 才返回，v2 是「第一帧认出大厅就返回」，于是偶尔会把一个还没稳下来的
-                    # 大厅帧交进来。个别锚点（尤其大厅左侧那排入口，常是最后渲染的控件）
-                    # 在这种帧上会暂时没过阈，直接判「缺少锚点」会把整条路线打挂，
-                    # 而且这个 raise 发生在 ``_enter_mode`` 里、跑在 ``run_mode`` 的
-                    # try 之外，连日志和诊断都不会留下，只剩每日任务里一个无声的 ``✗``。
-                    # 这里先重新等一帧**稳定的**来源页再认一次（正常帧不会进这个分支）。
+                    # 过渡帧可能已能确认来源页，但入口控件尚未渲染完成。
+                    # 锚点未命中时先等来源页稳定，再匹配一次。
                     freeze_before_retry(self.runtime, retry_reason)
                     self.runtime.log(
                         f"模式=导航 页面={page_label(source)} 目标={target_label} "
-                        f"动作={action} 重试=重新等待稳定来源页（过渡帧锚点未过阈）"
+                        f"动作={action} 重试=重新等待稳定来源页（锚点未识别）"
                     )
                     source_screen = self._wait_for_page(source)
                     match = self._locate(source_screen, anchor, threshold)
@@ -1807,7 +1771,7 @@ class Epic7Navigator:
                         self.runtime.log(
                             f"模式=导航 页面={page_label(source)} "
                             f"目标={target_label} 动作={action} 锚点={anchor} "
-                            "原因=上下扫完仍不在画面里 动作=按返回退一层再试一次"
+                            "原因=上下扫描后仍未识别到锚点 动作=按返回退一层再试一次"
                         )
                         self.runtime.back()
                         screen_after = None
@@ -1820,11 +1784,9 @@ class Epic7Navigator:
                         if observation_after.name != source:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                                "按一次返回后退到了"
-                                f"[{page_label(observation_after.name)}] —— "
-                                "这一页很可能**确实没有**这个入口，例如停在某个"
-                                "活动的详情页上、它的上级并不是活动列表）"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
+                                "按一次返回后识别到"
+                                f"[{page_label(observation_after.name)}]，不再判为来源页）"
                             )
                         # 退回后**仍判为活动页** ⇒ 说明退回的很可能就是活动列表首页
                         # （两页的身份都是 ``activity_menu``）。就地再认一次；
@@ -1834,18 +1796,16 @@ class Epic7Navigator:
                         if match is None:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                                f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                                "按一次返回退了一层、仍判为活动页之后，"
-                                "那一行还是不出现 —— 这一页很可能**确实没有**这个入口）"
+                                f"（已经在页内上下扫过 {swipes} 屏，仍未识别到锚点；"
+                                "按一次返回后仍判为活动页，"
+                                "仍未识别到目标锚点）"
                             )
                         source_screen = screen_after
                     if match is None:
                         swipes = getattr(self, "_scan_swipes_done", 0)
                         raise RuntimeError(
                             f"页面[{page_label(source)}]缺少导航锚点 {anchor}"
-                            f"（已经在页内上下扫过 {swipes} 屏，仍不在画面里；"
-                            f"这一页很可能**确实没有**这个入口，"
-                            f"或者入口被游戏改版搬走了。诊断图已存）"
+                            f"（页内扫描次数={swipes}，仍未识别到锚点）"
                         )
                 offset = self._click_offset(anchor)
                 click_point = (match.center[0] + offset[0], match.center[1] + offset[1])
@@ -1853,7 +1813,8 @@ class Epic7Navigator:
                 f"模式=导航 页面={page_label(source)} 目标={target_label} "
                 f"动作={action} 尝试={attempt}/4"
             )
-            self.runtime.click(click_point, action)
+            with operation_basis(self.runtime, source_screen):
+                self.runtime.click(click_point, action)
             # 「点一次、验收一次」：记住点击时刻，循环里回头比一次页面身份。
             verify_started = self.now()
             stable = StableObservation(required=2)
@@ -1875,7 +1836,8 @@ class Epic7Navigator:
                     notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
-                            self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
+                            with operation_basis(self.runtime, screen):
+                                self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
                             commission_close_at = self.now()
                         elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")
@@ -1998,9 +1960,10 @@ class Epic7Navigator:
                         f"尝试={hero_detail_tab_clicks}/"
                         f"{self._HERO_DETAIL_TAB_MAX_ATTEMPTS}"
                     )
-                    self.runtime.click(
-                        self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
-                    )
+                    with operation_basis(self.runtime, screen):
+                        self.runtime.click(
+                            self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
+                        )
                     hero_detail_last_click_at = self.now()
                     hero_detail_wait_logged = False
                     stable.reset()
@@ -2165,13 +2128,7 @@ class Epic7Navigator:
 
         ## 为什么不是「把搜索框放大一点」
 
-        用户 2026-10-18 的原话把这个方案判死了：「这个活动我点进去，它可能在任何
-        位置都有可能……可能还要上滑下滑，对不对？」——**位置没有上界**，
-        而区域是固定的。三次漂移史就是三次放大补丁：
-
-            10-06  y=425（正常）
-            10-07  y=460 → 686（被上方活动挤下去）
-            10-18  y=258（列表往上滚，顶到上面去）
+        活动入口位置随列表内容及滚动状态变化，固定搜索区域无法覆盖全部列表。
 
         ## 扫描的形状
 
@@ -2268,12 +2225,13 @@ class Epic7Navigator:
                 f"锚点={anchor} 原因=入口不在画面里 动作=活动页左列上下扫 "
                 f"方向={direction} 第={index}/{len(plan)}次"
             )
-            self.runtime.swipe(
-                (ACTIVITY_SCROLL_X, start_y),
-                (ACTIVITY_SCROLL_X, end_y),
-                ACTIVITY_SCROLL_MS,
-                f"活动页左列{direction}",
-            )
+            with operation_basis(self.runtime, screen):
+                self.runtime.swipe(
+                    (ACTIVITY_SCROLL_X, start_y),
+                    (ACTIVITY_SCROLL_X, end_y),
+                    ACTIVITY_SCROLL_MS,
+                    f"活动页左列{direction}",
+                )
             self._scan_swipes_done = index
             screen = self.runtime.capture()
             match, reached = _probe(screen)
@@ -2281,18 +2239,14 @@ class Epic7Navigator:
                 return screen, match, False
             if reached:
                 return screen, None, True
-        # 两个方向都扫完了还是没有。⚠️ 先把当时的画面存下来：这种情况八成是
-        # **这一页真的没有那个入口**（活动改版 / 入口搬家），事后只有诊断图
-        # 能告诉我们「当时到底是什么样子」，日志里那句「扫了 9 屏」帮不上这个忙。
+        # 有界双向扫描未找到目标时保留诊断画面。
         if self.runtime.diagnostic_dir is not None:
             self.runtime.save_diagnostic("activity_entry_missing")
-        # 把「认不出」和「这一页根本没有」分开说 —— 两者的处置完全不同：
-        # 前者要补模板，后者是账号/版本没这个入口（社区签到该按路线跳过）。
+        # 单独记录网页活动分组锚点未命中；不据此推断账号权限或版本差异。
         if fallback is not None and self._locate(screen, fallback[0]) is None:
             self.runtime.log(
                 f"模式=导航 页面={page_label(source)} 动作={action} "
-                f"锚点={anchor} 结论=整页没有「网页活动入口」分组"
-                "（这一版活动页没有该入口，或这个账号未开放网页活动）"
+                f"锚点={anchor} 结论=扫描未找到目标，末帧网页活动分组锚点未命中"
             )
         return screen, None, False
 

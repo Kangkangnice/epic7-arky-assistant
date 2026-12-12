@@ -8,13 +8,16 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import math
+import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
 
-from auto_game_unified.core.evidence_diagnostics import write_evidence_diagnostic
+from auto_game_unified.core.evidence_diagnostics import evidence_entries, write_evidence_diagnostic
+from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
+from auto_game_unified.core.recognition_trace import recognition_scope
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
 from auto_game_unified.games.epic7.evidence.common import (
@@ -30,6 +33,7 @@ class ProfileInspection:
     pages: dict[str, EvidenceState]
     candidate_details: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     strict_pages: dict[str, EvidenceState] = field(default_factory=dict)
+    atom_truths: dict[str, EvidenceTruth] = field(default_factory=dict)
 
 
 def inspect_profile(
@@ -61,7 +65,7 @@ def inspect_profile(
                 continue
             template = load_template(str(path))
             if strict_atom:
-                reading = read_profile_atom(screen, atom, template)
+                reading = read_profile_atom(screen, atom, template, template_path=relative)
                 strict_readings.append(reading)
                 match = reading.attempt.match
                 details.append({
@@ -124,7 +128,7 @@ def inspect_profile(
             strict_pages[key] = EvidenceState.UNSAFE
         elif state is EvidenceState.SAFE and pages.get(key) is not EvidenceState.SAFE:
             strict_pages[key] = EvidenceState.UNKNOWN
-    return ProfileInspection(observations, pages, candidate_details, strict_pages)
+    return ProfileInspection(observations, pages, candidate_details, strict_pages, truths)
 
 
 
@@ -160,9 +164,13 @@ def save_runtime_evidence_diagnostic(
             resolved_legacy = legacy_path.resolve()
         else:
             resolved_legacy = diagnostic_root / legacy_path
-        if not resolved_legacy.is_file():
+        history = getattr(runtime, "failure_history", None)
+        buffered = bool(os.environ.get(FAILURE_WINDOW_ENV)) and isinstance(history, FailureHistory)
+        if not buffered and not resolved_legacy.is_file():
             return None
-        inspection = inspect_profile(screen, profile, profile.template_root)
+        # 诊断复测与业务执行的识别记录分开，避免覆盖实际决策帧的测量记录。
+        with recognition_scope():
+            inspection = inspect_profile(screen, profile, profile.template_root)
         # 显式标注：三个键的值类型不同（str / dict[str, Any] / dict[str, str]），不标的话
         # mypy 会推成 dict[str, object]，与 write_evidence_diagnostic 的参数类型对不上。
         evidence: dict[str, Mapping[str, Any]] = {
@@ -171,7 +179,14 @@ def save_runtime_evidence_diagnostic(
                 "template_root": str(profile.template_root),
             },
             "atoms": {
-                key: asdict(observation)
+                key: {
+                    **asdict(observation),
+                    "truth": inspection.atom_truths.get(key, EvidenceTruth.UNKNOWN).value,
+                    "observed": (
+                        None if inspection.atom_truths.get(key, EvidenceTruth.UNKNOWN) is EvidenceTruth.UNKNOWN
+                        else inspection.atom_truths[key] is EvidenceTruth.PRESENT
+                    ),
+                }
                 for key, observation in inspection.atoms.items()
             },
             "candidate_details": inspection.candidate_details,
@@ -187,18 +202,18 @@ def save_runtime_evidence_diagnostic(
         tracker = getattr(runtime, "vision_tracker", None)
         if tracker is not None:
             evidence["vision_session"] = tracker.snapshot()
-        output = write_evidence_diagnostic(
-            resolved_legacy.with_suffix(""),
-            screen,
-            mode=mode,
-            action=action,
-            source=source,
-            targets=targets,
-            attempt=attempt,
-            evidence=evidence,
-            conclusion=conclusion,
-        )
-        runtime.log(f"已保存视觉证据包 {output}")
+        arguments = dict(mode=mode, action=action, source=source, targets=targets,
+                         attempt=attempt, evidence=evidence, conclusion=conclusion)
+        if buffered and isinstance(history, FailureHistory):
+            history.retain_evidence(resolved_legacy, evidence_entries(
+                screen, mode=mode, action=action, source=source, targets=targets,
+                attempt=attempt, evidence=evidence, conclusion=conclusion,
+            ))
+            output = resolved_legacy.with_suffix("") / "evidence.json"
+            runtime.log(f"已缓存视觉证据 {resolved_legacy.stem}")
+        else:
+            output = write_evidence_diagnostic(resolved_legacy.with_suffix(""), screen, **arguments)
+            runtime.log(f"已保存视觉证据包 {output}")
         return output
     except Exception as error:  # diagnostics must not mask the business failure
         try:

@@ -144,11 +144,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/evidence/pet_adoption.py": ("pet_adoption", "safety_fail_closed"),
     "games/epic7/evidence/common.py": VISUAL_EVIDENCE_TESTS,
     "core/visual_evidence.py": VISUAL_EVIDENCE_TESTS,
-    # 文字佐证的共享层：``confirm_text_template`` / ``find_exact_text`` /
-    # ``read_text_backed_atom`` 被远征、竞技场、骑士团、圣域、宠物等多条路线消费，
-    # 2026-12-08 起还承载逐行身份判据 ``scan_repeated_by_literal``。
-    # ⚠️ 名字里没有路线关键词，不登记的话改它只会跑 unicode 路径护栏 + 一条警告，
-    # 定向门禁静默失效（实测 ``--plan`` 只挑出 ``test_unicode_path_guard.py``）。
+    # 共享文字匹配与逐行身份判据由多个路线消费，须登记对应的定向回归。
     "games/epic7/shared_text.py": (
         "repeated_row_identity", "vision_ocr", "vision_text_mapping",
         "arena_evidence", "pc_text_transitions", "expedition",

@@ -17,12 +17,16 @@ from auto_game_unified.core.countdown import (
     save_ended,
 )
 from auto_game_unified.core.data_paths import data_root
-from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
+from auto_game_unified.core.failure_history import DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory
+from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.run_events import (
+    RESULT_PREFIX, STARTED, SUMMARY_PREFIX, progress_line,
+)
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -101,9 +105,7 @@ ROOT = Path(__file__).resolve().parent
 # 打包安装后变成 %LOCALAPPDATA%\ArkyAssistant（安装目录只读，写不进去）。
 # 规则见 core/data_paths.py。
 DATA_ROOT = data_root()
-# 中文名从 ``modes.MODE_SPECS`` 派生（那边是唯一来源），本模块不再自己写一份。
-# 以前这里是第二张表，与 ``navigation.MODE_LABELS`` 各自维护 ⇒ 实测漂移过
-# （survivor 一处有、一处没有）。
+# 路线中文名统一从 ``modes.MODE_SPECS`` 派生。
 
 
 @dataclass(frozen=True)
@@ -158,7 +160,7 @@ def _notify_live(
     label = MODE_LABELS[mode]
     titles = {
         "completed": f"第七史诗：{label}已完成",
-        "resource": f"第七史诗：{label}资源不足",
+        "resource": f"第七史诗：{label}未完成",
         "failed": f"第七史诗：{label}运行失败",
         "awaiting_confirmation": f"第七史诗：{label}结果待确认",
     }
@@ -281,7 +283,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            "识别画布=1982x1132 模板来源=templates（共享素材，PC 覆盖图已关闭）"
+            "识别画布=1982x1132 模板来源=templates"
         )
     return runtime
 
@@ -715,6 +717,8 @@ def run_mode(
             try:
                 _enter_mode(spec, machine, navigator, runtime, home_return)
             except ManualStop:
+                if os.environ.get(FAILURE_WINDOW_ENV):
+                    runtime.record_snapshot("stopped")
                 raise
             except BaseException as error:
                 # 入场异常位于业务循环之外，先记真实原因与诊断，再传播原异常。
@@ -748,7 +752,9 @@ def run_mode(
     try:
         completed = runner.run(max_cycles=max_cycles)
     except ManualStop:
-        # 用户按 P 喊停 ⇒ 一个字都不动游戏（这是全线统一口径，见 runner_base._close_out）。
+        # 用户停止后不再执行游戏输入；留证不触发抓帧。
+        if os.environ.get(FAILURE_WINDOW_ENV):
+            runtime.record_snapshot("stopped")
         raise
     except PurchaseReceiptUnclear as error:
         runtime.record_failure(error)
@@ -769,6 +775,11 @@ def run_mode(
                 home_return, runtime, mode=spec.name, cause=error
             )
         raise
+    if os.environ.get(FAILURE_WINDOW_ENV):
+        runtime.record_snapshot(
+            "stopped" if stopped_during_closeout else
+            "resource_end" if getattr(runner, "resource_exhausted", False) else "completed"
+        )
     # 竞技场给胜负；每天会跑的那几条给「这条干成了什么」。没有这两个方法就留 None。
     summary = getattr(runner, "outcome_summary", None)
     note = getattr(runner, "route_note", None)
@@ -1187,7 +1198,8 @@ def _run_daily_scoped(
         if outcome.status == "failed" and os.environ.get(FAILURE_WINDOW_ENV):
             try:
                 FailureHistory().save(
-                    DATA_ROOT / "runtime_diagnostics" / f"epic7_{outcome.mode}", outcome.detail
+                    DATA_ROOT / "runtime_diagnostics" / f"epic7_{outcome.mode}", outcome.detail,
+                    stack=outcome.failure_stack,
                 )
             except OSError as error:
                 print(f"故障信息留存失败：{error}", flush=True)
@@ -1226,6 +1238,7 @@ def _run_daily_scoped(
             else None
         ),
         on_outcome=report_outcome if args.stop_file else None,
+        on_start=(lambda mode: print(progress_line(mode, STARTED), flush=True)) if args.stop_file else None,
     )
     elapsed = _elapsed_seconds(started_at)
     if report.elapsed_seconds <= 0:
@@ -1241,10 +1254,10 @@ def _run_daily_scoped(
 
 def _print_run_report(report: DailyReport) -> None:
     # 进度条与会话存档依赖「每日任务汇总：」前缀。
-    print(f"每日任务汇总：{report.summary_line()}", flush=True)
+    print(f"{SUMMARY_PREFIX}{report.summary_line()}", flush=True)
     # 逐条明细另走一组行：界面结果卡只读这些行，不去解析任何路线日志。
     for line in report.result_lines():
-        print(f"每日任务结果：{line}", flush=True)
+        print(f"{RESULT_PREFIX}{line}", flush=True)
 
 
 def _apply_fixed_cycles(args: argparse.Namespace) -> None:
@@ -1253,9 +1266,7 @@ def _apply_fixed_cycles(args: argparse.Namespace) -> None:
     例：世界首领战每天上限就是 2 次、英雄合成跑完一遍列表就结束 —— 这些路线
     命令行**不必**再传 ``--max-cycles``。
 
-    ⚠️ 次数只在 ``modes.MODE_SPECS`` 里定义一次。以前这里是三条写死的 ``if``
-    （各带一个魔数），与交互菜单 / ``desktop/catalog.py`` 三处手工对齐；
-    注释虽写着「都被测试钉住」，实际只钉住了 catalog 一处，另两处改漏了没人知道。
+    次数统一由 ``modes.MODE_SPECS`` 定义。
 
     ⚠️ 用 ``.get()`` 而不是 ``get_mode()``：``--mode`` 写了不存在的名字时，要让它
     照旧在后面 ``get_mode()`` 那里报错，不能在这里提前抛 —— 否则会抢在
@@ -1295,9 +1306,7 @@ def _pc_live_precondition(window_backend: str) -> str | None:
 def _validate_live_args(args: argparse.Namespace) -> None:
     """实跑的**纯参数**校验：只读命令行，不枚举窗口。
 
-    审查 B 复验反例：``--max-cycles 0`` 与实跑传 ``--start-state`` 都是命令本身
-    不合法。以前先做 PC 预检，用户看到的是「PC 未就绪」；照着提示修好环境，
-    命令仍然不合法。这里把参数校验提到预检之前 —— 参数错了先报参数错。
+    ``--max-cycles 0`` 与实跑传 ``--start-state`` 均不合法；参数校验先于环境预检。
 
     ``--daily`` 的次数写在 ``--daily-tasks`` 里，由 ``_parse_daily_cycles`` 在
     编排入口解析；这里不重复判。
@@ -1324,9 +1333,6 @@ def _validate_live_args(args: argparse.Namespace) -> None:
 
 def _guard_live_entry(args: argparse.Namespace) -> None:
     """实跑分发边界：参数校验 + PC 窗口/权限预检（单路线与每日任务共用）。
-
-    审查 B：daily 分支原来在这里提前返回，跳过了单路线才有的 PC 检查 ——
-    窗口/权限不通过时仍会进编排、建 runtime，然后把输入静默丢掉。
 
     四条边界：
     - 只在 ``--live`` 时生效，干跑不枚举窗口；
@@ -1363,8 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
             args.offline_probe,
             Path(args.stop_file) if args.stop_file else None,
         )
-    # 实跑准入在分发前统一判一次：确认口令 → PC 预检。两条入口共用，
-    # 避免 daily 提前 return 又把检查漏掉（审查 B）。
+    # 单路线和每日任务在分发前统一校验实跑参数及 PC 环境。
     if not args.daily:
         _apply_fixed_cycles(args)
     _guard_live_entry(args)
@@ -1372,8 +1377,7 @@ def main(argv: list[str] | None = None) -> int:
         # `--mode` 此时无意义（它有默认值 "arena"，无法可靠区分「用户显式传了」），
         # 所以不报错、直接忽略 —— 界面与命令行都不会同时传这两个。
         return _run_daily(args)
-    # 实跑的次数下限与 --start-state 已由 _guard_live_entry 的纯参数校验判过；
-    # 这里不再重复，避免同一规则两处实现（审查 B 的顺序要求也靠这一点）。
+    # 实跑次数下限与 --start-state 由 _guard_live_entry 校验。
     spec = get_mode(args.mode)
     try:
         start_state = spec.resolve_state(args.start_state)
@@ -1400,6 +1404,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_run_report(DailyReport(outcomes=[outcome], elapsed_seconds=elapsed))
 
+    if args.stop_file:
+        print(progress_line(args.mode, STARTED), flush=True)
     try:
         result = run_mode(
             spec=spec,
@@ -1465,7 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     record = f" 战绩=({result.outcome_summary})" if result.outcome_summary else ""
     print(
-        f"完成 模式={args.mode} 轮次={result.completed_cycles}{record}",
+        f"运行结束 模式={args.mode} 轮次={result.completed_cycles}{record}",
         flush=True,
     )
     if result.closeout_warning:
@@ -1476,6 +1482,68 @@ def main(argv: list[str] | None = None) -> int:
     return 2 if result.resource_exhausted else 0
 
 
+def cli_entry(argv: list[str] | None = None) -> int:
+    """Direct command-line runs use the same bounded incident session as the GUI."""
+    if os.environ.get(FAILURE_WINDOW_ENV):
+        return main(argv)
+    args = parse_args(argv)
+    if args.offline_probe is not None:
+        return main(argv)
+    # Keep the CLI's original validation and exit semantics. Diagnostic errors
+    # must never replace a task failure or prevent it from starting.
+    try:
+        from auto_game_unified.desktop.legacy_diagnostics import migrate_legacy_diagnostics
+
+        removed, omitted = migrate_legacy_diagnostics(DATA_ROOT, MODE_SPECS)
+        if removed:
+            print(f"旧诊断归档 清理文件={removed} 保留策略省略={omitted}", flush=True)
+    except OSError as error:
+        print(f"旧诊断归档失败：{error}", flush=True)
+    try:
+        temporary = create_session(DATA_ROOT)
+    except OSError as error:
+        print(f"诊断会话创建失败，诊断归档不可用：{error}", flush=True)
+        # Never fall back to independent PNG writes when ZIP storage is unavailable.
+        os.environ[FAILURE_WINDOW_ENV] = DISABLED_SESSION
+        try:
+            return main(argv)
+        finally:
+            os.environ.pop(FAILURE_WINDOW_ENV, None)
+    with temporary as directory:
+        first = Path(directory) / "first_failure.zip"
+        os.environ[FAILURE_WINDOW_ENV] = str(first)
+        exit_code = 1
+        try:
+            exit_code = main(argv)
+            return exit_code
+        except KeyboardInterrupt:
+            exit_code = 130
+            raise
+        finally:
+            os.environ.pop(FAILURE_WINDOW_ENV, None)
+            latest = first.with_name("latest_run.zip")
+            checkpoint = first.with_name("current_checkpoint.zip")
+            incident = next((path for path in (first, latest, checkpoint) if path.is_file()), None)
+            if incident is not None:
+                try:
+                    from auto_game_unified.desktop.report import export_failure_report
+
+                    modes = _parse_daily_selection(args.daily_tasks) if args.daily else [args.mode]
+                    cycles = (_parse_daily_cycles(args.daily_tasks) if args.daily else
+                              {args.mode: args.max_cycles} if args.max_cycles is not None else {})
+                    path = export_failure_report(
+                        root=DATA_ROOT, modes=modes, cycles=cycles, backend=args.window_backend,
+                        pc_input_mode=args.pc_input_mode or os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND),
+                        exit_code=exit_code, last_output="",
+                        incident_path=incident, latest_snapshot=(
+                            incident != first and exit_code in {0, 2, 130}
+                        ),
+                    )
+                    print(f"诊断包={path}", flush=True)
+                except Exception as error:
+                    print(f"诊断包生成失败：{error}", flush=True)
+
+
 if __name__ == "__main__":
     # CLI 控制台不支持的字符采用替换输出，避免日志编码异常中断业务。
     # 仅 CLI 入口配置，不在 import 时改变调用方 stdout/stderr。
@@ -1484,4 +1552,4 @@ if __name__ == "__main__":
             stream.reconfigure(errors="replace")
         except Exception:
             pass
-    raise SystemExit(main())
+    raise SystemExit(cli_entry())

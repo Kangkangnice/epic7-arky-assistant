@@ -143,7 +143,7 @@ class BattleSupervisor:
             f"模式={self.label} 阶段=战斗 状态=安全停止 "
             f"原因={message} 诊断={path}"
         )
-        raise RuntimeError(f"{message}；已保存诊断 {path}")
+        raise RuntimeError(f"{message}；诊断={path}")
 
     def run(self, observe: BattleObserver, *, cycle: int) -> BattleOutcome:
         self.gate.lock(mode=self.config.mode, cycle=cycle)
@@ -273,7 +273,7 @@ class BattleSupervisor:
                         self.config.unrecognized_motion_grace_seconds > 0
                         and meaningful_change(previous, screen)
                     ):
-                        # 认不出，但画面在动 ⇒ 演出播放中，不是卡死。
+                        # 未识别界面且检测到画面变化时，使用独立等待预算。
                         # 记录起始时刻，用独立的「画面一直在动却一直认不出」上限收场。
                         invalid_since = None
                         motion_unrecognized_since = (
@@ -417,9 +417,9 @@ class BattleSupervisor:
                             auto_interference_logged = True
                             self.runtime.log(
                                 f"模式={self.label} 轮次={cycle} 阶段=战斗 "
-                                f"状态=自动战斗反复被关闭 "
-                                f"累计={auto_recoveries}次 "
-                                "判定=游戏侧行为 处理=不再反复拨自动开关，继续监督本场战斗 "
+                                f"状态=识别到自动战斗关闭 "
+                                f"此前开启确认次数={auto_recoveries} "
+                                "处理=停止操作自动开关，继续监督本场战斗 "
                                 f"证据={observation.auto_evidence or '未标注'}"
                             )
                         since_auto_click = (
@@ -500,7 +500,6 @@ class BattleSupervisor:
                                 self.runtime.log(
                                     f"模式={self.label} 轮次={cycle} 阶段=战斗 "
                                     "状态=自动开关连点4次未确认 处理=停手继续监督 "
-                                    "判定=入场演出或画面卡顿，等战斗自己推进 "
                                     f"证据={observation.auto_evidence or '未标注'}"
                                 )
                 elif (
@@ -509,7 +508,7 @@ class BattleSupervisor:
                 ):
                     if auto_clicked_at is not None:
                         # 上一次是我们拨开的，现在确认自动已开启 ⇒ 这次「补开」有效。
-                        # 一场战斗里补开太多次，说明自动是被外面反复关掉的，不再插手。
+                        # 本场开启确认次数达到上限后停止操作自动开关。
                         auto_recoveries += 1
                         if auto_recoveries >= self.config.auto_recovery_limit:
                             auto_interference_stopped = True

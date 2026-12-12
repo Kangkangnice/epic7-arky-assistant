@@ -20,11 +20,11 @@ class OptionDeclarationTests(unittest.TestCase):
     def test_defaults_keep_previous_behaviour(self):
         self.assertEqual(
             {
-                # 2026-11-16 用户要求：周结算奖励可选，默认仍是钻石。
+                # 周结算奖励可选，默认选钻石。
                 "weekly_reward": "diamond",
-                # 2026-11-21：对手来源默认「玩家对战」，等于改动前的口径。
+                # 默认从玩家对战选取对手。
                 "opponent_source": "player",
-                # 2026-12-08：快速战斗默认不使用 = 保持改动前的「先切回普通战斗」。
+                # 快速战斗默认不使用。
                 "quick_battle": "no",
                 "opponent_preference": "none",
                 # 两份名单默认为空 = 不筛选（改动前的行为）；冲突处置默认黑名单优先。
@@ -179,8 +179,7 @@ class OptionRoutingTests(unittest.TestCase):
             self.assertFalse(options["stamina_enabled"])
             self.assertIsNone(options["stamina_limit"])
 
-        # 2026-11-22 用户拍板删掉「无后续关卡时重复同一关」：界面不再提供，
-        # Runner 也不再收 ``repeat_after_last`` 这个构造参数。
+        # 主线 UI 和执行层都不接受重复末关的配置。
         self.assertNotIn(
             "repeat_after_last", {option.key for option in options_for("story")}
         )

@@ -313,7 +313,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
             self.state = PenguinPage.UNKNOWN
             self._confirmed_page = ""
             raise UnrecognizedScreen(
-                f"{ROUTE_LABEL}画面未识别；未登记页面已安全停止并留证，不猜测坐标"
+                f"{ROUTE_LABEL}画面未通过页面识别"
             )
         self.state = page
         self._confirmed_page = page.value

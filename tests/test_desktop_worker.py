@@ -1,5 +1,4 @@
 import json
-import os
 import sys
 import threading
 from pathlib import Path
@@ -111,6 +110,8 @@ def test_worker_builds_the_live_cli_and_streams_logs(tmp_path):
         "第二行",
     ]
     assert events[-1] == WorkerEvent("finished", "运行完成", exit_code=0)
+    assert events[-1].finished_output == ("第一行", "第二行")
+    assert events[-1].finished_report is None
 
 
 
@@ -343,45 +344,43 @@ def test_worker_persists_process_exit_evidence(tmp_path):
 
 def test_worker_reports_and_persists_abnormal_exit_code(tmp_path):
     log_path = tmp_path / "desktop_worker.log"
-    current = (
-        tmp_path
-        / "auto_game_unified"
-        / "runtime_diagnostics"
-        / "epic7_arena"
-        / "current.png"
-    )
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"latest arena frame")
-    worker = WorkerController(
-        repo_parent=tmp_path,
-        popen=lambda *args, **kwargs: FakeProcess(exit_code=23, pid=1357),
-        log_path=log_path,
-    )
 
+    def spawn(*args, **kwargs):
+        checkpoint = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("current_checkpoint.zip")
+        with ZipFile(checkpoint, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "arena", "error": "", "snapshot_kind": "checkpoint",
+                "evidence_dir": "", "captured_at": "2026-12-11T10:00:00",
+            }))
+            archive.writestr("frames/checkpoint.png", b"latest arena frame")
+        return FakeProcess(exit_code=23, pid=1357)
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn, log_path=log_path)
     worker.start(RunRequest(("arena",), {"arena": 1}, "pc"))
     worker.join_reader()
 
-    assert worker.drain_events()[-1] == WorkerEvent(
+    events = worker.drain_events()
+    assert events[-1] == WorkerEvent(
         "finished", "工作进程异常结束（退出码 23）", exit_code=23
     )
     evidence = log_path.read_text(encoding="utf-8")
     assert "事件=子进程输出 PID=1357 内容=第一行" in evidence
-    assert "事件=子进程输出 PID=1357 内容=第二行" in evidence
     assert (
         "事件=结束 PID=1357 退出码=23 停止请求=否 强行结束=否 最后输出=第二行"
         in evidence
     )
-    snapshots = list(
-        (
-            tmp_path
-            / "auto_game_unified"
-            / "runtime_diagnostics"
-            / "desktop_worker"
-        ).glob("*_arena_exit_23.png")
-    )
-    assert len(snapshots) == 1
-    assert snapshots[0].read_bytes() == b"latest arena frame"
-    assert f"现场={snapshots[0]}" in evidence
+    report = next(event for event in events if event.kind == "report")
+    with ZipFile(report.message) as archive:
+        metadata_name = next(name for name in archive.namelist() if name.endswith("/report.json"))
+        metadata = json.loads(archive.read(metadata_name))
+        assert metadata["snapshot_kind"] == "checkpoint"
+        assert metadata["failed_route"] == ""
+        assert metadata["observed_route"] == "arena"
+        assert metadata["frames_compressed"] is False
+        assert metadata["exit_code"] == 23
+        frame = next(name for name in archive.namelist() if name.endswith("/frames/checkpoint.png"))
+        assert archive.read(frame) == b"latest arena frame"
+    assert not list((worker.data_root / "runtime_diagnostics").rglob("*.png"))
 
 
 def test_worker_rotates_evidence_log_and_discards_oldest_backup(tmp_path):
@@ -504,78 +503,31 @@ def test_worker_evidence_labels_the_run(tmp_path):
     assert "事件=启动 模式=每日任务(arena,world_boss) 后端=pc PID=777" in evidence
 
 
-def test_worker_keeps_only_latest_failure_snapshots(tmp_path):
-    current = (
-        tmp_path
-        / "auto_game_unified"
-        / "runtime_diagnostics"
-        / "epic7_arena"
-        / "current.png"
-    )
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"latest arena frame")
-    worker = WorkerController(
-        repo_parent=tmp_path,
-        snapshot_limit=2,
-    )
-
-    for exit_code in (21, 22, 23):
-        worker._snapshot_current_frame(exit_code)
-
-    snapshots = sorted(
-        (
-            tmp_path
-            / "auto_game_unified"
-            / "runtime_diagnostics"
-            / "desktop_worker"
-        ).glob("*.png")
-    )
-    assert len(snapshots) == 2
-    assert snapshots[0].name.endswith("_arena_exit_22.png")
-    assert snapshots[1].name.endswith("_arena_exit_23.png")
-
-
-def test_failure_snapshot_comes_from_the_route_that_wrote_last(tmp_path):
-    """多路线连跑时，出问题的那条一定是刚写过 ``current.png`` 的那条 ⇒ 取最新。
-
-    以前是拿「本次运行的主路线」去硬拼目录，勾了多条时会把**别的路线的旧帧**
-    当成现场存下来 —— 那比没有现场更坏（会把人引到错的方向）。
-    """
-    diagnostics = tmp_path / "auto_game_unified" / "runtime_diagnostics"
-    arena = diagnostics / "epic7_arena" / "current.png"
-    story = diagnostics / "epic7_story" / "current.png"
-    arena.parent.mkdir(parents=True)
-    story.parent.mkdir(parents=True)
-    arena.write_bytes(b"old arena frame")
-    story.write_bytes(b"new story frame")
-    os.utime(arena, (1_600_000_000, 1_600_000_000))
-    worker = WorkerController(repo_parent=tmp_path)
-
-    snapshot = worker._snapshot_current_frame(23)
-
-    assert snapshot is not None
-    assert snapshot.read_bytes() == b"new story frame"
-    assert snapshot.name.endswith("_story_exit_23.png")
+def test_worker_does_not_reuse_legacy_png_as_current_failure(tmp_path):
+    root = tmp_path / "auto_game_unified"
+    legacy = root / "runtime_diagnostics" / "epic7_story" / "current.png"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"old run, unrelated")
+    worker = WorkerController(repo_parent=tmp_path,
+                              popen=lambda *a, **kw: FakeProcess(exit_code=23))
+    worker.start(RunRequest(("story",), {"story": 1}, "pc"))
+    worker.join_reader()
+    assert worker.latest_report is not None
+    with ZipFile(worker.latest_report) as archive:
+        assert not any(name.endswith(".png") for name in archive.namelist())
+    assert not (root / "runtime_diagnostics" / "desktop_worker").exists()
 
 
 def test_data_root_keeps_artifacts_out_of_the_install_dir(tmp_path):
-    """装进只读目录时，工作进程的日志与失败快照必须落到用户目录。
-
-    这是「安装目录视为只读」的唯一可验证形态：跑完之后安装目录里**一个字节都不该多**。
-    """
     install = tmp_path / "Program Files" / "ArkyAssistant"
     data = tmp_path / "LocalAppData" / "ArkyAssistant"
-    worker = WorkerController(repo_parent=install, data_root=data)
-
+    worker = WorkerController(repo_parent=install, data_root=data,
+                              popen=lambda *a, **kw: FakeProcess(exit_code=1))
+    worker.start(RunRequest(("story",), {"story": 1}, "pc"))
+    worker.join_reader()
     assert worker.log_path == data / "runtime_logs" / "desktop_worker.log"
-
-    current = data / "runtime_diagnostics" / "epic7_story" / "current.png"
-    current.parent.mkdir(parents=True)
-    current.write_bytes(b"frame")
-    snapshot = worker._snapshot_current_frame(1)
-
-    assert snapshot is not None
-    assert snapshot.parent == data / "runtime_diagnostics" / "desktop_worker"
+    assert worker.latest_report is not None
+    assert worker.latest_report.parent == data / "reports"
     assert not install.exists()
 
 
@@ -736,3 +688,76 @@ def test_worker_passes_connection_only_to_emulator(tmp_path, monkeypatch):
     worker.start(RunRequest(("story",), {"story": 1}, backend="pc", adb_connection=config))
     worker.join_reader()
     assert CONNECTION_ENV not in calls[1]["env"]
+
+
+def test_evidence_write_failure_does_not_hide_finished_event(tmp_path):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    worker = WorkerController(repo_parent=tmp_path, log_path=blocked / "run.log")
+    worker._process = FakeProcess(exit_code=1)
+    worker._read_output()
+    events = worker.drain_events()
+    assert sum("桌面日志写入失败" in event.message for event in events) == 1
+    assert any(event.kind == "finished" and event.exit_code == 1 for event in events)
+    blocked.unlink()
+    worker._write_evidence("恢复后的记录")
+    assert (blocked / "run.log").is_file()
+    assert any("桌面日志写入恢复" in event.message for event in worker.drain_events())
+
+
+@pytest.mark.parametrize("exit_code,kind", [(0, "completed"), (130, "stopped")])
+def test_worker_publishes_latest_snapshot_without_failure_event(tmp_path, exit_code, kind):
+    def spawn(command, **kwargs):
+        incident = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("latest_run.zip")
+        with ZipFile(incident, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "", "evidence_dir": "", "snapshot_kind": kind,
+            }))
+        return FakeProcess(exit_code=exit_code)
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn)
+    for _ in range(2):
+        worker.start(RunRequest(("story",), {"story": 1}))
+        worker.join_reader()
+        assert worker.latest_report is not None
+        with ZipFile(worker.latest_report) as archive:
+            name = next(name for name in archive.namelist() if name.endswith("/report.json"))
+            report = json.loads(archive.read(name))
+        assert report["report_kind"] == "latest_run"
+        assert report["snapshot_kind"] == kind
+        assert report["observed_route"] == "story"
+        assert report["failed_route"] == ""
+        assert report["exit_code"] == exit_code
+        assert not any(event.kind == "report" for event in worker.drain_events())
+        assert len(list((worker.data_root / "reports").glob("E7-latest-*.zip"))) == 1
+
+
+def test_force_stop_keeps_checkpoint_without_reporting_failure(tmp_path):
+    release = threading.Event()
+    process = StuckProcess(release=release)
+
+    def spawn(*args, **kwargs):
+        checkpoint = Path(kwargs["env"]["EPIC7_FAILURE_WINDOW"]).with_name("current_checkpoint.zip")
+        with ZipFile(checkpoint, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "", "snapshot_kind": "checkpoint", "evidence_dir": "",
+            }))
+            archive.writestr("frames/checkpoint.png", b"checkpoint")
+        return process
+
+    worker = WorkerController(repo_parent=tmp_path, popen=spawn)
+    worker.start(RunRequest(("story",), {"story": 1}))
+    worker.request_stop()
+    assert worker.force_stop()
+    release.set()
+    worker.join_reader()
+    assert worker.latest_report is not None
+    with ZipFile(worker.latest_report) as archive:
+        metadata = json.loads(archive.read(next(
+            name for name in archive.namelist() if name.endswith("/report.json")
+        )))
+        assert metadata["report_kind"] == "latest_run"
+        assert metadata["snapshot_kind"] == "forced_stop"
+        assert metadata["source_snapshot_kind"] == "checkpoint"
+        assert metadata["failed_route"] == ""
+    assert not any(event.kind == "report" for event in worker.drain_events())

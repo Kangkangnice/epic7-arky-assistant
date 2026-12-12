@@ -34,8 +34,7 @@ class InputModeSwitchTests(unittest.TestCase):
         self.game = Epic7PcWindow()
 
     def test_default_is_background(self):
-        # 2026-11-09 用户拍板：后台点击已多次实跑正常，默认就是后台。
-        # 拖拽 / ESC 不受影响，它们各自强制前台（见 swipe / back 的说明）。
+        # 此断言验证默认点击通道；拖动和 ESC 由各自的执行方法处理。
         self.assertEqual(self.game.input_mode, PC_INPUT_BACKGROUND)
 
     def test_unknown_mode_is_rejected_instead_of_silently_falling_back(self):

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.runtime import ManualStop, Runtime
-from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
     SourceRetryGate,
@@ -425,7 +425,7 @@ class ShopRefreshRunner:
         self.poll_seconds = poll_seconds
         self.transaction_timeout = transaction_timeout
         self.open_retry_seconds = open_retry_seconds
-        # 友情点数：买不买、最多买几个；默认与改动前一致（买、最多 10 个）。
+        # 友情点数可设置是否购买和购买上限；默认购买，最多 10 个。
         self.friendship_enabled = friendship_enabled
         self.friendship_limit = friendship_limit
         self.now = runtime.now
@@ -578,12 +578,14 @@ class ShopRefreshRunner:
         target_page: ShopPage,
         source_page: ShopPage,
         source_point: Callable[[ShopObservation], tuple[int, int] | None],
+        source_screen: np.ndarray | None = None,
     ) -> tuple[np.ndarray, ShopObservation]:
         retry = SourceRetryGate(retry_seconds=self.open_retry_seconds, now=self.now)
         self.runtime.log(
             f"模式=刷书签 执行动作={action} 尝试=1/{retry.max_attempts}"
         )
-        self.runtime.click(point, action)
+        with operation_basis(self.runtime, source_screen):
+            self.runtime.click(point, action)
         deadline = self.now() + self.transaction_timeout
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
@@ -600,7 +602,7 @@ class ShopRefreshRunner:
                 retry_recovered(self.runtime, f"商店重试 {action}")
                 return screen, observation
             if self._retry_input(
-                retry, observation, action=action, source_page=source_page,
+                retry, observation, action=action, screen=screen, source_page=source_page,
                 point=source_point(observation) if observation.page is source_page else None,
             ):
                 stable.reset()
@@ -619,12 +621,11 @@ class ShopRefreshRunner:
         action: str,
         source_page: ShopPage,
         point: tuple[int, int] | None,
+        screen: np.ndarray | None = None,
     ) -> bool:
         """来源页仍在、当前控件可操作且预算尚在时补点。
 
-        来源是否还在只按页面身份判定，不按「这一帧有没有认出可点控件」判定：
-        控件暂时认不出不代表来源已离开，否则 source_left 会被永久置位，
-        后续任何一帧都补不了点。
+        来源是否还在只按页面身份判定，不按控件是否可定位判定。
         """
         if observation.page is ShopPage.UNKNOWN:
             retry.observe(None)
@@ -638,7 +639,8 @@ class ShopRefreshRunner:
             f"模式=刷书签 执行动作={action} "
             f"尝试={retry.attempts}/{retry.max_attempts}"
         )
-        self.runtime.click(point, action)
+        with operation_basis(self.runtime, screen):
+            self.runtime.click(point, action)
         return True
 
     def _purchase_transaction(
@@ -659,6 +661,7 @@ class ShopRefreshRunner:
             action="open_purchase_confirm",
             target_page=ShopPage.PURCHASE_CONFIRM,
             source_page=ShopPage.SHOP,
+            source_screen=source_screen,
             source_point=lambda observation: next(
                 (
                     visible_row.buy_point
@@ -695,7 +698,8 @@ class ShopRefreshRunner:
             f"模式=刷书签 执行动作=confirm_purchase "
             f"目标={row.kind.value} 尝试=1/{retry.max_attempts} 价格={popup.purchase_price}"
         )
-        self.runtime.click(popup.confirm_point, "confirm_purchase")
+        with operation_basis(self.runtime, _popup_screen):
+            self.runtime.click(popup.confirm_point, "confirm_purchase")
 
         deadline = self.now() + self.transaction_timeout
         stable = StableObservation(required=2)
@@ -711,7 +715,7 @@ class ShopRefreshRunner:
                 self.runtime.log("模式=刷书签 停止=金币不足")
                 return
             self._retry_input(
-                retry, observation, action="confirm_purchase",
+                retry, observation, action="confirm_purchase", screen=screen,
                 source_page=ShopPage.PURCHASE_CONFIRM,
                 point=(
                     observation.confirm_point
@@ -733,7 +737,8 @@ class ShopRefreshRunner:
                     self._remember_sold(row, observation)
                     retry_recovered(self.runtime, "商店重试 confirm_purchase")
                     self.runtime.log(
-                        f"模式=刷书签 业务成功=购买 目标={row.kind.value} "
+                        f"模式=刷书签 流程统计=记为购买 目标={row.kind.value} "
+                        "判定依据=货架稳定且未识别到原可买货位 "
                         f"本轮统计={self.machine.stats.summary()}"
                     )
                     return
@@ -756,16 +761,18 @@ class ShopRefreshRunner:
     ) -> None:
         peak_screen = source_screen
         peak_difference = 0.0
+        input_screen = source_screen
         for attempt in range(1, 3):
             self.runtime.log(
                 f"模式=刷书签 动作候选=scroll_bottom 尝试={attempt}/2"
             )
-            self.runtime.swipe(
-                self._SCROLL_START,
-                self._SCROLL_END,
-                self._SCROLL_DURATION_MS,
-                "shop-scroll-bottom",
-            )
+            with operation_basis(self.runtime, input_screen):
+                self.runtime.swipe(
+                    self._SCROLL_START,
+                    self._SCROLL_END,
+                    self._SCROLL_DURATION_MS,
+                    "shop-scroll-bottom",
+                )
             deadline = self.now() + self.transaction_timeout
             motion_seen = False
             stable = StableObservation(required=2)
@@ -812,6 +819,7 @@ class ShopRefreshRunner:
                     )
                     < LIST_FINGERPRINT_CHANGE_BITS
                 ):
+                    input_screen = last_screen
                     continue
             final_fingerprint = (
                 final.list_fingerprint
@@ -848,6 +856,7 @@ class ShopRefreshRunner:
             action="open_refresh_confirm",
             target_page=ShopPage.REFRESH_CONFIRM,
             source_page=ShopPage.SHOP,
+            source_screen=source_screen,
             source_point=lambda observation: (
                 observation.refresh_point
                 if observation.page is ShopPage.SHOP
@@ -868,7 +877,8 @@ class ShopRefreshRunner:
         self.runtime.log(
             f"模式=刷书签 执行动作=confirm_refresh 尝试=1/{retry.max_attempts} 价格=3"
         )
-        self.runtime.click(popup.confirm_point, "confirm_refresh")
+        with operation_basis(self.runtime, popup_screen):
+            self.runtime.click(popup.confirm_point, "confirm_refresh")
 
         deadline = self.now() + self.transaction_timeout
         motion_seen = False
@@ -882,7 +892,7 @@ class ShopRefreshRunner:
             last_screen = screen
             observation = self.observer.observe(screen)
             self._retry_input(
-                retry, observation, action="confirm_refresh",
+                retry, observation, action="confirm_refresh", screen=screen,
                 source_page=ShopPage.REFRESH_CONFIRM,
                 point=(
                     observation.confirm_point

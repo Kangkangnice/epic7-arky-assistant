@@ -677,7 +677,7 @@ class FloatingRunner(QObject):
         return OUTCOME_LABELS[self.outcome]
 
     def start_run(self, routes: Sequence[tuple[str, str]]) -> None:
-        self._progress = RunProgress(routes)
+        self._progress = RunProgress(routes, legacy_mode_lines=False)
         self._log_lines.clear()
         self.panel.set_log_lines(self._log_lines)
         self._notice = ""

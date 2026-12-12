@@ -19,6 +19,7 @@ from auto_game_unified.core.matcher import (
 )
 
 
+from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
@@ -62,8 +63,8 @@ def find_exact_text(
     image = screen[top:round((y + height) * sy), left:round((x + width) * sx)]
     if image.size == 0:
         return None
-    def matches(lines):
-        return [
+    def matches(lines, representation):
+        hits = [
             Match((left + round(cx), top + round(cy)), score)
             for text, score, (cx, cy) in lines
             if text.rstrip("。") == expected.rstrip("。")
@@ -71,17 +72,44 @@ def find_exact_text(
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
         ]
+        if recognition_active():
+            cap = 32
+            record_observation(
+                "literal_text", "ocr", "unique" if len(hits) == 1 else
+                "ambiguous" if hits else "not_accepted", frame=screen,
+                region=region, threshold=0.62,
+                score=hits[0].score if len(hits) == 1 else None,
+                center=hits[0].center if len(hits) == 1 else None,
+                details={
+                    "expected": expected, "representation": representation,
+                    "reference_size": reference_size,
+                    "line_count": len(lines),
+                    "retained_line_count": min(len(lines), cap),
+                    "lines": [
+                        {"text": text[:160], "text_truncated": len(text) > 160,
+                         "confidence": float(score) if math.isfinite(score) else None,
+                         "center": (left + round(cx), top + round(cy))
+                         if math.isfinite(cx) and math.isfinite(cy) else None}
+                        for text, score, (cx, cy) in lines[:cap]
+                    ],
+                    "accepted_count": len(hits),
+                },
+            )
+        return hits
 
     try:
-        hits = matches(_read_region(image.tobytes(), image.shape))
+        hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
         if not hits and white_text:
             # The bundled model may join a nearby icon to white lettering.
             # Keep the same literal and bounds when changing its input.
             masked = cv2.cvtColor(white_mask(image), cv2.COLOR_GRAY2RGB)
-            hits = matches(_read_region(masked.tobytes(), masked.shape))
+            hits = matches(_read_region(masked.tobytes(), masked.shape), "white_mask_2x")
             if not hits:
-                hits = matches(_read_region(image.tobytes(), image.shape, 0.85))
-    except Exception:  # noqa: BLE001 - no text evidence if OCR failed
+                hits = matches(_read_region(image.tobytes(), image.shape, 0.85), "raw_0.85x")
+    except Exception as error:  # noqa: BLE001 - no text evidence if OCR failed
+        record_observation("literal_text", "ocr", "unavailable", frame=screen,
+                           region=region, details={"expected": expected,
+                                                   "error_type": type(error).__name__})
         return None
     return hits[0] if len(hits) == 1 else None
 
@@ -104,7 +132,13 @@ def foreground_text_is_bright(
     dx = max(1, round(32 * screen.shape[1] / reference_size[0]))
     dy = max(1, round(12 * screen.shape[0] / reference_size[1]))
     glyph = screen[max(0, y - dy):y + dy, max(0, x - dx):x + dx]
-    return bool(glyph.size and np.percentile(glyph.min(axis=2), 99) >= 130)
+    measured = float(np.percentile(glyph.min(axis=2), 99)) if glyph.size else None
+    result = measured is not None and measured >= 130
+    record_observation("foreground_text_brightness", "color", "hit" if result else
+                       "unavailable" if measured is None else "below_threshold",
+                       frame=screen, threshold=130,
+                       details={"percentile_99": measured, "point": point})
+    return result
 
 
 def button_highlight_visible(
@@ -118,7 +152,12 @@ def button_highlight_visible(
     if not strip.size:
         return False
     mask = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (0, 60, 70), (179, 255, 255))
-    return cv2.countNonZero(mask) / mask.size >= 0.25
+    ratio = cv2.countNonZero(mask) / mask.size
+    result = ratio >= 0.25
+    record_observation("button_highlight", "color", "hit" if result else "below_threshold",
+                       frame=screen, threshold=0.25,
+                       details={"coverage": ratio, "point": point})
+    return result
 
 
 def corroborate_text_candidate(
@@ -195,9 +234,9 @@ def confirm_text_template(
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
-    ``threshold`` 是**调用方页面自己的**视觉门槛（默认沿用本函数历史的 0.80）。
+    ``threshold`` 是**调用方页面自己的**视觉门槛（默认 0.80）。
     低通扫描与文字佐证的语义不随它改变：先低通、再过阈、再要求限区文字唯一且
-    与该候选位置一致。标题类锚点可传自己原有的阈值，不必改成 0.80。
+    与该候选位置一致。标题类锚点可传入自身阈值。
     """
     if not math.isfinite(threshold) or not 0 < threshold <= 1:
         raise ValueError(f"Invalid text-template threshold: {threshold!r}")

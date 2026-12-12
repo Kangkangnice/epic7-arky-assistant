@@ -694,6 +694,8 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     assert clicks.count("leave-shop") == 1
     assert clicks.count("give-up") == 1
     assert "scroll-shop" not in clicks
+    assert any("未识别到符合购买条件的目标商品" in line for line in runtime.messages)
+    assert machine._purchase_tally() == "（本轮确认购买 0 件）"
 
 
 def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():

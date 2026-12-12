@@ -445,7 +445,7 @@ def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
     """「准备战斗」按钮：主图必载，PC 的第二套渲染图存在才追加为候选。
 
     放在 ``pc/`` 子目录里，模拟器解析到的是共享路径下不存在的同名文件，
-    ``is_file()`` 为假 ⇒ 只有主图一张，行为与改动前逐字节一致。
+    ``is_file()`` 为假时只使用主图。
     """
     primary = load_template(str(template_dir / "prepare_battle_updated.png"))
     alt = template_dir / "prepare_battle_updated_alt.png"
@@ -566,9 +566,7 @@ class StoryStateMachine:
             }
         # 「点击关闭」是**纯点击目标**，不是证据原子（不参与判据），所以不能从
         # evidence 里取它的搜索区，要单独登记。
-        # ⚠️ 只有 PC 真的载到这枚覆盖图时才动 ``self._REGIONS``：模拟器保持改动前
-        # 的字典（类属性 STORY_REGIONS / evidence 生成的那份）一个字节不变，
-        # 连多一个 key 都不行 —— 这是「完全不碰模拟器」的口径。
+        # 只有载入 PC 专用模板才复制并追加这个搜索区；模拟器保留共享搜索区。
         if templates.complete_close is not None:
             self._REGIONS = dict(self._REGIONS)
             self._REGIONS["complete_close"] = self._COMPLETE_CLOSE_REGION
@@ -578,7 +576,7 @@ class StoryStateMachine:
         self.completed_cycles = 0
         self.stamina_replenished = 0
         self.stamina_replenish_max: int | None = None
-        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
+        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」。
         self.stamina_budget = StaminaBudget()
         self._stamina_material_clicked = False
         self._stamina_purchase_pending = False
@@ -793,9 +791,7 @@ class StoryStateMachine:
     def _team_guard_blocked(self, name: str) -> bool:
         """同一个配队动作连续第 3 次被要求发出 ⇒ 这一支在这页上行不通。
 
-        正常节奏是「点一下 → 下一帧画面就变，动作名跟着变」，所以同名连续出现
-        只可能是：加号点了不出现紫加号（本关不允许配队）、管理队伍点了不进编队。
-        与其等满无进展看门狗，不如当场放弃补人、直接把「进行任务」原样发出去。
+        同一配队动作连续达到请求上限时，退出补人分支，进入任务流程。
         """
         if name != self._team_last_action:
             return False
@@ -818,10 +814,8 @@ class StoryStateMachine:
     def _team_list_fingerprint(self, screen: np.ndarray) -> str:
         """英雄列表的灰度指纹：滑动之后用它确认列表**真的动了**。
 
-        口径照搬 ``hero_synthesis._detail_fingerprint`` —— 那里已经用「高斯模糊压掉
-        立绘动画与粒子噪点 + 缩略图量化 + sha1 前 8 位」稳定判断过「确实翻到了下一张」。
-        配队原来那版是**盲滑**：滑一下就当换人了，根本不知道列表动没动，于是滚到底之后
-        还在对着列表顶端那颗加号反复点。同一套问题，用同一套办法。
+        高斯模糊降低立绘和粒子噪声，随后量化缩略图并取 SHA-1 前 8 位。
+        只有指纹变化才确认滑动生效，不把滚到列表边界后的输入当成列表移动。
         """
         scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
         scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
@@ -942,7 +936,7 @@ class StoryStateMachine:
                 "左下角「管理队伍」已识别，进入编队",
             )
 
-        self._team_ready("队伍页上没有可用的配队入口（管理队伍与顶端加号都不在）")
+        self._team_ready("队伍页未识别到可用的管理队伍或顶端加号入口")
         return None
 
     def observe_battle_controls(self, screen: np.ndarray) -> BattleControls:
@@ -1550,7 +1544,7 @@ class StoryRunner(ModeRunnerBase):
             poll_seconds=poll_seconds,
             recovery_gate=recovery_gate,
         )
-        # 路线选项注入状态机：默认值与改动前完全一致。
+        # 将路线选项注入状态机的体力预算。
         machine.stamina_budget = StaminaBudget(
             enabled=stamina_enabled, limit=stamina_limit
         )

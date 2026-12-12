@@ -605,7 +605,7 @@ class MainStoryTests(unittest.TestCase):
         # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
         # 不再是「一律用共享模拟器模板」。
         self.assertIn(
-            "模板来源=templates（共享素材，PC 覆盖图已关闭）", output.getvalue()
+            "模板来源=templates", output.getvalue()
         )
 
     def test_pc_run_uses_shared_template_root(self):
@@ -843,7 +843,7 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
-        self.assertIn("资源不足", title)
+        self.assertIn("未完成", title)
         self.assertIn("完成轮数：3/5", content)
         send.assert_called_once_with(title, content)
 
@@ -982,5 +982,58 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(0, exit_code)
 
 
+def test_cli_entry_publishes_session_zip_and_restores_environment(tmp_path, monkeypatch):
+    import json
+    import os
+    from zipfile import ZipFile
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+
+    monkeypatch.delenv(FAILURE_WINDOW_ENV, raising=False)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    def fake_main(argv):
+        first = Path(os.environ[FAILURE_WINDOW_ENV])
+        with ZipFile(first, "w") as archive:
+            archive.writestr("incident.json", json.dumps({
+                "route": "story", "error": "timeout", "evidence_dir": "",
+            }))
+            archive.writestr("frames/01_frame.png", b"frame")
+        return 1
+    monkeypatch.setattr(main_module, "main", fake_main)
+    assert main_module.cli_entry(["--mode", "story"]) == 1
+    assert FAILURE_WINDOW_ENV not in os.environ
+    reports = list((tmp_path / "reports").glob("E7-*.zip"))
+    assert len(reports) == 1
+    with ZipFile(reports[0]) as archive:
+        assert any(name.endswith("/frames/01_frame.png") for name in archive.namelist())
+    assert not list(tmp_path.rglob("*.png"))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_cli_session_failure_does_not_enable_legacy_image_writes(tmp_path, monkeypatch):
+    import os
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core.failure_history import DISABLED_SESSION, FAILURE_WINDOW_ENV
+    from auto_game_unified.core.runtime import Runtime
+
+    monkeypatch.delenv(FAILURE_WINDOW_ENV, raising=False)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    def fail(*args):
+        raise OSError("no storage")
+    monkeypatch.setattr(main_module, "create_session", fail)
+    def fake_main(argv):
+        assert os.environ[FAILURE_WINDOW_ENV] == DISABLED_SESSION
+        screen = np.zeros((3, 4, 3), dtype=np.uint8)
+        runtime = Runtime(lambda: screen, lambda _: None, diagnostic_dir=tmp_path / "epic7_story")
+        runtime.save_diagnostic("test", screen)
+        runtime.save_current_frame(screen)
+        runtime.record_failure(RuntimeError("failure"))
+        return 1
+    monkeypatch.setattr(main_module, "main", fake_main)
+    assert main_module.cli_entry(["--mode", "story"]) == 1
+    assert not list(tmp_path.rglob("*.png"))
+    assert not list(tmp_path.rglob("*.zip"))
+    assert FAILURE_WINDOW_ENV not in os.environ

@@ -307,32 +307,21 @@ def test_the_summary_drops_the_long_diagnostics_path():
     assert ".png" not in line
 
 
-def test_network_outage_leads_the_failure_conclusion():
-    """断网事实要当结论主句，而不是被长前缀挤到截断线后面。
-
-    2026-11-24 竞技场实跑：点了 5 次断网重试，底层报错也写了「网络问题可确认」，
-    但结果卡只显示「导航转场 竞技场模式选择 → arena_ready 失败；本次已…」。
-    用户看不到断网，只看到看不懂的实现术语。回归夹具用**真实长度**的表象前缀，
-    短前缀用例挡不住这个回归。
-    """
+def test_network_popup_history_does_not_override_failure_conclusion():
     detail = (
         "RuntimeError: 导航转场 竞技场模式选择 → arena_ready 失败"
-        "；本次已断网、自动重试 5 次（网络问题可确认，需恢复后重跑）"
-        "；已保存诊断 D:\\runtime_diagnostics\\epic7_arena\\x.png"
+        "；本次处理网络异常提示 5 次"
+        "；已保存诊断 D:/runtime_diagnostics/epic7_arena/x.png"
     )
     report = DailyReport(
         outcomes=[DailyOutcome("arena", "竞技场", "failed", detail)]
     )
-    # 结果卡用「 · 」分隔，通知用空格分隔；两者都以网络结论收尾
-    assert "网络连接中断，已自动重试 5 次，需恢复网络后重新运行" in report.result_lines()[1]
-    assert "网络连接中断，已自动重试 5 次，需恢复网络后重新运行" in report.brief_lines()[1]
-    for line in (report.result_lines()[1], report.brief_lines()[1]):
-        assert "arena_ready" not in line and "导航转场" not in line, line
-        assert "已保存诊断" not in line and ".png" not in line, line
-    # 日志汇总行：同样以网络结论定性，不再摆转场表象
-    summary = report.summary_line()
-    assert "网络连接中断，已自动重试 5 次" in summary, summary
-    assert "arena_ready" not in summary, summary
+    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+        assert "导航转场" in line
+        assert "网络连接中断" not in line
+        assert "需恢复网络" not in line
+        assert "已保存诊断" not in line and ".png" not in line
+    assert "本次处理网络异常提示 5 次" in report.summary_line()
 
 
 def test_short_failure_keeps_the_plain_reason_without_network():
@@ -2358,3 +2347,14 @@ def test_offline_combo_marks_story_star_unsupported_without_stopping_the_rest():
     ]
     assert report.aborted_reason is None
     assert report.any_failed is False
+
+
+def test_summary_omits_diagnostic_reference_without_claiming_saved():
+    report = DailyReport(outcomes=[
+        DailyOutcome("arena", "竞技场", "failed",
+                     "RuntimeError: 转场超时；诊断=D:/runtime_diagnostics/arena/x.png")
+    ])
+    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+        assert "转场超时" in line
+        assert "runtime_diagnostics" not in line
+        assert ".png" not in line

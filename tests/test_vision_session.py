@@ -67,12 +67,17 @@ def test_profile_text_retry_requires_its_own_policy(monkeypatch, kind, allowed, 
         visual_kind=kind, text_fallback=allowed, alt_template_paths=variants,
     )
 
+    original = VisionSession.read_native_atom
+
     def read_native(self, *args, cardinality, text_fallback):
         assert cardinality == "single"
         assert text_fallback is expected
+        return original(self, *args, cardinality=cardinality, text_fallback=text_fallback)
 
     monkeypatch.setattr(VisionSession, "read_native_atom", read_native)
-    read_profile_atom(screen, atom, anchor.template)
+    from auto_game_unified.core.recognition_trace import recognition_scope
+    with recognition_scope():
+        read_profile_atom(screen, atom, anchor.template)
 
 
 def test_calibrated_icon_candidate_preserves_threshold():
@@ -352,6 +357,34 @@ def test_strict_repeated_scan_preserves_legacy_order_and_fails_closed(monkeypatc
     invalid = matcher.scan_repeated_templates(screen, template, 0.95)
     assert invalid.rejection == "invalid_response" and not invalid.matches
 
+def test_repeated_scan_trace_distinguishes_returned_matches_and_rejection():
+    from auto_game_unified.core.recognition_trace import (
+        recognition_scope, recognition_snapshot, register_template_source,
+    )
+
+    rng = np.random.default_rng(55)
+    template = rng.integers(0, 256, (12, 14, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 150, 3), dtype=np.uint8)
+    screen[10:22, 10:24] = template
+    screen[65:77, 100:114] = template
+    register_template_source(template, "test/repeated.png")
+    with recognition_scope():
+        scan = matcher.scan_repeated_templates(screen, template, 0.95, min_gap=20)
+        capped = matcher.scan_repeated_templates(
+            screen, template, 0.95, min_gap=20, max_matches=1,
+        )
+        rows = recognition_snapshot()
+    assert len(rows) == 2
+    assert rows[0]["result"] == "hit"
+    assert rows[0]["details"]["template"] == "test/repeated.png"
+    assert rows[0]["details"]["matches"] == [
+        {"center": match.center, "score": match.score} for match in scan.matches
+    ]
+    assert rows[1]["result"] == "rejected"
+    assert rows[1]["details"]["rejection"] == capped.rejection == "candidate_budget"
+    assert rows[1]["score"] is None
+
+
 def test_declared_category_dispatch_does_not_enable_state_or_repeated_candidates():
     from dataclasses import replace
     from auto_game_unified.core.visual_evidence import AtomEvidence
@@ -506,3 +539,51 @@ def test_text_fallback_exceptions_are_still_real():
             if atom is None or atom.text_fallback:
                 stale.setdefault(route, []).append(key)
     assert stale == {}, f"例外名单与代码现状不符（已登记或已不存在）：{stale}"
+
+
+def test_native_group_trace_identifies_actual_variant_measurements():
+    from auto_game_unified.core.recognition_trace import recognition_scope, note_frame
+    from auto_game_unified.core.vision_session import read_profile_group
+    from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
+
+    rng = np.random.default_rng(419)
+    a = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (18, 22, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (100, 160, 3), dtype=np.uint8)
+    screen[10:28, 20:42] = b
+    atom = AtomEvidence("variant", "a.png", (0, 0, 160, 100), 0.95,
+                        reference_size=(160, 100), alt_template_paths=("b.png",))
+    with recognition_scope() as trace:
+        note_frame(screen)
+        result = read_profile_group(screen, atom, (a, b))
+    assert result.truth is EvidenceTruth.PRESENT
+    assert result.selected_index == 1
+    actual = [event for event in trace.events
+              if event["name"] == "variant" and "template" in event.get("details", {})]
+    assert [event["details"]["template"] for event in actual] == ["a.png", "b.png"]
+    assert actual[0]["score"] < atom.threshold
+    assert actual[1]["score"] >= atom.threshold
+    assert actual[1]["frame"] == 1
+    assert actual[1]["center"] == (31, 19)
+
+
+def test_competing_scan_trace_preserves_candidate_scores_and_rejection(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    rng = np.random.default_rng(42)
+    a = rng.integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    b = rng.integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (40, 40, 3), dtype=np.uint8)
+    screen[10:18, 10:18] = a
+    with recognition_scope():
+        peaks = matcher.scan_competing_templates(screen, (a, b), 0.95, suppression_radius=(8, 8))
+        with pytest.raises(matcher.InvalidVisualMeasurement):
+            matcher.scan_competing_templates(screen, (a, b[:0]), 0.95, suppression_radius=(8, 8))
+        events = recognition_snapshot()
+    assert events[0]["details"]["count"] == len(peaks)
+    assert events[0]["details"]["candidates"] == [
+        {"origin": origin, "scores": scores} for origin, scores in peaks[:32]
+    ]
+    assert events[1]["result"] == "rejected"
+    assert events[1]["details"]["rejection"] == "invalid_search_area"
+    assert events[1]["score"] is None

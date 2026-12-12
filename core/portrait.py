@@ -30,10 +30,9 @@ _CANVAS_SETTLE_SECONDS = 0.75
 
 
 class OrientationError(RuntimeError):
-    """窗口方向与预期不符（多半是旋转动画还没走完，或者根本没转）。
+    """窗口方向或截图尺寸未通过校验。
 
-    单独一个类型是为了让上层能区分「方向不对」和「截图命令本身失败」——
-    前者等一等就好，后者等多久都没用。
+    上层通过此异常区分方向或尺寸校验失败与截图命令失败。
     """
 
 
@@ -131,7 +130,7 @@ class PortraitChannel:
                 return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             last = f"{width}x{height}"
             self._emit(
-                f"竖屏通道 取图=画幅还没跟上 期望={PORTRAIT_CANVAS[0]}x"
+                f"竖屏通道 取图=画幅不符 期望={PORTRAIT_CANVAS[0]}x"
                 f"{PORTRAIT_CANVAS[1]} 实际={last} 尝试={attempt}/"
                 f"{_CANVAS_SETTLE_ATTEMPTS} 处理=继续等"
             )
@@ -140,30 +139,15 @@ class PortraitChannel:
         # 方向异常由上层按 OrientationError 区分处理，不能混同普通截图失败。
         raise OrientationError(
             f"竖屏截图尺寸不对：{last}，应为 "
-            f"{PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]}（已等 "
-            f"{_CANVAS_SETTLE_ATTEMPTS} 次）；"
-            "方向已转成竖屏但安卓侧画面还没切成 1080x1920，"
-            "或社区页已关掉、方向又转回去了"
+            f"{PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]}（已取图 "
+            f"{_CANVAS_SETTLE_ATTEMPTS} 次）"
         )
 
     def _screencap(self) -> np.ndarray:
         """抓一张安卓原始截图（BGR，未校验尺寸）。
 
-        ⚠️⚠️ **2026-11-24 修：不许再走「``shell screencap -p <设备路径>`` + ``pull``」。**
-
-        旧写法把本地路径拼进命令字符串，由 ``run_raw`` 里的 ``shlex.split`` 解析；
-        而 ``shlex`` 按 POSIX 规则**把反斜杠当转义符** ——
-        ``D:\\Cache\\Temp\\x.png`` 被解析成 ``D:CacheTempx.png``（相对当前目录），
-        于是 ``pull`` 把图写到别处、``cv2.imread`` 读的仍是那份**永不更新的旧文件**。
-        ``adb`` 还照常返回 0，错误一点都不冒出来。
-
-        后果：竖屏段每一帧都返回**同一张旧图**（本机是 2026-11-21 15:23 那张兑换中心），
-        判页永远判成兑换中心、点击全按旧页面算 —— 而真实页面早已是信息流。
-        整条路线从引入 ``shlex.split`` 那次提交起，**必然失败且现场帧张张相同**；
-        换成 ``exec-out`` 之后同一台机器同一时刻取到的就是信息流。
-
-        ⇒ 一律走 ``screencap_bgr``：``adb exec-out screencap -p``，不落设备文件、
-        不经 ``pull``、不拼路径，也就没有这类解析问题。
+        使用 ``screencap_bgr`` 直接读取 ``adb exec-out screencap -p`` 的输出，
+        不经设备文件或本地路径解析，避免读取陈旧文件。
         """
         return self._window.adb_client.screencap_bgr()
 
@@ -191,7 +175,7 @@ class PortraitChannel:
     def back(self) -> None:
         """安卓返回键。
 
-        ⚠️ 实测（2026-10-06）社区那几页对返回键的响应**不一致**：帖子详情/兑换中心
+        社区各页面对返回键的响应不一致：帖子详情/兑换中心
         能退，「我的任务」页按了没反应。所以路线里优先点界面上的「X」，
         返回键只当兜底。
         """

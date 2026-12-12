@@ -778,8 +778,8 @@ class StoryStarStateMachine:
                 # 达到尝试上限且仍无满星勾时，记录未补满并跳过。
                 if not self._unclear_stage_note:
                     self._unclear_stage_note = (
-                        f"；打过仍未满星已跳过：第 {self.episode_index + 1} 章 "
-                        f"y={row}（配置可能不满足通关条件）"
+                        f"；达到尝试上限仍未识别满星标志，已跳过：第 {self.episode_index + 1} 章 "
+                        f"y={row}"
                     )
                 continue
             self._stage_attempts[key] = attempts + 1

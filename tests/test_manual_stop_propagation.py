@@ -51,7 +51,7 @@ from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
-STOP_MESSAGE = "用户按下 P，正在中断自动化"
+STOP_MESSAGE = "收到停止请求，正在中断自动化"
 
 
 class _StopSwitch:

@@ -12,10 +12,14 @@ from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 import cv2
 import numpy as np
 
+from auto_game_unified.core.recognition_trace import (
+    recognition_active, record_match, record_observation, register_template_source,
+    template_source,
+)
 
-# Compatibility default for standalone historical replay tools. Production uses
-# a scoped backend; an inner route cannot overwrite the outer daily run or a
-# concurrent session. This selects the legacy strategy only, not game rules.
+
+# Default for standalone replay tools; production scopes the backend per run.
+# It selects a matching strategy, not game rules.
 ACTIVE_BACKEND = "pc"
 _BACKEND_SCOPE: ContextVar[str | None] = ContextVar("matching_backend", default=None)
 _P = ParamSpec("_P")
@@ -72,16 +76,8 @@ class Match:
 # 场景底图上，分数会掉到阈值以下 —— 判据「看着好好的」，其实已经失效，而且
 # 失效方式很隐蔽：分数只是「低了一点」，不是报错。
 #
-# 实测（2026-10-09，`story/auto_off.png` 叠在月塔的深色书架底图上）：
-#
-#   ==========================  ==============  =============
-#   同一帧 / 同一区域            原样比（raw）   白像素掩膜
-#   ==========================  ==============  =============
-#   月塔实跑事故帧 19:34          0.7492          0.9214
-#   月塔实跑事故帧 13:59          0.7704          0.9214
-#   月塔真机夹具                  0.7704          0.9214
-#   竞技场真机帧（auto 关）        0.7953          0.9280
-#   ==========================  ==============  =============
+# 标定样本：`story/auto_off.png` 在月塔深色底图上的原样分数为 0.7492~0.7704，
+# 白掩膜为 0.9214；竞技场自动关闭帧为 0.7953 → 0.9280。
 #
 # 为什么「白色像素」是对的：右上那排图标（倍速 / 自动 / 聊天）是**纯白矢量图**，
 # 背景是照片或渐变。把两侧都压成「哪些像素是白的」之后，留下的只有**控件形状**，
@@ -91,9 +87,8 @@ class Match:
 # 实测 `epic7_expedition/battle.png`（浅灰天空）同一帧 180 只剩 0.4085、
 # 200 有 0.8347 —— 掩膜糊成一整块白，图标反而认不出来。亮场景下 180 等于瞎。
 #
-# ⚠️ 换口径**必须同时重定阈值**：两种口径的分数不在同一个量纲上（raw 的真阳性
-# 可以低到 0.44，白掩膜的真阳性最低 0.92）。沿用旧门槛不是「保守」，是让判据
-# 变成永假或永真。
+# 原样和白掩膜须单独标定阈值；两种口径的分数不在同一量纲。
+# 标定样本中，原样正例可低至 0.44，白掩膜正例最低为 0.92。
 MATCH_MODE_RAW = "raw"
 MATCH_MODE_WHITE_MASK = "white_mask"
 # ── 「同一块 UI 被另一个客户端换个画法」的兜底口径 ─────────────────────────────
@@ -101,7 +96,7 @@ MATCH_MODE_WHITE_MASK = "white_mask"
 # PC 客户端与模拟器里的画面**位置一致、尺寸一致**（实测落点差 1~2 像素），
 # 但同一颗按钮的**像素级刻画方式**不同（抗锯齿 / 栅格化取整），差异全部挤在
 # 文字笔画那一圈薄边上 —— 那圈边只占 1%~13% 的像素，其中约一半差得很大。
-# 于是同一张模板在 PC 上会从 1.000 掉到 0.58~0.84（2026-11-01 实测）。
+# 标定样本中，同一张模板在 PC 上的原样分数为 0.58~0.84。
 #
 # 两端同时轻微低通（高斯）能把这些高频差别抹平，分数显著回升，
 # 这也是自动化圈里成熟的做法（「给模板做 0.5~1 像素模糊以模拟抗锯齿」）。
@@ -113,7 +108,7 @@ MATCH_MODE_WHITE_MASK = "white_mask"
 MATCH_MODE_SMOOTH = "smooth"
 MATCH_MODES = (MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK, MATCH_MODE_SMOOTH)
 WHITE_PIXEL_THRESHOLD = 200
-# 为什么是 **2.0**（2026-11-01 逐档实测，真值 = 308 张夹具上原样口径的结论）：
+# σ=2.0 的标定依据（308 张夹具，以原样口径结论为基准）：
 #   * 1.3 时「开始战斗」只有 0.879（阈 0.90）—— 救不动；
 #   * 2.0 时它到 **0.939**，且**翻转数 0**；
 #   * **2.5 起就有翻转**（「选择队伍」那两张会被误放进来），3.0 更是放到 14 张。
@@ -176,10 +171,10 @@ SMOOTH_FALLBACK_ANCHORS: frozenset[str] = frozenset(
 SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
     {
         # ── 月塔 ────────────────────────────────────────────────────────────
-        # 「准备战斗」页。2026-11-04 00:05 实跑卡在这两颗上。
+        # 「准备战斗」页的开始按钮与标题。
         "team_battle_start",
         "prepare_title",
-        # 「三选一装置」页。2026-11-03 23:44 / 11-04 00:12 两档真值。
+        # 「三选一装置」页提示与确认按钮，覆盖上方两档尺寸。
         "card_hint",
         "card_decide",
         # 战斗失败页 / 打满 25 层的终点屏 / 赛季入口标题：三颗都是纯文字模板，
@@ -197,14 +192,10 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         "battle_clear",        # ±0.01
         "entry_card",          # ±0.02
         "reward_popup_close",  # ±0.02
-        # 「进行观览」（分集页唯一的页面判据）。2026-11-06 21:42 真机：
-        # PC 上原样 white_mask **0.7658**（阈 0.80，差 0.034）⇒ 分集页认不出 ⇒
-        # 点「入场」后转场永不成立、重试 4 次失败。同一帧 ×1.02 → **0.8504**。
-        # 白字包围盒实测 123x30 vs 模板 120x29（×1.025/×1.035）—— 正是「同一块 UI
-        # 画大了一点点」，与 ``card_hint`` 那两颗同一种病。
-        # ⚠️ 不能改走 raw：raw 在这帧 0.8636 能过，但它在「观览指南 / 购买门票 /
-        # 获得奖励」三张压暗弹窗帧上是 0.974~1.000 ⇒ 页面排他性当场破掉。
-        # 反例：同一颗在模拟器 ``episode_fresh`` 上 ×1.02 只有 0.5859，不放冒牌。
+        # 分集页「进行观览」：PC 白字包围盒 123×30，模板 120×29。
+        # 白掩膜原样 0.7658、×1.02 为 0.8504（阈 0.80）；反例 episode_fresh
+        # 在 ×1.02 为 0.5859。raw 口径会在指南、购票、奖励覆盖帧上给出
+        # 0.974~1.000，不用于此锚点。
         "watch_button",        # ±0.03
         # ── 世界首领战 ──────────────────────────────────────────────────────
         "result_title",       # ±0.02
@@ -215,16 +206,8 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         # 判据。它只有 0.9214 对阈 0.85（余量 0.07），平台半宽 ±0.02 —— 三处里
         # 任何一处漂移都会让「自动战斗没开」判不出来，进而**整场战斗不点自动**。
         "auto_off",
-        # ── 导航层：大厅主锚点（「Episode / 支线故事」那条横幅）──────────────
-        #
-        # ⚠️ 这颗不是「可选优化」，它是 **2026-11-04 00:09 那场 120 秒超时的正主**。
-        # 真实事故链：PC 上这颗只有 **0.7937**（阈 0.80，差 **0.0063**）⇒
-        # `navigator.observe()` 报 `unknown` 而不是 `lobby` ⇒ 回家流程认不出到家了
-        # ⇒ 去点右上蓝四格 ⇒ 菜单打开后判 `quick_menu`、但找不到酒馆 ⇒ 按 ESC 关菜单
-        # ⇒ 又是 `unknown` ⇒ 再点四格 …… 死循环烧完 120 秒预算，报
-        # 「返回首页失败」，**整条每日任务从这里中止，后面 8 条路线一条都没跑**。
-        # 扫尺寸后同一帧 ×0.97 = **0.8718**，`observe` 直接报 `lobby`。
-        # 全库审计（335 张夹具）：原样过阈 13 张，被扫尺寸抬过阈 **0 张**。
+        # 导航层大厅横幅（Episode / 支线故事）：PC 正例原样 0.7937、×0.97
+        # 为 0.8718（阈 0.80）。另以 335 张夹具核对，补扫未新增过阈样本。
         "lobby_story",
     }
 )
@@ -237,10 +220,8 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 
 # ── 文本控件的 PC 渲染差异：低通 + 近原生尺度 ─────────────────────────────────
 #
-# 与上面两份名单的区别：那两份是**逐锚点**登记的历史事故名单，新增路线必须再改
-# 一次名单；而 PC 客户端对「文字/文字按钮」的栅格化差异是**整类**现象
-# （2026-12-04 八条路线现场帧，raw 0.44~0.82，同一帧 σ=2.0 + ×1.01~1.03 回到
-# 0.85~0.99）。所以文字锚点走一个**类别级**入口，不再逐个加白名单。
+# 文字控件的 PC 栅格化差异适用类别级回退；其他名单按锚点登记。
+# 八条路线实测：raw 0.44~0.82，同帧 σ=2.0 + ×1.01~1.03 为 0.85~0.99。
 #
 # ⚠️ 仍然不是全局模糊：调用方必须显式声明「这颗是文字」（route 的 TEXT 声明 /
 # AtomEvidence.text_fallback）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
@@ -251,7 +232,7 @@ TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
 # 应重试；正确缺席的锚点 0.22/0.33 不重试。取 0.40 是两类样本之间的空档，
 # 不是按某个阈值凑出来的。
 #
-# `locate_with_fallback(text=True)` 不再重复这道门：调用方显式声明 TEXT 本身
+# `locate_with_fallback(text=True)` 以调用方显式声明 TEXT 为许可；该声明本身
 # 就是许可，且原样结果仍要过锚点自己的阈值。本常量用于「空结果也必须报告峰值」
 # 的入口（`scan_repeated_with_fallback`、严格证据读取），那里没有单点候选可复核。
 TEXT_FALLBACK_NEAR_MISS = 0.40
@@ -416,12 +397,11 @@ def _legacy_best_match_with_fallback(
 ) -> Optional[Match]:
     """按上面的口径取**最高分**（不按阈值过滤）—— 诊断要看真实分数时用这个。
 
-    ⚠️ 诊断包里若把「没过阈」写成 ``score=None``，会被误读成「模板文件不见了」
-    （本项目里 ``score=None`` 就是这个含义），所以诊断必须拿得到分数。
+    保留低于阈值的实际分数；``score=None`` 仅表示未取得有效分数。
 
     ``mode`` 是**首选**口径（默认原样）。兜底只在这条首选口径不过阈时才追加：
     先按 `SMOOTH_FALLBACK_ANCHORS` 换口径，再按 `SCALE_FALLBACK_ANCHORS` 扫尺寸。
-    两个名单都不含的锚点 ⇒ 这里退化成「一次原样匹配」，与从前逐字节一致。
+    不满足回退条件的锚点只执行首选匹配。
     """
     best = find_best_template(
         screen,
@@ -431,6 +411,7 @@ def _legacy_best_match_with_fallback(
         mode=mode,
     )
     # 过了阈就收工：热路径（绝大多数帧）仍然只有一次匹配，兜底不付钱。
+    record_match(name, mode, threshold, region, best, frame=screen, template=template)
     if best is not None and best.score >= threshold:
         return best
 
@@ -463,6 +444,7 @@ def _legacy_best_match_with_fallback(
                 mode=retry_mode,
                 template_scale=scale,
             )
+            record_match(name, retry_mode, threshold, region, candidate, frame=screen, template=template)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -529,6 +511,7 @@ def locate_with_fallback(
                 mode=MATCH_MODE_SMOOTH,
                 template_scale=scale,
             )
+            record_match(name, MATCH_MODE_SMOOTH, threshold, region, candidate, frame=screen, template=template)
             if candidate is not None and math.isfinite(candidate.score) and (
                 best is None or not math.isfinite(best.score) or candidate.score > best.score
             ):
@@ -677,7 +660,7 @@ def _compute_best_match(
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
         # 而 nan 会把 minMaxLoc 整个带偏。二值口径下这种窗口的语义很明确：
         # 「一块白都没有」= 负样本，压到 -1.0。
-        # 只在非原始口径上加这一步：raw 路径保持与原实现逐字节一致。
+        # 非原样口径统一将非有限分数设为 -1.0；原样口径直接使用 OpenCV 响应。
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, score, _, location = cv2.minMaxLoc(result)
     return float(score), (int(location[0]), int(location[1]))
@@ -717,6 +700,7 @@ def load_template(path: str) -> np.ndarray:
     if image is None:
         raise FileNotFoundError(path)
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    register_template_source(image, os.fspath(path))
     if stamp is not None:
         _TEMPLATE_CACHE[path] = (stamp, image)
     return image
@@ -982,13 +966,38 @@ def scan_repeated_templates(
     Invalid data or exhausted candidate budget cannot mean "nothing left".
     """
     _note_match_entry("scan_repeated_templates")
+
+    def finish(
+        scan: RepeatedScan, *, overflow: tuple[int, float] | None = None,
+    ) -> RepeatedScan:
+        if recognition_active():
+            record_observation(
+                "repeated_scan", mode,
+                "rejected" if scan.rejection is not None else
+                "hit" if scan.matches else "below_threshold" if scan.best_score is not None
+                and math.isfinite(scan.best_score) else "unavailable",
+                frame=screen, region=region, threshold=threshold, scale=template_scale,
+                score=scan.matches[0].score if scan.matches else scan.best_score,
+                details={"template": template_source(template),
+                         "rejection": scan.rejection,
+                         "reference_size": reference_size,
+                         "count": len(scan.matches) if overflow is None else None,
+                         "candidate_limit": max_matches,
+                         "observed_count_at_least": overflow[0] if overflow else None,
+                         "overflow_score": overflow[1] if overflow else None,
+                         "retained_count": min(len(scan.matches), 32),
+                         "matches": [{"center": match.center, "score": match.score}
+                                     for match in scan.matches[:32]]},
+            )
+        return scan
+
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
     prepared, rejection = _strict_scan_response(
         screen, template, region, reference_size, template_scale, mode,
     )
     if prepared is None:
-        return RepeatedScan(rejection=rejection)
+        return finish(RepeatedScan(rejection=rejection))
     work, offset_x, offset_y, width, height = prepared
     scale_x = 1.0 if reference_size is None else screen.shape[1] / reference_size[0]
     gap = max(1, round(min_gap * scale_x))
@@ -996,11 +1005,14 @@ def scan_repeated_templates(
     while True:
         _, score, _, (column, row) = cv2.minMaxLoc(work)
         if not math.isfinite(score) or score < threshold:
-            return RepeatedScan(
+            return finish(RepeatedScan(
                 tuple(found), best_score=None if found else float(score),
-            )
+            ))
         if len(found) >= max_matches:
-            return RepeatedScan(rejection="candidate_budget")
+            return finish(
+                RepeatedScan(rejection="candidate_budget"),
+                overflow=(len(found) + 1, float(score)),
+            )
         found.append(Match(
             (offset_x + column + width // 2, offset_y + row + height // 2),
             float(score), float(template_scale),
@@ -1023,14 +1035,12 @@ def scan_repeated_with_fallback(
 ) -> RepeatedScan:
     """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
-    为什么单独开一个入口：``scan_repeated_templates`` 是原样单遍，既不认按锚点名
-    登记的两份兜底名单，也不认证据表里的文字许可 ⇒ 凡是「一屏里找多行同款元素」
-    的地方都吃不到任何补偿。2026-12-08 宠物商店的商品名就栽在这里：真实 PC 帧
-    原样 0.699/0.714（阈 0.80）⇒ 一行都没认出，走了这个入口之后 0.902/0.895。
+    重复控件按锚点声明执行有界回退。宠物商店标定：原样 0.699/0.714，
+    回退 0.902/0.895，阈值 0.80。
 
     口径（三档，各自仍用调用方自己的阈值验收）：
 
-    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回，判定与从前一字不差。
+    * 原样优先。原样有命中、或原样是**干净缺席**，直接返回。
     * PC 上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
       ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
       锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
@@ -1104,7 +1114,16 @@ def measure_template_score(
     match = find_best_template(
         screen, template, region=region, reference_size=reference_size, mode=mode,
     )
-    return float(match.score) if match is not None and math.isfinite(match.score) else None
+    score = float(match.score) if match is not None and math.isfinite(match.score) else None
+    if recognition_active():
+        record_observation(
+            "template_score", mode, "measured" if score is not None else "unavailable",
+            frame=screen, region=region, score=score,
+            scale=match.scale if match is not None else None,
+            center=match.center if match is not None else None,
+            details={"template": template_source(template), "reference_size": reference_size},
+        )
+    return score
 
 
 def find_template(
@@ -1125,11 +1144,12 @@ def find_template(
         reference_size=reference_size,
         mode=mode,
     )
+    caller = sys._getframe(1)
+    name = (f"direct:{caller.f_globals.get('__name__', '')}:"
+            f"{caller.f_code.co_name}:{caller.f_lineno}")
+    record_match(name, mode, threshold, region, best, frame=screen, template=template)
     observer = _DIRECT_MATCH_OBSERVER.get()
     if observer is not None:
-        caller = sys._getframe(1)
-        name = (f"direct:{caller.f_globals.get('__name__', '')}:"
-                f"{caller.f_code.co_name}:{caller.f_lineno}")
         _notify_match_observer(observer, name, screen, template, threshold, region,
                                reference_size, mode, best)
     if best is None or not math.isfinite(best.score) or best.score < threshold:
@@ -1162,18 +1182,29 @@ def scan_competing_templates(
         raise ValueError("Invalid competing-template policy")
     if min(rx, ry) < 1:
         raise ValueError("Invalid suppression radius")
+    def reject(reason: str, index: int) -> None:
+        if recognition_active():
+            record_observation(
+                "competing_scan", "raw", "rejected", frame=search, threshold=threshold,
+                details={"templates": [template_source(template) for template in templates],
+                         "rejection": reason, "template_index": index},
+            )
+
     responses: list[np.ndarray] = []
-    for template in templates:
+    for index, template in enumerate(templates):
         if (search.ndim != template.ndim or template.size == 0 or
                 search.shape[0] < template.shape[0] or search.shape[1] < template.shape[1]):
+            reject("invalid_search_area", index)
             raise InvalidVisualMeasurement("No common template search area")
         try:
             response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
         except cv2.error as error:
+            reject("opencv_error", index)
             raise InvalidVisualMeasurement("Competing-template measurement failed") from error
         if not np.isfinite(response).all():
             # A missing competing score cannot be treated as a losing class,
             # and an invalid response is not an empty shelf.
+            reject("nonfinite_response", index)
             raise InvalidVisualMeasurement("Nonfinite competing-template measurement")
         responses.append(response)
     height = min(response.shape[0] for response in responses)
@@ -1183,14 +1214,27 @@ def scan_competing_templates(
     for response in responses[1:]:
         np.maximum(combined, response, out=combined)
     peaks: list[tuple[tuple[int, int], tuple[float, ...]]] = []
+    first_score: float | None = None
     while True:
         _, score, _, location = cv2.minMaxLoc(combined)
+        if first_score is None:
+            first_score = float(score)
         if score < threshold:
             break
         left, top = int(location[0]), int(location[1])
         peaks.append(((left, top), tuple(float(r[top, left]) for r in responses)))
         combined[max(0, top - ry):min(height, top + ry),
                  max(0, left - rx):min(width, left + rx)] = -1.0
+    if recognition_active():
+        record_observation(
+            "competing_scan", "raw", "candidates" if peaks else "below_threshold",
+            frame=search, threshold=threshold, score=first_score,
+            details={"templates": [template_source(template) for template in templates],
+                     "coordinate_space": "search_patch_top_left",
+                     "count": len(peaks), "retained_count": min(len(peaks), 32),
+                     "candidates": [{"origin": origin, "scores": scores}
+                                    for origin, scores in peaks[:32]]},
+        )
     return peaks
 
 

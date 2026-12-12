@@ -113,13 +113,7 @@ def _legacy_home_return(navigator):
 
 
 def test_enter_mode_refuses_a_navigator_that_swallows_the_resume_probe():
-    """探针被吃掉了就不许当没事发生。
-
-    真 ``return_home`` 的两条正常返回路径（命中接力点 / 回到大厅）**都在问过探针之后**，
-    其余路径全是 raise —— 所以「返回了却一次没问过」只可能是接线断了，
-    比如 ``_enter_mode`` 忘了传 ``stop_probe``。那时候日志里一片祥和，
-    人停在半路照样退回大厅重走，谁也不会发现探针白写了。
-    """
+    """装配了接力探针时，命中接力点或回到大厅前均须调用探针。"""
 
     spec, machine = _story_machine()
     navigator = MagicMock()
@@ -215,8 +209,7 @@ RESUME_WITNESSES = {
         ('map.png', None, '地图页'),
         ('merchant_room.png', None, '商人房'),
         ('pause_menu.png', None, '暂停菜单'),
-        # ⚠️ 快捷菜单不在接力范围（2026-12-08 撤销）：那是全路线共用的覆盖页，
-        # 回家流程自己会打开它，认成迷宫落点会跳过整条路线。
+        # 快捷菜单是多路线共用的覆盖页，不能作为迷宫接力落点。
         ('room.png', None, '迷宫房间'),
         ('shop.png', None, '商店页'),
         ('story.png', None, '开场剧情'),

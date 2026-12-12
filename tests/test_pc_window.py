@@ -22,8 +22,7 @@ class PcWindowSafetyTests(unittest.TestCase):
     def setUp(self):
         self.game = Epic7PcWindow()
         # 本类守的是**前台通道**的安全语义（点前必须置前、点完不还原、权限不够绝不点）。
-        # 2026-11-09 起窗口层默认改走后台通道，所以这里显式声明测哪一条 ——
-        # 默认值本身由 test_pc_window_background.py 守，不在这里重复测。
+        # 显式选前台，默认通道由 test_pc_window_background.py 验证。
         self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
 
     def test_activate_rejects_a_window_that_does_not_become_foreground(self):
@@ -696,7 +695,7 @@ class PcCaptureRetryTests(unittest.TestCase):
             # 断言里引用常量而不是写死「3 次」：重试预算随实测调过（3→6），
             # 这条测的是「试满就报错」，不是「试几次」。
             with self.assertRaisesRegex(
-                RuntimeError, f"已重试 {pc_window.CAPTURE_ATTEMPTS} 次"
+                RuntimeError, f"共尝试 {pc_window.CAPTURE_ATTEMPTS} 次"
             ):
                 self.game.capture()
 
@@ -756,7 +755,7 @@ class PcCaptureRetryTests(unittest.TestCase):
 
 
 class PcCaptureLogClassificationTests(unittest.TestCase):
-    """转场窗口内的黑帧记「等待画面就绪」，真实故障仍记「后台抓帧失败」。"""
+    """转场窗口内的黑帧记「未取得有效画面，等待重试」，真实故障仍记「后台抓帧失败」。"""
 
     def setUp(self):
         self.events: list[str] = []
@@ -787,7 +786,7 @@ class PcCaptureLogClassificationTests(unittest.TestCase):
     def test_black_frame_right_after_input_is_reported_as_waiting(self):
         lines = self._retry_events("BLACK_OR_INVALID_FRAME", 98.0)
         self.assertTrue(lines)
-        self.assertTrue(all("事件=等待画面就绪" in line for line in lines))
+        self.assertTrue(all("事件=未取得有效画面，等待重试" in line for line in lines))
         self.assertTrue(all("抓帧失败" not in line for line in lines))
         self.assertIn("距上次动作=2.0秒", lines[0])
 
@@ -796,7 +795,7 @@ class PcCaptureLogClassificationTests(unittest.TestCase):
             lines = self._retry_events("BLACK_OR_INVALID_FRAME", None)
             self.assertTrue(lines)
             self.assertTrue(all("事件=后台抓帧失败" in line for line in lines))
-            self.assertTrue(all("等待画面就绪" not in line for line in lines))
+            self.assertTrue(all("未取得有效画面，等待重试" not in line for line in lines))
         with self.subTest("距上次动作超过窗口"):
             lines = self._retry_events(
                 "BLACK_OR_INVALID_FRAME",
@@ -804,13 +803,13 @@ class PcCaptureLogClassificationTests(unittest.TestCase):
             )
             self.assertTrue(lines)
             self.assertTrue(all("事件=后台抓帧失败" in line for line in lines))
-            self.assertTrue(all("等待画面就绪" not in line for line in lines))
+            self.assertTrue(all("未取得有效画面，等待重试" not in line for line in lines))
 
     def test_api_failure_right_after_input_is_still_reported_as_failure(self):
         lines = self._retry_events("API_FAILURE:BitBlt", 99.0)
         self.assertTrue(lines)
         self.assertTrue(all("事件=后台抓帧失败" in line for line in lines))
-        self.assertTrue(all("等待画面就绪" not in line for line in lines))
+        self.assertTrue(all("未取得有效画面，等待重试" not in line for line in lines))
 
     def test_one_blackout_keeps_one_classification_across_window_boundary(self):
         """同一次黑屏：退避把时间推过 12 秒后，整轮分类不能从等待翻回失败。"""
@@ -819,7 +818,7 @@ class PcCaptureLogClassificationTests(unittest.TestCase):
         ticks = [100.0, 102.0, 106.0, 110.0, 114.0, 118.0, 122.0, 126.0, 130.0, 134.0]
         lines = self._retry_events("BLACK_OR_INVALID_FRAME", 98.0, clock=ticks)
         self.assertTrue(lines)
-        self.assertTrue(all("事件=等待画面就绪" in line for line in lines))
+        self.assertTrue(all("事件=未取得有效画面，等待重试" in line for line in lines))
         self.assertTrue(all("抓帧失败" not in line for line in lines))
         # 整轮沿用循环开始那一次的采样，打印的也是它，不随时间漂移。
         self.assertTrue(all("距上次动作=2.0秒" in line for line in lines))

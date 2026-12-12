@@ -264,3 +264,34 @@ def test_pc_complete_ten_keeps_the_leading_digit():
     mask[3:27, 24:42] = glyphs[0] > 0
 
     assert _read_digits_pc(mask, glyphs) == 10
+
+
+def test_ocr_trace_reports_selected_value_and_confidence(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+    from auto_game_unified.games.epic7 import knights_support_digits as digits
+
+    frame = np.zeros((20, 20, 3), dtype=np.uint8)
+    monkeypatch.setattr(digits, "_read_region",
+                        lambda *args: (("持有:17", 0.91, (2, 3)),))
+    with recognition_scope():
+        value = digits._ocr_number(frame, r"持有:([0-9]+)", frame=frame, field="holdings")
+        event = recognition_snapshot()[-1]
+    assert value == event["details"]["value"] == 17
+    assert event["score"] == 0.91
+    assert event["threshold"] == digits.OCR_MIN_CONFIDENCE
+    assert event["result"] == "accepted"
+    assert event["details"]["exception_count"] == 0
+
+def test_ocr_evidence_distinguishes_nonfinite_confidence_from_no_reading(monkeypatch):
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+    from auto_game_unified.games.epic7 import knights_support_digits as digits
+
+    patch = np.zeros((18, 24, 3), dtype=np.uint8)
+    monkeypatch.setattr(digits, "_read_region", lambda *_: (("17", float("nan"), (4, 4)),))
+    with recognition_scope():
+        digits._ocr_number(patch, r"(\d+)", frame=patch)
+        observed, = recognition_snapshot()
+
+    assert observed["score"] is None
+    assert observed["details"]["value"] == 17
+    assert observed["details"]["confidence_is_finite"] is False

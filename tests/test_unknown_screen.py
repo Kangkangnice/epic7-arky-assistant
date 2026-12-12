@@ -102,7 +102,7 @@ def test_animated_unknown_page_stops_waiting_after_frame_limit():
     assert waiting_count + exhausted_count == frame_count
     assert clicks == []
     assert any(name.endswith("_unknown_animated_page.png") for name in diagnostics)
-    assert any("画面持续变化" in line for line in logs)
+    assert any("未知画面等待达到" in line for line in logs)
 
 
 def test_black_dynamic_and_battle_frames_are_never_clicked():

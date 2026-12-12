@@ -156,8 +156,7 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
     hero = template_root / "hero"
     navigation = template_root / "navigation"
     evidence = build_hero_evidence(template_root)
-    # 「SSS 材料」徽记的候选模板从证据画像里取，不再手写路径 —— 路径只留一个来源，
-    # 免得「画像说有两张、加载器只读一张」这种口径漂移（本路线踩过同类坑）。
+    # 「SSS 材料」徽记的全部候选模板统一从证据画像读取。
     sss_material = evidence.atom("sss_material")
     # 最高献身技能级别通知：可选共享模板。
     notice_path = hero / "imprint_max_level_notice.png"
@@ -253,9 +252,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
         (970, 845, 370, 110),
     )
     _UP_BADGE_ZONE = (1370, 390, 95, 600)
-    # 右侧卡片条区域。⚠️ 生产判据已改成「Up 角标行 + 可见材料卡轮廓」
-    # （``_up_badge_rows`` / ``_find_visible_material_card``），不再靠这块区域找卡片；
-    # 现在只有测试用它构造「右边缘被遮住」的画面，别当成死常量删掉。
+    # 测试仅用此区域构造「右边缘被遮住」的画面；材料定位使用
+    # Up 角标行与可见卡片轮廓（``_up_badge_rows`` / ``_find_visible_material_card``）。
     _UP_STRIP_ZONE = (1880, 380, 50, 620)
     _IMPRINT_COST_ZONE = (1020, 1025, 75, 50)
     _GREEN_BTN_ZONE = (900, 1020, 500, 90)
@@ -416,7 +414,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._imprint_escape_observations = 0
         if templates.pc:
             # 「加材料」的进展跟踪：上一次动作时的已填槽位数，以及连续无进展的次数。
-            # 槽位数始终不增加 ⇒ 这个英雄加不进材料（多半是刻印已满），换下一个。
+            # 连续未观察到槽位数增加时切换英雄。
             self._imprint_add_last_slots = -1
             self._imprint_add_no_progress = 0
         self._list_end_observations = 0
@@ -1256,8 +1254,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
             return None
 
         # 8. 英雄列表：评级是唯一决策依据（SSS 满级 → 跳过，否则看是否有红点）
-        # 上一版靠"按钮灰/蓝颜色"和"上一张是不是 SSS"的双保险推断都被颜色变种击穿；
-        # 直接看左侧详情面板上的评级字符更稳。
         self.state = HeroSynthState.HERO_LIST
         if self.pending_transmit_target:
             if not self._hero_list_ready(screen):

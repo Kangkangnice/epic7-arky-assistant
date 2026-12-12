@@ -1,13 +1,11 @@
 """Run the existing CLI in a child process and stream its output to the GUI."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from collections import deque
 import json
 import os
 from pathlib import Path
 import queue
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +15,10 @@ from typing import Callable, Mapping
 from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+from auto_game_unified.core.diagnostic_spool import create_session
+from auto_game_unified.core.logging_service import (
+    DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
+)
 from auto_game_unified.desktop.report import export_failure_report
 from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
 
@@ -55,6 +57,8 @@ class WorkerEvent:
     kind: str
     message: str
     exit_code: int | None = None
+    finished_output: tuple[str, ...] | None = field(default=None, compare=False)
+    finished_report: Path | None = field(default=None, compare=False)
 
 
 class WorkerController:
@@ -65,9 +69,8 @@ class WorkerController:
         data_root: Path | None = None,
         popen: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
         log_path: Path | None = None,
-        max_log_bytes: int = 5 * 1024 * 1024,
-        log_backups: int = 4,
-        snapshot_limit: int = 30,
+        max_log_bytes: int = DEFAULT_LOG_BYTES,
+        log_backups: int = DEFAULT_LOG_BACKUPS,
     ) -> None:
         self.repo_parent = repo_parent
         # 运行产物（工作进程日志、失败快照）的根目录。打包安装后由 app 传入
@@ -79,11 +82,10 @@ class WorkerController:
         )
         self.max_log_bytes = max_log_bytes
         self.log_backups = log_backups
-        self.snapshot_limit = snapshot_limit
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
         self._events: queue.Queue[WorkerEvent] = queue.Queue()
-        self._evidence_lock = threading.Lock()
+        self._log_writer = LogWriter()
         self._temporary: tempfile.TemporaryDirectory[str] | None = None
         self.stop_file: Path | None = None
         self._last_output = "-"
@@ -93,10 +95,17 @@ class WorkerController:
         # 本次运行的启动条件。收尾成包要用（勾了哪几条、后端、输入通道、次数），
         # 这些信息只在这里有，子进程的输出里不完整。
         self._request: RunRequest | None = None
+        self.latest_report: Path | None = None
 
     @property
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
+
+    @property
+    def finalizing(self) -> bool:
+        """The child has exited, but its reader may still be publishing a report."""
+        reader = self._reader
+        return reader is not None and reader.is_alive() and not self.running
 
     @property
     def recent_output(self) -> tuple[str, ...]:
@@ -138,12 +147,18 @@ class WorkerController:
                     "运行次数不能为负数" if minimum == 0 else "运行次数必须是正整数"
                 )
 
-        self._temporary = tempfile.TemporaryDirectory(
-            prefix="epic7-auto-assistant-"
-        )
+        from auto_game_unified.desktop.legacy_diagnostics import migrate_legacy_diagnostics
+
+        try:
+            removed, omitted = migrate_legacy_diagnostics(self.data_root, MODE_SPECS)
+            if removed:
+                self._write_evidence(f"旧诊断归档 清理文件={removed} 保留策略省略={omitted}")
+        except OSError as error:
+            self._write_evidence(f"旧诊断归档失败：{error}", level=LogLevel.WARNING)
+        self._temporary = create_session(self.data_root)
         self.stop_file = Path(self._temporary.name) / "stop.signal"
         # 路线参数走**文件**、不走命令行：Windows 下命令行要过一遍引号与编码，
-        # 中文和引号容易被吃掉（本项目在中文路径上踩过这类坑）。
+        # 避免命令行转义影响中文和引号。
         # 文件写在这一次运行专用的临时目录里，子进程结束后随目录一起清掉。
         params_file: Path | None = None
         if request.params:
@@ -156,6 +171,7 @@ class WorkerController:
         self._stop_requested = False
         self._force_stopped = False
         self._request = request
+        self.latest_report = None
         # 次数写在 ``--daily-tasks`` 里（``世界首领战:2,竞技场:3``）；界面每次都把
         # 勾选那几条的次数原样传下来 ⇒ 命令行里写的就是界面上看到的。
         # 界面**没有**传次的路线（命令行 ``--daily`` 的用法）就用该路线自己的默认值。
@@ -324,12 +340,14 @@ class WorkerController:
                     if any(row.status == "待确认" for row in rows):
                         message = "结果待确认"
             try:
-                snapshot = self._snapshot_current_frame(exit_code) if exit_code != 1 else None
+                checkpoint = self.stop_file.with_name("current_checkpoint.zip") if self.stop_file else None
+                snapshot = checkpoint if checkpoint is not None and checkpoint.is_file() and (
+                    self._force_stopped or exit_code not in {0, 1, 2, 130}
+                ) else None
             except OSError as error:
                 snapshot = None
-                self._write_evidence(f"事件=退出快照保存失败 原因={error}")
-            # 只有运行失败才留诊断包。完成、资源耗尽、用户停止都不留：这三类
-            # 每次都会发生，留包只会把真正失败的那次埋掉。
+                self._write_evidence(f"事件=退出快照保存失败 原因={error}", level=LogLevel.WARNING)
+            # 仅异常退出追加近期子进程输出，正常现场使用独立的最近运行包。
             if exit_code not in {0, 2, 130}:
                 for output in self._recent_output:
                     self._write_evidence(
@@ -344,44 +362,49 @@ class WorkerController:
                 f"最后输出={self._last_output} "
                 f"现场={snapshot if snapshot is not None else '-'}"
             )
-            if exit_code == 1 and not self._force_stopped:
-                self._emit_failure_report(exit_code)
+            if self.stop_file is not None:
+                first = self.stop_file.with_name("first_failure.zip")
+                latest = self.stop_file.with_name("latest_run.zip")
+                checkpoint = self.stop_file.with_name("current_checkpoint.zip")
+                if first.is_file():
+                    # A real failure may have occurred earlier in the same run.
+                    self._emit_failure_report(exit_code)
+                elif self._force_stopped:
+                    if checkpoint.is_file() or latest.is_file():
+                        self._emit_failure_report(
+                            exit_code, latest_snapshot=True,
+                            incident_override=checkpoint if checkpoint.is_file() else latest,
+                            forced_stop=True,
+                        )
+                elif exit_code not in {0, 2, 130}:
+                    self._emit_failure_report(exit_code, incident_override=(
+                        checkpoint if checkpoint.is_file() else None
+                    ))
+                elif latest.is_file():
+                    self._emit_failure_report(exit_code, latest_snapshot=True)
             self._events.put(
                 WorkerEvent(
                     "finished",
                     message,
                     exit_code=exit_code,
+                    finished_output=tuple(self._recent_output),
+                    finished_report=self.latest_report,
                 )
             )
         finally:
             self._cleanup_temporary()
 
-    def _write_evidence(self, message: str) -> None:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        line = f"{timestamp} {message}\n"
-        with self._evidence_lock:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            if (
-                self.log_path.exists()
-                and self.log_path.stat().st_size + len(line.encode("utf-8"))
-                > self.max_log_bytes
-            ):
-                self._rotate_evidence_logs()
-            with self.log_path.open("a", encoding="utf-8") as file:
-                file.write(line)
+    def _write_evidence(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:
+        self._log_writer.write(
+            self.log_path, format_log_line(message, level=level) + "\n",
+            max_bytes=self.max_log_bytes, backups=self.log_backups,
+            on_failure=lambda error: self.notice(f"[WARNING] 桌面日志写入失败 原因={error}"),
+            on_recovery=lambda: self.notice("桌面日志写入恢复"),
+        )
 
-    def _rotate_evidence_logs(self) -> None:
-        oldest = Path(f"{self.log_path}.{self.log_backups}")
-        if oldest.exists():
-            oldest.unlink()
-        for index in range(self.log_backups - 1, 0, -1):
-            source = Path(f"{self.log_path}.{index}")
-            if source.exists():
-                source.replace(Path(f"{self.log_path}.{index + 1}"))
-        if self.log_path.exists():
-            self.log_path.replace(Path(f"{self.log_path}.1"))
-
-    def _emit_failure_report(self, exit_code: int) -> None:
+    def _emit_failure_report(self, exit_code: int, *, latest_snapshot: bool = False,
+                             incident_override: Path | None = None,
+                             forced_stop: bool = False) -> None:
         """把失败现场收成诊断包，并通知界面。
 
         诊断包是附加产物：写盘失败只记一行日志，不能顶掉 ``finished`` 事件，
@@ -401,48 +424,21 @@ class WorkerController:
                 exit_code=exit_code,
                 last_output=self._last_output,
                 recent_output=tuple(self._recent_output),
-                incident_path=self.stop_file.with_name("first_failure.zip") if self.stop_file else None,
+                incident_path=incident_override or (self.stop_file.with_name(
+                    "latest_run.zip" if latest_snapshot else "first_failure.zip"
+                ) if self.stop_file else None),
+                latest_snapshot=latest_snapshot,
+                forced_stop=forced_stop,
             )
         except Exception as error:  # 成包失败不改写退出码与结束事件
-            self._write_evidence(f"事件=诊断包生成失败 原因={error}")
+            message = f"事件=诊断包生成失败 原因={error}"
+            self._events.put(WorkerEvent("log", message))
+            self._write_evidence(message, level=LogLevel.ERROR)
             return
-        self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
-        self._write_evidence(f"事件=诊断包 路径={path}")
-
-    def _snapshot_current_frame(self, exit_code: int) -> Path | None:
-        if exit_code in {0, 2, 130}:
-            return None
-        root = self.data_root
-        # 一次可能跑了好几条路线，每条各写各的 ``epic7_<模式>/current.png``。
-        # 出问题的那条一定是刚写过的那条 ⇒ 取**最新**的一张存下来，
-        # 不去猜「是哪条路线挂的」（猜错会把别的路线的旧帧当成现场）。
-        candidates = list(
-            (root / "runtime_diagnostics").glob("epic7_*/current.png")
-        )
-        if not candidates:
-            return None
-        try:
-            source = max(candidates, key=lambda path: path.stat().st_mtime_ns)
-        except OSError:
-            return None
-        destination_dir = root / "runtime_diagnostics" / "desktop_worker"
-        destination_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        route = source.parent.name.removeprefix("epic7_")
-        destination = destination_dir / f"{timestamp}_{route}_exit_{exit_code}.png"
-        shutil.copy2(source, destination)
-        self._prune_failure_snapshots(destination_dir)
-        return destination
-
-    def _prune_failure_snapshots(self, destination_dir: Path) -> None:
-        if self.snapshot_limit < 1:
-            return
-        snapshots = sorted(
-            destination_dir.glob("*.png"),
-            key=lambda path: (path.stat().st_mtime_ns, path.name),
-        )
-        for path in snapshots[: -self.snapshot_limit]:
-            path.unlink()
+        self.latest_report = path
+        if not latest_snapshot:
+            self._events.put(WorkerEvent("report", str(path), exit_code=exit_code))
+        self._write_evidence(f"事件={'最近运行现场' if latest_snapshot else '诊断包'} 路径={path}")
 
     def _cleanup_temporary(self) -> None:
         if self._temporary is not None:

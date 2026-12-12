@@ -382,6 +382,7 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
     row = next(row for row in source.rows if row.kind is ShopItemKind.MYSTIC)
     clock = _Clock()
     clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
     runner = ShopRefreshRunner(
         ShopRefreshStateMachine(1),
         _runtime(
@@ -389,7 +390,7 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
             clock=clock,
             clicks=clicks,
             swipes=[],
-            logs=[],
+            logs=logs,
         ),
         observer=observer,
         sleep=clock.sleep,
@@ -402,6 +403,8 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
     assert actions.count("open_purchase_confirm") == 1
     assert actions.count("confirm_purchase") == 1
     assert runner.machine.stats.initial_mystic == 1
+    assert any("流程统计=记为购买" in line and
+               "判定依据=货架稳定且未识别到原可买货位" in line for line in logs)
     sold = observer.observe(sold_screen)
     sold_row = next(row for row in sold.rows if row.kind is ShopItemKind.MYSTIC)
     assert runner._is_known_sold(sold_row)

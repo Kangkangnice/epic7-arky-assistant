@@ -129,7 +129,7 @@ DIFFICULTY_SLOT_HEIGHT = 82
 DIFFICULTY_SELECTED_WHITE_LEVEL = 200
 DIFFICULTY_SELECTED_WHITE_MIN = 2500
 # 「可用（已解锁未选中）」= 亮红色爪痕；「锁定」= 同一图标但压暗。
-# 实测 2026-12-05 PC 锁定槽亮红像素 0；模拟器第三阶段帧另两槽 360~444。
+# 标定帧中 PC 锁定槽亮红像素为 0，模拟器可用槽为 360~444。
 # ⚠️ 只用**亮红出现**来授权选择；槽位暗 / 背景传单 / 截图颜色都不能单独推出解锁。
 DIFFICULTY_AVAILABLE_RED_VALUE = 150
 DIFFICULTY_AVAILABLE_RED_MIN = 100
@@ -244,9 +244,8 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
 class ExpeditionStateMachine:
     _REFERENCE_SIZE = EXPEDITION_REFERENCE_SIZE
     _THRESHOLD = 0.88
-    # 实机画面会动画/色彩漂移：远征“营地待机”锚点在实时帧最低约 0.835
-    # （见 runtime_diagnostics 实机帧 20260826_081022），故对其单独放宽到 0.82；
-    # 其余锚点沿用 0.88（出发按钮在实时帧稳定命中 1.0，无需放宽）。
+    # 营地待机锚点受动画和色彩影响：标定最低约 0.835，门槛为 0.82。
+    # 其余锚点用 0.88；标定帧的出发按钮得分为 1.0。
     _THRESHOLDS = EXPEDITION_THRESHOLDS
     _REGIONS = EXPEDITION_REGIONS
 
@@ -536,10 +535,8 @@ class ExpeditionStateMachine:
     def _on_posters_list(self, screen: np.ndarray) -> bool:
         """通缉传单列表已稳定出现。
 
-        实机帧中“出发”按钮会随列表滑入动画延迟出现（runtime_diagnostics
-        20260826_081147 中出发按钮低于阈值、但列表标题+返回键稳定命中 ~0.99），
-        故同时接受“出发按钮已就位”或“列表标题+返回键齐备”两种信号，使列表
-        动画期间也能被识别为通缉传单列表。
+        接受“出发按钮已就位”或“列表标题与返回键齐备”。
+        列表滑入时按钮可能低于阈值，标定帧中标题和返回键仍约为 0.99。
         """
         if self.is_in_state(screen, ExpeditionState.DIFFICULTY):
             return False
@@ -1110,13 +1107,10 @@ def detect_resume_point(
 class ExpeditionRunner(TransactionalRunnerBase):
     """远征 Runner：**事务型主循环**（见 ``transactional_runner_base``）。
 
-    ⚠️ 2026-09-26 之前，本类是「自带独立主循环」的裸定义（``super()`` 0 次）——
-    与 ``ArenaRunner`` **各抄了一份**主循环、转场验收、失败诊断、收尾回首页、
-    战斗看护接线（约 750 行重复），而且两份已经开始各改各的（超时口径
-    40/40/60/60/120/45 对 45 秒一刀切、失败诊断函数两个名字）。
-    现在这些都来自 ``TransactionalRunnerBase``，本类只剩**远征自己的业务规则**。
+    公共主循环、转场验收、诊断和战斗监督由 ``TransactionalRunnerBase`` 提供；
+    本类声明远征业务规则。
 
-    ⚠️ 收尾回首页的注入契约**没变**：``finish_home`` 仍是实例属性
+    ⚠️ 收尾回首页使用实例属性 ``finish_home``
     （基类 ``__init__`` 里赋值），由 ``main._install_finish_home`` 注入。
     ⚠️ 它**不是** ``ModeRunnerBase`` 的子类 —— 那是另一套主循环，理由见基类模块
     docstring 与 ``modes.TRANSITION_EXEMPT`` / ``CONCLUSION_GATE_DECLARATION`` 里的表态。

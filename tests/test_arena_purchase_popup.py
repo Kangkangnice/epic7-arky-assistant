@@ -265,9 +265,10 @@ class CloseOutDismissTests(unittest.TestCase):
         )
         self.assertEqual([True], homed, "关完弹窗必须照常回家")
         self.assertTrue(
-            any("已退回对手列表" in line for line in recorder.lines),
-            f"没记下「已离开弹窗」的日志：{recorder.lines}",
+            any("购买弹窗未再识别到" in line for line in recorder.lines),
+            f"没记下弹窗识别结果：{recorder.lines}",
         )
+        self.assertFalse(any("已退回对手列表" in line for line in recorder.lines))
 
     def test_close_out_does_not_click_when_no_popup(self):
         """不在弹窗上收尾 ⇒ **一个点击都不许发**（fail-closed）。"""
@@ -300,7 +301,7 @@ class CloseOutDismissTests(unittest.TestCase):
         )
         self.assertEqual([True], homed, "关不掉也要照旧回家（不改结论）")
         self.assertTrue(
-            any("购买弹窗未关闭" in line for line in recorder.lines),
+            any("购买弹窗关闭未确认" in line for line in recorder.lines),
             f"关不掉必须留痕：{recorder.lines}",
         )
 

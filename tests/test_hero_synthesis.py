@@ -992,7 +992,7 @@ def test_sss_material_transmit_returns_once_and_continues_cycle():
     names = [
         line.split("动作=")[1].split()[0]
         for line in logs
-        if "执行点击" in line and "动作=" in line
+        if "发起点击" in line and "动作=" in line
     ]
     assert completed == 1
     assert names.count("confirm_transmit") == 1
@@ -2717,8 +2717,7 @@ class TransitionContractSwitchTests(unittest.TestCase):
             runner._require_transition_contract(
                 HeroAction("y", (0, 0), source_page="刻印加材料", target_pages=())
             )
-        # 同页动作**带证据**才算合法 —— 这正是本次对齐要解决的问题：
-        # 以前它们靠 target_pages 里塞当前页过检查，契约形同虚设。
+        # 同页动作须提供页内变化证据才符合转场契约。
         runner._require_transition_contract(
             HeroAction(
                 "z",
@@ -3317,7 +3316,7 @@ class RunnerFlowTests(unittest.TestCase):
 
         self.assertEqual(2, len(clicks))
         self.assertIn(
-            "重试=open_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=open_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             "\n".join(logs),
         )
 
@@ -3373,7 +3372,7 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("当前页面=筛选面板（三星已选中）", output)
         self.assertIn("目标页面=英雄列表", output)
         self.assertIn(
-            "重试=close_filter 原因=原页面仍存在且目标页面未出现",
+            "重试=close_filter 原因=来源页面仍被识别，目标页面未通过验收 尝试=2/4",
             output,
         )
         self.assertIn("完成=close_filter 目标页面=英雄列表", output)
@@ -3449,7 +3448,7 @@ class RunnerFlowTests(unittest.TestCase):
             runner.run(max_cycles=1)
 
         clicked = [
-            line for line in logs if "执行点击" in line and "动作=" in line
+            line for line in logs if "发起点击" in line and "动作=" in line
         ]
         self.assertTrue(any("动作=open_imprint" in line for line in clicked))
         self.assertFalse(any("动作=next_card" in line for line in clicked))
@@ -3563,7 +3562,7 @@ class RunnerFlowTests(unittest.TestCase):
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs
-            if "执行点击" in line and "动作=" in line
+            if "发起点击" in line and "动作=" in line
         ]
         self.assertEqual(1, completed)
         self.assertEqual("open_filter", names[0])
@@ -3617,7 +3616,7 @@ class RunnerFlowTests(unittest.TestCase):
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs
-            if "执行点击" in line and "动作=" in line
+            if "发起点击" in line and "动作=" in line
         ]
         self.assertEqual(
             [

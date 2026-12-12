@@ -554,9 +554,7 @@ _PAGE_STATES = (
 class WorldBossStateMachine:
     """世界首领战一轮循环的纯视觉决策。
 
-    页面识别统一走 ``evidence/world_boss.py`` 的页面组合（锚点已做过全库排他性
-    扫描），状态机不再自己写「靠上下文猜这是哪一页」的判据 —— 那种判据在
-    「状态拨错」时不会自愈，只会卡到超时。
+    页面识别使用 ``evidence/world_boss.py`` 的页面证据组合，不从状态机上下文推定页面。
     """
 
     _REFERENCE_SIZE = WORLD_BOSS_REFERENCE_SIZE
@@ -598,7 +596,7 @@ class WorldBossStateMachine:
         # 保留本次自然收工依据，供结果汇总与视觉判据复核。
         self.stop_basis = ""
         self.stamina_replenished = 0
-        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
+        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」。
         self.stamina_budget = StaminaBudget()
         self.auto_click_attempted = False
         self._confirmed_page = ""
@@ -686,10 +684,8 @@ class WorldBossStateMachine:
                 screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE,
             )
         if match is None and name == "result_title":
-            # 结算面板是半透明的，底色跟着战斗画面走：同一张模板在 2026-12-10 A+ 帧
-            # 只到 0.51~0.55（位置正确、背景不相关）。身份改由前景白字确认，
-            # 位置仍限本页搜索区；页面组合里 ``world_boss.result`` 照旧受
-            # ``level_reward_title`` 排他，低通口径与阈值都不动。
+            # 半透明结算面板的底色随战斗画面变化。原匹配失败时在本页区域以
+            # 前景白字确认；页面组合仍排除战斗级别奖励面板。
             return find_foreground_white_text(
                 screen, self._REGIONS[name], SHARED_TEXT_ANCHORS[name],
                 self._REFERENCE_SIZE,
@@ -1117,7 +1113,7 @@ def detect_resume_point(
        **不丢奖励、不误点**。
 
     骑士团主页用 ``machine.at_knights_home`` 单独判：它是导航链的中间站，落 ``entry``
-    让导航从那一级接着往下走（``navigation`` 里那条分支本来就写好了，此前没有调用方）。
+    让导航从该中间站继续执行。
     """
     page = machine.observe_page(screen)
     if page is WorldBossState.BATTLE:
@@ -1311,14 +1307,14 @@ class WorldBossRunner(ModeRunnerBase):
             screen,
             action=action,
             attempt=self._battle_attempts,
-            conclusion="多次点击战斗开始后战斗画面始终未出现",
+            conclusion="多次点击战斗开始后始终未识别到战斗画面",
         )
         self.runtime.log(
-            f"模式={self._MODE_LABEL} 停止=战斗始终未开启 "
+            f"模式={self._MODE_LABEL} 停止=始终未识别到战斗画面 "
             f"尝试={self._battle_attempts}次 现场={diagnostic}"
         )
         raise RuntimeError(
-            f"点「战斗开始」{self._battle_attempts} 次仍未进入战斗；"
+            f"点「战斗开始」{self._battle_attempts} 次仍未确认进入战斗；"
             f"已安全停止并保存诊断 {diagnostic}"
         )
 
@@ -1329,7 +1325,7 @@ class WorldBossRunner(ModeRunnerBase):
     def _on_action_exhausted(self, action: WorldBossAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
-            self.resource_reason = "生命之叶确认多次未生效"
-            self.runtime.log("模式=世界首领战 停止=生命之叶确认多次未生效")
+            self.resource_reason = "生命之叶确认多次后未见动作出口证据"
+            self.runtime.log("模式=世界首领战 停止=生命之叶确认多次后未见动作出口证据")
             return True
         return False

@@ -6,21 +6,15 @@ import pytest
 
 
 _THEME_APPLIED = False
+_SAVED_REPORT = "E7-20261210-1200-ABCD.zip"
 
 
 @pytest.fixture
-def desktop_window(tmp_path, monkeypatch):
+def desktop_window(tmp_path, monkeypatch, request):
     """每个用例一个干净窗口，但**主题只设一次、窗口用完即销毁**。
 
-    两条都不能省，否则这个文件会越跑越慢（2026-12-01 实测：34 条用例整文件
-    单进程要 586 秒，而最后一条单独跑只要 1.5 秒）：
-
-    - ``apply_theme`` 是**全局**操作（``setTheme`` + 给 QApplication 重设样式表 +
-      重设字体），每调一次都要把当时活着的控件全部重走一遍。用例越多、之前留下的
-      窗口越多，这一次的代价就越大（实测每多一个未销毁窗口 +0.7 秒）。
-      主题是全局状态，设一次就够，重复设不会带来任何差别。
-    - ``close()`` 只是把窗口藏起来，控件还在。必须 ``deleteLater`` 并处理掉
-      deferred delete，控件才真的释放（否则每个用例留 500 多个控件在进程里）。
+    ``apply_theme`` 会在 QApplication 级刷新样式和字体，只需设置一次。
+    ``close()`` 不销毁控件；每个窗口须调用 ``deleteLater`` 并处理延迟删除事件。
     """
 
     global _THEME_APPLIED
@@ -41,6 +35,24 @@ def desktop_window(tmp_path, monkeypatch):
         _THEME_APPLIED = True
     monkeypatch.setattr(QtDesktopWindow, "_ensure_consent", lambda self: None)
     monkeypatch.setattr(QtDesktopWindow, "_start_update_check", lambda self: None)
+    if getattr(request, "param", None) == "restart-with-report":
+        from zipfile import ZipFile
+
+        from auto_game_unified.desktop import session
+
+        reports = tmp_path / "reports"
+        reports.mkdir()
+        with ZipFile(reports / _SAVED_REPORT, "w") as saved:
+            saved.writestr("metadata.json", '{"run": "A"}')
+        session.save(
+            session.session_path(tmp_path),
+            session.SessionState(
+                selection=("world_boss",),
+                last_run=session.LastRun(
+                    at="2026-12-10 12:00", summary="竞技场 ✓", report_name=_SAVED_REPORT,
+                ),
+            ),
+        )
     worker = WorkerController(repo_parent=tmp_path, data_root=tmp_path)
     window = QtDesktopWindow(
         controller=DesktopController(worker=worker), worker=worker,
@@ -495,8 +507,7 @@ def test_capture_v3_layout_evidence(desktop_window, tmp_path):
         assert image.save(str(output / f"{name}.png")), name
 
     def size_exactly(width, height):
-        # resize()/setGeometry() 都被窗口管理钳回「屏幕 + 边框」（1600x1000 屏实测
-        # 变 1615x1015），文件名写 1920x1080 而实际不是；setFixedSize 才真正到位。
+        # 固定窗口尺寸，确保截图文件名与实际控件尺寸一致。
         window.setFixedSize(width, height)
 
     window._route_checks["arena"].click()
@@ -992,12 +1003,141 @@ def test_exports_pc_environment_failure_without_selecting_a_route(desktop_window
     assert window.export_button.isVisible()
     window.export_button.click()
 
-    archive_path, = (window.data_root / "diagnostics").glob("*.zip")
+    archive_path, = (window.data_root / "reports").glob("*.zip")
+    assert not list((window.data_root / "diagnostics").glob("*.zip"))
     with ZipFile(archive_path) as archive:
         assert f"后端=pc 环境检测阻止：{reason}" in archive.read(
             "logs/desktop_preflight.log"
         ).decode("utf-8")
         assert all(not name.startswith("diagnostics/") for name in archive.namelist())
+
+
+def test_saves_report_identity_from_finished_run_instead_of_next_worker(desktop_window):
+    from auto_game_unified.desktop import session
+
+    window = desktop_window
+    reports = window.data_root / "reports"
+    window.worker.latest_report = reports / "E7-20261210-1300-FFFF.zip"
+    window._save_last_run(
+        0, output=("每日任务汇总：竞技场 ✓",), report=reports / _SAVED_REPORT,
+    )
+    last = session.load(window._session_path).last_run
+    assert last.summary == "竞技场 ✓"
+    assert last.report_name == _SAVED_REPORT
+
+
+@pytest.mark.parametrize("desktop_window", ["restart-with-report"], indirect=True)
+def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeypatch):
+    from zipfile import ZipFile
+
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.worker import WorkerController
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    reports = window.data_root / "reports"
+    archive = reports / _SAVED_REPORT
+    notices = []
+    monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda _: True)
+    assert tuple(window.controller.selection) == ("world_boss",)
+    assert window.worker.latest_report is None
+
+    window._on_export_clicked()
+    assert notices[-1] == ("success", "运行诊断包", str(archive))
+    assert list(reports.glob("*.zip")) == [archive]
+
+    archive.unlink()
+    window._on_export_clicked()
+    assert "不含运行现场" in notices[-1][1]
+    with ZipFile(notices[-1][2]) as fallback:
+        assert '"mode": null' in fallback.read("metadata.json").decode()
+        assert all("world_boss" not in name for name in fallback.namelist())
+
+    before = list(reports.glob("*.zip"))
+    with monkeypatch.context() as active:
+        active.setattr(WorkerController, "running", property(lambda _self: True))
+        window._on_export_clicked()
+    assert notices[-1][1] == "本次运行尚未结束"
+    assert list(reports.glob("*.zip")) == before
+
+    with monkeypatch.context() as finalizing:
+        finalizing.setattr(WorkerController, "finalizing", property(lambda _self: True))
+        window._on_export_clicked()
+    assert notices[-1][1] == "本次运行正在收尾"
+    assert list(reports.glob("*.zip")) == before
+
+    window._on_check_done(RuntimeError("窗口不可用"))
+    assert session.load(window._session_path).last_run.report_name is None
+
+
+@pytest.mark.parametrize("desktop_window", ["restart-with-report"], indirect=True)
+@pytest.mark.parametrize("phase", ["packaging", "finished-queued", "no-report"])
+def test_close_preserves_the_new_run_export(desktop_window, monkeypatch, phase):
+    from zipfile import ZipFile
+
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.controller import DesktopController
+    from auto_game_unified.desktop.worker import WorkerController, WorkerEvent
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    worker = window.worker
+    window._poll_timer.stop()
+    packaging = phase == "packaging"
+    monkeypatch.setattr(WorkerController, "finalizing", property(lambda _: packaging))
+    monkeypatch.setattr(window, "_notify", lambda *_: None)
+    worker._events.put(WorkerEvent("started", "自动化已启动"))
+    window._poll_worker()
+    assert session.load(window._session_path).last_run.report_name == _SAVED_REPORT
+
+    if packaging:
+        assert not window.close()
+        assert window.isVisible()
+        assert not window.start_button.isEnabled()
+        preflight_results = []
+        monkeypatch.setattr(window, "_show_preflight_result", lambda *args, **kwargs: preflight_results.append(args))
+        window._on_start_done(None, RuntimeError("late start recheck"))
+        assert preflight_results == []
+        packaging = False
+
+    report_name = "E7-20261210-1300-FFFF.zip" if phase != "no-report" else None
+    report = window.data_root / "reports" / report_name if report_name else None
+    if report is not None:
+        with ZipFile(report, "w") as archive:
+            archive.writestr("metadata.json", '{"run": "B"}')
+    worker._events.put(WorkerEvent(
+        "finished", "运行完成", exit_code=0,
+        finished_output=("每日任务汇总：刷书签 ✓",), finished_report=report,
+    ))
+
+    if phase == "packaging":
+        window._poll_worker()
+        assert not window.isVisible()
+    else:
+        assert window.close()
+    last = session.load(window._session_path).last_run
+    assert last.report_name == report_name
+    assert last.summary == "刷书签 ✓"
+
+    new_worker = WorkerController(repo_parent=window.data_root, data_root=window.data_root)
+    restarted = app.QtDesktopWindow(
+        controller=DesktopController(worker=new_worker), worker=new_worker,
+        data_root=window.data_root, template_root=window.data_root,
+    )
+    try:
+        assert tuple(restarted.controller.selection) == ("world_boss",)
+        notices = []
+        monkeypatch.setattr(restarted, "_notify", lambda *args: notices.append(args))
+        monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda _: True)
+        restarted._on_export_clicked()
+        if report is not None:
+            assert notices[-1] == ("success", "运行诊断包", str(report))
+        else:
+            assert "不含运行现场" in notices[-1][1]
+    finally:
+        restarted.close()
+        restarted.deleteLater()
 
 
 def test_reminder_switch_turns_the_closeout_inspection_off_and_back_on(

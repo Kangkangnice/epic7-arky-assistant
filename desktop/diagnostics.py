@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+from io import BytesIO
 import json
 from pathlib import Path
 import platform
 import re
-from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -16,12 +16,19 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
+from auto_game_unified.core.logging_service import (
+    DEFAULT_LOG_BACKUPS, PREFLIGHT_LOG_BYTES, PREFLIGHT_LOG_BACKUPS,
+    append_log, format_log_line, log_parts, write_environment_snapshot,
+)
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
+from auto_game_unified.desktop.report_storage import (
+    DEFAULT_ARCHIVE_BYTES, DEFAULT_KEEP, DEFAULT_MAX_AGE_DAYS, DEFAULT_TOTAL_BYTES, publish_archive,
+)
 if TYPE_CHECKING:
     from auto_game_unified.desktop.preflight import PreflightReport
 
 PREFLIGHT_LOG_NAME = "desktop_preflight.log"
-_PREFLIGHT_LOG_LIMIT = 256 * 1024
+_TRACE_LIMIT = 256 * 1024
 
 # QQ 通知出错时日志里可能带出 C2C 请求地址；openid 是接收者的个人标识，导出前抹掉。
 _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
@@ -29,18 +36,11 @@ _OPENID_PATH = re.compile(r"(/v2/users/)[^/\s\"']+(/messages)")
 
 def append_preflight_log(root: Path, backend: str, message: str) -> None:
     path = root / "runtime_logs" / PREFLIGHT_LOG_NAME
-    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} {message}\n".encode("utf-8")
+    line = format_log_line(f"后端={backend} {message}") + "\n"
     if message in {"环境检测开始", "运行环境复检开始"}:
-        identity = json.dumps(current_build_identity(PRODUCT_VERSION), ensure_ascii=False)
-        line += f"{datetime.now():%Y-%m-%d %H:%M:%S} 后端={backend} 构建身份={identity}\n".encode("utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file() and path.stat().st_size + len(line) > _PREFLIGHT_LOG_LIMIT:
-        path.replace(path.with_suffix(".log.1"))
-    with path.open("ab") as log:
-        log.write(line)
-
-
-_TRACE_LIMIT = 256 * 1024
+        identity = json.dumps(diagnostic_build_identity(), ensure_ascii=False)
+        line += format_log_line(f"后端={backend} 构建身份={identity}") + "\n"
+    append_log(path, line, max_bytes=PREFLIGHT_LOG_BYTES, backups=PREFLIGHT_LOG_BACKUPS, binary=True)
 
 
 def _trace_path(root: Path, backend: str, failed: bool = False) -> Path:
@@ -55,18 +55,15 @@ def _save_trace(path: Path, trace: EnvironmentTrace, build: dict) -> None:
 
 
 def _write_trace_payload(path: Path, payload: dict) -> None:
-    temporary = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                suffix=".tmp", delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(payload, stream, ensure_ascii=False)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    if len(data) > _TRACE_LIMIT:
+        # Keep the failure/stage identity and the fact that events were omitted.
+        payload = {**payload, "events": [],
+                   "omitted_events": payload.get("omitted_events", 0) + len(payload.get("events", []))}
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if len(data) > _TRACE_LIMIT:
+            raise OSError("环境检测清单超过大小上限")
+    write_environment_snapshot(path, data)
 
 def _read_trace(path: Path) -> tuple[dict | None, str]:
     """Read a bounded snapshot and distinguish absent from unusable evidence."""
@@ -95,7 +92,7 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                        probe: Callable[[], PreflightReport]) -> PreflightReport:
     """Retain the actual detection, never rerun it when exporting."""
     trace = EnvironmentTrace(backend, purpose)
-    build = current_build_identity(PRODUCT_VERSION)
+    build = diagnostic_build_identity()
     latest = _trace_path(root, backend)
 
     def persist(path: Path) -> None:
@@ -179,71 +176,128 @@ def environment_summary(root: Path, backend: str, detection_id: str | None) -> s
         return ""
 
 
+def environment_log_lines(root: Path, backend: str, detection_id: str | None) -> list[str]:
+    """Render observed events from the exact completed check, without re-probing."""
+    payload, _ = _read_trace(_trace_path(root, backend))
+    if not detection_id or payload is None or payload["detection_id"] != detection_id:
+        return []
+    lines = []
+    for event in payload["events"]:
+        if not isinstance(event, dict):
+            continue
+        lines.append("环境证据 " + json.dumps(_redact_trace(event, Path.home()), ensure_ascii=False))
+    if payload.get("omitted_events"):
+        lines.append(f"环境证据截断 未记录事件={payload['omitted_events']}")
+    lines.append(f"环境检测结束 阶段={payload['last_stage']} 状态={payload['status']} "
+                 f"耗时={payload['elapsed_ms']}ms 错误码={payload['error_code'] or '无'}")
+    return lines
+
+
+def environment_entries(root: Path, home: Path) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
+    status: dict[str, str] = {}
+    entries: list[tuple[str, bytes]] = []
+    for backend in ("emulator", "pc"):
+        for failed in (False, True):
+            path = _trace_path(root, backend, failed)
+            parsed, state = _read_trace(path)
+            name = f"environment/{path.name}"
+            if parsed is not None:
+                try:
+                    text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
+                    data = text.encode("utf-8")
+                    if len(data) > _TRACE_LIMIT:
+                        state = "oversize"
+                    else:
+                        entries.append((name, data))
+                except (ValueError, RecursionError, TypeError):
+                    state = "invalid"
+            status[name] = state
+    return status, entries
+
+
+def diagnostic_build_identity() -> dict:
+    identity = dict(current_build_identity(PRODUCT_VERSION))
+    identity.pop("source_commit", None)
+    identity.pop("source_state", None)
+    return identity
+
+
 def export_diagnostics(
     mode: str | None,
     *,
     root: Path,
     output_dir: Path,
     user_home: Path | None = None,
+    keep: int = DEFAULT_KEEP,
+    archive_max_bytes: int = DEFAULT_ARCHIVE_BYTES,
+    total_max_bytes: int = DEFAULT_TOTAL_BYTES,
+    max_age_days: int = DEFAULT_MAX_AGE_DAYS,
 ) -> Path:
     if mode is not None:
         route_by_name(mode)
     exported_at = datetime.now()
     output_dir.mkdir(parents=True, exist_ok=True)
     archive_path = output_dir / (
-        f"epic7-{mode or 'environment'}-diagnostics-{exported_at:%Y%m%d-%H%M%S}.zip"
+        f"epic7-{mode or 'environment'}-diagnostics-{exported_at:%Y%m%d-%H%M%S-%f}.zip"
     )
     home = user_home or Path.home()
     metadata = {
         "product_version": PRODUCT_VERSION,
-        "build_identity": current_build_identity(PRODUCT_VERSION),
+        "build_identity": diagnostic_build_identity(),
         "mode": mode,
         "exported_at": exported_at.isoformat(timespec="seconds"),
         "python_version": platform.python_version(),
         "platform": platform.platform(),
     }
 
-    with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
-        evidence_status: dict[str, str] = {}
-        for backend in ("emulator", "pc"):
-            for failed in (False, True):
-                path = _trace_path(root, backend, failed)
-                parsed, state = _read_trace(path)
-                name = f"environment/{path.name}"
-                if parsed is not None:
-                    try:
-                        text = json.dumps(_redact_trace(parsed, home), ensure_ascii=False, indent=2)
-                        if len(text.encode("utf-8")) > _TRACE_LIMIT:
-                            state = "oversize"
-                        else:
-                            archive.writestr(name, text)
-                    except (ValueError, RecursionError, TypeError):
-                        state = "invalid"
-                evidence_status[name] = state
-        metadata["environment_evidence"] = evidence_status
-        archive.writestr(
-            "metadata.json",
-            json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8"),
-        )
-        logs = root / "runtime_logs"
-        log_paths = [logs / PREFLIGHT_LOG_NAME, logs / f"{PREFLIGHT_LOG_NAME}.1"]
-        if mode is not None:
-            route_log = logs / f"epic7_{mode}.log"
-            log_paths.extend([route_log, *(Path(f"{route_log}.{index}") for index in range(1, 5))])
-        for path in log_paths:
-            if not path.is_file():
-                continue
+    if min(keep, archive_max_bytes, total_max_bytes, max_age_days) <= 0:
+        raise ValueError("诊断归档容量、数量及期限必须为正数")
+    evidence_status, files = environment_entries(root, home)
+    metadata["environment_evidence"] = evidence_status
+    logs = root / "runtime_logs"
+    log_paths = log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS)
+    if mode is not None:
+        log_paths.extend(log_parts(logs / f"epic7_{mode}.log", backups=DEFAULT_LOG_BACKUPS))
+    for path in log_paths:
+        if path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace")
-            archive.writestr(
-                f"logs/{path.name}",
-                _redact_home(text, home).encode("utf-8"),
-            )
-
-        if mode is not None:
-            diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
-            for path in sorted(diagnostic_dir.glob("*.png")):
-                archive.write(path, f"diagnostics/{path.name}")
-
+            files.append((f"logs/{path.name}", _redact_home(text, home).encode("utf-8")))
+    # Legacy files are readable for explicit exports; new desktop exports do
+    # not recreate or collect standalone screenshots.
+    if mode is not None and output_dir != root / "reports":
+        diagnostic_dir = root / "runtime_diagnostics" / f"epic7_{mode}"
+        for path in sorted(diagnostic_dir.glob("*.png")):
+            if path.stat().st_size <= archive_max_bytes:
+                files.append((f"diagnostics/{path.name}", path.read_bytes()))
+    limit = min(archive_max_bytes, total_max_bytes)
+    omitted = []
+    remaining = dict(files)
+    optional = sorted(remaining, key=lambda name: (
+        2 if name.startswith("environment/") else 0 if name.startswith("diagnostics/") else 1,
+        name,
+    ))
+    while True:
+        metadata["omitted_entries"] = [{"path": name, "reason": "archive_capacity"} for name in omitted]
+        metadata["environment_evidence"] = {
+            name: "omitted_capacity" if name in omitted else state
+            for name, state in evidence_status.items()
+        }
+        with BytesIO() as buffer:
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                for name, content in remaining.items():
+                    archive.writestr(name, content)
+                archive.writestr("metadata.json", json.dumps(metadata, ensure_ascii=False, indent=2))
+            if buffer.tell() <= limit:
+                data = buffer.getvalue()
+                break
+        if not optional:
+            raise OSError("诊断容量不足以保存环境清单")
+        name = optional.pop(0)
+        del remaining[name]
+        omitted.append(name)
+    publish_archive(archive_path, data, keep=keep, archive_max_bytes=archive_max_bytes,
+                    total_max_bytes=total_max_bytes, max_age_days=max_age_days,
+                    legacy_directory=root / "diagnostics" if output_dir == root / "reports" else None)
     return archive_path
 
 
@@ -259,7 +313,8 @@ def _redact_trace(value, home: Path):
     if isinstance(value, str):
         return _redact_home(value, home)
     if isinstance(value, dict):
-        return {key: _redact_trace(item, home) for key, item in value.items()}
+        return {key: _redact_trace(item, home) for key, item in value.items()
+                if key not in {"source_commit", "source_state"}}
     if isinstance(value, list):
         return [_redact_trace(item, home) for item in value]
     return value

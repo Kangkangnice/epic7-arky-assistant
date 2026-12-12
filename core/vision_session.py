@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+
+from auto_game_unified.core.recognition_trace import recognition_active, recognition_scope, record_observation
 from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
@@ -513,7 +515,7 @@ class VisionTracker:
     """Run-local calibration lifecycle. The old action matcher remains authoritative.
 
     No additional game capture is requested. A known foreground lobby is the
-    only calibration opportunity; reconnect or geometry changes invalidate it.
+    only calibration opportunity; network-popup counter or geometry changes invalidate it.
     The immutable VisionSession is replaced, never mutated in another run.
     """
     def __init__(self) -> None:
@@ -538,7 +540,7 @@ class VisionTracker:
         if self.frame_size is not None and size != self.frame_size:
             self.invalidate("viewport_changed")
         if self.network_generation is not None and network_generation != self.network_generation:
-            self.invalidate("network_reconnected")
+            self.invalidate("network_popup_count_changed")
         self.frame_size = size
         self.network_generation = network_generation
 
@@ -577,7 +579,7 @@ class VisionTracker:
             "frame_size": self.frame_size,
             "network_generation": self.network_generation,
             "profile": None if self.session.profile is None else asdict(self.session.profile),
-            "scope": "read-only calibration; no newly approved production fallback",
+            "scope": "read-only calibration",
         }
 
 
@@ -597,16 +599,39 @@ def current_session() -> VisionSession:
 
 
 def read_profile_atom(
-    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray, *,
+    template_path: str | None = None,
 ) -> NativeAtomReading:
     """One strict native declaration adapter shared by routes and diagnostics."""
-    return current_session().read_native_atom(
+    reading = current_session().read_native_atom(
         screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Variant groups distinguish near-identical renderings by their native
         # peak; a smooth retry would collapse every variant onto the primary.
         text_fallback=atom.text_fallback and not atom.alt_template_paths,
     )
+    if not recognition_active():
+        return reading
+    attempt = reading.attempt
+    match = attempt.match
+    record_observation(
+        atom.key, attempt.mode, reading.truth.value, frame=screen, region=atom.region,
+        threshold=atom.threshold if attempt.threshold is None else attempt.threshold,
+        score=None if match is None else float(match.score),
+        scale=attempt.scale,
+        center=None if match is None else match.center,
+        details={
+            "template": template_path or atom.template_path,
+            "reference_size": atom.reference_size,
+            "rejection": attempt.rejection,
+            "cardinality": atom.cardinality,
+            "candidate": None if reading.candidate is None else reading.candidate.center,
+            "alternative_score": (None if attempt.alternative is None
+                                  or not math.isfinite(attempt.alternative.score)
+                                  else float(attempt.alternative.score)),
+        },
+    )
+    return reading
 
 
 def read_profile_group(
@@ -617,13 +642,23 @@ def read_profile_group(
     if screen.ndim not in (2, 3) or not screen.size:
         return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "invalid_image")
     readings = tuple(
-        None if template is None else read_profile_atom(screen, atom, template)
-        for template in templates
+        None if template is None else read_profile_atom(
+            screen, atom, template, template_path=path,
+        )
+        for path, template in zip((atom.template_path, *atom.alt_template_paths), templates, strict=True)
     )
-    return combine_native_readings(
+    result = combine_native_readings(
         readings, (screen.shape[1], screen.shape[0]), atom.reference_size,
         cardinality=atom.cardinality,
     )
+    record_observation(atom.key, "variant_group", result.truth.value,
+                       frame=screen, region=atom.region, threshold=atom.threshold,
+                       details={"templates": (atom.template_path, *atom.alt_template_paths),
+                                "variant_truths": [None if reading is None else reading.truth.value
+                                                   for reading in readings],
+                                "selected_index": result.selected_index,
+                                "rejection": result.rejection})
+    return result
 
 
 @contextmanager
@@ -631,7 +666,7 @@ def vision_execution(backend: str) -> Iterator[VisionTracker]:
     tracker = VisionTracker()
     token = _TRACKER_SCOPE.set(tracker)
     try:
-        with matcher.matching_backend(backend):
+        with matcher.matching_backend(backend), recognition_scope():
             yield tracker
     finally:
         _TRACKER_SCOPE.reset(token)

@@ -340,7 +340,7 @@ def test_auto_click_log_names_the_evidence_that_triggered_it():
 
 
 def test_repeated_auto_recovery_stops_interfering_with_the_toggle():
-    """开关确认不得清零整场点击预算；反例为 9 轮反复开关、每轮 2 次输入，必须被总预算约束。"""
+    """三次补开均获确认后，再识别到关闭也只继续监督，不追加点击。"""
     manual = BattleObservation(
         False, True, False, True, AutoBattleState.MANUAL, (900, 80)
     )
@@ -352,8 +352,11 @@ def test_repeated_auto_recovery_stops_interfering_with_the_toggle():
 
     assert supervisor.run(observe, cycle=2) is BattleOutcome.RESULT_REACHED
     assert clicks == [((900, 80), "enable-auto-battle")] * 3
-    assert any(
-        "状态=自动战斗反复被关闭" in line and "累计=3次" in line for line in logs
+    stop_lines = [line for line in logs if "处理=停止操作自动开关" in line]
+    assert len(stop_lines) == 1
+    assert (
+        "状态=识别到自动战斗关闭 此前开启确认次数=3 "
+        "处理=停止操作自动开关，继续监督本场战斗" in stop_lines[0]
     )
     assert diagnostics == []
 

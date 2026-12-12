@@ -32,7 +32,18 @@ def main(argv: list[str] | None = None) -> int:
         with ZipFile(args.archive) as archive:
             names = archive.namelist()
             if any(name.endswith('/report.json') or name == 'report.json' for name in names):
-                output = _render(_load_report(archive))
+                report = _load_report(archive)
+                output = _render(report)
+                if report.get("environment_evidence"):
+                    report_name = next(name for name in names
+                                       if name.endswith("/report.json") or name == "report.json")
+                    output += "\n\n" + _render_environment(
+                        archive, report, report_name.removesuffix("report.json"),
+                    )
+                missing = _missing_evidence(archive, report)
+                if missing:
+                    output += "\n证据完整性：存在未找到的引用（不能据此判定识别失败）\n"
+                    output += "\n".join(f"  缺失 {name}" for name in missing)
             else:
                 output = _render_environment(archive)
     except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError, TypeError, AttributeError, KeyError) as error:
@@ -53,6 +64,36 @@ def _load_report(archive: ZipFile) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("report.json 不是对象")
     return payload
+
+
+def _missing_evidence(archive: ZipFile, report: dict) -> list[str]:
+    names = set(archive.namelist())
+    target = next(name for name in names if name.endswith("/report.json") or name == "report.json")
+    prefix = target.removesuffix("report.json")
+    missing: list[str] = []
+
+    def check(folder: str, name: object) -> None:
+        if isinstance(name, str) and name and folder + name not in names:
+            missing.append(folder + name)
+
+    for name in [*(report.get("frames") or []), *(report.get("logs") or [])]:
+        check(prefix, name)
+    for operation in report.get("operations") or []:
+        check(prefix, operation.get("image"))
+    for item in report.get("additional_incidents") or []:
+        path = item.get("path")
+        if item.get("status") != "captured" or not isinstance(path, str):
+            continue
+        check(prefix, path)
+        if prefix + path not in names:
+            continue
+        incident = _read_object(archive, prefix + path, limit=4 * 1024 * 1024)
+        folder = prefix + path.removesuffix("incident.json")
+        for name in incident.get("files") or []:
+            check(folder, name)
+        for operation in incident.get("operations") or []:
+            check(folder, operation.get("image"))
+    return sorted(set(missing))
 
 
 def _read_object(archive: ZipFile, name: str, *, limit: int = 256 * 1024) -> dict:
@@ -99,17 +140,23 @@ def _command_timing_lines(events: list, *, truncated: bool) -> list[str]:
     return lines
 
 
-def _render_environment(archive: ZipFile) -> str:
-    names = archive.namelist()
-    if "metadata.json" not in names:
-        raise ValueError("包内没有 report.json 或 metadata.json")
-    metadata = _read_object(archive, "metadata.json")
+def _render_environment(archive: ZipFile, metadata: dict | None = None, prefix: str = "") -> str:
+    names = {name.removeprefix(prefix) for name in archive.namelist() if name.startswith(prefix)}
+    if metadata is None:
+        if "metadata.json" not in names:
+            raise ValueError("包内没有 report.json 或 metadata.json")
+        metadata = _read_object(archive, prefix + "metadata.json")
+    if metadata.get("report_kind") == "legacy_migration":
+        return ("历史诊断归档（非本次运行现场）\n"
+                + f"归档文件 {len(metadata.get('files', []))} 项，"
+                + f"按保留策略省略 {len(metadata.get('omitted_entries', []))} 项。\n"
+                + "请按 legacy/ 内的原始路径及发生时间单独核对，不能据此判定当前故障。")
     lines = ["环境诊断包", f"导出时版本 {_clip(metadata.get('product_version'), 80)}",
              "导出身份不代替故障发生时身份。"]
     evidence_status = metadata.get("environment_evidence")
     if isinstance(evidence_status, dict):
         labels = {"absent": "不存在", "oversize": "超过大小上限",
-                  "invalid": "结构无效", "unreadable": "读取失败"}
+                  "invalid": "结构无效", "unreadable": "读取失败", "omitted_capacity": "容量省略"}
         for backend in ("emulator", "pc"):
             for kind in ("failure", "latest"):
                 name = f"environment/environment-{backend}-{kind}.json"
@@ -124,7 +171,7 @@ def _render_environment(archive: ZipFile) -> str:
             name = f"environment/environment-{backend}-{kind}.json"
             if name not in names:
                 continue
-            report = _read_object(archive, name)
+            report = _read_object(archive, prefix + name)
             if report.get("schema_version") != 1:
                 lines.append(f"{name}：未知报告结构，需人工核对")
                 continue
@@ -137,7 +184,7 @@ def _render_environment(archive: ZipFile) -> str:
             build = build if isinstance(build, dict) else {}
             lines.extend(["", f"{backend} / {kind} / 检测 {_clip(detection_id, 80)}",
                           f"发生时间 {_clip(report.get('started_at'), 80)}",
-                          f"发生时源码 {_clip(build.get('source_commit') or '未知', 80)}",
+                          f"发生时软件版本 {_clip(build.get('product_version') or '未知', 80)}",
                           f"状态 {_clip(report.get('status'), 40)} · 错误 {_clip(report.get('error_code'), 40)}",
                           f"最后阶段 {_clip(report.get('last_stage'), 80)} · 耗时 {_clip(report.get('elapsed_ms'), 30)} ms"])
             events = report.get("events")
@@ -168,10 +215,10 @@ def _render_environment(archive: ZipFile) -> str:
     lines.append("环境日志（按实际时间核对，重试次数不等于用户数）：")
     for name in ("logs/desktop_preflight.log.1", "logs/desktop_preflight.log"):
         if name in names:
-            if archive.getinfo(name).file_size > 256 * 1024:
+            if archive.getinfo(prefix + name).file_size > 256 * 1024:
                 lines.append(f"  {name}：超过读取上限，需人工核对")
                 continue
-            raw = archive.read(name)
+            raw = archive.read(prefix + name)
             if len(raw) > 256 * 1024:
                 lines.append(f"  {name}：超过读取上限，需人工核对")
                 continue
@@ -195,6 +242,9 @@ def _render(report: dict) -> str:
         ),
         (
             f"退出码 {report.get('exit_code', '-')}"
+            f" · 最近运行路线 {report.get('observed_route') or '未记录'}"
+            if report.get("report_kind") == "latest_run" else
+            f"退出码 {report.get('exit_code', '-')}"
             f" · 失败路线 {report.get('failed_route') or '未判定'}"
         ),
         (
@@ -213,19 +263,62 @@ def _render(report: dict) -> str:
         lines.append(f"首个故障 {report['first_error']}")
         lines.append(f"截帧时机 {report['window_reason']}")
     lines.append(f"最后输出 {_clip(report.get('last_output'), 160)}")
+    for item in report.get("additional_incidents") or []:
+        if item.get("status") == "captured":
+            lines.append(f"其他故障 {_clip(item.get('route'), 80)} · "
+                         f"{_clip(item.get('error'), 160)} · {item.get('path', '-')}")
+        else:
+            lines.append(f"其他故障 证据读取失败 · {_clip(item.get('error_type'), 80)}")
+    for item in report.get("omitted_entries") or []:
+        lines.append(f"容量省略 {_clip(item.get('path'), 180)}")
+    for item in report.get("session_omitted_entries") or []:
+        lines.append(f"临时容量省略 {_clip(item.get('path'), 180)}")
+    for name in report.get("memory_omitted_entries") or []:
+        lines.append(f"内存容量省略 {_clip(name, 180)}")
+    if report.get("snapshot_kind") == "checkpoint":
+        lines.append(f"崩溃兜底检查点 {_clip(report.get('captured_at'), 80)} · "
+                     f"观察路线 {_clip(report.get('observed_route'), 80)}（非故障瞬间）")
     lines.append("")
     lines.append("识别分数")
     scores = report.get("top_scores") or []
     if not scores:
-        lines.append("  无（未找到失败帧的证据包）")
+        lines.append("  无可展示的识别分数")
     for row in scores:
         score = _num(row.get("score"))
         threshold = _num(row.get("threshold"))
-        relation = ">=" if _passes(row) else "< "
-        state = "observed" if row.get("observed") else "miss    "
+        passed = _passes(row)
+        relation = "??" if passed is None else (">=" if passed else "< ")
+        observed = row.get("observed")
+        truth = row.get("truth")
+        if truth in {"PRESENT", "ABSENT", "UNKNOWN"}:
+            state = {"PRESENT": "observed", "ABSENT": "miss    ", "UNKNOWN": "unknown "}[truth]
+        elif observed is True:
+            state = "observed"
+        elif observed is False and passed is not None:
+            state = "miss    "
+        else:
+            state = "unknown "
         lines.append(
             f"  {score} {relation} {threshold}  {state}  {row.get('atom', '-')}"
         )
+    lines.append("")
+    lines.append("运行时实际识别（末20条，完整记录见 report.json）")
+    trace = report.get("recognition_trace") or []
+    if not trace:
+        lines.append("  无运行时识别记录")
+    for event in trace[-20:]:
+        if isinstance(event, dict):
+            lines.append("  " + _recognition_line(event))
+    lines.append("")
+    lines.append("操作记录")
+    for item in report.get("operations") or []:
+        measurements = item.get("same_frame_measurements") or []
+        lines.append(f"  #{item.get('operation', '-')} {_clip(item.get('action'), 100)} "
+                     f"· {item.get('frame_relation', '-')} · {item.get('image') or '无图'}"
+                     f" · 同帧测量 {len(measurements)} 条（不等同决策依据）")
+        for event in measurements[-3:]:
+            if isinstance(event, dict):
+                lines.append("    " + _recognition_line(event))
     lines.append("")
     lines.append("画面")
     for name in report.get("frames") or []:
@@ -246,6 +339,18 @@ def _render(report: dict) -> str:
     return "\n".join(lines)
 
 
+def _recognition_line(event: dict) -> str:
+    details = event.get("details") or {}
+    if not isinstance(details, dict):
+        details = {}
+    return (f"帧={event.get('frame')} {_clip(event.get('name'), 100)} "
+            f"方法={_clip(event.get('method'), 40)} "
+            f"分数={_num(event.get('score')).strip()} 阈值={_num(event.get('threshold')).strip()} "
+            f"结果={_clip(event.get('result'), 40)} "
+            f"模板={_clip(details.get('template'), 120)} "
+            f"拒绝={_clip(details.get('rejection'), 80)}")
+
+
 def _targets(value: object) -> str:
     if isinstance(value, (list, tuple)) and value:
         return "/".join(str(item) for item in value)
@@ -258,12 +363,12 @@ def _num(value: object) -> str:
     return "  -  "
 
 
-def _passes(row: dict) -> bool:
+def _passes(row: dict) -> bool | None:
     score = row.get("score")
     threshold = row.get("threshold")
     if isinstance(score, (int, float)) and isinstance(threshold, (int, float)):
         return score >= threshold
-    return False
+    return None
 
 
 def _clip(value: object, limit: int) -> str:

@@ -3,11 +3,8 @@ from pathlib import Path
 
 import numpy as np
 
-# ⚠️ 这两条 patch 目标必须是 `hero_vision` 而不是 `hero_synthesis`：
-# 2026-09-30 把「只看画面」的那 50 个方法抽到 `hero_vision.HeroVisionMixin` 之后，
-# `_is_max_rating` 使用 hero_vision.find_template；材料分档使用 measure_template_score。
-# 若图省事在 hero_synthesis 上再导出一次、继续 patch 那边，测试会**照样通过但什么也没验到**
-# （patch 到了一个没人调的名）。patch 目标要跟着代码走。
+# 应替换实际调用点：英雄评级和材料分档分别调用
+# hero_vision.find_template 与 hero_vision.measure_template_score。
 import auto_game_unified.games.epic7.hero_vision as vision_module
 from auto_game_unified.games.epic7.hero_synthesis import (
     HeroSynthStateMachine,

@@ -295,8 +295,7 @@ class StoryResumeProbeTests(unittest.TestCase):
         self.assertEqual(0, machine.completed_cycles)
 
     def test_only_arena_story_and_expedition_expose_a_probe(self):
-        # 探针 2026-09-27 起由工厂 ``modes._resume_probe`` 在注册处现造 ⇒
-        # 断言「注册的那个是用**本路线的判据**造的」。
+        # 路线注册的接力探针必须包装本路线的判据。
         self.assertIs(detect_resume_point, get_mode("story").resume_probe.__wrapped__)
         self.assertIsNotNone(get_mode("arena").resume_probe)
         self.assertIsNotNone(get_mode("expedition").resume_probe)

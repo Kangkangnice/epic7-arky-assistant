@@ -213,6 +213,9 @@ class ProjectLayoutTests(unittest.TestCase):
             # 主线与支线重新进行的不同落点回放。
             "main_story_clear.png",
             "main_story_replay.png",
+            # 带「下一个难度」的重开页（PC 文字栅格化与模板不同），及其背景动画帧。
+            "replay_next_difficulty_pc_live_20261210.png",
+            "replay_next_difficulty_animated_pc_live_20261210.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_repeat"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})

@@ -23,7 +23,12 @@ from auto_game_unified.core.battle_supervisor import (
     BattleSupervisor,
     valid_game_frame,
 )
-from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.matcher import (
+    Match,
+    find_template,
+    load_template,
+    locate_with_fallback,
+)
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
@@ -110,10 +115,10 @@ def build_repeat_templates(template_dir: Path) -> RepeatTemplates:
         clear=load_template(str(template_dir / "clear.png")),
         clear_story=load_template(str(template_root / "story" / "clear.png")),
         results_confirm=load_template(str(template_dir / "results_confirm.png")),
-        # 「重新进行」复用支线场景页那张：主线重开页的按钮比狗粮版式更宽，
-        # 狗粮那张在自己页上 1.0000、到主线页只剩 0.6919；支线这张两页都过
-        # （狗粮 0.9616、主线 0.8393）。不另采图。
-        replay=load_template(str(template_root / "side_story" / "replay.png")),
+        # 「重新进行」只留四个字加一圈按钮底色：体力标、场景背景和窗口黑边都不进模板。
+        # 带「下一个难度」的重开页把同一段文字栅格化在别的亚像素位置，整块按钮或含背景的
+        # 模板在这页只有 0.73（阈 0.82），靠文字兜底才能认出来。
+        replay=load_template(str(template_dir / "replay.png")),
         **asdict(load_stamina_templates(story)),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
     )
@@ -130,7 +135,7 @@ class RepeatStateMachine:
         # 主线 CLEAR 的搜索区来自 `evidence/story.py`，与主线自己的一字不差。
         "clear_story": (500, 150, 900, 700),
         "results_confirm": (1610, 990, 280, 120),
-        # 与 `side_story` 的 replay 搜索区一致（那张模板就是从这一带取的）。
+        # 与 `side_story` 的 replay 搜索区一致（两张模板都是从这一带取的）。
         "replay": (1600, 960, 382, 172),
         **STAMINA_REGIONS,
     }
@@ -191,6 +196,17 @@ class RepeatStateMachine:
             ) is not None:
                 return candidate
             return None
+        # 重开按钮是文字控件，PC 客户端的栅格化差异走类别级文字兜底（原样优先）。
+        if name == "replay":
+            return locate_with_fallback(
+                "replay",
+                screen,
+                self.templates.replay,
+                threshold or self.templates.threshold,
+                region=self._REGIONS[name],
+                reference_size=self._REFERENCE_SIZE,
+                text=True,
+            )
         match = find_template(
             screen,
             getattr(self.templates, name),
@@ -292,8 +308,8 @@ class RepeatStateMachine:
                 self.completed_cycles += 1
                 self._replay_counted = True
             self.state = RepeatState.TEAM
-            # 复用支线那张模板时，命中中心会落在按钮右边缘（1830 / 边界 1835）。
-            # 统一点搜索区中心：两种版式都落在按钮正中，不吃边界运气。
+            # 模板只含四个字，命中中心随版式漂移；统一点搜索区中心，
+            # 各版式都落在按钮正中，不吃边界运气。
             region = self._REGIONS["replay"]
             point = self._scaled_point(
                 screen,

@@ -151,8 +151,8 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertIsNotNone(machine._locate(story_clear, "clear_story"))
         self.assertIsNone(machine._locate(story_clear, "clear"))
 
-    def test_main_story_replay_page_uses_the_shared_side_story_template(self):
-        """主线重开按钮更宽；狗粮模板在两页得分 1.0000/0.6919，支线场景共享候选为 0.9616/0.8393，验证共享候选覆盖。"""
+    def test_main_story_replay_page_uses_the_repeat_template(self):
+        """主线重开按钮更宽；本路线自己的模板在狗粮与主线两页都过阈。"""
         machine = self.machine()
 
         action = machine.next_action(fixture("main_story_replay"))
@@ -162,6 +162,34 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual(1, machine.completed_cycles)
         # 点搜索区中心（1791, 1046），不点模板命中中心（1830，贴右边界）。
         self.assertEqual((1791, 1046), action.point)
+
+    def test_next_difficulty_replay_page_is_recognised(self):
+        """带「下一个难度」的重开页：PC 客户端把同一段文字栅格化在别的亚像素位置。
+
+        认不出来时路线停在重开页直到 45 秒超时收尾 —— 2026-12-10 22:16 实跑就是这样结束的。
+        """
+        machine = self.machine()
+
+        for name in (
+            "replay_next_difficulty_pc_live_20261210",
+            "replay_next_difficulty_animated_pc_live_20261210",
+        ):
+            with self.subTest(fixture=name):
+                action = machine.next_action(fixture(name))
+
+                self.assertEqual("replay", action.name)
+                self.assertEqual(RepeatState.TEAM, machine.state)
+                self.assertEqual(1, machine.completed_cycles)
+
+    def test_replay_anchor_never_fires_on_other_pages(self):
+        """文字兜底会抬分，负例必须逐张守：非重开页不许出现重开命中。"""
+        machine = self.machine()
+
+        for path in sorted(FIXTURES.glob("*.png")):
+            if "replay" in path.stem:
+                continue
+            with self.subTest(fixture=path.stem):
+                self.assertIsNone(machine._locate(fixture(path.stem), "replay"))
 
     def test_replay_page_wins_over_battle_scene_for_resume(self):
         """重开页残留战斗 UI 时优先判重开，不能误认局内。"""

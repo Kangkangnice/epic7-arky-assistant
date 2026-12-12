@@ -144,6 +144,8 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "battle_failed": VisualKind.TEXT,
         "complete_close": VisualKind.COMPOSITE,
         "skip_confirm_prompt": VisualKind.TEXT,
+        # 开战按钮的第三种长相，由路线私有匹配函数读取，不走证据画像原子。
+        "start_mission_team": VisualKind.TEXT,
     },
     "story_star": {
         "episode_title_alt": VisualKind.TEXT,

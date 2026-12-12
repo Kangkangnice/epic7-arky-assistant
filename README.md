@@ -42,7 +42,7 @@
 
 ### 🖥️ 广泛兼容
 
-- **多端适配**：支持 PC 客户端及安卓模拟器，目前已适配雷电、MuMu 模拟器。
+- **多端适配**：安卓模拟器推荐雷电、MuMu，PC 客户端可试用。具体版本及连接方式见[环境兼容性](docs/ENVIRONMENT_COMPATIBILITY.md)。
 - **非前台运行**：游戏窗口无需始终置顶，可在运行任务的同时使用电脑。游戏窗口需保持打开，**不要最小化**；PC 客户端部分操作仍需使用前台或鼠标。
 
 ## 界面预览
@@ -66,7 +66,13 @@
 
 ### 下载与运行
 
-下载 [亚卡助手 v0.1.4 · Windows x64 免安装版](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.4/ArkyAssistant-v0.1.4-win-x64.zip)。完整解压后双击 `ArkyAssistant.exe` 即可运行。PC 客户端与安卓模拟器共用同一个软件包。改动和试用范围见[最新发行说明](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)。
+从[正式发行页](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)下载 Windows x64 版本。PC 客户端与安卓模拟器共用同一个软件包。测试用户请使用维护者提供的对应版本文件，在「关于」页核对版本和构建信息。
+
+**v0.5.0 候选版**　安装版运行 `亚卡助手-安装版-0.5.0.exe`。免安装版将 `ArkyAssistant-v0.5.0-win-x64.zip` 完整解压到新文件夹，再双击 `ArkyAssistant.exe`。两种方式任选一种。升级前先退出旧版，详见[升级说明](docs/USER_GUIDE.md#一使用前准备)。
+
+- **连接游戏**　支持按模拟器品牌查找连接工具。自动检测失败时，可按[连接步骤](docs/USER_GUIDE.md#1-检测环境)指定安装目录。Steam 和独立客户端共用 PC 入口。
+- **进入任务**　大厅左栏的圣域、秘密商店和活动入口按图标或文字定位。竞技场快速开战遇到购旗弹窗时，按购旗设置处理，避免反复点击开战。
+- **停止与资源设置**　本次任务设置损坏时会提示重新确认。停止信号写入失败可重试，PC 后台点击失败会提示异常，处理方法见[常见问题](docs/TROUBLESHOOTING.md#一常见问题)。
 
 <details>
 <summary>从源码运行（适合有 Python 基础的用户）</summary>

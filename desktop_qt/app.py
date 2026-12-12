@@ -1508,7 +1508,7 @@ class QtDesktopWindow(FluentWindow):
             and not self._close_after_report
             and self.consented
         )
-        can_stop = running and not self._stop_requested_by_user and self.floating.outcome != "stopping"
+        can_stop = running and self.floating.outcome != "stopping"
         self.stop_button.setEnabled(can_stop)
         self.log_stop_button.setEnabled(can_stop)
         # 完结后把这颗红色按钮从标题栏撤掉：留着只能点（实为灰）的「安全停止」，
@@ -2063,14 +2063,19 @@ class QtDesktopWindow(FluentWindow):
         session.save(self._session_path, replace(previous, ball_pos={"x": x, "y": y}))
 
     def _on_stop_clicked(self) -> None:
-        if not self.worker.running or self._stop_requested_by_user:
+        if not self.worker.running or self.floating.outcome == "stopping":
             return
-        self._stop_requested_by_user = True
-        self._stopped_route = self.floating.progress.active_mode
-        self.controller.stop()
+        if not self._stop_requested_by_user:
+            self._stop_requested_by_user = True
+            self._stopped_route = self.floating.progress.active_mode
+            self._start_stop_watchdog()
+        try:
+            self.controller.stop()
+        except OSError:
+            self._append_log("停止信号写入失败，可再次点击停止。超时后将尝试强制结束任务。")
+            return
         self.floating.stop_requested()
         self._append_log("已发出安全停止请求。")
-        self._start_stop_watchdog()
 
     def _start_stop_watchdog(self) -> None:
         """用主线程 QTimer 检查停止宽限；卡在底层调用时到期强制结束。"""

@@ -1159,22 +1159,41 @@ def _notify_daily(
         print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
 
 
-def _load_params(path: str | None) -> dict[str, dict[str, Any]]:
-    """读界面传下来的路线参数（``{路线名: {参数名: 值}}``）。
+def _load_params(path: str | None, selected: list[str]) -> dict[str, dict[str, Any]]:
+    """仅未传文件时沿用默认设置。显式交接的本轮设置不能静默回退。"""
+    from auto_game_unified.games.epic7.route_options import clean, options_for
 
-    读不出来就当没有 —— **参数不该阻断整轮任务**，这与「存档读坏了不许崩」是同一条
-    口径（见 ``desktop/session.py`` 的约定 1）。路线名在这里不校验：
-    认不出的路线自然不会被任何 ``run_mode`` 取到。
-    """
-    if not path:
+    if path is None:
         return {}
+    message = "本次任务设置缺失或无效，未启动。请重新确认资源开关和数量上限。"
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
+        raise RuntimeError(message) from None
     if not isinstance(payload, dict):
-        return {}
-    return {name: dict(value) for name, value in payload.items() if isinstance(value, dict)}
+        raise RuntimeError(message)
+    result = {}
+    for mode in selected:
+        options = options_for(mode)
+        if not options:
+            continue
+        raw = payload.get(mode)
+        if not isinstance(raw, dict):
+            raise RuntimeError(message)
+        for option in options:
+            if option.depends_on and raw.get(option.depends_on[0]) != option.depends_on[1]:
+                continue
+            value = raw.get(option.key)
+            if option.kind == "choice":
+                valid = value in [key for key, _ in option.choices]
+            elif option.kind == "roster":
+                valid = isinstance(value, list) and all(isinstance(name, str) for name in value)
+            else:
+                valid = type(value) is int and option.minimum <= value <= option.maximum
+            if not valid:
+                raise RuntimeError(message)
+        result[mode] = clean(mode, raw)
+    return result
 
 
 def _run_daily(
@@ -1205,13 +1224,18 @@ def _run_daily_scoped(
                 print(f"故障信息留存失败：{error}", flush=True)
         print(outcome.progress_line(), flush=True)
 
+    try:
+        params = _load_params(args.params_file, selected)
+    except RuntimeError as error:
+        print(error, flush=True)
+        return 1
     report = run_daily_tasks(
         selected=selected,
         cycles_override=_parse_daily_cycles(args.daily_tasks),
         dry_run=not args.live,
         window_backend=args.window_backend,
         stop_file=Path(args.stop_file) if args.stop_file else None,
-        params=_load_params(args.params_file),
+        params=params,
         # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
         run_mode=(
             run_mode if sleep is None else functools.partial(run_mode, sleep=sleep)
@@ -1415,7 +1439,7 @@ def main(argv: list[str] | None = None) -> int:
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
             # 单路线命令行同样读路线可选项；没有该文件时按默认行为执行。
-            params=_load_params(args.params_file).get(args.mode, {}),
+            params=_load_params(args.params_file, [args.mode]).get(args.mode, {}),
         )
     except ManualStop as error:
         print(f"手动停止 模式={args.mode} 原因={error}", flush=True)

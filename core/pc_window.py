@@ -18,6 +18,7 @@ import psutil
 import pyautogui
 
 from .environment_trace import ProbeError, note, tracing_environment
+from .runtime import PurchaseReceiptUnclear
 from .pc_client_rules import admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
@@ -751,7 +752,8 @@ class Epic7PcWindow:
         仅在当前光标与上次助手锚点不同时保存，避免密集点击来回跳动。
         """
         current = wintypes.POINT()
-        self._user32.GetCursorPos(ctypes.byref(current))
+        if not self._user32.GetCursorPos(ctypes.byref(current)):
+            raise RuntimeError("PC 后台点击无法读取光标位置")
         now = (current.x, current.y)
         if self._cursor_anchor is None or now != self._cursor_anchor:
             return now
@@ -759,12 +761,15 @@ class Epic7PcWindow:
 
     def _background_cursor_end(
         self, restore_to: tuple[int, int] | None, last_point: tuple[int, int]
-    ) -> None:
+    ) -> bool:
         if restore_to is not None:
-            self._user32.SetCursorPos(restore_to[0], restore_to[1])
+            if not self._user32.SetCursorPos(restore_to[0], restore_to[1]):
+                self._cursor_anchor = None
+                return False
             self._cursor_anchor = restore_to
         else:
             self._cursor_anchor = last_point
+        return True
 
     def _background_click(self, point: tuple[int, int]) -> None:
         """后台点击：SetCursorPos + WM_ACTIVATE + PostMessage。
@@ -787,29 +792,37 @@ class Epic7PcWindow:
         restore_to = self._background_cursor_begin()
         succeeded = False
         try:
-            self._user32.SetCursorPos(screen_point[0], screen_point[1])
+            if not self._user32.SetCursorPos(screen_point[0], screen_point[1]):
+                raise RuntimeError("PC 后台点击定位失败")
             self._sleep(0.02)
             self._user32.SendMessageW(hwnd, _WM_ACTIVATE, _WA_ACTIVE, 0)
             self._sleep(0.01)
-            self._user32.PostMessageW(hwnd, _WM_MOUSEMOVE, 0, lparam)
+            if not self._user32.PostMessageW(hwnd, _WM_MOUSEMOVE, 0, lparam):
+                raise RuntimeError("PC 后台点击移动消息发送失败")
             self._sleep(0.01)
-            self._user32.PostMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lparam)
-            self._sleep(0.08)
-            self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lparam)
+            self._check_capture_stop()
+            if not self._user32.PostMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lparam):
+                raise RuntimeError("PC 后台点击按下消息发送失败")
+            try:
+                self._sleep(0.08)
+            finally:
+                released = self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lparam)
+            if not released:
+                raise PurchaseReceiptUnclear("PC 后台点击已按下，抬起消息发送失败，需核对游戏状态")
             succeeded = True
         finally:
             # 抬起是 PostMessage 异步投递的：游戏可能还没处理，光标就被搬回去了。
             # 只在消息确实发出、且这次需要还原光标时等一小段（见常量注释）。
             if succeeded and restore_to is not None:
                 self._sleep(_CURSOR_RESTORE_DELAY)
-            restored = restore_to is not None
-            self._background_cursor_end(restore_to, screen_point)
+            restored = self._background_cursor_end(restore_to, screen_point)
+            restore_status = ("是" if restored else "失败") if restore_to is not None else "否(用户未动鼠标)"
             self._emit(
                 f"模式=PC输入 类型=后台点击 画布={point} "
                 f"客户区=({render_x},{render_y}) 屏幕={screen_point} "
                 f"游戏窗口={hwnd} 原前台={previous_foreground} "
                 f"结果={'成功' if succeeded else '失败'} "
-                f"光标已还原={'是' if restored else '否(用户未动鼠标)'}"
+                f"光标已还原={restore_status}"
             )
 
     def _send_click(self, point: tuple[int, int]) -> None:

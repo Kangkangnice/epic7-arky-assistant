@@ -182,6 +182,10 @@ ALIASES = {
         "quick_switch": ("arena", "quick_battle_switch"),
     },
     "shop_refresh": {"buy_button_alt": ("shop_refresh", "buy_button")},
+    # 迷宫流浪商人与秘密商店共用同一个售罄 0/1 模板，不重复登记分类。
+    "labyrinth_stone": {
+        "sold_out_0_of_1_current": ("shop_refresh", "sold_out_0_of_1_current")
+    },
     "stamina": {key: ("story", key) for key in ("stamina_popup", "stamina_material", "stamina_confirm")},
     "repeat": {
         "clear_story": ("story", "clear"),

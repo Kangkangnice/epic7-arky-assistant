@@ -118,7 +118,14 @@ ARENA_RANK_CONFIRM_THRESHOLD = 0.90
 # 例如没有「光辉里程碑」时，下面三项比有该项的账号高约 93px。按单项写死 y 区间
 # 会漏掉少菜单项的账号；整条菜单带一次扫完，命中哪里就点哪里。
 # 只覆盖左侧 240px 宽、y=250~950 的有限区域，不放大到整屏，避免把别的页面混进来。
-LEFT_MENU_REGION = (0, 250, 240, 700)
+LEFT_MENU_REGION = SHOP_REFRESH_REGIONS["lobby_shop_entry"]
+
+# 图标只取避开角标的稳定部分。相对命中中心还原按钮落点，菜单缺项时随图标移动。
+_LEFT_ICON_OFFSETS = {
+    "lobby_sanctuary": (1, 45),
+    "lobby_shop_entry": (-14, 4),
+    "lobby_activity": (-16, 25),
+}
 
 # 白字文字候选的固定阈值（与 ``lobby_story_tight_white`` 同把尺子）。
 WHITE_TEXT_THRESHOLD = 0.90
@@ -127,7 +134,7 @@ WHITE_TEXT_THRESHOLD = 0.90
 #
 # ⚠️ 口径与阈值**必须成对登记**：白掩膜比的是「哪些像素是白的」，
 # 与原样 RGB 的分数不在同一量纲。沿用原样那条 0.82 等于把判据换成另一个东西
-# （项目红线，见 docs/decisions/0013 与 matcher.py 顶部注释）。
+# （项目红线，见 docs/decisions/0019 与 matcher.py 顶部注释）。
 #
 # ⚠️ 这张表的值**优先于调用点传的 threshold**：口径既然在这里定，线也必须在这里定，
 # 否则同一个锚点会有两个出处，改一处漏一处。
@@ -158,11 +165,8 @@ EXTRA_WHITE_CANDIDATES = {
         "activity_more_selected_white",
         "activity_more_text_white",
     ),
-    "lobby_shop_entry": ("lobby_shop_entry_text_white",),
-    # 活动入口带角标/底色变化时原样三候选全不过阈，由白字兜底。
-    "lobby_activity": ("lobby_activity_text_white",),
+    **{name: (f"{name}_text_white",) for name in _LEFT_ICON_OFFSETS},
     "lobby_side_story": ("lobby_side_story_text_white",),
-    "lobby_sanctuary": ("lobby_sanctuary_text_white",),
     # 大厅底部那排入口（钢铁工坊 / 骑士团 / 欧勒毕斯指南）同样是「图标 + 中文名」。
     "lobby_knights": ("lobby_knights_text_white",),
     # 快捷菜单里同样是「图标 + 中文名」，原模板只裁了图标。
@@ -177,9 +181,6 @@ EXTRA_WHITE_CANDIDATES = {
 # 扩展登记须有现场帧、正反回归及点击位置验收。
 NAV_TEXT_ANCHORS: frozenset[str] = frozenset({
     "expedition_entry", "expedition_home",
-    # PC 活动入口标定：木地板底图原样 0.8177~0.8237（阈 0.82），
-    # 未过阈候选低通后 0.8397，落点位于大厅左列。活动页、竞技场、剧情反例未命中。
-    "lobby_activity",
 })
 # ⚠️ lobby_battle / exit_* 不在列：lobby_battle 是带状态角标的图标（去掉角标后
 # 低通仍能过阈 ⇒ 测试明确要求 None）；exit_* 会在「跳过剧情确认」上假命中，
@@ -406,10 +407,7 @@ class NavigationTemplates:
     episode_adventure: np.ndarray
     fodder_stage_title: np.ndarray
     fodder_prepare_battle: np.ndarray
-    # 「秘密商店」入口是唯一会挂通知角标的大厅入口，故它的候选模板**不止一张**
-    # （干净版 + 带角标版），任一过阈即可命中。其余锚点仍是单张 ndarray。
-    lobby_shop_entry: tuple[np.ndarray, ...]
-    # 抗菜单项增减：只含「秘密商店」四字的白字候选，原样图标候选不过阈时才试。
+    lobby_shop_entry: np.ndarray
     lobby_shop_entry_text_white: np.ndarray
     lobby_knights: np.ndarray
     # 大厅底部那排入口下方的「骑士团」三字（白字候选）。盾牌图标跨主题会变暗
@@ -418,12 +416,7 @@ class NavigationTemplates:
     worldboss_entry: np.ndarray
     # 首领战主页选择队伍/管理辅助队伍两种按钮形态均可作为页面证据。
     lobby_worldboss_select_team: tuple[np.ndarray, ...]
-    # 大厅左侧竖排菜单最上面那个「圣域」入口（在「光辉里程碑」上方）。
-    # ⚠️ 截的是**文字标签**而不是那个城墙堡垒图标 —— 图标上没有文字，做模板只会
-    # 截到一片渐变色块；文字是唯一「只此一处」的稳定特征。代价见
-    # ``docs/maintenance/sanctuary.md``「已知缺口」：没有「带红点角标」的第二张候选图。
     lobby_sanctuary: np.ndarray
-    # 抗菜单项增减：只含「圣域」二字的白字候选，原样候选不过阈时才试。
     lobby_sanctuary_text_white: np.ndarray
     # 圣域主页右侧第一行「精灵之森」的文字。**只为 ``observe()`` 判页而存在** ——
     # 导航把画面送到圣域主页后，``_transition`` 要靠 ``observe()`` 认出
@@ -454,13 +447,7 @@ class NavigationTemplates:
     arena_rank_reward_close: np.ndarray
     # ---- 社区签到路线 ----
     # 大厅常驻活动入口，仅作点击目标，不用于判页。
-    # 两种候选覆盖图标角标及位置变化；文字候选避开动态角标。
-    # 标定：2471 张画布帧中，文字候选新增 22 张大厅类命中，未新增其他页面误认。
-    lobby_activity: tuple[np.ndarray, ...]
-    # 活动入口「活动」二字的白字候选，只在三张原样模板全不过阈时启用。
-    # 现场帧（入口带橙红圆点角标、蓝底）原样最高 0.7897、阈 0.82；
-    # 该候选 1.0000@(93,722)。全库 547 帧过阈的 20 张全是大厅类画面，
-    # 活动页、竞技场、剧情反例最高 0.3109。
+    lobby_activity: np.ndarray
     lobby_activity_text_white: np.ndarray
     # 更多精彩活动未选中态，仅作点击目标；列表滚动及记忆选项会改变位置。
     # 选中态另用白字模板，未选中模板在选中态分数为 0.25~0.34。
@@ -652,10 +639,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         fodder_prepare_battle=load_template(
             str(template_root / "repeat" / "prepare_battle.png")
         ),
-        lobby_shop_entry=tuple(
-            load_template(str(template_root / path))
-            for path in (shop_entry.template_path, *shop_entry.alt_template_paths)
-        ),
+        lobby_shop_entry=load_template(str(template_root / shop_entry.template_path)),
         lobby_shop_entry_text_white=load_template(
             str(template_root / "shop_refresh" / "lobby_shop_entry_text_white.png")
         ),
@@ -711,12 +695,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(navigation / "arena_rank_reward_close.png")
         ),
         # 社区导航模板全部必需，缺文件时加载失败。
-        lobby_activity=(
-            load_template(str(navigation / "lobby_activity.png")),
-            load_template(str(navigation / "lobby_activity_label.png")),
-            # 缺少光辉里程碑时入口列上移；前两候选在该样本仅0.31/0.39。
-            load_template(str(navigation / "lobby_activity_alt.png")),
-        ),
+        lobby_activity=load_template(str(navigation / "lobby_activity.png")),
         lobby_activity_text_white=load_template(
             str(navigation / "lobby_activity_text_white.png")
         ),
@@ -809,7 +788,7 @@ class Epic7Navigator:
         "story_ready": (1450, 930, 470, 202),
         "story_ready_updated": (1450, 930, 470, 202),
         "arena_ready": (700, 900, 520, 232),
-        "lobby_shop_entry": SHOP_REFRESH_REGIONS["lobby_shop_entry"],
+        **dict.fromkeys(_LEFT_ICON_OFFSETS, LEFT_MENU_REGION),
         "expedition_battle_title": (0, 35, 350, 180),
         "expedition_season_tab": (250, 140, 500, 200),
         "expedition_season_active": (250, 140, 500, 200),
@@ -873,20 +852,11 @@ class Epic7Navigator:
         # 世界首领战主页右下角「选择队伍」按钮。⚠️ 这里复用 evidence/world_boss.py
         # 的锚点图（不是 navigation 目录下的第二份），避免同一个控件维护两份模板。
         "lobby_worldboss_select_team": WORLD_BOSS_REGIONS["select_team_button"],
-        # 大厅左侧竖排菜单最上面那个「圣域」文字标签。区域只罩住那一行 ——
-        # 实测真机点 (84, 318) 能进圣域主页，命中框中心落在 (84, 314) 附近。
-        # ⚠️ 它同时也是**进入圣域**这个动作的点击目标（``_transition`` 用命中框中心点）。
-        # 左侧菜单整条扫描带：账号缺少「光辉里程碑」时这颗入口上移约 90px。
-        "lobby_sanctuary": LEFT_MENU_REGION,
         # 圣域主页右侧第一行「精灵之森」：**只给 ``observe()`` 判页用**，不是点击目标
         # （点它是 ``sanctuary.py`` 状态机的事）。复用 evidence 那边的区域定义。
         "sanctuary_forest_row": SANCTUARY_REGIONS["forest_row"],
         "tower_home": TOWER_REGIONS["home_enter"],
         # ---- 社区签到路线 ----
-        # 大厅左侧竖排最后一个「活动」入口。区域留得比控件大一圈（图标 y 754~812、
-        # 「活动」二字 y 826~838 ⇒ 控件占 ~75..845），给大厅动画/节日装饰留余量。
-        # ⚠️ 它**同时**是「进入活动」这个动作的点击目标（``_transition`` 用命中框中心）。
-        "lobby_activity": LEFT_MENU_REGION,
         # 活动骨架搜索带 y66~187 同时覆盖两版：380×45 @(0,130)、330×60 @(15,72)。
         # 550 帧标定：两种候选各有 8 / 10 张活动页过阈，反例最高 0.7001（阈 0.90）。
         "activity_page_shell": (0, 66, 400, 121),
@@ -1035,6 +1005,14 @@ class Epic7Navigator:
             if best is None or match.score > best.score:
                 best = match
         if best is not None:
+            if name in _LEFT_ICON_OFFSETS:
+                dx, dy = _LEFT_ICON_OFFSETS[name]
+                return Match(
+                    center=(best.center[0] + round(dx * screen.shape[1] / REFERENCE_SIZE[0]),
+                            best.center[1] + round(dy * screen.shape[0] / REFERENCE_SIZE[1])),
+                    score=best.score,
+                    scale=best.scale,
+                )
             return best
 
         for extra_name in EXTRA_WHITE_CANDIDATES.get(name, ()):
@@ -1074,10 +1052,6 @@ class Epic7Navigator:
                 badge = find_exact_text(screen, (1750, 465, 130, 54), "EVENT", REFERENCE_SIZE)
                 if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * screen.shape[1] / REFERENCE_SIZE[0]:
                     return match
-        if name == "lobby_sanctuary":
-            return confirm_text_template(
-                screen, self.templates.lobby_sanctuary, (18, 300, 145, 90), "圣域", REFERENCE_SIZE,
-            )
         if name == "expedition_entry":
             return confirm_text_template(
                 screen, self.templates.expedition_entry, self._REGIONS[name],

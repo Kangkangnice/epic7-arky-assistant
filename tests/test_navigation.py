@@ -137,7 +137,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(485 <= clicks[0][1] <= 555)
 
     def test_shop_navigation_accepts_entry_with_unread_badge(self):
-        """大厅秘密商店带红 N 角标的真实帧：主模板 0.8098（阈值 0.82），带角标候选须直接命中，不依赖等待重试。"""
+        """带红 N 角标仍应在首次定位成功。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         navigator = self.navigator(
@@ -157,28 +157,16 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(any("模式=刷书签 状态=导航完成" in log for log in logs))
         self.assertFalse(
             any("重试=重新等待稳定来源页" in log for log in logs),
-            "角标帧应当直接被第二张候选模板认出来，而不是去等角标消失",
+            "角标不应阻碍定位",
         )
 
-    def test_shop_entry_candidates_cover_clean_and_badged_lobby(self):
-        """两颗候选模板必须**互补**：干净大厅靠主模板过阈、带角标大厅靠第二张过阈，
-        且各自在对方的状态下都不过阈。少了任何一半，这条判据就是摆设。"""
-        base, badged = build_navigation_templates(TEMPLATES).lobby_shop_entry
-        region = LEFT_MENU_REGION
-        threshold = 0.82
-
-        def best(image, template) -> float:
-            return find_best_template(
-                image, template, region=region, reference_size=REFERENCE_SIZE
-            ).score
-
-        clean = shop_fixture("lobby_shop_entry_low_score_20260831")
-        badged_frame = shop_fixture("lobby_shop_entry_notified_20260927")
-
-        self.assertGreaterEqual(best(clean, base), threshold)
-        self.assertLess(best(clean, badged), threshold)
-        self.assertLess(best(badged_frame, base), threshold)
-        self.assertGreaterEqual(best(badged_frame, badged), threshold)
+    def test_left_menu_uses_one_icon_and_one_label_per_entry(self):
+        templates = build_navigation_templates(TEMPLATES)
+        for name in ("sanctuary", "shop_entry", "activity"):
+            key = f"lobby_{name}"
+            self.assertIsInstance(getattr(templates, key), np.ndarray)
+            self.assertEqual(EXTRA_WHITE_CANDIDATES[key], (f"{key}_text_white",))
+            self.assertIsInstance(getattr(templates, f"{key}_text_white"), np.ndarray)
 
     def test_arena_entry_candidate_ignores_the_changing_upper_half(self):
         """竞技场入口上半部随赛季及段位变化，整钮模板困难样本 0.7786（阈值 0.82）。固定底部标题须在新赛季和段位显示两态均过阈且分数接近。"""
@@ -1250,71 +1238,25 @@ class NavigationTests(unittest.TestCase):
                         f"{name} 上 {anchor} 不该命中（页面会互相串味）",
                     )
 
-    def test_updated_lobby_activity_entry_keeps_the_old_frame_unchanged(self):
-        """大厅活动角标两帧原样 0.7956/0.8049（阈值 0.82），活动文字候选 1.0000/0.9972；无角标原样 1.0000，落点 (85,797)。独立验证困难样本仍不过原样阈值。"""
+    def test_activity_icon_follows_the_button_across_layouts(self):
         navigator = self.navigator([])
-        templates = build_navigation_templates(TEMPLATES)
-        # 第三张是 2026-11-21 为「账号缺少光辉里程碑、整列上移」补的真机重裁图；
-        # 前两张的旧口径与旧帧结论不变。
-        self.assertEqual(3, len(templates.lobby_activity))
-        region = navigator._REGIONS["lobby_activity"]
-
-        for name in (
-            "lobby_activity_updated_live_20261105_1909",
-            "lobby_activity_updated_live_20261105_1942",
+        for name, y in (
+            ("lobby_activity_updated_live_20261105_1909", 796),
+            ("lobby_activity_updated_live_20261105_1942", 796),
+            ("lobby_activity_entry_live_20261006", 820),
+            ("lobby_activity_badge_live_20261208_205934", 703),
         ):
-            screen = fixture(name)
             with self.subTest(frame=name):
-                old_only = matcher.locate_with_fallback(
-                    "lobby_activity",
-                    screen,
-                    templates.lobby_activity[0],
-                    0.0,
-                    region=region,
-                    reference_size=REFERENCE_SIZE,
-                )
-                self.assertIsNotNone(old_only)
-                self.assertLess(old_only.score, 0.82)
-
-                match = navigator._locate(screen, "lobby_activity")
+                match = navigator._locate(fixture(name), "lobby_activity")
                 self.assertIsNotNone(match)
                 self.assertGreaterEqual(match.score, 0.90)
-                # 点击点取命中框中心，必须还落在这一格入口里。
                 self.assertLess(abs(match.center[0] - 85), 6)
-                self.assertLess(abs(match.center[1] - 796), 6)
-
-        old = fixture("lobby_activity_entry_live_20261006")
-        match = navigator._locate(old, "lobby_activity")
-        self.assertIsNotNone(match)
-        self.assertAlmostEqual(match.score, 1.0, places=4)
-        self.assertEqual(match.center, (85, 797))
+                self.assertLess(abs(match.center[1] - y), 6)
 
     def test_badged_activity_entry_is_rescued_by_white_text_candidate(self):
-        """2026-12-08 模拟器现场：入口挂橙红圆点、蓝底，原样三候选全不过阈。
-
-        原样最高 0.7897（阈 0.82），白字候选 1.0000@(93,722)。
-        老帧原样照样 1.0000@(85,797)，白字候选只是兜底，不改老判定。
-        """
-        navigator = self.navigator([])
-        templates = build_navigation_templates(TEMPLATES)
-        self.assertIn("lobby_activity", EXTRA_WHITE_CANDIDATES)
-        self.assertEqual(
-            EXTRA_WHITE_CANDIDATES["lobby_activity"], ("lobby_activity_text_white",)
-        )
-        self.assertEqual(len(templates.lobby_activity), 3)
-
         screen = fixture("lobby_activity_badge_live_20261208_205934")
-        raw_best = max(
-            matcher.locate_with_fallback(
-                "lobby_activity", screen, template, 0.0,
-                region=navigator._REGIONS["lobby_activity"],
-                reference_size=REFERENCE_SIZE,
-            ).score
-            for template in templates.lobby_activity
-        )
-        self.assertLess(raw_best, 0.82)
-
-        match = navigator._locate(screen, "lobby_activity")
+        screen[635:700, :150] = 0
+        match = self.navigator([])._locate(screen, "lobby_activity")
         self.assertIsNotNone(match)
         self.assertGreaterEqual(match.score, 0.90)
         self.assertEqual(match.center, (93, 722))
@@ -3481,7 +3423,7 @@ def test_left_menu_entries_survive_a_missing_milestone_item():
     shop = navigator._locate(shifted, "lobby_shop_entry", 0.82)
     assert shop is not None
     assert shop.center[1] < 520
-    assert shop.score >= 0.90  # 原样候选只到 0.64，命中来自白字文字候选
+    assert shop.score >= 0.90
 
 
 def test_white_text_candidates_click_the_text_center_not_the_template_middle():
@@ -3502,8 +3444,8 @@ def test_white_text_candidates_click_the_text_center_not_the_template_middle():
             and height // 2 + fix[1] == text_center[1]
         ), f"{name}: 校正值 {fix} 与模板 {width}x{height} 的偏差对不上（模板重裁过？）"
 
-    # ② 真机帧回归：同一帧上落点必须是文字中心 364，不是几何中心 372。
     shifted = fixture("lobby_menu_items_missing_20261121")
+    shifted[280:348, :150] = 0
     navigator = Epic7Navigator(
         build_navigation_templates(TEMPLATES),
         Runtime(lambda: shifted, lambda _point: None),
@@ -3602,12 +3544,7 @@ def test_current_event_badge_lobby_battle_anchor_excludes_non_lobby_pages(backen
 
 
 def test_pc_lobby_activity_entry_survives_wood_floor_background():
-    """PC 木地板底图上原样候选贴着 0.82 飘，文字锚点的低通兜底把它稳住。
-
-    贴线帧 `lobby_sanctuary_pc_live_20261203_noon` 原样最高 0.8177（不过阈），
-    PC 后端低通 0.8397；活动页/竞技场/剧情反例全部不得命中。
-    模拟器后端在这张 PC 帧上认不出属预期——它只对自己的现场帧生效。
-    """
+    """PC 木地板背景上命中活动，其他页面不能命中。"""
     lobby = fixture("lobby_sanctuary_pc_live_20261203_noon")
     navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
     with matcher.matching_backend("pc"):
@@ -3636,7 +3573,7 @@ def test_current_side_story_lobby_entry_and_hub_are_recognized(backend):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_noon_lobby_sanctuary_entry_is_recovered_with_its_own_label(backend):
+def test_noon_lobby_sanctuary_icon_survives_obscured_label(backend):
     lobby = fixture("lobby_sanctuary_pc_live_20261203_noon")
     navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: lobby, lambda _: None))
     with matcher.matching_backend(backend):
@@ -3645,6 +3582,8 @@ def test_noon_lobby_sanctuary_entry_is_recovered_with_its_own_label(backend):
         assert match is not None and match.center == (84, 340)
         covered_label = lobby.copy()
         covered_label[322:363, 55:113] = 0
+        assert navigator._locate(covered_label, "lobby_sanctuary") == match
+        covered_label[255:322, :150] = 0
         assert navigator._locate(covered_label, "lobby_sanctuary") is None
 
 
@@ -3712,3 +3651,91 @@ def test_shared_lobby_entries_emit_the_verified_click_and_confirm_target(
                zip(clicks[0], expected_center, strict=True)), (backend, anchor, clicks)
     assert navigator.observe(result).name in targets
     assert any("状态=转场确认" in line for line in logs), logs
+
+
+@pytest.mark.parametrize(("backend", "mode", "target", "expected"), [
+    ("emulator", "sanctuary", "sanctuary_home", (84, 340)),
+    ("pc", "sanctuary", "sanctuary_home", (84, 340)),
+    ("emulator", "shop_refresh", "shop_refresh", (82, 521)),
+    ("pc", "shop_refresh", "shop_refresh", (82, 521)),
+    ("emulator", "community", "activity_menu", (85, 796)),
+])
+def test_bright_lobby_route_click_and_arrival(backend, mode, target, expected):
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    lobby = fixture("lobby_bright_20261212")
+    if mode == "sanctuary":
+        arrival = cv2.cvtColor(imread(FIXTURES.parent / "epic7_sanctuary/home.png"), cv2.COLOR_BGR2RGB)
+    elif mode == "shop_refresh":
+        arrival = shop_fixture("shop_top_live")
+    else:
+        arrival = fixture("activity_menu_live_20261006")
+    plan = get_mode(mode).navigation_plan
+    step = plan.steps[0]
+    clicks = []
+    root = resolve_template_dir(TEMPLATES, backend)
+    with matcher.matching_backend(backend):
+        navigator = Epic7Navigator(
+            build_navigation_templates(root),
+            Runtime(lambda: arrival, clicks.append),
+            sleep=lambda _: None,
+            template_root=root,
+        )
+        assert navigator.observe(lobby).name == step.source
+        result = navigator._transition(
+            step.source, plan.transition_target(step), step.anchor, step.label, source_screen=lobby
+        )
+        assert clicks == [expected]
+        assert navigator.observe(result).name == target
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_left_menu_bright_lobby_without_labels(backend):
+    screen = fixture("lobby_bright_20261212")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: None))
+    with matcher.matching_backend(backend):
+        assert navigator._locate(screen, "lobby_sanctuary").center == (84, 340)
+        for y in (340, 574, 808):
+            screen[y-14:y+14, :150] = 0
+        for name, y in (("sanctuary", 340), ("shop_entry", 520), ("activity", 795)):
+            match = navigator._locate(screen, "lobby_" + name)
+            assert match is not None, name
+            assert abs(match.center[0] - 85) <= 8 and abs(match.center[1] - y) <= 6, match
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("frame", "expected"), [
+    ("lobby_menu_items_missing_20261121", (364, 428, 703)),
+    ("lobby_no_newstory_badge_live_20261122", (364, None, 703)),
+    ("lobby_animated_updated", (364, None, 703)),
+    ("lobby_activity_badge_live_20261208_205934", (364, 545, 703)),
+    ("lobby_spectator_live_20261122", (None,) * 3),
+    ("arena_mode", (None,) * 3),
+    ("activity_menu_live_20261006", (None,) * 3),
+])
+def test_left_menu_identifies_each_label_independently(backend, frame, expected):
+    """逐帧按中文名称标注，缺失项不能借用相邻按钮。"""
+    screen = fixture(frame)
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: None))
+    names = ("sanctuary", "shop_entry", "activity")
+    with matcher.matching_backend(backend):
+        for name, y in zip(names, expected, strict=True):
+            match = navigator._locate(screen, "lobby_" + name)
+            if y is None:
+                assert match is None, name
+            else:
+                assert match is not None and abs(match.center[1] - y) <= 6, name
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_left_menu_label_fallback_when_icons_are_hidden(backend):
+    screen = fixture("lobby")
+    navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: None))
+    for y in (295, 526):
+        screen[y-35:y+35, :150] = 0
+    with matcher.matching_backend(backend):
+        for name, y in (("sanctuary", 339), ("shop_entry", 572)):
+            match = navigator._locate(screen, "lobby_" + name)
+            assert match is not None and abs(match.center[1] - y) <= 6, name

@@ -620,12 +620,7 @@ def test_the_navigator_recognises_the_sanctuary_home():
     assert navigator.observe(frame("lobby_entry")).name == "lobby"
 
 
-def test_the_lobby_entry_anchor_is_the_text_label_not_the_icon():
-    """大厅入口锚点定位在左侧菜单那一行，且**不与骑士团图标区域重叠**。
-
-    ⚠️ 这里守的是「别再把它挪回图标上」：图标没有文字，截出来是一片渐变色块，
-    换个分辨率/换个角标就认不出；文字是只此一处的稳定特征。
-    """
+def test_sanctuary_scans_the_left_menu_without_overlapping_knights():
     from auto_game_unified.games.epic7.navigation import LEFT_MENU_REGION, Epic7Navigator
 
     x, y, width, height = Epic7Navigator._REGIONS["lobby_sanctuary"]

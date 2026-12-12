@@ -616,6 +616,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         expedition_battle_title=load_template(
             str(navigation / "expedition_battle_title.png")
         ),
+        # 只含页签文字一侧：左侧提示点带光晕，烤进模板会把实机帧压到 0.7905。
         expedition_season_tab=load_template(
             str(navigation / "expedition_season_tab.png")
         ),
@@ -1352,7 +1353,7 @@ class Epic7Navigator:
         # 战斗标题成立后，一般选中、赛季选中、两者皆非依次区分三态。
         # 一般选中正例1.0000/0.9734，赛季/第三页0.2891/0.5259；
         # 赛季选中正例1.0000，第三页0.7975、一般页0.8129；
-        # 赛季未选中在一般页0.8975、第三页1.0000、赛季页0.6006。
+        # 赛季未选中在一般页1.0000、第三页1.0000、赛季页0.6111。
         # 一般优先于第三页，不能只凭赛季未选中确认第三页。
         if expedition_title is not None:
             general_active = self._locate(screen, "battle_general_active")
@@ -1371,7 +1372,7 @@ class Epic7Navigator:
             # 标签的文字（它会变，见 ``battle_general_active``）。走到这里时
             # 「一般」也已确认没选中，两者合起来正好等价于「停在第三页」。
             # ⚠️ ``expedition_season_tab``（未选中态）在**一般页**上同样过阈
-            # （实测 0.8975），所以这一条**必须**排在 ``battle_menu`` 后面。
+            # （实测 1.0000），所以这一条**必须**排在 ``battle_menu`` 后面。
             season_tab = self._locate(screen, "expedition_season_tab")
             if season_tab is not None:
                 return PageObservation(

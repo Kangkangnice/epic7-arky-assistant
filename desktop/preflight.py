@@ -1,6 +1,6 @@
 """Read-only checks performed before the desktop UI enables a live run."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 import platform
@@ -42,6 +42,7 @@ class PreflightReport:
     error_code: str | None = None
     detection_id: str | None = None
     adb_connection: AdbConnection | None = None
+    brand: str = ""
 
     @property
     def can_start(self) -> bool:
@@ -67,17 +68,36 @@ def detect_environment(
     else:
         return preferred, report
     other = probe(alternate)
-    return (alternate, other) if other.can_start else (preferred, report)
+    if other.can_start:
+        return alternate, other
+    label = "PC 客户端" if alternate == "pc" else "模拟器"
+    summary = f"另测{label}失败 [{other.error_code or 'ENV-UNKNOWN'}] {other.message}"
+    if other.detection_id:
+        summary += f"（检测编号={other.detection_id}）"
+    return preferred, replace(report, message=f"{report.message} {summary}")
 
 
-def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: str | None = None) -> str:
+_ADB_STEPS = {
+    "ldplayer": "雷电：进入模拟器设置，找到「ADB 调试」，选择「开启本地连接」，保存后按提示重启。",
+    "bluestacks": "蓝叠：设置 → 引擎设置 → 允许 ADB 连接。国际版：设置 → 高级（Advanced）→ Android Debug Bridge，打开并保存。",
+    "androws": "应用宝电脑版：先启动游戏，再检查应用宝的「ADB 调试」开关是否打开。",
+    "mumu": "MuMu：先启动游戏实例，在多开器的设置中心查看「ADB 端口」是否可用。无需手填端口。",
+}
+
+
+def preflight_failure_hint(
+    detail: str, *, recheck: bool = False, error_code: str | None = None, brand: str = "",
+) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
         "ENV-ADB-001": "未找到模拟器连接工具。可启动模拟器后重试，或在模拟器连接助手中选择品牌、安装目录。",
         "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
-        "ENV-ADB-003": "未连接安卓设备，需开启模拟器的 ADB 调试。可使用模拟器连接助手选择品牌或安装目录后重新检测。",
+        "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
+        "ENV-PC-INIT": "PC 窗口检测初始化失败。请确认游戏已启动并切到窗口模式。仍失败请到日志页导出诊断包。",
+        "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
+        "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
-        "ENV-ADB-005": "设备尚未授权 ADB 调试，请在模拟器中确认调试授权后重试。",
+        "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
         "ENV-ADB-007": "发现过多本机监听端口，请关闭无关模拟器或使用高级连接设置。",
         "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
@@ -86,6 +106,9 @@ def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: st
     }
     if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
         return "指定设备未连接，请核对高级连接设置中的设备地址并重新检测。"
+    if error_code == "ENV-ADB-003":
+        step = _ADB_STEPS.get(brand, "请先启动游戏，再打开「模拟器连接助手」选择品牌或安装目录。")
+        return f"未连上模拟器。{step}之后点击「检测环境」。"
     if error_code in hints:
         return hints[error_code]
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
@@ -113,8 +136,10 @@ def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: st
         return "无法连接模拟器，请尝试重启模拟器后重新检测。"
     if "64 位 Windows" in detail:
         return "当前仅支持 64 位 Windows 系统。"
+    if error_code == "ENV-UNKNOWN":
+        return "检测过程意外中断。请在运行日志页点击「导出诊断包」，反馈本次检测编号和客户端版本。"
     if recheck:
-        return "运行环境发生异常，暂时无法开始任务，请重新检测。"
+        return "运行环境复检中断。请重新检测，若仍失败请在运行日志页导出诊断包。"
     return "请确认游戏窗口正常显示后重新检测。若仍失败，请查看运行日志。"
 
 
@@ -160,7 +185,15 @@ def validate_start_plan(
 def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
     if isinstance(error, ProbeError):
         code = error.code
-    note("stage_failed", error_code=code, exception_type=type(error).__name__ if error else None)
+    source = None
+    if error is not None and error.__traceback__:
+        frame = error.__traceback__
+        while frame.tb_next:
+            frame = frame.tb_next
+        origin = frame.tb_frame.f_code
+        source = f"{Path(origin.co_filename).name}:{frame.tb_lineno} {origin.co_name}"
+    note("stage_failed", error_code=code, exception_type=type(error).__name__ if error else None,
+         source=source, winerror=getattr(error, "winerror", None))
     return PreflightReport(PreflightStatus.BLOCK, message, error_code=code)
 
 
@@ -229,7 +262,9 @@ def run_preflight(
         probe = (Epic7Window(connection=adb_connection)
                  if adb_connection is not None and window_factory is Epic7Window else window_factory())
     except Exception as error:
-        return _blocked(str(error), "ENV-UNKNOWN", error)
+        if isinstance(error, ProbeError):
+            return _blocked(str(error), error.code, error)
+        return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
     finish_stage(package=getattr(probe, "game_package", ""))
     stage("capture")
     try:

@@ -283,3 +283,18 @@ def test_managed_environment_export_does_not_collect_legacy_png(tmp_path):
     output = export_diagnostics("story", root=root, output_dir=root / "reports")
     with ZipFile(output) as archive:
         assert not any(name.endswith(".png") for name in archive.namelist())
+
+
+def test_setup_guidance_uses_only_unambiguous_brand(tmp_path):
+    from auto_game_unified.core.environment_trace import note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        note("emulator_processes", families=families)
+        return PreflightReport(PreflightStatus.BLOCK, "未连接", error_code="ENV-ADB-003")
+
+    families = ["mumu_nx", "mumu_legacy"]
+    assert recorded_preflight(tmp_path, "emulator", "manual", probe).brand == "mumu"
+    families.append("ldplayer")
+    assert not recorded_preflight(tmp_path, "emulator", "manual", probe).brand

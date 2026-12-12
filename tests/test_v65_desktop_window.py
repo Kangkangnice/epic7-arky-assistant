@@ -1284,3 +1284,15 @@ def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch
     window._restore_geometry(session.SessionState(window={"x": 300, "y": 200, "w": 900, "h": 600}))
     assert window.geometry().topLeft().x() == 300
     assert window.geometry().topLeft().y() == 200
+
+
+def test_detection_hint_remains_in_log_after_notification(desktop_window):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    window._on_check_done(PreflightReport(
+        PreflightStatus.BLOCK, "初始化失败", error_code="ENV-ADB-INIT",
+    ))
+    assert "ENV-ADB-INIT" in window.status_label.toolTip()
+    assert "导出诊断包" in window.log_text.toPlainText()
+    assert "模拟器" in window.status_label.toolTip()

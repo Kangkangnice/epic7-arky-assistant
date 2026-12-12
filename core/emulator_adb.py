@@ -487,6 +487,7 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
     except (OSError, psutil.Error) as error:
         note("adb_port_owner_discovery_error", exception_type=type(error).__name__)
         return []
+    note("emulator_processes", families=sorted(set(processes) | set(owners.values())))
     if not owners:
         return []
     try:
@@ -613,11 +614,9 @@ def discover_game_device(
             )
         has_unauthorized = any(len(fields := line.split()) >= 2 and fields[1] == "unauthorized"
                            for line in output.splitlines())
-        raise EmulatorNotFound(
-            f"ADB 未连接到安卓设备。{repaired}"
-            "请确认模拟器已启动并开启 ADB 调试，再点「检测环境」。",
-            "ENV-ADB-005" if has_unauthorized else "ENV-ADB-003",
-        )
+        if has_unauthorized:
+            raise EmulatorNotFound("安卓设备尚未授权本机调试。", "ENV-ADB-005")
+        raise EmulatorNotFound(f"ADB 未连接到安卓设备。{repaired}", "ENV-ADB-003")
     selected = game_devices[0]
     if selected_serial and selected.serial != selected_serial:
         raise EmulatorNotFound("已检测到的游戏与指定设备不一致，请重新检测或修改连接配置。", "ENV-GAME-002")

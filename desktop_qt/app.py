@@ -1877,7 +1877,7 @@ class QtDesktopWindow(FluentWindow):
                 self.controller.select_backend(backend)
                 self._append_log(f"已自动切换到{BACKEND_LABELS[backend]}。")
         if isinstance(result, Exception):
-            result = PreflightReport(PreflightStatus.BLOCK, str(result))
+            result = PreflightReport(PreflightStatus.BLOCK, str(result), error_code="ENV-UNKNOWN")
         self._show_preflight_result(result)
         self._sync_from_controller()
 
@@ -1894,7 +1894,12 @@ class QtDesktopWindow(FluentWindow):
             # A newer environment failure takes priority over the previous task report.
             self._clear_run_report_for_preflight()
             self._set_log_expanded(True)
-            hint = preflight_failure_hint(result.message, recheck=recheck, error_code=result.error_code)
+            hint = preflight_failure_hint(
+                result.message, recheck=recheck, error_code=result.error_code, brand=result.brand,
+            )
+            if result.error_code:
+                hint = f"[{result.error_code}] {hint}"
+            self._log_preflight(f"处理建议：{hint}")
             self._set_environment_status("error", f"{stage}失败", hint)
             self._notify("error", f"{stage}失败", hint)
         elif result.warning:
@@ -1997,7 +2002,7 @@ class QtDesktopWindow(FluentWindow):
                     self._set_log_expanded(True)
                     self._notify("error", "任务检查失败", str(error))
                 else:
-                    blocked = PreflightReport(PreflightStatus.BLOCK, str(error))
+                    blocked = PreflightReport(PreflightStatus.BLOCK, str(error), error_code="ENV-UNKNOWN")
                     self._show_preflight_result(blocked, recheck=True)
                 return
             self._show_preflight_result(report, recheck=True)

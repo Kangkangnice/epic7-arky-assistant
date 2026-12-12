@@ -81,7 +81,6 @@ from auto_game_unified.desktop.catalog import (
     grouped_routes,
     route_by_name,
     routes_in_group,
-    unavailable_note,
     visible_backends,
 )
 from auto_game_unified.core.build_identity import current_build_identity
@@ -95,6 +94,7 @@ from auto_game_unified.desktop.onboarding import has_consent, record_consent
 from auto_game_unified.desktop.preflight import (
     PreflightReport,
     PreflightStatus,
+    detect_environment,
     preflight_failure_hint,
     run_preflight,
     template_root_for_backend,
@@ -320,7 +320,7 @@ def _metrics_html(rows: tuple[_ResultRow, ...]) -> str:
 class _Bridge(QObject):
     """后台线程 → 主线程的唯一通道（PySide6 跨线程 emit 自动走 queued connection）。"""
 
-    check_done = Signal(object)          # PreflightReport 或 Exception
+    check_done = Signal(object)          # (backend, PreflightReport) 或 Exception
     start_done = Signal(object, object)  # (PreflightReport 或 None, Exception 或 None)
     update_done = Signal(object)         # UpdateInfo 或 None
 
@@ -1852,13 +1852,17 @@ class QtDesktopWindow(FluentWindow):
         self._log_preflight("环境检测开始")
         self._refresh_actions()
         backend = self.controller.selected_backend
-        connection = self.controller.adb_connection if backend == "emulator" else None
+        connection = self.controller.adb_connection
+
+        def probe(target: str) -> PreflightReport:
+            return recorded_preflight(
+                self.data_root, target, "manual",
+                lambda: run_preflight(window_backend=target, adb_connection=connection if target == "emulator" else None),
+            )
 
         def job() -> None:
             try:
-                result: object = recorded_preflight(
-                    self.data_root, backend, "manual", lambda: run_preflight(window_backend=backend, adb_connection=connection),
-                )
+                result: object = detect_environment(backend, connection, probe)
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
             self._bridge.check_done.emit(result)
@@ -1867,6 +1871,11 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_check_done(self, result: object) -> None:
         self._checking = False
+        if isinstance(result, tuple):
+            backend, result = result
+            if backend != self.controller.selected_backend:
+                self.controller.select_backend(backend)
+                self._append_log(f"已自动切换到{BACKEND_LABELS[backend]}。")
         if isinstance(result, Exception):
             result = PreflightReport(PreflightStatus.BLOCK, str(result))
         self._show_preflight_result(result)
@@ -2215,14 +2224,7 @@ class QtDesktopWindow(FluentWindow):
 
     def _update_pc_note(self, mode: str | None = None) -> None:
         """根据 catalog.unavailable_note 展示当前后端的路线支持说明。"""
-        backend = self.controller.selected_backend
-        note = (
-            unavailable_note(
-                mode, backend, emulator_region=self.controller.emulator_region
-            )
-            if mode is not None
-            else ""
-        )
+        note = self.controller.route_note(mode) if mode is not None else ""
         self.pc_note.setText(note)
         self.pc_note.setVisible(bool(note))
 

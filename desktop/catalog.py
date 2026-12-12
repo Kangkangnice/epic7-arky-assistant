@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Mapping
 
-from auto_game_unified.core.emulator_adb import REGION_OVERSEAS
+from auto_game_unified.core.emulator_adb import REGION_OVERSEAS, REGION_UNKNOWN
 from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
@@ -164,7 +164,9 @@ def unavailable_note(
     if backend == "emulator":
         if mode in PC_ONLY_ROUTES:
             return BACKEND_UNAVAILABLE_NOTES["emulator"]
-        if emulator_region == REGION_OVERSEAS and route_by_name(mode).cn_emulator_only:
+        if emulator_region in (REGION_OVERSEAS, REGION_UNKNOWN) and route_by_name(mode).cn_emulator_only:
+            if emulator_region == REGION_UNKNOWN:
+                return "未确认此渠道支持国服社区签到。"
             return "仅在国服客户端提供，当前模拟器运行的是外服客户端。"
         return ""
     raise ValueError(f"未知窗口后端：{backend}")

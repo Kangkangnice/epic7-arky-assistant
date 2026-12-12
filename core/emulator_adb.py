@@ -35,11 +35,12 @@ from .emulator_rules import (
 #: 第七史诗各发行版本的应用包名，用来从众多 adb 设备里认出「真正在跑游戏的那一个」。
 #: 国服由紫龙发行（官方包及 vivo/应用宝等渠道包），外服由 STOVE 统一发行
 #: （国际/亚/欧/美/日/韩服同一包名）。
-CN_GAME_PACKAGES = (
+COMMUNITY_PACKAGES = (
     "com.zlongame.cn.epicseven",              # 国服官方
     "com.zlongame.cn.epicseven.vivo",         # 国服 vivo 渠道
     "com.tencent.tmgp.zlongame.cn.epicseven", # 国服应用宝渠道
 )
+CN_GAME_PACKAGES = (*COMMUNITY_PACKAGES, "com.zlongame.cn.epicseven.bilibili", "com.zlongame.cn.epicseven.mi")
 OVERSEAS_GAME_PACKAGES = (
     "com.stove.epic7.google",                 # 外服（STOVE：国际/亚/欧/美/日/韩服）
     "com.stove.epic7.google.kbinstaller",     # 外服分发变体
@@ -49,12 +50,17 @@ GAME_PACKAGES = (*CN_GAME_PACKAGES, *OVERSEAS_GAME_PACKAGES)
 #: 命中的包名映射出的客户端区域。未知包名（空串）返回 None。
 REGION_CN = "cn"
 REGION_OVERSEAS = "overseas"
+REGION_UNKNOWN = "unknown"
 
 
 def region_for_package(package: str) -> str | None:
-    if not package:
-        return None
-    return REGION_CN if package in CN_GAME_PACKAGES else REGION_OVERSEAS
+    if package in CN_GAME_PACKAGES:
+        return REGION_CN
+    if package in OVERSEAS_GAME_PACKAGES:
+        return REGION_OVERSEAS
+    if re.fullmatch(r"com\.(?:zlongame\.cn\.epicseven|stove\.epic7\.google)(?:\.[a-zA-Z][a-zA-Z0-9_]*)+", package):
+        return REGION_UNKNOWN
+    return None
 
 #: 未匹配安装布局时，在常见安装根有限搜索标准 adb.exe。
 _ADB_SEARCH_ROOTS = (
@@ -121,6 +127,8 @@ def _run(
             env.pop(name, None)
         prefix = ["-H", "127.0.0.1", "-P", str(server_port)]
     try:
+        if args[2:4] == ["shell", "dumpsys"]:
+            timeout = min(timeout, 3.0)
         result = subprocess.run(
             [str(adb), *prefix, *args],
             env=env,
@@ -141,6 +149,8 @@ def _run(
 
 def _command_kind(args: list[str]) -> str:
     command = args[2:] if args[:1] == ["-s"] else args
+    if command[:2] == ["shell", "dumpsys"]:
+        return "shell foreground activity"
     if command[:2] == ["shell", "pidof"]:
         return "shell pidof"
     if command[:2] == ["shell", "cat"]:
@@ -191,12 +201,16 @@ def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path
         if on_path:
             yield Path(on_path), "PATH"
 
+    tool_names = discovery_executable_names(brand)
     try:
         for process in psutil.process_iter(["exe"]):
             exe = process.info.get("exe")
             if not exe:
                 continue
             executable = Path(exe)
+            if not brand and executable.name.casefold() in tool_names:
+                yield executable, "running_adb"
+                continue
             rule = rule_for_process(executable.name)
             if rule is None or (families and rule.key not in families):
                 continue
@@ -216,7 +230,7 @@ def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path
         return
     for search_root in _ADB_SEARCH_ROOTS:
         if Path(search_root).is_dir():
-            for candidate in _installed_adb_candidates(Path(search_root)):
+            for candidate in _installed_adb_candidates(Path(search_root), names=tool_names):
                 yield candidate, "installation_root"
 
 
@@ -321,6 +335,25 @@ def _boot_identity_digest(result: subprocess.CompletedProcess) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _foreground_package(
+    adb: Path, serial: str, runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
+) -> str | None:
+    try:
+        focus = runner(adb, [
+            "-s", serial, "shell", "dumpsys", "activity", "activities",
+            "|", "grep", "-E", "'mResumedActivity|topResumedActivity|ResumedActivity:'",
+        ])
+    except subprocess.TimeoutExpired:
+        return None
+    if focus.returncode:
+        return None
+    match = re.search(
+        rb"(?:mResumedActivity|topResumedActivity|ResumedActivity)\s*[:=][^\n]*?\s([\w.]+)/",
+        focus.stdout or b"",
+    )
+    return match[1].decode("ascii") if match else None
+
+
 def _probe_devices(
     adb: Path,
     game_packages: tuple[str, ...],
@@ -375,10 +408,17 @@ def _probe_devices(
         if state != "device":
             continue
         online.append(serial)
-        # 逐个包名查进程：命中哪个包名就知道是国服还是外服。
+        # 同一实例可同时运行多个渠道。只查询前台活动，不记录其他应用信息。
+        packages = game_packages
+        if game_packages == GAME_PACKAGES:
+            foreground = _foreground_package(adb, serial, runner)
+            if foreground:
+                if region_for_package(foreground) is None:
+                    continue
+                packages = (foreground,)
         matched_package = ""
         pids: list[int] = []
-        for package in game_packages:
+        for package in packages:
             pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
             pid_text = (pid_result.stdout or b"").decode("utf-8", "replace").strip()
             # pidof 可能返回多个 PID（多进程游戏），取第一个非数字过滤后的值。
@@ -729,11 +769,13 @@ __all__ = [
     "AdbDeviceSpec",
     "AdbEmulatorClient",
     "CN_GAME_PACKAGES",
+    "COMMUNITY_PACKAGES",
     "EmulatorNotFound",
     "GAME_PACKAGES",
     "OVERSEAS_GAME_PACKAGES",
     "REGION_CN",
     "REGION_OVERSEAS",
+    "REGION_UNKNOWN",
     "discover_game_device",
     "find_adb",
     "region_for_package",

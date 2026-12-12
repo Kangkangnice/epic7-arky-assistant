@@ -266,7 +266,7 @@ class Epic7PcWindow:
                 candidate_count += 1
                 note("pc_window_candidate", candidate=candidate_count, process=name, title=title[:120] if rule else self._TITLE,
                      client=rule.key if rule else "unknown",
-                     process_matches=rule is not None, title_matches=title == self._TITLE,
+                     process_matches=rule is not None, title_matches=allowed,
                      identity_admitted=allowed)
                 if tracing_environment():
                     self._observe_candidate_geometry(hwnd, candidate_count)

@@ -53,6 +53,23 @@ class PreflightReport:
         return region_for_package(self.emulator_package)
 
 
+def detect_environment(
+    preferred: str, connection: AdbConnection, probe: Callable[[str], PreflightReport],
+) -> tuple[str, PreflightReport]:
+    """仅手动检测时尝试另一平台，复检和指定设备不改选。"""
+    report = probe(preferred)
+    if report.can_start or connection != AdbConnection():
+        return preferred, report
+    if preferred == "emulator" and report.error_code in {"ENV-ADB-001", "ENV-ADB-003", "ENV-GAME-001"}:
+        alternate = "pc"
+    elif preferred == "pc" and report.error_code == "ENV-PC-001":
+        alternate = "emulator"
+    else:
+        return preferred, report
+    other = probe(alternate)
+    return (alternate, other) if other.can_start else (preferred, report)
+
+
 def preflight_failure_hint(detail: str, *, recheck: bool = False, error_code: str | None = None) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {

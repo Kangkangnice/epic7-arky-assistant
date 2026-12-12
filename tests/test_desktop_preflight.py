@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
     WindowCalibration,
@@ -285,3 +286,21 @@ def test_pc_calibration_evidence_identifies_post_restore_reference():
     calibration = next(event for event in trace.events if event["event"] == "stage_passed" and event["stage"] == "pc_calibration")
     assert calibration["before"] == [1920, 1080]
     assert calibration["before_reference"] == "after_window_restore_before_resize"
+
+
+@pytest.mark.parametrize("backend,code,expected", [
+    ("emulator", "ENV-ADB-001", "pc"),
+    ("emulator", "ENV-GAME-001", "pc"),
+    ("pc", "ENV-PC-001", "emulator"),
+    ("emulator", "ENV-CAP-003", "emulator"),
+    ("emulator", "ENV-ADB-005", "emulator"),
+])
+def test_auto_detection_only_switches_when_target_missing(backend, code, expected):
+    def probe(target):
+        if target == backend:
+            return preflight_module.PreflightReport(PreflightStatus.BLOCK, "missing", error_code=code)
+        return preflight_module.PreflightReport(PreflightStatus.PASS, "ok")
+
+    detect = preflight_module.detect_environment
+    assert detect(backend, AdbConnection(), probe)[0] == expected
+    assert detect("emulator", AdbConnection.guided("mumu"), probe)[0] == "emulator"

@@ -938,6 +938,16 @@ def test_blocked_detection_clears_previous_pass(desktop_window, monkeypatch, exc
     assert f"环境检测阻止：{reason}" in log
 
 
+def test_auto_detected_pc_updates_selected_backend(desktop_window):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    window._on_check_done(("pc", PreflightReport(PreflightStatus.PASS, "ok")))
+    assert window.backend_combo.currentData() == "pc"
+    assert window.controller.selected_backend == "pc"
+    assert window.controller.preflight_report.can_start
+
+
 def test_overseas_emulator_greys_out_and_unchecks_community(desktop_window):
     """检测到外服后：社区签到取消勾选、置灰，并给出仅国服提供的说明。"""
     from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus

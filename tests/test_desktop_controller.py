@@ -261,6 +261,27 @@ class DesktopControllerTest(unittest.TestCase):
             c.toggle("community", True)
             self.assertIn("community", c.selection)
 
+    def test_new_cn_channels_admit_tasks_without_assuming_community_support(self):
+        from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+        for channel in ("mi", "bilibili"):
+            c = DesktopController(worker=_RecordingWorker())
+            c.selection = ["community", "arena"]
+            c.apply_preflight(PreflightReport(
+                PreflightStatus.PASS, "ok", emulator_package="com.zlongame.cn.epicseven." + channel,
+            ))
+            self.assertEqual("cn", c.emulator_region)
+            self.assertEqual(["arena"], c.selection)
+            self.assertIn("渠道", c.route_note("community"))
+
+    def test_unconfirmed_channel_disables_community_only(self):
+        c = DesktopController(worker=_RecordingWorker())
+        c.selection = ["community", "arena"]
+        c.apply_preflight(SimpleNamespace(can_start=True, emulator_region="unknown"))
+        self.assertEqual(["arena"], c.selection)
+        c.toggle("community", True)
+        self.assertNotIn("community", c.selection)
+
     def test_overseas_preflight_drops_selected_community(self) -> None:
         """检测到外服后，已勾选的社区签到立即从选择里移除。"""
         c = self.controller

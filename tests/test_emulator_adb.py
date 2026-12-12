@@ -43,6 +43,17 @@ def _png_bytes(width: int = 1920, height: int = 1080) -> bytes:
 class FindAdbTests(unittest.TestCase):
     """候选发现与标准版本验证。"""
 
+    def test_running_adb_from_custom_installation(self):
+        import auto_game_unified.core.emulator_adb as mod
+        exe = Path("custom") / "HD-Adb.exe"
+        with (
+            patch.object(mod.shutil, "which", return_value=None),
+            patch.object(mod.psutil, "process_iter", return_value=[SimpleNamespace(info={"exe": str(exe)})]),
+            patch.object(mod, "_ADB_SEARCH_ROOTS", ()),
+            patch.object(mod, "_adb_version", return_value="1.0.41"),
+        ):
+            self.assertEqual(exe.resolve(), find_adb())
+
     def test_path_takes_priority(self):
         with (
             patch("auto_game_unified.core.emulator_adb.shutil.which",
@@ -127,6 +138,45 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
             discover_game_device(Path("adb.exe"), runner=lambda _a, args: _result(b"online\tdevice\n" if args == ["devices"] else b""))
 
+    def test_foreground_query_timeout_keeps_bilibili_available(self):
+        def runner(_adb, args):
+            if args == ["devices"]:
+                return _result(b"emulator-5554\tdevice\n")
+            if "dumpsys" in args:
+                raise subprocess.TimeoutExpired(args, 2)
+            return _result(b"43" if args[-1].endswith(".bilibili") else b"")
+
+        device = discover_game_device(Path("adb.exe"), runner=runner)
+        self.assertEqual("com.zlongame.cn.epicseven.bilibili", device.game_package)
+
+    @patch("auto_game_unified.core.emulator_adb._local_emulator_ports", return_value=[])
+    def test_unrelated_foreground_blocks_background_game(self, _ports):
+        def runner(_adb, args):
+            if args == ["devices"]:
+                return _result(b"emulator-5554\tdevice\n")
+            if "dumpsys" in args:
+                return _result(b"topResumedActivity=ActivityRecord{abc u0 other.app/.Main t3}")
+            return _result(b"42")
+
+        with self.assertRaises(EmulatorNotFound):
+            discover_game_device(Path("adb.exe"), runner=runner)
+
+    def test_foreground_channel_wins_over_background_official_game(self):
+        for channel, region in [("bilibili", "cn"), ("mi", "cn"), ("other", "unknown")]:
+            package = "com.zlongame.cn.epicseven." + channel
+
+            def runner(_adb, args, package=package):
+                if args == ["devices"]:
+                    return _result(b"List of devices attached\nemulator-5554\tdevice\n")
+                if "dumpsys" in args:
+                    return _result(f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t7}}".encode())
+                return _result(b"23" if args[-1] == package else b"42")
+
+            device = discover_game_device(Path("adb.exe"), runner=runner)
+            self.assertEqual(package, device.game_package)
+            self.assertEqual(region, region_for_package(package))
+        self.assertIsNone(region_for_package("other.app"))
+
     def test_overseas_package_is_recognized(self):
         listed = _result(b"List of devices attached\nemulator-5554\tdevice\n")
 
@@ -165,6 +215,8 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         calls: list[list[str]] = []
 
         def runner(_adb, args, **_kwargs):
+            if "dumpsys" in args:
+                return _result(returncode=1)
             expected, result = steps.pop(0)
             self.assertEqual(expected, args)
             calls.append(args)
@@ -245,6 +297,8 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         ]
 
         def runner(_adb, args):
+            if "dumpsys" in args:
+                return _result(returncode=1)
             expected, response = steps.pop(0)
             self.assertEqual(expected, args)
             return response

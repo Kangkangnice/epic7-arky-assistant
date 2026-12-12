@@ -8,7 +8,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from auto_game_unified.core.pc_window import (
     LEGACY_TOP,
@@ -73,6 +73,38 @@ class InputModeSwitchTests(unittest.TestCase):
 
 
 class BackgroundClickMessageTests(unittest.TestCase):
+    def test_stop_before_down_and_release_after_down(self):
+        from auto_game_unified.core.runtime import ManualStop
+
+        user32 = self.game._user32
+        self.game.set_capture_stop_check(Mock(side_effect=ManualStop()))
+        with self.assertRaises(ManualStop):
+            self._run((900, 1000))
+        self.assertEqual(user32.PostMessageW.call_count, 1)
+        self.game.set_capture_stop_check(lambda: None)
+        self.game._sleep = Mock(side_effect=[None, None, None, ManualStop()])
+        with self.assertRaises(ManualStop):
+            self._run((900, 1000))
+        self.assertEqual(user32.PostMessageW.call_args.args[1], _WM_LBUTTONUP)
+
+    def test_restore_failure_is_reported_without_repeating_click(self):
+        self.game._user32.SetCursorPos.side_effect = [1, 0]
+        self.game._emit = Mock()
+        self._run((900, 1000))
+        self.assertIn("光标已还原=失败", self.game._emit.call_args.args[0])
+        self.assertEqual(self.game._user32.PostMessageW.call_count, 3)
+
+    def test_failed_background_input_stops_at_failed_stage(self):
+        for cursor, posts, expected in [(0, [], 0), (1, [0], 1), (1, [1, 0], 2), (1, [1, 1, 0], 3)]:
+            with self.subTest(expected=expected):
+                user32 = self.game._user32
+                user32.SetCursorPos.side_effect = [cursor, 1]
+                user32.PostMessageW.reset_mock()
+                user32.PostMessageW.side_effect = posts
+                with self.assertRaises(RuntimeError):
+                    self._run((900, 1000))
+                self.assertEqual(user32.PostMessageW.call_count, expected)
+
     def setUp(self):
         self.game = Epic7PcWindow()
         self.game.set_input_mode(PC_INPUT_BACKGROUND)
@@ -187,10 +219,10 @@ class BackgroundClickMessageTests(unittest.TestCase):
 
         self.game._user32.GetCursorPos.side_effect = fill_cursor
         self.game._user32.SetCursorPos.side_effect = (
-            lambda x, y: trace.append(("SetCursorPos", x, y))
+            lambda x, y: trace.append(("SetCursorPos", x, y)) or 1
         )
         self.game._user32.PostMessageW.side_effect = (
-            lambda _hwnd, msg, _wparam, _lparam: trace.append(("PostMessageW", msg))
+            lambda _hwnd, msg, _wparam, _lparam: trace.append(("PostMessageW", msg)) or 1
         )
         self.game._sleep = lambda seconds: trace.append(("sleep", seconds))
         with (

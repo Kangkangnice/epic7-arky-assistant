@@ -260,6 +260,7 @@ class Runtime:
         self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
             self._record_operation("click", action, {"point": point})
+            self._stop_if_requested()
             if action == "wake-campfire-ui" and self._wake is not None:
                 self._wake(point)
             else:
@@ -293,6 +294,7 @@ class Runtime:
         if self._swipe is None:
             raise RuntimeError("未配置滑动动作")
         self._record_operation("swipe", action, {"start": start, "end": end, "duration_ms": duration_ms})
+        self._stop_if_requested()
         self._swipe(start, end, duration_ms)
 
     def wheel(self, point: tuple[int, int], notches: int, action: str) -> None:
@@ -305,6 +307,7 @@ class Runtime:
         if self._wheel is None:
             raise RuntimeError("未配置滚轮动作")
         self._record_operation("wheel", action, {"point": point, "notches": notches})
+        self._stop_if_requested()
         self._wheel(point, notches)
 
     def back(self, action: str = "back") -> None:
@@ -315,6 +318,7 @@ class Runtime:
             if self._back is None:
                 raise RuntimeError("未配置返回键动作")
             self._record_operation("back", action, {"key": "ESC"})
+            self._stop_if_requested()
             self._back()
 
     def check_stop(self) -> None:
@@ -328,19 +332,19 @@ class Runtime:
         永远丢掉），但日志与 ``manual_stop`` 诊断图只在第一次落地 —— 报告重复的
         代价是刷屏加每秒一张全屏截图，而收益是零。
         """
-        if self._stop_requested is None or not self._stop_requested():
+        if not self._stop_reported and (self._stop_requested is None or not self._stop_requested()):
             return
         message = "收到停止请求，正在中断自动化"
         if not self._stop_reported:
             self._stop_reported = True
-            self.log(message)
-            if os.environ.get(FAILURE_WINDOW_ENV):
-                self.record_snapshot("stopped")
-            elif self.diagnostic_dir is not None and self._last_screen is not None:
-                try:
+            try:
+                self.log(message)
+                if os.environ.get(FAILURE_WINDOW_ENV):
+                    self.record_snapshot("stopped")
+                elif self.diagnostic_dir is not None and self._last_screen is not None:
                     self.save_diagnostic("manual_stop", self._last_screen)
-                except Exception as error:
-                    self._emit(f"停止现场留存失败：{error}")
+            except Exception as error:
+                raise ManualStop(message) from error
         raise ManualStop(message)
 
     def log(self, message: str, *, level: LogLevel = LogLevel.INFO) -> None:

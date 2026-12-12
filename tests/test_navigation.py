@@ -2725,7 +2725,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("expedition")
 
-        self.assertEqual([(1819, 537), (465, 220), (1080, 357)], clicks)
+        self.assertEqual([(1819, 537), (495, 220), (1080, 357)], clicks)
 
     def test_expedition_navigation_accepts_remembered_season_tab(self):
         clicks: list[tuple[int, int]] = []
@@ -2969,6 +2969,18 @@ class NavigationTests(unittest.TestCase):
             0.82,
         )
 
+    def test_season_tab_anchor_matches_when_the_glow_dot_sits_on_the_battle_menu(self):
+        """赛季页签锚点必须在提示点带光晕的一般页上定位成功。
+
+        模板只覆盖页签文字一侧、不含提示点：提示点带光晕压在模板左缘时，
+        含它的整张模板原样只有 0.7905 < 0.82，远征与月塔都会停在「缺少导航锚点」。
+        """
+        navigator = self.navigator([])
+        frame = fixture("battle_menu_season_tab_glow_live_20261210")
+
+        self.assertIsNotNone(navigator._locate(frame, "expedition_season_tab"))
+        self.assertEqual("battle_menu", navigator.observe(frame).name)
+
     def test_labyrinth_navigation_switches_back_from_the_remembered_third_tab(self):
         """迷宫导航须从第三标签页切回一般页；真实反例来源 runtime_diagnostics/epic7_labyrinth_stone/20261012_230202_433099。"""
         clicks: list[tuple[int, int]] = []
@@ -3121,7 +3133,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("expedition")
 
-        self.assertEqual([(1819, 537), (465, 220), (1540, 357)], clicks)
+        self.assertEqual([(1819, 537), (495, 220), (1540, 357)], clicks)
 
     def test_season_menu_entry_anchor_only_matches_the_expedition_card(self):
         """区域放宽到整行后，匹配不能被旁边两张卡抢走。

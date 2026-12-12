@@ -11,6 +11,7 @@ from PIL import Image
 
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
+    Action,
     ArenaOutcome,
     ArenaRunner,
     ArenaState,
@@ -375,3 +376,46 @@ def test_pc_shared_mapping_detects_purchase_popup_and_stays_fail_closed():
         x, y = cancel.center
         assert 573 <= x <= 869 and 770 <= y <= 858
 
+
+QUICK_TARGETS = (
+    ArenaState.QUICK_WAIT,
+    ArenaState.BATTLE,
+    ArenaState.QUICK_RESULT,
+    ArenaState.RESULT,
+)
+
+
+def start_quick_action() -> Action:
+    return Action(
+        name="start-quick-battle",
+        point=(1257, 1045),
+        source_state=ArenaState.TEAM,
+        target_states=QUICK_TARGETS + (ArenaState.TEAM,),
+    )
+
+
+def test_start_quick_battle_lands_back_on_team_when_ticket_popup_appears():
+    """旗帜用完时客户端不切页，只在队伍页上弹「购买旗帜」——这一下已被拒绝。
+
+    现场：2026-12-12 13:16:46 模拟器点快速战斗后连点 4 次、47 秒后才报转场超时，
+    画面一直是压着购买浮层的队伍页。落点必须当场确认并交回决策，由
+    ``next_action`` 顶上那套「买 / 不买 / 体面停」按用户选项收尾。
+    """
+    frame = fixture("ticket_exhausted_popup")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+
+    assert machine._ticket_popup_visible(frame)
+    assert machine.action_target_state(frame, start_quick_action()) is ArenaState.TEAM
+
+
+def test_start_quick_battle_does_not_land_on_plain_team_page():
+    """守卫：没有购买浮层的普通队伍页仍不算落点，不许把「没点动」当生效。"""
+    frame = fixture("team")
+    machine = ArenaStateMachine(
+        build_templates(TEMPLATES), initial_state=ArenaState.TEAM
+    )
+
+    assert not machine._ticket_popup_visible(frame)
+    assert machine.action_target_state(frame, start_quick_action()) is None

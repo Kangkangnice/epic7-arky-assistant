@@ -87,7 +87,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "lobby_knights_text_white": VisualKind.TEXT,
         "worldboss_entry": VisualKind.ICON,
         "lobby_worldboss_select_team": VisualKind.COMPOSITE,  # 选择队伍 + attempt fraction.
-        "lobby_sanctuary": VisualKind.TEXT,
+        "lobby_sanctuary": VisualKind.ICON,
         "lobby_sanctuary_text_white": VisualKind.TEXT,
         "sanctuary_forest_row": VisualKind.TEXT,
         "tower_home": VisualKind.TEXT,
@@ -102,7 +102,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "worldboss_support_reward_close": VisualKind.TEXT,
         "arena_rank_reward_title": VisualKind.TEXT,
         "arena_rank_reward_close": VisualKind.TEXT,
-        "lobby_activity": VisualKind.COMPOSITE,  # Calendar/clock + 活动 across all crops.
+        "lobby_activity": VisualKind.ICON,
         "lobby_activity_text_white": VisualKind.TEXT,
         "activity_more": VisualKind.STATE,  # Gray text on the unselected row.
         "activity_page_shell": VisualKind.COMPOSITE,  # Art strip or back arrow + 活动 header.

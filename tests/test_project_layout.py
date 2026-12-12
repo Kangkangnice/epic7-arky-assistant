@@ -388,9 +388,8 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
 
     def test_sanctuary_templates_exist(self):
-        """圣域的 5 张路线锚点 + 1 张导航入口。
+        """圣域的 5 张路线锚点和大厅入口图标、文字。
 
-        ⚠️ 导航入口 ``lobby_sanctuary`` 截的是**文字标签**不是那个城墙堡垒图标；
         5 张路线锚点里 ``forest_row`` 身兼两职（圣域主页的页面判据 + 进精灵之森的
         点击目标），``claim_text`` 是唯一的「可领」判据，``care_text`` 只回答
         「照料按钮在不在」（能不能点由**文字白不白**另判，见 ``probe_care``）。
@@ -411,6 +410,7 @@ class ProjectLayoutTests(unittest.TestCase):
         )
         navigation = ROOT / "games" / "epic7" / "templates" / "navigation"
         self.assertTrue((navigation / "lobby_sanctuary.png").is_file())
+        self.assertTrue((navigation / "lobby_sanctuary_text_white.png").is_file())
 
     def test_epic7_community_fixture_set_exists(self):
         """社区签到的 19 张竖屏夹具，每一张都有不能删的理由。

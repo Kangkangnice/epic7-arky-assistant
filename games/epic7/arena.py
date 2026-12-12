@@ -1404,6 +1404,13 @@ class ArenaStateMachine:
                 return ArenaState.BATTLE
             if self.is_in_state(screen, ArenaState.RESULT):
                 return ArenaState.RESULT
+            # 旗帜用完时客户端**不切页**，只在队伍页上弹「购买旗帜」浮层 —— 这一下
+            # 已被拒绝，不是「等待页还没渲染」。当场确认落点、交回决策，由
+            # ``next_action`` 顶部那套「买 / 不买 / 体面停」按用户选项收尾。
+            # 留在这里只会按「来源仍在」补点到超时：2026-12-12 模拟器实跑连点 4 次、
+            # 47 秒后报转场失败，而画面一直是压着购买浮层的队伍页。
+            if self._ticket_popup_visible(screen):
+                return ArenaState.TEAM
             return None
         if action.name == "switch-to-quick-battle":
             # 切换生效 = 队伍页变成快速战斗版（宽按钮 + 白色切换控件）。
@@ -1814,6 +1821,10 @@ class ArenaStateMachine:
                             ArenaState.BATTLE,
                             ArenaState.QUICK_RESULT,
                             ArenaState.RESULT,
+                            # 旗帜用完时开战被拒：客户端留在队伍页并弹购买浮层，
+                            # 这一档同样是「点击已生效」，只是结局回到队伍页，
+                            # 由下一轮决策按选项买 / 不买，不在转场里空等。
+                            ArenaState.TEAM,
                         ),
                         reason=(
                             "已开启快速战斗，点击快速战斗按钮进入战斗；"

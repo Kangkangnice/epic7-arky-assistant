@@ -34,6 +34,18 @@
 
 需要背景无关识别时，可使用亮度/颜色掩码、边缘或限定区域匹配，但必须用不同章节背景的截图验证。
 
+### 大厅左侧菜单（模拟器和 PC 共用）
+
+先按每张完整截图里的中文名称确认按钮身份，再裁同一按钮的图标和标签。账号解锁进度不同，不能跨截图按行号配对。每项仅登记一张普通图标和一张 `_text_white` 标签。图标避开左上角通知与文字。
+
+| 按钮 | 素材前缀 | 图标来源（相对 tests/fixtures） | 裁剪 x、y、宽、高 |
+|---|---|---|---|
+| 圣域 | navigation/lobby_sanctuary | epic7_navigation/lobby.png | 64, 270, 40, 49 |
+| 秘密商店 | shop_refresh/lobby_shop_entry | epic7_navigation/lobby_menu_items_missing_20261121.png | 79, 410, 35, 28 |
+| 活动 | navigation/lobby_activity | epic7_navigation/lobby_activity_badge_live_20261208_205934.png | 85, 663, 32, 31 |
+
+[导航](../games/epic7/navigation.py) 在整条左栏内先匹配图标（0.82），再尝试文字（0.90）。落点跟随命中位置，重裁后需复核偏移。[双端回放](../tests/test_navigation.py) 覆盖缺项、亮背景和遮住图标或文字的情形。仅凭背景入口可见不能判定大厅可操作，仍需通过来源页和弹窗检查。
+
 ## 搜索区域与危险按钮
 
 每个模板都必须有尽可能小的搜索区域。搜索区域除了提高准确率，还要明确排除危险按钮。

@@ -50,8 +50,8 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "home_title": (60, 30, 460, 120),
     # 主页「挑战」按钮本体，**不含下方 4 个菱形**。
     "challenge_bar": (700, 180, 540, 120),
-    # 技能面板「升级」标题。主页帧上最高 0.965，阈值取 0.98 压住。
-    "skill_panel_title": (880, 380, 180, 90),
+    # 只取面板内「升级」二字，排除上方仍可见的炉砖。
+    "skill_panel_title": (860, 425, 200, 115),
     # 升级挑战面板「升级奖励」。
     "challenge_panel_reward": (660, 200, 680, 150),
     # 「升级挑战成功」标题。
@@ -65,7 +65,7 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
-# 主页帧上「升级」标题最高 0.965，成功弹窗帧 0.965 但被前面的页面判据挡掉。
+# 短标题沿用严格门槛，避免误认其他升级提示。
 THRESHOLDS["skill_panel_title"] = 0.98
 # 挑战条含按钮边框纹理，主页帧之间最高 0.9839（同为主页，属预期）。
 THRESHOLDS["challenge_bar"] = 0.90

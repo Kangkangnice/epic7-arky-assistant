@@ -1,6 +1,6 @@
 """铁匠之路：页面识别与动作选择回归。
 
-用 21 张实机帧驱动状态机，覆盖页面判定、主页六问顺序、未知画面不点击。
+用双端实机帧驱动状态机，覆盖页面判定、主页六问顺序、未知画面不点击。
 """
 
 from pathlib import Path
@@ -74,9 +74,50 @@ PAGE_CASES = (
 )
 
 
+def test_pc_live_home_uses_shared_text_fallback():
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.visual_evidence import EvidenceState
+    from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+
+    model = build_blacksmith_machine(TEMPLATES)
+    screen = _screen("pc_home_full_20261213.png")
+    with matching_backend("pc"):
+        assert model.next_action(screen).name == "open_storage"
+        result = inspect_profile(screen, model._evidence, TEMPLATES)
+        assert result.pages["blacksmith.home"] is EvidenceState.SAFE
+        assert result.atoms["home_title"].center == model._locate(screen, "home_title").center
+
+
+def test_visual_profile_covers_every_shared_asset():
+    from auto_game_unified.core.visual_evidence import VisualKind, validate_profile
+    from auto_game_unified.tools.vision_baseline import _profile
+
+    profile = _profile("blacksmith", TEMPLATES.parent)
+    assert validate_profile(profile, TEMPLATES) == []
+    assert {a.template_path for a in profile.atoms.values()} == {p.name for p in TEMPLATES.glob("*.png")}
+    for key, atom in profile.atoms.items():
+        composite = key in {"challenge_bar", "battle_retry_button"}
+        assert atom.visual_kind == (VisualKind.COMPOSITE if composite else VisualKind.TEXT)
+        assert atom.text_fallback == (key != "battle_retry_button")
+
+
+def test_challenge_confirmation_is_not_a_sell_button(machine):
+    assert machine._locate(_screen("emu_13_challenge_confirm_01.png"), "storage_sell_all") is None
+
+
+def test_no_fixed_click_when_target_missing(machine, monkeypatch):
+    monkeypatch.setattr(machine, "_locate", lambda *_: None)
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(_screen("emu_05_storage_list_01.png"))
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("name,expected", PAGE_CASES)
-def test_page_detection(machine, name, expected):
-    machine.next_action(_screen(name))
+def test_page_detection(machine, name, expected, backend):
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend(backend):
+        machine.next_action(_screen(name))
     assert machine.state is expected
 
 

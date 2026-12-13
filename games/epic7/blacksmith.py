@@ -33,12 +33,13 @@ from typing import Optional
 
 import numpy as np
 
-from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
-from auto_game_unified.core.visual_evidence import EvidenceState
+from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
+from auto_game_unified.core.visual_evidence import EvidenceProfile, EvidenceState
 from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
@@ -236,6 +237,7 @@ def _challenge_ready(screen: np.ndarray) -> bool:
 
 @dataclass(frozen=True)
 class BlacksmithTemplates:
+    evidence: EvidenceProfile
     home_title: np.ndarray
     challenge_bar: np.ndarray
     skill_panel_title: np.ndarray
@@ -248,6 +250,7 @@ class BlacksmithTemplates:
 
 def build_blacksmith_templates(template_dir: Path) -> BlacksmithTemplates:
     return BlacksmithTemplates(
+        evidence=build_blacksmith_evidence(template_dir),
         home_title=load_template(str(template_dir / "home_title.png")),
         challenge_bar=load_template(str(template_dir / "challenge_bar.png")),
         skill_panel_title=load_template(str(template_dir / "skill_panel_title.png")),
@@ -276,7 +279,7 @@ class BlacksmithStateMachine:
         self.templates = templates
         self.state = initial_state
         self.completed_cycles = 0
-        self._evidence = build_blacksmith_evidence(Path("."))
+        self._evidence = templates.evidence
         self._page: Optional[str] = None
         # 主循环按 ``_confirmed_page`` 与动作的 ``target_pages`` 对账；口径必须是
         # 业务页名（``活动保管箱`` 这类），不是证据键。留空会让每个换页动作都
@@ -294,25 +297,16 @@ class BlacksmithStateMachine:
 
     # 页面识别 ────────────────────────────────────────────────────────────────
 
-    def _locate(self, screen: np.ndarray, key: str):
-        template = getattr(self.templates, key)
-        atom = self._evidence.atom(key)
-        return find_template(
-            screen,
-            template,
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            mode=atom.match_mode,
-        )
+    def _read_atom(self, screen: np.ndarray, key: str) -> NativeAtomReading:
+        return read_profile_atom(screen, self._evidence.atom(key), getattr(self.templates, key))
+
+    def _locate(self, screen: np.ndarray, key: str) -> Match | None:
+        return self._read_atom(screen, key).candidate
 
     def _detect_page(self, screen: np.ndarray) -> Optional[str]:
-        flags: dict[str, bool] = {}
-        for key in self._evidence.atoms:
-            match = self._locate(screen, key)
-            flags[key] = match is not None
+        flags = {key: self._read_atom(screen, key).truth for key in self._evidence.atoms}
         for page in self._evidence.pages:
-            if page.evaluate(flags) is EvidenceState.SAFE:
+            if page.evaluate_strict(flags) is EvidenceState.SAFE:
                 return page.key
         return None
 
@@ -401,7 +395,7 @@ class BlacksmithStateMachine:
                 raise UnrecognizedScreen("活动保管箱未确认达到出售数量")
             return self._action(
                 "sell_all",
-                self._center(screen, "storage_sell_all", _STORAGE_POINT),
+                self._center(screen, "storage_sell_all"),
                 source_page=label,
                 target_pages=(_PAGE_HOME, _PAGE_UPGRADE),
                 reason=f"活动保管箱 {count}，底部一键出售已确认",
@@ -495,7 +489,7 @@ class BlacksmithStateMachine:
         if _challenge_ready(screen):
             return self._action(
                 "open_challenge",
-                self._center(screen, "challenge_bar", _CHALLENGE_POINT),
+                self._center(screen, "challenge_bar"),
                 source_page=_PAGE_HOME,
                 target_pages=(_PAGE_CHALLENGE_PANEL,),
                 reason="挑战条下方 4 个菱形全绿",
@@ -512,9 +506,11 @@ class BlacksmithStateMachine:
 
     # 工具 ────────────────────────────────────────────────────────────────────
 
-    def _center(self, screen: np.ndarray, key: str, fallback: tuple[int, int]) -> tuple[int, int]:
+    def _center(self, screen: np.ndarray, key: str) -> tuple[int, int]:
         match = self._locate(screen, key)
-        return match.center if match is not None else fallback
+        if match is None:
+            raise UnrecognizedScreen(f"铁匠之路无法确认按钮位置：{key}")
+        return match.center
 
     def _action(
         self,
@@ -560,8 +556,6 @@ class BlacksmithStateMachine:
 
 # 技能面板首卡升级按钮的位置：点击费用按钮中心，避开浮动箭头。
 _SKILL_UPGRADE_POINT = (220, 995)
-# 挑战条中心（模板未命中时的兜底）。
-_CHALLENGE_POINT = (970, 241)
 
 
 # ── Runner ────────────────────────────────────────────────────────────────────

@@ -36,6 +36,7 @@ import numpy as np
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
+from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.visual_evidence import EvidenceState
 from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
@@ -150,8 +151,8 @@ def _sale_due(text: str) -> bool:
 
 
 @lru_cache(maxsize=8)
-def _read_fraction(pixels: bytes, width: int) -> str:
-    """仅缓存相同的数字小图，保留斜杠，拒绝拆行、低置信和非法容量。"""
+def _read_number_text(pixels: bytes, width: int) -> str:
+    """仅缓存相同的数字小图，拒绝拆行和低置信读数。"""
     engine = get_ocr_engine(single_threaded=True)
     if engine is None:
         raise RuntimeError("铁匠之路数字识别不可用")
@@ -159,7 +160,11 @@ def _read_fraction(pixels: bytes, width: int) -> str:
     rows, _ = run_ocr(engine, rgb[:, :, ::-1].copy(), use_det=False, use_cls=False)
     if not rows or len(rows) != 1 or float(rows[0][-1]) < 0.70:
         return ""
-    text = rows[0][-2].strip()
+    return rows[0][-2].strip()
+
+
+def _read_fraction(pixels: bytes, width: int) -> str:
+    text = _read_number_text(pixels, width)
     return text if _fraction(text) else ""
 
 
@@ -200,7 +205,9 @@ def _storage_full(screen: np.ndarray) -> bool:
 
 def _fever_full(screen: np.ndarray) -> bool:
     _, orange, _ = _channel_counts(_crop(screen, _FEVER_REGION))
-    return orange > _FEVER_ORANGE
+    return orange > _FEVER_ORANGE and _read_number_text(
+        screen[1026:1068, 1496:1607].tobytes(), 111
+    ) == "100%"
 
 
 def _skill_arrow(screen: np.ndarray) -> bool:
@@ -276,8 +283,6 @@ class BlacksmithStateMachine:
         # 判「转场没完成」被丢弃，表现为只点第一下就超时。
         self._confirmed_page = ""
         self.pending = ""
-        self.fever_submitted = False
-        self._fever_low_frames = 0
         self.before: np.ndarray | None = None
         self._retry: tuple[int, int] | None = None
         self._last_view: np.ndarray | None = None
@@ -459,13 +464,6 @@ class BlacksmithStateMachine:
     def _home_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         """主页按手册六问顺序选一件，顺序不可调换。"""
 
-        # 重连后可能仍然满值。只锁狂热本身，不阻塞领奖、出售等主页操作。
-        fever_full = _fever_full(screen)
-        if self.fever_submitted:
-            self._fever_low_frames = 0 if fever_full else self._fever_low_frames + 1
-            if self._fever_low_frames >= 2:
-                self.fever_submitted = False
-
         if _reward_ready(screen):
             return self._action(
                 "claim_reward",
@@ -502,7 +500,7 @@ class BlacksmithStateMachine:
                 target_pages=(_PAGE_CHALLENGE_PANEL,),
                 reason="挑战条下方 4 个菱形全绿",
             )
-        if fever_full and not self.fever_submitted:
+        if _fever_full(screen):
             return self._action(
                 "activate_fever",
                 _FEVER_POINT,
@@ -644,6 +642,8 @@ class BlacksmithRunner(ModeRunnerBase):
         return super()._capture_frame()
 
     def _action_retry_seconds(self, action_name: str) -> float:
+        if action_name == "activate_fever":
+            return DEFAULT_ACTION_RETRY_SECONDS
         if action_name in self._REPEATABLE_ACTIONS:
             return 1.5
         return super()._action_retry_seconds(action_name)
@@ -651,10 +651,7 @@ class BlacksmithRunner(ModeRunnerBase):
     def _record_submission(self, action: RouteAction) -> None:
         self.poll_seconds = self._active_poll
         machine = self.machine
-        if action.name == "activate_fever":
-            machine.fever_submitted = True
-            machine._fever_low_frames = 0
-        elif action.name in {"sell_all", "upgrade_skill", "claim_reward", "retry_challenge"}:
+        if action.name in {"sell_all", "upgrade_skill", "claim_reward", "retry_challenge"}:
             machine.pending = action.name
             if action.name == "upgrade_skill":
                 machine.before = machine._last_view[669:793, 165:295].copy()

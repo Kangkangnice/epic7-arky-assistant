@@ -197,6 +197,7 @@ def test_shared_templates_and_pc_canvas(tmp_path):
 def test_fever_and_challenge_signals_are_independent_of_priority():
     from auto_game_unified.games.epic7.blacksmith import _challenge_ready, _fever_full
     assert _fever_full(_screen("emu_17_fever_full_01.png"))
+    assert _fever_full(_screen("emu_02_reward_01.png"))
     assert not _fever_full(_screen("emu_18_fever_consumed_01.png"))
     assert _challenge_ready(_screen("emu_12_challenge_ready_01.png"))
     assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))

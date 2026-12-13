@@ -245,14 +245,37 @@ def test_fever_once_then_wait():
     assert [name for _, name in rt.clicks] == ["activate_fever"]
 
 
-def test_fever_rearms_only_after_two_nonfull_home_frames():
+def test_fever_uses_shared_four_click_limit():
+    rt = ScriptedRuntime("fever", {}, max_captures=65)
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=0.5)
+    with pytest.raises(RuntimeError, match="activate_fever 点击4次后画面未推进"):
+        runner.run(max_cycles=1)
+    assert [name for _, name in rt.clicks] == ["activate_fever"] * 4
+
+
+def test_fever_retries_until_percentage_drops():
+    rt = ScriptedRuntime("fever", {}, max_captures=32)
+    times = []
+
+    def click(point, name):
+        assert name == "activate_fever"
+        times.append(rt.now())
+        if len(times) == 2:
+            rt.current = "idle"
+
+    rt.click = click
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=0.5)
+    with pytest.raises(ManualStop):
+        runner.run(max_cycles=1)
+    assert len(times) == 2
+    assert 5 <= times[1] - times[0] < 7
+
+
+def test_fever_flame_alone_is_not_full():
     rt = ScriptedRuntime("fever", {})
-    machine = build_blacksmith_machine(TEMPLATES)
-    runner = BlacksmithRunner(machine, rt, sleep=rt.sleep)
-    runner._perform_action(machine.next_action(rt.frames["fever"]))
-    for key in ("idle", "fever", "idle", "idle"):
-        assert machine.next_action(rt.frames[key]) is None
-    assert machine.next_action(rt.frames["fever"]).name == "activate_fever"
+    screen = rt.frames["fever"]
+    screen[1026:1068, 1496:1607] = rt.frames["idle"][1026:1068, 1496:1607]
+    assert build_blacksmith_machine(TEMPLATES).next_action(screen) is None
 
 
 def test_fever_still_full_after_reconnect_does_not_block_storage():

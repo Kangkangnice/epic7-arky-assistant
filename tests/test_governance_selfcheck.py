@@ -80,6 +80,8 @@ def test_ci_has_one_owner_for_full_regression():
     assert "HEAD^1" in src and "merge-base origin/main HEAD" in src
     assert "schedule:" not in src
     assert "queue: max" in src
+    job = src.split("\n  pytest:\n", 1)[1].split("    steps:", 1)[0]
+    assert "    timeout-minutes: 45" in job.splitlines()
     assert "draft-checks" in src and "'pytest'" in src
     assert "quick-checks" in src and "release-regression" in src
     assert src.count("python -m pytest -q --durations=10 auto_game_unified/tests") == 1

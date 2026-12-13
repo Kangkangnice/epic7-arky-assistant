@@ -1,13 +1,13 @@
-name: 功能建议（新增一条日常路线 / 改进现有路线）
-description: 想让助手帮你做某件每天重复的事，或改进现有路线
+name: 功能建议（长期方向、新增路线或使用体验）
+description: 说说你希望在哪种场景用助手做什么
 title: "[建议] "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        本项目的取舍标准是**「这件事是不是每天都要做、而且很枯燥」**，不是「能不能做到」。
-        请先说明场景，再说明做法 —— 只写「加一个 XX 功能」通常没法评估。
+        只需填写第一项。长期建议用一句话说明使用场景和目标即可，方案和排期可以以后再讨论。
+        如果是日常路线，欢迎补充每天重复的操作和耗时。
 
         ⚠️ 本项目只做 **PVE 视觉辅助**：不读内存、不改客户端、不做反检测，**不接受 PVP 自动对战**。
         提交截图前请遮盖昵称、好友名单、聊天和账号信息。
@@ -15,8 +15,8 @@ body:
   - type: textarea
     id: pain
     attributes:
-      label: 你现在每天要手动做什么
-      description: 具体到点击顺序和耗时
+      label: 你希望在哪种场景实现什么
+      description: 例如「希望在安卓手机上直接运行助手，不用开电脑」。
       placeholder: |
         每天要进骑士团 → 骑士团活动 → 资源支援，先请求精灵之花，再逐个支援 8 个团员，
         全程约 2 分钟，每周还要去任务页领 3 个档位奖励。
@@ -28,12 +28,13 @@ body:
     attributes:
       label: 这是哪种需求
       options:
+        - 长期方向或平台支持
         - 新增一条路线
         - 改进现有路线（跑得更稳 / 多做一步 / 少点一次）
         - 界面或使用体验
         - 文档
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: irreversible
@@ -47,21 +48,20 @@ body:
         - 没有，只是查看和领取
         - 不确定
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: evidence
     attributes:
       label: 你能提供真机截图吗
       description: |
-        模板识别必须从**当前客户端**的真实画面裁切。没有真机帧，这条路线做不了 ——
-        用旧版本截图或网上图片冒充，会在下一次改版后失效。
+        涉及画面识别时，开发阶段可能需要当前客户端的截图。现在没有截图也可以提交建议。
       options:
         - 能，可以按需要的页面逐张提供
         - 能提供一部分
         - 不能
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: backend
@@ -74,7 +74,7 @@ body:
         - 不涉及游戏客户端
         - 不确定
     validations:
-      required: true
+      required: false
 
   - type: textarea
     id: detail

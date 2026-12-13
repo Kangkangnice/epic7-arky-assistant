@@ -80,7 +80,7 @@ body:
     id: steps
     attributes:
       label: 复现步骤
-      description: 从哪一屏开始、勾了哪几条、填了几次
+      description: 从哪一屏开始、勾了哪些任务、设置了几次。偶发问题写最后一次出错前的操作和大致时间即可。
       placeholder: |
         1. 游戏停在大厅
         2. 只勾「迷宫强化石」，次数默认
@@ -103,6 +103,7 @@ body:
     attributes:
       label: 关键日志
       description: |
+        如有诊断包，可注明短码和对应的出错时间。请勿公开上传完整诊断包。
         如果有日志，请粘贴故障附近的约 20～30 行（`runtime_logs/epic7_<路线>.log`）。
         提交前请移除账号信息、令牌、环境变量值和本机绝对路径。
       render: text

@@ -97,7 +97,8 @@ PR 目标选择官方仓库 main，不是 fork 的 main。已存在 upstream 时
 
 ~~~powershell
 git fetch --prune origin
-git worktree add -b fix/123-pc-capture ../arky-pc-fix origin/main
+New-Item -ItemType Directory -Path ../arky-pc-fix
+git worktree add -b fix/123-pc-capture ../arky-pc-fix/auto_game_unified origin/main
 git worktree list
 ~~~
 

@@ -52,7 +52,7 @@ flowchart TD
 - **入口**：从大厅进入战斗菜单，切至赛季页进入月塔，见[赛季路线入口](../flowcharts/common.md#赛季路线入口)。
 - 使用现有队伍，处理重置、战斗指南和恢复提示；体力不足按设置补充。出现三选一时固定选中间装置，直接出现 CLEAR 则直接处理结算；继续下一层；失败不重打，征服第25层即结束。
 
-平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；具体问题见[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。
 
 ## 二、技术开发
 

@@ -95,3 +95,18 @@ def test_unavailable_evidence_leaves_release_full_enabled(monkeypatch, tmp_path)
     monkeypatch.setattr(full_regression, "github_api", unavailable)
     assert full_regression.main() == 0
     assert output.read_text(encoding="utf-8") == "key=match\n"
+
+
+@pytest.mark.parametrize(("marker", "expected"), [
+    ("Targeted regression passed (scope)", "targeted"),
+    ("Full regression passed (exact)", "full"),
+    ("Business regression passed (business)", "docs"),
+    ("Full regression passed (wrong)", None),
+])
+def test_same_pr_scope_and_docs_are_not_release_evidence(marker, expected):
+    job = {"name": "pytest", "conclusion": "success",
+           "steps": [{"name": marker, "conclusion": "success"}]}
+    assert full_regression.match_job(job, "exact", "scope", "business") == expected
+    assert full_regression.match_job(job, "exact", None, None) == ("full" if expected == "full" else None)
+    job["conclusion"] = "cancelled"
+    assert full_regression.match_job(job, "exact", "scope", "business") is None

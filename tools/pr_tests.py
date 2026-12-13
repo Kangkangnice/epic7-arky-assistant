@@ -1,73 +1,84 @@
-"""在 CI 的 PR 合并检出上选择业务回归。未确认消费者的变更走完整 pytest 收集。"""
-
-from __future__ import annotations
+"""预览、送测和重新送审共用合并差异。只有正式候选可以申请一次完整回归。"""
 
 import argparse
+import hashlib
 import os
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path, PurePosixPath
 
-from auto_game_unified.tools import check
-
-
-# 这些回放目录只由对应的路线测试读取。新增范围需先核查消费者。
-REPLAY_FOLDERS = {"epic7_pet_adoption", "epic7_penguin_purchase", "epic7_craft_equipment"}
-REPLAY_TESTS = {
-    "tests/test_pet_adoption.py", "tests/test_penguin_purchase.py",
-    "tests/test_epic7_penguin_purchase.py", "tests/test_epic7_craft_equipment.py",
-}
+from auto_game_unified.tools import check, regression_scope
 
 
-def plan_pr(files: list[str]) -> tuple[list[str] | None, str]:
-    """返回测试文件名和选择理由。None 要求全量。"""
-    if not files:
-        return None, "合并差异为空"
-    for name in files:
-        path = PurePosixPath(name)
-        if check.bounded_behavior_tests(name) and (check.PACKAGE_DIR / name).is_file():
-            continue
-        if check.is_project_doc(name):
-            continue
-        if (path.parent.as_posix() + "/" == check.HERO_ROSTER_PREFIX
-                and (path.suffix == ".png" or path.name == "meta.json")):
-            continue
-        if (len(path.parts) == 4 and path.parts[:2] == ("tests", "fixtures")
-                and path.parts[2] in REPLAY_FOLDERS and path.suffix == ".png"):
-            continue
-        if name in REPLAY_TESTS and (check.PACKAGE_DIR / name).is_file():
-            continue
-        return None, f"{name} 超出定向验收范围"
-    suite = sorted(path.name for path in (check.PACKAGE_DIR / "tests").glob("test_*.py"))
-    picked, reason, warnings = check.plan_tests(files, suite)
-    if warnings or not picked:
-        return None, "；".join(warnings) or "没有选中测试"
-    return picked, reason
+def decision(scope, stage):
+    if scope.unknown or not scope.tests:
+        return "blocked"
+    if not scope.full or stage == "develop":
+        return "targeted"
+    return "full" if stage == "submit" else "resubmit"
 
 
-def main() -> int:
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=check.PACKAGE_DIR).decode("utf-8-sig")
+
+
+def plan(base, head="HEAD"):
+    files = check.git(base, head)
+    before = set(git("ls-tree", "-r", "--name-only", "-z", base).split("\0"))
+
+    after = set(git("ls-tree", "-r", "--name-only", "-z", head).split("\0"))
+
+    def contents(path):
+        old = git("show", f"{base}:{path}") if path in before else ""
+        new = git("show", f"{head}:{path}") if path in after else ""
+        return old, new
+
+    return files, regression_scope.select(files, contents)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", required=True, help="PR 合并检出的目标分支父提交")
-    parser.add_argument("--plan", action="store_true", help="仅预览范围")
+    parser.add_argument("--base", required=True, help="PR 取 HEAD^1，主题分支取与 origin/main 的共同祖先")
+    parser.add_argument("--stage", choices=("develop", "submit", "update"), default="develop")
+    parser.add_argument("--plan", action="store_true", help="仅预览")
+    parser.add_argument("--export", action="store_true", help="向工作流交付选测结论")
     args = parser.parse_args()
     try:
-        files = check.git(args.base, "HEAD")
-        picked, reason = plan_pr(files)
-    except (RuntimeError, OSError) as error:
-        picked, reason = None, f"无法确定差异。{error}"
-    suite = f"{check.PACKAGE}/tests"
-    targets = [f"{suite}/{name}" for name in picked] if picked else [suite]
-    print(f"[PR] {'定向' if picked else '全量'}：{reason}", flush=True)
-    print("[PR] pytest " + " ".join(targets), flush=True)
-    if args.plan:
+        files, scope = plan(args.base)
+    except (OSError, RuntimeError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
+        print(f"差异读取失败，不启动回归。{error}")
+        return 2
+    mode = decision(scope, args.stage)
+    targets = []
+    for item in sorted(scope.tests):
+        file, sep, node = item.partition("::")
+        targets.append(f"{check.PACKAGE}/tests/test_{file}.py{sep}{node}")
+    reason = "、".join(scope.full) or "未命中全局行为"
+    details = [
+        f"阶段 {args.stage} · {mode} · {os.getenv('GITHUB_SHA', '本地预览')}",
+        f"检查依据 {reason}", f"路线 {', '.join(sorted(scope.routes)) or '专项检查'}",
+        f"改动 {', '.join(files)}", f"定向 {', '.join(sorted(scope.tests))}",
+    ]
+    if mode == "blocked":
+        details.append("待核对，补充调用方和必测项后重新推送：" + "、".join(scope.unknown or ["无有效测试"]))
+    if mode == "resubmit":
+        details.append("候选已更新。无有效记录时请退回草稿、完成修改再转为待审。")
+    summary = "\n\n".join(details)
+    print(summary, flush=True)
+    if args.export:
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+            output.write(summary + "\n")
+        signature = hashlib.sha256("\n".join(targets).encode()).hexdigest()
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"mode={mode}\nselection={signature}\n")
         return 0
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets], cwd=check.WORKSPACE
-    )
-    if picked is None and result.returncode == 0 and (output := os.environ.get("GITHUB_OUTPUT")):
-        with Path(output).open("a", encoding="utf-8") as file:
-            file.write("full=true\n")
-    return result.returncode
+    if not args.plan and targets and mode != "full":
+        status = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets], cwd=check.WORKSPACE
+        ).returncode
+        if status:
+            return status
+    return 2 if mode == "blocked" else 0
 
 
 if __name__ == "__main__":

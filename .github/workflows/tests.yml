@@ -1,41 +1,96 @@
 name: tests
 
-# PR 在合并结果上按影响选测，发布检查复用同内容、同环境的全量通过记录。
-# ⚠️ job 名 `pytest` 不能改 —— main 的分支保护认这个检查项。
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
+    types: [opened, reopened, synchronize, converted_to_draft, ready_for_review]
   workflow_dispatch:
     inputs:
-      force_full:
-        description: "Run a fresh full regression for a deliberate retest"
+      release:
+        description: "发布候选验收（缺完整记录时补一次全量）"
         type: boolean
         default: false
+      force_full:
+        description: "明确要求全量复测，请同时填写原因"
+        type: boolean
+        default: false
+      reason:
+        description: "强制复测原因"
+        type: string
+        required: false
 
 permissions:
   contents: read
   actions: read
   pull-requests: read
 
+# 只淘汰旧分支快速任务。新的提交不能中断正在验收的候选。
 concurrency:
-  group: tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref_type == 'branch' && format('push-{0}', github.run_id) || format('release-{0}', github.sha) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: tests-${{ github.event_name == 'push' && github.ref_type == 'branch' && format('branch-{0}', github.ref) || github.event.pull_request.draft && format('draft-{0}', github.event.number) || github.run_id }}
+  cancel-in-progress: ${{ (github.event_name == 'push' && github.ref_type == 'branch') || github.event.pull_request.draft == true }}
 
 jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      covered: ${{ steps.branch.outputs.covered }}
+      family: ${{ steps.tree.outputs.family }}
+    steps:
+      - name: Let an open PR own branch verification
+        id: branch
+        if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq 'length')
+          if [ "$count" -gt 0 ]; then
+            echo "covered=true" >> "$GITHUB_OUTPUT"
+            echo "由此分支的 PR 执行验证。" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.branch.outputs.covered != 'true'
+        with:
+          sparse-checkout: .github/workflows
+          persist-credentials: false
+      - name: Group equivalent candidates
+        id: tree
+        if: steps.branch.outputs.covered != 'true'
+        run: |
+          set -o pipefail
+          family=$(git ls-tree -r HEAD | grep -Ev $'\t(README[.]md|docs/maintenance/[^/]+[.]md)$' | sha256sum | cut -d' ' -f1)
+          echo "family=$family" >> "$GITHUB_OUTPUT"
+
   pytest:
-    name: ${{ github.event_name == 'pull_request' && 'pytest' || github.event_name == 'push' && github.ref_type == 'branch' && 'quick-checks' || 'release-regression' }}
-    # 代码用到 ctypes.windll / pyautogui，必须跑在 Windows runner 上。
+    needs: candidate
+    if: always() && !cancelled() && needs.candidate.outputs.covered != 'true'
+    name: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft-checks' || 'pytest') || (github.ref_type == 'tag' || inputs.release || inputs.force_full) && 'release-regression' || 'quick-checks' }}
+    concurrency:
+      group: verify-${{ needs.candidate.outputs.family || github.run_id }}
+      queue: max
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      STAGE: ${{ github.event_name != 'pull_request' && 'develop' || github.event.pull_request.draft && 'develop' || github.event.action == 'synchronize' && 'update' || 'submit' }}
     steps:
-      # 必须检出到 auto_game_unified 子目录：测试和源码都用
-      # `import auto_game_unified.xxx`，只有包目录真的叫这个名字才能导入。
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify candidate and explicit retest
+        env:
+          PREPARED: ${{ needs.candidate.result }}
+          RETEST: ${{ inputs.force_full }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          if ($env:PREPARED -ne 'success') { throw '候选核对失败' }
+          if ($env:RETEST -eq 'true') {
+            if ([string]::IsNullOrWhiteSpace($env:REASON)) { throw '请填写强制复测原因' }
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "明确复测 $env:REASON"
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: auto_game_unified
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || github.ref_type == 'branch' && github.ref_name != 'main' && '0' || '1' }}
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -75,7 +130,7 @@ jobs:
         run: |
           python -m pytest -q auto_game_unified/tests/test_status_doc.py auto_game_unified/tests/test_docs_index.py auto_game_unified/tests/test_doc_review.py auto_game_unified/tests/test_new_decision.py auto_game_unified/tests/test_governance_selfcheck.py auto_game_unified/tests/test_core_dependencies.py auto_game_unified/tests/test_route_acceptance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py
+          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_cloud_scope.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q auto_game_unified/tests/test_unicode_path_guard.py
 
@@ -83,14 +138,65 @@ jobs:
         working-directory: ${{ github.workspace }}/auto_game_unified
         run: node docs/flowcharts/render.mjs --check
 
-      # HEAD^1 是 GitHub 合并检出中目标分支的提交；一次比较覆盖整个 PR。
-      - name: Run PR regression
-        id: pr_regression
-        if: github.event_name == 'pull_request'
+      - name: Select cloud regression
+        id: scope
+        working-directory: ${{ github.workspace }}
+        env:
+          RELEASE: ${{ github.ref_type == 'tag' || inputs.release || inputs.force_full }}
+        run: |
+          if ($env:RELEASE -eq 'true') {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'mode=full'
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value '发布候选 F5 或明确复测'
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            python -m auto_game_unified.tools.pr_tests --base 'HEAD^1' --stage $env:STAGE --export
+          } elseif ($env:GITHUB_REF_NAME -ne 'main') {
+            $base = git -C auto_game_unified merge-base origin/main HEAD
+            if ($LASTEXITCODE -ne 0) { throw '无法核对主线差异' }
+            python -m auto_game_unified.tools.pr_tests --base $base --stage develop --export
+          } else {
+            Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'mode=quick'
+          }
+
+      - name: Check for reusable regression
+        id: prior
+        if: steps.scope.outputs.mode != 'quick' && steps.scope.outputs.mode != 'blocked'
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BUSINESS_TREE: ${{ needs.candidate.outputs.family }}
+          MODE: ${{ steps.scope.outputs.mode }}
+          SELECTION: ${{ steps.scope.outputs.selection }}
+        run: python -m auto_game_unified.tools.full_regression ${{ inputs.force_full && ' ' || '--reuse' }}
+
+      - name: Run targeted checks
+        id: targeted
+        if: contains(fromJSON('["targeted","blocked","resubmit"]'), steps.scope.outputs.mode) && steps.prior.outputs.reused != 'true'
         working-directory: ${{ github.workspace }}
         env:
           ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
-        run: python -m auto_game_unified.tools.pr_tests --base 'HEAD^1'
+        run: |
+          $base = 'HEAD^1'
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
+            $base = git -C auto_game_unified merge-base origin/main HEAD
+            if ($LASTEXITCODE -ne 0) { throw '无法核对主线差异' }
+          }
+          python -m auto_game_unified.tools.pr_tests --base $base --stage $env:STAGE
+
+      - name: Require a fresh submission for an updated global change
+        if: steps.scope.outputs.mode == 'resubmit' && steps.prior.outputs.reused != 'true'
+        run: |
+          Write-Output '候选已改变。修改完成后退回草稿再转待审，本轮不自动启动全量。'
+          exit 1
+
+      - name: Run test suite (full)
+        id: release_full
+        if: steps.scope.outputs.mode == 'full' && steps.prior.outputs.reused != 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
+        run: python -m pytest -q --durations=10 auto_game_unified/tests
 
       - name: Upload Qt layout evidence when captured
         if: always() && github.event_name == 'pull_request'
@@ -101,26 +207,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Check for reusable full regression
-        id: prior_full
-        if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && inputs.force_full != true
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -m auto_game_unified.tools.full_regression --reuse
+      - name: Targeted regression passed (${{ steps.prior.outputs.selection }})
+        if: steps.targeted.outcome == 'success' && steps.prior.outputs.selection != ''
+        run: Write-Output '定向测试通过'
 
-      - name: Run test suite (full)
-        id: release_full
-        if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && steps.prior_full.outputs.reused != 'true'
-        working-directory: ${{ github.workspace }}
-        run: python -m pytest -q --durations=10 auto_game_unified/tests
+      - name: Full regression passed (${{ steps.prior.outputs.key }})
+        if: steps.release_full.outcome == 'success' && steps.prior.outputs.key != ''
+        run: Write-Output '完整离线回归通过'
 
-      - name: Identify passed full regression
-        id: full_identity
-        if: steps.pr_regression.outputs.full == 'true' || steps.release_full.outcome == 'success'
-        working-directory: ${{ github.workspace }}
-        run: python -m auto_game_unified.tools.full_regression
-
-      - name: Full regression passed (${{ steps.full_identity.outputs.key }})
-        if: steps.full_identity.outputs.key != ''
-        run: Write-Output 'The complete offline suite passed in this job.'
+      - name: Business regression passed (${{ steps.prior.outputs.business }})
+        if: steps.release_full.outcome == 'success' && steps.prior.outputs.business != ''
+        run: Write-Output '仅供同一 PR 补充说明时核对'

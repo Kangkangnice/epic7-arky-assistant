@@ -73,18 +73,19 @@ def test_ci_has_a_separate_governance_gate() -> None:
 
 def test_ci_has_one_owner_for_full_regression():
     src = _text(".github/workflows/tests.yml")
-    pr = src.split("- name: Run PR regression", 1)[1].split("- name:", 1)[0]
-    assert "github.event_name == 'pull_request'" in pr
-    assert "pr_tests --base 'HEAD^1'" in pr
-    assert "fetch-depth:" in src
+    assert "ready_for_review" in src and "converted_to_draft" in src
+    assert "HEAD^1" in src and "merge-base origin/main HEAD" in src
     assert "schedule:" not in src
-    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in src
-    assert "github.event_name == 'pull_request' && 'pytest'" in src
+    assert "queue: max" in src
+    assert "draft-checks" in src and "'pytest'" in src
     assert "quick-checks" in src and "release-regression" in src
-
+    assert src.count("python -m pytest -q --durations=10 auto_game_unified/tests") == 1
     full = src.split("- name: Run test suite (full)", 1)[1].split("- name:", 1)[0]
     assert "outputs.reused != 'true'" in full
-    assert "auto_game_unified/tests" in full
+    assert "outputs.mode == 'full'" in full
+    assert "resubmit" in src and "exit 1" in src
+    assert "steps.release_full.outcome == 'success'" in src
+    assert _text("tools/githooks/pre-commit").count("tools/check.py --commit") == 2
 
     vision = _text(".github/workflows/vision-baseline.yml")
     assert "Full offline regression" not in vision

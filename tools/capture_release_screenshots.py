@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 from pathlib import Path
 import tempfile
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 def capture(output: Path) -> None:
     print('[preview] Import Qt', flush=True)
+    from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
     from PySide6.QtWidgets import QApplication, QWidget
 
@@ -18,6 +20,7 @@ def capture(output: Path) -> None:
     from auto_game_unified.desktop.catalog import PRODUCT_VERSION
     from auto_game_unified.desktop.controller import DesktopController
     from auto_game_unified.desktop.worker import WorkerController
+    from auto_game_unified.desktop_qt import brand
     from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
     from auto_game_unified.desktop_qt.app import QtDesktopWindow, apply_theme, configure_qt
 
@@ -102,6 +105,9 @@ def capture(output: Path) -> None:
                 dialog.show()
                 save(dialog, "emulator-connection.png")
                 dialog.close()
+                dialog.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                del dialog
 
                 window.stackedWidget.setCurrentWidget(window.log_page)
                 window.navigationInterface.setCurrentItem("logView")
@@ -119,8 +125,26 @@ def capture(output: Path) -> None:
                     raise RuntimeError("演示结果未按逐条结果渲染")
                 save(window, "run-results.png")
             finally:
+                print("[preview] Dispose Qt windows", flush=True)
+                window._poll_timer.stop()
                 window.close()
+                # FloatingRunner owns a separate top-level widget and has no Qt parent.
+                window.floating.panel.close()
+                window.floating.panel.deleteLater()
+                window.floating.deleteLater()
+                window.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
+                del window
+                # Cached GUI resources must be released while QApplication is alive.
+                brand.icon.cache_clear()
+                brand.icon_pixmap.cache_clear()
+                brand.logo_pixmap.cache_clear()
+                brand.artwork.cache_clear()
+                gc.collect()
+                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                app.processEvents()
+                print("[preview] Qt cleanup complete", flush=True)
     print('[preview] Capture complete', flush=True)
 
 

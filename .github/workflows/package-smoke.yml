@@ -91,6 +91,7 @@ jobs:
           retention-days: 14
 
       - name: Capture release documentation screenshots
+        id: capture_screenshots
         if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))
         working-directory: ${{ github.workspace }}
         env:
@@ -107,10 +108,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload documentation screenshots for visual review
-        if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))
+        if: always() && steps.capture_screenshots.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: release-screenshots-${{ github.sha }}
           path: release-screenshots/*.png
           if-no-files-found: error
           retention-days: 14
+
+      - name: Preserve failed screenshot evidence (not approved previews)
+        if: always() && steps.capture_screenshots.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-screenshot-evidence-${{ github.sha }}
+          path: release-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7

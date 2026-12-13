@@ -41,6 +41,12 @@ from auto_game_unified.games.epic7.activity_story import (
     ActivityStoryStateMachine,
     build_activity_story_machine,
 )
+from auto_game_unified.games.epic7.blacksmith import (
+    BlacksmithRunner,
+    BlacksmithState,
+    BlacksmithStateMachine,
+    build_blacksmith_machine,
+)
 from auto_game_unified.games.epic7.side_story import (
     SideStoryRunner,
     SideStoryStateMachine,
@@ -300,6 +306,11 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
     # 同 _build_side_story：目录里只放本路线独有的三张图（标题 / 票券徽章 /
     # 免费的标记），主线那一整套从兄弟目录 templates/story 复用。
     return build_activity_story_machine(template_root / "activity_story", state)
+
+
+def _build_blacksmith(template_root: Path, state: str) -> BlacksmithStateMachine:
+    # 本路线自带模板目录：页面判据全部来自 templates/blacksmith，不跨路线复用。
+    return build_blacksmith_machine(template_root / "blacksmith", state)
 
 
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
@@ -1174,6 +1185,31 @@ MODE_SPECS = {
             overlays=frozenset(),
             empty_states=(),
             # 本路线打开了 _REQUIRE_TRANSITION_CONTRACT，动作带必填来源与目标页。
+            action_evidence="transition_contract",
+        ),
+    ),
+    "blacksmith": ModeSpec(
+        name="blacksmith",
+        label="铁匠之路",
+        default_state=BlacksmithState.HOME.value,
+        states=frozenset(state.value for state in BlacksmithState),
+        build_machine=_build_blacksmith,
+        runner_type=BlacksmithRunner,
+        # 路线按运行时长跑，没有「打几轮」的概念：completed_cycles 只在整轮业务收尾时
+        # 增加，本路线没有整轮终点（靠到时或人工停止收工）⇒ 给 1 并禁止编辑，
+        # 各入口不问用户次数。
+        default_cycles=1,
+        cycles_editable=False,
+        # 起点由人工停在活动主页：活动入口每期会变，写死导航链反而是负担。
+        # 同时「接力」按规则自动豁免（needs_navigation=False）。
+        needs_navigation=False,
+        contract=RouteContract(
+            mode="blacksmith",
+            terminal=BlacksmithState.HOME.value,
+            finish_at_home=False,
+            finish_note="needs_navigation=False，起点由人工停在活动主页；跑完不做回大厅动作，留在活动内",
+            overlays=frozenset(),
+            empty_states=(),
             action_evidence="transition_contract",
         ),
     ),

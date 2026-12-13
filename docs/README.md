@@ -63,6 +63,7 @@
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |
 | 活动（已结束） | [活动小游戏路线规则](maintenance/survivor.md) |
 | 活动剧情 | [活动剧情路线规则](maintenance/activity_story.md) |
+| 铁匠之路 | [铁匠之路路线规则](maintenance/blacksmith.md) |
 | 世界首领战 | [世界首领战路线规则](maintenance/world_boss.md) |
 | 月光剧场 | [月光剧场](maintenance/moonlight_theater.md) |
 | 骑士团捐赠 | [骑士团捐赠](maintenance/knights_donation.md) |

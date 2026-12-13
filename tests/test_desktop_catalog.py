@@ -43,6 +43,7 @@ def test_catalog_lists_every_route_in_menu_order():
         "shop_refresh",
         "survivor",
         "activity_story",
+        "blacksmith",
         "world_boss",
         "knights_donation",
         "labyrinth_stone",
@@ -326,7 +327,7 @@ def test_group_membership_is_what_the_user_asked_for():
             "craft_equipment",
         ],
         catalog.GROUP_SEASON: ["expedition", "tower"],
-        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story"],
+        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story", "blacksmith"],
     }
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes

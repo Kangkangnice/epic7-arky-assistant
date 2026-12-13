@@ -845,7 +845,7 @@ def test_selecting_activity_story_marks_the_standalone_group(desktop_window):
     window._route_checks["activity_story"].click()
     assert window.controller.selection == ["activity_story"]
     # 单独组可选的有「重复刷图」「活动剧情」两条（活动小游戏已结束，不参与分母）。
-    assert window.route_tabs.widget("单独").text() == "单独 1/2"
+    assert window.route_tabs.widget("单独").text() == "单独 1/3"
     # 只选了一条 ⇒ 组全选框不勾（全勾才勾）。
     assert not window._group_checks["单独"].isChecked()
 

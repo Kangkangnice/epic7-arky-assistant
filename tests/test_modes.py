@@ -35,6 +35,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "pet_adoption",
                 "penguin_purchase",
                 "craft_equipment",
+                "blacksmith",
             },
             set(MODE_SPECS),
         )

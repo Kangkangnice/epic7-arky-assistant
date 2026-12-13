@@ -29,7 +29,15 @@ def _screen(name: str) -> np.ndarray:
 
 @pytest.fixture()
 def machine():
-    return build_blacksmith_machine(TEMPLATES)
+    """已从活动主页启动的状态机。
+
+    路线只允许从主页或挑战中首次接手（其余页面一点就是不可逆动作），
+    所以逐页判定要先喂一帧主页把启动闸门打开。
+    """
+
+    instance = build_blacksmith_machine(TEMPLATES)
+    instance.next_action(_screen("emu_12_challenge_ready_01.png"))
+    return instance
 
 
 PAGE_CASES = (

@@ -206,6 +206,12 @@ class BlacksmithStateMachine:
         self.completed_cycles = 0
         self._evidence = build_blacksmith_evidence(Path("."))
         self._page: Optional[str] = None
+        # 主循环按 ``_confirmed_page`` 与动作的 ``target_pages`` 对账；口径必须是
+        # 业务页名（``活动保管箱`` 这类），不是证据键。留空会让每个换页动作都
+        # 判「转场没完成」被丢弃，表现为只点第一下就超时。
+        self._confirmed_page = ""
+        # 首次启动只允许主页与挑战中：其余页面一点就是不可逆动作。
+        self._started = False
 
     # 页面识别 ────────────────────────────────────────────────────────────────
 
@@ -240,7 +246,20 @@ class BlacksmithStateMachine:
             raise UnrecognizedScreen("铁匠之路画面未识别")
 
         state, label = _PAGE_TABLE[page]
+        # 首次启动闸门：只有主页和挑战中可以直接接手。保管箱、技能面板、
+        # 挑战确认页一点就产生不可逆动作（卖装备 / 花银币 / 开战），
+        # 起点摆错时必须在发动作之前停下。
+        if not self._started:
+            if state not in (BlacksmithState.HOME, BlacksmithState.BATTLE):
+                raise RuntimeError(
+                    f"铁匠之路只能从活动主页启动，当前停在「{label}」；"
+                    "请回到活动主页后重新开始"
+                )
+            self._started = True
+
         self.state = state
+        # 与动作的 target_pages 同口径，供主循环核对转场是否真的到达。
+        self._confirmed_page = label
         return self._action_for(state, label, screen)
 
     def _action_for(
@@ -376,9 +395,20 @@ class BlacksmithStateMachine:
         )
 
     def preview(self, screen: np.ndarray):
-        """观察一帧但不留痕：本状态机没有跨帧账本，直接复用决策。"""
+        """观察一帧但不留痕，返回 ``(动作, (状态, 已完成轮数))``。
 
-        return self.next_action(screen), None
+        ⚠️ 返回结构不是随便定的：主循环在「没有动作」时用
+        ``outcome[0].value`` 与 ``outcome[1]`` 组成稳定签名。返回 ``None`` 会在
+        ``runner_base._stable_action_signature`` 里直接 TypeError，表现为战斗中
+        一进等待就崩。另外预览**不能提前提交状态**，否则第一帧就把页面推进了。
+        """
+
+        snapshot = (self.state, self._confirmed_page, self._started, self._page)
+        try:
+            action = self.next_action(screen)
+            return action, (self.state, self.completed_cycles)
+        finally:
+            self.state, self._confirmed_page, self._started, self._page = snapshot
 
     def state_label(self, state: BlacksmithState) -> str:
         for key, value in _PAGE_TABLE.values():

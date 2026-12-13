@@ -13,6 +13,7 @@ on:
     paths:
       - ".python-version"
       - "packaging/**"
+      - "tools/capture_release_screenshots.py"
       - "desktop/catalog.py"
       - "desktop/worker.py"
       - "desktop_qt/**"
@@ -93,9 +94,17 @@ jobs:
         if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))
         working-directory: ${{ github.workspace }}
         env:
-          QT_QPA_PLATFORM: windows
+          QT_QPA_PLATFORM: offscreen
           QT_SCALE_FACTOR: "1"
-        run: python -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots
+        run: |
+          # Noto Sans CJK SC, SIL OFL; pinned upstream source, used only by the screenshot process.
+          $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/notofonts/noto-cjk/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf' -OutFile $font
+          $blob = git hash-object --no-filters $font
+          if ($LASTEXITCODE -ne 0 -or $blob -ne 'dc15562470b4f842321894787a0d066879ccff8b') { throw 'Preview font blob verification failed' }
+          $env:ARKY_PREVIEW_FONT = $font
+          python -u -X faulthandler -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload documentation screenshots for visual review
         if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))

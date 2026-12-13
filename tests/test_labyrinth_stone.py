@@ -703,6 +703,31 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     assert machine._purchase_tally() == "（本轮确认购买 0 件）"
 
 
+def test_merchant_pose_requires_body_below_label():
+    screen = frame("merchant_room")
+    screen[615:740, 800:1180] = np.roll(screen[615:740, 800:1180], 8, axis=1)
+    machine = build_machine(entered=True)
+    assert machine.next_action(screen).name == "open-shop"
+    screen[470:740, 800:1180] = 0
+    with pytest.raises(UnrecognizedScreen, match="merchant_body"):
+        machine.next_action(screen)
+
+
+def test_duplicate_stones_require_an_unambiguous_full_scroll():
+    machine = build_machine()
+    top = frame("shop")
+    bottom = frame("shop_mostly_bought")
+    machine._shop_sig_at_top = machine._shop_signature(top)
+    # 同款商品在半行位置更像原图，另一行仍能区分整页与半行。
+    bottom[773:828, 833:1280] = top[881:936, 833:1280]
+    assert machine._shop_full_page_moved(bottom)
+    bottom[556:611, 833:1280] = top[664:719, 833:1280]
+    bottom[773:828, 833:1280] = top[664:719, 833:1280]
+    top[881:936, 833:1280] = top[664:719, 833:1280]
+    machine._shop_sig_at_top = machine._shop_signature(top)
+    assert not machine._shop_full_page_moved(bottom)
+
+
 def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
     top = frame("shop")
     bottom = frame("shop_mostly_bought")

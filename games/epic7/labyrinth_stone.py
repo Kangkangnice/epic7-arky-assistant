@@ -33,7 +33,6 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
     locate_with_fallback,
-    scan_repeated_templates,
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
@@ -493,6 +492,17 @@ class LabyrinthStoneStateMachine:
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
+        if match is None and name == "merchant_body":
+            # 商人姿势变化时复核轮廓，必须仍在招牌正下方。
+            body = locate_with_fallback(
+                name, screen, template, 0.88, region=atom.region,
+                reference_size=atom.reference_size, mode="smooth",
+            )
+            label = self._locate(screen, "merchant_label")
+            if body and label and abs(body.center[0] - label.center[0]) <= 15 and (
+                195 <= body.center[1] - label.center[1] <= 235
+            ):
+                return body
         # PC 列表补救仅在共享素材兼容分支启用；回归见 test_the_list_page_fix_is_pc_only。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
@@ -1088,33 +1098,26 @@ class LabyrinthStoneStateMachine:
         相邻的约 108 像素滚动也会出现同样的末屏按钮位置，只有整页位移才能证明页底。
         """
         offsets: list[int] = []
+        distinct = False
+        tolerance = SHOP_BOTTOM_ROW_TOLERANCE
+        partial = SHOP_TOP_BUY_ROWS[0] - SHOP_BOTTOM_BUY_ROWS[0]
         for before_y, before in self._shop_sig_at_top:
-            # Search only further up the same merchant list. Require two rows
-            # agreeing on displacement, so a changing overlay or one icon is insufficient.
-            top, bottom = 166, before_y - 35
-            region = screen[top:bottom, 833:1280]
-            if region.shape[0] < before.shape[0] or region.shape[1] != before.shape[1]:
+            y = before_y - 70
+            target = y - SHOP_BOTTOM_OFFSET
+            if target - tolerance < 166:
                 continue
-            same_position = screen[before_y - 70:before_y - 15, 833:1280]
-            if best_match(same_position, before)[0] >= 0.88:
+            if best_match(screen[y:y + len(before), 833:1280], before)[0] >= 0.88:
                 continue
-            candidate = scan_repeated_templates(
-                region, before, 0.88, min_gap=11, max_matches=1,
-            )
-            if candidate.rejection is not None or not candidate.matches:
+            # 同款商品可能在别行得到更高分，只在预期位移附近核对。
+            region = screen[target - tolerance:target + len(before) + tolerance, 833:1280]
+            score, (_, dy) = best_match(region, before)
+            if score < 0.88:
                 continue
-            match_y = candidate.matches[0].center[1] - before.shape[0] // 2
-            displacement = before_y - 70 - (top + match_y)
-            if (
-                displacement >= 35
-                and abs(displacement - SHOP_BOTTOM_OFFSET) <= SHOP_BOTTOM_ROW_TOLERANCE
-            ):
-                offsets.append(displacement)
-        return any(
-            abs(first - second) <= 5
-            for index, first in enumerate(offsets)
-            for second in offsets[index + 1:]
-        )
+            offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
+            mid = y - partial
+            if best_match(screen[mid - tolerance:mid + len(before) + tolerance, 833:1280], before)[0] < 0.88:
+                distinct = True
+        return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
 
     def _verify_receipt(self, screen: np.ndarray) -> bool:
         """同一行由可买变为售罄即成交；配额减一若读得出必须同时成立。"""

@@ -16,7 +16,7 @@
 <a id="竞技场购旗"></a>
 <a id="pc-迁移矩阵"></a>
 <a id="三待发行与桌面验收"></a>
-实机及桌面验收：[Issue #144](https://github.com/Kangkangnice/epic7-arky-assistant/issues/144)。
+实机及桌面问题通过 [GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues) 按具体问题跟踪；不维护独立历史验收清单。
 
 <a id="四待决策不自动开发"></a>
 产品待决策：[Issue #145](https://github.com/Kangkangnice/epic7-arky-assistant/issues/145)。

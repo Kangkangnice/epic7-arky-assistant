@@ -1,6 +1,7 @@
 name: Bug 报告（认不出 / 点错 / 卡住 / 崩溃）
 description: 某条路线在真实游戏画面上没跑通，或者桌面界面出问题
 title: "[Bug] "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:

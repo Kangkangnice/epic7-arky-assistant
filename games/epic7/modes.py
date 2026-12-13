@@ -313,6 +313,35 @@ def _build_blacksmith(template_root: Path, state: str) -> BlacksmithStateMachine
     return build_blacksmith_machine(template_root / "blacksmith", state)
 
 
+def _parse_blacksmith_hours(raw: object) -> Optional[float]:
+    """把「运行时长（小时）」解析成秒；空白、0、00 均表示不限时。
+
+    负数与非数字必须报错，不能静默当成无限：那样用户以为设了限制，实际整夜在跑。
+    """
+
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        hours = float(text)
+    except ValueError as error:
+        raise ValueError(f"运行时长必须是数字（小时），当前为「{text}」") from error
+    if hours < 0:
+        raise ValueError(f"运行时长不能为负数，当前为「{text}」")
+    if hours == 0:
+        return None
+    return hours * 3600.0
+
+
+def _blacksmith_runner_options(
+    root: Path, dry_run: bool, params: Mapping[str, str]
+) -> dict[str, Any]:
+    seconds = _parse_blacksmith_hours((params or {}).get("hours", ""))
+    if seconds is None:
+        return {}
+    return {"duration_seconds": seconds}
+
+
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
     """两端使用同一英雄状态机和共享视觉观察。"""
     return HeroSynthStateMachine(
@@ -1203,6 +1232,8 @@ MODE_SPECS = {
         # 起点由人工停在活动主页：活动入口每期会变，写死导航链反而是负担。
         # 同时「接力」按规则自动豁免（needs_navigation=False）。
         needs_navigation=False,
+        # 界面只给一个「运行时长（小时）」；空白、0、00 不限时，负数与非数字报错。
+        runner_options=_blacksmith_runner_options,
         contract=RouteContract(
             mode="blacksmith",
             terminal=BlacksmithState.HOME.value,

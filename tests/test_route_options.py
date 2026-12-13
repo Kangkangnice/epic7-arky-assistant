@@ -53,6 +53,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 "community",
                 "tower",
                 "pet_adoption",
+                "blacksmith",
                 "craft_equipment",
             ),
             tuple(ROUTE_OPTIONS),

@@ -137,8 +137,10 @@ def test_pc_preflight_uses_the_real_permission_gate(
         return 1
 
     window = Epic7PcWindow.__new__(Epic7PcWindow)
+    window._input_mode = pc_window.PC_INPUT_BACKGROUND
     window._user32 = SimpleNamespace(
         GetWindowThreadProcessId=get_window_pid,
+        GetForegroundWindow=lambda: 2,
         IsIconic=lambda _hwnd: False,
         IsZoomed=lambda _hwnd: False,
         GetWindowLongW=lambda _hwnd, _index: 0x00C00000,
@@ -155,6 +157,21 @@ def test_pc_preflight_uses_the_real_permission_gate(
     assert report.can_start is allowed
     if not allowed:
         assert "客户端以管理员权限运行" in report.message
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_foreground_preflight_selects_mode_and_closes_window(fail):
+    from unittest.mock import Mock
+
+    window = FakePcWindow(ensure_error="校准失败" if fail else None)
+    window.set_input_mode = Mock()
+    window.close = Mock()
+    result = run_preflight(
+        window_backend="pc", pc_input_mode="foreground", pc_window_factory=lambda: window,
+    )
+    assert result.can_start is not fail
+    window.set_input_mode.assert_called_once_with("foreground")
+    window.close.assert_called_once_with()
 
 
 def test_pc_preflight_blocks_black_frames():

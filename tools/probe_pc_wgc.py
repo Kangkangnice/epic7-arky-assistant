@@ -1,7 +1,5 @@
-"""Experimental WGC read-only probe. No production backend selection.
+"""Read-only diagnostic for the native WGC frame stream.
 
-Install the candidate dependency only in an isolated Windows test environment:
-    python -m pip install windows-capture==2.0.1
 Run from the checkout parent:
     python -m auto_game_unified.tools.probe_pc_wgc --samples 100 --out wgc.json
 """

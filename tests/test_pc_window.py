@@ -164,7 +164,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch.object(self.game, "_ensure_input_allowed"),
             patch.object(self.game, "_rect", return_value=fullscreen),
             patch.object(self.game, "_outer_rect", return_value=fullscreen),
-            patch.object(self.game, "_capture_client_bitblt") as capture,
+            patch.object(self.game, "_capture_client_wgc") as capture,
         ):
             with self.assertRaisesRegex(RuntimeError, "全屏"):
                 self.game.ensure_render_size()
@@ -297,7 +297,28 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertFalse(canvas[:52].any())
         self.assertFalse(canvas[:, 1920:].any())
 
-    def test_capture_uses_background_bitblt_without_activation(self):
+    def test_foreground_capture_uses_visible_client_pixels_and_checks_after_grab(self):
+        rect = WindowRect(-1930, 20, 1920, 1080)
+        self.game._user32 = MagicMock()
+        image = np.full((1080, 1920, 3), (31, 12, 93), dtype=np.uint8)
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_validated_rect", return_value=rect),
+            patch.object(self.game, "_rect", return_value=rect),
+            patch.object(self.game, "_check_visible_client") as visible,
+            patch.object(self.game, "_capture_client_wgc") as background,
+            patch.object(pc_window.ImageGrab, "grab", return_value=_FakeImage(image)) as grab,
+        ):
+            canvas = self.game.capture()
+            grab.assert_called_once_with(bbox=(-1930, 20, -10, 1100), all_screens=True)
+            np.testing.assert_array_equal(image, canvas[52:, :1920])
+            visible.side_effect = [None, RuntimeError("遮挡")]
+            with self.assertRaisesRegex(RuntimeError, "遮挡"):
+                self.game.capture()
+            background.assert_not_called()
+
+    def test_capture_uses_background_wgc_without_activation(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
         source = np.full((1080, 1920, 3), 127, dtype=np.uint8)
         with (
             patch.object(self.game, "_find_window", return_value=123),
@@ -308,7 +329,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             ),
             patch.object(
                 self.game,
-                "_capture_client_bitblt",
+                "_capture_client_wgc",
                 return_value=source,
                 create=True,
             ),
@@ -321,7 +342,8 @@ class PcWindowSafetyTests(unittest.TestCase):
         screenshot.assert_not_called()
         np.testing.assert_array_equal(source, canvas[52:, :1920])
 
-    def test_capture_stops_without_activation_when_bitblt_fails(self):
+    def test_capture_stops_without_activation_when_wgc_fails(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
         with (
             patch.object(self.game, "_sleep") as wait,
             patch.object(self.game, "_find_window", return_value=123),
@@ -332,7 +354,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             ),
             patch.object(
                 self.game,
-                "_capture_client_bitblt",
+                "_capture_client_wgc",
                 return_value=None,
                 create=True,
             ) as bitblt,
@@ -559,6 +581,7 @@ class PcWindowSafetyTests(unittest.TestCase):
     def test_back_reports_the_game_staying_in_front(self):
         events = []
         game = Epic7PcWindow(event_sink=events.append)
+        game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
         game._user32 = MagicMock()
         game._user32.GetForegroundWindow.return_value = 999
         with (
@@ -574,6 +597,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         self.assertIn("保持在前台=是", events[-1])
 
     def test_capture_rejects_a_client_that_is_not_exact_render_size(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
         self.game._user32 = MagicMock()
         self.game._user32.IsIconic.return_value = False
         self.game._user32.GetWindowLongW.return_value = 0x00C00000
@@ -639,7 +663,7 @@ class PcCaptureRetryTests(unittest.TestCase):
         return (
             patch.object(self.game, "_find_window", return_value=1),
             patch.object(self.game, "_validated_rect"),
-            patch.object(self.game, "_capture_client_bitblt", side_effect=bitblt),
+            patch.object(self.game, "_capture_client_wgc", side_effect=bitblt),
             patch.object(self.game, "_sleep"),
         )
 
@@ -712,7 +736,7 @@ class PcCaptureRetryTests(unittest.TestCase):
         with (
             patch.object(self.game, "_find_window", return_value=1),
             patch.object(self.game, "_validated_rect"),
-            patch.object(self.game, "_capture_client_bitblt", return_value=None) as capture,
+            patch.object(self.game, "_capture_client_wgc", return_value=None) as capture,
             patch.object(self.game, "_sleep", side_effect=delays.append),
         ):
             with self.assertRaises(ManualStop):
@@ -742,7 +766,7 @@ class PcCaptureRetryTests(unittest.TestCase):
         """网络重连可能造成十几秒黑屏；退避测试要求首跳短延迟、总预算超过十秒、单跳有界。固定 0.3 秒×10 次的反例总预算仅 3 秒。"""
         find = patch.object(self.game, "_find_window", return_value=1)
         rect = patch.object(self.game, "_validated_rect")
-        bitblt = patch.object(self.game, "_capture_client_bitblt", return_value=None)
+        bitblt = patch.object(self.game, "_capture_client_wgc", return_value=None)
         with find, rect, bitblt, patch.object(self.game, "_sleep") as sleep:
             with self.assertRaisesRegex(RuntimeError, "PC 后台截图失败"):
                 self.game.capture()
@@ -776,7 +800,7 @@ class PcCaptureLogClassificationTests(unittest.TestCase):
             clock_patch,
             patch.object(self.game, "_find_window", return_value=1),
             patch.object(self.game, "_validated_rect"),
-            patch.object(self.game, "_capture_client_bitblt", side_effect=miss),
+            patch.object(self.game, "_capture_client_wgc", side_effect=miss),
             patch.object(self.game, "_sleep"),
         ):
             with self.assertRaisesRegex(RuntimeError, "PC 后台截图失败"):
@@ -833,6 +857,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
 
     def setUp(self):
         self.game = Epic7PcWindow()
+        self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
 
     def test_swipe_translates_both_endpoints_into_client_coordinates(self):
         """画布坐标 → 客户区要减 LEGACY_TOP(52)，再叠加窗口左上角。"""

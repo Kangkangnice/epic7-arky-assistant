@@ -153,7 +153,7 @@ class DesktopControllerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.set_cycles("expedition", 0)
 
-    def test_pc_launch_uses_background_even_with_a_legacy_foreground_session(self) -> None:
+    def test_pc_launch_uses_explicit_foreground_selection(self) -> None:
         worker = _RecordingWorker()
         controller = DesktopController(worker=worker)
         controller.apply_session(SessionState(
@@ -161,7 +161,7 @@ class DesktopControllerTest(unittest.TestCase):
         ))
         controller.preflight_report = SimpleNamespace(can_start=True)
         controller.start()
-        self.assertEqual(worker.requests[0].pc_input_mode, PC_INPUT_BACKGROUND)
+        self.assertEqual(worker.requests[0].pc_input_mode, PC_INPUT_FOREGROUND)
 
     def test_countdown_reminder_defaults_on_and_flows_into_the_request(self) -> None:
         """「游戏提醒」默认开；存档里关掉以后，下一次开跑带的就是关。"""

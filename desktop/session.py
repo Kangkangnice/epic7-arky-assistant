@@ -19,7 +19,7 @@ from auto_game_unified.core.pc_window import (
 )
 
 SESSION_FILENAME = "session.json"
-SESSION_VERSION = 1
+SESSION_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -147,7 +147,8 @@ def load(path: Path) -> SessionState | None:
         backend = "emulator"
 
     # 仅接受已登记输入通道；缺失或非法值回落为 background。
-    raw_input_mode = payload.get("pc_input_mode")
+    # 仅当前会话格式中的显式前台选择允许占用鼠标。
+    raw_input_mode = payload.get("pc_input_mode") if payload.get("version") == SESSION_VERSION else None
     pc_input_mode = (
         raw_input_mode
         if isinstance(raw_input_mode, str) and raw_input_mode in PC_INPUT_MODES

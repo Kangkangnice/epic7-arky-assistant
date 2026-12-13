@@ -640,7 +640,23 @@ def test_preflight_keeps_the_autoclicker_and_worker_exclusive(desktop_window, mo
     assert not window._checking and window.isVisible()
 
 
-def test_task_environment_uses_fixed_background_and_simple_select_all(desktop_window):
+def test_pc_mode_is_explicit_and_invalidates_preflight(desktop_window):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    assert window.foreground_check.isHidden()
+    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    assert window.foreground_check.isVisible()
+    assert not window.foreground_check.isChecked()
+    window.controller.preflight_report = PreflightReport(PreflightStatus.PASS, "检测通过")
+    window.foreground_check.click()
+    assert window.controller.pc_input_mode == "foreground"
+    assert window.controller.preflight_report is None
+    window.foreground_check.click()
+    assert window.controller.pc_input_mode == "background"
+
+
+def test_task_environment_uses_simple_select_all(desktop_window):
     from PySide6.QtWidgets import QWidget
 
     window = desktop_window

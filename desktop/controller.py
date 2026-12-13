@@ -74,6 +74,7 @@ class DesktopController:
             return
         if state.backend in BACKENDS:
             self.selected_backend = state.backend
+        self.pc_input_mode = state.pc_input_mode
         self.countdown_reminder = state.countdown_reminder
         self.adb_connection = state.adb_connection
         self.preflight_report = None
@@ -320,7 +321,7 @@ class DesktopController:
                 backend=self.selected_backend,
                 # PC 输入通道仅适用于 PC 后端。
                 pc_input_mode=(
-                    PC_INPUT_BACKGROUND
+                    self.pc_input_mode
                     if self.selected_backend == "pc"
                     else PC_INPUT_FOREGROUND
                 ),

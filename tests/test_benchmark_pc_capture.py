@@ -19,14 +19,14 @@ def test_gui_object_counts_reads_the_current_process():
 def test_failure_count_does_not_depend_on_log_text():
     # event_sink 一条日志都不产出，计数仍然要对：改文案不该让指标归零。
     window = _ReadOnlyWindow(event_sink=lambda _line: None)
-    with patch.object(Epic7PcWindow, "_capture_client_bitblt", return_value=None):
-        assert window._capture_client_bitblt(1) is None
+    with patch.object(Epic7PcWindow, "_capture_client_wgc", return_value=None):
+        assert window._capture_client_wgc(1) is None
     assert window.capture_failures == 1
 
 
 def test_success_is_not_counted_as_failure():
     window = _ReadOnlyWindow(event_sink=lambda _line: None)
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    with patch.object(Epic7PcWindow, "_capture_client_bitblt", return_value=frame):
-        assert window._capture_client_bitblt(1) is frame
+    with patch.object(Epic7PcWindow, "_capture_client_wgc", return_value=frame):
+        assert window._capture_client_wgc(1) is frame
     assert window.capture_failures == 0

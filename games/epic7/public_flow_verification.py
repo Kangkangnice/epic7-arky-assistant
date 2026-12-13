@@ -57,6 +57,7 @@ ACTION_BEARING_MODULES = frozenset(
         "navigation.py",
         "home_return.py",
         "global_popups.py",
+        "general_shop_swipe.py",
         "unknown_screen.py",
     }
 )
@@ -69,6 +70,14 @@ ACTION_BEARING_MODULES = frozenset(
 # （一份表 + 一句理由 + 加载期自查），因为它们回答的是同一类问题：
 # **这块代码对「动作要不要长眼睛」表过态没有。**
 PUBLIC_FLOW_VERIFICATION = {
+    "general_shop_swipe.py": PublicFlowVerification(
+        module="general_shop_swipe.py",
+        mechanism=(
+            "PC 后台一般商店横滑须同时命中三个页面锚点。投递一次拖动后，"
+            "在同页的两张新帧上确认三个商品纹理块同向一致位移，超时或页面身份变化就停止。"
+        ),
+        actions="swipe：一般商店商品展示区的后台横滑",
+    ),
     "navigation.py": PublicFlowVerification(
         module="navigation.py",
         mechanism=(

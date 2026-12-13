@@ -21,7 +21,7 @@
 - [ ] **主线补星（暂缓）**。篇章未满最高相似度 0.761 与现行门槛 0.75 重叠（[视觉证据](../games/epic7/evidence/story_star.py)）。恢复前须重放原始数字样本、重新标定、添加反例回归，证明满星与未满星可靠分离；核对篇章进度与小节绿勾冲突。实机覆盖六章完整及快速扫描、换章归位、接力后的扫描进度、完美奖励入口、体力购买与耗尽收尾，确认满星小节不出战。[主线补星](maintenance/story_star.md)
 - [ ] **公共动作、停止与成功判据**。补页面证据冲突和业务未确认时拦截成功的共用验证，明确未知页、缺导航能力时的例外及退出条件。人工停止及交易回执未明时的日志、诊断和附加报告失败不得触发普通恢复；先复核专项候选 [PR #65](https://github.com/Kangkangnice/epic7-arky-assistant/pull/65)、[PR #66](https://github.com/Kangkangnice/epic7-arky-assistant/pull/66) 的实际差异和状态，避免重复开发。[安全矩阵](SAFETY_MATRIX.md) · [转场契约](TRANSITION_CONTRACTS.md)
 
-- [ ] **PC 后台旧帧（先排查）**。在当前候选 Windows 客户端做无消费换页，对照同一时钟的可见客户区与 GDI 后台帧，记录截图起止时间、页面、首次更新延迟和重复旧帧时长；可见端已稳定换页、后台仍返回上一页才算旧帧。排除取图错窗口、输入未生效和模板未匹配；静止画面相同不能判旧帧。确认复现后再评估显式可选的前台取图，验完整客户区、遮挡、DPI、多屏、环境检测与任务一致性；不改默认后台方式和识别门槛。[Issue #59](https://github.com/Kangkangnice/epic7-arky-assistant/issues/59) · [PC 接入](PC_TEMPLATE_MIGRATION.md)
+- [ ] **PC 后台旧帧与严格后台输入复验**。在当前 Windows 候选上对照可见客户区与 WGC 时间戳，验证换页延迟、连续遮挡、无新帧、最小化、DPI、多屏及预检与任务的一致性。记录窗口焦点与系统输入，核对点击、返回和商店横滑的实际回执。未验证的后台拖动和滚轮保持停止。[Issue #59](https://github.com/Kangkangnice/epic7-arky-assistant/issues/59) · [PC 接入](PC_TEMPLATE_MIGRATION.md)
 
 <a id="共性与发布"></a>
 

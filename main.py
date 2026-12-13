@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from auto_game_unified.games.epic7.general_shop_swipe import swipe as pc_route_swipe
 from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
@@ -246,11 +247,10 @@ def _build_runtime(
     runtime = Runtime(
         capture=game_window.capture,
         click=game_window.click,
-        # 滑动能力按后端实际接口装配：模拟器 adb，PC SendInput。
+        # PC 通道按页面验证后台手势，模拟器使用 ADB。
         swipe=(
-            game_window.swipe
-            if getattr(game_window, "swipe", None) is not None
-            else None
+            functools.partial(pc_route_swipe, game_window)
+            if window_backend == "pc" else getattr(game_window, "swipe", None)
         ),
         # 滚轮用于只能滚动的列表；后端未提供该接口时不装配。
         wheel=getattr(game_window, "wheel", None),
@@ -1321,7 +1321,9 @@ def _pc_live_precondition(window_backend: str) -> str | None:
     # 延迟导入：模拟器路线不该为 PC 专用的检查付出启动开销。
     from auto_game_unified.desktop import preflight as preflight_module
 
-    report = preflight_module.run_preflight(window_backend="pc")
+    report = preflight_module.run_preflight(
+        window_backend="pc", pc_input_mode=os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND)
+    )
     if report.status is preflight_module.PreflightStatus.PASS:
         return None
     return f"PC 后端实跑未就绪：{report.message}"

@@ -2,7 +2,7 @@
 
 本页说明谁决定范围、谁验收、谁发布，以及项目资料放在哪里。使用者查[使用手册](docs/USER_GUIDE.md)，技术实现查[架构说明](docs/ARCHITECTURE.md)。
 
-具体任务认领、Git、本地与远程及多人协作统一遵守 [多人协作与开发管理规范](docs/howto/development_collaboration.md)。
+具体任务登记与认领（未启动的计划不建分支）、Git、本地与远程及多人协作统一遵守 [多人协作与开发管理规范](docs/howto/development_collaboration.md)。
 
 ## 角色和职责
 

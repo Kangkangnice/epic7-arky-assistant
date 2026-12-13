@@ -245,6 +245,34 @@ def test_fever_once_then_wait():
     assert [name for _, name in rt.clicks] == ["activate_fever"]
 
 
+def test_fever_rearms_only_after_two_nonfull_home_frames():
+    rt = ScriptedRuntime("fever", {})
+    machine = build_blacksmith_machine(TEMPLATES)
+    runner = BlacksmithRunner(machine, rt, sleep=rt.sleep)
+    runner._perform_action(machine.next_action(rt.frames["fever"]))
+    for key in ("idle", "fever", "idle", "idle"):
+        assert machine.next_action(rt.frames[key]) is None
+    assert machine.next_action(rt.frames["fever"]).name == "activate_fever"
+
+
+def test_fever_still_full_after_reconnect_does_not_block_storage():
+    # 全局弹窗处理期间没有业务帧。恢复后满值仍在，但装备已经达到出售条件。
+    rt = ScriptedRuntime("fever", {"open_storage": STORAGE, "sell_all": "idle"}, max_captures=16)
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
+    capture = rt.capture
+
+    def reconnect():
+        if rt.captures == 5:
+            rt.now_value += 206
+            rt.current = "full_home"
+        return capture()
+
+    rt.capture = reconnect
+    with pytest.raises(ManualStop):
+        runner.run(max_cycles=1)
+    assert [name for _, name in rt.clicks] == ["activate_fever", "open_storage", "sell_all"]
+
+
 def test_changed_card_allows_next_click_but_stale_frame_does_not():
     rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=24)
     def click(point, name):

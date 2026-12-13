@@ -276,6 +276,8 @@ class BlacksmithStateMachine:
         # 判「转场没完成」被丢弃，表现为只点第一下就超时。
         self._confirmed_page = ""
         self.pending = ""
+        self.fever_submitted = False
+        self._fever_low_frames = 0
         self.before: np.ndarray | None = None
         self._retry: tuple[int, int] | None = None
         self._last_view: np.ndarray | None = None
@@ -320,8 +322,6 @@ class BlacksmithStateMachine:
                 return True
             count = _storage_count(screen)
             return not count or _sale_due(count)
-        if self.pending == "activate_fever":
-            return state is not BlacksmithState.HOME or _fever_full(screen)
         if self.pending == "retry_challenge":
             return state not in (BlacksmithState.BATTLE, BlacksmithState.CHALLENGE_WIN)
         if self.pending == "upgrade_skill":
@@ -459,6 +459,13 @@ class BlacksmithStateMachine:
     def _home_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         """主页按手册六问顺序选一件，顺序不可调换。"""
 
+        # 重连后可能仍然满值。只锁狂热本身，不阻塞领奖、出售等主页操作。
+        fever_full = _fever_full(screen)
+        if self.fever_submitted:
+            self._fever_low_frames = 0 if fever_full else self._fever_low_frames + 1
+            if self._fever_low_frames >= 2:
+                self.fever_submitted = False
+
         if _reward_ready(screen):
             return self._action(
                 "claim_reward",
@@ -495,7 +502,7 @@ class BlacksmithStateMachine:
                 target_pages=(_PAGE_CHALLENGE_PANEL,),
                 reason="挑战条下方 4 个菱形全绿",
             )
-        if _fever_full(screen):
+        if fever_full and not self.fever_submitted:
             return self._action(
                 "activate_fever",
                 _FEVER_POINT,
@@ -644,7 +651,10 @@ class BlacksmithRunner(ModeRunnerBase):
     def _record_submission(self, action: RouteAction) -> None:
         self.poll_seconds = self._active_poll
         machine = self.machine
-        if action.name in {"sell_all", "activate_fever", "upgrade_skill", "claim_reward", "retry_challenge"}:
+        if action.name == "activate_fever":
+            machine.fever_submitted = True
+            machine._fever_low_frames = 0
+        elif action.name in {"sell_all", "upgrade_skill", "claim_reward", "retry_challenge"}:
             machine.pending = action.name
             if action.name == "upgrade_skill":
                 machine.before = machine._last_view[669:793, 165:295].copy()

@@ -41,7 +41,7 @@ next_step: 实机跑一轮骑士团捐赠与圣域收菜，确认「认不全就
 | `tools/check.py` | `TEST_KEYWORD_OVERRIDES` 登记 `games/epic7/shared_text.py`。不登记的话改它只会跑 `test_unicode_path_guard.py` 加一条警告（已用 `--plan` 实测），定向门禁静默失效。 |
 | `docs/decisions/0009-universal-vision-contract.md` | 新增 2026-12-08 补记：`probe_threshold` 是候选召回门槛不是验收门槛；位置永远来自模板；调用方必须先确认页面；`unconfirmed` 不得当成「这行没控件」；与 `confirm_text_template(repeated=True)` 并存。 |
 | `docs/maintenance/{knights_donation,sanctuary,pet_adoption}.md` | 各自写明身份判据、候选门槛的实测依据与余量。 |
-| `docs/TODO.md` | 新增「逐行身份判据」小节 5 条（实机复核、两个门槛的实机标定、骑士团缺噪声扫描、迷宫与宠物商品名不接的证据、读字开销预算）。 |
+| 历史研究边界 | 当时记录实机复核、门槛标定、骑士团噪声扫描、商品名证据与读字开销预算；不作为当前开发任务。 |
 | `docs/wip/2026-12-08-row-identity-proposal.md` | 状态改为 `evaluated`，新增第十节评估结论；更正两处事实错误（`repeated` 分支并非零调用；迷宫购买按钮没有「已售」文案）。 |
 
 ## 三、没做完的是什么

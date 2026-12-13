@@ -232,7 +232,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "result_rating", "result_victory", "result_defeat",
     # 快速战斗：按同类型映射登记（与上面的文字锚点一致走类别级文字兜底）。
     # 模拟器正反例已标定，PC 独立帧尚未留出，阈值不放宽；PC 帧到位后按
-    # 实测复核是否保留（见 docs/TODO.md 的「快速战斗 PC 素材」一条）。
+    # 实测证据复核是否保留。
     "quick_result_confirm", "quick_result_victory", "quick_result_defeat",
     "quick_count_title", "quick_count_cancel",
 })

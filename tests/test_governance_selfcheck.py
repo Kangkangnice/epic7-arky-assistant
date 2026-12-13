@@ -30,13 +30,30 @@ def _text(relative: str) -> str:
 
 def test_reader_pages_keep_developer_commands_out() -> None:
     for page in (
-        "docs/STATUS.md", "docs/TODO.md", "docs/USER_GUIDE.md",
+        "docs/STATUS.md", "docs/USER_GUIDE.md",
         "docs/TROUBLESHOOTING.md", "docs/howto/route_change.md",
     ):
         content = _text(page)
         assert "```" not in content, page
         assert "python -m" not in content, page
         assert "runtime_logs/" not in content, page
+
+
+def test_issue_tracking_does_not_restore_a_separate_backlog() -> None:
+    """问题统一由 Issue 管理，旧清单及其文档路径不能重新出现。"""
+    retired = "TODO.md"
+    assert not (ROOT / "docs" / retired).exists()
+    candidates = list(ROOT.glob("*.md")) + list(ROOT.glob("*.py"))
+    for directory in ("docs", ".agents", ".github", "games", "core", "desktop", "desktop_qt", "tools", "tests"):
+        candidates.extend(
+            path for path in (ROOT / directory).rglob("*")
+            if path.is_file() and path.suffix in {".md", ".py", ".yml", ".yaml", ".toml", ".json", ".mjs"}
+        )
+    offenders = [
+        str(path.relative_to(ROOT)) for path in candidates
+        if path != Path(__file__).resolve() and retired in path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, f"旧待办文件引用尚未移除：{offenders}"
 
 
 # ---------------------------------------------------------------- 绕不过去

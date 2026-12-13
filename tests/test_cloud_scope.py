@@ -96,3 +96,89 @@ def test_governance_work_has_one_full_owner():
     assert ci.decision(result, "develop") == "targeted"
     assert ci.decision(result, "submit") == "full"
     assert ci.decision(result, "update") == "resubmit"
+
+
+def test_presentation_change_inside_a_global_method_is_targeted():
+    old = 'def click(self, x):\n    self.log(f"click {x}")\n    self.check_stop()'
+    log = source("core/runtime.py", old, old.replace("click {x}", "点击 {x}"))
+    assert not log.full and "runtime_logging" in log.tests
+    assert source("core/runtime.py", old, old.replace("self.check_stop()", "pass")).full
+    assert source("core/runtime.py", old, old.replace("{x}", "{self.stop()}")).full
+
+
+def test_one_matcher_anchor_uses_its_consumers():
+    old = 'SCALE_FALLBACK_ANCHORS = frozenset({"lobby_story"})'
+    result = source("core/matcher.py", old, old.replace('})', ', "card_hint"})'))
+    assert "epic7_tower" in result.tests
+    assert "epic7_arena" not in result.tests
+    assert not result.full and not result.unknown
+
+
+def test_route_does_not_collect_unrelated_safety_replays():
+    result = source("core/matcher.py", "def scan_competing_templates(): pass",
+                    "def scan_competing_templates(): return 1")
+    assert "shared_pc_safety_gates::test_shop_unclear_receipt_never_repeats_confirmation" in result.tests
+    assert "shared_pc_safety_gates" not in result.tests
+    assert not any("hero_sss" in name for name in result.tests)
+
+
+def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
+    result = source("core/matcher.py", "def best_match(): pass", "def best_match(): return 1\nX = 42")
+    assert ci.decision(result, "submit") == "blocked"
+    assert scope.select(["tests/test_nonexistent_case.py"]).unknown
+
+
+def test_unregistered_production_module_and_changed_test_contract():
+    assert source("core/unknown.py", "", "def solve(): pass").unknown
+    assert source("tests/test_navigation.py", "def test_keep(): pass", "").unknown
+    assert source("tests/test_navigation.py", "def test_keep(): pass", "def test_keep(): return 1").tests
+
+
+def test_push_does_not_request_full_even_for_multiple_global_changes():
+    changed = {"core/runtime.py": ("def click(): pass", "def click(): stop()"),
+               "core/matcher.py": ("def best_match(): pass", "def best_match(): return 0")}
+    result = scope.select(list(changed), changed.__getitem__)
+    assert len(result.full) == 2
+    assert ci.decision(result, "develop") == "targeted"
+    assert ci.decision(result, "update") == "resubmit"
+    assert ci.decision(result, "submit") == "full"
+
+
+def test_all_registered_routes_have_a_real_suite():
+    for name in scope.ROUTES:
+        result = scope.select([f"games/epic7/{name}.py"], lambda _: ("", "def change(): pass"))
+        assert not result.unknown, (name, result.unknown)
+        assert name in result.routes
+
+
+def test_targeted_failure_and_unknown_are_never_success(monkeypatch):
+    result = scope.Scope(tests={"navigation"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1"])
+    from unittest.mock import Mock
+    run = Mock(return_value=Mock(returncode=1))
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    assert ci.main() == 1
+    assert run.call_args.args[0][-1].endswith("/test_navigation.py")
+    result.unknown.append("new path")
+    run.return_value.returncode = 0
+    assert ci.main() == 2
+
+
+def test_evaluation_only_change_does_not_promote_to_full():
+    result = source(".github/workflows/tests.yml", "  - name: inspect", "  - name: explain")
+    assert not result.full
+    result = source("games/epic7/account_profile.py", "def _ocr_engine(): pass", "def _ocr_engine(): read()")
+    assert "account" in result.tests and "epic7_arena" not in result.tests
+
+
+def test_cloud_selection_never_reruns_governance_when_already_done(monkeypatch):
+    result = scope.Scope(tests={"navigation", "docs_index"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--after-governance"])
+    from unittest.mock import Mock
+    run = Mock(return_value=Mock(returncode=0))
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    assert ci.main() == 0
+    assert run.call_args.args[0][-1].endswith("/test_navigation.py")
+    assert not any("docs_index" in t for t in run.call_args.args[0])

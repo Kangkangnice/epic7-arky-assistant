@@ -1202,11 +1202,9 @@ def main() -> int:
     if targets != all_targets:
         print(f"[check] 选中 {len(targets)} 个测试文件（共 {len(all_tests)} 个）")
     elif not args.full:
-        # 自动判成全量时喊一嗓子：让「白跑 7 分钟」在屏幕上变得刺眼（见 FULL_RUN_NOTICE）。
-        print(full_run_notice(reason, files), flush=True)
-    # 选型结果本来就是全部测试时，语义上等同 --full：同样走「一个 pytest 进程」，
-    # 否则同一件事会有两套行为（`--vs origin/main` 这类调用最容易撞上）。
-    return run_tests(targets, interpreter, full=args.full or targets == all_targets)
+        print("[check] 定向范围覆盖整个套件，请缩小范围或交给云端正式送审。")
+        return 1
+    return run_tests(targets, interpreter, full=args.full)
 
 
 if __name__ == "__main__":

@@ -32,16 +32,15 @@ ROUTES = {
                   "epic7_side_story_chain epic7_side_story_countdown epic7_side_story_outpost "
                   "epic7_side_story_resume epic7_side_story_submap",
     "activity_story": "epic7_activity_story",
-    "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime "
-                      "shared_pc_safety_gates shared_pc_scenarios",
+    "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
     "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
     "world_boss": "world_boss_evidence world_boss_resume world_boss_runner",
-    "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume shared_pc_safety_gates",
+    "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume",
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
-    "achievement": "achievement shared_pc_scenarios",
+    "achievement": "achievement",
     "community": "community community_pages community_numbers community_redeem_receipt",
     "survivor": "survivor_runner survivor_choice survivor_evidence",
     "craft_equipment": "epic7_craft_equipment",
@@ -59,6 +58,20 @@ CONTROLS = {
     "lobby_shop_entry": "shop_refresh", "battle_general_active": TABS,
     "expedition_season_active": TABS, "expedition_season_tab": TABS, "expedition_battle_title": TABS,
 }
+CONTROLS.update({
+    key: routes for routes, keys in (
+        ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title season_tower_title"),
+        ("story side_story activity_story story_star", "next_stage lobby_story"),
+        (STAMINA, "stamina_material"),
+        ("labyrinth_stone", "battle_turn_bar lobby_episode_menu"),
+        ("moonlight_theater", "battle_clear entry_card reward_popup_close watch_button"),
+        ("world_boss craft_equipment", "result_title"),
+        ("world_boss", "team_select_title worldboss_title"),
+        ("arena story tower", "auto_off"),
+        ("arena story side_story activity_story repeat tower expedition world_boss", "battle_start confirm"),
+    ) for key in keys.split()
+})
 GATE = "check_gate cloud_scope full_regression governance_selfcheck"
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
@@ -75,6 +88,7 @@ FILES = {
     "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
     "core/recognition_trace.py": "recognition_trace desktop_report runtime_logging",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
+    "games/epic7/account_profile.py": "account vision_ocr desktop_session",
     "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",
     "games/epic7/vision_calibration.py": "vision_calibration vision_policy vision_tracking",
     "games/epic7/finish_home.py": "finish_at_home home_return_failure",
@@ -121,10 +135,37 @@ EXECUTION = {
 }
 
 
+def _control_changes(source, symbol):
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            value = node.value
+            if (getattr(target, "id", "") == symbol and isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name) and value.func.id == "frozenset"
+                    and len(value.args) == 1 and isinstance(value.args[0], ast.Set)
+                    and all(isinstance(k, ast.Constant) for k in value.args[0].elts)):
+                return {k.value for k in value.args[0].elts}
+    return set()
+
+
+def _without_display_text(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Module)) and ast.get_docstring(node) is not None:
+            node.body.pop(0)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "log" and node.args):
+            message = node.args[0]
+            if isinstance(message, ast.JoinedStr):
+                message.values = [v for v in message.values if isinstance(v, ast.FormattedValue)]
+            elif isinstance(message, ast.Constant) and isinstance(message.value, str):
+                message.value = ""
+    return tree
+
+
 def _business_ast(source):
     """记录独立函数与常量，忽略空白和注释，保留参数、装饰器和类级语句。"""
     units = {}
-    for node in ast.parse(source).body:
+    for node in _without_display_text(ast.parse(source)).body:
         if isinstance(node, ast.ClassDef):
             methods = [m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
             for method in methods:
@@ -169,7 +210,7 @@ def _module(result, path, symbols):
             if symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")
-            elif symbol.startswith("scan_repeated"):
+            elif symbol in {"scan_repeated_templates", "scan_repeated_with_fallback"}:
                 _routes(result, ROWS + " labyrinth_stone")
                 result.add("repeated_row_identity")
             elif symbol in {"observe_match_entries", "_note_match_entry", "_notify_match_observer",
@@ -227,8 +268,10 @@ def _module(result, path, symbols):
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
         result.add("navigation navigation_plans")
-        if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION"}:
+        if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
             _routes(result, LOBBY)
+        if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:
+            _routes(result, TABS)
         if "_recover_arena_wrong_tab" in symbols:
             _routes(result, "arena")
         if symbols & {"_locate", "_click_offset", "build_navigation_templates", "NavigationTemplates", "_REGIONS"}:
@@ -245,8 +288,11 @@ def _module(result, path, symbols):
             result.add("update_check desktop_report desktop_diagnostics desktop_qt_arky " + PACK)
         if symbols - {"PRODUCT_VERSION"}:
             result.add("modes route_options desktop_preflight task_center_copy")
-    elif path in FILES:
-        result.add(FILES[path])
+    elif path in {"games/epic7/pre_battle.py", "games/epic7/evidence/pre_battle.py",
+                  "games/epic7/battle_controls.py", "core/battle_supervisor.py"}:
+        result.add("epic7_pre_battle epic7_battle_controls quick_battle_route_integration "
+                   "battle_supervisor battle_safety_invariants manual_stop_propagation")
+        _routes(result, "arena expedition story side_story activity_story story_star repeat tower world_boss")
     elif path.startswith("games/epic7/") and name in ROUTES:
         _routes(result, name)
         if name == "story":
@@ -300,14 +346,20 @@ def _asset(result, path):
             _routes(result, LOBBY)
         elif not path.startswith("tests/"):
             result.unknown.append(path)
+    elif folder == "side_story_boss":
+        _routes(result, "side_story")
     elif folder == "global":
         result.add("global_popups navigation shared_pc_safety_gates")
-    elif folder == "hero":
+    elif stem in CONTROLS and len(parts) == 4 and path.startswith("games/epic7/templates/"):
+        _routes(result, CONTROLS[stem])
+        result.add("navigation")
+    elif folder in {"hero", "hero_pc"}:
         _routes(result, "hero_synthesis")
     elif folder in ROUTES or folder.removesuffix("_pc") in ROUTES:
         route = folder.removesuffix("_pc")
         _routes(result, route)
-        if route in check.NAVIGATION_TEMPLATE_FOLDERS and not path.startswith("tests/"):
+        if (route in check.NAVIGATION_TEMPLATE_FOLDERS and not path.startswith("tests/")
+                and (route, stem) != ("repeat", "replay")):
             result.add("navigation")
         if route == "story":
             _routes(result, STAMINA + " activity_story")
@@ -332,7 +384,7 @@ def select(files, contents=None):
         elif path.startswith(("docs/images/", "docs/flowcharts/")) and p.suffix in {".png", ".svg", ".mjs"}:
             result.add("docs_index governance_selfcheck")
         elif p.parent == PurePosixPath("tests") and p.match("test_*.py"):
-            if p.name in suite:
+            if p.name in suite and (not contents or contents(path)[1].strip()):
                 result.tests.add(p.stem[5:])
             else:
                 result.unknown.append(path)
@@ -349,19 +401,43 @@ def select(files, contents=None):
             symbols = changed_symbols(old, new)
             if not symbols:
                 result.add("unicode_path_guard")
-            else:
+                if ast.dump(ast.parse(old)) != ast.dump(ast.parse(new)):
+                    result.add("runtime_logging logging_service recognition_trace")
+            if path == "core/matcher.py":
+                for symbol in symbols & {"SCALE_FALLBACK_ANCHORS", "SMOOTH_FALLBACK_ANCHORS"}:
+                    anchors = _control_changes(old, symbol) ^ _control_changes(new, symbol)
+                    if anchors:
+                        symbols.remove(symbol)
+                        result.add(MATCH + " navigation")
+                        for anchor in sorted(anchors):
+                            if anchor in CONTROLS:
+                                _routes(result, CONTROLS[anchor])
+                            else:
+                                result.unknown.append(f"{path} · {anchor}")
+            if symbols:
                 _module(result, path, symbols)
         elif path.startswith("packaging/"):
             result.add(PACK)
         else:
             result.unknown.append(path)
 
-    for name in ("shared_pc_business_replay", "shared_pc_remaining_routes"):
+    prefixes = {
+        "shop_refresh": ("shop_", "shared_pc_shop_"),
+        "hero_synthesis": ("hero_", "pc_hero_", "shared_clipped_", "filter_overlay_",
+                           "clipped_badge_", "missing_or_invalid_hero_", "missing_rating_"),
+        "labyrinth_stone": ("labyrinth_",),
+        "side_story": ("countdown_",),
+    }
+    for name in ("shared_pc_business_replay", "shared_pc_remaining_routes",
+                 "shared_pc_safety_gates", "shared_pc_scenarios"):
         if not result.routes or name in result.tests:
             continue
         tree = ast.parse((check.PACKAGE_DIR / "tests" / f"test_{name}.py").read_text(encoding="utf-8"))
         for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and any(node.name.startswith(f"test_{r}_") for r in result.routes):
+            if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
+                continue
+            if any(node.name.startswith("test_" + label) for route in result.routes
+                   for label in (route + "_", *prefixes.get(route, ()))):
                 result.tests.add(f"{name}::{node.name}")
     for test in sorted(result.tests):
         if "test_" + test.split("::")[0] + ".py" not in suite:
@@ -382,8 +458,12 @@ def execution_changed(path, contents):
     if path.startswith("requirements"):
         def relevant(text):
             return sorted(line.strip() for line in text.splitlines()
-                          if line.strip() and not line.strip().startswith(("#", "ruff", "mypy")))
+                          if line.strip() and not line.strip().startswith(("#", "ruff==", "mypy==")))
         return relevant(old) != relevant(new)
-    return [x for x in old.splitlines() if not x.strip().startswith("#")] != [
-        x for x in new.splitlines() if not x.strip().startswith("#")
-    ]
+    def instructions(text):
+        return [line for line in text.splitlines() if line.strip() and not (
+            line.strip().startswith("#") or (
+                line.strip().startswith("- name:") and "regression passed (" not in line
+            )
+        )]
+    return instructions(old) != instructions(new)

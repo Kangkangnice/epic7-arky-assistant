@@ -10,6 +10,13 @@ import sys
 from auto_game_unified.tools import check, regression_scope
 
 
+GOVERNANCE = {
+    "status_doc", "docs_index", "doc_review", "new_decision", "governance_selfcheck",
+    "core_dependencies", "route_acceptance", "check_gate", "cloud_scope", "hero_roster_check",
+    "full_regression", "unicode_path_guard",
+}
+
+
 def decision(scope, stage):
     if scope.unknown or not scope.tests:
         return "blocked"
@@ -25,7 +32,6 @@ def git(*args):
 def plan(base, head="HEAD"):
     files = check.git(base, head)
     before = set(git("ls-tree", "-r", "--name-only", "-z", base).split("\0"))
-
     after = set(git("ls-tree", "-r", "--name-only", "-z", head).split("\0"))
 
     def contents(path):
@@ -41,6 +47,7 @@ def main():
     parser.add_argument("--base", required=True, help="PR 取 HEAD^1，主题分支取与 origin/main 的共同祖先")
     parser.add_argument("--stage", choices=("develop", "submit", "update"), default="develop")
     parser.add_argument("--plan", action="store_true", help="仅预览")
+    parser.add_argument("--after-governance", action="store_true", help="当轮治理检查已通过，去掉重复项")
     parser.add_argument("--export", action="store_true", help="向工作流交付选测结论")
     args = parser.parse_args()
     try:
@@ -50,7 +57,7 @@ def main():
         return 2
     mode = decision(scope, args.stage)
     targets = []
-    for item in sorted(scope.tests):
+    for item in sorted(scope.tests - GOVERNANCE if args.after_governance else scope.tests):
         file, sep, node = item.partition("::")
         targets.append(f"{check.PACKAGE}/tests/test_{file}.py{sep}{node}")
     reason = "、".join(scope.full) or "未命中全局行为"
@@ -72,7 +79,10 @@ def main():
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"mode={mode}\nselection={signature}\n")
         return 0
-    if not args.plan and targets and mode != "full":
+    if not args.plan and mode == "full":
+        print("本入口仅选测。全量只由正式工作流核验后执行。")
+        return 2
+    if not args.plan and targets:
         status = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "--durations=10", *targets], cwd=check.WORKSPACE
         ).returncode

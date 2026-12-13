@@ -514,13 +514,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
         self.assertTrue(any(arg.startswith("--basetemp=") for arg in command), command)
         self.assertEqual(1, command.count(f"{check_module.PACKAGE}/tests"))
 
-    def test_selection_that_covers_every_test_file_also_runs_single_process(self):
-        """不带 `--full`，但选型结果本来就是全部测试 ⇒ 同样只启动一次。
-
-        没有这一条，``--vs origin/main`` 这类「等于全量」的调用仍会退回分波多进程，
-        同一件事两套行为。
-        """
-
+    def test_broad_file_selection_never_starts_an_implicit_full_suite(self):
         suite = sorted(
             path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py")
         )
@@ -532,9 +526,8 @@ class SingleProcessFullRunTests(unittest.TestCase):
                     ["check.py", "--files", "main.py"]
                 )
 
-        self.assertEqual(0, code)
-        self.assertEqual(1, len(started), f"全量启动了 {len(started)} 次 pytest")
-        self.assertEqual(f"{check_module.PACKAGE}/tests", started[0][-1])
+        self.assertNotEqual(0, code)
+        self.assertEqual([], started)
         parallel.assert_not_called()
 
     def test_targeted_multi_file_run_still_splits_into_workers(self):

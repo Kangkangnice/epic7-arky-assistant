@@ -157,6 +157,10 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'mode=quick'
           }
 
+      - name: Require a valid plan
+        if: success() && !contains(fromJSON('["targeted","blocked","resubmit","quick","full"]'), steps.scope.outputs.mode)
+        run: throw '缺少有效的验证范围'
+
       - name: Check for reusable regression
         id: prior
         if: steps.scope.outputs.mode != 'quick' && steps.scope.outputs.mode != 'blocked'
@@ -182,7 +186,7 @@ jobs:
             $base = git -C auto_game_unified merge-base origin/main HEAD
             if ($LASTEXITCODE -ne 0) { throw '无法核对主线差异' }
           }
-          python -m auto_game_unified.tools.pr_tests --base $base --stage $env:STAGE
+          python -m auto_game_unified.tools.pr_tests --base $base --stage $env:STAGE --after-governance
 
       - name: Require a fresh submission for an updated global change
         if: steps.scope.outputs.mode == 'resubmit' && steps.prior.outputs.reused != 'true'

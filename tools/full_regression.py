@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import cache
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ def current_identity() -> tuple[str, str | None]:
     return revision, fingerprint(tree, environment) if environment else None
 
 
+@cache
 def environment_identity():
     runner = [os.environ.get(name, "") for name in ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion")]
     if not all(runner):
@@ -46,7 +48,8 @@ def match_job(job, identity, selection, business):
             return "full"
         if business and f"Business regression passed ({business})" in passed:
             return "docs"
-    if selection and f"Targeted regression passed ({selection})" in passed:
+    if (selection and job["name"] in {"quick-checks", "draft-checks", "pytest"}
+            and f"Targeted regression passed ({selection})" in passed):
         return "targeted"
     return None
 

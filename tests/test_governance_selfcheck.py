@@ -68,7 +68,10 @@ def test_ci_has_a_separate_governance_gate() -> None:
     """本地 --no-verify 能跳，干净检出的 CI 不能。"""
     src = _text(".github/workflows/tests.yml")
     assert "Governance gate" in src
-    assert "test_governance_selfcheck.py" in src
+    from auto_game_unified.tools.pr_tests import GOVERNANCE
+    gate = src.split("- name: Governance gate", 1)[1].split("- name:", 1)[0]
+    for name in GOVERNANCE:
+        assert f"tests/test_{name}.py" in gate
 
 
 def test_ci_has_one_owner_for_full_regression():

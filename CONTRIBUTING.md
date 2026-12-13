@@ -7,6 +7,8 @@
 绕过游戏安全机制、自动 PvP 功能扩展，以及自动上传运行日志和截图。资源动作按
 [路线开发与验收](docs/howto/route_change.md)的业务规则验收，工程护栏见[安全矩阵](docs/SAFETY_MATRIX.md)。
 
+每次开工前须阅读 [多人协作与开发管理规范](docs/howto/development_collaboration.md)，按任务分级查重、认领，并从最新官方主线建立独立分支。本地、远程与 Fork 的实际 Git 步骤以该规范为准。
+
 ## 本地开发
 
 在 Windows 64 位上使用统一基线 Python 3.13.14（[版本来源](.python-version)），先 fork 再克隆。仓库目录命名为
@@ -83,8 +85,11 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 从最新 `main` 建主题分支，逐个暂存本次改动，使用 `类型(范围): 一句话` 提交，正文写明原因。推送后开 PR，说明变更、实际验证、证据及尚待复核的范围。合并前通过名为 `pytest` 的必需检查并处理评审意见。职责和发布权限见[项目治理](GOVERNANCE.md)，字段见[PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 
+以下为外部 Fork 已按协作规范配置 upstream、工作树干净时的示例；主仓协作者使用 origin/main。
+
 ```powershell
-git switch -c fix/arena-team-page
+git fetch --prune upstream
+git switch -c fix/arena-team-page upstream/main
 git add -- games/epic7/arena.py
 git commit -m "fix(arena): 修复队伍页识别"
 git push -u origin HEAD

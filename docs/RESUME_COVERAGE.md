@@ -28,4 +28,4 @@
 | 企鹅购买 `penguin_purchase` | 圣域主页、精灵之森和成长祭坛。数量确认和完成弹窗不作为起点。 |
 | 装备制作 `craft_equipment` | 制作页未选部位和已选部位两态。确认、结果和整理相关画面不作为开局接手许可。 |
 
-修改接力时，在[接力回放](../tests/test_resume_contracts.py)核对实际探针、页面和状态。可确认的起点维护在本表，缺证或故障的整改维护在[待办与缺口](TODO.md)。
+修改接力时，在[接力回放](../tests/test_resume_contracts.py)核对实际探针、页面和状态。可确认的起点维护在本表，具体故障与整改任务统一登记在[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。

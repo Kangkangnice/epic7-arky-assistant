@@ -12,18 +12,19 @@ review_when: 发布权限、桌面版本来源、打包入口、工件内容或�
 ## 准备版本和内容
 
 1. 更新桌面版本号，核对现状页与用户手册。对照待发布提交与上一个发布标签之间的 Git 记录，在 GitHub Release 草稿汇总用户可见的变化、适用范围和升级须知。每个公开版本使用唯一的 `v<版本>` tag，首次发布以候选提交的实际功能和限制为准。[版本号](../../desktop/catalog.py) · [现状页](../STATUS.md) · [用户手册](../USER_GUIDE.md)
-2. 核对待发布提交的完整回归记录。同内容同环境已有通过记录时沿用，缺记录时由 GitHub 发布检查补跑一次。公开前确认标签检查通过并留下本轮或复用的运行链接。[测试与回归规范](../decisions/0016-test-regression-policy.md)
-3. 按候选版本逐项核对公开支持范围。稳定组合须满足业务验收标准，待验组合写明试用范围和限制，存在安全阻断的组合按业务标准暂停放行。保存脱敏验收汇总和原始证据索引。[路线开发与验收](route_change.md#6-什么时候可以稳定发布) · [路线验收记录](route_acceptance.md)
-4. 声明达到共享视觉迁移目标时，在 PR 和发行说明中列出发布范围内的模拟器路线、PC 完整通过数、使用默认策略通过数和已登记的例外。默认策略占比以发布范围内的全部模拟器路线作分母。[共享视觉迁移目标](../decisions/0009-universal-vision-contract.md)
-5. 对照实际工件，逐项核对游戏图像、截图、第三方库与外部扩展的授权和分发条件，包括 Fluent Widgets。人工核对许可文件已随包，以及随包 ICU 库有无与系统同名。本机诊断、个人数据、令牌、Git 元数据和未经核对的外部源码与工件分开。[项目许可](../../LICENSE) · [权利声明](../../NOTICE.md) · [Windows ICU 文档](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-) · [Fluent Widgets 上游许可](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)
+2. 核对 README、用户手册的下载入口、功能说明和界面截图。使用 `python -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots`（在仓库父目录执行，Windows 环境）从候选源码生成任务中心、模拟器连接助手和运行日志预览；运行日志使用明确标识的演示数据。核对中文文字清晰、版本号正确、控件完整且无私人信息后，替换 `docs/images/` 对应 PNG。截图工件必须人工复核；不能把生成成功或离线截图当作游戏实机通过。
+3. 核对待发布提交的完整回归记录。同内容同环境已有通过记录时沿用，缺记录时由 GitHub 发布检查补跑一次。公开前确认标签检查通过并留下本轮或复用的运行链接。[测试与回归规范](../decisions/0016-test-regression-policy.md)
+4. 按候选版本逐项核对公开支持范围。稳定组合须满足业务验收标准，待验组合写明试用范围和限制，存在安全阻断的组合按业务标准暂停放行。保存脱敏验收汇总和原始证据索引。[路线开发与验收](route_change.md#6-什么时候可以稳定发布) · [路线验收记录](route_acceptance.md)
+5. 声明达到共享视觉迁移目标时，在 PR 和发行说明中列出发布范围内的模拟器路线、PC 完整通过数、使用默认策略通过数和已登记的例外。默认策略占比以发布范围内的全部模拟器路线作分母。[共享视觉迁移目标](../decisions/0009-universal-vision-contract.md)
+6. 对照实际工件，逐项核对游戏图像、截图、第三方库与外部扩展的授权和分发条件，包括 Fluent Widgets。人工核对许可文件已随包，以及随包 ICU 库有无与系统同名。本机诊断、个人数据、令牌、Git 元数据和未经核对的外部源码与工件分开。[项目许可](../../LICENSE) · [权利声明](../../NOTICE.md) · [Windows ICU 文档](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-) · [Fluent Widgets 上游许可](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)
 
-## 本地生成与验收
+## 候选工件生成与验收
 
 升级验收使用用户实际持有的旧包，记录版本、构建及分发形式。免安装版解压到新目录，安装版沿用原账户和安装目录，分别核对设置保留、中文路径启动、环境复检、安全停止、正常退出和回退。未取得对应旧包时标为待验。开发分支的离线结果不能替代候选包验收。
 
 逐项记录实际验证的模拟器品牌、完整版本、游戏渠道和入口。抽查原先检测失败的环境，分别记录自动发现、连接助手恢复、任务启动复检与进入目标页的结果。发布说明只列已验证的组合，并明确仍在试用或待验的范围。
 
-在与[打包工作流](../../.github/workflows/package-smoke.yml)一致的独立 Windows x64 Python 环境安装 `requirements-build.txt`，按贡献指南生成免安装版，按需加做安装版。记下构建提交、Python、PyInstaller 和实际解析的依赖版本。运行依赖仍含版本范围与间接依赖，不把构建工具的精确版本声明当作完整依赖锁。[打包命令与安装版](../../CONTRIBUTING.md#打包改动了打包配置才需要)
+云端可由[打包工作流](../../.github/workflows/package-smoke.yml)在 Windows x64 上生成候选 ZIP，并在解压验证通过后保留工件。发行标签触发的工件须与目标 tag 的提交、版本和验收 manifest 一致；PR 工件只用于候选验证，不能直接当作正式发行附件。工作流不自动公开 Release。也可在与工作流一致的独立 Windows x64 Python 环境安装 `requirements-build.txt`，按贡献指南生成免安装版，按需加做安装版。记下构建提交、Python、PyInstaller 和实际解析的依赖版本。运行依赖仍含版本范围与间接依赖，不把构建工具的精确版本声明当作完整依赖锁。[打包命令与安装版](../../CONTRIBUTING.md#打包改动了打包配置才需要)
 
 执行 `python packaging/verify_release.py`，将候选 ZIP 解压到中文安装目录，运行无窗口自检（含 Qt 运行库、路线模板与 RapidOCR 初始化），验证 worker 正常退出和停止信号。OCR 初始化通过只证明资源可加载，并非真实识别准确性已验收；变更 OCR 时另用固定正反例验证识别。核对顶层目录并从中文安装目录实际启动桌面界面；在无本机 Python 环境的隔离 Windows 条件下确认候选 EXE 可运行。用候选工件验证本次变更影响的桌面入口和目标路线，按业务标准复用未受影响范围的已有证据。发布附件来自同一次验收的产物。GitHub 会为发行附件生成 SHA256 摘要，发布前用构建打印的哈希核对一致即可，无需另外上传校验文件。[实机验证](live_verification.md)
 

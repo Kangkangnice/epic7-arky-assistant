@@ -31,6 +31,13 @@ WIN = "challenge_win"
 UPGRADE = "smith_upgrade"
 
 _FRAMES = {
+    "low": "emu_18_fever_consumed_01.png",
+    "reward": "emu_02_reward_01.png",
+    "next_reward": "emu_02_after_reward_01.png",
+    "done": "emu_02_rewards_done_01.png",
+    "skills_ready": "emu_03_after_sell_01.png",
+    "moved": "emu_10_skill_upgraded_01.png",
+    "locked": "emu_11_skills_no_arrow_01.png",
     HOME: "emu_12_challenge_ready_01.png",
     STORAGE: "emu_05_storage_list_01.png",
     SKILL: "emu_09_skill_panel_01.png",
@@ -65,6 +72,12 @@ class ScriptedRuntime:
         auto_advance: tuple[str, int, str] | None = None,
     ) -> None:
         self.frames = {name: _frame(name) for name in _FRAMES}
+        # 用真实低库存区域隔离挑战和狂热，原挑战帧 138/175 应先卖。
+        self.frames[HOME][855:1020, 1200:1460] = self.frames["low"][855:1020, 1200:1460]
+        self.frames["fever"] = self.frames["skills_ready"].copy()
+        self.frames["fever"][630:740, 110:168] = self.frames[HOME][630:740, 110:168]
+        self.frames["idle"] = self.frames["fever"].copy()
+        self.frames["idle"][845:1130, 1470:1640] = self.frames["low"][845:1130, 1470:1640]
         self.current = start
         self.script = script
         self.now_value = 0.0
@@ -135,13 +148,16 @@ def test_battle_wait_does_not_crash_and_finishes():
     """战斗中无动作：不得抛 TypeError，且随后能处理胜利弹窗。"""
 
     runtime = _run(
-        BATTLE,
-        {"confirm_challenge_win": UPGRADE, "close_smith_upgrade": HOME},
-        max_captures=60,
+        HOME,
+        {"open_challenge": CHALLENGE_PANEL, "start_challenge": BATTLE,
+         "confirm_challenge_win": UPGRADE, "close_smith_upgrade": "idle"},
+        max_captures=24,
         auto_advance=(BATTLE, 6, WIN),
     )
     names = [name for _point, name in runtime.clicks]
-    assert names, "战斗中应至少等到结果并处理"
+    assert names == ["open_challenge", "start_challenge", "confirm_challenge_win", "close_smith_upgrade"]
+    assert runtime.clicks[1][0] == (960, 1000)
+    assert runtime.clicks[2][0] == (960, 827)
     assert "confirm_challenge_win" in names
     assert "重新挑战" not in " ".join(names)
 
@@ -152,10 +168,10 @@ def test_storage_transition_reaches_sell_all():
     runtime = _run(
         "full_home",
         {"open_storage": STORAGE, "sell_all": "full_home"},
-        max_captures=60,
+        max_captures=16,
     )
     names = [name for _point, name in runtime.clicks]
-    assert names[:2] == ["open_storage", "sell_all"]
+    assert names == ["open_storage", "sell_all"]
 
 
 def test_challenge_transition_reaches_start():
@@ -170,7 +186,7 @@ def test_challenge_transition_reaches_start():
     assert names[:2] == ["open_challenge", "start_challenge"]
 
 
-@pytest.mark.parametrize("start", [STORAGE, SKILL, CHALLENGE_PANEL])
+@pytest.mark.parametrize("start", [STORAGE, SKILL, CHALLENGE_PANEL, BATTLE])
 def test_illegal_start_pages_are_rejected(start):
     """保管箱、技能面板、挑战确认页不得作为首次起点，且零点击。"""
 
@@ -213,3 +229,166 @@ def test_duration_stops_before_deadline_then_at_deadline():
     with pytest.raises(BlacksmithTimeUp):
         machine.next_action(runtime.frames[HOME])
     assert len(runtime.clicks) == clicks_at_stop
+
+
+def test_home_waits_past_three_minutes_and_finishes_naturally():
+    rt = ScriptedRuntime("idle", {})
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt,
+                              sleep=lambda _: rt.sleep(20), duration_seconds=260)
+    runner.run(1)
+    assert runner.natural_end and not rt.clicks
+    assert any("监控汇总" in line for line in rt.messages)
+
+
+def test_fever_once_then_wait():
+    rt = _run("fever", {"activate_fever": "idle"}, max_captures=10)
+    assert [name for _, name in rt.clicks] == ["activate_fever"]
+
+
+def test_changed_card_allows_next_click_but_stale_frame_does_not():
+    rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=24)
+    def click(point, name):
+        rt.clicks.append((point, name))
+        rt.current = {"skills_ready": SKILL, SKILL: "moved", "moved": "locked", "locked": "idle"}[rt.current]
+    rt.click = click
+    with pytest.raises(ManualStop):
+        BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
+    assert [n for _, n in rt.clicks] == ["open_skill_panel", "upgrade_skill", "upgrade_skill", "close_skill_panel"]
+    assert rt.clicks[1][0] == (220, 995)
+    assert rt.clicks[3][0] == (56, 100)
+    stale = _run("skills_ready", {"open_skill_panel": SKILL}, max_captures=16)
+    assert [n for _, n in stale.clicks].count("upgrade_skill") == 1
+
+
+def test_rewards_then_one_sale_and_no_repeat_on_unchanged_full_box():
+    rt = ScriptedRuntime("reward", {}, max_captures=24)
+    path = iter([("claim_reward", "next_reward"), ("claim_reward", "done"),
+                 ("open_storage", STORAGE), ("sell_all", "full_home")])
+
+    def click(point, name):
+        expected, target = next(path)
+        assert expected == name
+        rt.clicks.append((point, name))
+        rt.current = target
+
+    rt.click = click
+    with pytest.raises(ManualStop):
+        BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
+    assert len(rt.clicks) == 4
+
+
+def test_challenge_losses_then_win(monkeypatch):
+    from auto_game_unified.games.epic7 import blacksmith
+
+    # 仅模拟失败页文字框，战斗、胜利及结算取真实帧。
+    result = np.zeros_like(_frame(BATTLE))
+    rows = [
+        ([[240, 50], [560, 50], [560, 120], [240, 120]], "升级挑战失败", .99),
+        ([[445, 550], [605, 550], [605, 610], [445, 610]], "重新挑战", .99),
+    ]
+    original = blacksmith.run_ocr
+
+    def ocr(engine, image, **kwargs):
+        if image.shape == (720, 820, 3):
+            return rows, None
+        return original(engine, image, **kwargs)
+
+    monkeypatch.setattr(blacksmith, "run_ocr", ocr)
+    rt = ScriptedRuntime(HOME, {}, max_captures=60)
+    rt.frames["failed"] = result
+    steps = iter([
+        ("open_challenge", CHALLENGE_PANEL), ("start_challenge", BATTLE),
+        *[("retry_challenge", BATTLE)] * 4,
+        ("confirm_challenge_win", UPGRADE), ("close_smith_upgrade", "idle"),
+    ])
+
+    def click(point, name):
+        expected, target = next(steps)
+        assert name == expected
+        if name == "retry_challenge":
+            assert point == (1075, 840)
+        rt.clicks.append((point, name))
+        rt.current = target
+        rt._page_captures = 0
+        if target == BATTLE:
+            wins = len(rt.clicks) == 6
+            rt.auto_advance = (BATTLE, 4, WIN if wins else "failed")
+
+    rt.click = click
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
+    with pytest.raises(ManualStop):
+        runner.run(1)
+    assert len(rt.clicks) == 8
+
+
+def test_no_retry_at_deadline():
+    rt = ScriptedRuntime(HOME, {"open_challenge": CHALLENGE_PANEL,
+                                "start_challenge": BATTLE},
+                         auto_advance=(BATTLE, 10, WIN))
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep,
+                              duration_seconds=6)
+    runner.run(1)
+    assert runner.natural_end
+    assert [name for _, name in rt.clicks] == ["open_challenge", "start_challenge"]
+
+
+def test_solo_rejects_mixed_cli_and_skips_post_run_navigation():
+    from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
+    from types import SimpleNamespace
+    for modes in (["blacksmith", "arena"], ["arena", "blacksmith"]):
+        with pytest.raises(ValueError, match="单独"):
+            run_daily_tasks(selected=modes, dry_run=False, run_mode=lambda **kw: pytest.fail("混跑"))
+    run_daily_tasks(selected=["blacksmith"], dry_run=False,
+                    run_mode=lambda **kw: SimpleNamespace(completed_cycles=0, natural_end=True),
+                    inspect=lambda: pytest.fail("不得离开活动巡检"))
+
+
+def test_reconnect_does_not_extend_hours():
+    from auto_game_unified.core.runtime import Runtime
+    elapsed = [0]
+    clicks = []
+    screen = _frame("reward")
+    runtime = Runtime(lambda: screen, clicks.append, monotonic=lambda: elapsed[0])
+    def guard(rt, image):
+        if elapsed[0] >= 2:
+            elapsed[0] += 3600
+            return image, True
+        return image, False
+    runtime.set_capture_guard(guard)
+    def sleep(seconds):
+        elapsed[0] += seconds
+        if elapsed[0] > 8000:
+            raise AssertionError("断线时间被排除")
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), runtime,
+                              sleep=sleep, duration_seconds=60)
+    # 已确认主页后遇到断线，下一次观察已过截止时刻。
+    runner.machine.next_action(screen)
+    elapsed[0] = 2
+    runner.run(1)
+    assert not clicks and runner.natural_end
+
+
+def test_sale_followed_by_level_popup_and_resumed_forging():
+    rt = _run("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE,
+                             "close_smith_upgrade": "skills_ready", "open_skill_panel": SKILL},
+              max_captures=16)
+    assert [name for _, name in rt.clicks] == [
+        "open_storage", "sell_all", "close_smith_upgrade", "open_skill_panel", "upgrade_skill",
+    ]
+
+
+def test_manual_stop_after_sale_prevents_followup():
+    rt = ScriptedRuntime("full_home", {"open_storage": STORAGE, "sell_all": "skills_ready"},
+                         max_captures=4)
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
+    with pytest.raises(ManualStop):
+        runner.run(1)
+    assert [name for _, name in rt.clicks] == ["open_storage", "sell_all"]
+
+
+def test_preview_never_starts_the_timer():
+    rt = ScriptedRuntime(HOME, {})
+    model = build_blacksmith_machine(TEMPLATES)
+    BlacksmithRunner(model, rt, duration_seconds=10)
+    model.preview(rt.frames[HOME])
+    assert not model._started and model._deadline is None

@@ -1296,3 +1296,27 @@ def test_detection_hint_remains_in_log_after_notification(desktop_window):
     assert "ENV-ADB-INIT" in window.status_label.toolTip()
     assert "导出诊断包" in window.log_text.toPlainText()
     assert "模拟器" in window.status_label.toolTip()
+
+
+def test_blacksmith_hours_clear_and_reopen(desktop_window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    controller = desktop_window.controller
+    for previous, text, expected in [(0, "3", 3), (3, "", 0), (0, "5", 5), (5, "00", 0)]:
+        hours_dialog = RouteOptionsDialog(desktop_window, "blacksmith", "铁匠之路",
+                                         controller.options["blacksmith"], controller.set_options)
+        hours_dialog.show()
+        assert list(hours_dialog._controls) == ["hours"]
+        field = hours_dialog._controls["hours"]
+        assert field.value() == previous
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClick(field, Qt.Key_Backspace)
+        if text:
+            QTest.keyClicks(field, text)
+        QTest.keyClick(field, Qt.Key_Tab)
+        hours_dialog._accept()
+        assert controller.options["blacksmith"]["hours"] == expected
+        hours_dialog.deleteLater()

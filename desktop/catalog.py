@@ -240,6 +240,8 @@ class RouteInfo:
         return MODE_SPECS[self.mode].min_cycles
 
     def count_text(self, cycles: int) -> str:
+        if self.mode == "blacksmith":
+            return "按时长运行"
         if self.automatic_cycles:
             return "自动跑完"
         if self.mode == "shop_refresh":
@@ -372,13 +374,13 @@ ROUTES = (
         "blacksmith",
         "自动完成铁匠之路活动的制作与养成循环。\n"
         "· 领取可领的活动任务奖励\n"
-        "· 保管箱满时全部出售活动装备\n"
+        "· 活动装备达到40件或满箱时一键出售\n"
         "· 自动升级可升级的技能\n"
         "· 等级条件满足时挑战等级上限，未通过则再次挑战\n"
         "· 狂热能量满时自动开启\n"
         "注意事项\n"
-        "· 需提前停留在活动主页\n"
-        "· 运行时长内持续循环，不返回大厅\n"
+        "· 铁匠铺升至12级并解锁自动锻造后，停在活动主页\n"
+        "· 运行时长留空或填0为不限时，结束不返回大厅\n"
         "· 仅支持单独运行，不可与其他任务组合执行",
         group=GROUP_SOLO,
         automatic_cycles=True,

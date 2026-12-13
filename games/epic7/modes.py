@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -326,6 +327,8 @@ def _parse_blacksmith_hours(raw: object) -> Optional[float]:
         hours = float(text)
     except ValueError as error:
         raise ValueError(f"运行时长必须是数字（小时），当前为「{text}」") from error
+    if not isfinite(hours * 3600):
+        raise ValueError("运行时长必须是有限数字")
     if hours < 0:
         raise ValueError(f"运行时长不能为负数，当前为「{text}」")
     if hours == 0:

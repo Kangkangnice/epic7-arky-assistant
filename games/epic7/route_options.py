@@ -260,7 +260,6 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
     ),
-    # 装备制作每次只执行一个讨伐类型与部位组合。
     "blacksmith": (
         RouteOption(
             key="hours",
@@ -269,9 +268,10 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             default=0,
             minimum=0,
             maximum=99,
-            note="本次运行的小时数；0 表示不限时，直到手动停止。",
+            note="留空或填 0 表示不限时，到时留在活动内。",
         ),
     ),
+    # 装备制作每次只执行一个讨伐类型与部位组合。
     "craft_equipment": (
         RouteOption(
             key="hunt",

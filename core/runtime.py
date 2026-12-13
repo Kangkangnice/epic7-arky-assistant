@@ -244,6 +244,10 @@ class Runtime:
         self.blocking_popup = ""
         return label
 
+    def elapsed_clock(self) -> float:
+        """不扣除弹窗与网络恢复等待的单调时钟，用于用户指定的运行时长。"""
+        return self._monotonic()
+
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 

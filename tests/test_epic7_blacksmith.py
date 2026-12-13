@@ -31,7 +31,7 @@ def _screen(name: str) -> np.ndarray:
 def machine():
     """已从活动主页启动的状态机。
 
-    路线只允许从主页或挑战中首次接手（其余页面一点就是不可逆动作），
+    路线只允许从主页首次接手（其余页面一点就是不可逆动作），
     所以逐页判定要先喂一帧主页把启动闸门打开。
     """
 
@@ -65,8 +65,12 @@ ACTION_CASES = (
     # 主页六问顺序：领奖 > 出售 > 升技能 > 挑战 > 狂热 > 等待。
     ("emu_02_reward_01.png", "claim_reward"),
     ("emu_01_home_02.png", "open_storage"),
-    ("emu_12_challenge_ready_01.png", "open_challenge"),
-    ("emu_03_after_sell_01.png", "activate_fever"),
+    ("emu_12_challenge_ready_01.png", "open_storage"),
+    ("emu_02_after_reward_01.png", "claim_reward"),
+    ("emu_02_rewards_done_01.png", "open_storage"),
+    ("emu_16_after_confirm_02.png", "claim_reward"),
+    ("emu_18_fever_consumed_01.png", "claim_reward"),
+    ("emu_03_after_sell_01.png", "open_skill_panel"),
     # 子页面动作。
     ("emu_03_storage_01.png", "sell_all"),
     ("emu_09_skill_panel_01.png", "upgrade_skill"),
@@ -106,3 +110,74 @@ def test_home_actions_declare_evidence(machine):
         assert action is not None
         assert action.target_pages or action.in_page_evidence, action.name
         assert action.source_page
+
+
+def test_network_overlay_is_not_home(machine):
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(_screen("emu_01_home_01.png"))
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("39/40", False), ("40/40", True), ("40/100", True), ("117/125", True),
+    ("30/30", True), ("39/30", False), ("4?/40", False), ("0/0", False),
+])
+def test_storage_threshold(text, expected):
+    from auto_game_unified.games.epic7.blacksmith import _sale_due
+    assert _sale_due(text) is expected
+
+
+@pytest.mark.parametrize("raw,seconds", [
+    ("", None), ("0", None), ("00", None), ("3", 10800), ("5", 18000),
+])
+def test_timer_options(raw, seconds):
+    from auto_game_unified.games.epic7.modes import _blacksmith_runner_options
+    assert _blacksmith_runner_options(TEMPLATES, False, {"hours": raw}).get("duration_seconds") == seconds
+
+
+@pytest.mark.parametrize("raw", ["-1", "abc", "NaN", "inf", "1e309"])
+def test_invalid_duration(raw):
+    from auto_game_unified.games.epic7.modes import _parse_blacksmith_hours
+    with pytest.raises(ValueError):
+        _parse_blacksmith_hours(raw)
+
+
+def test_storage_rechecks_amount_before_selling(machine):
+    box = _screen("emu_03_storage_01.png")
+    box[244:292, 851:1069] = 0
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(box)
+
+
+def test_failure_button_requires_title_and_result_position(monkeypatch):
+    from auto_game_unified.games.epic7 import blacksmith
+    rows = [([[10, 10], [130, 10], [130, 60], [10, 60]], "重新挑战", .99)]
+    monkeypatch.setattr(blacksmith, "run_ocr", lambda *a, **kw: (rows, None))
+    screen = _screen("emu_14_challenge_battle_01.png")
+    assert blacksmith._retry_point(screen) is None
+    rows.append((rows[0][0], "挑战失败", .99))
+    assert blacksmith._retry_point(screen) is None
+
+
+def test_shared_templates_and_pc_canvas(tmp_path):
+    import shutil
+    from auto_game_unified.core.pc_window import Epic7PcWindow
+
+    shared = tmp_path / "blacksmith"
+    shutil.copytree(TEMPLATES, shared, ignore=shutil.ignore_patterns("pc"))
+    model = build_blacksmith_machine(shared)
+    model.next_action(_screen("emu_01_home_02.png"))
+    for filename, expected in ACTION_CASES:
+        # 用模拟器游戏内容验证 PC 补边映射，不代表 PC 实机截图。
+        content = _screen(filename)[52:, :1920]
+        action = model.next_action(Epic7PcWindow._legacy_canvas(content))
+        assert action.name == expected
+        x, y = action.point
+        assert 0 <= x < 1920 and 0 <= y - 52 < 1080
+
+
+def test_fever_and_challenge_signals_are_independent_of_priority():
+    from auto_game_unified.games.epic7.blacksmith import _challenge_ready, _fever_full
+    assert _fever_full(_screen("emu_17_fever_full_01.png"))
+    assert not _fever_full(_screen("emu_18_fever_consumed_01.png"))
+    assert _challenge_ready(_screen("emu_12_challenge_ready_01.png"))
+    assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))

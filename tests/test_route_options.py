@@ -159,6 +159,16 @@ class ControllerOptionTests(unittest.TestCase):
         self.assertEqual("gold", request.params["arena"]["refresh_mode"])
         self.assertEqual(2, request.params["arena"]["max_gold_refreshes"])
 
+    def test_blacksmith_is_exclusive_after_toggling_and_restoring(self):
+        controller, _ = self._controller()
+        controller.toggle("arena", True)
+        controller.toggle("blacksmith", True)
+        self.assertEqual(controller.selection, ["blacksmith"])
+        controller.toggle("arena", True)
+        self.assertEqual(controller.selection, ["arena"])
+        controller.apply_session(session.SessionState(selection=("arena", "blacksmith")))
+        self.assertEqual(controller.selection, ["blacksmith"])
+
     def test_unknown_route_rejected(self):
         controller, _ = self._controller()
         with self.assertRaises(ValueError):

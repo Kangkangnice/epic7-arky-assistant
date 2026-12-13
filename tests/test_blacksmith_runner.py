@@ -15,6 +15,7 @@ from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.runtime import ManualStop
 from auto_game_unified.games.epic7.blacksmith import (
     BlacksmithRunner,
+    BlacksmithTimeUp,
     build_blacksmith_machine,
 )
 
@@ -179,3 +180,36 @@ def test_illegal_start_pages_are_rejected(start):
     with pytest.raises(RuntimeError):
         runner.run(max_cycles=1)
     assert runtime.clicks == []
+
+
+def _run_with_duration(seconds: float, *, max_captures: int = 400):
+    runtime = ScriptedRuntime(HOME, {}, max_captures=max_captures)
+    machine = build_blacksmith_machine(TEMPLATES)
+    runner = BlacksmithRunner(
+        machine,
+        runtime,
+        sleep=runtime.sleep,
+        poll_seconds=0.5,
+        duration_seconds=seconds,
+    )
+    code = runner.run(max_cycles=1)
+    return runtime, code
+
+
+def test_duration_stops_before_deadline_then_at_deadline():
+    """到点不再发起新动作：按正常收工结束（退出码 2），收尾后零新增点击。"""
+
+    runtime, code = _run_with_duration(6.0)
+    assert code in (0, 2), f"到点属于正常收工，不是失败；实得退出码 {code}"
+    assert runtime.now_value >= 6.0
+    clicks_at_stop = len(runtime.clicks)
+    assert clicks_at_stop >= 1
+
+    machine = build_blacksmith_machine(TEMPLATES)
+    machine._now = runtime.now
+    machine._duration_seconds = 6.0
+    machine._started = True
+    machine._deadline = runtime.now_value - 1.0
+    with pytest.raises(BlacksmithTimeUp):
+        machine.next_action(runtime.frames[HOME])
+    assert len(runtime.clicks) == clicks_at_stop

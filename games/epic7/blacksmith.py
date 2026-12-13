@@ -33,7 +33,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.visual_evidence import EvidenceState
 from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -41,6 +41,18 @@ from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 MODE_LABEL = "铁匠之路"
+
+
+class BlacksmithTimeUp(StaminaExhausted):
+    """运行时长到点：不再发起新动作，按「干完了」正常收尾。
+
+    与支线故事的 ``SideStoryCleared``、月塔的 ``FloorsConquered`` 同族
+    （继承 ``StaminaExhausted``，退出码 2）：对用户不是失败，是这一轮按时收工。
+
+    ⚠️ ``stop_label`` 必须自己给，继承来的是「生命之叶耗尽」，用户会以为要去补体力。
+    """
+
+    stop_label = "运行时长已到"
 
 # ── 页面 ──────────────────────────────────────────────────────────────────────
 
@@ -200,7 +212,14 @@ def build_blacksmith_templates(template_dir: Path) -> BlacksmithTemplates:
 class BlacksmithStateMachine:
     """铁匠之路的纯视觉决策：判页 → 按手册顺序选一件动作。"""
 
-    def __init__(self, templates: BlacksmithTemplates, initial_state: BlacksmithState) -> None:
+    def __init__(
+        self,
+        templates: BlacksmithTemplates,
+        initial_state: BlacksmithState,
+        *,
+        now=None,
+        duration_seconds: Optional[float] = None,
+    ) -> None:
         self.templates = templates
         self.state = initial_state
         self.completed_cycles = 0
@@ -212,6 +231,10 @@ class BlacksmithStateMachine:
         self._confirmed_page = ""
         # 首次启动只允许主页与挑战中：其余页面一点就是不可逆动作。
         self._started = False
+        # 运行时长：首次确认活动主页后才起算（断线不重置），到点只收尾不开新动作。
+        self._now = now
+        self._duration_seconds = duration_seconds
+        self._deadline: Optional[float] = None
 
     # 页面识别 ────────────────────────────────────────────────────────────────
 
@@ -256,6 +279,15 @@ class BlacksmithStateMachine:
                     "请回到活动主页后重新开始"
                 )
             self._started = True
+            # 计时从「首次确认活动主页」起算；断线重连不重置，因为这里只记一次。
+            if self._duration_seconds and self._now is not None:
+                self._deadline = self._now() + float(self._duration_seconds)
+
+        if self._deadline is not None and self._now is not None:
+            if self._now() >= self._deadline:
+                raise BlacksmithTimeUp(
+                    f"运行时长已到：{self._duration_seconds:.0f} 秒，不再发起新动作"
+                )
 
         self.state = state
         # 与动作的 target_pages 同口径，供主循环核对转场是否真的到达。
@@ -449,7 +481,11 @@ class BlacksmithRunner(ModeRunnerBase):
         sleep=None,
         poll_seconds: float = 1.0,
         recovery_gate: RecoveryGate | None = None,
+        duration_seconds: float | None = None,
     ) -> None:
+        # 时长与时钟交给状态机：到点判断发生在决策之前，才能做到「不再发起新动作」。
+        machine._now = runtime.now
+        machine._duration_seconds = duration_seconds
         kwargs = {
             "poll_seconds": poll_seconds,
             "recovery_gate": recovery_gate,
@@ -457,6 +493,12 @@ class BlacksmithRunner(ModeRunnerBase):
         if sleep is not None:
             kwargs["sleep"] = sleep
         super().__init__(machine, runtime, **kwargs)
+        if duration_seconds:
+            hours = duration_seconds / 3600.0
+            self.runtime.log(
+                f"模式={self._MODE_LABEL} 启动 运行时长={hours:.2f}小时"
+                f"（{duration_seconds:.0f}秒） 起点=首次确认活动主页"
+            )
 
     def _state_label(self, state: BlacksmithState) -> str:
         return self.machine.state_label(state)

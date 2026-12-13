@@ -65,8 +65,8 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
-# 短标题沿用严格门槛，避免误认其他升级提示。
-THRESHOLDS["skill_panel_title"] = 0.98
+# 重裁「升级」二字后，PC 真帧 0.9705，模拟器 1.0，路线非面板样本最高 0.344。
+THRESHOLDS["skill_panel_title"] = 0.95
 # 挑战条含按钮边框纹理，主页帧之间最高 0.9839（同为主页，属预期）。
 THRESHOLDS["challenge_bar"] = 0.90
 

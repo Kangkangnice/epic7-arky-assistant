@@ -88,6 +88,18 @@ def test_pc_live_home_uses_shared_text_fallback():
         assert result.atoms["home_title"].center == model._locate(screen, "home_title").center
 
 
+def test_pc_skill_panel_over_visible_home(machine):
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend("pc"):
+        screen = _screen("pc_skill_panel_20261213.png")
+        assert machine._locate(screen, "home_title") is not None
+        action = machine.next_action(screen)
+        assert machine.state is BlacksmithState.SKILL_PANEL
+        assert action.name == "upgrade_skill"
+        assert action.point == (220, 995)
+
+
 def test_visual_profile_covers_every_shared_asset():
     from auto_game_unified.core.visual_evidence import VisualKind, validate_profile
     from auto_game_unified.tools.vision_baseline import _profile

@@ -38,20 +38,29 @@ $env:Path = (Resolve-Path -LiteralPath .\.venv\Scripts).Path + ';' + $env:Path
 & $python -m pytest -q auto_game_unified/tests/test_pet_adoption.py::test_mixed_free_evidence_stops_instead_of_guessing
 ```
 
-| 时机或影响 | 执行范围 |
+| 时点 | 人工和 Agent 共用的流程 |
 | --- | --- |
-| 开发中改一个判据或修一个错误 | 先跑失败用例及最相似反例。需要整条路线反馈时用 `check --files <路径>`。 |
-| 本地提交 | 钩子运行静态检查和暂存文件对应的测试。宠物领养逻辑查路线、注册和安全约束；宠物屋标题素材还会查导航。 |
-| 普通分支 push | CI 核对编译、静态、治理和图鉴。可在分支上迭代，到准备评审时开 PR。 |
-| 只改项目 Markdown、已登记的展示图、英雄头像或分类、已登记的宠物／企鹅／装备回放 PNG 或相应测试的 PR | 在合并结果上运行治理门禁及所有受影响的测试。转场、接力和界面文案等规范另有对应契约测试。 |
-| 只改已核验的独立行为及其回放 | 首个试点是主线补星选卡模块 `games/epic7/story_star_cards.py`、`tests/test_story_star.py` 和 `tests/fixtures/epic7_story_star_pc/` 的直接 PNG。可与文档同改。本地与 PR 都检查补星回放、注册、桌面预检、接力、转场、安全停止和源码边界。 |
-| 含补星主循环、其他未登记的运行代码、生产页面模板、共享夹具、依赖、打包、CI 或其他未登记路径的 PR | 在合并结果上运行完整离线套件。多种改动取较严的一档；连续推送取消同一 PR 旧版本的检查。 |
-| 发布候选、版本标签、维护者手动触发 | 有可核验的同内容同环境全量通过记录时复用，否则补跑一次。按[测试与回归规范](docs/decisions/0016-test-regression-policy.md)判断何时重跑。 |
+| 提交 | 钩子执行编译、静态检查和文档复审。需要本地复现时按用例或用 `check --files` 验证。 |
+| 推送分支 | 无 PR 时按相对主线的完整差异定向验证。有 PR 时由 PR 接管。草稿也只定向。查看 Actions 中 tests 的摘要、选中范围和结果链接。 |
+| 正式送审 | 同步主线，核对候选后开正式 PR，或将草稿转为待审。只有 [F1–F4](docs/decisions/0020-cloud-regression.md) 才启动全量。main 要求的是当前合并内容的 `pytest`。 |
+| 送审后发现错误 | 可以继续在本地工作。补推不会自动重启全量。提示需要重送时退回草稿，完成修改再转待审。未知影响先补调用方和选测规则。 |
+| 发布 | 选择发布候选检查或推送版本标签，按 F5 核对正式全量。已有相同内容与环境的成功全量时只复用。 |
 
-本地预览用 `--plan --files <仓库相对路径>`。已提交的改动可用 `--plan --since origin/main`。
-新增未跟踪的文件需显式列出或暂存。暂存区为空时默认读取整个已跟踪工作区，多任务并行时优先显式指定路径。
-本地检查默认定向，未映射或共享路径只提示、不会自动全量；按风险补跑相应测试，未登记或共享运行改动的 PR 由选择器执行全量。存在应跑的测试但无 pytest 解释器时拒绝提交，不把编译检查当作通过。维护者扩大定向范围前应核对直接消费者、
-跨路线契约及反例，并给分层选择增加回归测试。具体放行条件见[测试与回归规范](docs/decisions/0016-test-regression-policy.md)。路线按行为变化提交目标客户端实机闭环和风险回放。
+在仓库根目录用 `git push -u origin HEAD` 送测。在 GitHub 的 Actions → tests 查看当前提交。Agent 可用以下命令查看运行记录并跟踪对应任务。PR 用合并结果执行，查询时使用分支提交。已在运行时直接跟踪，不再开一轮。
+
+```powershell
+gh run list --workflow tests.yml --commit (git rev-parse HEAD) --limit 5
+gh run watch <运行编号> --exit-status
+```
+
+从包父目录对已提交分支预览正式范围，先更新 origin/main。下列命令只列计划。
+
+```powershell
+$base = git -C auto_game_unified merge-base origin/main HEAD
+& $python -m auto_game_unified.tools.pr_tests --base $base --stage submit --plan
+```
+
+手动送测选择 Run workflow 和已推送分支，默认按开发范围。Agent 的同等入口为 `gh workflow run tests.yml --ref <分支>`。发布候选加 `-f release=true`。仅维护者明确要求复测时使用 `-f force_full=true -f reason="复测原因"`。主线日常只做快速检查，发布前仍需验证实际工件。不得把已取消或过期结果视为通过。
 提交含需要复审的修改时，按钩子提示在提交消息加入 `Doc-reviewed:` 和实际复审结果。
 在仓库根目录可用 `python tools/doc_review.py --staged` 查看清单。
 
@@ -71,7 +80,7 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 只创建父目录，由 pytest 创建本次目录。临时文件留在 Git 忽略的 `runtime_logs/`。保留完整测试汇总和 Python 的实际退出码。历史日志若只有汇总后的 `cleanup_numbered_dir` 删除拦截，记录为退出清理受阻。用例内的 `FAILED` 或 `ERROR` 分开处理。
 
-全量在 `tools/check.py --full`、手动命令和 CI 里都是**一个 pytest 进程**跑完整个 `auto_game_unified/tests`：不按文件分片、不并行。本地提交与 PR 的定向检查仍会按文件分片，那是另一条路。`360 秒 / 400 MiB` 是本机约定验收环境的工程目标，只在那里判定；其他机器上的功能 CI 只判用例结果，不按这条内存线报错。
+全量在 `tools/check.py --full`、手动命令和 CI 里都是**一个 pytest 进程**跑完整个 `auto_game_unified/tests`：不按文件分片、不并行。手工本地定向验证仍可按文件分片。`360 秒 / 400 MiB` 是本机约定验收环境的工程目标，只在那里判定；其他机器上的功能 CI 只判用例结果，不按这条内存线报错。
 
 本机性能验收使用 `python -m auto_game_unified.tools.check --full`。Windows 门禁按执行 pytest 的进程自报的工作集峰值核对 400 MiB，并单独记录 pytest 墙钟。进程指标、JUnit 和日志可用同一轮临时目录名对应。回放使用 OpenCV 和 ONNX 单线程，真实 OCR 输入和判据沿用现有用例。
 

@@ -235,21 +235,19 @@ class TestLayerSelection(unittest.TestCase):
         self.assertEqual(["games/epic7/story_star.py"], consumers)
 
     def test_story_star_card_changes_have_one_local_and_pr_contract(self):
-        from auto_game_unified.tools.pr_tests import plan_pr
+        from auto_game_unified.tools.regression_scope import select
 
         files = ["games/epic7/story_star_cards.py", "tests/test_story_star.py",
                  "tests/fixtures/epic7_story_star_pc/22_now.png"]
         suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
         local, _, warnings = check_module.plan_tests(files, suite)
-        merged, _ = plan_pr(files)
+        merged = sorted(f"test_{t}.py" for t in select(files).tests)
         self.assertEqual([], warnings)
         self.assertEqual(local, merged)
         self.assertTrue({"test_story_star.py", "test_modes.py", "test_resume_contracts.py",
                          "test_safety_fail_closed.py", "test_desktop_preflight.py"}.issubset(local))
         self.assertNotIn("test_navigation.py", local)
-        for extra in ("games/epic7/story_star.py", "games/epic7/stamina.py",
-                      "games/epic7/navigation.py", "games/epic7/templates/story/pc/home.png"):
-            self.assertIsNone(plan_pr([*files, extra])[0], extra)
+        self.assertTrue(select([*files, "tools/unmapped.py"]).unknown)
         missing = [test for test in suite if test != "test_story_star.py"]
         self.assertTrue(check_module.plan_tests(files[:1], missing)[2])
 
@@ -274,14 +272,14 @@ class TestLayerSelection(unittest.TestCase):
         self.assertIn("test_navigation.py", picked)
 
     def test_pr_can_bound_docs_roster_and_route_replay_together(self):
-        from auto_game_unified.tools.pr_tests import plan_pr
+        from auto_game_unified.tools.regression_scope import select
 
         files = [
             "docs/RESUME_COVERAGE.md", "docs/TRANSITION_CONTRACTS.md",
             "docs/README.md", "games/epic7/templates/arena/heroes_pokedex/meta.json",
             "tests/fixtures/epic7_craft_equipment/frame.png", "tests/test_epic7_craft_equipment.py",
         ]
-        picked, _ = plan_pr(files)
+        picked = sorted(f"test_{t}.py" for t in select(files).tests)
         self.assertIsNotNone(picked)
         for name in ("test_resume_contracts.py", "test_transition_contracts.py", "test_ui_copy_style.py",
                      "test_hero_catalog.py", "test_arena_hero_lists.py", "test_epic7_craft_equipment.py"):
@@ -289,68 +287,17 @@ class TestLayerSelection(unittest.TestCase):
         self.assertNotIn("test_navigation.py", picked)
 
     def test_readme_screenshot_is_targeted_locally_and_in_the_pr(self):
-        from auto_game_unified.tools.pr_tests import plan_pr
+        from auto_game_unified.tools.regression_scope import select
 
         files = ["docs/images/app-preview.png"]
         suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
         local, _, warnings = check_module.plan_tests(files, suite)
-        merged, _ = plan_pr(files)
+        merged = sorted(f"test_{t}.py" for t in select(files).tests)
         self.assertEqual([], warnings)
         self.assertEqual(local, merged)
         self.assertIn("test_docs_index.py", local)
         self.assertNotIn("test_navigation.py", local)
-        self.assertIsNone(plan_pr([*files, "core/matcher.py"])[0])
-
-    def test_pr_records_only_a_successful_full_suite(self):
-        from auto_game_unified.tools import pr_tests
-
-        for picked, exit_code, expected in (
-            (None, 0, "full=true\n"),
-            (None, 1, ""),
-            (["test_check_gate.py"], 0, ""),
-        ):
-            with self.subTest(picked=picked, exit_code=exit_code), tempfile.TemporaryDirectory() as folder:
-                output = Path(folder) / "github-output"
-                with (
-                    mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}),
-                    mock.patch.object(pr_tests.sys, "argv", ["pr_tests", "--base", "HEAD^1"]),
-                    mock.patch.object(check_module, "git", return_value=["core/matcher.py"]),
-                    mock.patch.object(pr_tests, "plan_pr", return_value=(picked, "test scope")),
-                    mock.patch.object(pr_tests.subprocess, "run", return_value=mock.Mock(returncode=exit_code)),
-                ):
-                    self.assertEqual(exit_code, pr_tests.main())
-                self.assertEqual(expected, output.read_text(encoding="utf-8") if output.exists() else "")
-
-    def test_pr_defaults_to_full_for_unbounded_or_mixed_changes(self):
-        from auto_game_unified.tools.pr_tests import plan_pr
-
-        self.assertIsNone(plan_pr([])[0])
-        for path in ("core/matcher.py", "games/epic7/pet_adoption.py",
-                     "tests/conftest.py", "tests/fixtures/epic7_navigation/frame.png",
-                     "tools/new_helper.py", ".github/workflows/tests.yml",
-                     "requirements.txt", "requirements-build.txt", "docs/manual_review/knights_donation/list.png",
-                     "games/epic7/templates/arena/heroes_pokedex/new_config.json"):
-            with self.subTest(path=path):
-                picked, reason = plan_pr(["README.md", path])
-                self.assertIsNone(picked)
-                self.assertIn(path, reason)
-
-    def test_pr_uses_tree_diff_and_propagates_pytest_failure_on_fallback(self):
-        from auto_game_unified.tools import pr_tests
-
-        with (
-            mock.patch.object(pr_tests.sys, "argv", ["pr_tests", "--base", "HEAD^1"]),
-            mock.patch.object(check_module, "git", side_effect=RuntimeError("shallow")) as diff,
-            mock.patch.object(pr_tests.subprocess, "run", return_value=mock.Mock(returncode=2)) as run,
-        ):
-            self.assertEqual(2, pr_tests.main())
-        diff.assert_called_once_with("HEAD^1", "HEAD")
-        self.assertEqual("auto_game_unified/tests", run.call_args.args[0][-1])
-        # 回退全量与本地 --full 一致：单次 pytest 覆盖完整目录。
-        run.assert_called_once()
-        command = run.call_args.args[0]
-        self.assertIn("pytest", command)
-        self.assertEqual(1, command.count("auto_game_unified/tests"))
+        self.assertTrue(select([*files, "core/unmapped.py"]).unknown)
 
 
 class WorkspaceModeNoticeTests(unittest.TestCase):
@@ -567,13 +514,7 @@ class SingleProcessFullRunTests(unittest.TestCase):
         self.assertTrue(any(arg.startswith("--basetemp=") for arg in command), command)
         self.assertEqual(1, command.count(f"{check_module.PACKAGE}/tests"))
 
-    def test_selection_that_covers_every_test_file_also_runs_single_process(self):
-        """不带 `--full`，但选型结果本来就是全部测试 ⇒ 同样只启动一次。
-
-        没有这一条，``--vs origin/main`` 这类「等于全量」的调用仍会退回分波多进程，
-        同一件事两套行为。
-        """
-
+    def test_broad_file_selection_never_starts_an_implicit_full_suite(self):
         suite = sorted(
             path.name for path in (check_module.PACKAGE_DIR / "tests").glob("test_*.py")
         )
@@ -585,9 +526,8 @@ class SingleProcessFullRunTests(unittest.TestCase):
                     ["check.py", "--files", "main.py"]
                 )
 
-        self.assertEqual(0, code)
-        self.assertEqual(1, len(started), f"全量启动了 {len(started)} 次 pytest")
-        self.assertEqual(f"{check_module.PACKAGE}/tests", started[0][-1])
+        self.assertNotEqual(0, code)
+        self.assertEqual([], started)
         parallel.assert_not_called()
 
     def test_targeted_multi_file_run_still_splits_into_workers(self):

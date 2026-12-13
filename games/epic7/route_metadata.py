@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Mapping, Optional
 
 __all__ = [
     "label_consistency_errors",
@@ -83,41 +83,27 @@ def default_cycles_consistency_errors(*, main_defaults: dict[str, int]) -> list[
 # ---- 加载期自查入口 -------------------------------------------------------
 
 
-def assert_route_metadata_consistent() -> None:
-    """加载期自查入口：两块一致性都过才放行（fail-closed）。
+def assert_route_metadata_consistent(
+    *, main_labels: Mapping[str, str] | None = None,
+) -> None:
+    """Validate route metadata and the main entry's source structure.
 
-    ⚠️ **延迟 import 是刻意的**：本模块会被 ``main`` 一侧引用，而这里要读
-    ``desktop.catalog`` / ``navigation`` —— 顶层 import 会成环。
-    项目里 ``finish_home`` / ``public_flow_verification`` 用的是同一招。
-
-    ⚠️ 触发点在 ``main._install_finish_home``（与另外几道自查同一位置）：
-    这样它跑在**生产路径**上，不只是测试里跑。
+    The production entry passes its actual label mapping. Standalone checks
+    default to the registry's mapping, without importing the CLI entry point.
+    Desktop and navigation consumers are loaded only when checking consistency.
     """
     from auto_game_unified.desktop import catalog
     from auto_game_unified.games.epic7 import modes, navigation
-    from auto_game_unified.main import MODE_LABELS as main_labels
 
     mode_specs = modes.MODE_SPECS
+    if main_labels is None:
+        main_labels = modes.MODE_LABELS
     needs_navigation = frozenset(
         name for name, spec in mode_specs.items() if spec.needs_navigation
     )
 
-    # 各副本「该覆盖哪些」的划定 —— 每一条都对应一个真实现象，不是拍脑袋：
-    #
-    # ⚠️ 批次 2 之后，下面这几份里除 Runner 的 ``_MODE_LABEL`` 外**都是派生的**
-    # （``main`` / ``navigation`` / ``catalog`` 统统读 ``MODE_SPECS.label``）。
-    # 比对它们不再是为了「发现漂移」，而是**验证派生链没被谁改回写死的** ——
-    # 例如有人把 ``catalog.RouteInfo.label`` 从 property 改回一个字面量字段，
-    # 只要值改了这里就报错。``_MODE_LABEL`` 是唯一真副本（Runner 不能 import
-    # ``modes``，会成环）。
-    #
-    # - navigation：只服务导航完成的日志，needs_navigation=False 的路线
-    #   （survivor）连导航器都不构建 ⇒ 不要求它。（survivor 那条漂移就是
-    #   因为过去没这条规矩才没人发现；见模块开头。）
-    # - Runner 的 _MODE_LABEL：只有继承基类的路线才有这个类属性；
-    #   shop_refresh / survivor 是裸主循环 ⇒ 只要求「有 _MODE_LABEL 的
-    #   必须与 spec.label 一致」，不要求都有。
-    # - catalog：桌面助手是唯一的路线总览面板 ⇒ 要求全覆盖（含 survivor）。
+    # 导航必须覆盖需导航路线，桌面目录必须覆盖全部路线。
+    # Runner 仅在声明 _MODE_LABEL 时检查它与权威名称一致。
     runner_labels = {
         name: label
         for name, spec in mode_specs.items()
@@ -206,9 +192,7 @@ _ROUTE_HANDLE = ("spec", "name")
 # 次数赋值的目标名：``main.py`` 里是 ``args.max_cycles``。
 _CYCLE_TARGET_NAMES = frozenset({"max_cycles", "cycles"})
 
-# 这两个扫描器每次路线运行都会被调用一次，每次重读并解析整个 main.py；全量测试里
-# 累计 78 次、约 3.7 秒。源码在进程内不变，按 (realpath, mtime_ns, size) 版本号
-# 缓存 AST，文件被替换自动失效（与 finish_home 的自查同一套口径）。
+# 两个源码扫描器共用按 (realpath, mtime_ns, size) 标记的 AST 缓存。
 _SOURCE_AST_CACHE: dict[tuple[str, int, int], Optional[ast.Module]] = {}
 
 

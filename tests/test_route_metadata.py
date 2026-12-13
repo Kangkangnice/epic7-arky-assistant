@@ -43,7 +43,37 @@ class LabelConsistencyTests(unittest.TestCase):
 
     def test_the_real_repository_is_consistent(self):
         """基线：当前仓库必须一致（否则护栏一接上就 import 失败）。"""
-        rm.assert_route_metadata_consistent()
+        from auto_game_unified.main import MODE_LABELS
+
+        rm.assert_route_metadata_consistent(main_labels=MODE_LABELS)
+
+    def test_explicit_cli_mapping_is_checked_even_if_empty(self):
+        from auto_game_unified.games.epic7.modes import MODE_LABELS
+
+        with self.assertRaisesRegex(RuntimeError, "main.MODE_LABELS 缺这些路线"):
+            rm.assert_route_metadata_consistent(main_labels={})
+        altered = dict(MODE_LABELS)
+        altered["arena"] = "错误名称"
+        with self.assertRaisesRegex(RuntimeError, "错误名称"):
+            rm.assert_route_metadata_consistent(main_labels=altered)
+
+    def test_standalone_check_does_not_import_main(self):
+        from unittest import mock
+        from auto_game_unified.desktop import catalog
+        from auto_game_unified.games.epic7 import modes, navigation
+        import builtins
+
+        # Warm the actual consumers so the guard isolates the check itself.
+        self.assertTrue(catalog.ROUTES and modes.MODE_SPECS and navigation.MODE_LABELS)
+        original = builtins.__import__
+
+        def guard(name, *args, **kwargs):
+            if name == "auto_game_unified.main":
+                self.fail("metadata check must not import the CLI entry")
+            return original(name, *args, **kwargs)
+
+        with mock.patch.object(builtins, "__import__", guard):
+            rm.assert_route_metadata_consistent()
 
     def test_a_copy_missing_a_required_route_is_rejected(self):
         """某副本缺一条**它必须覆盖**的路线 ⇒ 报错。"""
@@ -320,6 +350,16 @@ class WiringTests(unittest.TestCase):
         install_src = ast.get_source_segment(source, installers[0]) or ""
         self.assertIn("_assert_finish_home_declared", install_src)
         self.assertIn("assert_public_flow_verification_declared", install_src)
+        calls = [
+            node for node in ast.walk(installers[0])
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "assert_route_metadata_consistent"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            [(kw.arg, ast.unparse(kw.value)) for kw in calls[0].keywords],
+            [("main_labels", "MODE_LABELS")],
+        )
 
 
 if __name__ == "__main__":

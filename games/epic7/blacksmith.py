@@ -168,11 +168,8 @@ def _storage_count(screen: np.ndarray) -> str:
 
 
 def _reward_ready(screen: np.ndarray) -> bool:
-    # 普通任务也有金边。已完成的进度数字变为棕金色，结合分子分母复核。
+    # 只读右上角任务进度，避免文字颜色和发光动画挡住已完成的任务。
     crop = screen[274:317, 1598:1748]
-    r, _, blue = crop.astype(np.int16).transpose(2, 0, 1)
-    if ((r - blue > 36) & (r < 145)).sum() < 150:
-        return False
     pair = _fraction(_read_fraction(crop.tobytes(), 150))
     return pair is not None and pair[0] == pair[1]
 

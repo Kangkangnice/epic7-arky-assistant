@@ -27,6 +27,25 @@ def _screen(name: str) -> np.ndarray:
     return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
+def test_reward_progress_without_gold():
+    from auto_game_unified.games.epic7.blacksmith import _reward_ready
+
+    screen = _screen("emu_02_after_reward_01.png")
+    gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
+    assert _reward_ready(cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB))
+
+
+@pytest.mark.parametrize("text, ready", [
+    ("1/1", True), ("10/10", True), ("0/10", False), ("9/10", False),
+    ("0/0", False), ("", False), ("1/?", False),
+])
+def test_reward_progress_requires_equal_positive_numbers(monkeypatch, text, ready):
+    from auto_game_unified.games.epic7 import blacksmith
+
+    monkeypatch.setattr(blacksmith, "_read_fraction", lambda *_: text)
+    assert blacksmith._reward_ready(_screen("emu_02_rewards_done_01.png")) is ready
+
+
 @pytest.fixture()
 def machine():
     """已从活动主页启动的状态机。

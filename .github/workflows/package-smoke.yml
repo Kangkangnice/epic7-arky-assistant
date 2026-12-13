@@ -63,7 +63,7 @@ jobs:
         run: python packaging/build.py
 
       # 从最终 ZIP 解压验证：自检 0、离线 worker 0、停止 130。
-      # 验证通过后，发行候选 ZIP 作为私有工作流工件保留；不自动公开发布。
+      # 验证通过后，发行候选 ZIP 作为工作流工件保留；不自动公开发布。
       - name: Verify final ZIP
         working-directory: auto_game_unified
         run: python packaging/verify_release.py
@@ -86,5 +86,22 @@ jobs:
         with:
           name: verified-release-candidate-${{ github.sha }}
           path: auto_game_unified/packaging/dist/ArkyAssistant-v*-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Capture release documentation screenshots
+        if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))
+        working-directory: ${{ github.workspace }}
+        env:
+          QT_QPA_PLATFORM: windows
+          QT_SCALE_FACTOR: "1"
+        run: python -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots
+
+      - name: Upload documentation screenshots for visual review
+        if: success() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')))
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-screenshots-${{ github.sha }}
+          path: release-screenshots/*.png
           if-no-files-found: error
           retention-days: 14

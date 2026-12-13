@@ -1,6 +1,7 @@
 name: 功能建议（新增一条日常路线 / 改进现有路线）
 description: 想让助手帮你做某件每天重复的事，或改进现有路线
 title: "[建议] "
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:

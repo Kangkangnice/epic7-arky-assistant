@@ -7,7 +7,7 @@
 - 安卓模拟器：推荐雷电或 MuMu，分辨率设置为 **1920 × 1080（横屏）**，仅运行一个《第七史诗》游戏实例，不支持游戏多开。
 - PC 客户端：正常启动游戏即可。
 
-在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP（PC 客户端与安卓模拟器共用），完整解压后双击 `ArkyAssistant.exe`，无需安装其他运行环境。
+在 [最新版本](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest) 下载 Windows 免安装版 ZIP（PC 客户端与安卓模拟器共用），完整解压后双击 `ArkyAssistant.exe`，无需安装其他运行环境。首次升级至支持一键更新的版本仍需手动解压；此后在主界面点击「检查更新」（有新版时显示「查看并更新」），阅读发行说明并确认，程序会自动下载、校验、替换并重启。更新只在任务、连点及关机流程结束后进行，原有设置与用户数据保留；更新失败会尽量恢复旧版并提示原因。若目录存在自行添加的文件、网络不可用或校验失败，请另用独立目录手动解压新版；不要删除用户数据目录。
 
 > **注意事项**
 >

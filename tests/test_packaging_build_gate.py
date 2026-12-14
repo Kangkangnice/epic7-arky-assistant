@@ -25,6 +25,8 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
     dist = tmp_path / "dist"
     (dist / build.APP_NAME).mkdir(parents=True)
     (dist / build.APP_NAME / f"{build.APP_NAME}.exe").write_bytes(b"exe")
+    # 包内清单要求独立更新器与主程序同时在场，打包门禁也要按完整目录重打。
+    (dist / build.APP_NAME / "ArkyUpdater.exe").write_bytes(b"updater")
     build.DIST = dist
 
     stale_zip = dist / "ArkyAssistant-v0.0.1-win-x64.zip"

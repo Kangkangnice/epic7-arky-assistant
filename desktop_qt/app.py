@@ -123,7 +123,13 @@ from auto_game_unified.desktop.shutdown import (
     SHUTDOWN_DELAY_SECONDS,
     ShutdownScheduler,
 )
-from auto_game_unified.desktop.update_check import check_for_update
+from auto_game_unified.desktop.update_check import DISABLE_ENV, check_for_update
+from auto_game_unified.desktop_qt.update_dialog import (
+    UpdateDialog,
+    acknowledge_startup,
+    blocked_reason,
+    start_helper,
+)
 from auto_game_unified.desktop.worker import WorkerController
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
@@ -627,13 +633,15 @@ class QtDesktopWindow(FluentWindow):
         self.hint_label = CaptionLabel("", card)
         self.hint_label.setWordWrap(True)
         layout.addWidget(self.hint_label)
-        # 「发现新版本」那一行。默认收起（hidden），有新版才露面。
-        # 用自带链接的 QLabel：点了交给系统浏览器，**不下载、不替换任何文件**。
+        # 自动检查只提示；安装必须由用户打开更新窗口并明确确认。
         self.update_label = CaptionLabel("", card)
         self.update_label.setWordWrap(True)
         self.update_label.setOpenExternalLinks(True)
         self.update_label.setVisible(False)
         layout.addWidget(self.update_label)
+        self.update_button = PushButton("检查更新", card)
+        self.update_button.clicked.connect(self._open_update_dialog)
+        layout.addWidget(self.update_button)
 
         return card
 
@@ -1714,6 +1722,48 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "确认记录未保存", message)
         self._refresh_actions()
 
+    def _open_update_dialog(self) -> None:
+        if os.environ.get(DISABLE_ENV, "").strip() not in ("", "0", "false", "False"):
+            self._notify("warning", "版本查询已关闭", "当前环境禁用了联网更新。")
+            return
+        reason = blocked_reason(
+            checking=self._checking,
+            worker_running=self.worker.running,
+            autoclicker_running=self.autoclicker.running,
+            shutdown_scheduled=self.shutdown.scheduled,
+            shutdown_waiting=(
+                self._shutdown_wait_timer is not None
+                and self._shutdown_wait_timer.isActive()
+            ),
+        )
+        if reason is not None:
+            self._notify("warning", "暂不能更新", reason)
+            return
+        dialog = UpdateDialog(self, PRODUCT_VERSION, self.data_root)
+        if dialog.exec() and dialog.work is not None:
+            # Modal lifetime prevents normal UI task starts; recheck before handoff.
+            reason = blocked_reason(
+                checking=self._checking,
+                worker_running=self.worker.running,
+                autoclicker_running=self.autoclicker.running,
+                shutdown_scheduled=self.shutdown.scheduled,
+                shutdown_waiting=(
+                    self._shutdown_wait_timer is not None
+                    and self._shutdown_wait_timer.isActive()
+                ),
+            )
+            if reason is not None:
+                self._notify("warning", "暂不能更新", f"{reason}原程序未修改。")
+                return
+            try:
+                self._save_session()
+                start_helper(dialog.work)
+            except Exception as error:
+                self._notify("error", "无法启动更新器", str(error))
+                return
+            if self.close():
+                QApplication.quit()
+
     def _start_update_check(self) -> None:
         """后台问一次有没有新版。**查不到什么都不做** —— 不报错、不弹窗。"""
 
@@ -1733,6 +1783,7 @@ class QtDesktopWindow(FluentWindow):
         if info is None:
             return
         self._update_info = info
+        self.update_button.setText("查看并更新")
         self.update_label.setText(
             f'发现新版本 {info.latest}（当前 {info.current}），'
             f'<a href="{info.url}">查看更新说明</a>'
@@ -2643,4 +2694,10 @@ def main() -> int:
         template_root=TEMPLATE_ROOT,
     )
     window.show()
+    if os.environ.get("ARKY_UPDATE_READY"):
+        window.setEnabled(False)
+        def confirm_update_start():
+            acknowledge_startup()
+            window.setEnabled(True)
+        QTimer.singleShot(500, confirm_update_start)
     return app.exec()

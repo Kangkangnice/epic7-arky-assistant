@@ -85,6 +85,14 @@ def run_pyinstaller() -> Path:
     exe = DIST / APP_NAME / f"{APP_NAME}.exe"
     if not exe.is_file():
         raise SystemExit(f"打包结束但找不到 exe：{exe}")
+    # Build a standalone helper: it must not load DLLs from the directory it replaces.
+    subprocess.run([
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+        "--name", "ArkyUpdater", "--paths", str(REPO.parent), "--distpath", str(DIST),
+        "--workpath", str(BUILD / "updater"), "--specpath", str(BUILD),
+        str(PACKAGING / "update_entry.py"),
+    ], cwd=REPO, check=True)
+    shutil.move(str(DIST / "ArkyUpdater.exe"), str(exe.parent / "ArkyUpdater.exe"))
     return exe
 
 
@@ -253,6 +261,11 @@ def main() -> int:
     if not exe.is_file():
         raise SystemExit(f"没有可打包的产物：{exe}")
 
+    # The manifest is part of the package. Refuse old or incomplete build directories.
+    sys.path.insert(0, str(REPO.parent))
+    from auto_game_unified.desktop.update_install import write_manifest
+
+    write_manifest(exe.parent, version)
     archive = make_zip(version)
     installer = build_installer(version) if args.installer else None
 

@@ -276,3 +276,67 @@ def test_fetch_swallows_every_kind_of_failure(error):
     assert fetch_latest_release(opener=fake_opener(None, error=error)) is None
 
 
+# --------------------------------------------------------------------------
+# 缓存重显：重启后即使还没到下次查询时间，仍要把上回查到的「有新版」显示出来
+# --------------------------------------------------------------------------
+
+
+def _write_state(tmp_path, *, outcome: str, latest: str, age: timedelta) -> None:
+    state = {
+        "outcome": outcome,
+        "latest": latest,
+        "url": "https://example.test/v0.2.0",
+        "checked_at": (NOW - age).isoformat(timespec="seconds"),
+    }
+    (tmp_path / update_check.STATE_FILENAME).write_text(
+        json.dumps(state), encoding="utf-8"
+    )
+
+
+def test_a_cached_newer_release_is_still_shown_within_the_interval(tmp_path):
+    _write_state(tmp_path, outcome="ok", latest="v0.2.0", age=timedelta(hours=1))
+    calls: list[int] = []
+
+    def counted():
+        calls.append(1)
+        return release()
+
+    info = check_for_update("0.1.0", tmp_path, fetch=counted, now=lambda: NOW, environ={})
+
+    assert info == UpdateInfo("0.1.0", "v0.2.0", update_check.RELEASES_PAGE)
+    assert calls == []  # 还没到下次查询时间，不联网，但仍按缓存提示
+
+
+def test_a_cached_same_version_is_not_shown(tmp_path):
+    _write_state(tmp_path, outcome="ok", latest="v0.1.0", age=timedelta(hours=1))
+    calls: list[int] = []
+    info = check_for_update(
+        "0.1.0", tmp_path, fetch=lambda: calls.append(1), now=lambda: NOW, environ={}
+    )
+    assert info is None
+    assert calls == []
+
+
+def test_a_cached_failure_never_fakes_a_release(tmp_path):
+    _write_state(tmp_path, outcome="failed", latest="v0.2.0", age=timedelta(hours=1))
+    calls: list[int] = []
+    info = check_for_update(
+        "0.1.0", tmp_path, fetch=lambda: calls.append(1), now=lambda: NOW, environ={}
+    )
+    assert info is None
+    assert calls == []
+
+
+def test_after_the_interval_it_checks_again(tmp_path):
+    _write_state(tmp_path, outcome="ok", latest="v0.2.0", age=timedelta(hours=25))
+    calls: list[int] = []
+
+    def counted():
+        calls.append(1)
+        return release()
+
+    info = check_for_update("0.1.0", tmp_path, fetch=counted, now=lambda: NOW, environ={})
+    assert info == UpdateInfo("0.1.0", "v0.2.0", "https://example.test/v0.2.0")
+    assert calls == [1]
+
+

@@ -195,6 +195,9 @@ def check_for_update(
     moment = now()
     state = _read_state(data_root)
     if not due_for_check(state, moment):
+        tag, url = state.get("latest"), state.get("url")
+        if state.get("outcome") == "ok" and isinstance(tag, str) and isinstance(url, str) and is_newer(current_version, tag):
+            return UpdateInfo(current_version, tag, RELEASES_PAGE)
         return None
 
     release = fetch()

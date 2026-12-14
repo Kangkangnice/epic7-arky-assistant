@@ -54,7 +54,7 @@ flowchart TD
 
 - 范围仅第6时代和 Episode 1–5，外传及 Episode 6 不补。一轮扫完六个目标章节，次数不可调；满星篇章和满星关卡跳过，未满星才挑战，达到尝试上限或条件不满足可跳过。体力按设置补充，预算耗尽按资源类结束；补充按钮尚不可确认时等待或按识别异常停止。
 
-平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；具体问题见[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。
 
 ## 二、技术开发
 

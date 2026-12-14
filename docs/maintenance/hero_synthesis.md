@@ -94,7 +94,7 @@ flowchart TD
 - 有刻印机会时添加材料并合成；发现 SSS 材料时停止刻印，重新核对原待刻印的非 SSS 英雄能否传送，绝不是传送 SSS 材料。另一个传送入口为紧邻同名 SSS 本体的无红点副本。传送不可撤销，开始前核对英雄筛选。
 - 当前对材料卡星级没有独立限制判据；不能把「只合成三星」理解为所有被消耗材料均已验证三星。
 
-平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；材料星级待核实问题见[Issue #141](https://github.com/Kangkangnice/epic7-arky-assistant/issues/141)，其他问题见[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。
 
 ## 二、技术开发
 

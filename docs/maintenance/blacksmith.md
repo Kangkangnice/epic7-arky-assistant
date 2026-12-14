@@ -1,6 +1,6 @@
 # 铁匠之路
 
-> [#137](https://github.com/Kangkangnice/epic7-arky-assistant/issues/137) · 离线回放阶段，尚未完成双端实机验收。见[整改与复验单](../wip/137-rework.md)。先读[采集与交接表](../wip/2026-12-13-blacksmith.md)。本稿取代旧稿中的大厅导航、目标等级和任务接力设计。
+> [#137](https://github.com/Kangkangnice/epic7-arky-assistant/issues/137) · 离线回放阶段，尚未完成双端实机验收。本稿取代旧稿中的大厅导航、目标等级和任务接力设计。
 
 ## 一、游戏逻辑
 

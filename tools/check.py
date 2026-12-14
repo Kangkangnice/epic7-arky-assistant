@@ -17,7 +17,7 @@
     python tools/check.py --install-hook
 
 --vs HEAD 包括所有已跟踪工作区改动；多任务并行时优先显式路径或精确暂存。
-提交时以钩子对实际暂存内容的检查为准，不重复执行同一范围；不绕过钩子。
+提交钩子只运行编译和静态检查。推送后由云端根据实际差异选择业务测试。
 AUTO_GAME_PYTHON 可指定解释器。PR 独立入口见 tools/pr_tests.py，
 测试范围及性能验收环境见 CONTRIBUTING.md。
 """
@@ -1090,6 +1090,7 @@ def main() -> int:
     parser.add_argument(
         "--full", action="store_true", help="显式跑全量（默认只跑定向测试）"
     )
+    parser.add_argument("--commit", action="store_true", help="提交钩子执行编译和静态检查，业务回归交给云端")
     parser.add_argument("--files", nargs="*", default=None, help="直接指定改动文件")
     parser.add_argument("--vs", default=None, help="相对某个 revision 取改动（如 HEAD）")
     parser.add_argument("--since", default=None, help="相对某个分支取改动（三点比较）")
@@ -1162,6 +1163,10 @@ def main() -> int:
     if status != 0:
         return status
 
+    if args.commit:
+        print("[check] 提交检查通过。推送分支后查看云端定向结果。")
+        return 0
+
     all_targets = [f"{PACKAGE}/tests/{name}" for name in all_tests]
 
     if args.full:
@@ -1200,11 +1205,9 @@ def main() -> int:
     if targets != all_targets:
         print(f"[check] 选中 {len(targets)} 个测试文件（共 {len(all_tests)} 个）")
     elif not args.full:
-        # 自动判成全量时喊一嗓子：让「白跑 7 分钟」在屏幕上变得刺眼（见 FULL_RUN_NOTICE）。
-        print(full_run_notice(reason, files), flush=True)
-    # 选型结果本来就是全部测试时，语义上等同 --full：同样走「一个 pytest 进程」，
-    # 否则同一件事会有两套行为（`--vs origin/main` 这类调用最容易撞上）。
-    return run_tests(targets, interpreter, full=args.full or targets == all_targets)
+        print("[check] 定向范围覆盖整个套件，请缩小范围或交给云端正式送审。")
+        return 1
+    return run_tests(targets, interpreter, full=args.full)
 
 
 if __name__ == "__main__":

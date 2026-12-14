@@ -59,7 +59,7 @@ PC 适配器负责把 `(x, y)` 换成客户区的 `(x, y - 52)`，再按输入�
 使用 BitBlt 取客户区图，进入路线前确认画布和权限。截图全黑、被最小化、窗口选错、输入受权限限制时，
 先验证适配器和前置环境。按 [当前现状](STATUS.md) 核对实际验证过的客户端。
 
-PC 抓帧通过 [GDI DIBSection](../core/pc_capture_gdi.py) 同步读取独立 RGB 帧。应用内安全停止可以中断抓帧重试等待。Windows Graphics Capture（WGC）目前仅用于独立只读探针，窗口裁剪、时钟和关闭仍待实测。长跑和窗口异常采样见[待验证项](TODO.md#共性与发布)。
+PC 抓帧通过 [GDI DIBSection](../core/pc_capture_gdi.py) 同步读取独立 RGB 帧。应用内安全停止可以中断抓帧重试等待。Windows Graphics Capture（WGC）目前仅用于独立只读探针，窗口裁剪、时钟和关闭仍待实测。长跑和窗口异常采样见[Issue #59](https://github.com/Kangkangnice/epic7-arky-assistant/issues/59)。
 
 PC 运行范围为普通窗口模式。检测到覆盖整块显示器的无标题栏窗口时，校准、取图和输入会拒绝继续。
 客户区尺寸不符时，按实测外框尺寸申请调整。第一次调整后若边框尺寸发生变化，最多再修正一次。

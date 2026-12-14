@@ -29,7 +29,7 @@ next_step: 先按本文顺序读规范，再从「零新增图的共享判据与
 
 - `docs/maintenance/pc_page_capture_checklist.md` 是历史采图清单，不能据此要求补 PC 图。
 - `epic7-pc-route-port` 技能里的「补 PC 覆盖图」步骤已按 0009 停用；以 0009 和 `PC_TEMPLATE_MIGRATION.md` §2.3 为准。
-- `docs/TODO.md` 有历史待办，最新路线状态以现状页、集中验收单和当前测试为准。
+- 最新路线状态以现状页和实际测试证据为准，具体问题统一登记 Issue。
 
 ## 二、不可违反的迁移原则
 

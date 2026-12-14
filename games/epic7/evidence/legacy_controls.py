@@ -64,9 +64,12 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "network_error": VisualKind.TEXT,
         "task_todo": VisualKind.STATE,
         "task_done": VisualKind.STATE,
+        "task_title_browse": VisualKind.TEXT,  # Row identity; the (x/3) count is excluded.
+        "task_title_share": VisualKind.TEXT,
         "tasks_signin_claim": VisualKind.STATE,  # Only the claimable day gets this badge.
         "card_like_off": VisualKind.STATE,  # Outline instead of the filled active thumb.
         "feed_icon_exchange": VisualKind.ICON,
+        "feed_official_badge": VisualKind.ICON,  # 官方帖标题行首的固定「官」字标.
         "image_viewer": VisualKind.COMPOSITE,  # Upper and lower black bars plus content gap.
         "feed_post_body": VisualKind.COMPOSITE,  # Ink density and horizontal span.
     },

@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core.image_io import imread
+from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (
     BlacksmithState,
     build_blacksmith_machine,
@@ -42,7 +43,7 @@ def test_reward_progress_without_gold():
 def test_reward_progress_requires_equal_positive_numbers(monkeypatch, text, ready):
     from auto_game_unified.games.epic7 import blacksmith
 
-    monkeypatch.setattr(blacksmith, "_read_fraction", lambda *_: text)
+    monkeypatch.setattr(blacksmith, "read_fraction", lambda *_: parse_fraction(text))
     assert blacksmith._reward_ready(_screen("emu_02_rewards_done_01.png")) is ready
 
 
@@ -198,7 +199,7 @@ def test_network_overlay_is_not_home(machine):
 ])
 def test_storage_threshold(text, expected):
     from auto_game_unified.games.epic7.blacksmith import _sale_due
-    assert _sale_due(text) is expected
+    assert _sale_due(parse_fraction(text)) is expected
 
 
 @pytest.mark.parametrize("raw,seconds", [
@@ -214,6 +215,25 @@ def test_invalid_duration(raw):
     from auto_game_unified.games.epic7.modes import _parse_blacksmith_hours
     with pytest.raises(ValueError):
         _parse_blacksmith_hours(raw)
+
+
+def test_pc_reward_two_precedes_full_storage(machine):
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = _screen("pc_home_full_20261213.png")
+    screen[145:330, 1460:1890] = _screen("pc_reward_two_20261214.png")
+    with matching_backend("pc"):
+        assert machine.next_action(screen).name == "claim_reward"
+
+
+def test_pc_storage_full_38_uses_current_frame_and_sell_button(machine):
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend("pc"):
+        action = machine.next_action(_screen("pc_storage_38_20261214.png"))
+    assert action.name == "sell_all"
+    assert "38/38" in action.reason
+    assert action.point == (961, 982)
 
 
 def test_storage_rechecks_amount_before_selling(machine):

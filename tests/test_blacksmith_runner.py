@@ -276,7 +276,7 @@ def test_fever_uses_shared_four_click_limit():
 def test_unreadable_fever_does_not_reset_public_attempts():
     rt = ScriptedRuntime("fever", {}, max_captures=60)
     unclear = rt.frames["fever"].copy()
-    unclear[1026:1068, 1496:1607] = 0
+    unclear[1023:1073, 1486:1616] = 0
     capture = rt.capture
 
     def intermittent():
@@ -311,7 +311,7 @@ def test_fever_retries_until_percentage_drops():
 def test_fever_flame_alone_is_not_full():
     rt = ScriptedRuntime("fever", {})
     screen = rt.frames["fever"]
-    screen[1026:1068, 1496:1607] = rt.frames["idle"][1026:1068, 1496:1607]
+    screen[1023:1073, 1486:1616] = rt.frames["idle"][1023:1073, 1486:1616]
     assert build_blacksmith_machine(TEMPLATES).next_action(screen) is None
 
 
@@ -397,7 +397,7 @@ def test_one_of_one_reward_precedes_fever():
 def test_unreadable_reward_after_click_does_not_allow_another_action():
     rt = ScriptedRuntime("reward", {"claim_reward": "unclear"}, max_captures=12)
     rt.frames["unclear"] = rt.frames["reward"].copy()
-    rt.frames["unclear"][274:317, 1598:1748] = 0
+    rt.frames["unclear"][270:320, 1595:1755] = 0
     runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
     with pytest.raises(ManualStop):
         runner.run(1)

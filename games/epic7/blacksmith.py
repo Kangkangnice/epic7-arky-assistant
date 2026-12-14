@@ -26,8 +26,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from functools import lru_cache
-import re
 from pathlib import Path
 from typing import Optional
 
@@ -37,10 +35,11 @@ from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
+from auto_game_unified.core.vision_numbers import read_fraction, read_percentage
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import EvidenceProfile, EvidenceState
-from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
+from auto_game_unified.games.epic7.evidence.blacksmith import REFERENCE_SIZE, build_blacksmith_evidence
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -135,52 +134,18 @@ def _crop(image: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
     return image[y : y + height, x : x + width]
 
 
-def _fraction(text: str) -> tuple[int, int] | None:
-    if not re.fullmatch(r"[0-9]{1,5}/[0-9]{1,5}", text):
-        return None
-    count, limit = map(int, text.split("/"))
-    return (count, limit) if 0 <= count <= limit and limit else None
-
-
-def _sale_due(text: str) -> bool:
-    pair = _fraction(text)
+def _sale_due(pair: tuple[int, int] | None) -> bool:
     return pair is not None and pair[0] >= min(40, pair[1])
 
 
-@lru_cache(maxsize=8)
-def _read_number_text(pixels: bytes, width: int, minimum: float = 0.70) -> str:
-    """仅缓存相同的数字小图，拒绝拆行和低置信读数。"""
-    engine = get_ocr_engine(single_threaded=True)
-    if engine is None:
-        raise RuntimeError("铁匠之路数字识别不可用")
-    rgb = np.frombuffer(pixels, dtype=np.uint8).reshape(-1, width, 3)
-    rows, _ = run_ocr(engine, rgb[:, :, ::-1].copy(), use_det=False, use_cls=False)
-    if not rows or len(rows) != 1 or float(rows[0][-1]) < minimum:
-        return ""
-    return rows[0][-2].strip()
-
-
-def _read_fraction(pixels: bytes, width: int) -> str:
-    text = _read_number_text(pixels, width)
-    return text if _fraction(text) else ""
-
-
-def _storage_count(screen: np.ndarray) -> str:
-    return _read_fraction(screen[968:1017, 1280:1455].tobytes(), 175)
+def _storage_count(screen: np.ndarray) -> tuple[int, int] | None:
+    return read_fraction(screen, (1280, 968, 175, 49), REFERENCE_SIZE)
 
 
 def _reward_ready(screen: np.ndarray, *, verifying: bool = False) -> bool:
-    # 只读右上角任务进度，避免文字颜色和发光动画挡住已完成的任务。
-    crop = screen[274:317, 1598:1748]
-    text = _read_fraction(crop.tobytes(), 150)
-    # 任务 68 的短读数实测 0.686～0.698。仅允许完整的 1/1，仍须公共双帧确认。
-    if not text:
-        if _read_number_text(crop.tobytes(), 150, 0.68) == "1/1":
-            return True
-        if verifying:
-            raise UnrecognizedScreen("领奖后原任务进度不清，等待复核")
-        return False
-    pair = _fraction(text)
+    pair = read_fraction(screen, (1595, 270, 160, 50), REFERENCE_SIZE)
+    if verifying and pair is None:
+        raise UnrecognizedScreen("领奖后原任务进度不清，等待复核")
     return pair is not None and pair[0] == pair[1]
 
 
@@ -212,10 +177,10 @@ def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
     _, orange, _ = _channel_counts(_crop(screen, _FEVER_REGION))
     if orange <= _FEVER_ORANGE:
         return False
-    text = _read_number_text(screen[1026:1068, 1496:1607].tobytes(), 111)
-    if verifying and not re.fullmatch(r"(?:100|[0-9]{1,2})%", text):
+    percent = read_percentage(screen, (1486, 1023, 130, 50), REFERENCE_SIZE)
+    if verifying and percent is None:
         raise UnrecognizedScreen("狂热火焰仍亮，百分比不清，保留重试次数")
-    return text == "100%"
+    return percent == 100
 
 
 def _skill_arrow(screen: np.ndarray) -> bool:
@@ -394,7 +359,9 @@ class BlacksmithStateMachine:
             return self._home_action(screen)
 
         if state is BlacksmithState.STORAGE:
-            count = _read_fraction(screen[244:292, 851:1069].tobytes(), 218)
+            count = read_fraction(screen, (851, 244, 218, 48), REFERENCE_SIZE)
+            if count is None:
+                raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
             if not _sale_due(count):
                 raise UnrecognizedScreen("活动保管箱未确认达到出售数量")
             return self._action(
@@ -402,7 +369,7 @@ class BlacksmithStateMachine:
                 self._center(screen, "storage_sell_all"),
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
-                reason=f"活动保管箱 {count}，底部一键出售已确认",
+                reason=f"活动保管箱 {count[0]}/{count[1]}，底部一键出售已确认",
             )
 
         if state is BlacksmithState.SKILL_PANEL:
@@ -462,7 +429,7 @@ class BlacksmithStateMachine:
                 reason="右上任务进度已达标",
             )
         full = _storage_full(screen)
-        count = "" if full else _storage_count(screen)
+        count = None if full else _storage_count(screen)
         if full or _sale_due(count):
             return self._action(
                 "open_storage",

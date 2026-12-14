@@ -38,6 +38,7 @@ ROUTES = {
     "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume",
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
+    "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
@@ -77,6 +78,11 @@ PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
 FILES = {
+    "tools/gen_status.py": "status_doc docs_index",
+    "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
+    "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
+    "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",
     "tools/doc_review.py": "doc_review governance_selfcheck",

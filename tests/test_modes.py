@@ -35,6 +35,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "pet_adoption",
                 "penguin_purchase",
                 "craft_equipment",
+                "blacksmith",
             },
             set(MODE_SPECS),
         )
@@ -278,6 +279,8 @@ class RouteHookRegistryTests(unittest.TestCase):
             "pet_adoption": {"runner_options"},
             # 装备制作：讨伐 / 部位 / 整理方式三项由路线选项注入运行计划。
             "craft_equipment": {"runner_options"},
+            # 铁匠之路将小时数换算为运行时长，不按轮次结束。
+            "blacksmith": {"runner_options"},
         }
         for name, spec in MODE_SPECS.items():
             expected = hooks.get(name, set())

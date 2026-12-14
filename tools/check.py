@@ -189,6 +189,9 @@ ROUTE_KEYWORDS = {
     # 活动剧情：主模块 `activity_story.py` + 模板 `templates/activity_story/`
     # + 测试 `test_epic7_activity_story.py`，文件名都带这个词 ⇒ 一条就够。
     "activity_story": "activity_story",
+    # 铁匠之路：主模块 `blacksmith.py` + 证据 `evidence/blacksmith.py`
+    # + 模板 `templates/blacksmith/` + 测试 `test_epic7_blacksmith.py`。
+    "blacksmith": "blacksmith",
     "hero": "hero",
     "hero_synthesis": "hero",
     "shop_refresh": "shop_refresh",

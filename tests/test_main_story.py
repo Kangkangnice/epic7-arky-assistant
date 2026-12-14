@@ -81,6 +81,7 @@ class MainStoryTests(unittest.TestCase):
                 worldboss_support_reward_templates = object()
                 # 「段位升级奖励」弹窗（2026-10-20 接，第 11 个全局弹窗）。
                 arena_rank_reward_templates = object()
+                smith_upgrade_templates = object()
                 # 「战斗记录」弹窗（2026-10-30 接，第 12 个全局弹窗）。
                 battle_record_templates = object()
                 # 「新的每周排名开始！」（2026-11-09 接，第 24 类）。
@@ -149,6 +150,9 @@ class MainStoryTests(unittest.TestCase):
                             "load_network_reconnect_templates",
                             return_value=network_templates,
                         )
+                    )
+                    stack.enter_context(
+                        patch.object(main_module, "load_smith_upgrade_templates", return_value=smith_upgrade_templates)
                     )
                     stack.enter_context(
                         patch.object(
@@ -354,6 +358,7 @@ class MainStoryTests(unittest.TestCase):
                 )
                 guard_type.assert_called_once_with(
                     network_templates,
+                    smith_upgrade_templates=smith_upgrade_templates,
                     intimacy_templates=intimacy_templates,
                     friendship_templates=friendship_templates,
                     friend_request_templates=friend_request_templates,

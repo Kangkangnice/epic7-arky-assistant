@@ -372,6 +372,8 @@ def normalize_selection(selected: object) -> tuple[str, ...]:
     unknown = sorted(set(requested) - set(MODE_SPECS))
     if unknown:
         raise ValueError(f"未知路线：{'、'.join(unknown)}")
+    if "blacksmith" in requested and len(requested) > 1:
+        raise ValueError("铁匠之路只能单独运行")
     return tuple(requested)
 
 
@@ -619,7 +621,7 @@ def run_daily_tasks(
         # 收尾被前景弹窗阻断同样是这一条自己的事：结论已记成「收尾待确认」，
         # 下一条照常跑；真回不到大厅由段间检查拦下。
 
-    if inspect is not None and _should_inspect(report, dry_run=dry_run):
+    if "blacksmith" not in modes and inspect is not None and _should_inspect(report, dry_run=dry_run):
         report.countdown_note = _run_inspect(inspect, report)
 
     return report

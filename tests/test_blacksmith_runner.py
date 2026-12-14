@@ -243,6 +243,7 @@ def test_home_waits_past_three_minutes_and_finishes_naturally():
 def test_fever_once_then_wait():
     rt = _run("fever", {"activate_fever": "idle"}, max_captures=10)
     assert [name for _, name in rt.clicks] == ["activate_fever"]
+    assert rt.clicks[0][0] == (1548, 1020)
 
 
 def test_fever_uses_shared_four_click_limit():
@@ -251,6 +252,23 @@ def test_fever_uses_shared_four_click_limit():
     with pytest.raises(RuntimeError, match="activate_fever 点击4次后画面未推进"):
         runner.run(max_cycles=1)
     assert [name for _, name in rt.clicks] == ["activate_fever"] * 4
+
+
+def test_unreadable_fever_does_not_reset_public_attempts():
+    rt = ScriptedRuntime("fever", {}, max_captures=60)
+    unclear = rt.frames["fever"].copy()
+    unclear[1026:1068, 1496:1607] = 0
+    capture = rt.capture
+
+    def intermittent():
+        screen = capture()
+        return unclear if 5 <= rt.captures <= 6 else screen
+
+    rt.capture = intermittent
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=1)
+    with pytest.raises(RuntimeError, match="activate_fever 点击4次"):
+        runner.run(1)
+    assert len(rt.clicks) == 4
 
 
 def test_fever_retries_until_percentage_drops():
@@ -296,7 +314,7 @@ def test_fever_still_full_after_reconnect_does_not_block_storage():
     assert [name for _, name in rt.clicks] == ["activate_fever", "open_storage", "sell_all"]
 
 
-def test_changed_card_allows_next_click_but_stale_frame_does_not():
+def test_changed_card_allows_next_click():
     rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=24)
     def click(point, name):
         rt.clicks.append((point, name))
@@ -307,8 +325,65 @@ def test_changed_card_allows_next_click_but_stale_frame_does_not():
     assert [n for _, n in rt.clicks] == ["open_skill_panel", "upgrade_skill", "upgrade_skill", "close_skill_panel"]
     assert rt.clicks[1][0] == (220, 995)
     assert rt.clicks[3][0] == (56, 100)
-    stale = _run("skills_ready", {"open_skill_panel": SKILL}, max_captures=16)
-    assert [n for _, n in stale.clicks].count("upgrade_skill") == 1
+
+
+@pytest.mark.parametrize("start,script,action", [
+    ("skills_ready", {}, "open_skill_panel"),
+    ("skills_ready", {"open_skill_panel": "locked"}, "close_skill_panel"),
+    ("skills_ready", {"open_skill_panel": SKILL}, "upgrade_skill"),
+    ("reward", {}, "claim_reward"),
+    ("full_home", {}, "open_storage"),
+    ("full_home", {"open_storage": STORAGE}, "sell_all"),
+    ("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE}, "close_smith_upgrade"),
+    (HOME, {}, "open_challenge"),
+    (HOME, {"open_challenge": CHALLENGE_PANEL}, "start_challenge"),
+    (HOME, {"open_challenge": CHALLENGE_PANEL, "start_challenge": WIN}, "confirm_challenge_win"),
+])
+def test_unchanged_target_uses_public_retry_limit(start, script, action):
+    rt = ScriptedRuntime(start, script, max_captures=40)
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3)
+    runner._TIMEOUT_SECONDS = dict.fromkeys(runner._TIMEOUT_SECONDS, 12)
+    with pytest.raises(RuntimeError, match=f"{action} 点击4次后画面未推进"):
+        runner.run(1)
+    assert [name for _, name in rt.clicks].count(action) == 4
+    assert any(f"动作={action} 尝试=4/4" in line for line in rt.messages)
+
+
+def test_same_skill_price_change_resets_attempts():
+    rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=40)
+    rt.frames["after"] = rt.frames[SKILL].copy()
+    for key, name in [(SKILL, "pc_skill_before_14"), ("after", "pc_skill_after_14")]:
+        card = imread(str(FIXTURES / f"{name}.png"))
+        rt.frames[key][640:1020, 100:370] = card[:, :, ::-1]
+    click = rt.click
+
+    def upgrade(point, name):
+        click(point, name)
+        if name == "upgrade_skill" and len(rt.clicks) == 5:
+            rt.current = "after"
+
+    rt.click = upgrade
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3)
+    with pytest.raises(RuntimeError, match="upgrade_skill 点击4次"):
+        runner.run(1)
+    assert [n for _, n in rt.clicks].count("upgrade_skill") == 8
+
+
+def test_one_of_one_reward_precedes_fever():
+    rt = ScriptedRuntime("fever", {})
+    card = imread(str(FIXTURES / "emu_reward_one_14.png"))
+    rt.frames["fever"][145:330, 1460:1890] = card[:, :, ::-1]
+    assert build_blacksmith_machine(TEMPLATES).next_action(rt.frames["fever"]).name == "claim_reward"
+
+
+def test_unreadable_reward_after_click_does_not_allow_another_action():
+    rt = ScriptedRuntime("reward", {"claim_reward": "unclear"}, max_captures=12)
+    rt.frames["unclear"] = rt.frames["reward"].copy()
+    rt.frames["unclear"][274:317, 1598:1748] = 0
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
+    with pytest.raises(ManualStop):
+        runner.run(1)
+    assert [name for _, name in rt.clicks] == ["claim_reward"]
 
 
 def test_rewards_then_one_sale_and_no_repeat_on_unchanged_full_box():
@@ -328,7 +403,8 @@ def test_rewards_then_one_sale_and_no_repeat_on_unchanged_full_box():
     assert len(rt.clicks) == 4
 
 
-def test_challenge_losses_then_win(monkeypatch):
+@pytest.mark.parametrize("stuck", [False, True])
+def test_challenge_losses_then_win(monkeypatch, stuck):
     from auto_game_unified.games.epic7 import blacksmith
 
     # 仅模拟失败页文字框，战斗、胜利及结算取真实帧。
@@ -354,6 +430,9 @@ def test_challenge_losses_then_win(monkeypatch):
     ])
 
     def click(point, name):
+        if stuck and name == "retry_challenge":
+            rt.clicks.append((point, name))
+            return
         expected, target = next(steps)
         assert name == expected
         if name == "retry_challenge":
@@ -367,6 +446,11 @@ def test_challenge_losses_then_win(monkeypatch):
 
     rt.click = click
     runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
+    if stuck:
+        with pytest.raises(RuntimeError, match="retry_challenge 点击4次"):
+            runner.run(1)
+        assert [n for _, n in rt.clicks].count("retry_challenge") == 4
+        return
     with pytest.raises(ManualStop):
         runner.run(1)
     assert len(rt.clicks) == 8

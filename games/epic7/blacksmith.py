@@ -110,7 +110,7 @@ _DIAMONDS_REQUIRED = 4
 _REWARD_POINT = (1715, 230)      # 右上任务卡
 _STORAGE_POINT = (1350, 995)     # 右侧保管箱数量区
 _SKILL_ENTRY_POINT = (95, 735)   # 左侧「升级」入口
-_FEVER_POINT = (1570, 955)       # 右下狂热火焰
+_FEVER_POINT = (1548, 1020)      # 狂热圆钮中心，避开上沿火焰动画
 _PANEL_CHALLENGE_POINT = (960, 1000)  # 升级挑战面板底部「挑战」
 _CONFIRM_POINT = (960, 827)      # 成功弹窗「确认」
 _SKILL_BACK_POINT = (56, 100)  # 升级面板左上角返回箭头
@@ -152,14 +152,14 @@ def _sale_due(text: str) -> bool:
 
 
 @lru_cache(maxsize=8)
-def _read_number_text(pixels: bytes, width: int) -> str:
+def _read_number_text(pixels: bytes, width: int, minimum: float = 0.70) -> str:
     """仅缓存相同的数字小图，拒绝拆行和低置信读数。"""
     engine = get_ocr_engine(single_threaded=True)
     if engine is None:
         raise RuntimeError("铁匠之路数字识别不可用")
     rgb = np.frombuffer(pixels, dtype=np.uint8).reshape(-1, width, 3)
     rows, _ = run_ocr(engine, rgb[:, :, ::-1].copy(), use_det=False, use_cls=False)
-    if not rows or len(rows) != 1 or float(rows[0][-1]) < 0.70:
+    if not rows or len(rows) != 1 or float(rows[0][-1]) < minimum:
         return ""
     return rows[0][-2].strip()
 
@@ -173,10 +173,18 @@ def _storage_count(screen: np.ndarray) -> str:
     return _read_fraction(screen[968:1017, 1280:1455].tobytes(), 175)
 
 
-def _reward_ready(screen: np.ndarray) -> bool:
+def _reward_ready(screen: np.ndarray, *, verifying: bool = False) -> bool:
     # 只读右上角任务进度，避免文字颜色和发光动画挡住已完成的任务。
     crop = screen[274:317, 1598:1748]
-    pair = _fraction(_read_fraction(crop.tobytes(), 150))
+    text = _read_fraction(crop.tobytes(), 150)
+    # 任务 68 的短读数实测 0.686～0.698。仅允许完整的 1/1，仍须公共双帧确认。
+    if not text:
+        if _read_number_text(crop.tobytes(), 150, 0.68) == "1/1":
+            return True
+        if verifying:
+            raise UnrecognizedScreen("领奖后原任务进度不清，等待复核")
+        return False
+    pair = _fraction(text)
     return pair is not None and pair[0] == pair[1]
 
 
@@ -204,11 +212,14 @@ def _storage_full(screen: np.ndarray) -> bool:
     return white > _FULL_TAG_WHITE
 
 
-def _fever_full(screen: np.ndarray) -> bool:
+def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
     _, orange, _ = _channel_counts(_crop(screen, _FEVER_REGION))
-    return orange > _FEVER_ORANGE and _read_number_text(
-        screen[1026:1068, 1496:1607].tobytes(), 111
-    ) == "100%"
+    if orange <= _FEVER_ORANGE:
+        return False
+    text = _read_number_text(screen[1026:1068, 1496:1607].tobytes(), 111)
+    if verifying and not re.fullmatch(r"(?:100|[0-9]{1,2})%", text):
+        raise UnrecognizedScreen("狂热火焰仍亮，百分比不清，保留重试次数")
+    return text == "100%"
 
 
 def _skill_arrow(screen: np.ndarray) -> bool:
@@ -312,31 +323,14 @@ class BlacksmithStateMachine:
 
     # 决策 ────────────────────────────────────────────────────────────────────
 
-    def _awaiting_result(self, screen: np.ndarray, state: BlacksmithState) -> bool:
-        """仅由已实际提交的动作设闸。未确认结果时禁止重复提交。"""
-        if not self.pending:
-            return False
-        if self.pending == "sell_all":
-            if state is not BlacksmithState.HOME or _storage_full(screen):
-                return True
-            count = _storage_count(screen)
-            return not count or _sale_due(count)
-        if self.pending == "retry_challenge":
-            return state not in (BlacksmithState.BATTLE, BlacksmithState.CHALLENGE_WIN)
-        if self.pending == "upgrade_skill":
-            if state is not BlacksmithState.SKILL_PANEL:
-                return state is not BlacksmithState.HOME
-            if not _skill_arrow(screen):
-                return False
-            # 仅比对首卡图标和等级，不把箭头闪动当作进度。
-            region = screen[669:793, 165:295]
-        else:
-            if state is not BlacksmithState.HOME:
-                return True
-            # 任务编号、说明与进度。发光外框自身会变化。
-            region = screen[165:311, 1580:1810]
-        diff = np.abs(region.astype(np.int16) - self.before)
-        return int((diff.max(axis=2) > 65).sum()) < 100
+    @staticmethod
+    def _progress_region(screen: np.ndarray, action: str) -> np.ndarray:
+        if action == "upgrade_skill":
+            # 同卡升级时图标不换，等级和费用会变。排除闪烁的升级箭头。
+            return np.concatenate((screen[650:793, 165:295].reshape(-1, 3),
+                                   screen[972:1011, 182:281].reshape(-1, 3)))
+        # 只比较任务编号，避开任务描述上扫过的金光。
+        return screen[165:194, 1580:1690]
 
     def next_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         expired = self._deadline is not None and self._now() >= self._deadline
@@ -373,15 +367,33 @@ class BlacksmithStateMachine:
 
         self.state = state
         self._confirmed_page = label
-        if self._awaiting_result(screen, state):
-            if not expired and state is BlacksmithState.SMITH_UPGRADE:
-                return self._action_for(state, label, screen)
-            return None
-        self.pending = ""
         if expired:
-            raise BlacksmithTimeUp("运行时长已到，已核对在途操作")
+            # 到点只报告在途动作的最后画面，不补点，也不把点击计作成功。
+            raise BlacksmithTimeUp(f"运行时长已到，最后动作={self.pending}，当前画面={label}")
+        if self.pending == "sell_all" and state is not BlacksmithState.STORAGE:
+            if state is BlacksmithState.SMITH_UPGRADE:
+                return self._action_for(state, label, screen)
+            if state is not BlacksmithState.HOME or _storage_full(screen):
+                return None
+            count = _storage_count(screen)
+            if not count or _sale_due(count):
+                return None
+            self.pending = ""
         self._last_view = screen
-        return self._action_for(state, label, screen)
+        action = self._action_for(state, label, screen)
+        if self.pending == "activate_fever" and (action is None or action.name != self.pending):
+            self.pending = ""
+        if self.pending in ("upgrade_skill", "claim_reward"):
+            if self.before is not None and action is not None and action.name == self.pending:
+                region = self._progress_region(screen, self.pending)
+                diff = np.abs(region.astype(np.int16) - self.before)
+                threshold = 100 if self.pending == "upgrade_skill" else 40
+                if int((diff.max(axis=-1) > 65).sum()) < threshold:
+                    return action  # 原控件仍可操作，由公共循环按同一动作计次。
+                # 已有明确进展，先结束旧动作，让下一次同名操作独立计次。
+                action = None
+            self.pending = ""
+        return action
 
     def _action_for(
         self, state: BlacksmithState, label: str, screen: np.ndarray
@@ -407,7 +419,7 @@ class BlacksmithStateMachine:
                     "upgrade_skill",
                     _SKILL_UPGRADE_POINT,
                     source_page=label,
-                    in_page_evidence="首卡橙色向上箭头在点后消失或卡片前移",
+                    in_page_evidence="首卡前移、等级或费用变化，或升级箭头消失",
                     reason="首张技能卡带橙色向上箭头",
                 )
             return self._action(
@@ -458,7 +470,7 @@ class BlacksmithStateMachine:
     def _home_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         """主页按手册六问顺序选一件，顺序不可调换。"""
 
-        if _reward_ready(screen):
+        if _reward_ready(screen, verifying=self.pending == "claim_reward"):
             return self._action(
                 "claim_reward",
                 _REWARD_POINT,
@@ -494,7 +506,7 @@ class BlacksmithStateMachine:
                 target_pages=(_PAGE_CHALLENGE_PANEL,),
                 reason="挑战条下方 4 个菱形全绿",
             )
-        if _fever_full(screen):
+        if _fever_full(screen, verifying=self.pending == "activate_fever"):
             return self._action(
                 "activate_fever",
                 _FEVER_POINT,
@@ -567,7 +579,7 @@ class BlacksmithRunner(ModeRunnerBase):
     _MODE_LABEL = MODE_LABEL
     _REQUIRE_TRANSITION_CONTRACT = True
     _ALLOW_UNKNOWN_SCREEN_WAKE = False
-    _REPEATABLE_ACTIONS = frozenset({"upgrade_skill", "claim_reward"})
+    _ACTION_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
     _ORDINARY_TRANSITION_ACTIONS = frozenset({
         "open_skill_panel", "close_skill_panel", "open_storage", "open_challenge",
         "close_smith_upgrade", "confirm_challenge_win",
@@ -635,22 +647,14 @@ class BlacksmithRunner(ModeRunnerBase):
             self._summary_at = self.now() + 60
         return super()._capture_frame()
 
-    def _action_retry_seconds(self, action_name: str) -> float:
-        if action_name == "activate_fever":
-            return DEFAULT_ACTION_RETRY_SECONDS
-        if action_name in self._REPEATABLE_ACTIONS:
-            return 1.5
-        return super()._action_retry_seconds(action_name)
-
     def _record_submission(self, action: RouteAction) -> None:
         self.poll_seconds = self._active_poll
         machine = self.machine
-        if action.name in {"sell_all", "upgrade_skill", "claim_reward", "retry_challenge"}:
+        if action.name in {"sell_all", "activate_fever"}:
             machine.pending = action.name
-            if action.name == "upgrade_skill":
-                machine.before = machine._last_view[669:793, 165:295].copy()
-            elif action.name == "claim_reward":
-                machine.before = machine._last_view[165:311, 1580:1810].copy()
+        elif action.name in {"upgrade_skill", "claim_reward"}:
+            machine.pending = action.name
+            machine.before = machine._progress_region(machine._last_view, action.name).copy()
 
     def _state_label(self, state: BlacksmithState) -> str:
         return self.machine.state_label(state)

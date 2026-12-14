@@ -2358,3 +2358,55 @@ def test_summary_omits_diagnostic_reference_without_claiming_saved():
         assert "转场超时" in line
         assert "runtime_diagnostics" not in line
         assert ".png" not in line
+
+
+def test_player_results_cover_each_registered_route_without_inventing_counts():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    outcomes = [
+        DailyOutcome(mode, spec.label, "failed", "RuntimeError: 等待动作[enter_shop]目标画面超时")
+        for mode, spec in MODE_SPECS.items()
+    ]
+    report = DailyReport(outcomes)
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [row.label for row in rows] == [outcome.label for outcome in outcomes]
+    assert all(row.status == "失败" and row.reason == "操作后没看到预期页面" for row in rows)
+    assert all(not row.meta for row in rows)
+    assert all("操作后没看到预期页面" in line and "enter_shop" not in line for line in report.brief_lines()[1:])
+    assert "enter_shop" in report.summary_line()
+
+
+def test_player_results_keep_confirmed_shop_count_and_hide_internal_positions():
+    report = DailyReport([
+        DailyOutcome(
+            "labyrinth_stone", "迷宫强化石", "completed",
+            note="购入目标商品 2 件；另有 1 行可买按钮没认出商品类别（y=130），未购买",
+        ),
+        DailyOutcome(
+            "achievement", "成就领取", "completed",
+            note="成就领取决策 3 次；持续效果升级决策 1 次",
+        ),
+    ])
+    for lines in (report.result_lines(), report.brief_lines()):
+        assert "购入目标商品 2 件" in lines[1] and "未购买" in lines[1]
+        assert "y=130" not in lines[1]
+        assert "判断可领取成就 3 次" in lines[2] and "已领取" not in lines[2]
+
+
+def test_player_results_keep_mixed_status_and_note_separate_from_reason():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    report = DailyReport([
+        DailyOutcome("arena", "竞技场", "completed", outcome_summary="胜 2 / 负 1"),
+        DailyOutcome("tower", "月塔", "resource", cycles=2, target_cycles=5, note="已通过两层"),
+        DailyOutcome("shop_refresh", "刷书签", "awaiting_confirmation", note="买到 2 张书签"),
+        DailyOutcome("story", "主线", "stopped"),
+        DailyOutcome("achievement", "成就领取", "not_supported"),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [row.status for row in rows] == ["完成", "未完成", "待确认", "已停止", "未执行"]
+    assert rows[0].text == "胜 2 / 负 1"
+    assert rows[1].meta == "2/5 轮" and rows[1].text == "已通过两层"
+    assert rows[2].text == "买到 2 张书签" and rows[2].reason == "还没有确认结果"
+    assert "当前运行环境不提供此路线" in report.brief_lines()[-1]

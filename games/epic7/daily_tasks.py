@@ -10,6 +10,7 @@ DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或�
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -165,11 +166,42 @@ def _short_failure(detail: str, limit: int = 90) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _human_reason(detail: str) -> str:
-    """给人看的失败原因：``RuntimeError: xxx`` 里的异常类型不写给玩家看。"""
-    text = _short_failure(detail, 48)
+def _human_reason(detail: str, limit: int = 48) -> str:
+    """只翻译已知诊断句式；不凭失败文本补猜原因。"""
+    text = _short_failure(detail, 300)
     prefix, sep, rest = text.partition(": ")
-    return rest if sep and prefix.isidentifier() and rest else text
+    if sep and prefix.isidentifier() and rest:
+        text = rest
+    text = re.sub(
+        r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
+        "操作后没看到预期页面",
+        text,
+    )
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _player_note(mode: str, note: str) -> str:
+    """只改有明确含义的展示措辞；原结论和诊断数据不变。"""
+    if mode == "knights_donation":
+        position = r"\(\d+, \d+\) 分 \d+\.\d+"
+        note = re.sub(rf"（{position}(?:、{position})*）", "", note)
+        return note.replace("请求支援环节已结束（含开局灰态）", "已检查请求支援")
+    if mode == "labyrinth_stone":
+        return re.sub(r"（y=\d+(?:、y=\d+)*）", "", note).replace(
+            "行按钮白字与配额都没读出", "行商品的购买状态没看清"
+        )
+    if mode == "achievement":
+        note = note.replace("本轮未记录成就领取或持续效果升级决策", "未记录要领取的成就或要升级的持续效果")
+        return note.replace("成就领取决策", "判断可领取成就").replace("持续效果升级决策", "判断可升级持续效果")
+    if mode == "moonlight_theater":
+        return note.replace("本轮观览处理记账", "本轮记录观览进度").replace(
+            "本轮未记入观览处理进度", "本轮未记录观览进度"
+        )
+    if mode == "sanctuary":
+        return note.replace("照料未见可用态", "没看到可以照料的提示")
+    if mode == "craft_equipment":
+        return note.replace("整理方式=", "选择的整理方式：")
+    return note
 
 
 def _format_duration(seconds: int) -> str:
@@ -282,31 +314,39 @@ class DailyReport:
         parts.append(f"总用时 {_format_duration(self.elapsed_seconds)}")
         return " · ".join(parts)
 
-    def _outcome_line(self, outcome: DailyOutcome) -> str:
-        """一条明细：做了什么、做了多少、用了多久、为什么没做成。"""
+    def _outcome_line(self, outcome: DailyOutcome, *, brief: bool = False) -> str:
+        """同一条路线结果用于结果卡、明细与通知，不改变原始状态或计数。"""
         parts = [outcome.label, outcome.display_word()]
         if outcome.cycles is not None:
+            rounds = str(outcome.cycles)
             if outcome.target_cycles is not None:
-                parts.append(f"{outcome.cycles}/{outcome.target_cycles} 轮")
-            else:
-                parts.append(f"{outcome.cycles} 轮")
+                rounds += f"/{outcome.target_cycles}"
+            parts.append(f"{rounds}{'' if brief else ' '}轮")
         if outcome.outcome_summary:
             parts.append(outcome.outcome_summary)
         if outcome.note:
-            parts.append(outcome.note)
+            parts.append(_player_note(outcome.mode, outcome.note))
         if outcome.closeout_warning:
             parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
-        if outcome.elapsed_seconds is not None:
+        if not brief and outcome.elapsed_seconds is not None:
             parts.append(_format_duration(outcome.elapsed_seconds))
-        if outcome.resource_reason and outcome.resource_reason not in (
+        if outcome.status == "not_supported":
+            parts.append("当前运行环境不提供此路线")
+        elif outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"}:
+            parts.append(_human_reason(outcome.detail) if outcome.detail else {
+                "failed": "未记录停在哪一步",
+                "skipped": "未记录跳过原因",
+                "stopped": "未记录停止原因",
+                "awaiting_confirmation": "还没有确认结果",
+            }[outcome.status])
+        elif outcome.resource_reason and outcome.resource_reason not in (
             outcome.note or ""
         ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
             parts.append(_human_reason(outcome.resource_reason))
-        if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
-            parts.append(_human_reason(outcome.detail))
-        if outcome.status == "not_supported":
-            parts.append("当前运行环境不提供此路线")
-        return " · ".join(parts)
+        elif outcome.status == "resource" and not outcome.is_natural_end():
+            # 明细最后一段作为原因显示，不能把前面的进度或结果说明错拆成原因。
+            parts.append("还没达到本次目标")
+        return (" " if brief else " · ").join(parts)
 
     def result_lines(self) -> list[str]:
         """界面及日志明细：账号、总账、逐条结论、中止和巡检说明。"""
@@ -315,7 +355,7 @@ class DailyReport:
         lines.append(self._headline())
         lines.extend(self._outcome_line(outcome) for outcome in self.outcomes)
         if self.aborted_reason:
-            lines.append(f"已中止：{self.aborted_reason}")
+            lines.append(f"已中止：{_human_reason(self.aborted_reason, 90)}")
         if self.countdown_note:
             lines.append(self.countdown_note)
         return lines
@@ -325,28 +365,9 @@ class DailyReport:
 
         lines = self._account_lines()
         lines.append(self._headline())
-        for outcome in self.outcomes:
-            parts = [outcome.label, outcome.display_word()]
-            if outcome.cycles is not None:
-                if outcome.target_cycles is not None:
-                    parts.append(f"{outcome.cycles}/{outcome.target_cycles}轮")
-                else:
-                    parts.append(f"{outcome.cycles}轮")
-            if outcome.outcome_summary:
-                parts.append(outcome.outcome_summary)
-            if outcome.note:
-                parts.append(outcome.note)
-            if outcome.resource_reason and outcome.resource_reason not in (
-                outcome.note or ""
-            ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
-                parts.append(_human_reason(outcome.resource_reason))
-            if outcome.closeout_warning:
-                parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
-            if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
-                parts.append(_human_reason(outcome.detail))
-            lines.append(" ".join(parts))
+        lines.extend(self._outcome_line(outcome, brief=True) for outcome in self.outcomes)
         if self.aborted_reason:
-            lines.append(f"中止原因：{self.aborted_reason}")
+            lines.append(f"中止原因：{_human_reason(self.aborted_reason, 90)}")
         return lines
 
 

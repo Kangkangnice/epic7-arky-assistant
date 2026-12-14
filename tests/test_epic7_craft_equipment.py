@@ -143,6 +143,42 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             machine.next_action(frame("extract_confirm")).name, "confirm-extract"
         )
 
+    def test_final_cycle_requires_selected_tidy_and_does_not_craft_again(self) -> None:
+        for mode, popup in (("sell", "sell_confirm"), ("extract", "extract_confirm")):
+            for cycles in (1, 2):
+                with self.subTest(mode=mode, cycles=cycles):
+                    machine = self.machine(cycles=cycles, tidy=mode)
+                    for cycle in range(cycles):
+                        self.assertEqual(machine.next_action(frame("confirm")).name, "confirm-craft")
+                        self.assertEqual(machine.next_action(frame("result")).name, "open-tidy")
+                        self.assertEqual(machine.next_action(frame("tidy")).name, "quick-select")
+                        self.assertEqual(machine.next_action(frame("quick_selected")).name, mode)
+                        if cycle + 1 == cycles:
+                            self.assertEqual(machine.completed_cycles, cycle)
+                            self.assertIsNone(machine.next_action(frame("tidy")))
+                            self.assertEqual(machine.completed_cycles, cycle)
+                        self.assertEqual(machine.next_action(frame(popup)).name, f"confirm-{mode}")
+                        if cycle + 1 == cycles:
+                            self.assertIsNone(machine.next_action(frame(popup)))
+                            self.assertEqual(machine.completed_cycles, cycle)
+                            self.assertIsNone(machine.next_action(frame("after_sell")))
+                            self.assertEqual(machine.completed_cycles, cycles)
+                            self.assertEqual(machine.finish_reason, "finish")
+                            self.assertIsNone(machine.next_action(frame("confirm")))
+                        else:
+                            self.assertEqual(machine.next_action(frame("after_sell")).name, "again-from-tidy")
+
+    def test_final_tidy_missing_action_anchor_is_not_completion(self) -> None:
+        machine = self.machine(cycles=1, tidy="sell")
+        machine.next_action(frame("confirm"))
+        self.assertEqual(machine.next_action(frame("result")).name, "open-tidy")
+        self.assertEqual(machine.next_action(frame("tidy")).name, "quick-select")
+        with self.assertRaises(UnrecognizedScreen):
+            machine.next_action(frame("tidy"))
+        self.assertEqual(machine.completed_cycles, 0)
+        self.assertEqual(machine.finish_reason, "")
+        self.assertEqual(machine.next_action(frame("quick_selected")).name, "sell")
+
     def test_export_names_follow_the_game(self) -> None:
         plan = CraftPlan(hunt="banshee", slot="ring", tidy="none", cycles=1)
         self.assertEqual(plan.hunt_title, "报丧妖")

@@ -270,7 +270,7 @@ _LEGACY_STATUS_WORDS = {"无剩余内容": "未完成", "当前环境不支持":
 _REASON_WORDS = frozenset({"失败", "已停止", "未执行", "未完成", "待确认"})
 _NOT_SUPPORTED_NOTE = "当前运行环境不提供此路线"
 _DURATION = re.compile(r"^(?:\d+分\d{2}秒|\d+秒)$")
-_CYCLES = re.compile(r"^\d+(?:/\d+)? 轮$")
+_CYCLES = re.compile(r"^\d+(?:/\d+)? [轮关场层段局]$")
 _ELAPSED = re.compile(r"总用时\s*(\d+分\d{2}秒|\d+秒)")
 _HEADLINE_PREFIX = "任务 "
 

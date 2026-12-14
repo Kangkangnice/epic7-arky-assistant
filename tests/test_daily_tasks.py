@@ -2407,6 +2407,48 @@ def test_player_results_keep_mixed_status_and_note_separate_from_reason():
     rows, _, _ = parse_result_details(report.result_lines())
     assert [row.status for row in rows] == ["完成", "未完成", "待确认", "已停止", "未执行"]
     assert rows[0].text == "胜 2 / 负 1"
-    assert rows[1].meta == "2/5 轮" and rows[1].text == "已通过两层"
+    assert rows[1].meta == "2/5 层" and rows[1].text == "已通过两层"
     assert rows[2].text == "买到 2 张书签" and rows[2].reason == "还没有确认结果"
     assert "当前运行环境不提供此路线" in report.brief_lines()[-1]
+
+
+def test_player_results_show_route_specific_units_and_hide_internal_cycles():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    outcomes = [
+        DailyOutcome("story", "主线", "completed", cycles=3, target_cycles=3),
+        DailyOutcome("expedition", "远征", "completed", cycles=1, target_cycles=1),
+        DailyOutcome("side_story", "支线", "completed", cycles=3, target_cycles=3),
+        DailyOutcome("repeat", "重复挑战", "completed", cycles=2),
+        DailyOutcome("activity_story", "活动剧情", "completed", cycles=1),
+        DailyOutcome("survivor", "幸存者", "completed", cycles=4),
+        DailyOutcome("hero_synthesis", "英雄合成", "completed", cycles=1),
+        DailyOutcome("community", "社区签到", "completed", cycles=1, note="已确认签到"),
+        DailyOutcome("blacksmith", "铁匠之路", "resource", cycles=0, target_cycles=1,
+                     elapsed_seconds=60, natural_end=True, resource_reason="运行时长已到"),
+    ]
+    rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
+    assert [row.meta for row in rows] == [
+        "3/3 关", "1/1 场", "3/3 关", "2 场", "1 段", "4 局", "1 轮", "", "1分00秒",
+    ]
+    assert "不代表刻印成功次数" in rows[-3].text
+    assert rows[-2].text == "已确认签到"
+    assert rows[-1].status == "完成" and rows[-1].text == "运行时长已到"
+
+
+def test_community_player_note_uses_observed_status_without_claiming_new_rewards():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.community import CommunityProgress, CommunityRunner
+
+    progress = CommunityProgress(signed_in=True, tasks={"read": "done", "share": "todo"},
+                                 redeemed={1: 4})
+    runner = SimpleNamespace(runtime=SimpleNamespace(dry_run=False),
+                             machine=SimpleNamespace(progress=progress))
+    assert CommunityRunner.route_note(runner) == "已确认签到；任务页显示 1/2 项已完成"
+    progress.signed_in = None
+    progress.tasks.clear()
+    assert CommunityRunner.route_note(runner) == ""
+    runner.runtime.dry_run = True
+    progress.signed_in = True
+    assert CommunityRunner.route_note(runner) == ""

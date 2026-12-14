@@ -94,7 +94,7 @@ BACKEND_LABELS: dict[str, str] = {
 }
 
 # PC 可启动路线，不等同于完整实机验收或稳定支持。
-# 支持范围与验收缺口以 docs/STATUS.md 和 docs/TODO.md 为准。
+# 支持范围与验收证据见 docs/STATUS.md；具体问题由 GitHub Issues 跟踪。
 PC_READY_ROUTES: frozenset[str] = frozenset(
     {
         "arena",

@@ -95,3 +95,57 @@ def test_unavailable_evidence_leaves_release_full_enabled(monkeypatch, tmp_path)
     monkeypatch.setattr(full_regression, "github_api", unavailable)
     assert full_regression.main() == 0
     assert output.read_text(encoding="utf-8") == "key=match\n"
+
+
+@pytest.mark.parametrize(("marker", "expected"), [
+    ("Targeted regression passed (scope)", "targeted"),
+    ("Full regression passed (exact)", "full"),
+    ("Business regression passed (business)", "docs"),
+    ("Full regression passed (wrong)", None),
+])
+def test_same_pr_scope_and_docs_are_not_release_evidence(marker, expected):
+    job = {"name": "pytest", "conclusion": "success",
+           "steps": [{"name": marker, "conclusion": "success"}]}
+    assert full_regression.match_job(job, "exact", "scope", "business") == expected
+    assert full_regression.match_job(job, "exact", None, None) == ("full" if expected == "full" else None)
+    job["conclusion"] = "cancelled"
+    assert full_regression.match_job(job, "exact", "scope", "business") is None
+
+
+def test_pr_reuses_same_branch_result_only_for_exact_selection(monkeypatch):
+    monkeypatch.setenv("PR_HEAD", "topic")
+    def api(endpoint):
+        path = urlsplit(endpoint)
+        if path.path.endswith("/actions/workflows/tests.yml/runs"):
+            query = parse_qs(path.query)
+            assert query["head_sha"] == ["topic"]
+            return {"workflow_runs": [{"id": 11, "run_attempt": 1, "conclusion": "success"}]}
+        assert path.path.endswith("/actions/runs/11/attempts/1/jobs")
+        return {"jobs": [{"name": "quick-checks", "conclusion": "success",
+                          "steps": [{"name": "Targeted regression passed (sel)", "conclusion": "success"}]}]}
+
+    prior = full_regression.prior_result
+    assert prior(api, "merge", "exact", "sel") == (11, "targeted")
+    assert prior(api, "merge", "exact", "other") == (None, None)
+    assert prior(api, "merge", "exact") == (None, None)
+
+
+def test_document_exception_cannot_cross_pull_requests(monkeypatch):
+    monkeypatch.setenv("PR_HEAD", "topic")
+    monkeypatch.setenv("GITHUB_HEAD_REF", "branch")
+    monkeypatch.setenv("PR_NUMBER", "7")
+
+    def api(endpoint):
+        path = urlsplit(endpoint)
+        if path.path.endswith("/actions/workflows/tests.yml/runs"):
+            if "branch" not in parse_qs(path.query):
+                return {"workflow_runs": []}
+            return {"workflow_runs": [{"id": 12, "run_attempt": 1, "conclusion": "success",
+                                       "pull_requests": [{"number": 7}]}]}
+        return {"jobs": [{"name": "pytest", "conclusion": "success",
+                          "steps": [{"name": "Business regression passed (body)", "conclusion": "success"}]}]}
+
+    prior = full_regression.prior_result
+    assert prior(api, "sha", "exact", business="body") == (12, "docs")
+    monkeypatch.setenv("PR_NUMBER", "8")
+    assert prior(api, "sha", "exact", business="body") == (None, None)

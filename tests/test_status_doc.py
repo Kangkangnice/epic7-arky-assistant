@@ -67,7 +67,7 @@ def test_the_status_page_keeps_business_facts_and_shared_capabilities() -> None:
     assert "主流程实机通过" in _rows(text)["竞技场"][5]
     assert "每日主流程实机通过" in _rows(text)["社区签到（国服）"][5]
     assert "积分余额" in _rows(text)["社区签到（国服）"][6]
-    assert "还差什么" in text
+    assert "证据边界与已知问题" in text
     assert "远征与月塔" in text and "圣域收菜与企鹅购买" in text
     for removed in ("在制品", "每日任务的执行顺序", "仅 PC 的路线",
                     "素材与测试规模", "按路线的现行事实", "这一页之外去哪找"):

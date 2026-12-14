@@ -761,3 +761,31 @@ def test_force_stop_keeps_checkpoint_without_reporting_failure(tmp_path):
         assert metadata["source_snapshot_kind"] == "checkpoint"
         assert metadata["failed_route"] == ""
     assert not any(event.kind == "report" for event in worker.drain_events())
+
+
+def test_blacksmith_hours_reach_runner_from_session(tmp_path):
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.controller import DesktopController
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.main import _load_params
+    from unittest.mock import Mock
+
+    seen = []
+    def popen(command, **kwargs):
+        params = _load_params(command[command.index("--params-file") + 1], ["blacksmith"])
+        seen.append(get_mode("blacksmith").runner_options(tmp_path, False, params["blacksmith"]))
+        process = FakeProcess()
+        process.stdout = iter([])
+        return process
+
+    for hours in (3, 5, 0):
+        path = session.session_path(tmp_path)
+        session.save(path, session.SessionState(selection=("blacksmith",),
+                     params={"blacksmith": {"hours": hours}}))
+        worker = WorkerController(repo_parent=tmp_path, popen=popen, data_root=tmp_path)
+        controller = DesktopController(worker=worker)
+        controller.apply_session(session.load(path))
+        controller.preflight_report = Mock(can_start=True, adb_connection=None)
+        controller.start()
+        worker.join_reader(timeout=2)
+    assert seen == [{"duration_seconds": 10800}, {"duration_seconds": 18000}, {}]

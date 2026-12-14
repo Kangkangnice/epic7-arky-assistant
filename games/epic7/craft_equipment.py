@@ -171,6 +171,8 @@ class CraftEquipmentMachine:
         # 整理流的三段闩锁。
         self._quick_selected = False
         self._tidy_action_issued = False
+        self._final_tidy_pending = False
+        self._final_tidy_confirm_issued = False
 
     @property
     def total_items(self) -> int:
@@ -198,14 +200,40 @@ class CraftEquipmentMachine:
                 return "confirm-craft"
             if page is not CraftPage.RESULT:
                 return None
-            self.completed_cycles += 1
+            if self.plan.tidy != "none" and self.completed_cycles + 1 == self.plan.cycles:
+                # Runner 的轮数上限也是结束信号，最后一轮须等已选整理完成。
+                self._final_tidy_pending = True
+            else:
+                self.completed_cycles += 1
             self._craft_issued = False
             self._quick_selected = False
             self._tidy_action_issued = False
-        done = self._finish()
-        if done is None:
-            return None
-        if self.completed_cycles >= self.plan.cycles:
+        if self._final_tidy_pending:
+            expected_popup = (
+                CraftPage.SELL_CONFIRM if self.plan.tidy == "sell" else CraftPage.EXTRACT_CONFIRM
+            )
+            if self._final_tidy_confirm_issued:
+                if page is CraftPage.TIDY:
+                    self.completed_cycles += 1
+                    self._final_tidy_pending = False
+                    return self._finish()
+                # 确认动作只提交一次；弹窗未退出时等待原有转场超时。
+                return None
+            if page is expected_popup:
+                if self._tidy_action_issued:
+                    return "confirm-sell" if self.plan.tidy == "sell" else "confirm-extract"
+                return "stop-unexpected-final-tidy-popup"
+            if page is CraftPage.RESULT:
+                return "open-tidy" if not self._quick_selected else None
+            if page is CraftPage.TIDY:
+                if not self._quick_selected:
+                    return "quick-select"
+                if not self._tidy_action_issued:
+                    return self.plan.tidy
+                return None
+            return "stop-unexpected-final-tidy-page"
+
+        if self._finish() is None:
             return None
 
         if page is CraftPage.HOME:
@@ -252,6 +280,8 @@ class CraftEquipmentMachine:
             self._quick_selected = True
         elif name in ("sell", "extract"):
             self._tidy_action_issued = True
+        elif name in ("confirm-sell", "confirm-extract") and self._final_tidy_pending:
+            self._final_tidy_confirm_issued = True
         elif name == "finish":
             self.finish_reason = "finish"
         elif name.startswith("stop-"):
@@ -448,6 +478,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             self._slot_selected,
             self._quick_selected,
             self._tidy_action_issued,
+            self._final_tidy_pending,
+            self._final_tidy_confirm_issued,
             self._confirmed_page,
         )
         try:
@@ -463,6 +495,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 self._slot_selected,
                 self._quick_selected,
                 self._tidy_action_issued,
+                self._final_tidy_pending,
+                self._final_tidy_confirm_issued,
                 self._confirmed_page,
             ) = snapshot
 
@@ -561,8 +595,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 reason="点「快速选择」按游戏内预设勾选待处理装备",
             )
         if step == "sell":
-            self.mark_issued(step)
-            return self._by_template(
+            action = self._by_template(
                 screen,
                 step,
                 "sell_button",
@@ -570,9 +603,10 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.SELL_CONFIRM.value,),
                 reason="点「出售」，进入出售确认弹窗",
             )
-        if step == "extract":
             self.mark_issued(step)
-            return self._by_template(
+            return action
+        if step == "extract":
+            action = self._by_template(
                 screen,
                 step,
                 "extract_button",
@@ -580,8 +614,10 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.EXTRACT_CONFIRM.value,),
                 reason="点「萃取」，进入萃取确认弹窗",
             )
+            self.mark_issued(step)
+            return action
         if step == "confirm-sell":
-            return self._by_template(
+            action = self._by_template(
                 screen,
                 step,
                 "popup_confirm_button",
@@ -589,8 +625,10 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.TIDY.value,),
                 reason="出售确认弹窗点「确认」，装备不可恢复",
             )
+            self.mark_issued(step)
+            return action
         if step == "confirm-extract":
-            return self._by_template(
+            action = self._by_template(
                 screen,
                 step,
                 "extract_confirm_button",
@@ -598,6 +636,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.TIDY.value,),
                 reason="萃取确认弹窗点「萃取」，装备不可恢复",
             )
+            self.mark_issued(step)
+            return action
         if step == "again":
             return self._by_template(
                 screen,
@@ -698,7 +738,7 @@ class CraftEquipmentRunner(ModeRunnerBase):
         """运行前将入口提供的轮数上限同步至状态机计划。"""
         if max_cycles is not None:
             self.machine.plan = replace(self.machine.plan, cycles=max_cycles)
-        return super().run(max_cycles=max_cycles)
+        return super().run(max_cycles=self.machine.plan.cycles)
 
     def route_note(self) -> str:
         if self.runtime.dry_run or self.machine.completed_cycles < 1:

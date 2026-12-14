@@ -9,7 +9,7 @@
 - 本机安全标定：`python -m auto_game_unified.tools.research_full_tests --profile local --calibrate --output local-calibration`。仅机器可用内存≥3GiB且CPU足够时标定双进程。
 - 本机优化研发：`python -m auto_game_unified.tools.research_full_tests --local-run --optimized --output local-research`。默认单进程；追加本机同库存且合格的 `--plan local-calibration/plan-2.json` 后根据当时内存选择1或2进程。低内存拒绝启动或中止，不自动启用四进程，不在同一A/B对照中换配置。禁止本机多套全量同时执行。
 - 云端四进程联合对照：GitHub Actions 的 `research-performance` 手动入口；使用完整串行参考，固定四进程分片，全关/全开ABBA及全量fresh验证。可从同环境合格的冻结计划继续登记插件对照；所有节点、各阶段报告、子测试身份、JUnit及跳过原因必须严格一致。插件真实命中必须非零，逐次复验不得遗漏。
-- 正式验收仍执行 `python -m auto_game_unified.tools.check --full`，单进程单计算线程，目标360秒及实际pytest工作集峰值≤400MiB。正式PR及发布检查不由研发账本替代，遵循[0016](decisions/0016-test-regression-policy.md)。
+- 正式验收仍执行 `python -m auto_game_unified.tools.check --full`，单进程单计算线程，目标360秒及实际pytest工作集峰值≤400MiB。正式PR及发布检查不由研发账本替代，遵循[0020](decisions/0020-cloud-regression.md)。
 
 | 模式 | 阶段目标 | 挑战目标 | 运行护栏 |
 |---|---:|---:|---|
@@ -29,4 +29,4 @@
 | [调度资格 48230513218](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48230513218) | 串行1133.521s、双进程614.307s、四进程458.607s；4391节点、14471报告、1357子测试全一致 | 云端2/4进程资格通过；本机尚未验证 |
 | [四进程组合 48233446743](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48233446743) | 578.074→454.336s，21.405%，候选采样总RSS697.098MiB；4420节点、14558报告、1357子测试全一致；346665次fresh一致 | 组合收益成立，仍差94.34s至360s，未达阶段目标 |
 
-三项独立和组合收益不相加。四进程实测7分34秒仍须降低20.76%才到6分钟；旧候选文件加权模拟有重平衡空间，仅实际全开各worker耗时可用于新计划。正式单进程360s未达，本机双进程10分钟尚未验。未解决事项见[TODO](TODO.md)。历史研究、原始报告与候选交接见对应Git分支及Actions，不把研究流水账维护在现行源码中。
+三项独立和组合收益不相加。四进程实测7分34秒仍须降低20.76%才到6分钟；旧候选文件加权模拟有重平衡空间，仅实际全开各worker耗时可用于新计划。正式单进程360s未达，本机双进程10分钟尚未验。未解决的测试性能事项见[Issue #129](https://github.com/Kangkangnice/epic7-arky-assistant/issues/129)。历史研究、原始报告与候选交接见对应Git分支及Actions，不把研究流水账维护在现行源码中。

@@ -30,13 +30,30 @@ def _text(relative: str) -> str:
 
 def test_reader_pages_keep_developer_commands_out() -> None:
     for page in (
-        "docs/STATUS.md", "docs/TODO.md", "docs/USER_GUIDE.md",
+        "docs/STATUS.md", "docs/USER_GUIDE.md",
         "docs/TROUBLESHOOTING.md", "docs/howto/route_change.md",
     ):
         content = _text(page)
         assert "```" not in content, page
         assert "python -m" not in content, page
         assert "runtime_logs/" not in content, page
+
+
+def test_issue_tracking_does_not_restore_a_separate_backlog() -> None:
+    """问题统一由 Issue 管理，旧清单及其文档路径不能重新出现。"""
+    retired = "TODO.md"
+    assert not (ROOT / "docs" / retired).exists()
+    candidates = list(ROOT.glob("*.md")) + list(ROOT.glob("*.py"))
+    for directory in ("docs", ".agents", ".github", "games", "core", "desktop", "desktop_qt", "tools", "tests"):
+        candidates.extend(
+            path for path in (ROOT / directory).rglob("*")
+            if path.is_file() and path.suffix in {".md", ".py", ".yml", ".yaml", ".toml", ".json", ".mjs"}
+        )
+    offenders = [
+        str(path.relative_to(ROOT)) for path in candidates
+        if path != Path(__file__).resolve() and retired in path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, f"旧待办文件引用尚未移除：{offenders}"
 
 
 # ---------------------------------------------------------------- 绕不过去
@@ -68,23 +85,29 @@ def test_ci_has_a_separate_governance_gate() -> None:
     """本地 --no-verify 能跳，干净检出的 CI 不能。"""
     src = _text(".github/workflows/tests.yml")
     assert "Governance gate" in src
-    assert "test_governance_selfcheck.py" in src
+    from auto_game_unified.tools.pr_tests import GOVERNANCE
+    gate = src.split("- name: Governance gate", 1)[1].split("- name:", 1)[0]
+    for name in GOVERNANCE:
+        assert f"tests/test_{name}.py" in gate
 
 
 def test_ci_has_one_owner_for_full_regression():
     src = _text(".github/workflows/tests.yml")
-    pr = src.split("- name: Run PR regression", 1)[1].split("- name:", 1)[0]
-    assert "github.event_name == 'pull_request'" in pr
-    assert "pr_tests --base 'HEAD^1'" in pr
-    assert "fetch-depth:" in src
+    assert "ready_for_review" in src and "converted_to_draft" in src
+    assert "HEAD^1" in src and "merge-base origin/main HEAD" in src
     assert "schedule:" not in src
-    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in src
-    assert "github.event_name == 'pull_request' && 'pytest'" in src
+    assert "queue: max" in src
+    job = src.split("\n  pytest:\n", 1)[1].split("    steps:", 1)[0]
+    assert "    timeout-minutes: 45" in job.splitlines()
+    assert "draft-checks" in src and "'pytest'" in src
     assert "quick-checks" in src and "release-regression" in src
-
+    assert src.count("python -m pytest -q --durations=10 auto_game_unified/tests") == 1
     full = src.split("- name: Run test suite (full)", 1)[1].split("- name:", 1)[0]
     assert "outputs.reused != 'true'" in full
-    assert "auto_game_unified/tests" in full
+    assert "outputs.mode == 'full'" in full
+    assert "resubmit" in src and "exit 1" in src
+    assert "steps.release_full.outcome == 'success'" in src
+    assert _text("tools/githooks/pre-commit").count("tools/check.py --commit") == 2
 
     vision = _text(".github/workflows/vision-baseline.yml")
     assert "Full offline regression" not in vision

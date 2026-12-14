@@ -45,7 +45,7 @@ flowchart TD
 
 - 只处理精灵之森，不收取圣域其他建筑。优先从上到下领取可领资源，之后尝试照料加速成长，最后查看三行倒计时。领取行或照料证据未知时不按收菜完成处理，等待识别并按异常边界停止。
 
-平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；未解决事项见[待办与缺口](../TODO.md)。
+平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；具体问题见[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。
 
 ## 二、技术开发
 

@@ -2169,10 +2169,10 @@ class RedeemBudgetExhausted(ResourceExhausted):
 #: 预检放行标记，由 modes._preflight_community 调用时读取；不代替运行时判据。
 LIVE_RUN_READY = True
 
-#: 预检未放行时使用的缺口提示；验收证据及未完成项见社区手册和 TODO。
+#: 预检未放行时使用的缺口提示；验收证据及支持边界见社区手册。
 MISSING_LIVE_DATA = (
     "社区签到稳定支持仍待核验实际积分差额、客户端版本及候选工件；"
-    "竖屏半途接力须单独验收，详见 docs/TODO.md"
+    "竖屏半途接力尚缺独立验收证据，详见 docs/maintenance/community_checkin.md"
 )
 
 

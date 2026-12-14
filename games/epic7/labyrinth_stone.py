@@ -33,7 +33,6 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
     locate_with_fallback,
-    scan_repeated_templates,
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recovery import RecoveryGate
@@ -357,7 +356,8 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         teleport_confirm_button=load("teleport_confirm_button"),
         teleport_cancel_button=load("teleport_cancel_button"),
         merchant_label=load("merchant_label"),
-        merchant_body=load("merchant_body"),
+        # 从 160×180 的商人图只取脸部，避开摆动的耳朵、衣服和四肢。
+        merchant_body=load("merchant_body")[:40, 53:107],
         shop_title=load("shop_title"),
         stone_category=load("stone_category"),
         stone_in_name=load("stone_in_name"),
@@ -1044,13 +1044,15 @@ class LabyrinthStoneStateMachine:
         page = state_label(LabyrinthStoneState.MERCHANT_ROOM)
         if self.shop_done:
             return self._open_pause(screen, page)
-        body = self._required(screen, "merchant_body")
+        face = self._required(screen, "merchant_body")
+        # 脸中心在素材第 20 行，点击仍落在身体中心（第 90 行）。
+        point = (face.center[0], face.center[1] + round(70 * face.scale))
         return self._action(
             "open-shop",
-            point=body.center,
+            point=point,
             source_page=page,
             target_pages=(state_label(LabyrinthStoneState.SHOP),),
-            reason=f"点蓝松鼠本体开商店（点它头顶的「流浪商人」标签没用，中心={body.center}）",
+            reason=f"按蓝松鼠脸部定位，点身体开店（脸部中心={face.center}，点击={point}）",
         )
 
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:
@@ -1088,33 +1090,26 @@ class LabyrinthStoneStateMachine:
         相邻的约 108 像素滚动也会出现同样的末屏按钮位置，只有整页位移才能证明页底。
         """
         offsets: list[int] = []
+        distinct = False
+        tolerance = SHOP_BOTTOM_ROW_TOLERANCE
+        partial = SHOP_TOP_BUY_ROWS[0] - SHOP_BOTTOM_BUY_ROWS[0]
         for before_y, before in self._shop_sig_at_top:
-            # Search only further up the same merchant list. Require two rows
-            # agreeing on displacement, so a changing overlay or one icon is insufficient.
-            top, bottom = 166, before_y - 35
-            region = screen[top:bottom, 833:1280]
-            if region.shape[0] < before.shape[0] or region.shape[1] != before.shape[1]:
+            y = before_y - 70
+            target = y - SHOP_BOTTOM_OFFSET
+            if target - tolerance < 166:
                 continue
-            same_position = screen[before_y - 70:before_y - 15, 833:1280]
-            if best_match(same_position, before)[0] >= 0.88:
+            if best_match(screen[y:y + len(before), 833:1280], before)[0] >= 0.88:
                 continue
-            candidate = scan_repeated_templates(
-                region, before, 0.88, min_gap=11, max_matches=1,
-            )
-            if candidate.rejection is not None or not candidate.matches:
+            # 同款商品可能在别行得到更高分，只在预期位移附近核对。
+            region = screen[target - tolerance:target + len(before) + tolerance, 833:1280]
+            score, (_, dy) = best_match(region, before)
+            if score < 0.88:
                 continue
-            match_y = candidate.matches[0].center[1] - before.shape[0] // 2
-            displacement = before_y - 70 - (top + match_y)
-            if (
-                displacement >= 35
-                and abs(displacement - SHOP_BOTTOM_OFFSET) <= SHOP_BOTTOM_ROW_TOLERANCE
-            ):
-                offsets.append(displacement)
-        return any(
-            abs(first - second) <= 5
-            for index, first in enumerate(offsets)
-            for second in offsets[index + 1:]
-        )
+            offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
+            mid = y - partial
+            if best_match(screen[mid - tolerance:mid + len(before) + tolerance, 833:1280], before)[0] < 0.88:
+                distinct = True
+        return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
 
     def _verify_receipt(self, screen: np.ndarray) -> bool:
         """同一行由可买变为售罄即成交；配额减一若读得出必须同时成立。"""

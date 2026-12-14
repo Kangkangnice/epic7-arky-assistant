@@ -462,7 +462,7 @@ class ArenaRunnerTests(unittest.TestCase):
             sleep=lambda seconds: None,
         )
 
-        def refreshed(action: Action) -> bool:
+        def refreshed(action: Action, *, source_list: np.ndarray | None) -> bool:
             machine.completed_cycles = 1
             return True
 
@@ -472,7 +472,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual([(1344, 225)], clicks)
-        runner._wait_until_safe_list.assert_called_once_with(refresh)
+        runner._wait_until_safe_list.assert_called_once_with(refresh, source_list=None)
         self.assertEqual(ArenaState.LIST, machine.state)
 
     def test_safe_list_waiter_requires_both_list_and_available_opponent(self):
@@ -537,6 +537,43 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertTrue(runner._wait_until_safe_list())
         self.assertEqual(1, len(clicks))
         self.assertEqual(1, machine.gold_refresh_count)
+
+    def test_gold_refresh_ignores_previous_list_after_confirmation_closes(self):
+        machine = MagicMock()
+        machine.gold_refresh_count = 0
+        source = np.full((60, 100, 3), 20, dtype=np.uint8)
+        confirmation = np.full_like(source, 10)
+        outside_roster = source.copy()
+        outside_roster[:, :40] = 90
+        new_batch = source.copy()
+        new_batch[18:24, 43:49] = 90
+        machine.free_refresh_confirm.return_value = None
+        machine.paid_refresh_confirm.side_effect = (
+            lambda frame: MagicMock(center=(90, 50), score=1.0)
+            if frame is confirmation else None
+        )
+        machine.is_in_state.side_effect = lambda frame, _: frame is not confirmation
+        machine.has_safe_opponent.return_value = True
+        clicks = []
+
+        def capture():
+            yield from _settled(confirmation)
+            yield from _settled(source, outside_roster, repeat=5)
+            self.assertEqual(0, machine.gold_refresh_count)
+            yield from _settled(new_batch, repeat=5)
+
+        frames = capture()
+        runner = ArenaRunner(
+            machine,
+            Runtime(lambda: next(frames), clicks.append, emit=lambda _: None),
+            sleep=lambda _: None, refresh_mode="gold", max_gold_refreshes=1,
+        )
+        action = Action("refresh-opponents", (80, 40))
+        self.assertTrue(runner._wait_until_safe_list(action, source_list=source))
+        self.assertEqual([(90, 50)], clicks)
+        self.assertEqual(1, machine.gold_refresh_count)
+        machine.has_safe_opponent.assert_called_once()
+        self.assertIs(new_batch, machine.has_safe_opponent.call_args.args[0])
 
     def test_safe_list_waiter_stops_when_gold_limit_is_reached(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
@@ -613,7 +650,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.has_safe_opponent.return_value = False
         # 真实「能打但全被名单否掉」场景：来源判据看不到失败列表，不能靠它继续刷
         machine.action_source_visible.return_value = False
-        screens = itertools.cycle(_settled(confirm_screen, failed_screen))
+        screens = iter(_settled(confirm_screen, failed_screen, confirm_screen, np.full_like(failed_screen, 30)))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -757,7 +794,8 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.has_safe_opponent.return_value = False
         machine.action_source_visible.return_value = False
         # 每批：2 帧确认框 + 2 帧失败列表，共 6 批
-        screens = iter(_settled(confirm_screen, failed_screen) * 6)
+        screens = iter(_settled(*(frame for value in range(20, 80, 10)
+                                  for frame in (confirm_screen, np.full_like(failed_screen, value)))))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,

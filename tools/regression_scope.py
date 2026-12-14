@@ -1,0 +1,475 @@
+"""按改动的行为和使用方选择云端回归。未登记和全局变化分别报告。"""
+
+import ast
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from auto_game_unified.tools import check
+
+
+@dataclass
+class Scope:
+    tests: set[str] = field(default_factory=set)
+    full: list[str] = field(default_factory=list)
+    unknown: list[str] = field(default_factory=list)
+    routes: set[str] = field(default_factory=set)
+
+    def add(self, names):
+        self.tests.update(names.split())
+
+
+# 名称精确匹配 tests/test_<名称>.py。共享大回放只取对应场景。
+ROUTES = {
+    "arena": "epic7_arena arena_runner arena_resume arena_outcome arena_quick_battle_flow "
+             "quick_battle_route_integration arena_purchase_popup arena_purchase_capture_timeout "
+             "arena_evidence arena_evidence_guards arena_points arena_hero_lists",
+    "expedition": "epic7_expedition expedition_runner expedition_resume expedition_evidence",
+    "tower": "epic7_tower tower_resume tower_evidence",
+    "repeat": "epic7_repeat repeat_runner",
+    "story": "epic7_story main_story story_runner story_evidence story_team_configure story_resume story_cutscene",
+    "story_star": "story_star",
+    "side_story": "epic7_side_story epic7_side_story_boss epic7_side_story_boss_ladder "
+                  "epic7_side_story_chain epic7_side_story_countdown epic7_side_story_outpost "
+                  "epic7_side_story_resume epic7_side_story_submap",
+    "activity_story": "epic7_activity_story",
+    "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
+    "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
+    "world_boss": "world_boss_evidence world_boss_resume world_boss_runner",
+    "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume",
+    "sanctuary": "sanctuary",
+    "labyrinth_stone": "labyrinth_stone",
+    "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
+    "pet_adoption": "pet_adoption",
+    "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
+    "achievement": "achievement",
+    "community": "community community_pages community_numbers community_redeem_receipt",
+    "survivor": "survivor_runner survivor_choice survivor_evidence",
+    "craft_equipment": "epic7_craft_equipment",
+    "moonlight_theater": "moonlight_theater",
+}
+TRANSACTION = "arena expedition tower"
+STAMINA = "story story_star repeat world_boss side_story tower"
+ROWS = "knights_donation pet_adoption sanctuary"
+TEXT = ("achievement arena shop_refresh expedition hero_synthesis knights_donation labyrinth_stone "
+        "moonlight_theater pet_adoption repeat side_story story craft_equipment world_boss sanctuary")
+LOBBY = "shop_refresh sanctuary penguin_purchase community"
+TABS = "expedition tower labyrinth_stone"
+CONTROLS = {
+    "lobby_sanctuary": "sanctuary penguin_purchase", "lobby_activity": "community",
+    "lobby_shop_entry": "shop_refresh", "battle_general_active": TABS,
+    "expedition_season_active": TABS, "expedition_season_tab": TABS, "expedition_battle_title": TABS,
+}
+CONTROLS.update({
+    key: routes for routes, keys in (
+        ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title season_tower_title"),
+        ("story side_story activity_story story_star", "next_stage lobby_story"),
+        (STAMINA, "stamina_material"),
+        ("labyrinth_stone", "battle_turn_bar lobby_episode_menu"),
+        ("moonlight_theater", "battle_clear entry_card reward_popup_close watch_button"),
+        ("world_boss craft_equipment", "result_title"),
+        ("world_boss", "team_select_title worldboss_title"),
+        ("arena story tower", "auto_off"),
+        ("arena story side_story activity_story repeat tower expedition world_boss", "battle_start confirm"),
+    ) for key in keys.split()
+})
+GATE = "check_gate cloud_scope full_regression governance_selfcheck"
+PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
+MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
+SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
+FILES = {
+    "tools/gen_status.py": "status_doc docs_index",
+    "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
+    "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
+    "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
+    "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
+    "tools/githooks/commit-msg": "doc_review governance_selfcheck",
+    "tools/doc_review.py": "doc_review governance_selfcheck",
+    "tools/regression_scope.py": GATE,
+    ".github/workflows/package-smoke.yml": PACK,
+    ".github/workflows/vision-baseline.yml": "vision_baseline vision_policy vision_category_probe",
+    ".github/workflows/research-performance.yml": "research_full_tests",
+    "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
+    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
+    "core/recognition_trace.py": "recognition_trace desktop_report runtime_logging",
+    "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
+    "games/epic7/account_profile.py": "account vision_ocr desktop_session",
+    "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",
+    "games/epic7/vision_calibration.py": "vision_calibration vision_policy vision_tracking",
+    "games/epic7/finish_home.py": "finish_at_home home_return_failure",
+    "games/epic7/route_options.py": "route_options task_center_copy desktop_preflight",
+    "games/epic7/route_action.py": "route_actions transition_contracts route_contract_wiring",
+    "games/epic7/navigation_plan.py": "navigation_plans modes navigation",
+    "games/epic7/resume_probe.py": "resume_probe resume_contracts",
+    "games/epic7/route_contract.py": "route_contract route_contract_wiring route_compliance",
+    "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
+    "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture",
+    "core/window.py": "window_capture emulator_adb manual_stop_propagation",
+    "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
+    "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
+    "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight",
+    "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
+    "desktop_qt/app.py": "desktop_qt_arky desktop_catalog desktop_session desktop_worker ui_copy_style desktop_shutdown",
+    "desktop_qt/route_options_dialog.py": "route_options ui_copy_style arena_hero_lists hero_catalog",
+    "games/epic7/hero_catalog.py": "hero_catalog hero_roster_check arena_hero_lists add_hero",
+    "games/epic7/hero_match.py": "hero_catalog hero_roster_check arena_hero_lists add_hero",
+}
+
+# 只有这些公共行为的实现变化才可申请全量。先排除纯注释、排版以及日志展示。
+GLOBAL = {
+    "core/matcher.py": ("F1", "best_match _compute_best_match _match_key _prepare_search _resize_template "
+                        "_prepare _template_search find_best_template find_template load_template "
+                        "_imdecode_bytes best_match_with_fallback _legacy_best_match_with_fallback "
+                        "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend", MATCH),
+    "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
+    "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
+    "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
+    "core/runtime.py": ("F2", "_stop_if_requested check_stop click swipe wheel back capture capture_unguarded "
+                        "set_capture_guard ensure_input_channel", "runtime " + SAFETY),
+    "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups " + SAFETY),
+    "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
+    "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
+    "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
+    "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
+    "main.py": ("F3", "_run_daily_scoped", "daily_tasks main_story manual_stop_propagation"),
+}
+# 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
+EXECUTION = {
+    "tools/pr_tests.py", "tools/full_regression.py", "tests/conftest.py",
+    ".github/workflows/tests.yml", ".python-version",
+}
+
+
+def _control_changes(source, symbol):
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            value = node.value
+            if (getattr(target, "id", "") == symbol and isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name) and value.func.id == "frozenset"
+                    and len(value.args) == 1 and isinstance(value.args[0], ast.Set)
+                    and all(isinstance(k, ast.Constant) for k in value.args[0].elts)):
+                return {k.value for k in value.args[0].elts}
+    return set()
+
+
+def _without_display_text(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Module)) and ast.get_docstring(node) is not None:
+            node.body.pop(0)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "log" and node.args):
+            message = node.args[0]
+            if isinstance(message, ast.JoinedStr):
+                message.values = [v for v in message.values if isinstance(v, ast.FormattedValue)]
+            elif isinstance(message, ast.Constant) and isinstance(message.value, str):
+                message.value = ""
+    return tree
+
+
+def _business_ast(source):
+    """记录独立函数与常量，忽略空白和注释，保留参数、装饰器和类级语句。"""
+    units = {}
+    for node in _without_display_text(ast.parse(source)).body:
+        if isinstance(node, ast.ClassDef):
+            methods = [m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for method in methods:
+                units[f"{node.name}.{method.name}"] = ast.dump(method)
+            node.body = [m for m in node.body if m not in methods]
+        name = getattr(node, "name", None)
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            name = getattr(node.targets[0], "id", None)
+        if isinstance(node, ast.AnnAssign):
+            name = getattr(node.target, "id", None)
+        key = name or "<module>"
+        units[key] = units.get(key, "") + ast.dump(node)
+    return units
+
+
+def changed_symbols(old, new):
+    before, after = _business_ast(old), _business_ast(new)
+    return {key.split(".")[-1] for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+
+
+def _routes(result, names):
+    for route in names.split():
+        result.routes.add(route)
+        result.add(ROUTES[route])
+    result.add("modes safety_fail_closed transition_contracts")
+
+
+def _module(result, path, symbols):
+    name = PurePosixPath(path).stem
+    if path in GLOBAL:
+        code, triggers, targets = GLOBAL[path]
+        hits = symbols.intersection(triggers.split())
+        if hits:
+            result.full.append(f"{code} {path} · {', '.join(sorted(hits))}")
+            result.add(targets)
+            symbols = symbols - hits
+            if not symbols:
+                return
+    if path == "core/matcher.py":
+        result.add(MATCH)
+        for symbol in symbols:
+            if symbol == "scan_competing_templates":
+                _routes(result, "shop_refresh")
+                result.add("navigation")
+            elif symbol in {"scan_repeated_templates", "scan_repeated_with_fallback"}:
+                _routes(result, ROWS + " labyrinth_stone")
+                result.add("repeated_row_identity")
+            elif symbol in {"observe_match_entries", "_note_match_entry", "_notify_match_observer",
+                            "observe_match_results", "experimental_match_policy", "MatchEntryCoverage"}:
+                result.add("recognition_trace vision_policy vision_shadow_replay")
+            elif symbol in {"_strict_scan_response", "_strict_image_pair_valid", "scan_unique_template",
+                            "_scan_unique_uncached", "measure_template_score", "find_all_templates",
+                            "white_mask", "WHITE_PIXEL_THRESHOLD", "SMOOTH_FALLBACK_ANCHORS",
+                            "SCALE_FALLBACK_ANCHORS", "SMOOTH_SIGMA", "TEXT_FALLBACK_SCALES",
+                            "TEXT_FALLBACK_NEAR_MISS"}:
+                result.add("navigation global_popups vision_backend_parity visual_evidence vision_text_mapping")
+                _routes(result, TEXT + " tower story_star")
+            else:
+                result.unknown.append(f"{path} · {symbol}")
+    elif path == "core/visual_geometry.py":
+        result.add("visual_geometry")
+        for symbol in symbols:
+            if symbol == "clipped_round_badge_present":
+                _routes(result, "hero_synthesis")
+            elif symbol == "gray_fraction_above":
+                _routes(result, "sanctuary")
+            elif symbol in {"_complete_rgb_region", "relative_value_ratio", "hsv_fraction"}:
+                if symbol != "hsv_fraction":
+                    _routes(result, "knights_donation")
+                if symbol != "relative_value_ratio":
+                    _routes(result, "achievement")
+                    result.add("home_return_failure finish_at_home")
+            else:
+                result.unknown.append(f"{path} · {symbol}")
+    elif path == "core/vision_ocr.py":
+        result.add("vision_ocr")
+        if "verify_ocr_installation" in symbols:
+            result.add(PACK)
+        if symbols - {"verify_ocr_installation"}:
+            result.add("account vision_text_mapping pc_text_transitions repeated_row_identity global_popups navigation")
+            _routes(result, TEXT)
+    elif path == "games/epic7/shared_text.py":
+        result.add("vision_ocr vision_text_mapping pc_text_transitions")
+        if symbols & {"scan_repeated_by_literal", "read_row_label", "_label_accepts"}:
+            result.add("repeated_row_identity")
+            _routes(result, ROWS)
+        if "find_foreground_white_text" in symbols:
+            _routes(result, "craft_equipment expedition world_boss")
+        if symbols - {"scan_repeated_by_literal", "read_row_label", "_label_accepts", "find_foreground_white_text"}:
+            result.add("navigation global_popups repeated_row_identity")
+            _routes(result, TEXT)
+    elif path == "games/epic7/transactional_runner_base.py":
+        _routes(result, TRANSACTION)
+        result.add(SAFETY + " conclusion_gate battle_safety_invariants")
+    elif path == "games/epic7/runner_base.py":
+        result.add(SAFETY + " conclusion_gate battle_safety_invariants finish_at_home")
+        _routes(result, " ".join(sorted(ROUTES.keys() - set(TRANSACTION.split()) - {"shop_refresh", "survivor"})))
+    elif path == "games/epic7/stamina.py":
+        _routes(result, STAMINA)
+        result.add("ticket_exhaustion route_options")
+    elif path == "games/epic7/navigation.py":
+        result.add("navigation navigation_plans")
+        if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
+            _routes(result, LOBBY)
+        if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:
+            _routes(result, TABS)
+        if "_recover_arena_wrong_tab" in symbols:
+            _routes(result, "arena")
+        if symbols & {"_locate", "_click_offset", "build_navigation_templates", "NavigationTemplates", "_REGIONS"}:
+            result.add("vision_backend_parity resume_contracts shared_pc_daily_combo")
+    elif path == "core/vision_session.py":
+        result.add("vision_session vision_tracking vision_calibration vision_class_transfer recognition_trace")
+        if "read_profile_group" in symbols:
+            _routes(result, "pet_adoption")
+        if symbols - {"read_profile_group", "snapshot"}:
+            result.add("visual_evidence vision_backend_parity")
+    elif path == "desktop/catalog.py":
+        result.add("desktop_catalog status_doc")
+        if "PRODUCT_VERSION" in symbols:
+            result.add("update_check desktop_report desktop_diagnostics desktop_qt_arky " + PACK)
+        if symbols - {"PRODUCT_VERSION"}:
+            result.add("modes route_options desktop_preflight task_center_copy")
+    elif path in {"games/epic7/pre_battle.py", "games/epic7/evidence/pre_battle.py",
+                  "games/epic7/battle_controls.py", "core/battle_supervisor.py"}:
+        result.add("epic7_pre_battle epic7_battle_controls quick_battle_route_integration "
+                   "battle_supervisor battle_safety_invariants manual_stop_propagation")
+        _routes(result, "arena expedition story side_story activity_story story_star repeat tower world_boss")
+    elif path.startswith("games/epic7/") and name in ROUTES:
+        _routes(result, name)
+        if name == "story":
+            _routes(result, "side_story activity_story")
+    elif path in {"games/epic7/knights_support_digits.py", "games/epic7/hero_vision.py",
+                  "games/epic7/hero_transition.py", "games/epic7/arena_points.py",
+                  "games/epic7/community_pages.py", "games/epic7/community_numbers.py",
+                  "games/epic7/activity_column.py"}:
+        _routes(result, {"hero": "hero_synthesis", "knights": "knights_donation",
+                         "arena": "arena"}.get(name.split("_")[0], "community"))
+    elif path.startswith("games/epic7/evidence/legacy_"):
+        result.add("visual_control_catalog navigation template_paths")
+    elif path == "games/epic7/evidence/shop_purchase.py":
+        _routes(result, "shop_refresh labyrinth_stone")
+    elif path == "games/epic7/modes.py":
+        result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
+    elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
+        result.add("global_popups navigation shared_pc_safety_gates")
+    elif path == "games/epic7/home_return.py":
+        result.add("home_return_failure finish_at_home navigation")
+    elif path == "core/visual_evidence.py":
+        result.add(" ".join(check.VISUAL_EVIDENCE_TESTS))
+    elif path == "core/supervisor.py":
+        result.add("supervisor conclusion_gate")
+    elif path.startswith("packaging/"):
+        result.add(PACK)
+    elif path in check.TEST_KEYWORD_OVERRIDES:
+        result.tests.update(t[5:-3] for t in check.route_tests(set(check.test_keywords(path)), _suite()))
+    elif path.startswith(("core/", "desktop/", "tools/")) and f"test_{name}.py" in _suite():
+        result.add(name)
+    else:
+        result.unknown.append(path)
+
+
+def _suite():
+    return sorted(p.name for p in (check.PACKAGE_DIR / "tests").glob("test_*.py"))
+
+
+def _asset(result, path):
+    parts = PurePosixPath(path).parts
+    folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
+    stem = PurePosixPath(path).stem
+    result.add("project_layout template_paths")
+    if folder == "navigation":
+        result.add("navigation navigation_plans")
+        if stem in CONTROLS:
+            _routes(result, CONTROLS[stem])
+        elif "season" in stem or "battle_menu" in stem:
+            _routes(result, TABS)
+        elif "lobby" in stem:
+            _routes(result, LOBBY)
+        elif not path.startswith("tests/"):
+            result.unknown.append(path)
+    elif folder == "side_story_boss":
+        _routes(result, "side_story")
+    elif folder == "global":
+        result.add("global_popups navigation shared_pc_safety_gates")
+    elif stem in CONTROLS and len(parts) == 4 and path.startswith("games/epic7/templates/"):
+        _routes(result, CONTROLS[stem])
+        result.add("navigation")
+    elif folder in {"hero", "hero_pc"}:
+        _routes(result, "hero_synthesis")
+    elif folder in ROUTES or folder.removesuffix("_pc") in ROUTES:
+        route = folder.removesuffix("_pc")
+        _routes(result, route)
+        if (route in check.NAVIGATION_TEMPLATE_FOLDERS and not path.startswith("tests/")
+                and (route, stem) != ("repeat", "replay")):
+            result.add("navigation")
+        if route == "story":
+            _routes(result, STAMINA + " activity_story")
+            result.add("epic7_battle_controls battle_safety_invariants navigation")
+    elif folder.startswith("arena_"):
+        _routes(result, "arena")
+    else:
+        result.unknown.append(path)
+
+
+def select(files, contents=None):
+    result = Scope()
+    suite = _suite()
+    for path in files:
+        p = PurePosixPath(path)
+        if check.is_project_doc(path) or check.bounded_behavior_tests(path) or (
+            p.parent.as_posix() + "/" == check.HERO_ROSTER_PREFIX and (p.suffix == ".png" or p.name == "meta.json")
+        ):
+            picked, _, warnings = check.plan_tests([path], suite)
+            result.tests.update(t[5:-3] for t in picked)
+            result.unknown.extend(warnings)
+        elif path.startswith(("docs/images/", "docs/flowcharts/")) and p.suffix in {".png", ".svg", ".mjs"}:
+            result.add("docs_index governance_selfcheck")
+        elif p.parent == PurePosixPath("tests") and p.match("test_*.py"):
+            if p.name in suite and (not contents or contents(path)[1].strip()):
+                result.tests.add(p.stem[5:])
+            else:
+                result.unknown.append(path)
+        elif path.startswith(("tests/fixtures/", "games/epic7/templates/")) and p.suffix == ".png":
+            _asset(result, path)
+        elif path in EXECUTION or path in {"requirements-dev.txt", "requirements.txt", "pyproject.toml"}:
+            result.add(GATE)
+            if execution_changed(path, contents):
+                result.full.append(f"F4 {path} · 执行环境、测试收集或通过记录")
+        elif path in FILES:
+            result.add(FILES[path])
+        elif p.suffix == ".py" and contents:
+            old, new = contents(path)
+            symbols = changed_symbols(old, new)
+            if not symbols:
+                result.add("unicode_path_guard")
+                if ast.dump(ast.parse(old)) != ast.dump(ast.parse(new)):
+                    result.add("runtime_logging logging_service recognition_trace")
+            if path == "core/matcher.py":
+                for symbol in symbols & {"SCALE_FALLBACK_ANCHORS", "SMOOTH_FALLBACK_ANCHORS"}:
+                    anchors = _control_changes(old, symbol) ^ _control_changes(new, symbol)
+                    if anchors:
+                        symbols.remove(symbol)
+                        result.add(MATCH + " navigation")
+                        for anchor in sorted(anchors):
+                            if anchor in CONTROLS:
+                                _routes(result, CONTROLS[anchor])
+                            else:
+                                result.unknown.append(f"{path} · {anchor}")
+            if symbols:
+                _module(result, path, symbols)
+        elif path.startswith("packaging/"):
+            result.add(PACK)
+        else:
+            result.unknown.append(path)
+
+    prefixes = {
+        "shop_refresh": ("shop_", "shared_pc_shop_"),
+        "hero_synthesis": ("hero_", "pc_hero_", "shared_clipped_", "filter_overlay_",
+                           "clipped_badge_", "missing_or_invalid_hero_", "missing_rating_"),
+        "labyrinth_stone": ("labyrinth_",),
+        "side_story": ("countdown_",),
+    }
+    for name in ("shared_pc_business_replay", "shared_pc_remaining_routes",
+                 "shared_pc_safety_gates", "shared_pc_scenarios"):
+        if not result.routes or name in result.tests:
+            continue
+        tree = ast.parse((check.PACKAGE_DIR / "tests" / f"test_{name}.py").read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
+                continue
+            if any(node.name.startswith("test_" + label) for route in result.routes
+                   for label in (route + "_", *prefixes.get(route, ()))):
+                result.tests.add(f"{name}::{node.name}")
+    for test in sorted(result.tests):
+        if "test_" + test.split("::")[0] + ".py" not in suite:
+            result.unknown.append(f"缺少必测文件 {test}")
+            result.tests.remove(test)
+    return result
+
+
+def execution_changed(path, contents):
+    if not contents:
+        return True
+    old, new = contents(path)
+    if path.endswith(".py"):
+        return bool(changed_symbols(old, new))
+    if path == "pyproject.toml":
+        import tomllib
+        return tomllib.loads(old).get("tool", {}).get("pytest") != tomllib.loads(new).get("tool", {}).get("pytest")
+    if path.startswith("requirements"):
+        def relevant(text):
+            return sorted(line.strip() for line in text.splitlines()
+                          if line.strip() and not line.strip().startswith(("#", "ruff==", "mypy==")))
+        return relevant(old) != relevant(new)
+    def instructions(text):
+        return [line for line in text.splitlines() if line.strip() and not (
+            line.strip().startswith("#") or (
+                line.strip().startswith("- name:") and "regression passed (" not in line
+            )
+        )]
+    return instructions(old) != instructions(new)

@@ -1,16 +1,9 @@
 #!/bin/sh
-# 项目提交前门槛：调用 tools/check.py。默认按改动范围跑定向测试；
-# 全量是显式选项（python tools/check.py --full）。
-#
-# 安装（每个 clone 各执行一次，或由 tools/check.py --install-hook 代劳）：
-#     git config core.hooksPath tools/githooks
-#
-# 跳过检查（确有急事时）：git commit --no-verify
-#   ⚠️ 本地能跳，服务端跳不过：CI 会再跑一遍同样的门禁，失败就合不进 main。
-# 手工排查：python tools/check.py --files a.py b.py
+# 提交运行编译和静态检查，业务定向验证由推送后的云端负责。
+# 安装：git config core.hooksPath tools/githooks
 
 if [ -n "${AUTO_GAME_PYTHON:-}" ]; then
-    "$AUTO_GAME_PYTHON" tools/check.py
+    "$AUTO_GAME_PYTHON" tools/check.py --commit
     exit $?
 elif command -v python >/dev/null 2>&1; then
     PY=python
@@ -22,7 +15,7 @@ else
     exit 1
 fi
 
-# check.py 核对固定 Python 版本；需要测试但缺 pytest 时拒绝提交。
+# check.py 核对固定 Python 版本。
 # shellcheck disable=SC2086
-$PY tools/check.py
+$PY tools/check.py --commit
 exit $?

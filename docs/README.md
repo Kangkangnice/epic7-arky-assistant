@@ -22,7 +22,7 @@
 
 1. **项目治理**。看谁定范围和优先级、谁审核和放行、每类资料应该写到哪里。[项目治理](../GOVERNANCE.md)
 2. **路线开发与验收**。看业务起点、资源授权、动作前后证据、完成条件、离线与实机分工，以及发布门槛。[路线开发与验收](howto/route_change.md)
-3. **待办与缺口**。对照现状速查分辨当前阻断、证据缺口和可继续的工作。[待办与缺口](TODO.md)
+3. **问题与任务**。对照现状速查分辨当前阻断、证据缺口和可继续的工作。[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)
 
 ## 第三部分 项目如何开发
 
@@ -49,7 +49,7 @@
 
 ### 二、每条路线怎么维护
 
-每条路线只维护一份手册：第一部分「游戏逻辑」面向玩家与业务评审；第二部分「技术开发」面向开发者与 Agent。流程图、业务规则和技术约束在同一份手册原地更新；待验事项见 TODO，历史过程由 Git / PR 记录。
+每条路线只维护一份手册：第一部分「游戏逻辑」面向玩家与业务评审；第二部分「技术开发」面向开发者与 Agent。流程图、业务规则和技术约束在同一份手册原地更新；具体问题统一通过 GitHub Issues 跟踪，历史过程由 Git / PR 记录。
 
 | 路线 | 专项手册 |
 |---|---|
@@ -63,6 +63,7 @@
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) |
 | 活动（已结束） | [活动小游戏路线规则](maintenance/survivor.md) |
 | 活动剧情 | [活动剧情路线规则](maintenance/activity_story.md) |
+| 铁匠之路 | [铁匠之路路线规则](maintenance/blacksmith.md) |
 | 世界首领战 | [世界首领战路线规则](maintenance/world_boss.md) |
 | 月光剧场 | [月光剧场](maintenance/moonlight_theater.md) |
 | 骑士团捐赠 | [骑士团捐赠](maintenance/knights_donation.md) |
@@ -90,7 +91,7 @@
 
 | 顺序 | 主题 | 阅读顺序 |
 | --- | --- | --- |
-| 1 | 共享视觉与行为回归 | [0009 共享视觉证据](decisions/0009-universal-vision-contract.md) → [0002 视觉判据必须能证伪](decisions/0002-criteria-must-be-falsifiable.md) → [0016 测试与回归规范](decisions/0016-test-regression-policy.md) → [0015 战斗入口接棒与开自动战斗归属](decisions/0015-battle-entry-and-auto-battle-ownership.md) → [0017 单条证据不足只停本条](decisions/0017-single-route-evidence-stops-only-itself.md) |
+| 1 | 共享视觉与行为回归 | [0009 共享视觉证据](decisions/0009-universal-vision-contract.md) → [0002 视觉判据必须能证伪](decisions/0002-criteria-must-be-falsifiable.md) → [0020 测试与回归规范](decisions/0020-cloud-regression.md) → [0015 战斗入口接棒与开自动战斗归属](decisions/0015-battle-entry-and-auto-battle-ownership.md) → [0017 单条证据不足只停本条](decisions/0017-single-route-evidence-stops-only-itself.md) |
 | 2 | 背景、菜单与图标变体 | [0012 背景变体补同锚点候选](decisions/0012-background-proof-candidate-not-mode-switch.md) → [0014 图标与文字锚点](decisions/0014-icon-vs-text-anchors.md) → [0019 大厅左栏图标与文字](decisions/0019-left-menu-icon-label.md) |
 | 3 | PC 输入与路线专项决策 | [0006 PC 滑动使用前台](decisions/0006-pc-slide-must-foreground.md) → [0003 竞技场结算画面保存规则](decisions/0003-arena-outcome-frames-not-saved.md) → [0007 逐分类确认成就领取](decisions/0007-achievement-done-per-class.md) |
 

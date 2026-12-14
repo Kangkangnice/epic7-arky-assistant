@@ -334,7 +334,7 @@ path = account_file(
   ⚠️ 最容易搞错的一条：「按需」与「每日」的差别是**跑不跑**，不是**内容在不在** ——
   主线 / 支线故事 / 月光剧场都是长期存在的内容，仍归按需。
 - **文档同步按闭环清单走**：开工前 `--scenario new-route` 读现状，改完代码对照它的
-  「改完代码后要更新」逐项核（手册、README 索引、STATUS 重生成、TODO 的 PC 迁移矩阵等）。
+  「改完代码后要更新」逐项核（手册、README 索引、STATUS 重生成、具体问题的 Issue 与现有验收证据等）。
   有变化才改，没变化就不造文档动作；别把候选模板写成已支持。
 - **视觉判据走共享入口，路线自己不判后端**：判据声明放 `evidence/<route>.py`，读取走
   `core/vision_session.py` 的 `read_profile_atom` / `read_profile_group`（严格单候选 +

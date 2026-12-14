@@ -25,6 +25,7 @@ from auto_game_unified.games.epic7.evidence.achievement import (
     build_achievement_evidence,
 )
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
+from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
     build_craft_equipment_evidence,
@@ -73,6 +74,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 BUILDERS = {
     "achievement": (build_achievement_evidence, ("achievement",)),
     "arena": (build_arena_evidence, ("",)),
+    "blacksmith": (build_blacksmith_evidence, ("blacksmith",)),
     "craft_equipment": (build_craft_equipment_evidence, ("craft_equipment",)),
     "expedition": (build_expedition_evidence, ("expedition",)),
     "hero_synthesis": (build_hero_evidence, ("", "hero")),

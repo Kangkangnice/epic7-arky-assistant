@@ -460,7 +460,7 @@ class BlacksmithStateMachine:
                 "close_smith_upgrade",
                 _CLOSE_POINT,
                 source_page=label,
-                target_pages=(_PAGE_HOME,),
+                target_pages=(_PAGE_HOME, _PAGE_SKILL),
                 reason="铁匠铺升级弹窗只需关闭",
             )
 

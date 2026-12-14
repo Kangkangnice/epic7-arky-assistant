@@ -503,6 +503,14 @@ def test_reconnect_does_not_extend_hours():
     assert not clicks and runner.natural_end
 
 
+def test_level_popup_returns_to_skill_panel_and_continues_upgrading():
+    rt = _run("skills_ready", {"open_skill_panel": SKILL, "upgrade_skill": UPGRADE,
+                               "close_smith_upgrade": "moved"}, max_captures=8)
+    assert [name for _, name in rt.clicks] == [
+        "open_skill_panel", "upgrade_skill", "close_smith_upgrade", "upgrade_skill",
+    ]
+
+
 def test_sale_followed_by_level_popup_and_resumed_forging():
     rt = _run("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE,
                              "close_smith_upgrade": "skills_ready", "open_skill_panel": SKILL},

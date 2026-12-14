@@ -1242,7 +1242,7 @@ MODE_SPECS = {
             terminal=BlacksmithState.HOME.value,
             finish_at_home=False,
             finish_note="needs_navigation=False，起点由人工停在活动主页；跑完不做回大厅动作，留在活动内",
-            overlays=frozenset(),
+            overlays=frozenset({"smith_upgrade", "network"}),
             empty_states=(),
             action_evidence="transition_contract",
         ),

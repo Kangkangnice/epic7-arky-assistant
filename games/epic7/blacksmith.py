@@ -62,7 +62,6 @@ _PAGE_SKILL = "技能升级面板"
 _PAGE_CHALLENGE_PANEL = "升级挑战面板"
 _PAGE_BATTLE = "挑战进行中"
 _PAGE_WIN = "升级挑战成功"
-_PAGE_UPGRADE = "铁匠铺升级弹窗"
 
 
 class BlacksmithState(Enum):
@@ -73,7 +72,6 @@ class BlacksmithState(Enum):
     BATTLE = "battle"
     CHALLENGE_FAILED = "challenge_failed"
     CHALLENGE_WIN = "challenge_win"
-    SMITH_UPGRADE = "smith_upgrade"
 
 
 # 证据清单里的页面键 → 本路线的状态与可读页面名。
@@ -85,7 +83,6 @@ _PAGE_TABLE = {
     "blacksmith.battle": (BlacksmithState.BATTLE, _PAGE_BATTLE),
     "blacksmith.challenge_failed": (BlacksmithState.CHALLENGE_FAILED, "升级挑战失败"),
     "blacksmith.challenge_win": (BlacksmithState.CHALLENGE_WIN, _PAGE_WIN),
-    "blacksmith.smith_upgrade": (BlacksmithState.SMITH_UPGRADE, _PAGE_UPGRADE),
 }
 
 # ── 状态判据（区域取色，全部为 1982×1132 画布坐标）────────────────────────────
@@ -114,7 +111,6 @@ _FEVER_POINT = (1548, 1020)      # 狂热圆钮中心，避开上沿火焰动画
 _PANEL_CHALLENGE_POINT = (960, 1000)  # 升级挑战面板底部「挑战」
 _CONFIRM_POINT = (960, 827)      # 成功弹窗「确认」
 _SKILL_BACK_POINT = (56, 100)  # 升级面板左上角返回箭头
-_CLOSE_POINT = (990, 1080)       # 「轻触后关闭」
 
 # ── 颜色判定 ──────────────────────────────────────────────────────────────────
 
@@ -254,7 +250,6 @@ class BlacksmithTemplates:
     skill_panel_title: np.ndarray
     challenge_panel_reward: np.ndarray
     challenge_win_title: np.ndarray
-    smith_upgrade_title: np.ndarray
     storage_sell_all: np.ndarray
     battle_retry_button: np.ndarray
 
@@ -267,7 +262,6 @@ def build_blacksmith_templates(template_dir: Path) -> BlacksmithTemplates:
         skill_panel_title=load_template(str(template_dir / "skill_panel_title.png")),
         challenge_panel_reward=load_template(str(template_dir / "challenge_panel_reward.png")),
         challenge_win_title=load_template(str(template_dir / "challenge_win_title.png")),
-        smith_upgrade_title=load_template(str(template_dir / "smith_upgrade_title.png")),
         storage_sell_all=load_template(str(template_dir / "storage_sell_all.png")),
         battle_retry_button=load_template(str(template_dir / "battle_retry_button.png")),
     )
@@ -371,8 +365,6 @@ class BlacksmithStateMachine:
             # 到点只报告在途动作的最后画面，不补点，也不把点击计作成功。
             raise BlacksmithTimeUp(f"运行时长已到，最后动作={self.pending}，当前画面={label}")
         if self.pending == "sell_all" and state is not BlacksmithState.STORAGE:
-            if state is BlacksmithState.SMITH_UPGRADE:
-                return self._action_for(state, label, screen)
             if state is not BlacksmithState.HOME or _storage_full(screen):
                 return None
             count = _storage_count(screen)
@@ -409,7 +401,7 @@ class BlacksmithStateMachine:
                 "sell_all",
                 self._center(screen, "storage_sell_all"),
                 source_page=label,
-                target_pages=(_PAGE_HOME, _PAGE_UPGRADE),
+                target_pages=(_PAGE_HOME,),
                 reason=f"活动保管箱 {count}，底部一键出售已确认",
             )
 
@@ -451,17 +443,8 @@ class BlacksmithStateMachine:
                 "confirm_challenge_win",
                 _CONFIRM_POINT,
                 source_page=label,
-                target_pages=(_PAGE_UPGRADE, _PAGE_HOME),
+                target_pages=(_PAGE_HOME,),
                 reason="「升级挑战成功」弹窗，点确认领奖",
-            )
-
-        if state is BlacksmithState.SMITH_UPGRADE:
-            return self._action(
-                "close_smith_upgrade",
-                _CLOSE_POINT,
-                source_page=label,
-                target_pages=(_PAGE_HOME, _PAGE_SKILL),
-                reason="铁匠铺升级弹窗只需关闭",
             )
 
         # 挑战进行中：自动打，不点任何按钮，等它自己出结果。
@@ -582,7 +565,7 @@ class BlacksmithRunner(ModeRunnerBase):
     _ACTION_RETRY_SECONDS = DEFAULT_ACTION_RETRY_SECONDS
     _ORDINARY_TRANSITION_ACTIONS = frozenset({
         "open_skill_panel", "close_skill_panel", "open_storage", "open_challenge",
-        "close_smith_upgrade", "confirm_challenge_win",
+        "confirm_challenge_win",
     })
     _TIMEOUT_SECONDS = {
         BlacksmithState.HOME: 180,
@@ -592,7 +575,6 @@ class BlacksmithRunner(ModeRunnerBase):
         BlacksmithState.BATTLE: 300,
         BlacksmithState.CHALLENGE_WIN: 45,
         BlacksmithState.CHALLENGE_FAILED: 45,
-        BlacksmithState.SMITH_UPGRADE: 45,
     }
 
     def __init__(

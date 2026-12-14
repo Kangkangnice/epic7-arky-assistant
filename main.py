@@ -67,6 +67,7 @@ from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
     SharedNoticeCloseUnconfirmed,
     load_account_level_up_templates,
+    load_smith_upgrade_templates,
     load_account_rank_up_templates,
     load_arena_rank_reward_templates,
     load_battle_record_templates,
@@ -572,6 +573,7 @@ def run_mode(
         guard = (
             Epic7GlobalPopupGuard(
                 load_network_reconnect_templates(template_root / "global"),
+                smith_upgrade_templates=load_smith_upgrade_templates(template_root / "global"),
                 intimacy_templates=load_intimacy_level_up_templates(
                     template_root / "global"
                 ),
@@ -944,6 +946,7 @@ def _build_daily_probe(
         navigation_root = template_root / "navigation"
         runtime.set_capture_guard(Epic7GlobalPopupGuard(
             load_network_reconnect_templates(global_root),
+            smith_upgrade_templates=load_smith_upgrade_templates(global_root),
             date_change_templates=load_date_change_templates(global_root),
             login_reward_templates=load_login_reward_templates(global_root),
             knights_signin_templates=load_knights_signin_templates(navigation_root),

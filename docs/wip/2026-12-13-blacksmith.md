@@ -41,7 +41,7 @@ next_step: 先取双端只读画面核对当前页面与落点，取得实机授
 |16|挑战成功与确认后|成功弹窗 → 铁匠铺升级弹窗 → 回主页|emu_16_challenge_win_01.png → emu_16_after_confirm_01.png → emu_16_after_confirm_02.png|待采|
 |17|狂热 100%|火焰亮起、100% FEVER|emu_17_fever_full_01.png；emu_03_after_sell_01.png|待采|
 |18|开启狂热后|百分比归 0%，渐变约数秒|emu_18_fever_consumed_01.png|待采|
-|19|铁匠铺升级弹窗|标题与关闭位置，同帧即可|emu_08_levelup_01.png；emu_03_after_sell_02.png；emu_16_after_confirm_01.png（31 级）|待采|
+|19|铁匠铺升级弹窗|全局守卫同时确认专属标题与「轻触后关闭」，不推进业务|emu_08_levelup_01.png；emu_03_after_sell_02.png；emu_16_after_confirm_01.png（31 级）|pc_smith_upgrade_20261214.png|
 
 ### 2026-12-13 模拟器原帧（1982×1132，本地 tests/fixtures/epic7_blacksmith/）
 

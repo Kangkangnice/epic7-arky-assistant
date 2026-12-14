@@ -69,7 +69,6 @@ PAGE_CASES = (
     ("emu_13_challenge_confirm_01.png", BlacksmithState.CHALLENGE_PANEL),
     ("emu_14_challenge_battle_01.png", BlacksmithState.BATTLE),
     ("emu_16_challenge_win_01.png", BlacksmithState.CHALLENGE_WIN),
-    ("emu_08_levelup_01.png", BlacksmithState.SMITH_UPGRADE),
     ("emu_16_after_confirm_02.png", BlacksmithState.HOME),
 )
 
@@ -149,7 +148,6 @@ ACTION_CASES = (
     ("emu_11_skills_no_arrow_01.png", "close_skill_panel"),
     ("emu_13_challenge_confirm_01.png", "start_challenge"),
     ("emu_16_challenge_win_01.png", "confirm_challenge_win"),
-    ("emu_08_levelup_01.png", "close_smith_upgrade"),
 )
 
 
@@ -158,6 +156,11 @@ def test_action_choice(machine, name, action_name):
     action = machine.next_action(_screen(name))
     assert action is not None, name
     assert action.name == action_name
+
+
+def test_route_never_dismisses_a_smith_notice_itself(machine):
+    with pytest.raises(UnrecognizedScreen):
+        machine.next_action(_screen("emu_08_levelup_01.png"))
 
 
 def test_battle_waits_without_click(machine):

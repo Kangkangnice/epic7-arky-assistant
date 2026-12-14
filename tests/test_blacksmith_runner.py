@@ -122,6 +122,23 @@ class ScriptedRuntime:
         self.now_value += seconds
 
 
+def _install_popup_guard(rt):
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.global_popups import (
+        Epic7GlobalPopupGuard, load_network_reconnect_templates, load_smith_upgrade_templates,
+    )
+
+    root = TEMPLATES.parent / "global"
+    capture = Runtime(rt.capture, lambda point: rt.click(point, "dismiss-smith-upgrade"),
+                      monotonic=rt.now, emit=rt.log)
+    capture.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        smith_upgrade_templates=load_smith_upgrade_templates(root),
+        sleep=rt.sleep, now=rt.now,
+    ))
+    rt.capture = capture.capture
+
+
 def _run(
     start: str,
     script: dict[str, str],
@@ -132,6 +149,8 @@ def _run(
     runtime = ScriptedRuntime(
         start, script, max_captures=max_captures, auto_advance=auto_advance
     )
+    if UPGRADE in script.values():
+        _install_popup_guard(runtime)
     machine = build_blacksmith_machine(TEMPLATES)
     runner = BlacksmithRunner(
         machine,
@@ -150,12 +169,12 @@ def test_battle_wait_does_not_crash_and_finishes():
     runtime = _run(
         HOME,
         {"open_challenge": CHALLENGE_PANEL, "start_challenge": BATTLE,
-         "confirm_challenge_win": UPGRADE, "close_smith_upgrade": "idle"},
+         "confirm_challenge_win": UPGRADE, "dismiss-smith-upgrade": "idle"},
         max_captures=24,
         auto_advance=(BATTLE, 6, WIN),
     )
     names = [name for _point, name in runtime.clicks]
-    assert names == ["open_challenge", "start_challenge", "confirm_challenge_win", "close_smith_upgrade"]
+    assert names == ["open_challenge", "start_challenge", "confirm_challenge_win", "dismiss-smith-upgrade"]
     assert runtime.clicks[1][0] == (960, 1000)
     assert runtime.clicks[2][0] == (960, 827)
     assert "confirm_challenge_win" in names
@@ -334,7 +353,6 @@ def test_changed_card_allows_next_click():
     ("reward", {}, "claim_reward"),
     ("full_home", {}, "open_storage"),
     ("full_home", {"open_storage": STORAGE}, "sell_all"),
-    ("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE}, "close_smith_upgrade"),
     (HOME, {}, "open_challenge"),
     (HOME, {"open_challenge": CHALLENGE_PANEL}, "start_challenge"),
     (HOME, {"open_challenge": CHALLENGE_PANEL, "start_challenge": WIN}, "confirm_challenge_win"),
@@ -426,7 +444,7 @@ def test_challenge_losses_then_win(monkeypatch, stuck):
     steps = iter([
         ("open_challenge", CHALLENGE_PANEL), ("start_challenge", BATTLE),
         *[("retry_challenge", BATTLE)] * 4,
-        ("confirm_challenge_win", UPGRADE), ("close_smith_upgrade", "idle"),
+        ("confirm_challenge_win", UPGRADE), ("dismiss-smith-upgrade", "idle"),
     ])
 
     def click(point, name):
@@ -445,6 +463,7 @@ def test_challenge_losses_then_win(monkeypatch, stuck):
             rt.auto_advance = (BATTLE, 4, WIN if wins else "failed")
 
     rt.click = click
+    _install_popup_guard(rt)
     runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
     if stuck:
         with pytest.raises(RuntimeError, match="retry_challenge 点击4次"):
@@ -505,18 +524,24 @@ def test_reconnect_does_not_extend_hours():
 
 def test_level_popup_returns_to_skill_panel_and_continues_upgrading():
     rt = _run("skills_ready", {"open_skill_panel": SKILL, "upgrade_skill": UPGRADE,
-                               "close_smith_upgrade": "moved"}, max_captures=8)
+                               "dismiss-smith-upgrade": "moved"}, max_captures=10)
     assert [name for _, name in rt.clicks] == [
-        "open_skill_panel", "upgrade_skill", "close_smith_upgrade", "upgrade_skill",
+        "open_skill_panel", "upgrade_skill", "dismiss-smith-upgrade", "upgrade_skill",
     ]
+
+
+def test_dismissing_upgrade_does_not_confirm_stale_sale():
+    rt = _run("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE,
+                            "dismiss-smith-upgrade": "full_home"}, max_captures=16)
+    assert [name for _, name in rt.clicks] == ["open_storage", "sell_all", "dismiss-smith-upgrade"]
 
 
 def test_sale_followed_by_level_popup_and_resumed_forging():
     rt = _run("full_home", {"open_storage": STORAGE, "sell_all": UPGRADE,
-                             "close_smith_upgrade": "skills_ready", "open_skill_panel": SKILL},
+                             "dismiss-smith-upgrade": "skills_ready", "open_skill_panel": SKILL},
               max_captures=16)
     assert [name for _, name in rt.clicks] == [
-        "open_storage", "sell_all", "close_smith_upgrade", "open_skill_panel", "upgrade_skill",
+        "open_storage", "sell_all", "dismiss-smith-upgrade", "open_skill_panel", "upgrade_skill",
     ]
 
 

@@ -3,7 +3,7 @@
 
 ## 判页顺序（顺序即优先级）
 
-成功弹窗 → 升级挑战面板 → 铁匠铺升级弹窗 → 技能面板 → 保管箱 → 挑战中 → 活动主页。
+成功弹窗 → 升级挑战面板 → 技能面板 → 保管箱 → 挑战中 → 活动主页。
 
 主页放最后：它最好认，也最容易被背景元素带偏。技能面板打开时不遮挡主页上半部
 （实测面板帧上 ``challenge_bar`` 0.9839、``home_title`` 1.0000），所以「主页」必须
@@ -56,8 +56,6 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "challenge_panel_reward": (660, 200, 680, 150),
     # 「升级挑战成功」标题。
     "challenge_win_title": (660, 310, 600, 150),
-    # 「铁匠铺升级」弹窗标题。
-    "smith_upgrade_title": (690, 200, 520, 140),
     # 保管箱底部「一键出售」。避开上方 1.72M 与下方「轻触后关闭」。
     "storage_sell_all": (700, 880, 540, 150),
     # 挑战界面左下「重新挑战」圆钮与文字。**只作页面证据，不作点击目标**。
@@ -77,17 +75,12 @@ _PAGES = (
     PageEvidence(
         "blacksmith.challenge_win",
         required=("challenge_win_title",),
-        forbidden=("challenge_panel_reward", "smith_upgrade_title"),
+        forbidden=("challenge_panel_reward",),
     ),
     PageEvidence(
         "blacksmith.challenge_panel",
         required=("challenge_panel_reward",),
-        forbidden=("challenge_win_title", "smith_upgrade_title"),
-    ),
-    PageEvidence(
-        "blacksmith.smith_upgrade",
-        required=("smith_upgrade_title",),
-        forbidden=("challenge_win_title", "challenge_panel_reward"),
+        forbidden=("challenge_win_title",),
     ),
     PageEvidence(
         "blacksmith.skill_panel",
@@ -95,7 +88,6 @@ _PAGES = (
         forbidden=(
             "challenge_win_title",
             "challenge_panel_reward",
-            "smith_upgrade_title",
             "storage_sell_all",
             "battle_retry_button",
         ),
@@ -107,7 +99,6 @@ _PAGES = (
             "skill_panel_title",
             "challenge_win_title",
             "challenge_panel_reward",
-            "smith_upgrade_title",
         ),
     ),
     PageEvidence(
@@ -125,7 +116,6 @@ _PAGES = (
             "skill_panel_title",
             "challenge_win_title",
             "challenge_panel_reward",
-            "smith_upgrade_title",
             "storage_sell_all",
             "battle_retry_button",
         ),
@@ -138,7 +128,6 @@ _VISUAL_KINDS = {
     "skill_panel_title": VisualKind.TEXT,
     "challenge_panel_reward": VisualKind.TEXT,
     "challenge_win_title": VisualKind.TEXT,
-    "smith_upgrade_title": VisualKind.TEXT,
     "storage_sell_all": VisualKind.TEXT,
     "battle_retry_button": VisualKind.COMPOSITE,
 }
@@ -150,7 +139,6 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "skill_panel_title",
     "challenge_panel_reward",
     "challenge_win_title",
-    "smith_upgrade_title",
     "storage_sell_all",
 })
 

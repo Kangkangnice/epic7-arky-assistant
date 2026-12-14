@@ -170,6 +170,8 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "account_rank_up_close": VisualKind.ICON,  # Standalone downward chevron.
         "account_level_up_title": VisualKind.TEXT,
         "account_level_up_close": VisualKind.COMPOSITE,  # 点击关闭 + downward chevron.
+        "smith_upgrade_title": VisualKind.TEXT,
+        "smith_upgrade_close": VisualKind.COMPOSITE,  # × 与「轻触后关闭」。
         "side_story_notice_title": VisualKind.TEXT,
         "side_story_notice_close": VisualKind.TEXT,
         "reward_notice_title": VisualKind.TEXT,

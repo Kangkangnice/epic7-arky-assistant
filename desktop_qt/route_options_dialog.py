@@ -692,6 +692,9 @@ class RouteOptionsDialog(QDialog):
             control.setStyleSheet(SPIN_BOX_QSS)
             control.setRange(option.minimum, option.maximum)
             control.setValue(int(values.get(option.key, option.default) or 0))
+            if self._mode == "blacksmith" and option.key == "hours":
+                # 清空原来的时长后失焦时，避免数字框恢复上次的非零值。
+                control.setCorrectionMode(QSpinBox.CorrectionMode.CorrectToNearestValue)
             control.setFixedWidth(120)
         self._controls[option.key] = control
         row_layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -801,6 +804,8 @@ class RouteOptionsDialog(QDialog):
                 result[option.key] = list(self._roster_values[option.key])
                 continue
             control = self._controls[option.key]
+            if self._mode == "blacksmith" and option.key == "hours":
+                control.interpretText()
             result[option.key] = (
                 control.currentData()
                 if option.kind == "choice"

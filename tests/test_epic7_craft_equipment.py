@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -173,7 +174,12 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         machine.next_action(frame("confirm"))
         self.assertEqual(machine.next_action(frame("result")).name, "open-tidy")
         self.assertEqual(machine.next_action(frame("tidy")).name, "quick-select")
-        with self.assertRaises(UnrecognizedScreen):
+        locate = machine._locate
+
+        def without_sell_anchor(screen, name):
+            return None if name == "sell_button" else locate(screen, name)
+
+        with patch.object(machine, "_locate", side_effect=without_sell_anchor), self.assertRaises(UnrecognizedScreen):
             machine.next_action(frame("tidy"))
         self.assertEqual(machine.completed_cycles, 0)
         self.assertEqual(machine.finish_reason, "")

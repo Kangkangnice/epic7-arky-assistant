@@ -37,7 +37,7 @@ ROUTE_ICONS = {
         "sanctuary", "community", "achievement", "pet_adoption", "hero_synthesis",
         "story", "repeat", "side_story", "moonlight_theater", "story_star",
         "penguin_purchase", "craft_equipment", "expedition", "tower", "survivor",
-        "activity_story",
+        "activity_story", "blacksmith",
     )
 }
 

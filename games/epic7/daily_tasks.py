@@ -250,6 +250,20 @@ def _player_note(mode: str, note: str) -> str:
     return note
 
 
+def _player_resource_reason(outcome: DailyOutcome) -> str:
+    """显示已有停止事实，避免把相同观察重复写成推测。"""
+    reason = outcome.resource_reason
+    if not reason or reason in (outcome.note or "") or reason in (outcome.outcome_summary or ""):
+        return ""
+    if (
+        outcome.mode == "world_boss"
+        and reason == "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+        and (outcome.note or "").startswith("主页按钮为「管理辅助队伍」")
+    ):
+        return ""
+    return _human_reason(reason, player_route=True)
+
+
 def _format_duration(seconds: int) -> str:
     total = max(0, int(seconds))
     minutes, rest = divmod(total, 60)
@@ -399,13 +413,13 @@ class DailyReport:
                 "stopped": "未记录停止原因",
                 "awaiting_confirmation": "还没有确认结果",
             }[outcome.status])
-        elif outcome.resource_reason and outcome.resource_reason not in (
-            outcome.note or ""
-        ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
-            parts.append(_human_reason(outcome.resource_reason, player_route=True))
-        elif outcome.status == "resource" and not outcome.is_natural_end():
-            # 明细最后一段作为原因显示，不能把前面的进度或结果说明错拆成原因。
-            parts.append("还没达到本次目标")
+        else:
+            resource_reason = _player_resource_reason(outcome)
+            if resource_reason:
+                parts.append(resource_reason)
+            elif outcome.status == "resource" and not outcome.is_natural_end():
+                # 明细最后一段作为原因显示，不能把前面的进度或结果说明错拆成原因。
+                parts.append("还没达到本次目标")
         return (" " if brief else " · ").join(parts)
 
     def result_lines(self) -> list[str]:

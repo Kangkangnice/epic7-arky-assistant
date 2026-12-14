@@ -2516,7 +2516,8 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     report = DailyReport([
         DailyOutcome("arena", "竞技场", "completed", outcome_summary="玩家对战 · 胜 8 / 负 2"),
         DailyOutcome("world_boss", "世界首领战", "completed", cycles=0, target_cycles=2,
-                     note="主页按钮为「管理辅助队伍」，本轮未记录首领战结算"),
+                     note="主页按钮为「管理辅助队伍」，本轮未记录首领战结算",
+                     resource_reason="主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"),
         DailyOutcome("community", "社区签到", "failed",
                      detail="等待画面[图片被放大成全屏，已按返回键等它消失]超时无进展；已停止"),
         DailyOutcome("arena", "竞技场", "failed",
@@ -2532,7 +2533,7 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     rows, _, _ = parse_result_details(report.result_lines())
     assert rows[0].text == "玩家对战；8 胜 2 负"
     assert rows[1].status == "未记录结算" and not rows[1].meta
-    assert "管理辅助队伍" in rows[1].text and "未出战" not in rows[1].text
+    assert rows[1].text == "停在「管理辅助队伍」入口，本轮未记录首领战结算"
     assert "图片被放大成全屏" in rows[2].reason and "已按返回键" in rows[2].reason
     assert "没有继续推进" in rows[2].reason and "等待画面[" not in rows[2].reason
     assert "快速战斗" in rows[3].reason and "已安全停止" in rows[3].reason

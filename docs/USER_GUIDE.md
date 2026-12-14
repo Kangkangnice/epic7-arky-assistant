@@ -1,6 +1,6 @@
 # 亚卡助手使用手册
 
-本手册对应 v0.1.5 正式版。反馈问题时，请一并提供「关于」页中的版本和构建信息。
+本手册对应 v0.1.6 正式版。反馈问题时，请一并提供「关于」页中的版本和构建信息。
 
 ## 一、使用前准备
 
@@ -9,11 +9,11 @@
 - 安卓模拟器：推荐雷电或 MuMu，分辨率设置为 **1920 × 1080（横屏）**，仅运行一个《第七史诗》游戏实例，不支持游戏多开。
 - PC 客户端仅支持普通窗口模式。请在游戏内关闭全屏（可用 `Alt+Enter` 切换），进入大厅后检测环境。助手会尝试将客户区校准到 **1920 × 1080**。
 
-PC 客户端与安卓模拟器共用 [v0.1.5 Windows x64 免安装版 ZIP](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.5/ArkyAssistant-v0.1.5-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。首次使用无需安装 Python。
+PC 客户端与安卓模拟器共用 [v0.1.6 Windows x64 免安装版 ZIP](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6/ArkyAssistant-v0.1.6-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。首次使用无需安装 Python。
 
 更新前请停止任务、退出助手，保留旧包和原设置。默认数据目录为 `%LOCALAPPDATA%\ArkyAssistant`，早期用户若仍在使用 `%LOCALAPPDATA%\Epic7AutoAssistant`，请备份实际使用的目录。
 
-从 v0.1.4 升级时，将新版解压到另一个文件夹，保留旧目录方便回退。
+从 v0.1.5 升级时，将新版解压到另一个文件夹，保留旧目录方便回退。
 
 升级后先核对任务次数、生命之叶上限和竞技场购旗方式，再重新检测环境。确认设置和连接都正常后再开始任务。若新版启动异常，先退出新版并保留诊断包。可从保留的旧目录启动并复核设置。不要同时运行两份助手。
 

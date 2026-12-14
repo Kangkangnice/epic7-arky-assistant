@@ -14,7 +14,7 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-**[下载 v0.1.6 免安装版 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6/ArkyAssistant-v0.1.6-win-x64.zip)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[使用手册](docs/USER_GUIDE.md)　·　[故障排查](docs/TROUBLESHOOTING.md)
+**[下载 v0.1.6 免安装版 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[使用手册](docs/USER_GUIDE.md)　·　[故障排查](docs/TROUBLESHOOTING.md)
 
 </div>
 
@@ -35,6 +35,7 @@
 
 ### 三、其他优化
 
+- **一键更新**：从这次补发的免安装包开始，可在程序里主动确认并安装后续更高版本。
 - 统一 GitHub Issue 管理，按任务类型和阶段明确登记与交接要求。
 - 开发分支的云端测试改为按实际影响定向，正式送审按实际影响核验全量。
 - 修复部分已知问题，优化任务执行机制，提升运行稳定性。
@@ -43,19 +44,21 @@
 
 ### 下载与运行
 
-1. **下载并解压。** 使用 64 位 Windows 10 或 11，下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6/ArkyAssistant-v0.1.6-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。无需安装 Python。首次启动时阅读「使用须知」并确认。
+1. **下载并解压。** 使用 64 位 Windows 10 或 11，下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。无需安装 Python。首次启动时阅读「使用须知」并确认。
 2. **打开游戏。** 游戏语言设为简体中文，只保留一个游戏实例。常规日常从大厅开始。重复刷图和活动剧情需单独启动，起点见[使用手册](docs/USER_GUIDE.md#2-选择任务)。
 3. **检测环境。** 在「任务中心」选择运行环境，点击「检测环境」。确认识别到的客户端和游戏渠道符合预期。切换客户端后重新检测。
 4. **安排任务。** 按希望执行的顺序勾选，核对左侧序号、执行次数及各项「设置」。首次运行尤其要确认生命之叶上限、竞技场购旗和装备处理方式，再点「开始任务」。
 5. **查看结果。** 在「运行日志」查看完成量、耗时和停止原因。需要中断时点「安全停止」或长按 `P`，等界面确认后再操作游戏。
 
-**从 v0.1.5 升级（三步）**
+**已有旧版（包括之前下载的 v0.1.6）：首次请手动升级**
 
 1. 停止任务并退出旧版助手。
-2. 下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6/ArkyAssistant-v0.1.6-win-x64.zip)，完整解压到任意一个新文件夹，双击其中的 `ArkyAssistant.exe`。
+2. 下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)，完整解压到任意一个新文件夹，双击其中的 `ArkyAssistant.exe`。
 3. 在「关于」确认版本为 0.1.6，然后回到「任务中心」重新点一次「检测环境」。
 
 任务勾选、执行次数、后端和输入通道等设置保存在系统用户目录，不在程序文件夹里，所以换到新文件夹后会自动沿用，不需要重新配置。确认新版可用后，旧文件夹可以直接删除；想先留着备用也可以。详见[备份与回退](docs/USER_GUIDE.md#一使用前准备)。
+
+之后可在程序中点「检查更新」或「查看并更新」，确认后才会从本项目的 GitHub 正式发行下载并安装。本次不提供镜像或加速，也不会静默安装。相同产品版本不会触发自动更新。
 
 | 运行环境 | 检测前准备 | 检测失败时 |
 | --- | --- | --- |

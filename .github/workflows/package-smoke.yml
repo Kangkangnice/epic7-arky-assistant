@@ -7,6 +7,11 @@ name: package-smoke
 # ⚠️ job 名不叫 pytest：main 的分支保护只认 tests.yml 的 pytest，不要动那个名字。
 on:
   workflow_dispatch:
+    inputs:
+      verify_update_pair:
+        description: Build a private next-version bundle and exercise the frozen updater
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
   pull_request:
@@ -68,6 +73,37 @@ jobs:
       - name: Verify final ZIP
         working-directory: auto_game_unified
         run: python packaging/verify_release.py
+
+      - name: Build and exercise a private two-version Windows update pair
+        if: (github.event_name == 'pull_request' && github.head_ref == 'release/160-v0.1.6-updater-candidate') || (github.event_name == 'workflow_dispatch' && inputs.verify_update_pair)
+        working-directory: auto_game_unified
+        run: |
+          $source = 'desktop/catalog.py'
+          $original = Get-Content -Raw -Encoding Utf8 $source
+          $version = [regex]::Match($original, '(?m)^PRODUCT_VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
+          if (-not $version.Success) { throw 'Missing updater candidate product version' }
+          $old = $version.Groups[1].Value
+          $pieces = $old.Split('.')
+          $new = "$($pieces[0]).$($pieces[1]).$([int]$pieces[2]+1)"
+          $candidate = Join-Path $PWD "packaging/dist/ArkyAssistant-v$old-win-x64.zip"
+          $private = Join-Path $env:RUNNER_TEMP 'arky-update-pair'
+          New-Item -ItemType Directory -Force -Path $private | Out-Null
+          # Isolate the test version's source and outputs from the release candidate.
+          $testRepo = Join-Path $private 'auto_game_unified'
+          git worktree add --detach $testRepo HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $testArchive = Join-Path $testRepo "packaging/dist/ArkyAssistant-v$new-win-x64.zip"
+          Push-Location $testRepo
+          try {
+            [System.IO.File]::WriteAllText((Join-Path $PWD $source), $original.Replace($version.Value, ('PRODUCT_VERSION = "' + $new + '"')))
+            python packaging/build.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+          $evidence = Join-Path $env:GITHUB_WORKSPACE 'ci-evidence/updater-frozen-pair.json'
+          python packaging/verify_update_pair.py $candidate $testArchive $old $new --evidence $evidence
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload evidence (not the ZIP)
         if: always()

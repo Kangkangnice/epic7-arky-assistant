@@ -562,17 +562,56 @@ def test_preview_never_starts_the_timer():
     assert not model._started and model._deadline is None
 
 
-def test_pc_popup_allows_reward_to_supersede_skill_navigation():
+@pytest.mark.parametrize("popup", [False, True])
+def test_pc_skill_navigation_finishes_before_new_reward(popup):
     from auto_game_unified.core.matcher import matching_backend
 
-    rt = ScriptedRuntime("skills_ready", {"open_skill_panel": UPGRADE,
-                         "dismiss-smith-upgrade": "reward", "claim_reward": "idle"}, max_captures=12)
+    rt = ScriptedRuntime("skills_ready", {
+        "open_skill_panel": UPGRADE if popup else "reward",
+        "dismiss-smith-upgrade": "reward", "upgrade_skill": "locked",
+        "close_skill_panel": "reward", "claim_reward": "idle",
+    }, max_captures=24)
     rt.frames["reward"] = imread(str(FIXTURES / "pc_reward_1123.png"))[:, :, ::-1].copy()
-    _install_popup_guard(rt)
+    click = rt.click
+
+    def advance(point, name):
+        click(point, name)
+        if name == "open_skill_panel":
+            rt.script[name] = SKILL
+
+    rt.click = advance
+    if popup:
+        _install_popup_guard(rt)
     with matching_backend("pc"), pytest.raises(ManualStop):
-        BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
-    assert [name for _, name in rt.clicks] == ["open_skill_panel", "dismiss-smith-upgrade", "claim_reward"]
-    assert any("作废" in msg and "open_skill_panel" in msg for msg in rt.messages)
+        BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3).run(1)
+    expected = ["open_skill_panel"]
+    if popup:
+        expected.append("dismiss-smith-upgrade")
+    assert [name for _, name in rt.clicks] == expected + [
+        "open_skill_panel", "upgrade_skill", "close_skill_panel", "claim_reward",
+    ]
+    assert any("动作=open_skill_panel 尝试=2/4" in msg for msg in rt.messages)
+
+
+@pytest.mark.parametrize("start,action", [
+    ("full_home", "open_storage"), ("skills_ready", "open_skill_panel"), (HOME, "open_challenge"),
+])
+def test_new_reward_does_not_reset_navigation_attempts(start, action):
+    rt = ScriptedRuntime(start, {action: "changed", "claim_reward": "idle"}, max_captures=40)
+    rt.frames["changed"] = rt.frames[start].copy()
+    rt.frames["changed"][270:320, 1595:1755] = rt.frames["reward"][270:320, 1595:1755]
+    runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3)
+    runner._TIMEOUT_SECONDS = dict.fromkeys(runner._TIMEOUT_SECONDS, 12)
+    with pytest.raises(RuntimeError, match=f"{action} 点击4次后画面未推进"):
+        runner.run(1)
+    assert [name for _, name in rt.clicks] == [action] * 4
+
+
+def test_missing_skill_arrow_does_not_authorize_blind_retry():
+    rt = ScriptedRuntime("skills_ready", {"open_skill_panel": "idle"}, max_captures=12)
+    with pytest.raises(ManualStop):
+        BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3).run(1)
+    assert [name for _, name in rt.clicks] == ["open_skill_panel"]
 
 
 def test_pc_upgrade_first_affordable_then_fifth():

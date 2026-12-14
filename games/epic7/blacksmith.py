@@ -63,6 +63,13 @@ _PAGE_BATTLE = "挑战进行中"
 _PAGE_WIN = "升级挑战成功"
 
 
+_HOME_NAVIGATION = {
+    "open_storage": _PAGE_STORAGE,
+    "open_skill_panel": _PAGE_SKILL,
+    "open_challenge": _PAGE_CHALLENGE_PANEL,
+}
+
+
 class BlacksmithState(Enum):
     HOME = "home"
     STORAGE = "storage"
@@ -335,6 +342,8 @@ class BlacksmithStateMachine:
         if expired:
             # 到点只报告在途动作的最后画面，不补点，也不把点击计作成功。
             raise BlacksmithTimeUp(f"运行时长已到，最后动作={self.pending}，当前画面={label}")
+        if self.pending in _HOME_NAVIGATION and label == _HOME_NAVIGATION[self.pending]:
+            self.pending = ""
         if self.pending == "sell_all" and state is not BlacksmithState.STORAGE:
             if state is not BlacksmithState.HOME or _storage_full(screen):
                 return None
@@ -428,7 +437,9 @@ class BlacksmithStateMachine:
     def _home_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         """主页按手册六问顺序选一件，顺序不可调换。"""
 
-        if _reward_ready(screen, verifying=self.pending == "claim_reward"):
+        # 只有新任务才重新排序。补点必须由当前帧确认原入口仍有效。
+        navigation = self.pending if self.pending in _HOME_NAVIGATION else ""
+        if not navigation and _reward_ready(screen, verifying=self.pending == "claim_reward"):
             return self._action(
                 "claim_reward",
                 _REWARD_POINT,
@@ -436,19 +447,20 @@ class BlacksmithStateMachine:
                 in_page_evidence="任务编号或进度变化",
                 reason="右上任务进度已达标",
             )
-        full = _storage_full(screen)
-        count = None if full else _storage_count(screen)
-        if full or _sale_due(count):
-            return self._action(
-                "open_storage",
-                _STORAGE_POINT,
-                source_page=_PAGE_HOME,
-                target_pages=(_PAGE_STORAGE,),
-                reason="活动装备已达40件或满箱",
-            )
-        if not count:
-            raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
-        if _channel_counts(screen[635:735, 115:165])[0] > 100:
+        if not navigation or navigation == "open_storage":
+            full = _storage_full(screen)
+            count = None if full else _storage_count(screen)
+            if full or _sale_due(count):
+                return self._action(
+                    "open_storage",
+                    _STORAGE_POINT,
+                    source_page=_PAGE_HOME,
+                    target_pages=(_PAGE_STORAGE,),
+                    reason="活动装备已达40件或满箱",
+                )
+            if not count:
+                raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
+        if navigation in ("", "open_skill_panel") and _channel_counts(screen[635:735, 115:165])[0] > 100:
             return self._action(
                 "open_skill_panel",
                 _SKILL_ENTRY_POINT,
@@ -456,7 +468,7 @@ class BlacksmithStateMachine:
                 target_pages=(_PAGE_SKILL,),
                 reason="左侧「升级」入口亮起橙色箭头",
             )
-        if _challenge_ready(screen):
+        if navigation in ("", "open_challenge") and _challenge_ready(screen):
             return self._action(
                 "open_challenge",
                 self._center(screen, "challenge_bar"),
@@ -464,6 +476,8 @@ class BlacksmithStateMachine:
                 target_pages=(_PAGE_CHALLENGE_PANEL,),
                 reason="挑战条下方 4 个菱形全绿",
             )
+        if navigation:
+            return None
         if _fever_full(screen, verifying=self.pending == "activate_fever"):
             return self._action(
                 "activate_fever",
@@ -584,25 +598,6 @@ class BlacksmithRunner(ModeRunnerBase):
             return f"upgrade_skill:{preview_action.point}"
         return super()._stable_action_signature(preview_action, outcome)
 
-    def _transition_completed(self, previous_action, current_action, confirmed_page):
-        if super()._transition_completed(previous_action, current_action, confirmed_page):
-            return True
-        # 仅作废主页上被更高优先级任务抢占的导航，绝不替消费或战斗确认结果。
-        priority = ("claim_reward", "open_storage", "open_skill_panel", "open_challenge")
-        if (current_action is not None
-                and confirmed_page == previous_action.source_page == current_action.source_page == _PAGE_HOME
-                and previous_action.name in priority[1:]
-                and current_action.name in priority[:priority.index(previous_action.name)]):
-            self.runtime.log(f"模式={self._MODE_LABEL} 转场作废={previous_action.name} "
-                             f"主页优先处理={current_action.name}")
-            return True
-        return False
-
-    def _transition_success_detail(self, previous_action, current_action):
-        if self.machine._confirmed_page == _PAGE_HOME and previous_action.source_page == _PAGE_HOME:
-            return "旧等待作废，未进入原目标页"
-        return super()._transition_success_detail(previous_action, current_action)
-
     def _perform_action(self, action: RouteAction) -> None:
         # 识别过程也计时，避免在截止前取图、截止后才点击。
         deadline = self.machine._deadline
@@ -627,7 +622,7 @@ class BlacksmithRunner(ModeRunnerBase):
     def _record_submission(self, action: RouteAction) -> None:
         self.poll_seconds = self._active_poll
         machine = self.machine
-        if action.name in {"sell_all", "activate_fever"}:
+        if action.name in _HOME_NAVIGATION or action.name in {"sell_all", "activate_fever"}:
             machine.pending = action.name
         elif action.name in {"upgrade_skill", "claim_reward"}:
             machine.pending = action.name

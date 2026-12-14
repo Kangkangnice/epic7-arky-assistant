@@ -5,7 +5,7 @@
 1. 运行时间到了 → 结束
 2. 右上任务卡可领 → 领取
 3. 保管箱达到 40 件或已满 → 打开保管箱、一键出售
-4. 主页升级入口和面板首卡有橙色向上箭头 → 升级一次
+4. 主页升级入口和面板可见卡有橙色向上箭头 → 升级一次
 5. 挑战条下 4 个菱形全绿 → 挑战等级上限
 6. 狂热 100% → 开启狂热
 7. 都不成立 → 等待自动锻造
@@ -93,8 +93,8 @@ _FULL_TAG_WHITE = 200  # 有满标签 415 / 无 0
 _FEVER_REGION = (1490, 850, 160, 210)
 _FEVER_ORANGE = 1500  # 满 4306 / 空 437
 
-_SKILL_ARROW_REGION = (270, 900, 90, 80)
-_SKILL_ARROW_MARK = 100  # 有箭头 422、434 / 无 0（金色＋橙色像素）
+_SKILL_CARD_STEP = 341
+_SKILL_ARROW_MARK = 100
 
 # 挑战条下方 4 个条件菱形：位置固定，绿=条件满足。
 _DIAMOND_ROW = (897, 250, 127, 70)
@@ -183,9 +183,14 @@ def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
     return percent == 100
 
 
-def _skill_arrow(screen: np.ndarray) -> bool:
-    gold, orange, _ = _channel_counts(_crop(screen, _SKILL_ARROW_REGION))
-    return gold + orange > _SKILL_ARROW_MARK
+def _skill_upgrade_point(screen: np.ndarray) -> tuple[int, int] | None:
+    # 五张完整卡。只看费用按钮上沿，避开锁定卡上方的橙色说明。
+    for index in range(5):
+        offset = index * _SKILL_CARD_STEP
+        gold, orange, _ = _channel_counts(_crop(screen, (280 + offset, 945, 60, 35)))
+        if gold + orange > _SKILL_ARROW_MARK:
+            return (220 + offset, 995)
+    return None
 
 
 def _challenge_ready(screen: np.ndarray) -> bool:
@@ -257,6 +262,7 @@ class BlacksmithStateMachine:
         self._confirmed_page = ""
         self.pending = ""
         self.before: np.ndarray | None = None
+        self.skill_x = 220
         self._retry: tuple[int, int] | None = None
         self._last_view: np.ndarray | None = None
         self._started = False
@@ -282,12 +288,12 @@ class BlacksmithStateMachine:
 
     # 决策 ────────────────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _progress_region(screen: np.ndarray, action: str) -> np.ndarray:
+    def _progress_region(self, screen: np.ndarray, action: str) -> np.ndarray:
         if action == "upgrade_skill":
             # 同卡升级时图标不换，等级和费用会变。排除闪烁的升级箭头。
-            return np.concatenate((screen[650:793, 165:295].reshape(-1, 3),
-                                   screen[972:1011, 182:281].reshape(-1, 3)))
+            x = self.skill_x
+            return np.concatenate((screen[650:793, x-55:x+75].reshape(-1, 3),
+                                   screen[972:1011, x-38:x+61].reshape(-1, 3)))
         # 只比较任务编号，避开任务描述上扫过的金光。
         return screen[165:194, 1580:1690]
 
@@ -345,7 +351,8 @@ class BlacksmithStateMachine:
                 region = self._progress_region(screen, self.pending)
                 diff = np.abs(region.astype(np.int16) - self.before)
                 threshold = 100 if self.pending == "upgrade_skill" else 40
-                if int((diff.max(axis=-1) > 65).sum()) < threshold:
+                changed_card = self.pending == "upgrade_skill" and action.point[0] != self.skill_x
+                if not changed_card and int((diff.max(axis=-1) > 65).sum()) < threshold:
                     return action  # 原控件仍可操作，由公共循环按同一动作计次。
                 # 已有明确进展，先结束旧动作，让下一次同名操作独立计次。
                 action = None
@@ -373,20 +380,21 @@ class BlacksmithStateMachine:
             )
 
         if state is BlacksmithState.SKILL_PANEL:
-            if _skill_arrow(screen):
+            point = _skill_upgrade_point(screen)
+            if point is not None:
                 return self._action(
                     "upgrade_skill",
-                    _SKILL_UPGRADE_POINT,
+                    point,
                     source_page=label,
-                    in_page_evidence="首卡前移、等级或费用变化，或升级箭头消失",
-                    reason="首张技能卡带橙色向上箭头",
+                    in_page_evidence="所选卡变化、等级或费用变化，或升级箭头消失",
+                    reason="从左到右第一张带升级箭头的技能卡",
                 )
             return self._action(
                 "close_skill_panel",
                 _SKILL_BACK_POINT,
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
-                reason="首张卡已无可升级箭头，退出面板",
+                reason="可见卡均无升级箭头，退出面板",
             )
 
         if state is BlacksmithState.CHALLENGE_PANEL:
@@ -516,10 +524,6 @@ class BlacksmithStateMachine:
         return state.value
 
 
-# 技能面板首卡升级按钮的位置：点击费用按钮中心，避开浮动箭头。
-_SKILL_UPGRADE_POINT = (220, 995)
-
-
 # ── Runner ────────────────────────────────────────────────────────────────────
 
 
@@ -575,6 +579,30 @@ class BlacksmithRunner(ModeRunnerBase):
         else:
             self.runtime.log("模式=铁匠之路 启动 运行时长=不限时")
 
+    def _stable_action_signature(self, preview_action, outcome):
+        if preview_action is not None and preview_action.name == "upgrade_skill":
+            return f"upgrade_skill:{preview_action.point}"
+        return super()._stable_action_signature(preview_action, outcome)
+
+    def _transition_completed(self, previous_action, current_action, confirmed_page):
+        if super()._transition_completed(previous_action, current_action, confirmed_page):
+            return True
+        # 仅作废主页上被更高优先级任务抢占的导航，绝不替消费或战斗确认结果。
+        priority = ("claim_reward", "open_storage", "open_skill_panel", "open_challenge")
+        if (current_action is not None
+                and confirmed_page == previous_action.source_page == current_action.source_page == _PAGE_HOME
+                and previous_action.name in priority[1:]
+                and current_action.name in priority[:priority.index(previous_action.name)]):
+            self.runtime.log(f"模式={self._MODE_LABEL} 转场作废={previous_action.name} "
+                             f"主页优先处理={current_action.name}")
+            return True
+        return False
+
+    def _transition_success_detail(self, previous_action, current_action):
+        if self.machine._confirmed_page == _PAGE_HOME and previous_action.source_page == _PAGE_HOME:
+            return "旧等待作废，未进入原目标页"
+        return super()._transition_success_detail(previous_action, current_action)
+
     def _perform_action(self, action: RouteAction) -> None:
         # 识别过程也计时，避免在截止前取图、截止后才点击。
         deadline = self.machine._deadline
@@ -603,6 +631,8 @@ class BlacksmithRunner(ModeRunnerBase):
             machine.pending = action.name
         elif action.name in {"upgrade_skill", "claim_reward"}:
             machine.pending = action.name
+            if action.name == "upgrade_skill":
+                machine.skill_x = action.point[0]
             machine.before = machine._progress_region(machine._last_view, action.name).copy()
 
     def _state_label(self, state: BlacksmithState) -> str:

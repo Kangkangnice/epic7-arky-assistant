@@ -87,9 +87,8 @@ SIGNIN_UNKNOWN_FRAME_LIMIT = 4
 
 # 每日任务执行段
 
-# 进入任务后从信息流搜索正文；本坐标仅提供搜索起点，不能直接点击。
-# pages.locate_feed_post_tap 依据当前帧定位安全正文带。
-FEED_FIRST_POST = (400, 1450)
+# 浏览帖子的落点由 pages.locate_feed_official_badge 依据当前帧定位：
+# 找官方帖标题行首的「官」字标并点标中心；找不到不盲点。
 # 点赞为开关，仅动态定位空心图标，找不到时有界下滑；不在生产清单。
 # 已赞实心图标匹配空心模板最高0.43，卡片 y 位置不可固定。
 # 滑动起点使用左侧白边；六张页面帧 y240~1760 彩色占比标定：
@@ -177,12 +176,10 @@ EXCHANGE_GAIN_POINTS_CARD = (800, 270)
 
 TASKS_BACK = (35, 130)
 TASKS_GOTO_EXCHANGE = (961, 554)
-TASKS_BUTTON_X = 988
 
 # 入口允许四类已知竖屏页；落兑换中心则进入任务页，落任务页则就地签到。
 # 不假定信息流为唯一入口，也不依赖 H5 历史返回。
 _COMMUNITY_ENTRY_PAGES = ("feed_home", "exchange_center", "exchange_empty", "tasks_page")
-TASK_BUTTON_Y = {"browse": 1205, "like": 1349, "share": 1493}
 
 ITEM_BACK = (62, 124)
 POST_BACK = (154, 97)
@@ -249,7 +246,7 @@ _BROWSE_ONE: tuple[TaskStep, ...] = (
     TaskStep(
         "tap_post",
         "feed_home",
-        None,  # 位置**现找**：见 pages.locate_feed_post_tap 与 FEED_FIRST_POST 那段
+        None,  # 位置**现找**：见 pages.locate_feed_official_badge（官方帖「官」字标中心）
         "点开一张帖子（落点现找，绝不在图片上下手）",
         enter="在信息流，这一篇还没点过（本轮还没为它滑过）",
         next_page="post_detail",
@@ -1501,7 +1498,7 @@ class CommunityStateMachine:
         unknown = [row.label for row in rows if row.state == "unknown"]
         if unknown:
             raise CommunityDataMissing(
-                "「我的任务」有三行认不出做没做：" + "、".join(unknown)
+                "「我的任务」有任务行认不出做没做：" + "、".join(unknown)
             )
         if self.active_task is not None:
             key = self.active_task
@@ -1510,7 +1507,8 @@ class CommunityStateMachine:
             if self.task_step < len(script):
                 if self.task_step == 0:
                     # 尚未进入任务脚本时不登记已执行轮次，继续尝试启动任务。
-                    return self._start_task(key, page)
+                    row = next((item for item in rows if item.key == key), None)
+                    return self._start_task(key, page, row.point if row is not None else None)
                 # ⚠️ 走了一半作废 ⇒ **必须记账**，否则是**死循环**：
                 # 「作废 → 回任务页 → 重排 → 又作废」那一串动作名相邻两两都不同
                 # （``start_task`` / ``task_xx_1`` / ``back_to_tasks_via_exchange`` /
@@ -1530,7 +1528,7 @@ class CommunityStateMachine:
         )
         if pending is not None:
             if pending.key in TASK_SCRIPT:
-                return self._start_task(pending.key, page)
+                return self._start_task(pending.key, page, pending.point)
             # 页面上有这一行、却没有对应脚本 ⇒ 记一笔「今天做不成」，别在这儿空转。
             self.stuck_tasks.add(pending.key)
             self.last_reason = f"任务「{pending.label}」没有执行脚本，跳过它继续"
@@ -1553,8 +1551,14 @@ class CommunityStateMachine:
             reason="任务与兑换都完成，点我的任务右上角 ✕ 一步退出社区（不依赖 H5 历史返回）",
         )
 
-    def _start_task(self, key: str, page) -> CommunityAction:
+    def _start_task(
+        self, key: str, page, point: Optional[tuple[int, int]]
+    ) -> CommunityAction:
         """点这一行的「去完成」，并把**这一轮**的脚本从头排上。
+
+        ``point`` 是这一行按钮的**实际中心点**（``observe_task_rows`` 现找）。
+        ⚠️ 行距随网页排版变（2026-12-13 现场 128px vs 标定 144px），写死坐标会整行点空；
+        ``point`` 缺了宁可停也不盲点。
 
         ⚠️ 一轮 = 把 ``TASK_ROUND_TIMES`` 次连续做完（见 ``TASK_SCRIPT``）。
         所以这里排上的是整轮的动作序列，中途**不回**「我的任务」。
@@ -1571,12 +1575,16 @@ class CommunityStateMachine:
         self._pending_swipe_tops = None
         self._pending_swipe_streak = 0
         label = TASK_LABELS.get(key, key)
+        if point is None:
+            raise CommunityDataMissing(
+                f"任务「{label}」这一行的按钮位置没读出来，不能盲点"
+            )
         return CommunityAction(
             "start_task",
-            (TASKS_BUTTON_X, TASK_BUTTON_Y[key]),
+            point,
             source_page=page.name if page is not None else "tasks_page",
             target_pages=("feed_home",),
-            reason=f"任务「{label}」还没完成，点它那行的「去完成」",
+            reason=f"任务「{label}」还没完成，点它那行的「去完成」（落点 {point}）",
         )
 
     def _reconcile_task(
@@ -1626,7 +1634,7 @@ class CommunityStateMachine:
             f"{lead}任务「{label}」第 {attempts} 轮结束，这一行还没变成「已完成」，"
             "再来一轮"
         )
-        return self._start_task(key, page)
+        return self._start_task(key, page, row.point if row is not None else None)
 
     def _drive_task(self, screen: np.ndarray, page) -> Optional[CommunityAction]:
         """按当前任务步骤及来源页执行动作。
@@ -1710,14 +1718,14 @@ class CommunityStateMachine:
             self.like_point = found
             located = found
         elif step.kind == "tap_post":
-            # 定位全宽正文区域；无候选时结束当前尝试，不使用盲点坐标。
-            found = pages.locate_feed_post_tap(screen, FEED_FIRST_POST)
+            # 「官」字标是官方帖子卡的固定外壳图标：命中即点标中心打开帖子详情。
+            found = pages.locate_feed_official_badge(screen, self.templates)
             if found is None:
                 return self._return_to_tasks(
                     screen,
                     page,
-                    f"任务「{label}」在信息流里找不到一段可以安全点开的通栏正文"
-                    "（整屏只有图片 / 只有标题 / 空白），不蒙着点，本遍作废",
+                    f"任务「{label}」在信息流里找不到官方帖的「官」字标"
+                    "（整屏没有官方帖），不蒙着点，本遍作废",
                 )
             located = found
         self.task_step += 1
@@ -1726,8 +1734,8 @@ class CommunityStateMachine:
             # 下次再出问题就分不清「现找算错了」还是「点没生效」。
             if step.kind == "tap_post":
                 why = (
-                    f"任务「{label}」：现找出来的正文段落带在 {located}"
-                    f"（通栏 ≥{pages.FEED_TAP_SPAN_MIN}px + 白底 + 有字 + 不是图片），点它"
+                    f"任务「{label}」：现找出来的官方帖「官」字标在 {located}"
+                    "（蓝底白字标题前缀 = 帖子卡的固定外壳图标），点标中心"
                 )
             else:
                 why = f"任务「{label}」：现找出来的 👍 在 {located}（空心 = 还没点过），点它"

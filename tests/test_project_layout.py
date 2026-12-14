@@ -464,7 +464,7 @@ class ProjectLayoutTests(unittest.TestCase):
           （其余全部 **0.0000**，阈值 0.60 坐在 0.8 宽的空档正中）。
           删了它 ⇒ 「查看器认得出来」与「别的页不会误判成查看器」两条同时失去物证。
           ⚠️ 它同时也是 ``feed_cards_all_todo`` 那次误点的**结果帧**：
-          盲坐标 ``(400, 1450)`` 落在卡片 2 的图片带里（见 ``locate_feed_post_tap``）。
+          盲坐标 ``(400, 1450)`` 落在卡片 2 的图片带里。
 
         2026-10-09 补的一张（现场采集，用户报「兑换按钮滑下去了找不着」那一刻）：
 
@@ -498,7 +498,7 @@ class ProjectLayoutTests(unittest.TestCase):
             "feed_cards_all_todo_live_20261007.png",
             "image_viewer_live_20261008.png",
             "feed_grid_at_top_live_20261009.png",
-            # 陌生作者主页逃生回归及通栏门槛反例（作者名行跨度 251px，小于 500）。
+            # 陌生作者主页逃生回归帧。
             "stranger_account_page_live_20261018.png",
             # 积分余额 950 的数字 5 识别回归。
             "exchange_balance_950_live_20261115.png",
@@ -507,6 +507,10 @@ class ProjectLayoutTests(unittest.TestCase):
             # 首页底栏及帖子箭头位移 (1,2) 回归；4px 容差标定后得分 0.9981/1.0000，阈值仍为 0.82。
             "feed_home_shifted_live_20261126.png",
             "post_detail_shifted_live_20261126.png",
+            # 任务页紧排版（128px 行距）现场：固定行带读成 unknown 的那一帧。
+            "tasks_rows_tight_live_20261213.png",
+            # 浏览任务把三周年配图底边当正文点开的现场帧；官方帖「官」字标定位回归靶子。
+            "feed_official_badges_live_20261214.png",
         }
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_community"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
@@ -515,7 +519,10 @@ class ProjectLayoutTests(unittest.TestCase):
         """社区路线的三批模板：判页 14 张 + 字模 10 张 + 导航入口 4 张。
 
         - ``pages/`` 里 11 个页面判据 + 2 个任务按钮长相（``task_todo`` / ``task_done``）
-          + 1 张卡片 👍（``card_like_off``，**空心描边**=还没点过那颗）；
+          + 2 个任务行标题（``task_title_browse`` / ``task_title_share``，行距变了靠它们
+          现找行位置）
+          + 1 张卡片 👍（``card_like_off``，**空心描边**=还没点过那颗）
+          + 1 张官方帖标题「官」字标（``feed_official_badge``，浏览帖子点标中心）；
           判据型模板**一律不许缺**（``build_page_templates`` 是 fail-closed 的）。
         - ``digits/`` 十张字模，缺一张都会让积分/限购读数安静地失效。
         - ``strings/`` 是**备用路径**（整串模板，不在生产上）—— 修的时候别把它当判据。
@@ -536,8 +543,11 @@ class ProjectLayoutTests(unittest.TestCase):
                 "signin_done.png",
                 "task_todo.png",
                 "task_done.png",
+                "task_title_browse.png",
+                "task_title_share.png",
                 "card_like_off.png",
                 "feed_icon_exchange.png",
+                "feed_official_badge.png",
                 # 待签「领」角标为必需判据模板，缺失时拒绝继续。
                 "tasks_signin_claim.png",
             },

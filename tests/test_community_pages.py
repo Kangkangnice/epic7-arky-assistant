@@ -17,7 +17,6 @@ import unittest.mock
 import cv2
 import numpy as np
 
-from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7 import community_pages as cp
 from auto_game_unified.tests.fixture_images import png_fixtures_of_size
 
@@ -70,6 +69,14 @@ PAGE_FRAMES = {
     # 同一天实跑的第二处漂移：帖子详情的分享箭头偏 (1,2) 像素，固定窗口 0.5123 ⇒
     # unknown ⇒ 逃生按返回，浏览/分享两条任务反复作废。
     "post_detail_shifted_live_20261126": "post_detail",
+    # 2026-12-13 晚间现场：同一「我的任务」页，行距从标定版 144px 压到 128px
+    # （分享按钮中心 y1441，掉出标定行带），旧固定行带读成 unknown 后无进展超时。
+    # 它喂 ① 页面判据仍判 tasks_page；② ``observe_task_rows`` 紧排版读数回归。
+    "tasks_rows_tight_live_20261213": "tasks_page",
+    # 2026-12-14 早上现场：浏览任务在信息流里把三周年配图的浅色底边当成正文点开，
+    # 进图片查看器后 ESC 连按把社区退掉。喂官方帖「官」字标定位回归：这一帧上
+    # 两张完整卡都带标（y772 / y1583），现找出来的落点必须是标中心。
+    "feed_official_badges_live_20261214": "feed_home",
 }
 
 
@@ -100,14 +107,17 @@ class CommunityPageTests(unittest.TestCase):
             for a in (
                 *cp.ANCHORS,
                 *cp.TASK_BUTTON_ANCHORS,
+                *cp.TASK_TITLE_ANCHORS,
                 *cp.CARD_LIKE_ANCHORS,
                 *cp.FEED_ICON_ANCHORS,
+                *cp.FEED_BADGE_ANCHORS,
                 *cp.SIGNIN_CLAIM_ANCHORS,
             )
         )
         self.assertEqual(sorted(self.templates), expected)
         self.assertIn("card_like_off", self.templates)
         self.assertIn("feed_icon_exchange", self.templates)
+        self.assertIn("feed_official_badge", self.templates)
         self.assertIn("tasks_signin_claim", self.templates)
 
     def test_missing_page_template_fails_closed(self):
@@ -344,21 +354,48 @@ class CommunityPageTests(unittest.TestCase):
         rows = cp.observe_task_rows(blank, self.templates)
         self.assertEqual([row.state for row in rows], ["unknown"] * len(cp.TASK_ROWS))
 
-    def test_task_rows_cover_the_declared_bands(self):
-        """清单里的每一行：**按钮带必须真的框住那行按钮**（不许把按钮切掉）。
+    def test_task_rows_are_anchored_by_title_not_fixed_bands(self):
+        """清单里每一行靠**标题文字**现找，按钮位置跟着标题推 —— 行距不写死。
 
-        ⚠️ 名字里的「all three」已改（2026-10-11 摘掉点赞后只剩两行）——
-        但**断言名单仍然独立写死**，不从 ``cp.TASK_ROWS`` 反推，
+        ⚠️ 2026-12-13 晚间现场：同一页面行距从标定版 144px 变成 128px，
+        写死的分享行带 (900,1448,180,90) 只扫到 0.1603 ⇒ unknown ⇒ 等满 60 秒
+        无进展超时退出。行位置必须现找，这里把「搜索带罩得住两版排版」钉住。
+
+        断言名单仍然独立写死，不从 ``cp.TASK_ROWS`` 反推，
         否则「清单少了一行」这种改动它照样绿。
         """
         self.assertEqual([row.key for row in cp.TASK_ROWS], ["browse", "share"])
         for row in cp.TASK_ROWS:
             with self.subTest(row=row.key):
-                x, y, w, h = row.band
-                # 按钮实测都在 x 927..1049 / 高 55，带的边界不许把它们切掉
-                self.assertLessEqual(x, 927)
-                self.assertGreaterEqual(x + w, 1049)
-                self.assertGreaterEqual(h, 55)
+                self.assertIn(row.title_template, self.templates)
+        x, y, w, h = cp.TASK_TITLE_STRIP
+        # 两版排版里两行标题的实测文字带：
+        # 144px 行距 y1174..1207 / y1462..1495；128px 行距 y1155..1188 / y1409..1442
+        for top, bottom in ((1174, 1207), (1462, 1495), (1155, 1188), (1409, 1442)):
+            with self.subTest(title_top=top):
+                self.assertLessEqual(y, top)
+                self.assertGreaterEqual(y + h, bottom)
+        bx, bdy, bw, bh = cp.TASK_BUTTON_STRIP_OFFSET
+        # 按钮搜索带：横向必须罩住标定按钮 x927..1049，纵向要容得下高 55 的按钮
+        self.assertLessEqual(bx, 927)
+        self.assertGreaterEqual(bx + bw, 1049)
+        self.assertGreaterEqual(bh, 55)
+        # 纵向偏移：按钮上沿＝标题上沿 +4 ⇒ 带顶必须在上沿之上、带底在下沿之下
+        self.assertLessEqual(bdy, 4)
+        self.assertGreaterEqual(bdy + bh, 4 + 55)
+
+    def test_reads_task_rows_on_the_tight_row_spacing(self):
+        """2026-12-13 晚间现场（行距 128px）：两行都必须读成 todo。
+
+        这一帧就是超时退出的那张原图：分享按钮实际中心 y=1441，落在标定行带
+        (1448..1538) 之外 ⇒ 旧实现读成 unknown（0.1603）。按标题现找后 ≥0.98。
+        """
+        screen = fixture("tasks_rows_tight_live_20261213")
+        rows = {row.key: row for row in cp.observe_task_rows(screen, self.templates)}
+        self.assertEqual(rows["browse"].state, "todo")
+        self.assertEqual(rows["share"].state, "todo")
+        self.assertEqual(rows["browse"].point, (989, 1186))
+        self.assertEqual(rows["share"].point, (989, 1441))
 
     def _score(self, screen: np.ndarray, anchor: cp.PageAnchor) -> float:
         from auto_game_unified.core.matcher import best_match
@@ -531,9 +568,9 @@ class CommunityPageTests(unittest.TestCase):
         self.assertIn("image_viewer", cp.STACK_OVERLAYS["feed_home"])
         self.assertLess(cp.LAYER_ORDER["image_viewer"], cp.LAYER_ORDER["network_error"])
 
-    # ---- 信息流正文带：点击点**运行时现找**（治盲坐标）----
+    # ---- 信息流文字带（滚动证据）与官方帖「官」字标定位 ----
 
-    def test_feed_tap_band_accepts_body_text_and_rejects_a_photo(self):
+    def test_feed_text_band_accepts_body_text_and_rejects_a_photo(self):
         """三条判据的正负样本：正文通过；照片、空白、彩色块都不通过。
 
         ⚠️ 边界样本**按实测值构造**，不造极端值。造一坨纯色（``colorful=1.0``）看着更
@@ -567,7 +604,7 @@ class CommunityPageTests(unittest.TestCase):
         self.assertGreater(colorful, cp.FEED_TAP_COLORFUL_MAX)
         self.assertFalse(
             cp.feed_tap_band_is_text(tinted, 0, 12),
-            "彩色占比 0.15 的白底图被判成正文 —— 点下去就是图片查看器",
+            "彩色占比 0.15 的白底图被判成文字带 —— 滚动证据会被图片噪声带偏",
         )
         # 同一形状、彩色降到 0.09（正文带实测上限）⇒ 必须放行，
         # 否则「阈值调得太紧、连正文都不认」这条反向毛病没人守。
@@ -586,191 +623,126 @@ class CommunityPageTests(unittest.TestCase):
             "真机那条贴边过渡带被判成正文 —— 宁可不要它，也不点上去",
         )
 
-    def test_locate_feed_post_tap_moves_off_the_image_on_the_live_frame(self):
-        """⚠️ 本文件最重要的一条：在**那次实跑的原帧**上，现找出来的点不许落在图片上。
+    def test_locate_feed_official_badge_returns_the_badge_center_on_live_feeds(self):
+        """信息流各帧上现找出来的点必须是官方帖标题行首的「官」字标中心。"""
+        expected = {
+            "feed_list_live_20261006": (138, 1381),
+            "feed_before_signin_live_20261007": (138, 1381),
+            "feed_after_signin_live_20261007": (138, 1381),
+            "feed_cards_all_todo_live_20261007": (138, 405),
+            "feed_cards_mixed_live_20261007": (138, 1055),
+            "feed_grid_at_top_live_20261009": (138, 1124),
+            "feed_home_shifted_live_20261126": (139, 1381),
+            "feed_official_badges_live_20261214": (139, 772),
+        }
+        for name, center in expected.items():
+            with self.subTest(frame=name):
+                self.assertEqual(
+                    cp.locate_feed_official_badge(fixture(name), self.templates),
+                    center,
+                )
 
-        现场帧 ``feed_cards_all_todo_live_20261007`` 上，脚本里钉死的 ``(400, 1450)``
-        正好落在卡片 2 的**图片带**（y 1360~1630）里 ⇒ 点下去把图放大成全屏查看器，
-        整条路线卡死（2026-10-08 18:58 / 19:10 两次，外加 10-07 20:39）。
+    def test_locate_feed_official_badge_abstains_outside_the_feed(self):
+        """非信息流页上没有这张卡的外壳标 ⇒ 必须返回 None，调用方不蒙着点。
 
-        现找出来的点必须落在这张图**上面**那条正文带里，并且三条判据都成立。
+        ``signin_success`` / ``stranger_account_page`` 不列入：前者是盖在信息流上的
+        弹窗、后者页面上仍保留信息流卡片，标物理可见，但它们不是 ``feed_home`` 判页，
+        定位函数只在信息流状态里被调用。
         """
-        screen = fixture("feed_cards_all_todo_live_20261007")
-        hint = cm.FEED_FIRST_POST
-        # 先钉住**根因**：脚本那个盲坐标在这一帧上确实是「不能点的地方」。
-        # 少了这一条，将来布局再变、hint 又变回文字带时，用例会「因为别的原因」变绿，
-        # 看上去还在守，其实已经守不住任何东西了。
-        self.assertFalse(
-            cp.feed_tap_band_is_text(screen, hint[1] - cp.FEED_TAP_SLAB // 2, cp.FEED_TAP_SLAB),
-            f"盲坐标 {hint} 在这一帧上居然落在正文带上 —— 这条用例的前提已不成立，"
-            "请换一张真机帧当靶子，别直接删",
-        )
-        found = cp.locate_feed_post_tap(screen, hint)
-        self.assertIsNotNone(found, "在这一帧上必须找得到正文带，否则任务直接作废")
-        assert found is not None
-        x, y = found
-        self.assertEqual(x, hint[0], "x 必须原样沿用脚本给的 hint，不许自己另取一个")
-        self.assertLess(y, hint[1], "现找必须**往上**避开图片，不许还落在图片上")
-        self.assertTrue(
-            cp.feed_tap_band_is_text(screen, y - cp.FEED_TAP_SLAB // 2, cp.FEED_TAP_SLAB),
-            f"现找出来的 {found} 底下那条带不满足「白底 + 有字 + 不是图片」",
-        )
+        for name in (
+            "image_viewer_live_20261008",
+            "post_detail_live_20261006",
+            "post_detail_shifted_live_20261126",
+            "tasks_rows_tight_live_20261213",
+            "tasks_all_done_live_20261006",
+            "tasks_one_browse_done_live_20261006",
+            "exchange_center_live_20261006",
+            "exchange_after_redeem_live_20261006",
+            "share_sheet_live_20261006",
+            "item_detail_live_20261006",
+            "order_confirm_live_20261006",
+            "redeem_success_live_20261006",
+            "network_error_live_20261006",
+        ):
+            with self.subTest(frame=name):
+                self.assertIsNone(
+                    cp.locate_feed_official_badge(fixture(name), self.templates), name
+                )
 
-    def test_locate_feed_post_tap_keeps_the_hint_when_it_already_was_body(self):
-        """盲坐标**已经落在通栏正文上**时，行为必须一点不变。
-
-        ⚠️ 2026-10-18 换判据之后，「原来点得对」这件事的含义变了：
-        以前是「落在一条像文字的带上」，现在是「落在一条**通栏**的带上」。
-        用 ``feed_list`` + ``FEED_FIRST_POST`` 已经测不出这条了 —— 那一帧的
-        ``(400, 1450)`` 其实落在**标题行**（跨度 255），新判据会正确地把它挪到正文段落上
-        （详见 ``test_the_author_row_is_not_clickable_even_though_it_is_text``）。
-        所以这里换一帧、换一个 hint，专门守「该不动就别动」。
-        """
-        screen = fixture("feed_cards_mixed_live_20261007")
-        hint = (400, 1060)
-        self.assertTrue(
-            cp.feed_tap_band_is_post_body(
-                screen, hint[1] - cp.FEED_TAP_SLAB // 2, cp.FEED_TAP_SLAB
-            ),
-            "这条用例的前提是 hint 正好压在正文段落上；前提不成立就换样本，别删用例",
-        )
-        self.assertEqual(
-            cp.locate_feed_post_tap(screen, hint),
-            hint,
-            "hint 本来就压在正文上，现找却把它挪开了 —— 等于换了一套点法",
-        )
-
-    def test_locate_feed_post_tap_abstains_on_the_image_viewer(self):
-        """查看器那一屏上**一条正文带都没有** ⇒ 必须返回 ``None``。
-
-        ⚠️ ``None`` 的语义是「找不到就收手」，调用方**绝不许退回盲坐标**：
-        那正是把一个已经卡死的局面再点一遍。这里是它最容易发生的场合。
-        """
-        self.assertIsNone(
-            cp.locate_feed_post_tap(
-                fixture("image_viewer_live_20261008"), cm.FEED_FIRST_POST
-            )
-        )
-
-    def test_locate_feed_post_tap_rejects_a_landscape_frame(self):
+    def test_locate_feed_official_badge_rejects_a_landscape_frame(self):
         with self.assertRaises(ValueError):
-            cp.locate_feed_post_tap(
-                np.zeros((1080, 1920, 3), np.uint8), cm.FEED_FIRST_POST
+            cp.locate_feed_official_badge(
+                np.zeros((1080, 1920, 3), np.uint8), self.templates
             )
 
 
-class FeedPostTapRulerTests(unittest.TestCase):
-    """「可点的东西必须唯一」—— 2026-10-18 点歪进作者主页之后立的尺子。
+class FeedOfficialBadgeTests(unittest.TestCase):
+    """浏览帖子的点击判据 = 官方帖标题行首的「官」字标（固定外壳图标）。
 
     ## 它守的是什么
 
-    ``feed_tap_band_is_text``（白底 + 有字 + 不是图片）在信息流上**放行两类完全不同的东西**：
-    正文段落，和**作者名行**。两者外观一样、语义完全不同：
-
-    - 点正文段落 ⇒ 打开这一篇帖子（要的）；
-    - 点作者名行 ⇒ 打开**作者账号主页**（一个没登记过的页面）⇒ 认不出 ⇒ 卡死 150 秒。
-
-    事故现场：同一轮实跑、同一个坐标 ``(400, 1444)``，18:30:33 点开帖子、
-    18:30:57（往下滑 800px 之后）点开作者主页。**坐标和判据都没变，变的是底下那行是谁。**
+    标是蓝底白字的圆角方块，与标题内容无关；命中即「这是一张官方帖子卡」。
+    它把「点击落点」从像素统计（白底 / 有字 / 低彩色 / 通栏跨度）换成了对固定
+    外壳图标的直接识别 —— 2026-12-14 早上现场的误点正是统计判据把三周年配图的
+    浅色底边当成正文造成的。
 
     ## 尺子怎么立的
 
-    不是再调一次阈值（那不叫唯一性，只叫改概率），而是换一维**能证伪**的量：
-    这一行的字**横跨多宽**。卡片里只有正文段落通栏，作者名/标题/标签都只有一小条。
-    ``FEED_TAP_SPAN_MIN`` 上面那张实测表：跨度 ≤399 的 63 条全是短行、
-    ≥569 的 116 条全是正文、**400~549 一条都没有**。
+    正样本（8 帧 11 处官方标）全部 ≥0.98，非信息流页最高 ≤0.52；门槛 0.82
+    必须离两边都有大余量，不能贴边。
     """
 
-    def setUp(self):
-        self.screen = fixture("feed_cards_mixed_live_20261007")
+    FEED_FRAMES = (
+        "feed_list_live_20261006",
+        "feed_before_signin_live_20261007",
+        "feed_after_signin_live_20261007",
+        "feed_cards_all_todo_live_20261007",
+        "feed_cards_mixed_live_20261007",
+        "feed_grid_at_top_live_20261009",
+        "feed_home_shifted_live_20261126",
+        "feed_official_badges_live_20261214",
+    )
+    OTHER_FRAMES = (
+        "image_viewer_live_20261008",
+        "post_detail_live_20261006",
+        "post_detail_shifted_live_20261126",
+        "tasks_rows_tight_live_20261213",
+        "exchange_center_live_20261006",
+        "share_sheet_live_20261006",
+    )
 
-    def test_the_author_row_is_not_clickable_even_though_it_is_text(self):
-        """⚠️ 现场帧上的**作者行**：前三条判据全过，第 4 条必须拦住。
+    @classmethod
+    def setUpClass(cls):
+        cls.templates = cp.build_page_templates(TEMPLATES)
+        cls.badge = cls.templates["feed_official_badge"]
 
-        这一帧 y≈910~947 是卡片 2 的作者行（头像 + 「第七史诗」+ 日期）。
-        ``feed_tap_band_is_text`` 在 y=912/918/924/930/936 上**全部为真** ——
-        这就是当初把它放进去的原因，也是事故的全部原因。
+    def _score(self, screen: np.ndarray) -> float:
+        x, y, w, h = cp.FEED_BADGE_STRIP
+        score, _ = cp.best_match(
+            screen[y : y + h, x : x + w].astype(np.float32),
+            self.badge.astype(np.float32),
+        )
+        return float(score)
+
+    def test_the_badge_threshold_sits_in_a_wide_gap_on_every_frame(self):
+        positives = [self._score(fixture(name)) for name in self.FEED_FRAMES]
+        negatives = [self._score(fixture(name)) for name in self.OTHER_FRAMES]
+        self.assertGreaterEqual(min(positives), 0.95, positives)
+        self.assertLessEqual(max(negatives), 0.60, negatives)
+        self.assertGreaterEqual(cp.THRESHOLD - max(negatives), 0.15)
+        self.assertGreaterEqual(min(positives) - cp.THRESHOLD, 0.15)
+
+    def test_the_morning_misclick_frame_now_yields_the_official_badge(self):
+        """12-14 早上的决策帧：落点必须是「官」字标中心，不是配图底边的旧误判点。
+
+        这一帧上三周年活动配图底部有一条 12px 浅色带曾被旧统计判据选中，
+        点击点 (400, 1240) 落在图里 ⇒ 打开图片查看器。现在现找出来的点是
+        标题行首的「官」字标中心 (139, 772)。
         """
-        passed_as_text = [
-            top
-            for top in range(906, 942, 6)
-            if cp.feed_tap_band_is_text(self.screen, top, cp.FEED_TAP_SLAB)
-        ]
-        self.assertGreaterEqual(
-            len(passed_as_text),
-            3,
-            "现场帧上的作者行居然不是「像文字」了 —— 这条用例的前提变了，先复核再改",
-        )
-        for top in passed_as_text:
-            with self.subTest(top=top):
-                self.assertFalse(
-                    cp.feed_tap_band_is_post_body(self.screen, top, cp.FEED_TAP_SLAB),
-                    f"y={top} 的作者名行被判成「可点的正文」—— 点下去就是作者主页，"
-                    "整条路线会卡死在那个认不出的页面上",
-                )
-        # 横跨只有两个字那么宽 —— 这才是它和正文的**真实差别**
-        self.assertLess(cp.feed_tap_band_span(self.screen, 918, cp.FEED_TAP_SLAB), 300)
-
-    def test_the_body_paragraph_right_below_is_clickable(self):
-        """同一帧、同一张卡片里往下几十像素就是正文段落 —— 它**必须**仍然可点。
-
-        ⚠️ 少了这一条，把第 4 条写成 ``span >= 890``（正文全挡掉）也能绿。
-        那样「浏览帖子」会变成永远找不到可点的地方 ⇒ 任务直接作废。
-        """
-        body = 1060
-        self.assertTrue(
-            cp.feed_tap_band_is_text(self.screen, body, cp.FEED_TAP_SLAB),
-            "前提：这一条在旧判据下也是可点的（说明拦它的只能是第 4 条）",
-        )
-        self.assertTrue(
-            cp.feed_tap_band_is_post_body(self.screen, body, cp.FEED_TAP_SLAB)
-        )
-        self.assertGreater(
-            cp.feed_tap_band_span(self.screen, body, cp.FEED_TAP_SLAB), 600
-        )
-
-    def test_the_span_threshold_sits_in_an_empty_gap_on_every_fixture(self):
-        """门槛必须坐在**一条都没有**的空档里，两边都留够余量（不许贴边）。
-
-        这条是「尺子本身准不准」的护栏：全库信息流帧、整条搜索区逐 12px 扫，
-        把被旧判据放行的带的跨度分成「短行」与「正文」两堆，然后要求门槛
-        比短行最大者高至少 50px、比正文最小者低至少 50px。
-
-        ⚠️ 这正是 2026-10-15 那一课的通用版本：**换判据必须同时复核阈值**，
-        而且要看「真阳性地板 ↔ 必须挡住那一类的天花板」之间的间隔，
-        不是看自己调的这版的分数好不好看。
-        """
-        spans: list[int] = []
-        for name in (
-            "feed_list_live_20261006",
-            "feed_before_signin_live_20261007",
-            "feed_after_signin_live_20261007",
-            "feed_cards_all_todo_live_20261007",
-            "feed_cards_mixed_live_20261007",
-            "feed_grid_at_top_live_20261009",
-        ):
-            screen = fixture(name)
-            y0, height = cp.FEED_TAP_STRIP[1], cp.FEED_TAP_STRIP[3]
-            for top in range(y0, y0 + height - cp.FEED_TAP_SLAB + 1, cp.FEED_TAP_SLAB):
-                if cp.feed_tap_band_is_text(screen, top, cp.FEED_TAP_SLAB):
-                    spans.append(cp.feed_tap_band_span(screen, top, cp.FEED_TAP_SLAB))
-        self.assertGreaterEqual(len(spans), 100, "扫到的带太少，这条护栏在空转")
-        short = [span for span in spans if span < cp.FEED_TAP_SPAN_MIN]
-        body = [span for span in spans if span >= cp.FEED_TAP_SPAN_MIN]
-        self.assertTrue(short, "一条短行都没扫到 —— 阈值可能低到没有区分力")
-        self.assertTrue(body, "一条正文都没扫到 —— 阈值可能高到把正文也挡了")
-        self.assertGreaterEqual(
-            cp.FEED_TAP_SPAN_MIN - max(short),
-            50,
-            f"门槛离短行天花板（{max(short)}px）太近，贴边了；空档两端是 "
-            f"{max(short)} ~ {min(body)}",
-        )
-        self.assertGreaterEqual(
-            min(body) - cp.FEED_TAP_SPAN_MIN,
-            50,
-            f"门槛离正文地板（{min(body)}px）太近，贴边了；空档两端是 "
-            f"{max(short)} ~ {min(body)}",
-        )
+        screen = fixture("feed_official_badges_live_20261214")
+        found = cp.locate_feed_official_badge(screen, self.templates)
+        self.assertEqual(found, (139, 772))
+        self.assertNotEqual(found, (400, 1240), "旧误判落点在配图上，绝不能再被选中")
 
 
 if __name__ == "__main__":

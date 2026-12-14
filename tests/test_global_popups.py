@@ -1518,6 +1518,59 @@ def test_arena_rank_reward_popup_rejects_the_pages_around_it():
         ), name
 
 
+def _smith_screen(name):
+    return np.asarray(Image.open(FIXTURES.parent / "epic7_blacksmith" / name).convert("RGB"))
+
+
+def test_smith_upgrade_guard_stops_after_four_unconfirmed_clicks():
+    popup = _smith_screen("emu_08_levelup_01.png")
+    clock = FakeClock()
+    clicks = []
+    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now)
+    runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES),
+        smith_upgrade_templates=popups_module.load_smith_upgrade_templates(TEMPLATES),
+        sleep=clock.sleep, now=clock.now,
+    ))
+    with pytest.raises(RuntimeError, match="铁匠铺升级弹窗点击4次"):
+        runtime.capture()
+    assert len(clicks) == 4
+
+
+def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page():
+    from auto_game_unified.core.matcher import matching_backend
+
+    templates = popups_module.load_smith_upgrade_templates(TEMPLATES)
+    for backend, name in [
+        ("emulator", "emu_08_levelup_01.png"),
+        ("emulator", "emu_03_after_sell_02.png"),
+        ("emulator", "emu_16_after_confirm_01.png"),
+        ("pc", "pc_smith_upgrade_20261214.png"),
+    ]:
+        with matching_backend(backend):
+            popup = _smith_screen(name)
+            recovered = _smith_screen("pc_skill_panel_20261213.png" if backend == "pc" else "emu_01_home_02.png")
+            screens = iter([popup, popup, recovered])
+            clicks = []
+            clock = FakeClock()
+            runtime = Runtime(screens.__next__, clicks.append, monotonic=clock.now)
+            guard = Epic7GlobalPopupGuard(
+                load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
+                sleep=clock.sleep, now=clock.now,
+            )
+            runtime.set_capture_guard(guard)
+            assert runtime.capture() is recovered
+            assert len(clicks) == 1
+            assert 940 <= clicks[0][0] <= 980 and 1080 <= clicks[0][1] <= 1105
+            for top, bottom in [(200, 340), (1040, 1130)]:
+                partial = popup.copy()
+                partial[top:bottom] = 0
+                assert guard._find_popup(partial)[0] is None
+            for other in ("emu_13_challenge_confirm_01.png", "emu_16_challenge_win_01.png",
+                          "emu_09_skill_panel_01.png", "emu_05_storage_list_01.png"):
+                assert guard._find_popup(_smith_screen(other))[0] is None
+
+
 def test_guard_dismisses_the_arena_rank_reward_popup():
     popup = _global_screen("arena_rank_reward_live_20261020.png")
     # 弹窗消掉之后落回的「对手详情/列表」那一页（1982x1132，见上一条的尺寸说明）。

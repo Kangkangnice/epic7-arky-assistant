@@ -182,3 +182,17 @@ def test_cloud_selection_never_reruns_governance_when_already_done(monkeypatch):
     assert ci.main() == 0
     assert run.call_args.args[0][-1].endswith("/test_navigation.py")
     assert not any("docs_index" in t for t in run.call_args.args[0])
+
+
+def test_blacksmith_route_assets_and_tooling_select_real_checks():
+    result = scope.select([
+        "games/epic7/blacksmith.py", "games/epic7/evidence/blacksmith.py",
+        "games/epic7/templates/blacksmith/home_title.png",
+        "tests/fixtures/epic7_blacksmith/pc_reward_1123.png",
+        "desktop/icons/blacksmith.png", "desktop_qt/assets/icons/blacksmith.png",
+        "desktop_qt/brand.py", "tools/gen_status.py", "tools/_audit_icon_vs_text.py",
+    ], lambda _: ("", "def changed(): pass"))
+    assert not result.unknown
+    assert "blacksmith" in result.routes
+    assert {"epic7_blacksmith", "blacksmith_runner", "vision_numbers", "desktop_v65_assets",
+            "status_doc", "vision_category_probe"} <= result.tests

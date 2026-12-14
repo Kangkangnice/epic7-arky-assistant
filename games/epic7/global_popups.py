@@ -989,6 +989,32 @@ _ACCOUNT_LEVEL_UP_THRESHOLD = 0.85
 
 
 @dataclass(frozen=True)
+class SmithUpgradeTemplates:
+    title: np.ndarray
+    close: np.ndarray
+
+
+def load_smith_upgrade_templates(template_dir: Path) -> SmithUpgradeTemplates:
+    return SmithUpgradeTemplates(
+        title=load_template(str(template_dir / "smith_upgrade_title.png")),
+        close=load_template(str(template_dir / "smith_upgrade_close.png")),
+    )
+
+
+def find_smith_upgrade_close(screen: np.ndarray, templates: SmithUpgradeTemplates) -> Match | None:
+    """只有专属标题和底部「轻触后关闭」同时出现，才授权关闭。"""
+    title = _locate_text(screen, templates.title, 0.85, (690, 200, 520, 140),
+                         reference_size=_REFERENCE_SIZE)
+    if title is None:
+        return None
+    close = _locate_text(screen, templates.close, 0.85, (810, 1040, 300, 90),
+                         reference_size=_REFERENCE_SIZE)
+    if close is None:
+        return None
+    return Match(close.center, min(title.score, close.score))
+
+
+@dataclass(frozen=True)
 class AccountLevelUpTemplates:
     title: np.ndarray
     close: np.ndarray
@@ -1673,6 +1699,7 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "gift_claim",
         "account_rank_up",
         "account_level_up",
+        "smith_upgrade",
         "knights_signin",
         "gift_support",
         "knights_weekly_reward",
@@ -1705,6 +1732,7 @@ class Epic7GlobalPopupGuard:
         account_rank_up_templates: AccountRankUpTemplates | None = None,
         # 账号升等与整屏 Rank 提升分别识别。
         account_level_up_templates: AccountLevelUpTemplates | None = None,
+        smith_upgrade_templates: SmithUpgradeTemplates | None = None,
         knights_signin_templates: KnightsSigninTemplates | None = None,
         gift_support_templates: GiftSupportTemplates | None = None,
         knights_weekly_reward_templates: KnightsWeeklyRewardTemplates | None = None,
@@ -1746,6 +1774,7 @@ class Epic7GlobalPopupGuard:
         self.gift_claim_templates = gift_claim_templates
         self.account_rank_up_templates = account_rank_up_templates
         self.account_level_up_templates = account_level_up_templates
+        self.smith_upgrade_templates = smith_upgrade_templates
         self.knights_signin_templates = knights_signin_templates
         self.gift_support_templates = gift_support_templates
         self.knights_weekly_reward_templates = knights_weekly_reward_templates
@@ -1989,6 +2018,16 @@ class Epic7GlobalPopupGuard:
                     "dismiss-account-level-up",
                     "account_level_up_failed",
                     f"账号升等弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        if self.smith_upgrade_templates is not None:
+            match = find_smith_upgrade_close(screen, self.smith_upgrade_templates)
+            if match is not None:
+                return (
+                    match,
+                    "smith_upgrade",
+                    "dismiss-smith-upgrade",
+                    "smith_upgrade_failed",
+                    f"铁匠铺升级弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.knights_signin_templates is not None:
             match = find_knights_signin_close(

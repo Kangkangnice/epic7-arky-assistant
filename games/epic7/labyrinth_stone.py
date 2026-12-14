@@ -356,7 +356,8 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         teleport_confirm_button=load("teleport_confirm_button"),
         teleport_cancel_button=load("teleport_cancel_button"),
         merchant_label=load("merchant_label"),
-        merchant_body=load("merchant_body"),
+        # 从 160×180 的商人图只取脸部，避开摆动的耳朵、衣服和四肢。
+        merchant_body=load("merchant_body")[:40, 53:107],
         shop_title=load("shop_title"),
         stone_category=load("stone_category"),
         stone_in_name=load("stone_in_name"),
@@ -492,17 +493,6 @@ class LabyrinthStoneStateMachine:
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
-        if match is None and name == "merchant_body":
-            # 商人姿势变化时复核轮廓，必须仍在招牌正下方。
-            body = locate_with_fallback(
-                name, screen, template, 0.88, region=atom.region,
-                reference_size=atom.reference_size, mode="smooth",
-            )
-            label = self._locate(screen, "merchant_label")
-            if body and label and abs(body.center[0] - label.center[0]) <= 15 and (
-                195 <= body.center[1] - label.center[1] <= 235
-            ):
-                return body
         # PC 列表补救仅在共享素材兼容分支启用；回归见 test_the_list_page_fix_is_pc_only。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
@@ -1054,13 +1044,15 @@ class LabyrinthStoneStateMachine:
         page = state_label(LabyrinthStoneState.MERCHANT_ROOM)
         if self.shop_done:
             return self._open_pause(screen, page)
-        body = self._required(screen, "merchant_body")
+        face = self._required(screen, "merchant_body")
+        # 脸中心在素材第 20 行，点击仍落在身体中心（第 90 行）。
+        point = (face.center[0], face.center[1] + round(70 * face.scale))
         return self._action(
             "open-shop",
-            point=body.center,
+            point=point,
             source_page=page,
             target_pages=(state_label(LabyrinthStoneState.SHOP),),
-            reason=f"点蓝松鼠本体开商店（点它头顶的「流浪商人」标签没用，中心={body.center}）",
+            reason=f"按蓝松鼠脸部定位，点身体开店（脸部中心={face.center}，点击={point}）",
         )
 
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:

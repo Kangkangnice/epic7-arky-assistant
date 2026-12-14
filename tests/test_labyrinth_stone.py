@@ -703,11 +703,18 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     assert machine._purchase_tally() == "（本轮确认购买 0 件）"
 
 
-def test_merchant_pose_requires_body_below_label():
+def test_merchant_face_tracks_body_click_despite_pose_change():
     screen = frame("merchant_room")
-    screen[615:740, 800:1180] = np.roll(screen[615:740, 800:1180], 8, axis=1)
+    screen[570:740, 800:1180] = np.roll(screen[570:740, 800:1180], 14, axis=1)
     machine = build_machine(entered=True)
-    assert machine.next_action(screen).name == "open-shop"
+    action = machine.next_action(screen)
+    assert action.name == "open-shop"
+    assert action.point == pytest.approx((958, 612), abs=3)
+
+
+def test_merchant_label_alone_cannot_open_shop():
+    machine = build_machine(entered=True)
+    screen = frame("merchant_room")
     screen[470:740, 800:1180] = 0
     with pytest.raises(UnrecognizedScreen, match="merchant_body"):
         machine.next_action(screen)
@@ -748,6 +755,8 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
         )
     )
 
+    rows = sorted(button.center[1] for button in machine._locate_all(mid, "buy_button"))
+    assert machine._shop_rows_match(rows, labyrinth_stone.SHOP_BOTTOM_BUY_ROWS)
     action = machine.next_action(mid)
 
     assert machine.shop_scroll_verified == 1

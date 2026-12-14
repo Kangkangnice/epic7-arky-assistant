@@ -180,6 +180,33 @@ def _short_failure(detail: str, limit: int = 90) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _player_safe_text(text: str) -> str:
+    """从玩家文字移除诊断碎片；原运行日志和结果结构不变。"""
+    text = re.sub(r"等待画面\[([^\]]+)\]超时无进展", r"\1，但没有继续推进", text)
+    text = re.sub(r"[；;]\s*(?:已安全停止并保存诊断|已保存诊断|诊断\s*=).*$",
+                  lambda m: "；已安全停止" if "已安全停止" in m[0] else "", text)
+    text = re.sub(r"(?:[A-Za-z]:[\\/]|/(?:home|tmp|workspace|Users|var)/)[^\s，。；\]\)）]+", "", text)
+    text = re.sub(r"(?:\s*[@＠])?\(\d+,\s*\d+\)(?:\s*分\s*\d+(?:\.\d+)?)?", "", text)
+    text = re.sub(r"（y=\d+(?:、y=\d+)*）", "", text)
+    text = re.sub(r"[（(](?:近白占比|匹配分数|亮度|峰值画面差)[^）)]*[）)]", "", text)
+    text = re.sub(r"(?:来源指纹|最终指纹|峰值画面差|匹配分数|阈值|坐标)\s*[=:：]\s*[^，。；\s]+", "", text)
+    return text.strip(" ，。；")
+
+
+def _player_arena_score(text: str) -> str:
+    return re.sub(
+        r"胜 (\d+) / 负 (\d+)(?:（未知 (\d+)）)?",
+        lambda m: f"{m[1]} 胜 {m[2]} 负" + (f"（{m[3]} 场胜负未确认）" if m[3] else ""),
+        text,
+    )
+
+
+def _player_result_word(outcome: DailyOutcome) -> str:
+    if outcome.mode == "world_boss" and outcome.cycles == 0 and outcome.status in {"completed", "resource"}:
+        return "未出战" if outcome.note == "今日次数已用完，本轮未出战" else "未记录结算"
+    return outcome.display_word()
+
+
 def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -> str:
     """只翻译已知诊断句式；不凭失败文本补猜原因。"""
     text = _short_failure(detail, 300)
@@ -192,6 +219,7 @@ def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -
             "操作后没看到预期页面",
             text,
         )
+        text = _player_safe_text(text) or "详细情况见诊断日志"
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -214,6 +242,9 @@ def _player_note(mode: str, note: str) -> str:
         )
     if mode == "sanctuary":
         return note.replace("照料未见可用态", "没看到可以照料的提示")
+    if mode == "world_boss":
+        note = re.sub(r"^完成首领战 (\d+) 场$", r"已结算 \1 场首领战", note)
+        return note.replace("主页按钮为「管理辅助队伍」", "停在「管理辅助队伍」入口")
     if mode == "craft_equipment":
         return note.replace("整理方式=", "选择的整理方式：")
     return note
@@ -313,10 +344,10 @@ class DailyReport:
         按显示词计数，含待确认；自然终点归完成，资源限制归未完成。
         总数与逐条明细一致，收尾待确认独立统计。
         """
-        words = ("完成", "未完成", "失败", "已停止", "未执行", "待确认")
+        words = ("完成", "未完成", "未记录结算", "未出战", "失败", "已停止", "未执行", "待确认")
         counts = {word: 0 for word in words}
         for outcome in self.outcomes:
-            word = outcome.display_word()
+            word = _player_result_word(outcome)
             if word in counts:
                 counts[word] += 1
         parts = [f"任务 {len(self.outcomes)} 项"]
@@ -331,17 +362,28 @@ class DailyReport:
 
     def _outcome_line(self, outcome: DailyOutcome, *, brief: bool = False) -> str:
         """同一条路线结果用于结果卡、明细与通知，不改变原始状态或计数。"""
-        parts = [outcome.label, outcome.display_word()]
-        if outcome.cycles is not None and outcome.mode not in _NO_PLAYER_CYCLE_COUNT:
+        parts = [outcome.label, _player_result_word(outcome)]
+        if outcome.cycles is not None and outcome.mode not in _NO_PLAYER_CYCLE_COUNT and not (
+            outcome.mode == "world_boss" and (outcome.cycles == 0 or outcome.note)
+        ) and not (
+            outcome.mode == "moonlight_theater" and outcome.note and outcome.target_cycles == 99
+        ):
             rounds = str(outcome.cycles)
             if outcome.target_cycles is not None:
                 rounds += f"/{outcome.target_cycles}"
             unit = _PLAYER_RESULT_UNITS.get(outcome.mode, "轮")
             parts.append(f"{rounds}{'' if brief else ' '}{unit}")
         if outcome.outcome_summary:
-            parts.append(outcome.outcome_summary)
+            summary = outcome.outcome_summary
+            if outcome.mode == "arena":
+                summary = _player_arena_score(summary)
+            safe_summary = _player_safe_text(summary)
+            if safe_summary:
+                parts.append(safe_summary)
         if outcome.note:
-            parts.append(_player_note(outcome.mode, outcome.note))
+            safe_note = _player_safe_text(_player_note(outcome.mode, outcome.note))
+            if safe_note:
+                parts.append(safe_note)
         elif outcome.mode == "hero_synthesis" and outcome.cycles:
             parts.append("已检查英雄列表，不代表刻印成功次数")
         if outcome.closeout_warning:

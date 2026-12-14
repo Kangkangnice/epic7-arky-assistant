@@ -54,8 +54,8 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "skill_panel_title": (860, 425, 200, 115),
     # 升级挑战面板「升级奖励」。
     "challenge_panel_reward": (660, 200, 680, 150),
-    # 「升级挑战成功」标题。
-    "challenge_win_title": (660, 310, 600, 150),
+    # 成功弹窗顶部的红发人物，避开下方标题。
+    "challenge_win_portrait": (890, 160, 256, 190),
     # 保管箱底部「一键出售」。避开上方 1.72M 与下方「轻触后关闭」。
     "storage_sell_all": (700, 880, 540, 150),
     # 挑战界面左下「重新挑战」圆钮与文字。**只作页面证据，不作点击目标**。
@@ -74,19 +74,19 @@ _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 _PAGES = (
     PageEvidence(
         "blacksmith.challenge_win",
-        required=("challenge_win_title",),
+        required=("challenge_win_portrait",),
         forbidden=("challenge_panel_reward",),
     ),
     PageEvidence(
         "blacksmith.challenge_panel",
         required=("challenge_panel_reward",),
-        forbidden=("challenge_win_title",),
+        forbidden=("challenge_win_portrait",),
     ),
     PageEvidence(
         "blacksmith.skill_panel",
         required=("skill_panel_title",),
         forbidden=(
-            "challenge_win_title",
+            "challenge_win_portrait",
             "challenge_panel_reward",
             "storage_sell_all",
             "battle_retry_button",
@@ -97,7 +97,7 @@ _PAGES = (
         required=("storage_sell_all",),
         forbidden=(
             "skill_panel_title",
-            "challenge_win_title",
+            "challenge_win_portrait",
             "challenge_panel_reward",
         ),
     ),
@@ -114,7 +114,7 @@ _PAGES = (
         required=("home_title",),
         forbidden=(
             "skill_panel_title",
-            "challenge_win_title",
+            "challenge_win_portrait",
             "challenge_panel_reward",
             "storage_sell_all",
             "battle_retry_button",
@@ -127,7 +127,7 @@ _VISUAL_KINDS = {
     "challenge_bar": VisualKind.COMPOSITE,
     "skill_panel_title": VisualKind.TEXT,
     "challenge_panel_reward": VisualKind.TEXT,
-    "challenge_win_title": VisualKind.TEXT,
+    "challenge_win_portrait": VisualKind.ICON,
     "storage_sell_all": VisualKind.TEXT,
     "battle_retry_button": VisualKind.COMPOSITE,
 }
@@ -138,7 +138,6 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "challenge_bar",
     "skill_panel_title",
     "challenge_panel_reward",
-    "challenge_win_title",
     "storage_sell_all",
 })
 

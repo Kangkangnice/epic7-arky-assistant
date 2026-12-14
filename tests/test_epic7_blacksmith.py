@@ -108,6 +108,10 @@ def test_visual_profile_covers_every_shared_asset():
     assert validate_profile(profile, TEMPLATES) == []
     assert {a.template_path for a in profile.atoms.values()} == {p.name for p in TEMPLATES.glob("*.png")}
     for key, atom in profile.atoms.items():
+        if key == "challenge_win_portrait":
+            assert atom.visual_kind == VisualKind.ICON
+            assert not atom.text_fallback
+            continue
         composite = key in {"challenge_bar", "battle_retry_button"}
         assert atom.visual_kind == (VisualKind.COMPOSITE if composite else VisualKind.TEXT)
         assert atom.text_fallback == (key != "battle_retry_button")
@@ -224,6 +228,15 @@ def test_pc_reward_two_precedes_full_storage(machine):
     screen[145:330, 1460:1890] = _screen("pc_reward_two_20261214.png")
     with matching_backend("pc"):
         assert machine.next_action(screen).name == "claim_reward"
+
+
+def test_pc_challenge_win_confirms_reward(machine):
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend("pc"):
+        action = machine.next_action(_screen("pc_challenge_win_20261214.png"))
+    assert action.name == "confirm_challenge_win"
+    assert action.point == (960, 827)
 
 
 def test_pc_storage_full_38_uses_current_frame_and_sell_button(machine):

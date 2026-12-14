@@ -214,7 +214,7 @@ class BlacksmithTemplates:
     challenge_bar: np.ndarray
     skill_panel_title: np.ndarray
     challenge_panel_reward: np.ndarray
-    challenge_win_title: np.ndarray
+    challenge_win_portrait: np.ndarray
     storage_sell_all: np.ndarray
     battle_retry_button: np.ndarray
 
@@ -226,7 +226,7 @@ def build_blacksmith_templates(template_dir: Path) -> BlacksmithTemplates:
         challenge_bar=load_template(str(template_dir / "challenge_bar.png")),
         skill_panel_title=load_template(str(template_dir / "skill_panel_title.png")),
         challenge_panel_reward=load_template(str(template_dir / "challenge_panel_reward.png")),
-        challenge_win_title=load_template(str(template_dir / "challenge_win_title.png")),
+        challenge_win_portrait=load_template(str(template_dir / "challenge_win_portrait.png")),
         storage_sell_all=load_template(str(template_dir / "storage_sell_all.png")),
         battle_retry_button=load_template(str(template_dir / "battle_retry_button.png")),
     )

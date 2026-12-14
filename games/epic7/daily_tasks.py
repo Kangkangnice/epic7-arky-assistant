@@ -180,17 +180,18 @@ def _short_failure(detail: str, limit: int = 90) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _human_reason(detail: str, limit: int = 48) -> str:
+def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -> str:
     """只翻译已知诊断句式；不凭失败文本补猜原因。"""
     text = _short_failure(detail, 300)
     prefix, sep, rest = text.partition(": ")
     if sep and prefix.isidentifier() and rest:
         text = rest
-    text = re.sub(
-        r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
-        "操作后没看到预期页面",
-        text,
-    )
+    if player_route:
+        text = re.sub(
+            r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
+            "操作后没看到预期页面",
+            text,
+        )
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -344,13 +345,13 @@ class DailyReport:
         elif outcome.mode == "hero_synthesis" and outcome.cycles:
             parts.append("已检查英雄列表，不代表刻印成功次数")
         if outcome.closeout_warning:
-            parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
+            parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning, player_route=True)}）")
         if not brief and outcome.elapsed_seconds is not None:
             parts.append(_format_duration(outcome.elapsed_seconds))
         if outcome.status == "not_supported":
             parts.append("当前运行环境不提供此路线")
         elif outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"}:
-            parts.append(_human_reason(outcome.detail) if outcome.detail else {
+            parts.append(_human_reason(outcome.detail, player_route=True) if outcome.detail else {
                 "failed": "未记录停在哪一步",
                 "skipped": "未记录跳过原因",
                 "stopped": "未记录停止原因",
@@ -359,7 +360,7 @@ class DailyReport:
         elif outcome.resource_reason and outcome.resource_reason not in (
             outcome.note or ""
         ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
-            parts.append(_human_reason(outcome.resource_reason))
+            parts.append(_human_reason(outcome.resource_reason, player_route=True))
         elif outcome.status == "resource" and not outcome.is_natural_end():
             # 明细最后一段作为原因显示，不能把前面的进度或结果说明错拆成原因。
             parts.append("还没达到本次目标")
@@ -372,7 +373,7 @@ class DailyReport:
         lines.append(self._headline())
         lines.extend(self._outcome_line(outcome) for outcome in self.outcomes)
         if self.aborted_reason:
-            lines.append(f"已中止：{_human_reason(self.aborted_reason, 90)}")
+            lines.append(f"已中止：{_human_reason(self.aborted_reason, 90, player_route=True)}")
         if self.countdown_note:
             lines.append(self.countdown_note)
         return lines
@@ -384,7 +385,7 @@ class DailyReport:
         lines.append(self._headline())
         lines.extend(self._outcome_line(outcome, brief=True) for outcome in self.outcomes)
         if self.aborted_reason:
-            lines.append(f"中止原因：{_human_reason(self.aborted_reason, 90)}")
+            lines.append(f"中止原因：{_human_reason(self.aborted_reason, 90, player_route=True)}")
         return lines
 
 

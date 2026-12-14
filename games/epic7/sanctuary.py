@@ -397,10 +397,15 @@ class SanctuaryRunner(ModeRunnerBase):
     _SHORT_RETRY_SECONDS = 8.0
 
     def route_note(self) -> str:
-        """汇总达到巡检终点的观察事实，不推断每项实际到账。"""
-        if self.runtime.dry_run or self.machine.completed_cycles < 1:
+        """只汇总已看到领取弹窗的来源；不读取或推断奖励内容。"""
+        if self.runtime.dry_run:
             return ""
-        return "精灵之森未识别到可领产出；照料未见可用态"
+        if self._claimed_sources:
+            sources = "、".join(dict.fromkeys(self._claimed_sources))
+            return f"已确认领取：{sources}；奖励种类和数量未读取"
+        if self.machine.completed_cycles >= 1:
+            return "本次没有确认到领取记录；检查结束时没看到可领产出"
+        return ""
 
     def __init__(
         self,
@@ -418,6 +423,16 @@ class SanctuaryRunner(ModeRunnerBase):
             poll_seconds=poll_seconds,
             recovery_gate=recovery_gate,
         )
+        self._claimed_sources: list[str] = []
+
+    def _transition_success_detail(
+        self, previous_action: SanctuaryAction, current_action: SanctuaryAction | None
+    ) -> str:
+        # 公共执行器只在点击已通过目标页验收后调用；不按尝试点击记账。
+        if not self.runtime.dry_run and previous_action.name == "claim-row":
+            source = claim_row_label(previous_action.point[1]).partition("·")[2]
+            self._claimed_sources.append(source)
+        return super()._transition_success_detail(previous_action, current_action)
 
     def _state_label(self, state: SanctuaryState) -> str:
         return state_label(state)

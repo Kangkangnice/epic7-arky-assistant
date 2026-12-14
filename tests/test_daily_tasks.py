@@ -811,6 +811,8 @@ def _note_runner(module_name: str, *, dry_run: bool = False, **machine):
     runner = object.__new__(getattr(module, NOTE_RUNNERS[module_name]))
     runner.runtime = SimpleNamespace(dry_run=dry_run)
     runner.machine = SimpleNamespace(**machine)
+    if module_name == "sanctuary":
+        runner._claimed_sources = []
     return runner
 
 
@@ -905,7 +907,7 @@ def test_sanctuary_note_only_after_a_finished_round():
     runner = _note_runner("sanctuary", completed_cycles=0)
     assert runner.route_note() == ""
     runner.machine.completed_cycles = 1
-    assert runner.route_note() == "精灵之森未识别到可领产出；照料未见可用态"
+    assert runner.route_note() == "本次没有确认到领取记录；检查结束时没看到可领产出"
 
 
 def test_reported_cycles_prefers_the_runner_hook_over_the_raw_completed_count():
@@ -2452,3 +2454,23 @@ def test_community_player_note_uses_observed_status_without_claiming_new_rewards
     runner.runtime.dry_run = True
     progress.signed_in = True
     assert CommunityRunner.route_note(runner) == ""
+
+
+def test_sanctuary_reports_only_sources_with_a_confirmed_reward_popup():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.evidence.sanctuary import CLAIM_ROW_CENTERS
+
+    runner = _note_runner("sanctuary", completed_cycles=1)
+    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]))
+    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]))
+    assert "没有确认到领取" in runner.route_note()
+    runner._transition_success_detail(care, None)
+    assert "没有确认到领取" in runner.route_note()
+    runner._transition_success_detail(claim, None)
+    assert runner.route_note() == "已确认领取：企鹅巢穴；奖励种类和数量未读取"
+    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]))
+    runner._transition_success_detail(second, None)
+    assert runner.route_note() == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
+    runner.runtime.dry_run = True
+    assert runner.route_note() == ""

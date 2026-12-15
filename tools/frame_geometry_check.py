@@ -1,0 +1,139 @@
+"""Inspect one accepted frame in the legacy and content coordinate systems.
+
+Developer-only. No Runner, game input, image output, or network reporting.
+The live backend uses existing capture and validation; PC capture may restore
+a minimized window and emulator discovery may connect ADB.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from auto_game_unified.core import frame_geometry as geometry
+from auto_game_unified.core.image_io import imread
+
+
+def _capture_once(backend: str) -> np.ndarray:
+    if backend == "pc":
+        from auto_game_unified.core.pc_window import Epic7PcWindow
+
+        return Epic7PcWindow().capture()
+    if backend == "emulator":
+        from auto_game_unified.core.window import Epic7Window
+
+        return Epic7Window().capture()
+    raise ValueError("Unknown capture backend")
+
+
+def _read_text(screen, region, literal, reference_size):
+    from auto_game_unified.games.epic7.shared_text import find_exact_text
+
+    return find_exact_text(screen, region, literal, reference_size)
+
+
+def _lobby_text(legacy: np.ndarray, content: np.ndarray) -> dict:
+    from auto_game_unified.games.epic7.lobby_text_evidence import _BATTLE_REGION
+
+    x, y, w, h = _BATTLE_REGION
+    render_w, render_h = geometry.RENDER_SIZE
+    y0 = max(0, y - geometry.LEGACY_TOP)
+    x1 = min(render_w, x + w)
+    y1 = min(render_h, y + h - geometry.LEGACY_TOP)
+    clipped_region = (x, y0, x1 - x, y1 - y0)
+    old_match = _read_text(legacy, _BATTLE_REGION, "战斗", geometry.REFERENCE_SIZE)
+    new_match = _read_text(content, clipped_region, "战斗", geometry.RENDER_SIZE)
+    old_point = geometry.to_render_point(old_match.center) if old_match is not None else None
+    new_point = new_match.center if new_match is not None else None
+
+    if old_match is None and new_match is None:
+        status = "no_literal_confirmed"
+    elif old_point is not None and old_point == new_point:
+        status = "same_literal_and_point"
+    else:
+        status = "different"
+    return {
+        "legacy_roi_width": w,
+        "clipped_roi_width": clipped_region[2],
+        "legacy": (
+            {"point_in_content": list(old_point) if old_point is not None else None,
+             "score": old_match.score}
+            if old_match is not None else None
+        ),
+        "clipped": (
+            {"point_in_content": list(new_point), "score": new_match.score}
+            if new_match is not None else None
+        ),
+        "status": status,
+    }
+
+
+def inspect_canvas(legacy: np.ndarray, *, source: str, lobby_battle_text: bool = False) -> dict:
+    """One observed image, two views. Points in the report are never sent to a backend."""
+    ref_w, ref_h = geometry.REFERENCE_SIZE
+    width, height = geometry.RENDER_SIZE
+    top = geometry.LEGACY_TOP
+    if legacy.shape != (ref_h, ref_w, 3) or legacy.dtype != np.uint8:
+        raise ValueError("需要 1982×1132 的旧画布 RGB 图；不猜测坐标域或进行缩放")
+    # Read-only slice. Do not feed either view back into observation/retry state.
+    content = legacy[top : top + height, :width].view()
+    content.setflags(write=False)
+    rebuilt = geometry.embed_render_frame(content)
+    padding_is_zero = not (np.any(legacy[:top]) or np.any(legacy[:, width:]))
+    probe = {
+        "content_origin": (0, top),
+        "content_bottom_right": (width - 1, top + height - 1),
+        "top_padding": (0, top - 1),
+        "right_padding": (width, top),
+    }
+    points = {name: geometry.to_render_point(point) for name, point in probe.items()}
+    report = {
+        "mode": "read_only",
+        "source": source,
+        "observations": 1,
+        "coordinate_domains": {
+            "legacy": list(geometry.REFERENCE_SIZE),
+            "content": list(geometry.RENDER_SIZE),
+        },
+        "padding_is_zero": padding_is_zero,
+        "exact_round_trip": np.array_equal(rebuilt, legacy),
+        "anchor_points": {name: list(point) if point is not None else None for name, point in points.items()},
+    }
+    if lobby_battle_text:
+        report["lobby_battle_text"] = _lobby_text(legacy, content)
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sources = parser.add_mutually_exclusive_group(required=True)
+    sources.add_argument("--backend", choices=("pc", "emulator"))
+    sources.add_argument("--fixture", type=Path, help="a local legacy 1982×1132 PNG")
+    parser.add_argument(
+        "--lobby-battle-text", action="store_true",
+        help="compare the '战斗' literal only when the observed screen is a lobby fixture or lobby",
+    )
+    args = parser.parse_args(argv)
+    source = args.backend or "fixture"
+    try:
+        if args.backend:
+            frame = _capture_once(args.backend)
+        else:
+            frame_bgr = imread(args.fixture)
+            if frame_bgr is None:
+                raise ValueError("invalid fixture")
+            frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        report = inspect_canvas(frame, source=source, lobby_battle_text=args.lobby_battle_text)
+    except Exception as error:  # tool boundary: no absolute paths or raw OCR text in the report
+        print(json.dumps({"mode": "read_only", "source": source, "error": type(error).__name__}))
+        return 1
+    print(json.dumps(report, ensure_ascii=True, indent=2))
+    return 0 if report["exact_round_trip"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

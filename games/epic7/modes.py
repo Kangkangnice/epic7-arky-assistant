@@ -1056,7 +1056,7 @@ MODE_SPECS = {
         ),
     ),
     "moonlight_theater": ModeSpec(
-        player_result_unit="轮",
+        player_result_unit=None,
         player_result_evidence="已有观览说明优先；内部 99 上限不作玩家进度。",
         name="moonlight_theater",
         label="月光剧场",

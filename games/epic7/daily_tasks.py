@@ -215,6 +215,19 @@ def _player_result_word(outcome: DailyOutcome) -> str:
     return outcome.display_word()
 
 
+_PLAYER_STOP_REASONS = {
+    "月塔这一层打不过（战斗 FAILED 结算页）": "本层挑战未通过",
+    "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成": "本期支线可入场次数已用尽",
+    "合成结果覆盖层未完整识别，禁止点击底层返回": "未确认合成结果，已停止",
+    "骑士团请求支援亮度未知，不能判可点或已请求": "未看清请求支援的状态，已停止",
+    "宠物用品区判据未知，停止并留证": "未看清宠物用品状态，已停止",
+    "月光剧场战斗出现意外结果：unknown": "未确认月光剧场战斗结果",
+    "奖励弹窗认到了但关闭键定位失败": "找不到关闭奖励弹窗的按钮",
+    "装备制作画面未通过页面识别": "未识别到装备制作页面",
+    "购买企鹅画面未通过页面识别": "未识别到企鹅购买页面",
+}
+
+
 def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -> str:
     """只翻译已知诊断句式；不凭失败文本补猜原因。"""
     text = _short_failure(detail, 300)
@@ -222,6 +235,7 @@ def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -
     if sep and prefix.isidentifier() and rest:
         text = rest
     if player_route:
+        text = _PLAYER_STOP_REASONS.get(text, text)
         text = re.sub(
             r"^本期活动剧情已看完：连续\s*(\d+)\s*次点完后画面没有往前走"
             r"（变化像素=\d+，阈值=\d+）$",
@@ -425,16 +439,20 @@ class DailyReport:
         if outcome.cycles is not None and unit and not (
             outcome.mode == "world_boss" and (outcome.cycles == 0 or outcome.note)
         ) and not (
+            outcome.mode == "side_story"
+            and outcome.target_cycles == 99
+            and outcome.cycles == 0
+            and outcome.is_natural_end()
+            and outcome.resource_reason == "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成"
+        ) and not (
             outcome.mode == "shop_refresh"
             and outcome.cycles == outcome.target_cycles == 0
             and re.search(r"刷新\s*0\s*次", outcome.note or "")
         ) and not (
-            outcome.mode == "moonlight_theater"
-            and outcome.note
-            and (
-                outcome.target_cycles == 99
-                or (outcome.cycles == 0 and outcome.note == "本轮未记入观览处理进度")
-            )
+            outcome.mode in {"penguin_purchase", "craft_equipment"}
+            and outcome.cycles == outcome.target_cycles
+            and outcome.cycles > 0
+            and re.search(rf"共\s*{outcome.cycles}\s*轮", outcome.note or "")
         ):
             rounds = str(outcome.cycles)
             if outcome.target_cycles is not None:

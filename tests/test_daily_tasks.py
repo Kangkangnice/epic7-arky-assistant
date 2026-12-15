@@ -2777,3 +2777,62 @@ def test_new_route_player_result_gate_rejects_missing_and_generic_cases():
     with pytest.raises(AssertionError, match="通用超时"):
         _assert_required_player_result_cases(registry, {mode: (success, generic)})
     _assert_required_player_result_cases(registry, {mode: (success, specific)})
+
+
+@pytest.mark.parametrize(
+    ("mode", "label", "status", "raw", "player"),
+    [
+        ("tower", "月塔", "resource", "月塔这一层打不过（战斗 FAILED 结算页）", "本层挑战未通过"),
+        ("hero_synthesis", "英雄合成", "failed", "合成结果覆盖层未完整识别，禁止点击底层返回", "未确认合成结果，已停止"),
+        ("knights_donation", "骑士团捐赠", "failed", "骑士团请求支援亮度未知，不能判可点或已请求", "未看清请求支援的状态，已停止"),
+        ("pet_adoption", "宠物领养", "failed", "宠物用品区判据未知，停止并留证", "未看清宠物用品状态，已停止"),
+        ("moonlight_theater", "月光剧场", "failed", "月光剧场战斗出现意外结果：unknown", "未确认月光剧场战斗结果"),
+        ("achievement", "成就领取", "failed", "奖励弹窗认到了但关闭键定位失败", "找不到关闭奖励弹窗的按钮"),
+        ("craft_equipment", "装备制作", "failed", "装备制作画面未通过页面识别", "未识别到装备制作页面"),
+        ("penguin_purchase", "企鹅购买", "failed", "购买企鹅画面未通过页面识别", "未识别到企鹅购买页面"),
+    ],
+)
+def test_player_stop_translation_preserves_raw_reason(mode, label, status, raw, player):
+    outcome = DailyOutcome(
+        mode, label, status, detail=raw,
+        resource_reason=raw if status == "resource" else None,
+    )
+    report = DailyReport([outcome])
+    for line in (report.result_lines()[1], report.brief_lines()[1]):
+        assert player in line and raw not in line
+    assert raw in report.summary_line()
+    assert outcome.status == status
+
+
+def test_side_story_natural_exhaustion_does_not_show_internal_default_target():
+    reason = "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成"
+    for target, show_rounds in ((99, False), (2, True)):
+        outcome = DailyOutcome(
+            "side_story", "支线故事", "resource",
+            cycles=0, target_cycles=target, natural_end=True, resource_reason=reason,
+        )
+        report = DailyReport([outcome])
+        assert outcome.status == "resource"
+        assert "本期支线可入场次数已用尽" in report.result_lines()[1]
+        assert (f"0/{target}" in report.result_lines()[1]) == show_rounds
+
+
+def test_player_result_does_not_duplicate_completed_craft_rounds_or_hide_unfinished_target():
+    for planned, show_progress in ((2, False), (3, True)):
+        outcome = DailyOutcome(
+            "craft_equipment", "装备制作", "resource" if show_progress else "completed",
+            cycles=2, target_cycles=planned, note="已制作 20 件双足飞龙·武器，共 2 轮，整理方式=出售",
+        )
+        report = DailyReport([outcome])
+        line = report.result_lines()[1]
+        assert (f"2/{planned} 轮" in line) == show_progress
+        assert "20 件双足飞龙·武器，共 2 轮" in line
+        assert "选择的整理方式：出售" in line
+
+
+def test_moonlight_resource_stop_does_not_turn_internal_cycles_into_viewing_progress():
+    report = DailyReport([DailyOutcome(
+        "moonlight_theater", "月光剧场", "resource",
+        cycles=0, target_cycles=2, resource_reason="装备背包已满",
+    )])
+    assert report.result_lines()[1] == "月光剧场 · 未完成 · 装备背包已满"

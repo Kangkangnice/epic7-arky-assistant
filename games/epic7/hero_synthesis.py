@@ -31,6 +31,7 @@ from auto_game_unified.games.epic7.hero_vision import (
     BUTTON_DISC_RADIUS,
     EQUIPMENT_TAB_ZONE,
     FilterObservation,
+    GradeSortObservation,
     HERO_INFO_TAB_ZONE,
     REFERENCE_SIZE,
     SELECTED_TAB_BLUE_MIN,
@@ -124,6 +125,8 @@ class HeroTemplates:
     # 构造期门槛见 HeroSynthStateMachine._assert_anchor_templates。
     filter_attribute_label: np.ndarray
     filter_star3_unselected: np.ndarray
+    filter_sort_grade_selected: np.ndarray
+    filter_sort_grade_unselected: np.ndarray
     # SSS材料徽记有前排大卡与后排缩小形态；前排模板对后排仅0.5957。
     # 候选均为必需；任一过阈即取最高分。
     sss_material: tuple[np.ndarray, ...]
@@ -175,6 +178,12 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         ),
         filter_star3_unselected=load_template(
             str(hero / "filter_star3_unselected.png")
+        ),
+        filter_sort_grade_selected=load_template(
+            str(hero / "filter_sort_grade_selected.png")
+        ),
+        filter_sort_grade_unselected=load_template(
+            str(hero / "filter_sort_grade_unselected.png")
         ),
         sss_material=tuple(
             load_template(str(template_root / path))
@@ -292,6 +301,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 点击点（参考尺寸坐标）
     _FUNNEL_POINT = (1540, 191)
     _STAR3_POINT = (1110, 636)
+    # 筛选面板右侧「级别（★）」排序项与降序方向开关；位置以对应模板命中中心为基准。
+    # 模板中心到可点击行中部的偏移及到降序方向的偏移按参考画布标定。
+    _GRADE_SORT_CLICK_OFFSET = (110, 2)
+    _GRADE_SORT_DESC_OFFSET = (287, -7)
     # 模拟器截图是 1920x1080 渲染画面上方补 52px 的旧画布；
     # 点击下一张卡的主体区域，不点击战力数字或卡片边界。
     _NEXT_CARD_POINT = (1800, 591)
@@ -474,6 +487,15 @@ class HeroSynthStateMachine(HeroVisionMixin):
             return False, None
 
         observation = self._observe_filter(screen)
+        panel_open = observation in (
+            FilterObservation.FILTER_OPEN_STAR3_SELECTED,
+            FilterObservation.FILTER_OPEN_STAR3_UNSELECTED,
+        )
+        sort_observation = (
+            self._observe_grade_sort(screen)
+            if panel_open
+            else GradeSortObservation.UNKNOWN
+        )
         labels = {
             FilterObservation.HERO_LIST_FILTER_CLOSED: "英雄列表",
             FilterObservation.FILTER_OPEN_STAR3_SELECTED: "筛选面板（三星已选中）",
@@ -493,23 +515,67 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 target_pages=("筛选面板（三星已选中）",),
                 reason=(
                     "级别与属性锚点存在，三星深色按钮存在；"
-                    f"{self._filter_evidence_summary()}"
+                    f"{self._filter_evidence_summary()} "
+                    f"排序={sort_observation.value}"
                 ),
             )
 
         if observation is FilterObservation.FILTER_OPEN_STAR3_SELECTED:
             self.state = HeroSynthState.FILTER
-            self._filter_close_pending = True
-            return True, HeroAction(
-                "close_filter",
-                self._scaled_point(screen, self._FUNNEL_POINT),
-                source_page="筛选面板（三星已选中）",
-                target_pages=("英雄列表",),
-                reason=(
-                    "级别与属性锚点存在，三星白底按钮存在；"
-                    f"{self._filter_evidence_summary()}"
-                ),
-            )
+            if sort_observation is GradeSortObservation.OTHER:
+                self._filter_close_pending = False
+                unselected = self._locate(
+                    screen, "filter_sort_grade_unselected"
+                )
+                if unselected is None:
+                    return True, None
+                return True, HeroAction(
+                    "select_grade_sort",
+                    self._offset_point(
+                        screen, unselected.center, self._GRADE_SORT_CLICK_OFFSET
+                    ),
+                    source_page="筛选面板（三星已选中）",
+                    target_pages=("英雄列表", "筛选面板（三星已选中）"),
+                    reason=(
+                        "级别与属性锚点存在，三星已选中，排序未按级别设置；"
+                        f"点击级别排序；{self._filter_evidence_summary()} "
+                        f"排序={sort_observation.value} "
+                        f"级别未选模板={unselected.score:.3f}"
+                    ),
+                )
+            if sort_observation is GradeSortObservation.GRADE_ASCENDING:
+                self._filter_close_pending = False
+                selected = self._locate(screen, "filter_sort_grade_selected")
+                if selected is None:
+                    return True, None
+                return True, HeroAction(
+                    "set_grade_sort_desc",
+                    self._offset_point(
+                        screen, selected.center, self._GRADE_SORT_DESC_OFFSET
+                    ),
+                    source_page="筛选面板（三星已选中）",
+                    target_pages=("筛选面板（三星已选中）",),
+                    reason=(
+                        "级别与属性锚点存在，三星已选中，级别排序为从低到高；"
+                        f"点击降序方向；{self._filter_evidence_summary()} "
+                        f"排序={sort_observation.value} "
+                        f"级别已选模板={selected.score:.3f}"
+                    ),
+                )
+            if sort_observation is GradeSortObservation.GRADE_DESCENDING:
+                self._filter_close_pending = True
+                return True, HeroAction(
+                    "close_filter",
+                    self._scaled_point(screen, self._FUNNEL_POINT),
+                    source_page="筛选面板（三星已选中）",
+                    target_pages=("英雄列表",),
+                    reason=(
+                        "级别与属性锚点存在，三星已选中，级别排序为从高到低；"
+                        f"{self._filter_evidence_summary()} "
+                        f"排序={sort_observation.value}"
+                    ),
+                )
+            return True, None
 
         if observation is FilterObservation.HERO_LIST_FILTER_CLOSED:
             self._active_card_observation = self._hero_identity_fingerprint(screen)
@@ -1432,7 +1498,13 @@ class HeroSynthRunner(ModeRunnerBase):
     _MODE_LABEL = "英雄合成"
     _NEXT_CARD_RETRY_SECONDS = 1
     _MATERIAL_RETRY_SECONDS = 5
-    _FILTER_ACTIONS = {"open_filter", "select_star3", "close_filter"}
+    _FILTER_ACTIONS = {
+        "open_filter",
+        "select_star3",
+        "select_grade_sort",
+        "set_grade_sort_desc",
+        "close_filter",
+    }
     _BLACK_SCREEN_TIMEOUT_SECONDS = 60.0
     _TIMEOUT_SECONDS = {
         HeroSynthState.HERO_LIST: 60,
@@ -1951,8 +2023,12 @@ class HeroSynthRunner(ModeRunnerBase):
             return "筛选面板未开 → 点漏斗打开"
         if action_name == "select_star3":
             return "筛选面板里 3 星未选中 → 点 3 星标签"
+        if action_name == "select_grade_sort":
+            return "筛选面板里 3 星已选但排序未按级别设置 → 点级别排序"
+        if action_name == "set_grade_sort_desc":
+            return "筛选面板里级别排序方向为从低到高 → 点降序方向"
         if action_name == "close_filter":
-            return "筛选面板里 3 星已选中 → 点漏斗关闭"
+            return "筛选面板里 3 星已选且级别倒序 → 点漏斗关闭"
         if action_name == "open_imprint":
             return "非满级 + 刻印按钮有红点 → 点刻印记忆按钮开始合成"
         if action_name == "abort_imprint_to_transmit":

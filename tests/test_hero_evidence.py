@@ -35,6 +35,8 @@ def test_hero_profile_reports_required_template_missing_from_empty_directory(tmp
 _FORMERLY_OPTIONAL_TEMPLATES = (
     "filter_attribute_label",
     "filter_star3_unselected",
+    "filter_sort_grade_selected",
+    "filter_sort_grade_unselected",
     "sss_material",
     "sss_material_warning_title",
     "sss_material_warning_close",

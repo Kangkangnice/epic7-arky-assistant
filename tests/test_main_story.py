@@ -820,9 +820,9 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(0, exit_code)
         title, content = send.call_args.args
-        self.assertIn("主线已完成", title)
-        self.assertIn("完成轮数：2/2", content)
-        self.assertIn("耗时：65 秒", content)
+        self.assertIn("主线运行结果", title)
+        self.assertIn("主线 完成 2/2关", content)
+        self.assertIn("总用时 1分05秒", content)
         send.assert_called_once_with(title, content)
 
     def test_live_resource_stop_sends_one_resource_notification(self):
@@ -848,8 +848,8 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
-        self.assertIn("未完成", title)
-        self.assertIn("完成轮数：3/5", content)
+        self.assertIn("未完成", content)
+        self.assertIn("主线 未完成 3/5关", content)
         send.assert_called_once_with(title, content)
 
     def test_live_natural_end_sends_completion_notification_but_keeps_exit_two(self):
@@ -879,15 +879,15 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
-        self.assertIn("主线已完成", title)
+        self.assertIn("主线运行结果", title)
         self.assertNotIn("资源不足", title)
-        self.assertIn("完成轮数：2/2", content)
+        self.assertIn("主线 完成 2/2关", content)
         send.assert_called_once_with(title, content)
 
     def test_live_runtime_failure_sends_one_failure_notification(self):
         with (
             patch.object(
-                main_module, "run_mode", side_effect=RuntimeError("unknown page")
+                main_module, "run_mode", side_effect=RuntimeError("等待动作[enter_shop]目标画面超时")
             ),
             patch.object(main_module, "send_qqbot_c2c") as send,
         ):
@@ -905,9 +905,11 @@ class MainStoryTests(unittest.TestCase):
 
         self.assertEqual(1, exit_code)
         title, content = send.call_args.args
-        self.assertIn("竞技场运行失败", title)
-        self.assertIn("unknown page", content)
-        self.assertIn("runtime_diagnostics", content)
+        self.assertIn("竞技场运行结果", title)
+        self.assertIn("竞技场 失败", content)
+        self.assertIn("操作后没看到预期页面", content)
+        self.assertNotIn("enter_shop", content)
+        self.assertNotIn("runtime_diagnostics", content)
         # 跑挂了要推到 QQ：这正是「有问题就报错」那条路径。
         send.assert_called_once_with(title, content)
 

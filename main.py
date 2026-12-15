@@ -54,7 +54,7 @@ from auto_game_unified.games.epic7.route_metadata import (
     assert_route_metadata_consistent,
 )
 from auto_game_unified.games.epic7.modes import (
-    MODE_LABELS,
+    MODE_LABELS as MODE_LABELS,
     MODE_SPECS,
     ModeSpec,
     ResumePoint,
@@ -144,48 +144,19 @@ def _elapsed_seconds(started_at: float) -> int:
     return max(0, round(time.monotonic() - started_at))
 
 
-def _notify_live(
-    *,
-    live: bool,
-    mode: str,
-    status: str,
-    elapsed_seconds: int,
-    completed_cycles: int | None = None,
-    target_cycles: int | None = None,
-    outcome_summary: str | None = None,
-    error: Exception | None = None,
-) -> None:
+def _notify_live(*, live: bool, report: DailyReport) -> None:
+    """单路线通知复用同一份玩家结果，不发送技术诊断。"""
     if not live:
         return
 
-    label = MODE_LABELS[mode]
-    titles = {
-        "completed": f"第七史诗：{label}已完成",
-        "resource": f"第七史诗：{label}未完成",
-        "failed": f"第七史诗：{label}运行失败",
-        "awaiting_confirmation": f"第七史诗：{label}结果待确认",
-    }
-    lines = [f"模式：{label}", f"耗时：{elapsed_seconds} 秒"]
-    if completed_cycles is not None and target_cycles is not None:
-        lines.insert(1, f"完成轮数：{completed_cycles}/{target_cycles}")
-    if outcome_summary is not None:
-        # 紧跟在「完成轮数」后面（没有那一行时就紧跟「模式」），仍在「耗时」之前。
-        lines.insert(len(lines) - 1, f"战绩：{outcome_summary}")
-    if error is not None:
-        lines.insert(1, f"原因：{error}")
-        lines.append(
-            f"诊断目录：{DATA_ROOT / 'runtime_diagnostics' / f'epic7_{mode}'}"
-        )
-    title = titles[status]
-    body = "\n".join(lines)
-    # 单一通道：没配就安静跳过，挂了也不影响退出码。
+    (outcome,) = report.outcomes
     try:
-        send_qqbot_c2c(title, body)
-    except Exception as notification_error:
-        print(
-            f"QQ 通知失败：{type(notification_error).__name__}",
-            flush=True,
+        send_qqbot_c2c(
+            f"第七史诗：{outcome.label}运行结果",
+            "\n".join(report.brief_lines()),
         )
+    except Exception as notification_error:
+        print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
 
 
 def _make_stop_requested(
@@ -1414,6 +1385,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def report_outcome(
         status: str, elapsed: int, detail: str = "", result: RunResult | None = None,
+        *, notify: bool = True,
     ) -> None:
         outcome = DailyOutcome(
             mode=args.mode,
@@ -1429,7 +1401,10 @@ def main(argv: list[str] | None = None) -> int:
             natural_end=getattr(result, "natural_end", False),
             resource_reason=getattr(result, "resource_reason", None),
         )
-        _print_run_report(DailyReport(outcomes=[outcome], elapsed_seconds=elapsed))
+        report = DailyReport(outcomes=[outcome], elapsed_seconds=elapsed)
+        if notify:
+            _notify_live(live=args.live, report=report)
+        _print_run_report(report)
 
     if args.stop_file:
         print(progress_line(args.mode, STARTED), flush=True)
@@ -1446,56 +1421,26 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ManualStop as error:
         print(f"手动停止 模式={args.mode} 原因={error}", flush=True)
-        report_outcome("stopped", _elapsed_seconds(started_at), str(error))
+        report_outcome("stopped", _elapsed_seconds(started_at), str(error), notify=False)
         return 130
     except PurchaseReceiptUnclear as error:
         elapsed = _elapsed_seconds(started_at)
-        _notify_live(
-            live=args.live,
-            mode=args.mode,
-            status="awaiting_confirmation",
-            elapsed_seconds=elapsed,
-            error=error,
-        )
         report_outcome("awaiting_confirmation", elapsed, str(error))
         return 1
     except RuntimeError as error:
         elapsed = _elapsed_seconds(started_at)
-        _notify_live(
-            live=args.live,
-            mode=args.mode,
-            status="failed",
-            elapsed_seconds=elapsed,
-            error=error,
-        )
         print(f"运行失败 模式={args.mode} 原因={error}", flush=True)
         report_outcome("failed", elapsed, str(error))
         return 1
     except Exception as error:
         elapsed = _elapsed_seconds(started_at)
-        _notify_live(
-            live=args.live,
-            mode=args.mode,
-            status="failed",
-            elapsed_seconds=elapsed,
-            error=error,
-        )
         report_outcome("failed", elapsed, str(error))
         raise
 
-    # 自然终点（今日次数/内容已到底）与正常完成同发「已完成」；退出码仍按协议保留。
+    # 自然终点与正常完成使用同一结果状态；退出码仍按协议保留。
     completed_like = not result.resource_exhausted or result.natural_end
     status = "completed" if completed_like else "resource"
     elapsed = _elapsed_seconds(started_at)
-    _notify_live(
-        live=args.live,
-        mode=args.mode,
-        status=status,
-        elapsed_seconds=elapsed,
-        completed_cycles=result.completed_cycles,
-        target_cycles=args.max_cycles,
-        outcome_summary=result.outcome_summary,
-    )
     record = f" 战绩=({result.outcome_summary})" if result.outcome_summary else ""
     print(
         f"运行结束 模式={args.mode} 轮次={result.completed_cycles}{record}",

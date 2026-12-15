@@ -79,20 +79,6 @@ DAILY_TASKS: tuple[DailyTask, ...] = (
 # 结果卡需要区分正常完成、未完成、失败、手动中断与跳过。
 # ⚠️ ``resource`` 的显示词由 ``DailyOutcome.display_word()`` 定：自然终点写「完成」，
 # 资源限制写「未完成」。这里留「未完成」是资源退出的默认口径，不是最终文案。
-# 只替换已有完成计数的单位，不从界面文字推断业务次数。
-_PLAYER_RESULT_UNITS = {
-    "story": "关",
-    "expedition": "场",
-    "tower": "层",
-    "repeat": "场",
-    "side_story": "关",
-    "activity_story": "段",
-    "survivor": "局",
-}
-# 两条路线的轮次不是可对账的玩家产出，改用已有签到观察或运行用时。
-_NO_PLAYER_CYCLE_COUNT = frozenset({"community", "blacksmith"})
-
-
 STATUS_WORDS: dict[str, str] = {
     "completed": "完成",
     "resource": "未完成",
@@ -377,7 +363,9 @@ class DailyReport:
     def _outcome_line(self, outcome: DailyOutcome, *, brief: bool = False) -> str:
         """同一条路线结果用于结果卡、明细与通知，不改变原始状态或计数。"""
         parts = [outcome.label, _player_result_word(outcome)]
-        if outcome.cycles is not None and outcome.mode not in _NO_PLAYER_CYCLE_COUNT and not (
+        spec = MODE_SPECS.get(outcome.mode)
+        unit = spec.player_result_unit if spec is not None else None
+        if outcome.cycles is not None and unit and not (
             outcome.mode == "world_boss" and (outcome.cycles == 0 or outcome.note)
         ) and not (
             outcome.mode == "shop_refresh"
@@ -389,7 +377,6 @@ class DailyReport:
             rounds = str(outcome.cycles)
             if outcome.target_cycles is not None:
                 rounds += f"/{outcome.target_cycles}"
-            unit = _PLAYER_RESULT_UNITS.get(outcome.mode, "轮")
             parts.append(f"{rounds}{'' if brief else ' '}{unit}")
         if outcome.outcome_summary:
             summary = outcome.outcome_summary

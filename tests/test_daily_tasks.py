@@ -2431,7 +2431,7 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
     ]
     rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
     assert [row.meta for row in rows] == [
-        "3/3 关", "1/1 场", "3/3 关", "2 场", "1 段", "4 局", "1 轮", "", "1分00秒",
+        "3/3 关", "1/1 场", "3/3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
     ]
     assert "不代表刻印成功次数" in rows[-3].text
     assert rows[-2].text == "已确认签到"
@@ -2548,3 +2548,36 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
         assert all(part in line for part in ("购入 1 件", "友情 1", "刷新 0 次", "钻石 0"))
     assert "未记录结算 1 项" in report.result_lines()[0]
     assert "等待画面[" in report.summary_line()
+
+
+def test_player_result_registration_rejects_missing_declarations(monkeypatch):
+    from dataclasses import replace
+
+    from auto_game_unified.games.epic7 import modes
+
+    spec = modes.MODE_SPECS["arena"]
+    for changed, field in (
+        (replace(spec, player_result_unit=""), "player_result_unit"),
+        (replace(spec, player_result_evidence=" "), "player_result_evidence"),
+    ):
+        monkeypatch.setitem(modes.MODE_SPECS, "arena", changed)
+        with pytest.raises(RuntimeError, match=field):
+            modes._assert_player_results_declared()
+
+
+def test_all_registered_routes_use_declared_player_result_unit():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    report = DailyReport([
+        DailyOutcome(mode, spec.label, "completed", cycles=2, target_cycles=3)
+        for mode, spec in MODE_SPECS.items()
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    for row, brief, spec in zip(rows, report.brief_lines()[1:], MODE_SPECS.values(), strict=True):
+        unit = spec.player_result_unit
+        assert row.meta == (f"2/3 {unit}" if unit else "")
+        if unit:
+            assert f"2/3{unit}" in brief
+        else:
+            assert "2/3" not in brief

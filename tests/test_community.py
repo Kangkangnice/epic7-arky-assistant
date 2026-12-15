@@ -417,11 +417,15 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertTrue(machine.progress.tasks_all_done())
 
     def test_pending_task_starts_the_right_row(self):
-        """三条任务的脚本齐了 ⇒ 点**那一行**的「去完成」，并把脚本从头排上。"""
+        """三条任务的脚本齐了 ⇒ 点**那一行按钮的实际中心**，并把脚本从头排上。
+
+        落点取自 ``observe_task_rows`` 现找的按钮框（不再写死行坐标）：
+        行距一变，写死的 y 会整行点空（2026-12-13 晚间 128px 行距现场）。
+        """
         machine = self.machine(state=cm.CommunityState.FEED)
         action = machine.next_action(fixture("tasks_one_browse_done_live_20261006"))
         self.assertEqual(action.name, "start_task")
-        self.assertEqual(action.point, (cm.TASKS_BUTTON_X, cm.TASK_BUTTON_Y["browse"]))
+        self.assertEqual(action.point, (987, 1205), "浏览行的「去完成」实际中心")
         self.assertEqual(machine.active_task, "browse")
         self.assertEqual(machine.task_step, 0)
 
@@ -472,16 +476,10 @@ class CommunityStateMachineTests(unittest.TestCase):
         feed = fixture("feed_before_signin_live_20261007")
         post = fixture("post_detail_live_20261006")
         opened = machine.next_action(feed)
-        expected = cp.locate_feed_post_tap(feed, cm.FEED_FIRST_POST)
-        self.assertIsNotNone(expected, "这一帧上找得到正文带，动作才该发出来")
+        expected = cp.locate_feed_official_badge(feed, self.templates)
+        self.assertIsNotNone(expected, "这一帧上有官方帖「官」字标，动作才该发出来")
         self.assertEqual(opened.point, expected)
-        self.assertEqual(opened.point[0], cm.FEED_FIRST_POST[0], "x 沿用 hint 的")
-        self.assertTrue(
-            cp.feed_tap_band_is_text(
-                feed, opened.point[1] - cp.FEED_TAP_SLAB // 2, cp.FEED_TAP_SLAB
-            ),
-            "点的必须是「白底 + 有字 + 不是图片」的正文带",
-        )
+        self.assertEqual(opened.point, (138, 1381), "点的必须是「官」字标中心")
         # 出口集合只写「点了之后会到哪」；另两个是**全局异常态**（签到弹窗、
         # 网络异常页），它们出现时状态机会抢先处理，所以必须放行。
         self.assertEqual(
@@ -2182,7 +2180,7 @@ class CommunityRunnerTests(unittest.TestCase):
         runner = self.make_runner(dry_run=True)
         pending = cm.CommunityAction(
             "task_browse_1",
-            cm.FEED_FIRST_POST,
+            (138, 1381),
             source_page="feed_home",
             target_pages=("post_detail", "signin_done", "network_error"),
         )

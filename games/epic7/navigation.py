@@ -94,6 +94,10 @@ from auto_game_unified.games.epic7.evidence.tower import (
     build_tower_evidence,
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
+from auto_game_unified.games.epic7.lobby_text_evidence import (
+    LOBBY_TEXT_ANCHORS,
+    locate_lobby_text_anchor,
+)
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
@@ -959,7 +963,14 @@ class Epic7Navigator:
         # 首次调用返回大厅时才加载相应模板。
         self._home_return_templates: Optional[HomeReturnTemplates] = None
 
-    def _locate(self, screen: np.ndarray, name: str, threshold: float = 0.82) -> Optional[Match]:
+    def _locate(
+        self,
+        screen: np.ndarray,
+        name: str,
+        threshold: float = 0.82,
+        *,
+        lobby_text_fallback: bool = False,
+    ) -> Optional[Match]:
         """在锚点区域内找到过阈的匹配。
 
         一个锚点可以登记多个候选模板（``NavigationTemplates`` 里那类字段是
@@ -972,6 +983,9 @@ class Epic7Navigator:
 
         ``WHITE_MASK_ANCHORS`` 里登记的锚点**整颗**走白掩膜，且门槛以表里那条为准
         （调用点传的 ``threshold`` 对它无效）—— 口径与阈值必须同一个出处。
+
+        ``lobby_text_fallback`` 只允许大厅语境传入：右侧三个文字入口在既有候选
+        全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
         masked_threshold = WHITE_MASK_ANCHORS.get(name)
         if masked_threshold is not None:
@@ -1063,6 +1077,10 @@ class Epic7Navigator:
             and self._locate(screen, "battle_general_active") is None
         ):
             return find_exact_text(screen, (145, 210, 115, 45), "一般", REFERENCE_SIZE)
+        if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
+            return locate_lobby_text_anchor(
+                screen, name, self.templates, reference_size=REFERENCE_SIZE
+            )
         return None
 
     def _click_offset(self, anchor: str) -> tuple[int, int]:
@@ -1265,9 +1283,9 @@ class Epic7Navigator:
         #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
         # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
         # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
-        lobby_story = self._locate(screen, "lobby_story", 0.80) or self._locate(
-            screen, "lobby_story_tight_white", 0.90
-        )
+        lobby_story_orig = self._locate(screen, "lobby_story", 0.80)
+        lobby_story_white = self._locate(screen, "lobby_story_tight_white", 0.90)
+        lobby_story = lobby_story_orig or lobby_story_white
         lobby_arena = self._locate(screen, "lobby_arena")
         lobby_battle = self._locate(screen, "lobby_battle")
         lobby_secondary = max(
@@ -1277,6 +1295,16 @@ class Epic7Navigator:
         )
         if lobby_story and lobby_secondary is None:
             lobby_secondary = self._locate(screen, "lobby_side_story")
+        # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
+        # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
+        # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
+        if lobby_story_white is not None and lobby_secondary is None:
+            for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
+                lobby_secondary = self._locate(
+                    screen, anchor, lobby_text_fallback=True
+                )
+                if lobby_secondary is not None:
+                    break
         if lobby_story and lobby_secondary:
             return PageObservation(
                 "lobby", min(lobby_story.score, lobby_secondary.score)
@@ -1706,7 +1734,12 @@ class Epic7Navigator:
                 offset = self._click_offset(anchor)
                 click_point = (fixed_point[0] + offset[0], fixed_point[1] + offset[1])
             else:
-                match = self._locate(source_screen, anchor, threshold)
+                match = self._locate(
+                    source_screen,
+                    anchor,
+                    threshold,
+                    lobby_text_fallback=source == "lobby",
+                )
                 if match is None:
                     # 过渡帧可能已能确认来源页，但入口控件尚未渲染完成。
                     # 锚点未命中时先等来源页稳定，再匹配一次。
@@ -1716,7 +1749,12 @@ class Epic7Navigator:
                         f"动作={action} 重试=重新等待稳定来源页（锚点未识别）"
                     )
                     source_screen = self._wait_for_page(source)
-                    match = self._locate(source_screen, anchor, threshold)
+                    match = self._locate(
+                        source_screen,
+                        anchor,
+                        threshold,
+                        lobby_text_fallback=source == "lobby",
+                    )
                     if match is None and scroll_before_retry is not None:
                         # 已确认活动页内缺入口时，两方向有界扫描（LIMIT + 2×LIMIT）。
                         # 扫描失败不猜测点击位置。
@@ -1767,7 +1805,12 @@ class Epic7Navigator:
                         # （两页的身份都是 ``activity_menu``）。就地再认一次；
                         # 还认不到就收手，**不再扫第二遍** —— 那一行在详情页上根本不存在，
                         # 多扫一轮只是把失败拖长。
-                        match = self._locate(screen_after, anchor, threshold)
+                        match = self._locate(
+                            screen_after,
+                            anchor,
+                            threshold,
+                            lobby_text_fallback=source == "lobby",
+                        )
                         if match is None:
                             raise RuntimeError(
                                 f"页面[{page_label(source)}]缺少导航锚点 {anchor}"

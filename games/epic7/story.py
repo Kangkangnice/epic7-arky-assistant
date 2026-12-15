@@ -1077,9 +1077,7 @@ class StoryStateMachine:
                 self._stamina_purchase_pending = False
             return None
         if self.stamina_budget.exhausted:
-            raise StaminaExhausted(
-                f"生命之叶已补充{self.stamina_replenished}次，按设置停止运行"
-            )
+            raise StaminaExhausted(self.stamina_budget.player_usage())
         if (
             self.templates.stamina_material is None
             or self.templates.stamina_confirm is None

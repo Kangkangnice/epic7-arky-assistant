@@ -45,7 +45,8 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
     from auto_game_unified.desktop_qt import brand
 
     paths = list(brand.ICONS.glob("*.png"))
-    assert len({path.read_bytes() for path in paths}) == 49
+    assert set(brand.ROUTE_ICONS.values()) <= set(paths)
+    assert len({path.read_bytes() for path in paths}) == 50
     for path in paths:
         image = QImage(str(path))
         side = 40 if path.stem in brand.ROUTE_ICONS else 32

@@ -489,7 +489,12 @@ def test_filter_overlay_with_background_badge_never_authorizes_hero_action(templ
     )
     machine.filter_verified = True
     action = machine.next_action(_rgb(HERO_FIXTURES / "filter_open.png"))
-    assert action is not None and action.name in {"select_star3", "close_filter"}
+    assert action is not None and action.name in {
+        "select_star3",
+        "select_grade_sort",
+        "set_grade_sort_desc",
+        "close_filter",
+    }
 
 
 def test_clipped_badge_does_not_override_sss_or_star_safety(template_root, backend):

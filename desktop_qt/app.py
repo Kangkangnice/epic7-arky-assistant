@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import html
+import os
 from pathlib import Path
 import sys
 import threading
@@ -111,8 +112,11 @@ from auto_game_unified.desktop.shutdown import (
     SHUTDOWN_DELAY_SECONDS,
     ShutdownScheduler,
 )
-from auto_game_unified.desktop.update_check import check_for_update
+from auto_game_unified.desktop.update_check import DISABLE_ENV, check_for_update
 from auto_game_unified.desktop.worker import WorkerController
+from auto_game_unified.desktop_qt.update_dialog import (
+    UpdateDialog, acknowledge_startup, blocked_reason, start_helper,
+)
 from auto_game_unified.desktop_qt import brand, design_tokens as t
 from auto_game_unified.desktop_qt.typography import set_label_color
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
@@ -293,11 +297,6 @@ class _ResultRow:
     reason: str = ""
     text: str = ""
     mode: str = ""
-
-    @property
-    def detail_text(self) -> str:
-        """第二行只放**一句**：原因 > 提醒 > 说明。三句一起摆会折行并被裁。"""
-        return self.reason or self.note or self.text
 
     @property
     def full_text(self) -> str:
@@ -1125,6 +1124,9 @@ class QtDesktopWindow(FluentWindow):
         self.update_label.setOpenExternalLinks(True)
         self.update_label.hide()
         buttons.addWidget(self.update_label)
+        self.update_button = PushButton("检查更新", buttons_widget)
+        self.update_button.clicked.connect(self._open_update_dialog)
+        buttons.addWidget(self.update_button)
         buttons.addStretch(1)
         buttons.addWidget(self.cancel_shutdown_button)
         self.stop_button = PushButton(brand.icon("stop"), "安全停止", self)
@@ -1614,6 +1616,7 @@ class QtDesktopWindow(FluentWindow):
             for row in rows:
                 self._append_run_result(row)
             self._shown_rows = rows
+            QTimer.singleShot(0, self._fit_run_rows)
         self._refresh_actions()
 
     def _compose_rows(self) -> tuple[_ResultRow, ...]:
@@ -1709,8 +1712,9 @@ class QtDesktopWindow(FluentWindow):
         meta.setMinimumWidth(132)
         meta.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         grid.addWidget(meta, 0, column)
-        if row.detail_text:
-            sub = CaptionLabel(row.detail_text, widget)
+        if row.full_text:
+            sub = CaptionLabel(row.full_text, widget)
+            sub.setObjectName("routeResultDetail")
             sub.setWordWrap(True)
             # 与名称左边缘对齐：有路线图标时是 88px，还原存档的行没有图标，是 59px。
             sub.setContentsMargins(80 if row.mode else 51, 0, 0, 0)
@@ -1720,10 +1724,22 @@ class QtDesktopWindow(FluentWindow):
             grid.addWidget(sub, 1, 0, 1, column + 1)
         entry = QListWidgetItem(f"{row.index:02}   {row.label}   ·   {row.status}")
         entry.setToolTip(" ".join(filter(None, (row.meta, row.full_text))))
-        # 带副标题的行给 48px（主行 + 一句副标题）；副标题只有一句，正常宽度下不折行。
-        entry.setSizeHint(QSize(0, 48 if row.detail_text else 31))
+        entry.setSizeHint(QSize(0, 48 if row.full_text else 31))
         self.run_routes.addItem(entry)
         self.run_routes.setItemWidget(entry, widget)
+
+    def _fit_run_rows(self) -> None:
+        """结果卡按可用宽度展开内容，不因换行漏掉产出或停止原因。"""
+        viewport = self.run_routes.viewport()
+        width = max(120, viewport.width() - 30)  # 留出行边距和滚动条。
+        for index in range(self.run_routes.count()):
+            item = self.run_routes.item(index)
+            row = self.run_routes.itemWidget(item)
+            detail = row.findChild(CaptionLabel, "routeResultDetail") if row else None
+            if detail is not None:
+                height = max(48, 32 + detail.heightForWidth(width))
+                if item.sizeHint().height() != height:
+                    item.setSizeHint(QSize(0, height))
 
     # ── 使用须知 / 版本检查 ─────────────────────────────────────────────────
 
@@ -1754,6 +1770,48 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "确认记录未保存", message)
         self._refresh_actions()
 
+    def _open_update_dialog(self) -> None:
+        if os.environ.get(DISABLE_ENV, "").strip() not in ("", "0", "false", "False"):
+            self._notify("warning", "版本查询已关闭", "当前环境禁用了联网更新。")
+            return
+        reason = blocked_reason(
+            checking=self._checking,
+            worker_running=self.worker.running,
+            autoclicker_running=self.autoclicker.running,
+            shutdown_scheduled=self.shutdown.scheduled,
+            shutdown_waiting=(
+                self._shutdown_wait_timer is not None
+                and self._shutdown_wait_timer.isActive()
+            ),
+        )
+        if reason is not None:
+            self._notify("warning", "暂不能更新", reason)
+            return
+        dialog = UpdateDialog(self, PRODUCT_VERSION, self.data_root)
+        if dialog.exec() and dialog.work is not None:
+            # Modal lifetime prevents normal UI task starts; recheck before handoff.
+            reason = blocked_reason(
+                checking=self._checking,
+                worker_running=self.worker.running,
+                autoclicker_running=self.autoclicker.running,
+                shutdown_scheduled=self.shutdown.scheduled,
+                shutdown_waiting=(
+                    self._shutdown_wait_timer is not None
+                    and self._shutdown_wait_timer.isActive()
+                ),
+            )
+            if reason is not None:
+                self._notify("warning", "暂不能更新", f"{reason}原程序未修改。")
+                return
+            try:
+                self._save_session()
+                start_helper(dialog.work)
+            except Exception as error:
+                self._notify("error", "无法启动更新器", str(error))
+                return
+            if self.close():
+                QApplication.quit()
+
     def _start_update_check(self) -> None:
         """后台问一次有没有新版。**查不到什么都不做** —— 不报错、不弹窗。"""
 
@@ -1773,6 +1831,7 @@ class QtDesktopWindow(FluentWindow):
         if info is None:
             return
         self._update_info = info
+        self.update_button.setText("查看并更新")
         self.update_label.setText(f'<a href="{info.url}">发现新版</a>')
         self.update_label.setToolTip(f"发现新版本 {info.latest}（当前 {info.current}），点击查看更新说明")
         self.update_label.setVisible(True)
@@ -2450,6 +2509,11 @@ class QtDesktopWindow(FluentWindow):
 
     def _verdict_style(self, exit_code: int | None) -> tuple[str, str]:
         outcome = self.floating.outcome
+        if (
+            (outcome == "success" or (outcome not in _VERDICT_COLORS and exit_code == 0))
+            and any(row.status == "未完成" for row in self._detail_rows)
+        ):
+            outcome = "resource_exhausted"
         if outcome in _VERDICT_COLORS:
             return OUTCOME_LABELS[outcome], _VERDICT_COLORS[outcome]
         if exit_code != 130 and any(row.status == "待确认" for row in self._detail_rows):
@@ -2622,6 +2686,8 @@ class QtDesktopWindow(FluentWindow):
         super().resizeEvent(event)
         if not getattr(self, "_route_grids", None):
             return
+        if hasattr(self, "run_routes"):
+            QTimer.singleShot(0, self._fit_run_rows)
         compact = self.width() <= 1000
         columns = 2 if compact else 3
         if columns != self._route_columns:
@@ -2804,4 +2870,12 @@ def main() -> int:
         template_root=TEMPLATE_ROOT,
     )
     window.show()
+    if os.environ.get("ARKY_UPDATE_READY"):
+        window.setEnabled(False)
+
+        def confirm_update_start() -> None:
+            acknowledge_startup()
+            window.setEnabled(True)
+
+        QTimer.singleShot(500, confirm_update_start)
     return app.exec()

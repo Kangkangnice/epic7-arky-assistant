@@ -75,7 +75,6 @@ _WM_MOUSEMOVE = 0x0200
 _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
-_MOUSEEVENTF_WHEEL = 0x0800
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -675,36 +674,44 @@ class Epic7PcWindow:
     def log_shop_displacement(self, delta: int) -> None:
         self._emit(f"模式=PC输入 类型=商店后台横滑 回执=商品位移{delta}px")
 
-    def drag_background(self, start, end, duration_ms) -> None:
+    def drag_background(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
+        """投递客户区内的二维拖拽。路线在后续画面上验收位移及边界。"""
+        if self._input_mode != PC_INPUT_BACKGROUND or duration_ms <= 0:
+            raise ValueError("后台拖动需要后台通道和正时长")
+        for x, y in (start, end):
+            if not (0 <= x < RENDER_SIZE[0] and 0 <= y - LEGACY_TOP < RENDER_SIZE[1]):
+                raise RuntimeError(f"拒绝在 PC 游戏渲染区外滑动：{(x, y)}")
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
         self._validated_rect(hwnd)
-        y = start[1] - LEGACY_TOP
-        if (self._input_mode != PC_INPUT_BACKGROUND or end[1] != start[1]
-                or not 0 <= y < RENDER_SIZE[1]
-                or not all(0 <= x < RENDER_SIZE[0] for x in (start[0], end[0]))):
-            raise ValueError("后台横滑通道或坐标无效")
-
-        def post(message, held, x):
-            self._post(hwnd, message, held, (y << 16) | x)
-
-        steps = max(2, int(duration_ms / 16))
-        x = start[0]
+        steps = max(2, duration_ms // 16)
+        x0, y0 = start
+        dx, dy = end[0] - x0, end[1] - y0
+        position = ((y0 - LEGACY_TOP) << 16) | x0
         self._check_capture_stop()
         self._last_input_at = perf_counter()
-        post(_WM_MOUSEMOVE, 0, x)
+        self._post(hwnd, _WM_MOUSEMOVE, 0, position)
         self._check_background_focus(hwnd)
         self._check_capture_stop()
-        post(_WM_LBUTTONDOWN, _MK_LBUTTON, x)
+        self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, position)
         try:
             for step in range(1, steps + 1):
                 self._check_capture_stop()
                 self._check_background_focus(hwnd)
-                x = round(start[0] + (end[0] - start[0]) * step / steps)
-                post(_WM_MOUSEMOVE, _MK_LBUTTON, x)
+                x = round(x0 + dx * step / steps)
+                y = round(y0 + dy * step / steps) - LEGACY_TOP
+                next_position = (y << 16) | x
+                self._post(hwnd, _WM_MOUSEMOVE, _MK_LBUTTON, next_position)
+                position = next_position
                 self._sleep(duration_ms / steps / 1000)
         finally:
-            post(_WM_LBUTTONUP, 0, x)
+            self._post(hwnd, _WM_LBUTTONUP, 0, position)
+        self._check_background_focus(hwnd)
+        self._emit(
+            f"模式=PC输入 类型=后台拖拽 起点={start} 终点={end} 时长={duration_ms}ms 结果=已投递"
+        )
 
     def _capture_client_bitblt(self, hwnd) -> np.ndarray | None:
         """Capture the client surface through a synchronized, owned DIB section."""
@@ -730,9 +737,9 @@ class Epic7PcWindow:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        """系统拖动仅用于前台；一般商店的后台横拖由页面适配器验证。"""
+        """按所选通道发送手势，后台只向游戏窗口投递消息。"""
         if self._input_mode == PC_INPUT_BACKGROUND:
-            raise SceneEvidenceUnconfirmed("当前页面未验证后台拖动，原地停止")
+            return self.drag_background(start, end, duration_ms)
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False
@@ -763,40 +770,6 @@ class Epic7PcWindow:
                 f"前置={'成功' if hwnd is not None else '失败'} "
                 f"结果={'成功' if succeeded else '失败'} "
                 f"起点={start} 终点={end} 时长={duration_ms}ms "
-                f"前台已还原={'是' if restored else '否'}"
-            )
-
-    def wheel(self, point: tuple[int, int], notches: int) -> None:
-        """在画布位置发送滚轮：正值向上，负值向下；使用前台系统输入。
-
-        篇章时间轴的滚轮标定每格约 15px，拖拽无有效位移（画面差 2.4~3.9）。
-        """
-        if self._input_mode == PC_INPUT_BACKGROUND:
-            raise SceneEvidenceUnconfirmed("当前页面未验证后台滚轮，原地停止")
-        previous_foreground = self._user32.GetForegroundWindow()
-        hwnd = self.activate()
-        self._ensure_input_allowed(hwnd)
-        rect = self._validated_rect(hwnd)
-        render_x, render_y = point[0], point[1] - LEGACY_TOP
-        if not (
-            0 <= render_x < RENDER_SIZE[0] and 0 <= render_y < RENDER_SIZE[1]
-        ):
-            raise RuntimeError(f"拒绝在 PC 游戏渲染区外滚动：{point}")
-        self._last_input_at = perf_counter()
-        succeeded = False
-        try:
-            self._user32.SetCursorPos(rect.left + render_x, rect.top + render_y)
-            self._sleep(0.1)
-            direction = 120 if notches > 0 else -120
-            for _ in range(abs(int(notches))):
-                self._user32.mouse_event(_MOUSEEVENTF_WHEEL, 0, 0, direction, 0)
-                self._sleep(0.12)
-            succeeded = True
-        finally:
-            restored = self._restore_foreground(previous_foreground, hwnd)
-            self._emit(
-                f"模式=PC输入 类型=滚轮 点={point} 格数={notches} "
-                f"结果={'成功' if succeeded else '失败'} "
                 f"前台已还原={'是' if restored else '否'}"
             )
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -40,6 +41,12 @@ from auto_game_unified.games.epic7.activity_story import (
     ActivityStoryRunner,
     ActivityStoryStateMachine,
     build_activity_story_machine,
+)
+from auto_game_unified.games.epic7.blacksmith import (
+    BlacksmithRunner,
+    BlacksmithState,
+    BlacksmithStateMachine,
+    build_blacksmith_machine,
 )
 from auto_game_unified.games.epic7.side_story import (
     SideStoryRunner,
@@ -243,6 +250,9 @@ class ModeSpec:
     reward_notice_guard: bool = True
     # 路线最低契约声明；缺失或与欠债名单冲突时加载期报错。
     contract: Optional[RouteContract] = None
+    # 空字符串表示未声明；None 刻意不展示内部轮次。
+    player_result_unit: str | None = ""
+    player_result_evidence: str = ""
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -300,6 +310,42 @@ def _build_activity_story(template_root: Path, state: str) -> ActivityStoryState
     # 同 _build_side_story：目录里只放本路线独有的三张图（标题 / 票券徽章 /
     # 免费的标记），主线那一整套从兄弟目录 templates/story 复用。
     return build_activity_story_machine(template_root / "activity_story", state)
+
+
+def _build_blacksmith(template_root: Path, state: str) -> BlacksmithStateMachine:
+    # 本路线自带模板目录：页面判据全部来自 templates/blacksmith，不跨路线复用。
+    return build_blacksmith_machine(template_root / "blacksmith", state)
+
+
+def _parse_blacksmith_hours(raw: object) -> Optional[float]:
+    """把「运行时长（小时）」解析成秒；空白、0、00 均表示不限时。
+
+    负数与非数字必须报错，不能静默当成无限：那样用户以为设了限制，实际整夜在跑。
+    """
+
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        hours = float(text)
+    except ValueError as error:
+        raise ValueError(f"运行时长必须是数字（小时），当前为「{text}」") from error
+    if not isfinite(hours * 3600):
+        raise ValueError("运行时长必须是有限数字")
+    if hours < 0:
+        raise ValueError(f"运行时长不能为负数，当前为「{text}」")
+    if hours == 0:
+        return None
+    return hours * 3600.0
+
+
+def _blacksmith_runner_options(
+    root: Path, dry_run: bool, params: Mapping[str, str]
+) -> dict[str, Any]:
+    seconds = _parse_blacksmith_hours((params or {}).get("hours", ""))
+    if seconds is None:
+        return {}
+    return {"duration_seconds": seconds}
 
 
 def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
@@ -710,6 +756,8 @@ CONTRACT_BACKLOG: dict[str, str] = {}
 
 MODE_SPECS = {
     "arena": ModeSpec(
+        player_result_unit="轮",
+        player_result_evidence="对战结算提供胜负和未确认场数；轮次是执行进度，不是胜场。",
         name="arena",
         label="竞技场",
         default_state=ArenaState.LIST.value,
@@ -762,6 +810,8 @@ MODE_SPECS = {
         ),
     ),
     "story": ModeSpec(
+        player_result_unit="关",
+        player_result_evidence="按主线完成流程记录已完成关卡。",
         name="story",
         label="主线",
         default_state=StoryState.STAGE.value,
@@ -813,6 +863,8 @@ MODE_SPECS = {
         ),
     ),
     "expedition": ModeSpec(
+        player_result_unit="场",
+        player_result_evidence="按远征结算记录场数，不推断胜场。",
         name="expedition",
         label="远征",
         default_state=ExpeditionState.HOME.value,
@@ -869,6 +921,8 @@ MODE_SPECS = {
         ),
     ),
     "tower": ModeSpec(
+        player_result_unit="层",
+        player_result_evidence="到达后续队伍页才记已处理层数。",
         name="tower",
         label="月塔",
         default_state=TowerState.HOME.value,
@@ -936,6 +990,8 @@ MODE_SPECS = {
         ),
     ),
     "repeat": ModeSpec(
+        player_result_unit="场",
+        player_result_evidence="按重复挑战结算记录场数。",
         name="repeat",
         label="重复刷图",
         default_state=RepeatState.TEAM.value,
@@ -957,6 +1013,8 @@ MODE_SPECS = {
         ),
     ),
     "side_story": ModeSpec(
+        player_result_unit="关",
+        player_result_evidence="按支线完成流程记录已完成关卡。",
         name="side_story",
         label="支线故事",
         default_state=StoryState.STAGE.value,
@@ -998,6 +1056,8 @@ MODE_SPECS = {
         ),
     ),
     "moonlight_theater": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="已有观览说明优先；内部 99 上限不作玩家进度。",
         name="moonlight_theater",
         label="月光剧场",
         default_state=MoonlightState.ENTRY.value,
@@ -1036,6 +1096,8 @@ MODE_SPECS = {
         ),
     ),
     "hero_synthesis": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="只能确认检查过英雄列表，没有可靠刻印成功件数。",
         name="hero_synthesis",
         label="英雄合成",
         default_state=HeroSynthState.HERO_LIST.value,
@@ -1076,6 +1138,8 @@ MODE_SPECS = {
         ),
     ),
     "shop_refresh": ModeSpec(
+        player_result_unit="轮",
+        player_result_evidence="按购买回执计算件数和分类，刷新及钻石另报。",
         name="shop_refresh",
         label="刷书签",
         default_state=ShopPhase.SCAN_TOP.value,
@@ -1124,6 +1188,8 @@ MODE_SPECS = {
         ),
     ),
     "survivor": ModeSpec(
+        player_result_unit="局",
+        player_result_evidence="按已结算并确认重新开始计局；不把蓝卡点击写成到账。",
         name="survivor",
         label="活动",
         default_state=SurvivorState.CARD.value,
@@ -1149,6 +1215,8 @@ MODE_SPECS = {
         ),
     ),
     "activity_story": ModeSpec(
+        player_result_unit="段",
+        player_result_evidence="按回到剧情入口确认已处理段数。",
         name="activity_story",
         label="活动剧情",
         default_state=StoryState.STAGE.value,
@@ -1177,7 +1245,38 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
+    "blacksmith": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="报告实际用时和到时等有据的停止原因，不推断产量。",
+        name="blacksmith",
+        label="铁匠之路",
+        default_state=BlacksmithState.HOME.value,
+        states=frozenset(state.value for state in BlacksmithState),
+        build_machine=_build_blacksmith,
+        runner_type=BlacksmithRunner,
+        # 路线按运行时长跑，没有「打几轮」的概念：completed_cycles 只在整轮业务收尾时
+        # 增加，本路线没有整轮终点（靠到时或人工停止收工）⇒ 给 1 并禁止编辑，
+        # 各入口不问用户次数。
+        default_cycles=1,
+        cycles_editable=False,
+        # 起点由人工停在活动主页：活动入口每期会变，写死导航链反而是负担。
+        # 同时「接力」按规则自动豁免（needs_navigation=False）。
+        needs_navigation=False,
+        # 界面只给一个「运行时长（小时）」；空白、0、00 不限时，负数与非数字报错。
+        runner_options=_blacksmith_runner_options,
+        contract=RouteContract(
+            mode="blacksmith",
+            terminal=BlacksmithState.HOME.value,
+            finish_at_home=False,
+            finish_note="needs_navigation=False，起点由人工停在活动主页；跑完不做回大厅动作，留在活动内",
+            overlays=frozenset({"smith_upgrade", "network"}),
+            empty_states=(),
+            action_evidence="transition_contract",
+        ),
+    ),
     "world_boss": ModeSpec(
+        player_result_unit="场",
+        player_result_evidence="已观察结算才记场数，入口状态不证明实际出战。",
         name="world_boss",
         label="世界首领战",
         default_state=WorldBossState.HOME.value,
@@ -1241,6 +1340,8 @@ MODE_SPECS = {
         ),
     ),
     "knights_donation": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="报告请求支援及巡检结果，巡检不代表已捐赠。",
         name="knights_donation",
         label="骑士团捐赠",
         # 路线从骑士团主页开始（导航把画面停在那儿），第一步就是点「骑士团活动」图标。
@@ -1307,6 +1408,8 @@ MODE_SPECS = {
         ),
     ),
     "labyrinth_stone": ModeSpec(
+        player_result_unit="轮",
+        player_result_evidence="报告已确认购入件数及没识别未购数量。",
         name="labyrinth_stone",
         label="迷宫强化石",
         # 导航把画面停在战斗菜单（「一般」页），第一步就是点迷宫卡片。
@@ -1368,6 +1471,8 @@ MODE_SPECS = {
         ),
     ),
     "sanctuary": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="仅列领取动作后确认奖励弹窗的来源，不推断物品名或数量。",
         name="sanctuary",
         label="圣域收菜",
         # 导航把画面停在圣域主页（大厅左侧最上面那个入口进去），第一步就是点「精灵之森」。
@@ -1415,6 +1520,8 @@ MODE_SPECS = {
     ),
     # 成就领取：平台状态见 STATUS。
     "achievement": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="分开表述可领取判断与已确认领取；判断不是到账。",
         name="achievement",
         label="成就领取",
         default_state=AchievementState.PAGE.value,
@@ -1461,6 +1568,8 @@ MODE_SPECS = {
     ),
     # 宠物领养：平台及回执验收状态见 STATUS。
     "pet_adoption": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="显示已核对的购买状态；巡检不能证明领养或购买完成。",
         name="pet_adoption",
         label="宠物领养",
         # 导航停在宠物小屋，第一步是点底部「领养」确认当日免费额度。
@@ -1506,6 +1615,8 @@ MODE_SPECS = {
     ),
     # 企鹅购买：平台及实机验收状态见 STATUS。
     "penguin_purchase": ModeSpec(
+        player_result_unit="轮",
+        player_result_evidence="只从已确认购买结果报告企鹅数量。",
         name="penguin_purchase",
         label=PENGUIN_LABEL,
         default_state=PenguinPage.HOME.value,
@@ -1548,6 +1659,8 @@ MODE_SPECS = {
     ),
     # 装备制作：平台及实机验收状态见 STATUS。
     "craft_equipment": ModeSpec(
+        player_result_unit="轮",
+        player_result_evidence="报告已确认制作件数；选择的整理方式不等于已完成整理。",
         name="craft_equipment",
         label="装备制作",
         default_state=CraftPage.HOME.value,
@@ -1595,6 +1708,8 @@ MODE_SPECS = {
     ),
     # 主线补星当前暂缓；平台范围与恢复条件见 STATUS/TODO。
     "story_star": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="当前只能说明处理或巡检，不把轮次解释为获得的星数。",
         name="story_star",
         label="主线补星",
         default_state=StoryStarState.EPISODE.value,
@@ -1637,6 +1752,8 @@ MODE_SPECS = {
         ),
     ),
     "community": ModeSpec(
+        player_result_unit=None,
+        player_result_evidence="只报已观察签到和页面完成状态，不推断本次兑换数量。",
         name="community",
         label="社区签到",
         # 导航把画面停在**横屏的**网页活动列表；第一步就是点「游戏社区」——
@@ -2006,6 +2123,15 @@ def _assert_route_contract_declared() -> None:
 PC_ONLY_ROUTES: frozenset[str] = frozenset({"story_star"})
 
 
+def _assert_player_results_declared() -> None:
+    """拒绝漏写结果语义的路线；None 表示有意隐藏内部轮次。"""
+    for name, spec in MODE_SPECS.items():
+        if spec.player_result_unit not in {None, "轮", "关", "场", "层", "段", "局"}:
+            raise RuntimeError(f"路线 {name} 未声明有效的 player_result_unit")
+        if not spec.player_result_evidence.strip():
+            raise RuntimeError(f"路线 {name} 未声明 player_result_evidence")
+
+
 def _run_load_time_checks() -> None:
     """加载时执行路线导航、接力、转场、结论及最低契约的结构检查。"""
     _assert_navigation_declared()
@@ -2013,6 +2139,7 @@ def _run_load_time_checks() -> None:
     _assert_transition_stance_declared()
     _assert_conclusion_gate_declared()
     _assert_route_contract_declared()
+    _assert_player_results_declared()
 
 
 _run_load_time_checks()

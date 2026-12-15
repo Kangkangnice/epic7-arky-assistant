@@ -151,7 +151,10 @@ def _write_state(data_root: Path, payload: Mapping[str, object]) -> None:
         )
         os.replace(temp, path)
     except OSError:
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _last_checked(state: Mapping[str, object]) -> datetime | None:
@@ -195,6 +198,9 @@ def check_for_update(
     moment = now()
     state = _read_state(data_root)
     if not due_for_check(state, moment):
+        tag = state.get("latest")
+        if state.get("outcome") == "ok" and isinstance(tag, str) and is_newer(current_version, tag):
+            return UpdateInfo(current_version, tag, RELEASES_PAGE)
         return None
 
     release = fetch()

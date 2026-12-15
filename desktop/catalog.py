@@ -8,7 +8,7 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.5.0"
+PRODUCT_VERSION = "0.1.6"
 
 # 每日任务面板的四个展示分组。
 #
@@ -94,7 +94,7 @@ BACKEND_LABELS: dict[str, str] = {
 }
 
 # PC 可启动路线，不等同于完整实机验收或稳定支持。
-# 支持范围与验收缺口以 docs/STATUS.md 和 docs/TODO.md 为准。
+# 支持范围与验收证据见 docs/STATUS.md；具体问题由 GitHub Issues 跟踪。
 PC_READY_ROUTES: frozenset[str] = frozenset(
     {
         "arena",
@@ -115,6 +115,9 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "activity_story",
         "achievement",
         "hero_synthesis",
+        # 与模拟器同批放行：两端都还没有实机验收，先在界面上可启动，
+        # 验收状态仍以 STATUS 与 TODO 为准。
+        "blacksmith",
     }
 )
 
@@ -237,6 +240,8 @@ class RouteInfo:
         return MODE_SPECS[self.mode].min_cycles
 
     def count_text(self, cycles: int) -> str:
+        if self.mode == "blacksmith":
+            return "按时长运行"
         if self.automatic_cycles:
             return "自动跑完"
         if self.mode == "shop_refresh":
@@ -361,6 +366,21 @@ ROUTES = (
         "· 与常驻支线故事相互独立\n"
         "注意事项\n"
         "· 需提前进入「观看故事」页面\n"
+        "· 仅支持单独运行，不可与其他任务组合执行",
+        group=GROUP_SOLO,
+        automatic_cycles=True,
+    ),
+    RouteInfo(
+        "blacksmith",
+        "自动完成铁匠之路活动的制作与养成循环。\n"
+        "· 领取可领的活动任务奖励\n"
+        "· 活动装备达到40件或满箱时一键出售\n"
+        "· 自动升级可升级的技能\n"
+        "· 等级条件满足时挑战等级上限，未通过则再次挑战\n"
+        "· 狂热能量满时自动开启\n"
+        "注意事项\n"
+        "· 铁匠铺升至12级并解锁自动锻造后，停在活动主页\n"
+        "· 运行时长留空或填0为不限时，结束不返回大厅\n"
         "· 仅支持单独运行，不可与其他任务组合执行",
         group=GROUP_SOLO,
         automatic_cycles=True,

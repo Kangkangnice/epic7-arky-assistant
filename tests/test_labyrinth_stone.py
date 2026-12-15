@@ -703,6 +703,38 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     assert machine._purchase_tally() == "（本轮确认购买 0 件）"
 
 
+def test_merchant_face_tracks_body_click_despite_pose_change():
+    screen = frame("merchant_room")
+    screen[570:740, 800:1180] = np.roll(screen[570:740, 800:1180], 14, axis=1)
+    machine = build_machine(entered=True)
+    action = machine.next_action(screen)
+    assert action.name == "open-shop"
+    assert action.point == pytest.approx((958, 612), abs=3)
+
+
+def test_merchant_label_alone_cannot_open_shop():
+    machine = build_machine(entered=True)
+    screen = frame("merchant_room")
+    screen[470:740, 800:1180] = 0
+    with pytest.raises(UnrecognizedScreen, match="merchant_body"):
+        machine.next_action(screen)
+
+
+def test_duplicate_stones_require_an_unambiguous_full_scroll():
+    machine = build_machine()
+    top = frame("shop")
+    bottom = frame("shop_mostly_bought")
+    machine._shop_sig_at_top = machine._shop_signature(top)
+    # 同款商品在半行位置更像原图，另一行仍能区分整页与半行。
+    bottom[773:828, 833:1280] = top[881:936, 833:1280]
+    assert machine._shop_full_page_moved(bottom)
+    bottom[556:611, 833:1280] = top[664:719, 833:1280]
+    bottom[773:828, 833:1280] = top[664:719, 833:1280]
+    top[881:936, 833:1280] = top[664:719, 833:1280]
+    machine._shop_sig_at_top = machine._shop_signature(top)
+    assert not machine._shop_full_page_moved(bottom)
+
+
 def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
     top = frame("shop")
     bottom = frame("shop_mostly_bought")
@@ -723,6 +755,8 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
         )
     )
 
+    rows = sorted(button.center[1] for button in machine._locate_all(mid, "buy_button"))
+    assert machine._shop_rows_match(rows, labyrinth_stone.SHOP_BOTTOM_BUY_ROWS)
     action = machine.next_action(mid)
 
     assert machine.shop_scroll_verified == 1
@@ -1187,11 +1221,33 @@ def test_list_page_is_recognised_by_its_fixed_header_when_entry_is_offscreen():
     assert 1540 <= action.point[0] <= 1790 and 180 <= action.point[1] <= 240
 
 
+def test_pc_list_search_checks_both_directions_and_confirms_area_one(monkeypatch):
+    machine = shared_lab_machine(monkeypatch)
+    runtime = FakeRuntime([])
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
+    initial = pc_lab_frame("list_first_cards")
+    for _ in range(2):
+        action = machine.next_action(initial)
+        assert action.name == "scroll-labyrinth-list"
+        runner._perform_action(action)
+        runner._after_action_click(action)
+    assert [step[:2] for step in runtime.swipes] == [
+        (labyrinth_stone.LIST_SCROLL_START, labyrinth_stone.LIST_SCROLL_END),
+        (labyrinth_stone.LIST_SCROLL_END, labyrinth_stone.LIST_SCROLL_START),
+    ]
+    target = machine.next_action(pc_lab_frame("list_target_fourth"))
+    assert target.name == "open-labyrinth-entry"
+    assert 730 < target.point[1] < 775
+    assert machine.next_action(pc_lab_frame("region_four_selected")).name == "scroll-regions"
+    assert machine.next_action(pc_lab_frame("region_one_selected")).name == "open-team"
+    assert not runtime.clicks
+
+
 def test_list_scroll_is_bounded_and_fails_closed():
     machine = build_machine()
     machine.list_scrolls = labyrinth_stone.MAX_LIST_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="拖到上界仍找不到"):
+    with pytest.raises(UnrecognizedScreen, match="双向查找达到次数上限，仍找不到"):
         machine.next_action(list_without_entry())
 
 
@@ -1206,7 +1262,7 @@ def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
     )
     machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="拖到上界仍看不到"):
+    with pytest.raises(UnrecognizedScreen, match="区域查找达到次数上限，仍看不到"):
         machine._at_labyrinth_detail(frame("labyrinth_detail"))
 
 

@@ -430,24 +430,6 @@ def test_checked_chapter_is_not_reopened(fresh_machine, monkeypatch):
     assert second.name != "open-chapter", "同一张已查过的篇章被重复点开"
 
 
-def test_stage_scroll_has_its_own_notch_count(fresh_machine):
-    """小节行距约 150px，不能复用横向翻篇章那 25 格（一次滚过两三行）。"""
-    from auto_game_unified.games.epic7.route_action import RouteAction
-
-    runner = StoryStarRunner(fresh_machine, MagicMock())
-    runner._perform_action(RouteAction("scroll-chapters", (1100, 760)))
-    runner.runtime.wheel.assert_called_once_with(
-        (1100, 760), -story_star_module.SCROLL_NOTCHES, "scroll-chapters"
-    )
-    runner.runtime.reset_mock()
-    runner._perform_action(RouteAction("scroll-stages", (200, 700)))
-    notches = story_star_module.SCROLL_STAGE_NOTCHES
-    assert notches < story_star_module.SCROLL_NOTCHES
-    runner.runtime.wheel.assert_called_once_with(
-        (200, 700), -notches, "scroll-stages"
-    )
-
-
 def test_six_episodes_complete_exactly_one_cycle(fresh_machine, monkeypatch):
     """一轮 = 扫完 6 个章节，不是「完成 6 轮」。"""
     screen = load("22_now.png")

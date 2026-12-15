@@ -219,6 +219,8 @@ git add <刚压过的文件>
 
 ## 当前客户端边界
 
-游戏更新后，旧模板只能作为历史参考，不能直接声称当前版本受支持。尚未采集的页面必须保持安全停止，并登记到[待办](TODO.md)的缺口条目与该路线手册；首次实测出现后，再按本流程增加 fixture、失败测试和模板。
+游戏更新后，旧模板只能作为历史参考，不能直接声称当前版本受支持。尚未采集的页面必须保持安全停止，并发现具体问题时登记 [GitHub Issue](https://github.com/Kangkangnice/epic7-arky-assistant/issues)，该路线手册只记录当前已知边界；首次实测出现后，再按本流程增加 fixture、失败测试和模板。
 
 一般商店横滑的页面锚点见 `games/epic7/templates/general_shop/`，对应回放帧为 `tests/fixtures/epic7_general_shop/`。
+
+迷宫 PC 列表回放见 `tests/fixtures/epic7_labyrinth_stone_pc/`。首屏和第四张卡片用于验证双向查找，4 区与 1 区选中帧用于核对详情页选中槽。

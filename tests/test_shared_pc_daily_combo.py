@@ -202,7 +202,6 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         click=click,
         back=back,
         swipe=lambda *args: pytest.fail(f"非预期滑动：{args}"),
-        wheel=lambda *args: pytest.fail(f"非预期滚轮：{args}"),
         emit=logs.append,
         monotonic=clock,
         diagnostic_dir=tmp_path,
@@ -233,8 +232,11 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     assert exit_code == 0
     output = capfd.readouterr().out
     assert "成就领取 ✓ / 圣域收菜 ✓" in output
-    assert "成就领取决策 1 次" in output
-    assert "精灵之森未识别到可领产出；照料未见可用态" in output
+    assert "成就领取 · 完成 · 判断可领取成就 1 次" in output
+    assert "圣域收菜 · 完成 · 已确认领取：企鹅巢穴、精灵之泉" in output
+    assert "奖励种类和数量未读取" not in output
+    assert "成就领取决策" not in output
+    assert "照料未见可用态" not in output
     assert "支线刷新倒计时：剩余 11 天 51 分" in output
     assert countdown_inputs == 3
     assert "back" in actions

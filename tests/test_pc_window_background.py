@@ -127,13 +127,51 @@ class BackgroundClickMessageTests(unittest.TestCase):
         messages = self.game._user32.PostMessageW.call_args_list
         self.assertEqual([call.args[1] for call in messages], [_WM_MOUSEMOVE])
 
-    def test_unverified_gestures_stop_before_activation(self):
-        with patch.object(self.game, "activate") as activate:
-            with self.assertRaisesRegex(RuntimeError, "后台拖动"):
-                self.game.swipe((900, 800), (900, 500), 300)
-            with self.assertRaisesRegex(RuntimeError, "后台滚轮"):
-                self.game.wheel((900, 800), 1)
-        activate.assert_not_called()
+    def _swipe(self, start, end):
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=self.rect),
+            patch.object(self.game, "activate", side_effect=AssertionError("后台禁止置前")),
+        ):
+            self.game.swipe(start, end, 48)
+
+    def test_drag_routes_use_client_messages_in_both_axes(self):
+        user32 = self.game._user32
+        for start, end in (
+            ((1300, 850), (1300, 220)), ((1700, 380), (1700, 900)),
+            ((1180, 500), (1180, 920)), ((300, 620), (676, 917)),
+            ((1380, 447), (710, 447)),
+        ):
+            with self.subTest(start=start):
+                user32.PostMessageW.reset_mock()
+                self._swipe(start, end)
+                events = [call.args for call in user32.PostMessageW.call_args_list]
+                first = ((start[1] - LEGACY_TOP) << 16) | start[0]
+                last = ((end[1] - LEGACY_TOP) << 16) | end[0]
+                self.assertEqual(events[0], (123, _WM_MOUSEMOVE, 0, first))
+                self.assertEqual(events[1], (123, _WM_LBUTTONDOWN, _MK_LBUTTON, first))
+                self.assertEqual(events[-2], (123, _WM_MOUSEMOVE, _MK_LBUTTON, last))
+                self.assertEqual(events[-1], (123, _WM_LBUTTONUP, 0, last))
+                self.assertEqual(len(events), 6)
+                user32.SetCursorPos.assert_not_called()
+                user32.SendInput.assert_not_called()
+                user32.SetForegroundWindow.assert_not_called()
+
+    def test_drag_releases_last_sent_position_on_stop(self):
+        from auto_game_unified.core.runtime import ManualStop
+
+        self.game._sleep = Mock(side_effect=ManualStop())
+        with self.assertRaises(ManualStop):
+            self._swipe((1300, 850), (1300, 220))
+        events = self.game._user32.PostMessageW.call_args_list
+        self.assertEqual(len(events), 4)
+        self.assertEqual(events[-1].args, (123, _WM_LBUTTONUP, 0, events[-2].args[3]))
+
+    def test_drag_rejects_invalid_endpoint_before_press(self):
+        with self.assertRaisesRegex(RuntimeError, "渲染区外"):
+            self._swipe((1200, 850), (1200, LEGACY_TOP - 1))
+        self.game._user32.PostMessageW.assert_not_called()
 
     def test_foreground_and_out_of_bounds_are_rejected(self):
         self.game._user32.GetForegroundWindow.return_value = 123

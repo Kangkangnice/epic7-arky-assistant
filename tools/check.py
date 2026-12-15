@@ -17,7 +17,7 @@
     python tools/check.py --install-hook
 
 --vs HEAD 包括所有已跟踪工作区改动；多任务并行时优先显式路径或精确暂存。
-提交时以钩子对实际暂存内容的检查为准，不重复执行同一范围；不绕过钩子。
+提交钩子只运行编译和静态检查。推送后由云端根据实际差异选择业务测试。
 AUTO_GAME_PYTHON 可指定解释器。PR 独立入口见 tools/pr_tests.py，
 测试范围及性能验收环境见 CONTRIBUTING.md。
 """
@@ -76,11 +76,11 @@ def bounded_behavior_tests(path: str) -> set[str]:
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
-        "daily_tasks", "desktop_worker", "sanctuary",
+        "daily_tasks", "desktop_worker", "sanctuary", "shared_pc_daily_combo",
     ),
-    # 注册表：路线清单、桌面目录、导航计划三处都会读它。
+    # 注册表变更也必须跑玩家专属结果门禁，不能等到全量才发现新增路线没案例。
     "games/epic7/modes.py": (
-        "modes", "desktop_catalog", "project_layout", "navigation_plans",
+        "modes", "desktop_catalog", "project_layout", "navigation_plans", "daily_tasks",
     ),
     # 同构 Runner 基类：没有同名测试，按「这些路线的 Runner/恢复测试」定向。
     "games/epic7/runner_base.py": (
@@ -97,6 +97,13 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/navigation.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
         "ticket_exhaustion",
+    ),
+    # 大厅右侧文字入口的独立候选；由导航 observe / _transition 调用。
+    "games/epic7/lobby_text_evidence.py": (
+        "navigation", "story", "expedition", "arena", "resume", "main_story",
+        "ticket_exhaustion", "side_story", "moonlight_theater", "tower",
+        "labyrinth_stone", "shop_refresh", "sanctuary", "penguin_purchase",
+        "community",
     ),
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
@@ -121,6 +128,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 选项声明的文案由任务中心那份「已确认文案」表逐字核对；只按 stem 匹配会漏掉它，
     # 增删选项时本地门禁全绿而 PR 的全量回归失败。
     "games/epic7/route_options.py": ("route_options", "task_center"),
+    "desktop_qt/update_dialog.py": ("update_dialog", "update_install", "update_entry", "desktop_qt_arky"),
     "desktop_qt/floating.py": ("run_progress", "ui_copy_style"),
     "desktop_qt/app.py": ("desktop_catalog", "desktop_session", "desktop_worker", "ui_copy_style"),
     "tools/add_hero.py": ("add_hero", "hero_roster_check"),
@@ -189,6 +197,9 @@ ROUTE_KEYWORDS = {
     # 活动剧情：主模块 `activity_story.py` + 模板 `templates/activity_story/`
     # + 测试 `test_epic7_activity_story.py`，文件名都带这个词 ⇒ 一条就够。
     "activity_story": "activity_story",
+    # 铁匠之路：主模块 `blacksmith.py` + 证据 `evidence/blacksmith.py`
+    # + 模板 `templates/blacksmith/` + 测试 `test_epic7_blacksmith.py`。
+    "blacksmith": "blacksmith",
     "hero": "hero",
     "hero_synthesis": "hero",
     "shop_refresh": "shop_refresh",
@@ -1087,6 +1098,7 @@ def main() -> int:
     parser.add_argument(
         "--full", action="store_true", help="显式跑全量（默认只跑定向测试）"
     )
+    parser.add_argument("--commit", action="store_true", help="提交钩子执行编译和静态检查，业务回归交给云端")
     parser.add_argument("--files", nargs="*", default=None, help="直接指定改动文件")
     parser.add_argument("--vs", default=None, help="相对某个 revision 取改动（如 HEAD）")
     parser.add_argument("--since", default=None, help="相对某个分支取改动（三点比较）")
@@ -1159,6 +1171,10 @@ def main() -> int:
     if status != 0:
         return status
 
+    if args.commit:
+        print("[check] 提交检查通过。推送分支后查看云端定向结果。")
+        return 0
+
     all_targets = [f"{PACKAGE}/tests/{name}" for name in all_tests]
 
     if args.full:
@@ -1197,11 +1213,9 @@ def main() -> int:
     if targets != all_targets:
         print(f"[check] 选中 {len(targets)} 个测试文件（共 {len(all_tests)} 个）")
     elif not args.full:
-        # 自动判成全量时喊一嗓子：让「白跑 7 分钟」在屏幕上变得刺眼（见 FULL_RUN_NOTICE）。
-        print(full_run_notice(reason, files), flush=True)
-    # 选型结果本来就是全部测试时，语义上等同 --full：同样走「一个 pytest 进程」，
-    # 否则同一件事会有两套行为（`--vs origin/main` 这类调用最容易撞上）。
-    return run_tests(targets, interpreter, full=args.full or targets == all_targets)
+        print("[check] 定向范围覆盖整个套件，请缩小范围或交给云端正式送审。")
+        return 1
+    return run_tests(targets, interpreter, full=args.full)
 
 
 if __name__ == "__main__":

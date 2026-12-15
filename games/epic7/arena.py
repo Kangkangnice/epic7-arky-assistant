@@ -46,6 +46,9 @@ from auto_game_unified.games.epic7.battle_controls import (
 )
 from auto_game_unified.games.epic7.arena_points import read_opponent_points
 from auto_game_unified.games.epic7.hero_match import (
+    OPPONENT_COLUMNS,
+    OPPONENT_RADIUS,
+    OPPONENT_ROWS,
     TIER_NORMAL,
     TIER_WHITE,
     HeroMatcher,
@@ -1071,6 +1074,24 @@ class ArenaStateMachine:
             round(width * scale_x),
             round(height * scale_y),
         )
+
+    @classmethod
+    def _opponent_roster_changed(cls, before: np.ndarray, after: np.ndarray) -> bool:
+        if before.shape != after.shape:
+            return False
+        for cy in OPPONENT_ROWS:
+            for cx in OPPONENT_COLUMNS:
+                x, y, width, height = cls._scaled_region(
+                    after,
+                    (cx - OPPONENT_RADIUS, cy - OPPONENT_RADIUS,
+                     2 * OPPONENT_RADIUS, 2 * OPPONENT_RADIUS),
+                )
+                if width < 3 or height < 3:
+                    continue
+                region = np.s_[y:y + height, x:x + width]
+                if meaningful_change(before[region], after[region]):
+                    return True
+        return False
 
     def opponent_availability(
         self,
@@ -3042,10 +3063,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             if action.name == "refresh-opponents":
+                source_list = screen.copy() if self.refresh_mode == "gold" else None
                 with operation_basis(self.runtime, screen):
                     self.runtime.click(action.point, action.name)
                 try:
-                    safe = self._wait_until_safe_list(action)
+                    safe = self._wait_until_safe_list(action, source_list=source_list)
                 except ResourceExhausted as error:
                     # 无合适对手或免费刷新冷却属于资源/自然终点，
                     # 自有循环须登记结论并走正常收尾，不冒充运行异常。
@@ -3211,7 +3233,9 @@ class ArenaRunner(TransactionalRunnerBase):
         )
         return self._REFRESH_LEAD_SECONDS + batches * self._REFRESH_BATCH_SECONDS
 
-    def _wait_until_safe_list(self, action: Action | None = None) -> bool:
+    def _wait_until_safe_list(
+        self, action: Action | None = None, *, source_list: np.ndarray | None = None,
+    ) -> bool:
         """等待稳定的新批次，直到有安全对手或批次预算用尽。
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
@@ -3231,6 +3255,7 @@ class ArenaRunner(TransactionalRunnerBase):
         await_change = False
         confirm_retry: SourceRetryGate | None = None
         confirmed_paid: bool | None = None
+        pending_gold_refresh = False
         refresh_attempts = 1 if action is not None else 0
         # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
         # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
@@ -3310,11 +3335,11 @@ class ArenaRunner(TransactionalRunnerBase):
                 ):
                     self.runtime.log(
                         "模式=竞技场 页面=金币刷新确认 动作=安全停止 "
-                        f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
+                        f"金币刷新已落定批次={self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes} 原因=次数已用尽仍无安全对手"
                     )
                     raise NoEligibleOpponent(
-                        f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
+                        f"金币刷新已落定批次达上限（{self.machine.gold_refresh_count}/"
                         f"{self.max_gold_refreshes}），仍无安全对手"
                     )
                 if confirm_retry is None:
@@ -3324,12 +3349,10 @@ class ArenaRunner(TransactionalRunnerBase):
                     confirmed_paid = using_paid
                 else:
                     confirm_retry.record_retry()
-                if using_paid:
-                    self.machine.gold_refresh_count += 1
                 self.runtime.log(
                     f"模式=竞技场 页面={'金币' if using_paid else '免费'}刷新确认 "
                     f"动作=confirm-free-refresh 尝试={confirm_retry.attempts}/{confirm_retry.max_attempts} "
-                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
+                    f"金币刷新已落定批次={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
                 with operation_basis(self.runtime, screen):
@@ -3337,6 +3360,7 @@ class ArenaRunner(TransactionalRunnerBase):
                         refresh_confirm.center,
                         "confirm-free-refresh",
                     )
+                pending_gold_refresh = using_paid
                 settled.reset()
                 await_change = True
                 self.sleep(self._SETTLE_SECONDS)
@@ -3355,6 +3379,19 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 卡死由上面「画面持续无变化」的看门狗兜住。
                 self.sleep(self.poll_seconds)
                 continue
+            if pending_gold_refresh:
+                # 弹窗消失是转场进展，不证明原对手已替换。
+                if source_list is not None and not ArenaStateMachine._opponent_roster_changed(
+                    source_list, screen,
+                ):
+                    self.sleep(self.poll_seconds)
+                    continue
+                self.machine.gold_refresh_count += 1
+                pending_gold_refresh = False
+                self.runtime.log(
+                    "模式=竞技场 动作=refresh-opponents 目标=金币刷新新批次已落定 "
+                    f"金币刷新已落定批次={self.machine.gold_refresh_count}/{self.max_gold_refreshes}"
+                )
             if self.machine.has_safe_opponent(screen):
                 if action is not None:
                     self.machine.commit(action, ArenaState.LIST)
@@ -3377,7 +3414,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
                     f"刷新批次={refresh_attempts}/{max_refresh_attempts} "
-                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
+                    f"金币刷新已落定批次={self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes} 原因=次数用尽仍无安全对手"
                 )
                 raise NoEligibleOpponent(
@@ -3391,17 +3428,18 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 金币刷新额度耗尽即停止，不额外试探免费刷新。
                 self.runtime.log(
                     "模式=竞技场 页面=对手列表 动作=安全停止 "
-                    f"金币刷新确认尝试={self.machine.gold_refresh_count}/"
-                    f"{self.max_gold_refreshes} 原因=确认尝试达上限且未识别到符合条件的对手"
+                    f"金币刷新已落定批次={self.machine.gold_refresh_count}/"
+                    f"{self.max_gold_refreshes} 原因=已落定批次达上限且未识别到符合条件的对手"
                 )
                 raise NoEligibleOpponent(
-                    f"金币刷新确认尝试已达上限（{self.machine.gold_refresh_count}/"
+                    f"金币刷新已落定批次达上限（{self.machine.gold_refresh_count}/"
                     f"{self.max_gold_refreshes}），仍无安全对手"
                 )
             # 只有开启新批次，才能建立新的确认输入预算。
             confirm_retry = None
             confirmed_paid = None
             refresh_attempts += 1
+            source_list = screen.copy() if self.refresh_mode == "gold" else None
             self.runtime.log(
                 "模式=竞技场 转场重试 动作=refresh-opponents "
                 f"来源=新一批对手仍无安全选项 尝试={refresh_attempts}/"

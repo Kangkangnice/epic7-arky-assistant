@@ -43,6 +43,7 @@ def test_catalog_lists_every_route_in_menu_order():
         "shop_refresh",
         "survivor",
         "activity_story",
+        "blacksmith",
         "world_boss",
         "knights_donation",
         "labyrinth_stone",
@@ -214,7 +215,6 @@ CODE_JARGON = (
     "程序",
     "算法",
     # 2026-11-13 改说明体时补：这些是操作方式或内部概念，不是业务结果。
-    "滚轮",
     "拖拽",
     "素材",
     "后端",
@@ -326,7 +326,7 @@ def test_group_membership_is_what_the_user_asked_for():
             "craft_equipment",
         ],
         catalog.GROUP_SEASON: ["expedition", "tower"],
-        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story"],
+        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story", "blacksmith"],
     }
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes

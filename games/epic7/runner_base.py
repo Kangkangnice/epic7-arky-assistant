@@ -378,6 +378,10 @@ class ModeRunnerBase:
             f"诊断={diagnostic}"
         )
 
+    def _is_normal_idle(self) -> bool:
+        """已确认可长期停留且没有待核对操作的业务页面。"""
+        return False
+
     def _log_idle_wait(self, screen: Any, state_started: float) -> None:
         """记录当前页面无动作时的明确等待语义。
 
@@ -1099,6 +1103,8 @@ class ModeRunnerBase:
 
             if action is None:
                 self._log_idle_wait(screen, state_started)
+                if last_transition_action is None and self._is_normal_idle():
+                    state_started = absolute_started = self.now()
 
             if (
                 action is None

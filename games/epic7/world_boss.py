@@ -787,7 +787,7 @@ class WorldBossStateMachine:
                 self._stamina_material_clicked = False
             return None
         if self.stamina_budget.exhausted:
-            raise StaminaExhausted("生命之叶补充已按设置停止")
+            raise StaminaExhausted(self.stamina_budget.player_usage())
         # 体力弹窗的两个步骤都在弹窗内完成、**不换页**，所以不声明 target_pages
         # （同页写本页会让验收永远通过，见 TEAM_CONFIG 分支的说明）。
         # 验收依据写进 ``in_page_evidence``；实际判定仍由「下一帧重判画面」承担：

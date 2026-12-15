@@ -35,12 +35,6 @@
     #    无人值守只允许 hover（绝不点击）；等不到就一条消息都不发，安全退出。
     python auto_game_unified/tools/probe_background_input.py --point "1500,90;1093,196;960,1000" --variant hover --require-idle --wait-idle 180
 
-    # 5) 测「后台滚轮」能不能让列表滚动。
-    #    这是刷书签 / 骑士团支援列表卡住的那一步：后台拖拽发出去列表纹丝不动。
-    #    先把游戏停在可滚动的列表上（例如秘密商店），再点一下别的窗口让游戏退到后台。
-    python auto_game_unified/tools/probe_background_input.py --point 900,600 --variant wheel --require-idle
-    python auto_game_unified/tools/probe_background_input.py --point 900,600 --variant wheel-activate --require-idle
-
 ## 判定口径
 
 hover 只证明「窗口收了消息 + 游戏读了真实光标位置」（按钮高亮 / 提示浮层）。
@@ -75,12 +69,6 @@ WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
-WM_MOUSEWHEEL = 0x020A
-# 向下滚 = 看清列表后面的内容；一次三步，等于玩家拨三格滚轮。
-WHEEL_DELTA = -120
-WHEEL_STEPS = 3
-
-
 class LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
@@ -155,25 +143,6 @@ def send(
         sent.append("PostMessage(WM_MOUSEMOVE)")
         return sent
 
-    if variant.startswith("wheel"):
-        # 滚轮是**纯消息**事件，不需要「按住不放」这个状态 —— 这恰好是拖拽
-        # 在后台做不成的原因（见模块顶部）。所以它是后台滚动的首选方案。
-        # ⚠️ 两处口径与鼠标移动消息不同：
-        #   ① lParam 用**屏幕**坐标，不是客户区坐标；
-        #   ② wParam 高 16 位是有符号增量（-120 向下 / +120 向上），低位是键状态。
-        if variant == "wheel-activate":
-            user32.SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
-            sent.append("SendMessage(WM_ACTIVATE)")
-            time.sleep(0.01)
-        screen_lparam = make_lparam(origin_x + x, origin_y + y)
-        for _ in range(WHEEL_STEPS):
-            user32.PostMessageW(
-                hwnd, WM_MOUSEWHEEL, (WHEEL_DELTA & 0xFFFF) << 16, screen_lparam
-            )
-            sent.append(f"PostMessage(WM_MOUSEWHEEL,{WHEEL_DELTA})")
-            time.sleep(0.12)
-        return sent
-
     if variant == "activate":
         user32.SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0)
         sent.append("SendMessage(WM_ACTIVATE)")
@@ -200,11 +169,10 @@ def main() -> int:
     parser.add_argument(
         "--variant",
         default="hover",
-        choices=["hover", "click", "activate", "wheel", "wheel-activate", "all"],
+        choices=["hover", "click", "activate", "all"],
         help=(
             "hover=只移动；click=移动+点击；activate=移动+假装激活+点击；"
-            "wheel=只发滚轮消息（测列表能不能后台滚）；"
-            "wheel-activate=假装激活后发滚轮；all=依次测三种点击"
+            "all=依次测三种动作"
         ),
     )
     parser.add_argument("--no-set-cursor", action="store_true", help="不移动系统光标，只发消息")

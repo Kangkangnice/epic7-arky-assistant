@@ -65,13 +65,13 @@ class PageAnchor:
 class TaskRow:
     """「我的任务」页里的一行任务。
 
-    ``band`` 是这一行**按钮的搜索带**（不是页面区域）：同一对按钮模板要在这条带里
-    各判一次，才能得出「这一行做没做」。
+    ``title_template`` 是这一行**标题文字**的模板名（「浏览帖子 / 分享帖子」）。
+    行位置先由标题模板现找，再在标题右侧找按钮——行距、整块清单的上下位置都不写死。
     """
 
     key: str
     label: str
-    band: tuple[int, int, int, int]
+    title_template: str
 
 
 @dataclass(frozen=True)
@@ -80,12 +80,16 @@ class TaskRowState:
 
     ⚠️ ``"unknown"`` 是**必须存在**的第三态：两个按钮都没过阈时**不许猜**是哪一种 ——
     猜错会让路线「以为做完了」而漏掉任务，或者「以为没做」而反复点同一个按钮。
+
+    ``point`` 是这一行按钮的**实际中心点**（todo/done 都有；unknown 为 ``None``）。
+    点击必须用它，不许回落到写死的坐标。
     """
 
     key: str
     label: str
     state: str
     confidence: float
+    point: Optional[tuple[int, int]] = None
 
     @property
     def is_todo(self) -> bool:
@@ -146,13 +150,32 @@ TASK_BUTTON_ANCHORS: tuple[PageAnchor, ...] = (
 
 TASK_ROW_ANCHORS = tuple(anchor.name for anchor in TASK_BUTTON_ANCHORS)
 
-# 按钮标定 x927..1049、高55，三行中心 y1178/1322/1466，间距144。
-# 任务清单只含浏览、分享；点赞状态跨运行持久化，故不纳入每日任务。
-# 保留两项的实际行位置，不按列表下标推导 y。
-TASK_ROWS: tuple["TaskRow", ...] = (
-    TaskRow("browse", "浏览帖子", (900, 1160, 180, 90)),
-    TaskRow("share", "分享帖子", (900, 1448, 180, 90)),
+# 行标题模板：只截「浏览帖子 / 分享帖子」四个字，**不含后面的 (x/3) 计数**——
+# 计数每跑一次都在变，收进模板会让同一行在 0/3、1/3、3/3 之间认不出来。
+# 行距会随网页排版变（2026-10-06 标定版间距 144px，2026-12-13 现场变成 128px），
+# 所以行位置不写死，先找标题、再由标题推按钮搜索带（见 ``observe_task_rows``）。
+TASK_TITLE_ANCHORS: tuple[PageAnchor, ...] = (
+    PageAnchor("task_title_browse", (29, 1170, 152, 41), "任务行标题·浏览帖子"),
+    PageAnchor("task_title_share", (29, 1458, 152, 41), "任务行标题·分享帖子"),
 )
+
+# 任务清单只含浏览、分享；点赞状态跨运行持久化，故不纳入每日任务。
+TASK_ROWS: tuple["TaskRow", ...] = (
+    TaskRow("browse", "浏览帖子", "task_title_browse"),
+    TaskRow("share", "分享帖子", "task_title_share"),
+)
+
+#: 行标题的搜索带：整块「每日任务」清单区（标题 x≈33 起，四行文字纵向都罩住）。
+#: 已知两版排版里标题行分别落在 y1155/1282/1409（128px 行距）与
+#: y1174/1317/1462（144px 行距），这条带都覆盖。
+TASK_TITLE_STRIP = (14, 1100, 346, 540)
+
+#: 按钮搜索带相对**标题上沿**的偏移 (x, dy, w, h)。
+#: 「去完成」按钮上沿＝标题上沿+4、高55；「已完成」文字上沿＝标题上沿+17、高27。
+#: 上下各留约 24px，排版再挤/再松一点也罩得住。
+#: ⚠️ 宽度必须让 x+w ≤ 1080（画布右缘）：越界切片会被 numpy 悄悄裁短，
+#: 形状校验直接判 unknown —— 这跟「按钮找不到」是两码事，日志里要能区分。
+TASK_BUTTON_STRIP_OFFSET = (880, -24, 200, 100)
 
 # 我的任务页日历今日可领角标：无需依赖 H5 返回历史。
 # 正例 1.0000；签到后 0.3865~0.4186；其他竖屏页最高 0.4768。
@@ -232,18 +255,35 @@ CARD_LIKE_STRIP = (860, 240, 120, 1520)
 #: （模板纪律：裁剪会带动点击点，要保点不变就对称取）。
 CARD_LIKE_READ_SIZE = (47, 43)
 
-# 帖子点击位置须动态识别文字带，避免固定坐标落入图片。
+# 浏览帖子的点击点是官方帖标题行首的「官」字标（蓝底白字圆角方块）。
+# 标题内容每天变、图标不变 ⇒ 它是帖子卡片的固定外壳图标：命中即「这是一张
+# 官方帖子卡」，点标中心打开帖子详情，不再靠文字带的像素统计猜「像不像正文」。
+# 标定：7 张信息流夹具 + 现场帧共 11 处，原样匹配 0.9868~1.0000；
+# 非信息流页（查看器/详情/任务/兑换/分享面板）最高 0.5174，门槛 0.82 在宽空档。
+FEED_BADGE_ANCHORS: tuple[PageAnchor, ...] = (
+    PageAnchor(
+        "feed_official_badge",
+        (119, 1036, 39, 39),
+        "信息流官方帖标题行首「官」字标",
+    ),
+)
+
+FEED_BADGE_NAMES = tuple(anchor.name for anchor in FEED_BADGE_ANCHORS)
+
+#: 找「官」字标的搜索带 ``(x, y, w, h)``：x 铺满整行，y 从 250 起避开顶部搜索栏与
+#: tab 行、到 1750 止避开底部四格导航栏；被这两条边界截掉一半的标放不进模板，不会命中。
+FEED_BADGE_STRIP = (0, 250, 1080, 1500)
+
+# 信息流文字带统计：**只用于滚动是否真的发生过的证据**（``feed_band_tops``），
+# 不做点击判据（浏览落点改用上面的「官」字标）。
 # 五张信息流帧逐12px扫描的125条带：
 # 正文彩色占比0.000~0.098、暗像素0.030~0.239、纯白0.655~0.960；
 # 图片彩色>=0.147、暗0.020~0.13、白0.22~0.67；白缝暗像素约0。
 # 使用彩色<=0.12、暗>=0.03、白>=0.65，后者也用于挡黑白照片。
-# 不要求相邻带同时通过：feed_cards_mixed 的 y1330 为合法孤立正文带。
-# 文字带本身不授权点击；正文通栏跨度及页面身份还须成立。
 
-#: 找正文带的搜索区 ``(x, y, w, h)``。**x 铺满整行**（判据与上面那张表同口径）；
+#: 找文字带的搜索区 ``(x, y, w, h)``。**x 铺满整行**（判据与上面那张表同口径）；
 #: y 从 250 起 —— 再往上就是顶部搜索栏与 **tab 行（那行有字）**，会被误当成正文带；
 #: 到 1750 止 —— 再往下是底部四格导航栏（同样有字）。
-#: ⚠️ 这个框只用来**找**带子；最终 x 取调用方给的 ``hint`` 的 x（见 ``locate_feed_post_tap``）。
 FEED_TAP_STRIP = (0, 250, 1080, 1500)
 
 #: 一行里「彩色像素」（``max-min`` 超过 ``FEED_TAP_SATURATION``）占比的上限。
@@ -259,15 +299,8 @@ FEED_TAP_WHITE_MIN = 0.65
 #: 判「彩色」的饱和度阈值（与量分离度那一版同口径）。
 FEED_TAP_SATURATION = 35
 
-#: 逐行扫的**步长**，也是返回点所在带的**高度**。取 12 而不是 1：
-#: 单像素行太噪，一条 12px 的带已经足够窄（正文行高约 40px，不会跨到图片上去）。
+#: 逐行扫的**步长**。取 12 而不是 1：单像素行太噪，一条 12px 的带已经足够窄。
 FEED_TAP_SLAB = 12
-
-# 正文通栏跨度用于区分作者名、标题、标签等同样呈白底黑字的区域。
-# 六张夹具逐12px扫描，179条通过文字判据的带：
-# 120~399 有63条非正文，400~549 无命中，569~842 有116条正文。
-# 门槛500；不抬到600，以免排除实测最短正文569。
-FEED_TAP_SPAN_MIN = 500
 
 # 回我的任务经信息流兑换图标进入兑换中心。
 # 图标可能滚出视野；该锚点仅验证可见性，不提供点击位置。
@@ -358,8 +391,10 @@ def build_page_templates(template_root: Union[str, Path]) -> dict[str, np.ndarra
     for anchor in (
         *ANCHORS,
         *TASK_BUTTON_ANCHORS,
+        *TASK_TITLE_ANCHORS,
         *CARD_LIKE_ANCHORS,
         *FEED_ICON_ANCHORS,
+        *FEED_BADGE_ANCHORS,
         *SIGNIN_CLAIM_ANCHORS,
     ):
         path = root.page_path(anchor.name)
@@ -591,29 +626,56 @@ def observe_task_rows(
     *,
     threshold: float = THRESHOLD,
 ) -> tuple[TaskRowState, ...]:
-    """读「我的任务」页三行各自做没做。
+    """读「我的任务」页两行各自做没做，并给出按钮的**实际中心点**。
 
-    在**每一行自己的搜索带**里各判一次「去完成」与「已完成」，取分高者；
-    两个都没过阈 ⇒ ``unknown``。
+    先按行标题文字（不含计数）找到这一行，再以标题上沿为锚在右侧找「去完成/已完成」，
+    取分高者；两个都没过阈 ⇒ ``unknown``。
+
+    ⚠️ 不许退回写死行带：2026-12-13 晚间同一页面的行距从标定版 144px 变成 128px，
+    分享行的固定带 (900,1448,180,90) 只扫到 0.1603 ⇒ unknown ⇒ 等满 60 秒超时退出。
+    标题模板在两版排版上实测 0.9704~1.0000，按标题推按钮带后按钮分 ≥0.9853。
 
     ⚠️ 三态是刻意的：认不出时返回 ``unknown`` 而不是默认成某一种 ——
     「以为做完了」会漏任务，「以为没做」会对着同一个按钮反复点。
     """
     _assert_portrait(screen)
     out: list[TaskRowState] = []
+    sx, sy, sw, sh = TASK_TITLE_STRIP
+    bx0, bdy, bw, bh = TASK_BUTTON_STRIP_OFFSET
     for row in TASK_ROWS:
-        x, y, w, h = row.band
-        patch = screen[y : y + h, x : x + w]
-        if patch.shape[0] != h or patch.shape[1] != w:
+        title = templates.get(row.title_template)
+        if title is None:
+            raise KeyError(
+                f"任务行标题模板 {row.title_template} 没有模板；"
+                "build_page_templates() 是 fail-closed 的"
+            )
+        title_patch = screen[sy : sy + sh, sx : sx + sw]
+        if title_patch.shape[0] != sh or title_patch.shape[1] != sw:
+            out.append(TaskRowState(row.key, row.label, "unknown", 0.0))
+            continue
+        title_score, title_offset = best_match(
+            title_patch.astype(np.float32), title.astype(np.float32)
+        )
+        if not np.isfinite(title_score) or float(title_score) < threshold:
+            out.append(TaskRowState(row.key, row.label, "unknown", 0.0))
+            continue
+        by = sy + title_offset[1] + bdy
+        patch = screen[by : by + bh, bx0 : bx0 + bw]
+        if patch.shape[0] != bh or patch.shape[1] != bw:
             out.append(TaskRowState(row.key, row.label, "unknown", 0.0))
             continue
         scores: dict[str, float] = {}
+        points: dict[str, tuple[int, int]] = {}
         for name in TASK_ROW_ANCHORS:
             template = templates.get(name)
             if template is None:
                 raise KeyError(f"任务按钮锚点 {name} 没有模板；build_page_templates() 是 fail-closed 的")
-            score, _ = best_match(patch.astype(np.float32), template.astype(np.float32))
+            score, offset = best_match(patch.astype(np.float32), template.astype(np.float32))
             scores[name] = float(score) if np.isfinite(score) else 0.0
+            points[name] = (
+                bx0 + offset[0] + template.shape[1] // 2,
+                by + offset[1] + template.shape[0] // 2,
+            )
         best = max(scores, key=lambda key: scores[key])
         if scores[best] < threshold:
             out.append(TaskRowState(row.key, row.label, "unknown", scores[best]))
@@ -624,6 +686,7 @@ def observe_task_rows(
                 row.label,
                 "todo" if best == "task_todo" else "done",
                 scores[best],
+                points[best],
             )
         )
     return tuple(out)
@@ -671,7 +734,7 @@ def card_like_reading_box(point: tuple[int, int]) -> tuple[int, int, int, int]:
 def feed_tap_band_is_text(screen: np.ndarray, top: int, height: int) -> bool:
     """判定白底有字的非图片带：低彩色占比、足够暗像素及纯白占比同时成立。
     跨通道 max/min 与 RGB/BGR 顺序无关。
-    此判据只供文字带与滚动证据；点击必须再通过正文跨度判据。
+    此判据只供滚动证据（``feed_band_tops``）；浏览帖子的点击点不由它决定。
     """
     band = screen[top : top + height].astype(np.int16)
     if band.size == 0:
@@ -689,32 +752,35 @@ def feed_tap_band_is_text(screen: np.ndarray, top: int, height: int) -> bool:
     )
 
 
-def feed_tap_band_span(screen: np.ndarray, top: int, height: int) -> int:
-    """``[top, top+height)`` 这几行的**暗像素横向跨度**（最左暗列 .. 最右暗列，px）。
+def locate_feed_official_badge(
+    screen: np.ndarray,
+    templates: dict[str, np.ndarray],
+    *,
+    threshold: float = THRESHOLD,
+) -> Optional[tuple[int, int]]:
+    """在信息流里找官方帖的「官」字标，返回标中心；找不到返回 None。
 
-    为什么是「跨度」而不是「暗像素个数」：暗像素个数同时受**字号**和**字数**影响，
-    而跨度只受**这一行铺得多宽**影响 —— 正文段落铺满整行，作者名只有两个字那么宽。
-    实测分布见 ``FEED_TAP_SPAN_MIN`` 上面那张表（400~549 是 150px 宽的空档）。
-
-    没有暗像素 ⇒ 返回 0（「跨度为 0」在下游一定不通过，语义安全）。
+    命中即肯认「这是一张官方帖子卡」（固定外壳图标，与标题内容无关），点标中心
+    打开帖子详情。找不到时调用方不得回落盲坐标或统计带猜测 —— 整屏只有非官方帖
+    时按安全作废处理。
     """
-    band = screen[top : top + height]
-    if band.size == 0:
-        return 0
-    dark = band.max(axis=2) < 128
-    columns = np.flatnonzero(dark.any(axis=0))
-    if columns.size == 0:
-        return 0
-    return int(columns[-1] - columns[0] + 1)
-
-
-def feed_tap_band_is_post_body(screen: np.ndarray, top: int, height: int) -> bool:
-    """正文点击候选须同时通过文字带与通栏跨度判据。
-    无候选时返回 False，不能以作者名、图片或盲坐标替代。
-    """
-    return feed_tap_band_is_text(screen, top, height) and (
-        feed_tap_band_span(screen, top, height) >= FEED_TAP_SPAN_MIN
-    )
+    _assert_portrait(screen)
+    template = templates.get("feed_official_badge")
+    if template is None:
+        raise KeyError(
+            "官方帖「官」字标锚点 feed_official_badge 没有模板；"
+            "build_page_templates() 是 fail-closed 的"
+        )
+    x, y, w, h = FEED_BADGE_STRIP
+    patch = screen[y : y + h, x : x + w]
+    if patch.shape[0] != h or patch.shape[1] != w:
+        # 出界 ⇒ 非标准竖屏画布，交给上层当「没找到」处理（与 locate_card_like 同口径）。
+        return None
+    score, offset = best_match(patch.astype(np.float32), template.astype(np.float32))
+    if not np.isfinite(score) or float(score) < threshold:
+        return None
+    height, width = template.shape[0], template.shape[1]
+    return (x + offset[0] + width // 2, y + offset[1] + height // 2)
 
 
 def feed_band_tops(
@@ -724,7 +790,7 @@ def feed_band_tops(
     slab: int = FEED_TAP_SLAB,
 ) -> list[int]:
     """返回所有文字带上沿 y，供滑动前后结构变化验收。
-    此处不要求正文通栏跨度，以保留滚动证据的灵敏度。
+    此处只判文字带，不加其它结构条件，以保留滚动证据的灵敏度。
     """
     _assert_portrait(screen)
     y0 = strip[1]
@@ -734,38 +800,6 @@ def feed_band_tops(
         for top in range(y0, bottom - slab + 1, slab)
         if feed_tap_band_is_text(screen, top, slab)
     ]
-
-
-def locate_feed_post_tap(
-    screen: np.ndarray,
-    hint: tuple[int, int],
-    *,
-    strip: tuple[int, int, int, int] = FEED_TAP_STRIP,
-    slab: int = FEED_TAP_SLAB,
-) -> Optional[tuple[int, int]]:
-    """以 hint 的 y 为中心先向上再向下找正文带，保持 hint 的 x。
-    候选必须通过正文跨度及文字带判据；无安全候选返回 None，
-    调用方不得直接点击 hint。
-    """
-    _assert_portrait(screen)
-    y0 = strip[1]
-    height = strip[3]
-    bottom = min(y0 + height, screen.shape[0])
-    if bottom - slab < y0:
-        return None
-    tops = list(range(y0, bottom - slab + 1, slab))
-    if not tops:
-        return None
-    # 离 ``hint[1]`` 最近的那条带当起点，然后先往上、再往下。
-    begin = min(
-        range(len(tops)), key=lambda index: abs(tops[index] + slab // 2 - hint[1])
-    )
-    order = [*range(begin, -1, -1), *range(begin + 1, len(tops))]
-    for index in order:
-        top = tops[index]
-        if feed_tap_band_is_post_body(screen, top, slab):
-            return (hint[0], top + slab // 2)
-    return None
 
 
 def feed_exchange_icon_visible(

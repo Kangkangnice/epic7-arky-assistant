@@ -263,14 +263,14 @@ class RunProgress:
 # 独立维护解析词表，避免桌面进程导入任务执行链路。
 # 未知状态返回 None，由界面保留原始文本。
 RESULT_STATUS_WORDS = frozenset(
-    {"完成", "未完成", "失败", "已停止", "未执行", "待确认", "无剩余内容", "当前环境不支持"}
+    {"完成", "未完成", "未记录结算", "未出战", "失败", "已停止", "未执行", "待确认", "无剩余内容", "当前环境不支持"}
 )
 # 兼容仍可能从既有运行产物读到的结果状态词。
 _LEGACY_STATUS_WORDS = {"无剩余内容": "未完成", "当前环境不支持": "未执行"}
 _REASON_WORDS = frozenset({"失败", "已停止", "未执行", "未完成", "待确认"})
 _NOT_SUPPORTED_NOTE = "当前运行环境不提供此路线"
 _DURATION = re.compile(r"^(?:\d+分\d{2}秒|\d+秒)$")
-_CYCLES = re.compile(r"^\d+(?:/\d+)? 轮$")
+_CYCLES = re.compile(r"^\d+(?:/\d+)? [轮关场层段局]$")
 _ELAPSED = re.compile(r"总用时\s*(\d+分\d{2}秒|\d+秒)")
 _HEADLINE_PREFIX = "任务 "
 

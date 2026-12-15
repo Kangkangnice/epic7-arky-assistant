@@ -861,7 +861,7 @@ def test_selecting_activity_story_marks_the_standalone_group(desktop_window):
     window._route_checks["activity_story"].click()
     assert window.controller.selection == ["activity_story"]
     # 单独组可选的有「重复刷图」「活动剧情」两条（活动小游戏已结束，不参与分母）。
-    assert window.route_tabs.widget("单独").text() == "单独 1/2"
+    assert window.route_tabs.widget("单独").text() == "单独 1/3"
     # 只选了一条 ⇒ 组全选框不勾（全勾才勾）。
     assert not window._group_checks["单独"].isChecked()
 
@@ -1312,3 +1312,55 @@ def test_detection_hint_remains_in_log_after_notification(desktop_window):
     assert "ENV-ADB-INIT" in window.status_label.toolTip()
     assert "导出诊断包" in window.log_text.toPlainText()
     assert "模拟器" in window.status_label.toolTip()
+
+
+def test_blacksmith_hours_clear_and_reopen(desktop_window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+
+    controller = desktop_window.controller
+    for previous, text, expected in [(0, "3", 3), (3, "", 0), (0, "5", 5), (5, "00", 0)]:
+        hours_dialog = RouteOptionsDialog(desktop_window, "blacksmith", "铁匠之路",
+                                         controller.options["blacksmith"], controller.set_options)
+        hours_dialog.show()
+        assert list(hours_dialog._controls) == ["hours"]
+        field = hours_dialog._controls["hours"]
+        assert field.value() == previous
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClick(field, Qt.Key_Backspace)
+        if text:
+            QTest.keyClicks(field, text)
+        QTest.keyClick(field, Qt.Key_Tab)
+        hours_dialog._accept()
+        assert controller.options["blacksmith"]["hours"] == expected
+        hours_dialog.deleteLater()
+
+def test_saved_world_boss_result_keeps_partial_completion_in_verdict(desktop_window):
+    window = desktop_window
+    window._show_run_result(
+        "", "",
+        "任务 1 项 · 未完成 1 项 · 总用时 30秒\n"
+        "世界首领战 · 未完成 · 1/2 场 · 30秒 · 今天次数已用完",
+        0,
+    )
+    assert "未完成" in window.run_title.text()
+    assert "1/2 场" in window.run_routes.item(0).toolTip()
+
+def test_result_card_does_not_hide_purchase_when_route_is_incomplete(desktop_window):
+    from auto_game_unified.desktop_qt.typography import CaptionLabel
+
+    window = desktop_window
+    window._show_run_result(
+        "", "",
+        "任务 1 项 · 未完成 1 项 · 总用时 10秒\n"
+        "刷书签 · 未完成 · 购入 1 件（神秘 1）｜刷新 2 次｜钻石 6"
+        "｜神秘命中率 50.00%｜金币 280,000 · 10秒 · 金币不足",
+        2,
+    )
+    entry = window.run_routes.item(0)
+    row = window.run_routes.itemWidget(entry)
+    detail = row.findChild(CaptionLabel, "routeResultDetail")
+    for part in ("购入 1 件", "神秘命中率 50.00%", "金币 280,000", "金币不足"):
+        assert part in detail.text()

@@ -1,0 +1,204 @@
+"""云端选测的验收样本。变更范围与是否允许启动全量独立判定。"""
+
+import pytest
+
+from auto_game_unified.tools import pr_tests as ci
+from auto_game_unified.tools import regression_scope as scope
+
+
+def source(path, old, new):
+    return scope.select([path], lambda _: (old, new))
+
+
+def test_same_file_different_outcomes():
+    for name, targets in [
+        ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),
+        ("_compute_best_match", {"matcher"}),
+    ]:
+        result = source("core/matcher.py", f"def {name}(): return 1", f"def {name}(): return 2")
+        assert targets <= result.tests
+        assert bool(result.full) == name.startswith("_")
+        assert not result.unknown
+    comment = source("core/matcher.py", "a = 1", "a = 1  # 注释")
+    assert not comment.full and not comment.unknown
+    assert source("core/matcher.py", "a = 1", "a = 2").unknown
+
+
+@pytest.mark.parametrize(("path", "symbol", "want", "exclude"), [
+    ("core/visual_geometry.py", "gray_fraction_above", "sanctuary", "hero_synthesis"),
+    ("core/visual_geometry.py", "_complete_rgb_region", "knights_donation", "sanctuary"),
+    ("core/vision_ocr.py", "verify_ocr_installation", "packaging_self_check", "arena_points"),
+    ("games/epic7/shared_text.py", "read_row_label", "pet_adoption", "epic7_arena"),
+    ("games/epic7/transactional_runner_base.py", "_execute_transition", "arena_runner", "epic7_repeat"),
+    ("games/epic7/runner_base.py", "_perform_action", "epic7_activity_story", "epic7_arena"),
+    ("games/epic7/stamina.py", "next_stamina_decision", "epic7_repeat", "epic7_arena"),
+])
+def test_scope_follows_consumers(path, symbol, want, exclude):
+    result = source(path, f"def {symbol}(): return 0", f"def {symbol}(): return 1")
+    assert not result.full and not result.unknown
+    assert want in result.tests and exclude not in result.tests
+
+
+def test_season_tab_and_repeat_are_not_global():
+    result = scope.select(["games/epic7/navigation.py",
+                           "games/epic7/templates/navigation/expedition_season_tab.png"],
+                          lambda _: ("a = 1", "# only comment\na = 1"))
+    assert not result.unknown and not result.full
+    assert {"tower_resume", "expedition_resume", "labyrinth_stone"} <= result.tests
+    assert "epic7_arena" not in result.tests
+    repeat = scope.select(["games/epic7/templates/repeat/replay.png"])
+    assert not repeat.full and "epic7_repeat" in repeat.tests
+    assert any("test_repeat_default_battle_to_replay_receipt" in t for t in repeat.tests)
+
+
+def test_arena_and_lobby_include_actual_failure():
+    result = scope.select(["games/epic7/arena.py", "games/epic7/templates/navigation/lobby_sanctuary.png"],
+                          lambda _: ("a=1", "a=2"))
+    assert {"quick_battle_route_integration", "sanctuary", "epic7_penguin_purchase"} <= result.tests
+    assert not result.full and not result.unknown
+
+
+def test_unknown_does_not_erase_known_work_or_start_full():
+    result = scope.select(["README.md", "tools/unmapped.py"])
+    assert "docs_index" in result.tests and result.unknown and not result.full
+    assert ci.decision(result, "submit") == "blocked"
+    assert ci.decision(scope.select([]), "submit") == "blocked"
+
+
+def test_versions_and_global_stop():
+    version = source("desktop/catalog.py", 'PRODUCT_VERSION = "1"', 'PRODUCT_VERSION = "2"')
+    assert {"update_check", "desktop_report", "packaging_build_gate"} <= version.tests
+    assert not version.full and not version.unknown
+    stop = source("core/runtime.py", "def _stop_if_requested(): pass", "def _stop_if_requested(): return True")
+    assert any("F2" in reason for reason in stop.full)
+    assert [ci.decision(stop, stage) for stage in ("develop", "submit", "update")] == [
+        "targeted", "full", "resubmit",
+    ]
+
+
+def test_invalid_diff_cannot_run_the_directory(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("shallow")
+    monkeypatch.setattr(ci.check, "git", broken)
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--stage", "submit"])
+    assert ci.main() != 0
+
+
+def test_test_file_and_known_route_are_both_included():
+    result = scope.select(["tests/test_navigation.py", "tests/test_epic7_tower.py"])
+    assert result.tests == {"navigation", "epic7_tower"}
+    assert ci.decision(result, "submit") == "targeted"
+
+
+def test_governance_work_has_one_full_owner():
+    result = scope.select(["tools/pr_tests.py", ".github/workflows/tests.yml",
+                           "tests/test_cloud_scope.py", "tools/regression_scope.py"])
+    assert ci.decision(result, "develop") == "targeted"
+    assert ci.decision(result, "submit") == "full"
+    assert ci.decision(result, "update") == "resubmit"
+
+
+def test_presentation_change_inside_a_global_method_is_targeted():
+    old = 'def click(self, x):\n    self.log(f"click {x}")\n    self.check_stop()'
+    log = source("core/runtime.py", old, old.replace("click {x}", "点击 {x}"))
+    assert not log.full and "runtime_logging" in log.tests
+    assert source("core/runtime.py", old, old.replace("self.check_stop()", "pass")).full
+    assert source("core/runtime.py", old, old.replace("{x}", "{self.stop()}")).full
+
+
+def test_one_matcher_anchor_uses_its_consumers():
+    old = 'SCALE_FALLBACK_ANCHORS = frozenset({"lobby_story"})'
+    result = source("core/matcher.py", old, old.replace('})', ', "card_hint"})'))
+    assert "epic7_tower" in result.tests
+    assert "epic7_arena" not in result.tests
+    assert not result.full and not result.unknown
+
+
+def test_route_does_not_collect_unrelated_safety_replays():
+    result = source("core/matcher.py", "def scan_competing_templates(): pass",
+                    "def scan_competing_templates(): return 1")
+    assert "shared_pc_safety_gates::test_shop_unclear_receipt_never_repeats_confirmation" in result.tests
+    assert "shared_pc_safety_gates" not in result.tests
+    assert not any("hero_sss" in name for name in result.tests)
+
+
+def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
+    result = source("core/matcher.py", "def best_match(): pass", "def best_match(): return 1\nX = 42")
+    assert ci.decision(result, "submit") == "blocked"
+    assert scope.select(["tests/test_nonexistent_case.py"]).unknown
+
+
+def test_unregistered_production_module_and_changed_test_contract():
+    assert source("core/unknown.py", "", "def solve(): pass").unknown
+    assert source("tests/test_navigation.py", "def test_keep(): pass", "").unknown
+    assert source("tests/test_navigation.py", "def test_keep(): pass", "def test_keep(): return 1").tests
+
+
+def test_push_does_not_request_full_even_for_multiple_global_changes():
+    changed = {"core/runtime.py": ("def click(): pass", "def click(): stop()"),
+               "core/matcher.py": ("def best_match(): pass", "def best_match(): return 0")}
+    result = scope.select(list(changed), changed.__getitem__)
+    assert len(result.full) == 2
+    assert ci.decision(result, "develop") == "targeted"
+    assert ci.decision(result, "update") == "resubmit"
+    assert ci.decision(result, "submit") == "full"
+
+
+def test_all_registered_routes_have_a_real_suite():
+    for name in scope.ROUTES:
+        result = scope.select([f"games/epic7/{name}.py"], lambda _: ("", "def change(): pass"))
+        assert not result.unknown, (name, result.unknown)
+        assert name in result.routes
+
+
+def test_targeted_failure_and_unknown_are_never_success(monkeypatch):
+    result = scope.Scope(tests={"navigation"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1"])
+    from unittest.mock import Mock
+    run = Mock(return_value=Mock(returncode=1))
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    assert ci.main() == 1
+    assert run.call_args.args[0][-1].endswith("/test_navigation.py")
+    result.unknown.append("new path")
+    run.return_value.returncode = 0
+    assert ci.main() == 2
+
+
+def test_evaluation_only_change_does_not_promote_to_full():
+    result = source(".github/workflows/tests.yml", "  - name: inspect", "  - name: explain")
+    assert not result.full
+    result = source("games/epic7/account_profile.py", "def _ocr_engine(): pass", "def _ocr_engine(): read()")
+    assert "account" in result.tests and "epic7_arena" not in result.tests
+
+
+def test_cloud_selection_never_reruns_governance_when_already_done(monkeypatch):
+    result = scope.Scope(tests={"navigation", "docs_index"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--after-governance"])
+    from unittest.mock import Mock
+    run = Mock(return_value=Mock(returncode=0))
+    monkeypatch.setattr(ci.subprocess, "run", run)
+    assert ci.main() == 0
+    assert run.call_args.args[0][-1].endswith("/test_navigation.py")
+    assert not any("docs_index" in t for t in run.call_args.args[0])
+
+
+def test_blacksmith_route_assets_and_tooling_select_real_checks():
+    result = scope.select([
+        "games/epic7/blacksmith.py", "games/epic7/evidence/blacksmith.py",
+        "games/epic7/templates/blacksmith/home_title.png",
+        "tests/fixtures/epic7_blacksmith/pc_reward_1123.png",
+        "desktop/icons/blacksmith.png", "desktop_qt/assets/icons/blacksmith.png",
+        "desktop_qt/brand.py", "tools/gen_status.py", "tools/_audit_icon_vs_text.py",
+    ], lambda _: ("", "def changed(): pass"))
+    assert not result.unknown
+    assert "blacksmith" in result.routes
+    assert {"epic7_blacksmith", "blacksmith_runner", "vision_numbers", "desktop_v65_assets",
+            "status_doc", "vision_category_probe"} <= result.tests
+
+
+def test_background_input_probe_uses_pc_input_safety_checks():
+    result = source("tools/probe_background_input.py", "def send(): pass", "def send(): return 1")
+    assert {"pc_window", "pc_window_background", "execution_safety"} <= result.tests
+    assert not result.unknown and not result.full

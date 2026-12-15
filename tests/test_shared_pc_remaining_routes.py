@@ -204,15 +204,11 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    def wheel(point, notches):
-        consume("wheel", action_from_log(), point=point, notches=notches)
-
     runtime = Runtime(
         capture=capture,
         click=click,
         back=back,
         swipe=swipe,
-        wheel=wheel,
         emit=logs.append,
         monotonic=lambda: ticks / 4,
         diagnostic_dir=tmp_path,
@@ -741,6 +737,16 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
         Stage(
             "filter_open",
             _frame("epic7_hero", "filter_open"),
+            (_click("select_grade_sort", (1500, 250, 1700, 330)),),
+        ),
+        Stage(
+            "hero_list_after_sort",
+            _frame("epic7_hero", "list_unfiltered"),
+            (_click("open_filter", (1450, 120, 1650, 280)),),
+        ),
+        Stage(
+            "filter_grade_sort",
+            _frame("epic7_hero", "filter_open_star3_grade_sort"),
             (_click("close_filter", (1450, 120, 1650, 280)),),
         ),
     ) + _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
@@ -751,8 +757,14 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False
     assert [action for _, action in observed] == [
-        "打开快捷菜单", "进入英雄列表", "open_filter", "close_filter",
-        "open-quick-menu", "go-tavern",
+        "打开快捷菜单",
+        "进入英雄列表",
+        "open_filter",
+        "select_grade_sort",
+        "open_filter",
+        "close_filter",
+        "open-quick-menu",
+        "go-tavern",
     ]
     assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
 

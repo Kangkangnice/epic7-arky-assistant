@@ -240,7 +240,7 @@ class RepeatStateMachine:
                 self._stamina_material_clicked = False
             return None
         if self.stamina_budget.exhausted:
-            raise StaminaExhausted("生命之叶补充已按设置停止")
+            raise StaminaExhausted(self.stamina_budget.player_usage())
         if decision.status == "material":
             self._stamina_material_clicked = True
             return RepeatAction("stamina_material", decision.point)

@@ -10,6 +10,7 @@ DAILY_TASKS 仅用于未显式选择时的默认清单；轮次由 ModeSpec 或�
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -89,6 +90,28 @@ STATUS_WORDS: dict[str, str] = {
 }
 
 
+def capture_interrupted_player_cycles(error: BaseException, mode: str, runner: object) -> None:
+    """只接收路线主动提供的已确认进度，不把巡检或尝试计入结果。"""
+    try:
+        reader = getattr(runner, "confirmed_interruption_cycles", None)
+        if not callable(reader):
+            return
+        cycles = reader()
+        if type(cycles) is int and cycles > 0:
+            error.confirmed_player_cycles = (mode, cycles)
+    except Exception:  # noqa: BLE001 — 展示证据缺失不覆盖原异常
+        return
+
+
+def interrupted_player_cycles(error: BaseException | None, mode: str) -> int | None:
+    facts = getattr(error, "confirmed_player_cycles", None)
+    if isinstance(facts, tuple) and len(facts) == 2 and facts[0] == mode:
+        count = facts[1]
+        if type(count) is int and count > 0:
+            return count
+    return None
+
+
 @dataclass
 class DailyOutcome:
     """单条任务的结局及展示事实，由 run_mode 返回值生成。"""
@@ -165,11 +188,157 @@ def _short_failure(detail: str, limit: int = 90) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _human_reason(detail: str) -> str:
-    """给人看的失败原因：``RuntimeError: xxx`` 里的异常类型不写给玩家看。"""
-    text = _short_failure(detail, 48)
+def _player_safe_text(text: str) -> str:
+    """从玩家文字移除诊断碎片；原运行日志和结果结构不变。"""
+    text = re.sub(r"等待画面\[([^\]]+)\]超时无进展", r"\1，但没有继续推进", text)
+    text = re.sub(r"[；;]\s*(?:已安全停止并保存诊断|已保存诊断|诊断\s*=).*$",
+                  lambda m: "；已安全停止" if "已安全停止" in m[0] else "", text)
+    text = re.sub(r"(?:[A-Za-z]:[\\/]|/(?:home|tmp|workspace|Users|var)/)[^\s，。；\]\)）]+", "", text)
+    text = re.sub(r"(?:\s*[@＠])?\(\d+,\s*\d+\)(?:\s*分\s*\d+(?:\.\d+)?)?", "", text)
+    text = re.sub(r"（y=\d+(?:、y=\d+)*）", "", text)
+    text = re.sub(r"[（(](?:近白占比|匹配分数|亮度|峰值画面差)[^）)]*[）)]", "", text)
+    text = re.sub(r"(?:来源指纹|最终指纹|峰值画面差|匹配分数|阈值|坐标)\s*[=:：]\s*[^，。；\s]+", "", text)
+    return text.strip(" ，。；")
+
+
+def _player_arena_score(text: str) -> str:
+    return re.sub(
+        r"胜 (\d+) / 负 (\d+)(?:（未知 (\d+)）)?",
+        lambda m: f"{m[1]} 胜 {m[2]} 负" + (f"（{m[3]} 场胜负未确认）" if m[3] else ""),
+        text,
+    )
+
+
+def _player_result_word(outcome: DailyOutcome) -> str:
+    if outcome.mode == "world_boss" and outcome.is_natural_end():
+        if outcome.cycles == 0:
+            return "未出战" if outcome.note == "今日次数已用完，本轮未出战" else "未记录结算"
+        if (
+            outcome.cycles is not None and outcome.target_cycles is not None
+            and outcome.cycles < outcome.target_cycles
+        ):
+            return "未完成"
+    return outcome.display_word()
+
+
+_PLAYER_STOP_REASONS = {
+    "月塔这一层打不过（战斗 FAILED 结算页）": "本层挑战未通过",
+    "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成": "本期支线可入场次数已用尽",
+    "合成结果覆盖层未完整识别，禁止点击底层返回": "未确认合成结果，已停止",
+    "骑士团请求支援亮度未知，不能判可点或已请求": "未看清请求支援的状态，已停止",
+    "宠物用品区判据未知，停止并留证": "未看清宠物用品状态，已停止",
+    "月光剧场战斗出现意外结果：unknown": "未确认月光剧场战斗结果",
+    "奖励弹窗认到了但关闭键定位失败": "找不到关闭奖励弹窗的按钮",
+    "装备制作画面未通过页面识别": "未识别到装备制作页面",
+    "购买企鹅画面未通过页面识别": "未识别到企鹅购买页面",
+}
+
+
+def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -> str:
+    """只翻译已知诊断句式；不凭失败文本补猜原因。"""
+    text = _short_failure(detail, 300)
     prefix, sep, rest = text.partition(": ")
-    return rest if sep and prefix.isidentifier() and rest else text
+    if sep and prefix.isidentifier() and rest:
+        text = rest
+    if player_route:
+        text = _PLAYER_STOP_REASONS.get(text, text)
+        text = re.sub(
+            r"^(?:生命之叶已补充(\d+)次，按设置停止运行|月塔补充体力(\d+)次后弹出「行动力不足」，按设置不再补充，本轮收工)$",
+            lambda match: f"生命之叶消耗 {match[1] or match[2]} 片",
+            text,
+        )
+        text = re.sub(
+            r"^本期活动剧情已看完：连续\s*(\d+)\s*次点完后画面没有往前走"
+            r"（变化像素=\d+，阈值=\d+）$",
+            r"连续 \1 次操作后，剧情画面没有继续推进",
+            text,
+        )
+        text = re.sub(
+            r"^等待页面超时：survivor\.weapon_card(?=（\d+s）$)",
+            "等待选卡画面超时",
+            text,
+        )
+        text = re.sub(
+            r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
+            "操作后没看到预期页面",
+            text,
+        )
+        text = _player_safe_text(text) or "详细情况见诊断日志"
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _player_note(outcome: DailyOutcome) -> str:
+    """只改有明确含义的展示措辞；原结论和诊断数据不变。"""
+    mode, note = outcome.mode, outcome.note or ""
+    if mode == "knights_donation":
+        position = r"\(\d+, \d+\) 分 \d+\.\d+"
+        note = re.sub(rf"（{position}(?:、{position})*）", "", note)
+        return note.replace("请求支援环节已结束（含开局灰态）", "已检查请求支援")
+    if mode == "labyrinth_stone":
+        if outcome.is_natural_end():
+            note = re.sub(r"；另有 \d+ 行(?:可买按钮)?没认出商品类别(?:（[^）]*）)?，未购买$", "", note)
+        return re.sub(r"（y=\d+(?:、y=\d+)*）", "", note).replace(
+            "行按钮白字与配额都没读出", "行商品的购买状态没看清"
+        )
+    if mode == "pet_adoption":
+        note = re.sub(
+            r"^三件宠物用品中 (\d+)/3 行在冷却或本周已购入，",
+            r"已检查 3 项用品，其中 \1 项显示冷却或本周已购；",
+            note,
+        )
+        return note.replace(
+            "用品未开启购买（饲料与玩具购入均未开启，本轮只确认状态）",
+            "未开启用品购买",
+        ).replace("（同一行一轮只买一次）", "")
+    if mode == "achievement":
+        note = note.replace("本轮未记录成就领取或持续效果升级决策", "未记录要领取的成就或要升级的持续效果")
+        return note.replace("成就领取决策", "判断可领取成就").replace("持续效果升级决策", "判断可升级持续效果")
+    if mode == "moonlight_theater":
+        return note.replace("本轮观览处理记账", "本轮记录观览进度").replace(
+            "本轮未记入观览处理进度", "本轮未记录观览进度"
+        )
+    if mode == "sanctuary":
+        return note.replace("照料未见可用态", "没看到可以照料的提示").replace(
+            "；奖励种类和数量未读取", ""
+        )
+    if mode == "world_boss":
+        if re.fullmatch(r"完成首领战 \d+ 场", note) and outcome.cycles:
+            return ""
+        return note.replace("主页按钮为「管理辅助队伍」", "停在「管理辅助队伍」入口")
+    if mode == "craft_equipment":
+        return note.replace("整理方式=", "选择的整理方式：")
+    return note
+
+
+def _player_resource_reason(outcome: DailyOutcome) -> str:
+    """显示已有停止事实，避免把相同观察重复写成推测。"""
+    reason = outcome.resource_reason
+    if not reason or reason in (outcome.note or "") or reason in (outcome.outcome_summary or ""):
+        return ""
+    if outcome.mode == "world_boss":
+        reason = re.sub(r"(?:^|[；;])\s*宝箱扫描=[^；;]*", "", reason).strip("；; ")
+        if outcome.cycles and _player_result_word(outcome) == "完成":
+            reason = re.sub(
+                r"^主页(?:按钮(?:读到 \d+/2(?:（[^）]*）)?|为「管理辅助队伍」（[^）]*）)"
+                r"|「选择队伍」已变灰（[^）]*）)(?:[；;]|$)",
+                "",
+                reason,
+            ).strip("；; ")
+        manage = "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+        if reason.startswith(manage):
+            rest = reason[len(manage):].lstrip("；").strip()
+            if (outcome.note or "").startswith("主页按钮为「管理辅助队伍」"):
+                reason = rest
+            else:
+                reason = "停在「管理辅助队伍」入口" + (f"；{rest}" if rest else "")
+        if not reason:
+            return ""
+    if outcome.mode == "moonlight_theater":
+        reason = reason.replace(
+            "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束",
+            "向右切换后中间海报未见变化",
+        )
+    return _human_reason(reason, player_route=True)
 
 
 def _format_duration(seconds: int) -> str:
@@ -222,10 +391,7 @@ class DailyReport:
     def any_incomplete(self) -> bool:
         """有路线已证明「资源/业务限制、目标还差一部分」。不算失败，但不能说完成。"""
 
-        return any(
-            outcome.status == "resource" and not outcome.is_natural_end()
-            for outcome in self.outcomes
-        )
+        return any(_player_result_word(outcome) == "未完成" for outcome in self.outcomes)
 
     def summary_line(self) -> str:
         """紧凑汇总供日志、通知及桌面进度解析。
@@ -266,10 +432,10 @@ class DailyReport:
         按显示词计数，含待确认；自然终点归完成，资源限制归未完成。
         总数与逐条明细一致，收尾待确认独立统计。
         """
-        words = ("完成", "未完成", "失败", "已停止", "未执行", "待确认")
+        words = ("完成", "未完成", "未记录结算", "未出战", "失败", "已停止", "未执行", "待确认")
         counts = {word: 0 for word in words}
         for outcome in self.outcomes:
-            word = outcome.display_word()
+            word = _player_result_word(outcome)
             if word in counts:
                 counts[word] += 1
         parts = [f"任务 {len(self.outcomes)} 项"]
@@ -283,29 +449,64 @@ class DailyReport:
         return " · ".join(parts)
 
     def _outcome_line(self, outcome: DailyOutcome) -> str:
-        """一条明细：做了什么、做了多少、用了多久、为什么没做成。"""
-        parts = [outcome.label, outcome.display_word()]
-        if outcome.cycles is not None:
-            if outcome.target_cycles is not None:
-                parts.append(f"{outcome.cycles}/{outcome.target_cycles} 轮")
-            else:
-                parts.append(f"{outcome.cycles} 轮")
+        """同一条路线结果用于结果卡、明细与通知，不改变原始状态或计数。"""
+        status_word = _player_result_word(outcome)
+        parts = [outcome.label, status_word]
+        spec = MODE_SPECS.get(outcome.mode)
+        unit = spec.player_result_unit if spec is not None else None
+        if outcome.cycles is not None and unit and not (
+            outcome.mode == "world_boss" and outcome.cycles == 0 and outcome.is_natural_end()
+        ) and not (
+            outcome.mode == "side_story"
+            and outcome.target_cycles == 99
+            and outcome.cycles == 0
+            and outcome.is_natural_end()
+            and outcome.resource_reason == "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成"
+        ) and not (
+            outcome.mode == "shop_refresh"
+            and outcome.cycles == outcome.target_cycles == 0
+            and re.search(r"刷新\s*0\s*次", outcome.note or "")
+        ) and not (
+            outcome.mode in {"penguin_purchase", "craft_equipment"}
+            and outcome.cycles == outcome.target_cycles
+            and outcome.cycles > 0
+            and re.search(rf"共\s*{outcome.cycles}\s*轮", outcome.note or "")
+        ):
+            rounds = str(outcome.cycles)
+            if outcome.target_cycles is not None and status_word != "完成":
+                rounds += f"/{outcome.target_cycles}"
+            parts.append(f"{rounds} {unit}")
         if outcome.outcome_summary:
-            parts.append(outcome.outcome_summary)
+            summary = outcome.outcome_summary
+            if outcome.mode == "arena":
+                summary = _player_arena_score(summary)
+            safe_summary = _player_safe_text(summary)
+            if safe_summary:
+                parts.append(safe_summary)
         if outcome.note:
-            parts.append(outcome.note)
+            safe_note = _player_safe_text(_player_note(outcome))
+            if safe_note:
+                parts.append(safe_note)
         if outcome.closeout_warning:
-            parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
+            parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning, player_route=True)}）")
         if outcome.elapsed_seconds is not None:
             parts.append(_format_duration(outcome.elapsed_seconds))
-        if outcome.resource_reason and outcome.resource_reason not in (
-            outcome.note or ""
-        ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
-            parts.append(_human_reason(outcome.resource_reason))
-        if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
-            parts.append(_human_reason(outcome.detail))
         if outcome.status == "not_supported":
             parts.append("当前运行环境不提供此路线")
+        elif outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"}:
+            parts.append(_human_reason(outcome.detail, player_route=True) if outcome.detail else {
+                "failed": "未记录停在哪一步",
+                "skipped": "未记录跳过原因",
+                "stopped": "未记录停止原因",
+                "awaiting_confirmation": "还没有确认结果",
+            }[outcome.status])
+        else:
+            resource_reason = _player_resource_reason(outcome)
+            if resource_reason:
+                parts.append(resource_reason)
+            elif status_word == "未完成":
+                # 明细最后一段作为原因显示，不能把前面的进度或结果说明错拆成原因。
+                parts.append("还没达到本次目标")
         return " · ".join(parts)
 
     def result_lines(self) -> list[str]:
@@ -315,38 +516,9 @@ class DailyReport:
         lines.append(self._headline())
         lines.extend(self._outcome_line(outcome) for outcome in self.outcomes)
         if self.aborted_reason:
-            lines.append(f"已中止：{self.aborted_reason}")
+            lines.append(f"已中止：{_human_reason(self.aborted_reason, 90, player_route=True)}")
         if self.countdown_note:
             lines.append(self.countdown_note)
-        return lines
-
-    def brief_lines(self) -> list[str]:
-        """QQ 通知用的精简版：不带分项耗时，但失败原因和中止原因必须留着。"""
-
-        lines = self._account_lines()
-        lines.append(self._headline())
-        for outcome in self.outcomes:
-            parts = [outcome.label, outcome.display_word()]
-            if outcome.cycles is not None:
-                if outcome.target_cycles is not None:
-                    parts.append(f"{outcome.cycles}/{outcome.target_cycles}轮")
-                else:
-                    parts.append(f"{outcome.cycles}轮")
-            if outcome.outcome_summary:
-                parts.append(outcome.outcome_summary)
-            if outcome.note:
-                parts.append(outcome.note)
-            if outcome.resource_reason and outcome.resource_reason not in (
-                outcome.note or ""
-            ) and outcome.resource_reason not in (outcome.outcome_summary or ""):
-                parts.append(_human_reason(outcome.resource_reason))
-            if outcome.closeout_warning:
-                parts.append(f"收尾待确认（{_human_reason(outcome.closeout_warning)}）")
-            if outcome.status in {"failed", "skipped", "stopped", "awaiting_confirmation"} and outcome.detail:
-                parts.append(_human_reason(outcome.detail))
-            lines.append(" ".join(parts))
-        if self.aborted_reason:
-            lines.append(f"中止原因：{self.aborted_reason}")
         return lines
 
 
@@ -372,6 +544,8 @@ def normalize_selection(selected: object) -> tuple[str, ...]:
     unknown = sorted(set(requested) - set(MODE_SPECS))
     if unknown:
         raise ValueError(f"未知路线：{'、'.join(unknown)}")
+    if "blacksmith" in requested and len(requested) > 1:
+        raise ValueError("铁匠之路只能单独运行")
     return tuple(requested)
 
 
@@ -543,16 +717,19 @@ def run_daily_tasks(
                 stop_file=stop_file,
                 params=(params or {}).get(mode),
             )
-        except ManualStop:
+        except ManualStop as error:
             # 用户按了 P：停下来的语义是「别跑了」，整轮到此为止，
             # 但**不改已经跑完那几条的结论**。
             report.stopped_by_user = True
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
                     label=label,
                     status="stopped",
                     detail="用户手动停止",
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -562,6 +739,7 @@ def run_daily_tasks(
             # ⚠️ 整轮中止只留给两类：用户手动停止，以及段间回不到大厅（人不在大厅，
             # 后面的路线无法开始）。
             purchase_pending = isinstance(error, PurchaseReceiptUnclear)
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
@@ -569,11 +747,14 @@ def run_daily_tasks(
                     status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=f"{type(error).__name__}: {error}",
                     failure_stack=exception_stack(error),
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
             continue
         except Exception as error:  # noqa: BLE001 —— 单条失败不该带崩整轮
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
@@ -581,6 +762,8 @@ def run_daily_tasks(
                     status="failed",
                     detail=f"{type(error).__name__}: {error}",
                     failure_stack=exception_stack(error),
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -619,7 +802,7 @@ def run_daily_tasks(
         # 收尾被前景弹窗阻断同样是这一条自己的事：结论已记成「收尾待确认」，
         # 下一条照常跑；真回不到大厅由段间检查拦下。
 
-    if inspect is not None and _should_inspect(report, dry_run=dry_run):
+    if "blacksmith" not in modes and inspect is not None and _should_inspect(report, dry_run=dry_run):
         report.countdown_note = _run_inspect(inspect, report)
 
     return report

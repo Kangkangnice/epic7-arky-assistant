@@ -14,6 +14,7 @@ from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
     Match,
+    best_match,
     find_best_template,
     load_template,
     scan_competing_templates,
@@ -324,6 +325,50 @@ def same_shop_row(item_y: int, buy_y: int, *, max_delta: int = 90) -> bool:
     return abs(item_y - buy_y) <= max_delta
 
 
+# 同一份实拍货架的两行锚点向上移动了 325、326 像素，两份末屏实拍的按钮等距排列。
+# 列表下滑约 108 像素也会出现同样的末屏按钮位置，必须同时核对相对首屏的位移。
+SHOP_TOP_BUY_ROWS = (299, 516, 734, 951)
+SHOP_BOTTOM_OFFSET = 325
+SHOP_BOTTOM_BUY_ROWS = (191, 408, 626, 843, 1061)
+SHOP_BOTTOM_ROW_TOLERANCE = 5
+
+
+def shop_row_signature(screen: np.ndarray, rows: list[int]) -> tuple[tuple[int, np.ndarray], ...]:
+    """商品图标及名称用于位移核对，避开购买后会变化的配额。"""
+    return tuple(
+        (y, screen[y - 70:y - 15, 833:1280].copy())
+        for y in rows if 236 <= y <= min(screen.shape[0] - 1, 1090)
+    )
+
+
+def shop_full_page_moved(signature: tuple[tuple[int, np.ndarray], ...], screen: np.ndarray) -> bool:
+    """相对首屏核对整页位移：两行都要向上移动 ``SHOP_BOTTOM_OFFSET``。
+
+    相邻的约 108 像素滚动也会出现同样的末屏按钮位置，只有整页位移才能证明页底。
+    """
+    offsets: list[int] = []
+    distinct = False
+    tolerance = SHOP_BOTTOM_ROW_TOLERANCE
+    partial = SHOP_TOP_BUY_ROWS[0] - SHOP_BOTTOM_BUY_ROWS[0]
+    for before_y, before in signature:
+        y = before_y - 70
+        target = y - SHOP_BOTTOM_OFFSET
+        if target - tolerance < 166:
+            continue
+        if best_match(screen[y:y + len(before), 833:1280], before)[0] >= 0.88:
+            continue
+        # 同款商品可能在别行得到更高分，只在预期位移附近核对。
+        region = screen[target - tolerance:target + len(before) + tolerance, 833:1280]
+        score, (_, dy) = best_match(region, before)
+        if score < 0.88:
+            continue
+        offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
+        mid = y - partial
+        if best_match(screen[mid - tolerance:mid + len(before) + tolerance, 833:1280], before)[0] < 0.88:
+            distinct = True
+    return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
+
+
 def shop_fingerprint_distance(left: str, right: str) -> int:
     if left == right:
         return 0
@@ -535,6 +580,26 @@ class ShopRefreshObserver:
         if best is None or best.score < ROW_BUY_WHITE_THRESHOLD:
             return None
         return best.center if same_shop_row(item_y, best.center[1]) else None
+
+    def _matches_layout(self, screen: np.ndarray, rows: tuple[int, ...]) -> bool:
+        # 售罄行可能没有亮字。其余至少两行的按钮需与目标布局对齐。
+        matched = 0
+        for y in rows:
+            point = self._buy_for_row(screen, y)
+            if point is not None and abs(point[1] - y) <= SHOP_BOTTOM_ROW_TOLERANCE:
+                matched += 1
+                if matched >= 2:
+                    return True
+        return False
+
+    def at_shelf_top(self, screen: np.ndarray) -> bool:
+        return self._matches_layout(screen, SHOP_TOP_BUY_ROWS)
+
+    def at_shelf_bottom(self, source: np.ndarray, screen: np.ndarray) -> bool:
+        if not self._matches_layout(screen, SHOP_BOTTOM_BUY_ROWS):
+            return False
+        signature = shop_row_signature(source, list(SHOP_TOP_BUY_ROWS))
+        return shop_full_page_moved(signature, screen)
 
     def _buy_candidates(self) -> tuple[np.ndarray, ...]:
         """「购买」按钮的候选图：主图 + PC 备选（模拟器没有备选，就只有主图）。"""

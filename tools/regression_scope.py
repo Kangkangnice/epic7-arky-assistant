@@ -91,6 +91,7 @@ FILES = {
     ".github/workflows/vision-baseline.yml": "vision_baseline vision_policy vision_category_probe",
     ".github/workflows/research-performance.yml": "research_full_tests",
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
+    "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
     "core/recognition_trace.py": "recognition_trace desktop_report runtime_logging",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",

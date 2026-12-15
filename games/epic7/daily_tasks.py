@@ -252,6 +252,16 @@ def _player_note(mode: str, note: str) -> str:
         return re.sub(r"（y=\d+(?:、y=\d+)*）", "", note).replace(
             "行按钮白字与配额都没读出", "行商品的购买状态没看清"
         )
+    if mode == "pet_adoption":
+        note = re.sub(
+            r"^三件宠物用品中 (\d+)/3 行在冷却或本周已购入，",
+            r"已检查 3 项用品，其中 \1 项显示冷却或本周已购；",
+            note,
+        )
+        return note.replace(
+            "用品未开启购买（饲料与玩具购入均未开启，本轮只确认状态）",
+            "未开启用品购买",
+        ).replace("（同一行一轮只买一次）", "")
     if mode == "achievement":
         note = note.replace("本轮未记录成就领取或持续效果升级决策", "未记录要领取的成就或要升级的持续效果")
         return note.replace("成就领取决策", "判断可领取成就").replace("持续效果升级决策", "判断可升级持续效果")

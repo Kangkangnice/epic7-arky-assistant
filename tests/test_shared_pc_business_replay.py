@@ -424,6 +424,13 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
     )
     assert result.completed_cycles == 1
     assert result.note and "3/3 行在冷却或本周已购入" in result.note
+    from auto_game_unified.games.epic7.daily_tasks import DailyOutcome, DailyReport
+
+    spec = get_mode("pet_adoption")
+    report = DailyReport([DailyOutcome(spec.name, spec.label, "completed", note=result.note)])
+    for line in (report.result_lines()[1], report.brief_lines()[1]):
+        assert "3 项显示冷却或本周已购；未开启用品购买" in line
+        assert "领养成功" not in line and "3/3 行" not in line
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入宠物小屋", "open-adopt",

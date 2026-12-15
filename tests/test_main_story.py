@@ -821,7 +821,7 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(0, exit_code)
         title, content = send.call_args.args
         self.assertIn("主线运行结果", title)
-        self.assertIn("主线 完成 2/2关", content)
+        self.assertIn("主线 · 完成 · 2 关", content)
         self.assertIn("总用时 1分05秒", content)
         send.assert_called_once_with(title, content)
 
@@ -849,7 +849,7 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(2, exit_code)
         title, content = send.call_args.args
         self.assertIn("未完成", content)
-        self.assertIn("主线 未完成 3/5关", content)
+        self.assertIn("主线 · 未完成 · 3/5 关", content)
         send.assert_called_once_with(title, content)
 
     def test_live_natural_end_sends_completion_notification_but_keeps_exit_two(self):
@@ -881,7 +881,7 @@ class MainStoryTests(unittest.TestCase):
         title, content = send.call_args.args
         self.assertIn("主线运行结果", title)
         self.assertNotIn("资源不足", title)
-        self.assertIn("主线 完成 2/2关", content)
+        self.assertIn("主线 · 完成 · 2 关", content)
         send.assert_called_once_with(title, content)
 
     def test_live_runtime_failure_sends_one_failure_notification(self):
@@ -906,7 +906,7 @@ class MainStoryTests(unittest.TestCase):
         self.assertEqual(1, exit_code)
         title, content = send.call_args.args
         self.assertIn("竞技场运行结果", title)
-        self.assertIn("竞技场 失败", content)
+        self.assertIn("竞技场 · 失败", content)
         self.assertIn("操作后没看到预期页面", content)
         self.assertNotIn("enter_shop", content)
         self.assertNotIn("runtime_diagnostics", content)

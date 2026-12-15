@@ -280,29 +280,32 @@ def test_bookmark_note_adds_initial_and_refreshed_purchases():
     )
 
     # 汇总包括三类商品数量、刷新次数和天空石花费。
-    assert stats.bookmark_note() == "购入 5 件（誓约 3 / 神秘 2 / 友情 0）｜刷新 0 次 · 钻石 0"
+    assert stats.bookmark_note() == "购入 5 件（誓约 3 / 神秘 2 / 友情 0）｜刷新 0 次｜钻石 0｜金币 0"
 
 
 def test_bookmark_note_when_nothing_was_bought():
     stats = ShopRunStats(target_refreshes=0)
 
-    assert stats.bookmark_note() == "本轮未购入｜刷新 0 次 · 钻石 0"
+    assert stats.bookmark_note() == "本轮未购入｜刷新 0 次｜钻石 0｜金币 0"
 
 
-def test_bookmark_note_reports_skystone_but_never_gold():
-    """结算显示收获与天空石花费，金币保留在过程日志。"""
+def test_bookmark_note_reports_costs_and_paid_hit_rates():
+    """初始货架不计入付费刷新命中率，但保留其购买花费。"""
     stats = ShopRunStats(
-        target_refreshes=3,
+        target_refreshes=2,
         initial_covenant=1,
-        covenant_gold=COVENANT_PRICE,
-        completed_refreshes=3,
+        paid_covenant=1,
+        paid_mystic=2,
+        covenant_gold=COVENANT_PRICE * 2,
+        mystic_gold=MYSTIC_PRICE * 2,
+        completed_refreshes=2,
     )
 
     note = stats.bookmark_note()
 
-    assert "金币" not in note
-    assert "钻石" in note and "刷新 3 次" in note
-    assert note.endswith(f"钻石 {stats.skystone_spent}")
+    assert f"金币 {stats.total_gold:,}" in note
+    assert f"钻石 {stats.skystone_spent}" in note and "刷新 2 次" in note
+    assert "誓约命中率 50.00%" in note and "神秘命中率 100.00%" in note
 
 
 def test_route_note_stays_empty_on_a_dry_run():

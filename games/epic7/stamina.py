@@ -66,6 +66,10 @@ class StaminaBudget:
             self.limit is not None and self.used >= self.limit
         )
 
+    def player_usage(self) -> str:
+        """只展示已记账的生命之叶消耗。"""
+        return f"生命之叶消耗 {self.used} 片"
+
     def consume(self) -> None:
         self.used += 1
 

@@ -155,7 +155,7 @@ def _notify_live(*, live: bool, report: DailyReport) -> None:
     try:
         send_qqbot_c2c(
             f"第七史诗：{outcome.label}运行结果",
-            "\n".join(report.brief_lines()),
+            "\n".join(report.result_lines()),
         )
     except Exception as notification_error:
         print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
@@ -1136,9 +1136,9 @@ def _notify_daily(
         title = "第七史诗：每日任务有未完成"
     else:
         title = "第七史诗：每日任务已完成"
-    # 通知是精简版：总账 + 每条一行，不带分项耗时。逐条明细留在界面结果卡里。
+    # QQ 只转发桌面结果卡的明细，不重新汇总或省略字段。
     try:
-        send_qqbot_c2c(title, "\n".join(report.brief_lines()))
+        send_qqbot_c2c(title, "\n".join(report.result_lines()))
     except Exception as notification_error:  # noqa: BLE001 —— 通知挂了不改结论
         print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
 

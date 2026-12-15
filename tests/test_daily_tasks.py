@@ -259,7 +259,7 @@ def test_reaching_planned_cycles_counts_as_completed_even_if_flagged_resource():
         ]
     )
 
-    assert "世界首领战 · 完成 · 已结算 2 场首领战" in report.result_lines()[1]
+    assert "世界首领战 · 完成 · 2 场" in report.result_lines()[1]
     assert "世界首领战 ✓" in report.summary_line()
     assert "完成 1 项" in report.result_lines()[0]
 
@@ -316,7 +316,7 @@ def test_network_popup_history_does_not_override_failure_conclusion():
     report = DailyReport(
         outcomes=[DailyOutcome("arena", "竞技场", "failed", detail)]
     )
-    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+    for line in (report.result_lines()[1], report.summary_line()):
         assert "导航转场" in line
         assert "网络连接中断" not in line
         assert "需恢复网络" not in line
@@ -377,8 +377,8 @@ def test_result_lines_put_the_totals_first():
 
 def test_result_lines_show_what_each_route_actually_did():
     text = "\n".join(_mixed_report().result_lines())
-    assert "竞技场 · 完成 · 10/10 轮 · 7 胜 3 负 · 2分10秒" in text
-    assert "刷书签 · 完成 · 1/1 轮 · 42秒" in text
+    assert "竞技场 · 完成 · 10 轮 · 7 胜 3 负 · 2分10秒" in text
+    assert "刷书签 · 完成 · 1 轮 · 42秒" in text
     assert "圣域收菜 · 失败 · 1分03秒 · 认不出页面" in text
     assert "成就领取 · 未执行 · 当前运行环境不提供此路线" in text
     assert "月塔 · 未执行 · 上一段之后回不到首页" in text
@@ -392,17 +392,9 @@ def test_result_lines_do_not_count_non_success_as_done():
     assert "未执行 2 项" in report.result_lines()[0]
 
 
-def test_brief_lines_drop_per_route_time_but_keep_the_failure_reason():
-    brief = "\n".join(_mixed_report().brief_lines())
-    assert "6分12秒" in brief
-    assert "2分10秒" not in brief, "通知是精简版，不带分项耗时"
-    assert "1分03秒" not in brief
-    assert "认不出页面" in brief, "失败原因必须留着"
-    assert "竞技场 完成 10/10轮" in brief
-
-
-def test_notify_daily_sends_the_brief_version(monkeypatch):
+def test_notify_daily_forwards_the_desktop_result(monkeypatch, capsys):
     from auto_game_unified import main as main_module
+    from auto_game_unified.desktop.run_progress import extract_run_result
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -410,15 +402,18 @@ def test_notify_daily_sends_the_brief_version(monkeypatch):
         lambda title, body: sent.append((title, body)),
     )
 
-    main_module._notify_daily(
-        live=True, report=_mixed_report(), elapsed_seconds=372
-    )
+    report = _mixed_report()
+    report.countdown_note = "支线剧情剩余 2 天"
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=372)
+    main_module._print_run_report(report)
+    _, desktop_lines = extract_run_result(capsys.readouterr().out.splitlines())
 
     assert len(sent) == 1
     title, body = sent[0]
     assert "有失败" in title
-    assert "竞技场 完成" in body
-    assert "2分10秒" not in body
+    assert body.splitlines() == list(desktop_lines)
+    assert "2分10秒" in body and "1分03秒" in body and "6分12秒" in body
+    assert "认不出页面" in body and "支线剧情剩余 2 天" in body
 
 
 def test_notify_daily_does_not_call_a_resource_limited_run_completed(monkeypatch):
@@ -494,7 +489,7 @@ def test_result_lines_show_what_the_shop_bought():
     assert "42秒" in line
 
 
-def test_brief_lines_also_show_what_the_shop_bought():
+def test_result_lines_also_show_what_the_shop_bought():
     """通知是精简版，但「买到了什么」是这条路线的结果，不能省掉。"""
     report = DailyReport(
         outcomes=[
@@ -505,7 +500,7 @@ def test_brief_lines_also_show_what_the_shop_bought():
         ]
     )
 
-    assert "买到 5 张书签" in "\n".join(report.brief_lines())
+    assert "买到 5 张书签" in "\n".join(report.result_lines())
 
 
 def test_run_daily_tasks_carries_the_route_note_through():
@@ -583,7 +578,7 @@ def test_last_route_keeps_business_result_and_exposes_closeout_warning(exhausted
     assert "收尾待确认" in report.summary_line()
     assert "收尾待确认 1 项" in report.result_lines()[0]
     assert "收尾待确认（回大厅超时）" in report.result_lines()[1]
-    assert "收尾待确认（回大厅超时）" in report.brief_lines()[1]
+    assert "收尾待确认（回大厅超时）" in report.result_lines()[1]
 
 
 def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
@@ -2112,7 +2107,7 @@ def test_summary_starts_with_account_name_and_rank():
     assert lines[1] == "S.Rank.20"
     assert lines[2].startswith("任务 1 项")
     # 精简版（QQ 通知）用同一套开头，两处口径不能各写一份。
-    assert report.brief_lines()[:2] == ["康康626", "S.Rank.20"]
+    assert report.result_lines()[:2] == ["康康626", "S.Rank.20"]
 
 
 def test_summary_says_unidentified_when_the_inspect_read_a_blank_account():
@@ -2356,7 +2351,7 @@ def test_summary_omits_diagnostic_reference_without_claiming_saved():
         DailyOutcome("arena", "竞技场", "failed",
                      "RuntimeError: 转场超时；诊断=D:/runtime_diagnostics/arena/x.png")
     ])
-    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+    for line in (report.result_lines()[1], report.summary_line()):
         assert "转场超时" in line
         assert "runtime_diagnostics" not in line
         assert ".png" not in line
@@ -2375,7 +2370,7 @@ def test_player_results_cover_each_registered_route_without_inventing_counts():
     assert [row.label for row in rows] == [outcome.label for outcome in outcomes]
     assert all(row.status == "失败" and row.reason == "操作后没看到预期页面" for row in rows)
     assert all(not row.meta for row in rows)
-    assert all("操作后没看到预期页面" in line and "enter_shop" not in line for line in report.brief_lines()[1:])
+    assert all("操作后没看到预期页面" in line and "enter_shop" not in line for line in report.result_lines()[1:])
     assert "enter_shop" in report.summary_line()
 
 
@@ -2390,10 +2385,10 @@ def test_player_results_keep_confirmed_shop_count_and_hide_internal_positions():
             note="成就领取决策 3 次；持续效果升级决策 1 次",
         ),
     ])
-    for lines in (report.result_lines(), report.brief_lines()):
-        assert "购入目标商品 2 件" in lines[1] and "未购买" in lines[1]
-        assert "y=130" not in lines[1]
-        assert "判断可领取成就 3 次" in lines[2] and "已领取" not in lines[2]
+    lines = report.result_lines()
+    assert "购入目标商品 2 件" in lines[1] and "未购买" not in lines[1]
+    assert "y=130" not in lines[1]
+    assert "判断可领取成就 3 次" in lines[2] and "已领取" not in lines[2]
 
 
 def test_player_results_keep_mixed_status_and_note_separate_from_reason():
@@ -2411,7 +2406,7 @@ def test_player_results_keep_mixed_status_and_note_separate_from_reason():
     assert rows[0].text == "2 胜 1 负"
     assert rows[1].meta == "2/5 层" and rows[1].text == "已通过两层"
     assert rows[2].text == "购入 2 件（誓约 2 / 神秘 0 / 友情 0）" and rows[2].reason == "还没有确认结果"
-    assert "当前运行环境不提供此路线" in report.brief_lines()[-1]
+    assert "当前运行环境不提供此路线" in report.result_lines()[-1]
 
 
 def test_player_results_show_route_specific_units_and_hide_internal_cycles():
@@ -2431,9 +2426,9 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
     ]
     rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
     assert [row.meta for row in rows] == [
-        "3/3 关", "1/1 场", "3/3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
+        "3 关", "1 场", "3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
     ]
-    assert "不代表刻印成功次数" in rows[-3].text
+    assert not rows[-3].text
     assert rows[-2].text == "已确认签到"
     assert rows[-1].status == "完成" and rows[-1].text == "运行时长已到"
 
@@ -2499,13 +2494,12 @@ def test_every_route_player_channel_preserves_outcome_status(status, exit_facts,
     ]
     report = DailyReport(outcomes)
     lines = report.result_lines()
-    brief = report.brief_lines()
     rows, _, _ = parse_result_details(lines)
-    assert len(rows) == len(MODE_SPECS) == len(brief) - 1
-    for row, outcome, note in zip(rows, outcomes, brief[1:], strict=True):
+    assert len(rows) == len(MODE_SPECS) == len(lines) - 1
+    for row, outcome, note in zip(rows, outcomes, lines[1:], strict=True):
         expected = "未记录结算" if outcome.mode == "world_boss" and outcome.cycles == 0 else word
         assert row.status == expected
-        assert f"{row.label} {expected}" in note
+        assert f"{row.label} · {expected}" in note
         assert outcome.status == status
     assert "任务 " + str(len(MODE_SPECS)) + " 项" in lines[0]
 
@@ -2539,11 +2533,11 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     assert "快速战斗" in rows[3].reason and "已安全停止" in rows[3].reason
     assert "D:/" not in rows[3].reason
     assert "强化石 3 件、友情点数 1 件" in rows[4].text
-    assert "另有 3 行" in rows[4].text and "未购买" in rows[4].text and "y=" not in rows[4].text
+    assert rows[4].text == "购入强化石 3 件、友情点数 1 件"
     assert not rows[5].meta and "观览进度 1 幕" in rows[5].text
     assert "中间海报未见变化" in rows[5].text
     assert not rows[6].meta
-    for line in (rows[6].text, report.brief_lines()[7]):
+    for line in (rows[6].text, report.result_lines()[7]):
         assert "0/0" not in line
         assert all(part in line for part in ("购入 1 件", "友情 1", "刷新 0 次", "钻石 0"))
     assert "未记录结算 1 项" in report.result_lines()[0]
@@ -2574,13 +2568,10 @@ def test_all_registered_routes_use_declared_player_result_unit():
         for mode, spec in MODE_SPECS.items()
     ])
     rows, _, _ = parse_result_details(report.result_lines())
-    for row, brief, spec in zip(rows, report.brief_lines()[1:], MODE_SPECS.values(), strict=True):
+    for row, spec in zip(rows, MODE_SPECS.values(), strict=True):
         unit = spec.player_result_unit
-        assert row.meta == (f"2/3 {unit}" if unit else "")
-        if unit:
-            assert f"2/3{unit}" in brief
-        else:
-            assert "2/3" not in brief
+        expected = ("2/3 场" if spec.name == "world_boss" else f"2 {unit}") if unit else ""
+        assert row.meta == expected
 
 
 def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
@@ -2598,8 +2589,8 @@ def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
         ("未完成", "连续 2 次操作后，剧情画面没有继续推进"),
         ("失败", "等待选卡画面超时（30s）"),
     ]
-    assert "连续 2 次操作后，剧情画面没有继续推进" in report.brief_lines()[1]
-    assert "等待选卡画面超时（30s）" in report.brief_lines()[2]
+    assert "连续 2 次操作后，剧情画面没有继续推进" in report.result_lines()[1]
+    assert "等待选卡画面超时（30s）" in report.result_lines()[2]
     assert "变化像素=0，阈值=2000" in report.summary_line()
     assert "survivor.weapon_card" in report.summary_line()
 
@@ -2620,10 +2611,10 @@ def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
                      resource_reason=f"{entry}；{scan}；确认已领取每周宝箱"),
     ])
     rows, _, _ = parse_result_details(report.result_lines())
-    assert rows[0].text == "已结算 2 场首领战；停在「管理辅助队伍」入口；结束时未识别到可领宝箱"
+    assert rows[0].meta == "2 场" and not rows[0].text
     assert rows[1].text.count("管理辅助队伍") == 1
     assert "确认已领取每周宝箱" in rows[1].text  # 独立已确认事实不能被扫描字段吞掉。
-    for line in (*report.result_lines(), *report.brief_lines()):
+    for line in report.result_lines():
         assert "亮度比" not in line and "今日次数已用完或未开放" not in line
     assert "亮度比" in report.outcomes[0].resource_reason
 
@@ -2639,7 +2630,7 @@ def test_player_results_hide_moonlight_internal_zero_and_preserve_stop_fact():
     rows, _, _ = parse_result_details(report.result_lines())
     assert rows[0].meta == ""
     assert rows[0].text == "本轮未记录观览进度；向右切换后中间海报未见变化"
-    assert "巡检结束" not in report.brief_lines()[1]
+    assert "巡检结束" not in report.result_lines()[1]
     assert report.outcomes[0].resource_reason == reason
 
 
@@ -2757,7 +2748,7 @@ def test_player_result_cases_cover_new_routes_and_actual_outputs():
             assert expected in lines[1]
             details = rows[0].reason if outcome.status in {"failed", "awaiting_confirmation"} else rows[0].text
             assert expected in details
-            assert expected in report.brief_lines()[1]
+            assert expected in report.result_lines()[1]
 
 
 def test_new_route_player_result_gate_rejects_missing_and_generic_cases():
@@ -2798,8 +2789,8 @@ def test_player_stop_translation_preserves_raw_reason(mode, label, status, raw, 
         resource_reason=raw if status == "resource" else None,
     )
     report = DailyReport([outcome])
-    for line in (report.result_lines()[1], report.brief_lines()[1]):
-        assert player in line and raw not in line
+    line = report.result_lines()[1]
+    assert player in line and raw not in line
     assert raw in report.summary_line()
     assert outcome.status == status
 
@@ -2814,7 +2805,8 @@ def test_side_story_natural_exhaustion_does_not_show_internal_default_target():
         report = DailyReport([outcome])
         assert outcome.status == "resource"
         assert "本期支线可入场次数已用尽" in report.result_lines()[1]
-        assert (f"0/{target}" in report.result_lines()[1]) == show_rounds
+        assert ("0 关" in report.result_lines()[1]) == show_rounds
+        assert f"0/{target}" not in report.result_lines()[1]
 
 
 def test_player_result_does_not_duplicate_completed_craft_rounds_or_hide_unfinished_target():
@@ -2836,3 +2828,35 @@ def test_moonlight_resource_stop_does_not_turn_internal_cycles_into_viewing_prog
         cycles=0, target_cycles=2, resource_reason="装备背包已满",
     )])
     assert report.result_lines()[1] == "月光剧场 · 未完成 · 装备背包已满"
+
+
+def test_world_boss_only_one_settlement_does_not_count_as_fulfilling_two():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    outcome = DailyOutcome(
+        "world_boss", "世界首领战", "resource", cycles=1, target_cycles=2,
+        natural_end=True, note="完成首领战 1 场",
+        resource_reason="主页按钮读到 0/2（今天次数已用完）",
+    )
+    report = DailyReport([outcome])
+    (row,), headline, _ = parse_result_details(report.result_lines())
+    assert row.status == "未完成" and row.meta == "1/2 场"
+    assert "今天次数已用完" in row.reason
+    assert "未完成 1 项" in headline and report.any_incomplete
+    assert outcome.status == "resource" and outcome.natural_end
+
+
+def test_player_stamina_usage_uses_recorded_leaves_without_setting_message():
+    from auto_game_unified.games.epic7.stamina import StaminaBudget
+
+    budget = StaminaBudget(limit=2)
+    assert budget.player_usage() == "生命之叶消耗 0 片"
+    budget.consume()
+    budget.consume()
+    assert budget.exhausted and budget.player_usage() == "生命之叶消耗 2 片"
+    for reason in (budget.player_usage(), "生命之叶已补充2次，按设置停止运行"):
+        report = DailyReport([DailyOutcome(
+            "story", "主线", "resource", cycles=1, target_cycles=2, resource_reason=reason,
+        )])
+        assert "生命之叶消耗 2 片" in report.result_lines()[1]
+        assert "按设置停止" not in report.result_lines()[1]

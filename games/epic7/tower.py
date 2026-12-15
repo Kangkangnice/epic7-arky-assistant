@@ -544,10 +544,7 @@ class TowerStateMachine:
                 self._stamina_purchase_pending = False
             return None
         if self.stamina_budget.exhausted:
-            raise StaminaShortage(
-                f"月塔补充体力{self.stamina_replenished}次后弹出「行动力不足」，"
-                "按设置不再补充，本轮收工"
-            )
+            raise StaminaShortage(self.stamina_budget.player_usage())
         decision = next_stamina_decision(
             screen, self._find_stamina, material_clicked=self._stamina_material_clicked
         )

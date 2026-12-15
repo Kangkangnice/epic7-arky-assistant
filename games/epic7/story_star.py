@@ -402,7 +402,7 @@ class StoryStarStateMachine:
             self._stamina_material_clicked = False
             return None
         if self.stamina_budget.exhausted:
-            raise StaminaExhausted("生命之叶补充已按设置停止")
+            raise StaminaExhausted(self.stamina_budget.player_usage())
         if decision.status == "waiting":
             raise UnrecognizedScreen(
                 "主线补星：体力弹窗已出现，等待购买确认按钮"

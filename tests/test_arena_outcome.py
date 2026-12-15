@@ -315,7 +315,7 @@ class OutcomeNotificationTests(unittest.TestCase):
     def test_notification_preserves_arena_record_in_shared_player_format(self):
         outcome = main_module.DailyOutcome(
             "arena", "竞技场", "completed", cycles=3, target_cycles=3,
-            outcome_summary="胜 2 / 负 1",
+            outcome_summary="胜 2 / 负 1", elapsed_seconds=120,
         )
         report = main_module.DailyReport(outcomes=[outcome], elapsed_seconds=125)
         with mock.patch.object(main_module, "send_qqbot_c2c") as send:
@@ -323,7 +323,16 @@ class OutcomeNotificationTests(unittest.TestCase):
 
         title, content = send.call_args.args
         self.assertEqual("第七史诗：竞技场运行结果", title)
-        self.assertIn("竞技场 完成", content)
+        from contextlib import redirect_stdout
+        from auto_game_unified.desktop.run_progress import extract_run_result
+
+        console = io.StringIO()
+        with redirect_stdout(console):
+            main_module._print_run_report(report)
+        _, desktop_lines = extract_run_result(console.getvalue().splitlines())
+        self.assertEqual(list(desktop_lines), content.splitlines())
+        self.assertIn("竞技场 · 完成", content)
+        self.assertIn("2分00秒", content)
         self.assertIn("2 胜 1 负", content)
         self.assertIn("总用时 2分05秒", content)
 
@@ -337,7 +346,7 @@ class OutcomeNotificationTests(unittest.TestCase):
             main_module._notify_live(live=True, report=report)
 
         _title, content = send.call_args.args
-        self.assertIn("主线 失败 操作后没看到预期页面", content)
+        self.assertIn("主线 · 失败 · 操作后没看到预期页面", content)
         self.assertNotIn("enter_shop", content)
         self.assertNotIn("诊断目录", content)
         self.assertIn("enter_shop", report.summary_line())

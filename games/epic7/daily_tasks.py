@@ -252,12 +252,26 @@ def _player_resource_reason(outcome: DailyOutcome) -> str:
     reason = outcome.resource_reason
     if not reason or reason in (outcome.note or "") or reason in (outcome.outcome_summary or ""):
         return ""
-    if (
-        outcome.mode == "world_boss"
-        and reason == "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
-        and (outcome.note or "").startswith("主页按钮为「管理辅助队伍」")
-    ):
-        return ""
+    if outcome.mode == "world_boss":
+        reason = re.sub(
+            r"宝箱扫描=#[12] 形状[^；]*⇒ 这一屏未识别到可领宝箱",
+            "结束时未识别到可领宝箱",
+            reason,
+        )
+        manage = "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+        if reason.startswith(manage):
+            rest = reason[len(manage):].lstrip("；").strip()
+            if (outcome.note or "").startswith("主页按钮为「管理辅助队伍」"):
+                reason = rest
+            else:
+                reason = "停在「管理辅助队伍」入口" + (f"；{rest}" if rest else "")
+        if not reason:
+            return ""
+    if outcome.mode == "moonlight_theater":
+        reason = reason.replace(
+            "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束",
+            "向右切换后中间海报未见变化",
+        )
     return _human_reason(reason, player_route=True)
 
 
@@ -383,7 +397,12 @@ class DailyReport:
             and outcome.cycles == outcome.target_cycles == 0
             and re.search(r"刷新\s*0\s*次", outcome.note or "")
         ) and not (
-            outcome.mode == "moonlight_theater" and outcome.note and outcome.target_cycles == 99
+            outcome.mode == "moonlight_theater"
+            and outcome.note
+            and (
+                outcome.target_cycles == 99
+                or (outcome.cycles == 0 and outcome.note == "本轮未记入观览处理进度")
+            )
         ):
             rounds = str(outcome.cycles)
             if outcome.target_cycles is not None:

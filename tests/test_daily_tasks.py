@@ -2602,3 +2602,42 @@ def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
     assert "等待选卡画面超时（30s）" in report.brief_lines()[2]
     assert "变化像素=0，阈值=2000" in report.summary_line()
     assert "survivor.weapon_card" in report.summary_line()
+
+
+def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    scan = (
+        "宝箱扫描=#1 形状0.39/亮度比0.94，#2 形状0.30/亮度比0.92"
+        "（可领门槛：形状≥0.80 且 亮度比≥1.80）⇒ 这一屏未识别到可领宝箱"
+    )
+    entry = "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+    report = DailyReport([
+        DailyOutcome("world_boss", "世界首领战", "resource", cycles=2, target_cycles=2,
+                     note="完成首领战 2 场", resource_reason=f"{entry}；{scan}"),
+        DailyOutcome("world_boss", "世界首领战", "resource", cycles=0, natural_end=True,
+                     note="主页按钮为「管理辅助队伍」，本轮未记录首领战结算",
+                     resource_reason=f"{entry}；{scan}；确认已领取每周宝箱"),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert rows[0].text == "已结算 2 场首领战；停在「管理辅助队伍」入口；结束时未识别到可领宝箱"
+    assert rows[1].text.count("管理辅助队伍") == 1
+    assert "确认已领取每周宝箱" in rows[1].text  # 独立已确认事实不能被扫描字段吞掉。
+    for line in (*report.result_lines(), *report.brief_lines()):
+        assert "亮度比" not in line and "今日次数已用完或未开放" not in line
+    assert "亮度比" in report.outcomes[0].resource_reason
+
+
+def test_player_results_hide_moonlight_internal_zero_and_preserve_stop_fact():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    reason = "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束"
+    report = DailyReport([
+        DailyOutcome("moonlight_theater", "月光剧场", "resource", cycles=0, target_cycles=1,
+                     natural_end=True, note="本轮未记入观览处理进度", resource_reason=reason),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert rows[0].meta == ""
+    assert rows[0].text == "本轮未记录观览进度；向右切换后中间海报未见变化"
+    assert "巡检结束" not in report.brief_lines()[1]
+    assert report.outcomes[0].resource_reason == reason

@@ -196,3 +196,9 @@ def test_blacksmith_route_assets_and_tooling_select_real_checks():
     assert "blacksmith" in result.routes
     assert {"epic7_blacksmith", "blacksmith_runner", "vision_numbers", "desktop_v65_assets",
             "status_doc", "vision_category_probe"} <= result.tests
+
+
+def test_background_input_probe_uses_pc_input_safety_checks():
+    result = source("tools/probe_background_input.py", "def send(): pass", "def send(): return 1")
+    assert {"pc_window", "pc_window_background", "execution_safety"} <= result.tests
+    assert not result.unknown and not result.full

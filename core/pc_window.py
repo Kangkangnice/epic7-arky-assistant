@@ -59,7 +59,7 @@ TRANSITION_WINDOW_SECONDS = 12.0
 ACTIVATE_ATTEMPTS = 3
 # 输入通道：foreground 使用 SetForegroundWindow + SendInput；background 使用
 # SetCursorPos + WM_ACTIVATE + PostMessage。GLFW 读取真实系统光标，因此后台点击
-# 同时需要定位系统光标和投递消息。键盘、拖拽、滚轮使用前台系统输入，见各自方法；
+# 同时需要定位系统光标和投递消息。键盘和拖拽使用前台系统输入，见各自方法；
 # 后台通道不等于所有动作均不占用前台。
 PC_INPUT_FOREGROUND = "foreground"
 PC_INPUT_BACKGROUND = "background"
@@ -74,7 +74,6 @@ _WM_MOUSEMOVE = 0x0200
 _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
-_MOUSEEVENTF_WHEEL = 0x0800
 # 后台点击抬起鼠标后、归还光标前留的稳定期。星穹铁道同样用 PostMessage 投递
 # 点击，在 _up_mouse() 里设 _settle_until = now + .12 才还光标；抬起是异步投递，
 # 立刻把光标搬走可能让这一次点击丢失。只用于需要还原光标的点击。
@@ -627,38 +626,6 @@ class Epic7PcWindow:
                 f"前置={'成功' if hwnd is not None else '失败'} "
                 f"结果={'成功' if succeeded else '失败'} "
                 f"起点={start} 终点={end} 时长={duration_ms}ms "
-                f"前台已还原={'是' if restored else '否'}"
-            )
-
-    def wheel(self, point: tuple[int, int], notches: int) -> None:
-        """在画布位置发送滚轮：正值向上，负值向下；使用前台系统输入。
-
-        篇章时间轴的滚轮标定每格约 15px，拖拽无有效位移（画面差 2.4~3.9）。
-        """
-        previous_foreground = self._user32.GetForegroundWindow()
-        hwnd = self.activate()
-        self._ensure_input_allowed(hwnd)
-        rect = self._validated_rect(hwnd)
-        render_x, render_y = point[0], point[1] - LEGACY_TOP
-        if not (
-            0 <= render_x < RENDER_SIZE[0] and 0 <= render_y < RENDER_SIZE[1]
-        ):
-            raise RuntimeError(f"拒绝在 PC 游戏渲染区外滚动：{point}")
-        self._last_input_at = perf_counter()
-        succeeded = False
-        try:
-            self._user32.SetCursorPos(rect.left + render_x, rect.top + render_y)
-            self._sleep(0.1)
-            direction = 120 if notches > 0 else -120
-            for _ in range(abs(int(notches))):
-                self._user32.mouse_event(_MOUSEEVENTF_WHEEL, 0, 0, direction, 0)
-                self._sleep(0.12)
-            succeeded = True
-        finally:
-            restored = self._restore_foreground(previous_foreground, hwnd)
-            self._emit(
-                f"模式=PC输入 类型=滚轮 点={point} 格数={notches} "
-                f"结果={'成功' if succeeded else '失败'} "
                 f"前台已还原={'是' if restored else '否'}"
             )
 

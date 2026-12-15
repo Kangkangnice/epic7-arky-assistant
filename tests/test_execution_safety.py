@@ -65,14 +65,14 @@ def test_stop_write_error_keeps_watchdog_and_retry():
 
 @pytest.mark.parametrize("method,args", [
     ("click", ((1, 2), "test")), ("click", ((1, 2), "wake-campfire-ui")),
-    ("swipe", ((1, 2), (3, 4), 100, "test")), ("wheel", ((1, 2), 1, "test")),
+    ("swipe", ((1, 2), (3, 4), 100, "test")),
     ("back", ()),
 ])
 def test_stop_during_logging_blocks_input(method, args):
     send = Mock()
     lines = []
     rt = Runtime(Mock(), send, emit=lines.append, stop_requested=lambda: bool(lines),
-                 swipe=send, wheel=send, wake=send, back=send)
+                 swipe=send, wake=send, back=send)
     with pytest.raises(ManualStop):
         getattr(rt, method)(*args)
     lines.clear()

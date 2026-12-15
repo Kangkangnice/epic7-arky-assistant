@@ -61,7 +61,7 @@ class Stage:
     #
     # ⚠️ 只允许用在**合同等于等待**的页面上：任何需要点击的页面都必须写成
     # ``events``，否则「抓帧推进」就成了绕过操作的捷径。等待段一律不许声明窗口
-    # 输入（构造时就断言），跑到一半收到点击/滑动/滚轮/返回直接判失败。
+    # 输入（构造时就断言），跑到一半收到点击/滑动/返回直接判失败。
     wait_captures: int = 0
 
 
@@ -248,15 +248,11 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    def wheel(point, notches):
-        consume("wheel", action_from_log(), point=point, notches=notches)
-
     runtime = Runtime(
         capture=capture,
         click=click,
         back=back,
         swipe=swipe,
-        wheel=wheel,
         emit=logs.append,
         monotonic=lambda: ticks / 4,
         diagnostic_dir=tmp_path,

@@ -204,15 +204,11 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    def wheel(point, notches):
-        consume("wheel", action_from_log(), point=point, notches=notches)
-
     runtime = Runtime(
         capture=capture,
         click=click,
         back=back,
         swipe=swipe,
-        wheel=wheel,
         emit=logs.append,
         monotonic=lambda: ticks / 4,
         diagnostic_dir=tmp_path,

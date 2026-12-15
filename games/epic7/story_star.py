@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""主线补星的决策与运行逻辑；路线开放状态以 STATUS/TODO 为准。
+"""主线补星的决策与运行逻辑；路线开放状态以 STATUS 为准。
 
 - 范围为第6时代及 Episode 1–5，不含外传及 Episode 6；六章巡检为一轮。
 - 开场回篇章面板并显式选择首项；每次换章先将篇章滚回最左。
@@ -7,8 +7,7 @@
 - 未满星才挑战，开战前复核；准备阶段含辅助选择与队伍页。
 - CLEAR、结算、完成故事及额外奖励逐页处理，回小节列表继续检查，
   不使用主线下一关；未满足条件时按尝试上限跳过。
-- 回篇章面板点击时间轴图标，ESC 可能退到大厅。横翻用滚轮（标定每格约 15px，
-  拖拽画面差 2.4~3.9，不能有效移动卡片）。
+- 回篇章面板点击时间轴图标，ESC 可能退到大厅。篇章横向翻找，章内小节纵向滑动。
 - 体力共享主线两阶段流程，使用开关及上限由运行设置决定。
 - 接力只接受篇章/小节列表，不接准备及结算页，以免越过目标章节。
 
@@ -86,15 +85,17 @@ EPISODE_ROW_POINTS: tuple[tuple[int, int], ...] = (
 # 只补前六项；外传与 Episode 6 不在范围内。
 EPISODE_COUNT = 6
 
-# 篇章卡片的滚动落点：上下两排之间的空白处（卡片上不行，会点开它）。
-SCROLL_POINT = (1100, 760)
-# 一次滚 25 格 ≈ 375 px ≈ 一张卡片宽。滚太多会跳过整张卡片。
-SCROLL_NOTCHES = 25
-# 小节列表行距约 150 px：横向那 25 格会一次滚过两三行，把没勾的小节直接漏掉。
-SCROLL_STAGE_NOTCHES = 8
-# 归位往左滚：一次 2 张卡片宽，最多 3 次（约 6 张卡）。客户端滚到最左会自己停，
-# 所以不必逐张往回倒 —— 卡片多的章节逐张倒要连滚十几次，每帧都要等一次确认。
-SCROLL_REWIND_NOTCHES = 50
+# 横拖走篇章时间轴的两排卡片间隙；小节纵拖始终在左侧列表内。
+CHAPTER_DRAG_POINT = (1100, 760)
+CHAPTER_REWIND_POINT = (830, 760)
+STAGE_DRAG_POINT = (200, 700)
+DRAG_DURATION_MS = 500
+# 正向只翻相邻一段，避免跳过边缘半卡或行距约 150 px 的小节。
+_SCROLL_DRAG_DELTAS = {
+    "scroll-chapters": (-350, 0),
+    "scroll-chapters-left": (700, 0),
+    "scroll-stages": (0, -120),
+}
 REWIND_MAX_STEPS = 3
 
 # 小节列表：行网格不写死 —— 这一章的列表会按小节数量自适应（4 个和 5 个的行距
@@ -451,7 +452,7 @@ class StoryStarStateMachine:
         ]
 
     def _rewind_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        """往上滚（= 往左翻篇章）直到卡片不再移动；返回 None 表示归位完成。"""
+        """向右拖动卡片（往左翻篇章）直至卡片不再移动；返回 None 表示归位完成。"""
         from auto_game_unified.core.supervisor import meaningful_change
 
         if (
@@ -470,7 +471,7 @@ class StoryStarStateMachine:
         self._rewind_steps += 1
         return RouteAction(
             "scroll-chapters-left",
-            SCROLL_POINT,
+            CHAPTER_REWIND_POINT,
             source_page=StoryStarState.EPISODE.value,
             in_page_evidence="篇章卡片已横向平移",
             reason="切换/开局后先把篇章滚回最左，避免漏掉左侧未满篇章",
@@ -665,13 +666,13 @@ class StoryStarStateMachine:
                     reason=f"右滚到头，改点边缘卡片露出来的部分（星标 {center}）",
                 )
         if center is None:
-            reason = f"本屏都满，向右滚 {SCROLL_NOTCHES} 格"
+            reason = "本屏都满，滑到右侧篇章"
         else:
-            reason = f"右边缘卡片露不全（星标 {center}），先向右滚 {SCROLL_NOTCHES} 格再判"
+            reason = f"右边缘卡片露不全（星标 {center}），滑到右侧再判"
         self.scroll_signature = screen.copy()
         return RouteAction(
             "scroll-chapters",
-            SCROLL_POINT,
+            CHAPTER_DRAG_POINT,
             source_page=StoryStarState.EPISODE.value,
             in_page_evidence="篇章卡片已横向平移",
             reason=reason,
@@ -820,10 +821,10 @@ class StoryStarStateMachine:
         self._stage_scroll_steps += 1
         return RouteAction(
             "scroll-stages",
-            (200, 700),
+            STAGE_DRAG_POINT,
             source_page=StoryStarState.STAGE_LIST.value,
             in_page_evidence="小节列表已纵向平移",
-            reason="可见小节都有勾，往下滚看更多" + self._unclear_stage_note,
+            reason="可见小节都有勾，向上滑看后续小节" + self._unclear_stage_note,
         )
 
     def preview(self, screen: np.ndarray):
@@ -1010,24 +1011,17 @@ class StoryStarRunner(ModeRunnerBase):
         return STATE_LABELS.get(getattr(state, "value", state), str(state))
 
     def _perform_action(self, action: RouteAction) -> None:
-        """将滚轮和返回键动作发为相应输入，其余交公共点击路径。"""
+        """列表移动复用公共拖拽输入，其余交公共点击路径。"""
         self._actions += 1
         if self._actions > self._MAX_ACTIONS:
             raise RuntimeError(
                 f"主线补星已执行 {self._actions} 个动作仍未收工，判定为异常循环"
             )
-        if action.name == "scroll-chapters":
-            # 向下滚 = 篇章卡片往右走（向上滚是往左）。方向反了就会一直在原地打转：
-            # 每帧判「这一屏都满」→ 往上滚回同一个位置 → 永远扫不到右边那些篇章。
-            self.runtime.wheel(action.point, -SCROLL_NOTCHES, action.name)
-            return
-        if action.name == "scroll-chapters-left":
-            # 开跑 / 换章后归位到最左：与上面同一颗滚轮，方向相反、一次滚两卡片宽。
-            self.runtime.wheel(action.point, SCROLL_REWIND_NOTCHES, action.name)
-            return
-        if action.name == "scroll-stages":
-            # 小节行距约 150 px，用横向那 25 格会一次滚过两三行、漏掉没勾的小节。
-            self.runtime.wheel(action.point, -SCROLL_STAGE_NOTCHES, action.name)
+        delta = _SCROLL_DRAG_DELTAS.get(action.name)
+        if delta is not None:
+            start = action.point
+            end = (start[0] + delta[0], start[1] + delta[1])
+            self.runtime.swipe(start, end, DRAG_DURATION_MS, action.name)
             return
         super()._perform_action(action)
 

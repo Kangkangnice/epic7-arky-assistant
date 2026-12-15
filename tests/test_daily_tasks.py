@@ -2581,3 +2581,24 @@ def test_all_registered_routes_use_declared_player_result_unit():
             assert f"2/3{unit}" in brief
         else:
             assert "2/3" not in brief
+
+
+def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    story_reason = "本期活动剧情已看完：连续2 次点完后画面没有往前走（变化像素=0，阈值=2000）"
+    survivor_detail = "RuntimeError: 等待页面超时：survivor.weapon_card（30s）"
+    outcomes = [
+        DailyOutcome("activity_story", "活动剧情", "resource", cycles=1, resource_reason=story_reason),
+        DailyOutcome("survivor", "活动", "failed", detail=survivor_detail),
+    ]
+    report = DailyReport(outcomes)
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [(row.status, row.reason) for row in rows] == [
+        ("未完成", "连续 2 次操作后，剧情画面没有继续推进"),
+        ("失败", "等待选卡画面超时（30s）"),
+    ]
+    assert "连续 2 次操作后，剧情画面没有继续推进" in report.brief_lines()[1]
+    assert "等待选卡画面超时（30s）" in report.brief_lines()[2]
+    assert "变化像素=0，阈值=2000" in report.summary_line()
+    assert "survivor.weapon_card" in report.summary_line()

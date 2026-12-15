@@ -201,6 +201,17 @@ def _human_reason(detail: str, limit: int = 48, *, player_route: bool = False) -
         text = rest
     if player_route:
         text = re.sub(
+            r"^本期活动剧情已看完：连续\s*(\d+)\s*次点完后画面没有往前走"
+            r"（变化像素=\d+，阈值=\d+）$",
+            r"连续 \1 次操作后，剧情画面没有继续推进",
+            text,
+        )
+        text = re.sub(
+            r"^等待页面超时：survivor\.weapon_card(?=（\d+s）$)",
+            "等待选卡画面超时",
+            text,
+        )
+        text = re.sub(
             r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
             "操作后没看到预期页面",
             text,

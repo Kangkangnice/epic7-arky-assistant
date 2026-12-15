@@ -2542,6 +2542,9 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     assert "另有 3 行" in rows[4].text and "未购买" in rows[4].text and "y=" not in rows[4].text
     assert not rows[5].meta and "观览进度 1 幕" in rows[5].text
     assert "中间海报未见变化" in rows[5].text
-    assert "购入 1 件" in rows[6].text and "钻石 0" in rows[6].text
+    assert not rows[6].meta
+    for line in (rows[6].text, report.brief_lines()[7]):
+        assert "0/0" not in line
+        assert all(part in line for part in ("购入 1 件", "友情 1", "刷新 0 次", "钻石 0"))
     assert "未记录结算 1 项" in report.result_lines()[0]
     assert "等待画面[" in report.summary_line()

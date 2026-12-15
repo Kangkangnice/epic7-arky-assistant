@@ -268,12 +268,15 @@ def main(argv: list[str] | None = None) -> int:
         self_check = verify_self_check(exe, env=env, data_dir=data_dir)
         sys.path.insert(0, str(REPO.parent))
         from auto_game_unified.core.build_identity import read_build_identity
+        from auto_game_unified.desktop.update_install import verify_install
+
         header = self_check.splitlines()[0].rsplit(" ", 2)
         if len(header) != 3 or header[-1] != "自检":
             raise SystemExit("自检报告缺少可验证的产品版本")
         identity = read_build_identity(exe, header[-2])
         if identity["source_state"] != "clean":
             raise SystemExit("发行工件缺少与 EXE 一致的洁净源码构建身份")
+        verify_install(exe.parent, header[-2])
         verify_worker_exit_zero(exe, env=env)
         verify_stop_signal(exe, env=env, work=work)
         write_evidence(

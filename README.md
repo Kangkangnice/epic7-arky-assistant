@@ -4,7 +4,7 @@
 
 # 亚卡助手
 
-**《第七史诗》自动化助手 · v0.1.5**
+**《第七史诗》自动化助手 · v0.1.6**
 
 让重复的日常交给亚卡，把~~游戏~~打铁的乐趣留给自己。
 
@@ -14,50 +14,51 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-**[下载 v0.1.5 免安装版 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.5/ArkyAssistant-v0.1.5-win-x64.zip)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[使用手册](docs/USER_GUIDE.md)　·　[故障排查](docs/TROUBLESHOOTING.md)
+**[下载 v0.1.6 免安装版 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[使用手册](docs/USER_GUIDE.md)　·　[故障排查](docs/TROUBLESHOOTING.md)
 
 </div>
 
 亚卡助手可以按你安排的顺序执行《第七史诗》日常任务。你可以分开设置每项任务的次数和资源上限，运行时查看进度，结束后逐项核对结果。安卓模拟器与 PC 客户端共用一个 Windows 下载包。
 
-## v0.1.5 更新内容
+## v0.1.6 更新内容
 
-### 一、环境兼容与连接能力
+### 一、新增路线
 
-- **模拟器兼容扩展**：新增对雷电、MuMu（含 MuMu NX）、蓝叠、夜神、逍遥、腾讯应用宝及 Android Studio 模拟器的兼容支持。
-- **游戏渠道适配**：支持识别国服官服、vivo、应用宝、B 站、小米及 STOVE 外服。
-- **PC 客户端适配**：Steam 版与独立客户端统一接入，支持自动检测与识别。
+- **铁匠之路**：新增「单独」分组路线，按时长运行。模拟器与 PC 客户端均可选择，支持双端识别与重试。该路线仍在验收中，支持范围见[现状速查](docs/STATUS.md)。
 
-上述环境已完成识别适配，打开助手点击「检测环境」即可尝试使用。新增适配环境下的各项游戏任务尚未经过全面实机验证，欢迎大家体验并反馈问题。
+### 二、路线优化
 
-### 二、游戏功能新增与优化
-
-- **竞技场**：新增快速战斗支持。
-- **迷宫强化石**：优化页面识别及进入流程。
-- **宠物领养**：优化购买弹窗识别及处理流程。
+- **竞技场**：按落定的对手批次累计金币刷新。
+- **装备制作**：执行最后一轮的选定整理。
+- **迷宫强化石**：用脸部定位流浪商人，修复同款强化石末屏误判。
+- **社区签到（国服）**：任务行与浏览落点按当前画面动态定位。
 
 ### 三、其他优化
 
+- **一键更新**：从这次补发的免安装包开始，可在程序里主动确认并安装后续更高版本。
+- 统一 GitHub Issue 管理，按任务类型和阶段明确登记与交接要求。
+- 开发分支的云端测试改为按实际影响定向，正式送审按实际影响核验全量。
 - 修复部分已知问题，优化任务执行机制，提升运行稳定性。
-- 优化界面交互、运行日志及底层工程架构，改善使用体验与项目可维护性。
 
 ## 快速开始
 
 ### 下载与运行
 
-1. **下载并解压。** 使用 64 位 Windows 10 或 11，下载 [ArkyAssistant-v0.1.5-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.5/ArkyAssistant-v0.1.5-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。无需安装 Python。首次启动时阅读「使用须知」并确认。
+1. **下载并解压。** 使用 64 位 Windows 10 或 11，下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。无需安装 Python。首次启动时阅读「使用须知」并确认。
 2. **打开游戏。** 游戏语言设为简体中文，只保留一个游戏实例。常规日常从大厅开始。重复刷图和活动剧情需单独启动，起点见[使用手册](docs/USER_GUIDE.md#2-选择任务)。
 3. **检测环境。** 在「任务中心」选择运行环境，点击「检测环境」。确认识别到的客户端和游戏渠道符合预期。切换客户端后重新检测。
 4. **安排任务。** 按希望执行的顺序勾选，核对左侧序号、执行次数及各项「设置」。首次运行尤其要确认生命之叶上限、竞技场购旗和装备处理方式，再点「开始任务」。
 5. **查看结果。** 在「运行日志」查看完成量、耗时和停止原因。需要中断时点「安全停止」或长按 `P`，等界面确认后再操作游戏。
 
-**从 v0.1.4 升级（三步）**
+**已有旧版（包括之前下载的 v0.1.6）：首次请手动升级**
 
 1. 停止任务并退出旧版助手。
-2. 下载 [ArkyAssistant-v0.1.5-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.5/ArkyAssistant-v0.1.5-win-x64.zip)，完整解压到任意一个新文件夹，双击其中的 `ArkyAssistant.exe`。
-3. 在「关于」确认版本为 0.1.5，然后回到「任务中心」重新点一次「检测环境」。
+2. 下载 [ArkyAssistant-v0.1.6-win-x64.zip](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)，完整解压到任意一个新文件夹，双击其中的 `ArkyAssistant.exe`。
+3. 在「关于」确认版本为 0.1.6，然后回到「任务中心」重新点一次「检测环境」。
 
 任务勾选、执行次数、后端和输入通道等设置保存在系统用户目录，不在程序文件夹里，所以换到新文件夹后会自动沿用，不需要重新配置。确认新版可用后，旧文件夹可以直接删除；想先留着备用也可以。详见[备份与回退](docs/USER_GUIDE.md#一使用前准备)。
+
+之后可在程序中点「检查更新」或「查看并更新」，确认后才会从本项目的 GitHub 正式发行下载并安装。本次不提供镜像或加速，也不会静默安装。相同产品版本不会触发自动更新。
 
 | 运行环境 | 检测前准备 | 检测失败时 |
 | --- | --- | --- |

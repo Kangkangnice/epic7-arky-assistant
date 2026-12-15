@@ -380,6 +380,10 @@ class DailyReport:
         if outcome.cycles is not None and outcome.mode not in _NO_PLAYER_CYCLE_COUNT and not (
             outcome.mode == "world_boss" and (outcome.cycles == 0 or outcome.note)
         ) and not (
+            outcome.mode == "shop_refresh"
+            and outcome.cycles == outcome.target_cycles == 0
+            and re.search(r"刷新\s*0\s*次", outcome.note or "")
+        ) and not (
             outcome.mode == "moonlight_theater" and outcome.note and outcome.target_cycles == 99
         ):
             rounds = str(outcome.cycles)

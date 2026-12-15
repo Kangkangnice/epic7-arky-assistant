@@ -9,7 +9,7 @@
 - 安卓模拟器：推荐雷电或 MuMu，分辨率设置为 **1920 × 1080（横屏）**，仅运行一个《第七史诗》游戏实例，不支持游戏多开。
 - PC 客户端仅支持普通窗口模式。请在游戏内关闭全屏（可用 `Alt+Enter` 切换），进入大厅后检测环境。助手会尝试将客户区校准到 **1920 × 1080**。
 
-PC 客户端与安卓模拟器共用 [v0.1.6 Windows x64 免安装版 ZIP](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6/ArkyAssistant-v0.1.6-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。首次使用无需安装 Python。
+PC 客户端与安卓模拟器共用 [v0.1.6 Windows x64 免安装版 ZIP](https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/v0.1.6-updater.1/ArkyAssistant-v0.1.6-win-x64.zip)。完整解压到新文件夹，双击其中的 `ArkyAssistant.exe`。首次使用无需安装 Python。
 
 更新前请停止任务、退出助手，保留旧包和原设置。默认数据目录为 `%LOCALAPPDATA%\ArkyAssistant`，早期用户若仍在使用 `%LOCALAPPDATA%\Epic7AutoAssistant`，请备份实际使用的目录。
 

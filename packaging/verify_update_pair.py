@@ -181,7 +181,7 @@ def main() -> None:
     args = parser.parse_args()
     # Prevent Windows Error Reporting dialogs on intentional Qt startup failure.
     ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
-    base = Path(tempfile.mkdtemp(prefix="arky-pair-"))
+    base = Path(tempfile.mkdtemp(prefix="arky-pair-")).resolve()
     try:
         results = {
             "old_zip_sha256": digest(args.old_zip),

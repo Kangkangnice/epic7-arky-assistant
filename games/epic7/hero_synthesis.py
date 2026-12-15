@@ -125,6 +125,8 @@ class HeroTemplates:
     # 构造期门槛见 HeroSynthStateMachine._assert_anchor_templates。
     filter_attribute_label: np.ndarray
     filter_star3_unselected: np.ndarray
+    filter_sort_grade_selected: np.ndarray
+    filter_sort_grade_unselected: np.ndarray
     # SSS材料徽记有前排大卡与后排缩小形态；前排模板对后排仅0.5957。
     # 候选均为必需；任一过阈即取最高分。
     sss_material: tuple[np.ndarray, ...]
@@ -176,6 +178,12 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         ),
         filter_star3_unselected=load_template(
             str(hero / "filter_star3_unselected.png")
+        ),
+        filter_sort_grade_selected=load_template(
+            str(hero / "filter_sort_grade_selected.png")
+        ),
+        filter_sort_grade_unselected=load_template(
+            str(hero / "filter_sort_grade_unselected.png")
         ),
         sss_material=tuple(
             load_template(str(template_root / path))
@@ -293,9 +301,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 点击点（参考尺寸坐标）
     _FUNNEL_POINT = (1540, 191)
     _STAR3_POINT = (1110, 636)
-    # 筛选面板右侧「级别（★）」排序项与降序方向开关；实机点击级别项后面板自动关闭。
-    _GRADE_SORT_POINT = (1600, 292)
-    _GRADE_SORT_DESC_POINT = (1777, 283)
+    # 筛选面板右侧「级别（★）」排序项与降序方向开关；位置以对应模板命中中心为基准。
+    # 模板中心到可点击行中部的偏移及到降序方向的偏移按参考画布标定。
+    _GRADE_SORT_CLICK_OFFSET = (110, 2)
+    _GRADE_SORT_DESC_OFFSET = (287, -7)
     # 模拟器截图是 1920x1080 渲染画面上方补 52px 的旧画布；
     # 点击下一张卡的主体区域，不点击战力数字或卡片边界。
     _NEXT_CARD_POINT = (1800, 591)
@@ -515,28 +524,42 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.state = HeroSynthState.FILTER
             if sort_observation is GradeSortObservation.OTHER:
                 self._filter_close_pending = False
+                unselected = self._locate(
+                    screen, "filter_sort_grade_unselected"
+                )
+                if unselected is None:
+                    return True, None
                 return True, HeroAction(
                     "select_grade_sort",
-                    self._scaled_point(screen, self._GRADE_SORT_POINT),
+                    self._offset_point(
+                        screen, unselected.center, self._GRADE_SORT_CLICK_OFFSET
+                    ),
                     source_page="筛选面板（三星已选中）",
                     target_pages=("英雄列表", "筛选面板（三星已选中）"),
                     reason=(
                         "级别与属性锚点存在，三星已选中，排序未按级别设置；"
                         f"点击级别排序；{self._filter_evidence_summary()} "
-                        f"排序={sort_observation.value}"
+                        f"排序={sort_observation.value} "
+                        f"级别未选模板={unselected.score:.3f}"
                     ),
                 )
             if sort_observation is GradeSortObservation.GRADE_ASCENDING:
                 self._filter_close_pending = False
+                selected = self._locate(screen, "filter_sort_grade_selected")
+                if selected is None:
+                    return True, None
                 return True, HeroAction(
                     "set_grade_sort_desc",
-                    self._scaled_point(screen, self._GRADE_SORT_DESC_POINT),
+                    self._offset_point(
+                        screen, selected.center, self._GRADE_SORT_DESC_OFFSET
+                    ),
                     source_page="筛选面板（三星已选中）",
                     target_pages=("筛选面板（三星已选中）",),
                     reason=(
                         "级别与属性锚点存在，三星已选中，级别排序为从低到高；"
                         f"点击降序方向；{self._filter_evidence_summary()} "
-                        f"排序={sort_observation.value}"
+                        f"排序={sort_observation.value} "
+                        f"级别已选模板={selected.score:.3f}"
                     ),
                 )
             if sort_observation is GradeSortObservation.GRADE_DESCENDING:

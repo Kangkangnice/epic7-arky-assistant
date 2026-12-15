@@ -60,12 +60,9 @@ class GradeSortObservation(Enum):
     UNKNOWN = "unknown"
 
 
-# 排序面板右侧选中行实测：选中行白底均亮、白像素占比约0.94；
-# 其他排序选中时级别行仍为深色底，白像素占比约0.05，未过阈的灰区判未知。
-_GRADE_SORT_ROW_ZONE = (1410, 258, 290, 54)
-_GRADE_SORT_ROW_WHITE_MIN = 0.70
-_GRADE_SORT_ROW_WHITE_MAX = 0.30
-_GRADE_SORT_ROW_BRIGHT_MIN = 150
+# 级别排序选中行与未选行使用公共证据映射里的两张 STATE 模板（文字+选中底色）；
+# 模板中心标定为 (1490, 290)，方向开关区域按命中的实际位置平移。
+_GRADE_SORT_TEMPLATE_CENTER = (1490, 290)
 # 选中行右侧方向开关：高亮圆形所在半边为当前方向（实测亮侧均值约145，暗侧约18）。
 _GRADE_SORT_TOGGLE_LEFT_ZONE = (1712, 266, 40, 33)
 _GRADE_SORT_TOGGLE_RIGHT_ZONE = (1754, 266, 40, 33)
@@ -201,6 +198,17 @@ class HeroVisionMixin:
         return (
             round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
             round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
+        )
+
+    def _offset_point(
+        self,
+        screen: np.ndarray,
+        center: tuple[int, int],
+        offset: tuple[int, int],
+    ) -> tuple[int, int]:
+        return (
+            center[0] + round(offset[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
+            center[1] + round(offset[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
         )
 
     def _scaled_zone(
@@ -901,20 +909,32 @@ class HeroVisionMixin:
         return FilterObservation.UNKNOWN
 
     def _observe_grade_sort(self, screen: np.ndarray) -> GradeSortObservation:
-        """读取筛选面板右侧是否选中「级别（★）」及方向；灰区与无亮侧判未知。
+        """读取筛选面板右侧「级别（★）」排序状态；模板互相排斥且灰区判未知。
 
-        只在已确认筛选面板打开时调用；行坐标与方向开关位置按参考画布标定，
-        缩放窗口经 _zone_gray 归一回参考尺寸。方向右侧高亮为从高到低（6→2），
-        左侧高亮为从低到高。
+        只用公共证据映射中的两张 STATE 模板判定是否选中级别排序：
+        未选模板命中判其他排序，选中模板命中再按方向开关两侧亮度判断升/降序；
+        两张都未命中或同时命中均判未知，等待而不是猜测。
         """
-        row = self._zone_gray(screen, _GRADE_SORT_ROW_ZONE)
-        white_ratio = float((row > _GRADE_SORT_ROW_BRIGHT_MIN).mean())
-        if white_ratio <= _GRADE_SORT_ROW_WHITE_MAX:
-            return GradeSortObservation.OTHER
-        if white_ratio < _GRADE_SORT_ROW_WHITE_MIN:
+        selected = self._locate(screen, "filter_sort_grade_selected")
+        unselected = self._locate(screen, "filter_sort_grade_unselected")
+        if selected is not None and unselected is not None:
             return GradeSortObservation.UNKNOWN
-        left = float(self._zone_gray(screen, _GRADE_SORT_TOGGLE_LEFT_ZONE).mean())
-        right = float(self._zone_gray(screen, _GRADE_SORT_TOGGLE_RIGHT_ZONE).mean())
+        if unselected is not None:
+            return GradeSortObservation.OTHER
+        if selected is None:
+            return GradeSortObservation.UNKNOWN
+        reference_width, reference_height = self._REFERENCE_SIZE
+        center_x = round(selected.center[0] * reference_width / screen.shape[1])
+        center_y = round(selected.center[1] * reference_height / screen.shape[0])
+        shift_x = center_x - _GRADE_SORT_TEMPLATE_CENTER[0]
+        shift_y = center_y - _GRADE_SORT_TEMPLATE_CENTER[1]
+
+        def shifted(zone: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+            x, y, width, height = zone
+            return (x + shift_x, y + shift_y, width, height)
+
+        left = float(self._zone_gray(screen, shifted(_GRADE_SORT_TOGGLE_LEFT_ZONE)).mean())
+        right = float(self._zone_gray(screen, shifted(_GRADE_SORT_TOGGLE_RIGHT_ZONE)).mean())
         if right - left >= _GRADE_SORT_DIRECTION_DIFF_MIN:
             return GradeSortObservation.GRADE_DESCENDING
         if left - right >= _GRADE_SORT_DIRECTION_DIFF_MIN:

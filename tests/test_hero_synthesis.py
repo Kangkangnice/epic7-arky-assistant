@@ -1025,6 +1025,8 @@ class TemplateTests(unittest.TestCase):
             "filter_button",
             "filter_level_label",
             "filter_star3_selected",
+            "filter_sort_grade_selected",
+            "filter_sort_grade_unselected",
             "imprint_normal",
             "imprint_grey",
             "auto_select_label",
@@ -1106,6 +1108,8 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual((48, 90), templates.filter_attribute_label.shape[:2])
         self.assertEqual((72, 76), templates.filter_star3_selected.shape[:2])
         self.assertEqual((72, 76), templates.filter_star3_unselected.shape[:2])
+        self.assertEqual((40, 140), templates.filter_sort_grade_selected.shape[:2])
+        self.assertEqual((40, 140), templates.filter_sort_grade_unselected.shape[:2])
 
     def test_selected_and_unselected_templates_do_not_cross_match(self):
         m = machine()
@@ -1118,6 +1122,24 @@ class TemplateTests(unittest.TestCase):
             m._locate(unselected, "filter_star3_unselected", 0.90)
         )
         self.assertIsNone(m._locate(unselected, "filter_star3_selected", 0.90))
+
+    def test_grade_sort_selected_and_unselected_templates_do_not_cross_match(self):
+        m = machine()
+        selected = fixture("filter_open_star3_grade_sort")
+        unselected = fixture("filter_open")
+
+        self.assertIsNotNone(
+            m._locate(selected, "filter_sort_grade_selected", 0.86)
+        )
+        self.assertIsNone(
+            m._locate(selected, "filter_sort_grade_unselected", 0.86)
+        )
+        self.assertIsNotNone(
+            m._locate(unselected, "filter_sort_grade_unselected", 0.86)
+        )
+        self.assertIsNone(
+            m._locate(unselected, "filter_sort_grade_selected", 0.86)
+        )
 
 
 class FilterObservationTests(unittest.TestCase):
@@ -1137,6 +1159,8 @@ class FilterObservationTests(unittest.TestCase):
             0.75, profile.atom("filter_attribute_label").threshold
         )
         self.assertEqual(0.86, profile.atom("filter_star3_unselected").threshold)
+        self.assertEqual(0.86, profile.atom("filter_sort_grade_selected").threshold)
+        self.assertEqual(0.86, profile.atom("filter_sort_grade_unselected").threshold)
         self.assertEqual(0.90, profile.atom("rating_sss").threshold)
         self.assertEqual(0.80, profile.atom("sss_material").threshold)
         self.assertEqual(0.90, profile.atom("transmit_reward_title").threshold)
@@ -1262,10 +1286,9 @@ class FilterObservationTests(unittest.TestCase):
             GradeSortObservation.GRADE_ASCENDING,
             m._observe_grade_sort(asc),
         )
-        # 选中行白底比例落入灰区时不得猜测为某种排序。
+        # 选中/未选模板都不命中时不得猜测为某种排序。
         unknown = fixture("filter_open_star3_grade_sort").copy()
-        unknown[258:312, 1410:1555] = 255
-        unknown[258:312, 1555:1700] = 40
+        unknown[270:310, 1420:1560] = 255
         self.assertIs(
             GradeSortObservation.UNKNOWN,
             m._observe_grade_sort(unknown),
@@ -1928,10 +1951,26 @@ class FilterDecisionTests(unittest.TestCase):
     def test_grade_sort_unknown_panel_waits_without_action(self):
         m = machine()
         screen = fixture("filter_open_star3_grade_sort").copy()
-        screen[258:312, 1410:1555] = 255
-        screen[258:312, 1555:1700] = 40
+        screen[270:310, 1420:1560] = 255
         self.assertIsNone(m.next_action(screen))
         self.assertFalse(m.filter_verified)
+
+    def test_grade_sort_points_follow_template_match_when_scaled(self):
+        m = machine()
+        scaled = cv2.resize(
+            fixture("filter_open"), (991, 566), interpolation=cv2.INTER_AREA
+        )
+        action = m.next_action(scaled)
+        self.assertEqual("select_grade_sort", action.name)
+        self.assertEqual((800, 146), action.point)
+
+        m_asc = machine()
+        asc = fixture("filter_open_star3_grade_sort").copy()
+        asc[260:304, 1708:1798] = asc[260:304, 1708:1798][:, ::-1]
+        scaled_asc = cv2.resize(asc, (991, 566), interpolation=cv2.INTER_AREA)
+        action_asc = m_asc.next_action(scaled_asc)
+        self.assertEqual("set_grade_sort_desc", action_asc.name)
+        self.assertEqual((889, 141), action_asc.point)
 
     def test_open_filter_keeps_same_action_when_click_is_swallowed(self):
         m = machine()

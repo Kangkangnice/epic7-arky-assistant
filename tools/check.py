@@ -76,11 +76,11 @@ def bounded_behavior_tests(path: str) -> set[str]:
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
-        "daily_tasks", "desktop_worker", "sanctuary",
+        "daily_tasks", "desktop_worker", "sanctuary", "shared_pc_daily_combo",
     ),
-    # 注册表：路线清单、桌面目录、导航计划三处都会读它。
+    # 注册表变更也必须跑玩家专属结果门禁，不能等到全量才发现新增路线没案例。
     "games/epic7/modes.py": (
-        "modes", "desktop_catalog", "project_layout", "navigation_plans",
+        "modes", "desktop_catalog", "project_layout", "navigation_plans", "daily_tasks",
     ),
     # 同构 Runner 基类：没有同名测试，按「这些路线的 Runner/恢复测试」定向。
     "games/epic7/runner_base.py": (

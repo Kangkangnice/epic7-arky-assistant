@@ -2502,6 +2502,19 @@ class CommunityRunner(ModeRunnerBase):
     _REDEEM_COUNT_WAIT_SECONDS = 30.0
     _RECEIPT_SAFE_ACTIONS = frozenset({"ack_redeem_done", "back_to_check_redeem_count"})
 
+    def route_note(self) -> str:
+        """展示社区页面实际读到的结果，不把快照当成本轮新增。"""
+        if self.runtime.dry_run:
+            return ""
+        progress = self.machine.progress
+        facts = []
+        if progress.signed_in is True:
+            facts.append("已确认签到")
+        if progress.tasks:
+            done = sum(state == "done" for state in progress.tasks.values())
+            facts.append(f"任务页显示 {done}/{len(progress.tasks)} 项已完成")
+        return "；".join(facts)
+
     def __init__(
         self,
         machine: CommunityStateMachine,

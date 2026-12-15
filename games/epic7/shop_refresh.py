@@ -147,7 +147,7 @@ class ShopRunStats:
         )
 
     def bookmark_note(self) -> str:
-        """结算汇总三类商品件数、刷新次数及钻石花费；金币和命中率保留在过程日志。"""
+        """汇总已记账的购入、消耗和付费刷新命中率。"""
 
         covenant = self.initial_covenant + self.paid_covenant
         mystic = self.initial_mystic + self.paid_mystic
@@ -158,9 +158,13 @@ class ShopRunStats:
             if total
             else "本轮未购入"
         )
+        rate = (
+            f"｜誓约命中率 {self.covenant_hit_rate:.2%} / 神秘命中率 {self.mystic_hit_rate:.2%}"
+            if self.completed_refreshes else ""
+        )
         return (
-            f"{head}｜刷新 {self.completed_refreshes} 次 · "
-            f"钻石 {self.skystone_spent}"
+            f"{head}｜刷新 {self.completed_refreshes} 次｜钻石 {self.skystone_spent}"
+            f"{rate}｜金币 {self.total_gold:,}"
         )
 
 

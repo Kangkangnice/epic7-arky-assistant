@@ -243,7 +243,7 @@ def test_natural_end_resource_exit_is_reported_as_completed():
     assert report.any_failed is False
     assert report.any_incomplete is False
     assert "世界首领战 ✓" in report.summary_line()
-    assert "世界首领战 · 完成 · 0/2 轮 · 今日次数已用完，本轮未出战" in report.result_lines()[1]
+    assert "世界首领战 · 未出战 · 今日次数已用完，本轮未出战" in report.result_lines()[1]
 
 
 def test_reaching_planned_cycles_counts_as_completed_even_if_flagged_resource():
@@ -259,7 +259,7 @@ def test_reaching_planned_cycles_counts_as_completed_even_if_flagged_resource():
         ]
     )
 
-    assert "世界首领战 · 完成 · 2/2 轮 · 完成首领战 2 场" in report.result_lines()[1]
+    assert "世界首领战 · 完成 · 2 场" in report.result_lines()[1]
     assert "世界首领战 ✓" in report.summary_line()
     assert "完成 1 项" in report.result_lines()[0]
 
@@ -316,7 +316,7 @@ def test_network_popup_history_does_not_override_failure_conclusion():
     report = DailyReport(
         outcomes=[DailyOutcome("arena", "竞技场", "failed", detail)]
     )
-    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+    for line in (report.result_lines()[1], report.summary_line()):
         assert "导航转场" in line
         assert "网络连接中断" not in line
         assert "需恢复网络" not in line
@@ -377,8 +377,8 @@ def test_result_lines_put_the_totals_first():
 
 def test_result_lines_show_what_each_route_actually_did():
     text = "\n".join(_mixed_report().result_lines())
-    assert "竞技场 · 完成 · 10/10 轮 · 胜 7 / 负 3 · 2分10秒" in text
-    assert "刷书签 · 完成 · 1/1 轮 · 42秒" in text
+    assert "竞技场 · 完成 · 10 轮 · 7 胜 3 负 · 2分10秒" in text
+    assert "刷书签 · 完成 · 1 轮 · 42秒" in text
     assert "圣域收菜 · 失败 · 1分03秒 · 认不出页面" in text
     assert "成就领取 · 未执行 · 当前运行环境不提供此路线" in text
     assert "月塔 · 未执行 · 上一段之后回不到首页" in text
@@ -392,17 +392,9 @@ def test_result_lines_do_not_count_non_success_as_done():
     assert "未执行 2 项" in report.result_lines()[0]
 
 
-def test_brief_lines_drop_per_route_time_but_keep_the_failure_reason():
-    brief = "\n".join(_mixed_report().brief_lines())
-    assert "6分12秒" in brief
-    assert "2分10秒" not in brief, "通知是精简版，不带分项耗时"
-    assert "1分03秒" not in brief
-    assert "认不出页面" in brief, "失败原因必须留着"
-    assert "竞技场 完成 10/10轮" in brief
-
-
-def test_notify_daily_sends_the_brief_version(monkeypatch):
+def test_notify_daily_forwards_the_desktop_result(monkeypatch, capsys):
     from auto_game_unified import main as main_module
+    from auto_game_unified.desktop.run_progress import extract_run_result
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr(
@@ -410,15 +402,18 @@ def test_notify_daily_sends_the_brief_version(monkeypatch):
         lambda title, body: sent.append((title, body)),
     )
 
-    main_module._notify_daily(
-        live=True, report=_mixed_report(), elapsed_seconds=372
-    )
+    report = _mixed_report()
+    report.countdown_note = "支线剧情剩余 2 天"
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=372)
+    main_module._print_run_report(report)
+    _, desktop_lines = extract_run_result(capsys.readouterr().out.splitlines())
 
     assert len(sent) == 1
     title, body = sent[0]
     assert "有失败" in title
-    assert "竞技场 完成" in body
-    assert "2分10秒" not in body
+    assert body.splitlines() == list(desktop_lines)
+    assert "2分10秒" in body and "1分03秒" in body and "6分12秒" in body
+    assert "认不出页面" in body and "支线剧情剩余 2 天" in body
 
 
 def test_notify_daily_does_not_call_a_resource_limited_run_completed(monkeypatch):
@@ -494,7 +489,7 @@ def test_result_lines_show_what_the_shop_bought():
     assert "42秒" in line
 
 
-def test_brief_lines_also_show_what_the_shop_bought():
+def test_result_lines_also_show_what_the_shop_bought():
     """通知是精简版，但「买到了什么」是这条路线的结果，不能省掉。"""
     report = DailyReport(
         outcomes=[
@@ -505,7 +500,7 @@ def test_brief_lines_also_show_what_the_shop_bought():
         ]
     )
 
-    assert "买到 5 张书签" in "\n".join(report.brief_lines())
+    assert "买到 5 张书签" in "\n".join(report.result_lines())
 
 
 def test_run_daily_tasks_carries_the_route_note_through():
@@ -583,7 +578,7 @@ def test_last_route_keeps_business_result_and_exposes_closeout_warning(exhausted
     assert "收尾待确认" in report.summary_line()
     assert "收尾待确认 1 项" in report.result_lines()[0]
     assert "收尾待确认（回大厅超时）" in report.result_lines()[1]
-    assert "收尾待确认（回大厅超时）" in report.brief_lines()[1]
+    assert "收尾待确认（回大厅超时）" in report.result_lines()[1]
 
 
 def test_manual_stop_during_closeout_preserves_result_and_stops_daily_batch():
@@ -811,6 +806,8 @@ def _note_runner(module_name: str, *, dry_run: bool = False, **machine):
     runner = object.__new__(getattr(module, NOTE_RUNNERS[module_name]))
     runner.runtime = SimpleNamespace(dry_run=dry_run)
     runner.machine = SimpleNamespace(**machine)
+    if module_name == "sanctuary":
+        runner._claimed_sources = []
     return runner
 
 
@@ -905,7 +902,7 @@ def test_sanctuary_note_only_after_a_finished_round():
     runner = _note_runner("sanctuary", completed_cycles=0)
     assert runner.route_note() == ""
     runner.machine.completed_cycles = 1
-    assert runner.route_note() == "精灵之森未识别到可领产出；照料未见可用态"
+    assert runner.route_note() == "本次没有确认到领取记录；检查结束时没看到可领产出"
 
 
 def test_reported_cycles_prefers_the_runner_hook_over_the_raw_completed_count():
@@ -2110,7 +2107,7 @@ def test_summary_starts_with_account_name_and_rank():
     assert lines[1] == "S.Rank.20"
     assert lines[2].startswith("任务 1 项")
     # 精简版（QQ 通知）用同一套开头，两处口径不能各写一份。
-    assert report.brief_lines()[:2] == ["康康626", "S.Rank.20"]
+    assert report.result_lines()[:2] == ["康康626", "S.Rank.20"]
 
 
 def test_summary_says_unidentified_when_the_inspect_read_a_blank_account():
@@ -2354,7 +2351,512 @@ def test_summary_omits_diagnostic_reference_without_claiming_saved():
         DailyOutcome("arena", "竞技场", "failed",
                      "RuntimeError: 转场超时；诊断=D:/runtime_diagnostics/arena/x.png")
     ])
-    for line in (report.result_lines()[1], report.brief_lines()[1], report.summary_line()):
+    for line in (report.result_lines()[1], report.summary_line()):
         assert "转场超时" in line
         assert "runtime_diagnostics" not in line
         assert ".png" not in line
+
+
+def test_player_results_cover_each_registered_route_without_inventing_counts():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    outcomes = [
+        DailyOutcome(mode, spec.label, "failed", "RuntimeError: 等待动作[enter_shop]目标画面超时")
+        for mode, spec in MODE_SPECS.items()
+    ]
+    report = DailyReport(outcomes)
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [row.label for row in rows] == [outcome.label for outcome in outcomes]
+    assert all(row.status == "失败" and row.reason == "操作后没看到预期页面" for row in rows)
+    assert all(not row.meta for row in rows)
+    assert all("操作后没看到预期页面" in line and "enter_shop" not in line for line in report.result_lines()[1:])
+    assert "enter_shop" in report.summary_line()
+
+
+def test_player_results_keep_confirmed_shop_count_and_hide_internal_positions():
+    report = DailyReport([
+        DailyOutcome(
+            "labyrinth_stone", "迷宫强化石", "completed",
+            note="购入目标商品 2 件；另有 1 行可买按钮没认出商品类别（y=130），未购买",
+        ),
+        DailyOutcome(
+            "achievement", "成就领取", "completed",
+            note="成就领取决策 3 次；持续效果升级决策 1 次",
+        ),
+    ])
+    lines = report.result_lines()
+    assert "购入目标商品 2 件" in lines[1] and "未购买" not in lines[1]
+    assert "y=130" not in lines[1]
+    assert "判断可领取成就 3 次" in lines[2] and "已领取" not in lines[2]
+
+
+def test_player_results_keep_mixed_status_and_note_separate_from_reason():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    report = DailyReport([
+        DailyOutcome("arena", "竞技场", "completed", outcome_summary="胜 2 / 负 1"),
+        DailyOutcome("tower", "月塔", "resource", cycles=2, target_cycles=5, note="已通过两层"),
+        DailyOutcome("shop_refresh", "刷书签", "awaiting_confirmation", note="购入 2 件（誓约 2 / 神秘 0 / 友情 0）"),
+        DailyOutcome("story", "主线", "stopped"),
+        DailyOutcome("achievement", "成就领取", "not_supported"),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [row.status for row in rows] == ["完成", "未完成", "待确认", "已停止", "未执行"]
+    assert rows[0].text == "2 胜 1 负"
+    assert rows[1].meta == "2/5 层" and rows[1].text == "已通过两层"
+    assert rows[2].text == "购入 2 件（誓约 2 / 神秘 0 / 友情 0）" and rows[2].reason == "还没有确认结果"
+    assert "当前运行环境不提供此路线" in report.result_lines()[-1]
+
+
+def test_player_results_show_route_specific_units_and_hide_internal_cycles():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    outcomes = [
+        DailyOutcome("story", "主线", "completed", cycles=3, target_cycles=3),
+        DailyOutcome("expedition", "远征", "completed", cycles=1, target_cycles=1),
+        DailyOutcome("side_story", "支线", "completed", cycles=3, target_cycles=3),
+        DailyOutcome("repeat", "重复挑战", "completed", cycles=2),
+        DailyOutcome("activity_story", "活动剧情", "completed", cycles=1),
+        DailyOutcome("survivor", "幸存者", "completed", cycles=4),
+        DailyOutcome("hero_synthesis", "英雄合成", "completed", cycles=1),
+        DailyOutcome("community", "社区签到", "completed", cycles=1, note="已确认签到"),
+        DailyOutcome("blacksmith", "铁匠之路", "resource", cycles=0, target_cycles=1,
+                     elapsed_seconds=60, natural_end=True, resource_reason="运行时长已到"),
+    ]
+    rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
+    assert [row.meta for row in rows] == [
+        "3 关", "1 场", "3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
+    ]
+    assert not rows[-3].text
+    assert rows[-2].text == "已确认签到"
+    assert rows[-1].status == "完成" and rows[-1].text == "运行时长已到"
+
+
+def test_community_player_note_uses_observed_status_without_claiming_new_rewards():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.community import CommunityProgress, CommunityRunner
+
+    progress = CommunityProgress(signed_in=True, tasks={"read": "done", "share": "todo"},
+                                 redeemed={1: 4})
+    runner = SimpleNamespace(runtime=SimpleNamespace(dry_run=False),
+                             machine=SimpleNamespace(progress=progress))
+    assert CommunityRunner.route_note(runner) == "已确认签到；任务页显示 1/2 项已完成"
+    progress.signed_in = None
+    progress.tasks.clear()
+    assert CommunityRunner.route_note(runner) == ""
+    runner.runtime.dry_run = True
+    progress.signed_in = True
+    assert CommunityRunner.route_note(runner) == ""
+
+
+def test_sanctuary_reports_only_sources_with_a_confirmed_reward_popup():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.evidence.sanctuary import CLAIM_ROW_CENTERS
+
+    runner = _note_runner("sanctuary", completed_cycles=1)
+    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]))
+    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]))
+    assert "没有确认到领取" in runner.route_note()
+    runner._transition_success_detail(care, None)
+    assert "没有确认到领取" in runner.route_note()
+    runner._transition_success_detail(claim, None)
+    assert runner.route_note() == "已确认领取：企鹅巢穴；奖励种类和数量未读取"
+    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]))
+    runner._transition_success_detail(second, None)
+    assert runner.route_note() == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
+    runner.runtime.dry_run = True
+    assert runner.route_note() == ""
+
+
+@pytest.mark.parametrize(
+    ("status", "exit_facts", "word"),
+    [
+        ("completed", {"cycles": 2, "target_cycles": 2}, "完成"),
+        ("resource", {"cycles": 0, "natural_end": True}, "完成"),
+        ("resource", {"cycles": 1, "target_cycles": 2}, "未完成"),
+        ("failed", {}, "失败"),
+        ("stopped", {}, "已停止"),
+        ("skipped", {}, "未执行"),
+        ("not_supported", {}, "未执行"),
+        ("awaiting_confirmation", {}, "待确认"),
+    ],
+)
+def test_every_route_player_channel_preserves_outcome_status(status, exit_facts, word):
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    outcomes = [
+        DailyOutcome(mode, spec.label, status, **exit_facts)
+        for mode, spec in MODE_SPECS.items()
+    ]
+    report = DailyReport(outcomes)
+    lines = report.result_lines()
+    rows, _, _ = parse_result_details(lines)
+    assert len(rows) == len(MODE_SPECS) == len(lines) - 1
+    for row, outcome, note in zip(rows, outcomes, lines[1:], strict=True):
+        expected = "未记录结算" if outcome.mode == "world_boss" and outcome.cycles == 0 else word
+        assert row.status == expected
+        assert f"{row.label} · {expected}" in note
+        assert outcome.status == status
+    assert "任务 " + str(len(MODE_SPECS)) + " 项" in lines[0]
+
+
+def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    report = DailyReport([
+        DailyOutcome("arena", "竞技场", "completed", outcome_summary="玩家对战 · 胜 8 / 负 2"),
+        DailyOutcome("world_boss", "世界首领战", "completed", cycles=0, target_cycles=2,
+                     note="主页按钮为「管理辅助队伍」，本轮未记录首领战结算",
+                     resource_reason="主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"),
+        DailyOutcome("community", "社区签到", "failed",
+                     detail="等待画面[图片被放大成全屏，已按返回键等它消失]超时无进展；已停止"),
+        DailyOutcome("arena", "竞技场", "failed",
+                     detail="快速战斗等待页消失后落回已知页面；已安全停止并保存诊断 D:/bundle/a.png"),
+        DailyOutcome("labyrinth_stone", "迷宫强化石", "completed",
+                     note="购入强化石 3 件、友情点数 1 件；另有 3 行没认出商品类别（y=734、y=408、y=843），未购买"),
+        DailyOutcome("moonlight_theater", "月光剧场", "resource", cycles=1, target_cycles=99,
+                     natural_end=True, note="本轮观览处理记账 1 幕",
+                     resource_reason="向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束"),
+        DailyOutcome("shop_refresh", "刷书签", "completed", cycles=0, target_cycles=0,
+                     note="购入 1 件（誓约 0 / 神秘 0 / 友情 1）｜刷新 0 次 · 钻石 0"),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert rows[0].text == "玩家对战；8 胜 2 负"
+    assert rows[1].status == "未记录结算" and not rows[1].meta
+    assert rows[1].text == "停在「管理辅助队伍」入口，本轮未记录首领战结算"
+    assert "图片被放大成全屏" in rows[2].reason and "已按返回键" in rows[2].reason
+    assert "没有继续推进" in rows[2].reason and "等待画面[" not in rows[2].reason
+    assert "快速战斗" in rows[3].reason and "已安全停止" in rows[3].reason
+    assert "D:/" not in rows[3].reason
+    assert "强化石 3 件、友情点数 1 件" in rows[4].text
+    assert rows[4].text == "购入强化石 3 件、友情点数 1 件"
+    assert not rows[5].meta and "观览进度 1 幕" in rows[5].text
+    assert "中间海报未见变化" in rows[5].text
+    assert not rows[6].meta
+    for line in (rows[6].text, report.result_lines()[7]):
+        assert "0/0" not in line
+        assert all(part in line for part in ("购入 1 件", "友情 1", "刷新 0 次", "钻石 0"))
+    assert "未记录结算 1 项" in report.result_lines()[0]
+    assert "等待画面[" in report.summary_line()
+
+
+def test_player_result_registration_rejects_missing_declarations(monkeypatch):
+    from dataclasses import replace
+
+    from auto_game_unified.games.epic7 import modes
+
+    spec = modes.MODE_SPECS["arena"]
+    for changed, field in (
+        (replace(spec, player_result_unit=""), "player_result_unit"),
+        (replace(spec, player_result_evidence=" "), "player_result_evidence"),
+    ):
+        monkeypatch.setitem(modes.MODE_SPECS, "arena", changed)
+        with pytest.raises(RuntimeError, match=field):
+            modes._assert_player_results_declared()
+
+
+def test_all_registered_routes_use_declared_player_result_unit():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    report = DailyReport([
+        DailyOutcome(mode, spec.label, "completed", cycles=2, target_cycles=3)
+        for mode, spec in MODE_SPECS.items()
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    for row, spec in zip(rows, MODE_SPECS.values(), strict=True):
+        unit = spec.player_result_unit
+        expected = ("2/3 场" if spec.name == "world_boss" else f"2 {unit}") if unit else ""
+        assert row.meta == expected
+
+
+def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    story_reason = "本期活动剧情已看完：连续2 次点完后画面没有往前走（变化像素=0，阈值=2000）"
+    survivor_detail = "RuntimeError: 等待页面超时：survivor.weapon_card（30s）"
+    outcomes = [
+        DailyOutcome("activity_story", "活动剧情", "resource", cycles=1, resource_reason=story_reason),
+        DailyOutcome("survivor", "活动", "failed", detail=survivor_detail),
+    ]
+    report = DailyReport(outcomes)
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert [(row.status, row.reason) for row in rows] == [
+        ("未完成", "连续 2 次操作后，剧情画面没有继续推进"),
+        ("失败", "等待选卡画面超时（30s）"),
+    ]
+    assert "连续 2 次操作后，剧情画面没有继续推进" in report.result_lines()[1]
+    assert "等待选卡画面超时（30s）" in report.result_lines()[2]
+    assert "变化像素=0，阈值=2000" in report.summary_line()
+    assert "survivor.weapon_card" in report.summary_line()
+
+
+def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    scan = (
+        "宝箱扫描=#1 形状0.39/亮度比0.94，#2 形状0.30/亮度比0.92"
+        "（可领门槛：形状≥0.80 且 亮度比≥1.80）⇒ 这一屏未识别到可领宝箱"
+    )
+    entry = "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+    report = DailyReport([
+        DailyOutcome("world_boss", "世界首领战", "resource", cycles=2, target_cycles=2,
+                     note="完成首领战 2 场", resource_reason=f"{entry}；{scan}"),
+        DailyOutcome("world_boss", "世界首领战", "resource", cycles=0, natural_end=True,
+                     note="主页按钮为「管理辅助队伍」，本轮未记录首领战结算",
+                     resource_reason=f"{entry}；{scan}；确认已领取每周宝箱"),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert rows[0].meta == "2 场" and not rows[0].text
+    assert rows[1].text.count("管理辅助队伍") == 1
+    assert "确认已领取每周宝箱" in rows[1].text  # 独立已确认事实不能被扫描字段吞掉。
+    for line in report.result_lines():
+        assert "亮度比" not in line and "今日次数已用完或未开放" not in line
+    assert "亮度比" in report.outcomes[0].resource_reason
+
+
+def test_player_results_hide_moonlight_internal_zero_and_preserve_stop_fact():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    reason = "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束"
+    report = DailyReport([
+        DailyOutcome("moonlight_theater", "月光剧场", "resource", cycles=0, target_cycles=1,
+                     natural_end=True, note="本轮未记入观览处理进度", resource_reason=reason),
+    ])
+    rows, _, _ = parse_result_details(report.result_lines())
+    assert rows[0].meta == ""
+    assert rows[0].text == "本轮未记录观览进度；向右切换后中间海报未见变化"
+    assert "巡检结束" not in report.result_lines()[1]
+    assert report.outcomes[0].resource_reason == reason
+
+
+def test_failed_route_keeps_only_opted_in_confirmed_progress():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.daily_tasks import capture_interrupted_player_cycles
+
+    def run_mode(**kwargs):
+        error = RuntimeError("等待页面超时：survivor.weapon_card（30s）")
+        capture_interrupted_player_cycles(
+            error, kwargs["spec"].name, SimpleNamespace(confirmed_interruption_cycles=lambda: 1)
+        )
+        raise error
+
+    report = run_daily_tasks(
+        selected=["survivor"], cycles_override={"survivor": 2}, dry_run=False, run_mode=run_mode,
+    )
+    assert report.outcomes[0].status == "failed"
+    assert report.outcomes[0].cycles == 1
+    row = report.result_lines()[1]
+    assert "失败" in row and "1/2 局" in row and "等待选卡画面超时" in row
+    assert "survivor.weapon_card" not in row
+    assert "survivor.weapon_card" in report.summary_line()
+
+
+# Frozen #157 rollout baseline at 78619626: these routes still lack an explicitly
+# paired route-specific result fixture in this gate. Not a claim about gameplay
+# verification. Do not add a new route to this exemption.
+_LEGACY_RESULT_CASE_GAPS = frozenset({
+    "achievement",
+    "activity_story",
+    "blacksmith",
+    "community",
+    "craft_equipment",
+    "expedition",
+    "hero_synthesis",
+    "knights_donation",
+    "labyrinth_stone",
+    "moonlight_theater",
+    "penguin_purchase",
+    "pet_adoption",
+    "repeat",
+    "sanctuary",
+    "shop_refresh",
+    "side_story",
+    "story",
+    "story_star",
+    "survivor",
+    "tower",
+    "world_boss",
+})
+_LEGACY_RESULT_CASE_GAPS_SHA256 = "d4516c2d50c25edce2c6957f614c395dc491a91c687cb66d73be8ebe63f6bb5b"
+
+
+def _player_result_cases():
+    # Same historical facts replayed through the formatter, not a live game run.
+    return {
+        "arena": (
+            (DailyOutcome("arena", "竞技场", "completed", cycles=10, target_cycles=10,
+                          outcome_summary="玩家对战 · 胜 8 / 负 2"), "8 胜 2 负"),
+            (DailyOutcome("arena", "竞技场", "failed",
+                          detail="快速战斗等待页消失后落回已知页面；已安全停止"),
+             "快速战斗等待页消失后落回已知页面"),
+        ),
+    }
+
+
+def _assert_required_player_result_cases(registry, cases):
+    for mode in registry.keys() - _LEGACY_RESULT_CASE_GAPS:
+        examples = cases.get(mode, ())
+        assert any(o.status == "completed" for o, _ in examples), (
+            f"{mode}: 缺少本路线完成结果用例"
+        )
+        assert any(o.status in {"failed", "awaiting_confirmation"} for o, _ in examples), (
+            f"{mode}: 缺少本路线失败或待确认结果用例"
+        )
+        for outcome, expected in examples:
+            assert outcome.mode == mode
+            assert expected.strip() not in {
+                "", "完成", "失败", "待确认", "操作后没看到预期页面", "原因未记录",
+                "未记录停在哪一步", "还没有确认结果", "详细情况见诊断日志",
+            }, f"{mode}: 专属结果用例必须断言本路线的实际事实"
+            if outcome.status in {"failed", "awaiting_confirmation"}:
+                generic = outcome.detail
+                if generic.startswith("RuntimeError: "):
+                    generic = generic.removeprefix("RuntimeError: ")
+                assert generic.strip() and not (
+                    generic.startswith("等待动作[") and generic.endswith("]目标画面超时")
+                ), f"{mode}: 不可用通用超时代替本路线停止证据"
+
+
+def test_player_result_cases_cover_new_routes_and_actual_outputs():
+    from hashlib import sha256
+
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    legacy_bytes = ",".join(sorted(_LEGACY_RESULT_CASE_GAPS)).encode("ascii")
+    assert sha256(legacy_bytes).hexdigest() == _LEGACY_RESULT_CASE_GAPS_SHA256, (
+        "不得扩大旧路线结果证据缺口基线"
+    )
+    cases = _player_result_cases()
+    assert cases.keys() <= MODE_SPECS.keys()
+    _assert_required_player_result_cases(MODE_SPECS, cases)
+    for mode, examples in cases.items():
+        for outcome, expected in examples:
+            # 先保证用例接到已登记路线，再验证真实桌面/控制台及 QQ 出口。
+            assert outcome.label == MODE_SPECS[mode].label
+            report = DailyReport([outcome])
+            lines = report.result_lines()
+            rows, _, _ = parse_result_details(lines)
+            assert len(rows) == 1 and rows[0].label == outcome.label
+            assert rows[0].status == outcome.display_word()
+            assert expected in lines[1]
+            details = rows[0].reason if outcome.status in {"failed", "awaiting_confirmation"} else rows[0].text
+            assert expected in details
+            assert expected in report.result_lines()[1]
+
+
+def test_new_route_player_result_gate_rejects_missing_and_generic_cases():
+    mode, label = "new_gate_probe_route", "新路线门禁样例"
+    registry = {mode: object()}
+    success = (DailyOutcome(mode, label, "completed", note="确认收到训练奖励"), "收到训练奖励")
+    generic = (DailyOutcome(mode, label, "failed",
+                            detail="RuntimeError: 等待动作[enter_shop]目标画面超时"),
+               "等待训练结算")
+    specific = (DailyOutcome(mode, label, "awaiting_confirmation",
+                             detail="训练奖励结算页已关闭，奖励到账未确认"),
+                "奖励到账未确认")
+    with pytest.raises(AssertionError, match="完成结果"):
+        _assert_required_player_result_cases(registry, {mode: (specific,)})
+    with pytest.raises(AssertionError, match="失败或待确认"):
+        _assert_required_player_result_cases(registry, {mode: (success,)})
+    with pytest.raises(AssertionError, match="通用超时"):
+        _assert_required_player_result_cases(registry, {mode: (success, generic)})
+    _assert_required_player_result_cases(registry, {mode: (success, specific)})
+
+
+@pytest.mark.parametrize(
+    ("mode", "label", "status", "raw", "player"),
+    [
+        ("tower", "月塔", "resource", "月塔这一层打不过（战斗 FAILED 结算页）", "本层挑战未通过"),
+        ("hero_synthesis", "英雄合成", "failed", "合成结果覆盖层未完整识别，禁止点击底层返回", "未确认合成结果，已停止"),
+        ("knights_donation", "骑士团捐赠", "failed", "骑士团请求支援亮度未知，不能判可点或已请求", "未看清请求支援的状态，已停止"),
+        ("pet_adoption", "宠物领养", "failed", "宠物用品区判据未知，停止并留证", "未看清宠物用品状态，已停止"),
+        ("moonlight_theater", "月光剧场", "failed", "月光剧场战斗出现意外结果：unknown", "未确认月光剧场战斗结果"),
+        ("achievement", "成就领取", "failed", "奖励弹窗认到了但关闭键定位失败", "找不到关闭奖励弹窗的按钮"),
+        ("craft_equipment", "装备制作", "failed", "装备制作画面未通过页面识别", "未识别到装备制作页面"),
+        ("penguin_purchase", "企鹅购买", "failed", "购买企鹅画面未通过页面识别", "未识别到企鹅购买页面"),
+    ],
+)
+def test_player_stop_translation_preserves_raw_reason(mode, label, status, raw, player):
+    outcome = DailyOutcome(
+        mode, label, status, detail=raw,
+        resource_reason=raw if status == "resource" else None,
+    )
+    report = DailyReport([outcome])
+    line = report.result_lines()[1]
+    assert player in line and raw not in line
+    assert raw in report.summary_line()
+    assert outcome.status == status
+
+
+def test_side_story_natural_exhaustion_does_not_show_internal_default_target():
+    reason = "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成"
+    for target, show_rounds in ((99, False), (2, True)):
+        outcome = DailyOutcome(
+            "side_story", "支线故事", "resource",
+            cycles=0, target_cycles=target, natural_end=True, resource_reason=reason,
+        )
+        report = DailyReport([outcome])
+        assert outcome.status == "resource"
+        assert "本期支线可入场次数已用尽" in report.result_lines()[1]
+        assert ("0 关" in report.result_lines()[1]) == show_rounds
+        assert f"0/{target}" not in report.result_lines()[1]
+
+
+def test_player_result_does_not_duplicate_completed_craft_rounds_or_hide_unfinished_target():
+    for planned, show_progress in ((2, False), (3, True)):
+        outcome = DailyOutcome(
+            "craft_equipment", "装备制作", "resource" if show_progress else "completed",
+            cycles=2, target_cycles=planned, note="已制作 20 件双足飞龙·武器，共 2 轮，整理方式=出售",
+        )
+        report = DailyReport([outcome])
+        line = report.result_lines()[1]
+        assert (f"2/{planned} 轮" in line) == show_progress
+        assert "20 件双足飞龙·武器，共 2 轮" in line
+        assert "选择的整理方式：出售" in line
+
+
+def test_moonlight_resource_stop_does_not_turn_internal_cycles_into_viewing_progress():
+    report = DailyReport([DailyOutcome(
+        "moonlight_theater", "月光剧场", "resource",
+        cycles=0, target_cycles=2, resource_reason="装备背包已满",
+    )])
+    assert report.result_lines()[1] == "月光剧场 · 未完成 · 装备背包已满"
+
+
+def test_world_boss_only_one_settlement_does_not_count_as_fulfilling_two():
+    from auto_game_unified.desktop.run_progress import parse_result_details
+
+    outcome = DailyOutcome(
+        "world_boss", "世界首领战", "resource", cycles=1, target_cycles=2,
+        natural_end=True, note="完成首领战 1 场",
+        resource_reason="主页按钮读到 0/2（今天次数已用完）",
+    )
+    report = DailyReport([outcome])
+    (row,), headline, _ = parse_result_details(report.result_lines())
+    assert row.status == "未完成" and row.meta == "1/2 场"
+    assert "今天次数已用完" in row.reason
+    assert "未完成 1 项" in headline and report.any_incomplete
+    assert outcome.status == "resource" and outcome.natural_end
+
+
+def test_player_stamina_usage_uses_recorded_leaves_without_setting_message():
+    from auto_game_unified.games.epic7.stamina import StaminaBudget
+
+    budget = StaminaBudget(limit=2)
+    assert budget.player_usage() == "生命之叶消耗 0 片"
+    budget.consume()
+    budget.consume()
+    assert budget.exhausted and budget.player_usage() == "生命之叶消耗 2 片"
+    for reason in (budget.player_usage(), "生命之叶已补充2次，按设置停止运行"):
+        report = DailyReport([DailyOutcome(
+            "story", "主线", "resource", cycles=1, target_cycles=2, resource_reason=reason,
+        )])
+        assert "生命之叶消耗 2 片" in report.result_lines()[1]
+        assert "按设置停止" not in report.result_lines()[1]

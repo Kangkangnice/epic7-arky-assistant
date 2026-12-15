@@ -364,6 +364,12 @@ class SurvivorRunner:
         self.runtime.click(point, "survivor-restart")
         self.machine.restart()
 
+    def confirmed_interruption_cycles(self) -> int | None:
+        """只上报已确认结算并记账的局数，不计正在进行的一局。"""
+        if self.runtime.dry_run:
+            return None
+        return self.machine.completed_cycles or None
+
     def run(self, max_cycles: int | None = None) -> int:
         target = "无限" if max_cycles is None else max_cycles
         self.runtime.log(f"模式=幸存者 启动 目标轮数={target}")

@@ -312,46 +312,44 @@ class OutcomeSummaryTests(unittest.TestCase):
 class OutcomeNotificationTests(unittest.TestCase):
     """战绩要真的送到用户眼前：通知 + 控制台。"""
 
-    def test_the_notification_lists_the_record_between_cycles_and_elapsed(self):
+    def test_notification_preserves_arena_record_in_shared_player_format(self):
+        outcome = main_module.DailyOutcome(
+            "arena", "竞技场", "completed", cycles=3, target_cycles=3,
+            outcome_summary="胜 2 / 负 1", elapsed_seconds=120,
+        )
+        report = main_module.DailyReport(outcomes=[outcome], elapsed_seconds=125)
         with mock.patch.object(main_module, "send_qqbot_c2c") as send:
-            main_module._notify_live(
-                live=True,
-                mode="arena",
-                status="completed",
-                elapsed_seconds=125,
-                completed_cycles=3,
-                target_cycles=3,
-                outcome_summary="胜 2 / 负 1",
-            )
+            main_module._notify_live(live=True, report=report)
+
+        title, content = send.call_args.args
+        self.assertEqual("第七史诗：竞技场运行结果", title)
+        from contextlib import redirect_stdout
+        from auto_game_unified.desktop.run_progress import extract_run_result
+
+        console = io.StringIO()
+        with redirect_stdout(console):
+            main_module._print_run_report(report)
+        _, desktop_lines = extract_run_result(console.getvalue().splitlines())
+        self.assertEqual(list(desktop_lines), content.splitlines())
+        self.assertIn("竞技场 · 完成", content)
+        self.assertIn("2分00秒", content)
+        self.assertIn("2 胜 1 负", content)
+        self.assertIn("总用时 2分05秒", content)
+
+    def test_single_route_notification_does_not_send_raw_diagnostics(self):
+        outcome = main_module.DailyOutcome(
+            "story", "主线", "failed",
+            detail="RuntimeError: 等待动作[enter_shop]目标画面超时",
+        )
+        report = main_module.DailyReport(outcomes=[outcome], elapsed_seconds=65)
+        with mock.patch.object(main_module, "send_qqbot_c2c") as send:
+            main_module._notify_live(live=True, report=report)
 
         _title, content = send.call_args.args
-        self.assertEqual(
-            [
-                "模式：竞技场",
-                "完成轮数：3/3",
-                "战绩：胜 2 / 负 1",
-                "耗时：125 秒",
-            ],
-            content.split("\n"),
-        )
-
-    def test_routes_without_a_record_keep_their_old_notification(self):
-        with mock.patch.object(main_module, "send_qqbot_c2c") as send:
-            main_module._notify_live(
-                live=True,
-                mode="story",
-                status="completed",
-                elapsed_seconds=65,
-                completed_cycles=2,
-                target_cycles=2,
-            )
-
-        _title, content = send.call_args.args
-        self.assertNotIn("战绩", content)
-        self.assertEqual(
-            ["模式：主线", "完成轮数：2/2", "耗时：65 秒"],
-            content.split("\n"),
-        )
+        self.assertIn("主线 · 失败 · 操作后没看到预期页面", content)
+        self.assertNotIn("enter_shop", content)
+        self.assertNotIn("诊断目录", content)
+        self.assertIn("enter_shop", report.summary_line())
 
     def test_run_result_defaults_to_no_record(self):
         """别的路线拿不到 outcome_summary，默认必须是 None（通知里不显示）。"""

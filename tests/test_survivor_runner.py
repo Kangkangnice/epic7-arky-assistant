@@ -670,3 +670,44 @@ def test_real_late_level_up_frame_is_driven_back_into_the_battle():
     # 弹窗那两帧一次都没滑：认不出弹窗就会在选卡画面上乱滑，正是当年那个 bug。
     assert len(harness.swipes) == 2
     _assert_no_forbidden_click(harness.actions)
+
+
+@pytest.mark.parametrize("when", ["failure", "stop_after_restart", "stop_before_restart"])
+def test_interrupted_player_progress_counts_only_booked_rounds_on_real_frames(when):
+    from auto_game_unified.core.runtime import ManualStop
+    from auto_game_unified.games.epic7.daily_tasks import (
+        capture_interrupted_player_cycles,
+        interrupted_player_cycles,
+    )
+
+    first, battle, result = map(_fixture, ("first_card_select", "battle_live_probe", "result"))
+    completed_one = [first, first, battle, result, result, result, result]
+
+    def frames():
+        yield from completed_one
+        if when != "failure":
+            raise ManualStop("用户手动停止")
+        yield from itertools.repeat(battle)
+
+    harness = _Harness(frames(), observer=build_survivor_observer(TEMPLATES))
+    if when == "stop_before_restart":
+        click = harness.runtime.click
+
+        def stop_on_restart(point, action):
+            if action == "survivor-restart":
+                raise ManualStop("用户手动停止")
+            click(point, action)
+
+        harness.runtime.click = stop_on_restart
+
+    with pytest.raises(RuntimeError if when == "failure" else ManualStop) as caught:
+        harness.run(max_cycles=2)
+    if when == "failure":
+        assert "survivor.weapon_card" in str(caught.value)
+    expected = None if when == "stop_before_restart" else 1
+    capture_interrupted_player_cycles(caught.value, "survivor", harness.runner)
+    assert interrupted_player_cycles(caught.value, "survivor") == expected
+    assert interrupted_player_cycles(caught.value, "arena") is None
+    assert harness.action_names() == (
+        ["survivor-first-card"] if expected is None else ["survivor-first-card", "survivor-restart"]
+    )

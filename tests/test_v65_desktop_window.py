@@ -1320,3 +1320,31 @@ def test_blacksmith_hours_clear_and_reopen(desktop_window):
         hours_dialog._accept()
         assert controller.options["blacksmith"]["hours"] == expected
         hours_dialog.deleteLater()
+
+def test_saved_world_boss_result_keeps_partial_completion_in_verdict(desktop_window):
+    window = desktop_window
+    window._show_run_result(
+        "", "",
+        "任务 1 项 · 未完成 1 项 · 总用时 30秒\n"
+        "世界首领战 · 未完成 · 1/2 场 · 30秒 · 今天次数已用完",
+        0,
+    )
+    assert "未完成" in window.run_title.text()
+    assert "1/2 场" in window.run_routes.item(0).toolTip()
+
+def test_result_card_does_not_hide_purchase_when_route_is_incomplete(desktop_window):
+    from auto_game_unified.desktop_qt.typography import CaptionLabel
+
+    window = desktop_window
+    window._show_run_result(
+        "", "",
+        "任务 1 项 · 未完成 1 项 · 总用时 10秒\n"
+        "刷书签 · 未完成 · 购入 1 件（神秘 1）｜刷新 2 次｜钻石 6"
+        "｜神秘命中率 50.00%｜金币 280,000 · 10秒 · 金币不足",
+        2,
+    )
+    entry = window.run_routes.item(0)
+    row = window.run_routes.itemWidget(entry)
+    detail = row.findChild(CaptionLabel, "routeResultDetail")
+    for part in ("购入 1 件", "神秘命中率 50.00%", "金币 280,000", "金币不足"):
+        assert part in detail.text()

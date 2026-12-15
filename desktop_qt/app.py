@@ -298,11 +298,6 @@ class _ResultRow:
     mode: str = ""
 
     @property
-    def detail_text(self) -> str:
-        """第二行只放**一句**：原因 > 提醒 > 说明。三句一起摆会折行并被裁。"""
-        return self.reason or self.note or self.text
-
-    @property
     def full_text(self) -> str:
         return "；".join(part for part in (self.text, self.note, self.reason) if part)
 
@@ -1614,6 +1609,7 @@ class QtDesktopWindow(FluentWindow):
             for row in rows:
                 self._append_run_result(row)
             self._shown_rows = rows
+            QTimer.singleShot(0, self._fit_run_rows)
         self._refresh_actions()
 
     def _compose_rows(self) -> tuple[_ResultRow, ...]:
@@ -1709,8 +1705,9 @@ class QtDesktopWindow(FluentWindow):
         meta.setMinimumWidth(132)
         meta.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         grid.addWidget(meta, 0, column)
-        if row.detail_text:
-            sub = CaptionLabel(row.detail_text, widget)
+        if row.full_text:
+            sub = CaptionLabel(row.full_text, widget)
+            sub.setObjectName("routeResultDetail")
             sub.setWordWrap(True)
             # 与名称左边缘对齐：有路线图标时是 88px，还原存档的行没有图标，是 59px。
             sub.setContentsMargins(80 if row.mode else 51, 0, 0, 0)
@@ -1720,10 +1717,22 @@ class QtDesktopWindow(FluentWindow):
             grid.addWidget(sub, 1, 0, 1, column + 1)
         entry = QListWidgetItem(f"{row.index:02}   {row.label}   ·   {row.status}")
         entry.setToolTip(" ".join(filter(None, (row.meta, row.full_text))))
-        # 带副标题的行给 48px（主行 + 一句副标题）；副标题只有一句，正常宽度下不折行。
-        entry.setSizeHint(QSize(0, 48 if row.detail_text else 31))
+        entry.setSizeHint(QSize(0, 48 if row.full_text else 31))
         self.run_routes.addItem(entry)
         self.run_routes.setItemWidget(entry, widget)
+
+    def _fit_run_rows(self) -> None:
+        """结果卡按可用宽度展开内容，不因换行漏掉产出或停止原因。"""
+        viewport = self.run_routes.viewport()
+        width = max(120, viewport.width() - 30)  # 留出行边距和滚动条。
+        for index in range(self.run_routes.count()):
+            item = self.run_routes.item(index)
+            row = self.run_routes.itemWidget(item)
+            detail = row.findChild(CaptionLabel, "routeResultDetail") if row else None
+            if detail is not None:
+                height = max(48, 32 + detail.heightForWidth(width))
+                if item.sizeHint().height() != height:
+                    item.setSizeHint(QSize(0, height))
 
     # ── 使用须知 / 版本检查 ─────────────────────────────────────────────────
 
@@ -2472,6 +2481,11 @@ class QtDesktopWindow(FluentWindow):
 
     def _verdict_style(self, exit_code: int | None) -> tuple[str, str]:
         outcome = self.floating.outcome
+        if (
+            (outcome == "success" or (outcome not in _VERDICT_COLORS and exit_code == 0))
+            and any(row.status == "未完成" for row in self._detail_rows)
+        ):
+            outcome = "resource_exhausted"
         if outcome in _VERDICT_COLORS:
             return OUTCOME_LABELS[outcome], _VERDICT_COLORS[outcome]
         if exit_code != 130 and any(row.status == "待确认" for row in self._detail_rows):
@@ -2644,6 +2658,8 @@ class QtDesktopWindow(FluentWindow):
         super().resizeEvent(event)
         if not getattr(self, "_route_grids", None):
             return
+        if hasattr(self, "run_routes"):
+            QTimer.singleShot(0, self._fit_run_rows)
         compact = self.width() <= 1000
         columns = 2 if compact else 3
         if columns != self._route_columns:

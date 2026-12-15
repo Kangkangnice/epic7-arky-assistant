@@ -375,7 +375,7 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
         monkeypatch, tmp_path, "sanctuary", stages, backend=backend
     )
     assert result.completed_cycles == 1
-    assert result.note and "精灵之森未识别到可领产出；照料未见可用态" in result.note
+    assert result.note and result.note == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "进入圣域", "open-forest", "claim-row", "dismiss-claim",
@@ -424,6 +424,13 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
     )
     assert result.completed_cycles == 1
     assert result.note and "3/3 行在冷却或本周已购入" in result.note
+    from auto_game_unified.games.epic7.daily_tasks import DailyOutcome, DailyReport
+
+    spec = get_mode("pet_adoption")
+    report = DailyReport([DailyOutcome(spec.name, spec.label, "completed", note=result.note)])
+    line = report.result_lines()[1]
+    assert "3 项显示冷却或本周已购；未开启用品购买" in line
+    assert "领养成功" not in line and "3/3 行" not in line
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入宠物小屋", "open-adopt",

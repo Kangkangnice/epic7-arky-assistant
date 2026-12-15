@@ -330,8 +330,10 @@ class OutcomeNotificationTests(unittest.TestCase):
         with redirect_stdout(console):
             main_module._print_run_report(report)
         _, desktop_lines = extract_run_result(console.getvalue().splitlines())
-        self.assertEqual(list(desktop_lines), content.splitlines())
-        self.assertIn("竞技场 · 完成", content)
+        header, route = content.split("\n\n")
+        self.assertEqual(desktop_lines[0], header)
+        self.assertEqual(desktop_lines[1], route.removeprefix("• ").replace("\n", " · ", 1))
+        self.assertIn("• 竞技场\n完成", content)
         self.assertIn("2分00秒", content)
         self.assertIn("2 胜 1 负", content)
         self.assertIn("总用时 2分05秒", content)
@@ -346,7 +348,7 @@ class OutcomeNotificationTests(unittest.TestCase):
             main_module._notify_live(live=True, report=report)
 
         _title, content = send.call_args.args
-        self.assertIn("主线 · 失败 · 操作后没看到预期页面", content)
+        self.assertIn("• 主线\n失败 · 操作后没看到预期页面", content)
         self.assertNotIn("enter_shop", content)
         self.assertNotIn("诊断目录", content)
         self.assertIn("enter_shop", report.summary_line())

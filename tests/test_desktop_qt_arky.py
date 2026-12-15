@@ -103,3 +103,38 @@ def test_the_window_title_and_the_packaged_product_share_one_name():
     from auto_game_unified.desktop_qt import brand
 
     assert brand.APP_NAME == PRODUCT_NAME == "亚卡助手"
+
+
+def test_normal_end_renders_without_a_warning_and_failure_still_stands_out(qt_app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    from auto_game_unified.desktop.controller import DesktopController
+    from auto_game_unified.desktop.worker import WorkerController
+    from auto_game_unified.desktop_qt.app import QtDesktopWindow
+
+    monkeypatch.setattr(QtDesktopWindow, "_ensure_consent", lambda self: None)
+    monkeypatch.setattr(QtDesktopWindow, "_start_update_check", lambda self: None)
+    worker = WorkerController(repo_parent=tmp_path, data_root=tmp_path)
+    window = QtDesktopWindow(
+        controller=DesktopController(worker=worker),
+        worker=worker,
+        data_root=tmp_path,
+        template_root=tmp_path,
+    )
+    try:
+        arena = "竞技场 · 正常结束 · 5/10 轮 · 4 胜 1 负 · 28分45秒 · 旗帜用完，未能补充"
+        window._show_run_result("", "", arena, 2)
+        assert window.run_title.text() == "正常结束"
+        assert window._shown_rows[0].tone == "success"
+        assert "正常结束" in window.result_metrics.text()
+        assert "4 胜 1 负" in window._shown_rows[0].text
+
+        window._show_run_result("", "", arena + "\n月塔 · 失败 · 2分02秒 · 未能进入楼层列表", 1)
+        assert window.run_title.text() == "任务失败"
+        assert [row.tone for row in window._shown_rows] == ["success", "danger"]
+        assert window.run_reason.text() == "月塔：未能进入楼层列表"
+    finally:
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        qt_app.processEvents()

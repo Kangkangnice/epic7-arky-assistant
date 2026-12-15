@@ -283,6 +283,9 @@ def _module(result, path, symbols):
             _routes(result, "arena")
         if symbols & {"_locate", "_click_offset", "build_navigation_templates", "NavigationTemplates", "_REGIONS"}:
             result.add("vision_backend_parity resume_contracts shared_pc_daily_combo")
+    elif path == "games/epic7/lobby_text_evidence.py":
+        result.add("navigation navigation_plans vision_backend_parity resume_contracts shared_pc_daily_combo")
+        _routes(result, LOBBY + " arena story side_story expedition tower labyrinth_stone moonlight_theater")
     elif path == "core/vision_session.py":
         result.add("vision_session vision_tracking vision_calibration vision_class_transfer recognition_trace")
         if "read_profile_group" in symbols:

@@ -98,6 +98,13 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "navigation", "story", "expedition", "arena", "resume", "main_story",
         "ticket_exhaustion",
     ),
+    # 大厅右侧文字入口的独立候选；由导航 observe / _transition 调用。
+    "games/epic7/lobby_text_evidence.py": (
+        "navigation", "story", "expedition", "arena", "resume", "main_story",
+        "ticket_exhaustion", "side_story", "moonlight_theater", "tower",
+        "labyrinth_stone", "shop_refresh", "sanctuary", "penguin_purchase",
+        "community",
+    ),
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
         "story", "arena", "expedition", "repeat", "tower", "world_boss",

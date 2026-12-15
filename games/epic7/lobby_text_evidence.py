@@ -1,0 +1,104 @@
+"""大厅右侧文字入口的背景无关候选：模板低通给位置，限区 OCR 给文字身份。
+
+只在大厅语境调用：导航页身份在 ``lobby_story_tight_white`` 主证据成立且
+现有辅锚点全缺席时，或转场调用方已确认来源页是 ``lobby``。
+不动通用匹配器与既有模板；低通候选仍使用 ``confirm_text_template`` 的
+「候选位置与限区文字一致」规则，OCR 不产生点击坐标。
+
+阈值标定（1982×1132 夹具与 7310 现场帧）：
+- 竞技场：从现有 ``lobby_arena`` 裁白色字迹外接框 + 4px 边距，0.86；
+- 战斗：``lobby_battle`` 原模板，0.82；
+- 支线故事：``lobby_side_story_text_white`` 原模板，0.90。
+中心修正对齐旧模板的点击落点，仅在候选位置换算后使用。
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+import numpy as np
+
+from auto_game_unified.core.matcher import Match
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
+
+
+class _LobbyTextTemplates(Protocol):
+    lobby_arena: np.ndarray
+    lobby_battle: np.ndarray
+    lobby_side_story_text_white: np.ndarray
+
+
+LOBBY_TEXT_ANCHORS: frozenset[str] = frozenset(
+    {"lobby_arena", "lobby_battle", "lobby_side_story"}
+)
+
+# 与模板同为 1982×1132 参考画布；调用方传入，便于随现有导航口径复用。
+_ARENA_REGION = (1600, 520, 330, 220)
+_BATTLE_REGION = (1650, 430, 332, 220)
+_SIDE_STORY_REGION = (1600, 350, 400, 220)
+
+_ARENA_GLYPH_PAD = 4
+_ARENA_THRESHOLD = 0.86
+_BATTLE_THRESHOLD = 0.82
+_SIDE_STORY_THRESHOLD = 0.90
+
+# 相对旧模板匹配中心的修正（旧帧标定）：换算后继续沿用导航层既有点击偏移。
+_CENTER_ADJUST: dict[str, tuple[int, int]] = {
+    "lobby_arena": (-7, 13),
+    "lobby_battle": (0, 0),
+    "lobby_side_story": (-3, -17),
+}
+
+
+def _glyph_crop(template: np.ndarray, pad: int) -> np.ndarray | None:
+    """裁掉模板里的半透明底板，只保留白色文字外接框及固定边距。"""
+    if template.ndim != 3 or template.shape[2] != 3 or not template.size:
+        return None
+    white = template.min(axis=2) >= 200
+    if not white.any():
+        return None
+    rows, cols = np.nonzero(white)
+    top = max(0, int(rows.min()) - pad)
+    bottom = min(template.shape[0], int(rows.max()) + 1 + pad)
+    left = max(0, int(cols.min()) - pad)
+    right = min(template.shape[1], int(cols.max()) + 1 + pad)
+    return template[top:bottom, left:right]
+
+
+def locate_lobby_text_anchor(
+    screen: np.ndarray,
+    anchor: str,
+    templates: _LobbyTextTemplates,
+    *,
+    reference_size: tuple[int, int],
+) -> Match | None:
+    """尝试大厅文字入口的抗背景候选；不满足条件返回 None。"""
+    if anchor == "lobby_arena":
+        template = _glyph_crop(templates.lobby_arena, _ARENA_GLYPH_PAD)
+        if template is None:
+            return None
+        region, literal, threshold = _ARENA_REGION, "竞技场", _ARENA_THRESHOLD
+    elif anchor == "lobby_battle":
+        template = templates.lobby_battle
+        region, literal, threshold = _BATTLE_REGION, "战斗", _BATTLE_THRESHOLD
+    elif anchor == "lobby_side_story":
+        template = templates.lobby_side_story_text_white
+        region, literal, threshold = (
+            _SIDE_STORY_REGION,
+            "支线故事",
+            _SIDE_STORY_THRESHOLD,
+        )
+    else:
+        return None
+
+    match = confirm_text_template(
+        screen, template, region, literal, reference_size, threshold=threshold
+    )
+    if match is None:
+        return None
+    dx, dy = _CENTER_ADJUST[anchor]
+    return Match(
+        center=(match.center[0] + dx, match.center[1] + dy),
+        score=match.score,
+        scale=match.scale,
+    )

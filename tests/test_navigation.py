@@ -3691,6 +3691,90 @@ def test_bright_lobby_route_click_and_arrival(backend, mode, target, expected):
         assert navigator.observe(result).name == target
 
 
+@pytest.mark.parametrize(("anchor", "expected_center"), [
+    ("lobby_arena", (1793, 648)),
+    ("lobby_battle", (1818, 538)),
+    ("lobby_side_story", (1805, 441)),
+])
+def test_bright_illustration_lobby_text_evidence_needs_explicit_lobby_context(
+    anchor, expected_center
+):
+    """7310 现场帧：右栏三个入口旧候选全缺席；只有显式大厅语境才走文字候选。"""
+    lobby = fixture("lobby_bright_illustration_live_20261215")
+    navigator = Epic7Navigator(
+        build_navigation_templates(TEMPLATES),
+        Runtime(lambda: lobby, lambda _: None),
+        sleep=lambda _: None,
+        template_root=TEMPLATES,
+    )
+    with matcher.matching_backend("emulator"):
+        assert navigator._locate(lobby, anchor) is None
+        match = navigator._locate(lobby, anchor, lobby_text_fallback=True)
+    assert match is not None
+    assert abs(match.center[0] - expected_center[0]) <= 2, match
+    assert abs(match.center[1] - expected_center[1]) <= 2, match
+
+
+def test_bright_illustration_lobby_is_recognized_and_negatives_stay_out():
+    lobby = fixture("lobby_bright_illustration_live_20261215")
+    navigator = Epic7Navigator(
+        build_navigation_templates(TEMPLATES),
+        Runtime(lambda: lobby, lambda _: None),
+        sleep=lambda _: None,
+        template_root=TEMPLATES,
+    )
+    with matcher.matching_backend("emulator"):
+        assert navigator.observe(lobby).name == "lobby"
+        for negative in (
+            "lobby_spectator_live_20261122",
+            "quick_menu_over_lobby",
+            "arena_mode",
+            "story_stage",
+            "exit_dialog",
+        ):
+            assert navigator.observe(fixture(negative)).name != "lobby", negative
+
+
+@pytest.mark.parametrize(("anchor", "targets", "arrival", "label", "expected_click"), [
+    ("lobby_arena", ("arena_mode",), "arena_mode", "进入竞技场", (1793, 636)),
+    (
+        "lobby_battle",
+        ("battle_menu", "season_menu", "battle_other_menu"),
+        "battle_menu_third_tab_20261012",
+        "进入战斗菜单",
+        (1818, 538),
+    ),
+    (
+        "lobby_side_story",
+        ("fodder_side_story",),
+        "side_story_hub_current_pc_live_20261203",
+        "进入支线故事",
+        (1805, 441),
+    ),
+])
+def test_bright_illustration_lobby_right_entries_click_and_arrive(
+    anchor, targets, arrival, label, expected_click
+):
+    lobby = fixture("lobby_bright_illustration_live_20261215")
+    target_frame = fixture(arrival)
+    images = iter([target_frame] * 12)
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    navigator = Epic7Navigator(
+        build_navigation_templates(TEMPLATES),
+        Runtime(lambda: next(images, target_frame), clicks.append, emit=logs.append),
+        sleep=lambda _: None,
+        transition_frames=12,
+        template_root=TEMPLATES,
+    )
+    with matcher.matching_backend("emulator"):
+        result = navigator._transition(
+            "lobby", targets, anchor, label, source_screen=lobby
+        )
+        assert clicks == [expected_click]
+        assert navigator.observe(result).name in targets
+
+
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 def test_left_menu_bright_lobby_without_labels(backend):
     screen = fixture("lobby_bright_20261212")

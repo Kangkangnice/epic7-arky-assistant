@@ -58,6 +58,7 @@ class TargetedSelectionTests(unittest.TestCase):
 
     ALL_TESTS = [
         "test_daily_tasks.py",
+        "test_shared_pc_daily_combo.py",
         "test_desktop_worker.py",
         "test_modes.py",
         "test_moonlight_theater.py",
@@ -69,6 +70,7 @@ class TargetedSelectionTests(unittest.TestCase):
             ["games/epic7/daily_tasks.py"], self.ALL_TESTS
         )
         self.assertIn("test_daily_tasks.py", picked)
+        self.assertIn("test_shared_pc_daily_combo.py", picked)
         self.assertIn("test_desktop_worker.py", picked)
         self.assertNotIn("test_moonlight_theater.py", picked)
         self.assertEqual([], warnings)

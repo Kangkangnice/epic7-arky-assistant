@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+import hashlib
+import io
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+
+import pytest
+
+from auto_game_unified.desktop import update_install as u
+
+
+def release_payload(tag: str = "v0.1.3", *, version: str | None = None, digest_of: bytes = b"abc"):
+    asset = f"ArkyAssistant-v{version or tag.removeprefix('v')}-win-x64.zip"
+    return {
+        "draft": False,
+        "prerelease": False,
+        "tag_name": tag,
+        "body": "notes",
+        "assets": [
+            {
+                "name": asset,
+                "browser_download_url": f"https://github.com/{u.REPO}/releases/download/{tag}/{asset}",
+                "digest": "sha256:" + hashlib.sha256(digest_of).hexdigest(),
+                "size": len(digest_of),
+                "state": "uploaded",
+            }
+        ],
+    }
+
+
+def test_release_and_no_downgrade():
+    p = release_payload()
+    rel = u.release_from_payload(p, "0.1.2")
+    assert rel is not None
+    assert rel.tag == "v0.1.3"
+    assert rel.version == "0.1.3"
+    assert u.release_from_payload(p, "0.1.3") is None  # 相同版本不提示
+    assert u.release_from_payload(p, "0.1.4") is None  # 降级不提示
+
+
+def test_real_dated_tag_uses_product_version_for_asset():
+    """真实发行 tag 带发布工程后缀，附件名却只用产品版本（据 v0.1.2-20261201 核实）。"""
+    p = release_payload("v0.1.2-20261201", version="0.1.2", digest_of=b"abc")
+    rel = u.release_from_payload(p, "0.1.1")
+    assert rel is not None
+    assert rel.tag == "v0.1.2-20261201"
+    assert rel.version == "0.1.2"
+    assert rel.url == (
+        "https://github.com/Kangkangnice/epic7-arky-assistant/releases/download/"
+        "v0.1.2-20261201/ArkyAssistant-v0.1.2-win-x64.zip"
+    )
+    # 当前已是 0.1.2（重发同版本）时不提示
+    assert u.release_from_payload(p, "0.1.2") is None
+    assert u.release_from_payload(p, "0.1.3") is None
+
+
+def test_dated_tag_rejects_asset_named_after_full_tag():
+    """若附件误用完整 tag 命名（ArkyAssistant-v0.1.2-20261201-...），必须拒绝。"""
+    p = release_payload("v0.1.2-20261201", version="0.1.2")
+    tag = "v0.1.2-20261201"
+    wrong = f"ArkyAssistant-{tag}-win-x64.zip"
+    p["assets"][0]["name"] = wrong
+    p["assets"][0]["browser_download_url"] = (
+        f"https://github.com/{u.REPO}/releases/download/{tag}/{wrong}"
+    )
+    with pytest.raises(u.UpdateError):
+        u.release_from_payload(p, "0.1.1")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("digest", None),
+        ("size", 0),
+        ("size", True),
+        ("state", "new"),
+        ("browser_download_url", "https://evil.example/zip"),
+    ],
+)
+def test_bad_asset(field, value):
+    p = release_payload()
+    p["assets"][0][field] = value
+    with pytest.raises(u.UpdateError):
+        u.release_from_payload(p, "0.1.2")
+
+
+def test_ambiguous_and_prerelease():
+    p = release_payload()
+    p["assets"] *= 2
+    with pytest.raises(u.UpdateError):
+        u.release_from_payload(p, "0.1.2")
+    p["prerelease"] = True
+    with pytest.raises(u.UpdateError):
+        u.release_from_payload(p, "0.1.2")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://github.com/",
+        "https://github.com.evil.example/",
+        "https://github.com@evil.example/",
+        "https://github.com:81/",
+    ],
+)
+def test_url_rejection(url):
+    assert not u.trusted_url(url)
+
+
+@pytest.mark.parametrize("data,ok", [(b"abc", True), (b"abd", False), (b"ab", False), (b"abcd", False)])
+def test_download(tmp_path, data, ok):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    path = tmp_path / "file.zip"
+    if ok:
+        u.download(release, path, lambda *_: None, opener=lambda _: io.BytesIO(data))
+        assert path.read_bytes() == data
+    else:
+        with pytest.raises(u.UpdateError):
+            u.download(release, path, lambda *_: None, opener=lambda _: io.BytesIO(data))
+        assert not path.exists()
+
+
+def test_preexisting_download_preserved(tmp_path):
+    path = tmp_path / "file.zip"
+    path.write_bytes(b"personal")
+    with pytest.raises(u.UpdateError):
+        u.download(u.release_from_payload(release_payload(), "0.1.2"), path, lambda *_: None)
+    assert path.read_bytes() == b"personal"
+
+
+#: 经由 zipfile 写入时，Windows 会把名字里的 ``\`` 规范成 ``/``，反斜杠穿越用例
+#: 在 zip 层面不可构造，改为直接对 ``_parts`` 断言（该防护本身跨平台生效）。
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../evil",
+        "ArkyAssistant/../../evil",
+        "ArkyAssistant/C:/evil",
+        "ArkyAssistant/x:ads",
+        "ArkyAssistant/CON",
+        "ArkyAssistant/dir./x",
+        "Other/x",
+    ],
+)
+def test_bad_zip_path(tmp_path, name):
+    archive = tmp_path / "test.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(name, b"bad")
+    with pytest.raises(u.UpdateError):
+        u.unpack(archive, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ArkyAssistant\\evil",
+        "ArkyAssistant/dir\\x",
+        "ArkyAssistant/CON",
+        "ArkyAssistant/nul.txt",
+        "ArkyAssistant/com1",
+        "ArkyAssistant/LPT9.log",
+        "ArkyAssistant/a:b",
+        "ArkyAssistant/trailing ",
+    ],
+)
+def test_parts_rejects_backslash_and_reserved(name):
+    with pytest.raises(u.UpdateError):
+        u._parts(name)
+
+
+def test_parts_accepts_normal_name():
+    assert u._parts("ArkyAssistant/_internal/base_library.zip") == (
+        "ArkyAssistant",
+        "_internal",
+        "base_library.zip",
+    )
+
+
+def test_case_conflict_and_symlink(tmp_path):
+    archive = tmp_path / "test.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("ArkyAssistant/dir/a", b"a")
+        z.writestr("ArkyAssistant/DIR/b", b"b")
+    with pytest.raises(u.UpdateError):
+        u.unpack(archive, tmp_path / "out")
+    with zipfile.ZipFile(archive, "w") as z:
+        info = zipfile.ZipInfo("ArkyAssistant/link")
+        info.create_system = 3
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        z.writestr(info, "../../secret")
+    with pytest.raises(u.UpdateError):
+        u.unpack(archive, tmp_path / "out")
+
+
+def test_unpack_rejects_corrupt_zip(tmp_path):
+    archive = tmp_path / "bad.zip"
+    archive.write_bytes(b"not a zip at all")
+    with pytest.raises(u.UpdateError):
+        u.unpack(archive, tmp_path / "out")
+
+
+def fake_install(path: Path, version: str):
+    path.mkdir()
+    (path / u.EXE).write_bytes(version.encode())
+    (path / u.HELPER).write_bytes(b"helper")
+    (path / "_internal").mkdir()
+    (path / "_internal" / "test.dll").write_bytes(b"dll")
+    u.write_manifest(path, version)
+    return path
+
+
+def test_manifest_and_personal_file(tmp_path):
+    root = fake_install(tmp_path / "app", "0.1.2")
+    u.verify_install(root, "0.1.2")
+    with pytest.raises(u.UpdateError):
+        u.verify_install(root, "0.1.3")
+    (root / "my-note.txt").write_text("important", encoding="utf-8")
+    with pytest.raises(u.UpdateError):
+        u.verify_install(root, "0.1.2")
+    assert (root / "my-note.txt").read_text(encoding="utf-8") == "important"
+
+
+def test_success(tmp_path):
+    root = fake_install(tmp_path / "old", "0.1.2")
+    stage = fake_install(tmp_path / "new", "0.1.3")
+    backup = tmp_path / "backup"
+    data = tmp_path / "data"
+    data.write_bytes(b"settings")
+    u.transaction(root, stage, backup, validate=lambda: None, start=lambda r: u.verify_install(r, "0.1.3"))
+    u.verify_install(root, "0.1.3")
+    u.verify_install(backup, "0.1.2")
+    assert data.read_bytes() == b"settings"
+
+
+@pytest.mark.parametrize("fail_on", [1, 2, 3])
+def test_rollback(tmp_path, fail_on):
+    root = fake_install(tmp_path / "old", "0.1.2")
+    stage = fake_install(tmp_path / "new", "0.1.3")
+    backup = tmp_path / "backup"
+    calls = []
+
+    def rename(src, dst):
+        calls.append(1)
+        if len(calls) == fail_on and fail_on < 3:
+            raise OSError("locked")
+        src.rename(dst)
+
+    def start(_):
+        raise RuntimeError("new launch failed")
+
+    with pytest.raises((RuntimeError, OSError)):
+        u.transaction(root, stage, backup, validate=lambda: None, start=start, rename=rename)
+    u.verify_install(root, "0.1.2")
+    u.verify_install(stage, "0.1.3")
+    assert not backup.exists()
+
+
+def test_preflight_failure_never_moves_old(tmp_path):
+    root = fake_install(tmp_path / "old", "0.1.2")
+    stage = fake_install(tmp_path / "new", "0.1.3")
+
+    def invalid():
+        raise u.UpdateError("preflight")
+
+    with pytest.raises(u.UpdateError):
+        u.transaction(root, stage, tmp_path / "backup", validate=invalid, start=lambda _: None)
+    u.verify_install(root, "0.1.2")
+    u.verify_install(stage, "0.1.3")
+
+
+def test_good_zip_roundtrip(tmp_path):
+    root = fake_install(tmp_path / "app", "0.1.3")
+    archive = tmp_path / "app.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for file in root.rglob("*"):
+            if file.is_file():
+                z.write(file, "ArkyAssistant/" + file.relative_to(root).as_posix())
+    extracted = u.unpack(archive, tmp_path / "out")
+    u.verify_install(extracted, "0.1.3")
+
+
+def test_rollback_conflict_preserves_backup_and_unrelated_files(tmp_path):
+    root = fake_install(tmp_path / "old", "0.1.2")
+    stage = fake_install(tmp_path / "new", "0.1.3")
+    backup = tmp_path / "backup"
+
+    def rename(src, dst):
+        if src == stage:
+            root.mkdir()
+            (root / "personal.txt").write_text("important", encoding="utf-8")
+            raise OSError("target recreated")
+        src.rename(dst)
+
+    with pytest.raises(u.UpdateError):
+        u.transaction(root, stage, backup, validate=lambda: None, start=lambda _: None, rename=rename)
+    u.verify_install(backup, "0.1.2")
+    assert (root / "personal.txt").read_text(encoding="utf-8") == "important"
+
+
+def test_rollback_move_fails_preserves_backup(tmp_path):
+    root = fake_install(tmp_path / "old", "0.1.2")
+    stage = fake_install(tmp_path / "new", "0.1.3")
+    backup = tmp_path / "backup"
+
+    def rename(src, dst):
+        if src == root and dst == stage:
+            raise OSError("new process holds files")
+        src.rename(dst)
+
+    def fail(_):
+        raise RuntimeError("startup failure")
+
+    with pytest.raises(OSError):
+        u.transaction(root, stage, backup, validate=lambda: None, start=fail, rename=rename)
+    u.verify_install(backup, "0.1.2")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 命名互斥量专属")
+def test_update_mutex_blocks_second_process(tmp_path):
+    root = tmp_path / "ArkyAssistant"
+    root.mkdir()
+    sentinel = tmp_path / "held.txt"
+    repo_parent = Path(__file__).resolve().parents[2]
+    code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from auto_game_unified.desktop.update_install import UpdateMutex\n"
+        f"m = UpdateMutex(Path(r'{root}'))\n"
+        "ok = m.acquire()\n"
+        f"Path(r'{sentinel}').write_text('1' if ok else '0')\n"
+        "time.sleep(8)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code], cwd=str(repo_parent))
+    try:
+        deadline = time.time() + 20
+        while not sentinel.exists() and time.time() < deadline:
+            time.sleep(0.1)
+        assert sentinel.is_file(), "子进程未能取得互斥量（可能导入失败）"
+        assert sentinel.read_text(encoding="utf-8") == "1"
+        second = u.UpdateMutex(root)
+        assert second.acquire() is False, "第二个进程本应被互斥量挡住"
+        second.release()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
+    # 子进程退出后命名互斥量销毁，应能在短暂延迟后再次取得（句柄回收是异步的）。
+    deadline = time.time() + 5
+    while True:
+        again = u.UpdateMutex(root)
+        got = again.acquire()
+        again.release()
+        if got or time.time() >= deadline:
+            break
+        time.sleep(0.1)
+    assert got is True

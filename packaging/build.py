@@ -84,6 +84,14 @@ def run_pyinstaller() -> Path:
     exe = DIST / APP_NAME / f"{APP_NAME}.exe"
     if not exe.is_file():
         raise SystemExit(f"打包结束但找不到 exe：{exe}")
+    # Build a standalone helper: it must not load DLLs from the directory it replaces.
+    subprocess.run([
+        sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
+        "--name", "ArkyUpdater", "--paths", str(REPO.parent), "--distpath", str(DIST),
+        "--workpath", str(BUILD / "updater"), "--specpath", str(BUILD),
+        str(PACKAGING / "update_entry.py"),
+    ], cwd=REPO, check=True)
+    shutil.move(str(DIST / "ArkyUpdater.exe"), str(exe.parent / "ArkyUpdater.exe"))
     return exe
 
 
@@ -167,6 +175,10 @@ def make_zip(version: str) -> Path:
         raise SystemExit("无法找到构建环境中 PySide6-Fluent-Widgets 随附的许可证")
     shutil.copyfile(fluent.locate_file(fluent_license), app_dir / "LICENSE-Fluent-Widgets.txt")
 
+    from auto_game_unified.desktop.update_install import write_manifest
+
+    # 执行所有目录写入后再登记，清单必须覆盖 ZIP 随附的许可证。
+    write_manifest(app_dir, version)
     archive = DIST / f"ArkyAssistant-v{version}-win-x64.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for item in sorted(app_dir.rglob("*")):

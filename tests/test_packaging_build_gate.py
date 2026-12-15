@@ -29,6 +29,7 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
     dist = tmp_path / "dist"
     (dist / build.APP_NAME).mkdir(parents=True)
     (dist / build.APP_NAME / f"{build.APP_NAME}.exe").write_bytes(b"exe")
+    (dist / build.APP_NAME / "ArkyUpdater.exe").write_bytes(b"updater")
     build.DIST = dist
 
     stale_zip = dist / "ArkyAssistant-v0.0.1-win-x64.zip"

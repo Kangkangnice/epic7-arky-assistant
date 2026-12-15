@@ -111,9 +111,9 @@ def exercise(
         metadata["pid"] = old_process.pid
         plan.write_text(json.dumps(metadata), encoding="utf-8")
         if fail:
-            # The frozen --self-check does not create a QApplication. Only the
-            # post-swap Qt launch (and the fallback GUI under this fault) aborts.
-            env["QT_QPA_PLATFORM"] = "arky_ci_nonexistent_qt_platform"
+            # The private newer frozen build exits before writing the GUI
+            # receipt; both the independent probe and restored app are intact.
+            env["ARKY_CI_FAIL_START"] = "1"
         helper = subprocess.Popen([str(work / updater.HELPER)], cwd=work, env=env)
         time.sleep(1)
         assert helper.poll() is None

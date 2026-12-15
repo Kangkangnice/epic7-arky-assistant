@@ -96,6 +96,13 @@ jobs:
           Push-Location $testRepo
           try {
             [System.IO.File]::WriteAllText((Join-Path $PWD $source), $original.Replace($version.Value, ('PRODUCT_VERSION = "' + $new + '"')))
+            # Make only the private test app exit before the GUI receipt on demand.
+            $app = Join-Path $PWD 'desktop_qt/app.py'
+            $appSource = Get-Content -Raw -Encoding Utf8 $app
+            $entry = 'def main() -> int:'
+            if ([regex]::Matches($appSource, [regex]::Escape($entry)).Count -ne 1) { throw 'Ambiguous private test fault location' }
+            $fault = $entry + "`n" + '    if os.environ.get("ARKY_CI_FAIL_START") == "1":' + "`n" + '        return 47'
+            [System.IO.File]::WriteAllText($app, $appSource.Replace($entry, $fault))
             python packaging/build.py
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {

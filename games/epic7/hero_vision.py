@@ -51,6 +51,27 @@ class FilterObservation(Enum):
     UNKNOWN = "unknown"
 
 
+class GradeSortObservation(Enum):
+    """筛选面板右侧「级别（★）」排序状态；只在面板打开时调用观察。"""
+
+    OTHER = "other"
+    GRADE_DESCENDING = "grade_descending"
+    GRADE_ASCENDING = "grade_ascending"
+    UNKNOWN = "unknown"
+
+
+# 排序面板右侧选中行实测：选中行白底均亮、白像素占比约0.94；
+# 其他排序选中时级别行仍为深色底，白像素占比约0.05，未过阈的灰区判未知。
+_GRADE_SORT_ROW_ZONE = (1410, 258, 290, 54)
+_GRADE_SORT_ROW_WHITE_MIN = 0.70
+_GRADE_SORT_ROW_WHITE_MAX = 0.30
+_GRADE_SORT_ROW_BRIGHT_MIN = 150
+# 选中行右侧方向开关：高亮圆形所在半边为当前方向（实测亮侧均值约145，暗侧约18）。
+_GRADE_SORT_TOGGLE_LEFT_ZONE = (1712, 266, 40, 33)
+_GRADE_SORT_TOGGLE_RIGHT_ZONE = (1754, 266, 40, 33)
+_GRADE_SORT_DIRECTION_DIFF_MIN = 50.0
+
+
 def imprint_button_saturation(screen: np.ndarray) -> float:
     """刻印按钮圆盘的中位饱和度。
 
@@ -878,6 +899,27 @@ class HeroVisionMixin:
         if self._hero_info_tab_selected(screen) and self._hero_list_ready(screen):
             return FilterObservation.HERO_LIST_FILTER_CLOSED
         return FilterObservation.UNKNOWN
+
+    def _observe_grade_sort(self, screen: np.ndarray) -> GradeSortObservation:
+        """读取筛选面板右侧是否选中「级别（★）」及方向；灰区与无亮侧判未知。
+
+        只在已确认筛选面板打开时调用；行坐标与方向开关位置按参考画布标定，
+        缩放窗口经 _zone_gray 归一回参考尺寸。方向右侧高亮为从高到低（6→2），
+        左侧高亮为从低到高。
+        """
+        row = self._zone_gray(screen, _GRADE_SORT_ROW_ZONE)
+        white_ratio = float((row > _GRADE_SORT_ROW_BRIGHT_MIN).mean())
+        if white_ratio <= _GRADE_SORT_ROW_WHITE_MAX:
+            return GradeSortObservation.OTHER
+        if white_ratio < _GRADE_SORT_ROW_WHITE_MIN:
+            return GradeSortObservation.UNKNOWN
+        left = float(self._zone_gray(screen, _GRADE_SORT_TOGGLE_LEFT_ZONE).mean())
+        right = float(self._zone_gray(screen, _GRADE_SORT_TOGGLE_RIGHT_ZONE).mean())
+        if right - left >= _GRADE_SORT_DIRECTION_DIFF_MIN:
+            return GradeSortObservation.GRADE_DESCENDING
+        if left - right >= _GRADE_SORT_DIRECTION_DIFF_MIN:
+            return GradeSortObservation.GRADE_ASCENDING
+        return GradeSortObservation.UNKNOWN
 
     def _filter_evidence_summary(self) -> str:
         def item(label: str, key: str) -> str:

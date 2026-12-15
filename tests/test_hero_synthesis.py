@@ -16,6 +16,7 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.games.epic7.hero_synthesis import (
     FilterObservation,
+    GradeSortObservation,
     HeroAction,
     HeroSynthRunner,
     HeroSynthState,
@@ -969,7 +970,9 @@ def test_sss_material_transmit_returns_once_and_continues_cycle():
     sequence = (
         [fixture("list_reddot")] * 2
         + [fixture("filter_open")] * 2
-        + [fixture("list_reddot")] * 2
+        + [fixture("list_unfiltered")] * 2
+        + [fixture("filter_open_star3_grade_sort")] * 2
+        + [fixture("list_reddot")] * 4
         + [sss_only_material_page()] * 2
         + [fixture("list_reddot")] * 2
         + [fixture("transmit_select")] * 2
@@ -1196,7 +1199,12 @@ class FilterObservationTests(unittest.TestCase):
             FilterObservation.FILTER_OPEN_STAR3_SELECTED,
             FilterObservation.FILTER_OPEN_STAR3_UNSELECTED,
         }
-        expected = {"filter_open.png", "filter_open_star3_unselected.png"}
+        expected = {
+            "filter_open.png",
+            "filter_open_star3_unselected.png",
+            "filter_open_star3_grade_sort.png",
+            "filter_open_star3_unselected_grade_sort.png",
+        }
         actual = {
             path.name
             for path in FIXTURES.glob("*.png")
@@ -1210,7 +1218,12 @@ class FilterObservationTests(unittest.TestCase):
             FilterObservation.FILTER_OPEN_STAR3_SELECTED,
             FilterObservation.FILTER_OPEN_STAR3_UNSELECTED,
         }
-        expected = {"filter_open.png", "filter_open_star3_unselected.png"}
+        expected = {
+            "filter_open.png",
+            "filter_open_star3_unselected.png",
+            "filter_open_star3_grade_sort.png",
+            "filter_open_star3_unselected_grade_sort.png",
+        }
         actual = {
             path.name
             for path in FIXTURES.glob("*.png")
@@ -1222,6 +1235,50 @@ class FilterObservationTests(unittest.TestCase):
             in open_observations
         }
         self.assertEqual(expected, actual)
+
+    def test_grade_sort_observation_distinguishes_other_desc_asc_and_unknown(self):
+        m = machine()
+        self.assertIs(
+            GradeSortObservation.GRADE_DESCENDING,
+            m._observe_grade_sort(fixture("filter_open_star3_grade_sort")),
+        )
+        self.assertIs(
+            GradeSortObservation.GRADE_DESCENDING,
+            m._observe_grade_sort(
+                fixture("filter_open_star3_unselected_grade_sort")
+            ),
+        )
+        self.assertIs(
+            GradeSortObservation.OTHER,
+            m._observe_grade_sort(fixture("filter_open")),
+        )
+        self.assertIs(
+            GradeSortObservation.OTHER,
+            m._observe_grade_sort(fixture("filter_open_star3_unselected")),
+        )
+        asc = fixture("filter_open_star3_grade_sort").copy()
+        asc[260:304, 1708:1798] = asc[260:304, 1708:1798][:, ::-1]
+        self.assertIs(
+            GradeSortObservation.GRADE_ASCENDING,
+            m._observe_grade_sort(asc),
+        )
+        # 选中行白底比例落入灰区时不得猜测为某种排序。
+        unknown = fixture("filter_open_star3_grade_sort").copy()
+        unknown[258:312, 1410:1555] = 255
+        unknown[258:312, 1555:1700] = 40
+        self.assertIs(
+            GradeSortObservation.UNKNOWN,
+            m._observe_grade_sort(unknown),
+        )
+
+    def test_live_grade_sort_list_remains_closed_list_with_three_star_target(self):
+        m = machine()
+        screen = fixture("list_grade_sort")
+        self.assertIs(
+            FilterObservation.HERO_LIST_FILTER_CLOSED,
+            m._observe_filter(screen),
+        )
+        self.assertEqual(3, m._star_grade(screen))
 
 
 class HeroPageEvidenceTests(unittest.TestCase):
@@ -1826,11 +1883,20 @@ class FilterDecisionTests(unittest.TestCase):
 
         self.assertIsNone(m.next_action(screen))
 
-    def test_filter_open_with_star3_selected_closes(self):
+    def test_filter_open_with_star3_selected_selects_grade_sort(self):
         m = machine()
         action = m.next_action(fixture("filter_open"))
+        self.assertEqual("select_grade_sort", action.name)
+        self.assertEqual((1600, 292), action.point)
+        self.assertIn("排序=other", action.reason)
+        self.assertFalse(m.filter_verified)
+
+    def test_filter_open_with_star3_and_grade_sort_closes(self):
+        m = machine()
+        action = m.next_action(fixture("filter_open_star3_grade_sort"))
         self.assertEqual("close_filter", action.name)
         self.assertEqual((1540, 191), action.point)
+        self.assertIn("排序=grade_descending", action.reason)
         self.assertFalse(m.filter_verified)
 
     def test_filter_open_without_selection_selects_star3(self):
@@ -1838,6 +1904,33 @@ class FilterDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("filter_open_star3_unselected"))
         self.assertEqual("select_star3", action.name)
         self.assertEqual((1110, 636), action.point)
+        self.assertFalse(m.filter_verified)
+
+    def test_grade_sort_unselected_panel_selects_star3_first(self):
+        m = machine()
+        action = m.next_action(
+            fixture("filter_open_star3_unselected_grade_sort")
+        )
+        self.assertEqual("select_star3", action.name)
+        self.assertIn("排序=grade_descending", action.reason)
+        self.assertFalse(m.filter_verified)
+
+    def test_grade_sort_ascending_clicks_desc_direction(self):
+        m = machine()
+        screen = fixture("filter_open_star3_grade_sort").copy()
+        screen[260:304, 1708:1798] = screen[260:304, 1708:1798][:, ::-1]
+        action = m.next_action(screen)
+        self.assertEqual("set_grade_sort_desc", action.name)
+        self.assertEqual((1777, 283), action.point)
+        self.assertIn("排序=grade_ascending", action.reason)
+        self.assertFalse(m.filter_verified)
+
+    def test_grade_sort_unknown_panel_waits_without_action(self):
+        m = machine()
+        screen = fixture("filter_open_star3_grade_sort").copy()
+        screen[258:312, 1410:1555] = 255
+        screen[258:312, 1555:1700] = 40
+        self.assertIsNone(m.next_action(screen))
         self.assertFalse(m.filter_verified)
 
     def test_open_filter_keeps_same_action_when_click_is_swallowed(self):
@@ -1870,15 +1963,23 @@ class FilterDecisionTests(unittest.TestCase):
 
     def test_close_filter_keeps_same_action_when_click_is_swallowed(self):
         m = machine()
-        first = m.next_action(fixture("filter_open"))
-        second = m.next_action(fixture("filter_open"))
+        first = m.next_action(fixture("filter_open_star3_grade_sort"))
+        second = m.next_action(fixture("filter_open_star3_grade_sort"))
         self.assertEqual("close_filter", first.name)
         self.assertEqual("close_filter", second.name)
         self.assertFalse(m.filter_verified)
 
+    def test_grade_sort_click_keeps_same_action_when_click_is_swallowed(self):
+        m = machine()
+        first = m.next_action(fixture("filter_open"))
+        second = m.next_action(fixture("filter_open"))
+        self.assertEqual("select_grade_sort", first.name)
+        self.assertEqual("select_grade_sort", second.name)
+        self.assertFalse(m.filter_verified)
+
     def test_filter_is_committed_only_after_closed_list_target_is_seen(self):
         m = machine()
-        m.next_action(fixture("filter_open"))
+        m.next_action(fixture("filter_open_star3_grade_sort"))
 
         preview, outcome = m.preview(fixture("list_unfiltered"))
 
@@ -1887,6 +1988,29 @@ class FilterDecisionTests(unittest.TestCase):
         self.assertFalse(m.filter_verified)
         committed = m.next_action(fixture("list_unfiltered"))
         self.assertIsNone(committed)
+        self.assertTrue(m.filter_verified)
+
+    def test_closed_list_after_sort_click_reopens_panel_to_confirm_sort(self):
+        m = machine()
+        self.assertEqual(
+            "open_filter", m.next_action(fixture("list_unfiltered")).name
+        )
+        self.assertEqual(
+            "select_star3",
+            m.next_action(fixture("filter_open_star3_unselected")).name,
+        )
+        self.assertEqual(
+            "select_grade_sort", m.next_action(fixture("filter_open")).name
+        )
+        # 点击级别项后面板关闭；必须重新打开面板确认级别倒序，不能直接提交筛选。
+        reopen = m.next_action(fixture("list_unfiltered"))
+        self.assertEqual("open_filter", reopen.name)
+        self.assertFalse(m.filter_verified)
+        self.assertEqual(
+            "close_filter",
+            m.next_action(fixture("filter_open_star3_grade_sort")).name,
+        )
+        self.assertIsNone(m.next_action(fixture("list_unfiltered")))
         self.assertTrue(m.filter_verified)
 
 
@@ -3266,13 +3390,19 @@ class RunnerFlowTests(unittest.TestCase):
         clicks = []
         runner = HeroSynthRunner(
             machine(),
-            Runtime(lambda: fixture("filter_open"), clicks.append),
+            Runtime(
+                lambda: fixture("filter_open_star3_grade_sort"), clicks.append
+            ),
             sleep=lambda _: None,
         )
         stable = StableObservation(required=2)
 
-        first = runner._stable_next_action(fixture("filter_open"), stable)
-        second = runner._stable_next_action(fixture("filter_open"), stable)
+        first = runner._stable_next_action(
+            fixture("filter_open_star3_grade_sort"), stable
+        )
+        second = runner._stable_next_action(
+            fixture("filter_open_star3_grade_sort"), stable
+        )
 
         self.assertIs(first, NOT_STABLE)
         self.assertEqual("close_filter", second.name)
@@ -3284,7 +3414,13 @@ class RunnerFlowTests(unittest.TestCase):
             Runtime(lambda: fixture("list_unfiltered"), lambda _: None),
             sleep=lambda _: None,
         )
-        for name in ("open_filter", "select_star3", "close_filter"):
+        for name in (
+            "open_filter",
+            "select_star3",
+            "select_grade_sort",
+            "set_grade_sort_desc",
+            "close_filter",
+        ):
             self.assertEqual(5, runner._action_retry_seconds(name))
 
     def test_partial_panel_does_not_retry_until_closed_source_returns(self):
@@ -3340,18 +3476,8 @@ class RunnerFlowTests(unittest.TestCase):
     def test_filter_logs_source_target_retry_and_completion(self):
         clock = FakeClock()
         screens = iter(
-            [
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("filter_open"),
-                fixture("list_unfiltered"),
-                fixture("list_unfiltered"),
-            ]
+            [fixture("filter_open_star3_grade_sort")] * 8
+            + [fixture("list_unfiltered")] * 2
         )
         logs = []
         runner = HeroSynthRunner(
@@ -3379,11 +3505,13 @@ class RunnerFlowTests(unittest.TestCase):
 
     def test_transient_unknown_frame_keeps_filter_retry_attempt_count(self):
         clock = FakeClock()
-        unknown = np.full_like(fixture("filter_open"), 30)
+        unknown = np.full_like(
+            fixture("filter_open_star3_grade_sort"), 30
+        )
         screens = iter(
-            [fixture("filter_open")] * 2
+            [fixture("filter_open_star3_grade_sort")] * 2
             + [unknown] * 2
-            + [fixture("filter_open")] * 8
+            + [fixture("filter_open_star3_grade_sort")] * 8
         )
         logs = []
         runner = HeroSynthRunner(
@@ -3528,6 +3656,8 @@ class RunnerFlowTests(unittest.TestCase):
         def replay():
             yield from repeat(fixture("list_reddot"), 2)
             yield from repeat(fixture("filter_open"), 2)
+            yield from repeat(fixture("list_unfiltered"), 2)
+            yield from repeat(fixture("filter_open_star3_grade_sort"), 2)
             for name, count in (("list_grey_3s", 4), ("list_no_reddot", 2)):
                 card = fixture(name)
                 yield from repeat(card, count)
@@ -3565,10 +3695,17 @@ class RunnerFlowTests(unittest.TestCase):
             if "发起点击" in line and "动作=" in line
         ]
         self.assertEqual(1, completed)
-        self.assertEqual("open_filter", names[0])
-        self.assertEqual("close_filter", names[1])
-        self.assertTrue(names[2].startswith("next_card_"), names)
-        self.assertTrue(names[3].startswith("next_card_"), names)
+        self.assertEqual(
+            [
+                "open_filter",
+                "select_grade_sort",
+                "open_filter",
+                "close_filter",
+            ],
+            names[:4],
+        )
+        self.assertTrue(names[4].startswith("next_card_"), names)
+        self.assertTrue(names[5].startswith("next_card_"), names)
         self.assertEqual(
             [
                 "open_imprint",
@@ -3579,13 +3716,15 @@ class RunnerFlowTests(unittest.TestCase):
                 "close_imprint_result",
                 "back_to_list",
             ],
-            names[4:],
+            names[6:],
         )
 
     def test_full_synthesis_flow(self):
         sequence = [
             fixture("list_reddot"),       # 首次进列表 → 打开筛选
-            fixture("filter_open"),       # 3星已选 → 关闭筛选（验证完成）
+            fixture("filter_open"),       # 3星已选但排序未设置 → 点级别排序
+            fixture("list_unfiltered"),   # 面板自动关闭 → 重新打开核对排序
+            fixture("filter_open_star3_grade_sort"),  # 级别倒序 → 关闭筛选
             fixture("list_reddot"),       # 红点 → 打开刻印
             fixture("imprint_up_cards_no_sss"),  # 加材料1（两张Up）
             imprint_one_remaining_after_add(),    # 已入槽1张，还剩1张Up
@@ -3598,7 +3737,7 @@ class RunnerFlowTests(unittest.TestCase):
         screens = iter(
             screen
             for index, screen in enumerate(sequence)
-            for _ in range(4 if index in {2, 5, 9} else 2)
+            for _ in range(4 if index in {4, 7, 11} else 2)
         )
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
@@ -3620,6 +3759,8 @@ class RunnerFlowTests(unittest.TestCase):
         ]
         self.assertEqual(
             [
+                "open_filter",
+                "select_grade_sort",
                 "open_filter",
                 "close_filter",
                 "open_imprint",

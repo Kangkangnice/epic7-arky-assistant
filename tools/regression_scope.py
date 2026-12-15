@@ -105,6 +105,8 @@ FILES = {
     "games/epic7/resume_probe.py": "resume_probe resume_contracts",
     "games/epic7/route_contract.py": "route_contract route_contract_wiring route_compliance",
     "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
+    "core/frame_geometry.py": "frame_geometry pc_window pc_window_background window_capture emulator_adb "
+                              "desktop_preflight shared_pc_business_replay manual_stop_propagation",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture",
     "core/window.py": "window_capture emulator_adb manual_stop_propagation",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",

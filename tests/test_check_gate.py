@@ -243,6 +243,23 @@ class TestLayerSelection(unittest.TestCase):
                         break
         self.assertEqual(["games/epic7/story_star.py"], consumers)
 
+    def test_shared_frame_geometry_selects_both_platform_consumers(self):
+        from auto_game_unified.tools.regression_scope import select
+
+        files = ["core/frame_geometry.py"]
+        suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+        local, _, warnings = check_module.plan_tests(files, suite)
+        remote = select(files)
+        expected = {
+            "frame_geometry", "pc_window", "pc_window_background", "window_capture", "emulator_adb",
+            "desktop_preflight", "shared_pc_business_replay", "manual_stop_propagation",
+        }
+
+        self.assertEqual([], warnings)
+        self.assertFalse(remote.unknown)
+        self.assertTrue(expected <= set(remote.tests))
+        self.assertTrue({f"test_{name}.py" for name in expected} <= set(local))
+
     def test_story_star_card_changes_have_one_local_and_pr_contract(self):
         from auto_game_unified.tools.regression_scope import select
 

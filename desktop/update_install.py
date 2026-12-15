@@ -103,7 +103,8 @@ class _Redirect(HTTPRedirectHandler):
 def _open(url: str, timeout: int = 15):
     if not trusted_url(url):
         raise UpdateError("更新地址不受信任。")
-    return build_opener(_Redirect()).open(
+    open_response = build_opener(_Redirect()).open  # HTTP response, not a text file.
+    return open_response(
         Request(
             url,
             headers={
@@ -245,13 +246,14 @@ def unpack(archive: Path, destination: Path) -> Path:
             # 中央目录的 file_size 只是声明值。按真实写出字节再封一次总量顶，
             # 避免异常压缩把磁盘撑爆。
             total_written = 0
+            open_member = z.open  # ZIP members are always binary streams.
             for info, p in entries:
                 target = destination.joinpath(*p)
                 if info.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(info) as source, target.open("xb") as out:
+                with open_member(info) as source, target.open("xb") as out:
                     while chunk := source.read(1024**2):
                         total_written += len(chunk)
                         if total_written > MAX_UNPACKED:

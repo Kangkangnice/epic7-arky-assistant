@@ -220,10 +220,10 @@ def test_manifest_and_personal_file(tmp_path):
     u.verify_install(root, "0.1.2")
     with pytest.raises(u.UpdateError):
         u.verify_install(root, "0.1.3")
-    (root / "my-note.txt").write_text("important")
+    (root / "my-note.txt").write_text("important", encoding="utf-8")
     with pytest.raises(u.UpdateError):
         u.verify_install(root, "0.1.2")
-    assert (root / "my-note.txt").read_text() == "important"
+    assert (root / "my-note.txt").read_text(encoding="utf-8") == "important"
 
 
 def test_success(tmp_path):
@@ -293,14 +293,14 @@ def test_rollback_conflict_preserves_backup_and_unrelated_files(tmp_path):
     def rename(src, dst):
         if src == stage:
             root.mkdir()
-            (root / "personal.txt").write_text("important")
+            (root / "personal.txt").write_text("important", encoding="utf-8")
             raise OSError("target recreated")
         src.rename(dst)
 
     with pytest.raises(u.UpdateError):
         u.transaction(root, stage, backup, validate=lambda: None, start=lambda _: None, rename=rename)
     u.verify_install(backup, "0.1.2")
-    assert (root / "personal.txt").read_text() == "important"
+    assert (root / "personal.txt").read_text(encoding="utf-8") == "important"
 
 
 def test_rollback_move_fails_preserves_backup(tmp_path):

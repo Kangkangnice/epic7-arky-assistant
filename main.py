@@ -40,6 +40,8 @@ from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
     DailyReport,
+    capture_interrupted_player_cycles,
+    interrupted_player_cycles,
     run_daily_tasks,
 )
 from auto_game_unified.games.epic7.finish_home import _assert_finish_home_declared
@@ -724,12 +726,16 @@ def run_mode(
     _install_finish_home(runner, home_return, runtime, mode=spec.name, on_warning=report_closeout_warning)
     try:
         completed = runner.run(max_cycles=max_cycles)
-    except ManualStop:
+    except ManualStop as error:
+        if not dry_run:
+            capture_interrupted_player_cycles(error, spec.name, runner)
         # 用户停止后不再执行游戏输入；留证不触发抓帧。
         if os.environ.get(FAILURE_WINDOW_ENV):
             runtime.record_snapshot("stopped")
         raise
     except PurchaseReceiptUnclear as error:
+        if not dry_run:
+            capture_interrupted_player_cycles(error, spec.name, runner)
         runtime.record_failure(error)
         # 不可逆购买回执未明：保留当前对账现场，不走通用回大厅路径。
         runtime.log(
@@ -737,9 +743,13 @@ def run_mode(
         )
         raise
     except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
+        if not dry_run:
+            capture_interrupted_player_cycles(error, spec.name, runner)
         runtime.record_failure(error)
         raise
     except BaseException as error:
+        if isinstance(error, Exception) and not dry_run:
+            capture_interrupted_player_cycles(error, spec.name, runner)
         # 其余异常按允许的公共路径尝试回大厅，保留原始异常及退出结果。
         # 手动停止、购买回执未明及指定证据不明情形由前置分支处理。
         runtime.record_failure(error)
@@ -1385,16 +1395,17 @@ def main(argv: list[str] | None = None) -> int:
 
     def report_outcome(
         status: str, elapsed: int, detail: str = "", result: RunResult | None = None,
-        *, notify: bool = True,
+        *, notify: bool = True, error: BaseException | None = None,
     ) -> None:
+        confirmed = interrupted_player_cycles(error, args.mode)
         outcome = DailyOutcome(
             mode=args.mode,
             label=spec.label,
             status=status,
             detail=detail,
             elapsed_seconds=elapsed,
-            cycles=result.completed_cycles if result is not None else None,
-            target_cycles=args.max_cycles if result is not None else None,
+            cycles=result.completed_cycles if result is not None else confirmed,
+            target_cycles=args.max_cycles if result is not None or confirmed is not None else None,
             outcome_summary=result.outcome_summary if result is not None else None,
             note=getattr(result, "note", None),
             closeout_warning=result.closeout_warning if result is not None else None,
@@ -1421,20 +1432,20 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ManualStop as error:
         print(f"手动停止 模式={args.mode} 原因={error}", flush=True)
-        report_outcome("stopped", _elapsed_seconds(started_at), str(error), notify=False)
+        report_outcome("stopped", _elapsed_seconds(started_at), str(error), notify=False, error=error)
         return 130
     except PurchaseReceiptUnclear as error:
         elapsed = _elapsed_seconds(started_at)
-        report_outcome("awaiting_confirmation", elapsed, str(error))
+        report_outcome("awaiting_confirmation", elapsed, str(error), error=error)
         return 1
     except RuntimeError as error:
         elapsed = _elapsed_seconds(started_at)
         print(f"运行失败 模式={args.mode} 原因={error}", flush=True)
-        report_outcome("failed", elapsed, str(error))
+        report_outcome("failed", elapsed, str(error), error=error)
         return 1
     except Exception as error:
         elapsed = _elapsed_seconds(started_at)
-        report_outcome("failed", elapsed, str(error))
+        report_outcome("failed", elapsed, str(error), error=error)
         raise
 
     # 自然终点与正常完成使用同一结果状态；退出码仍按协议保留。

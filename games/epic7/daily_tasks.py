@@ -90,6 +90,28 @@ STATUS_WORDS: dict[str, str] = {
 }
 
 
+def capture_interrupted_player_cycles(error: BaseException, mode: str, runner: object) -> None:
+    """只接收路线主动提供的已确认进度，不把巡检或尝试计入结果。"""
+    try:
+        reader = getattr(runner, "confirmed_interruption_cycles", None)
+        if not callable(reader):
+            return
+        cycles = reader()
+        if type(cycles) is int and cycles > 0:
+            error.confirmed_player_cycles = (mode, cycles)
+    except Exception:  # noqa: BLE001 — 展示证据缺失不覆盖原异常
+        return
+
+
+def interrupted_player_cycles(error: BaseException | None, mode: str) -> int | None:
+    facts = getattr(error, "confirmed_player_cycles", None)
+    if isinstance(facts, tuple) and len(facts) == 2 and facts[0] == mode:
+        count = facts[1]
+        if type(count) is int and count > 0:
+            return count
+    return None
+
+
 @dataclass
 class DailyOutcome:
     """单条任务的结局及展示事实，由 run_mode 返回值生成。"""
@@ -661,16 +683,19 @@ def run_daily_tasks(
                 stop_file=stop_file,
                 params=(params or {}).get(mode),
             )
-        except ManualStop:
+        except ManualStop as error:
             # 用户按了 P：停下来的语义是「别跑了」，整轮到此为止，
             # 但**不改已经跑完那几条的结论**。
             report.stopped_by_user = True
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
                     label=label,
                     status="stopped",
                     detail="用户手动停止",
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
@@ -680,6 +705,7 @@ def run_daily_tasks(
             # ⚠️ 整轮中止只留给两类：用户手动停止，以及段间回不到大厅（人不在大厅，
             # 后面的路线无法开始）。
             purchase_pending = isinstance(error, PurchaseReceiptUnclear)
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
@@ -687,11 +713,14 @@ def run_daily_tasks(
                     status="awaiting_confirmation" if purchase_pending else "failed",
                     detail=f"{type(error).__name__}: {error}",
                     failure_stack=exception_stack(error),
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )
             continue
         except Exception as error:  # noqa: BLE001 —— 单条失败不该带崩整轮
+            confirmed = interrupted_player_cycles(error, mode)
             record(
                 DailyOutcome(
                     mode=mode,
@@ -699,6 +728,8 @@ def run_daily_tasks(
                     status="failed",
                     detail=f"{type(error).__name__}: {error}",
                     failure_stack=exception_stack(error),
+                    cycles=confirmed,
+                    target_cycles=cycles if confirmed is not None else None,
                     elapsed_seconds=_elapsed_since(segment_started),
                 )
             )

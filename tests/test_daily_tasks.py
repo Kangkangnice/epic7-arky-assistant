@@ -2641,3 +2641,26 @@ def test_player_results_hide_moonlight_internal_zero_and_preserve_stop_fact():
     assert rows[0].text == "本轮未记录观览进度；向右切换后中间海报未见变化"
     assert "巡检结束" not in report.brief_lines()[1]
     assert report.outcomes[0].resource_reason == reason
+
+
+def test_failed_route_keeps_only_opted_in_confirmed_progress():
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.daily_tasks import capture_interrupted_player_cycles
+
+    def run_mode(**kwargs):
+        error = RuntimeError("等待页面超时：survivor.weapon_card（30s）")
+        capture_interrupted_player_cycles(
+            error, kwargs["spec"].name, SimpleNamespace(confirmed_interruption_cycles=lambda: 1)
+        )
+        raise error
+
+    report = run_daily_tasks(
+        selected=["survivor"], cycles_override={"survivor": 2}, dry_run=False, run_mode=run_mode,
+    )
+    assert report.outcomes[0].status == "failed"
+    assert report.outcomes[0].cycles == 1
+    row = report.result_lines()[1]
+    assert "失败" in row and "1/2 局" in row and "等待选卡画面超时" in row
+    assert "survivor.weapon_card" not in row
+    assert "survivor.weapon_card" in report.summary_line()

@@ -125,7 +125,7 @@ GLOBAL = {
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
-    "core/runtime.py": ("F2", "_stop_if_requested check_stop click swipe wheel back capture capture_unguarded "
+    "core/runtime.py": ("F2", "_stop_if_requested check_stop click swipe back capture capture_unguarded "
                         "set_capture_guard ensure_input_channel", "runtime " + SAFETY),
     "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups " + SAFETY),
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),

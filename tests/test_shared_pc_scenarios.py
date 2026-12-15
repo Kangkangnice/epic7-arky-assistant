@@ -132,7 +132,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
 
     runtime = Runtime(
         capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
-        wheel=unexpected_input, emit=logs.append, monotonic=lambda: ticks / 4,
+        emit=logs.append, monotonic=lambda: ticks / 4,
         diagnostic_dir=tmp_path,
     )
     # Keep diagnostic bookkeeping without writing copies of the recorded frames.
@@ -234,7 +234,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
 
     runtime = Runtime(
         capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
-        wheel=unexpected_input, emit=logs.append, monotonic=lambda: ticks * 5.0,
+        emit=logs.append, monotonic=lambda: ticks * 5.0,
         diagnostic_dir=tmp_path,
     )
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -465,7 +465,7 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
 
     runtime = Runtime(
         capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
-        wheel=unexpected_input, emit=logs.append, monotonic=lambda: ticks * 5.0,
+        emit=logs.append, monotonic=lambda: ticks * 5.0,
         diagnostic_dir=tmp_path,
     )
     # Keep diagnostic bookkeeping without writing copies of the recorded frames.

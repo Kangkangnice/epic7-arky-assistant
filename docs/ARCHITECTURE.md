@@ -71,7 +71,7 @@ auto_game_unified/
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
 │  ├─ emulator_rules.py     # 模拟器进程与 ADB 安装路径候选清单（不是支持声明）
 │  ├─ emulator_adb.py       # 候选版本验证、标准 ADB 设备发现、screencap 和输入
-│  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、滑动、滚轮）
+│  ├─ pc_window.py          # PC 客户端窗口 I/O（BitBlt 后台抓屏、SendInput 点击、ESC、拖拽）
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 失败诊断落盘（screen/source/target/evidence.json）
 │  ├─ elevation.py          # UIPI 提权判断（对方窗口权限更高时点击会被静默拦掉）

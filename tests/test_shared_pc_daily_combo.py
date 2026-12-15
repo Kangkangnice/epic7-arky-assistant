@@ -202,7 +202,6 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         click=click,
         back=back,
         swipe=lambda *args: pytest.fail(f"非预期滑动：{args}"),
-        wheel=lambda *args: pytest.fail(f"非预期滚轮：{args}"),
         emit=logs.append,
         monotonic=clock,
         diagnostic_dir=tmp_path,

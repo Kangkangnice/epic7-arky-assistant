@@ -226,8 +226,6 @@ def _build_runtime(
             if getattr(game_window, "swipe", None) is not None
             else None
         ),
-        # 滚轮用于只能滚动的列表；后端未提供该接口时不装配。
-        wheel=getattr(game_window, "wheel", None),
         wake=game_window.wake,
         back=game_window.back,
         dry_run=dry_run,

@@ -2664,3 +2664,116 @@ def test_failed_route_keeps_only_opted_in_confirmed_progress():
     assert "失败" in row and "1/2 局" in row and "等待选卡画面超时" in row
     assert "survivor.weapon_card" not in row
     assert "survivor.weapon_card" in report.summary_line()
+
+
+# Frozen #157 rollout baseline at 78619626: these routes still lack an explicitly
+# paired route-specific result fixture in this gate. Not a claim about gameplay
+# verification. Do not add a new route to this exemption.
+_LEGACY_RESULT_CASE_GAPS = frozenset({
+    "achievement",
+    "activity_story",
+    "blacksmith",
+    "community",
+    "craft_equipment",
+    "expedition",
+    "hero_synthesis",
+    "knights_donation",
+    "labyrinth_stone",
+    "moonlight_theater",
+    "penguin_purchase",
+    "pet_adoption",
+    "repeat",
+    "sanctuary",
+    "shop_refresh",
+    "side_story",
+    "story",
+    "story_star",
+    "survivor",
+    "tower",
+    "world_boss",
+})
+_LEGACY_RESULT_CASE_GAPS_SHA256 = "d4516c2d50c25edce2c6957f614c395dc491a91c687cb66d73be8ebe63f6bb5b"
+
+
+def _player_result_cases():
+    # Same historical facts replayed through the formatter, not a live game run.
+    return {
+        "arena": (
+            (DailyOutcome("arena", "竞技场", "completed", cycles=10, target_cycles=10,
+                          outcome_summary="玩家对战 · 胜 8 / 负 2"), "8 胜 2 负"),
+            (DailyOutcome("arena", "竞技场", "failed",
+                          detail="快速战斗等待页消失后落回已知页面；已安全停止"),
+             "快速战斗等待页消失后落回已知页面"),
+        ),
+    }
+
+
+def _assert_required_player_result_cases(registry, cases):
+    for mode in registry.keys() - _LEGACY_RESULT_CASE_GAPS:
+        examples = cases.get(mode, ())
+        assert any(o.status == "completed" for o, _ in examples), (
+            f"{mode}: 缺少本路线完成结果用例"
+        )
+        assert any(o.status in {"failed", "awaiting_confirmation"} for o, _ in examples), (
+            f"{mode}: 缺少本路线失败或待确认结果用例"
+        )
+        for outcome, expected in examples:
+            assert outcome.mode == mode
+            assert expected.strip() not in {
+                "", "完成", "失败", "待确认", "操作后没看到预期页面", "原因未记录",
+                "未记录停在哪一步", "还没有确认结果", "详细情况见诊断日志",
+            }, f"{mode}: 专属结果用例必须断言本路线的实际事实"
+            if outcome.status in {"failed", "awaiting_confirmation"}:
+                generic = outcome.detail
+                if generic.startswith("RuntimeError: "):
+                    generic = generic.removeprefix("RuntimeError: ")
+                assert generic.strip() and not (
+                    generic.startswith("等待动作[") and generic.endswith("]目标画面超时")
+                ), f"{mode}: 不可用通用超时代替本路线停止证据"
+
+
+def test_player_result_cases_cover_new_routes_and_actual_outputs():
+    from hashlib import sha256
+
+    from auto_game_unified.desktop.run_progress import parse_result_details
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    legacy_bytes = ",".join(sorted(_LEGACY_RESULT_CASE_GAPS)).encode("ascii")
+    assert sha256(legacy_bytes).hexdigest() == _LEGACY_RESULT_CASE_GAPS_SHA256, (
+        "不得扩大旧路线结果证据缺口基线"
+    )
+    cases = _player_result_cases()
+    assert cases.keys() <= MODE_SPECS.keys()
+    _assert_required_player_result_cases(MODE_SPECS, cases)
+    for mode, examples in cases.items():
+        for outcome, expected in examples:
+            # 先保证用例接到已登记路线，再验证真实桌面/控制台及 QQ 出口。
+            assert outcome.label == MODE_SPECS[mode].label
+            report = DailyReport([outcome])
+            lines = report.result_lines()
+            rows, _, _ = parse_result_details(lines)
+            assert len(rows) == 1 and rows[0].label == outcome.label
+            assert rows[0].status == outcome.display_word()
+            assert expected in lines[1]
+            details = rows[0].reason if outcome.status in {"failed", "awaiting_confirmation"} else rows[0].text
+            assert expected in details
+            assert expected in report.brief_lines()[1]
+
+
+def test_new_route_player_result_gate_rejects_missing_and_generic_cases():
+    mode, label = "new_gate_probe_route", "新路线门禁样例"
+    registry = {mode: object()}
+    success = (DailyOutcome(mode, label, "completed", note="确认收到训练奖励"), "收到训练奖励")
+    generic = (DailyOutcome(mode, label, "failed",
+                            detail="RuntimeError: 等待动作[enter_shop]目标画面超时"),
+               "等待训练结算")
+    specific = (DailyOutcome(mode, label, "awaiting_confirmation",
+                             detail="训练奖励结算页已关闭，奖励到账未确认"),
+                "奖励到账未确认")
+    with pytest.raises(AssertionError, match="完成结果"):
+        _assert_required_player_result_cases(registry, {mode: (specific,)})
+    with pytest.raises(AssertionError, match="失败或待确认"):
+        _assert_required_player_result_cases(registry, {mode: (success,)})
+    with pytest.raises(AssertionError, match="通用超时"):
+        _assert_required_player_result_cases(registry, {mode: (success, generic)})
+    _assert_required_player_result_cases(registry, {mode: (success, specific)})

@@ -104,3 +104,42 @@ def test_fixture_cli_uses_unicode_paths_and_does_not_call_capture(canvas, monkey
     out = capsys.readouterr().out
     assert '"source": "fixture"' in out and '"exact_round_trip": true' in out
     assert str(fixture) not in out
+
+
+@pytest.mark.parametrize(
+    ("backend", "window_name"),
+    [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")],
+)
+def test_capture_facade_uses_only_backend_capture(backend, window_name, canvas, monkeypatch):
+    from auto_game_unified.core import pc_window, window
+
+    calls = []
+
+    class ParkedGame:
+        def capture(self):
+            calls.append("capture")
+            return canvas
+
+    for module, cls in ((pc_window, "Epic7PcWindow"), (window, "Epic7Window")):
+        def factory(factory_name=cls):
+            assert factory_name == window_name
+            calls.append(factory_name)
+            return ParkedGame()
+
+        monkeypatch.setattr(module, cls, factory)
+    assert check._capture_once(backend) is canvas
+    assert calls == [window_name, "capture"]
+
+
+def test_ocr_consumers_get_read_only_views_and_cannot_change_original(canvas, monkeypatch):
+    before = canvas.copy()
+
+    def read(image, *_):
+        with pytest.raises(ValueError, match="read-only"):
+            image[0, 0] = [255, 255, 255]
+        return None
+
+    monkeypatch.setattr(check, "_read_text", read)
+    check.inspect_canvas(canvas, source="fixture", lobby_battle_text=True)
+    assert canvas.flags.writeable
+    np.testing.assert_array_equal(canvas, before)

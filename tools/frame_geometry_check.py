@@ -79,9 +79,10 @@ def inspect_canvas(legacy: np.ndarray, *, source: str, lobby_battle_text: bool =
     top = geometry.LEGACY_TOP
     if legacy.shape != (ref_h, ref_w, 3) or legacy.dtype != np.uint8:
         raise ValueError("需要 1982×1132 的旧画布 RGB 图；不猜测坐标域或进行缩放")
-    # Read-only slice. Do not feed either view back into observation/retry state.
-    content = legacy[top : top + height, :width].view()
-    content.setflags(write=False)
+    # Do not feed either view back into observation/retry state or let readers modify it.
+    legacy = legacy.view()
+    legacy.setflags(write=False)
+    content = legacy[top : top + height, :width]
     rebuilt = geometry.embed_render_frame(content)
     padding_is_zero = not (np.any(legacy[:top]) or np.any(legacy[:, width:]))
     probe = {

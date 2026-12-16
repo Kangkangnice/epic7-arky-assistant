@@ -72,6 +72,7 @@ def locate_lobby_text_anchor(
     templates: _LobbyTextTemplates,
     *,
     reference_size: tuple[int, int],
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """尝试大厅文字入口的抗背景候选；不满足条件返回 None。"""
     if anchor == "lobby_arena":
@@ -92,6 +93,15 @@ def locate_lobby_text_anchor(
     else:
         return None
 
+    offset_x = offset_y = 0
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
+        if roi is None:
+            raise ValueError("lobby OCR search region is outside game content")
+        offset_x, offset_y = region[:2]
+        screen = roi.pixels
+        reference_size = screen.shape[1], screen.shape[0]
+        region = (0, 0, *reference_size)
     match = confirm_text_template(
         screen, template, region, literal, reference_size, threshold=threshold
     )
@@ -99,7 +109,7 @@ def locate_lobby_text_anchor(
         return None
     dx, dy = _CENTER_ADJUST[anchor]
     return Match(
-        center=(match.center[0] + dx, match.center[1] + dy),
+        center=(match.center[0] + dx + offset_x, match.center[1] + dy + offset_y),
         score=match.score,
         scale=match.scale,
     )

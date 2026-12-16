@@ -162,3 +162,17 @@ def test_raw_roi_matches_reference_without_allocating_full_canvas(region, monkey
         np.testing.assert_array_equal(raw.pixels, expected.pixels)
     with pytest.raises(ValueError, match="raw game RGB frame"):
         frame_geometry.render_roi_for_legacy_region(canvas, region)
+
+
+
+def test_raw_matcher_can_explicitly_match_legacy_clipping_of_overhanging_search_box():
+    source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
+    # The declared lobby side-story box goes 18 pixels beyond the old right edge.
+    region = (1600, 350, 400, 220)
+    assert frame_geometry.render_roi_for_legacy_region(source, region) is None
+    roi = frame_geometry.render_roi_for_legacy_region(source, region, clip_reference=True)
+    assert roi is not None and roi.origin == (1600, 298)
+    assert roi.pixels.shape == (220, 382, 3)
+    np.testing.assert_array_equal(
+        roi.pixels, frame_geometry.embed_render_frame(source)[350:570, 1600:2000],
+    )

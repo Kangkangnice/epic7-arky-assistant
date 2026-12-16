@@ -679,8 +679,8 @@ def test_raw_foreground_replay_preserves_real_overlays_before_admitting_lobby(fi
 
     frame = _navigation_frame(fixture)
     report = check.inspect_native_lobby_battle(render_view(frame), backend=backend)
-    assert report["legacy_page"] == report["foreground_shadow_page"] == page
-    assert report["foreground_matches_reference"]
+    assert report["legacy_page"] == report["shadow_page"] == page
+    assert report["page_matches_reference"]
     assert report["status"] == "not_on_lobby"
     assert report["verified_point_in_content"] is None
 
@@ -692,7 +692,7 @@ def test_raw_upper_layer_disagreement_cannot_confirm_battle_point(monkeypatch):
     original = navigation.Epic7Navigator._locate
 
     def conflicting(self, screen, name, *args, **kwargs):
-        if kwargs.get("foreground_render") is not None and name in {"exit_title", "exit_cancel"}:
+        if kwargs.get("content_render") is not None and name in {"exit_title", "exit_cancel"}:
             return navigation.Match((995, 600), 0.99, 1.0)
         return original(self, screen, name, *args, **kwargs)
 
@@ -700,7 +700,42 @@ def test_raw_upper_layer_disagreement_cannot_confirm_battle_point(monkeypatch):
     frame = _navigation_frame("lobby_bright_illustration_live_20261215")
     report = check.inspect_native_lobby_battle(render_view(frame), backend="pc")
     assert report["legacy_page"] == "lobby"
-    assert report["foreground_shadow_page"] == "exit_dialog"
+    assert report["shadow_page"] == "exit_dialog"
     assert report["native_evidence"]["point_in_content"] == [1818, 486]
-    assert report["status"] == "native_foreground_disagrees"
+    assert report["status"] == "native_page_disagrees"
+    assert report["verified_point_in_content"] is None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("fixture", ["lobby_battle_event_badge_pc_live_20261203", "lobby_animated_updated"])
+def test_native_lobby_page_preserves_standard_battle_anchor(backend, fixture):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    frame = _navigation_frame(fixture)
+    report = check.inspect_native_lobby_battle(render_view(frame), backend=backend)
+    assert report["legacy_page"] == report["shadow_page"] == "lobby"
+    assert report["page_matches_reference"]
+    assert report["status"] == "same_standard_anchor"
+    assert report["legacy_candidate"] == report["native_standard_evidence"]
+    assert report["verified_point_in_content"] is None  # No new ability to dispatch input.
+
+
+def test_native_page_reads_lobby_identity_not_only_the_battle_button(monkeypatch):
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.games.epic7 import navigation
+
+    original = navigation.Epic7Navigator._locate
+
+    def without_main_anchor(self, screen, name, *args, **kwargs):
+        if kwargs.get("content_render") is not None and name in {"lobby_story", "lobby_story_tight_white"}:
+            return None
+        return original(self, screen, name, *args, **kwargs)
+
+    monkeypatch.setattr(navigation.Epic7Navigator, "_locate", without_main_anchor)
+    frame = _navigation_frame("lobby_bright_illustration_live_20261215")
+    report = check.inspect_native_lobby_battle(render_view(frame), backend="pc")
+    assert report["legacy_page"] == "lobby"
+    assert report["shadow_page"] != "lobby"
+    assert report["native_evidence"]["point_in_content"] == [1818, 486]
+    assert report["status"] == "native_page_disagrees"
     assert report["verified_point_in_content"] is None

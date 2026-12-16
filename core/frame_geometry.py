@@ -109,14 +109,19 @@ def require_render_frame(render: np.ndarray) -> None:
 
 
 def render_roi_for_legacy_region(
-    render: np.ndarray, region: tuple[int, int, int, int],
+    render: np.ndarray, region: tuple[int, int, int, int], *,
+    clip_reference: bool = False,
 ) -> ContentROI | None:
     """Read a reference rectangle from raw game pixels without embedding a full canvas.
 
-    Only the requested window is padded when it crosses the reference edge.
-    Its origin is in the game even when the local ROI starts above the game.
+    Keep the local legacy padding. When matching a declared search box that
+    overhangs the reference, optionally mimic slicing at the old frame edge.
     """
     require_render_frame(render)
+    if clip_reference:
+        x, y, w, h = region
+        ref_w, ref_h = REFERENCE_SIZE
+        region = (x, y, min(w, ref_w - x), min(h, ref_h - y))
     clipped = clip_legacy_region_to_render(region)
     if clipped is None:
         return None

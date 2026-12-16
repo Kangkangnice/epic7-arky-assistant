@@ -210,10 +210,11 @@ _WHITE_TEXT_CENTER_FIX = {
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 
 
-# Only these complete guards have a content-coordinate shadow reader.
-_CONTENT_FOREGROUND_ANCHORS = frozenset({
+# Explicitly migrated anchors for the read-only content-coordinate shadow.
+_CONTENT_SHADOW_ANCHORS = frozenset({
     "exit_title", "exit_cancel", "exit_title_updated", "exit_cancel_updated",
     "quick_menu_hero", "quick_menu_knights",
+    "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
 })
 
 
@@ -981,7 +982,7 @@ class Epic7Navigator:
         threshold: float = 0.82,
         *,
         lobby_text_fallback: bool = False,
-        foreground_render: np.ndarray | None = None,
+        content_render: np.ndarray | None = None,
     ) -> Optional[Match]:
         """在锚点区域内找到过阈的匹配。
 
@@ -999,29 +1000,32 @@ class Epic7Navigator:
         ``lobby_text_fallback`` 只允许大厅语境传入：右侧三个文字入口在既有候选
         全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
-        if foreground_render is not None and (
-            name not in _CONTENT_FOREGROUND_ANCHORS or lobby_text_fallback
-        ):
-            raise ValueError("anchor does not support content foreground inspection")
-        region = self._REGIONS[name]
-        search_frame, search_region, reference = screen, region, REFERENCE_SIZE
-        if foreground_render is not None:
-            roi = frame_geometry.render_roi_for_legacy_region(foreground_render, region)
+        if content_render is not None and name not in _CONTENT_SHADOW_ANCHORS:
+            raise ValueError("anchor does not support content shadow inspection")
+
+        def localize(region):
+            if content_render is None:
+                return screen, region, REFERENCE_SIZE, (0, 0)
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
             if roi is None:
-                raise ValueError("foreground search region is outside game content")
-            search_frame = roi.pixels
-            reference = (search_frame.shape[1], search_frame.shape[0])
-            search_region = (0, 0, *reference)
+                raise ValueError("navigation search region is outside game content")
+            size = roi.pixels.shape[1], roi.pixels.shape[0]
+            return roi.pixels, (0, 0, *size), size, region[:2]
+
+        def to_reference(match, origin):
+            if match is None or origin == (0, 0):
+                return match
+            x, y = origin
+            return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+
+        search_frame, search_region, reference, search_origin = localize(self._REGIONS[name])
 
         def locate(anchor, template, cutoff, *, mode, text=False):
             match = locate_with_fallback(
                 anchor, search_frame, template, cutoff, region=search_region,
                 reference_size=reference, mode=mode, text=text,
             )
-            if match is None or foreground_render is None:
-                return match
-            x, y = region[:2]
-            return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+            return to_reference(match, search_origin)
 
         masked_threshold = WHITE_MASK_ANCHORS.get(name)
         if masked_threshold is not None:
@@ -1070,23 +1074,31 @@ class Epic7Navigator:
                         scale=match.scale,
                     )
                 return match
-        if foreground_render is not None:
-            return None
         if name == "lobby_side_story":
-            region = (1680, 380, 250, 130)
+            view, region, size, origin = localize((1680, 380, 250, 130))
             template = self.templates.lobby_side_story
-            match = find_best_template(screen, template, region, REFERENCE_SIZE)
+            match = find_best_template(view, template, region, size)
             if match is not None and match.score >= 0.77:
-                return corroborate_text_candidate(screen, template, region, "支线故事", REFERENCE_SIZE, match)
+                match = corroborate_text_candidate(view, template, region, "支线故事", size, match)
+                return to_reference(match, origin)
         if name == "lobby_battle":
-            match = find_best_template(
-                screen, self.templates.lobby_battle, (1750, 517, 145, 56),
-                REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH,
-            )
+            view, region, size, origin = localize((1750, 517, 145, 56))
+            match = to_reference(find_best_template(
+                view, self.templates.lobby_battle, region, size, mode=MATCH_MODE_SMOOTH,
+            ), origin)
             if match is not None and match.score >= threshold:
-                badge = find_exact_text(screen, (1750, 465, 130, 54), "EVENT", REFERENCE_SIZE)
-                if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * screen.shape[1] / REFERENCE_SIZE[0]:
+                view, region, size, origin = localize((1750, 465, 130, 54))
+                badge = to_reference(find_exact_text(view, region, "EVENT", size), origin)
+                sx = 1.0 if content_render is not None else screen.shape[1] / REFERENCE_SIZE[0]
+                if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * sx:
                     return match
+        if content_render is not None:
+            if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
+                return locate_lobby_text_anchor(
+                    screen, name, self.templates, reference_size=REFERENCE_SIZE,
+                    content_render=content_render,
+                )
+            return None
         if name == "expedition_entry":
             return confirm_text_template(
                 screen, self.templates.expedition_entry, self._REGIONS[name],
@@ -1137,13 +1149,16 @@ class Epic7Navigator:
         return observation
 
     def _observe_page(
-        self, screen: np.ndarray, *, foreground_render: np.ndarray | None = None,
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
     ) -> PageObservation:
-        def foreground(name: str, threshold: float | None = None) -> Match | None:
+        def shadow_anchor(
+            name: str, threshold: float | None = None, *, lobby_text_fallback: bool = False,
+        ) -> Match | None:
             args = () if threshold is None else (threshold,)
-            if foreground_render is None:
-                return self._locate(screen, name, *args)
-            return self._locate(screen, name, *args, foreground_render=foreground_render)
+            kwargs = {"lobby_text_fallback": True} if lobby_text_fallback else {}
+            if content_render is not None:
+                kwargs["content_render"] = content_render
+            return self._locate(screen, name, *args, **kwargs)
 
         if not valid_game_frame(screen):
             return PageObservation("invalid", 0.0)
@@ -1218,12 +1233,12 @@ class Epic7Navigator:
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
 
-        exit_title = foreground("exit_title", 0.90)
-        exit_cancel = foreground("exit_cancel")
+        exit_title = shadow_anchor("exit_title", 0.90)
+        exit_cancel = shadow_anchor("exit_cancel")
         if exit_title and exit_cancel:
             return PageObservation("exit_dialog", min(exit_title.score, exit_cancel.score))
-        exit_title_updated = foreground("exit_title_updated", 0.90)
-        exit_cancel_updated = foreground("exit_cancel_updated")
+        exit_title_updated = shadow_anchor("exit_title_updated", 0.90)
+        exit_cancel_updated = shadow_anchor("exit_cancel_updated")
         if exit_title_updated and exit_cancel_updated:
             return PageObservation(
                 "exit_dialog",
@@ -1248,8 +1263,8 @@ class Epic7Navigator:
         # 模态弹窗 > 快捷菜单 > 底页；菜单以两个专有入口图标同时命中确认。
         # 三张菜单帧网格分1.0000/0.9978/0.7987，低分为礼物遮挡；
         # 两图标最低0.997，218张样本中各仅三张菜单帧过阈，次高0.41/0.44。
-        menu_hero = foreground("quick_menu_hero")
-        menu_knights = foreground("quick_menu_knights")
+        menu_hero = shadow_anchor("quick_menu_hero")
+        menu_knights = shadow_anchor("quick_menu_knights")
         if menu_hero and menu_knights:
             return PageObservation(
                 "quick_menu", min(menu_hero.score, menu_knights.score)
@@ -1322,26 +1337,24 @@ class Epic7Navigator:
         #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
         # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
         # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
-        lobby_story_orig = self._locate(screen, "lobby_story", 0.80)
-        lobby_story_white = self._locate(screen, "lobby_story_tight_white", 0.90)
+        lobby_story_orig = shadow_anchor("lobby_story", 0.80)
+        lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
         lobby_story = lobby_story_orig or lobby_story_white
-        lobby_arena = self._locate(screen, "lobby_arena")
-        lobby_battle = self._locate(screen, "lobby_battle")
+        lobby_arena = shadow_anchor("lobby_arena")
+        lobby_battle = shadow_anchor("lobby_battle")
         lobby_secondary = max(
             (match for match in (lobby_arena, lobby_battle) if match is not None),
             key=lambda match: match.score,
             default=None,
         )
         if lobby_story and lobby_secondary is None:
-            lobby_secondary = self._locate(screen, "lobby_side_story")
+            lobby_secondary = shadow_anchor("lobby_side_story")
         # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
         # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
         # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
         if lobby_story_white is not None and lobby_secondary is None:
             for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
-                lobby_secondary = self._locate(
-                    screen, anchor, lobby_text_fallback=True
-                )
+                lobby_secondary = shadow_anchor(anchor, lobby_text_fallback=True)
                 if lobby_secondary is not None:
                     break
         if lobby_story and lobby_secondary:

@@ -78,11 +78,11 @@ python -m auto_game_unified.tools.frame_geometry_check --backend emulator --lobb
 
 `python -m auto_game_unified.tools.frame_geometry_check --fixture <PNG> --fixture-backend pc --native-lobby-battle`
 
-默认用本地截图，不调用路线、不执行点击。传 1920×1080 原始游戏图时，候选直接读取游戏内容，只在需要保持 OCR 边界的局部窗口补齐边缘；全页对照使用同一导航顺序：试跑只把退出确认框和快捷菜单两组前景证据改由原图读取，未迁移的弹窗、页证据和动作规则仍走旧导航。也可传补边纯黑的 1982×1132 历史截图；非黑补边不算等价样本。另一端用 `--fixture-backend emulator`。
+默认用本地截图，不调用路线、不执行点击。传 1920×1080 原始游戏图时，候选直接读取游戏内容，只在需要保持 OCR 边界的局部窗口补齐边缘；全页对照使用同一导航顺序：试跑将退出确认框、快捷菜单及大厅主辅锚点改由原图读取，包括 EVENT 徽标、支线文字核验和大厅的文字兜底；未迁移的弹窗、其他页证据和动作规则仍走旧导航。也可传补边纯黑的 1982×1132 历史截图；非黑补边不算等价样本。另一端用 `--fixture-backend emulator`。
 
 若单独实机核对，改为 `--backend pc --native-lobby-battle` 或 `--backend emulator --native-lobby-battle`。各端通过现有取图路径读取一帧原始游戏画面；PC 保留后台抓帧校验和有界重试，模拟器保留 ADB 解码及 RGB 转换。不在此工具中点击、跑路线或导出图片；捕获可能按既有后端契约恢复窗口或建立 ADB 连接。JSON 中 `input_domain=content_capture` 表明走了原始抓图入口，不证明设备输入。旧工具参数和默认业务画布不变。
 
-`same_fallback_and_point` 才表示旧版确认为大厅、确实走到文字兜底，新版同分同点且落点在游戏范围内。快捷菜单或其他页即使局部有命中也不给拟点；前景判定与旧版不同会报 `native_foreground_disagrees`，不给拟点；主模板已命中是 `standard_anchor_not_in_scope`，不算本试点通过。退出码 2 表示不可比或两版不一致，0 不等于识别成功。此试跑不证明整个大厅或任一路线可以脱离旧画布。
+`same_fallback_and_point` 才表示旧版确认为大厅、确实走到文字兜底，新版同分同点且落点在游戏范围内。快捷菜单或其他页即使局部有命中也不给拟点；判页不同会报 `native_page_disagrees`，不给拟点；主模板两边均命中同一点是 `same_standard_anchor`（只验证主模板，不算文字兜底通过）。退出码 2 表示不可比或两版不一致，0 不等于识别成功。此试跑不证明整个大厅或任一路线可以脱离旧画布。
 
 ### 能离线核对什么
 

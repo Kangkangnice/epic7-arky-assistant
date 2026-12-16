@@ -998,7 +998,7 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNotNone(candidate, "observe() 里没找到快捷菜单的双图标判据")
         assert candidate is not None
 
-        # 判据里要求的变量，必须在同函数内被赋成 ``self._locate(screen, "<锚点>")``。
+        # 两项都必须由明确的导航锚点赋值，含现场对照时的前景取图入口。
         wanted = {v.id for v in candidate.values if isinstance(v, ast.Name)}
         located: dict[str, str] = {}
         for node in ast.walk(tree):
@@ -1010,7 +1010,10 @@ class NavigationTests(unittest.TestCase):
             ):
                 continue
             call = node.value
-            if getattr(call.func, "attr", None) != "_locate":
+            if not (
+                getattr(call.func, "attr", None) == "_locate"
+                or isinstance(call.func, ast.Name) and call.func.id == "shadow_anchor"
+            ):
                 continue
             anchor = next(
                 (

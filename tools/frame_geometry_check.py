@@ -185,8 +185,8 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
 def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     """Compare a raw-frame evidence reader to production; never run a route.
 
-    Production page admission still uses the legacy baseline. The native reader
-    is run separately and receives only the original game content.
+    Replays the same page ordering with only the exit dialog and quick menu
+    locators switched to native content. Other page gates retain their legacy reader.
     """
     from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
 
@@ -213,7 +213,9 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         # For raw input the baseline alone needs a padded frame. The native
         # detection above completes before this frame even exists.
         legacy = geometry.embed_render_frame(render) if legacy is None else legacy
-        page = navigator.observe(legacy).name
+        normal_page = navigator.observe(legacy)
+        shadow_page = navigator._observe_page(legacy, foreground_render=render)
+        page = normal_page.name
         reference = None
         standard = None
         if page == "lobby":
@@ -232,7 +234,9 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     old = summarize(reference, is_legacy=True)
     trial = summarize(native, is_legacy=False)
     verified = None
-    if page != "lobby":
+    if normal_page != shadow_page:
+        status = "native_foreground_disagrees"
+    elif page != "lobby":
         status = "not_on_lobby"
     elif standard is not None:
         status = "standard_anchor_not_in_scope"
@@ -249,6 +253,8 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     return {
         "mode": "read_only", "status": status, "input_domain": input_domain,
         "observations": 1, "recognition_backend": backend, "legacy_page": page,
+        "foreground_shadow_page": shadow_page.name,
+        "foreground_matches_reference": normal_page == shadow_page,
         "legacy_candidate": old, "native_evidence": trial, "verified_point_in_content": verified,
     }
 
@@ -353,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.backend:
                 report["input_domain"] = "content_capture"
             print(json.dumps(report, ensure_ascii=True, indent=2))
-            return 2 if report["status"] in {"incompatible_historical_padding", "native_disagrees"} else 0
+            return 2 if report["status"] in {"incompatible_historical_padding", "native_disagrees", "native_foreground_disagrees"} else 0
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,
             lobby_battle_candidate=args.lobby_battle_candidate,

@@ -210,6 +210,13 @@ _WHITE_TEXT_CENTER_FIX = {
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
 
 
+# Only these complete guards have a content-coordinate shadow reader.
+_CONTENT_FOREGROUND_ANCHORS = frozenset({
+    "exit_title", "exit_cancel", "exit_title_updated", "exit_cancel_updated",
+    "quick_menu_hero", "quick_menu_knights",
+})
+
+
 @dataclass(frozen=True)
 class PageObservation:
     name: str
@@ -974,6 +981,7 @@ class Epic7Navigator:
         threshold: float = 0.82,
         *,
         lobby_text_fallback: bool = False,
+        foreground_render: np.ndarray | None = None,
     ) -> Optional[Match]:
         """在锚点区域内找到过阈的匹配。
 
@@ -991,6 +999,30 @@ class Epic7Navigator:
         ``lobby_text_fallback`` 只允许大厅语境传入：右侧三个文字入口在既有候选
         全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
+        if foreground_render is not None and (
+            name not in _CONTENT_FOREGROUND_ANCHORS or lobby_text_fallback
+        ):
+            raise ValueError("anchor does not support content foreground inspection")
+        region = self._REGIONS[name]
+        search_frame, search_region, reference = screen, region, REFERENCE_SIZE
+        if foreground_render is not None:
+            roi = frame_geometry.render_roi_for_legacy_region(foreground_render, region)
+            if roi is None:
+                raise ValueError("foreground search region is outside game content")
+            search_frame = roi.pixels
+            reference = (search_frame.shape[1], search_frame.shape[0])
+            search_region = (0, 0, *reference)
+
+        def locate(anchor, template, cutoff, *, mode, text=False):
+            match = locate_with_fallback(
+                anchor, search_frame, template, cutoff, region=search_region,
+                reference_size=reference, mode=mode, text=text,
+            )
+            if match is None or foreground_render is None:
+                return match
+            x, y = region[:2]
+            return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+
         masked_threshold = WHITE_MASK_ANCHORS.get(name)
         if masked_threshold is not None:
             threshold = masked_threshold
@@ -1008,16 +1040,7 @@ class Epic7Navigator:
                 if name in WHITE_MASK_ANCHORS
                 else MATCH_MODE_RAW
             )
-            match = locate_with_fallback(
-                name,
-                screen,
-                template,
-                threshold,
-                region=self._REGIONS[name],
-                reference_size=REFERENCE_SIZE,
-                mode=mode,
-                text=name in NAV_TEXT_ANCHORS,
-            )
+            match = locate(name, template, threshold, mode=mode, text=name in NAV_TEXT_ANCHORS)
             if match is None or match.score < threshold:
                 continue
             if best is None or match.score > best.score:
@@ -1035,15 +1058,7 @@ class Epic7Navigator:
 
         for extra_name in EXTRA_WHITE_CANDIDATES.get(name, ()):
             template = getattr(self.templates, extra_name)
-            match = locate_with_fallback(
-                extra_name,
-                screen,
-                template,
-                WHITE_TEXT_THRESHOLD,
-                region=self._REGIONS[name],
-                reference_size=REFERENCE_SIZE,
-                mode=MATCH_MODE_WHITE_MASK,
-            )
+            match = locate(extra_name, template, WHITE_TEXT_THRESHOLD, mode=MATCH_MODE_WHITE_MASK)
             if match is not None and match.score >= WHITE_TEXT_THRESHOLD:
                 # 白字模板的几何中心不等于文字中心（见 ``_WHITE_TEXT_CENTER_FIX``），
                 # 这里把 center 校到文字中心，点击点才不会落到字的边上。
@@ -1055,6 +1070,8 @@ class Epic7Navigator:
                         scale=match.scale,
                     )
                 return match
+        if foreground_render is not None:
+            return None
         if name == "lobby_side_story":
             region = (1680, 380, 250, 130)
             template = self.templates.lobby_side_story
@@ -1119,7 +1136,15 @@ class Epic7Navigator:
                 )
         return observation
 
-    def _observe_page(self, screen: np.ndarray) -> PageObservation:
+    def _observe_page(
+        self, screen: np.ndarray, *, foreground_render: np.ndarray | None = None,
+    ) -> PageObservation:
+        def foreground(name: str, threshold: float | None = None) -> Match | None:
+            args = () if threshold is None else (threshold,)
+            if foreground_render is None:
+                return self._locate(screen, name, *args)
+            return self._locate(screen, name, *args, foreground_render=foreground_render)
+
         if not valid_game_frame(screen):
             return PageObservation("invalid", 0.0)
 
@@ -1193,12 +1218,12 @@ class Epic7Navigator:
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
 
-        exit_title = self._locate(screen, "exit_title", 0.90)
-        exit_cancel = self._locate(screen, "exit_cancel")
+        exit_title = foreground("exit_title", 0.90)
+        exit_cancel = foreground("exit_cancel")
         if exit_title and exit_cancel:
             return PageObservation("exit_dialog", min(exit_title.score, exit_cancel.score))
-        exit_title_updated = self._locate(screen, "exit_title_updated", 0.90)
-        exit_cancel_updated = self._locate(screen, "exit_cancel_updated")
+        exit_title_updated = foreground("exit_title_updated", 0.90)
+        exit_cancel_updated = foreground("exit_cancel_updated")
         if exit_title_updated and exit_cancel_updated:
             return PageObservation(
                 "exit_dialog",
@@ -1223,8 +1248,8 @@ class Epic7Navigator:
         # 模态弹窗 > 快捷菜单 > 底页；菜单以两个专有入口图标同时命中确认。
         # 三张菜单帧网格分1.0000/0.9978/0.7987，低分为礼物遮挡；
         # 两图标最低0.997，218张样本中各仅三张菜单帧过阈，次高0.41/0.44。
-        menu_hero = self._locate(screen, "quick_menu_hero")
-        menu_knights = self._locate(screen, "quick_menu_knights")
+        menu_hero = foreground("quick_menu_hero")
+        menu_knights = foreground("quick_menu_knights")
         if menu_hero and menu_knights:
             return PageObservation(
                 "quick_menu", min(menu_hero.score, menu_knights.score)

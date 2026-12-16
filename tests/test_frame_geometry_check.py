@@ -665,3 +665,42 @@ def test_native_live_probe_rejects_a_backend_returning_legacy_pixels(canvas, mon
     monkeypatch.setattr(check, "_capture_once", lambda *_args, **_kwargs: canvas)
     assert check.main(["--backend", "pc", "--native-lobby-battle"]) == 1
     assert '"error": "ValueError"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("fixture", "page"), [
+    ("exit_dialog", "exit_dialog"),
+    ("exit_dialog_updated", "exit_dialog"),
+    ("quick_menu_over_lobby", "quick_menu"),
+    ("quick_menu_over_arena_live_20261030", "quick_menu"),
+])
+def test_raw_foreground_replay_preserves_real_overlays_before_admitting_lobby(fixture, page, backend):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    frame = _navigation_frame(fixture)
+    report = check.inspect_native_lobby_battle(render_view(frame), backend=backend)
+    assert report["legacy_page"] == report["foreground_shadow_page"] == page
+    assert report["foreground_matches_reference"]
+    assert report["status"] == "not_on_lobby"
+    assert report["verified_point_in_content"] is None
+
+
+def test_raw_upper_layer_disagreement_cannot_confirm_battle_point(monkeypatch):
+    from auto_game_unified.games.epic7 import navigation
+    from auto_game_unified.core.frame_geometry import render_view
+
+    original = navigation.Epic7Navigator._locate
+
+    def conflicting(self, screen, name, *args, **kwargs):
+        if kwargs.get("foreground_render") is not None and name in {"exit_title", "exit_cancel"}:
+            return navigation.Match((995, 600), 0.99, 1.0)
+        return original(self, screen, name, *args, **kwargs)
+
+    monkeypatch.setattr(navigation.Epic7Navigator, "_locate", conflicting)
+    frame = _navigation_frame("lobby_bright_illustration_live_20261215")
+    report = check.inspect_native_lobby_battle(render_view(frame), backend="pc")
+    assert report["legacy_page"] == "lobby"
+    assert report["foreground_shadow_page"] == "exit_dialog"
+    assert report["native_evidence"]["point_in_content"] == [1818, 486]
+    assert report["status"] == "native_foreground_disagrees"
+    assert report["verified_point_in_content"] is None

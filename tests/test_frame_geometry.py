@@ -140,3 +140,25 @@ def test_anchored_region_keeps_exact_legacy_pixels_at_content_and_padding_edges(
 
     np.testing.assert_array_equal(new_crop, canvas[y:y + h, x:x + w])
     assert not new_crop.size or np.shares_memory(new_crop, canvas)
+
+
+@pytest.mark.parametrize("region", [(20, 80, 12, 7), (1914, 45, 15, 13), (1920, 52, 12, 7)])
+def test_raw_roi_matches_reference_without_allocating_full_canvas(region, monkeypatch):
+    source = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    source[:50] = (71, 29, 182)
+    canvas = frame_geometry.embed_render_frame(source)
+
+    def forbid_embed(*_args):
+        pytest.fail("a raw region must not allocate a full legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embed)
+    expected = frame_geometry.compatible_render_roi(canvas, region)
+    raw = frame_geometry.render_roi_for_legacy_region(source, region)
+    if expected is None:
+        assert raw is None
+    else:
+        assert raw is not None and raw.origin == expected.origin
+        assert not raw.pixels.flags.writeable and source.flags.writeable
+        np.testing.assert_array_equal(raw.pixels, expected.pixels)
+    with pytest.raises(ValueError, match="raw game RGB frame"):
+        frame_geometry.render_roi_for_legacy_region(canvas, region)

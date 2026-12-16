@@ -127,8 +127,8 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
     }
 
 
-def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -> dict:
-    """Shadow the real navigator; only the Battle text fallback can differ."""
+def _read_only_navigator(backend: str, *, battle_content_pilot: bool):
+    """Use production navigation without a capture or an input channel."""
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -141,8 +141,15 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
     loaded = build_navigation_templates(templates)
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
                       back=forbidden, emit=lambda _: None)
-    baseline = Epic7Navigator(loaded, runtime, template_root=templates, battle_content_pilot=False)
-    shadow = Epic7Navigator(loaded, runtime, template_root=templates, battle_content_pilot=True)
+    return Epic7Navigator(
+        loaded, runtime, template_root=templates, battle_content_pilot=battle_content_pilot,
+    )
+
+
+def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -> dict:
+    """Shadow the real navigator; only the Battle text fallback can differ."""
+    baseline = _read_only_navigator(backend, battle_content_pilot=False)
+    shadow = _read_only_navigator(backend, battle_content_pilot=True)
 
     def inspect(navigator):
         page = navigator.observe(legacy).name
@@ -171,6 +178,77 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
     else:
         status = "same_lobby_and_battle_point"
     return {"legacy": current, "compatible_roi": proposed, "status": status}
+
+
+def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
+    """Compare a raw-frame evidence reader to production; never run a route.
+
+    Production page admission still uses the legacy baseline. The native reader
+    is run separately and receives only the original game content.
+    """
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+
+    if frame.shape == geometry.REFERENCE_SIZE[::-1] + (3,):
+        render = geometry.render_view(frame)
+        render_w, _ = geometry.RENDER_SIZE
+        if frame[:geometry.LEGACY_TOP].any() or frame[:, render_w:].any():
+            return {"mode": "read_only", "status": "incompatible_historical_padding",
+                    "recognition_backend": backend, "verified_point_in_content": None}
+        legacy = frame
+        input_domain = "legacy_fixture"
+    elif frame.shape == geometry.RENDER_SIZE[::-1] + (3,) and frame.dtype == np.uint8:
+        render = frame
+        legacy = None
+        input_domain = "content_fixture"
+    else:
+        raise ValueError("expected legacy or raw RGB landscape fixture; no resizing")
+
+    render = render.view()
+    render.setflags(write=False)
+    with matching_backend(backend):
+        navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        native = locate_battle_in_render(render, navigator.templates.lobby_battle)
+        # For raw input the baseline alone needs a padded frame. The native
+        # detection above completes before this frame even exists.
+        legacy = geometry.embed_render_frame(render) if legacy is None else legacy
+        page = navigator.observe(legacy).name
+        reference = None
+        standard = None
+        if page == "lobby":
+            standard = navigator._locate(legacy, "lobby_battle")
+            reference = standard or navigator._locate(legacy, "lobby_battle", lobby_text_fallback=True)
+
+    def summarize(match, *, is_legacy):
+        if match is None:
+            return None
+        point = geometry.to_render_point(match.center) if is_legacy else match.center
+        if point is not None and geometry.to_legacy_point(point) is None:
+            point = None
+        return {"point_in_content": list(point) if point is not None else None,
+                "score": match.score, "scale": match.scale}
+
+    old = summarize(reference, is_legacy=True)
+    trial = summarize(native, is_legacy=False)
+    verified = None
+    if page != "lobby":
+        status = "not_on_lobby"
+    elif standard is not None:
+        status = "standard_anchor_not_in_scope"
+    elif old != trial:
+        status = "native_disagrees"
+    elif old is None or old["point_in_content"] is None:
+        status = "no_confirmed_target"
+    else:
+        offset = navigator._click_offset("lobby_battle")
+        x, y = old["point_in_content"]
+        point = (x + offset[0], y + offset[1])
+        verified = list(point) if geometry.to_legacy_point(point) is not None else None
+        status = "same_fallback_and_point" if verified is not None else "no_confirmed_target"
+    return {
+        "mode": "read_only", "status": status, "input_domain": input_domain,
+        "observations": 1, "recognition_backend": backend, "legacy_page": page,
+        "legacy_candidate": old, "native_evidence": trial, "verified_point_in_content": verified,
+    }
 
 
 def inspect_canvas(
@@ -243,7 +321,14 @@ def main(argv: list[str] | None = None) -> int:
         "--fixture-backend", choices=("pc", "emulator"),
         help="matching profile for a saved PNG; proves no device behavior",
     )
+    parser.add_argument(
+        "--native-lobby-battle", action="store_true",
+        help="fixture-only: compare raw Battle text evidence against the legacy navigator",
+    )
     args = parser.parse_args(argv)
+    if args.native_lobby_battle and (args.backend or args.lobby_battle_text
+                                     or args.lobby_battle_candidate or args.lobby_battle_navigation):
+        parser.error("--native-lobby-battle requires --fixture and no other probe")
     if args.backend and args.fixture_backend:
         parser.error("--fixture-backend requires --fixture")
     source = args.backend or "fixture"
@@ -255,6 +340,10 @@ def main(argv: list[str] | None = None) -> int:
             if frame_bgr is None:
                 raise ValueError("invalid fixture")
             frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        if args.native_lobby_battle:
+            report = inspect_native_lobby_battle(frame, backend=args.fixture_backend or "pc")
+            print(json.dumps(report, ensure_ascii=True, indent=2))
+            return 2 if report["status"] in {"incompatible_historical_padding", "native_disagrees"} else 0
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,
             lobby_battle_candidate=args.lobby_battle_candidate,

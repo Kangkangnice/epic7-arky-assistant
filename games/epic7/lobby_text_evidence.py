@@ -113,24 +113,35 @@ def battle_content_region() -> tuple[int, int, int, int]:
     return clipped
 
 
-def locate_battle_on_content(
-    legacy: np.ndarray, template: np.ndarray,
-) -> tuple[Match | None, bool]:
-    """Read Battle from a small content window with an equivalent right edge.
-
-    Return a content-domain candidate and whether the legacy search rectangle
-    is exactly reconstructible. No page decision or game input is made here.
-    """
-    roi = frame_geometry.compatible_render_roi(legacy, _BATTLE_REGION)
-    if roi is None:
-        return None, False
+def _match_battle_window(
+    roi: frame_geometry.ContentROI, template: np.ndarray, *,
+    trace_source: ExactTextTraceSource | None = None,
+) -> Match | None:
     height, width = roi.pixels.shape[:2]
     match = confirm_text_template(
         roi.pixels, template, (0, 0, width, height), "战斗", (width, height),
-        threshold=_BATTLE_THRESHOLD,
-        trace_source=ExactTextTraceSource(legacy, _BATTLE_REGION[:2], frame_geometry.REFERENCE_SIZE),
+        threshold=_BATTLE_THRESHOLD, trace_source=trace_source,
     )
     if match is None:
-        return None, True
+        return None
     x, y = roi.origin
-    return Match((match.center[0] + x, match.center[1] + y), match.score, match.scale), True
+    return Match((match.center[0] + x, match.center[1] + y), match.score, match.scale)
+
+
+def locate_battle_in_render(render: np.ndarray, template: np.ndarray) -> Match | None:
+    """Read only Battle evidence from a raw game frame; never authorize input."""
+    roi = frame_geometry.render_roi_for_legacy_region(render, _BATTLE_REGION)
+    return _match_battle_window(roi, template) if roi is not None else None
+
+
+def locate_battle_on_content(
+    legacy: np.ndarray, template: np.ndarray,
+) -> tuple[Match | None, bool]:
+    """Read Battle in content coordinates when the legacy crop can be reconstructed."""
+    roi = frame_geometry.compatible_render_roi(legacy, _BATTLE_REGION)
+    if roi is None:
+        return None, False
+    return _match_battle_window(
+        roi, template,
+        trace_source=ExactTextTraceSource(legacy, _BATTLE_REGION[:2], frame_geometry.REFERENCE_SIZE),
+    ), True

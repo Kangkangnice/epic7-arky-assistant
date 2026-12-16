@@ -101,32 +101,50 @@ def crop_at_legacy_region(
     return legacy_frame[y:y + height, x:x + width]
 
 
-def compatible_render_roi(
-    legacy: np.ndarray, region: tuple[int, int, int, int],
+def render_roi_for_legacy_region(
+    render: np.ndarray, region: tuple[int, int, int, int],
 ) -> ContentROI | None:
-    """Rebuild one local window from content only if it is identical to the old crop.
+    """Read a reference rectangle from raw game pixels without embedding a full canvas.
 
-    Historical or noncanonical padding is not assumed black. Rectangles outside
-    the supported canvas or without any game pixels have no eligible view.
+    Only the requested window is padded when it crosses the reference edge.
+    Its origin is in the game even when the local ROI starts above the game.
     """
+    width, height = RENDER_SIZE
+    if render.shape != (height, width, 3) or render.dtype != np.uint8:
+        raise ValueError("expected raw game RGB frame; no implicit resizing")
     clipped = clip_legacy_region_to_render(region)
     if clipped is None:
-        return None
-    try:
-        content = render_view(legacy)
-    except ValueError:
         return None
     x, y, w, h = region
     left, top, clipped_w, clipped_h = clipped
     origin = (x, y - LEGACY_TOP)
     dx, dy = left - origin[0], top - origin[1]
-    visible = content[top:top + clipped_h, left:left + clipped_w]
+    visible = render[top:top + clipped_h, left:left + clipped_w]
     if (clipped_w, clipped_h) == (w, h):
         patch = visible.view()
     else:
         patch = np.zeros((h, w, 3), dtype=np.uint8)
         patch[dy:dy + clipped_h, dx:dx + clipped_w] = visible
-    if not np.array_equal(patch, legacy[y:y + h, x:x + w]):
-        return None
     patch.setflags(write=False)
     return ContentROI(patch, origin)
+
+
+def compatible_render_roi(
+    legacy: np.ndarray, region: tuple[int, int, int, int],
+) -> ContentROI | None:
+    """Return a content window only if it exactly represents this legacy crop.
+
+    Historical or noncanonical padding is not assumed black. Rectangles outside
+    the supported canvas or without any game pixels have no eligible view.
+    """
+    try:
+        content = render_view(legacy)
+    except ValueError:
+        return None
+    window = render_roi_for_legacy_region(content, region)
+    if window is None:
+        return None
+    x, y, w, h = region
+    if not np.array_equal(window.pixels, legacy[y:y + h, x:x + w]):
+        return None
+    return window

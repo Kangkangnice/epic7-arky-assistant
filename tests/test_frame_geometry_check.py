@@ -323,9 +323,10 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
 ):
     from pathlib import Path
 
-    from auto_game_unified.core.frame_geometry import to_render_point
-    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.frame_geometry import render_view, to_legacy_point, to_render_point
+    from auto_game_unified.core.matcher import Match, matching_backend
     from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
     from auto_game_unified.games.epic7.modes import MODE_SPECS
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -338,7 +339,21 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
     assert step.source == "lobby" and step.anchor == "lobby_battle"
     assert expected_page in step.targets
 
-    def replay(pilot):
+    native_reads = []
+
+    class RawBattleTrial(Epic7Navigator):
+        def _locate_lobby_text(self, screen, anchor):
+            if anchor != step.anchor:
+                return super()._locate_lobby_text(screen, anchor)
+            render = render_view(screen)
+            native_reads.append(render.shape)
+            match = locate_battle_in_render(render, self.templates.lobby_battle)
+            if match is None:
+                return None
+            point = to_legacy_point(match.center)
+            return Match(point, match.score, match.scale) if point is not None else None
+
+    def replay(pilot, navigator_type=Epic7Navigator):
         clicks = []
         frames = iter([lobby, lobby, lobby, arrival, arrival])
 
@@ -347,7 +362,7 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
 
         runtime = Runtime(lambda: next(frames), clicks.append, back=forbidden, wake=forbidden,
                           swipe=forbidden, emit=lambda _: None)
-        navigator = Epic7Navigator(templates, runtime, sleep=lambda _: None, template_root=root,
+        navigator = navigator_type(templates, runtime, sleep=lambda _: None, template_root=root,
                                    transition_frames=5, battle_content_pilot=pilot)
         # Do not supply a source frame: the real transition must establish stable lobby itself.
         result = navigator._transition(step.source, step.targets, step.anchor, step.label)
@@ -357,7 +372,9 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
     with matching_backend(backend):
         baseline = replay(False)
         proposed = replay(True)
-    assert baseline == proposed == ([(1818, 538)], expected_page)
+        native = replay(False, RawBattleTrial)
+    assert native_reads and set(native_reads) == {(1080, 1920, 3)}
+    assert baseline == proposed == native == ([(1818, 538)], expected_page)
     assert to_render_point(proposed[0][0]) == (1818, 486)
 
 
@@ -548,3 +565,67 @@ def test_lobby_content_fallback_preserves_original_capture_and_ocr_coordinates(b
 
     with matching_backend(backend):
         assert read(True) == read(False)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_raw_lobby_battle_reader_reaches_same_target_from_real_pixels(backend, monkeypatch):
+    from auto_game_unified.core import frame_geometry as geometry
+    from auto_game_unified.games.epic7 import lobby_text_evidence as lobby
+
+    frame = _navigation_frame("lobby_bright_illustration_live_20261215")
+    rendered = geometry.render_view(frame).copy()
+    padded = False
+    embed = geometry.embed_render_frame
+    read = lobby.locate_battle_in_render
+
+    def read_without_legacy(content, template):
+        assert content.shape == (1080, 1920, 3)
+        assert not content.flags.writeable and not padded
+        return read(content, template)
+
+    def make_reference(content):
+        nonlocal padded
+        padded = True
+        return embed(content)
+
+    monkeypatch.setattr(geometry, "embed_render_frame", make_reference)
+    monkeypatch.setattr(lobby, "locate_battle_in_render", read_without_legacy)
+    result = check.inspect_native_lobby_battle(rendered, backend=backend)
+    assert padded
+    assert result["status"] == "same_fallback_and_point"
+    assert result["legacy_page"] == "lobby"
+    assert result["legacy_candidate"] == result["native_evidence"]
+    assert result["verified_point_in_content"] == [1818, 486]
+
+
+def test_native_evidence_under_wrong_page_never_yields_a_verified_point(monkeypatch):
+    from auto_game_unified.core import frame_geometry as geometry
+    from auto_game_unified.games.epic7 import lobby_text_evidence as lobby
+
+    frame = _navigation_frame("quick_menu_over_lobby")
+    # Negative control: force only the local evidence to hit; the actual
+    # production page guard must still reject this quick menu frame.
+    from auto_game_unified.core.matcher import Match
+
+    monkeypatch.setattr(lobby, "locate_battle_in_render", lambda *_: Match((1818, 486), 0.9))
+    result = check.inspect_native_lobby_battle(geometry.render_view(frame), backend="pc")
+    assert result["legacy_page"] == "quick_menu"
+    assert result["native_evidence"]["point_in_content"] == [1818, 486]
+    assert result["status"] == "not_on_lobby"
+    assert result["verified_point_in_content"] is None
+
+
+def test_native_fixture_option_declines_live_capture_and_nonzero_archive(monkeypatch, canvas, tmp_path):
+    from auto_game_unified.core.image_io import imwrite
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("unsupported input must not capture or start navigation")
+
+    monkeypatch.setattr(check, "_capture_once", forbidden)
+    monkeypatch.setattr(check, "_read_only_navigator", forbidden)
+    with pytest.raises(SystemExit, match="2"):
+        check.main(["--backend", "pc", "--native-lobby-battle"])
+    canvas[0, 0] = (1, 2, 3)
+    path = tmp_path / "有补边颜色.png"
+    assert imwrite(path, canvas[:, :, ::-1])
+    assert check.main(["--fixture", str(path), "--native-lobby-battle"]) == 2

@@ -779,3 +779,20 @@ def test_shared_forest_geometry_keeps_template_text_and_action_evidence():
                 before = read_text_backed_atom(frame_rgb, replace(atom, prefer_content_view=False), template)
                 after = read_text_backed_atom(frame_rgb, atom, template)
                 assert after == before, (name, atom.key)
+
+
+
+@pytest.mark.parametrize("name", ["popup_spring", "popup_penguin", "forest_two_claimable_00", "home"])
+def test_reward_close_content_template_preserves_page_and_action(name):
+    current = build_machine()
+    old = build_machine()
+    profile = old.templates.evidence
+    atom = profile.atom("popup_close")
+    assert atom.prefer_content_view
+    old.templates = replace(old.templates, evidence=replace(profile, atoms={
+        **profile.atoms, "popup_close": replace(atom, prefer_content_view=False),
+    }))
+    screen = frame(name)
+    assert current._read_atom(screen, "popup_close") == old._read_atom(screen, "popup_close")
+    assert current.observe_page(screen) is old.observe_page(screen)
+    assert current.next_action(screen) == old.next_action(screen)

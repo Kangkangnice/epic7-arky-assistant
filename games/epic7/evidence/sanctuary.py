@@ -257,6 +257,7 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             cardinality="repeated" if key == "claim_text" else "single",
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            prefer_content_view=key == "popup_close",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

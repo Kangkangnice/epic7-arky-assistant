@@ -193,6 +193,7 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            prefer_content_view=True,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

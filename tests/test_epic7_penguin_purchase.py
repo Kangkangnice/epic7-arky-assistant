@@ -399,3 +399,36 @@ def test_unknown_completion_overlay_blocks_quantity_purchase(templates):
     with pytest.raises(UnrecognizedScreen):
         m.next_action(frame)
     assert not m._buy_issued and m.completed_cycles == 0
+
+
+
+def test_penguin_content_matching_preserves_all_evidence_on_archived_frames(templates):
+    from dataclasses import replace
+
+    from auto_game_unified.core.matcher import matching_backend
+
+    profile = templates.evidence
+    assert profile is not None and all(atom.prefer_content_view for atom in profile.atoms.values())
+    legacy = replace(templates, evidence=replace(profile, atoms={
+        k: replace(v, prefer_content_view=False) for k, v in profile.atoms.items()
+    }))
+
+    def decision(state_machine, frame):
+        try:
+            return state_machine.next_action(frame)
+        except RuntimeError as err:
+            return type(err).__name__, str(err)
+
+    backends = set()
+    for path in sorted(FIXTURES.glob("*.png")):
+        frame = load(path.stem)
+        if frame.shape != (1132, 1982, 3):
+            continue
+        backend = "pc" if "_pc_" in path.name else "emulator"
+        backends.add(backend)
+        with matching_backend(backend):
+            before, after = machine(legacy), machine(templates)
+            for key in profile.atoms:
+                assert after._read_atom(frame, key) == before._read_atom(frame, key), (path.name, key)
+            assert decision(after, frame) == decision(before, frame), path.name
+    assert backends == {"pc", "emulator"}

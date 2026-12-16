@@ -90,6 +90,17 @@ def clip_legacy_region_to_render(
     return x, y0, x1 - x, y1 - y0
 
 
+def crop_at_legacy_region(
+    legacy_frame: np.ndarray, region: tuple[int, int, int, int],
+) -> np.ndarray:
+    """Use content for interior crops; preserve the full legacy slice otherwise."""
+    x, y, width, height = region
+    content_region = clip_legacy_region_to_render(region)
+    if content_region is not None and content_region[2:] == (width, height):
+        return crop_at_content_region(legacy_frame, content_region)[0]
+    return legacy_frame[y:y + height, x:x + width]
+
+
 def compatible_render_roi(
     legacy: np.ndarray, region: tuple[int, int, int, int],
 ) -> ContentROI | None:

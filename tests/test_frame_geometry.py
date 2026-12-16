@@ -119,3 +119,24 @@ def test_compatible_window_refuses_nonzero_historical_padding_and_wrong_frame_sh
     canvas[56, 1928] = (1, 0, 0)
     assert frame_geometry.compatible_render_roi(canvas, area) is None
     assert frame_geometry.compatible_render_roi(source, area) is None
+
+
+@pytest.mark.parametrize("area", [
+    (650, 140, 850, 170), (1910, 45, 30, 40), (1919, 1131, 8, 3),
+    (0, 0, 10, 52), (16, 250, 8, 0), (690, 1080, 800, 52),
+])
+@pytest.mark.parametrize("truncated", [False, True])
+def test_anchored_region_keeps_exact_legacy_pixels_at_content_and_padding_edges(area, truncated):
+    canvas = frame_geometry.embed_render_frame(np.zeros((1080, 1920, 3), dtype=np.uint8))
+    canvas[45:52] = (31, 64, 128)
+    canvas[:, 1920:] = (251, 37, 8)
+    canvas[51:53, 1919:1921] = (71, 29, 182)
+    canvas[209:215, 661:665] = (17, 213, 181)
+    if truncated:
+        canvas = canvas[:-31, :-88]
+    x, y, w, h = area
+
+    new_crop = frame_geometry.crop_at_legacy_region(canvas, area)
+
+    np.testing.assert_array_equal(new_crop, canvas[y:y + h, x:x + w])
+    assert not new_crop.size or np.shares_memory(new_crop, canvas)

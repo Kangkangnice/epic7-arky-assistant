@@ -26,10 +26,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import (
-    clip_legacy_region_to_render,
-    crop_at_content_region,
-)
+from auto_game_unified.core.frame_geometry import crop_at_legacy_region
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
@@ -1063,11 +1060,7 @@ class LabyrinthStoneStateMachine:
     def _shop_row_band(screen: np.ndarray, top: int, bottom: int) -> np.ndarray:
         """Read a merchandise row band around a legacy match without resampling."""
         left, _, width, _ = SHOP_LIST_CONTENT_REGION
-        height = bottom - top
-        region = clip_legacy_region_to_render((left, top, width, height))
-        if region is not None and region[2:] == (width, height):
-            return crop_at_content_region(screen, region)[0]
-        return screen[top:bottom, left:left + width]
+        return crop_at_legacy_region(screen, (left, top, width, bottom - top))
 
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:
         # Anchor each row to its item icon and full name, away from its quota/button.

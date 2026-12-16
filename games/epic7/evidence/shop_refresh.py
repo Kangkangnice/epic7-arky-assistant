@@ -10,7 +10,7 @@ from typing import Mapping
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import crop_at_content_region
+from auto_game_unified.core.frame_geometry import crop_at_content_region, crop_at_legacy_region
 from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
@@ -488,7 +488,7 @@ class ShopRefreshObserver:
     def _row_key(screen: np.ndarray, center_y: int) -> str:
         y1 = max(140, center_y - 85)
         y2 = min(screen.shape[0], center_y + 85)
-        crop = screen[y1:y2, 650:1500]
+        crop = crop_at_legacy_region(screen, (650, y1, 850, y2 - y1))
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         reduced = cv2.resize(gray, (48, 12), interpolation=cv2.INTER_AREA)
         return sha1(reduced.tobytes()).hexdigest()[:12]

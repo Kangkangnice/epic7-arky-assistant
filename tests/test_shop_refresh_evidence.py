@@ -1,3 +1,4 @@
+from hashlib import sha1
 from pathlib import Path
 
 import cv2
@@ -545,6 +546,26 @@ def test_shared_shop_recovers_fingerprints_without_guessing_paid_refresh():
         assert (observed.refresh_point is None) == (observed.refresh_price is None)
     assert observations[0].list_fingerprint == observations[1].list_fingerprint
     assert observations[0].rows == observations[1].rows
+
+def test_real_shop_rows_keep_the_same_key_in_content_coordinates():
+    from auto_game_unified.core.matcher import load_template
+
+    cases = (
+        ("emulator", FIXTURES / "mystic_row_live_20260831.png"),
+        ("pc", PC_FIXTURES / "shop_refresh_unknown_pc_live_20261106.png"),
+    )
+    for backend, fixture in cases:
+        observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+        frame = load_template(str(fixture))
+        observation = observer.observe(frame)
+        assert observation.page is ShopPage.SHOP and observation.rows
+        for row in observation.rows:
+            _, center_y = row.item_center
+            original = frame[max(140, center_y - 85):center_y + 85, 650:1500]
+            gray = cv2.cvtColor(original, cv2.COLOR_RGB2GRAY)
+            reduced = cv2.resize(gray, (48, 12), interpolation=cv2.INTER_AREA)
+            assert row.row_key == sha1(reduced.tobytes()).hexdigest()[:12]
+
 
 def test_invalid_competing_scores_never_choose_a_shop_item():
     for invalid in (float("nan"), float("inf"), float("-inf")):

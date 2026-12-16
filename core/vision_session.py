@@ -602,32 +602,39 @@ def _profile_measurement(
     screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
 ) -> NativeAtomReading:
     frame, region, reference_size = screen, atom.region, atom.reference_size
-    legacy_dy = 0
+    legacy_offset = (0, 0)
     if atom.prefer_content_view and reference_size == frame_geometry.REFERENCE_SIZE:
         converted = frame_geometry.clip_legacy_region_to_render(region)
-        # Even black padding can change template peaks. Never shrink the search.
         if converted is not None and converted[2:] == region[2:]:
             try:
                 frame = frame_geometry.render_view(screen)
             except ValueError:
                 pass
             else:
-                legacy_dy = region[1] - converted[1]
+                legacy_offset = (0, region[1] - converted[1])
                 region, reference_size = converted, frame_geometry.RENDER_SIZE
+        elif converted is not None:
+            # Keep the full search rectangle even when it crosses padding.
+            patch = frame_geometry.compatible_render_roi(screen, region)
+            if patch is not None:
+                x, y, width, height = region
+                frame, region, reference_size = patch.pixels, (0, 0, width, height), (width, height)
+                legacy_offset = (x, y)
     reading = current_session().read_native_atom(
         frame, Anchor(template, region, atom.threshold, reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Smooth matching must not collapse distinct variants onto one template.
         text_fallback=atom.text_fallback and not atom.alt_template_paths,
     )
-    if not legacy_dy:
+    if legacy_offset == (0, 0):
         return reading
 
     def legacy_match(match: matcher.Match | None) -> matcher.Match | None:
         if match is None:
             return None
         x, y = match.center
-        return replace(match, center=(x, y + legacy_dy))
+        dx, dy = legacy_offset
+        return replace(match, center=(x + dx, y + dy))
 
     attempt = reading.attempt
     return replace(reading, candidate=legacy_match(reading.candidate), attempt=replace(

@@ -312,7 +312,7 @@ def test_fever_and_challenge_signals_are_independent_of_priority():
     assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))
 
 
-def test_interior_template_pilot_matches_original_measurements_on_both_clients():
+def test_content_template_pilot_matches_original_measurements_on_both_clients():
     from dataclasses import replace
 
     from auto_game_unified.core.matcher import load_template, matching_backend
@@ -321,7 +321,7 @@ def test_interior_template_pilot_matches_original_measurements_on_both_clients()
 
     profile = build_blacksmith_evidence(TEMPLATES)
     atoms = [atom for atom in profile.atoms.values() if atom.prefer_content_view]
-    assert len(atoms) == 6 and not profile.atom("home_title").prefer_content_view
+    assert len(atoms) == 7 and profile.atom("home_title").prefer_content_view
     templates = {atom.key: load_template(str(TEMPLATES / atom.template_path)) for atom in atoms}
     covered = set()
     for path in sorted(FIXTURES.glob("*.png")):

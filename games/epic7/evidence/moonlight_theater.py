@@ -75,9 +75,6 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     # ``STORY_HUD_REGION`` 上面那段。
     "story_hud": (1500, 40, 440, 140),
     # 本路线补充战斗HUD三锚点；血量及头像含变化内容，需多队伍实帧验证。
-    "battle_hp_bar": (388, 1052, 164, 60),
-    "battle_avatar_axis": (0, 288, 86, 148),
-    "battle_round_buttons": (1798, 904, 118, 118),
     # 复用的两张：区域沿用各自路线的实测值。
     "battle_clear": (400, 200, 1000, 500),
     "reward_popup_close": (840, 800, 300, 70),
@@ -102,9 +99,6 @@ _TEMPLATE_PATHS = {
     "ticket_cancel": "ticket_cancel.png",
     "story_continue": "story_continue.png",
     "story_hud": "story_hud.png",
-    "battle_hp_bar": "battle_hp_bar.png",
-    "battle_avatar_axis": "battle_avatar_axis.png",
-    "battle_round_buttons": "battle_round_buttons.png",
     "battle_clear": "../side_story/battle_clear.png",
     "reward_popup_close": "../sanctuary/popup_close.png",
 }
@@ -142,14 +136,6 @@ MATCH_MODES = {
 # OCR 单读「进行观览」字样，避开左侧票根和右侧集数。关闭覆盖图时，
 # 分集页还必须看见未被弹窗压暗的返回箭头，才接受这个候选。
 WATCH_TEXT_REGION = (1130, 1010, 250, 90)
-
-# 共享战斗布局可能漏识别本路线彩色行动头像（白占比0.037）；三HUD候选补充。
-# battle夹具三项均1.0000，其余13帧单项最高0.4700（CLEAR回合按钮）。
-# 投票与剧情排除由 observe_page 实施；变化血量及头像仍需更多样本。
-BATTLE_ANCHORS = ("battle_hp_bar", "battle_avatar_axis", "battle_round_buttons")
-#: 三枚里至少命中几枚才算战斗。取 2 而不是 1：单枚的容错靠「任何一枚都能骗过」换来的，
-#: 而 2/3 在 14 张夹具上**误报 0 次**、真阳 3/3（数据见上表）。
-BATTLE_ANCHOR_VOTES = 2
 
 # 角标脉动，模板未命中时局部橙色像素补充。
 # 44×44区域可领262、其余13帧0；放大至200×160会混入战斗241、分集138。
@@ -284,9 +270,6 @@ _VISUAL_KINDS = {
     "ticket_cancel": VisualKind.TEXT,
     "story_continue": VisualKind.ICON,
     "story_hud": VisualKind.ICON,
-    "battle_hp_bar": VisualKind.COMPOSITE,
-    "battle_avatar_axis": VisualKind.COMPOSITE,
-    "battle_round_buttons": VisualKind.COMPOSITE,
     "battle_clear": VisualKind.WHITE_GLYPH,
     "reward_popup_close": VisualKind.TEXT,
 }

@@ -10,6 +10,7 @@ from typing import Mapping
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import RENDER_SIZE, render_view, to_legacy_point
 from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
@@ -388,6 +389,23 @@ def list_fingerprint(
     return np.packbits(bits).tobytes().hex()
 
 
+def content_list_fingerprint(
+    legacy_frame: np.ndarray, region: tuple[int, int, int, int],
+) -> str:
+    """Hash a list rectangle in game coordinates; input still uses the legacy frame contract."""
+    x, y, width, height = region
+    origin = to_legacy_point((x, y))
+    if (origin is None or min(width, height) <= 0
+            or x + width > RENDER_SIZE[0] or y + height > RENDER_SIZE[1]):
+        raise ValueError("list region must lie inside game content")
+    try:
+        content = render_view(legacy_frame)
+    except ValueError:
+        # Some archived/test frames are not canonical. Preserve their original legacy slice.
+        return list_fingerprint(legacy_frame, (*origin, width, height))
+    return list_fingerprint(content, region)
+
+
 def changed_shop_rows(
     left: tuple[str, ...], right: tuple[str, ...]
 ) -> tuple[int, int]:
@@ -410,7 +428,7 @@ def changed_shop_rows(
 
 class ShopRefreshObserver:
     _ITEM_REGION = (650, 140, 380, 992)
-    _LIST_REGION = (650, 140, 1270, 992)
+    _LIST_CONTENT_REGION = (650, 88, 1270, 992)
 
     def __init__(self, profile: EvidenceProfile, template_root: Path) -> None:
         self.profile = profile
@@ -471,7 +489,7 @@ class ShopRefreshObserver:
 
     @staticmethod
     def _fingerprint(screen: np.ndarray) -> str:
-        return list_fingerprint(screen, ShopRefreshObserver._LIST_REGION)
+        return content_list_fingerprint(screen, ShopRefreshObserver._LIST_CONTENT_REGION)
 
     @staticmethod
     def _row_key(screen: np.ndarray, center_y: int) -> str:

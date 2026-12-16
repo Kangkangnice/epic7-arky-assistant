@@ -457,7 +457,6 @@ def _list_frame(group, name):
 
 @pytest.mark.parametrize("suffix", ["a", "b", "c"])
 def test_shop_local_window_preserves_real_scroll_and_settle_evidence(suffix):
-    from auto_game_unified.core.frame_geometry import compatible_render_roi
     from auto_game_unified.games.epic7.evidence.shop_refresh import (
         LIST_FINGERPRINT_CHANGE_BITS,
         ShopRefreshObserver,
@@ -465,15 +464,11 @@ def test_shop_local_window_preserves_real_scroll_and_settle_evidence(suffix):
         shop_fingerprint_distance,
     )
 
-    region = ShopRefreshObserver._LIST_REGION
     hashes = []
     for phase in ("top", "peak", "bottom"):
         frame = _list_frame("epic7_shop_refresh", f"shop_scroll_{phase}_live_20260914_{suffix}")
-        roi = compatible_render_roi(frame, region)
-        assert roi is not None
-        height, width = roi.pixels.shape[:2]
-        candidate = list_fingerprint(roi.pixels, (0, 0, width, height))
-        assert candidate == list_fingerprint(frame, region)
+        candidate = ShopRefreshObserver._fingerprint(frame)
+        assert candidate == list_fingerprint(frame, (650, 140, 1270, 992))
         hashes.append(candidate)
     top, peak, bottom = hashes
     assert shop_fingerprint_distance(top, bottom) >= LIST_FINGERPRINT_CHANGE_BITS
@@ -482,15 +477,23 @@ def test_shop_local_window_preserves_real_scroll_and_settle_evidence(suffix):
 
 @pytest.mark.parametrize("name", ["shop", "shop_clipped_bottom_row_live_20261019", "shop_mostly_bought"])
 def test_maze_local_window_matches_each_static_list_without_claiming_movement(name):
-    from auto_game_unified.core.frame_geometry import compatible_render_roi
     from auto_game_unified.games.epic7.evidence.shop_refresh import list_fingerprint
-    from auto_game_unified.games.epic7.labyrinth_stone import SHOP_LIST_FINGERPRINT_REGION
+    from auto_game_unified.games.epic7.labyrinth_stone import LabyrinthStoneStateMachine
 
     # Independent real pages can verify per-frame equality, not a swipe transition.
     frame = _list_frame("epic7_labyrinth_stone", name)
-    roi = compatible_render_roi(frame, SHOP_LIST_FINGERPRINT_REGION)
-    assert roi is not None
-    height, width = roi.pixels.shape[:2]
-    assert list_fingerprint(roi.pixels, (0, 0, width, height)) == list_fingerprint(
-        frame, SHOP_LIST_FINGERPRINT_REGION,
+    assert LabyrinthStoneStateMachine._shop_list_fingerprint(frame) == list_fingerprint(
+        frame, (833, 120, 447, 940),
+    )
+
+
+def test_noncanonical_legacy_frames_preserve_old_list_crop():
+    from auto_game_unified.games.epic7.evidence.shop_refresh import ShopRefreshObserver, list_fingerprint
+    from auto_game_unified.games.epic7.labyrinth_stone import LabyrinthStoneStateMachine
+
+    shop = _list_frame("epic7_shop_refresh", "shop_scroll_bottom_live_20260914_a")[:1060, :1900]
+    maze = _list_frame("epic7_labyrinth_stone", "shop")[:1000, :1250]
+    assert ShopRefreshObserver._fingerprint(shop) == list_fingerprint(shop, (650, 140, 1270, 992))
+    assert LabyrinthStoneStateMachine._shop_list_fingerprint(maze) == list_fingerprint(
+        maze, (833, 120, 447, 940),
     )

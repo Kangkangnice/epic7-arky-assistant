@@ -69,7 +69,7 @@ from auto_game_unified.games.epic7.evidence.shop_purchase import (
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
     SOLD_OUT_THRESHOLD,
-    list_fingerprint,
+    content_list_fingerprint,
     shop_fingerprint_distance,
     yellow_mask,
 )
@@ -243,7 +243,7 @@ SHOP_SCROLL_DURATION_MS = 500
 # 售罄 0/1 与秘密商店是同一个控件：模板、黄色掩膜和阈值都借用秘密商店那一份。
 SHOP_SOLD_OUT_REGION = (1500, 140, 420, 992)
 # 列表指纹只取商品图标/名字列，避开右侧配额与按钮列（买入后只有那两列会变）。
-SHOP_LIST_FINGERPRINT_REGION = (833, 120, 447, 940)
+SHOP_LIST_CONTENT_REGION = (833, 68, 447, 940)
 # 同一份实拍货架的两行锚点向上移动了 325、326 像素，两份末屏实拍的按钮等距排列。
 # 列表下滑约 108 像素也会出现同样的末屏按钮位置，必须同时核对相对首屏的位移。
 SHOP_TOP_BUY_ROWS = (299, 516, 734, 951)
@@ -1070,8 +1070,9 @@ class LabyrinthStoneStateMachine:
             for actual, wanted in zip(sorted(observed), expected, strict=True)
         )
 
-    def _shop_list_fingerprint(self, screen: np.ndarray) -> str:
-        return list_fingerprint(screen, SHOP_LIST_FINGERPRINT_REGION)
+    @staticmethod
+    def _shop_list_fingerprint(screen: np.ndarray) -> str:
+        return content_list_fingerprint(screen, SHOP_LIST_CONTENT_REGION)
 
     def _shop_scroll_moved(self, screen: np.ndarray) -> bool:
         """下滑后列表指纹变了没有：与秘密商店同一把尺子和同一个阈值。"""

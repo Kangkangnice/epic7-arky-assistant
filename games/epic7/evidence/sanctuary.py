@@ -304,6 +304,7 @@ def claimable_rows(
         "claim_text", screen, template, threshold, region=region,
         reference_size=reference_size,
         min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS), text=True,
+        prefer_content_view=True,
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")

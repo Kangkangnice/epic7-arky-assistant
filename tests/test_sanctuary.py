@@ -815,3 +815,39 @@ def test_care_content_evidence_matches_legacy_on_archived_frames(name, monkeypat
 
     monkeypatch.setattr(frame_geometry, "render_view", no_content)
     assert result == probe_care(screen, template)
+
+
+def test_claim_row_content_view_preserves_clicks_and_diagnostic_coordinates(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+
+    m = build_machine()
+    original = frame_geometry.render_view
+    for name in ("forest_two_claimable_00", "forest_spring_only", "popup_spring", "forest_all_done"):
+        screen = frame(name)
+        calls = []
+
+        def content_view(value, calls=calls):
+            calls.append(value)
+            return original(value)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(frame_geometry, "render_view", content_view)
+            with recognition_scope() as current:
+                note_frame(screen)
+                actual = claimable_rows(screen, m.templates.claim_text)
+        assert len(calls) >= 1 and calls[0] is screen
+
+        def legacy(_):
+            raise ValueError("simulate unavailable content view")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(frame_geometry, "render_view", legacy)
+            with recognition_scope() as baseline:
+                note_frame(screen)
+                expected = claimable_rows(screen, m.templates.claim_text)
+        assert actual == expected
+        now = [event for event in current.events if event["name"] == "repeated_scan"]
+        before = [event for event in baseline.events if event["name"] == "repeated_scan"]
+        assert now and now == before
+        assert all(event["frame"] == 1 for event in now)

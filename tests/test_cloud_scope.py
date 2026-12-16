@@ -39,6 +39,17 @@ def test_scope_follows_consumers(path, symbol, want, exclude):
     assert want in result.tests and exclude not in result.tests
 
 
+@pytest.mark.parametrize(("anchor", "tests", "excluded"), [
+    ("SANCTUARY_FOREST_ROW", {"sanctuary", "epic7_penguin_purchase", "navigation"}, set()),
+    ("SANCTUARY_FOREST_TITLE", {"sanctuary", "epic7_penguin_purchase"}, {"navigation"}),
+    ("CARE_BOX", {"sanctuary"}, {"epic7_penguin_purchase", "navigation"}),
+])
+def test_shared_forest_evidence_selects_its_actual_consumers(anchor, tests, excluded):
+    result = source("games/epic7/evidence/sanctuary.py", f"{anchor} = 1", f"{anchor} = 2")
+    assert tests <= result.tests and not excluded & result.tests
+    assert not result.full and not result.unknown
+
+
 def test_season_tab_and_repeat_are_not_global():
     result = scope.select(["games/epic7/navigation.py",
                            "games/epic7/templates/navigation/expedition_season_tab.png"],

@@ -308,6 +308,11 @@ def _module(result, path, symbols):
         _routes(result, "arena expedition story side_story activity_story story_star repeat tower world_boss")
     elif path.startswith("games/epic7/") and name in ROUTES:
         _routes(result, name)
+        if path == "games/epic7/evidence/sanctuary.py":
+            if symbols & {"SANCTUARY_FOREST_ROW", "SANCTUARY_FOREST_TITLE"}:
+                _routes(result, "penguin_purchase")
+            if "SANCTUARY_FOREST_ROW" in symbols:
+                result.add("navigation")
         if name == "story":
             _routes(result, "side_story activity_story")
     elif path in {"games/epic7/knights_support_digits.py", "games/epic7/hero_vision.py",

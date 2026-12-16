@@ -214,6 +214,7 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
     title_literal="精灵之森",
+    prefer_content_view=True,
 )
 
 # 圣域收菜与企鹅购买共用唯一森林标题证据；PC 同帧共享0.9339，独立裁图低通0.7966。
@@ -225,6 +226,7 @@ SANCTUARY_FOREST_TITLE = AtomEvidence(
     reference_size=REFERENCE_SIZE,
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
+    prefer_content_view=True,
 )
 
 

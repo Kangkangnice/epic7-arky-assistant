@@ -726,3 +726,51 @@ def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
         m.next_action(frame)
 
     assert not m.adopt_checked
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize(
+    ("fixture", "action_name"),
+    (
+        ("shop_bottom_bright", "open-purchase"),
+        ("shop_bottom_weekly_cooldown", None),
+        ("shop_bottom_scrolled", None),
+        ("purchase_done", "open-purchase"),
+    ),
+)
+def test_supply_content_view_preserves_route_decision_and_trace(
+    templates, monkeypatch, backend, fixture, action_name,
+):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.games.epic7 import pet_adoption
+
+    screen = load(fixture)
+    render_view = frame_geometry.render_view
+    scan = pet_adoption.scan_repeated_with_fallback
+    calls = []
+
+    def observe_render(value):
+        calls.append(value is screen)
+        return render_view(value)
+
+    def old_scan(*args, **kwargs):
+        kwargs["prefer_content_view"] = False
+        return scan(*args, **kwargs)
+
+    def decide():
+        m = machine(templates, buy_food=True, buy_toys=True)
+        with matching_backend(backend), recognition_scope() as trace:
+            note_frame(screen)
+            action = m.next_action(screen)
+        scan_events = [event for event in trace.events if event["name"] == "repeated_scan"]
+        return action, m.pending_buy, m.completed_cycles, m.finish_reason, scan_events
+
+    monkeypatch.setattr(frame_geometry, "render_view", observe_render)
+    actual = decide()
+    assert any(calls)
+    monkeypatch.setattr(pet_adoption, "scan_repeated_with_fallback", old_scan)
+    expected = decide()
+    assert actual == expected
+    assert (actual[0].name if actual[0] else None) == action_name
+    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])

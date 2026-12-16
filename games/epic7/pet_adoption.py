@@ -536,6 +536,7 @@ class PetAdoptionStateMachine:
                 min_gap=SHOP_ROW_TOLERANCE,
                 max_matches=expected_rows,
                 text=evidence.text_fallback,
+                prefer_content_view=True,
             )
             if scan.rejection is not None:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")

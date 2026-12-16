@@ -68,7 +68,7 @@ LIST_FINGERPRINT_CHANGE_BITS = LIST_FINGERPRINT_BITS // 4
 LIST_ROW_COUNT = 7
 # 只取「图标 + 商品名」那一段（x 650~1500），右侧的价格/按钮列不进来：
 # 买入时那一列会从绿变灰，把它算进来反而会抬高「买掉一行」的分数。
-LIST_ROW_REGION = (650, 140, 850, 940)  # x, y, 宽, 高
+LIST_ROW_CONTENT_REGION = (650, 88, 850, 940)  # 画面内 x, y, 宽, 高
 ROW_FINGERPRINT_RESOLUTION = 64
 ROW_FINGERPRINT_BLOCK = 16
 ROW_FINGERPRINT_BITS = ROW_FINGERPRINT_BLOCK * ROW_FINGERPRINT_BLOCK
@@ -344,8 +344,7 @@ def shop_row_fingerprints(screen: np.ndarray) -> tuple[str, ...]:
     那张实测表里。这里只强调一点：**行切分必须与抓帧时的滚动位置无关地保持稳定** ——
     判的是「同一轮刷新前后」两张图，滚动位置本来就不变，所以固定网格够用。
     """
-    x, y, width, height = LIST_ROW_REGION
-    crop = screen[y : y + height, x : x + width]
+    crop, _ = _content_list_crop(screen, LIST_ROW_CONTENT_REGION)
     if crop.size == 0:
         return ()
     step = crop.shape[0] // LIST_ROW_COUNT
@@ -374,7 +373,10 @@ def list_fingerprint(
 ) -> str:
     """列表区域的 DCT 指纹：只判「列表变没变」，不证明滚动了多少。"""
     x, y, width, height = region
-    crop = screen[y : y + height, x : x + width]
+    return _list_fingerprint_pixels(screen[y : y + height, x : x + width])
+
+
+def _list_fingerprint_pixels(crop: np.ndarray) -> str:
     gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
     reduced = cv2.resize(
         gray,
@@ -389,21 +391,32 @@ def list_fingerprint(
     return np.packbits(bits).tobytes().hex()
 
 
-def content_list_fingerprint(
+def _content_list_crop(
     legacy_frame: np.ndarray, region: tuple[int, int, int, int],
-) -> str:
-    """Hash a list rectangle in game coordinates; input still uses the legacy frame contract."""
+) -> tuple[np.ndarray, tuple[int, int]]:
+    """Read a list rectangle in game coordinates, with its legacy origin for callers."""
     x, y, width, height = region
     origin = to_legacy_point((x, y))
-    if (origin is None or min(width, height) <= 0
-            or x + width > RENDER_SIZE[0] or y + height > RENDER_SIZE[1]):
+    if (
+        origin is None or min(width, height) <= 0
+        or x + width > RENDER_SIZE[0] or y + height > RENDER_SIZE[1]
+    ):
         raise ValueError("list region must lie inside game content")
     try:
         content = render_view(legacy_frame)
     except ValueError:
-        # Some archived/test frames are not canonical. Preserve their original legacy slice.
-        return list_fingerprint(legacy_frame, (*origin, width, height))
-    return list_fingerprint(content, region)
+        # Noncanonical archives keep their original legacy slice.
+        left, top = origin
+        return legacy_frame[top:top + height, left:left + width], origin
+    return content[y:y + height, x:x + width], origin
+
+
+def content_list_fingerprint(
+    legacy_frame: np.ndarray, region: tuple[int, int, int, int],
+) -> str:
+    """Hash a game-content rectangle without changing the runtime frame contract."""
+    crop, _ = _content_list_crop(legacy_frame, region)
+    return _list_fingerprint_pixels(crop)
 
 
 def changed_shop_rows(
@@ -427,7 +440,7 @@ def changed_shop_rows(
 
 
 class ShopRefreshObserver:
-    _ITEM_REGION = (650, 140, 380, 992)
+    _ITEM_CONTENT_REGION = (650, 88, 380, 992)
     _LIST_CONTENT_REGION = (650, 88, 1270, 992)
 
     def __init__(self, profile: EvidenceProfile, template_root: Path) -> None:
@@ -503,8 +516,7 @@ class ShopRefreshObserver:
     def _target_peaks(
         self, screen: np.ndarray
     ) -> list[tuple[tuple[int, int], float, float, float]]:
-        x, y, width, height = self._ITEM_REGION
-        search = screen[y : y + height, x : x + width]
+        search, (x, y) = _content_list_crop(screen, self._ITEM_CONTENT_REGION)
         covenant = self.templates["covenant_candidate"]
         mystic = self.templates["mystic_candidate"]
         # 三种目标商品共同参与竞争匹配。

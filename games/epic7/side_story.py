@@ -37,6 +37,11 @@ from auto_game_unified.core.battle_supervisor import (
     BattleSupervisor,
 )
 from auto_game_unified.core.countdown import remaining_text
+from auto_game_unified.core.frame_geometry import (
+    REFERENCE_SIZE,
+    compatible_render_roi,
+    crop_at_legacy_region,
+)
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
@@ -498,8 +503,7 @@ def _map_grid(screen: np.ndarray) -> np.ndarray:
     * 两张旧夹具地图（`map` vs `map_default_view`）…… **58.2%**
     """
 
-    x, y, w, h = _MAP_NODE_REGION
-    patch = screen[y : y + h, x : x + w]
+    patch = crop_at_legacy_region(screen, _MAP_NODE_REGION)
     small = cv2.resize(patch, (16, 16), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
     return np.clip(gray // 32, 0, 7).astype(np.uint8)
@@ -668,14 +672,20 @@ def _cyan_components(
     区域是**参考尺寸**下的坐标，按画面实际大小缩放（与 ``_locate`` 同一套换算）。
     """
 
-    scale_x = screen.shape[1] / 1982
-    scale_y = screen.shape[0] / 1132
+    scale_x = screen.shape[1] / REFERENCE_SIZE[0]
+    scale_y = screen.shape[0] / REFERENCE_SIZE[1]
     ref_x, ref_y, ref_width, ref_height = region
     x = round(ref_x * scale_x)
     y = round(ref_y * scale_y)
     width = round(ref_width * scale_x)
     height = round(ref_height * scale_y)
-    hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
+    # Keep the local mask border and original origin: removing the right columns
+    # outright would change morphology at the game edge. Historical colored
+    # padding and nonstandard frames still use their original region.
+    pixel_region = (x, y, width, height)
+    window = compatible_render_roi(screen, pixel_region)
+    pixels = window.pixels if window is not None else screen[y:y + height, x:x + width]
+    hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
@@ -1926,8 +1936,10 @@ class SideStoryStateMachine(StoryStateMachine):
         if prev is None or prev.shape != screen.shape:
             self._settle_streak = 0
             return False
-        x, y, width, height = _SETTLE_REGION
-        diff = cv2.absdiff(screen[y : y + height, x : x + width], prev[y : y + height, x : x + width])
+        diff = cv2.absdiff(
+            crop_at_legacy_region(screen, _SETTLE_REGION),
+            crop_at_legacy_region(prev, _SETTLE_REGION),
+        )
         changed = int((diff.max(axis=2) > 24).sum())
         if changed <= _SETTLE_CHANGED_MAX:
             self._settle_streak += 1
@@ -1943,9 +1955,9 @@ class SideStoryStateMachine(StoryStateMachine):
         if prev is None or prev.shape != screen.shape:
             self._ui_settle_streak = 0
             return False
-        x, y, width, height = _SETTLE_REGION
         diff = cv2.absdiff(
-            screen[y : y + height, x : x + width], prev[y : y + height, x : x + width]
+            crop_at_legacy_region(screen, _SETTLE_REGION),
+            crop_at_legacy_region(prev, _SETTLE_REGION),
         )
         changed = int((diff.max(axis=2) > 24).sum())
         if changed <= _SETTLE_CHANGED_MAX:
@@ -2075,8 +2087,8 @@ def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
     engine = _ocr_engine()
     if engine is None:
         return None
-    x, y, width, height = _COUNTDOWN_REGION
-    crop = screen[y : y + height, x : x + width]
+    _, _, width, height = _COUNTDOWN_REGION
+    crop = crop_at_legacy_region(screen, _COUNTDOWN_REGION)
     if crop.size == 0:
         return None
     # 放大两倍再喂 OCR：这一行字在 1982x1132 画布上只有 ~24px 高，原尺寸召回率低。

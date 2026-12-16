@@ -24,7 +24,6 @@ from auto_game_unified.games.epic7.moonlight_theater import (
     MoonlightCleared,
     MoonlightRunner,
     MoonlightState,
-    BATTLE_ANCHOR_VOTES,
     REWARD_DOT_MIN_ORANGE_PIXELS,
     REWARD_GRACE_SECONDS,
     MoonlightStateMachine,
@@ -890,49 +889,36 @@ class RewardClosedLoopTests(unittest.TestCase):
 
 
 class BattleRecognitionTests(unittest.TestCase):
-    """战斗必须**认得出**（用户 2026-10-17：认不出来的都是有问题）。
-
-    2026-10-17 两次实跑的日志里一个 ``阶段=战斗`` 都没有 —— 复用的
-    ``battle_scene_visible`` 在本路线认不出（行动列是彩色头像，白占比只有 0.037）。
-    这里钉两件事：自有锚点能独立认出来；且它们不会在任何别的页面上误报。
-    """
-
-    def test_a_battle_frame_is_recognized_without_the_shared_check(self) -> None:
-        """把复用的判据强行打哑，本路线仍要靠自有锚点认出战斗。"""
+    def test_real_battle_frame_is_recognized_by_the_shared_check(self) -> None:
+        frame = load("battle")
+        self.assertTrue(mt.battle_scene_visible(frame))
         probe = machine()
-        with mock.patch.object(mt, "battle_scene_visible", lambda _s: False):
-            self.assertIs(
-                probe.observe_page(load("battle")),
-                MoonlightState.BATTLE,
-                "共享判据哑了就认不出战斗 = 战斗监督永远接管不了",
-            )
+        self.assertIs(probe.observe_page(frame), MoonlightState.BATTLE)
+        self.assertTrue(probe.observe_battle(frame, None).battle_visible)
 
-    def test_the_shared_check_alone_is_not_trusted(self) -> None:
-        """反过来：共享判据说是战斗、但自有锚点说不是 ⇒ 不认（防误报剧情/立绘帧）。"""
+    def test_failed_shared_check_does_not_enter_battle_watch(self) -> None:
         probe = machine()
-        with mock.patch.object(mt, "battle_scene_visible", lambda _s: True):
-            self.assertIs(
-                probe.observe_page(load("story")),
-                MoonlightState.STORY,
-                "剧情页必须先被页面表认出来",
-            )
+        frame = load("battle")
+        with mock.patch.object(mt, "battle_scene_visible", return_value=False):
+            self.assertIsNone(probe.observe_page(frame))
+            observation = probe.observe_battle(frame, None)
+            self.assertFalse(observation.battle_visible)
+            self.assertIsNone(observation.auto_point)
 
-    def test_the_anchors_never_fire_on_other_pages(self) -> None:
-        """三枚锚点在其他 15 张夹具上**命中数必须 < 2**（误报就是乱交控制权）。"""
+    def test_known_story_page_takes_precedence(self) -> None:
         probe = machine()
+        with mock.patch.object(mt, "battle_scene_visible", return_value=True):
+            self.assertIs(probe.observe_page(load("story")), MoonlightState.STORY)
+
+    def test_nonbattle_fixtures_do_not_enter_battle_watch(self) -> None:
         for name in (
             "entry_side_story", "list_free", "list_no_free", "episode_fresh",
             "episode_reward", "episode_claimed", "episode_bright", "guide",
             "story", "story_b", "story_dim", "clear", "reward_popup",
             "purchase", "ticket",
         ):
-            votes = probe._battle_anchor_votes(load(name))
-            self.assertLess(votes, BATTLE_ANCHOR_VOTES, f"{name} 被误判成战斗")
-        self.assertGreaterEqual(
-            probe._battle_anchor_votes(load("battle")),
-            BATTLE_ANCHOR_VOTES,
-            "战斗帧必须过",
-        )
+            with self.subTest(frame=name):
+                self.assertIsNot(machine().observe_page(load(name)), MoonlightState.BATTLE)
 
 
 class PurchaseSafetyTests(unittest.TestCase):

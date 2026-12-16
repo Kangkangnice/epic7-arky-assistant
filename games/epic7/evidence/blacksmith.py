@@ -25,7 +25,8 @@ LEVEL 分值、银币金币、箱数、狂热百分比、锻造进度、挑战�
 
 全部锚点声明 ``reference_size=(1982, 1132)``；文字类锚点进 ``text_fallback``，
 PC 上局部尺寸变化时走受限多尺度档位（``matcher.TEXT_FALLBACK_SCALES``），
-沿用各自阈值。路线内不自行缩放、不设第二套阈值。
+沿用各自阈值。完全在内容区内的锚点用内容视图取像素，测量结果回到现行画布坐标。
+主页标题跨顶部补边，保留原搜索范围。路线内不自行缩放、不设第二套阈值。
 
 ## 已知缺口
 
@@ -152,6 +153,7 @@ def build_blacksmith_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            prefer_content_view=key != "home_title",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

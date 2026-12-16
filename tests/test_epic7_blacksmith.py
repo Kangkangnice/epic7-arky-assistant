@@ -310,3 +310,30 @@ def test_fever_and_challenge_signals_are_independent_of_priority():
     assert not _fever_full(_screen("emu_18_fever_consumed_01.png"))
     assert _challenge_ready(_screen("emu_12_challenge_ready_01.png"))
     assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))
+
+
+def test_interior_template_pilot_matches_original_measurements_on_both_clients():
+    from dataclasses import replace
+
+    from auto_game_unified.core.matcher import load_template, matching_backend
+    from auto_game_unified.core.vision_session import read_profile_atom
+    from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
+
+    profile = build_blacksmith_evidence(TEMPLATES)
+    atoms = [atom for atom in profile.atoms.values() if atom.prefer_content_view]
+    assert len(atoms) == 6 and not profile.atom("home_title").prefer_content_view
+    templates = {atom.key: load_template(str(TEMPLATES / atom.template_path)) for atom in atoms}
+    covered = set()
+    for path in sorted(FIXTURES.glob("*.png")):
+        screen = _screen(path.name)
+        if screen.shape != (1132, 1982, 3):
+            continue
+        backend = "pc" if path.name.startswith("pc_") else "emulator"
+        covered.add(backend)
+        with matching_backend(backend):
+            for atom in atoms:
+                template = templates[atom.key]
+                original = read_profile_atom(screen, replace(atom, prefer_content_view=False), template)
+                current = read_profile_atom(screen, atom, template)
+                assert current == original, (path.name, atom.key)
+    assert covered == {"pc", "emulator"}

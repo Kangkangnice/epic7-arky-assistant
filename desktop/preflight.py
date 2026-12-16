@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
@@ -217,8 +218,12 @@ def _probe_pc(window: Epic7PcWindow) -> PreflightReport:
 
     height, width = screen.shape[:2]
     note("frame_dimensions", width=width, height=height)
-    if (width, height) != (1982, 1132):
-        return _blocked(f"PC 画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
+    if (width, height) != frame_geometry.REFERENCE_SIZE:
+        expected_width, expected_height = frame_geometry.REFERENCE_SIZE
+        return _blocked(
+            f"PC 画布尺寸异常：{width}x{height}，预期 {expected_width}x{expected_height}",
+            "ENV-CAP-003",
+        )
     if float(np.asarray(screen).std()) < 1.0:
         return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
 
@@ -271,8 +276,12 @@ def run_preflight(
         screen = probe.capture()
         height, width = screen.shape[:2]
         note("frame_dimensions", width=width, height=height)
-        if (width, height) != (1982, 1132):
-            return _blocked(f"画布尺寸异常：{width}x{height}，预期 1982x1132", "ENV-CAP-003")
+        if (width, height) != frame_geometry.REFERENCE_SIZE:
+            expected_width, expected_height = frame_geometry.REFERENCE_SIZE
+            return _blocked(
+                f"画布尺寸异常：{width}x{height}，预期 {expected_width}x{expected_height}",
+                "ENV-CAP-003",
+            )
         if float(np.asarray(screen).std()) < 1.0:
             return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
     except Exception as error:

@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 import psutil
 
+from . import frame_geometry
 from .adb_connection import is_loopback_serial
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
@@ -83,10 +84,6 @@ _ADB_TIMEOUT = 20.0
 #: 截图调用失败重试次数（调用失败≠黑屏；黑屏是正常画面，原样交判据）。
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
-
-_RENDER_SIZE = (1920, 1080)
-_LEGACY_TOP = 52
-_LEGACY_SIZE = (1982, 1132)
 
 #: 输入失败标记：模拟器控制台/adbd 出错时**退出码仍是 0**，失败只写在输出里。
 _INPUT_FAILURE_MARKERS = (
@@ -697,11 +694,11 @@ class AdbEmulatorClient:
     def capture_render(self) -> np.ndarray:
         """抓一帧 1920x1080 的 BGR 渲染画面（横屏段用；尺寸不对明确报错）。"""
         frame = self.screencap_bgr()
-        if tuple(frame.shape[1::-1]) != _RENDER_SIZE:
+        if tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
             note("adb_render_dimensions", width=frame.shape[1], height=frame.shape[0])
             raise ProbeError(
                 f"模拟器画面尺寸异常：{frame.shape[1]}x{frame.shape[0]}，"
-                f"应为 {_RENDER_SIZE[0]}x{_RENDER_SIZE[1]}；"
+                f"应为 {frame_geometry.RENDER_SIZE[0]}x{frame_geometry.RENDER_SIZE[1]}；"
                 "请在模拟器设置里把分辨率调为 1920x1080（横屏）", "ENV-CAP-003"
             )
         return frame

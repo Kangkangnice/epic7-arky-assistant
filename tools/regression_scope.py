@@ -80,6 +80,7 @@ SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
+    "desktop/preflight.py": "desktop_preflight",
     "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
     "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
     "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",

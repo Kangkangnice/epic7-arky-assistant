@@ -350,3 +350,26 @@ def test_double_failure_retains_both_platforms_and_detection_ids():
     target, report = preflight_module.detect_environment("emulator", AdbConnection(), probe)
     assert target == "emulator" and report.detection_id == "emulator-check"
     assert "ENV-PC-002" in report.message and "pc-check" in report.message and "窗口异常" in report.message
+
+
+@pytest.mark.parametrize("backend", ("pc", "emulator"))
+def test_preflight_keeps_legacy_contract_and_rejects_raw_game_area(backend):
+    from auto_game_unified.core.frame_geometry import REFERENCE_SIZE, RENDER_SIZE, embed_render_frame
+
+    width, height = RENDER_SIZE
+    raw = np.zeros((height, width, 3), dtype=np.uint8)
+    raw[100:300, 200:500] = 255
+
+    def desktop_probe(screen):
+        return run_preflight(
+            window_backend=backend,
+            window_factory=lambda: SimpleNamespace(capture=lambda: screen),
+            pc_window_factory=lambda: FakePcWindow(screen=screen),
+            platform_name="Windows",
+        )
+
+    accepted = desktop_probe(embed_render_frame(raw))
+    assert accepted.can_start and accepted.screen_size == REFERENCE_SIZE
+    blocked = desktop_probe(raw)
+    assert not blocked.can_start and blocked.error_code == "ENV-CAP-003"
+    assert "预期 1982x1132" in blocked.message

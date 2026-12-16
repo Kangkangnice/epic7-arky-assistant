@@ -774,3 +774,72 @@ def test_supply_content_view_preserves_route_decision_and_trace(
     assert actual == expected
     assert (actual[0].name if actual[0] else None) == action_name
     assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+
+
+@pytest.mark.parametrize(
+    ("route", "fixture"),
+    (
+        ("pet", "shop_bottom_bright"),
+        ("pet", "purchase_done"),
+        ("pet", "purchase_modal"),
+        ("pet", "shop_bottom_weekly_cooldown"),
+        ("maze", "shop"),
+        ("maze", "shop_clipped_bottom_row_live_20261019"),
+        ("maze", "shop_mostly_bought"),
+    ),
+)
+def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
+    templates, monkeypatch, route, fixture,
+):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.games.epic7.evidence import shop_purchase
+    from auto_game_unified.tests.test_labyrinth_stone import build_machine, frame
+
+    screen = load(fixture) if route == "pet" else frame(fixture)
+    original = shop_purchase.crop_at_legacy_region
+    uses = []
+
+    def observed(image, box):
+        uses.append((image is screen, box))
+        return original(image, box)
+
+    def legacy(image, box):
+        x, y, w, h = box
+        return image[y:y + h, x:x + w]
+
+    def run():
+        subject = (
+            machine(templates, buy_food=True, buy_toys=True)
+            if route == "pet" else build_machine(entered=True, teleported=True)
+        )
+        if fixture == "purchase_modal":
+            assert subject.next_action(load("shop_bottom_bright")).name == "open-purchase"
+        with recognition_scope() as trace:
+            note_frame(screen)
+            action = subject.next_action(screen)
+        if fixture == "purchase_modal":
+            assert action.name == "confirm-purchase"
+        return action, trace.events
+
+    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", observed)
+    actual = run()
+    # 已售罄的宠物用品可以在报价格之前结束，其他场景确认确实走了共用裁图。
+    if fixture != "shop_bottom_weekly_cooldown":
+        assert any(from_screen for from_screen, _ in uses)
+    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", legacy)
+    assert actual == run()
+
+
+def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
+    from auto_game_unified.games.epic7.evidence.shop_purchase import _patch
+
+    source = load("shop_bottom_bright")
+    for image in (source, source[:1100, :1900]):
+        for x, y, w, h in ((55, 50, 32, 20), (1010, 480, 280, 40), (1890, 910, 70, 45)):
+            actual = _patch(image, (x, y, w, h))
+            if x + w <= image.shape[1]:
+                assert np.array_equal(actual, image[y:y + h, x:x + w])
+            else:
+                assert not actual.size
+    assert not _patch(source, (-1, 80, 20, 20)).size
+    assert not _patch(source, (90, 1130, 40, 20)).size

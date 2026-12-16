@@ -29,6 +29,7 @@ def test_same_file_different_outcomes():
     ("core/visual_geometry.py", "_complete_rgb_region", "knights_donation", "sanctuary"),
     ("core/vision_ocr.py", "verify_ocr_installation", "packaging_self_check", "arena_points"),
     ("games/epic7/shared_text.py", "read_row_label", "pet_adoption", "epic7_arena"),
+    ("games/epic7/evidence/shop_purchase.py", "_patch", "pet_adoption", "epic7_arena"),
     ("games/epic7/transactional_runner_base.py", "_execute_transition", "arena_runner", "epic7_repeat"),
     ("games/epic7/runner_base.py", "_perform_action", "epic7_activity_story", "epic7_arena"),
     ("games/epic7/stamina.py", "next_stamina_decision", "epic7_repeat", "epic7_arena"),

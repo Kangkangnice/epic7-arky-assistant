@@ -8,6 +8,7 @@ import re
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import crop_at_legacy_region
 from auto_game_unified.core.matcher import best_match
 from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.community_numbers import load_digit_glyphs, read_digits, read_pair
@@ -22,7 +23,7 @@ def _patch(screen: np.ndarray, box: Box) -> np.ndarray:
     x, y, w, h = box
     if x < 0 or y < 0 or x + w > screen.shape[1] or y + h > screen.shape[0]:
         return screen[:0, :0]
-    return screen[y:y + h, x:x + w]
+    return crop_at_legacy_region(screen, box)
 
 
 def read_shop_text(screen: np.ndarray, box: Box) -> str | None:

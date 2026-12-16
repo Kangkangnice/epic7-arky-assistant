@@ -324,7 +324,7 @@ def _module(result, path, symbols):
     elif path.startswith("games/epic7/evidence/legacy_"):
         result.add("visual_control_catalog navigation template_paths")
     elif path == "games/epic7/evidence/shop_purchase.py":
-        _routes(result, "shop_refresh labyrinth_stone")
+        _routes(result, "shop_refresh labyrinth_stone pet_adoption")
     elif path == "games/epic7/modes.py":
         result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:

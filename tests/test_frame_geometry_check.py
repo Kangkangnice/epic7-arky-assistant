@@ -207,3 +207,106 @@ def test_lobby_battle_probe_does_not_invent_positive_in_other_scenes(name):
     assert evidence["legacy"] is None
     assert evidence["clipped"] is None
     assert evidence["compatible_roi"] is None
+
+
+def _navigation_frame(name):
+    from pathlib import Path
+
+    import cv2
+    from auto_game_unified.core.image_io import imread
+
+    frame = imread(Path(__file__).parent / "fixtures/epic7_navigation" / f"{name}.png")
+    assert frame is not None
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_lobby_battle_navigation_keeps_page_and_point_on_real_bright_frame(backend, monkeypatch, capsys):
+    import json
+
+    from auto_game_unified.core.matcher import active_backend, matching_backend
+
+    frame = _navigation_frame("lobby_bright_illustration_live_20261215")
+    calls = []
+    captured = []
+
+    def capture(name):
+        captured.append(name)
+        return frame
+
+    inspect = check._lobby_battle_navigation
+
+    def record(*args):
+        calls.append(active_backend())
+        return inspect(*args)
+
+    monkeypatch.setattr(check, "_capture_once", capture)
+    monkeypatch.setattr(check, "_lobby_battle_navigation", record)
+    other = "pc" if backend == "emulator" else "emulator"
+    with matching_backend(other):
+        assert check.main(["--backend", backend, "--lobby-battle-navigation"]) == 0
+        assert active_backend() == other
+    assert captured == calls == [backend]
+    result = json.loads(capsys.readouterr().out)
+    assert result["recognition_backend"] == backend
+    plan = result["lobby_battle_navigation"]
+    expected = {"page": "lobby", "battle_point_in_content": [1818, 486]}
+    assert plan["legacy"] == plan["compatible_roi"] == expected
+    assert plan["status"] == "same_lobby_and_battle_point"
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("name", "expected_status"), [
+    ("arena_mode", "incompatible_historical_padding"),
+    ("quick_menu_over_lobby", "not_on_lobby"),
+    ("lobby_spectator_live_20261122", "not_on_lobby"),
+])
+def test_actual_navigation_does_not_offer_battle_point_on_other_pages(backend, name, expected_status):
+    frame = _navigation_frame(name)
+    report = check.inspect_canvas(frame, source="fixture", fixture_backend=backend,
+                                  lobby_battle_navigation=True)
+    navigation = report["lobby_battle_navigation"]
+    assert navigation["status"] == expected_status
+    assert navigation["legacy"] == navigation["compatible_roi"]
+    assert navigation["legacy"]["battle_point_in_content"] is None
+
+
+def test_battle_like_region_on_wrong_page_is_not_enough_for_navigation():
+    from auto_game_unified.games.epic7.lobby_text_evidence import _BATTLE_REGION
+
+    # Deliberately hostile input: transplant only the evidence patch from an actual
+    # lobby into an actual different page; the complete frame is a constructed negative.
+    frame = _navigation_frame("arena_mode")
+    lobby = _navigation_frame("lobby_bright_illustration_live_20261215")
+    x, y, w, h = _BATTLE_REGION
+    frame[y:y + h, x:x + w] = lobby[y:y + h, x:x + w]
+    report = check.inspect_canvas(frame, source="fixture", lobby_battle_navigation=True)
+    assert report["lobby_battle_candidate"]["compatibility_status"] == "same_candidate"
+    navigation = report["lobby_battle_navigation"]
+    assert navigation["status"] == "not_on_lobby"
+    assert navigation["legacy"] == navigation["compatible_roi"]
+    assert navigation["legacy"]["battle_point_in_content"] is None
+
+
+def test_candidate_disappearance_does_not_pass_navigation_check():
+    from auto_game_unified.core import frame_geometry
+
+    frame = _navigation_frame("lobby_bright_illustration_live_20261215")
+    w, h = frame_geometry.RENDER_SIZE
+    y = frame_geometry.LEGACY_TOP
+    evidence = check._lobby_battle_candidate(frame, frame[y:y + h, :w])
+    evidence = {**evidence, "compatible_roi": None, "compatibility_status": "compatibility_disagrees"}
+    plan = check._lobby_battle_navigation(frame, evidence, "emulator")
+    assert plan["legacy"]["battle_point_in_content"] == [1818, 486]
+    assert plan["compatible_roi"]["battle_point_in_content"] is None
+    assert plan["status"] == "navigation_disagrees"
+
+
+def test_pc_event_badge_ordinary_path_is_not_counted_as_pilot_success():
+    frame = _navigation_frame("lobby_battle_event_badge_pc_live_20261203")
+    report = check.inspect_canvas(frame, source="fixture", fixture_backend="pc",
+                                  lobby_battle_navigation=True)
+    plan = report["lobby_battle_navigation"]
+    assert plan["status"] == "standard_anchor_not_pilot"
+    assert plan["legacy"] == plan["compatible_roi"]
+    assert plan["legacy"]["battle_point_in_content"] == [1818, 486]

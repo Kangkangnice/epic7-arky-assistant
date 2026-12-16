@@ -1,7 +1,7 @@
 ---
 topic: frame-geometry-acceptance
 when: 需要复核 PC 和模拟器的共享画布改造，准备实机检查候选
-last_verified: 2026-12-15
+last_verified: 2026-12-16
 review_when: 画布参考尺寸、截图入口、坐标变换或实机放行门槛发生变化
 ---
 
@@ -54,6 +54,23 @@ python -m auto_game_unified.tools.frame_geometry_check --fixture auto_game_unifi
 - `same_candidate` 表示确认位置、模板分和尺度一致；`no_candidate_on_either` 不能当成正例，`compatibility_disagrees` 或 `candidate_outside_content` 时不能迁移。仍须独立核对整页判断、输入位置和双端实机证据。
 
 工具维持旧画布的退出码约定；**退出 0 不代表候选对照通过**，以 JSON 中对应字段为准。既有画布、识别和路线不受此选项影响。
+
+### 大厅判页与拟点击点对照（只读）
+
+在各端分别停在正常大厅、亮色大厅，再手动打开快捷菜单作为反例。每个场景各执行一次对应命令：
+
+~~~powershell
+python -m auto_game_unified.tools.frame_geometry_check --backend pc --lobby-battle-navigation
+python -m auto_game_unified.tools.frame_geometry_check --backend emulator --lobby-battle-navigation
+~~~
+
+工具先对照单个候选，再跑实际导航器的整页识别和入口定位。对照组只替换「战斗」入口的低通加文字兜底；正常模板、其他入口、大厅判据和最后的点击偏移都沿用现行逻辑。它不会执行拟点击点、观察转场或放行实际输入。实机按对应后端运行识别；用 `--fixture` 时可加 `--fixture-backend pc`（默认）或 `emulator`，同一张截图用两种配置不算两端实机证据。
+
+- `same_lobby_and_battle_point`：走到了本次要迁的识别路径，两组都判为大厅且得到相同的内容区拟点位。
+- `standard_anchor_not_pilot`：正常识别已命中，没有验到这次要迁的兜底。保留为普通场景对照，不充当亮色正例。
+- `not_on_lobby`：两组都没有输出大厅「战斗」点击位置；仅在已知是快捷菜单等反例时计入负例。
+- `no_battle_point`、`navigation_disagrees`、`candidate_disagrees` 或 `incompatible_historical_padding`：不能作为试点通过。退出码仍只检查画布往返。
+
 
 ## 3. 实际输入验收
 

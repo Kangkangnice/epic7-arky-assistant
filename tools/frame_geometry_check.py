@@ -17,6 +17,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.image_io import imread
+from auto_game_unified.core.matcher import matching_backend
 
 
 def _capture_once(backend: str) -> np.ndarray:
@@ -141,9 +142,68 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
     }
 
 
+def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -> dict:
+    """Shadow the real navigator; only the Battle text fallback can differ."""
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    result = evidence["compatible_roi"]
+
+    class ShadowBattleNavigator(Epic7Navigator):
+        def _locate_lobby_text(self, screen, anchor):
+            if anchor != "lobby_battle":
+                return super()._locate_lobby_text(screen, anchor)
+            if screen is not legacy or result is None or result["point_in_content"] is None:
+                return None
+            x, y = result["point_in_content"]
+            return Match((x, y + geometry.LEGACY_TOP), result["score"], result["scale"])
+
+    def forbidden(*_args):
+        raise RuntimeError("navigation inspection must not capture or issue input")
+
+    root = Path(__file__).resolve().parents[1] / "games/epic7/templates"
+    templates = resolve_template_dir(root, backend)
+    loaded = build_navigation_templates(templates)
+    runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
+                      back=forbidden, emit=lambda _: None)
+    baseline = Epic7Navigator(loaded, runtime, template_root=templates)
+    shadow = ShadowBattleNavigator(loaded, runtime, template_root=templates)
+
+    def inspect(navigator):
+        page = navigator.observe(legacy).name
+        point = None
+        if page == "lobby":
+            match = navigator._locate(legacy, "lobby_battle", lobby_text_fallback=True)
+            if match is not None:
+                dx, dy = navigator._click_offset("lobby_battle")
+                point = geometry.to_render_point((match.center[0] + dx, match.center[1] + dy))
+        return {"page": page, "battle_point_in_content": list(point) if point is not None else None}
+
+    current = inspect(baseline)
+    proposed = inspect(shadow)
+    if not evidence["compatible_roi_exact_pixels"]:
+        status = "incompatible_historical_padding"
+    elif current != proposed:
+        status = "navigation_disagrees"
+    elif current["page"] != "lobby":
+        status = "not_on_lobby"
+    elif current["battle_point_in_content"] is None:
+        status = "no_battle_point"
+    elif baseline._locate(legacy, "lobby_battle") is not None:
+        status = "standard_anchor_not_pilot"
+    elif evidence["compatibility_status"] != "same_candidate":
+        status = "candidate_disagrees"
+    else:
+        status = "same_lobby_and_battle_point"
+    return {"legacy": current, "compatible_roi": proposed, "status": status}
+
+
 def inspect_canvas(
     legacy: np.ndarray, *, source: str, lobby_battle_text: bool = False,
-    lobby_battle_candidate: bool = False,
+    lobby_battle_candidate: bool = False, lobby_battle_navigation: bool = False,
+    fixture_backend: str = "pc",
 ) -> dict:
     """One observed image, two views. Points in the report are never sent to a backend."""
     ref_w, ref_h = geometry.REFERENCE_SIZE
@@ -176,10 +236,16 @@ def inspect_canvas(
         "exact_round_trip": np.array_equal(rebuilt, legacy),
         "anchor_points": {name: list(point) if point is not None else None for name, point in points.items()},
     }
-    if lobby_battle_text:
-        report["lobby_battle_text"] = _lobby_text(legacy, content)
-    if lobby_battle_candidate:
-        report["lobby_battle_candidate"] = _lobby_battle_candidate(legacy, content)
+    backend = fixture_backend if source == "fixture" else source
+    with matching_backend(backend):
+        if lobby_battle_text:
+            report["lobby_battle_text"] = _lobby_text(legacy, content)
+        if lobby_battle_candidate or lobby_battle_navigation:
+            evidence = _lobby_battle_candidate(legacy, content)
+            report["lobby_battle_candidate"] = evidence
+            report["recognition_backend"] = backend
+            if lobby_battle_navigation:
+                report["lobby_battle_navigation"] = _lobby_battle_navigation(legacy, evidence, backend)
     return report
 
 
@@ -196,7 +262,17 @@ def main(argv: list[str] | None = None) -> int:
         "--lobby-battle-candidate", action="store_true",
         help="compare the battle visual+OCR candidate on the same lobby frame; no page or input decision",
     )
+    parser.add_argument(
+        "--lobby-battle-navigation", action="store_true",
+        help="also compare real lobby admission and the proposed Battle point; no game input",
+    )
+    parser.add_argument(
+        "--fixture-backend", choices=("pc", "emulator"),
+        help="matching profile for a saved PNG; proves no device behavior",
+    )
     args = parser.parse_args(argv)
+    if args.backend and args.fixture_backend:
+        parser.error("--fixture-backend requires --fixture")
     source = args.backend or "fixture"
     try:
         if args.backend:
@@ -209,6 +285,8 @@ def main(argv: list[str] | None = None) -> int:
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,
             lobby_battle_candidate=args.lobby_battle_candidate,
+            lobby_battle_navigation=args.lobby_battle_navigation,
+            fixture_backend=args.fixture_backend or "pc",
         )
     except Exception as error:  # tool boundary: no absolute paths or raw OCR text in the report
         print(json.dumps({"mode": "read_only", "source": source, "error": type(error).__name__}))

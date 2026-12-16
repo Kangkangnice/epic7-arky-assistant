@@ -1078,10 +1078,13 @@ class Epic7Navigator:
         ):
             return find_exact_text(screen, (145, 210, 115, 45), "一般", REFERENCE_SIZE)
         if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
-            return locate_lobby_text_anchor(
-                screen, name, self.templates, reference_size=REFERENCE_SIZE
-            )
+            return self._locate_lobby_text(screen, name)
         return None
+
+    def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
+        return locate_lobby_text_anchor(
+            screen, anchor, self.templates, reference_size=REFERENCE_SIZE
+        )
 
     def _click_offset(self, anchor: str) -> tuple[int, int]:
         if anchor == "lobby_story":

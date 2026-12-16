@@ -7,6 +7,7 @@ from typing import TypeVar
 import cv2
 import numpy as np
 
+from . import frame_geometry
 from .vision_ocr import get_ocr_engine, run_ocr
 
 Region = tuple[int, int, int, int]
@@ -63,6 +64,33 @@ def _read(screen: np.ndarray, region: Region, reference_size: Size,
     if not crop.size:
         return None
     return _recognize(crop.tobytes(), crop.shape[1], parse)
+
+
+def _read_in_content(legacy_screen: np.ndarray, region: Region,
+                     parse: Callable[[str], T | None]) -> T | None:
+    x, y, width, height = region
+    legacy_origin = frame_geometry.to_legacy_point((x, y))
+    render_w, render_h = frame_geometry.RENDER_SIZE
+    if (legacy_origin is None or min(width, height) <= 0
+            or x + width > render_w or y + height > render_h):
+        return None
+    try:
+        content = frame_geometry.render_view(legacy_screen)
+    except ValueError:
+        # Off-size legacy archives preserve the original scaled OCR crop.
+        return _read(legacy_screen, (*legacy_origin, width, height),
+                     frame_geometry.REFERENCE_SIZE, parse)
+    return _read(content, region, frame_geometry.RENDER_SIZE, parse)
+
+
+def read_fraction_in_content(legacy_screen: np.ndarray, region: Region) -> tuple[int, int] | None:
+    """Read a fraction at a game-content rectangle in a legacy RGB frame."""
+    return _read_in_content(legacy_screen, region, parse_fraction)
+
+
+def read_percentage_in_content(legacy_screen: np.ndarray, region: Region) -> int | None:
+    """Read an integer percent at a game-content rectangle in a legacy RGB frame."""
+    return _read_in_content(legacy_screen, region, _percentage)
 
 
 def read_fraction(screen: np.ndarray, region: Region, reference_size: Size) -> tuple[int, int] | None:

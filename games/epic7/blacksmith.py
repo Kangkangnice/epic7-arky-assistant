@@ -36,11 +36,11 @@ from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
-from auto_game_unified.core.vision_numbers import read_fraction, read_percentage
+from auto_game_unified.core.vision_numbers import read_fraction_in_content, read_percentage_in_content
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import EvidenceProfile, EvidenceState
-from auto_game_unified.games.epic7.evidence.blacksmith import REFERENCE_SIZE, build_blacksmith_evidence
+from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -141,11 +141,11 @@ def _sale_due(pair: tuple[int, int] | None) -> bool:
 
 
 def _storage_count(screen: np.ndarray) -> tuple[int, int] | None:
-    return read_fraction(screen, (1280, 968, 175, 49), REFERENCE_SIZE)
+    return read_fraction_in_content(screen, (1280, 916, 175, 49))
 
 
 def _reward_ready(screen: np.ndarray, *, verifying: bool = False) -> bool:
-    pair = read_fraction(screen, (1595, 270, 160, 50), REFERENCE_SIZE)
+    pair = read_fraction_in_content(screen, (1595, 218, 160, 50))
     if verifying and pair is None:
         raise UnrecognizedScreen("领奖后原任务进度不清，等待复核")
     return pair is not None and pair[0] == pair[1]
@@ -179,7 +179,7 @@ def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
     _, orange, _ = _channel_counts(crop_at_content_region(screen, _FEVER_CONTENT)[0])
     if orange <= _FEVER_ORANGE:
         return False
-    percent = read_percentage(screen, (1486, 1023, 130, 50), REFERENCE_SIZE)
+    percent = read_percentage_in_content(screen, (1486, 971, 130, 50))
     if verifying and percent is None:
         raise UnrecognizedScreen("狂热火焰仍亮，百分比不清，保留重试次数")
     return percent == 100
@@ -376,7 +376,7 @@ class BlacksmithStateMachine:
             return self._home_action(screen)
 
         if state is BlacksmithState.STORAGE:
-            count = read_fraction(screen, (851, 244, 218, 48), REFERENCE_SIZE)
+            count = read_fraction_in_content(screen, (851, 192, 218, 48))
             if count is None:
                 raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
             if not _sale_due(count):

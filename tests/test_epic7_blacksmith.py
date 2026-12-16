@@ -43,7 +43,7 @@ def test_reward_progress_without_gold():
 def test_reward_progress_requires_equal_positive_numbers(monkeypatch, text, ready):
     from auto_game_unified.games.epic7 import blacksmith
 
-    monkeypatch.setattr(blacksmith, "read_fraction", lambda *_: parse_fraction(text))
+    monkeypatch.setattr(blacksmith, "read_fraction_in_content", lambda *_: parse_fraction(text))
     assert blacksmith._reward_ready(_screen("emu_02_rewards_done_01.png")) is ready
 
 

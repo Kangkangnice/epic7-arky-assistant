@@ -54,3 +54,32 @@ def test_unclear_fraction_does_not_authorize_action(engine, first, second):
 def test_percentage_requires_valid_unit_and_range(engine, text, expected):
     engine[1].extend([[(text, 0.95)]] * 2)
     assert numbers.read_percentage(np.zeros((8, 12, 3), np.uint8), (0, 0, 12, 8), (12, 8)) == expected
+
+
+@pytest.mark.parametrize("shape", [(1132, 1982, 3), (815, 1426, 3)])
+@pytest.mark.parametrize(("method", "text", "expected"), [
+    ("fraction", "38/38", (38, 38)),
+    ("percentage", "100%", 100),
+])
+def test_content_coordinates_produce_the_same_ocr_image(engine, shape, method, text, expected):
+    calls, results = engine
+    frame = np.indices(shape, sparse=True)
+    rgb = ((frame[0] * 11 + frame[1] * 7 + frame[2] * 29) % 251).astype(np.uint8)
+    legacy = getattr(numbers, f"read_{method}")
+    content = getattr(numbers, f"read_{method}_in_content")
+    results.extend([[(text, 0.95)]] * 2)
+
+    assert legacy(rgb, (851, 244, 218, 48), (1982, 1132)) == expected
+    numbers._recognize.cache_clear()
+    assert content(rgb, (851, 192, 218, 48)) == expected
+    assert len(calls) == 2
+    np.testing.assert_array_equal(calls[0], calls[1])
+
+
+@pytest.mark.parametrize("region", [
+    (-1, 10, 10, 10), (0, -1, 20, 10), (0, 0, 10, 0),
+    (1916, 10, 20, 10), (10, 1072, 40, 10),
+])
+def test_content_coordinates_never_read_padding_as_a_number(engine, region):
+    assert numbers.read_fraction_in_content(np.zeros((1132, 1982, 3), np.uint8), region) is None
+    assert not engine[0]

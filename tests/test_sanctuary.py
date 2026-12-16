@@ -796,3 +796,22 @@ def test_reward_close_content_template_preserves_page_and_action(name):
     assert current._read_atom(screen, "popup_close") == old._read_atom(screen, "popup_close")
     assert current.observe_page(screen) is old.observe_page(screen)
     assert current.next_action(screen) == old.next_action(screen)
+
+
+
+@pytest.mark.parametrize("name", [
+    "forest_care_ready", "forest_all_done", "popup_spring", "forest_two_claimable_00",
+])
+def test_care_content_evidence_matches_legacy_on_archived_frames(name, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.evidence.sanctuary import probe_care
+
+    screen = frame(name)
+    template = build_machine().templates.care_text
+    result = probe_care(screen, template)
+
+    def no_content(_):
+        raise ValueError("legacy only")
+
+    monkeypatch.setattr(frame_geometry, "render_view", no_content)
+    assert result == probe_care(screen, template)

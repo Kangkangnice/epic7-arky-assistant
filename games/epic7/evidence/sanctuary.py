@@ -100,11 +100,12 @@
 照料后的实际覆盖层及转场仍待现行候选复验，见维护手册与 TODO。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
@@ -410,17 +411,29 @@ def probe_care(
     box: tuple[int, int, int, int] = CARE_BOX,
 ) -> CareProbe:
     """一帧上量全「照料」按钮：有没有 + 能不能点。"""
+    search = REGIONS["care_text"] if region is None else region
+    legacy_dy = 0
+    if reference_size == frame_geometry.REFERENCE_SIZE:
+        search_content = frame_geometry.clip_legacy_region_to_render(search)
+        box_content = frame_geometry.clip_legacy_region_to_render(box)
+        if (search_content is not None and search_content[2:] == search[2:]
+                and box_content is not None and box_content[2:] == box[2:]):
+            try:
+                content = frame_geometry.render_view(screen)
+            except ValueError:
+                pass
+            else:
+                legacy_dy = search[1] - search_content[1]
+                screen, search, box = content, search_content, box_content
+                reference_size = frame_geometry.RENDER_SIZE
     scan = scan_unique_template(
-        screen, template, threshold,
-        region=REGIONS["care_text"] if region is None else region,
-        reference_size=reference_size,
+        screen, template, threshold, region=search, reference_size=reference_size,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Care button: {scan.rejection}")
     match = scan.best if scan.best is not None and scan.best.score >= threshold else None
-    ratio = care_text_white_ratio(
-        screen,
-        box=box,
-        reference_size=reference_size,
-    )
+    if match is not None and legacy_dy:
+        x, y = match.center
+        match = replace(match, center=(x, y + legacy_dy))
+    ratio = care_text_white_ratio(screen, box=box, reference_size=reference_size)
     return CareProbe(match=match, white_ratio=ratio, white_min=white_min)

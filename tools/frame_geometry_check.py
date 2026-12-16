@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -72,7 +73,78 @@ def _lobby_text(legacy: np.ndarray, content: np.ndarray) -> dict:
     }
 
 
-def inspect_canvas(legacy: np.ndarray, *, source: str, lobby_battle_text: bool = False) -> dict:
+def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
+    """Compare a single visual candidate, never lobby admission or input authorization."""
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7 import lobby_text_evidence as lobby
+    from auto_game_unified.games.epic7.shared_text import confirm_text_template
+
+    path = Path(__file__).resolve().parents[1] / "games/epic7/templates/navigation/lobby_battle.png"
+    template = load_template(str(path))
+    region = lobby._BATTLE_REGION
+    x, y, width, height = region
+    top = y - geometry.LEGACY_TOP
+    # This probe only models the right padding of the battle-anchor ROI;
+    # refuse a future ROI change outside those assumptions rather than silently scale.
+    render_w, render_h = geometry.RENDER_SIZE
+    if not (
+        0 <= x < render_w and 0 <= top < render_h and width > 0 and height > 0
+        and x + width <= geometry.REFERENCE_SIZE[0] and top + height <= render_h
+    ):
+        raise ValueError("lobby battle region no longer fits the probe geometry")
+    raw_width = min(width, render_w - x)
+    clipped_region = (x, top, raw_width, height)
+    patch = np.zeros((height, width, 3), dtype=np.uint8)
+    patch[:, :raw_width] = content[top : top + height, x : x + raw_width]
+    patch.setflags(write=False)
+    exact_patch = bool(np.array_equal(patch, legacy[y : y + height, x : x + width]))
+
+    def raw_confirmation(screen, roi, reference_size):
+        return confirm_text_template(
+            screen, template, roi, "战斗", reference_size, threshold=lobby._BATTLE_THRESHOLD,
+        )
+
+    def report(match, dx=0, dy=0):
+        if match is None:
+            return None
+        point = (match.center[0] + dx, match.center[1] + dy)
+        return {
+            "point_in_content": list(point) if 0 <= point[0] < render_w and 0 <= point[1] < render_h else None,
+            "score": match.score,
+            "scale": match.scale,
+        }
+
+    original = lobby.locate_lobby_text_anchor(
+        legacy, "lobby_battle", SimpleNamespace(lobby_battle=template),
+        reference_size=geometry.REFERENCE_SIZE,
+    )
+    direct = raw_confirmation(content, clipped_region, geometry.RENDER_SIZE)
+    compatible = raw_confirmation(patch, (0, 0, width, height), (width, height)) if exact_patch else None
+    legacy_value = report(original, dy=-geometry.LEGACY_TOP)
+    compat_value = report(compatible, dx=x, dy=top)
+    if not exact_patch:
+        status = "incompatible_historical_padding"
+    elif legacy_value != compat_value:
+        status = "compatibility_disagrees"
+    elif legacy_value is None:
+        status = "no_candidate_on_either"
+    elif legacy_value["point_in_content"] is None:
+        status = "candidate_outside_content"
+    else:
+        status = "same_candidate"
+    return {
+        "legacy": legacy_value,
+        "clipped": report(direct),
+        "compatible_roi": compat_value,
+        "compatible_roi_exact_pixels": exact_patch,
+        "compatibility_status": status,
+    }
+
+
+def inspect_canvas(
+    legacy: np.ndarray, *, source: str, lobby_battle_text: bool = False,
+    lobby_battle_candidate: bool = False,
+) -> dict:
     """One observed image, two views. Points in the report are never sent to a backend."""
     ref_w, ref_h = geometry.REFERENCE_SIZE
     width, height = geometry.RENDER_SIZE
@@ -106,6 +178,8 @@ def inspect_canvas(legacy: np.ndarray, *, source: str, lobby_battle_text: bool =
     }
     if lobby_battle_text:
         report["lobby_battle_text"] = _lobby_text(legacy, content)
+    if lobby_battle_candidate:
+        report["lobby_battle_candidate"] = _lobby_battle_candidate(legacy, content)
     return report
 
 
@@ -118,6 +192,10 @@ def main(argv: list[str] | None = None) -> int:
         "--lobby-battle-text", action="store_true",
         help="compare the '战斗' literal only when the observed screen is a lobby fixture or lobby",
     )
+    parser.add_argument(
+        "--lobby-battle-candidate", action="store_true",
+        help="compare the battle visual+OCR candidate on the same lobby frame; no page or input decision",
+    )
     args = parser.parse_args(argv)
     source = args.backend or "fixture"
     try:
@@ -128,7 +206,10 @@ def main(argv: list[str] | None = None) -> int:
             if frame_bgr is None:
                 raise ValueError("invalid fixture")
             frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        report = inspect_canvas(frame, source=source, lobby_battle_text=args.lobby_battle_text)
+        report = inspect_canvas(
+            frame, source=source, lobby_battle_text=args.lobby_battle_text,
+            lobby_battle_candidate=args.lobby_battle_candidate,
+        )
     except Exception as error:  # tool boundary: no absolute paths or raw OCR text in the report
         print(json.dumps({"mode": "read_only", "source": source, "error": type(error).__name__}))
         return 1

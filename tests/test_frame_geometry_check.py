@@ -143,3 +143,67 @@ def test_ocr_consumers_get_read_only_views_and_cannot_change_original(canvas, mo
     check.inspect_canvas(canvas, source="fixture", lobby_battle_text=True)
     assert canvas.flags.writeable
     np.testing.assert_array_equal(canvas, before)
+
+
+def test_real_lobby_anchor_needs_compatible_roi_not_simple_crop():
+    from pathlib import Path
+
+    import cv2
+
+    from auto_game_unified.core.image_io import imread
+
+    frame = imread(
+        Path(__file__).parent / "fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+    )
+    assert frame is not None
+    legacy = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    found = check.inspect_canvas(legacy, source="fixture", lobby_battle_candidate=True)
+    evidence = found["lobby_battle_candidate"]
+    assert evidence["compatibility_status"] == "same_candidate"
+    assert evidence["legacy"]["point_in_content"] == [1818, 486]
+    assert evidence["legacy"] == evidence["compatible_roi"]
+    assert evidence["clipped"] is None
+
+
+def test_real_lobby_anchor_masks_out_non_reconstructible_history():
+    from pathlib import Path
+
+    import cv2
+
+    from auto_game_unified.core.image_io import imread
+
+    frame = imread(
+        Path(__file__).parent / "fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+    )
+    assert frame is not None
+    legacy = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    # A changed pixel outside the only probe ROI is not a replacement for
+    # the distinct failure case where the ROI itself cannot be regenerated.
+    legacy[0, 0] = 1
+    outside = check.inspect_canvas(legacy, source="fixture", lobby_battle_candidate=True)
+    assert not outside["exact_round_trip"]
+    assert outside["lobby_battle_candidate"]["compatible_roi_exact_pixels"]
+    legacy[500, 1940] = 1
+    inside = check.inspect_canvas(legacy, source="fixture", lobby_battle_candidate=True)
+    evidence = inside["lobby_battle_candidate"]
+    assert evidence["compatible_roi"] is None
+    assert not evidence["compatible_roi_exact_pixels"]
+    assert evidence["compatibility_status"] == "incompatible_historical_padding"
+
+
+@pytest.mark.parametrize("name", ["lobby_spectator_live_20261122", "quick_menu_over_lobby", "arena_mode"])
+def test_lobby_battle_probe_does_not_invent_positive_in_other_scenes(name):
+    from pathlib import Path
+
+    import cv2
+
+    from auto_game_unified.core.image_io import imread
+
+    frame = imread(Path(__file__).parent / "fixtures/epic7_navigation" / f"{name}.png")
+    assert frame is not None
+    result = check.inspect_canvas(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), source="fixture",
+                                  lobby_battle_candidate=True)
+    evidence = result["lobby_battle_candidate"]
+    assert evidence["legacy"] is None
+    assert evidence["clipped"] is None
+    assert evidence["compatible_roi"] is None

@@ -43,7 +43,17 @@ python -m auto_game_unified.tools.frame_geometry_check --backend emulator --lobb
 python -m auto_game_unified.tools.frame_geometry_check --fixture auto_game_unified/tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png --lobby-battle-text
 ~~~
 
-历史图的补边若不是纯黑，可以合法用于原坐标回放，但不能证明当前补边等价。退出码 1 为取图／格式问题，2 为旧画布未能无损往返，0 只表示几何检查通过；OCR 分歧在 JSON 里单列。
+历史图的补边若不是纯黑，可以合法用于原坐标回放，但不能证明当前补边等价。退出码 1 为取图／格式问题，2 为参数无效或旧画布未能无损往返，0 只表示几何检查通过；OCR 分歧在 JSON 里单列。
+
+### 大厅「战斗」候选对照（只读）
+
+大厅可额外加 `--lobby-battle-candidate`。它只比较右栏「战斗」的模板加文字候选，不确认大厅身份，也不会允许点击：
+
+- `legacy` 是现有旧画布路径；`clipped` 是直接裁掉补边的对照。
+- `compatible_roi` 只为这块搜索区域补回黑边，不重建整帧。与旧区域逐像素一致才运行，历史画面若在这块补边有像素则标为 `incompatible_historical_padding`。
+- `same_candidate` 表示确认位置、模板分和尺度一致；`no_candidate_on_either` 不能当成正例，`compatibility_disagrees` 或 `candidate_outside_content` 时不能迁移。仍须独立核对整页判断、输入位置和双端实机证据。
+
+工具维持旧画布的退出码约定；**退出 0 不代表候选对照通过**，以 JSON 中对应字段为准。既有画布、识别和路线不受此选项影响。
 
 ## 3. 实际输入验收
 

@@ -101,6 +101,13 @@ def crop_at_legacy_region(
     return legacy_frame[y:y + height, x:x + width]
 
 
+def require_render_frame(render: np.ndarray) -> None:
+    """Validate a raw 1920×1080 RGB game buffer without allocation or resizing."""
+    width, height = RENDER_SIZE
+    if render.shape != (height, width, 3) or render.dtype != np.uint8:
+        raise ValueError("expected raw game RGB frame; no implicit resizing")
+
+
 def render_roi_for_legacy_region(
     render: np.ndarray, region: tuple[int, int, int, int],
 ) -> ContentROI | None:
@@ -109,9 +116,7 @@ def render_roi_for_legacy_region(
     Only the requested window is padded when it crosses the reference edge.
     Its origin is in the game even when the local ROI starts above the game.
     """
-    width, height = RENDER_SIZE
-    if render.shape != (height, width, 3) or render.dtype != np.uint8:
-        raise ValueError("expected raw game RGB frame; no implicit resizing")
+    require_render_frame(render)
     clipped = clip_legacy_region_to_render(region)
     if clipped is None:
         return None

@@ -507,6 +507,14 @@ class Epic7PcWindow:
         return frame_geometry.embed_render_frame(render)
 
     def capture(self) -> np.ndarray:
+        """Capture the compatibility canvas used by normal route execution."""
+        return self._capture_frame(legacy=True)
+
+    def capture_content(self) -> np.ndarray:
+        """Capture raw game RGB without changing the legacy input coordinate contract."""
+        return self._capture_frame(legacy=False)
+
+    def _capture_frame(self, *, legacy: bool) -> np.ndarray:
         # 重绘、加载或接口异常可使本帧无效；有界重试，耗尽后安全停止。
         self._check_capture_stop()
         hwnd = self._find_window()
@@ -529,13 +537,17 @@ class Epic7PcWindow:
                  result="frame" if frame is not None else self._last_capture_reason)
             self._check_capture_stop()
             if frame is not None:
-                canvas = self._legacy_canvas(frame)
+                if legacy:
+                    result = self._legacy_canvas(frame)
+                else:
+                    frame_geometry.require_render_frame(frame)
+                    result = frame
                 if attempt > 1:
                     self._emit(
                         f"模式=PC截图 事件=抓帧恢复 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                         f"总耗时={perf_counter() - started:.3f}秒"
                     )
-                return canvas
+                return result
             if attempt < CAPTURE_ATTEMPTS:
                 reason = self._last_capture_reason
                 if (

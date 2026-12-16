@@ -615,7 +615,7 @@ def test_native_evidence_under_wrong_page_never_yields_a_verified_point(monkeypa
     assert result["verified_point_in_content"] is None
 
 
-def test_native_fixture_option_declines_live_capture_and_nonzero_archive(monkeypatch, canvas, tmp_path):
+def test_native_fixture_option_declines_nonzero_archive(monkeypatch, canvas, tmp_path):
     from auto_game_unified.core.image_io import imwrite
 
     def forbidden(*_args, **_kwargs):
@@ -623,9 +623,45 @@ def test_native_fixture_option_declines_live_capture_and_nonzero_archive(monkeyp
 
     monkeypatch.setattr(check, "_capture_once", forbidden)
     monkeypatch.setattr(check, "_read_only_navigator", forbidden)
-    with pytest.raises(SystemExit, match="2"):
-        check.main(["--backend", "pc", "--native-lobby-battle"])
     canvas[0, 0] = (1, 2, 3)
     path = tmp_path / "有补边颜色.png"
     assert imwrite(path, canvas[:, :, ::-1])
     assert check.main(["--fixture", str(path), "--native-lobby-battle"]) == 2
+
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_native_probe_reads_device_once_without_calling_legacy_capture(backend, monkeypatch, capsys):
+    import json
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.core import pc_window, window
+
+    source = render_view(_navigation_frame("lobby_bright_illustration_live_20261215")).copy()
+    calls = []
+
+    class ParkedRawGame:
+        def capture_content(self):
+            calls.append(backend)
+            return source
+
+        def capture(self):
+            pytest.fail("live raw inspection must not call compatibility capture")
+
+        def click(self, *_args):
+            pytest.fail("read-only raw inspection must not click")
+
+    module, name = (pc_window, "Epic7PcWindow") if backend == "pc" else (window, "Epic7Window")
+    monkeypatch.setattr(module, name, ParkedRawGame)
+    assert check.main(["--backend", backend, "--native-lobby-battle"]) == 0
+    assert calls == [backend]
+    result = json.loads(capsys.readouterr().out)
+    assert result["source"] == result["recognition_backend"] == backend
+    assert result["input_domain"] == "content_capture"
+    assert result["status"] == "same_fallback_and_point"
+    assert result["verified_point_in_content"] == [1818, 486]
+
+
+def test_native_live_probe_rejects_a_backend_returning_legacy_pixels(canvas, monkeypatch, capsys):
+    monkeypatch.setattr(check, "_capture_once", lambda *_args, **_kwargs: canvas)
+    assert check.main(["--backend", "pc", "--native-lobby-battle"]) == 1
+    assert '"error": "ValueError"' in capsys.readouterr().out

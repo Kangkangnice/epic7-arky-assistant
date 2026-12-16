@@ -152,6 +152,29 @@ class WindowCaptureTests(unittest.TestCase):
         # 换回 RGB 之后，画布上这一点的三元组应为 (R, G, B) = (30, 20, 10)
         self.assertEqual((30, 20, 10), tuple(int(channel) for channel in canvas[100, 100]))
 
+    def test_native_capture_changes_channel_order_once_and_does_not_write_padding(self):
+        bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        bgr[0, 0], bgr[-1, -1] = (10, 15, 25), (50, 60, 70)
+        with (
+            patch.object(self.client, "capture_render", return_value=bgr) as capture,
+            patch.object(self.window, "_legacy_canvas", side_effect=AssertionError("unexpected padding")),
+        ):
+            raw = self.window.capture_content()
+        capture.assert_called_once_with()
+        self.assertEqual(raw.shape, bgr.shape)
+        np.testing.assert_array_equal(raw, bgr[:, :, ::-1])
+        with patch.object(self.client, "capture_render", return_value=bgr):
+            canvas = self.window.capture()
+        np.testing.assert_array_equal(raw, canvas[52:, :1920])
+
+    def test_native_capture_rejects_unexpected_geometry(self):
+        bgr = np.zeros((1024, 1920, 3), dtype=np.uint8)
+        with (
+            patch.object(self.client, "capture_render", return_value=bgr),
+            self.assertRaisesRegex(ValueError, "raw game RGB frame"),
+        ):
+            self.window.capture_content()
+
     def test_capture_surfaces_failure_instead_of_guessing(self):
         with (
             patch.object(

@@ -657,6 +657,31 @@ class PcCaptureRetryTests(unittest.TestCase):
         self.assertEqual(2, calls["count"])
         self.assertEqual((1132, 1982, 3), result.shape)
 
+    def test_raw_capture_uses_the_same_gdi_retry_without_embedding_or_input(self):
+        find, rect, bitblt, sleep = self._patch([None, self.frame])
+        with (
+            find, rect, bitblt as grab, sleep as wait,
+            patch.object(self.game, "_legacy_canvas", side_effect=AssertionError("unexpected padding")),
+            patch.object(self.game, "activate") as activate,
+            patch("auto_game_unified.core.pc_window.pyautogui.screenshot") as screenshot,
+        ):
+            result = self.game.capture_content()
+        self.assertIs(result, self.frame)
+        self.assertEqual(grab.call_count, 2)
+        wait.assert_called_once()
+        activate.assert_not_called()
+        screenshot.assert_not_called()
+
+    def test_raw_capture_respects_stop_after_read_before_return(self):
+        find, rect, bitblt, sleep = self._patch([self.frame])
+        with (
+            find, rect, bitblt as grab, sleep,
+            patch.object(self.game, "_check_capture_stop", side_effect=[None, None, RuntimeError("stop")]),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            self.game.capture_content()
+        grab.assert_called_once()
+
     def test_cleanup_failure_stops_instead_of_retrying(self):
         """句柄清理失败必须硬停：重试只会继续堆泄漏的句柄。"""
         from auto_game_unified.core.pc_capture_gdi import GdiCaptureError

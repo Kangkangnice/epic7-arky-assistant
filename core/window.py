@@ -148,10 +148,19 @@ class Epic7Window:
         return frame_geometry.embed_render_frame(render)
 
     def capture(self) -> np.ndarray:
+        """Capture the compatibility canvas used by normal route execution."""
+        return self._legacy_canvas(self._capture_rgb())
+
+    def capture_content(self) -> np.ndarray:
+        """Capture raw game RGB for read-only consumers, without the legacy canvas."""
+        render = self._capture_rgb()
+        frame_geometry.require_render_frame(render)
+        return render
+
+    def _capture_rgb(self) -> np.ndarray:
         # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
         # 标定：BGR 透传时进行任务原样分数约 0.75（阈 0.80），诊断图也会反色。
-        render = cv2.cvtColor(self._client.capture_render(), cv2.COLOR_BGR2RGB)
-        return self._legacy_canvas(render)
+        return cv2.cvtColor(self._client.capture_render(), cv2.COLOR_BGR2RGB)
 
     def _rect(self) -> WindowRect:
         """渲染区矩形（ADB 后端不依赖桌面窗口位置）。"""

@@ -20,16 +20,18 @@ from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
 
 
-def _capture_once(backend: str) -> np.ndarray:
+def _capture_once(backend: str, *, content: bool = False) -> np.ndarray:
     if backend == "pc":
         from auto_game_unified.core.pc_window import Epic7PcWindow
 
-        return Epic7PcWindow().capture()
-    if backend == "emulator":
+        window = Epic7PcWindow()
+    elif backend == "emulator":
         from auto_game_unified.core.window import Epic7Window
 
-        return Epic7Window().capture()
-    raise ValueError("Unknown capture backend")
+        window = Epic7Window()
+    else:
+        raise ValueError("Unknown capture backend")
+    return window.capture_content() if content else window.capture()
 
 
 def _read_text(screen, region, literal, reference_size):
@@ -323,25 +325,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--native-lobby-battle", action="store_true",
-        help="fixture-only: compare raw Battle text evidence against the legacy navigator",
+        help="read one raw frame and compare Battle evidence against the legacy navigator",
     )
     args = parser.parse_args(argv)
-    if args.native_lobby_battle and (args.backend or args.lobby_battle_text
-                                     or args.lobby_battle_candidate or args.lobby_battle_navigation):
-        parser.error("--native-lobby-battle requires --fixture and no other probe")
+    if args.native_lobby_battle and (
+        args.lobby_battle_text or args.lobby_battle_candidate or args.lobby_battle_navigation
+    ):
+        parser.error("--native-lobby-battle cannot be combined with another probe")
     if args.backend and args.fixture_backend:
         parser.error("--fixture-backend requires --fixture")
     source = args.backend or "fixture"
     try:
         if args.backend:
-            frame = _capture_once(args.backend)
+            frame = _capture_once(args.backend, content=True) if args.native_lobby_battle else _capture_once(args.backend)
         else:
             frame_bgr = imread(args.fixture)
             if frame_bgr is None:
                 raise ValueError("invalid fixture")
             frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         if args.native_lobby_battle:
-            report = inspect_native_lobby_battle(frame, backend=args.fixture_backend or "pc")
+            backend = args.backend or args.fixture_backend or "pc"
+            # Never accept a compatibility frame as a successful raw backend capture.
+            if args.backend:
+                geometry.require_render_frame(frame)
+            report = inspect_native_lobby_battle(frame, backend=backend)
+            report["source"] = source
+            if args.backend:
+                report["input_domain"] = "content_capture"
             print(json.dumps(report, ensure_ascii=True, indent=2))
             return 2 if report["status"] in {"incompatible_historical_padding", "native_disagrees"} else 0
         report = inspect_canvas(

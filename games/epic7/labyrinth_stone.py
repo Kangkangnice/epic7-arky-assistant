@@ -530,6 +530,7 @@ class LabyrinthStoneStateMachine:
             region=atom.region,
             reference_size=atom.reference_size,
             text=atom.text_fallback,
+            prefer_content_view=True,
         )
         if scan.rejection is not None:
             # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被

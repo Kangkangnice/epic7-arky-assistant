@@ -1450,3 +1450,61 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
 
     assert "没认出商品类别" in note
     assert "y=843" in note
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize(
+    ("fixture", "flags", "action_name"),
+    (
+        ("shop", {}, "buy-stone"),
+        ("shop_mostly_bought", {}, "scroll-shop"),
+        ("shop_mostly_bought", {"shop_scrolls": labyrinth_stone.MAX_SHOP_SCROLLS}, None),
+        ("shop_clipped_bottom_row_live_20261019", {}, "buy-stone"),
+    ),
+)
+def test_shop_content_scan_preserves_actual_route_decisions(
+    monkeypatch, backend, fixture, flags, action_name,
+):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+
+    screen = frame(fixture)
+    render_view = frame_geometry.render_view
+    original_scan = labyrinth_stone.scan_repeated_with_fallback
+    content_scans = []
+    inside_scan = False
+
+    def observe_content(value):
+        if inside_scan:
+            content_scans.append(value is screen)
+        return render_view(value)
+
+    def observe_scan(*args, **kwargs):
+        nonlocal inside_scan
+        inside_scan = True
+        try:
+            return original_scan(*args, **kwargs)
+        finally:
+            inside_scan = False
+
+    def legacy_scan(*args, **kwargs):
+        kwargs["prefer_content_view"] = False
+        return original_scan(*args, **kwargs)
+
+    def decide():
+        machine = build_machine(entered=True, teleported=True, **flags)
+        with matching_backend(backend), recognition_scope() as trace:
+            note_frame(screen)
+            action = machine.next_action(screen)
+        scans = [event for event in trace.events if event["name"] == "repeated_scan"]
+        return action, machine.pending_row, machine.pending_kind, machine.blocked_reason, scans
+
+    monkeypatch.setattr(frame_geometry, "render_view", observe_content)
+    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", observe_scan)
+    actual = decide()
+    assert content_scans and all(content_scans)
+    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", legacy_scan)
+    assert actual == decide()
+    assert (actual[0].name if actual[0] else None) == action_name
+    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])

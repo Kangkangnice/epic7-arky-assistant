@@ -500,10 +500,10 @@ def test_noncanonical_legacy_frames_preserve_old_list_crop():
 
 @pytest.mark.parametrize("truncate", [False, True])
 def test_shop_fixed_content_windows_preserve_legacy_pixels_and_origins(truncate):
+    from auto_game_unified.core.frame_geometry import crop_at_content_region
     from auto_game_unified.games.epic7.evidence.shop_refresh import (
         LIST_ROW_CONTENT_REGION,
         ShopRefreshObserver,
-        _content_list_crop,
     )
 
     frame = _list_frame("epic7_shop_refresh", "refresh_source_20261106")
@@ -514,7 +514,7 @@ def test_shop_fixed_content_windows_preserve_legacy_pixels_and_origins(truncate)
         (LIST_ROW_CONTENT_REGION, 850, 940),
         (ShopRefreshObserver._ITEM_CONTENT_REGION, 380, 992),
     ):
-        crop, origin = _content_list_crop(frame, region)
+        crop, origin = crop_at_content_region(frame, region)
         assert origin == (650, 140)
         np.testing.assert_array_equal(crop, frame[140:140 + height, 650:650 + width])
         assert np.shares_memory(crop, frame)

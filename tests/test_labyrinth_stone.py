@@ -720,6 +720,19 @@ def test_merchant_label_alone_cannot_open_shop():
         machine.next_action(screen)
 
 
+@pytest.mark.parametrize("name", ["shop", "shop_mostly_bought", "shop_clipped_bottom_row_live_20261019"])
+@pytest.mark.parametrize("truncate", [False, True])
+def test_shop_row_bands_match_legacy_pixels_for_actual_list_frames(name, truncate):
+    screen = frame(name)
+    if truncate:
+        screen = screen[:1000, :1250]
+    machine = build_machine()
+    # Include a band that touches the archived top padding and one at the bottom edge.
+    for top, bottom in [(30, 85), (229, 284), (664, 719), (881, 936), (1077, 1132)]:
+        band = machine._shop_row_band(screen, top, bottom)
+        np.testing.assert_array_equal(band, screen[top:bottom, 833:1280])
+
+
 def test_duplicate_stones_require_an_unambiguous_full_scroll():
     machine = build_machine()
     top = frame("shop")

@@ -10,7 +10,7 @@ from typing import Mapping
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import RENDER_SIZE, render_view, to_legacy_point
+from auto_game_unified.core.frame_geometry import crop_at_content_region
 from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
@@ -344,7 +344,7 @@ def shop_row_fingerprints(screen: np.ndarray) -> tuple[str, ...]:
     那张实测表里。这里只强调一点：**行切分必须与抓帧时的滚动位置无关地保持稳定** ——
     判的是「同一轮刷新前后」两张图，滚动位置本来就不变，所以固定网格够用。
     """
-    crop, _ = _content_list_crop(screen, LIST_ROW_CONTENT_REGION)
+    crop, _ = crop_at_content_region(screen, LIST_ROW_CONTENT_REGION)
     if crop.size == 0:
         return ()
     step = crop.shape[0] // LIST_ROW_COUNT
@@ -391,31 +391,11 @@ def _list_fingerprint_pixels(crop: np.ndarray) -> str:
     return np.packbits(bits).tobytes().hex()
 
 
-def _content_list_crop(
-    legacy_frame: np.ndarray, region: tuple[int, int, int, int],
-) -> tuple[np.ndarray, tuple[int, int]]:
-    """Read a list rectangle in game coordinates, with its legacy origin for callers."""
-    x, y, width, height = region
-    origin = to_legacy_point((x, y))
-    if (
-        origin is None or min(width, height) <= 0
-        or x + width > RENDER_SIZE[0] or y + height > RENDER_SIZE[1]
-    ):
-        raise ValueError("list region must lie inside game content")
-    try:
-        content = render_view(legacy_frame)
-    except ValueError:
-        # Noncanonical archives keep their original legacy slice.
-        left, top = origin
-        return legacy_frame[top:top + height, left:left + width], origin
-    return content[y:y + height, x:x + width], origin
-
-
 def content_list_fingerprint(
     legacy_frame: np.ndarray, region: tuple[int, int, int, int],
 ) -> str:
     """Hash a game-content rectangle without changing the runtime frame contract."""
-    crop, _ = _content_list_crop(legacy_frame, region)
+    crop, _ = crop_at_content_region(legacy_frame, region)
     return _list_fingerprint_pixels(crop)
 
 
@@ -516,7 +496,7 @@ class ShopRefreshObserver:
     def _target_peaks(
         self, screen: np.ndarray
     ) -> list[tuple[tuple[int, int], float, float, float]]:
-        search, (x, y) = _content_list_crop(screen, self._ITEM_CONTENT_REGION)
+        search, (x, y) = crop_at_content_region(screen, self._ITEM_CONTENT_REGION)
         covenant = self.templates["covenant_candidate"]
         mystic = self.templates["mystic_candidate"]
         # 三种目标商品共同参与竞争匹配。

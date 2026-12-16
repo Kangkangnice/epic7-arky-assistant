@@ -54,6 +54,26 @@ class ContentROI:
     origin: tuple[int, int]
 
 
+def crop_at_content_region(
+    legacy_frame: np.ndarray, region: tuple[int, int, int, int],
+) -> tuple[np.ndarray, tuple[int, int]]:
+    """Read a content rectangle and return its legacy origin for downstream consumers."""
+    x, y, width, height = region
+    origin = to_legacy_point((x, y))
+    if (
+        origin is None or min(width, height) <= 0
+        or x + width > RENDER_SIZE[0] or y + height > RENDER_SIZE[1]
+    ):
+        raise ValueError("region must lie inside game content")
+    try:
+        content = render_view(legacy_frame)
+    except ValueError:
+        # Noncanonical archives keep their original legacy slice.
+        left, top = origin
+        return legacy_frame[top:top + height, left:left + width], origin
+    return content[y:y + height, x:x + width], origin
+
+
 def clip_legacy_region_to_render(
     region: tuple[int, int, int, int],
 ) -> tuple[int, int, int, int] | None:

@@ -26,6 +26,10 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import (
+    clip_legacy_region_to_render,
+    crop_at_content_region,
+)
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
@@ -1055,10 +1059,20 @@ class LabyrinthStoneStateMachine:
             reason=f"按蓝松鼠脸部定位，点身体开店（脸部中心={face.center}，点击={point}）",
         )
 
+    @staticmethod
+    def _shop_row_band(screen: np.ndarray, top: int, bottom: int) -> np.ndarray:
+        """Read a merchandise row band around a legacy match without resampling."""
+        left, _, width, _ = SHOP_LIST_CONTENT_REGION
+        height = bottom - top
+        region = clip_legacy_region_to_render((left, top, width, height))
+        if region is not None and region[2:] == (width, height):
+            return crop_at_content_region(screen, region)[0]
+        return screen[top:bottom, left:left + width]
+
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:
         # Anchor each row to its item icon and full name, away from its quota/button.
         return tuple(
-            (y, screen[y - 70:y - 15, 833:1280].copy())
+            (y, self._shop_row_band(screen, y - 70, y - 15).copy())
             for button in self._locate_all(screen, "buy_button")
             if 236 <= (y := button.center[1]) <= min(screen.shape[0] - 1, 1090)
         )
@@ -1099,16 +1113,17 @@ class LabyrinthStoneStateMachine:
             target = y - SHOP_BOTTOM_OFFSET
             if target - tolerance < 166:
                 continue
-            if best_match(screen[y:y + len(before), 833:1280], before)[0] >= 0.88:
+            if best_match(self._shop_row_band(screen, y, y + len(before)), before)[0] >= 0.88:
                 continue
             # 同款商品可能在别行得到更高分，只在预期位移附近核对。
-            region = screen[target - tolerance:target + len(before) + tolerance, 833:1280]
+            region = self._shop_row_band(screen, target - tolerance, target + len(before) + tolerance)
             score, (_, dy) = best_match(region, before)
             if score < 0.88:
                 continue
             offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
             mid = y - partial
-            if best_match(screen[mid - tolerance:mid + len(before) + tolerance, 833:1280], before)[0] < 0.88:
+            mid_region = self._shop_row_band(screen, mid - tolerance, mid + len(before) + tolerance)
+            if best_match(mid_region, before)[0] < 0.88:
                 distinct = True
         return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
 

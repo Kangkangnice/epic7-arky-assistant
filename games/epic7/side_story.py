@@ -14,7 +14,7 @@
 标定：456 张帧中，13 张战斗 CLEAR 得分 0.9398~1.0000，剧情 CLEAR
 0.2133~0.2138，战斗及其他反例最高 0.3036，阈值 0.80。
 两个 CLEAR 动作的目标集合包含「完成故事」弹窗，不能改写公共主线的契约。
-期次主页候选及后续落点按共享模板和已声明转场识别，不因客户端单独放宽阈值。
+入口按共享模板和已声明的转场识别，不因客户端单独放宽阈值。
 倒计时读取是独立只读巡检，不发战斗输入。
 业务规则、技术契约及验收缺口见 docs/maintenance/side_story.md。
 """
@@ -195,9 +195,6 @@ _SIDE_TEMPLATE_NAMES = (
     # 支线标签绕过可能被活动顶替的快速入口；本页1.0000、列表页0.6637。
     "sub_story_tab",
     "sub_story_list_title",
-    # 期次主页可选标签：奖励与PV任一命中作为模板证据。
-    "event_home_reward",
-    "event_home_pv",
 )
 
 # 判据（模板 + 区域 + 阈值）**整个复用主线那一份**的别名 → 主线锚点名。
@@ -220,22 +217,7 @@ _CLEAR_TARGET_PAGES = ("完成故事", "结算确认", "通关提示")
 # 弹窗是模态遮罩，点它身上任何地方都会关掉，取这一行只是为了让日志里的坐标有出处。
 _POPUP_CLOSE_POINT = (990, 790)
 
-# 期次主页故事按钮固定点击位置；相框约x1580~1920/y250~700。
-# 奖励、PV锚点是页面证据，不是故事按钮的点击位置。
-_EVENT_HOME_STORY_POINT = (1710, 440)
-
-# 「故事」点下去的落点白名单。**刻意不含「期次主页」与「支线故事」**：
-# 含前者会让「点了没反应」被当成转场成功（静默降级）；含后者会在
-# 期次主页 ↔ hub 页之间来回点，直到 99 轮耗尽。真落在没登记的前进页上，
-# 转场契约会在 4 次重试后带诊断包失败关闭 —— 比 60 秒无声超时好排查。
-_EVENT_HOME_TARGET_PAGES = (
-    "Episode详情",
-    "关卡地图",
-    "关卡入口",
-    "剧情关卡入口",
-)
-
-# 本路线独有的区域 / 阈值（早期六条自有页 + 连打链路 + PC 期次主页）。
+# 本路线独有的区域 / 阈值（本路线页面和连打链路）。
 # 提成模块常量而不是直接写在类体里，是因为
 # ``__init__`` 还要再用一次（理由见那里）。
 _SIDE_REGIONS = {
@@ -288,9 +270,6 @@ _SIDE_REGIONS = {
     # 同一位置的**另一颗**按钮：辅助英雄还空着时，这页右下写的是「选择辅助英雄」。
     # 实测命中中心 (1621,1034)，模板 193x46 只裁白字与两边留白。
     "boss_select_helper": (1400, 1000, 560, 132),
-    # 奖励与PV独立搜索区；共用大区域使负例最高从0.4285升至0.5808。
-    "event_home_reward": (1380, 640, 602, 220),
-    "event_home_pv": (1380, 780, 602, 220),
 }
 # 结束态图标阈值：本帧 1.0000 / 未结束态 0.4647 / 全库夹具最高 0.5620（魔塔 home）
 # ⇒ 两头各留 0.24、0.20 空档，证伪维度是「循环箭头 vs 闹钟」。
@@ -371,8 +350,6 @@ _SIDE_THRESHOLDS = {
     # 366帧标定：奖励420×105，正例1.0000、反例最高0.4285；
     # PV220×130，正例1.0000、反例最高0.5288；同期hub分别最高0.3668/0.3629。
     # 两模板正例同一帧，不代表跨期稳定；门槛0.80。
-    "event_home_reward": 0.80,
-    "event_home_pv": 0.80,
 }
 
 # CLEAR 字标带使用白掩膜，其余使用登记的匹配方式。
@@ -395,7 +372,7 @@ _SIDE_TEXT_ANCHORS: frozenset[str] = frozenset({
     "prepare_battle_map", "submap_portal", "story_back",
     "diff_mid", "boss_select_team", "boss_select_helper",
     "sub_story_tab", "sub_story_list_title",
-    "event_home_reward", "event_home_pv", "replay",
+    "replay",
 })
 
 
@@ -586,9 +563,6 @@ class SideStoryTemplates:
     boss_select_helper: np.ndarray
     # 46×36绿勾是难度通关证据；选择首个未勾档位，不凭点击计数猜测接力难度。
     tier_check: np.ndarray
-    # 期次主页可选固定标签，缺失为空元组；不含期次徽章、日期或跑马灯。
-    event_home_reward: tuple[np.ndarray, ...]
-    event_home_pv: tuple[np.ndarray, ...]
 
 
 def build_side_story_templates(template_dir: Path) -> SideStoryTemplates:
@@ -599,11 +573,6 @@ def build_side_story_templates(template_dir: Path) -> SideStoryTemplates:
     """
 
     root = template_dir.parent
-
-    def load_optional(name: str) -> tuple[np.ndarray, ...]:
-        """加载可选共享模板；缺失返回空元组。"""
-        path = template_dir / f"{name}.png"
-        return (load_template(str(path)),) if Path(path).is_file() else ()
 
     return SideStoryTemplates(
         story=build_story_templates(root / "story"),
@@ -648,8 +617,6 @@ def build_side_story_templates(template_dir: Path) -> SideStoryTemplates:
         sub_story_list_title=load_template(
             str(template_dir / "sub_story_list_title.png")
         ),
-        event_home_reward=load_optional("event_home_reward"),
-        event_home_pv=load_optional("event_home_pv"),
     )
 
 
@@ -1023,7 +990,7 @@ class SideStoryStateMachine(StoryStateMachine):
 
         顺序**不能改**（后一条都会压在前一条上）：
         「完成故事」弹窗是模态遮罩 → 场景页 → 战斗关 CLEAR → 剧情关 CLEAR →
-        关卡地图 → Episode 详情页 → 期次主页（PC）→ 支线故事页。
+        关卡地图 → Episode 详情页 → 普通支线列表 → 支线故事页。
         都不命中才返回 ``(False, None)``。
 
         ⚠️ **只读巡检（``_countdown_only``）整段换道**，排在所有判据之前：
@@ -1294,20 +1261,6 @@ class SideStoryStateMachine(StoryStateMachine):
                 target_states=(StoryState.STAGE,),
             )
 
-        # 期次主页由奖励或PV标签确认；故事按钮位置另行声明。
-        event_home = self._locate(screen, "event_home_reward")
-        if event_home is None:
-            event_home = self._locate(screen, "event_home_pv")
-        if event_home is not None:
-            return True, self._action(
-                "enter_event_story",
-                self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
-                source_page="期次主页",
-                target_pages=_EVENT_HOME_TARGET_PAGES,
-                reason="期次主页的「故事」入口已识别",
-                target_states=(StoryState.STAGE,),
-            )
-
         # 确认支线列表标题后挑普通支线；带剩余天数标记的活动条目跳过。
         if self._locate(screen, "sub_story_list_title") is not None:
             normal_entry = self._pick_normal_sub_story(screen)
@@ -1316,7 +1269,7 @@ class SideStoryStateMachine(StoryStateMachine):
                     "enter_normal_sub_story",
                     normal_entry,
                     source_page="支线列表",
-                    target_pages=("Episode详情", "关卡地图", "期次主页"),
+                    target_pages=("Episode详情", "关卡地图"),
                     reason="支线列表：跳过带「剩余 N 天」的活动条目，点普通支线的「入场」",
                     target_states=(StoryState.STAGE,),
                 )
@@ -1339,7 +1292,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 "enter_quick_entry",
                 entry.center,
                 source_page="支线故事",
-                target_pages=("Episode详情", "关卡地图", "期次主页"),
+                target_pages=("Episode详情", "关卡地图"),
                 reason="支线故事标签未识别，快速入场按钮已识别",
                 target_states=(StoryState.STAGE,),
             )
@@ -1395,22 +1348,6 @@ class SideStoryStateMachine(StoryStateMachine):
             self.countdown_read = payload
             raise SideStoryCountdownRead(payload)
 
-        # 期次主页先确认奖励/PV标签，再进入故事详情；不依赖平台专属模板。
-        event_home = self._locate(screen, "event_home_reward")
-        if event_home is None:
-            event_home = self._locate(screen, "event_home_pv")
-        if event_home is not None:
-            # 期次主页同样在「外面」：右侧那三张入口卡（含月光剧场）照样可见。
-            self._note_moonlight_free(screen)
-            return True, self._action(
-                "enter_event_story",
-                self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
-                source_page="期次主页",
-                target_pages=_EVENT_HOME_TARGET_PAGES,
-                reason="倒计时巡检：期次主页的「故事」入口已识别，进去读数",
-                target_states=(StoryState.STAGE,),
-            )
-
         if self._locate(screen, "sub_story_list_title") is not None:
             self._confirm_page("支线列表")
             normal_entry = self._pick_normal_sub_story(screen)
@@ -1420,7 +1357,7 @@ class SideStoryStateMachine(StoryStateMachine):
                 "enter_normal_sub_story",
                 normal_entry,
                 source_page="支线列表",
-                target_pages=("Episode详情", "关卡地图", "期次主页"),
+                target_pages=("Episode详情", "关卡地图"),
                 reason="倒计时巡检：点普通支线的「入场」，进 Episode 详情页读数",
                 target_states=(StoryState.STAGE,),
             )
@@ -2025,7 +1962,6 @@ class SideStoryStateMachine(StoryStateMachine):
 
 # 接力优先确认完成故事盖层，再认场景页及其他业务页。
 # 盖层使结算确认分0.9786降至0.4857；replay场景可撞通用战斗布局，须先于局内识别。
-# 期次主页奖励/PV任一候选成立可接力；已登记页面以列表为准。
 _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
     ("complete_popup", StoryState.WAIT_RESULTS, "完成故事"),
     ("replay", StoryState.STAGE, "场景页"),
@@ -2033,8 +1969,6 @@ _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
     ("story_clear", StoryState.WAIT_RESULTS, "通关结算"),
     ("map_panel", StoryState.STAGE, "关卡地图"),
     ("adventure", StoryState.STAGE, "Episode详情"),
-    ("event_home_reward", StoryState.STAGE, "期次主页"),
-    ("event_home_pv", StoryState.STAGE, "期次主页"),
     ("quick_entry", StoryState.STAGE, "支线故事"),
     ("start_mission", StoryState.TEAM, "队伍准备"),
     ("select_team", StoryState.TEAM, "助手选择"),

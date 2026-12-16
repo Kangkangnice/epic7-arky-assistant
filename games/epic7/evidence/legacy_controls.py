@@ -43,8 +43,6 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "boss_select_team": VisualKind.COMPOSITE,
         "boss_select_helper": VisualKind.TEXT,
         "tier_check": VisualKind.ICON,
-        "event_home_reward": VisualKind.COMPOSITE,
-        "event_home_pv": VisualKind.COMPOSITE,
         "scene_next_arrow": VisualKind.ICON,
         "map_cursor": VisualKind.ICON,
         "map_changed": VisualKind.STATE,

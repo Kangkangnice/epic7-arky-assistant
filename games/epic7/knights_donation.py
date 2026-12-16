@@ -544,7 +544,7 @@ class KnightsDonationStateMachine:
             atom.threshold,
             region=atom.region,
             reference_size=atom.reference_size,
-            min_gap=SUPPORT_PEAK_MIN_GAP,
+            min_gap=SUPPORT_PEAK_MIN_GAP, prefer_content_view=True,
         )
         if scan.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
@@ -557,7 +557,7 @@ class KnightsDonationStateMachine:
                 region=atom.region,
                 reference_size=atom.reference_size,
                 min_gap=SUPPORT_PEAK_MIN_GAP,
-                mode=MATCH_MODE_SMOOTH,
+                mode=MATCH_MODE_SMOOTH, prefer_content_view=True,
             )
             if scan.rejection is not None:
                 raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
@@ -574,6 +574,7 @@ class KnightsDonationStateMachine:
             reject_prefixes=SUPPORT_NON_ROW_LABELS,
             label_min_score=SUPPORT_LABEL_MIN_SCORE,
             label_cache=self._support_label_cache,
+            prefer_content_view=True,
         )
         if rows.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{rows.rejection}")

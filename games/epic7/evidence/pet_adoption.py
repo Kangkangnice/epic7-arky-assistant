@@ -253,7 +253,7 @@ def cooldown_rows(
         region=REGIONS["shop_cooldown"],
         reference_size=reference_size,
         min_gap=round(gap / scale_y),
-        max_matches=COOLDOWN_ROW_COUNT,
+        max_matches=COOLDOWN_ROW_COUNT, prefer_content_view=True,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
@@ -262,6 +262,7 @@ def cooldown_rows(
         reference_size=reference_size, passed=scan.matches,
         probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
         accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,
+        prefer_content_view=True,
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {rows.rejection}")

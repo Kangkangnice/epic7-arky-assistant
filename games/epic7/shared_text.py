@@ -334,6 +334,7 @@ def scan_repeated_by_literal(
     label_min_score: float = 0.62,
     label_cache: dict[int, str] | None = None,
     max_matches: int = 128,
+    prefer_content_view: bool = False,
 ) -> RepeatedRowScan:
     """逐行控件：**像素给位置，控件本体的文字给身份**。
 
@@ -349,9 +350,11 @@ def scan_repeated_by_literal(
     1.3 秒，同帧同区域第二次起 0 毫秒）；列表滚动或重排后**调用方负责清空**。
     """
 
+    # 探测可从内容区取图，但文字复核和行缓存仍绑定原帧、原坐标。
     probe = scan_repeated_templates(
         screen, template, probe_threshold, region=region,
         reference_size=reference_size, min_gap=min_gap, max_matches=max_matches,
+        prefer_content_view=prefer_content_view,
     )
     if probe.rejection is not None:
         return RepeatedRowScan(rejection=probe.rejection)

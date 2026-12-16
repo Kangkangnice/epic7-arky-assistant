@@ -187,6 +187,11 @@ def _business_ast(source):
             name = getattr(node.targets[0], "id", None)
         if isinstance(node, ast.AnnAssign):
             name = getattr(node.target, "id", None)
+        if (isinstance(node, ast.ImportFrom) and node.level == 0
+                and node.module == "auto_game_unified.core"
+                and [(alias.name, alias.asname) for alias in node.names] == [("frame_geometry", None)]):
+            # Recognize only this known dependency; other module edits remain visible.
+            name = "import:frame_geometry"
         key = name or "<module>"
         units[key] = units.get(key, "") + ast.dump(node)
     return units
@@ -218,7 +223,9 @@ def _module(result, path, symbols):
     if path == "core/matcher.py":
         result.add(MATCH)
         for symbol in symbols:
-            if symbol == "scan_competing_templates":
+            if symbol == "import:frame_geometry":
+                result.add("frame_geometry vision_backend_parity")
+            elif symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")
             elif symbol in {"scan_repeated_templates", "scan_repeated_with_fallback"}:

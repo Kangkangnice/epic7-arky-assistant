@@ -141,6 +141,20 @@ def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
     assert scope.select(["tests/test_nonexistent_case.py"]).unknown
 
 
+def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
+    old = "def _template_search(screen, region): return screen[region]"
+    new = ("from auto_game_unified.core import frame_geometry\n"
+           "def _template_search(screen, region):\n"
+           "    return frame_geometry.crop_at_legacy_region(screen, region)")
+    outcome = source("core/matcher.py", old, new)
+    assert {"matcher", "frame_geometry", "vision_backend_parity"} <= outcome.tests
+    assert not outcome.unknown
+    assert ci.decision(outcome, "develop") == "targeted"
+    assert ci.decision(outcome, "submit") == "full"
+    unrelated = new + "\nfrom auto_game_unified.core import window\n"
+    assert ci.decision(source("core/matcher.py", old, unrelated), "develop") == "blocked"
+
+
 def test_unregistered_production_module_and_changed_test_contract():
     assert source("core/unknown.py", "", "def solve(): pass").unknown
     assert source("tests/test_navigation.py", "def test_keep(): pass", "").unknown

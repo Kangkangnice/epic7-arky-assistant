@@ -105,7 +105,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "lobby_activity": VisualKind.ICON,
         "lobby_activity_text_white": VisualKind.TEXT,
         "activity_more": VisualKind.STATE,  # Gray text on the unselected row.
-        "activity_page_shell": VisualKind.COMPOSITE,  # Art strip or back arrow + 活动 header.
+        "activity_page_shell": VisualKind.COMPOSITE,  # Back arrow with 活动 or 事件 title, matched as white glyphs.
         "activity_more_selected": VisualKind.STATE,
         "activity_more_selected_white": VisualKind.STATE,
         "activity_more_text_white": VisualKind.STATE,  # White text attests selection.

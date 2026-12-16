@@ -2897,3 +2897,42 @@ def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
     with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="已提交一次"):
         runtime.capture()
     assert len(clicks) == 1, clicks
+
+
+def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    original = frame_geometry.crop_at_legacy_region
+    boxes = []
+    intimacy = load_intimacy_level_up_templates(TEMPLATES)
+    friendship = load_friendship_points_templates(TEMPLATES)
+    weekly = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+    frames = (
+        load_screen("intimacy_level_up_live_20260815.png"),
+        load_screen("friendship_points_pc_20260830.png"),
+        _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png"),
+        _arena_screen("result.png"),
+    )
+
+    def checked(frame, box):
+        boxes.append(box)
+        return original(frame, box)
+
+    def legacy(frame, box):
+        x, y, w, h = box
+        return frame[y:y+h, x:x+w]
+
+    def decide():
+        return (
+            find_intimacy_level_up_dismiss(frames[0], intimacy),
+            find_friendship_points_popup_close(frames[1], friendship.title, friendship.close),
+            find_weekly_rank_select_action(frames[2], weekly),
+            find_weekly_rank_select_action(frames[3], weekly),
+        )
+
+    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", checked)
+    actual = decide()
+    assert boxes and actual[0] and actual[1]
+    assert actual[2][1] == "claim-weekly-rank-select" and actual[3] is None
+    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
+    assert actual == decide()

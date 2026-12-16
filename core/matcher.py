@@ -744,7 +744,10 @@ def _template_search(
     search = screen
     if region is not None:
         offset_x, offset_y, width, height = region
-        search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
+        if reference_size == frame_geometry.REFERENCE_SIZE:
+            search = frame_geometry.crop_at_legacy_region(screen, region)
+        else:
+            search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
 
     height, width = template.shape[:2]
     if search.shape[0] < height or search.shape[1] < width:

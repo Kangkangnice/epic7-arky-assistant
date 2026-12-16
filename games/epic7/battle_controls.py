@@ -3,6 +3,8 @@ from enum import Enum
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+
 
 class BattleControls(Enum):
     AUTO_CONTROLS = "auto_controls"
@@ -10,7 +12,7 @@ class BattleControls(Enum):
     TRANSITION = "transition"
 
 
-_REFERENCE_SIZE = (1982, 1132)
+_REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 _CONTROL_ROI = (1400, 940, 520, 192)
 _AUTO_CONTROL_CENTERS = (1505, 1623, 1740, 1858)
 _MANUAL_CONTROL_CENTERS = (1534, 1683, 1834)
@@ -30,7 +32,7 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
     frame = _reference_frame(screen)
 
     roi_x, roi_y, roi_width, roi_height = _CONTROL_ROI
-    roi = frame[roi_y : roi_y + roi_height, roi_x : roi_x + roi_width]
+    roi = frame_geometry.crop_at_legacy_region(frame, (roi_x, roi_y, roi_width, roi_height))
     gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
     gray = cv2.GaussianBlur(gray, (5, 5), 1)
     detected = cv2.HoughCircles(
@@ -129,7 +131,7 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
         brightness = hsv[local_y - 75 : local_y + 76, local_x - 75 : local_x + 76, 2]
         manual_border_hits.append(float(np.mean(brightness[border] > 120)) >= 0.35)
 
-    legacy_canvas = not frame[:52].any() and not frame[:, 1920:].any()
+    legacy_canvas = not frame[:frame_geometry.LEGACY_TOP].any() and not frame[:, frame_geometry.RENDER_SIZE[0]:].any()
     if all(manual_border_hits) or legacy_canvas:
         return BattleControls.MANUAL_CONTROLS
     return BattleControls.TRANSITION
@@ -159,7 +161,6 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
     True 包含无法排除战斗的情形，适合看护，不单独证明转场或业务成功。
     """
     frame = _reference_frame(screen)
-    hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
     controls = observe_battle_controls(screen)
 
     # ---- 第一层：强判据说话，弱判据不得否决 ----
@@ -169,7 +170,8 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
     # ---- 第二层：只有第一层瞎了才问版面 ----
     def white_ratio(region: tuple[int, int, int, int]) -> float:
         x1, y1, x2, y2 = region
-        roi = hsv[y1:y2, x1:x2]
+        patch = frame_geometry.crop_at_legacy_region(frame, (x1, y1, x2 - x1, y2 - y1))
+        roi = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
         white = (roi[:, :, 1] <= 60) & (roi[:, :, 2] >= 160)
         return float(np.mean(white))
 

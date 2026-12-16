@@ -285,3 +285,33 @@ class ResolveAutoStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    original = frame_geometry.crop_at_legacy_region
+    sizes = []
+
+    def checked(frame, box):
+        x, y, w, h = box
+        result = original(frame, box)
+        assert np.array_equal(result, frame[y:y + h, x:x + w])
+        sizes.append(result.shape[:2])
+        return result
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(frame_geometry, "crop_at_legacy_region", checked)
+        frames = [
+            load_fixture("epic7_story", "battle_auto_on_live_20260809"),
+            load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
+            load_fixture("epic7_arena", "battle_skill_animation_live_20260825"),
+            load_fixture("epic7_arena", "result"),
+        ]
+        assert [observe_battle_controls(frame) for frame in frames[:3]] == [
+            BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,
+        ]
+        assert [battle_controls_module.battle_scene_visible(frame) for frame in frames] == [
+            True, True, True, False,
+        ]
+    assert (192, 520) in sizes and (120, 140) in sizes

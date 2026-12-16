@@ -6,6 +6,7 @@ from typing import Callable, TYPE_CHECKING
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
     find_template, load_template, locate_with_fallback, scan_unique_template,
@@ -357,7 +358,7 @@ class BattleStartConfirmTemplates:
     never_again: np.ndarray | None
 
 
-_REFERENCE_SIZE = (1982, 1132)
+_REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 
 # 已知弹窗点击预算的唯一常量，失败文案及回归应引用它。
 # 实测点击时间 1/4/7/10 秒，25 秒熔断；保留 adb 偶发丢点容错。
@@ -672,7 +673,7 @@ def find_intimacy_level_up_dismiss(
             round(ref_height * scale_y),
         )
         search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width],
+            frame_geometry.crop_at_legacy_region(screen, (x, y, width, height)),
             cv2.COLOR_RGB2HSV,
         )
         template_hsv = cv2.cvtColor(
@@ -771,7 +772,7 @@ def find_friendship_points_popup_close(
             round(ref_height * scale_y),
         )
         search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
+            frame_geometry.crop_at_legacy_region(screen, (x, y, width, height)), cv2.COLOR_RGB2HSV
         )
         template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
         match = find_template(
@@ -1514,7 +1515,7 @@ def _weekly_rank_select_confirm_lit(screen: np.ndarray) -> bool:
         raise RuntimeError("画面宽高比与模板基准不一致")
     x, y = round(x * scale_x), round(y * scale_y)
     w, h = round(w * scale_x), round(h * scale_y)
-    patch = screen[y : y + h, x : x + w].astype(np.int16)
+    patch = frame_geometry.crop_at_legacy_region(screen, (x, y, w, h)).astype(np.int16)
     luma = patch.mean(axis=2)
     spread = patch.max(axis=2) - patch.min(axis=2)
     lit = (luma > _WEEKLY_RANK_SELECT_LUMA) & (spread < _WEEKLY_RANK_SELECT_SPREAD)
@@ -1530,7 +1531,9 @@ def _weekly_rank_reward_selected(screen: np.ndarray, *, mystic: bool) -> bool:
     sx = screen.shape[1] / _REFERENCE_SIZE[0]
     sy = screen.shape[0] / _REFERENCE_SIZE[1]
     left = 965 if mystic else 715
-    strip = screen[round(515 * sy):round(560 * sy), round(left * sx):round((left + 230) * sx)]
+    x, x_end = round(left * sx), round((left + 230) * sx)
+    y, y_end = round(515 * sy), round(560 * sy)
+    strip = frame_geometry.crop_at_legacy_region(screen, (x, y, x_end - x, y_end - y))
     if not strip.size:
         return False
     hsv = cv2.cvtColor(strip, cv2.COLOR_RGB2HSV)

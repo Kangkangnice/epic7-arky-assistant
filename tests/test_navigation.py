@@ -3823,3 +3823,47 @@ def test_left_menu_label_fallback_when_icons_are_hidden(backend):
         for name, y in (("sanctuary", 339), ("shop_entry", 572)):
             match = navigator._locate(screen, "lobby_" + name)
             assert match is not None and abs(match.center[1] - y) <= 6, name
+
+
+def test_common_matcher_crop_preserves_shared_navigation_observations(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    cases = (
+        ("emulator", "lobby"),
+        ("emulator", "battle_menu_season_tab_glow_live_20261210"),
+        ("emulator", "quick_menu_over_lobby"),
+        ("pc", "lobby_bright_illustration_live_20261215"),
+        ("pc", "lobby_battle_event_badge_pc_live_20261203"),
+        ("pc", "lobby_side_story_current_pc_live_20261203"),
+    )
+    original = frame_geometry.crop_at_legacy_region
+    calls = []
+
+    def content(screen, box):
+        calls.append(box)
+        return original(screen, box)
+
+    def legacy(screen, box):
+        x, y, w, h = box
+        return screen[y:y+h, x:x+w]
+
+    def inspect(backend, screen):
+        def no_input(*_):
+            raise AssertionError("navigation observation must not issue inputs")
+
+        runtime = Runtime(lambda: screen, no_input, back=no_input)
+        templates = build_navigation_templates(resolve_template_dir(TEMPLATES, backend))
+        with matching_backend(backend):
+            navigator = Epic7Navigator(templates, runtime)
+            return navigator.observe(screen)
+
+    for backend, name in cases:
+        screen = fixture(name)[:1132, :1982]
+        calls.clear()
+        monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", content)
+        got = inspect(backend, screen)
+        assert calls, name
+        monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
+        assert got == inspect(backend, screen), name

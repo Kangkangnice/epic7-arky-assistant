@@ -107,15 +107,10 @@ def locate_lobby_text_anchor(
 
 def battle_content_region() -> tuple[int, int, int, int]:
     """Search rectangle in content coordinates, clipped to the actual game."""
-    x, y, width, height = _BATTLE_REGION
-    render_width, render_height = frame_geometry.RENDER_SIZE
-    top = y - frame_geometry.LEGACY_TOP
-    if not (
-        0 <= x < render_width and 0 <= top < render_height and width > 0 and height > 0
-        and x + width <= frame_geometry.REFERENCE_SIZE[0] and top + height <= render_height
-    ):
-        raise ValueError("Battle region can only extend into the legacy right padding")
-    return x, top, min(width, render_width - x), height
+    clipped = frame_geometry.clip_legacy_region_to_render(_BATTLE_REGION)
+    if clipped is None:
+        raise ValueError("Battle region cannot be mapped to the game content")
+    return clipped
 
 
 def locate_battle_on_content(
@@ -126,18 +121,15 @@ def locate_battle_on_content(
     Return a content-domain candidate and whether the legacy search rectangle
     is exactly reconstructible. No page decision or game input is made here.
     """
-    content = frame_geometry.render_view(legacy)
-    x, top, visible_width, height = battle_content_region()
-    _, legacy_y, width, _ = _BATTLE_REGION
-    patch = np.zeros((height, width, 3), dtype=np.uint8)
-    patch[:, :visible_width] = content[top:top + height, x:x + visible_width]
-    if not np.array_equal(patch, legacy[legacy_y:legacy_y + height, x:x + width]):
+    roi = frame_geometry.compatible_render_roi(legacy, _BATTLE_REGION)
+    if roi is None:
         return None, False
-    patch.setflags(write=False)
+    height, width = roi.pixels.shape[:2]
     match = confirm_text_template(
-        patch, template, (0, 0, width, height), "战斗", (width, height),
+        roi.pixels, template, (0, 0, width, height), "战斗", (width, height),
         threshold=_BATTLE_THRESHOLD,
     )
     if match is None:
         return None, True
-    return Match((match.center[0] + x, match.center[1] + top), match.score, match.scale), True
+    x, y = roi.origin
+    return Match((match.center[0] + x, match.center[1] + y), match.score, match.scale), True

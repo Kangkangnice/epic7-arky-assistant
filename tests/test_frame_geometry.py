@@ -77,3 +77,45 @@ def test_content_point_projection_is_an_exact_inverse(point):
 @pytest.mark.parametrize("point", [(-1, 0), (1920, 486), (12, -1), (12, 1080)])
 def test_outside_content_cannot_project_into_legacy_padding(point):
     assert frame_geometry.to_legacy_point(point) is None
+
+
+@pytest.mark.parametrize(("area", "origin", "zero_edge"), [
+    ((20, 80, 12, 7), (20, 28), None),
+    ((20, 45, 12, 13), (20, -7), "top"),
+    ((1914, 80, 15, 7), (1914, 28), "right"),
+    ((1914, 45, 15, 13), (1914, -7), "both"),
+])
+def test_compatible_window_preserves_exact_rgb_and_origin(area, origin, zero_edge):
+    source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
+    canvas = frame_geometry.embed_render_frame(source)
+
+    roi = frame_geometry.compatible_render_roi(canvas, area)
+    assert roi is not None and roi.origin == origin
+    assert not roi.pixels.flags.writeable and canvas.flags.writeable
+    x, y, w, h = area
+    np.testing.assert_array_equal(roi.pixels, canvas[y:y + h, x:x + w])
+    assert np.shares_memory(roi.pixels, canvas) == (zero_edge is None)
+    if zero_edge in ("top", "both"):
+        assert not np.any(roi.pixels[:7])
+    if zero_edge in ("right", "both"):
+        assert not np.any(roi.pixels[:, 6:])
+
+
+@pytest.mark.parametrize("area", [
+    (0, 0, 10, 52), (1920, 52, 62, 20), (1900, 52, 100, 20),
+    (0, 1131, 20, 2), (0, -1, 20, 5), (10, 52, 0, 8),
+])
+def test_compatible_window_requires_supported_bounds_and_some_game_pixels(area):
+    source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
+    canvas = frame_geometry.embed_render_frame(source)
+    assert frame_geometry.compatible_render_roi(canvas, area) is None
+
+
+def test_compatible_window_refuses_nonzero_historical_padding_and_wrong_frame_shape():
+    source = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    canvas = frame_geometry.embed_render_frame(source)
+    area = (1910, 45, 30, 40)
+    assert frame_geometry.compatible_render_roi(canvas, area) is not None
+    canvas[56, 1928] = (1, 0, 0)
+    assert frame_geometry.compatible_render_roi(canvas, area) is None
+    assert frame_geometry.compatible_render_roi(source, area) is None

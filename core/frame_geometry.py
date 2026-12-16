@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 RENDER_SIZE = (1920, 1080)
@@ -42,3 +44,58 @@ def to_legacy_point(point: tuple[int, int]) -> tuple[int, int] | None:
     if 0 <= x < width and 0 <= y < height:
         return x, y + LEGACY_TOP
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class ContentROI:
+    """A local pixel window and its origin in game coordinates, not desktop coordinates."""
+
+    pixels: np.ndarray
+    origin: tuple[int, int]
+
+
+def clip_legacy_region_to_render(
+    region: tuple[int, int, int, int],
+) -> tuple[int, int, int, int] | None:
+    """Translate a supported legacy rectangle and intersect it with game content."""
+    x, y, w, h = region
+    ref_w, ref_h = REFERENCE_SIZE
+    if min(x, y) < 0 or min(w, h) <= 0 or x + w > ref_w or y + h > ref_h:
+        return None
+    render_w, render_h = RENDER_SIZE
+    top = y - LEGACY_TOP
+    x1, y0, y1 = min(render_w, x + w), max(0, top), min(render_h, top + h)
+    if x1 <= x or y1 <= y0:
+        return None
+    return x, y0, x1 - x, y1 - y0
+
+
+def compatible_render_roi(
+    legacy: np.ndarray, region: tuple[int, int, int, int],
+) -> ContentROI | None:
+    """Rebuild one local window from content only if it is identical to the old crop.
+
+    Historical or noncanonical padding is not assumed black. Rectangles outside
+    the supported canvas or without any game pixels have no eligible view.
+    """
+    clipped = clip_legacy_region_to_render(region)
+    if clipped is None:
+        return None
+    try:
+        content = render_view(legacy)
+    except ValueError:
+        return None
+    x, y, w, h = region
+    left, top, clipped_w, clipped_h = clipped
+    origin = (x, y - LEGACY_TOP)
+    dx, dy = left - origin[0], top - origin[1]
+    visible = content[top:top + clipped_h, left:left + clipped_w]
+    if (clipped_w, clipped_h) == (w, h):
+        patch = visible.view()
+    else:
+        patch = np.zeros((h, w, 3), dtype=np.uint8)
+        patch[dy:dy + clipped_h, dx:dx + clipped_w] = visible
+    if not np.array_equal(patch, legacy[y:y + h, x:x + w]):
+        return None
+    patch.setflags(write=False)
+    return ContentROI(patch, origin)

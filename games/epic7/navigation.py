@@ -927,7 +927,7 @@ class Epic7Navigator:
         transition_frames: int = 90,
         template_root: Path | None = None,
         arena_opponent_source: str = "player",
-        battle_content_pilot: bool = False,
+        battle_content_pilot: bool = True,
     ) -> None:
         self.templates = templates
         self._battle_content_pilot = battle_content_pilot
@@ -1087,11 +1087,12 @@ class Epic7Navigator:
 
     def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
         if self._battle_content_pilot and anchor == "lobby_battle":
-            match, _ = locate_battle_on_content(screen, self.templates.lobby_battle)
-            if match is None:
-                return None
-            point = frame_geometry.to_legacy_point(match.center)
-            return Match(point, match.score, match.scale) if point is not None else None
+            match, equivalent = locate_battle_on_content(screen, self.templates.lobby_battle)
+            if equivalent:
+                if match is None:
+                    return None
+                point = frame_geometry.to_legacy_point(match.center)
+                return Match(point, match.score, match.scale) if point is not None else None
         return locate_lobby_text_anchor(
             screen, anchor, self.templates, reference_size=REFERENCE_SIZE
         )

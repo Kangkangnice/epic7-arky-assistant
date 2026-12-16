@@ -141,7 +141,7 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
     loaded = build_navigation_templates(templates)
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
                       back=forbidden, emit=lambda _: None)
-    baseline = Epic7Navigator(loaded, runtime, template_root=templates)
+    baseline = Epic7Navigator(loaded, runtime, template_root=templates, battle_content_pilot=False)
     shadow = Epic7Navigator(loaded, runtime, template_root=templates, battle_content_pilot=True)
 
     def inspect(navigator):

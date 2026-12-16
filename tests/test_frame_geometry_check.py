@@ -391,3 +391,106 @@ def test_content_pilot_wrong_page_cannot_enter_via_matching_battle_patch(backend
         with pytest.raises(RuntimeError, match="导航开始前"):
             navigator._transition("lobby", ("battle_menu", "season_menu", "battle_other_menu"),
                                   "lobby_battle", "进入战斗菜单")
+
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_default_navigator_uses_content_for_battle_only_and_keeps_unproven_legacy(
+    backend, monkeypatch,
+):
+    from pathlib import Path
+
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7 import navigation
+
+    lobby = _navigation_frame("lobby_bright_illustration_live_20261215")
+    historic = lobby.copy()
+    historic[500, 1940] = (1, 0, 0)
+    templates = navigation.build_navigation_templates(
+        Path(__file__).resolve().parents[1] / "games/epic7/templates"
+    )
+    clicks = []
+    runtime = Runtime(lambda: lobby, clicks.append)
+    baseline = navigation.Epic7Navigator(templates, runtime, battle_content_pilot=False)
+    candidate = navigation.Epic7Navigator(templates, runtime)
+    candidate_frames = []
+    legacy_anchors = []
+    old_impl = navigation.locate_lobby_text_anchor
+    content_impl = navigation.locate_battle_on_content
+
+    def tracked_old(screen, anchor, *a, **kw):
+        legacy_anchors.append(anchor)
+        return old_impl(screen, anchor, *a, **kw)
+
+    def tracked_content(screen, template):
+        result = content_impl(screen, template)
+        candidate_frames.append(result[1])
+        return result
+
+    with matching_backend(backend):
+        old_battle = baseline._locate_lobby_text(lobby, "lobby_battle")
+        old_historic = baseline._locate_lobby_text(historic, "lobby_battle")
+        old_arena = baseline._locate_lobby_text(lobby, "lobby_arena")
+        assert old_battle is not None and old_historic is not None and old_arena is not None
+        monkeypatch.setattr(navigation, "locate_lobby_text_anchor", tracked_old)
+        monkeypatch.setattr(navigation, "locate_battle_on_content", tracked_content)
+        assert candidate._locate_lobby_text(lobby, "lobby_battle") == old_battle
+        assert legacy_anchors == [] and candidate_frames == [True]
+        assert candidate._locate_lobby_text(historic, "lobby_battle") == old_historic
+        assert candidate._locate_lobby_text(lobby, "lobby_arena") == old_arena
+        assert legacy_anchors == ["lobby_battle", "lobby_arena"]
+        assert candidate_frames == [True, False]
+        assert not clicks
+
+
+def _list_frame(group, name):
+    from pathlib import Path
+
+    import cv2
+    from auto_game_unified.core.image_io import imread
+
+    image = imread(Path(__file__).parent / "fixtures" / group / f"{name}.png")
+    assert image is not None
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+@pytest.mark.parametrize("suffix", ["a", "b", "c"])
+def test_shop_local_window_preserves_real_scroll_and_settle_evidence(suffix):
+    from auto_game_unified.core.frame_geometry import compatible_render_roi
+    from auto_game_unified.games.epic7.evidence.shop_refresh import (
+        LIST_FINGERPRINT_CHANGE_BITS,
+        ShopRefreshObserver,
+        list_fingerprint,
+        shop_fingerprint_distance,
+    )
+
+    region = ShopRefreshObserver._LIST_REGION
+    hashes = []
+    for phase in ("top", "peak", "bottom"):
+        frame = _list_frame("epic7_shop_refresh", f"shop_scroll_{phase}_live_20260914_{suffix}")
+        roi = compatible_render_roi(frame, region)
+        assert roi is not None
+        height, width = roi.pixels.shape[:2]
+        candidate = list_fingerprint(roi.pixels, (0, 0, width, height))
+        assert candidate == list_fingerprint(frame, region)
+        hashes.append(candidate)
+    top, peak, bottom = hashes
+    assert shop_fingerprint_distance(top, bottom) >= LIST_FINGERPRINT_CHANGE_BITS
+    assert shop_fingerprint_distance(peak, bottom) < LIST_FINGERPRINT_CHANGE_BITS
+
+
+@pytest.mark.parametrize("name", ["shop", "shop_clipped_bottom_row_live_20261019", "shop_mostly_bought"])
+def test_maze_local_window_matches_each_static_list_without_claiming_movement(name):
+    from auto_game_unified.core.frame_geometry import compatible_render_roi
+    from auto_game_unified.games.epic7.evidence.shop_refresh import list_fingerprint
+    from auto_game_unified.games.epic7.labyrinth_stone import SHOP_LIST_FINGERPRINT_REGION
+
+    # Independent real pages can verify per-frame equality, not a swipe transition.
+    frame = _list_frame("epic7_labyrinth_stone", name)
+    roi = compatible_render_roi(frame, SHOP_LIST_FINGERPRINT_REGION)
+    assert roi is not None
+    height, width = roi.pixels.shape[:2]
+    assert list_fingerprint(roi.pixels, (0, 0, width, height)) == list_fingerprint(
+        frame, SHOP_LIST_FINGERPRINT_REGION,
+    )

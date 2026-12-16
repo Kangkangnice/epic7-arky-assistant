@@ -56,7 +56,6 @@ class NetworkReconnectTemplates:
 @dataclass(frozen=True)
 class IntimacyLevelUpTemplates:
     title: np.ndarray
-    dismiss: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -373,8 +372,13 @@ _NETWORK_THRESHOLD = 0.88
 # PC 横带布局中心可能位于文案和按钮之间，优先定位按钮。
 # 标定：三张重试按钮正例 0.9434~1.0000，364 张夹具中其余页面无 >=0.80 命中。
 _NETWORK_RETRY_BUTTON_THRESHOLD = 0.88
-_INTIMACY_TITLE_REGION = (800, 220, 700, 180)
-_INTIMACY_DISMISS_REGION = (850, 780, 650, 250)
+# 亲密度提升弹窗是内容驱动高度的居中弹窗（有无「解锁的附加功能」会改变总高度），
+# 标题和关闭提示会随整体上下移动；只按标题文本找锚点，不再写死标题/关闭提示绝对坐标。
+# 标定：长版（2026-08-15，标题 y273~318）1.0，短版（2026-12-16，标题 y349~394）0.931。
+_INTIMACY_TITLE_REGION = (820, 160, 640, 360)
+# 标题中心 → 弹窗正文区（"轻触后关闭"，点正文即可关闭）。
+# 长版落 (1135,475)、短版落 (1135,552)，均在弹窗正文内，不依赖下方内容块或关闭提示位置。
+_INTIMACY_BODY_OFFSET_Y = 180
 _FRIENDSHIP_TITLE_REGION = (600, 150, 800, 180)
 _FRIENDSHIP_CLOSE_REGION = (750, 840, 450, 190)
 _FRIENDSHIP_ANCHOR_THRESHOLD = 0.55
@@ -494,7 +498,6 @@ def load_intimacy_level_up_templates(
 ) -> IntimacyLevelUpTemplates:
     return IntimacyLevelUpTemplates(
         title=load_template(str(template_dir / "intimacy_level_up_title.png")),
-        dismiss=load_template(str(template_dir / "intimacy_level_up_dismiss.png")),
     )
 
 
@@ -658,44 +661,37 @@ def find_intimacy_level_up_dismiss(
     screen: np.ndarray,
     templates: IntimacyLevelUpTemplates,
 ) -> Match | None:
+    """按标题文本找锚点，返回标题下方正文区的相对点击点。
+
+    同一种弹窗会因内容块（有无「解锁的附加功能」）改变高度并整体垂直居中：
+    长版标题在 y≈295，短版在 y≈372（1982×1132 基准）。只按标题锚定、点击点
+    用相对标题的固定偏移（换算屏幕比例），不依赖下方关闭提示的绝对位置。
+    """
     lower = np.array([0, 0, 100])
     upper = np.array([179, 100, 255])
-
-    def locate(template: np.ndarray, region: tuple[int, int, int, int]):
-        ref_x, ref_y, ref_width, ref_height = region
-        scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width],
-            cv2.COLOR_RGB2HSV,
-        )
-        template_hsv = cv2.cvtColor(
-            template,
-            cv2.COLOR_RGB2HSV,
-        )
-        match = find_template(
-            cv2.inRange(search_hsv, lower, upper),
-            cv2.inRange(template_hsv, lower, upper),
-            0.82,
-            reference_size=(ref_width, ref_height),
-        )
-        if match is None:
-            return None
-        return Match((x + match.center[0], y + match.center[1]), match.score)
-
-    title = locate(templates.title, _INTIMACY_TITLE_REGION)
-    if title is None:
+    ref_x, ref_y, ref_width, ref_height = _INTIMACY_TITLE_REGION
+    scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
+    scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
+    x, y, width, height = (
+        round(ref_x * scale_x),
+        round(ref_y * scale_y),
+        round(ref_width * scale_x),
+        round(ref_height * scale_y),
+    )
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
+    template_hsv = cv2.cvtColor(templates.title, cv2.COLOR_RGB2HSV)
+    match = find_template(
+        cv2.inRange(search_hsv, lower, upper),
+        cv2.inRange(template_hsv, lower, upper),
+        0.82,
+        reference_size=(ref_width, ref_height),
+    )
+    if match is None:
         return None
-    dismiss = locate(templates.dismiss, _INTIMACY_DISMISS_REGION)
-    if dismiss is None:
-        return Match((screen.shape[1] // 2, screen.shape[0] // 2), title.score)
-    return Match(dismiss.center, min(title.score, dismiss.score))
+    title_x = x + match.center[0]
+    title_y = y + match.center[1]
+    offset_y = round(_INTIMACY_BODY_OFFSET_Y * scale_y)
+    return Match((title_x, title_y + offset_y), match.score)
 
 
 def find_network_retry(

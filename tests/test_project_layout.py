@@ -12,6 +12,8 @@ class ProjectLayoutTests(unittest.TestCase):
             {
                 "friendship_points_pc_20260830.png",
                 "intimacy_level_up_live_20260815.png",
+                # 亲密度提升弹窗紧凑版（无「解锁的附加功能」块，标题随内容高度下移）。
+                "intimacy_level_up_short_live_20261216.png",
                 "network_disconnected.png",
                 # 断网提示与按钮的交叉渲染正例。
                 "network_disconnected_live_20261004.png",

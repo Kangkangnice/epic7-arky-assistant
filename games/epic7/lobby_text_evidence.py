@@ -20,7 +20,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.shared_text import ExactTextTraceSource, confirm_text_template
 
 
 class _LobbyTextTemplates(Protocol):
@@ -128,6 +128,7 @@ def locate_battle_on_content(
     match = confirm_text_template(
         roi.pixels, template, (0, 0, width, height), "战斗", (width, height),
         threshold=_BATTLE_THRESHOLD,
+        trace_source=ExactTextTraceSource(legacy, _BATTLE_REGION[:2], frame_geometry.REFERENCE_SIZE),
     )
     if match is None:
         return None, True

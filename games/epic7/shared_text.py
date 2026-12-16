@@ -43,6 +43,15 @@ def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ExactTextTraceSource:
+    """Captured frame and pixel origin of an unscaled, equivalent local OCR view."""
+
+    frame: np.ndarray
+    origin: tuple[int, int]
+    reference_size: tuple[int, int]
+
+
 def find_exact_text(
     screen: np.ndarray,
     region: tuple[int, int, int, int],
@@ -50,6 +59,7 @@ def find_exact_text(
     reference_size: tuple[int, int],
     *,
     white_text: bool = False,
+    trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """A unique literal in a reference ROI. The caller supplies page and action guards."""
     if screen.ndim != 3 or screen.shape[2] != 3 or not screen.size or min(reference_size) <= 0:
@@ -63,6 +73,17 @@ def find_exact_text(
     image = screen[top:round((y + height) * sy), left:round((x + width) * sx)]
     if image.size == 0:
         return None
+    trace_frame, trace_region, trace_reference = screen, region, reference_size
+    dx = dy = 0
+    if trace_source is not None:
+        dx, dy = trace_source.origin
+        trace_frame = trace_source.frame
+        trace_reference = trace_source.reference_size
+        trace_region = (left + dx, top + dy, image.shape[1], image.shape[0])
+
+    def trace_point(point: tuple[int, int]) -> tuple[int, int]:
+        return point[0] + dx, point[1] + dy
+
     def matches(lines, representation):
         hits = [
             Match((left + round(cx), top + round(cy)), score)
@@ -76,19 +97,19 @@ def find_exact_text(
             cap = 32
             record_observation(
                 "literal_text", "ocr", "unique" if len(hits) == 1 else
-                "ambiguous" if hits else "not_accepted", frame=screen,
-                region=region, threshold=0.62,
+                "ambiguous" if hits else "not_accepted", frame=trace_frame,
+                region=trace_region, threshold=0.62,
                 score=hits[0].score if len(hits) == 1 else None,
-                center=hits[0].center if len(hits) == 1 else None,
+                center=trace_point(hits[0].center) if len(hits) == 1 else None,
                 details={
                     "expected": expected, "representation": representation,
-                    "reference_size": reference_size,
+                    "reference_size": trace_reference,
                     "line_count": len(lines),
                     "retained_line_count": min(len(lines), cap),
                     "lines": [
                         {"text": text[:160], "text_truncated": len(text) > 160,
                          "confidence": float(score) if math.isfinite(score) else None,
-                         "center": (left + round(cx), top + round(cy))
+                         "center": trace_point((left + round(cx), top + round(cy)))
                          if math.isfinite(cx) and math.isfinite(cy) else None}
                         for text, score, (cx, cy) in lines[:cap]
                     ],
@@ -107,8 +128,8 @@ def find_exact_text(
             if not hits:
                 hits = matches(_read_region(image.tobytes(), image.shape, 0.85), "raw_0.85x")
     except Exception as error:  # noqa: BLE001 - no text evidence if OCR failed
-        record_observation("literal_text", "ocr", "unavailable", frame=screen,
-                           region=region, details={"expected": expected,
+        record_observation("literal_text", "ocr", "unavailable", frame=trace_frame,
+                           region=trace_region, details={"expected": expected,
                                                    "error_type": type(error).__name__})
         return None
     return hits[0] if len(hits) == 1 else None
@@ -231,6 +252,7 @@ def confirm_text_template(
     threshold: float = 0.80,
     white_text: bool = False,
     repeated: bool = False,
+    trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
@@ -249,10 +271,14 @@ def confirm_text_template(
             text_region = (
                 _candidate_region(screen, template, region, reference_size, match) if repeated else region
             )
-            text = (
-                find_exact_text(screen, text_region, expected, reference_size, white_text=True)
-                if white_text else find_exact_text(screen, text_region, expected, reference_size)
-            )
+            if trace_source is not None:
+                text = find_exact_text(screen, text_region, expected, reference_size,
+                                       white_text=white_text, trace_source=trace_source)
+            else:
+                text = (
+                    find_exact_text(screen, text_region, expected, reference_size, white_text=True)
+                    if white_text else find_exact_text(screen, text_region, expected, reference_size)
+                )
             if text is None and repeated:
                 continue
             if text is None:

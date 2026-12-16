@@ -518,3 +518,33 @@ def test_shop_fixed_content_windows_preserve_legacy_pixels_and_origins(truncate)
         assert origin == (650, 140)
         np.testing.assert_array_equal(crop, frame[140:140 + height, 650:650 + width])
         assert np.shares_memory(crop, frame)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_lobby_content_fallback_preserves_original_capture_and_ocr_coordinates(backend):
+    from pathlib import Path
+
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    lobby = _navigation_frame("lobby_bright_illustration_live_20261215")
+    root = resolve_template_dir(Path(__file__).resolve().parents[1] / "games/epic7/templates", backend)
+    templates = build_navigation_templates(root)
+
+    def read(pilot):
+        navigator = Epic7Navigator(templates, Runtime(lambda: lobby, lambda _: None),
+                                   battle_content_pilot=pilot)
+        with recognition_scope() as trace:
+            note_frame(lobby)
+            match = navigator._locate_lobby_text(lobby, "lobby_battle")
+            assert match is not None
+            results = [event for event in trace.events if event["name"] == "literal_text"]
+        assert results and results[0]["frame"] == 1
+        assert results[0]["region"] == (1650, 430, 332, 220)
+        return match, results
+
+    with matching_backend(backend):
+        assert read(True) == read(False)

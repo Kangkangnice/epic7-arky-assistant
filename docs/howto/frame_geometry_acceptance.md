@@ -57,7 +57,7 @@ python -m auto_game_unified.tools.frame_geometry_check --fixture auto_game_unifi
 
 ### 大厅判页与拟点击点对照（只读）
 
-在各端分别停在正常大厅、亮色大厅，再手动打开快捷菜单作为反例。每个场景各执行一次对应命令：
+在各端先停在正常大厅，再手动打开快捷菜单作为反例。有亮色大厅场景时可另测文字兜底，不要求切换背景。每个场景各执行一次对应命令：
 
 ~~~powershell
 python -m auto_game_unified.tools.frame_geometry_check --backend pc --lobby-battle-navigation
@@ -65,6 +65,8 @@ python -m auto_game_unified.tools.frame_geometry_check --backend emulator --lobb
 ~~~
 
 工具先对照单个候选，再运行实际导航器的基线和内容坐标试点。试点只替换「战斗」入口的低通加文字兜底；正常模板、其他入口、大厅判据和最后的点击偏移都沿用现行逻辑。候选分支的正常导航只在该处启用局部窗口；旧区域不能逐像素重建时，直接使用原路径。基线对照显式关闭局部窗口。共享画布、其他入口、点击与转场规则不变。它不会执行拟点击点、观察转场或放行实际输入。实机按对应后端运行识别；用 `--fixture` 时可加 `--fixture-backend pc`（默认）或 `emulator`，同一张截图用两种配置不算两端实机证据。
+
+局部窗口只用于识别。OCR 诊断仍关联原始截图，区域和测量中心沿用旧画布坐标，能和点击记录对照。
 
 - `same_lobby_and_battle_point`：走到了本次要迁的识别路径，两组都判为大厅且得到相同的内容区拟点位。
 - `standard_anchor_not_pilot`：正常识别已命中，没有验到这次要迁的兜底。保留为普通场景对照，不充当亮色正例。

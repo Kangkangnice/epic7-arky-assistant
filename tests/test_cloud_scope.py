@@ -51,6 +51,22 @@ def test_season_tab_and_repeat_are_not_global():
     assert any("test_repeat_default_battle_to_replay_receipt" in t for t in repeat.tests)
 
 
+def test_activity_header_assets_follow_community_and_keep_unknown_templates_blocked():
+    prefix = "games/epic7/templates/navigation/"
+    known = [prefix + name for name in (
+        "activity_page_shell.png",
+        "activity_page_shell_updated.png",
+        "activity_header_event_white.png",
+    )]
+    for name in known:
+        result = scope.select([name])
+        assert not result.unknown
+        assert {"navigation", "community"} <= result.tests
+
+    unexpected = prefix + "activity_header_unregistered.png"
+    assert scope.select([unexpected]).unknown == [unexpected]
+
+
 def test_arena_and_lobby_include_actual_failure():
     result = scope.select(["games/epic7/arena.py", "games/epic7/templates/navigation/lobby_sanctuary.png"],
                           lambda _: ("a=1", "a=2"))

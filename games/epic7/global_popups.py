@@ -751,18 +751,68 @@ def find_network_retry(
     return Match(retry.center, min(message.score, retry.score)) if retry is not None else None
 
 
+class _PopupRegionReader:
+    """Use the existing local evidence rules, returning reference-frame Match centers.
+
+    The navigation shadow can opt into reading only original content pixels.
+    The default never changes source, scaling or recognition trace coordinates.
+    """
+
+    def __init__(self, screen: np.ndarray, content_render: np.ndarray | None) -> None:
+        self.screen = screen
+        self.content_render = content_render
+
+    def _window(
+        self,
+        region: tuple[int, int, int, int],
+        read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
+    ) -> Match | None:
+        if self.content_render is None:
+            return read(self.screen, region, _REFERENCE_SIZE)
+        roi = frame_geometry.render_roi_for_legacy_region(self.content_render, region)
+        if roi is None:
+            raise ValueError("popup search region is outside game content")
+        height, width = roi.pixels.shape[:2]
+        match = read(roi.pixels, (0, 0, width, height), (width, height))
+        if match is None:
+            return None
+        x, y = region[:2]
+        return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+
+    def locate(
+        self, template: np.ndarray, threshold: float, region: tuple[int, int, int, int],
+    ) -> Match | None:
+        return self._window(region, lambda view, box, size: _locate_text(
+            view, template, threshold, region=box, reference_size=size,
+        ))
+
+    def confirm(
+        self, template: np.ndarray, region: tuple[int, int, int, int], literal: str,
+    ) -> Match | None:
+        return self._window(region, lambda view, box, size: confirm_text_template(
+            view, template, box, literal, size,
+        ))
+
+    def exact(self, region: tuple[int, int, int, int], literal: str) -> Match | None:
+        return self._window(region, lambda view, box, size: find_exact_text(
+            view, box, literal, size,
+        ))
+
+
 def find_friendship_points_popup_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both friendship-popup anchors exist."""
     lower = np.array([0, 0, 120])
     upper = np.array([179, 110, 255])
 
     def locate(template: np.ndarray, region: tuple[int, int, int, int]):
-        scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
+        scale_x = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
+        scale_y = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
         ref_x, ref_y, ref_width, ref_height = region
         x, y, width, height = (
             round(ref_x * scale_x),
@@ -770,9 +820,14 @@ def find_friendship_points_popup_close(
             round(ref_width * scale_x),
             round(ref_height * scale_y),
         )
-        search_hsv = cv2.cvtColor(
-            frame_geometry.crop_at_legacy_region(screen, (x, y, width, height)), cv2.COLOR_RGB2HSV
-        )
+        if content_render is None:
+            search = frame_geometry.crop_at_legacy_region(screen, (x, y, width, height))
+        else:
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, region)
+            if roi is None:
+                raise ValueError("friendship popup search region is outside game content")
+            search = roi.pixels
+        search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
         template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
         match = find_template(
             cv2.inRange(search_hsv, lower, upper),
@@ -1176,6 +1231,8 @@ def find_knights_signin_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both knights-signin popup anchors exist.
 
@@ -1186,30 +1243,15 @@ def find_knights_signin_close(
     两个锚点都命中才算，避免「点击关闭」这四个字在别的弹窗上撞车。
     实测弹窗帧上双锚点都是 1.0000，弹窗关闭后标题掉到 0.1799、关闭点掉到 0.3012。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _KNIGHTS_SIGNIN_THRESHOLD,
-        region=_KNIGHTS_SIGNIN_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_TITLE_REGION)
     if title is not None:
-        close = _locate_text(
-            screen,
-            close_template,
-            _KNIGHTS_SIGNIN_THRESHOLD,
-            region=_KNIGHTS_SIGNIN_CLOSE_REGION,
-            reference_size=_REFERENCE_SIZE,
-        )
+        close = reader.locate(close_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_CLOSE_REGION)
         if close is not None:
             return Match(close.center, min(title.score, close.score))
     # 双端共用精确文字兜底；两项文字证据均须成立。
-    close = confirm_text_template(
-        screen, close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭", _REFERENCE_SIZE
-    )
-    if close is not None and find_exact_text(
-        screen, _KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励", _REFERENCE_SIZE
-    ) is not None:
+    close = reader.confirm(close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭")
+    if close is not None and reader.exact(_KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励") is not None:
         return close
     return None
 
@@ -1218,6 +1260,8 @@ def find_gift_support_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both gift-support popup anchors exist.
 
@@ -1230,22 +1274,11 @@ def find_gift_support_close(
     所以必须靠标题把「点击关闭」的乱命中挡掉。
     实测弹窗帧双锚点都是 1.0000。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _GIFT_SUPPORT_THRESHOLD,
-        region=_GIFT_SUPPORT_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _GIFT_SUPPORT_THRESHOLD,
-        region=_GIFT_SUPPORT_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1255,6 +1288,8 @@ def find_knights_weekly_reward_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both weekly-reward popup anchors exist.
 
@@ -1266,22 +1301,11 @@ def find_knights_weekly_reward_close(
     但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
     所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
-        region=_KNIGHTS_WEEKLY_REWARD_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _KNIGHTS_WEEKLY_REWARD_THRESHOLD,
-        region=_KNIGHTS_WEEKLY_REWARD_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1291,6 +1315,8 @@ def find_worldboss_support_reward_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「世界首领辅助队伍奖励」弹窗，命中就返回底部「点击关闭」那行灰字的中心。
 
@@ -1301,22 +1327,11 @@ def find_worldboss_support_reward_close(
     ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
     —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _WORLDBOSS_SUPPORT_THRESHOLD,
-        region=_WORLDBOSS_SUPPORT_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _WORLDBOSS_SUPPORT_THRESHOLD,
-        region=_WORLDBOSS_SUPPORT_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))

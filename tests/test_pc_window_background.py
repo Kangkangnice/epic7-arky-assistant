@@ -111,7 +111,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
         self.game._user32 = MagicMock()
         self.rect = WindowRect(100, 200, 1920, 1080)
 
-    def _run(self, canvas_point):
+    def _run(self, point, *, content=False):
         def fill_cursor(pointer):
             point = ctypes.cast(pointer, ctypes.POINTER(wintypes.POINT)).contents
             point.x, point.y = 640, 480
@@ -123,7 +123,10 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "_ensure_input_allowed"),
             patch.object(self.game, "_validated_rect", return_value=self.rect),
         ):
-            self.game._background_click(canvas_point)
+            if content:
+                self.game.click_content(point)
+            else:
+                self.game._background_click(point)
         return self.game._user32
 
     def test_canvas_point_is_converted_to_client_and_screen(self):
@@ -144,6 +147,32 @@ class BackgroundClickMessageTests(unittest.TestCase):
             ],
         )
         user32.SendMessageW.assert_called_once_with(123, _WM_ACTIVATE, _WA_ACTIVE, 0)
+
+    def test_content_click_packs_client_pixels_without_canvas_offset(self):
+        with patch.object(self.game, "activate") as activate:
+            user32 = self._run((1919, 1079), content=True)
+        activate.assert_not_called()
+        self.assertEqual(user32.SetCursorPos.call_args_list[0].args, (2019, 1279))
+        packed = (1079 << 16) | 1919
+        self.assertEqual(
+            [call.args for call in user32.PostMessageW.call_args_list],
+            [
+                (123, _WM_MOUSEMOVE, 0, packed),
+                (123, _WM_LBUTTONDOWN, _MK_LBUTTON, packed),
+                (123, _WM_LBUTTONUP, 0, packed),
+            ],
+        )
+
+    def test_unclear_content_click_is_not_replayed_or_routed_to_foreground(self):
+        self.game._user32.PostMessageW.side_effect = [1, 1, 0]
+        with patch.object(self.game, "activate") as activate:
+            with self.assertRaisesRegex(RuntimeError, "抬起消息发送失败"):
+                self._run((0, 0), content=True)
+        activate.assert_not_called()
+        self.assertEqual(
+            [call.args[1] for call in self.game._user32.PostMessageW.call_args_list],
+            [_WM_MOUSEMOVE, _WM_LBUTTONDOWN, _WM_LBUTTONUP],
+        )
 
     def test_cursor_is_moved_before_messages_and_restored_after(self):
         user32 = self._run((900, 1000 + LEGACY_TOP))

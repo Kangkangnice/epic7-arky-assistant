@@ -175,8 +175,16 @@ class Epic7Window:
         return render_point
 
     def click(self, point: tuple[int, int]) -> None:
-        x, y = self._to_render(point, "点击")
-        self._client.tap(x, y)
+        self._client.tap(*self._to_render(point, "点击"))
+
+    def _require_content(self, point: tuple[int, int], action: str) -> None:
+        if not frame_geometry.is_content_point(point):
+            raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
+
+    def click_content(self, point: tuple[int, int]) -> None:
+        """Tap an integer pixel in the raw 1920×1080 game image."""
+        self._require_content(point, "点击")
+        self._client.tap(*point)
 
     def swipe(
         self,
@@ -184,15 +192,33 @@ class Epic7Window:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        x1, y1 = self._to_render(start, "滑动")
-        x2, y2 = self._to_render(end, "滑动")
+        self._swipe_render(
+            self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
+        )
+
+    def swipe_content(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
+        """Swipe between two raw game pixels without a legacy coordinate transform."""
+        self._require_content(start, "滑动")
+        self._require_content(end, "滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        self._swipe_render(start, end, duration_ms)
+
+    def _swipe_render(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
         if duration_ms <= 0:
             raise ValueError("滑动时长必须大于 0")
-        self._client.swipe(x1, y1, x2, y2, duration_ms)
+        self._client.swipe(*start, *end, duration_ms)
 
     def wake(self, point: tuple[int, int]) -> None:
         """ADB 注入不需要真鼠标唤醒界面层，点击即可。"""
         self.click(point)
+
+    def wake_content(self, point: tuple[int, int]) -> None:
+        self.click_content(point)
 
     def back(self) -> None:
         """安卓标准返回键。"""

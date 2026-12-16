@@ -6,6 +6,7 @@ from typing import Callable, NoReturn
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation, meaningful_change
@@ -86,6 +87,23 @@ class BattleConfig:
 BattleObserver = Callable[[np.ndarray, np.ndarray | None], BattleObservation]
 
 
+def _valid_rgb_values(
+    content: np.ndarray, *, black_values: int = 0, exact_roi: Callable[[], np.ndarray] | None = None,
+) -> bool:
+    count = content.size + black_values
+    if not count:
+        return False
+    total = int(sum(cv2.sumElems(content)))
+    if total < 3 * count:
+        return False
+    squares = int(cv2.norm(content, cv2.NORM_L2SQR))
+    variance_margin = squares * count - total**2 - 25 * count**2
+    # Near the cutoff preserve NumPy's decision and its original sample shape.
+    if abs(variance_margin) > 1e-10 * count**2:
+        return variance_margin > 0
+    return float(np.std(content if exact_roi is None else exact_roi())) >= 5.0
+
+
 def valid_game_frame(screen: np.ndarray) -> bool:
     content = screen[
         round(screen.shape[0] * 0.05) :,
@@ -97,20 +115,29 @@ def valid_game_frame(screen: np.ndarray) -> bool:
         and content.ndim == 3
         and content.shape[2] == 3
     ):
-        count = content.size
-        if not count:
-            return False
-        total = int(sum(cv2.sumElems(content)))
-        if total < 3 * count:
-            return False
-        squares = int(cv2.norm(content, cv2.NORM_L2SQR))
-        variance_margin = squares * count - total**2 - 25 * count**2
-        # Well away from the cutoff the integer sums decide it directly.
-        # Near it, evaluate the original NumPy expression to preserve its rounding.
-        if abs(variance_margin) > 1e-10 * count**2:
-            return variance_margin > 0
-        return float(np.std(content)) >= 5.0
+        return _valid_rgb_values(content)
     return float(np.mean(content)) >= 3.0 and float(np.std(content)) >= 5.0
+
+
+def valid_game_frame_content(render: np.ndarray) -> bool:
+    """Evaluate the same physical sample and thresholds directly from raw RGB."""
+    frame_geometry.require_render_frame(render)
+    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+    top, right = round(ref_h * 0.05), round(ref_w * 0.97)
+    point = frame_geometry.to_render_point((0, top))
+    if point is None:
+        raise RuntimeError("game validity region must start in content")
+    render_y = point[1]
+    pixels = render[render_y:, :right]
+    missing = (ref_h - top) * right * 3 - pixels.size
+
+    def exact_roi() -> np.ndarray:
+        roi = frame_geometry.render_roi_for_legacy_region(render, (0, top, right, ref_h - top))
+        if roi is None:
+            raise RuntimeError("game validity region must intersect content")
+        return roi.pixels
+
+    return _valid_rgb_values(pixels, black_values=missing, exact_roi=exact_roi)
 
 
 class BattleSupervisor:

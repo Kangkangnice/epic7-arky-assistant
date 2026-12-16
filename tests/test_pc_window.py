@@ -925,3 +925,71 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         )
         # 160ms 按 16ms 一步 ⇒ 10 步，每步一次 sleep
         self.assertEqual(10, len(delays))
+
+
+    def test_content_inputs_project_to_screen_once_without_the_old_y_offset(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
+        self.game._user32 = MagicMock()
+        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        self.game._sleep = lambda delay: None
+        sent = []
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=WindowRect(10, 20, 1920, 1080)),
+            patch.object(self.game, "_restore_foreground") as restore,
+            patch.object(self.game, "_send_mouse_input", side_effect=sent.append),
+        ):
+            self.game.click_content((0, 0))
+            self.game.swipe_content((0, 0), (1919, 1079), 32)
+        move = pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE
+        points = [(event.dx, event.dy) for event in sent if event.flags == move]
+        top_left = (round(10 * 65535 / 2399), round(20 * 65535 / 1599))
+        bottom_right = (round(1929 * 65535 / 2399), round(1099 * 65535 / 1599))
+        self.assertEqual(points[0:2], [top_left, top_left])
+        self.assertEqual(points[-1], bottom_right)
+        restore.assert_called_once()
+
+    def test_invalid_or_stopped_native_input_does_not_activate_window(self):
+        with patch.object(self.game, "activate") as activate:
+            for point in ((1920, 0), (0, 1080), (0, -1), (-1, 0), (0, 0, 0), (0, 0.5)):
+                with self.subTest(point=point):
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外"):
+                        self.game.click_content(point)
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外"):
+                        self.game.swipe_content((0, 0), point, 32)
+            with self.assertRaises(ValueError):
+                self.game.swipe_content((0, 0), (0, 100), 0)
+            self.game.set_capture_stop_check(MagicMock(side_effect=ManualStop()))
+            with self.assertRaises(ManualStop):
+                self.game.click_content((0, 0))
+            activate.assert_not_called()
+
+    def test_stopped_native_swipe_releases_once_and_restores_focus(self):
+        self.game._user32 = MagicMock()
+        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        flags = []
+
+        def stop_after_down():
+            if pc_window._MOUSEEVENTF_LEFTDOWN in flags:
+                raise ManualStop()
+
+        self.game.set_capture_stop_check(stop_after_down)
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=WindowRect(10, 20, 1920, 1080)),
+            patch.object(self.game, "_restore_foreground") as restore,
+            patch.object(self.game, "_send_mouse_input", side_effect=lambda event: flags.append(event.flags)),
+        ):
+            with self.assertRaises(ManualStop):
+                self.game.swipe_content((0, 0), (1919, 1079), 32)
+        self.assertEqual(
+            flags,
+            [
+                pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE,
+                pc_window._MOUSEEVENTF_LEFTDOWN,
+                pc_window._MOUSEEVENTF_LEFTUP,
+            ],
+        )
+        restore.assert_called_once()

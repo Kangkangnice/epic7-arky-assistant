@@ -323,7 +323,7 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
 ):
     from pathlib import Path
 
-    from auto_game_unified.core.frame_geometry import render_view, to_legacy_point, to_render_point
+    from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, render_view, to_legacy_point, to_render_point
     from auto_game_unified.core.matcher import Match, matching_backend
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
@@ -342,6 +342,13 @@ def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
     native_reads = []
 
     class RawBattleTrial(Epic7Navigator):
+        def _observe_page(self, screen, *, content_render=None):
+            # The shadow uses native source and destination reads through the
+            # real transition. Archived pixels must be exactly reconstructible.
+            raw = render_view(screen)
+            assert not screen[:LEGACY_TOP].any() and not screen[:, RENDER_SIZE[0]:].any()
+            return super()._observe_page(screen, content_render=raw)
+
         def _locate_lobby_text(self, screen, anchor):
             if anchor != step.anchor:
                 return super()._locate_lobby_text(screen, anchor)
@@ -739,3 +746,79 @@ def test_native_page_reads_lobby_identity_not_only_the_battle_button(monkeypatch
     assert report["native_evidence"]["point_in_content"] == [1818, 486]
     assert report["status"] == "native_page_disagrees"
     assert report["verified_point_in_content"] is None
+
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("fixture", "page"), [
+    ("expedition_battle_menu", "battle_menu"),
+    ("battle_menu_season_tab_glow_live_20261210", "battle_menu"),
+    ("expedition_season_menu_live_20260917", "season_menu"),
+    ("battle_menu_third_tab_20261012", "battle_other_menu"),
+    ("arena_mode", "arena_mode"),
+])
+def test_raw_battle_menu_and_arena_are_distinct_on_real_pixels(backend, fixture, page):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    raw = render_view(_navigation_frame(fixture))
+    report = check.inspect_native_lobby_battle(raw, backend=backend)
+    assert report["legacy_page"] == report["shadow_page"] == page
+    assert report["page_matches_reference"]
+    assert report["status"] == "not_on_lobby"
+    assert report["verified_point_in_content"] is None
+
+
+def test_raw_missing_selected_tab_is_disagreement_not_verified_arrival(monkeypatch):
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.games.epic7 import navigation
+
+    original = navigation.Epic7Navigator._locate
+
+    def hide_general_selection(self, screen, name, *args, **kwargs):
+        if kwargs.get("content_render") is not None and name == "battle_general_active":
+            return None
+        return original(self, screen, name, *args, **kwargs)
+
+    monkeypatch.setattr(navigation.Epic7Navigator, "_locate", hide_general_selection)
+    raw = render_view(_navigation_frame("expedition_battle_menu"))
+    report = check.inspect_native_lobby_battle(raw, backend="pc")
+    assert report["legacy_page"] == "battle_menu"
+    assert report["shadow_page"] != "battle_menu"
+    assert report["status"] == "native_page_disagrees"
+    assert report["verified_point_in_content"] is None
+
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("group", "fixture", "page"), [
+    ("epic7_story", "friendship_points_popup", "friendship_points_popup"),
+    ("epic7_world_boss", "knights_signin_popup", "knights_signin_popup"),
+    ("epic7_world_boss", "gift_support_popup", "gift_support_popup"),
+    ("epic7_world_boss", "knights_weekly_reward_popup", "knights_weekly_reward_popup"),
+    ("epic7_world_boss", "worldboss_support_reward_live_20261019", "worldboss_support_reward_popup"),
+])
+def test_raw_priority_popups_keep_their_real_page_ahead_of_lower_evidence(backend, group, fixture, page):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    screenshot = _list_frame(group, fixture)
+    report = check.inspect_native_lobby_battle(render_view(screenshot), backend=backend)
+    assert report["legacy_page"] == report["shadow_page"] == page
+    assert report["page_matches_reference"]
+    assert report["status"] == "not_on_lobby"
+    assert report["verified_point_in_content"] is None
+
+
+@pytest.mark.parametrize(("group", "name", "old", "raw", "status"), [
+    ("epic7_arena", "battle_auto_dead_one_live_20260814", "auto_controls", "auto_controls", "same_battle_observation"),
+    ("epic7_tower", "battle_manual_auto_icon_dead_zone", "manual_controls", "transition", "native_battle_disagrees"),
+])
+def test_raw_battle_probe_reports_exact_state_and_never_confers_input(group, name, old, raw, status):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    raw_frame = render_view(_list_frame(group, name))
+    report = check.inspect_native_battle_controls(raw_frame, backend="pc")
+    assert report["status"] == status
+    assert report["legacy_controls"] == old
+    assert report["native_controls"] == raw
+    assert report["mode"] == "read_only"
+    assert "verified_point_in_content" not in report

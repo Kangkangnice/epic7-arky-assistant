@@ -11,6 +11,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
@@ -33,6 +34,25 @@ def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
     expected = bool(np.std(frame) >= 5.0)
     assert valid_game_frame(frame) is expected
 
+
+
+def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    render = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    render[:, 1862:] = 255
+    legacy = frame_geometry.embed_render_frame(render)
+    assert valid_game_frame(legacy)
+    assert not valid_game_frame(render)  # Old implicit ratios would crop away all evidence.
+
+    def forbid_canvas(*_args):
+        pytest.fail("content validation must not allocate an entire legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    assert valid_game_frame_content(render)
+    assert not valid_game_frame_content(np.zeros_like(render))
+    with pytest.raises(ValueError, match="raw game RGB"):
+        valid_game_frame_content(legacy)
 
 def test_default_battle_budgets():
     config = BattleConfig(mode="test")

@@ -37,6 +37,17 @@ def render_view(legacy: np.ndarray) -> np.ndarray:
     return legacy[LEGACY_TOP:LEGACY_TOP + height, :width]
 
 
+def is_content_point(point: tuple[int, int]) -> bool:
+    """Validate a sendable native pixel without rounding or mapping through legacy."""
+    width, height = RENDER_SIZE
+    return (
+        len(point) == 2
+        and all(type(value) is int for value in point)
+        and 0 <= point[0] < width
+        and 0 <= point[1] < height
+    )
+
+
 def to_legacy_point(point: tuple[int, int]) -> tuple[int, int] | None:
     """Translate a content point for callers still using legacy coordinates."""
     x, y = point

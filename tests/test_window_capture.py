@@ -4,6 +4,7 @@
 ADB 设备发现及命令协议由 test_emulator_adb.py 覆盖。
 """
 
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -97,6 +98,50 @@ class WindowInputSafetyTests(unittest.TestCase):
         swipe.assert_called_once_with(1300, 798, 1300, 168, 500)
         with self.assertRaisesRegex(RuntimeError, "渲染区外滑动"):
             self.window.swipe((1300, 20), (1300, 220), 500)
+
+    def test_content_dispatches_raw_adb_pixels_including_both_corners(self):
+        with patch.object(self.client, "_runner") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+            self.window.click_content((0, 0))
+            self.window.wake_content((1919, 1079))
+            self.window.swipe_content((0, 0), (1919, 1079), 400)
+        self.assertEqual(
+            [call.args[1] for call in run.call_args_list],
+            [
+                ["-s", "emulator-5554", "shell", "input", "tap", "0", "0"],
+                ["-s", "emulator-5554", "shell", "input", "tap", "1919", "1079"],
+                ["-s", "emulator-5554", "shell", "input", "swipe", "0", "0", "1919", "1079", "400"],
+            ],
+        )
+
+    def test_content_rejects_invalid_input_before_adb_and_does_not_retry_failure(self):
+        with patch.object(self.client, "_runner") as run:
+            for point in ((1920, 0), (0, 1080), (-1, 0), (0, -1), (0, 0, 0), (False, 0)):
+                with self.subTest(point=point):
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外点击"):
+                        self.window.click_content(point)
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外滑动"):
+                        self.window.swipe_content((0, 0), point, 400)
+            with self.assertRaises(ValueError):
+                self.window.swipe_content((0, 0), (0, 100), 0)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 1, b"", b"device offline")
+            with self.assertRaises(RuntimeError):
+                self.window.click_content((0, 0))
+            run.assert_called_once()
+
+    def test_content_action_respects_runtime_stop_before_adb_dispatch(self):
+        from auto_game_unified.core.runtime import ManualStop, Runtime
+
+        stop_checks = iter((False, True))
+        runtime = Runtime(
+            self.window.capture, self.window.click_content,
+            stop_requested=lambda: next(stop_checks),
+        )
+        with patch.object(self.client, "_runner") as run:
+            with self.assertRaises(ManualStop):
+                runtime.click((0, 0), "content")
+            run.assert_not_called()
 
     def test_back_never_waits_for_foreground_focus(self):
         # ADB 注入不依赖前台；activate 是空操作，返回键不受焦点影响。

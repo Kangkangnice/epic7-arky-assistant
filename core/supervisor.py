@@ -6,6 +6,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+
 
 DEFAULT_ACTION_RETRY_SECONDS = 5.0
 
@@ -149,6 +151,26 @@ def meaningful_change(before: Optional[np.ndarray], after: np.ndarray) -> bool:
     x1, x2 = round(width * 0.06), round(width * 0.94)
     previous = before[y1:y2, x1:x2]
     current = after[y1:y2, x1:x2]
+    difference = np.abs(current.astype(np.int16) - previous.astype(np.int16))
+    return float(np.mean(difference)) >= 2.0
+
+
+def meaningful_change_content(before: np.ndarray | None, after: np.ndarray) -> bool:
+    """Compare raw samples with the same physical HUD exclusions as the old domain."""
+    frame_geometry.require_render_frame(after)
+    if before is None:
+        return False
+    frame_geometry.require_render_frame(before)
+    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+    x1, x2 = round(ref_w * 0.06), round(ref_w * 0.94)
+    y1, y2 = round(ref_h * 0.16), round(ref_h * 0.78)
+    region = (x1, y1, x2 - x1, y2 - y1)
+    clipped = frame_geometry.clip_legacy_region_to_render(region)
+    if clipped is None or clipped[2:] != region[2:]:
+        raise RuntimeError("motion sample must lie inside game content")
+    x, y, width, height = clipped
+    current = after[y:y + height, x:x + width]
+    previous = before[y:y + height, x:x + width]
     difference = np.abs(current.astype(np.int16) - previous.astype(np.int16))
     return float(np.mean(difference)) >= 2.0
 

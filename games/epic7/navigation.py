@@ -8,7 +8,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.battle_supervisor import valid_game_frame
+from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_SMOOTH,
@@ -215,6 +215,8 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "exit_title", "exit_cancel", "exit_title_updated", "exit_cancel_updated",
     "quick_menu_hero", "quick_menu_knights",
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
+    "expedition_battle_title", "battle_general_active", "expedition_season_active",
+    "expedition_season_tab", "arena_mode_title", "novice_arena",
 })
 
 
@@ -1160,13 +1162,16 @@ class Epic7Navigator:
                 kwargs["content_render"] = content_render
             return self._locate(screen, name, *args, **kwargs)
 
-        if not valid_game_frame(screen):
+        valid = valid_game_frame(screen) if content_render is None else valid_game_frame_content(content_render)
+        if not valid:
             return PageObservation("invalid", 0.0)
 
+        popup_frame = {"content_render": content_render} if content_render is not None else {}
         popup_close = find_friendship_points_popup_close(
             screen,
             self.templates.friendship_points_title,
             self.templates.friendship_points_close,
+            **popup_frame,
         )
         if popup_close is not None:
             return PageObservation("friendship_points_popup", popup_close.score)
@@ -1176,6 +1181,7 @@ class Epic7Navigator:
             screen,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
+            **popup_frame,
         )
         if signin_close is not None:
             return PageObservation("knights_signin_popup", signin_close.score)
@@ -1186,6 +1192,7 @@ class Epic7Navigator:
             screen,
             self.templates.gift_support_title,
             self.templates.gift_support_close,
+            **popup_frame,
         )
         if gift_close is not None:
             return PageObservation("gift_support_popup", gift_close.score)
@@ -1196,6 +1203,7 @@ class Epic7Navigator:
             screen,
             self.templates.knights_weekly_reward_title,
             self.templates.knights_weekly_reward_close,
+            **popup_frame,
         )
         if weekly_reward_close is not None:
             return PageObservation(
@@ -1207,6 +1215,7 @@ class Epic7Navigator:
             screen,
             self.templates.worldboss_support_reward_title,
             self.templates.worldboss_support_reward_close,
+            **popup_frame,
         )
         if support_reward_close is not None:
             return PageObservation(
@@ -1403,20 +1412,20 @@ class Epic7Navigator:
         # 赛季页骨架为战斗标题及赛季选中态，远征卡片不参与判页。
         # 25张导航夹具及现场帧：赛季四张1.0000/0.9772/0.9772/0.9997，
         # 最近负例一般页0.6006、竞技场0.5727；最小分离度0.3772。
-        expedition_title = self._locate(screen, "expedition_battle_title")
+        expedition_title = shadow_anchor("expedition_battle_title")
         # 战斗标题成立后，一般选中、赛季选中、两者皆非依次区分三态。
         # 一般选中正例1.0000/0.9734，赛季/第三页0.2891/0.5259；
         # 赛季选中正例1.0000，第三页0.7975、一般页0.8129；
         # 赛季未选中在一般页1.0000、第三页1.0000、赛季页0.6111。
         # 一般优先于第三页，不能只凭赛季未选中确认第三页。
         if expedition_title is not None:
-            general_active = self._locate(screen, "battle_general_active")
+            general_active = shadow_anchor("battle_general_active")
             if general_active is not None:
                 return PageObservation(
                     "battle_menu",
                     min(expedition_title.score, general_active.score),
                 )
-            season_active = self._locate(screen, "expedition_season_active")
+            season_active = shadow_anchor("expedition_season_active")
             if season_active is not None:
                 return PageObservation(
                     "season_menu",
@@ -1427,15 +1436,15 @@ class Epic7Navigator:
             # 「一般」也已确认没选中，两者合起来正好等价于「停在第三页」。
             # ⚠️ ``expedition_season_tab``（未选中态）在**一般页**上同样过阈
             # （实测 1.0000），所以这一条**必须**排在 ``battle_menu`` 后面。
-            season_tab = self._locate(screen, "expedition_season_tab")
+            season_tab = shadow_anchor("expedition_season_tab")
             if season_tab is not None:
                 return PageObservation(
                     "battle_other_menu",
                     min(expedition_title.score, season_tab.score),
                 )
 
-        arena_title = self._locate(screen, "arena_mode_title")
-        novice = self._locate(screen, "novice_arena")
+        arena_title = shadow_anchor("arena_mode_title")
+        novice = shadow_anchor("novice_arena")
         if arena_title and novice:
             return PageObservation("arena_mode", min(arena_title.score, novice.score))
 

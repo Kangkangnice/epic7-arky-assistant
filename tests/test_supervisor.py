@@ -8,6 +8,7 @@ from auto_game_unified.core.supervisor import (
     Watchdog,
     left_page,
     meaningful_change,
+    meaningful_change_content,
     page_or_picture_changed,
     screens_are_identical,
 )
@@ -146,3 +147,16 @@ class SupervisorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_content_motion_preserves_legacy_physical_hud_exclusion():
+    from auto_game_unified.core.frame_geometry import embed_render_frame
+
+    before = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    after = before.copy()
+    after[:, 1835:] = 255
+    assert meaningful_change(embed_render_frame(before), embed_render_frame(after))
+    assert not meaningful_change(before, after)  # The implicit raw rectangle loses the edge.
+    assert meaningful_change_content(before, after)
+    assert not meaningful_change_content(after, after)
+    assert not meaningful_change_content(None, after)

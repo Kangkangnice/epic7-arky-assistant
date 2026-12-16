@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from enum import Enum
 
 import cv2
@@ -31,8 +32,38 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
     """Classify stable lower-right battle controls, ignoring scene artwork."""
     frame = _reference_frame(screen)
 
-    roi_x, roi_y, roi_width, roi_height = _CONTROL_ROI
-    roi = frame_geometry.crop_at_legacy_region(frame, (roi_x, roi_y, roi_width, roi_height))
+    roi = frame_geometry.crop_at_legacy_region(frame, _CONTROL_ROI)
+
+    def has_legacy_padding() -> bool:
+        return (
+            not frame[:frame_geometry.LEGACY_TOP].any()
+            and not frame[:, frame_geometry.RENDER_SIZE[0]:].any()
+        )
+
+    return _classify_controls(roi, has_legacy_padding)
+
+
+def _content_roi(render: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
+    patch = frame_geometry.render_roi_for_legacy_region(render, region)
+    if patch is None:
+        raise ValueError("battle region has no game content")
+    return patch.pixels
+
+
+def observe_battle_controls_content(render: np.ndarray) -> BattleControls:
+    """Classify raw game RGB without resizing or granting the legacy padding waiver.
+
+    An unpadded buffer carries no evidence about the former full-frame margins.
+    Three manual circles alone are insufficient here: all bright borders must
+    also agree. Legacy callers keep their existing compatibility behavior.
+    """
+    return _classify_controls(_content_roi(render, _CONTROL_ROI))
+
+
+def _classify_controls(
+    roi: np.ndarray, has_legacy_padding: Callable[[], bool] | None = None,
+) -> BattleControls:
+    roi_x, roi_y = _CONTROL_ROI[:2]
     gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
     gray = cv2.GaussianBlur(gray, (5, 5), 1)
     detected = cv2.HoughCircles(
@@ -131,8 +162,7 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
         brightness = hsv[local_y - 75 : local_y + 76, local_x - 75 : local_x + 76, 2]
         manual_border_hits.append(float(np.mean(brightness[border] > 120)) >= 0.35)
 
-    legacy_canvas = not frame[:frame_geometry.LEGACY_TOP].any() and not frame[:, frame_geometry.RENDER_SIZE[0]:].any()
-    if all(manual_border_hits) or legacy_canvas:
+    if all(manual_border_hits) or (has_legacy_padding is not None and has_legacy_padding()):
         return BattleControls.MANUAL_CONTROLS
     return BattleControls.TRANSITION
 
@@ -162,7 +192,24 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
     """
     frame = _reference_frame(screen)
     controls = observe_battle_controls(screen)
+    return _battle_scene_visible(
+        controls, lambda region: frame_geometry.crop_at_legacy_region(frame, region),
+    )
 
+
+def battle_scene_visible_content(render: np.ndarray) -> bool:
+    """Read battle evidence from raw game RGB without the legacy padding waiver.
+
+    A false result is not a non-battle permission: dark manual controls may
+    be inconclusive on the raw path even when legacy classified them as manual.
+    """
+    controls = observe_battle_controls_content(render)
+    return _battle_scene_visible(controls, lambda region: _content_roi(render, region))
+
+
+def _battle_scene_visible(
+    controls: BattleControls, crop: Callable[[tuple[int, int, int, int]], np.ndarray],
+) -> bool:
     # ---- 第一层：强判据说话，弱判据不得否决 ----
     if controls in (BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS):
         return True
@@ -170,7 +217,7 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
     # ---- 第二层：只有第一层瞎了才问版面 ----
     def white_ratio(region: tuple[int, int, int, int]) -> float:
         x1, y1, x2, y2 = region
-        patch = frame_geometry.crop_at_legacy_region(frame, (x1, y1, x2 - x1, y2 - y1))
+        patch = crop((x1, y1, x2 - x1, y2 - y1))
         roi = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
         white = (roi[:, :, 1] <= 60) & (roi[:, :, 2] >= 160)
         return float(np.mean(white))

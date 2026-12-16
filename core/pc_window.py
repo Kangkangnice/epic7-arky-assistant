@@ -605,6 +605,27 @@ class Epic7PcWindow:
         前台连续五次有效滚动，区域差 30~33。
         任何输入通道均须前台执行拖拽，结束后尝试还原原前台。
         """
+        self._swipe(start, end, duration_ms)
+
+    def _require_content(self, point: tuple[int, int], action: str) -> None:
+        if not frame_geometry.is_content_point(point):
+            raise RuntimeError(f"拒绝在 PC 游戏渲染区外{action}：{point}")
+
+    def swipe_content(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
+        """Swipe between raw client pixels using the existing foreground channel."""
+        self._require_content(start, "滑动")
+        self._require_content(end, "滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        self._check_capture_stop()
+        self._swipe(start, end, duration_ms, content_coordinates=True)
+
+    def _swipe(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
+        content_coordinates: bool = False,
+    ) -> None:
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False
@@ -614,14 +635,19 @@ class Epic7PcWindow:
             rect = self._validated_rect(hwnd)
             points = []
             for point in (start, end):
-                render_point = frame_geometry.to_render_point(point)
+                render_point = point if content_coordinates else frame_geometry.to_render_point(point)
                 if render_point is None:
                     raise RuntimeError(f"拒绝在 PC 游戏渲染区外滑动：{point}")
                 points.append(
                     (rect.left + render_point[0], rect.top + render_point[1])
                 )
+            if content_coordinates:
+                self._check_capture_stop()
             self._last_input_at = perf_counter()
-            self._send_swipe(points[0], points[1], duration_ms)
+            if content_coordinates:
+                self._send_swipe(points[0], points[1], duration_ms, check_stop=self._check_capture_stop)
+            else:
+                self._send_swipe(points[0], points[1], duration_ms)
             succeeded = True
         finally:
             # 滑动结束后尝试还原原前台，减少连续手势占用用户窗口。
@@ -631,7 +657,7 @@ class Epic7PcWindow:
                 f"游戏窗口={hwnd if hwnd is not None else '未知'} "
                 f"前置={'成功' if hwnd is not None else '失败'} "
                 f"结果={'成功' if succeeded else '失败'} "
-                f"起点={start} 终点={end} 时长={duration_ms}ms "
+                f"{'客户区' if content_coordinates else ''}起点={start} 终点={end} 时长={duration_ms}ms "
                 f"前台已还原={'是' if restored else '否'}"
             )
 
@@ -640,6 +666,8 @@ class Epic7PcWindow:
         start: tuple[int, int],
         end: tuple[int, int],
         duration_ms: int,
+        *,
+        check_stop: Callable[[], None] | None = None,
     ) -> None:
         """按下 → 分步移动 → 抬起。步数与间隔照 ``duration_ms`` 均分（约 16ms 一步）。"""
         desktop_width = self._user32.GetSystemMetrics(0)
@@ -659,10 +687,16 @@ class Epic7PcWindow:
                 0,
             )
 
+        if check_stop is not None:
+            check_stop()
         self._send_mouse_input(absolute(start))
+        if check_stop is not None:
+            check_stop()
         self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0))
         try:
             for step in range(1, steps + 1):
+                if check_stop is not None:
+                    check_stop()
                 ratio = step / steps
                 point = (
                     round(start[0] + (end[0] - start[0]) * ratio),
@@ -677,6 +711,20 @@ class Epic7PcWindow:
         if self._input_mode == PC_INPUT_BACKGROUND:
             self._background_click(point)
             return
+        self._foreground_click(point)
+
+    def click_content(self, point: tuple[int, int]) -> None:
+        """Click a raw client pixel through the configured input channel."""
+        self._require_content(point, "点击")
+        self._check_capture_stop()
+        if self._input_mode == PC_INPUT_BACKGROUND:
+            self._background_click(point, content_coordinates=True)
+        else:
+            self._foreground_click(point, content_coordinates=True)
+
+    def _foreground_click(
+        self, point: tuple[int, int], *, content_coordinates: bool = False,
+    ) -> None:
         # 前台点击不主动还原原窗口；抓帧本身不要求置前。
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
@@ -685,11 +733,17 @@ class Epic7PcWindow:
             hwnd = self.activate()
             self._ensure_input_allowed(hwnd)
             rect = self._validated_rect(hwnd)
-            render_point = frame_geometry.to_render_point(point)
+            render_point = point if content_coordinates else frame_geometry.to_render_point(point)
             if render_point is None:
                 raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
+            screen_point = (rect.left + render_point[0], rect.top + render_point[1])
+            if content_coordinates:
+                self._check_capture_stop()
             self._last_input_at = perf_counter()
-            self._send_click((rect.left + render_point[0], rect.top + render_point[1]))
+            if content_coordinates:
+                self._send_click(screen_point, check_stop=self._check_capture_stop)
+            else:
+                self._send_click(screen_point)
             succeeded = True
         finally:
             self._emit(
@@ -741,7 +795,9 @@ class Epic7PcWindow:
             self._cursor_anchor = last_point
         return True
 
-    def _background_click(self, point: tuple[int, int]) -> None:
+    def _background_click(
+        self, point: tuple[int, int], *, content_coordinates: bool = False,
+    ) -> None:
         """后台点击：SetCursorPos + WM_ACTIVATE + PostMessage。
 
         三段各管一件事：SetCursorPos 让 GLFW 读到目标位置、
@@ -751,13 +807,15 @@ class Epic7PcWindow:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
         rect = self._validated_rect(hwnd)
-        render_point = frame_geometry.to_render_point(point)
+        render_point = point if content_coordinates else frame_geometry.to_render_point(point)
         if render_point is None:
             raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
         render_x, render_y = render_point
 
         screen_point = (rect.left + render_x, rect.top + render_y)
         lparam = (render_y << 16) | (render_x & 0xFFFF)
+        if content_coordinates:
+            self._check_capture_stop()
         self._last_input_at = perf_counter()
         previous_foreground = self._user32.GetForegroundWindow()
         restore_to = self._background_cursor_begin()
@@ -789,14 +847,16 @@ class Epic7PcWindow:
             restored = self._background_cursor_end(restore_to, screen_point)
             restore_status = ("是" if restored else "失败") if restore_to is not None else "否(用户未动鼠标)"
             self._emit(
-                f"模式=PC输入 类型=后台点击 画布={point} "
+                f"模式=PC输入 类型=后台点击 {'内容' if content_coordinates else '画布'}={point} "
                 f"客户区=({render_x},{render_y}) 屏幕={screen_point} "
                 f"游戏窗口={hwnd} 原前台={previous_foreground} "
                 f"结果={'成功' if succeeded else '失败'} "
                 f"光标已还原={restore_status}"
             )
 
-    def _send_click(self, point: tuple[int, int]) -> None:
+    def _send_click(
+        self, point: tuple[int, int], *, check_stop: Callable[[], None] | None = None,
+    ) -> None:
         """用 SendInput 注入 PC 点击，避免 mouse_event 在高 DPI 客户端错位。"""
         desktop_width = self._user32.GetSystemMetrics(0)
         desktop_height = self._user32.GetSystemMetrics(1)
@@ -811,7 +871,11 @@ class Epic7PcWindow:
         )
         down = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0)
         up = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0)
+        if check_stop is not None:
+            check_stop()
         self._send_mouse_input(move)
+        if check_stop is not None:
+            check_stop()
         self._send_mouse_input(down)
         try:
             self._sleep(0.08)
@@ -828,6 +892,9 @@ class Epic7PcWindow:
         # the desktop mouse stack the same way.
         self._last_input_at = perf_counter()
         self.click(point)
+
+    def wake_content(self, point: tuple[int, int]) -> None:
+        self.click_content(point)
 
     def back(self) -> None:
         # 与 ``click`` 同口径：返回键点完**不把焦点还回去**，避免窗口来回闪。

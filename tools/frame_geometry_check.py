@@ -182,31 +182,59 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
     return {"legacy": current, "compatible_roi": proposed, "status": status}
 
 
-def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
-    """Compare a raw-frame evidence reader to production; never run a route.
-
-    Replays page ordering with the exit dialog, quick menu and lobby anchors
-    reading native content. Unmigrated page gates retain their legacy reader.
-    """
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
-
+def _native_probe_views(frame: np.ndarray):
+    """Return one read-only raw observation and an optional historical reference."""
     if frame.shape == geometry.REFERENCE_SIZE[::-1] + (3,):
         render = geometry.render_view(frame)
         render_w, _ = geometry.RENDER_SIZE
         if frame[:geometry.LEGACY_TOP].any() or frame[:, render_w:].any():
-            return {"mode": "read_only", "status": "incompatible_historical_padding",
-                    "recognition_backend": backend, "verified_point_in_content": None}
+            return None, None, "legacy_fixture"
         legacy = frame
         input_domain = "legacy_fixture"
-    elif frame.shape == geometry.RENDER_SIZE[::-1] + (3,) and frame.dtype == np.uint8:
+    else:
+        geometry.require_render_frame(frame)
         render = frame
         legacy = None
         input_domain = "content_fixture"
-    else:
-        raise ValueError("expected legacy or raw RGB landscape fixture; no resizing")
-
     render = render.view()
     render.setflags(write=False)
+    return render, legacy, input_domain
+
+
+def inspect_native_battle_controls(frame: np.ndarray, *, backend: str) -> dict:
+    """Compare exact control state and broader battle structure without allowing input."""
+    from auto_game_unified.games.epic7 import battle_controls as controls
+
+    render, legacy, domain = _native_probe_views(frame)
+    report = {"mode": "read_only", "input_domain": domain, "recognition_backend": backend}
+    if render is None:
+        return {**report, "status": "incompatible_historical_padding"}
+    with matching_backend(backend):
+        raw = (controls.observe_battle_controls_content(render).value,
+               controls.battle_scene_visible_content(render))
+        reference = geometry.embed_render_frame(render) if legacy is None else legacy
+        old = (controls.observe_battle_controls(reference).value,
+               controls.battle_scene_visible(reference))
+    return {
+        **report, "observations": 1,
+        "status": "same_battle_observation" if old == raw else "native_battle_disagrees",
+        "legacy_controls": old[0], "legacy_battle_visible": old[1],
+        "native_controls": raw[0], "native_battle_visible": raw[1],
+    }
+
+
+def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
+    """Compare a raw-frame evidence reader to production; never run a route.
+
+    Replays page ordering with selected foreground, lobby and battle menu
+    anchors reading native content. Other page gates retain their legacy reader.
+    """
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+
+    render, legacy, input_domain = _native_probe_views(frame)
+    if render is None:
+        return {"mode": "read_only", "status": "incompatible_historical_padding",
+                "recognition_backend": backend, "verified_point_in_content": None}
     with matching_backend(backend):
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
         native = locate_battle_in_render(render, navigator.templates.lobby_battle)
@@ -336,35 +364,42 @@ def main(argv: list[str] | None = None) -> int:
         "--native-lobby-battle", action="store_true",
         help="read one raw frame and compare Battle evidence against the legacy navigator",
     )
+    parser.add_argument(
+        "--native-battle-controls", action="store_true",
+        help="compare native and legacy battle controls without issuing input",
+    )
     args = parser.parse_args(argv)
-    if args.native_lobby_battle and (
+    raw_probe = args.native_lobby_battle or args.native_battle_controls
+    if raw_probe and (
         args.lobby_battle_text or args.lobby_battle_candidate or args.lobby_battle_navigation
+        or (args.native_lobby_battle and args.native_battle_controls)
     ):
-        parser.error("--native-lobby-battle cannot be combined with another probe")
+        parser.error("raw probes cannot be combined with another probe")
     if args.backend and args.fixture_backend:
         parser.error("--fixture-backend requires --fixture")
     source = args.backend or "fixture"
     try:
         if args.backend:
-            frame = _capture_once(args.backend, content=True) if args.native_lobby_battle else _capture_once(args.backend)
+            frame = _capture_once(args.backend, content=True) if raw_probe else _capture_once(args.backend)
         else:
             frame_bgr = imread(args.fixture)
             if frame_bgr is None:
                 raise ValueError("invalid fixture")
             frame = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        if args.native_lobby_battle:
+        if raw_probe:
             backend = args.backend or args.fixture_backend or "pc"
             # Never accept a compatibility frame as a successful raw backend capture.
             if args.backend:
                 geometry.require_render_frame(frame)
-            report = inspect_native_lobby_battle(frame, backend=backend)
+            probe = inspect_native_lobby_battle if args.native_lobby_battle else inspect_native_battle_controls
+            report = probe(frame, backend=backend)
             report["source"] = source
             if args.backend:
                 report["input_domain"] = "content_capture"
             print(json.dumps(report, ensure_ascii=True, indent=2))
             return 2 if report["status"] in {
                 "incompatible_historical_padding", "native_disagrees",
-                "native_page_disagrees", "native_standard_disagrees",
+                "native_page_disagrees", "native_standard_disagrees", "native_battle_disagrees",
             } else 0
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,

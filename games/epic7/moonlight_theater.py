@@ -161,7 +161,7 @@ class MoonlightTemplates:
     story_continue: np.ndarray
     # 剧情页右上角那排图标里的「记录」——▼ 会闪、会消失，这一颗不会。
     story_hud: np.ndarray
-    # 战斗画面自有的三枚（复用的 ``battle_scene_visible`` 在本路线认不出，见证据档案）
+    # 战斗结算标记，只用于辨认战斗出口。
     battle_clear: np.ndarray
     reward_popup_close: np.ndarray
     evidence: object = None

@@ -283,6 +283,26 @@ def test_shared_templates_and_pc_canvas(tmp_path):
         assert 0 <= x < 1920 and 0 <= y - 52 < 1080
 
 
+@pytest.mark.parametrize("skill_x", [220, 1584])
+def test_skill_receipt_preserves_selected_card_pixels(skill_x):
+    screen = _screen("pc_skills_1123.png")
+    instance = build_blacksmith_machine(TEMPLATES)
+    instance.skill_x = skill_x
+    original = np.concatenate((
+        screen[650:793, skill_x - 55:skill_x + 75].reshape(-1, 3),
+        screen[972:1011, skill_x - 38:skill_x + 61].reshape(-1, 3),
+    ))
+    np.testing.assert_array_equal(instance._progress_region(screen, "upgrade_skill"), original)
+
+
+def test_reward_receipt_preserves_task_number_pixels():
+    screen = _screen("emu_02_after_reward_01.png")
+    instance = build_blacksmith_machine(TEMPLATES)
+    np.testing.assert_array_equal(
+        instance._progress_region(screen, "claim_reward"), screen[165:194, 1580:1690],
+    )
+
+
 def test_fever_and_challenge_signals_are_independent_of_priority():
     from auto_game_unified.games.epic7.blacksmith import _challenge_ready, _fever_full
     assert _fever_full(_screen("emu_17_fever_full_01.png"))

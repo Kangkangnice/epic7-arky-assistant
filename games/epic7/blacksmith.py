@@ -31,6 +31,7 @@ from typing import Optional
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import crop_at_content_region
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
@@ -91,20 +92,19 @@ _PAGE_TABLE = {
     "blacksmith.challenge_win": (BlacksmithState.CHALLENGE_WIN, _PAGE_WIN),
 }
 
-# ── 状态判据（区域取色，全部为 1982×1132 画布坐标）────────────────────────────
-# 基线见 docs/wip/2026-12-13-blacksmith.md「状态判据颜色基线」，由 21 张实机帧实测。
-
-_FULL_TAG_REGION = (1385, 865, 90, 90)
+# 状态取色及回执比对区域使用 1920×1080 游戏内容坐标。
+_HOME_TITLE_CONTENT = (100, 28, 280, 40)
+_SKILL_ENTRY_CONTENT = (115, 583, 50, 100)
+_REWARD_NUMBER_CONTENT = (1580, 113, 110, 29)
+_FULL_TAG_CONTENT = (1385, 813, 90, 90)
 _FULL_TAG_WHITE = 200  # 有满标签 415 / 无 0
-
-_FEVER_REGION = (1490, 850, 160, 210)
+_FEVER_CONTENT = (1490, 798, 160, 210)
 _FEVER_ORANGE = 1500  # 满 4306 / 空 437
-
+_SKILL_FIRST_ARROW_CONTENT = (280, 893, 60, 35)
 _SKILL_CARD_STEP = 341
 _SKILL_ARROW_MARK = 100
-
 # 挑战条下方 4 个条件菱形：位置固定，绿=条件满足。
-_DIAMOND_ROW = (897, 250, 127, 70)
+_DIAMOND_ROW_CONTENT = (897, 198, 127, 70)
 _DIAMONDS_REQUIRED = 4
 
 # ── 点击点（统一画布坐标）────────────────────────────────────────────────────
@@ -134,11 +134,6 @@ def _channel_counts(image: np.ndarray) -> tuple[int, int, int]:
     orange = int(((r > 170) & (g > 80) & (g < 190) & (b < 90)).sum())
     white = int(((r > 200) & (g > 200) & (b > 200)).sum())
     return gold, orange, white
-
-
-def _crop(image: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
-    x, y, width, height = region
-    return image[y : y + height, x : x + width]
 
 
 def _sale_due(pair: tuple[int, int] | None) -> bool:
@@ -176,12 +171,12 @@ def _retry_point(screen: np.ndarray) -> tuple[int, int] | None:
 
 
 def _storage_full(screen: np.ndarray) -> bool:
-    _, _, white = _channel_counts(_crop(screen, _FULL_TAG_REGION))
+    _, _, white = _channel_counts(crop_at_content_region(screen, _FULL_TAG_CONTENT)[0])
     return white > _FULL_TAG_WHITE
 
 
 def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
-    _, orange, _ = _channel_counts(_crop(screen, _FEVER_REGION))
+    _, orange, _ = _channel_counts(crop_at_content_region(screen, _FEVER_CONTENT)[0])
     if orange <= _FEVER_ORANGE:
         return False
     percent = read_percentage(screen, (1486, 1023, 130, 50), REFERENCE_SIZE)
@@ -192,9 +187,11 @@ def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
 
 def _skill_upgrade_point(screen: np.ndarray) -> tuple[int, int] | None:
     # 五张完整卡。只看费用按钮上沿，避开锁定卡上方的橙色说明。
+    x, y, width, height = _SKILL_FIRST_ARROW_CONTENT
     for index in range(5):
         offset = index * _SKILL_CARD_STEP
-        gold, orange, _ = _channel_counts(_crop(screen, (280 + offset, 945, 60, 35)))
+        arrow, _ = crop_at_content_region(screen, (x + offset, y, width, height))
+        gold, orange, _ = _channel_counts(arrow)
         if gold + orange > _SKILL_ARROW_MARK:
             return (220 + offset, 995)
     return None
@@ -203,7 +200,8 @@ def _skill_upgrade_point(screen: np.ndarray) -> tuple[int, int] | None:
 def _challenge_ready(screen: np.ndarray) -> bool:
     """挑战条下方 4 个菱形是否全绿。"""
 
-    r, g, b = _crop(screen, _DIAMOND_ROW).astype(np.int16).transpose(2, 0, 1)
+    diamonds, _ = crop_at_content_region(screen, _DIAMOND_ROW_CONTENT)
+    r, g, b = diamonds.astype(np.int16).transpose(2, 0, 1)
     band = (g > 110) & (g - r > 40) & (g - b > 40)
     counts = band.sum(axis=0)
     segments = 0
@@ -299,10 +297,11 @@ class BlacksmithStateMachine:
         if action == "upgrade_skill":
             # 同卡升级时图标不换，等级和费用会变。排除闪烁的升级箭头。
             x = self.skill_x
-            return np.concatenate((screen[650:793, x-55:x+75].reshape(-1, 3),
-                                   screen[972:1011, x-38:x+61].reshape(-1, 3)))
+            icon, _ = crop_at_content_region(screen, (x - 55, 598, 130, 143))
+            cost, _ = crop_at_content_region(screen, (x - 38, 920, 99, 39))
+            return np.concatenate((icon.reshape(-1, 3), cost.reshape(-1, 3)))
         # 只比较任务编号，避开任务描述上扫过的金光。
-        return screen[165:194, 1580:1690]
+        return crop_at_content_region(screen, _REWARD_NUMBER_CONTENT)[0]
 
     def next_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         expired = self._deadline is not None and self._now() >= self._deadline
@@ -310,8 +309,10 @@ class BlacksmithStateMachine:
             raise BlacksmithTimeUp("运行时长已到，不再发起新动作")
         self._confirmed_page = ""
         page = self._detect_page(screen)
-        if page == "blacksmith.home" and screen[80:120, 100:380].max() < 180:
-            page = None
+        if page == "blacksmith.home":
+            title, _ = crop_at_content_region(screen, _HOME_TITLE_CONTENT)
+            if title.max() < 180:
+                page = None
         if page is None and self._started and self.state in (
             BlacksmithState.BATTLE, BlacksmithState.CHALLENGE_FAILED
         ):
@@ -460,14 +461,16 @@ class BlacksmithStateMachine:
                 )
             if not count:
                 raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
-        if navigation in ("", "open_skill_panel") and _channel_counts(screen[635:735, 115:165])[0] > 100:
-            return self._action(
-                "open_skill_panel",
-                _SKILL_ENTRY_POINT,
-                source_page=_PAGE_HOME,
-                target_pages=(_PAGE_SKILL,),
-                reason="左侧「升级」入口亮起橙色箭头",
-            )
+        if navigation in ("", "open_skill_panel"):
+            entry, _ = crop_at_content_region(screen, _SKILL_ENTRY_CONTENT)
+            if _channel_counts(entry)[0] > 100:
+                return self._action(
+                    "open_skill_panel",
+                    _SKILL_ENTRY_POINT,
+                    source_page=_PAGE_HOME,
+                    target_pages=(_PAGE_SKILL,),
+                    reason="左侧「升级」入口亮起橙色箭头",
+                )
         if navigation in ("", "open_challenge") and _challenge_ready(screen):
             return self._action(
                 "open_challenge",

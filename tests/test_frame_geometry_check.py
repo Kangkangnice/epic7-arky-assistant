@@ -288,14 +288,15 @@ def test_battle_like_region_on_wrong_page_is_not_enough_for_navigation():
     assert navigation["legacy"]["battle_point_in_content"] is None
 
 
-def test_candidate_disappearance_does_not_pass_navigation_check():
+def test_candidate_disappearance_does_not_pass_navigation_check(monkeypatch):
     from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7 import navigation
 
     frame = _navigation_frame("lobby_bright_illustration_live_20261215")
     w, h = frame_geometry.RENDER_SIZE
     y = frame_geometry.LEGACY_TOP
     evidence = check._lobby_battle_candidate(frame, frame[y:y + h, :w])
-    evidence = {**evidence, "compatible_roi": None, "compatibility_status": "compatibility_disagrees"}
+    monkeypatch.setattr(navigation, "locate_battle_on_content", lambda *_: (None, True))
     plan = check._lobby_battle_navigation(frame, evidence, "emulator")
     assert plan["legacy"]["battle_point_in_content"] == [1818, 486]
     assert plan["compatible_roi"]["battle_point_in_content"] is None
@@ -310,3 +311,83 @@ def test_pc_event_badge_ordinary_path_is_not_counted_as_pilot_success():
     assert plan["status"] == "standard_anchor_not_pilot"
     assert plan["legacy"] == plan["compatible_roi"]
     assert plan["legacy"]["battle_point_in_content"] == [1818, 486]
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("mode", "destination", "expected_page"), [
+    ("expedition", "expedition_battle_menu", "battle_menu"),
+    ("tower", "expedition_season_menu_live_20260917", "season_menu"),
+    ("labyrinth_stone", "battle_menu_third_tab_20261012", "battle_other_menu"),
+])
+def test_content_pilot_replays_actual_first_hop_and_compares_baseline(
+    backend, mode, destination, expected_page,
+):
+    from pathlib import Path
+
+    from auto_game_unified.core.frame_geometry import to_render_point
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    lobby = _navigation_frame("lobby_bright_illustration_live_20261215")
+    arrival = _navigation_frame(destination)
+    root = resolve_template_dir(Path(__file__).resolve().parents[1] / "games/epic7/templates", backend)
+    templates = build_navigation_templates(root)
+    step = MODE_SPECS[mode].navigation_plan.steps[0]
+    assert step.source == "lobby" and step.anchor == "lobby_battle"
+    assert expected_page in step.targets
+
+    def replay(pilot):
+        clicks = []
+        frames = iter([lobby, lobby, lobby, arrival, arrival])
+
+        def forbidden(*_):
+            pytest.fail("unexpected recovery input in first-hop replay")
+
+        runtime = Runtime(lambda: next(frames), clicks.append, back=forbidden, wake=forbidden,
+                          swipe=forbidden, emit=lambda _: None)
+        navigator = Epic7Navigator(templates, runtime, sleep=lambda _: None, template_root=root,
+                                   transition_frames=5, battle_content_pilot=pilot)
+        # Do not supply a source frame: the real transition must establish stable lobby itself.
+        result = navigator._transition(step.source, step.targets, step.anchor, step.label)
+        assert result is arrival
+        return clicks, navigator.observe(result).name
+
+    with matching_backend(backend):
+        baseline = replay(False)
+        proposed = replay(True)
+    assert baseline == proposed == ([(1818, 538)], expected_page)
+    assert to_render_point(proposed[0][0]) == (1818, 486)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_content_pilot_wrong_page_cannot_enter_via_matching_battle_patch(backend):
+    from pathlib import Path
+
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.lobby_text_evidence import _BATTLE_REGION, locate_battle_on_content
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    lobby = _navigation_frame("lobby_bright_illustration_live_20261215")
+    wrong = _navigation_frame("arena_mode")
+    x, y, width, height = _BATTLE_REGION
+    wrong[y:y+height, x:x+width] = lobby[y:y+height, x:x+width]
+    root = resolve_template_dir(Path(__file__).resolve().parents[1] / "games/epic7/templates", backend)
+    templates = build_navigation_templates(root)
+
+    def forbidden(*_):
+        pytest.fail("wrong page must not send a game input")
+
+    runtime = Runtime(lambda: wrong, forbidden, back=forbidden, wake=forbidden,
+                      swipe=forbidden, emit=lambda _: None)
+    navigator = Epic7Navigator(templates, runtime, sleep=lambda _: None, template_root=root,
+                               transition_frames=2, battle_content_pilot=True)
+    with matching_backend(backend):
+        match, compatible = locate_battle_on_content(wrong, templates.lobby_battle)
+        assert compatible and match is not None
+        with pytest.raises(RuntimeError, match="导航开始前"):
+            navigator._transition("lobby", ("battle_menu", "season_menu", "battle_other_menu"),
+                                  "lobby_battle", "进入战斗菜单")

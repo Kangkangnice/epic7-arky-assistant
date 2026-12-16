@@ -7,6 +7,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -96,6 +97,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
     LOBBY_TEXT_ANCHORS,
+    locate_battle_on_content,
     locate_lobby_text_anchor,
 )
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
@@ -925,8 +927,10 @@ class Epic7Navigator:
         transition_frames: int = 90,
         template_root: Path | None = None,
         arena_opponent_source: str = "player",
+        battle_content_pilot: bool = False,
     ) -> None:
         self.templates = templates
+        self._battle_content_pilot = battle_content_pilot
         # 进竞技场时若游戏记住了上次页签、落在非对战页上，按这个选项切回：
         # ``player`` → 交战对手，``npc`` → NPC 对战。默认与路线选项默认值一致。
         self.arena_opponent_source = arena_opponent_source
@@ -1082,6 +1086,12 @@ class Epic7Navigator:
         return None
 
     def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
+        if self._battle_content_pilot and anchor == "lobby_battle":
+            match, _ = locate_battle_on_content(screen, self.templates.lobby_battle)
+            if match is None:
+                return None
+            point = frame_geometry.to_legacy_point(match.center)
+            return Match(point, match.score, match.scale) if point is not None else None
         return locate_lobby_text_anchor(
             screen, anchor, self.templates, reference_size=REFERENCE_SIZE
         )

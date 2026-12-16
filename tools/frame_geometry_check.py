@@ -82,23 +82,8 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
 
     path = Path(__file__).resolve().parents[1] / "games/epic7/templates/navigation/lobby_battle.png"
     template = load_template(str(path))
-    region = lobby._BATTLE_REGION
-    x, y, width, height = region
-    top = y - geometry.LEGACY_TOP
-    # This probe only models the right padding of the battle-anchor ROI;
-    # refuse a future ROI change outside those assumptions rather than silently scale.
+    clipped_region = lobby.battle_content_region()
     render_w, render_h = geometry.RENDER_SIZE
-    if not (
-        0 <= x < render_w and 0 <= top < render_h and width > 0 and height > 0
-        and x + width <= geometry.REFERENCE_SIZE[0] and top + height <= render_h
-    ):
-        raise ValueError("lobby battle region no longer fits the probe geometry")
-    raw_width = min(width, render_w - x)
-    clipped_region = (x, top, raw_width, height)
-    patch = np.zeros((height, width, 3), dtype=np.uint8)
-    patch[:, :raw_width] = content[top : top + height, x : x + raw_width]
-    patch.setflags(write=False)
-    exact_patch = bool(np.array_equal(patch, legacy[y : y + height, x : x + width]))
 
     def raw_confirmation(screen, roi, reference_size):
         return confirm_text_template(
@@ -120,9 +105,9 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
         reference_size=geometry.REFERENCE_SIZE,
     )
     direct = raw_confirmation(content, clipped_region, geometry.RENDER_SIZE)
-    compatible = raw_confirmation(patch, (0, 0, width, height), (width, height)) if exact_patch else None
+    compatible, exact_patch = lobby.locate_battle_on_content(legacy, template)
     legacy_value = report(original, dy=-geometry.LEGACY_TOP)
-    compat_value = report(compatible, dx=x, dy=top)
+    compat_value = report(compatible)
     if not exact_patch:
         status = "incompatible_historical_padding"
     elif legacy_value != compat_value:
@@ -144,21 +129,9 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
 
 def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -> dict:
     """Shadow the real navigator; only the Battle text fallback can differ."""
-    from auto_game_unified.core.matcher import Match
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-
-    result = evidence["compatible_roi"]
-
-    class ShadowBattleNavigator(Epic7Navigator):
-        def _locate_lobby_text(self, screen, anchor):
-            if anchor != "lobby_battle":
-                return super()._locate_lobby_text(screen, anchor)
-            if screen is not legacy or result is None or result["point_in_content"] is None:
-                return None
-            x, y = result["point_in_content"]
-            return Match((x, y + geometry.LEGACY_TOP), result["score"], result["scale"])
 
     def forbidden(*_args):
         raise RuntimeError("navigation inspection must not capture or issue input")
@@ -169,7 +142,7 @@ def _lobby_battle_navigation(legacy: np.ndarray, evidence: dict, backend: str) -
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
                       back=forbidden, emit=lambda _: None)
     baseline = Epic7Navigator(loaded, runtime, template_root=templates)
-    shadow = ShadowBattleNavigator(loaded, runtime, template_root=templates)
+    shadow = Epic7Navigator(loaded, runtime, template_root=templates, battle_content_pilot=True)
 
     def inspect(navigator):
         page = navigator.observe(legacy).name
@@ -214,7 +187,7 @@ def inspect_canvas(
     # Do not feed either view back into observation/retry state or let readers modify it.
     legacy = legacy.view()
     legacy.setflags(write=False)
-    content = legacy[top : top + height, :width]
+    content = geometry.render_view(legacy)
     rebuilt = geometry.embed_render_frame(content)
     padding_is_zero = not (np.any(legacy[:top]) or np.any(legacy[:, width:]))
     probe = {

@@ -64,13 +64,19 @@ python -m auto_game_unified.tools.frame_geometry_check --backend pc --lobby-batt
 python -m auto_game_unified.tools.frame_geometry_check --backend emulator --lobby-battle-navigation
 ~~~
 
-工具先对照单个候选，再跑实际导航器的整页识别和入口定位。对照组只替换「战斗」入口的低通加文字兜底；正常模板、其他入口、大厅判据和最后的点击偏移都沿用现行逻辑。它不会执行拟点击点、观察转场或放行实际输入。实机按对应后端运行识别；用 `--fixture` 时可加 `--fixture-backend pc`（默认）或 `emulator`，同一张截图用两种配置不算两端实机证据。
+工具先对照单个候选，再运行实际导航器的基线和内容坐标试点。试点只替换「战斗」入口的低通加文字兜底；正常模板、其他入口、大厅判据和最后的点击偏移都沿用现行逻辑。程序正常启动时不启用试点。旧区域不能逐像素重建时，试点不采用该候选。它不会执行拟点击点、观察转场或放行实际输入。实机按对应后端运行识别；用 `--fixture` 时可加 `--fixture-backend pc`（默认）或 `emulator`，同一张截图用两种配置不算两端实机证据。
 
 - `same_lobby_and_battle_point`：走到了本次要迁的识别路径，两组都判为大厅且得到相同的内容区拟点位。
 - `standard_anchor_not_pilot`：正常识别已命中，没有验到这次要迁的兜底。保留为普通场景对照，不充当亮色正例。
 - `not_on_lobby`：两组都没有输出大厅「战斗」点击位置；仅在已知是快捷菜单等反例时计入负例。
 - `no_battle_point`、`navigation_disagrees`、`candidate_disagrees` 或 `incompatible_historical_padding`：不能作为试点通过。退出码仍只检查画布往返。
 
+
+### 能离线核对什么
+
+`tests/test_frame_geometry_check.py` 用存档的亮色大厅和战斗菜单不同页签，复跑远征、月塔、迷宫强化石登记的第一个导航步骤。点击交给内存记录器，使用两帧确认来源和落点；验证旧版与试点的点位、点击次数、目标页一致。将真正命中的局部画面拼入竞技场页面是特意构造的反例：局部识别可命中，但不得提交点击。回放里的来源与落点取自独立存档，不是一趟新实机操作；两种识别配置也不等于两种客户端都已现场通过。
+
+如有独立 PC／模拟器的已知原始截图，优先用 `--fixture` 回放补证据。只有现有截图不足以覆盖识别兜底，才需要补采对应端的现场画面；实际设备的截图到点击与菜单到达另行验收。
 
 ## 3. 实际输入验收
 

@@ -18,6 +18,7 @@ from typing import Protocol
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
 
@@ -102,3 +103,41 @@ def locate_lobby_text_anchor(
         score=match.score,
         scale=match.scale,
     )
+
+
+def battle_content_region() -> tuple[int, int, int, int]:
+    """Search rectangle in content coordinates, clipped to the actual game."""
+    x, y, width, height = _BATTLE_REGION
+    render_width, render_height = frame_geometry.RENDER_SIZE
+    top = y - frame_geometry.LEGACY_TOP
+    if not (
+        0 <= x < render_width and 0 <= top < render_height and width > 0 and height > 0
+        and x + width <= frame_geometry.REFERENCE_SIZE[0] and top + height <= render_height
+    ):
+        raise ValueError("Battle region can only extend into the legacy right padding")
+    return x, top, min(width, render_width - x), height
+
+
+def locate_battle_on_content(
+    legacy: np.ndarray, template: np.ndarray,
+) -> tuple[Match | None, bool]:
+    """Read Battle from a small content window with an equivalent right edge.
+
+    Return a content-domain candidate and whether the legacy search rectangle
+    is exactly reconstructible. No page decision or game input is made here.
+    """
+    content = frame_geometry.render_view(legacy)
+    x, top, visible_width, height = battle_content_region()
+    _, legacy_y, width, _ = _BATTLE_REGION
+    patch = np.zeros((height, width, 3), dtype=np.uint8)
+    patch[:, :visible_width] = content[top:top + height, x:x + visible_width]
+    if not np.array_equal(patch, legacy[legacy_y:legacy_y + height, x:x + width]):
+        return None, False
+    patch.setflags(write=False)
+    match = confirm_text_template(
+        patch, template, (0, 0, width, height), "战斗", (width, height),
+        threshold=_BATTLE_THRESHOLD,
+    )
+    if match is None:
+        return None, True
+    return Match((match.center[0] + x, match.center[1] + top), match.score, match.scale), True

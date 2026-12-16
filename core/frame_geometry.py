@@ -24,3 +24,21 @@ def to_render_point(point: tuple[int, int]) -> tuple[int, int] | None:
     if 0 <= x < width and 0 <= y < height:
         return x, y
     return None
+
+
+def render_view(legacy: np.ndarray) -> np.ndarray:
+    """Return the physical game area of a verified-shape RGB legacy frame."""
+    ref_w, ref_h = REFERENCE_SIZE
+    if legacy.shape != (ref_h, ref_w, 3) or legacy.dtype != np.uint8:
+        raise ValueError("expected legacy RGB canvas; no implicit resizing")
+    width, height = RENDER_SIZE
+    return legacy[LEGACY_TOP:LEGACY_TOP + height, :width]
+
+
+def to_legacy_point(point: tuple[int, int]) -> tuple[int, int] | None:
+    """Translate a content point for callers still using legacy coordinates."""
+    x, y = point
+    width, height = RENDER_SIZE
+    if 0 <= x < width and 0 <= y < height:
+        return x, y + LEGACY_TOP
+    return None

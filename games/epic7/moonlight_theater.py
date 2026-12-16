@@ -51,8 +51,6 @@ from auto_game_unified.games.epic7.battle_controls import (
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REFERENCE_SIZE,
-    BATTLE_ANCHORS,
-    BATTLE_ANCHOR_VOTES,
     EPISODE_DONE_MIN_GREEN_PIXELS,
     EPISODE_FRAME_HEIGHT,
     EPISODE_FRAME_LINE_MIN_PIXELS,
@@ -163,10 +161,7 @@ class MoonlightTemplates:
     story_continue: np.ndarray
     # 剧情页右上角那排图标里的「记录」——▼ 会闪、会消失，这一颗不会。
     story_hud: np.ndarray
-    # 战斗画面自有的三枚（复用的 ``battle_scene_visible`` 在本路线认不出，见证据档案）
-    battle_hp_bar: np.ndarray
-    battle_avatar_axis: np.ndarray
-    battle_round_buttons: np.ndarray
+    # 战斗结算标记，只用于辨认战斗出口。
     battle_clear: np.ndarray
     reward_popup_close: np.ndarray
     evidence: object = None
@@ -186,7 +181,6 @@ def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:
             "purchase_title", "purchase_cancel",
             "use_ticket_title", "ticket_confirm", "ticket_cancel",
             "story_continue", "story_hud",
-            "battle_hp_bar", "battle_avatar_axis", "battle_round_buttons",
             "battle_clear", "reward_popup_close",
         )},
         evidence=evidence,
@@ -330,7 +324,7 @@ class MoonlightStateMachine:
 
     def observe_page(self, screen: np.ndarray) -> Optional[MoonlightState]:
         """按页面证据优先级识别，再识别剧情箭头、HUD 或暗帧字幕。
-        剩余页面用通用战斗 HUD 或三枚专用锚点中至少两枚判定战斗；
+        剩余页面由共享战斗判据判断是否进入战斗；
         无法识别返回 None。
         """
         profile = self.templates.evidence
@@ -344,7 +338,7 @@ class MoonlightStateMachine:
         # 暗帧必须同时有底部字幕证据，不能凭黑屏认剧情。
         if self._looks_like_story_dark_frame(screen):
             return MoonlightState.STORY
-        if battle_scene_visible(screen) or self._battle_anchor_votes(screen) >= BATTLE_ANCHOR_VOTES:
+        if battle_scene_visible(screen):
             return MoonlightState.BATTLE
         return None
 
@@ -363,12 +357,6 @@ class MoonlightStateMachine:
         if band.size == 0:
             return False
         return float(np.mean(band > 200)) >= STORY_DARK_FRAME_MIN_SUBTITLE_WHITE
-
-    def _battle_anchor_votes(self, screen: np.ndarray) -> int:
-        """本路线自有的战斗 HUD 锚点命中数（3 取 2 即为战斗）。"""
-        return sum(
-            1 for name in BATTLE_ANCHORS if self._locate(screen, name) is not None
-        )
 
     def _has_reward_dot(self, screen: np.ndarray) -> bool:
         """模板或橙像素数命中即可认为出现可领标记。
@@ -527,14 +515,7 @@ class MoonlightStateMachine:
         runtime.log(f"模式=月光剧场 存样={kind} 剧场={key} 路径={path}")
 
     def _snapshot_battle(self, screen: np.ndarray) -> None:
-        """每场战斗存一张样张（同一场只存一张）。
-
-        **为什么要存**：战斗锚点里有两枚**含着会变的内容** ——
-        ``battle_hp_bar`` 模板上是 ``12705/12705`` 的血量数字，``battle_avatar_axis``
-        是具体角色的圆形头像。换队伍 / 换敌人就可能只剩一票（< ``BATTLE_ANCHOR_VOTES``
-        = 2）⇒ 整场战斗认不出 ⇒ 主循环一个动作都不发 ⇒ 磨到 180 秒绝对超时。
-        要验证它们到底靠不靠得住，只能拿**不同血量、不同队伍**的真实战斗帧来比。
-        """
+        """留存每场第一张确认的战斗画面，供复核共享判据。"""
         if self._battle_sampled:
             return
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1075,8 +1056,6 @@ class MoonlightStateMachine:
             and self._locate(screen, "story_continue") is None
         )
         if in_battle:
-            # 每场战斗存一张真机帧：战斗锚点里有两枚含「会变的内容」，需要新样本
-            # 才能判断它们还靠不靠得住（见 ``_snapshot_battle``）。
             self._snapshot_battle(screen)
             auto_state = {
                 BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,

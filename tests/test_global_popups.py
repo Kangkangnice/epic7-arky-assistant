@@ -240,27 +240,43 @@ def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
     assert find_relationship_unlock_ok(without_ok, templates) is None
 
 
-def test_intimacy_level_up_requires_title_and_dismiss_anchors():
+def test_intimacy_level_up_clicks_body_relative_to_title():
     screen = load_screen("intimacy_level_up_live_20260815.png")
     templates = load_intimacy_level_up_templates(TEMPLATES)
 
     match = find_intimacy_level_up_dismiss(screen, templates)
 
     assert match is not None
-    assert 1040 <= match.center[0] <= 1240
-    assert 850 <= match.center[1] <= 970
+    assert match.center == (1135, 475)
 
 
-def test_intimacy_level_up_rejects_missing_title():
-    screen = load_screen("intimacy_level_up_live_20260815.png")
+def test_intimacy_level_up_compact_layout_clicks_body_relative_to_title():
+    screen = load_screen("intimacy_level_up_short_live_20261216.png")
+    templates = load_intimacy_level_up_templates(TEMPLATES)
+
+    match = find_intimacy_level_up_dismiss(screen, templates)
+
+    assert match is not None
+    assert match.center == (1135, 552)
+
+
+@pytest.mark.parametrize(
+    "fixture_name",
+    [
+        "intimacy_level_up_live_20260815.png",
+        "intimacy_level_up_short_live_20261216.png",
+    ],
+)
+def test_intimacy_level_up_rejects_missing_title(fixture_name):
+    screen = load_screen(fixture_name)
     templates = load_intimacy_level_up_templates(TEMPLATES)
     without_title = screen.copy()
-    without_title[230:370, 800:1450] = 0
+    without_title[150:460, 750:1550] = 0
 
     assert find_intimacy_level_up_dismiss(without_title, templates) is None
 
 
-def test_intimacy_level_up_uses_safe_center_when_dismiss_prompt_is_animating():
+def test_intimacy_level_up_click_does_not_depend_on_dismiss_prompt():
     screen = load_screen("intimacy_level_up_live_20260815.png")
     templates = load_intimacy_level_up_templates(TEMPLATES)
     without_dismiss = screen.copy()
@@ -269,7 +285,7 @@ def test_intimacy_level_up_uses_safe_center_when_dismiss_prompt_is_animating():
     match = find_intimacy_level_up_dismiss(without_dismiss, templates)
 
     assert match is not None
-    assert match.center == (screen.shape[1] // 2, screen.shape[0] // 2)
+    assert match.center == (1135, 475)
 
 
 def test_intimacy_level_up_rejects_normal_result_pages():
@@ -1078,8 +1094,19 @@ def test_global_guard_dismisses_pet_gift_badge():
     assert any("动作=claim-pet-gift" in line for line in logs)
 
 
-def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame():
-    popup = load_screen("intimacy_level_up_live_20260815.png")
+@pytest.mark.parametrize(
+    ("fixture_name", "legacy_point", "game_point"),
+    [
+        ("intimacy_level_up_live_20260815.png", (1135, 475), (1135, 423)),
+        ("intimacy_level_up_short_live_20261216.png", (1135, 552), (1135, 500)),
+    ],
+)
+def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame(
+    fixture_name, legacy_point, game_point,
+):
+    from auto_game_unified.core.frame_geometry import to_render_point
+
+    popup = load_screen(fixture_name)
     normal = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png").convert("RGB")
     )[:1132, :1982]
@@ -1106,8 +1133,8 @@ def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame():
 
     assert np.array_equal(received, normal)
     assert len(clicks) == 1
-    assert 1040 <= clicks[0][0] <= 1240
-    assert 850 <= clicks[0][1] <= 970
+    assert clicks == [legacy_point]
+    assert to_render_point(clicks[0]) == game_point
     assert any("动作=dismiss-intimacy-level-up" in line for line in logs)
 
 

@@ -102,3 +102,30 @@ def test_cli_reads_battle_menu_anchors_without_full_padding(
     assert report.get("observed_pages") == pages
     if pages is None:
         assert report["status"] == "foreground_blocks_comparison"
+
+
+def test_pc_lobby_pair_rejects_archived_tutorial_overlay_with_visible_lobby(monkeypatch, capsys):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    sources = (
+        ("epic7_navigation", "lobby_bright_illustration_live_20261215.png"),
+        ("epic7_global", "tutorial_skip_pc_live_20261106.png"),
+    )
+    frames = iter([
+        frame_geometry.render_view(read_rgb_fixture(FIXTURES / group / name, crop_to_reference=False))
+        for group, name in sources
+    ])
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline PC", perf_counter()),
+    ))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("known foreground must block before comparing the underlying lobby")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    assert main(["--backend", "pc"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "foreground_blocks_comparison"
+    assert report["foreground"][1]["name"] == "tutorial_skip"
+    assert report["dispatch"] == "forbidden"
+    assert "comparison_point" not in report

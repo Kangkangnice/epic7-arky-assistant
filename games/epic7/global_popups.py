@@ -661,6 +661,8 @@ def load_web_network_error_templates(
 def find_intimacy_level_up_dismiss(
     screen: np.ndarray,
     templates: IntimacyLevelUpTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """按标题文本找锚点，返回标题下方正文区的相对点击点。
 
@@ -671,18 +673,23 @@ def find_intimacy_level_up_dismiss(
     lower = np.array([0, 0, 100])
     upper = np.array([179, 100, 255])
     ref_x, ref_y, ref_width, ref_height = _INTIMACY_TITLE_REGION
-    scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
-    x, y, width, height = (
-        round(ref_x * scale_x),
-        round(ref_y * scale_y),
-        round(ref_width * scale_x),
-        round(ref_height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        frame_geometry.crop_at_legacy_region(screen, (x, y, width, height)),
-        cv2.COLOR_RGB2HSV,
-    )
+    if content_render is None:
+        scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
+        x, y, width, height = (
+            round(ref_x * scale_x),
+            round(ref_y * scale_y),
+            round(ref_width * scale_x),
+            round(ref_height * scale_y),
+        )
+        search = frame_geometry.crop_at_legacy_region(screen, (x, y, width, height))
+    else:
+        region = frame_geometry.ContentSearchRegion.from_legacy(_INTIMACY_TITLE_REGION)
+        frame_geometry.require_content_search(content_render, region)
+        left, top, width, height = region.rect
+        search = content_render[top:top + height, left:left + width]
+        x, y, scale_y = ref_x, ref_y, 1.0
+    search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(templates.title, cv2.COLOR_RGB2HSV)
     match = find_template(
         cv2.inRange(search_hsv, lower, upper),
@@ -1814,6 +1821,15 @@ class Epic7GlobalPopupGuard:
         self.retry_interval_seconds = retry_interval_seconds
         self.failure_seconds = failure_seconds
 
+    def _inspect_original_tutorial_skip(self, render: np.ndarray) -> bool:
+        templates = self.tutorial_skip_templates
+        if templates is None:
+            return False
+        title, close = _read_tutorial_skip_controls(render, templates, content_render=render)
+        if title is not None and close is None:
+            raise SharedNoticeCloseUnconfirmed("「跳过教学」的关闭标签无法确认")
+        return title is not None
+
     def inspect_original(self, render: np.ndarray) -> OriginalPopupEvidence:
         """Read covered foreground guards without authorizing or attempting input.
 
@@ -1843,10 +1859,13 @@ class Epic7GlobalPopupGuard:
              and find_equipment_bag_full_close(render, self.equipment_bag_full_templates, **kwargs)),
             ("web_network_error", lambda: self.web_network_error_templates is not None
              and find_web_network_error_close(render, self.web_network_error_templates, **kwargs)),
+            ("tutorial_skip", lambda: self._inspect_original_tutorial_skip(render)),
             ("date_change", lambda: self.date_change_templates is not None
              and find_date_change_close(render, self.date_change_templates, **kwargs)),
             ("login_reward", lambda: self.login_reward_templates is not None
              and find_login_reward_close(render, self.login_reward_templates, **kwargs)),
+            ("intimacy", lambda: self.intimacy_templates is not None
+             and find_intimacy_level_up_dismiss(render, self.intimacy_templates, **kwargs)),
         )
         for name, read in options:
             try:
@@ -2525,7 +2544,7 @@ def load_tutorial_unlock_templates(template_dir: Path) -> TutorialUnlockTemplate
 
 
 def load_tutorial_skip_templates(template_dir: Path) -> TutorialSkipTemplates:
-    """大厅右上角「跳过教学 ✕」。两张图都在 ``global/pc/`` ⇒ 模拟器整段跳过。"""
+    """读取大厅右上角「跳过教学 ✕」使用的两个共享模板。"""
     button = template_dir / "tutorial_skip_button.png"
     confirm = template_dir / "tutorial_skip_confirm.png"
     if not button.exists() or not confirm.exists():
@@ -2536,40 +2555,34 @@ def load_tutorial_skip_templates(template_dir: Path) -> TutorialSkipTemplates:
     )
 
 
+def _read_tutorial_skip_controls(
+    screen: np.ndarray,
+    templates: TutorialSkipTemplates,
+    *,
+    content_render: np.ndarray | None = None,
+) -> tuple[Match | None, Match | None]:
+    if templates.button is None or templates.confirm is None:
+        return None, None
+    reader = _PopupRegionReader(screen, content_render)
+    button = reader.template(templates.button, _GAME_NOTICE_CLOSE_THRESHOLD, _TUTORIAL_SKIP_REGION)
+    if button is None:
+        button = reader.confirm(
+            templates.button, _TUTORIAL_SKIP_REGION, "跳过教学",
+            threshold=_GAME_NOTICE_CLOSE_THRESHOLD, white_text=True,
+        )
+    if button is None:
+        return None, None
+    confirm = reader.template(templates.confirm, _GAME_NOTICE_CLOSE_THRESHOLD, _TUTORIAL_SKIP_REGION)
+    return button, confirm
+
+
 def find_tutorial_skip_point(
     screen: np.ndarray,
     templates: TutorialSkipTemplates,
 ) -> Match | None:
-    """认「跳过教学」按钮 ⇒ 返回**那个 ✕** 的点击点；认不出 / 找不到 ✕ ⇒ None。
-
-    判据是 ``button``（整块「跳过教学 ✕」，标定 0.9861 / 阈 0.85），
-    ``confirm`` 只负责「点哪儿」—— 用户明确要求点 ✕、不能点文字。
-    **找不到 ✕ 就一个动作都不发**：宁可留证停住，也不点一个可能只是收起说明的位置。
-    """
-    if templates.button is None or templates.confirm is None:
-        return None
-    button = find_template(
-        screen,
-        templates.button,
-        _GAME_NOTICE_CLOSE_THRESHOLD,
-        region=_TUTORIAL_SKIP_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if button is None:
-        button = confirm_text_template(
-            screen, templates.button, _TUTORIAL_SKIP_REGION, "跳过教学",
-            _REFERENCE_SIZE, threshold=_GAME_NOTICE_CLOSE_THRESHOLD, white_text=True,
-        )
-    if button is None:
-        return None
-    confirm = find_template(
-        screen,
-        templates.confirm,
-        _GAME_NOTICE_CLOSE_THRESHOLD,
-        region=_TUTORIAL_SKIP_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if confirm is None:
+    """认「跳过教学」按钮 ⇒ 返回那个 ✕，仅标题存在不允许点击。"""
+    button, confirm = _read_tutorial_skip_controls(screen, templates)
+    if button is None or confirm is None:
         return None
     return Match(confirm.center, min(button.score, confirm.score))
 

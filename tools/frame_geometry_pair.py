@@ -38,6 +38,8 @@ def _foreground_reader(backend: str) -> popups.Epic7GlobalPopupGuard:
         web_network_error_templates=popups.load_web_network_error_templates(navigation),
         date_change_templates=popups.load_date_change_templates(shared),
         login_reward_templates=popups.load_login_reward_templates(shared),
+        intimacy_templates=popups.load_intimacy_level_up_templates(shared),
+        tutorial_skip_templates=popups.load_tutorial_skip_templates(shared),
         friendship_templates=popups.load_friendship_points_templates(shared),
         knights_signin_templates=popups.load_knights_signin_templates(navigation),
         gift_support_templates=popups.load_gift_support_templates(navigation),

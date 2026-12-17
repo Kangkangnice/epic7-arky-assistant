@@ -48,20 +48,25 @@ def test_expedition_home_strict_original_archive(navigator, name, label, monkeyp
     monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
     before = n.observe(legacy)
     after = n._observe_page(legacy, content_render=raw)
-    assert before == after
+    assert after.name == before.name
+    # The narrower search ROI may change the last bits of OpenCV normalization.
+    assert after.confidence == pytest.approx(before.confidence, rel=0, abs=1e-6)
     pc_capture = name.endswith("home_pc_live_20261204.png")
     if profile == "emulator" and pc_capture:
         label = "unknown"
     assert after.name == label
     reference = n._locate(legacy, "expedition_home")
     candidate = n._locate(raw, "expedition_home", content_render=raw)
-    assert candidate == reference
     if label == "expedition_home":
-        assert candidate is not None and frame_geometry.to_render_point(candidate.center) is not None
+        assert candidate is not None and reference is not None
+        assert candidate.center == reference.center
+        assert candidate.scale == reference.scale
+        assert candidate.score == pytest.approx(reference.score, rel=0, abs=1e-6)
+        assert frame_geometry.to_render_point(candidate.center) is not None
         if pc_capture:
             assert candidate.scale == 1.01
     else:
-        assert candidate is None
+        assert candidate is reference is None
 
 
 def test_expedition_home_never_reads_legacy_or_reconstructs_padding(navigator, monkeypatch):

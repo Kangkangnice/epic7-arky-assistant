@@ -101,7 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(json.dumps({**report, "backend": args.backend, "capture_pair": "same_target"}, indent=2))
     return 0 if report["status"] in {
-        "same_lobby_point_for_comparison", "same_battle_menu_anchors_for_comparison",
+        "same_lobby_point_for_comparison", "same_standard_lobby_point_for_comparison",
+        "same_battle_menu_anchors_for_comparison",
     } else 2
 
 

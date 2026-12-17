@@ -129,3 +129,58 @@ def test_pc_lobby_pair_rejects_archived_tutorial_overlay_with_visible_lobby(monk
     assert report["foreground"][1]["name"] == "tutorial_skip"
     assert report["dispatch"] == "forbidden"
     assert "comparison_point" not in report
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("mixed_evidence", [False, True])
+def test_cli_distinguishes_standard_lobby_anchors_from_text_fallback(
+    backend, mixed_evidence, monkeypatch, capsys,
+):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    names = (
+        "lobby_battle_event_badge_pc_live_20261203.png",
+        "lobby_bright_illustration_live_20261215.png" if mixed_evidence else "lobby_animated_updated.png",
+    )
+    frames = iter([
+        frame_geometry.render_view(read_rgb_fixture(
+            FIXTURES / "epic7_navigation" / name, crop_to_reference=False,
+        ))
+        for name in names
+    ])
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline same target", perf_counter()),
+    ))
+    assert main(["--backend", backend]) == (2 if mixed_evidence else 0)
+    report = json.loads(capsys.readouterr().out)
+    assert report["dispatch"] == "forbidden" and not report["retirement_ready"]
+    if mixed_evidence:
+        assert report["status"] == "same_lobby_anchor_not_confirmed_on_both"
+        assert "comparison_point" not in report
+    else:
+        assert report["status"] == "same_standard_lobby_point_for_comparison"
+        assert frame_geometry.is_content_point(tuple(report["comparison_point"]))
+        assert not report["foreground_fully_verified"]
+
+
+def test_standard_lobby_pair_refuses_point_motion_even_when_both_pages_match(monkeypatch, capsys):
+    import numpy as np
+
+    from auto_game_unified.tools import frame_geometry_pair
+
+    legacy = read_rgb_fixture(
+        FIXTURES / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png",
+        crop_to_reference=False,
+    )
+    original = frame_geometry.render_view(legacy)
+    shifted = np.zeros_like(original)
+    shifted[:, 7:] = original[:, :-7]  # Constructed displacement, not a second live capture.
+    frames = iter((original, shifted))
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline same target", perf_counter()),
+    ))
+    assert main(["--backend", "pc"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["observed_pages"] == ["lobby", "lobby"]
+    assert report["status"] == "point_changed_between_captures"
+    assert "comparison_point" not in report

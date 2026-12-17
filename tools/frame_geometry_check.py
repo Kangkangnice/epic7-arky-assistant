@@ -360,7 +360,16 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
 
     old = summarize(reference, is_legacy=True)
     trial = summarize(native, is_legacy=False)
-    verified = None
+    verified = standard_point = None
+
+    def comparison_point(evidence):
+        if evidence is None or evidence["point_in_content"] is None:
+            return None
+        x, y = evidence["point_in_content"]
+        dx, dy = navigator._click_offset("lobby_battle")
+        point = (x + dx, y + dy)
+        return list(point) if geometry.is_content_point(point) else None
+
     if normal_page != shadow_page:
         status = "native_page_disagrees"
     elif page != "lobby":
@@ -370,16 +379,12 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     elif standard != native_standard:
         status = "native_standard_disagrees"
     elif standard is not None:
-        status = "same_standard_anchor"
+        standard_point = comparison_point(old)
+        status = "same_standard_anchor" if standard_point is not None else "no_confirmed_target"
     elif old != trial:
         status = "native_disagrees"
-    elif old is None or old["point_in_content"] is None:
-        status = "no_confirmed_target"
     else:
-        offset = navigator._click_offset("lobby_battle")
-        x, y = old["point_in_content"]
-        point = (x + offset[0], y + offset[1])
-        verified = list(point) if geometry.to_legacy_point(point) is not None else None
+        verified = comparison_point(old)
         status = "same_fallback_and_point" if verified is not None else "no_confirmed_target"
     return {
         "mode": "read_only", "status": status, "input_domain": input_domain,
@@ -389,6 +394,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         "legacy_candidate": old, "native_evidence": trial,
         "native_standard_evidence": summarize(native_standard, is_legacy=True),
         "verified_point_in_content": verified,
+        "standard_comparison_point": standard_point,
     }
 
 
@@ -414,12 +420,19 @@ def inspect_native_lobby_pair(
 
     readings = [inspect_native_lobby_battle(frame, backend=backend) for frame in frames]
     report["observed_pages"] = [item.get("shadow_page") for item in readings]
-    if any(item["status"] != "same_fallback_and_point" for item in readings):
-        return {**report, "status": "lobby_fallback_not_confirmed_on_both"}
-    if readings[0]["verified_point_in_content"] != readings[1]["verified_point_in_content"]:
+    statuses = [item["status"] for item in readings]
+    if statuses == ["same_standard_anchor"] * 2:
+        key, success = "standard_comparison_point", "same_standard_lobby_point_for_comparison"
+    elif statuses == ["same_fallback_and_point"] * 2:
+        key, success = "verified_point_in_content", "same_lobby_point_for_comparison"
+    else:
+        return {**report, "status": "same_lobby_anchor_not_confirmed_on_both"}
+    first, second = (item[key] for item in readings)
+    if first is None or second is None:
+        return {**report, "status": "same_lobby_anchor_not_confirmed_on_both"}
+    if first != second:
         return {**report, "status": "point_changed_between_captures"}
-    return {**report, "status": "same_lobby_point_for_comparison",
-            "comparison_point": readings[1]["verified_point_in_content"],
+    return {**report, "status": success, "comparison_point": second,
             "foreground_fully_verified": False}
 
 

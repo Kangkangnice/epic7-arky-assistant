@@ -1228,6 +1228,7 @@ class Epic7Navigator:
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
             shared_only=self.templates.shared_only,
+            **popup_frame,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
@@ -1238,6 +1239,7 @@ class Epic7Navigator:
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
             shared_only=self.templates.shared_only,
+            **popup_frame,
         )
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
@@ -1258,6 +1260,7 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip_confirm,
             self._story_thresholds["skip_confirm"],
+            **popup_frame,
         )
         if story_skip_confirm is not None:
             return PageObservation("story_skip_confirm", story_skip_confirm.score)
@@ -1265,6 +1268,7 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip,
             self._story_thresholds["skip"],
+            **popup_frame,
         )
         if story_skip is not None:
             return PageObservation("story_playing", story_skip.score)

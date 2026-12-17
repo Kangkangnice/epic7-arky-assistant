@@ -786,6 +786,13 @@ class _PopupRegionReader:
             view, template, threshold, region=box, reference_size=size,
         ))
 
+    def template(
+        self, template: np.ndarray, threshold: float, region: tuple[int, int, int, int],
+    ) -> Match | None:
+        return self._window(region, lambda view, box, size: find_template(
+            view, template, threshold, region=box, reference_size=size,
+        ))
+
     def confirm(
         self, template: np.ndarray, region: tuple[int, int, int, int], literal: str,
     ) -> Match | None:
@@ -1377,6 +1384,7 @@ def find_arena_rank_reward_close(
     close_template: np.ndarray,
     *,
     shared_only: bool = False,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「竞技场段位升级奖励」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1387,37 +1395,19 @@ def find_arena_rank_reward_close(
     而「点击关闭」这四个字是游戏里通用的一条灰字 —— 全库实测最像的到 **0.9852**
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
+    reader = _PopupRegionReader(screen, content_render)
     if shared_only:
-        title = confirm_text_template(
-            screen, title_template, _ARENA_RANK_REWARD_TITLE_REGION,
-            "升级奖励", _REFERENCE_SIZE,
-        )
+        title = reader.confirm(title_template, _ARENA_RANK_REWARD_TITLE_REGION, "升级奖励")
         if title is None:
             return None
-        close = confirm_text_template(
-            screen, close_template, _ARENA_RANK_REWARD_CLOSE_REGION,
-            "点击关闭", _REFERENCE_SIZE,
-        )
+        close = reader.confirm(close_template, _ARENA_RANK_REWARD_CLOSE_REGION, "点击关闭")
         if close is None:
             raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
         return Match(close.center, min(title.score, close.score))
-    # 非 shared 分支保持原样口径；PC 通过 shared_only 与精确文字佐证。
-    title = find_template(
-        screen,
-        title_template,
-        _ARENA_RANK_REWARD_THRESHOLD,
-        region=_ARENA_RANK_REWARD_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    title = reader.template(title_template, _ARENA_RANK_REWARD_THRESHOLD, _ARENA_RANK_REWARD_TITLE_REGION)
     if title is None:
         return None
-    close = find_template(
-        screen,
-        close_template,
-        _ARENA_RANK_REWARD_THRESHOLD,
-        region=_ARENA_RANK_REWARD_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.template(close_template, _ARENA_RANK_REWARD_THRESHOLD, _ARENA_RANK_REWARD_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))

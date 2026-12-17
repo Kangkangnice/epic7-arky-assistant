@@ -822,3 +822,21 @@ def test_raw_battle_probe_reports_exact_state_and_never_confers_input(group, nam
     assert report["native_controls"] == raw
     assert report["mode"] == "read_only"
     assert "verified_point_in_content" not in report
+
+
+@pytest.mark.parametrize(("backend", "group", "fixture", "page"), [
+    ("emulator", "epic7_arena", "rank_promotion_master", "arena_rank_promotion"),
+    ("pc", "epic7_arena", "rank_promotion_pc_live_20261103", "arena_rank_promotion"),
+    ("emulator", "epic7_global", "arena_rank_reward_live_20261020", "arena_rank_reward_popup"),
+    ("pc", "epic7_global", "arena_rank_reward_pc_live_20261106", "arena_rank_reward_popup"),
+    ("emulator", "epic7_navigation", "story_playing_live_20260813", "story_playing"),
+    ("pc", "epic7_story", "skip_confirm_persisted_live_20260813", "story_skip_confirm"),
+])
+def test_raw_rank_and_story_modals_keep_precedence_in_full_observer(backend, group, fixture, page):
+    from auto_game_unified.core.frame_geometry import render_view
+
+    report = check.inspect_native_lobby_battle(render_view(_list_frame(group, fixture)), backend=backend)
+    assert report["legacy_page"] == report["shadow_page"] == page
+    assert report["page_matches_reference"]
+    assert report["status"] == "not_on_lobby"
+    assert report["verified_point_in_content"] is None

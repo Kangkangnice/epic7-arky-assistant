@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional, Sequence
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -111,15 +112,26 @@ _FREE_REFRESH_OFFER_REGION = FREE_REFRESH_OFFER_REGION
 _FREE_REFRESH_CONFIRM_REGION = FREE_REFRESH_CONFIRM_REGION
 
 
-def _enabled_green_confirm(screen: np.ndarray, point: tuple[int, int]) -> bool:
+def _enabled_green_confirm(
+    screen: np.ndarray, point: tuple[int, int], *, content_render: np.ndarray | None = None,
+) -> bool:
     """Check the bright green strip just below the matched confirmation text."""
-    sx = screen.shape[1] / ARENA_REFERENCE_SIZE[0]
-    sy = screen.shape[0] / ARENA_REFERENCE_SIZE[1]
     x, y = point
-    strip = screen[
-        y + round(17 * sy) : y + round(41 * sy),
-        max(0, x - round(45 * sx)) : x + round(45 * sx),
-    ]
+    if content_render is None:
+        sx = screen.shape[1] / ARENA_REFERENCE_SIZE[0]
+        sy = screen.shape[0] / ARENA_REFERENCE_SIZE[1]
+        strip = screen[
+            y + round(17 * sy) : y + round(41 * sy),
+            max(0, x - round(45 * sx)) : x + round(45 * sx),
+        ]
+    else:
+        left = max(0, x - 45)
+        roi = frame_geometry.render_roi_for_legacy_region(
+            content_render, (left, y + 17, x + 45 - left, 24), clip_reference=True,
+        )
+        if roi is None:
+            return False
+        strip = roi.pixels
     if not strip.size:
         return False
     green = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (35, 70, 100), (100, 255, 255))
@@ -166,6 +178,7 @@ def find_rank_promotion_confirm(
     close_hint: "np.ndarray | None" = None,
     *,
     shared_only: bool = False,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Locate promotion confirmation using the arrow and confirmation evidence.
     If supplied and matched, close_hint locates the overlay close control rather than
@@ -179,18 +192,24 @@ def find_rank_promotion_confirm(
         upper: np.ndarray,
         mode: str = MATCH_MODE_RAW,
     ) -> Optional[Match]:
-        scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _RANK_PROMOTION_REFERENCE_SIZE[1]
         ref_x, ref_y, ref_width, ref_height = region
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-        )
+        if content_render is None:
+            scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
+            scale_y = screen.shape[0] / _RANK_PROMOTION_REFERENCE_SIZE[1]
+            x, y, width, height = (
+                round(ref_x * scale_x),
+                round(ref_y * scale_y),
+                round(ref_width * scale_x),
+                round(ref_height * scale_y),
+            )
+            search = screen[y : y + height, x : x + width]
+        else:
+            x, y = ref_x, ref_y
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
+            if roi is None:
+                return None
+            search = roi.pixels
+        search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
         template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
         match = find_template(
             cv2.inRange(search_hsv, lower, upper),
@@ -235,7 +254,7 @@ def find_rank_promotion_confirm(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
         )
-    if confirm is None or (shared_only and not _enabled_green_confirm(screen, confirm.center)):
+    if confirm is None or (shared_only and not _enabled_green_confirm(screen, confirm.center, content_render=content_render)):
         return None
     return Match(confirm.center, min(arrow.score, confirm.score))
 

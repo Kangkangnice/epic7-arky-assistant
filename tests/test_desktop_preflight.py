@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
@@ -119,6 +120,7 @@ def test_pc_preflight_blocks_when_game_runs_elevated_but_assistant_does_not():
     assert "管理员" in report.message
 
 
+@pytest.mark.parametrize("content_capture", [False, True])
 @pytest.mark.parametrize(("client_elevated", "assistant_elevated", "allowed"), [
     (False, False, True),
     (False, True, True),
@@ -126,7 +128,7 @@ def test_pc_preflight_blocks_when_game_runs_elevated_but_assistant_does_not():
     (True, True, True),
 ])
 def test_pc_preflight_uses_the_real_permission_gate(
-    monkeypatch, client_elevated, assistant_elevated, allowed,
+    monkeypatch, client_elevated, assistant_elevated, allowed, content_capture,
 ):
     from auto_game_unified.core import pc_window
 
@@ -146,12 +148,16 @@ def test_pc_preflight_uses_the_real_permission_gate(
     monkeypatch.setattr(window, "_find_window", lambda: 1)
     monkeypatch.setattr(window, "_rect", lambda _hwnd: WindowRect(0, 0, 1920, 1080))
     monkeypatch.setattr(window, "capture", FakePcWindow().capture)
+    monkeypatch.setattr(window, "capture_content", lambda: frame_geometry.render_view(FakePcWindow().capture()))
     monkeypatch.setattr(
         pc_window, "_is_process_elevated",
         lambda pid: client_elevated if pid == target_pid else assistant_elevated,
     )
 
-    report = run_preflight(window_backend="pc", pc_window_factory=lambda: window, platform_name="Windows")
+    report = run_preflight(
+        window_backend="pc", pc_window_factory=lambda: window, platform_name="Windows",
+        content_capture=content_capture,
+    )
     assert report.can_start is allowed
     if not allowed:
         assert "客户端以管理员权限运行" in report.message
@@ -200,6 +206,98 @@ def test_pc_preflight_blocks_when_game_window_is_missing():
     assert report.status is PreflightStatus.BLOCK
     assert report.can_start is False
     assert "0 个" in report.message
+
+
+def _native_screen():
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    screen[100:300, 200:500] = [255, 100, 37]
+    return screen
+
+
+class CaptureProbe(FakePcWindow):
+    def __init__(self, screen, *, capture_error=None):
+        super().__init__(screen=frame_geometry.embed_render_frame(_native_screen()))
+        self.raw = screen
+        self.capture_error = capture_error
+        self.calls = []
+
+    def capture(self):
+        self.calls.append("legacy")
+        return super().capture()
+
+    def capture_content(self):
+        self.calls.append("content")
+        if self.capture_error is not None:
+            raise self.capture_error
+        return self.raw
+
+
+def _run_capture_probe(window, backend, **options):
+    return run_preflight(
+        window_backend=backend, platform_name="Windows",
+        window_factory=lambda: window, pc_window_factory=lambda: window, **options,
+    )
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("content_capture", [False, True])
+def test_preflight_requests_only_the_selected_frame_format(backend, content_capture):
+    window = CaptureProbe(_native_screen())
+    report = _run_capture_probe(window, backend, content_capture=content_capture)
+    assert report.can_start
+    assert report.screen_size == ((1920, 1080) if content_capture else (1982, 1132))
+    assert window.calls == (["content"] if content_capture else ["legacy"])
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("shape", "dtype"), [
+    ((1132, 1982, 3), np.uint8),  # No fallback to the legacy padded frame.
+    ((1080, 1920), np.uint8),
+    ((1080, 1920, 4), np.uint8),
+    ((1080, 1920, 3), np.float32),
+])
+def test_content_preflight_rejects_non_native_rgb(backend, shape, dtype):
+    window = CaptureProbe(np.zeros(shape, dtype=dtype))
+    report = _run_capture_probe(window, backend, content_capture=True)
+    assert not report.can_start
+    assert report.error_code == "ENV-CAP-003"
+    assert window.calls == ["content"]
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("rgb", [(0, 0, 0), (180, 180, 180), (240, 80, 10)])
+def test_content_preflight_requires_spatial_detail(backend, rgb):
+    content = np.empty((1080, 1920, 3), dtype=np.uint8)
+    content[:] = rgb
+    window = CaptureProbe(content)
+    window._screen = frame_geometry.embed_render_frame(content)
+    native = _run_capture_probe(window, backend, content_capture=True)
+    legacy = _run_capture_probe(window, backend)
+    assert not native.can_start
+    assert native.error_code == "ENV-CAP-002"
+    assert legacy.can_start is bool(any(rgb))  # The black border keeps old behavior.
+    assert window.calls == ["content", "legacy"]
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_content_capture_failure_never_retries_with_legacy(backend):
+    window = CaptureProbe(None, capture_error=PermissionError("截图访问被拒绝"))
+    report = _run_capture_probe(window, backend, content_capture=True)
+    assert report.error_code == "ENV-CAP-001"
+    assert "截图访问被拒绝" in report.message
+    assert window.calls == ["content"]
+
+
+def test_content_preflight_rejects_unrecognized_backend_before_capture():
+    def unexpected_factory():
+        pytest.fail("未知设备不能调用任何后端")
+
+    report = run_preflight(
+        window_backend="unknown", window_factory=unexpected_factory,
+        pc_window_factory=unexpected_factory, platform_name="Windows", content_capture=True,
+    )
+    assert not report.can_start
+    assert report.error_code == "ENV-CAP-004"
 
 
 def test_route_template_validation_uses_selected_mode(tmp_path):

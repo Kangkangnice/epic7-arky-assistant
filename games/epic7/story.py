@@ -8,6 +8,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -302,20 +303,30 @@ def find_story_skip_button(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.65,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the bright skip glyph without depending on story artwork."""
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
     ref_x, ref_y, ref_width, ref_height = _STORY_SKIP_REGION
-    x, y, width, height = (
-        round(ref_x * scale_x),
-        round(ref_y * scale_y),
-        round(ref_width * scale_x),
-        round(ref_height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    if content_render is None:
+        scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
+        x, y, width, height = (
+            round(ref_x * scale_x),
+            round(ref_y * scale_y),
+            round(ref_width * scale_x),
+            round(ref_height * scale_y),
+        )
+        search = screen[y : y + height, x : x + width]
+    else:
+        x, y = ref_x, ref_y
+        roi = frame_geometry.render_roi_for_legacy_region(
+            content_render, _STORY_SKIP_REGION, clip_reference=True,
+        )
+        if roi is None:
+            return None
+        search = roi.pixels
+    search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 120])
     upper = np.array([179, 70, 255])
@@ -334,20 +345,44 @@ def find_story_skip_confirm(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.80,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the explicit story-skip confirmation button."""
+    button_frame = screen
+    button_region = _STORY_SKIP_CONFIRM_REGION
+    button_reference = _WATCH_STORY_REFERENCE_SIZE
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, button_region)
+        if roi is None:
+            return None
+        button_frame = roi.pixels
+        button_reference = (button_frame.shape[1], button_frame.shape[0])
+        button_region = (0, 0, *button_reference)
     button = find_template(
-        screen,
+        button_frame,
         template,
         threshold,
-        region=_STORY_SKIP_CONFIRM_REGION,
-        reference_size=_WATCH_STORY_REFERENCE_SIZE,
+        region=button_region,
+        reference_size=button_reference,
     )
     if button is None:
         return None
     # The same blue button is also used for paid shop refresh confirmations.
+    prompt_frame = screen
+    prompt_region = _STORY_SKIP_PROMPT_REGION
+    prompt_reference = _WATCH_STORY_REFERENCE_SIZE
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, prompt_region)
+        if roi is None:
+            return None
+        prompt_frame = roi.pixels
+        prompt_reference = (prompt_frame.shape[1], prompt_frame.shape[0])
+        prompt_region = (0, 0, *prompt_reference)
+        x, y = _STORY_SKIP_CONFIRM_REGION[:2]
+        button = Match((x + button.center[0], y + button.center[1]), button.score, button.scale)
     if any(
-        find_exact_text(screen, _STORY_SKIP_PROMPT_REGION, prompt, _WATCH_STORY_REFERENCE_SIZE)
+        find_exact_text(prompt_frame, prompt_region, prompt, prompt_reference)
         for prompt in ("确定要跳过故事吗？", "确定要跳过故事吗?")
     ):
         return button

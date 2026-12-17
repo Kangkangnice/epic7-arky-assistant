@@ -6,6 +6,8 @@ import pytest
 
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.image_io import imread
+from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import shared_text
 
 
@@ -61,3 +63,48 @@ def test_original_search_rejects_unlabelled_or_mismatched_coordinates_before_rea
     for rect in ((650, 51, 350, 170), (1900, 140, 30, 1)):
         with pytest.raises(ValueError):
             frame_geometry.ContentSearchRegion.from_legacy(rect)
+
+
+def test_native_diagnostic_uses_frame_actually_returned_after_recapture(monkeypatch):
+    region = frame_geometry.ContentSearchRegion((1890, 1050, 30, 30))
+    first = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    second = first.copy()
+    second[1052, 1892] = (255, 128, 64)
+    frames = iter((first, second))
+    runtime = Runtime(lambda: next(frames), lambda _: pytest.fail("read-only"))
+    runtime.set_capture_guard(lambda parent, frame: (parent.capture_unguarded(), False))
+
+    monkeypatch.setattr(shared_text, "_read_region", lambda data, shape: (
+        ("战斗", .99, (2.0, 2.0)),
+    ))
+    with recognition_scope():
+        returned = runtime.capture()
+        assert returned is second
+        assert shared_text.find_exact_content_text(returned.copy(), region, "战斗") is not None
+        assert recognition_snapshot() == []
+        hit = shared_text.find_exact_content_text(returned, region, "战斗")
+        assert hit is not None and hit.center == (1892, 1052)
+        [trace] = recognition_snapshot()
+        assert trace["coordinate_space"] == "game_content_px"
+        assert trace["frame"] == 2
+        assert trace["frame_size"] == (1920, 1080)
+        assert trace["region"] == region.rect
+        assert trace["center"] == hit.center
+
+
+def test_native_ocr_center_must_stay_inside_the_observed_region_after_rounding(monkeypatch):
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    region = frame_geometry.ContentSearchRegion((1890, 1050, 30, 30))
+    runtime = Runtime(lambda: raw, lambda _: pytest.fail("read-only"))
+    monkeypatch.setattr(shared_text, "_read_region", lambda data, shape: (
+        ("战斗", .99, (29.75, 2.0)),
+    ))
+    with recognition_scope():
+        frame = runtime.capture()
+        assert shared_text.find_exact_content_text(frame, region, "战斗") is None
+        [trace] = recognition_snapshot()
+        assert trace["frame"] == 1
+        assert trace["coordinate_space"] == "game_content_px"
+        assert trace["result"] == "not_accepted"
+        assert trace["center"] is None
+        assert trace["details"]["lines"][0]["center"] is None

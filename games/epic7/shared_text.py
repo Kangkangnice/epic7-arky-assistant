@@ -20,7 +20,9 @@ from auto_game_unified.core.matcher import (
 )
 
 
-from auto_game_unified.core.recognition_trace import recognition_active, record_observation
+from auto_game_unified.core.recognition_trace import (
+    CONTENT_PIXELS, frame_id, recognition_active, record_observation,
+)
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
@@ -63,6 +65,20 @@ def find_exact_text(
     trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """A unique literal in a reference ROI. The caller supplies page and action guards."""
+    return _find_literal(screen, region, expected, reference_size,
+                         white_text=white_text, trace_source=trace_source)
+
+
+def _find_literal(
+    screen: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    *,
+    white_text: bool,
+    trace_source: ExactTextTraceSource | None = None,
+    content_pixels: bool = False,
+) -> Match | None:
     if screen.ndim != 3 or screen.shape[2] != 3 or not screen.size or min(reference_size) <= 0:
         return None
     sx = screen.shape[1] / reference_size[0]
@@ -85,6 +101,14 @@ def find_exact_text(
     def trace_point(point: tuple[int, int]) -> tuple[int, int]:
         return point[0] + dx, point[1] + dy
 
+    def point_in_content_region(cx: float, cy: float) -> bool:
+        return 0 <= round(cx) < image.shape[1] and 0 <= round(cy) < image.shape[0]
+
+    def should_trace() -> bool:
+        return recognition_active() and (not content_pixels or frame_id(trace_frame) is not None)
+
+    trace_space = CONTENT_PIXELS if content_pixels else None
+
     def matches(lines, representation):
         hits = [
             Match((left + round(cx), top + round(cy)), score)
@@ -93,8 +117,9 @@ def find_exact_text(
             and math.isfinite(score) and score >= 0.62
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
+            and (not content_pixels or point_in_content_region(cx, cy))
         ]
-        if recognition_active():
+        if should_trace():
             cap = 32
             record_observation(
                 "literal_text", "ocr", "unique" if len(hits) == 1 else
@@ -102,6 +127,7 @@ def find_exact_text(
                 region=trace_region, threshold=0.62,
                 score=hits[0].score if len(hits) == 1 else None,
                 center=trace_point(hits[0].center) if len(hits) == 1 else None,
+                coordinate_space=trace_space,
                 details={
                     "expected": expected, "representation": representation,
                     "reference_size": trace_reference,
@@ -111,7 +137,8 @@ def find_exact_text(
                         {"text": text[:160], "text_truncated": len(text) > 160,
                          "confidence": float(score) if math.isfinite(score) else None,
                          "center": trace_point((left + round(cx), top + round(cy)))
-                         if math.isfinite(cx) and math.isfinite(cy) else None}
+                         if math.isfinite(cx) and math.isfinite(cy)
+                         and (not content_pixels or point_in_content_region(cx, cy)) else None}
                         for text, score, (cx, cy) in lines[:cap]
                     ],
                     "accepted_count": len(hits),
@@ -129,9 +156,10 @@ def find_exact_text(
             if not hits:
                 hits = matches(_read_region(image.tobytes(), image.shape, 0.85), "raw_0.85x")
     except Exception as error:  # noqa: BLE001 - no text evidence if OCR failed
-        record_observation("literal_text", "ocr", "unavailable", frame=trace_frame,
-                           region=trace_region, details={"expected": expected,
-                                                   "error_type": type(error).__name__})
+        if should_trace():
+            record_observation("literal_text", "ocr", "unavailable", frame=trace_frame,
+                               region=trace_region, coordinate_space=trace_space,
+                               details={"expected": expected, "error_type": type(error).__name__})
         return None
     return hits[0] if len(hits) == 1 else None
 
@@ -145,8 +173,8 @@ def find_exact_content_text(
 ) -> Match | None:
     """Read a literal from a canonical capture and return its content-pixel center."""
     frame_geometry.require_content_search(screen, region)
-    return find_exact_text(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
-                           white_text=white_text)
+    return _find_literal(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
+                         white_text=white_text, content_pixels=True)
 
 
 def find_foreground_white_text(

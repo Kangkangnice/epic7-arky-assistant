@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep as default_sleep
-from typing import Callable, TYPE_CHECKING
+from typing import Callable, Literal, TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -1719,6 +1719,15 @@ POPUP_KINDS: frozenset[str] = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class OriginalPopupEvidence:
+    """Read-only classification, deliberately without a click point or clear state."""
+
+    status: Literal["confirmed", "unsafe", "not_covered"]
+    name: str | None = None
+    reason: str | None = None
+
+
 class Epic7GlobalPopupGuard:
     """Consume known system popups before business state machines see them."""
 
@@ -1804,6 +1813,60 @@ class Epic7GlobalPopupGuard:
         self.poll_seconds = poll_seconds
         self.retry_interval_seconds = retry_interval_seconds
         self.failure_seconds = failure_seconds
+
+    def inspect_original(self, render: np.ndarray) -> OriginalPopupEvidence:
+        """Read covered foreground guards without authorizing or attempting input.
+
+        This is an observation candidate, not an equivalent to the full guard:
+        a miss cannot rule out remaining global or route-owned overlays.
+        """
+        try:
+            frame_geometry.require_render_frame(render)
+        except ValueError:
+            return OriginalPopupEvidence("not_covered", reason="invalid-original-frame")
+        if self.templates.retry_button is not None:
+            # Retain the original order and rules if a custom whole-frame
+            # retry template is configured; never skip that competing guard.
+            return OriginalPopupEvidence("not_covered", "network", "whole-frame-retry-template")
+
+        kwargs = {"content_render": render}
+        paired = (
+            ("friendship_points", find_friendship_points_popup_close, self.friendship_templates),
+            ("knights_signin", find_knights_signin_close, self.knights_signin_templates),
+            ("gift_support", find_gift_support_close, self.gift_support_templates),
+            ("knights_weekly_reward", find_knights_weekly_reward_close, self.knights_weekly_reward_templates),
+            ("worldboss_support_reward", find_worldboss_support_reward_close, self.worldboss_support_reward_templates),
+        )
+        options = (
+            ("network", lambda: find_network_retry(render, self.templates, **kwargs)),
+            ("equipment_bag_full", lambda: self.equipment_bag_full_templates is not None
+             and find_equipment_bag_full_close(render, self.equipment_bag_full_templates, **kwargs)),
+            ("web_network_error", lambda: self.web_network_error_templates is not None
+             and find_web_network_error_close(render, self.web_network_error_templates, **kwargs)),
+            ("date_change", lambda: self.date_change_templates is not None
+             and find_date_change_close(render, self.date_change_templates, **kwargs)),
+            ("login_reward", lambda: self.login_reward_templates is not None
+             and find_login_reward_close(render, self.login_reward_templates, **kwargs)),
+        )
+        for name, read in options:
+            try:
+                if read():
+                    return OriginalPopupEvidence("confirmed", name)
+            except SharedNoticeCloseUnconfirmed:
+                return OriginalPopupEvidence("unsafe", name, "close-not-confirmed")
+        for name, read, templates in paired:
+            if templates is not None and read(render, templates.title, templates.close, **kwargs):
+                return OriginalPopupEvidence("confirmed", name)
+        rank = self.arena_rank_reward_templates
+        if rank is not None:
+            try:
+                if find_arena_rank_reward_close(
+                    render, rank.title, rank.close, shared_only=rank.shared_only, **kwargs,
+                ):
+                    return OriginalPopupEvidence("confirmed", "arena_rank_reward")
+            except SharedNoticeCloseUnconfirmed:
+                return OriginalPopupEvidence("unsafe", "arena_rank_reward", "close-not-confirmed")
+        return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
     def _find_popup(
         self,

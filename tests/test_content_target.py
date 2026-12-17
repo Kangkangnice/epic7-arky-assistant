@@ -11,9 +11,10 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core import pc_window
-from auto_game_unified.core.content_target import BoundContentFrame
+from auto_game_unified.core import frame_geometry, pc_window
+from auto_game_unified.core.content_target import BoundContentFrame, observe_content_pair
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
+from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.pc_window import Epic7PcWindow, WindowRect
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
@@ -29,6 +30,7 @@ def adb():
     bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
     bgr[0, 0] = [3, 2, 1]
     _, png = cv2.imencode(".png", bgr)
+    state["png"] = png.tobytes()
 
     def runner(_adb, args):
         calls.append(args)
@@ -38,7 +40,11 @@ def adb():
         if args[2:] == ["shell", "cat", "/proc/sys/kernel/random/boot_id"]:
             return subprocess.CompletedProcess(args, 0, BOOT, b"")
         if args[2] == "exec-out":
-            return subprocess.CompletedProcess(args, 0, state["physical_id"] + b"\n" + png.tobytes(), b"")
+            response = state["physical_id"] + b"\n" + state["png"]
+            after_capture = state.get("after_capture")
+            if after_capture is not None:
+                after_capture()
+            return subprocess.CompletedProcess(args, 0, response, b"")
         if args[2] == "shell" and args[3].endswith("exec input touchscreen -d 0 tap 0 0"):
             return subprocess.CompletedProcess(args, state["dispatch_code"], b"", b"")
         pytest.fail(f"Unexpected ADB command: {args[:3]}")
@@ -258,3 +264,113 @@ def test_pc_window_recycled_after_down_does_not_send_up_to_new_owner(pc):
     assert [call.args[1] for call in game._user32.PostMessageW.call_args_list] == [
         pc_window._WM_MOUSEMOVE, pc_window._WM_LBUTTONDOWN,
     ]
+
+@pytest.fixture(scope="module")
+def actual_lobby_render():
+    path = Path(__file__).parent / "fixtures" / "epic7_navigation" / "lobby_bright_illustration_live_20261215.png"
+    bgr = imread(path)
+    assert bgr is not None
+    return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
+    backend, pc, adb, actual_lobby_render,
+):
+    from auto_game_unified.tools.frame_geometry_check import inspect_native_lobby_battle
+
+    if backend == "pc":
+        window, _, _ = pc
+        window._find_window.side_effect = [123, 123, 123]
+        window._capture_client_bitblt.return_value = actual_lobby_render
+    else:
+        window, calls, state = adb
+        _, png = cv2.imencode(".png", cv2.cvtColor(actual_lobby_render, cv2.COLOR_RGB2BGR))
+        state["png"] = png.tobytes()
+
+    previously_armed = window.capture_bound_content()
+    pair = window.capture_matching_content_pair()
+    assert pair.first is not pair.second
+    assert not pair.first.rgb.flags.writeable and not pair.second.rgb.flags.writeable
+    assert not np.shares_memory(pair.first.rgb, pair.second.rgb)
+
+    # Replay the actual archived image in two backend samples, not two live captures.
+    for frame in (pair.first, pair.second):
+        report = inspect_native_lobby_battle(frame.rgb, backend=backend)
+        assert report["status"] == "same_fallback_and_point"
+        assert report["verified_point_in_content"] == [1818, 486]
+
+    # Pair frames never arm a new click; the preexisting ticket is also invalid.
+    for frame in (previously_armed, pair.first, pair.second):
+        with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
+            window.click_bound_content(frame, (1818, 486))
+    if backend == "pc":
+        assert window._capture_client_bitblt.call_count == 3
+        window._user32.PostMessageW.assert_not_called()
+        window._user32.SetCursorPos.assert_not_called()
+    else:
+        assert sum(call[2:3] == ["exec-out"] for call in calls) == 3
+        assert not any("input touchscreen" in " ".join(call) for call in calls)
+
+
+def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):
+    window, state, _ = pc
+    window._find_window.side_effect = [123, 124]
+
+    def get_same_owner(_hwnd, pointer):
+        ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = state["pid"]
+        return 50
+
+    window._user32.GetWindowThreadProcessId.side_effect = get_same_owner
+    with pytest.raises(SceneEvidenceUnconfirmed, match="目标已变化"):
+        window.capture_matching_content_pair()
+    window._user32.PostMessageW.assert_not_called()
+    assert [call.args[0] for call in window._capture_client_bitblt.call_args_list] == [123, 124]
+
+
+@pytest.mark.parametrize(("changed", "value"), [("transport", 12), ("physical_id", b"999")])
+def test_adb_read_only_pair_refuses_transport_or_physical_display_change(adb, changed, value):
+    window, calls, state = adb
+    state["after_capture"] = lambda: state.__setitem__(changed, value)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="目标已变化"):
+        window.capture_matching_content_pair()
+    transport_ids = [call[1] for call in calls if call[2:3] == ["exec-out"]]
+    assert transport_ids == (["11", "12"] if changed == "transport" else ["11", "11"])
+    assert not any("input touchscreen" in " ".join(call) for call in calls)
+
+
+def test_pair_rejects_first_frame_expiring_while_second_is_still_fresh():
+    rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    frames = iter(((rgb, "same-target", 1.0), (rgb, "same-target", 4.0)))
+    # First capture is fresh when tested, then ages past 5 s during the second.
+    with (
+        patch("auto_game_unified.core.content_target.perf_counter", side_effect=[1.5, 6.1]),
+        pytest.raises(SceneEvidenceUnconfirmed, match="截图已过期"),
+    ):
+        observe_content_pair(lambda: next(frames))
+
+
+def test_pair_freezes_first_observation_before_reusing_capture_buffer():
+    shared = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    sequence = iter((1, 2))
+
+    def capture():
+        number = next(sequence)
+        shared[0, 0] = number
+        return shared, "same-target", float(number)
+
+    with patch("auto_game_unified.core.content_target.perf_counter", return_value=2.5):
+        pair = observe_content_pair(capture)
+    assert pair.first.rgb[0, 0].tolist() == [1, 1, 1]
+    assert pair.second.rgb[0, 0].tolist() == [2, 2, 2]
+
+
+def test_pair_refuses_duplicate_or_reversed_sample_timestamp():
+    rgb = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    for second in (1.0, 0.9):
+        captures = iter(((rgb, "same-target", 1.0), (rgb, "same-target", second)))
+        with (
+            patch("auto_game_unified.core.content_target.perf_counter", return_value=2.0),
+            pytest.raises(SceneEvidenceUnconfirmed, match="未取得第二次抓图"),
+        ):
+            observe_content_pair(captures.__next__)

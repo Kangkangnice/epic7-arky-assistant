@@ -6,6 +6,8 @@ import math
 from typing import Iterator, NotRequired, Protocol, TypedDict
 from weakref import ReferenceType, ref
 
+import numpy as np
+
 from auto_game_unified.core.frame_geometry import RENDER_SIZE, is_content_point, require_render_frame
 
 MAX_EVENTS = 4096
@@ -134,7 +136,7 @@ def record_observation(name: str, method: str, result: str, *,
     if coordinate_space is not None:
         if coordinate_space != CONTENT_PIXELS or identity is None:
             raise ValueError("content observations require the registered capture frame")
-        if not hasattr(frame, "shape") or not hasattr(frame, "dtype"):
+        if not isinstance(frame, np.ndarray):
             raise ValueError("content observations require the raw game RGB frame")
         require_render_frame(frame)
         if center is not None and not is_content_point(center):

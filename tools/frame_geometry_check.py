@@ -11,6 +11,7 @@ import argparse
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -18,6 +19,10 @@ import numpy as np
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
+
+if TYPE_CHECKING:
+    from auto_game_unified.core.content_target import ContentObservationPair
+    from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
 
 
 def _capture_once(backend: str, *, content: bool = False) -> np.ndarray:
@@ -223,6 +228,98 @@ def inspect_native_battle_controls(frame: np.ndarray, *, backend: str) -> dict:
     }
 
 
+def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
+    """Compare one archived frame in the already-committed Tower battle phase."""
+    from auto_game_unified.core.battle_supervisor import valid_game_frame_content
+    from auto_game_unified.core.recovery import RecoveryGate
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7 import tower
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake, UnknownScreenWake
+
+    render, legacy, domain = _native_probe_views(frame)
+    report = {
+        "mode": "read_only", "input_domain": domain, "recognition_backend": backend,
+        "assumed_phase": "tower_battle_already_committed",
+        "retirement_ready": False,
+        "remaining_evidence": [
+            "same_run_adjacent_frames_and_freshness",
+            "native_auto_point_and_next_action_parity",
+            "battle_entry_and_supervisor_replay",
+            "recovery_and_foreground_guard_end_to_end",
+            "pc_and_adb_live_acceptance",
+        ],
+    }
+    if render is None:
+        return {**report, "status": "incompatible_historical_padding"}
+    reference = geometry.embed_render_frame(render) if legacy is None else legacy
+    reference = reference.view()
+    reference.setflags(write=False)
+    root = Path(__file__).resolve().parents[1] / "games/epic7/templates/tower"
+    machine = tower.TowerStateMachine(
+        resolve_template_dir(root, backend), initial_state=tower.TowerState.BATTLE,
+    )
+
+    def forbidden(*_args):
+        raise AssertionError("tower replay must not capture or dispatch input")
+
+    gate = RecoveryGate()
+    gate.lock(mode="tower", cycle=1)
+    runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
+                      back=forbidden, emit=lambda _: None)
+    with matching_backend(backend):
+        old = machine.observe_battle(reference, None)
+        new = machine.observe_battle_content(render)
+        raw_valid = valid_game_frame_content(render)
+        # Run both actual legacy guard front doors while the battle lock holds.
+        # Even if a caller mislabels the context as waiting for lobby, it must not wake.
+        unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle(reference, context="战斗中")
+        spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(reference, context="等大厅")
+
+    evidence = tower.TowerContentBattleEvidence
+    terminal = new in (evidence.FAILED, evidence.CLEAR, evidence.CARD)
+    old_phase = (
+        "result" if old.result_visible else (
+            old.auto_state.value if old.battle_visible and old.auto_state.value != "unknown"
+            else "inconclusive"
+        )
+    )
+    raw_phase = {
+        evidence.FAILED: "result", evidence.CLEAR: "result", evidence.CARD: "result",
+        evidence.MANUAL_HUD: "manual", evidence.AUTO_HUD: "auto",
+        evidence.INCONCLUSIVE: "inconclusive",
+    }[new]
+    return {
+        **report, "observations": 1, "has_adjacent_capture": False,
+        "legacy_reference": "recorded" if legacy is not None else "rebuilt_comparison_only",
+        "status": (
+            "same_tower_frame_evidence"
+            if old_phase == raw_phase and old.frame_valid == raw_valid
+            and unknown.value == spectator.value == "skipped"
+            else "native_tower_frame_disagrees"
+        ),
+        "legacy": {
+            "phase": old_phase, "result_visible": old.result_visible,
+            "battle_visible": old.battle_visible, "frame_valid": old.frame_valid,
+            "auto_state": old.auto_state.value,
+            "auto_point_content": (
+                geometry.to_render_point(old.auto_point) if old.auto_point is not None else None
+            ),
+            "allowed_action": old.allowed_action[0] if old.allowed_action is not None else None,
+        },
+        "native": {
+            "evidence": new.value, "terminal": terminal,
+            "frame_valid": raw_valid, "phase": raw_phase,
+            "auto_point_and_next_action": "not_observed",
+        },
+        "recovery": {
+            "legacy_unknown_while_battle_locked": unknown.value,
+            "legacy_spectator_while_battle_locked": spectator.value,
+            "native": "not_connected", "dispatch": "forbidden",
+        },
+    }
+
+
 def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     """Compare a raw-frame evidence reader to production; never run a route.
 
@@ -288,6 +385,37 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         "native_standard_evidence": summarize(native_standard, is_legacy=True),
         "verified_point_in_content": verified,
     }
+
+
+def inspect_native_lobby_pair(
+    pair: ContentObservationPair, *, backend: str, foreground_guard: Epic7GlobalPopupGuard,
+) -> dict:
+    """Compare two backend-bound observations without issuing a route action."""
+    from auto_game_unified.core.content_target import ContentObservationPair
+
+    if not isinstance(pair, ContentObservationPair):
+        raise TypeError("expected a backend content observation pair")
+    report = {"mode": "read_only", "dispatch": "forbidden", "retirement_ready": False}
+    frames = (pair.first.rgb, pair.second.rgb)
+    with matching_backend(backend):
+        foreground = [foreground_guard.inspect_original(frame) for frame in frames]
+    report["foreground"] = [
+        {"status": item.status, "name": item.name, "reason": item.reason} for item in foreground
+    ]
+    if any(item.status != "not_covered" for item in foreground):
+        return {**report, "status": "foreground_blocks_comparison"}
+    if any(item.reason != "unverified-foreground" for item in foreground):
+        return {**report, "status": "foreground_reader_not_supported"}
+
+    readings = [inspect_native_lobby_battle(frame, backend=backend) for frame in frames]
+    report["observed_pages"] = [item.get("shadow_page") for item in readings]
+    if any(item["status"] != "same_fallback_and_point" for item in readings):
+        return {**report, "status": "lobby_fallback_not_confirmed_on_both"}
+    if readings[0]["verified_point_in_content"] != readings[1]["verified_point_in_content"]:
+        return {**report, "status": "point_changed_between_captures"}
+    return {**report, "status": "same_lobby_point_for_comparison",
+            "comparison_point": readings[1]["verified_point_in_content"],
+            "foreground_fully_verified": False}
 
 
 def inspect_canvas(
@@ -368,11 +496,18 @@ def main(argv: list[str] | None = None) -> int:
         "--native-battle-controls", action="store_true",
         help="compare native and legacy battle controls without issuing input",
     )
+    parser.add_argument(
+        "--native-tower-battle", action="store_true",
+        help="compare a saved Tower battle frame under the recovery lock; no input",
+    )
     args = parser.parse_args(argv)
-    raw_probe = args.native_lobby_battle or args.native_battle_controls
+    if args.native_tower_battle and args.backend:
+        parser.error("--native-tower-battle requires --fixture")
+    raw_probes = (args.native_lobby_battle, args.native_battle_controls, args.native_tower_battle)
+    raw_probe = any(raw_probes)
     if raw_probe and (
         args.lobby_battle_text or args.lobby_battle_candidate or args.lobby_battle_navigation
-        or (args.native_lobby_battle and args.native_battle_controls)
+        or sum(raw_probes) > 1
     ):
         parser.error("raw probes cannot be combined with another probe")
     if args.backend and args.fixture_backend:
@@ -391,7 +526,12 @@ def main(argv: list[str] | None = None) -> int:
             # Never accept a compatibility frame as a successful raw backend capture.
             if args.backend:
                 geometry.require_render_frame(frame)
-            probe = inspect_native_lobby_battle if args.native_lobby_battle else inspect_native_battle_controls
+            if args.native_tower_battle:
+                probe = inspect_native_tower_battle
+            elif args.native_lobby_battle:
+                probe = inspect_native_lobby_battle
+            else:
+                probe = inspect_native_battle_controls
             report = probe(frame, backend=backend)
             report["source"] = source
             if args.backend:
@@ -400,6 +540,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2 if report["status"] in {
                 "incompatible_historical_padding", "native_disagrees",
                 "native_page_disagrees", "native_standard_disagrees", "native_battle_disagrees",
+                "native_tower_frame_disagrees",
             } else 0
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,

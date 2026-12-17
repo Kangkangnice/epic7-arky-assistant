@@ -21,7 +21,9 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
-from auto_game_unified.core.content_target import BoundContentFrame, ContentFrameSlot
+from auto_game_unified.core.content_target import (
+    BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
+)
 from auto_game_unified.core.environment_trace import note
 from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
@@ -165,10 +167,19 @@ class Epic7Window:
     def capture_bound_content(self) -> BoundContentFrame:
         """Acquire content from one installed ADB transport and process."""
         self._bound_content.clear()
+        frame, target, started = self._read_bound_content()
+        return self._bound_content.capture(frame, target, started)
+
+    def capture_matching_content_pair(self) -> ContentObservationPair:
+        """Observe two samples of one transport and display without arming an input."""
+        self._bound_content.clear()
+        return observe_content_pair(self._read_bound_content)
+
+    def _read_bound_content(self) -> tuple[np.ndarray, AdbContentTarget, float]:
         target = self._client.content_target()
         started = perf_counter()
         bgr, target = self._client.capture_content_target(target)
-        return self._bound_content.capture(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), target, started)
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), target, started
 
     def click_bound_content(self, frame: BoundContentFrame, point: tuple[int, int]) -> None:
         """Consume one captured frame and send only on its original ADB transport."""

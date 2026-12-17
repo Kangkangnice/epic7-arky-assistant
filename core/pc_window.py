@@ -18,7 +18,9 @@ import psutil
 import pyautogui
 
 from . import frame_geometry
-from .content_target import BoundContentFrame, ContentFrameSlot
+from .content_target import (
+    BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
+)
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from .pc_client_rules import admitted_window, client_rule
@@ -558,11 +560,20 @@ class Epic7PcWindow:
     def capture_bound_content(self) -> BoundContentFrame:
         """Read raw pixels and bind them to the one HWND used for capture."""
         self._bound_content.clear()
+        frame, target, started = self._read_bound_content()
+        return self._bound_content.capture(frame, target, started)
+
+    def capture_matching_content_pair(self) -> ContentObservationPair:
+        """Observe two samples of the same HWND without arming an input."""
+        self._bound_content.clear()
+        return observe_content_pair(self._read_bound_content)
+
+    def _read_bound_content(self) -> tuple[np.ndarray, _PcContentTarget, float]:
         self._check_capture_stop()
         target = self._content_target(self._find_window())
         started = perf_counter()
         frame = self._capture_frame(legacy=False, target=target)
-        return self._bound_content.capture(frame, target, started)
+        return frame, target, started
 
     def click_bound_content(self, frame: BoundContentFrame, point: tuple[int, int]) -> None:
         """Use HWND-directed click messages only, and never select another window."""

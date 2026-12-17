@@ -104,6 +104,7 @@ from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,
+    find_exact_content_text,
     find_exact_text,
     read_text_backed_atom,
 )
@@ -217,14 +218,19 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
     "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
-    "expedition_entry", "expedition_home", "arena_ready",
+    "expedition_entry", "expedition_home", "arena_ready", "tower_home",
 })
 
 # Anchors here have no dependence on even local legacy padding.
-_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab", "arena_ready", "expedition_home"})
-# For this anchor the archived PC scale and simulator replay preserve
-# score and center with the right padding excluded (origin stays unchanged).
-_STRICT_CONTENT_SHADOW_RECTS = {"expedition_home": (1400, 880, 520, 252)}
+_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({
+    "craft_home_tab", "arena_ready", "expedition_home", "tower_home",
+})
+# Keep the anchor origin and exclude the right-hand padding.
+_STRICT_CONTENT_SHADOW_RECTS = {
+    "expedition_home": (1400, 880, 520, 252),
+    "tower_home": (1400, 950, 520, 182),
+}
+_TOWER_HOME_TITLE_REGION = (0, 230, 500, 125)
 
 
 @dataclass(frozen=True)
@@ -1217,6 +1223,29 @@ class Epic7Navigator:
             return min(lobby_story.score, lobby_secondary.score)
         return None
 
+    def observe_tower_home_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Read both arrival anchors, without deciding foreground or authorizing input."""
+        if not valid_game_frame_content(render):
+            return PageObservation("invalid", 0.0)
+        return self._tower_home_observation(render, content_render=render) or PageObservation("unknown", 0.0)
+
+    def _tower_home_observation(
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    ) -> PageObservation | None:
+        if content_render is None:
+            button = self._locate(screen, "tower_home")
+            if button is None:
+                return None
+            title = find_exact_text(screen, _TOWER_HOME_TITLE_REGION, "欧多马顿塔", REFERENCE_SIZE)
+        else:
+            button = self._locate(content_render, "tower_home", content_render=content_render)
+            if button is None:
+                return None
+            title = find_exact_content_text(
+                content_render, frame_geometry.ContentSearchRegion.from_legacy(_TOWER_HOME_TITLE_REGION), "欧多马顿塔",
+            )
+        return PageObservation("tower_home", button.score) if title is not None else None
+
     def observe_battle_menu_anchors_content(self, render: np.ndarray) -> PageObservation:
         """Measure battle menu anchors without a compatibility frame or input authority."""
         if not valid_game_frame_content(render):
@@ -1448,14 +1477,9 @@ class Epic7Navigator:
             return PageObservation("expedition_home", expedition_home.score)
 
         # 月塔以入场按钮与专有标题两维确认，排除月光剧场同形按钮。
-        tower_home = self._locate(screen, "tower_home")
-        if tower_home:
-            # 精确读标题提供独立证伪维度。
-            tower_title = find_exact_text(
-                screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
-            )
-            if tower_title is not None:
-                return PageObservation("tower_home", tower_home.score)
+        tower_home = self._tower_home_observation(screen, content_render=content_render)
+        if tower_home is not None:
+            return tower_home
 
         # 活动页判定低于大厅，lobby_activity 在大厅上可达1.0000。
         # 选中态依据固定白字（0.8924~1.0000，未选中0.25~0.34），

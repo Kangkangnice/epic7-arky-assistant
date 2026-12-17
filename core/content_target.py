@@ -39,9 +39,9 @@ def _check_frame_age(captured_at: float) -> None:
         raise SceneEvidenceUnconfirmed("内容截图已过期")
 
 
-def observe_content_pair(
+def _read_same_target_pair(
     capture: Callable[[], tuple[np.ndarray, _Target, float]],
-) -> ContentObservationPair:
+) -> tuple[ContentObservationPair, _Target, float]:
     """Compare backend-bound identities, not identical pixels or page labels."""
     rgb, first_target, first_started = capture()
     _check_frame_age(first_started)
@@ -53,7 +53,15 @@ def observe_content_pair(
     second = _freeze_content(rgb)
     _check_frame_age(first_started)
     _check_frame_age(second_started)
-    return ContentObservationPair(first, second)
+    return ContentObservationPair(first, second), second_target, first_started
+
+
+def observe_content_pair(
+    capture: Callable[[], tuple[np.ndarray, _Target, float]],
+) -> ContentObservationPair:
+    """Two samples for inspection only; neither can be dispatched."""
+    pair, _, _ = _read_same_target_pair(capture)
+    return pair
 
 
 class ContentFrameSlot(Generic[_Target]):
@@ -61,14 +69,45 @@ class ContentFrameSlot(Generic[_Target]):
 
     def __init__(self) -> None:
         self._pending: tuple[BoundContentFrame, _Target, float] | None = None
+        self._generation = 0
 
     def clear(self) -> None:
+        self._generation += 1
         self._pending = None
 
     def capture(self, rgb: np.ndarray, target: _Target, captured_at: float) -> BoundContentFrame:
         frame = _freeze_content(rgb)
+        self._generation += 1
         self._pending = (frame, target, captured_at)
         return frame
+
+    def click_after_review(
+        self,
+        capture: Callable[[], tuple[np.ndarray, _Target, float]],
+        review: Callable[[np.ndarray, np.ndarray], tuple[int, int] | None],
+        dispatch: Callable[[BoundContentFrame, tuple[int, int]], None],
+    ) -> None:
+        """Capture, review, then dispatch the exact second sample once.
+
+        The caller must positively establish page and target evidence. A pair
+        from the read-only API cannot be used here; review receives only pixels.
+        """
+        self.clear()
+        generation = self._generation
+        try:
+            pair, target, first_started = _read_same_target_pair(capture)
+            point = review(pair.first.rgb, pair.second.rgb)
+            if point is None:
+                raise SceneEvidenceUnconfirmed("两次原图未确认同一点击目标")
+            if self._generation != generation:
+                raise SceneEvidenceUnconfirmed("原图判定期间已有其他取图或输入操作")
+            # Both observations must still be fresh at the actual send, not
+            # just the second. No third capture can substitute for this frame.
+            self.check_age(first_started)
+            self._pending = (pair.second, target, first_started)
+            dispatch(pair.second, point)
+        finally:
+            self.clear()
 
     def claim(self, frame: BoundContentFrame) -> tuple[_Target, float]:
         pending = self._pending

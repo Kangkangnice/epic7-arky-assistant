@@ -336,6 +336,108 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
         assert not any("input touchscreen" in " ".join(call) for call in calls)
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(
+    "case", ["allow", "unknown", "obstructed", "intervening capture", "target changed", "aged"],
+)
+def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
+    backend, case, pc, adb, actual_lobby_render,
+):
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    assert step.source == "lobby" and step.anchor == "lobby_battle" and step.fixed_point is None
+    root = Path(__file__).parents[1] / "games" / "epic7" / "templates"
+    navigator = Epic7Navigator(
+        build_navigation_templates(root), Runtime(lambda: None, lambda _: pytest.fail("legacy input")),
+    )
+
+    second_image = (
+        _battle_menu_capture("quick_menu_over_lobby.png") if case == "obstructed" else actual_lobby_render
+    )
+    if backend == "pc":
+        window, state, _ = pc
+        window._find_window.side_effect = None
+        window._find_window.return_value = 123
+        window._capture_client_bitblt.side_effect = [actual_lobby_render, second_image, actual_lobby_render]
+    else:
+        window, calls, state = adb
+
+        def encode(image):
+            ok, png = cv2.imencode(".png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+            assert ok
+            return png.tobytes()
+
+        state["png"] = encode(actual_lobby_render)
+        state["after_capture"] = lambda: state.__setitem__("png", encode(second_image))
+    reviewed = []
+
+    def review(first, second):
+        reviewed.extend((first, second))
+        assert not np.shares_memory(first, second)
+        assert all(not image.flags.writeable for image in reviewed)
+        assert np.array_equal(first, actual_lobby_render) and np.array_equal(second, second_image)
+        blockers = [navigator.observe_navigation_blocker_content(image) for image in reviewed]
+        if case == "obstructed":
+            assert blockers[0] is None and blockers[1] is not None
+            assert blockers[1].name == "quick_menu"
+        if any(blockers):
+            return None
+        points = []
+        for image in reviewed:
+            assert navigator.observe_lobby_anchors_content(image) is not None
+            hit = locate_battle_in_render(image, navigator.templates.lobby_battle)
+            assert hit is not None
+            dx, dy = navigator._click_offset(step.anchor)
+            points.append((hit.center[0] + dx, hit.center[1] + dy))
+        assert points == [(1818, 486), (1818, 486)]
+        # Only this inert transport test treats its known archive as cleared.
+        # Production still lacks a positive native foreground policy.
+        if case == "unknown":
+            return None
+        if case == "intervening capture":
+            window.capture_bound_content()
+        if case == "target changed":
+            state["pid" if backend == "pc" else "transport"] = 999
+        return points[1]
+
+    if case == "allow":
+        window.click_content_after_review(review)
+    elif case == "aged":
+        from time import perf_counter
+
+        now = perf_counter()
+
+        def clock():
+            return now + 10 if reviewed else perf_counter()
+
+        with patch("auto_game_unified.core.content_target.perf_counter", side_effect=clock):
+            with pytest.raises(SceneEvidenceUnconfirmed, match="截图已过期"):
+                window.click_content_after_review(review)
+    elif case == "target changed" and backend == "emulator":
+        with pytest.raises(RuntimeError, match="目标已变化"):
+            window.click_content_after_review(review)
+    else:
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            window.click_content_after_review(review)
+
+    assert len(reviewed) == 2
+    if backend == "pc":
+        expected = [123, 123, 123] if case == "allow" else []
+        assert [post.args[0] for post in window._user32.PostMessageW.call_args_list] == expected
+        window._user32.SendInput.assert_not_called()
+    else:
+        taps = [call for call in calls if "input touchscreen" in " ".join(call)]
+        assert len(taps) == (1 if case == "allow" else 0)
+        if taps:
+            assert taps[0][:3] == ["-t", "11", "shell"]
+            assert taps[0][3].endswith("exec input touchscreen -d 0 tap 1818 486")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
+        window.click_bound_content(BoundContentFrame(reviewed[1]), (1818, 486))
+
+
 def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):
     window, state, _ = pc
     window._find_window.side_effect = [123, 124]

@@ -572,6 +572,14 @@ class Epic7PcWindow:
         self._bound_content.clear()
         return observe_content_pair(self._read_bound_content)
 
+    def click_content_after_review(
+        self, review: Callable[[np.ndarray, np.ndarray], tuple[int, int] | None],
+    ) -> None:
+        """Opt-in: send at most one click using two reviewed captures of this target."""
+        self._bound_content.click_after_review(
+            self._read_bound_content, review, self.click_bound_content,
+        )
+
     def _read_bound_content(self) -> tuple[np.ndarray, _PcContentTarget, float]:
         self._check_capture_stop()
         target = self._content_target(self._find_window())

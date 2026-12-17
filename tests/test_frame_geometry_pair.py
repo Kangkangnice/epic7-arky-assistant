@@ -69,7 +69,8 @@ def test_cli_does_not_claim_same_target_if_the_backend_rejects_the_pair(monkeypa
 @pytest.mark.parametrize(("second_path", "expected_result", "pages"), [
     ("epic7_navigation/battle_menu_season_tab_glow_live_20261210.png", 0, ["battle_menu", "battle_menu"]),
     ("epic7_navigation/expedition_season_menu.png", 2, ["battle_menu", "season_menu"]),
-    ("epic7_navigation/quick_menu_over_lobby.png", 2, ["battle_menu", "unknown"]),
+    ("epic7_navigation/quick_menu_over_lobby.png", 2, None),
+    ("epic7_navigation/exit_dialog_updated.png", 2, None),
     ("epic7_global/web_network_error_live_20261007.png", 2, None),
 ])
 def test_cli_reads_battle_menu_anchors_without_full_padding(
@@ -102,6 +103,35 @@ def test_cli_reads_battle_menu_anchors_without_full_padding(
     assert report.get("observed_pages") == pages
     if pages is None:
         assert report["status"] == "foreground_blocks_comparison"
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("overlay", "name"), [
+    ("quick_menu_over_lobby.png", "quick_menu"),
+    ("exit_dialog.png", "exit_dialog"),
+    ("exit_dialog_updated.png", "exit_dialog"),
+])
+def test_lobby_pair_blocks_navigation_overlays_before_legacy_compare(backend, overlay, name, monkeypatch, capsys):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    frames = iter([
+        frame_geometry.render_view(read_rgb_fixture(FIXTURES / "epic7_navigation" / fixture, crop_to_reference=False))
+        for fixture in ("lobby_bright_illustration_live_20261215.png", overlay)
+    ])
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline target", perf_counter()),
+    ))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("a real navigation blocker must stop comparison before embedding")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    assert main(["--backend", backend]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "foreground_blocks_comparison"
+    assert report["foreground"][1]["name"] == name
+    assert report["dispatch"] == "forbidden"
+    assert "comparison_point" not in report and "observed_pages" not in report
 
 
 def test_pc_lobby_pair_rejects_archived_tutorial_overlay_with_visible_lobby(monkeypatch, capsys):

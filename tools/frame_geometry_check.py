@@ -398,6 +398,16 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     }
 
 
+def find_navigation_blocker_in_pair(navigator, frames, foreground: list[dict]) -> bool:
+    """Record the first confirmed blocker without clearing any unverified frame."""
+    for index, frame in enumerate(frames):
+        evidence = navigator.observe_navigation_blocker_content(frame)
+        if evidence is not None:
+            foreground[index] = {"status": "confirmed", "name": evidence.name, "reason": None}
+            return True
+    return False
+
+
 def inspect_native_lobby_pair(
     pair: ContentObservationPair, *, backend: str, foreground_guard: Epic7GlobalPopupGuard,
 ) -> dict:
@@ -417,6 +427,11 @@ def inspect_native_lobby_pair(
         return {**report, "status": "foreground_blocks_comparison"}
     if any(item.reason != "unverified-foreground" for item in foreground):
         return {**report, "status": "foreground_reader_not_supported"}
+
+    with matching_backend(backend):
+        navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        if find_navigation_blocker_in_pair(navigator, frames, report["foreground"]):
+            return {**report, "status": "foreground_blocks_comparison"}
 
     readings = [inspect_native_lobby_battle(frame, backend=backend) for frame in frames]
     report["observed_pages"] = [item.get("shadow_page") for item in readings]

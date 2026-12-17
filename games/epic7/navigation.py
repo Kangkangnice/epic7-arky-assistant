@@ -1223,6 +1223,36 @@ class Epic7Navigator:
             return min(lobby_story.score, lobby_secondary.score)
         return None
 
+    @staticmethod
+    def _exit_dialog_observation(locate: Callable[..., Match | None]) -> PageObservation | None:
+        for title_anchor, cancel_anchor in (
+            ("exit_title", "exit_cancel"),
+            ("exit_title_updated", "exit_cancel_updated"),
+        ):
+            title = locate(title_anchor, 0.90)
+            cancel = locate(cancel_anchor)
+            if title and cancel:
+                return PageObservation("exit_dialog", min(title.score, cancel.score))
+        return None
+
+    @staticmethod
+    def _quick_menu_observation(locate: Callable[..., Match | None]) -> PageObservation | None:
+        hero = locate("quick_menu_hero")
+        knights = locate("quick_menu_knights")
+        if hero and knights:
+            return PageObservation("quick_menu", min(hero.score, knights.score))
+        return None
+
+    def observe_navigation_blocker_content(self, render: np.ndarray) -> PageObservation | None:
+        """Read confirmed navigation blockers; a miss does not clear other overlays."""
+        if not valid_game_frame_content(render):
+            return None
+
+        def locate(name: str, threshold: float = 0.82) -> Match | None:
+            return self._locate(render, name, threshold, content_render=render)
+
+        return self._exit_dialog_observation(locate) or self._quick_menu_observation(locate)
+
     def observe_expedition_home_anchors_content(self, render: np.ndarray) -> PageObservation:
         """Read the arrival anchor, not foreground or input authority."""
         if not valid_game_frame_content(render):
@@ -1376,17 +1406,9 @@ class Epic7Navigator:
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
 
-        exit_title = shadow_anchor("exit_title", 0.90)
-        exit_cancel = shadow_anchor("exit_cancel")
-        if exit_title and exit_cancel:
-            return PageObservation("exit_dialog", min(exit_title.score, exit_cancel.score))
-        exit_title_updated = shadow_anchor("exit_title_updated", 0.90)
-        exit_cancel_updated = shadow_anchor("exit_cancel_updated")
-        if exit_title_updated and exit_cancel_updated:
-            return PageObservation(
-                "exit_dialog",
-                min(exit_title_updated.score, exit_cancel_updated.score),
-            )
+        exit_dialog = self._exit_dialog_observation(shadow_anchor)
+        if exit_dialog is not None:
+            return exit_dialog
 
         story_skip_confirm = find_story_skip_confirm(
             screen,
@@ -1408,12 +1430,9 @@ class Epic7Navigator:
         # 模态弹窗 > 快捷菜单 > 底页；菜单以两个专有入口图标同时命中确认。
         # 三张菜单帧网格分1.0000/0.9978/0.7987，低分为礼物遮挡；
         # 两图标最低0.997，218张样本中各仅三张菜单帧过阈，次高0.41/0.44。
-        menu_hero = shadow_anchor("quick_menu_hero")
-        menu_knights = shadow_anchor("quick_menu_knights")
-        if menu_hero and menu_knights:
-            return PageObservation(
-                "quick_menu", min(menu_hero.score, menu_knights.score)
-            )
+        quick_menu = self._quick_menu_observation(shadow_anchor)
+        if quick_menu is not None:
+            return quick_menu
 
         # 成就页使用路线共用标题模板，优先级低于快捷菜单。
         achievement_title = self._locate(screen, "achievement_page_title")

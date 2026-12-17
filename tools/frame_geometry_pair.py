@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tools.frame_geometry_check import _read_only_navigator, inspect_native_lobby_pair
+from auto_game_unified.tools.frame_geometry_check import (
+    _read_only_navigator, find_navigation_blocker_in_pair, inspect_native_lobby_pair,
+)
 
 if TYPE_CHECKING:
     from auto_game_unified.core.content_target import ContentObservationPair
@@ -90,6 +92,8 @@ def _inspect_expected_page_pair(
                 }
                 return {**report, "status": "foreground_blocks_comparison"}
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        if find_navigation_blocker_in_pair(navigator, frames, report["foreground"]):
+            return {**report, "status": "foreground_blocks_comparison"}
         if expected == "expedition_home":
             reader = navigator.observe_expedition_home_anchors_content
         elif expected == "tower_home":

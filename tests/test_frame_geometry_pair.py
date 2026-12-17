@@ -255,3 +255,40 @@ def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backen
     assert report["foreground"][1]["name"] == overlay
     assert report["dispatch"] == "forbidden"
     assert "comparison_point" not in report
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("expected", "first", "second", "code"), [
+    ("tower_home", "epic7_tower/home.png", "epic7_tower/home_2.png", 0),
+    ("expedition_home", "epic7_expedition/home.png", "epic7_expedition/home_changed_badge.png", 0),
+    ("tower_home", "epic7_tower/home.png", "epic7_expedition/home.png", 2),
+    ("expedition_home", "epic7_expedition/home.png", "epic7_global/web_network_error_live_20261007.png", 2),
+])
+def test_route_home_pair_uses_only_original_landing_evidence(backend, expected, first, second, code, monkeypatch, capsys):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    frames = iter([
+        frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
+        for name in (first, second)
+    ])
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline target", perf_counter()),
+    ))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("the route landing diagnostic must not embed an old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    assert main(["--backend", backend, "--expected-route-home", expected]) == code
+    report = json.loads(capsys.readouterr().out)
+    assert report["dispatch"] == "forbidden"
+    assert report["foreground_fully_verified"] is False
+    assert "comparison_point" not in report
+    if code == 0:
+        assert report["observed_pages"] == [expected, expected]
+    elif second.endswith("web_network_error_live_20261007.png"):
+        assert report["status"] == "foreground_blocks_comparison"
+        assert report["foreground"][1]["name"] == "web_network_error"
+        assert "observed_pages" not in report
+    else:
+        assert report["observed_pages"] == [expected, "unknown"]

@@ -1223,6 +1223,15 @@ class Epic7Navigator:
             return min(lobby_story.score, lobby_secondary.score)
         return None
 
+    def observe_expedition_home_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Read the arrival anchor, not foreground or input authority."""
+        if not valid_game_frame_content(render):
+            return PageObservation("invalid", 0.0)
+        anchor = self._locate(render, "expedition_home", content_render=render)
+        if anchor is None:
+            return PageObservation("unknown", 0.0)
+        return PageObservation("expedition_home", anchor.score)
+
     def observe_tower_home_anchors_content(self, render: np.ndarray) -> PageObservation:
         """Read both arrival anchors, without deciding foreground or authorizing input."""
         if not valid_game_frame_content(render):

@@ -53,9 +53,10 @@ def _foreground_reader(backend: str) -> popups.Epic7GlobalPopupGuard:
 
 
 _BATTLE_MENU_PAGES = ("battle_menu", "season_menu", "battle_other_menu")
+_ROUTE_HOME_PAGES = ("expedition_home", "tower_home")
 
 
-def _inspect_battle_menu_pair(
+def _inspect_expected_page_pair(
     pair: ContentObservationPair, *, backend: str,
     foreground_guard: popups.Epic7GlobalPopupGuard, expected: str,
 ) -> dict:
@@ -89,27 +90,36 @@ def _inspect_battle_menu_pair(
                 }
                 return {**report, "status": "foreground_blocks_comparison"}
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
-        anchors = [navigator.observe_battle_menu_anchors_content(frame) for frame in frames]
-    pages = [item.name for item in anchors]
+        if expected == "expedition_home":
+            reader = navigator.observe_expedition_home_anchors_content
+        elif expected == "tower_home":
+            reader = navigator.observe_tower_home_anchors_content
+        else:
+            reader = navigator.observe_battle_menu_anchors_content
+        pages = [reader(frame).name for frame in frames]
+    kind = "route_home" if expected in _ROUTE_HOME_PAGES else "battle_menu"
     status = (
-        "same_battle_menu_anchors_for_comparison" if pages == [expected, expected]
-        else "expected_battle_menu_anchors_not_confirmed"
+        f"same_{kind}_anchors_for_comparison" if pages == [expected, expected]
+        else f"expected_{kind}_anchors_not_confirmed"
     )
     return {**report, "status": status, "observed_pages": pages}
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", required=True, choices=("pc", "emulator"))
-    parser.add_argument("--expected-battle-page", choices=_BATTLE_MENU_PAGES)
+    destinations = parser.add_mutually_exclusive_group()
+    destinations.add_argument("--expected-battle-page", choices=_BATTLE_MENU_PAGES)
+    destinations.add_argument("--expected-route-home", choices=_ROUTE_HOME_PAGES)
     args = parser.parse_args(argv)
     try:
         foreground = _foreground_reader(args.backend)
         pair = _capture_pair(args.backend)
-        if args.expected_battle_page is None:
+        expected = args.expected_battle_page or args.expected_route_home
+        if expected is None:
             report = inspect_native_lobby_pair(pair, backend=args.backend, foreground_guard=foreground)
         else:
-            report = _inspect_battle_menu_pair(
-                pair, backend=args.backend, foreground_guard=foreground, expected=args.expected_battle_page,
+            report = _inspect_expected_page_pair(
+                pair, backend=args.backend, foreground_guard=foreground, expected=expected,
             )
     except Exception as error:  # CLI boundary; no private paths, device IDs or input callbacks.
         print(json.dumps({"mode": "read_only", "dispatch": "forbidden", "backend": args.backend,
@@ -118,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({**report, "backend": args.backend, "capture_pair": "same_target"}, indent=2))
     return 0 if report["status"] in {
         "same_lobby_point_for_comparison", "same_standard_lobby_point_for_comparison",
-        "same_battle_menu_anchors_for_comparison",
+        "same_battle_menu_anchors_for_comparison", "same_route_home_anchors_for_comparison",
     } else 2
 
 

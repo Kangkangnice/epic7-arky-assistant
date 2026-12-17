@@ -865,29 +865,28 @@ def find_friendship_points_popup_close(
     return Match(close.center, min(title.score, close.score))
 
 
+def _read_friend_request(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    cancel_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
+) -> tuple[Match | None, Match | None]:
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, 0.82, _FRIEND_REQUEST_TITLE_REGION)
+    if title is None:
+        return None, None
+    return title, reader.locate(cancel_template, 0.82, _FRIEND_REQUEST_CANCEL_REGION)
+
+
 def find_friend_request_cancel(
     screen: np.ndarray,
     title_template: np.ndarray,
     cancel_template: np.ndarray,
 ) -> Match | None:
     """Return Cancel only when both friend-request popup anchors are present."""
-    title = _locate_text(
-        screen,
-        title_template,
-        0.82,
-        region=_FRIEND_REQUEST_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if title is None:
-        return None
-    cancel = _locate_text(
-        screen,
-        cancel_template,
-        0.82,
-        region=_FRIEND_REQUEST_CANCEL_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if cancel is None:
+    title, cancel = _read_friend_request(screen, title_template, cancel_template)
+    if title is None or cancel is None:
         return None
     return Match(cancel.center, min(title.score, cancel.score))
 
@@ -1849,7 +1848,6 @@ class Epic7GlobalPopupGuard:
 
         kwargs = {"content_render": render}
         paired = (
-            ("friendship_points", find_friendship_points_popup_close, self.friendship_templates),
             ("knights_signin", find_knights_signin_close, self.knights_signin_templates),
             ("gift_support", find_gift_support_close, self.gift_support_templates),
             ("knights_weekly_reward", find_knights_weekly_reward_close, self.knights_weekly_reward_templates),
@@ -1875,6 +1873,21 @@ class Epic7GlobalPopupGuard:
                     return OriginalPopupEvidence("confirmed", name)
             except SharedNoticeCloseUnconfirmed:
                 return OriginalPopupEvidence("unsafe", name, "close-not-confirmed")
+        # The friend request must not hide a higher-priority friendship notice.
+        friendship = self.friendship_templates
+        if friendship is not None and find_friendship_points_popup_close(
+            render, friendship.title, friendship.close, **kwargs,
+        ):
+            return OriginalPopupEvidence("confirmed", "friendship_points")
+        request = self.friend_request_templates
+        if request is not None:
+            title, cancel = _read_friend_request(
+                render, request.title, request.cancel, content_render=render,
+            )
+            if title is not None:
+                if cancel is None:
+                    return OriginalPopupEvidence("unsafe", "friend_request", "close-not-confirmed")
+                return OriginalPopupEvidence("confirmed", "friend_request")
         for name, read, templates in paired:
             if templates is not None and read(render, templates.title, templates.close, **kwargs):
                 return OriginalPopupEvidence("confirmed", name)

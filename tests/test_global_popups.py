@@ -363,6 +363,47 @@ def test_friend_request_requires_title_and_cancel_anchor():
     assert find_friend_request_cancel(without_cancel, templates.title, templates.cancel) is None
 
 
+@pytest.mark.parametrize("backend, name", [
+    ("pc", "friend_request_pc_live_20261101.png"),
+    ("emulator", "friend_request.png"),
+])
+def test_original_friend_request_blocks_without_legacy_canvas(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    screen = np.asarray(Image.open(STORY_FIXTURES / name).convert("RGB"))
+    other_popup = load_screen("friendship_points_pc_20260830.png")
+    guard = _foreground_reader(backend)
+    with matching_backend(backend):
+        original, legacy_name, *_ = guard._find_popup(screen)
+        assert original is not None and legacy_name == "friend_request"
+        render = frame_geometry.render_view(screen)
+
+        def no_legacy_canvas(*args, **kwargs):
+            pytest.fail("original foreground inspection reconstructed a legacy frame")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", no_legacy_canvas)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
+            "confirmed", "friend_request",
+        )
+        title, cancel = popups_module._read_friend_request(
+            render, guard.friend_request_templates.title, guard.friend_request_templates.cancel,
+            content_render=render,
+        )
+        assert title is not None and cancel.center == original.center
+        assert min(title.score, cancel.score) == pytest.approx(original.score, abs=1e-5)
+        without_cancel = screen.copy()
+        without_cancel[720:950, 550:1050] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_cancel)) == (
+            popups_module.OriginalPopupEvidence("unsafe", "friend_request", "close-not-confirmed")
+        )
+        without_title = screen.copy()
+        without_title[240:400, 650:1350] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "friend_request"
+        assert guard.inspect_original(frame_geometry.render_view(other_popup)).name != "friend_request"
+
+
 def test_global_guard_dismisses_friendship_and_friend_request_popups():
     friendship = np.asarray(
         Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")

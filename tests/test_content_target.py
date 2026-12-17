@@ -36,6 +36,9 @@ def adb():
         calls.append(args)
         if args == ["devices", "-l"]:
             output = f"List of devices attached\nemulator-5554 device transport_id:{state['transport']}\n"
+            callback = state.get("after_discovery")
+            if callback is not None:
+                callback()
             return subprocess.CompletedProcess(args, 0, output.encode(), b"")
         if args[2:] == ["shell", "cat", "/proc/sys/kernel/random/boot_id"]:
             return subprocess.CompletedProcess(args, 0, BOOT, b"")
@@ -48,6 +51,7 @@ def adb():
         if args[2] == "shell" and (
             args[3].endswith("exec input touchscreen -d 0 tap 0 0")
             or args[3].endswith("exec input keyboard -d 0 keyevent 4")
+            or args[3].endswith("exec input touchscreen -d 0 swipe 0 1079 1919 0 350")
         ):
             return subprocess.CompletedProcess(args, state["dispatch_code"], b"", b"")
         pytest.fail(f"Unexpected ADB command: {args[:3]}")
@@ -207,12 +211,14 @@ def test_pc_foreground_request_does_not_silently_change_channels(pc):
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("sha256sum"), reason="POSIX shell harness")
-@pytest.mark.parametrize("action", ["tap", "back"])
+@pytest.mark.parametrize("action", ["tap", "back", "swipe"])
 def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(adb, tmp_path, action):
     window, calls, _ = adb
     frame = window.capture_bound_content()
     if action == "back":
         window.back_bound_content(frame)
+    elif action == "swipe":
+        window.swipe_bound_content(frame, (0, 1079), (1919, 0), 350, check_stop=lambda: None)
     else:
         window.click_bound_content(frame, (0, 0))
     script = calls[-1][3]
@@ -245,7 +251,11 @@ def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(
         )
 
     good = run()
-    expected = "keyboard -d 0 keyevent 4" if action == "back" else "touchscreen -d 0 tap 0 0"
+    expected = {
+        "back": "keyboard -d 0 keyevent 4",
+        "tap": "touchscreen -d 0 tap 0 0",
+        "swipe": "touchscreen -d 0 swipe 0 1079 1919 0 350",
+    }[action]
     assert (good.returncode, good.stdout) == (0, expected)
     wrong_pid = run(pid="8765")
     assert (wrong_pid.returncode, wrong_pid.stdout) == (43, "")
@@ -424,3 +434,97 @@ def test_adb_bound_back_rejects_both_frames_from_the_read_only_pair(adb):
         with pytest.raises(SceneEvidenceUnconfirmed):
             window.back_bound_content(frame)
     assert not any("keyevent 4" in " ".join(call) for call in calls)
+
+def _gesture(window, frame, *, check_stop=lambda: None):
+    window.swipe_bound_content(frame, (0, 1079), (1919, 0), 350, check_stop=check_stop)
+
+
+def _swipe_commands(calls):
+    return [call for call in calls if "swipe" in " ".join(call)]
+
+
+def test_adb_bound_swipe_calls_only_the_pinned_transport_and_uses_raw_corners(adb):
+    window, calls, _ = adb
+    frame = window.capture_bound_content()
+    runtime = Runtime(
+        window.capture, window.click,
+        swipe=lambda start, end, ms: window.swipe_bound_content(
+            frame, start, end, ms, check_stop=runtime.check_stop,
+        ),
+    )
+    runtime.swipe((0, 1079), (1919, 0), 350, "bound-scroll")
+    commands = _swipe_commands(calls)
+    assert len(commands) == 1
+    assert commands[0][:3] == ["-t", "11", "shell"]
+    assert commands[0][3].endswith("exec input touchscreen -d 0 swipe 0 1079 1919 0 350")
+    assert '[ "$physical" = "518" ]' in commands[0][3]
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.swipe((0, 1079), (1919, 0), 350, "refuse-replay")
+    assert len(_swipe_commands(calls)) == 1
+    assert not any(call[0] == "-s" for call in calls)
+
+
+@pytest.mark.parametrize(("start", "end", "duration", "error"), [
+    ((0, 1080), (0, 0), 300, RuntimeError),
+    ((0, 0), (1920, 0), 300, RuntimeError),
+    ((-1, 0), (0, 0), 300, RuntimeError),
+    ((0, 0), (False, 1), 300, RuntimeError),
+    ((0, 0), (0, 1), 0, ValueError),
+    ((0, 0), (0, 1), -1, ValueError),
+    ((0, 0), (0, 1), 3.5, ValueError),
+    ((0, 0), (0, 1), True, ValueError),
+])
+def test_adb_bound_swipe_rejects_either_bad_endpoint_or_duration(adb, start, end, duration, error):
+    window, calls, _ = adb
+    frame = window.capture_bound_content()
+    before = calls.copy()
+    with pytest.raises(error):
+        window.swipe_bound_content(frame, start, end, duration, check_stop=lambda: None)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        _gesture(window, frame)
+    assert calls == before
+
+
+@pytest.mark.parametrize("failure", ["transport", "late_stop", "initial_stop", "late_age"])
+def test_adb_bound_swipe_rejects_lost_identity_or_stop_before_shell_dispatch(adb, failure):
+    window, calls, state = adb
+    frame = window.capture_bound_content()
+    stopped = failure == "initial_stop"
+    clock = {"offset": 0.0}
+
+    def check_stop():
+        if stopped:
+            raise ManualStop()
+
+    def after_discovery():
+        nonlocal stopped
+        stopped = failure == "late_stop"
+        if failure == "late_age":
+            clock["offset"] = 6.0
+
+    if failure == "transport":
+        state["transport"] += 1
+    state["after_discovery"] = after_discovery
+    from auto_game_unified.core import content_target
+
+    clock_fn = content_target.perf_counter
+    with patch.object(content_target, "perf_counter", side_effect=lambda: clock_fn() + clock["offset"]):
+        expected = ManualStop if "stop" in failure else RuntimeError
+        with pytest.raises(expected):
+            _gesture(window, frame, check_stop=check_stop)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        _gesture(window, frame)
+    assert not _swipe_commands(calls)
+    assert not any(call[0] == "-s" for call in calls)
+
+
+def test_adb_bound_swipe_does_not_repeat_a_rejected_remote_guard(adb):
+    window, calls, state = adb
+    frame = window.capture_bound_content()
+    state["dispatch_code"] = 45  # remote viewport/physical display guard; no gesture delivered
+    with pytest.raises(RuntimeError, match="未重试"):
+        _gesture(window, frame)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        _gesture(window, frame)
+    assert len(_swipe_commands(calls)) == 1  # one shell invocation, stopped before fake input
+    assert not any(call[0] == "-s" for call in calls)

@@ -342,7 +342,9 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         shadow_page = navigator._observe_page(legacy, content_render=render)
         page = normal_page.name
         reference = standard = native_standard = None
+        raw_lobby_anchor_score = None
         if page == shadow_page.name == "lobby":
+            raw_lobby_anchor_score = navigator.observe_lobby_anchors_content(render)
             standard = navigator._locate(legacy, "lobby_battle")
             native_standard = navigator._locate(legacy, "lobby_battle", content_render=render)
             reference = standard or navigator._locate(legacy, "lobby_battle", lobby_text_fallback=True)
@@ -363,6 +365,8 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         status = "native_page_disagrees"
     elif page != "lobby":
         status = "not_on_lobby"
+    elif raw_lobby_anchor_score != shadow_page.confidence:
+        status = "native_lobby_anchors_disagree"
     elif standard != native_standard:
         status = "native_standard_disagrees"
     elif standard is not None:
@@ -381,6 +385,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         "mode": "read_only", "status": status, "input_domain": input_domain,
         "observations": 1, "recognition_backend": backend, "legacy_page": page,
         "shadow_page": shadow_page.name, "page_matches_reference": normal_page == shadow_page,
+        "raw_lobby_anchor_score": raw_lobby_anchor_score,
         "legacy_candidate": old, "native_evidence": trial,
         "native_standard_evidence": summarize(native_standard, is_legacy=True),
         "verified_point_in_content": verified,
@@ -540,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2 if report["status"] in {
                 "incompatible_historical_padding", "native_disagrees",
                 "native_page_disagrees", "native_standard_disagrees", "native_battle_disagrees",
+                "native_lobby_anchors_disagree",
                 "native_tower_frame_disagrees",
             } else 0
         report = inspect_canvas(

@@ -196,6 +196,26 @@ class Epic7Window:
             target, after_validation=lambda: self._bound_content.check_age(started),
         )
 
+    def swipe_bound_content(
+        self, frame: BoundContentFrame, start: tuple[int, int], end: tuple[int, int],
+        duration_ms: int, *, check_stop: Callable[[], None],
+    ) -> None:
+        """Consume one capture and dispatch at most one gesture with no fallback.
+
+        This checks stop before dispatch, not after the remote ADB command has started.
+        Capture, revalidation and Android input are not a single atomic operation.
+        """
+        target, started = self._bound_content.claim(frame)
+        check_stop()
+
+        def ensure_current() -> None:
+            check_stop()
+            self._bound_content.check_age(started)
+
+        self._client.swipe_content_target(
+            target, start, end, duration_ms, after_validation=ensure_current,
+        )
+
     def _capture_rgb(self) -> np.ndarray:
         # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
         # 标定：BGR 透传时进行任务原样分数约 0.75（阈 0.80），诊断图也会反色。

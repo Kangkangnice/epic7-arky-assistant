@@ -217,6 +217,7 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
     "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
+    "expedition_entry",
 })
 
 # Anchors here have no dependence on even local legacy padding.
@@ -1102,6 +1103,14 @@ class Epic7Navigator:
                 sx = 1.0 if content_render is not None else screen.shape[1] / REFERENCE_SIZE[0]
                 if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * sx:
                     return match
+        if name == "expedition_entry":
+            # Reuse the exact bounded visual and literal fallback. This window
+            # crosses 60 px of legacy right padding; localize reproduces only
+            # that window rather than cropping OCR or rebuilding the canvas.
+            return to_reference(confirm_text_template(
+                search_frame, self.templates.expedition_entry, search_region,
+                "远征队", reference, threshold=threshold, white_text=True,
+            ), search_origin)
         if content_render is not None:
             if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
                 return locate_lobby_text_anchor(
@@ -1109,11 +1118,6 @@ class Epic7Navigator:
                     content_render=content_render,
                 )
             return None
-        if name == "expedition_entry":
-            return confirm_text_template(
-                screen, self.templates.expedition_entry, self._REGIONS[name],
-                "远征队", REFERENCE_SIZE, threshold=threshold, white_text=True,
-            )
         if name == "battle_general_tab" and (
             self._locate(screen, "expedition_battle_title") is not None
             and self._locate(screen, "expedition_season_active") is not None
@@ -1157,6 +1161,56 @@ class Epic7Navigator:
                     f"次数={tracker.attempts} 策略=旁路"
                 )
         return observation
+
+    def observe_lobby_anchors_content(self, render: np.ndarray) -> float | None:
+        """Read lobby anchors from original pixels, not a page or input verdict.
+
+        Foreground overlays and other page identities are intentionally not
+        covered here. This method neither creates a compatibility frame nor
+        authorizes navigation, wakeup, or any other action.
+        """
+        if not valid_game_frame_content(render):
+            return None
+
+        def locate(name, threshold=0.82, *, lobby_text_fallback=False):
+            return self._locate(
+                render, name, threshold, lobby_text_fallback=lobby_text_fallback,
+                content_render=render,
+            )
+
+        return self._lobby_anchors_score(locate)
+
+    @staticmethod
+    def _lobby_anchors_score(shadow_anchor: Callable[..., Match | None]) -> float | None:
+        """Use one primary/secondary anchor policy for both coordinate domains."""
+        # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
+        #   lobby_story 310×60 / 原样口径 / 0.80
+        #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
+        # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
+        # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
+        lobby_story_orig = shadow_anchor("lobby_story", 0.80)
+        lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
+        lobby_story = lobby_story_orig or lobby_story_white
+        lobby_arena = shadow_anchor("lobby_arena")
+        lobby_battle = shadow_anchor("lobby_battle")
+        lobby_secondary = max(
+            (match for match in (lobby_arena, lobby_battle) if match is not None),
+            key=lambda match: match.score,
+            default=None,
+        )
+        if lobby_story and lobby_secondary is None:
+            lobby_secondary = shadow_anchor("lobby_side_story")
+        # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
+        # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
+        # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
+        if lobby_story_white is not None and lobby_secondary is None:
+            for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
+                lobby_secondary = shadow_anchor(anchor, lobby_text_fallback=True)
+                if lobby_secondary is not None:
+                    break
+        if lobby_story and lobby_secondary:
+            return min(lobby_story.score, lobby_secondary.score)
+        return None
 
     def _observe_page(
         self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
@@ -1353,35 +1407,9 @@ class Epic7Navigator:
         if sanctuary_home:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 
-        # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
-        #   lobby_story 310×60 / 原样口径 / 0.80
-        #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
-        # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
-        # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
-        lobby_story_orig = shadow_anchor("lobby_story", 0.80)
-        lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
-        lobby_story = lobby_story_orig or lobby_story_white
-        lobby_arena = shadow_anchor("lobby_arena")
-        lobby_battle = shadow_anchor("lobby_battle")
-        lobby_secondary = max(
-            (match for match in (lobby_arena, lobby_battle) if match is not None),
-            key=lambda match: match.score,
-            default=None,
-        )
-        if lobby_story and lobby_secondary is None:
-            lobby_secondary = shadow_anchor("lobby_side_story")
-        # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
-        # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
-        # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
-        if lobby_story_white is not None and lobby_secondary is None:
-            for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
-                lobby_secondary = shadow_anchor(anchor, lobby_text_fallback=True)
-                if lobby_secondary is not None:
-                    break
-        if lobby_story and lobby_secondary:
-            return PageObservation(
-                "lobby", min(lobby_story.score, lobby_secondary.score)
-            )
+        lobby_score = self._lobby_anchors_score(shadow_anchor)
+        if lobby_score is not None:
+            return PageObservation("lobby", lobby_score)
 
         expedition_home = self._locate(screen, "expedition_home")
         if expedition_home:

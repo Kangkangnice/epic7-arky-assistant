@@ -838,6 +838,21 @@ class AdbEmulatorClient:
             target, "input keyboard -d 0 keyevent 4", after_validation=after_validation,
         )
 
+    def swipe_content_target(
+        self, target: AdbContentTarget, start: tuple[int, int], end: tuple[int, int],
+        duration_ms: int, *, after_validation: Callable[[], None],
+    ) -> None:
+        """Send one raw gesture to the bound transport's primary game display."""
+        if not frame_geometry.is_content_point(start) or not frame_geometry.is_content_point(end):
+            raise RuntimeError("拒绝在安卓渲染区外滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        self._run_content_target(
+            target,
+            f"input touchscreen -d 0 swipe {start[0]} {start[1]} {end[0]} {end[1]} {duration_ms}",
+            after_validation=after_validation,
+        )
+
     def tap(self, x: int, y: int) -> None:
         result = self._runner(self.adb, [*self._base(), "shell", "input", "tap", str(x), str(y)])
         _raise_on_adb_error(result, "点击")

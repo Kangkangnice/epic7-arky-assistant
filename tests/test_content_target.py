@@ -338,25 +338,33 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(
-    "case", ["allow", "unknown", "obstructed", "intervening capture", "target changed", "aged"],
+    "case", ["allow", "unknown", "obstructed", "tutorial", "intervening capture", "target changed", "aged"],
 )
 def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
     backend, case, pc, adb, actual_lobby_render,
 ):
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+    from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.games.epic7.modes import MODE_SPECS
-    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     assert step.source == "lobby" and step.anchor == "lobby_battle" and step.fixed_point is None
-    root = Path(__file__).parents[1] / "games" / "epic7" / "templates"
-    navigator = Epic7Navigator(
-        build_navigation_templates(root), Runtime(lambda: None, lambda _: pytest.fail("legacy input")),
-    )
+    if case == "tutorial" and backend == "emulator":
+        pytest.skip("archived PC tutorial fixture has no emulator equivalent")
+    navigator = _read_only_navigator(backend, battle_content_pilot=False)
+    foreground = _foreground_reader(backend)
+    source_review = navigator.make_lobby_battle_review(foreground, step)
+    if case == "obstructed":
+        second_image = _battle_menu_capture("quick_menu_over_lobby.png")
+    elif case == "unknown":
+        second_image = _battle_menu_capture()
+    elif case == "tutorial":
+        path = Path(__file__).parent / "fixtures/epic7_global/tutorial_skip_pc_live_20261106.png"
+        second_image = frame_geometry.render_view(cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB))
+    else:
+        second_image = actual_lobby_render
 
-    second_image = (
-        _battle_menu_capture("quick_menu_over_lobby.png") if case == "obstructed" else actual_lobby_render
-    )
     if backend == "pc":
         window, state, _ = pc
         window._find_window.side_effect = None
@@ -379,29 +387,20 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         assert not np.shares_memory(first, second)
         assert all(not image.flags.writeable for image in reviewed)
         assert np.array_equal(first, actual_lobby_render) and np.array_equal(second, second_image)
-        blockers = [navigator.observe_navigation_blocker_content(image) for image in reviewed]
-        if case == "obstructed":
-            assert blockers[0] is None and blockers[1] is not None
-            assert blockers[1].name == "quick_menu"
-        if any(blockers):
+        with matching_backend(backend):
+            if case == "tutorial":
+                assert foreground.inspect_original(second).name == "tutorial_skip"
+                assert navigator._observe_page(frame_geometry.embed_render_frame(second)).name == "lobby"
+            point = source_review(first, second)
+        if case in {"unknown", "obstructed", "tutorial"}:
+            assert point is None
             return None
-        points = []
-        for image in reviewed:
-            assert navigator.observe_lobby_anchors_content(image) is not None
-            hit = locate_battle_in_render(image, navigator.templates.lobby_battle)
-            assert hit is not None
-            dx, dy = navigator._click_offset(step.anchor)
-            points.append((hit.center[0] + dx, hit.center[1] + dy))
-        assert points == [(1818, 486), (1818, 486)]
-        # Only this inert transport test treats its known archive as cleared.
-        # Production still lacks a positive native foreground policy.
-        if case == "unknown":
-            return None
+        assert point == (1818, 486)
         if case == "intervening capture":
             window.capture_bound_content()
         if case == "target changed":
             state["pid" if backend == "pc" else "transport"] = 999
-        return points[1]
+        return point
 
     if case == "allow":
         window.click_content_after_review(review)
@@ -436,6 +435,26 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
             assert taps[0][3].endswith("exec input touchscreen -d 0 tap 1818 486")
     with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
         window.click_bound_content(BoundContentFrame(reviewed[1]), (1818, 486))
+
+
+def test_review_factory_refuses_route_step_variants_before_observing_any_image():
+    from dataclasses import replace
+
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    navigator = _read_only_navigator("emulator", battle_content_pilot=False)
+    guard = _foreground_reader("emulator")
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    for variant in (
+        replace(step, source="season_menu"),
+        replace(step, fixed_point=(1818, 538)),
+        replace(step, scroll_before_retry="list"),
+        replace(step, targets=("expedition_home",)),
+    ):
+        with pytest.raises(ValueError, match="不是支持双帧复核"):
+            navigator.make_lobby_battle_review(guard, variant)
 
 
 def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):

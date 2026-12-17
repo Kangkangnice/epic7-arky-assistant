@@ -1903,6 +1903,17 @@ class Epic7GlobalPopupGuard:
                 return OriginalPopupEvidence("unsafe", "arena_rank_reward", "close-not-confirmed")
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
+    def legacy_navigation_is_blocked(self, screen: np.ndarray) -> bool:
+        """Read configured legacy popup checks without handling or dismissing anything."""
+        try:
+            frame_geometry.render_view(screen)  # Require the legacy domain, never infer it.
+            match, *_ = self._find_popup(
+                screen, allow_battle_start=True, allow_unknown_popup=True,
+            )
+        except (ValueError, SharedNoticeCloseUnconfirmed):
+            return True
+        return match is not None
+
     def _find_popup(
         self,
         screen: np.ndarray,

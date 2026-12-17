@@ -44,6 +44,7 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTT
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
+    Epic7GlobalPopupGuard,
     SharedNoticeCloseUnconfirmed,
     find_arena_rank_reward_close,
     find_friendship_points_popup_close,
@@ -97,10 +98,11 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
     LOBBY_TEXT_ANCHORS,
+    locate_battle_in_render,
     locate_battle_on_content,
     locate_lobby_text_anchor,
 )
-from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
+from auto_game_unified.games.epic7.navigation_plan import NavigationPlan, NavigationStep
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,
@@ -1172,6 +1174,67 @@ class Epic7Navigator:
                     f"次数={tracker.attempts} 策略=旁路"
                 )
         return observation
+
+    def make_lobby_battle_review(
+        self, foreground: Epic7GlobalPopupGuard, step: NavigationStep,
+    ) -> Callable[[np.ndarray, np.ndarray], tuple[int, int] | None]:
+        """Build the narrow source check; neither a capture path nor permission itself.
+
+        Deliberately retains the configured legacy guard and full-page observer as
+        vetoes. Native-only foreground has incomplete coverage.
+        """
+        if (
+            step.source != "lobby" or step.anchor != "lobby_battle"
+            or step.fixed_point is not None or step.scroll_before_retry is not None
+            or not step.targets or not set(step.targets) <= {"battle_menu", "season_menu", "battle_other_menu"}
+        ):
+            raise ValueError("不是支持双帧复核的大厅战斗入口")
+
+        def observe(render: np.ndarray) -> tuple[str, tuple[int, int]] | None:
+            front = foreground.inspect_original(render)
+            if (front.status, front.reason) != ("not_covered", "unverified-foreground"):
+                return None
+            if self.observe_navigation_blocker_content(render) is not None:
+                return None
+            if self.observe_lobby_anchors_content(render) is None:
+                return None
+
+            legacy = frame_geometry.embed_render_frame(render)
+            if foreground.legacy_navigation_is_blocked(legacy):
+                return None
+            if self._observe_page(legacy).name != step.source:
+                return None
+
+            old = self._locate(legacy, step.anchor)
+            raw = self._locate(render, step.anchor, content_render=render)
+            if (old is None) != (raw is None):
+                return None
+            kind = "template"
+            if old is None:
+                kind = "text"
+                old = self._locate(legacy, step.anchor, lobby_text_fallback=True)
+                native = locate_battle_in_render(render, self.templates.lobby_battle)
+                center = native.center if native is not None else None
+            else:
+                # The shared locator's compatibility contract returns legacy xy.
+                center = frame_geometry.to_render_point(raw.center) if raw is not None else None
+            if old is None or center is None or center != frame_geometry.to_render_point(old.center):
+                return None
+            dx, dy = self._click_offset(step.anchor)
+            point = (center[0] + dx, center[1] + dy)
+            return (kind, point) if frame_geometry.is_content_point(point) else None
+
+        def review(first: np.ndarray, second: np.ndarray) -> tuple[int, int] | None:
+            try:
+                first_read = observe(first)
+                if first_read is None:
+                    return None
+                second_read = observe(second)
+            except SharedNoticeCloseUnconfirmed:
+                return None
+            return first_read[1] if first_read == second_read else None
+
+        return review
 
     def observe_lobby_anchors_content(self, render: np.ndarray) -> float | None:
         """Read lobby anchors from original pixels, not a page or input verdict.

@@ -5,7 +5,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import Match
+from auto_game_unified.core.matcher import Match, scan_unique_template
 
 
 BattleTab = Literal["general", "season"]
@@ -56,17 +56,13 @@ def inspect_battle_tab(
         if asset.shape[0] < y + _GLYPH_HEIGHT or asset.shape[1] < x + _GLYPH_WIDTH:
             continue
         glyph = _luminance_detail(asset)[y:y + _GLYPH_HEIGHT, x:x + _GLYPH_WIDTH]
-        if np.ptp(glyph) == 0:
-            continue
-        scores = cv2.matchTemplate(view, glyph, cv2.TM_CCOEFF_NORMED)
-        _, score, _, (left, top) = cv2.minMaxLoc(scores)
-        if not np.isfinite(score) or score < _GLYPH_MIN_SCORE:
-            continue
-        scores[max(0, top - _GLYPH_HEIGHT + 1):top + _GLYPH_HEIGHT,
-               max(0, left - _GLYPH_WIDTH + 1):left + _GLYPH_WIDTH] = -np.inf
-        if float(scores.max()) >= _GLYPH_MIN_SCORE:
+        scan = scan_unique_template(view, glyph, _GLYPH_MIN_SCORE)
+        if scan.rejection == "multiple_peaks":
             return _UNKNOWN
-        hits.append(Match((x0 + left + _GLYPH_WIDTH // 2, y0 + top + _GLYPH_HEIGHT // 2), score))
+        if scan.rejection is not None or scan.best is None or scan.best.score < _GLYPH_MIN_SCORE:
+            continue
+        cx, cy = scan.best.center
+        hits.append(Match((x0 + cx, y0 + cy), scan.best.score))
     if not hits:
         return _UNKNOWN
     best = max(hits, key=lambda hit: hit.score)

@@ -72,6 +72,20 @@ def _inspect_battle_menu_pair(
             return {**report, "status": "foreground_blocks_comparison"}
         if any(item.reason != "unverified-foreground" for item in foreground):
             return {**report, "status": "foreground_reader_not_supported"}
+        # This notice belongs to the season transition, not the global action guard.
+        for index, frame in enumerate(frames):
+            try:
+                notice = popups.find_season_commission_close(frame, content_render=frame)
+            except popups.SharedNoticeCloseUnconfirmed:
+                report["foreground"][index] = {
+                    "status": "unsafe", "name": "season_commission", "reason": "close-not-confirmed",
+                }
+                return {**report, "status": "foreground_blocks_comparison"}
+            if notice is not None:
+                report["foreground"][index] = {
+                    "status": "confirmed", "name": "season_commission", "reason": None,
+                }
+                return {**report, "status": "foreground_blocks_comparison"}
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
         anchors = [navigator.observe_battle_menu_anchors_content(frame) for frame in frames]
     pages = [item.name for item in anchors]

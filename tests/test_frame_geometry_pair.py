@@ -184,3 +184,43 @@ def test_standard_lobby_pair_refuses_point_motion_even_when_both_pages_match(mon
     assert report["observed_pages"] == ["lobby", "lobby"]
     assert report["status"] == "point_changed_between_captures"
     assert "comparison_point" not in report
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("hide_close", [False, True])
+def test_season_commission_archive_blocks_even_when_close_is_unreadable(
+    backend, hide_close, monkeypatch, capsys,
+):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7 import global_popups
+    from auto_game_unified.tools import frame_geometry_pair
+
+    def archived(name):
+        return read_rgb_fixture(FIXTURES / "epic7_navigation" / name, crop_to_reference=False)
+
+    clean = frame_geometry.render_view(archived("expedition_season_menu.png"))
+    notice = archived("season_commission_notice_pc_live_20261203.png")
+    raw = frame_geometry.render_view(notice).copy()
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("season notice observation must not create the legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    with matching_backend(backend):
+        original_match = global_popups.find_season_commission_close(notice)
+        assert original_match is not None
+        assert global_popups.find_season_commission_close(raw, content_render=raw) == original_match
+    if hide_close:
+        raw[870 - 52:970 - 52, 810:1110] = 0  # Constructed close-label failure, not a recorded frame.
+    frames = iter((clean, raw))
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline season target", perf_counter()),
+    ))
+    assert main(["--backend", backend, "--expected-battle-page", "season_menu"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "foreground_blocks_comparison"
+    assert report["foreground"][0]["status"] == "not_covered"
+    assert report["foreground"][1]["name"] == "season_commission"
+    assert report["foreground"][1]["status"] == ("unsafe" if hide_close else "confirmed")
+    assert report["dispatch"] == "forbidden"
+    assert "observed_pages" not in report

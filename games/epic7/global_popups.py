@@ -2696,9 +2696,12 @@ def _find_shared_notice_close(
     return Match(close.center, min(title.score, close.score))
 
 
-def find_season_commission_close(screen: np.ndarray) -> Match | None:
+def find_season_commission_close(
+    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+) -> Match | None:
     return _find_shared_notice_close(
         screen, (650, 180, 630, 135), "暗影情报商人全新委托", (810, 870, 300, 100), "点击关闭",
+        content_render=content_render,
     )
 
 

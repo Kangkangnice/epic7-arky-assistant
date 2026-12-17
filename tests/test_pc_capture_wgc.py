@@ -86,3 +86,18 @@ def test_wgc_rejects_invalid_format():
         native.emit(1, np.zeros((2, 2, 3), dtype=np.uint8))
         with pytest.raises(WgcCaptureError, match="INVALID_FRAME_FORMAT"):
             future.result(timeout=2)
+
+
+def test_wgc_client_crop_uses_visible_frame_origin_and_preserves_rgb():
+    from auto_game_unified.core.pc_capture_wgc import client_rgb
+
+    frame = np.zeros((1119, 1922, 4), np.uint8)
+    frame[38, 1] = (11, 33, 66, 255)
+    bounds = (433, 164, 2355, 1283)
+    rgb = client_rgb(frame, bounds, (434, 202), (1920, 1080))
+    assert rgb.shape == (1080, 1920, 3)
+    assert tuple(rgb[0, 0]) == (66, 33, 11)
+    with pytest.raises(WgcCaptureError):
+        client_rgb(frame, (425, 164, 2363, 1291), (434, 202), (1920, 1080))
+    with pytest.raises(WgcCaptureError):
+        client_rgb(frame, bounds, (435, 205), (1920, 1080))

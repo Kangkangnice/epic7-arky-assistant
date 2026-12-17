@@ -194,7 +194,7 @@ def test_input_mode_round_trip(tmp_path: Path) -> None:
 def test_bad_input_mode_falls_back_to_background(tmp_path: Path) -> None:
     """手改坏的存档一律退回默认通道（后台），不能把默认反过来。"""
     for raw in ("backgroundd", 1, None, "", ["background"]):
-        path = _write(tmp_path / "session.json", {"pc_input_mode": raw})
+        path = _write(tmp_path / "session.json", {"version": session.SESSION_VERSION, "pc_input_mode": raw})
         loaded = session.load(path)
         assert loaded is not None
         assert loaded.pc_input_mode == "background"
@@ -207,6 +207,16 @@ def test_legacy_session_without_input_mode_defaults_to_background(tmp_path: Path
     loaded = session.load(path)
     assert loaded is not None
     assert loaded.pc_input_mode == "background"
+
+
+def test_only_new_sessions_restore_explicit_foreground(tmp_path: Path) -> None:
+    path = _write(tmp_path / "session.json", {"version": 1, "backend": "pc", "pc_input_mode": "foreground"})
+    legacy = session.load(path)
+    assert legacy is not None
+    assert legacy.pc_input_mode == "background"
+    state = session.SessionState(backend="pc", pc_input_mode="foreground")
+    session.save(path, state)
+    assert session.load(path) == state
 
 
 def test_todos_round_trip(tmp_path: Path) -> None:

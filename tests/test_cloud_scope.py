@@ -10,6 +10,21 @@ def source(path, old, new):
     return scope.select([path], lambda _: (old, new))
 
 
+@pytest.mark.parametrize(("path", "expected"), [
+    ("desktop/controller.py", {"desktop_controller", "desktop_session", "desktop_worker", "desktop_preflight", "desktop_qt_arky"}),
+    ("desktop/preflight.py", {"desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"}),
+    ("desktop/session.py", {"desktop_session", "desktop_controller", "desktop_qt_arky", "desktop_worker"}),
+])
+def test_desktop_window_io_consumer_mapping(path, expected):
+    result = source(path, "def configure(): return 0", "def configure(): return 1")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    from auto_game_unified.tools import check
+    picked, _, warnings = check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 def test_same_file_different_outcomes():
     for name, targets in [
         ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),

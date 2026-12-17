@@ -54,6 +54,20 @@ def test_a_passing_report_lets_it_through(monkeypatch: pytest.MonkeyPatch) -> No
     assert main_module._pc_live_precondition("pc") is None
 
 
+@pytest.mark.parametrize("mode", ["background", "foreground"])
+def test_live_pc_preflight_uses_selected_input_mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    monkeypatch.setenv(main_module.PC_INPUT_ENV, mode)
+    calls = []
+
+    def run(**kwargs):
+        calls.append(kwargs)
+        return _report(preflight.PreflightStatus.PASS, "就绪")
+
+    monkeypatch.setattr(preflight, "run_preflight", run)
+    assert main_module._pc_live_precondition("pc") is None
+    assert calls == [{"window_backend": "pc", "pc_input_mode": mode}]
+
+
 # ---------------------------------------------------------------- 接线：命令行
 
 

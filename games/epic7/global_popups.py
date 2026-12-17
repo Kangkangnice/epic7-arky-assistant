@@ -1111,30 +1111,28 @@ def load_account_level_up_templates(
     )
 
 
+def _read_account_level_up(
+    screen: np.ndarray,
+    templates: AccountLevelUpTemplates,
+    *,
+    content_render: np.ndarray | None = None,
+) -> tuple[bool, Match | None]:
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(templates.title, _ACCOUNT_LEVEL_UP_THRESHOLD, _ACCOUNT_LEVEL_UP_TITLE_REGION)
+    if title is None:
+        return False, None
+    close = reader.locate(templates.close, _ACCOUNT_LEVEL_UP_THRESHOLD, _ACCOUNT_LEVEL_UP_CLOSE_REGION)
+    if close is None:
+        return True, None
+    return True, Match(close.center, min(title.score, close.score))
+
+
 def find_account_level_up_close(
     screen: np.ndarray,
     templates: AccountLevelUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号升等 anchors are present."""
-    title = _locate_text(
-        screen,
-        templates.title,
-        _ACCOUNT_LEVEL_UP_THRESHOLD,
-        region=_ACCOUNT_LEVEL_UP_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _ACCOUNT_LEVEL_UP_THRESHOLD,
-        region=_ACCOUNT_LEVEL_UP_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
+    return _read_account_level_up(screen, templates)[1]
 
 
 # 支线故事解锁通知的正文和插画可变，只使用固定标题及关闭点双锚点。
@@ -1887,6 +1885,13 @@ class Epic7GlobalPopupGuard:
                 if close is None:
                     return OriginalPopupEvidence("unsafe", "account_rank_up", "close-not-confirmed")
                 return OriginalPopupEvidence("confirmed", "account_rank_up")
+        account_level = self.account_level_up_templates
+        if account_level is not None:
+            title, close = _read_account_level_up(render, account_level, content_render=render)
+            if title:
+                if close is None:
+                    return OriginalPopupEvidence("unsafe", "account_level_up", "close-not-confirmed")
+                return OriginalPopupEvidence("confirmed", "account_level_up")
         rank = self.arena_rank_reward_templates
         if rank is not None:
             try:

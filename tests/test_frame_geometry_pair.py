@@ -226,28 +226,32 @@ def test_season_commission_archive_blocks_even_when_close_is_unreadable(
     assert "observed_pages" not in report
 
 
-def test_pc_rank_up_archive_blocks_before_comparing_underlying_lobby(monkeypatch, capsys):
+@pytest.mark.parametrize(("backend", "archive", "overlay"), [
+    ("pc", "epic7_global/account_rank_up_pc_live_20261102.png", "account_rank_up"),
+    ("emulator", "epic7_global/account_level_up_emulator_live_20261122.png", "account_level_up"),
+])
+def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backend, archive, overlay, monkeypatch, capsys):
     from auto_game_unified.tools import frame_geometry_pair
 
     names = (
         "epic7_navigation/lobby_bright_illustration_live_20261215.png",
-        "epic7_global/account_rank_up_pc_live_20261102.png",
+        archive,
     )
     frames = iter([
         frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
         for name in names
     ])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
-        lambda: (next(frames), "offline PC", perf_counter()),
+        lambda: (next(frames), "offline target", perf_counter()),
     ))
 
     def forbidden(*_args, **_kwargs):
-        pytest.fail("the known Rank overlay must block before legacy lobby comparison")
+        pytest.fail("the known account overlay must block before legacy lobby comparison")
 
     monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
-    assert main(["--backend", "pc"]) == 2
+    assert main(["--backend", backend]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
-    assert report["foreground"][1]["name"] == "account_rank_up"
+    assert report["foreground"][1]["name"] == overlay
     assert report["dispatch"] == "forbidden"
     assert "comparison_point" not in report

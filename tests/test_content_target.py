@@ -533,8 +533,8 @@ def test_adb_bound_swipe_does_not_repeat_a_rejected_remote_guard(adb):
     assert len(_swipe_commands(calls)) == 1  # one shell invocation, stopped before fake input
     assert not any(call[0] == "-s" for call in calls)
 
-def _battle_menu_capture():
-    path = Path(__file__).parent / "fixtures" / "epic7_navigation" / "expedition_battle_menu.png"
+def _battle_menu_capture(name="expedition_battle_menu.png"):
+    path = Path(__file__).parent / "fixtures" / "epic7_navigation" / name
     bgr = imread(path)
     assert bgr is not None
     return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
@@ -586,10 +586,12 @@ def _replay_bound_lobby_hop(window, frames, get_phase, before_dispatch):
     return navigator, plan, runtime, captures, logs
 
 
-def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
+def _bound_lobby_hop(adb, lobby, destination, *, next_destination=None, invalidate=None, land=True):
     """Replay a declared first hop with an inert ADB runner and two archives."""
     window, calls, state = adb
     raw = {"lobby": lobby, "destination": destination}
+    if next_destination is not None:
+        raw["destination_stable"] = next_destination
     encoded = {}
     for name, rgb in raw.items():
         ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -606,6 +608,16 @@ def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
 
     state["after_dispatch"] = on_dispatch
 
+    # The fake transport advances the image after returning the first landed
+    # capture; the harness checks capture pixels against the phase it requested.
+    def sampled_phase():
+        nonlocal phase
+        sampled = phase
+        if phase == "destination" and next_destination is not None:
+            phase = "destination_stable"
+            state["png"] = encoded[phase]
+        return sampled
+
     def before_dispatch():
         if invalidate == "intervening capture":
             window.capture_bound_content()
@@ -614,14 +626,31 @@ def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
 
     frames = {name: frame_geometry.embed_render_frame(rgb) for name, rgb in raw.items()}
     navigator, plan, runtime, captures, logs = _replay_bound_lobby_hop(
-        window, frames, lambda: phase, before_dispatch,
+        window, frames, sampled_phase, before_dispatch,
     )
     return navigator, plan, runtime, calls, captures, logs
 
 
-def test_adb_bound_lobby_battle_hop_confirms_actual_destination_on_same_client(adb, actual_lobby_render):
+def _assert_distinct_native_arrival(monkeypatch, navigator, plan, captures):
+    assert [phase for phase, _ in captures[-2:]] == ["destination", "destination_stable"]
+    first, second = (ticket.rgb for _, ticket in captures[-2:])
+    assert not np.array_equal(first, second)
+
+    def no_padding(_):
+        pytest.fail("original-frame arrival recognition must not add legacy padding")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    pages = [navigator.observe_battle_menu_anchors_content(image).name for image in (first, second)]
+    assert pages[0] == pages[1] == "battle_menu"
+    assert pages[0] in plan.steps[0].targets
+
+
+def test_adb_bound_lobby_battle_hop_confirms_actual_destination_on_same_client(
+    adb, actual_lobby_render, monkeypatch,
+):
     navigator, plan, runtime, calls, captures, logs = _bound_lobby_hop(
         adb, actual_lobby_render, _battle_menu_capture(),
+        next_destination=_battle_menu_capture("battle_menu_season_tab_glow_live_20261210.png"),
     )
     navigator.navigate(plan.mode, plan=plan)
     actions = [call for call in calls if "input touchscreen" in " ".join(call)]
@@ -629,9 +658,8 @@ def test_adb_bound_lobby_battle_hop_confirms_actual_destination_on_same_client(a
     assert actions[0][3].endswith("exec input touchscreen -d 0 tap 1818 486")
     assert all(call[1] == "11" for call in calls if call[0] == "-t")
     assert not any(call[0] == "-s" for call in calls)
-    assert [phase for phase, _ in captures[-2:]] == ["destination", "destination"]
-    assert captures[-1][1] is not captures[-2][1]
     assert navigator.observe(runtime.last_frame()).name in plan.steps[0].targets
+    _assert_distinct_native_arrival(monkeypatch, navigator, plan, captures)
     assert any("状态=转场确认" in line for line in logs)
     assert any("状态=导航完成" in line for line in logs)
 
@@ -720,9 +748,11 @@ def pc_lobby_os(monkeypatch):
     return window, os_calls, state
 
 
-def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, changed=None, land=True):
+def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, next_destination=None, changed=None, land=True):
     window, os_calls, state = pc_lobby_os
     rgb = {"lobby": lobby, "destination": destination}
+    if next_destination is not None:
+        rgb["destination_stable"] = next_destination
     frames = {name: frame_geometry.embed_render_frame(frame) for name, frame in rgb.items()}
     window._gdi_capture = MagicMock()
     window._gdi_capture.capture.side_effect = lambda hwnd, *_size: rgb[state["phase"]]
@@ -747,12 +777,21 @@ def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, changed=None, 
         elif changed == "client rect query failed":
             os_calls.GetClientRect.side_effect = lambda *_: 0
 
-    return _replay_bound_lobby_hop(window, frames, lambda: state["phase"], before_dispatch)
+    def sampled_phase():
+        sampled = state["phase"]
+        if sampled == "destination" and next_destination is not None:
+            state["phase"] = "destination_stable"
+        return sampled
+
+    return _replay_bound_lobby_hop(window, frames, sampled_phase, before_dispatch)
 
 
-def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(pc_lobby_os, actual_lobby_render):
+def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(
+    pc_lobby_os, actual_lobby_render, monkeypatch,
+):
     navigator, plan, runtime, captures, logs = _setup_bound_pc_lobby_hop(
         pc_lobby_os, actual_lobby_render, _battle_menu_capture(),
+        next_destination=_battle_menu_capture("battle_menu_season_tab_glow_live_20261210.png"),
     )
     window, os_calls, state = pc_lobby_os
     navigator.navigate(plan.mode, plan=plan)
@@ -760,9 +799,8 @@ def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(pc_lobby_os
         (123, 1920, 1080),
     ] * len(captures)
     assert os_calls.EnumWindows.call_count == len(captures)  # No reselect during send.
-    assert [phase for phase, _ in captures[-2:]] == ["destination", "destination"]
-    assert captures[-1][1] is not captures[-2][1]
     assert navigator.observe(runtime.last_frame()).name in plan.steps[0].targets
+    _assert_distinct_native_arrival(monkeypatch, navigator, plan, captures)
     assert any("状态=转场确认" in line for line in logs)
     assert any("状态=导航完成" in line for line in logs)
     packed = (486 << 16) | 1818

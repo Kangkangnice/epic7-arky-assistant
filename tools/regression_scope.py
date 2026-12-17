@@ -88,6 +88,7 @@ FILES = {
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/regression_scope.py": GATE,
+    "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard",
     ".github/workflows/package-smoke.yml": PACK,
     ".github/workflows/vision-baseline.yml": "vision_baseline vision_policy vision_category_probe",

@@ -150,6 +150,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/check.py": ("check_gate",),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
+    "tools/content_click_replay.py": ("content_click_replay",),
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),

@@ -2408,24 +2408,15 @@ def _find_titled_popup_close(
     close_template: np.ndarray,
     title_region: tuple[int, int, int, int],
     close_region: tuple[int, int, int, int],
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """标题成立且关闭点定位得到 ⇒ 返回关闭点；任一不成立 ⇒ None（不动手）。"""
-    title = _locate_text(
-        screen,
-        title_template,
-        _GAME_NOTICE_TITLE_THRESHOLD,
-        region=title_region,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _GAME_NOTICE_TITLE_THRESHOLD, title_region)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _GAME_NOTICE_CLOSE_THRESHOLD,
-        region=close_region,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _GAME_NOTICE_CLOSE_THRESHOLD, close_region)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -2619,11 +2610,14 @@ def _find_shared_notice_close(
     title_text: str,
     close_region: tuple[int, int, int, int],
     close_text: str,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
-    title = find_exact_text(screen, title_region, title_text, _REFERENCE_SIZE)
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.exact(title_region, title_text)
     if title is None:
         return None
-    close = find_exact_text(screen, close_region, close_text, _REFERENCE_SIZE)
+    close = reader.exact(close_region, close_text)
     if close is None:
         # 看到标题但找不到唯一关闭标签时，不能让业务继续使用被盖住的底页。
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
@@ -2639,12 +2633,15 @@ def find_season_commission_close(screen: np.ndarray) -> Match | None:
 def find_date_change_close(
     screen: np.ndarray,
     templates: DateChangeTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
             _DATE_CHANGE_CLOSE_REGION, "点击关闭",
+            content_render=content_render,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -2654,6 +2651,7 @@ def find_date_change_close(
         templates.close,
         _DATE_CHANGE_TITLE_REGION,
         _DATE_CHANGE_CLOSE_REGION,
+        content_render=content_render,
     )
 
 
@@ -2729,6 +2727,8 @@ def load_equipment_bag_full_templates(
 def find_equipment_bag_full_close(
     screen: np.ndarray,
     templates: EquipmentBagFullTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「装备背包已满」的关闭点；文案不成立就不动手。"""
     return _find_titled_popup_close(
@@ -2737,4 +2737,5 @@ def find_equipment_bag_full_close(
         templates.close,
         _EQUIPMENT_BAG_FULL_MESSAGE_REGION,
         _EQUIPMENT_BAG_FULL_CLOSE_REGION,
+        content_render=content_render,
     )

@@ -10,7 +10,12 @@ from typing import Mapping
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import crop_at_content_region, crop_at_legacy_region
+from auto_game_unified.core.frame_geometry import (
+    RENDER_SIZE,
+    crop_at_content_region,
+    crop_at_legacy_region,
+    require_render_frame,
+)
 from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
@@ -58,6 +63,9 @@ LIST_FINGERPRINT_BITS = LIST_FINGERPRINT_BLOCK * LIST_FINGERPRINT_BLOCK
 # 实测换列表 100~132 位（39%~52%），同列表静帧 8~26 位、同批买掉一行 40~42 位。
 # 取 25% 作为阈值，两侧各留约 1.5 倍余量。
 LIST_FINGERPRINT_CHANGE_BITS = LIST_FINGERPRINT_BITS // 4
+SHOP_LIST_CONTENT_REGION = (650, 88, 1270, 992)
+# The runner's historical motion rectangle ends 52 content pixels above the hash.
+SHOP_SCROLL_MOTION_REGION = (650, 88, 1270, 940)
 
 # 整体指纹在同布局换货时可能仅差 60 位（阈值 64），画面差 6.68 也小于单行购入的 7.10。
 # 逐行指纹补足整体指纹的盲区，每行独立计算 256 位 DCT。
@@ -399,6 +407,37 @@ def content_list_fingerprint(
     return _list_fingerprint_pixels(crop)
 
 
+def _raw_content_crop(
+    frame: np.ndarray, region: tuple[int, int, int, int],
+) -> np.ndarray:
+    require_render_frame(frame)
+    x, y, width, height = region
+    frame_width, frame_height = RENDER_SIZE
+    if (
+        min(x, y) < 0 or min(width, height) <= 0
+        or x + width > frame_width or y + height > frame_height
+    ):
+        raise ValueError("list region must lie inside canonical game content")
+    return frame[y:y + height, x:x + width]
+
+
+def raw_list_fingerprint(
+    frame: np.ndarray, region: tuple[int, int, int, int],
+) -> str:
+    """Hash exactly the content ROI; no padding, resampling of the frame, or fallback."""
+    return _list_fingerprint_pixels(_raw_content_crop(frame, region))
+
+
+def raw_shop_scroll_difference(before: np.ndarray, after: np.ndarray) -> float:
+    """Compare the old runner's physical motion area in two native frames.
+
+    Pixel difference alone does not prove a scroll or a list endpoint.
+    """
+    a = _raw_content_crop(before, SHOP_SCROLL_MOTION_REGION)
+    b = _raw_content_crop(after, SHOP_SCROLL_MOTION_REGION)
+    return float(cv2.absdiff(a, b).mean())
+
+
 def changed_shop_rows(
     left: tuple[str, ...], right: tuple[str, ...]
 ) -> tuple[int, int]:
@@ -421,7 +460,7 @@ def changed_shop_rows(
 
 class ShopRefreshObserver:
     _ITEM_CONTENT_REGION = (650, 88, 380, 992)
-    _LIST_CONTENT_REGION = (650, 88, 1270, 992)
+    _LIST_CONTENT_REGION = SHOP_LIST_CONTENT_REGION
 
     def __init__(self, profile: EvidenceProfile, template_root: Path) -> None:
         self.profile = profile

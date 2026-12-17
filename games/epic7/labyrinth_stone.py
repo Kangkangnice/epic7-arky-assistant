@@ -26,6 +26,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.frame_geometry import crop_at_legacy_region
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
@@ -479,31 +480,53 @@ class LabyrinthStoneStateMachine:
 
     # ---- 视觉判据 ----
 
-    def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+    def _locate(
+        self, screen: np.ndarray, name: str, *, content_render: np.ndarray | None = None,
+    ) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
+        if content_render is not None and name != "select_team_button":
+            raise ValueError("only the maze detail destination has original-pixel evidence")
+
+        def localize(region):
+            if content_render is None:
+                return screen, region, atom.reference_size, (0, 0)
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, region)
+            if roi is None:
+                raise ValueError("maze detail search rectangle lies outside game content")
+            height, width = roi.pixels.shape[:2]
+            return roi.pixels, (0, 0, width, height), (width, height), region[:2]
+
+        def reference_match(match, origin):
+            if match is None or origin == (0, 0):
+                return match
+            x, y = origin
+            return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+
+        view, region, reference, origin = localize(atom.region)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         match = locate_with_fallback(
             name,
-            screen,
+            view,
             template,
             atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=region,
+            reference_size=reference,
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
         # PC 列表补救仅在共享素材兼容分支启用；回归见 test_the_list_page_fix_is_pc_only。
         if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
-            return confirm_text_template(screen, template, region, literal, atom.reference_size)
+            view, region, reference, origin = localize(region)
+            return reference_match(confirm_text_template(view, template, region, literal, reference), origin)
         if match is None and name == "battle_start_button" and find_exact_text(
             screen, (95, 62, 210, 80), "准备战斗", atom.reference_size,
             white_text=True,
         ) is not None:
             return find_exact_text(screen, atom.region, "战斗开始", atom.reference_size)
-        return match
+        return reference_match(match, origin)
 
     def _best(self, screen: np.ndarray, name: str) -> Optional[Match]:
         """不打分的「最高分」：拿不到阈值也要看它到底几分（判淡入/过场用）。"""
@@ -572,9 +595,18 @@ class LabyrinthStoneStateMachine:
             )
         return best
 
-    def observe_page(self, screen: np.ndarray) -> Optional[LabyrinthStoneState]:
+    def observe_page(
+        self, screen: np.ndarray, *, detail_render: np.ndarray | None = None,
+    ) -> Optional[LabyrinthStoneState]:
+        """Classify in the same order; optionally shadow only the detail landing anchor."""
         profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
+        flags = {
+            key: (
+                self._locate(screen, key, content_render=detail_render)
+                if key == "select_team_button" and detail_render is not None else self._locate(screen, key)
+            ) is not None
+            for key in profile.atoms
+        }
         for page_key, state in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return state

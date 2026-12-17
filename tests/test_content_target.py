@@ -50,9 +50,13 @@ def adb():
             return subprocess.CompletedProcess(args, 0, response, b"")
         if args[2] == "shell" and (
             args[3].endswith("exec input touchscreen -d 0 tap 0 0")
+            or args[3].endswith("exec input touchscreen -d 0 tap 1818 486")
             or args[3].endswith("exec input keyboard -d 0 keyevent 4")
             or args[3].endswith("exec input touchscreen -d 0 swipe 0 1079 1919 0 350")
         ):
+            callback = state.get("after_dispatch")
+            if callback is not None and state["dispatch_code"] == 0:
+                callback()
             return subprocess.CompletedProcess(args, state["dispatch_code"], b"", b"")
         pytest.fail(f"Unexpected ADB command: {args[:3]}")
 
@@ -528,3 +532,115 @@ def test_adb_bound_swipe_does_not_repeat_a_rejected_remote_guard(adb):
         _gesture(window, frame)
     assert len(_swipe_commands(calls)) == 1  # one shell invocation, stopped before fake input
     assert not any(call[0] == "-s" for call in calls)
+
+def _battle_menu_capture():
+    path = Path(__file__).parent / "fixtures" / "epic7_navigation" / "expedition_battle_menu.png"
+    bgr = imread(path)
+    assert bgr is not None
+    return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+
+
+def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
+    """Replay just Expedition's actual first navigation step through bound ADB."""
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
+
+    window, calls, state = adb
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    assert step.source == "lobby" and step.anchor == "lobby_battle"
+    plan = NavigationPlan("bound-battle-menu-hop", (step,))
+    initial = "lobby"
+    frames = {}
+    for name, rgb in ((initial, lobby), ("destination", destination)):
+        ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        assert ok
+        frames[name] = (png.tobytes(), frame_geometry.embed_render_frame(rgb))
+    state["png"] = frames[initial][0]
+    captures, logs = [], []
+    clock = 0.0
+    phase = initial
+
+    def sleep(seconds):
+        nonlocal clock
+        clock += seconds
+
+    def on_dispatch():
+        nonlocal phase
+        if land:
+            phase = "destination"
+            state["png"] = frames[phase][0]
+
+    state["after_dispatch"] = on_dispatch
+
+    def capture():
+        ticket = window.capture_bound_content()
+        # Feed normal page observation the very same pixels as the native ticket.
+        canvas = frames[phase][1]
+        assert np.array_equal(ticket.rgb, frame_geometry.render_view(canvas))
+        captures.append((phase, ticket))
+        return canvas
+
+    def dispatch(legacy_point):
+        source, ticket = captures[-1]
+        assert source == "lobby" and navigator.observe(frames[source][1]).name == "lobby"
+        match = locate_battle_in_render(ticket.rgb, navigator.templates.lobby_battle)
+        assert match is not None
+        dx, dy = navigator._click_offset(step.anchor)
+        native_point = (match.center[0] + dx, match.center[1] + dy)
+        # Oracle comparison only: the actual tap is not calculated from the legacy point.
+        assert native_point == frame_geometry.to_render_point(legacy_point) == (1818, 486)
+        if invalidate == "intervening capture":
+            window.capture_bound_content()
+        elif invalidate == "other transport":
+            state["transport"] = 12
+        window.click_bound_content(ticket, native_point)
+
+    runtime = Runtime(capture, dispatch, emit=logs.append, monotonic=lambda: clock)
+    navigator = Epic7Navigator(
+        build_navigation_templates(Path(__file__).resolve().parents[1] / "games/epic7/templates"),
+        runtime, sleep=sleep, transition_frames=2,
+    )
+    return navigator, plan, runtime, calls, captures, logs
+
+
+def test_adb_bound_lobby_battle_hop_confirms_actual_destination_on_same_client(adb, actual_lobby_render):
+    navigator, plan, runtime, calls, captures, logs = _bound_lobby_hop(
+        adb, actual_lobby_render, _battle_menu_capture(),
+    )
+    navigator.navigate(plan.mode, plan=plan)
+    actions = [call for call in calls if "input touchscreen" in " ".join(call)]
+    assert len(actions) == 1 and actions[0][:3] == ["-t", "11", "shell"]
+    assert actions[0][3].endswith("exec input touchscreen -d 0 tap 1818 486")
+    assert all(call[1] == "11" for call in calls if call[0] == "-t")
+    assert not any(call[0] == "-s" for call in calls)
+    assert [phase for phase, _ in captures[-2:]] == ["destination", "destination"]
+    assert captures[-1][1] is not captures[-2][1]
+    assert navigator.observe(runtime.last_frame()).name in plan.steps[0].targets
+    assert any("状态=转场确认" in line for line in logs)
+    assert any("状态=导航完成" in line for line in logs)
+
+
+@pytest.mark.parametrize("invalidate", ["intervening capture", "other transport"])
+def test_adb_bound_lobby_hop_refuses_displaced_source_without_input(adb, actual_lobby_render, invalidate):
+    navigator, plan, _, calls, captures, logs = _bound_lobby_hop(
+        adb, actual_lobby_render, _battle_menu_capture(), invalidate=invalidate,
+    )
+    with pytest.raises(RuntimeError, match="没有同一后端|目标已变化"):
+        navigator.navigate(plan.mode, plan=plan)
+    assert not any("input touchscreen" in " ".join(call) for call in calls)
+    assert not any(call[0] == "-s" for call in calls)
+    assert all(name == "lobby" for name, _ in captures)
+    assert not any("状态=导航完成" in line for line in logs)
+
+
+def test_adb_bound_lobby_hop_does_not_accept_shell_ack_without_destination(adb, actual_lobby_render):
+    navigator, plan, _, calls, captures, logs = _bound_lobby_hop(
+        adb, actual_lobby_render, _battle_menu_capture(), land=False,
+    )
+    with pytest.raises(RuntimeError, match="导航转场.*失败"):
+        navigator.navigate(plan.mode, plan=plan)
+    assert any("input touchscreen" in " ".join(call) for call in calls)
+    assert all(name == "lobby" for name, _ in captures)
+    assert not any("状态=转场确认" in line or "状态=导航完成" in line for line in logs)

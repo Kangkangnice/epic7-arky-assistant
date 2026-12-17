@@ -830,6 +830,14 @@ class AdbEmulatorClient:
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
         )
 
+    def back_content_target(
+        self, target: AdbContentTarget, *, after_validation: Callable[[], None],
+    ) -> None:
+        """Send Android Back on the routed logical display, never via serial fallback."""
+        self._run_content_target(
+            target, "input keyboard -d 0 keyevent 4", after_validation=after_validation,
+        )
+
     def tap(self, x: int, y: int) -> None:
         result = self._runner(self.adb, [*self._base(), "shell", "input", "tap", str(x), str(y)])
         _raise_on_adb_error(result, "点击")

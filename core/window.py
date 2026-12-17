@@ -189,6 +189,13 @@ class Epic7Window:
             target, point, after_validation=lambda: self._bound_content.check_age(started),
         )
 
+    def back_bound_content(self, frame: BoundContentFrame) -> None:
+        """Use Android Back once on the device and display bound to this frame."""
+        target, started = self._bound_content.claim(frame)
+        self._client.back_content_target(
+            target, after_validation=lambda: self._bound_content.check_age(started),
+        )
+
     def _capture_rgb(self) -> np.ndarray:
         # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
         # 标定：BGR 透传时进行任务原样分数约 0.75（阈 0.80），诊断图也会反色。

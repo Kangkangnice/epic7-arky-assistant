@@ -16,7 +16,7 @@ from auto_game_unified.core.content_target import BoundContentFrame, observe_con
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.pc_window import Epic7PcWindow, WindowRect
-from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 
 
@@ -45,7 +45,10 @@ def adb():
             if after_capture is not None:
                 after_capture()
             return subprocess.CompletedProcess(args, 0, response, b"")
-        if args[2] == "shell" and args[3].endswith("exec input touchscreen -d 0 tap 0 0"):
+        if args[2] == "shell" and (
+            args[3].endswith("exec input touchscreen -d 0 tap 0 0")
+            or args[3].endswith("exec input keyboard -d 0 keyevent 4")
+        ):
             return subprocess.CompletedProcess(args, state["dispatch_code"], b"", b"")
         pytest.fail(f"Unexpected ADB command: {args[:3]}")
 
@@ -204,9 +207,14 @@ def test_pc_foreground_request_does_not_silently_change_channels(pc):
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("sha256sum"), reason="POSIX shell harness")
-def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(adb, tmp_path):
+@pytest.mark.parametrize("action", ["tap", "back"])
+def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(adb, tmp_path, action):
     window, calls, _ = adb
-    window.click_bound_content(window.capture_bound_content(), (0, 0))
+    frame = window.capture_bound_content()
+    if action == "back":
+        window.back_bound_content(frame)
+    else:
+        window.click_bound_content(frame, (0, 0))
     script = calls[-1][3]
     boot = tmp_path / "boot"
     boot.write_bytes(BOOT + b"\n")
@@ -237,7 +245,8 @@ def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(
         )
 
     good = run()
-    assert (good.returncode, good.stdout) == (0, "touchscreen -d 0 tap 0 0")
+    expected = "keyboard -d 0 keyevent 4" if action == "back" else "touchscreen -d 0 tap 0 0"
+    assert (good.returncode, good.stdout) == (0, expected)
     wrong_pid = run(pid="8765")
     assert (wrong_pid.returncode, wrong_pid.stdout) == (43, "")
     wrong_app = run(focus="com.example.other")
@@ -374,3 +383,44 @@ def test_pair_refuses_duplicate_or_reversed_sample_timestamp():
             pytest.raises(SceneEvidenceUnconfirmed, match="未取得第二次抓图"),
         ):
             observe_content_pair(captures.__next__)
+
+def test_adb_bound_back_can_be_used_by_runtime_without_replay(adb):
+    window, calls, _ = adb
+    frame = window.capture_bound_content()
+    runtime = Runtime(window.capture, window.click, back=lambda: window.back_bound_content(frame))
+    runtime.back("受控返回大厅")
+    assert calls[-1][:3] == ["-t", "11", "shell"]
+    assert calls[-1][3].endswith("exec input keyboard -d 0 keyevent 4")
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.back("不重复返回")
+    assert sum("keyevent 4" in " ".join(call) for call in calls) == 1
+    assert not any(call[0] == "-s" for call in calls)
+
+
+@pytest.mark.parametrize("failure", ["transport_changed", "android_guard", "stale_frame"])
+def test_adb_bound_back_does_not_fall_back_or_retry(adb, failure):
+    window, calls, state = adb
+    frame = window.capture_bound_content()
+    if failure == "transport_changed":
+        state["transport"] += 1
+    elif failure == "android_guard":
+        state["dispatch_code"] = 44  # remote shell refuses focus, before executing keyevent
+    with patch.object(window._bound_content, "check_age", wraps=window._bound_content.check_age) as check_age:
+        if failure == "stale_frame":
+            check_age.side_effect = SceneEvidenceUnconfirmed("截图已过期")
+        with pytest.raises(RuntimeError):
+            window.back_bound_content(frame)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.back_bound_content(frame)
+    expected_remote_attempts = 1 if failure == "android_guard" else 0
+    assert sum("keyevent 4" in " ".join(call) for call in calls) == expected_remote_attempts
+    assert not any(call[0] == "-s" for call in calls)
+
+
+def test_adb_bound_back_rejects_both_frames_from_the_read_only_pair(adb):
+    window, calls, _ = adb
+    pair = window.capture_matching_content_pair()
+    for frame in (pair.first, pair.second):
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            window.back_bound_content(frame)
+    assert not any("keyevent 4" in " ".join(call) for call in calls)

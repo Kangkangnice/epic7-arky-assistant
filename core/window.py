@@ -177,9 +177,9 @@ class Epic7Window:
 
     def click_content_after_review(
         self, review: Callable[[np.ndarray, np.ndarray], tuple[int, int] | None],
-    ) -> None:
-        """Opt-in: send at most one click using two reviewed captures of this target."""
-        self._bound_content.click_after_review(
+    ) -> Callable[[], ContentObservationPair]:
+        """Send once, then offer one read-only arrival pair on the dispatch target."""
+        return self._bound_content.click_after_review(
             self._read_bound_content, review, self.click_bound_content,
         )
 

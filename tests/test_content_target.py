@@ -445,6 +445,81 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         window.click_bound_content(BoundContentFrame(reviewed[1]), (1818, 486))
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("outcome", ["arrived", "still lobby", "other target"])
+def test_reviewed_lobby_click_checks_arrival_on_dispatch_target(
+    backend, outcome, pc, adb, actual_lobby_render, monkeypatch,
+):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader, _inspect_expected_page_pair
+
+    first = _battle_menu_capture()
+    second = _battle_menu_capture("battle_menu_season_tab_glow_live_20261210.png")
+    assert not np.array_equal(first, second)
+    if outcome == "still lobby":
+        second = actual_lobby_render
+
+    if backend == "pc":
+        window, state, _ = pc
+        window._find_window.side_effect = None
+        window._find_window.return_value = 123
+        window._capture_client_bitblt.side_effect = [
+            actual_lobby_render, actual_lobby_render, first, second,
+        ]
+    else:
+        window, calls, state = adb
+
+        def png(frame):
+            ok, data = cv2.imencode(".png", cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+            assert ok
+            return data.tobytes()
+
+        state["png"] = png(actual_lobby_render)
+        first_png, second_png = png(first), png(second)
+
+        def land():
+            state["png"] = first_png
+            state["after_capture"] = lambda: state.__setitem__("png", second_png)
+
+        state["after_dispatch"] = land
+
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    assert "battle_menu" in step.targets
+    guard = _foreground_reader(backend)
+    navigator = _read_only_navigator(backend, battle_content_pilot=False)
+    with matching_backend(backend):
+        observe_arrival = window.click_content_after_review(navigator.make_lobby_battle_review(guard, step))
+
+    def no_padding(*args, **kwargs):
+        pytest.fail("arrival must read the original content without rebuilding the canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    if outcome == "other target":
+        state["pid" if backend == "pc" else "transport"] = 999
+        with pytest.raises(SceneEvidenceUnconfirmed, match="原点击目标已变化"):
+            observe_arrival()
+    else:
+        pair = observe_arrival()
+        assert np.array_equal(pair.first.rgb, first)
+        assert np.array_equal(pair.second.rgb, second)
+        report = _inspect_expected_page_pair(pair, backend=backend, foreground_guard=guard, expected="battle_menu")
+        assert report["status"] == (
+            "same_battle_menu_anchors_for_comparison" if outcome == "arrived"
+            else "expected_battle_menu_anchors_not_confirmed"
+        )
+        assert report["dispatch"] == "forbidden"
+    with pytest.raises(SceneEvidenceUnconfirmed, match="到达验证已失效"):
+        observe_arrival()
+    if backend == "pc":
+        assert [call.args[1] for call in window._user32.PostMessageW.call_args_list] == [
+            pc_window._WM_MOUSEMOVE, pc_window._WM_LBUTTONDOWN, pc_window._WM_LBUTTONUP,
+        ]
+    else:
+        assert sum("input touchscreen" in " ".join(call) for call in calls) == 1
+
+
 def test_review_factory_refuses_route_step_variants_before_observing_any_image():
     from dataclasses import replace
 

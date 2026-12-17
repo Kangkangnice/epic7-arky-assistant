@@ -86,11 +86,12 @@ class ContentFrameSlot(Generic[_Target]):
         capture: Callable[[], tuple[np.ndarray, _Target, float]],
         review: Callable[[np.ndarray, np.ndarray], tuple[int, int] | None],
         dispatch: Callable[[BoundContentFrame, tuple[int, int]], None],
-    ) -> None:
+    ) -> Callable[[], ContentObservationPair]:
         """Capture, review, then dispatch the exact second sample once.
 
         The caller must positively establish page and target evidence. A pair
         from the read-only API cannot be used here; review receives only pixels.
+        The returned one-use reader can only observe the original dispatch target.
         """
         self.clear()
         generation = self._generation
@@ -108,6 +109,29 @@ class ContentFrameSlot(Generic[_Target]):
             dispatch(pair.second, point)
         finally:
             self.clear()
+
+        dispatched_generation = self._generation
+
+        def observe_arrival() -> ContentObservationPair:
+            if self._generation != dispatched_generation:
+                raise SceneEvidenceUnconfirmed("到达验证已失效：此后已有其他取图或输入")
+            # Consume before reading, even when the capture fails. This is
+            # observation only; samples from a different target are rejected.
+            self.clear()
+            arrival_generation = self._generation
+
+            def capture_same_target() -> tuple[np.ndarray, _Target, float]:
+                rgb, observed_target, started = capture()
+                if observed_target != target:
+                    raise SceneEvidenceUnconfirmed("到达验证的原点击目标已变化")
+                return rgb, observed_target, started
+
+            arrival, _, _ = _read_same_target_pair(capture_same_target)
+            if self._generation != arrival_generation:
+                raise SceneEvidenceUnconfirmed("到达验证期间已有其他取图或输入")
+            return arrival
+
+        return observe_arrival
 
     def claim(self, frame: BoundContentFrame) -> tuple[_Target, float]:
         pending = self._pending

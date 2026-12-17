@@ -217,11 +217,14 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
     "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
-    "expedition_entry", "arena_ready",
+    "expedition_entry", "expedition_home", "arena_ready",
 })
 
 # Anchors here have no dependence on even local legacy padding.
-_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab", "arena_ready"})
+_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab", "arena_ready", "expedition_home"})
+# For this anchor the archived PC scale and simulator replay preserve
+# score and center with the right padding excluded (origin stays unchanged).
+_STRICT_CONTENT_SHADOW_RECTS = {"expedition_home": (1400, 880, 520, 252)}
 
 
 @dataclass(frozen=True)
@@ -1013,7 +1016,9 @@ class Epic7Navigator:
             if content_render is None:
                 return screen, region, REFERENCE_SIZE, (0, 0)
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
-                physical = frame_geometry.ContentSearchRegion.from_legacy(region)
+                physical = frame_geometry.ContentSearchRegion.from_legacy(
+                    _STRICT_CONTENT_SHADOW_RECTS.get(name, region),
+                )
                 frame_geometry.require_content_search(content_render, physical)
                 x, y, width, height = physical.rect
                 return content_render[y:y + height, x:x + width], (0, 0, width, height), (width, height), region[:2]
@@ -1210,6 +1215,33 @@ class Epic7Navigator:
                     break
         if lobby_story and lobby_secondary:
             return min(lobby_story.score, lobby_secondary.score)
+        return None
+
+    def observe_battle_menu_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Measure battle menu anchors without a compatibility frame or input authority."""
+        if not valid_game_frame_content(render):
+            return PageObservation("invalid", 0.0)
+
+        def locate(name: str) -> Match | None:
+            return self._locate(render, name, content_render=render)
+
+        return self._battle_menu_observation(locate) or PageObservation("unknown", 0.0)
+
+    @staticmethod
+    def _battle_menu_observation(locate: Callable[[str], Match | None]) -> PageObservation | None:
+        """Keep the same ordered, title-backed anchor policy in both domains."""
+        title = locate("expedition_battle_title")
+        if title is None:
+            return None
+        # 未选中的赛季标签在一般页也能命中，必须最后检查。
+        for anchor, page in (
+            ("battle_general_active", "battle_menu"),
+            ("expedition_season_active", "season_menu"),
+            ("expedition_season_tab", "battle_other_menu"),
+        ):
+            tab = locate(anchor)
+            if tab is not None:
+                return PageObservation(page, min(title.score, tab.score))
         return None
 
     def _observe_page(
@@ -1411,7 +1443,7 @@ class Epic7Navigator:
         if lobby_score is not None:
             return PageObservation("lobby", lobby_score)
 
-        expedition_home = self._locate(screen, "expedition_home")
+        expedition_home = shadow_anchor("expedition_home")
         if expedition_home:
             return PageObservation("expedition_home", expedition_home.score)
 
@@ -1449,39 +1481,9 @@ class Epic7Navigator:
         if activity_shell:
             return PageObservation("activity_menu", activity_shell.score)
 
-        # 赛季页骨架为战斗标题及赛季选中态，远征卡片不参与判页。
-        # 25张导航夹具及现场帧：赛季四张1.0000/0.9772/0.9772/0.9997，
-        # 最近负例一般页0.6006、竞技场0.5727；最小分离度0.3772。
-        expedition_title = shadow_anchor("expedition_battle_title")
-        # 战斗标题成立后，一般选中、赛季选中、两者皆非依次区分三态。
-        # 一般选中正例1.0000/0.9734，赛季/第三页0.2891/0.5259；
-        # 赛季选中正例1.0000，第三页0.7975、一般页0.8129；
-        # 赛季未选中在一般页1.0000、第三页1.0000、赛季页0.6111。
-        # 一般优先于第三页，不能只凭赛季未选中确认第三页。
-        if expedition_title is not None:
-            general_active = shadow_anchor("battle_general_active")
-            if general_active is not None:
-                return PageObservation(
-                    "battle_menu",
-                    min(expedition_title.score, general_active.score),
-                )
-            season_active = shadow_anchor("expedition_season_active")
-            if season_active is not None:
-                return PageObservation(
-                    "season_menu",
-                    min(expedition_title.score, season_active.score),
-                )
-            # ⚠️ 第三页的判据**只用「『赛季』没被选中」这一个骨架条件**，不掺第三个
-            # 标签的文字（它会变，见 ``battle_general_active``）。走到这里时
-            # 「一般」也已确认没选中，两者合起来正好等价于「停在第三页」。
-            # ⚠️ ``expedition_season_tab``（未选中态）在**一般页**上同样过阈
-            # （实测 1.0000），所以这一条**必须**排在 ``battle_menu`` 后面。
-            season_tab = shadow_anchor("expedition_season_tab")
-            if season_tab is not None:
-                return PageObservation(
-                    "battle_other_menu",
-                    min(expedition_title.score, season_tab.score),
-                )
+        battle_menu = self._battle_menu_observation(shadow_anchor)
+        if battle_menu is not None:
+            return battle_menu
 
         arena_title = shadow_anchor("arena_mode_title")
         novice = shadow_anchor("novice_arena")

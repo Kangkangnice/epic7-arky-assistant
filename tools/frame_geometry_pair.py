@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tools.frame_geometry_check import inspect_native_lobby_pair
+from auto_game_unified.tools.frame_geometry_check import _read_only_navigator, inspect_native_lobby_pair
 
 if TYPE_CHECKING:
     from auto_game_unified.core.content_target import ContentObservationPair
@@ -46,20 +47,60 @@ def _foreground_reader(backend: str) -> popups.Epic7GlobalPopupGuard:
     )
 
 
+
+_BATTLE_MENU_PAGES = ("battle_menu", "season_menu", "battle_other_menu")
+
+
+def _inspect_battle_menu_pair(
+    pair: ContentObservationPair, *, backend: str,
+    foreground_guard: popups.Epic7GlobalPopupGuard, expected: str,
+) -> dict:
+    """Report a same-page anchor comparison, never route admission."""
+    report = {
+        "mode": "read_only", "dispatch": "forbidden", "retirement_ready": False,
+        "foreground_fully_verified": False, "expected_page": expected,
+    }
+    frames = pair.first.rgb, pair.second.rgb
+    with matching_backend(backend):
+        foreground = [foreground_guard.inspect_original(frame) for frame in frames]
+        report["foreground"] = [
+            {"status": item.status, "name": item.name, "reason": item.reason} for item in foreground
+        ]
+        if any(item.status != "not_covered" for item in foreground):
+            return {**report, "status": "foreground_blocks_comparison"}
+        if any(item.reason != "unverified-foreground" for item in foreground):
+            return {**report, "status": "foreground_reader_not_supported"}
+        navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        anchors = [navigator.observe_battle_menu_anchors_content(frame) for frame in frames]
+    pages = [item.name for item in anchors]
+    status = (
+        "same_battle_menu_anchors_for_comparison" if pages == [expected, expected]
+        else "expected_battle_menu_anchors_not_confirmed"
+    )
+    return {**report, "status": status, "observed_pages": pages}
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", required=True, choices=("pc", "emulator"))
+    parser.add_argument("--expected-battle-page", choices=_BATTLE_MENU_PAGES)
     args = parser.parse_args(argv)
     try:
         foreground = _foreground_reader(args.backend)
         pair = _capture_pair(args.backend)
-        report = inspect_native_lobby_pair(pair, backend=args.backend, foreground_guard=foreground)
+        if args.expected_battle_page is None:
+            report = inspect_native_lobby_pair(pair, backend=args.backend, foreground_guard=foreground)
+        else:
+            report = _inspect_battle_menu_pair(
+                pair, backend=args.backend, foreground_guard=foreground, expected=args.expected_battle_page,
+            )
     except Exception as error:  # CLI boundary; no private paths, device IDs or input callbacks.
         print(json.dumps({"mode": "read_only", "dispatch": "forbidden", "backend": args.backend,
                           "error": type(error).__name__}))
         return 1
     print(json.dumps({**report, "backend": args.backend, "capture_pair": "same_target"}, indent=2))
-    return 0 if report["status"] == "same_lobby_point_for_comparison" else 2
+    return 0 if report["status"] in {
+        "same_lobby_point_for_comparison", "same_battle_menu_anchors_for_comparison",
+    } else 2
 
 
 if __name__ == "__main__":

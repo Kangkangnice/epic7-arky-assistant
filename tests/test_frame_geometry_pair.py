@@ -63,3 +63,42 @@ def test_cli_does_not_claim_same_target_if_the_backend_rejects_the_pair(monkeypa
     report = json.loads(capsys.readouterr().out)
     assert report == {"mode": "read_only", "dispatch": "forbidden", "backend": "emulator",
                       "error": "SceneEvidenceUnconfirmed"}
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("second_path", "expected_result", "pages"), [
+    ("epic7_navigation/battle_menu_season_tab_glow_live_20261210.png", 0, ["battle_menu", "battle_menu"]),
+    ("epic7_navigation/expedition_season_menu.png", 2, ["battle_menu", "season_menu"]),
+    ("epic7_navigation/quick_menu_over_lobby.png", 2, ["battle_menu", "unknown"]),
+    ("epic7_global/web_network_error_live_20261007.png", 2, None),
+])
+def test_cli_reads_battle_menu_anchors_without_full_padding(
+    backend, second_path, expected_result, pages, monkeypatch, capsys,
+):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    def original(name):
+        return frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
+
+    first = original("epic7_navigation/expedition_battle_menu.png")
+    next_frames = iter((first, original(second_path)))
+    calls = []
+
+    def capture_pair(selected):
+        calls.append(selected)
+        return observe_content_pair(lambda: (next(next_frames), "offline one target", perf_counter()))
+
+    def forbidden(_pixels):
+        pytest.fail("battle-menu evidence must not allocate the legacy canvas")
+
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", capture_pair)
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    assert main(["--backend", backend, "--expected-battle-page", "battle_menu"]) == expected_result
+    report = json.loads(capsys.readouterr().out)
+    assert calls == [backend]
+    assert report["dispatch"] == "forbidden" and not report["retirement_ready"]
+    assert not report["foreground_fully_verified"]
+    assert "comparison_point" not in report
+    assert report.get("observed_pages") == pages
+    if pages is None:
+        assert report["status"] == "foreground_blocks_comparison"

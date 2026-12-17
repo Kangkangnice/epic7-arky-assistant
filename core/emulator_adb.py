@@ -15,7 +15,7 @@ import re
 import shlex
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter, sleep
 from typing import Callable, Iterator
@@ -321,6 +321,18 @@ class AdbDeviceSpec:
     serial: str
     game_pid: int
     game_package: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdbContentTarget:
+    """Selected ADB server transport, boot and game process used by native content."""
+
+    serial: str
+    transport_id: int
+    boot: str
+    package: str
+    pid: int
+    physical_display: str = ""
 
 
 def _boot_identity_digest(result: subprocess.CompletedProcess) -> str:
@@ -702,6 +714,121 @@ class AdbEmulatorClient:
                 "请在模拟器设置里把分辨率调为 1920x1080（横屏）", "ENV-CAP-003"
             )
         return frame
+
+    def _content_transport(self) -> int:
+        result = self._runner(self.adb, ["devices", "-l"])
+        _raise_on_adb_error(result, "内容目标检查")
+        matches = []
+        for line in (result.stdout or b"").decode("utf-8", "replace").splitlines():
+            fields = line.split()
+            if not fields or fields[0] != self.device.serial:
+                continue
+            ids = [match.group(1) for field in fields[2:]
+                   if (match := re.fullmatch(r"transport_id:([1-9][0-9]*)", field))]
+            matches.append(int(ids[0]) if fields[1:2] == ["device"] and len(ids) == 1 else 0)
+        if len(matches) != 1 or not matches[0]:
+            raise RuntimeError("无法唯一确认原模拟器的 ADB 连接会话")
+        return matches[0]
+
+    def content_target(self) -> AdbContentTarget:
+        """Resolve the configured endpoint once and read its boot via transport ID."""
+        transport_id = self._content_transport()
+        result = self._runner(
+            self.adb,
+            ["-t", str(transport_id), "shell", "cat", "/proc/sys/kernel/random/boot_id"],
+        )
+        boot = _boot_identity_digest(result)
+        if not boot or (self.boot_identity and boot != self.boot_identity):
+            raise RuntimeError("无法确认原模拟器的 Android 启动身份")
+        package, pid = self.device.game_package, self.device.game_pid
+        if package not in GAME_PACKAGES or type(pid) is not int or pid <= 0:
+            raise RuntimeError("无法确认内容输入的游戏进程")
+        return AdbContentTarget(self.device.serial, transport_id, boot, package, pid)
+
+    def _run_content_target(
+        self, target: AdbContentTarget, command: str, *, read: bool = False,
+        after_validation: Callable[[], None] | None = None,
+    ) -> subprocess.CompletedProcess:
+        if (
+            (target.serial, target.package, target.pid)
+            != (self.device.serial, self.device.game_package, self.device.game_pid)
+            or self._content_transport() != target.transport_id
+            or (self.boot_identity and self.boot_identity != target.boot)
+            or not re.fullmatch(r"[0-9a-f]{64}", target.boot)
+            or target.package not in GAME_PACKAGES
+            or type(target.pid) is not int or target.pid <= 0
+        ):
+            raise RuntimeError("模拟器的内容目标已变化，已拒绝抓图或输入")
+        # Check boot and process on the same shell and -t transport as the
+        # operation; a stale transport must not fall back to a serial or reconnect.
+        guard = (
+            'read -r boot < /proc/sys/kernel/random/boot_id || exit 41; '
+            'sum=$(printf "%s" "$boot" | sha256sum) || exit 41; '
+            f'[ "${{sum%% *}}" = "{target.boot}" ] || exit 42; '
+            f'[ "$(pidof {target.package})" = "{target.pid}" ] || exit 43; '
+        )
+        # This pilot only understands one unscaled landscape default display.
+        # Refuse absent or multiple display/focus records rather than guessing
+        # which display was captured or allowing Android to choose the tap target.
+        guard += (
+            'window_dump=$(dumpsys window) || exit 44; '
+            'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || exit 44; '
+            'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId=") || exit 44; '
+            'case "$top" in *mTopFocusedDisplayId=0) ;; *) exit 44;; esac; '
+            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || exit 44; '
+            '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
+            f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
+            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
+            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+            'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+            '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
+            '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+            'case "$viewports" in *"uniqueId=local:"*) ;; *) exit 45;; esac; '
+            'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
+            'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
+        )
+        if not read:
+            if not re.fullmatch(r"[0-9]+", target.physical_display):
+                raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
+            guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
+        if read:
+            guard += 'printf "%s\\n" "$physical"; '
+        if after_validation is not None:
+            after_validation()
+        result = self._runner(
+            self.adb, ["-t", str(target.transport_id), "exec-out" if read else "shell",
+                       f"{guard}exec {command}"],
+        )
+        # Do not leak boot identity, script text, or client stderr from this path.
+        if result.returncode != 0 or (not read and any(
+            marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS
+        )):
+            raise RuntimeError("模拟器同会话操作失败，未重试")
+        return result
+
+    def capture_content_target(self, target: AdbContentTarget) -> tuple[np.ndarray, AdbContentTarget]:
+        result = self._run_content_target(
+            target, 'screencap -d "$physical" -p', read=True,
+        )
+        display, _, raw = (result.stdout or b"").partition(b"\n")
+        # Some older exec-out implementations don't propagate a remote exit
+        # status. A guard failure still yields no valid PNG and cannot authorize.
+        if not re.fullmatch(rb"[0-9]+", display) or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("同会话抓图未返回 PNG")
+        frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
+            raise RuntimeError("同会话画面不符合横屏内容尺寸")
+        return frame, replace(target, physical_display=display.decode("ascii"))
+
+    def click_content_target(
+        self, target: AdbContentTarget, point: tuple[int, int], *,
+        after_validation: Callable[[], None],
+    ) -> None:
+        if not frame_geometry.is_content_point(point):
+            raise RuntimeError("拒绝在安卓渲染区外点击")
+        self._run_content_target(
+            target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
+        )
 
     def tap(self, x: int, y: int) -> None:
         result = self._runner(self.adb, [*self._base(), "shell", "input", "tap", str(x), str(y)])

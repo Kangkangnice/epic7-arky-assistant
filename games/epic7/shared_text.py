@@ -9,6 +9,7 @@ import re
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     TEXT_FALLBACK_SCALES,
@@ -133,6 +134,19 @@ def find_exact_text(
                                                    "error_type": type(error).__name__})
         return None
     return hits[0] if len(hits) == 1 else None
+
+
+def find_exact_content_text(
+    screen: np.ndarray,
+    region: frame_geometry.ContentSearchRegion,
+    expected: str,
+    *,
+    white_text: bool = False,
+) -> Match | None:
+    """Read a literal from a canonical capture and return its content-pixel center."""
+    frame_geometry.require_content_search(screen, region)
+    return find_exact_text(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
+                           white_text=white_text)
 
 
 def find_foreground_white_text(

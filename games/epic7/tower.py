@@ -18,12 +18,14 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
     BattleObservation,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -47,6 +49,7 @@ from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
     observe_battle_controls,
+    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
@@ -79,6 +82,17 @@ class TowerState(Enum):
     # 打满 25 层后弹出的「征服欧多马顿塔」叙述屏 —— **整条路线的终点**。
     # 认出它 ⇒ 立刻收工（``FloorsConquered``，退出码 2），**不点任何东西**。
     CONQUERED = "conquered"
+
+
+class TowerContentBattleEvidence(Enum):
+    """Read-only observations, never a route or input decision."""
+
+    INCONCLUSIVE = "inconclusive"
+    FAILED = "failed"
+    CLEAR = "clear"
+    CARD = "card"
+    MANUAL_HUD = "manual_hud"
+    AUTO_HUD = "auto_hud"
 
 
 # 日志用画面名：state.value -> 中文画面描述
@@ -660,6 +674,69 @@ class TowerStateMachine:
         return None
 
     # ---- 战斗监督 ----
+
+    def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
+        # Use the same template, search area and matcher policy as the legacy read.
+        # Only the local search window may include legacy padding.
+        region = self._REGIONS[name]
+        roi = frame_geometry.render_roi_for_legacy_region(render, region)
+        template = getattr(self.templates, name)
+        if roi is None or template is None:
+            raise ValueError(f"unsupported tower content battle anchor: {name}")
+        height, width = roi.pixels.shape[:2]
+        local_region = (0, 0, width, height)
+        local_size = (width, height)
+        hit = locate_with_fallback(
+            name, roi.pixels, template,
+            self._THRESHOLDS.get(name, self._THRESHOLD),
+            region=local_region, reference_size=local_size,
+            mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
+        )
+        if hit is not None:
+            return True
+        text = SHARED_TEXT_LABELS.get(name)
+        return text is not None and confirm_text_template(
+            roi.pixels, template, local_region, text, local_size,
+        ) is not None
+
+    def observe_battle_content(self, render: np.ndarray) -> TowerContentBattleEvidence:
+        """Shadow the confirmed battle phase on a raw RGB frame, without any action.
+
+        A recognized result wins over HUD remnants; inconclusive is not a
+        non-battle verdict. This does not detect entry to battle, confirm a floor,
+        or supply an auto-toggle point. Production still uses observe_battle.
+        """
+        evidence = TowerContentBattleEvidence
+        if (
+            self.state is not TowerState.BATTLE
+            or self._REFERENCE_SIZE != frame_geometry.REFERENCE_SIZE
+        ):
+            return evidence.INCONCLUSIVE
+        try:
+            if not valid_game_frame_content(render):
+                return evidence.INCONCLUSIVE
+            if self._content_battle_anchor(render, "battle_failed"):
+                return evidence.FAILED
+            if self._content_battle_anchor(render, "result_clear"):
+                return evidence.CLEAR
+            decide = self._content_battle_anchor(render, "card_decide")
+            hint = self._content_battle_anchor(render, "card_hint")
+            if decide and hint:
+                return evidence.CARD
+            if decide or hint:
+                return evidence.INCONCLUSIVE
+            layout = observe_battle_controls_content(render)
+            if layout is BattleControls.AUTO_CONTROLS:
+                return evidence.AUTO_HUD
+            if self._content_battle_anchor(render, "auto_off"):
+                return evidence.MANUAL_HUD
+            # Three rings on a dark background alone are not reliable raw evidence.
+            if layout is BattleControls.MANUAL_CONTROLS:
+                return evidence.MANUAL_HUD
+        except ValueError:
+            # Incompatible search/crop geometry must not be taken as no result veto.
+            pass
+        return evidence.INCONCLUSIVE
 
     def observe_battle(
         self,

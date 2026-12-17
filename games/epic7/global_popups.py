@@ -701,6 +701,8 @@ def find_intimacy_level_up_dismiss(
 def find_network_retry(
     screen: np.ndarray,
     templates: NetworkReconnectTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """识别断线提示并返回本次可用的重试位置。
 
@@ -710,6 +712,9 @@ def find_network_retry(
     全屏横带的中心可能位于文案与按钮之间，因此不能把中心点击等同于重试成功。
     模板文案未命中时，精确文字兜底必须同时定位「点击重试」，否则返回 None。
     """
+    if content_render is not None and templates.retry_button is not None:
+        raise ValueError("network retry template requires whole reference frame competition")
+    reader = _PopupRegionReader(screen, content_render)
     for message_template in (
         templates.message,
         templates.message_alt,
@@ -717,13 +722,7 @@ def find_network_retry(
     ):
         if message_template is None:
             continue
-        message = find_template(
-            screen,
-            message_template,
-            _NETWORK_THRESHOLD,
-            region=_MESSAGE_REGION,
-            reference_size=_REFERENCE_SIZE,
-        )
+        message = reader.template(message_template, _NETWORK_THRESHOLD, _MESSAGE_REGION)
         if message is not None:
             if templates.retry_button is not None:
                 retry = find_template(
@@ -734,20 +733,19 @@ def find_network_retry(
                 )
                 if retry is not None:
                     return Match(retry.center, message.score)
-            return Match(
-                (screen.shape[1] // 2, screen.shape[0] // 2), message.score
-            )
+            # Keep the legacy fallback's semantic point; the center of the
+            # content frame has a different location once padding is removed.
+            width, height = _REFERENCE_SIZE if content_render is not None else (screen.shape[1], screen.shape[0])
+            return Match((width // 2, height // 2), message.score)
     if templates.message is None:
         return None
-    message = confirm_text_template(
-        screen, templates.message, _MESSAGE_REGION, "网络连接异常，请重新连接",
-        _REFERENCE_SIZE, threshold=_NETWORK_THRESHOLD, white_text=True,
+    message = reader.confirm(
+        templates.message, _MESSAGE_REGION, "网络连接异常，请重新连接",
+        threshold=_NETWORK_THRESHOLD, white_text=True,
     )
     if message is None:
         return None
-    retry = find_exact_text(
-        screen, (700, 650, 520, 140), "点击重试", _REFERENCE_SIZE, white_text=True,
-    )
+    retry = reader.exact((700, 650, 520, 140), "点击重试", white_text=True)
     return Match(retry.center, min(message.score, retry.score)) if retry is not None else None
 
 
@@ -795,14 +793,21 @@ class _PopupRegionReader:
 
     def confirm(
         self, template: np.ndarray, region: tuple[int, int, int, int], literal: str,
+        *, threshold: float | None = None, white_text: bool = False,
     ) -> Match | None:
+        options = {} if threshold is None else {"threshold": threshold}
+        if white_text:
+            options["white_text"] = True
         return self._window(region, lambda view, box, size: confirm_text_template(
-            view, template, box, literal, size,
+            view, template, box, literal, size, **options,
         ))
 
-    def exact(self, region: tuple[int, int, int, int], literal: str) -> Match | None:
+    def exact(
+        self, region: tuple[int, int, int, int], literal: str, *, white_text: bool = False,
+    ) -> Match | None:
+        options = {"white_text": True} if white_text else {}
         return self._window(region, lambda view, box, size: find_exact_text(
-            view, box, literal, size,
+            view, box, literal, size, **options,
         ))
 
 
@@ -1620,6 +1625,8 @@ def find_weekly_rank_select_action(
 def find_web_network_error_close(
     screen: np.ndarray,
     templates: WebNetworkErrorTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认网页的「网络错误」长条，命中就返回**网页容器右上角那颗 X** 当点击点。
 
@@ -1641,22 +1648,11 @@ def find_web_network_error_close(
     长条是**判据**（认事），X 是**定位**（认点），X 换皮肤只会让定位失败（返回 None，
     保守不动手），不会让判据失真。
     """
-    message = find_template(
-        screen,
-        templates.message,
-        _WEB_NETWORK_THRESHOLD,
-        region=_WEB_NETWORK_MESSAGE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    message = reader.template(templates.message, _WEB_NETWORK_THRESHOLD, _WEB_NETWORK_MESSAGE_REGION)
     if message is None:
         return None
-    close = find_template(
-        screen,
-        templates.close,
-        _WEB_ERROR_CLOSE_THRESHOLD,
-        region=_WEB_ERROR_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.template(templates.close, _WEB_ERROR_CLOSE_THRESHOLD, _WEB_ERROR_CLOSE_REGION)
     if close is None:
         # 长条在、X 却定位不到 ⇒ **不动手**（返回 None 让上层照旧失败并留诊断），
         # 而不是退回一个猜的坐标：这一点旁边就是屏幕右边缘，点偏了没有第二次机会。
@@ -2658,12 +2654,15 @@ def find_date_change_close(
 def find_login_reward_close(
     screen: np.ndarray,
     templates: LoginRewardTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
             _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
+            content_render=content_render,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -2673,6 +2672,7 @@ def find_login_reward_close(
         templates.close,
         _LOGIN_REWARD_TITLE_REGION,
         _LOGIN_REWARD_CLOSE_REGION,
+        content_render=content_render,
     )
 
 

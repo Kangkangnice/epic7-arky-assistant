@@ -70,3 +70,60 @@ def test_non_template_observation_preserves_real_details_without_fabricated_scor
         assert event["threshold"] is None
         assert event["result"] == "conflict"
         assert event["details"] == {"ocr": (1, 1), "glyph": (0, 1)}
+        assert "coordinate_space" not in event
+
+
+def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, monkeypatch):
+    import json
+    from zipfile import ZipFile
+
+    import cv2
+    import numpy as np
+    import pytest
+
+    from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, operation_basis
+    from auto_game_unified.core.frame_geometry import embed_render_frame
+    from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, record_observation
+    from auto_game_unified.core.runtime import Runtime
+
+    monkeypatch.delenv(FAILURE_WINDOW_ENV, raising=False)
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    raw[50:56, 100:108] = (200, 50, 20)
+    legacy = embed_render_frame(raw)
+    frames = iter((raw, legacy))
+    clicks = []
+    runtime = Runtime(lambda: next(frames), clicks.append, diagnostic_dir=tmp_path)
+
+    def observe(frame, region=(100, 50, 8, 6), center=(104, 53)):
+        record_observation("anchor", "raw", "hit", frame=frame, details={}, region=region,
+                           center=center, coordinate_space=CONTENT_PIXELS)
+
+    with recognition_scope():
+        captured = runtime.capture()
+        assert runtime.capture() is legacy
+        for invalid in (legacy, captured.copy(), captured[50:56, 100:108]):
+            with pytest.raises(ValueError):
+                observe(invalid)
+        with pytest.raises(ValueError):
+            observe(captured, (1919, 1079, 2, 2))
+        with pytest.raises(ValueError):
+            observe(captured, center=(1920, 1080))
+        observe(captured)
+        assert len(recognition_snapshot()) == 1
+        with operation_basis(runtime, captured):
+            runtime.click((104, 53), "fixture click")
+        runtime.record_failure(RuntimeError("fixture"))
+
+    assert clicks == [(104, 53)]
+    with ZipFile(tmp_path / "last_failure.zip") as archive:
+        manifest = json.loads(archive.read("incident.json"))
+        [action] = manifest["operations"]
+        [measurement] = action["same_frame_measurements"]
+        assert action["frame"] == measurement["frame"] == 1
+        assert measurement["coordinate_space"] == CONTENT_PIXELS
+        assert measurement["frame_size"] == [1920, 1080]
+        assert measurement["region"] == [100, 50, 8, 6]
+        assert measurement["center"] == [104, 53]
+        png = np.frombuffer(archive.read(action["image"]), dtype=np.uint8)
+        image = cv2.cvtColor(cv2.imdecode(png, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+        assert np.array_equal(image, raw)

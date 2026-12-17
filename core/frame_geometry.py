@@ -169,3 +169,33 @@ def compatible_render_roi(
     if not np.array_equal(window.pixels, legacy[y:y + h, x:x + w]):
         return None
     return window
+
+
+@dataclass(frozen=True, slots=True)
+class ContentSearchRegion:
+    """A fully visible ROI in physical game pixels; no legacy padding."""
+
+    rect: tuple[int, int, int, int]
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.rect, tuple) or len(self.rect) != 4
+                or any(type(value) is not int for value in self.rect)):
+            raise ValueError("content search region must be a four-integer rectangle")
+        x, y, w, h = self.rect
+        if (not is_content_point((x, y)) or min(w, h) <= 0
+                or not is_content_point((x + w - 1, y + h - 1))):
+            raise ValueError("search rectangle must lie inside game content")
+
+    @classmethod
+    def from_legacy(cls, rect: tuple[int, int, int, int]) -> ContentSearchRegion:
+        """Map a complete legacy pixel window without silently removing edge pixels."""
+        native = clip_legacy_region_to_render(rect)
+        if native is None or native[2:] != rect[2:]:
+            raise ValueError("legacy search rectangle intersects canvas padding")
+        return cls(native)
+
+
+def require_content_search(frame: np.ndarray, region: ContentSearchRegion) -> None:
+    require_render_frame(frame)
+    if not isinstance(region, ContentSearchRegion):
+        raise TypeError("content search requires an explicit ContentSearchRegion")

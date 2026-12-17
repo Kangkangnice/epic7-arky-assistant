@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 import subprocess
+from time import perf_counter
 from typing import Callable
 
 import cv2
@@ -20,10 +21,11 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
+from auto_game_unified.core.content_target import BoundContentFrame, ContentFrameSlot
 from auto_game_unified.core.environment_trace import note
 from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
-    AdbDeviceSpec,
+    AdbContentTarget, AdbDeviceSpec,
     AdbEmulatorClient,
     EmulatorNotFound,
     find_adb,
@@ -87,6 +89,7 @@ class Epic7Window:
         connection: AdbConnection | None = None,
     ) -> None:
         # title 为兼容参数，不参与判断。
+        self._bound_content = ContentFrameSlot[AdbContentTarget]()
         self.title = title
         self.viewport = WindowViewport(self._rect)
         config = connection if connection is not None else environment_connection()
@@ -149,13 +152,31 @@ class Epic7Window:
 
     def capture(self) -> np.ndarray:
         """Capture the compatibility canvas used by normal route execution."""
+        self._bound_content.clear()
         return self._legacy_canvas(self._capture_rgb())
 
     def capture_content(self) -> np.ndarray:
         """Capture raw game RGB for read-only consumers, without the legacy canvas."""
+        self._bound_content.clear()
         render = self._capture_rgb()
         frame_geometry.require_render_frame(render)
         return render
+
+    def capture_bound_content(self) -> BoundContentFrame:
+        """Acquire content from one installed ADB transport and process."""
+        self._bound_content.clear()
+        target = self._client.content_target()
+        started = perf_counter()
+        bgr, target = self._client.capture_content_target(target)
+        return self._bound_content.capture(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), target, started)
+
+    def click_bound_content(self, frame: BoundContentFrame, point: tuple[int, int]) -> None:
+        """Consume one captured frame and send only on its original ADB transport."""
+        target, started = self._bound_content.claim(frame)
+        self._require_content(point, "点击")
+        self._client.click_content_target(
+            target, point, after_validation=lambda: self._bound_content.check_age(started),
+        )
 
     def _capture_rgb(self) -> np.ndarray:
         # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
@@ -175,6 +196,7 @@ class Epic7Window:
         return render_point
 
     def click(self, point: tuple[int, int]) -> None:
+        self._bound_content.clear()
         self._client.tap(*self._to_render(point, "点击"))
 
     def _require_content(self, point: tuple[int, int], action: str) -> None:
@@ -183,6 +205,7 @@ class Epic7Window:
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Tap an integer pixel in the raw 1920×1080 game image."""
+        self._bound_content.clear()
         self._require_content(point, "点击")
         self._client.tap(*point)
 
@@ -192,6 +215,7 @@ class Epic7Window:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
+        self._bound_content.clear()
         self._swipe_render(
             self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
         )
@@ -200,6 +224,7 @@ class Epic7Window:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between two raw game pixels without a legacy coordinate transform."""
+        self._bound_content.clear()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
@@ -222,6 +247,7 @@ class Epic7Window:
 
     def back(self) -> None:
         """安卓标准返回键。"""
+        self._bound_content.clear()
         self._client.back()
 
     def activate(self) -> None:

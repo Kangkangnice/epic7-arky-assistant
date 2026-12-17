@@ -6,8 +6,11 @@ import math
 from typing import Iterator, NotRequired, Protocol, TypedDict
 from weakref import ReferenceType, ref
 
+from auto_game_unified.core.frame_geometry import RENDER_SIZE, is_content_point, require_render_frame
+
 MAX_EVENTS = 4096
 MAX_FRAME_IDENTITIES = 64
+CONTENT_PIXELS = "game_content_px"
 
 
 class MatchMeasurement(Protocol):
@@ -30,6 +33,8 @@ class RecognitionEvent(TypedDict):
     result: str
     frame: int | None
     details: NotRequired[dict[str, object]]
+    coordinate_space: NotRequired[str]
+    frame_size: NotRequired[tuple[int, int]]
 
 
 class RecognitionTrace:
@@ -113,17 +118,35 @@ def record_observation(name: str, method: str, result: str, *,
                        threshold: float | None = None,
                        score: float | None = None,
                        scale: float | None = None,
-                       center: tuple[int, int] | None = None) -> None:
+                       center: tuple[int, int] | None = None,
+                       coordinate_space: str | None = None) -> None:
     trace = _TRACE.get()
     if trace is None:
         return
-    trace.events.append({
+    identity = frame_id(frame)
+    event: RecognitionEvent = {
         "name": name, "method": method, "threshold": threshold,
         "score": score if score is not None and math.isfinite(score) else None,
         "scale": scale if scale is not None and math.isfinite(scale) else None,
         "center": center, "region": region,
-        "result": result, "frame": frame_id(frame), "details": details,
-    })
+        "result": result, "frame": identity, "details": details,
+    }
+    if coordinate_space is not None:
+        if coordinate_space != CONTENT_PIXELS or identity is None:
+            raise ValueError("content observations require the registered capture frame")
+        if not hasattr(frame, "shape") or not hasattr(frame, "dtype"):
+            raise ValueError("content observations require the raw game RGB frame")
+        require_render_frame(frame)
+        if center is not None and not is_content_point(center):
+            raise ValueError("center must lie inside game content")
+        if region is not None:
+            x, y, w, h = region
+            if (not is_content_point((x, y)) or type(w) is not int or type(h) is not int
+                    or min(w, h) < 1 or not is_content_point((x + w - 1, y + h - 1))):
+                raise ValueError("region must lie inside game content")
+        event["coordinate_space"] = CONTENT_PIXELS
+        event["frame_size"] = RENDER_SIZE
+    trace.events.append(event)
 
 
 def frame_id(frame: object) -> int | None:

@@ -905,6 +905,21 @@ def scan_unique_template(
     )
 
 
+def scan_unique_content_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: frame_geometry.ContentSearchRegion,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> CandidateScan:
+    """Search a canonical capture and return a center in its actual pixels."""
+    frame_geometry.require_content_search(screen, region)
+    return scan_unique_template(screen, template, threshold, region.rect,
+                                frame_geometry.RENDER_SIZE, mode=mode, template_scale=template_scale)
+
+
 def _scan_unique_uncached(
     screen: np.ndarray, template: np.ndarray, threshold: float,
     region: tuple[int, int, int, int] | None, reference_size: tuple[int, int] | None,

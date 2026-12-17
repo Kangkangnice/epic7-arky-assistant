@@ -38,7 +38,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
-from auto_game_unified.core.failure_history import MAX_FRAMES, additional_incident_paths
+from auto_game_unified.core.failure_history import MAX_FRAMES, MAX_OPERATIONS, additional_incident_paths
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home, environment_entries
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
@@ -78,7 +78,7 @@ config/          运行环境与勾选配置
 诊断画面仅包含游戏窗口，不包含桌面或其他程序。
 """
 
-_INVESTIGATE = """# 诊断包阅读顺序
+_INVESTIGATE = f"""# 诊断包阅读顺序
 
 本文件供维护者与自动化处理使用。按顺序阅读，前一步已能定性时不必继续。
 
@@ -91,7 +91,7 @@ _INVESTIGATE = """# 诊断包阅读顺序
   - 分数低于阈值：该次匹配分数未达阈值；结合画面、搜索区、缩放与模板核查原因。
   - `observed=true` 仅表示该项判据命中；结合页面组合规则及其他证据核查判页。
 - `recent_output`：外层进程记录的最后若干行。
-- `operations`：最近10次输入尝试，image 指向无损图片；decision_frame 是调用方明确提供的决策图，last_capture_only 仅是最近抓帧；same_frame_measurements 是同帧实际测量，不代表全部参与决策。
+- `operations`：最近 {MAX_OPERATIONS} 次输入尝试，image 指向无损图片；decision_frame 是调用方明确提供的决策图，last_capture_only 仅是最近抓帧；same_frame_measurements 是同帧实际测量，不代表全部参与决策。
 - `recognition_trace`：故障前有限条实际匹配测量；frame 为运行内采集序号，未关联原始采集对象时为空；不是重新计算的失败帧分数。
 - `exception_stack`：实际异常的调用位置（最多32帧），没有堆栈证据时为空；不包含局部变量或源码文本。
 - `frames_compressed`：帧已转为 JPG，尺寸不变。

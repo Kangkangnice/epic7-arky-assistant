@@ -8,7 +8,7 @@ from threading import RLock
 from time import time
 from typing import Iterator
 
-DEFAULT_KEEP = 20
+DEFAULT_KEEP = 10
 DEFAULT_MAX_AGE_DAYS = 30
 DEFAULT_ARCHIVE_BYTES = 50_000_000
 DEFAULT_TOTAL_BYTES = 1_000_000_000

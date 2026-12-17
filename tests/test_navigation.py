@@ -963,74 +963,33 @@ class NavigationTests(unittest.TestCase):
         self.assertIn(QUICK_MENU_PAGE, PAGE_LABELS)
 
     def test_quick_menu_identity_requires_both_entry_icons(self):
-        """``observe()`` 判快捷菜单时**必须同时**要两个入口图标，缺一不可。
+        """缺任一入口图标时，常规判页和原图拦截都不能判成快捷菜单。"""
+        from unittest.mock import patch
 
-        为什么这条要用 AST 静态守、而不是跑夹具：**三张菜单帧上两个图标都在**，
-        所以「只用一个图标」在夹具上与「两个都要」**完全等价** —— 夹具分辨不出来
-        （实测：把判据改成只用 ``quick_menu_hero``，``-k quick_menu`` 照样全绿）。
-        但生产里两个图标**会各自单独消失**（某一个入口因账号进度/活动被隐藏），
-        那时「只用一个」就会把一个**不是菜单**的画面认成菜单，导航链据此跳过
-        「打开菜单」那一步，直接去点菜单里的图标 —— 点在底页上，跑飞。
+        from auto_game_unified.core.frame_geometry import render_view
 
-        反向验证：把源码里的 ``if menu_hero and menu_knights:`` 改成
-        ``if menu_hero:``，这一条立刻红并点名缺了哪个。
-        """
-        import ast
-        from pathlib import Path
+        # 实际截图上双锚都存在；在定位结果处独立屏蔽每个锚，模拟单锚可见。
+        screen = fixture("quick_menu_over_lobby")
+        render = render_view(screen)
+        navigator = self.navigator([])
+        locate = navigator._locate
 
-        source = (
-            Path(__file__).resolve().parents[1] / "games" / "epic7" / "navigation.py"
-        ).read_text(encoding="utf-8")
-        tree = ast.parse(source)
+        for observer, frame in (
+            (navigator.observe, screen),
+            (navigator.observe_navigation_blocker_content, render),
+        ):
+            for missing in (None, "quick_menu_hero", "quick_menu_knights"):
+                with self.subTest(observer=observer.__name__, missing=missing):
+                    def locate_with_missing(frame, name, *args, _missing=missing, **kwargs):
+                        if name == _missing:
+                            return None
+                        return locate(frame, name, *args, **kwargs)
 
-        # 先找 ``if <变量名> and <变量名>:`` 形状的判据，变量名以 menu_ 开头。
-        candidate: ast.BoolOp | None = None
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.If):
-                continue
-            test = node.test
-            if not isinstance(test, ast.BoolOp) or not isinstance(test.op, ast.And):
-                continue
-            names = [v.id for v in test.values if isinstance(v, ast.Name)]
-            if names and all(name.startswith("menu_") for name in names):
-                candidate = test
-                break
-        self.assertIsNotNone(candidate, "observe() 里没找到快捷菜单的双图标判据")
-        assert candidate is not None
+                    with patch.object(navigator, "_locate", side_effect=locate_with_missing):
+                        observation = observer(frame)
 
-        # 两项都必须由明确的导航锚点赋值，含现场对照时的前景取图入口。
-        wanted = {v.id for v in candidate.values if isinstance(v, ast.Name)}
-        located: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and isinstance(node.value, ast.Call)
-            ):
-                continue
-            call = node.value
-            if not (
-                getattr(call.func, "attr", None) == "_locate"
-                or isinstance(call.func, ast.Name) and call.func.id == "shadow_anchor"
-            ):
-                continue
-            anchor = next(
-                (
-                    arg.value
-                    for arg in call.args
-                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-                ),
-                None,
-            )
-            if anchor:
-                located[node.targets[0].id] = anchor
-
-        self.assertEqual(
-            {"quick_menu_hero", "quick_menu_knights"},
-            {located.get(name) for name in wanted},
-            "快捷菜单判据必须同时要求 quick_menu_hero 与 quick_menu_knights",
-        )
+                    page = observation.name if observation is not None else None
+                    self.assertEqual(missing is None, page == QUICK_MENU_PAGE)
 
     def test_hero_navigation_retries_when_equipment_tab_does_not_exit(self):
         clicks: list[tuple[int, int]] = []

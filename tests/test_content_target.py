@@ -127,7 +127,7 @@ def pc(monkeypatch):
     game._user32.GetForegroundWindow.return_value = 999
     monkeypatch.setattr(pc_window.psutil, "Process",
                         lambda _: MagicMock(create_time=lambda: state["started"]))
-    monkeypatch.setattr(game, "_rect", lambda _: state["rect"])
+    monkeypatch.setattr(game, "_rect", lambda _hwnd, **_kwargs: state["rect"])
     monkeypatch.setattr(game, "_find_window", MagicMock(side_effect=[hwnd]))
     monkeypatch.setattr(game, "_capture_client_bitblt", MagicMock(return_value=raw))
     monkeypatch.setattr(game, "_ensure_input_allowed", MagicMock())
@@ -540,67 +540,81 @@ def _battle_menu_capture():
     return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
 
-def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
-    """Replay just Expedition's actual first navigation step through bound ADB."""
+def _replay_bound_lobby_hop(window, frames, get_phase, before_dispatch):
+    """Run Expedition's declared first step, not a hand-picked fake navigation path."""
     from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
     from auto_game_unified.games.epic7.modes import MODE_SPECS
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
     from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 
-    window, calls, state = adb
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     assert step.source == "lobby" and step.anchor == "lobby_battle"
     plan = NavigationPlan("bound-battle-menu-hop", (step,))
-    initial = "lobby"
-    frames = {}
-    for name, rgb in ((initial, lobby), ("destination", destination)):
-        ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-        assert ok
-        frames[name] = (png.tobytes(), frame_geometry.embed_render_frame(rgb))
-    state["png"] = frames[initial][0]
     captures, logs = [], []
     clock = 0.0
-    phase = initial
 
     def sleep(seconds):
         nonlocal clock
         clock += seconds
 
-    def on_dispatch():
-        nonlocal phase
-        if land:
-            phase = "destination"
-            state["png"] = frames[phase][0]
-
-    state["after_dispatch"] = on_dispatch
-
     def capture():
         ticket = window.capture_bound_content()
+        phase = get_phase()
         # Feed normal page observation the very same pixels as the native ticket.
-        canvas = frames[phase][1]
+        canvas = frames[phase]
         assert np.array_equal(ticket.rgb, frame_geometry.render_view(canvas))
         captures.append((phase, ticket))
         return canvas
 
     def dispatch(legacy_point):
         source, ticket = captures[-1]
-        assert source == "lobby" and navigator.observe(frames[source][1]).name == "lobby"
+        assert source == "lobby" and navigator.observe(frames[source]).name == "lobby"
         match = locate_battle_in_render(ticket.rgb, navigator.templates.lobby_battle)
         assert match is not None
         dx, dy = navigator._click_offset(step.anchor)
         native_point = (match.center[0] + dx, match.center[1] + dy)
         # Oracle comparison only: the actual tap is not calculated from the legacy point.
         assert native_point == frame_geometry.to_render_point(legacy_point) == (1818, 486)
-        if invalidate == "intervening capture":
-            window.capture_bound_content()
-        elif invalidate == "other transport":
-            state["transport"] = 12
+        before_dispatch()
         window.click_bound_content(ticket, native_point)
 
     runtime = Runtime(capture, dispatch, emit=logs.append, monotonic=lambda: clock)
     navigator = Epic7Navigator(
         build_navigation_templates(Path(__file__).resolve().parents[1] / "games/epic7/templates"),
         runtime, sleep=sleep, transition_frames=2,
+    )
+    return navigator, plan, runtime, captures, logs
+
+
+def _bound_lobby_hop(adb, lobby, destination, *, invalidate=None, land=True):
+    """Replay a declared first hop with an inert ADB runner and two archives."""
+    window, calls, state = adb
+    raw = {"lobby": lobby, "destination": destination}
+    encoded = {}
+    for name, rgb in raw.items():
+        ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        assert ok
+        encoded[name] = png.tobytes()
+    state["png"] = encoded["lobby"]
+    phase = "lobby"
+
+    def on_dispatch():
+        nonlocal phase
+        if land:
+            phase = "destination"
+            state["png"] = encoded[phase]
+
+    state["after_dispatch"] = on_dispatch
+
+    def before_dispatch():
+        if invalidate == "intervening capture":
+            window.capture_bound_content()
+        elif invalidate == "other transport":
+            state["transport"] = 12
+
+    frames = {name: frame_geometry.embed_render_frame(rgb) for name, rgb in raw.items()}
+    navigator, plan, runtime, captures, logs = _replay_bound_lobby_hop(
+        window, frames, lambda: phase, before_dispatch,
     )
     return navigator, plan, runtime, calls, captures, logs
 
@@ -644,3 +658,173 @@ def test_adb_bound_lobby_hop_does_not_accept_shell_ack_without_destination(adb, 
     assert any("input touchscreen" in " ".join(call) for call in calls)
     assert all(name == "lobby" for name, _ in captures)
     assert not any("状态=转场确认" in line or "状态=导航完成" in line for line in logs)
+
+@pytest.fixture
+def pc_lobby_os(monkeypatch):
+    """Fake Win32/psutil/GDI boundaries; leave the window adapter itself real."""
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    window = Epic7PcWindow(sleep_fn=lambda _: None)
+    os_calls = window._user32 = MagicMock()
+    state = {
+        "hwnd": 123, "origin": (10, 20), "size": (1920, 1080),
+        "phase": "lobby", "foreground": 999, "pid": 1000,
+    }
+    # Simulate enumeration without a Windows callback trampoline on Linux.
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *_types: lambda cb: cb, raising=False)
+    monkeypatch.setattr(
+        ctypes, "windll", SimpleNamespace(kernel32=MagicMock(), advapi32=MagicMock()), raising=False,
+    )
+    monkeypatch.setattr(
+        pc_window.psutil, "Process",
+        lambda _pid: SimpleNamespace(name=lambda: "epicseven.exe", create_time=lambda: 123.0),
+    )
+    os_calls.EnumWindows.side_effect = lambda cb, data: cb(state["hwnd"], data)
+    os_calls.IsWindow.side_effect = lambda hwnd: hwnd == state["hwnd"]
+    os_calls.IsIconic.return_value = False
+    os_calls.GetWindowTextLengthW.return_value = len(window._TITLE)
+
+    def read_title(_hwnd, out, _size):
+        out.value = window._TITLE
+        return len(out.value)
+
+    def read_process(hwnd, pointer):
+        assert hwnd == state["hwnd"]
+        ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = state["pid"]
+        return 50
+
+    def read_rect(hwnd, pointer):
+        assert hwnd == state["hwnd"]
+        rect = ctypes.cast(pointer, ctypes.POINTER(wintypes.RECT)).contents
+        rect.right, rect.bottom = state["size"]
+        return 1
+
+    def translate_point(hwnd, pointer):
+        assert hwnd == state["hwnd"]
+        point = ctypes.cast(pointer, ctypes.POINTER(wintypes.POINT)).contents
+        point.x, point.y = state["origin"]
+        return 1
+
+    def read_cursor(pointer):
+        cursor = ctypes.cast(pointer, ctypes.POINTER(wintypes.POINT)).contents
+        cursor.x, cursor.y = 640, 480
+        return 1
+
+    os_calls.GetWindowTextW.side_effect = read_title
+    os_calls.GetWindowThreadProcessId.side_effect = read_process
+    os_calls.GetClientRect.side_effect = read_rect
+    os_calls.ClientToScreen.side_effect = translate_point
+    os_calls.GetCursorPos.side_effect = read_cursor
+    os_calls.GetForegroundWindow.side_effect = lambda: state["foreground"]
+    return window, os_calls, state
+
+
+def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, changed=None, land=True):
+    window, os_calls, state = pc_lobby_os
+    rgb = {"lobby": lobby, "destination": destination}
+    frames = {name: frame_geometry.embed_render_frame(frame) for name, frame in rgb.items()}
+    window._gdi_capture = MagicMock()
+    window._gdi_capture.capture.side_effect = lambda hwnd, *_size: rgb[state["phase"]]
+
+    def post_message(hwnd, message, *_args):
+        assert hwnd == 123
+        if land and message == pc_window._WM_LBUTTONUP:
+            state["phase"] = "destination"
+        return 1
+
+    os_calls.PostMessageW.side_effect = post_message
+
+    def before_dispatch():
+        if changed == "window replaced":
+            state["hwnd"] = 124
+        elif changed == "client moved":
+            state["origin"] = (11, 20)
+        elif changed == "client resized":
+            state["size"] = (1919, 1080)
+        elif changed == "projection failed":
+            os_calls.ClientToScreen.side_effect = lambda *_: 0
+        elif changed == "client rect query failed":
+            os_calls.GetClientRect.side_effect = lambda *_: 0
+
+    return _replay_bound_lobby_hop(window, frames, lambda: state["phase"], before_dispatch)
+
+
+def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(pc_lobby_os, actual_lobby_render):
+    navigator, plan, runtime, captures, logs = _setup_bound_pc_lobby_hop(
+        pc_lobby_os, actual_lobby_render, _battle_menu_capture(),
+    )
+    window, os_calls, state = pc_lobby_os
+    navigator.navigate(plan.mode, plan=plan)
+    assert [call.args for call in window._gdi_capture.capture.call_args_list] == [
+        (123, 1920, 1080),
+    ] * len(captures)
+    assert os_calls.EnumWindows.call_count == len(captures)  # No reselect during send.
+    assert [phase for phase, _ in captures[-2:]] == ["destination", "destination"]
+    assert captures[-1][1] is not captures[-2][1]
+    assert navigator.observe(runtime.last_frame()).name in plan.steps[0].targets
+    assert any("状态=转场确认" in line for line in logs)
+    assert any("状态=导航完成" in line for line in logs)
+    packed = (486 << 16) | 1818
+    assert [call.args for call in os_calls.PostMessageW.call_args_list] == [
+        (123, pc_window._WM_MOUSEMOVE, 0, packed),
+        (123, pc_window._WM_LBUTTONDOWN, pc_window._MK_LBUTTON, packed),
+        (123, pc_window._WM_LBUTTONUP, 0, packed),
+    ]
+    assert [call.args for call in os_calls.SetCursorPos.call_args_list] == [(1828, 506), (640, 480)]
+    assert state["foreground"] == 999
+    os_calls.SendInput.assert_not_called()
+    os_calls.SetForegroundWindow.assert_not_called()
+
+
+@pytest.mark.parametrize("changed", ["window replaced", "client moved", "client resized"])
+def test_pc_bound_lobby_hop_refuses_changed_target_without_input(pc_lobby_os, actual_lobby_render, changed):
+    navigator, plan, _, captures, logs = _setup_bound_pc_lobby_hop(
+        pc_lobby_os, actual_lobby_render, _battle_menu_capture(), changed=changed,
+    )
+    window, os_calls, _ = pc_lobby_os
+    with pytest.raises(SceneEvidenceUnconfirmed, match="窗口不可用|位置或进程已变化|客户区尺寸已变化"):
+        navigator.navigate(plan.mode, plan=plan)
+    assert all(phase == "lobby" for phase, _ in captures)
+    assert all(call.args[0] == 123 for call in window._gdi_capture.capture.call_args_list)
+    assert os_calls.EnumWindows.call_count == len(captures)
+    assert not any("状态=导航完成" in line for line in logs)
+    os_calls.SetCursorPos.assert_not_called()
+    os_calls.PostMessageW.assert_not_called()
+    os_calls.SendInput.assert_not_called()
+    os_calls.SetForegroundWindow.assert_not_called()
+
+
+def test_pc_bound_lobby_hop_does_not_accept_message_ack_without_arrival(pc_lobby_os, actual_lobby_render):
+    navigator, plan, _, captures, logs = _setup_bound_pc_lobby_hop(
+        pc_lobby_os, actual_lobby_render, _battle_menu_capture(), land=False,
+    )
+    _, os_calls, _ = pc_lobby_os
+    with pytest.raises(RuntimeError, match="导航转场.*失败"):
+        navigator.navigate(plan.mode, plan=plan)
+    assert os_calls.PostMessageW.call_count >= 3
+    assert all(phase == "lobby" for phase, _ in captures)
+    assert not any("状态=转场确认" in line or "状态=导航完成" in line for line in logs)
+    os_calls.SendInput.assert_not_called()
+
+@pytest.mark.parametrize(("changed", "reason"), [
+    ("projection failed", "无法换算.*屏幕原点"),
+    ("client rect query failed", "无法读取.*客户区"),
+])
+def test_pc_bound_lobby_hop_refuses_failed_client_geometry_from_zero_origin(
+    pc_lobby_os, actual_lobby_render, changed, reason,
+):
+    _, os_calls, state = pc_lobby_os
+    # With a genuine origin at (0, 0), a failed ClientToScreen leaves the zero
+    # POINT looking like a perfectly unchanged origin unless its result is checked.
+    state["origin"] = (0, 0)
+    navigator, plan, _, captures, logs = _setup_bound_pc_lobby_hop(
+        pc_lobby_os, actual_lobby_render, _battle_menu_capture(), changed=changed,
+    )
+    with pytest.raises(SceneEvidenceUnconfirmed, match=reason):
+        navigator.navigate(plan.mode, plan=plan)
+    assert all(phase == "lobby" for phase, _ in captures)
+    assert not any("状态=导航完成" in line for line in logs)
+    os_calls.SetCursorPos.assert_not_called()
+    os_calls.PostMessageW.assert_not_called()
+    os_calls.SendInput.assert_not_called()

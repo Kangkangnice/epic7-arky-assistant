@@ -312,7 +312,7 @@ class Epic7PcWindow:
 
     # ---- geometry ---------------------------------------------------------
 
-    def _rect(self, hwnd=None) -> WindowRect:
+    def _rect(self, hwnd=None, *, require_projection: bool = False) -> WindowRect:
         """Return the window's *client* area (game canvas only, no title bar).
 
         The emulator backend captures the Android render area without any OS chrome;
@@ -322,9 +322,13 @@ class Epic7PcWindow:
             hwnd = self._find_window()
         client = wintypes.RECT()
         if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
+            if require_projection:
+                raise SceneEvidenceUnconfirmed("无法读取原 PC 窗口客户区")
             raise RuntimeError("无法读取 Epic Seven PC 窗口客户区")
         point = wintypes.POINT(client.left, client.top)
-        self._user32.ClientToScreen(hwnd, ctypes.byref(point))
+        projected = self._user32.ClientToScreen(hwnd, ctypes.byref(point))
+        if require_projection and not projected:
+            raise SceneEvidenceUnconfirmed("无法换算原 PC 窗口客户区的屏幕原点")
         return WindowRect(
             point.x,
             point.y,
@@ -547,7 +551,7 @@ class Epic7PcWindow:
         if self._user32.IsIconic(hwnd):
             raise SceneEvidenceUnconfirmed("原 PC 客户区窗口已最小化")
         owner = self._content_owner(hwnd)
-        rect = self._rect(hwnd)
+        rect = self._rect(hwnd, require_projection=True)
         if (rect.width, rect.height) != RENDER_SIZE:
             raise SceneEvidenceUnconfirmed("原 PC 客户区尺寸已变化")
         return _PcContentTarget(hwnd, *owner, rect)

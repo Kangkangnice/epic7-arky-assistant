@@ -918,6 +918,8 @@ def _find_shared_template_notice_close(
     title_text: str,
     close_region: tuple[int, int, int, int],
     threshold: float,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Shared close candidate plus exact foreground title and literal close OCR.
 
@@ -925,12 +927,22 @@ def _find_shared_template_notice_close(
     first as a cheap prefilter; only run OCR when a visual candidate exists.
     A unique OCR label must agree spatially with every above-threshold hit.
     """
+    reference_size = _REFERENCE_SIZE
+    if content_render is not None:
+        frame_geometry.require_render_frame(content_render)
+        raw_title = frame_geometry.clip_legacy_region_to_render(title_region)
+        raw_close = frame_geometry.clip_legacy_region_to_render(close_region)
+        if (raw_title is None or raw_close is None
+                or raw_title[2:] != title_region[2:] or raw_close[2:] != close_region[2:]):
+            raise ValueError("shared notice regions must be entirely within original game content")
+        screen, reference_size = content_render, frame_geometry.RENDER_SIZE
+        title_region, close_region = raw_title, raw_close
     attempts = [(MATCH_MODE_RAW, 1.0), (MATCH_MODE_SMOOTH, 1.0)]
     attempts.extend((MATCH_MODE_SMOOTH, scale) for scale in SCALE_FALLBACK_STEPS)
     candidates = []
     for mode, scale in attempts:
         scan = scan_unique_template(
-            screen, template, threshold, close_region, _REFERENCE_SIZE,
+            screen, template, threshold, close_region, reference_size,
             mode=mode, template_scale=scale,
         )
         if scan.rejection == "multiple_peaks":
@@ -942,21 +954,27 @@ def _find_shared_template_notice_close(
             break
     if not candidates:
         return None
-    title = find_exact_text(screen, title_region, title_text, _REFERENCE_SIZE)
+    title = find_exact_text(screen, title_region, title_text, reference_size)
     if title is None:
         return None
-    close = find_exact_text(screen, close_region, "点击关闭", _REFERENCE_SIZE)
+    close = find_exact_text(screen, close_region, "点击关闭", reference_size)
     if close is None:
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
-    sx = screen.shape[1] / _REFERENCE_SIZE[0]
-    sy = screen.shape[0] / _REFERENCE_SIZE[1]
+    sx = screen.shape[1] / reference_size[0]
+    sy = screen.shape[0] / reference_size[1]
     if any(
         abs(hit.center[0] - close.center[0]) > template.shape[1] * sx / 2
         or abs(hit.center[1] - close.center[1]) > template.shape[0] * sy / 2
         for hit in candidates
     ):
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗关闭位置冲突，已停止输入")
-    return candidates[0]
+    best = candidates[0]
+    if content_render is not None:
+        center = frame_geometry.to_legacy_point(best.center)
+        if center is None:
+            raise ValueError("shared notice match is outside original game content")
+        return Match(center, best.score, best.scale)
+    return best
 
 
 def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
@@ -1163,28 +1181,28 @@ def load_side_story_notice_templates(
 def find_side_story_notice_close(
     screen: np.ndarray,
     templates: SideStoryNoticeTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 支线故事通知 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
             _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
+            content_render=content_render,
         )
-    title = _locate_text(
-        screen,
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(
         templates.title,
         _SIDE_STORY_NOTICE_THRESHOLD,
-        region=_SIDE_STORY_NOTICE_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+        _SIDE_STORY_NOTICE_TITLE_REGION,
     )
     if title is None:
         return None
-    close = _locate_text(
-        screen,
+    close = reader.locate(
         templates.close,
         _SIDE_STORY_NOTICE_THRESHOLD,
-        region=_SIDE_STORY_NOTICE_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
+        _SIDE_STORY_NOTICE_CLOSE_REGION,
     )
     if close is None:
         return None
@@ -1219,28 +1237,28 @@ def load_reward_notice_templates(template_dir: Path) -> RewardNoticeTemplates | 
 def find_reward_notice_close(
     screen: np.ndarray,
     templates: RewardNoticeTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 获得奖励 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
             _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
+            content_render=content_render,
         )
-    title = _locate_text(
-        screen,
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(
         templates.title,
         _REWARD_NOTICE_THRESHOLD,
-        region=_REWARD_NOTICE_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+        _REWARD_NOTICE_TITLE_REGION,
     )
     if title is None:
         return None
-    close = _locate_text(
-        screen,
+    close = reader.locate(
         templates.close,
         _REWARD_NOTICE_THRESHOLD,
-        region=_REWARD_NOTICE_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
+        _REWARD_NOTICE_CLOSE_REGION,
     )
     if close is None:
         return None
@@ -1890,6 +1908,17 @@ class Epic7GlobalPopupGuard:
                 if cancel is None:
                     return OriginalPopupEvidence("unsafe", "friend_request", "close-not-confirmed")
                 return OriginalPopupEvidence("confirmed", "friend_request")
+        notices = (
+            ("side_story_notice", find_side_story_notice_close, self.side_story_notice_templates),
+            ("reward_notice", find_reward_notice_close, self.reward_notice_templates),
+        )
+        for name, read, templates in notices:
+            if templates is not None:
+                try:
+                    if read(render, templates, **kwargs):
+                        return OriginalPopupEvidence("confirmed", name)
+                except SharedNoticeCloseUnconfirmed:
+                    return OriginalPopupEvidence("unsafe", name, "close-not-confirmed")
         for name, read, templates in paired:
             if templates is not None and read(render, templates.title, templates.close, **kwargs):
                 return OriginalPopupEvidence("confirmed", name)

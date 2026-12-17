@@ -2903,6 +2903,52 @@ def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, 
     assert recognize(without_title, templates) is None
 
 
+@pytest.mark.parametrize("key,filename", [
+    ("side_story_notice", "side_story_notice_pc_live_20261101.png"),
+    ("reward_notice", "reward_notice_pc_live_20261101.png"),
+])
+def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, filename, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+
+    guard = _foreground_reader("pc")
+    recognize = getattr(popups_module, f"find_{key}_close")
+    templates = getattr(guard, key + "_templates")
+    screen = load_screen(filename)
+    render = frame_geometry.render_view(screen)
+    other_filename = next(archive for name, archive, _ in _SHARED_NOTICE_CASES
+                          if name != key and name != "gift_claim")
+    with matching_backend("pc"):
+        old, name, *_ = guard._find_popup(screen)
+        assert old is not None and name == key
+
+        def no_legacy_canvas(*args, **kwargs):
+            pytest.fail("shared notice inspection reconstructed the old canvas")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", no_legacy_canvas)
+        raw = recognize(render, templates, content_render=render)
+        assert raw is not None and raw.center == old.center
+        assert raw.score == pytest.approx(old.score, abs=1e-5)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", key)
+        other = frame_geometry.render_view(load_screen(other_filename))
+        assert recognize(other, templates, content_render=other) is None
+        # On the real expedition first hop, a blocked first frame exits before
+        # rebuilding the canvas or considering a click on the second frame.
+        navigator = _read_only_navigator("pc", battle_content_pilot=False)
+        step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+        lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+        lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+        assert navigator.observe_lobby_anchors_content(lobby) is not None
+        assert navigator.make_lobby_battle_review(guard, step)(render, lobby) is None
+        # A route that owns its reward receipt does not configure the global rule.
+        setattr(guard, key + "_templates", None)
+        assert guard.inspect_original(render).name != key
+
+
 def test_shared_reward_notice_preserves_route_receipt_ownership():
     from auto_game_unified.games.epic7.modes import get_mode
 

@@ -45,6 +45,8 @@ def _foreground_reader(backend: str) -> popups.Epic7GlobalPopupGuard:
         battle_start_confirm_templates=popups.load_battle_start_confirm_templates(shared),
         friendship_templates=popups.load_friendship_points_templates(shared),
         friend_request_templates=popups.load_friend_request_templates(root / "story"),
+        side_story_notice_templates=popups.load_side_story_notice_templates(shared),
+        reward_notice_templates=popups.load_reward_notice_templates(shared),
         knights_signin_templates=popups.load_knights_signin_templates(navigation),
         gift_support_templates=popups.load_gift_support_templates(navigation),
         knights_weekly_reward_templates=popups.load_knights_weekly_reward_templates(navigation),

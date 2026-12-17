@@ -26,6 +26,17 @@ def test_embedded_frame_preserves_rgb_without_resizing(noncontiguous):
     assert not np.shares_memory(canvas, frame)
 
 
+@pytest.mark.parametrize(("shape", "dtype"), [
+    ((1080, 1920, 1), np.uint8),
+    ((1080, 1, 3), np.uint8),
+    ((1080, 1920, 3), np.float32),
+    ((1080, 1920, 3), np.uint16),
+])
+def test_embedding_refuses_broadcast_or_implicit_pixel_conversion(shape, dtype):
+    with pytest.raises(ValueError, match="raw game RGB frame"):
+        frame_geometry.embed_render_frame(np.zeros(shape, dtype=dtype))
+
+
 @pytest.mark.parametrize(
     ("point", "expected"),
     [

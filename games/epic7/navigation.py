@@ -217,11 +217,11 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
     "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
-    "expedition_entry",
+    "expedition_entry", "arena_ready",
 })
 
 # Anchors here have no dependence on even local legacy padding.
-_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab"})
+_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab", "arena_ready"})
 
 
 @dataclass(frozen=True)
@@ -1551,11 +1551,7 @@ class Epic7Navigator:
         )
         if story_watch:
             return PageObservation("story_ready", story_watch.score)
-        arena = self._locate(
-            screen,
-            "arena_ready",
-            self._arena_thresholds["list_ready"],
-        )
+        arena = shadow_anchor("arena_ready", self._arena_thresholds["list_ready"])
         if arena:
             return PageObservation("arena_ready", arena.score)
         return PageObservation("unknown", 0.0)

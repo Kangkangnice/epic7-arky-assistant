@@ -12,7 +12,8 @@ LEGACY_TOP = 52
 
 
 def embed_render_frame(render: np.ndarray) -> np.ndarray:
-    """Embed the backend's validated RGB frame without resize or interpolation."""
+    """Embed raw RGB without broadcasting, implicit conversion or resizing."""
+    require_render_frame(render)
     width, height = REFERENCE_SIZE
     canvas = np.zeros((height, width, 3), dtype=np.uint8)
     canvas[LEGACY_TOP:, : RENDER_SIZE[0]] = render

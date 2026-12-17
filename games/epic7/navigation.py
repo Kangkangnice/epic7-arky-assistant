@@ -216,8 +216,11 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "quick_menu_hero", "quick_menu_knights",
     "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
-    "expedition_season_tab", "arena_mode_title", "novice_arena",
+    "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
 })
+
+# Anchors here have no dependence on even local legacy padding.
+_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({"craft_home_tab"})
 
 
 @dataclass(frozen=True)
@@ -1008,6 +1011,11 @@ class Epic7Navigator:
         def localize(region):
             if content_render is None:
                 return screen, region, REFERENCE_SIZE, (0, 0)
+            if name in _STRICT_CONTENT_SHADOW_ANCHORS:
+                physical = frame_geometry.ContentSearchRegion.from_legacy(region)
+                frame_geometry.require_content_search(content_render, physical)
+                x, y, width, height = physical.rect
+                return content_render[y:y + height, x:x + width], (0, 0, width, height), (width, height), region[:2]
             roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
             if roi is None:
                 raise ValueError("navigation search region is outside game content")
@@ -1300,7 +1308,7 @@ class Epic7Navigator:
                 return PageObservation("pet_house", pet_house_title.score)
 
         # 工坊制作子页使用首格选中态，不能仅凭所有子页共有的工坊标题。
-        craft_tab = self._locate(screen, "craft_home_tab")
+        craft_tab = shadow_anchor("craft_home_tab")
         if craft_tab is not None:
             return PageObservation("craft_home", craft_tab.score)
 

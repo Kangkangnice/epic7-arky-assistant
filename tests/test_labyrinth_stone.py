@@ -22,9 +22,10 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
-from auto_game_unified.games.epic7.evidence.shop_refresh import yellow_mask
+from auto_game_unified.games.epic7.evidence.shop_refresh import raw_list_fingerprint, yellow_mask
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
     LabyrinthStoneRunner,
@@ -689,12 +690,21 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     # and same-row receipts are exercised separately with their own fixtures.
     monkeypatch.setattr(machine, "_buyable_row", lambda screen: None)
 
+    for name in ("shop", "shop_mostly_bought"):
+        screen = frame(name)
+        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+                                    labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
+
     assert runner.run(max_cycles=1) == 1
 
     assert machine.shop_scroll_verified == 1
     assert machine.shop_done
     assert not machine.shop_scan_unproven
     assert [name for *_, name in runtime.swipes].count("labyrinth-shop-scroll") == 1
+    [(start, end, duration)] = [entry[:3] for entry in runtime.swipes if entry[-1] == "labyrinth-shop-scroll"]
+    assert (frame_geometry.to_render_point(start), frame_geometry.to_render_point(end), duration) == (
+        (1400, 828), (1400, 528), 500,
+    )
     clicks = [name for _, name in runtime.clicks]
     assert clicks.count("leave-shop") == 1
     assert clicks.count("give-up") == 1
@@ -760,6 +770,9 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
         mid[y - 23:y + 23, 1747:1837] = sold_out_button
         mid[y - 25:y + 23, 1630:1710] = sold_out_quota
     machine, _, runner = replay_shop(entered=True)
+    for screen in (top, mid):
+        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+                                    labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
     machine._shop_scroll_candidate = machine._shop_signature(top)
     machine._shop_fp_candidate = machine._shop_list_fingerprint(top)
     runner._after_action_click(

@@ -212,24 +212,22 @@ class BattleSupervisor:
                 observation = observe(screen, previous)
                 current = self.now()
 
-                result_signature = "result" if observation.result_visible else "other"
+                result_pending = observation.result_visible
+                result_signature = "result" if result_pending else "other"
                 if (
                     result_stable.update(result_signature)
-                    and observation.result_visible
+                    and result_pending
                 ):
                     self.runtime.log(
                         f"模式={self.label} 轮次={cycle} 阶段=结算 状态=已确认"
                     )
                     return BattleOutcome.RESULT_REACHED
 
-                business_signature = (
-                    "business"
-                    if observation.pre_battle_business_visible
-                    else "other"
-                )
+                business_visible = observation.pre_battle_business_visible and not result_pending
+                business_signature = "business" if business_visible else "other"
                 business_confirmed = business_stable.update(business_signature)
                 business_pending = (
-                    observation.pre_battle_business_visible and not entry_confirmed
+                    business_visible and not entry_confirmed
                 )
                 if business_confirmed and business_pending:
                     self.runtime.log(
@@ -252,11 +250,11 @@ class BattleSupervisor:
                 else:
                     business_pending_logged = False
                 effective_allowed_action = (
-                    None if business_pending else observation.allowed_action
+                    None if business_pending or result_pending else observation.allowed_action
                 )
 
                 # 只有战斗 HUD 可确认进入战斗；剧情切帧或缺少战前控件不构成证据。
-                entered = observation.battle_visible
+                entered = observation.battle_visible and not result_pending
                 if (
                     battle_stable.update("battle" if entered else "other")
                     and entered
@@ -332,7 +330,14 @@ class BattleSupervisor:
                     invalid_since = None
                     motion_unrecognized_since = None
 
-                stable_auto = auto_stable.update(observation.auto_state.value)
+                # A result candidate freezes actions immediately, even though
+                # committing the result still requires two consecutive frames.
+                # Resume only with fresh HUD evidence if the candidate disappears.
+                if result_pending:
+                    auto_stable.reset()
+                    auto_point_missing_since = None
+                    auto_point_missing_logged = False
+                stable_auto = not result_pending and auto_stable.update(observation.auto_state.value)
                 allowed_signature = (
                     "none"
                     if effective_allowed_action is None
@@ -550,7 +555,8 @@ class BattleSupervisor:
                             "阶段=战斗 状态=自动战斗已开启"
                         )
                 elif (
-                    observation.auto_state is AutoBattleState.UNKNOWN
+                    not result_pending
+                    and observation.auto_state is AutoBattleState.UNKNOWN
                     and auto_clicked_at is not None
                     and not auto_confirmed
                     and not auto_source_gone_logged

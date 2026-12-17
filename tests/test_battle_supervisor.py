@@ -169,6 +169,36 @@ def test_known_pre_battle_business_popup_returns_control_without_clicking():
     assert diagnostics == []
 
 
+@pytest.mark.parametrize("control", ["auto", "allowed_action"])
+def test_first_result_frame_vetoes_background_input_before_confirmation(control):
+    if control == "auto":
+        background = BattleObservation(False, True, False, True, AutoBattleState.MANUAL,
+                                       auto_point=(1800, 70))
+    else:
+        background = BattleObservation(True, False, False, True, AutoBattleState.UNKNOWN,
+                                       allowed_action=("battle-start", (1258, 1043)))
+    conflict = replace(background, result_visible=True)
+    supervisor, gate, observe, clicks, _, diagnostics = make_supervisor(
+        [background, conflict, conflict],
+        config_overrides={"battle_start_action_name": "battle-start"},
+    )
+
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not supervisor.runtime.battle_entry_committed
+    assert not gate.locked and not clicks and not diagnostics
+
+
+def test_transient_result_cannot_join_two_manual_frames_into_stable_input():
+    manual = BattleObservation(False, True, False, True, AutoBattleState.MANUAL,
+                               auto_point=(1800, 70))
+    conflict = replace(manual, result_visible=True)
+    result = replace(manual, battle_visible=False, result_visible=True,
+                     auto_state=AutoBattleState.UNKNOWN, auto_point=None)
+    supervisor, _, observe, clicks, _, _ = make_supervisor([manual, conflict, manual, result, result])
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not clicks
+
+
 def test_pre_battle_business_first_frame_freezes_stable_background_action():
     normal = BattleObservation(
         True,

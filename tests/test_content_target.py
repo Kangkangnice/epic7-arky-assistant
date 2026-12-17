@@ -232,7 +232,7 @@ def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(
         "input": 'printf "%s" "$*"',
     }.items():
         path = tmp_path / name
-        path.write_text(f"#!/bin/sh\n{content}\n")
+        path.write_text(f"#!/bin/sh\n{content}\n", encoding="utf-8")
         path.chmod(0o700)
 
     def run(pid="4321", focus=GAME_PACKAGES[0], display="0", rotation="0", multi="0", physical="518"):

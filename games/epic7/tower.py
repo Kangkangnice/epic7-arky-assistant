@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
 
@@ -71,6 +71,10 @@ from auto_game_unified.games.epic7.transactional_runner_base import (
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
+if TYPE_CHECKING:
+    from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
+
+
 class TowerState(Enum):
     HOME = "home"
     FLOOR_LIST = "floor_list"
@@ -93,6 +97,15 @@ class TowerContentBattleEvidence(Enum):
     CARD = "card"
     MANUAL_HUD = "manual_hud"
     AUTO_HUD = "auto_hud"
+
+
+@dataclass(frozen=True, slots=True)
+class TowerContentAutoHint:
+    """Geometry comparison only, never an action or foreground clearance."""
+
+    content_point: tuple[int, int]
+    score: float
+    foreground: str = "unverified"
 
 
 # 日志用画面名：state.value -> 中文画面描述
@@ -675,7 +688,7 @@ class TowerStateMachine:
 
     # ---- 战斗监督 ----
 
-    def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
+    def _content_battle_match(self, render: np.ndarray, name: str) -> Match | None:
         # Use the same template, search area and matcher policy as the legacy read.
         # Only the local search window may include legacy padding.
         region = self._REGIONS[name]
@@ -692,12 +705,16 @@ class TowerStateMachine:
             region=local_region, reference_size=local_size,
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
         )
-        if hit is not None:
-            return True
         text = SHARED_TEXT_LABELS.get(name)
-        return text is not None and confirm_text_template(
-            roi.pixels, template, local_region, text, local_size,
-        ) is not None
+        if hit is None and text is not None:
+            hit = confirm_text_template(roi.pixels, template, local_region, text, local_size)
+        if hit is None:
+            return None
+        x, y = roi.origin
+        return Match((x + hit.center[0], y + hit.center[1]), hit.score, hit.scale)
+
+    def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
+        return self._content_battle_match(render, name) is not None
 
     def observe_battle_content(self, render: np.ndarray) -> TowerContentBattleEvidence:
         """Shadow the confirmed battle phase on a raw RGB frame, without any action.
@@ -737,6 +754,46 @@ class TowerStateMachine:
             # Incompatible search/crop geometry must not be taken as no result veto.
             pass
         return evidence.INCONCLUSIVE
+
+    def inspect_content_auto_hint(
+        self, render: np.ndarray, *, foreground_guard: "Epic7GlobalPopupGuard",
+    ) -> TowerContentAutoHint | None:
+        """Read a candidate in content pixels, even a match is not safe to dispatch.
+
+        A known/unsafe cover or an unsupported probe suppresses the hint.
+        The global raw reader is partial: its ordinary miss only permits a
+        geometry comparison, never attests that the foreground is clear.
+        """
+        if self.observe_battle_content(render) is not TowerContentBattleEvidence.MANUAL_HUD:
+            return None
+        foreground = foreground_guard.inspect_original(render)
+        if (
+            foreground.status != "not_covered"
+            or foreground.name is not None
+            or foreground.reason != "unverified-foreground"
+        ):
+            return None
+        try:
+            if any(self._content_battle_anchor(render, name) for name in (
+                "battle_guide_title", "hero_restore_title",
+            )):
+                return None
+            for name in ("stamina_popup", "stamina_material", "stamina_confirm"):
+                roi = frame_geometry.render_roi_for_legacy_region(render, STAMINA_REGIONS[name])
+                if roi is None:
+                    return None
+                # Unlike purchasing stamina, a partial modal is enough to veto
+                # an overlay-sensitive geometry hint.
+                if find_template(
+                    roi.pixels, getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
+                ) is not None:
+                    return None
+            anchor = self._content_battle_match(render, "auto_off")
+            if anchor is None or not frame_geometry.is_content_point(anchor.center):
+                return None
+            return TowerContentAutoHint(anchor.center, anchor.score)
+        except ValueError:
+            return None
 
     def observe_battle(
         self,

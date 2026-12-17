@@ -211,6 +211,7 @@ _ROW_WORDS = {
 # 行颜色与最终显示词同源，避免进度状态与结果明细不一致。
 _WORD_TONES = {
     "完成": "success",
+    "正常结束": "success",
     # 旧存档 / 旧日志里的词仍按历史成功色显示，读入时会被归一成「未完成」。
     "无剩余内容": "success",
     "未完成": "warning",
@@ -225,7 +226,7 @@ _WORD_TONES = {
 # 统计行按这个顺序排；顺序固定，用户每次扫一眼都在同一列。
 # 失败排在最前：出问题的那一轮，读者要先看到红色那个数。
 # 自然终点计入完成，资源限制计入未完成。
-_STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "未完成", "进行中", "待执行")
+_STAT_ORDER = ("失败", "已停止", "待确认", "未执行", "完成", "正常结束", "未完成", "进行中", "待执行")
 _VERDICT_COLORS = {
     "success": t.SUCCESS,
     "failure": t.DANGER_TEXT,
@@ -2514,6 +2515,15 @@ class QtDesktopWindow(FluentWindow):
             and any(row.status == "未完成" for row in self._detail_rows)
         ):
             outcome = "resource_exhausted"
+        if (
+            (
+                outcome in {"success", "resource_exhausted"}
+                or (outcome not in _VERDICT_COLORS and exit_code in {0, 2})
+            )
+            and any(row.status == "正常结束" for row in self._detail_rows)
+            and all(row.status in {"完成", "正常结束"} and not row.note for row in self._detail_rows)
+        ):
+            return "正常结束", _VERDICT_COLORS["success"]
         if outcome in _VERDICT_COLORS:
             return OUTCOME_LABELS[outcome], _VERDICT_COLORS[outcome]
         if exit_code != 130 and any(row.status == "待确认" for row in self._detail_rows):

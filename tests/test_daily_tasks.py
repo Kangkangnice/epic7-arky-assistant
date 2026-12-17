@@ -227,7 +227,7 @@ def test_resource_exhausted_without_natural_end_evidence_is_incomplete():
 
 
 def test_natural_end_resource_exit_is_reported_as_completed():
-    """今日次数/内容已到头的资源退出是自然终点：显示「完成」，理由留在明细。"""
+    """自然终点保留机器成功标记；玩家看到「正常结束」和未出战原因。"""
 
     report = DailyReport(
         outcomes=[
@@ -243,7 +243,7 @@ def test_natural_end_resource_exit_is_reported_as_completed():
     assert report.any_failed is False
     assert report.any_incomplete is False
     assert "世界首领战 ✓" in report.summary_line()
-    assert "世界首领战 · 未出战 · 今日次数已用完，本轮未出战" in report.result_lines()[1]
+    assert "世界首领战 · 正常结束 · 今日次数已用完，本次未出战" in report.result_lines()[1]
 
 
 def test_reaching_planned_cycles_counts_as_completed_even_if_flagged_resource():
@@ -411,7 +411,12 @@ def test_notify_daily_forwards_the_desktop_result(monkeypatch, capsys):
     assert len(sent) == 1
     title, body = sent[0]
     assert "有失败" in title
-    assert body.splitlines() == list(desktop_lines)
+    blocks = body.split("\n\n")
+    assert blocks[0] == desktop_lines[0]
+    assert blocks[-1] == desktop_lines[-1]
+    assert [
+        block.removeprefix("• ").replace("\n", " · ", 1) for block in blocks[1:-1]
+    ] == list(desktop_lines[1:-1])
     assert "2分10秒" in body and "1分03秒" in body and "6分12秒" in body
     assert "认不出页面" in body and "支线剧情剩余 2 天" in body
 
@@ -444,8 +449,8 @@ def test_notify_daily_does_not_call_a_resource_limited_run_completed(monkeypatch
     assert "挑战券不足" in body
 
 
-def test_notify_daily_calls_a_natural_end_run_completed(monkeypatch):
-    """今日次数到底属于自然终点：整轮仍发「已完成」。"""
+def test_notify_daily_labels_a_natural_no_battle_end(monkeypatch):
+    """今日次数用完时自然结束；不写打完，也不是未完成告警。"""
 
     from auto_game_unified import main as main_module
 
@@ -468,7 +473,7 @@ def test_notify_daily_calls_a_natural_end_run_completed(monkeypatch):
     main_module._notify_daily(live=True, report=report, elapsed_seconds=42)
 
     title, _body = sent[0]
-    assert title == "第七史诗：每日任务已完成"
+    assert title == "第七史诗：每日任务正常结束"
 
 
 def test_result_lines_show_what_the_shop_bought():
@@ -2497,7 +2502,7 @@ def test_every_route_player_channel_preserves_outcome_status(status, exit_facts,
     rows, _, _ = parse_result_details(lines)
     assert len(rows) == len(MODE_SPECS) == len(lines) - 1
     for row, outcome, note in zip(rows, outcomes, lines[1:], strict=True):
-        expected = "未记录结算" if outcome.mode == "world_boss" and outcome.cycles == 0 else word
+        expected = "未完成" if outcome.mode == "world_boss" and outcome.cycles == 0 else word
         assert row.status == expected
         assert f"{row.label} · {expected}" in note
         assert outcome.status == status
@@ -2526,8 +2531,8 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     ])
     rows, _, _ = parse_result_details(report.result_lines())
     assert rows[0].text == "玩家对战；8 胜 2 负"
-    assert rows[1].status == "未记录结算" and not rows[1].meta
-    assert rows[1].text == "停在「管理辅助队伍」入口，本轮未记录首领战结算"
+    assert rows[1].status == "正常结束" and not rows[1].meta
+    assert rows[1].text == "当前没有开战入口，本次未出战"
     assert "图片被放大成全屏" in rows[2].reason and "已按返回键" in rows[2].reason
     assert "没有继续推进" in rows[2].reason and "等待画面[" not in rows[2].reason
     assert "快速战斗" in rows[3].reason and "已安全停止" in rows[3].reason
@@ -2540,7 +2545,7 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     for line in (rows[6].text, report.result_lines()[7]):
         assert "0/0" not in line
         assert all(part in line for part in ("购入 1 件", "友情 1", "刷新 0 次", "钻石 0"))
-    assert "未记录结算 1 项" in report.result_lines()[0]
+    assert "正常结束 1 项" in report.result_lines()[0]
     assert "等待画面[" in report.summary_line()
 
 
@@ -2612,7 +2617,7 @@ def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
     ])
     rows, _, _ = parse_result_details(report.result_lines())
     assert rows[0].meta == "2 场" and not rows[0].text
-    assert rows[1].text.count("管理辅助队伍") == 1
+    assert rows[1].text.count("当前没有开战入口，本次未出战") == 1
     assert "确认已领取每周宝箱" in rows[1].text  # 独立已确认事实不能被扫描字段吞掉。
     for line in report.result_lines():
         assert "亮度比" not in line and "今日次数已用完或未开放" not in line
@@ -2841,7 +2846,7 @@ def test_world_boss_only_one_settlement_does_not_count_as_fulfilling_two():
     report = DailyReport([outcome])
     (row,), headline, _ = parse_result_details(report.result_lines())
     assert row.status == "未完成" and row.meta == "1/2 场"
-    assert "今天次数已用完" in row.reason
+    assert row.reason == "今日次数已用完"
     assert "未完成 1 项" in headline and report.any_incomplete
     assert outcome.status == "resource" and outcome.natural_end
 
@@ -2860,3 +2865,59 @@ def test_player_stamina_usage_uses_recorded_leaves_without_setting_message():
         )])
         assert "生命之叶消耗 2 片" in report.result_lines()[1]
         assert "按设置停止" not in report.result_lines()[1]
+
+
+def test_player_report_replays_arena_world_boss_and_tower_from_user_feedback(monkeypatch, capsys):
+    """同一批实录事实走桌面明细和 QQ 转发，不重复分类。"""
+    from auto_game_unified import main as main_module
+    from auto_game_unified.desktop.run_progress import extract_run_result, parse_result_details
+
+    report = DailyReport([
+        DailyOutcome(
+            "arena", "竞技场", "resource", cycles=5, target_cycles=10, elapsed_seconds=1725,
+            outcome_summary="玩家对战 · 胜 4 / 负 1",
+            resource_reason="旗帜已用尽：未识别到可购买的友情点报价"
+                            "（应为 100 友情点换 5 旗帜；今日已购买时会显示冷却倒计时）；未做任何购买",
+        ),
+        DailyOutcome(
+            "world_boss", "世界首领战", "resource", cycles=0, target_cycles=2,
+            elapsed_seconds=63, natural_end=True,
+            note="主页按钮读到 0/2，本轮未记录首领战结算",
+            resource_reason="主页按钮读到 0/2（今天次数已用完）；宝箱扫描=#1 形状0.39",
+        ),
+        DailyOutcome(
+            "tower", "月塔", "failed", elapsed_seconds=122,
+            detail="RuntimeError: 动作[enter-tower]未稳定进入[楼层列表]；诊断=local.png",
+        ),
+    ])
+    sent = []
+    monkeypatch.setattr(main_module, "send_qqbot_c2c", lambda title, body: sent.append((title, body)))
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=1910)
+    main_module._print_run_report(report)
+    _, lines = extract_run_result(capsys.readouterr().out.splitlines())
+    (arena, boss, tower), headline, _ = parse_result_details(lines)
+    assert (arena.status, arena.meta, arena.text) == (
+        "正常结束", "5/10 轮 · 28分45秒", "玩家对战；4 胜 1 负；旗帜用完，未能补充",
+    )
+    assert (boss.status, boss.meta, boss.text) == (
+        "正常结束", "1分03秒", "今日次数已用完，本次未出战",
+    )
+    assert (tower.status, tower.meta, tower.reason) == ("失败", "2分02秒", "未能进入楼层列表")
+    assert "正常结束 2 项 · 失败 1 项" in headline
+    title, body = sent[0]
+    assert "有失败" in title
+    assert body == lines[0] + "\n\n" + "\n\n".join(
+        f"• {name}\n{rest}" for name, _, rest in (line.partition(" · ") for line in lines[1:])
+    )
+    assert [outcome.status for outcome in report.outcomes] == ["resource", "resource", "failed"]
+    assert "enter-tower" in report.summary_line()
+    assert "100 友情点" not in body and "未记录结算" not in body
+
+
+def test_unconfirmed_boss_result_does_not_invent_quota_or_an_unplayed_battle():
+    report = DailyReport([
+        DailyOutcome("world_boss", "世界首领战", "completed", cycles=0, target_cycles=2,
+                     note="未记录收工依据，本轮未记录首领战结算"),
+    ])
+    assert report.result_lines()[1] == "世界首领战 · 未完成 · 首领战结算未确认"
+    assert report.any_incomplete and not report.any_normal_end

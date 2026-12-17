@@ -802,7 +802,7 @@ class ShopRefreshRunner:
                     )
                     >= LIST_FINGERPRINT_CHANGE_BITS
                 )
-                if motion_seen and different_list and self.observer.at_shelf_bottom(source_screen, screen):
+                if motion_seen and different_list:
                     if stable.update(self._observation_signature(observation)):
                         self.machine.complete_scroll()
                         self.runtime.log(
@@ -992,7 +992,16 @@ class ShopRefreshRunner:
         return self._wait_stable(ShopPage.SHOP)
 
     def _reset_list_to_top_after_resume(self) -> None:
-        """接力时允许已在顶部，需连续三帧首屏布局及稳定货架指纹。"""
+        """接力专用：先把列表拨回顶部，再按「顶部批次」开始扫描。
+
+        人停在商店页时列表可能停在半截甚至底部。接力如果直接把当前视口当成顶部批次
+        扫，接着的 `_scroll_to_bottom` 会发现列表根本没动，整轮以「滚动到底部结果
+        不明确」失败 —— 所以接力开头补一次回顶滑动。
+
+        这里**不判定滑动是否真的产生位移**：本来就在顶部时它是空操作，动没动都只等
+        「列表静止」这一个条件 —— 要求**连续三帧列表指纹一致**（比主循环的两帧更保守，
+        滑动的惯性尾巴会让指纹短暂停顿）。回顶方向与 `_SCROLL_*` 相反（往下拖＝回到顶部）。
+        """
         self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
         self.runtime.swipe(
             self._SCROLL_END,
@@ -1008,24 +1017,21 @@ class ShopRefreshRunner:
             screen = self.runtime.capture()
             last_screen = screen
             observation = self.observer.observe(screen)
-            if observation.page is not ShopPage.SHOP or not self.observer.at_shelf_top(screen):
+            if observation.page is not ShopPage.SHOP:
                 previous = None
                 settled = 0
                 self.sleep(self.poll_seconds)
                 continue
             fingerprint = observation.list_fingerprint
-            if previous and fingerprint and shop_fingerprint_distance(previous, fingerprint) < LIST_FINGERPRINT_CHANGE_BITS:
-                settled += 1
-            else:
-                previous = fingerprint
-                settled = 0
+            settled = settled + 1 if fingerprint and fingerprint == previous else 0
+            previous = fingerprint
             if settled >= 2:
                 self.runtime.log(
-                    "模式=刷书签 接力准备=列表已静止 首屏布局=已确认 动作=从顶部批次开始扫描"
+                    "模式=刷书签 接力准备=列表已静止 动作=从顶部批次开始扫描"
                 )
                 return
             self.sleep(self.poll_seconds)
-        raise self._failure("接力回顶后商店列表未静止或首屏布局未确认", last_screen)
+        raise self._failure("接力回顶后商店列表未静止", last_screen)
 
     def _close_out(self) -> None:
         """收尾回首页（刷书签自己的那一份，语义同 ``ModeRunnerBase._close_out``）。

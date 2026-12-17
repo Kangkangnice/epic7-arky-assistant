@@ -3715,19 +3715,6 @@ def test_bright_illustration_lobby_text_evidence_needs_explicit_lobby_context(
     assert abs(match.center[1] - expected_center[1]) <= 2, match
 
 
-def test_battle_entry_on_animated_lobby_requires_text_and_lobby_context():
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_lobby_text_anchor
-
-    lobby = fixture("lobby_animated_updated")
-    templates = build_navigation_templates(TEMPLATES)
-    match = locate_lobby_text_anchor(lobby, "lobby_battle", templates, reference_size=REFERENCE_SIZE)
-    assert match is not None and match.center == (1818, 538)
-    for name in ("exit_dialog", "quick_menu_over_lobby", "arena_mode"):
-        assert locate_lobby_text_anchor(
-            fixture(name), "lobby_battle", templates, reference_size=REFERENCE_SIZE,
-        ) is None
-
-
 def test_bright_illustration_lobby_is_recognized_and_negatives_stay_out():
     lobby = fixture("lobby_bright_illustration_live_20261215")
     navigator = Epic7Navigator(

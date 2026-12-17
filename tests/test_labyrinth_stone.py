@@ -1221,33 +1221,11 @@ def test_list_page_is_recognised_by_its_fixed_header_when_entry_is_offscreen():
     assert 1540 <= action.point[0] <= 1790 and 180 <= action.point[1] <= 240
 
 
-def test_pc_list_search_checks_both_directions_and_confirms_area_one(monkeypatch):
-    machine = shared_lab_machine(monkeypatch)
-    runtime = FakeRuntime([])
-    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
-    initial = pc_lab_frame("list_first_cards")
-    for _ in range(2):
-        action = machine.next_action(initial)
-        assert action.name == "scroll-labyrinth-list"
-        runner._perform_action(action)
-        runner._after_action_click(action)
-    assert [step[:2] for step in runtime.swipes] == [
-        (labyrinth_stone.LIST_SCROLL_START, labyrinth_stone.LIST_SCROLL_END),
-        (labyrinth_stone.LIST_SCROLL_END, labyrinth_stone.LIST_SCROLL_START),
-    ]
-    target = machine.next_action(pc_lab_frame("list_target_fourth"))
-    assert target.name == "open-labyrinth-entry"
-    assert 730 < target.point[1] < 775
-    assert machine.next_action(pc_lab_frame("region_four_selected")).name == "scroll-regions"
-    assert machine.next_action(pc_lab_frame("region_one_selected")).name == "open-team"
-    assert not runtime.clicks
-
-
 def test_list_scroll_is_bounded_and_fails_closed():
     machine = build_machine()
     machine.list_scrolls = labyrinth_stone.MAX_LIST_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="双向查找达到次数上限，仍找不到"):
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍找不到"):
         machine.next_action(list_without_entry())
 
 
@@ -1262,7 +1240,7 @@ def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
     )
     machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="区域查找达到次数上限，仍看不到"):
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍看不到"):
         machine._at_labyrinth_detail(frame("labyrinth_detail"))
 
 

@@ -35,7 +35,6 @@ LOBBY_TEXT_ANCHORS: frozenset[str] = frozenset(
 # 与模板同为 1982×1132 参考画布；调用方传入，便于随现有导航口径复用。
 _ARENA_REGION = (1600, 520, 330, 220)
 _BATTLE_REGION = (1650, 430, 332, 220)
-_BATTLE_LABEL_REGION = (1750, 500, 140, 80)
 _SIDE_STORY_REGION = (1600, 350, 400, 220)
 
 _ARENA_GLYPH_PAD = 4
@@ -95,12 +94,6 @@ def locate_lobby_text_anchor(
     match = confirm_text_template(
         screen, template, region, literal, reference_size, threshold=threshold
     )
-    if match is None and anchor == "lobby_battle":
-        # 单独核对战斗行的白字，排除相邻入口和角标。位置与文字仍须同时成立。
-        match = confirm_text_template(
-            screen, template, _BATTLE_LABEL_REGION, literal, reference_size,
-            threshold=threshold, white_text=True,
-        )
     if match is None:
         return None
     dx, dy = _CENTER_ADJUST[anchor]

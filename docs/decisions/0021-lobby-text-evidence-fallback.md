@@ -20,7 +20,7 @@ superseded_by:
 
 - 新增独立模块 `games/epic7/lobby_text_evidence.py`，不改 `core/matcher.py` 通用匹配路径，不新增模板图片；
 - 候选位置来自现有模板低通匹配（`confirm_text_template` 的既有机制），身份来自限区 OCR 字面唯一佐证；位置不一致、未读出或读错一律不点；
-- 仅覆盖 `lobby_arena`（从现有模板裁白字外接框，阈值 0.86）、`lobby_battle`（原模板，阈值 0.82，常规佐证失败后限战斗行白字复核，位置和字面要求相同）、`lobby_side_story`（`lobby_side_story_text_white`，阈值 0.90）三个锚点；中心修正对齐旧模板点击点；
+- 仅覆盖 `lobby_arena`（从现有模板裁白字外接框，阈值 0.86）、`lobby_battle`（原模板，阈值 0.82）、`lobby_side_story`（`lobby_side_story_text_white`，阈值 0.90）三个锚点；中心修正对齐旧模板点击点；
 - 触发范围限定为大厅：`observe()` 仅在 Episode 白字紧模板已命中且现有辅锚点全缺席时调用；`_transition()` 仅在来源页已确认为 lobby 时传入许可。其他锚点、其他页面与默认 `_locate` 路径不调用；
 - 保留现有模板、阈值、原样/白掩膜/低通路径及旧帧结果。
 

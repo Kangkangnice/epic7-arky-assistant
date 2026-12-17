@@ -362,10 +362,6 @@ class Epic7PcWindow:
             # 授权辅助失败时仍由后续置前及校验决定结果。
             pass
 
-    def _check_background_focus(self, hwnd) -> None:
-        if self._input_mode == PC_INPUT_BACKGROUND and self._user32.GetForegroundWindow() == hwnd:
-            raise SceneEvidenceUnconfirmed("游戏处于前台，严格后台模式已停止")
-
     def _restore_if_minimized(self, hwnd) -> None:
         """后台拒绝最小化窗口；前台在有界时间内还原窗口。"""
         if not self._user32.IsIconic(hwnd):
@@ -406,8 +402,7 @@ class Epic7PcWindow:
             )
 
     def _validated_rect(self, hwnd) -> WindowRect:
-        self._check_background_focus(hwnd)
-        # 所有抓帧与输入都会经过这里 ⇒ 还原只写一处就够。
+        # 抓帧与输入共用窗口状态及客户区校验。
         self._restore_if_minimized(hwnd)
         self._ensure_windowed(hwnd)
         rect = self._rect(hwnd)
@@ -433,12 +428,9 @@ class Epic7PcWindow:
     def ensure_render_size(self) -> WindowCalibration:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
-        self._check_background_focus(hwnd)
         self._restore_if_minimized(hwnd)
         self._ensure_windowed(hwnd)
         if self._user32.IsZoomed(hwnd):
-            if self._input_mode == PC_INPUT_BACKGROUND:
-                raise SceneEvidenceUnconfirmed("后台窗口最大化，需先手动调整客户区")
             self._user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
             for _ in range(_RESIZE_CHECKS):
                 if not self._user32.IsZoomed(hwnd):
@@ -656,7 +648,6 @@ class Epic7PcWindow:
             if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
                 self._last_capture_reason = "WINDOW_MOVED"
                 return None
-            self._check_background_focus(hwnd)
             rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
             if is_invalid_rgb(rgb):
                 self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
@@ -670,9 +661,6 @@ class Epic7PcWindow:
             return None
         finally:
             dpi(previous)
-
-    def log_shop_displacement(self, delta: int) -> None:
-        self._emit(f"模式=PC输入 类型=商店后台横滑 回执=商品位移{delta}px")
 
     def drag_background(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
@@ -693,13 +681,11 @@ class Epic7PcWindow:
         self._check_capture_stop()
         self._last_input_at = perf_counter()
         self._post(hwnd, _WM_MOUSEMOVE, 0, position)
-        self._check_background_focus(hwnd)
         self._check_capture_stop()
         self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, position)
         try:
             for step in range(1, steps + 1):
                 self._check_capture_stop()
-                self._check_background_focus(hwnd)
                 x = round(x0 + dx * step / steps)
                 y = round(y0 + dy * step / steps) - LEGACY_TOP
                 next_position = (y << 16) | x
@@ -708,7 +694,6 @@ class Epic7PcWindow:
                 self._sleep(duration_ms / steps / 1000)
         finally:
             self._post(hwnd, _WM_LBUTTONUP, 0, position)
-        self._check_background_focus(hwnd)
         self._emit(
             f"模式=PC输入 类型=后台拖拽 起点={start} 终点={end} 时长={duration_ms}ms 结果=已投递"
         )
@@ -868,7 +853,6 @@ class Epic7PcWindow:
         self._check_capture_stop()
         self._last_input_at = perf_counter()
         self._post(hwnd, _WM_MOUSEMOVE, 0, pos)
-        self._check_background_focus(hwnd)
         self._check_capture_stop()
         self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, pos)
         try:
@@ -876,7 +860,6 @@ class Epic7PcWindow:
         finally:
             if not self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, pos):
                 raise PurchaseReceiptUnclear("PC 后台点击已按下，抬起消息发送失败，需核对游戏状态")
-        self._check_background_focus(hwnd)
         self._emit(f"模式=PC输入 类型=后台点击 坐标={point} 结果=已投递")
 
     def _post(self, hwnd, message, key, position):
@@ -927,7 +910,6 @@ class Epic7PcWindow:
             # Esc scan code 0x01; key-up marks previous state and transition.
             self._post(hwnd, 0x0100, 0x1B, 0x00010001)
             self._post(hwnd, 0x0101, 0x1B, 0xC0010001)
-            self._check_background_focus(hwnd)
             self._emit("模式=PC输入 类型=后台返回 结果=已投递")
             return
         previous_foreground = self._user32.GetForegroundWindow()

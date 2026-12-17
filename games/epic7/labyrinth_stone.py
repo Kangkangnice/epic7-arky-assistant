@@ -29,6 +29,7 @@ import numpy as np
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
+    best_match,
     find_best_template,
     load_template,
     locate_with_fallback,
@@ -67,11 +68,6 @@ from auto_game_unified.games.epic7.evidence.shop_purchase import (
 )
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
-    SHOP_TOP_BUY_ROWS,
-    SHOP_BOTTOM_BUY_ROWS,
-    SHOP_BOTTOM_ROW_TOLERANCE,
-    shop_full_page_moved,
-    shop_row_signature,
     SOLD_OUT_THRESHOLD,
     list_fingerprint,
     shop_fingerprint_distance,
@@ -218,14 +214,14 @@ MAP_PAN_START = (300, 620)
 MAP_PAN_END = (676, 917)
 MAP_PAN_DURATION_MS = 600
 
-# 向下拖动查找列表头，向上拖动查找列表尾。
-# 入口可能在首卡或靠后的卡片，双向查找共享同一次数上限。
+# 迷宫列表 / 区域列表「拖回顶部」：手指**向下**拖，列表内容才往上走。
+# 实测（列表停在最底）：向上拖两次画面不动；向下拖一次「混乱的提雷尔城」就进了视口。
 # 区域面板同理：手指向下拖时整列跟着走，固定的选中槽会依次套过每一行，
 # 拖到最顶时「1 区域」正好落进槽里（金色选中框与首行标签落差实测 69 ≤ 90）。
 LIST_SCROLL_START = (1700, 380)
 LIST_SCROLL_END = (1700, 900)
 LIST_SCROLL_DURATION_MS = 600
-MAX_LIST_SCROLLS = 3  # 向列表头一次，再向尾部最多两次
+MAX_LIST_SCROLLS = 3  # 列表拖回顶部最多几次
 REGION_SCROLL_START = (1180, 500)
 REGION_SCROLL_END = (1180, 920)
 REGION_SCROLL_DURATION_MS = 600
@@ -248,6 +244,12 @@ SHOP_SCROLL_DURATION_MS = 500
 SHOP_SOLD_OUT_REGION = (1500, 140, 420, 992)
 # 列表指纹只取商品图标/名字列，避开右侧配额与按钮列（买入后只有那两列会变）。
 SHOP_LIST_FINGERPRINT_REGION = (833, 120, 447, 940)
+# 同一份实拍货架的两行锚点向上移动了 325、326 像素，两份末屏实拍的按钮等距排列。
+# 列表下滑约 108 像素也会出现同样的末屏按钮位置，必须同时核对相对首屏的位移。
+SHOP_TOP_BUY_ROWS = (299, 516, 734, 951)
+SHOP_BOTTOM_OFFSET = 325
+SHOP_BOTTOM_BUY_ROWS = (191, 408, 626, 843, 1061)
+SHOP_BOTTOM_ROW_TOLERANCE = 5
 
 
 def state_label(state: LabyrinthStoneState) -> str:
@@ -447,7 +449,7 @@ class LabyrinthStoneStateMachine:
         self.map_drags = 0
         self.pin_clicks = 0
         self.walks = 0
-        # 两层列表分别记已投递拖拽次数，不把次数当作边界证据。
+        # 入口段：列表 / 区域列表各「拖回顶部」了几次（拖到上界仍不满足就失败关闭）。
         self.list_scrolls = 0
         self.region_scrolls = 0
         # ``shop_scrolls`` 是「下滑了几次」的上限账本；``shop_scroll_verified`` 才是
@@ -764,23 +766,22 @@ class LabyrinthStoneStateMachine:
 
     def _at_labyrinth_list(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.LABYRINTH_LIST)
-        # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。
-        # 目标顺序取决于探险进度。先向列表头查找，再向尾部查找。
+        # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。列表可能停在
+        # 任何位置：条目被滚出视口时只有标题栏「进行中的迷宫」在 ⇒ 先拖回顶部。
         entry = self._locate_any(screen, ("labyrinth_entry", "labyrinth_entry_alt"))
         if entry is None:
             if self.list_scrolls < MAX_LIST_SCROLLS:
                 header = self._locate(screen, "labyrinth_list_header")
-                direction = "向列表头" if self.list_scrolls == 0 else "向列表尾"
                 return self._action(
                     "scroll-labyrinth-list",
                     point=header.center if header is not None else LIST_SCROLL_POINT,
                     source_page=page,
                     in_page_evidence="列表页固定标题栏「进行中的迷宫」仍在（目标条目可能在视口外）",
-                    reason=f"列表里没看到「混乱的提雷尔城」，{direction}查找"
+                    reason=f"列表里没看到「混乱的提雷尔城」，向下拖（列表回顶部）"
                            f"第 {self.list_scrolls + 1}/{MAX_LIST_SCROLLS} 次",
                 )
             raise UnrecognizedScreen(
-                "迷宫列表双向查找达到次数上限，仍找不到「混乱的提雷尔城」；为避免点到不知名的位置，已安全停止"
+                "迷宫列表拖到上界仍找不到「混乱的提雷尔城」；为避免点到不知名的位置，已安全停止"
             )
         return self._action(
             "open-labyrinth-entry",
@@ -795,7 +796,9 @@ class LabyrinthStoneStateMachine:
         page = state_label(LabyrinthStoneState.LABYRINTH_DETAIL)
         if not self.entered:
             if not self._region1_selected(screen):
-                # 先尝试让「1 区域」进入固定选中槽。拖动次数用尽后，必须定位首行才能点选。
+                # 每个玩家的区域列表停的位置不同；选中槽固定在列表里，拖到最顶时
+                # 「1 区域」正好进槽（有金色边框）。先拖回顶部，拖到上界仍选不中
+                # 才退回原来的点选（点已选中的行没有副作用）。
                 label = self._locate(screen, "region_row1_label")
                 if self.region_scrolls < MAX_REGION_SCROLLS:
                     return self._action(
@@ -803,12 +806,12 @@ class LabyrinthStoneStateMachine:
                         point=label.center if label is not None else REGION_SCROLL_POINT,
                         source_page=page,
                         in_page_evidence="「1 区域」尚未进入固定选中槽（选中框与首行标签落差 >90）",
-                        reason=f"尚未确认 1 区域选中，向下拖动区域列表"
+                        reason=f"区域列表不在顶部，向下拖（列表回顶部并逐行选过去）"
                                f"第 {self.region_scrolls + 1}/{MAX_REGION_SCROLLS} 次",
                     )
                 if label is None:
                     raise UnrecognizedScreen(
-                        "迷宫详情页区域查找达到次数上限，仍看不到「1 区域」；已安全停止"
+                        "迷宫详情页区域列表拖到上界仍看不到「1 区域」；已安全停止"
                     )
                 return self._action(
                     "select-region-1",
@@ -818,7 +821,7 @@ class LabyrinthStoneStateMachine:
                         "「1 区域」那一行出现金色选中框（region_selected_box 与 "
                         "region_row1_label 的纵向落差 ≤90 像素；实测选中时落差 69）"
                     ),
-                    reason=f"区域拖动已达到次数上限但仍未选中 1 区域，点「1 区域」@{label.center}",
+                    reason=f"区域列表已拖到上界但仍未选中 1 区域，点「1 区域」@{label.center}",
                 )
             button = self._required(screen, "select_team_button")
             return self._action(
@@ -1053,8 +1056,12 @@ class LabyrinthStoneStateMachine:
         )
 
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:
-        rows = [button.center[1] for button in self._locate_all(screen, "buy_button")]
-        return shop_row_signature(screen, rows)
+        # Anchor each row to its item icon and full name, away from its quota/button.
+        return tuple(
+            (y, screen[y - 70:y - 15, 833:1280].copy())
+            for button in self._locate_all(screen, "buy_button")
+            if 236 <= (y := button.center[1]) <= min(screen.shape[0] - 1, 1090)
+        )
 
     @staticmethod
     def _shop_rows_match(observed: list[int], expected: tuple[int, ...]) -> bool:
@@ -1078,7 +1085,31 @@ class LabyrinthStoneStateMachine:
         )
 
     def _shop_full_page_moved(self, screen: np.ndarray) -> bool:
-        return shop_full_page_moved(self._shop_sig_at_top, screen)
+        """相对首屏核对整页位移：两行都要向上移动 ``SHOP_BOTTOM_OFFSET``。
+
+        相邻的约 108 像素滚动也会出现同样的末屏按钮位置，只有整页位移才能证明页底。
+        """
+        offsets: list[int] = []
+        distinct = False
+        tolerance = SHOP_BOTTOM_ROW_TOLERANCE
+        partial = SHOP_TOP_BUY_ROWS[0] - SHOP_BOTTOM_BUY_ROWS[0]
+        for before_y, before in self._shop_sig_at_top:
+            y = before_y - 70
+            target = y - SHOP_BOTTOM_OFFSET
+            if target - tolerance < 166:
+                continue
+            if best_match(screen[y:y + len(before), 833:1280], before)[0] >= 0.88:
+                continue
+            # 同款商品可能在别行得到更高分，只在预期位移附近核对。
+            region = screen[target - tolerance:target + len(before) + tolerance, 833:1280]
+            score, (_, dy) = best_match(region, before)
+            if score < 0.88:
+                continue
+            offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
+            mid = y - partial
+            if best_match(screen[mid - tolerance:mid + len(before) + tolerance, 833:1280], before)[0] < 0.88:
+                distinct = True
+        return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
 
     def _verify_receipt(self, screen: np.ndarray) -> bool:
         """同一行由可买变为售罄即成交；配额减一若读得出必须同时成立。"""
@@ -1538,12 +1569,10 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             )
             return
         if action.name == "scroll-labyrinth-list":
-            start, end = LIST_SCROLL_START, LIST_SCROLL_END
-            if self.machine.list_scrolls:
-                start, end = end, start
+            # 手指向下拖 = 列表回顶部；条目被滚出视口时靠这一下把它带回视口。
             self.runtime.swipe(
-                start,
-                end,
+                LIST_SCROLL_START,
+                LIST_SCROLL_END,
                 LIST_SCROLL_DURATION_MS,
                 "labyrinth-list-scroll",
             )

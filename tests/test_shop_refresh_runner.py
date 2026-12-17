@@ -61,12 +61,6 @@ class _Clock:
 
 
 class _Observer:
-    def at_shelf_top(self, screen):
-        return True
-
-    def at_shelf_bottom(self, source, screen):
-        return True
-
     def __init__(
         self,
         observations: dict[int, ShopObservation],
@@ -571,43 +565,6 @@ def test_open_purchase_retries_when_the_same_source_row_remains():
     actions = [action for _point, action in clicks]
     assert actions.count("open_purchase_confirm") == 2
     assert actions.count("confirm_purchase") == 1
-
-
-def test_resume_requires_top_layout_and_tolerates_animation():
-    from dataclasses import replace
-
-    observer = build_shop_refresh_observer(TEMPLATES)
-    top = _fixture("shop_top_live")
-    bottom = _fixture("shop_bottom_live")
-    clock = _Clock()
-    frames = [bottom] * 3 + [top] * 3
-    runtime = _runtime(frames, clock=clock, clicks=[], swipes=[], logs=[])
-    runner = ShopRefreshRunner(
-        ShopRefreshStateMachine(0, observer=observer), runtime, sleep=clock.sleep,
-    )
-    observed = observer.observe
-    seen = []
-    def animated(screen):
-        seen.append(screen)
-        observation = observed(screen)
-        if screen is bottom:
-            return observation
-        bits = int(observation.list_fingerprint, 16) ^ (1 << len(seen))
-        return replace(observation, list_fingerprint=f"{bits:064x}")
-    observer.observe = animated
-    runner._reset_list_to_top_after_resume()
-    assert len(seen) == 6
-
-
-def test_partial_scroll_with_bottom_rows_is_not_the_bottom():
-    observer = build_shop_refresh_observer(TEMPLATES)
-    top = _fixture("shop_top_live")
-    bottom = _fixture("shop_bottom_live")
-    partial = bottom.copy()
-    partial[160:1020, 833:1280] = top[268:1128, 833:1280]
-    assert observer.at_shelf_bottom(top, bottom)
-    assert not observer.at_shelf_bottom(top, partial)
-    assert not observer.at_shelf_bottom(top, top)
 
 
 def test_scroll_requires_motion_then_two_stable_shop_frames():
@@ -1252,7 +1209,7 @@ def test_plain_run_does_not_scroll_to_the_top():
     assert not any("接力准备" in log for log in logs)
 
 
-class _ForeverMovingObserver(_Observer):
+class _ForeverMovingObserver:
     """永远在变的列表：模拟「回顶后还在滚」。"""
 
     live_transactions_verified = True

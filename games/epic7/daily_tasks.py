@@ -209,19 +209,47 @@ def _player_arena_score(text: str) -> str:
     )
 
 
+def _arena_flag_stop(outcome: DailyOutcome) -> str:
+    if outcome.mode != "arena" or outcome.status != "resource":
+        return ""
+    reason = outcome.resource_reason or ""
+    if reason.startswith("旗帜已用尽："):
+        return "旗帜用完，未能补充"
+    if reason == "天空石购旗次数已达上限":
+        return "旗帜用完，天空石补充次数已达上限"
+    return ""
+
+
+def _boss_entry_stop(outcome: DailyOutcome) -> str:
+    reason = (outcome.resource_reason or "").split("；", 1)[0]
+    if (
+        reason in {"今日次数已用完", "主页按钮读到 0/2（今天次数已用完）"}
+        or outcome.note == "今日次数已用完，本轮未出战"
+    ):
+        return "今日次数已用完"
+    if reason == "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）":
+        return "当前没有开战入口"
+    if reason == "主页「选择队伍」已变灰（按钮上的次数没读出来，按颜色判断）":
+        return "当前无法选择队伍"
+    return ""
+
+
 def _player_result_word(outcome: DailyOutcome) -> str:
     if outcome.mode == "world_boss" and outcome.is_natural_end():
         if outcome.cycles == 0:
-            return "未出战" if outcome.note == "今日次数已用完，本轮未出战" else "未记录结算"
+            return "正常结束" if _boss_entry_stop(outcome) else "未完成"
         if (
             outcome.cycles is not None and outcome.target_cycles is not None
             and outcome.cycles < outcome.target_cycles
         ):
             return "未完成"
+    if _arena_flag_stop(outcome) and not outcome.reached_target():
+        return "正常结束"
     return outcome.display_word()
 
 
 _PLAYER_STOP_REASONS = {
+    "动作[enter-tower]未稳定进入[楼层列表]": "未能进入楼层列表",
     "月塔这一层打不过（战斗 FAILED 结算页）": "本层挑战未通过",
     "次数已用尽（可入场次数已全部耗尽），支线故事本路线完成": "本期支线可入场次数已用尽",
     "合成结果覆盖层未完整识别，禁止点击底层返回": "未确认合成结果，已停止",
@@ -302,6 +330,8 @@ def _player_note(outcome: DailyOutcome) -> str:
             "；奖励种类和数量未读取", ""
         )
     if mode == "world_boss":
+        if outcome.cycles == 0 and outcome.is_natural_end():
+            return ""
         if re.fullmatch(r"完成首领战 \d+ 场", note) and outcome.cycles:
             return ""
         return note.replace("主页按钮为「管理辅助队伍」", "停在「管理辅助队伍」入口")
@@ -312,27 +342,26 @@ def _player_note(outcome: DailyOutcome) -> str:
 
 def _player_resource_reason(outcome: DailyOutcome) -> str:
     """显示已有停止事实，避免把相同观察重复写成推测。"""
-    reason = outcome.resource_reason
-    if not reason or reason in (outcome.note or "") or reason in (outcome.outcome_summary or ""):
-        return ""
+    flag_stop = _arena_flag_stop(outcome)
+    if flag_stop:
+        return flag_stop
+    reason = outcome.resource_reason or ""
     if outcome.mode == "world_boss":
         reason = re.sub(r"(?:^|[；;])\s*宝箱扫描=[^；;]*", "", reason).strip("；; ")
-        if outcome.cycles and _player_result_word(outcome) == "完成":
-            reason = re.sub(
-                r"^主页(?:按钮(?:读到 \d+/2(?:（[^）]*）)?|为「管理辅助队伍」（[^）]*）)"
-                r"|「选择队伍」已变灰（[^）]*）)(?:[；;]|$)",
-                "",
-                reason,
-            ).strip("；; ")
-        manage = "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
-        if reason.startswith(manage):
-            rest = reason[len(manage):].lstrip("；").strip()
-            if (outcome.note or "").startswith("主页按钮为「管理辅助队伍」"):
-                reason = rest
-            else:
-                reason = "停在「管理辅助队伍」入口" + (f"；{rest}" if rest else "")
-        if not reason:
-            return ""
+        entry_stop = _boss_entry_stop(outcome)
+        zero_battles = outcome.is_natural_end() and outcome.cycles == 0
+        if entry_stop:
+            # 入口条件只说一次；与扫描无关的已确认事实仍留在结果里。
+            _, _, other_facts = reason.partition("；")
+            if zero_battles:
+                entry_stop += "，本次未出战"
+            elif outcome.cycles and _player_result_word(outcome) == "完成":
+                entry_stop = ""
+            return "；".join(filter(None, (entry_stop, _player_safe_text(other_facts))))
+        if zero_battles:
+            return "首领战结算未确认"
+    if not reason or reason in (outcome.note or "") or reason in (outcome.outcome_summary or ""):
+        return ""
     if outcome.mode == "moonlight_theater":
         reason = reason.replace(
             "向右切换后中间海报未见变化，达到列表停止条件；本轮巡检结束",
@@ -393,6 +422,10 @@ class DailyReport:
 
         return any(_player_result_word(outcome) == "未完成" for outcome in self.outcomes)
 
+    @property
+    def any_normal_end(self) -> bool:
+        return any(_player_result_word(outcome) == "正常结束" for outcome in self.outcomes)
+
     def summary_line(self) -> str:
         """紧凑汇总供日志、通知及桌面进度解析。
 
@@ -429,10 +462,10 @@ class DailyReport:
     def _headline(self) -> str:
         """总账：本轮任务数、各类结论的条数与整轮耗时。
 
-        按显示词计数，含待确认；自然终点归完成，资源限制归未完成。
+        按玩家看到的状态计数，结算证据留在逐条结果中。
         总数与逐条明细一致，收尾待确认独立统计。
         """
-        words = ("完成", "未完成", "未记录结算", "未出战", "失败", "已停止", "未执行", "待确认")
+        words = ("完成", "正常结束", "未完成", "失败", "已停止", "未执行", "待确认")
         counts = {word: 0 for word in words}
         for outcome in self.outcomes:
             word = _player_result_word(outcome)
@@ -509,17 +542,31 @@ class DailyReport:
                 parts.append("还没达到本次目标")
         return " · ".join(parts)
 
+    def _result_sections(self) -> tuple[list[str], list[str], list[str]]:
+        header = [*self._account_lines(), self._headline()]
+        routes = [self._outcome_line(outcome) for outcome in self.outcomes]
+        footer = []
+        if self.aborted_reason:
+            footer.append(f"已中止：{_human_reason(self.aborted_reason, 90, player_route=True)}")
+        if self.countdown_note:
+            footer.append(self.countdown_note)
+        return header, routes, footer
+
     def result_lines(self) -> list[str]:
         """界面及日志明细：账号、总账、逐条结论、中止和巡检说明。"""
+        header, routes, footer = self._result_sections()
+        return [*header, *routes, *footer]
 
-        lines = self._account_lines()
-        lines.append(self._headline())
-        lines.extend(self._outcome_line(outcome) for outcome in self.outcomes)
-        if self.aborted_reason:
-            lines.append(f"已中止：{_human_reason(self.aborted_reason, 90, player_route=True)}")
-        if self.countdown_note:
-            lines.append(self.countdown_note)
-        return lines
+    def notification_text(self) -> str:
+        """QQ 纯文本只加路线标题、换行和分段，不改变任何结果字段。"""
+        header, routes, footer = self._result_sections()
+        blocks = ["\n".join(header)]
+        for line in routes:
+            label, _, detail = line.partition(" · ")
+            blocks.append(f"• {label}\n{detail}")
+        if footer:
+            blocks.append("\n".join(footer))
+        return "\n\n".join(blocks)
 
 
 def normalize_selection(selected: object) -> tuple[str, ...]:

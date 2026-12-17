@@ -10,7 +10,6 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from auto_game_unified.games.epic7.general_shop_swipe import swipe as pc_route_swipe
 from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
@@ -156,7 +155,7 @@ def _notify_live(*, live: bool, report: DailyReport) -> None:
     try:
         send_qqbot_c2c(
             f"第七史诗：{outcome.label}运行结果",
-            "\n".join(report.result_lines()),
+            report.notification_text(),
         )
     except Exception as notification_error:
         print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
@@ -221,10 +220,11 @@ def _build_runtime(
     runtime = Runtime(
         capture=game_window.capture,
         click=game_window.click,
-        # PC 通道按页面验证后台手势，模拟器使用 ADB。
+        # 模拟器使用 ADB；PC 按所选通道使用窗口消息或系统输入。
         swipe=(
-            functools.partial(pc_route_swipe, game_window)
-            if window_backend == "pc" else getattr(game_window, "swipe", None)
+            game_window.swipe
+            if getattr(game_window, "swipe", None) is not None
+            else None
         ),
         wake=game_window.wake,
         back=game_window.back,
@@ -1132,11 +1132,13 @@ def _notify_daily(
         title = "第七史诗：每日任务完成（有失败）"
     elif report.any_incomplete:
         title = "第七史诗：每日任务有未完成"
+    elif report.any_normal_end:
+        title = "第七史诗：每日任务正常结束"
     else:
         title = "第七史诗：每日任务已完成"
     # QQ 只转发桌面结果卡的明细，不重新汇总或省略字段。
     try:
-        send_qqbot_c2c(title, "\n".join(report.result_lines()))
+        send_qqbot_c2c(title, report.notification_text())
     except Exception as notification_error:  # noqa: BLE001 —— 通知挂了不改结论
         print(f"QQ 通知失败：{type(notification_error).__name__}", flush=True)
 

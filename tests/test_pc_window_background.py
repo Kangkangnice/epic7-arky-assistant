@@ -4,6 +4,8 @@ import os
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
+
 from auto_game_unified.core.pc_window import (
     LEGACY_TOP,
     PC_INPUT_BACKGROUND,
@@ -115,17 +117,55 @@ class BackgroundClickMessageTests(unittest.TestCase):
         self.game._user32.SendMessageW.assert_not_called()
         self.game._user32.SendInput.assert_not_called()
 
-    def test_background_drag_rechecks_focus_before_press(self):
-        self.game._user32.GetForegroundWindow.return_value = 123
+    def test_background_mode_keeps_working_when_game_is_foreground(self):
+        user32 = self.game._user32
+        user32.GetForegroundWindow.return_value = 123
+        user32.IsIconic.return_value = False
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
-            patch.object(self.game, "_validated_rect", return_value=self.rect),
-            self.assertRaisesRegex(RuntimeError, "处于前台"),
+            patch.object(self.game, "_ensure_windowed"),
+            patch.object(self.game, "_rect", return_value=self.rect),
+            patch.object(self.game, "_capture_client_wgc", return_value=frame),
+            patch.object(self.game, "_sleep"),
+            patch.object(self.game, "activate") as activate,
         ):
-            self.game.drag_background((1380, 447), (710, 447), 480)
-        messages = self.game._user32.PostMessageW.call_args_list
-        self.assertEqual([call.args[1] for call in messages], [_WM_MOUSEMOVE])
+            canvas = self.game.capture()
+            self.game.click((900, 1000 + LEGACY_TOP))
+            self.game.swipe((1380, 447), (710, 447), 48)
+            self.game.back()
+        self.assertEqual(canvas.shape, (1132, 1982, 3))
+        self.assertEqual(
+            [call.args[1] for call in user32.PostMessageW.call_args_list],
+            [_WM_MOUSEMOVE, _WM_LBUTTONDOWN, _WM_LBUTTONUP,
+             _WM_MOUSEMOVE, _WM_LBUTTONDOWN, _WM_MOUSEMOVE,
+             _WM_MOUSEMOVE, _WM_MOUSEMOVE, _WM_LBUTTONUP, 0x100, 0x101],
+        )
+        activate.assert_not_called()
+        user32.SetForegroundWindow.assert_not_called()
+        user32.SetCursorPos.assert_not_called()
+        user32.SendInput.assert_not_called()
+        user32.SendMessageW.assert_not_called()
+
+    def test_background_calibration_restores_maximized_without_activation(self):
+        user32 = self.game._user32
+        user32.GetForegroundWindow.return_value = 999
+        user32.IsIconic.return_value = False
+        user32.IsZoomed.side_effect = [True, False]
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_ensure_windowed"),
+            patch.object(self.game, "_rect", return_value=self.rect),
+            patch.object(self.game, "activate") as activate,
+        ):
+            self.assertEqual(self.game.ensure_render_size().after, self.rect)
+        user32.ShowWindow.assert_called_once_with(123, 4)
+        activate.assert_not_called()
+        user32.SetForegroundWindow.assert_not_called()
+        user32.SetCursorPos.assert_not_called()
+        user32.SendInput.assert_not_called()
 
     def _swipe(self, start, end):
         with (
@@ -173,10 +213,8 @@ class BackgroundClickMessageTests(unittest.TestCase):
             self._swipe((1200, 850), (1200, LEGACY_TOP - 1))
         self.game._user32.PostMessageW.assert_not_called()
 
-    def test_foreground_and_out_of_bounds_are_rejected(self):
+    def test_out_of_bounds_is_rejected_even_when_game_is_foreground(self):
         self.game._user32.GetForegroundWindow.return_value = 123
-        with self.assertRaisesRegex(RuntimeError, "处于前台"):
-            self.game._validated_rect(123)
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),

@@ -14,7 +14,7 @@ next_step: 固定候选后核对 CI、独立评审与一次集中实机验收
 
 现行机制与字段见 [INCIDENT_TRIAGE.md](../INCIDENT_TRIAGE.md)，规范见 [AGENTS.md](../../AGENTS.md)。实现的关键边界为 core/logging_service.py、core/recognition_trace.py、core/failure_history.py、core/diagnostic_spool.py、desktop/report_storage.py、desktop/diagnostics.py、desktop/report.py 和 desktop/worker.py。
 
-容量目标：长期报告单包50MB、20份、30天且合计1000MB；正式会话临时归档共享50MB；普通日志和结构化环境快照100MB、7天；自动管理独立图片0MB。总计1150MB为上述受管数据的逻辑字节目标，不含用户另存、素材、文件系统开销。旧目录无法迁移、旧兼容接口、会话控制文件及旧系统临时目录仍是验证缺口。
+容量目标：长期报告单包50MB、最多10份、保留30天，目录配置上限1000MB（按份数与单包限额，实际最多500MB）；正式会话临时归档共享50MB；普通日志和结构化环境快照100MB、7天；自动管理独立图片0MB。总计650MB为上述受管数据的逻辑字节目标，不含用户另存、素材、文件系统开销。旧目录无法迁移、旧兼容接口、会话控制文件及旧系统临时目录仍是验证缺口。
 
 ## 放行检查
 

@@ -351,16 +351,20 @@ def test_report_compresses_frames_when_over_the_limit(tmp_path):
     assert all(name.endswith(".jpg") for name in report["frames"])
 
 
-def test_report_prunes_older_archives(tmp_path):
+def test_report_default_keeps_ten_newest_managed_archives(tmp_path):
+    from time import time
+
     root, home = _root(tmp_path)
     reports = root / "reports"
     reports.mkdir()
-    for index in range(3):
-        old = reports / f"E7-2026010{index}-0000-AAAA.zip"
+    old_paths = []
+    for index in range(11):
+        name = f"E7-old-{index:02d}.zip" if index % 2 == 0 else f"epic7-env-diagnostics-{index:02d}.zip"
+        old = reports / name
         old.write_bytes(b"old")
-        from time import time
-        stamp = time() - 100 + index
-        os.utime(old, (stamp, stamp))
+        timestamp = time() - 100 + index
+        os.utime(old, (timestamp, timestamp))
+        old_paths.append(old)
 
     output = export_failure_report(
         root=root,
@@ -369,13 +373,10 @@ def test_report_prunes_older_archives(tmp_path):
         pc_input_mode="background",
         exit_code=1,
         last_output="超时",
-        keep=2,
         user_home=home,
     )
 
-    remaining = sorted(path.name for path in reports.glob("E7-*.zip"))
-    assert len(remaining) == 2
-    assert output.name in remaining
+    assert set(reports.glob("*.zip")) == {output, *old_paths[2:]}
 
 
 def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeypatch):
@@ -406,7 +407,7 @@ def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeyp
     assert str(tmp_path) not in json.dumps(stack)
 
 
-def test_operation_window_keeps_ten_inputs_and_lossless_evidence(tmp_path, monkeypatch):
+def test_operation_window_keeps_five_inputs_and_lossless_evidence(tmp_path, monkeypatch):
     from auto_game_unified.core.failure_history import operation_basis
     from auto_game_unified.core.matcher import Match
     from auto_game_unified.core.recognition_trace import recognition_scope, record_match
@@ -439,13 +440,13 @@ def test_operation_window_keeps_ten_inputs_and_lossless_evidence(tmp_path, monke
     report = json.loads(_read(output, "report.json"))
     operations = report["operations"]
     assert len(calls) == 12
-    assert [item["operation"] for item in operations] == list(range(3, 13))
+    assert [item["operation"] for item in operations] == list(range(8, 13))
     assert all(item["frame_relation"] == "decision_frame" for item in operations)
     assert all(item["status"] == "dispatch_attempt" for item in operations)
     assert all(item["same_frame_measurements"][0]["frame"] == item["frame"] for item in operations)
     values = [cv2.imdecode(np.frombuffer(_read(output, item["image"]), np.uint8), 1)[0, 0, 0]
               for item in operations]
-    assert values == list(range(2, 12))
+    assert values == list(range(7, 12))
     assert report["frames_compressed"] is False
     assert len(report["frames"]) == 1
     assert cv2.imdecode(np.frombuffer(_read(output, report["frames"][0]), np.uint8), 1)[0, 0, 0] == 99

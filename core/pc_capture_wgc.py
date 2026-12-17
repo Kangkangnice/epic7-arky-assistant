@@ -1,9 +1,7 @@
-"""Experimental WGC session, not connected to business capture.
+"""Window-scoped WGC session used by PC background capture.
 
-Optional windows-capture 2.0.1 is a candidate dependency for a Windows-only
-probe. A request waits for a new callback; no old frame is returned on timeout.
-Native timespan is preserved for clock-domain validation, not yet trusted as
-an input-operation barrier. This module does not crop or map input coordinates.
+Each request waits for a fresh callback. Native timestamps order captured
+frames; callers verify action receipts separately from frame freshness.
 """
 from __future__ import annotations
 
@@ -19,6 +17,20 @@ import numpy as np
 
 class WgcCaptureError(RuntimeError):
     pass
+
+
+def client_rgb(
+    bgra: np.ndarray, bounds: tuple[int, int, int, int],
+    origin: tuple[int, int], size: tuple[int, int],
+) -> np.ndarray:
+    """Crop physical client pixels from the DWM visible frame, without scaling."""
+    left, top, right, bottom = bounds
+    x, y = origin[0] - left, origin[1] - top
+    width, height = size
+    if (bgra.shape != (bottom - top, right - left, 4) or x < 0 or y < 0
+            or x + width > bgra.shape[1] or y + height > bgra.shape[0]):
+        raise WgcCaptureError("WGC 窗口帧与客户区尺寸不符")
+    return np.ascontiguousarray(bgra[y:y + height, x:x + width, 2::-1])
 
 
 @dataclass(frozen=True)
@@ -41,12 +53,7 @@ def _candidate_factory(**kwargs: Any) -> Any:
 
 
 class WgcSession:
-    """Single-reader, explicitly owned, demand-driven WGC session for the probe.
-
-    No queue and no persistent history; copy at most one requested frame.
-    The native library may still map every frame to CPU; that cost must be
-    measured on Windows before this backend can be enabled in production.
-    """
+    """One reader per window, retaining only the frame requested by that reader."""
 
     def __init__(self, hwnd: int, factory: Callable[..., Any] = _candidate_factory) -> None:
         if hwnd <= 0:
@@ -62,8 +69,14 @@ class WgcSession:
         self._latest: WgcFrame | None = None
         self._error: str | None = None
         self._minimum_timespan = -1
+        self._requested_at_ns = 0
         self._last_timespan = -1
         self._sequence = 0
+
+    @property
+    def active(self) -> bool:
+        with self._condition:
+            return not self._closed and self._control is not None
 
     def start(self) -> None:
         if self._closed or self._capture is not None:
@@ -84,7 +97,8 @@ class WgcSession:
                     return
                 self._last_timespan = timespan
                 self._sequence += 1
-                if not self._pending or timespan <= self._minimum_timespan:
+                if (not self._pending or arrived < self._requested_at_ns
+                        or timespan <= self._minimum_timespan):
                     return
                 source = frame.frame_buffer
                 if (
@@ -128,6 +142,7 @@ class WgcSession:
             if self._reading:
                 raise WgcCaptureError("SESSION_STATE: concurrent reader")
             self._reading = True
+            self._requested_at_ns = perf_counter_ns()
             self._pending = True
             self._latest = None
             self._error = None

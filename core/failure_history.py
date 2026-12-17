@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 FAILURE_WINDOW_ENV = "EPIC7_FAILURE_WINDOW"
 DISABLED_SESSION = ":diagnostics-disabled:"
 MAX_FRAMES = 5
-MAX_OPERATIONS = 10
+MAX_OPERATIONS = 5
 MAX_STACK_FRAMES = 32
 # Worker session spool is bounded separately from the published reports.
 SESSION_ARCHIVE_BYTES = 50_000_000

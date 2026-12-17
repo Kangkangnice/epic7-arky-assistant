@@ -129,9 +129,17 @@ def pc(monkeypatch):
                         lambda _: MagicMock(create_time=lambda: state["started"]))
     monkeypatch.setattr(game, "_rect", lambda _hwnd, **_kwargs: state["rect"])
     monkeypatch.setattr(game, "_find_window", MagicMock(side_effect=[hwnd]))
-    monkeypatch.setattr(game, "_capture_client_bitblt", MagicMock(return_value=raw))
+    game._wgc = MagicMock(hwnd=hwnd, active=True)
+    game._test_capture = MagicMock(return_value=raw)
+
+    def read(hwnd):
+        if game._wgc.hwnd != hwnd:
+            game._wgc = MagicMock(hwnd=hwnd, active=True)
+        rgb = game._test_capture(hwnd)
+        return None if rgb is None else (rgb, game._wgc)
+
+    monkeypatch.setattr(game, "_read_client_wgc", read)
     monkeypatch.setattr(game, "_ensure_input_allowed", MagicMock())
-    monkeypatch.setattr(game, "_background_cursor_begin", lambda: (640, 480))
     return game, state, raw
 
 
@@ -142,8 +150,8 @@ def test_pc_bound_click_sends_to_the_capture_hwnd_without_reselecting(pc):
     assert not frame.rgb.flags.writeable and not frame.rgb[0, 0].any()
     game.click_bound_content(frame, (1919, 1079))
     game._find_window.assert_called_once_with()
-    game._capture_client_bitblt.assert_called_once_with(123)
-    game._user32.SetCursorPos.assert_any_call(1929, 1099)
+    game._test_capture.assert_called_once_with(123)
+    game._user32.SetCursorPos.assert_not_called()
     posts = game._user32.PostMessageW.call_args_list
     assert [post.args[0] for post in posts] == [123, 123, 123]
     assert [post.args[-1] for post in posts] == [(1079 << 16) | 1919] * 3
@@ -176,10 +184,15 @@ def test_pc_stale_or_forged_frames_refused(pc):
 def test_pc_target_change_while_preparing_input_never_presses_down(pc):
     game, state, _ = pc
     frame = game.capture_bound_content()
-    game._sleep = lambda _: state.__setitem__("pid", 2000)
+    def post(_hwnd, message, *_args):
+        assert message == pc_window._WM_MOUSEMOVE
+        state["pid"] = 2000
+        return 1
+
+    game._user32.PostMessageW.side_effect = post
     with pytest.raises(SceneEvidenceUnconfirmed):
         game.click_bound_content(frame, (0, 0))
-    game._user32.PostMessageW.assert_not_called()
+    game._user32.PostMessageW.assert_called_once()
     game._user32.SendInput.assert_not_called()
 
 
@@ -207,7 +220,7 @@ def test_pc_foreground_request_does_not_silently_change_channels(pc):
     game, _, _ = pc
     frame = game.capture_bound_content()
     game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
-    with pytest.raises(SceneEvidenceUnconfirmed, match="窗口身份的内容点击通道"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
         game.click_bound_content(frame, (0, 0))
     game._user32.SetCursorPos.assert_not_called()
     game._user32.PostMessageW.assert_not_called()
@@ -305,7 +318,7 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
     if backend == "pc":
         window, _, _ = pc
         window._find_window.side_effect = [123, 123, 123]
-        window._capture_client_bitblt.return_value = actual_lobby_render
+        window._test_capture.return_value = actual_lobby_render
     else:
         window, calls, state = adb
         _, png = cv2.imencode(".png", cv2.cvtColor(actual_lobby_render, cv2.COLOR_RGB2BGR))
@@ -328,7 +341,7 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
         with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
             window.click_bound_content(frame, (1818, 486))
     if backend == "pc":
-        assert window._capture_client_bitblt.call_count == 3
+        assert window._test_capture.call_count == 3
         window._user32.PostMessageW.assert_not_called()
         window._user32.SetCursorPos.assert_not_called()
     else:
@@ -369,7 +382,7 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         window, state, _ = pc
         window._find_window.side_effect = None
         window._find_window.return_value = 123
-        window._capture_client_bitblt.side_effect = [actual_lobby_render, second_image, actual_lobby_render]
+        window._test_capture.side_effect = [actual_lobby_render, second_image, actual_lobby_render]
     else:
         window, calls, state = adb
 
@@ -465,7 +478,7 @@ def test_reviewed_lobby_click_checks_arrival_on_dispatch_target(
         window, state, _ = pc
         window._find_window.side_effect = None
         window._find_window.return_value = 123
-        window._capture_client_bitblt.side_effect = [
+        window._test_capture.side_effect = [
             actual_lobby_render, actual_lobby_render, first, second,
         ]
     else:
@@ -552,7 +565,7 @@ def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):
     with pytest.raises(SceneEvidenceUnconfirmed, match="目标已变化"):
         window.capture_matching_content_pair()
     window._user32.PostMessageW.assert_not_called()
-    assert [call.args[0] for call in window._capture_client_bitblt.call_args_list] == [123, 124]
+    assert [call.args[0] for call in window._test_capture.call_args_list] == [123, 124]
 
 
 @pytest.mark.parametrize(("changed", "value"), [("transport", 12), ("physical_id", b"999")])
@@ -958,8 +971,9 @@ def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, next_destinati
     if next_destination is not None:
         rgb["destination_stable"] = next_destination
     frames = {name: frame_geometry.embed_render_frame(frame) for name, frame in rgb.items()}
-    window._gdi_capture = MagicMock()
-    window._gdi_capture.capture.side_effect = lambda hwnd, *_size: rgb[state["phase"]]
+    window._wgc = MagicMock(hwnd=123, active=True)
+    window._test_capture = MagicMock(side_effect=lambda hwnd: rgb[state["phase"]])
+    window._read_client_wgc = lambda hwnd: (window._test_capture(hwnd), window._wgc)
 
     def post_message(hwnd, message, *_args):
         assert hwnd == 123
@@ -999,8 +1013,8 @@ def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(
     )
     window, os_calls, state = pc_lobby_os
     navigator.navigate(plan.mode, plan=plan)
-    assert [call.args for call in window._gdi_capture.capture.call_args_list] == [
-        (123, 1920, 1080),
+    assert [call.args for call in window._test_capture.call_args_list] == [
+        (123,),
     ] * len(captures)
     assert os_calls.EnumWindows.call_count == len(captures)  # No reselect during send.
     assert navigator.observe(runtime.last_frame()).name in plan.steps[0].targets
@@ -1013,7 +1027,7 @@ def test_pc_bound_lobby_hop_confirms_actual_destination_on_same_hwnd(
         (123, pc_window._WM_LBUTTONDOWN, pc_window._MK_LBUTTON, packed),
         (123, pc_window._WM_LBUTTONUP, 0, packed),
     ]
-    assert [call.args for call in os_calls.SetCursorPos.call_args_list] == [(1828, 506), (640, 480)]
+    os_calls.SetCursorPos.assert_not_called()
     assert state["foreground"] == 999
     os_calls.SendInput.assert_not_called()
     os_calls.SetForegroundWindow.assert_not_called()
@@ -1028,7 +1042,7 @@ def test_pc_bound_lobby_hop_refuses_changed_target_without_input(pc_lobby_os, ac
     with pytest.raises(SceneEvidenceUnconfirmed, match="窗口不可用|位置或进程已变化|客户区尺寸已变化"):
         navigator.navigate(plan.mode, plan=plan)
     assert all(phase == "lobby" for phase, _ in captures)
-    assert all(call.args[0] == 123 for call in window._gdi_capture.capture.call_args_list)
+    assert all(call.args[0] == 123 for call in window._test_capture.call_args_list)
     assert os_calls.EnumWindows.call_count == len(captures)
     assert not any("状态=导航完成" in line for line in logs)
     os_calls.SetCursorPos.assert_not_called()
@@ -1070,3 +1084,55 @@ def test_pc_bound_lobby_hop_refuses_failed_client_geometry_from_zero_origin(
     os_calls.SetCursorPos.assert_not_called()
     os_calls.PostMessageW.assert_not_called()
     os_calls.SendInput.assert_not_called()
+
+
+@pytest.mark.parametrize("replaced_when", ("second sample", "review", "arrival"))
+def test_pc_bound_route_rejects_a_restarted_wgc_session_on_same_hwnd(pc, replaced_when):
+    game, _, raw = pc
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    original = game._wgc
+
+    def replace_session():
+        game._wgc = MagicMock(hwnd=123, active=True)
+
+    def grab(_):
+        if replaced_when == "second sample" and game._test_capture.call_count == 2:
+            replace_session()
+        return raw
+
+    def review(_first, _second):
+        if replaced_when == "review":
+            replace_session()
+        return (0, 0)
+
+    game._test_capture.side_effect = grab
+    if replaced_when == "arrival":
+        arrival = game.click_content_after_review(review)
+        replace_session()
+        with pytest.raises(SceneEvidenceUnconfirmed, match="到达验证的原点击目标已变化"):
+            arrival()
+        assert [call.args[1] for call in game._user32.PostMessageW.call_args_list] == [
+            pc_window._WM_MOUSEMOVE, pc_window._WM_LBUTTONDOWN, pc_window._WM_LBUTTONUP,
+        ]
+    else:
+        with pytest.raises(SceneEvidenceUnconfirmed, match="目标已变化|会话已变化"):
+            game.click_content_after_review(review)
+        game._user32.PostMessageW.assert_not_called()
+    assert game._wgc is not original
+    game._user32.SetCursorPos.assert_not_called()
+    game._user32.SetForegroundWindow.assert_not_called()
+
+
+def test_pc_bound_route_does_not_reuse_an_old_frame_after_capture_timeout(pc, monkeypatch):
+    game, _, raw = pc
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    monkeypatch.setattr(game, "_capture_client_bitblt", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(game, "_capture_foreground", MagicMock(side_effect=AssertionError))
+    game._test_capture.side_effect = [raw, None]
+    review = MagicMock(return_value=(0, 0))
+    with pytest.raises(SceneEvidenceUnconfirmed, match="新的后台画面"):
+        game.click_content_after_review(review)
+    review.assert_not_called()
+    game._user32.PostMessageW.assert_not_called()

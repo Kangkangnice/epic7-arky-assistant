@@ -17,7 +17,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 REPO = Path(SPECPATH).resolve().parent
 WORKSPACE = REPO.parent
@@ -73,11 +73,11 @@ a = Analysis(
         ),
     ]
     + _QFLUENT_DATAS
-    + _RAPIDOCR_DATAS,
+    + _RAPIDOCR_DATAS + copy_metadata("windows-capture"),
     hiddenimports=(
         list(_QFLUENT_MODULES)
         + _RAPIDOCR_MODULES
-        + ["win32gui", "win32api", "win32con", "pywintypes"]
+        + ["windows_capture", "win32gui", "win32api", "win32con", "pywintypes"]
     ),
     hookspath=[],
     runtime_hooks=[],

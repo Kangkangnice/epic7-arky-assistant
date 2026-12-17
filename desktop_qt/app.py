@@ -86,6 +86,7 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
+from auto_game_unified.core.pc_window import PC_INPUT_BACKGROUND, PC_INPUT_FOREGROUND
 from auto_game_unified.desktop.diagnostics import (
     append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
 )
@@ -596,6 +597,9 @@ class QtDesktopWindow(FluentWindow):
             self.backend_combo.addItem(BACKEND_LABELS[backend], userData=backend)
         self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
         layout.addWidget(self.backend_combo)
+        self.foreground_check = CheckBox("前台模式", card)
+        self.foreground_check.toggled.connect(self._on_foreground_changed)
+        layout.addWidget(self.foreground_check)
         self.status_icon = _icon_label("pending", card, 16)
         self.status_label = BodyLabel("等待环境检测", card)
         self.status_label.setWordWrap(False)
@@ -1484,6 +1488,8 @@ class QtDesktopWindow(FluentWindow):
             target = self.backend_combo.findData(backend)
             if target >= 0:
                 self.backend_combo.setCurrentIndex(target)
+            self.foreground_check.setVisible(backend == "pc")
+            self.foreground_check.setChecked(self.controller.pc_input_mode == PC_INPUT_FOREGROUND)
             self.hint_label.setToolTip(STARTUP_HINTS.get(backend, ""))
             if self._detail_usage:
                 self._show_usage_detail()
@@ -1523,6 +1529,7 @@ class QtDesktopWindow(FluentWindow):
         self.backend_combo.setEnabled(editable)
         self.adb_settings_button.setVisible(self.controller.selected_backend == "emulator")
         self.adb_settings_button.setEnabled(editable)
+        self.foreground_check.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1889,6 +1896,15 @@ class QtDesktopWindow(FluentWindow):
             save,
         ).exec()
 
+    def _on_foreground_changed(self, enabled: bool) -> None:
+        if self._suspend_events:
+            return
+        self.controller.pc_input_mode = PC_INPUT_FOREGROUND if enabled else PC_INPUT_BACKGROUND
+        self.controller.preflight_report = None
+        self._set_environment_status("pending", "等待环境检测")
+        self._refresh_actions()
+        self._save_session()
+
     def _on_backend_changed(self, index: int) -> None:
         if self._suspend_events or index < 0:
             return
@@ -1914,10 +1930,16 @@ class QtDesktopWindow(FluentWindow):
         backend = self.controller.selected_backend
         connection = self.controller.adb_connection
 
+        # 自动探测其他平台时，不能用隐藏的前台设置激活游戏。
+        input_mode = self.controller.pc_input_mode if backend == "pc" else PC_INPUT_BACKGROUND
+
         def probe(target: str) -> PreflightReport:
             return recorded_preflight(
                 self.data_root, target, "manual",
-                lambda: run_preflight(window_backend=target, adb_connection=connection if target == "emulator" else None),
+                lambda: run_preflight(
+                    window_backend=target, adb_connection=connection if target == "emulator" else None,
+                    pc_input_mode=input_mode,
+                ),
             )
 
         def job() -> None:
@@ -1935,6 +1957,8 @@ class QtDesktopWindow(FluentWindow):
             backend, result = result
             if backend != self.controller.selected_backend:
                 self.controller.select_backend(backend)
+                if backend == "pc":
+                    self.controller.pc_input_mode = PC_INPUT_BACKGROUND
                 self._append_log(f"已自动切换到{BACKEND_LABELS[backend]}。")
         if isinstance(result, Exception):
             result = PreflightReport(PreflightStatus.BLOCK, str(result), error_code="ENV-UNKNOWN")
@@ -2039,7 +2063,11 @@ class QtDesktopWindow(FluentWindow):
             error = None
             try:
                 report = recorded_preflight(
-                    self.data_root, backend, "start_recheck", lambda: run_preflight(window_backend=backend, adb_connection=connection),
+                    self.data_root, backend, "start_recheck",
+                    lambda: run_preflight(
+                        window_backend=backend, adb_connection=connection,
+                        pc_input_mode=self.controller.pc_input_mode,
+                    ),
                 )
                 if report.can_start:
                     # 只验真正要跑的路线；被后端筛掉的不许挡住其余勾选。

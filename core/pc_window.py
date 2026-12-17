@@ -9,6 +9,7 @@ real client area.
 import ctypes
 import ctypes.wintypes as wintypes
 import os
+import weakref
 from dataclasses import dataclass
 from time import perf_counter, sleep
 from typing import Callable
@@ -16,11 +17,13 @@ from typing import Callable
 import numpy as np
 import psutil
 import pyautogui
+from PIL import ImageGrab
 
 from . import frame_geometry
 from .content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
+from .pc_capture_wgc import WgcCaptureError, WgcSession, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from .pc_client_rules import admitted_window, client_rule
@@ -39,6 +42,9 @@ _MOUSEEVENTF_LEFTUP = 0x0004
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
+_GWL_EXSTYLE = -20
+_WS_EX_CLICK_THROUGH_LAYER = 0x00080000 | 0x00000020
+_GW_HWNDPREV = 3
 _GWL_STYLE = -16
 _WS_CAPTION = 0x00C00000
 _MONITOR_DEFAULTTONEAREST = 2
@@ -61,10 +67,7 @@ CAPTURE_MAX_DELAY = 2.5
 TRANSITION_WINDOW_SECONDS = 12.0
 # 置前同样有界重试（见 ``activate``）。
 ACTIVATE_ATTEMPTS = 3
-# 输入通道：foreground 使用 SetForegroundWindow + SendInput；background 使用
-# SetCursorPos + WM_ACTIVATE + PostMessage。GLFW 读取真实系统光标，因此后台点击
-# 同时需要定位系统光标和投递消息。键盘和拖拽使用前台系统输入，见各自方法；
-# 后台通道不等于所有动作均不占用前台。
+# 后台仅向目标窗口投递消息；前台使用系统输入。
 PC_INPUT_FOREGROUND = "foreground"
 PC_INPUT_BACKGROUND = "background"
 PC_INPUT_MODES = (PC_INPUT_FOREGROUND, PC_INPUT_BACKGROUND)
@@ -72,16 +75,10 @@ PC_INPUT_MODES = (PC_INPUT_FOREGROUND, PC_INPUT_BACKGROUND)
 # 不把它塞进 ``_build_runtime`` → ``_run_mode`` → ``_build_daily_probe`` 这条链的
 # 每个签名里；与 ``EPIC7_DATA_DIR`` 同一套做法（见 core/data_paths.py）。
 PC_INPUT_ENV = "EPIC7_PC_INPUT_MODE"
-_WM_ACTIVATE = 0x0006
-_WA_ACTIVE = 0x0001
 _WM_MOUSEMOVE = 0x0200
 _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
-# 后台点击抬起鼠标后、归还光标前留的稳定期。星穹铁道同样用 PostMessage 投递
-# 点击，在 _up_mouse() 里设 _settle_until = now + .12 才还光标；抬起是异步投递，
-# 立刻把光标搬走可能让这一次点击丢失。只用于需要还原光标的点击。
-_CURSOR_RESTORE_DELAY = 0.12
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -162,6 +159,7 @@ class _PcContentTarget:
     thread_id: int
     process_started_at: float
     rect: WindowRect
+    session: WgcSession | None
 
 
 class Epic7PcWindow:
@@ -183,6 +181,8 @@ class Epic7PcWindow:
         self._sleep = sleep_fn
         self._event_sink = event_sink
         self._gdi_capture: GdiCapture | None = None
+        self._wgc: WgcSession | None = None
+        self._wgc_cleanup: weakref.finalize | None = None
         self._last_capture_reason = "UNKNOWN"
         # 最近一次输入的时刻（perf_counter 时域），只记时刻不记坐标/动作名。
         self._last_input_at: float | None = None
@@ -192,11 +192,7 @@ class Epic7PcWindow:
         self._user32.MonitorFromWindow.restype = wintypes.HANDLE
         self._user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
         self._user32.GetMonitorInfoW.restype = wintypes.BOOL
-        # 默认后台点击；拖拽与 ESC 仍按各自的前台输入约束执行。
-        self._input_mode: str = PC_INPUT_BACKGROUND
-        # 后台动作结束后光标停在哪个屏幕坐标；None = 还没发过后台动作。
-        # 用来判断「用户是不是动过鼠标」，见 _background_cursor_begin()。
-        self._cursor_anchor: tuple[int, int] | None = None
+        self._input_mode = PC_INPUT_BACKGROUND
 
     def set_event_sink(self, sink: Callable[[str], None] | None) -> None:
         self._event_sink = sink
@@ -239,6 +235,9 @@ class Epic7PcWindow:
             raise ValueError(
                 f"未知的 PC 输入通道: {mode!r}（可用: {', '.join(PC_INPUT_MODES)}）"
             )
+        if self._input_mode != mode:
+            self._bound_content.clear()
+            self.close()
         self._input_mode = mode
         self._emit(f"模式=PC输入 通道={mode}")
 
@@ -349,6 +348,8 @@ class Epic7PcWindow:
 
     def activate(self):
         # Windows 前台授权可能失败；有界重试耗尽才报错。
+        if self._input_mode == PC_INPUT_BACKGROUND:
+            raise SceneEvidenceUnconfirmed("后台模式禁止激活游戏窗口")
         hwnd = self._find_window()
         self._ensure_windowed(hwnd)
         if self._user32.GetForegroundWindow() == hwnd:
@@ -382,13 +383,11 @@ class Epic7PcWindow:
             pass
 
     def _restore_if_minimized(self, hwnd) -> None:
-        """发现最小化时有界还原；先不抢焦点，必要时再 SW_RESTORE。
-
-        遮挡不等于无画面：BitBlt 遮挡/未遮挡实测 std 62.2/63.7。
-        最小化可能失去有效客户区；其他抓帧失败仍由 capture 处理。
-        """
+        """后台拒绝最小化窗口；前台在有界时间内还原窗口。"""
         if not self._user32.IsIconic(hwnd):
             return
+        if self._input_mode == PC_INPUT_BACKGROUND:
+            raise SceneEvidenceUnconfirmed("后台游戏窗口已最小化，原地停止")
         self._emit("模式=PC窗口 事件=已最小化 动作=自动还原")
         for flags in (_SW_SHOWNOACTIVATE, _SW_RESTORE):
             self._user32.ShowWindow(hwnd, flags)
@@ -423,7 +422,7 @@ class Epic7PcWindow:
             )
 
     def _validated_rect(self, hwnd) -> WindowRect:
-        # 所有抓帧与输入都会经过这里 ⇒ 还原只写一处就够。
+        # 抓帧与输入共用窗口状态及客户区校验。
         self._restore_if_minimized(hwnd)
         self._ensure_windowed(hwnd)
         rect = self._rect(hwnd)
@@ -524,12 +523,10 @@ class Epic7PcWindow:
         return frame_geometry.embed_render_frame(render)
 
     def capture(self) -> np.ndarray:
-        """Capture the compatibility canvas used by normal route execution."""
         self._bound_content.clear()
         return self._capture_frame(legacy=True)
 
     def capture_content(self) -> np.ndarray:
-        """Capture raw game RGB without changing the legacy input coordinate contract."""
         self._bound_content.clear()
         return self._capture_frame(legacy=False)
 
@@ -547,18 +544,22 @@ class Epic7PcWindow:
             raise SceneEvidenceUnconfirmed("无法确认原 PC 游戏进程身份") from error
         return pid.value, int(thread_id), process_started_at
 
-    def _content_target(self, hwnd: int) -> _PcContentTarget:
+    def _content_target(self, hwnd: int, session: WgcSession | None = None) -> _PcContentTarget:
         if self._user32.IsIconic(hwnd):
             raise SceneEvidenceUnconfirmed("原 PC 客户区窗口已最小化")
         owner = self._content_owner(hwnd)
         rect = self._rect(hwnd, require_projection=True)
         if (rect.width, rect.height) != RENDER_SIZE:
             raise SceneEvidenceUnconfirmed("原 PC 客户区尺寸已变化")
-        return _PcContentTarget(hwnd, *owner, rect)
+        return _PcContentTarget(hwnd, *owner, rect, session)
 
     def _assert_content_target(self, target: _PcContentTarget) -> None:
         self._check_capture_stop()
-        if self._content_target(target.hwnd) != target:
+        if target.session is not None and (
+            self._wgc is not target.session or not target.session.active
+        ):
+            raise SceneEvidenceUnconfirmed("原 PC 后台抓帧会话已变化")
+        if self._content_target(target.hwnd, target.session) != target:
             raise SceneEvidenceUnconfirmed("原 PC 客户区位置或进程已变化")
 
     def capture_bound_content(self) -> BoundContentFrame:
@@ -582,9 +583,22 @@ class Epic7PcWindow:
 
     def _read_bound_content(self) -> tuple[np.ndarray, _PcContentTarget, float]:
         self._check_capture_stop()
+        if self._input_mode != PC_INPUT_BACKGROUND:
+            raise SceneEvidenceUnconfirmed("内容取图需要后台抓帧通道")
         target = self._content_target(self._find_window())
         started = perf_counter()
-        frame = self._capture_frame(legacy=False, target=target)
+        try:
+            sample = self._read_client_wgc(target.hwnd)
+        except WgcCaptureError as error:
+            raise SceneEvidenceUnconfirmed("PC 未取得新的后台画面") from error
+        self._assert_content_target(target)
+        if sample is None:
+            raise SceneEvidenceUnconfirmed("PC 未取得新的后台画面")
+        frame, session = sample
+        target = _PcContentTarget(
+            target.hwnd, target.pid, target.thread_id, target.process_started_at, target.rect, session,
+        )
+        self._assert_content_target(target)
         return frame, target, started
 
     def click_bound_content(self, frame: BoundContentFrame, point: tuple[int, int]) -> None:
@@ -603,12 +617,11 @@ class Epic7PcWindow:
             point, content_coordinates=True, target=target, check_target=ensure_same_target,
         )
 
-    def _capture_frame(
-        self, *, legacy: bool, target: _PcContentTarget | None = None,
-    ) -> np.ndarray:
-        # 重绘、加载或接口异常可使本帧无效；有界重试，耗尽后安全停止。
+    def _capture_frame(self, *, legacy: bool) -> np.ndarray:
         self._check_capture_stop()
-        hwnd = self._find_window() if target is None else target.hwnd
+        if self._input_mode == PC_INPUT_FOREGROUND:
+            return self._capture_foreground() if legacy else self._capture_foreground(legacy=False)
+        hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
         started = perf_counter()
         # 整轮只按这一次采样判定：同一次黑屏里退避等待会把时间推过窗口，
@@ -621,29 +634,21 @@ class Epic7PcWindow:
         )
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
             self._check_capture_stop()
-            if target is None:
-                self._validated_rect(hwnd)
-            else:
-                self._assert_content_target(target)
+            self._validated_rect(hwnd)
             self._last_capture_reason = "UNKNOWN"
-            frame = self._capture_client_bitblt(hwnd)
-            note("pc_capture_attempt", attempt=attempt, channel="GDI",
+            frame = self._capture_client_wgc(hwnd)
+            note("pc_capture_attempt", attempt=attempt, channel="WGC",
                  result="frame" if frame is not None else self._last_capture_reason)
             self._check_capture_stop()
             if frame is not None:
-                if target is not None:
-                    self._assert_content_target(target)
-                if legacy:
-                    result = self._legacy_canvas(frame)
-                else:
-                    frame_geometry.require_render_frame(frame)
-                    result = frame
+                frame_geometry.require_render_frame(frame)
+                canvas = self._legacy_canvas(frame) if legacy else frame
                 if attempt > 1:
                     self._emit(
                         f"模式=PC截图 事件=抓帧恢复 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                         f"总耗时={perf_counter() - started:.3f}秒"
                     )
-                return result
+                return canvas
             if attempt < CAPTURE_ATTEMPTS:
                 reason = self._last_capture_reason
                 if (
@@ -670,6 +675,163 @@ class Epic7PcWindow:
             "可核查项：窗口是否被最小化、游戏是否正在加载或重新连接"
         )
 
+    def _capture_foreground(self, *, legacy: bool = True) -> np.ndarray:
+        """Capture physical screen pixels inside the visible client rectangle."""
+        dpi_context = self._user32.SetThreadDpiAwarenessContext
+        dpi_context.argtypes = [ctypes.c_void_p]
+        dpi_context.restype = ctypes.c_void_p
+        previous = dpi_context(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        if not previous:
+            raise RuntimeError("前台截图无法获取物理像素坐标")
+        try:
+            hwnd = self.activate()
+            rect = self._validated_rect(hwnd)
+            box = (rect.left, rect.top, rect.left + rect.width, rect.top + rect.height)
+            self._check_visible_client(hwnd, box)
+            frame = ImageGrab.grab(bbox=box, all_screens=True)
+            self._check_visible_client(hwnd, box)
+            if self._rect(hwnd) != rect:
+                raise RuntimeError("前台截图期间游戏窗口发生移动或缩放")
+            rgb = np.asarray(frame.convert("RGB"))
+            frame_geometry.require_render_frame(rgb)
+            return self._legacy_canvas(rgb) if legacy else rgb
+        finally:
+            dpi_context(previous)
+
+    def _check_visible_client(self, hwnd: int, box: tuple[int, int, int, int]) -> None:
+        if self._user32.GetForegroundWindow() != hwnd:
+            raise RuntimeError("前台截图时游戏窗口失去焦点")
+        left, top, right, bottom = box
+        for x in (left + 1, right - 2):
+            for y in (top + 1, bottom - 2):
+                window = self._user32.WindowFromPoint(wintypes.POINT(x, y))
+                if self._user32.GetAncestor(window, 2) != hwnd:  # GA_ROOT
+                    raise RuntimeError("前台截图需要完整显示游戏客户区")
+        # ImageGrab excludes layered windows by default. A click-through layered
+        # overlay (e.g. a cursor visualizer) can span the entire virtual desktop.
+        other = self._user32.GetWindow(hwnd, _GW_HWNDPREV)
+        while other:
+            style = self._user32.GetWindowLongW(wintypes.HWND(other), _GWL_EXSTYLE)
+            click_through_layer = (style & _WS_EX_CLICK_THROUGH_LAYER) == _WS_EX_CLICK_THROUGH_LAYER
+            if self._user32.IsWindowVisible(other) and not click_through_layer:
+                bounds = self._outer_rect(other)
+                if (bounds.width > 0 and bounds.height > 0
+                        and bounds.left < right and bounds.left + bounds.width > left
+                        and bounds.top < bottom and bounds.top + bounds.height > top):
+                    cloaked = wintypes.DWORD()
+                    ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                        other, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
+                    )
+                    if not cloaked.value:
+                        raise RuntimeError("游戏客户区被其他窗口遮挡，移开遮挡窗口后可以重新检测")
+            other = self._user32.GetWindow(other, _GW_HWNDPREV)
+
+    def close(self) -> None:
+        cleanup = getattr(self, "_wgc_cleanup", None)
+        if cleanup is not None:
+            self._bound_content.clear()
+            cleanup()
+            self._wgc_cleanup = None
+            self._wgc = None
+
+    def _wgc_bounds(self, hwnd):
+        rect = wintypes.RECT()
+        result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd), 9, ctypes.byref(rect), ctypes.sizeof(rect)
+        )
+        if result != 0:
+            raise RuntimeError(f"WGC 无法读取窗口可见边界：{result}")
+        return rect.left, rect.top, rect.right, rect.bottom
+
+    def _capture_client_wgc(self, hwnd) -> np.ndarray | None:
+        sample = self._read_client_wgc(hwnd)
+        return sample[0] if sample is not None else None
+
+    def _read_client_wgc(self, hwnd: int) -> tuple[np.ndarray, WgcSession] | None:
+        dpi = self._user32.SetThreadDpiAwarenessContext
+        dpi.argtypes = [ctypes.c_void_p]
+        dpi.restype = ctypes.c_void_p
+        previous = dpi(ctypes.c_void_p(-4))
+        if not previous:
+            raise RuntimeError("WGC 无法获取物理像素坐标")
+        try:
+            if self._wgc is None or self._wgc.hwnd != hwnd:
+                self.close()
+                session = WgcSession(hwnd)
+                session.start()
+                self._wgc = session
+                self._wgc_cleanup = weakref.finalize(self, session.close)
+                self._emit("模式=PC截图 通道=WGC 目标=游戏客户区")
+            session = self._wgc
+            bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
+            frame = session.read_after(-1, 0.45)
+            if self._wgc is not session or not session.active:
+                self._last_capture_reason = "SESSION_LOST"
+                return None
+            if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
+                self._last_capture_reason = "WINDOW_MOVED"
+                return None
+            rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
+            if is_invalid_rgb(rgb):
+                self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
+                return None
+            return rgb, session
+        except WgcCaptureError as error:
+            if str(error) != "NO_NEW_FRAME":
+                self.close()
+                raise
+            self._last_capture_reason = "NO_NEW_FRAME"
+            return None
+        finally:
+            dpi(previous)
+
+    def drag_background(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
+        self._bound_content.clear()
+        self._drag_background(start, end, duration_ms)
+
+    def _drag_background(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
+        content_coordinates: bool = False,
+    ) -> None:
+        """投递客户区内的二维拖拽。路线在后续画面上验收位移及边界。"""
+        if self._input_mode != PC_INPUT_BACKGROUND or duration_ms <= 0:
+            raise ValueError("后台拖动需要后台通道和正时长")
+        raw_points = []
+        for point in (start, end):
+            raw = point if content_coordinates else frame_geometry.to_render_point(point)
+            if raw is None:
+                raise RuntimeError(f"拒绝在 PC 游戏渲染区外滑动：{point}")
+            raw_points.append(raw)
+        a, b = raw_points
+        hwnd = self._find_window()
+        self._ensure_input_allowed(hwnd)
+        self._validated_rect(hwnd)
+        steps = max(2, duration_ms // 16)
+        x0, y0 = a
+        dx, dy = b[0] - x0, b[1] - y0
+        position = (y0 << 16) | x0
+        self._check_capture_stop()
+        self._last_input_at = perf_counter()
+        self._post(hwnd, _WM_MOUSEMOVE, 0, position)
+        self._check_capture_stop()
+        self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, position)
+        try:
+            for step in range(1, steps + 1):
+                self._check_capture_stop()
+                x = round(x0 + dx * step / steps)
+                y = round(y0 + dy * step / steps)
+                next_position = (y << 16) | x
+                self._post(hwnd, _WM_MOUSEMOVE, _MK_LBUTTON, next_position)
+                position = next_position
+                self._sleep(duration_ms / steps / 1000)
+        finally:
+            self._post(hwnd, _WM_LBUTTONUP, 0, position)
+        self._emit(
+            f"模式=PC输入 类型=后台拖拽 起点={start} 终点={end} 时长={duration_ms}ms 结果=已投递"
+        )
+
     def _capture_client_bitblt(self, hwnd) -> np.ndarray | None:
         """Capture the client surface through a synchronized, owned DIB section."""
         if self._gdi_capture is None:
@@ -688,22 +850,6 @@ class Epic7PcWindow:
             return None
         return frame
 
-    def swipe(
-        self,
-        start: tuple[int, int],
-        end: tuple[int, int],
-        duration_ms: int,
-    ) -> None:
-        """使用 SendInput 执行前台拖拽；画布坐标转换为客户区及桌面坐标。
-
-        客户端的 Raw Input 不接受仅投递窗口消息的拖拽。
-        对照标定：后台拖拽商品行未移位，替代消息方案的区域差 0.319；
-        前台连续五次有效滚动，区域差 30~33。
-        任何输入通道均须前台执行拖拽，结束后尝试还原原前台。
-        """
-        self._bound_content.clear()
-        self._swipe(start, end, duration_ms)
-
     def _require_content(self, point: tuple[int, int], action: str) -> None:
         if not frame_geometry.is_content_point(point):
             raise RuntimeError(f"拒绝在 PC 游戏渲染区外{action}：{point}")
@@ -711,16 +857,31 @@ class Epic7PcWindow:
     def swipe_content(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
-        """Swipe between raw client pixels using the existing foreground channel."""
+        """Swipe between raw client pixels using the configured PC channel."""
         self._bound_content.clear()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
             raise ValueError("滑动时长必须为正整数")
         self._check_capture_stop()
-        self._swipe(start, end, duration_ms, content_coordinates=True)
+        if self._input_mode == PC_INPUT_BACKGROUND:
+            self._drag_background(start, end, duration_ms, content_coordinates=True)
+        else:
+            self._swipe_foreground(start, end, duration_ms, content_coordinates=True)
 
-    def _swipe(
+    def swipe(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        duration_ms: int,
+    ) -> None:
+        """按所选通道发送手势，后台只向游戏窗口投递消息。"""
+        self._bound_content.clear()
+        if self._input_mode == PC_INPUT_BACKGROUND:
+            return self._drag_background(start, end, duration_ms)
+        self._swipe_foreground(start, end, duration_ms)
+
+    def _swipe_foreground(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
         content_coordinates: bool = False,
     ) -> None:
@@ -739,8 +900,6 @@ class Epic7PcWindow:
                 points.append(
                     (rect.left + render_point[0], rect.top + render_point[1])
                 )
-            if content_coordinates:
-                self._check_capture_stop()
             self._last_input_at = perf_counter()
             if content_coordinates:
                 self._send_swipe(points[0], points[1], duration_ms, check_stop=self._check_capture_stop)
@@ -755,7 +914,7 @@ class Epic7PcWindow:
                 f"游戏窗口={hwnd if hwnd is not None else '未知'} "
                 f"前置={'成功' if hwnd is not None else '失败'} "
                 f"结果={'成功' if succeeded else '失败'} "
-                f"{'客户区' if content_coordinates else ''}起点={start} 终点={end} 时长={duration_ms}ms "
+                f"起点={start} 终点={end} 时长={duration_ms}ms "
                 f"前台已还原={'是' if restored else '否'}"
             )
 
@@ -870,109 +1029,49 @@ class Epic7PcWindow:
             return False
         return False
 
-    def _background_cursor_begin(self) -> tuple[int, int] | None:
-        """后台点击前保存需要还原的用户光标位置。
-
-        仅在当前光标与上次助手锚点不同时保存，避免密集点击来回跳动。
-        """
-        current = wintypes.POINT()
-        if not self._user32.GetCursorPos(ctypes.byref(current)):
-            raise RuntimeError("PC 后台点击无法读取光标位置")
-        now = (current.x, current.y)
-        if self._cursor_anchor is None or now != self._cursor_anchor:
-            return now
-        return None
-
-    def _background_cursor_end(
-        self, restore_to: tuple[int, int] | None, last_point: tuple[int, int]
-    ) -> bool:
-        if restore_to is not None:
-            if not self._user32.SetCursorPos(restore_to[0], restore_to[1]):
-                self._cursor_anchor = None
-                return False
-            self._cursor_anchor = restore_to
-        else:
-            self._cursor_anchor = last_point
-        return True
-
     def _background_click(
         self, point: tuple[int, int], *, content_coordinates: bool = False,
         target: _PcContentTarget | None = None, check_target: Callable[[], None] | None = None,
     ) -> None:
-        """后台点击：SetCursorPos + WM_ACTIVATE + PostMessage。
-
-        三段各管一件事：SetCursorPos 让 GLFW 读到目标位置、
-        WM_ACTIVATE 骗出激活态、PostMessage 送移动/按下/抬起。
-        坐标走客户区口径（0..1920 × 0..1080），不抢系统前台。
-        """
         hwnd = self._find_window() if target is None else target.hwnd
         self._ensure_input_allowed(hwnd)
-        rect = self._validated_rect(hwnd) if target is None else target.rect
-        render_point = point if content_coordinates else frame_geometry.to_render_point(point)
-        if render_point is None:
+        if target is None:
+            self._validated_rect(hwnd)
+        raw = point if content_coordinates else frame_geometry.to_render_point(point)
+        if raw is None:
             raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
-        render_x, render_y = render_point
+        x, y = raw
+        pos = (y << 16) | x
 
-        screen_point = (rect.left + render_x, rect.top + render_y)
-        lparam = (render_y << 16) | (render_x & 0xFFFF)
-        if content_coordinates:
+        def check() -> None:
             self._check_capture_stop()
+            if check_target is not None:
+                check_target()
+
+        check()
         self._last_input_at = perf_counter()
-        previous_foreground = self._user32.GetForegroundWindow()
-        restore_to = self._background_cursor_begin()
-        succeeded = False
-        if check_target is not None:
-            check_target()
+        self._post(hwnd, _WM_MOUSEMOVE, 0, pos)
+        check()
+        self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, pos)
         try:
-            if not self._user32.SetCursorPos(screen_point[0], screen_point[1]):
-                raise RuntimeError("PC 后台点击定位失败")
-            self._sleep(0.02)
-            if check_target is not None:
-                check_target()
-            self._user32.SendMessageW(hwnd, _WM_ACTIVATE, _WA_ACTIVE, 0)
-            self._sleep(0.01)
-            if check_target is not None:
-                check_target()
-            if not self._user32.PostMessageW(hwnd, _WM_MOUSEMOVE, 0, lparam):
-                raise RuntimeError("PC 后台点击移动消息发送失败")
-            self._sleep(0.01)
-            self._check_capture_stop()
-            if check_target is not None:
-                check_target()
-            if not self._user32.PostMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lparam):
-                raise RuntimeError("PC 后台点击按下消息发送失败")
-            try:
-                self._sleep(0.08)
-            finally:
-                if target is not None:
-                    # Stop/age/position changes don't prevent release to its
-                    # original owner. A destroyed/recycled HWND must not get it.
-                    try:
-                        same_owner = self._content_owner(hwnd) == (
-                            target.pid, target.thread_id, target.process_started_at,
-                        )
-                    except SceneEvidenceUnconfirmed:
-                        same_owner = False
-                    if not same_owner:
-                        raise PurchaseReceiptUnclear("原 PC 窗口已失效，点击结果待确认")
-                released = self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lparam)
-            if not released:
-                raise PurchaseReceiptUnclear("PC 后台点击已按下，抬起消息发送失败，需核对游戏状态")
-            succeeded = True
+            self._sleep(0.08)
         finally:
-            # 抬起是 PostMessage 异步投递的：游戏可能还没处理，光标就被搬回去了。
-            # 只在消息确实发出、且这次需要还原光标时等一小段（见常量注释）。
-            if succeeded and restore_to is not None:
-                self._sleep(_CURSOR_RESTORE_DELAY)
-            restored = self._background_cursor_end(restore_to, screen_point)
-            restore_status = ("是" if restored else "失败") if restore_to is not None else "否(用户未动鼠标)"
-            self._emit(
-                f"模式=PC输入 类型=后台点击 {'内容' if content_coordinates else '画布'}={point} "
-                f"客户区=({render_x},{render_y}) 屏幕={screen_point} "
-                f"游戏窗口={hwnd} 原前台={previous_foreground} "
-                f"结果={'成功' if succeeded else '失败'} "
-                f"光标已还原={restore_status}"
-            )
+            if target is not None:
+                try:
+                    same_owner = self._content_owner(hwnd) == (
+                        target.pid, target.thread_id, target.process_started_at,
+                    )
+                except SceneEvidenceUnconfirmed:
+                    same_owner = False
+                if not same_owner:
+                    raise PurchaseReceiptUnclear("原 PC 窗口已失效，点击结果待确认")
+            if not self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, pos):
+                raise PurchaseReceiptUnclear("PC 后台点击已按下，抬起消息发送失败，需核对游戏状态")
+        self._emit(f"模式=PC输入 类型=后台点击 坐标={point} 结果=已投递")
+
+    def _post(self, hwnd, message, key, position):
+        if not self._user32.PostMessageW(hwnd, message, key, position):
+            raise SceneEvidenceUnconfirmed(f"后台消息投递失败：消息={message:#06x} 错误码={ctypes.get_last_error()}")
 
     def _send_click(
         self, point: tuple[int, int], *, check_stop: Callable[[], None] | None = None,
@@ -1018,13 +1117,18 @@ class Epic7PcWindow:
 
     def back(self) -> None:
         self._bound_content.clear()
-        # 与 ``click`` 同口径：返回键点完**不把焦点还回去**，避免窗口来回闪。
+        # 后台发送目标窗口键盘消息；前台使用系统 Esc。
         if self._input_mode == PC_INPUT_BACKGROUND:
-            # Esc 走键盘，而键盘没有后台方案（游戏读 Raw Input）。这里**不静默降级**：
-            # 明说「本次改走前台」，日志里能看见，用户才知道这一下会抢焦点。
-            self._emit(
-                "模式=PC输入 类型=返回 说明=后台通道不支持 Esc，本次自动改走前台"
-            )
+            hwnd = self._find_window()
+            self._ensure_input_allowed(hwnd)
+            self._validated_rect(hwnd)
+            self._check_capture_stop()
+            self._last_input_at = perf_counter()
+            # Esc scan code 0x01; key-up marks previous state and transition.
+            self._post(hwnd, 0x0100, 0x1B, 0x00010001)
+            self._post(hwnd, 0x0101, 0x1B, 0xC0010001)
+            self._emit("模式=PC输入 类型=后台返回 结果=已投递")
+            return
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False

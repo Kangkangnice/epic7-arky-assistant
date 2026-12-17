@@ -61,9 +61,9 @@ class _ReadOnlyWindow(Epic7PcWindow):
         with self._stage("geometry_ms"):
             return super()._validated_rect(hwnd)
 
-    def _capture_client_bitblt(self, hwnd):
+    def _capture_client_wgc(self, hwnd):
         with self._stage("native_and_quality_ms"):
-            frame = super()._capture_client_bitblt(hwnd)
+            frame = super()._capture_client_wgc(hwnd)
         if frame is None:
             self.capture_failures += 1
         return frame

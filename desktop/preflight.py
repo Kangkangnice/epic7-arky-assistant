@@ -15,7 +15,7 @@ from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import region_for_package
-from auto_game_unified.core.pc_window import Epic7PcWindow
+from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import (
@@ -266,6 +266,7 @@ def run_preflight(
     *,
     window_backend: str = "emulator",
     window_factory: Callable[[], Epic7Window] = Epic7Window,
+    pc_input_mode: str = PC_INPUT_BACKGROUND,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
     platform_name: str | None = None,
     adb_connection: AdbConnection | None = None,
@@ -293,7 +294,14 @@ def run_preflight(
         except Exception as error:
             return _blocked(str(error), "ENV-PC-INIT", error)
         finish_stage()
-        return _probe_pc(window, content_capture=content_capture)
+        try:
+            if pc_input_mode != PC_INPUT_BACKGROUND:
+                window.set_input_mode(pc_input_mode)
+            return _probe_pc(window, content_capture=content_capture)
+        finally:
+            close = getattr(window, "close", None)
+            if close is not None:
+                close()
 
     stage("emulator_discovery")
     try:

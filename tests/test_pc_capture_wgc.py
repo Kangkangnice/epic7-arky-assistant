@@ -86,3 +86,46 @@ def test_wgc_rejects_invalid_format():
         native.emit(1, np.zeros((2, 2, 3), dtype=np.uint8))
         with pytest.raises(WgcCaptureError, match="INVALID_FRAME_FORMAT"):
             future.result(timeout=2)
+
+
+def test_wgc_client_crop_uses_visible_frame_origin_and_preserves_rgb():
+    from auto_game_unified.core.pc_capture_wgc import client_rgb
+
+    frame = np.zeros((1119, 1922, 4), np.uint8)
+    frame[38, 1] = (11, 33, 66, 255)
+    bounds = (433, 164, 2355, 1283)
+    rgb = client_rgb(frame, bounds, (434, 202), (1920, 1080))
+    assert rgb.shape == (1080, 1920, 3)
+    assert tuple(rgb[0, 0]) == (66, 33, 11)
+    with pytest.raises(WgcCaptureError):
+        client_rgb(frame, (425, 164, 2363, 1291), (434, 202), (1920, 1080))
+    with pytest.raises(WgcCaptureError):
+        client_rgb(frame, bounds, (435, 205), (1920, 1080))
+
+
+def test_wgc_rejects_queued_callback_but_accepts_identical_pixels_from_new_frame(monkeypatch):
+    from auto_game_unified.core import pc_capture_wgc
+
+    # Timestamps in the callback's queue and the native frame are separate:
+    # an event which entered before the second request may still have a new
+    # native timestamp, but cannot attest to that second capture.
+    ticks = iter((100, 110, 200, 190, 210))
+    monkeypatch.setattr(pc_capture_wgc, "perf_counter_ns", lambda: next(ticks))
+    session, native, _factory = _session()
+    pixels = np.full((2, 2, 4), 7, dtype=np.uint8)
+    with session, ThreadPoolExecutor(max_workers=1) as executor:
+        assert session.active
+        first = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.emit(10, pixels)
+        first_frame = first.result(timeout=2)
+        second = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.emit(11, pixels)
+        assert not second.done()
+        native.emit(12, pixels)
+        second_frame = second.result(timeout=2)
+        assert second_frame.native_timespan == 12
+        assert second_frame.sequence > first_frame.sequence
+        assert np.array_equal(first_frame.bgra, second_frame.bgra)
+    assert not session.active

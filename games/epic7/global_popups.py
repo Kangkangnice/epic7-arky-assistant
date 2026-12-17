@@ -1860,6 +1860,8 @@ class Epic7GlobalPopupGuard:
             ("web_network_error", lambda: self.web_network_error_templates is not None
              and find_web_network_error_close(render, self.web_network_error_templates, **kwargs)),
             ("tutorial_skip", lambda: self._inspect_original_tutorial_skip(render)),
+            ("battle_start_confirm", lambda: self.battle_start_confirm_templates is not None
+             and find_battle_start_confirm(render, self.battle_start_confirm_templates, **kwargs)),
             ("date_change", lambda: self.date_change_templates is not None
              and find_date_change_close(render, self.date_change_templates, **kwargs)),
             ("login_reward", lambda: self.login_reward_templates is not None
@@ -2798,6 +2800,8 @@ def find_login_reward_close(
 def find_battle_start_confirm(
     screen: np.ndarray,
     templates: BattleStartConfirmTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「战斗开始」确认弹窗的「不再显示」——标题不成立就绝不动手。"""
     if templates.title is None or templates.never_again is None:
@@ -2808,6 +2812,7 @@ def find_battle_start_confirm(
         templates.never_again,
         _BATTLE_START_CONFIRM_TITLE_REGION,
         _BATTLE_START_CONFIRM_CLOSE_REGION,
+        content_render=content_render,
     )
 
 

@@ -2497,6 +2497,29 @@ EXPEDITION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_expedition"
 BATTLE_START_CONFIRM_FIXTURE = "battle_start_confirm_emulator_live_20261129.png"
 
 
+def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    guard = _foreground_reader("emulator")
+    assert guard._find_popup(screen)[1] == "battle_start_confirm"
+    assert guard._find_popup(screen, allow_battle_start=False)[1] != "battle_start_confirm"
+
+    def no_padding(*args, **kwargs):
+        pytest.fail("original foreground inspection rebuilt the old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    assert guard.inspect_original(frame_geometry.render_view(screen)) == (
+        popups_module.OriginalPopupEvidence("confirmed", "battle_start_confirm")
+    )
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[:1132, :1982]
+    assert guard.inspect_original(frame_geometry.render_view(team)).name != "battle_start_confirm"
+    missing_choice = screen.copy()
+    missing_choice[780:930, 1090:1490] = 0
+    assert guard.inspect_original(frame_geometry.render_view(missing_choice)).name != "battle_start_confirm"
+
+
 def test_battle_start_confirm_is_dismissed_from_the_never_again_button():
     """点「不再显示」那一颗：三颗按钮结果不同，这是用户拍板的业务口径。"""
     screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)

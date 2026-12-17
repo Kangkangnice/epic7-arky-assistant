@@ -46,6 +46,7 @@ def _foreground_reader(backend: str) -> popups.Epic7GlobalPopupGuard:
         knights_weekly_reward_templates=popups.load_knights_weekly_reward_templates(navigation),
         worldboss_support_reward_templates=popups.load_worldboss_support_reward_templates(navigation),
         arena_rank_reward_templates=popups.load_arena_rank_reward_templates(navigation),
+        account_rank_up_templates=popups.load_account_rank_up_templates(shared),
     )
 
 

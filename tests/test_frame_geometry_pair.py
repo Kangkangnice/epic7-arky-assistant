@@ -224,3 +224,30 @@ def test_season_commission_archive_blocks_even_when_close_is_unreadable(
     assert report["foreground"][1]["status"] == ("unsafe" if hide_close else "confirmed")
     assert report["dispatch"] == "forbidden"
     assert "observed_pages" not in report
+
+
+def test_pc_rank_up_archive_blocks_before_comparing_underlying_lobby(monkeypatch, capsys):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    names = (
+        "epic7_navigation/lobby_bright_illustration_live_20261215.png",
+        "epic7_global/account_rank_up_pc_live_20261102.png",
+    )
+    frames = iter([
+        frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
+        for name in names
+    ])
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline PC", perf_counter()),
+    ))
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("the known Rank overlay must block before legacy lobby comparison")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    assert main(["--backend", "pc"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "foreground_blocks_comparison"
+    assert report["foreground"][1]["name"] == "account_rank_up"
+    assert report["dispatch"] == "forbidden"
+    assert "comparison_point" not in report

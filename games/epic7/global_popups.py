@@ -1029,30 +1029,34 @@ def load_account_rank_up_templates(
     )
 
 
+def _read_account_rank_up(
+    screen: np.ndarray,
+    templates: AccountRankUpTemplates,
+    *,
+    content_render: np.ndarray | None = None,
+) -> tuple[bool, Match | None]:
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(templates.title, _ACCOUNT_RANK_UP_THRESHOLD, _ACCOUNT_RANK_UP_TITLE_REGION)
+    if title is None:
+        return False, None
+    close_region = _ACCOUNT_RANK_UP_CLOSE_REGION
+    if content_render is not None:
+        x, y, w, h = close_region
+        # The legacy array slice already stops at row 1132; do not
+        # synthesize the 8 extra rows from the nominal rectangle.
+        close_region = (x, y, w, min(h, _REFERENCE_SIZE[1] - y))
+    close = reader.locate(templates.close, _ACCOUNT_RANK_UP_THRESHOLD, close_region)
+    if close is None:
+        return True, None
+    return True, Match(close.center, min(title.score, close.score))
+
+
 def find_account_rank_up_close(
     screen: np.ndarray,
     templates: AccountRankUpTemplates,
 ) -> Match | None:
     """Return the close control only when both 账号 Rank 提升 anchors are present."""
-    title = _locate_text(
-        screen,
-        templates.title,
-        _ACCOUNT_RANK_UP_THRESHOLD,
-        region=_ACCOUNT_RANK_UP_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if title is None:
-        return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _ACCOUNT_RANK_UP_THRESHOLD,
-        region=_ACCOUNT_RANK_UP_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
+    return _read_account_rank_up(screen, templates)[1]
 
 
 # 账号升等小窗不同于整屏 Rank 提升；交叉模板分0.72/0.51。
@@ -1876,6 +1880,13 @@ class Epic7GlobalPopupGuard:
         for name, read, templates in paired:
             if templates is not None and read(render, templates.title, templates.close, **kwargs):
                 return OriginalPopupEvidence("confirmed", name)
+        account_rank = self.account_rank_up_templates
+        if account_rank is not None:
+            title, close = _read_account_rank_up(render, account_rank, content_render=render)
+            if title:
+                if close is None:
+                    return OriginalPopupEvidence("unsafe", "account_rank_up", "close-not-confirmed")
+                return OriginalPopupEvidence("confirmed", "account_rank_up")
         rank = self.arena_rank_reward_templates
         if rank is not None:
             try:

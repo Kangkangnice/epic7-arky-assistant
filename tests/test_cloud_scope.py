@@ -52,6 +52,13 @@ def test_shared_forest_evidence_selects_its_actual_consumers(anchor, tests, excl
     assert not result.full and not result.unknown
 
 
+def test_raw_content_unique_scan_selects_its_dedicated_coordinate_tests():
+    result = source("core/matcher.py", "", "def scan_unique_content_template(): pass")
+    assert "content_search" in result.tests
+    assert "matcher" in result.tests
+    assert not result.unknown and not result.full
+
+
 def test_season_tab_and_repeat_are_not_global():
     result = scope.select(["games/epic7/navigation.py",
                            "games/epic7/templates/navigation/expedition_season_tab.png"],

@@ -226,6 +226,8 @@ def _module(result, path, symbols):
         for symbol in symbols:
             if symbol == "import:frame_geometry":
                 result.add("frame_geometry vision_backend_parity")
+            elif symbol == "scan_unique_content_template":
+                result.add("content_search")
             elif symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")

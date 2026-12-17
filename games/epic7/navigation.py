@@ -1190,7 +1190,7 @@ class Epic7Navigator:
         ):
             raise ValueError("不是支持双帧复核的大厅战斗入口")
 
-        def observe(render: np.ndarray) -> tuple[str, tuple[int, int]] | None:
+        def observe_original(render: np.ndarray) -> tuple[str, tuple[int, int]] | None:
             front = foreground.inspect_original(render)
             if (front.status, front.reason) != ("not_covered", "unverified-foreground"):
                 return None
@@ -1199,40 +1199,48 @@ class Epic7Navigator:
             if self.observe_lobby_anchors_content(render) is None:
                 return None
 
+            raw = self._locate(render, step.anchor, content_render=render)
+            if raw is not None:
+                # The shared locator's compatibility contract returns legacy xy.
+                center = frame_geometry.to_render_point(raw.center)
+                return ("template", center) if center is not None else None
+            native = locate_battle_in_render(render, self.templates.lobby_battle)
+            return ("text", native.center) if native is not None else None
+
+        def agrees_with_legacy(
+            render: np.ndarray, candidate: tuple[str, tuple[int, int]],
+        ) -> bool:
             legacy = frame_geometry.embed_render_frame(render)
             if foreground.legacy_navigation_is_blocked(legacy):
-                return None
+                return False
             if self._observe_page(legacy).name != step.source:
-                return None
+                return False
 
+            kind, center = candidate
             old = self._locate(legacy, step.anchor)
-            raw = self._locate(render, step.anchor, content_render=render)
-            if (old is None) != (raw is None):
-                return None
-            kind = "template"
+            if (old is not None) != (kind == "template"):
+                return False
             if old is None:
-                kind = "text"
                 old = self._locate(legacy, step.anchor, lobby_text_fallback=True)
-                native = locate_battle_in_render(render, self.templates.lobby_battle)
-                center = native.center if native is not None else None
-            else:
-                # The shared locator's compatibility contract returns legacy xy.
-                center = frame_geometry.to_render_point(raw.center) if raw is not None else None
-            if old is None or center is None or center != frame_geometry.to_render_point(old.center):
-                return None
-            dx, dy = self._click_offset(step.anchor)
-            point = (center[0] + dx, center[1] + dy)
-            return (kind, point) if frame_geometry.is_content_point(point) else None
+            return old is not None and frame_geometry.to_render_point(old.center) == center
 
         def review(first: np.ndarray, second: np.ndarray) -> tuple[int, int] | None:
             try:
-                first_read = observe(first)
-                if first_read is None:
+                candidate = observe_original(first)
+                if candidate is None or candidate != observe_original(second):
                     return None
-                second_read = observe(second)
+                center = candidate[1]
+                dx, dy = self._click_offset(step.anchor)
+                point = (center[0] + dx, center[1] + dy)
+                if not frame_geometry.is_content_point(point):
+                    return None
+                # Only pairs that survive both original checks need whole-canvas
+                # compatibility checks. Both legacy vetoes still apply.
+                if not all(agrees_with_legacy(frame, candidate) for frame in (first, second)):
+                    return None
             except SharedNoticeCloseUnconfirmed:
                 return None
-            return first_read[1] if first_read == second_read else None
+            return point
 
         return review
 

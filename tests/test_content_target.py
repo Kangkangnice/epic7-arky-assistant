@@ -338,7 +338,7 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(
-    "case", ["allow", "unknown", "obstructed", "tutorial", "intervening capture", "target changed", "aged"],
+    "case", ["allow", "unknown", "obstructed", "tutorial", "legacy veto", "intervening capture", "target changed", "aged"],
 )
 def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
     backend, case, pc, adb, actual_lobby_render,
@@ -391,8 +391,16 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
             if case == "tutorial":
                 assert foreground.inspect_original(second).name == "tutorial_skip"
                 assert navigator._observe_page(frame_geometry.embed_render_frame(second)).name == "lobby"
-            point = source_review(first, second)
-        if case in {"unknown", "obstructed", "tutorial"}:
+            with patch.object(frame_geometry, "embed_render_frame",
+                              wraps=frame_geometry.embed_render_frame) as embed:
+                if case == "legacy veto":
+                    with patch.object(foreground, "legacy_navigation_is_blocked", side_effect=(False, True)):
+                        assert source_review(first, second) is None
+                    point = None
+                else:
+                    point = source_review(first, second)
+            assert embed.call_count == (0 if case in {"unknown", "obstructed", "tutorial"} else 2)
+        if case in {"unknown", "obstructed", "tutorial", "legacy veto"}:
             assert point is None
             return None
         assert point == (1818, 486)

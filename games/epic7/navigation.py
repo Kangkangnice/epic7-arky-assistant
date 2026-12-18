@@ -30,6 +30,7 @@ from auto_game_unified.games.epic7.arena import (
     arena_tab_point,
     find_rank_promotion_confirm,
 )
+from auto_game_unified.games.epic7.battle_tabs import has_optional_tab_selected, inspect_battle_tab
 from auto_game_unified.games.epic7.activity_column import (
     ACTIVITY_SCROLL_END_Y,
     ACTIVITY_SCROLL_LIMIT_PER_DIRECTION,
@@ -1607,6 +1608,25 @@ class Epic7Navigator:
         battle_menu = self._battle_menu_observation(shadow_anchor)
         if battle_menu is not None:
             return battle_menu
+        if content_render is None:
+            expedition_title = shadow_anchor("expedition_battle_title")
+            if expedition_title is not None:
+                # This same anchor can be the target of a switch. Even when
+                # legacy matching misses it, positive state can prove this page.
+                general_state = inspect_battle_tab(
+                    screen, expedition_title, "general",
+                    (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+                )
+                season_state = inspect_battle_tab(
+                    screen, expedition_title, "season",
+                    (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+                )
+                if (
+                    general_state.state == season_state.state == "unselected"
+                    and season_state.target is not None
+                    and has_optional_tab_selected(screen, expedition_title, season_state.target)
+                ):
+                    return PageObservation("battle_other_menu", expedition_title.score)
 
         arena_title = shadow_anchor("arena_mode_title")
         novice = shadow_anchor("novice_arena")
@@ -1926,6 +1946,25 @@ class Epic7Navigator:
             self.runtime.click(point, action)
         return True
 
+    def _locate_battle_switch(self, screen: np.ndarray, anchor: str) -> Match | None:
+        """Fallback only after normal matching fails on a confirmed battle menu."""
+        if self._observe_page(screen).name not in ("battle_menu", "season_menu", "battle_other_menu"):
+            return None
+        title = self._locate(screen, "expedition_battle_title")
+        if title is None:
+            return None
+        if anchor == "battle_general_tab":
+            state = inspect_battle_tab(
+                screen, title, "general",
+                (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+            )
+        else:
+            state = inspect_battle_tab(
+                screen, title, "season",
+                (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+            )
+        return state.target if state.state == "unselected" else None
+
     def _transition(
         self,
         source: str,
@@ -1943,9 +1982,27 @@ class Epic7Navigator:
             source_screen if source_screen is not None else self._wait_for_page(source)
         )
         targets = (target,) if isinstance(target, str) else target
+        battle_tab_switch = (
+            anchor == "battle_general_tab" and targets == ("battle_menu",)
+            or anchor == "expedition_season_tab" and targets == ("season_menu",)
+        )
+        if battle_tab_switch and source_screen is not None:
+            observed_source = self._observe_page(source_screen).name
+            # Maze can arrive on the optional tab while the plan's nominal
+            # source is Season. Retries must wait on the observed page.
+            if observed_source in targets:
+                return source_screen
+            if observed_source in ("battle_menu", "season_menu", "battle_other_menu"):
+                source = observed_source
         target_label = "/".join(targets)
         retry_reason = f"导航重试 {action}"
         # 「扫完仍找不到 ⇒ 先退一层再试」只做一次（见下面的分支）。
+        def locate_anchor(screen: np.ndarray, threshold: float) -> Match | None:
+            known = self._locate(screen, anchor, threshold, lobby_text_fallback=source == "lobby")
+            if known is not None or not battle_tab_switch:
+                return known
+            return self._locate_battle_switch(screen, anchor)
+
         backed_off = False
         commission_close_at: float | None = None
         for attempt in range(1, 5):
@@ -1956,12 +2013,7 @@ class Epic7Navigator:
                 offset = self._click_offset(anchor)
                 click_point = (fixed_point[0] + offset[0], fixed_point[1] + offset[1])
             else:
-                match = self._locate(
-                    source_screen,
-                    anchor,
-                    threshold,
-                    lobby_text_fallback=source == "lobby",
-                )
+                match = locate_anchor(source_screen, threshold)
                 if match is None:
                     # 过渡帧可能已能确认来源页，但入口控件尚未渲染完成。
                     # 锚点未命中时先等来源页稳定，再匹配一次。
@@ -1971,12 +2023,7 @@ class Epic7Navigator:
                         f"动作={action} 重试=重新等待稳定来源页（锚点未识别）"
                     )
                     source_screen = self._wait_for_page(source)
-                    match = self._locate(
-                        source_screen,
-                        anchor,
-                        threshold,
-                        lobby_text_fallback=source == "lobby",
-                    )
+                    match = locate_anchor(source_screen, threshold)
                     if match is None and scroll_before_retry is not None:
                         # 已确认活动页内缺入口时，两方向有界扫描（LIMIT + 2×LIMIT）。
                         # 扫描失败不猜测点击位置。

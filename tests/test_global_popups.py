@@ -222,6 +222,21 @@ def test_shared_network_retry_prefers_the_visible_pc_retry_button():
     assert find_network_retry(screen_without_retry, templates) is None
 
 
+def test_original_default_pc_network_observation_distinguishes_lobby():
+    from auto_game_unified.core import frame_geometry
+
+    templates = load_network_reconnect_templates(resolve_template_dir(TEMPLATES, "pc"))
+    guard = Epic7GlobalPopupGuard(templates)
+    disconnected = frame_geometry.render_view(load_screen("network_reconnect_pc_live_20261101.png"))
+    observation = guard.inspect_original(disconnected)
+    assert (observation.status, observation.name) == ("confirmed", "network")
+
+    lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+    lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+    observation = guard.inspect_original(lobby)
+    assert (observation.status, observation.reason) == ("not_covered", "unverified-foreground")
+
+
 def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
     from auto_game_unified.games.epic7.global_popups_pc import (
         find_relationship_unlock_ok,

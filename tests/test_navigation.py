@@ -3829,3 +3829,86 @@ def test_common_matcher_crop_preserves_shared_navigation_observations(monkeypatc
         assert calls, name
         monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
         assert got == inspect(backend, screen), name
+
+
+@pytest.mark.parametrize(("backend", "source", "target"), [
+    ("emulator", "season", "general"),
+    ("emulator", "general", "season"),
+    ("emulator", "activity", "general"),
+    ("emulator", "activity", "season"),
+    ("pc", "pc-season", "general"),
+])
+def test_battle_tab_switch_uses_target_state_when_old_locator_misses(backend, source, target, monkeypatch):
+    frames = {
+        "general": labyrinth_fixture("battle_menu"),
+        "season": fixture("expedition_season_menu"),
+        "activity": fixture("battle_menu_third_tab_20261012"),
+        "pc-season": labyrinth_pc_fixture("season_menu_pc_20261104"),
+    }
+    current, destination = frames[source], frames[target]
+    desired, anchor = (
+        ("battle_menu", "battle_general_tab") if target == "general"
+        else ("season_menu", "expedition_season_tab")
+    )
+    clicks = []
+    landed = iter([destination, destination])
+    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), rt, sleep=lambda _: None)
+    original = nav._locate
+    fail_once = source == "activity" and target == "general"
+    wait_for = []
+
+    def locate(screen, name, *args, **kwargs):
+        if name == anchor:
+            return None
+        return original(screen, name, *args, **kwargs)
+
+    rescue = nav._locate_battle_switch
+
+    def delayed(screen, name):
+        nonlocal fail_once
+        if fail_once:
+            fail_once = False
+            return None
+        return rescue(screen, name)
+
+    def wait(expected):
+        wait_for.append(expected)
+        assert expected == "battle_other_menu"
+        return current
+
+    monkeypatch.setattr(nav, "_locate", locate)
+    monkeypatch.setattr(nav, "_locate_battle_switch", delayed)
+    monkeypatch.setattr(nav, "_wait_for_page", wait)
+    with matcher.matching_backend(backend):
+        nominal_source = "season_menu" if source != "general" else "battle_menu"
+        assert np.array_equal(nav._transition(
+            nominal_source, desired, anchor, "切换战斗页签", source_screen=current,
+        ), destination)
+        # An already selected target is not clicked a second time.
+        assert nav._transition(
+            nominal_source, desired, anchor, "切换战斗页签", source_screen=destination,
+        ) is destination
+    assert len(clicks) == 1
+    x, y = clicks[0]
+    assert (150 <= x <= 230 if target == "general" else 420 <= x <= 520)
+    assert 208 <= y <= 250
+    assert wait_for == (["battle_other_menu"] if source == "activity" and target == "general" else [])
+
+
+def test_missing_glow_is_not_positive_unselected_evidence():
+    from auto_game_unified.games.epic7.battle_tabs import inspect_battle_tab
+
+    image = labyrinth_fixture("battle_menu").copy()
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, lambda _: None, emit=lambda _: None),
+    )
+    title = nav._locate(image, "expedition_battle_title")
+    assert title is not None
+    assets = (nav.templates.battle_general_tab[0], nav.templates.battle_general_active)
+    assert inspect_battle_tab(image, title, "general", assets).state == "selected"
+    image[247:270, 145:221] = (35, 53, 57)
+    insufficient = inspect_battle_tab(image, title, "general", assets)
+    assert insufficient.state == "unknown" and insufficient.target is None
+    assert nav._locate_battle_switch(image, "battle_general_tab") is None
+    assert nav._locate_battle_switch(fixture("exit_dialog"), "battle_general_tab") is None

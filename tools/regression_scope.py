@@ -101,6 +101,7 @@ FILES = {
     "desktop/report_storage.py": "desktop_report desktop_diagnostics",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
     "games/epic7/account_profile.py": "account vision_ocr desktop_session",
+    "games/epic7/battle_tabs.py": "navigation navigation_plans labyrinth_stone expedition_runner tower_evidence",
     "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",
     "games/epic7/vision_calibration.py": "vision_calibration vision_policy vision_tracking",
     "games/epic7/finish_home.py": "finish_at_home home_return_failure",

@@ -480,12 +480,12 @@ def load_network_reconnect_templates(
     return NetworkReconnectTemplates(
         message=load_template(str(template_dir / "network_message.png")),
         message_alt=(load_template(str(alt_message)) if alt_message.exists() else None),
-        # 只有 PC 侧有这张（``templates/global/pc/network_retry_button.png``）；
-        # 模拟器回落共享目录本就没有 → None → 仍然点屏幕中心。
+        # 仅在模板配置中存在独立重试按钮时启用。
+        # 无按钮模板时，文案模板命中保留屏幕中心落点。
         retry_button=(
             load_template(str(retry_button)) if retry_button.exists() else None
         ),
-        # 同上：只有 PC 侧有这张（``templates/global/pc/network_reconnect_message.png``）。
+        # 可选的额外断线文案模板。
         message_reconnect=(
             load_template(str(reconnect_message))
             if reconnect_message.exists()

@@ -448,8 +448,10 @@ class MainStoryTests(unittest.TestCase):
         runtime.click((1000, 600), "wake-campfire-ui")
         runtime.click((1062, 1045), "public-recruit")
 
-        window.wake.assert_called_once_with((1000, 600))
-        window.click.assert_called_once_with((1062, 1045))
+        window.wake_content.assert_called_once_with((1000, 548))
+        window.click_content.assert_called_once_with((1062, 993))
+        window.wake.assert_not_called()
+        window.click.assert_not_called()
 
     def test_runtime_checks_the_emulator_input_channel_only_when_live(self):
         """干跑不点击，不该去动 adb 服务；实跑必须先自检一次通道。
@@ -480,7 +482,8 @@ class MainStoryTests(unittest.TestCase):
             "shop-scroll-bottom",
         )
 
-        window.swipe.assert_called_once_with((1300, 850), (1300, 220), 500)
+        window.swipe_content.assert_called_once_with((1300, 798), (1300, 168), 500)
+        window.swipe.assert_not_called()
 
     def test_shop_refresh_live_is_blocked_before_runtime_until_current_evidence_exists(self):
         # ⚠️ 打到 ``evidence.shop_refresh`` 的模块属性上，不是 ``main_module`` 上：
@@ -1094,3 +1097,56 @@ def test_default_runtime_does_not_reinterpret_invalid_physical_capture(monkeypat
     guard.assert_not_called()
     window.capture.assert_not_called()
     window.click.assert_not_called()
+
+
+@pytest.mark.parametrize(("backend", "factory"), [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")])
+def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_path, backend, factory):
+    window = unittest.mock.MagicMock()
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, factory, lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    runtime = main_module._build_runtime("story", dry_run=False, window_backend=backend)
+
+    runtime.click((1919, 1131), "test-bottom-right")
+    runtime.click((0, 52), "wake-campfire-ui")
+    runtime.swipe((0, 52), (1919, 1131), 300, "test-drag")
+    runtime.back()
+    window.click_content.assert_called_once_with((1919, 1079))
+    window.wake_content.assert_called_once_with((0, 0))
+    window.swipe_content.assert_called_once_with((0, 0), (1919, 1079), 300)
+    window.back.assert_called_once_with()
+
+    with pytest.raises(RuntimeError, match="游戏内容外"):
+        runtime.click((0, 51), "reject-top-padding")
+    with pytest.raises(RuntimeError, match="游戏内容外"):
+        runtime.swipe((0, 52), (1920, 52), 300, "reject-right-padding")
+    assert window.click_content.call_count == window.swipe_content.call_count == 1
+    window.click.assert_not_called()
+    window.wake.assert_not_called()
+    window.swipe.assert_not_called()
+
+
+def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_path):
+    from auto_game_unified.games.epic7.community import attach_dual_channel
+
+    window = unittest.mock.MagicMock()
+    portrait = unittest.mock.MagicMock()
+    portrait.is_portrait.return_value = True
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    runtime = main_module._build_runtime("community", dry_run=False)
+
+    switch = attach_dual_channel(runtime, portrait)
+    switch.expect("portrait")
+    runtime.click((100, 24), "portrait-tap")
+    runtime.swipe((100, 1600), (100, 1100), 300, "portrait-scroll")
+    portrait.click.assert_called_once_with((100, 24))
+    portrait.swipe.assert_called_once_with((100, 1600), (100, 1100), 300)
+    window.click_content.assert_not_called()
+    window.swipe_content.assert_not_called()
+
+    portrait.is_portrait.return_value = False
+    switch.demote_to_landscape()
+    runtime.click((100, 80), "landscape-tap")
+    window.click_content.assert_called_once_with((100, 28))

@@ -260,10 +260,18 @@ def _run_replay(
         window = Mock()
         window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
         window.capture.side_effect = AssertionError("route requested legacy backend capture")
-        window.click.side_effect = click
+        # The fixture assertions describe the same controls in their archival
+        # coordinates; invert only at the test boundary, never inside a route.
+        def reference(point):
+            projected = frame_geometry.to_legacy_point(point)
+            assert projected is not None
+            return projected
+
+        window.click_content.side_effect = lambda point: click(reference(point))
+        window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
         window.back.side_effect = back
-        window.swipe.side_effect = swipe
-        window.wake.side_effect = AssertionError("unexpected wake")
+        for name in ("click", "swipe", "wake", "wake_content"):
+            getattr(window, name).side_effect = AssertionError(f"unexpected backend dispatch: {name}")
         monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
         monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
         monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
@@ -562,7 +570,7 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     ) + _closeout(Stage("craft_home_after_result", home))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 1
     assert result.note == "已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理"
@@ -665,7 +673,7 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True
@@ -856,7 +864,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
     ) + _closeout(Stage("arena_list", _frame("epic7_arena", "list")))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "arena", stages, backend=backend
+        monkeypatch, tmp_path, "arena", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 1
     assert result.outcome_summary and "胜" in result.outcome_summary

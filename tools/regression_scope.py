@@ -147,7 +147,8 @@ GLOBAL = {
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
     "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
-    "main.py": ("F3", "_run_daily_scoped", "daily_tasks main_story manual_stop_propagation"),
+    "main.py": ("F3", "_run_daily_scoped _build_runtime",
+                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community"),
 }
 # 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
 EXECUTION = {

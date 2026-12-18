@@ -160,3 +160,29 @@ def test_content_motion_preserves_legacy_physical_hud_exclusion():
     assert meaningful_change_content(before, after)
     assert not meaningful_change_content(after, after)
     assert not meaningful_change_content(None, after)
+
+
+def test_default_motion_reads_same_pixels_as_legacy_archived_pair(monkeypatch):
+    from pathlib import Path
+    from auto_game_unified.core import supervisor
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
+    a, b = (read_rgb_fixture(root / name, crop_to_reference=False) for name in (
+        "lobby.png", "lobby_battle_event_badge_pc_live_20261203.png",
+    ))
+    delegated = []
+    observe = supervisor.meaningful_change_content
+
+    def track(a, b):
+        delegated.append((a.shape, b.shape))
+        return observe(a, b)
+
+    monkeypatch.setattr(supervisor, "meaningful_change_content", track)
+    width, height = 1982, 1132
+    x1, x2 = round(width * 0.06), round(width * 0.94)
+    y1, y2 = round(height * 0.16), round(height * 0.78)
+    for after in (a, b):
+        old = np.abs(a[y1:y2, x1:x2].astype(np.int16) - after[y1:y2, x1:x2].astype(np.int16))
+        assert meaningful_change(a, after) == (np.mean(old) >= 2.0)
+    assert delegated == [((1080, 1920, 3), (1080, 1920, 3))] * 2

@@ -3926,6 +3926,7 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
         has_optional_tab_selected,
         inspect_battle_tab,
     )
+    from auto_game_unified.games.epic7 import navigation as navigation_module
 
     frames = {
         "general": lambda: labyrinth_fixture("battle_menu"),
@@ -3947,6 +3948,13 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
         title = nav._locate(frame, "expedition_battle_title")
         assert title is not None
         original_title = matcher.Match(frame_geometry.to_render_point(title.center), title.score)
+        calls = []
+
+        def record_domain(rgb, found_title, name, assets, *, content=False):
+            calls.append((rgb.shape, name, content))
+            return inspect_battle_tab(rgb, found_title, name, assets, content=content)
+
+        monkeypatch.setattr(navigation_module, "inspect_battle_tab", record_domain)
         for name, assets, state in [
             ("general", (nav.templates.battle_general_tab[0], nav.templates.battle_general_active), states[0]),
             ("season", (nav.templates.expedition_season_tab, nav.templates.expedition_season_active), states[1]),
@@ -3958,6 +3966,10 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
             assert raw.target.center == frame_geometry.to_render_point(old.target.center)
             assert raw.target.score == pytest.approx(old.target.score)
             assert inspect_battle_tab(original, original_title, name, assets).state == "unknown"
+            anchor = "battle_general_tab" if name == "general" else "expedition_season_tab"
+            actual = nav._locate_battle_switch(frame, anchor)
+            assert actual == (old.target if state == "unselected" else None)
+            assert calls[-1] == (original.shape, name, True)
 
         assert has_optional_tab_selected(
             original, original_title, raw.target, content=True,

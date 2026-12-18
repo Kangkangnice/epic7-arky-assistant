@@ -105,10 +105,14 @@ def _valid_rgb_values(
 
 
 def valid_game_frame(screen: np.ndarray) -> bool:
-    content = screen[
-        round(screen.shape[0] * 0.05) :,
-        : round(screen.shape[1] * 0.97),
-    ]
+    top, right = round(screen.shape[0] * 0.05), round(screen.shape[1] * 0.97)
+    if (type(screen) is np.ndarray and screen.dtype == np.uint8
+            and screen.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)
+            and not screen[top:, frame_geometry.RENDER_SIZE[0]:right].any()):
+        # Check only the former padding actually included in the validity sample.
+        # Historical frames with real pixels in this band keep their exact old path.
+        return valid_game_frame_content(frame_geometry.render_view(screen))
+    content = screen[top:, :right]
     if (
         type(content) is np.ndarray
         and content.dtype == np.uint8

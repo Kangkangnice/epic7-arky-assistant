@@ -3314,3 +3314,37 @@ def test_production_content_date_notice_with_unreadable_close_still_blocks():
     )
     with matching_backend("pc"), pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
         guard._find_popup(screen, allow_unknown_popup=True)
+
+
+@pytest.mark.parametrize(("backend", "name"), [
+    ("emulator", "weekly_rank_select_popup.png"),
+    ("pc", "weekly_rank_choice_pc_live_20261203.png"),
+    ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
+])
+def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry, matcher
+    legacy = _arena_screen(name)
+    assert legacy.shape[:2] == (1132, 1982)
+    original = frame_geometry.render_view(legacy)
+    templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+
+    def forbid_full_canvas(_render):
+        raise AssertionError("weekly rank choice should use complete local windows")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+    with matcher.matching_backend(backend):
+        for reward in ("diamond", "mystic"):
+            expected = find_weekly_rank_select_action(legacy, templates, reward=reward)
+            assert expected is not None
+            assert find_weekly_rank_select_action(
+                original, templates, reward=reward, content_render=original,
+            ) == expected
+        # An unreadable target reward card cannot silently fall back to the other one.
+        if "selected" not in name:
+            missing_card = legacy.copy()
+            missing_card[535:735, 995:1170] = 0
+            missing_original = frame_geometry.render_view(missing_card)
+            assert find_weekly_rank_select_action(missing_card, templates, reward="mystic") is None
+            assert find_weekly_rank_select_action(
+                missing_original, templates, reward="mystic", content_render=missing_original,
+            ) is None

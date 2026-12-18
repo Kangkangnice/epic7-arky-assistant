@@ -794,9 +794,11 @@ class _PopupRegionReader:
 
     def template(
         self, template: np.ndarray, threshold: float, region: tuple[int, int, int, int],
+        *, mode: str = MATCH_MODE_RAW,
     ) -> Match | None:
+        options = {"mode": mode} if mode != MATCH_MODE_RAW else {}
         return self._window(region, lambda view, box, size: find_template(
-            view, template, threshold, region=box, reference_size=size,
+            view, template, threshold, region=box, reference_size=size, **options,
         ))
 
     def confirm(
@@ -1526,19 +1528,32 @@ def find_weekly_rank_start_close(
     return Match(close.center, min(title.score, close.score))
 
 
-def _weekly_rank_select_confirm_lit(screen: np.ndarray) -> bool:
+def _weekly_rank_patch(
+    screen: np.ndarray, region: tuple[int, int, int, int], content_render: np.ndarray | None,
+) -> np.ndarray:
+    if content_render is None:
+        return frame_geometry.crop_at_legacy_region(screen, region)
+    roi = frame_geometry.render_roi_for_legacy_region(content_render, region)
+    if roi is None:
+        raise ValueError("weekly rank search region is outside game content")
+    return roi.pixels
+
+
+def _weekly_rank_select_confirm_lit(
+    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+) -> bool:
     """「领取选择的奖励」按钮文字是否已经变白（等价于「已经选中了某个奖励」）。
 
     只看这一小块文字区域的白像素占比。未选中时文字是灰的：标定帧实测 p99 亮度只有 153、白像素占比 0.0000；选中后文字转白，占比会成片出现。
     """
     x, y, w, h = _WEEKLY_RANK_SELECT_CONFIRM_TEXT_REGION
-    scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
+    scale_x = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
+    scale_y = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
     if abs(scale_x - scale_y) > 0.02:
         raise RuntimeError("画面宽高比与模板基准不一致")
     x, y = round(x * scale_x), round(y * scale_y)
     w, h = round(w * scale_x), round(h * scale_y)
-    patch = frame_geometry.crop_at_legacy_region(screen, (x, y, w, h)).astype(np.int16)
+    patch = _weekly_rank_patch(screen, (x, y, w, h), content_render).astype(np.int16)
     luma = patch.mean(axis=2)
     spread = patch.max(axis=2) - patch.min(axis=2)
     lit = (luma > _WEEKLY_RANK_SELECT_LUMA) & (spread < _WEEKLY_RANK_SELECT_SPREAD)
@@ -1549,14 +1564,16 @@ def _find_weekly_rank_choice_title(screen: np.ndarray) -> Match | None:
     return find_exact_text(screen, (710, 265, 540, 105), "每周排名选择奖励", _REFERENCE_SIZE)
 
 
-def _weekly_rank_reward_selected(screen: np.ndarray, *, mystic: bool) -> bool:
+def _weekly_rank_reward_selected(
+    screen: np.ndarray, *, mystic: bool, content_render: np.ndarray | None = None,
+) -> bool:
     # The selected reward has a long gold border above the card.
-    sx = screen.shape[1] / _REFERENCE_SIZE[0]
-    sy = screen.shape[0] / _REFERENCE_SIZE[1]
+    sx = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
+    sy = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
     left = 965 if mystic else 715
     x, x_end = round(left * sx), round((left + 230) * sx)
     y, y_end = round(515 * sy), round(560 * sy)
-    strip = frame_geometry.crop_at_legacy_region(screen, (x, y, x_end - x, y_end - y))
+    strip = _weekly_rank_patch(screen, (x, y, x_end - x, y_end - y), content_render)
     if not strip.size:
         return False
     hsv = cv2.cvtColor(strip, cv2.COLOR_RGB2HSV)
@@ -1584,6 +1601,7 @@ def find_weekly_rank_select_action(
     templates: WeeklyRankSelectTemplates,
     *,
     reward: str = "diamond",
+    content_render: np.ndarray | None = None,
 ) -> tuple[Match, str] | None:
     """认「每周排名选择奖励」弹窗，返回**这一次该点哪里**和动作名。
 
@@ -1593,47 +1611,34 @@ def find_weekly_rank_select_action(
     - 按钮文字还灰 ⇒ 返回天空石卡片中心，动作 ``select-weekly-rank-diamond``；
     - 按钮文字已白 ⇒ 返回领取按钮中心，动作 ``claim-weekly-rank-select``。
     """
-    title, updated = _read_weekly_rank_select_title(screen, templates.title)
+    # Even with an original frame, Match centers remain in route reference coordinates.
+    reader = _PopupRegionReader(screen, content_render)
+    title, updated = _read_weekly_rank_select_title(screen, templates.title, content_render=content_render)
     if title is None:
         return None
-    confirm = find_template(
-        screen,
-        templates.confirm,
-        _WEEKLY_RANK_SELECT_THRESHOLD,
-        region=_WEEKLY_RANK_SELECT_CONFIRM_REGION,
-        reference_size=_REFERENCE_SIZE,
+    confirm = reader.template(
+        templates.confirm, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_CONFIRM_REGION,
     )
     if confirm is None and updated:
-        confirm = confirm_text_template(
-            screen, templates.confirm, (700, 790, 620, 130), "领取选择的奖励", _REFERENCE_SIZE,
-        )
+        confirm = reader.confirm(templates.confirm, (700, 790, 620, 130), "领取选择的奖励")
     if confirm is None:
         return None
     wish_mystic = reward == "mystic"
     # 领取须确认目标卡已选中、另一张未选中；白字按钮不等于选择证据。
-    selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic)
-    selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic)
+    selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic, content_render=content_render)
+    selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic, content_render=content_render)
     if (
-        _weekly_rank_select_confirm_lit(screen)
+        _weekly_rank_select_confirm_lit(screen, content_render=content_render)
         and selected_wish
         and not selected_other
     ):
         return Match(confirm.center, min(title.score, confirm.score)), "claim-weekly-rank-select"
     # 默认天空石，可配置神秘书签；未识别目标卡时返回 None，不替换奖励。
     card_template = templates.mystic if wish_mystic else templates.sky_stone
-    card = find_template(
-        screen,
-        card_template,
-        _WEEKLY_RANK_SELECT_THRESHOLD,
-        region=_WEEKLY_RANK_SELECT_CARD_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    card = reader.template(card_template, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_CARD_REGION)
     if card is None and updated:
-        card = find_template(
-            screen, card_template, _WEEKLY_RANK_SELECT_THRESHOLD,
-            region=(995, 535, 175, 200) if wish_mystic else (735, 535, 205, 200),
-            reference_size=_REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH,
-        )
+        region = (995, 535, 175, 200) if wish_mystic else (735, 535, 205, 200)
+        card = reader.template(card_template, _WEEKLY_RANK_SELECT_THRESHOLD, region, mode=MATCH_MODE_SMOOTH)
     if card is None:
         return None
     action = (

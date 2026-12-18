@@ -31,12 +31,16 @@ import re
 from typing import Any
 
 import cv2
+import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 
 # 昵称与等级所在区域：左上角头像右边。宽度留到 470，够长昵称用；
 # 再往右是「图表」按钮，不属于这一段。
-_ACCOUNT_REGION = (150, 85, 470, 70)
+_ACCOUNT_CONTENT_REGION = frame_geometry.ContentSearchRegion((150, 33, 470, 70))
+_ACCOUNT_X, _ACCOUNT_Y, _ACCOUNT_W, _ACCOUNT_H = _ACCOUNT_CONTENT_REGION.rect
+_ACCOUNT_REGION = (_ACCOUNT_X, _ACCOUNT_Y + frame_geometry.LEGACY_TOP, _ACCOUNT_W, _ACCOUNT_H)
 _ZOOM = 3
 # 实测值形如 ``S.Rank.20``；放宽到 1~3 个大写字母 + 1~3 位数字。
 _RANK_PATTERN = re.compile(r"^[A-Z]{1,3}\.Rank\.\d{1,3}$", re.IGNORECASE)
@@ -57,13 +61,26 @@ def read_account(screen: Any) -> dict[str, str] | None:
     # 先判帧、后加载引擎：没画面时连模型都不该建（测试与失败路径都不必付这 1~2 秒）。
     if screen is None or getattr(screen, "size", 0) == 0:
         return None
-    engine = _engine()
-    if engine is None:
-        return None
+    if (isinstance(screen, np.ndarray) and screen.dtype == np.uint8
+            and screen.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)):
+        return read_account_content(frame_geometry.render_view(screen))
     x, y, width, height = _ACCOUNT_REGION
     if screen.shape[0] < y + height or screen.shape[1] < x + width:
         return None
-    crop = screen[y : y + height, x : x + width]
+    return _read_account_crop(screen[y:y + height, x:x + width])
+
+
+def read_account_content(render: np.ndarray) -> dict[str, str] | None:
+    """Read a positively identified lobby from original game pixels."""
+    frame_geometry.require_content_search(render, _ACCOUNT_CONTENT_REGION)
+    x, y, width, height = _ACCOUNT_CONTENT_REGION.rect
+    return _read_account_crop(render[y:y + height, x:x + width])
+
+
+def _read_account_crop(crop: np.ndarray) -> dict[str, str] | None:
+    engine = _engine()
+    if engine is None:
+        return None
     # 放大后再识别：这两行字在 1982 画布上只有 ~28px 高，原尺寸召回率低。
     crop = cv2.resize(crop, None, fx=_ZOOM, fy=_ZOOM, interpolation=cv2.INTER_CUBIC)
     try:

@@ -1416,17 +1416,39 @@ class Epic7Navigator:
             or PageObservation("unknown", 0.0)
         )
 
+    def _battle_tab_pixels(
+        self, rgb: np.ndarray, title: Match, *, content: bool,
+    ) -> tuple[np.ndarray, Match, bool] | None:
+        """Use physical pixels when a normal title leaves the whole tab group inside them."""
+        center = frame_geometry.to_render_point(title.center)
+        if not content:
+            if center is None:
+                return rgb, title, False
+            x, y, width, height = self._REGIONS["expedition_battle_title"]
+            tx, ty = title.center
+            # Every glyph/selected-state crop is below the battle title. Even
+            # the rightmost optional tab fits inside game pixels for a title
+            # in this search box; the raw view neither clips nor pads them.
+            if not (x <= tx < x + width and y <= ty < y + height):
+                return rgb, title, False
+            try:
+                rgb = frame_geometry.render_view(rgb)
+            except ValueError:
+                return rgb, title, False
+        if center is None:
+            return None
+        return rgb, Match(center, title.score, title.scale), True
+
     def _observe_optional_battle_tab(
         self, rgb: np.ndarray, locate: Callable[[str], Match | None], *, content: bool = False,
     ) -> PageObservation | None:
         title = locate("expedition_battle_title")
         if title is None:
             return None
-        if content:
-            center = frame_geometry.to_render_point(title.center)
-            if center is None:
-                return None
-            title = Match(center, title.score)
+        pixels = self._battle_tab_pixels(rgb, title, content=content)
+        if pixels is None:
+            return None
+        rgb, title, content = pixels
         general = inspect_battle_tab(
             rgb, title, "general",
             (self.templates.battle_general_tab[0], self.templates.battle_general_active),
@@ -2018,17 +2040,28 @@ class Epic7Navigator:
         title = self._locate(screen, "expedition_battle_title")
         if title is None:
             return None
+        pixels = self._battle_tab_pixels(screen, title, content=False)
+        if pixels is None:
+            return None
+        rgb, title, content = pixels
         if anchor == "battle_general_tab":
             state = inspect_battle_tab(
-                screen, title, "general",
+                rgb, title, "general",
                 (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+                content=content,
             )
         else:
             state = inspect_battle_tab(
-                screen, title, "season",
+                rgb, title, "season",
                 (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+                content=content,
             )
-        return state.target if state.state == "unselected" else None
+        if state.state != "unselected" or state.target is None:
+            return None
+        if not content:
+            return state.target
+        point = frame_geometry.to_legacy_point(state.target.center)
+        return Match(point, state.target.score, state.target.scale) if point is not None else None
 
     def _transition(
         self,

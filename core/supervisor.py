@@ -146,6 +146,11 @@ def meaningful_change(before: Optional[np.ndarray], after: np.ndarray) -> bool:
 
     if before is None or before.shape != after.shape:
         return False
+    if (before.dtype == after.dtype == np.uint8
+            and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)):
+        # This sample is wholly inside the game area; external padding pixels do
+        # not contribute, even in historical captures.
+        return meaningful_change_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
     height, width = after.shape[:2]
     y1, y2 = round(height * 0.16), round(height * 0.78)
     x1, x2 = round(width * 0.06), round(width * 0.94)

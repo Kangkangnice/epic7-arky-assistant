@@ -923,3 +923,39 @@ def test_supervisor_authorizes_only_the_exact_battle_start_action():
     ]
     assert seen_at_click == [False, True], "切换误授权或真正开战没拿到授权"
     assert gate.locked is False
+
+
+def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monkeypatch):
+    from auto_game_unified.core import battle_supervisor, frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    files = (
+        "epic7_navigation/lobby.png",
+        "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
+        "epic7_story/battle_auto_on_live_20260809.png",
+        "epic7_tower/battle_failed.png",
+    )
+    ready = []
+    original = battle_supervisor.valid_game_frame_content
+
+    def note_content(rgb):
+        ready.append(rgb.shape)
+        return original(rgb)
+
+    monkeypatch.setattr(battle_supervisor, "valid_game_frame_content", note_content)
+    for path in files:
+        recorded = read_rgb_fixture(root / path, crop_to_reference=False)
+        raw = frame_geometry.render_view(recorded)
+        for legacy in (recorded, frame_geometry.embed_render_frame(raw)):
+            start, stop = round(legacy.shape[0] * 0.05), round(legacy.shape[1] * 0.97)
+            exact_old_sample = legacy[start:, :stop]
+            expected = bool(np.mean(exact_old_sample) >= 3.0 and np.std(exact_old_sample) >= 5.0)
+            assert valid_game_frame(legacy) is expected
+    assert ready and set(ready) == {(1080, 1920, 3)}
+
+    invented_margin = frame_geometry.embed_render_frame(np.full((1080, 1920, 3), 3, dtype=np.uint8))
+    invented_margin[:, 1920:1923] = 255
+    n = len(ready)
+    assert valid_game_frame(invented_margin)
+    assert len(ready) == n  # Nonzero sampled margin uses the preserved historical rule.

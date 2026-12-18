@@ -1,4 +1,4 @@
-"""支线故事开局接力：落点判定 + **顺序陷阱** + 接线 + PC 期次主页中间层。
+"""支线故事开局接力：落点判定 + **顺序陷阱** + 接线 + 历史活动页的错页保护。
 
 用户 2026-10-31 的要求：有活动的时候大厅那颗入口会被活动顶替，导航进不去 ⇒
 他会自己把故事点进去、停在准备战斗之类的地方再启动，路线要能从那里接着跑。
@@ -7,10 +7,7 @@
 接力会跳过状态机、直接把这一局交给战斗监督」。解法不是改那个判据（会影响 14 条路线），
 而是**把场景页排在局内判据之前** —— 本文件第二条用例专门钉这件事。
 
-2026-11-06 补「期次主页」：PC 的「快速入场」比模拟器多一层中间页，12:59 真机
-在这一页 `UnrecognizedScreen` 干等 60 秒超时，而且它也不在接力落点里。
-下面 `SideStoryEventHomeResumeTests` 用 **PC 模板根**造状态机（`pc_machine()`），
-因为这两颗判据图只放 `templates/side_story/pc/`，模拟器侧必须是空元组。
+历史活动期次主页不是当前普通支线的来源，不授权点击故事入口。
 """
 
 from pathlib import Path
@@ -20,7 +17,8 @@ import numpy as np
 
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.modes import MODE_SPECS, RESUME_EXEMPT
-from auto_game_unified.games.epic7.side_story import detect_resume_point
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.games.epic7.side_story import build_side_story_machine, detect_resume_point
 from auto_game_unified.games.epic7.story import StoryState
 from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -144,34 +142,19 @@ class SideStoryResumePointTests(unittest.TestCase):
 
 
 class SideStoryEventHomeResumeTests(unittest.TestCase):
-    """PC 独有的一层中间页：期次主页（「故事 / 奖励 / PV」）。
-
-    2026-11-06 12:58 真机日志：`enter_quick_entry` 点完预期落
-    `Episode详情/关卡地图`，实际落到这里，14 个旧原子全 `None` ⇒
-    12:59 干等 60 秒 `timeout_stage`。补齐后它既是接力落点、也要有运行期动作。
-    """
-
-
-
-
-    def test_the_anchors_are_pc_only_and_the_emulator_behaves_as_before(self):
-        """模拟器侧两张图都缺席 ⇒ 原子空元组 ⇒ 判据与动作整体不启用。
-
-        这是 PC/模拟器隔离铁律的直接检验：不是「模拟器上分数低一点」，
-        而是压根没有这个原子。
-        """
+    def test_archived_event_home_is_not_a_resume_or_click_source_on_either_backend(self):
         screen = frame("event_home")
-        probe = machine()
-
-        self.assertEqual((), probe.side.event_home_reward)
-        self.assertEqual((), probe.side.event_home_pv)
-        self.assertIsNone(probe._locate(screen, "event_home_reward"))
-        self.assertIsNone(probe._locate(screen, "event_home_pv"))
-        self.assertIsNone(detect_resume_point(probe, screen))
-        with self.assertRaises(UnrecognizedScreen):
-            probe.next_action(screen)
-
-
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                probe = machine()
+                self.assertIsNone(detect_resume_point(probe, screen))
+                with self.assertRaises(UnrecognizedScreen):
+                    probe.next_action(screen)
+                countdown = build_side_story_machine(
+                    TemplateDir(TEMPLATE_ROOT / "side_story", backend),
+                    countdown_only=True,
+                )
+                self.assertIsNone(countdown.next_action(screen))
 
 
 class SideStoryResumeWiringTests(unittest.TestCase):

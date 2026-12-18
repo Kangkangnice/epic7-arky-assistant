@@ -2828,6 +2828,33 @@ class NavigationTests(unittest.TestCase):
         observation = navigator.observe(tower_home)
         self.assertEqual("tower_home", observation.name)
 
+    def test_content_route_home_keeps_full_legacy_local_search_at_right_edge(self):
+        from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, embed_render_frame
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
+
+        width, height = RENDER_SIZE
+        for backend in ("pc", "emulator"):
+            navigator = Epic7Navigator(
+                build_navigation_templates(TemplateDir(TEMPLATES, backend)),
+                Runtime(lambda: None, lambda *_: None),
+                sleep=lambda _: None,
+            )
+            with matcher.matching_backend(backend):
+                for name in ("tower_home", "expedition_home"):
+                    template = getattr(navigator.templates, name)
+                    template_height, template_width = template.shape[:2]
+                    for clipped in (1, 62):
+                        with self.subTest(backend=backend, anchor=name, clipped=clipped):
+                            render = np.random.default_rng(42).integers(
+                                0, 55, size=(height, width, 3), dtype=np.uint8,
+                            )
+                            x, y = width - template_width + clipped, 968 - LEGACY_TOP
+                            render[y:y + template_height, x:] = template[:, :template_width - clipped]
+                            legacy = navigator._locate(embed_render_frame(render), name)
+                            if clipped == 1:
+                                self.assertIsNotNone(legacy)
+                            self.assertEqual(legacy, navigator._locate(render, name, content_render=render))
+
     def test_battle_menu_identity_is_decided_by_which_tab_is_selected(self):
         """五张真实战斗页帧按实际选中标签分别识别三页；仅赛季未选中不能区分一般页与第三页。"""
         navigator = self.navigator([])

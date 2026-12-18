@@ -193,6 +193,24 @@ def screens_are_identical(
 
     if before is None or before.shape != after.shape:
         return False
+    if before.dtype == after.dtype == np.uint8 and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3):
+        top, right = frame_geometry.LEGACY_TOP, frame_geometry.RENDER_SIZE[0]
+        # Preserve unusual archive margins while sharing the physical comparison
+        # with callers that no longer instantiate the compatibility canvas.
+        return (
+            screens_are_identical_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
+            and np.array_equal(before[:top], after[:top])
+            and np.array_equal(before[top:, right:], after[top:, right:])
+        )
+    return bool(np.array_equal(before, after))
+
+
+def screens_are_identical_content(before: np.ndarray | None, after: np.ndarray) -> bool:
+    """Compare two original game buffers without adding viewport margins."""
+    frame_geometry.require_render_frame(after)
+    if before is None:
+        return False
+    frame_geometry.require_render_frame(before)
     return bool(np.array_equal(before, after))
 
 

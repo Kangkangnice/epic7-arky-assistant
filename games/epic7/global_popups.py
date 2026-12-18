@@ -905,9 +905,11 @@ def find_friend_request_cancel(
     screen: np.ndarray,
     title_template: np.ndarray,
     cancel_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return Cancel only when both friend-request popup anchors are present."""
-    title, cancel = _read_friend_request(screen, title_template, cancel_template)
+    title, cancel = _read_friend_request(screen, title_template, cancel_template, content_render=content_render)
     if title is None or cancel is None:
         return None
     return Match(cancel.center, min(title.score, cancel.score))
@@ -1084,9 +1086,11 @@ def _read_account_rank_up(
 def find_account_rank_up_close(
     screen: np.ndarray,
     templates: AccountRankUpTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 账号 Rank 提升 anchors are present."""
-    return _read_account_rank_up(screen, templates)[1]
+    return _read_account_rank_up(screen, templates, content_render=content_render)[1]
 
 
 # 账号升等小窗不同于整屏 Rank 提升；交叉模板分0.72/0.51。
@@ -1164,9 +1168,11 @@ def _read_account_level_up(
 def find_account_level_up_close(
     screen: np.ndarray,
     templates: AccountLevelUpTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 账号升等 anchors are present."""
-    return _read_account_level_up(screen, templates)[1]
+    return _read_account_level_up(screen, templates, content_render=content_render)[1]
 
 
 # 支线故事解锁通知的正文和插画可变，只使用固定标题及关闭点双锚点。
@@ -1560,8 +1566,12 @@ def _weekly_rank_select_confirm_lit(
     return float(lit.mean()) > _WEEKLY_RANK_SELECT_CONFIRM_LIT_RATIO
 
 
-def _find_weekly_rank_choice_title(screen: np.ndarray) -> Match | None:
-    return find_exact_text(screen, (710, 265, 540, 105), "每周排名选择奖励", _REFERENCE_SIZE)
+def _find_weekly_rank_choice_title(
+    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+) -> Match | None:
+    if content_render is None:
+        return find_exact_text(screen, (710, 265, 540, 105), "每周排名选择奖励", _REFERENCE_SIZE)
+    return _PopupRegionReader(screen, content_render).exact((710, 265, 540, 105), "每周排名选择奖励")
 
 
 def _weekly_rank_reward_selected(
@@ -1987,6 +1997,7 @@ class Epic7GlobalPopupGuard:
         *,
         allow_battle_start: bool = True,
         allow_unknown_popup: bool = False,
+        content_render: np.ndarray | None = None,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
         """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。
 
@@ -1994,10 +2005,24 @@ class Epic7GlobalPopupGuard:
         「不再显示」**点下去就是提交开战**，所以只有本轮已发出开战动作、正在等这
         一局的路线才拿得到它（见 ``Runtime.note_battle_entry_committed``）。
 
+        ``content_render`` opts into matching bounded controls from original pixels.
+        Returned Match points stay in the route reference coordinates.
+
         ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
         门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
         """
-        match = find_network_retry(screen, self.templates)
+        if content_render is not None:
+            frame_geometry.require_render_frame(content_render)
+        options = {} if content_render is None else {"content_render": content_render}
+        native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
+        # Custom full-image retry evidence preserves its whole-canvas competition.
+        # The first argument is still the compatible frame when one is available.
+        if self.templates.retry_button is not None:
+            if native_only:
+                raise ValueError("custom network retry requires legacy full-frame evidence")
+            match = find_network_retry(screen, self.templates)
+        else:
+            match = find_network_retry(screen, self.templates, **options)
         if match is not None:
             return (
                 match,
@@ -2008,7 +2033,8 @@ class Epic7GlobalPopupGuard:
             )
         if self.equipment_bag_full_templates is not None:
             match = find_equipment_bag_full_close(
-                screen, self.equipment_bag_full_templates
+                screen, self.equipment_bag_full_templates,
+                **options,
             )
             if match is not None:
                 return (
@@ -2020,7 +2046,8 @@ class Epic7GlobalPopupGuard:
                 )
         if self.web_network_error_templates is not None:
             match = find_web_network_error_close(
-                screen, self.web_network_error_templates
+                screen, self.web_network_error_templates,
+                **options,
             )
             if match is not None:
                 return (
@@ -2032,7 +2059,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 日期变更优先于登录奖励；居中模态剧情窗也由共享守卫处理。
         if self.uncontrollable_templates is not None:
-            match = find_uncontrollable_close(screen, self.uncontrollable_templates)
+            match = find_uncontrollable_close(screen, self.uncontrollable_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2043,7 +2070,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 解锁教学遮罩可能覆盖准备战斗及返回输入；360张反例最高0.4323。
         if self.tutorial_unlock_templates is not None:
-            match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates)
+            match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2054,7 +2081,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 跳过教学控件覆盖快捷菜单位置，须先关闭再进入菜单。
         if self.tutorial_skip_templates is not None:
-            point = find_tutorial_skip_point(screen, self.tutorial_skip_templates)
+            point = find_tutorial_skip_point(screen, self.tutorial_skip_templates, **options)
             if point is not None:
                 return (
                     point,
@@ -2069,7 +2096,8 @@ class Epic7GlobalPopupGuard:
         # 它只在「回首页」这个场景需要 —— 见 `home_return.find_knights_activity_close`。
         if allow_battle_start and self.battle_start_confirm_templates is not None:
             match = find_battle_start_confirm(
-                screen, self.battle_start_confirm_templates
+                screen, self.battle_start_confirm_templates,
+                **options,
             )
             if match is not None:
                 return (
@@ -2080,7 +2108,7 @@ class Epic7GlobalPopupGuard:
                     f"「战斗开始」确认弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.date_change_templates is not None:
-            match = find_date_change_close(screen, self.date_change_templates)
+            match = find_date_change_close(screen, self.date_change_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2090,7 +2118,7 @@ class Epic7GlobalPopupGuard:
                     f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.login_reward_templates is not None:
-            match = find_login_reward_close(screen, self.login_reward_templates)
+            match = find_login_reward_close(screen, self.login_reward_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2100,7 +2128,7 @@ class Epic7GlobalPopupGuard:
                     f"「获得登录奖励」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.intimacy_templates is not None:
-            match = find_intimacy_level_up_dismiss(screen, self.intimacy_templates)
+            match = find_intimacy_level_up_dismiss(screen, self.intimacy_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2114,6 +2142,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.friendship_templates.title,
                 self.friendship_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2128,6 +2157,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.friend_request_templates.title,
                 self.friend_request_templates.cancel,
+                **options,
             )
             if match is not None:
                 return (
@@ -2139,7 +2169,8 @@ class Epic7GlobalPopupGuard:
                 )
         if self.side_story_notice_templates is not None:
             match = find_side_story_notice_close(
-                screen, self.side_story_notice_templates
+                screen, self.side_story_notice_templates,
+                **options,
             )
             if match is not None:
                 return (
@@ -2150,7 +2181,7 @@ class Epic7GlobalPopupGuard:
                     f"支线故事通知点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.reward_notice_templates is not None:
-            match = find_reward_notice_close(screen, self.reward_notice_templates)
+            match = find_reward_notice_close(screen, self.reward_notice_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2165,11 +2196,12 @@ class Epic7GlobalPopupGuard:
                 self.gift_claim_templates.title is not None
                 or self.gift_support_templates is None
                 or find_gift_support_close(
-                    screen, self.gift_support_templates.title, self.gift_support_templates.close
+                    screen, self.gift_support_templates.title, self.gift_support_templates.close,
+                    **options,
                 ) is None
             )
         ):
-            match = find_gift_claim_close(screen, self.gift_claim_templates)
+            match = find_gift_claim_close(screen, self.gift_claim_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2179,7 +2211,7 @@ class Epic7GlobalPopupGuard:
                     f"领取支援物品弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.account_rank_up_templates is not None:
-            match = find_account_rank_up_close(screen, self.account_rank_up_templates)
+            match = find_account_rank_up_close(screen, self.account_rank_up_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2189,7 +2221,7 @@ class Epic7GlobalPopupGuard:
                     f"账号Rank提升弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.account_level_up_templates is not None:
-            match = find_account_level_up_close(screen, self.account_level_up_templates)
+            match = find_account_level_up_close(screen, self.account_level_up_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2199,7 +2231,7 @@ class Epic7GlobalPopupGuard:
                     f"账号升等弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.smith_upgrade_templates is not None:
-            match = find_smith_upgrade_close(screen, self.smith_upgrade_templates)
+            match = find_smith_upgrade_close(screen, self.smith_upgrade_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2213,6 +2245,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_signin_templates.title,
                 self.knights_signin_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2227,6 +2260,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.gift_support_templates.title,
                 self.gift_support_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2241,6 +2275,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_weekly_reward_templates.title,
                 self.knights_weekly_reward_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2255,6 +2290,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.worldboss_support_reward_templates.title,
                 self.worldboss_support_reward_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2270,6 +2306,7 @@ class Epic7GlobalPopupGuard:
                 self.arena_rank_reward_templates.title,
                 self.arena_rank_reward_templates.close,
                 shared_only=self.arena_rank_reward_templates.shared_only,
+                **options,
             )
             if match is not None:
                 return (
@@ -2284,6 +2321,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.battle_record_templates.title,
                 self.battle_record_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2298,6 +2336,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.weekly_rank_start_templates.title,
                 self.weekly_rank_start_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2312,6 +2351,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.weekly_rank_select_templates,
                 reward=self.weekly_reward,
+                **options,
             )
             if choice is not None:
                 match, action = choice
@@ -2322,13 +2362,14 @@ class Epic7GlobalPopupGuard:
                     "weekly_rank_select_failed",
                     f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-            if _find_weekly_rank_choice_title(screen) is not None:
+            if _find_weekly_rank_choice_title(screen, **options) is not None:
                 raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
         if self.knights_growth_rank_templates is not None:
             match = find_knights_growth_rank_close(
                 screen,
                 self.knights_growth_rank_templates.title,
                 self.knights_growth_rank_templates.close,
+                **options,
             )
             if match is not None:
                 return (
@@ -2339,7 +2380,7 @@ class Epic7GlobalPopupGuard:
                     f"骑士团成长Rank提升弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.pet_gift_templates is not None:
-            match = find_pet_gift_badge(screen, self.pet_gift_templates.badge)
+            match = find_pet_gift_badge(screen, self.pet_gift_templates.badge, **options)
             if match is not None:
                 return (
                     match,
@@ -2353,6 +2394,8 @@ class Epic7GlobalPopupGuard:
         # ⚠️ 顺序是安全性的一部分：已登记的弹窗（含二选一的「每周排名选择奖励」）
         # 永远排在上面，兜底碰不到它们，不会被抢点成默认选项。
         if allow_unknown_popup and self.worldboss_support_reward_templates is not None:
+            if native_only:
+                raise ValueError("generic close requires legacy full-frame evidence")
             match = find_generic_click_close(
                 screen, self.worldboss_support_reward_templates.close
             )
@@ -2608,6 +2651,8 @@ def load_uncontrollable_templates(template_dir: Path) -> UncontrollableTemplates
 def find_uncontrollable_close(
     screen: np.ndarray,
     templates: UncontrollableTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「无法控制」弹窗底部「✕ 点击关闭」；标题不成立就不动手。"""
     if templates.title is None or templates.close is None:
@@ -2618,6 +2663,7 @@ def find_uncontrollable_close(
         templates.close,
         _UNCONTROLLABLE_TITLE_REGION,
         _UNCONTROLLABLE_CLOSE_REGION,
+        content_render=content_render,
     )
 
 
@@ -2673,9 +2719,11 @@ def _read_tutorial_skip_controls(
 def find_tutorial_skip_point(
     screen: np.ndarray,
     templates: TutorialSkipTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「跳过教学」按钮 ⇒ 返回那个 ✕，仅标题存在不允许点击。"""
-    button, confirm = _read_tutorial_skip_controls(screen, templates)
+    button, confirm = _read_tutorial_skip_controls(screen, templates, content_render=content_render)
     if button is None or confirm is None:
         return None
     return Match(confirm.center, min(button.score, confirm.score))
@@ -2684,6 +2732,8 @@ def find_tutorial_skip_point(
 def find_tutorial_unlock_skip(
     screen: np.ndarray,
     templates: TutorialUnlockTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认出「轻触后解锁」遮罩 ⇒ 返回可点的关闭点；认不出 / 定位不到 ⇒ None。
 
@@ -2693,32 +2743,27 @@ def find_tutorial_unlock_skip(
     """
     if templates.title is None:
         return None
-    title = _locate_text(
-        screen,
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(
         templates.title,
         _GAME_NOTICE_TITLE_THRESHOLD,
-        region=_TUTORIAL_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
+        _TUTORIAL_TITLE_REGION,
     )
     if title is None:
         return None
     if templates.skip is not None:
-        skip = find_template(
-            screen,
+        skip = reader.template(
             templates.skip,
             _GAME_NOTICE_CLOSE_THRESHOLD,
-            region=_TUTORIAL_SKIP_REGION,
-            reference_size=_REFERENCE_SIZE,
+            _TUTORIAL_SKIP_REGION,
         )
         if skip is not None:
             # 优先定位 ✕，文字区域只会展开/收起说明；缺失时回落中心。
             if templates.confirm is not None:
-                confirm = find_template(
-                    screen,
+                confirm = reader.template(
                     templates.confirm,
                     _GAME_NOTICE_CLOSE_THRESHOLD,
-                    region=_TUTORIAL_SKIP_REGION,
-                    reference_size=_REFERENCE_SIZE,
+                    _TUTORIAL_SKIP_REGION,
                 )
                 if confirm is not None:
                     return Match(
@@ -2727,12 +2772,10 @@ def find_tutorial_unlock_skip(
                     )
             return Match(skip.center, min(title.score, skip.score))
     if templates.highlight is not None:
-        highlight = find_template(
-            screen,
+        highlight = reader.template(
             templates.highlight,
             _TUTORIAL_HIGHLIGHT_THRESHOLD,
-            region=_TUTORIAL_HIGHLIGHT_REGION,
-            reference_size=_REFERENCE_SIZE,
+            _TUTORIAL_HIGHLIGHT_REGION,
         )
         if highlight is not None:
             return Match(highlight.center, min(title.score, highlight.score))

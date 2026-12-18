@@ -186,3 +186,27 @@ def test_default_motion_reads_same_pixels_as_legacy_archived_pair(monkeypatch):
         old = np.abs(a[y1:y2, x1:x2].astype(np.int16) - after[y1:y2, x1:x2].astype(np.int16))
         assert meaningful_change(a, after) == (np.mean(old) >= 2.0)
     assert delegated == [((1080, 1920, 3), (1080, 1920, 3))] * 2
+
+
+def test_freeze_gate_keeps_exact_equality_for_archived_tower_frames():
+    from pathlib import Path
+
+    from auto_game_unified.core import frame_geometry as geometry
+    from auto_game_unified.core.supervisor import screens_are_identical_content
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parent / "fixtures" / "epic7_tower"
+    before = read_rgb_fixture(root / "floor_list.png", crop_to_reference=False)
+    after = read_rgb_fixture(root / "floor_list_2.png", crop_to_reference=False)
+    assert screens_are_identical(before, before.copy())
+    assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(before.copy()))
+    assert not screens_are_identical(before, after)
+    assert not screens_are_identical_content(geometry.render_view(before), geometry.render_view(after))
+    assert not screens_are_identical_content(None, geometry.render_view(after))
+
+    # Captures with genuine legacy-edge pixels retain the historical decision.
+    for y, x in ((0, 0), (geometry.LEGACY_TOP, geometry.RENDER_SIZE[0])):
+        changed_edge = before.copy()
+        changed_edge[y, x, 0] ^= 1
+        assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(changed_edge))
+        assert not screens_are_identical(before, changed_edge)

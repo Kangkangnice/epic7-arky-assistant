@@ -229,13 +229,8 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
 
 # Anchors here have no dependence on even local legacy padding.
 _STRICT_CONTENT_SHADOW_ANCHORS = frozenset({
-    "craft_home_tab", "arena_ready", "expedition_home", "tower_home", "worldboss_entry",
+    "craft_home_tab", "arena_ready", "worldboss_entry",
 })
-# Keep the anchor origin and exclude the right-hand padding.
-_STRICT_CONTENT_SHADOW_RECTS = {
-    "expedition_home": (1400, 880, 520, 252),
-    "tower_home": (1400, 950, 520, 182),
-}
 _TOWER_HOME_TITLE_REGION = (0, 230, 500, 125)
 
 
@@ -1028,9 +1023,7 @@ class Epic7Navigator:
             if content_render is None:
                 return screen, region, REFERENCE_SIZE, (0, 0)
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
-                physical = frame_geometry.ContentSearchRegion.from_legacy(
-                    _STRICT_CONTENT_SHADOW_RECTS.get(name, region),
-                )
+                physical = frame_geometry.ContentSearchRegion.from_legacy(region)
                 frame_geometry.require_content_search(content_render, physical)
                 x, y, width, height = physical.rect
                 return content_render[y:y + height, x:x + width], (0, 0, width, height), (width, height), region[:2]

@@ -24,15 +24,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from auto_game_unified.core.matcher import Match, find_template, load_template
-from auto_game_unified.games.epic7.global_popups import _MAX_POPUP_CLICKS
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.core.matcher import Match, load_template
+from auto_game_unified.games.epic7.global_popups import _MAX_POPUP_CLICKS, _PopupRegionReader
 
 if TYPE_CHECKING:
     from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
 
 
-_REFERENCE_SIZE = (1982, 1132)
 # 从 1982x1132 的 PC 诊断帧上量：标题四字 bbox (862,310) 205x55；
 # OK 按钮 bbox (805,775) 305x100。两块区域都留了一圈余量。
 _TITLE_REGION = (800, 270, 420, 130)
@@ -66,31 +64,22 @@ def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTempla
 def find_relationship_unlock_ok(
     screen: np.ndarray,
     templates: RelationshipUnlockTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认出「解锁缘分」⇒ 返回 OK 的点击点；任一锚点不成立 ⇒ None（不动手）。"""
     if templates.title is None or templates.ok is None:
         return None
-    title = find_template(
-        screen,
-        templates.title,
-        _TITLE_THRESHOLD,
-        region=_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.template(templates.title, _TITLE_THRESHOLD, _TITLE_REGION)
     if title is None:
-        title = confirm_text_template(
-            screen, templates.title, _TITLE_REGION, "解锁缘分", _REFERENCE_SIZE,
+        title = reader.confirm(
+            templates.title, _TITLE_REGION, "解锁缘分",
             threshold=_TITLE_THRESHOLD, white_text=True,
         )
     if title is None:
         return None
-    ok = find_template(
-        screen,
-        templates.ok,
-        _OK_THRESHOLD,
-        region=_OK_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    ok = reader.template(templates.ok, _OK_THRESHOLD, _OK_REGION)
     if ok is None:
         return None
     return Match(ok.center, min(title.score, ok.score))
@@ -119,7 +108,7 @@ def install_pc_only_popups(
     original_find_popup = guard._find_popup
 
     def _find_popup_with_pc_only(screen: np.ndarray, **kwargs):
-        match = find_relationship_unlock_ok(screen, templates)
+        match = find_relationship_unlock_ok(screen, templates, content_render=kwargs.get("content_render"))
         if match is not None:
             return (
                 match,

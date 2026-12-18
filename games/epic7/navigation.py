@@ -146,6 +146,8 @@ WHITE_TEXT_THRESHOLD = 0.90
 WHITE_MASK_ANCHORS = {
     # 大厅「故事」入口的第二种长相（白字压任意底图）。
     "lobby_story_tight_white": 0.90,
+    # 左上返回箭头与「活动 / 事件」字形共同判页，不比较活动底图。
+    "activity_page_shell": 0.90,
 }
 
 # 四格图标是纯色块，白像素占比0；白掩膜会产生恒定模板，
@@ -705,9 +707,9 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(navigation / "lobby_activity_text_white.png")
         ),
         activity_more=load_template(str(navigation / "activity_more.png")),
-        # 两种活动页骨架候选任一过阈；均为必需资源。
+        # 「事件」与「活动」是不同标题，均以箭头＋白字识别。
         activity_page_shell=(
-            load_template(str(navigation / "activity_page_shell.png")),
+            load_template(str(navigation / "activity_header_event_white.png")),
             load_template(str(navigation / "activity_page_shell_updated.png")),
         ),
         activity_more_selected=load_template(
@@ -1345,7 +1347,7 @@ class Epic7Navigator:
             return PageObservation("activity_menu", activity_more.score)
 
         # 入口行可能滚出视野；活动骨架独立确认页面，随后才允许页内扫描。
-        activity_shell = self._locate(screen, "activity_page_shell", 0.90)
+        activity_shell = self._locate(screen, "activity_page_shell")
         if activity_shell:
             return PageObservation("activity_menu", activity_shell.score)
 

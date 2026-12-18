@@ -32,6 +32,17 @@ def _forbidden(*_args, **_kwargs):
     pytest.fail("content arrival evidence must not capture, send input or reconstruct padding")
 
 
+def _guard_local_button_window(navigator, monkeypatch):
+    read = frame_geometry.render_roi_for_legacy_region
+
+    def bounded(frame, region, **kwargs):
+        assert frame.shape == (1080, 1920, 3)
+        assert region == navigator._REGIONS["tower_home"]
+        return read(frame, region, **kwargs)
+
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
+
+
 @pytest.fixture(params=["pc", "emulator"])
 def navigator(request):
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", request.param)
@@ -51,7 +62,7 @@ def test_tower_home_content_archives(navigator, name, landed, monkeypatch):
     assert hybrid.confidence == pytest.approx(before.confidence, abs=1e-6, rel=0)
 
     monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
+    _guard_local_button_window(navigator, monkeypatch)
     after = navigator.observe_tower_home_anchors_content(raw)
     assert after.name == ("tower_home" if landed else "unknown")
     if landed:
@@ -67,7 +78,7 @@ def test_tower_home_content_requires_both_anchors(navigator, monkeypatch):
     title_only[button_band] = 0
 
     monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
+    _guard_local_button_window(navigator, monkeypatch)
     title_roi = frame_geometry.ContentSearchRegion.from_legacy((0, 230, 500, 125))
     for frame, button, title in ((button_only, True, False), (title_only, False, True)):
         assert (navigator._locate(frame, "tower_home", content_render=frame) is not None) is button

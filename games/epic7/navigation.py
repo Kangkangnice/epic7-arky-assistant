@@ -1499,9 +1499,12 @@ class Epic7Navigator:
         reference_render = (
             frame_geometry.canonical_render_view(screen) if content_render is None else content_render
         )
+        # A shadow can supply independent pixels alongside an archived comparison
+        # frame. Trace only the actual source; never attribute the shadow to that archive.
+        reference_source = screen if content_render is None else content_render
         popup_frame = {"content_render": reference_render} if reference_render is not None else {}
         popup_close = find_friendship_points_popup_close(
-            screen,
+            reference_source,
             self.templates.friendship_points_title,
             self.templates.friendship_points_close,
             **popup_frame,
@@ -1511,7 +1514,7 @@ class Epic7Navigator:
 
         # 骑士团签到达成度弹窗优先于底页；覆盖使 worldboss_entry 从0.9890降至0.4477。
         signin_close = find_knights_signin_close(
-            screen,
+            reference_source,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
             **popup_frame,
@@ -1522,7 +1525,7 @@ class Epic7Navigator:
         # 「领取支援物品」弹窗（进骑士团时团员赠送的支援资源到账）。
         # 与签到弹窗同理，盖在骑士团主页上、压暗底页锚点，必须先报出来让守卫点掉。
         gift_close = find_gift_support_close(
-            screen,
+            reference_source,
             self.templates.gift_support_title,
             self.templates.gift_support_close,
             **popup_frame,
@@ -1533,7 +1536,7 @@ class Epic7Navigator:
         # 「获得每周骑士团点数奖励」弹窗（每周一骑士团点数结算时弹出）。
         # 与签到/支援弹窗同理，盖在骑士团主页上、压暗底页锚点，必须先报出来让守卫点掉。
         weekly_reward_close = find_knights_weekly_reward_close(
-            screen,
+            reference_source,
             self.templates.knights_weekly_reward_title,
             self.templates.knights_weekly_reward_close,
             **popup_frame,
@@ -1545,7 +1548,7 @@ class Epic7Navigator:
 
         # 首领辅助奖励覆盖主页，须先于 worldboss_entry 和选择队伍判据识别。
         support_reward_close = find_worldboss_support_reward_close(
-            screen,
+            reference_source,
             self.templates.worldboss_support_reward_title,
             self.templates.worldboss_support_reward_close,
             **popup_frame,
@@ -1557,7 +1560,7 @@ class Epic7Navigator:
 
         # 段位升级奖励优先于段位提升，底层确认按钮仍可达0.999。
         reward_close = find_arena_rank_reward_close(
-            screen,
+            reference_source,
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
             shared_only=self.templates.shared_only,
@@ -1567,7 +1570,7 @@ class Epic7Navigator:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
 
         rank_confirm = find_rank_promotion_confirm(
-            screen,
+            reference_source,
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
@@ -1582,7 +1585,7 @@ class Epic7Navigator:
             return exit_dialog
 
         story_skip_confirm = find_story_skip_confirm(
-            screen,
+            reference_source,
             self.templates.story_skip_confirm,
             self._story_thresholds["skip_confirm"],
             **popup_frame,
@@ -1590,7 +1593,7 @@ class Epic7Navigator:
         if story_skip_confirm is not None:
             return PageObservation("story_skip_confirm", story_skip_confirm.score)
         story_skip = find_story_skip_button(
-            screen,
+            reference_source,
             self.templates.story_skip,
             self._story_thresholds["skip"],
             **popup_frame,
@@ -1652,7 +1655,7 @@ class Epic7Navigator:
                     region, SELECT_TEAM_TEXT, REFERENCE_SIZE,
                 )
             else:
-                with trace_reference_window(screen, reference_render, region) as window:
+                with trace_reference_window(reference_source, reference_render, region) as window:
                     size = (window.shape[1], window.shape[0])
                     select_team = confirm_text_template(
                         window, self.templates.lobby_worldboss_select_team[0],
@@ -1675,7 +1678,7 @@ class Epic7Navigator:
                 screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
             ).candidate
         else:
-            with trace_reference_window(screen, reference_render, SANCTUARY_FOREST_ROW.region) as window:
+            with trace_reference_window(reference_source, reference_render, SANCTUARY_FOREST_ROW.region) as window:
                 size = (window.shape[1], window.shape[0])
                 forest_row = replace(
                     SANCTUARY_FOREST_ROW, region=(0, 0, *size),

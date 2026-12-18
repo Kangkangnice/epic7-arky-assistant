@@ -69,11 +69,19 @@ def test_expedition_home_strict_original_archive(navigator, name, label, monkeyp
         assert candidate is reference is None
 
 
-def test_expedition_home_never_reads_legacy_or_reconstructs_padding(navigator, monkeypatch):
+def test_expedition_home_only_reconstructs_bounded_search_window(navigator, monkeypatch):
     n, _ = navigator
     legacy = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
     render = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    expected = n._REGIONS["expedition_home"]
+    read = frame_geometry.render_roi_for_legacy_region
+
+    def bounded(frame, region, **kwargs):
+        assert frame is render and region == expected
+        return read(frame, region, **kwargs)
+
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
     assert n._locate(legacy * 0, "expedition_home", content_render=render) is not None
     render[828:1080, 1400:1920] = 0
     assert n._locate(legacy, "expedition_home", content_render=render) is None

@@ -256,6 +256,29 @@ def test_season_commission_archive_blocks_even_when_close_is_unreadable(
     assert "observed_pages" not in report
 
 
+def test_untyped_archive_close_still_blocks_expected_page(monkeypatch, capsys):
+    from auto_game_unified.tools import frame_geometry_pair
+
+    def original(path):
+        return frame_geometry.render_view(read_rgb_fixture(FIXTURES / path, crop_to_reference=False))
+
+    frames = iter((
+        original("epic7_navigation/expedition_season_menu.png"),
+        original("epic7_global/unregistered_click_close_live_20261122.png"),
+    ))
+    monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
+        lambda: (next(frames), "offline popup target", perf_counter()),
+    ))
+    assert main(["--backend", "pc", "--expected-battle-page", "season_menu"]) == 2
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "foreground_blocks_comparison"
+    assert report["foreground"][1] == {
+        "status": "unsafe", "name": "unknown_popup", "reason": "untyped-close-label",
+    }
+    assert report["dispatch"] == "forbidden"
+    assert "observed_pages" not in report
+
+
 @pytest.mark.parametrize(("backend", "archive", "overlay"), [
     ("pc", "epic7_global/account_rank_up_pc_live_20261102.png", "account_rank_up"),
     ("emulator", "epic7_global/account_level_up_emulator_live_20261122.png", "account_level_up"),

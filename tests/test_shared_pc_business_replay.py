@@ -19,6 +19,7 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
@@ -177,6 +178,8 @@ def _run_replay(
 
     def capture() -> np.ndarray:
         nonlocal ticks, stage_index, event_index
+        tracker = current_tracker()
+        assert tracker is not None and runtime.vision_tracker is tracker
         ticks += 1
         if stage_index >= len(stages):
             raise EndOfRecordedFrames(

@@ -499,7 +499,6 @@ def _popup_preference(
     return str(values.get(key, default))
 
 
-@route_vision_execution
 def build_route_popup_guard(
     spec: ModeSpec, params: Mapping[str, Any], template_root: Path, *,
     allow_battle_start_confirm: bool,
@@ -638,6 +637,7 @@ def build_route_popup_guard(
     return guard
 
 
+@route_vision_execution
 def run_mode(
     *,
     spec: ModeSpec,

@@ -77,11 +77,12 @@ def _inspect_expected_page_pair(
         report["foreground"] = [
             {"status": item.status, "name": item.name, "reason": item.reason} for item in foreground
         ]
-        if any(item.status != "not_covered" for item in foreground):
+        generic_close = popups.OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
+        if any(item.status != "not_covered" and item != generic_close for item in foreground):
             return {**report, "status": "foreground_blocks_comparison"}
-        if any(item.reason != "unverified-foreground" for item in foreground):
+        if any(item.status == "not_covered" and item.reason != "unverified-foreground" for item in foreground):
             return {**report, "status": "foreground_reader_not_supported"}
-        # This notice belongs to the season transition, not the global action guard.
+        # A route-owned title can identify a generic close label, never clear its veto.
         for index, frame in enumerate(frames):
             try:
                 notice = popups.find_season_commission_close(frame, content_render=frame)
@@ -89,12 +90,13 @@ def _inspect_expected_page_pair(
                 report["foreground"][index] = {
                     "status": "unsafe", "name": "season_commission", "reason": "close-not-confirmed",
                 }
-                return {**report, "status": "foreground_blocks_comparison"}
-            if notice is not None:
-                report["foreground"][index] = {
-                    "status": "confirmed", "name": "season_commission", "reason": None,
-                }
-                return {**report, "status": "foreground_blocks_comparison"}
+            else:
+                if notice is not None:
+                    report["foreground"][index] = {
+                        "status": "confirmed", "name": "season_commission", "reason": None,
+                    }
+        if any(item["status"] != "not_covered" for item in report["foreground"]):
+            return {**report, "status": "foreground_blocks_comparison"}
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
         if find_navigation_blocker_in_pair(navigator, frames, report["foreground"]):
             return {**report, "status": "foreground_blocks_comparison"}

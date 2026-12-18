@@ -28,6 +28,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopRefreshObserver,
     ShopRowObservation,
     changed_shop_rows,
+    raw_shop_scroll_difference,
     shop_fingerprint_distance,
 )
 
@@ -442,6 +443,24 @@ class ShopRefreshRunner:
         # 契约同基类：**绝不抛异常**，失败返回原因字符串（退出码不变）。
         self.finish_home: Callable[[], Optional[str]] | None = None
 
+    def _uses_original_capture(self) -> bool:
+        return getattr(self.runtime, "raw_landscape_capture", False) is True
+
+    def _observe(self, screen: np.ndarray) -> ShopObservation:
+        if self._uses_original_capture():
+            return self.observer.observe(screen, content_pixels=True)
+        return self.observer.observe(screen)
+
+    def _frame_readable(self, screen: np.ndarray) -> bool:
+        if self._uses_original_capture():
+            return self.observer.frame_readable(screen, content_pixels=True)
+        return self.observer.frame_readable(screen)
+
+    def _frame_difference(self, before: np.ndarray, after: np.ndarray) -> float:
+        if self._uses_original_capture():
+            return raw_shop_scroll_difference(before, after)
+        return self._visual_difference(before, after)
+
     @staticmethod
     def _observation_signature(observation: ShopObservation) -> str:
         if observation.page is ShopPage.SHOP:
@@ -499,7 +518,7 @@ class ShopRefreshRunner:
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
-            observation = self.observer.observe(screen)
+            observation = self._observe(screen)
             last_observation = observation
             signature = self._observation_signature(observation)
             # 页面签名稳定之外，还须确认画面可读；黑帧不能用于推断商品或购买按钮缺失。
@@ -507,7 +526,7 @@ class ShopRefreshRunner:
             if (
                 stable.update(signature)
                 and observation.page is page
-                and self.observer.frame_readable(screen)
+                and self._frame_readable(screen)
             ):
                 return screen, observation
             self.sleep(self.poll_seconds)
@@ -598,7 +617,7 @@ class ShopRefreshRunner:
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
-            observation = self.observer.observe(screen)
+            observation = self._observe(screen)
             if not seen_pages or seen_pages[-1] != observation.page.value:
                 seen_pages.append(observation.page.value)
             signature = self._observation_signature(observation)
@@ -711,7 +730,7 @@ class ShopRefreshRunner:
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
-            observation = self.observer.observe(screen)
+            observation = self._observe(screen)
             if observation.page is ShopPage.GOLD_SHORTAGE:
                 self.resource_exhausted = True
                 self.resource_reason = "金币不足"
@@ -784,8 +803,8 @@ class ShopRefreshRunner:
             while self.now() < deadline:
                 screen = self.runtime.capture()
                 last_screen = screen
-                observation = self.observer.observe(screen)
-                difference_from_source = self._visual_difference(
+                observation = self._observe(screen)
+                difference_from_source = self._frame_difference(
                     source_screen, screen
                 )
                 if difference_from_source > peak_difference:
@@ -813,7 +832,7 @@ class ShopRefreshRunner:
                 else:
                     stable.reset()
                 self.sleep(self.poll_seconds)
-            final = self.observer.observe(last_screen)
+            final = self._observe(last_screen)
             if attempt == 1:
                 if (
                     final.page is ShopPage.SHOP
@@ -894,7 +913,7 @@ class ShopRefreshRunner:
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
-            observation = self.observer.observe(screen)
+            observation = self._observe(screen)
             self._retry_input(
                 retry, observation, action="confirm_refresh", screen=screen,
                 source_page=ShopPage.REFRESH_CONFIRM,
@@ -916,7 +935,7 @@ class ShopRefreshRunner:
                 self.machine.stop("钻石不足")
                 self.runtime.log("模式=刷书签 停止=钻石不足")
                 return
-            difference = self._visual_difference(source_screen, screen)
+            difference = self._frame_difference(source_screen, screen)
             if difference > peak_difference:
                 peak_difference = difference
                 peak_screen = screen
@@ -963,7 +982,7 @@ class ShopRefreshRunner:
                 stable.reset()
             self.sleep(self.poll_seconds)
         final_observation = (
-            self.observer.observe(last_screen)
+            self._observe(last_screen)
             if last_screen is not None
             else None
         )
@@ -1016,7 +1035,7 @@ class ShopRefreshRunner:
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
-            observation = self.observer.observe(screen)
+            observation = self._observe(screen)
             if observation.page is not ShopPage.SHOP:
                 previous = None
                 settled = 0
@@ -1074,7 +1093,7 @@ class ShopRefreshRunner:
         try:
             if self.runtime.dry_run:
                 screen = self.runtime.capture()
-                observation = self.observer.observe(screen)
+                observation = self._observe(screen)
                 self.runtime.log(
                     f"模式=刷书签 空跑页面={observation.page.value} "
                     f"目标行数={len(observation.rows)}"

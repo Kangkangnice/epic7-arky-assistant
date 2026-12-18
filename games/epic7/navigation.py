@@ -1664,7 +1664,11 @@ class Epic7Navigator:
         if craft_tab is not None:
             return PageObservation("craft_home", craft_tab.score)
 
-        shop_observation = self.templates.shop_refresh_observer.observe(screen)
+        shop_observer = self.templates.shop_refresh_observer
+        shop_observation = (
+            shop_observer.observe(screen, content_pixels=True)
+            if raw_capture else shop_observer.observe(screen)
+        )
         if shop_observation.page is ShopPage.SHOP:
             scores = shop_observation.scores or {}
             confidence = min(

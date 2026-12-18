@@ -178,3 +178,17 @@ def test_original_hero_reads_exact_tab_colors_and_imprint_saturation(templates, 
     legacy, _ = _navigator(templates, lambda: old, raw=False)
     raw, _ = _navigator(templates, lambda: new, raw=True)
     assert raw.observe(new) == legacy.observe(old)
+
+@pytest.mark.parametrize(("fixture", "is_shelf"), [
+    ("shop_top_live", True),
+    ("covenant_purchase_confirm_live_20260831", False),
+    ("refresh_confirm_pc_live_20261203", False),
+    ("shop_frame_blackout_pc_live_20261126", False),
+])
+def test_raw_shop_navigation_requires_full_foreground_observer(templates, fixture, is_shelf):
+    archived = read_rgb_fixture(ROOT / "tests" / "fixtures" / "epic7_shop_refresh" / f"{fixture}.png")
+    original = frame_geometry.render_view(archived).copy()
+    raw, _ = _navigator(templates, lambda: original, raw=True)
+    reference, _ = _navigator(templates, lambda: archived, raw=False)
+    assert (reference.observe(archived).name == "shop_refresh") is is_shelf
+    assert raw.observe(original) == reference.observe(archived)

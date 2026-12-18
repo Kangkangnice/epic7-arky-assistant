@@ -83,6 +83,8 @@ flowchart TD
 
 模拟器每日入口的正数刷新、购买及返回大厅记录，以及两笔历史扣款（已提交但回执不明、程序已记成功但流水待核）的证据来源见[Git 版本中的验收记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/shop_refresh.md#验收证据)。当前验收范围与缺口见本手册上方链接。
 
+原图回放让公共观察器直接读取原图的局部像素，保持确认弹窗优先、商品与报价核对、售罄和列表变化证据不变。录制画面分别验证滚动、匹配的购买回执和不匹配的弹窗；不匹配时不确认也不计入购入。常规路线尚未切换，接力重置、付费刷新整段和收尾仍需用同一原图候选验收。
+
 ### 源码与回归
 
 [路线运行器](../../games/epic7/shop_refresh.py) · [页面识别](../../games/epic7/evidence/shop_refresh.py) · [路线配置](../../games/epic7/route_options.py) · [入口装配](../../games/epic7/modes.py) · [识别回归](../../tests/test_shop_refresh_evidence.py) · [运行器回归](../../tests/test_shop_refresh_runner.py)

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.games.epic7.craft_equipment import (
     CraftEquipmentStateMachine,
     CraftPage,
@@ -60,6 +61,52 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         for name, expected in cases.items():
             with self.subTest(fixture=name):
                 self.assertIs(machine.observe_page(frame(name)), expected)
+
+    def test_original_observation_keeps_receipt_and_modal_precedence(self) -> None:
+        cases = {
+            "home": CraftPage.HOME,
+            "qty_1": CraftPage.SELECTED,
+            "qty_10": CraftPage.SELECTED,
+            "confirm": CraftPage.CONFIRM,
+            "confirm_from_result": CraftPage.CONFIRM,
+            "confirm_from_tidy": CraftPage.CONFIRM,
+            "result": CraftPage.RESULT,
+            "tidy": CraftPage.TIDY,
+            "quick_selected": CraftPage.TIDY,
+            "after_sell": CraftPage.TIDY,
+            "sell_confirm": CraftPage.SELL_CONFIRM,
+            "extract_confirm": CraftPage.EXTRACT_CONFIRM,
+        }
+        machine = self.machine()
+        for name, page in cases.items():
+            with self.subTest(fixture=name):
+                old = frame(name)
+                actual = machine.observe_original(render_view(old).copy())
+                self.assertEqual(actual, machine.observation(old))
+                self.assertIs(actual.page, page)
+                self.assertIs(actual.quantity_is_ten, name == "qty_10")
+        for name in ("craft_menu_pc_live_20261204", "result_pc_live_20261205"):
+            with self.subTest(fixture=name):
+                old = frame(name)
+                self.assertEqual(machine.observe_original(render_view(old).copy()), machine.observation(old))
+        self.assertEqual(machine.completed_cycles, 0)
+        self.assertIs(machine.state, CraftPage.HOME)
+
+    def test_original_anchor_keeps_craft_and_tidy_reference_points(self) -> None:
+        samples = {
+            "confirm": "confirm_craft_button",
+            "result": "tidy_button",
+            "sell_confirm": "popup_confirm_button",
+            "extract_confirm": "extract_confirm_button",
+        }
+        machine = self.machine()
+        for name, anchor in samples.items():
+            with self.subTest(fixture=name, anchor=anchor):
+                old = frame(name)
+                expected = machine._locate(old, anchor)
+                actual = machine._locate(render_view(old).copy(), anchor, content_pixels=True)
+                self.assertIsNotNone(expected)
+                self.assertEqual(actual, expected)
 
     def test_dark_frame_is_not_a_click(self) -> None:
         machine = self.machine()

@@ -43,7 +43,9 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import REFERENCE_SIZE
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
@@ -373,7 +375,23 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     # ---- 视觉判据 ----
 
-    def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+    def _locate(self, screen: np.ndarray, name: str, *, content_pixels: bool = False) -> Optional[Match]:
+        atom = self.templates.evidence.atom(name)
+        if not content_pixels:
+            return self._locate_window(screen, name, atom.region, atom.reference_size)
+        if atom.reference_size != REFERENCE_SIZE:
+            raise ValueError("original craft anchors require the declared reference geometry")
+        x, y, w, h = atom.region
+        with trace_reference_window(screen, screen, atom.region) as pixels:
+            match = self._locate_window(pixels, name, (0, 0, w, h), (w, h))
+        if match is None:
+            return None
+        return replace(match, center=(x + match.center[0], y + match.center[1]))
+
+    def _locate_window(
+        self, screen: np.ndarray, name: str, region: tuple[int, int, int, int],
+        reference_size: tuple[int, int],
+    ) -> Match | None:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
         match = locate_with_fallback(
@@ -381,14 +399,14 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             screen,
             template,
             atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=region,
+            reference_size=reference_size,
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
         if match is None and atom.title_literal:
             return confirm_text_template(
-                screen, template, atom.region, atom.title_literal, atom.reference_size,
+                screen, template, region, atom.title_literal, reference_size,
                 threshold=atom.threshold,
             )
         return match
@@ -401,18 +419,45 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             )
         return match
 
-    def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
-        profile = self.templates.evidence
-        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
-        if not flags["result_title"] and (flags["again_button_plain"] or flags["quick_select_button"]):
-            title = profile.atom("result_title")
-            flags["result_title"] = find_foreground_white_text(
+    def _visible_result_title(self, screen: np.ndarray, *, content_pixels: bool) -> bool:
+        title = self.templates.evidence.atom("result_title")
+        if not content_pixels:
+            return find_foreground_white_text(
                 screen, title.region, title.title_literal, title.reference_size,
             ) is not None
+        # The OCR region stays unchanged; brightness reads pixels on both sides of its center.
+        x, y, w, h = title.region
+        with trace_reference_window(screen, screen, (x - 32, y - 12, w + 64, h + 24)) as pixels:
+            return find_foreground_white_text(
+                pixels, (32, 12, w, h), title.title_literal, (w + 64, h + 24),
+            ) is not None
+
+    def _observe_page(self, screen: np.ndarray, *, content_pixels: bool) -> Optional[CraftPage]:
+        profile = self.templates.evidence
+        flags = {
+            key: (self._locate(screen, key, content_pixels=True)
+                  if content_pixels else self._locate(screen, key)) is not None
+            for key in profile.atoms
+        }
+        if not flags["result_title"] and (flags["again_button_plain"] or flags["quick_select_button"]):
+            flags["result_title"] = self._visible_result_title(screen, content_pixels=content_pixels)
         for page_key, page in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return page
         return None
+
+    def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
+        return self._observe_page(screen, content_pixels=False)
+
+    def observe_original(self, screen: np.ndarray) -> Observation:
+        """Read original pixels without admitting inputs or modifying progress."""
+        page = self._observe_page(screen, content_pixels=True) or CraftPage.UNKNOWN
+        return Observation(
+            page,
+            quantity_is_ten=page is CraftPage.SELECTED and self._locate(
+                screen, "qty_10_selected", content_pixels=True,
+            ) is not None,
+        )
 
     def observation(self, screen: np.ndarray) -> Observation:
         page = self.observe_page(screen) or CraftPage.UNKNOWN

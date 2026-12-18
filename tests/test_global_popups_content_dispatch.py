@@ -127,3 +127,82 @@ def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.Mon
     assert observed[0] is first and observed[1] is second
     assert clicks == [(1873, 104)]
     assert {event["frame"] for event in trace.events if event["center"] == (1873, 104)} == {1, 2}
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backend, monkeypatch):
+    first = frame_geometry.render_view(_screen("tutorial_skip_pc_live_20261106.png")).copy()
+    second = first.copy()
+    cleared = frame_geometry.render_view(
+        _screen("equipment_bag_full_dismissed_emulator_live_20261118.png"),
+    ).copy()
+    captures = iter((first, second, cleared))
+    points = []
+    runtime = Runtime(lambda: next(captures), points.append, emit=lambda _: None)
+    guard = _guard(backend)
+    guard.sleep = lambda _: None
+    runtime.set_capture_guard(guard.handle_original)
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("original-frame popup guard must not generate a full canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    with matching_backend(backend), recognition_scope() as trace:
+        assert runtime.capture() is cleared
+    assert points == [(1873, 104)]
+    hits = [e for e in trace.events if e["center"] == (1873, 52)]
+    assert {e["frame"] for e in hits} == {1, 2}
+    assert all(e["coordinate_space"] == "game_content_px" for e in hits)
+
+
+@pytest.mark.parametrize("failure", ["legacy_recap", "unknown", "custom"])
+def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure):
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    legacy = _screen("tutorial_skip_pc_live_20261106.png")
+    original = frame_geometry.render_view(legacy)
+    captured = iter((original, legacy))
+    points = []
+    runtime = Runtime(lambda: next(captured), points.append, emit=lambda _: None)
+    guard = _guard("pc")
+    guard.sleep = lambda _: None
+    runtime.set_capture_guard(guard.handle_original)
+    if failure == "unknown":
+        runtime.note_unknown_popup_allowed(True)
+    if failure == "custom":
+        guard.templates = replace(guard.templates, retry_button=guard.templates.message)
+    with matching_backend("pc"), pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.capture()
+    assert points == []
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_configured_bounded_guard_parity_on_global_archive(backend, monkeypatch):
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.main import build_route_popup_guard
+
+    def forbid_embed(*_args, **_kwargs):
+        pytest.fail("bounded popup decisions must not allocate a complete canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embed)
+    templates = resolve_template_dir(GLOBAL.parent, backend)
+    guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
+    checked = 0
+    with matching_backend(backend):
+        for path in sorted(FIXTURES.glob("*.png")):
+            legacy = _screen(path.name)
+            view = frame_geometry.canonical_render_view(legacy)
+            if view is None:
+                continue
+            raw = view.copy()
+            try:
+                expected = guard._find_popup(legacy, allow_battle_start=False)
+            except global_popups.SharedNoticeCloseUnconfirmed:
+                with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
+                    guard._find_popup(raw, content_render=raw, allow_battle_start=False)
+            else:
+                actual = guard._find_popup(raw, content_render=raw, allow_battle_start=False)
+                assert actual == expected, path.name
+            checked += 1
+    assert checked >= 30

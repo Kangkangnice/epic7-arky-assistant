@@ -13,6 +13,7 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.recognition_trace import require_reference_window_source, trace_reference_window
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from .shared_text import ExactTextTraceSource, confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
@@ -2421,11 +2422,23 @@ class Epic7GlobalPopupGuard:
     def __call__(
         self, runtime: "Runtime", screen: np.ndarray
     ) -> tuple[np.ndarray, bool]:
-        # 本守卫只处理1982×1132横屏证据；1080×1920竖屏直接放行，
+        return self._handle(runtime, screen, original_pixels=False)
+
+    def handle_original(self, runtime: "Runtime", render: np.ndarray) -> tuple[np.ndarray, bool]:
+        """Explicit original-frame capture guard for routes that use bounded popup evidence.
+
+        Share the dispatch/recapture loop and preserve its reference action points.
+        The capture producer must keep the same domain throughout this call.
+        """
+        return self._handle(runtime, render, original_pixels=True)
+
+    def _handle(
+        self, runtime: "Runtime", screen: np.ndarray, *, original_pixels: bool,
+    ) -> tuple[np.ndarray, bool]:
+        # 1080×1920 竖屏直接放行，
         # 避免宽高比守卫失败。竖屏社区由 community_pages 独立识别。
         # 横屏 WebView 网络错误与竖屏社区网络异常不是同一判据。
-        height, width = screen.shape[:2]
-        if width < height:
+        if not original_pixels and screen.shape[1] < screen.shape[0]:
             return screen, False
 
         stable_frames = 0
@@ -2447,10 +2460,20 @@ class Epic7GlobalPopupGuard:
         allow_unknown_popup = bool(
             getattr(runtime, "unknown_popup_allowed", False)
         )
+        if original_pixels and (allow_unknown_popup or self.templates.retry_button is not None):
+            # No unsupported whole-image fallback can silently become a miss.
+            raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
         while True:
             # Bind each retry to its own capture. Historical inputs with real
             # margin pixels cannot use a view that treats those pixels as zeros.
-            content_render = frame_geometry.canonical_render_view(screen)
+            if original_pixels:
+                try:
+                    frame_geometry.require_render_frame(screen)
+                except ValueError as error:
+                    raise SceneEvidenceUnconfirmed("弹窗复核收到非横屏原图，停止后续输入") from error
+                content_render = screen
+            else:
+                content_render = frame_geometry.canonical_render_view(screen)
             match, popup, action, diagnostic_label, failure_message = self._find_popup(
                 screen,
                 allow_battle_start=allow_battle_start,
@@ -2461,6 +2484,8 @@ class Epic7GlobalPopupGuard:
                 if active_popup is not None:
                     retry_recovered(runtime, f"弹窗处理 {active_popup}")
                 return screen, handled
+            if original_pixels and frame_geometry.to_render_point(match.center) is None:
+                raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
             handled = True
             if popup == "equipment_bag_full":
                 # 点掉这一层就**立刻收工**：背包满了，点掉也做不出下一件。

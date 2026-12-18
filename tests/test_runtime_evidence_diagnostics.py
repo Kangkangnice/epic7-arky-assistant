@@ -450,3 +450,36 @@ def test_buffered_report_separates_original_evidence_from_legacy_operation_frame
         evidence_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/{evidence_path}"), np.uint8), 1)
         assert operation_image.shape == padded.shape
         np.testing.assert_array_equal(cv2.cvtColor(evidence_image, cv2.COLOR_BGR2RGB), raw)
+
+
+def test_original_runtime_annotates_only_observed_input_images(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    from auto_game_unified.core.failure_history import operation_basis
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    game = np.zeros((1080, 1920, 3), np.uint8)
+    unrelated = game.copy()
+    portrait = np.zeros((1920, 1080, 3), np.uint8)
+    incident = tmp_path / "input-images.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    inputs = iter((game, portrait))
+    runtime = Runtime(lambda: next(inputs), lambda _point: None, emit=lambda _: None,
+                      diagnostic_dir=tmp_path / "runtime_diagnostics/epic7_sanctuary",
+                      raw_landscape_capture=True)
+    assert runtime.capture() is game
+    with operation_basis(runtime, game):
+        runtime.click((1786, 312), "confirmed")
+    with operation_basis(runtime, unrelated):
+        runtime.click((1786, 312), "unrelated-copy")
+    runtime.click((1786, 312), "most-recent")
+    import pytest
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图"):
+        runtime.capture()
+    assert runtime.last_frame() is game
+    runtime.record_failure(RuntimeError("fixture failure"))
+    with ZipFile(incident) as archive:
+        operations = json.loads(archive.read("incident.json"))["operations"]
+    assert [op.get("image_coordinate_space") for op in operations] == ["game_content_px", None, "game_content_px"]
+    assert all(op["point_coordinate_space"] == "legacy_canvas_px" for op in operations)
+    assert [op["frame_relation"] for op in operations] == ["decision_frame", "decision_frame", "last_capture_only"]

@@ -354,6 +354,7 @@ class ModeRunnerBase:
             targets=getattr(action, "target_pages", ()),
             attempt=attempt,
             conclusion=conclusion,
+            content_pixels=getattr(self.runtime, "raw_landscape_capture", False) is True,
         )
 
     def _log_state_timeout(self, state: Any, elapsed: float, diagnostic) -> None:

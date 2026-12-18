@@ -817,3 +817,60 @@ class _FakeClock:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    fixture_root = ROOT / "tests" / "fixtures"
+    cases = (
+        "epic7_navigation/lobby.png",
+        "epic7_navigation/lobby_bright_illustration_live_20261215.png",
+        "epic7_navigation/quick_menu_over_lobby.png",
+        "epic7_navigation/exit_dialog.png",
+        "epic7_labyrinth_stone/pause_menu.png",
+        "epic7_labyrinth_stone/giveup_confirm.png",
+        "epic7_labyrinth_stone/battle.png",
+        "epic7_labyrinth_stone/shop_clipped_bottom_row_live_20261019.png",
+        "epic7_arena/ticket_purchase_popup_pc_live_20261101.png",
+        "epic7_story/complete_story_live_20261122.png",
+        "epic7_global/knights_growth_rank_live_20261030.png",
+    )
+    home = home_return_module
+    templates = home.build_home_return_templates(TEMPLATES, build_navigation_templates(TEMPLATES))
+
+    def read_all(screen, *, content_pixels=False):
+        anchors = {
+            name: home._locate(screen, getattr(templates, name), name, content_pixels=content_pixels)
+            for name in home._REGIONS
+        }
+        return (anchors, home._at_lobby(screen, templates, content_pixels=content_pixels),
+                home._activity_close_point(screen, templates, content_pixels=content_pixels),
+                home._notice_close_point(screen, templates, content_pixels=content_pixels),
+                home._visible_quick_menu_button(screen, templates.quick_menu_button,
+                                                content_pixels=content_pixels))
+
+    with matching_backend(backend):
+        for path in cases:
+            capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
+            raw = frame_geometry.render_view(capture[:1132, :1982]).copy()
+            legacy = frame_geometry.embed_render_frame(raw)
+            with monkeypatch.context() as context:
+                context.setattr(frame_geometry, "canonical_render_view", lambda _: None)
+                expected = read_all(legacy)
+            observed = read_all(legacy)
+            with monkeypatch.context() as context:
+                def forbid(_):
+                    pytest.fail("home return bounded recognition must not allocate full padding")
+
+                context.setattr(frame_geometry, "embed_render_frame", forbid)
+                original = read_all(raw, content_pixels=True)
+            assert original == observed == expected, path
+            if path.endswith("quick_menu_over_lobby.png"):
+                assert original[0]["quick_menu_tavern"] is not None
+            if path.endswith("giveup_confirm.png"):
+                assert original[0]["giveup_dialog_finish"] is not None
+            if path.endswith(("shop_clipped_bottom_row_live_20261019.png", "ticket_purchase_popup_pc_live_20261101.png")):
+                assert original[-1] is None

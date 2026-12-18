@@ -10,7 +10,7 @@ review_when: 画布参考尺寸、截图入口、坐标变换或实机放行门�
 适用于 #171 的**独立候选分支**。先核对 git rev-parse HEAD 与草稿 PR 的候选 SHA；另保留 PR 基线的独立检出。
 本清单不授权合并、购买、消耗资源或发布。没有使用实际客户端运行，就不填写「实机通过」。
 
-删除完整旧画布前，显式运行 `python -m pytest auto_game_unified/tests/default_raw_cutover_gate.py`。门禁拦截默认 Runtime 生成旧画布，并检查双端取帧、圣域和世界首领收尾、社区竖屏回横屏；兼容阶段本门禁应失败，不是普通回归的跳过项。
+删除完整旧画布前，显式运行 `python -m pytest auto_game_unified/tests/default_raw_cutover_gate.py`。门禁拦截默认 Runtime 生成旧画布，并检查双端取帧、圣域和世界首领收尾、社区竖屏回横屏；兼容阶段本门禁应失败，不是普通回归的跳过项。 原图运行候选显式绑定横屏取图与已迁移的弹窗守卫；遇到未迁移的全屏关窗，或复抓变成旧画布/竖屏，应停止而不是换算后继续点击。
 
 ## 1. 上机前
 

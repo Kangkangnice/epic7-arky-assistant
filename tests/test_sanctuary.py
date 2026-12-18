@@ -899,3 +899,40 @@ def test_original_only_care_preserves_bright_and_cooldown_decisions(backend):
             physical = frame_geometry.render_view(archived).copy()
             assert original.next_action(physical) == baseline.next_action(archived)
             assert original.care_probe == baseline.care_probe
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkeypatch):
+    from auto_game_unified.main import build_route_popup_guard
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    legacy = _script(*FULL_CHAIN)
+    raw = [frame_geometry.render_view(image).copy() for image in legacy]
+    templates = resolve_template_dir(TEMPLATE_ROOT, backend)
+    blueprint = build_machine()
+    expected = FakeRuntime(legacy)
+    with matching_backend(backend):
+        baseline = SanctuaryRunner(blueprint, expected, sleep=lambda _: None, poll_seconds=0)
+        assert baseline.run(max_cycles=1) == 1
+
+    def no_canvas(*_args, **_kwargs):
+        pytest.fail("business segment must not rebuild a compatibility image")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    source = FakeRuntime(raw)
+    clicks = []
+    runtime = Runtime(source.capture, clicks.append, emit=lambda _: None, monotonic=source.now,
+                      raw_landscape_capture=True)
+    machine = sanctuary.SanctuaryStateMachine(templates / "sanctuary", content_pixels=True)
+    guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
+    guard.sleep = lambda _: None
+    runtime.set_capture_guard(guard.handle_original)
+    with matching_backend(backend):
+        original = SanctuaryRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0)
+        assert original.run(max_cycles=1) == 1
+    assert clicks == [point for point, _ in expected.clicks]
+    assert original.route_note() == baseline.route_note()
+    assert runtime.last_frame().shape == (1080, 1920, 3)

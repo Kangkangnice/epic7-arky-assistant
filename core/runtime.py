@@ -9,10 +9,11 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.failure_history import (
     DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
 )
-from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
+from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
@@ -114,8 +115,10 @@ class Runtime:
         max_log_bytes: int = DEFAULT_LOG_BYTES,
         log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
+        raw_landscape_capture: bool = False,
     ) -> None:
         self._capture = capture
+        self.raw_landscape_capture = raw_landscape_capture
         self._click = click
         self._swipe = swipe
         self._wake = wake
@@ -178,11 +181,18 @@ class Runtime:
     def capture_unguarded(self) -> np.ndarray:
         self._stop_if_requested()
         screen = self._capture()
+        if self.raw_landscape_capture:
+            try:
+                frame_geometry.require_render_frame(screen)
+            except ValueError as error:
+                raise SceneEvidenceUnconfirmed("原图取图通道收到不兼容画面，停止后续输入") from error
         note_frame(screen)
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         if self.failure_history is not None:
-            self.failure_history.observe(screen)
+            self.failure_history.observe(
+                screen, image_coordinate_space=CONTENT_PIXELS if self.raw_landscape_capture else None,
+            )
         self._last_screen = screen
         return screen
 
@@ -252,7 +262,11 @@ class Runtime:
     def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
         if self.failure_history is not None:
             try:
-                self.failure_history.record_operation(kind, action, parameters)
+                self.failure_history.record_operation(
+                    kind, action, parameters, point_coordinate_space=(
+                        "legacy_canvas_px" if self.raw_landscape_capture and kind in {"click", "swipe"} else None
+                    ),
+                )
             except Exception as error:
                 self._emit(f"操作证据留存失败：{error}")
 

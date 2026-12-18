@@ -14,13 +14,16 @@ _ActionVerifier 以页面身份验证动作结果；同页连续两次无效的�
 业务流程见 docs/flowcharts/common.md，路线终点见 docs/maintenance/route_finish_points.md。
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import sleep as default_sleep
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -673,15 +676,17 @@ class _ActionVerifier:
         )
 
 
-def _at_lobby(screen: np.ndarray, templates: HomeReturnTemplates) -> bool:
+def _at_lobby(
+    screen: np.ndarray, templates: HomeReturnTemplates, *, content_pixels: bool = False,
+) -> bool:
     """大厅判定：**双锚点组合**，与 ``navigation.observe()`` 同一套口径。
 
     单靠 ``lobby_story`` 不够 —— 它在大厅上 1.0000，但别的地方也可能像。
     要求「主线入口」与（「竞技场」或「战斗」）**同时**命中，取两者的低分。
     """
     # 与 navigation.observe() 同构：原模板或抗背景白字模板任一命中即可。
-    story = _locate(screen, templates.lobby_story, "lobby_story") or _locate(
-        screen, templates.lobby_story_tight_white, "lobby_story_tight_white"
+    story = _locate(screen, templates.lobby_story, "lobby_story", content_pixels=content_pixels) or _locate(
+        screen, templates.lobby_story_tight_white, "lobby_story_tight_white", content_pixels=content_pixels,
     )
     if story is None:
         return False
@@ -689,7 +694,7 @@ def _at_lobby(screen: np.ndarray, templates: HomeReturnTemplates) -> bool:
         template = getattr(templates, name, None)
         if template is None:
             continue
-        secondary = _locate(screen, template, name)
+        secondary = _locate(screen, template, name, content_pixels=content_pixels)
         if secondary is not None:
             return True
     return False
@@ -710,7 +715,7 @@ _NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def _activity_close_point(
-    screen: np.ndarray, templates: "HomeReturnTemplates"
+    screen: np.ndarray, templates: "HomeReturnTemplates", *, content_pixels: bool = False,
 ) -> Optional[Match]:
     """「骑士团活动」页底部「点击关闭」。
 
@@ -722,83 +727,100 @@ def _activity_close_point(
         or templates.knights_activity_close is None
     ):
         return None
-    title = locate_with_fallback(
-        "knights_activity_title",
-        screen,
-        templates.knights_activity_title,
-        _ACTIVITY_TITLE_THRESHOLD,
-        region=_ACTIVITY_TITLE_REGION,
-        reference_size=REFERENCE_SIZE,
+    title = _home_match(
+        screen, templates.knights_activity_title, "knights_activity_title",
+        _ACTIVITY_TITLE_REGION, _ACTIVITY_TITLE_THRESHOLD, content_pixels=content_pixels,
     )
     if title is None:
         return None
-    return locate_with_fallback(
-        "knights_activity_close",
-        screen,
-        templates.knights_activity_close,
-        _ACTIVITY_CLOSE_THRESHOLD,
-        region=_ACTIVITY_CLOSE_REGION,
-        reference_size=REFERENCE_SIZE,
+    return _home_match(
+        screen, templates.knights_activity_close, "knights_activity_close",
+        _ACTIVITY_CLOSE_REGION, _ACTIVITY_CLOSE_THRESHOLD, content_pixels=content_pixels,
     )
 
 
 def _notice_close_point(
-    screen: np.ndarray, templates: "HomeReturnTemplates"
-) -> Optional[Match]:
+    screen: np.ndarray, templates: HomeReturnTemplates, *, content_pixels: bool = False,
+) -> Match | None:
     """定位整屏通知的关闭控件，不作为页面身份判据；调用方须限定 observed=unknown。"""
     if templates.notice_close is None:
         return None
-    return locate_with_fallback(
-        "notice_close",
-        screen,
-        templates.notice_close,
-        _NOTICE_CLOSE_THRESHOLD,
-        region=_NOTICE_CLOSE_REGION,
-        reference_size=REFERENCE_SIZE,
+    return _home_match(
+        screen, templates.notice_close, "notice_close",
+        _NOTICE_CLOSE_REGION, _NOTICE_CLOSE_THRESHOLD, content_pixels=content_pixels,
     )
 
 
-def _visible_quick_menu_button(screen: np.ndarray, template: np.ndarray) -> Match | None:
-    match = _locate(screen, template, "quick_menu_button")
+@contextmanager
+def _home_window(
+    screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+) -> Iterator[tuple[np.ndarray, tuple[int, int, int, int], tuple[int, int], tuple[int, int]]]:
+    """Preserve the exact bounded reference search, including local blank margins."""
+    render = screen if content_pixels else frame_geometry.canonical_render_view(screen)
+    if render is None:
+        yield screen, region, REFERENCE_SIZE, (0, 0)
+        return
+    with trace_reference_window(screen, render, region) as patch:
+        size = (patch.shape[1], patch.shape[0])
+        yield patch, (0, 0, *size), size, region[:2]
+
+
+def _visible_quick_menu_button(
+    screen: np.ndarray, template: np.ndarray, *, content_pixels: bool = False,
+) -> Match | None:
+    match = _locate(screen, template, "quick_menu_button", content_pixels=content_pixels)
     if match is None:
         return None
 
-    screen_height, screen_width = screen.shape[:2]
+    if content_pixels:
+        screen_width, screen_height = REFERENCE_SIZE
+    else:
+        screen_height, screen_width = screen.shape[:2]
     width = round(template.shape[1] * match.scale * screen_width / REFERENCE_SIZE[0])
     height = round(template.shape[0] * match.scale * screen_height / REFERENCE_SIZE[1])
     x, y = match.center
-    bright_blue = hsv_fraction(
-        screen, (x - width // 2, y - height // 2, width, height),
-        (screen_width, screen_height), lower=(90, 75, 175), upper=(125, 255, 255),
-    )
+    region = (x - width // 2, y - height // 2, width, height)
+    render = screen if content_pixels else frame_geometry.canonical_render_view(screen)
+    if render is None or frame_geometry.clip_legacy_region_to_render(region) is None:
+        if content_pixels:
+            return None
+        bright_blue = hsv_fraction(
+            screen, region, (screen_width, screen_height), lower=(90, 75, 175), upper=(125, 255, 255),
+        )
+    else:
+        with trace_reference_window(screen, render, region) as patch:
+            bright_blue = hsv_fraction(
+                patch, (0, 0, width, height), (width, height),
+                lower=(90, 75, 175), upper=(125, 255, 255),
+            )
     # 实拍的正常按钮约 31%～36% 为亮蓝，商店和购旗遮罩下为 0%。
     return match if bright_blue is not None and bright_blue >= 0.15 else None
 
 
-def _locate(
-    screen: np.ndarray, template: np.ndarray, name: str
-) -> Optional[Match]:
-    # 共用导航定位口径：原样优先，按已登记锚点启用补救。
-    # PC lobby_story 原样标定0.7937（阈0.80），不能遗漏共享兜底。
-    match = locate_with_fallback(
-        name,
-        screen,
-        template,
-        _THRESHOLDS[name],
-        region=_REGIONS[name],
-        reference_size=REFERENCE_SIZE,
-        mode=(
-            MATCH_MODE_WHITE_MASK
-            if name == "lobby_story_tight_white"
-            else MATCH_MODE_RAW
-        ),
-    )
-    if match is None and name == "giveup_button":
-        return confirm_text_template(
-            screen, template, _REGIONS[name], "放弃战斗", REFERENCE_SIZE,
-            threshold=_THRESHOLDS[name], white_text=True,
+def _home_match(
+    screen: np.ndarray, template: np.ndarray, name: str, region: tuple[int, int, int, int],
+    threshold: float, *, content_pixels: bool,
+) -> Match | None:
+    with _home_window(screen, region, content_pixels=content_pixels) as (pixels, box, size, origin):
+        match = locate_with_fallback(
+            name, pixels, template, threshold, region=box, reference_size=size,
+            mode=MATCH_MODE_WHITE_MASK if name == "lobby_story_tight_white" else MATCH_MODE_RAW,
         )
-    return match
+        if match is None and name == "giveup_button":
+            match = confirm_text_template(
+                pixels, template, box, "放弃战斗", size, threshold=threshold, white_text=True,
+            )
+    if match is None or origin == (0, 0):
+        return match
+    return Match((match.center[0] + origin[0], match.center[1] + origin[1]), match.score, match.scale)
+
+
+def _locate(
+    screen: np.ndarray, template: np.ndarray, name: str, *, content_pixels: bool = False,
+) -> Match | None:
+    # 内容窗口与旧搜索窗口共用同一模板、原样优先和共享兜底；落点仍是路线参考坐标。
+    return _home_match(screen, template, name, _REGIONS[name], _THRESHOLDS[name],
+                       content_pixels=content_pixels)
 
 
 def _save(runtime: Runtime, label: str) -> str:

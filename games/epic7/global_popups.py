@@ -1452,27 +1452,18 @@ def find_knights_growth_rank_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「骑士团成长Rank提升」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
     与「段位升级奖励」同一条分工：标题排他（全库次高 0.3210）、关闭点给位置。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _KNIGHTS_GROWTH_THRESHOLD,
-        region=_KNIGHTS_GROWTH_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _KNIGHTS_GROWTH_THRESHOLD, _KNIGHTS_GROWTH_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _KNIGHTS_GROWTH_THRESHOLD,
-        region=_KNIGHTS_GROWTH_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _KNIGHTS_GROWTH_THRESHOLD, _KNIGHTS_GROWTH_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1482,6 +1473,8 @@ def find_battle_record_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「战斗记录」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1490,22 +1483,11 @@ def find_battle_record_close(
     为什么必须双锚点：标题「战斗记录」排他（真帧 1.0000 / 其余横屏帧最高 0.2388），
     而「点击关闭」是通用灰字（同一行控件在全库最像的到 0.9852），单锚点会乱点。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _BATTLE_RECORD_THRESHOLD,
-        region=_BATTLE_RECORD_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _BATTLE_RECORD_THRESHOLD, _BATTLE_RECORD_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _BATTLE_RECORD_THRESHOLD,
-        region=_BATTLE_RECORD_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _BATTLE_RECORD_THRESHOLD, _BATTLE_RECORD_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1515,28 +1497,19 @@ def find_weekly_rank_start_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「新的每周排名开始！」弹窗，命中就返回底部「点击关闭」的中心。
 
     双锚点：标题排他，关闭点给位置。ROI 与「战斗记录」/「段位奖励」都不同 ——
     这一层的标题更高、关闭按钮更低，照抄别层会两边都切掉。
     """
-    title = _locate_text(
-        screen,
-        title_template,
-        _WEEKLY_RANK_START_THRESHOLD,
-        region=_WEEKLY_RANK_START_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _WEEKLY_RANK_START_THRESHOLD, _WEEKLY_RANK_START_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        close_template,
-        _WEEKLY_RANK_START_THRESHOLD,
-        region=_WEEKLY_RANK_START_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(close_template, _WEEKLY_RANK_START_THRESHOLD, _WEEKLY_RANK_START_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1952,6 +1925,13 @@ class Epic7GlobalPopupGuard:
                     return OriginalPopupEvidence("confirmed", "arena_rank_reward")
             except SharedNoticeCloseUnconfirmed:
                 return OriginalPopupEvidence("unsafe", "arena_rank_reward", "close-not-confirmed")
+        for name, read, templates in (
+            ("battle_record", find_battle_record_close, self.battle_record_templates),
+            ("weekly_rank_start", find_weekly_rank_start_close, self.weekly_rank_start_templates),
+            ("knights_growth_rank", find_knights_growth_rank_close, self.knights_growth_rank_templates),
+        ):
+            if templates is not None and read(render, templates.title, templates.close, **kwargs):
+                return OriginalPopupEvidence("confirmed", name)
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
     def legacy_navigation_is_blocked(self, screen: np.ndarray) -> bool:

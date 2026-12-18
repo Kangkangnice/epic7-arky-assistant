@@ -3121,3 +3121,37 @@ def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypa
     assert actual[2][1] == "claim-weekly-rank-select" and actual[3] is None
     monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
     assert actual == decide()
+
+
+@pytest.mark.parametrize(("name", "load_screen", "filename", "prefix"), [
+    ("battle_record", _global_screen, "battle_record_live_20261030.png", "_BATTLE_RECORD"),
+    ("weekly_rank_start", _arena_screen, "weekly_rank_start_popup.png", "_WEEKLY_RANK_START"),
+    ("knights_growth_rank", _global_screen, "knights_growth_rank_live_20261030.png", "_KNIGHTS_GROWTH"),
+])
+def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen, filename, prefix, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    def forbid(*_):
+        pytest.fail("original notice evidence must not rebuild an old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    load = getattr(popups_module, f"load_{name}_templates")
+    find = getattr(popups_module, f"find_{name}_close")
+    templates = load(NAVIGATION_TEMPLATES)
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), **{f"{name}_templates": templates})
+    legacy = load_screen(filename)
+    render = frame_geometry.render_view(legacy)
+    expected = find(legacy, templates.title, templates.close)
+    actual = find(render, templates.title, templates.close, content_render=render)
+    assert expected is not None and actual is not None
+    assert actual.center == expected.center
+    assert actual.score == pytest.approx(expected.score)
+    evidence = guard.inspect_original(render)
+    assert (evidence.status, evidence.name) == ("confirmed", name)
+    assert not hasattr(evidence, "action") and not hasattr(evidence, "center")
+
+    for suffix in ("_TITLE_REGION", "_CLOSE_REGION"):
+        x, y, width, height = getattr(popups_module, prefix + suffix)
+        incomplete = legacy.copy()
+        incomplete[y:y + height, x:x + width] = 0
+        assert guard.inspect_original(frame_geometry.render_view(incomplete)).name != name

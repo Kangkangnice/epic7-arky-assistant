@@ -108,6 +108,49 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 self.assertIsNotNone(expected)
                 self.assertEqual(actual, expected)
 
+    def test_original_hunt_identifies_each_target_from_each_recorded_tab(self) -> None:
+        points = {
+            "dragon": (295, 162),
+            "golem": (452, 162),
+            "banshee": (601, 162),
+            "azimanak": (750, 162),
+            "caides": (897, 162),
+        }
+        for active in points:
+            raw = render_view(frame(f"hunt_{active}"))[:, :, ::-1].copy()
+            for target, point in points.items():
+                with self.subTest(active=active, target=target):
+                    self.assertEqual(
+                        self.machine(hunt=target).locate_original_hunt(raw),
+                        (point, target == active),
+                    )
+
+    def test_original_hunt_uses_the_same_evidence_on_archived_pc_pages(self) -> None:
+        for name in ("craft_menu_pc_live_20261204", "craft_menu_timeout_pc_live_20261204"):
+            raw = render_view(frame(name))[:, :, ::-1].copy()
+            with self.subTest(fixture=name):
+                self.assertEqual(self.machine(hunt="dragon").locate_original_hunt(raw), ((295, 162), True))
+                self.assertEqual(self.machine(hunt="banshee").locate_original_hunt(raw), ((601, 162), False))
+
+    def test_original_hunt_follows_shifted_row_and_rejects_uncertain_selection(self) -> None:
+        raw = render_view(frame("hunt_golem"))[:, :, ::-1].copy()
+        shift = raw.copy()
+        row = raw[112:210, 220:970].copy()
+        shift[112:221, 220:987] = 0
+        shift[123:221, 237:987] = row
+        machine = self.machine(hunt="caides")
+        self.assertEqual(machine.locate_original_hunt(shift), ((914, 173), False))
+        duplicate_glow = raw.copy()
+        duplicate_glow[178:193, 869:925] = duplicate_glow[178:193, 424:480]
+        self.assertIsNone(machine.locate_original_hunt(duplicate_glow))
+        missing = raw.copy()
+        missing[112:210, 850:940] = 0
+        self.assertIsNone(machine.locate_original_hunt(missing))
+        with self.subTest("blocked by modal"):
+            covered = render_view(frame("confirm"))[:, :, ::-1].copy()
+            covered[112:210, 220:970] = row
+            self.assertIsNone(machine.locate_original_hunt(covered))
+
     def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
         machine = self.machine()
         original = render_view(frame("qty_1")).copy()

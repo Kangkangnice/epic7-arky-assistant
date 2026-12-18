@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum
+from itertools import pairwise
 from pathlib import Path
 from time import sleep as default_sleep
 from typing import Callable, Optional
@@ -299,6 +300,7 @@ class CraftEquipmentTemplates:
     qty_10_selected: np.ndarray
     qty_1_selected: np.ndarray
     qty_10_unselected: np.ndarray
+    hunt_icons: tuple[tuple[str, np.ndarray], ...]
     confirm_hint: np.ndarray
     confirm_craft_button: np.ndarray
     result_title: np.ndarray
@@ -330,6 +332,7 @@ def build_craft_equipment_templates(
         qty_10_selected=one("qty_10_selected"),
         qty_1_selected=one("qty_1_selected"),
         qty_10_unselected=one("qty_10_unselected"),
+        hunt_icons=tuple((key, one(f"hunt_{key}_icon")) for key, *_ in HUNT_TABS),
         confirm_hint=one("confirm_hint"),
         confirm_craft_button=one("confirm_craft_button"),
         result_title=one("result_title"),
@@ -451,6 +454,41 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
         return self._observe_page(screen, content_pixels=False)
+
+    def locate_original_hunt(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
+        """Find the planned hunt control and confirm its state on one original RGB frame."""
+        if self._observe_page(screen, content_pixels=True) not in (CraftPage.HOME, CraftPage.SELECTED):
+            return None
+        region = ContentSearchRegion.from_legacy((210, 151, 790, 130))
+        x, y, _, _ = region.rect
+        controls: list[tuple[str, tuple[int, int], bool]] = []
+        with trace_content_search(screen, region) as pixels:
+            for key, template in self.templates.hunt_icons:
+                matches = find_all_templates(pixels, template, 0.83, min_gap=71)
+                if len(matches) != 1:
+                    return None
+                cx, cy = matches[0].center
+                glow = pixels[cy + 16:cy + 31, cx - 28:cx + 28]
+                if glow.shape != (15, 56, 3):
+                    return None
+                red, _, blue = glow.mean(axis=(0, 1))
+                if blue >= 150 and blue - red >= 48:
+                    selected = True
+                elif blue <= 100 and abs(blue - red) <= 25:
+                    selected = False
+                else:
+                    return None
+                controls.append((key, (cx, cy), selected))
+        if sum(selected for _, _, selected in controls) != 1:
+            return None
+        # A single recognizable icon is not enough: verify the observed row topology.
+        for (_, (left, ly), _), (_, (right, ry), _) in pairwise(controls):
+            if not 135 <= right - left <= 170 or abs(ry - ly) > 5:
+                return None
+        for key, (cx, cy), selected in controls:
+            if key == self.plan.hunt:
+                return (x + cx, y + cy), selected
+        return None
 
     def locate_original_quantity_change(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Return an original-content target only for a positively confirmed 1 → 10 switch."""

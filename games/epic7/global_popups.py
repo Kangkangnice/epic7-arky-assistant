@@ -1096,14 +1096,18 @@ def load_smith_upgrade_templates(template_dir: Path) -> SmithUpgradeTemplates:
     )
 
 
-def find_smith_upgrade_close(screen: np.ndarray, templates: SmithUpgradeTemplates) -> Match | None:
-    """只有专属标题和底部「轻触后关闭」同时出现，才授权关闭。"""
-    title = _locate_text(screen, templates.title, 0.85, (690, 200, 520, 140),
-                         reference_size=_REFERENCE_SIZE)
+def find_smith_upgrade_close(
+    screen: np.ndarray,
+    templates: SmithUpgradeTemplates,
+    *,
+    content_render: np.ndarray | None = None,
+) -> Match | None:
+    """只有专属标题和底部「轻触后关闭」同时出现，才返回关闭证据。"""
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(templates.title, 0.85, (690, 200, 520, 140))
     if title is None:
         return None
-    close = _locate_text(screen, templates.close, 0.85, (810, 1040, 300, 90),
-                         reference_size=_REFERENCE_SIZE)
+    close = reader.locate(templates.close, 0.85, (810, 1040, 300, 90))
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1919,6 +1923,9 @@ class Epic7GlobalPopupGuard:
                         return OriginalPopupEvidence("confirmed", name)
                 except SharedNoticeCloseUnconfirmed:
                     return OriginalPopupEvidence("unsafe", name, "close-not-confirmed")
+        smith_upgrade = self.smith_upgrade_templates
+        if smith_upgrade is not None and find_smith_upgrade_close(render, smith_upgrade, **kwargs):
+            return OriginalPopupEvidence("confirmed", "smith_upgrade")
         for name, read, templates in paired:
             if templates is not None and read(render, templates.title, templates.close, **kwargs):
                 return OriginalPopupEvidence("confirmed", name)

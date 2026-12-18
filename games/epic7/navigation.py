@@ -222,11 +222,12 @@ _CONTENT_SHADOW_ANCHORS = frozenset({
     "expedition_battle_title", "battle_general_active", "expedition_season_active",
     "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
     "expedition_entry", "expedition_home", "arena_ready", "tower_home",
+    "achievement_page_title", "worldboss_entry", "lobby_worldboss_select_team",
 })
 
 # Anchors here have no dependence on even local legacy padding.
 _STRICT_CONTENT_SHADOW_ANCHORS = frozenset({
-    "craft_home_tab", "arena_ready", "expedition_home", "tower_home",
+    "craft_home_tab", "arena_ready", "expedition_home", "tower_home", "worldboss_entry",
 })
 # Keep the anchor origin and exclude the right-hand padding.
 _STRICT_CONTENT_SHADOW_RECTS = {
@@ -1323,7 +1324,34 @@ class Epic7Navigator:
         def locate(name: str, threshold: float = 0.82) -> Match | None:
             return self._locate(render, name, threshold, content_render=render)
 
-        return self._exit_dialog_observation(locate) or self._quick_menu_observation(locate)
+        overlay = self._exit_dialog_observation(locate) or self._quick_menu_observation(locate)
+        if overlay is not None:
+            return overlay
+
+        # Positive evidence can veto a lobby click, but a miss cannot clear
+        # pages still using other read paths.
+        for anchor, page, threshold in (
+            ("achievement_page_title", "achievement", 0.82),
+            ("craft_home_tab", "craft_home", 0.82),
+            ("worldboss_entry", "knights_home", KNIGHTS_ENTRY_THRESHOLD),
+            ("lobby_worldboss_select_team", "worldboss_home", 0.82),
+        ):
+            match = locate(anchor, threshold)
+            if match is not None:
+                return PageObservation(page, match.score)
+        # Preserve the same bounded smoothing and text check. The local
+        # rectangle retains its right edge without rebuilding the full frame.
+        region = self._REGIONS["lobby_worldboss_select_team"]
+        roi = frame_geometry.render_roi_for_legacy_region(render, region, clip_reference=True)
+        if roi is not None:
+            height, width = roi.pixels.shape[:2]
+            match = confirm_text_template(
+                roi.pixels, self.templates.lobby_worldboss_select_team[0],
+                (0, 0, width, height), SELECT_TEAM_TEXT, (width, height),
+            )
+            if match is not None:
+                return PageObservation("worldboss_home", match.score)
+        return None
 
     def observe_expedition_home_anchors_content(self, render: np.ndarray) -> PageObservation:
         """Read the arrival anchor, not foreground or input authority."""

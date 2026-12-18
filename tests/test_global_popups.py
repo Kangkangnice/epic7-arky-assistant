@@ -1654,6 +1654,39 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
                 assert guard._find_popup(_smith_screen(other))[0] is None
 
 
+@pytest.mark.parametrize(("backend", "popup_name", "normal_name"), [
+    ("emulator", "emu_08_levelup_01.png", "emu_01_home_02.png"),
+    ("emulator", "emu_03_after_sell_02.png", "emu_09_skill_panel_01.png"),
+    ("emulator", "emu_16_after_confirm_01.png", "emu_16_challenge_win_01.png"),
+    ("pc", "pc_smith_upgrade_20261214.png", "pc_skill_panel_20261213.png"),
+])
+def test_original_smith_upgrade_observation_matches_legacy(backend, popup_name, normal_name):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    templates = popups_module.load_smith_upgrade_templates(TEMPLATES)
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
+    )
+    with matching_backend(backend):
+        legacy = _smith_screen(popup_name)
+        original = frame_geometry.render_view(legacy)
+        expected = popups_module.find_smith_upgrade_close(legacy, templates)
+        observed = popups_module.find_smith_upgrade_close(original, templates, content_render=original)
+        assert expected is not None and observed is not None
+        assert observed.center == expected.center
+        assert observed.score == pytest.approx(expected.score)
+        evidence = guard.inspect_original(original)
+        assert (evidence.status, evidence.name) == ("confirmed", "smith_upgrade")
+
+        normal = frame_geometry.render_view(_smith_screen(normal_name))
+        assert guard.inspect_original(normal).name != "smith_upgrade"
+        for top, bottom in [(200, 340), (1040, 1130)]:
+            partial = legacy.copy()
+            partial[top:bottom] = 0
+            assert guard.inspect_original(frame_geometry.render_view(partial)).name != "smith_upgrade"
+
+
 def test_guard_dismisses_the_arena_rank_reward_popup():
     popup = _global_screen("arena_rank_reward_live_20261020.png")
     # 弹窗消掉之后落回的「对手详情/列表」那一页（1982x1132，见上一条的尺寸说明）。

@@ -3973,3 +3973,44 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
 
             monkeypatch.setattr(nav, "_locate", simulate_missing_season_template)
             assert nav.observe_battle_menu_anchors_content(original).name == nav.observe(frame).name == "battle_other_menu"
+
+
+@pytest.mark.parametrize(("backend", "directory", "name", "expected"), [
+    ("emulator", "epic7_achievement", "page_sim_live_20261109", "achievement"),
+    ("emulator", "epic7_craft_equipment", "home", "craft_home"),
+    ("pc", "epic7_achievement_pc", "page_grey_pc_live_20261108", "achievement"),
+    ("emulator", "epic7_world_boss", "knights_home", "knights_home"),
+    ("pc", "epic7_world_boss", "knights_home_pc_live_20261103", "knights_home"),
+    ("emulator", "epic7_world_boss", "worldboss_home", "worldboss_home"),
+    ("pc", "epic7_world_boss", "worldboss_home_pc_live_20261103", "worldboss_home"),
+    ("emulator", "epic7_navigation", "lobby", None),
+    ("pc", "epic7_navigation", "lobby_bright_illustration_live_20261215", None),
+])
+def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, name, expected, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    archived = read_rgb_fixture(
+        Path(__file__).parent / "fixtures" / directory / (name + ".png"),
+        crop_to_reference=False,
+    )
+    render = frame_geometry.render_view(archived[:1132, :1982])
+
+    def forbid(*_):
+        pytest.fail("original navigation veto must not create an old canvas or issue input")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
+    )
+    with matcher.matching_backend(backend):
+        baseline = nav.observe(archived[:1132, :1982])
+        if name == "worldboss_home_pc_live_20261103":
+            assert nav._locate(render, "lobby_worldboss_select_team", content_render=render) is None
+        original = nav.observe_navigation_blocker_content(render)
+    if expected is None:
+        assert baseline.name == "lobby" and original is None
+    else:
+        assert original is not None
+        assert baseline.name == original.name == expected
+        assert original.confidence == pytest.approx(baseline.confidence, abs=1e-4)

@@ -16,6 +16,10 @@ review_when: 画布参考尺寸、截图入口、坐标变换或实机放行门�
 
 `python -m pytest auto_game_unified/tests/test_shared_pc_business_replay.py -k "sanctuary or world_boss"` 和 `python -m pytest auto_game_unified/tests/test_shared_pc_scenarios.py -k achievement` 用于单路线复核，不代替默认切换门禁。
 
+双端组合回放使用真实每日编排和单独创建的段间 Runtime。成就收尾并确认大厅后，圣域才允许启动；如果段间收到旧画布或不兼容横屏帧，后续路线不执行。该回放不包含尚未迁移的倒计时巡检。社区的双通道回放验证横屏原图进入竖屏后仍取竖屏原图，返回后再取横屏原图；方向与最近有效采样不符时拒绝坐标输入。竖屏不会经过横屏弹窗判据或沿用横屏坐标。它不等于社区签到与兑换流程的默认原图验收。
+
+测试入口：`python -m pytest auto_game_unified/tests/test_shared_pc_daily_combo.py auto_game_unified/tests/test_community_original_channel.py`。
+
 ## 1. 上机前
 
 - 使用项目固定 Python 版本。从仓库父目录执行命令，检出的包目录命名为 auto_game_unified。先确认正常的 PC 窗口模式、客户区 1920×1080；模拟器则只保留要测的一台实例或沿用已有明确 ADB 绑定。不要用调低阈值、改变 DPI 或强拉伸的方式把环境检查变绿。

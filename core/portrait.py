@@ -14,10 +14,8 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE as PORTRAIT_CANVAS
 from auto_game_unified.core.window import Epic7Window
-
-# 竖屏标准画布为安卓逻辑分辨率；尺寸异常不交付状态机。
-PORTRAIT_CANVAS = (1080, 1920)
 
 # 方向切换后的**有界等待**：旋转是带动画的，点完「游戏社区」后窗口要一两秒才竖过来。
 # 每次轮询 0.25 秒；默认最多等 20 秒（实测切换在 3 秒内完成，留足余量）。

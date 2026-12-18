@@ -38,6 +38,8 @@ from auto_game_unified.core.portrait import (
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ManualStop,
+    PortraitCapture,
+    PortraitInput,
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
@@ -2309,15 +2311,20 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
             "社区路线的竖屏接入依赖它们，Runtime 改名了就要跟着改"
             "（见 community.attach_dual_channel）。"
         )
-    landscape_capture: Callable[[], np.ndarray] = runtime._capture
+    landscape_capture = runtime._capture
     landscape_click: Callable[[tuple[int, int]], None] = runtime._click
     landscape_swipe: Callable[[tuple[int, int], tuple[int, int], int], None] = (
         runtime._swipe
     )
     landscape_back: Callable[[], None] = runtime._back
     switch = ChannelSwitch(portrait, log=runtime.log)
+    raw = getattr(runtime, "raw_landscape_capture", False) is True
 
-    def _fallback_to_landscape(reason: str) -> np.ndarray:
+    def capture_portrait() -> np.ndarray | PortraitCapture:
+        pixels = portrait.capture()
+        return PortraitCapture(pixels) if raw else pixels
+
+    def _fallback_to_landscape(reason: str) -> np.ndarray | PortraitCapture:
         """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
         if portrait.is_portrait():
             runtime.log(
@@ -2326,18 +2333,18 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
                 f"并触发失败收尾把社区关掉"
             )
                 # 实际仍为竖屏时重试竖屏采集，方向异常由上层等待逻辑处理。
-            return portrait.capture()
+            return capture_portrait()
         switch.demote_to_landscape()
         runtime.log(
             f"竖屏通道 方向=社区未真正打开 处理=退回横屏重试入口点击 原因={reason}"
         )
         return landscape_capture()
 
-    def capture() -> np.ndarray:
+    def capture() -> np.ndarray | PortraitCapture:
         if runtime.dry_run or not switch.use_portrait():
             return landscape_capture()
         try:
-            return portrait.capture()
+            return capture_portrait()
         except OrientationError as error:
             # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
             return _fallback_to_landscape(str(error))
@@ -2370,9 +2377,14 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
             return
         landscape_back()
 
+    if raw:
+        # Coordinate dispatch uses the physical orientation and last validated
+        # capture, never a pending switch or an inferred coordinate domain.
+        runtime.bind_portrait_input(PortraitInput(portrait.is_portrait, portrait.click, portrait.swipe))
+    else:
+        runtime._click = click
+        runtime._swipe = swipe
     runtime._capture = capture
-    runtime._click = click
-    runtime._swipe = swipe
     runtime._back = back
     return switch
 

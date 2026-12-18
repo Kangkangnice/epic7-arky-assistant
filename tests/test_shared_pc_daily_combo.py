@@ -6,13 +6,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import side_story as side_story_module
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
@@ -31,8 +32,12 @@ BACKENDS = ("emulator", "pc")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    ("raw", "bad_probe"), [(False, False), (True, False), (True, True)],
+    ids=["current", "original-only", "original-probe-rejects-legacy"],
+)
 def test_real_daily_combo_waits_for_lobby_before_next_route(
-    monkeypatch, tmp_path, capfd, backend
+    monkeypatch, tmp_path, capfd, backend, raw, bad_probe,
 ):
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(main, "read_account", lambda frame: None)
@@ -155,7 +160,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
             else:
                 return achievement_steps[achievement_stage][0].copy()
         elif route == "sanctuary" and stage_index == len(sanctuary_stages) - 1:
-            if any("模式=sanctuary 收尾=已回到首页" in line for line in logs):
+            if not raw and any("模式=sanctuary 收尾=已回到首页" in line for line in logs):
                 enter_countdown()
         stages = sanctuary_stages if route == "sanctuary" else countdown_stages
         return stages[stage_index][0].copy()
@@ -197,17 +202,66 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         advance()
 
     build_achievement()
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=lambda *args: pytest.fail(f"非预期滑动：{args}"),
-        emit=logs.append,
-        monotonic=clock,
-        diagnostic_dir=tmp_path,
-    )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+    factories: list[str] = []
+    if raw:
+        window = Mock()
+
+        def device_capture():
+            screen = capture()
+            if bad_probe and factories[-1] == "daily_probe":
+                return screen
+            return frame_geometry.render_view(screen)
+
+        window.capture_content.side_effect = device_capture
+        window.capture.side_effect = AssertionError("round requested a padded device capture")
+
+        def physical_click(point):
+            reference = frame_geometry.to_legacy_point(point)
+            assert reference is not None
+            click(reference)
+
+        window.click_content.side_effect = physical_click
+        window.swipe_content.side_effect = lambda *args: pytest.fail(f"非预期滑动：{args}")
+        window.back.side_effect = back
+        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+        monkeypatch.setattr(main, "_make_stop_requested", lambda *_: None)
+        real_factory = main._build_runtime
+
+        def build_runtime(mode, *args, **kwargs):
+            assert kwargs.get("raw_landscape_capture") is True, mode
+            factories.append(mode)
+            runtime = real_factory(mode, *args, **kwargs)
+            monkeypatch.setattr(runtime, "_emit", logs.append)
+            monkeypatch.setattr(runtime, "_monotonic", clock)
+            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+            real_capture = runtime.capture
+
+            def read():
+                screen = real_capture()
+                frame_geometry.require_render_frame(screen)
+                return screen
+
+            monkeypatch.setattr(runtime, "capture", read)
+            return runtime
+
+        def forbid_full_canvas(*_args):
+            pytest.fail("组合路线恢复了完整旧画布")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+        monkeypatch.setattr(main, "_build_runtime", build_runtime)
+    else:
+        runtime = Runtime(
+            capture=capture,
+            click=click,
+            back=back,
+            swipe=lambda *args: pytest.fail(f"非预期滑动：{args}"),
+            emit=logs.append,
+            monotonic=clock,
+            diagnostic_dir=tmp_path,
+        )
+        monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+        monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
     imread = cv2.imread
 
     def track_read(filename, *args, **kwargs):
@@ -221,25 +275,40 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
 
     exit_code = main._run_daily(argparse.Namespace(
         daily_tasks="achievement,sanctuary",
-        countdown_reminder="on",
+        countdown_reminder="off" if raw else "on",
         live=True,
         window_backend=backend,
         stop_file=None,
         params_file=None,
-    ), sleep=lambda _seconds: None)
+    ), sleep=lambda _seconds: None, raw_landscape_capture=raw)
 
     (tmp_path / "daily.log").write_text("\n".join(logs), encoding="utf-8")
-    assert exit_code == 0
     output = capfd.readouterr().out
+    if bad_probe:
+        assert exit_code == 1
+        assert factories == ["achievement", "daily_probe"]
+        assert "圣域收菜 · 未执行" in output
+        assert "原图取图通道收到不兼容画面" in output
+        assert len(actions) == achievement_action_count
+        window.capture.assert_not_called()
+        return
+    assert exit_code == 0
     assert "成就领取 ✓ / 圣域收菜 ✓" in output
     assert "成就领取 · 完成 · 判断可领取成就 1 次" in output
     assert "圣域收菜 · 完成 · 已确认领取：企鹅巢穴、精灵之泉" in output
     assert "奖励种类和数量未读取" not in output
     assert "成就领取决策" not in output
     assert "照料未见可用态" not in output
-    assert "支线刷新倒计时：剩余 11 天 51 分" in output
-    assert countdown_inputs == 3
-    assert "back" in actions
+    if raw:
+        assert "支线倒计时提醒已关闭" in output
+        assert countdown_inputs == 0
+        assert "back" not in actions
+        assert factories == ["achievement", "daily_probe", "sanctuary"]
+        window.capture.assert_not_called()
+    else:
+        assert "支线刷新倒计时：剩余 11 天 51 分" in output
+        assert countdown_inputs == 3
+        assert "back" in actions
     assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
     # 成就段：先领一次、关一次奖励，再 3 次 switch-class 落在 3 个不同分类图标上，
     # 之后才允许「完成一轮」。
@@ -248,12 +317,14 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         "switch-class", "switch-class", "switch-class",
     ], actions[:achievement_action_count]
     assert len({point for point in clicked_points[:achievement_action_count][4:]}) == 3
-    assert sum("收尾=已回到首页" in line for line in logs) == 3
+    assert sum("收尾=已回到首页" in line for line in logs) == (2 if raw else 3)
     achievement_done = next(i for i, line in enumerate(logs) if "模式=achievement 收尾=已回到首页" in line)
     lobby_check = next(i for i, line in enumerate(logs) if "段间检查=已在首页" in line)
     sanctuary_start = next(i for i, line in enumerate(logs) if "模式=圣域收菜 状态=导航完成" in line)
     sanctuary_done = next(i for i, line in enumerate(logs) if "模式=sanctuary 收尾=已回到首页" in line)
-    countdown_read = next(i for i, line in enumerate(logs) if "停止=支线刷新倒计时已读取" in line)
-    assert achievement_done < lobby_check < sanctuary_start < sanctuary_done < countdown_read
+    assert achievement_done < lobby_check < sanctuary_start < sanctuary_done
+    if not raw:
+        countdown_read = next(i for i, line in enumerate(logs) if "停止=支线刷新倒计时已读取" in line)
+        assert sanctuary_done < countdown_read
     assert not any("发起点击 动作=start" in line for line in logs)
     assert reads and not [path for path in reads if "pc" in path.parts]

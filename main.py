@@ -36,7 +36,7 @@ from auto_game_unified.core.pc_window import (
     PC_INPUT_MODES,
     Epic7PcWindow,
 )
-from auto_game_unified.games.epic7.account_profile import read_account
+from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
@@ -948,6 +948,7 @@ def _build_daily_probe(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = False,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -960,6 +961,7 @@ def _build_daily_probe(
         dry_run=False,
         window_backend=window_backend,
         stop_file=stop_file,
+        **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
     )
     runtime.vision_tracker = current_tracker()
     production_root = ROOT / "games" / "epic7" / "templates"
@@ -968,14 +970,15 @@ def _build_daily_probe(
     if template_root.shared_only:
         global_root = template_root / "global"
         navigation_root = template_root / "navigation"
-        runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        guard = Epic7GlobalPopupGuard(
             load_network_reconnect_templates(global_root),
             smith_upgrade_templates=load_smith_upgrade_templates(global_root),
             date_change_templates=load_date_change_templates(global_root),
             login_reward_templates=load_login_reward_templates(global_root),
             knights_signin_templates=load_knights_signin_templates(navigation_root),
             arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
-        ))
+        )
+        runtime.set_capture_guard(guard.handle_original if raw_landscape_capture else guard)
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,
@@ -991,6 +994,7 @@ def _build_daily_probe_reading_account(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = False,
 ) -> tuple[Runtime, Epic7Navigator]:
     """装配整轮探针并尝试识别当前账号。
 
@@ -999,11 +1003,15 @@ def _build_daily_probe_reading_account(
     """
 
     runtime, navigator = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file, sleep=sleep
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep,
+        **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
-        owner = read_account(screen) or {}
+        if raw_landscape_capture:
+            owner = (read_account_content(screen) or {}) if navigator.observe(screen).name == "lobby" else {}
+        else:
+            owner = read_account(screen) or {}
     except Exception:  # noqa: BLE001 —— 读账号失败不该让整轮开不起来
         owner = {}
     set_current(owner.get("name", ""), owner.get("rank", ""))
@@ -1226,18 +1234,28 @@ def _load_params(path: str | None, selected: list[str]) -> dict[str, dict[str, A
 
 
 def _run_daily(
-    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
+    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = False,
 ) -> int:
     with vision_execution(args.window_backend):
+        if raw_landscape_capture:
+            return _run_daily_scoped(args, sleep=sleep, raw_landscape_capture=True)
         return _run_daily_scoped(args, sleep=sleep)
 
 
 def _run_daily_scoped(
-    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
+    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = False,
 ) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
     selected = _parse_daily_selection(args.daily_tasks)
+    if raw_landscape_capture:
+        # 只给已迁移路线做同批原图回放；不能用旧取图静默补齐一次「通过」。
+        if args.countdown_reminder != "off":
+            raise SceneEvidenceUnconfirmed("原图回放尚不支持倒计时巡检，未启动组合")
+        if any(get_mode(mode).build_content_machine is None for mode in selected):
+            raise SceneEvidenceUnconfirmed("组合含未登记原图状态机的路线，未启动组合")
     if args.countdown_reminder == "off":
         print("支线倒计时提醒已关闭，本次不执行收尾巡检。", flush=True)
 
@@ -1267,12 +1285,15 @@ def _run_daily_scoped(
         params=params,
         # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
         run_mode=(
-            run_mode if sleep is None else functools.partial(run_mode, sleep=sleep)
+            functools.partial(run_mode, sleep=sleep, raw_landscape_capture=True)
+            if raw_landscape_capture
+            else (run_mode if sleep is None else functools.partial(run_mode, sleep=sleep))
         ),
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
             sleep=sleep,
+            **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(

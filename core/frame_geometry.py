@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 RENDER_SIZE = (1920, 1080)
+PORTRAIT_SIZE = (1080, 1920)
 REFERENCE_SIZE = (1982, 1132)
 LEGACY_TOP = 52
 
@@ -130,6 +131,13 @@ def require_render_frame(render: np.ndarray) -> None:
     width, height = RENDER_SIZE
     if render.shape != (height, width, 3) or render.dtype != np.uint8:
         raise ValueError("expected raw game RGB frame; no implicit resizing")
+
+
+def require_portrait_frame(frame: np.ndarray) -> None:
+    """Validate the explicitly selected original portrait capture."""
+    width, height = PORTRAIT_SIZE
+    if not isinstance(frame, np.ndarray) or frame.shape != (height, width, 3) or frame.dtype != np.uint8:
+        raise ValueError("expected original portrait RGB frame")
 
 
 def render_roi_for_legacy_region(

@@ -89,6 +89,8 @@ FILES = {
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
+    # Default cutover is explicit; ordinary checks cover its runtime and replay contracts.
+    "tests/default_raw_cutover_gate.py": "window_capture shared_pc_business_replay community_original_channel",
     "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard",
     "tools/battle_return_probe.py": "battle_return_probe content_target navigation home_return_failure",
     ".github/workflows/package-smoke.yml": PACK,

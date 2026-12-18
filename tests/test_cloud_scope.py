@@ -119,6 +119,16 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
     assert ci.main() != 0
 
 
+def test_manual_raw_cutover_gate_has_targeted_compatibility_coverage():
+    result = scope.select(["tests/default_raw_cutover_gate.py"])
+    assert result.tests == {
+        "window_capture", "shared_pc_business_replay", "community_original_channel",
+    }
+    assert "test_default_raw_cutover_gate.py" not in scope._suite()
+    assert not result.full
+    assert ci.decision(result, "develop") == "targeted"
+
+
 def test_test_file_and_known_route_are_both_included():
     result = scope.select(["tests/test_navigation.py", "tests/test_epic7_tower.py"])
     assert result.tests == {"navigation", "epic7_tower"}

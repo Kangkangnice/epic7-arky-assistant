@@ -28,6 +28,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.run_events import (
     RESULT_PREFIX, STARTED, SUMMARY_PREFIX, progress_line,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -327,14 +328,20 @@ class HomeReturn:
         runtime: Runtime,
         *,
         mode: str,
+        original_closeout_page: Callable[[np.ndarray], str | None] | None = None,
     ) -> None:
         self._navigator = navigator
         self._runtime = runtime
         self._mode = mode
+        self._original_closeout_page = original_closeout_page
 
     def __call__(
         self, *, stop_probe: Optional[Callable[[np.ndarray], bool]] = None
     ) -> np.ndarray:
+        if self._original_closeout_page is not None:
+            return self._navigator.return_home(
+                stop_probe=stop_probe, original_closeout_page=self._original_closeout_page,
+            )
         return self._navigator.return_home(stop_probe=stop_probe)
 
     def __repr__(self) -> str:  # pragma: no cover - 只为人看日志/调试
@@ -731,7 +738,14 @@ def run_mode(
                 sleep=time.sleep if sleep is None else sleep,
             )
             # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
-            home_return = HomeReturn(navigator, runtime, mode=spec.name)
+            closeout_page = spec.original_closeout_page if raw_landscape_capture else None
+            if closeout_page is not None:
+                home_return = HomeReturn(
+                    navigator, runtime, mode=spec.name,
+                    original_closeout_page=functools.partial(closeout_page, machine),
+                )
+            else:
+                home_return = HomeReturn(navigator, runtime, mode=spec.name)
             try:
                 _enter_mode(spec, machine, navigator, runtime, home_return)
             except ManualStop:
@@ -1023,7 +1037,9 @@ _SIDE_STORY_LOCK_REGION = (1820, 400, 180, 80)
 _SIDE_STORY_LOCK_THRESHOLD = 0.85
 
 
-def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
+def _side_story_entry_locked(
+    template_root: Path, screen: np.ndarray, *, content_pixels: bool = False,
+) -> bool:
     """识别大厅支线入口的锁定状态。
 
     锁模板是提前跳过的辅助证据；缺图时仍交由正常导航路径判断。
@@ -1032,13 +1048,18 @@ def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
     path = template_root / "navigation" / "lobby_side_story_locked.png"
     if not path.is_file():
         return False
-    match = find_template(
-        screen,
-        load_template(str(path)),
-        _SIDE_STORY_LOCK_THRESHOLD,
-        region=_SIDE_STORY_LOCK_REGION,
-        reference_size=(1982, 1132),
-    )
+    template = load_template(str(path))
+    if content_pixels:
+        x, y, width, height = _SIDE_STORY_LOCK_REGION
+        bounded = (x, y, min(width, frame_geometry.REFERENCE_SIZE[0] - x), height)
+        with trace_reference_window(screen, screen, bounded) as pixels:
+            size = pixels.shape[1], pixels.shape[0]
+            match = find_template(pixels, template, _SIDE_STORY_LOCK_THRESHOLD, (0, 0, *size), size)
+    else:
+        match = find_template(
+            screen, template, _SIDE_STORY_LOCK_THRESHOLD,
+            region=_SIDE_STORY_LOCK_REGION, reference_size=frame_geometry.REFERENCE_SIZE,
+        )
     return match is not None
 
 
@@ -1049,6 +1070,7 @@ def inspect_side_story_countdown(
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
     respect_interval: bool = False,
+    raw_landscape_capture: bool = False,
 ) -> dict[str, Any] | None:
     """每日任务收尾的只读支线刷新倒计时巡检。
 
@@ -1066,8 +1088,9 @@ def inspect_side_story_countdown(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    probe_runtime, _ = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file, sleep=sleep
+    original = {"raw_landscape_capture": True} if raw_landscape_capture else {}
+    probe_runtime, navigator = _build_daily_probe(
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep, **original,
     )
     # 复用入口检查帧读取账号；未知保持空值，不沿用上次账号。
     entry_frame = (
@@ -1075,14 +1098,17 @@ def inspect_side_story_countdown(
         if respect_interval or window_backend == "pc"
         else probe_runtime.capture()
     )
-    owner = read_account(entry_frame) or {}
+    if raw_landscape_capture:
+        owner = (read_account_content(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
+    else:
+        owner = read_account(entry_frame) or {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
     if respect_interval:
         recent = recent_reading_note(owner_name)
         if recent is not None:
             return {"account": owner_name, "rank": owner_rank, "skipped": recent}
-    if _side_story_entry_locked(template_root, entry_frame):
+    if _side_story_entry_locked(template_root, entry_frame, **({"content_pixels": True} if raw_landscape_capture else {})):
         raise RuntimeError("支线故事入口未解锁，已跳过")
     # 状态机是 ``run_mode`` 内部建的，外面拿不到；用一个一格字典把它递出来。
     # （``countdown_read`` 记在状态机账本上，不在 ``RunResult`` 里 —— 那是路线结论，
@@ -1091,7 +1117,8 @@ def inspect_side_story_countdown(
 
     def build_countdown_machine(template_root: Path, state: str) -> Any:
         machine = build_side_story_machine(
-            template_root / "side_story", state, countdown_only=True
+            template_root / "side_story", state, countdown_only=True,
+            **({"content_pixels": True} if raw_landscape_capture else {}),
         )
         built["machine"] = machine
         return machine
@@ -1102,6 +1129,10 @@ def inspect_side_story_countdown(
         # 读数」这一条路。半路接着跑会把「停在关卡地图」变成「以为要打图」。
         resume_probe=None,
         build_machine=build_countdown_machine,
+        build_content_machine=build_countdown_machine if raw_landscape_capture else None,
+        original_closeout_page=(
+            (lambda machine, frame: machine.countdown_exit_page(frame)) if raw_landscape_capture else None
+        ),
     )
     result = run_mode(
         spec=spec,
@@ -1113,6 +1144,7 @@ def inspect_side_story_countdown(
         stop_file=stop_file,
         # “不再显示”会直接开战，只读巡检禁止提交这条确认。
         allow_battle_start_confirm=False,
+        **original,
         # 回放测试里同样是空函数：巡检要从大厅走进支线再走回来，每一步都要等页面。
         sleep=sleep,
     )
@@ -1156,11 +1188,13 @@ def _inspect_countdown_with_interval(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = False,
 ) -> dict[str, Any] | None:
     """用巡检入口确认的同一身份查缓存，保留离线回放的虚拟等待。"""
     replay_only = {} if sleep is None else {"sleep": sleep}
+    original = {"raw_landscape_capture": True} if raw_landscape_capture else {}
     return inspect_side_story_countdown(
-        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only
+        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only, **original
     )
 
 
@@ -1252,8 +1286,6 @@ def _run_daily_scoped(
     selected = _parse_daily_selection(args.daily_tasks)
     if raw_landscape_capture:
         # 只给已迁移路线做同批原图回放；不能用旧取图静默补齐一次「通过」。
-        if args.countdown_reminder != "off":
-            raise SceneEvidenceUnconfirmed("原图回放尚不支持倒计时巡检，未启动组合")
         if any(get_mode(mode).build_content_machine is None for mode in selected):
             raise SceneEvidenceUnconfirmed("组合含未登记原图状态机的路线，未启动组合")
     if args.countdown_reminder == "off":
@@ -1306,6 +1338,7 @@ def _run_daily_scoped(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
                     sleep=sleep,
+                    **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
                 )
             )
             if args.countdown_reminder == "on"

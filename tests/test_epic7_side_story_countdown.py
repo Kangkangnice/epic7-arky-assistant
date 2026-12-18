@@ -660,3 +660,43 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
         main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
 
     assert clicks == []
+
+
+@pytest.mark.parametrize("name", [
+    "side_story.png", "event_home_hub.png", "sub_story_list_live_20261112.png",
+    "sub_story_list_entry_decoration_20261127.png", "pc_watch_story_list_live_20261129.png",
+])
+def test_original_countdown_clicks_match_exact_legacy_positions(name):
+    from auto_game_unified.core import frame_geometry
+
+    archive = _load(FIXTURES / name)
+    original = frame_geometry.render_view(archive).copy()
+    legacy = build_side_story_machine(TEMPLATES, countdown_only=True)
+    raw = build_side_story_machine(TEMPLATES, countdown_only=True, content_pixels=True)
+    prior = legacy.next_action(archive)
+    current = raw.next_action(original)
+    if prior is None:
+        assert current is None
+    else:
+        assert current is not None
+        assert (current.name, current.point) == (prior.name, prior.point)
+        assert frame_geometry.to_render_point(current.point) is not None
+
+
+@_NEEDS_OCR
+@pytest.mark.parametrize("archive", [episode_page, minutes_page])
+def test_original_countdown_read_and_closeout_require_current_episode(archive, countdown_ocr_model):
+    from auto_game_unified.core import frame_geometry
+
+    before = archive()
+    original = frame_geometry.render_view(before).copy()
+    legacy_value = read_period_countdown(before)
+    now = read_period_countdown(original, content_pixels=True)
+    assert now is not None and now == legacy_value
+    machine = build_side_story_machine(TEMPLATES, countdown_only=True, content_pixels=True)
+    assert machine.countdown_exit_page(original) is None
+    with pytest.raises(SideStoryCountdownRead):
+        machine.next_action(original)
+    assert machine.countdown_exit_page(original) == "fodder_episode_detail"
+    for different in (story_hub_page(), list_page(), pc_watch_story_page()):
+        assert machine.countdown_exit_page(frame_geometry.render_view(different)) is None

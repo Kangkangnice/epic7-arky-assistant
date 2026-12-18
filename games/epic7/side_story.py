@@ -38,9 +38,12 @@ from auto_game_unified.core.battle_supervisor import (
 )
 from auto_game_unified.core.countdown import remaining_text
 from auto_game_unified.core.frame_geometry import (
+    ContentSearchRegion,
+    LEGACY_TOP,
     REFERENCE_SIZE,
     compatible_render_roi,
     crop_at_legacy_region,
+    require_render_frame,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -52,6 +55,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
@@ -738,6 +742,7 @@ class SideStoryStateMachine(StoryStateMachine):
         initial_state: StoryState = StoryState.STAGE,
         *,
         countdown_only: bool = False,
+        content_pixels: bool = False,
     ) -> None:
         super().__init__(templates.story, initial_state=initial_state)
         self.side = templates
@@ -810,7 +815,10 @@ class SideStoryStateMachine(StoryStateMachine):
         self._ui_prev_screen: np.ndarray | None = None
         self._ui_settle_streak = 0
         # countdown_only 仅允许读Episode倒计时，由日常提醒巡检调用，不进入战斗。
+        if content_pixels and not countdown_only:
+            raise ValueError("original side-story capture only supports the read-only countdown")
         self._countdown_only = countdown_only
+        self._countdown_content_pixels = content_pixels
         # 读到的数（`{"days": 13, "hours": 12, "raw": ...}`）。**由调用方落盘** ——
         # 判据函数不写业务文件，这里只负责把它交出去。
         self.countdown_read: dict[str, Any] | None = None
@@ -824,6 +832,23 @@ class SideStoryStateMachine(StoryStateMachine):
         self.moonlight_free: bool | None = None
 
     # ── 判据 ────────────────────────────────────────────────────────────────
+
+    def _countdown_match(
+        self, screen: np.ndarray, region: tuple[int, int, int, int],
+        reference: tuple[int, int],
+        read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
+    ) -> Match | None:
+        if not self._countdown_content_pixels:
+            return read(screen, region, reference)
+        if reference != REFERENCE_SIZE:
+            raise ValueError("original countdown ROI must use the declared reference coordinates")
+        x, y, w, h = region
+        size = min(w, REFERENCE_SIZE[0] - x), min(h, REFERENCE_SIZE[1] - y)
+        with trace_reference_window(screen, screen, (x, y, *size)) as crop:
+            match = read(crop, (0, 0, *size), size)
+        if match is None:
+            return None
+        return replace(match, center=(match.center[0] + x, match.center[1] + y))
 
     def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None):
         """支线模板走自己的表（支持多条候选 + 位置过滤），其余原样交给主线。"""
@@ -849,34 +874,25 @@ class SideStoryStateMachine(StoryStateMachine):
                 # 还会激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
                 # 而 `battle_clear` / `battle_turn_bar` / `result_title` 这些同名
                 # 锚点在别处登记过，启停会悄悄改变支线的原生判据。
-                if name in _SIDE_TEXT_ANCHORS:
-                    match = locate_with_fallback(
-                        name,
-                        screen,
-                        template,
-                        need,
-                        region=self._REGIONS[name],
-                        reference_size=self._REFERENCE_SIZE,
-                        mode=mode,
-                        text=True,
+                def read(pixels, box, size, tmpl=template):
+                    if name in _SIDE_TEXT_ANCHORS:
+                        return locate_with_fallback(
+                            name, pixels, tmpl, need, region=box, reference_size=size, mode=mode, text=True,
+                        )
+                    return find_template(
+                        pixels, tmpl, need, region=box, reference_size=size, mode=mode,
                     )
-                else:
-                    match = find_template(
-                        screen,
-                        template,
-                        need,
-                        region=self._REGIONS[name],
-                        reference_size=self._REFERENCE_SIZE,
-                        mode=mode,
-                    )
+                match = self._countdown_match(screen, self._REGIONS[name], self._REFERENCE_SIZE, read)
                 if match is None or match.center[0] < min_x:
                     continue
                 if best is None or match.score > best.score:
                     best = match
             if best is None and name == "quick_entry" and templates:
-                return confirm_text_template(
-                    screen, templates[0], self._REGIONS[name], "快速入场",
-                    self._REFERENCE_SIZE, threshold=need,
+                return self._countdown_match(
+                    screen, self._REGIONS[name], self._REFERENCE_SIZE,
+                    lambda pixels, box, size: confirm_text_template(
+                        pixels, templates[0], box, "快速入场", size, threshold=need,
+                    ),
                 )
             return best
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参
@@ -1363,13 +1379,14 @@ class SideStoryStateMachine(StoryStateMachine):
         tab = self._locate(screen, "sub_story_tab")
         if tab is not None:
             return tab
-        if find_exact_text(
-            screen, (95, 78, 175, 53), "支线故事", self._REFERENCE_SIZE,
+        if self._countdown_match(
+            screen, (95, 78, 175, 53), self._REFERENCE_SIZE,
+            lambda pixels, box, size: find_exact_text(pixels, box, "支线故事", size),
         ) is None:
             return None
-        return find_exact_text(
-            screen, (1640, 345, 182, 45), "支线故事", self._REFERENCE_SIZE,
-            white_text=True,
+        return self._countdown_match(
+            screen, (1640, 345, 182, 45), self._REFERENCE_SIZE,
+            lambda pixels, box, size: find_exact_text(pixels, box, "支线故事", size, white_text=True),
         )
 
     def _countdown_decision(
@@ -1386,6 +1403,8 @@ class SideStoryStateMachine(StoryStateMachine):
         这条是安全铁律的直接落地，别为了「顺手修一下」放宽它。
         """
 
+        if self._countdown_content_pixels:
+            require_render_frame(screen)
         adventure = self._locate(screen, "adventure")
         if adventure is not None:
             # 到达详情页与OCR读数分别确认；不沿用列表页身份。
@@ -1414,7 +1433,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._note_moonlight_free(screen)
             return True, self._action(
                 "enter_event_story",
-                self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
+                _EVENT_HOME_STORY_POINT if self._countdown_content_pixels else self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
                 source_page="期次主页",
                 target_pages=_EVENT_HOME_TARGET_PAGES,
                 reason="倒计时巡检：期次主页的「故事」入口已识别，进去读数",
@@ -1457,6 +1476,17 @@ class SideStoryStateMachine(StoryStateMachine):
         self._confirm_page("")
         return True, None
 
+    def countdown_exit_page(self, screen: np.ndarray) -> str | None:
+        """A native countdown can use Back only from a newly confirmed result page."""
+        if not self._countdown_content_pixels or self.countdown_read is None:
+            return None
+        if self._locate(screen, "adventure") is None:
+            return None
+        ended = self._locate(screen, "countdown_ended") is not None
+        if ended or self._countdown_of_frame(screen) is not None:
+            return "fodder_episode_detail"
+        return None
+
     def _note_moonlight_free(self, screen: np.ndarray) -> None:
         """只读外部入口卡免费F标记，不进入剧场；复用月光剧场判据。
         433张整帧中排除比例不符43张，五张正例0.9587~1.0000，
@@ -1465,11 +1495,11 @@ class SideStoryStateMachine(StoryStateMachine):
 
         if self.moonlight_free is not None:
             return
-        match = find_best_template(
-            screen,
-            self.side.moonlight_free,
-            _MOONLIGHT_REGIONS["entry_free"],
-            reference_size=_MOONLIGHT_REFERENCE_SIZE,
+        match = self._countdown_match(
+            screen, _MOONLIGHT_REGIONS["entry_free"], _MOONLIGHT_REFERENCE_SIZE,
+            lambda pixels, box, size: find_best_template(
+                pixels, self.side.moonlight_free, box, reference_size=size,
+            ),
         )
         if match is None:
             return
@@ -1484,7 +1514,10 @@ class SideStoryStateMachine(StoryStateMachine):
 
         if self._countdown_frame is screen:
             return self._countdown_payload
-        payload = read_period_countdown(screen)
+        payload = (
+            read_period_countdown(screen, content_pixels=True) if self._countdown_content_pixels
+            else read_period_countdown(screen)
+        )
         self._countdown_frame = screen
         self._countdown_payload = payload
         return payload
@@ -1528,7 +1561,7 @@ class SideStoryStateMachine(StoryStateMachine):
             (cx, cy, area) for cx, cy, area in normal if abs(cy - top_y) <= 70
         ]
         cx, cy, _area = max(same_row, key=lambda item: item[2])
-        return cx + 6, cy
+        return cx + 6, cy + (LEGACY_TOP if self._countdown_content_pixels else 0)
 
     def _scene_action(self, screen: np.ndarray, replay: Match) -> Optional[StoryAction]:
         """场景页的推进与段落结束判据。
@@ -2076,7 +2109,9 @@ def _ocr_engine() -> Any:
     return get_ocr_engine()
 
 
-def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
+def read_period_countdown(
+    screen: np.ndarray, *, content_pixels: bool = False,
+) -> Optional[dict[str, Any]]:
     """从 Episode 详情页左下角读出普通支线的刷新倒计时。
 
     返回 ``{"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}``；剩余不足一天时
@@ -2088,7 +2123,12 @@ def read_period_countdown(screen: np.ndarray) -> Optional[dict[str, Any]]:
     if engine is None:
         return None
     _, _, width, height = _COUNTDOWN_REGION
-    crop = crop_at_legacy_region(screen, _COUNTDOWN_REGION)
+    if content_pixels:
+        region = ContentSearchRegion.from_legacy(_COUNTDOWN_REGION)
+        with trace_content_search(screen, region) as original:
+            crop = original
+    else:
+        crop = crop_at_legacy_region(screen, _COUNTDOWN_REGION)
     if crop.size == 0:
         return None
     # 放大两倍再喂 OCR：这一行字在 1982x1132 画布上只有 ~24px 高，原尺寸召回率低。
@@ -2268,6 +2308,7 @@ def build_side_story_machine(
     state: str = StoryState.STAGE.value,
     *,
     countdown_only: bool = False,
+    content_pixels: bool = False,
 ) -> SideStoryStateMachine:
     """装配入口：``template_dir`` 是 ``templates/side_story``。
 
@@ -2279,6 +2320,7 @@ def build_side_story_machine(
         build_side_story_templates(template_dir),
         initial_state=StoryState(state),
         countdown_only=countdown_only,
+        content_pixels=content_pixels,
     )
 
 

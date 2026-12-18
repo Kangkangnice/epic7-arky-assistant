@@ -157,6 +157,8 @@ flowchart TD
 
 据点接力、跨图、首次难度选中及 PC 倒计时入口的当前候选实机证据尚不完整。长剧情入场的开战口径已与主线同口径，须在同一关连续两轮实机复验。
 
+倒计时巡检的原图候选沿用现有的入场、活动条目排除、倒计时 OCR 和回大厅规则。返回时只接受当前重新确认的详情／结束页面，不复用上一次的读数授权输入。PC 和模拟器配置用实录完成提醒开启的组合回放，不发战斗动作；普通支线战斗仍未切换。
+
 ### 源码与回归
 
 [games/epic7/side_story.py](../../games/epic7/side_story.py) · [tests/test_epic7_side_story.py](../../tests/test_epic7_side_story.py) · [tests/test_epic7_side_story_boss.py](../../tests/test_epic7_side_story_boss.py) · [tests/test_epic7_side_story_boss_ladder.py](../../tests/test_epic7_side_story_boss_ladder.py) · [tests/test_epic7_side_story_chain.py](../../tests/test_epic7_side_story_chain.py) · [tests/test_epic7_side_story_countdown.py](../../tests/test_epic7_side_story_countdown.py) · [tests/test_epic7_side_story_outpost.py](../../tests/test_epic7_side_story_outpost.py) · [tests/test_epic7_side_story_resume.py](../../tests/test_epic7_side_story_resume.py) · [tests/test_epic7_side_story_submap.py](../../tests/test_epic7_side_story_submap.py)

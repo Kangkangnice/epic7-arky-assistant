@@ -1959,6 +1959,7 @@ class Epic7Navigator:
         self,
         *,
         stop_probe: Optional[Callable[[np.ndarray], bool]] = None,
+        original_closeout_page: Callable[[np.ndarray], str | None] | None = None,
     ) -> np.ndarray:
         """调用公共返回大厅流程，注入页面观察、路障处理和接力钩子。
 
@@ -1971,10 +1972,16 @@ class Epic7Navigator:
             )
         story_recovery = _StoryRecoveryAttempts()
         self.lobby_spectator_wake.reset()
+        def observe(screen: np.ndarray) -> str:
+            name = self.observe(screen).name
+            if name == "unknown" and original_closeout_page is not None:
+                return original_closeout_page(screen) or name
+            return name
+
         return return_home_v2(
             templates=self._home_return_templates,
             runtime=self.runtime,
-            observe=lambda screen: self.observe(screen).name,
+            observe=observe,
             dismiss=lambda screen: self._dismiss_roadblock(screen, story_recovery),
             stop_probe=stop_probe,
             # 返回大厅的无效帧上限使用本导航器的转场预算。

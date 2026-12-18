@@ -119,3 +119,19 @@ def test_wrong_phase_shape_and_ratio_never_nominate(configured):
     assert machine.inspect_content_auto_hint(original[::2, ::2], foreground_guard=guard) is None
     machine.state = tower.TowerState.TEAM
     assert machine.inspect_content_auto_hint(original, foreground_guard=guard) is None
+
+
+def test_original_tower_runner_handoff_prefers_settlement_and_never_toggles(configured):
+    machine, _ = configured
+    archive = dark()
+    terminal = load("epic7_tower", "battle_failed")
+    for region in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+        paste(terminal, archive, region)
+    frames = iter(geometry.render_view(frame) for frame in (archive, archive, terminal, terminal))
+    clicks = []
+    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True)
+    runner = tower.TowerRunner(machine, runtime, sleep=lambda _: None)
+    runner._run_committed_battle(cycle=1)
+    assert machine.state is tower.TowerState.CARD
+    assert clicks == []
+    assert next(frames, None) is None

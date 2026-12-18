@@ -256,6 +256,7 @@ class ModeSpec:
     player_result_evidence: str = ""
     # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
     build_content_machine: MachineFactory | None = None
+    original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state

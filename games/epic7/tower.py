@@ -45,7 +45,7 @@ from auto_game_unified.games.epic7.stamina import (
     next_stamina_decision,
 )
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
@@ -362,6 +362,8 @@ class TowerStateMachine:
         self._confirmed_page = ""
         # 「接力」进来的落点；None = 本轮是正常从月塔主页开始的。
         self.resumed_from: Optional[TowerState] = None
+
+    _original_battle_frames = False
 
     def resume_from(self, state: TowerState) -> None:
         """拨到用户停下的那一步，原样接管进度继续往下跑。
@@ -802,11 +804,44 @@ class TowerStateMachine:
         except ValueError:
             return None
 
+    def _observe_original_battle(
+        self, screen: np.ndarray, previous_screen: np.ndarray | None,
+    ) -> BattleObservation:
+        """Observe the active battle on original RGB without authorizing input."""
+        frame_geometry.require_render_frame(screen)
+        evidence = self.observe_battle_content(screen)
+        terminal = evidence in {
+            TowerContentBattleEvidence.FAILED,
+            TowerContentBattleEvidence.CLEAR,
+            TowerContentBattleEvidence.CARD,
+        }
+        # Only strict control layout may be admitted as scene evidence here.
+        # A dark manual hint is still observational and does not grant input.
+        manual_layout = (
+            evidence is TowerContentBattleEvidence.MANUAL_HUD
+            and observe_battle_controls_content(screen) is BattleControls.MANUAL_CONTROLS
+        )
+        auto = evidence is TowerContentBattleEvidence.AUTO_HUD
+        valid = valid_game_frame_content(screen)
+        return BattleObservation(
+            pre_battle_visible=False,
+            battle_visible=auto or manual_layout,
+            result_visible=terminal,
+            frame_valid=valid,
+            auto_state=AutoBattleState.AUTO if auto else AutoBattleState.UNKNOWN,
+            auto_point=None,
+            business_progress=valid and meaningful_change_content(previous_screen, screen),
+            allowed_action=None,
+            auto_evidence=evidence.value,
+        )
+
     def observe_battle(
         self,
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
+        if self._original_battle_frames:
+            return self._observe_original_battle(screen, previous_screen)
         render = (
             frame_geometry.canonical_render_view(screen)
             if self._REFERENCE_SIZE == frame_geometry.REFERENCE_SIZE else None
@@ -1231,6 +1266,7 @@ class TowerRunner(TransactionalRunnerBase):
             recovery_gate=recovery_gate,
             battle_supervisor=battle_supervisor,
         )
+        machine._original_battle_frames = getattr(runtime, "raw_landscape_capture", False) is True
         self.stamina_enabled = stamina_enabled
         self.stamina_limit = stamina_limit
         self.machine.stamina_budget = StaminaBudget(

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 import random
@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -878,16 +879,27 @@ class ArenaStateMachine:
     #: 只在本类所辖的 PC 后端生效，模拟器与反例判定口径不变。
     _PC_SHARED_SMOOTH = frozenset({"quick_result_confirm", "quick_count_cancel"})
 
-    def _locate(self, screen: np.ndarray, template_name: str) -> Optional[Match]:
+    def _locate(
+        self, screen: np.ndarray, template_name: str, *, content_pixels: bool = False,
+    ) -> Optional[Match]:
+        region = self._REGIONS[template_name]
+        if not content_pixels:
+            return self._locate_window(screen, template_name, region, self._REFERENCE_SIZE)
+        if self._REFERENCE_SIZE != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena anchors require the declared reference geometry")
+        x, y, w, h = region
+        size = min(w, self._REFERENCE_SIZE[0] - x), min(h, self._REFERENCE_SIZE[1] - y)
+        with trace_reference_window(screen, screen, (x, y, *size)) as pixels:
+            match = self._locate_window(pixels, template_name, (0, 0, *size), size)
+        if match is None:
+            return None
+        return replace(match, center=(x + match.center[0], y + match.center[1]))
+
+    def _locate_window(self, screen, template_name, region, reference_size) -> Match | None:
         threshold = self._THRESHOLDS.get(template_name, self.templates.threshold)
-        # 共用定位策略；列表 PC 标定原样0.841低于0.88，须按登记候选补救。
+        template = getattr(self.templates, template_name)
         match = locate_with_fallback(
-            template_name,
-            screen,
-            getattr(self.templates, template_name),
-            threshold,
-            region=self._REGIONS[template_name],
-            reference_size=self._REFERENCE_SIZE,
+            template_name, screen, template, threshold, region=region, reference_size=reference_size,
         )
         if (
             match is None
@@ -895,24 +907,24 @@ class ArenaStateMachine:
             and template_name in self._PC_SHARED_SMOOTH
         ):
             match = find_template(
-                screen,
-                getattr(self.templates, template_name),
-                threshold,
-                region=self._REGIONS[template_name],
-                reference_size=self._REFERENCE_SIZE,
-                mode=MATCH_MODE_SMOOTH,
+                screen, template, threshold, region=region,
+                reference_size=reference_size, mode=MATCH_MODE_SMOOTH,
             )
         return match
 
     def _visible(self, screen: np.ndarray, template_name: str) -> bool:
         return self._locate(screen, template_name) is not None
 
-    def _quick_wait_frame_scores(self, screen: np.ndarray) -> tuple[float, float, float]:
+    def _quick_wait_frame_scores(
+        self, screen: np.ndarray, *, content_pixels: bool = False,
+    ) -> tuple[float, float, float]:
         """快速战斗等待页判据得分：``(上边框覆盖率, 亮线邻域亮度, 火焰占比)``。
 
         判据本身（区域、HSV、门槛依据）在证据层 ``evidence/arena.py``，模拟器与
         PC 共用同一份口径；这里只负责按本机参考尺寸换算。
         """
+        if content_pixels:
+            return quick_wait_frame_scores(screen, reference_size=self._REFERENCE_SIZE, content_pixels=True)
         return quick_wait_frame_scores(screen, reference_size=self._REFERENCE_SIZE)
 
     def _quick_wait_visible(self, screen: np.ndarray) -> bool:
@@ -1504,8 +1516,13 @@ class ArenaStateMachine:
         self,
         screen: np.ndarray,
         index: int,
+        *,
+        content_pixels: bool = False,
     ) -> tuple[int, int]:
-        anchor = self._locate(screen, "list_ready")
+        anchor = (
+            self._locate(screen, "list_ready", content_pixels=True)
+            if content_pixels else self._locate(screen, "list_ready")
+        )
         if anchor is None:
             raise RuntimeError("选择对手时对手列表锚点丢失")
         offset = self._OPPONENT_OFFSETS[index]
@@ -1514,8 +1531,11 @@ class ArenaStateMachine:
             anchor.center[1] + offset[1],
         )
 
-    def _refresh_point(self, screen: np.ndarray) -> tuple[int, int]:
-        anchor = self._locate(screen, "list_ready")
+    def _refresh_point(self, screen: np.ndarray, *, content_pixels: bool = False) -> tuple[int, int]:
+        anchor = (
+            self._locate(screen, "list_ready", content_pixels=True)
+            if content_pixels else self._locate(screen, "list_ready")
+        )
         if anchor is None:
             raise RuntimeError("刷新对手时对手列表锚点丢失")
         return (

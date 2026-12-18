@@ -1136,3 +1136,87 @@ def test_pc_bound_route_does_not_reuse_an_old_frame_after_capture_timeout(pc, mo
         game.click_content_after_review(review)
     review.assert_not_called()
     game._user32.PostMessageW.assert_not_called()
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("case", ["same", "denied", "truthy", "stop", "changed_after"])
+def test_reviewed_back_is_single_use_and_same_target(backend, case, pc, adb):
+    stop = MagicMock()
+    review = MagicMock(return_value=case not in {"denied", "truthy"})
+    if case == "truthy":
+        review.return_value = 1  # Only the literal authorization is accepted.
+
+    if backend == "pc":
+        window, state, _ = pc
+        window._find_window.side_effect = None
+        window._find_window.return_value = 123
+        window.set_capture_stop_check(stop)
+        entry = window.back_content_after_review
+    else:
+        window, calls, state = adb
+        entry = lambda authorize: window.back_content_after_review(authorize, check_stop=stop)  # noqa: E731
+
+    if case == "stop":
+        def stop_after_review(_first, _second):
+            stop.side_effect = ManualStop
+            return True
+
+        review.side_effect = stop_after_review
+
+    if case in {"denied", "truthy", "stop"}:
+        error = ManualStop if case == "stop" else SceneEvidenceUnconfirmed
+        with pytest.raises(error):
+            entry(review)
+    else:
+        arrival = entry(review)
+        if case == "changed_after":
+            key = "started" if backend == "pc" else "transport"
+            state[key] += 1
+            with pytest.raises(SceneEvidenceUnconfirmed, match="原返回目标已变化"):
+                arrival()
+        else:
+            pair = arrival()
+            assert pair.first is not pair.second
+            assert not pair.second.rgb.flags.writeable
+        with pytest.raises(SceneEvidenceUnconfirmed, match="到达验证已失效"):
+            arrival()
+
+    review.assert_called_once()
+    authorized = case in {"same", "changed_after"}
+    if backend == "pc":
+        assert [call.args for call in window._user32.PostMessageW.call_args_list] == (
+            [(123, 0x0100, 0x1B, 0x00010001), (123, 0x0101, 0x1B, 0xC0010001)] if authorized else []
+        )
+        window._user32.SetCursorPos.assert_not_called()
+        window._user32.SetForegroundWindow.assert_not_called()
+    else:
+        assert sum("keyevent 4" in " ".join(call) for call in calls) == int(authorized)
+        assert not any(call[0] == "-s" for call in calls)
+
+
+@pytest.mark.parametrize("case", ["moved", "new_process", "new_session", "recycled_on_key_down"])
+def test_bound_pc_back_never_retargets_or_retries(pc, case):
+    window, state, _ = pc
+    frame = window.capture_bound_content()
+    if case == "moved":
+        state["rect"] = WindowRect(11, 20, 1920, 1080)
+    elif case == "new_process":
+        state["started"] += 1
+    elif case == "new_session":
+        window._wgc = MagicMock(hwnd=123, active=True)
+    else:
+        def post(_hwnd, _message, _key, _bits):
+            state["started"] += 1
+            return True
+
+        window._user32.PostMessageW.side_effect = post
+
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.back_bound_content(frame)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.back_bound_content(frame)
+    assert [call.args[1] for call in window._user32.PostMessageW.call_args_list] == (
+        [0x0100] if case == "recycled_on_key_down" else []
+    )
+    window._find_window.assert_called_once_with()
+    window._user32.SetForegroundWindow.assert_not_called()

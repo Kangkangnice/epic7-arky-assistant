@@ -581,6 +581,33 @@ class Epic7PcWindow:
             self._read_bound_content, review, self.click_bound_content,
         )
 
+    def back_content_after_review(
+        self, review: Callable[[np.ndarray, np.ndarray], bool],
+    ) -> Callable[[], ContentObservationPair]:
+        return self._bound_content.back_after_review(
+            self._read_bound_content, review, self.back_bound_content,
+        )
+
+    def back_bound_content(self, frame: BoundContentFrame) -> None:
+        """Consume one capture and send Esc only to the same background window."""
+        target, started = self._bound_content.claim(frame)
+        if self._input_mode != PC_INPUT_BACKGROUND:
+            raise SceneEvidenceUnconfirmed("未配置支持窗口身份的内容返回通道")
+        self._assert_content_target(target)
+        self._ensure_input_allowed(target.hwnd)
+        self._assert_content_target(target)
+        self._bound_content.check_age(started)
+        self._check_capture_stop()
+
+        def ensure_release_owner() -> None:
+            # Key-up completes an already posted key-down; do not send it to a new owner.
+            if self._content_owner(target.hwnd) != (
+                target.pid, target.thread_id, target.process_started_at,
+            ):
+                raise SceneEvidenceUnconfirmed("后台 Esc 按下后原 PC 窗口所属进程已变化")
+
+        self._post_background_escape(target.hwnd, check_release=ensure_release_owner)
+
     def _read_bound_content(self) -> tuple[np.ndarray, _PcContentTarget, float]:
         self._check_capture_stop()
         if self._input_mode != PC_INPUT_BACKGROUND:
@@ -1115,6 +1142,17 @@ class Epic7PcWindow:
     def wake_content(self, point: tuple[int, int]) -> None:
         self.click_content(point)
 
+    def _post_background_escape(
+        self, hwnd: int, *, check_release: Callable[[], None] | None = None,
+    ) -> None:
+        self._last_input_at = perf_counter()
+        # Esc scan code 0x01; key-up marks previous state and transition.
+        self._post(hwnd, 0x0100, 0x1B, 0x00010001)
+        if check_release is not None:
+            check_release()
+        self._post(hwnd, 0x0101, 0x1B, 0xC0010001)
+        self._emit("模式=PC输入 类型=后台返回 结果=已投递")
+
     def back(self) -> None:
         self._bound_content.clear()
         # 后台发送目标窗口键盘消息；前台使用系统 Esc。
@@ -1123,11 +1161,7 @@ class Epic7PcWindow:
             self._ensure_input_allowed(hwnd)
             self._validated_rect(hwnd)
             self._check_capture_stop()
-            self._last_input_at = perf_counter()
-            # Esc scan code 0x01; key-up marks previous state and transition.
-            self._post(hwnd, 0x0100, 0x1B, 0x00010001)
-            self._post(hwnd, 0x0101, 0x1B, 0xC0010001)
-            self._emit("模式=PC输入 类型=后台返回 结果=已投递")
+            self._post_background_escape(hwnd)
             return
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None

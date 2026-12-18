@@ -4019,3 +4019,42 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
         assert original is not None
         assert baseline.name == original.name == expected
         assert original.confidence == pytest.approx(baseline.confidence, abs=1e-4)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("source", [
+    "expedition_battle_menu", "expedition_season_menu", "battle_menu_third_tab_20261012",
+])
+def test_battle_tabs_return_home_via_quick_menu_not_escape(backend, source):
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    # Independent historical screenshots, not a continuous capture from one client.
+    frames = tuple(read_rgb_fixture(
+        FIXTURES / f"{name}.png", crop_to_reference=False,
+    ) for name in (source, "quick_menu_over_arena_live_20261030", "lobby"))
+    route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
+    attempts = []
+    captures = [0, 0, 0]
+
+    def capture():
+        stage = len(attempts)
+        captures[stage] += 1
+        return frames[stage]
+
+    class ReplayRuntime(Runtime):
+        def click(self, point, action):
+            assert len(attempts) < len(route)
+            assert (point, action) == route[len(attempts)]
+            attempts.append((point, action))
+
+        def back(self, _action):
+            pytest.fail("The battle menu return contract must not send Esc")
+
+    runtime = ReplayRuntime(capture=capture, click=lambda _: pytest.fail("Unexpected input"))
+    with matcher.matching_backend(backend):
+        navigator = Epic7Navigator(
+            build_navigation_templates(TEMPLATES), runtime, template_root=TEMPLATES, sleep=lambda _: None,
+        )
+        assert navigator.return_home() is frames[2]
+    assert tuple(attempts) == route
+    assert all(count >= 2 for count in captures)

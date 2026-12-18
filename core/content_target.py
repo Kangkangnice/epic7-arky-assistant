@@ -11,6 +11,7 @@ from .runtime import SceneEvidenceUnconfirmed
 
 
 _Target = TypeVar("_Target")
+_Decision = TypeVar("_Decision")
 _MAX_AGE_SECONDS = 5.0
 
 
@@ -93,20 +94,50 @@ class ContentFrameSlot(Generic[_Target]):
         from the read-only API cannot be used here; review receives only pixels.
         The returned one-use reader can only observe the original dispatch target.
         """
+        return self._dispatch_after_review(
+            capture, review, dispatch, refusal="两次原图未确认同一点击目标", action="点击",
+        )
+
+    def back_after_review(
+        self,
+        capture: Callable[[], tuple[np.ndarray, _Target, float]],
+        review: Callable[[np.ndarray, np.ndarray], bool],
+        dispatch: Callable[[BoundContentFrame], None],
+    ) -> Callable[[], ContentObservationPair]:
+        """Send one Back only if the caller positively permits it on both frames."""
+        def authorize(first: np.ndarray, second: np.ndarray) -> bool | None:
+            return True if review(first, second) is True else None
+
+        def send_back(frame: BoundContentFrame, _approved: bool) -> None:
+            dispatch(frame)
+
+        return self._dispatch_after_review(
+            capture, authorize, send_back, refusal="两次原图未确认可以返回", action="返回",
+        )
+
+    def _dispatch_after_review(
+        self,
+        capture: Callable[[], tuple[np.ndarray, _Target, float]],
+        review: Callable[[np.ndarray, np.ndarray], _Decision | None],
+        dispatch: Callable[[BoundContentFrame, _Decision], None],
+        *,
+        refusal: str,
+        action: str,
+    ) -> Callable[[], ContentObservationPair]:
         self.clear()
         generation = self._generation
         try:
             pair, target, first_started = _read_same_target_pair(capture)
-            point = review(pair.first.rgb, pair.second.rgb)
-            if point is None:
-                raise SceneEvidenceUnconfirmed("两次原图未确认同一点击目标")
+            decision = review(pair.first.rgb, pair.second.rgb)
+            if decision is None:
+                raise SceneEvidenceUnconfirmed(refusal)
             if self._generation != generation:
                 raise SceneEvidenceUnconfirmed("原图判定期间已有其他取图或输入操作")
             # Both observations must still be fresh at the actual send, not
             # just the second. No third capture can substitute for this frame.
             self.check_age(first_started)
             self._pending = (pair.second, target, first_started)
-            dispatch(pair.second, point)
+            dispatch(pair.second, decision)
         finally:
             self.clear()
 
@@ -123,7 +154,7 @@ class ContentFrameSlot(Generic[_Target]):
             def capture_same_target() -> tuple[np.ndarray, _Target, float]:
                 rgb, observed_target, started = capture()
                 if observed_target != target:
-                    raise SceneEvidenceUnconfirmed("到达验证的原点击目标已变化")
+                    raise SceneEvidenceUnconfirmed(f"到达验证的原{action}目标已变化")
                 return rgb, observed_target, started
 
             arrival, _, _ = _read_same_target_pair(capture_same_target)

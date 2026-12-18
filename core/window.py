@@ -183,6 +183,18 @@ class Epic7Window:
             self._read_bound_content, review, self.click_bound_content,
         )
 
+    def back_content_after_review(
+        self, review: Callable[[np.ndarray, np.ndarray], bool], *, check_stop: Callable[[], None],
+    ) -> Callable[[], ContentObservationPair]:
+        def send_back(frame: BoundContentFrame) -> None:
+            self.back_bound_content(frame, check_stop=check_stop)
+
+        def capture() -> tuple[np.ndarray, AdbContentTarget, float]:
+            check_stop()
+            return self._read_bound_content()
+
+        return self._bound_content.back_after_review(capture, review, send_back)
+
     def _read_bound_content(self) -> tuple[np.ndarray, AdbContentTarget, float]:
         target = self._client.content_target()
         started = perf_counter()
@@ -197,12 +209,20 @@ class Epic7Window:
             target, point, after_validation=lambda: self._bound_content.check_age(started),
         )
 
-    def back_bound_content(self, frame: BoundContentFrame) -> None:
+    def back_bound_content(
+        self, frame: BoundContentFrame, *, check_stop: Callable[[], None] | None = None,
+    ) -> None:
         """Use Android Back once on the device and display bound to this frame."""
         target, started = self._bound_content.claim(frame)
-        self._client.back_content_target(
-            target, after_validation=lambda: self._bound_content.check_age(started),
-        )
+
+        def ensure_current() -> None:
+            if check_stop is not None:
+                check_stop()
+            self._bound_content.check_age(started)
+
+        if check_stop is not None:
+            check_stop()
+        self._client.back_content_target(target, after_validation=ensure_current)
 
     def swipe_bound_content(
         self, frame: BoundContentFrame, start: tuple[int, int], end: tuple[int, int],

@@ -3912,3 +3912,64 @@ def test_missing_glow_is_not_positive_unselected_evidence():
     assert insufficient.state == "unknown" and insufficient.target is None
     assert nav._locate_battle_switch(image, "battle_general_tab") is None
     assert nav._locate_battle_switch(fixture("exit_dialog"), "battle_general_tab") is None
+
+
+@pytest.mark.parametrize(("backend", "source", "states"), [
+    ("emulator", "general", ("selected", "unselected")),
+    ("emulator", "season", ("unselected", "selected")),
+    ("emulator", "activity", ("unselected", "unselected")),
+    ("pc", "pc-season", ("unselected", "selected")),
+])
+def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.battle_tabs import (
+        has_optional_tab_selected,
+        inspect_battle_tab,
+    )
+
+    frames = {
+        "general": lambda: labyrinth_fixture("battle_menu"),
+        "season": lambda: fixture("expedition_season_menu"),
+        "activity": lambda: fixture("battle_menu_third_tab_20261012"),
+        "pc-season": lambda: labyrinth_pc_fixture("season_menu_pc_20261104"),
+    }
+    frame = frames[source]()
+    original = frame_geometry.render_view(frame)
+
+    def forbid(*_):
+        pytest.fail("original observation must not create an old canvas or issue input")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
+    )
+    with matcher.matching_backend(backend):
+        title = nav._locate(frame, "expedition_battle_title")
+        assert title is not None
+        original_title = matcher.Match(frame_geometry.to_render_point(title.center), title.score)
+        for name, assets, state in [
+            ("general", (nav.templates.battle_general_tab[0], nav.templates.battle_general_active), states[0]),
+            ("season", (nav.templates.expedition_season_tab, nav.templates.expedition_season_active), states[1]),
+        ]:
+            old = inspect_battle_tab(frame, title, name, assets)
+            raw = inspect_battle_tab(original, original_title, name, assets, content=True)
+            assert old.state == raw.state == state
+            assert old.target is not None and raw.target is not None
+            assert raw.target.center == frame_geometry.to_render_point(old.target.center)
+            assert raw.target.score == pytest.approx(old.target.score)
+            assert inspect_battle_tab(original, original_title, name, assets).state == "unknown"
+
+        assert has_optional_tab_selected(
+            original, original_title, raw.target, content=True,
+        ) == has_optional_tab_selected(frame, title, old.target)
+
+        if source == "activity":
+            locate = nav._locate
+
+            def simulate_missing_season_template(screen, anchor, *args, **kwargs):
+                if anchor == "expedition_season_tab":
+                    return None
+                return locate(screen, anchor, *args, **kwargs)
+
+            monkeypatch.setattr(nav, "_locate", simulate_missing_season_template)
+            assert nav.observe_battle_menu_anchors_content(original).name == nav.observe(frame).name == "battle_other_menu"

@@ -1365,7 +1365,40 @@ class Epic7Navigator:
         def locate(name: str) -> Match | None:
             return self._locate(render, name, content_render=render)
 
-        return self._battle_menu_observation(locate) or PageObservation("unknown", 0.0)
+        return (
+            self._battle_menu_observation(locate)
+            or self._observe_optional_battle_tab(render, locate, content=True)
+            or PageObservation("unknown", 0.0)
+        )
+
+    def _observe_optional_battle_tab(
+        self, rgb: np.ndarray, locate: Callable[[str], Match | None], *, content: bool = False,
+    ) -> PageObservation | None:
+        title = locate("expedition_battle_title")
+        if title is None:
+            return None
+        if content:
+            center = frame_geometry.to_render_point(title.center)
+            if center is None:
+                return None
+            title = Match(center, title.score)
+        general = inspect_battle_tab(
+            rgb, title, "general",
+            (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+            content=content,
+        )
+        season = inspect_battle_tab(
+            rgb, title, "season",
+            (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+            content=content,
+        )
+        if (
+            general.state == season.state == "unselected"
+            and season.target is not None
+            and has_optional_tab_selected(rgb, title, season.target, content=content)
+        ):
+            return PageObservation("battle_other_menu", title.score)
+        return None
 
     @staticmethod
     def _battle_menu_observation(locate: Callable[[str], Match | None]) -> PageObservation | None:
@@ -1608,25 +1641,12 @@ class Epic7Navigator:
         battle_menu = self._battle_menu_observation(shadow_anchor)
         if battle_menu is not None:
             return battle_menu
-        if content_render is None:
-            expedition_title = shadow_anchor("expedition_battle_title")
-            if expedition_title is not None:
-                # This same anchor can be the target of a switch. Even when
-                # legacy matching misses it, positive state can prove this page.
-                general_state = inspect_battle_tab(
-                    screen, expedition_title, "general",
-                    (self.templates.battle_general_tab[0], self.templates.battle_general_active),
-                )
-                season_state = inspect_battle_tab(
-                    screen, expedition_title, "season",
-                    (self.templates.expedition_season_tab, self.templates.expedition_season_active),
-                )
-                if (
-                    general_state.state == season_state.state == "unselected"
-                    and season_state.target is not None
-                    and has_optional_tab_selected(screen, expedition_title, season_state.target)
-                ):
-                    return PageObservation("battle_other_menu", expedition_title.score)
+        battle_menu = self._observe_optional_battle_tab(
+            screen if content_render is None else content_render,
+            shadow_anchor, content=content_render is not None,
+        )
+        if battle_menu is not None:
+            return battle_menu
 
         arena_title = shadow_anchor("arena_mode_title")
         novice = shadow_anchor("novice_arena")

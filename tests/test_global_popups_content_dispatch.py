@@ -8,6 +8,9 @@ import pytest
 from PIL import Image
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.recognition_trace import recognition_scope
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import global_popups
 from auto_game_unified.games.epic7.global_popups_pc import install_pc_only_popups
 from auto_game_unified.games.epic7.template_paths import TemplateDir
@@ -93,3 +96,34 @@ def test_full_search_without_legacy_input_stops_instead_of_silently_cropping() -
     with pytest.raises(ValueError, match="custom network retry requires legacy"):
         guard._find_popup(raw, content_render=raw)
     assert guard._find_popup(legacy, content_render=raw) == guard._find_popup(legacy)
+
+
+def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = _screen("tutorial_skip_pc_live_20261106.png")
+    second = first.copy()
+    cleared = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
+    assert not first[:frame_geometry.LEGACY_TOP].any()
+    assert not first[:, frame_geometry.RENDER_SIZE[0]:].any()
+    inputs = iter((first, second, cleared))
+    clicks: list[tuple[int, int]] = []
+    guard = _guard("pc")
+    guard.sleep = lambda _: None
+    runtime = Runtime(lambda: next(inputs), clicks.append, emit=lambda _: None)
+    runtime.set_capture_guard(guard)
+    observed = []
+    dispatch = guard._find_popup
+
+    def check_source(screen, **kwargs):
+        raw = kwargs["content_render"]
+        if screen is first or screen is second:
+            assert raw is not None and np.shares_memory(screen, raw)
+        observed.append(screen)
+        return dispatch(screen, **kwargs)
+
+    monkeypatch.setattr(guard, "_find_popup", check_source)
+    with matching_backend("pc"), recognition_scope() as trace:
+        assert runtime.capture() is cleared
+    assert len(observed) == 3
+    assert observed[0] is first and observed[1] is second
+    assert clicks == [(1873, 104)]
+    assert {event["frame"] for event in trace.events if event["center"] == (1873, 104)} == {1, 2}

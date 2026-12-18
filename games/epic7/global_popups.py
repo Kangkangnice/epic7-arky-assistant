@@ -12,6 +12,7 @@ from auto_game_unified.core.matcher import (
     find_template, load_template, locate_with_fallback, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
+from auto_game_unified.core.recognition_trace import require_reference_window_source, trace_reference_window
 from .shared_text import ExactTextTraceSource, confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
@@ -775,11 +776,9 @@ class _PopupRegionReader:
     ) -> Match | None:
         if self.content_render is None:
             return read(self.screen, region, _REFERENCE_SIZE)
-        roi = frame_geometry.render_roi_for_legacy_region(self.content_render, region)
-        if roi is None:
-            raise ValueError("popup search region is outside game content")
-        height, width = roi.pixels.shape[:2]
-        match = read(roi.pixels, (0, 0, width, height), (width, height))
+        with trace_reference_window(self.screen, self.content_render, region) as pixels:
+            height, width = pixels.shape[:2]
+            match = read(pixels, (0, 0, width, height), (width, height))
         if match is None:
             return None
         x, y = region[:2]
@@ -951,6 +950,8 @@ def _find_shared_template_notice_close(
     first as a cheap prefilter; only run OCR when a visual candidate exists.
     A unique OCR label must agree spatially with every above-threshold hit.
     """
+    reader = _PopupRegionReader(screen, content_render)
+    original_title_region, original_close_region = title_region, close_region
     reference_size = _REFERENCE_SIZE
     if content_render is not None:
         frame_geometry.require_render_frame(content_render)
@@ -978,10 +979,23 @@ def _find_shared_template_notice_close(
             break
     if not candidates:
         return None
-    title = find_exact_text(screen, title_region, title_text, reference_size)
+    if content_render is not None:
+        # The matcher candidates and the action both return to route reference
+        # coordinates, while OCR attributes its own region to the real capture.
+        lifted = []
+        for hit in candidates:
+            center = frame_geometry.to_legacy_point(hit.center)
+            if center is None:
+                raise ValueError("shared notice match is outside original game content")
+            lifted.append(Match(center, hit.score, hit.scale))
+        candidates = lifted
+        title = reader.exact(original_title_region, title_text)
+        close = reader.exact(original_close_region, "点击关闭") if title is not None else None
+    else:
+        title = find_exact_text(screen, title_region, title_text, reference_size)
+        close = find_exact_text(screen, close_region, "点击关闭", reference_size) if title is not None else None
     if title is None:
         return None
-    close = find_exact_text(screen, close_region, "点击关闭", reference_size)
     if close is None:
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
     sx = screen.shape[1] / reference_size[0]
@@ -992,13 +1006,7 @@ def _find_shared_template_notice_close(
         for hit in candidates
     ):
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗关闭位置冲突，已停止输入")
-    best = candidates[0]
-    if content_render is not None:
-        center = frame_geometry.to_legacy_point(best.center)
-        if center is None:
-            raise ValueError("shared notice match is outside original game content")
-        return Match(center, best.score, best.scale)
-    return best
+    return candidates[0]
 
 
 def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
@@ -2012,7 +2020,7 @@ class Epic7GlobalPopupGuard:
         门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
         """
         if content_render is not None:
-            frame_geometry.require_render_frame(content_render)
+            require_reference_window_source(screen, content_render)
         options = {} if content_render is None else {"content_render": content_render}
         native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
         # Custom full-image retry evidence preserves its whole-canvas competition.
@@ -2440,10 +2448,19 @@ class Epic7GlobalPopupGuard:
             getattr(runtime, "unknown_popup_allowed", False)
         )
         while True:
+            # Bind each retry to its own capture. Historical inputs with real
+            # margin pixels cannot use a view that treats those pixels as zeros.
+            content_render = None
+            ref_w, ref_h = _REFERENCE_SIZE
+            if screen.dtype == np.uint8 and screen.shape == (ref_h, ref_w, 3):
+                top, right = frame_geometry.LEGACY_TOP, frame_geometry.RENDER_SIZE[0]
+                if not screen[:top].any() and not screen[top:, right:].any():
+                    content_render = frame_geometry.render_view(screen)
             match, popup, action, diagnostic_label, failure_message = self._find_popup(
                 screen,
                 allow_battle_start=allow_battle_start,
                 allow_unknown_popup=allow_unknown_popup,
+                content_render=content_render,
             )
             if match is None:
                 if active_popup is not None:

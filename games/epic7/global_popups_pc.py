@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template
+from auto_game_unified.core.recognition_trace import require_reference_window_source
 from auto_game_unified.games.epic7.global_popups import _MAX_POPUP_CLICKS, _PopupRegionReader
 
 if TYPE_CHECKING:
@@ -108,7 +109,10 @@ def install_pc_only_popups(
     original_find_popup = guard._find_popup
 
     def _find_popup_with_pc_only(screen: np.ndarray, **kwargs):
-        match = find_relationship_unlock_ok(screen, templates, content_render=kwargs.get("content_render"))
+        content_render = kwargs.get("content_render")
+        if content_render is not None:
+            require_reference_window_source(screen, content_render)
+        match = find_relationship_unlock_ok(screen, templates, content_render=content_render)
         if match is not None:
             return (
                 match,

@@ -81,3 +81,45 @@ def test_synthetic_straddling_row_is_not_fully_visible(navigator):
     full[300:300 + height, 1930 - width:1930] = template
     assert navigator.observe(full).name == "sanctuary_home"
     assert sanctuary_home_score_content(frame_geometry.render_view(full).copy(), template) is None
+
+
+def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator, monkeypatch):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+
+    archived = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
+    render = frame_geometry.render_view(archived).copy()
+    canvas = frame_geometry.embed_render_frame(render)
+
+    def observe():
+        with recognition_scope() as trace:
+            note_frame(canvas)
+            page = navigator.observe(canvas)
+        forest = [event for event in trace.events if event["name"] == "forest_row"]
+        assert page.name == "sanctuary_home"
+        assert len(forest) == 1
+        assert forest[0]["details"]["candidate"] == forest[0]["center"]
+        assert forest[0]["frame"] == 1
+        return page, forest
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
+        expected = observe()
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    assert observe() == expected
+
+
+@pytest.mark.parametrize(("fixture", "expected"), [
+    ("worldboss_home.png", "worldboss_home"),
+    ("knights_home.png", "knights_home"),
+    ("worldboss_support_reward_live_20261019.png", "worldboss_support_reward_popup"),
+    ("worldboss_home_manage_support_team.png", "worldboss_home"),
+])
+def test_default_worldboss_arrival_preserves_priority(navigator, monkeypatch, fixture, expected):
+    archived = read_rgb_fixture(FIXTURES / "epic7_world_boss" / fixture, crop_to_reference=False)
+    canvas = frame_geometry.embed_render_frame(frame_geometry.render_view(archived))
+    with monkeypatch.context() as legacy:
+        legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
+        baseline = navigator.observe(canvas)
+    assert baseline.name == expected
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    assert navigator.observe(canvas) == baseline

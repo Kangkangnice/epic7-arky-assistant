@@ -2450,12 +2450,7 @@ class Epic7GlobalPopupGuard:
         while True:
             # Bind each retry to its own capture. Historical inputs with real
             # margin pixels cannot use a view that treats those pixels as zeros.
-            content_render = None
-            ref_w, ref_h = _REFERENCE_SIZE
-            if screen.dtype == np.uint8 and screen.shape == (ref_h, ref_w, 3):
-                top, right = frame_geometry.LEGACY_TOP, frame_geometry.RENDER_SIZE[0]
-                if not screen[:top].any() and not screen[top:, right:].any():
-                    content_render = frame_geometry.render_view(screen)
+            content_render = frame_geometry.canonical_render_view(screen)
             match, popup, action, diagnostic_label, failure_message = self._find_popup(
                 screen,
                 allow_battle_start=allow_battle_start,

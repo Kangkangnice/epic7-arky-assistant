@@ -1,6 +1,6 @@
 """Fail-closed navigation from any supported Epic Seven page."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import sleep as default_sleep
 from typing import Callable, Optional
@@ -18,6 +18,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
@@ -1493,7 +1494,12 @@ class Epic7Navigator:
         if not valid:
             return PageObservation("invalid", 0.0)
 
-        popup_frame = {"content_render": content_render} if content_render is not None else {}
+        # Page-priority checks share the same exact windows as the popup guard.
+        # Keep legacy-only page readers on screen until they have per-reader parity.
+        reference_render = (
+            frame_geometry.canonical_render_view(screen) if content_render is None else content_render
+        )
+        popup_frame = {"content_render": reference_render} if reference_render is not None else {}
         popup_close = find_friendship_points_popup_close(
             screen,
             self.templates.friendship_points_title,
@@ -1639,10 +1645,19 @@ class Epic7Navigator:
         select_team = self._locate(screen, "lobby_worldboss_select_team")
         # 双端共用文字兜底。
         if select_team is None:
-            select_team = confirm_text_template(
-                screen, self.templates.lobby_worldboss_select_team[0],
-                self._REGIONS["lobby_worldboss_select_team"], SELECT_TEAM_TEXT, REFERENCE_SIZE,
-            )
+            region = self._REGIONS["lobby_worldboss_select_team"]
+            if reference_render is None:
+                select_team = confirm_text_template(
+                    screen, self.templates.lobby_worldboss_select_team[0],
+                    region, SELECT_TEAM_TEXT, REFERENCE_SIZE,
+                )
+            else:
+                with trace_reference_window(screen, reference_render, region) as window:
+                    size = (window.shape[1], window.shape[0])
+                    select_team = confirm_text_template(
+                        window, self.templates.lobby_worldboss_select_team[0],
+                        (0, 0, *size), SELECT_TEAM_TEXT, size,
+                    )
         if select_team:
             return PageObservation("worldboss_home", select_team.score)
 
@@ -1655,9 +1670,20 @@ class Epic7Navigator:
         # ``observation.name in targets``）。少了它，「大厅 → 进入圣域」那条转场
         # 会一路等到 92 秒超时、重试 4 次然后报错 —— 表现是「这条路线的导航永远进不去」。
         # 判据本体与实测见 ``evidence/sanctuary.py``。
-        sanctuary_home = read_text_backed_atom(
-            screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
-        ).candidate
+        if reference_render is None:
+            sanctuary_home = read_text_backed_atom(
+                screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
+            ).candidate
+        else:
+            with trace_reference_window(screen, reference_render, SANCTUARY_FOREST_ROW.region) as window:
+                size = (window.shape[1], window.shape[0])
+                forest_row = replace(
+                    SANCTUARY_FOREST_ROW, region=(0, 0, *size),
+                    reference_size=size, prefer_content_view=False,
+                )
+                sanctuary_home = read_text_backed_atom(
+                    window, forest_row, self.templates.sanctuary_forest_row,
+                ).candidate
         if sanctuary_home:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 

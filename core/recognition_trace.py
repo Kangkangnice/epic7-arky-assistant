@@ -180,9 +180,13 @@ def _project_event(
         event["coordinate_space"] = CONTENT_PIXELS
         event["frame_size"] = RENDER_SIZE
     details = event.get("details")
-    if details is not None and event["name"] == "literal_text":
-        details = {**details, "reference_size": projection.size}
-        if isinstance(lines := details.get("lines"), list):
+    if details is not None:
+        details = dict(details)
+        if "reference_size" in details:
+            details["reference_size"] = projection.size
+        if "candidate" in details:
+            details["candidate"] = canvas_point(details["candidate"])
+        if event["name"] == "literal_text" and isinstance(lines := details.get("lines"), list):
             details["lines"] = [
                 {**line, "center": canvas_point(line.get("center"))}
                 for line in lines

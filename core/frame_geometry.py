@@ -38,6 +38,18 @@ def render_view(legacy: np.ndarray) -> np.ndarray:
     return legacy[LEGACY_TOP:LEGACY_TOP + height, :width]
 
 
+def canonical_render_view(legacy: np.ndarray) -> np.ndarray | None:
+    """Expose game pixels only when the compatibility canvas has truly blank margins."""
+    try:
+        content = render_view(legacy)
+    except ValueError:
+        return None
+    right = RENDER_SIZE[0]
+    if legacy[:LEGACY_TOP].any() or legacy[LEGACY_TOP:, right:].any():
+        return None
+    return content
+
+
 def is_content_point(point: tuple[int, int]) -> bool:
     """Validate a sendable native pixel without rounding or mapping through legacy."""
     width, height = RENDER_SIZE

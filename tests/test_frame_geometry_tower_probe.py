@@ -43,7 +43,8 @@ def test_existing_tower_archive_uses_both_production_match_profiles(backend, nam
     assert report["recovery"] == {
         "legacy_unknown_while_battle_locked": "skipped",
         "legacy_spectator_while_battle_locked": "skipped",
-        "native": "not_connected",
+        "native_unknown_while_battle_locked": "skipped",
+        "native_spectator": "not_connected",
         "dispatch": "forbidden",
     }
 

@@ -201,13 +201,22 @@ class Epic7Window:
         bgr, target = self._client.capture_content_target(target)
         return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), target, started
 
-    def click_bound_content(self, frame: BoundContentFrame, point: tuple[int, int]) -> None:
+    def click_bound_content(
+        self, frame: BoundContentFrame, point: tuple[int, int], *,
+        check_stop: Callable[[], None] | None = None,
+    ) -> None:
         """Consume one captured frame and send only on its original ADB transport."""
         target, started = self._bound_content.claim(frame)
         self._require_content(point, "点击")
-        self._client.click_content_target(
-            target, point, after_validation=lambda: self._bound_content.check_age(started),
-        )
+
+        def ensure_current() -> None:
+            if check_stop is not None:
+                check_stop()
+            self._bound_content.check_age(started)
+
+        if check_stop is not None:
+            check_stop()
+        self._client.click_content_target(target, point, after_validation=ensure_current)
 
     def back_bound_content(
         self, frame: BoundContentFrame, *, check_stop: Callable[[], None] | None = None,

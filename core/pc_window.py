@@ -644,6 +644,32 @@ class Epic7PcWindow:
             point, content_coordinates=True, target=target, check_target=ensure_same_target,
         )
 
+    def swipe_bound_content(
+        self, frame: BoundContentFrame, start: tuple[int, int], end: tuple[int, int],
+        duration_ms: int, *, check_stop: Callable[[], None],
+    ) -> None:
+        """Send one background drag to the exact window observed by this capture."""
+        target, started = self._bound_content.claim(frame)
+        self._require_content(start, "滑动")
+        self._require_content(end, "滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        if self._input_mode != PC_INPUT_BACKGROUND:
+            raise SceneEvidenceUnconfirmed("未配置支持窗口身份的内容拖拽通道")
+
+        def ensure_current() -> None:
+            check_stop()
+            if self._input_mode != PC_INPUT_BACKGROUND:
+                raise SceneEvidenceUnconfirmed("原 PC 后台拖拽通道已变化")
+            self._bound_content.check_age(started)
+            self._assert_content_target(target)
+
+        ensure_current()
+        self._drag_background(
+            start, end, duration_ms, content_coordinates=True,
+            target=target, before_post=ensure_current,
+        )
+
     def _capture_frame(self, *, legacy: bool) -> np.ndarray:
         self._check_capture_stop()
         if self._input_mode == PC_INPUT_FOREGROUND:
@@ -821,6 +847,7 @@ class Epic7PcWindow:
     def _drag_background(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
         content_coordinates: bool = False,
+        target: _PcContentTarget | None = None, before_post: Callable[[], None] | None = None,
     ) -> None:
         """投递客户区内的二维拖拽。路线在后续画面上验收位移及边界。"""
         if self._input_mode != PC_INPUT_BACKGROUND or duration_ms <= 0:
@@ -832,21 +859,28 @@ class Epic7PcWindow:
                 raise RuntimeError(f"拒绝在 PC 游戏渲染区外滑动：{point}")
             raw_points.append(raw)
         a, b = raw_points
-        hwnd = self._find_window()
+        hwnd = self._find_window() if target is None else target.hwnd
         self._ensure_input_allowed(hwnd)
-        self._validated_rect(hwnd)
+        if target is None:
+            self._validated_rect(hwnd)
+
+        def check() -> None:
+            self._check_capture_stop()
+            if before_post is not None:
+                before_post()
+
         steps = max(2, duration_ms // 16)
         x0, y0 = a
         dx, dy = b[0] - x0, b[1] - y0
         position = (y0 << 16) | x0
-        self._check_capture_stop()
+        check()
         self._last_input_at = perf_counter()
         self._post(hwnd, _WM_MOUSEMOVE, 0, position)
-        self._check_capture_stop()
+        check()
         self._post(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, position)
         try:
             for step in range(1, steps + 1):
-                self._check_capture_stop()
+                check()
                 x = round(x0 + dx * step / steps)
                 y = round(y0 + dy * step / steps)
                 next_position = (y << 16) | x
@@ -854,6 +888,11 @@ class Epic7PcWindow:
                 position = next_position
                 self._sleep(duration_ms / steps / 1000)
         finally:
+            # Complete a posted down, even after a stop, only for the same owner.
+            if target is not None and self._content_owner(hwnd) != (
+                target.pid, target.thread_id, target.process_started_at,
+            ):
+                raise SceneEvidenceUnconfirmed("后台拖拽按下后原 PC 窗口所属进程已变化")
             self._post(hwnd, _WM_LBUTTONUP, 0, position)
         self._emit(
             f"模式=PC输入 类型=后台拖拽 起点={start} 终点={end} 时长={duration_ms}ms 结果=已投递"

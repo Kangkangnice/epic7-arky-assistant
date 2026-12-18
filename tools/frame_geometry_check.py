@@ -274,6 +274,7 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
         # Run both actual legacy guard front doors while the battle lock holds.
         # Even if a caller mislabels the context as waiting for lobby, it must not wake.
         unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle(reference, context="战斗中")
+        raw_unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle_content(render, context="战斗中")
         spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(reference, context="等大厅")
 
     evidence = tower.TowerContentBattleEvidence
@@ -295,7 +296,7 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
         "status": (
             "same_tower_frame_evidence"
             if old_phase == raw_phase and old.frame_valid == raw_valid
-            and unknown.value == spectator.value == "skipped"
+            and unknown.value == spectator.value == raw_unknown.value == "skipped"
             else "native_tower_frame_disagrees"
         ),
         "legacy": {
@@ -315,7 +316,8 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
         "recovery": {
             "legacy_unknown_while_battle_locked": unknown.value,
             "legacy_spectator_while_battle_locked": spectator.value,
-            "native": "not_connected", "dispatch": "forbidden",
+            "native_unknown_while_battle_locked": raw_unknown.value,
+            "native_spectator": "not_connected", "dispatch": "forbidden",
         },
     }
 

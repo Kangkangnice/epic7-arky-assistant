@@ -1220,3 +1220,90 @@ def test_bound_pc_back_never_retargets_or_retries(pc, case):
     )
     window._find_window.assert_called_once_with()
     window._user32.SetForegroundWindow.assert_not_called()
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "invalid_start", "invalid_end", "duration", "mode", "stale", "resized",
+    "stop_before_down", "stop_in_motion", "recycled_on_down", "session_changed",
+])
+def test_bound_pc_swipe_stays_on_one_target_and_releases_only_original_owner(pc, case):
+    window, state, _ = pc
+    frame = window.capture_bound_content()
+    start, end, duration = (0, 1079), (1919, 0), 32
+    stopped = False
+
+    def stop():
+        if stopped:
+            raise ManualStop()
+
+    def post(_hwnd, message, flags, _point):
+        nonlocal stopped
+        if case == "stop_before_down" and message == pc_window._WM_MOUSEMOVE and not flags:
+            stopped = True
+        elif case == "stop_in_motion" and message == pc_window._WM_MOUSEMOVE and flags:
+            stopped = True
+        elif case == "recycled_on_down" and message == pc_window._WM_LBUTTONDOWN:
+            state["started"] += 1
+        return True
+
+    window._user32.PostMessageW.side_effect = post
+    error = SceneEvidenceUnconfirmed
+    if case == "invalid_start":
+        start = (-1, 0)
+        error = RuntimeError
+    elif case == "invalid_end":
+        end = (1920, 0)
+        error = RuntimeError
+    elif case == "duration":
+        duration = True
+        error = ValueError
+    elif case == "mode":
+        window._input_mode = pc_window.PC_INPUT_FOREGROUND
+    elif case == "stale":
+        window._bound_content.check_age = MagicMock(side_effect=SceneEvidenceUnconfirmed("已过期"))
+    elif case == "resized":
+        state["rect"] = WindowRect(11, 20, 1920, 1080)
+    elif case == "session_changed":
+        window._wgc = MagicMock(hwnd=123, active=True)
+    elif case.startswith("stop_"):
+        error = ManualStop
+
+    def swipe():
+        window.swipe_bound_content(frame, start, end, duration, check_stop=stop)
+
+    if case == "valid":
+        swipe()
+    else:
+        with pytest.raises(error):
+            swipe()
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        swipe()
+
+    start_pos, middle, end_pos = 1079 << 16, (540 << 16) | 960, 1919
+    move, down, up, hold = (pc_window._WM_MOUSEMOVE, pc_window._WM_LBUTTONDOWN,
+                             pc_window._WM_LBUTTONUP, pc_window._MK_LBUTTON)
+    actions = [(123, move, 0, start_pos), (123, down, hold, start_pos),
+               (123, move, hold, middle), (123, move, hold, end_pos), (123, up, 0, end_pos)]
+    expected = {
+        "valid": actions,
+        "stop_before_down": actions[:1],
+        "stop_in_motion": actions[:3] + [(123, up, 0, middle)],
+        "recycled_on_down": actions[:2],
+    }
+    assert [call.args for call in window._user32.PostMessageW.call_args_list] == expected.get(case, [])
+    window._find_window.assert_called_once_with()
+    window._user32.SendInput.assert_not_called()
+    window._user32.SetCursorPos.assert_not_called()
+    window._user32.SetForegroundWindow.assert_not_called()
+
+
+def test_adb_bound_click_stop_rechecked_after_revalidating_device(adb):
+    window, calls, _ = adb
+    frame = window.capture_bound_content()
+    check_stop = MagicMock(side_effect=(None, ManualStop))
+    with pytest.raises(ManualStop):
+        window.click_bound_content(frame, (0, 0), check_stop=check_stop)
+    assert check_stop.call_count == 2
+    assert not any("input touchscreen" in " ".join(call) for call in calls)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.click_bound_content(frame, (0, 0), check_stop=check_stop)

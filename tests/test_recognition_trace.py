@@ -127,3 +127,28 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
         png = np.frombuffer(archive.read(action["image"]), dtype=np.uint8)
         image = cv2.cvtColor(cv2.imdecode(png, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
         assert np.array_equal(image, raw)
+
+
+def test_strict_original_window_has_physical_trace_without_padding(monkeypatch):
+    import numpy as np
+
+    from auto_game_unified.core import recognition_trace
+    from auto_game_unified.core.frame_geometry import ContentSearchRegion
+
+    def forbid(*_args):
+        raise AssertionError("strict content measurement called the legacy window builder")
+
+    monkeypatch.setattr(recognition_trace, "render_roi_for_legacy_region", forbid)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    with recognition_scope():
+        note_frame(frame)
+        region = ContentSearchRegion((1912, 1074, 8, 6))
+        with recognition_trace.trace_content_search(frame, region) as patch:
+            assert patch.shape == (6, 8, 3)
+            assert np.shares_memory(frame, patch)
+            record_match("edge", "raw", .8, (0, 0, 8, 6), Match((7, 5), .9), frame=patch)
+        [measurement] = recognition_snapshot()
+        assert measurement["coordinate_space"] == "game_content_px"
+        assert measurement["frame"] == 1
+        assert measurement["region"] == (1912, 1074, 8, 6)
+        assert measurement["center"] == (1919, 1079)

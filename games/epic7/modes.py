@@ -359,12 +359,15 @@ def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMach
     )
 
 
-def _build_shop_refresh(template_root: Path, state: str) -> ShopRefreshStateMachine:
+def _build_shop_refresh(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> ShopRefreshStateMachine:
     if state != ShopPhase.SCAN_TOP.value:
         raise ValueError(f"刷书签起始阶段无效：{state}")
     return ShopRefreshStateMachine(
         1,
         observer=build_shop_refresh_observer(template_root),
+        content_pixels=content_pixels,
     )
 
 
@@ -1157,6 +1160,7 @@ MODE_SPECS = {
         default_state=ShopPhase.SCAN_TOP.value,
         states=frozenset({ShopPhase.SCAN_TOP.value}),
         build_machine=_build_shop_refresh,
+        build_content_machine=partial(_build_shop_refresh, content_pixels=True),
         runner_type=ShopRefreshRunner,
         # 默认**不付费刷新**（0 次）：秘密商店自己会随时间自动刷新，每天进去扫一遍、
         # 把自动刷出来的目标商品买掉即可 —— 0 次不花天空石，所以是安全默认值。

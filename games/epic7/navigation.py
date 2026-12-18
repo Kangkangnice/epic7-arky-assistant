@@ -19,7 +19,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
@@ -1039,7 +1039,11 @@ class Epic7Navigator:
                 return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
                 physical = frame_geometry.ContentSearchRegion.from_legacy(region)
-                frame_geometry.require_content_search(content_render, physical)
+                x, y, w, h = physical.rect
+                origin = (x, y + frame_geometry.LEGACY_TOP)
+                with trace_content_search(content_render, physical) as pixels:
+                    yield pixels, (0, 0, w, h), (w, h), origin
+                return
             x, y, w, h = region
             ref_w, ref_h = REFERENCE_SIZE
             size = (min(w, ref_w - x), min(h, ref_h - y))

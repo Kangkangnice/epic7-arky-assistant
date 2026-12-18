@@ -199,6 +199,7 @@ class ShopRefreshStateMachine:
         target_refreshes: int,
         *,
         observer: ShopRefreshObserver | None = None,
+        content_pixels: bool = False,
     ) -> None:
         # 0 是**合法**目标：照常进商店、从上到下扫一遍、把想要的买掉，但一次都不
         # 付费刷新（秘密商店自己会随时间自动刷新，0 次不花天空石 —— 见
@@ -214,6 +215,7 @@ class ShopRefreshStateMachine:
         self.pending_purchase: PendingPurchase | None = None
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
+        self.content_pixels = content_pixels
         # 接力记号：探针认出「人已经把游戏停在商店页」时置位。Runner 看到它就先把
         # 列表拨回顶部再开扫（人停下时列表可能停在半截甚至底部）。
         self.resumed_at_shop = False
@@ -395,7 +397,11 @@ def detect_resume_point(
     observer = machine.observer
     if observer is None:
         return None
-    if observer.observe(screen).page is not ShopPage.SHOP:
+    observation = (
+        observer.observe(screen, content_pixels=True) if machine.content_pixels
+        else observer.observe(screen)
+    )
+    if observation.page is not ShopPage.SHOP:
         return None
     return ResumePoint("秘密商店")
 
@@ -1021,13 +1027,23 @@ class ShopRefreshRunner:
         「列表静止」这一个条件 —— 要求**连续三帧列表指纹一致**（比主循环的两帧更保守，
         滑动的惯性尾巴会让指纹短暂停顿）。回顶方向与 `_SCROLL_*` 相反（往下拖＝回到顶部）。
         """
-        self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
-        self.runtime.swipe(
-            self._SCROLL_END,
-            self._SCROLL_START,
-            self._SCROLL_DURATION_MS,
-            "shop-scroll-top",
-        )
+        def drag_to_top() -> None:
+            self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
+            self.runtime.swipe(
+                self._SCROLL_END,
+                self._SCROLL_START,
+                self._SCROLL_DURATION_MS,
+                "shop-scroll-top",
+            )
+
+        if self._uses_original_capture():
+            # The resume probe identified an earlier frame. Recheck the current
+            # foreground shelf before authorizing coordinates from that route.
+            source_screen, _source = self._stable_shop()
+            with operation_basis(self.runtime, source_screen):
+                drag_to_top()
+        else:
+            drag_to_top()
         deadline = self.now() + self.transaction_timeout
         previous: str | None = None
         settled = 0

@@ -162,6 +162,7 @@ def _run_replay(
     expect_closeout: bool = True,
     runtime_content_capture: bool = False,
     raw_landscape_capture: bool = False,
+    params=None,
 ):
     # Decode every fixture before installing the imread spy: only production
     # template reads belong in the evidence ledger.
@@ -321,6 +322,7 @@ def _run_replay(
         start_state=spec.default_state,
         window_backend=backend,
         raw_landscape_capture=raw_landscape_capture,
+        params=params,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=lambda _seconds: None,
     )
@@ -996,3 +998,45 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
     backend, route, first_gap
 ):
     pytest.skip(f"{route}: {first_gap}")
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
+def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
+    monkeypatch, tmp_path, backend, raw,
+):
+    # The three shelf frames are one recorded top/peak/bottom sequence. The
+    # lobby is an independent archive. Friendship is off; neither endpoint
+    # contains a covenant or mystic purchase target in this sequence.
+    lobby = _frame("epic7_shop_refresh", "lobby_shop_entry")
+    top, peak, bottom = (
+        _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
+        for stage in ("top", "peak", "bottom")
+    )
+    stages = (
+        Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
+        Stage("top", top, (
+            InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
+        )),
+        Stage("moving", peak, wait_captures=1),
+        Stage("bottom", bottom, (_click("open-quick-menu", QUICK_MENU_BUTTON),)),
+        Stage("menu", _frame("epic7_navigation", "quick_menu_over_lobby"), (
+            _click("go-tavern", TAVERN),
+        )),
+        Stage("returned", lobby),
+    )
+    if raw:
+        def forbid(*_args):
+            pytest.fail("original shop route built the full old canvas")
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    result, logs, inputs, _reads = _run_replay(
+        monkeypatch, tmp_path, "shop_refresh", stages,
+        backend=backend, max_cycles=0, runtime_content_capture=True,
+        raw_landscape_capture=raw, params={"friendship_enabled": "no"},
+    )
+    assert result.completed_cycles == 0
+    assert result.closeout_warning is None
+    assert [name for _stage, name in inputs] == [
+        "进入秘密商店", "shop-scroll-bottom", "open-quick-menu", "go-tavern",
+    ]
+    assert any("批次底部=扫描完成" in line for line in logs)
+    assert any("收尾=已回到首页" in line for line in logs)

@@ -10,11 +10,13 @@ from weakref import ReferenceType, ref
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import (
+    ContentSearchRegion,
     REFERENCE_SIZE,
     RENDER_SIZE,
     is_content_point,
     render_roi_for_legacy_region,
     render_view,
+    require_content_search,
     require_render_frame,
 )
 
@@ -133,15 +135,35 @@ def trace_reference_window(
     if not native and (roi.origin[1] < 0 or x + w > RENDER_SIZE[0]):
         if not np.array_equal(roi.pixels, source[y:y+h, x:x+w]):
             raise ValueError("reference window crosses noncanonical legacy padding")
-    if not recognition_active() or frame_id(source) is None:
-        yield roi.pixels
-        return
     origin = roi.origin if native else region[:2]
     size = RENDER_SIZE if native else REFERENCE_SIZE
-    projection = _ProjectedRecognitionWindow(roi.pixels, source, origin, size, native)
-    token = _PROJECTED_WINDOW.set(projection)
+    with _trace_window(source, roi.pixels, origin, size, native) as patch:
+        yield patch
+
+
+@contextmanager
+def trace_content_search(
+    frame: np.ndarray, region: ContentSearchRegion,
+) -> Iterator[np.ndarray]:
+    """Read a strict original ROI and attribute observations without recreating padding."""
+    require_content_search(frame, region)
+    x, y, width, height = region.rect
+    patch = frame[y:y + height, x:x + width]
+    with _trace_window(frame, patch, (x, y), RENDER_SIZE, True) as pixels:
+        yield pixels
+
+
+@contextmanager
+def _trace_window(
+    source: np.ndarray, patch: np.ndarray, origin: tuple[int, int],
+    size: tuple[int, int], content: bool,
+) -> Iterator[np.ndarray]:
+    if not recognition_active() or frame_id(source) is None:
+        yield patch
+        return
+    token = _PROJECTED_WINDOW.set(_ProjectedRecognitionWindow(patch, source, origin, size, content))
     try:
-        yield roi.pixels
+        yield patch
     finally:
         _PROJECTED_WINDOW.reset(token)
 

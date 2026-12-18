@@ -23,8 +23,8 @@ from auto_game_unified.games.epic7.template_paths import is_pc
 
 
 class FakeWindow:
-    def capture(self):
-        screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    def capture_content(self):
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         screen[100:300, 200:500] = 255
         return screen
 
@@ -42,10 +42,10 @@ class FakePcWindow:
             raise RuntimeError(self._ensure_error)
         return self._calibration
 
-    def capture(self):
+    def capture_content(self):
         if self._screen is not None:
             return self._screen
-        screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         screen[100:300, 200:500] = 255
         return screen
 
@@ -149,8 +149,7 @@ def test_pc_preflight_uses_the_real_permission_gate(
     )
     monkeypatch.setattr(window, "_find_window", lambda: 1)
     monkeypatch.setattr(window, "_rect", lambda _hwnd: WindowRect(0, 0, 1920, 1080))
-    monkeypatch.setattr(window, "capture", FakePcWindow().capture)
-    monkeypatch.setattr(window, "capture_content", lambda: frame_geometry.render_view(FakePcWindow().capture()))
+    monkeypatch.setattr(window, "capture_content", FakePcWindow().capture_content)
     monkeypatch.setattr(
         pc_window, "_is_process_elevated",
         lambda pid: client_elevated if pid == target_pid else assistant_elevated,
@@ -183,7 +182,7 @@ def test_foreground_preflight_selects_mode_and_closes_window(fail):
 
 def test_pc_preflight_blocks_black_frames():
     def black_frame():
-        return FakePcWindow(screen=np.zeros((1132, 1982, 3), dtype=np.uint8))
+        return FakePcWindow(screen=np.zeros((1080, 1920, 3), dtype=np.uint8))
 
     report = run_preflight(
         window_backend="pc",
@@ -206,7 +205,7 @@ def test_pc_preflight_blocks_unexpected_canvas_size():
     )
 
     assert report.status is PreflightStatus.BLOCK
-    assert "1982x1132" in report.message
+    assert "1920x1080" in report.message
 
 
 def test_pc_preflight_blocks_when_game_window_is_missing():
@@ -234,14 +233,13 @@ def _native_screen():
 
 class CaptureProbe(FakePcWindow):
     def __init__(self, screen, *, capture_error=None):
-        super().__init__(screen=frame_geometry.embed_render_frame(_native_screen()))
+        super().__init__()
         self.raw = screen
         self.capture_error = capture_error
         self.calls = []
 
     def capture(self):
-        self.calls.append("legacy")
-        return super().capture()
+        pytest.fail("Preflight must not request the padded frame")
 
     def capture_content(self):
         self.calls.append("content")
@@ -259,12 +257,12 @@ def _run_capture_probe(window, backend, **options):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("content_capture", [False, True])
-def test_preflight_requests_only_the_selected_frame_format(backend, content_capture):
+def test_preflight_always_captures_native_and_preserves_report_size(backend, content_capture):
     window = CaptureProbe(_native_screen())
     report = _run_capture_probe(window, backend, content_capture=content_capture)
     assert report.can_start
     assert report.screen_size == ((1920, 1080) if content_capture else (1982, 1132))
-    assert window.calls == (["content"] if content_capture else ["legacy"])
+    assert window.calls == ["content"]
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
@@ -288,13 +286,12 @@ def test_content_preflight_requires_spatial_detail(backend, rgb):
     content = np.empty((1080, 1920, 3), dtype=np.uint8)
     content[:] = rgb
     window = CaptureProbe(content)
-    window._screen = frame_geometry.embed_render_frame(content)
     native = _run_capture_probe(window, backend, content_capture=True)
     legacy = _run_capture_probe(window, backend)
     assert not native.can_start
     assert native.error_code == "ENV-CAP-002"
     assert legacy.can_start is bool(any(rgb))  # The black border keeps old behavior.
-    assert window.calls == ["content", "legacy"]
+    assert window.calls == ["content", "content"]
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
@@ -469,23 +466,52 @@ def test_double_failure_retains_both_platforms_and_detection_ids():
 
 
 @pytest.mark.parametrize("backend", ("pc", "emulator"))
-def test_preflight_keeps_legacy_contract_and_rejects_raw_game_area(backend):
-    from auto_game_unified.core.frame_geometry import REFERENCE_SIZE, RENDER_SIZE, embed_render_frame
+def test_default_preflight_uses_unpadded_frames_but_keeps_legacy_contrast(monkeypatch, backend):
+    raw = np.ones((1080, 1920, 3), dtype=np.uint8)
+    raw[:540, :, 0] = 0
+    raw[540:, :, 0] = 2
+    assert float(raw[:, :, 0].std()) == 1.0
+    assert float(frame_geometry.embed_render_frame(raw).std()) < 1.0
 
-    width, height = RENDER_SIZE
-    raw = np.zeros((height, width, 3), dtype=np.uint8)
-    raw[100:300, 200:500] = 255
+    def forbid_padding(_render):
+        pytest.fail("Default preflight must not construct the compatibility frame")
 
-    def desktop_probe(screen):
-        return run_preflight(
-            window_backend=backend,
-            window_factory=lambda: SimpleNamespace(capture=lambda: screen),
-            pc_window_factory=lambda: FakePcWindow(screen=screen),
-            platform_name="Windows",
-        )
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_padding)
+    window = CaptureProbe(raw)
+    blocked = _run_capture_probe(window, backend)
+    assert not blocked.can_start and blocked.error_code == "ENV-CAP-002"
+    assert _run_capture_probe(window, backend, content_capture=True).can_start
+    assert window.calls == ["content", "content"]
 
-    accepted = desktop_probe(embed_render_frame(raw))
-    assert accepted.can_start and accepted.screen_size == REFERENCE_SIZE
-    blocked = desktop_probe(raw)
-    assert not blocked.can_start and blocked.error_code == "ENV-CAP-003"
-    assert "预期 1982x1132" in blocked.message
+
+@pytest.mark.parametrize("level", [0, 1, 3, 4, 5, 255])
+def test_unallocated_legacy_contrast_matches_materialized_frame(level):
+    raw = np.full((1080, 1920, 3), level, dtype=np.uint8)
+    # Finite spatial and channel variation, including samples on both sides of the old gate.
+    raw[::4, ::4, 0] = max(level - 1, 0)
+    raw[1::4, 1::4, 2] = min(level + 1, 255)
+    original = bool(frame_geometry.embed_render_frame(raw).std() >= 1.0)
+    assert preflight_module._has_legacy_contrast(raw) is original
+
+
+@pytest.mark.parametrize("backend", ("pc", "emulator"))
+def test_preflight_diagnostic_measures_native_size_without_changing_logical_report(backend):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    trace = EnvironmentTrace(backend, "test")
+    with collect_environment(trace):
+        report = _run_capture_probe(CaptureProbe(_native_screen()), backend)
+    assert report.can_start and report.screen_size == frame_geometry.REFERENCE_SIZE
+    frame = next(event for event in trace.events if event["event"] == "frame_dimensions")
+    assert (frame["width"], frame["height"]) == frame_geometry.RENDER_SIZE
+    assert frame["coordinate_space"] == "content"
+
+@pytest.mark.parametrize("adjustment", [-1, 0, 1])
+def test_unallocated_legacy_contrast_preserves_exact_threshold(adjustment):
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    width, height = frame_geometry.REFERENCE_SIZE
+    # Half zeros and half twos has exact std 1. Changing either way is below 1.
+    raw.reshape(-1)[:width * height * 3 // 2 + adjustment] = 2
+    padded = frame_geometry.embed_render_frame(raw)
+    assert bool(padded.std() >= 1.0) is (adjustment == 0)
+    assert preflight_module._has_legacy_contrast(raw) is (adjustment == 0)

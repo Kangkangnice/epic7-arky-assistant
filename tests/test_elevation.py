@@ -36,7 +36,7 @@ class Target:
 
 
 def screen_frame():
-    screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[100:300, 200:500] = 255
     return screen
 
@@ -148,7 +148,7 @@ class WindowWithPid:
     def process_id(self) -> int:
         return 4242
 
-    def capture(self):
+    def capture_content(self):
         return screen_frame()
 
 
@@ -176,7 +176,7 @@ def test_preflight_has_no_warning_when_the_window_is_anonymous():
 
 
 class _AnonymousWindow:
-    def capture(self):
+    def capture_content(self):
         return screen_frame()
 
 

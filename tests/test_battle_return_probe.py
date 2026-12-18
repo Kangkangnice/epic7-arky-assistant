@@ -5,7 +5,7 @@ import subprocess
 import cv2
 import pytest
 
-from auto_game_unified.core import frame_geometry
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.tests import test_content_target as fixtures
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
@@ -130,3 +130,33 @@ def test_target_changes_between_confirmed_menu_and_next_action(pc):
         verify_battle_return("pc", game, check_stop=lambda: None, settle=lambda: None)
     assert lookups == 5
     assert [call.args[1] for call in game._user32.PostMessageW.call_args_list] == [0x0200, 0x0201, 0x0202]
+
+
+def test_distinct_recorded_source_and_lobby_frames_hold_the_same_target(pc, monkeypatch):
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", False)
+    game, _, _ = pc
+    first = _screen("expedition_season_menu")
+    second = _screen("expedition_season_menu_live_20260917")
+    lobby_a = _screen("lobby_battle_event_badge_pc_live_20261203")
+    lobby_b = _screen("lobby_bright_20261212")
+    menu = _screen("quick_menu_over_lobby")
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    game._test_capture.side_effect = [first, second, menu, menu, menu, menu, lobby_a, lobby_b]
+    assert verify_battle_return("pc", game, check_stop=lambda: None, settle=lambda: None) == ("quick_menu", "lobby")
+    assert [call.args[1] for call in game._user32.PostMessageW.call_args_list] == [0x0200, 0x0201, 0x0202] * 2
+    game._user32.SetForegroundWindow.assert_not_called()
+
+
+def test_distinct_blocked_second_frame_never_authorizes_a_click(pc, monkeypatch):
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", False)
+    game, _, _ = pc
+    clean = _screen("expedition_season_menu")
+    blocked = _screen("quick_menu_over_arena_live_20261030")
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    game._test_capture.side_effect = [clean, blocked]
+    with pytest.raises(SceneEvidenceUnconfirmed, match="前景阻止返回试点"):
+        verify_battle_return("pc", game, check_stop=lambda: None, settle=lambda: None)
+    game._user32.PostMessageW.assert_not_called()
+    game._user32.SetForegroundWindow.assert_not_called()

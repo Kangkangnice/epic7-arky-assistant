@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from auto_game_unified.core import frame_geometry
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.recognition_trace import recognition_active
 from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard, find_season_commission_close
 from auto_game_unified.games.epic7.modes import MODE_SPECS
@@ -115,11 +118,20 @@ def verify_battle_return(
 
     root = Path(__file__).resolve().parents[1] / "games/epic7/templates"
     template_root = resolve_template_dir(root, backend)
-    guard = _complete_guard(backend, MODE_SPECS["expedition"])
-    navigator = Epic7Navigator(
-        build_navigation_templates(template_root), Runtime(_deny, _deny, emit=lambda _: None),
-        template_root=template_root, battle_content_pilot=False,
-    )
+    templates = build_navigation_templates(template_root)
+
+    def reader() -> tuple[Epic7Navigator, Epic7GlobalPopupGuard]:
+        return (
+            Epic7Navigator(
+                templates, Runtime(_deny, _deny, emit=lambda _: None),
+                template_root=template_root, battle_content_pilot=False,
+            ),
+            _complete_guard(backend, MODE_SPECS["expedition"]),
+        )
+
+    # Each worker has its own read-only navigator and guard. OCR inference still
+    # uses its shared serialization lock; only independent image work can overlap.
+    readers = reader(), reader()
     unset = object()
     original_target = unset
     reached = []
@@ -141,38 +153,65 @@ def verify_battle_return(
         else:
             window.click_bound_content(frame, point)
 
-    def review(first, second, *, expected, action):
-        # Capture/identity/age are checked twice by the slot, even for identical
-        # pixels. Only deterministic recognition of identical bytes can be reused.
-        first_checked = _checked_page(navigator, guard, first)
-        identical = np.array_equal(first, second)
-        second_checked = first_checked if identical else _checked_page(navigator, guard, second)
-        first_page, second_page = first_checked[0].name, second_checked[0].name
-        if first_page != second_page or first_page not in expected:
-            return None
-        first_proposal = _propose(navigator, first_checked[1], first_checked[0], template_root)
-        second_proposal = first_proposal if identical else _propose(
-            navigator, second_checked[1], second_checked[0], template_root,
+    def read_pair(first, second, *, pool, expected=None):
+        def inspect(reader_tuple, image):
+            navigator, guard = reader_tuple
+            observation, legacy = _checked_page(navigator, guard, image)
+            proposal = None
+            if expected is not None and observation.name in expected:
+                proposal = _propose(navigator, legacy, observation, template_root)
+            return observation, proposal
+
+        # Capture identity and age are checked twice by the slot, including
+        # identical pixels. The reuse here is only deterministic recognition.
+        if np.array_equal(first, second):
+            observed = inspect(readers[0], first)
+            return observed, observed
+        # The global replay cache and observational hooks are synchronous
+        # diagnostics. Do not share their state between worker threads.
+        if matcher.MATCH_CACHE_ENABLED or recognition_active() or any(
+            hook.get() is not None for hook in (
+                matcher._MATCH_ENTRIES, matcher._MATCH_POLICY, matcher._MATCH_OBSERVER,
+                matcher._DIRECT_MATCH_OBSERVER, matcher._LADDER_FACTORY,
+                matcher._SOURCE_MATCH_RESOLVER, matcher._STRICT_SCAN_RESOLVER,
+            )
+        ):
+            return inspect(readers[0], first), inspect(readers[1], second)
+        futures = (
+            pool.submit(copy_context().run, inspect, readers[0], first),
+            pool.submit(copy_context().run, inspect, readers[1], second),
         )
+        return futures[0].result(), futures[1].result()
+
+    def review(first, second, *, pool, expected, action):
+        first_checked, second_checked = read_pair(first, second, pool=pool, expected=expected)
+        first_observation, first_proposal = first_checked
+        second_observation, second_proposal = second_checked
+        if first_observation.name != second_observation.name or first_observation.name not in expected:
+            return None
+        if first_proposal is None or second_proposal is None:
+            return None
         if (first_proposal.action != action or second_proposal.action != action
                 or first_proposal.point != second_proposal.point):
             return None
         return frame_geometry.to_render_point(first_proposal.point)
 
-    with matching_backend(backend):
+    with matching_backend(backend), ThreadPoolExecutor(max_workers=2) as pool:
         expected = _BATTLE_PAGES
         for action, destination in _RETURN_STEPS:
             arrival = window._bound_content.click_after_review(
                 capture,
                 lambda first, second, expected=expected, action=action: review(
-                    first, second, expected=expected, action=action,
+                    first, second, pool=pool, expected=expected, action=action,
                 ),
                 send,
             )
             settle()
             pair = arrival()
-            landed = [_checked_page(navigator, guard, item.rgb)[0].name for item in (pair.first, pair.second)]
-            if landed != [destination, destination]:
+            landed = tuple(
+                observation.name for observation, _ in read_pair(pair.first.rgb, pair.second.rgb, pool=pool)
+            )
+            if landed != (destination, destination):
                 raise SceneEvidenceUnconfirmed("返回动作未确认到达预期页，不重试")
             reached.append(destination)
             expected = frozenset((destination,))

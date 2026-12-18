@@ -28,6 +28,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -155,14 +156,28 @@ _GREEN_LOWER = np.array([35, 80, 90])
 _GREEN_UPPER = np.array([90, 255, 255])
 
 
+def _read_world_boss_crop(
+    screen: np.ndarray, rect: tuple[int, int, int, int], reference_size: tuple[int, int],
+    *, scale_endpoints: bool = False,
+) -> np.ndarray:
+    """Read a complete canonical interior ROI via the shared content geometry."""
+    if reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
+        return frame_geometry.crop_at_legacy_region(screen, rect)
+
+    # Noncanonical callers retain the original rounding convention for each ROI.
+    x, y, width, height = rect
+    sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+    left, top = round(x * sx), round(y * sy)
+    if scale_endpoints:
+        right, bottom = round((x + width) * sx), round((y + height) * sy)
+    else:
+        right, bottom = left + round(width * sx), top + round(height * sy)
+    return screen[top:bottom, left:right]
+
+
 def select_team_green_ratio(screen: np.ndarray, *, reference_size=WORLD_BOSS_REFERENCE_SIZE) -> float:
     """量「选择队伍」按钮底板的绿色像素占比（0.0~1.0）。"""
-    x, y, width, height = SELECT_TEAM_BAR
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    x, y = round(x * scale_x), round(y * scale_y)
-    width, height = round(width * scale_x), round(height * scale_y)
-    patch = screen[y : y + height, x : x + width]
+    patch = _read_world_boss_crop(screen, SELECT_TEAM_BAR, reference_size)
     if patch.size == 0:
         return 0.0
     mask = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_RGB2HSV), _GREEN_LOWER, _GREEN_UPPER)
@@ -178,13 +193,7 @@ def select_team_bar_relative_v(
     「背景照旧、高亮带塌掉」，比值掉到 0.6 上下。实测数据见
     ``SELECT_TEAM_BAR_RELATIVE_V`` 的注释与 ``runtime_logs/_wb_fade_probe.py``。
     """
-    x, y, width, height = SELECT_TEAM_BAR
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    patch = screen[
-        round(y * scale_y) : round(y * scale_y) + round(height * scale_y),
-        round(x * scale_x) : round(x * scale_x) + round(width * scale_x),
-    ]
+    patch = _read_world_boss_crop(screen, SELECT_TEAM_BAR, reference_size)
     if patch.size == 0:
         return 0.0
     frame_v = float(cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)[:, :, 2].mean())
@@ -245,13 +254,7 @@ def weekly_chest_brightness_ratio(
     ``box`` 默认宝箱 #1；宝箱 #2 传 ``WEEKLY_CHEST2_BOX``（两档位置不同，
     这块区域必须跟着槽位走，否则量的是隔壁箱子）。
     """
-    x, y, width, height = box
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    patch = screen[
-        round(y * scale_y) : round(y * scale_y) + round(height * scale_y),
-        round(x * scale_x) : round(x * scale_x) + round(width * scale_x),
-    ]
+    patch = _read_world_boss_crop(screen, box, reference_size)
     if patch.size == 0:
         return 0.0
     frame_v = float(cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)[:, :, 2].mean())
@@ -313,12 +316,9 @@ def select_team_count_glyph(
     保证「造模板」与「读画面」走同一条路。
     """
     x0, y0, x1, y1 = SELECT_TEAM_COUNT_REGION
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    patch = screen[
-        round(y0 * scale_y) : round(y1 * scale_y),
-        round(x0 * scale_x) : round(x1 * scale_x),
-    ]
+    patch = _read_world_boss_crop(
+        screen, (x0, y0, x1 - x0, y1 - y0), reference_size, scale_endpoints=True,
+    )
     if patch.size == 0:
         return None
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
@@ -397,12 +397,9 @@ def team_detail(
 ) -> float:
     """量队伍槽位区的画面细节量（拉普拉斯方差；越大越像「有头像」）。"""
     x0, y0, x1, y1 = TEAM_SLOTS_ROI
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    patch = screen[
-        round(y0 * scale_y) : round(y1 * scale_y),
-        round(x0 * scale_x) : round(x1 * scale_x),
-    ]
+    patch = _read_world_boss_crop(
+        screen, (x0, y0, x1 - x0, y1 - y0), reference_size, scale_endpoints=True,
+    )
     if patch.size == 0:
         return 0.0
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)

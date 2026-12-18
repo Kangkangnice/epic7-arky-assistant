@@ -198,8 +198,20 @@ def _blocked(message: str, code: str, error: Exception | None = None) -> Preflig
     return PreflightReport(PreflightStatus.BLOCK, message, error_code=code)
 
 
-def _probe_content_frame(screen: np.ndarray) -> tuple[int, int] | PreflightReport:
-    """Validate the native RGB contract and actual spatial detail separately."""
+def _has_legacy_contrast(screen: np.ndarray) -> bool:
+    """Apply the existing std>=1 gate without allocating a compatibility frame."""
+    width, height = frame_geometry.REFERENCE_SIZE
+    count = width * height * 3
+    total = int(np.sum(screen, dtype=np.uint64))
+    squares = int(np.einsum("ijk,ijk->", screen, screen, dtype=np.uint64))
+    # Implicit padding contributes zeros only to the population size.
+    return count * squares - total * total >= count * count
+
+
+def _probe_content_frame(
+    screen: np.ndarray, *, content_capture: bool,
+) -> tuple[int, int] | PreflightReport:
+    """Validate actual RGB while preserving the production contrast gate."""
     size = frame_geometry.RENDER_SIZE
     try:
         frame_geometry.require_render_frame(screen)
@@ -210,11 +222,14 @@ def _probe_content_frame(screen: np.ndarray) -> tuple[int, int] | PreflightRepor
         )
 
     note("frame_dimensions", width=size[0], height=size[1], coordinate_space="content")
-    # A uniformly colored RGB frame can vary across channels, but not spatially.
-    # Do not count the old canvas's artificial black border as image variation.
-    if max(float(screen[:, :, channel].std()) for channel in range(3)) < 1.0:
+    if content_capture:
+        # The content-only diagnostic asks specifically for spatial variation.
+        has_detail = max(float(screen[:, :, channel].std()) for channel in range(3)) >= 1.0
+    else:
+        has_detail = _has_legacy_contrast(screen)
+    if not has_detail:
         return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
-    return size
+    return size if content_capture else frame_geometry.REFERENCE_SIZE
 
 
 def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> PreflightReport:
@@ -231,34 +246,22 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> Prefli
                  before_reference="after_window_restore_before_resize")
     stage("capture")
     try:
-        screen = window.capture_content() if content_capture else window.capture()
+        screen = window.capture_content()
     except Exception as error:
         return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
 
-    if content_capture:
-        checked = _probe_content_frame(screen)
-        if isinstance(checked, PreflightReport):
-            return checked
-        width, height = checked
-    else:
-        height, width = screen.shape[:2]
-        note("frame_dimensions", width=width, height=height)
-        if (width, height) != frame_geometry.REFERENCE_SIZE:
-            expected_width, expected_height = frame_geometry.REFERENCE_SIZE
-            return _blocked(
-                f"PC 画布尺寸异常：{width}x{height}，预期 {expected_width}x{expected_height}",
-                "ENV-CAP-003",
-            )
-        if float(np.asarray(screen).std()) < 1.0:
-            return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
+    checked = _probe_content_frame(screen, content_capture=content_capture)
+    if isinstance(checked, PreflightReport):
+        return checked
 
+    width, height = frame_geometry.RENDER_SIZE
     finish_stage(width=width, height=height)
     note("input_condition", status="not_live_tested")
     return PreflightReport(
         PreflightStatus.PASS,
         f"PC 客户端检查通过：客户区 {calibration.before.width}x{calibration.before.height}"
         f" → {calibration.after.width}x{calibration.after.height}",
-        (width, height),
+        checked,
     )
 
 
@@ -272,9 +275,10 @@ def run_preflight(
     adb_connection: AdbConnection | None = None,
     content_capture: bool = False,
 ) -> PreflightReport:
-    """Probe the existing canvas by default, or explicitly inspect native game RGB.
+    """Read backend-native RGB; keep the production gate and logical size by default.
 
-    Opt-in changes the capture check only, not PC calibration, input mapping, or Runtime.
+    The explicit content-only diagnostic reports native size and spatial contrast.
+    Neither mode changes calibration, input mapping, or route execution.
     """
     stage("system")
     system = platform_name or platform.system()
@@ -314,28 +318,16 @@ def run_preflight(
     finish_stage(package=getattr(probe, "game_package", ""))
     stage("capture")
     try:
-        screen = probe.capture_content() if content_capture else probe.capture()
-        if content_capture:
-            checked = _probe_content_frame(screen)
-            if isinstance(checked, PreflightReport):
-                return checked
-            width, height = checked
-        else:
-            height, width = screen.shape[:2]
-            note("frame_dimensions", width=width, height=height)
-            if (width, height) != frame_geometry.REFERENCE_SIZE:
-                expected_width, expected_height = frame_geometry.REFERENCE_SIZE
-                return _blocked(
-                    f"画布尺寸异常：{width}x{height}，预期 {expected_width}x{expected_height}",
-                    "ENV-CAP-003",
-                )
-            if float(np.asarray(screen).std()) < 1.0:
-                return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
+        screen = probe.capture_content()
+        checked = _probe_content_frame(screen, content_capture=content_capture)
+        if isinstance(checked, PreflightReport):
+            return checked
     except Exception as error:
         return _blocked(str(error), "ENV-CAP-001", error)
 
     # 截图能过、点击未必能过：模拟器若以管理员启动，输入会被 UIPI 静默拦掉。
     # 这一步只提示、不阻断 —— 检测本身是成功的，见 PreflightReport.warning。
+    width, height = frame_geometry.RENDER_SIZE
     finish_stage(width=width, height=height)
     stage("input_condition")
     warning = privilege_warning_for(probe) if probe is not None else None
@@ -343,7 +335,7 @@ def run_preflight(
     return PreflightReport(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
-        (width, height),
+        checked,
         emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
         adb_connection=getattr(probe, "connection", None),

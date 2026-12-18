@@ -103,6 +103,7 @@ FILES = {
     "desktop/report_storage.py": "desktop_report desktop_diagnostics",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
     "games/epic7/evidence/diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics desktop_report",
+    "games/epic7/evidence/moonlight_receipt_content.py": "moonlight_receipt_content global_popups",
     "games/epic7/account_profile.py": "account vision_ocr desktop_session",
     "games/epic7/evidence/pet_house_content.py": "pet_house_content pet_adoption navigation",
     "games/epic7/battle_tabs.py": "navigation navigation_plans labyrinth_stone expedition_runner tower_evidence",
@@ -282,6 +283,8 @@ def _module(result, path, symbols):
             _routes(result, TEXT)
     elif path == "games/epic7/shared_text.py":
         result.add("vision_ocr vision_text_mapping pc_text_transitions")
+        if "read_text_backed_atom_content" in symbols:
+            _routes(result, "sanctuary")
         if symbols & {"scan_repeated_by_literal", "read_row_label", "_label_accepts"}:
             result.add("repeated_row_identity")
             _routes(result, ROWS)

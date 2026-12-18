@@ -37,6 +37,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.games.epic7.stamina import (
     STAMINA_REGIONS,
@@ -688,29 +689,35 @@ class TowerStateMachine:
 
     # ---- 战斗监督 ----
 
-    def _content_battle_match(self, render: np.ndarray, name: str) -> Match | None:
-        # Use the same template, search area and matcher policy as the legacy read.
-        # Only the local search window may include legacy padding.
+    def _content_battle_match(
+        self, render: np.ndarray, name: str, *, legacy_source: np.ndarray | None = None,
+    ) -> Match | None:
+        # Exact local search, including any border pixels inside that window.
+        # Shadow returns content coordinates; the default supervisor still
+        # exchanges old action points at the horizontal Runtime boundary.
         region = self._REGIONS[name]
-        roi = frame_geometry.render_roi_for_legacy_region(render, region)
         template = getattr(self.templates, name)
-        if roi is None or template is None:
+        if template is None:
             raise ValueError(f"unsupported tower content battle anchor: {name}")
-        height, width = roi.pixels.shape[:2]
-        local_region = (0, 0, width, height)
-        local_size = (width, height)
-        hit = locate_with_fallback(
-            name, roi.pixels, template,
-            self._THRESHOLDS.get(name, self._THRESHOLD),
-            region=local_region, reference_size=local_size,
-            mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
-        )
-        text = SHARED_TEXT_LABELS.get(name)
-        if hit is None and text is not None:
-            hit = confirm_text_template(roi.pixels, template, local_region, text, local_size)
+        source = render if legacy_source is None else legacy_source
+        with trace_reference_window(source, render, region) as pixels:
+            height, width = pixels.shape[:2]
+            local_region = (0, 0, width, height)
+            local_size = (width, height)
+            hit = locate_with_fallback(
+                name, pixels, template,
+                self._THRESHOLDS.get(name, self._THRESHOLD),
+                region=local_region, reference_size=local_size,
+                mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
+            )
+            text = SHARED_TEXT_LABELS.get(name)
+            if hit is None and text is not None:
+                hit = confirm_text_template(pixels, template, local_region, text, local_size)
         if hit is None:
             return None
-        x, y = roi.origin
+        x, y = region[:2]
+        if legacy_source is None:
+            y -= frame_geometry.LEGACY_TOP
         return Match((x + hit.center[0], y + hit.center[1]), hit.score, hit.scale)
 
     def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
@@ -800,8 +807,20 @@ class TowerStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
+        render = (
+            frame_geometry.canonical_render_view(screen)
+            if self._REFERENCE_SIZE == frame_geometry.REFERENCE_SIZE else None
+        )
+
+        def locate(name: str) -> Match | None:
+            if render is None or getattr(self.templates, name) is None:
+                return self._locate(screen, name)
+            return self._content_battle_match(render, name, legacy_source=screen)
+
+        # Keep the default layout/waiver and settlement ordering intact. Only
+        # the bounded control and terminal-anchor pixel reads are migrated.
         controls = observe_battle_controls(screen)
-        auto = self._locate(screen, "auto_off")
+        auto = locate("auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
         # 布局强证据与图标弱证据的合并见 `resolve_auto_state`。
         resolved = resolve_auto_state(controls, auto is not None)
@@ -822,21 +841,21 @@ class TowerStateMachine:
             # 真落到准备战斗页说明上一层的「下一层」没点成，那由状态超时兜。
             pre_battle_visible=False,
             battle_visible=(
-                self._locate(screen, "card_decide") is None
-                and self._locate(screen, "card_hint") is None
+                locate("card_decide") is None
+                and locate("card_hint") is None
                 and battle_scene_visible(screen)
             ),
             # 三选一、FAILED 及 CLEAR 均为战斗结束证据。
             # FAILED 交回状态机走 FloorTooHard 正常退出（夹具 `fixtures/epic7_tower/battle_failed.png`）。
             result_visible=(
                 (
-                    self._locate(screen, "card_decide") is not None
-                    and self._locate(screen, "card_hint") is not None
+                    locate("card_decide") is not None
+                    and locate("card_hint") is not None
                 )
-                or self._locate(screen, "battle_failed") is not None
+                or locate("battle_failed") is not None
                 # 顶层可直接进入 CLEAR（标定 0.8913）；双端共享此正向结算证据。
                 # 交回状态机后由 RESULT / CONQUERED 收尾，不增加战斗或资源授权。
-                or self._locate(screen, "result_clear") is not None
+                or locate("result_clear") is not None
             ),
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,

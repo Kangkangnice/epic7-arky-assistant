@@ -111,6 +111,7 @@ from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
 from auto_game_unified.core.visual_evidence import VisualKind
@@ -305,6 +306,7 @@ def claimable_rows(
     region: tuple[int, int, int, int] = REGIONS["claim_text"],
     reference_size: tuple[int, int] = REFERENCE_SIZE,
     threshold: float = DEFAULT_THRESHOLD,
+    content_pixels: bool = False,
 ) -> list[Match]:
     """精灵之森页上**所有**还能领的行，按**从上到下**排序（业务上就是人点过去的顺序）。
 
@@ -318,6 +320,23 @@ def claimable_rows(
     像素未过阈的候选须读出「领取奖励」才能确认身份。无法确认时抛
     ``InvalidVisualMeasurement``，由路线停止并留证，不视为没有可领奖励。
     """
+    if content_pixels:
+        if reference_size != REFERENCE_SIZE or region != REGIONS["claim_text"]:
+            raise ValueError("original claim rows require the registered search window")
+        with trace_reference_window(screen, screen, region) as patch:
+            size = (patch.shape[1], patch.shape[0])
+            return _measure_claimable_rows(patch, template, (0, 0, *size), size, threshold, region[:2])
+    return _measure_claimable_rows(screen, template, region, reference_size, threshold, (0, 0))
+
+
+def _measure_claimable_rows(
+    screen: np.ndarray, template: np.ndarray, region: tuple[int, int, int, int],
+    reference_size: tuple[int, int], threshold: float, origin: tuple[int, int],
+) -> list[Match]:
+    def at_reference(match: Match) -> Match:
+        x, y = match.center
+        return replace(match, center=(x + origin[0], y + origin[1])) if origin != (0, 0) else match
+
     measured = scan_repeated_with_fallback(
         "claim_text", screen, template, threshold, region=region,
         reference_size=reference_size,
@@ -335,12 +354,12 @@ def claimable_rows(
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {rows.rejection}")
     if rows.unconfirmed:
-        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
+        where = "、".join(f"{at_reference(match).center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
         raise InvalidVisualMeasurement(
             f"圣域可领行身份未确认 {len(rows.unconfirmed)} 处（{where}）："
             "既不点也不当作没有，停止留证"
         )
-    return sorted(rows.candidates, key=lambda match: (match.center[1], match.center[0]))
+    return sorted(map(at_reference, rows.candidates), key=lambda match: (match.center[1], match.center[0]))
 
 
 def find_claim_row(
@@ -456,3 +475,18 @@ def probe_care(
         match = replace(match, center=(x, y + legacy_dy))
     ratio = care_text_white_ratio(screen, box=box, reference_size=reference_size)
     return CareProbe(match=match, white_ratio=ratio, white_min=white_min)
+
+
+def probe_care_content(render: np.ndarray, template: np.ndarray) -> CareProbe:
+    """Measure the same physical care control and return the route's reference point."""
+    region = REGIONS["care_text"]
+    left, top = region[:2]
+    bx, by, bw, bh = CARE_BOX
+    with trace_reference_window(render, render, region) as patch:
+        size = (patch.shape[1], patch.shape[0])
+        result = probe_care(patch, template, region=(0, 0, *size), reference_size=size,
+                            box=(bx - left, by - top, bw, bh))
+    if result.match is None:
+        return result
+    x, y = result.match.center
+    return replace(result, match=replace(result.match, center=(left + x, top + y)))

@@ -23,7 +23,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import InvalidVisualMeasurement, Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
-from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -34,6 +34,7 @@ from auto_game_unified.games.epic7.evidence.sanctuary import (
     claim_row_label,
     claimable_rows,
     probe_care,
+    probe_care_content,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -145,6 +146,7 @@ class SanctuaryStateMachine:
         templates: SanctuaryTemplates | Path,
         *,
         initial_state: SanctuaryState = SanctuaryState.HOME,
+        content_pixels: bool = False,
     ) -> None:
         self.templates = (
             build_sanctuary_templates(templates)
@@ -152,6 +154,7 @@ class SanctuaryStateMachine:
             else templates
         )
         self.state = initial_state
+        self._content_pixels = content_pixels
         self.completed_cycles = 0
         # 收工理由（写进运行日志的「结论=」）。
         self.finish_reason = ""
@@ -164,9 +167,8 @@ class SanctuaryStateMachine:
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
-        return read_text_backed_atom(
-            screen, self.templates.evidence.atom(name), getattr(self.templates, name)
-        )
+        read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
+        return read(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -198,9 +200,12 @@ class SanctuaryStateMachine:
             screen,
             self.templates.claim_text,
             reference_size=self._REFERENCE_SIZE,
+            content_pixels=self._content_pixels,
         )
 
     def _care(self, screen: np.ndarray) -> CareProbe:
+        if self._content_pixels:
+            return probe_care_content(screen, self.templates.care_text)
         return probe_care(
             screen,
             self.templates.care_text,

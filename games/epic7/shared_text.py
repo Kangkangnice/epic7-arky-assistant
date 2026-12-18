@@ -21,7 +21,7 @@ from auto_game_unified.core.matcher import (
 
 
 from auto_game_unified.core.recognition_trace import (
-    CONTENT_PIXELS, frame_id, recognition_active, record_observation,
+    CONTENT_PIXELS, frame_id, recognition_active, record_observation, trace_reference_window,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
@@ -350,6 +350,29 @@ def read_text_backed_atom(
         match=match, alternative=None, rejection=None,
     )
     return NativeAtomReading(EvidenceTruth.PRESENT, attempt, match)
+
+
+def read_text_backed_atom_content(
+    render: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+) -> NativeAtomReading:
+    """Read one exact legacy search window from raw pixels without changing action coordinates."""
+    if atom.reference_size != frame_geometry.REFERENCE_SIZE or atom.region == (0, 0, *frame_geometry.REFERENCE_SIZE):
+        raise ValueError("an original frame requires a bounded legacy atom")
+    with trace_reference_window(render, render, atom.region) as region:
+        size = (region.shape[1], region.shape[0])
+        local_atom = replace(atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False)
+        reading = read_text_backed_atom(region, local_atom, template)
+    dx, dy = atom.region[:2]
+
+    def reference(match: Match | None) -> Match | None:
+        if match is None:
+            return None
+        x, y = match.center
+        return replace(match, center=(x + dx, y + dy))
+
+    return replace(reading, candidate=reference(reading.candidate), attempt=replace(
+        reading.attempt, match=reference(reading.attempt.match), alternative=reference(reading.attempt.alternative),
+    ))
 
 
 # ---- 逐行控件的身份判据：像素给位置，文字给身份 --------------------------

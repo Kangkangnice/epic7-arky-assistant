@@ -6,6 +6,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified.core import frame_geometry as geometry
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import battle_controls, tower
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
@@ -27,10 +28,11 @@ def read_tower(name):
 
 @pytest.fixture(params=("emulator", "pc"))
 def machine(request):
-    return tower.TowerStateMachine(
-        resolve_template_dir(ROOT / "games/epic7/templates/tower", request.param),
-        initial_state=tower.TowerState.BATTLE,
-    )
+    with matching_backend(request.param):
+        yield tower.TowerStateMachine(
+            resolve_template_dir(ROOT / "games/epic7/templates/tower", request.param),
+            initial_state=tower.TowerState.BATTLE,
+        )
 
 
 @pytest.mark.parametrize(
@@ -89,3 +91,69 @@ def test_raw_shadow_does_not_identify_entry_or_treat_invalid_input_as_exit(machi
     assert machine.observe_battle_content(
         np.zeros_like(geometry.render_view(frame))
     ) is EVIDENCE.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    "group,name",
+    (
+        ("epic7_tower", "battle_manual_auto_icon_dead_zone"),
+        ("epic7_tower", "battle_failed"),
+        ("epic7_tower", "result"),
+        ("epic7_tower", "card"),
+        ("epic7_tower", "team"),
+        ("epic7_expedition", "battle_auto_already_on_live"),
+    ),
+)
+def test_default_tower_supervisor_reads_exact_bounded_anchor_evidence(machine, group, name, monkeypatch):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+
+    frame = read_archive(group, name)
+    actual_view = geometry.canonical_render_view
+    with monkeypatch.context() as scoped:
+        scoped.setattr(geometry, "canonical_render_view", lambda _: None)
+        with recognition_scope() as previous_trace:
+            note_frame(frame)
+            previous = machine.observe_battle(frame, frame)
+
+    def forbid(*_args, **_kwargs):
+        pytest.fail("default supervisor must not reconstruct a full frame or use the old anchor reader")
+
+    original_native_match = machine._content_battle_match
+    names = []
+
+    def bounded(render, name, *, legacy_source=None):
+        names.append(name)
+        assert legacy_source is frame
+        assert np.shares_memory(render, actual_view(frame))
+        return original_native_match(render, name, legacy_source=legacy_source)
+
+    monkeypatch.setattr(geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(machine, "_locate", forbid)
+    monkeypatch.setattr(machine, "_content_battle_match", bounded)
+    with recognition_scope() as migrated_trace:
+        note_frame(frame)
+        migrated = machine.observe_battle(frame, frame)
+    assert names and names[0] == "auto_off"
+    assert migrated == previous
+    assert list(migrated_trace.events) == list(previous_trace.events)
+
+
+def test_default_supervisor_never_toggles_when_failure_overlaps_dark_manual_hud(machine):
+    from auto_game_unified.core.battle_supervisor import BattleConfig, BattleOutcome, BattleSupervisor
+    from auto_game_unified.core.recovery import RecoveryGate
+    from auto_game_unified.core.runtime import Runtime
+
+    manual = read_tower("battle_manual_auto_icon_dead_zone")
+    conflict = read_tower("battle_failed")
+    for x, y, w, h in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+        conflict[y:y + h, x:x + w] = manual[y:y + h, x:x + w]
+    frames = iter((manual, conflict, conflict.copy()))
+    clicks = []
+    runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _: None)
+    gate = RecoveryGate()
+    supervisor = BattleSupervisor(
+        runtime, gate, BattleConfig(mode="tower"), now=lambda: 1., sleep=lambda _: None,
+    )
+    assert supervisor.run(machine.observe_battle, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not gate.locked
+    assert not clicks

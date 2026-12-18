@@ -851,3 +851,51 @@ def test_claim_row_content_view_preserves_clicks_and_diagnostic_coordinates(monk
         before = [event for event in baseline.events if event["name"] == "repeated_scan"]
         assert now and now == before
         assert all(event["frame"] == 1 for event in now)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_only_runner_completes_same_two_verified_receipts(backend, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    captured = _script(*FULL_CHAIN)
+    frames = [frame_geometry.render_view(image).copy() for image in captured]
+    original = build_machine()
+    expected = FakeRuntime(captured)
+    with matching_backend(backend):
+        expected_runner = SanctuaryRunner(original, expected, sleep=lambda _: None, poll_seconds=0)
+        assert expected_runner.run(max_cycles=1) == 1
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("original-only Sanctuary replay must not reconstruct the full compatibility frame")
+
+    read_window = frame_geometry.render_roi_for_legacy_region
+
+    def bounded(render, region, **kwargs):
+        assert render.shape == (1080, 1920, 3)
+        assert region[2] * region[3] < 1982 * 1132
+        return read_window(render, region, **kwargs)
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
+    machine = sanctuary.SanctuaryStateMachine(original.templates, content_pixels=True)
+    runtime = FakeRuntime(frames)
+    with matching_backend(backend):
+        runner = SanctuaryRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0)
+        assert runner.run(max_cycles=1) == 1
+    assert runtime.clicks == expected.clicks
+    assert runner.route_note() == expected_runner.route_note()
+    assert machine.finish_reason == original.finish_reason
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_only_care_preserves_bright_and_cooldown_decisions(backend):
+    from auto_game_unified.core import frame_geometry
+
+    baseline = build_machine()
+    original = sanctuary.SanctuaryStateMachine(baseline.templates, content_pixels=True)
+    with matching_backend(backend):
+        for fixture in ("forest_care_ready", "forest_all_done"):
+            archived = frame(fixture)
+            physical = frame_geometry.render_view(archived).copy()
+            assert original.next_action(physical) == baseline.next_action(archived)
+            assert original.care_probe == baseline.care_probe

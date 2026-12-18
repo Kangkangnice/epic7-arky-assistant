@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from enum import Enum
 import hashlib
@@ -28,6 +29,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.vision_session import read_profile_atom
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change
@@ -144,24 +146,45 @@ def find_battle_guide_dont_show(
     return Match(dont_show.center, min(title.score, dont_show.score))
 
 
+@contextmanager
+def _story_button_window(screen: np.ndarray, render: np.ndarray | None):
+    if render is None:
+        yield screen, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE, (0, 0)
+        return
+    with trace_reference_window(screen, render, _WATCH_STORY_REGION) as patch:
+        size = patch.shape[1], patch.shape[0]
+        yield patch, (0, 0, *size), size, _WATCH_STORY_REGION[:2]
+
+
+def _watch_story_screen_region(screen, region, reference_size):
+    sx = screen.shape[1] / reference_size[0]
+    sy = screen.shape[0] / reference_size[1]
+    x, y, w, h = region
+    return round(x * sx), round(y * sy), round(w * sx), round(h * sy)
+
+
+def _story_button_point(match: Match | None, origin: tuple[int, int]) -> Match | None:
+    if match is None or origin == (0, 0):
+        return match
+    return Match((origin[0] + match.center[0], origin[1] + match.center[1]), match.score, match.scale)
+
+
 def find_watch_story_button(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.72,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the white watch-story glyph without depending on stage artwork."""
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
-    x, y, width, height = _WATCH_STORY_REGION
-    x, y, width, height = (
-        round(x * scale_x),
-        round(y * scale_y),
-        round(width * scale_x),
-        round(height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    with _story_button_window(screen, content_render) as (pixels, region, reference_size, origin):
+        match = _watch_story_button(pixels, region, reference_size, template, threshold)
+        return _story_button_point(match, origin)
+
+
+def _watch_story_button(screen, region, reference_size, template, threshold) -> Optional[Match]:
+    x, y, width, height = _watch_story_screen_region(screen, region, reference_size)
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 150])
     upper = np.array([179, 90, 255])
@@ -169,7 +192,7 @@ def find_watch_story_button(
         cv2.inRange(search_hsv, lower, upper),
         cv2.inRange(template_hsv, lower, upper),
         threshold,
-        reference_size=(_WATCH_STORY_REGION[2], _WATCH_STORY_REGION[3]),
+        reference_size=region[2:],
     )
     if match is None:
         return None
@@ -181,23 +204,25 @@ def find_prepare_battle_button(
     primary_template: np.ndarray,
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """识别按钮白字；多个外观候选取最高有效分。
 
     PC 两套准备战斗外观交叉标定 1.0000 / 0.8515；各候选使用相同阈值。
     """
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
-    x, y, width, height = _WATCH_STORY_REGION
-    x, y, width, height = (
-        round(x * scale_x),
-        round(y * scale_y),
-        round(width * scale_x),
-        round(height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    with _story_button_window(screen, content_render) as (pixels, region, reference_size, origin):
+        match = _prepare_battle_button(
+            pixels, region, reference_size, primary_template, updated_template, threshold,
+        )
+        return _story_button_point(match, origin)
+
+
+def _prepare_battle_button(
+    screen, region, reference_size, primary_template, updated_template, threshold,
+) -> Optional[Match]:
+    x, y, width, height = _watch_story_screen_region(screen, region, reference_size)
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 150])
     upper = np.array([179, 90, 255])
     search_mask = cv2.inRange(search_hsv, lower, upper)
@@ -213,7 +238,7 @@ def find_prepare_battle_button(
             search_mask,
             cv2.inRange(template_hsv, lower, upper),
             threshold,
-            reference_size=(_WATCH_STORY_REGION[2], _WATCH_STORY_REGION[3]),
+            reference_size=region[2:],
         )
         if match is not None:
             matches.append(match)
@@ -223,13 +248,13 @@ def find_prepare_battle_button(
     # 平滑可能显出被覆盖按钮；要求同中心白描边 >=0.80 且平滑 >=0.95。
     for template in updated:
         foreground = find_best_template(
-            screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            screen, template, region, reference_size,
             mode=MATCH_MODE_WHITE_MASK,
         )
         if foreground is None or foreground.score < 0.80:
             continue
         candidate = find_template(
-            screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            screen, template, 0.95, region, reference_size,
             mode=MATCH_MODE_SMOOTH,
         )
         if candidate is not None and candidate.center == foreground.center:

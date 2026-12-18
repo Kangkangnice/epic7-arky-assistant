@@ -1,14 +1,15 @@
 """Replay the recorded achievement entry and reward segments offline."""
 
-from pathlib import Path
 import re
+from pathlib import Path
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -379,8 +380,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     assert reads and not [path for path in reads if "pc" in path.parts]
 
 
-@pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend):
+def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, raw, from_lobby):
     """从成就页接力，把 ``test_achievement_reward_segment`` 延伸到业务完成。
 
     两端使用**同一组**现成真机帧（各自经 ``resolve_template_dir`` 装配，PC 仍不读
@@ -422,6 +422,11 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
         (greys[2], (83, 572, 99, 588)),          # switch-class → 第 4 个分类
         (greys[3], None),                         # 已收工：只观察
     ]
+    if from_lobby:
+        steps[:0] = [
+            (lobby, (1795, 55, 1985, 165)),
+            (load("quick_menu_pc_live_20261108"), (1395, 750, 1485, 850)),
+        ]
     clicks = []
     logs = []
     reads = []
@@ -463,12 +468,24 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     def unexpected_input(*args):
         pytest.fail(f"出现预期之外的窗口输入：{args}")
 
-    runtime = Runtime(
-        capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
-        emit=logs.append, monotonic=lambda: ticks * 5.0,
-        diagnostic_dir=tmp_path,
-    )
-    # Keep diagnostic bookkeeping without writing copies of the recorded frames.
+    def physical_click(point):
+        logical = frame_geometry.to_legacy_point(point)
+        assert logical is not None
+        click(logical)
+
+    window = Mock()
+    window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+    window.click_content.side_effect = physical_click
+    window.swipe_content.side_effect = unexpected_input
+    window.back.side_effect = unexpected_input
+    window.wake_content.side_effect = unexpected_input
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
+    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend,
+                                  raw_landscape_capture=raw)
+    monkeypatch.setattr(runtime, "_emit", logs.append)
+    monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
     imread = cv2.imread
     monkeypatch.setattr(cv2, "imread", track_read)
@@ -477,16 +494,20 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
     spec = get_mode("achievement")
+    if raw:
+        def forbid_embedding(*_args):
+            pytest.fail("original achievement must not build the old full canvas")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embedding)
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
-        start_state=spec.default_state, window_backend=backend,
+        start_state=spec.default_state, window_backend=backend, raw_landscape_capture=raw,
         sleep=lambda _seconds: None,
     )
 
-    assert actions == [
-        "claim-all", "close-reward-popup",
-        "switch-class", "switch-class", "switch-class",
-    ], actions
+    entry_actions = ["打开快捷菜单", "进入成就"] if from_lobby else []
+    assert actions == [*entry_actions, "claim-all", "close-reward-popup",
+                       "switch-class", "switch-class", "switch-class"], actions
     assert len(clicks) == len(steps) - 1
     switch_clicks = [
         point
@@ -502,3 +523,14 @@ def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, b
     assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
     assert reads
     assert not [path for path in reads if "pc" in path.parts]
+    return tuple(actions), tuple(clicks), result
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("from_lobby", [False, True], ids=["resume", "lobby"])
+def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend, from_lobby):
+    with monkeypatch.context() as legacy:
+        before = _replay_achievement_business_completion(legacy, tmp_path / "legacy", backend, raw=False, from_lobby=from_lobby)
+    with monkeypatch.context() as original:
+        after = _replay_achievement_business_completion(original, tmp_path / "original", backend, raw=True, from_lobby=from_lobby)
+    assert before == after

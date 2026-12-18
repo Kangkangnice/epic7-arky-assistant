@@ -12,6 +12,10 @@ review_when: 画布参考尺寸、截图入口、坐标变换或实机放行门�
 
 删除完整旧画布前，显式运行 `python -m pytest auto_game_unified/tests/default_raw_cutover_gate.py`。门禁拦截默认 Runtime 生成旧画布，并检查双端取帧、圣域和世界首领收尾、社区竖屏回横屏；兼容阶段本门禁应失败，不是普通回归的跳过项。 原图运行候选显式绑定横屏取图与已迁移的弹窗守卫；遇到未迁移的全屏关窗，或复抓变成旧画布/竖屏，应停止而不是换算后继续点击。
 
+内部回放从实际任务入口装配横屏原图取图、弹窗守卫、路线状态机和回大厅，且禁止生成完整补边画布。覆盖圣域两项领取、世界首领两场结算及宝箱、成就领取和分类切换；动作、回执、计数和回大厅均与兼容路径对照。回放通过设备替身校验输入；成就部分分类状态由存档组合构成。不能据此放行实机。常规启动与每日段间探针仍使用兼容画布。
+
+`python -m pytest auto_game_unified/tests/test_shared_pc_business_replay.py -k "sanctuary or world_boss"` 和 `python -m pytest auto_game_unified/tests/test_shared_pc_scenarios.py -k achievement` 用于单路线复核，不代替默认切换门禁。
+
 ## 1. 上机前
 
 - 使用项目固定 Python 版本。从仓库父目录执行命令，检出的包目录命名为 auto_game_unified。先确认正常的 PC 窗口模式、客户区 1920×1080；模拟器则只保留要测的一台实例或沿用已有明确 ADB 绑定。不要用调低阈值、改变 DPI 或强拉伸的方式把环境检查变绿。

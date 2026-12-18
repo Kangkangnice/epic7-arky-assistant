@@ -24,7 +24,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import trace_reference_window
-from auto_game_unified.core.battle_supervisor import valid_game_frame
+from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
@@ -32,7 +32,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.visual_geometry import hsv_fraction
@@ -225,6 +225,13 @@ def return_home_v2(
     started_at = runtime.now()
     stable = StableObservation(required=2)
     verifier = _ActionVerifier(runtime, observe, sleep, poll_seconds)
+    content_pixels = getattr(runtime, "raw_landscape_capture", False) is True
+    valid_frame = valid_game_frame_content if content_pixels else valid_game_frame
+    if content_pixels and observe is None:
+        raise SceneEvidenceUnconfirmed("原图回大厅未接入页面识别，未发送返回操作")
+
+    def locate(screen: np.ndarray, template: np.ndarray, name: str) -> Match | None:
+        return _locate(screen, template, name, content_pixels=content_pixels)
 
     def _observe_page(screen: np.ndarray) -> str:
         """取页面身份字符串（与导航层 ``observe`` 同一套口径）。
@@ -233,10 +240,14 @@ def return_home_v2(
         认大厅、其余记为非大厅；两种情况均使用页面名连续两帧稳定约定。
         """
         if observe is None:
-            return "lobby" if _at_lobby(screen, templates) else "unknown"
+            return "lobby" if _at_lobby(screen, templates, content_pixels=content_pixels) else "unknown"
         try:
             return observe(screen) or ""
-        except Exception:
+        except SceneEvidenceUnconfirmed:
+            raise
+        except Exception as error:
+            if content_pixels:
+                raise SceneEvidenceUnconfirmed("原图回大厅页面判据异常，未发送返回操作") from error
             return ""
 
     while True:
@@ -253,7 +264,7 @@ def return_home_v2(
 
         # 无效游戏帧只等，不执行返回动作；持续无效时退出并保留诊断。
         # 帧有效性与导航层共用，每个有效帧只进行一次判页。
-        if not valid_game_frame(screen):
+        if not valid_frame(screen):
             invalid_count += 1
             if invalid_count >= invalid_frame_limit:
                 diagnostic = _save(runtime, "return_home_v2_black_screen")
@@ -266,6 +277,8 @@ def return_home_v2(
         invalid_count = 0
 
         observed = _observe_page(screen)
+        if content_pixels and not observed:
+            raise SceneEvidenceUnconfirmed("原图回大厅没有页面观测，未发送返回操作")
         last_observed = observed
         is_stable = stable.update(observed)
 
@@ -309,7 +322,7 @@ def return_home_v2(
         # 菜单展开后点酒馆；各点击分支遵守 is_retired 停用闸门。
         # 菜单身份由 observe 确认，图标标定0.997+，全库次高0.41。
         # 不要求大网格模板命中：动态底图下可降至0.7977（阈0.82），酒杯仍0.9979。
-        tavern = _locate(screen, templates.quick_menu_tavern, "quick_menu_tavern")
+        tavern = locate(screen, templates.quick_menu_tavern, "quick_menu_tavern")
         if (
             observed == "quick_menu"
             and tavern is not None
@@ -331,24 +344,24 @@ def return_home_v2(
         # ④ 在局内（右上角有 ‖）⇒ 按 ESC。
         #    ⚠️ 必须在「蓝色四格」**前面**：局内那颗四格是灰的，但亮度变化骗不过
         #    模板匹配（商店帧实测 0.9053）⇒ 不先挡住就会去点灰按钮。
-        if _locate(screen, templates.pause_icon, "pause_icon") is not None:
+        if locate(screen, templates.pause_icon, "pause_icon") is not None:
             back_count = verifier.press_esc(back_count, observed, screen, "局内")
             stable.reset()
             continue
 
         # ⑤ 暂停菜单 ⇒ 点「放弃战斗」。
-        pause_menu = _locate(screen, templates.pause_title, "pause_title")
+        pause_menu = locate(screen, templates.pause_title, "pause_title")
         if pause_menu is not None and not verifier.is_retired("放弃战斗", observed):
-            give_up = _locate(screen, templates.giveup_button, "giveup_button")
+            give_up = locate(screen, templates.giveup_button, "giveup_button")
             if give_up is None:
                 # 页面名可以先稳定，按钮仍在淡入。复抓后仍要确认暂停页，
                 # 画面已换时交回主循环判断前景。
                 sleep(poll_seconds)
                 screen = runtime.capture()
-                if _locate(screen, templates.pause_title, "pause_title") is None:
+                if locate(screen, templates.pause_title, "pause_title") is None:
                     stable.reset()
                     continue
-                give_up = _locate(screen, templates.giveup_button, "giveup_button")
+                give_up = locate(screen, templates.giveup_button, "giveup_button")
             if give_up is None:
                 diagnostic = (
                     runtime.save_diagnostic("return_home_pause_without_giveup", screen)
@@ -370,7 +383,7 @@ def return_home_v2(
             continue
 
         # ⑥ 放弃确认框 ⇒ 点「结束」。
-        finish = _locate(
+        finish = locate(
             screen, templates.giveup_dialog_finish, "giveup_dialog_finish"
         )
         if finish is not None and not verifier.is_retired(
@@ -390,7 +403,7 @@ def return_home_v2(
             continue
 
         # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
-        activity_close = _activity_close_point(screen, templates)
+        activity_close = _activity_close_point(screen, templates, content_pixels=content_pixels)
         if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
             runtime.log(
                 f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
@@ -408,7 +421,10 @@ def return_home_v2(
             continue
 
         # 未知整屏通知的关闭控件；按 is_retired 限制重复输入。
-        notice = _notice_close_point(screen, templates) if observed == "unknown" else None
+        notice = (
+            _notice_close_point(screen, templates, content_pixels=content_pixels)
+            if observed == "unknown" else None
+        )
         if notice is not None and not verifier.is_retired("关闭整屏提示", observed):
             runtime.log(
                 f"模式=导航 流程=v2 页面=整屏提示 动作=点击关闭 "
@@ -427,7 +443,9 @@ def return_home_v2(
         if not any((pause_menu, finish, activity_close, notice)) and not verifier.is_retired(
             "打开快捷菜单", observed
         ):
-            blue_grid = _visible_quick_menu_button(screen, templates.quick_menu_button)
+            blue_grid = _visible_quick_menu_button(
+                screen, templates.quick_menu_button, content_pixels=content_pixels,
+            )
             if blue_grid is not None:
                 runtime.log(
                     f"模式=导航 流程=v2 动作=打开快捷菜单 "
@@ -443,6 +461,8 @@ def return_home_v2(
                 continue
 
         # 身份未知时询问有界大厅观赏模式唤醒器；输入后交回主循环重新识别。
+        if observed == "unknown" and content_pixels:
+            raise SceneEvidenceUnconfirmed("原图未确认回大厅路径，未尝试观赏模式唤醒或返回")
         if observed == "unknown" and spectator_wake is not None:
             spectator = spectator_wake.handle(screen, context="等大厅")
             if spectator is SpectatorWakeResult.CLICKED:
@@ -471,6 +491,7 @@ class _ActionVerifier:
         poll_seconds: float,
     ) -> None:
         self._runtime = runtime
+        self._content_pixels = getattr(runtime, "raw_landscape_capture", False) is True
         self._observe = observe
         self._sleep = sleep
         self._poll_seconds = poll_seconds
@@ -505,6 +526,8 @@ class _ActionVerifier:
         ``lambda x=x:`` 把值绑进闭包）。
         """
         before = self._page_of(before_screen)
+        if self._content_pixels and not before:
+            raise SceneEvidenceUnconfirmed("原图回大厅动作来源未确认，未发送输入")
         self._runtime.log(
             f"模式=导航 流程=v2 动作={action} 状态=已发出 动作前页面={before or '未知'}"
         )
@@ -647,6 +670,8 @@ class _ActionVerifier:
                     return False
                 self._sleep(self._poll_seconds)
 
+        if self._content_pixels:
+            raise SceneEvidenceUnconfirmed("原图回大厅未接入页面验收")
         self._log_downgrade_once()
         return _StableTwo.sees_change(before_screen, self._runtime.capture())
 
@@ -657,6 +682,8 @@ class _ActionVerifier:
         try:
             return observe(screen) or ""
         except Exception as error:  # noqa: BLE001 —— 认不出不等于流程该崩
+            if self._content_pixels:
+                raise SceneEvidenceUnconfirmed("原图回大厅页面验收异常，停止后续输入") from error
             # ``observe`` 认不出来时会返回 ``unknown``/``invalid``，正常；
             # 真抛异常说明识别链路本身坏了 —— 不该让回家流程跟着崩，
             # 但**必须留痕**，否则又是「悄悄降级」。

@@ -20,7 +20,9 @@ from typing import Any, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, find_template, load_template
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.games.epic7.evidence.achievement import (
     CLASS_COUNT,
     CLASS_ICON_POINTS,
@@ -117,8 +119,11 @@ class AchievementStateMachine:
         self,
         templates: AchievementTemplates,
         initial_state: AchievementState = AchievementState.PAGE,
+        *,
+        content_pixels: bool = False,
     ) -> None:
         self.templates = templates
+        self.content_pixels = content_pixels
         self.state = initial_state
         # 业务进度：只在「4 个分类全都没有角标」那一刻 +1，且只加一次
         # （主循环每帧都会再问一次 next_action，不加锁会重复计数）。
@@ -148,24 +153,41 @@ class AchievementStateMachine:
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
-        match = find_template(
-            screen,
-            template,
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-        )
-        # 双端共用文字兜底。
+        if self.content_pixels:
+            with trace_reference_window(screen, screen, atom.region) as local:
+                size = (local.shape[1], local.shape[0])
+                match = self._locate_window(local, name, template, atom.threshold, (0, 0, *size), size)
+            if match is None:
+                return None
+            x, y = atom.region[:2]
+            point = (x + match.center[0], y + match.center[1])
+            if frame_geometry.to_render_point(point) is None:
+                return None
+            return Match(point, match.score, match.scale)
+        return self._locate_window(screen, name, template, atom.threshold, atom.region, atom.reference_size)
+
+    @staticmethod
+    def _locate_window(
+        screen: np.ndarray, name: str, template: np.ndarray, threshold: float,
+        region: tuple[int, int, int, int], reference_size: tuple[int, int],
+    ) -> Match | None:
+        match = find_template(screen, template, threshold, region=region, reference_size=reference_size)
         if match is not None:
             return match
         text = SHARED_TEXT_ANCHORS.get(name)
         if text is None:
             return None
-        match = confirm_text_template(screen, template, atom.region, text, atom.reference_size)
+        match = confirm_text_template(screen, template, region, text, reference_size)
         if name == "popup_close_reward" and match is not None:
-            # 共享模板的中心落在标签下方 17px；用本帧文字中心点击。
-            return find_exact_text(screen, atom.region, text, atom.reference_size)
+            return find_exact_text(screen, region, text, reference_size)
         return match
+
+    def _story_skip(self, screen: np.ndarray, *, confirm: bool) -> Match | None:
+        reader = find_story_skip_confirm if confirm else find_story_skip_button
+        template = self.templates.story_skip_confirm if confirm else self.templates.story_skip
+        if self.content_pixels:
+            return reader(screen, template, content_render=screen)
+        return reader(screen, template)
 
     def observe_page(self, screen: np.ndarray) -> Optional[AchievementState]:
         """弹窗优先于整页 —— 半透明遮罩下整页元素照样能命中高分。"""
@@ -173,9 +195,9 @@ class AchievementStateMachine:
             return AchievementState.REWARD_POPUP
         if self._locate(screen, "popup_close_effect") is not None:
             return AchievementState.EFFECT_POPUP
-        if find_story_skip_button(screen, self.templates.story_skip) is not None:
+        if self._story_skip(screen, confirm=False) is not None:
             return AchievementState.STORY
-        if find_story_skip_confirm(screen, self.templates.story_skip_confirm) is not None:
+        if self._story_skip(screen, confirm=True) is not None:
             return AchievementState.STORY_CONFIRM
         if self._locate(screen, "page_title") is not None:
             return AchievementState.PAGE
@@ -226,14 +248,15 @@ class AchievementStateMachine:
                 self._switch_sent,
             ) = snapshot
 
-    @staticmethod
-    def _frame_key(screen: np.ndarray) -> str:
+    def _frame_key(self, screen: np.ndarray) -> str:
         """画面指纹：只用来回答「这一帧和上一帧是不是同一帧」。
 
         下采样 8 倍再算，6.7 MB 的全屏降到 105 KB，几毫秒完成 ——
         它不参与任何判据，只服务于「同一帧重复问决策」这条去重。
         """
-        return hashlib.md5(screen[::8, ::8].tobytes()).hexdigest()
+        # Preserve the existing downsampling phase after removing the blank rows.
+        phase = (-frame_geometry.LEGACY_TOP) % 8 if self.content_pixels else 0
+        return hashlib.md5(screen[phase::8, ::8].tobytes()).hexdigest()
 
     def next_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         key = self._frame_key(screen)
@@ -279,7 +302,7 @@ class AchievementStateMachine:
             )
 
         if page is AchievementState.STORY:
-            match = find_story_skip_button(screen, self.templates.story_skip)
+            match = self._story_skip(screen, confirm=False)
             if match is None:  # pragma: no cover
                 raise UnrecognizedScreen("剧情页认到了但跳过键定位失败")
             return RouteAction(
@@ -291,7 +314,7 @@ class AchievementStateMachine:
             )
 
         if page is AchievementState.STORY_CONFIRM:
-            match = find_story_skip_confirm(screen, self.templates.story_skip_confirm)
+            match = self._story_skip(screen, confirm=True)
             if match is None:  # pragma: no cover
                 raise UnrecognizedScreen("跳过确认认到了但确认键定位失败")
             return RouteAction(
@@ -305,7 +328,7 @@ class AchievementStateMachine:
         return self._page_action(screen)
 
     def _page_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        selected = selected_class_index(screen)
+        selected = selected_class_index(screen, content_pixels=True) if self.content_pixels else selected_class_index(screen)
         if selected is None:
             return None
         pending = self._pending_switch
@@ -320,7 +343,7 @@ class AchievementStateMachine:
         self._visited.add(selected)
 
         # ① 领取优先（用户口径：先把所有红点领完，再看效果升级）
-        green = claim_all_green_ratio(screen)
+        green = claim_all_green_ratio(screen, content_pixels=True) if self.content_pixels else claim_all_green_ratio(screen)
         if green is None:
             raise UnrecognizedScreen("成就页「全部领取」颜色判据未知，不能跳过当前分类")
         if green >= CLAIM_ALL_GREEN_MIN or self.templates.shared_only:
@@ -361,7 +384,7 @@ class AchievementStateMachine:
             return None
 
         # 切换至另一个未访问分类；重复点击当前分类不能提供切换证据。
-        dots = class_dots(screen)
+        dots = class_dots(screen, content_pixels=True) if self.content_pixels else class_dots(screen)
         index = self._pick_class(dots)
         action = RouteAction(
             "switch-class",

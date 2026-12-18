@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
     ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed, ShopScanUnconfirmed,
@@ -112,6 +113,30 @@ def _sequence_runtime(
         monotonic=clock,
     )
     return runtime, sleep
+
+
+def test_original_unknown_return_does_not_wake_or_press_escape():
+    legacy = np.asarray(Image.open(
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "ticket_purchase_popup_pc_live_20261101.png"
+    ).convert("RGB"))
+    screen = frame_geometry.render_view(legacy)
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES),
+    )
+    click, back, wake = mock.Mock(), mock.Mock(), mock.Mock()
+    clock = _FakeClock()
+    runtime = Runtime(
+        lambda: screen, click, back=back, raw_landscape_capture=True,
+        monotonic=clock, emit=lambda _line: None,
+    )
+    with pytest.raises(SceneEvidenceUnconfirmed, match="未尝试观赏模式唤醒或返回"):
+        home_return_module.return_home_v2(
+            templates=templates, runtime=runtime, observe=lambda _screen: "unknown",
+            spectator_wake=wake, sleep=clock.advance,
+        )
+    click.assert_not_called()
+    back.assert_not_called()
+    wake.handle.assert_not_called()
 
 
 @pytest.mark.parametrize(

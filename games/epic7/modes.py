@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from functools import partial
 from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -253,6 +254,8 @@ class ModeSpec:
     # 空字符串表示未声明；None 刻意不展示内部轮次。
     player_result_unit: str | None = ""
     player_result_evidence: str = ""
+    # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
+    build_content_machine: MachineFactory | None = None
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -435,10 +438,13 @@ def _build_survivor(template_root: Path, state: str) -> SurvivorStateMachine:
     )
 
 
-def _build_world_boss(template_root: Path, state: str) -> WorldBossStateMachine:
+def _build_world_boss(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> WorldBossStateMachine:
     return WorldBossStateMachine(
         template_root / "world_boss",
         initial_state=WorldBossState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -458,20 +464,26 @@ def _build_knights_donation(template_root: Path, state: str) -> KnightsDonationS
     )
 
 
-def _build_sanctuary(template_root: Path, state: str) -> SanctuaryStateMachine:
+def _build_sanctuary(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> SanctuaryStateMachine:
     # 模板子目录是 templates/sanctuary；工厂必须把它当根，不能当 templates 根。
     return SanctuaryStateMachine(
         template_root / "sanctuary",
         initial_state=SanctuaryState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_achievement(template_root: Path, state: str) -> AchievementStateMachine:
+def _build_achievement(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> AchievementStateMachine:
     # 与圣域反过来：成就的模板根是 templates/achievement，但 story 的跳过图在
     # templates/story/，所以工厂吃**总根**，由 build_achievement_templates 自己拼。
     return AchievementStateMachine(
         build_achievement_templates(template_root),
         initial_state=AchievementState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -1282,6 +1294,7 @@ MODE_SPECS = {
         default_state=WorldBossState.HOME.value,
         states=frozenset(state.value for state in WorldBossState),
         build_machine=_build_world_boss,
+        build_content_machine=partial(_build_world_boss, content_pixels=True),
         runner_type=WorldBossRunner,
         # 每天固定 2 次（主页「剩余/上限」就是 2），用户明确要求「不要让我选择次数」。
         default_cycles=2,
@@ -1484,6 +1497,7 @@ MODE_SPECS = {
             if state is not SanctuaryState.FINISHED
         ),
         build_machine=_build_sanctuary,
+        build_content_machine=partial(_build_sanctuary, content_pixels=True),
         runner_type=SanctuaryRunner,
         # 每天跑一遍就够：圣域材料按天刷新，收完就没有可领的了 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1532,6 +1546,7 @@ MODE_SPECS = {
             if state is not AchievementState.DONE
         ),
         build_machine=_build_achievement,
+        build_content_machine=partial(_build_achievement, content_pixels=True),
         runner_type=AchievementRunner,
         # 一天领一遍就够，领完当天不会再长出来 ⇒ 不给用户选次数。
         cycles_editable=False,

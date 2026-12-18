@@ -8,7 +8,7 @@ business receipts and closeout all consume the recorded frames in production ord
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 from unittest.mock import Mock
@@ -19,7 +19,7 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry, matcher
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
@@ -161,6 +161,7 @@ def _run_replay(
     max_cycles=1,
     expect_closeout: bool = True,
     runtime_content_capture: bool = False,
+    raw_landscape_capture: bool = False,
 ):
     # Decode every fixture before installing the imread spy: only production
     # template reads belong in the evidence ledger.
@@ -254,9 +255,8 @@ def _run_replay(
         )
 
     if runtime_content_capture:
-        # Use the real default Runtime factory, replacing only the device boundary.
-        # Older archived screenshots are cropped to the physical pixels, as a
-        # real backend now supplies them, before the factory reconstructs the view.
+        # Replace only the device boundary. Archive frames are cropped to
+        # physical pixels, as supplied by real PC and emulator backends.
         window = Mock()
         window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
         window.capture.side_effect = AssertionError("route requested legacy backend capture")
@@ -275,10 +275,18 @@ def _run_replay(
         monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
         monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
         monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
-        runtime = main._build_runtime(route, dry_run=False, window_backend=backend)
-        monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
-        monkeypatch.setattr(runtime, "_emit", logs.append)
+        real_build_runtime = main._build_runtime
+
+        def build_replay_runtime(*args, **kwargs):
+            nonlocal runtime
+            assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
+            runtime = real_build_runtime(*args, **kwargs)
+            monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
+            monkeypatch.setattr(runtime, "_emit", logs.append)
+            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+            return runtime
     else:
+        assert not raw_landscape_capture
         runtime = Runtime(
             capture=capture,
             click=click,
@@ -288,7 +296,10 @@ def _run_replay(
             monotonic=lambda: ticks / 4,
             diagnostic_dir=tmp_path,
         )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+        monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+
+        def build_replay_runtime(*_args, **_kwargs):
+            return runtime
 
     imread = cv2.imread
 
@@ -300,7 +311,7 @@ def _run_replay(
 
     monkeypatch.setattr(cv2, "imread", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(main, "_build_runtime", build_replay_runtime)
 
     spec = get_mode(route)
     result = main.run_mode(
@@ -309,6 +320,7 @@ def _run_replay(
         max_cycles=max_cycles,
         start_state=spec.default_state,
         window_backend=backend,
+        raw_landscape_capture=raw_landscape_capture,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=lambda _seconds: None,
     )
@@ -329,6 +341,45 @@ def _run_replay(
     if expect_closeout:
         assert result.closeout_warning is None
     return result, logs, observed, reads
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(monkeypatch, tmp_path, backend):
+    original = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+
+    def reject_embed(_frame):
+        pytest.fail("explicit original Runtime allocated a full padded canvas")
+
+    window = Mock()
+    window.capture_content.return_value = original
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    runtime = main._build_runtime(
+        "sanctuary", dry_run=False, window_backend=backend, raw_landscape_capture=True,
+    )
+    assert runtime.capture() is original
+    runtime.click((90, 312), "目标准确换算")
+    window.click_content.assert_called_once_with((90, 260))
+    for shape in ((1132, 1982, 3), (1920, 1080, 3)):
+        window.capture_content.return_value = np.zeros(shape, dtype=np.uint8)
+        with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道"):
+            runtime.capture()
+    window.capture.assert_not_called()
+    assert window.click_content.call_count == 1
+
+
+def test_original_route_rejected_before_opening_device_without_registered_factory(monkeypatch):
+    factory = Mock(side_effect=AssertionError("unsupported route opened its device"))
+    monkeypatch.setattr(main, "_build_runtime", factory)
+    spec = replace(get_mode("pet_adoption"), build_content_machine=None)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有登记原图状态机"):
+        main.run_mode(
+            spec=spec, dry_run=False, max_cycles=1, start_state=spec.default_state,
+            raw_landscape_capture=True,
+        )
+    factory.assert_not_called()
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -369,6 +420,19 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_sanctuary(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_sanctuary_original_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit Sanctuary replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    _replay_sanctuary(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",
@@ -402,7 +466,8 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "sanctuary", stages, backend=backend, runtime_content_capture=True
+        monkeypatch, tmp_path, "sanctuary", stages, backend=backend, runtime_content_capture=True,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 1
     assert result.note and result.note == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
@@ -636,6 +701,19 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 def test_world_boss_default_two_battles_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    _replay_world_boss(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_world_boss_original_two_battles_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit World Boss replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    _replay_world_boss(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     first_home = Stage(
         "world_boss_home_two_attempts",
         _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
@@ -673,7 +751,8 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend, runtime_content_capture=True
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend, runtime_content_capture=True,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True

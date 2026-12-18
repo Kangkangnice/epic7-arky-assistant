@@ -15,6 +15,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     Match,
@@ -69,19 +70,25 @@ _GRADE_SORT_TOGGLE_RIGHT_ZONE = (1754, 266, 40, 33)
 _GRADE_SORT_DIRECTION_DIFF_MIN = 50.0
 
 
-def imprint_button_saturation(screen: np.ndarray) -> float:
+def imprint_button_saturation(screen: np.ndarray, *, content_pixels: bool = False) -> float:
     """刻印按钮圆盘的中位饱和度。
 
     置灰按钮有两种深浅（实测 S=39~73），正常蓝色按钮 S=112~120；
     饱和度不受亮度变化影响，是灰/蓝状态的可靠分类依据。
     英雄合成状态机与导航的页面识别共用。
     """
-    scale_x = screen.shape[1] / REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / REFERENCE_SIZE[1]
-    cx = round(BUTTON_CENTER[0] * scale_x)
-    cy = round(BUTTON_CENTER[1] * scale_y)
-    r = max(8, round(BUTTON_DISC_RADIUS * scale_x))
-    crop = screen[cy - r : cy + r, cx - r : cx + r]
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
+        r = BUTTON_DISC_RADIUS
+        cx, cy = BUTTON_CENTER
+        crop = _hero_content_window(screen, (cx - r, cy - r, 2 * r, 2 * r))
+    else:
+        scale_x = screen.shape[1] / REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / REFERENCE_SIZE[1]
+        cx = round(BUTTON_CENTER[0] * scale_x)
+        cy = round(BUTTON_CENTER[1] * scale_y)
+        r = max(8, round(BUTTON_DISC_RADIUS * scale_x))
+        crop = screen[cy - r : cy + r, cx - r : cx + r]
     hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
     h, w = crop.shape[:2]
     yy, xx = np.ogrid[:h, :w]
@@ -89,22 +96,33 @@ def imprint_button_saturation(screen: np.ndarray) -> float:
     return float(np.median(hsv[:, :, 1][disc]))
 
 
-def hero_tab_blue_pixel_counts(screen: np.ndarray) -> tuple[int, int]:
+def _hero_content_window(screen: np.ndarray, zone: tuple[int, int, int, int]) -> np.ndarray:
+    x, y, width, height = frame_geometry.ContentSearchRegion.from_legacy(zone).rect
+    return screen[y:y + height, x:x + width]
+
+
+def hero_tab_blue_pixel_counts(
+    screen: np.ndarray, *, content_pixels: bool = False,
+) -> tuple[int, int]:
     """Return blue-pixel evidence for the information and equipment tabs."""
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
 
     def count(zone: tuple[int, int, int, int]) -> int:
-        reference_width, reference_height = REFERENCE_SIZE
-        x, y, width, height = zone
-        scaled = (
-            round(x * screen.shape[1] / reference_width),
-            round(y * screen.shape[0] / reference_height),
-            round(width * screen.shape[1] / reference_width),
-            round(height * screen.shape[0] / reference_height),
-        )
-        sx, sy, sw, sh = scaled
-        crop = screen[sy : sy + sh, sx : sx + sw]
-        if (sw, sh) != (width, height):
-            crop = cv2.resize(crop, (width, height), interpolation=cv2.INTER_AREA)
+        if content_pixels:
+            crop = _hero_content_window(screen, zone)
+        else:
+            reference_width, reference_height = REFERENCE_SIZE
+            x, y, width, height = zone
+            sx, sy, sw, sh = (
+                round(x * screen.shape[1] / reference_width),
+                round(y * screen.shape[0] / reference_height),
+                round(width * screen.shape[1] / reference_width),
+                round(height * screen.shape[0] / reference_height),
+            )
+            crop = screen[sy : sy + sh, sx : sx + sw]
+            if (sw, sh) != (width, height):
+                crop = cv2.resize(crop, (width, height), interpolation=cv2.INTER_AREA)
         hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
         return int((cv2.inRange(hsv, (90, 80, 80), (130, 255, 255)) > 0).sum())
 
@@ -114,14 +132,14 @@ def hero_tab_blue_pixel_counts(screen: np.ndarray) -> tuple[int, int]:
     )
 
 
-def hero_information_tab_selected(screen: np.ndarray) -> bool:
-    information, equipment = hero_tab_blue_pixel_counts(screen)
+def hero_information_tab_selected(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
+    information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=content_pixels)
     threshold = SELECTED_TAB_BLUE_MIN
     return information >= threshold and equipment < threshold
 
 
-def hero_equipment_tab_selected(screen: np.ndarray) -> bool:
-    information, equipment = hero_tab_blue_pixel_counts(screen)
+def hero_equipment_tab_selected(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
+    information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=content_pixels)
     threshold = SELECTED_TAB_BLUE_MIN
     return equipment >= threshold and information < threshold
 

@@ -70,6 +70,8 @@ flowchart TD
 
 离线回归覆盖画面变化下切换进度不虚增；有奖励时逐分类实际领取及声望升级仍待当前候选实机验证。
 
+原图候选沿用原有锚点、颜色阈值和分类回执规则。双端离线从大厅导航或页内接力，核对领取、关闭奖励框、三次分类切换及收尾的动作、坐标与旧图一致；样本包含真实录制的领取和奖励弹窗、带合成分类高亮的录制灰页，不等于双端连续实机。
+
 ### 源码与回归
 
 [desktop/catalog.py](../../desktop/catalog.py) · [games/epic7/achievement.py](../../games/epic7/achievement.py) · [games/epic7/evidence/achievement.py](../../games/epic7/evidence/achievement.py) · [games/epic7/navigation.py](../../games/epic7/navigation.py) · [games/epic7/template_paths.py](../../games/epic7/template_paths.py) · [tests/test_achievement.py](../../tests/test_achievement.py) · [tests/test_safety_fail_closed.py](../../tests/test_safety_fail_closed.py)

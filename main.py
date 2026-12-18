@@ -204,6 +204,8 @@ def _build_runtime(
     dry_run: bool,
     window_backend: str = "emulator",
     stop_file: Path | None = None,
+    *,
+    raw_landscape_capture: bool = False,
 ) -> Runtime:
     calibration = None
     if window_backend == "pc":
@@ -238,7 +240,7 @@ def _build_runtime(
         game_window.swipe_content(first, last, duration_ms)
 
     runtime = Runtime(
-        capture=capture_for_legacy_consumers,
+        capture=game_window.capture_content if raw_landscape_capture else capture_for_legacy_consumers,
         click=lambda point: game_window.click_content(physical_point(point, "点击")),
         swipe=swipe_legacy,
         wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
@@ -247,6 +249,7 @@ def _build_runtime(
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
         log_path=DATA_ROOT / "runtime_logs" / f"epic7_{mode}.log",
         stop_requested=stop_requested,
+        raw_landscape_capture=raw_landscape_capture,
         # 跑到一半的通道自检（导航「连续点不动」时会调）。干跑与 PC 后端不装配：
         # 干跑不该去动 adb 服务，PC 后端也没有这条通道。
         input_channel_probe=(
@@ -270,7 +273,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            "识别画布=1982x1132 模板来源=templates"
+            f"识别画布={'1920x1080' if raw_landscape_capture else '1982x1132'} 模板来源=templates"
         )
     return runtime
 
@@ -475,7 +478,14 @@ def _install_finish_home(
             warning = "用户手动停止"
             on_warning(warning, True, False)
             return warning
-        except SharedNoticeCloseUnconfirmed as error:
+        except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
+            if (
+                isinstance(error, SceneEvidenceUnconfirmed)
+                and getattr(runtime, "raw_landscape_capture", False) is not True
+            ):
+                warning = f"{type(error).__name__}: {error}"
+                on_warning(warning, False, False)
+                return warning
             runtime.record_failure(error)
             warning = str(error)
             on_warning(warning, False, True)
@@ -665,6 +675,8 @@ def run_mode(
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
     allow_battle_start_confirm: bool = True,
+    # 内部原图回放入口；CLI 和桌面不启用。
+    raw_landscape_capture: bool = False,
     # 回放测试用：把等待换成「立即返回」。生产不传，行为不变。
     # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
     # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
@@ -677,12 +689,19 @@ def run_mode(
         blocked = spec.preflight(spec.name, dry_run)
         if blocked is not None:
             raise RuntimeError(blocked)
-    runtime = _build_runtime(
-        spec.name,
-        dry_run,
-        window_backend=window_backend,
-        stop_file=stop_file,
-    )
+    machine_factory = spec.build_machine
+    if raw_landscape_capture:
+        if spec.build_content_machine is None:
+            raise SceneEvidenceUnconfirmed(f"{spec.label}没有登记原图状态机，未启动路线")
+        machine_factory = spec.build_content_machine
+        runtime = _build_runtime(
+            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+            raw_landscape_capture=True,
+        )
+    else:
+        runtime = _build_runtime(
+            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+        )
     if not dry_run:
         runtime.vision_tracker = current_tracker()
     # 路线、导航和全局弹窗从同一共享模板根取图。
@@ -690,14 +709,14 @@ def run_mode(
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
     # 先把状态机建好：接力探针要用它的锚点去认画面（只认，不点）。
-    machine: Any = spec.build_machine(template_root, start_state)
+    machine: Any = machine_factory(template_root, start_state)
     navigator = None
     home_return = None
     if not dry_run:
         guard = build_route_popup_guard(
             spec, params, template_root, allow_battle_start_confirm=allow_battle_start_confirm,
         )
-        runtime.set_capture_guard(guard)
+        runtime.set_capture_guard(guard.handle_original if raw_landscape_capture else guard)
         if spec.needs_navigation:
             navigator = Epic7Navigator(
                 build_navigation_templates(template_root),

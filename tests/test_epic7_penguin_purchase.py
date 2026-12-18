@@ -18,6 +18,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import find_template
 from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
@@ -209,6 +210,36 @@ def test_quantity_and_price_are_judged_as_a_pair(templates):
         max_button_visible=True,
         price_is_expected=True,
     )
+
+
+@pytest.mark.parametrize("content_pixels", [False, True])
+def test_max_quantity_with_unit_price_does_not_send_purchase(templates, content_pixels):
+    full = load("quantity_max").copy()
+    initial = load("quantity_initial")
+    # Keep the recorded 50/50 quantity but substitute the recorded unit price.
+    x, y, w, h = templates.evidence.atom("full_price").region
+    full[y:y+h, x:x+w] = initial[y:y+h, x:x+w]
+    screen = render_view(full).copy() if content_pixels else full
+    m = PenguinPurchaseStateMachine(templates, cycles=1, content_pixels=content_pixels)
+    obs = m.observation(screen)
+    assert obs.page is PenguinPage.QUANTITY
+    assert obs.quantity_is_max and not obs.price_is_expected
+    with pytest.raises(UnrecognizedScreen, match="报价与企鹅固定报价不符"):
+        m.next_action(screen)
+    assert not m._buy_issued and m.total_penguins == 0
+
+
+def test_original_return_uses_only_the_altar_after_confirmed_receipt(templates):
+    m = PenguinPurchaseStateMachine(templates, cycles=1, content_pixels=True)
+    altar = render_view(load("altar_popup")).copy()
+    assert m.original_closeout_page(altar) is None
+    m.mark_issued("buy")
+    m.mark_issued("close-complete")
+    assert m.original_closeout_page(altar) is None
+    m.commit("close-complete")
+    assert m.original_closeout_page(altar) == PenguinPage.ALTAR.value
+    for name in ("quantity_max", "complete_popup", "negative_pet_shop_purchase"):
+        assert m.original_closeout_page(render_view(load(name)).copy()) is None
 
 
 # ── 整轮动作顺序 ────────────────────────────────────────────────────────────

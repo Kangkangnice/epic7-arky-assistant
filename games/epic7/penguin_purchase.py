@@ -17,7 +17,7 @@ import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
-from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
@@ -227,6 +227,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         templates: PenguinPurchaseTemplates | Path,
         *,
         cycles: int = DEFAULT_CYCLES,
+        content_pixels: bool = False,
     ) -> None:
         super().__init__(cycles=cycles)
         self.templates = (
@@ -236,13 +237,13 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         )
         self.state = PenguinPage.HOME
         self._confirmed_page = ""
+        self._content_pixels = content_pixels
 
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
-        return read_text_backed_atom(
-            screen, self.templates.evidence.atom(name), getattr(self.templates, name)
-        )
+        read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
+        return read(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -261,6 +262,14 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         for page_key, page in _PAGE_STATES:
             if profile.page(page_key).evaluate_strict(truths) is EvidenceState.SAFE:
                 return page
+        return None
+
+    def original_closeout_page(self, screen: np.ndarray) -> str | None:
+        """Identify the altar after the route has confirmed the purchase receipt."""
+        if not self._content_pixels or self.completed_cycles < 1:
+            return None
+        if self.observe_page(screen) is PenguinPage.ALTAR:
+            return PenguinPage.ALTAR.value
         return None
 
     def observation(self, screen: np.ndarray) -> Observation:

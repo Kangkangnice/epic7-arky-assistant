@@ -161,7 +161,7 @@ def _run_replay(
     max_cycles=1,
     expect_closeout: bool = True,
     runtime_content_capture: bool = False,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool | None = False,
     params=None,
 ):
     # Decode every fixture before installing the imread spy: only production
@@ -280,7 +280,10 @@ def _run_replay(
 
         def build_replay_runtime(*args, **kwargs):
             nonlocal runtime
-            assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
+            if raw_landscape_capture is None:
+                assert "raw_landscape_capture" not in kwargs or kwargs["raw_landscape_capture"] is True
+            else:
+                assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
             runtime = real_build_runtime(*args, **kwargs)
             monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
             monkeypatch.setattr(runtime, "_emit", logs.append)
@@ -321,7 +324,7 @@ def _run_replay(
         max_cycles=max_cycles,
         start_state=spec.default_state,
         window_backend=backend,
-        raw_landscape_capture=raw_landscape_capture,
+        **({} if raw_landscape_capture is None else {"raw_landscape_capture": raw_landscape_capture}),
         params=params,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=lambda _seconds: None,
@@ -541,6 +544,19 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
 def test_penguin_purchase_default_fifty_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    _replay_penguin_purchase(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_penguin_purchase_original_fifty_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit Penguin replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    _replay_penguin_purchase(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_penguin_purchase(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",
@@ -584,7 +600,9 @@ def test_penguin_purchase_default_fifty_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "penguin_purchase", stages, backend=backend
+        monkeypatch, tmp_path, "penguin_purchase", stages, backend=backend,
+        runtime_content_capture=raw_landscape_capture is not False,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 1
     assert result.note == "已购入 50 只企鹅，共 1 轮"

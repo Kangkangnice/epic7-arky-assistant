@@ -16,8 +16,9 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
-    test_sanctuary_default_claim_receipts_and_closeout as _replay_sanctuary,
-    test_world_boss_default_two_battles_receipt_and_closeout as _replay_world_boss,
+    _replay_penguin_purchase,
+    _replay_sanctuary,
+    _replay_world_boss,
 )
 
 
@@ -79,14 +80,17 @@ def test_default_landscape_publishes_unchanged_game_pixels(monkeypatch, tmp_path
     window.capture.assert_not_called()
 
 
-@pytest.mark.parametrize("replay", [_replay_sanctuary, _replay_world_boss], ids=["sanctuary", "worldboss"])
+@pytest.mark.parametrize(
+    "replay", [_replay_sanctuary, _replay_world_boss, _replay_penguin_purchase],
+    ids=["sanctuary", "worldboss", "penguin"],
+)
 def test_archived_route_completes_receipts_and_return_without_old_canvas(
     monkeypatch, tmp_path, backend, replay,
 ):
     _forbid_full_canvas(monkeypatch)
     # Replay follows the real factory and route entry point, and checks the
-    # observed inputs, both claim receipts and the actual return-to-lobby.
-    replay(monkeypatch, tmp_path, backend)
+    # observed inputs, route receipts and the actual return-to-lobby.
+    replay(monkeypatch, tmp_path, backend, raw_landscape_capture=None)
 
 
 def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatch, tmp_path):

@@ -186,3 +186,35 @@ class PreferenceDecisionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@NEEDS_OCR
+def test_production_points_use_an_interior_content_view(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7 import arena_points
+
+    real_crop = frame_geometry.crop_at_content_region
+    canonical = load_frame("list")
+    content_reads = []
+
+    def observe_crop(frame, region):
+        result, origin = real_crop(frame, region)
+        content_reads.append(region)
+        assert origin == (560, 396)
+        assert np.array_equal(result, frame[396:836, 560:820])
+        assert np.shares_memory(result, canonical)
+        return result, origin
+
+    monkeypatch.setattr(frame_geometry, "crop_at_content_region", observe_crop)
+    assert arena_points.read_opponent_points(canonical) == (0, 102, 154)
+    assert content_reads == [(560, 344, 260, 440)]
+
+
+@NEEDS_OCR
+def test_opponent_content_geometry_does_not_mistake_npc_rows_or_rescale_archives():
+    from auto_game_unified.games.epic7 import arena_points
+
+    npc = load_frame("npc_list")
+    reduced = cv2.resize(load_frame("selected"), (1519, 853), interpolation=cv2.INTER_AREA)
+    assert arena_points.read_opponent_points(npc) == (None, None, None)
+    assert arena_points.read_opponent_points(reduced) == (50, 75, 998)

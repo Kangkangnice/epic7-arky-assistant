@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
@@ -217,8 +218,14 @@ def _build_runtime(
         game_window.activate()
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
+    def capture_for_legacy_consumers() -> np.ndarray:
+        # Platform acquisition always returns physical game pixels. The current
+        # route, guard and diagnostic consumers still share the old coordinate
+        # contract, so adapt exactly once at their Runtime boundary.
+        return frame_geometry.embed_render_frame(game_window.capture_content())
+
     runtime = Runtime(
-        capture=game_window.capture,
+        capture=capture_for_legacy_consumers,
         click=game_window.click,
         # 模拟器使用 ADB；PC 按所选通道使用窗口消息或系统输入。
         swipe=(

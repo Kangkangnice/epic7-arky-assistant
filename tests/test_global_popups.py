@@ -3230,3 +3230,87 @@ def test_original_pet_gift_badge_does_not_supply_a_click():
     result = guard.inspect_original(render)
     assert (result.status, result.name) == ("confirmed", "pet_gift")
     assert not hasattr(result, "center") and not hasattr(result, "action")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected_popup", "option", "loader"),
+    [
+        ("date_change_pc_live_20261103.png", "date_change", "date_change_templates", "load_date_change_templates"),
+        ("login_reward_pc_live_20261103.png", "login_reward", "login_reward_templates", "load_login_reward_templates"),
+    ],
+)
+def test_production_shared_notice_content_roi_keeps_legacy_evidence(
+    fixture, expected_popup, option, loader, monkeypatch,
+):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = load_screen(fixture)
+    templates = resolve_template_dir(TEMPLATES, "pc")
+    setup = {option: getattr(popups_module, loader)(templates)}
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(templates), **setup)
+    used = []
+    crop = popups_module.frame_geometry.crop_at_content_region
+
+    def note_crop(frame, region):
+        view, origin = crop(frame, region)
+        assert frame is screen and np.shares_memory(view, frame)
+        used.append(origin)
+        return view, origin
+
+    monkeypatch.setattr(popups_module.frame_geometry, "crop_at_content_region", note_crop)
+    with matching_backend("pc"), recognition_scope() as actual_trace:
+        note_frame(screen)
+        actual = guard._find_popup(screen)
+    assert actual[1] == expected_popup
+    expected_regions = {
+        "date_change": [(800, 320), (800, 720)],
+        "login_reward": [(760, 190), (860, 1040)],
+    }
+    assert used[-2:] == expected_regions[expected_popup]
+
+    def original_exact(self, region, literal, *, white_text=False):
+        return popups_module.find_exact_text(
+            self.screen, region, literal, popups_module._REFERENCE_SIZE, white_text=white_text,
+        )
+
+    monkeypatch.setattr(popups_module._PopupRegionReader, "exact", original_exact)
+    with matching_backend("pc"), recognition_scope() as legacy_trace:
+        note_frame(screen)
+        assert guard._find_popup(screen) == actual
+
+    literal_events = [event for event in actual_trace.events if event["method"] == "ocr"]
+    assert literal_events == [event for event in legacy_trace.events if event["method"] == "ocr"]
+    assert any(event["result"] == "unique" and event["frame"] == 1 for event in literal_events)
+
+
+def test_production_notice_does_not_crop_partial_or_scaled_frame(monkeypatch):
+    monkeypatch.setattr(
+        popups_module.frame_geometry, "crop_at_content_region",
+        lambda *_: pytest.fail("partial or scaled frames must keep legacy OCR"),
+    )
+    calls = []
+    monkeypatch.setattr(popups_module, "find_exact_text", lambda *args, **kw: calls.append((args, kw)))
+    screen = load_screen("date_change_pc_live_20261103.png")
+    clipped = (800, 20, 400, 120)
+    interior = (800, 320, 400, 120)
+    popups_module._PopupRegionReader(screen, None).exact(clipped, "变更日期")
+    popups_module._PopupRegionReader(screen[::2, ::2], None).exact(interior, "变更日期")
+    assert len(calls) == 2
+    assert calls[0][0][1] == clipped
+    assert calls[1][0][1] == interior
+
+
+def test_production_content_date_notice_with_unreadable_close_still_blocks():
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = load_screen("date_change_pc_live_20261103.png").copy()
+    x, y, w, h = popups_module._DATE_CHANGE_CLOSE_REGION
+    screen[y:y + h, x:x + w] = 0
+    templates = resolve_template_dir(TEMPLATES, "pc")
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(templates),
+        date_change_templates=popups_module.load_date_change_templates(templates),
+    )
+    with matching_backend("pc"), pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
+        guard._find_popup(screen, allow_unknown_popup=True)

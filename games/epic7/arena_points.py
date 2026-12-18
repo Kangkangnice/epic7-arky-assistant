@@ -32,14 +32,18 @@ from typing import Any, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 
 
 # 整列一条：三行「积分N」都在这一条里，一次 OCR 拿全。
-_POINTS_STRIP = (560, 396, 260, 440)
-# 各行「积分」文字的实测基线 y（画布 1982x1132）。行距 192。
-_ROW_BASELINES = (419, 611, 803)
+_CONTENT_POINTS_STRIP = frame_geometry.ContentSearchRegion((560, 344, 260, 440))
+_CONTENT_ROW_BASELINES = (367, 559, 751)
+# Compatibility reference for archives and diagnostics that use the old canvas.
+_CONTENT_X, _CONTENT_Y, _CONTENT_W, _CONTENT_H = _CONTENT_POINTS_STRIP.rect
+_POINTS_STRIP = (_CONTENT_X, _CONTENT_Y + frame_geometry.LEGACY_TOP, _CONTENT_W, _CONTENT_H)
+_ROW_BASELINES = tuple(y + frame_geometry.LEGACY_TOP for y in _CONTENT_ROW_BASELINES)
 # 匹配时允许的垂直偏差。取 40：不到半个行距，昵称行（约 +130）进不来。
 _ROW_TOLERANCE = 40
 # 放大倍数。2 倍实测够用；再大只是更慢。
@@ -76,7 +80,7 @@ def _scaled_strip(
 
 def read_opponent_points(
     screen: np.ndarray,
-    reference_size: tuple[int, int] = (1982, 1132),
+    reference_size: tuple[int, int] = frame_geometry.REFERENCE_SIZE,
 ) -> tuple[Optional[int], Optional[int], Optional[int]]:
     """读出三行对手的积分；读不出的位置为 ``None``。
 
@@ -88,8 +92,18 @@ def read_opponent_points(
                            details={"engine_available": engine is not None,
                                     "frame_available": screen is not None and bool(screen.size)})
         return (None, None, None)
-    x, y, width, height = _scaled_strip(screen, reference_size)
-    crop = screen[y : y + height, x : x + width]
+    if reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
+        _, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
+        crop, (x, y) = frame_geometry.crop_at_content_region(screen, _CONTENT_POINTS_STRIP.rect)
+        baselines = _CONTENT_ROW_BASELINES
+        tolerance = _ROW_TOLERANCE
+    else:
+        x, y, width, height = _scaled_strip(screen, reference_size)
+        crop = screen[y : y + height, x : x + width]
+        scale_y = screen.shape[0] / reference_size[1]
+        origin_y = y
+        baselines = tuple(round(value * scale_y) for value in _ROW_BASELINES)
+        tolerance = round(_ROW_TOLERANCE * scale_y)
     if crop.size == 0:
         record_observation("arena_points", "ocr", "invalid_region", frame=screen,
                            region=(x, y, width, height), details={})
@@ -105,16 +119,13 @@ def read_opponent_points(
                            details={"error_type": type(error).__name__, "error": str(error)[:200]})
         return (None, None, None)
 
-    scale_y = screen.shape[0] / reference_size[1]
-    baselines = [round(value * scale_y) for value in _ROW_BASELINES]
-    tolerance = round(_ROW_TOLERANCE * scale_y)
-    found: dict[int, tuple[int, int]] = {}
+    found: dict[int, tuple[float, int]] = {}
     for item in result or []:
         text = str(item[1]).strip()
         match = _PATTERN.match(text)
         if match is None:
             continue
-        top = min(point[1] for point in item[0]) / _SCALE + y
+        top = min(point[1] for point in item[0]) / _SCALE + origin_y
         row = min(
             range(len(baselines)),
             key=lambda index: abs(baselines[index] - top),

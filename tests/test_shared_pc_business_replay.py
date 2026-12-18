@@ -11,13 +11,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
@@ -159,6 +160,7 @@ def _run_replay(
     backend: str,
     max_cycles=1,
     expect_closeout: bool = True,
+    runtime_content_capture: bool = False,
 ):
     # Decode every fixture before installing the imread spy: only production
     # template reads belong in the evidence ledger.
@@ -251,15 +253,33 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=swipe,
-        emit=logs.append,
-        monotonic=lambda: ticks / 4,
-        diagnostic_dir=tmp_path,
-    )
+    if runtime_content_capture:
+        # Use the real default Runtime factory, replacing only the device boundary.
+        # Older archived screenshots are cropped to the physical pixels, as a
+        # real backend now supplies them, before the factory reconstructs the view.
+        window = Mock()
+        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        window.capture.side_effect = AssertionError("route requested legacy backend capture")
+        window.click.side_effect = click
+        window.back.side_effect = back
+        window.swipe.side_effect = swipe
+        window.wake.side_effect = AssertionError("unexpected wake")
+        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+        monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+        runtime = main._build_runtime(route, dry_run=False, window_backend=backend)
+        monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
+        monkeypatch.setattr(runtime, "_emit", logs.append)
+    else:
+        runtime = Runtime(
+            capture=capture,
+            click=click,
+            back=back,
+            swipe=swipe,
+            emit=logs.append,
+            monotonic=lambda: ticks / 4,
+            diagnostic_dir=tmp_path,
+        )
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
 
     imread = cv2.imread
@@ -284,6 +304,9 @@ def _run_replay(
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=lambda _seconds: None,
     )
+    if runtime_content_capture:
+        assert window.capture_content.call_count == ticks
+        window.capture.assert_not_called()
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (
         f"{route}: replay stopped at {stages[stage_index].name}, "
@@ -371,7 +394,7 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "sanctuary", stages, backend=backend
+        monkeypatch, tmp_path, "sanctuary", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 1
     assert result.note and result.note == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"

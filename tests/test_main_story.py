@@ -8,8 +8,10 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPENID_ENV
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop
@@ -604,7 +606,6 @@ class MainStoryTests(unittest.TestCase):
 
         window.ensure_render_size.assert_called_once_with()
         window.set_event_sink.assert_called_once_with(runtime.log)
-        self.assertIs(runtime._capture, window.capture)
         self.assertIn("调整前=1280x720", output.getvalue())
         self.assertIn("调整后=1920x1080", output.getvalue())
         # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
@@ -656,6 +657,7 @@ class MainStoryTests(unittest.TestCase):
 
             with self.assertRaises(ManualStop):
                 runtime.capture()
+            window.capture_content.assert_not_called()
             window.capture.assert_not_called()
 
     def test_live_run_returns_home_and_navigates_before_runner(self):
@@ -1044,3 +1046,51 @@ def test_cli_session_failure_does_not_enable_legacy_image_writes(tmp_path, monke
     assert not list(tmp_path.rglob("*.png"))
     assert not list(tmp_path.rglob("*.zip"))
     assert FAILURE_WINDOW_ENV not in os.environ
+
+
+@pytest.mark.parametrize(("backend", "factory"), [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")])
+def test_default_runtime_capture_reads_physical_frame_once_before_legacy_guard(monkeypatch, tmp_path, backend, factory):
+    window = unittest.mock.MagicMock()
+    physical = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    physical[0, 0] = (1, 2, 3)
+    physical[-1, -1] = (4, 5, 6)
+    physical.flags.writeable = False
+    window.capture_content.return_value = physical
+    window.capture.side_effect = AssertionError("default route backend must acquire physical pixels")
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, factory, lambda: window)
+    runtime = main_module._build_runtime("story", dry_run=False, window_backend=backend)
+
+    def guard(calling_runtime, frame):
+        assert calling_runtime is runtime
+        assert frame.shape == (1132, 1982, 3)
+        np.testing.assert_array_equal(frame_geometry.render_view(frame), physical)
+        assert not frame[:52].any() and not frame[:, 1920:].any()
+        return frame, False
+
+    check_guard = unittest.mock.Mock(side_effect=guard)
+    runtime.set_capture_guard(check_guard)
+    frame = runtime.capture()
+    check_guard.assert_called_once()
+    assert runtime.last_frame() is frame
+    assert check_guard.call_args.args[1] is frame
+    window.capture_content.assert_called_once_with()
+    window.capture.assert_not_called()
+    window.click.assert_not_called()
+
+
+def test_default_runtime_does_not_reinterpret_invalid_physical_capture(monkeypatch, tmp_path):
+    window = unittest.mock.MagicMock()
+    window.capture_content.return_value = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    runtime = main_module._build_runtime("story", dry_run=True, window_backend="emulator")
+    guard = unittest.mock.Mock()
+    runtime.set_capture_guard(guard)
+
+    with pytest.raises(ValueError, match="expected raw game RGB"):
+        runtime.capture()
+    assert runtime.last_frame() is None
+    guard.assert_not_called()
+    window.capture.assert_not_called()
+    window.click.assert_not_called()

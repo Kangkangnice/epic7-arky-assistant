@@ -12,7 +12,7 @@ from auto_game_unified.core.matcher import (
     find_template, load_template, locate_with_fallback, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
-from .shared_text import confirm_text_template, find_exact_text
+from .shared_text import ExactTextTraceSource, confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
     from auto_game_unified.core.runtime import Runtime
@@ -759,8 +759,9 @@ def find_network_retry(
 class _PopupRegionReader:
     """Use the existing local evidence rules, returning reference-frame Match centers.
 
-    The navigation shadow can opt into reading only original content pixels.
-    The default never changes source, scaling or recognition trace coordinates.
+    Explicit content readers do not need a full reference frame. Production
+    literal OCR reads fully contained game pixels without changing scaling or
+    recognition trace coordinates; other legacy cases retain their source.
     """
 
     def __init__(self, screen: np.ndarray, content_render: np.ndarray | None) -> None:
@@ -813,6 +814,25 @@ class _PopupRegionReader:
         self, region: tuple[int, int, int, int], literal: str, *, white_text: bool = False,
     ) -> Match | None:
         options = {"white_text": True} if white_text else {}
+        width, height = _REFERENCE_SIZE
+        if (self.content_render is None and self.screen.shape == (height, width, 3)
+                and self.screen.dtype == np.uint8):
+            # Read the complete game ROI while preserving the captured frame's
+            # coordinates for recognition trace and any authorized click.
+            clipped = frame_geometry.clip_legacy_region_to_render(region)
+            if clipped is not None and clipped[2:] == region[2:]:
+                view, origin = frame_geometry.crop_at_content_region(self.screen, clipped)
+                _, _, w, h = region
+                match = find_exact_text(
+                    view, (0, 0, w, h), literal, (w, h),
+                    trace_source=ExactTextTraceSource(self.screen, origin, _REFERENCE_SIZE),
+                    **options,
+                )
+                if match is None:
+                    return None
+                x, y = origin
+                cx, cy = match.center
+                return Match((x + cx, y + cy), match.score, match.scale)
         return self._window(region, lambda view, box, size: find_exact_text(
             view, box, literal, size, **options,
         ))

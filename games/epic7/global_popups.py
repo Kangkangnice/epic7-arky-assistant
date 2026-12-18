@@ -992,29 +992,20 @@ def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
 def find_gift_claim_close(
     screen: np.ndarray,
     templates: GiftClaimTemplates,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 领取支援物品 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
-            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
+            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD, content_render=content_render,
         )
-    title = _locate_text(
-        screen,
-        templates.title,
-        _GIFT_CLAIM_THRESHOLD,
-        region=_GIFT_CLAIM_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(templates.title, _GIFT_CLAIM_THRESHOLD, _GIFT_CLAIM_TITLE_REGION)
     if title is None:
         return None
-    close = _locate_text(
-        screen,
-        templates.close,
-        _GIFT_CLAIM_THRESHOLD,
-        region=_GIFT_CLAIM_CLOSE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
+    close = reader.locate(templates.close, _GIFT_CLAIM_THRESHOLD, _GIFT_CLAIM_CLOSE_REGION)
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1553,6 +1544,21 @@ def _weekly_rank_reward_selected(screen: np.ndarray, *, mystic: bool) -> bool:
     return bool((gold > 0).mean(axis=1).max() > 0.7)
 
 
+def _read_weekly_rank_select_title(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
+) -> tuple[Match | None, bool]:
+    reader = _PopupRegionReader(screen, content_render)
+    title = reader.locate(title_template, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_TITLE_REGION)
+    if title is not None:
+        return title, False
+    if content_render is None:
+        return _find_weekly_rank_choice_title(screen), True
+    return reader.exact((710, 265, 540, 105), "每周排名选择奖励"), True
+
+
 def find_weekly_rank_select_action(
     screen: np.ndarray,
     templates: WeeklyRankSelectTemplates,
@@ -1567,16 +1573,7 @@ def find_weekly_rank_select_action(
     - 按钮文字还灰 ⇒ 返回天空石卡片中心，动作 ``select-weekly-rank-diamond``；
     - 按钮文字已白 ⇒ 返回领取按钮中心，动作 ``claim-weekly-rank-select``。
     """
-    title = _locate_text(
-        screen,
-        templates.title,
-        _WEEKLY_RANK_SELECT_THRESHOLD,
-        region=_WEEKLY_RANK_SELECT_TITLE_REGION,
-        reference_size=_REFERENCE_SIZE,
-    )
-    updated = title is None
-    if updated:
-        title = _find_weekly_rank_choice_title(screen)
+    title, updated = _read_weekly_rank_select_title(screen, templates.title)
     if title is None:
         return None
     confirm = find_template(
@@ -1666,6 +1663,8 @@ def find_web_network_error_close(
 def find_pet_gift_badge(
     screen: np.ndarray,
     badge_template: np.ndarray,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「宠物小屋礼物角标」，返回点击点（角标中心）。
 
@@ -1674,12 +1673,8 @@ def find_pet_gift_badge(
     ``_PET_GIFT_BADGE_REGION`` 上方的注释）。
     点它一下 → 礼物领取、角标消失；不点则一直挂着，每天回家都会看见。
     """
-    return find_template(
-        screen,
-        badge_template,
-        _PET_GIFT_THRESHOLD,
-        region=_PET_GIFT_BADGE_REGION,
-        reference_size=_REFERENCE_SIZE,
+    return _PopupRegionReader(screen, content_render).template(
+        badge_template, _PET_GIFT_THRESHOLD, _PET_GIFT_BADGE_REGION,
     )
 
 
@@ -1888,6 +1883,7 @@ class Epic7GlobalPopupGuard:
         notices = (
             ("side_story_notice", find_side_story_notice_close, self.side_story_notice_templates),
             ("reward_notice", find_reward_notice_close, self.reward_notice_templates),
+            ("gift_claim", find_gift_claim_close, self.gift_claim_templates),
         )
         for name, read, templates in notices:
             if templates is not None:
@@ -1932,6 +1928,21 @@ class Epic7GlobalPopupGuard:
         ):
             if templates is not None and read(render, templates.title, templates.close, **kwargs):
                 return OriginalPopupEvidence("confirmed", name)
+        select = self.weekly_rank_select_templates
+        if select is not None:
+            title, _ = _read_weekly_rank_select_title(render, select.title, content_render=render)
+            if title is not None:
+                return OriginalPopupEvidence("unsafe", "weekly_rank_select", "reward-choice-unchecked")
+        gift = self.pet_gift_templates
+        if gift is not None and find_pet_gift_badge(render, gift.badge, **kwargs):
+            return OriginalPopupEvidence("confirmed", "pet_gift")
+        generic = self.worldboss_support_reward_templates
+        if generic is not None and _locate_text(
+            render, generic.close, _GENERIC_CLOSE_THRESHOLD, reference_size=frame_geometry.RENDER_SIZE,
+        ) is not None:
+            # The untyped label can veto entry, but it neither identifies an
+            # actionable popup nor supplies the legacy arrow offset.
+            return OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
     def legacy_navigation_is_blocked(self, screen: np.ndarray) -> bool:

@@ -50,7 +50,7 @@ def _screen(name):
     ("login_reward_pc_live_20261103.png", "login_reward"),
     ("arena_rank_reward_pc_live_20261106.png", "arena_rank_reward"),
     ("equipment_bag_full_dismissed_emulator_live_20261118.png", None),
-    ("unregistered_click_close_with_arrow_second_live_20261122.png", None),
+    ("unregistered_click_close_with_arrow_second_live_20261122.png", "unknown_popup"),
 ])
 def test_original_foreground_only_reports_confirmed_evidence(profile, name, page, monkeypatch):
     screen = _screen(name)
@@ -66,6 +66,11 @@ def test_original_foreground_only_reports_confirmed_evidence(profile, name, page
         match, observed, _, _, _ = guard._find_popup(
             screen, allow_battle_start=False, allow_unknown_popup=False,
         )
+        if page == "unknown_popup":
+            assert observed is None and match is None
+            assert original == popups.OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
+            assert not hasattr(original, "action") and not hasattr(original, "center")
+            return
         assert original.name == observed
         if page is None:
             assert original.status == "not_covered" and match is None
@@ -85,7 +90,9 @@ def test_original_foreground_guard_does_not_clear_when_legacy_unknown_can_match(
     # when explicitly permitted, it is never a pass or action in the read-only gate.
     with matching_backend("emulator"):
         assert guard._find_popup(screen, allow_unknown_popup=True)[1] == "unknown_popup"
-        assert guard.inspect_original(frame_geometry.render_view(screen)).status == "not_covered"
+        assert guard.inspect_original(frame_geometry.render_view(screen)) == popups.OriginalPopupEvidence(
+            "unsafe", "unknown_popup", "untyped-close-label",
+        )
 
 
 def test_original_foreground_guard_unsafe_title_and_uncovered_modes():

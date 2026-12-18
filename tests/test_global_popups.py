@@ -2951,6 +2951,35 @@ def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, 
     assert recognize(without_title, templates) is None
 
 
+def test_original_gift_claim_distinguishes_other_shared_notice():
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    templates = popups_module.load_gift_claim_templates(root)
+    assert templates is not None
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root), gift_claim_templates=templates,
+    )
+    screen = load_screen("gift_claim_pc_live_20261102.png")
+    other = load_screen("reward_notice_pc_live_20261101.png")
+    with matching_backend("pc"):
+        render = frame_geometry.render_view(screen)
+        old, name, *_ = guard._find_popup(screen)
+        raw = popups_module.find_gift_claim_close(render, templates, content_render=render)
+        assert name == "gift_claim" and old is not None and raw is not None
+        assert raw.center == old.center
+        assert raw.score == pytest.approx(old.score, abs=1e-5)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", "gift_claim")
+
+        render_other = frame_geometry.render_view(other)
+        assert guard.inspect_original(render_other).name != "gift_claim"
+        assert guard._find_popup(other)[1] != "gift_claim"
+        without_title = screen.copy()
+        without_title[240:370, 760:1300] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "gift_claim"
+
+
 @pytest.mark.parametrize("key,filename", [
     ("side_story_notice", "side_story_notice_pc_live_20261101.png"),
     ("reward_notice", "reward_notice_pc_live_20261101.png"),
@@ -3155,3 +3184,49 @@ def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen,
         incomplete = legacy.copy()
         incomplete[y:y + height, x:x + width] = 0
         assert guard.inspect_original(frame_geometry.render_view(incomplete)).name != name
+
+
+@pytest.mark.parametrize(("backend", "name"), [
+    ("emulator", "weekly_rank_select_popup.png"),
+    ("pc", "weekly_rank_choice_pc_live_20261203.png"),
+    ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
+])
+def test_original_weekly_rank_choice_only_reads_the_title(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    def forbid(*_, **__):
+        pytest.fail("original reward-title veto must not choose or claim a reward")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    templates = popups_module.load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES), weekly_rank_select_templates=templates,
+    )
+    with matching_backend(backend):
+        legacy = _arena_screen(name)
+        assert popups_module.find_weekly_rank_select_action(legacy, templates) is not None
+        render = frame_geometry.render_view(legacy)
+        monkeypatch.setattr(popups_module, "find_weekly_rank_select_action", forbid)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
+            "unsafe", "weekly_rank_select", "reward-choice-unchecked",
+        )
+        cleared_title = legacy.copy()
+        cleared_title[:370] = 0
+        assert guard.inspect_original(frame_geometry.render_view(cleared_title)).name != "weekly_rank_select"
+
+
+def test_original_pet_gift_badge_does_not_supply_a_click():
+    from auto_game_unified.core import frame_geometry
+
+    legacy = load_screen("pet_gift_live_20260928.png")
+    render = frame_geometry.render_view(legacy)
+    pet = popups_module.load_pet_gift_templates(TEMPLATES)
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), pet_gift_templates=pet)
+    old = popups_module.find_pet_gift_badge(legacy, pet.badge)
+    raw = popups_module.find_pet_gift_badge(render, pet.badge, content_render=render)
+    assert old is not None and raw is not None
+    assert old.center == raw.center and old.score == pytest.approx(raw.score)
+    result = guard.inspect_original(render)
+    assert (result.status, result.name) == ("confirmed", "pet_gift")
+    assert not hasattr(result, "center") and not hasattr(result, "action")

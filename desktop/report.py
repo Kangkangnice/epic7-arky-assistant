@@ -491,6 +491,8 @@ def _failure_summary(
         "conclusion": evidence.get("conclusion"),
         "mode": evidence.get("mode"),
         "pages": pages,
+        **{key: evidence[key] for key in ("image_coordinate_space", "evidence_coordinate_space")
+           if key in evidence},
         "evidence_dir": evidence_dir.name if evidence_dir else "",
         "template_root": _redact(
             str((evidence_body.get("profile") or {}).get("template_root", "")),
@@ -514,6 +516,8 @@ def _top_scores(evidence: dict, limit: int = 8) -> list[dict]:
                 "observed": atom.get("observed"),
                 "truth": atom.get("truth"),
                 "region": atom.get("region"),
+                **({"coordinate_space": evidence["evidence_coordinate_space"]}
+                   if "evidence_coordinate_space" in evidence else {}),
             }
         )
     rows.sort(key=lambda row: float(row["score"]), reverse=True)

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 import os
 from pathlib import Path
@@ -14,13 +14,15 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.evidence_diagnostics import evidence_entries, write_evidence_diagnostic
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
 from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
-from auto_game_unified.core.recognition_trace import recognition_scope
+from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_scope
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
 from auto_game_unified.games.epic7.evidence.common import (
+    AtomEvidence,
     AtomObservation,
     EvidenceProfile,
     EvidenceState,
@@ -36,14 +38,38 @@ class ProfileInspection:
     atom_truths: dict[str, EvidenceTruth] = field(default_factory=dict)
 
 
+def _bounded_legacy_region(atom: AtomEvidence) -> tuple[int, int, int, int] | None:
+    if atom.reference_size != frame_geometry.REFERENCE_SIZE:
+        return None
+    x, y, w, h = atom.region
+    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+    clipped = (x, y, min(w, ref_w - x), min(h, ref_h - y))
+    if clipped == (0, 0, ref_w, ref_h) or frame_geometry.clip_legacy_region_to_render(clipped) is None:
+        return None
+    return clipped
+
+
+def _in_reference(result: Match | None, origin: tuple[int, int]) -> Match | None:
+    if result is None or origin == (0, 0):
+        return result
+    x, y = result.center
+    return replace(result, center=(x + origin[0], y + origin[1]))
+
+
 def inspect_profile(
     screen: np.ndarray,
     profile: EvidenceProfile,
     template_root: Path,
+    *,
+    content_pixels: bool = False,
 ) -> ProfileInspection:
+    """Read bounded evidence; published measurements stay in the declared reference."""
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
     observations: dict[str, AtomObservation] = {}
     truths: dict[str, EvidenceTruth] = {}
     candidate_details: dict[str, list[dict[str, Any]]] = {}
+    unsupported: set[str] = set()
     for key, atom in profile.atoms.items():
         strict_atom = profile.strict_native or atom.strict_native
         template_path = template_root / atom.template_path
@@ -53,6 +79,29 @@ def inspect_profile(
         complete = True
         strict_readings: list[NativeAtomReading | None] = []
         variant_paths: list[Path] = []
+        measurement = screen
+        measurement_atom = atom
+        origin = (0, 0)
+        if content_pixels:
+            region = _bounded_legacy_region(atom)
+            window = frame_geometry.render_roi_for_legacy_region(screen, region) if region is not None else None
+            if window is None:
+                unsupported.add(key)
+                details.append({"status": "unknown", "reason": "unsupported_content_region"})
+                candidate_details[key] = details
+                truths[key] = EvidenceTruth.UNKNOWN
+                observations[key] = AtomObservation(
+                    key, str(template_path), profile.config_path, atom.region,
+                    atom.reference_size, atom.threshold, False, None, None,
+                )
+                continue
+            measurement = window.pixels
+            size = measurement.shape[1], measurement.shape[0]
+            origin = atom.region[:2]
+            measurement_atom = replace(
+                atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False,
+            )
+
         # Each configured representation/variant contributes independently to
         # the observation. Keep every score for diagnosis, not just the winner.
         for relative in (atom.template_path, *atom.alt_template_paths):
@@ -65,7 +114,12 @@ def inspect_profile(
                 continue
             template = load_template(str(path))
             if strict_atom:
-                reading = read_profile_atom(screen, atom, template, template_path=relative)
+                reading = read_profile_atom(measurement, measurement_atom, template, template_path=relative)
+                if content_pixels:
+                    reading = replace(reading, candidate=_in_reference(reading.candidate, origin), attempt=replace(
+                        reading.attempt, match=_in_reference(reading.attempt.match, origin),
+                        alternative=_in_reference(reading.attempt.alternative, origin),
+                    ))
                 strict_readings.append(reading)
                 match = reading.attempt.match
                 details.append({
@@ -78,10 +132,10 @@ def inspect_profile(
                 ):
                     best, best_path = match, path
                 continue
-            match = best_match_with_fallback(
-                key, screen, template, atom.threshold, region=atom.region,
-                reference_size=atom.reference_size, mode=atom.match_mode,
-            )
+            match = _in_reference(best_match_with_fallback(
+                key, measurement, template, atom.threshold, region=measurement_atom.region,
+                reference_size=measurement_atom.reference_size, mode=atom.match_mode,
+            ), origin)
             valid = match is not None and math.isfinite(match.score)
             if not valid:
                 complete = False
@@ -100,7 +154,8 @@ def inspect_profile(
         )
         if strict_atom:
             group = combine_native_readings(
-                tuple(strict_readings), (screen.shape[1], screen.shape[0]),
+                tuple(strict_readings), (frame_geometry.REFERENCE_SIZE if content_pixels
+                                         else (screen.shape[1], screen.shape[0])),
                 atom.reference_size, cardinality=atom.cardinality,
             )
             truths[key] = group.truth
@@ -121,6 +176,13 @@ def inspect_profile(
         )
     strict_pages = {page.key: page.evaluate_strict(truths) for page in profile.pages}
     pages = dict(strict_pages) if profile.strict_native else profile.evaluate_pages(observations)
+    if unsupported:
+        for page in profile.pages:
+            if pages.get(page.key) is EvidenceState.SAFE and any(key in unsupported for key in page.forbidden):
+                pages[page.key] = EvidenceState.UNKNOWN
+        if profile.page_evaluator is not None:
+            pages = {key: EvidenceState.UNKNOWN if value is EvidenceState.SAFE else value
+                     for key, value in pages.items()}
     # Custom page evaluators can impose additional constraints. Never report
     # SAFE if their existing verdict is not SAFE.
     for key, state in strict_pages.items():
@@ -144,6 +206,7 @@ def save_runtime_evidence_diagnostic(
     targets: Sequence[str],
     attempt: int,
     conclusion: str,
+    content_pixels: bool = False,
 ) -> Path | None:
     """Add a self-contained evidence pack beside an existing diagnostic PNG.
 
@@ -168,9 +231,19 @@ def save_runtime_evidence_diagnostic(
         buffered = bool(os.environ.get(FAILURE_WINDOW_ENV)) and isinstance(history, FailureHistory)
         if not buffered and not resolved_legacy.is_file():
             return None
+        # Keep this payload independent of operation images and their click coordinates.
+        evidence_screen = screen
+        if not content_pixels and all(
+            _bounded_legacy_region(atom) is not None for atom in profile.atoms.values()
+        ):
+            render = frame_geometry.canonical_render_view(screen)
+            if render is not None:
+                evidence_screen = render
+                content_pixels = True
         # 诊断复测与业务执行的识别记录分开，避免覆盖实际决策帧的测量记录。
         with recognition_scope():
-            inspection = inspect_profile(screen, profile, profile.template_root)
+            inspection = inspect_profile(evidence_screen, profile, profile.template_root,
+                                         content_pixels=content_pixels)
         # 显式标注：三个键的值类型不同（str / dict[str, Any] / dict[str, str]），不标的话
         # mypy 会推成 dict[str, object]，与 write_evidence_diagnostic 的参数类型对不上。
         evidence: dict[str, Mapping[str, Any]] = {
@@ -202,17 +275,17 @@ def save_runtime_evidence_diagnostic(
         tracker = getattr(runtime, "vision_tracker", None)
         if tracker is not None:
             evidence["vision_session"] = tracker.snapshot()
-        arguments = dict(mode=mode, action=action, source=source, targets=targets,
+        arguments: dict[str, Any] = dict(mode=mode, action=action, source=source, targets=targets,
                          attempt=attempt, evidence=evidence, conclusion=conclusion)
+        if content_pixels:
+            arguments["image_coordinate_space"] = CONTENT_PIXELS
+            arguments["evidence_coordinate_space"] = "legacy_canvas_px"
         if buffered and isinstance(history, FailureHistory):
-            history.retain_evidence(resolved_legacy, evidence_entries(
-                screen, mode=mode, action=action, source=source, targets=targets,
-                attempt=attempt, evidence=evidence, conclusion=conclusion,
-            ))
+            history.retain_evidence(resolved_legacy, evidence_entries(evidence_screen, **arguments))
             output = resolved_legacy.with_suffix("") / "evidence.json"
             runtime.log(f"已缓存视觉证据 {resolved_legacy.stem}")
         else:
-            output = write_evidence_diagnostic(resolved_legacy.with_suffix(""), screen, **arguments)
+            output = write_evidence_diagnostic(resolved_legacy.with_suffix(""), evidence_screen, **arguments)
             runtime.log(f"已保存视觉证据包 {output}")
         return output
     except Exception as error:  # diagnostics must not mask the business failure

@@ -308,3 +308,145 @@ def test_diagnostic_remeasurement_does_not_enter_runtime_recognition_trace(tmp_p
         )
         assert output is not None
         assert recognition_snapshot() == before
+
+
+def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_space(tmp_path, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.desktop.report import _failure_summary, _top_scores
+    from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+    from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1]
+    source = read_rgb_fixture(root / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
+    raw = frame_geometry.render_view(source).copy()
+    original = frame_geometry.embed_render_frame(raw)
+    profile = build_sanctuary_evidence(root / "games/epic7/templates/sanctuary")
+
+    def forbid_canvas(*_a, **_kw):
+        raise AssertionError("diagnostic measurement must not rebuild the whole canvas")
+
+    scan = frame_geometry.render_roi_for_legacy_region
+
+    def bounded(frame, roi, **kw):
+        assert roi[2] * roi[3] < 1982 * 1132
+        return scan(frame, roi, **kw)
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
+    for backend in ("pc", "emulator"):
+        with matching_backend(backend):
+            before = inspect_profile(original, profile, profile.template_root)
+            after = inspect_profile(raw, profile, profile.template_root, content_pixels=True)
+            assert before == after
+            assert after.atoms["forest_row"].score >= .99
+            assert after.pages["sanctuary.home"].value == "SAFE"
+            runtime = FakeRuntime(tmp_path / backend)
+            existing = runtime.save_diagnostic("actual", original)
+            output = save_runtime_evidence_diagnostic(
+                runtime, original, profile, legacy_path=existing, mode="sanctuary",
+                action="open-sanctuary", source="lobby", targets=("sanctuary.home",),
+                attempt=1, conclusion="archive",
+            )
+        assert output is not None
+        path = output.parent / "screen.png"
+        np.testing.assert_array_equal(cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB), raw)
+        payload = json.loads(output.read_text(encoding="utf-8"))
+        assert payload["evidence"]["atoms"]["forest_row"]["center"] == [1786, 312]
+        assert payload["evidence"]["atoms"]["forest_row"]["region"] == [1650, 280, 280, 70]
+        assert payload["evidence"]["pages"]["sanctuary.home"]["state"] == "SAFE"
+        assert payload["image_coordinate_space"] == "game_content_px"
+        assert payload["evidence_coordinate_space"] == "legacy_canvas_px"
+        assert _failure_summary(payload, output.parent, tmp_path, ())["image_coordinate_space"] == "game_content_px"
+        assert all(row["coordinate_space"] == "legacy_canvas_px" for row in _top_scores(payload))
+
+
+def test_raw_diagnostics_rejects_full_or_padding_only_windows_without_allocating(tmp_path, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+    from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+
+    def forbidden(*_a, **_kw):
+        raise AssertionError("unsupported domains must not enter the crop helper")
+
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", forbidden)
+    profile = EvidenceProfile(
+        atoms={
+            key: AtomEvidence(key, "does-not-need-a-template.png", region, .8)
+            for key, region in (
+                ("full", (0, 0, 3000, 3000)), ("top", (0, 0, 20, 52)),
+                ("right", (1920, 52, 20, 10)),
+            )
+        },
+        pages=(PageEvidence("cant-confirm", required=("full",), forbidden=("top",)),),
+        config_path="test",
+    )
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    observation = inspect_profile(raw, profile, tmp_path, content_pixels=True)
+    assert set(observation.atom_truths.values()) == {EvidenceTruth.UNKNOWN}
+    assert observation.pages["cant-confirm"].value == "UNKNOWN"
+    assert all(row.score is None and row.center is None for row in observation.atoms.values())
+
+
+def test_raw_diagnostics_does_not_read_unsupported_blocker_as_absent(tmp_path):
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+    from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+
+    image = np.random.default_rng(1).integers(0, 255, (12, 12, 3), dtype=np.uint8)
+    imwrite(tmp_path / "positive.png", cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    raw[20:32, 10:22] = image
+    profile = EvidenceProfile(
+        atoms={
+            "ready": AtomEvidence("ready", "positive.png", (10, 72, 12, 12), .8),
+            "blocking": AtomEvidence("blocking", "unused.png", (0, 0, 1982, 1132), .8),
+        },
+        pages=(PageEvidence("ready", required=("ready",), forbidden=("blocking",)),),
+    )
+    result = inspect_profile(raw, profile, tmp_path, content_pixels=True)
+    assert result.atom_truths["ready"] is EvidenceTruth.PRESENT
+    assert result.atom_truths["blocking"] is EvidenceTruth.UNKNOWN
+    assert result.pages["ready"].value == "UNKNOWN"
+
+
+def test_buffered_report_separates_original_evidence_from_legacy_operation_frame(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.desktop.report import export_failure_report
+    from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    repo = Path(__file__).resolve().parents[1]
+    archive = read_rgb_fixture(repo / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
+    raw = frame_geometry.render_view(archive)
+    padded = frame_geometry.embed_render_frame(raw)
+    incident = tmp_path / "first-failure.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    runtime = Runtime(lambda: padded, lambda _point: None, emit=lambda _msg: None,
+                      diagnostic_dir=tmp_path / "runtime_diagnostics/epic7_sanctuary")
+    screen = runtime.capture()
+    runtime.click((1786, 312), "fixture-operation")
+    legacy_path = runtime.save_diagnostic("fixture-failure", screen)
+    assert save_runtime_evidence_diagnostic(
+        runtime, screen, build_sanctuary_evidence(repo / "games/epic7/templates/sanctuary"),
+        legacy_path=legacy_path, mode="sanctuary", action="fixture-operation",
+        source="sanctuary.home", targets=(), attempt=1, conclusion="test",
+    ) is not None
+    runtime.record_failure(RuntimeError("fixture-failure"))
+    output = export_failure_report(
+        root=tmp_path, modes=("sanctuary",), backend="emulator", pc_input_mode="background",
+        exit_code=1, last_output="fixture-failure", incident_path=incident,
+    )
+    with ZipFile(output) as bundle:
+        payload = json.loads(bundle.read(f"{output.stem}/report.json"))
+        assert payload["failure"]["image_coordinate_space"] == "game_content_px"
+        assert payload["failure"]["evidence_coordinate_space"] == "legacy_canvas_px"
+        operation = payload["operations"][-1]
+        operation_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/" + operation["image"]), np.uint8), 1)
+        evidence_path = f'frames/{payload["failure"]["evidence_dir"]}/screen.png'
+        evidence_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/{evidence_path}"), np.uint8), 1)
+        assert operation_image.shape == padded.shape
+        np.testing.assert_array_equal(cv2.cvtColor(evidence_image, cv2.COLOR_BGR2RGB), raw)

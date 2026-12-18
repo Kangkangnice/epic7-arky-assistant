@@ -108,6 +108,44 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 self.assertIsNotNone(expected)
                 self.assertEqual(actual, expected)
 
+    def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
+        machine = self.machine()
+        original = render_view(frame("qty_1")).copy()
+        target = machine.locate_original_quantity_change(original)
+        self.assertEqual(target, (1859, 746))
+
+        # Translate only the selector; the rest of the original archived page is untouched.
+        moved = original.copy()
+        panel = original[714:782, 1737:1906].copy()
+        moved[714:782, 1737:1906] = 0
+        moved[723:791, 1719:1888] = panel
+        self.assertEqual(machine.locate_original_quantity_change(moved), (1841, 755))
+        self.assertEqual(machine.completed_cycles, 0)
+
+    def test_original_quantity_without_positive_evidence_has_no_target(self) -> None:
+        machine = self.machine()
+        for name in ("qty_10", "confirm", "result", "sell_confirm"):
+            with self.subTest(fixture=name):
+                self.assertIsNone(machine.locate_original_quantity_change(render_view(frame(name)).copy()))
+        original = render_view(frame("qty_1")).copy()
+        for lo, hi in ((1743, 1818), (1839, 1879)):
+            with self.subTest(missing_slice=(lo, hi)):
+                missing = original.copy()
+                missing[717:773, lo:hi] = 0
+                self.assertIsNone(machine.locate_original_quantity_change(missing))
+
+    def test_original_quantity_rejects_a_second_ten_or_wrong_alignment(self) -> None:
+        machine = self.machine()
+        original = render_view(frame("qty_1")).copy()
+        glyph = original[730:762, 1839:1879].copy()
+        duplicated = original.copy()
+        duplicated[730:762, 1685:1725] = glyph
+        self.assertIsNone(machine.locate_original_quantity_change(duplicated))
+        displaced = original.copy()
+        displaced[730:762, 1839:1879] = 0
+        displaced[701:733, 1839:1879] = glyph
+        self.assertIsNone(machine.locate_original_quantity_change(displaced))
+
     def test_dark_frame_is_not_a_click(self) -> None:
         machine = self.machine()
         with self.assertRaises(UnrecognizedScreen):

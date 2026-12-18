@@ -43,18 +43,18 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import REFERENCE_SIZE
-from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.frame_geometry import ContentSearchRegion, REFERENCE_SIZE
+from auto_game_unified.core.matcher import Match, find_all_templates, load_template, locate_with_fallback
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
-from auto_game_unified.games.epic7.evidence.common import EvidenceState
+from auto_game_unified.games.epic7.evidence.common import EvidenceProfile, EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
     build_craft_equipment_evidence,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_template_root
+from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -297,6 +297,8 @@ class CraftEquipmentTemplates:
     home_hint: np.ndarray
     craft_button: np.ndarray
     qty_10_selected: np.ndarray
+    qty_1_selected: np.ndarray
+    qty_10_unselected: np.ndarray
     confirm_hint: np.ndarray
     confirm_craft_button: np.ndarray
     result_title: np.ndarray
@@ -310,11 +312,11 @@ class CraftEquipmentTemplates:
     extract_confirm_hint: np.ndarray
     popup_confirm_button: np.ndarray
     extract_confirm_button: np.ndarray
-    evidence: object = None
+    evidence: EvidenceProfile
 
 
 def build_craft_equipment_templates(
-    template_root: Path,
+    template_root: Path | TemplateDir,
 ) -> CraftEquipmentTemplates:
     """缺一张判据图就直接抛错，绝不带着半套判据上真机。"""
     folder = template_root / "craft_equipment"
@@ -326,6 +328,8 @@ def build_craft_equipment_templates(
         home_hint=one("home_hint"),
         craft_button=one("craft_button"),
         qty_10_selected=one("qty_10_selected"),
+        qty_1_selected=one("qty_1_selected"),
+        qty_10_unselected=one("qty_10_unselected"),
         confirm_hint=one("confirm_hint"),
         confirm_craft_button=one("confirm_craft_button"),
         result_title=one("result_title"),
@@ -360,15 +364,14 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def __init__(
         self,
-        templates: CraftEquipmentTemplates | Path,
+        templates: CraftEquipmentTemplates | Path | TemplateDir,
         *,
         plan: CraftPlan | None = None,
     ) -> None:
         super().__init__(plan or CraftPlan())
         self.templates = (
-            build_craft_equipment_templates(templates)
-            if is_template_root(templates)
-            else templates
+            templates if isinstance(templates, CraftEquipmentTemplates)
+            else build_craft_equipment_templates(templates)
         )
         self.state = CraftPage.HOME
         self._confirmed_page = ""
@@ -448,6 +451,25 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
         return self._observe_page(screen, content_pixels=False)
+
+    def locate_original_quantity_change(self, screen: np.ndarray) -> tuple[int, int] | None:
+        """Return an original-content target only for a positively confirmed 1 → 10 switch."""
+        if self._observe_page(screen, content_pixels=True) is not CraftPage.SELECTED:
+            return None
+        # Search the quantity selector area, not a fixed input point.
+        region = ContentSearchRegion.from_legacy((1670, 720, 250, 145))
+        x, y, _, _ = region.rect
+        with trace_content_search(screen, region) as pixels:
+            one = find_all_templates(pixels, self.templates.qty_1_selected, 0.90, min_gap=45)
+            ten_selected = find_all_templates(pixels, self.templates.qty_10_selected, 0.90, min_gap=45)
+            ten = find_all_templates(pixels, self.templates.qty_10_unselected, 0.90, min_gap=32)
+        if len(one) != 1 or len(ten) != 1 or ten_selected:
+            return None
+        ox, oy = one[0].center
+        tx, ty = ten[0].center
+        if not (70 <= tx - ox <= 88 and abs(ty - oy) <= 6):
+            return None
+        return x + tx, y + ty
 
     def observe_original(self, screen: np.ndarray) -> Observation:
         """Read original pixels without admitting inputs or modifying progress."""

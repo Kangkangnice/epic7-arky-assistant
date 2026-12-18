@@ -106,6 +106,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import valid_game_frame_content
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
@@ -113,7 +114,7 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
 from auto_game_unified.core.visual_evidence import VisualKind
-from auto_game_unified.games.epic7.shared_text import scan_repeated_by_literal
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, scan_repeated_by_literal
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
@@ -217,6 +218,23 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     title_literal="精灵之森",
     prefer_content_view=True,
 )
+
+
+def sanctuary_home_score_content(render: np.ndarray, forest_row: np.ndarray) -> float | None:
+    """原图上的主页锚点分数。未命中仅表示未知，不能据此授权输入或排除覆盖层。"""
+    if not valid_game_frame_content(render):
+        return None
+    # 右端 10 列属于画布补边。只读可见部分，保留原尺寸模板及同位置文字佐证。
+    visible = frame_geometry.clip_legacy_region_to_render(SANCTUARY_FOREST_ROW.region)
+    if visible is None:
+        return None
+    atom = replace(
+        SANCTUARY_FOREST_ROW, region=visible, reference_size=frame_geometry.RENDER_SIZE,
+        prefer_content_view=False,
+    )
+    match = read_text_backed_atom(render, atom, forest_row).candidate
+    return match.score if match is not None else None
+
 
 # 圣域收菜与企鹅购买共用唯一森林标题证据；PC 同帧共享0.9339，独立裁图低通0.7966。
 SANCTUARY_FOREST_TITLE = AtomEvidence(

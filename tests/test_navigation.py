@@ -3978,6 +3978,11 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
 @pytest.mark.parametrize(("backend", "directory", "name", "expected"), [
     ("emulator", "epic7_achievement", "page_sim_live_20261109", "achievement"),
     ("emulator", "epic7_craft_equipment", "home", "craft_home"),
+    ("emulator", "epic7_pet_adoption", "house", "pet_house"),
+    ("pc", "epic7_pet_adoption", "house_pc_live_20261203", "pet_house"),
+    ("emulator", "epic7_shop_refresh", "shop_top_live", "shop_refresh"),
+    ("pc", "epic7_shop_refresh_pc", "secret_shop_page_pc_20261104_072013", "shop_refresh"),
+    ("emulator", "epic7_sanctuary", "home", "sanctuary_home"),
     ("pc", "epic7_achievement_pc", "page_grey_pc_live_20261108", "achievement"),
     ("emulator", "epic7_world_boss", "knights_home", "knights_home"),
     ("pc", "epic7_world_boss", "knights_home_pc_live_20261103", "knights_home"),

@@ -11,12 +11,14 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import (
+    ContentSearchRegion,
     RENDER_SIZE,
     crop_at_content_region,
     crop_at_legacy_region,
     require_render_frame,
 )
 from auto_game_unified.core.matcher import (
+    MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
     InvalidVisualMeasurement,
     Match,
@@ -25,7 +27,7 @@ from auto_game_unified.core.matcher import (
     scan_competing_templates,
 )
 from auto_game_unified.core.visual_evidence import VisualKind
-from auto_game_unified.games.epic7.shared_text import find_exact_text
+from auto_game_unified.games.epic7.shared_text import find_exact_content_text, find_exact_text
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
@@ -501,6 +503,43 @@ class ShopRefreshObserver:
         if match is None or match.score < self.profile.atom(key).threshold:
             return None
         return match
+
+    def observe_shop_anchors_content(self, render: np.ndarray) -> float | None:
+        """原图货架锚点最低分。不能判定前景、价格或输入许可，缺失也不能排除遮挡。"""
+        require_render_frame(render)
+
+        def locate(key: str, mode: str = MATCH_MODE_RAW) -> Match | None:
+            region = ContentSearchRegion.from_legacy(REGIONS[key])
+            return find_best_template(
+                render, self.templates[key], region.rect, RENDER_SIZE, mode=mode,
+            )
+
+        try:
+            title = locate("shop_title", MATCH_MODE_WHITE_MASK)
+            if title is None or not title.score >= READABLE_TITLE_SCORE:
+                return None
+            scores = []
+            for key in ("shop_title", "refresh_button_3", "buy_button"):
+                match = locate(key)
+                if match is None or not match.score >= self.profile.atom(key).threshold:
+                    break
+                scores.append(match.score)
+            else:
+                return min(scores)
+
+            buy = locate("buy_button", MATCH_MODE_WHITE_MASK)
+            if buy is None or not buy.score >= ROW_BUY_WHITE_THRESHOLD:
+                return None
+            scores = [buy.score]
+            for key, literal in (("shop_title", "秘密商店"), ("refresh_button_3", "立即更新")):
+                region = ContentSearchRegion.from_legacy(REGIONS[key])
+                match = find_exact_content_text(render, region, literal)
+                if match is None:
+                    return None
+                scores.append(match.score)
+            return min(scores)
+        except InvalidVisualMeasurement:
+            return None
 
     def frame_readable(self, screen: np.ndarray) -> bool:
         """这一帧是不是真的画出来了（标题的白色字能看见）。

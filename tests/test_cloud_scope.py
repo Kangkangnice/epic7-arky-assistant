@@ -251,3 +251,14 @@ def test_background_input_probe_uses_pc_input_safety_checks():
     result = source("tools/probe_background_input.py", "def send(): pass", "def send(): return 1")
     assert {"pc_window", "pc_window_background", "execution_safety"} <= result.tests
     assert not result.unknown and not result.full
+
+
+@pytest.mark.parametrize(("module", "symbol", "replay"), [
+    ("pet_house_content", "observe_pet_house_anchors_content", "pet_house_content"),
+    ("shop_refresh", "ShopRefreshObserver", "shop_refresh_content"),
+    ("sanctuary", "sanctuary_home_score_content", "sanctuary_home_content"),
+])
+def test_original_lobby_blockers_select_navigation_and_route_replay(module, symbol, replay):
+    result = source(f"games/epic7/evidence/{module}.py", "", f"{symbol} = 1")
+    assert {replay, "navigation"} <= result.tests
+    assert not result.full and not result.unknown

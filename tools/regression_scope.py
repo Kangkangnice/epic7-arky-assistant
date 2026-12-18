@@ -101,6 +101,7 @@ FILES = {
     "desktop/report_storage.py": "desktop_report desktop_diagnostics",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
     "games/epic7/account_profile.py": "account vision_ocr desktop_session",
+    "games/epic7/evidence/pet_house_content.py": "pet_house_content pet_adoption navigation",
     "games/epic7/battle_tabs.py": "navigation navigation_plans labyrinth_stone expedition_runner tower_evidence",
     "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",
     "games/epic7/vision_calibration.py": "vision_calibration vision_policy vision_tracking",
@@ -325,11 +326,15 @@ def _module(result, path, symbols):
         _routes(result, "arena expedition story side_story activity_story story_star repeat tower world_boss")
     elif path.startswith("games/epic7/") and name in ROUTES:
         _routes(result, name)
+        if path == "games/epic7/evidence/shop_refresh.py" and symbols & {
+            "ShopRefreshObserver", "REGIONS", "READABLE_TITLE_SCORE", "ROW_BUY_WHITE_THRESHOLD",
+        }:
+            result.add("shop_refresh_content navigation")
         if path == "games/epic7/evidence/sanctuary.py":
             if symbols & {"SANCTUARY_FOREST_ROW", "SANCTUARY_FOREST_TITLE"}:
                 _routes(result, "penguin_purchase")
-            if "SANCTUARY_FOREST_ROW" in symbols:
-                result.add("navigation")
+            if symbols & {"SANCTUARY_FOREST_ROW", "sanctuary_home_score_content"}:
+                result.add("navigation sanctuary_home_content")
         if name == "story":
             _routes(result, "side_story activity_story")
     elif path in {"games/epic7/knights_support_digits.py", "games/epic7/hero_vision.py",

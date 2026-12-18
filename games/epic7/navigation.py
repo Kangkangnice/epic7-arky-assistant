@@ -42,6 +42,7 @@ from auto_game_unified.games.epic7.activity_column import (
 )
 from auto_game_unified.games.epic7.evidence.arena import THRESHOLDS as ARENA_THRESHOLDS
 from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
+from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet_house_anchors_content
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
@@ -91,6 +92,7 @@ from auto_game_unified.games.epic7.evidence.sanctuary import (
     REGIONS as SANCTUARY_REGIONS,
     SANCTUARY_FOREST_ROW,
     build_sanctuary_evidence,
+    sanctuary_home_score_content,
 )
 from auto_game_unified.games.epic7.evidence.tower import (
     REGIONS as TOWER_REGIONS,
@@ -1328,11 +1330,23 @@ class Epic7Navigator:
         if overlay is not None:
             return overlay
 
-        # Positive evidence can veto a lobby click, but a miss cannot clear
-        # pages still using other read paths.
+        # These observations can only veto a lobby click. They don't clear
+        # overlays or grant any route permission.
+        achievement = locate("achievement_page_title")
+        if achievement is not None:
+            return PageObservation("achievement", achievement.score)
+        pet_house = observe_pet_house_anchors_content(
+            render, self.templates.pet_house_page_title, self.templates.pet_house_adopt_button,
+        )
+        if pet_house is not None:
+            return PageObservation("pet_house", pet_house)
+        craft = locate("craft_home_tab")
+        if craft is not None:
+            return PageObservation("craft_home", craft.score)
+        shop = self.templates.shop_refresh_observer.observe_shop_anchors_content(render)
+        if shop is not None:
+            return PageObservation("shop_refresh", shop)
         for anchor, page, threshold in (
-            ("achievement_page_title", "achievement", 0.82),
-            ("craft_home_tab", "craft_home", 0.82),
             ("worldboss_entry", "knights_home", KNIGHTS_ENTRY_THRESHOLD),
             ("lobby_worldboss_select_team", "worldboss_home", 0.82),
         ):
@@ -1351,6 +1365,9 @@ class Epic7Navigator:
             )
             if match is not None:
                 return PageObservation("worldboss_home", match.score)
+        sanctuary = sanctuary_home_score_content(render, self.templates.sanctuary_forest_row)
+        if sanctuary is not None:
+            return PageObservation("sanctuary_home", sanctuary)
         return None
 
     def observe_expedition_home_anchors_content(self, render: np.ndarray) -> PageObservation:

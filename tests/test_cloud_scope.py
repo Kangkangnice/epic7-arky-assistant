@@ -83,7 +83,7 @@ def test_season_tab_and_repeat_are_not_global():
     assert "epic7_arena" not in result.tests
     repeat = scope.select(["games/epic7/templates/repeat/replay.png"])
     assert not repeat.full and "epic7_repeat" in repeat.tests
-    assert any("test_repeat_default_battle_to_replay_receipt" in t for t in repeat.tests)
+    assert "shared_pc_business_replay::test_repeat_battle_to_replay_receipt" in repeat.tests
 
 
 def test_arena_and_lobby_include_actual_failure():

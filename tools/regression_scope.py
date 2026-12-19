@@ -89,6 +89,7 @@ FILES = {
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
+    "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
     # Default cutover is explicit; ordinary checks cover its runtime and replay contracts.
     "tests/default_raw_cutover_gate.py": "window_capture shared_pc_business_replay community_original_channel shared_pc_daily_combo",
     "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard",

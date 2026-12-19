@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 from time import perf_counter
 
+import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
@@ -36,11 +37,33 @@ class Trial:
         self.max_details = max_details
         self.difference_details = []
         self.fixture_origins: dict[str, set[str]] = {}
+        self.fixture_frames: dict[str, np.ndarray] = {}
         self.detail_budget_skipped = 0
 
     def register_fixture(self, group, name, screen):
         digest = _fingerprint(screen)
-        self.fixture_origins.setdefault(digest, set()).add(f"{group}/{name}.png")
+        origin = f"{group}/{name}.png"
+        self.fixture_origins.setdefault(digest, set()).add(origin)
+        self.fixture_frames[origin] = screen
+
+    def fixture_regions(self, screen):
+        """Attribute only rectangular views with a provable offset in a decoded frame."""
+        matches = []
+        for origin, frame in sorted(self.fixture_frames.items()):
+            if (screen.ndim != 3 or frame.ndim != 3 or screen.dtype != frame.dtype
+                    or screen.shape[2] != frame.shape[2] or screen.strides != frame.strides
+                    or not frame.flags.c_contiguous or not np.shares_memory(screen, frame)):
+                continue
+            delta = screen.ctypes.data - frame.ctypes.data
+            if delta < 0:
+                continue
+            y, remaining = divmod(delta, frame.strides[0])
+            x, extra = divmod(remaining, frame.strides[1])
+            height, width = screen.shape[:2]
+            if extra or x + width > frame.shape[1] or y + height > frame.shape[0]:
+                continue
+            matches.append({"origin": origin, "region": [x, y, width, height]})
+        return matches
 
     def record_difference(self, name, status, screen, key, observed, legacy, profile):
         self.differences[(name, status, observed.reason)] += 1
@@ -48,6 +71,7 @@ class Trial:
             self.detail_budget_skipped += 1
             return
         digest = _fingerprint(screen)
+        fixture_regions = self.fixture_regions(screen)
 
         def match_data(value):
             return asdict(value) if value is not None and math.isfinite(value.score) else None
@@ -57,7 +81,9 @@ class Trial:
             "backend": key[1], "mode": key[2], "threshold": key[3],
             "roi": key[4], "reference_size": key[5], "frame_shape": key[6],
             "frame_sha256": digest, "patch_sha256": key[-2], "template_sha256": key[-1],
-            "fixture_origins": sorted(self.fixture_origins.get(digest, ())),
+            "fixture_origins": sorted(set(self.fixture_origins.get(digest, ()))
+                                      | {item["origin"] for item in fixture_regions}),
+            "fixture_regions": fixture_regions,
             "profile": None if profile is None else asdict(profile),
             "legacy": match_data(legacy), "native": match_data(observed.native),
             "candidate": match_data(observed.candidate),
@@ -127,7 +153,6 @@ class Trial:
         return observed.compatibility_score
 
     def report(self):
-        import numpy as np
         return {
             "counts": dict(self.counts),
             "profile_counts": dict(self.profile_counts),
@@ -220,7 +245,7 @@ def main(argv=None):
     }
     args.report.write_text(json.dumps({
         "schema": 2, "scope": "offline experimental action replay, not production approval",
-        "detail_note": "Distinct computations only, not all calls. Fixture provenance is decoded image identity; candidate differences are not ground truth.",
+        "detail_note": "Distinct computations only, not all calls. Origins require decoded image identity or a verified rectangular view; candidate differences are not ground truth.",
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))

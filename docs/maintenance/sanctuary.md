@@ -76,4 +76,4 @@ flowchart TD
 
 [games/epic7/evidence/sanctuary.py](../../games/epic7/evidence/sanctuary.py) · [games/epic7/sanctuary.py](../../games/epic7/sanctuary.py) · [tests/test_sanctuary.py](../../tests/test_sanctuary.py)
 
-原图候选可以用 `SanctuaryStateMachine(content_pixels=True)` 回放已录制的两次领奖及照料状态；识别仅取原图的局部搜索区域，搜索窗若跨旧右边界只保留该局部零边，返回点仍是路线参考坐标。默认路线的共享取图与回大厅暂不切换。
+原图候选可以用 `SanctuaryStateMachine(content_pixels=True)` 回放已录制的两次领奖及照料状态；识别仅取原图的局部搜索区域，搜索窗若跨旧右边界只保留该局部零边，返回点仍是路线参考坐标。默认路线使用原图取图与回大厅。

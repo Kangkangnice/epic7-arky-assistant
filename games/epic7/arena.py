@@ -2299,7 +2299,10 @@ def detect_resume_point(
 
 
 class ArenaOriginalSettlementMachine(ArenaStateMachine):
-    """Experimental raw team entry and settlement; no shopping or new opponent selection."""
+    """Opt-in raw Arena slice; no shopping, refresh or tab/mode switching."""
+
+    allow_original_opponent_list = False
+    hero_filter_requested = False
 
     def _raw_match(self, screen: np.ndarray, name: str) -> Match | None:
         return self._locate(screen, name, content_pixels=True)
@@ -2319,6 +2322,47 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                 pixels, self.templates.purchase_cancel, ARENA_THRESHOLDS["purchase_cancel"],
                 reference_size=(w, h), mode=MATCH_MODE_SMOOTH,
             ) is not None
+
+    def _player_tab_confirmed(self, screen: np.ndarray) -> bool:
+        """Require the active player-tab strip; a missing NPC hit is not enough."""
+        width, height = frame_geometry.RENDER_SIZE
+        if screen.shape != (height, width, 3) or screen.dtype != np.uint8:
+            return False
+
+        def highlighted_rows(region):
+            box = frame_geometry.clip_legacy_region_to_render(region)
+            if box is None:
+                return 0
+            x, y, width, height = box
+            rgb = screen[y:y + height, x:x + width].astype(np.int16)
+            red, green, blue = (rgb[..., c] for c in range(3))
+            mask = (blue >= 130) & (blue - red >= 65) & (green - red >= 22)
+            return int(np.count_nonzero(np.any(mask, axis=1)))
+
+        # Archived LIST/SELECTED: player stripe 115 rows, NPC stripe 0;
+        # archived NPC lists reverse the result. Require both bands to agree.
+        player = highlighted_rows((1501, 170, 14, 115))
+        npc = highlighted_rows((1501, 320, 14, 115))
+        return player >= 90 and npc < 12
+
+    def _selected_challenge(self, screen: np.ndarray) -> Match | None:
+        challenge = self._raw_match(screen, "challenge")
+        ready = self._raw_match(screen, "list_ready")
+        if challenge is not None and ready is not None and (
+            classify_arena_selected_scores(challenge.score, ready.score) is EvidenceState.SAFE
+        ):
+            return challenge
+        return None
+
+    def _opponent_list_allowed(self, screen: np.ndarray) -> bool:
+        return (
+            self.allow_original_opponent_list
+            and self.opponent_source == "player"
+            and self.opponent_preference == "none"
+            and not self.hero_filter_requested
+            and self.opponent_filter is None
+            and self._player_tab_confirmed(screen)
+        )
 
     def _result_match(self, screen: np.ndarray, state: ArenaState) -> Match | None:
         if self._has_overlay(screen):
@@ -2381,8 +2425,15 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         if state is ArenaState.TEAM:
             observation = self._original_prebattle(screen)
             return observation is not None and observation.mode is not PreBattleMode.UNKNOWN
-        if state is ArenaState.LIST:
-            return not self._quick_wait_visible(screen) and self._raw_match(screen, "list_ready") is not None
+        if state in {ArenaState.LIST, ArenaState.SELECTED}:
+            if self._quick_wait_visible(screen) or self._raw_match(screen, "quick_result_confirm") is not None:
+                return False
+            if not self.allow_original_opponent_list:
+                return state is ArenaState.LIST and self._raw_match(screen, "list_ready") is not None
+            selected = self._selected_challenge(screen) is not None
+            if state is ArenaState.SELECTED:
+                return selected and self._player_tab_confirmed(screen)
+            return not selected and self._raw_match(screen, "list_ready") is not None
         return False
 
     def original_resume_point(self, screen: np.ndarray) -> ResumePoint | None:
@@ -2395,6 +2446,8 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
             return ResumePoint("战斗中", ArenaState.BATTLE)
         if self.is_in_state(screen, ArenaState.TEAM):
             return ResumePoint(state_label(ArenaState.TEAM), ArenaState.TEAM)
+        if self._opponent_list_allowed(screen) and self.is_in_state(screen, ArenaState.LIST):
+            return ResumePoint(state_label(ArenaState.LIST), ArenaState.LIST)
         return None
 
     def observe_battle(self, screen: np.ndarray, previous_screen: np.ndarray | None) -> BattleObservation:
@@ -2418,6 +2471,38 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         return super().outcome_scores(screen, quick=quick, content_pixels=content_pixels)
 
     def next_action(self, screen: np.ndarray) -> Action:
+        if self.state in {ArenaState.LIST, ArenaState.SELECTED} and self.allow_original_opponent_list:
+            if not self._opponent_list_allowed(screen) or not self.is_in_state(screen, self.state):
+                raise SceneEvidenceUnconfirmed("原图竞技场未确认玩家对手列表，未发送输入")
+            if self.state is ArenaState.LIST:
+                if (
+                    self._raw_match(screen, "weekly_reward_title") is not None
+                    and weekly_reward_dot_pixels(screen, content_pixels=True) >= WEEKLY_REWARD_DOT_MIN_PIXELS
+                ):
+                    raise SceneEvidenceUnconfirmed("原图竞技场仍有每周对战奖励，未选择对手")
+                safe = [row for row, available in enumerate(self.opponent_availability(screen, content_pixels=True))
+                        if available is True]
+                if not safe:
+                    raise SceneEvidenceUnconfirmed("原图竞技场没有确认可挑战的对手，不刷新")
+                row = self._selected_opponent if self._selected_opponent in safe else self.choose_opponent(safe)
+                if row not in safe:
+                    raise SceneEvidenceUnconfirmed("原图竞技场选中的对手行不可确认")
+                point = self._opponent_point(screen, row, content_pixels=True)
+                if not frame_geometry.is_content_point(point):
+                    raise SceneEvidenceUnconfirmed("原图竞技场对手行超出游戏画面")
+                self._selected_opponent = row
+                self.battle_kinds.add("player")
+                return Action(
+                    name="select-opponent", point=point, source_state=self.state,
+                    target_states=(ArenaState.SELECTED,), reason="已确认可挑战的玩家对手行",
+                )
+            challenge = self._selected_challenge(screen)
+            if self._selected_opponent is None or challenge is None:
+                raise SceneEvidenceUnconfirmed("原图竞技场未确认是本次选中的对手，未挑战")
+            return Action(
+                name="challenge", point=challenge.center, source_state=self.state,
+                target_states=(ArenaState.TEAM,), reason="已确认已选对手的挑战入口",
+            )
         if self.state is ArenaState.TEAM:
             action = self._team_entry_action(screen)
             if action is not None:
@@ -2437,14 +2522,14 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         )
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
-        if action.name in {"battle-start", "start-quick-battle"}:
+        if action.name in {"battle-start", "start-quick-battle", "select-opponent", "challenge"}:
             return False  # Do not repeat irreversible entry in the experimental path.
         return action.source_state in (ArenaState.RESULT, ArenaState.QUICK_RESULT) and (
             self._result_match(screen, action.source_state) is not None
         )
 
     def action_target_state(self, screen: np.ndarray, action: Action) -> ArenaState | None:
-        if action.name in {"battle-start", "start-quick-battle"}:
+        if action.name in {"battle-start", "start-quick-battle", "select-opponent", "challenge"}:
             return next((state for state in reversed(action.target_states) if self.is_in_state(screen, state)), None)
         if (
             action.name in {"confirm-result", "quick-confirm-result"}
@@ -2576,6 +2661,8 @@ class ArenaRunner(TransactionalRunnerBase):
         # 黑名单和白名单均为空时不挂筛选器。
         self.hero_blacklist = tuple(hero_blacklist or ())
         self.hero_whitelist = tuple(hero_whitelist or ())
+        if isinstance(self.machine, ArenaOriginalSettlementMachine):
+            self.machine.hero_filter_requested = bool(self.hero_blacklist or self.hero_whitelist)
         self.hero_list_conflict = hero_list_conflict
         self._hero_filter_empty_streak = 0
         self._hero_matcher = None

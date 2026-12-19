@@ -61,6 +61,21 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
         assert image.pixelColor(0, 0).alpha() == 0
 
 
+def test_running_mascot_has_a_long_rest_and_only_a_small_vertical_lift(qt_app):
+    from PySide6.QtGui import QImage
+
+    from auto_game_unified.desktop_qt import brand, mascot
+
+    running = mascot._ANIMATIONS["running"]
+    assert sum(running["duration_ms"]) >= 4500
+    assert max(running["duration_ms"]) >= 2500
+    tops = []
+    for frame in running["frames"]:
+        image = QImage(str(brand.MASCOT_ART / frame))
+        tops.append(next(y for y in range(image.height()) if image.pixelColor(145, y).alpha() > 128))
+    assert 0 < max(tops) - min(tops) <= 9
+
+
 def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
     from PySide6.QtTest import QSignalSpy
 
@@ -91,7 +106,7 @@ def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
         animation.stop()
 
 
-@pytest.mark.parametrize(("state", "duration", "hold"), [("success", 160, 3), ("failure", 650, 5)])
+@pytest.mark.parametrize(("state", "duration", "hold"), [("success", 260, 5), ("failure", 650, 5)])
 def test_terminal_animation_shows_all_frames_then_holds_the_approved_pose(
     qt_app, monkeypatch, state, duration, hold
 ):
@@ -141,8 +156,9 @@ def test_static_poses_and_running_frames_share_the_same_canvas(qt_app, monkeypat
     from auto_game_unified.desktop_qt import brand, mascot
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
-    poses = ("waiting", "reading", "tools", "about", "settings", "travel")
+    poses = ("reading", "tools", "settings", "travel")
     paths = [brand.MASCOT_ART / f"{pose}.png" for pose in poses]
+    assert set(brand.MASCOT_ART.glob("*.png")) == {*paths, brand.HERO_ART}
     assert len({path.read_bytes() for path in paths}) == len(poses)
     assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths)
     animation = mascot.ArkyAnimation()

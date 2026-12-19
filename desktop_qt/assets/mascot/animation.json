@@ -15,15 +15,14 @@
         "running/05.png"
       ],
       "duration_ms": [
-        180,
-        180,
-        180,
-        180,
-        180,
-        180
+        320,
+        360,
+        480,
+        380,
+        360,
+        3100
       ],
-      "loop": true,
-      "preview_gif": "running.gif"
+      "loop": true
     },
     "success": {
       "frames": [
@@ -35,16 +34,15 @@
         "success/05.png"
       ],
       "duration_ms": [
-        160,
-        160,
-        160,
-        160,
-        160,
-        160
+        210,
+        210,
+        230,
+        260,
+        210,
+        240
       ],
       "loop": false,
-      "preview_gif": "success.gif",
-      "hold_frame": 3
+      "hold_frame": 5
     },
     "failure": {
       "frames": [
@@ -56,15 +54,14 @@
         "failure/05.png"
       ],
       "duration_ms": [
-        150,
-        180,
-        220,
-        250,
+        230,
+        240,
+        260,
+        280,
         300,
         650
       ],
       "loop": false,
-      "preview_gif": "failure.gif",
       "hold_frame": 5
     }
   },

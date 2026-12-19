@@ -578,7 +578,7 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
 
     monkeypatch.setattr(main_module, "run_mode", fake_run_mode)
     return main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None
+        window_backend="emulator", stop_file=None, raw_landscape_capture=False
     ), countdown
 
 
@@ -657,7 +657,7 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
     monkeypatch.setattr(main, "_enter_mode", capture_at_entry)
 
     with pytest.raises(EndOfRecording):
-        main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
+        main.inspect_side_story_countdown(window_backend=backend, stop_file=None, raw_landscape_capture=False)
 
     assert clicks == []
 

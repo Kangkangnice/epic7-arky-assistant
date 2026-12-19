@@ -150,7 +150,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         main.run_mode(
             spec=spec, dry_run=False, max_cycles=1,
             start_state=spec.default_state, window_backend=backend,
-            sleep=lambda _seconds: None,
+            sleep=lambda _seconds: None, raw_landscape_capture=False,
         )
 
     assert len(clicks) == len(regions)
@@ -249,7 +249,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None,
+        sleep=lambda _seconds: None, raw_landscape_capture=False,
     )
 
     assert [line for line in logs if "模式=导航 页面=" in line and "动作=打开快捷菜单" in line]
@@ -362,7 +362,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
 
     reported = main.inspect_side_story_countdown(
-        window_backend=backend, stop_file=None, sleep=lambda _seconds: None
+        window_backend=backend, stop_file=None, sleep=lambda _seconds: None, raw_landscape_capture=False,
     )
 
     assert reported is not None
@@ -487,7 +487,7 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
     if raw is False:
         runtime.raw_landscape_capture = False
-        runtime._capture = capture
+        runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)

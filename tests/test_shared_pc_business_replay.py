@@ -291,7 +291,7 @@ def _run_replay(
             runtime = real_build_runtime(*args, **kwargs)
             if archive:
                 runtime.raw_landscape_capture = False
-                runtime._capture = capture
+                runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
             monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
             monkeypatch.setattr(runtime, "_emit", logs.append)
             monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)

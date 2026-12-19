@@ -1461,7 +1461,7 @@ def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monke
         runtime.set_capture_guard.assert_called_once()
         kwargs["inspect"]()
         inspect_countdown.assert_called_once_with(
-            window_backend="pc", stop_file=None, respect_interval=True
+            window_backend="pc", stop_file=None, respect_interval=True, raw_landscape_capture=True
         )
         return DailyReport()
 
@@ -1858,23 +1858,29 @@ def _stub_countdown_entry_lock(monkeypatch, main_module):
 def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, tmp_path):
     import subprocess
     import sys
+    from types import SimpleNamespace
+
+    import numpy as np
 
     from auto_game_unified import main as main_module
     from auto_game_unified.core import account, countdown
     from auto_game_unified.core.runtime import Runtime
 
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
-    probe = Runtime(lambda: None, lambda _point: pytest.fail("缓存探针不得发输入"))
+    render = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    probe = Runtime(lambda: render, lambda _point: pytest.fail("缓存探针不得发输入"),
+                    raw_landscape_capture=True)
     probe.set_capture_guard(lambda *_args: pytest.fail("缓存探针不得执行弹窗守卫"))
-    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, None))
-    monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_args: False)
+    navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="lobby"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, navigator))
+    monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_args, **_kwargs: False)
     owners = iter((
         {"name": "账号乙", "rank": "65"},
         {"name": "账号甲", "rank": "70"},
         None,
         None,
     ))
-    monkeypatch.setattr(main_module, "read_account", lambda _frame: next(owners))
+    monkeypatch.setattr(main_module, "read_account_content", lambda _frame: next(owners))
     countdown.save_ended(account="账号甲", rank="70")
     monkeypatch.setenv(account.ACCOUNT_ENV, "账号甲")
 
@@ -1963,7 +1969,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None
+        window_backend="emulator", stop_file=None, raw_landscape_capture=False
     )
 
     spec = seen["spec"]
@@ -2015,7 +2021,7 @@ def test_countdown_inspect_returns_none_when_nothing_was_read(monkeypatch, tmp_p
 
     assert (
         main_module.inspect_side_story_countdown(
-            window_backend="emulator", stop_file=None
+            window_backend="emulator", stop_file=None, raw_landscape_capture=False
         )
         is None
     )
@@ -2052,7 +2058,7 @@ def test_countdown_inspect_ended_saves_an_ended_marker_not_a_fake_zero(
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None
+        window_backend="emulator", stop_file=None, raw_landscape_capture=False
     )
 
     assert payload["ended"] is True
@@ -2082,7 +2088,7 @@ def test_countdown_inspect_closeout_stop_preserves_prior_outcomes(monkeypatch):
     ))
 
     report = _run_with_inspect(
-        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None)
+        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None, raw_landscape_capture=False)
     )
 
     assert report.stopped_by_user is True

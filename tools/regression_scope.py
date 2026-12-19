@@ -81,6 +81,7 @@ FILES = {
     "tools/gen_status.py": "status_doc docs_index",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
     "desktop_qt/autoclicker.py": "autoclicker v65_desktop_window ui_c1_rendering",
+    "desktop_qt/assets/mascot/animation.json": "desktop_v65_assets desktop_qt_arky v65_run_strip",
     "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",

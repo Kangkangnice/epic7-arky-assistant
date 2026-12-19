@@ -469,3 +469,40 @@ def test_original_arena_quick_wait_measures_same_edge_and_fire(name, expected):
     assert machine._quick_wait_frame_scores(original, content_pixels=True) == pytest.approx(
         machine._quick_wait_frame_scores(archive), abs=1e-9,
     )
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("list", (True, True, True)),
+    ("failed_first_opponent", (False, True, True)),
+    ("npc_ranked_list_pc_live_20261203", (True, True, True)),
+])
+def test_original_arena_opponent_rows_keep_reference_pixels(name, expected, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame",
+                        lambda *_: pytest.fail("must not rebuild the old canvas"))
+    machine = ArenaStateMachine(build_templates(TEMPLATES))
+    legacy = fixture(name)
+    original = frame_geometry.render_view(legacy).copy()
+    assert machine.opponent_availability(original, content_pixels=True) == expected
+    for region in machine._OPPONENT_STATUS_REGIONS:
+        np.testing.assert_array_equal(
+            machine._opponent_region(original, region, content_pixels=True),
+            machine._opponent_region(legacy, region, content_pixels=False),
+        )
+    with pytest.raises(ValueError):
+        machine.opponent_availability(legacy, content_pixels=True)
+
+
+def test_original_arena_refresh_ignores_changes_outside_the_roster():
+    from auto_game_unified.core import frame_geometry
+
+    machine = ArenaStateMachine(build_templates(TEMPLATES))
+    legacy = fixture("list")
+    original = frame_geometry.render_view(legacy).copy()
+    stale = original.copy()
+    stale[:, :40] = 90
+    assert not machine._opponent_roster_changed(original, stale, content_pixels=True)
+    changed = frame_geometry.render_view(fixture("npc_ranked_list_pc_live_20261203")).copy()
+    assert machine._opponent_roster_changed(original, changed, content_pixels=True)
+    assert not machine._opponent_roster_changed(legacy, changed, content_pixels=True)

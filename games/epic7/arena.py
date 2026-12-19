@@ -1107,32 +1107,52 @@ class ArenaStateMachine:
         )
 
     @classmethod
-    def _opponent_roster_changed(cls, before: np.ndarray, after: np.ndarray) -> bool:
+    def _opponent_region(
+        cls, screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+    ) -> np.ndarray | None:
+        if content_pixels:
+            if cls._REFERENCE_SIZE != frame_geometry.REFERENCE_SIZE:
+                raise ValueError("original Arena opponent regions require the declared reference geometry")
+            frame_geometry.require_render_frame(screen)
+            clipped = frame_geometry.clip_legacy_region_to_render(region)
+            if clipped is None or clipped[2:] != region[2:]:
+                return None
+            x, y, width, height = clipped
+        else:
+            x, y, width, height = cls._scaled_region(screen, region)
+        if width < 3 or height < 3:
+            return None
+        return screen[y:y + height, x:x + width]
+
+    @classmethod
+    def _opponent_roster_changed(
+        cls, before: np.ndarray, after: np.ndarray, *, content_pixels: bool = False,
+    ) -> bool:
         if before.shape != after.shape:
             return False
         for cy in OPPONENT_ROWS:
             for cx in OPPONENT_COLUMNS:
-                x, y, width, height = cls._scaled_region(
-                    after,
-                    (cx - OPPONENT_RADIUS, cy - OPPONENT_RADIUS,
-                     2 * OPPONENT_RADIUS, 2 * OPPONENT_RADIUS),
-                )
-                if width < 3 or height < 3:
-                    continue
-                region = np.s_[y:y + height, x:x + width]
-                if meaningful_change(before[region], after[region]):
+                region = (cx - OPPONENT_RADIUS, cy - OPPONENT_RADIUS,
+                          2 * OPPONENT_RADIUS, 2 * OPPONENT_RADIUS)
+                previous = cls._opponent_region(before, region, content_pixels=content_pixels)
+                current = cls._opponent_region(after, region, content_pixels=content_pixels)
+                if previous is not None and current is not None and meaningful_change(previous, current):
                     return True
         return False
 
     def opponent_availability(
         self,
         screen: np.ndarray,
+        *,
+        content_pixels: bool = False,
     ) -> tuple[bool | None, bool | None, bool | None]:
         availability: list[bool | None] = []
-        hsv = cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)
         for region in self._OPPONENT_STATUS_REGIONS:
-            x, y, width, height = self._scaled_region(screen, region)
-            roi = hsv[y : y + height, x : x + width]
+            sample = self._opponent_region(screen, region, content_pixels=content_pixels)
+            if sample is None or sample.size == 0:
+                availability.append(None)
+                continue
+            roi = cv2.cvtColor(sample, cv2.COLOR_RGB2HSV)
             red = (
                 ((roi[:, :, 0] <= 10) | (roi[:, :, 0] >= 170))
                 & (roi[:, :, 1] >= 60)

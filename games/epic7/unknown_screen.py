@@ -171,6 +171,9 @@ class UnknownScreenWake:
         self._exhausted_reported = False
 
     def handle(self, screen: np.ndarray, *, context: str) -> UnknownWakeResult:
+        """Use the explicit Runtime capture contract, never infer it from frame size."""
+        if getattr(self.runtime, "raw_landscape_capture", False) is True:
+            return self.handle_content(screen, context=context)
         return self._handle(
             screen, context=context, content=False, eligible=_valid_render_canvas,
             valid=valid_game_frame, controls=observe_battle_controls, change=meaningful_change,

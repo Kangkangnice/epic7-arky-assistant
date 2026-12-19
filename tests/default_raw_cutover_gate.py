@@ -13,12 +13,18 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.desktop.catalog import ROUTES
+from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_penguin_purchase,
     _replay_sanctuary,
     _replay_world_boss,
+    test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns as _replay_shop,
+)
+from auto_game_unified.tests.test_shared_pc_daily_combo import (
+    test_real_daily_combo_waits_for_lobby_before_next_route as _replay_combo,
 )
 
 
@@ -117,3 +123,22 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
     np.testing.assert_array_equal(landscape, raw)
     window.capture_content.assert_called_once_with()
     portrait.capture.assert_called_once_with()
+
+
+def test_default_shop_drag_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_shop(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_daily_combo_without_old_canvas(monkeypatch, tmp_path, capfd, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_combo(monkeypatch, tmp_path, capfd, backend, None, False, "on")
+
+
+def test_selectable_routes_have_original_frame_factories():
+    # Registration is required but cannot replace running the real route.
+    missing = sorted(
+        route.mode for route in ROUTES if route.selectable
+        and not callable(MODE_SPECS[route.mode].build_content_machine)
+    )
+    assert not missing, f"Selectable routes lack an original-frame machine: {', '.join(missing)}"

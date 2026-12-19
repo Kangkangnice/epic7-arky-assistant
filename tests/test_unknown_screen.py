@@ -225,3 +225,29 @@ def test_raw_unknown_does_not_mix_domains_or_accept_a_canonical_legacy_frame():
     assert wake.handle_content(original, context="page") is UnknownWakeResult.EXHAUSTED
     assert wake.handle(legacy, context="page") is UnknownWakeResult.WAITING
     assert clicks == []
+
+
+def test_declared_raw_runtime_waits_on_unknown_and_never_uses_legacy_geometry(monkeypatch, tmp_path):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    origin = ROOT / "tests" / "fixtures" / "epic7_navigation" / "lobby_spectator_live_20261122.png"
+    archived = read_rgb_fixture(origin, crop_to_reference=False)
+    raw = frame_geometry.render_view(archived).copy()
+    clicks = []
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("original-path unknown observation may not use the legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    runtime = Runtime(
+        lambda: raw.copy(), clicks.append, raw_landscape_capture=True,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    wake = UnknownScreenWake(runtime)
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
+    assert wake.handle(archived, context="等待导航") is UnknownWakeResult.SKIPPED
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.EXHAUSTED
+    assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1
+    assert clicks == []

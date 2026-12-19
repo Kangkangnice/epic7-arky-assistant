@@ -4097,3 +4097,32 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(backend, source):
         assert navigator.return_home() is frames[2]
     assert tuple(attempts) == route
     assert all(count >= 2 for count in captures)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_navigation_waits_for_a_known_page_without_input(monkeypatch, tmp_path, backend):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    unknown = frame_geometry.render_view(fixture("lobby_spectator_live_20261122"))
+    known = frame_geometry.render_view(fixture("arena_mode"))
+    # Archive frames represent the two possible observations, not a continuous recording.
+    captures = iter((unknown, unknown, unknown, known, known))
+    clicks = []
+
+    def forbid(_screen):
+        raise AssertionError("navigation must not rebuild the old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    runtime = Runtime(
+        lambda: next(captures).copy(), clicks.append, raw_landscape_capture=True,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    with matcher.matching_backend(backend):
+        navigation = Epic7Navigator(
+            build_navigation_templates(resolve_template_dir(TEMPLATES, backend)),
+            runtime, sleep=lambda _: None, transition_frames=5,
+        )
+        np.testing.assert_array_equal(navigation._wait_for_page("arena_mode"), known)
+    assert not clicks
+    assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1

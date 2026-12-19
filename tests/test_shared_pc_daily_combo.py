@@ -199,7 +199,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
 
     build_achievement()
     factories: list[str] = []
-    if raw:
+    if raw is not False:
         window = Mock()
 
         def device_capture():
@@ -225,7 +225,8 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         real_factory = main._build_runtime
 
         def build_runtime(mode, *args, **kwargs):
-            assert kwargs.get("raw_landscape_capture") is True, mode
+            if raw is True:
+                assert kwargs.get("raw_landscape_capture") is True, mode
             factories.append(mode)
             runtime = real_factory(mode, *args, **kwargs)
             monkeypatch.setattr(runtime, "_emit", logs.append)
@@ -276,7 +277,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         window_backend=backend,
         stop_file=None,
         params_file=None,
-    ), sleep=lambda _seconds: None, raw_landscape_capture=raw)
+    ), sleep=lambda _seconds: None, **({} if raw is None else {"raw_landscape_capture": raw}))
 
     (tmp_path / "daily.log").write_text("\n".join(logs), encoding="utf-8")
     output = capfd.readouterr().out
@@ -295,7 +296,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     assert "奖励种类和数量未读取" not in output
     assert "成就领取决策" not in output
     assert "照料未见可用态" not in output
-    if raw:
+    if raw is not False:
         expected_factories = ["achievement", "daily_probe", "sanctuary"]
         if reminder == "on":
             expected_factories.extend(["daily_probe", "side_story"])

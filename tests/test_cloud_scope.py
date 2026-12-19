@@ -204,13 +204,22 @@ def test_blacksmith_route_assets_and_tooling_select_real_checks():
         "games/epic7/blacksmith.py", "games/epic7/evidence/blacksmith.py",
         "games/epic7/templates/blacksmith/home_title.png",
         "tests/fixtures/epic7_blacksmith/pc_reward_1123.png",
-        "desktop/icons/blacksmith.png", "desktop_qt/assets/icons/blacksmith.png",
+        "desktop_qt/assets/icons/blacksmith.png",
         "desktop_qt/brand.py", "tools/gen_status.py", "tools/_audit_icon_vs_text.py",
     ], lambda _: ("", "def changed(): pass"))
     assert not result.unknown
     assert "blacksmith" in result.routes
     assert {"epic7_blacksmith", "blacksmith_runner", "vision_numbers", "desktop_v65_assets",
             "status_doc", "vision_category_probe"} <= result.tests
+
+
+def test_legacy_desktop_icon_removal_keeps_current_assets_and_packaging_checks():
+    result = scope.select([
+        "desktop/icons/blacksmith.png", "desktop/icons/arena.png",
+        "tools/gen_route_icons.py", "tools/icon_forge.py",
+    ])
+    assert not result.unknown
+    assert {"desktop_v65_assets", "arky_packaging"} <= result.tests
 
 
 def test_background_input_probe_uses_pc_input_safety_checks():

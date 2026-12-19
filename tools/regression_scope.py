@@ -80,8 +80,26 @@ SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
-    "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
+    "tools/gen_route_icons.py": "desktop_v65_assets arky_packaging",
+    "tools/icon_forge.py": "desktop_v65_assets arky_packaging",
     "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
+    # Desktop artwork has no game-route recognizer consumers.
+    "desktop_qt/app.ico": "desktop_v65_assets v65_desktop_window arky_packaging",
+    "desktop_qt/assets/brand/arky-logo-64.png": "desktop_v65_assets v65_desktop_window arky_packaging",
+    "desktop_qt/assets/brand/arky-logo-256.png": "desktop_v65_assets v65_desktop_window arky_packaging",
+    "desktop_qt/assets/backgrounds/adventure.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/backgrounds/banner.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/mascot/about.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/mascot/waiting.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/coin.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/friendship.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/leaf.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/monitor.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/nav-dimension.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/power.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/search.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/skipped.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/assets/icons/skystone.png": "desktop_v65_assets v65_desktop_window",
     "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",
@@ -407,6 +425,8 @@ def select(files, contents=None):
                 result.unknown.append(path)
         elif path.startswith(("tests/fixtures/", "games/epic7/templates/")) and p.suffix == ".png":
             _asset(result, path)
+        elif path.startswith("desktop/icons/") and p.suffix == ".png":
+            result.add("desktop_v65_assets arky_packaging")
         elif path in EXECUTION or path in {"requirements-dev.txt", "requirements.txt", "pyproject.toml"}:
             result.add(GATE)
             if execution_changed(path, contents):

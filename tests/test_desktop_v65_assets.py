@@ -45,8 +45,15 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
     from auto_game_unified.desktop_qt import brand
 
     paths = list(brand.ICONS.glob("*.png"))
-    assert set(brand.ROUTE_ICONS.values()) <= set(paths)
-    assert len({path.read_bytes() for path in paths}) == 50
+    control_icons = {
+        "nav-about", "nav-logs", "nav-tasks", "nav-tools",
+        "chevron", "close", "collapse", "copy", "crosshair", "export",
+        "play", "refresh", "settings", "stop",
+        "check", "error", "pending", "running", "warning",
+    }
+    # Assert real files exist rather than letting missing icons use pending.png.
+    assert {path.stem for path in paths} == set(brand.ROUTE_ICONS) | control_icons
+    assert len({path.read_bytes() for path in paths}) == len(paths)
     for path in paths:
         image = QImage(str(path))
         side = 40 if path.stem in brand.ROUTE_ICONS else 32
@@ -135,7 +142,7 @@ def test_static_poses_and_running_frames_share_the_same_canvas(qt_app, monkeypat
     from auto_game_unified.desktop_qt import brand, mascot
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
-    poses = ("waiting", "reading", "tools", "about", "settings", "travel")
+    poses = ("idle", "reading", "tools", "settings", "travel")
     paths = [brand.MASCOT_ART / f"{pose}.png" for pose in poses]
     assert len({path.read_bytes() for path in paths}) == len(poses)
     assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths[:-1])

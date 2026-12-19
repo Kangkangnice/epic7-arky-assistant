@@ -5,13 +5,13 @@
 
 ## 用法
 
-    python tools/icon_forge.py --image shot.png --name arena --box 120,340,72,72
-    python tools/icon_forge.py --image shot.png --name arena --box 120,340,72,72 --style solid
+    python tools/icon_forge.py --image shot.png --name arena --box 120,340,72,72 --out ./icon-review
+    python tools/icon_forge.py --image shot.png --name arena --box 120,340,72,72 --style solid --out ./icon-review
 
 `--box` 是截图里的像素框（x,y,w,h）。`--style outline` 出白色线条（默认），
 `--style solid` 出白色实心剪影（细节太碎、线稿糊成一团时用它）。
 
-输出到 `auto_game_unified/desktop/icons/<name>.png`，28×28 RGBA。
+输出到明确指定的目录，默认尺寸 28×28 RGBA；不会写入产品资源目录。
 """
 
 from __future__ import annotations
@@ -21,9 +21,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageFilter
-
-DEFAULT_OUT = Path(__file__).resolve().parents[1] / "desktop" / "icons"
-
 
 def _foreground_mask(rgb: np.ndarray) -> np.ndarray:
     """把「图标像素」从背景里分出来。
@@ -107,7 +104,7 @@ def main() -> int:
     parser.add_argument("--size", type=int, default=28)
     # 放大几倍做形态学。4 已经够细；调到 1 会明显毛躁（对比用）。
     parser.add_argument("--supersample", type=int, default=4)
-    parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--out", required=True, help="导出目录（不会自动写入产品资源）")
     args = parser.parse_args()
 
     x, y, w, h = (int(part) for part in args.box.split(","))

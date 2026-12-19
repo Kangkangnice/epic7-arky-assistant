@@ -206,7 +206,7 @@ def _build_runtime(
     window_backend: str = "emulator",
     stop_file: Path | None = None,
     *,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> Runtime:
     calibration = None
     if window_backend == "pc":
@@ -682,8 +682,8 @@ def run_mode(
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
     allow_battle_start_confirm: bool = True,
-    # 内部原图回放入口；CLI 和桌面不启用。
-    raw_landscape_capture: bool = False,
+    # 生产使用原图；旧画布只允许显式离线对照。
+    raw_landscape_capture: bool = True,
     # 回放测试用：把等待换成「立即返回」。生产不传，行为不变。
     # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
     # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
@@ -708,6 +708,7 @@ def run_mode(
     else:
         runtime = _build_runtime(
             spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+            raw_landscape_capture=False,
         )
     if not dry_run:
         runtime.vision_tracker = current_tracker()
@@ -962,7 +963,7 @@ def _build_daily_probe(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -975,7 +976,7 @@ def _build_daily_probe(
         dry_run=False,
         window_backend=window_backend,
         stop_file=stop_file,
-        **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
+        raw_landscape_capture=raw_landscape_capture,
     )
     runtime.vision_tracker = current_tracker()
     production_root = ROOT / "games" / "epic7" / "templates"
@@ -1008,7 +1009,7 @@ def _build_daily_probe_reading_account(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """装配整轮探针并尝试识别当前账号。
 
@@ -1018,7 +1019,7 @@ def _build_daily_probe_reading_account(
 
     runtime, navigator = _build_daily_probe(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep,
-        **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
+        raw_landscape_capture=raw_landscape_capture,
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
@@ -1070,7 +1071,7 @@ def inspect_side_story_countdown(
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
     respect_interval: bool = False,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """每日任务收尾的只读支线刷新倒计时巡检。
 
@@ -1088,7 +1089,7 @@ def inspect_side_story_countdown(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    original = {"raw_landscape_capture": True} if raw_landscape_capture else {}
+    original = {"raw_landscape_capture": raw_landscape_capture}
     probe_runtime, navigator = _build_daily_probe(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep, **original,
     )
@@ -1188,11 +1189,11 @@ def _inspect_countdown_with_interval(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """用巡检入口确认的同一身份查缓存，保留离线回放的虚拟等待。"""
     replay_only = {} if sleep is None else {"sleep": sleep}
-    original = {"raw_landscape_capture": True} if raw_landscape_capture else {}
+    original = {"raw_landscape_capture": raw_landscape_capture}
     return inspect_side_story_countdown(
         window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only, **original
     )
@@ -1269,17 +1270,15 @@ def _load_params(path: str | None, selected: list[str]) -> dict[str, dict[str, A
 
 def _run_daily(
     args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> int:
     with vision_execution(args.window_backend):
-        if raw_landscape_capture:
-            return _run_daily_scoped(args, sleep=sleep, raw_landscape_capture=True)
-        return _run_daily_scoped(args, sleep=sleep)
+        return _run_daily_scoped(args, sleep=sleep, raw_landscape_capture=raw_landscape_capture)
 
 
 def _run_daily_scoped(
     args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
@@ -1316,16 +1315,12 @@ def _run_daily_scoped(
         stop_file=Path(args.stop_file) if args.stop_file else None,
         params=params,
         # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
-        run_mode=(
-            functools.partial(run_mode, sleep=sleep, raw_landscape_capture=True)
-            if raw_landscape_capture
-            else (run_mode if sleep is None else functools.partial(run_mode, sleep=sleep))
-        ),
+        run_mode=functools.partial(run_mode, sleep=sleep, raw_landscape_capture=raw_landscape_capture),
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
             sleep=sleep,
-            **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
+            raw_landscape_capture=raw_landscape_capture,
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
@@ -1338,7 +1333,7 @@ def _run_daily_scoped(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
                     sleep=sleep,
-                    **({"raw_landscape_capture": True} if raw_landscape_capture else {}),
+                    raw_landscape_capture=raw_landscape_capture,
                 )
             )
             if args.countdown_reminder == "on"

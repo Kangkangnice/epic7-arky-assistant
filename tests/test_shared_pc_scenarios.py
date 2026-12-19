@@ -482,8 +482,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
-    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend,
-                                  raw_landscape_capture=raw)
+    capture_options = {} if raw is None else {"raw_landscape_capture": raw}
+    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend, **capture_options)
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -501,8 +501,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
         monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embedding)
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
-        start_state=spec.default_state, window_backend=backend, raw_landscape_capture=raw,
-        sleep=lambda _seconds: None,
+        start_state=spec.default_state, window_backend=backend,
+        sleep=lambda _seconds: None, **capture_options,
     )
 
     entry_actions = ["打开快捷菜单", "进入成就"] if from_lobby else []

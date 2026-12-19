@@ -412,11 +412,21 @@ def weekly_reward_title_bright_pixels(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> int:
     """「每周对战奖励」标题里的白字像素数；整屏压暗 / 断网遮罩时为 0。"""
+    region = REGIONS["weekly_reward_title"]
+    if content_pixels:
+        if reference_size != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena reward ROI requires declared reference geometry")
+        frame_geometry.require_render_frame(screen)
+        region = frame_geometry.clip_legacy_region_to_render(region)
+        if region is None:
+            return 0
+        reference_size = frame_geometry.RENDER_SIZE
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = REGIONS["weekly_reward_title"]
+    x, y, width, height = region
     patch = screen[
         round(y * scale_y) : round((y + height) * scale_y),
         round(x * scale_x) : round((x + width) * scale_x),

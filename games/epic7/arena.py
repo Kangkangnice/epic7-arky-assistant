@@ -1252,13 +1252,16 @@ class ArenaStateMachine:
             return (None, None, None)
         if self._points is not None:
             return self._points
-        points = read_opponent_points(screen)
+        points = self._read_opponent_points(screen)
         self._points_attempts += 1
         if all(value is not None for value in points) or (
             self._points_attempts >= self._POINTS_MAX_ATTEMPTS
         ):
             self._points = points
         return points
+
+    def _read_opponent_points(self, screen: np.ndarray):
+        return read_opponent_points(screen)
 
     def _reset_points(self) -> None:
         """列表换了一批（刷新 / 打完回列表）⇒ 旧读数作废。"""
@@ -2303,6 +2306,10 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
 
     allow_original_opponent_list = False
     hero_filter_requested = False
+    allow_original_ticket_actions = False
+    allow_original_refresh = False
+    allow_original_tabs = False
+    allow_original_mode_switch = False
 
     def _raw_match(self, screen: np.ndarray, name: str) -> Match | None:
         return self._locate(screen, name, content_pixels=True)
@@ -2323,11 +2330,11 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                 reference_size=(w, h), mode=MATCH_MODE_SMOOTH,
             ) is not None
 
-    def _player_tab_confirmed(self, screen: np.ndarray) -> bool:
-        """Require the active player-tab strip; a missing NPC hit is not enough."""
+    def _confirmed_opponent_tab(self, screen: np.ndarray) -> str | None:
+        """Require a positive active-tab strip; ambiguous paired strips cannot authorize input."""
         width, height = frame_geometry.RENDER_SIZE
         if screen.shape != (height, width, 3) or screen.dtype != np.uint8:
-            return False
+            return None
 
         def highlighted_rows(region):
             box = frame_geometry.clip_legacy_region_to_render(region)
@@ -2343,7 +2350,61 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         # archived NPC lists reverse the result. Require both bands to agree.
         player = highlighted_rows((1501, 170, 14, 115))
         npc = highlighted_rows((1501, 320, 14, 115))
-        return player >= 90 and npc < 12
+        if player >= 90 and npc < 12:
+            return "player"
+        if npc >= 90 and player < 12:
+            return "npc"
+        return None
+
+    def _player_tab_confirmed(self, screen: np.ndarray) -> bool:
+        return self._confirmed_opponent_tab(screen) == "player"
+
+    def _player_preferences_active(self, screen: np.ndarray) -> bool:
+        return self.opponent_source == "player" and not self._npc_fallback and self._player_tab_confirmed(screen)
+
+    def _read_opponent_points(self, screen: np.ndarray):
+        return read_opponent_points(screen, content_pixels=True)
+
+    def _tab_action(self, screen: np.ndarray) -> Action | None:
+        current = self._confirmed_opponent_tab(screen)
+        wanted = self.opponent_source
+        if (not self.allow_original_tabs or self._npc_tab_checked or current is None or current == wanted
+                or wanted not in {"player", "npc"} or not self.is_in_state(screen, ArenaState.LIST)):
+            return None
+        point = arena_tab_point(wanted)
+        if frame_geometry.to_render_point(point) is None:
+            return None
+        self._npc_tab_checked = True
+        self._npc_fallback = True
+        return Action(
+            name="switch-to-npc-tab" if wanted == "npc" else "switch-to-challenge-tab",
+            point=point, source_state=ArenaState.LIST,
+            target_states=(ArenaState.LIST,), reason="已确认当前对手页签，尝试切换到所选页签",
+        )
+
+    def has_safe_opponent(self, screen: np.ndarray) -> bool:
+        safe = [row for row, available in enumerate(self.opponent_availability(screen, content_pixels=True))
+                if available is True]
+        if self.opponent_filter is not None and safe and self._player_preferences_active(screen):
+            safe = list(self.opponent_filter(screen, safe))
+        return bool(safe)
+
+    def _native_refresh_has_new_roster(self, before: np.ndarray, after: np.ndarray) -> bool:
+        if before.shape != after.shape:
+            return False
+        changed_rows = 0
+        for cy in OPPONENT_ROWS:
+            changed_portraits = 0
+            for cx in OPPONENT_COLUMNS:
+                r = OPPONENT_RADIUS
+                region = (cx - r, cy - r, 2 * r, 2 * r)
+                first = self._opponent_region(before, region, content_pixels=True)
+                second = self._opponent_region(after, region, content_pixels=True)
+                if first is None or second is None:
+                    return False
+                changed_portraits += int(meaningful_change(first, second))
+            changed_rows += int(changed_portraits >= 2)
+        return changed_rows >= 2
 
     def _selected_challenge(self, screen: np.ndarray) -> Match | None:
         challenge = self._raw_match(screen, "challenge")
@@ -2355,6 +2416,8 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         return None
 
     def _opponent_list_allowed(self, screen: np.ndarray) -> bool:
+        if self.allow_original_tabs:
+            return self.allow_original_opponent_list and self._confirmed_opponent_tab(screen) is not None
         return (
             self.allow_original_opponent_list
             and self.opponent_source == "player"
@@ -2362,6 +2425,76 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
             and not self.hero_filter_requested
             and self.opponent_filter is None
             and self._player_tab_confirmed(screen)
+        )
+
+    def _raw_ticket_cancel(self, screen: np.ndarray) -> Match | None:
+        """Two foreground signals; returns the Runtime's reference-coordinate point."""
+        cancel = self._raw_match(screen, "purchase_cancel")
+        if cancel is None and self.templates.shared_only:
+            region = ARENA_REGIONS["purchase_cancel"]
+            x, y, w, h = region
+            with trace_reference_window(screen, screen, region) as pixels:
+                local = find_template(
+                    pixels, self.templates.purchase_cancel, ARENA_THRESHOLDS["purchase_cancel"],
+                    reference_size=(w, h), mode=MATCH_MODE_SMOOTH,
+                )
+            if local is not None:
+                cancel = replace(local, center=(x + local.center[0], y + local.center[1]))
+        if cancel is None or frame_geometry.to_render_point(cancel.center) is None:
+            return None
+        title = self._raw_match(screen, "purchase_title")
+        if title is None and self.templates.shared_only:
+            title = _refresh_confirm_text(
+                screen, self.templates.purchase_title, ARENA_REGIONS["purchase_title"],
+                "购买旗帜", self._REFERENCE_SIZE, content_pixels=True,
+            )
+        return cancel if title is not None else None
+
+    def _ticket_popup_visible(self, screen: np.ndarray) -> bool:
+        return self._raw_match(screen, "no_ticket") is not None or self._raw_ticket_cancel(screen) is not None
+
+    def _original_ticket_action(self, screen: np.ndarray) -> Action:
+        if self._raw_ticket_cancel(screen) is None or self._quick_count_popup_visible(screen):
+            raise TicketExhausted("旗帜购买弹窗前景未确认，未购买")
+        purchase = self._raw_match(screen, "ticket_purchase_button")
+        if self.ticket_mode == "skystone":
+            if self.templates.skystone_ticket_offer is None:
+                raise TicketExhausted("已开启天空石购旗，但缺少右侧报价的画面证据")
+            if self.skystone_purchase_count >= self.max_skystone_purchases:
+                raise TicketExhausted("天空石购旗次数已达上限")
+            region = _SKYSTONE_OFFER_REGION
+            x, y, w, h = region
+            with trace_reference_window(screen, screen, region) as pixels:
+                selected = find_template(
+                    pixels, self.templates.skystone_ticket_offer, 0.92, reference_size=(w, h),
+                )
+            if selected is None:
+                return Action(
+                    name="select-skystone-offer", point=self._SKYSTONE_OFFER_POINT,
+                    source_state=self.state, target_states=(ArenaState.TEAM, ArenaState.BATTLE),
+                    reason="切换至天空石报价；尚未提交购买",
+                )
+            if purchase is None or frame_geometry.to_render_point(purchase.center) is None:
+                raise TicketExhausted("天空石报价已选中，但购买入口证据不完整")
+            self.skystone_purchase_count += 1
+            name, reason = "purchase-skystone-ticket", "已确认右侧天空石报价、选中框和购买入口"
+        else:
+            offer = self._raw_match(screen, "friendship_ticket_offer")
+            if offer is None or purchase is None or frame_geometry.to_render_point(purchase.center) is None:
+                raise TicketExhausted("旗帜已用尽：未同时确认友情点报价和购买键，未购买")
+            name, reason = "purchase-friendship-ticket", "已确认左侧友情点报价、选中框和购买入口"
+        return Action(
+            name=name, point=purchase.center, source_state=self.state,
+            target_states=(ArenaState.TEAM,), reason=reason,
+        )
+
+    def _original_rank_confirmation(self, screen: np.ndarray) -> Match | None:
+        if not self.allow_original_tabs or self._has_overlay(screen):
+            return None
+        return find_rank_promotion_confirm(
+            screen, self.templates.rank_promotion_arrow, self.templates.rank_confirm,
+            self._THRESHOLDS["rank_promotion_arrow"],
+            shared_only=self.templates.shared_only, content_render=screen,
         )
 
     def _result_match(self, screen: np.ndarray, state: ArenaState) -> Match | None:
@@ -2398,12 +2531,29 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                     target_states=(ArenaState.QUICK_WAIT, ArenaState.QUICK_RESULT, ArenaState.BATTLE, ArenaState.RESULT),
                     reason="已确认原图快速开战，不购买次数",
                 )
-        elif observation.mode is PreBattleMode.NORMAL and not getattr(self, "quick_battle_enabled", False):
+        elif observation.mode is PreBattleMode.NORMAL and (
+            not self.quick_battle_enabled or (self.allow_original_mode_switch and self._quick_counts_exhausted(screen))
+        ):
             start = self._raw_match(screen, "battle_start")
             if start is not None:
                 return Action(
                     name="battle-start", point=start.center, source_state=ArenaState.TEAM,
                     target_states=(ArenaState.BATTLE, ArenaState.RESULT), reason="已确认原图普通开战",
+                )
+        if self.allow_original_mode_switch:
+            if observation.mode is PreBattleMode.NORMAL and self.quick_battle_enabled:
+                switch = self._raw_match(screen, "quick_switch_off")
+                if switch is not None and not self._quick_counts_exhausted(screen):
+                    return Action(
+                        name="switch-to-quick-battle", point=switch.center, source_state=ArenaState.TEAM,
+                        target_states=(ArenaState.TEAM, ArenaState.BATTLE), starts_battle=False,
+                        reason="已确认快速战斗切换，不授权开战",
+                    )
+            if observation.mode is PreBattleMode.QUICK and not self.quick_battle_enabled and observation.switch_point is not None:
+                return Action(
+                    name="switch-to-normal-battle", point=observation.switch_point, source_state=ArenaState.TEAM,
+                    target_states=(ArenaState.TEAM, ArenaState.BATTLE), starts_battle=False,
+                    reason="已确认普通战斗切换，不授权开战",
                 )
         return None
 
@@ -2411,7 +2561,14 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         return self._raw_match(screen, "quick_exhausted_badge") is not None
 
     def _quick_count_popup_visible(self, screen: np.ndarray) -> bool:
-        return self._raw_match(screen, "quick_count_cancel") is not None
+        if self._raw_match(screen, "quick_count_cancel") is None:
+            return False
+        return self._raw_match(screen, "quick_count_title") is not None or (
+            self.templates.shared_only and _refresh_confirm_text(
+                screen, self.templates.quick_count_title, ARENA_REGIONS["quick_count_title"],
+                "购买快速对战次数", self._REFERENCE_SIZE, content_pixels=True,
+            ) is not None
+        )
 
     def is_in_state(self, screen: np.ndarray, state: ArenaState) -> bool:
         if self._has_overlay(screen):
@@ -2432,7 +2589,10 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                 return state is ArenaState.LIST and self._raw_match(screen, "list_ready") is not None
             selected = self._selected_challenge(screen) is not None
             if state is ArenaState.SELECTED:
-                return selected and self._player_tab_confirmed(screen)
+                return selected and (
+                    self._confirmed_opponent_tab(screen) is not None
+                    if self.allow_original_tabs else self._player_tab_confirmed(screen)
+                )
             return not selected and self._raw_match(screen, "list_ready") is not None
         return False
 
@@ -2442,6 +2602,10 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         for state in (ArenaState.QUICK_RESULT, ArenaState.RESULT):
             if self._result_match(screen, state) is not None:
                 return ResumePoint(state_label(state), state)
+        if self.allow_original_tabs and self._quick_wait_visible(screen):
+            return ResumePoint(state_label(ArenaState.QUICK_WAIT), ArenaState.QUICK_WAIT)
+        if self._original_rank_confirmation(screen) is not None:
+            return ResumePoint(state_label(ArenaState.CONFIRMING), ArenaState.CONFIRMING)
         if self._raw_match(screen, "battle_start") is None and battle_scene_visible_content(screen):
             return ResumePoint("战斗中", ArenaState.BATTLE)
         if self.is_in_state(screen, ArenaState.TEAM):
@@ -2457,6 +2621,9 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         controls = observe_battle_controls_content(screen)
         return BattleObservation(
             pre_battle_visible=self._raw_match(screen, "battle_start") is not None,
+            pre_battle_business_visible=self.allow_original_ticket_actions and blocked and (
+                self._ticket_popup_visible(screen) or self._quick_count_popup_visible(screen)
+            ),
             battle_visible=not blocked and battle_scene_visible_content(screen),
             result_visible=self._result_match(screen, ArenaState.RESULT) is not None,
             frame_valid=valid_game_frame_content(screen),
@@ -2471,30 +2638,72 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         return super().outcome_scores(screen, quick=quick, content_pixels=content_pixels)
 
     def next_action(self, screen: np.ndarray) -> Action:
+        if self.allow_original_ticket_actions and self.state in {ArenaState.TEAM, ArenaState.BATTLE}:
+            if self._quick_count_popup_visible(screen):
+                raise QuickCountExhausted("快速战斗次数用尽，不使用钻石购买", screen=screen)
+            if self._ticket_popup_visible(screen):
+                return self._original_ticket_action(screen)
         if self.state in {ArenaState.LIST, ArenaState.SELECTED} and self.allow_original_opponent_list:
             if not self._opponent_list_allowed(screen) or not self.is_in_state(screen, self.state):
                 raise SceneEvidenceUnconfirmed("原图竞技场未确认玩家对手列表，未发送输入")
             if self.state is ArenaState.LIST:
-                if (
-                    self._raw_match(screen, "weekly_reward_title") is not None
-                    and weekly_reward_dot_pixels(screen, content_pixels=True) >= WEEKLY_REWARD_DOT_MIN_PIXELS
+                reward_title = self._raw_match(screen, "weekly_reward_title")
+                if (not self.weekly_reward_checked and reward_title is not None
+                        and weekly_reward_dot_pixels(screen, content_pixels=True) >= WEEKLY_REWARD_DOT_MIN_PIXELS):
+                    if not self.allow_original_tabs:
+                        raise SceneEvidenceUnconfirmed("原图竞技场仍有每周对战奖励，未选择对手")
+                    dx, dy = self._WEEKLY_REWARD_OFFSET
+                    point = reward_title.center[0] + dx, reward_title.center[1] + dy
+                    if frame_geometry.to_render_point(point) is None:
+                        raise SceneEvidenceUnconfirmed("原图竞技场每周奖励位置未确认")
+                    return Action(
+                        name="claim-weekly-reward", point=point, source_state=ArenaState.LIST,
+                        target_states=(ArenaState.LIST,), reason="已确认每周奖励红点，先领取再选对手",
+                    )
+                switch = self._tab_action(screen)
+                if switch is not None:
+                    return switch
+                availability = self.opponent_availability(screen, content_pixels=True)
+                safe = [row for row, available in enumerate(availability) if available is True]
+                using_preferences = self._player_preferences_active(screen)
+                filtered = using_preferences and self.opponent_filter is not None and bool(safe)
+                if filtered:
+                    safe = list(self.opponent_filter(screen, safe))
+                if self.allow_original_refresh and (
+                    all(available is False for available in availability) or (filtered and not safe)
                 ):
-                    raise SceneEvidenceUnconfirmed("原图竞技场仍有每周对战奖励，未选择对手")
-                safe = [row for row, available in enumerate(self.opponent_availability(screen, content_pixels=True))
-                        if available is True]
+                    point = self._refresh_point(screen, content_pixels=True)
+                    if frame_geometry.to_render_point(point) is None:
+                        raise SceneEvidenceUnconfirmed("原图刷新入口超出画面")
+                    return Action(
+                        name="refresh-opponents", point=point, source_state=ArenaState.LIST,
+                        target_states=(ArenaState.LIST,), reason="原图已确认三行均不可挑战",
+                    )
                 if not safe:
                     raise SceneEvidenceUnconfirmed("原图竞技场没有确认可挑战的对手，不刷新")
-                row = self._selected_opponent if self._selected_opponent in safe else self.choose_opponent(safe)
+                why = "已确认可挑战的对手行"
+                if self._selected_opponent in safe:
+                    row = self._selected_opponent
+                elif filtered:
+                    row, why = safe[0], self.filter_note or why
+                elif using_preferences:
+                    ranked, note = self.rank_opponents(screen, safe)
+                    row, why = (ranked[0] if ranked else self.choose_opponent(safe)), note
+                else:
+                    row = safe[0] if self.opponent_filter is not None else self.choose_opponent(safe)
                 if row not in safe:
                     raise SceneEvidenceUnconfirmed("原图竞技场选中的对手行不可确认")
                 point = self._opponent_point(screen, row, content_pixels=True)
-                if not frame_geometry.is_content_point(point):
+                if frame_geometry.to_render_point(point) is None:
                     raise SceneEvidenceUnconfirmed("原图竞技场对手行超出游戏画面")
                 self._selected_opponent = row
-                self.battle_kinds.add("player")
+                tab = self._confirmed_opponent_tab(screen)
+                if tab not in {"npc", "player"}:
+                    raise SceneEvidenceUnconfirmed("原图竞技场无法确认对手类型")
+                self.battle_kinds.add(tab)
                 return Action(
                     name="select-opponent", point=point, source_state=self.state,
-                    target_states=(ArenaState.SELECTED,), reason="已确认可挑战的玩家对手行",
+                    target_states=(ArenaState.SELECTED,), reason=why,
                 )
             challenge = self._selected_challenge(screen)
             if self._selected_opponent is None or challenge is None:
@@ -2508,6 +2717,14 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
             if action is not None:
                 return action
             raise SceneEvidenceUnconfirmed("原图竞技场未确认所选开战模式，未发送输入")
+        if self.state is ArenaState.CONFIRMING:
+            rank = self._original_rank_confirmation(screen)
+            if rank is None:
+                raise SceneEvidenceUnconfirmed("原图竞技场未确认段位结算")
+            return Action(
+                name="confirm-rank", point=rank.center, source_state=self.state,
+                target_states=(ArenaState.LIST,), reason="已确认段位结算和确认按钮",
+            )
         if self.state not in {ArenaState.RESULT, ArenaState.QUICK_RESULT}:
             raise SceneEvidenceUnconfirmed("原图竞技场试验入口仅处理已确认的结算")
         match = self._result_match(screen, self.state)
@@ -2517,8 +2734,8 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
             name="quick-confirm-result" if self.state is ArenaState.QUICK_RESULT else "confirm-result",
             point=match.center,
             source_state=self.state,
-            target_states=(ArenaState.LIST,),
-            reason="已确认竞技场结算前景，等待对手列表",
+            target_states=((ArenaState.CONFIRMING, ArenaState.LIST) if self.allow_original_tabs else (ArenaState.LIST,)),
+            reason="已确认竞技场结算前景，等待对手列表或段位结算",
         )
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
@@ -2529,10 +2746,33 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         )
 
     def action_target_state(self, screen: np.ndarray, action: Action) -> ArenaState | None:
+        if action.name in {"switch-to-npc-tab", "switch-to-challenge-tab"}:
+            return ArenaState.LIST if (
+                self._confirmed_opponent_tab(screen) is not None and self.is_in_state(screen, ArenaState.LIST)
+            ) else None
+        if action.name in {"switch-to-quick-battle", "switch-to-normal-battle"}:
+            observation = self._original_prebattle(screen)
+            target = PreBattleMode.QUICK if action.name == "switch-to-quick-battle" else PreBattleMode.NORMAL
+            if observation is not None and observation.mode is target:
+                return ArenaState.TEAM
+            return ArenaState.BATTLE if self.is_in_state(screen, ArenaState.BATTLE) else None
+        if action.name in _PURCHASE_ACTIONS:
+            return ArenaState.TEAM if self.is_in_state(screen, ArenaState.TEAM) and not self._ticket_popup_visible(screen) else None
+        if action.name == "select-skystone-offer":
+            if self._raw_ticket_cancel(screen) is None:
+                return None
+            region = _SKYSTONE_OFFER_REGION
+            with trace_reference_window(screen, screen, region) as pixels:
+                selected = find_template(pixels, self.templates.skystone_ticket_offer, 0.92, reference_size=region[2:]) if self.templates.skystone_ticket_offer is not None else None
+            return ArenaState.TEAM if selected is not None else None
+        if action.name == "start-quick-battle" and self.allow_original_ticket_actions and self._ticket_popup_visible(screen):
+            return ArenaState.TEAM
         if action.name in {"battle-start", "start-quick-battle", "select-opponent", "challenge"}:
             return next((state for state in reversed(action.target_states) if self.is_in_state(screen, state)), None)
+        if action.name in {"confirm-result", "quick-confirm-result"} and self._original_rank_confirmation(screen) is not None:
+            return ArenaState.CONFIRMING
         if (
-            action.name in {"confirm-result", "quick-confirm-result"}
+            action.name in {"confirm-result", "quick-confirm-result", "confirm-rank"}
             and not self._has_overlay(screen)
             and self._raw_match(screen, "confirm") is None
             and self._raw_match(screen, "quick_result_confirm") is None
@@ -2726,7 +2966,8 @@ class ArenaRunner(TransactionalRunnerBase):
             last = cache["screen"]
             if last is not None and np.array_equal(screen, last):
                 return cache["kept"]  # type: ignore[return-value]
-            teams = matcher.identify_screen(screen)
+            geometry = {"content_pixels": True} if isinstance(self.machine, ArenaOriginalSettlementMachine) else {}
+            teams = matcher.identify_screen(screen, **geometry)
             white_hits: list[tuple[int, int]] = []
             normal_rows: list[int] = []
             reasons: list[str] = []
@@ -2928,12 +3169,25 @@ class ArenaRunner(TransactionalRunnerBase):
             return None
         if not isinstance(title, np.ndarray) or not isinstance(cancel, np.ndarray):
             return None
+        content_pixels = isinstance(self.machine, ArenaOriginalSettlementMachine)
+        reference_size = ARENA_REFERENCE_SIZE
+        title_region = ARENA_REGIONS["quick_count_title"]
+        cancel_region = ARENA_REGIONS["quick_count_cancel"]
+        if content_pixels:
+            width, height = frame_geometry.RENDER_SIZE
+            if screen.shape != (height, width, 3) or screen.dtype != np.uint8:
+                return None
+            title_region = frame_geometry.clip_legacy_region_to_render(title_region)
+            cancel_region = frame_geometry.clip_legacy_region_to_render(cancel_region)
+            if title_region is None or cancel_region is None:
+                return None
+            reference_size = frame_geometry.RENDER_SIZE
         cancel_match = find_template(
             screen,
             cancel,
             ARENA_THRESHOLDS["quick_count_cancel"],
-            region=ARENA_REGIONS["quick_count_cancel"],
-            reference_size=ARENA_REFERENCE_SIZE,
+            region=cancel_region,
+            reference_size=reference_size,
         )
         if cancel_match is None and shared_only:
             # 与 _shared_purchase_cancel 同类型映射：PC「取消」原样约 0.78，低通再量。
@@ -2941,8 +3195,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 screen,
                 cancel,
                 ARENA_THRESHOLDS["quick_count_cancel"],
-                region=ARENA_REGIONS["quick_count_cancel"],
-                reference_size=ARENA_REFERENCE_SIZE,
+                region=cancel_region,
+                reference_size=reference_size,
                 mode=MATCH_MODE_SMOOTH,
             )
         if cancel_match is None:
@@ -2951,19 +3205,22 @@ class ArenaRunner(TransactionalRunnerBase):
             screen,
             title,
             ARENA_THRESHOLDS["quick_count_title"],
-            region=ARENA_REGIONS["quick_count_title"],
-            reference_size=ARENA_REFERENCE_SIZE,
+            region=title_region,
+            reference_size=reference_size,
         )
         if title_match is None and shared_only:
             # 与 purchase_title 同类型映射：PC 文案原样过不了阈，退回精确文字。
             title_match = find_exact_text(
                 screen,
-                ARENA_REGIONS["quick_count_title"],
+                title_region,
                 "购买快速对战次数",
-                ARENA_REFERENCE_SIZE,
+                reference_size,
             )
         if title_match is None:
             return None
+        if content_pixels:
+            point = frame_geometry.to_legacy_point(cancel_match.center)
+            return replace(cancel_match, center=point) if point is not None else None
         return cancel_match
 
     def _dismiss_quick_count_popup(self) -> bool:
@@ -3073,6 +3330,8 @@ class ArenaRunner(TransactionalRunnerBase):
             return None
         if not isinstance(title, np.ndarray) or not isinstance(cancel, np.ndarray):
             return None
+        if isinstance(self.machine, ArenaOriginalSettlementMachine):
+            return self.machine._raw_ticket_cancel(screen)
         return _confirmed_purchase_cancel(screen, templates)
 
     def _close_out(self) -> None:
@@ -3438,7 +3697,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 continue
 
             if action.name == "refresh-opponents":
-                source_list = screen.copy() if self.refresh_mode == "gold" else None
+                raw_refresh = isinstance(self.machine, ArenaOriginalSettlementMachine)
+                source_list = screen.copy() if raw_refresh or self.refresh_mode == "gold" else None
                 with operation_basis(self.runtime, screen):
                     self.runtime.click(action.point, action.name)
                 try:
@@ -3563,8 +3823,10 @@ class ArenaRunner(TransactionalRunnerBase):
             if self.runtime.diagnostic_dir is not None:
                 self.runtime.save_current_frame(screen)
             in_list = self.machine.is_in_state(screen, ArenaState.LIST)
-            dot = weekly_reward_dot_pixels(screen)
-            title_bright = weekly_reward_title_bright_pixels(screen)
+            raw = isinstance(self.machine, ArenaOriginalSettlementMachine)
+            geometry = {"content_pixels": True} if raw else {}
+            dot = weekly_reward_dot_pixels(screen, **geometry)
+            title_bright = weekly_reward_title_bright_pixels(screen, **geometry)
             # 标题白字是「画面没被压暗」的正向证据；缺了它，红点 0 无法证伪遮罩。
             page_readable = (
                 title_bright >= WEEKLY_REWARD_TITLE_MIN_BRIGHT_PIXELS
@@ -3572,7 +3834,8 @@ class ArenaRunner(TransactionalRunnerBase):
             # 局部遮罩（红点被压暗但标题仍在）靠断网文案排除：真机帧 0.9992，
             # 正常列表 / 可领 / 已领帧全部 None（全库 218 张扫描见 global_popups）。
             network_match = (
-                find_network_retry(screen, self.machine.templates.network_templates)
+                find_network_retry(screen, self.machine.templates.network_templates,
+                                   **({"content_render": screen} if raw else {}))
                 if self.machine.templates.network_templates is not None
                 else None
             )
@@ -3617,6 +3880,13 @@ class ArenaRunner(TransactionalRunnerBase):
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
         每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
         """
+        raw = isinstance(self.machine, ArenaOriginalSettlementMachine)
+        if raw and (
+            not self.machine.allow_original_refresh or action is None or source_list is None
+            or not self.machine._opponent_list_allowed(source_list)
+        ):
+            return False
+        native_confirm_sent = native_receipt = False
         batch_started = self.now()
         self.sleep(self._SETTLE_SECONDS)
         started = self.now()
@@ -3680,14 +3950,18 @@ class ArenaRunner(TransactionalRunnerBase):
             # 前景确认窗否决底层列表：遮罩会压暗红色状态像素，不能把
             # 被遮住的对手行当作可用列表。标题阻断由 is_in_state 共享执行；
             # 有合法报价的确认点也独立阻断，不能替代点击授权。
-            refresh_confirm = self.machine.free_refresh_confirm(screen)
+            geometry = {"content_pixels": True} if raw else {}
+            refresh_confirm = self.machine.free_refresh_confirm(screen, **geometry)
             using_paid = False
             if refresh_confirm is None:
-                paid_confirm = self.machine.paid_refresh_confirm(screen)
+                paid_confirm = self.machine.paid_refresh_confirm(screen, **geometry)
                 if paid_confirm is not None:
                     refresh_confirm = paid_confirm
                     using_paid = True
             if refresh_confirm is not None:
+                if raw and native_confirm_sent:
+                    self.sleep(self.poll_seconds)
+                    continue
                 if confirm_retry is not None:
                     # 同一批只能重试原报价类型；不因弹窗变更而授权另一种刷新。
                     confirm_retry.observe(using_paid == confirmed_paid)
@@ -3730,6 +4004,10 @@ class ArenaRunner(TransactionalRunnerBase):
                     f"金币刷新已落定批次={self.machine.gold_refresh_count}/{self.max_gold_refreshes} "
                     f"置信度={refresh_confirm.score:.3f}"
                 )
+                if raw:
+                    if frame_geometry.to_render_point(refresh_confirm.center) is None:
+                        return False
+                    native_confirm_sent = True
                 with operation_basis(self.runtime, screen):
                     self.runtime.click(
                         refresh_confirm.center,
@@ -3754,9 +4032,17 @@ class ArenaRunner(TransactionalRunnerBase):
                 # 卡死由上面「画面持续无变化」的看门狗兜住。
                 self.sleep(self.poll_seconds)
                 continue
+            if raw and not native_receipt:
+                if (
+                    not native_confirm_sent or not self.machine._opponent_list_allowed(screen)
+                    or not self.machine._native_refresh_has_new_roster(source_list, screen)
+                ):
+                    self.sleep(self.poll_seconds)
+                    continue
+                native_receipt = True
             if pending_gold_refresh:
                 # 弹窗消失是转场进展，不证明原对手已替换。
-                if source_list is not None and not ArenaStateMachine._opponent_roster_changed(
+                if not raw and source_list is not None and not ArenaStateMachine._opponent_roster_changed(
                     source_list, screen,
                 ):
                     self.sleep(self.poll_seconds)
@@ -3814,7 +4100,15 @@ class ArenaRunner(TransactionalRunnerBase):
             confirm_retry = None
             confirmed_paid = None
             refresh_attempts += 1
-            source_list = screen.copy() if self.refresh_mode == "gold" else None
+            if raw:
+                native_confirm_sent = native_receipt = False
+                source_list = screen.copy()
+                point = self.machine._refresh_point(screen, content_pixels=True)
+                if frame_geometry.to_render_point(point) is None:
+                    return False
+                action = replace(action, point=point)
+            else:
+                source_list = screen.copy() if self.refresh_mode == "gold" else None
             self.runtime.log(
                 "模式=竞技场 转场重试 动作=refresh-opponents "
                 f"来源=新一批对手仍无安全选项 尝试={refresh_attempts}/"

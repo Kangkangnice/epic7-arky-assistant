@@ -14,6 +14,10 @@ from auto_game_unified.tests.test_shared_pc_business_replay import (
 @pytest.mark.parametrize("quick", (False, True))
 @pytest.mark.parametrize("entry", ("receipt", "team", "list"))
 def test_original_arena_existing_battle_or_quick_settlement(monkeypatch, tmp_path, backend, quick, entry):
+    replay_original_arena(monkeypatch, tmp_path, backend, quick, entry)
+
+
+def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candidate_default=False):
     opened = entry != "receipt"
 
     def content_machine(root, state):
@@ -23,11 +27,20 @@ def test_original_arena_existing_battle_or_quick_settlement(monkeypatch, tmp_pat
         machine.allow_original_opponent_list = entry == "list"
         return machine
     spec = modes.get_mode("arena")
-    monkeypatch.setitem(
-        modes.MODE_SPECS, "arena", replace(
-            spec, build_content_machine=content_machine,
-        ),
-    )
+    if not candidate_default:
+        monkeypatch.setitem(
+            modes.MODE_SPECS, "arena", replace(spec, build_content_machine=content_machine),
+        )
+    else:
+        assert spec.build_content_machine is not None
+        original_chooser = spec.build_content_machine
+
+        def with_deterministic_choice(root, state):
+            machine = original_chooser(root, state)
+            machine.choose_opponent = max
+            return machine
+
+        monkeypatch.setitem(modes.MODE_SPECS, "arena", replace(spec, build_content_machine=with_deterministic_choice))
     monkeypatch.setattr(
         frame_geometry, "embed_render_frame",
         lambda _frame: pytest.fail("raw settlement must not build the legacy frame"),
@@ -48,6 +61,13 @@ def test_original_arena_existing_battle_or_quick_settlement(monkeypatch, tmp_pat
                 (_click("confirm-result", (1550, 900, 1820, 1080)),),
             ),
         )
+    if quick and entry == "list":
+        stages = (
+            Stage("quick_wait_early", _frame("epic7_arena", "quick_wait_early_live_20261209"),
+                  wait_captures=2),
+            Stage("quick_wait", _frame("epic7_arena", "quick_wait_live_20261209"),
+                  wait_captures=3),
+        ) + stages
     start_name = "start-quick-battle" if quick else "battle-start"
     if opened:
         stages = (Stage(
@@ -76,7 +96,7 @@ def test_original_arena_existing_battle_or_quick_settlement(monkeypatch, tmp_pat
     stages += _closeout(Stage("list", _frame("epic7_arena", "list")))
     result, _, observed, _ = _run_replay(
         monkeypatch, tmp_path, "arena", stages, backend=backend,
-        raw_landscape_capture=True, runtime_content_capture=True,
+        raw_landscape_capture=None if candidate_default else True, runtime_content_capture=True,
         params={"quick_battle": "yes"} if opened and quick else None,
     )
     assert result.completed_cycles == 1
@@ -172,3 +192,242 @@ def test_original_arena_list_never_ignores_explicit_preferences(setting, value):
         assert machine.original_resume_point(raw) is None
         with pytest.raises(SceneEvidenceUnconfirmed):
             machine.next_action(raw)
+
+
+@pytest.mark.parametrize(("backend", "fixture", "content_point"), (
+    ("emulator", "free_refresh_confirm_live_20260814", (1230, 748)),
+    ("pc", "free_refresh_confirm_pc_live_20261107", (1231, 748)),
+))
+def test_original_arena_free_offer_matches_reference_without_action(backend, fixture, content_point):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    legacy = _frame("epic7_arena", fixture)
+    raw = frame_geometry.render_view(legacy)
+    with matching_backend(backend):
+        machine = arena.ArenaOriginalSettlementMachine(
+            arena.build_templates(resolve_template_dir(TEMPLATES, backend)),
+            initial_state=arena.ArenaState.LIST,
+        )
+        machine.allow_original_opponent_list = True
+        match = machine.free_refresh_confirm(raw, content_pixels=True)
+        assert match is not None and match == machine.free_refresh_confirm(legacy)
+        assert frame_geometry.to_render_point(match.center) == content_point
+        assert machine.paid_refresh_confirm(raw, content_pixels=True) is None
+        # Observing the offer does not make this list a dispatchable frame.
+        assert not machine.is_in_state(raw, arena.ArenaState.LIST)
+        assert machine.original_resume_point(raw) is None
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("fixture", ("gold_refresh_confirm_live_20261207", "gold_refresh_confirm_pc_live_20261206"))
+def test_original_arena_paid_offer_is_never_a_free_offer(backend, fixture):
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    image = _frame("epic7_arena", fixture)
+    raw = image if image.shape[:2] == (1080, 1920) else frame_geometry.render_view(image)
+    with matching_backend(backend):
+        machine = arena.ArenaOriginalSettlementMachine(
+            arena.build_templates(resolve_template_dir(TEMPLATES, backend)),
+            initial_state=arena.ArenaState.LIST,
+        )
+        machine.allow_original_opponent_list = True
+        assert machine.paid_refresh_confirm(raw, content_pixels=True) is not None
+        assert machine.free_refresh_confirm(raw, content_pixels=True) is None
+        assert machine.original_resume_point(raw) is None
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            machine.next_action(raw)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_original_arena_quick_count_exhaustion_only_sends_native_cancel(backend):
+    from itertools import chain, repeat
+
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    group = "epic7_arena"
+    queue = ("quick_wait_live_20261209", "quick_count_purchase_popup_live_20261209",
+             "quick_count_purchase_popup_live_20261209", "quick_exhausted_team_live_20261209")
+    archives = tuple(_frame(group, name) for name in queue)
+    raw_frames = tuple(frame_geometry.render_view(image) for image in archives)
+    clicks = []
+    with matching_backend(backend):
+        templates = arena.build_templates(resolve_template_dir(TEMPLATES, backend))
+        source = arena.ArenaRunner(arena.ArenaStateMachine(templates), Runtime(lambda: archives[2], clicks.append))
+        legacy = source._quick_count_cancel(archives[2])
+        assert legacy is not None
+        expected = frame_geometry.to_render_point(legacy.center)
+        assert expected is not None
+        assert 573 <= expected[0] <= 869 and 718 <= expected[1] <= 806
+        machine = arena.ArenaOriginalSettlementMachine(templates, initial_state=arena.ArenaState.QUICK_WAIT)
+        screens = iter(chain(raw_frames, repeat(raw_frames[-1], 15)))
+        def dispatch_reference(point):
+            actual = frame_geometry.to_render_point(point)
+            assert actual is not None
+            clicks.append(actual)
+
+        runner = arena.ArenaRunner(machine, Runtime(lambda: next(screens), dispatch_reference),
+                                   sleep=lambda _seconds: None)
+        assert runner._quick_count_cancel(raw_frames[0]) is None
+        assert runner._quick_count_cancel(raw_frames[-1]) is None
+        assert runner.run(max_cycles=1) == 0
+    assert runner.resource_exhausted
+    assert clicks == [expected]
+
+
+@pytest.mark.parametrize(("backend", "fixture"), (
+    ("emulator", "friendship_ticket_offer_live_20260826"),
+    ("pc", "ticket_purchase_popup_pc_live_20261101"),
+))
+def test_original_arena_flag_offer_uses_same_action_as_reference(backend, fixture):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    legacy_image = _frame("epic7_arena", fixture)
+    raw = frame_geometry.render_view(legacy_image)
+    clean_team = frame_geometry.render_view(_frame("epic7_arena", "team"))
+    with matching_backend(backend):
+        templates = arena.build_templates(resolve_template_dir(TEMPLATES, backend))
+        previous = arena.ArenaStateMachine(templates, initial_state=arena.ArenaState.TEAM)
+        current = arena.ArenaOriginalSettlementMachine(templates, initial_state=arena.ArenaState.TEAM)
+        current.allow_original_ticket_actions = True
+        cancellation = current._raw_ticket_cancel(raw)
+        assert cancellation == arena._confirmed_purchase_cancel(legacy_image, templates)
+        assert cancellation is not None
+        # The popup is not accepted as a clean team/receipt, even with a button behind it.
+        assert not current.is_in_state(raw, arena.ArenaState.TEAM)
+        try:
+            previous_action = previous.next_action(legacy_image)
+        except arena.TicketExhausted:
+            with pytest.raises(arena.TicketExhausted):
+                current.next_action(raw)
+        else:
+            current_action = current.next_action(raw)
+            assert current_action.name == previous_action.name == "purchase-friendship-ticket"
+            assert current_action.point == previous_action.point
+            assert frame_geometry.to_render_point(current_action.point) is not None
+            assert not current.action_source_visible(raw, current_action)
+            assert current.action_target_state(raw, current_action) is None
+            assert current.action_target_state(clean_team, current_action) is arena.ArenaState.TEAM
+        current.ticket_mode = "skystone"
+        current.max_skystone_purchases = 0
+        with pytest.raises(arena.TicketExhausted):
+            current.next_action(raw)
+
+
+@pytest.mark.parametrize(("backend", "free_name", "paid_name"), (
+    ("pc", "free_refresh_confirm_pc_live_20261107", "gold_refresh_confirm_pc_live_20261206"),
+    ("emulator", "free_refresh_confirm_live_20260814", "gold_refresh_confirm_live_20261207"),
+))
+@pytest.mark.parametrize("scenario", ["free", "unchanged", "paid", "paid_limit", "paid_denied"])
+def test_original_arena_refresh_requires_new_roster_before_counting(backend, free_name, paid_name, scenario):
+    from itertools import chain, repeat
+
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    def raw(name):
+        image = _frame("epic7_arena", name)
+        return image if image.shape[:2] == (1080, 1920) else frame_geometry.render_view(image)
+
+    start, new = raw("list"), raw("failed_first_opponent")
+    gold = scenario in ("paid", "paid_limit")
+    modal = raw(paid_name if gold or scenario == "paid_denied" else free_name)
+    replay = iter(chain(repeat(modal, 8), repeat(start, 5), repeat(start if scenario == "unchanged" else new, 100)))
+    clicks = []
+    now = [0.]
+    with matching_backend(backend):
+        machine = modes.get_mode("arena").build_content_machine(resolve_template_dir(TEMPLATES, backend), "list")
+        assert not machine._native_refresh_has_new_roster(start, start.copy())
+        assert machine._native_refresh_has_new_roster(start, new)
+
+        def send_reference(point):
+            native = frame_geometry.to_render_point(point)
+            assert native is not None
+            clicks.append(native)
+
+        runner = arena.ArenaRunner(
+            machine, Runtime(lambda: next(replay), send_reference),
+            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+            refresh_mode="gold" if gold else "free",
+            max_gold_refreshes=1 if scenario == "paid" else 0,
+        )
+        runner.now = lambda: now[0]
+        action = arena.Action(name="refresh-opponents", point=machine._refresh_point(start, content_pixels=True),
+                              source_state=arena.ArenaState.LIST, target_states=(arena.ArenaState.LIST,))
+        if scenario in ("paid_denied", "paid_limit"):
+            with pytest.raises((arena.FreeRefreshCooling, arena.NoEligibleOpponent)):
+                runner._wait_until_safe_list(action, source_list=start)
+        else:
+            assert runner._wait_until_safe_list(action, source_list=start) is (scenario != "unchanged")
+        assert machine.gold_refresh_count == (1 if scenario == "paid" else 0)
+    if scenario in ("paid_limit", "paid_denied"):
+        assert clicks == []
+    else:
+        expected = (1231, 748) if backend == "pc" and scenario in ("free", "unchanged") else (1230, 748)
+        assert clicks == [expected]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(("fixture", "active", "wanted"), (
+    ("list", "player", "npc"), ("npc_list", "npc", "player"),
+    ("list", "player", "player"), ("npc_list", "npc", "npc"),
+))
+def test_candidate_tab_switch_uses_positive_active_tab_and_one_reference_point(backend, fixture, active, wanted):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    with matching_backend(backend):
+        machine = modes.get_mode("arena").build_content_machine(resolve_template_dir(TEMPLATES, backend), "list")
+        machine.opponent_source = wanted
+        raw = frame_geometry.render_view(_frame("epic7_arena", fixture))
+        assert machine._confirmed_opponent_tab(raw) == active
+        action = machine._tab_action(raw)
+        if active == wanted:
+            assert action is None
+        else:
+            assert action is not None
+            assert action.point == arena.arena_tab_point(wanted)
+            expected_native = (1661, 326) if wanted == "npc" else (1661, 176)
+            assert frame_geometry.to_render_point(action.point) == expected_native
+            assert not machine.action_source_visible(raw, action)
+            assert machine._tab_action(raw) is None
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_candidate_weekly_receipt_needs_a_readable_list_with_no_red_dot(backend):
+    from itertools import chain, repeat
+
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    def frame(name):
+        return frame_geometry.render_view(_frame("epic7_arena", name))
+
+    armed = frame("weekly_reward_claimable_live_20261117")
+    received = frame("weekly_reward_claimed_live_20261117")
+    with matching_backend(backend):
+        machine = modes.get_mode("arena").build_content_machine(resolve_template_dir(TEMPLATES, backend), "list")
+        action = machine.next_action(armed)
+        assert action.name == "claim-weekly-reward"
+        assert frame_geometry.to_render_point(action.point) is not None
+        source = iter(chain([armed] * 3, repeat(received, 10)))
+        invalid_clicks = []
+        runner = arena.ArenaRunner(machine, Runtime(lambda: next(source), invalid_clicks.append),
+                                   sleep=lambda _seconds: None)
+        assert runner._wait_until_weekly_reward_claimed(action)
+        assert invalid_clicks == []
+
+
+def test_original_arena_points_use_same_ocr_strip_as_reference():
+    from auto_game_unified.games.epic7.arena_points import read_opponent_points
+
+    frame = _frame("epic7_arena", "list")
+    content = frame_geometry.render_view(frame)
+    assert read_opponent_points(content, content_pixels=True) == read_opponent_points(frame) == (0, 102, 154)

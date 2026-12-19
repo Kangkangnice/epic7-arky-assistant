@@ -14,7 +14,7 @@ from auto_game_unified import main as main_module
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPENID_ENV
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import ManualStop
+from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.main import RunResult
 from auto_game_unified.games.epic7 import modes as modes_module
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_refresh_evidence
@@ -45,7 +45,7 @@ def fake_return_home(*, returns=None, on_call=None):
             on_call()
         probe = kwargs.get("stop_probe")
         if probe is not None:
-            probe(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            probe(np.zeros((1080, 1920, 3), dtype=np.uint8))
         return returns
 
     return return_home
@@ -356,7 +356,7 @@ class MainStoryTests(unittest.TestCase):
                     )
 
                 runtime.set_capture_guard.assert_called_once_with(
-                    guard_type.return_value
+                    guard_type.return_value.handle_original
                 )
                 guard_type.assert_called_once_with(
                     network_templates,
@@ -557,6 +557,7 @@ class MainStoryTests(unittest.TestCase):
             default_state="x",
             states=frozenset({"x"}),
             build_machine=lambda *_a, **_k: object(),
+            build_content_machine=lambda *_a, **_k: object(),
             runner_type=_SpyRunner,
             # 钩子拿到的必须是**主线的运行时产物根**，不是 modes 自己猜的一个。
             # 源码运行时它就是包目录；打包安装后是 %LOCALAPPDATA%\ArkyAssistant
@@ -625,7 +626,7 @@ class MainStoryTests(unittest.TestCase):
         runner_type.return_value.run.return_value = 0
         spec = replace(
             get_mode("story"),
-            build_machine=build_machine,
+            build_content_machine=build_machine,
             runner_type=runner_type,
         )
         with patch.object(main_module, "_build_runtime", return_value=runtime):
@@ -1052,7 +1053,7 @@ def test_cli_session_failure_does_not_enable_legacy_image_writes(tmp_path, monke
 
 
 @pytest.mark.parametrize(("backend", "factory"), [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")])
-def test_default_runtime_capture_reads_physical_frame_once_before_legacy_guard(monkeypatch, tmp_path, backend, factory):
+def test_default_runtime_capture_reads_physical_frame_once_before_original_guard(monkeypatch, tmp_path, backend, factory):
     window = unittest.mock.MagicMock()
     physical = np.full((1080, 1920, 3), 20, dtype=np.uint8)
     physical[0, 0] = (1, 2, 3)
@@ -1066,9 +1067,8 @@ def test_default_runtime_capture_reads_physical_frame_once_before_legacy_guard(m
 
     def guard(calling_runtime, frame):
         assert calling_runtime is runtime
-        assert frame.shape == (1132, 1982, 3)
-        np.testing.assert_array_equal(frame_geometry.render_view(frame), physical)
-        assert not frame[:52].any() and not frame[:, 1920:].any()
+        assert frame.shape == (1080, 1920, 3)
+        np.testing.assert_array_equal(frame, physical)
         return frame, False
 
     check_guard = unittest.mock.Mock(side_effect=guard)
@@ -1091,7 +1091,7 @@ def test_default_runtime_does_not_reinterpret_invalid_physical_capture(monkeypat
     guard = unittest.mock.Mock()
     runtime.set_capture_guard(guard)
 
-    with pytest.raises(ValueError, match="expected raw game RGB"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道收到不兼容画面"):
         runtime.capture()
     assert runtime.last_frame() is None
     guard.assert_not_called()
@@ -1132,6 +1132,8 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
     window = unittest.mock.MagicMock()
     portrait = unittest.mock.MagicMock()
     portrait.is_portrait.return_value = True
+    portrait.capture.return_value = np.zeros((1920, 1080, 3), dtype=np.uint8)
+    window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
     monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
     monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
@@ -1139,6 +1141,9 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
 
     switch = attach_dual_channel(runtime, portrait)
     switch.expect("portrait")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="尚未取得本次通道有效画面"):
+        runtime.click((100, 24), "unproved-portrait-tap")
+    runtime.capture()
     runtime.click((100, 24), "portrait-tap")
     runtime.swipe((100, 1600), (100, 1100), 300, "portrait-scroll")
     portrait.click.assert_called_once_with((100, 24))
@@ -1148,5 +1153,6 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
 
     portrait.is_portrait.return_value = False
     switch.demote_to_landscape()
+    runtime.capture()
     runtime.click((100, 80), "landscape-tap")
     window.click_content.assert_called_once_with((100, 28))

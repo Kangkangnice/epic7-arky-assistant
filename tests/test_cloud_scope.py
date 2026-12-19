@@ -119,13 +119,11 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
     assert ci.main() != 0
 
 
-def test_manual_raw_cutover_gate_has_targeted_compatibility_coverage():
-    result = scope.select(["tests/default_raw_cutover_gate.py"])
-    assert result.tests == {
-        "window_capture", "shared_pc_business_replay", "community_original_channel", "shared_pc_daily_combo",
-    }
-    assert "test_default_raw_cutover_gate.py" not in scope._suite()
-    assert not result.full
+def test_default_raw_cutover_gate_is_collected_and_selected():
+    result = scope.select(["tests/default_raw_cutover_gate.py", "tests/test_default_raw_cutover_gate.py"])
+    assert result.tests == {"default_raw_cutover_gate"}
+    assert "test_default_raw_cutover_gate.py" in scope._suite()
+    assert not result.unknown and not result.full
     assert ci.decision(result, "develop") == "targeted"
 
 

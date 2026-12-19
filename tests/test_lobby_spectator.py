@@ -14,8 +14,10 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.unknown_screen import (
@@ -152,12 +154,16 @@ def test_reset_restores_attempt_budget():
 # ---- 导航层集成：等大厅时从「干等超时」变成「点中心后恢复」------------------------
 
 
-def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery():
+@pytest.mark.parametrize("original", [False, True])
+def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery(original):
     """真机观赏模式帧：等大厅时点一次中心，画面恢复大厅后导航继续，不超时。"""
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     spectator = [spectator_frame(), moving_frame(1)]  # 两帧不同 = 立绘在动
     lobby = fixture("lobby")
+    if original:
+        spectator = [frame_geometry.render_view(frame) for frame in spectator]
+        lobby = frame_geometry.render_view(lobby)
     state = {"clicked": False, "i": 0}
 
     def capture():
@@ -176,7 +182,7 @@ def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery():
         build_navigation_templates,
     )
 
-    runtime = Runtime(capture, click, emit=logs.append)
+    runtime = Runtime(capture, click, emit=logs.append, raw_landscape_capture=original)
     nav = Epic7Navigator(
         build_navigation_templates(ROOT / "games" / "epic7" / "templates"),
         runtime,
@@ -189,3 +195,14 @@ def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery():
     assert clicks == [(1000, 600)]
     assert np.array_equal(result, lobby)
     assert any("观赏模式" in line for line in logs), logs
+
+
+def test_original_lobby_recovery_vetoes_dark_manual_battle():
+    physical = frame_geometry.render_view(fixture("battle_manual_skill_variant_live_20260815", "epic7_story"))
+    moved = physical.copy()
+    moved[200:780, 300:1300] = np.roll(physical[200:780, 300:1300], 8, axis=1)
+    clicks = []
+    wake = LobbySpectatorWake(Runtime(lambda: moved, clicks.append, raw_landscape_capture=True))
+    assert wake.handle(physical, context="等大厅") is SpectatorWakeResult.SKIPPED
+    assert wake.handle(moved, context="等大厅") is SpectatorWakeResult.SKIPPED
+    assert not clicks

@@ -81,6 +81,7 @@ def _scaled_strip(
 def read_opponent_points(
     screen: np.ndarray,
     reference_size: tuple[int, int] = frame_geometry.REFERENCE_SIZE,
+    *, content_pixels: bool = False,
 ) -> tuple[Optional[int], Optional[int], Optional[int]]:
     """读出三行对手的积分；读不出的位置为 ``None``。
 
@@ -92,7 +93,16 @@ def read_opponent_points(
                            details={"engine_available": engine is not None,
                                     "frame_available": screen is not None and bool(screen.size)})
         return (None, None, None)
-    if reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
+    if content_pixels:
+        if reference_size != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena points require declared reference geometry")
+        frame_geometry.require_render_frame(screen)
+        x, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
+        y = origin_y
+        crop = screen[y:y + height, x:x + width]
+        baselines = _CONTENT_ROW_BASELINES
+        tolerance = _ROW_TOLERANCE
+    elif reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
         _, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
         crop, (x, y) = frame_geometry.crop_at_content_region(screen, _CONTENT_POINTS_STRIP.rect)
         baselines = _CONTENT_ROW_BASELINES

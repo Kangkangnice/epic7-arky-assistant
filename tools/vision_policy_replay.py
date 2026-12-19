@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, OrderedDict
+from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import math
@@ -17,7 +18,7 @@ from time import perf_counter
 import numpy as np
 import pytest
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher, recognition_trace
 from auto_game_unified.core.vision_policy import geometry_candidate
 from auto_game_unified.core.vision_session import Anchor, current_tracker
 from auto_game_unified.tools.vision_shadow_replay import _fingerprint
@@ -39,6 +40,7 @@ class Trial:
         self.fixture_origins: dict[str, set[str]] = {}
         self.fixture_frames: dict[str, np.ndarray] = {}
         self.detail_budget_skipped = 0
+        self.active_window = None
 
     def register_fixture(self, group, name, screen):
         digest = _fingerprint(screen)
@@ -65,13 +67,33 @@ class Trial:
             matches.append({"origin": origin, "region": [x, y, width, height]})
         return matches
 
+    def projected_fixture_regions(self, screen):
+        """Resolve a checked trace window to bytes of its complete archived source."""
+        if self.active_window is None or self.active_window[0] is not screen:
+            return []
+        _, source, (x, y), size = self.active_window
+        identities = self.fixture_origins.get(_fingerprint(source), ())
+        if not identities and source.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
+            # Replay acquisition may copy original pixels. Prove provenance by
+            # exact image equality, not filenames, dimensions or similar patches.
+            identities = {
+                origin for origin, frame in self.fixture_frames.items()
+                if frame.shape[:2] == frame_geometry.REFERENCE_SIZE[::-1]
+                and np.array_equal(frame_geometry.render_view(frame), source)
+            }
+        height, width = screen.shape[:2]
+        return [
+            {"origin": origin, "region": [x, y, width, height], "source_size": list(size)}
+            for origin in sorted(identities)
+        ]
+
     def record_difference(self, name, status, screen, key, observed, legacy, profile):
         self.differences[(name, status, observed.reason)] += 1
         if len(self.difference_details) >= self.max_details:
             self.detail_budget_skipped += 1
             return
         digest = _fingerprint(screen)
-        fixture_regions = self.fixture_regions(screen)
+        fixture_regions = self.projected_fixture_regions(screen) or self.fixture_regions(screen)
 
         def match_data(value):
             return asdict(value) if value is not None and math.isfinite(value.score) else None
@@ -187,8 +209,21 @@ class TrialPlugin:
             trial.register_fixture(group, name, screen)
             return screen
 
+        original_window = recognition_trace._trace_window
+
+        @contextmanager
+        def track_window(source, patch, origin, size, content):
+            with original_window(source, patch, origin, size, content) as pixels:
+                previous = trial.active_window
+                trial.active_window = (pixels, source, origin, size)
+                try:
+                    yield pixels
+                finally:
+                    trial.active_window = previous
+
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(item.module, "_frame", track_frame)
+            patch.setattr(recognition_trace, "_trace_window", track_window)
             with matcher.experimental_match_policy(trial.match):
                 yield
         self.reports[item.nodeid] = trial.report()

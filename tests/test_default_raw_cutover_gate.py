@@ -1,7 +1,7 @@
-"""Explicit #174 release gate: python -m pytest tests/default_raw_cutover_gate.py.
+"""Guard the default PC/emulator routes against recreating the retired canvas.
 
-Run only against the cutover candidate. The compatibility runtime must fail
-this gate, not skip it or report a successful cutover.
+Run this gate with ordinary regression and through the test selector.
+Explicit legacy archive replays do not count as default cutover evidence.
 """
 
 from functools import wraps
@@ -14,8 +14,10 @@ from auto_game_unified import main
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.desktop.catalog import ROUTES
+from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
+from auto_game_unified.tests.test_arena_raw_settlement_slice import replay_original_arena
 from auto_game_unified.tests.test_community_original_channel import _replay_community_original
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
@@ -45,6 +47,7 @@ from auto_game_unified.tests.test_side_activity_story_original import (
     replay_side_story_exhausted,
 )
 from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_synthesis
+from auto_game_unified.tests.test_shared_pc_scenarios import _replay_achievement_business_completion
 
 
 def _forbid_full_canvas(monkeypatch, *, allow_portrait=False):
@@ -52,6 +55,14 @@ def _forbid_full_canvas(monkeypatch, *, allow_portrait=False):
         pytest.fail("Default runtime rebuilt the full 1982×1132 compatibility canvas")
 
     monkeypatch.setattr(frame_geometry, "embed_render_frame", reject, raising=False)
+    reference_battle_frame = battle_controls._reference_frame
+
+    def reject_raw_resampling(frame):
+        if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
+            pytest.fail("Original battle frame entered the legacy whole-frame resize")
+        return reference_battle_frame(frame)
+
+    monkeypatch.setattr(battle_controls, "_reference_frame", reject_raw_resampling)
     allowed = {(1080, 1920, 3)}
     if allow_portrait:
         allowed.add((1920, 1080, 3))
@@ -236,3 +247,14 @@ def test_default_tower_card_receipt_without_old_canvas(monkeypatch, tmp_path, ba
 def test_default_moonlight_theater_owned_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_moonlight(monkeypatch, tmp_path, backend, original=None)
+
+
+@pytest.mark.parametrize("quick", [False, True])
+def test_default_arena_battle_and_receipt_without_old_canvas(monkeypatch, tmp_path, backend, quick):
+    _forbid_full_canvas(monkeypatch)
+    replay_original_arena(monkeypatch, tmp_path, backend, quick, "list", candidate_default=True)
+
+
+def test_default_achievement_claim_and_exit_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_achievement_business_completion(monkeypatch, tmp_path, backend, raw=None, from_lobby=True)

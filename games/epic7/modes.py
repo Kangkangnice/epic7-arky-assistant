@@ -8,6 +8,7 @@ import numpy as np
 
 from auto_game_unified.games.epic7.arena import (
     ARENA_ENTRY_PAGE,
+    ArenaOriginalSettlementMachine,
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
@@ -270,6 +271,18 @@ def _build_arena(template_root: Path, state: str) -> ArenaStateMachine:
         build_templates(template_root),
         initial_state=ArenaState(state),
     )
+
+
+def _build_arena_original(template_root: Path, state: str) -> ArenaStateMachine:
+    machine = ArenaOriginalSettlementMachine(
+        build_templates(template_root), initial_state=ArenaState(state),
+    )
+    machine.allow_original_opponent_list = True
+    machine.allow_original_tabs = True
+    machine.allow_original_mode_switch = True
+    machine.allow_original_refresh = True
+    machine.allow_original_ticket_actions = True
+    return machine
 
 
 def _build_story(
@@ -819,6 +832,7 @@ MODE_SPECS = {
         # 竞技场默认10场，可按用户需要调整。
         default_cycles=10,
         build_machine=_build_arena,
+        build_content_machine=_build_arena_original,
         runner_type=ArenaRunner,
         # 已确认接力页面直接接管；其他起点走公共导航。
         resume_probe=_resume_probe(detect_resume_point, use_navigator=True),

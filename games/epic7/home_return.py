@@ -461,8 +461,6 @@ def return_home_v2(
                 continue
 
         # 身份未知时询问有界大厅观赏模式唤醒器；输入后交回主循环重新识别。
-        if observed == "unknown" and content_pixels:
-            raise SceneEvidenceUnconfirmed("原图未确认回大厅路径，未尝试观赏模式唤醒或返回")
         if observed == "unknown" and spectator_wake is not None:
             spectator = spectator_wake.handle(screen, context="等大厅")
             if spectator is SpectatorWakeResult.CLICKED:
@@ -470,6 +468,12 @@ def return_home_v2(
                 stable.reset()
                 sleep(poll_seconds)
                 continue
+
+            if content_pixels and spectator is SpectatorWakeResult.WAITING:
+                sleep(poll_seconds)
+                continue
+        if observed == "unknown" and content_pixels:
+            raise SceneEvidenceUnconfirmed("原图未确认回大厅路径，未发送未知页返回操作")
 
         # ⑧ 都不是 ⇒ 按 ESC 退一层。
         back_count = verifier.press_esc(back_count, observed, screen, "兜底")

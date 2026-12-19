@@ -11,6 +11,7 @@ from auto_game_unified.core.supervisor import meaningful_change, meaningful_chan
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
+    battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
 )
@@ -113,17 +114,33 @@ class LobbySpectatorWake:
             self.reset()
             self._context = context
 
+        content = getattr(self.runtime, "raw_landscape_capture", False) is True
+        eligible = _valid_content_shape if content else _valid_render_canvas
         if (
             self.runtime.dry_run
             or (self.recovery_gate is not None and self.recovery_gate.locked)
-            or not _valid_render_canvas(screen)
+            or not eligible(screen)
         ):
             return SpectatorWakeResult.SKIPPED
 
         if self._attempts >= self.max_attempts:
             return SpectatorWakeResult.EXHAUSTED
 
-        is_spectator = is_lobby_spectator(screen, self._previous)
+        if content:
+            # A dark manual layout is a veto for recovery, not proof of a battle
+            # state and never a reason to interact with a battle control.
+            if (
+                not valid_game_frame_content(screen)
+                or observe_battle_controls_content(
+                    screen, dark_manual_corroboration=lambda: True,
+                ) is not BattleControls.TRANSITION
+                or battle_scene_visible_content(screen)
+            ):
+                self._previous = None
+                return SpectatorWakeResult.SKIPPED
+            is_spectator = meaningful_change_content(self._previous, screen)
+        else:
+            is_spectator = is_lobby_spectator(screen, self._previous)
         self._previous = screen.copy()
         if not is_spectator:
             return SpectatorWakeResult.WAITING

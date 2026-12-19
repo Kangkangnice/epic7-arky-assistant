@@ -460,11 +460,13 @@ def _build_labyrinth_stone(template_root: Path, state: str) -> LabyrinthStoneSta
     )
 
 
-def _build_knights_donation(template_root: Path, state: str) -> KnightsDonationStateMachine:
-    # 模板子目录是 templates/knights_donation；工厂必须把它当根，不能当 templates 根。
+def _build_knights_donation(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> KnightsDonationStateMachine:
     return KnightsDonationStateMachine(
         template_root / "knights_donation",
         initial_state=KnightsDonationState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -1382,6 +1384,8 @@ MODE_SPECS = {
             if state is not KnightsDonationState.FINISHED
         ),
         build_machine=_build_knights_donation,
+        build_content_machine=partial(_build_knights_donation, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=KnightsDonationRunner,
         # 骑士团支援奖励属于路线自身回执，不允许公共奖励守卫抢先关闭。
         # 同帧 reward_title 0.99999 @(960,302)、通用关闭1.0000 @(960,843)。

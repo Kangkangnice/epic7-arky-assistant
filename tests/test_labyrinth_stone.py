@@ -1521,3 +1521,38 @@ def test_shop_content_scan_preserves_actual_route_decisions(
     assert actual == decide()
     assert (actual[0].name if actual[0] else None) == action_name
     assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+
+
+@pytest.mark.parametrize("name", ["room", "room_entering", "room_west"])
+def test_original_maze_map_blob_preserves_reference_result(name):
+    from auto_game_unified.games.epic7.evidence import labyrinth_stone as visual
+
+    screen = frame(name)
+    raw = frame_geometry.render_view(screen)
+    assert visual.map_button_blue_blob(raw, content_pixels=True) == visual.map_button_blue_blob(screen)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("name", ["shop", "shop_mostly_bought", "shop_clipped_bottom_row_live_20261019"])
+def test_original_maze_merchant_reads_match_reference(name, backend):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.evidence import labyrinth_stone as visual
+    from auto_game_unified.games.epic7.evidence.shop_purchase import (
+        read_shop_row_name,
+        read_shop_row_quota,
+    )
+
+    screen = frame(name)
+    raw = frame_geometry.render_view(screen)
+    with matching_backend(backend):
+        buttons = build_machine()._locate_all(screen, "buy_button")
+        assert buttons
+        for button in buttons:
+            _, y = button.center
+            assert visual.button_white_pixels(
+                raw, button.center, content_pixels=True,
+            ) == visual.button_white_pixels(screen, button.center)
+            for read_row in (read_shop_row_name, read_shop_row_quota):
+                assert read_row(
+                    raw, y, labyrinth_stone.MERCHANT_ROW, content_pixels=True,
+                ) == read_row(screen, y, labyrinth_stone.MERCHANT_ROW)

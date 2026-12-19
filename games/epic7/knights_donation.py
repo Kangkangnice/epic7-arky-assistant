@@ -14,7 +14,7 @@
 - 每周任务领取同样依赖当前画面，不能沿用列表变动前的坐标。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 import re
@@ -23,6 +23,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     Match,
@@ -36,6 +37,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.knights_donation import (
+    DOT_ZONES,
     REFERENCE_SIZE,
     REQUEST_SUPPORT_TEXT,
     build_knights_donation_evidence,
@@ -351,7 +353,9 @@ class KnightsDonationStateMachine:
         templates: KnightsDonationTemplates | Path,
         *,
         initial_state: KnightsDonationState = KnightsDonationState.RESOURCE_SUPPORT,
+        content_pixels: bool = False,
     ) -> None:
+        self._content_pixels = content_pixels
         self.templates = (
             build_knights_donation_templates(templates)
             if is_template_root(templates)
@@ -401,38 +405,64 @@ class KnightsDonationStateMachine:
 
     # ---- 视觉判据 ----
 
+    def _visual_region(
+        self, screen: np.ndarray, region: tuple[int, int, int, int],
+    ) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
+        if not self._content_pixels:
+            return region, REFERENCE_SIZE
+        frame_geometry.require_render_frame(screen)
+        content = frame_geometry.clip_legacy_region_to_render(region)
+        if content is None or content[2:] != region[2:]:
+            raise UnrecognizedScreen("骑士团捐赠识别区超出原图")
+        return content, frame_geometry.RENDER_SIZE
+
+    def _reference_match(self, match: Match | None) -> Match | None:
+        if match is None or not self._content_pixels:
+            return match
+        point = frame_geometry.to_legacy_point(match.center)
+        return replace(match, center=point) if point is not None else None
+
+    def _exact_text(
+        self, screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
+    ) -> Match | None:
+        box, size = self._visual_region(screen, region)
+        return find_exact_text(screen, box, literal, size)
+
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+        return self._reference_match(self._locate_visual(screen, name))
+
+    def _locate_visual(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
+        region, size = self._visual_region(screen, atom.region)
         template = getattr(self.templates, name)
         match = locate_with_fallback(
             name,
             screen,
             template,
             atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=region,
+            reference_size=size,
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
         # 双端共用精确文字佐证。
         if match is None and name in ("request_support_button", "popup_title"):
             return confirm_text_template(
-                screen, template, atom.region, REQUEST_SUPPORT_TEXT, atom.reference_size
+                screen, template, region, REQUEST_SUPPORT_TEXT, size
             )
-        if match is None and name == "reward_title" and find_exact_text(
-            screen, (735, 373, 465, 45), "成功支援，已获得下列的奖励。", atom.reference_size,
+        if match is None and name == "reward_title" and self._exact_text(
+            screen, (735, 373, 465, 45), "成功支援，已获得下列的奖励。",
         ) is not None:
             return confirm_text_template(
-                screen, template, atom.region, "获得奖励", atom.reference_size,
+                screen, template, region, "获得奖励", size,
                 threshold=atom.threshold,
             )
         # 每周任务奖励标题兜底须有精确正文；同款奖励标题不单独走低通，避免跨路线误认。
-        if match is None and name == "reward_title" and find_exact_text(
+        if match is None and name == "reward_title" and self._exact_text(
             screen, (300, 340, 1400, 200), "完成骑士团每周任务，已发送下列奖励。",
-            atom.reference_size,
         ) is not None:
             return confirm_text_template(
-                screen, template, atom.region, "获得奖励", atom.reference_size,
+                screen, template, region, "获得奖励", size,
                 threshold=atom.threshold,
             )
         return match
@@ -443,7 +473,7 @@ class KnightsDonationStateMachine:
         if match is None and name in ("tab_resource_support", "tab_weekly_tasks"):
             atom = self.templates.evidence.atom(name)
             text = "资源支援" if name == "tab_resource_support" else "每周任务"
-            match = find_exact_text(screen, atom.region, text, atom.reference_size)
+            match = self._reference_match(self._exact_text(screen, atom.region, text))
         if match is None:
             raise UnrecognizedScreen(
                 f"骑士团捐赠画面[{state_label(self.state)}]里找不到锚点 {name}；"
@@ -538,12 +568,13 @@ class KnightsDonationStateMachine:
           ``_support_unlabelled_note`` 报出去。这样「漏行」要么被救回、要么被看见。
         """
         atom = self.templates.evidence.atom("support_one_button")
+        region, size = self._visual_region(screen, atom.region)
         scan = scan_repeated_templates(
             screen,
             self.templates.support_one_button,
             atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=region,
+            reference_size=size,
             min_gap=SUPPORT_PEAK_MIN_GAP, prefer_content_view=True,
         )
         if scan.rejection is not None:
@@ -554,8 +585,8 @@ class KnightsDonationStateMachine:
                 screen,
                 self.templates.support_one_button,
                 atom.threshold,
-                region=atom.region,
-                reference_size=atom.reference_size,
+                region=region,
+                reference_size=size,
                 min_gap=SUPPORT_PEAK_MIN_GAP,
                 mode=MATCH_MODE_SMOOTH, prefer_content_view=True,
             )
@@ -565,8 +596,8 @@ class KnightsDonationStateMachine:
         rows = scan_repeated_by_literal(
             screen,
             self.templates.support_one_button,
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=region,
+            reference_size=size,
             passed=scan.matches,
             probe_threshold=SUPPORT_CANDIDATE_PROBE,
             min_gap=SUPPORT_PEAK_MIN_GAP,
@@ -578,6 +609,19 @@ class KnightsDonationStateMachine:
         )
         if rows.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{rows.rejection}")
+        if self._content_pixels:
+            def reference_matches(matches: tuple[Match, ...]) -> tuple[Match, ...]:
+                return tuple(
+                    reference for match in matches
+                    if (reference := self._reference_match(match)) is not None
+                )
+
+            rows = replace(
+                rows,
+                candidates=reference_matches(rows.candidates),
+                rescued=reference_matches(rows.rescued),
+                unconfirmed=reference_matches(rows.unconfirmed),
+            )
         self._support_unlabelled = list(rows.unconfirmed)
         self._support_rescued = list(rows.rescued)
         for match in rows.unconfirmed:
@@ -616,7 +660,14 @@ class KnightsDonationStateMachine:
         保持既有真实亮态、灰态和淡入比例门槛。
         """
         region = self.templates.evidence.atom("request_support_button").region
-        ratio = request_button_relative_v(screen, region)
+        if self._content_pixels:
+            box, size = self._visual_region(screen, region)
+            ratio = relative_value_ratio(screen, box, size, percentile=99.9)
+            # Match the reference threshold denominator without allocating blank margins.
+            if ratio is not None:
+                ratio *= (REFERENCE_SIZE[0] * REFERENCE_SIZE[1]) / (size[0] * size[1])
+        else:
+            ratio = request_button_relative_v(screen, region)
         if ratio is None:
             raise UnrecognizedScreen("骑士团请求支援亮度未知，不能判可点或已请求")
         return ratio >= REQUEST_BUTTON_ALIVE_RATIO
@@ -678,7 +729,11 @@ class KnightsDonationStateMachine:
             # 真滑动过的行已经不在原来的 y 上，继续按 y 挑只会把同一笔再提交一次。
             return None
         # 待确认事务结算后读取 N/200；超过 170 或无法读取均结束支援环节。
-        used = read_support_limit_used(screen)
+        if self._content_pixels:
+            box, size = self._visual_region(screen, SUPPORT_LIMIT_REGION)
+            used = read_support_limit_used(screen, region=box, reference_size=size)
+        else:
+            used = read_support_limit_used(screen)
         if self.support_closed or used is None or used > SUPPORT_LIMIT_STOP_AT:
             if used is None:
                 evidence = (
@@ -780,6 +835,12 @@ class KnightsDonationStateMachine:
         """双端共用 OCR 读取同行持有量与需求。
         无法读取的字段为 None；digit_glyphs 仅供回归。
         """
+        if self._content_pixels:
+            frame_geometry.require_render_frame(screen)
+            point = frame_geometry.to_render_point(button_center)
+            if point is None:
+                return RowNumbers(None, None)
+            return read_row_numbers_ocr(screen, point, reference_size=frame_geometry.RENDER_SIZE)
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 
     @staticmethod
@@ -864,7 +925,12 @@ class KnightsDonationStateMachine:
         )
 
     def _at_weekly_tasks(self, screen: np.ndarray):
-        dot = find_dot(screen, "milestone", reference_size=self._REFERENCE_SIZE)
+        if self._content_pixels:
+            box, size = self._visual_region(screen, DOT_ZONES["milestone"])
+            raw_dot = find_dot(screen, "milestone", reference_size=size, region=box)
+            dot = frame_geometry.to_legacy_point(raw_dot) if raw_dot is not None else None
+        else:
+            dot = find_dot(screen, "milestone", reference_size=self._REFERENCE_SIZE)
         if dot is not None:
             point = milestone_claim_point(dot)
             return self._action(
@@ -884,6 +950,14 @@ class KnightsDonationStateMachine:
                 reason=f"有已完成的每周任务可领（绿色「领取」@{claim.center}）",
             )
         self._finish("每周任务未识别到可领档位角标或领取按钮")
+        return None
+
+    def original_closeout_page(self, screen: np.ndarray) -> str | None:
+        if (
+            self._content_pixels and self.completed_cycles
+            and self.observe_page(screen) is KnightsDonationState.WEEKLY_TASKS
+        ):
+            return state_label(KnightsDonationState.WEEKLY_TASKS)
         return None
 
     def _finish(self, reason: str) -> None:

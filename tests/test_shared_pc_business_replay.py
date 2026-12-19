@@ -1142,3 +1142,67 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     ]
     assert any("批次底部=扫描完成" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+def test_knights_donation_original_requests_support_and_claims_weekly(monkeypatch, tmp_path, backend):
+    _replay_knights_donation(monkeypatch, tmp_path, backend, raw=True)
+
+
+@pytest.mark.parametrize(("fixture", "expected"), [
+    ("request_popup_pc_live_20261108", ("select-flower", (1616, 644))),
+    ("request_receipt_pc_live_20261203", ("support-one", (1681, 570))),
+    ("resource_support_pc_live_20261102", ("support-one", (1681, 569))),
+    ("resource_support_pc_live_20261205_zero_holding", ("scroll-support", (233, 275))),
+])
+def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture, expected):
+    frame = _frame("epic7_knights_donation_pc", fixture)
+    content = frame_geometry.render_view(frame)
+    spec = get_mode("knights_donation")
+    assert spec.build_content_machine is not None
+    with matcher.matching_backend("pc"):
+        legacy = spec.build_machine(TEMPLATES, spec.default_state)
+        native = spec.build_content_machine(TEMPLATES, spec.default_state)
+        assert legacy.observe_page(frame) == native.observe_page(content)
+        decision = native.next_action(content)
+        assert decision == legacy.next_action(frame)
+        assert decision is not None
+        assert (decision.name, decision.point) == expected
+
+
+def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
+    # Recorded route frames exercised with both matching strategies; not a live PC session.
+    group = "epic7_knights_donation"
+
+    def stage(name, action, rect):
+        return Stage(name, _frame(group, name), (_click(action, rect),))
+
+    stages = (
+        Stage("lobby", _frame("epic7_navigation", "lobby"), (_click("打开快捷菜单", LOBBY_MENU),)),
+        Stage(
+            "quick_menu", _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("进入骑士团", (1540, 540, 1690, 690)),),
+        ),
+        stage("guild_home_no_dot", "open-activity", (70, 530, 90, 550)),
+        stage("support_page", "request-support", (1610, 160, 1710, 215)),
+        stage("request_popup", "select-flower", (1580, 610, 1660, 690)),
+        stage("request_popup_selected", "confirm-request", (1470, 920, 1590, 1000)),
+        stage("support_page_two_buttons", "support-one", (1640, 730, 1735, 800)),
+        stage("support_confirm", "confirm-support", (1090, 810, 1150, 875)),
+        stage("reward_popup", "dismiss-reward", (930, 395, 995, 460)),
+        stage("support_limit_full", "open-weekly-tab", (230, 440, 280, 490)),
+        stage("weekly_tasks_claimable", "claim-milestone", (1090, 300, 1130, 336)),
+    ) + (
+        Stage("weekly_tasks_claimed", _frame(group, "weekly_tasks_claimed"), (_back("受控返回大厅"),)),
+        Stage("guild_after_close", _frame(group, "guild_home_no_dot"), (_back("受控返回大厅"),)),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+    )
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "knights_donation", stages,
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.closeout_warning is None
+    assert result.note == "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+    assert any(action == "confirm-support" for _, action in observed)
+    assert any("收尾=已回到首页" in line for line in logs)

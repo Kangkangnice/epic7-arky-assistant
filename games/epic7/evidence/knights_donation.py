@@ -311,12 +311,13 @@ def find_dot(
     zone: str,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    region: tuple[int, int, int, int] | None = None,
 ) -> tuple[int, int] | None:
     """在 ``zone`` 里找角标，返回**角标中心**的画布坐标；没有则 None。
 
     ``screen`` 必须是 RGB（与 ``runtime.capture()`` / ``load_template`` 同口径）。
     """
-    x, y, width, height = DOT_ZONES[zone]
+    x, y, width, height = DOT_ZONES[zone] if region is None else region
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
     x, y = round(x * scale_x), round(y * scale_y)

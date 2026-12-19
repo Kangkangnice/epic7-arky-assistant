@@ -26,11 +26,12 @@ import cv2
 import numpy as np
 
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 
 DEFAULT_THRESHOLD = 0.80
 
@@ -351,20 +352,32 @@ def button_white_pixels(
     half: tuple[int, int] = BUY_TEXT_HALF,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> int:
     """在按钮 footprint 内计数 V≥BUY_WHITE_TEXT_V 的像素。
 
     可用态817~844，售罄及裁边反例0~3；不用整帧相对亮度或单像素最大值。
     """
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
+    scale_x = 1.0 if content_pixels else screen.shape[1] / reference_size[0]
+    scale_y = 1.0 if content_pixels else screen.shape[0] / reference_size[1]
     center_x, center_y = center
     half_w, half_h = half
     x0 = round((center_x - half_w) * scale_x)
     x1 = round((center_x + half_w) * scale_x)
     y0 = round((center_y - half_h) * scale_y)
     y1 = round((center_y + half_h) * scale_y)
-    patch = screen[max(y0, 0) : max(y1, 0), max(x0, 0) : max(x1, 0)]
+    left, top = max(x0, 0), max(y0, 0)
+    if content_pixels:
+        if reference_size != REFERENCE_SIZE:
+            raise ValueError("original maze button requires legacy reference coordinates")
+        roi = frame_geometry.render_roi_for_legacy_region(
+            screen, (left, top, x1 - left, y1 - top), clip_reference=True,
+        )
+        if roi is None:
+            return 0
+        patch = roi.pixels
+    else:
+        patch = screen[top : max(y1, 0), left : max(x1, 0)]
     if patch.size == 0:
         return 0
     # V = max(R,G,B)，与 HSV 的 V 逐像素相同（见 button_relative_v 的注释）。
@@ -423,6 +436,7 @@ def map_button_blue_blob(
     screen: np.ndarray,
     *,
     region: tuple[int, int, int, int] = REGIONS["map_button"],
+    content_pixels: bool = False,
 ) -> tuple[float, Optional[tuple[int, int]]]:
     """左上角那坨蓝色的**占比**与**重心**（全画布坐标）。
 
@@ -431,11 +445,18 @@ def map_button_blue_blob(
     差不到 7 像素，而按钮本身有 156×142 那么大。
     """
     x, y, w, h = region
-    scale_x = screen.shape[1] / REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / REFERENCE_SIZE[1]
-    x0, y0 = round(x * scale_x), round(y * scale_y)
-    x1, y1 = round((x + w) * scale_x), round((y + h) * scale_y)
-    crop = screen[max(y0, 0) : y1, max(x0, 0) : x1]
+    if content_pixels:
+        roi = frame_geometry.render_roi_for_legacy_region(screen, region, clip_reference=True)
+        if roi is None:
+            return 0.0, None
+        x0, y0 = x, y
+        crop = roi.pixels
+    else:
+        scale_x = screen.shape[1] / REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / REFERENCE_SIZE[1]
+        x0, y0 = round(x * scale_x), round(y * scale_y)
+        x1, y1 = round((x + w) * scale_x), round((y + h) * scale_y)
+        crop = screen[max(y0, 0) : y1, max(x0, 0) : x1]
     if crop.size == 0:
         return 0.0, None
     hsv = cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)

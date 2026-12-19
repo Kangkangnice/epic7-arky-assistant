@@ -19,6 +19,7 @@ from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_craft_original,
+    _replay_knights_donation,
     _replay_penguin_purchase,
     _replay_pet_adoption,
     _replay_sanctuary,
@@ -154,3 +155,8 @@ def test_selectable_routes_have_original_frame_factories():
 def test_default_pet_shop_drag_and_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=None, buy_food=True)
+
+
+def test_default_knights_donation_route_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_knights_donation(monkeypatch, tmp_path, backend, raw=None)

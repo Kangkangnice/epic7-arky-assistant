@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, require_render_frame
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.shared_text import find_exact_text
@@ -644,9 +645,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
             parts.append((small // 32).astype(np.uint8).tobytes())
         return hashlib.sha1(b"".join(parts)).hexdigest()[:8]
 
-    def _hero_identity_fingerprint(self, screen: np.ndarray) -> str:
+    def _hero_identity_fingerprint(
+        self, screen: np.ndarray, *, content_pixels: bool = False,
+    ) -> str:
         """用英雄名称等静态白色文字确认返回后仍是同类英雄。"""
-        hsv = self._zone_hsv(screen, self._HERO_IDENTITY_ZONE)
+        hsv = self._zone_hsv(screen, self._HERO_IDENTITY_ZONE, content_pixels=content_pixels)
         white = cv2.inRange(hsv, (0, 0, 150), (179, 70, 255))
         white = cv2.morphologyEx(
             white,
@@ -1551,7 +1554,19 @@ class HeroSynthRunner(ModeRunnerBase):
         self._ALLOW_UNKNOWN_SCREEN_WAKE = False
 
     def _is_black_screen(self, screen: np.ndarray) -> bool:
-        render = screen[52:] if screen.shape[:2] == (1132, 1982) else screen
+        reference_w, reference_h = REFERENCE_SIZE
+        if self.runtime.raw_landscape_capture:
+            require_render_frame(screen)
+            gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
+            # Preserve the denominator and black count of the right margin
+            # without adding pixels to the capture.
+            margin = (reference_w - RENDER_SIZE[0]) * RENDER_SIZE[1]
+            pixels = gray.size + margin
+            return (
+                float(gray.sum()) / pixels <= 8.0
+                and (int(np.count_nonzero(gray <= 12)) + margin) / pixels >= 0.985
+            )
+        render = screen[LEGACY_TOP:] if screen.shape[:2] == (reference_h, reference_w) else screen
         gray = cv2.cvtColor(render, cv2.COLOR_RGB2GRAY)
         return float(gray.mean()) <= 8.0 and float((gray <= 12).mean()) >= 0.985
 
@@ -1794,7 +1809,10 @@ class HeroSynthRunner(ModeRunnerBase):
             f"模式=英雄合成 切换开始 旧身份={action.in_page_evidence or '无法读取'} "
             f"点击={action.point}"
         )
-        observer = CardSwitchMotionObserver(self.machine._last_screen)
+        observer = CardSwitchMotionObserver(
+            self.machine._last_screen,
+            content_pixels=self.runtime.raw_landscape_capture,
+        )
         self._card_switch_motion_observer = observer
         self._card_switch_motion_confirmed = False
         for _ in range(36):
@@ -1832,7 +1850,9 @@ class HeroSynthRunner(ModeRunnerBase):
             self.machine.arm_adjacent_sss_context(action)
 
         final_observation = (
-            self.machine._hero_identity_fingerprint(observer.last_screen)
+            self.machine._hero_identity_fingerprint(
+                observer.last_screen, content_pixels=observer.content_pixels,
+            )
             if observer.last_screen is not None
             else ""
         )

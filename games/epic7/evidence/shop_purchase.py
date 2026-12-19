@@ -239,21 +239,23 @@ def read_shop_row(
     return ShopRow(name, price, currency.copy(), (remaining, limit), y, tuple(neighbors))
 
 
-def read_shop_row_name(screen: np.ndarray, y: int, layout: ShopRowLayout) -> str | None:
+def read_shop_row_name(
+    screen: np.ndarray, y: int, layout: ShopRowLayout, *, content_pixels: bool = False,
+) -> str | None:
     """只读这一行的商品名（OCR），不依赖配额/报价能否读出。
 
     名字是文字：用 OCR 读整行名判定「这一行是不是强化石」，比单字模板更稳。
     """
     left, top, width, height = layout.name
-    return read_shop_text(screen, (left, y + top, width, height))
+    return read_shop_text(screen, (left, y + top, width, height), content_pixels=content_pixels)
 
 
 def read_shop_row_quota(
-    screen: np.ndarray, y: int, layout: ShopRowLayout
+    screen: np.ndarray, y: int, layout: ShopRowLayout, *, content_pixels: bool = False,
 ) -> tuple[int, int] | None:
     """只读这一行的配额；读不出或数值非法返回 ``None``。"""
     left, top, width, height = layout.quota
-    quota = _quota(screen, (left, y + top, width, height))
+    quota = _quota(screen, (left, y + top, width, height), content_pixels=content_pixels)
     if quota is None:
         return None
     remaining, limit = quota

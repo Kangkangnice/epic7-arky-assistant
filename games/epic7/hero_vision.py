@@ -242,8 +242,14 @@ class HeroVisionMixin:
             round(h * scale_y),
         )
 
-    def _zone_hsv(self, screen: np.ndarray, zone: tuple[int, int, int, int]):
-        """把限定区缩放到参考尺寸后返回 HSV，保证阈值与坐标都在参考坐标系。"""
+    def _zone_hsv(
+        self, screen: np.ndarray, zone: tuple[int, int, int, int], *,
+        content_pixels: bool = False,
+    ):
+        """按声明的空间读取限定区，保持参考尺寸下的 HSV 判据。"""
+        if content_pixels:
+            frame_geometry.require_render_frame(screen)
+            return cv2.cvtColor(_hero_content_window(screen, zone), cv2.COLOR_RGB2HSV)
         x, y, w, h = self._scaled_zone(screen, zone)
         crop = screen[y : y + h, x : x + w]
         if (w, h) != (zone[2], zone[3]):

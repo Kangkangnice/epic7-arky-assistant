@@ -4,6 +4,12 @@ from auto_game_unified.core.visual_evidence import VisualKind
 
 
 LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
+    "craft_equipment": {
+        "qty_1_selected": VisualKind.STATE,
+        "qty_10_unselected": VisualKind.STATE,
+        "hunt_icons": VisualKind.ICON,
+        "slot_level_glyph": VisualKind.NUMERIC,  # Gold level glyph locating cards.
+    },
     "repeat": {
         "select_team": VisualKind.TEXT,
         "battle_start": VisualKind.TEXT,

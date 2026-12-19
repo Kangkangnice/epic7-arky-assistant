@@ -77,6 +77,7 @@ def _self_check() -> int:
         PRODUCT_VERSION,
         ROUTES,
     )
+    from auto_game_unified.games.epic7.modes import OFFLINE_ROUTES
     from auto_game_unified.desktop.preflight import (
         template_root_for_backend,
         validate_route_templates,
@@ -146,8 +147,8 @@ def _self_check() -> int:
     paused = 0
     not_released = 0
     for route in ROUTES:
-        # 暂停路线不进入执行计划，不纳入发布范围的模板加载检查。
-        if route.mode in PAUSED_ROUTES:
+        # 暂停/下线路线不进入执行计划，不纳入发布范围的模板加载检查。
+        if route.mode in PAUSED_ROUTES or route.mode in OFFLINE_ROUTES:
             paused += 1
             continue
         # 仅检查路线声明允许的后端组合，PC 专属路线不检查模拟器。
@@ -167,7 +168,7 @@ def _self_check() -> int:
                 broken.append(f"{route.label}[{backend}]：{error}")
     detail = f"{checked} 项全部可加载"
     if paused:
-        detail += f"（跳过 {paused} 条已暂停路线）"
+        detail += f"（跳过 {paused} 条暂停或已下线路线）"
     if not_released:
         detail += f"（跳过 {not_released} 条 PC 未放行路线）"
     record(not broken, "路线模板加载", detail if not broken else "；".join(broken))

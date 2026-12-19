@@ -321,15 +321,18 @@ def test_group_membership_is_what_the_user_asked_for():
             "story",
             "side_story",
             "moonlight_theater",
-            "story_star",
             "penguin_purchase",
             "craft_equipment",
         ],
         catalog.GROUP_SEASON: ["expedition", "tower"],
-        catalog.GROUP_SOLO: ["repeat", "survivor", "activity_story", "blacksmith"],
+        catalog.GROUP_SOLO: ["repeat", "activity_story", "blacksmith"],
     }
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes
+    # 已下线路线不再出现在任务中心分组里，但实现与手册保留。
+    for mode in ("survivor", "story_star"):
+        assert route_by_name(mode).hidden is True
+        assert all(mode not in modes for modes in expected.values())
 
 
 def test_grouped_routes_returns_display_order_and_skips_empty_groups():
@@ -343,12 +346,13 @@ def test_grouped_routes_returns_display_order_and_skips_empty_groups():
     # 而 `ROUTES` 里 `expedition` 写在 `repeat` 前面。要求顺序一致等于
     # 要求「分组不起作用」，是自相矛盾的。
     flattened = [route.mode for _group, routes in grouped for route in routes]
-    assert sorted(flattened) == sorted(route.mode for route in ROUTES)
+    visible = [route for route in ROUTES if not route.hidden]
+    assert sorted(flattened) == sorted(route.mode for route in visible)
     assert len(flattened) == len(set(flattened)), "有路线被重复渲染了"
     # 组内顺序仍沿用 `ROUTES` 的书写顺序（组内不许被打乱）。
     for group, routes in grouped:
         write_order = [
-            route.mode for route in ROUTES if route.group == group
+            route.mode for route in visible if route.group == group
         ]
         assert [route.mode for route in routes] == write_order
 

@@ -16,6 +16,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -31,6 +32,7 @@ from auto_game_unified.core.failure_history import freeze_before_retry, operatio
 from auto_game_unified.core.runtime import (
     ManualStop,
     ResourceExhausted,
+    SceneEvidenceUnconfirmed,
     Runtime,
 )
 from auto_game_unified.core.supervisor import (
@@ -39,10 +41,13 @@ from auto_game_unified.core.supervisor import (
     SourceRetryGate,
     StableObservation,
     meaningful_change,
+    meaningful_change_content,
 )
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
+    battle_scene_visible_content,
+    observe_battle_controls_content,
     observe_battle_controls,
     resolve_auto_state,
 )
@@ -2278,6 +2283,8 @@ def detect_resume_point(
     通用战斗布局无法区分路线：197张标定帧中20张命中（19张局内、
     1张重复刷图重开页）；接管后由战斗监督处理，不重新导航。
     """
+    if isinstance(machine, ArenaOriginalSettlementMachine):
+        return machine.original_resume_point(screen)
     if machine.templates.shared_only and machine._ticket_popup_visible(screen):
         return None
     if observed_page == ARENA_ENTRY_PAGE:
@@ -2289,6 +2296,96 @@ def detect_resume_point(
     if battle_scene_visible(screen):
         return ResumePoint("战斗中", ArenaState.BATTLE)
     return None
+
+
+class ArenaOriginalSettlementMachine(ArenaStateMachine):
+    """Experimental raw resume and receipt slice; never starts a new fight."""
+
+    def _raw_match(self, screen: np.ndarray, name: str) -> Match | None:
+        return self._locate(screen, name, content_pixels=True)
+
+    def _has_overlay(self, screen: np.ndarray) -> bool:
+        return any(self._raw_match(screen, name) is not None for name in (
+            "no_ticket", "purchase_cancel", "purchase_title", "quick_count_cancel", "refresh_title",
+        ))
+
+    def _result_match(self, screen: np.ndarray, state: ArenaState) -> Match | None:
+        if self._has_overlay(screen):
+            return None
+        quick = state is ArenaState.QUICK_RESULT
+        control = self._raw_match(screen, "quick_result_confirm" if quick else "confirm")
+        if control is None:
+            return None
+        names = ("quick_result_victory", "quick_result_defeat") if quick else (
+            "result_victory", "result_defeat", "result_rating",
+        )
+        return control if any(self._raw_match(screen, name) is not None for name in names) else None
+
+    def original_resume_point(self, screen: np.ndarray) -> ResumePoint | None:
+        if self._has_overlay(screen):
+            return None
+        for state in (ArenaState.QUICK_RESULT, ArenaState.RESULT):
+            if self._result_match(screen, state) is not None:
+                return ResumePoint(state_label(state), state)
+        if self._raw_match(screen, "battle_start") is None and battle_scene_visible_content(screen):
+            return ResumePoint("战斗中", ArenaState.BATTLE)
+        return None
+
+    def observe_battle(self, screen: np.ndarray, previous_screen: np.ndarray | None) -> BattleObservation:
+        # This experimental entry can wait for an existing battle but is not
+        # authorized to toggle controls, confirm entry, or consume resources.
+        blocked = self._has_overlay(screen)
+        controls = observe_battle_controls_content(screen)
+        return BattleObservation(
+            pre_battle_visible=self._raw_match(screen, "battle_start") is not None,
+            battle_visible=not blocked and battle_scene_visible_content(screen),
+            result_visible=self._result_match(screen, ArenaState.RESULT) is not None,
+            frame_valid=valid_game_frame_content(screen),
+            auto_state=AutoBattleState.AUTO if controls is BattleControls.AUTO_CONTROLS else AutoBattleState.UNKNOWN,
+            business_progress=not blocked and meaningful_change_content(previous_screen, screen),
+        )
+
+    def observe_outcome(self, screen: np.ndarray, *, quick: bool = False, content_pixels: bool = True) -> ArenaOutcome:
+        return super().observe_outcome(screen, quick=quick, content_pixels=content_pixels)
+
+    def outcome_scores(self, screen: np.ndarray, *, quick: bool = False, content_pixels: bool = True) -> dict[str, float]:
+        return super().outcome_scores(screen, quick=quick, content_pixels=content_pixels)
+
+    def next_action(self, screen: np.ndarray) -> Action:
+        if self.state not in {ArenaState.RESULT, ArenaState.QUICK_RESULT}:
+            raise SceneEvidenceUnconfirmed("原图竞技场试验入口仅处理已确认的结算")
+        match = self._result_match(screen, self.state)
+        if match is None:
+            raise SceneEvidenceUnconfirmed("原图竞技场未确认当前胜负结算")
+        return Action(
+            name="quick-confirm-result" if self.state is ArenaState.QUICK_RESULT else "confirm-result",
+            point=match.center,
+            source_state=self.state,
+            target_states=(ArenaState.LIST,),
+            reason="已确认竞技场结算前景，等待对手列表",
+        )
+
+    def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
+        return action.source_state in (ArenaState.RESULT, ArenaState.QUICK_RESULT) and (
+            self._result_match(screen, action.source_state) is not None
+        )
+
+    def action_target_state(self, screen: np.ndarray, action: Action) -> ArenaState | None:
+        if (
+            action.name in {"confirm-result", "quick-confirm-result"}
+            and not self._has_overlay(screen)
+            and self._raw_match(screen, "confirm") is None
+            and self._raw_match(screen, "quick_result_confirm") is None
+            and not self._quick_wait_visible(screen)
+            and self._raw_match(screen, "list_ready") is not None
+        ):
+            return ArenaState.LIST
+        return None
+
+    def _quick_wait_frame_scores(
+        self, screen: np.ndarray, *, content_pixels: bool = True,
+    ) -> tuple[float, float, float]:
+        return super()._quick_wait_frame_scores(screen, content_pixels=content_pixels)
 
 
 class ArenaRunner(TransactionalRunnerBase):

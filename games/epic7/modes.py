@@ -294,10 +294,13 @@ def _build_expedition(
     )
 
 
-def _build_tower(template_root: Path, state: str) -> TowerStateMachine:
+def _build_tower(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> TowerStateMachine:
     return TowerStateMachine(
         template_root / "tower",
         initial_state=TowerState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -573,13 +576,14 @@ def _build_story_star(template_root: Path, state: str) -> StoryStarStateMachine:
 
 
 def _build_moonlight_theater(
-    template_root: Path, state: str
+    template_root: Path, state: str, *, content_pixels: bool = False,
 ) -> MoonlightStateMachine:
     # 模板子目录是 templates/moonlight_theater；两张复用图由证据档案用相对路径
     # （../side_story、../sanctuary）指过去，本目录里没有副本。
     return MoonlightStateMachine(
         template_root / "moonlight_theater",
         initial_state=MoonlightState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -981,6 +985,8 @@ MODE_SPECS = {
         default_state=TowerState.HOME.value,
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
+        build_content_machine=partial(_build_tower, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=TowerRunner,
         # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。
         default_cycles=25,
@@ -1118,6 +1124,8 @@ MODE_SPECS = {
         default_state=MoonlightState.ENTRY.value,
         states=frozenset(state.value for state in MoonlightState),
         build_machine=_build_moonlight_theater,
+        build_content_machine=partial(_build_moonlight_theater, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=MoonlightRunner,
         reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
         # 巡检免费与已有门票，不购买金币门票；99 为保护上限。

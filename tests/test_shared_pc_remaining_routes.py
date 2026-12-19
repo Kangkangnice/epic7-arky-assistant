@@ -11,13 +11,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 
@@ -123,6 +124,7 @@ def _run_replay(
     *,
     backend: str,
     max_cycles=1,
+    original: bool | None = False,
 ):
     # Decode all fixtures before installing the imread spy.  Only production
     # template reads belong in the evidence ledger.
@@ -204,16 +206,53 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=swipe,
-        emit=logs.append,
-        monotonic=lambda: ticks / 4,
-        diagnostic_dir=tmp_path,
-    )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+    if original is not False:
+        window = Mock()
+        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        window.capture.side_effect = AssertionError("original route requested legacy backend capture")
+        window.click.side_effect = AssertionError("original route requested legacy backend input")
+
+        def reference(point):
+            projected = frame_geometry.to_legacy_point(point)
+            assert projected is not None
+            return projected
+
+        window.click_content.side_effect = lambda point: click(reference(point))
+        window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
+        window.back.side_effect = back
+        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+        monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+        real_runtime = main._build_runtime
+
+        def build_runtime(*args, **kwargs):
+            if original is True:
+                assert kwargs.get("raw_landscape_capture") is True
+            runtime = real_runtime(*args, **kwargs)
+            monkeypatch.setattr(runtime, "_emit", logs.append)
+            monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
+            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+            return runtime
+
+        monkeypatch.setattr(main, "_build_runtime", build_runtime)
+
+        def forbid_canvas(*_args):
+            pytest.fail("original route allocated the old canvas")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    else:
+        runtime = Runtime(
+            capture=capture,
+            click=click,
+            back=back,
+            swipe=swipe,
+            emit=logs.append,
+            monotonic=lambda: ticks / 4,
+            diagnostic_dir=tmp_path,
+        )
+        monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+
+        monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
     imread = cv2.imread
 
@@ -225,8 +264,6 @@ def _run_replay(
 
     monkeypatch.setattr(cv2, "imread", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
-
     # 依赖透传护栏（2026-12-02）：回放里的等待只能是**虚拟**那一份。
     # 导航器所有的等页面/转场/ESC 收尾都走 `self.sleep`，只要有一个导航器没拿到
     # 这个替身，它就会按真实 `poll_seconds` 睡 —— 这正是世界首领双方用例花掉
@@ -254,6 +291,7 @@ def _run_replay(
         window_backend=backend,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=virtual_sleep,
+        **({} if original is None else {'raw_landscape_capture': original}),
     )
     assert navigator_sleeps, f"{route}: 这次回放根本没建导航器，护栏等于没跑"
     assert all(entry is virtual_sleep for entry in navigator_sleeps), (
@@ -384,8 +422,9 @@ def test_knights_donation_default_support_and_weekly_receipts(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
 def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
-    monkeypatch, tmp_path, backend
+    monkeypatch, tmp_path, backend, original
 ):
     stages = (
         Stage(
@@ -427,7 +466,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, max_cycles=None,
+        backend=backend, original=original, max_cycles=None,
     )
     assert result.completed_cycles == 0
     assert result.resource_exhausted is True
@@ -440,8 +479,9 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
 def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
-    monkeypatch, tmp_path, backend
+    monkeypatch, tmp_path, backend, original
 ):
     """月光剧场有票时：进剧场 → 观看 → 剧情 → CLEAR → 领奖 → 关弹窗 → 离开 → 回大厅。
 
@@ -509,7 +549,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, max_cycles=1,
+        backend=backend, original=original, max_cycles=1,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [

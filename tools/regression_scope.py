@@ -22,9 +22,9 @@ class Scope:
 ROUTES = {
     "arena": "epic7_arena arena_runner arena_resume arena_outcome arena_quick_battle_flow "
              "quick_battle_route_integration arena_purchase_popup arena_purchase_capture_timeout "
-             "arena_evidence arena_evidence_guards arena_points arena_hero_lists",
+             "arena_evidence arena_evidence_guards arena_points arena_hero_lists arena_raw_settlement_slice",
     "expedition": "epic7_expedition expedition_runner expedition_resume expedition_evidence",
-    "tower": "epic7_tower tower_resume tower_evidence",
+    "tower": "epic7_tower tower_resume tower_evidence epic7_tower_raw_battle",
     "repeat": "epic7_repeat repeat_runner",
     "story": "epic7_story main_story story_runner story_evidence story_team_configure story_resume story_cutscene",
     "story_star": "story_star",
@@ -45,7 +45,7 @@ ROUTES = {
     "community": "community community_pages community_numbers community_redeem_receipt community_original_channel",
     "survivor": "survivor_runner survivor_choice survivor_evidence",
     "craft_equipment": "epic7_craft_equipment",
-    "moonlight_theater": "moonlight_theater",
+    "moonlight_theater": "moonlight_theater moonlight_receipt_content",
 }
 TRANSACTION = "arena expedition tower"
 STAMINA = "story story_star repeat world_boss side_story tower"

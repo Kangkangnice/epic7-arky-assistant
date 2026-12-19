@@ -48,3 +48,198 @@ def test_original_receipt_does_not_inherit_generic_close(backend, monkeypatch):
                 # Receipt and generic closure are not interchangeable actions.
                 assert local_close.center[1] < generic_point.center[1]
             assert moonlight_viewing_receipt_content(raw) is viewing_receipt
+
+def _original_receipt_runner(backend, frame_box, clicks, *, emit=lambda _: None):
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.moonlight_theater import MoonlightRunner, MoonlightState
+
+    root = resolve_template_dir(TEMPLATES, backend)
+    machine = MoonlightStateMachine(
+        build_moonlight_templates(root / "moonlight_theater"),
+        initial_state=MoonlightState.EPISODE, content_pixels=True,
+    )
+    runtime = Runtime(
+        capture=lambda: frame_box[0].copy(), click=clicks.append,
+        raw_landscape_capture=True, emit=emit,
+    )
+    return machine, runtime, MoonlightRunner(machine, runtime, sleep=lambda _: None)
+
+
+def _original(name):
+    return frame_geometry.render_view(read_rgb_fixture(FIXTURES / f"{name}.png"))
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(backend, monkeypatch):
+    from dataclasses import replace
+
+    from auto_game_unified.core.runtime import PurchaseReceiptUnclear
+    from auto_game_unified.games.epic7.moonlight_theater import MoonlightAction, MoonlightState, state_label
+
+    def no_canvas(*_args):
+        pytest.fail("original receipt rebuilt the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    reward = _original("epic7_moonlight_theater/reward_popup")
+    episode = _original("epic7_moonlight_theater/episode_reward")
+    claimed = _original("epic7_moonlight_theater/episode_claimed")
+    blocker = _original("epic7_global/unregistered_click_close_with_arrow_live_20261122")
+    frame_box, clicks = [reward], []
+    with matching_backend(backend):
+        machine, runtime, runner = _original_receipt_runner(backend, frame_box, clicks)
+
+        # A valid viewing reward is not owned before an actual claim input.
+        assert machine.next_action(runtime.capture()) is None
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._perform_action(MoonlightAction(name="close-reward", point=(959, 842)))
+        assert not clicks
+
+        frame_box[0] = episode
+        screen = runtime.capture()
+        action, _ = machine.preview(screen)
+        assert action is not None and action.name == "claim-reward"
+        assert machine._claim_sent_at is None and not machine.claimed_current
+        assert machine.next_action(screen) == action
+        runner._perform_action(action)
+        assert clicks == [(1307, 932)]
+        assert machine._claim_sent_at is not None and not machine.claimed_current
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._perform_action(action)
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._close_out()
+        assert clicks == [(1307, 932)]
+
+        frame_box[0] = blocker
+        assert machine.next_action(runner._capture_frame()) is None
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._perform_action(MoonlightAction(name="close-reward", point=(959, 893)))
+        assert clicks == [(1307, 932)]
+
+        frame_box[0] = reward
+        close = machine.next_action(runner._capture_frame())
+        assert close is not None and close.name == "close-reward"
+        assert close.point == (964, 842)
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._perform_action(replace(close, point=(959, 893)))
+        runner._perform_action(close)
+        assert clicks == [(1307, 932), (964, 842)]
+        assert not machine.claimed_current
+        with pytest.raises(PurchaseReceiptUnclear):
+            runner._perform_action(close)
+
+        frame_box[0] = episode  # Still marked claimable, not proof of a completed dismissal.
+        assert machine.next_action(runner._capture_frame()) is None
+        assert not runner._transition_completed(close, None, machine._confirmed_page)
+        assert not machine.claimed_current
+        frame_box[0] = claimed
+        assert machine.next_action(runner._capture_frame()) is None
+        assert machine._confirmed_page == state_label(MoonlightState.EPISODE)
+        assert runner._transition_completed(close, None, machine._confirmed_page)
+        assert machine.claimed_current and machine._claim_sent_at is None
+        assert not runtime.unknown_popup_allowed
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_moonlight_runner_dispatches_owned_reward_once(backend, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.moonlight_theater import MoonlightRunner, MoonlightState
+
+    def no_canvas(*_args):
+        pytest.fail("original receipt rebuilt the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    sequence = tuple(_original(f"epic7_moonlight_theater/{name}") for name in (
+        "episode_reward", "reward_popup", "episode_claimed", "list_no_free",
+    ))
+    root = resolve_template_dir(TEMPLATES, backend)
+    spec = get_mode("moonlight_theater")
+    guard = main.build_route_popup_guard(spec, {}, root, allow_battle_start_confirm=False)
+    ticks = 0
+    calls = []
+    logs = []
+
+    def capture():
+        nonlocal ticks
+        ticks += 1
+        assert ticks < 40, logs[-16:]
+        return sequence[len(calls)].copy()
+
+    with matching_backend(backend):
+        runtime = Runtime(
+            capture=capture, click=calls.append, raw_landscape_capture=True,
+            monotonic=lambda: float(ticks), emit=logs.append,
+        )
+        runtime.set_capture_guard(guard.handle_original)
+        machine = MoonlightStateMachine(
+            root / "moonlight_theater", initial_state=MoonlightState.EPISODE,
+            content_pixels=True,
+        )
+        runner = MoonlightRunner(machine, runtime, sleep=lambda _: None)
+        assert runner.run(max_cycles=1) == 1
+        assert calls[:2] == [(1307, 932), (964, 842)]
+        assert calls.count((1307, 932)) == calls.count((964, 842)) == 1
+        assert any("完成=close-reward" in line for line in logs)
+        assert machine._claim_sent_at is None and machine.claimed_current
+        assert not runtime.unknown_popup_allowed
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_moonlight_runner_ticket_to_owned_reward(backend, monkeypatch):
+    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.moonlight_theater import MoonlightRunner, MoonlightState
+
+    sequence = (
+        ("entry_side_story", "open-theater"),
+        ("list_free", "prev-theater"),
+        ("list_free", "enter-theater"),
+        ("episode_fresh", "watch-episode"),
+        ("ticket", "accept-ticket"),
+        ("guide", "confirm-guide"),
+        ("story", "advance-story"),
+        ("clear", "advance-clear"),
+        ("episode_reward", "claim-reward"),
+        ("reward_popup", "close-reward"),
+        ("episode_claimed", "leave-theater"),
+        ("list_no_free", None),
+    )
+    frames = tuple(_original(f"epic7_moonlight_theater/{name}") for name, _ in sequence)
+    root = resolve_template_dir(TEMPLATES, backend)
+    spec = get_mode("moonlight_theater")
+    guard = main.build_route_popup_guard(spec, {}, root, allow_battle_start_confirm=False)
+    ticks = 0
+    calls = []
+    logs = []
+
+    def capture():
+        nonlocal ticks
+        ticks += 1
+        assert ticks < 120, logs[-24:]
+        return frames[len(calls)].copy()
+
+    def click(point):
+        _, expected = sequence[len(calls)]
+        assert f"动作={expected}" in logs[-1], (len(calls), logs[-10:])
+        calls.append((expected, point))
+
+    def no_canvas(*_args):
+        pytest.fail("original theater rebuilt the full compatibility canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    with matching_backend(backend):
+        runtime = Runtime(
+            capture=capture, click=click, raw_landscape_capture=True,
+            monotonic=lambda: float(ticks), emit=logs.append,
+        )
+        runtime.set_capture_guard(guard.handle_original)
+        machine = MoonlightStateMachine(
+            root / "moonlight_theater", initial_state=MoonlightState.ENTRY,
+            content_pixels=True,
+        )
+        runner = MoonlightRunner(machine, runtime, sleep=lambda _: None)
+        assert runner.run(max_cycles=1) == 1
+        names = [name for name, _ in calls]
+        assert names.count("accept-ticket") == 1
+        assert names.count("claim-reward") == names.count("close-reward") == 1
+        assert machine._ticket_submitted_at is None
+        assert machine._claim_sent_at is None and machine.claimed_current
+        assert not runtime.unknown_popup_allowed

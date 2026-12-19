@@ -30,8 +30,12 @@ from auto_game_unified.tests.test_shared_pc_business_replay import (
     _replay_repeat_battle,
     _replay_sanctuary,
     _replay_story_battle,
+    _replay_tower_receipt,
     _replay_world_boss,
     test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns as _replay_shop,
+)
+from auto_game_unified.tests.test_shared_pc_remaining_routes import (
+    test_moonlight_theater_default_free_ticket_watch_and_reward_receipt as _replay_moonlight,
 )
 from auto_game_unified.tests.test_shared_pc_daily_combo import (
     test_real_daily_combo_waits_for_lobby_before_next_route as _replay_combo,
@@ -222,3 +226,13 @@ def test_default_hero_synthesis_receipt_without_old_canvas(monkeypatch, tmp_path
 def test_default_community_runs_landscape_and_portrait_with_no_old_canvas(monkeypatch, tmp_path):
     _forbid_full_canvas(monkeypatch, allow_portrait=True)
     _replay_community_original(monkeypatch, tmp_path, raw=None)
+
+
+def test_default_tower_card_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_tower_receipt(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_moonlight_theater_owned_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_moonlight(monkeypatch, tmp_path, backend, original=None)

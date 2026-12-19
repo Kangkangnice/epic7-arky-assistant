@@ -1150,13 +1150,17 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("raw", (False, True))
 def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend, raw):
+    _replay_tower_receipt(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_tower_receipt(monkeypatch, tmp_path, backend, *, raw):
     """Resume from an independently recorded selected card, not a simulated battle.
 
     The earlier auto-battle gap is still open. These real historical screens
     test only decide -> result -> next floor -> confirmed team -> closeout.
     """
-    if raw:
-        _use_experimental_tower_content_machine(monkeypatch)
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
 
     stages = (
         Stage("tower_card_selected", _frame("epic7_tower", "card_selected"),
@@ -1168,7 +1172,7 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
     ) + _closeout(Stage("tower_floor_list", _frame("epic7_tower", "floor_list")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages, backend=backend,
-        runtime_content_capture=raw, raw_landscape_capture=raw,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -1183,7 +1187,6 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
 @pytest.mark.parametrize("manual", (False, True))
 def test_tower_original_from_activity_tab_to_fast_clear_receipt(monkeypatch, tmp_path, backend, manual):
     """Use known Tower stages; manual replay borrows an Expedition auto-on HUD."""
-    _use_experimental_tower_content_machine(monkeypatch)
     _forbid_original_replay_canvas(monkeypatch)
     nav, route = "epic7_navigation", "epic7_tower"
     combat = (
@@ -1227,23 +1230,6 @@ def test_tower_original_from_activity_tab_to_fast_clear_receipt(monkeypatch, tmp
         "受控返回大厅", "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
-
-
-def _use_experimental_tower_content_machine(monkeypatch):
-    from auto_game_unified.games.epic7 import modes, tower
-
-    def build_content_machine(root, state):
-        return tower.TowerStateMachine(
-            root / "tower", initial_state=tower.TowerState(state), content_pixels=True,
-        )
-
-    monkeypatch.setitem(
-        modes.MODE_SPECS, "tower", replace(
-            get_mode("tower"),
-            build_content_machine=build_content_machine,
-            original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
-        ),
-    )
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

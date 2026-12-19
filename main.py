@@ -60,6 +60,7 @@ from auto_game_unified.games.epic7.route_metadata import (
 from auto_game_unified.games.epic7.modes import (
     MODE_LABELS as MODE_LABELS,
     MODE_SPECS,
+    OFFLINE_ROUTES,
     ModeSpec,
     ResumePoint,
     ResumeProbe,
@@ -836,7 +837,7 @@ def run_mode(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Unified game automation")
     parser.add_argument("--game", choices=["epic7"], default="epic7")
-    parser.add_argument("--mode", choices=sorted(MODE_SPECS), default="arena")
+    parser.add_argument("--mode", choices=sorted(set(MODE_SPECS) - OFFLINE_ROUTES), default="arena")
     parser.add_argument(
         "--daily",
         action="store_true",
@@ -849,7 +850,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "每日任务要跑哪些路线（逗号分隔，**次序即执行顺序**）；"
             "留空=默认清单（" + "、".join(task.mode for task in DAILY_TASKS) + "）。"
             "每条可以带次数，例如 arena:3；不带就用该路线的默认次数。"
-            f"可选：{','.join(sorted(MODE_SPECS))}"
+            f"可选：{','.join(sorted(set(MODE_SPECS) - OFFLINE_ROUTES))}"
         ),
     )
     parser.add_argument("--live", action="store_true", help="allow mouse clicks")

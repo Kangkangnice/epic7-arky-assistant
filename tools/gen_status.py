@@ -77,12 +77,17 @@ def _resume_state(route: catalog.RouteInfo) -> str:
     return "无，从入口开始"
 
 
+def _listed_routes() -> list[catalog.RouteInfo]:
+    """面向使用者的路线清单：已下线路线不展示，实现与手册仍保留。"""
+    return [route for route in catalog.ROUTES if not route.hidden]
+
+
 def _route_table() -> list[str]:
     rows = [
         "| 路线 | 分组 | 次数设置 | 模拟器 | PC 客户端 | 开局接力 | 验收现状 | 证据边界与已知问题 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for route in catalog.ROUTES:
+    for route in _listed_routes():
         count = route.count_text(route.default_cycles)
         if route.cycles_editable:
             count = f"可调 · 默认 {count}"
@@ -101,7 +106,7 @@ def render() -> str:
         "",
         f"**{catalog.PRODUCT_NAME} v{catalog.PRODUCT_VERSION}**",
         "",
-        f"## 一、路线总览（共 {len(catalog.ROUTES)} 条）",
+        f"## 一、路线总览（共 {len(_listed_routes())} 条）",
         "",
         *_route_table(),
         "",

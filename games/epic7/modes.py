@@ -2216,6 +2216,10 @@ def _assert_route_contract_declared() -> None:
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
 PC_ONLY_ROUTES: frozenset[str] = frozenset({"story_star"})
 
+# OFFLINE_ROUTES：已下线路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
+# 实现、回归与维护手册保留，恢复上线时从此集合移除并重新验收入口与业务闭环。
+OFFLINE_ROUTES: frozenset[str] = frozenset({"survivor", "story_star"})
+
 
 def _assert_player_results_declared() -> None:
     """拒绝漏写结果语义的路线；None 表示有意隐藏内部轮次。"""

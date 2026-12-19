@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from auto_game_unified.core.emulator_adb import REGION_OVERSEAS, REGION_UNKNOWN
-from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES, PC_ONLY_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
@@ -121,7 +121,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
     }
 )
 
-# 两端均暂停的路线：界面仍列出，执行计划跳过；支持原因见现行状态页。
+# 两端均暂停的路线：执行计划跳过，界面是否展示另见 OFFLINE_ROUTES。
 PAUSED_ROUTES: frozenset[str] = frozenset({"story_star"})
 
 
@@ -213,6 +213,11 @@ class RouteInfo:
         return self.mode in PAUSED_ROUTES
 
     @property
+    def hidden(self) -> bool:
+        """已下线路线：任务中心与现状页不展示，实现保留供以后恢复上线。"""
+        return self.mode in OFFLINE_ROUTES
+
+    @property
     def disabled_hint(self) -> str:
         """卡片置灰时给用户的具体原因；可勾选时为空。"""
         if self.expired:
@@ -223,8 +228,8 @@ class RouteInfo:
 
     @property
     def selectable(self) -> bool:
-        """界面上还能不能勾选；已结束活动与暂缓任务保留说明与实现，但不参与执行。"""
-        return not self.expired and not self.paused
+        """界面上还能不能勾选；已下线、已结束活动与暂缓任务保留说明与实现，但不参与执行。"""
+        return not self.expired and not self.paused and not self.hidden
 
     @property
     def default_cycles(self) -> int:
@@ -487,7 +492,8 @@ def routes_in_group(group: str, backend: str | None = None) -> tuple[RouteInfo, 
         raise ValueError(f"未知分组：{group}")
     return tuple(
         route for route in ROUTES
-        if route.group == group and (backend is None or route.visible_on(backend))
+        if route.group == group and not route.hidden
+        and (backend is None or route.visible_on(backend))
     )
 
 

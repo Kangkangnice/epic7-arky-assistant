@@ -86,11 +86,6 @@ _BATTLE_GUIDE_DONT_SHOW_REGION = BATTLE_GUIDE_DONT_SHOW_REGION
 # 战斗指南标题：PC 标定原样 0.7374（阈值 0.85）；未过阈时限区精确文字佐证。
 _BATTLE_GUIDE_TITLE_LITERAL = "战斗指南"
 
-# 结算确认后可能落到带「离开 / 大厅 / 重新进行」的主线场景页。
-# 场景页只作为页面身份，离开控件负责回到关卡入口；绝不点击重新进行重打旧关。
-STORY_SCENE_PAGE = "主线场景页"
-_STORY_SCENE_LEAVE_TARGETS = ("关卡入口", "剧情关卡入口", "下一关入口")
-
 # 战斗控制布局至自动战斗状态的共享映射。
 _AUTO_STATE_BY_CONTROLS = {
     BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
@@ -438,10 +433,6 @@ class StoryTemplates:
     # 不另存第二份）。模拟器为 None ⇒ 整条 FAILED 分支不启用，行为零改动。
     # 只用于「打不过就正常收工」，不参与任何点击点。
     battle_failed: Optional[np.ndarray] = None
-    # 结算后场景页的「重新进行」与「离开」：仅复用共享模板作页面身份和离场点击，
-    # 不新增采集素材；缺少文件时整条分支不启用。
-    scene_page: Optional[np.ndarray] = None
-    scene_leave: Optional[np.ndarray] = None
     threshold: float = 0.80
     stamina_popup: Optional[np.ndarray] = None
     stamina_material: Optional[np.ndarray] = None
@@ -487,22 +478,6 @@ def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
     return load_template(str(candidate))
 
 
-def _load_scene_page(template_dir) -> Optional[np.ndarray]:
-    """结算后场景页身份：复用重复刷图的「重新进行」文字控件模板。"""
-    candidate = template_dir.parent / "repeat" / "replay.png"
-    if not Path(candidate).is_file():
-        return None
-    return load_template(str(candidate))
-
-
-def _load_scene_leave(template_dir) -> Optional[np.ndarray]:
-    """结算后场景页离场控件：复用支线场景页左下「离开」按钮模板。"""
-    candidate = template_dir.parent / "side_story" / "outpost_leave.png"
-    if not Path(candidate).is_file():
-        return None
-    return load_template(str(candidate))
-
-
 def build_story_templates(template_dir: Path) -> StoryTemplates:
     """主线模板。阈值只有模拟器基线一套；平台差异收敛到图片。"""
     evidence = build_story_evidence(template_dir)
@@ -539,8 +514,6 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         complete_close=_load_complete_close(template_dir),
         # 战败结算页：PC 复用月塔的 FAILED 图；模拟器为 None，整条分支不启用。
         battle_failed=_load_battle_failed(template_dir),
-        scene_page=_load_scene_page(template_dir),
-        scene_leave=_load_scene_leave(template_dir),
         **asdict(load_stamina_templates(template_dir)),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
         threshold=evidence.atom("start_mission").threshold,
@@ -564,12 +537,6 @@ class StoryStateMachine:
     # 否则「同一张图在两条路线上两个结论」。
     _BATTLE_FAILED_REGION = (950, 180, 700, 220)
     _BATTLE_FAILED_THRESHOLD = 0.88
-    # 结算后主线场景页：与重复刷图/支线的「重新进行」共享同一区域和阈值；
-    # 「离开」按钮复用支线场景页左下按钮区域与阈值。两者同时成立才确认页面。
-    _SCENE_PAGE_REGION = (1600, 960, 382, 172)
-    _SCENE_PAGE_THRESHOLD = 0.82
-    _SCENE_LEAVE_REGION = (40, 960, 320, 172)
-    _SCENE_LEAVE_THRESHOLD = 0.70
 
     def __init__(
         self,
@@ -993,37 +960,6 @@ class StoryStateMachine:
             mode=MATCH_MODE_WHITE_MASK,
         )
 
-    def _scene_leave(self, screen: np.ndarray) -> Optional[Match]:
-        """结算后主线场景页判据：右下「重新进行」与左下「离开」同时成立。
-
-        只返回「离开」的命中点，绝不返回「重新进行」坐标；
-        结算确认坐标 (1746,1043) 落在重新进行按钮框内，因此必须先确认场景页身份。
-        """
-        page_template = self.templates.scene_page
-        leave_template = self.templates.scene_leave
-        if page_template is None or leave_template is None:
-            return None
-        page = locate_with_fallback(
-            "scene_page",
-            screen,
-            page_template,
-            self._SCENE_PAGE_THRESHOLD,
-            region=self._SCENE_PAGE_REGION,
-            reference_size=self._REFERENCE_SIZE,
-            text=True,
-        )
-        if page is None:
-            return None
-        return locate_with_fallback(
-            "scene_leave",
-            screen,
-            leave_template,
-            self._SCENE_LEAVE_THRESHOLD,
-            region=self._SCENE_LEAVE_REGION,
-            reference_size=self._REFERENCE_SIZE,
-            text=True,
-        )
-
     def observe_battle(
         self,
         screen: np.ndarray,
@@ -1175,18 +1111,6 @@ class StoryStateMachine:
         stamina_action = self._handle_stamina(screen)
         if stamina_action is not None:
             return stamina_action
-        # 结算确认可能落到带「离开 / 大厅 / 重新进行」的主线场景页；只点离开回关卡入口。
-        scene_leave = self._scene_leave(screen)
-        if scene_leave is not None:
-            self.state = StoryState.WAIT_RESULTS
-            return self._action(
-                "scene_leave",
-                scene_leave.center,
-                source_page=STORY_SCENE_PAGE,
-                target_pages=_STORY_SCENE_LEAVE_TARGETS,
-                reason="主线结算后场景页：「重新进行」与「离开」同时成立，只点离开",
-                target_states=(StoryState.STAGE,),
-            )
 
         if self.state is StoryState.TEAM:
             pre_battle = observe_pre_battle(
@@ -1228,7 +1152,7 @@ class StoryStateMachine:
             (
                 "results_confirm",
                 "结算确认",
-                ("剧情播放", "通关提示", "额外奖励", "下一关入口", "剧情关卡入口", STORY_SCENE_PAGE),
+                ("剧情播放", "通关提示", "额外奖励", "下一关入口", "剧情关卡入口"),
                 StoryState.WAIT_RESULTS,
                 (StoryState.WAIT_COMPLETE, StoryState.WAIT_NEXT_STAGE, StoryState.ACTIVE, StoryState.STAGE),
                 "结算确认按钮位于底部确认区",
@@ -1512,12 +1436,11 @@ STORY_ENTRY_PAGE = "story_ready"
 #
 # 三条铁律都是夹具实测逼出来的：
 #
-# 1. **战败与结算后场景页先于局内**（前者白掩膜 FAILED，后者复用重开/离开模板；
-#    场景页会撞通用战斗布局，必须先于 `battle_scene_visible`）：已经在打的那一局
-#    仍要最先接手。战斗画面里 `auto_off` 能到 0.9857（`battle_variant`）、结算类锚点
-#    也会零星命中，先认锚点就可能把「已经在打」错认成某个结算页。反过来万一某个
-#    结算帧被认成局内也不亏：战斗监督进循环第一件事就是连续两帧判
-#    `result_visible`，认出来直接以 RESULT_REACHED 收尾，奖励不会丢。
+# 1. **局内排第一**（它不走锚点，看 `battle_scene_visible`）：已经在打的那一局必须最先
+#    接手。战斗画面里 `auto_off` 能到 0.9857（`battle_variant`）、结算类锚点也会零星命中，
+#    先认锚点就可能把「已经在打」错认成某个结算页。反过来万一某个结算帧被认成局内也不亏：
+#    战斗监督进循环第一件事就是连续两帧判 `result_visible`，认出来直接以 RESULT_REACHED
+#    收尾，奖励不会丢。
 # 2. **关卡入口（`prepare_battle` / `watch_story`）排在 `next_stage` 前面**：
 #    两者会**同时出现在关卡入口页**上（实测 `next_stage.png` 上 prepare_battle=0.9793、
 #    `stage.png` 上 next_stage=0.9352）。若先判 next_stage，关卡入口会被拨成
@@ -1565,12 +1488,11 @@ def detect_resume_point(
     ``observe_battle_controls`` 那一支只在 WAIT_SKIP_CONFIRM/WAIT_BATTLE/ACTIVE 下才跑。
     所以接力必须先把状态拨对，不能指望第一帧自己纠正。
     """
-    if machine._battle_failed(screen) is not None:
-        return ResumePoint("战斗失败结算", StoryState.WAIT_RESULTS)
-    if machine._scene_leave(screen) is not None:
-        return ResumePoint(STORY_SCENE_PAGE, StoryState.WAIT_RESULTS)
     if battle_scene_visible(screen):
         return ResumePoint("战斗中", StoryState.WAIT_BATTLE)
+    # FAILED 单独识别并接力至 WAIT_RESULTS，避免回大厅重打同一关。
+    if machine._battle_failed(screen) is not None:
+        return ResumePoint("战斗失败结算", StoryState.WAIT_RESULTS)
     if observed_page is not None and observed_page == STORY_ENTRY_PAGE:
         # 导航器认出来就直接落 STAGE + 导航接力点，不再重复跑锚点。
         return ResumePoint("关卡入口", StoryState.STAGE, STORY_ENTRY_PAGE)
@@ -1704,9 +1626,6 @@ class StoryRunner(ModeRunnerBase):
         completed = super()._transition_completed(previous_action, current_action, confirmed_page)
         if completed and previous_action.name == "results_confirm" and confirmed_page == "剧情关卡入口":
             # PC 实机结算可直接落到下一节剧情入口，略过通关与额外奖励页面。
-            self.machine.completed_cycles += 1
-        elif completed and previous_action.name == "scene_leave" and confirmed_page in _STORY_SCENE_LEAVE_TARGETS:
-            # 结算确认落到场景页时只登记页面身份；点离开回到关卡入口后才算完成一轮。
             self.machine.completed_cycles += 1
         return completed
 

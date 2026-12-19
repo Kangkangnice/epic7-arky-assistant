@@ -135,7 +135,7 @@ def test_static_poses_and_running_frames_share_the_same_canvas(qt_app, monkeypat
     from auto_game_unified.desktop_qt import brand, mascot
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
-    poses = ("waiting", "reading", "tools", "about", "settings", "travel")
+    poses = ("idle", "reading", "tools", "settings", "travel")
     paths = [brand.MASCOT_ART / f"{pose}.png" for pose in poses]
     assert len({path.read_bytes() for path in paths}) == len(poses)
     assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths[:-1])

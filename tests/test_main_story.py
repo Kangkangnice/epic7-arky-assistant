@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main as main_module
-from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPENID_ENV
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed

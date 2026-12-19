@@ -817,7 +817,6 @@ def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend
 
 
 def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.tests.test_shared_pc_business_replay import (
         Stage,
         _click,

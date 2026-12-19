@@ -38,7 +38,6 @@ def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
 
 
 def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(monkeypatch):
-    from auto_game_unified.core import frame_geometry
 
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
     render[:, 1862:] = 255

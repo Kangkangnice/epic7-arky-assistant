@@ -289,7 +289,6 @@ def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, ac
 
 def test_shared_templates_and_pc_canvas(tmp_path):
     import shutil
-    from auto_game_unified.core.pc_window import Epic7PcWindow
 
     shared = tmp_path / "blacksmith"
     shutil.copytree(TEMPLATES, shared, ignore=shutil.ignore_patterns("pc"))

@@ -53,7 +53,6 @@ from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
-    Epic7GlobalPopupGuard,
     SharedNoticeCloseUnconfirmed,
     find_arena_rank_reward_close,
     find_friendship_points_popup_close,
@@ -111,7 +110,7 @@ from auto_game_unified.games.epic7.lobby_text_evidence import (
     locate_battle_on_content,
     locate_lobby_text_anchor,
 )
-from auto_game_unified.games.epic7.navigation_plan import NavigationPlan, NavigationStep
+from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,

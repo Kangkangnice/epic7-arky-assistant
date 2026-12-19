@@ -20,6 +20,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
@@ -400,7 +401,7 @@ def test_row_still_looks_buyable_after_one_purchase(templates):
     assert m.next_action(load("purchase_done")).name == "open-purchase"
 
 
-def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None):
+def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None, raw=False):
     bright = load("shop_bottom_bright")
     modal = load("purchase_modal") if modal is None else modal
     captures = iter([bright, bright, modal, modal, *wait_frames])
@@ -415,10 +416,13 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
         if isinstance(current, Exception):
             raise current
         last = current
-        return current
+        return frame_geometry.render_view(current) if raw else current
 
-    runtime = Runtime(capture, lambda point: actions.append(point), monotonic=lambda: elapsed)
-    m = machine(templates)
+    runtime = Runtime(
+        capture, lambda point: actions.append(point), monotonic=lambda: elapsed,
+        raw_landscape_capture=raw,
+    )
+    m = machine(templates, content_pixels=raw)
     runner = PetAdoptionRunner(
         m, runtime, sleep=lambda _: None, poll_seconds=0.0,
         buy_food=buy_food, buy_toys=buy_toys,
@@ -426,13 +430,14 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
     return m, runner, actions
 
 
-def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
+@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
+def test_purchase_counts_only_after_the_row_quota_text_changes(templates, raw):
     bright, modal, done = (load(name) for name in (
         "shop_bottom_bright", "purchase_modal", "purchase_done",
     ))
     m, runner, actions = replay_purchase(templates, [
         modal, bright, done, done, done, done,
-    ])
+    ], raw=raw)
 
     assert runner.run(max_cycles=1) == 1
     assert len(actions) == 2
@@ -477,8 +482,9 @@ def test_bright_row_is_not_mistaken_for_greyed_out(templates):
     assert not m._verify_purchase_receipt(bright)
 
 
+@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
 @pytest.mark.parametrize("change", ["unchanged", "left", "neighbor"])
-def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
+def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change, raw):
     """确认框已关、同行配额却没扣：不重买、不重发，按「待确认」收尾。
 
     入口/出口标志已表明这一下发出过，但配额读数不支持入账 ⇒ 等回执；
@@ -490,7 +496,7 @@ def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
         changed[568:599, 805:905] = 255 - changed[568:599, 805:905]
     elif change == "neighbor":
         changed[824:872, 1480:1564] = load("shop_bottom")[824:872, 1480:1564]
-    m, runner, actions = replay_purchase(templates, [changed])
+    m, runner, actions = replay_purchase(templates, [changed], raw=raw)
 
     with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
@@ -843,3 +849,23 @@ def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
                 assert not actual.size
     assert not _patch(source, (-1, 80, 20, 20)).size
     assert not _patch(source, (90, 1130, 40, 20)).size
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("name", "expected"), [
+    ("adopt_popup_free", "adopt-free"),
+    ("adopt_popup_paid", "close-adopt"),
+    ("adopt_result", "dismiss-result"),
+])
+def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backend, name, expected, monkeypatch):
+    def forbid(*_args):
+        pytest.fail("pet adoption must not recreate the old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    frame = load(name)
+    with matching_backend(backend):
+        reference = machine(templates).next_action(frame)
+        original = machine(templates, content_pixels=True).next_action(frame_geometry.render_view(frame))
+    assert original.name == reference.name == expected
+    assert original.point == reference.point
+    assert original.target_pages == reference.target_pages

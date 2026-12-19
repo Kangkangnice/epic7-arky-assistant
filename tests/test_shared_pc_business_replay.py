@@ -485,9 +485,26 @@ def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=F
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_pet_adoption_default_no_purchase_receipt_and_closeout(
-    monkeypatch, tmp_path, backend
-):
+def test_pet_adoption_default_no_purchase_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=False)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pet_adoption_original_no_purchase_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pet_adoption_original_food_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=True, buy_food=True)
+
+
+def _replay_pet_adoption(monkeypatch, tmp_path, backend, *, raw, buy_food=False):
+    if raw is not False:
+        def forbid(*_args):
+            pytest.fail("原图宠物路线重建了完整旧画布")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
     scroll = InputEvent(
         "swipe", "pet-shop-scroll", start=(1400, 900), end=(1400, 400),
         duration_ms=600,
@@ -515,27 +532,44 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
             _frame("epic7_pet_adoption", "shop_top"),
             (_click("scroll-shop", (630, 980, 770, 1080)), scroll),
         ),
-    ) + _closeout(
-        Stage("shop_bottom", _frame("epic7_pet_adoption", "shop_bottom"))
     )
+    purchase_actions = []
+    if buy_food:
+        stages += (
+            Stage("food_row", _frame("epic7_pet_adoption", "shop_bottom_bright"),
+                  (_click("open-purchase", (1580, 595, 1730, 720)),)),
+            Stage("food_confirmation", _frame("epic7_pet_adoption", "purchase_modal"),
+                  (_click("confirm-purchase", (1180, 760, 1300, 850)),)),
+        )
+        purchase_actions = ["open-purchase", "confirm-purchase"]
+    stages += _closeout(Stage(
+        "shop_bottom", _frame("epic7_pet_adoption", "purchase_done" if buy_food else "shop_bottom"),
+    ))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "pet_adoption", stages, backend=backend
+        monkeypatch, tmp_path, "pet_adoption", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
+        params={"buy_food": "yes"} if buy_food else None
     )
     assert result.completed_cycles == 1
-    assert result.note and "3/3 行在冷却或本周已购入" in result.note
+    assert result.note
+    if buy_food:
+        assert "一般饲料 1 件" in result.note
+    else:
+        assert "3/3 行在冷却或本周已购入" in result.note
     from auto_game_unified.games.epic7.daily_tasks import DailyOutcome, DailyReport
 
     spec = get_mode("pet_adoption")
     report = DailyReport([DailyOutcome(spec.name, spec.label, "completed", note=result.note)])
     line = report.result_lines()[1]
-    assert "3 项显示冷却或本周已购；未开启用品购买" in line
+    if not buy_food:
+        assert "3 项显示冷却或本周已购；未开启用品购买" in line
     assert "领养成功" not in line and "3/3 行" not in line
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入宠物小屋", "open-adopt",
         "close-adopt", "open-shop", "scroll-shop", "pet-shop-scroll",
-        "open-quick-menu", "go-tavern",
+        *purchase_actions, "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
 

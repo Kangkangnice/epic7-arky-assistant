@@ -20,6 +20,7 @@ from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_craft_original,
     _replay_penguin_purchase,
+    _replay_pet_adoption,
     _replay_sanctuary,
     _replay_world_boss,
     test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns as _replay_shop,
@@ -148,3 +149,8 @@ def test_selectable_routes_have_original_frame_factories():
         and not callable(MODE_SPECS[route.mode].build_content_machine)
     )
     assert not missing, f"Selectable routes lack an original-frame machine: {', '.join(missing)}"
+
+
+def test_default_pet_shop_drag_and_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=None, buy_food=True)

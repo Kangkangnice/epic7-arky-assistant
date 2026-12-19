@@ -13,9 +13,12 @@
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+
+from auto_game_unified.core.recognition_trace import trace_reference_window
 
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -235,6 +238,7 @@ def cooldown_rows(
     template: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> list[Match]:
     """逐行检出「小时后可购买」，按 y 从小到大返回。
 
@@ -244,13 +248,24 @@ def cooldown_rows(
     像素未过阈的候选须读出「后可购买」才能确认身份。无法确认时抛
     ``InvalidVisualMeasurement``，由路线停止并留证，不视为可购买。
     """
+    region = REGIONS["shop_cooldown"]
+    if content_pixels:
+        with trace_reference_window(screen, screen, region) as pixels:
+            size = (pixels.shape[1], pixels.shape[0])
+            matches = _scan_cooldowns(pixels, template, (0, 0, *size), size)
+        x, y = region[:2]
+        return [replace(m, center=(m.center[0] + x, m.center[1] + y)) for m in matches]
+    return _scan_cooldowns(screen, template, region, reference_size)
+
+
+def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
     scale_y = screen.shape[0] / reference_size[1]
     gap = max(1, round(COOLDOWN_ROW_MIN_GAP * scale_y))
     scan = scan_repeated_templates(
         screen,
         template,
         DEFAULT_THRESHOLD,
-        region=REGIONS["shop_cooldown"],
+        region=region,
         reference_size=reference_size,
         min_gap=round(gap / scale_y),
         max_matches=COOLDOWN_ROW_COUNT, prefer_content_view=True,
@@ -258,7 +273,7 @@ def cooldown_rows(
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
     rows = scan_repeated_by_literal(
-        screen, template, region=REGIONS["shop_cooldown"],
+        screen, template, region=region,
         reference_size=reference_size, passed=scan.matches,
         probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
         accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,

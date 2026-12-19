@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -239,7 +240,7 @@ def _run_replay(
         def forbid_canvas(*_args):
             pytest.fail("original route allocated the old canvas")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     else:
         runtime = Runtime(
             capture=capture,
@@ -828,7 +829,7 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
         pytest.fail("hero route rebuilt the old canvas")
 
     if raw is True:
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     stages = (
         Stage(
             "lobby",

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
 from auto_game_unified.core.image_io import imread
@@ -56,7 +57,7 @@ class _Replay:
     def __init__(self, assets, *, return_result, use_old_frame=False, stop_after=None):
         self.screens, self.pngs = assets
         self.legacy_screens = {
-            phase: frame_geometry.embed_render_frame(content)
+            phase: legacy_frame_archive.embed_render_frame(content)
             for phase, content in self.screens.items()
         }
         self.return_result = return_result

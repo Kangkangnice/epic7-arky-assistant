@@ -5,6 +5,7 @@ from time import perf_counter
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import observe_content_pair
 from auto_game_unified.core.matcher import matching_backend
@@ -60,7 +61,7 @@ def test_original_foreground_only_reports_confirmed_evidence(profile, name, page
     def forbid_canvas(*_args):
         pytest.fail("cannot reconstruct a canvas inside the read-only detector")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         original = guard.inspect_original(render)
         match, observed, _, _, _ = guard._find_popup(

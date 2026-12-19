@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.unknown_screen import (
@@ -200,7 +201,7 @@ def test_raw_unknown_matches_legacy_wait_using_real_page_archives(monkeypatch):
     def forbid_pad(_render):
         raise AssertionError("Raw observer must not construct the legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_pad)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_pad)
     for frame in (lobby, lobby, battle, lobby):
         context = "未知页面"
         assert legacy.handle(frame, context=context) is content.handle_content(
@@ -239,7 +240,7 @@ def test_declared_raw_runtime_waits_on_unknown_and_never_uses_legacy_geometry(mo
     def forbidden(*_args, **_kwargs):
         raise AssertionError("original-path unknown observation may not use the legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     runtime = Runtime(
         lambda: raw.copy(), clicks.append, raw_landscape_capture=True,
         diagnostic_dir=tmp_path, emit=lambda _: None,

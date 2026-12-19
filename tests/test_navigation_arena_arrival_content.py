@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -43,7 +44,7 @@ def test_arena_arrival_from_archived_frame(navigator, name, label, monkeypatch):
     n, profile = navigator
     legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
     raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     before = n.observe(legacy)
     after = n._observe_page(legacy, content_render=raw)
     assert after == before

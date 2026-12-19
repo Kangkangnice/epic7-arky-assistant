@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.pc_window import (
@@ -471,12 +472,12 @@ def test_default_preflight_uses_unpadded_frames_but_keeps_legacy_contrast(monkey
     raw[:540, :, 0] = 0
     raw[540:, :, 0] = 2
     assert float(raw[:, :, 0].std()) == 1.0
-    assert float(frame_geometry.embed_render_frame(raw).std()) < 1.0
+    assert float(legacy_frame_archive.embed_render_frame(raw).std()) < 1.0
 
     def forbid_padding(_render):
         pytest.fail("Default preflight must not construct the compatibility frame")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_padding)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_padding)
     window = CaptureProbe(raw)
     blocked = _run_capture_probe(window, backend)
     assert not blocked.can_start and blocked.error_code == "ENV-CAP-002"
@@ -490,7 +491,7 @@ def test_unallocated_legacy_contrast_matches_materialized_frame(level):
     # Finite spatial and channel variation, including samples on both sides of the old gate.
     raw[::4, ::4, 0] = max(level - 1, 0)
     raw[1::4, 1::4, 2] = min(level + 1, 255)
-    original = bool(frame_geometry.embed_render_frame(raw).std() >= 1.0)
+    original = bool(legacy_frame_archive.embed_render_frame(raw).std() >= 1.0)
     assert preflight_module._has_legacy_contrast(raw) is original
 
 
@@ -512,6 +513,6 @@ def test_unallocated_legacy_contrast_preserves_exact_threshold(adjustment):
     width, height = frame_geometry.REFERENCE_SIZE
     # Half zeros and half twos has exact std 1. Changing either way is below 1.
     raw.reshape(-1)[:width * height * 3 // 2 + adjustment] = 2
-    padded = frame_geometry.embed_render_frame(raw)
+    padded = legacy_frame_archive.embed_render_frame(raw)
     assert bool(padded.std() >= 1.0) is (adjustment == 0)
     assert preflight_module._has_legacy_contrast(raw) is (adjustment == 0)

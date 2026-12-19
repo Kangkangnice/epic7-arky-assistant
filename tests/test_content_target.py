@@ -11,6 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, pc_window
 from auto_game_unified.core.content_target import BoundContentFrame, observe_content_pair
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
@@ -367,7 +369,7 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         pytest.skip("archived PC tutorial fixture has no emulator equivalent")
     navigator = _read_only_navigator(backend, battle_content_pilot=False)
     foreground = _foreground_reader(backend)
-    source_review = navigator.make_lobby_battle_review(foreground, step)
+    source_review = make_lobby_battle_review(navigator, foreground, step)
     if case == "obstructed":
         second_image = _battle_menu_capture("quick_menu_over_lobby.png")
     elif case == "unknown":
@@ -403,9 +405,9 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         with matching_backend(backend):
             if case == "tutorial":
                 assert foreground.inspect_original(second).name == "tutorial_skip"
-                assert navigator._observe_page(frame_geometry.embed_render_frame(second)).name == "lobby"
-            with patch.object(frame_geometry, "embed_render_frame",
-                              wraps=frame_geometry.embed_render_frame) as embed:
+                assert navigator._observe_page(legacy_frame_archive.embed_render_frame(second)).name == "lobby"
+            with patch.object(legacy_frame_archive, "embed_render_frame",
+                              wraps=legacy_frame_archive.embed_render_frame) as embed:
                 if case == "legacy veto":
                     with patch.object(foreground, "legacy_navigation_is_blocked", side_effect=(False, True)):
                         assert source_review(first, second) is None
@@ -503,12 +505,12 @@ def test_reviewed_lobby_click_checks_arrival_on_dispatch_target(
     guard = _foreground_reader(backend)
     navigator = _read_only_navigator(backend, battle_content_pilot=False)
     with matching_backend(backend):
-        observe_arrival = window.click_content_after_review(navigator.make_lobby_battle_review(guard, step))
+        observe_arrival = window.click_content_after_review(make_lobby_battle_review(navigator, guard, step))
 
     def no_padding(*args, **kwargs):
         pytest.fail("arrival must read the original content without rebuilding the canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
     if outcome == "other target":
         state["pid" if backend == "pc" else "transport"] = 999
         with pytest.raises(SceneEvidenceUnconfirmed, match="原点击目标已变化"):
@@ -550,7 +552,7 @@ def test_review_factory_refuses_route_step_variants_before_observing_any_image()
         replace(step, targets=("expedition_home",)),
     ):
         with pytest.raises(ValueError, match="不是支持双帧复核"):
-            navigator.make_lobby_battle_review(guard, variant)
+            make_lobby_battle_review(navigator, guard, variant)
 
 
 def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):
@@ -841,7 +843,7 @@ def _bound_lobby_hop(adb, lobby, destination, *, next_destination=None, invalida
         elif invalidate == "other transport":
             state["transport"] = 12
 
-    frames = {name: frame_geometry.embed_render_frame(rgb) for name, rgb in raw.items()}
+    frames = {name: legacy_frame_archive.embed_render_frame(rgb) for name, rgb in raw.items()}
     navigator, plan, runtime, captures, logs = _replay_bound_lobby_hop(
         window, frames, sampled_phase, before_dispatch,
     )
@@ -856,7 +858,7 @@ def _assert_distinct_native_arrival(monkeypatch, navigator, plan, captures):
     def no_padding(_):
         pytest.fail("original-frame arrival recognition must not add legacy padding")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
     pages = [navigator.observe_battle_menu_anchors_content(image).name for image in (first, second)]
     assert pages[0] == pages[1] == "battle_menu"
     assert pages[0] in plan.steps[0].targets
@@ -970,7 +972,7 @@ def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, next_destinati
     rgb = {"lobby": lobby, "destination": destination}
     if next_destination is not None:
         rgb["destination_stable"] = next_destination
-    frames = {name: frame_geometry.embed_render_frame(frame) for name, frame in rgb.items()}
+    frames = {name: legacy_frame_archive.embed_render_frame(frame) for name, frame in rgb.items()}
     window._wgc = MagicMock(hwnd=123, active=True)
     window._test_capture = MagicMock(side_effect=lambda hwnd: rgb[state["phase"]])
     window._read_client_wgc = lambda hwnd: (window._test_capture(hwnd), window._wgc)

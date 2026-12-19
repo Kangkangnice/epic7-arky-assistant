@@ -82,7 +82,7 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
     import pytest
 
     from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, operation_basis
-    from auto_game_unified.core.frame_geometry import embed_render_frame
+    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
     from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, record_observation
     from auto_game_unified.core.runtime import Runtime
 

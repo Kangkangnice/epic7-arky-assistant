@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -333,7 +334,7 @@ class RawBattleControlsTests(unittest.TestCase):
                 self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
                 with (
                     patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
-                    patch.object(frame_geometry, "embed_render_frame",
+                    patch.object(legacy_frame_archive, "embed_render_frame",
                                  side_effect=AssertionError("no padded canvas allocation")),
                 ):
                     self.assertEqual(
@@ -388,7 +389,7 @@ class RawBattleControlsTests(unittest.TestCase):
 
             with (
                 patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
-                patch.object(frame_geometry, "embed_render_frame",
+                patch.object(legacy_frame_archive, "embed_render_frame",
                              side_effect=AssertionError("no padded canvas allocation")),
                 patch.object(frame_geometry, "render_roi_for_legacy_region", check_patch),
             ):

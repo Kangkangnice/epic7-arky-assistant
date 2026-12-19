@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -51,7 +52,7 @@ def test_account_level_original_evidence_matches_legacy(guard, archive, monkeypa
     if archive != LEVEL:
         assert legacy is None
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     original_roi = frame_geometry.render_roi_for_legacy_region
 
     def require_unpadded_account_roi(frame, region, **kwargs):

@@ -150,7 +150,7 @@ if __name__ == "__main__":
 
 
 def test_content_motion_preserves_legacy_physical_hud_exclusion():
-    from auto_game_unified.core.frame_geometry import embed_render_frame
+    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
 
     before = np.zeros((1080, 1920, 3), dtype=np.uint8)
     after = before.copy()

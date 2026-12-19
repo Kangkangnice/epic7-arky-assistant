@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -44,7 +45,7 @@ def navigator(request):
 def test_archived_expedition_entry_is_distinct_from_season_page(navigator, name, page, center, monkeypatch):
     legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
     raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert navigator.observe(legacy).name == page
     expected = navigator._locate(legacy, "expedition_entry")
     candidate = navigator._locate(raw, "expedition_entry", content_render=raw)
@@ -74,6 +75,6 @@ def test_expedition_entry_keeps_local_padding_not_the_full_canvas(navigator, mon
         return result
 
     monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", record)
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert navigator._locate(raw, "expedition_entry", content_render=raw) is not None
     assert observed == [(260, 1580, 3)]

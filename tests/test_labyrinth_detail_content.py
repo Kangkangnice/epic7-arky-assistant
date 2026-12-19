@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.labyrinth_stone import LabyrinthStoneState, LabyrinthStoneStateMachine, state_label
@@ -42,7 +43,7 @@ def test_maze_detail_original_pixels_keep_classifier_precedence(machine, name, d
     def forbid_canvas(*_args):
         pytest.fail("maze detail recognition must not embed an original frame")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     before = machine.observe_page(legacy)
     after = machine.observe_page(legacy, detail_render=raw)
     assert after == before

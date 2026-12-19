@@ -1,4 +1,4 @@
-"""Shared geometry for the PC and emulator legacy landscape canvas."""
+"""Shared game-pixel geometry and projections from historical reference coordinates."""
 
 from __future__ import annotations
 
@@ -10,15 +10,6 @@ RENDER_SIZE = (1920, 1080)
 PORTRAIT_SIZE = (1080, 1920)
 REFERENCE_SIZE = (1982, 1132)
 LEGACY_TOP = 52
-
-
-def embed_render_frame(render: np.ndarray) -> np.ndarray:
-    """Embed raw RGB without broadcasting, implicit conversion or resizing."""
-    require_render_frame(render)
-    width, height = REFERENCE_SIZE
-    canvas = np.zeros((height, width, 3), dtype=np.uint8)
-    canvas[LEGACY_TOP:, : RENDER_SIZE[0]] = render
-    return canvas
 
 
 def to_render_point(point: tuple[int, int]) -> tuple[int, int] | None:

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -40,7 +41,7 @@ def test_archived_arrival(navigator, path, monkeypatch):
     page = navigator.observe(full)
     home = path.stem in {"home", "home_before_leaving", "home_from_forest", "sanctuary_home"}
     assert (page.name == "sanctuary_home") is home
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
     score = sanctuary_home_score_content(raw, navigator.templates.sanctuary_forest_row)
     if home:
@@ -88,7 +89,7 @@ def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator,
 
     archived = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
     render = frame_geometry.render_view(archived).copy()
-    canvas = frame_geometry.embed_render_frame(render)
+    canvas = legacy_frame_archive.embed_render_frame(render)
 
     def observe():
         with recognition_scope() as trace:
@@ -104,7 +105,7 @@ def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator,
     with monkeypatch.context() as legacy:
         legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
         expected = observe()
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert observe() == expected
 
 
@@ -116,10 +117,10 @@ def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator,
 ])
 def test_default_worldboss_arrival_preserves_priority(navigator, monkeypatch, fixture, expected):
     archived = read_rgb_fixture(FIXTURES / "epic7_world_boss" / fixture, crop_to_reference=False)
-    canvas = frame_geometry.embed_render_frame(frame_geometry.render_view(archived))
+    canvas = legacy_frame_archive.embed_render_frame(frame_geometry.render_view(archived))
     with monkeypatch.context() as legacy:
         legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
         baseline = navigator.observe(canvas)
     assert baseline.name == expected
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert navigator.observe(canvas) == baseline

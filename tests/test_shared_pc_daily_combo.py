@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
@@ -245,7 +246,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         def forbid_full_canvas(*_args):
             pytest.fail("组合路线恢复了完整旧画布")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
         monkeypatch.setattr(main, "_build_runtime", build_runtime)
     else:
         runtime = Runtime(

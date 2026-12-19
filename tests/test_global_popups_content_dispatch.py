@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.recognition_trace import recognition_scope
@@ -68,7 +69,7 @@ def test_actual_dispatch_matches_archived_full_frame(
     def no_full_frame(_):
         pytest.fail("bounded dispatch must not materialize the legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_full_frame)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_frame)
     assert guard._find_popup(raw, content_render=raw) == baseline
     assert guard._find_popup(legacy, content_render=raw) == baseline
 
@@ -146,7 +147,7 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     def forbidden(*_args, **_kwargs):
         pytest.fail("original-frame popup guard must not generate a full canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     with matching_backend(backend), recognition_scope() as trace:
         assert runtime.capture() is cleared
     assert points == [(1873, 104)]
@@ -185,7 +186,7 @@ def test_configured_bounded_guard_parity_on_global_archive(backend, monkeypatch)
     def forbid_embed(*_args, **_kwargs):
         pytest.fail("bounded popup decisions must not allocate a complete canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embed)
     templates = resolve_template_dir(GLOBAL.parent, backend)
     guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
     checked = 0

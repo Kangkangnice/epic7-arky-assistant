@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -46,7 +47,7 @@ def test_inspector_confirms_actual_blocker_but_never_authorizes_input(guard, nam
     def forbidden(*_args, **_kwargs):
         pytest.fail("the foreground evidence must not embed a full legacy frame")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     match, legacy_name, _, _, _ = guard._find_popup(
         legacy, allow_battle_start=False, allow_unknown_popup=False,
     )

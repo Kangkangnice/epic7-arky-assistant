@@ -61,17 +61,6 @@ class WindowGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "游戏窗口宽高比发生变化"):
             viewport.scale_for((1982, 1132))
 
-    def test_render_frame_is_embedded_in_the_legacy_canvas(self):
-        render = np.full((1080, 1920, 3), 127, dtype=np.uint8)
-        canvas = Epic7Window._legacy_canvas(render)
-        self.assertEqual((1132, 1982, 3), canvas.shape)
-        self.assertTrue(np.all(canvas[52:, :1920] == 127))
-        self.assertTrue(np.all(canvas[:52] == 0))
-        self.assertTrue(np.all(canvas[:, 1920:] == 0))
-
-    def test_render_frame_rejects_an_unexpected_size(self):
-        with self.assertRaisesRegex(RuntimeError, "1920x1080"):
-            Epic7Window._legacy_canvas(np.zeros((720, 1280, 3), dtype=np.uint8))
 
 
 class WindowInputSafetyTests(unittest.TestCase):
@@ -177,7 +166,7 @@ class WindowCaptureTests(unittest.TestCase):
         with patch.object(self.client, "capture_render", return_value=black) as capture:
             canvas = self.window.capture()
         capture.assert_called_once_with()
-        self.assertEqual((1132, 1982, 3), canvas.shape)
+        self.assertEqual((1080, 1920, 3), canvas.shape)
         self.assertTrue(np.all(canvas == 0))
 
     def test_capture_returns_rgb_not_bgr(self):
@@ -202,7 +191,6 @@ class WindowCaptureTests(unittest.TestCase):
         bgr[0, 0], bgr[-1, -1] = (10, 15, 25), (50, 60, 70)
         with (
             patch.object(self.client, "capture_render", return_value=bgr) as capture,
-            patch.object(self.window, "_legacy_canvas", side_effect=AssertionError("unexpected padding")),
         ):
             raw = self.window.capture_content()
         capture.assert_called_once_with()
@@ -210,7 +198,7 @@ class WindowCaptureTests(unittest.TestCase):
         np.testing.assert_array_equal(raw, bgr[:, :, ::-1])
         with patch.object(self.client, "capture_render", return_value=bgr):
             canvas = self.window.capture()
-        np.testing.assert_array_equal(raw, canvas[52:, :1920])
+        np.testing.assert_array_equal(raw, canvas)
 
     def test_native_capture_rejects_unexpected_geometry(self):
         bgr = np.zeros((1024, 1920, 3), dtype=np.uint8)

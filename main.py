@@ -208,6 +208,8 @@ def _build_runtime(
     *,
     raw_landscape_capture: bool = True,
 ) -> Runtime:
+    if raw_landscape_capture is not True:
+        raise ValueError("实时运行只支持游戏原图；旧画布仅用于离线回放")
     calibration = None
     if window_backend == "pc":
         game_window = Epic7PcWindow()
@@ -220,12 +222,6 @@ def _build_runtime(
         game_window = Epic7Window()
         game_window.activate()
     stop_requested = _make_stop_requested(dry_run, stop_file)
-
-    def capture_for_legacy_consumers() -> np.ndarray:
-        # Platform acquisition always returns physical game pixels. The current
-        # route, guard and diagnostic consumers still share the old coordinate
-        # contract, so adapt exactly once at their Runtime boundary.
-        return frame_geometry.embed_render_frame(game_window.capture_content())
 
     def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
         # Only this landscape boundary takes old points. Community's portrait
@@ -241,7 +237,7 @@ def _build_runtime(
         game_window.swipe_content(first, last, duration_ms)
 
     runtime = Runtime(
-        capture=game_window.capture_content if raw_landscape_capture else capture_for_legacy_consumers,
+        capture=game_window.capture_content,
         click=lambda point: game_window.click_content(physical_point(point, "点击")),
         swipe=swipe_legacy,
         wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
@@ -274,7 +270,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            f"识别画布={'1920x1080' if raw_landscape_capture else '1982x1132'} 模板来源=templates"
+            "截图=1920x1080原图 模板来源=templates"
         )
     return runtime
 

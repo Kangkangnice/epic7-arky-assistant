@@ -3,6 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -48,7 +49,7 @@ def test_original_pixels_preserve_popup_identity_and_close_match(profile, expect
     def forbid_canvas(*_args):
         pytest.fail("native popup matching must not construct a full reference canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         for kind, locate, load, folder, _, _ in CASES:
             pair = load(TEMPLATES / folder)

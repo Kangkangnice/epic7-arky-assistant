@@ -143,22 +143,12 @@ class Epic7Window:
 
     # ── 抓图 ────────────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _legacy_canvas(render: np.ndarray) -> np.ndarray:
-        """把 1920x1080 渲染帧合成 1982x1132 画布。"""
-        if render.shape[:2] != frame_geometry.RENDER_SIZE[::-1]:
-            raise RuntimeError(
-                f"模拟器画面尺寸异常：{render.shape[1]}x{render.shape[0]}；应为 1920x1080"
-            )
-        return frame_geometry.embed_render_frame(render)
-
     def capture(self) -> np.ndarray:
-        """Capture the compatibility canvas used by normal route execution."""
-        self._bound_content.clear()
-        return self._legacy_canvas(self._capture_rgb())
+        """Capture native game RGB; equivalent to capture_content()."""
+        return self.capture_content()
 
     def capture_content(self) -> np.ndarray:
-        """Capture raw game RGB for read-only consumers, without the legacy canvas."""
+        """Capture native game RGB without adding borders."""
         self._bound_content.clear()
         render = self._capture_rgb()
         frame_geometry.require_render_frame(render)

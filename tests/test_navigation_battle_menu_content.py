@@ -5,6 +5,7 @@ from time import perf_counter
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import observe_content_pair
 from auto_game_unified.core.matcher import matching_backend
@@ -38,7 +39,7 @@ def navigator(request, monkeypatch):
     profile = request.param
     templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", profile)
     runtime = Runtime(_forbidden, _forbidden, swipe=_forbidden, wake=_forbidden, back=_forbidden)
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     with matching_backend(profile):
         yield Epic7Navigator(build_navigation_templates(templates), runtime, template_root=templates)
 

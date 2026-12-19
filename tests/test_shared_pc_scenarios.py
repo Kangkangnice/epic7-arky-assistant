@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -483,7 +484,10 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
     capture_options = {} if raw is None else {"raw_landscape_capture": raw}
-    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend, **capture_options)
+    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
+    if raw is False:
+        runtime.raw_landscape_capture = False
+        runtime._capture = capture
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -498,7 +502,7 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
         def forbid_embedding(*_args):
             pytest.fail("original achievement must not build the old full canvas")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embedding)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embedding)
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,

@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
@@ -284,7 +285,13 @@ def _run_replay(
                 assert "raw_landscape_capture" not in kwargs or kwargs["raw_landscape_capture"] is True
             else:
                 assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
+            archive = kwargs.get("raw_landscape_capture") is False
+            if archive:
+                kwargs["raw_landscape_capture"] = True
             runtime = real_build_runtime(*args, **kwargs)
+            if archive:
+                runtime.raw_landscape_capture = False
+                runtime._capture = capture
             monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
             monkeypatch.setattr(runtime, "_emit", logs.append)
             monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -360,7 +367,7 @@ def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(mon
     monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
     runtime = main._build_runtime(
         "sanctuary", dry_run=False, window_backend=backend, raw_landscape_capture=True,
     )
@@ -433,7 +440,7 @@ def test_sanctuary_original_claim_receipts_and_closeout(monkeypatch, tmp_path, b
     def reject_embed(_frame):
         pytest.fail("explicit Sanctuary replay allocated the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
     _replay_sanctuary(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
 
 
@@ -504,7 +511,7 @@ def _replay_pet_adoption(monkeypatch, tmp_path, backend, *, raw, buy_food=False)
         def forbid(*_args):
             pytest.fail("原图宠物路线重建了完整旧画布")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     scroll = InputEvent(
         "swipe", "pet-shop-scroll", start=(1400, 900), end=(1400, 400),
         duration_ms=600,
@@ -586,7 +593,7 @@ def test_penguin_purchase_original_fifty_receipt_and_closeout(monkeypatch, tmp_p
     def reject_embed(_frame):
         pytest.fail("explicit Penguin replay allocated the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
     _replay_penguin_purchase(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
 
 
@@ -714,7 +721,7 @@ def _replay_craft_original(monkeypatch, tmp_path, backend, tidy, *, raw):
     def forbid(*_args):
         pytest.fail("Original craft route built the full old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     group = "epic7_craft_equipment"
     home = _frame(group, "home")
     stages = _quick_menu_entry(
@@ -813,7 +820,7 @@ def test_world_boss_original_two_battles_receipt_and_closeout(monkeypatch, tmp_p
     def reject_embed(_frame):
         pytest.fail("explicit World Boss replay allocated the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
     _replay_world_boss(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
 
 
@@ -1278,7 +1285,7 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     if raw:
         def forbid(*_args):
             pytest.fail("original shop route built the full old canvas")
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     result, logs, inputs, _reads = _run_replay(
         monkeypatch, tmp_path, "shop_refresh", stages,
         backend=backend, max_cycles=0, runtime_content_capture=True,
@@ -1447,7 +1454,7 @@ def _forbid_original_replay_canvas(monkeypatch):
     def forbid(_frame):
         pytest.fail("explicit original replay built the full old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -1502,7 +1509,7 @@ def test_story_original_dark_battle_to_reward_and_next_stage(monkeypatch, tmp_pa
     def forbid_canvas(*_args):
         pytest.fail("story original path allocated a legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     stages = (
         Stage(
             "story_stage",
@@ -1574,7 +1581,7 @@ def test_repeat_original_quick_switch_and_two_receipts(monkeypatch, tmp_path, ba
     def forbid_canvas(*_args):
         pytest.fail("repeat original path allocated a legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     stages = [
         Stage(
             "quick_extension",

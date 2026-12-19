@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -46,7 +47,7 @@ def test_original_account_rank_keeps_legacy_title_and_close_evidence(guard, name
     def forbid_canvas(*_args, **_kwargs):
         pytest.fail("account Rank evidence must not embed a full old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     match, old, _, _, _ = guard._find_popup(legacy, allow_battle_start=False, allow_unknown_popup=False)
     evidence = guard.inspect_original(raw)
     assert evidence.name == old == expected

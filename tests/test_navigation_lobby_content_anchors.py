@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -43,7 +44,7 @@ def test_original_lobby_anchors_do_not_require_a_full_reference_frame(navigator,
     def forbidden(*_args, **_kwargs):
         pytest.fail("lobby evidence must not rebuild the full legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert navigator.observe_lobby_anchors_content(original) == pytest.approx(legacy_page.confidence)
 
 

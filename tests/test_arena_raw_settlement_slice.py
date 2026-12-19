@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import arena, modes
@@ -42,7 +43,7 @@ def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candi
 
         monkeypatch.setitem(modes.MODE_SPECS, "arena", replace(spec, build_content_machine=with_deterministic_choice))
     monkeypatch.setattr(
-        frame_geometry, "embed_render_frame",
+        legacy_frame_archive, "embed_render_frame",
         lambda _frame: pytest.fail("raw settlement must not build the legacy frame"),
     )
     if quick:

@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (
@@ -297,7 +298,7 @@ def test_shared_templates_and_pc_canvas(tmp_path):
     for filename, expected in ACTION_CASES:
         # 用模拟器游戏内容验证 PC 补边映射，不代表 PC 实机截图。
         content = _screen(filename)[52:, :1920]
-        action = model.next_action(Epic7PcWindow._legacy_canvas(content))
+        action = model.next_action(embed_render_frame(content))
         assert action.name == expected
         x, y = action.point
         assert 0 <= x < 1920 and 0 <= y - 52 < 1080

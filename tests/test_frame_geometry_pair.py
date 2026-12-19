@@ -4,6 +4,7 @@ from time import perf_counter
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import observe_content_pair
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
@@ -93,7 +94,7 @@ def test_cli_reads_battle_menu_anchors_without_full_padding(
         pytest.fail("battle-menu evidence must not allocate the legacy canvas")
 
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", capture_pair)
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend, "--expected-battle-page", "battle_menu"]) == expected_result
     report = json.loads(capsys.readouterr().out)
     assert calls == [backend]
@@ -125,7 +126,7 @@ def test_lobby_pair_blocks_navigation_overlays_before_legacy_compare(backend, ov
     def forbidden(*_args, **_kwargs):
         pytest.fail("a real navigation blocker must stop comparison before embedding")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -152,7 +153,7 @@ def test_pc_lobby_pair_rejects_archived_tutorial_overlay_with_visible_lobby(monk
     def forbidden(*_args, **_kwargs):
         pytest.fail("known foreground must block before comparing the underlying lobby")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", "pc"]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -235,7 +236,7 @@ def test_season_commission_archive_blocks_even_when_close_is_unreadable(
     def forbidden(*_args, **_kwargs):
         pytest.fail("season notice observation must not create the legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     with matching_backend(backend):
         original_match = global_popups.find_season_commission_close(notice)
         assert original_match is not None
@@ -301,7 +302,7 @@ def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backen
     def forbidden(*_args, **_kwargs):
         pytest.fail("the known account overlay must block before legacy lobby comparison")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -331,7 +332,7 @@ def test_route_home_pair_uses_only_original_landing_evidence(backend, expected, 
     def forbidden(*_args, **_kwargs):
         pytest.fail("the route landing diagnostic must not embed an old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend, "--expected-route-home", expected]) == code
     report = json.loads(capsys.readouterr().out)
     assert report["dispatch"] == "forbidden"

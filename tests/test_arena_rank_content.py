@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import load_template, matching_backend
 from auto_game_unified.games.epic7 import arena, global_popups
@@ -50,7 +51,7 @@ def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorde
         pytest.fail("original frame branch must not allocate the reference canvas")
 
     screen, raw = _capture(name)
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         # Award must remain before promotion: the non-shared promotion detector
         # may see the underlying confirmation beneath this exact dialog.

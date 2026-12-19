@@ -20,6 +20,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import (
@@ -861,7 +862,7 @@ def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backen
     def forbid(*_args):
         pytest.fail("pet adoption must not recreate the old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     frame = load(name)
     with matching_backend(backend):
         reference = machine(templates).next_action(frame)

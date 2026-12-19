@@ -286,17 +286,6 @@ class PcWindowSafetyTests(unittest.TestCase):
 
         click.assert_not_called()
 
-    def test_capture_places_1920x1080_pixels_on_legacy_canvas_without_resizing(self):
-        source = np.arange(1080 * 1920 * 3, dtype=np.uint8).reshape(
-            1080, 1920, 3
-        )
-        canvas = self.game._legacy_canvas(source)
-
-        self.assertEqual((1132, 1982, 3), canvas.shape)
-        np.testing.assert_array_equal(source, canvas[52:, :1920])
-        self.assertFalse(canvas[:52].any())
-        self.assertFalse(canvas[:, 1920:].any())
-
     def test_foreground_capture_uses_visible_client_pixels_and_checks_after_grab(self):
         rect = WindowRect(-1930, 20, 1920, 1080)
         self.game._user32 = MagicMock()
@@ -311,7 +300,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         ):
             canvas = self.game.capture()
             grab.assert_called_once_with(bbox=(-1930, 20, -10, 1100), all_screens=True)
-            np.testing.assert_array_equal(image, canvas[52:, :1920])
+            np.testing.assert_array_equal(image, canvas)
             visible.side_effect = [None, RuntimeError("遮挡")]
             with self.assertRaisesRegex(RuntimeError, "遮挡"):
                 self.game.capture()
@@ -340,7 +329,7 @@ class PcWindowSafetyTests(unittest.TestCase):
 
         activate.assert_not_called()
         screenshot.assert_not_called()
-        np.testing.assert_array_equal(source, canvas[52:, :1920])
+        np.testing.assert_array_equal(source, canvas)
 
     def test_capture_stops_without_activation_when_wgc_fails(self):
         self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
@@ -641,9 +630,7 @@ class PcSharedNavigationContractTests(unittest.TestCase):
         )
 
     def test_black_pc_frame_is_not_recognized_as_lobby(self):
-        screen = Epic7PcWindow._legacy_canvas(
-            np.zeros((1080, 1920, 3), dtype=np.uint8)
-        )
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         navigator = Epic7Navigator(
             build_navigation_templates(SHARED_TEMPLATES),
             Runtime(lambda: screen, lambda _point: None),
@@ -679,13 +666,12 @@ class PcCaptureRetryTests(unittest.TestCase):
             result = self.game.capture()
 
         self.assertEqual(2, calls["count"])
-        self.assertEqual((1132, 1982, 3), result.shape)
+        self.assertEqual((1080, 1920, 3), result.shape)
 
     def test_raw_capture_uses_the_same_wgc_retry_without_embedding_or_input(self):
         find, rect, bitblt, sleep = self._patch([None, self.frame])
         with (
             find, rect, bitblt as grab, sleep as wait,
-            patch.object(self.game, "_legacy_canvas", side_effect=AssertionError("unexpected padding")),
             patch.object(self.game, "activate") as activate,
             patch("auto_game_unified.core.pc_window.pyautogui.screenshot") as screenshot,
         ):

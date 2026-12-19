@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.recognition_trace import recognition_active
@@ -79,7 +80,7 @@ def _checked_page(
     foreground = guard.inspect_original(raw)
     if (foreground.status, foreground.reason) != ("not_covered", "unverified-foreground"):
         raise SceneEvidenceUnconfirmed("原图前景阻止返回试点")
-    frame = frame_geometry.embed_render_frame(raw)
+    frame = legacy_frame_archive.embed_render_frame(raw)
     if guard.legacy_navigation_is_blocked(frame) or find_season_commission_close(raw, content_render=raw):
         raise SceneEvidenceUnconfirmed("前景阻止返回试点")
 

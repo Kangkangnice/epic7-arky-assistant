@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import load_template, matching_backend
 from auto_game_unified.games.epic7 import story
@@ -29,7 +30,7 @@ def test_story_skip_matches_existing_guard_priority(profile, name, page, monkeyp
     def forbid_canvas(*_args):
         pytest.fail("original frame branch must not allocate the reference canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         for kind, find, image in (
             ("confirm", story.find_story_skip_confirm, "skip_confirm.png"),

@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import ContentFrameSlot, observe_content_pair
 from auto_game_unified.core.image_io import imread
@@ -39,7 +40,7 @@ def _prohibit_legacy_observation_and_input(monkeypatch):
     def not_available(*_args, **_kwargs):
         pytest.fail("raw admission must not use a full legacy canvas, legacy observer, or Runtime action")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", not_available)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", not_available)
     monkeypatch.setattr(Epic7Navigator, "observe", not_available)
     monkeypatch.setattr(Runtime, "capture", not_available)
     monkeypatch.setattr(Runtime, "click", not_available)

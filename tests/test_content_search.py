@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
@@ -42,7 +43,7 @@ def test_original_shop_header_match_and_ocr_match_the_archived_legacy_output():
 
 def test_original_search_rejects_unlabelled_or_mismatched_coordinates_before_reading(monkeypatch):
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    legacy = frame_geometry.embed_render_frame(raw)
+    legacy = legacy_frame_archive.embed_render_frame(raw)
     region = frame_geometry.ContentSearchRegion((650, 88, 350, 170))
 
     def unexpected(*args, **kwargs):

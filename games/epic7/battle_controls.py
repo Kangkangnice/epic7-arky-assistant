@@ -30,6 +30,8 @@ def _reference_frame(screen: np.ndarray) -> np.ndarray:
 
 def observe_battle_controls(screen: np.ndarray) -> BattleControls:
     """Classify stable lower-right battle controls, ignoring scene artwork."""
+    if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
+        return observe_battle_controls_content(screen)
     frame = _reference_frame(screen)
 
     roi = frame_geometry.crop_at_legacy_region(frame, _CONTROL_ROI)
@@ -200,6 +202,8 @@ def battle_scene_visible(screen: np.ndarray) -> bool:
     布局未知时检查左侧行动条及右上控制区，按当前组合门槛排除非战斗页。
     True 包含无法排除战斗的情形，适合看护，不单独证明转场或业务成功。
     """
+    if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
+        return battle_scene_visible_content(screen)
     frame = _reference_frame(screen)
     controls = observe_battle_controls(screen)
     return _battle_scene_visible(

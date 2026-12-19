@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, matching_backend
 from auto_game_unified.core.recognition_trace import (
@@ -59,7 +60,7 @@ def test_tutorial_dispatch_projects_evidence_not_action(native: bool) -> None:
 
 def test_trace_projection_is_scoped_and_refuses_alternate_pixels() -> None:
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    legacy = frame_geometry.embed_render_frame(raw)
+    legacy = legacy_frame_archive.embed_render_frame(raw)
     with recognition_scope() as trace:
         note_frame(legacy)
         with pytest.raises(ValueError, match="does not own"):

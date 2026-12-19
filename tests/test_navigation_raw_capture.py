@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 from auto_game_unified.core.runtime import Runtime
@@ -42,7 +43,7 @@ def test_archived_sanctuary_navigation_keeps_click_and_trace(templates, monkeypa
     def reject(_):
         pytest.fail("Raw navigation cannot reconstruct the whole compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
     with recognition_scope() as trace:
         note_frame(raw_lobby)
         assert navigator.observe(raw_lobby).name == "lobby"

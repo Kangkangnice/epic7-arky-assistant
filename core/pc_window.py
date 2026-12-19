@@ -513,22 +513,13 @@ class Epic7PcWindow:
 
     # ---- capture / input --------------------------------------------------
 
-    @staticmethod
-    def _legacy_canvas(render: np.ndarray) -> np.ndarray:
-        if render.shape[:2] != (RENDER_SIZE[1], RENDER_SIZE[0]):
-            raise RuntimeError(
-                f"PC 游戏截图尺寸异常：{render.shape[1]}x{render.shape[0]}；"
-                f"预期 {RENDER_SIZE[0]}x{RENDER_SIZE[1]}"
-            )
-        return frame_geometry.embed_render_frame(render)
-
     def capture(self) -> np.ndarray:
-        self._bound_content.clear()
-        return self._capture_frame(legacy=True)
+        """Capture native game RGB; equivalent to capture_content()."""
+        return self.capture_content()
 
     def capture_content(self) -> np.ndarray:
         self._bound_content.clear()
-        return self._capture_frame(legacy=False)
+        return self._capture_frame()
 
     def _content_owner(self, hwnd: int) -> tuple[int, int, float]:
         if not self._user32.IsWindow(hwnd):
@@ -670,10 +661,10 @@ class Epic7PcWindow:
             target=target, before_post=ensure_current,
         )
 
-    def _capture_frame(self, *, legacy: bool) -> np.ndarray:
+    def _capture_frame(self) -> np.ndarray:
         self._check_capture_stop()
         if self._input_mode == PC_INPUT_FOREGROUND:
-            return self._capture_foreground() if legacy else self._capture_foreground(legacy=False)
+            return self._capture_foreground()
         hwnd = self._find_window()
         delay = CAPTURE_RETRY_DELAY
         started = perf_counter()
@@ -695,13 +686,12 @@ class Epic7PcWindow:
             self._check_capture_stop()
             if frame is not None:
                 frame_geometry.require_render_frame(frame)
-                canvas = self._legacy_canvas(frame) if legacy else frame
                 if attempt > 1:
                     self._emit(
                         f"模式=PC截图 事件=抓帧恢复 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                         f"总耗时={perf_counter() - started:.3f}秒"
                     )
-                return canvas
+                return frame
             if attempt < CAPTURE_ATTEMPTS:
                 reason = self._last_capture_reason
                 if (
@@ -728,7 +718,7 @@ class Epic7PcWindow:
             "可核查项：窗口是否被最小化、游戏是否正在加载或重新连接"
         )
 
-    def _capture_foreground(self, *, legacy: bool = True) -> np.ndarray:
+    def _capture_foreground(self) -> np.ndarray:
         """Capture physical screen pixels inside the visible client rectangle."""
         dpi_context = self._user32.SetThreadDpiAwarenessContext
         dpi_context.argtypes = [ctypes.c_void_p]
@@ -747,7 +737,7 @@ class Epic7PcWindow:
                 raise RuntimeError("前台截图期间游戏窗口发生移动或缩放")
             rgb = np.asarray(frame.convert("RGB"))
             frame_geometry.require_render_frame(rgb)
-            return self._legacy_canvas(rgb) if legacy else rgb
+            return rgb
         finally:
             dpi_context(previous)
 

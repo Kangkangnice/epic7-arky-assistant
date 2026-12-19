@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -61,7 +62,7 @@ def test_tower_home_content_archives(navigator, name, landed, monkeypatch):
     assert hybrid.name == before.name
     assert hybrid.confidence == pytest.approx(before.confidence, abs=1e-6, rel=0)
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     _guard_local_button_window(navigator, monkeypatch)
     after = navigator.observe_tower_home_anchors_content(raw)
     assert after.name == ("tower_home" if landed else "unknown")
@@ -77,7 +78,7 @@ def test_tower_home_content_requires_both_anchors(navigator, monkeypatch):
     button_only[button_band] = tower[button_band]
     title_only[button_band] = 0
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     _guard_local_button_window(navigator, monkeypatch)
     title_roi = frame_geometry.ContentSearchRegion.from_legacy((0, 230, 500, 125))
     for frame, button, title in ((button_only, True, False), (title_only, False, True)):

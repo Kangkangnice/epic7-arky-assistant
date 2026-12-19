@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -41,14 +42,14 @@ def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(mo
 
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
     render[:, 1862:] = 255
-    legacy = frame_geometry.embed_render_frame(render)
+    legacy = legacy_frame_archive.embed_render_frame(render)
     assert valid_game_frame(legacy)
     assert not valid_game_frame(render)  # Old implicit ratios would crop away all evidence.
 
     def forbid_canvas(*_args):
         pytest.fail("content validation must not allocate an entire legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     assert valid_game_frame_content(render)
     assert not valid_game_frame_content(np.zeros_like(render))
     with pytest.raises(ValueError, match="raw game RGB"):
@@ -947,14 +948,14 @@ def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monk
     for path in files:
         recorded = read_rgb_fixture(root / path, crop_to_reference=False)
         raw = frame_geometry.render_view(recorded)
-        for legacy in (recorded, frame_geometry.embed_render_frame(raw)):
+        for legacy in (recorded, legacy_frame_archive.embed_render_frame(raw)):
             start, stop = round(legacy.shape[0] * 0.05), round(legacy.shape[1] * 0.97)
             exact_old_sample = legacy[start:, :stop]
             expected = bool(np.mean(exact_old_sample) >= 3.0 and np.std(exact_old_sample) >= 5.0)
             assert valid_game_frame(legacy) is expected
     assert ready and set(ready) == {(1080, 1920, 3)}
 
-    invented_margin = frame_geometry.embed_render_frame(np.full((1080, 1920, 3), 3, dtype=np.uint8))
+    invented_margin = legacy_frame_archive.embed_render_frame(np.full((1080, 1920, 3), 3, dtype=np.uint8))
     invented_margin[:, 1920:1923] = 255
     n = len(ready)
     assert valid_game_frame(invented_margin)

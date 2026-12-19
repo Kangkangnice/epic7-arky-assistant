@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind, ShopPage, build_shop_refresh_observer,
@@ -48,7 +49,7 @@ def test_original_shop_exact_business_evidence(backend, name, page, monkeypatch)
     def no_full_canvas(*_args):
         pytest.fail("original shop observer reconstructed the full padded canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_full_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_canvas)
     actual = build_shop_refresh_observer(template_root).observe(original, content_pixels=True)
     assert actual.page is reference.page is page
     # OpenCV may sum in a different order for a non-contiguous archival ROI.

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.desktop.catalog import ROUTES
@@ -54,7 +55,7 @@ def _forbid_full_canvas(monkeypatch, *, allow_portrait=False):
     def reject(_frame):
         pytest.fail("Default runtime rebuilt the full 1982×1132 compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject, raising=False)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject, raising=False)
     reference_battle_frame = battle_controls._reference_frame
 
     def reject_raw_resampling(frame):
@@ -258,3 +259,35 @@ def test_default_arena_battle_and_receipt_without_old_canvas(monkeypatch, tmp_pa
 def test_default_achievement_claim_and_exit_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_achievement_business_completion(monkeypatch, tmp_path, backend, raw=None, from_lobby=True)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_old_canvas_cannot_be_requested_from_live_runtime(monkeypatch, backend):
+    def no_device():
+        pytest.fail("An obsolete capture option touched the live device")
+
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", no_device)
+    with pytest.raises(ValueError, match="实时运行只支持游戏原图"):
+        main._build_runtime("sanctuary", False, window_backend=backend, raw_landscape_capture=False)
+
+
+def test_game_runtime_does_not_import_archive_allocator():
+    from pathlib import Path
+
+    root = Path(main.__file__).parent
+    for source in (root / "main.py", *root.joinpath("core").glob("*.py"),
+                   *root.joinpath("desktop").glob("*.py"),
+                   *root.joinpath("games", "epic7").glob("*.py")):
+        code = source.read_text(encoding="utf8")
+        assert "legacy_frame_archive" not in code, source
+        assert "embed_render_frame" not in code, source
+
+def test_raw_battle_controls_cannot_enter_old_resize(monkeypatch):
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+    def forbid(_):
+        pytest.fail("Original game pixels must not be resized to the historical dimensions")
+
+    monkeypatch.setattr(battle_controls, "_reference_frame", forbid)
+    assert battle_controls.observe_battle_controls(raw) == battle_controls.BattleControls.TRANSITION
+    assert not battle_controls.battle_scene_visible(raw)

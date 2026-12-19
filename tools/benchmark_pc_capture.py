@@ -68,10 +68,6 @@ class _ReadOnlyWindow(Epic7PcWindow):
             self.capture_failures += 1
         return frame
 
-    def _legacy_canvas(self, render):
-        with self._stage("canvas_ms"):
-            return super()._legacy_canvas(render)
-
     def _timed_sleep(self, seconds):
         with self._stage("retry_sleep_ms"):
             time.sleep(seconds)
@@ -103,7 +99,7 @@ def summarize(rows: list[dict]) -> dict:
         "successful_request_latency": percentiles(good_elapsed),
         "stage_totals_ms": {
             stage: sum(r.get("stages_ms", {}).get(stage, 0.0) for r in rows)
-            for stage in ("window_search_ms", "geometry_ms", "native_and_quality_ms", "canvas_ms", "retry_sleep_ms")
+            for stage in ("window_search_ms", "geometry_ms", "native_and_quality_ms", "retry_sleep_ms")
         },
     }
 

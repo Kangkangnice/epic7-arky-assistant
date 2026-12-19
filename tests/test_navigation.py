@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import matcher
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
@@ -2829,7 +2830,8 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual("tower_home", observation.name)
 
     def test_content_route_home_keeps_full_legacy_local_search_at_right_edge(self):
-        from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, embed_render_frame
+        from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE
+        from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         width, height = RENDER_SIZE
@@ -3972,7 +3974,7 @@ def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states
     def forbid(*_):
         pytest.fail("original observation must not create an old canvas or issue input")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     nav = Epic7Navigator(
         build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
     )
@@ -4048,7 +4050,7 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
     def forbid(*_):
         pytest.fail("original navigation veto must not create an old canvas or issue input")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     nav = Epic7Navigator(
         build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
     )
@@ -4109,7 +4111,7 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source,
         def forbid(_screen):
             pytest.fail("return from the battle menu must not construct the old canvas")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
     attempts = []
     captures = [0, 0, 0]
@@ -4154,7 +4156,7 @@ def test_original_navigation_waits_for_a_known_page_without_input(monkeypatch, t
     def forbid(_screen):
         raise AssertionError("navigation must not rebuild the old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     runtime = Runtime(
         lambda: next(captures).copy(), clicks.append, raw_landscape_capture=True,
         diagnostic_dir=tmp_path, emit=lambda _: None,

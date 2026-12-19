@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.matcher import InvalidVisualMeasurement, matching_backend
 from auto_game_unified.games.epic7 import sanctuary
 from auto_game_unified.games.epic7.evidence.sanctuary import (
@@ -875,7 +876,7 @@ def test_original_only_runner_completes_same_two_verified_receipts(backend, monk
         assert region[2] * region[3] < 1982 * 1132
         return read_window(render, region, **kwargs)
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
     machine = sanctuary.SanctuaryStateMachine(original.templates, content_pixels=True)
     runtime = FakeRuntime(frames)
@@ -921,7 +922,7 @@ def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkey
     def no_canvas(*_args, **_kwargs):
         pytest.fail("business segment must not rebuild a compatibility image")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     source = FakeRuntime(raw)
     clicks = []
     runtime = Runtime(source.capture, clicks.append, emit=lambda _: None, monotonic=source.now,

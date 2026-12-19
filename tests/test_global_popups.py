@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
 from auto_game_unified.games.epic7 import global_popups as popups_module
 from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
@@ -398,7 +400,7 @@ def test_original_friend_request_blocks_without_legacy_canvas(backend, name, mon
         def no_legacy_canvas(*args, **kwargs):
             pytest.fail("original foreground inspection reconstructed a legacy frame")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", no_legacy_canvas)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
         assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
             "confirmed", "friend_request",
         )
@@ -2557,7 +2559,7 @@ def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch)
     def no_padding(*args, **kwargs):
         pytest.fail("original foreground inspection rebuilt the old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_padding)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
     assert guard.inspect_original(frame_geometry.render_view(screen)) == (
         popups_module.OriginalPopupEvidence("confirmed", "battle_start_confirm")
     )
@@ -3006,7 +3008,7 @@ def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, file
         def no_legacy_canvas(*args, **kwargs):
             pytest.fail("shared notice inspection reconstructed the old canvas")
 
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", no_legacy_canvas)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
         raw = recognize(render, templates, content_render=render)
         assert raw is not None and raw.center == old.center
         assert raw.score == pytest.approx(old.score, abs=1e-5)
@@ -3020,7 +3022,7 @@ def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, file
         lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
         lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
         assert navigator.observe_lobby_anchors_content(lobby) is not None
-        assert navigator.make_lobby_battle_review(guard, step)(render, lobby) is None
+        assert make_lobby_battle_review(navigator, guard, step)(render, lobby) is None
         # A route that owns its reward receipt does not configure the global rule.
         setattr(guard, key + "_templates", None)
         assert guard.inspect_original(render).name != key
@@ -3163,7 +3165,7 @@ def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen,
     def forbid(*_):
         pytest.fail("original notice evidence must not rebuild an old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     load = getattr(popups_module, f"load_{name}_templates")
     find = getattr(popups_module, f"find_{name}_close")
     templates = load(NAVIGATION_TEMPLATES)
@@ -3198,7 +3200,7 @@ def test_original_weekly_rank_choice_only_reads_the_title(backend, name, monkeyp
     def forbid(*_, **__):
         pytest.fail("original reward-title veto must not choose or claim a reward")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     templates = popups_module.load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES), weekly_rank_select_templates=templates,
@@ -3331,7 +3333,7 @@ def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, n
     def forbid_full_canvas(_render):
         raise AssertionError("weekly rank choice should use complete local windows")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     with matcher.matching_backend(backend):
         for reward in ("diamond", "mystic"):
             expected = find_weekly_rank_select_action(legacy, templates, reward=reward)

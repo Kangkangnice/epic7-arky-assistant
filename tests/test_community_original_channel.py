@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PORTRAIT_PIXELS, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7 import community as cm
@@ -34,7 +35,7 @@ def channels(monkeypatch, tmp_path):
     def forbid_full_canvas(*_args):
         pytest.fail("original channel built the full old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     runtime = main._build_runtime("community", False, raw_landscape_capture=True)
     switch = attach_dual_channel(runtime, phone)
     guard = Mock(side_effect=lambda _runtime, frame: (frame, False))
@@ -251,7 +252,7 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
     if raw:
         def forbid_full_canvas(*_args):
             pytest.fail("Community route built a full compatibility canvas")
-        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     spec = get_mode("community")
     opts = {} if raw is None else {"raw_landscape_capture": raw}
     result = main.run_mode(

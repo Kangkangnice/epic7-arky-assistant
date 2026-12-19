@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import battle_controls, tower
@@ -76,7 +77,7 @@ def test_raw_validity_reads_the_same_physical_rows_as_legacy(machine, monkeypatc
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
     render[10:32] = 255
     assert not tower.valid_game_frame(render)
-    assert tower.valid_game_frame(geometry.embed_render_frame(render))
+    assert tower.valid_game_frame(legacy_frame_archive.embed_render_frame(render))
     monkeypatch.setattr(machine, "_content_battle_anchor", lambda frame, name: name == "battle_failed")
     assert machine.observe_battle_content(render) is EVIDENCE.FAILED
 
@@ -127,7 +128,7 @@ def test_default_tower_supervisor_reads_exact_bounded_anchor_evidence(machine, g
         assert np.shares_memory(render, actual_view(frame))
         return original_native_match(render, name, legacy_source=legacy_source)
 
-    monkeypatch.setattr(geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     monkeypatch.setattr(machine, "_locate", forbid)
     monkeypatch.setattr(machine, "_content_battle_match", bounded)
     with recognition_scope() as migrated_trace:

@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
@@ -70,7 +71,7 @@ def _assert_raw_team_parity(file, state, configured, action_name, monkeypatch):
     def no_full_legacy(*args, **kwargs):
         pytest.fail("read-only raw World Boss team evidence rebuilt the legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_full_legacy)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_legacy)
     assert native.observe_page(render) == original_page
     assert {name: native._locate(render, name) for name in all_anchors} == old
     assert team_detail(render, content_pixels=True) == old_detail
@@ -98,7 +99,7 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
     def reject(*_args):
         pytest.fail("a World Boss reader rebuilt the compatibility frame")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
     checked = 0
     with matching_backend(backend):
         for fixture in sorted(FIXTURES.glob("*.png")):

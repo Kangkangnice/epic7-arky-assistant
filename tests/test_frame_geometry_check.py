@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.tools import frame_geometry_check as check
 
 
@@ -116,9 +117,9 @@ def test_capture_facade_uses_only_backend_capture(backend, window_name, canvas, 
     calls = []
 
     class ParkedGame:
-        def capture(self):
-            calls.append("capture")
-            return canvas
+        def capture_content(self):
+            calls.append("capture_content")
+            return check.geometry.render_view(canvas)
 
     for module, cls in ((pc_window, "Epic7PcWindow"), (window, "Epic7Window")):
         def factory(factory_name=cls):
@@ -127,8 +128,8 @@ def test_capture_facade_uses_only_backend_capture(backend, window_name, canvas, 
             return ParkedGame()
 
         monkeypatch.setattr(module, cls, factory)
-    assert check._capture_once(backend) is canvas
-    assert calls == [window_name, "capture"]
+    np.testing.assert_array_equal(check._capture_once(backend), canvas)
+    assert calls == [window_name, "capture_content"]
 
 
 def test_ocr_consumers_get_read_only_views_and_cannot_change_original(canvas, monkeypatch):
@@ -582,7 +583,7 @@ def test_raw_lobby_battle_reader_reaches_same_target_from_real_pixels(backend, m
     frame = _navigation_frame("lobby_bright_illustration_live_20261215")
     rendered = geometry.render_view(frame).copy()
     padded = False
-    embed = geometry.embed_render_frame
+    embed = legacy_frame_archive.embed_render_frame
     read = lobby.locate_battle_in_render
 
     def read_without_legacy(content, template):
@@ -595,7 +596,7 @@ def test_raw_lobby_battle_reader_reaches_same_target_from_real_pixels(backend, m
         padded = True
         return embed(content)
 
-    monkeypatch.setattr(geometry, "embed_render_frame", make_reference)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", make_reference)
     monkeypatch.setattr(lobby, "locate_battle_in_render", read_without_legacy)
     result = check.inspect_native_lobby_battle(rendered, backend=backend)
     assert padded

@@ -29,6 +29,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.battle_supervisor import BattleOutcome
@@ -404,13 +405,13 @@ class OutcomeNotificationTests(unittest.TestCase):
 def test_original_refresh_never_treats_free_as_paid(backend, name, kind, monkeypatch):
     legacy = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
     if legacy.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
-        legacy = frame_geometry.embed_render_frame(legacy)
+        legacy = legacy_frame_archive.embed_render_frame(legacy)
     original = frame_geometry.render_view(legacy)
 
     def reject(_frame):
         pytest.fail("refresh evidence may not rebuild the whole canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
     with matching_backend(backend):
         machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
         for read, current in ((machine.free_refresh_confirm, "free"), (machine.paid_refresh_confirm, "paid")):
@@ -433,13 +434,13 @@ def test_original_refresh_never_treats_free_as_paid(backend, name, kind, monkeyp
 ])
 def test_original_outcome_preserves_banner_priority(backend, name, quick, outcome, monkeypatch):
     frame = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
-    legacy = frame_geometry.embed_render_frame(frame) if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame
+    legacy = legacy_frame_archive.embed_render_frame(frame) if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame
     original = frame_geometry.render_view(legacy)
 
     def reject(_frame):
         pytest.fail("outcome evidence may not rebuild the whole canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
     with matching_backend(backend):
         machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
         expected = machine.observe_outcome(legacy, quick=quick)

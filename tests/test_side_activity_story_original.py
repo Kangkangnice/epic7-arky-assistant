@@ -2,6 +2,7 @@
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.games.epic7.activity_story import ActivityStoryStateMachine
 from auto_game_unified.games.epic7.modes import get_mode
@@ -22,7 +23,7 @@ def _forbid_canvas(monkeypatch):
     def forbid(_screen):
         pytest.fail("original story replay allocated the legacy capture")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -45,7 +46,7 @@ def test_expedition_home_strict_original_archive(navigator, name, label, monkeyp
     n, profile = navigator
     legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
     raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     before = n.observe(legacy)
     after = n._observe_page(legacy, content_render=raw)
     assert after.name == before.name
@@ -73,7 +74,7 @@ def test_expedition_home_only_reconstructs_bounded_search_window(navigator, monk
     n, _ = navigator
     legacy = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
     render = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", _forbidden)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     expected = n._REGIONS["expedition_home"]
     read = frame_geometry.render_roi_for_legacy_region
 

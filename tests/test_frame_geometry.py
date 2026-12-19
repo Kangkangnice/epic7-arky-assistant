@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 
 
@@ -16,7 +17,7 @@ def test_embedded_frame_preserves_rgb_without_resizing(noncontiguous):
         frame = frame[:, ::-1]
         assert not frame.flags.c_contiguous
 
-    canvas = frame_geometry.embed_render_frame(frame)
+    canvas = legacy_frame_archive.embed_render_frame(frame)
 
     assert canvas.shape == (1132, 1982, 3)
     assert canvas.dtype == np.uint8
@@ -34,7 +35,7 @@ def test_embedded_frame_preserves_rgb_without_resizing(noncontiguous):
 ])
 def test_embedding_refuses_broadcast_or_implicit_pixel_conversion(shape, dtype):
     with pytest.raises(ValueError, match="raw game RGB frame"):
-        frame_geometry.embed_render_frame(np.zeros(shape, dtype=dtype))
+        legacy_frame_archive.embed_render_frame(np.zeros(shape, dtype=dtype))
 
 
 @pytest.mark.parametrize(
@@ -60,7 +61,7 @@ def test_render_point_translates_only_the_legacy_top_and_rejects_padding(point, 
 def test_render_view_recovers_exact_pixels_without_copy_or_interpolation():
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frame[0, 0], frame[-1, -1] = (1, 137, 224), (44, 52, 62)
-    canvas = frame_geometry.embed_render_frame(frame)
+    canvas = legacy_frame_archive.embed_render_frame(frame)
     canvas.setflags(write=False)
     view = frame_geometry.render_view(canvas)
     np.testing.assert_array_equal(view, frame)
@@ -98,7 +99,7 @@ def test_outside_content_cannot_project_into_legacy_padding(point):
 ])
 def test_compatible_window_preserves_exact_rgb_and_origin(area, origin, zero_edge):
     source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
-    canvas = frame_geometry.embed_render_frame(source)
+    canvas = legacy_frame_archive.embed_render_frame(source)
 
     roi = frame_geometry.compatible_render_roi(canvas, area)
     assert roi is not None and roi.origin == origin
@@ -118,13 +119,13 @@ def test_compatible_window_preserves_exact_rgb_and_origin(area, origin, zero_edg
 ])
 def test_compatible_window_requires_supported_bounds_and_some_game_pixels(area):
     source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
-    canvas = frame_geometry.embed_render_frame(source)
+    canvas = legacy_frame_archive.embed_render_frame(source)
     assert frame_geometry.compatible_render_roi(canvas, area) is None
 
 
 def test_compatible_window_refuses_nonzero_historical_padding_and_wrong_frame_shape():
     source = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    canvas = frame_geometry.embed_render_frame(source)
+    canvas = legacy_frame_archive.embed_render_frame(source)
     area = (1910, 45, 30, 40)
     assert frame_geometry.compatible_render_roi(canvas, area) is not None
     canvas[56, 1928] = (1, 0, 0)
@@ -138,7 +139,7 @@ def test_compatible_window_refuses_nonzero_historical_padding_and_wrong_frame_sh
 ])
 @pytest.mark.parametrize("truncated", [False, True])
 def test_anchored_region_keeps_exact_legacy_pixels_at_content_and_padding_edges(area, truncated):
-    canvas = frame_geometry.embed_render_frame(np.zeros((1080, 1920, 3), dtype=np.uint8))
+    canvas = legacy_frame_archive.embed_render_frame(np.zeros((1080, 1920, 3), dtype=np.uint8))
     canvas[45:52] = (31, 64, 128)
     canvas[:, 1920:] = (251, 37, 8)
     canvas[51:53, 1919:1921] = (71, 29, 182)
@@ -157,12 +158,12 @@ def test_anchored_region_keeps_exact_legacy_pixels_at_content_and_padding_edges(
 def test_raw_roi_matches_reference_without_allocating_full_canvas(region, monkeypatch):
     source = np.zeros((1080, 1920, 3), dtype=np.uint8)
     source[:50] = (71, 29, 182)
-    canvas = frame_geometry.embed_render_frame(source)
+    canvas = legacy_frame_archive.embed_render_frame(source)
 
     def forbid_embed(*_args):
         pytest.fail("a raw region must not allocate a full legacy canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_embed)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embed)
     expected = frame_geometry.compatible_render_roi(canvas, region)
     raw = frame_geometry.render_roi_for_legacy_region(source, region)
     if expected is None:
@@ -185,5 +186,5 @@ def test_raw_matcher_can_explicitly_match_legacy_clipping_of_overhanging_search_
     assert roi is not None and roi.origin == (1600, 298)
     assert roi.pixels.shape == (220, 382, 3)
     np.testing.assert_array_equal(
-        roi.pixels, frame_geometry.embed_render_frame(source)[350:570, 1600:2000],
+        roi.pixels, legacy_frame_archive.embed_render_frame(source)[350:570, 1600:2000],
     )

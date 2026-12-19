@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
@@ -36,7 +37,8 @@ def _capture_once(backend: str, *, content: bool = False) -> np.ndarray:
         window = Epic7Window()
     else:
         raise ValueError("Unknown capture backend")
-    return window.capture_content() if content else window.capture()
+    frame = window.capture_content()
+    return frame if content else legacy_frame_archive.embed_render_frame(frame)
 
 
 def _read_text(screen, region, literal, reference_size):
@@ -217,7 +219,7 @@ def inspect_native_battle_controls(frame: np.ndarray, *, backend: str) -> dict:
     with matching_backend(backend):
         raw = (controls.observe_battle_controls_content(render).value,
                controls.battle_scene_visible_content(render))
-        reference = geometry.embed_render_frame(render) if legacy is None else legacy
+        reference = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
         old = (controls.observe_battle_controls(reference).value,
                controls.battle_scene_visible(reference))
     return {
@@ -252,7 +254,7 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
     }
     if render is None:
         return {**report, "status": "incompatible_historical_padding"}
-    reference = geometry.embed_render_frame(render) if legacy is None else legacy
+    reference = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
     reference = reference.view()
     reference.setflags(write=False)
     root = Path(__file__).resolve().parents[1] / "games/epic7/templates/tower"
@@ -339,7 +341,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         native = locate_battle_in_render(render, navigator.templates.lobby_battle)
         # For raw input the baseline alone needs a padded frame. The native
         # detection above completes before this frame even exists.
-        legacy = geometry.embed_render_frame(render) if legacy is None else legacy
+        legacy = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
         normal_page = navigator.observe(legacy)
         shadow_page = navigator._observe_page(legacy, content_render=render)
         page = normal_page.name
@@ -468,7 +470,7 @@ def inspect_canvas(
     legacy = legacy.view()
     legacy.setflags(write=False)
     content = geometry.render_view(legacy)
-    rebuilt = geometry.embed_render_frame(content)
+    rebuilt = legacy_frame_archive.embed_render_frame(content)
     padding_is_zero = not (np.any(legacy[:top]) or np.any(legacy[:, width:]))
     probe = {
         "content_origin": (0, top),

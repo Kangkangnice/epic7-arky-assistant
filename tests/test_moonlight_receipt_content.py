@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.evidence.moonlight_receipt_content import moonlight_viewing_receipt_content
@@ -34,7 +35,7 @@ def test_original_receipt_does_not_inherit_generic_close(backend, monkeypatch):
     def no_canvas(*_args):
         pytest.fail("Receipt identification must not reconstruct the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     with matching_backend(backend):
         for name, viewing_receipt in archives:
             frame = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)[:1132, :1982]
@@ -79,7 +80,7 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
     def no_canvas(*_args):
         pytest.fail("original receipt rebuilt the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     reward = _original("epic7_moonlight_theater/reward_popup")
     episode = _original("epic7_moonlight_theater/episode_reward")
     claimed = _original("epic7_moonlight_theater/episode_claimed")
@@ -147,7 +148,7 @@ def test_original_moonlight_runner_dispatches_owned_reward_once(backend, monkeyp
     def no_canvas(*_args):
         pytest.fail("original receipt rebuilt the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     sequence = tuple(_original(f"epic7_moonlight_theater/{name}") for name in (
         "episode_reward", "reward_popup", "episode_claimed", "list_no_free",
     ))
@@ -224,7 +225,7 @@ def test_original_moonlight_runner_ticket_to_owned_reward(backend, monkeypatch):
     def no_canvas(*_args):
         pytest.fail("original theater rebuilt the full compatibility canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", no_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     with matching_backend(backend):
         runtime = Runtime(
             capture=capture, click=click, raw_landscape_capture=True,

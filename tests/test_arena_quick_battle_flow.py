@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -429,7 +430,7 @@ def test_original_arena_list_and_fast_result_keep_reference_click_points(backend
     def forbid_full(*_args):
         pytest.fail("Arena evidence must not rebuild the full old canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full)
     machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
     screens = [fixture(name) for name in (
         "list", "quick_result_victory_live_20261209", "quick_result_defeat_live_20261209",
@@ -479,7 +480,7 @@ def test_original_arena_quick_wait_measures_same_edge_and_fire(name, expected):
 def test_original_arena_opponent_rows_keep_reference_pixels(name, expected, monkeypatch):
     from auto_game_unified.core import frame_geometry
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame",
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame",
                         lambda *_: pytest.fail("must not rebuild the old canvas"))
     machine = ArenaStateMachine(build_templates(TEMPLATES))
     legacy = fixture(name)

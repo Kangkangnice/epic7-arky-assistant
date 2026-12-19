@@ -135,7 +135,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             self.game.click((900, 1000 + LEGACY_TOP))
             self.game.swipe((1380, 447), (710, 447), 48)
             self.game.back()
-        self.assertEqual(canvas.shape, (1132, 1982, 3))
+        self.assertEqual(canvas.shape, (1080, 1920, 3))
         self.assertEqual(
             [call.args[1] for call in user32.PostMessageW.call_args_list],
             [_WM_MOUSEMOVE, _WM_LBUTTONDOWN, _WM_LBUTTONUP,

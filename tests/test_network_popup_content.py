@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -36,7 +37,7 @@ def test_network_archives_keep_the_same_retry_point(profile, name, expected, mon
     def forbid_canvas(*_args):
         pytest.fail("original frame branch must not allocate the reference canvas")
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         reference = popups.find_network_retry(screen, templates)
         candidate = popups.find_network_retry(raw, templates, content_render=raw)

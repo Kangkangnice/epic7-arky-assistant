@@ -269,7 +269,7 @@ def test_card_switch_content_replays_same_observer_and_identity(backend):
 
 @pytest.mark.parametrize("bright_columns,expected", [(29, True), (30, False)])
 def test_hero_black_guard_content_preserves_boundary(bright_columns, expected):
-    from auto_game_unified.core.frame_geometry import embed_render_frame
+    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
 
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frame[:, :bright_columns] = 32

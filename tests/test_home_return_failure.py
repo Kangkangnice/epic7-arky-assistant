@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
@@ -881,7 +882,7 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
         for path in cases:
             capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
             raw = frame_geometry.render_view(capture[:1132, :1982]).copy()
-            legacy = frame_geometry.embed_render_frame(raw)
+            legacy = legacy_frame_archive.embed_render_frame(raw)
             with monkeypatch.context() as context:
                 context.setattr(frame_geometry, "canonical_render_view", lambda _: None)
                 expected = read_all(legacy)
@@ -890,7 +891,7 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
                 def forbid(_):
                     pytest.fail("home return bounded recognition must not allocate full padding")
 
-                context.setattr(frame_geometry, "embed_render_frame", forbid)
+                context.setattr(legacy_frame_archive, "embed_render_frame", forbid)
                 original = read_all(raw, content_pixels=True)
             assert original == observed == expected, path
             if path.endswith("quick_menu_over_lobby.png"):

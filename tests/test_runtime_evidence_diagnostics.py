@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
@@ -322,7 +323,7 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
     root = Path(__file__).resolve().parents[1]
     source = read_rgb_fixture(root / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
     raw = frame_geometry.render_view(source).copy()
-    original = frame_geometry.embed_render_frame(raw)
+    original = legacy_frame_archive.embed_render_frame(raw)
     profile = build_sanctuary_evidence(root / "games/epic7/templates/sanctuary")
 
     def forbid_canvas(*_a, **_kw):
@@ -334,7 +335,7 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
         assert roi[2] * roi[3] < 1982 * 1132
         return scan(frame, roi, **kw)
 
-    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
     for backend in ("pc", "emulator"):
         with matching_backend(backend):
@@ -422,7 +423,7 @@ def test_buffered_report_separates_original_evidence_from_legacy_operation_frame
     repo = Path(__file__).resolve().parents[1]
     archive = read_rgb_fixture(repo / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
     raw = frame_geometry.render_view(archive)
-    padded = frame_geometry.embed_render_frame(raw)
+    padded = legacy_frame_archive.embed_render_frame(raw)
     incident = tmp_path / "first-failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
     runtime = Runtime(lambda: padded, lambda _point: None, emit=lambda _msg: None,

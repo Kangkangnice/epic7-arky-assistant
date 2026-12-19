@@ -2528,7 +2528,13 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                 return Action(
                     name="start-quick-battle", point=observation.quick_point,
                     source_state=ArenaState.TEAM,
-                    target_states=(ArenaState.QUICK_WAIT, ArenaState.QUICK_RESULT, ArenaState.BATTLE, ArenaState.RESULT),
+                    target_states=(
+                        ArenaState.QUICK_WAIT, ArenaState.QUICK_RESULT, ArenaState.BATTLE,
+                        ArenaState.RESULT,
+                        # 旗帜用完时开战被拒：客户端留在队伍页并弹购买浮层，
+                        # 这一档同样算点击已生效，由下一轮决策购旗或安全停止。
+                        ArenaState.TEAM,
+                    ),
                     reason="已确认原图快速开战，不购买次数",
                 )
         elif observation.mode is PreBattleMode.NORMAL and (
@@ -2768,7 +2774,12 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         if action.name == "start-quick-battle" and self.allow_original_ticket_actions and self._ticket_popup_visible(screen):
             return ArenaState.TEAM
         if action.name in {"battle-start", "start-quick-battle", "select-opponent", "challenge"}:
-            return next((state for state in reversed(action.target_states) if self.is_in_state(screen, state)), None)
+            targets = action.target_states
+            if action.name == "start-quick-battle":
+                # TEAM 只认上面已确认的购买浮层；普通队伍页不算快速开战生效，
+                # 否则点击后画面尚未切走会被误判为已回到队伍页。
+                targets = tuple(state for state in targets if state is not ArenaState.TEAM)
+            return next((state for state in reversed(targets) if self.is_in_state(screen, state)), None)
         if action.name in {"confirm-result", "quick-confirm-result"} and self._original_rank_confirmation(screen) is not None:
             return ArenaState.CONFIRMING
         if (

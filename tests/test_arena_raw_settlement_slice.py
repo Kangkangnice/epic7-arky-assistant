@@ -320,6 +320,40 @@ def test_original_arena_flag_offer_uses_same_action_as_reference(backend, fixtur
             current.next_action(raw)
 
 
+@pytest.mark.parametrize(("backend", "fixture"), (
+    ("emulator", "friendship_ticket_offer_live_20260826"),
+    ("pc", "ticket_purchase_popup_pc_live_20261101"),
+))
+def test_production_arena_quick_entry_treats_flag_popup_as_team(backend, fixture):
+    """点击快速开战后弹出购旗浮层：落点可提交回队伍页，并继续购旗或安全停止。"""
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
+
+    team = frame_geometry.render_view(_frame("epic7_arena", "quick_battle_selected_live_20260826"))
+    popup = frame_geometry.render_view(_frame("epic7_arena", fixture))
+    with matching_backend(backend):
+        machine = modes.get_mode("arena").build_content_machine(
+            resolve_template_dir(TEMPLATES, backend), arena.ArenaState.TEAM.value,
+        )
+        machine.quick_battle_enabled = True
+        action = machine.next_action(team)
+        assert action.name == "start-quick-battle"
+        # 普通队伍页本身不是快速开战生效，不能靠垫底的 TEAM 提前提交。
+        assert machine.action_target_state(team, action) is None
+        target = machine.action_target_state(popup, action)
+        assert target is arena.ArenaState.TEAM
+        assert target in action.target_states
+        machine.commit(action, target)
+        assert machine.state is arena.ArenaState.TEAM
+        try:
+            follow = machine.next_action(popup)
+        except arena.TicketExhausted:
+            follow = None
+        if follow is not None:
+            assert follow.name == "purchase-friendship-ticket"
+            assert arena.ArenaState.TEAM in follow.target_states
+
+
 @pytest.mark.parametrize(("backend", "free_name", "paid_name"), (
     ("pc", "free_refresh_confirm_pc_live_20261107", "gold_refresh_confirm_pc_live_20261206"),
     ("emulator", "free_refresh_confirm_live_20260814", "gold_refresh_confirm_live_20261207"),

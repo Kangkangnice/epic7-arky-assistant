@@ -8,6 +8,8 @@ import pytest
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
+from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, DisplayDensity
+from auto_game_unified.core.environment_trace import ProbeError
 from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
     WindowCalibration,
@@ -24,6 +26,9 @@ from auto_game_unified.games.epic7.template_paths import is_pc
 
 
 class FakeWindow:
+    def display_density(self):
+        return DisplayDensity(REQUIRED_DISPLAY_DENSITY)
+
     def capture_content(self):
         screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         screen[100:300, 200:500] = 255
@@ -60,6 +65,59 @@ def test_preflight_passes_for_valid_capture_without_route_templates():
     assert report.status is PreflightStatus.PASS
     assert report.can_start is True
     assert report.screen_size == (1982, 1132)
+
+
+@pytest.mark.parametrize("density", [
+    DisplayDensity(320),
+    DisplayDensity(REQUIRED_DISPLAY_DENSITY, 320),
+    DisplayDensity(240),
+])
+def test_preflight_blocks_when_emulator_dpi_is_not_required(density):
+    class WrongDensityWindow(FakeWindow):
+        def display_density(self):
+            return density
+
+    report = run_preflight(window_factory=WrongDensityWindow, platform_name="Windows")
+
+    assert report.status is PreflightStatus.BLOCK
+    assert report.can_start is False
+    assert report.error_code == "ENV-DPI-002"
+    assert str(density.effective) in report.message
+    assert str(REQUIRED_DISPLAY_DENSITY) in report.message
+
+
+def test_preflight_blocks_when_dpi_cannot_be_read():
+    class BrokenDensityWindow(FakeWindow):
+        def display_density(self):
+            raise ProbeError("读取模拟器 DPI 失败：指令失败", "ENV-DPI-001")
+
+    report = run_preflight(window_factory=BrokenDensityWindow, platform_name="Windows")
+
+    assert report.status is PreflightStatus.BLOCK
+    assert report.error_code == "ENV-DPI-001"
+    assert "读取模拟器 DPI 失败" in report.message
+
+
+def test_emulator_preflight_records_density_evidence():
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_factory=FakeWindow, platform_name="Windows")
+
+    assert report.can_start
+    event = next(e for e in trace.events if e["event"] == "display_density")
+    assert event["physical"] == REQUIRED_DISPLAY_DENSITY
+    assert event["override"] is None
+    assert event["effective"] == REQUIRED_DISPLAY_DENSITY
+    assert event["expected"] == REQUIRED_DISPLAY_DENSITY
+
+
+def test_dpi_hint_names_required_density():
+    hint = preflight_module.preflight_failure_hint(
+        "模拟器 DPI 不符合要求", error_code="ENV-DPI-002"
+    )
+    assert "DPI" in hint and str(REQUIRED_DISPLAY_DENSITY) in hint
 
 
 def test_preflight_blocks_when_window_capture_fails():
@@ -239,6 +297,9 @@ class CaptureProbe(FakePcWindow):
         self.capture_error = capture_error
         self.calls = []
 
+    def display_density(self):
+        return DisplayDensity(REQUIRED_DISPLAY_DENSITY)
+
     def capture(self):
         pytest.fail("Preflight must not request the padded frame")
 
@@ -407,6 +468,7 @@ def test_pc_calibration_evidence_identifies_post_restore_reference():
     ("emulator", "ENV-GAME-001", "pc"),
     ("pc", "ENV-PC-001", "emulator"),
     ("emulator", "ENV-CAP-003", "emulator"),
+    ("emulator", "ENV-DPI-002", "emulator"),
     ("emulator", "ENV-ADB-005", "emulator"),
 ])
 def test_auto_detection_only_switches_when_target_missing(backend, code, expected):

@@ -85,6 +85,39 @@ _ADB_TIMEOUT = 20.0
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
 
+#: 模拟器显示密度要求（dpi）。社区等竖屏 H5 画布与点击坐标按 1920x1080 / 280 dpi 标定，
+#: 密度变化会缩放网页布局而原生横屏画面保持不变，环境检测须在排查前拦住。
+REQUIRED_DISPLAY_DENSITY = 280
+
+
+@dataclass(frozen=True)
+class DisplayDensity:
+    """``wm density`` 读数：物理密度与可选的覆盖密度，实际生效的是覆盖值。"""
+
+    physical: int
+    override: int | None = None
+
+    @property
+    def effective(self) -> int:
+        return self.override if self.override is not None else self.physical
+
+
+def parse_wm_density(output: str) -> DisplayDensity:
+    """解析 ``wm density`` 输出；缺少物理密度时抛 ValueError，不猜默认值。"""
+    physical: int | None = None
+    override: int | None = None
+    for line in output.splitlines():
+        match = re.match(r"\s*(Physical|Override) density:\s*(\d+)\s*$", line)
+        if match is None:
+            continue
+        if match.group(1) == "Physical":
+            physical = int(match.group(2))
+        else:
+            override = int(match.group(2))
+    if physical is None:
+        raise ValueError(f"无法解析 wm density 输出：{output.strip()[:80] or '空'}")
+    return DisplayDensity(physical=physical, override=override)
+
 #: 输入失败标记：模拟器控制台/adbd 出错时**退出码仍是 0**，失败只写在输出里。
 _INPUT_FAILURE_MARKERS = (
     b"adb.exe:",
@@ -152,6 +185,8 @@ def _command_kind(args: list[str]) -> str:
         return "shell pidof"
     if command[:2] == ["shell", "cat"]:
         return "shell boot identity"
+    if command[:2] == ["shell", "wm"]:
+        return "shell wm density"
     if command[:2] == ["exec-out", "screencap"]:
         return "screencap"
     return command[0] if command and command[0] in {
@@ -674,6 +709,14 @@ class AdbEmulatorClient:
         _raise_on_adb_error(result, "指令")
         return _output_bytes(result)
 
+    def display_density(self) -> DisplayDensity:
+        """读取设备显示密度；查询或解析失败按 ENV-DPI-001 报出。"""
+        try:
+            output = self.run_shell("wm density").decode("utf-8", "replace")
+            return parse_wm_density(output)
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
+            raise ProbeError(f"读取模拟器 DPI 失败：{error}", "ENV-DPI-001") from error
+
     def screencap_bgr(self) -> np.ndarray:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""
         last_error: RuntimeError | None = None
@@ -916,13 +959,16 @@ __all__ = [
     "AdbEmulatorClient",
     "CN_GAME_PACKAGES",
     "COMMUNITY_PACKAGES",
+    "DisplayDensity",
     "EmulatorNotFound",
     "GAME_PACKAGES",
     "OVERSEAS_GAME_PACKAGES",
     "REGION_CN",
     "REGION_OVERSEAS",
     "REGION_UNKNOWN",
+    "REQUIRED_DISPLAY_DENSITY",
     "discover_game_device",
     "find_adb",
+    "parse_wm_density",
     "region_for_package",
 ]

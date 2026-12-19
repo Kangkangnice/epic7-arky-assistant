@@ -14,7 +14,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
-from auto_game_unified.core.emulator_adb import region_for_package
+from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, region_for_package
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7.modes import get_mode
@@ -97,6 +97,8 @@ def preflight_failure_hint(
         "ENV-PC-INIT": "PC 窗口检测初始化失败。请确认游戏已启动并切到窗口模式。仍失败请到日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
+        "ENV-DPI-001": "无法读取模拟器的 DPI。请确认模拟器连接正常后重新检测。",
+        "ENV-DPI-002": f"模拟器 DPI 不符合要求，请把模拟器 DPI 设置为 {REQUIRED_DISPLAY_DENSITY}（MuMu 的 1920 × 1080 平板预设即 {REQUIRED_DISPLAY_DENSITY} DPI），并保持显示大小与网页缩放默认后重新检测。",
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
@@ -316,6 +318,20 @@ def run_preflight(
             return _blocked(str(error), error.code, error)
         return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
     finish_stage(package=getattr(probe, "game_package", ""))
+    stage("display_density")
+    try:
+        density = probe.display_density()
+    except Exception as error:
+        return _blocked(str(error), "ENV-DPI-001", error)
+    note("display_density", physical=density.physical, override=density.override,
+         effective=density.effective, expected=REQUIRED_DISPLAY_DENSITY)
+    if density.effective != REQUIRED_DISPLAY_DENSITY:
+        return _blocked(
+            f"模拟器 DPI 不符合要求：当前 {density.effective}，应为 {REQUIRED_DISPLAY_DENSITY}；"
+            f"请在模拟器设置中把 DPI 调整为 {REQUIRED_DISPLAY_DENSITY} 后重新检测。",
+            "ENV-DPI-002",
+        )
+    finish_stage(effective=density.effective)
     stage("capture")
     try:
         screen = probe.capture_content()

@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import elevation
+from auto_game_unified.core.emulator_adb import DisplayDensity
 from auto_game_unified.core.elevation import (
     ELEVATION_WARNING,
     privilege_warning_for,
@@ -148,6 +149,9 @@ class WindowWithPid:
     def process_id(self) -> int:
         return 4242
 
+    def display_density(self):
+        return DisplayDensity(280)
+
     def capture_content(self):
         return screen_frame()
 
@@ -176,6 +180,9 @@ def test_preflight_has_no_warning_when_the_window_is_anonymous():
 
 
 class _AnonymousWindow:
+    def display_density(self):
+        return DisplayDensity(280)
+
     def capture_content(self):
         return screen_frame()
 

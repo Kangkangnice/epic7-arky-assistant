@@ -29,6 +29,7 @@ from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
     AdbContentTarget, AdbDeviceSpec,
     AdbEmulatorClient,
+    DisplayDensity,
     EmulatorNotFound,
     find_adb,
     discover_game_device,
@@ -140,6 +141,10 @@ class Epic7Window:
     def game_package(self) -> str:
         """检测时命中的游戏包名，用来区分国服与外服。"""
         return self._client.device.game_package
+
+    def display_density(self) -> DisplayDensity:
+        """环境检测读取的模拟器 DPI。"""
+        return self._client.display_density()
 
     # ── 抓图 ────────────────────────────────────────────────────────────────
 

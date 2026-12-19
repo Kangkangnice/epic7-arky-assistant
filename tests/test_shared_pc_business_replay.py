@@ -668,6 +668,56 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     assert any("收尾=已回到首页" in line for line in logs)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("tidy", ["none", "sell"])
+def test_craft_original_runs_from_lobby_through_receipt_and_returns(
+    monkeypatch, tmp_path, backend, tidy,
+):
+    _replay_craft_original(monkeypatch, tmp_path, backend, tidy, raw=True)
+
+
+def _replay_craft_original(monkeypatch, tmp_path, backend, tidy, *, raw):
+    def forbid(*_args):
+        pytest.fail("Original craft route built the full old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    group = "epic7_craft_equipment"
+    home = _frame(group, "home")
+    stages = _quick_menu_entry(
+        Stage("select_slot", home, (_click("select-slot", (690, 325, 835, 440)),)),
+        region=CRAFT_ENTRY,
+    ) + (
+        Stage("quantity_one", _frame(group, "qty_1"), (_click("set-quantity-10", (1790, 750, 1920, 850)),)),
+        Stage("quantity_ten", _frame(group, "qty_10"), (_click("open-confirm", (1680, 1000, 1820, 1110)),)),
+        Stage("confirm", _frame(group, "confirm"), (_click("confirm-craft", (1150, 790, 1300, 910)),)),
+    )
+    sort_actions = []
+    if tidy == "sell":
+        stages += (
+            Stage("result", _frame(group, "result"), (_click("open-tidy", (1570, 850, 1750, 965)),)),
+            Stage("tidy", _frame(group, "tidy"), (_click("quick-select", (0, 900, 530, 1115)),)),
+            Stage("selected", _frame(group, "quick_selected"), (_click("sell", (530, 980, 695, 1115)),)),
+            Stage("sell_confirm", _frame(group, "sell_confirm"), (_click("confirm-sell", (1100, 720, 1440, 1000)),)),
+        )
+        sort_actions = ["open-tidy", "quick-select", "sell", "confirm-sell"]
+    stages += (
+        Stage("receipt", _frame(group, "after_sell" if tidy == "sell" else "result"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("craft_home_after_result", home))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw, params={"tidy": tidy},
+    )
+    assert result.completed_cycles == 1
+    assert result.note == f"已制作 10 件双足飞龙·武器，共 1 轮，整理方式={'出售' if tidy == 'sell' else '不整理'}"
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "打开快捷菜单", "进入钢铁工坊", "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
+        *sort_actions, "受控返回大厅", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
 def _world_boss_battle() -> tuple[Stage, ...]:
     """One recorded, click-driven world-boss battle through its real receipt."""
 

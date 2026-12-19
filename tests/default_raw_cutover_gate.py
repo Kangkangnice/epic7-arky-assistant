@@ -18,6 +18,7 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
+    _replay_craft_original,
     _replay_penguin_purchase,
     _replay_sanctuary,
     _replay_world_boss,
@@ -128,6 +129,11 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
 def test_default_shop_drag_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_shop(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_craft_sells_and_returns_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_craft_original(monkeypatch, tmp_path, backend, "sell", raw=None)
 
 
 def test_default_daily_combo_without_old_canvas(monkeypatch, tmp_path, capfd, backend):

@@ -528,9 +528,13 @@ def _craft_equipment_runner_options(
     }
 
 
-def _build_craft_equipment(template_root: Path, state: str) -> CraftEquipmentStateMachine:
+def _build_craft_equipment(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> CraftEquipmentStateMachine:
     # 状态机每帧重判页面，default_state 只用于加载期校验，不拨状态。
-    return CraftEquipmentStateMachine(build_craft_equipment_templates(template_root))
+    return CraftEquipmentStateMachine(
+        build_craft_equipment_templates(template_root), content_pixels=content_pixels,
+    )
 
 
 def _build_story_star(template_root: Path, state: str) -> StoryStarStateMachine:
@@ -1694,6 +1698,8 @@ MODE_SPECS = {
             page.value for page in CraftPage if page is not CraftPage.UNKNOWN
         ),
         build_machine=_build_craft_equipment,
+        build_content_machine=partial(_build_craft_equipment, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=CraftEquipmentRunner,
         # 一轮 = 10 件，默认 20 轮 = 200 件；次数框表达的是轮数，可调整。
         default_cycles=CRAFT_DEFAULT_CYCLES,

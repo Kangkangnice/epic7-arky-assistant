@@ -219,6 +219,51 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 other = render_view(frame(name))[:, :, ::-1].copy()
                 self.assertIsNone(self.machine().locate_original_slot(other))
 
+    def test_original_craft_does_not_inherit_old_hunt_or_confirm_dialog(self) -> None:
+        def raw(name: str) -> np.ndarray:
+            return render_view(frame(name))[:, :, ::-1].copy()
+
+        machine = CraftEquipmentStateMachine(
+            build_craft_equipment_templates(TEMPLATES),
+            plan=CraftPlan(hunt="banshee"),
+            content_pixels=True,
+        )
+        fresh = machine.next_action(raw("qty_10"))
+        self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 214)))
+        next_action = machine.next_action(raw("hunt_banshee"))
+        self.assertEqual(next_action.name, "select-slot")
+
+        machine.plan = CraftPlan()
+        with self.assertRaisesRegex(UnrecognizedScreen, "没有本轮"):
+            machine.next_action(raw("confirm"))
+        action, _ = machine.preview(raw("qty_10"))
+        self.assertEqual(action.name, "open-confirm")
+        with self.assertRaisesRegex(UnrecognizedScreen, "没有本轮"):
+            machine.next_action(raw("confirm"))
+        self.assertEqual(machine.next_action(raw("qty_10")).name, "open-confirm")
+        self.assertEqual(machine.next_action(raw("confirm")).name, "confirm-craft")
+
+    def test_original_craft_refuses_contradictory_quantity_highlights(self) -> None:
+        one = render_view(frame("qty_1"))[:, :, ::-1]
+        contradictory = render_view(frame("qty_10"))[:, :, ::-1].copy()
+        contradictory[717:773, 1743:1818] = one[717:773, 1743:1818]
+        machine = CraftEquipmentStateMachine(
+            build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+        )
+        with self.assertRaisesRegex(UnrecognizedScreen, "档位存在冲突"):
+            machine.next_action(contradictory)
+
+    def test_original_craft_rejects_historical_tidy_and_result(self) -> None:
+        for name in ("result", "tidy", "sell_confirm", "extract_confirm"):
+            with self.subTest(fixture=name):
+                machine = CraftEquipmentStateMachine(
+                    build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+                )
+                original = render_view(frame(name))[:, :, ::-1].copy()
+                with self.assertRaises(UnrecognizedScreen):
+                    machine.next_action(original)
+                self.assertEqual(machine.completed_cycles, 0)
+
     def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
         machine = self.machine()
         original = render_view(frame("qty_1")).copy()

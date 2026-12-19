@@ -6,22 +6,8 @@
   "scale": "smooth",
   "states": {
     "running": {
-      "frames": [
-        "running/00.png",
-        "running/01.png",
-        "running/02.png",
-        "running/03.png",
-        "running/04.png",
-        "running/05.png"
-      ],
-      "duration_ms": [
-        320,
-        360,
-        480,
-        380,
-        360,
-        3100
-      ],
+      "frames": ["idle.png"],
+      "duration_ms": [1080],
       "loop": true
     },
     "success": {

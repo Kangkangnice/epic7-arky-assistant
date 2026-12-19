@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
+import math
+from pathlib import Path
 
-from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -13,6 +16,14 @@ from auto_game_unified.desktop_qt import brand
 _MANIFEST = json.loads((brand.MASCOT_ART / "animation.json").read_text(encoding="utf-8"))
 _ANIMATIONS = _MANIFEST["states"]
 _PHASE_TO_STATE = {"launch": "running", "handoff": "running", "complete": "success"}
+
+
+@lru_cache(maxsize=48)
+def _scaled_art(path: Path, pixels: int) -> QPixmap:
+    # 先平滑缩小，给绘制时的亚像素插值保留细节，避免漂浮时轮廓闪烁。
+    art = brand.artwork(path)
+    width = round(pixels * 1.35)
+    return art.scaledToWidth(width, Qt.SmoothTransformation) if width < art.width() else art
 
 
 class ArkyAnimation(QObject):
@@ -26,6 +37,11 @@ class ArkyAnimation(QObject):
         self._frame_index = 0
         self._timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
         self._timer.timeout.connect(self._advance)
+        self._drift = QVariantAnimation(self, duration=_ANIMATIONS["running"]["duration_ms"][0])
+        self._drift.setStartValue(0.0)
+        self._drift.setEndValue(1.0)
+        self._drift.setLoopCount(-1)
+        self._drift.valueChanged.connect(self.frame_changed)
 
     @property
     def state(self) -> str:
@@ -37,7 +53,13 @@ class ArkyAnimation(QObject):
 
     @property
     def is_animating(self) -> bool:
-        return self._timer.isActive()
+        return self._timer.isActive() or self._drift.state() == QVariantAnimation.Running
+
+    def offset(self, size: int) -> QPointF:
+        if self._drift.state() != QVariantAnimation.Running:
+            return QPointF()
+        phase = math.tau * self._drift.currentValue()
+        return QPointF(.005 * size * math.sin(phase), .013 * size * (math.cos(phase) - 1))
 
     def set_state(self, state: str) -> None:
         if state == self._state:
@@ -50,18 +72,22 @@ class ArkyAnimation(QObject):
         self._frame_index = 0
         animation = _ANIMATIONS.get(state)
         if animation is not None:
-            if brand.motion_enabled():
-                self._timer.start(animation["duration_ms"][0])
-            else:
+            if not brand.motion_enabled():
                 self._frame_index = animation.get("hold_frame", 0)
+            elif state == "running":
+                self._drift.start()
+            else:
+                self._timer.start(animation["duration_ms"][0])
         self.frame_changed.emit()
 
-    def pixmap(self) -> QPixmap:
+    def pixmap(self, pixels: int = 0) -> QPixmap:
         animation = _ANIMATIONS.get(self.state)
         path = animation["frames"][self.frame_index] if animation else _MANIFEST[self.state]
-        return brand.artwork(brand.MASCOT_ART / path)
+        art = brand.MASCOT_ART / path
+        return _scaled_art(art, pixels) if pixels else brand.artwork(art)
 
     def stop(self) -> None:
+        self._drift.stop()
         self._timer.stop()
 
     def _advance(self) -> None:
@@ -110,12 +136,13 @@ class ArkyMascot(QWidget):
         self._phase = phase
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if self._pose is not None and self.animation.state in ("idle", "stopped"):
-            art = brand.artwork(self._pose)
-        else:
-            art = self.animation.pixmap()
         size = min(self.width(), self.height())
+        pixels = round(size * self.devicePixelRatioF())
+        if self._pose is not None and self.animation.state in ("idle", "stopped"):
+            art = _scaled_art(self._pose, pixels)
+        else:
+            art = self.animation.pixmap(pixels)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         target = QRectF((self.width() - size) / 2, (self.height() - size) / 2, size, size)
-        painter.drawPixmap(target, art, QRectF(art.rect()))
+        painter.drawPixmap(target.translated(self.animation.offset(size)), art, QRectF(art.rect()))

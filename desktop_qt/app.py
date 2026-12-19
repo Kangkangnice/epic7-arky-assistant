@@ -489,9 +489,11 @@ class QtDesktopWindow(FluentWindow):
         self.navigationInterface.setMenuButtonVisible(False)
         self.navigationInterface.setReturnButtonVisible(False)
         self.navigationInterface.setIndicatorAnimationEnabled(False)
-        self.navigationInterface.panel.layout().setContentsMargins(6, 47, 6, 9)
+        self.navigationInterface.panel.layout().setContentsMargins(6, 22, 6, 9)
         self.widgetLayout.setContentsMargins(0, 36, 0, 0)
         self.titleBar.setFixedHeight(36)
+        self.titleBar.iconLabel.hide()
+        self.titleBar.titleLabel.hide()
         self.stackedWidget.setAnimationEnabled(False)
         # 首屏默认只占可用屏幕的一半左右，用户自己拖大；不要一开就铺满。
         # ⚠️ 不能写死像素：4K 与 1080p 上「1180x800」的含义完全不同。
@@ -518,9 +520,9 @@ class QtDesktopWindow(FluentWindow):
         panel = self.navigationInterface.panel
         header = QWidget(panel)
         header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(0, 2, 0, 22)
+        header_layout.setContentsMargins(0, 0, 0, 16)
         header_layout.setSpacing(1)
-        self.sidebar_mascot = ArkyMascot(header, height=94)
+        self.sidebar_mascot = ArkyMascot(header, height=112)
         header_layout.addWidget(self.sidebar_mascot)
         name = SubtitleLabel(brand.APP_NAME, header)
         name.setAlignment(Qt.AlignCenter)
@@ -2720,7 +2722,7 @@ class QtDesktopWindow(FluentWindow):
             for layout in (self.task_content_layout, self.logs_content_layout, self.about_content_layout):
                 layout.setContentsMargins(margin, 8, margin, 12)
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
-            self.sidebar_mascot.setFixedHeight(74 if short else 94)
+            self.sidebar_mascot.setFixedHeight(102 if short else 112)
             self.sidebar_landscape.setFixedHeight(70 if short else 94)
             self._log_min_height = 162 if short else 250
             self._log_max_height = 205 if short else 285

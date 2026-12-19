@@ -391,11 +391,11 @@ class _MascotOverhang(QWidget):
         animation.frame_changed.connect(self.update)
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        art = self._animation.pixmap()
+        art = self._animation.pixmap(round(_ART_SIZE * self.devicePixelRatioF()))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         target = QRectF(0, self.height() + _ART_TOP, _ART_SIZE, _ART_SIZE)
-        painter.drawPixmap(target, art, QRectF(art.rect()))
+        painter.drawPixmap(target.translated(self._animation.offset(_ART_SIZE)), art, QRectF(art.rect()))
 
 
 class RunPanel(QWidget):

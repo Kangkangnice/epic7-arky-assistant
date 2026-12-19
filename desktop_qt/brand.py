@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QLabel, QWidget
 
 from auto_game_unified.desktop_qt import design_tokens as t
@@ -43,7 +43,14 @@ ROUTE_ICONS = {
 
 @cache
 def artwork(path: Path) -> QPixmap:
-    return QPixmap(str(path))
+    pixmap = QPixmap(str(path))
+    if path == LOGO_256 or MASCOT_ART in path.parents:
+        # 深色界面中压低白色高光，保留轮廓透明度和原始应用图标。
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+        painter.fillRect(pixmap.rect(), QColor(25, 61, 110, 30))
+        painter.end()
+    return pixmap
 
 
 def app_icon() -> QIcon:

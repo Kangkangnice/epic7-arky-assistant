@@ -61,19 +61,27 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
         assert image.pixelColor(0, 0).alpha() == 0
 
 
-def test_running_mascot_has_a_long_rest_and_only_a_small_vertical_lift(qt_app):
-    from PySide6.QtGui import QImage
-
+def test_running_mascot_floats_continuously_on_the_original_cycle(qt_app, monkeypatch):
     from auto_game_unified.desktop_qt import brand, mascot
 
-    running = mascot._ANIMATIONS["running"]
-    assert sum(running["duration_ms"]) >= 4500
-    assert max(running["duration_ms"]) >= 2500
-    tops = []
-    for frame in running["frames"]:
-        image = QImage(str(brand.MASCOT_ART / frame))
-        tops.append(next(y for y in range(image.height()) if image.pixelColor(145, y).alpha() > 128))
-    assert 0 < max(tops) - min(tops) <= 9
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    animation = mascot.ArkyAnimation()
+    animation.set_state("running")
+    try:
+        assert animation._drift.duration() == 1080
+        positions = []
+        for ms in range(0, 1081, 20):
+            animation._drift.setCurrentTime(ms)
+            positions.append(animation.offset(122))
+        assert positions[0] == positions[-1]
+        assert 2 < max(p.y() for p in positions) - min(p.y() for p in positions) < 4
+        steps = [(a - b).manhattanLength() for a, b in zip(positions[:-1], positions[1:], strict=True)]
+        assert 0 < min(steps) <= max(steps) < .3
+        animation.set_state("success")
+        assert animation._drift.state() == animation._drift.State.Stopped
+        assert animation.offset(122).isNull()
+    finally:
+        animation.stop()
 
 
 def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
@@ -91,14 +99,14 @@ def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
         animation.set_state("running")
         assert animation.frame_index == 0
         assert frames.wait(500)
-        assert animation.frame_index == 1
         assert first.animation is second.animation is animation
-        assert animation.pixmap().cacheKey() == brand.artwork(
-            brand.ASSETS / "mascot" / "running" / "01.png"
-        ).cacheKey()
+        assert animation.pixmap().cacheKey() == brand.artwork(brand.HERO_ART).cacheKey()
+        offset = animation.offset(122)
+        assert not offset.isNull()
+        count = frames.count()
         animation.set_state("running")
-        assert animation.frame_index == 1
-        assert frames.count() == 2
+        assert animation.offset(122) == offset
+        assert frames.count() == count
         animation.set_state("idle")
         animation.set_state("running")
         assert animation.frame_index == 0
@@ -142,7 +150,8 @@ def test_reduced_motion_shows_approved_key_frames(qt_app, monkeypatch):
     frames = QSignalSpy(animation.frame_changed)
     idle_key = animation.pixmap().cacheKey()
     animation.set_state("running")
-    assert animation.frame_index == 0
+    assert animation.offset(122).isNull()
+    assert not animation.is_animating
     animation.set_state("failure")
     assert animation.frame_index == 5
     assert not frames.wait(260)

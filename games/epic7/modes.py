@@ -281,10 +281,13 @@ def _build_story(template_root: Path, state: str) -> StoryStateMachine:
     )
 
 
-def _build_expedition(template_root: Path, state: str) -> ExpeditionStateMachine:
+def _build_expedition(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> ExpeditionStateMachine:
     return ExpeditionStateMachine(
         template_root / "expedition",
         initial_state=ExpeditionState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -452,11 +455,14 @@ def _build_world_boss(
     )
 
 
-def _build_labyrinth_stone(template_root: Path, state: str) -> LabyrinthStoneStateMachine:
+def _build_labyrinth_stone(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> LabyrinthStoneStateMachine:
     # 模板子目录是 templates/labyrinth_stone；工厂必须把它当根，不能当 templates 根。
     return LabyrinthStoneStateMachine(
         template_root / "labyrinth_stone",
         initial_state=LabyrinthStoneState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -899,6 +905,8 @@ MODE_SPECS = {
         default_state=ExpeditionState.HOME.value,
         states=frozenset(state.value for state in ExpeditionState),
         build_machine=_build_expedition,
+        build_content_machine=partial(_build_expedition, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=ExpeditionRunner,
         # 开局不无脑回大厅：导航链四级（战斗菜单/赛季菜单/远征主页）都开放接力，
         # 业务页从通缉传单一路到公开招募也都接得住。
@@ -1453,6 +1461,7 @@ MODE_SPECS = {
             if state is not LabyrinthStoneState.FINISHED
         ),
         build_machine=_build_labyrinth_stone,
+        build_content_machine=partial(_build_labyrinth_stone, content_pixels=True),
         runner_type=LabyrinthStoneRunner,
         # 迷宫采购一天一次，跑一遍就结束 ⇒ 不给用户选。
         cycles_editable=False,

@@ -18,7 +18,8 @@
 业务手册见 docs/maintenance/labyrinth_stone.md。
 """
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
@@ -37,6 +38,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
     scan_repeated_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -72,6 +74,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
     SOLD_OUT_THRESHOLD,
     content_list_fingerprint,
+    raw_list_fingerprint,
     shop_fingerprint_distance,
     yellow_mask,
 )
@@ -408,12 +411,14 @@ class LabyrinthStoneStateMachine:
         templates: LabyrinthStoneTemplates | Path,
         *,
         initial_state: LabyrinthStoneState = LabyrinthStoneState.BATTLE_MENU,
+        content_pixels: bool = False,
     ) -> None:
         self.templates = (
             build_labyrinth_stone_templates(templates)
             if is_template_root(templates)
             else templates
         )
+        self._content_pixels = content_pixels
         self.state = initial_state
         self.completed_cycles = 0
         # 友情点数由路线选项控制，默认购买。
@@ -480,9 +485,52 @@ class LabyrinthStoneStateMachine:
 
     # ---- 视觉判据 ----
 
+    @contextmanager
+    def _search_window(self, screen: np.ndarray, box: tuple[int, int, int, int]):
+        if not self._content_pixels:
+            yield screen, box, self._REFERENCE_SIZE
+            return
+        left, top, width, height = box
+        ref_w, ref_h = self._REFERENCE_SIZE
+        clipped = (left, top, min(width, ref_w - left), min(height, ref_h - top))
+        with trace_reference_window(screen, screen, clipped) as pixels:
+            size = (pixels.shape[1], pixels.shape[0])
+            yield pixels, (0, 0, *size), size
+
+    def _reference_match(self, match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
+        if match is None or not self._content_pixels:
+            return match
+        point = (match.center[0] + box[0], match.center[1] + box[1])
+        if frame_geometry.to_render_point(point) is None:
+            return None
+        return replace(match, center=point)
+
+    def _locate_original(self, screen: np.ndarray, name: str) -> Match | None:
+        atom = self.templates.evidence.atom(name)
+        template = getattr(self.templates, name)
+        with self._search_window(screen, atom.region) as (pixels, region, size):
+            match = locate_with_fallback(
+                name, pixels, template, atom.threshold, region=region,
+                reference_size=size, mode=atom.match_mode, text=atom.text_fallback,
+            )
+        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+            box, literal = SHARED_TEXT_ANCHORS[name]
+            with self._search_window(screen, box) as (pixels, region, size):
+                match = confirm_text_template(pixels, template, region, literal, size)
+            return self._reference_match(match, box)
+        if match is None and name == "battle_start_button":
+            with self._search_window(screen, (95, 62, 210, 80)) as (pixels, region, size):
+                title = find_exact_text(pixels, region, "准备战斗", size, white_text=True)
+            if title is not None:
+                with self._search_window(screen, atom.region) as (pixels, region, size):
+                    match = find_exact_text(pixels, region, "战斗开始", size)
+        return self._reference_match(match, atom.region)
+
     def _locate(
         self, screen: np.ndarray, name: str, *, content_render: np.ndarray | None = None,
     ) -> Optional[Match]:
+        if self._content_pixels:
+            return self._locate_original(screen, name)
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
         if content_render is not None and name != "select_team_button":
@@ -531,12 +579,11 @@ class LabyrinthStoneStateMachine:
     def _best(self, screen: np.ndarray, name: str) -> Optional[Match]:
         """不打分的「最高分」：拿不到阈值也要看它到底几分（判淡入/过场用）。"""
         atom = self.templates.evidence.atom(name)
-        return find_best_template(
-            screen,
-            getattr(self.templates, name),
-            region=atom.region,
-            reference_size=atom.reference_size,
-        )
+        with self._search_window(screen, atom.region) as (pixels, region, size):
+            match = find_best_template(
+                pixels, getattr(self.templates, name), region=region, reference_size=size,
+            )
+        return self._reference_match(match, atom.region)
 
     def _locate_all(self, screen: np.ndarray, name: str) -> list[Match]:
         """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。
@@ -545,21 +592,17 @@ class LabyrinthStoneStateMachine:
         许可补测），返回顺序仍是分数从高到低 —— 与旧 ``find_all_templates`` 一致。
         """
         atom = self.templates.evidence.atom(name)
-        scan = scan_repeated_with_fallback(
-            name,
-            screen,
-            getattr(self.templates, name),
-            atom.threshold,
-            region=atom.region,
-            reference_size=atom.reference_size,
-            text=atom.text_fallback,
-            prefer_content_view=True,
-        )
+        with self._search_window(screen, atom.region) as (pixels, region, size):
+            scan = scan_repeated_with_fallback(
+                name, pixels, getattr(self.templates, name), atom.threshold,
+                region=region, reference_size=size, text=atom.text_fallback,
+                prefer_content_view=not self._content_pixels,
+            )
         if scan.rejection is not None:
             # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被
             # 当成「这一页没有这几行」，否则商店会静默变成「无可购买项」。
             raise InvalidVisualMeasurement(f"迷宫逐行锚点 {name}: {scan.rejection}")
-        return list(scan.matches)
+        return [found for match in scan.matches if (found := self._reference_match(match, atom.region)) is not None]
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""
@@ -636,12 +679,12 @@ class LabyrinthStoneStateMachine:
             SHOP_SOLD_OUT_REGION[2],
             190,
         )
-        match = find_best_template(
-            yellow,
-            self._sold_template_mask,
-            region=region,
-            reference_size=self._REFERENCE_SIZE,
-        )
+        with self._search_window(yellow, region) as (pixels, box, size):
+            match = find_best_template(
+                yellow_mask(pixels) if self._content_pixels else pixels,
+                self._sold_template_mask, region=box, reference_size=size,
+            )
+        match = self._reference_match(match, region)
         if match is None or abs(match.center[1] - y) > BUY_ROW_PAIR_TOLERANCE:
             return 0.0
         return float(match.score)
@@ -679,7 +722,7 @@ class LabyrinthStoneStateMachine:
             for match in self._locate_all(screen, name)
         ]
         buttons = self._locate_all(screen, "buy_button")
-        yellow = yellow_mask(screen)
+        yellow = screen if self._content_pixels else yellow_mask(screen)
         for button in sorted(buttons, key=lambda match: match.center[1]):
             y = button.center[1]
             if any(
@@ -690,7 +733,7 @@ class LabyrinthStoneStateMachine:
                 continue
             if self._row_sold_out(yellow, y):
                 continue
-            live = button_white_pixels(screen, button.center)
+            live = button_white_pixels(screen, button.center, content_pixels=self._content_pixels)
             icon_kind = next(
                 (
                     kind
@@ -707,7 +750,7 @@ class LabyrinthStoneStateMachine:
             # 名字判据走 OCR：读整行名，含「强化石」才算强化石行。
             # 名字本身就是文字，OCR 不受字体画法/单个字形缩放影响；
             # 单字模板在 PC 上会失配（实测 0.599 < 0.8），模拟器与 PC 统一用 OCR。
-            name = read_shop_row_name(screen, y, MERCHANT_ROW)
+            name = read_shop_row_name(screen, y, MERCHANT_ROW, **({"content_pixels": True} if self._content_pixels else {}))
             if icon_kind is None:
                 if not (category_ok and name is not None and name.endswith("强化石")):
                     # 没售罄却没认出货：这一行不买，记下来由收尾报出去。
@@ -958,7 +1001,7 @@ class LabyrinthStoneStateMachine:
         #   ① 模板匹配过 0.30（走路/淡入帧实测 0.337，站定 1.000）
         #   ② 左上角那坨蓝色占比过 0.15（走路帧 0.20，站定 0.27~0.28）
         best = self._best(screen, "map_button")
-        ratio, centroid = map_button_blue_blob(screen)
+        ratio, centroid = map_button_blue_blob(screen, content_pixels=self._content_pixels)
         if best is not None and best.score >= MAP_BUTTON_MIN_SCORE:
             point = best.center
             how = f"模板 {best.score:.2f}"
@@ -1090,17 +1133,24 @@ class LabyrinthStoneStateMachine:
         )
 
     @staticmethod
-    def _shop_row_band(screen: np.ndarray, top: int, bottom: int) -> np.ndarray:
+    def _shop_row_band(screen: np.ndarray, top: int, bottom: int, *, content_pixels: bool = False) -> np.ndarray:
         """Read a merchandise row band around a legacy match without resampling."""
         left, _, width, _ = SHOP_LIST_CONTENT_REGION
-        return crop_at_legacy_region(screen, (left, top, width, bottom - top))
+        region = (left, top, width, bottom - top)
+        if content_pixels:
+            roi = frame_geometry.render_roi_for_legacy_region(screen, region, clip_reference=True)
+            if roi is None:
+                return screen[:0, :0]
+            return roi.pixels
+        return crop_at_legacy_region(screen, region)
 
     def _shop_signature(self, screen: np.ndarray) -> tuple[tuple[int, np.ndarray], ...]:
+        ref_bottom = self._REFERENCE_SIZE[1] if self._content_pixels else screen.shape[0]
         # Anchor each row to its item icon and full name, away from its quota/button.
         return tuple(
-            (y, self._shop_row_band(screen, y - 70, y - 15).copy())
+            (y, self._shop_row_band(screen, y - 70, y - 15, content_pixels=self._content_pixels).copy())
             for button in self._locate_all(screen, "buy_button")
-            if 236 <= (y := button.center[1]) <= min(screen.shape[0] - 1, 1090)
+            if 236 <= (y := button.center[1]) <= min(ref_bottom - 1, 1090)
         )
 
     @staticmethod
@@ -1111,8 +1161,9 @@ class LabyrinthStoneStateMachine:
         )
 
     @staticmethod
-    def _shop_list_fingerprint(screen: np.ndarray) -> str:
-        return content_list_fingerprint(screen, SHOP_LIST_CONTENT_REGION)
+    def _shop_list_fingerprint(screen: np.ndarray, *, content_pixels: bool = False) -> str:
+        read = raw_list_fingerprint if content_pixels else content_list_fingerprint
+        return read(screen, SHOP_LIST_CONTENT_REGION)
 
     def _shop_scroll_moved(self, screen: np.ndarray) -> bool:
         """下滑后列表指纹变了没有：与秘密商店同一把尺子和同一个阈值。"""
@@ -1120,7 +1171,8 @@ class LabyrinthStoneStateMachine:
             return False
         return (
             shop_fingerprint_distance(
-                self._shop_list_fingerprint(screen), self._shop_fp_before_scroll
+                self._shop_list_fingerprint(screen, content_pixels=self._content_pixels),
+                self._shop_fp_before_scroll,
             )
             >= LIST_FINGERPRINT_CHANGE_BITS
         )
@@ -1139,16 +1191,16 @@ class LabyrinthStoneStateMachine:
             target = y - SHOP_BOTTOM_OFFSET
             if target - tolerance < 166:
                 continue
-            if best_match(self._shop_row_band(screen, y, y + len(before)), before)[0] >= 0.88:
+            if best_match(self._shop_row_band(screen, y, y + len(before), content_pixels=self._content_pixels), before)[0] >= 0.88:
                 continue
             # 同款商品可能在别行得到更高分，只在预期位移附近核对。
-            region = self._shop_row_band(screen, target - tolerance, target + len(before) + tolerance)
+            region = self._shop_row_band(screen, target - tolerance, target + len(before) + tolerance, content_pixels=self._content_pixels)
             score, (_, dy) = best_match(region, before)
             if score < 0.88:
                 continue
             offsets.append(SHOP_BOTTOM_OFFSET + tolerance - dy)
             mid = y - partial
-            mid_region = self._shop_row_band(screen, mid - tolerance, mid + len(before) + tolerance)
+            mid_region = self._shop_row_band(screen, mid - tolerance, mid + len(before) + tolerance, content_pixels=self._content_pixels)
             if best_match(mid_region, before)[0] < 0.88:
                 distinct = True
         return distinct and len(offsets) >= 2 and max(offsets) - min(offsets) <= tolerance
@@ -1162,11 +1214,11 @@ class LabyrinthStoneStateMachine:
         ):
             return False
         y = self.pending_row
-        if read_shop_row_name(screen, y, MERCHANT_ROW) != self.pending_name:
+        if read_shop_row_name(screen, y, MERCHANT_ROW, **({"content_pixels": True} if self._content_pixels else {})) != self.pending_name:
             return False
-        if not self._row_sold_out(yellow_mask(screen), y):
+        if not self._row_sold_out(screen if self._content_pixels else yellow_mask(screen), y):
             return False
-        quota = read_shop_row_quota(screen, y, MERCHANT_ROW)
+        quota = read_shop_row_quota(screen, y, MERCHANT_ROW, **({"content_pixels": True} if self._content_pixels else {}))
         if quota is not None and self.pending_quota is not None:
             remaining, limit = self.pending_quota
             if quota != (remaining - 1, limit):
@@ -1209,7 +1261,7 @@ class LabyrinthStoneStateMachine:
                 raise ShopScanUnconfirmed(
                     f"迷宫商店第 {button.center[1]} 行商品名未确认：{name}"
                 )
-            quota = read_shop_row_quota(screen, button.center[1], MERCHANT_ROW)
+            quota = read_shop_row_quota(screen, button.center[1], MERCHANT_ROW, **({"content_pixels": True} if self._content_pixels else {}))
             self.pending_name = name
             self.pending_quota = quota
             self.buy_armed = True
@@ -1241,7 +1293,9 @@ class LabyrinthStoneStateMachine:
                 )
         if self.shop_scrolls < MAX_SHOP_SCROLLS:
             self._shop_scroll_candidate = self._shop_signature(screen)
-            self._shop_fp_candidate = self._shop_list_fingerprint(screen)
+            self._shop_fp_candidate = self._shop_list_fingerprint(
+                screen, content_pixels=self._content_pixels,
+            )
             sold_out = self._sold_out_stone_rows(screen)
             footer = self._locate(screen, "shop_footer") or self._required(screen, "shop_title")
             return self._action(
@@ -1269,7 +1323,7 @@ class LabyrinthStoneStateMachine:
         """
         categories = self._locate_all(screen, "stone_category")
         buttons = self._locate_all(screen, "buy_button")
-        yellow = yellow_mask(screen)
+        yellow = screen if self._content_pixels else yellow_mask(screen)
         sold: list[tuple[int, int]] = []
         for button in sorted(buttons, key=lambda match: match.center[1]):
             y = button.center[1]
@@ -1280,7 +1334,7 @@ class LabyrinthStoneStateMachine:
             )
             if not category_ok:
                 continue
-            name = read_shop_row_name(screen, y, MERCHANT_ROW)
+            name = read_shop_row_name(screen, y, MERCHANT_ROW, **({"content_pixels": True} if self._content_pixels else {}))
             if name is None or not name.endswith("强化石"):
                 continue
             if self._row_sold_out(yellow, y):
@@ -1302,7 +1356,7 @@ class LabyrinthStoneStateMachine:
             )
         button = self._required(screen, "buy_dialog_confirm")
         if self.pending_name is None or (
-            read_shop_text(screen, (950, 550, 310, 52)) != self.pending_name
+            read_shop_text(screen, (950, 550, 310, 52), **({"content_pixels": True} if self._content_pixels else {})) != self.pending_name
         ):
             raise ShopScanUnconfirmed("迷宫商店购买确认未匹配本次商品，保留现场")
         return self._action(

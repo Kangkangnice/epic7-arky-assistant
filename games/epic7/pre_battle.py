@@ -1,9 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import to_render_point
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.matcher import (
     Match,
     load_template,
@@ -85,9 +87,23 @@ class QuickBattleDetector:
         threshold: float,
         *,
         text: bool = False,
+        content_pixels: bool = False,
     ):
         # 与路线共用同一套兜底口径：模拟器仍是原样比对；PC 文字类锚点按
         # AtomEvidence.text_fallback 的方式走低通 + 近原生尺度，阈值不放宽。
+        if content_pixels:
+            x, y, w, h = self._REGION
+            with trace_reference_window(screen, screen, self._REGION) as roi:
+                match = locate_with_fallback(
+                    name, roi, template, threshold,
+                    region=(0, 0, w, h), reference_size=(w, h), text=text,
+                )
+            if match is None:
+                return None
+            point = (match.center[0] + x, match.center[1] + y)
+            if to_render_point(point) is None:
+                return None
+            return replace(match, center=point)
         return locate_with_fallback(
             name,
             screen,
@@ -103,19 +119,23 @@ class QuickBattleDetector:
         screen: np.ndarray,
         *,
         normal_start: Match | None,
+        content_pixels: bool = False,
     ) -> PreBattleObservation:
+        geometry = {"content_pixels": True} if content_pixels else {}
         quick = self._locate(
             screen,
             "quick_battle_button",
             self.templates.quick_button,
             self._BUTTON_THRESHOLD,
             text=True,
+            **geometry,
         )
         switch = self._locate(
             screen,
             "quick_battle_switch",
             self.templates.quick_switch,
             self._SWITCH_THRESHOLD,
+            **geometry,
         )
         state = classify_pre_battle_evidence(
             normal_observed=normal_start is not None,

@@ -1556,3 +1556,20 @@ def test_original_maze_merchant_reads_match_reference(name, backend):
                 assert read_row(
                     raw, y, labyrinth_stone.MERCHANT_ROW, content_pixels=True,
                 ) == read_row(screen, y, labyrinth_stone.MERCHANT_ROW)
+
+
+def test_original_maze_signature_uses_reference_y_at_screen_bottom(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    legacy = frame("shop_clipped_bottom_row_live_20261019")
+    original = frame_geometry.render_view(legacy)
+    expected = build_machine()
+    native = build_machine(_content_pixels=True)
+    for machine in (expected, native):
+        # Deliberately straddle the raw-height boundary while staying inside
+        # the searchable reference-space shelf.
+        monkeypatch.setattr(machine, "_locate_all", lambda *_: [Match((1792, 1086), 0.99)])
+    reference, = expected._shop_signature(legacy)
+    measured, = native._shop_signature(original)
+    assert reference[0] == measured[0] == 1086
+    np.testing.assert_array_equal(measured[1], reference[1])

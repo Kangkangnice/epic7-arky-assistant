@@ -3858,6 +3858,7 @@ def test_common_matcher_crop_preserves_shared_navigation_observations(monkeypatc
         assert got == inspect(backend, screen), name
 
 
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
 @pytest.mark.parametrize(("backend", "source", "target"), [
     ("emulator", "season", "general"),
     ("emulator", "general", "season"),
@@ -3865,7 +3866,9 @@ def test_common_matcher_crop_preserves_shared_navigation_observations(monkeypatc
     ("emulator", "activity", "season"),
     ("pc", "pc-season", "general"),
 ])
-def test_battle_tab_switch_uses_target_state_when_old_locator_misses(backend, source, target, monkeypatch):
+def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backend, source, target, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
     frames = {
         "general": labyrinth_fixture("battle_menu"),
         "season": fixture("expedition_season_menu"),
@@ -3873,13 +3876,15 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(backend, so
         "pc-season": labyrinth_pc_fixture("season_menu_pc_20261104"),
     }
     current, destination = frames[source], frames[target]
+    if raw:
+        current, destination = map(frame_geometry.render_view, (current, destination))
     desired, anchor = (
         ("battle_menu", "battle_general_tab") if target == "general"
         else ("season_menu", "expedition_season_tab")
     )
     clicks = []
     landed = iter([destination, destination])
-    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None)
+    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None, raw_landscape_capture=raw)
     nav = Epic7Navigator(build_navigation_templates(TEMPLATES), rt, sleep=lambda _: None)
     original = nav._locate
     fail_once = source == "activity" and target == "general"
@@ -4061,16 +4066,50 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_season_switch_requires_confirmed_unselected_target(backend):
+    from auto_game_unified.core import frame_geometry
+
+    source = frame_geometry.render_view(fixture("expedition_battle_menu"))
+    clicks = []
+    current = source.copy()
+    runtime = Runtime(lambda: current.copy(), clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), runtime, sleep=lambda _: None)
+    with matcher.matching_backend(backend):
+        label = "expedition_season_tab"
+        unselected = nav._locate_battle_switch(source, label)
+        assert unselected is not None
+        point = frame_geometry.to_render_point(unselected.center)
+        assert point is not None
+        x, y = point
+        current[y+15:y+30, x-28:x+29] = (40, 72, 100)
+        # The label locates normally; only the selection evidence became unclear.
+        assert nav._locate(current, label) is not None
+        assert nav._locate_battle_switch(current, label) is None
+        with pytest.raises(RuntimeError, match="缺少导航锚点"):
+            nav._transition("battle_menu", "season_menu", label, "打开赛季", source_screen=current)
+    assert clicks == []
+
+
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("source", [
     "expedition_battle_menu", "expedition_season_menu", "battle_menu_third_tab_20261012",
 ])
-def test_battle_tabs_return_home_via_quick_menu_not_escape(backend, source):
+def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source, monkeypatch):
+    from auto_game_unified.core import frame_geometry
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     # Independent historical screenshots, not a continuous capture from one client.
     frames = tuple(read_rgb_fixture(
         FIXTURES / f"{name}.png", crop_to_reference=False,
     ) for name in (source, "quick_menu_over_arena_live_20261030", "lobby"))
+    if raw:
+        frames = tuple(frame_geometry.render_view(frame) for frame in frames)
+
+        def forbid(_screen):
+            pytest.fail("return from the battle menu must not construct the old canvas")
+
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
     route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
     attempts = []
     captures = [0, 0, 0]
@@ -4089,7 +4128,9 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(backend, source):
         def back(self, _action):
             pytest.fail("The battle menu return contract must not send Esc")
 
-    runtime = ReplayRuntime(capture=capture, click=lambda _: pytest.fail("Unexpected input"))
+    runtime = ReplayRuntime(
+        capture=capture, click=lambda _: pytest.fail("Unexpected input"), raw_landscape_capture=raw,
+    )
     with matcher.matching_backend(backend):
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES), runtime, template_root=TEMPLATES, sleep=lambda _: None,

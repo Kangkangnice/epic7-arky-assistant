@@ -19,7 +19,7 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry, matcher
-from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
@@ -977,13 +977,27 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_expedition_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", (False, True))
+def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend, raw):
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, *, raw, manual=False):
     """远征：自动战斗（只等）→ 结算确认 → 胜利结算 → 返回远征主页。
 
     战斗页自动已开 ⇒ 生产合同是「不点、只等」，写成等待型分段；结算、胜利结算、
     返回主页三处回执与 ``completed_cycles`` 全部由真实 Runner 的状态提交产出。
     """
-    stages = (
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    start = (
+        Stage(
+            "expedition_manual",
+            _frame("epic7_expedition", "battle_manual_waiting_live"),
+            (_click("enable-auto-battle", (1670, 75, 1710, 120)),),
+        ),
+    ) if manual else ()
+    stages = start + (
         Stage(
             "expedition_battle_auto_already_on",
             _frame("epic7_expedition", "battle_auto_already_on_live"),
@@ -1014,14 +1028,74 @@ def test_expedition_default_battle_to_result_receipt(monkeypatch, tmp_path, back
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "expedition", stages, backend=backend
+        monkeypatch, tmp_path, "expedition", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
-    assert [action for _, action in observed] == [
+    assert [action for _, action in observed] == (["enable-auto-battle"] if manual else []) + [
         "confirm-result", "close-expedition-victory",
         "return-to-expedition-home", "受控返回大厅",
     ]
     assert "expedition_battle_auto_already_on" not in [name for name, _ in observed]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_expedition_original_manually_started_battle_toggles_once(monkeypatch, tmp_path, backend):
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=True, manual=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(("frame_name", "expected"), [
+    ("difficulty_3_selected", "confirm-difficulty-3"),
+    ("difficulty_pc_live_20261205_phase1", "confirm-difficulty-1"),
+])
+def test_expedition_original_difficulty_receipt_matches_archived_screen(backend, frame_name, expected):
+    frame = _frame("epic7_expedition", frame_name)
+    spec = get_mode("expedition")
+    assert spec.build_content_machine is not None
+    with matcher.matching_backend(backend):
+        legacy = spec.build_machine(TEMPLATES, "difficulty")
+        native = spec.build_content_machine(TEMPLATES, "difficulty")
+        assert native.next_action(frame_geometry.render_view(frame)) == legacy.next_action(frame)
+        observation = native.next_action(frame_geometry.render_view(frame))
+        assert observation is not None
+        assert observation.name == expected
+        assert observation.point == (1125, 945)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_expedition_original_from_lobby_via_activity_tab_to_empty_posters(monkeypatch, tmp_path, backend):
+    _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, raw=True)
+
+
+def _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, *, raw):
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    nav = "epic7_navigation"
+    route = "epic7_expedition"
+    stages = (
+        Stage("lobby", _frame(nav, "lobby"), (_click("进入战斗菜单", (1700, 400, 1920, 580)),)),
+        Stage(
+            "activity_tab", _frame(nav, "battle_menu_third_tab_20261012"),
+            (_click("切换到赛季", (410, 185, 540, 275)),),
+        ),
+        Stage(
+            "season_tab", _frame(nav, "expedition_season_menu_live_20260917"),
+            (_click("进入远征队", (1430, 290, 1910, 445)),),
+        ),
+        Stage("home", _frame(route, "home"), (_click("open-my-posters", (1250, 940, 1840, 1110)),)),
+        Stage("empty_posters", _frame(route, "empty_posters_live"), (_back("受控返回大厅"),)),
+        Stage("home_after_close", _frame(route, "home"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("season_after_close", _frame(nav, "expedition_season_menu_live_20260917")))
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "expedition", stages,
+        backend=backend, max_cycles=None, runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 0
+    assert result.resource_exhausted is True
+    assert "confirm-result" not in [action for _, action in observed]
+    assert any("没有可用的通缉传单" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 
 
@@ -1206,3 +1280,96 @@ def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
     assert result.note == "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
     assert any(action == "confirm-support" for _, action in observed)
     assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("receipt", [True, False], ids=["confirmed-row", "unchanged-row"])
+def test_labyrinth_original_purchase_scroll_and_return(monkeypatch, tmp_path, backend, receipt):
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=True, receipt=receipt)
+
+
+def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt):
+    from auto_game_unified.games.epic7 import labyrinth_stone as maze
+    from auto_game_unified.tests.test_labyrinth_stone import sold_row
+
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    group = "epic7_labyrinth_stone"
+
+    def frame(name):
+        return _frame(group, name)
+
+    def stage(name, action, rect):
+        return Stage(name, frame(name), (_click(action, rect),))
+
+    # Preserve the actual purchase dialog and final shelf. Composite
+    # intervening shelf frames isolate one eligible stone and its receipt.
+    shop = frame("shop")
+    for y in (299, 516, 951):
+        shop = sold_row(shop, y)
+    sold = sold_row(shop, 734)
+    map_drag = InputEvent(
+        "swipe", "labyrinth-map-pan", start=maze.MAP_PAN_START, end=maze.MAP_PAN_END,
+        duration_ms=maze.MAP_PAN_DURATION_MS,
+    )
+    shop_drag = InputEvent(
+        "swipe", "labyrinth-shop-scroll", start=maze.SHOP_SCROLL_START, end=maze.SHOP_SCROLL_END,
+        duration_ms=maze.SHOP_SCROLL_DURATION_MS,
+    )
+    stages = (
+        Stage(
+            "lobby", _frame("epic7_navigation", "lobby"),
+            (_click("进入战斗菜单", (1790, 500, 1850, 580)),),
+        ),
+        stage("battle_menu", "open-labyrinth", (1035, 320, 1090, 380)),
+        stage("labyrinth_list", "open-labyrinth-entry", (1640, 450, 1690, 520)),
+        stage("labyrinth_detail", "open-team", (1590, 1015, 1660, 1100)),
+        stage("team_ready", "start-battle", (1590, 1015, 1660, 1100)),
+        stage("story", "skip-story", (1780, 80, 1850, 135)),
+        stage("room", "open-map", (75, 100, 125, 160)),
+        Stage("map", frame("map"), (_click("pan-map", (290, 610, 310, 630)), map_drag)),
+        stage("map_pinned", "use-exit-pin", (675, 105, 725, 155)),
+        stage("teleport_confirm", "confirm-teleport", (1080, 750, 1160, 845)),
+        stage("room_west", "walk-west", (145, 805, 200, 875)),
+        stage("merchant_room", "open-shop", (910, 580, 1005, 640)),
+        Stage("shop", shop, (_click("buy-stone", (1775, 715, 1810, 752)),)),
+        stage("buy_confirm", "confirm-buy", (1090, 790, 1160, 855)),
+    )
+    if not receipt:
+        # Returning to an unchanged shelf cannot confirm a debit or authorize
+        # another input, including a second purchase or premature closeout.
+        stages += (Stage("shop_unconfirmed", shop),)
+        monkeypatch.setitem(maze.LabyrinthStoneRunner._TIMEOUT_SECONDS, maze.LabyrinthStoneState.SHOP, 6)
+        with pytest.raises(PurchaseReceiptUnclear, match="购买已提交"):
+            _run_replay(
+                monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,
+                runtime_content_capture=True, raw_landscape_capture=raw,
+            )
+        return
+
+    stages += (
+        Stage("shop_receipt", sold, (shop_drag,)),
+        stage("shop_mostly_bought", "leave-shop", (45, 75, 110, 140)),
+        Stage("merchant_room_return", frame("merchant_room"), (_click("open-pause", (1810, 65, 1880, 120)),)),
+        stage("pause_menu", "give-up", (925, 420, 1000, 500)),
+        stage("giveup_confirm", "confirm-give-up", (1090, 705, 1160, 775)),
+        stage("detail_after_giveup", "open-quick-menu", (1810, 75, 1890, 135)),
+        stage("quick_menu", "go-tavern", (1640, 900, 1740, 1000)),
+        Stage("lobby_done", _frame("epic7_navigation", "lobby")),
+    )
+    result, _, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.closeout_warning is None
+    assert sum(action == "confirm-buy" for _, action in observed) == 1
+    assert "强化石 1 件" in result.note
+    assert ("shop_receipt", "labyrinth-shop-scroll") in observed
+
+
+def _forbid_original_replay_canvas(monkeypatch):
+    def forbid(_frame):
+        pytest.fail("explicit original replay built the full old canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)

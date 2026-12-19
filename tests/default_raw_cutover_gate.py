@@ -19,7 +19,10 @@ from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_craft_original,
+    _replay_expedition_battle_receipt,
+    _replay_expedition_empty_posters,
     _replay_knights_donation,
+    _replay_labyrinth_purchase,
     _replay_penguin_purchase,
     _replay_pet_adoption,
     _replay_sanctuary,
@@ -160,3 +163,18 @@ def test_default_pet_shop_drag_and_receipt_without_old_canvas(monkeypatch, tmp_p
 def test_default_knights_donation_route_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_knights_donation(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_expedition_receipts_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_expedition_from_activity_tab_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_labyrinth_purchase_scroll_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=None, receipt=True)

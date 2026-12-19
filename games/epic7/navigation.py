@@ -2184,6 +2184,14 @@ class Epic7Navigator:
         retry_reason = f"导航重试 {action}"
         # 「扫完仍找不到 ⇒ 先退一层再试」只做一次（见下面的分支）。
         def locate_anchor(screen: np.ndarray, threshold: float) -> Match | None:
+            if battle_tab_switch and self._raw_navigation_capture(screen):
+                # A label template can still match a changing or obscured tab.
+                # Keep the established click point only after its own state
+                # proves that the target is not selected on this same frame.
+                state_target = self._locate_battle_switch(screen, anchor)
+                if state_target is None:
+                    return None
+                return self._locate(screen, anchor, threshold) or state_target
             known = self._locate(screen, anchor, threshold, lobby_text_fallback=source == "lobby")
             if known is not None or not battle_tab_switch:
                 return known

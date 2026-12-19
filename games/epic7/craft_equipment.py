@@ -293,6 +293,15 @@ class CraftEquipmentMachine:
 
 # ---- 视觉层：把真机帧变成 Observation，再把动作变成带落点的 RouteAction ----------------
 
+def _slot_level_mask(rgb: np.ndarray) -> np.ndarray:
+    """Keep the gold level glyph, not the equipment art underneath it."""
+    red, green, blue = rgb.astype(np.int16).transpose(2, 0, 1)
+    return (
+        (red >= 163) & (green >= 130) & (red - blue > 54)
+        & (green - blue > 40) & (np.abs(red - green) < 65)
+    ).astype(np.uint8) * 255
+
+
 @dataclass(frozen=True)
 class CraftEquipmentTemplates:
     home_hint: np.ndarray
@@ -301,6 +310,7 @@ class CraftEquipmentTemplates:
     qty_1_selected: np.ndarray
     qty_10_unselected: np.ndarray
     hunt_icons: tuple[tuple[str, np.ndarray], ...]
+    slot_level_glyph: np.ndarray
     confirm_hint: np.ndarray
     confirm_craft_button: np.ndarray
     result_title: np.ndarray
@@ -333,6 +343,7 @@ def build_craft_equipment_templates(
         qty_1_selected=one("qty_1_selected"),
         qty_10_unselected=one("qty_10_unselected"),
         hunt_icons=tuple((key, one(f"hunt_{key}_icon")) for key, *_ in HUNT_TABS),
+        slot_level_glyph=one("slot_level_glyph"),
         confirm_hint=one("confirm_hint"),
         confirm_craft_button=one("confirm_craft_button"),
         result_title=one("result_title"),
@@ -459,6 +470,9 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         """Find the planned hunt control and confirm its state on one original RGB frame."""
         if self._observe_page(screen, content_pixels=True) not in (CraftPage.HOME, CraftPage.SELECTED):
             return None
+        return self._locate_hunt_control(screen)
+
+    def _locate_hunt_control(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
         region = ContentSearchRegion.from_legacy((210, 151, 790, 130))
         x, y, _, _ = region.rect
         controls: list[tuple[str, tuple[int, int], bool]] = []
@@ -489,6 +503,58 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             if key == self.plan.hunt:
                 return (x + cx, y + cy), selected
         return None
+
+    def locate_original_slot(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
+        """Read the planned slot's center and selection from the six-card layout."""
+        page = self._observe_page(screen, content_pixels=True)
+        if page not in (CraftPage.HOME, CraftPage.SELECTED):
+            return None
+        hunt = self._locate_hunt_control(screen)
+        if hunt is None or not hunt[1]:
+            return None
+        region = ContentSearchRegion((400, 230, 680, 755))
+        x, y, _, _ = region.rect
+        with trace_content_search(screen, region) as pixels:
+            matches = find_all_templates(
+                _slot_level_mask(pixels), _slot_level_mask(self.templates.slot_level_glyph),
+                0.74, min_gap=44,
+            )
+            if len(matches) != 6:
+                return None
+            top, a, b, c, d, bottom = sorted((m.center for m in matches), key=lambda p: p[1])
+            helmet, necklace = sorted((a, b))
+            armor, ring = sorted((c, d))
+            if not (
+                abs(helmet[1] - necklace[1]) <= 4 and abs(armor[1] - ring[1]) <= 4
+                and abs(helmet[0] - armor[0]) <= 4 and abs(necklace[0] - ring[0]) <= 4
+                and 450 <= necklace[0] - helmet[0] <= 470
+                and 250 <= armor[1] - helmet[1] <= 265
+                and 125 <= helmet[1] - top[1] <= 145
+                and 125 <= bottom[1] - armor[1] <= 145
+                and abs(top[0] * 2 - helmet[0] - necklace[0]) <= 8
+                and abs(bottom[0] - top[0]) <= 4
+            ):
+                return None
+            controls = dict(zip(
+                ("weapon", "helmet", "necklace", "armor", "ring", "boots"),
+                (top, helmet, necklace, armor, ring, bottom), strict=True,
+            ))
+            selected = set()
+            for key, (cx, cy) in controls.items():
+                # The gold level glyph is near the upper-left corner of the card.
+                border = pixels[cy - 24:cy + 106, cx - 30:cx + 102]
+                if border.shape != (130, 132, 3):
+                    return None
+                red, green, blue = border.astype(np.int16).transpose(2, 0, 1)
+                cyan = (blue > 155) & (green > 145) & (blue - red > 40) & (green - red > 25)
+                # Require a frame on all four edges, not cyan pixels in the gear art.
+                if min(cyan[:12].sum(), cyan[-12:].sum(),
+                       cyan[:, :12].sum(), cyan[:, -12:].sum()) >= 25:
+                    selected.add(key)
+            if len(selected) != int(page is CraftPage.SELECTED):
+                return None
+            cx, cy = controls[self.plan.slot]
+        return (x + cx + 36, y + cy + 44), self.plan.slot in selected
 
     def locate_original_quantity_change(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Return an original-content target only for a positively confirmed 1 → 10 switch."""

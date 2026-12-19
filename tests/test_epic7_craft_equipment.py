@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import render_view
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.craft_equipment import (
     CraftEquipmentStateMachine,
     CraftPage,
@@ -150,6 +151,73 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             covered = render_view(frame("confirm"))[:, :, ::-1].copy()
             covered[112:210, 220:970] = row
             self.assertIsNone(machine.locate_original_hunt(covered))
+
+    def test_original_slots_use_the_same_layout_for_all_five_hunts(self) -> None:
+        targets = {
+            "weapon": (758, 327), "helmet": (529, 462), "armor": (529, 719),
+            "necklace": (989, 461), "ring": (989, 719), "boots": (758, 854),
+        }
+        with matching_backend("emulator"):
+            for hunt in ("dragon", "golem", "banshee", "azimanak", "caides"):
+                raw = render_view(frame(f"hunt_{hunt}"))[:, :, ::-1].copy()
+                for slot, point in targets.items():
+                    with self.subTest(hunt=hunt, slot=slot):
+                        machine = self.machine(hunt=hunt, slot=slot)
+                        self.assertEqual(machine.locate_original_slot(raw), (point, False))
+                        self.assertEqual(machine.completed_cycles, 0)
+                        self.assertIs(machine.state, CraftPage.HOME)
+
+    def test_original_slot_selection_matches_archived_card_highlight(self) -> None:
+        cases = (
+            ("emulator", "qty_1", "weapon"),
+            ("emulator", "slot_helmet", "helmet"),
+            ("emulator", "slot_armor", "armor"),
+            ("emulator", "slot_necklace", "necklace"),
+            ("emulator", "slot_ring", "ring"),
+            ("emulator", "slot_boots", "boots"),
+            ("pc", "craft_menu_pc_live_20261204", "weapon"),
+            ("pc", "craft_menu_timeout_pc_live_20261204", "weapon"),
+        )
+        for backend, name, selected in cases:
+            raw = render_view(frame(name))[:, :, ::-1].copy()
+            with self.subTest(fixture=name), matching_backend(backend):
+                target = self.machine(slot=selected).locate_original_slot(raw)
+                self.assertIsNotNone(target)
+                self.assertTrue(target[1])
+                other = self.machine(slot="armor" if selected == "weapon" else "weapon")
+                target = other.locate_original_slot(raw)
+                self.assertIsNotNone(target)
+                self.assertFalse(target[1])
+
+    def test_original_slot_layout_follows_panel_shift_and_rejects_ambiguous_pixels(self) -> None:
+        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        machine = self.machine(slot="ring")
+        shifted = raw.copy()
+        panel = raw[243:936, 452:1070].copy()
+        shifted[243:949, 452:1090] = 0
+        shifted[256:949, 472:1090] = panel
+        self.assertEqual(machine.locate_original_slot(shifted), ((1009, 732), False))
+
+        missing = raw.copy()
+        missing[660:692, 930:974] = 0
+        self.assertIsNone(machine.locate_original_slot(missing))
+
+        duplicate = raw.copy()
+        duplicate[535:558, 655:686] = raw[272:295, 707:738]
+        self.assertIsNone(machine.locate_original_slot(duplicate))
+
+        two_selected = render_view(frame("slot_armor"))[:, :, ::-1].copy()
+        selected_ring = render_view(frame("slot_ring"))[:, :, ::-1]
+        two_selected[643:781, 916:1060] = selected_ring[643:781, 916:1060]
+        self.assertIsNone(machine.locate_original_slot(two_selected))
+
+    def test_original_slot_blocks_wrong_hunt_and_non_craft_pages(self) -> None:
+        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        self.assertIsNone(self.machine(hunt="banshee").locate_original_slot(raw))
+        for name in ("confirm", "result", "tidy", "sell_confirm", "extract_confirm"):
+            with self.subTest(fixture=name):
+                other = render_view(frame(name))[:, :, ::-1].copy()
+                self.assertIsNone(self.machine().locate_original_slot(other))
 
     def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
         machine = self.machine()

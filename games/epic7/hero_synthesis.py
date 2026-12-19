@@ -20,9 +20,8 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, require_render_frame
-from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
-from auto_game_unified.games.epic7.shared_text import find_exact_text
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -350,13 +349,12 @@ class HeroSynthStateMachine(HeroVisionMixin):
     def _imprint_max_level_notice_present(self, screen: np.ndarray) -> bool:
         """Read the exact maximum-imprint business conclusion in its original ROI."""
         template = self.templates.imprint_max_level_notice
-        if template is not None and find_template(
+        if template is not None and self._match_reference(
             screen, template, self._MAX_LEVEL_NOTICE_THRESHOLD,
-            region=self._MAX_LEVEL_NOTICE_REGION,
-            reference_size=self._REFERENCE_SIZE,
+            self._MAX_LEVEL_NOTICE_REGION,
         ) is not None:
             return True
-        return find_exact_text(
+        return self._exact_text(
             screen, self._MAX_LEVEL_NOTICE_REGION,
             "已达最高献身技能级别，无法继续刻印记忆。", self._REFERENCE_SIZE,
         ) is not None
@@ -382,7 +380,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self,
         templates: HeroTemplates,
         initial_state: HeroSynthState = HeroSynthState.HERO_LIST,
+        *,
+        content_pixels: bool = False,
     ) -> None:
+        self._content_pixels = content_pixels
         self.templates = templates
         self.state = initial_state
         # 开跑前先确认判据锚点都在，再拿它建区域表/阈值表。
@@ -1662,10 +1663,10 @@ class HeroSynthRunner(ModeRunnerBase):
             and now - self._last_hero_subpage_wait_log_at < 10
         ):
             return
-        information, equipment = hero_tab_blue_pixel_counts(screen)
-        if hero_information_tab_selected(screen):
+        information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=self.runtime.raw_landscape_capture)
+        if hero_information_tab_selected(screen, content_pixels=self.runtime.raw_landscape_capture):
             subpage = "英雄信息"
-        elif hero_equipment_tab_selected(screen):
+        elif hero_equipment_tab_selected(screen, content_pixels=self.runtime.raw_landscape_capture):
             subpage = "英雄装备"
         else:
             subpage = "未确认"

@@ -266,6 +266,26 @@ def test_failure_button_requires_title_and_result_position(monkeypatch):
     assert blacksmith._retry_point(screen) is None
 
 
+@pytest.mark.parametrize(("backend", "home", "page", "action"), [
+    ("emulator", "emu_01_home_02.png", "emu_02_reward_01.png", "claim_reward"),
+    ("emulator", "emu_01_home_02.png", "emu_17_fever_full_01.png", "open_storage"),
+    ("pc", "pc_home_full_20261213.png", "pc_skill_panel_20261213.png", "upgrade_skill"),
+    ("pc", "pc_home_full_20261213.png", "pc_storage_38_20261214.png", "sell_all"),
+])
+def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, action):
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend(backend):
+        old = build_blacksmith_machine(TEMPLATES)
+        new = build_blacksmith_machine(TEMPLATES, content_pixels=True)
+        saved_home, saved_page = _screen(home), _screen(page)
+        assert new.next_action(render_view(saved_home)) == old.next_action(saved_home)
+        decision = new.next_action(render_view(saved_page))
+        assert decision == old.next_action(saved_page)
+        assert decision is not None and decision.name == action
+
+
 def test_shared_templates_and_pc_canvas(tmp_path):
     import shutil
     from auto_game_unified.core.pc_window import Epic7PcWindow

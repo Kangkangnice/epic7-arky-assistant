@@ -147,6 +147,8 @@ def _locate_refresh_anchor(
     lower: np.ndarray,
     upper: np.ndarray,
     threshold: float,
+    *,
+    content_pixels: bool = False,
 ) -> Optional[Match]:
     """刷新弹窗各锚点共用的限区遮蔽匹配；免费与金币报价走同一条口径。"""
     scale_x = screen.shape[1] / _RANK_PROMOTION_REFERENCE_SIZE[0]
@@ -158,7 +160,15 @@ def _locate_refresh_anchor(
         round(ref_width * scale_x),
         round(ref_height * scale_y),
     )
-    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
+    if content_pixels:
+        x, y = ref_x, ref_y
+        roi = frame_geometry.render_roi_for_legacy_region(screen, region)
+        if roi is None:
+            return None
+        pixels = roi.pixels
+    else:
+        pixels = screen[y : y + height, x : x + width]
+    search_hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     match = find_template(
         cv2.inRange(search_hsv, lower, upper),
@@ -260,12 +270,33 @@ def find_rank_promotion_confirm(
     return Match(confirm.center, min(arrow.score, confirm.score))
 
 
+def _refresh_confirm_text(
+    screen: np.ndarray, template: np.ndarray, region: tuple[int, int, int, int],
+    literal: str, reference_size: tuple[int, int], *, content_pixels: bool,
+) -> Match | None:
+    if not content_pixels:
+        return confirm_text_template(screen, template, region, literal, reference_size)
+    if reference_size != frame_geometry.REFERENCE_SIZE:
+        raise ValueError("original refresh text requires Arena reference geometry")
+    x, y, w, h = region
+    with trace_reference_window(screen, screen, region) as pixels:
+        match = confirm_text_template(pixels, template, (0, 0, w, h), literal, (w, h))
+    if match is None:
+        return None
+    point = (x + match.center[0], y + match.center[1])
+    if frame_geometry.to_render_point(point) is None:
+        return None
+    return replace(match, center=point)
+
+
 def find_free_refresh_confirm(
     screen: np.ndarray,
     title_template: np.ndarray,
     free_template: np.ndarray,
     confirm_template: np.ndarray,
     threshold: float = 0.90,
+    *,
+    content_pixels: bool = False,
 ) -> Optional[Match]:
     """Return Confirm only for the explicit free opponent-refresh offer."""
 
@@ -273,15 +304,16 @@ def find_free_refresh_confirm(
     white_upper = np.array([179, 110, 255])
     title = _locate_refresh_anchor(
         screen, title_template, _FREE_REFRESH_TITLE_REGION,
-        white_lower, white_upper, threshold,
+        white_lower, white_upper, threshold, content_pixels=content_pixels,
     )
     free_offer = _locate_refresh_anchor(
         screen, free_template, _FREE_REFRESH_OFFER_REGION,
         np.array([15, 80, 100]), np.array([45, 255, 255]), threshold,
+        content_pixels=content_pixels,
     )
     confirm = _locate_refresh_anchor(
         screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
-        white_lower, white_upper, threshold,
+        white_lower, white_upper, threshold, content_pixels=content_pixels,
     )
     if title is None or free_offer is None or confirm is None:
         return None
@@ -299,6 +331,7 @@ def find_gold_refresh_confirm(
     threshold: float = 0.90,
     *,
     title_match: Optional[Match] = None,
+    content_pixels: bool = False,
 ) -> Optional[Match]:
     """Return Confirm only for the paid refresh offer; never read its amount."""
 
@@ -306,32 +339,35 @@ def find_gold_refresh_confirm(
     white_upper = np.array([179, 110, 255])
     title = title_match if title_match is not None else _locate_refresh_anchor(
         screen, title_template, _FREE_REFRESH_TITLE_REGION,
-        white_lower, white_upper, threshold,
+        white_lower, white_upper, threshold, content_pixels=content_pixels,
     )
     # 与免费刷新共用同一套锚点映射；两端各自的文字兜底只用于排除「免费」。
     free_offer = _locate_refresh_anchor(
         screen, free_template, _FREE_REFRESH_OFFER_REGION,
         np.array([15, 80, 100]), np.array([45, 255, 255]), threshold,
+        content_pixels=content_pixels,
     )
     if free_offer is None:
-        free_offer = confirm_text_template(
+        free_offer = _refresh_confirm_text(
             screen, free_template, _FREE_REFRESH_OFFER_REGION,
-            "免费", ARENA_REFERENCE_SIZE,
+            "免费", ARENA_REFERENCE_SIZE, content_pixels=content_pixels,
         )
     confirm = _locate_refresh_anchor(
         screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
-        white_lower, white_upper, threshold,
+        white_lower, white_upper, threshold, content_pixels=content_pixels,
     )
     if confirm is None:
-        confirm = confirm_text_template(
+        confirm = _refresh_confirm_text(
             screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
-            "确认", ARENA_REFERENCE_SIZE,
+            "确认", ARENA_REFERENCE_SIZE, content_pixels=content_pixels,
         )
     if (
         title is None
         or free_offer is not None
         or confirm is None
-        or not _enabled_green_confirm(screen, confirm.center)
+        or not _enabled_green_confirm(
+            screen, confirm.center, content_render=screen if content_pixels else None,
+        )
     ):
         return None
     return Match(confirm.center, min(title.score, confirm.score))
@@ -1037,7 +1073,7 @@ class ArenaStateMachine:
         return "已尝试切换对手页签，本轮不套用玩家偏好，按可挑战行直接挑选"
 
     def outcome_scores(
-        self, screen: np.ndarray, *, quick: bool = False
+        self, screen: np.ndarray, *, quick: bool = False, content_pixels: bool = False,
     ) -> dict[str, float]:
         """结果锚点的原始最高分（只给"认不出"时的诊断用，不参与判定）。
 
@@ -1051,17 +1087,23 @@ class ArenaStateMachine:
         )
         scores: dict[str, float] = {}
         for name in names:
-            match = find_best_template(
-                screen,
-                getattr(self.templates, name),
-                self._REGIONS[name],
-                reference_size=self._REFERENCE_SIZE,
-            )
+            region = self._REGIONS[name]
+            template = getattr(self.templates, name)
+            if content_pixels:
+                x, y, width, height = region
+                ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+                size = (min(width, ref_w - x), min(height, ref_h - y))
+                with trace_reference_window(screen, screen, (x, y, *size)) as pixels:
+                    match = find_best_template(pixels, template, reference_size=size)
+            else:
+                match = find_best_template(
+                    screen, template, region, reference_size=self._REFERENCE_SIZE,
+                )
             scores[name] = 0.0 if match is None else match.score
         return scores
 
     def observe_outcome(
-        self, screen: np.ndarray, *, quick: bool = False
+        self, screen: np.ndarray, *, quick: bool = False, content_pixels: bool = False,
     ) -> ArenaOutcome:
         """读出这一局是赢、输，还是认不出。
 
@@ -1076,17 +1118,22 @@ class ArenaStateMachine:
         快速结算页（``quick=True``）布局不同：只认专有的胜/负横幅，不用普通结算的
         ``result_rating``（快速页没有积分大数字）。认不出同样返回 ``UNKNOWN``。
         """
+        def visible(name: str) -> bool:
+            if not content_pixels:
+                return self._visible(screen, name)
+            return self._locate(screen, name, content_pixels=True) is not None
+
         if quick:
-            if self._visible(screen, "quick_result_victory"):
+            if visible("quick_result_victory"):
                 return ArenaOutcome.WIN
-            if self._visible(screen, "quick_result_defeat"):
+            if visible("quick_result_defeat"):
                 return ArenaOutcome.LOSE
             return ArenaOutcome.UNKNOWN
-        if self._visible(screen, "result_victory"):
+        if visible("result_victory"):
             return ArenaOutcome.WIN
-        if self._visible(screen, "result_defeat"):
+        if visible("result_defeat"):
             return ArenaOutcome.LOSE
-        if self._visible(screen, "result_rating"):
+        if visible("result_rating"):
             return ArenaOutcome.LOSE
         return ArenaOutcome.UNKNOWN
 
@@ -1262,34 +1309,41 @@ class ArenaStateMachine:
         known.sort(key=lambda item: (item[0], item[1]), reverse=highest)
         return [index for _value, index in known] + unknown
 
-    def free_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
+    def free_refresh_confirm(
+        self, screen: np.ndarray, *, content_pixels: bool = False,
+    ) -> Optional[Match]:
         match = find_free_refresh_confirm(
             screen,
             self.templates.refresh_title,
             self.templates.refresh_free,
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
+            content_pixels=content_pixels,
         )
         if not self.templates.shared_only:
             return match
         if match is None:
-            if self._refresh_popup_title(screen) is None or confirm_text_template(
+            if self._refresh_popup_title(screen, content_pixels=content_pixels) is None or _refresh_confirm_text(
                 screen, self.templates.refresh_free, _FREE_REFRESH_OFFER_REGION,
-                "免费", self._REFERENCE_SIZE,
+                "免费", self._REFERENCE_SIZE, content_pixels=content_pixels,
             ) is None:
                 return None
-            match = confirm_text_template(
+            match = _refresh_confirm_text(
                 screen, self.templates.refresh_confirm, _FREE_REFRESH_CONFIRM_REGION,
-                "确认", self._REFERENCE_SIZE,
+                "确认", self._REFERENCE_SIZE, content_pixels=content_pixels,
             )
-        if match is None or not _enabled_green_confirm(screen, match.center):
+        if match is None or not _enabled_green_confirm(
+            screen, match.center, content_render=screen if content_pixels else None,
+        ):
             return None
         return match
 
-    def _refresh_popup_title(self, screen: np.ndarray) -> Match | None:
-        return confirm_text_template(
+    def _refresh_popup_title(
+        self, screen: np.ndarray, *, content_pixels: bool = False,
+    ) -> Match | None:
+        return _refresh_confirm_text(
             screen, self.templates.refresh_title, _FREE_REFRESH_TITLE_REGION,
-            "更新交战对手", self._REFERENCE_SIZE,
+            "更新交战对手", self._REFERENCE_SIZE, content_pixels=content_pixels,
         )
 
     def _shared_refresh_popup_visible(self, screen: np.ndarray) -> bool:
@@ -1310,7 +1364,9 @@ class ArenaStateMachine:
             shared_only=self.templates.shared_only,
         )
 
-    def paid_refresh_confirm(self, screen: np.ndarray) -> Optional[Match]:
+    def paid_refresh_confirm(
+        self, screen: np.ndarray, *, content_pixels: bool = False,
+    ) -> Optional[Match]:
         """金币报价的「更新交战对手」确认；金额变化不影响判据。"""
         return find_gold_refresh_confirm(
             screen,
@@ -1318,7 +1374,8 @@ class ArenaStateMachine:
             self.templates.refresh_free,
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
-            title_match=self._refresh_popup_title(screen),
+            content_pixels=content_pixels,
+            title_match=self._refresh_popup_title(screen, content_pixels=content_pixels),
         )
 
     def skystone_offer_selected(self, screen: np.ndarray) -> Optional[Match]:

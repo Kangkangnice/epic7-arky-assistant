@@ -157,3 +157,67 @@ def test_default_supervisor_never_toggles_when_failure_overlaps_dark_manual_hud(
     assert supervisor.run(machine.observe_battle, cycle=1) is BattleOutcome.RESULT_REACHED
     assert not gate.locked
     assert not clicks
+
+
+
+@pytest.mark.parametrize(("name", "expected"), (
+    ("battle_guide", "confirm-battle-guide"),
+    ("hero_restore", "restore-heroes"),
+    ("team", "battle-start"),
+))
+def test_original_tower_team_actions_preserve_overlay_priority(machine, name, expected):
+    tower_type = type(machine)
+    legacy = tower_type(machine.templates, initial_state=tower.TowerState.TEAM)
+    native = tower_type(
+        machine.templates, initial_state=tower.TowerState.TEAM, content_pixels=True,
+    )
+    frame = read_tower(name)
+    original = geometry.render_view(frame)
+    action = native.next_action(original)
+    assert action == legacy.next_action(frame)
+    assert action is not None and action.name == expected
+    if name != "team":
+        start = legacy.next_action(read_tower("team"))
+        assert start is not None
+        assert not native.action_source_visible(original, start)
+
+
+def test_original_tower_stamina_requires_three_atoms_and_preserves_no_purchase_budget(machine):
+    from auto_game_unified.games.epic7.stamina import StaminaBudget
+
+    # This archive predates blank shell margins; the three modal ROIs are all interior.
+    path = ROOT / "tests/fixtures/epic7_story/stamina_popup_live_20260809.png"
+    with Image.open(path) as image:
+        old = np.array(image.convert("RGB"))
+    original = geometry.render_view(old)
+    legacy = type(machine)(machine.templates, initial_state=tower.TowerState.TEAM)
+    native = type(machine)(
+        machine.templates, initial_state=tower.TowerState.TEAM, content_pixels=True,
+    )
+    assert native._stamina_shortage(original) == legacy._stamina_shortage(old) is True
+    assert native.next_action(original) == legacy.next_action(old)
+    native.stamina_budget = StaminaBudget(enabled=False)
+    with pytest.raises(tower.StaminaShortage):
+        native.next_action(original)
+    assert native.stamina_budget.used == 0
+    assert not native._stamina_purchase_pending
+
+
+def test_original_tower_candidate_authorizes_only_corroborated_dark_manual_frame(machine):
+    import cv2
+
+    native = type(machine)(
+        machine.templates, initial_state=tower.TowerState.BATTLE, content_pixels=True,
+    )
+    archived = read_tower("battle_manual_auto_icon_dead_zone")
+    raw = geometry.render_view(archived)
+    assert not battle_controls.battle_scene_visible_content(raw)
+    assert native._battle_visible(raw)
+    assert native._observe_original_battle(raw, None).auto_point == (1689, 98)
+    assert native.next_action(raw) is None  # Supervisor owns auto toggle.
+
+    x, y, w, h = native._REGIONS["auto_off"]
+    region = archived[y:y + h, x:x + w]
+    region[:] = cv2.GaussianBlur(region, (31, 31), 0)
+    raw = geometry.render_view(archived)
+    assert native._observe_original_battle(raw, None).auto_point is None

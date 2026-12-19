@@ -30,8 +30,8 @@ ROUTES = {
     "story_star": "story_star",
     "side_story": "epic7_side_story epic7_side_story_boss epic7_side_story_boss_ladder "
                   "epic7_side_story_chain epic7_side_story_countdown epic7_side_story_outpost "
-                  "epic7_side_story_resume epic7_side_story_submap",
-    "activity_story": "epic7_activity_story",
+                  "epic7_side_story_resume epic7_side_story_submap side_activity_story_original",
+    "activity_story": "epic7_activity_story side_activity_story_original",
     "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
     "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
     "world_boss": "world_boss_evidence world_boss_resume world_boss_runner",
@@ -107,6 +107,7 @@ FILES = {
     "games/epic7/evidence/diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics desktop_report",
     "games/epic7/evidence/moonlight_receipt_content.py": "moonlight_receipt_content global_popups",
     "games/epic7/account_profile.py": "account vision_ocr desktop_session",
+    "games/epic7/evidence/community_entry.py": "community_original_channel navigation",
     "games/epic7/evidence/pet_house_content.py": "pet_house_content pet_adoption navigation",
     "games/epic7/battle_tabs.py": "navigation navigation_plans labyrinth_stone expedition_runner tower_evidence",
     "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",

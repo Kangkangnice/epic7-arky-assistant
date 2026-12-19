@@ -43,7 +43,9 @@ from auto_game_unified.core.frame_geometry import (
     REFERENCE_SIZE,
     compatible_render_roi,
     crop_at_legacy_region,
+    render_roi_for_legacy_region,
     require_render_frame,
+    to_render_point,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -59,7 +61,7 @@ from auto_game_unified.core.recognition_trace import trace_content_search, trace
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
-from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
+from auto_game_unified.games.epic7.battle_controls import battle_scene_visible, battle_scene_visible_content
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REFERENCE_SIZE as _MOONLIGHT_REFERENCE_SIZE,
     REGIONS as _MOONLIGHT_REGIONS,
@@ -496,7 +498,18 @@ _SUBMAP_WAIT_FRAMES = 12
 _SUBMAP_ARRIVE_GRACE = 3
 
 
-def _map_grid(screen: np.ndarray) -> np.ndarray:
+def _side_crop(
+    screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+) -> np.ndarray:
+    if not content_pixels:
+        return crop_at_legacy_region(screen, region)
+    window = render_roi_for_legacy_region(screen, region)
+    if window is None:
+        raise ValueError("side-story ROI must overlap original pixels")
+    return window.pixels
+
+
+def _map_grid(screen: np.ndarray, *, content_pixels: bool = False) -> np.ndarray:
     """地图画面的 16x16 灰度缩略图（每格量化到 5 档），只用来比「是不是另一张地图」。
 
     ⚠️ 它**不是判据**，不参与「该点哪里」；只用于「点了传送门之后，地图换了没有」
@@ -507,7 +520,7 @@ def _map_grid(screen: np.ndarray) -> np.ndarray:
     * 两张旧夹具地图（`map` vs `map_default_view`）…… **58.2%**
     """
 
-    patch = crop_at_legacy_region(screen, _MAP_NODE_REGION)
+    patch = _side_crop(screen, _MAP_NODE_REGION, content_pixels=content_pixels)
     small = cv2.resize(patch, (16, 16), interpolation=cv2.INTER_AREA)
     gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
     return np.clip(gray // 32, 0, 7).astype(np.uint8)
@@ -669,6 +682,7 @@ def _cyan_components(
     area_min: int,
     *,
     shape_filter: Callable[[np.ndarray], bool] | None = None,
+    content_pixels: bool = False,
 ) -> list[tuple[int, tuple[int, int], tuple[int, int, int, int]]]:
     """在区域里找青色连通域，返回 (面积, 中心, 外接框)，按面积降序。
 
@@ -676,8 +690,8 @@ def _cyan_components(
     区域是**参考尺寸**下的坐标，按画面实际大小缩放（与 ``_locate`` 同一套换算）。
     """
 
-    scale_x = screen.shape[1] / REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / REFERENCE_SIZE[1]
+    scale_x = 1.0 if content_pixels else screen.shape[1] / REFERENCE_SIZE[0]
+    scale_y = 1.0 if content_pixels else screen.shape[0] / REFERENCE_SIZE[1]
     ref_x, ref_y, ref_width, ref_height = region
     x = round(ref_x * scale_x)
     y = round(ref_y * scale_y)
@@ -687,7 +701,8 @@ def _cyan_components(
     # outright would change morphology at the game edge. Historical colored
     # padding and nonstandard frames still use their original region.
     pixel_region = (x, y, width, height)
-    window = compatible_render_roi(screen, pixel_region)
+    window = (render_roi_for_legacy_region(screen, pixel_region) if content_pixels
+              else compatible_render_roi(screen, pixel_region))
     pixels = window.pixels if window is not None else screen[y:y + height, x:x + width]
     hsv = cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV)
     mask = cv2.inRange(hsv, np.array(lo), np.array(hi))
@@ -744,7 +759,10 @@ class SideStoryStateMachine(StoryStateMachine):
         countdown_only: bool = False,
         content_pixels: bool = False,
     ) -> None:
-        super().__init__(templates.story, initial_state=initial_state)
+        super().__init__(
+            templates.story, initial_state=initial_state,
+            content_pixels=content_pixels and not countdown_only,
+        )
         self.side = templates
         # ⚠️ 主线状态机的 ``__init__`` 会把 ``_REGIONS`` / ``_THRESHOLDS`` **换成实例属性**
         # （它要按证据画像重建一份），于是类属性上合并进去的那六条在实例上根本看不见 ——
@@ -815,10 +833,8 @@ class SideStoryStateMachine(StoryStateMachine):
         self._ui_prev_screen: np.ndarray | None = None
         self._ui_settle_streak = 0
         # countdown_only 仅允许读Episode倒计时，由日常提醒巡检调用，不进入战斗。
-        if content_pixels and not countdown_only:
-            raise ValueError("original side-story capture only supports the read-only countdown")
         self._countdown_only = countdown_only
-        self._countdown_content_pixels = content_pixels
+        self._side_content_pixels = content_pixels
         # 读到的数（`{"days": 13, "hours": 12, "raw": ...}`）。**由调用方落盘** ——
         # 判据函数不写业务文件，这里只负责把它交出去。
         self.countdown_read: dict[str, Any] | None = None
@@ -833,22 +849,45 @@ class SideStoryStateMachine(StoryStateMachine):
 
     # ── 判据 ────────────────────────────────────────────────────────────────
 
-    def _countdown_match(
+    def _side_match(
         self, screen: np.ndarray, region: tuple[int, int, int, int],
         reference: tuple[int, int],
         read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
     ) -> Match | None:
-        if not self._countdown_content_pixels:
+        if not self._side_content_pixels:
             return read(screen, region, reference)
         if reference != REFERENCE_SIZE:
-            raise ValueError("original countdown ROI must use the declared reference coordinates")
+            raise ValueError("original side-story ROI must use the declared reference coordinates")
         x, y, w, h = region
         size = min(w, REFERENCE_SIZE[0] - x), min(h, REFERENCE_SIZE[1] - y)
         with trace_reference_window(screen, screen, (x, y, *size)) as crop:
             match = read(crop, (0, 0, *size), size)
         if match is None:
             return None
-        return replace(match, center=(match.center[0] + x, match.center[1] + y))
+        point = match.center[0] + x, match.center[1] + y
+        return replace(match, center=point) if to_render_point(point) is not None else None
+
+    def _side_repeated(
+        self, screen: np.ndarray, template: np.ndarray, threshold: float,
+        region: tuple[int, int, int, int], *, min_gap: int,
+    ) -> list[Match]:
+        if not self._side_content_pixels:
+            return find_all_templates(
+                screen, template, threshold, region=region,
+                reference_size=self._REFERENCE_SIZE, min_gap=min_gap,
+            )
+        x, y, width, height = region
+        size = min(width, REFERENCE_SIZE[0] - x), min(height, REFERENCE_SIZE[1] - y)
+        with trace_reference_window(screen, screen, (x, y, *size)) as pixels:
+            hits = find_all_templates(
+                pixels, template, threshold, region=(0, 0, *size),
+                reference_size=size, min_gap=min_gap,
+            )
+        return [
+            replace(hit, center=point)
+            for hit in hits
+            if to_render_point(point := (hit.center[0] + x, hit.center[1] + y)) is not None
+        ]
 
     def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None):
         """支线模板走自己的表（支持多条候选 + 位置过滤），其余原样交给主线。"""
@@ -882,13 +921,13 @@ class SideStoryStateMachine(StoryStateMachine):
                     return find_template(
                         pixels, tmpl, need, region=box, reference_size=size, mode=mode,
                     )
-                match = self._countdown_match(screen, self._REGIONS[name], self._REFERENCE_SIZE, read)
+                match = self._side_match(screen, self._REGIONS[name], self._REFERENCE_SIZE, read)
                 if match is None or match.center[0] < min_x:
                     continue
                 if best is None or match.score > best.score:
                     best = match
             if best is None and name == "quick_entry" and templates:
-                return self._countdown_match(
+                return self._side_match(
                     screen, self._REGIONS[name], self._REFERENCE_SIZE,
                     lambda pixels, box, size: confirm_text_template(
                         pixels, templates[0], box, "快速入场", size, threshold=need,
@@ -909,7 +948,8 @@ class SideStoryStateMachine(StoryStateMachine):
         """
 
         for _area, center, box in _cyan_components(
-            screen, _CURSOR_REGION, _CURSOR_LO, _CURSOR_HI, _CURSOR_AREA_MIN
+            screen, _CURSOR_REGION, _CURSOR_LO, _CURSOR_HI, _CURSOR_AREA_MIN,
+            content_pixels=self._side_content_pixels,
         ):
             width, height = box[2], box[3]
             if height <= 0:
@@ -926,7 +966,8 @@ class SideStoryStateMachine(StoryStateMachine):
         """场景页右下角那三支蓝色箭头占多少像素（0 = 这一帧没看见箭头）。"""
 
         components = _cyan_components(
-            screen, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1
+            screen, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1,
+            content_pixels=self._side_content_pixels,
         )
         return sum(area for area, _center, _box in components)
 
@@ -936,13 +977,13 @@ class SideStoryStateMachine(StoryStateMachine):
 
         # On a dim flash the bright mask can lose all three arrowheads. Require two
         # similarly sized, horizontally aligned shapes before accepting the weaker mask.
-        sx = screen.shape[1] / self._REFERENCE_SIZE[0]
-        sy = screen.shape[0] / self._REFERENCE_SIZE[1]
+        sx = 1.0 if self._side_content_pixels else screen.shape[1] / self._REFERENCE_SIZE[0]
+        sy = 1.0 if self._side_content_pixels else screen.shape[0] / self._REFERENCE_SIZE[1]
         heads = sorted(
             center
             for area, center, (_, _, width, height) in _cyan_components(
                 screen, _ARROW_REGION, _DIM_ARROW_LO, _DIM_ARROW_HI, max(1, round(780 * sx * sy)),
-                shape_filter=_is_right_chevron,
+                shape_filter=_is_right_chevron, content_pixels=self._side_content_pixels,
             )
             if 38 <= width / sx <= 115 and 85 <= height / sy <= 175
             and 0.25 <= area / (width * height) <= 0.82
@@ -1379,12 +1420,12 @@ class SideStoryStateMachine(StoryStateMachine):
         tab = self._locate(screen, "sub_story_tab")
         if tab is not None:
             return tab
-        if self._countdown_match(
+        if self._side_match(
             screen, (95, 78, 175, 53), self._REFERENCE_SIZE,
             lambda pixels, box, size: find_exact_text(pixels, box, "支线故事", size),
         ) is None:
             return None
-        return self._countdown_match(
+        return self._side_match(
             screen, (1640, 345, 182, 45), self._REFERENCE_SIZE,
             lambda pixels, box, size: find_exact_text(pixels, box, "支线故事", size, white_text=True),
         )
@@ -1403,7 +1444,7 @@ class SideStoryStateMachine(StoryStateMachine):
         这条是安全铁律的直接落地，别为了「顺手修一下」放宽它。
         """
 
-        if self._countdown_content_pixels:
+        if self._side_content_pixels:
             require_render_frame(screen)
         adventure = self._locate(screen, "adventure")
         if adventure is not None:
@@ -1433,7 +1474,7 @@ class SideStoryStateMachine(StoryStateMachine):
             self._note_moonlight_free(screen)
             return True, self._action(
                 "enter_event_story",
-                _EVENT_HOME_STORY_POINT if self._countdown_content_pixels else self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
+                _EVENT_HOME_STORY_POINT if self._side_content_pixels else self._scaled_point(screen, _EVENT_HOME_STORY_POINT),
                 source_page="期次主页",
                 target_pages=_EVENT_HOME_TARGET_PAGES,
                 reason="倒计时巡检：期次主页的「故事」入口已识别，进去读数",
@@ -1478,7 +1519,7 @@ class SideStoryStateMachine(StoryStateMachine):
 
     def countdown_exit_page(self, screen: np.ndarray) -> str | None:
         """A native countdown can use Back only from a newly confirmed result page."""
-        if not self._countdown_content_pixels or self.countdown_read is None:
+        if not self._side_content_pixels or self.countdown_read is None:
             return None
         if self._locate(screen, "adventure") is None:
             return None
@@ -1495,7 +1536,7 @@ class SideStoryStateMachine(StoryStateMachine):
 
         if self.moonlight_free is not None:
             return
-        match = self._countdown_match(
+        match = self._side_match(
             screen, _MOONLIGHT_REGIONS["entry_free"], _MOONLIGHT_REFERENCE_SIZE,
             lambda pixels, box, size: find_best_template(
                 pixels, self.side.moonlight_free, box, reference_size=size,
@@ -1515,7 +1556,7 @@ class SideStoryStateMachine(StoryStateMachine):
         if self._countdown_frame is screen:
             return self._countdown_payload
         payload = (
-            read_period_countdown(screen, content_pixels=True) if self._countdown_content_pixels
+            read_period_countdown(screen, content_pixels=True) if self._side_content_pixels
             else read_period_countdown(screen)
         )
         self._countdown_frame = screen
@@ -1561,7 +1602,7 @@ class SideStoryStateMachine(StoryStateMachine):
             (cx, cy, area) for cx, cy, area in normal if abs(cy - top_y) <= 70
         ]
         cx, cy, _area = max(same_row, key=lambda item: item[2])
-        return cx + 6, cy + (LEGACY_TOP if self._countdown_content_pixels else 0)
+        return cx + 6, cy + (LEGACY_TOP if self._side_content_pixels else 0)
 
     def _scene_action(self, screen: np.ndarray, replay: Match) -> Optional[StoryAction]:
         """场景页的推进与段落结束判据。
@@ -1716,13 +1757,8 @@ class SideStoryStateMachine(StoryStateMachine):
         也不拿初级去顶，点错档等于白打一轮。
         """
 
-        hits = find_all_templates(
-            screen,
-            self.side.tier_check,
-            _TIER_CHECK_THRESHOLD,
-            region=_TIER_LIST_REGION,
-            reference_size=self._REFERENCE_SIZE,
-            min_gap=100,
+        hits = self._side_repeated(
+            screen, self.side.tier_check, _TIER_CHECK_THRESHOLD, _TIER_LIST_REGION, min_gap=100,
         )
         if not hits:
             # 初级应有绿勾；全部未识别时不猜档位，不默认从初级开始。
@@ -1809,7 +1845,7 @@ class SideStoryStateMachine(StoryStateMachine):
         则切到据点段并返回(False,None)。常显门不得在普通移动期间触发。
         """
 
-        grid = _map_grid(screen)
+        grid = _map_grid(screen, content_pixels=self._side_content_pixels)
         if self._submap_wait_reload:
             if self._submap_from_grid is not None and _map_changed(self._submap_from_grid, grid):
                 # 地图换了 ⇒ 到了下一张小地图。接下来交给普通关卡那一套。
@@ -1883,13 +1919,8 @@ class SideStoryStateMachine(StoryStateMachine):
     def _entry_zero_count(self, screen: np.ndarray) -> int:
         """数地图上「入场限制 0/1」气泡有几个（= 已打完的据点个数）。"""
 
-        hits = find_all_templates(
-            screen,
-            self.side.entry_zero,
-            _ENTRY_ZERO_THRESHOLD,
-            region=_MAP_NODE_REGION,
-            reference_size=self._REFERENCE_SIZE,
-            min_gap=200,
+        hits = self._side_repeated(
+            screen, self.side.entry_zero, _ENTRY_ZERO_THRESHOLD, _MAP_NODE_REGION, min_gap=200,
         )
         return len(hits)
 
@@ -1970,8 +2001,8 @@ class SideStoryStateMachine(StoryStateMachine):
             self._settle_streak = 0
             return False
         diff = cv2.absdiff(
-            crop_at_legacy_region(screen, _SETTLE_REGION),
-            crop_at_legacy_region(prev, _SETTLE_REGION),
+            _side_crop(screen, _SETTLE_REGION, content_pixels=self._side_content_pixels),
+            _side_crop(prev, _SETTLE_REGION, content_pixels=self._side_content_pixels),
         )
         changed = int((diff.max(axis=2) > 24).sum())
         if changed <= _SETTLE_CHANGED_MAX:
@@ -1989,8 +2020,8 @@ class SideStoryStateMachine(StoryStateMachine):
             self._ui_settle_streak = 0
             return False
         diff = cv2.absdiff(
-            crop_at_legacy_region(screen, _SETTLE_REGION),
-            crop_at_legacy_region(prev, _SETTLE_REGION),
+            _side_crop(screen, _SETTLE_REGION, content_pixels=self._side_content_pixels),
+            _side_crop(prev, _SETTLE_REGION, content_pixels=self._side_content_pixels),
         )
         changed = int((diff.max(axis=2) > 24).sum())
         if changed <= _SETTLE_CHANGED_MAX:
@@ -2165,7 +2196,8 @@ def detect_resume_point(
             return ResumePoint(label, state)
     # ⚠️ 局内**排在最后**：本路线有页面会被这条判成局内（见模块头），
     # 前面十四个锚点先认完，剩下还像战斗的才当「用户停在战斗里」交给战斗监督。
-    if battle_scene_visible(screen):
+    battle_visible = battle_scene_visible_content if machine._side_content_pixels else battle_scene_visible
+    if battle_visible(screen):
         return ResumePoint("战斗中", StoryState.WAIT_BATTLE)
     return None
 

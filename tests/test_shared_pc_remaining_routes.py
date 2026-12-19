@@ -769,6 +769,104 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
     assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
 
 
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize("synthesize", (False, True), ids=("empty", "confirmed-synthesis"))
+def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
+    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize, raw=True)
+
+
+def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.test_shared_pc_business_replay import (
+        Stage,
+        _click,
+        _closeout,
+        _run_replay as run_original,
+    )
+
+    def forbid(_frame):
+        pytest.fail("hero route rebuilt the old canvas")
+
+    if raw is True:
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+    stages = (
+        Stage(
+            "lobby",
+            _frame("epic7_navigation", "lobby"),
+            (_click("打开快捷菜单", LOBBY_MENU),),
+        ),
+        Stage(
+            "quick_menu",
+            _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("进入英雄列表", HERO_MENU_ENTRY),),
+        ),
+        Stage(
+            "hero_list",
+            _frame("epic7_hero", "list_reddot" if synthesize else "list_end_of_cards"),
+            (_click("open_filter", (1450, 120, 1650, 280)),),
+        ),
+        Stage(
+            "filter_open",
+            _frame("epic7_hero", "filter_open"),
+            (_click("select_grade_sort", (1500, 250, 1700, 330)),),
+        ),
+        Stage(
+            "hero_list_after_sort",
+            _frame("epic7_hero", "list_unfiltered"),
+            (_click("open_filter", (1450, 120, 1650, 280)),),
+        ),
+        Stage(
+            "filter_grade_sort",
+            _frame("epic7_hero", "filter_open_star3_grade_sort"),
+            (_click("close_filter", (1450, 120, 1650, 280)),),
+        ),
+    )
+    if synthesize:
+        from auto_game_unified.tests.test_hero_synthesis import imprint_one_remaining_after_add
+
+        def observed_stage(name, action, bounds):
+            return Stage(name, _frame("epic7_hero", name), (_click(action, bounds),))
+
+        stages += (
+            observed_stage("list_reddot", "open_imprint", (1000, 900, 1210, 1100)),
+            observed_stage("imprint_up_cards_no_sss", "add_material_0_2", (1590, 390, 1820, 510)),
+            Stage(
+                "imprint_one_remaining",
+                imprint_one_remaining_after_add(),
+                (_click("add_material_1_1", (1570, 390, 1850, 730)),),
+            ),
+            observed_stage("imprint_added", "start_synthesis", (900, 990, 1410, 1120)),
+            observed_stage("synth_confirm", "confirm_synthesis", (900, 690, 1350, 850)),
+            observed_stage("imprint_result_popup", "close_imprint_result", (830, 760, 1140, 920)),
+            observed_stage("imprint_after_synth", "back_to_list", (0, 35, 180, 150)),
+        )
+    stages += _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
+
+    result, logs, observed, _ = run_original(
+        monkeypatch, tmp_path, "hero_synthesis", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.resource_exhausted is False
+    assert [action for _, action in observed] == [
+        "打开快捷菜单",
+        "进入英雄列表",
+        "open_filter",
+        "select_grade_sort",
+        "open_filter",
+        "close_filter",
+        *(
+            (
+                "open_imprint", "add_material_0_2", "add_material_1_1", "start_synthesis",
+                "confirm_synthesis", "close_imprint_result", "back_to_list",
+            ) if synthesize else ()
+        ),
+        "open-quick-menu",
+        "go-tavern",
+    ]
+    assert not any("confirm_transmit" in line for line in logs)
+
+
 def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeypatch):
     """2026-12-01：PC 放开后用共享徽章判据：普通英雄可合成、满 SSS 跳过、拿不准则停。"""
     from auto_game_unified.games.epic7.hero_vision import SafetyClass

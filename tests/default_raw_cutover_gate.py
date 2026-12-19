@@ -16,22 +16,31 @@ from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
+from auto_game_unified.tests.test_community_original_channel import _replay_community_original
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_craft_original,
+    _replay_blacksmith,
     _replay_expedition_battle_receipt,
     _replay_expedition_empty_posters,
     _replay_knights_donation,
     _replay_labyrinth_purchase,
     _replay_penguin_purchase,
     _replay_pet_adoption,
+    _replay_repeat_battle,
     _replay_sanctuary,
+    _replay_story_battle,
     _replay_world_boss,
     test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns as _replay_shop,
 )
 from auto_game_unified.tests.test_shared_pc_daily_combo import (
     test_real_daily_combo_waits_for_lobby_before_next_route as _replay_combo,
 )
+from auto_game_unified.tests.test_side_activity_story_original import (
+    replay_activity_manual_selector,
+    replay_side_story_exhausted,
+)
+from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_synthesis
 
 
 def _forbid_full_canvas(monkeypatch, *, allow_portrait=False):
@@ -178,3 +187,38 @@ def test_default_expedition_from_activity_tab_without_old_canvas(monkeypatch, tm
 def test_default_labyrinth_purchase_scroll_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=None, receipt=True)
+
+
+def test_default_repeat_battle_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_repeat_battle(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_blacksmith_sale_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_blacksmith(monkeypatch, tmp_path, backend, raw=None, scenario="sale")
+
+
+def test_default_story_battle_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    _replay_story_battle(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_activity_manual_selector_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    replay_activity_manual_selector(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_side_story_exhausted_closeout_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    replay_side_story_exhausted(monkeypatch, tmp_path, backend, raw=None)
+
+
+def test_default_hero_synthesis_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
+    _forbid_full_canvas(monkeypatch)
+    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=True, raw=None)
+
+
+def test_default_community_runs_landscape_and_portrait_with_no_old_canvas(monkeypatch, tmp_path):
+    _forbid_full_canvas(monkeypatch, allow_portrait=True)
+    _replay_community_original(monkeypatch, tmp_path, raw=None)

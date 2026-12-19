@@ -25,9 +25,12 @@ from pathlib import Path
 from unittest import mock
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.games.epic7.arena import (
     ArenaOutcome,
@@ -37,7 +40,9 @@ from auto_game_unified.games.epic7.arena import (
     build_templates,
 )
 from auto_game_unified.games.epic7.evidence.arena import ARENA_RESULT_VICTORY_REGION
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.main import RunResult
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 ARENA_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
@@ -383,6 +388,67 @@ class OutcomeNotificationTests(unittest.TestCase):
 
         self.assertEqual(0, exit_code)
         self.assertIn("运行结束 模式=story 轮次=2", buffer.getvalue().splitlines())
+
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("name", "kind"), [
+    ("free_refresh_confirm_live_20260814", "free"),
+    ("free_refresh_confirm_pc_live_20261107", "free"),
+    ("gold_refresh_confirm_live_20261207", "paid"),
+    ("gold_refresh_confirm_pc_live_20261206", "paid"),
+    ("list", None),
+    ("quick_result_victory_live_20261209", None),
+    ("ticket_purchase_popup_pc_live_20261101", None),
+])
+def test_original_refresh_never_treats_free_as_paid(backend, name, kind, monkeypatch):
+    legacy = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
+    if legacy.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
+        legacy = frame_geometry.embed_render_frame(legacy)
+    original = frame_geometry.render_view(legacy)
+
+    def reject(_frame):
+        pytest.fail("refresh evidence may not rebuild the whole canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    with matching_backend(backend):
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
+        for read, current in ((machine.free_refresh_confirm, "free"), (machine.paid_refresh_confirm, "paid")):
+            expected = read(legacy)
+            assert read(original, content_pixels=True) == expected
+            if current != kind:
+                assert expected is None
+            elif ("_pc_" in name) == (backend == "pc"):
+                assert expected is not None
+                assert frame_geometry.to_render_point(expected.center) is not None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("name", "quick", "outcome"), [
+    ("result_defeat_live_20260925", False, "lose"),
+    ("result_victory_pc_live_20261101", False, "win"),
+    ("quick_result_defeat_live_20261209", True, "lose"),
+    ("quick_result_victory_live_20261209", True, "win"),
+    ("quick_wait_live_20261209", True, "unknown"),
+])
+def test_original_outcome_preserves_banner_priority(backend, name, quick, outcome, monkeypatch):
+    frame = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
+    legacy = frame_geometry.embed_render_frame(frame) if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame
+    original = frame_geometry.render_view(legacy)
+
+    def reject(_frame):
+        pytest.fail("outcome evidence may not rebuild the whole canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", reject)
+    with matching_backend(backend):
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
+        expected = machine.observe_outcome(legacy, quick=quick)
+        assert machine.observe_outcome(original, quick=quick, content_pixels=True) is expected
+        if quick or ("_pc_" in name) == (backend == "pc"):
+            assert expected.value == outcome
+        assert machine.outcome_scores(original, quick=quick, content_pixels=True) == pytest.approx(
+            machine.outcome_scores(legacy, quick=quick), abs=1e-6,
+        )
 
 
 if __name__ == "__main__":

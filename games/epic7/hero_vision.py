@@ -23,6 +23,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     measure_template_score,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.visual_geometry import clipped_round_badge_present
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
@@ -151,6 +152,46 @@ class HeroVisionMixin:
     需要「下一步点哪里」的都在 `hero_synthesis.HeroSynthStateMachine` 里。
     """
 
+    _content_pixels = False
+
+    @staticmethod
+    def _reference_crop(screen: np.ndarray, zone: tuple[int, int, int, int]) -> np.ndarray:
+        window = frame_geometry.render_roi_for_legacy_region(screen, zone, clip_reference=True)
+        if window is None:
+            raise ValueError("hero ROI does not overlap game content")
+        return window.pixels
+
+    def _reference_scale(self, screen: np.ndarray) -> tuple[float, float]:
+        if self._content_pixels:
+            frame_geometry.require_render_frame(screen)
+            return 1.0, 1.0
+        width, height = self._REFERENCE_SIZE
+        return screen.shape[1] / width, screen.shape[0] / height
+
+    def _measure(
+        self, screen: np.ndarray, template: np.ndarray, region: tuple[int, int, int, int],
+        *, mode: str = MATCH_MODE_RAW,
+    ) -> float | None:
+        if not self._content_pixels:
+            return measure_template_score(
+                screen, template, region=region, reference_size=self._REFERENCE_SIZE, mode=mode,
+            )
+        with trace_reference_window(screen, screen, region) as crop:
+            height, width = crop.shape[:2]
+            return measure_template_score(
+                crop, template, region=(0, 0, width, height), reference_size=(width, height), mode=mode,
+            )
+
+    def _exact_text(
+        self, screen: np.ndarray, region: tuple[int, int, int, int],
+        literal: str, reference_size: tuple[int, int],
+    ) -> Match | None:
+        if not self._content_pixels:
+            return find_exact_text(screen, region, literal, reference_size)
+        with trace_reference_window(screen, screen, region) as crop:
+            height, width = crop.shape[:2]
+            return find_exact_text(crop, (0, 0, width, height), literal, (width, height))
+
     def _mask_dot(self, template: np.ndarray) -> np.ndarray:
         """把模板上红点角标区置零，匹配时与画面同区域一起忽略。"""
         masked = template.copy()
@@ -167,9 +208,11 @@ class HeroVisionMixin:
         在屏幕坐标系内匹配（模板随窗口缩放），返回屏幕局部坐标。
         """
         x, y, w, h = self._scaled_zone(screen, self._BUTTON_ZONE)
-        crop = screen[y : y + h, x : x + w].copy()
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
+        crop = (
+            self._reference_crop(screen, self._BUTTON_ZONE)
+            if self._content_pixels else screen[y : y + h, x : x + w]
+        ).copy()
+        scale_x, scale_y = self._reference_scale(screen)
         tw = max(1, round(masked_template.shape[1] * scale_x))
         th = max(1, round(masked_template.shape[0] * scale_y))
         interpolation = cv2.INTER_AREA if scale_x < 1 else cv2.INTER_CUBIC
@@ -196,12 +239,30 @@ class HeroVisionMixin:
         *,
         region_override: tuple[int, int, int, int] | None = None,
     ) -> Optional[Match]:
-        return find_template(
-            screen,
-            getattr(self.templates, name),
-            self._threshold(name) if threshold is None else threshold,
-            region=self._region(name) if region_override is None else region_override,
-            reference_size=self._REFERENCE_SIZE,
+        template = getattr(self.templates, name)
+        threshold = self._threshold(name) if threshold is None else threshold
+        region = self._region(name) if region_override is None else region_override
+        return self._match_reference(screen, template, threshold, region)
+
+    def _match_reference(
+        self, screen: np.ndarray, template: np.ndarray, threshold: float,
+        region: tuple[int, int, int, int],
+    ) -> Match | None:
+        if not self._content_pixels:
+            return find_template(
+                screen, template, threshold, region=region, reference_size=self._REFERENCE_SIZE,
+            )
+        with trace_reference_window(screen, screen, region) as crop:
+            h, w = crop.shape[:2]
+            match = find_template(
+                crop, template, threshold, region=(0, 0, w, h), reference_size=(w, h),
+            )
+        if match is None:
+            return None
+        x, y = match.center[0] + region[0], match.center[1] + region[1]
+        return (
+            Match((x, y), match.score, match.scale)
+            if frame_geometry.to_render_point((x, y)) is not None else None
         )
 
     def _region(self, name: str) -> tuple[int, int, int, int]:
@@ -213,6 +274,9 @@ class HeroVisionMixin:
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
+        if self._content_pixels:
+            frame_geometry.require_render_frame(screen)
+            return point
         return (
             round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
             round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
@@ -224,16 +288,13 @@ class HeroVisionMixin:
         center: tuple[int, int],
         offset: tuple[int, int],
     ) -> tuple[int, int]:
-        return (
-            center[0] + round(offset[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
-            center[1] + round(offset[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
-        )
+        x, y = self._scaled_point(screen, offset)
+        return center[0] + x, center[1] + y
 
     def _scaled_zone(
         self, screen: np.ndarray, zone: tuple[int, int, int, int]
     ) -> tuple[int, int, int, int]:
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
+        scale_x, scale_y = self._reference_scale(screen)
         x, y, w, h = zone
         return (
             round(x * scale_x),
@@ -247,9 +308,8 @@ class HeroVisionMixin:
         content_pixels: bool = False,
     ):
         """按声明的空间读取限定区，保持参考尺寸下的 HSV 判据。"""
-        if content_pixels:
-            frame_geometry.require_render_frame(screen)
-            return cv2.cvtColor(_hero_content_window(screen, zone), cv2.COLOR_RGB2HSV)
+        if content_pixels or self._content_pixels:
+            return cv2.cvtColor(self._reference_crop(screen, zone), cv2.COLOR_RGB2HSV)
         x, y, w, h = self._scaled_zone(screen, zone)
         crop = screen[y : y + h, x : x + w]
         if (w, h) != (zone[2], zone[3]):
@@ -257,6 +317,8 @@ class HeroVisionMixin:
         return cv2.cvtColor(crop, cv2.COLOR_RGB2HSV)
 
     def _zone_gray(self, screen: np.ndarray, zone: tuple[int, int, int, int]):
+        if self._content_pixels:
+            return cv2.cvtColor(self._reference_crop(screen, zone), cv2.COLOR_RGB2GRAY)
         x, y, w, h = self._scaled_zone(screen, zone)
         crop = screen[y : y + h, x : x + w]
         if (w, h) != (zone[2], zone[3]):
@@ -321,7 +383,7 @@ class HeroVisionMixin:
             return SafetyClass.SSS
         if not self._hero_info_tab_selected(screen):
             return SafetyClass.UNKNOWN
-        if imprint_button_saturation(screen) < self._NON_SSS_BUTTON_SATURATION_MIN:
+        if imprint_button_saturation(screen, content_pixels=self._content_pixels) < self._NON_SSS_BUTTON_SATURATION_MIN:
             return SafetyClass.UNKNOWN
         if score >= 0.55 and self._locate(screen, "rating_d") is None:
             return SafetyClass.UNKNOWN
@@ -333,13 +395,7 @@ class HeroVisionMixin:
         只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
         （连普通英雄都判成 SSS），实测后弃用。
         """
-        return measure_template_score(
-            screen,
-            self.templates.rating_sss,
-            region=self._region("rating_sss"),
-            reference_size=self._REFERENCE_SIZE,
-            mode=MATCH_MODE_RAW,
-        )
+        return self._measure(screen, self.templates.rating_sss, self._region("rating_sss"), mode=MATCH_MODE_RAW)
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红
@@ -465,10 +521,7 @@ class HeroVisionMixin:
                         (max(2, round(width * scale)), max(2, round(height * scale))),
                         interpolation=cv2.INTER_AREA,
                     )
-                score = measure_template_score(
-                    screen, shaped, region=region,
-                    reference_size=self._REFERENCE_SIZE,
-                )
+                score = self._measure(screen, shaped, region)
                 if score is not None and score > best:
                     best = score
         return best
@@ -520,10 +573,10 @@ class HeroVisionMixin:
         raise ValueError(f"不支持的英雄子页标签区域：{zone}")
 
     def _equipment_tab_selected(self, screen: np.ndarray) -> bool:
-        return hero_equipment_tab_selected(screen)
+        return hero_equipment_tab_selected(screen, content_pixels=self._content_pixels)
 
     def _hero_info_tab_selected(self, screen: np.ndarray) -> bool:
-        return hero_information_tab_selected(screen)
+        return hero_information_tab_selected(screen, content_pixels=self._content_pixels)
 
     def _up_badge_rows(self, screen: np.ndarray) -> list[tuple[int, int]]:
         """返回右侧材料卡左边真实 Up! 标记的纵向范围。
@@ -738,11 +791,11 @@ class HeroVisionMixin:
         if title is not None and close is not None:
             return True
         # The Time Library reward uses different copy and a different close label.
-        description = find_exact_text(
+        description = self._exact_text(
             screen, (660, 365, 690, 105), "通过时间图书馆传送英雄，并获得下列奖励。",
             REFERENCE_SIZE,
         )
-        return description is not None and find_exact_text(
+        return description is not None and self._exact_text(
             screen, (830, 798, 310, 100), "点击关闭", REFERENCE_SIZE,
         ) is not None
 
@@ -763,7 +816,7 @@ class HeroVisionMixin:
             return True
         if close is None:
             return False
-        return find_exact_text(
+        return self._exact_text(
             screen,
             IMPRINT_RESULT_COPY_ZONE,
             IMPRINT_RESULT_COPY,
@@ -794,7 +847,7 @@ class HeroVisionMixin:
         if self._locate(screen, "auto_select_label") is not None:
             return True
         return (
-            find_exact_text(
+            self._exact_text(
                 screen,
                 self._region("auto_select_label"),
                 "自动选择",
@@ -888,19 +941,13 @@ class HeroVisionMixin:
         )
         self._last_filter_scores = {}
         for key in keys:
-            score = measure_template_score(
-                screen, getattr(self.templates, key),
-                region=self._region(key), reference_size=self._REFERENCE_SIZE,
-            )
+            score = self._measure(screen, getattr(self.templates, key), self._region(key))
             # Preserve the previous zero-floor diagnostic convention.
             self._last_filter_scores[key] = (
                 score if score is not None and score >= 0.0 else -1.0
             )
 
-        scale = min(
-            screen.shape[1] / self._REFERENCE_SIZE[0],
-            screen.shape[0] / self._REFERENCE_SIZE[1],
-        )
+        scale = min(self._reference_scale(screen))
         attribute_min = (
             self._filter_attribute_small_min
             if scale <= 0.55
@@ -947,9 +994,12 @@ class HeroVisionMixin:
             return GradeSortObservation.OTHER
         if selected is None:
             return GradeSortObservation.UNKNOWN
-        reference_width, reference_height = self._REFERENCE_SIZE
-        center_x = round(selected.center[0] * reference_width / screen.shape[1])
-        center_y = round(selected.center[1] * reference_height / screen.shape[0])
+        if self._content_pixels:
+            center_x, center_y = selected.center
+        else:
+            reference_width, reference_height = self._REFERENCE_SIZE
+            center_x = round(selected.center[0] * reference_width / screen.shape[1])
+            center_y = round(selected.center[1] * reference_height / screen.shape[0])
         shift_x = center_x - _GRADE_SORT_TEMPLATE_CENTER[0]
         shift_y = center_y - _GRADE_SORT_TEMPLATE_CENTER[1]
 

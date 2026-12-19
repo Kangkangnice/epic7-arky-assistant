@@ -4019,3 +4019,46 @@ class PcVisibleRatingTests(unittest.TestCase):
     def test_same_name_ordinary_duplicate_stays_non_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("album", "name"), [
+    ("epic7_hero", "list_reddot"),
+    ("epic7_hero", "list_grey_3s"),
+    ("epic7_hero", "filter_open_star3_grade_sort"),
+    ("epic7_hero", "imprint_sss_material"),
+    ("epic7_hero", "imprint_sss_material_small_card_20261004"),
+    ("epic7_hero", "imprint_up_cards_no_sss"),
+    ("epic7_hero", "imprint_added"),
+    ("epic7_hero", "synth_confirm"),
+    ("epic7_hero", "transmit_selected"),
+    ("epic7_hero_pc", "transmit_reward_pc_live_20261203"),
+    ("epic7_hero_pc", "list_same_name_non_sss_pc_live_20261201"),
+    ("epic7_hero_pc", "imprint_result_pc_live_20261210"),
+])
+def test_original_hero_archives_keep_irreversible_gate_evidence(backend, album, name):
+    frame = load_template(str(FIXTURES.parent / album / (name + ".png")))
+    raw = render_view(frame)
+    with matching_backend(backend):
+        legacy = machine()
+        native = HeroSynthStateMachine(legacy.templates, content_pixels=True)
+        for method in (
+            "_classify_current_hero", "_star_grade", "_observe_filter", "_observe_grade_sort",
+            "_classify_material_page", "_ordinary_up_rows", "_imprint_filled_slot_count",
+            "_transmit_target_card", "_confirm_button", "_transmit_reward_present",
+            "_imprint_result_present", "_detail_fingerprint",
+        ):
+            assert getattr(native, method)(raw) == getattr(legacy, method)(frame), method
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_hero_sss_material_is_not_clicked(backend):
+    frame = fixture("imprint_sss_material")
+    with matching_backend(backend):
+        native = HeroSynthStateMachine(machine().templates, content_pixels=True)
+        native.state = HeroSynthState.IMPRINT_ADD
+        native._active_card_observation = "same-card"
+        action = native.next_action(render_view(frame))
+    assert action is not None
+    assert action.name == "abort_imprint_to_transmit"
+    assert native.state is HeroSynthState.IMPRINT_ABORTING

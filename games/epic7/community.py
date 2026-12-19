@@ -30,6 +30,7 @@ from typing import Any, Callable, Optional, Sequence
 import cv2
 import numpy as np
 
+from auto_game_unified.core.matcher import load_template
 from auto_game_unified.core.portrait import (
     PORTRAIT_CANVAS,
     OrientationError,
@@ -48,6 +49,7 @@ from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import community_pages as pages
 from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
+from auto_game_unified.games.epic7.evidence.community_entry import locate_original_web_community
 from auto_game_unified.games.epic7.preview_state import restore as restore_state
 from auto_game_unified.games.epic7.preview_state import snapshot as snapshot_state
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -766,9 +768,11 @@ class CommunityStateMachine:
         *,
         plan: Sequence[RedemptionTarget] = REDEMPTION_PLAN,
         state: CommunityState = CommunityState.WEB_ENTRY,
+        original_web_entry: np.ndarray | None = None,
     ) -> None:
         self.templates = templates
         self.glyphs = glyphs
+        self._original_web_entry = original_web_entry
         self.plan = tuple(plan)
         self.state = state
         # ⚠️ 主循环每轮都读它（`run()` 的循环条件、`_check_cycle_completed`），
@@ -881,6 +885,9 @@ class CommunityStateMachine:
             # 只看方向：转回横屏就收工，还在竖屏就等。
             if portrait:
                 self.last_reason = "已点退出社区，等模拟器转回横屏"
+                return None
+            if self._original_web_entry is not None and self._original_landscape_entry(screen) is None:
+                self.last_reason = "已转回横屏，等待确认网页活动列表"
                 return None
             return self._finish_closing()
         if not portrait:
@@ -1077,17 +1084,34 @@ class CommunityStateMachine:
         self._finish("社区页已关闭、画面转回横屏" + self._stuck_note())
         return None
 
+    def _original_landscape_entry(self, screen: np.ndarray) -> tuple[int, int] | None:
+        template = self._original_web_entry
+        if template is None:
+            return None
+        match = locate_original_web_community(screen, template)
+        return None if match is None else match.center
+
     def _on_landscape(self, screen: np.ndarray) -> Optional[CommunityAction]:
         """横屏决策：进入社区、等待方向切换或确认退出。
         入口必须确认竖屏画布及 _COMMUNITY_ENTRY_PAGES 中任一已知页；
         未确认不代表点击无效，等待或按当前入口预算处理。
         """
+        entry_point = WEB_COMMUNITY_ENTRY
+        if (
+            self._original_web_entry is not None
+            and self.state in (CommunityState.WEB_ENTRY, CommunityState.ENTERING)
+        ):
+            point = self._original_landscape_entry(screen)
+            if point is None:
+                self.last_reason = "未确认网页活动列表上的游戏社区入口"
+                return None
+            entry_point = point
         if self.state is CommunityState.WEB_ENTRY:
             self.state = CommunityState.ENTERING
             self.last_reason = "网页活动列表上点「游戏社区」，之后模拟器会切成竖屏"
             return CommunityAction(
                 "enter_community",
-                WEB_COMMUNITY_ENTRY,
+                entry_point,
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
@@ -1106,7 +1130,7 @@ class CommunityStateMachine:
             )
             return CommunityAction(
                 "enter_community",
-                WEB_COMMUNITY_ENTRY,
+                entry_point,
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
@@ -1131,7 +1155,7 @@ class CommunityStateMachine:
             self._restore(snapshot)
 
     #: 试算时**不参与回滚**的基础设施字段：整个运行期只读。
-    _PREVIEW_STABLE_FIELDS = frozenset({"templates", "glyphs", "plan"})
+    _PREVIEW_STABLE_FIELDS = frozenset({"templates", "glyphs", "plan", "_original_web_entry"})
 
     def _snapshot(self) -> dict[str, Any]:
         """保存状态机字段供预览还原，仅排除 _PREVIEW_STABLE_FIELDS。"""
@@ -2601,7 +2625,9 @@ class CommunityRunner(ModeRunnerBase):
 
         不保证落点；后续由状态机确认页面。干跑跳过，异常不阻断正常入口流程。
         """
-        if self.runtime.dry_run:
+        if self.runtime.dry_run or getattr(self.runtime, "raw_landscape_capture", False) is True:
+            # The original-frame route enters through its current-frame evidence and
+            # Runtime's validated orientation, not the historical direct click.
             return
         try:
             screen = self.runtime.capture()
@@ -3112,8 +3138,11 @@ class CommunityRunner(ModeRunnerBase):
 
 
 def build_community_machine(
-    template_root: Path, state: str
+    template_root: Path, state: str, *, content_pixels: bool = False,
 ) -> CommunityStateMachine:
     """``modes.MODE_SPECS`` 用的工厂：把判页模板与数字字模都加载好（fail-closed）。"""
     templates, glyphs = build_screen_reader(template_root / "community")
-    return CommunityStateMachine(templates, glyphs, state=CommunityState(state))
+    entry = load_template(str(template_root / "navigation" / "web_community.png")) if content_pixels else None
+    return CommunityStateMachine(
+        templates, glyphs, state=CommunityState(state), original_web_entry=entry,
+    )

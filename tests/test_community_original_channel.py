@@ -1,5 +1,6 @@
 """Exercise the original-only factory with the real community channel switch."""
 
+import re
 from unittest.mock import Mock
 
 import numpy as np
@@ -8,7 +9,11 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PORTRAIT_PIXELS, SceneEvidenceUnconfirmed
+from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7.community import attach_dual_channel
+from auto_game_unified.games.epic7.modes import get_mode
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.test_shared_pc_business_replay import _frame
 
 
 @pytest.fixture
@@ -139,3 +144,154 @@ def test_orientation_probe_error_cannot_send_or_log_input(channels, capsys):
     history.record_operation.assert_not_called()
     phone.click.assert_not_called()
     window.click_content.assert_not_called()
+
+def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
+    nav = "epic7_navigation"
+    def portrait_frame(name):
+        path = main.ROOT / "tests" / "fixtures" / "epic7_community" / f"{name}.png"
+        return read_rgb_fixture(path, crop_to_reference=False)
+
+    stages = (
+        (_frame(nav, "lobby_activity_entry_live_20261006"), "进入活动", "landscape", "click"),
+        (_frame(nav, "activity_menu_shifted_live_20261007"), "选中更多精彩活动", "landscape", "click"),
+        (_frame(nav, "activity_web_promo_live_20261006"), "打开网页活动列表", "landscape", "click"),
+        (_frame(nav, "web_activity_list_live_20261006"), "enter_community", "landscape", "click"),
+        (portrait_frame("network_error_live_20261006"), "refresh_community_page", "portrait", "swipe"),
+        (portrait_frame("feed_before_signin_live_20261007"), "tap_signin", "portrait", "click"),
+        (portrait_frame("signin_success_live_20261007"), "ack_signin_done", "portrait", "click"),
+        (portrait_frame("feed_after_signin_live_20261007"), "goto_tasks_via_exchange", "portrait", "click"),
+        (portrait_frame("exchange_before_redeem_live_20261007"), "goto_tasks_card", "portrait", "click"),
+        (portrait_frame("tasks_all_done_live_20261006"), "goto_exchange", "portrait", "click"),
+        (portrait_frame("exchange_before_redeem_live_20261007"), "leave_exchange", "portrait", "click"),
+        (_frame(nav, "web_activity_list_live_20261006"), "受控返回大厅", "landscape", "back"),
+        (_frame(nav, "activity_web_promo_live_20261006"), "受控返回大厅", "landscape", "back"),
+        (_frame(nav, "lobby_activity_entry_live_20261006"), None, "landscape", None),
+    )
+    position = 0
+    ticks = 0
+    logs = []
+    observed = []
+
+    def capture(channel):
+        nonlocal ticks
+        ticks += 1
+        assert ticks < 450, (position, logs[-14:])
+        frame, _, expected_channel, _ = stages[position]
+        assert expected_channel == channel
+        if channel == "landscape":
+            return frame_geometry.render_view(frame).copy()
+        return frame.copy()
+
+    def accept(channel, kind, *coordinates):
+        nonlocal position
+        _, action, wanted_channel, wanted_kind = stages[position]
+        found = re.search(r"动作=(\S+)", logs[-1])
+        assert found is not None, logs[-1]
+        assert (found.group(1), channel, kind) == (action, wanted_channel, wanted_kind), logs[-16:]
+        observed.append((action, coordinates))
+        position += 1
+
+    class Window(cm.Epic7Window):
+        adb_client = None
+        def __init__(self):
+            pass
+
+        def ensure_input_channel(self):
+            pass
+
+        def capture_content(self):
+            return capture("landscape")
+
+        def capture(self):
+            pytest.fail("route used legacy capture")
+
+        def click(self, *_args):
+            pytest.fail("route used legacy click")
+
+        def click_content(self, point):
+            accept("landscape", "click", point)
+
+        def back(self):
+            accept("landscape", "back")
+
+    monkeypatch.setattr(main, "Epic7Window", Window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+    real_factory = main._build_runtime
+
+    def instrumented_factory(*args, **kwargs):
+        runtime = real_factory(*args, **kwargs)
+        runtime._emit = logs.append
+        runtime._monotonic = lambda: ticks / 4
+        return runtime
+
+    monkeypatch.setattr(main, "_build_runtime", instrumented_factory)
+
+    class Portrait:
+        def __init__(self, window):
+            assert isinstance(window, Window)
+            self._window = window
+
+        def set_event_sink(self, _sink):
+            pass
+
+        def capture(self):
+            return capture("portrait")
+
+        def click(self, point):
+            accept("portrait", "click", point)
+
+        def swipe(self, start, end, ms):
+            accept("portrait", "swipe", start, end, ms)
+
+        def is_portrait(self):
+            return stages[position][2] == "portrait"
+
+    monkeypatch.setattr(cm, "PortraitChannel", Portrait)
+    if raw:
+        def forbid_full_canvas(*_args):
+            pytest.fail("Community route built a full compatibility canvas")
+        monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_full_canvas)
+    spec = get_mode("community")
+    opts = {} if raw is None else {"raw_landscape_capture": raw}
+    result = main.run_mode(
+        spec=spec, dry_run=False, max_cycles=1, start_state=spec.default_state,
+        window_backend="emulator", params={"redeem_energy": "no", "redeem_stone": "no"},
+        sleep=lambda _: None, **opts,
+    )
+    assert result.completed_cycles == 1 and result.closeout_warning is None, logs[-40:]
+    assert result.note == "已确认签到；任务页显示 2/2 项已完成"
+    assert position == len(stages) - 1
+    dispatched = dict(observed)
+    assert dispatched["enter_community"] == ((1679, 205),)
+    assert dispatched["refresh_community_page"] == ((540, 560), (540, 1560), 400)
+    assert dispatched["tap_signin"] == ((240, 538),)
+    assert dispatched["leave_exchange"] == ((989, 123),)
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+def test_actual_community_route_uses_original_channels(monkeypatch, tmp_path):
+    _replay_community_original(monkeypatch, tmp_path)
+
+
+def test_original_community_waits_for_web_entry_and_confirmed_return():
+    spec = get_mode("community")
+    factory = spec.build_content_machine
+    assert factory is not None
+    templates = main.ROOT / "games" / "epic7" / "templates"
+    machine = factory(templates, cm.CommunityState.WEB_ENTRY.value)
+    unrelated = frame_geometry.render_view(_frame("epic7_navigation", "lobby"))
+    portal = frame_geometry.render_view(_frame("epic7_navigation", "web_activity_list_live_20261006"))
+    assert machine.next_action(unrelated) is None
+    assert machine.state is cm.CommunityState.WEB_ENTRY
+    entry = machine.next_action(portal)
+    assert entry is not None and entry.name == "enter_community"
+    x, y = entry.point
+    assert 1620 <= x <= 1732 and 245 <= y <= 267
+    assert machine.next_action(unrelated) is None
+
+    machine.state = cm.CommunityState.CLOSING
+    assert machine.next_action(unrelated) is None
+    assert machine.completed_cycles == 0
+    assert machine.next_action(portal) is None
+    assert machine.completed_cycles == 1

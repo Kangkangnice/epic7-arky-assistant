@@ -50,18 +50,24 @@ def _content_roi(render: np.ndarray, region: tuple[int, int, int, int]) -> np.nd
     return patch.pixels
 
 
-def observe_battle_controls_content(render: np.ndarray) -> BattleControls:
+def observe_battle_controls_content(
+    render: np.ndarray, *, dark_manual_corroboration: Callable[[], bool] | None = None,
+) -> BattleControls:
     """Classify raw game RGB without resizing or granting the legacy padding waiver.
 
     An unpadded buffer carries no evidence about the former full-frame margins.
-    Three manual circles alone are insufficient here: all bright borders must
-    also agree. Legacy callers keep their existing compatibility behavior.
+    Three manual circles alone are insufficient: require bright borders or
+    independent same-frame route evidence (auto-off glyph and foreground/result
+    vetoes). The callback is evaluated only for an aligned dark manual layout.
     """
-    return _classify_controls(_content_roi(render, _CONTROL_ROI))
+    return _classify_controls(
+        _content_roi(render, _CONTROL_ROI), dark_manual_corroboration=dark_manual_corroboration,
+    )
 
 
 def _classify_controls(
-    roi: np.ndarray, has_legacy_padding: Callable[[], bool] | None = None,
+    roi: np.ndarray, has_legacy_padding: Callable[[], bool] | None = None, *,
+    dark_manual_corroboration: Callable[[], bool] | None = None,
 ) -> BattleControls:
     roi_x, roi_y = _CONTROL_ROI[:2]
     gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
@@ -162,7 +168,11 @@ def _classify_controls(
         brightness = hsv[local_y - 75 : local_y + 76, local_x - 75 : local_x + 76, 2]
         manual_border_hits.append(float(np.mean(brightness[border] > 120)) >= 0.35)
 
-    if all(manual_border_hits) or (has_legacy_padding is not None and has_legacy_padding()):
+    if (
+        all(manual_border_hits)
+        or (has_legacy_padding is not None and has_legacy_padding())
+        or (dark_manual_corroboration is not None and dark_manual_corroboration())
+    ):
         return BattleControls.MANUAL_CONTROLS
     return BattleControls.TRANSITION
 

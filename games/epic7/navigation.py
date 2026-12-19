@@ -28,6 +28,11 @@ from auto_game_unified.core.supervisor import (
     StableObservation,
     left_page,
 )
+from auto_game_unified.games.epic7.evidence.community_entry import (
+    WEB_COMMUNITY_REGION,
+    WEB_COMMUNITY_THRESHOLD,
+    locate_original_web_community,
+)
 from auto_game_unified.games.epic7.arena import (
     arena_tab_point,
     find_rank_promotion_confirm,
@@ -910,7 +915,7 @@ class Epic7Navigator:
         # 「网页活动列表」页右侧那一列按钮。「游戏社区」文字实测 x 1620~1732 /
         # y 245~267，区域罩住整列宽度以容纳左右留白。
         # ⚠️ 同上，**未复验**。
-        "web_community": (1540, 180, 400, 160),
+        "web_community": WEB_COMMUNITY_REGION,
     }
     # 点击偏移相对匹配中心；lobby_story 使用模板字段，lobby_arena 使用本表。
     _CLICK_OFFSETS = {"lobby_story": (45, -14), "lobby_arena": (0, -12)}
@@ -1749,7 +1754,11 @@ class Epic7Navigator:
         # 活动页判定低于大厅，lobby_activity 在大厅上可达1.0000。
         # 选中态依据固定白字（0.8924~1.0000，未选中0.25~0.34），
         # 前往活动页按钮只供点击定位。
-        web_community = self._locate(screen, "web_community")
+        web_community = (
+            locate_original_web_community(screen, self.templates.web_community)
+            if self._raw_navigation_capture(screen)
+            else self._locate(screen, "web_community", WEB_COMMUNITY_THRESHOLD)
+        )
         if web_community:
             return PageObservation("web_activity_list", web_community.score)
 

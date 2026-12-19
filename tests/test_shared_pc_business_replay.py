@@ -878,7 +878,12 @@ def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend, raw):
+    _replay_story_battle(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_story_battle(monkeypatch, tmp_path, backend, *, raw):
     """主线：关卡入口 → 队伍 → 自动战斗（只等）→ 奖励结算 → 通关 → 下一关入口。
 
     自动战斗页的生产合同就是「不点、只等」：自动已开、``allowed_action=None``、
@@ -886,6 +891,8 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
     其余每一格仍然只在收到预期点击后才换帧；结算、奖励、通关这些回执全部由生产
     Runner / 战斗监督 / 状态机产出。
     """
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
     stages = (
         Stage(
             "story_stage",
@@ -920,7 +927,8 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
     ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "story", stages, backend=backend
+        monkeypatch, tmp_path, "story", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -933,7 +941,12 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+def test_repeat_battle_to_replay_receipt(monkeypatch, tmp_path, backend, raw):
+    _replay_repeat_battle(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_repeat_battle(monkeypatch, tmp_path, backend, *, raw):
     """重复刷图：队伍 → 开战 → 自动战斗（只等）→ CLEAR → 结算 → 重开页。
 
     这条路线 ``needs_navigation=False``、``finish_at_home=False``（跑满轮次停在重开页，
@@ -941,6 +954,8 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
     战斗页与主线同一条合同：自动已开 ⇒ 不点、只等。跑满 1 轮即停在重开页，
     重开动作属于下一轮，本用例不代点。
     """
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
     stages = (
         Stage(
             "repeat_team",
@@ -966,7 +981,8 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "repeat", stages, backend=backend, expect_closeout=False
+        monkeypatch, tmp_path, "repeat", stages, backend=backend, expect_closeout=False,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -1132,12 +1148,16 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", (False, True))
+def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend, raw):
     """Resume from an independently recorded selected card, not a simulated battle.
 
     The earlier auto-battle gap is still open. These real historical screens
     test only decide -> result -> next floor -> confirmed team -> closeout.
     """
+    if raw:
+        _use_experimental_tower_content_machine(monkeypatch)
+
     stages = (
         Stage("tower_card_selected", _frame("epic7_tower", "card_selected"),
               (_click("decide-device", (1090, 980, 1190, 1100)),)),
@@ -1148,6 +1168,7 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
     ) + _closeout(Stage("tower_floor_list", _frame("epic7_tower", "floor_list")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages, backend=backend,
+        runtime_content_capture=raw, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -1155,6 +1176,74 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
     ]
     assert any("收尾=已回到首页" in line for line in logs)
     assert not result.resource_exhausted
+
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("manual", (False, True))
+def test_tower_original_from_activity_tab_to_fast_clear_receipt(monkeypatch, tmp_path, backend, manual):
+    """Use known Tower stages; manual replay borrows an Expedition auto-on HUD."""
+    _use_experimental_tower_content_machine(monkeypatch)
+    _forbid_original_replay_canvas(monkeypatch)
+    nav, route = "epic7_navigation", "epic7_tower"
+    combat = (
+        Stage("tower_manual_archive", _frame(route, "battle_manual_auto_icon_dead_zone"),
+              (_click("enable-auto-battle", (1660, 75, 1720, 120)),)),
+        # Cross-route real screenshot of the shared HUD, not a Tower receipt.
+        Stage("shared_auto_hud_from_expedition",
+              _frame("epic7_expedition", "battle_auto_already_on_live"), wait_captures=5),
+    ) if manual else ()
+    stages = (
+        Stage("lobby", _frame(nav, "lobby"), (_click("进入战斗菜单", (1700, 400, 1920, 580)),)),
+        Stage("activity", _frame(nav, "battle_menu_third_tab_20261012"),
+              (_click("切换到赛季", (410, 185, 540, 275)),)),
+        Stage("season", _frame(nav, "expedition_season_menu_live_20260917"),
+              (_click("进入月塔", (970, 390, 1050, 450)),)),
+        Stage("tower_home", _frame(route, "home"),
+              (_click("enter-tower", (1610, 1020, 1680, 1090)),)),
+        Stage("floor_list", _frame(route, "floor_list"),
+              (_click("select-team", (1660, 1000, 1740, 1090)),)),
+        Stage("tower_team", _frame(route, "team"),
+              (_click("battle-start", (1690, 1000, 1790, 1080)),)),
+    ) + combat + (
+        Stage("tower_card", _frame(route, "card_unselected"),
+              (_click("pick-middle-card", (935, 470, 990, 530)),)),
+        Stage("selected", _frame(route, "card_selected"),
+              (_click("decide-device", (1090, 980, 1190, 1100)),)),
+        Stage("result", _frame(route, "result"),
+              (_click("next-floor", (1690, 970, 1870, 1110)),)),
+        Stage("next_team", _frame(route, "team_next_floor"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("floor_list_after", _frame(route, "floor_list")))
+    result, logs, steps, _ = _run_replay(
+        monkeypatch, tmp_path, "tower", stages,
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 1 and not result.resource_exhausted
+    assert [action for _, action in steps] == [
+        "进入战斗菜单", "切换到赛季", "进入月塔", "enter-tower", "select-team",
+        "battle-start",
+    ] + (["enable-auto-battle"] if manual else []) + [
+        "pick-middle-card", "decide-device", "next-floor",
+        "受控返回大厅", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+def _use_experimental_tower_content_machine(monkeypatch):
+    from auto_game_unified.games.epic7 import modes, tower
+
+    def build_content_machine(root, state):
+        return tower.TowerStateMachine(
+            root / "tower", initial_state=tower.TowerState(state), content_pixels=True,
+        )
+
+    monkeypatch.setitem(
+        modes.MODE_SPECS, "tower", replace(
+            get_mode("tower"),
+            build_content_machine=build_content_machine,
+            original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
+        ),
+    )
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -1373,3 +1462,212 @@ def _forbid_original_replay_canvas(monkeypatch):
         pytest.fail("explicit original replay built the full old canvas")
 
     monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("scenario", ["challenge", "sale"])
+def test_blacksmith_original_route_keeps_sale_and_challenge_evidence(monkeypatch, tmp_path, backend, scenario):
+    _replay_blacksmith(monkeypatch, tmp_path, backend, raw=True, scenario=scenario)
+
+
+def _replay_blacksmith(monkeypatch, tmp_path, backend, *, raw, scenario):
+    from auto_game_unified.tests.test_blacksmith_runner import ScriptedRuntime
+
+    # The fixture provides archived route frames; composites isolate the
+    # intended priority without inventing a successful sale or victory state.
+    frames = ScriptedRuntime("home", {}).frames
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    if scenario == "sale":
+        stages = (
+            Stage("full_home", frames["full_home"], (_click("open_storage", (1350, 995, 1350, 995)),)),
+            Stage("storage", frames["storage"], (_click("sell_all", (780, 880, 1130, 1030)),)),
+        )
+    else:
+        stages = (
+            Stage("challenge_ready", frames["home"], (_click("open_challenge", (700, 180, 1240, 300)),)),
+            Stage("challenge_panel", frames["challenge_panel"], (_click("start_challenge", (960, 1000, 960, 1000)),)),
+            Stage("battle", frames["battle"], wait_captures=6),
+            Stage("win", frames["challenge_win"], (_click("confirm_challenge_win", (960, 827, 960, 827)),)),
+            Stage("smith_upgrade", frames["smith_upgrade"], (_click("dismiss-smith-upgrade", (940, 1080, 980, 1105)),)),
+        )
+    result, _, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "blacksmith", stages + (Stage("idle_after_action", frames["idle"]),),
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=raw,
+        params={"hours": 0.006}, expect_closeout=False,
+    )
+    assert result.natural_end and result.resource_reason
+    assert result.resource_reason.startswith("运行时长已到")
+    assert result.completed_cycles == 0
+    assert result.closeout_warning is None
+    assert all(stage not in ("battle", "idle_after_action") for stage, _ in observed)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_story_original_dark_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    """主线原图实际暗手动页与自动战斗结算、收尾。
+
+    自动战斗页的生产合同就是「不点、只等」：自动已开、``allowed_action=None``、
+    ``auto_point=None``。所以这一格写成**等待型分段**（抓帧推进 + 断言零窗口输入），
+    其余每一格仍然只在收到预期点击后才换帧；结算、奖励、通关这些回执全部由生产
+    Runner / 战斗监督 / 状态机产出。
+    """
+
+    def forbid_canvas(*_args):
+        pytest.fail("story original path allocated a legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    stages = (
+        Stage(
+            "story_stage",
+            _frame("epic7_story", "stage"),
+            (_click("prepare_battle", (1600, 1000, 1800, 1110)),),
+        ),
+        Stage(
+            "story_team",
+            _frame("epic7_story", "team_live_20260809"),
+            (_click("start_mission", (1600, 980, 1800, 1100)),),
+        ),
+        Stage(
+            "story_battle_dark_manual",
+            _frame("epic7_story", "battle_manual_skill_variant_live_20260815"),
+            (_click("enable-auto-battle", (1665, 70, 1710, 119)),),
+        ),
+        Stage(
+            "story_battle_auto_on",
+            _frame("epic7_story", "battle_auto_on_live_20260809"),
+            wait_captures=3,
+        ),
+        Stage(
+            "story_reward",
+            _frame("epic7_story", "reward"),
+            (_click("reward", (600, 400, 1400, 850)),),
+        ),
+        Stage(
+            "story_results",
+            _frame("epic7_story", "results"),
+            (_click("results_confirm", (1650, 980, 1850, 1100)),),
+        ),
+        Stage(
+            "story_complete",
+            _frame("epic7_story", "complete"),
+            (_click("complete", (600, 700, 1400, 850)),),
+        ),
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch,
+        tmp_path,
+        "story",
+        stages,
+        backend=backend,
+        runtime_content_capture=True,
+        raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "prepare_battle",
+        "start_mission",
+        "enable-auto-battle",
+        "reward",
+        "results_confirm",
+        "complete",
+        "open-quick-menu",
+        "go-tavern",
+    ]
+    assert any("下一关入口" in line for line in logs)
+    # 战斗页那一段没有任何窗口输入（等待型分段的硬要求）。
+    assert "story_battle_auto_on" not in [name for name, _ in observed]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_repeat_original_quick_switch_and_two_receipts(monkeypatch, tmp_path, backend):
+    def F(folder, name):
+        return _frame("epic7_" + folder, name)
+
+    def forbid_canvas(*_args):
+        pytest.fail("repeat original path allocated a legacy canvas")
+
+    monkeypatch.setattr(frame_geometry, "embed_render_frame", forbid_canvas)
+    stages = [
+        Stage(
+            "quick_extension",
+            F("story", "team_quick_battle_live_20260918"),
+            (_click("switch-to-normal-battle", (1830, 1000, 1895, 1080)),),
+        ),
+    ]
+    for n in range(2):
+        stages.extend(
+            (
+                Stage(
+                    f"team{n}",
+                    F("repeat", "team"),
+                    (_click("start_battle", (1650, 1000, 1815, 1090)),),
+                ),
+                Stage(f"battle{n}", F("repeat", "battle"), wait_captures=3),
+                Stage(
+                    f"clear{n}",
+                    F("repeat", "clear"),
+                    (_click("dismiss_clear", (800, 400, 1150, 600)),),
+                ),
+                Stage(
+                    f"results{n}",
+                    F("repeat", "results"),
+                    (_click("confirm_results", (1650, 980, 1850, 1100)),),
+                ),
+                Stage(
+                    f"replay{n}",
+                    F("repeat", "replay"),
+                    (_click("replay", (1700, 980, 1860, 1090)),) if n == 0 else (),
+                ),
+            )
+        )
+    result, _, calls, _ = _run_replay(
+        monkeypatch,
+        tmp_path,
+        "repeat",
+        tuple(stages),
+        backend=backend,
+        max_cycles=2,
+        expect_closeout=False,
+        runtime_content_capture=True,
+        raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 2
+    assert [action for _, action in calls] == [
+        "switch-to-normal-battle",
+        "start_battle",
+        "dismiss_clear",
+        "confirm_results",
+        "replay",
+        "start_battle",
+        "dismiss_clear",
+        "confirm_results",
+    ]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_story_original_dark_layout_does_not_override_failure(backend):
+    from auto_game_unified.games.epic7 import battle_controls, story
+
+    failed = _frame("epic7_story_pc", "story_failed_pc_live_20261106").copy()
+    donor = _frame("epic7_story", "battle_manual_skill_variant_live_20260815")
+    machine = story.StoryStateMachine(
+        story.build_story_templates(TEMPLATES / "story"),
+        story.StoryState.ACTIVE,
+        content_pixels=True,
+    )
+    # Synthetic contradiction: retain real terminal content and overlay only
+    # the genuine manual ring and icon ROIs. This is not a live failure log.
+    for x, y, width, height in (
+        battle_controls._CONTROL_ROI,
+        machine._REGIONS["auto_off"],
+    ):
+        failed[y : y + height, x : x + width] = donor[y : y + height, x : x + width]
+    with matcher.matching_backend(backend):
+        render = frame_geometry.render_view(failed)
+        assert machine._locate(render, "auto_off") is not None
+        observation = machine.observe_battle(render, None)
+        assert observation.result_visible and observation.auto_point is None
+        with pytest.raises(story.StageTooHard):
+            machine.next_action(render)

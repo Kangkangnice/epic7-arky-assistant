@@ -26,12 +26,16 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleSupervisor,
 )
+from auto_game_unified.core.frame_geometry import (
+    ContentSearchRegion, require_render_frame, to_render_point,
+)
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
     find_template,
     load_template,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
@@ -216,8 +220,10 @@ class ActivityStoryStateMachine(StoryStateMachine):
         self,
         templates: ActivityStoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
+        *,
+        content_pixels: bool = False,
     ) -> None:
-        super().__init__(templates.story, initial_state=initial_state)
+        super().__init__(templates.story, initial_state=initial_state, content_pixels=content_pixels)
         self.activity = templates
         # 主线 `__init__` 会把这两张表换成实例属性（按证据画像重建）—— 类属性上
         # 合并进来的三条在实例上根本看不见，不在这里再合并一次就会 KeyError。
@@ -244,20 +250,28 @@ class ActivityStoryStateMachine(StoryStateMachine):
         if name in _ACTIVITY_TEMPLATE_NAMES:
             template = getattr(self.activity, name)
             cutoff = threshold or self._THRESHOLDS[name]
-            match = find_template(
-                screen,
-                template,
-                cutoff,
-                region=self._REGIONS[name],
-                reference_size=self._REFERENCE_SIZE,
-                mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
-            )
-            if match is None and name == "watch_story_title":
-                return confirm_text_template(
-                    screen, template, _TITLE_REGION, "观看故事", self._REFERENCE_SIZE,
-                    threshold=cutoff,
+            region = self._REGIONS[name]
+
+            def read(pixels, box, size):
+                match = find_template(
+                    pixels, template, cutoff, region=box, reference_size=size,
+                    mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
                 )
-            return match
+                if match is None and name == "watch_story_title":
+                    return confirm_text_template(
+                        pixels, template, box, "观看故事", size, threshold=cutoff,
+                    )
+                return match
+
+            if not self._content_pixels:
+                return read(screen, region, self._REFERENCE_SIZE)
+            x, y, width, height = region
+            with trace_reference_window(screen, screen, region) as pixels:
+                match = read(pixels, (0, 0, width, height), (width, height))
+            if match is None:
+                return None
+            point = match.center[0] + x, match.center[1] + y
+            return replace(match, center=point) if to_render_point(point) is not None else None
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参。
         # 多传一个会 TypeError，而那些帧正好是队伍 / 剧情 / 结算这些委托给主线的页面。
         return super()._locate(screen, name)
@@ -284,6 +298,10 @@ class ActivityStoryStateMachine(StoryStateMachine):
     def _region_crop(
         self, screen: np.ndarray, region: tuple[int, int, int, int]
     ) -> np.ndarray:
+        if self._content_pixels:
+            require_render_frame(screen)
+            x, y, width, height = ContentSearchRegion.from_legacy(region).rect
+            return screen[y:y + height, x:x + width]
         scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
         scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
         x, y, width, height = region
@@ -549,12 +567,15 @@ class ActivityStoryRunner(StoryRunner):
 def build_activity_story_machine(
     template_dir: Path,
     state: str = StoryState.STAGE.value,
+    *,
+    content_pixels: bool = False,
 ) -> ActivityStoryStateMachine:
     """装配入口：``template_dir`` 是 ``templates/activity_story``。"""
 
     return ActivityStoryStateMachine(
         build_activity_story_templates(template_dir),
         initial_state=StoryState(state),
+        content_pixels=content_pixels,
     )
 
 

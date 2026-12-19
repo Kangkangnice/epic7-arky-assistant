@@ -18,11 +18,14 @@ from auto_game_unified.core.emulator_adb import (
     GAME_PACKAGES,
     REGION_CN,
     REGION_OVERSEAS,
+    REQUIRED_DISPLAY_DENSITY,
     AdbDeviceSpec,
     AdbEmulatorClient,
+    DisplayDensity,
     EmulatorNotFound,
     discover_game_device,
     find_adb,
+    parse_wm_density,
     region_for_package,
 )
 from auto_game_unified.core.window import Epic7Window
@@ -402,6 +405,29 @@ class AdbEmulatorClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "连续 3 次取不到画面"):
             self._client(lambda _a, _args, **_kw: _result(stdout=b"bad")).screencap_bgr()
 
+    def test_display_density_reads_wm_density(self):
+        def runner(_adb, args, **_kwargs):
+            self.calls.append(args)
+            return _result(stdout=b"Physical density: 280\n")
+
+        density = self._client(runner).display_density()
+        self.assertEqual(DisplayDensity(physical=280), density)
+        self.assertEqual(
+            ["-s", "127.0.0.1:7555", "shell", "wm density"],
+            self.calls[0],
+        )
+
+    def test_display_density_failure_uses_dpi_error_code(self):
+        from auto_game_unified.core.environment_trace import ProbeError
+
+        def runner(_adb, _args, **_kwargs):
+            return _result(stderr=b"adb.exe: device offline\n", returncode=1)
+
+        with self.assertRaises(ProbeError) as caught:
+            self._client(runner).display_density()
+        self.assertEqual("ENV-DPI-001", caught.exception.code)
+        self.assertIn("读取模拟器 DPI 失败", str(caught.exception))
+
     def test_raw_command_supports_pull_for_portrait_channel(self):
         def runner(_adb, args, **_kwargs):
             self.calls.append(args)
@@ -412,6 +438,26 @@ class AdbEmulatorClientTests(unittest.TestCase):
             ["-s", "127.0.0.1:7555", "pull", "/sdcard/a.png", "C:/tmp/a.png"],
             self.calls[0],
         )
+
+
+class ParseWmDensityTests(unittest.TestCase):
+    def test_physical_only_uses_physical_as_effective(self):
+        density = parse_wm_density("Physical density: 280\n")
+        self.assertEqual(DisplayDensity(280), density)
+        self.assertEqual(280, density.effective)
+        self.assertEqual(REQUIRED_DISPLAY_DENSITY, density.effective)
+
+    def test_override_takes_precedence(self):
+        output = "Physical density: 280\nOverride density: 320\n"
+        density = parse_wm_density(output)
+        self.assertEqual(DisplayDensity(280, 320), density)
+        self.assertEqual(320, density.effective)
+
+    def test_missing_physical_line_is_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_wm_density("Override density: 320\n")
+        with self.assertRaises(ValueError):
+            parse_wm_density("")
 
 
 class UnifiedWindowTests(unittest.TestCase):
@@ -452,6 +498,11 @@ class UnifiedWindowTests(unittest.TestCase):
 
     def test_process_id_is_the_game_pid(self):
         self.assertEqual(1, self.window.process_id())
+
+    def test_display_density_delegates_to_adb_client(self):
+        with patch.object(self.client, "display_density", return_value=DisplayDensity(280)) as query:
+            self.assertEqual(DisplayDensity(280), self.window.display_density())
+        query.assert_called_once_with()
 
     def test_activate_is_a_no_op(self):
         # ADB 注入不需要前台焦点 —— 所有模拟器一视同仁。

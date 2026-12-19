@@ -2299,15 +2299,26 @@ def detect_resume_point(
 
 
 class ArenaOriginalSettlementMachine(ArenaStateMachine):
-    """Experimental raw resume and receipt slice; never starts a new fight."""
+    """Experimental raw team entry and settlement; no shopping or new opponent selection."""
 
     def _raw_match(self, screen: np.ndarray, name: str) -> Match | None:
         return self._locate(screen, name, content_pixels=True)
 
     def _has_overlay(self, screen: np.ndarray) -> bool:
-        return any(self._raw_match(screen, name) is not None for name in (
+        if any(self._raw_match(screen, name) is not None for name in (
             "no_ticket", "purchase_cancel", "purchase_title", "quick_count_cancel", "refresh_title",
-        ))
+        )):
+            return True
+        if not self.templates.shared_only:
+            return False
+        # The ordinary Arena runner also vetoes a shared PC cancel hit
+        # detected via smooth matching, even if the team button shines through.
+        x, y, w, h = ARENA_REGIONS["purchase_cancel"]
+        with trace_reference_window(screen, screen, (x, y, w, h)) as pixels:
+            return find_template(
+                pixels, self.templates.purchase_cancel, ARENA_THRESHOLDS["purchase_cancel"],
+                reference_size=(w, h), mode=MATCH_MODE_SMOOTH,
+            ) is not None
 
     def _result_match(self, screen: np.ndarray, state: ArenaState) -> Match | None:
         if self._has_overlay(screen):
@@ -2321,6 +2332,59 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         )
         return control if any(self._raw_match(screen, name) is not None for name in names) else None
 
+    def _original_prebattle(self, screen: np.ndarray):
+        if self._has_overlay(screen):
+            return None
+        detector = self.templates.quick_battle
+        if detector is None:
+            return None
+        return detector.observe(
+            screen, normal_start=self._raw_match(screen, "battle_start"), content_pixels=True,
+        )
+
+    def _team_entry_action(self, screen: np.ndarray) -> Action | None:
+        observation = self._original_prebattle(screen)
+        if observation is None:
+            return None
+        if observation.mode is PreBattleMode.QUICK and getattr(self, "quick_battle_enabled", False):
+            if observation.quick_point is not None and not self._quick_counts_exhausted(screen):
+                return Action(
+                    name="start-quick-battle", point=observation.quick_point,
+                    source_state=ArenaState.TEAM,
+                    target_states=(ArenaState.QUICK_WAIT, ArenaState.QUICK_RESULT, ArenaState.BATTLE, ArenaState.RESULT),
+                    reason="已确认原图快速开战，不购买次数",
+                )
+        elif observation.mode is PreBattleMode.NORMAL and not getattr(self, "quick_battle_enabled", False):
+            start = self._raw_match(screen, "battle_start")
+            if start is not None:
+                return Action(
+                    name="battle-start", point=start.center, source_state=ArenaState.TEAM,
+                    target_states=(ArenaState.BATTLE, ArenaState.RESULT), reason="已确认原图普通开战",
+                )
+        return None
+
+    def _quick_counts_exhausted(self, screen: np.ndarray) -> bool:
+        return self._raw_match(screen, "quick_exhausted_badge") is not None
+
+    def _quick_count_popup_visible(self, screen: np.ndarray) -> bool:
+        return self._raw_match(screen, "quick_count_cancel") is not None
+
+    def is_in_state(self, screen: np.ndarray, state: ArenaState) -> bool:
+        if self._has_overlay(screen):
+            return False
+        if state in {ArenaState.RESULT, ArenaState.QUICK_RESULT}:
+            return self._result_match(screen, state) is not None
+        if state is ArenaState.QUICK_WAIT:
+            return self._quick_wait_visible(screen)
+        if state is ArenaState.BATTLE:
+            return battle_scene_visible_content(screen)
+        if state is ArenaState.TEAM:
+            observation = self._original_prebattle(screen)
+            return observation is not None and observation.mode is not PreBattleMode.UNKNOWN
+        if state is ArenaState.LIST:
+            return not self._quick_wait_visible(screen) and self._raw_match(screen, "list_ready") is not None
+        return False
+
     def original_resume_point(self, screen: np.ndarray) -> ResumePoint | None:
         if self._has_overlay(screen):
             return None
@@ -2329,6 +2393,8 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
                 return ResumePoint(state_label(state), state)
         if self._raw_match(screen, "battle_start") is None and battle_scene_visible_content(screen):
             return ResumePoint("战斗中", ArenaState.BATTLE)
+        if self.is_in_state(screen, ArenaState.TEAM):
+            return ResumePoint(state_label(ArenaState.TEAM), ArenaState.TEAM)
         return None
 
     def observe_battle(self, screen: np.ndarray, previous_screen: np.ndarray | None) -> BattleObservation:
@@ -2352,6 +2418,11 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         return super().outcome_scores(screen, quick=quick, content_pixels=content_pixels)
 
     def next_action(self, screen: np.ndarray) -> Action:
+        if self.state is ArenaState.TEAM:
+            action = self._team_entry_action(screen)
+            if action is not None:
+                return action
+            raise SceneEvidenceUnconfirmed("原图竞技场未确认所选开战模式，未发送输入")
         if self.state not in {ArenaState.RESULT, ArenaState.QUICK_RESULT}:
             raise SceneEvidenceUnconfirmed("原图竞技场试验入口仅处理已确认的结算")
         match = self._result_match(screen, self.state)
@@ -2366,11 +2437,15 @@ class ArenaOriginalSettlementMachine(ArenaStateMachine):
         )
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
+        if action.name in {"battle-start", "start-quick-battle"}:
+            return False  # Do not repeat irreversible entry in the experimental path.
         return action.source_state in (ArenaState.RESULT, ArenaState.QUICK_RESULT) and (
             self._result_match(screen, action.source_state) is not None
         )
 
     def action_target_state(self, screen: np.ndarray, action: Action) -> ArenaState | None:
+        if action.name in {"battle-start", "start-quick-battle"}:
+            return next((state for state in reversed(action.target_states) if self.is_in_state(screen, state)), None)
         if (
             action.name in {"confirm-result", "quick-confirm-result"}
             and not self._has_overlay(screen)

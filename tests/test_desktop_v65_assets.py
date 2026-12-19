@@ -25,9 +25,11 @@ def test_approved_static_art_and_pixel_route_emblems(qt_app):
     assert QImage(str(brand.HERO_ART)).size().toTuple() == (384, 384)
     assert QImage(str(brand.COMPLETE_ART)).size().toTuple() == (384, 384)
     assert not brand.app_icon().isNull()
-    assert set(brand.ROUTE_ICONS) == {route.mode for route in ROUTES}
+    assert set(brand.ROUTE_ICONS) == {route.mode for route in ROUTES if not route.hidden}
     parent = QWidget()
     for route in ROUTES:
+        if route.hidden:
+            continue
         icon = brand.route_emblem(route.mode, parent, size=48)
         assert icon.property("routeMode") == route.mode
         assert not icon.pixmap().isNull()
@@ -45,12 +47,16 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
     from auto_game_unified.desktop_qt import brand
 
     paths = list(brand.ICONS.glob("*.png"))
-    assert set(brand.ROUTE_ICONS.values()) <= set(paths)
-    assert len({path.read_bytes() for path in paths}) == 50
+    controls = {
+        "check", "chevron", "close", "collapse", "copy", "crosshair", "error", "export",
+        "nav-about", "nav-logs", "nav-tasks", "nav-tools", "pending", "play", "refresh",
+        "running", "settings", "stop", "warning",
+    }
+    assert {path.stem for path in paths} == set(brand.ROUTE_ICONS) | controls
+    assert len({path.read_bytes() for path in paths}) == len(paths)
     for path in paths:
         image = QImage(str(path))
-        side = 40 if path.stem in brand.ROUTE_ICONS else 32
-        assert image.size().toTuple() == (side, side)
+        assert image.size().toTuple() == (192, 192)
         assert image.hasAlphaChannel()
         assert image.pixelColor(0, 0).alpha() == 0
 
@@ -138,8 +144,7 @@ def test_static_poses_and_running_frames_share_the_same_canvas(qt_app, monkeypat
     poses = ("waiting", "reading", "tools", "about", "settings", "travel")
     paths = [brand.MASCOT_ART / f"{pose}.png" for pose in poses]
     assert len({path.read_bytes() for path in paths}) == len(poses)
-    assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths[:-1])
-    assert QImage(str(paths[-1])).size().toTuple() == (96, 96)
+    assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths)
     animation = mascot.ArkyAnimation()
     plain = mascot.ArkyMascot(height=96, animation=animation)
     travel = mascot.ArkyMascot(height=96, animation=animation, pose="travel")

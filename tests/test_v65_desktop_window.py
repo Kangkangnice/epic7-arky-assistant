@@ -569,6 +569,11 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, 
                 window.check_button, window.hint_label)
     rects = [QRect(w.mapTo(panel, QPoint()), w.size()) for w in controls]
     assert panel.height() == 44
+    for button in (window.adb_settings_button, window.hint_label):
+        assert not button.icon().isNull()
+        assert button.width() >= 32
+        assert button.iconSize().width() >= 18
+        assert button.accessibleName()
     assert not window.status_label.wordWrap()
     assert window.status_label.toolTip() == "完整失败原因"
     assert all(panel.rect().contains(rect) for rect in rects)
@@ -592,6 +597,10 @@ def test_tool_dialog_is_single_modeless_instance_and_cancels_pick_on_close(deskt
     window._open_autoclicker()
     assert window._autoclicker_dialog is dialog
     assert dialog.isVisible() and not dialog.isModal()
+    QApplication.processEvents()
+    pick = dialog.tool.pick_button
+    assert pick.height() >= 32
+    assert dialog.tool.y_spin.geometry().bottom() < pick.y()
     dialog.tool._begin_pick()
     assert dialog.tool._pick_timer.isActive()
     dialog.close()

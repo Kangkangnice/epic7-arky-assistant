@@ -107,8 +107,8 @@ class AutoClickerPage(QWidget):
 
         settings = QVBoxLayout() if compact else QHBoxLayout()
         settings.setSpacing(t.SPACE_MD)
-        settings.addWidget(self._build_target_card(), 1)
-        settings.addWidget(self._build_interval_card(), 1)
+        settings.addWidget(self._build_target_card(), 0 if compact else 1)
+        settings.addWidget(self._build_interval_card(), 0 if compact else 1)
         outer.addLayout(settings)
         outer.addWidget(self._build_control_card())
         note = CaptionLabel(
@@ -171,6 +171,7 @@ class AutoClickerPage(QWidget):
         row.addStretch(1)
         layout.addLayout(row)
         self.pick_button = PushButton(brand.icon("crosshair"), "拾取位置（3 秒）", card)
+        self.pick_button.setMinimumHeight(32)
         self.pick_button.clicked.connect(self._begin_pick)
         layout.addWidget(self.pick_button)
 
@@ -369,6 +370,7 @@ class AutoClickerDialog(QDialog):
         )
         layout.addWidget(self.tool)
         apply_pixel_style(self)
+        self.setMinimumHeight(self.tool.heightForWidth(self.minimumWidth()))
 
     def done(self, result: int) -> None:
         # Escape, title-bar close and reject all share the same stop path.

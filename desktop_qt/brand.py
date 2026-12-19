@@ -25,7 +25,6 @@ LANDSCAPE_ART = ASSETS / "backgrounds" / "adventure-v67.png"
 APP_ICON = Path(__file__).with_name("app.ico")
 BRAND_ART = ASSETS / "brand"
 LOGO_256 = BRAND_ART / "arky-logo-256.png"
-LOGO_64 = BRAND_ART / "arky-logo-64.png"
 
 BLUE = "#3979b6"
 INK = t.INK
@@ -35,8 +34,8 @@ ROUTE_ICONS = {
     for mode in (
         "arena", "shop_refresh", "world_boss", "knights_donation", "labyrinth_stone",
         "sanctuary", "community", "achievement", "pet_adoption", "hero_synthesis",
-        "story", "repeat", "side_story", "moonlight_theater", "story_star",
-        "penguin_purchase", "craft_equipment", "expedition", "tower", "survivor",
+        "story", "repeat", "side_story", "moonlight_theater",
+        "penguin_purchase", "craft_equipment", "expedition", "tower",
         "activity_story", "blacksmith",
     )
 }
@@ -52,11 +51,12 @@ def app_icon() -> QIcon:
 
 
 @cache
-def logo_pixmap(size: int = 64) -> QPixmap:
+def logo_pixmap(size: int = 64, *, device_pixel_ratio: float = 1.0) -> QPixmap:
     """品牌 Logo 原样等比缩放，不裁切、不加边框或留白。"""
-    source = LOGO_64 if size <= 64 else LOGO_256
-    return artwork(source).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                                  Qt.TransformationMode.SmoothTransformation)
+    pixels = round(size * device_pixel_ratio)
+    logo = artwork(LOGO_256).scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    logo.setDevicePixelRatio(device_pixel_ratio)
+    return logo
 
 
 def motion_enabled() -> bool:
@@ -74,7 +74,7 @@ def icon_pixmap(name: str, size: int = 24, *, device_pixel_ratio: float = 1.0) -
     path = ICONS / f"{name}.png"
     pixmap = artwork(path if path.is_file() else ICONS / "pending.png")
     pixels = round(size * device_pixel_ratio)
-    scaled = pixmap.scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.FastTransformation)
+    scaled = pixmap.scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     scaled.setDevicePixelRatio(device_pixel_ratio)
     return scaled
 

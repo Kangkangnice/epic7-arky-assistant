@@ -425,6 +425,7 @@ class PixelBackground(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
         art = brand.artwork(brand.LANDSCAPE_ART)
         scale = max(self.width() / art.width(), self.height() / art.height())
         width, height = round(self.width() / scale), round(self.height() / scale)

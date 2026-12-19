@@ -85,7 +85,7 @@ QPushButton#runStripStop {
 }
 QPushButton#runStripStop:hover:enabled { background: #bd6b70; }
 QPushButton#runStripStop:disabled {
-    background: #544354; color: #a38c94; border-color: #6c5769 #403548 #403548 #6c5769;
+    background: #382f41; color: #d8c9ce; border-color: #6c5769 #403548 #403548 #6c5769;
 }
 """
 

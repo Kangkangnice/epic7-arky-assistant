@@ -48,6 +48,7 @@ from qfluentwidgets import (
     PushButton,
     SegmentedWidget,
     SwitchButton,
+    ToolButton,
     getFont,
     setTheme,
     setThemeColor,
@@ -616,15 +617,16 @@ class QtDesktopWindow(FluentWindow):
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
-        self.adb_settings_button = PushButton(brand.icon("settings"), "", card)
+        self.adb_settings_button = ToolButton(brand.icon("settings", 20), card)
         self.adb_settings_button.setAccessibleName("模拟器连接助手")
         self.adb_settings_button.setToolTip("模拟器连接助手")
-        self.adb_settings_button.setFixedWidth(30)
         self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
         layout.addWidget(self.adb_settings_button)
-        self.hint_label = PushButton("ⓘ", card)
+        self.hint_label = ToolButton(brand.icon("nav-about", 20), card)
         self.hint_label.setAccessibleName("运行环境提示")
-        self.hint_label.setFixedWidth(30)
+        for button in (self.adb_settings_button, self.hint_label):
+            button.setFixedSize(32, 32)
+            button.setIconSize(QSize(20, 20))
         self.hint_label.clicked.connect(self._show_environment_hint)
         layout.addWidget(self.hint_label)
         return card
@@ -1361,7 +1363,7 @@ class QtDesktopWindow(FluentWindow):
         identity_layout.setContentsMargins(13, 6, 13, 6)
         identity_layout.setSpacing(12)
         logo = QLabel(identity)
-        logo.setPixmap(brand.logo_pixmap(64))
+        logo.setPixmap(brand.logo_pixmap(64, device_pixel_ratio=logo.devicePixelRatioF()))
         logo.setFixedSize(64, 64)
         logo.setScaledContents(False)
         logo.setAccessibleName("亚卡助手 Logo")

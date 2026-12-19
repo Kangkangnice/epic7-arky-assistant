@@ -54,8 +54,8 @@ def test_material_sss_classification_uses_profile_threshold_and_region(monkeypat
     )
     observed = {}
 
-    def fake_measure_score(screen, template, *, region, reference_size):
-        observed.update(region=region)
+    def fake_measure_score(screen, template, *, region, reference_size, mode="raw"):
+        observed.update(region=region, mode=mode)
         return 0.62
 
     monkeypatch.setattr(vision_module, "measure_template_score", fake_measure_score)

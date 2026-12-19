@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import functools
 from unittest.mock import Mock
 
 import pytest
@@ -1433,7 +1434,10 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
 
     from auto_game_unified.main import run_mode as real_run_mode
 
-    assert captured["run_mode"] is real_run_mode
+    wired = captured["run_mode"]
+    assert isinstance(wired, functools.partial)
+    assert wired.func is real_run_mode
+    assert wired.keywords["raw_landscape_capture"] is True
     assert captured["dry_run"] is False
     assert captured["selected"] == ["arena"]
     assert exit_code == 0

@@ -22,6 +22,7 @@ from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
     build_navigation_templates,
 )
+from auto_game_unified.games.epic7.unknown_screen import SpectatorWakeResult
 import auto_game_unified.games.epic7.home_return as home_return_module
 
 
@@ -116,7 +117,7 @@ def _sequence_runtime(
     return runtime, sleep
 
 
-def test_original_unknown_return_does_not_wake_or_press_escape():
+def test_original_unknown_return_asks_bounded_wake_then_stops_without_escape():
     legacy = np.asarray(Image.open(
         ROOT / "tests" / "fixtures" / "epic7_arena" / "ticket_purchase_popup_pc_live_20261101.png"
     ).convert("RGB"))
@@ -124,20 +125,22 @@ def test_original_unknown_return_does_not_wake_or_press_escape():
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES),
     )
-    click, back, wake = mock.Mock(), mock.Mock(), mock.Mock()
+    click, back = mock.Mock(), mock.Mock()
+    wake = mock.Mock()
+    wake.handle.return_value = SpectatorWakeResult.SKIPPED
     clock = _FakeClock()
     runtime = Runtime(
         lambda: screen, click, back=back, raw_landscape_capture=True,
         monotonic=clock, emit=lambda _line: None,
     )
-    with pytest.raises(SceneEvidenceUnconfirmed, match="未尝试观赏模式唤醒或返回"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图未确认回大厅路径，未发送未知页返回操作"):
         home_return_module.return_home_v2(
             templates=templates, runtime=runtime, observe=lambda _screen: "unknown",
             spectator_wake=wake, sleep=clock.advance,
         )
+    wake.handle.assert_called_once_with(screen, context="等大厅")
     click.assert_not_called()
     back.assert_not_called()
-    wake.handle.assert_not_called()
 
 
 @pytest.mark.parametrize(

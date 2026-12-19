@@ -1,7 +1,11 @@
+from hashlib import sha1
 from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
+
+from auto_game_unified.core.frame_geometry import render_view
 
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
@@ -10,6 +14,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     PURCHASE_PRICES,
     ROW_FINGERPRINT_CHANGED_ROWS,
     ROW_FINGERPRINT_TOTAL_BITS,
+    SHOP_LIST_CONTENT_REGION,
     ShopItemKind,
     ShopPage,
     ShopRefreshObserver,
@@ -17,6 +22,8 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_observer,
     changed_shop_rows,
     classify_item_scores,
+    raw_list_fingerprint,
+    raw_shop_scroll_difference,
     same_shop_row,
     shop_fingerprint_distance,
     shop_row_fingerprints,
@@ -128,6 +135,53 @@ def test_fingerprint_confirms_real_scroll_bottom_frames():
             f"{suffix}: 同一底部列表的静帧距离 {settled} 达到阈值 "
             f"{LIST_FINGERPRINT_CHANGE_BITS}，噪声会伪装成列表变化"
         )
+
+
+@pytest.mark.parametrize("suffix", ["a", "b", "c"])
+def test_raw_scroll_matches_legacy_fingerprint_and_motion_on_real_trajectory(suffix):
+    from auto_game_unified.games.epic7.shop_refresh import ShopRefreshRunner
+
+    legacy = [
+        _screen(f"shop_scroll_{phase}_live_20260914_{suffix}")
+        for phase in ("top", "peak", "bottom")
+    ]
+    raw = [render_view(frame) for frame in legacy]
+    fingerprints = tuple(raw_list_fingerprint(frame, SHOP_LIST_CONTENT_REGION) for frame in raw)
+    assert fingerprints == tuple(ShopRefreshObserver._fingerprint(frame) for frame in legacy)
+    top, peak, bottom = fingerprints
+    assert shop_fingerprint_distance(top, bottom) >= LIST_FINGERPRINT_CHANGE_BITS
+    assert shop_fingerprint_distance(peak, bottom) < LIST_FINGERPRINT_CHANGE_BITS
+
+    for first, last in ((0, 1), (0, 2), (1, 2), (2, 2)):
+        motion = raw_shop_scroll_difference(raw[first], raw[last])
+        assert motion == ShopRefreshRunner._visual_difference(legacy[first], legacy[last])
+    assert raw_shop_scroll_difference(raw[0], raw[2]) >= 2.0
+    assert raw_shop_scroll_difference(raw[2], raw[2]) == 0.0
+
+
+def test_raw_scroll_requires_explicit_native_frames_and_valid_roi():
+    legacy = _screen("shop_scroll_top_live_20260914_a")
+    raw = render_view(legacy)
+    with pytest.raises(ValueError):
+        raw_list_fingerprint(legacy, SHOP_LIST_CONTENT_REGION)
+    with pytest.raises(ValueError):
+        raw_shop_scroll_difference(raw, legacy)
+    with pytest.raises(ValueError):
+        raw_list_fingerprint(raw, (650, 88, 1271, 992))
+
+
+def test_raw_labyrinth_list_fingerprint_static_archive_only():
+    from auto_game_unified.games.epic7.labyrinth_stone import (
+        SHOP_LIST_CONTENT_REGION as labyrinth_region,
+        LabyrinthStoneStateMachine,
+    )
+
+    path = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "shop_clipped_bottom_row_live_20261019.png"
+    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert bgr is not None
+    legacy = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    raw = render_view(legacy)
+    assert raw_list_fingerprint(raw, labyrinth_region) == LabyrinthStoneStateMachine._shop_list_fingerprint(legacy)
 
 
 def test_fingerprint_keeps_sold_row_in_the_same_batch_as_unchanged():
@@ -545,6 +599,26 @@ def test_shared_shop_recovers_fingerprints_without_guessing_paid_refresh():
         assert (observed.refresh_point is None) == (observed.refresh_price is None)
     assert observations[0].list_fingerprint == observations[1].list_fingerprint
     assert observations[0].rows == observations[1].rows
+
+def test_real_shop_rows_keep_the_same_key_in_content_coordinates():
+    from auto_game_unified.core.matcher import load_template
+
+    cases = (
+        ("emulator", FIXTURES / "mystic_row_live_20260831.png"),
+        ("pc", PC_FIXTURES / "shop_refresh_unknown_pc_live_20261106.png"),
+    )
+    for backend, fixture in cases:
+        observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+        frame = load_template(str(fixture))
+        observation = observer.observe(frame)
+        assert observation.page is ShopPage.SHOP and observation.rows
+        for row in observation.rows:
+            _, center_y = row.item_center
+            original = frame[max(140, center_y - 85):center_y + 85, 650:1500]
+            gray = cv2.cvtColor(original, cv2.COLOR_RGB2GRAY)
+            reduced = cv2.resize(gray, (48, 12), interpolation=cv2.INTER_AREA)
+            assert row.row_key == sha1(reduced.tobytes()).hexdigest()[:12]
+
 
 def test_invalid_competing_scores_never_choose_a_shop_item():
     for invalid in (float("nan"), float("inf"), float("-inf")):

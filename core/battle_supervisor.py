@@ -6,6 +6,7 @@ from typing import Callable, NoReturn
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation, meaningful_change
@@ -86,31 +87,61 @@ class BattleConfig:
 BattleObserver = Callable[[np.ndarray, np.ndarray | None], BattleObservation]
 
 
+def _valid_rgb_values(
+    content: np.ndarray, *, black_values: int = 0, exact_roi: Callable[[], np.ndarray] | None = None,
+) -> bool:
+    count = content.size + black_values
+    if not count:
+        return False
+    total = int(sum(cv2.sumElems(content)))
+    if total < 3 * count:
+        return False
+    squares = int(cv2.norm(content, cv2.NORM_L2SQR))
+    variance_margin = squares * count - total**2 - 25 * count**2
+    # Near the cutoff preserve NumPy's decision and its original sample shape.
+    if abs(variance_margin) > 1e-10 * count**2:
+        return variance_margin > 0
+    return float(np.std(content if exact_roi is None else exact_roi())) >= 5.0
+
+
 def valid_game_frame(screen: np.ndarray) -> bool:
-    content = screen[
-        round(screen.shape[0] * 0.05) :,
-        : round(screen.shape[1] * 0.97),
-    ]
+    top, right = round(screen.shape[0] * 0.05), round(screen.shape[1] * 0.97)
+    if (type(screen) is np.ndarray and screen.dtype == np.uint8
+            and screen.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)
+            and not screen[top:, frame_geometry.RENDER_SIZE[0]:right].any()):
+        # Check only the former padding actually included in the validity sample.
+        # Historical frames with real pixels in this band keep their exact old path.
+        return valid_game_frame_content(frame_geometry.render_view(screen))
+    content = screen[top:, :right]
     if (
         type(content) is np.ndarray
         and content.dtype == np.uint8
         and content.ndim == 3
         and content.shape[2] == 3
     ):
-        count = content.size
-        if not count:
-            return False
-        total = int(sum(cv2.sumElems(content)))
-        if total < 3 * count:
-            return False
-        squares = int(cv2.norm(content, cv2.NORM_L2SQR))
-        variance_margin = squares * count - total**2 - 25 * count**2
-        # Well away from the cutoff the integer sums decide it directly.
-        # Near it, evaluate the original NumPy expression to preserve its rounding.
-        if abs(variance_margin) > 1e-10 * count**2:
-            return variance_margin > 0
-        return float(np.std(content)) >= 5.0
+        return _valid_rgb_values(content)
     return float(np.mean(content)) >= 3.0 and float(np.std(content)) >= 5.0
+
+
+def valid_game_frame_content(render: np.ndarray) -> bool:
+    """Evaluate the same physical sample and thresholds directly from raw RGB."""
+    frame_geometry.require_render_frame(render)
+    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+    top, right = round(ref_h * 0.05), round(ref_w * 0.97)
+    point = frame_geometry.to_render_point((0, top))
+    if point is None:
+        raise RuntimeError("game validity region must start in content")
+    render_y = point[1]
+    pixels = render[render_y:, :right]
+    missing = (ref_h - top) * right * 3 - pixels.size
+
+    def exact_roi() -> np.ndarray:
+        roi = frame_geometry.render_roi_for_legacy_region(render, (0, top, right, ref_h - top))
+        if roi is None:
+            raise RuntimeError("game validity region must intersect content")
+        return roi.pixels
+
+    return _valid_rgb_values(pixels, black_values=missing, exact_roi=exact_roi)
 
 
 class BattleSupervisor:
@@ -185,24 +216,22 @@ class BattleSupervisor:
                 observation = observe(screen, previous)
                 current = self.now()
 
-                result_signature = "result" if observation.result_visible else "other"
+                result_pending = observation.result_visible
+                result_signature = "result" if result_pending else "other"
                 if (
                     result_stable.update(result_signature)
-                    and observation.result_visible
+                    and result_pending
                 ):
                     self.runtime.log(
                         f"模式={self.label} 轮次={cycle} 阶段=结算 状态=已确认"
                     )
                     return BattleOutcome.RESULT_REACHED
 
-                business_signature = (
-                    "business"
-                    if observation.pre_battle_business_visible
-                    else "other"
-                )
+                business_visible = observation.pre_battle_business_visible and not result_pending
+                business_signature = "business" if business_visible else "other"
                 business_confirmed = business_stable.update(business_signature)
                 business_pending = (
-                    observation.pre_battle_business_visible and not entry_confirmed
+                    business_visible and not entry_confirmed
                 )
                 if business_confirmed and business_pending:
                     self.runtime.log(
@@ -225,11 +254,11 @@ class BattleSupervisor:
                 else:
                     business_pending_logged = False
                 effective_allowed_action = (
-                    None if business_pending else observation.allowed_action
+                    None if business_pending or result_pending else observation.allowed_action
                 )
 
                 # 只有战斗 HUD 可确认进入战斗；剧情切帧或缺少战前控件不构成证据。
-                entered = observation.battle_visible
+                entered = observation.battle_visible and not result_pending
                 if (
                     battle_stable.update("battle" if entered else "other")
                     and entered
@@ -305,7 +334,14 @@ class BattleSupervisor:
                     invalid_since = None
                     motion_unrecognized_since = None
 
-                stable_auto = auto_stable.update(observation.auto_state.value)
+                # A result candidate freezes actions immediately, even though
+                # committing the result still requires two consecutive frames.
+                # Resume only with fresh HUD evidence if the candidate disappears.
+                if result_pending:
+                    auto_stable.reset()
+                    auto_point_missing_since = None
+                    auto_point_missing_logged = False
+                stable_auto = not result_pending and auto_stable.update(observation.auto_state.value)
                 allowed_signature = (
                     "none"
                     if effective_allowed_action is None
@@ -523,7 +559,8 @@ class BattleSupervisor:
                             "阶段=战斗 状态=自动战斗已开启"
                         )
                 elif (
-                    observation.auto_state is AutoBattleState.UNKNOWN
+                    not result_pending
+                    and observation.auto_state is AutoBattleState.UNKNOWN
                     and auto_clicked_at is not None
                     and not auto_confirmed
                     and not auto_source_gone_logged

@@ -132,6 +132,22 @@ def test_trial_records_actual_fixture_and_candidate_not_inferred_label():
     trial.match("second_not_whitelisted", *args)
     assert trial.report()["detail_budget_skipped"] == 1
 
+def test_trial_attributes_only_verified_fixture_views():
+    from auto_game_unified.tools.vision_policy_replay import Trial
+
+    screen = np.zeros((100, 200, 3), dtype=np.uint8)
+    trial = Trial(bounded=True)
+    trial.register_fixture("recorded", "source", screen)
+    view = screen[11:41, 37:97]
+    assert trial.fixture_regions(view) == [
+        {"origin": "recorded/source.png", "region": [37, 11, 60, 30]},
+    ]
+    assert trial.fixture_regions(view.copy()) == []
+    assert trial.fixture_regions(view[::-1]) == []
+    assert trial.fixture_regions(view[:, ::2]) == []
+    assert trial.fixture_regions(view[..., 1:]) == []
+
+
 def test_measured_native_support_is_not_evidence_of_scale_drift():
     screen, anchor = _scene(0.97)
     profile = ViewportProfile(

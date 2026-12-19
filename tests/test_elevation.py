@@ -37,7 +37,7 @@ class Target:
 
 
 def screen_frame():
-    screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[100:300, 200:500] = 255
     return screen
 
@@ -152,7 +152,7 @@ class WindowWithPid:
     def display_density(self):
         return DisplayDensity(280)
 
-    def capture(self):
+    def capture_content(self):
         return screen_frame()
 
 
@@ -183,7 +183,7 @@ class _AnonymousWindow:
     def display_density(self):
         return DisplayDensity(280)
 
-    def capture(self):
+    def capture_content(self):
         return screen_frame()
 
 

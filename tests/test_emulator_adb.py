@@ -461,7 +461,7 @@ class ParseWmDensityTests(unittest.TestCase):
 
 
 class UnifiedWindowTests(unittest.TestCase):
-    """Epic7Window 就是统一后端：画布、坐标、接口与历史完全一致。"""
+    """Epic7Window 就是统一后端：抓图返回原图，输入保留旧坐标兼容换算。"""
 
     def setUp(self):
         self.device = AdbDeviceSpec(
@@ -475,12 +475,12 @@ class UnifiedWindowTests(unittest.TestCase):
         )
         self.window = Epic7Window(client=self.client)
 
-    def test_canvas_is_1982x1132_with_52px_top_margin(self):
+    def test_capture_returns_1920x1080_game_pixels_without_padding(self):
         frame = np.full((1080, 1920, 3), 130, dtype=np.uint8)
         with patch.object(self.client, "capture_render", return_value=frame):
-            canvas = self.window.capture()
-        self.assertEqual((1132, 1982, 3), canvas.shape)
-        self.assertTrue(np.all(canvas[:52] == 0))
+            capture = self.window.capture()
+        self.assertEqual((1080, 1920, 3), capture.shape)
+        self.assertTrue(np.all(capture == 130))
 
     def test_click_subtracts_legacy_top(self):
         with patch.object(self.client, "tap") as tap:

@@ -1,4 +1,5 @@
-from dataclasses import asdict, dataclass
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 import hashlib
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -15,6 +17,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -27,13 +30,16 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.vision_session import read_profile_atom
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
+    battle_scene_visible_content,
     observe_battle_controls,
+    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
@@ -99,24 +105,32 @@ def find_battle_guide_dont_show(
     title_template: np.ndarray,
     dont_show_template: np.ndarray,
     threshold: float = 0.85,
+    *,
+    content_pixels: bool = False,
 ) -> Optional[Match]:
     """Return Don't Show only when both battle-guide anchors exist."""
     lower = np.array([0, 0, 150])
     upper = np.array([179, 100, 255])
 
     def locate(template: np.ndarray, region: tuple[int, int, int, int]):
-        scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
         ref_x, ref_y, ref_width, ref_height = region
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        search_hsv = cv2.cvtColor(
-            screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-        )
+        if content_pixels:
+            x, y = ref_x, ref_y
+            roi = frame_geometry.render_roi_for_legacy_region(screen, region, clip_reference=True)
+            if roi is None:
+                return None
+            search = roi.pixels
+        else:
+            scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
+            scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
+            x, y, width, height = (
+                round(ref_x * scale_x),
+                round(ref_y * scale_y),
+                round(ref_width * scale_x),
+                round(ref_height * scale_y),
+            )
+            search = screen[y : y + height, x : x + width]
+        search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
         template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
         match = find_template(
             cv2.inRange(search_hsv, lower, upper),
@@ -132,35 +146,64 @@ def find_battle_guide_dont_show(
     if title is None:
         # 标题佐证：只在原样（蓝色前景掩膜）没过阈时追加，沿用本函数自己的阈值。
         # 「不再显示」按钮仍走下面的原检查，不被这条候选放宽。
-        title = confirm_text_template(
-            screen, title_template, _BATTLE_GUIDE_TITLE_REGION,
-            _BATTLE_GUIDE_TITLE_LITERAL, _WATCH_STORY_REFERENCE_SIZE,
-            threshold=threshold,
-        )
+        if content_pixels:
+            with trace_reference_window(screen, screen, _BATTLE_GUIDE_TITLE_REGION) as pixels:
+                size = (pixels.shape[1], pixels.shape[0])
+                title = confirm_text_template(
+                    pixels, title_template, (0, 0, *size),
+                    _BATTLE_GUIDE_TITLE_LITERAL, size, threshold=threshold,
+                )
+        else:
+            title = confirm_text_template(
+                screen, title_template, _BATTLE_GUIDE_TITLE_REGION,
+                _BATTLE_GUIDE_TITLE_LITERAL, _WATCH_STORY_REFERENCE_SIZE,
+                threshold=threshold,
+            )
     dont_show = locate(dont_show_template, _BATTLE_GUIDE_DONT_SHOW_REGION)
     if title is None or dont_show is None:
         return None
     return Match(dont_show.center, min(title.score, dont_show.score))
 
 
+@contextmanager
+def _story_button_window(screen: np.ndarray, render: np.ndarray | None):
+    if render is None:
+        yield screen, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE, (0, 0)
+        return
+    with trace_reference_window(screen, render, _WATCH_STORY_REGION) as patch:
+        size = patch.shape[1], patch.shape[0]
+        yield patch, (0, 0, *size), size, _WATCH_STORY_REGION[:2]
+
+
+def _watch_story_screen_region(screen, region, reference_size):
+    sx = screen.shape[1] / reference_size[0]
+    sy = screen.shape[0] / reference_size[1]
+    x, y, w, h = region
+    return round(x * sx), round(y * sy), round(w * sx), round(h * sy)
+
+
+def _story_button_point(match: Match | None, origin: tuple[int, int]) -> Match | None:
+    if match is None or origin == (0, 0):
+        return match
+    return Match((origin[0] + match.center[0], origin[1] + match.center[1]), match.score, match.scale)
+
+
 def find_watch_story_button(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.72,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the white watch-story glyph without depending on stage artwork."""
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
-    x, y, width, height = _WATCH_STORY_REGION
-    x, y, width, height = (
-        round(x * scale_x),
-        round(y * scale_y),
-        round(width * scale_x),
-        round(height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    with _story_button_window(screen, content_render) as (pixels, region, reference_size, origin):
+        match = _watch_story_button(pixels, region, reference_size, template, threshold)
+        return _story_button_point(match, origin)
+
+
+def _watch_story_button(screen, region, reference_size, template, threshold) -> Optional[Match]:
+    x, y, width, height = _watch_story_screen_region(screen, region, reference_size)
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 150])
     upper = np.array([179, 90, 255])
@@ -168,7 +211,7 @@ def find_watch_story_button(
         cv2.inRange(search_hsv, lower, upper),
         cv2.inRange(template_hsv, lower, upper),
         threshold,
-        reference_size=(_WATCH_STORY_REGION[2], _WATCH_STORY_REGION[3]),
+        reference_size=region[2:],
     )
     if match is None:
         return None
@@ -180,23 +223,25 @@ def find_prepare_battle_button(
     primary_template: np.ndarray,
     updated_template: np.ndarray | tuple[np.ndarray, ...],
     threshold: float = 0.90,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """识别按钮白字；多个外观候选取最高有效分。
 
     PC 两套准备战斗外观交叉标定 1.0000 / 0.8515；各候选使用相同阈值。
     """
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
-    x, y, width, height = _WATCH_STORY_REGION
-    x, y, width, height = (
-        round(x * scale_x),
-        round(y * scale_y),
-        round(width * scale_x),
-        round(height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    with _story_button_window(screen, content_render) as (pixels, region, reference_size, origin):
+        match = _prepare_battle_button(
+            pixels, region, reference_size, primary_template, updated_template, threshold,
+        )
+        return _story_button_point(match, origin)
+
+
+def _prepare_battle_button(
+    screen, region, reference_size, primary_template, updated_template, threshold,
+) -> Optional[Match]:
+    x, y, width, height = _watch_story_screen_region(screen, region, reference_size)
+    search_hsv = cv2.cvtColor(screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 150])
     upper = np.array([179, 90, 255])
     search_mask = cv2.inRange(search_hsv, lower, upper)
@@ -212,7 +257,7 @@ def find_prepare_battle_button(
             search_mask,
             cv2.inRange(template_hsv, lower, upper),
             threshold,
-            reference_size=(_WATCH_STORY_REGION[2], _WATCH_STORY_REGION[3]),
+            reference_size=region[2:],
         )
         if match is not None:
             matches.append(match)
@@ -222,13 +267,13 @@ def find_prepare_battle_button(
     # 平滑可能显出被覆盖按钮；要求同中心白描边 >=0.80 且平滑 >=0.95。
     for template in updated:
         foreground = find_best_template(
-            screen, template, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            screen, template, region, reference_size,
             mode=MATCH_MODE_WHITE_MASK,
         )
         if foreground is None or foreground.score < 0.80:
             continue
         candidate = find_template(
-            screen, template, 0.95, _WATCH_STORY_REGION, _WATCH_STORY_REFERENCE_SIZE,
+            screen, template, 0.95, region, reference_size,
             mode=MATCH_MODE_SMOOTH,
         )
         if candidate is not None and candidate.center == foreground.center:
@@ -302,20 +347,30 @@ def find_story_skip_button(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.65,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the bright skip glyph without depending on story artwork."""
-    scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
-    scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
     ref_x, ref_y, ref_width, ref_height = _STORY_SKIP_REGION
-    x, y, width, height = (
-        round(ref_x * scale_x),
-        round(ref_y * scale_y),
-        round(ref_width * scale_x),
-        round(ref_height * scale_y),
-    )
-    search_hsv = cv2.cvtColor(
-        screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-    )
+    if content_render is None:
+        scale_x = screen.shape[1] / _WATCH_STORY_REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / _WATCH_STORY_REFERENCE_SIZE[1]
+        x, y, width, height = (
+            round(ref_x * scale_x),
+            round(ref_y * scale_y),
+            round(ref_width * scale_x),
+            round(ref_height * scale_y),
+        )
+        search = screen[y : y + height, x : x + width]
+    else:
+        x, y = ref_x, ref_y
+        roi = frame_geometry.render_roi_for_legacy_region(
+            content_render, _STORY_SKIP_REGION, clip_reference=True,
+        )
+        if roi is None:
+            return None
+        search = roi.pixels
+    search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 120])
     upper = np.array([179, 70, 255])
@@ -334,20 +389,44 @@ def find_story_skip_confirm(
     screen: np.ndarray,
     template: np.ndarray,
     threshold: float = 0.80,
+    *,
+    content_render: np.ndarray | None = None,
 ) -> Optional[Match]:
     """Find the explicit story-skip confirmation button."""
+    button_frame = screen
+    button_region = _STORY_SKIP_CONFIRM_REGION
+    button_reference = _WATCH_STORY_REFERENCE_SIZE
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, button_region)
+        if roi is None:
+            return None
+        button_frame = roi.pixels
+        button_reference = (button_frame.shape[1], button_frame.shape[0])
+        button_region = (0, 0, *button_reference)
     button = find_template(
-        screen,
+        button_frame,
         template,
         threshold,
-        region=_STORY_SKIP_CONFIRM_REGION,
-        reference_size=_WATCH_STORY_REFERENCE_SIZE,
+        region=button_region,
+        reference_size=button_reference,
     )
     if button is None:
         return None
     # The same blue button is also used for paid shop refresh confirmations.
+    prompt_frame = screen
+    prompt_region = _STORY_SKIP_PROMPT_REGION
+    prompt_reference = _WATCH_STORY_REFERENCE_SIZE
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, prompt_region)
+        if roi is None:
+            return None
+        prompt_frame = roi.pixels
+        prompt_reference = (prompt_frame.shape[1], prompt_frame.shape[0])
+        prompt_region = (0, 0, *prompt_reference)
+        x, y = _STORY_SKIP_CONFIRM_REGION[:2]
+        button = Match((x + button.center[0], y + button.center[1]), button.score, button.scale)
     if any(
-        find_exact_text(screen, _STORY_SKIP_PROMPT_REGION, prompt, _WATCH_STORY_REFERENCE_SIZE)
+        find_exact_text(prompt_frame, prompt_region, prompt, prompt_reference)
         for prompt in ("确定要跳过故事吗？", "确定要跳过故事吗?")
     ):
         return button
@@ -546,8 +625,10 @@ class StoryStateMachine:
         # Existing callers may still pass this keyword. Team configuration is shared.
         pc_rules: bool = False,
         story_cutscene: bool = False,
+        content_pixels: bool = False,
     ) -> None:
         self.templates = templates
+        self._content_pixels = content_pixels
         self.state = initial_state
         # 主线专属：点完跳过确认之后、战斗出现之前的那段纯演出没有任何可点锚点，
         # 认不出就停在 WAIT_SKIP_CONFIRM 干等到超时。开启后由 next_action 兜底拨到
@@ -661,13 +742,36 @@ class StoryStateMachine:
                 self._team_same_count = 0
             self._team_last_action = action.name
 
+    @contextmanager
+    def _search_window(self, screen: np.ndarray, box: tuple[int, int, int, int]):
+        if not self._content_pixels:
+            yield screen, box, self._REFERENCE_SIZE, (0, 0)
+            return
+        x, y, w, h = box
+        width, height = self._REFERENCE_SIZE
+        clipped = (x, y, min(w, width - x), min(h, height - y))
+        with trace_reference_window(screen, screen, clipped) as pixels:
+            size = (pixels.shape[1], pixels.shape[0])
+            yield pixels, (0, 0, *size), size, box[:2]
+
+    def _reference_match(self, match: Match | None, origin: tuple[int, int]) -> Match | None:
+        result = _story_button_point(match, origin)
+        if (
+            self._content_pixels and result is not None
+            and frame_geometry.to_render_point(result.center) is None
+        ):
+            return None
+        return result
+
     def _locate(self, screen: np.ndarray, name: str):
         """Match only the expected local UI region; never the desktop."""
+        geometry = {"content_render": screen} if self._content_pixels else {}
         if name == "watch_story":
             return find_watch_story_button(
                 screen,
                 self.templates.watch_story,
                 self._THRESHOLDS["watch_story"],
+                **geometry,
             )
         if name == "prepare_battle":
             return find_prepare_battle_button(
@@ -675,17 +779,16 @@ class StoryStateMachine:
                 self.templates.prepare_battle,
                 self.templates.prepare_battle_updated,
                 self._THRESHOLDS["prepare_battle"],
+                **geometry,
             )
         if name == "start_mission":
-            match = find_start_mission_button(
-                screen,
-                self.templates.start_mission,
-                self.templates.start_mission_updated,
-                self._THRESHOLDS.get(name, self.templates.threshold),
-                self._REGIONS[name],
-                self._REFERENCE_SIZE,
-                team_template=self.templates.start_mission_team,
-            )
+            with self._search_window(screen, self._REGIONS[name]) as (pixels, region, size, origin):
+                match = find_start_mission_button(
+                    pixels, self.templates.start_mission, self.templates.start_mission_updated,
+                    self._THRESHOLDS.get(name, self.templates.threshold), region, size,
+                    team_template=self.templates.start_mission_team,
+                )
+            match = self._reference_match(match, origin)
             # 战斗指南覆盖层优先；底层开战按钮不得用作开战或接力证据。
             if match is not None and self._locate(screen, "battle_guide_title") is not None:
                 return None
@@ -695,37 +798,34 @@ class StoryStateMachine:
                 screen,
                 self.templates.skip,
                 self._THRESHOLDS["skip"],
+                **geometry,
             )
         if name == "skip_confirm":
             return find_story_skip_confirm(
                 screen,
                 self.templates.skip_confirm,
                 self._THRESHOLDS["skip_confirm"],
+                **geometry,
             )
         atom = self._vision_profile.atoms.get(name)
-        if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
-            return read_profile_atom(screen, atom, getattr(self.templates, name)).candidate
-        # 共用定位入口按锚点配置执行原样、平滑及尺度回退。
-        match = locate_with_fallback(
-            name,
-            screen,
-            getattr(self.templates, name),
-            self._THRESHOLDS.get(name, self.templates.threshold),
-            region=self._REGIONS[name],
-            reference_size=self._REFERENCE_SIZE,
-        )
-        # 标题类锚点：既有口径没认出时，追加「限区精确文字佐证」。
-        # 语义由 evidence 的 ``title_literal`` 声明；这里不按锚点名分流，也不改阈值。
-        if match is None and atom is not None and atom.title_literal:
-            match = confirm_text_template(
-                screen,
-                getattr(self.templates, name),
-                self._REGIONS[name],
-                atom.title_literal,
-                self._REFERENCE_SIZE,
-                threshold=self._THRESHOLDS.get(name, self.templates.threshold),
-            )
-        return match
+        template = getattr(self.templates, name)
+        threshold = self._THRESHOLDS.get(name, self.templates.threshold)
+        with self._search_window(screen, self._REGIONS[name]) as (pixels, region, size, origin):
+            if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
+                local_atom = (
+                    replace(atom, region=region, reference_size=size, prefer_content_view=False)
+                    if self._content_pixels else atom
+                )
+                match = read_profile_atom(pixels, local_atom, template).candidate
+            else:
+                match = locate_with_fallback(
+                    name, pixels, template, threshold, region=region, reference_size=size,
+                )
+                if match is None and atom is not None and atom.title_literal:
+                    match = confirm_text_template(
+                        pixels, template, region, atom.title_literal, size, threshold=threshold,
+                    )
+        return self._reference_match(match, origin)
 
     def _scaled_region(self, screen: np.ndarray, name: str) -> tuple[int, int, int, int]:
         scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
@@ -739,6 +839,8 @@ class StoryStateMachine:
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
+        if self._content_pixels:
+            return point
         return (
             round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
             round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
@@ -753,18 +855,20 @@ class StoryStateMachine:
     # 换过英雄（滚动一格）之后再一次仍没有，才算真的没位置。
     _TEAM_EMPTY_ASKS_TO_STOP = 2
 
+    def _read_reference_crop(self, screen: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+        if self._content_pixels:
+            roi = frame_geometry.render_roi_for_legacy_region(screen, box, clip_reference=True)
+            return roi.pixels if roi is not None else screen[:0, :0]
+        x, y, width, height = _watch_story_screen_region(screen, box, self._REFERENCE_SIZE)
+        return screen[y:y + height, x:x + width]
+
     def _team_ring_ratio(self, screen: np.ndarray) -> float:
         """阵型区「黄色高亮」像素占比。
 
         实测（1982×1132）：3 个空位 3.35% / 2 个 2.66% / 1 个 1.37% /
         满员全蓝圈 0.18%。阈值 0.8% 卡在满员与最稀疏空位之间。
         """
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
-        x, y, width, height = TEAM_RING_REGION
-        x, y = round(x * scale_x), round(y * scale_y)
-        width, height = round(width * scale_x), round(height * scale_y)
-        area = screen[y : y + height, x : x + width]
+        area = self._read_reference_crop(screen, TEAM_RING_REGION)
         if area.size == 0:
             return 0.0
         r = area[:, :, 0].astype(np.int16)
@@ -775,18 +879,16 @@ class StoryStateMachine:
 
     def _team_slot_point(self, screen: np.ndarray) -> Optional[tuple[int, int]]:
         """空位上最早（最靠上）的那颗紫加号。用户口径：从上到下依次放人。"""
-        matches = find_all_templates(
-            screen,
-            self.templates.team_slot_plus,
-            self._THRESHOLDS.get("team_slot_plus", self.templates.threshold),
-            region=self._REGIONS["team_slot_plus"],
-            reference_size=self._REFERENCE_SIZE,
-            min_gap=80,
-        )
+        with self._search_window(screen, self._REGIONS["team_slot_plus"]) as (pixels, region, size, origin):
+            matches = find_all_templates(
+                pixels, self.templates.team_slot_plus,
+                self._THRESHOLDS.get("team_slot_plus", self.templates.threshold),
+                region=region, reference_size=size, min_gap=80,
+            )
         if not matches:
             return None
-        top = min(matches, key=lambda m: m.center[1])
-        return top.center
+        top = self._reference_match(min(matches, key=lambda m: m.center[1]), origin)
+        return top.center if top is not None else None
 
     def _team_guard_blocked(self, name: str) -> bool:
         """同一个配队动作连续第 3 次被要求发出 ⇒ 这一支在这页上行不通。
@@ -817,12 +919,7 @@ class StoryStateMachine:
         高斯模糊降低立绘和粒子噪声，随后量化缩略图并取 SHA-1 前 8 位。
         只有指纹变化才确认滑动生效，不把滚到列表边界后的输入当成列表移动。
         """
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
-        x, y, width, height = self._TEAM_LIST_FP_ZONE
-        x, y = round(x * scale_x), round(y * scale_y)
-        width, height = round(width * scale_x), round(height * scale_y)
-        zone = screen[y : y + height, x : x + width]
+        zone = self._read_reference_crop(screen, self._TEAM_LIST_FP_ZONE)
         if zone.size == 0:
             return ""
         gray = cv2.cvtColor(zone, cv2.COLOR_RGB2GRAY)
@@ -939,8 +1036,41 @@ class StoryStateMachine:
         self._team_ready("队伍页未识别到可用的管理队伍或顶端加号入口")
         return None
 
+    def _dark_manual_corroborated(self, screen: np.ndarray) -> bool:
+        # This is called only after detecting every manual skill ring. A real
+        # auto-off glyph on the same frame is necessary, but cannot override a
+        # settled outcome, business modal, or foreground story screen.
+        if self._locate(screen, "auto_off") is None:
+            return False
+        return self._battle_failed(screen) is None and not any(
+            self._locate(screen, name) is not None
+            for name in (
+                "clear", "reward", "results_confirm", "complete", "bonus_reward",
+                "battle_guide_title", "stamina_popup", "skip_confirm", "skip",
+                "prepare_battle", "start_mission",
+            )
+        )
+
     def observe_battle_controls(self, screen: np.ndarray) -> BattleControls:
+        if self._content_pixels:
+            return observe_battle_controls_content(
+                screen, dark_manual_corroboration=lambda: self._dark_manual_corroborated(screen),
+            )
         return observe_battle_controls(screen)
+
+    def _battle_visible(self, screen: np.ndarray) -> bool:
+        if self._content_pixels:
+            return (
+                self.observe_battle_controls(screen) is not BattleControls.TRANSITION
+                or battle_scene_visible_content(screen)
+            )
+        return battle_scene_visible(screen)
+
+    def _pre_battle(self, screen: np.ndarray, start: Match | None):
+        detector = self.templates.quick_battle
+        if self._content_pixels and detector is not None:
+            return detector.observe(screen, normal_start=start, content_pixels=True)
+        return observe_pre_battle(detector, screen, normal_start=start)
 
     def _battle_failed(self, screen: np.ndarray) -> Optional[Match]:
         """战败结算页判据。**只有一份实现**，监督 / 状态机 / 接力三处共用。
@@ -950,15 +1080,12 @@ class StoryStateMachine:
         template = self.templates.battle_failed
         if template is None:
             return None
-        return locate_with_fallback(
-            "battle_failed",
-            screen,
-            template,
-            self._BATTLE_FAILED_THRESHOLD,
-            region=self._BATTLE_FAILED_REGION,
-            reference_size=self._REFERENCE_SIZE,
-            mode=MATCH_MODE_WHITE_MASK,
-        )
+        with self._search_window(screen, self._BATTLE_FAILED_REGION) as (pixels, region, size, origin):
+            match = locate_with_fallback(
+                "battle_failed", pixels, template, self._BATTLE_FAILED_THRESHOLD,
+                region=region, reference_size=size, mode=MATCH_MODE_WHITE_MASK,
+            )
+        return self._reference_match(match, origin)
 
     def observe_battle(
         self,
@@ -968,7 +1095,9 @@ class StoryStateMachine:
         controls = self.observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        resolved = resolve_auto_state(controls, auto_match is not None)
+        resolved = (
+            controls if self._content_pixels else resolve_auto_state(controls, auto_match is not None)
+        )
         auto_state = _AUTO_STATE_BY_CONTROLS[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
         # 布局是强证据，图标只在布局未知时补证；两端采用同一优先级。
@@ -980,16 +1109,13 @@ class StoryStateMachine:
             else None
         )
         start = self._locate(screen, "start_mission")
-        pre_battle = observe_pre_battle(
-            self.templates.quick_battle,
-            screen,
-            normal_start=start,
-        )
+        pre_battle = self._pre_battle(screen, start)
         battle_guide = find_battle_guide_dont_show(
             screen,
             self.templates.battle_guide_title,
             self.templates.battle_guide_dont_show,
             self._THRESHOLDS["battle_guide_title"],
+            **({"content_pixels": True} if self._content_pixels else {}),
         )
         allowed_action = (
             ("dismiss-battle-guide-warning", battle_guide.center)
@@ -1021,9 +1147,12 @@ class StoryStateMachine:
                 allowed_action = ("start_mission", start.center)
         progressing = (
             auto_state is AutoBattleState.AUTO
-            and meaningful_change(previous_screen, screen)
+            and (meaningful_change_content if self._content_pixels else meaningful_change)(previous_screen, screen)
         )
-        battle_visible = battle_scene_visible(screen)
+        battle_visible = (
+            controls is not BattleControls.TRANSITION or battle_scene_visible_content(screen)
+            if self._content_pixels else self._battle_visible(screen)
+        )
         result_visible = any(
             self._locate(screen, name) is not None
             for name in ("reward", "clear", "results_confirm")
@@ -1041,7 +1170,7 @@ class StoryStateMachine:
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=battle_visible,
             result_visible=result_visible,
-            frame_valid=valid_game_frame(screen),
+            frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
             auto_state=auto_state,
             auto_point=auto_point,
             business_progress=progressing,
@@ -1058,7 +1187,7 @@ class StoryStateMachine:
                 return close.center
         if name != "bonus_reward":
             return match.center
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
+        scale_y = 1.0 if self._content_pixels else screen.shape[0] / self._REFERENCE_SIZE[1]
         return match.center[0], match.center[1] + round(self._BONUS_REWARD_CLOSE_OFFSET[1] * scale_y)
 
     def _handle_stamina(self, screen: np.ndarray) -> Optional[StoryAction]:
@@ -1113,11 +1242,7 @@ class StoryStateMachine:
             return stamina_action
 
         if self.state is StoryState.TEAM:
-            pre_battle = observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=self._locate(screen, "start_mission"),
-            )
+            pre_battle = self._pre_battle(screen, self._locate(screen, "start_mission"))
             if (
                 pre_battle.mode is PreBattleMode.QUICK
                 and pre_battle.switch_point is not None
@@ -1488,7 +1613,7 @@ def detect_resume_point(
     ``observe_battle_controls`` 那一支只在 WAIT_SKIP_CONFIRM/WAIT_BATTLE/ACTIVE 下才跑。
     所以接力必须先把状态拨对，不能指望第一帧自己纠正。
     """
-    if battle_scene_visible(screen):
+    if machine._battle_visible(screen):
         return ResumePoint("战斗中", StoryState.WAIT_BATTLE)
     # FAILED 单独识别并接力至 WAIT_RESULTS，避免回大厅重打同一关。
     if machine._battle_failed(screen) is not None:

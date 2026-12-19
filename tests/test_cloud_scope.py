@@ -44,6 +44,8 @@ def test_same_file_different_outcomes():
     ("core/visual_geometry.py", "_complete_rgb_region", "knights_donation", "sanctuary"),
     ("core/vision_ocr.py", "verify_ocr_installation", "packaging_self_check", "arena_points"),
     ("games/epic7/shared_text.py", "read_row_label", "pet_adoption", "epic7_arena"),
+    ("games/epic7/evidence/shop_purchase.py", "_patch", "pet_adoption", "epic7_arena"),
+    ("desktop/preflight.py", "_probe_pc", "desktop_preflight", "epic7_arena"),
     ("games/epic7/transactional_runner_base.py", "_execute_transition", "arena_runner", "epic7_repeat"),
     ("games/epic7/runner_base.py", "_perform_action", "epic7_activity_story", "epic7_arena"),
     ("games/epic7/stamina.py", "next_stamina_decision", "epic7_repeat", "epic7_arena"),
@@ -52,6 +54,24 @@ def test_scope_follows_consumers(path, symbol, want, exclude):
     result = source(path, f"def {symbol}(): return 0", f"def {symbol}(): return 1")
     assert not result.full and not result.unknown
     assert want in result.tests and exclude not in result.tests
+
+
+@pytest.mark.parametrize(("anchor", "tests", "excluded"), [
+    ("SANCTUARY_FOREST_ROW", {"sanctuary", "epic7_penguin_purchase", "navigation"}, set()),
+    ("SANCTUARY_FOREST_TITLE", {"sanctuary", "epic7_penguin_purchase"}, {"navigation"}),
+    ("CARE_BOX", {"sanctuary"}, {"epic7_penguin_purchase", "navigation"}),
+])
+def test_shared_forest_evidence_selects_its_actual_consumers(anchor, tests, excluded):
+    result = source("games/epic7/evidence/sanctuary.py", f"{anchor} = 1", f"{anchor} = 2")
+    assert tests <= result.tests and not excluded & result.tests
+    assert not result.full and not result.unknown
+
+
+def test_raw_content_unique_scan_selects_its_dedicated_coordinate_tests():
+    result = source("core/matcher.py", "", "def scan_unique_content_template(): pass")
+    assert "content_search" in result.tests
+    assert "matcher" in result.tests
+    assert not result.unknown and not result.full
 
 
 def test_season_tab_and_repeat_are_not_global():
@@ -63,7 +83,7 @@ def test_season_tab_and_repeat_are_not_global():
     assert "epic7_arena" not in result.tests
     repeat = scope.select(["games/epic7/templates/repeat/replay.png"])
     assert not repeat.full and "epic7_repeat" in repeat.tests
-    assert any("test_repeat_default_battle_to_replay_receipt" in t for t in repeat.tests)
+    assert "shared_pc_business_replay::test_repeat_battle_to_replay_receipt" in repeat.tests
 
 
 def test_arena_and_lobby_include_actual_failure():
@@ -97,6 +117,14 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
     monkeypatch.setattr(ci.check, "git", broken)
     monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--stage", "submit"])
     assert ci.main() != 0
+
+
+def test_default_raw_cutover_gate_is_collected_and_selected():
+    result = scope.select(["tests/default_raw_cutover_gate.py", "tests/test_default_raw_cutover_gate.py"])
+    assert result.tests == {"default_raw_cutover_gate"}
+    assert "test_default_raw_cutover_gate.py" in scope._suite()
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "develop") == "targeted"
 
 
 def test_test_file_and_known_route_are_both_included():
@@ -141,6 +169,20 @@ def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
     result = source("core/matcher.py", "def best_match(): pass", "def best_match(): return 1\nX = 42")
     assert ci.decision(result, "submit") == "blocked"
     assert scope.select(["tests/test_nonexistent_case.py"]).unknown
+
+
+def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
+    old = "def _template_search(screen, region): return screen[region]"
+    new = ("from auto_game_unified.core import frame_geometry\n"
+           "def _template_search(screen, region):\n"
+           "    return frame_geometry.crop_at_legacy_region(screen, region)")
+    outcome = source("core/matcher.py", old, new)
+    assert {"matcher", "frame_geometry", "vision_backend_parity"} <= outcome.tests
+    assert not outcome.unknown
+    assert ci.decision(outcome, "develop") == "targeted"
+    assert ci.decision(outcome, "submit") == "full"
+    unrelated = new + "\nfrom auto_game_unified.core import window\n"
+    assert ci.decision(source("core/matcher.py", old, unrelated), "develop") == "blocked"
 
 
 def test_unregistered_production_module_and_changed_test_contract():
@@ -217,3 +259,14 @@ def test_background_input_probe_uses_pc_input_safety_checks():
     result = source("tools/probe_background_input.py", "def send(): pass", "def send(): return 1")
     assert {"pc_window", "pc_window_background", "execution_safety"} <= result.tests
     assert not result.unknown and not result.full
+
+
+@pytest.mark.parametrize(("module", "symbol", "replay"), [
+    ("pet_house_content", "observe_pet_house_anchors_content", "pet_house_content"),
+    ("shop_refresh", "ShopRefreshObserver", "shop_refresh_content"),
+    ("sanctuary", "sanctuary_home_score_content", "sanctuary_home_content"),
+])
+def test_original_lobby_blockers_select_navigation_and_route_replay(module, symbol, replay):
+    result = source(f"games/epic7/evidence/{module}.py", "", f"{symbol} = 1")
+    assert {replay, "navigation"} <= result.tests
+    assert not result.full and not result.unknown

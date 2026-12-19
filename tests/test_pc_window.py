@@ -286,17 +286,6 @@ class PcWindowSafetyTests(unittest.TestCase):
 
         click.assert_not_called()
 
-    def test_capture_places_1920x1080_pixels_on_legacy_canvas_without_resizing(self):
-        source = np.arange(1080 * 1920 * 3, dtype=np.uint8).reshape(
-            1080, 1920, 3
-        )
-        canvas = self.game._legacy_canvas(source)
-
-        self.assertEqual((1132, 1982, 3), canvas.shape)
-        np.testing.assert_array_equal(source, canvas[52:, :1920])
-        self.assertFalse(canvas[:52].any())
-        self.assertFalse(canvas[:, 1920:].any())
-
     def test_foreground_capture_uses_visible_client_pixels_and_checks_after_grab(self):
         rect = WindowRect(-1930, 20, 1920, 1080)
         self.game._user32 = MagicMock()
@@ -311,7 +300,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         ):
             canvas = self.game.capture()
             grab.assert_called_once_with(bbox=(-1930, 20, -10, 1100), all_screens=True)
-            np.testing.assert_array_equal(image, canvas[52:, :1920])
+            np.testing.assert_array_equal(image, canvas)
             visible.side_effect = [None, RuntimeError("遮挡")]
             with self.assertRaisesRegex(RuntimeError, "遮挡"):
                 self.game.capture()
@@ -340,7 +329,7 @@ class PcWindowSafetyTests(unittest.TestCase):
 
         activate.assert_not_called()
         screenshot.assert_not_called()
-        np.testing.assert_array_equal(source, canvas[52:, :1920])
+        np.testing.assert_array_equal(source, canvas)
 
     def test_capture_stops_without_activation_when_wgc_fails(self):
         self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
@@ -641,9 +630,7 @@ class PcSharedNavigationContractTests(unittest.TestCase):
         )
 
     def test_black_pc_frame_is_not_recognized_as_lobby(self):
-        screen = Epic7PcWindow._legacy_canvas(
-            np.zeros((1080, 1920, 3), dtype=np.uint8)
-        )
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         navigator = Epic7Navigator(
             build_navigation_templates(SHARED_TEMPLATES),
             Runtime(lambda: screen, lambda _point: None),
@@ -679,7 +666,31 @@ class PcCaptureRetryTests(unittest.TestCase):
             result = self.game.capture()
 
         self.assertEqual(2, calls["count"])
-        self.assertEqual((1132, 1982, 3), result.shape)
+        self.assertEqual((1080, 1920, 3), result.shape)
+
+    def test_raw_capture_uses_the_same_wgc_retry_without_embedding_or_input(self):
+        find, rect, bitblt, sleep = self._patch([None, self.frame])
+        with (
+            find, rect, bitblt as grab, sleep as wait,
+            patch.object(self.game, "activate") as activate,
+            patch("auto_game_unified.core.pc_window.pyautogui.screenshot") as screenshot,
+        ):
+            result = self.game.capture_content()
+        self.assertIs(result, self.frame)
+        self.assertEqual(grab.call_count, 2)
+        wait.assert_called_once()
+        activate.assert_not_called()
+        screenshot.assert_not_called()
+
+    def test_raw_capture_respects_stop_after_read_before_return(self):
+        find, rect, bitblt, sleep = self._patch([self.frame])
+        with (
+            find, rect, bitblt as grab, sleep,
+            patch.object(self.game, "_check_capture_stop", side_effect=[None, None, RuntimeError("stop")]),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            self.game.capture_content()
+        grab.assert_called_once()
 
     def test_cleanup_failure_stops_instead_of_retrying(self):
         """句柄清理失败必须硬停：重试只会继续堆泄漏的句柄。"""
@@ -925,3 +936,72 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         )
         # 160ms 按 16ms 一步 ⇒ 10 步，每步一次 sleep
         self.assertEqual(10, len(delays))
+
+
+    def test_content_inputs_project_to_screen_once_without_the_old_y_offset(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
+        self.game._user32 = MagicMock()
+        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        self.game._sleep = lambda delay: None
+        sent = []
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=WindowRect(10, 20, 1920, 1080)),
+            patch.object(self.game, "_restore_foreground") as restore,
+            patch.object(self.game, "_send_mouse_input", side_effect=sent.append),
+        ):
+            self.game.click_content((0, 0))
+            self.game.swipe_content((0, 0), (1919, 1079), 32)
+        move = pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE
+        points = [(event.dx, event.dy) for event in sent if event.flags == move]
+        top_left = (round(10 * 65535 / 2399), round(20 * 65535 / 1599))
+        bottom_right = (round(1929 * 65535 / 2399), round(1099 * 65535 / 1599))
+        self.assertEqual(points[0:2], [top_left, top_left])
+        self.assertEqual(points[-1], bottom_right)
+        restore.assert_called_once()
+
+    def test_invalid_or_stopped_native_input_does_not_activate_window(self):
+        with patch.object(self.game, "activate") as activate:
+            for point in ((1920, 0), (0, 1080), (0, -1), (-1, 0), (0, 0, 0), (0, 0.5)):
+                with self.subTest(point=point):
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外"):
+                        self.game.click_content(point)
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外"):
+                        self.game.swipe_content((0, 0), point, 32)
+            with self.assertRaises(ValueError):
+                self.game.swipe_content((0, 0), (0, 100), 0)
+            self.game.set_capture_stop_check(MagicMock(side_effect=ManualStop()))
+            with self.assertRaises(ManualStop):
+                self.game.click_content((0, 0))
+            activate.assert_not_called()
+
+    def test_stopped_native_swipe_releases_once_and_restores_focus(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
+        self.game._user32 = MagicMock()
+        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        flags = []
+
+        def stop_after_down():
+            if pc_window._MOUSEEVENTF_LEFTDOWN in flags:
+                raise ManualStop()
+
+        self.game.set_capture_stop_check(stop_after_down)
+        with (
+            patch.object(self.game, "activate", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_validated_rect", return_value=WindowRect(10, 20, 1920, 1080)),
+            patch.object(self.game, "_restore_foreground") as restore,
+            patch.object(self.game, "_send_mouse_input", side_effect=lambda event: flags.append(event.flags)),
+        ):
+            with self.assertRaises(ManualStop):
+                self.game.swipe_content((0, 0), (1919, 1079), 32)
+        self.assertEqual(
+            flags,
+            [
+                pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE,
+                pc_window._MOUSEEVENTF_LEFTDOWN,
+                pc_window._MOUSEEVENTF_LEFTUP,
+            ],
+        )
+        restore.assert_called_once()

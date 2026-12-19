@@ -252,3 +252,33 @@ def test_diagnostics_measures_alternate_and_missing_optional_exclusion(tmp_path)
     assert page.evaluate_strict({"anchor": EvidenceTruth.PRESENT,
                                  "modal": EvidenceTruth.ABSENT}) is EvidenceState.SAFE
     assert page.evaluate_strict({"modal": EvidenceTruth.PRESENT}) is EvidenceState.UNSAFE
+
+
+def test_geometry_writer_rejects_crop_using_different_coordinate_space(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="different evidence coordinate space"):
+        write_evidence_diagnostic(
+            tmp_path / "mixed", np.zeros((4, 4, 3), dtype=np.uint8),
+            mode="arena", action="x", source="a", targets=(), attempt=1,
+            evidence={}, conclusion="test", source_region=(1, 1, 1, 1),
+            image_coordinate_space="game_content_px", evidence_coordinate_space="legacy_canvas_px",
+        )
+    assert not (tmp_path / "mixed").exists()
+
+
+def test_check_evidence_declares_raw_input_domain(tmp_path):
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.core.image_io import imread
+
+    root = Path(__file__).resolve().parents[1]
+    archive = imread(root / "tests/fixtures/epic7_arena/selected.png")
+    raw_path = tmp_path / "原图.png"
+    imwrite(raw_path, render_view(archive))
+    command = [sys.executable, str(root / "tools/check_evidence.py"), "--mode", "arena", "--screen", str(raw_path)]
+    missing = subprocess.run(command, capture_output=True, encoding="utf-8", check=False)
+    assert missing.returncode == 2 and "--content-pixels" in missing.stdout
+    checked = subprocess.run([*command, "--content-pixels"], capture_output=True, encoding="utf-8", check=False)
+    assert checked.returncode == 0, checked.stderr
+    assert "image_coordinate_space=game_content_px evidence_coordinate_space=legacy_canvas_px" in checked.stdout
+    assert "页面 key=arena.selected 状态=SAFE" in checked.stdout

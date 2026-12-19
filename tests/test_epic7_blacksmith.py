@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (
@@ -43,7 +44,7 @@ def test_reward_progress_without_gold():
 def test_reward_progress_requires_equal_positive_numbers(monkeypatch, text, ready):
     from auto_game_unified.games.epic7 import blacksmith
 
-    monkeypatch.setattr(blacksmith, "read_fraction", lambda *_: parse_fraction(text))
+    monkeypatch.setattr(blacksmith, "read_fraction_in_content", lambda *_: parse_fraction(text))
     assert blacksmith._reward_ready(_screen("emu_02_rewards_done_01.png")) is ready
 
 
@@ -266,9 +267,28 @@ def test_failure_button_requires_title_and_result_position(monkeypatch):
     assert blacksmith._retry_point(screen) is None
 
 
+@pytest.mark.parametrize(("backend", "home", "page", "action"), [
+    ("emulator", "emu_01_home_02.png", "emu_02_reward_01.png", "claim_reward"),
+    ("emulator", "emu_01_home_02.png", "emu_17_fever_full_01.png", "open_storage"),
+    ("pc", "pc_home_full_20261213.png", "pc_skill_panel_20261213.png", "upgrade_skill"),
+    ("pc", "pc_home_full_20261213.png", "pc_storage_38_20261214.png", "sell_all"),
+])
+def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, action):
+    from auto_game_unified.core.frame_geometry import render_view
+    from auto_game_unified.core.matcher import matching_backend
+
+    with matching_backend(backend):
+        old = build_blacksmith_machine(TEMPLATES)
+        new = build_blacksmith_machine(TEMPLATES, content_pixels=True)
+        saved_home, saved_page = _screen(home), _screen(page)
+        assert new.next_action(render_view(saved_home)) == old.next_action(saved_home)
+        decision = new.next_action(render_view(saved_page))
+        assert decision == old.next_action(saved_page)
+        assert decision is not None and decision.name == action
+
+
 def test_shared_templates_and_pc_canvas(tmp_path):
     import shutil
-    from auto_game_unified.core.pc_window import Epic7PcWindow
 
     shared = tmp_path / "blacksmith"
     shutil.copytree(TEMPLATES, shared, ignore=shutil.ignore_patterns("pc"))
@@ -277,10 +297,30 @@ def test_shared_templates_and_pc_canvas(tmp_path):
     for filename, expected in ACTION_CASES:
         # 用模拟器游戏内容验证 PC 补边映射，不代表 PC 实机截图。
         content = _screen(filename)[52:, :1920]
-        action = model.next_action(Epic7PcWindow._legacy_canvas(content))
+        action = model.next_action(embed_render_frame(content))
         assert action.name == expected
         x, y = action.point
         assert 0 <= x < 1920 and 0 <= y - 52 < 1080
+
+
+@pytest.mark.parametrize("skill_x", [220, 1584])
+def test_skill_receipt_preserves_selected_card_pixels(skill_x):
+    screen = _screen("pc_skills_1123.png")
+    instance = build_blacksmith_machine(TEMPLATES)
+    instance.skill_x = skill_x
+    original = np.concatenate((
+        screen[650:793, skill_x - 55:skill_x + 75].reshape(-1, 3),
+        screen[972:1011, skill_x - 38:skill_x + 61].reshape(-1, 3),
+    ))
+    np.testing.assert_array_equal(instance._progress_region(screen, "upgrade_skill"), original)
+
+
+def test_reward_receipt_preserves_task_number_pixels():
+    screen = _screen("emu_02_after_reward_01.png")
+    instance = build_blacksmith_machine(TEMPLATES)
+    np.testing.assert_array_equal(
+        instance._progress_region(screen, "claim_reward"), screen[165:194, 1580:1690],
+    )
 
 
 def test_fever_and_challenge_signals_are_independent_of_priority():
@@ -290,3 +330,30 @@ def test_fever_and_challenge_signals_are_independent_of_priority():
     assert not _fever_full(_screen("emu_18_fever_consumed_01.png"))
     assert _challenge_ready(_screen("emu_12_challenge_ready_01.png"))
     assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))
+
+
+def test_content_template_pilot_matches_original_measurements_on_both_clients():
+    from dataclasses import replace
+
+    from auto_game_unified.core.matcher import load_template, matching_backend
+    from auto_game_unified.core.vision_session import read_profile_atom
+    from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
+
+    profile = build_blacksmith_evidence(TEMPLATES)
+    atoms = [atom for atom in profile.atoms.values() if atom.prefer_content_view]
+    assert len(atoms) == 7 and profile.atom("home_title").prefer_content_view
+    templates = {atom.key: load_template(str(TEMPLATES / atom.template_path)) for atom in atoms}
+    covered = set()
+    for path in sorted(FIXTURES.glob("*.png")):
+        screen = _screen(path.name)
+        if screen.shape != (1132, 1982, 3):
+            continue
+        backend = "pc" if path.name.startswith("pc_") else "emulator"
+        covered.add(backend)
+        with matching_backend(backend):
+            for atom in atoms:
+                template = templates[atom.key]
+                original = read_profile_atom(screen, replace(atom, prefer_content_view=False), template)
+                current = read_profile_atom(screen, atom, template)
+                assert current == original, (path.name, atom.key)
+    assert covered == {"pc", "emulator"}

@@ -497,6 +497,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
             home_return_type.return_value.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
+                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("arena"),
                 dry_run=False,
                 max_cycles=1,
@@ -581,6 +582,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
         ):
             navigator_type.return_value.return_home.return_value = lobby
             main_module.run_mode(
+                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=spec,
                 dry_run=False,
                 max_cycles=1,

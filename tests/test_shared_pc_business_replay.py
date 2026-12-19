@@ -8,17 +8,20 @@ business receipts and closeout all consume the recorded frames in production ord
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.core import frame_geometry, matcher
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
@@ -158,6 +161,9 @@ def _run_replay(
     backend: str,
     max_cycles=1,
     expect_closeout: bool = True,
+    runtime_content_capture: bool = False,
+    raw_landscape_capture: bool | None = False,
+    params=None,
 ):
     # Decode every fixture before installing the imread spy: only production
     # template reads belong in the evidence ledger.
@@ -177,6 +183,8 @@ def _run_replay(
 
     def capture() -> np.ndarray:
         nonlocal ticks, stage_index, event_index
+        tracker = current_tracker()
+        assert tracker is not None and runtime.vision_tracker is tracker
         ticks += 1
         if stage_index >= len(stages):
             raise EndOfRecordedFrames(
@@ -248,16 +256,61 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=swipe,
-        emit=logs.append,
-        monotonic=lambda: ticks / 4,
-        diagnostic_dir=tmp_path,
-    )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+    if runtime_content_capture:
+        # Replace only the device boundary. Archive frames are cropped to
+        # physical pixels, as supplied by real PC and emulator backends.
+        window = Mock()
+        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        window.capture.side_effect = AssertionError("route requested legacy backend capture")
+        # The fixture assertions describe the same controls in their archival
+        # coordinates; invert only at the test boundary, never inside a route.
+        def reference(point):
+            projected = frame_geometry.to_legacy_point(point)
+            assert projected is not None
+            return projected
+
+        window.click_content.side_effect = lambda point: click(reference(point))
+        window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
+        window.back.side_effect = back
+        for name in ("click", "swipe", "wake", "wake_content"):
+            getattr(window, name).side_effect = AssertionError(f"unexpected backend dispatch: {name}")
+        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+        monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+        real_build_runtime = main._build_runtime
+
+        def build_replay_runtime(*args, **kwargs):
+            nonlocal runtime
+            if raw_landscape_capture is None:
+                assert "raw_landscape_capture" not in kwargs or kwargs["raw_landscape_capture"] is True
+            else:
+                assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
+            archive = kwargs.get("raw_landscape_capture") is False
+            if archive:
+                kwargs["raw_landscape_capture"] = True
+            runtime = real_build_runtime(*args, **kwargs)
+            if archive:
+                runtime.raw_landscape_capture = False
+                runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
+            monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
+            monkeypatch.setattr(runtime, "_emit", logs.append)
+            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+            return runtime
+    else:
+        assert not raw_landscape_capture
+        runtime = Runtime(
+            capture=capture,
+            click=click,
+            back=back,
+            swipe=swipe,
+            emit=logs.append,
+            monotonic=lambda: ticks / 4,
+            diagnostic_dir=tmp_path,
+        )
+        monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+
+        def build_replay_runtime(*_args, **_kwargs):
+            return runtime
 
     imread = cv2.imread
 
@@ -269,7 +322,7 @@ def _run_replay(
 
     monkeypatch.setattr(cv2, "imread", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(main, "_build_runtime", build_replay_runtime)
 
     spec = get_mode(route)
     result = main.run_mode(
@@ -278,9 +331,14 @@ def _run_replay(
         max_cycles=max_cycles,
         start_state=spec.default_state,
         window_backend=backend,
+        **({} if raw_landscape_capture is None else {"raw_landscape_capture": raw_landscape_capture}),
+        params=params,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=lambda _seconds: None,
     )
+    if runtime_content_capture:
+        assert window.capture_content.call_count == ticks
+        window.capture.assert_not_called()
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (
         f"{route}: replay stopped at {stages[stage_index].name}, "
@@ -295,6 +353,45 @@ def _run_replay(
     if expect_closeout:
         assert result.closeout_warning is None
     return result, logs, observed, reads
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(monkeypatch, tmp_path, backend):
+    original = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+
+    def reject_embed(_frame):
+        pytest.fail("explicit original Runtime allocated a full padded canvas")
+
+    window = Mock()
+    window.capture_content.return_value = original
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
+    runtime = main._build_runtime(
+        "sanctuary", dry_run=False, window_backend=backend, raw_landscape_capture=True,
+    )
+    assert runtime.capture() is original
+    runtime.click((90, 312), "目标准确换算")
+    window.click_content.assert_called_once_with((90, 260))
+    for shape in ((1132, 1982, 3), (1920, 1080, 3)):
+        window.capture_content.return_value = np.zeros(shape, dtype=np.uint8)
+        with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道"):
+            runtime.capture()
+    window.capture.assert_not_called()
+    assert window.click_content.call_count == 1
+
+
+def test_original_route_rejected_before_opening_device_without_registered_factory(monkeypatch):
+    factory = Mock(side_effect=AssertionError("unsupported route opened its device"))
+    monkeypatch.setattr(main, "_build_runtime", factory)
+    spec = replace(get_mode("pet_adoption"), build_content_machine=None)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有登记原图状态机"):
+        main.run_mode(
+            spec=spec, dry_run=False, max_cycles=1, start_state=spec.default_state,
+            raw_landscape_capture=True,
+        )
+    factory.assert_not_called()
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -335,6 +432,19 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_sanctuary(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_sanctuary_original_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit Sanctuary replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
+    _replay_sanctuary(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",
@@ -368,7 +478,8 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "sanctuary", stages, backend=backend
+        monkeypatch, tmp_path, "sanctuary", stages, backend=backend, runtime_content_capture=True,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 1
     assert result.note and result.note == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
@@ -381,9 +492,26 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_pet_adoption_default_no_purchase_receipt_and_closeout(
-    monkeypatch, tmp_path, backend
-):
+def test_pet_adoption_default_no_purchase_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=False)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pet_adoption_original_no_purchase_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_pet_adoption_original_food_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=True, buy_food=True)
+
+
+def _replay_pet_adoption(monkeypatch, tmp_path, backend, *, raw, buy_food=False):
+    if raw is not False:
+        def forbid(*_args):
+            pytest.fail("原图宠物路线重建了完整旧画布")
+
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     scroll = InputEvent(
         "swipe", "pet-shop-scroll", start=(1400, 900), end=(1400, 400),
         duration_ms=600,
@@ -411,27 +539,44 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
             _frame("epic7_pet_adoption", "shop_top"),
             (_click("scroll-shop", (630, 980, 770, 1080)), scroll),
         ),
-    ) + _closeout(
-        Stage("shop_bottom", _frame("epic7_pet_adoption", "shop_bottom"))
     )
+    purchase_actions = []
+    if buy_food:
+        stages += (
+            Stage("food_row", _frame("epic7_pet_adoption", "shop_bottom_bright"),
+                  (_click("open-purchase", (1580, 595, 1730, 720)),)),
+            Stage("food_confirmation", _frame("epic7_pet_adoption", "purchase_modal"),
+                  (_click("confirm-purchase", (1180, 760, 1300, 850)),)),
+        )
+        purchase_actions = ["open-purchase", "confirm-purchase"]
+    stages += _closeout(Stage(
+        "shop_bottom", _frame("epic7_pet_adoption", "purchase_done" if buy_food else "shop_bottom"),
+    ))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "pet_adoption", stages, backend=backend
+        monkeypatch, tmp_path, "pet_adoption", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
+        params={"buy_food": "yes"} if buy_food else None
     )
     assert result.completed_cycles == 1
-    assert result.note and "3/3 行在冷却或本周已购入" in result.note
+    assert result.note
+    if buy_food:
+        assert "一般饲料 1 件" in result.note
+    else:
+        assert "3/3 行在冷却或本周已购入" in result.note
     from auto_game_unified.games.epic7.daily_tasks import DailyOutcome, DailyReport
 
     spec = get_mode("pet_adoption")
     report = DailyReport([DailyOutcome(spec.name, spec.label, "completed", note=result.note)])
     line = report.result_lines()[1]
-    assert "3 项显示冷却或本周已购；未开启用品购买" in line
+    if not buy_food:
+        assert "3 项显示冷却或本周已购；未开启用品购买" in line
     assert "领养成功" not in line and "3/3 行" not in line
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入宠物小屋", "open-adopt",
         "close-adopt", "open-shop", "scroll-shop", "pet-shop-scroll",
-        "open-quick-menu", "go-tavern",
+        *purchase_actions, "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
 
@@ -440,6 +585,19 @@ def test_pet_adoption_default_no_purchase_receipt_and_closeout(
 def test_penguin_purchase_default_fifty_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    _replay_penguin_purchase(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_penguin_purchase_original_fifty_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit Penguin replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
+    _replay_penguin_purchase(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_penguin_purchase(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",
@@ -483,7 +641,9 @@ def test_penguin_purchase_default_fifty_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "penguin_purchase", stages, backend=backend
+        monkeypatch, tmp_path, "penguin_purchase", stages, backend=backend,
+        runtime_content_capture=raw_landscape_capture is not False,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 1
     assert result.note == "已购入 50 只企鹅，共 1 轮"
@@ -536,7 +696,7 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     ) + _closeout(Stage("craft_home_after_result", home))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 1
     assert result.note == "已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理"
@@ -545,6 +705,56 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
         "打开快捷菜单", "进入钢铁工坊", "select-hunt",
         "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
         "受控返回大厅", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("tidy", ["none", "sell"])
+def test_craft_original_runs_from_lobby_through_receipt_and_returns(
+    monkeypatch, tmp_path, backend, tidy,
+):
+    _replay_craft_original(monkeypatch, tmp_path, backend, tidy, raw=True)
+
+
+def _replay_craft_original(monkeypatch, tmp_path, backend, tidy, *, raw):
+    def forbid(*_args):
+        pytest.fail("Original craft route built the full old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    group = "epic7_craft_equipment"
+    home = _frame(group, "home")
+    stages = _quick_menu_entry(
+        Stage("select_slot", home, (_click("select-slot", (690, 325, 835, 440)),)),
+        region=CRAFT_ENTRY,
+    ) + (
+        Stage("quantity_one", _frame(group, "qty_1"), (_click("set-quantity-10", (1790, 750, 1920, 850)),)),
+        Stage("quantity_ten", _frame(group, "qty_10"), (_click("open-confirm", (1680, 1000, 1820, 1110)),)),
+        Stage("confirm", _frame(group, "confirm"), (_click("confirm-craft", (1150, 790, 1300, 910)),)),
+    )
+    sort_actions = []
+    if tidy == "sell":
+        stages += (
+            Stage("result", _frame(group, "result"), (_click("open-tidy", (1570, 850, 1750, 965)),)),
+            Stage("tidy", _frame(group, "tidy"), (_click("quick-select", (0, 900, 530, 1115)),)),
+            Stage("selected", _frame(group, "quick_selected"), (_click("sell", (530, 980, 695, 1115)),)),
+            Stage("sell_confirm", _frame(group, "sell_confirm"), (_click("confirm-sell", (1100, 720, 1440, 1000)),)),
+        )
+        sort_actions = ["open-tidy", "quick-select", "sell", "confirm-sell"]
+    stages += (
+        Stage("receipt", _frame(group, "after_sell" if tidy == "sell" else "result"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("craft_home_after_result", home))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw, params={"tidy": tidy},
+    )
+    assert result.completed_cycles == 1
+    assert result.note == f"已制作 10 件双足飞龙·武器，共 1 轮，整理方式={'出售' if tidy == 'sell' else '不整理'}"
+    assert result.closeout_warning is None
+    assert [action for _, action in observed] == [
+        "打开快捷菜单", "进入钢铁工坊", "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
+        *sort_actions, "受控返回大厅", "open-quick-menu", "go-tavern",
     ]
     assert any("收尾=已回到首页" in line for line in logs)
 
@@ -602,6 +812,19 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 def test_world_boss_default_two_battles_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    _replay_world_boss(monkeypatch, tmp_path, backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_world_boss_original_two_battles_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    def reject_embed(_frame):
+        pytest.fail("explicit World Boss replay allocated the full compatibility canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
+    _replay_world_boss(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
+
+
+def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     first_home = Stage(
         "world_boss_home_two_attempts",
         _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
@@ -639,7 +862,8 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend, runtime_content_capture=True,
+        raw_landscape_capture=raw_landscape_capture,
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True
@@ -661,7 +885,12 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend, raw):
+    _replay_story_battle(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_story_battle(monkeypatch, tmp_path, backend, *, raw):
     """主线：关卡入口 → 队伍 → 自动战斗（只等）→ 奖励结算 → 通关 → 下一关入口。
 
     自动战斗页的生产合同就是「不点、只等」：自动已开、``allowed_action=None``、
@@ -669,6 +898,8 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
     其余每一格仍然只在收到预期点击后才换帧；结算、奖励、通关这些回执全部由生产
     Runner / 战斗监督 / 状态机产出。
     """
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
     stages = (
         Stage(
             "story_stage",
@@ -703,7 +934,8 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
     ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "story", stages, backend=backend
+        monkeypatch, tmp_path, "story", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -716,7 +948,12 @@ def test_story_default_battle_to_reward_and_next_stage(monkeypatch, tmp_path, ba
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+def test_repeat_battle_to_replay_receipt(monkeypatch, tmp_path, backend, raw):
+    _replay_repeat_battle(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_repeat_battle(monkeypatch, tmp_path, backend, *, raw):
     """重复刷图：队伍 → 开战 → 自动战斗（只等）→ CLEAR → 结算 → 重开页。
 
     这条路线 ``needs_navigation=False``、``finish_at_home=False``（跑满轮次停在重开页，
@@ -724,6 +961,8 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
     战斗页与主线同一条合同：自动已开 ⇒ 不点、只等。跑满 1 轮即停在重开页，
     重开动作属于下一轮，本用例不代点。
     """
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
     stages = (
         Stage(
             "repeat_team",
@@ -749,7 +988,8 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "repeat", stages, backend=backend, expect_closeout=False
+        monkeypatch, tmp_path, "repeat", stages, backend=backend, expect_closeout=False,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -760,13 +1000,27 @@ def test_repeat_default_battle_to_replay_receipt(monkeypatch, tmp_path, backend)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_expedition_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", (False, True))
+def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend, raw):
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, *, raw, manual=False):
     """远征：自动战斗（只等）→ 结算确认 → 胜利结算 → 返回远征主页。
 
     战斗页自动已开 ⇒ 生产合同是「不点、只等」，写成等待型分段；结算、胜利结算、
     返回主页三处回执与 ``completed_cycles`` 全部由真实 Runner 的状态提交产出。
     """
-    stages = (
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    start = (
+        Stage(
+            "expedition_manual",
+            _frame("epic7_expedition", "battle_manual_waiting_live"),
+            (_click("enable-auto-battle", (1670, 75, 1710, 120)),),
+        ),
+    ) if manual else ()
+    stages = start + (
         Stage(
             "expedition_battle_auto_already_on",
             _frame("epic7_expedition", "battle_auto_already_on_live"),
@@ -797,14 +1051,74 @@ def test_expedition_default_battle_to_result_receipt(monkeypatch, tmp_path, back
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "expedition", stages, backend=backend
+        monkeypatch, tmp_path, "expedition", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
-    assert [action for _, action in observed] == [
+    assert [action for _, action in observed] == (["enable-auto-battle"] if manual else []) + [
         "confirm-result", "close-expedition-victory",
         "return-to-expedition-home", "受控返回大厅",
     ]
     assert "expedition_battle_auto_already_on" not in [name for name, _ in observed]
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_expedition_original_manually_started_battle_toggles_once(monkeypatch, tmp_path, backend):
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=True, manual=True)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(("frame_name", "expected"), [
+    ("difficulty_3_selected", "confirm-difficulty-3"),
+    ("difficulty_pc_live_20261205_phase1", "confirm-difficulty-1"),
+])
+def test_expedition_original_difficulty_receipt_matches_archived_screen(backend, frame_name, expected):
+    frame = _frame("epic7_expedition", frame_name)
+    spec = get_mode("expedition")
+    assert spec.build_content_machine is not None
+    with matcher.matching_backend(backend):
+        legacy = spec.build_machine(TEMPLATES, "difficulty")
+        native = spec.build_content_machine(TEMPLATES, "difficulty")
+        assert native.next_action(frame_geometry.render_view(frame)) == legacy.next_action(frame)
+        observation = native.next_action(frame_geometry.render_view(frame))
+        assert observation is not None
+        assert observation.name == expected
+        assert observation.point == (1125, 945)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_expedition_original_from_lobby_via_activity_tab_to_empty_posters(monkeypatch, tmp_path, backend):
+    _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, raw=True)
+
+
+def _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, *, raw):
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    nav = "epic7_navigation"
+    route = "epic7_expedition"
+    stages = (
+        Stage("lobby", _frame(nav, "lobby"), (_click("进入战斗菜单", (1700, 400, 1920, 580)),)),
+        Stage(
+            "activity_tab", _frame(nav, "battle_menu_third_tab_20261012"),
+            (_click("切换到赛季", (410, 185, 540, 275)),),
+        ),
+        Stage(
+            "season_tab", _frame(nav, "expedition_season_menu_live_20260917"),
+            (_click("进入远征队", (1430, 290, 1910, 445)),),
+        ),
+        Stage("home", _frame(route, "home"), (_click("open-my-posters", (1250, 940, 1840, 1110)),)),
+        Stage("empty_posters", _frame(route, "empty_posters_live"), (_back("受控返回大厅"),)),
+        Stage("home_after_close", _frame(route, "home"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("season_after_close", _frame(nav, "expedition_season_menu_live_20260917")))
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "expedition", stages,
+        backend=backend, max_cycles=None, runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 0
+    assert result.resource_exhausted is True
+    assert "confirm-result" not in [action for _, action in observed]
+    assert any("没有可用的通缉传单" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 
 
@@ -830,7 +1144,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
     ) + _closeout(Stage("arena_list", _frame("epic7_arena", "list")))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "arena", stages, backend=backend
+        monkeypatch, tmp_path, "arena", stages, backend=backend, runtime_content_capture=True
     )
     assert result.completed_cycles == 1
     assert result.outcome_summary and "胜" in result.outcome_summary
@@ -841,12 +1155,20 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+@pytest.mark.parametrize("raw", (False, True))
+def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend, raw):
+    _replay_tower_receipt(monkeypatch, tmp_path, backend, raw=raw)
+
+
+def _replay_tower_receipt(monkeypatch, tmp_path, backend, *, raw):
     """Resume from an independently recorded selected card, not a simulated battle.
 
     The earlier auto-battle gap is still open. These real historical screens
     test only decide -> result -> next floor -> confirmed team -> closeout.
     """
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+
     stages = (
         Stage("tower_card_selected", _frame("epic7_tower", "card_selected"),
               (_click("decide-device", (1090, 980, 1190, 1100)),)),
@@ -857,6 +1179,7 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
     ) + _closeout(Stage("tower_floor_list", _frame("epic7_tower", "floor_list")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages, backend=backend,
+        runtime_content_capture=raw is not False, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -864,6 +1187,56 @@ def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, t
     ]
     assert any("收尾=已回到首页" in line for line in logs)
     assert not result.resource_exhausted
+
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("manual", (False, True))
+def test_tower_original_from_activity_tab_to_fast_clear_receipt(monkeypatch, tmp_path, backend, manual):
+    """Use known Tower stages; manual replay borrows an Expedition auto-on HUD."""
+    _forbid_original_replay_canvas(monkeypatch)
+    nav, route = "epic7_navigation", "epic7_tower"
+    combat = (
+        Stage("tower_manual_archive", _frame(route, "battle_manual_auto_icon_dead_zone"),
+              (_click("enable-auto-battle", (1660, 75, 1720, 120)),)),
+        # Cross-route real screenshot of the shared HUD, not a Tower receipt.
+        Stage("shared_auto_hud_from_expedition",
+              _frame("epic7_expedition", "battle_auto_already_on_live"), wait_captures=5),
+    ) if manual else ()
+    stages = (
+        Stage("lobby", _frame(nav, "lobby"), (_click("进入战斗菜单", (1700, 400, 1920, 580)),)),
+        Stage("activity", _frame(nav, "battle_menu_third_tab_20261012"),
+              (_click("切换到赛季", (410, 185, 540, 275)),)),
+        Stage("season", _frame(nav, "expedition_season_menu_live_20260917"),
+              (_click("进入月塔", (970, 390, 1050, 450)),)),
+        Stage("tower_home", _frame(route, "home"),
+              (_click("enter-tower", (1610, 1020, 1680, 1090)),)),
+        Stage("floor_list", _frame(route, "floor_list"),
+              (_click("select-team", (1660, 1000, 1740, 1090)),)),
+        Stage("tower_team", _frame(route, "team"),
+              (_click("battle-start", (1690, 1000, 1790, 1080)),)),
+    ) + combat + (
+        Stage("tower_card", _frame(route, "card_unselected"),
+              (_click("pick-middle-card", (935, 470, 990, 530)),)),
+        Stage("selected", _frame(route, "card_selected"),
+              (_click("decide-device", (1090, 980, 1190, 1100)),)),
+        Stage("result", _frame(route, "result"),
+              (_click("next-floor", (1690, 970, 1870, 1110)),)),
+        Stage("next_team", _frame(route, "team_next_floor"), (_back("受控返回大厅"),)),
+    ) + _closeout(Stage("floor_list_after", _frame(route, "floor_list")))
+    result, logs, steps, _ = _run_replay(
+        monkeypatch, tmp_path, "tower", stages,
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 1 and not result.resource_exhausted
+    assert [action for _, action in steps] == [
+        "进入战斗菜单", "切换到赛季", "进入月塔", "enter-tower", "select-team",
+        "battle-start",
+    ] + (["enable-auto-battle"] if manual else []) + [
+        "pick-middle-card", "decide-device", "next-floor",
+        "受控返回大厅", "open-quick-menu", "go-tavern",
+    ]
+    assert any("收尾=已回到首页" in line for line in logs)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -883,3 +1256,411 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
     backend, route, first_gap
 ):
     pytest.skip(f"{route}: {first_gap}")
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
+def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
+    monkeypatch, tmp_path, backend, raw,
+):
+    # The three shelf frames are one recorded top/peak/bottom sequence. The
+    # lobby is an independent archive. Friendship is off; neither endpoint
+    # contains a covenant or mystic purchase target in this sequence.
+    lobby = _frame("epic7_shop_refresh", "lobby_shop_entry")
+    top, peak, bottom = (
+        _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
+        for stage in ("top", "peak", "bottom")
+    )
+    stages = (
+        Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
+        Stage("top", top, (
+            InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
+        )),
+        Stage("moving", peak, wait_captures=1),
+        Stage("bottom", bottom, (_click("open-quick-menu", QUICK_MENU_BUTTON),)),
+        Stage("menu", _frame("epic7_navigation", "quick_menu_over_lobby"), (
+            _click("go-tavern", TAVERN),
+        )),
+        Stage("returned", lobby),
+    )
+    if raw:
+        def forbid(*_args):
+            pytest.fail("original shop route built the full old canvas")
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    result, logs, inputs, _reads = _run_replay(
+        monkeypatch, tmp_path, "shop_refresh", stages,
+        backend=backend, max_cycles=0, runtime_content_capture=True,
+        raw_landscape_capture=raw, params={"friendship_enabled": "no"},
+    )
+    assert result.completed_cycles == 0
+    assert result.closeout_warning is None
+    assert [name for _stage, name in inputs] == [
+        "进入秘密商店", "shop-scroll-bottom", "open-quick-menu", "go-tavern",
+    ]
+    assert any("批次底部=扫描完成" in line for line in logs)
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+def test_knights_donation_original_requests_support_and_claims_weekly(monkeypatch, tmp_path, backend):
+    _replay_knights_donation(monkeypatch, tmp_path, backend, raw=True)
+
+
+@pytest.mark.parametrize(("fixture", "expected"), [
+    ("request_popup_pc_live_20261108", ("select-flower", (1616, 644))),
+    ("request_receipt_pc_live_20261203", ("support-one", (1681, 570))),
+    ("resource_support_pc_live_20261102", ("support-one", (1681, 569))),
+    ("resource_support_pc_live_20261205_zero_holding", ("scroll-support", (233, 275))),
+])
+def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture, expected):
+    frame = _frame("epic7_knights_donation_pc", fixture)
+    content = frame_geometry.render_view(frame)
+    spec = get_mode("knights_donation")
+    assert spec.build_content_machine is not None
+    with matcher.matching_backend("pc"):
+        legacy = spec.build_machine(TEMPLATES, spec.default_state)
+        native = spec.build_content_machine(TEMPLATES, spec.default_state)
+        assert legacy.observe_page(frame) == native.observe_page(content)
+        decision = native.next_action(content)
+        assert decision == legacy.next_action(frame)
+        assert decision is not None
+        assert (decision.name, decision.point) == expected
+
+
+def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
+    # Recorded route frames exercised with both matching strategies; not a live PC session.
+    group = "epic7_knights_donation"
+
+    def stage(name, action, rect):
+        return Stage(name, _frame(group, name), (_click(action, rect),))
+
+    stages = (
+        Stage("lobby", _frame("epic7_navigation", "lobby"), (_click("打开快捷菜单", LOBBY_MENU),)),
+        Stage(
+            "quick_menu", _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("进入骑士团", (1540, 540, 1690, 690)),),
+        ),
+        stage("guild_home_no_dot", "open-activity", (70, 530, 90, 550)),
+        stage("support_page", "request-support", (1610, 160, 1710, 215)),
+        stage("request_popup", "select-flower", (1580, 610, 1660, 690)),
+        stage("request_popup_selected", "confirm-request", (1470, 920, 1590, 1000)),
+        stage("support_page_two_buttons", "support-one", (1640, 730, 1735, 800)),
+        stage("support_confirm", "confirm-support", (1090, 810, 1150, 875)),
+        stage("reward_popup", "dismiss-reward", (930, 395, 995, 460)),
+        stage("support_limit_full", "open-weekly-tab", (230, 440, 280, 490)),
+        stage("weekly_tasks_claimable", "claim-milestone", (1090, 300, 1130, 336)),
+    ) + (
+        Stage("weekly_tasks_claimed", _frame(group, "weekly_tasks_claimed"), (_back("受控返回大厅"),)),
+        Stage("guild_after_close", _frame(group, "guild_home_no_dot"), (_back("受控返回大厅"),)),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+    )
+    result, logs, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "knights_donation", stages,
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.closeout_warning is None
+    assert result.note == "请求支援环节已结束（含开局灰态）；支援与每周任务巡检结束"
+    assert any(action == "confirm-support" for _, action in observed)
+    assert any("收尾=已回到首页" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("receipt", [True, False], ids=["confirmed-row", "unchanged-row"])
+def test_labyrinth_original_purchase_scroll_and_return(monkeypatch, tmp_path, backend, receipt):
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=True, receipt=receipt)
+
+
+def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt):
+    from auto_game_unified.games.epic7 import labyrinth_stone as maze
+    from auto_game_unified.tests.test_labyrinth_stone import sold_row
+
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    group = "epic7_labyrinth_stone"
+
+    def frame(name):
+        return _frame(group, name)
+
+    def stage(name, action, rect):
+        return Stage(name, frame(name), (_click(action, rect),))
+
+    # Preserve the actual purchase dialog and final shelf. Composite
+    # intervening shelf frames isolate one eligible stone and its receipt.
+    shop = frame("shop")
+    for y in (299, 516, 951):
+        shop = sold_row(shop, y)
+    sold = sold_row(shop, 734)
+    map_drag = InputEvent(
+        "swipe", "labyrinth-map-pan", start=maze.MAP_PAN_START, end=maze.MAP_PAN_END,
+        duration_ms=maze.MAP_PAN_DURATION_MS,
+    )
+    shop_drag = InputEvent(
+        "swipe", "labyrinth-shop-scroll", start=maze.SHOP_SCROLL_START, end=maze.SHOP_SCROLL_END,
+        duration_ms=maze.SHOP_SCROLL_DURATION_MS,
+    )
+    stages = (
+        Stage(
+            "lobby", _frame("epic7_navigation", "lobby"),
+            (_click("进入战斗菜单", (1790, 500, 1850, 580)),),
+        ),
+        stage("battle_menu", "open-labyrinth", (1035, 320, 1090, 380)),
+        stage("labyrinth_list", "open-labyrinth-entry", (1640, 450, 1690, 520)),
+        stage("labyrinth_detail", "open-team", (1590, 1015, 1660, 1100)),
+        stage("team_ready", "start-battle", (1590, 1015, 1660, 1100)),
+        stage("story", "skip-story", (1780, 80, 1850, 135)),
+        stage("room", "open-map", (75, 100, 125, 160)),
+        Stage("map", frame("map"), (_click("pan-map", (290, 610, 310, 630)), map_drag)),
+        stage("map_pinned", "use-exit-pin", (675, 105, 725, 155)),
+        stage("teleport_confirm", "confirm-teleport", (1080, 750, 1160, 845)),
+        stage("room_west", "walk-west", (145, 805, 200, 875)),
+        stage("merchant_room", "open-shop", (910, 580, 1005, 640)),
+        Stage("shop", shop, (_click("buy-stone", (1775, 715, 1810, 752)),)),
+        stage("buy_confirm", "confirm-buy", (1090, 790, 1160, 855)),
+    )
+    if not receipt:
+        # Returning to an unchanged shelf cannot confirm a debit or authorize
+        # another input, including a second purchase or premature closeout.
+        stages += (Stage("shop_unconfirmed", shop),)
+        monkeypatch.setitem(maze.LabyrinthStoneRunner._TIMEOUT_SECONDS, maze.LabyrinthStoneState.SHOP, 6)
+        with pytest.raises(PurchaseReceiptUnclear, match="购买已提交"):
+            _run_replay(
+                monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,
+                runtime_content_capture=True, raw_landscape_capture=raw,
+            )
+        return
+
+    stages += (
+        Stage("shop_receipt", sold, (shop_drag,)),
+        stage("shop_mostly_bought", "leave-shop", (45, 75, 110, 140)),
+        Stage("merchant_room_return", frame("merchant_room"), (_click("open-pause", (1810, 65, 1880, 120)),)),
+        stage("pause_menu", "give-up", (925, 420, 1000, 500)),
+        stage("giveup_confirm", "confirm-give-up", (1090, 705, 1160, 775)),
+        stage("detail_after_giveup", "open-quick-menu", (1810, 75, 1890, 135)),
+        stage("quick_menu", "go-tavern", (1640, 900, 1740, 1000)),
+        Stage("lobby_done", _frame("epic7_navigation", "lobby")),
+    )
+    result, _, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.closeout_warning is None
+    assert sum(action == "confirm-buy" for _, action in observed) == 1
+    assert "强化石 1 件" in result.note
+    assert ("shop_receipt", "labyrinth-shop-scroll") in observed
+
+
+def _forbid_original_replay_canvas(monkeypatch):
+    def forbid(_frame):
+        pytest.fail("explicit original replay built the full old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("scenario", ["challenge", "sale"])
+def test_blacksmith_original_route_keeps_sale_and_challenge_evidence(monkeypatch, tmp_path, backend, scenario):
+    _replay_blacksmith(monkeypatch, tmp_path, backend, raw=True, scenario=scenario)
+
+
+def _replay_blacksmith(monkeypatch, tmp_path, backend, *, raw, scenario):
+    from auto_game_unified.tests.test_blacksmith_runner import ScriptedRuntime
+
+    # The fixture provides archived route frames; composites isolate the
+    # intended priority without inventing a successful sale or victory state.
+    frames = ScriptedRuntime("home", {}).frames
+    if raw is True:
+        _forbid_original_replay_canvas(monkeypatch)
+    if scenario == "sale":
+        stages = (
+            Stage("full_home", frames["full_home"], (_click("open_storage", (1350, 995, 1350, 995)),)),
+            Stage("storage", frames["storage"], (_click("sell_all", (780, 880, 1130, 1030)),)),
+        )
+    else:
+        stages = (
+            Stage("challenge_ready", frames["home"], (_click("open_challenge", (700, 180, 1240, 300)),)),
+            Stage("challenge_panel", frames["challenge_panel"], (_click("start_challenge", (960, 1000, 960, 1000)),)),
+            Stage("battle", frames["battle"], wait_captures=6),
+            Stage("win", frames["challenge_win"], (_click("confirm_challenge_win", (960, 827, 960, 827)),)),
+            Stage("smith_upgrade", frames["smith_upgrade"], (_click("dismiss-smith-upgrade", (940, 1080, 980, 1105)),)),
+        )
+    result, _, observed, _ = _run_replay(
+        monkeypatch, tmp_path, "blacksmith", stages + (Stage("idle_after_action", frames["idle"]),),
+        backend=backend, runtime_content_capture=True, raw_landscape_capture=raw,
+        params={"hours": 0.006}, expect_closeout=False,
+    )
+    assert result.natural_end and result.resource_reason
+    assert result.resource_reason.startswith("运行时长已到")
+    assert result.completed_cycles == 0
+    assert result.closeout_warning is None
+    assert all(stage not in ("battle", "idle_after_action") for stage, _ in observed)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_story_original_dark_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    """主线原图实际暗手动页与自动战斗结算、收尾。
+
+    自动战斗页的生产合同就是「不点、只等」：自动已开、``allowed_action=None``、
+    ``auto_point=None``。所以这一格写成**等待型分段**（抓帧推进 + 断言零窗口输入），
+    其余每一格仍然只在收到预期点击后才换帧；结算、奖励、通关这些回执全部由生产
+    Runner / 战斗监督 / 状态机产出。
+    """
+
+    def forbid_canvas(*_args):
+        pytest.fail("story original path allocated a legacy canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
+    stages = (
+        Stage(
+            "story_stage",
+            _frame("epic7_story", "stage"),
+            (_click("prepare_battle", (1600, 1000, 1800, 1110)),),
+        ),
+        Stage(
+            "story_team",
+            _frame("epic7_story", "team_live_20260809"),
+            (_click("start_mission", (1600, 980, 1800, 1100)),),
+        ),
+        Stage(
+            "story_battle_dark_manual",
+            _frame("epic7_story", "battle_manual_skill_variant_live_20260815"),
+            (_click("enable-auto-battle", (1665, 70, 1710, 119)),),
+        ),
+        Stage(
+            "story_battle_auto_on",
+            _frame("epic7_story", "battle_auto_on_live_20260809"),
+            wait_captures=3,
+        ),
+        Stage(
+            "story_reward",
+            _frame("epic7_story", "reward"),
+            (_click("reward", (600, 400, 1400, 850)),),
+        ),
+        Stage(
+            "story_results",
+            _frame("epic7_story", "results"),
+            (_click("results_confirm", (1650, 980, 1850, 1100)),),
+        ),
+        Stage(
+            "story_complete",
+            _frame("epic7_story", "complete"),
+            (_click("complete", (600, 700, 1400, 850)),),
+        ),
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+
+    result, logs, observed, _ = _run_replay(
+        monkeypatch,
+        tmp_path,
+        "story",
+        stages,
+        backend=backend,
+        runtime_content_capture=True,
+        raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 1
+    assert [action for _, action in observed] == [
+        "prepare_battle",
+        "start_mission",
+        "enable-auto-battle",
+        "reward",
+        "results_confirm",
+        "complete",
+        "open-quick-menu",
+        "go-tavern",
+    ]
+    assert any("下一关入口" in line for line in logs)
+    # 战斗页那一段没有任何窗口输入（等待型分段的硬要求）。
+    assert "story_battle_auto_on" not in [name for name, _ in observed]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_repeat_original_quick_switch_and_two_receipts(monkeypatch, tmp_path, backend):
+    def F(folder, name):
+        return _frame("epic7_" + folder, name)
+
+    def forbid_canvas(*_args):
+        pytest.fail("repeat original path allocated a legacy canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
+    stages = [
+        Stage(
+            "quick_extension",
+            F("story", "team_quick_battle_live_20260918"),
+            (_click("switch-to-normal-battle", (1830, 1000, 1895, 1080)),),
+        ),
+    ]
+    for n in range(2):
+        stages.extend(
+            (
+                Stage(
+                    f"team{n}",
+                    F("repeat", "team"),
+                    (_click("start_battle", (1650, 1000, 1815, 1090)),),
+                ),
+                Stage(f"battle{n}", F("repeat", "battle"), wait_captures=3),
+                Stage(
+                    f"clear{n}",
+                    F("repeat", "clear"),
+                    (_click("dismiss_clear", (800, 400, 1150, 600)),),
+                ),
+                Stage(
+                    f"results{n}",
+                    F("repeat", "results"),
+                    (_click("confirm_results", (1650, 980, 1850, 1100)),),
+                ),
+                Stage(
+                    f"replay{n}",
+                    F("repeat", "replay"),
+                    (_click("replay", (1700, 980, 1860, 1090)),) if n == 0 else (),
+                ),
+            )
+        )
+    result, _, calls, _ = _run_replay(
+        monkeypatch,
+        tmp_path,
+        "repeat",
+        tuple(stages),
+        backend=backend,
+        max_cycles=2,
+        expect_closeout=False,
+        runtime_content_capture=True,
+        raw_landscape_capture=True,
+    )
+    assert result.completed_cycles == 2
+    assert [action for _, action in calls] == [
+        "switch-to-normal-battle",
+        "start_battle",
+        "dismiss_clear",
+        "confirm_results",
+        "replay",
+        "start_battle",
+        "dismiss_clear",
+        "confirm_results",
+    ]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_story_original_dark_layout_does_not_override_failure(backend):
+    from auto_game_unified.games.epic7 import battle_controls, story
+
+    failed = _frame("epic7_story_pc", "story_failed_pc_live_20261106").copy()
+    donor = _frame("epic7_story", "battle_manual_skill_variant_live_20260815")
+    machine = story.StoryStateMachine(
+        story.build_story_templates(TEMPLATES / "story"),
+        story.StoryState.ACTIVE,
+        content_pixels=True,
+    )
+    # Synthetic contradiction: retain real terminal content and overlay only
+    # the genuine manual ring and icon ROIs. This is not a live failure log.
+    for x, y, width, height in (
+        battle_controls._CONTROL_ROI,
+        machine._REGIONS["auto_off"],
+    ):
+        failed[y : y + height, x : x + width] = donor[y : y + height, x : x + width]
+    with matcher.matching_backend(backend):
+        render = frame_geometry.render_view(failed)
+        assert machine._locate(render, "auto_off") is not None
+        observation = machine.observe_battle(render, None)
+        assert observation.result_visible and observation.auto_point is None
+        with pytest.raises(story.StageTooHard):
+            machine.next_action(render)

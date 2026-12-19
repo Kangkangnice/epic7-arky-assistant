@@ -31,6 +31,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import recognition_active, record_observation
 
 # 竞技场对手列表页的头像网格（1982x1132 画布口径，实测标定）
@@ -218,8 +219,10 @@ class HeroMatcher:
             warp_measured=corr is not None,
         )
 
-    def identify_screen(self, screen: np.ndarray) -> list[OpponentTeam]:
+    def identify_screen(self, screen: np.ndarray, *, content_pixels: bool = False) -> list[OpponentTeam]:
         """识别整页（3 个对手 x 4 个英雄）。"""
+        if content_pixels:
+            frame_geometry.require_render_frame(screen)
 
         teams: list[OpponentTeam] = []
         for row_index, cy in enumerate(OPPONENT_ROWS):
@@ -227,6 +230,12 @@ class HeroMatcher:
             for cx in OPPONENT_COLUMNS:
                 y0, y1 = cy - OPPONENT_RADIUS, cy + OPPONENT_RADIUS
                 x0, x1 = cx - OPPONENT_RADIUS, cx + OPPONENT_RADIUS
+                if content_pixels:
+                    top = frame_geometry.to_render_point((x0, y0))
+                    if top is None:
+                        team.unknown += 1
+                        continue
+                    y0, y1 = top[1], top[1] + 2 * OPPONENT_RADIUS
                 if y0 < 0 or x0 < 0 or y1 > screen.shape[0] or x1 > screen.shape[1]:
                     team.unknown += 1
                     continue

@@ -412,3 +412,57 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
     assert navigator.observe(load_template(str(fixtures / "epic7_tower/home.png"))).name == "tower_home"
     theater_path = next(fixtures.glob("*/theater_home_pc_20261104_073014.png"))
     assert navigator.observe(load_template(str(theater_path))).name != "tower_home"
+
+
+def test_world_boss_readers_keep_archived_observations_in_content_geometry(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.games.epic7 import world_boss
+
+    def read_legacy_crop(screen, rect, reference_size, *, scale_endpoints=False):
+        x, y, w, h = rect
+        sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
+        if scale_endpoints:
+            return screen[round(y * sy):round((y + h) * sy), round(x * sx):round((x + w) * sx)]
+        return screen[round(y * sy):round(y * sy) + round(h * sy),
+                      round(x * sx):round(x * sx) + round(w * sx)]
+
+    digits = world_boss.load_select_team_digits(TEMPLATES)
+
+    def observations(screen):
+        return (
+            world_boss.select_team_green_ratio(screen),
+            world_boss.select_team_bar_relative_v(screen),
+            world_boss.read_select_team_attempts(screen, digits),
+            world_boss.team_detail(screen),
+            world_boss.weekly_chest_brightness_ratio(screen),
+            world_boss.weekly_chest_brightness_ratio(screen, box=world_boss.WEEKLY_CHEST2_BOX),
+        )
+
+    content_regions = []
+    crop = frame_geometry.crop_at_content_region
+
+    def record_read(screen, region):
+        content_regions.append(region)
+        return crop(screen, region)
+
+    monkeypatch.setattr(frame_geometry, "crop_at_content_region", record_read)
+    names = (
+        "worldboss_home", "worldboss_home_pc_live_20261103",
+        "worldboss_home_2of2_live_20261127", "worldboss_home_exhausted",
+        "worldboss_home_chest_claimable", "worldboss_home_chest2_claimable",
+        "worldboss_home_chest_claimed_dark", "worldboss_home_manage_support_team",
+        "team_config", "team_config_configured", "team_config_pc_live_20261103",
+        "stamina_popup", "battle_result",
+    )
+    for name in names:
+        bgr = imread(FIXTURES / f"{name}.png")
+        assert bgr is not None, name
+        archive = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        for screen in (archive, cv2.resize(archive, (1519, 853), interpolation=cv2.INTER_AREA)):
+            actual = observations(screen)
+            with monkeypatch.context() as patch:
+                patch.setattr(world_boss, "_read_world_boss_crop", read_legacy_crop)
+                assert actual == observations(screen), (name, screen.shape)
+    assert content_regions
+    assert (1550, 1066 - frame_geometry.LEGACY_TOP, 344, 33) in content_regions

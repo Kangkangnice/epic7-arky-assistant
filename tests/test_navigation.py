@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import matcher
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
@@ -963,71 +964,33 @@ class NavigationTests(unittest.TestCase):
         self.assertIn(QUICK_MENU_PAGE, PAGE_LABELS)
 
     def test_quick_menu_identity_requires_both_entry_icons(self):
-        """``observe()`` 判快捷菜单时**必须同时**要两个入口图标，缺一不可。
+        """缺任一入口图标时，常规判页和原图拦截都不能判成快捷菜单。"""
+        from unittest.mock import patch
 
-        为什么这条要用 AST 静态守、而不是跑夹具：**三张菜单帧上两个图标都在**，
-        所以「只用一个图标」在夹具上与「两个都要」**完全等价** —— 夹具分辨不出来
-        （实测：把判据改成只用 ``quick_menu_hero``，``-k quick_menu`` 照样全绿）。
-        但生产里两个图标**会各自单独消失**（某一个入口因账号进度/活动被隐藏），
-        那时「只用一个」就会把一个**不是菜单**的画面认成菜单，导航链据此跳过
-        「打开菜单」那一步，直接去点菜单里的图标 —— 点在底页上，跑飞。
+        from auto_game_unified.core.frame_geometry import render_view
 
-        反向验证：把源码里的 ``if menu_hero and menu_knights:`` 改成
-        ``if menu_hero:``，这一条立刻红并点名缺了哪个。
-        """
-        import ast
-        from pathlib import Path
+        # 实际截图上双锚都存在；在定位结果处独立屏蔽每个锚，模拟单锚可见。
+        screen = fixture("quick_menu_over_lobby")
+        render = render_view(screen)
+        navigator = self.navigator([])
+        locate = navigator._locate
 
-        source = (
-            Path(__file__).resolve().parents[1] / "games" / "epic7" / "navigation.py"
-        ).read_text(encoding="utf-8")
-        tree = ast.parse(source)
+        for observer, frame in (
+            (navigator.observe, screen),
+            (navigator.observe_navigation_blocker_content, render),
+        ):
+            for missing in (None, "quick_menu_hero", "quick_menu_knights"):
+                with self.subTest(observer=observer.__name__, missing=missing):
+                    def locate_with_missing(frame, name, *args, _missing=missing, **kwargs):
+                        if name == _missing:
+                            return None
+                        return locate(frame, name, *args, **kwargs)
 
-        # 先找 ``if <变量名> and <变量名>:`` 形状的判据，变量名以 menu_ 开头。
-        candidate: ast.BoolOp | None = None
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.If):
-                continue
-            test = node.test
-            if not isinstance(test, ast.BoolOp) or not isinstance(test.op, ast.And):
-                continue
-            names = [v.id for v in test.values if isinstance(v, ast.Name)]
-            if names and all(name.startswith("menu_") for name in names):
-                candidate = test
-                break
-        self.assertIsNotNone(candidate, "observe() 里没找到快捷菜单的双图标判据")
-        assert candidate is not None
+                    with patch.object(navigator, "_locate", side_effect=locate_with_missing):
+                        observation = observer(frame)
 
-        # 判据里要求的变量，必须在同函数内被赋成 ``self._locate(screen, "<锚点>")``。
-        wanted = {v.id for v in candidate.values if isinstance(v, ast.Name)}
-        located: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Assign)
-                and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and isinstance(node.value, ast.Call)
-            ):
-                continue
-            call = node.value
-            if getattr(call.func, "attr", None) != "_locate":
-                continue
-            anchor = next(
-                (
-                    arg.value
-                    for arg in call.args
-                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-                ),
-                None,
-            )
-            if anchor:
-                located[node.targets[0].id] = anchor
-
-        self.assertEqual(
-            {"quick_menu_hero", "quick_menu_knights"},
-            {located.get(name) for name in wanted},
-            "快捷菜单判据必须同时要求 quick_menu_hero 与 quick_menu_knights",
-        )
+                    page = observation.name if observation is not None else None
+                    self.assertEqual(missing is None, page == QUICK_MENU_PAGE)
 
     def test_hero_navigation_retries_when_equipment_tab_does_not_exit(self):
         clicks: list[tuple[int, int]] = []
@@ -2866,6 +2829,34 @@ class NavigationTests(unittest.TestCase):
         observation = navigator.observe(tower_home)
         self.assertEqual("tower_home", observation.name)
 
+    def test_content_route_home_keeps_full_legacy_local_search_at_right_edge(self):
+        from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE
+        from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+        from auto_game_unified.games.epic7.template_paths import TemplateDir
+
+        width, height = RENDER_SIZE
+        for backend in ("pc", "emulator"):
+            navigator = Epic7Navigator(
+                build_navigation_templates(TemplateDir(TEMPLATES, backend)),
+                Runtime(lambda: None, lambda *_: None),
+                sleep=lambda _: None,
+            )
+            with matcher.matching_backend(backend):
+                for name in ("tower_home", "expedition_home"):
+                    template = getattr(navigator.templates, name)
+                    template_height, template_width = template.shape[:2]
+                    for clipped in (1, 62):
+                        with self.subTest(backend=backend, anchor=name, clipped=clipped):
+                            render = np.random.default_rng(42).integers(
+                                0, 55, size=(height, width, 3), dtype=np.uint8,
+                            )
+                            x, y = width - template_width + clipped, 968 - LEGACY_TOP
+                            render[y:y + template_height, x:] = template[:, :template_width - clipped]
+                            legacy = navigator._locate(embed_render_frame(render), name)
+                            if clipped == 1:
+                                self.assertIsNotNone(legacy)
+                            self.assertEqual(legacy, navigator._locate(render, name, content_render=render))
+
     def test_battle_menu_identity_is_decided_by_which_tab_is_selected(self):
         """五张真实战斗页帧按实际选中标签分别识别三页；仅赛季未选中不能区分一般页与第三页。"""
         navigator = self.navigator([])
@@ -3825,6 +3816,51 @@ def test_left_menu_label_fallback_when_icons_are_hidden(backend):
             assert match is not None and abs(match.center[1] - y) <= 6, name
 
 
+def test_common_matcher_crop_preserves_shared_navigation_observations(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    cases = (
+        ("emulator", "lobby"),
+        ("emulator", "battle_menu_season_tab_glow_live_20261210"),
+        ("emulator", "quick_menu_over_lobby"),
+        ("pc", "lobby_bright_illustration_live_20261215"),
+        ("pc", "lobby_battle_event_badge_pc_live_20261203"),
+        ("pc", "lobby_side_story_current_pc_live_20261203"),
+    )
+    original = frame_geometry.crop_at_legacy_region
+    calls = []
+
+    def content(screen, box):
+        calls.append(box)
+        return original(screen, box)
+
+    def legacy(screen, box):
+        x, y, w, h = box
+        return screen[y:y+h, x:x+w]
+
+    def inspect(backend, screen):
+        def no_input(*_):
+            raise AssertionError("navigation observation must not issue inputs")
+
+        runtime = Runtime(lambda: screen, no_input, back=no_input)
+        templates = build_navigation_templates(resolve_template_dir(TEMPLATES, backend))
+        with matching_backend(backend):
+            navigator = Epic7Navigator(templates, runtime)
+            return navigator.observe(screen)
+
+    for backend, name in cases:
+        screen = fixture(name)[:1132, :1982]
+        calls.clear()
+        monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", content)
+        got = inspect(backend, screen)
+        assert calls, name
+        monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
+        assert got == inspect(backend, screen), name
+
+
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
 @pytest.mark.parametrize(("backend", "source", "target"), [
     ("emulator", "season", "general"),
     ("emulator", "general", "season"),
@@ -3832,7 +3868,9 @@ def test_left_menu_label_fallback_when_icons_are_hidden(backend):
     ("emulator", "activity", "season"),
     ("pc", "pc-season", "general"),
 ])
-def test_battle_tab_switch_uses_target_state_when_old_locator_misses(backend, source, target, monkeypatch):
+def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backend, source, target, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
     frames = {
         "general": labyrinth_fixture("battle_menu"),
         "season": fixture("expedition_season_menu"),
@@ -3840,13 +3878,15 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(backend, so
         "pc-season": labyrinth_pc_fixture("season_menu_pc_20261104"),
     }
     current, destination = frames[source], frames[target]
+    if raw:
+        current, destination = map(frame_geometry.render_view, (current, destination))
     desired, anchor = (
         ("battle_menu", "battle_general_tab") if target == "general"
         else ("season_menu", "expedition_season_tab")
     )
     clicks = []
     landed = iter([destination, destination])
-    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None)
+    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None, raw_landscape_capture=raw)
     nav = Epic7Navigator(build_navigation_templates(TEMPLATES), rt, sleep=lambda _: None)
     original = nav._locate
     fail_once = source == "activity" and target == "general"
@@ -3906,3 +3946,226 @@ def test_missing_glow_is_not_positive_unselected_evidence():
     assert insufficient.state == "unknown" and insufficient.target is None
     assert nav._locate_battle_switch(image, "battle_general_tab") is None
     assert nav._locate_battle_switch(fixture("exit_dialog"), "battle_general_tab") is None
+
+
+@pytest.mark.parametrize(("backend", "source", "states"), [
+    ("emulator", "general", ("selected", "unselected")),
+    ("emulator", "season", ("unselected", "selected")),
+    ("emulator", "activity", ("unselected", "unselected")),
+    ("pc", "pc-season", ("unselected", "selected")),
+])
+def test_battle_tab_own_state_replays_on_original_pixels(backend, source, states, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.battle_tabs import (
+        has_optional_tab_selected,
+        inspect_battle_tab,
+    )
+    from auto_game_unified.games.epic7 import navigation as navigation_module
+
+    frames = {
+        "general": lambda: labyrinth_fixture("battle_menu"),
+        "season": lambda: fixture("expedition_season_menu"),
+        "activity": lambda: fixture("battle_menu_third_tab_20261012"),
+        "pc-season": lambda: labyrinth_pc_fixture("season_menu_pc_20261104"),
+    }
+    frame = frames[source]()
+    original = frame_geometry.render_view(frame)
+
+    def forbid(*_):
+        pytest.fail("original observation must not create an old canvas or issue input")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
+    )
+    with matcher.matching_backend(backend):
+        title = nav._locate(frame, "expedition_battle_title")
+        assert title is not None
+        original_title = matcher.Match(frame_geometry.to_render_point(title.center), title.score)
+        calls = []
+
+        def record_domain(rgb, found_title, name, assets, *, content=False):
+            calls.append((rgb.shape, name, content))
+            return inspect_battle_tab(rgb, found_title, name, assets, content=content)
+
+        monkeypatch.setattr(navigation_module, "inspect_battle_tab", record_domain)
+        for name, assets, state in [
+            ("general", (nav.templates.battle_general_tab[0], nav.templates.battle_general_active), states[0]),
+            ("season", (nav.templates.expedition_season_tab, nav.templates.expedition_season_active), states[1]),
+        ]:
+            old = inspect_battle_tab(frame, title, name, assets)
+            raw = inspect_battle_tab(original, original_title, name, assets, content=True)
+            assert old.state == raw.state == state
+            assert old.target is not None and raw.target is not None
+            assert raw.target.center == frame_geometry.to_render_point(old.target.center)
+            assert raw.target.score == pytest.approx(old.target.score)
+            assert inspect_battle_tab(original, original_title, name, assets).state == "unknown"
+            anchor = "battle_general_tab" if name == "general" else "expedition_season_tab"
+            actual = nav._locate_battle_switch(frame, anchor)
+            assert actual == (old.target if state == "unselected" else None)
+            assert calls[-1] == (original.shape, name, True)
+
+        assert has_optional_tab_selected(
+            original, original_title, raw.target, content=True,
+        ) == has_optional_tab_selected(frame, title, old.target)
+
+        if source == "activity":
+            locate = nav._locate
+
+            def simulate_missing_season_template(screen, anchor, *args, **kwargs):
+                if anchor == "expedition_season_tab":
+                    return None
+                return locate(screen, anchor, *args, **kwargs)
+
+            monkeypatch.setattr(nav, "_locate", simulate_missing_season_template)
+            assert nav.observe_battle_menu_anchors_content(original).name == nav.observe(frame).name == "battle_other_menu"
+
+
+@pytest.mark.parametrize(("backend", "directory", "name", "expected"), [
+    ("emulator", "epic7_achievement", "page_sim_live_20261109", "achievement"),
+    ("emulator", "epic7_craft_equipment", "home", "craft_home"),
+    ("emulator", "epic7_pet_adoption", "house", "pet_house"),
+    ("pc", "epic7_pet_adoption", "house_pc_live_20261203", "pet_house"),
+    ("emulator", "epic7_shop_refresh", "shop_top_live", "shop_refresh"),
+    ("pc", "epic7_shop_refresh_pc", "secret_shop_page_pc_20261104_072013", "shop_refresh"),
+    ("emulator", "epic7_sanctuary", "home", "sanctuary_home"),
+    ("pc", "epic7_achievement_pc", "page_grey_pc_live_20261108", "achievement"),
+    ("emulator", "epic7_world_boss", "knights_home", "knights_home"),
+    ("pc", "epic7_world_boss", "knights_home_pc_live_20261103", "knights_home"),
+    ("emulator", "epic7_world_boss", "worldboss_home", "worldboss_home"),
+    ("pc", "epic7_world_boss", "worldboss_home_pc_live_20261103", "worldboss_home"),
+    ("emulator", "epic7_navigation", "lobby", None),
+    ("pc", "epic7_navigation", "lobby_bright_illustration_live_20261215", None),
+])
+def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, name, expected, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    archived = read_rgb_fixture(
+        Path(__file__).parent / "fixtures" / directory / (name + ".png"),
+        crop_to_reference=False,
+    )
+    render = frame_geometry.render_view(archived[:1132, :1982])
+
+    def forbid(*_):
+        pytest.fail("original navigation veto must not create an old canvas or issue input")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
+    )
+    with matcher.matching_backend(backend):
+        baseline = nav.observe(archived[:1132, :1982])
+        if name == "worldboss_home_pc_live_20261103":
+            assert nav._locate(render, "lobby_worldboss_select_team", content_render=render) is None
+        original = nav.observe_navigation_blocker_content(render)
+    if expected is None:
+        assert baseline.name == "lobby" and original is None
+    else:
+        assert original is not None
+        assert baseline.name == original.name == expected
+        assert original.confidence == pytest.approx(baseline.confidence, abs=1e-4)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_season_switch_requires_confirmed_unselected_target(backend):
+    from auto_game_unified.core import frame_geometry
+
+    source = frame_geometry.render_view(fixture("expedition_battle_menu"))
+    clicks = []
+    current = source.copy()
+    runtime = Runtime(lambda: current.copy(), clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), runtime, sleep=lambda _: None)
+    with matcher.matching_backend(backend):
+        label = "expedition_season_tab"
+        unselected = nav._locate_battle_switch(source, label)
+        assert unselected is not None
+        point = frame_geometry.to_render_point(unselected.center)
+        assert point is not None
+        x, y = point
+        current[y+15:y+30, x-28:x+29] = (40, 72, 100)
+        # The label locates normally; only the selection evidence became unclear.
+        assert nav._locate(current, label) is not None
+        assert nav._locate_battle_switch(current, label) is None
+        with pytest.raises(RuntimeError, match="缺少导航锚点"):
+            nav._transition("battle_menu", "season_menu", label, "打开赛季", source_screen=current)
+    assert clicks == []
+
+
+@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("source", [
+    "expedition_battle_menu", "expedition_season_menu", "battle_menu_third_tab_20261012",
+])
+def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    # Independent historical screenshots, not a continuous capture from one client.
+    frames = tuple(read_rgb_fixture(
+        FIXTURES / f"{name}.png", crop_to_reference=False,
+    ) for name in (source, "quick_menu_over_arena_live_20261030", "lobby"))
+    if raw:
+        frames = tuple(frame_geometry.render_view(frame) for frame in frames)
+
+        def forbid(_screen):
+            pytest.fail("return from the battle menu must not construct the old canvas")
+
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
+    attempts = []
+    captures = [0, 0, 0]
+
+    def capture():
+        stage = len(attempts)
+        captures[stage] += 1
+        return frames[stage]
+
+    class ReplayRuntime(Runtime):
+        def click(self, point, action):
+            assert len(attempts) < len(route)
+            assert (point, action) == route[len(attempts)]
+            attempts.append((point, action))
+
+        def back(self, _action):
+            pytest.fail("The battle menu return contract must not send Esc")
+
+    runtime = ReplayRuntime(
+        capture=capture, click=lambda _: pytest.fail("Unexpected input"), raw_landscape_capture=raw,
+    )
+    with matcher.matching_backend(backend):
+        navigator = Epic7Navigator(
+            build_navigation_templates(TEMPLATES), runtime, template_root=TEMPLATES, sleep=lambda _: None,
+        )
+        assert navigator.return_home() is frames[2]
+    assert tuple(attempts) == route
+    assert all(count >= 2 for count in captures)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_navigation_waits_for_a_known_page_without_input(monkeypatch, tmp_path, backend):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    unknown = frame_geometry.render_view(fixture("lobby_spectator_live_20261122"))
+    known = frame_geometry.render_view(fixture("arena_mode"))
+    # Archive frames represent the two possible observations, not a continuous recording.
+    captures = iter((unknown, unknown, unknown, known, known))
+    clicks = []
+
+    def forbid(_screen):
+        raise AssertionError("navigation must not rebuild the old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    runtime = Runtime(
+        lambda: next(captures).copy(), clicks.append, raw_landscape_capture=True,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    with matcher.matching_backend(backend):
+        navigation = Epic7Navigator(
+            build_navigation_templates(resolve_template_dir(TEMPLATES, backend)),
+            runtime, sleep=lambda _: None, transition_frames=5,
+        )
+        np.testing.assert_array_equal(navigation._wait_for_page("arena_mode"), known)
+    assert not clicks
+    assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1

@@ -435,6 +435,7 @@ class TowerResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
+                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("tower"),
                 dry_run=False,
                 max_cycles=1,

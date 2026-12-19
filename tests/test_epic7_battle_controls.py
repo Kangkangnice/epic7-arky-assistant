@@ -6,9 +6,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
+    battle_scene_visible_content,
     observe_battle_controls,
+    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7 import battle_controls as battle_controls_module
@@ -285,3 +289,129 @@ class ResolveAutoStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    original = frame_geometry.crop_at_legacy_region
+    sizes = []
+
+    def checked(frame, box):
+        x, y, w, h = box
+        result = original(frame, box)
+        assert np.array_equal(result, frame[y:y + h, x:x + w])
+        sizes.append(result.shape[:2])
+        return result
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(frame_geometry, "crop_at_legacy_region", checked)
+        frames = [
+            load_fixture("epic7_story", "battle_auto_on_live_20260809"),
+            load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
+            load_fixture("epic7_arena", "battle_skill_animation_live_20260825"),
+            load_fixture("epic7_arena", "result"),
+        ]
+        assert [observe_battle_controls(frame) for frame in frames[:3]] == [
+            BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,
+        ]
+        assert [battle_controls_module.battle_scene_visible(frame) for frame in frames] == [
+            True, True, True, False,
+        ]
+    assert (192, 520) in sizes and (120, 140) in sizes
+
+
+class RawBattleControlsTests(unittest.TestCase):
+    def test_raw_auto_reads_the_same_layout_including_mostly_dead_parties(self):
+        for group, name in (
+            ("epic7_story", "battle_auto_on_live_20260809"),
+            ("epic7_arena", "battle_auto_dead_one_live_20260814"),
+            ("epic7_arena", "battle_auto_dead_three_live_20260814"),
+        ):
+            with self.subTest(group=group, fixture=name):
+                legacy = load_fixture(group, name)
+                render = frame_geometry.render_view(legacy)
+                self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
+                with (
+                    patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
+                    patch.object(legacy_frame_archive, "embed_render_frame",
+                                 side_effect=AssertionError("no padded canvas allocation")),
+                ):
+                    self.assertEqual(
+                        BattleControls.AUTO_CONTROLS, observe_battle_controls_content(render),
+                    )
+                    self.assertTrue(battle_scene_visible_content(render))
+
+    def test_raw_strong_manual_borders_hold_without_a_legacy_padding_waiver(self):
+        for group, name in (
+            ("epic7_arena", "battle_manual_stuck_live_20260814"),
+            ("epic7_expedition", "battle_manual_waiting_live"),
+        ):
+            with self.subTest(group=group, fixture=name):
+                legacy = load_fixture(group, name)
+                self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
+                self.assertEqual(
+                    BattleControls.MANUAL_CONTROLS,
+                    observe_battle_controls_content(frame_geometry.render_view(legacy)),
+                )
+
+    def test_raw_dark_manual_borders_do_not_inherit_the_legacy_waiver(self):
+        for group, name in (
+            ("epic7_story", "battle_manual_skill_variant_live_20260815"),
+            ("epic7_tower", "battle_manual_auto_icon_dead_zone"),
+        ):
+            with self.subTest(group=group, fixture=name):
+                legacy = load_fixture(group, name)
+                render = frame_geometry.render_view(legacy)
+                self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
+                self.assertEqual(BattleControls.MANUAL_CONTROLS, observe_battle_controls(legacy))
+                self.assertTrue(battle_controls_module.battle_scene_visible(legacy))
+                self.assertEqual(
+                    BattleControls.TRANSITION, observe_battle_controls_content(render),
+                )
+                self.assertFalse(battle_scene_visible_content(render))
+
+    def test_raw_structure_preserves_local_padding_without_admitting_result_pages(self):
+        def inspect_fixture(legacy, visible):
+            render = frame_geometry.render_view(legacy)
+            self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
+            sizes = []
+            real_read = frame_geometry.render_roi_for_legacy_region
+
+            def check_patch(raw, region):
+                self.assertIs(raw, render)
+                x, y, width, height = region
+                roi = real_read(raw, region)
+                self.assertIsNotNone(roi)
+                np.testing.assert_array_equal(roi.pixels, legacy[y:y + height, x:x + width])
+                sizes.append(roi.pixels.shape[:2])
+                return roi
+
+            with (
+                patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
+                patch.object(legacy_frame_archive, "embed_render_frame",
+                             side_effect=AssertionError("no padded canvas allocation")),
+                patch.object(frame_geometry, "render_roi_for_legacy_region", check_patch),
+            ):
+                self.assertEqual(visible, battle_scene_visible_content(render))
+
+            self.assertEqual([(192, 520), (120, 140), (780, 140)], sizes)
+
+        for name, visible in (
+            ("battle_skill_animation_live_20260825", True),
+            ("result_victory_pc_live_20261101", False),
+        ):
+            with self.subTest(fixture=name):
+                inspect_fixture(load_fixture("epic7_arena", name), visible)
+
+    def test_explicit_raw_reader_rejects_wrong_geometry_and_dtype(self):
+        for invalid in (
+            np.zeros((1132, 1982, 3), dtype=np.uint8),
+            np.zeros((1080, 1920, 3), dtype=np.float32),
+            np.zeros((1920, 1080, 3), dtype=np.uint8),
+        ):
+            with self.subTest(shape=invalid.shape, dtype=invalid.dtype):
+                with self.assertRaisesRegex(ValueError, "raw game RGB frame"):
+                    observe_battle_controls_content(invalid)
+                with self.assertRaisesRegex(ValueError, "raw game RGB frame"):
+                    battle_scene_visible_content(invalid)

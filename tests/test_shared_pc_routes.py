@@ -9,6 +9,7 @@ import pytest
 
 from auto_game_unified import main as entry
 from auto_game_unified.core import matcher
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
@@ -92,16 +93,16 @@ def test_pc_route_assembles_without_reading_overrides_by_default(monkeypatch, as
     runtime.click.assert_not_called()
 
 
-@pytest.mark.parametrize(("route", "missing"), [
-    ("story_star", "episode_title"),
+@pytest.mark.parametrize(("route", "match"), [
+    ("story_star", "主线补星没有登记原图状态机"),
 ])
-def test_pc_route_with_missing_mandatory_shared_assets_stops_before_input(
-    monkeypatch, assembly, route, missing
+def test_pc_route_without_original_machine_stops_before_input(
+    monkeypatch, assembly, route, match
 ):
     assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
     monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
 
-    with pytest.raises((FileNotFoundError, ValueError), match=missing):
+    with pytest.raises(SceneEvidenceUnconfirmed, match=match):
         assemble(route)
 
     assert _pc_overrides(reads) == []

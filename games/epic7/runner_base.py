@@ -340,6 +340,9 @@ class ModeRunnerBase:
     ):
         templates = getattr(self.machine, "templates", None)
         profile = getattr(templates, "evidence", None)
+        content_pixels = getattr(self.runtime, "raw_landscape_capture", False) is True
+        if content_pixels and self.runtime.is_registered_portrait_frame(screen):
+            content_pixels = False
         return save_runtime_evidence_diagnostic(
             self.runtime,
             screen,
@@ -354,6 +357,7 @@ class ModeRunnerBase:
             targets=getattr(action, "target_pages", ()),
             attempt=attempt,
             conclusion=conclusion,
+            content_pixels=content_pixels,
         )
 
     def _log_state_timeout(self, state: Any, elapsed: float, diagnostic) -> None:

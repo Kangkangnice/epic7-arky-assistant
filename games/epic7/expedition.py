@@ -1,6 +1,6 @@
 """Fail-closed automation for Epic Seven expeditions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -8,22 +8,27 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
     BattleObservation,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     Match, find_template, load_template, locate_with_fallback,
 )
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
+    battle_scene_visible_content,
     observe_battle_controls,
+    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
@@ -259,7 +264,9 @@ class ExpeditionStateMachine:
         templates: ExpeditionTemplates | Path,
         *,
         initial_state: ExpeditionState = ExpeditionState.HOME,
+        content_pixels: bool = False,
     ) -> None:
+        self._content_pixels = content_pixels
         self.templates = (
             build_expedition_templates(templates)
             if is_template_root(templates)
@@ -298,6 +305,58 @@ class ExpeditionStateMachine:
         self.resumed_from = state
         self._confirmed_page = ""
 
+    def _measure_match(self, screen, region, read):
+        if not self._content_pixels:
+            return read(screen, region, self._REFERENCE_SIZE)
+        x, y, w, h = region
+        with trace_reference_window(screen, screen, region) as pixels:
+            match = read(pixels, (0, 0, w, h), (w, h))
+        if match is None:
+            return None
+        center = (match.center[0] + x, match.center[1] + y)
+        if frame_geometry.to_render_point(center) is None:
+            return None
+        return replace(match, center=center)
+
+    def _pixel_window(self, screen, left, top, right, bottom):
+        if not self._content_pixels:
+            return screen[top:bottom, left:right]
+        roi = frame_geometry.render_roi_for_legacy_region(
+            screen, (left, top, right - left, bottom - top), clip_reference=True,
+        )
+        return roi.pixels if roi is not None else screen[:0, :0]
+
+    def _button_color(self, screen, point, read):
+        if not self._content_pixels:
+            return read(screen, point, self._REFERENCE_SIZE)
+        frame_geometry.require_render_frame(screen)
+        original = frame_geometry.to_render_point(point)
+        return original is not None and read(screen, original, frame_geometry.RENDER_SIZE)
+
+    def _observe_pre_battle(self, screen, normal_start):
+        detector = self.templates.quick_battle
+        if not self._content_pixels or detector is None:
+            return observe_pre_battle(detector, screen, normal_start=normal_start)
+        return detector.observe(screen, normal_start=normal_start, content_pixels=True)
+
+    def _battle_visible(self, screen: np.ndarray) -> bool:
+        if self._content_pixels:
+            return battle_scene_visible_content(screen)
+        return battle_scene_visible(screen)
+
+    def original_closeout_page(self, screen: np.ndarray) -> str | None:
+        if not self._content_pixels:
+            return None
+        # After an observed cycle, HOME is the expected terminal. Empty posters
+        # are a separate read-only terminal that cannot authorize gameplay input.
+        if self.completed_cycles and self.is_in_state(screen, ExpeditionState.HOME):
+            return state_label(ExpeditionState.HOME)
+        if self._empty_posters_visible(screen):
+            return state_label(ExpeditionState.POSTERS)
+        if self.state is ExpeditionState.POSTERS and self.is_in_state(screen, ExpeditionState.HOME):
+            return state_label(ExpeditionState.HOME)
+        return None
+
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         template = getattr(self.templates, name)
         if template is None:
@@ -312,7 +371,14 @@ class ExpeditionStateMachine:
             return None
         atom = self._vision_profile.atoms.get(name)
         if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
-            return read_profile_atom(screen, atom, template).candidate
+            if not self._content_pixels:
+                return read_profile_atom(screen, atom, template).candidate
+            return self._measure_match(
+                screen, atom.region,
+                lambda pixels, region, size: read_profile_atom(
+                    pixels, replace(atom, region=region, reference_size=size), template,
+                ).candidate,
+            )
         if name == "public_recruit":
             return self._locate_bright_foreground(screen, template, name)
         # ⚠️ 只对已验证可用文字补偿的锚点调用 ``locate_with_fallback``：
@@ -321,22 +387,15 @@ class ExpeditionStateMachine:
         # 连坐 —— 实测「开战确认」弹窗上平滑分 0.9504，TEAM 在转场中一直成立，
         # 于是多按一次开战。原生锚点保持 ``find_template``，与启用前逐字节一致。
         # 声明了明确文案的控件在其前景页用公共文字佐证补救。
-        if atom is None or not atom.text_fallback or atom.title_literal:
-            return find_template(
-                screen,
-                template,
-                self._THRESHOLDS.get(name, self._THRESHOLD),
-                region=self._REGIONS[name],
-                reference_size=self._REFERENCE_SIZE,
-            )
-        return locate_with_fallback(
-            name,
-            screen,
-            template,
-            self._THRESHOLDS.get(name, self._THRESHOLD),
-            region=self._REGIONS[name],
-            reference_size=self._REFERENCE_SIZE,
-            text=True,
+        threshold = self._THRESHOLDS.get(name, self._THRESHOLD)
+        return self._measure_match(
+            screen, self._REGIONS[name],
+            lambda pixels, region, size: find_template(
+                pixels, template, threshold, region=region, reference_size=size,
+            ) if atom is None or not atom.text_fallback or atom.title_literal
+            else locate_with_fallback(
+                name, pixels, template, threshold, region=region, reference_size=size, text=True,
+            ),
         )
 
     def _locate_bright_foreground(
@@ -344,17 +403,15 @@ class ExpeditionStateMachine:
     ) -> Optional[Match]:
         lower = np.array([0, 0, 145])
         upper = np.array([179, 105, 255])
-        screen_mask = cv2.inRange(cv2.cvtColor(screen, cv2.COLOR_RGB2HSV), lower, upper)
         template_mask = cv2.inRange(
             cv2.cvtColor(template, cv2.COLOR_RGB2HSV), lower, upper
         )
-        return find_template(
-            screen_mask,
-            template_mask,
-            0.85,
-            region=self._REGIONS[name],
-            reference_size=self._REFERENCE_SIZE,
-        )
+
+        def locate(pixels, region, size):
+            mask = cv2.inRange(cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV), lower, upper)
+            return find_template(mask, template_mask, 0.85, region=region, reference_size=size)
+
+        return self._measure_match(screen, self._REGIONS[name], locate)
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)
@@ -376,24 +433,23 @@ class ExpeditionStateMachine:
         if match is not None:
             return match
         atom = self._vision_profile.atom("difficulty_title")
-        return confirm_text_template(
-            screen,
-            self.templates.difficulty_title,
-            atom.region,
-            DIFFICULTY_TITLE_LITERAL,
-            atom.reference_size,
-            threshold=atom.threshold,
+        return self._measure_match(
+            screen, atom.region,
+            lambda pixels, region, size: confirm_text_template(
+                pixels, self.templates.difficulty_title, region, DIFFICULTY_TITLE_LITERAL,
+                size, threshold=atom.threshold,
+            ),
         )
 
     def _read_difficulty_label(self, screen: np.ndarray) -> Optional[int]:
         """读出「阶段:N」里的 N；两种冒号写法都收。"""
         for number in (1, 2, 3):
             for colon in DIFFICULTY_LABEL_COLONS:
-                if find_exact_text(
-                    screen,
-                    DIFFICULTY_LABEL_REGION,
-                    f"阶段{colon}{number}",
-                    self._REFERENCE_SIZE,
+                if self._measure_match(
+                    screen, DIFFICULTY_LABEL_REGION,
+                    lambda pixels, region, size, literal=f"阶段{colon}{number}": find_exact_text(
+                        pixels, region, literal, size,
+                    ),
                 ) is not None:
                     return number
         return None
@@ -413,10 +469,10 @@ class ExpeditionStateMachine:
     ) -> dict:
         half_w = round(DIFFICULTY_SLOT_WIDTH * sx / 2)
         half_h = round(DIFFICULTY_SLOT_HEIGHT * sy / 2)
-        patch = screen[
-            max(0, row_y - half_h) : row_y + half_h,
-            max(0, center_x - half_w) : center_x + half_w,
-        ]
+        patch = self._pixel_window(
+            screen, max(0, center_x - half_w), max(0, row_y - half_h),
+            center_x + half_w, row_y + half_h,
+        )
         if patch.size == 0:
             return {"bright": 0, "dim": 0}
         hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
@@ -438,8 +494,8 @@ class ExpeditionStateMachine:
         title = self._difficulty_title_match(screen)
         confirm = self._locate(screen, "difficulty_confirm")
         ref_w, ref_h = self._REFERENCE_SIZE
-        sx = screen.shape[1] / ref_w
-        sy = screen.shape[0] / ref_h
+        width, height = self._REFERENCE_SIZE if self._content_pixels else screen.shape[1::-1]
+        sx, sy = width / ref_w, height / ref_h
         if title is None:
             return DifficultyPopup(
                 title=None,
@@ -452,10 +508,10 @@ class ExpeditionStateMachine:
         cx0, cy0 = title.center
         centers_x = [cx0 + round(offset * sx) for offset in DIFFICULTY_SLOT_OFFSETS]
         left = max(0, cx0 + round((min(DIFFICULTY_SLOT_OFFSETS) - 90) * sx))
-        right = min(screen.shape[1], cx0 + round((max(DIFFICULTY_SLOT_OFFSETS) + 90) * sx))
+        right = min(width, cx0 + round((max(DIFFICULTY_SLOT_OFFSETS) + 90) * sx))
         top = max(0, cy0 + round(300 * sy))
-        bottom = min(screen.shape[0], cy0 + round(590 * sy))
-        band = screen[top:bottom, left:right]
+        bottom = min(height, cy0 + round(590 * sy))
+        band = self._pixel_window(screen, left, top, right, bottom)
 
         selected: Optional[int] = None
         row_y: Optional[int] = None
@@ -527,8 +583,8 @@ class ExpeditionStateMachine:
             selected=selected,
             label=label,
             selection_conflict=len(selected_slots) > 1,
-            confirm_enabled=confirm is not None and button_highlight_visible(
-                screen, confirm.center, self._REFERENCE_SIZE,
+            confirm_enabled=confirm is not None and self._button_color(
+                screen, confirm.center, button_highlight_visible,
             ),
         )
 
@@ -550,13 +606,15 @@ class ExpeditionStateMachine:
     def _empty_posters_visible(self, screen: np.ndarray) -> bool:
         if self._locate(screen, "empty_posters") is not None:
             return True
-        return self._posters_title_visible(screen) and find_exact_text(
-            screen, (820, 506, 280, 39), "未持有通缉传单。", self._REFERENCE_SIZE,
+        return self._posters_title_visible(screen) and self._measure_match(
+            screen, (820, 506, 280, 39),
+            lambda pixels, region, size: find_exact_text(pixels, region, "未持有通缉传单。", size),
         ) is not None
 
     def _posters_title_visible(self, screen: np.ndarray) -> bool:
-        return find_foreground_white_text(
-            screen, POSTERS_TITLE_REGION, POSTERS_TITLE, self._REFERENCE_SIZE,
+        return self._measure_match(
+            screen, POSTERS_TITLE_REGION,
+            lambda pixels, region, size: find_foreground_white_text(pixels, region, POSTERS_TITLE, size),
         ) is not None
 
     def is_in_state(self, screen: np.ndarray, state: ExpeditionState) -> bool:
@@ -587,7 +645,7 @@ class ExpeditionStateMachine:
             return self.is_quick_battle_team_page(screen)
         if state == ExpeditionState.BATTLE:
             # 局内由共享战斗判据识别；结算确认也属于本状态的允许证据。
-            return battle_scene_visible(screen) or (
+            return self._battle_visible(screen) or (
                 self._locate(screen, "result_confirm") is not None
             )
         if state == ExpeditionState.RESULT:
@@ -635,11 +693,7 @@ class ExpeditionStateMachine:
         `runtime_logs/_audit_exp_quick.py` 实测：197 张夹具里只有 2 张过阈
         （0.9883 / 1.0000），其余最高 0.5577，零误报。
         """
-        observation = observe_pre_battle(
-            self.templates.quick_battle,
-            screen,
-            normal_start=None,
-        )
+        observation = self._observe_pre_battle(screen, None)
         return observation.mode is PreBattleMode.QUICK
 
     def _confirm_page(self, label: str) -> None:
@@ -688,10 +742,8 @@ class ExpeditionStateMachine:
             return self.is_campfire_idle(screen)
         if action.name == "switch-to-normal-battle":
             # 切换前后都叫「队伍选择」：只有 QUICK 还在才算来源仍在。
-            return observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=self._locate(screen, "battle_start"),
+            return self._observe_pre_battle(
+                screen, self._locate(screen, "battle_start"),
             ).mode is PreBattleMode.QUICK
         return (
             action.source_state is not None
@@ -714,11 +766,7 @@ class ExpeditionStateMachine:
             return None
         if action.name == "switch-to-normal-battle":
             normal_start = self._locate(screen, "battle_start")
-            pre_battle = observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=normal_start,
-            )
+            pre_battle = self._observe_pre_battle(screen, normal_start)
             if pre_battle.mode is PreBattleMode.NORMAL and normal_start is not None:
                 return ExpeditionState.TEAM
             if self.is_in_state(screen, ExpeditionState.BATTLE):
@@ -734,17 +782,18 @@ class ExpeditionStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = observe_battle_controls(screen)
-        battle_start = self._locate(screen, "battle_start")
-        pre_battle = observe_pre_battle(
-            self.templates.quick_battle,
-            screen,
-            normal_start=battle_start,
+        controls = (
+            observe_battle_controls_content(screen) if self._content_pixels
+            else observe_battle_controls(screen)
         )
+        battle_start = self._locate(screen, "battle_start")
+        pre_battle = self._observe_pre_battle(screen, battle_start)
         auto = self._locate(screen, "auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
         # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring。
-        resolved = resolve_auto_state(controls, auto is not None)
+        # Only the original-pixel layout can authorize an automatic toggle.
+        # An isolated icon on an unrelated or dim frame is not enough.
+        resolved = controls if self._content_pixels else resolve_auto_state(controls, auto is not None)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
@@ -754,19 +803,22 @@ class ExpeditionStateMachine:
         if resolved is not controls:
             auto_evidence += " 来源=右上角自动关闭图标"
         result = self._locate(screen, "result_confirm")
-        progressing = valid_game_frame(screen) and meaningful_change(
-            previous_screen,
-            screen,
-        )
+        if self._content_pixels:
+            valid = valid_game_frame_content(screen)
+            progressing = valid and meaningful_change_content(previous_screen, screen)
+        else:
+            valid = valid_game_frame(screen)
+            progressing = valid and meaningful_change(previous_screen, screen)
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
-            battle_visible=battle_scene_visible(screen),
+            battle_visible=self._battle_visible(screen),
             result_visible=result is not None,
-            frame_valid=valid_game_frame(screen),
+            frame_valid=valid,
             auto_state=auto_state,
             auto_point=(
                 auto.center
                 if auto is not None and auto_state is AutoBattleState.MANUAL
+                and (not self._content_pixels or (result is None and pre_battle.mode is PreBattleMode.UNKNOWN))
                 else None
             ),
             business_progress=progressing,
@@ -790,14 +842,17 @@ class ExpeditionStateMachine:
         match = self._locate(screen, "poster_embark")
         if match is None and self._posters_title_visible(screen):
             atom = self._vision_profile.atom("poster_embark")
-            match = confirm_text_template(
-                screen, self.templates.poster_embark, atom.region, atom.title_literal,
-                atom.reference_size, threshold=atom.threshold, white_text=True,
-                repeated=atom.cardinality == "repeated",
+            match = self._measure_match(
+                screen, atom.region,
+                lambda pixels, region, size: confirm_text_template(
+                    pixels, self.templates.poster_embark, region, atom.title_literal,
+                    size, threshold=atom.threshold, white_text=True,
+                    repeated=atom.cardinality == "repeated",
+                ),
             )
-            if match is not None and not button_highlight_visible(screen, match.center, atom.reference_size):
+            if match is not None and not self._button_color(screen, match.center, button_highlight_visible):
                 match = None
-        if match is not None and foreground_text_is_bright(screen, match.center, self._REFERENCE_SIZE):
+        if match is not None and self._button_color(screen, match.center, foreground_text_is_bright):
             return self._action(
                 "select-first-poster", match.center,
                 source_page="通缉传单列表",
@@ -888,11 +943,7 @@ class ExpeditionStateMachine:
 
         if self.state == ExpeditionState.TEAM:
             match = self._locate(screen, "battle_start")
-            pre_battle = observe_pre_battle(
-                self.templates.quick_battle,
-                screen,
-                normal_start=match,
-            )
+            pre_battle = self._observe_pre_battle(screen, match)
             if (
                 pre_battle.mode is PreBattleMode.QUICK
                 and pre_battle.switch_point is not None
@@ -927,7 +978,7 @@ class ExpeditionStateMachine:
                 )
             # 局内无待办动作时交战斗监督；自动战斗开关及 15 秒确认窗口由监督独占。
             # 见 `docs/TRANSITION_CONTRACTS.md` 的自动战斗开关契约。
-            if self.state == ExpeditionState.BATTLE and battle_scene_visible(screen):
+            if self.state == ExpeditionState.BATTLE and self._battle_visible(screen):
                 return None
             raise UnrecognizedScreen("远征战斗/结算画面未识别")
 
@@ -1090,7 +1141,7 @@ def detect_resume_point(
             None,
             observed_page,
         )
-    if battle_scene_visible(screen):
+    if machine._battle_visible(screen):
         # 已经在打的那一局最先接手。`ExpeditionRunner` 本来就有
         # 「无动作 + 状态是 BATTLE → 交战斗监督」那一支，所以只要把状态拨对就能接上。
         return ResumePoint("战斗中", ExpeditionState.BATTLE)

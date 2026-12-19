@@ -8,6 +8,7 @@ from auto_game_unified.core.supervisor import (
     Watchdog,
     left_page,
     meaningful_change,
+    meaningful_change_content,
     page_or_picture_changed,
     screens_are_identical,
 )
@@ -146,3 +147,66 @@ class SupervisorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_content_motion_preserves_legacy_physical_hud_exclusion():
+    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+
+    before = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    after = before.copy()
+    after[:, 1835:] = 255
+    assert meaningful_change(embed_render_frame(before), embed_render_frame(after))
+    assert not meaningful_change(before, after)  # The implicit raw rectangle loses the edge.
+    assert meaningful_change_content(before, after)
+    assert not meaningful_change_content(after, after)
+    assert not meaningful_change_content(None, after)
+
+
+def test_default_motion_reads_same_pixels_as_legacy_archived_pair(monkeypatch):
+    from pathlib import Path
+    from auto_game_unified.core import supervisor
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
+    a, b = (read_rgb_fixture(root / name, crop_to_reference=False) for name in (
+        "lobby.png", "lobby_battle_event_badge_pc_live_20261203.png",
+    ))
+    delegated = []
+    observe = supervisor.meaningful_change_content
+
+    def track(a, b):
+        delegated.append((a.shape, b.shape))
+        return observe(a, b)
+
+    monkeypatch.setattr(supervisor, "meaningful_change_content", track)
+    width, height = 1982, 1132
+    x1, x2 = round(width * 0.06), round(width * 0.94)
+    y1, y2 = round(height * 0.16), round(height * 0.78)
+    for after in (a, b):
+        old = np.abs(a[y1:y2, x1:x2].astype(np.int16) - after[y1:y2, x1:x2].astype(np.int16))
+        assert meaningful_change(a, after) == (np.mean(old) >= 2.0)
+    assert delegated == [((1080, 1920, 3), (1080, 1920, 3))] * 2
+
+
+def test_freeze_gate_keeps_exact_equality_for_archived_tower_frames():
+    from pathlib import Path
+
+    from auto_game_unified.core import frame_geometry as geometry
+    from auto_game_unified.core.supervisor import screens_are_identical_content
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parent / "fixtures" / "epic7_tower"
+    before = read_rgb_fixture(root / "floor_list.png", crop_to_reference=False)
+    after = read_rgb_fixture(root / "floor_list_2.png", crop_to_reference=False)
+    assert screens_are_identical(before, before.copy())
+    assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(before.copy()))
+    assert not screens_are_identical(before, after)
+    assert not screens_are_identical_content(geometry.render_view(before), geometry.render_view(after))
+    assert not screens_are_identical_content(None, geometry.render_view(after))
+
+    # Captures with genuine legacy-edge pixels retain the historical decision.
+    for y, x in ((0, 0), (geometry.LEGACY_TOP, geometry.RENDER_SIZE[0])):
+        changed_edge = before.copy()
+        changed_edge[y, x, 0] ^= 1
+        assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(changed_edge))
+        assert not screens_are_identical(before, changed_edge)

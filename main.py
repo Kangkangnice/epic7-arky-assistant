@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
@@ -27,6 +28,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.run_events import (
     RESULT_PREFIX, STARTED, SUMMARY_PREFIX, progress_line,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -35,7 +37,7 @@ from auto_game_unified.core.pc_window import (
     PC_INPUT_MODES,
     Epic7PcWindow,
 )
-from auto_game_unified.games.epic7.account_profile import read_account
+from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
@@ -203,7 +205,11 @@ def _build_runtime(
     dry_run: bool,
     window_backend: str = "emulator",
     stop_file: Path | None = None,
+    *,
+    raw_landscape_capture: bool = True,
 ) -> Runtime:
+    if raw_landscape_capture is not True:
+        raise ValueError("实时运行只支持游戏原图；旧画布仅用于离线回放")
     calibration = None
     if window_backend == "pc":
         game_window = Epic7PcWindow()
@@ -217,21 +223,30 @@ def _build_runtime(
         game_window.activate()
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
+    def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
+        # Only this landscape boundary takes old points. Community's portrait
+        # channel has its own callbacks and must not use this projection.
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise RuntimeError(f"拒绝在游戏内容外{action}：{point}")
+        return physical
+
+    def swipe_legacy(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
+        first = physical_point(start, "滑动")
+        last = physical_point(end, "滑动")
+        game_window.swipe_content(first, last, duration_ms)
+
     runtime = Runtime(
-        capture=game_window.capture,
-        click=game_window.click,
-        # 模拟器使用 ADB；PC 按所选通道使用窗口消息或系统输入。
-        swipe=(
-            game_window.swipe
-            if getattr(game_window, "swipe", None) is not None
-            else None
-        ),
-        wake=game_window.wake,
+        capture=game_window.capture_content,
+        click=lambda point: game_window.click_content(physical_point(point, "点击")),
+        swipe=swipe_legacy,
+        wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
         back=game_window.back,
         dry_run=dry_run,
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
         log_path=DATA_ROOT / "runtime_logs" / f"epic7_{mode}.log",
         stop_requested=stop_requested,
+        raw_landscape_capture=raw_landscape_capture,
         # 跑到一半的通道自检（导航「连续点不动」时会调）。干跑与 PC 后端不装配：
         # 干跑不该去动 adb 服务，PC 后端也没有这条通道。
         input_channel_probe=(
@@ -255,7 +270,7 @@ def _build_runtime(
             "目标=1920x1080 "
             f"调整后={calibration.after.width}x{calibration.after.height} "
             f"是否调整={'是' if calibration.adjusted else '否'} "
-            "识别画布=1982x1132 模板来源=templates"
+            "截图=1920x1080原图 模板来源=templates"
         )
     return runtime
 
@@ -309,14 +324,20 @@ class HomeReturn:
         runtime: Runtime,
         *,
         mode: str,
+        original_closeout_page: Callable[[np.ndarray], str | None] | None = None,
     ) -> None:
         self._navigator = navigator
         self._runtime = runtime
         self._mode = mode
+        self._original_closeout_page = original_closeout_page
 
     def __call__(
         self, *, stop_probe: Optional[Callable[[np.ndarray], bool]] = None
     ) -> np.ndarray:
+        if self._original_closeout_page is not None:
+            return self._navigator.return_home(
+                stop_probe=stop_probe, original_closeout_page=self._original_closeout_page,
+            )
         return self._navigator.return_home(stop_probe=stop_probe)
 
     def __repr__(self) -> str:  # pragma: no cover - 只为人看日志/调试
@@ -460,7 +481,14 @@ def _install_finish_home(
             warning = "用户手动停止"
             on_warning(warning, True, False)
             return warning
-        except SharedNoticeCloseUnconfirmed as error:
+        except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
+            if (
+                isinstance(error, SceneEvidenceUnconfirmed)
+                and getattr(runtime, "raw_landscape_capture", False) is not True
+            ):
+                warning = f"{type(error).__name__}: {error}"
+                on_warning(warning, False, False)
+                return warning
             runtime.record_failure(error)
             warning = str(error)
             on_warning(warning, False, True)
@@ -499,6 +527,144 @@ def _popup_preference(
     return str(values.get(key, default))
 
 
+def build_route_popup_guard(
+    spec: ModeSpec, params: Mapping[str, Any], template_root: Path, *,
+    allow_battle_start_confirm: bool,
+) -> Epic7GlobalPopupGuard:
+    """Build the existing route guard without attaching it to a Runtime."""
+    guard = (
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(template_root / "global"),
+            smith_upgrade_templates=load_smith_upgrade_templates(template_root / "global"),
+            intimacy_templates=load_intimacy_level_up_templates(
+                template_root / "global"
+            ),
+            friendship_templates=load_friendship_points_templates(
+                template_root / "global"
+            ),
+            friend_request_templates=load_friend_request_templates(
+                template_root / "story"
+            ),
+            # 「支线故事通知」（新支线解锁时弹一次，盖在结算页上 ⇒ 等待结算 45 秒无进展）。
+            side_story_notice_templates=load_side_story_notice_templates(
+                template_root / "global"
+            ),
+            # 「获得奖励」通知（星星/任务奖励发放时弹一次，盖住关卡入口）。
+            # ⚠️ 路线可声明关闭：英雄合成的「传送奖励」层、骑士团捐赠的
+            # 「支援成功奖励」层与它是同一套 UI，守卫抢在状态机之前点掉会让
+            # 对应动作的 target_pages 永远不成立（4 次重试后提前收工）。
+            # 走 spec 字段而不是 ``if spec.name == ...``，新路线只改自己的声明。
+            reward_notice_templates=(
+                load_reward_notice_templates(template_root / "global")
+                if spec.reward_notice_guard
+                else None
+            ),
+            # 「领取支援物品」（骑士团支援资源领取后弹一次，盖住骑士团主页）。
+            gift_claim_templates=load_gift_claim_templates(
+                template_root / "global"
+            ),
+            # 「账号 Rank 提升」（账号升级时弹一次，盖住战斗画面与回家路径）。
+            account_rank_up_templates=load_account_rank_up_templates(
+                template_root / "global"
+            ),
+            # 「账号升等」（等级提升、行动力上限提高）——与上面那条是两层不同的弹窗。
+            account_level_up_templates=load_account_level_up_templates(
+                template_root / "global"
+            ),
+            # 骑士团签到弹窗（每天第一次进骑士团出现），模板放在 navigation 下，
+            # 与骑士团/世界首领战那两个导航锚点同目录。
+            knights_signin_templates=load_knights_signin_templates(
+                template_root / "navigation"
+            ),
+            # 「领取支援物品」弹窗（进骑士团时团员支援到账），同放 navigation 下。
+            gift_support_templates=load_gift_support_templates(
+                template_root / "navigation"
+            ),
+            # 「获得每周骑士团点数奖励」弹窗（每周一结算），同放 navigation 下。
+            knights_weekly_reward_templates=load_knights_weekly_reward_templates(
+                template_root / "navigation"
+            ),
+            # 辅助队伍借用奖励会遮挡世界首领战主页，由公共守卫处理。
+            worldboss_support_reward_templates=load_worldboss_support_reward_templates(
+                template_root / "navigation"
+            ),
+            # 首次晋级后的段位升级奖励，独立于段位提升弹窗。
+            arena_rank_reward_templates=load_arena_rank_reward_templates(
+                template_root / "navigation"
+            ),
+            # 进入竞技场时的防守战报及段位变动通知。
+            battle_record_templates=load_battle_record_templates(
+                template_root / "navigation"
+            ),
+            # 每周结算后进入竞技场时的排名重置通知。
+            weekly_rank_start_templates=load_weekly_rank_start_templates(
+                template_root / "navigation"
+            ),
+            # 每周排名奖励需先选卡片再领取，以领取按钮亮态为证据。
+            # weekly_reward 支持天空石或神秘书签，缺省为天空石。
+            weekly_rank_select_templates=load_weekly_rank_select_templates(
+                template_root / "navigation"
+            ),
+            weekly_reward=str(
+                _popup_preference(spec.name, params, "weekly_reward", "diamond")
+            ),
+            # 骑士团成长等级提升通知可能遮挡骑士团入口。
+            knights_growth_rank_templates=load_knights_growth_rank_templates(
+                template_root / "navigation"
+            ),
+            # 宠物小屋礼物角标（快捷菜单页，宠物送礼时挂出的小角标），放 global 下。
+            pet_gift_templates=load_pet_gift_templates(template_root / "global"),
+            # 「网页网络错误」那条黑底白字的长条（游戏内 WebView 上，横屏）。
+            # ⚠️ 放 **navigation** 下，与它管的那两张网页锚点
+            # （``web_activity_gate`` / ``web_community``）同目录 ——
+            # 它们说的是同一个 WebView 上的事，模板别散到两处去。
+            web_network_error_templates=load_web_network_error_templates(
+                template_root / "navigation"
+            ),
+            # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
+            date_change_templates=load_date_change_templates(
+                template_root / "global"
+            ),
+            # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
+            battle_start_confirm_templates=(
+                load_battle_start_confirm_templates(template_root / "global")
+                if allow_battle_start_confirm
+                else None
+            ),
+            # 骑士团整屏活动处理模板按实际资源装配。
+            knights_activity_templates=load_knights_activity_templates(
+                template_root / "global"
+            ),
+            # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            uncontrollable_templates=load_uncontrollable_templates(
+                template_root / "global"
+            ),
+            # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            tutorial_unlock_templates=load_tutorial_unlock_templates(
+                template_root / "global"
+            ),
+            # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            tutorial_skip_templates=load_tutorial_skip_templates(
+                template_root / "global"
+            ),
+            login_reward_templates=load_login_reward_templates(
+                template_root / "global"
+            ),
+            # 「装备背包已满」：PC 用「确认」、模拟器用「取消」，两套图齐了。
+            # 文案区与关闭点区取两平台的并集，业务动作一致（关掉即按资源耗尽收工）。
+            equipment_bag_full_templates=load_equipment_bag_full_templates(
+                template_root / "global"
+            ),
+        )
+    )
+    # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
+    guard = install_pc_only_popups(guard, template_root / "global")
+    return guard
+
+
 @route_vision_execution
 def run_mode(
     *,
@@ -512,6 +678,8 @@ def run_mode(
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
     allow_battle_start_confirm: bool = True,
+    # 生产使用原图；旧画布只允许显式离线对照。
+    raw_landscape_capture: bool = True,
     # 回放测试用：把等待换成「立即返回」。生产不传，行为不变。
     # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
     # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
@@ -524,12 +692,20 @@ def run_mode(
         blocked = spec.preflight(spec.name, dry_run)
         if blocked is not None:
             raise RuntimeError(blocked)
-    runtime = _build_runtime(
-        spec.name,
-        dry_run,
-        window_backend=window_backend,
-        stop_file=stop_file,
-    )
+    machine_factory = spec.build_machine
+    if raw_landscape_capture:
+        if spec.build_content_machine is None:
+            raise SceneEvidenceUnconfirmed(f"{spec.label}没有登记原图状态机，未启动路线")
+        machine_factory = spec.build_content_machine
+        runtime = _build_runtime(
+            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+            raw_landscape_capture=True,
+        )
+    else:
+        runtime = _build_runtime(
+            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+            raw_landscape_capture=False,
+        )
     if not dry_run:
         runtime.vision_tracker = current_tracker()
     # 路线、导航和全局弹窗从同一共享模板根取图。
@@ -537,141 +713,14 @@ def run_mode(
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
     # 先把状态机建好：接力探针要用它的锚点去认画面（只认，不点）。
-    machine: Any = spec.build_machine(template_root, start_state)
+    machine: Any = machine_factory(template_root, start_state)
     navigator = None
     home_return = None
     if not dry_run:
-        guard = (
-            Epic7GlobalPopupGuard(
-                load_network_reconnect_templates(template_root / "global"),
-                smith_upgrade_templates=load_smith_upgrade_templates(template_root / "global"),
-                intimacy_templates=load_intimacy_level_up_templates(
-                    template_root / "global"
-                ),
-                friendship_templates=load_friendship_points_templates(
-                    template_root / "global"
-                ),
-                friend_request_templates=load_friend_request_templates(
-                    template_root / "story"
-                ),
-                # 「支线故事通知」（新支线解锁时弹一次，盖在结算页上 ⇒ 等待结算 45 秒无进展）。
-                side_story_notice_templates=load_side_story_notice_templates(
-                    template_root / "global"
-                ),
-                # 「获得奖励」通知（星星/任务奖励发放时弹一次，盖住关卡入口）。
-                # ⚠️ 路线可声明关闭：英雄合成的「传送奖励」层、骑士团捐赠的
-                # 「支援成功奖励」层与它是同一套 UI，守卫抢在状态机之前点掉会让
-                # 对应动作的 target_pages 永远不成立（4 次重试后提前收工）。
-                # 走 spec 字段而不是 ``if spec.name == ...``，新路线只改自己的声明。
-                reward_notice_templates=(
-                    load_reward_notice_templates(template_root / "global")
-                    if spec.reward_notice_guard
-                    else None
-                ),
-                # 「领取支援物品」（骑士团支援资源领取后弹一次，盖住骑士团主页）。
-                gift_claim_templates=load_gift_claim_templates(
-                    template_root / "global"
-                ),
-                # 「账号 Rank 提升」（账号升级时弹一次，盖住战斗画面与回家路径）。
-                account_rank_up_templates=load_account_rank_up_templates(
-                    template_root / "global"
-                ),
-                # 「账号升等」（等级提升、行动力上限提高）——与上面那条是两层不同的弹窗。
-                account_level_up_templates=load_account_level_up_templates(
-                    template_root / "global"
-                ),
-                # 骑士团签到弹窗（每天第一次进骑士团出现），模板放在 navigation 下，
-                # 与骑士团/世界首领战那两个导航锚点同目录。
-                knights_signin_templates=load_knights_signin_templates(
-                    template_root / "navigation"
-                ),
-                # 「领取支援物品」弹窗（进骑士团时团员支援到账），同放 navigation 下。
-                gift_support_templates=load_gift_support_templates(
-                    template_root / "navigation"
-                ),
-                # 「获得每周骑士团点数奖励」弹窗（每周一结算），同放 navigation 下。
-                knights_weekly_reward_templates=load_knights_weekly_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 辅助队伍借用奖励会遮挡世界首领战主页，由公共守卫处理。
-                worldboss_support_reward_templates=load_worldboss_support_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 首次晋级后的段位升级奖励，独立于段位提升弹窗。
-                arena_rank_reward_templates=load_arena_rank_reward_templates(
-                    template_root / "navigation"
-                ),
-                # 进入竞技场时的防守战报及段位变动通知。
-                battle_record_templates=load_battle_record_templates(
-                    template_root / "navigation"
-                ),
-                # 每周结算后进入竞技场时的排名重置通知。
-                weekly_rank_start_templates=load_weekly_rank_start_templates(
-                    template_root / "navigation"
-                ),
-                # 每周排名奖励需先选卡片再领取，以领取按钮亮态为证据。
-                # weekly_reward 支持天空石或神秘书签，缺省为天空石。
-                weekly_rank_select_templates=load_weekly_rank_select_templates(
-                    template_root / "navigation"
-                ),
-                weekly_reward=str(
-                    _popup_preference(spec.name, params, "weekly_reward", "diamond")
-                ),
-                # 骑士团成长等级提升通知可能遮挡骑士团入口。
-                knights_growth_rank_templates=load_knights_growth_rank_templates(
-                    template_root / "navigation"
-                ),
-                # 宠物小屋礼物角标（快捷菜单页，宠物送礼时挂出的小角标），放 global 下。
-                pet_gift_templates=load_pet_gift_templates(template_root / "global"),
-                # 「网页网络错误」那条黑底白字的长条（游戏内 WebView 上，横屏）。
-                # ⚠️ 放 **navigation** 下，与它管的那两张网页锚点
-                # （``web_activity_gate`` / ``web_community``）同目录 ——
-                # 它们说的是同一个 WebView 上的事，模板别散到两处去。
-                web_network_error_templates=load_web_network_error_templates(
-                    template_root / "navigation"
-                ),
-                # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
-                date_change_templates=load_date_change_templates(
-                    template_root / "global"
-                ),
-                # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
-                battle_start_confirm_templates=(
-                    load_battle_start_confirm_templates(template_root / "global")
-                    if allow_battle_start_confirm
-                    else None
-                ),
-                # 骑士团整屏活动处理模板按实际资源装配。
-                knights_activity_templates=load_knights_activity_templates(
-                    template_root / "global"
-                ),
-                # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                uncontrollable_templates=load_uncontrollable_templates(
-                    template_root / "global"
-                ),
-                # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                tutorial_unlock_templates=load_tutorial_unlock_templates(
-                    template_root / "global"
-                ),
-                # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
-                # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
-                tutorial_skip_templates=load_tutorial_skip_templates(
-                    template_root / "global"
-                ),
-                login_reward_templates=load_login_reward_templates(
-                    template_root / "global"
-                ),
-                # 「装备背包已满」：PC 用「确认」、模拟器用「取消」，两套图齐了。
-                # 文案区与关闭点区取两平台的并集，业务动作一致（关掉即按资源耗尽收工）。
-                equipment_bag_full_templates=load_equipment_bag_full_templates(
-                    template_root / "global"
-                ),
-            )
+        guard = build_route_popup_guard(
+            spec, params, template_root, allow_battle_start_confirm=allow_battle_start_confirm,
         )
-        # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
-        guard = install_pc_only_popups(guard, template_root / "global")
-        runtime.set_capture_guard(guard)
+        runtime.set_capture_guard(guard.handle_original if raw_landscape_capture else guard)
         if spec.needs_navigation:
             navigator = Epic7Navigator(
                 build_navigation_templates(template_root),
@@ -686,7 +735,14 @@ def run_mode(
                 sleep=time.sleep if sleep is None else sleep,
             )
             # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
-            home_return = HomeReturn(navigator, runtime, mode=spec.name)
+            closeout_page = spec.original_closeout_page if raw_landscape_capture else None
+            if closeout_page is not None:
+                home_return = HomeReturn(
+                    navigator, runtime, mode=spec.name,
+                    original_closeout_page=functools.partial(closeout_page, machine),
+                )
+            else:
+                home_return = HomeReturn(navigator, runtime, mode=spec.name)
             try:
                 _enter_mode(spec, machine, navigator, runtime, home_return)
             except ManualStop:
@@ -903,6 +959,7 @@ def _build_daily_probe(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -915,6 +972,7 @@ def _build_daily_probe(
         dry_run=False,
         window_backend=window_backend,
         stop_file=stop_file,
+        raw_landscape_capture=raw_landscape_capture,
     )
     runtime.vision_tracker = current_tracker()
     production_root = ROOT / "games" / "epic7" / "templates"
@@ -923,14 +981,15 @@ def _build_daily_probe(
     if template_root.shared_only:
         global_root = template_root / "global"
         navigation_root = template_root / "navigation"
-        runtime.set_capture_guard(Epic7GlobalPopupGuard(
+        guard = Epic7GlobalPopupGuard(
             load_network_reconnect_templates(global_root),
             smith_upgrade_templates=load_smith_upgrade_templates(global_root),
             date_change_templates=load_date_change_templates(global_root),
             login_reward_templates=load_login_reward_templates(global_root),
             knights_signin_templates=load_knights_signin_templates(navigation_root),
             arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
-        ))
+        )
+        runtime.set_capture_guard(guard.handle_original if raw_landscape_capture else guard)
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,
@@ -946,6 +1005,7 @@ def _build_daily_probe_reading_account(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """装配整轮探针并尝试识别当前账号。
 
@@ -954,11 +1014,15 @@ def _build_daily_probe_reading_account(
     """
 
     runtime, navigator = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file, sleep=sleep
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep,
+        raw_landscape_capture=raw_landscape_capture,
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
-        owner = read_account(screen) or {}
+        if raw_landscape_capture:
+            owner = (read_account_content(screen) or {}) if navigator.observe(screen).name == "lobby" else {}
+        else:
+            owner = read_account(screen) or {}
     except Exception:  # noqa: BLE001 —— 读账号失败不该让整轮开不起来
         owner = {}
     set_current(owner.get("name", ""), owner.get("rank", ""))
@@ -970,7 +1034,9 @@ _SIDE_STORY_LOCK_REGION = (1820, 400, 180, 80)
 _SIDE_STORY_LOCK_THRESHOLD = 0.85
 
 
-def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
+def _side_story_entry_locked(
+    template_root: Path, screen: np.ndarray, *, content_pixels: bool = False,
+) -> bool:
     """识别大厅支线入口的锁定状态。
 
     锁模板是提前跳过的辅助证据；缺图时仍交由正常导航路径判断。
@@ -979,13 +1045,18 @@ def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
     path = template_root / "navigation" / "lobby_side_story_locked.png"
     if not path.is_file():
         return False
-    match = find_template(
-        screen,
-        load_template(str(path)),
-        _SIDE_STORY_LOCK_THRESHOLD,
-        region=_SIDE_STORY_LOCK_REGION,
-        reference_size=(1982, 1132),
-    )
+    template = load_template(str(path))
+    if content_pixels:
+        x, y, width, height = _SIDE_STORY_LOCK_REGION
+        bounded = (x, y, min(width, frame_geometry.REFERENCE_SIZE[0] - x), height)
+        with trace_reference_window(screen, screen, bounded) as pixels:
+            size = pixels.shape[1], pixels.shape[0]
+            match = find_template(pixels, template, _SIDE_STORY_LOCK_THRESHOLD, (0, 0, *size), size)
+    else:
+        match = find_template(
+            screen, template, _SIDE_STORY_LOCK_THRESHOLD,
+            region=_SIDE_STORY_LOCK_REGION, reference_size=frame_geometry.REFERENCE_SIZE,
+        )
     return match is not None
 
 
@@ -996,6 +1067,7 @@ def inspect_side_story_countdown(
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
     respect_interval: bool = False,
+    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """每日任务收尾的只读支线刷新倒计时巡检。
 
@@ -1013,8 +1085,9 @@ def inspect_side_story_countdown(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    probe_runtime, _ = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file, sleep=sleep
+    original = {"raw_landscape_capture": raw_landscape_capture}
+    probe_runtime, navigator = _build_daily_probe(
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep, **original,
     )
     # 复用入口检查帧读取账号；未知保持空值，不沿用上次账号。
     entry_frame = (
@@ -1022,14 +1095,17 @@ def inspect_side_story_countdown(
         if respect_interval or window_backend == "pc"
         else probe_runtime.capture()
     )
-    owner = read_account(entry_frame) or {}
+    if raw_landscape_capture:
+        owner = (read_account_content(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
+    else:
+        owner = read_account(entry_frame) or {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
     if respect_interval:
         recent = recent_reading_note(owner_name)
         if recent is not None:
             return {"account": owner_name, "rank": owner_rank, "skipped": recent}
-    if _side_story_entry_locked(template_root, entry_frame):
+    if _side_story_entry_locked(template_root, entry_frame, **({"content_pixels": True} if raw_landscape_capture else {})):
         raise RuntimeError("支线故事入口未解锁，已跳过")
     # 状态机是 ``run_mode`` 内部建的，外面拿不到；用一个一格字典把它递出来。
     # （``countdown_read`` 记在状态机账本上，不在 ``RunResult`` 里 —— 那是路线结论，
@@ -1038,7 +1114,8 @@ def inspect_side_story_countdown(
 
     def build_countdown_machine(template_root: Path, state: str) -> Any:
         machine = build_side_story_machine(
-            template_root / "side_story", state, countdown_only=True
+            template_root / "side_story", state, countdown_only=True,
+            **({"content_pixels": True} if raw_landscape_capture else {}),
         )
         built["machine"] = machine
         return machine
@@ -1049,6 +1126,10 @@ def inspect_side_story_countdown(
         # 读数」这一条路。半路接着跑会把「停在关卡地图」变成「以为要打图」。
         resume_probe=None,
         build_machine=build_countdown_machine,
+        build_content_machine=build_countdown_machine if raw_landscape_capture else None,
+        original_closeout_page=(
+            (lambda machine, frame: machine.countdown_exit_page(frame)) if raw_landscape_capture else None
+        ),
     )
     result = run_mode(
         spec=spec,
@@ -1060,6 +1141,7 @@ def inspect_side_story_countdown(
         stop_file=stop_file,
         # “不再显示”会直接开战，只读巡检禁止提交这条确认。
         allow_battle_start_confirm=False,
+        **original,
         # 回放测试里同样是空函数：巡检要从大厅走进支线再走回来，每一步都要等页面。
         sleep=sleep,
     )
@@ -1103,11 +1185,13 @@ def _inspect_countdown_with_interval(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """用巡检入口确认的同一身份查缓存，保留离线回放的虚拟等待。"""
     replay_only = {} if sleep is None else {"sleep": sleep}
+    original = {"raw_landscape_capture": raw_landscape_capture}
     return inspect_side_story_countdown(
-        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only
+        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only, **original
     )
 
 
@@ -1181,18 +1265,24 @@ def _load_params(path: str | None, selected: list[str]) -> dict[str, dict[str, A
 
 
 def _run_daily(
-    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
+    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = True,
 ) -> int:
     with vision_execution(args.window_backend):
-        return _run_daily_scoped(args, sleep=sleep)
+        return _run_daily_scoped(args, sleep=sleep, raw_landscape_capture=raw_landscape_capture)
 
 
 def _run_daily_scoped(
-    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None
+    args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
+    raw_landscape_capture: bool = True,
 ) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
     selected = _parse_daily_selection(args.daily_tasks)
+    if raw_landscape_capture:
+        # 只给已迁移路线做同批原图回放；不能用旧取图静默补齐一次「通过」。
+        if any(get_mode(mode).build_content_machine is None for mode in selected):
+            raise SceneEvidenceUnconfirmed("组合含未登记原图状态机的路线，未启动组合")
     if args.countdown_reminder == "off":
         print("支线倒计时提醒已关闭，本次不执行收尾巡检。", flush=True)
 
@@ -1221,13 +1311,12 @@ def _run_daily_scoped(
         stop_file=Path(args.stop_file) if args.stop_file else None,
         params=params,
         # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
-        run_mode=(
-            run_mode if sleep is None else functools.partial(run_mode, sleep=sleep)
-        ),
+        run_mode=functools.partial(run_mode, sleep=sleep, raw_landscape_capture=raw_landscape_capture),
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
             sleep=sleep,
+            raw_landscape_capture=raw_landscape_capture,
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
@@ -1240,6 +1329,7 @@ def _run_daily_scoped(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
                     sleep=sleep,
+                    raw_landscape_capture=raw_landscape_capture,
                 )
             )
             if args.countdown_reminder == "on"

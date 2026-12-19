@@ -20,6 +20,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
@@ -400,7 +402,7 @@ def test_row_still_looks_buyable_after_one_purchase(templates):
     assert m.next_action(load("purchase_done")).name == "open-purchase"
 
 
-def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None):
+def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None, raw=False):
     bright = load("shop_bottom_bright")
     modal = load("purchase_modal") if modal is None else modal
     captures = iter([bright, bright, modal, modal, *wait_frames])
@@ -415,10 +417,13 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
         if isinstance(current, Exception):
             raise current
         last = current
-        return current
+        return frame_geometry.render_view(current) if raw else current
 
-    runtime = Runtime(capture, lambda point: actions.append(point), monotonic=lambda: elapsed)
-    m = machine(templates)
+    runtime = Runtime(
+        capture, lambda point: actions.append(point), monotonic=lambda: elapsed,
+        raw_landscape_capture=raw,
+    )
+    m = machine(templates, content_pixels=raw)
     runner = PetAdoptionRunner(
         m, runtime, sleep=lambda _: None, poll_seconds=0.0,
         buy_food=buy_food, buy_toys=buy_toys,
@@ -426,13 +431,14 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
     return m, runner, actions
 
 
-def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
+@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
+def test_purchase_counts_only_after_the_row_quota_text_changes(templates, raw):
     bright, modal, done = (load(name) for name in (
         "shop_bottom_bright", "purchase_modal", "purchase_done",
     ))
     m, runner, actions = replay_purchase(templates, [
         modal, bright, done, done, done, done,
-    ])
+    ], raw=raw)
 
     assert runner.run(max_cycles=1) == 1
     assert len(actions) == 2
@@ -477,8 +483,9 @@ def test_bright_row_is_not_mistaken_for_greyed_out(templates):
     assert not m._verify_purchase_receipt(bright)
 
 
+@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
 @pytest.mark.parametrize("change", ["unchanged", "left", "neighbor"])
-def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
+def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change, raw):
     """确认框已关、同行配额却没扣：不重买、不重发，按「待确认」收尾。
 
     入口/出口标志已表明这一下发出过，但配额读数不支持入账 ⇒ 等回执；
@@ -490,7 +497,7 @@ def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
         changed[568:599, 805:905] = 255 - changed[568:599, 805:905]
     elif change == "neighbor":
         changed[824:872, 1480:1564] = load("shop_bottom")[824:872, 1480:1564]
-    m, runner, actions = replay_purchase(templates, [changed])
+    m, runner, actions = replay_purchase(templates, [changed], raw=raw)
 
     with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
@@ -726,3 +733,140 @@ def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
         m.next_action(frame)
 
     assert not m.adopt_checked
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize(
+    ("fixture", "action_name"),
+    (
+        ("shop_bottom_bright", "open-purchase"),
+        ("shop_bottom_weekly_cooldown", None),
+        ("shop_bottom_scrolled", None),
+        ("purchase_done", "open-purchase"),
+    ),
+)
+def test_supply_content_view_preserves_route_decision_and_trace(
+    templates, monkeypatch, backend, fixture, action_name,
+):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.games.epic7 import pet_adoption
+
+    screen = load(fixture)
+    render_view = frame_geometry.render_view
+    scan = pet_adoption.scan_repeated_with_fallback
+    calls = []
+
+    def observe_render(value):
+        calls.append(value is screen)
+        return render_view(value)
+
+    def old_scan(*args, **kwargs):
+        kwargs["prefer_content_view"] = False
+        return scan(*args, **kwargs)
+
+    def decide():
+        m = machine(templates, buy_food=True, buy_toys=True)
+        with matching_backend(backend), recognition_scope() as trace:
+            note_frame(screen)
+            action = m.next_action(screen)
+        scan_events = [event for event in trace.events if event["name"] == "repeated_scan"]
+        return action, m.pending_buy, m.completed_cycles, m.finish_reason, scan_events
+
+    monkeypatch.setattr(frame_geometry, "render_view", observe_render)
+    actual = decide()
+    assert any(calls)
+    monkeypatch.setattr(pet_adoption, "scan_repeated_with_fallback", old_scan)
+    expected = decide()
+    assert actual == expected
+    assert (actual[0].name if actual[0] else None) == action_name
+    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+
+
+@pytest.mark.parametrize(
+    ("route", "fixture"),
+    (
+        ("pet", "shop_bottom_bright"),
+        ("pet", "purchase_done"),
+        ("pet", "purchase_modal"),
+        ("pet", "shop_bottom_weekly_cooldown"),
+        ("maze", "shop"),
+        ("maze", "shop_clipped_bottom_row_live_20261019"),
+        ("maze", "shop_mostly_bought"),
+    ),
+)
+def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
+    templates, monkeypatch, route, fixture,
+):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.games.epic7.evidence import shop_purchase
+    from auto_game_unified.tests.test_labyrinth_stone import build_machine, frame
+
+    screen = load(fixture) if route == "pet" else frame(fixture)
+    original = shop_purchase.crop_at_legacy_region
+    uses = []
+
+    def observed(image, box):
+        uses.append((image is screen, box))
+        return original(image, box)
+
+    def legacy(image, box):
+        x, y, w, h = box
+        return image[y:y + h, x:x + w]
+
+    def run():
+        subject = (
+            machine(templates, buy_food=True, buy_toys=True)
+            if route == "pet" else build_machine(entered=True, teleported=True)
+        )
+        if fixture == "purchase_modal":
+            assert subject.next_action(load("shop_bottom_bright")).name == "open-purchase"
+        with recognition_scope() as trace:
+            note_frame(screen)
+            action = subject.next_action(screen)
+        if fixture == "purchase_modal":
+            assert action.name == "confirm-purchase"
+        return action, trace.events
+
+    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", observed)
+    actual = run()
+    # 已售罄的宠物用品可以在报价格之前结束，其他场景确认确实走了共用裁图。
+    if fixture != "shop_bottom_weekly_cooldown":
+        assert any(from_screen for from_screen, _ in uses)
+    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", legacy)
+    assert actual == run()
+
+
+def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
+    from auto_game_unified.games.epic7.evidence.shop_purchase import _patch
+
+    source = load("shop_bottom_bright")
+    for image in (source, source[:1100, :1900]):
+        for x, y, w, h in ((55, 50, 32, 20), (1010, 480, 280, 40), (1890, 910, 70, 45)):
+            actual = _patch(image, (x, y, w, h))
+            if x + w <= image.shape[1]:
+                assert np.array_equal(actual, image[y:y + h, x:x + w])
+            else:
+                assert not actual.size
+    assert not _patch(source, (-1, 80, 20, 20)).size
+    assert not _patch(source, (90, 1130, 40, 20)).size
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("name", "expected"), [
+    ("adopt_popup_free", "adopt-free"),
+    ("adopt_popup_paid", "close-adopt"),
+    ("adopt_result", "dismiss-result"),
+])
+def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backend, name, expected, monkeypatch):
+    def forbid(*_args):
+        pytest.fail("pet adoption must not recreate the old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    frame = load(name)
+    with matching_backend(backend):
+        reference = machine(templates).next_action(frame)
+        original = machine(templates, content_pixels=True).next_action(frame_geometry.render_view(frame))
+    assert original.name == reference.name == expected
+    assert original.point == reference.point
+    assert original.target_pages == reference.target_pages

@@ -11,13 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.core import matcher
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 
@@ -123,6 +125,7 @@ def _run_replay(
     *,
     backend: str,
     max_cycles=1,
+    original: bool | None = False,
 ):
     # Decode all fixtures before installing the imread spy.  Only production
     # template reads belong in the evidence ledger.
@@ -204,16 +207,53 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    runtime = Runtime(
-        capture=capture,
-        click=click,
-        back=back,
-        swipe=swipe,
-        emit=logs.append,
-        monotonic=lambda: ticks / 4,
-        diagnostic_dir=tmp_path,
-    )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+    if original is not False:
+        window = Mock()
+        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        window.capture.side_effect = AssertionError("original route requested legacy backend capture")
+        window.click.side_effect = AssertionError("original route requested legacy backend input")
+
+        def reference(point):
+            projected = frame_geometry.to_legacy_point(point)
+            assert projected is not None
+            return projected
+
+        window.click_content.side_effect = lambda point: click(reference(point))
+        window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
+        window.back.side_effect = back
+        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+        monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+        real_runtime = main._build_runtime
+
+        def build_runtime(*args, **kwargs):
+            if original is True:
+                assert kwargs.get("raw_landscape_capture") is True
+            runtime = real_runtime(*args, **kwargs)
+            monkeypatch.setattr(runtime, "_emit", logs.append)
+            monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
+            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+            return runtime
+
+        monkeypatch.setattr(main, "_build_runtime", build_runtime)
+
+        def forbid_canvas(*_args):
+            pytest.fail("original route allocated the old canvas")
+
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
+    else:
+        runtime = Runtime(
+            capture=capture,
+            click=click,
+            back=back,
+            swipe=swipe,
+            emit=logs.append,
+            monotonic=lambda: ticks / 4,
+            diagnostic_dir=tmp_path,
+        )
+        monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+
+        monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
     imread = cv2.imread
 
@@ -225,8 +265,6 @@ def _run_replay(
 
     monkeypatch.setattr(cv2, "imread", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
-
     # 依赖透传护栏（2026-12-02）：回放里的等待只能是**虚拟**那一份。
     # 导航器所有的等页面/转场/ESC 收尾都走 `self.sleep`，只要有一个导航器没拿到
     # 这个替身，它就会按真实 `poll_seconds` 睡 —— 这正是世界首领双方用例花掉
@@ -254,6 +292,7 @@ def _run_replay(
         window_backend=backend,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=virtual_sleep,
+        **({} if original is None else {'raw_landscape_capture': original}),
     )
     assert navigator_sleeps, f"{route}: 这次回放根本没建导航器，护栏等于没跑"
     assert all(entry is virtual_sleep for entry in navigator_sleeps), (
@@ -384,8 +423,9 @@ def test_knights_donation_default_support_and_weekly_receipts(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
 def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
-    monkeypatch, tmp_path, backend
+    monkeypatch, tmp_path, backend, original
 ):
     stages = (
         Stage(
@@ -427,7 +467,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, max_cycles=None,
+        backend=backend, original=original, max_cycles=None,
     )
     assert result.completed_cycles == 0
     assert result.resource_exhausted is True
@@ -440,8 +480,9 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
 def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
-    monkeypatch, tmp_path, backend
+    monkeypatch, tmp_path, backend, original
 ):
     """月光剧场有票时：进剧场 → 观看 → 剧情 → CLEAR → 领奖 → 关弹窗 → 离开 → 回大厅。
 
@@ -509,7 +550,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, max_cycles=1,
+        backend=backend, original=original, max_cycles=1,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -767,6 +808,103 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
         "go-tavern",
     ]
     assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize("synthesize", (False, True), ids=("empty", "confirmed-synthesis"))
+def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
+    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize, raw=True)
+
+
+def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
+    from auto_game_unified.tests.test_shared_pc_business_replay import (
+        Stage,
+        _click,
+        _closeout,
+        _run_replay as run_original,
+    )
+
+    def forbid(_frame):
+        pytest.fail("hero route rebuilt the old canvas")
+
+    if raw is True:
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    stages = (
+        Stage(
+            "lobby",
+            _frame("epic7_navigation", "lobby"),
+            (_click("打开快捷菜单", LOBBY_MENU),),
+        ),
+        Stage(
+            "quick_menu",
+            _frame("epic7_navigation", "quick_menu_over_lobby"),
+            (_click("进入英雄列表", HERO_MENU_ENTRY),),
+        ),
+        Stage(
+            "hero_list",
+            _frame("epic7_hero", "list_reddot" if synthesize else "list_end_of_cards"),
+            (_click("open_filter", (1450, 120, 1650, 280)),),
+        ),
+        Stage(
+            "filter_open",
+            _frame("epic7_hero", "filter_open"),
+            (_click("select_grade_sort", (1500, 250, 1700, 330)),),
+        ),
+        Stage(
+            "hero_list_after_sort",
+            _frame("epic7_hero", "list_unfiltered"),
+            (_click("open_filter", (1450, 120, 1650, 280)),),
+        ),
+        Stage(
+            "filter_grade_sort",
+            _frame("epic7_hero", "filter_open_star3_grade_sort"),
+            (_click("close_filter", (1450, 120, 1650, 280)),),
+        ),
+    )
+    if synthesize:
+        from auto_game_unified.tests.test_hero_synthesis import imprint_one_remaining_after_add
+
+        def observed_stage(name, action, bounds):
+            return Stage(name, _frame("epic7_hero", name), (_click(action, bounds),))
+
+        stages += (
+            observed_stage("list_reddot", "open_imprint", (1000, 900, 1210, 1100)),
+            observed_stage("imprint_up_cards_no_sss", "add_material_0_2", (1590, 390, 1820, 510)),
+            Stage(
+                "imprint_one_remaining",
+                imprint_one_remaining_after_add(),
+                (_click("add_material_1_1", (1570, 390, 1850, 730)),),
+            ),
+            observed_stage("imprint_added", "start_synthesis", (900, 990, 1410, 1120)),
+            observed_stage("synth_confirm", "confirm_synthesis", (900, 690, 1350, 850)),
+            observed_stage("imprint_result_popup", "close_imprint_result", (830, 760, 1140, 920)),
+            observed_stage("imprint_after_synth", "back_to_list", (0, 35, 180, 150)),
+        )
+    stages += _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
+
+    result, logs, observed, _ = run_original(
+        monkeypatch, tmp_path, "hero_synthesis", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=raw,
+    )
+    assert result.completed_cycles == 1
+    assert result.resource_exhausted is False
+    assert [action for _, action in observed] == [
+        "打开快捷菜单",
+        "进入英雄列表",
+        "open_filter",
+        "select_grade_sort",
+        "open_filter",
+        "close_filter",
+        *(
+            (
+                "open_imprint", "add_material_0_2", "add_material_1_1", "start_synthesis",
+                "confirm_synthesis", "close_imprint_result", "back_to_list",
+            ) if synthesize else ()
+        ),
+        "open-quick-menu",
+        "go-tavern",
+    ]
+    assert not any("confirm_transmit" in line for line in logs)
 
 
 def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeypatch):

@@ -20,7 +20,11 @@ import unittest
 
 import cv2
 import numpy as np
+import pytest
 
+from auto_game_unified.core.frame_geometry import render_view
+
+from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     find_best_template,
@@ -30,13 +34,17 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.side_story import (
+    _ARROW_HI,
+    _ARROW_LO,
     _ARROW_MISS_LIMIT,
     _ARROW_PIXELS_MIN,
+    _ARROW_REGION,
     _SEG_NORMAL,
     _SEG_OUTPOST_1,
     _SIDE_MATCH_MODES,
     SideStoryRunner,
     SideStoryStateMachine,
+    _cyan_components,
     build_side_story_machine,
     build_side_story_templates,
 )
@@ -153,6 +161,23 @@ def templates():
 
 def fixture(name: str) -> np.ndarray:
     return read_rgb_fixture(FIXTURES / f"{name}.png", crop_to_reference=False)
+
+
+@pytest.mark.parametrize("use_recorded_padding", [False, True])
+def test_arrow_crop_preserves_the_legacy_mask_at_the_render_edge(use_recorded_padding):
+    # A component at the content edge tests the morphology boundary. Extra
+    # pixels in a historical capture must not be silently replaced with zeros.
+    content = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    cyan = (70, 232, 250)
+    content[680:700, 1900:] = cyan
+    frame = embed_render_frame(content)
+    right = render_view(frame).shape[1]
+    if use_recorded_padding:
+        frame[732:752, right:right + 5] = cyan
+
+    matches = _cyan_components(frame, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1)
+    width = 25 if use_recorded_padding else 20
+    assert matches == [(width * 20, (1900 + (width - 1) // 2, 741), (1900, 732, width, 20))]
 
 
 class SideStoryPeriodTests(unittest.TestCase):

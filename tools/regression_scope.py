@@ -22,30 +22,30 @@ class Scope:
 ROUTES = {
     "arena": "epic7_arena arena_runner arena_resume arena_outcome arena_quick_battle_flow "
              "quick_battle_route_integration arena_purchase_popup arena_purchase_capture_timeout "
-             "arena_evidence arena_evidence_guards arena_points arena_hero_lists",
+             "arena_evidence arena_evidence_guards arena_points arena_hero_lists arena_raw_settlement_slice",
     "expedition": "epic7_expedition expedition_runner expedition_resume expedition_evidence",
-    "tower": "epic7_tower tower_resume tower_evidence",
+    "tower": "epic7_tower tower_resume tower_evidence epic7_tower_raw_battle",
     "repeat": "epic7_repeat repeat_runner",
     "story": "epic7_story main_story story_runner story_evidence story_team_configure story_resume story_cutscene",
     "story_star": "story_star",
     "side_story": "epic7_side_story epic7_side_story_boss epic7_side_story_boss_ladder "
                   "epic7_side_story_chain epic7_side_story_countdown epic7_side_story_outpost "
-                  "epic7_side_story_resume epic7_side_story_submap",
-    "activity_story": "epic7_activity_story",
+                  "epic7_side_story_resume epic7_side_story_submap side_activity_story_original",
+    "activity_story": "epic7_activity_story side_activity_story_original",
     "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
     "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
     "world_boss": "world_boss_evidence world_boss_resume world_boss_runner",
-    "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume",
+    "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume shop_refresh_original_observer",
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
     "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
-    "community": "community community_pages community_numbers community_redeem_receipt",
+    "community": "community community_pages community_numbers community_redeem_receipt community_original_channel",
     "survivor": "survivor_runner survivor_choice survivor_evidence",
     "craft_equipment": "epic7_craft_equipment",
-    "moonlight_theater": "moonlight_theater",
+    "moonlight_theater": "moonlight_theater moonlight_receipt_content",
 }
 TRANSACTION = "arena expedition tower"
 STAMINA = "story story_star repeat world_boss side_story tower"
@@ -86,7 +86,17 @@ FILES = {
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",
     "tools/doc_review.py": "doc_review governance_selfcheck",
+    "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
+    "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
+    # The old explicit path can appear as a deletion while migrating the gate.
+    "tests/default_raw_cutover_gate.py": "default_raw_cutover_gate",
+    "tools/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tools/lobby_battle_acceptance.py": "lobby_battle_acceptance content_target navigation",
+    "tools/benchmark_pc_capture.py": "pc_window pc_window_background",
+    "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard",
+    "tools/battle_return_probe.py": "battle_return_probe content_target navigation home_return_failure",
     ".github/workflows/package-smoke.yml": PACK,
     ".github/workflows/vision-baseline.yml": "vision_baseline vision_policy vision_category_probe",
     ".github/workflows/research-performance.yml": "research_full_tests",
@@ -98,9 +108,14 @@ FILES = {
     "desktop/report.py": "desktop_report triage_report",
     "desktop/report_storage.py": "desktop_report desktop_diagnostics",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
+    "games/epic7/evidence/diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics desktop_report",
+    "games/epic7/evidence/moonlight_receipt_content.py": "moonlight_receipt_content global_popups",
     "games/epic7/account_profile.py": "account vision_ocr desktop_session",
+    "games/epic7/evidence/community_entry.py": "community_original_channel navigation",
+    "games/epic7/evidence/pet_house_content.py": "pet_house_content pet_adoption navigation",
     "games/epic7/battle_tabs.py": "navigation navigation_plans labyrinth_stone expedition_runner tower_evidence",
     "core/vision_policy.py": "vision_policy vision_calibration matcher_nonfinite vision_shadow_replay",
+    "games/epic7/unknown_screen.py": "unknown_screen unknown_screen_runners navigation frame_geometry_tower_probe",
     "games/epic7/vision_calibration.py": "vision_calibration vision_policy vision_tracking",
     "games/epic7/finish_home.py": "finish_at_home home_return_failure",
     "games/epic7/route_options.py": "route_options task_center_copy desktop_preflight",
@@ -109,8 +124,10 @@ FILES = {
     "games/epic7/resume_probe.py": "resume_probe resume_contracts",
     "games/epic7/route_contract.py": "route_contract route_contract_wiring route_compliance",
     "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
-    "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture",
-    "core/window.py": "window_capture emulator_adb manual_stop_propagation",
+    "core/frame_geometry.py": "frame_geometry pc_window pc_window_background window_capture emulator_adb "
+                              "desktop_preflight shared_pc_business_replay manual_stop_propagation",
+    "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target",
+    "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
     "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight",
@@ -140,7 +157,8 @@ GLOBAL = {
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
     "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
-    "main.py": ("F3", "_run_daily_scoped", "daily_tasks main_story manual_stop_propagation"),
+    "main.py": ("F3", "_run_daily_scoped _build_runtime",
+                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community"),
 }
 # 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
 EXECUTION = {
@@ -190,6 +208,11 @@ def _business_ast(source):
             name = getattr(node.targets[0], "id", None)
         if isinstance(node, ast.AnnAssign):
             name = getattr(node.target, "id", None)
+        if (isinstance(node, ast.ImportFrom) and node.level == 0
+                and node.module == "auto_game_unified.core"
+                and [(alias.name, alias.asname) for alias in node.names] == [("frame_geometry", None)]):
+            # Recognize only this known dependency; other module edits remain visible.
+            name = "import:frame_geometry"
         key = name or "<module>"
         units[key] = units.get(key, "") + ast.dump(node)
     return units
@@ -221,7 +244,11 @@ def _module(result, path, symbols):
     if path == "core/matcher.py":
         result.add(MATCH)
         for symbol in symbols:
-            if symbol == "scan_competing_templates":
+            if symbol == "import:frame_geometry":
+                result.add("frame_geometry vision_backend_parity")
+            elif symbol == "scan_unique_content_template":
+                result.add("content_search")
+            elif symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")
             elif symbol in {"scan_repeated_templates", "scan_repeated_with_fallback"}:
@@ -263,6 +290,8 @@ def _module(result, path, symbols):
             _routes(result, TEXT)
     elif path == "games/epic7/shared_text.py":
         result.add("vision_ocr vision_text_mapping pc_text_transitions")
+        if "read_text_backed_atom_content" in symbols:
+            _routes(result, "sanctuary")
         if symbols & {"scan_repeated_by_literal", "read_row_label", "_label_accepts"}:
             result.add("repeated_row_identity")
             _routes(result, ROWS)
@@ -312,6 +341,15 @@ def _module(result, path, symbols):
         _routes(result, "arena expedition story side_story activity_story story_star repeat tower world_boss")
     elif path.startswith("games/epic7/") and name in ROUTES:
         _routes(result, name)
+        if path == "games/epic7/evidence/shop_refresh.py" and symbols & {
+            "ShopRefreshObserver", "REGIONS", "READABLE_TITLE_SCORE", "ROW_BUY_WHITE_THRESHOLD",
+        }:
+            result.add("shop_refresh_content navigation")
+        if path == "games/epic7/evidence/sanctuary.py":
+            if symbols & {"SANCTUARY_FOREST_ROW", "SANCTUARY_FOREST_TITLE"}:
+                _routes(result, "penguin_purchase")
+            if symbols & {"SANCTUARY_FOREST_ROW", "sanctuary_home_score_content"}:
+                result.add("navigation sanctuary_home_content")
         if name == "story":
             _routes(result, "side_story activity_story")
     elif path in {"games/epic7/knights_support_digits.py", "games/epic7/hero_vision.py",
@@ -323,7 +361,7 @@ def _module(result, path, symbols):
     elif path.startswith("games/epic7/evidence/legacy_"):
         result.add("visual_control_catalog navigation template_paths")
     elif path == "games/epic7/evidence/shop_purchase.py":
-        _routes(result, "shop_refresh labyrinth_stone")
+        _routes(result, "shop_refresh labyrinth_stone pet_adoption")
     elif path == "games/epic7/modes.py":
         result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:

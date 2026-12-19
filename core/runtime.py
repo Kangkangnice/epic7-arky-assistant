@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 from hashlib import sha256
 import os
@@ -9,10 +10,11 @@ from typing import Callable, Protocol
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.failure_history import (
     DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
 )
-from auto_game_unified.core.recognition_trace import recognition_snapshot, note_frame
+from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
@@ -90,6 +92,23 @@ def _safe_label(label: str) -> str:
     return label.replace("/", "_").replace("\\", "_")
 
 
+PORTRAIT_PIXELS = "community_portrait_px"
+
+
+@dataclass(frozen=True, slots=True)
+class PortraitCapture:
+    """Explicit channel marker returned by the bound portrait capture callback."""
+
+    pixels: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class PortraitInput:
+    is_portrait: Callable[[], bool]
+    click: Callable[[tuple[int, int]], None]
+    swipe: Callable[[tuple[int, int], tuple[int, int], int], None]
+
+
 class Runtime:
     """One coordinate system for capture, clicks, dry-run logging and diagnostics."""
 
@@ -114,8 +133,10 @@ class Runtime:
         max_log_bytes: int = DEFAULT_LOG_BYTES,
         log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
+        raw_landscape_capture: bool = False,
     ) -> None:
-        self._capture = capture
+        self._capture: Callable[[], np.ndarray | PortraitCapture] = capture
+        self.raw_landscape_capture = raw_landscape_capture
         self._click = click
         self._swipe = swipe
         self._wake = wake
@@ -129,6 +150,9 @@ class Runtime:
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
         self._last_screen: np.ndarray | None = None
+        self._last_screen_space: str | None = None
+        self._input_capture_space: str | None = None
+        self._portrait_input: PortraitInput | None = None
         self.vision_tracker: VisionTracker | None = None
         # 全局弹窗守卫认出「这条弹窗意味着不能再继续」时写下的一句话。
         # 主循环读到它就把这一轮按 ``ResourceExhausted`` 正常收工。
@@ -164,10 +188,18 @@ class Runtime:
 
     def capture(self) -> np.ndarray:
         screen = self.capture_unguarded()
-        if self._capture_guard is None:
+        if self._capture_guard is None or self._input_capture_space == PORTRAIT_PIXELS:
             return screen
         started = self._monotonic()
-        screen, paused = self._capture_guard(self, screen)
+        try:
+            screen, paused = self._capture_guard(self, screen)
+            if self.raw_landscape_capture:
+                self._require_original_landscape(screen)
+                if self._input_capture_space != CONTENT_PIXELS:
+                    raise SceneEvidenceUnconfirmed("横屏弹窗复查期间取图通道发生变化，未允许后续输入")
+        except BaseException:
+            self._input_capture_space = None
+            raise
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         self._last_screen = screen
@@ -177,14 +209,74 @@ class Runtime:
 
     def capture_unguarded(self) -> np.ndarray:
         self._stop_if_requested()
-        screen = self._capture()
+        self._input_capture_space = None
+        captured = self._capture()
+        image_space = None
+        if isinstance(captured, PortraitCapture):
+            if not self.raw_landscape_capture or self._portrait_input is None:
+                raise SceneEvidenceUnconfirmed("未装配原图竖屏通道，未接受截图")
+            screen = captured.pixels
+            try:
+                frame_geometry.require_portrait_frame(screen)
+            except ValueError as error:
+                raise SceneEvidenceUnconfirmed("原图竖屏通道收到不兼容画面，未允许后续输入") from error
+            image_space = PORTRAIT_PIXELS
+        else:
+            screen = captured
+            if self.raw_landscape_capture:
+                self._require_original_landscape(screen)
+                image_space = CONTENT_PIXELS
         note_frame(screen)
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         if self.failure_history is not None:
-            self.failure_history.observe(screen)
+            self.failure_history.observe(
+                screen, image_coordinate_space=image_space,
+            )
         self._last_screen = screen
+        self._last_screen_space = self._input_capture_space = image_space
         return screen
+
+    @staticmethod
+    def _require_original_landscape(screen: np.ndarray) -> None:
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError as error:
+            raise SceneEvidenceUnconfirmed("原图取图通道收到不兼容画面，停止后续输入") from error
+
+    def bind_portrait_input(self, channel: PortraitInput) -> None:
+        if not self.raw_landscape_capture or self._portrait_input is not None:
+            raise ValueError("original portrait input requires an unbound original-frame runtime")
+        self._portrait_input = channel
+        self._input_capture_space = None
+
+    def is_registered_portrait_frame(self, screen: np.ndarray) -> bool:
+        return screen is self._last_screen and self._last_screen_space == PORTRAIT_PIXELS
+
+    def _select_portrait_input(self, *points: tuple[int, int]) -> PortraitInput | None:
+        channel = self._portrait_input
+        if channel is None:
+            return None
+        captured = self._input_capture_space
+        if captured is None:
+            raise SceneEvidenceUnconfirmed("尚未取得本次通道有效画面，未发送坐标输入")
+        try:
+            portrait_now = channel.is_portrait()
+        except ManualStop:
+            self._input_capture_space = None
+            raise
+        except Exception as error:
+            self._input_capture_space = None
+            raise SceneEvidenceUnconfirmed("无法确认设备方向，未发送坐标输入") from error
+        if portrait_now is not (captured == PORTRAIT_PIXELS):
+            self._input_capture_space = None
+            raise SceneEvidenceUnconfirmed("设备方向已变化，旧画面不能用于坐标输入")
+        if not portrait_now:
+            return None
+        width, height = frame_geometry.PORTRAIT_SIZE
+        if any(not (0 <= x < width and 0 <= y < height) for x, y in points):
+            raise SceneEvidenceUnconfirmed("坐标超出竖屏原图，未发送输入")
+        return channel
 
     def last_frame(self) -> np.ndarray | None:
         """最近一次**成功**取到的画面；还没取过就是 ``None``。
@@ -252,18 +344,26 @@ class Runtime:
     def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
         if self.failure_history is not None:
             try:
-                self.failure_history.record_operation(kind, action, parameters)
+                self.failure_history.record_operation(
+                    kind, action, parameters, point_coordinate_space=(
+                        (PORTRAIT_PIXELS if self._input_capture_space == PORTRAIT_PIXELS else "legacy_canvas_px")
+                        if self.raw_landscape_capture and kind in {"click", "swipe"} else None
+                    ),
+                )
             except Exception as error:
                 self._emit(f"操作证据留存失败：{error}")
 
     def click(self, point: tuple[int, int], action: str) -> None:
         self._stop_if_requested()
+        channel = None if self.dry_run else self._select_portrait_input(point)
         prefix = "空跑 " if self.dry_run else ""
         self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
             self._record_operation("click", action, {"point": point})
             self._stop_if_requested()
-            if action == "wake-campfire-ui" and self._wake is not None:
+            if channel is not None:
+                channel.click(point)
+            elif action == "wake-campfire-ui" and self._wake is not None:
                 self._wake(point)
             else:
                 self._click(point)
@@ -286,6 +386,7 @@ class Runtime:
         action: str,
     ) -> None:
         self._stop_if_requested()
+        channel = None if self.dry_run else self._select_portrait_input(start, end)
         prefix = "空跑 " if self.dry_run else ""
         self.log(
             f"{prefix}发起滑动 动作={action} 起点={start} 终点={end} "
@@ -293,11 +394,12 @@ class Runtime:
         )
         if self.dry_run:
             return
-        if self._swipe is None:
+        dispatch = channel.swipe if channel is not None else self._swipe
+        if dispatch is None:
             raise RuntimeError("未配置滑动动作")
         self._record_operation("swipe", action, {"start": start, "end": end, "duration_ms": duration_ms})
         self._stop_if_requested()
-        self._swipe(start, end, duration_ms)
+        dispatch(start, end, duration_ms)
 
     def back(self, action: str = "back") -> None:
         self._stop_if_requested()

@@ -22,9 +22,10 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
-from auto_game_unified.games.epic7.evidence.shop_refresh import yellow_mask
+from auto_game_unified.games.epic7.evidence.shop_refresh import raw_list_fingerprint, yellow_mask
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
     LabyrinthStoneRunner,
@@ -689,12 +690,21 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     # and same-row receipts are exercised separately with their own fixtures.
     monkeypatch.setattr(machine, "_buyable_row", lambda screen: None)
 
+    for name in ("shop", "shop_mostly_bought"):
+        screen = frame(name)
+        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+                                    labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
+
     assert runner.run(max_cycles=1) == 1
 
     assert machine.shop_scroll_verified == 1
     assert machine.shop_done
     assert not machine.shop_scan_unproven
     assert [name for *_, name in runtime.swipes].count("labyrinth-shop-scroll") == 1
+    [(start, end, duration)] = [entry[:3] for entry in runtime.swipes if entry[-1] == "labyrinth-shop-scroll"]
+    assert (frame_geometry.to_render_point(start), frame_geometry.to_render_point(end), duration) == (
+        (1400, 828), (1400, 528), 500,
+    )
     clicks = [name for _, name in runtime.clicks]
     assert clicks.count("leave-shop") == 1
     assert clicks.count("give-up") == 1
@@ -718,6 +728,19 @@ def test_merchant_label_alone_cannot_open_shop():
     screen[470:740, 800:1180] = 0
     with pytest.raises(UnrecognizedScreen, match="merchant_body"):
         machine.next_action(screen)
+
+
+@pytest.mark.parametrize("name", ["shop", "shop_mostly_bought", "shop_clipped_bottom_row_live_20261019"])
+@pytest.mark.parametrize("truncate", [False, True])
+def test_shop_row_bands_match_legacy_pixels_for_actual_list_frames(name, truncate):
+    screen = frame(name)
+    if truncate:
+        screen = screen[:1000, :1250]
+    machine = build_machine()
+    # Include a band that touches the archived top padding and one at the bottom edge.
+    for top, bottom in [(30, 85), (229, 284), (664, 719), (881, 936), (1077, 1132)]:
+        band = machine._shop_row_band(screen, top, bottom)
+        np.testing.assert_array_equal(band, screen[top:bottom, 833:1280])
 
 
 def test_duplicate_stones_require_an_unambiguous_full_scroll():
@@ -747,6 +770,9 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
         mid[y - 23:y + 23, 1747:1837] = sold_out_button
         mid[y - 25:y + 23, 1630:1710] = sold_out_quota
     machine, _, runner = replay_shop(entered=True)
+    for screen in (top, mid):
+        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+                                    labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
     machine._shop_scroll_candidate = machine._shop_signature(top)
     machine._shop_fp_candidate = machine._shop_list_fingerprint(top)
     runner._after_action_click(
@@ -1437,3 +1463,113 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
 
     assert "没认出商品类别" in note
     assert "y=843" in note
+
+
+@pytest.mark.parametrize("backend", ("emulator", "pc"))
+@pytest.mark.parametrize(
+    ("fixture", "flags", "action_name"),
+    (
+        ("shop", {}, "buy-stone"),
+        ("shop_mostly_bought", {}, "scroll-shop"),
+        ("shop_mostly_bought", {"shop_scrolls": labyrinth_stone.MAX_SHOP_SCROLLS}, None),
+        ("shop_clipped_bottom_row_live_20261019", {}, "buy-stone"),
+    ),
+)
+def test_shop_content_scan_preserves_actual_route_decisions(
+    monkeypatch, backend, fixture, flags, action_name,
+):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+
+    screen = frame(fixture)
+    render_view = frame_geometry.render_view
+    original_scan = labyrinth_stone.scan_repeated_with_fallback
+    content_scans = []
+    inside_scan = False
+
+    def observe_content(value):
+        if inside_scan:
+            content_scans.append(value is screen)
+        return render_view(value)
+
+    def observe_scan(*args, **kwargs):
+        nonlocal inside_scan
+        inside_scan = True
+        try:
+            return original_scan(*args, **kwargs)
+        finally:
+            inside_scan = False
+
+    def legacy_scan(*args, **kwargs):
+        kwargs["prefer_content_view"] = False
+        return original_scan(*args, **kwargs)
+
+    def decide():
+        machine = build_machine(entered=True, teleported=True, **flags)
+        with matching_backend(backend), recognition_scope() as trace:
+            note_frame(screen)
+            action = machine.next_action(screen)
+        scans = [event for event in trace.events if event["name"] == "repeated_scan"]
+        return action, machine.pending_row, machine.pending_kind, machine.blocked_reason, scans
+
+    monkeypatch.setattr(frame_geometry, "render_view", observe_content)
+    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", observe_scan)
+    actual = decide()
+    assert content_scans and all(content_scans)
+    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", legacy_scan)
+    assert actual == decide()
+    assert (actual[0].name if actual[0] else None) == action_name
+    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+
+
+@pytest.mark.parametrize("name", ["room", "room_entering", "room_west"])
+def test_original_maze_map_blob_preserves_reference_result(name):
+    from auto_game_unified.games.epic7.evidence import labyrinth_stone as visual
+
+    screen = frame(name)
+    raw = frame_geometry.render_view(screen)
+    assert visual.map_button_blue_blob(raw, content_pixels=True) == visual.map_button_blue_blob(screen)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("name", ["shop", "shop_mostly_bought", "shop_clipped_bottom_row_live_20261019"])
+def test_original_maze_merchant_reads_match_reference(name, backend):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.evidence import labyrinth_stone as visual
+    from auto_game_unified.games.epic7.evidence.shop_purchase import (
+        read_shop_row_name,
+        read_shop_row_quota,
+    )
+
+    screen = frame(name)
+    raw = frame_geometry.render_view(screen)
+    with matching_backend(backend):
+        buttons = build_machine()._locate_all(screen, "buy_button")
+        assert buttons
+        for button in buttons:
+            _, y = button.center
+            assert visual.button_white_pixels(
+                raw, button.center, content_pixels=True,
+            ) == visual.button_white_pixels(screen, button.center)
+            for read_row in (read_shop_row_name, read_shop_row_quota):
+                assert read_row(
+                    raw, y, labyrinth_stone.MERCHANT_ROW, content_pixels=True,
+                ) == read_row(screen, y, labyrinth_stone.MERCHANT_ROW)
+
+
+def test_original_maze_signature_uses_reference_y_at_screen_bottom(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    legacy = frame("shop_clipped_bottom_row_live_20261019")
+    original = frame_geometry.render_view(legacy)
+    expected = build_machine()
+    native = build_machine(_content_pixels=True)
+    for machine in (expected, native):
+        # Deliberately straddle the raw-height boundary while staying inside
+        # the searchable reference-space shelf.
+        monkeypatch.setattr(machine, "_locate_all", lambda *_: [Match((1792, 1086), 0.99)])
+    reference, = expected._shop_signature(legacy)
+    measured, = native._shop_signature(original)
+    assert reference[0] == measured[0] == 1086
+    np.testing.assert_array_equal(measured[1], reference[1])

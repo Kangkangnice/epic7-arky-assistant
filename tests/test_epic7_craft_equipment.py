@@ -14,6 +14,8 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import render_view
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.craft_equipment import (
     CraftEquipmentStateMachine,
     CraftPage,
@@ -60,6 +62,245 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         for name, expected in cases.items():
             with self.subTest(fixture=name):
                 self.assertIs(machine.observe_page(frame(name)), expected)
+
+    def test_original_observation_keeps_receipt_and_modal_precedence(self) -> None:
+        cases = {
+            "home": CraftPage.HOME,
+            "qty_1": CraftPage.SELECTED,
+            "qty_10": CraftPage.SELECTED,
+            "confirm": CraftPage.CONFIRM,
+            "confirm_from_result": CraftPage.CONFIRM,
+            "confirm_from_tidy": CraftPage.CONFIRM,
+            "result": CraftPage.RESULT,
+            "tidy": CraftPage.TIDY,
+            "quick_selected": CraftPage.TIDY,
+            "after_sell": CraftPage.TIDY,
+            "sell_confirm": CraftPage.SELL_CONFIRM,
+            "extract_confirm": CraftPage.EXTRACT_CONFIRM,
+        }
+        machine = self.machine()
+        for name, page in cases.items():
+            with self.subTest(fixture=name):
+                old = frame(name)
+                actual = machine.observe_original(render_view(old).copy())
+                self.assertEqual(actual, machine.observation(old))
+                self.assertIs(actual.page, page)
+                self.assertIs(actual.quantity_is_ten, name == "qty_10")
+        for name in ("craft_menu_pc_live_20261204", "result_pc_live_20261205"):
+            with self.subTest(fixture=name):
+                old = frame(name)
+                self.assertEqual(machine.observe_original(render_view(old).copy()), machine.observation(old))
+        self.assertEqual(machine.completed_cycles, 0)
+        self.assertIs(machine.state, CraftPage.HOME)
+
+    def test_original_anchor_keeps_craft_and_tidy_reference_points(self) -> None:
+        samples = {
+            "confirm": "confirm_craft_button",
+            "result": "tidy_button",
+            "sell_confirm": "popup_confirm_button",
+            "extract_confirm": "extract_confirm_button",
+        }
+        machine = self.machine()
+        for name, anchor in samples.items():
+            with self.subTest(fixture=name, anchor=anchor):
+                old = frame(name)
+                expected = machine._locate(old, anchor)
+                actual = machine._locate(render_view(old).copy(), anchor, content_pixels=True)
+                self.assertIsNotNone(expected)
+                self.assertEqual(actual, expected)
+
+    def test_original_hunt_identifies_each_target_from_each_recorded_tab(self) -> None:
+        points = {
+            "dragon": (295, 162),
+            "golem": (452, 162),
+            "banshee": (601, 162),
+            "azimanak": (750, 162),
+            "caides": (897, 162),
+        }
+        for active in points:
+            raw = render_view(frame(f"hunt_{active}"))[:, :, ::-1].copy()
+            for target, point in points.items():
+                with self.subTest(active=active, target=target):
+                    self.assertEqual(
+                        self.machine(hunt=target).locate_original_hunt(raw),
+                        (point, target == active),
+                    )
+
+    def test_original_hunt_uses_the_same_evidence_on_archived_pc_pages(self) -> None:
+        for name in ("craft_menu_pc_live_20261204", "craft_menu_timeout_pc_live_20261204"):
+            raw = render_view(frame(name))[:, :, ::-1].copy()
+            with self.subTest(fixture=name):
+                self.assertEqual(self.machine(hunt="dragon").locate_original_hunt(raw), ((295, 162), True))
+                self.assertEqual(self.machine(hunt="banshee").locate_original_hunt(raw), ((601, 162), False))
+
+    def test_original_hunt_follows_shifted_row_and_rejects_uncertain_selection(self) -> None:
+        raw = render_view(frame("hunt_golem"))[:, :, ::-1].copy()
+        shift = raw.copy()
+        row = raw[112:210, 220:970].copy()
+        shift[112:221, 220:987] = 0
+        shift[123:221, 237:987] = row
+        machine = self.machine(hunt="caides")
+        self.assertEqual(machine.locate_original_hunt(shift), ((914, 173), False))
+        duplicate_glow = raw.copy()
+        duplicate_glow[178:193, 869:925] = duplicate_glow[178:193, 424:480]
+        self.assertIsNone(machine.locate_original_hunt(duplicate_glow))
+        missing = raw.copy()
+        missing[112:210, 850:940] = 0
+        self.assertIsNone(machine.locate_original_hunt(missing))
+        with self.subTest("blocked by modal"):
+            covered = render_view(frame("confirm"))[:, :, ::-1].copy()
+            covered[112:210, 220:970] = row
+            self.assertIsNone(machine.locate_original_hunt(covered))
+
+    def test_original_slots_use_the_same_layout_for_all_five_hunts(self) -> None:
+        targets = {
+            "weapon": (758, 327), "helmet": (529, 462), "armor": (529, 719),
+            "necklace": (989, 461), "ring": (989, 719), "boots": (758, 854),
+        }
+        with matching_backend("emulator"):
+            for hunt in ("dragon", "golem", "banshee", "azimanak", "caides"):
+                raw = render_view(frame(f"hunt_{hunt}"))[:, :, ::-1].copy()
+                for slot, point in targets.items():
+                    with self.subTest(hunt=hunt, slot=slot):
+                        machine = self.machine(hunt=hunt, slot=slot)
+                        self.assertEqual(machine.locate_original_slot(raw), (point, False))
+                        self.assertEqual(machine.completed_cycles, 0)
+                        self.assertIs(machine.state, CraftPage.HOME)
+
+    def test_original_slot_selection_matches_archived_card_highlight(self) -> None:
+        cases = (
+            ("emulator", "qty_1", "weapon"),
+            ("emulator", "slot_helmet", "helmet"),
+            ("emulator", "slot_armor", "armor"),
+            ("emulator", "slot_necklace", "necklace"),
+            ("emulator", "slot_ring", "ring"),
+            ("emulator", "slot_boots", "boots"),
+            ("pc", "craft_menu_pc_live_20261204", "weapon"),
+            ("pc", "craft_menu_timeout_pc_live_20261204", "weapon"),
+        )
+        for backend, name, selected in cases:
+            raw = render_view(frame(name))[:, :, ::-1].copy()
+            with self.subTest(fixture=name), matching_backend(backend):
+                target = self.machine(slot=selected).locate_original_slot(raw)
+                self.assertIsNotNone(target)
+                self.assertTrue(target[1])
+                other = self.machine(slot="armor" if selected == "weapon" else "weapon")
+                target = other.locate_original_slot(raw)
+                self.assertIsNotNone(target)
+                self.assertFalse(target[1])
+
+    def test_original_slot_layout_follows_panel_shift_and_rejects_ambiguous_pixels(self) -> None:
+        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        machine = self.machine(slot="ring")
+        shifted = raw.copy()
+        panel = raw[243:936, 452:1070].copy()
+        shifted[243:949, 452:1090] = 0
+        shifted[256:949, 472:1090] = panel
+        self.assertEqual(machine.locate_original_slot(shifted), ((1009, 732), False))
+
+        missing = raw.copy()
+        missing[660:692, 930:974] = 0
+        self.assertIsNone(machine.locate_original_slot(missing))
+
+        duplicate = raw.copy()
+        duplicate[535:558, 655:686] = raw[272:295, 707:738]
+        self.assertIsNone(machine.locate_original_slot(duplicate))
+
+        two_selected = render_view(frame("slot_armor"))[:, :, ::-1].copy()
+        selected_ring = render_view(frame("slot_ring"))[:, :, ::-1]
+        two_selected[643:781, 916:1060] = selected_ring[643:781, 916:1060]
+        self.assertIsNone(machine.locate_original_slot(two_selected))
+
+    def test_original_slot_blocks_wrong_hunt_and_non_craft_pages(self) -> None:
+        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        self.assertIsNone(self.machine(hunt="banshee").locate_original_slot(raw))
+        for name in ("confirm", "result", "tidy", "sell_confirm", "extract_confirm"):
+            with self.subTest(fixture=name):
+                other = render_view(frame(name))[:, :, ::-1].copy()
+                self.assertIsNone(self.machine().locate_original_slot(other))
+
+    def test_original_craft_does_not_inherit_old_hunt_or_confirm_dialog(self) -> None:
+        def raw(name: str) -> np.ndarray:
+            return render_view(frame(name))[:, :, ::-1].copy()
+
+        machine = CraftEquipmentStateMachine(
+            build_craft_equipment_templates(TEMPLATES),
+            plan=CraftPlan(hunt="banshee"),
+            content_pixels=True,
+        )
+        fresh = machine.next_action(raw("qty_10"))
+        self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 214)))
+        next_action = machine.next_action(raw("hunt_banshee"))
+        self.assertEqual(next_action.name, "select-slot")
+
+        machine.plan = CraftPlan()
+        with self.assertRaisesRegex(UnrecognizedScreen, "没有本轮"):
+            machine.next_action(raw("confirm"))
+        action, _ = machine.preview(raw("qty_10"))
+        self.assertEqual(action.name, "open-confirm")
+        with self.assertRaisesRegex(UnrecognizedScreen, "没有本轮"):
+            machine.next_action(raw("confirm"))
+        self.assertEqual(machine.next_action(raw("qty_10")).name, "open-confirm")
+        self.assertEqual(machine.next_action(raw("confirm")).name, "confirm-craft")
+
+    def test_original_craft_refuses_contradictory_quantity_highlights(self) -> None:
+        one = render_view(frame("qty_1"))[:, :, ::-1]
+        contradictory = render_view(frame("qty_10"))[:, :, ::-1].copy()
+        contradictory[717:773, 1743:1818] = one[717:773, 1743:1818]
+        machine = CraftEquipmentStateMachine(
+            build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+        )
+        with self.assertRaisesRegex(UnrecognizedScreen, "档位存在冲突"):
+            machine.next_action(contradictory)
+
+    def test_original_craft_rejects_historical_tidy_and_result(self) -> None:
+        for name in ("result", "tidy", "sell_confirm", "extract_confirm"):
+            with self.subTest(fixture=name):
+                machine = CraftEquipmentStateMachine(
+                    build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+                )
+                original = render_view(frame(name))[:, :, ::-1].copy()
+                with self.assertRaises(UnrecognizedScreen):
+                    machine.next_action(original)
+                self.assertEqual(machine.completed_cycles, 0)
+
+    def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
+        machine = self.machine()
+        original = render_view(frame("qty_1")).copy()
+        target = machine.locate_original_quantity_change(original)
+        self.assertEqual(target, (1859, 746))
+
+        # Translate only the selector; the rest of the original archived page is untouched.
+        moved = original.copy()
+        panel = original[714:782, 1737:1906].copy()
+        moved[714:782, 1737:1906] = 0
+        moved[723:791, 1719:1888] = panel
+        self.assertEqual(machine.locate_original_quantity_change(moved), (1841, 755))
+        self.assertEqual(machine.completed_cycles, 0)
+
+    def test_original_quantity_without_positive_evidence_has_no_target(self) -> None:
+        machine = self.machine()
+        for name in ("qty_10", "confirm", "result", "sell_confirm"):
+            with self.subTest(fixture=name):
+                self.assertIsNone(machine.locate_original_quantity_change(render_view(frame(name)).copy()))
+        original = render_view(frame("qty_1")).copy()
+        for lo, hi in ((1743, 1818), (1839, 1879)):
+            with self.subTest(missing_slice=(lo, hi)):
+                missing = original.copy()
+                missing[717:773, lo:hi] = 0
+                self.assertIsNone(machine.locate_original_quantity_change(missing))
+
+    def test_original_quantity_rejects_a_second_ten_or_wrong_alignment(self) -> None:
+        machine = self.machine()
+        original = render_view(frame("qty_1")).copy()
+        glyph = original[730:762, 1839:1879].copy()
+        duplicated = original.copy()
+        duplicated[730:762, 1685:1725] = glyph
+        self.assertIsNone(machine.locate_original_quantity_change(duplicated))
+        displaced = original.copy()
+        displaced[730:762, 1839:1879] = 0
+        displaced[701:733, 1839:1879] = glyph
+        self.assertIsNone(machine.locate_original_quantity_change(displaced))
 
     def test_dark_frame_is_not_a_click(self) -> None:
         machine = self.machine()

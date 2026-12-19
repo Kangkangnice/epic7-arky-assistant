@@ -39,7 +39,7 @@
 | 7 | [新增路线指南](EXTENDING.md) | 如何接线、复用共享能力并完成技术交付。 |
 | 8 | [截图与模板采集](TEMPLATE_CAPTURE.md) | 怎么采集正反例、排除误判、脱敏和入库。 |
 | 9 | [PC 接入指南](PC_TEMPLATE_MIGRATION.md) / [跨端视觉迁移长期方案](VISION_ROLLOUT.md) | 哪些逻辑共享，如何验证 PC 渲染、权限和输入差异；零覆盖图迁移的阶段、周期与四层验收。 |
-| 10 | [PC 页面采集清单](maintenance/pc_page_capture_checklist.md) | 接手一条 PC 路线时需要哪些页面样本。 |
+| 10 | [PC 页面采集清单](maintenance/pc_page_capture_checklist.md) / [双端画布实机检查](howto/frame_geometry_acceptance.md) | 怎么准备 PC 页面样本、在哪一步能验证画布、何时不能发输入。 |
 | 11 | [开局接力覆盖面](RESUME_COVERAGE.md) | 每条路线哪些页面已有接力回放，哪些起点要限制。 |
 | 12 | [路线终点与回大厅](maintenance/route_finish_points.md) | 路线何时可以交给公共收尾，异常时保留哪些现场。 |
 | 13 | [界面文案规范](UI_COPY_STYLE.md) | 如何让界面提示与实际结果一致。 |

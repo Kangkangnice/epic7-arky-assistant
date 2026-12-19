@@ -12,6 +12,7 @@ from typing import Callable, Iterator, Optional, ParamSpec, TypeVar
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import (
     recognition_active, record_match, record_observation, register_template_source,
     template_source,
@@ -743,7 +744,10 @@ def _template_search(
     search = screen
     if region is not None:
         offset_x, offset_y, width, height = region
-        search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
+        if reference_size == frame_geometry.REFERENCE_SIZE:
+            search = frame_geometry.crop_at_legacy_region(screen, region)
+        else:
+            search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
 
     height, width = template.shape[:2]
     if search.shape[0] < height or search.shape[1] < width:
@@ -901,6 +905,21 @@ def scan_unique_template(
     )
 
 
+def scan_unique_content_template(
+    screen: np.ndarray,
+    template: np.ndarray,
+    threshold: float,
+    region: frame_geometry.ContentSearchRegion,
+    *,
+    mode: str = MATCH_MODE_RAW,
+    template_scale: float = 1.0,
+) -> CandidateScan:
+    """Search a canonical capture and return a center in its actual pixels."""
+    frame_geometry.require_content_search(screen, region)
+    return scan_unique_template(screen, template, threshold, region.rect,
+                                frame_geometry.RENDER_SIZE, mode=mode, template_scale=template_scale)
+
+
 def _scan_unique_uncached(
     screen: np.ndarray, template: np.ndarray, threshold: float,
     region: tuple[int, int, int, int] | None, reference_size: tuple[int, int] | None,
@@ -959,11 +978,14 @@ def scan_repeated_templates(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     template_scale: float = 1.0,
+    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """Strict multi-target equivalent of the existing square suppression scan.
 
     The caller still owns row ordering, identity and enabled-state predicates.
     Invalid data or exhausted candidate budget cannot mean "nothing left".
+    An opted-in interior search may read game content; coordinates and trace
+    always describe the original frame.
     """
     _note_match_entry("scan_repeated_templates")
 
@@ -993,8 +1015,20 @@ def scan_repeated_templates(
 
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
+    search_frame, search_box, search_size = screen, region, reference_size
+    legacy_dy = 0
+    if prefer_content_view and region is not None and reference_size == frame_geometry.REFERENCE_SIZE:
+        content_box = frame_geometry.clip_legacy_region_to_render(region)
+        if content_box is not None and content_box[2:] == region[2:]:
+            try:
+                search_frame = frame_geometry.render_view(screen)
+            except ValueError:
+                pass
+            else:
+                search_box, search_size = content_box, frame_geometry.RENDER_SIZE
+                legacy_dy = region[1] - content_box[1]
     prepared, rejection = _strict_scan_response(
-        screen, template, region, reference_size, template_scale, mode,
+        search_frame, template, search_box, search_size, template_scale, mode,
     )
     if prepared is None:
         return finish(RepeatedScan(rejection=rejection))
@@ -1014,7 +1048,7 @@ def scan_repeated_templates(
                 overflow=(len(found) + 1, float(score)),
             )
         found.append(Match(
-            (offset_x + column + width // 2, offset_y + row + height // 2),
+            (offset_x + column + width // 2, offset_y + row + height // 2 + legacy_dy),
             float(score), float(template_scale),
         ))
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
@@ -1032,6 +1066,7 @@ def scan_repeated_with_fallback(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     text: bool = False,
+    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
@@ -1055,6 +1090,7 @@ def scan_repeated_with_fallback(
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=min_gap, max_matches=max_matches, mode=mode,
+        prefer_content_view=prefer_content_view,
     )
     if (
         active_backend() != "pc"
@@ -1079,7 +1115,7 @@ def scan_repeated_with_fallback(
             attempt = scan_repeated_templates(
                 screen, template, threshold, region=region, reference_size=reference_size,
                 min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
-                template_scale=scale,
+                template_scale=scale, prefer_content_view=prefer_content_view,
             )
             if attempt.rejection == "candidate_budget":
                 return attempt

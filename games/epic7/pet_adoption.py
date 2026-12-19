@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -26,6 +27,8 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
@@ -217,7 +220,9 @@ class PetAdoptionStateMachine:
         initial_state: PetAdoptionState = PetAdoptionState.HOUSE,
         buy_food: bool = False,
         buy_toys: bool = False,
+        content_pixels: bool = False,
     ) -> None:
+        self._content_pixels = content_pixels
         self.templates = (
             build_pet_adoption_templates(templates)
             if is_template_root(templates)
@@ -257,15 +262,56 @@ class PetAdoptionStateMachine:
             getattr(self.templates, Path(relative).stem)
             for relative in atom.alt_template_paths
         ))
-        reading = read_profile_group(screen, atom, templates)
-        if reading.truth is EvidenceTruth.ABSENT and atom.title_literal:
-            match = confirm_text_template(
-                screen, templates[0], atom.region, atom.title_literal, atom.reference_size,
-                threshold=atom.threshold,
-            )
-            if match is not None:
-                return replace(reading, truth=EvidenceTruth.PRESENT, candidate=match, selected_index=0)
+        with self._search_window(screen, atom.region) as (pixels, box, size):
+            local = replace(atom, region=box, reference_size=size, prefer_content_view=False) if self._content_pixels else atom
+            reading = read_profile_group(pixels, local, templates)
+            if reading.truth is EvidenceTruth.ABSENT and local.title_literal:
+                match = confirm_text_template(
+                    pixels, templates[0], local.region, local.title_literal, local.reference_size,
+                    threshold=local.threshold,
+                )
+                if match is not None:
+                    reading = replace(reading, truth=EvidenceTruth.PRESENT, candidate=match, selected_index=0)
+        if self._content_pixels and reading.candidate is not None:
+            match = self._reference_match(reading.candidate, atom.region)
+            if frame_geometry.to_render_point(match.center) is None:
+                return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "match_outside_content")
+            reading = replace(reading, candidate=match)
         return reading
+
+    @contextmanager
+    def _search_window(self, screen: np.ndarray, region: tuple[int, int, int, int]):
+        if not self._content_pixels:
+            yield screen, region, self._REFERENCE_SIZE
+            return
+        with trace_reference_window(screen, screen, region) as pixels:
+            size = (pixels.shape[1], pixels.shape[0])
+            yield pixels, (0, 0, *size), size
+
+    @staticmethod
+    def _reference_match(match: Match, box: tuple[int, int, int, int]) -> Match:
+        return replace(match, center=(match.center[0] + box[0], match.center[1] + box[1]))
+
+    def _buy_button_highlight(self, screen: np.ndarray, point: tuple[int, int]) -> bool:
+        if not self._content_pixels:
+            return button_highlight_visible(screen, point, self._REFERENCE_SIZE)
+        x, y = point
+        region = (x - 42, y, 84, 38)
+        content = frame_geometry.clip_legacy_region_to_render(region)
+        if content is None or content[2:] != region[2:]:
+            raise InvalidVisualMeasurement("宠物商店购买按钮色带不在原图内")
+        with trace_reference_window(screen, screen, region) as pixels:
+            return button_highlight_visible(pixels, (42, 0), (84, 38))
+
+    def _read_supply_row(self, screen: np.ndarray, row_y: int) -> ShopRow | None:
+        if self._content_pixels:
+            return read_shop_row(screen, row_y, SUPPLY_ROW, content_pixels=True)
+        return read_shop_row(screen, row_y, SUPPLY_ROW)
+
+    def original_closeout_page(self, screen: np.ndarray) -> str | None:
+        if self._content_pixels and self.completed_cycles and self.observe_page(screen) is PetAdoptionState.SHOP:
+            return state_label(PetAdoptionState.SHOP)
+        return None
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -300,6 +346,7 @@ class PetAdoptionStateMachine:
                 screen,
                 self.templates.shop_cooldown,
                 reference_size=self._REFERENCE_SIZE,
+                **({"content_pixels": True} if self._content_pixels else {}),
             )
         except (InvalidVisualMeasurement, cv2.error):
             return []
@@ -309,25 +356,26 @@ class PetAdoptionStateMachine:
         quote = self.pending_quote
         if quote is None or self.observe_page(screen) is not PetAdoptionState.SHOP:
             return False
-        after = read_shop_row(screen, quote.y, SUPPLY_ROW)
+        after = self._read_supply_row(screen, quote.y)
         if after is not None:
             # 商品名不参与同行证明：行位置、邻行、货币和配额已足够绑定。
-            if quote.debited(screen, replace(after, name=quote.name, price=quote.price)):
+            if quote.debited(
+                screen, replace(after, name=quote.name, price=quote.price),
+                content_pixels=self._content_pixels,
+            ):
                 return True
         return self._row_bought_out(screen, quote)
 
     def _row_bought_out(self, screen: np.ndarray, quote: ShopRow) -> bool:
         """整行买空：位置没滚动，这一行有冷却文字，或右侧「购买」按钮变灰。"""
-        if not quote.stable_neighbors(screen):
+        if not quote.stable_neighbors(screen, content_pixels=self._content_pixels):
             return False
         if any(
             abs(match.center[1] - quote.y) <= SHOP_ROW_TOLERANCE
             for match in self._cooldowns(screen)
         ):
             return True
-        return not button_highlight_visible(
-            screen, (SHOP_BUY_X, quote.y + SHOP_BUY_DY), self._REFERENCE_SIZE
-        )
+        return not self._buy_button_highlight(screen, (SHOP_BUY_X, quote.y + SHOP_BUY_DY))
 
     # ---- 动作构造 ----
 
@@ -385,9 +433,10 @@ class PetAdoptionStateMachine:
         paid = paid_reading.candidate
         if free_text is not None and hint_reading.truth is EvidenceTruth.ABSENT:
             hint = self.templates.evidence.atom("free_adopt_hint")
-            free_hint = find_exact_text(
-                screen, hint.region, "可免费领养1/1！", hint.reference_size,
-            )
+            with self._search_window(screen, hint.region) as (pixels, box, size):
+                free_hint = find_exact_text(pixels, box, "可免费领养1/1！", size)
+            if free_hint is not None and self._content_pixels:
+                free_hint = self._reference_match(free_hint, hint.region)
 
         if free_text is not None and free_hint is not None:
             self.adopt_checked = True
@@ -526,17 +575,15 @@ class PetAdoptionStateMachine:
             # 商品名是文字锚点（证据表里已登记 ``text_fallback``），逐行读取必须走
             # 公共入口，否则 PC 上那 2~3% 的尺度差一压就一行都认不出（12-08 实测
             # 原样 0.699/0.714、切尺度后 0.902/0.895）。
-            scan = scan_repeated_with_fallback(
-                atom,
-                screen,
-                getattr(self.templates, atom),
-                evidence.threshold,
-                region=evidence.region,
-                reference_size=self._REFERENCE_SIZE,
-                min_gap=SHOP_ROW_TOLERANCE,
-                max_matches=expected_rows,
-                text=evidence.text_fallback,
-            )
+            with self._search_window(screen, evidence.region) as (pixels, box, size):
+                scan = scan_repeated_with_fallback(
+                    atom, pixels, getattr(self.templates, atom), evidence.threshold,
+                    region=box, reference_size=size, min_gap=SHOP_ROW_TOLERANCE,
+                    max_matches=expected_rows, text=evidence.text_fallback,
+                    prefer_content_view=not self._content_pixels,
+                )
+            if self._content_pixels:
+                scan = replace(scan, matches=tuple(self._reference_match(m, evidence.region) for m in scan.matches))
             if scan.rejection is not None:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")
             if len(scan.matches) < expected_rows:
@@ -553,7 +600,10 @@ class PetAdoptionStateMachine:
                     int(name_match.center[0]) + SHOP_BUY_DX,
                     row_y + SHOP_BUY_DY,
                 )
-                if not (0 <= point[0] < width and 0 <= point[1] < height):
+                if self._content_pixels:
+                    if frame_geometry.to_render_point(point) is None:
+                        continue
+                elif not (0 <= point[0] < width and 0 <= point[1] < height):
                     continue
                 if self._row_sold_out(screen, row_y, point, cooldowns):
                     continue
@@ -569,10 +619,10 @@ class PetAdoptionStateMachine:
         """已经买完：这一行有冷却文字，或右侧「购买」按钮是灰的。"""
         if any(abs(row_y - row.center[1]) < SHOP_ROW_TOLERANCE for row in cooldowns):
             return True
-        return not button_highlight_visible(screen, button_point, self._REFERENCE_SIZE)
+        return not self._buy_button_highlight(screen, button_point)
 
     def _supply_quote(self, screen: np.ndarray, label: str, row_y: int) -> ShopRow | None:
-        quote = read_shop_row(screen, row_y, SUPPLY_ROW)
+        quote = self._read_supply_row(screen, row_y)
         if quote is None:
             return None
         return quote if quote.name == label else replace(quote, name=label)
@@ -596,6 +646,7 @@ class PetAdoptionStateMachine:
             price=None,
             currency=(922, 938) if redesigned else (942, 816),
             quantity=(894, 658, 134, 85) if redesigned else None,
+            content_pixels=self._content_pixels,
         ):
             raise ShopScanUnconfirmed(f"「{label}」确认框与同行商品、货币或授权数量不一致")
         return self._action(

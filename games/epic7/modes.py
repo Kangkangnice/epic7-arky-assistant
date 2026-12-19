@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from functools import partial
 from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -7,6 +8,7 @@ import numpy as np
 
 from auto_game_unified.games.epic7.arena import (
     ARENA_ENTRY_PAGE,
+    ArenaOriginalSettlementMachine,
     ArenaRunner,
     ArenaState,
     ArenaStateMachine,
@@ -253,6 +255,9 @@ class ModeSpec:
     # 空字符串表示未声明；None 刻意不展示内部轮次。
     player_result_unit: str | None = ""
     player_result_evidence: str = ""
+    # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
+    build_content_machine: MachineFactory | None = None
+    original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -268,53 +273,83 @@ def _build_arena(template_root: Path, state: str) -> ArenaStateMachine:
     )
 
 
-def _build_story(template_root: Path, state: str) -> StoryStateMachine:
+def _build_arena_original(template_root: Path, state: str) -> ArenaStateMachine:
+    machine = ArenaOriginalSettlementMachine(
+        build_templates(template_root), initial_state=ArenaState(state),
+    )
+    machine.allow_original_opponent_list = True
+    machine.allow_original_tabs = True
+    machine.allow_original_mode_switch = True
+    machine.allow_original_refresh = True
+    machine.allow_original_ticket_actions = True
+    return machine
+
+
+def _build_story(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> StoryStateMachine:
     return StoryStateMachine(
         build_story_templates(template_root / "story"),
         initial_state=StoryState(state),
         pc_rules=is_pc(template_root),
         story_cutscene=True,
+        content_pixels=content_pixels,
     )
 
 
-def _build_expedition(template_root: Path, state: str) -> ExpeditionStateMachine:
+def _build_expedition(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> ExpeditionStateMachine:
     return ExpeditionStateMachine(
         template_root / "expedition",
         initial_state=ExpeditionState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_tower(template_root: Path, state: str) -> TowerStateMachine:
+def _build_tower(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> TowerStateMachine:
     return TowerStateMachine(
         template_root / "tower",
         initial_state=TowerState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_repeat(template_root: Path, state: str) -> RepeatStateMachine:
+def _build_repeat(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> RepeatStateMachine:
     # repeat 素材目录与 pre_battle 的共享开战控件加载约定一致。
     return RepeatStateMachine(
         build_repeat_templates(template_root / "repeat"),
         initial_state=RepeatState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_side_story(template_root: Path, state: str) -> SideStoryStateMachine:
+def _build_side_story(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> SideStoryStateMachine:
     # 模板子目录是 templates/side_story，里面只放本路线独有的五张图；
     # 主线那一整套（队伍/战斗/剧情/结算）由 build_side_story_machine 从兄弟目录
     # templates/story 复用，不重新加载一遍。
-    return build_side_story_machine(template_root / "side_story", state)
+    return build_side_story_machine(template_root / "side_story", state, content_pixels=content_pixels)
 
 
-def _build_activity_story(template_root: Path, state: str) -> ActivityStoryStateMachine:
+def _build_activity_story(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> ActivityStoryStateMachine:
     # 同 _build_side_story：目录里只放本路线独有的三张图（标题 / 票券徽章 /
     # 免费的标记），主线那一整套从兄弟目录 templates/story 复用。
-    return build_activity_story_machine(template_root / "activity_story", state)
+    return build_activity_story_machine(template_root / "activity_story", state, content_pixels=content_pixels)
 
 
-def _build_blacksmith(template_root: Path, state: str) -> BlacksmithStateMachine:
+def _build_blacksmith(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> BlacksmithStateMachine:
     # 本路线自带模板目录：页面判据全部来自 templates/blacksmith，不跨路线复用。
-    return build_blacksmith_machine(template_root / "blacksmith", state)
+    return build_blacksmith_machine(template_root / "blacksmith", state, content_pixels=content_pixels)
 
 
 def _parse_blacksmith_hours(raw: object) -> Optional[float]:
@@ -348,20 +383,26 @@ def _blacksmith_runner_options(
     return {"duration_seconds": seconds}
 
 
-def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
+def _build_hero_synthesis(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> HeroSynthStateMachine:
     """两端使用同一英雄状态机和共享视觉观察。"""
     return HeroSynthStateMachine(
         build_hero_templates(template_root),
         initial_state=HeroSynthState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_shop_refresh(template_root: Path, state: str) -> ShopRefreshStateMachine:
+def _build_shop_refresh(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> ShopRefreshStateMachine:
     if state != ShopPhase.SCAN_TOP.value:
         raise ValueError(f"刷书签起始阶段无效：{state}")
     return ShopRefreshStateMachine(
         1,
         observer=build_shop_refresh_observer(template_root),
+        content_pixels=content_pixels,
     )
 
 
@@ -435,58 +476,79 @@ def _build_survivor(template_root: Path, state: str) -> SurvivorStateMachine:
     )
 
 
-def _build_world_boss(template_root: Path, state: str) -> WorldBossStateMachine:
+def _build_world_boss(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> WorldBossStateMachine:
     return WorldBossStateMachine(
         template_root / "world_boss",
         initial_state=WorldBossState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_labyrinth_stone(template_root: Path, state: str) -> LabyrinthStoneStateMachine:
+def _build_labyrinth_stone(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> LabyrinthStoneStateMachine:
     # 模板子目录是 templates/labyrinth_stone；工厂必须把它当根，不能当 templates 根。
     return LabyrinthStoneStateMachine(
         template_root / "labyrinth_stone",
         initial_state=LabyrinthStoneState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_knights_donation(template_root: Path, state: str) -> KnightsDonationStateMachine:
-    # 模板子目录是 templates/knights_donation；工厂必须把它当根，不能当 templates 根。
+def _build_knights_donation(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> KnightsDonationStateMachine:
     return KnightsDonationStateMachine(
         template_root / "knights_donation",
         initial_state=KnightsDonationState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_sanctuary(template_root: Path, state: str) -> SanctuaryStateMachine:
+def _build_sanctuary(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> SanctuaryStateMachine:
     # 模板子目录是 templates/sanctuary；工厂必须把它当根，不能当 templates 根。
     return SanctuaryStateMachine(
         template_root / "sanctuary",
         initial_state=SanctuaryState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_achievement(template_root: Path, state: str) -> AchievementStateMachine:
+def _build_achievement(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> AchievementStateMachine:
     # 与圣域反过来：成就的模板根是 templates/achievement，但 story 的跳过图在
     # templates/story/，所以工厂吃**总根**，由 build_achievement_templates 自己拼。
     return AchievementStateMachine(
         build_achievement_templates(template_root),
         initial_state=AchievementState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_pet_adoption(template_root: Path, state: str) -> PetAdoptionStateMachine:
+def _build_pet_adoption(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> PetAdoptionStateMachine:
     # 与成就同构：模板在 templates/pet_adoption，工厂吃总根由构建器自己拼。
     return PetAdoptionStateMachine(
         build_pet_adoption_templates(template_root),
         initial_state=PetAdoptionState(state),
+        content_pixels=content_pixels,
     )
 
 
-def _build_penguin_purchase(template_root: Path, state: str) -> PenguinPurchaseStateMachine:
+def _build_penguin_purchase(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> PenguinPurchaseStateMachine:
     # 模板在 templates/penguin_purchase，另复用 templates/sanctuary/forest_row.png。
     # 状态机每帧重判页面，default_state 只用于加载期校验，不拨状态。
-    return PenguinPurchaseStateMachine(build_penguin_purchase_templates(template_root))
+    return PenguinPurchaseStateMachine(
+        build_penguin_purchase_templates(template_root), content_pixels=content_pixels,
+    )
 
 
 def _craft_equipment_runner_options(
@@ -508,9 +570,13 @@ def _craft_equipment_runner_options(
     }
 
 
-def _build_craft_equipment(template_root: Path, state: str) -> CraftEquipmentStateMachine:
+def _build_craft_equipment(
+    template_root: Path, state: str, *, content_pixels: bool = False,
+) -> CraftEquipmentStateMachine:
     # 状态机每帧重判页面，default_state 只用于加载期校验，不拨状态。
-    return CraftEquipmentStateMachine(build_craft_equipment_templates(template_root))
+    return CraftEquipmentStateMachine(
+        build_craft_equipment_templates(template_root), content_pixels=content_pixels,
+    )
 
 
 def _build_story_star(template_root: Path, state: str) -> StoryStarStateMachine:
@@ -523,13 +589,14 @@ def _build_story_star(template_root: Path, state: str) -> StoryStarStateMachine:
 
 
 def _build_moonlight_theater(
-    template_root: Path, state: str
+    template_root: Path, state: str, *, content_pixels: bool = False,
 ) -> MoonlightStateMachine:
     # 模板子目录是 templates/moonlight_theater；两张复用图由证据档案用相对路径
     # （../side_story、../sanctuary）指过去，本目录里没有副本。
     return MoonlightStateMachine(
         template_root / "moonlight_theater",
         initial_state=MoonlightState(state),
+        content_pixels=content_pixels,
     )
 
 
@@ -765,6 +832,7 @@ MODE_SPECS = {
         # 竞技场默认10场，可按用户需要调整。
         default_cycles=10,
         build_machine=_build_arena,
+        build_content_machine=_build_arena_original,
         runner_type=ArenaRunner,
         # 已确认接力页面直接接管；其他起点走公共导航。
         resume_probe=_resume_probe(detect_resume_point, use_navigator=True),
@@ -817,6 +885,7 @@ MODE_SPECS = {
         default_state=StoryState.STAGE.value,
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_story,
+        build_content_machine=partial(_build_story, content_pixels=True),
         runner_type=StoryRunner,
         # 主线自动推进；999 是保护上限而非业务目标。
         # 体力预算及无法继续的关卡结论由路线自身判据处理。
@@ -870,6 +939,8 @@ MODE_SPECS = {
         default_state=ExpeditionState.HOME.value,
         states=frozenset(state.value for state in ExpeditionState),
         build_machine=_build_expedition,
+        build_content_machine=partial(_build_expedition, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=ExpeditionRunner,
         # 开局不无脑回大厅：导航链四级（战斗菜单/赛季菜单/远征主页）都开放接力，
         # 业务页从通缉传单一路到公开招募也都接得住。
@@ -928,6 +999,8 @@ MODE_SPECS = {
         default_state=TowerState.HOME.value,
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
+        build_content_machine=partial(_build_tower, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=TowerRunner,
         # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。
         default_cycles=25,
@@ -997,6 +1070,7 @@ MODE_SPECS = {
         default_state=RepeatState.TEAM.value,
         states=frozenset(state.value for state in RepeatState),
         build_machine=_build_repeat,
+        build_content_machine=partial(_build_repeat, content_pixels=True),
         runner_type=RepeatRunner,
         # 用户先选择副本并停在可刷页面；本路线不导航，须单独运行。
         needs_navigation=False,
@@ -1021,6 +1095,7 @@ MODE_SPECS = {
         # 复用主线状态集；地图及场景位置按当前画面识别。
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_side_story,
+        build_content_machine=partial(_build_side_story, content_pixels=True),
         runner_type=SideStoryRunner,
         # 自动推进本期关卡；99 是保护上限，真实终点由支线路线证据判定。
         default_cycles=99,
@@ -1063,6 +1138,8 @@ MODE_SPECS = {
         default_state=MoonlightState.ENTRY.value,
         states=frozenset(state.value for state in MoonlightState),
         build_machine=_build_moonlight_theater,
+        build_content_machine=partial(_build_moonlight_theater, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=MoonlightRunner,
         reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
         # 巡检免费与已有门票，不购买金币门票；99 为保护上限。
@@ -1103,6 +1180,7 @@ MODE_SPECS = {
         default_state=HeroSynthState.HERO_LIST.value,
         states=frozenset(state.value for state in HeroSynthState),
         build_machine=_build_hero_synthesis,
+        build_content_machine=partial(_build_hero_synthesis, content_pixels=True),
         runner_type=HeroSynthRunner,
         # 传送奖励属于不可逆交易回执；同外观的公共奖励守卫必须让路线先核验。
         # 共享关闭控件标定中心(960,843)。
@@ -1145,6 +1223,7 @@ MODE_SPECS = {
         default_state=ShopPhase.SCAN_TOP.value,
         states=frozenset({ShopPhase.SCAN_TOP.value}),
         build_machine=_build_shop_refresh,
+        build_content_machine=partial(_build_shop_refresh, content_pixels=True),
         runner_type=ShopRefreshRunner,
         # 默认**不付费刷新**（0 次）：秘密商店自己会随时间自动刷新，每天进去扫一遍、
         # 把自动刷出来的目标商品买掉即可 —— 0 次不花天空石，所以是安全默认值。
@@ -1224,6 +1303,7 @@ MODE_SPECS = {
         # 独有页面（观看故事页）不占新状态 —— 它每帧靠画面现判。
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_activity_story,
+        build_content_machine=partial(_build_activity_story, content_pixels=True),
         runner_type=ActivityStoryRunner,
         # 「一次把本期看完」⇒ 没有「看几遍」的概念，次数不给用户选。
         # 99 只是兜底上限；真实终点是右下角按钮**不再消耗票**，那一步抛
@@ -1253,6 +1333,7 @@ MODE_SPECS = {
         default_state=BlacksmithState.HOME.value,
         states=frozenset(state.value for state in BlacksmithState),
         build_machine=_build_blacksmith,
+        build_content_machine=partial(_build_blacksmith, content_pixels=True),
         runner_type=BlacksmithRunner,
         # 路线按运行时长跑，没有「打几轮」的概念：completed_cycles 只在整轮业务收尾时
         # 增加，本路线没有整轮终点（靠到时或人工停止收工）⇒ 给 1 并禁止编辑，
@@ -1282,6 +1363,7 @@ MODE_SPECS = {
         default_state=WorldBossState.HOME.value,
         states=frozenset(state.value for state in WorldBossState),
         build_machine=_build_world_boss,
+        build_content_machine=partial(_build_world_boss, content_pixels=True),
         runner_type=WorldBossRunner,
         # 每天固定 2 次（主页「剩余/上限」就是 2），用户明确要求「不要让我选择次数」。
         default_cycles=2,
@@ -1353,6 +1435,8 @@ MODE_SPECS = {
             if state is not KnightsDonationState.FINISHED
         ),
         build_machine=_build_knights_donation,
+        build_content_machine=partial(_build_knights_donation, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=KnightsDonationRunner,
         # 骑士团支援奖励属于路线自身回执，不允许公共奖励守卫抢先关闭。
         # 同帧 reward_title 0.99999 @(960,302)、通用关闭1.0000 @(960,843)。
@@ -1420,6 +1504,7 @@ MODE_SPECS = {
             if state is not LabyrinthStoneState.FINISHED
         ),
         build_machine=_build_labyrinth_stone,
+        build_content_machine=partial(_build_labyrinth_stone, content_pixels=True),
         runner_type=LabyrinthStoneRunner,
         # 迷宫采购一天一次，跑一遍就结束 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1484,6 +1569,7 @@ MODE_SPECS = {
             if state is not SanctuaryState.FINISHED
         ),
         build_machine=_build_sanctuary,
+        build_content_machine=partial(_build_sanctuary, content_pixels=True),
         runner_type=SanctuaryRunner,
         # 每天跑一遍就够：圣域材料按天刷新，收完就没有可领的了 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1532,6 +1618,7 @@ MODE_SPECS = {
             if state is not AchievementState.DONE
         ),
         build_machine=_build_achievement,
+        build_content_machine=partial(_build_achievement, content_pixels=True),
         runner_type=AchievementRunner,
         # 一天领一遍就够，领完当天不会再长出来 ⇒ 不给用户选次数。
         cycles_editable=False,
@@ -1581,6 +1668,8 @@ MODE_SPECS = {
             if state is not PetAdoptionState.FINISHED
         ),
         build_machine=_build_pet_adoption,
+        build_content_machine=partial(_build_pet_adoption, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PetAdoptionRunner,
         # 每天免费领养一次、商店用品按周刷新，跑一遍就够，不给用户选次数。
         cycles_editable=False,
@@ -1626,6 +1715,8 @@ MODE_SPECS = {
             if page not in (PenguinPage.UNKNOWN, PenguinPage.CURRENCY_SHORT)
         ),
         build_machine=_build_penguin_purchase,
+        build_content_machine=partial(_build_penguin_purchase, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PenguinPurchaseRunner,
         # 一轮 = 50 只，默认 10 轮 = 500 只；次数框表达的是轮数，可调整。
         default_cycles=PENGUIN_DEFAULT_CYCLES,
@@ -1668,6 +1759,8 @@ MODE_SPECS = {
             page.value for page in CraftPage if page is not CraftPage.UNKNOWN
         ),
         build_machine=_build_craft_equipment,
+        build_content_machine=partial(_build_craft_equipment, content_pixels=True),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=CraftEquipmentRunner,
         # 一轮 = 10 件，默认 20 轮 = 200 件；次数框表达的是轮数，可调整。
         default_cycles=CRAFT_DEFAULT_CYCLES,
@@ -1767,6 +1860,7 @@ MODE_SPECS = {
             if state is not CommunityState.DONE
         ),
         build_machine=build_community_machine,
+        build_content_machine=partial(build_community_machine, content_pixels=True),
         runner_type=CommunityRunner,
         # 每天跑一遍就够：三条任务与兑换清单都是按天刷新的 ⇒ 不给用户选次数。
         cycles_editable=False,

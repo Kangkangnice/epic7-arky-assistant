@@ -1,16 +1,21 @@
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind,
     ShopObservation,
     ShopPage,
     ShopRowObservation,
+    SHOP_LIST_CONTENT_REGION,
     build_shop_refresh_observer,
+    raw_list_fingerprint,
+    raw_shop_scroll_difference,
 )
 from auto_game_unified.games.epic7.shop_refresh import (
     COVENANT_PRICE,
@@ -592,6 +597,51 @@ def test_scroll_requires_motion_then_two_stable_shop_frames():
 
     assert len(swipes) == 1
     assert machine.phase is ShopPhase.SCAN_BOTTOM
+
+
+@pytest.mark.parametrize("sample", ["a", "b", "c"])
+@pytest.mark.parametrize("path", ["ordered", "unchanged", "bounced"])
+def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
+    legacy = [_fixture(f"shop_scroll_{stage}_live_20260914_{sample}")
+              for stage in ("top", "peak", "bottom")]
+    raw = [frame_geometry.render_view(image) for image in legacy]
+    observer = build_shop_refresh_observer(TEMPLATES)
+    measured = [observer.observe(image) for image in legacy]
+    sequence = {"ordered": (1, 2, 2), "unchanged": (0,) * 12,
+                "bounced": (1,) + (0,) * 11}[path]
+
+    def replay(frames, readings, *, native):
+        machine = ShopRefreshStateMachine(1)
+        machine.complete_top_scan()
+        clock, clicks, swipes = _Clock(), [], []
+        by_frame = {id(frame): result for frame, result in zip(frames, readings, strict=True)}
+
+        class RecordedObservation:
+            def observe(self, screen):
+                return by_frame[id(screen)]
+
+        runner = ShopRefreshRunner(
+            machine, _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
+                              swipes=swipes, logs=[]),
+            observer=RecordedObservation(), sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
+        )
+        if native:
+            runner._visual_difference = raw_shop_scroll_difference
+        if path == "ordered":
+            runner._scroll_to_bottom(frames[0], readings[0])
+        else:
+            with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
+                runner._scroll_to_bottom(frames[0], readings[0])
+        assert clicks == []
+        return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
+                               for a, b, ms in swipes]
+
+    original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
+                for result, image in zip(measured, raw, strict=True)]
+    expected = ShopPhase.SCAN_BOTTOM if path == "ordered" else ShopPhase.STOPPED
+    # SCAN_BOTTOM is the runner's next phase, not proof of the physical bottom.
+    planned = [((1300, 798), (1300, 168), 500)] * (1 if path == "ordered" else 2)
+    assert replay(raw, original, native=True) == replay(legacy, measured, native=False) == (expected, planned)
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])

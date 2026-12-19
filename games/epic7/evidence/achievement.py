@@ -25,6 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.evidence.common import (
@@ -134,25 +135,38 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
     )
 
 
+def _physical_region(region: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    return frame_geometry.ContentSearchRegion.from_legacy(region).rect
+
+
 def claim_all_green_ratio(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> float | None:
     """「全部领取」绿亮像素占比；未知区域不得当成灰态。"""
     low, high = CLAIM_ALL_GREEN_HSV
+    region = REGIONS["claim_all"]
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
+        region, reference_size = _physical_region(region), frame_geometry.RENDER_SIZE
     return hsv_fraction(
-        screen, REGIONS["claim_all"], reference_size, lower=low, upper=high,
+        screen, region, reference_size, lower=low, upper=high,
         round_endpoints=True,
     )
 
 
-def selected_class_index(screen: np.ndarray) -> int | None:
+def selected_class_index(screen: np.ndarray, *, content_pixels: bool = False) -> int | None:
     """Require a single blue highlighted category in the four supported rows."""
     selected = []
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
     for index, (_, y) in enumerate(CLASS_ICON_POINTS):
+        region = (37, y - 32, 97, 65)
         fraction = hsv_fraction(
-            screen, (37, y - 32, 97, 65), REFERENCE_SIZE,
+            screen, _physical_region(region) if content_pixels else region,
+            frame_geometry.RENDER_SIZE if content_pixels else REFERENCE_SIZE,
             lower=(85, 70, 80), upper=(135, 255, 255),
         )
         if fraction is not None and fraction >= 0.35:
@@ -165,11 +179,16 @@ def find_class_dot(
     index: int,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> tuple[int, int] | None:
     """第 ``index``（0 起）个分类图标左上角那颗橙红角标的中心；没有就返回 None。"""
     if not 0 <= index < CLASS_COUNT:
         raise ValueError(f"分类下标越界：{index}")
-    x, y, width, height = CLASS_DOT_ZONES[index]
+    region = CLASS_DOT_ZONES[index]
+    if content_pixels:
+        frame_geometry.require_render_frame(screen)
+        region, reference_size = _physical_region(region), frame_geometry.RENDER_SIZE
+    x, y, width, height = region
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
     left = round(x * scale_x)
@@ -198,7 +217,7 @@ def find_class_dot(
             continue
         return (
             round(left + centroids[blob][0]),
-            round(top + centroids[blob][1]),
+            round(top + centroids[blob][1]) + (frame_geometry.LEGACY_TOP if content_pixels else 0),
         )
     return None
 
@@ -207,11 +226,12 @@ def class_dots(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> dict[int, tuple[int, int]]:
     """4 个分类里哪些还挂着角标 -> ``{下标: 角标中心}``。"""
     found: dict[int, tuple[int, int]] = {}
     for index in range(CLASS_COUNT):
-        dot = find_class_dot(screen, index, reference_size=reference_size)
+        dot = find_class_dot(screen, index, reference_size=reference_size, content_pixels=content_pixels)
         if dot is not None:
             found[index] = dot
     return found

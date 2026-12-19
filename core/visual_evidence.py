@@ -73,6 +73,8 @@ class AtomEvidence:
     # 也不会让别的锚点继承。默认空 ⇒ 绝大多数锚点的行为与从前逐字节一致。
     # 可用于页面标题，也可为已核对前景页面和启用态的按钮提供文字佐证。
     title_literal: str = ""
+    # Opt in to the same legacy search pixels through a content view or exact local window.
+    prefer_content_view: bool = False
 
 
 @dataclass(frozen=True)

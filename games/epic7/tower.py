@@ -10,20 +10,22 @@
 - 首次阶段选择缺独立实现，遇到无法识别的页面按安全路径停止。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from time import sleep as default_sleep
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
     BattleObservation,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -35,6 +37,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.games.epic7.stamina import (
     STAMINA_REGIONS,
@@ -42,11 +45,13 @@ from auto_game_unified.games.epic7.stamina import (
     next_stamina_decision,
 )
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change
+from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     battle_scene_visible,
+    battle_scene_visible_content,
     observe_battle_controls,
+    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
@@ -68,6 +73,10 @@ from auto_game_unified.games.epic7.transactional_runner_base import (
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
+if TYPE_CHECKING:
+    from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
+
+
 class TowerState(Enum):
     HOME = "home"
     FLOOR_LIST = "floor_list"
@@ -79,6 +88,26 @@ class TowerState(Enum):
     # 打满 25 层后弹出的「征服欧多马顿塔」叙述屏 —— **整条路线的终点**。
     # 认出它 ⇒ 立刻收工（``FloorsConquered``，退出码 2），**不点任何东西**。
     CONQUERED = "conquered"
+
+
+class TowerContentBattleEvidence(Enum):
+    """Read-only observations, never a route or input decision."""
+
+    INCONCLUSIVE = "inconclusive"
+    FAILED = "failed"
+    CLEAR = "clear"
+    CARD = "card"
+    MANUAL_HUD = "manual_hud"
+    AUTO_HUD = "auto_hud"
+
+
+@dataclass(frozen=True, slots=True)
+class TowerContentAutoHint:
+    """Geometry comparison only, never an action or foreground clearance."""
+
+    content_point: tuple[int, int]
+    score: float
+    foreground: str = "unverified"
 
 
 # 日志用画面名：state.value -> 中文画面描述
@@ -295,7 +324,9 @@ class TowerStateMachine:
         templates: TowerTemplates | Path,
         *,
         initial_state: TowerState = TowerState.HOME,
+        content_pixels: bool = False,
     ) -> None:
+        self._content_pixels = content_pixels
         self.templates = (
             build_tower_templates(templates)
             if is_template_root(templates)
@@ -335,6 +366,8 @@ class TowerStateMachine:
         # 「接力」进来的落点；None = 本轮是正常从月塔主页开始的。
         self.resumed_from: Optional[TowerState] = None
 
+    _original_battle_frames = False
+
     def resume_from(self, state: TowerState) -> None:
         """拨到用户停下的那一步，原样接管进度继续往下跑。
 
@@ -353,6 +386,64 @@ class TowerStateMachine:
 
     # ---- 基础工具 ----
 
+    def _measure_match(
+        self,
+        screen: np.ndarray,
+        region: tuple[int, int, int, int],
+        read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
+    ) -> Match | None:
+        if not self._content_pixels:
+            return read(screen, region, self._REFERENCE_SIZE)
+        x, y, w, h = region
+        with trace_reference_window(screen, screen, region) as pixels:
+            match = read(pixels, (0, 0, w, h), (w, h))
+        if match is None:
+            return None
+        point = (x + match.center[0], y + match.center[1])
+        if frame_geometry.to_render_point(point) is None:
+            return None
+        return replace(match, center=point)
+
+    def _raw_manual_toggle(self, screen: np.ndarray) -> Match | None:
+        """Require same-frame glyph and aligned manual geometry, with cover vetoes."""
+        if not self._content_pixels or not valid_game_frame_content(screen):
+            return None
+        hint = self._content_battle_match(screen, "auto_off")
+        if hint is None or not frame_geometry.is_content_point(hint.center):
+            return None
+        if any(self._content_battle_anchor(screen, name) for name in (
+            "battle_failed", "result_clear", "card_decide", "card_hint", "conquer_title",
+            "battle_guide_title", "hero_restore_title", "prepare_title", "team_battle_start",
+        )):
+            return None
+        if any(self._find_stamina(screen, name) is not None for name in (
+            "stamina_popup", "stamina_material", "stamina_confirm",
+        )):
+            return None
+        if observe_battle_controls_content(
+            screen, dark_manual_corroboration=lambda: True,
+        ) is not BattleControls.MANUAL_CONTROLS:
+            return None
+        point = frame_geometry.to_legacy_point(hint.center)
+        return replace(hint, center=point) if point is not None else None
+
+    def _battle_visible(self, screen: np.ndarray) -> bool:
+        if self._content_pixels:
+            return battle_scene_visible_content(screen) or self._raw_manual_toggle(screen) is not None
+        return battle_scene_visible(screen)
+
+    def original_closeout_page(self, screen: np.ndarray) -> str | None:
+        if not self._content_pixels:
+            return None
+        if self._overlay_kind(screen) is not None:
+            return None
+        if self._locate(screen, "battle_failed") is not None:
+            return "战斗失败"
+        for state in (TowerState.CONQUERED, TowerState.HOME, TowerState.TEAM, TowerState.FLOOR_LIST):
+            if self.is_in_state(screen, state):
+                return state_label(state)
+        return None
+
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         template = getattr(self.templates, name)
         if template is None:
@@ -364,13 +455,21 @@ class TowerStateMachine:
                     f"{type(self).__name__}._OPTIONAL_TEMPLATES 并说明理由"
                 )
             return None
+        return self._measure_match(
+            screen, self._REGIONS[name],
+            lambda pixels, region, size: self._locate_window(pixels, template, name, region, size),
+        )
+
+    def _locate_window(
+        self, screen: np.ndarray, template: np.ndarray, name: str,
+        region: tuple[int, int, int, int], size: tuple[int, int],
+    ) -> Match | None:
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
-        region = self._REGIONS[name]
         if self.templates.shared_only and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
             # 模拟器不适用此门槛（battle_guide 遮盖夹具，见 `test_every_fixture_matches_exactly_one_page`）。
             foreground = find_best_template(
-                screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK
+                screen, template, region, size, mode=MATCH_MODE_WHITE_MASK
             )
             if foreground is None or foreground.score < 0.55:
                 return None
@@ -380,7 +479,7 @@ class TowerStateMachine:
             template,
             self._THRESHOLDS.get(name, self._THRESHOLD),
             region=region,
-            reference_size=self._REFERENCE_SIZE,
+            reference_size=size,
             # 比对口径由证据画像声明（`auto_off` 是背景无关的白掩膜，其余是原样 RGB）。
             # 这里**只转发**，不在路线里复刻预处理 —— 复刻就是把同一个判据抄成两份。
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
@@ -392,12 +491,12 @@ class TowerStateMachine:
             # This text is misread by OCR on one PC capture. The bright title
             # shape is used with the independent battle button in the same frame.
             candidate = find_best_template(
-                screen, template, region, self._REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH
+                screen, template, region, size, mode=MATCH_MODE_SMOOTH
             )
             return candidate if candidate is not None and candidate.score >= 0.90 else None
         if name in SHARED_TEXT_LABELS:
             return confirm_text_template(
-                screen, template, region, SHARED_TEXT_LABELS[name], self._REFERENCE_SIZE
+                screen, template, region, SHARED_TEXT_LABELS[name], size
             )
         return None
 
@@ -427,7 +526,7 @@ class TowerStateMachine:
             # 局内：要么认得出结算页（最后一下打完了），要么场面判据成立。
             return (
                 self._locate(screen, "result_clear") is not None
-                or battle_scene_visible(screen)
+                or self._battle_visible(screen)
             )
         if state in {TowerState.CARD, TowerState.CARD_CONFIRM}:
             return (
@@ -506,12 +605,12 @@ class TowerStateMachine:
         签名与 ``next_stamina_decision`` 要的 ``locate`` 一致，所以两段式决策
         可以直接拿它当参数，不必在路线里复刻一遍预处理。
         """
-        return find_template(
-            screen,
-            getattr(self.templates, name),
-            self._STAMINA_POPUP_THRESHOLD,
-            region=STAMINA_REGIONS[name],
-            reference_size=self._REFERENCE_SIZE,
+        return self._measure_match(
+            screen, STAMINA_REGIONS[name],
+            lambda pixels, region, size: find_template(
+                pixels, getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
+                region=region, reference_size=size,
+            ),
         )
 
     def _stamina_shortage(self, screen: np.ndarray) -> bool:
@@ -639,7 +738,7 @@ class TowerStateMachine:
             # 自动战斗开启后这个图标会消失；用「图标没了但仍在局内」判成功。
             if (
                 self._locate(screen, "auto_off") is None
-                and battle_scene_visible(screen)
+                and self._battle_visible(screen)
             ):
                 return TowerState.BATTLE
             return None
@@ -661,13 +760,175 @@ class TowerStateMachine:
 
     # ---- 战斗监督 ----
 
+    def _content_battle_match(
+        self, render: np.ndarray, name: str, *, legacy_source: np.ndarray | None = None,
+    ) -> Match | None:
+        # Exact local search, including any border pixels inside that window.
+        # Shadow returns content coordinates; the default supervisor still
+        # exchanges old action points at the horizontal Runtime boundary.
+        region = self._REGIONS[name]
+        template = getattr(self.templates, name)
+        if template is None:
+            raise ValueError(f"unsupported tower content battle anchor: {name}")
+        source = render if legacy_source is None else legacy_source
+        with trace_reference_window(source, render, region) as pixels:
+            height, width = pixels.shape[:2]
+            local_region = (0, 0, width, height)
+            local_size = (width, height)
+            hit = locate_with_fallback(
+                name, pixels, template,
+                self._THRESHOLDS.get(name, self._THRESHOLD),
+                region=local_region, reference_size=local_size,
+                mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
+            )
+            text = SHARED_TEXT_LABELS.get(name)
+            if hit is None and text is not None:
+                hit = confirm_text_template(pixels, template, local_region, text, local_size)
+        if hit is None:
+            return None
+        x, y = region[:2]
+        if legacy_source is None:
+            y -= frame_geometry.LEGACY_TOP
+        return Match((x + hit.center[0], y + hit.center[1]), hit.score, hit.scale)
+
+    def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
+        return self._content_battle_match(render, name) is not None
+
+    def observe_battle_content(self, render: np.ndarray) -> TowerContentBattleEvidence:
+        """Shadow the confirmed battle phase on a raw RGB frame, without any action.
+
+        A recognized result wins over HUD remnants; inconclusive is not a
+        non-battle verdict. This does not detect entry to battle, confirm a floor,
+        or supply an auto-toggle point. Production still uses observe_battle.
+        """
+        evidence = TowerContentBattleEvidence
+        if (
+            self.state is not TowerState.BATTLE
+            or self._REFERENCE_SIZE != frame_geometry.REFERENCE_SIZE
+        ):
+            return evidence.INCONCLUSIVE
+        try:
+            if not valid_game_frame_content(render):
+                return evidence.INCONCLUSIVE
+            if self._content_battle_anchor(render, "battle_failed"):
+                return evidence.FAILED
+            if self._content_battle_anchor(render, "result_clear"):
+                return evidence.CLEAR
+            decide = self._content_battle_anchor(render, "card_decide")
+            hint = self._content_battle_anchor(render, "card_hint")
+            if decide and hint:
+                return evidence.CARD
+            if decide or hint:
+                return evidence.INCONCLUSIVE
+            layout = observe_battle_controls_content(render)
+            if layout is BattleControls.AUTO_CONTROLS:
+                return evidence.AUTO_HUD
+            if self._content_battle_anchor(render, "auto_off"):
+                return evidence.MANUAL_HUD
+            # Three rings on a dark background alone are not reliable raw evidence.
+            if layout is BattleControls.MANUAL_CONTROLS:
+                return evidence.MANUAL_HUD
+        except ValueError:
+            # Incompatible search/crop geometry must not be taken as no result veto.
+            pass
+        return evidence.INCONCLUSIVE
+
+    def inspect_content_auto_hint(
+        self, render: np.ndarray, *, foreground_guard: "Epic7GlobalPopupGuard",
+    ) -> TowerContentAutoHint | None:
+        """Read a candidate in content pixels, even a match is not safe to dispatch.
+
+        A known/unsafe cover or an unsupported probe suppresses the hint.
+        The global raw reader is partial: its ordinary miss only permits a
+        geometry comparison, never attests that the foreground is clear.
+        """
+        if self.observe_battle_content(render) is not TowerContentBattleEvidence.MANUAL_HUD:
+            return None
+        foreground = foreground_guard.inspect_original(render)
+        if (
+            foreground.status != "not_covered"
+            or foreground.name is not None
+            or foreground.reason != "unverified-foreground"
+        ):
+            return None
+        try:
+            if any(self._content_battle_anchor(render, name) for name in (
+                "battle_guide_title", "hero_restore_title",
+            )):
+                return None
+            for name in ("stamina_popup", "stamina_material", "stamina_confirm"):
+                roi = frame_geometry.render_roi_for_legacy_region(render, STAMINA_REGIONS[name])
+                if roi is None:
+                    return None
+                # Unlike purchasing stamina, a partial modal is enough to veto
+                # an overlay-sensitive geometry hint.
+                if find_template(
+                    roi.pixels, getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
+                ) is not None:
+                    return None
+            anchor = self._content_battle_match(render, "auto_off")
+            if anchor is None or not frame_geometry.is_content_point(anchor.center):
+                return None
+            return TowerContentAutoHint(anchor.center, anchor.score)
+        except ValueError:
+            return None
+
+    def _observe_original_battle(
+        self, screen: np.ndarray, previous_screen: np.ndarray | None,
+    ) -> BattleObservation:
+        """Observe the active battle on original RGB without authorizing input."""
+        frame_geometry.require_render_frame(screen)
+        evidence = self.observe_battle_content(screen)
+        terminal = evidence in {
+            TowerContentBattleEvidence.FAILED,
+            TowerContentBattleEvidence.CLEAR,
+            TowerContentBattleEvidence.CARD,
+        }
+        # Only strict control layout may be admitted as scene evidence here.
+        # A dark manual hint is still observational and does not grant input.
+        manual_layout = (
+            evidence is TowerContentBattleEvidence.MANUAL_HUD
+            and observe_battle_controls_content(screen) is BattleControls.MANUAL_CONTROLS
+        )
+        toggle = None if terminal else self._raw_manual_toggle(screen)
+        auto = evidence is TowerContentBattleEvidence.AUTO_HUD
+        valid = valid_game_frame_content(screen)
+        return BattleObservation(
+            pre_battle_visible=False,
+            battle_visible=auto or manual_layout or toggle is not None,
+            result_visible=terminal,
+            frame_valid=valid,
+            auto_state=(
+                AutoBattleState.MANUAL if toggle is not None else
+                AutoBattleState.AUTO if auto else AutoBattleState.UNKNOWN
+            ),
+            auto_point=None if toggle is None else toggle.center,
+            business_progress=valid and meaningful_change_content(previous_screen, screen),
+            allowed_action=None,
+            auto_evidence=evidence.value,
+        )
+
     def observe_battle(
         self,
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
+        if self._original_battle_frames:
+            return self._observe_original_battle(screen, previous_screen)
+        render = (
+            frame_geometry.canonical_render_view(screen)
+            if self._REFERENCE_SIZE == frame_geometry.REFERENCE_SIZE else None
+        )
+
+        def locate(name: str) -> Match | None:
+            if render is None or getattr(self.templates, name) is None:
+                return self._locate(screen, name)
+            return self._content_battle_match(render, name, legacy_source=screen)
+
+        # Keep the default layout/waiver and settlement ordering intact. Only
+        # the bounded control and terminal-anchor pixel reads are migrated.
         controls = observe_battle_controls(screen)
-        auto = self._locate(screen, "auto_off")
+        auto = locate("auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
         # 布局强证据与图标弱证据的合并见 `resolve_auto_state`。
         resolved = resolve_auto_state(controls, auto is not None)
@@ -688,21 +949,21 @@ class TowerStateMachine:
             # 真落到准备战斗页说明上一层的「下一层」没点成，那由状态超时兜。
             pre_battle_visible=False,
             battle_visible=(
-                self._locate(screen, "card_decide") is None
-                and self._locate(screen, "card_hint") is None
-                and battle_scene_visible(screen)
+                locate("card_decide") is None
+                and locate("card_hint") is None
+                and self._battle_visible(screen)
             ),
             # 三选一、FAILED 及 CLEAR 均为战斗结束证据。
             # FAILED 交回状态机走 FloorTooHard 正常退出（夹具 `fixtures/epic7_tower/battle_failed.png`）。
             result_visible=(
                 (
-                    self._locate(screen, "card_decide") is not None
-                    and self._locate(screen, "card_hint") is not None
+                    locate("card_decide") is not None
+                    and locate("card_hint") is not None
                 )
-                or self._locate(screen, "battle_failed") is not None
+                or locate("battle_failed") is not None
                 # 顶层可直接进入 CLEAR（标定 0.8913）；双端共享此正向结算证据。
                 # 交回状态机后由 RESULT / CONQUERED 收尾，不增加战斗或资源授权。
-                or self._locate(screen, "result_clear") is not None
+                or locate("result_clear") is not None
             ),
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
@@ -817,6 +1078,12 @@ class TowerStateMachine:
             if self._locate(screen, "battle_failed") is not None:
                 self._required(screen, "battle_failed")
                 raise FloorTooHard("月塔这一层打不过（战斗 FAILED 结算页）")
+            # Raw auto-off hints alone do not authorize input. The existing
+            # original-frame battle supervisor decides which evidence is usable.
+            if self._content_pixels:
+                if self._battle_visible(screen):
+                    return None
+                raise UnrecognizedScreen("月塔原图战斗画面未获得明确布局证据")
             auto_off = self._locate(screen, "auto_off")
             if auto_off is not None:
                 if self.auto_click_attempted:
@@ -828,7 +1095,7 @@ class TowerStateMachine:
                     target_states=(TowerState.BATTLE,),
                     reason="识别到自动战斗关闭，开启自动战斗",
                 )
-            if battle_scene_visible(screen):
+            if self._battle_visible(screen):
                 return None
             raise UnrecognizedScreen("月塔战斗画面未识别")
 
@@ -1078,6 +1345,7 @@ class TowerRunner(TransactionalRunnerBase):
             recovery_gate=recovery_gate,
             battle_supervisor=battle_supervisor,
         )
+        machine._original_battle_frames = getattr(runtime, "raw_landscape_capture", False) is True
         self.stamina_enabled = stamina_enabled
         self.stamina_limit = stamina_limit
         self.machine.stamina_budget = StaminaBudget(

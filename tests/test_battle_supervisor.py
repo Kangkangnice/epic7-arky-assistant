@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -11,6 +12,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
+    valid_game_frame_content,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
@@ -33,6 +35,24 @@ def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
     expected = bool(np.std(frame) >= 5.0)
     assert valid_game_frame(frame) is expected
 
+
+
+def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(monkeypatch):
+
+    render = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    render[:, 1862:] = 255
+    legacy = legacy_frame_archive.embed_render_frame(render)
+    assert valid_game_frame(legacy)
+    assert not valid_game_frame(render)  # Old implicit ratios would crop away all evidence.
+
+    def forbid_canvas(*_args):
+        pytest.fail("content validation must not allocate an entire legacy canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
+    assert valid_game_frame_content(render)
+    assert not valid_game_frame_content(np.zeros_like(render))
+    with pytest.raises(ValueError, match="raw game RGB"):
+        valid_game_frame_content(legacy)
 
 def test_default_battle_budgets():
     config = BattleConfig(mode="test")
@@ -147,6 +167,36 @@ def test_known_pre_battle_business_popup_returns_control_without_clicking():
     assert gate.locked is False
     assert clicks == []
     assert diagnostics == []
+
+
+@pytest.mark.parametrize("control", ["auto", "allowed_action"])
+def test_first_result_frame_vetoes_background_input_before_confirmation(control):
+    if control == "auto":
+        background = BattleObservation(False, True, False, True, AutoBattleState.MANUAL,
+                                       auto_point=(1800, 70))
+    else:
+        background = BattleObservation(True, False, False, True, AutoBattleState.UNKNOWN,
+                                       allowed_action=("battle-start", (1258, 1043)))
+    conflict = replace(background, result_visible=True)
+    supervisor, gate, observe, clicks, _, diagnostics = make_supervisor(
+        [background, conflict, conflict],
+        config_overrides={"battle_start_action_name": "battle-start"},
+    )
+
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not supervisor.runtime.battle_entry_committed
+    assert not gate.locked and not clicks and not diagnostics
+
+
+def test_transient_result_cannot_join_two_manual_frames_into_stable_input():
+    manual = BattleObservation(False, True, False, True, AutoBattleState.MANUAL,
+                               auto_point=(1800, 70))
+    conflict = replace(manual, result_visible=True)
+    result = replace(manual, battle_visible=False, result_visible=True,
+                     auto_state=AutoBattleState.UNKNOWN, auto_point=None)
+    supervisor, _, observe, clicks, _, _ = make_supervisor([manual, conflict, manual, result, result])
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not clicks
 
 
 def test_pre_battle_business_first_frame_freezes_stable_background_action():
@@ -873,3 +923,39 @@ def test_supervisor_authorizes_only_the_exact_battle_start_action():
     ]
     assert seen_at_click == [False, True], "切换误授权或真正开战没拿到授权"
     assert gate.locked is False
+
+
+def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monkeypatch):
+    from auto_game_unified.core import battle_supervisor, frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    files = (
+        "epic7_navigation/lobby.png",
+        "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
+        "epic7_story/battle_auto_on_live_20260809.png",
+        "epic7_tower/battle_failed.png",
+    )
+    ready = []
+    original = battle_supervisor.valid_game_frame_content
+
+    def note_content(rgb):
+        ready.append(rgb.shape)
+        return original(rgb)
+
+    monkeypatch.setattr(battle_supervisor, "valid_game_frame_content", note_content)
+    for path in files:
+        recorded = read_rgb_fixture(root / path, crop_to_reference=False)
+        raw = frame_geometry.render_view(recorded)
+        for legacy in (recorded, legacy_frame_archive.embed_render_frame(raw)):
+            start, stop = round(legacy.shape[0] * 0.05), round(legacy.shape[1] * 0.97)
+            exact_old_sample = legacy[start:, :stop]
+            expected = bool(np.mean(exact_old_sample) >= 3.0 and np.std(exact_old_sample) >= 5.0)
+            assert valid_game_frame(legacy) is expected
+    assert ready and set(ready) == {(1080, 1920, 3)}
+
+    invented_margin = legacy_frame_archive.embed_render_frame(np.full((1080, 1920, 3), 3, dtype=np.uint8))
+    invented_margin[:, 1920:1923] = 255
+    n = len(ready)
+    assert valid_game_frame(invented_margin)
+    assert len(ready) == n  # Nonzero sampled margin uses the preserved historical rule.

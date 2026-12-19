@@ -6,6 +6,8 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+
 
 DEFAULT_ACTION_RETRY_SECONDS = 5.0
 
@@ -144,11 +146,36 @@ def meaningful_change(before: Optional[np.ndarray], after: np.ndarray) -> bool:
 
     if before is None or before.shape != after.shape:
         return False
+    if (before.dtype == after.dtype == np.uint8
+            and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)):
+        # This sample is wholly inside the game area; external padding pixels do
+        # not contribute, even in historical captures.
+        return meaningful_change_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
     height, width = after.shape[:2]
     y1, y2 = round(height * 0.16), round(height * 0.78)
     x1, x2 = round(width * 0.06), round(width * 0.94)
     previous = before[y1:y2, x1:x2]
     current = after[y1:y2, x1:x2]
+    difference = np.abs(current.astype(np.int16) - previous.astype(np.int16))
+    return float(np.mean(difference)) >= 2.0
+
+
+def meaningful_change_content(before: np.ndarray | None, after: np.ndarray) -> bool:
+    """Compare raw samples with the same physical HUD exclusions as the old domain."""
+    frame_geometry.require_render_frame(after)
+    if before is None:
+        return False
+    frame_geometry.require_render_frame(before)
+    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
+    x1, x2 = round(ref_w * 0.06), round(ref_w * 0.94)
+    y1, y2 = round(ref_h * 0.16), round(ref_h * 0.78)
+    region = (x1, y1, x2 - x1, y2 - y1)
+    clipped = frame_geometry.clip_legacy_region_to_render(region)
+    if clipped is None or clipped[2:] != region[2:]:
+        raise RuntimeError("motion sample must lie inside game content")
+    x, y, width, height = clipped
+    current = after[y:y + height, x:x + width]
+    previous = before[y:y + height, x:x + width]
     difference = np.abs(current.astype(np.int16) - previous.astype(np.int16))
     return float(np.mean(difference)) >= 2.0
 
@@ -166,6 +193,24 @@ def screens_are_identical(
 
     if before is None or before.shape != after.shape:
         return False
+    if before.dtype == after.dtype == np.uint8 and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3):
+        top, right = frame_geometry.LEGACY_TOP, frame_geometry.RENDER_SIZE[0]
+        # Preserve unusual archive margins while sharing the physical comparison
+        # with callers that no longer instantiate the compatibility canvas.
+        return (
+            screens_are_identical_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
+            and np.array_equal(before[:top], after[:top])
+            and np.array_equal(before[top:, right:], after[top:, right:])
+        )
+    return bool(np.array_equal(before, after))
+
+
+def screens_are_identical_content(before: np.ndarray | None, after: np.ndarray) -> bool:
+    """Compare two original game buffers without adding viewport margins."""
+    frame_geometry.require_render_frame(after)
+    if before is None:
+        return False
+    frame_geometry.require_render_frame(before)
     return bool(np.array_equal(before, after))
 
 

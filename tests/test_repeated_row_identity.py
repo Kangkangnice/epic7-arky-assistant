@@ -311,3 +311,78 @@ def test_pet_probe_threshold_ignores_the_purchase_modal_noise():
     template = load_template(str(TEMPLATE_ROOT / "pet_adoption" / "shop_cooldown.png"))
 
     assert pet_evidence.cooldown_rows(image, template) == []
+
+
+@pytest.mark.parametrize(
+    ("route", "backend", "fixture"),
+    (
+        ("knights", "emulator", "support_page_two_buttons"),
+        ("knights", "emulator", "support_page_short_material"),
+        ("knights", "pc", "resource_support_pc_live_20261205_zero_holding"),
+        ("knights", "pc", "resource_support_pc_live_20261102"),
+        ("pet", "emulator", "shop_bottom_weekly_cooldown"),
+        ("pet", "emulator", "shop_bottom_bright"),
+        ("pet", "pc", "purchase_modal_toy_live_20261210"),
+        ("sanctuary", "emulator", "forest_two_claimable_00"),
+        ("sanctuary", "emulator", "forest_all_done"),
+        ("sanctuary", "pc", "popup_penguin"),
+    ),
+)
+def test_row_family_reads_content_without_changing_identity_or_trace(
+    monkeypatch, route, backend, fixture,
+):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.games.epic7.knights_donation import KnightsDonationStateMachine
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+
+    if route == "knights":
+        directory = KNIGHTS_FIXTURES if backend == "emulator" else KNIGHTS_FIXTURES.with_name(
+            "epic7_knights_donation_pc"
+        )
+    else:
+        directory = PET_FIXTURES if route == "pet" else SANCTUARY_FIXTURES
+    screen = frame_of(directory, fixture)
+    original = frame_geometry.render_view
+    used = []
+
+    def read_content(value):
+        result = original(value)
+        used.append(value is screen)
+        return result
+
+    def disable_content(_):
+        raise ValueError("compare the legacy matcher path")
+
+    def read():
+        if route == "knights":
+            subject = KnightsDonationStateMachine(
+                resolve_template_dir(TEMPLATE_ROOT, backend) / "knights_donation"
+            )
+            candidates = subject._support_candidates(screen)
+            return candidates, subject._support_unlabelled, subject._support_rescued
+        if route == "pet":
+            template = load_template(str(TEMPLATE_ROOT / "pet_adoption" / "shop_cooldown.png"))
+            return pet_evidence.cooldown_rows(screen, template)
+        template = load_template(str(TEMPLATE_ROOT / "sanctuary" / "claim_text.png"))
+        return sanctuary_evidence.claimable_rows(screen, template)
+
+    def observe():
+        with matching_backend(backend), recognition_scope() as trace:
+            note_frame(screen)
+            try:
+                result = read()
+            except (InvalidVisualMeasurement, UnrecognizedScreen) as error:
+                result = (type(error), str(error))
+        scans = [event for event in trace.events if event["name"] == "repeated_scan"]
+        return result, scans, trace.events
+
+    monkeypatch.setattr(frame_geometry, "render_view", read_content)
+    actual = observe()
+    assert len(actual[1]) >= 2
+    assert used == [True] * len(actual[1])
+    monkeypatch.setattr(frame_geometry, "render_view", disable_content)
+    assert actual == observe()
+    assert all(event["frame"] == 1 for event in actual[1])

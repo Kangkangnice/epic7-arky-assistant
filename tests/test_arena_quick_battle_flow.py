@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -419,3 +420,90 @@ def test_start_quick_battle_does_not_land_on_plain_team_page():
 
     assert not machine._ticket_popup_visible(frame)
     assert machine.action_target_state(frame, start_quick_action()) is None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_arena_list_and_fast_result_keep_reference_click_points(backend, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    def forbid_full(*_args):
+        pytest.fail("Arena evidence must not rebuild the full old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full)
+    machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
+    screens = [fixture(name) for name in (
+        "list", "quick_result_victory_live_20261209", "quick_result_defeat_live_20261209",
+    )]
+    rendered = [frame_geometry.render_view(frame).copy() for frame in screens]
+    old_list, raw_list = screens[0], rendered[0]
+    for index in range(3):
+        before = machine._opponent_point(old_list, index)
+        after = machine._opponent_point(raw_list, index, content_pixels=True)
+        assert after == before
+        assert frame_geometry.to_render_point(after) is not None
+    assert machine._refresh_point(raw_list, content_pixels=True) == machine._refresh_point(old_list)
+    for archive, original in zip(screens[1:], rendered[1:], strict=True):
+        old = machine._locate(archive, "quick_result_confirm")
+        raw = machine._locate(original, "quick_result_confirm", content_pixels=True)
+        assert old is not None and raw is not None
+        assert raw.center == old.center
+        assert raw.score == pytest.approx(old.score, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("quick_wait_live_20261209", True),
+        ("list", False),
+        ("quick_result_victory_live_20261209", False),
+        ("quick_count_purchase_popup_live_20261209", False),
+    ],
+)
+def test_original_arena_quick_wait_measures_same_edge_and_fire(name, expected):
+    from auto_game_unified.core import frame_geometry
+
+    archive = fixture(name)
+    original = frame_geometry.render_view(archive).copy()
+    machine = ArenaStateMachine(build_templates(TEMPLATES))
+    assert machine._quick_wait_visible(archive) is expected
+    assert machine._quick_wait_frame_scores(original, content_pixels=True) == pytest.approx(
+        machine._quick_wait_frame_scores(archive), abs=1e-9,
+    )
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("list", (True, True, True)),
+    ("failed_first_opponent", (False, True, True)),
+    ("npc_ranked_list_pc_live_20261203", (True, True, True)),
+])
+def test_original_arena_opponent_rows_keep_reference_pixels(name, expected, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame",
+                        lambda *_: pytest.fail("must not rebuild the old canvas"))
+    machine = ArenaStateMachine(build_templates(TEMPLATES))
+    legacy = fixture(name)
+    original = frame_geometry.render_view(legacy).copy()
+    assert machine.opponent_availability(original, content_pixels=True) == expected
+    for region in machine._OPPONENT_STATUS_REGIONS:
+        np.testing.assert_array_equal(
+            machine._opponent_region(original, region, content_pixels=True),
+            machine._opponent_region(legacy, region, content_pixels=False),
+        )
+    with pytest.raises(ValueError):
+        machine.opponent_availability(legacy, content_pixels=True)
+
+
+def test_original_arena_refresh_ignores_changes_outside_the_roster():
+    from auto_game_unified.core import frame_geometry
+
+    machine = ArenaStateMachine(build_templates(TEMPLATES))
+    legacy = fixture("list")
+    original = frame_geometry.render_view(legacy).copy()
+    stale = original.copy()
+    stale[:, :40] = 90
+    assert not machine._opponent_roster_changed(original, stale, content_pixels=True)
+    changed = frame_geometry.render_view(fixture("npc_ranked_list_pc_live_20261203")).copy()
+    assert machine._opponent_roster_changed(original, changed, content_pixels=True)
+    assert not machine._opponent_roster_changed(legacy, changed, content_pixels=True)

@@ -5,6 +5,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, scan_unique_template
 
 
@@ -37,18 +38,20 @@ def inspect_battle_tab(
     title: Match,
     name: BattleTab,
     assets: tuple[np.ndarray, np.ndarray],
+    *, content: bool = False,
 ) -> BattleTabEvidence:
     """Measure the target's own state on a confirmed battle-menu frame.
 
     The caller owns page confirmation. Unknown is never evidence that the
-    target is unselected; this does not depend on who else is selected.
+    target is unselected. The title and returned point use the frame's domain.
     """
-    if rgb.shape != (1132, 1982, 3) or rgb.dtype != np.uint8:
+    width, height = frame_geometry.RENDER_SIZE if content else frame_geometry.REFERENCE_SIZE
+    if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
         return _UNKNOWN
     tx, ty = title.center
     x0, x1 = (tx + v for v in _SEARCH_X[name])
     y0, y1 = ty + 88, ty + 171
-    if not (0 <= x0 < x1 <= 1982 and 0 <= y0 < y1 <= 1132):
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
         return _UNKNOWN
     view = _luminance_detail(rgb[y0:y1, x0:x1])
     hits = []
@@ -69,12 +72,18 @@ def inspect_battle_tab(
     x, y = best.center
     if any(abs(hit.center[0] - x) > 12 or abs(hit.center[1] - y) > 8 for hit in hits):
         return _UNKNOWN
+    if not _state_pixels_fit(x, y, width, height):
+        return _UNKNOWN
     blue, brightness = _state_pixels(rgb, x, y)
     if blue >= 150 and brightness >= 210:
         return BattleTabEvidence("selected", best)
     if blue <= 90 and 135 <= brightness <= 205:
         return BattleTabEvidence("unselected", best)
     return _UNKNOWN
+
+
+def _state_pixels_fit(x: int, y: int, width: int, height: int) -> bool:
+    return 28 <= x < width - 29 and 12 <= y < height - 30
 
 
 def _state_pixels(rgb: np.ndarray, x: int, y: int) -> tuple[float, float]:
@@ -86,9 +95,12 @@ def _state_pixels(rgb: np.ndarray, x: int, y: int) -> tuple[float, float]:
     return blue, brightness
 
 
-def has_optional_tab_selected(rgb: np.ndarray, title: Match, season: Match) -> bool:
+def has_optional_tab_selected(
+    rgb: np.ndarray, title: Match, season: Match, *, content: bool = False,
+) -> bool:
     """Read the next seat's white glyphs and blue glow; its caption can vary."""
-    if rgb.shape != (1132, 1982, 3) or rgb.dtype != np.uint8:
+    width, height = frame_geometry.RENDER_SIZE if content else frame_geometry.REFERENCE_SIZE
+    if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
         return False
     x, y = season.center
     # The third slot shares the text baseline and tab pitch, not its caption.
@@ -96,7 +108,7 @@ def has_optional_tab_selected(rgb: np.ndarray, title: Match, season: Match) -> b
     tx, ty = title.center
     if not (tx + 575 <= x <= tx + 710 and ty + 105 <= y <= ty + 152):
         return False
-    if not (28 <= x < 1982 - 29 and 12 <= y < 1132 - 30):
+    if not _state_pixels_fit(x, y, width, height):
         return False
     blue, brightness = _state_pixels(rgb, x, y)
     return blue >= 150 and brightness >= 210

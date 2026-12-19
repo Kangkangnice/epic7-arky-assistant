@@ -13,16 +13,21 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 import subprocess
+from time import perf_counter
 from typing import Callable
 
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
+from auto_game_unified.core.content_target import (
+    BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
+)
 from auto_game_unified.core.environment_trace import note
 from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
-    AdbDeviceSpec,
+    AdbContentTarget, AdbDeviceSpec,
     AdbEmulatorClient,
     DisplayDensity,
     EmulatorNotFound,
@@ -73,9 +78,9 @@ class Epic7Window:
     发现层可使用模拟器安装线索；设备确认、抓图、点击统一走标准 ADB。
     """
 
-    _RENDER_SIZE = (1920, 1080)
-    _LEGACY_SIZE = (1982, 1132)
-    _LEGACY_TOP = 52
+    _RENDER_SIZE = frame_geometry.RENDER_SIZE
+    _LEGACY_SIZE = frame_geometry.REFERENCE_SIZE
+    _LEGACY_TOP = frame_geometry.LEGACY_TOP
 
     def __init__(
         self,
@@ -87,6 +92,7 @@ class Epic7Window:
         connection: AdbConnection | None = None,
     ) -> None:
         # title 为兼容参数，不参与判断。
+        self._bound_content = ContentFrameSlot[AdbContentTarget]()
         self.title = title
         self.viewport = WindowViewport(self._rect)
         config = connection if connection is not None else environment_connection()
@@ -142,22 +148,110 @@ class Epic7Window:
 
     # ── 抓图 ────────────────────────────────────────────────────────────────
 
-    @staticmethod
-    def _legacy_canvas(render: np.ndarray) -> np.ndarray:
-        """把 1920x1080 渲染帧合成 1982x1132 画布。"""
-        if render.shape[:2] != (1080, 1920):
-            raise RuntimeError(
-                f"模拟器画面尺寸异常：{render.shape[1]}x{render.shape[0]}；应为 1920x1080"
-            )
-        canvas = np.zeros((1132, 1982, 3), dtype=np.uint8)
-        canvas[52:, :1920] = render
-        return canvas
-
     def capture(self) -> np.ndarray:
+        """Capture native game RGB; equivalent to capture_content()."""
+        return self.capture_content()
+
+    def capture_content(self) -> np.ndarray:
+        """Capture native game RGB without adding borders."""
+        self._bound_content.clear()
+        render = self._capture_rgb()
+        frame_geometry.require_render_frame(render)
+        return render
+
+    def capture_bound_content(self) -> BoundContentFrame:
+        """Acquire content from one installed ADB transport and process."""
+        self._bound_content.clear()
+        frame, target, started = self._read_bound_content()
+        return self._bound_content.capture(frame, target, started)
+
+    def capture_matching_content_pair(self) -> ContentObservationPair:
+        """Observe two samples of one transport and display without arming an input."""
+        self._bound_content.clear()
+        return observe_content_pair(self._read_bound_content)
+
+    def click_content_after_review(
+        self, review: Callable[[np.ndarray, np.ndarray], tuple[int, int] | None],
+    ) -> Callable[[], ContentObservationPair]:
+        """Send once, then offer one read-only arrival pair on the dispatch target."""
+        return self._bound_content.click_after_review(
+            self._read_bound_content, review, self.click_bound_content,
+        )
+
+    def back_content_after_review(
+        self, review: Callable[[np.ndarray, np.ndarray], bool], *, check_stop: Callable[[], None],
+    ) -> Callable[[], ContentObservationPair]:
+        def send_back(frame: BoundContentFrame) -> None:
+            self.back_bound_content(frame, check_stop=check_stop)
+
+        def capture() -> tuple[np.ndarray, AdbContentTarget, float]:
+            check_stop()
+            return self._read_bound_content()
+
+        return self._bound_content.back_after_review(capture, review, send_back)
+
+    def _read_bound_content(self) -> tuple[np.ndarray, AdbContentTarget, float]:
+        target = self._client.content_target()
+        started = perf_counter()
+        bgr, target = self._client.capture_content_target(target)
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), target, started
+
+    def click_bound_content(
+        self, frame: BoundContentFrame, point: tuple[int, int], *,
+        check_stop: Callable[[], None] | None = None,
+    ) -> None:
+        """Consume one captured frame and send only on its original ADB transport."""
+        target, started = self._bound_content.claim(frame)
+        self._require_content(point, "点击")
+
+        def ensure_current() -> None:
+            if check_stop is not None:
+                check_stop()
+            self._bound_content.check_age(started)
+
+        if check_stop is not None:
+            check_stop()
+        self._client.click_content_target(target, point, after_validation=ensure_current)
+
+    def back_bound_content(
+        self, frame: BoundContentFrame, *, check_stop: Callable[[], None] | None = None,
+    ) -> None:
+        """Use Android Back once on the device and display bound to this frame."""
+        target, started = self._bound_content.claim(frame)
+
+        def ensure_current() -> None:
+            if check_stop is not None:
+                check_stop()
+            self._bound_content.check_age(started)
+
+        if check_stop is not None:
+            check_stop()
+        self._client.back_content_target(target, after_validation=ensure_current)
+
+    def swipe_bound_content(
+        self, frame: BoundContentFrame, start: tuple[int, int], end: tuple[int, int],
+        duration_ms: int, *, check_stop: Callable[[], None],
+    ) -> None:
+        """Consume one capture and dispatch at most one gesture with no fallback.
+
+        This checks stop before dispatch, not after the remote ADB command has started.
+        Capture, revalidation and Android input are not a single atomic operation.
+        """
+        target, started = self._bound_content.claim(frame)
+        check_stop()
+
+        def ensure_current() -> None:
+            check_stop()
+            self._bound_content.check_age(started)
+
+        self._client.swipe_content_target(
+            target, start, end, duration_ms, after_validation=ensure_current,
+        )
+
+    def _capture_rgb(self) -> np.ndarray:
         # ADB 解码为 BGR；公共画面及模板契约为 RGB，抓帧边界必须转换。
         # 标定：BGR 透传时进行任务原样分数约 0.75（阈 0.80），诊断图也会反色。
-        render = cv2.cvtColor(self._client.capture_render(), cv2.COLOR_BGR2RGB)
-        return self._legacy_canvas(render)
+        return cv2.cvtColor(self._client.capture_render(), cv2.COLOR_BGR2RGB)
 
     def _rect(self) -> WindowRect:
         """渲染区矩形（ADB 后端不依赖桌面窗口位置）。"""
@@ -166,17 +260,24 @@ class Epic7Window:
     # ── 输入 ────────────────────────────────────────────────────────────────
 
     def _to_render(self, point: tuple[int, int], action: str) -> tuple[int, int]:
-        render_point = point[0], point[1] - self._LEGACY_TOP
-        if not (
-            0 <= render_point[0] < self._RENDER_SIZE[0]
-            and 0 <= render_point[1] < self._RENDER_SIZE[1]
-        ):
+        render_point = frame_geometry.to_render_point(point)
+        if render_point is None:
             raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
         return render_point
 
     def click(self, point: tuple[int, int]) -> None:
-        x, y = self._to_render(point, "点击")
-        self._client.tap(x, y)
+        self._bound_content.clear()
+        self._client.tap(*self._to_render(point, "点击"))
+
+    def _require_content(self, point: tuple[int, int], action: str) -> None:
+        if not frame_geometry.is_content_point(point):
+            raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
+
+    def click_content(self, point: tuple[int, int]) -> None:
+        """Tap an integer pixel in the raw 1920×1080 game image."""
+        self._bound_content.clear()
+        self._require_content(point, "点击")
+        self._client.tap(*point)
 
     def swipe(
         self,
@@ -184,18 +285,39 @@ class Epic7Window:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        x1, y1 = self._to_render(start, "滑动")
-        x2, y2 = self._to_render(end, "滑动")
+        self._bound_content.clear()
+        self._swipe_render(
+            self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
+        )
+
+    def swipe_content(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
+        """Swipe between two raw game pixels without a legacy coordinate transform."""
+        self._bound_content.clear()
+        self._require_content(start, "滑动")
+        self._require_content(end, "滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        self._swipe_render(start, end, duration_ms)
+
+    def _swipe_render(
+        self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
+    ) -> None:
         if duration_ms <= 0:
             raise ValueError("滑动时长必须大于 0")
-        self._client.swipe(x1, y1, x2, y2, duration_ms)
+        self._client.swipe(*start, *end, duration_ms)
 
     def wake(self, point: tuple[int, int]) -> None:
         """ADB 注入不需要真鼠标唤醒界面层，点击即可。"""
         self.click(point)
 
+    def wake_content(self, point: tuple[int, int]) -> None:
+        self.click_content(point)
+
     def back(self) -> None:
         """安卓标准返回键。"""
+        self._bound_content.clear()
         self._client.back()
 
     def activate(self) -> None:

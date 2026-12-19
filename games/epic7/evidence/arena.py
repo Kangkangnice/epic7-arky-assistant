@@ -10,6 +10,8 @@ from typing import Mapping
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import (
     AtomEvidence,
@@ -372,11 +374,22 @@ def weekly_reward_dot_pixels(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> int:
     """左侧每周对战奖励图标上的橙红像素数；0 = 已领完。"""
+    if content_pixels:
+        if reference_size != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena reward ROI requires the declared reference geometry")
+        frame_geometry.require_render_frame(screen)
+        region = frame_geometry.clip_legacy_region_to_render(WEEKLY_REWARD_DOT_REGION)
+        if region is None:
+            return 0
+        reference_size = frame_geometry.RENDER_SIZE
+    else:
+        region = WEEKLY_REWARD_DOT_REGION
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = WEEKLY_REWARD_DOT_REGION
+    x, y, width, height = region
     patch = screen[
         round(y * scale_y) : round((y + height) * scale_y),
         round(x * scale_x) : round((x + width) * scale_x),
@@ -399,11 +412,21 @@ def weekly_reward_title_bright_pixels(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> int:
     """「每周对战奖励」标题里的白字像素数；整屏压暗 / 断网遮罩时为 0。"""
+    region = REGIONS["weekly_reward_title"]
+    if content_pixels:
+        if reference_size != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena reward ROI requires declared reference geometry")
+        frame_geometry.require_render_frame(screen)
+        region = frame_geometry.clip_legacy_region_to_render(region)
+        if region is None:
+            return 0
+        reference_size = frame_geometry.RENDER_SIZE
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = REGIONS["weekly_reward_title"]
+    x, y, width, height = region
     patch = screen[
         round(y * scale_y) : round((y + height) * scale_y),
         round(x * scale_x) : round((x + width) * scale_x),
@@ -420,19 +443,25 @@ def quick_wait_frame_scores(
     screen: np.ndarray,
     *,
     reference_size: tuple[int, int] = REFERENCE_SIZE,
+    content_pixels: bool = False,
 ) -> tuple[float, float, float]:
     """快速战斗等待页判据得分：``(上边框亮线覆盖率, 亮线邻域亮度, 框底橙黄占比)``。
 
     三个值都要过 ``ARENA_QUICK_WAIT_*`` 门槛才算等待页；与其它像素判据一样，
     按参考尺寸等比换算，模拟器与 PC 共用同一份口径。
     """
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
+    if content_pixels:
+        if reference_size != frame_geometry.REFERENCE_SIZE:
+            raise ValueError("original Arena waiting ROI requires the declared reference geometry")
+        frame_geometry.require_render_frame(screen)
+    scale_x = 1.0 if content_pixels else screen.shape[1] / reference_size[0]
+    scale_y = 1.0 if content_pixels else screen.shape[0] / reference_size[1]
+    top = frame_geometry.LEGACY_TOP if content_pixels else 0
 
     def patch(region: tuple[int, int, int, int]) -> np.ndarray:
         x, y, width, height = region
         return screen[
-            round(y * scale_y) : round((y + height) * scale_y),
+            round(y * scale_y) - top : round((y + height) * scale_y) - top,
             round(x * scale_x) : round((x + width) * scale_x),
         ]
 
@@ -440,14 +469,14 @@ def quick_wait_frame_scores(
     x, y, width, height = ARENA_QUICK_WAIT_EDGE_BAND
     x0 = round(x * scale_x)
     x1 = round((x + width) * scale_x)
-    band = gray[round(y * scale_y) : round((y + height) * scale_y), x0:x1]
+    band = gray[round(y * scale_y) - top : round((y + height) * scale_y) - top, x0:x1]
     edge_cover = 0.0
     surround = 255.0
     if band.size:
         rows = (band > ARENA_QUICK_WAIT_EDGE_BRIGHT).mean(axis=1)
         best = int(rows.argmax())
         edge_cover = float(rows[best])
-        line_y = round(y * scale_y) + best
+        line_y = round(y * scale_y) - top + best
         gap = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_GAP * scale_y))
         span = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN * scale_y))
         above = gray[max(0, line_y - gap - span) : max(0, line_y - gap), x0:x1]

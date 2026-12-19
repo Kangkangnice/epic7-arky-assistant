@@ -135,7 +135,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             self.game.click((900, 1000 + LEGACY_TOP))
             self.game.swipe((1380, 447), (710, 447), 48)
             self.game.back()
-        self.assertEqual(canvas.shape, (1132, 1982, 3))
+        self.assertEqual(canvas.shape, (1080, 1920, 3))
         self.assertEqual(
             [call.args[1] for call in user32.PostMessageW.call_args_list],
             [_WM_MOUSEMOVE, _WM_LBUTTONDOWN, _WM_LBUTTONUP,
@@ -295,3 +295,20 @@ class InputModeWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_raw_background_drag_uses_client_pixels_without_moving_system_cursor():
+    game = Epic7PcWindow(sleep_fn=lambda _: None)
+    game._user32 = MagicMock()
+    with (
+        patch.object(game, "_find_window", return_value=123),
+        patch.object(game, "_ensure_input_allowed"),
+        patch.object(game, "_validated_rect", return_value=WindowRect(100, 200, 1920, 1080)),
+        patch.object(game, "activate", side_effect=AssertionError("后台禁止置前")),
+    ):
+        game.swipe_content((0, 1079), (1919, 0), 32)
+    posts = game._user32.PostMessageW.call_args_list
+    assert posts[0].args == (123, _WM_MOUSEMOVE, 0, 1079 << 16)
+    assert posts[-1].args == (123, _WM_LBUTTONUP, 0, 1919)
+    game._user32.SetCursorPos.assert_not_called()
+    game._user32.SendInput.assert_not_called()

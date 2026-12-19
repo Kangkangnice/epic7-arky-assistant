@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Iterator
+from weakref import ReferenceType, ref
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
@@ -83,6 +84,8 @@ class FailureHistory:
         self._operations: deque[OperationEvidence] = deque(maxlen=MAX_OPERATIONS)
         self._operation_sequence = 0
         self._basis: np.ndarray | None = None
+        self._latest_source: ReferenceType[np.ndarray] | None = None
+        self._latest_image_coordinate_space: str | None = None
         self._extra: OrderedDict[str, bytes] = OrderedDict()
         self._extra_size = 0
         self._extra_omitted: deque[str] = deque(maxlen=30)
@@ -122,7 +125,9 @@ class FailureHistory:
         finally:
             self._basis = None
 
-    def record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
+    def record_operation(
+        self, kind: str, action: str, parameters: dict[str, object], *, point_coordinate_space: str | None = None,
+    ) -> None:
         self._operation_sequence += 1
         basis = self._basis
         self._basis = None
@@ -140,6 +145,17 @@ class FailureHistory:
         else:
             screen = None
             relation = "unavailable"
+        image_coordinate_space = (
+            self._latest_image_coordinate_space
+            if (relation == "last_capture_only"
+                or (basis is not None and self._latest_source is not None and self._latest_source() is basis))
+            else None
+        )
+        coordinate_spaces = {}
+        if image_coordinate_space is not None:
+            coordinate_spaces["image_coordinate_space"] = image_coordinate_space
+        if point_coordinate_space is not None:
+            coordinate_spaces["point_coordinate_space"] = point_coordinate_space
         self._operations.append(OperationEvidence({
             "operation": self._operation_sequence,
             "time": datetime.now().isoformat(timespec="microseconds"),
@@ -150,6 +166,7 @@ class FailureHistory:
             "frame_relation": relation,
             "frame": identity,
             "same_frame_measurements": measurements,
+            **coordinate_spaces,
         }, screen))
         # Once actual inputs exist, historical polling frames are redundant.
         # Preserve the first frozen observation and latest valid frame only.
@@ -180,7 +197,9 @@ class FailureHistory:
             result.append(metadata)
         return result
 
-    def observe(self, screen: "np.ndarray") -> None:
+    def observe(self, screen: "np.ndarray", *, image_coordinate_space: str | None = None) -> None:
+        self._latest_source = ref(screen) if image_coordinate_space is not None else None
+        self._latest_image_coordinate_space = image_coordinate_space
         self.evidence_frame = None
         self._evidence = {}
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")

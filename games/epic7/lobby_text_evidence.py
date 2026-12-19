@@ -18,8 +18,9 @@ from typing import Protocol
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.shared_text import ExactTextTraceSource, confirm_text_template
 
 
 class _LobbyTextTemplates(Protocol):
@@ -71,6 +72,7 @@ def locate_lobby_text_anchor(
     templates: _LobbyTextTemplates,
     *,
     reference_size: tuple[int, int],
+    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """尝试大厅文字入口的抗背景候选；不满足条件返回 None。"""
     if anchor == "lobby_arena":
@@ -91,6 +93,15 @@ def locate_lobby_text_anchor(
     else:
         return None
 
+    offset_x = offset_y = 0
+    if content_render is not None:
+        roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
+        if roi is None:
+            raise ValueError("lobby OCR search region is outside game content")
+        offset_x, offset_y = region[:2]
+        screen = roi.pixels
+        reference_size = screen.shape[1], screen.shape[0]
+        region = (0, 0, *reference_size)
     match = confirm_text_template(
         screen, template, region, literal, reference_size, threshold=threshold
     )
@@ -98,7 +109,49 @@ def locate_lobby_text_anchor(
         return None
     dx, dy = _CENTER_ADJUST[anchor]
     return Match(
-        center=(match.center[0] + dx, match.center[1] + dy),
+        center=(match.center[0] + dx + offset_x, match.center[1] + dy + offset_y),
         score=match.score,
         scale=match.scale,
     )
+
+
+def battle_content_region() -> tuple[int, int, int, int]:
+    """Search rectangle in content coordinates, clipped to the actual game."""
+    clipped = frame_geometry.clip_legacy_region_to_render(_BATTLE_REGION)
+    if clipped is None:
+        raise ValueError("Battle region cannot be mapped to the game content")
+    return clipped
+
+
+def _match_battle_window(
+    roi: frame_geometry.ContentROI, template: np.ndarray, *,
+    trace_source: ExactTextTraceSource | None = None,
+) -> Match | None:
+    height, width = roi.pixels.shape[:2]
+    match = confirm_text_template(
+        roi.pixels, template, (0, 0, width, height), "战斗", (width, height),
+        threshold=_BATTLE_THRESHOLD, trace_source=trace_source,
+    )
+    if match is None:
+        return None
+    x, y = roi.origin
+    return Match((match.center[0] + x, match.center[1] + y), match.score, match.scale)
+
+
+def locate_battle_in_render(render: np.ndarray, template: np.ndarray) -> Match | None:
+    """Read only Battle evidence from a raw game frame; never authorize input."""
+    roi = frame_geometry.render_roi_for_legacy_region(render, _BATTLE_REGION)
+    return _match_battle_window(roi, template) if roi is not None else None
+
+
+def locate_battle_on_content(
+    legacy: np.ndarray, template: np.ndarray,
+) -> tuple[Match | None, bool]:
+    """Read Battle in content coordinates when the legacy crop can be reconstructed."""
+    roi = frame_geometry.compatible_render_roi(legacy, _BATTLE_REGION)
+    if roi is None:
+        return None, False
+    return _match_battle_window(
+        roi, template,
+        trace_source=ExactTextTraceSource(legacy, _BATTLE_REGION[:2], frame_geometry.REFERENCE_SIZE),
+    ), True

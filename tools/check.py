@@ -141,6 +141,10 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 图片路径接口：这几个文件承载「帧/诊断图落盘」与「模板读回」，换过实现后必须
     # 连非 ASCII 路径回归一起跑（``tests/test_unicode_paths.py``）。
     "core/image_io.py": ("unicode_paths", "matcher"),
+    "core/frame_geometry.py": (
+        "frame_geometry", "pc_window", "pc_window_background", "window_capture", "emulator_adb",
+        "desktop_preflight", "shared_pc_business_replay", "manual_stop_propagation",
+    ),
     "core/runtime.py": ("runtime", "unicode_paths"),
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
@@ -148,6 +152,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tools/check.py": ("check_gate",),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
+    "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
+    "tools/content_click_replay.py": ("content_click_replay",),
+    "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。

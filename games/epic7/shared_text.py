@@ -9,6 +9,7 @@ import re
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     TEXT_FALLBACK_SCALES,
@@ -19,7 +20,9 @@ from auto_game_unified.core.matcher import (
 )
 
 
-from auto_game_unified.core.recognition_trace import recognition_active, record_observation
+from auto_game_unified.core.recognition_trace import (
+    CONTENT_PIXELS, frame_id, recognition_active, record_observation, trace_reference_window,
+)
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
@@ -43,6 +46,15 @@ def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ExactTextTraceSource:
+    """Captured frame and pixel origin of an unscaled, equivalent local OCR view."""
+
+    frame: np.ndarray
+    origin: tuple[int, int]
+    reference_size: tuple[int, int]
+
+
 def find_exact_text(
     screen: np.ndarray,
     region: tuple[int, int, int, int],
@@ -50,8 +62,23 @@ def find_exact_text(
     reference_size: tuple[int, int],
     *,
     white_text: bool = False,
+    trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """A unique literal in a reference ROI. The caller supplies page and action guards."""
+    return _find_literal(screen, region, expected, reference_size,
+                         white_text=white_text, trace_source=trace_source)
+
+
+def _find_literal(
+    screen: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    *,
+    white_text: bool,
+    trace_source: ExactTextTraceSource | None = None,
+    content_pixels: bool = False,
+) -> Match | None:
     if screen.ndim != 3 or screen.shape[2] != 3 or not screen.size or min(reference_size) <= 0:
         return None
     sx = screen.shape[1] / reference_size[0]
@@ -63,6 +90,25 @@ def find_exact_text(
     image = screen[top:round((y + height) * sy), left:round((x + width) * sx)]
     if image.size == 0:
         return None
+    trace_frame, trace_region, trace_reference = screen, region, reference_size
+    dx = dy = 0
+    if trace_source is not None:
+        dx, dy = trace_source.origin
+        trace_frame = trace_source.frame
+        trace_reference = trace_source.reference_size
+        trace_region = (left + dx, top + dy, image.shape[1], image.shape[0])
+
+    def trace_point(point: tuple[int, int]) -> tuple[int, int]:
+        return point[0] + dx, point[1] + dy
+
+    def point_in_content_region(cx: float, cy: float) -> bool:
+        return 0 <= round(cx) < image.shape[1] and 0 <= round(cy) < image.shape[0]
+
+    def should_trace() -> bool:
+        return recognition_active() and (not content_pixels or frame_id(trace_frame) is not None)
+
+    trace_space = CONTENT_PIXELS if content_pixels else None
+
     def matches(lines, representation):
         hits = [
             Match((left + round(cx), top + round(cy)), score)
@@ -71,25 +117,28 @@ def find_exact_text(
             and math.isfinite(score) and score >= 0.62
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
+            and (not content_pixels or point_in_content_region(cx, cy))
         ]
-        if recognition_active():
+        if should_trace():
             cap = 32
             record_observation(
                 "literal_text", "ocr", "unique" if len(hits) == 1 else
-                "ambiguous" if hits else "not_accepted", frame=screen,
-                region=region, threshold=0.62,
+                "ambiguous" if hits else "not_accepted", frame=trace_frame,
+                region=trace_region, threshold=0.62,
                 score=hits[0].score if len(hits) == 1 else None,
-                center=hits[0].center if len(hits) == 1 else None,
+                center=trace_point(hits[0].center) if len(hits) == 1 else None,
+                coordinate_space=trace_space,
                 details={
                     "expected": expected, "representation": representation,
-                    "reference_size": reference_size,
+                    "reference_size": trace_reference,
                     "line_count": len(lines),
                     "retained_line_count": min(len(lines), cap),
                     "lines": [
                         {"text": text[:160], "text_truncated": len(text) > 160,
                          "confidence": float(score) if math.isfinite(score) else None,
-                         "center": (left + round(cx), top + round(cy))
-                         if math.isfinite(cx) and math.isfinite(cy) else None}
+                         "center": trace_point((left + round(cx), top + round(cy)))
+                         if math.isfinite(cx) and math.isfinite(cy)
+                         and (not content_pixels or point_in_content_region(cx, cy)) else None}
                         for text, score, (cx, cy) in lines[:cap]
                     ],
                     "accepted_count": len(hits),
@@ -107,11 +156,25 @@ def find_exact_text(
             if not hits:
                 hits = matches(_read_region(image.tobytes(), image.shape, 0.85), "raw_0.85x")
     except Exception as error:  # noqa: BLE001 - no text evidence if OCR failed
-        record_observation("literal_text", "ocr", "unavailable", frame=screen,
-                           region=region, details={"expected": expected,
-                                                   "error_type": type(error).__name__})
+        if should_trace():
+            record_observation("literal_text", "ocr", "unavailable", frame=trace_frame,
+                               region=trace_region, coordinate_space=trace_space,
+                               details={"expected": expected, "error_type": type(error).__name__})
         return None
     return hits[0] if len(hits) == 1 else None
+
+
+def find_exact_content_text(
+    screen: np.ndarray,
+    region: frame_geometry.ContentSearchRegion,
+    expected: str,
+    *,
+    white_text: bool = False,
+) -> Match | None:
+    """Read a literal from a canonical capture and return its content-pixel center."""
+    frame_geometry.require_content_search(screen, region)
+    return _find_literal(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
+                         white_text=white_text, content_pixels=True)
 
 
 def find_foreground_white_text(
@@ -231,6 +294,7 @@ def confirm_text_template(
     threshold: float = 0.80,
     white_text: bool = False,
     repeated: bool = False,
+    trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """Try a bounded visual fallback and confirm the candidate with literal text.
 
@@ -249,10 +313,14 @@ def confirm_text_template(
             text_region = (
                 _candidate_region(screen, template, region, reference_size, match) if repeated else region
             )
-            text = (
-                find_exact_text(screen, text_region, expected, reference_size, white_text=True)
-                if white_text else find_exact_text(screen, text_region, expected, reference_size)
-            )
+            if trace_source is not None:
+                text = find_exact_text(screen, text_region, expected, reference_size,
+                                       white_text=white_text, trace_source=trace_source)
+            else:
+                text = (
+                    find_exact_text(screen, text_region, expected, reference_size, white_text=True)
+                    if white_text else find_exact_text(screen, text_region, expected, reference_size)
+                )
             if text is None and repeated:
                 continue
             if text is None:
@@ -282,6 +350,29 @@ def read_text_backed_atom(
         match=match, alternative=None, rejection=None,
     )
     return NativeAtomReading(EvidenceTruth.PRESENT, attempt, match)
+
+
+def read_text_backed_atom_content(
+    render: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+) -> NativeAtomReading:
+    """Read one exact legacy search window from raw pixels without changing action coordinates."""
+    if atom.reference_size != frame_geometry.REFERENCE_SIZE or atom.region == (0, 0, *frame_geometry.REFERENCE_SIZE):
+        raise ValueError("an original frame requires a bounded legacy atom")
+    with trace_reference_window(render, render, atom.region) as region:
+        size = (region.shape[1], region.shape[0])
+        local_atom = replace(atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False)
+        reading = read_text_backed_atom(region, local_atom, template)
+    dx, dy = atom.region[:2]
+
+    def reference(match: Match | None) -> Match | None:
+        if match is None:
+            return None
+        x, y = match.center
+        return replace(match, center=(x + dx, y + dy))
+
+    return replace(reading, candidate=reference(reading.candidate), attempt=replace(
+        reading.attempt, match=reference(reading.attempt.match), alternative=reference(reading.attempt.alternative),
+    ))
 
 
 # ---- 逐行控件的身份判据：像素给位置，文字给身份 --------------------------
@@ -334,6 +425,7 @@ def scan_repeated_by_literal(
     label_min_score: float = 0.62,
     label_cache: dict[int, str] | None = None,
     max_matches: int = 128,
+    prefer_content_view: bool = False,
 ) -> RepeatedRowScan:
     """逐行控件：**像素给位置，控件本体的文字给身份**。
 
@@ -349,9 +441,11 @@ def scan_repeated_by_literal(
     1.3 秒，同帧同区域第二次起 0 毫秒）；列表滚动或重排后**调用方负责清空**。
     """
 
+    # 探测可从内容区取图，但文字复核和行缓存仍绑定原帧、原坐标。
     probe = scan_repeated_templates(
         screen, template, probe_threshold, region=region,
         reference_size=reference_size, min_gap=min_gap, max_matches=max_matches,
+        prefer_content_view=prefer_content_view,
     )
     if probe.rejection is not None:
         return RepeatedRowScan(rejection=probe.rejection)

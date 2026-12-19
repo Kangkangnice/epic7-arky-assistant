@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+import pytest
+from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import Match, find_template, load_template, matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation
@@ -247,6 +249,68 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
             self.assertFalse(observer.update(animated))
 
         self.assertIs(observer.phase, MotionPhase.WAITING_DEPARTURE)
+
+
+@pytest.mark.parametrize("backend", ["simulator", "pc"])
+def test_card_switch_content_replays_same_observer_and_identity(backend):
+    if backend == "pc":
+        pc_fixtures = FIXTURES.parent / "epic7_hero_pc"
+        base = load_template(str(pc_fixtures / "list_reddot_pc_live_20261108.png"))
+        changed = load_template(str(pc_fixtures / "list_reddot_pc_switch_20261108.png"))
+    else:
+        base = fixture("list_reddot")
+        changed = fixture("list_no_reddot")
+
+    hero = machine()
+    for next_frame in (changed, base):
+        expected = CardSwitchMotionObserver(base)
+        native = CardSwitchMotionObserver(render_view(base), content_pixels=True)
+        for frame in [next_frame] * 5:
+            assert native.update(render_view(frame)) == expected.update(frame)
+        assert native.samples == expected.samples
+        assert native.phase is expected.phase
+        if next_frame is base:
+            assert native.phase is MotionPhase.WAITING_DEPARTURE
+        assert hero._hero_identity_fingerprint(
+            render_view(next_frame), content_pixels=True,
+        ) == hero._hero_identity_fingerprint(next_frame)
+
+    with pytest.raises(ValueError, match="raw game RGB"):
+        native.update(base)
+
+
+@pytest.mark.parametrize("bright_columns,expected", [(29, True), (30, False)])
+def test_hero_black_guard_content_preserves_boundary(bright_columns, expected):
+    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    frame[:, :bright_columns] = 32
+    legacy = HeroSynthRunner(machine(), Runtime(lambda: None, lambda *_: None))
+    native = HeroSynthRunner(
+        machine(), Runtime(lambda: None, lambda *_: None, raw_landscape_capture=True),
+    )
+    assert legacy._is_black_screen(embed_render_frame(frame)) is expected
+    assert native._is_black_screen(frame) is expected
+
+
+def test_card_switch_runner_uses_original_pixels_without_promoting_business_result():
+    base = fixture("list_reddot")
+    shifted = shifted_list(base, -16)
+    logs = []
+    frames = iter(render_view(frame) for frame in [shifted] + [base.copy()] * 4)
+    runtime = Runtime(
+        lambda: next(frames), lambda *_: pytest.fail("observer may not issue input"),
+        emit=logs.append, raw_landscape_capture=True,
+    )
+    runner = HeroSynthRunner(machine(), runtime, sleep=lambda _: None)
+    runner.machine._last_screen = render_view(base)
+    runner._after_action_click(HeroAction(
+        "next_card_same", (1800, 591), transition_kind="card_change",
+        in_page_evidence=runner.machine._hero_identity_fingerprint(base),
+    ))
+    assert runner._card_switch_motion_confirmed
+    assert any("静态身份=未变化" in line for line in logs)
+    assert any("动态证据=候选（尚未判定业务成功）" in line for line in logs)
 
 
 class CardSwitchRunnerTests(unittest.TestCase):
@@ -3983,3 +4047,46 @@ class PcVisibleRatingTests(unittest.TestCase):
     def test_same_name_ordinary_duplicate_stays_non_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("album", "name"), [
+    ("epic7_hero", "list_reddot"),
+    ("epic7_hero", "list_grey_3s"),
+    ("epic7_hero", "filter_open_star3_grade_sort"),
+    ("epic7_hero", "imprint_sss_material"),
+    ("epic7_hero", "imprint_sss_material_small_card_20261004"),
+    ("epic7_hero", "imprint_up_cards_no_sss"),
+    ("epic7_hero", "imprint_added"),
+    ("epic7_hero", "synth_confirm"),
+    ("epic7_hero", "transmit_selected"),
+    ("epic7_hero_pc", "transmit_reward_pc_live_20261203"),
+    ("epic7_hero_pc", "list_same_name_non_sss_pc_live_20261201"),
+    ("epic7_hero_pc", "imprint_result_pc_live_20261210"),
+])
+def test_original_hero_archives_keep_irreversible_gate_evidence(backend, album, name):
+    frame = load_template(str(FIXTURES.parent / album / (name + ".png")))
+    raw = render_view(frame)
+    with matching_backend(backend):
+        legacy = machine()
+        native = HeroSynthStateMachine(legacy.templates, content_pixels=True)
+        for method in (
+            "_classify_current_hero", "_star_grade", "_observe_filter", "_observe_grade_sort",
+            "_classify_material_page", "_ordinary_up_rows", "_imprint_filled_slot_count",
+            "_transmit_target_card", "_confirm_button", "_transmit_reward_present",
+            "_imprint_result_present", "_detail_fingerprint",
+        ):
+            assert getattr(native, method)(raw) == getattr(legacy, method)(frame), method
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_hero_sss_material_is_not_clicked(backend):
+    frame = fixture("imprint_sss_material")
+    with matching_backend(backend):
+        native = HeroSynthStateMachine(machine().templates, content_pixels=True)
+        native.state = HeroSynthState.IMPRINT_ADD
+        native._active_card_observation = "same-card"
+        action = native.next_action(render_view(frame))
+    assert action is not None
+    assert action.name == "abort_imprint_to_transmit"
+    assert native.state is HeroSynthState.IMPRINT_ABORTING

@@ -1,13 +1,15 @@
 """Fail-closed navigation from any supported Epic Seven page."""
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.battle_supervisor import valid_game_frame
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_SMOOTH,
@@ -17,6 +19,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
@@ -24,6 +27,11 @@ from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
     StableObservation,
     left_page,
+)
+from auto_game_unified.games.epic7.evidence.community_entry import (
+    WEB_COMMUNITY_REGION,
+    WEB_COMMUNITY_THRESHOLD,
+    locate_original_web_community,
 )
 from auto_game_unified.games.epic7.arena import (
     arena_tab_point,
@@ -41,6 +49,7 @@ from auto_game_unified.games.epic7.activity_column import (
 )
 from auto_game_unified.games.epic7.evidence.arena import THRESHOLDS as ARENA_THRESHOLDS
 from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
+from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet_house_anchors_content
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.global_popups import (
@@ -89,6 +98,7 @@ from auto_game_unified.games.epic7.evidence.sanctuary import (
     REGIONS as SANCTUARY_REGIONS,
     SANCTUARY_FOREST_ROW,
     build_sanctuary_evidence,
+    sanctuary_home_score_content,
 )
 from auto_game_unified.games.epic7.evidence.tower import (
     REGIONS as TOWER_REGIONS,
@@ -97,12 +107,14 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
     LOBBY_TEXT_ANCHORS,
+    locate_battle_on_content,
     locate_lobby_text_anchor,
 )
 from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
     corroborate_text_candidate,
+    find_exact_content_text,
     find_exact_text,
     read_text_backed_atom,
 )
@@ -207,6 +219,24 @@ _WHITE_TEXT_CENTER_FIX = {
 
 # 返回大厅与各路线共享的模板根目录。
 TEMPLATE_ROOT = Path(__file__).resolve().parent / "templates"
+
+
+# Explicitly migrated anchors for the read-only content-coordinate shadow.
+_CONTENT_SHADOW_ANCHORS = frozenset({
+    "exit_title", "exit_cancel", "exit_title_updated", "exit_cancel_updated",
+    "quick_menu_hero", "quick_menu_knights",
+    "lobby_story", "lobby_story_tight_white", "lobby_arena", "lobby_battle", "lobby_side_story",
+    "expedition_battle_title", "battle_general_active", "expedition_season_active",
+    "expedition_season_tab", "arena_mode_title", "novice_arena", "craft_home_tab",
+    "expedition_entry", "expedition_home", "arena_ready", "tower_home",
+    "achievement_page_title", "worldboss_entry", "lobby_worldboss_select_team",
+})
+
+# Anchors here have no dependence on even local legacy padding.
+_STRICT_CONTENT_SHADOW_ANCHORS = frozenset({
+    "craft_home_tab", "arena_ready", "worldboss_entry",
+})
+_TOWER_HOME_TITLE_REGION = (0, 230, 500, 125)
 
 
 @dataclass(frozen=True)
@@ -883,7 +913,7 @@ class Epic7Navigator:
         # 「网页活动列表」页右侧那一列按钮。「游戏社区」文字实测 x 1620~1732 /
         # y 245~267，区域罩住整列宽度以容纳左右留白。
         # ⚠️ 同上，**未复验**。
-        "web_community": (1540, 180, 400, 160),
+        "web_community": WEB_COMMUNITY_REGION,
     }
     # 点击偏移相对匹配中心；lobby_story 使用模板字段，lobby_arena 使用本表。
     _CLICK_OFFSETS = {"lobby_story": (45, -14), "lobby_arena": (0, -12)}
@@ -926,8 +956,10 @@ class Epic7Navigator:
         transition_frames: int = 90,
         template_root: Path | None = None,
         arena_opponent_source: str = "player",
+        battle_content_pilot: bool = True,
     ) -> None:
         self.templates = templates
+        self._battle_content_pilot = battle_content_pilot
         # 进竞技场时若游戏记住了上次页签、落在非对战页上，按这个选项切回：
         # ``player`` → 交战对手，``npc`` → NPC 对战。默认与路线选项默认值一致。
         self.arena_opponent_source = arena_opponent_source
@@ -964,6 +996,12 @@ class Epic7Navigator:
         # 首次调用返回大厅时才加载相应模板。
         self._home_return_templates: Optional[HomeReturnTemplates] = None
 
+    def _raw_navigation_capture(self, screen: np.ndarray) -> bool:
+        if getattr(self.runtime, "raw_landscape_capture", False) is not True:
+            return False
+        frame_geometry.require_render_frame(screen)
+        return True
+
     def _locate(
         self,
         screen: np.ndarray,
@@ -971,6 +1009,7 @@ class Epic7Navigator:
         threshold: float = 0.82,
         *,
         lobby_text_fallback: bool = False,
+        content_render: np.ndarray | None = None,
     ) -> Optional[Match]:
         """在锚点区域内找到过阈的匹配。
 
@@ -988,6 +1027,55 @@ class Epic7Navigator:
         ``lobby_text_fallback`` 只允许大厅语境传入：右侧三个文字入口在既有候选
         全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
+        raw_capture = self._raw_navigation_capture(screen)
+        if raw_capture:
+            if content_render is not None and content_render is not screen:
+                raise ValueError("raw navigation requires the same source frame")
+            content_render = screen
+        if content_render is not None and not raw_capture and name not in _CONTENT_SHADOW_ANCHORS:
+            raise ValueError("anchor does not support content shadow inspection")
+
+        @contextmanager
+        def localize(region):
+            if content_render is None:
+                yield screen, region, REFERENCE_SIZE, (0, 0)
+                return
+            if name in _STRICT_CONTENT_SHADOW_ANCHORS:
+                physical = frame_geometry.ContentSearchRegion.from_legacy(region)
+                x, y, w, h = physical.rect
+                origin = (x, y + frame_geometry.LEGACY_TOP)
+                with trace_content_search(content_render, physical) as pixels:
+                    yield pixels, (0, 0, w, h), (w, h), origin
+                return
+            x, y, w, h = region
+            ref_w, ref_h = REFERENCE_SIZE
+            size = (min(w, ref_w - x), min(h, ref_h - y))
+            clipped = (x, y, *size)
+            if raw_capture:
+                with trace_reference_window(screen, content_render, clipped) as pixels:
+                    yield pixels, (0, 0, *size), size, (x, y)
+                return
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, clipped)
+            if roi is None:
+                raise ValueError("navigation search region is outside game content")
+            yield roi.pixels, (0, 0, *size), size, (x, y)
+
+        def to_reference(match, origin):
+            if match is None or origin == (0, 0):
+                return match
+            x, y = origin
+            return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+
+        def search(region, reader):
+            with localize(region) as (pixels, box, size, origin):
+                return to_reference(reader(pixels, box, size), origin)
+
+        def locate(anchor, template, cutoff, *, mode, text=False):
+            return search(self._REGIONS[name], lambda pixels, box, size: locate_with_fallback(
+                anchor, pixels, template, cutoff, region=box,
+                reference_size=size, mode=mode, text=text,
+            ))
+
         masked_threshold = WHITE_MASK_ANCHORS.get(name)
         if masked_threshold is not None:
             threshold = masked_threshold
@@ -1005,16 +1093,7 @@ class Epic7Navigator:
                 if name in WHITE_MASK_ANCHORS
                 else MATCH_MODE_RAW
             )
-            match = locate_with_fallback(
-                name,
-                screen,
-                template,
-                threshold,
-                region=self._REGIONS[name],
-                reference_size=REFERENCE_SIZE,
-                mode=mode,
-                text=name in NAV_TEXT_ANCHORS,
-            )
+            match = locate(name, template, threshold, mode=mode, text=name in NAV_TEXT_ANCHORS)
             if match is None or match.score < threshold:
                 continue
             if best is None or match.score > best.score:
@@ -1022,9 +1101,11 @@ class Epic7Navigator:
         if best is not None:
             if name in _LEFT_ICON_OFFSETS:
                 dx, dy = _LEFT_ICON_OFFSETS[name]
+                sx = 1.0 if raw_capture else screen.shape[1] / REFERENCE_SIZE[0]
+                sy = 1.0 if raw_capture else screen.shape[0] / REFERENCE_SIZE[1]
                 return Match(
-                    center=(best.center[0] + round(dx * screen.shape[1] / REFERENCE_SIZE[0]),
-                            best.center[1] + round(dy * screen.shape[0] / REFERENCE_SIZE[1])),
+                    center=(best.center[0] + round(dx * sx),
+                            best.center[1] + round(dy * sy)),
                     score=best.score,
                     scale=best.scale,
                 )
@@ -1032,15 +1113,7 @@ class Epic7Navigator:
 
         for extra_name in EXTRA_WHITE_CANDIDATES.get(name, ()):
             template = getattr(self.templates, extra_name)
-            match = locate_with_fallback(
-                extra_name,
-                screen,
-                template,
-                WHITE_TEXT_THRESHOLD,
-                region=self._REGIONS[name],
-                reference_size=REFERENCE_SIZE,
-                mode=MATCH_MODE_WHITE_MASK,
-            )
+            match = locate(extra_name, template, WHITE_TEXT_THRESHOLD, mode=MATCH_MODE_WHITE_MASK)
             if match is not None and match.score >= WHITE_TEXT_THRESHOLD:
                 # 白字模板的几何中心不等于文字中心（见 ``_WHITE_TEXT_CENTER_FIX``），
                 # 这里把 center 校到文字中心，点击点才不会落到字的边上。
@@ -1053,36 +1126,59 @@ class Epic7Navigator:
                     )
                 return match
         if name == "lobby_side_story":
-            region = (1680, 380, 250, 130)
-            template = self.templates.lobby_side_story
-            match = find_best_template(screen, template, region, REFERENCE_SIZE)
-            if match is not None and match.score >= 0.77:
-                return corroborate_text_candidate(screen, template, region, "支线故事", REFERENCE_SIZE, match)
+            with localize((1680, 380, 250, 130)) as (pixels, box, size, origin):
+                template = self.templates.lobby_side_story
+                match = find_best_template(pixels, template, box, size)
+                if match is not None and match.score >= 0.77:
+                    match = corroborate_text_candidate(pixels, template, box, "支线故事", size, match)
+                    return to_reference(match, origin)
         if name == "lobby_battle":
-            match = find_best_template(
-                screen, self.templates.lobby_battle, (1750, 517, 145, 56),
-                REFERENCE_SIZE, mode=MATCH_MODE_SMOOTH,
-            )
+            match = search((1750, 517, 145, 56), lambda pixels, box, size: find_best_template(
+                pixels, self.templates.lobby_battle, box, size, mode=MATCH_MODE_SMOOTH,
+            ))
             if match is not None and match.score >= threshold:
-                badge = find_exact_text(screen, (1750, 465, 130, 54), "EVENT", REFERENCE_SIZE)
-                if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * screen.shape[1] / REFERENCE_SIZE[0]:
+                badge = search((1750, 465, 130, 54), lambda pixels, box, size: find_exact_text(
+                    pixels, box, "EVENT", size,
+                ))
+                sx = 1.0 if content_render is not None else screen.shape[1] / REFERENCE_SIZE[0]
+                if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * sx:
                     return match
         if name == "expedition_entry":
-            return confirm_text_template(
-                screen, self.templates.expedition_entry, self._REGIONS[name],
-                "远征队", REFERENCE_SIZE, threshold=threshold, white_text=True,
-            )
-        if name == "battle_general_tab" and (
+            # This exact window crosses the legacy right edge; keep its OCR bytes.
+            return search(self._REGIONS[name], lambda pixels, box, size: confirm_text_template(
+                pixels, self.templates.expedition_entry, box,
+                "远征队", size, threshold=threshold, white_text=True,
+            ))
+        if (content_render is None or raw_capture) and name == "battle_general_tab" and (
             self._locate(screen, "expedition_battle_title") is not None
             and self._locate(screen, "expedition_season_active") is not None
             and self._locate(screen, "battle_general_active") is None
         ):
-            return find_exact_text(screen, (145, 210, 115, 45), "一般", REFERENCE_SIZE)
+            return search((145, 210, 115, 45), lambda pixels, box, size: find_exact_text(
+                pixels, box, "一般", size,
+            ))
+        if content_render is not None:
+            if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
+                return locate_lobby_text_anchor(
+                    screen, name, self.templates, reference_size=REFERENCE_SIZE,
+                    content_render=content_render,
+                )
+            return None
         if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
-            return locate_lobby_text_anchor(
-                screen, name, self.templates, reference_size=REFERENCE_SIZE
-            )
+            return self._locate_lobby_text(screen, name)
         return None
+
+    def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
+        if self._battle_content_pilot and anchor == "lobby_battle":
+            match, equivalent = locate_battle_on_content(screen, self.templates.lobby_battle)
+            if equivalent:
+                if match is None:
+                    return None
+                point = frame_geometry.to_legacy_point(match.center)
+                return Match(point, match.score, match.scale) if point is not None else None
+        return locate_lobby_text_anchor(
+            screen, anchor, self.templates, reference_size=REFERENCE_SIZE
+        )
 
     def _click_offset(self, anchor: str) -> tuple[int, int]:
         if anchor == "lobby_story":
@@ -1106,23 +1202,288 @@ class Epic7Navigator:
                 )
         return observation
 
-    def _observe_page(self, screen: np.ndarray) -> PageObservation:
-        if not valid_game_frame(screen):
+    def observe_lobby_anchors_content(self, render: np.ndarray) -> float | None:
+        """Read lobby anchors from original pixels, not a page or input verdict.
+
+        Foreground overlays and other page identities are intentionally not
+        covered here. This method neither creates a compatibility frame nor
+        authorizes navigation, wakeup, or any other action.
+        """
+        if not valid_game_frame_content(render):
+            return None
+
+        def locate(name, threshold=0.82, *, lobby_text_fallback=False):
+            return self._locate(
+                render, name, threshold, lobby_text_fallback=lobby_text_fallback,
+                content_render=render,
+            )
+
+        return self._lobby_anchors_score(locate)
+
+    @staticmethod
+    def _lobby_anchors_score(shadow_anchor: Callable[..., Match | None]) -> float | None:
+        """Use one primary/secondary anchor policy for both coordinate domains."""
+        # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
+        #   lobby_story 310×60 / 原样口径 / 0.80
+        #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
+        # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
+        # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
+        lobby_story_orig = shadow_anchor("lobby_story", 0.80)
+        lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
+        lobby_story = lobby_story_orig or lobby_story_white
+        lobby_arena = shadow_anchor("lobby_arena")
+        lobby_battle = shadow_anchor("lobby_battle")
+        lobby_secondary = max(
+            (match for match in (lobby_arena, lobby_battle) if match is not None),
+            key=lambda match: match.score,
+            default=None,
+        )
+        if lobby_story and lobby_secondary is None:
+            lobby_secondary = shadow_anchor("lobby_side_story")
+        # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
+        # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
+        # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
+        if lobby_story_white is not None and lobby_secondary is None:
+            for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
+                lobby_secondary = shadow_anchor(anchor, lobby_text_fallback=True)
+                if lobby_secondary is not None:
+                    break
+        if lobby_story and lobby_secondary:
+            return min(lobby_story.score, lobby_secondary.score)
+        return None
+
+    @staticmethod
+    def _exit_dialog_observation(locate: Callable[..., Match | None]) -> PageObservation | None:
+        for title_anchor, cancel_anchor in (
+            ("exit_title", "exit_cancel"),
+            ("exit_title_updated", "exit_cancel_updated"),
+        ):
+            title = locate(title_anchor, 0.90)
+            cancel = locate(cancel_anchor)
+            if title and cancel:
+                return PageObservation("exit_dialog", min(title.score, cancel.score))
+        return None
+
+    @staticmethod
+    def _quick_menu_observation(locate: Callable[..., Match | None]) -> PageObservation | None:
+        hero = locate("quick_menu_hero")
+        knights = locate("quick_menu_knights")
+        if hero and knights:
+            return PageObservation("quick_menu", min(hero.score, knights.score))
+        return None
+
+    def observe_navigation_blocker_content(self, render: np.ndarray) -> PageObservation | None:
+        """Read confirmed navigation blockers; a miss does not clear other overlays."""
+        if not valid_game_frame_content(render):
+            return None
+
+        def locate(name: str, threshold: float = 0.82) -> Match | None:
+            return self._locate(render, name, threshold, content_render=render)
+
+        overlay = self._exit_dialog_observation(locate) or self._quick_menu_observation(locate)
+        if overlay is not None:
+            return overlay
+
+        # These observations can only veto a lobby click. They don't clear
+        # overlays or grant any route permission.
+        achievement = locate("achievement_page_title")
+        if achievement is not None:
+            return PageObservation("achievement", achievement.score)
+        pet_house = observe_pet_house_anchors_content(
+            render, self.templates.pet_house_page_title, self.templates.pet_house_adopt_button,
+        )
+        if pet_house is not None:
+            return PageObservation("pet_house", pet_house)
+        craft = locate("craft_home_tab")
+        if craft is not None:
+            return PageObservation("craft_home", craft.score)
+        shop = self.templates.shop_refresh_observer.observe_shop_anchors_content(render)
+        if shop is not None:
+            return PageObservation("shop_refresh", shop)
+        for anchor, page, threshold in (
+            ("worldboss_entry", "knights_home", KNIGHTS_ENTRY_THRESHOLD),
+            ("lobby_worldboss_select_team", "worldboss_home", 0.82),
+        ):
+            match = locate(anchor, threshold)
+            if match is not None:
+                return PageObservation(page, match.score)
+        # Preserve the same bounded smoothing and text check. The local
+        # rectangle retains its right edge without rebuilding the full frame.
+        region = self._REGIONS["lobby_worldboss_select_team"]
+        roi = frame_geometry.render_roi_for_legacy_region(render, region, clip_reference=True)
+        if roi is not None:
+            height, width = roi.pixels.shape[:2]
+            match = confirm_text_template(
+                roi.pixels, self.templates.lobby_worldboss_select_team[0],
+                (0, 0, width, height), SELECT_TEAM_TEXT, (width, height),
+            )
+            if match is not None:
+                return PageObservation("worldboss_home", match.score)
+        sanctuary = sanctuary_home_score_content(render, self.templates.sanctuary_forest_row)
+        if sanctuary is not None:
+            return PageObservation("sanctuary_home", sanctuary)
+        return None
+
+    def observe_expedition_home_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Read the arrival anchor, not foreground or input authority."""
+        if not valid_game_frame_content(render):
+            return PageObservation("invalid", 0.0)
+        anchor = self._locate(render, "expedition_home", content_render=render)
+        if anchor is None:
+            return PageObservation("unknown", 0.0)
+        return PageObservation("expedition_home", anchor.score)
+
+    def observe_tower_home_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Read both arrival anchors, without deciding foreground or authorizing input."""
+        if not valid_game_frame_content(render):
+            return PageObservation("invalid", 0.0)
+        return self._tower_home_observation(render, content_render=render) or PageObservation("unknown", 0.0)
+
+    def _tower_home_observation(
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    ) -> PageObservation | None:
+        if content_render is None:
+            button = self._locate(screen, "tower_home")
+            if button is None:
+                return None
+            title = find_exact_text(screen, _TOWER_HOME_TITLE_REGION, "欧多马顿塔", REFERENCE_SIZE)
+        else:
+            button = self._locate(content_render, "tower_home", content_render=content_render)
+            if button is None:
+                return None
+            title = find_exact_content_text(
+                content_render, frame_geometry.ContentSearchRegion.from_legacy(_TOWER_HOME_TITLE_REGION), "欧多马顿塔",
+            )
+        return PageObservation("tower_home", button.score) if title is not None else None
+
+    def observe_battle_menu_anchors_content(self, render: np.ndarray) -> PageObservation:
+        """Measure battle menu anchors without a compatibility frame or input authority."""
+        if not valid_game_frame_content(render):
             return PageObservation("invalid", 0.0)
 
+        def locate(name: str) -> Match | None:
+            return self._locate(render, name, content_render=render)
+
+        return (
+            self._battle_menu_observation(locate)
+            or self._observe_optional_battle_tab(render, locate, content=True)
+            or PageObservation("unknown", 0.0)
+        )
+
+    def _battle_tab_pixels(
+        self, rgb: np.ndarray, title: Match, *, content: bool,
+    ) -> tuple[np.ndarray, Match, bool] | None:
+        """Use physical pixels when a normal title leaves the whole tab group inside them."""
+        center = frame_geometry.to_render_point(title.center)
+        if not content:
+            if center is None:
+                return rgb, title, False
+            x, y, width, height = self._REGIONS["expedition_battle_title"]
+            tx, ty = title.center
+            # Every glyph/selected-state crop is below the battle title. Even
+            # the rightmost optional tab fits inside game pixels for a title
+            # in this search box; the raw view neither clips nor pads them.
+            if not (x <= tx < x + width and y <= ty < y + height):
+                return rgb, title, False
+            try:
+                rgb = frame_geometry.render_view(rgb)
+            except ValueError:
+                return rgb, title, False
+        if center is None:
+            return None
+        return rgb, Match(center, title.score, title.scale), True
+
+    def _observe_optional_battle_tab(
+        self, rgb: np.ndarray, locate: Callable[[str], Match | None], *, content: bool = False,
+    ) -> PageObservation | None:
+        title = locate("expedition_battle_title")
+        if title is None:
+            return None
+        pixels = self._battle_tab_pixels(rgb, title, content=content)
+        if pixels is None:
+            return None
+        rgb, title, content = pixels
+        general = inspect_battle_tab(
+            rgb, title, "general",
+            (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+            content=content,
+        )
+        season = inspect_battle_tab(
+            rgb, title, "season",
+            (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+            content=content,
+        )
+        if (
+            general.state == season.state == "unselected"
+            and season.target is not None
+            and has_optional_tab_selected(rgb, title, season.target, content=content)
+        ):
+            return PageObservation("battle_other_menu", title.score)
+        return None
+
+    @staticmethod
+    def _battle_menu_observation(locate: Callable[[str], Match | None]) -> PageObservation | None:
+        """Keep the same ordered, title-backed anchor policy in both domains."""
+        title = locate("expedition_battle_title")
+        if title is None:
+            return None
+        # 未选中的赛季标签在一般页也能命中，必须最后检查。
+        for anchor, page in (
+            ("battle_general_active", "battle_menu"),
+            ("expedition_season_active", "season_menu"),
+            ("expedition_season_tab", "battle_other_menu"),
+        ):
+            tab = locate(anchor)
+            if tab is not None:
+                return PageObservation(page, min(title.score, tab.score))
+        return None
+
+    def _observe_page(
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    ) -> PageObservation:
+        raw_capture = self._raw_navigation_capture(screen)
+        if raw_capture:
+            if content_render is not None and content_render is not screen:
+                raise ValueError("raw navigation requires the same source frame")
+            content_render = screen
+
+        def shadow_anchor(
+            name: str, threshold: float | None = None, *, lobby_text_fallback: bool = False,
+        ) -> Match | None:
+            args = () if threshold is None else (threshold,)
+            kwargs = {"lobby_text_fallback": True} if lobby_text_fallback else {}
+            if content_render is not None:
+                kwargs["content_render"] = content_render
+            return self._locate(screen, name, *args, **kwargs)
+
+        valid = valid_game_frame(screen) if content_render is None else valid_game_frame_content(content_render)
+        if not valid:
+            return PageObservation("invalid", 0.0)
+
+        # Page-priority checks share the same exact windows as the popup guard.
+        # Keep legacy-only page readers on screen until they have per-reader parity.
+        reference_render = (
+            frame_geometry.canonical_render_view(screen) if content_render is None else content_render
+        )
+        # A shadow can supply independent pixels alongside an archived comparison
+        # frame. Trace only the actual source; never attribute the shadow to that archive.
+        reference_source = screen if content_render is None else content_render
+        popup_frame = {"content_render": reference_render} if reference_render is not None else {}
         popup_close = find_friendship_points_popup_close(
-            screen,
+            reference_source,
             self.templates.friendship_points_title,
             self.templates.friendship_points_close,
+            **popup_frame,
         )
         if popup_close is not None:
             return PageObservation("friendship_points_popup", popup_close.score)
 
         # 骑士团签到达成度弹窗优先于底页；覆盖使 worldboss_entry 从0.9890降至0.4477。
         signin_close = find_knights_signin_close(
-            screen,
+            reference_source,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
+            **popup_frame,
         )
         if signin_close is not None:
             return PageObservation("knights_signin_popup", signin_close.score)
@@ -1130,9 +1491,10 @@ class Epic7Navigator:
         # 「领取支援物品」弹窗（进骑士团时团员赠送的支援资源到账）。
         # 与签到弹窗同理，盖在骑士团主页上、压暗底页锚点，必须先报出来让守卫点掉。
         gift_close = find_gift_support_close(
-            screen,
+            reference_source,
             self.templates.gift_support_title,
             self.templates.gift_support_close,
+            **popup_frame,
         )
         if gift_close is not None:
             return PageObservation("gift_support_popup", gift_close.score)
@@ -1140,9 +1502,10 @@ class Epic7Navigator:
         # 「获得每周骑士团点数奖励」弹窗（每周一骑士团点数结算时弹出）。
         # 与签到/支援弹窗同理，盖在骑士团主页上、压暗底页锚点，必须先报出来让守卫点掉。
         weekly_reward_close = find_knights_weekly_reward_close(
-            screen,
+            reference_source,
             self.templates.knights_weekly_reward_title,
             self.templates.knights_weekly_reward_close,
+            **popup_frame,
         )
         if weekly_reward_close is not None:
             return PageObservation(
@@ -1151,9 +1514,10 @@ class Epic7Navigator:
 
         # 首领辅助奖励覆盖主页，须先于 worldboss_entry 和选择队伍判据识别。
         support_reward_close = find_worldboss_support_reward_close(
-            screen,
+            reference_source,
             self.templates.worldboss_support_reward_title,
             self.templates.worldboss_support_reward_close,
+            **popup_frame,
         )
         if support_reward_close is not None:
             return PageObservation(
@@ -1162,47 +1526,43 @@ class Epic7Navigator:
 
         # 段位升级奖励优先于段位提升，底层确认按钮仍可达0.999。
         reward_close = find_arena_rank_reward_close(
-            screen,
+            reference_source,
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
             shared_only=self.templates.shared_only,
+            **popup_frame,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
 
         rank_confirm = find_rank_promotion_confirm(
-            screen,
+            reference_source,
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
             shared_only=self.templates.shared_only,
+            **popup_frame,
         )
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
 
-        exit_title = self._locate(screen, "exit_title", 0.90)
-        exit_cancel = self._locate(screen, "exit_cancel")
-        if exit_title and exit_cancel:
-            return PageObservation("exit_dialog", min(exit_title.score, exit_cancel.score))
-        exit_title_updated = self._locate(screen, "exit_title_updated", 0.90)
-        exit_cancel_updated = self._locate(screen, "exit_cancel_updated")
-        if exit_title_updated and exit_cancel_updated:
-            return PageObservation(
-                "exit_dialog",
-                min(exit_title_updated.score, exit_cancel_updated.score),
-            )
+        exit_dialog = self._exit_dialog_observation(shadow_anchor)
+        if exit_dialog is not None:
+            return exit_dialog
 
         story_skip_confirm = find_story_skip_confirm(
-            screen,
+            reference_source,
             self.templates.story_skip_confirm,
             self._story_thresholds["skip_confirm"],
+            **popup_frame,
         )
         if story_skip_confirm is not None:
             return PageObservation("story_skip_confirm", story_skip_confirm.score)
         story_skip = find_story_skip_button(
-            screen,
+            reference_source,
             self.templates.story_skip,
             self._story_thresholds["skip"],
+            **popup_frame,
         )
         if story_skip is not None:
             return PageObservation("story_playing", story_skip.score)
@@ -1210,12 +1570,9 @@ class Epic7Navigator:
         # 模态弹窗 > 快捷菜单 > 底页；菜单以两个专有入口图标同时命中确认。
         # 三张菜单帧网格分1.0000/0.9978/0.7987，低分为礼物遮挡；
         # 两图标最低0.997，218张样本中各仅三张菜单帧过阈，次高0.41/0.44。
-        menu_hero = self._locate(screen, "quick_menu_hero")
-        menu_knights = self._locate(screen, "quick_menu_knights")
-        if menu_hero and menu_knights:
-            return PageObservation(
-                "quick_menu", min(menu_hero.score, menu_knights.score)
-            )
+        quick_menu = self._quick_menu_observation(shadow_anchor)
+        if quick_menu is not None:
+            return quick_menu
 
         # 成就页使用路线共用标题模板，优先级低于快捷菜单。
         achievement_title = self._locate(screen, "achievement_page_title")
@@ -1223,22 +1580,33 @@ class Epic7Navigator:
             return PageObservation("achievement", achievement_title.score)
 
         # 快捷菜单优先；小屋标题与前景的领养按钮同时可见才确认到达。
-        pet_house_title = read_profile_atom(
-            screen, HOUSE_TITLE, self.templates.pet_house_page_title,
-        ).candidate
-        if pet_house_title is not None:
-            adopt = read_profile_atom(
-                screen, HOUSE_ADOPT_BUTTON, self.templates.pet_house_adopt_button,
+        if raw_capture:
+            house_score = observe_pet_house_anchors_content(
+                screen, self.templates.pet_house_page_title, self.templates.pet_house_adopt_button,
+            )
+            if house_score is not None:
+                return PageObservation("pet_house", house_score)
+        else:
+            pet_house_title = read_profile_atom(
+                screen, HOUSE_TITLE, self.templates.pet_house_page_title,
             ).candidate
-            if adopt is not None:
-                return PageObservation("pet_house", pet_house_title.score)
+            if pet_house_title is not None:
+                adopt = read_profile_atom(
+                    screen, HOUSE_ADOPT_BUTTON, self.templates.pet_house_adopt_button,
+                ).candidate
+                if adopt is not None:
+                    return PageObservation("pet_house", pet_house_title.score)
 
         # 工坊制作子页使用首格选中态，不能仅凭所有子页共有的工坊标题。
-        craft_tab = self._locate(screen, "craft_home_tab")
+        craft_tab = shadow_anchor("craft_home_tab")
         if craft_tab is not None:
             return PageObservation("craft_home", craft_tab.score)
 
-        shop_observation = self.templates.shop_refresh_observer.observe(screen)
+        shop_observer = self.templates.shop_refresh_observer
+        shop_observation = (
+            shop_observer.observe(screen, content_pixels=True)
+            if raw_capture else shop_observer.observe(screen)
+        )
         if shop_observation.page is ShopPage.SHOP:
             scores = shop_observation.scores or {}
             confidence = min(
@@ -1257,10 +1625,19 @@ class Epic7Navigator:
         select_team = self._locate(screen, "lobby_worldboss_select_team")
         # 双端共用文字兜底。
         if select_team is None:
-            select_team = confirm_text_template(
-                screen, self.templates.lobby_worldboss_select_team[0],
-                self._REGIONS["lobby_worldboss_select_team"], SELECT_TEAM_TEXT, REFERENCE_SIZE,
-            )
+            region = self._REGIONS["lobby_worldboss_select_team"]
+            if reference_render is None:
+                select_team = confirm_text_template(
+                    screen, self.templates.lobby_worldboss_select_team[0],
+                    region, SELECT_TEAM_TEXT, REFERENCE_SIZE,
+                )
+            else:
+                with trace_reference_window(reference_source, reference_render, region) as window:
+                    size = (window.shape[1], window.shape[0])
+                    select_team = confirm_text_template(
+                        window, self.templates.lobby_worldboss_select_team[0],
+                        (0, 0, *size), SELECT_TEAM_TEXT, size,
+                    )
         if select_team:
             return PageObservation("worldboss_home", select_team.score)
 
@@ -1273,62 +1650,44 @@ class Epic7Navigator:
         # ``observation.name in targets``）。少了它，「大厅 → 进入圣域」那条转场
         # 会一路等到 92 秒超时、重试 4 次然后报错 —— 表现是「这条路线的导航永远进不去」。
         # 判据本体与实测见 ``evidence/sanctuary.py``。
-        sanctuary_home = read_text_backed_atom(
-            screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
-        ).candidate
+        if reference_render is None:
+            sanctuary_home = read_text_backed_atom(
+                screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
+            ).candidate
+        else:
+            with trace_reference_window(reference_source, reference_render, SANCTUARY_FOREST_ROW.region) as window:
+                size = (window.shape[1], window.shape[0])
+                forest_row = replace(
+                    SANCTUARY_FOREST_ROW, region=(0, 0, *size),
+                    reference_size=size, prefer_content_view=False,
+                )
+                sanctuary_home = read_text_backed_atom(
+                    window, forest_row, self.templates.sanctuary_forest_row,
+                ).candidate
         if sanctuary_home:
             return PageObservation("sanctuary_home", sanctuary_home.score)
 
-        # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
-        #   lobby_story 310×60 / 原样口径 / 0.80
-        #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
-        # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
-        # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
-        lobby_story_orig = self._locate(screen, "lobby_story", 0.80)
-        lobby_story_white = self._locate(screen, "lobby_story_tight_white", 0.90)
-        lobby_story = lobby_story_orig or lobby_story_white
-        lobby_arena = self._locate(screen, "lobby_arena")
-        lobby_battle = self._locate(screen, "lobby_battle")
-        lobby_secondary = max(
-            (match for match in (lobby_arena, lobby_battle) if match is not None),
-            key=lambda match: match.score,
-            default=None,
-        )
-        if lobby_story and lobby_secondary is None:
-            lobby_secondary = self._locate(screen, "lobby_side_story")
-        # 右侧三个文字入口的既有候选在亮色/换背景画面全部缺席时，才在
-        # Episode 白字主证据已成立的前提下尝试背景无关文字候选。主证据用白字
-        # 紧模板收口，避免教学跳过等遮罩页仅靠旧原样分命中而误入大厅。
-        if lobby_story_white is not None and lobby_secondary is None:
-            for anchor in ("lobby_arena", "lobby_battle", "lobby_side_story"):
-                lobby_secondary = self._locate(
-                    screen, anchor, lobby_text_fallback=True
-                )
-                if lobby_secondary is not None:
-                    break
-        if lobby_story and lobby_secondary:
-            return PageObservation(
-                "lobby", min(lobby_story.score, lobby_secondary.score)
-            )
+        lobby_score = self._lobby_anchors_score(shadow_anchor)
+        if lobby_score is not None:
+            return PageObservation("lobby", lobby_score)
 
-        expedition_home = self._locate(screen, "expedition_home")
+        expedition_home = shadow_anchor("expedition_home")
         if expedition_home:
             return PageObservation("expedition_home", expedition_home.score)
 
         # 月塔以入场按钮与专有标题两维确认，排除月光剧场同形按钮。
-        tower_home = self._locate(screen, "tower_home")
-        if tower_home:
-            # 精确读标题提供独立证伪维度。
-            tower_title = find_exact_text(
-                screen, (0, 230, 500, 125), "欧多马顿塔", REFERENCE_SIZE
-            )
-            if tower_title is not None:
-                return PageObservation("tower_home", tower_home.score)
+        tower_home = self._tower_home_observation(screen, content_render=content_render)
+        if tower_home is not None:
+            return tower_home
 
         # 活动页判定低于大厅，lobby_activity 在大厅上可达1.0000。
         # 选中态依据固定白字（0.8924~1.0000，未选中0.25~0.34），
         # 前往活动页按钮只供点击定位。
-        web_community = self._locate(screen, "web_community")
+        web_community = (
+            locate_original_web_community(screen, self.templates.web_community)
+            if self._raw_navigation_capture(screen)
+            else self._locate(screen, "web_community", WEB_COMMUNITY_THRESHOLD)
+        )
         if web_community:
             return PageObservation("web_activity_list", web_community.score)
 
@@ -1349,59 +1708,18 @@ class Epic7Navigator:
         if activity_shell:
             return PageObservation("activity_menu", activity_shell.score)
 
-        # 赛季页骨架为战斗标题及赛季选中态，远征卡片不参与判页。
-        # 25张导航夹具及现场帧：赛季四张1.0000/0.9772/0.9772/0.9997，
-        # 最近负例一般页0.6006、竞技场0.5727；最小分离度0.3772。
-        expedition_title = self._locate(screen, "expedition_battle_title")
-        # 战斗标题成立后，一般选中、赛季选中、两者皆非依次区分三态。
-        # 一般选中正例1.0000/0.9734，赛季/第三页0.2891/0.5259；
-        # 赛季选中正例1.0000，第三页0.7975、一般页0.8129；
-        # 赛季未选中在一般页1.0000、第三页1.0000、赛季页0.6111。
-        # 一般优先于第三页，不能只凭赛季未选中确认第三页。
-        if expedition_title is not None:
-            general_active = self._locate(screen, "battle_general_active")
-            if general_active is not None:
-                return PageObservation(
-                    "battle_menu",
-                    min(expedition_title.score, general_active.score),
-                )
-            season_active = self._locate(screen, "expedition_season_active")
-            if season_active is not None:
-                return PageObservation(
-                    "season_menu",
-                    min(expedition_title.score, season_active.score),
-                )
-            # ⚠️ 第三页的判据**只用「『赛季』没被选中」这一个骨架条件**，不掺第三个
-            # 标签的文字（它会变，见 ``battle_general_active``）。走到这里时
-            # 「一般」也已确认没选中，两者合起来正好等价于「停在第三页」。
-            # ⚠️ ``expedition_season_tab``（未选中态）在**一般页**上同样过阈
-            # （实测 1.0000），所以这一条**必须**排在 ``battle_menu`` 后面。
-            season_tab = self._locate(screen, "expedition_season_tab")
-            if season_tab is None:
-                # This same anchor can be the target of a switch. Even when
-                # legacy matching misses it, positive state can prove this page.
-                general_state = inspect_battle_tab(
-                    screen, expedition_title, "general",
-                    (self.templates.battle_general_tab[0], self.templates.battle_general_active),
-                )
-                season_state = inspect_battle_tab(
-                    screen, expedition_title, "season",
-                    (self.templates.expedition_season_tab, self.templates.expedition_season_active),
-                )
-                if (
-                    general_state.state == season_state.state == "unselected"
-                    and season_state.target is not None
-                    and has_optional_tab_selected(screen, expedition_title, season_state.target)
-                ):
-                    return PageObservation("battle_other_menu", expedition_title.score)
-            if season_tab is not None:
-                return PageObservation(
-                    "battle_other_menu",
-                    min(expedition_title.score, season_tab.score),
-                )
+        battle_menu = self._battle_menu_observation(shadow_anchor)
+        if battle_menu is not None:
+            return battle_menu
+        battle_menu = self._observe_optional_battle_tab(
+            screen if content_render is None else content_render,
+            shadow_anchor, content=content_render is not None,
+        )
+        if battle_menu is not None:
+            return battle_menu
 
-        arena_title = self._locate(screen, "arena_mode_title")
-        novice = self._locate(screen, "novice_arena")
+        arena_title = shadow_anchor("arena_mode_title")
+        novice = shadow_anchor("novice_arena")
         if arena_title and novice:
             return PageObservation("arena_mode", min(arena_title.score, novice.score))
 
@@ -1420,9 +1738,16 @@ class Epic7Navigator:
         fodder_side_story = self._locate(screen, "side_story_special_book")
         if fodder_side_story:
             return PageObservation("fodder_side_story", fodder_side_story.score)
-        side_title = find_exact_text(screen, (85, 60, 220, 72), "支线故事", REFERENCE_SIZE)
+        def exact_title(region, text):
+            if not raw_capture:
+                return find_exact_text(screen, region, text, REFERENCE_SIZE)
+            with trace_reference_window(screen, screen, region) as pixels:
+                size = pixels.shape[1], pixels.shape[0]
+                return find_exact_text(pixels, (0, 0, *size), text, size)
+
+        side_title = exact_title((85, 60, 220, 72), "支线故事")
         if side_title:
-            theater = find_exact_text(screen, (1645, 565, 275, 80), "月光剧场", REFERENCE_SIZE)
+            theater = exact_title((1645, 565, 275, 80), "月光剧场")
             if theater:
                 return PageObservation("fodder_side_story", min(side_title.score, theater.score))
 
@@ -1432,24 +1757,25 @@ class Epic7Navigator:
         if hero_equipment:
             return PageObservation("hero_equipment", hero_equipment.score)
 
+        hero_pixels = {"content_pixels": True} if raw_capture else {}
         hero_list = self._locate(screen, "imprint_button_normal", 0.78)
-        if hero_list and hero_equipment_tab_selected(screen):
+        if hero_list and hero_equipment_tab_selected(screen, **hero_pixels):
             return PageObservation("hero_equipment", hero_list.score)
-        if hero_list and hero_information_tab_selected(screen):
+        if hero_list and hero_information_tab_selected(screen, **hero_pixels):
             return PageObservation("hero_list", hero_list.score)
         # 选中 3S 满级英雄时刻印按钮置灰（深/浅两种灰），正常模板高分失配；
         # 结构匹配（图标轮廓仍在）+ 饱和度确认置灰状态，同样认定为英雄列表。
         grey_button = self._locate(screen, "imprint_button_normal", 0.50)
         if (
             grey_button
-            and imprint_button_saturation(screen) < 90
-            and hero_equipment_tab_selected(screen)
+            and imprint_button_saturation(screen, **hero_pixels) < 90
+            and hero_equipment_tab_selected(screen, **hero_pixels)
         ):
             return PageObservation("hero_equipment", grey_button.score)
         if (
             grey_button
-            and imprint_button_saturation(screen) < 90
-            and hero_information_tab_selected(screen)
+            and imprint_button_saturation(screen, **hero_pixels) < 90
+            and hero_information_tab_selected(screen, **hero_pixels)
         ):
             return PageObservation("hero_list", grey_button.score)
 
@@ -1458,6 +1784,7 @@ class Epic7Navigator:
             self.templates.story_ready,
             self.templates.story_ready_updated,
             self._story_thresholds["prepare_battle"],
+            **({"content_render": screen} if raw_capture else {}),
         )
         if story:
             return PageObservation("story_ready", story.score)
@@ -1465,14 +1792,11 @@ class Epic7Navigator:
             screen,
             self.templates.story_watch,
             self._story_thresholds["watch_story"],
+            **({"content_render": screen} if raw_capture else {}),
         )
         if story_watch:
             return PageObservation("story_ready", story_watch.score)
-        arena = self._locate(
-            screen,
-            "arena_ready",
-            self._arena_thresholds["list_ready"],
-        )
+        arena = shadow_anchor("arena_ready", self._arena_thresholds["list_ready"])
         if arena:
             return PageObservation("arena_ready", arena.score)
         return PageObservation("unknown", 0.0)
@@ -1487,6 +1811,7 @@ class Epic7Navigator:
     def _dismiss_global_popup(
         self, screen: np.ndarray, observation: PageObservation
     ) -> bool:
+        content = {"content_render": screen} if self._raw_navigation_capture(screen) else {}
         if observation.name != "friendship_points_popup":
             if observation.name != "arena_rank_promotion":
                 return False
@@ -1496,6 +1821,7 @@ class Epic7Navigator:
                 self.templates.arena_rank_confirm,
                 ARENA_RANK_CONFIRM_THRESHOLD,
                 shared_only=self.templates.shared_only,
+                **content,
             )
             action = "确认竞技场段位提升"
         else:
@@ -1503,6 +1829,7 @@ class Epic7Navigator:
                 screen,
                 self.templates.friendship_points_title,
                 self.templates.friendship_points_close,
+                **content,
             )
             action = "关闭辅助英雄友情点数提示"
         if close is None:
@@ -1523,11 +1850,13 @@ class Epic7Navigator:
         observation: PageObservation,
         attempts: _StoryRecoveryAttempts,
     ) -> bool:
+        content = {"content_render": screen} if self._raw_navigation_capture(screen) else {}
         if observation.name == "story_playing":
             match = find_story_skip_button(
                 screen,
                 self.templates.story_skip,
                 self._story_thresholds["skip"],
+                **content,
             )
             action = "skip-story-during-navigation"
         elif observation.name == "story_skip_confirm":
@@ -1535,6 +1864,7 @@ class Epic7Navigator:
                 screen,
                 self.templates.story_skip_confirm,
                 self._story_thresholds["skip_confirm"],
+                **content,
             )
             action = "confirm-story-skip-during-navigation"
         else:
@@ -1567,6 +1897,7 @@ class Epic7Navigator:
         self,
         *,
         stop_probe: Optional[Callable[[np.ndarray], bool]] = None,
+        original_closeout_page: Callable[[np.ndarray], str | None] | None = None,
     ) -> np.ndarray:
         """调用公共返回大厅流程，注入页面观察、路障处理和接力钩子。
 
@@ -1579,10 +1910,16 @@ class Epic7Navigator:
             )
         story_recovery = _StoryRecoveryAttempts()
         self.lobby_spectator_wake.reset()
+        def observe(screen: np.ndarray) -> str:
+            name = self.observe(screen).name
+            if name == "unknown" and original_closeout_page is not None:
+                return original_closeout_page(screen) or name
+            return name
+
         return return_home_v2(
             templates=self._home_return_templates,
             runtime=self.runtime,
-            observe=lambda screen: self.observe(screen).name,
+            observe=observe,
             dismiss=lambda screen: self._dismiss_roadblock(screen, story_recovery),
             stop_probe=stop_probe,
             # 返回大厅的无效帧上限使用本导航器的转场预算。
@@ -1729,17 +2066,28 @@ class Epic7Navigator:
         title = self._locate(screen, "expedition_battle_title")
         if title is None:
             return None
+        pixels = self._battle_tab_pixels(screen, title, content=self._raw_navigation_capture(screen))
+        if pixels is None:
+            return None
+        rgb, title, content = pixels
         if anchor == "battle_general_tab":
             state = inspect_battle_tab(
-                screen, title, "general",
+                rgb, title, "general",
                 (self.templates.battle_general_tab[0], self.templates.battle_general_active),
+                content=content,
             )
         else:
             state = inspect_battle_tab(
-                screen, title, "season",
+                rgb, title, "season",
                 (self.templates.expedition_season_tab, self.templates.expedition_season_active),
+                content=content,
             )
-        return state.target if state.state == "unselected" else None
+        if state.state != "unselected" or state.target is None:
+            return None
+        if not content:
+            return state.target
+        point = frame_geometry.to_legacy_point(state.target.center)
+        return Match(point, state.target.score, state.target.scale) if point is not None else None
 
     def _transition(
         self,
@@ -1774,6 +2122,14 @@ class Epic7Navigator:
         retry_reason = f"导航重试 {action}"
         # 「扫完仍找不到 ⇒ 先退一层再试」只做一次（见下面的分支）。
         def locate_anchor(screen: np.ndarray, threshold: float) -> Match | None:
+            if battle_tab_switch and self._raw_navigation_capture(screen):
+                # A label template can still match a changing or obscured tab.
+                # Keep the established click point only after its own state
+                # proves that the target is not selected on this same frame.
+                state_target = self._locate_battle_switch(screen, anchor)
+                if state_target is None:
+                    return None
+                return self._locate(screen, anchor, threshold) or state_target
             known = self._locate(screen, anchor, threshold, lobby_text_fallback=source == "lobby")
             if known is not None or not battle_tab_switch:
                 return known
@@ -1896,7 +2252,10 @@ class Epic7Navigator:
                 screen, observation = self._capture()
                 is_stable = stable.update(observation.name)
                 if is_stable and "season_menu" in targets and observation.name in ("unknown", "season_menu"):
-                    notice = find_season_commission_close(screen)
+                    if self._raw_navigation_capture(screen):
+                        notice = find_season_commission_close(screen, content_render=screen)
+                    else:
+                        notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
                             with operation_basis(self.runtime, screen):

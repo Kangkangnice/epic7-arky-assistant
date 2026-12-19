@@ -100,19 +100,22 @@
 照料后的实际覆盖层及转场仍待现行候选复验，见维护手册与 TODO。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import valid_game_frame_content
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
 )
+from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.visual_geometry import gray_fraction_above
 
 from auto_game_unified.core.visual_evidence import VisualKind
-from auto_game_unified.games.epic7.shared_text import scan_repeated_by_literal
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, scan_repeated_by_literal
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 REFERENCE_SIZE = (1982, 1132)
@@ -214,7 +217,25 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
     title_literal="精灵之森",
+    prefer_content_view=True,
 )
+
+
+def sanctuary_home_score_content(render: np.ndarray, forest_row: np.ndarray) -> float | None:
+    """原图上的主页锚点分数。未命中仅表示未知，不能据此授权输入或排除覆盖层。"""
+    if not valid_game_frame_content(render):
+        return None
+    # 右端 10 列属于画布补边。只读可见部分，保留原尺寸模板及同位置文字佐证。
+    visible = frame_geometry.clip_legacy_region_to_render(SANCTUARY_FOREST_ROW.region)
+    if visible is None:
+        return None
+    atom = replace(
+        SANCTUARY_FOREST_ROW, region=visible, reference_size=frame_geometry.RENDER_SIZE,
+        prefer_content_view=False,
+    )
+    match = read_text_backed_atom(render, atom, forest_row).candidate
+    return match.score if match is not None else None
+
 
 # 圣域收菜与企鹅购买共用唯一森林标题证据；PC 同帧共享0.9339，独立裁图低通0.7966。
 SANCTUARY_FOREST_TITLE = AtomEvidence(
@@ -225,6 +246,7 @@ SANCTUARY_FOREST_TITLE = AtomEvidence(
     reference_size=REFERENCE_SIZE,
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
+    prefer_content_view=True,
 )
 
 
@@ -255,6 +277,7 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             cardinality="repeated" if key == "claim_text" else "single",
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            prefer_content_view=key == "popup_close",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -283,6 +306,7 @@ def claimable_rows(
     region: tuple[int, int, int, int] = REGIONS["claim_text"],
     reference_size: tuple[int, int] = REFERENCE_SIZE,
     threshold: float = DEFAULT_THRESHOLD,
+    content_pixels: bool = False,
 ) -> list[Match]:
     """精灵之森页上**所有**还能领的行，按**从上到下**排序（业务上就是人点过去的顺序）。
 
@@ -296,10 +320,28 @@ def claimable_rows(
     像素未过阈的候选须读出「领取奖励」才能确认身份。无法确认时抛
     ``InvalidVisualMeasurement``，由路线停止并留证，不视为没有可领奖励。
     """
+    if content_pixels:
+        if reference_size != REFERENCE_SIZE or region != REGIONS["claim_text"]:
+            raise ValueError("original claim rows require the registered search window")
+        with trace_reference_window(screen, screen, region) as patch:
+            size = (patch.shape[1], patch.shape[0])
+            return _measure_claimable_rows(patch, template, (0, 0, *size), size, threshold, region[:2])
+    return _measure_claimable_rows(screen, template, region, reference_size, threshold, (0, 0))
+
+
+def _measure_claimable_rows(
+    screen: np.ndarray, template: np.ndarray, region: tuple[int, int, int, int],
+    reference_size: tuple[int, int], threshold: float, origin: tuple[int, int],
+) -> list[Match]:
+    def at_reference(match: Match) -> Match:
+        x, y = match.center
+        return replace(match, center=(x + origin[0], y + origin[1])) if origin != (0, 0) else match
+
     measured = scan_repeated_with_fallback(
         "claim_text", screen, template, threshold, region=region,
         reference_size=reference_size,
         min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS), text=True,
+        prefer_content_view=True,
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")
@@ -307,17 +349,17 @@ def claimable_rows(
         screen, template, region=region, reference_size=reference_size,
         passed=measured.matches, probe_threshold=CLAIM_CANDIDATE_PROBE,
         min_gap=CLAIM_MIN_GAP, accept=CLAIM_ROW_LABEL,
-        max_matches=len(CLAIM_ROW_CENTERS),
+        max_matches=len(CLAIM_ROW_CENTERS), prefer_content_view=True,
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {rows.rejection}")
     if rows.unconfirmed:
-        where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
+        where = "、".join(f"{at_reference(match).center} 分 {match.score:.2f}" for match in rows.unconfirmed[:3])
         raise InvalidVisualMeasurement(
             f"圣域可领行身份未确认 {len(rows.unconfirmed)} 处（{where}）："
             "既不点也不当作没有，停止留证"
         )
-    return sorted(rows.candidates, key=lambda match: (match.center[1], match.center[0]))
+    return sorted(map(at_reference, rows.candidates), key=lambda match: (match.center[1], match.center[0]))
 
 
 def find_claim_row(
@@ -407,17 +449,44 @@ def probe_care(
     box: tuple[int, int, int, int] = CARE_BOX,
 ) -> CareProbe:
     """一帧上量全「照料」按钮：有没有 + 能不能点。"""
+    search = REGIONS["care_text"] if region is None else region
+    legacy_dy = 0
+    if reference_size == frame_geometry.REFERENCE_SIZE:
+        search_content = frame_geometry.clip_legacy_region_to_render(search)
+        box_content = frame_geometry.clip_legacy_region_to_render(box)
+        if (search_content is not None and search_content[2:] == search[2:]
+                and box_content is not None and box_content[2:] == box[2:]):
+            try:
+                content = frame_geometry.render_view(screen)
+            except ValueError:
+                pass
+            else:
+                legacy_dy = search[1] - search_content[1]
+                screen, search, box = content, search_content, box_content
+                reference_size = frame_geometry.RENDER_SIZE
     scan = scan_unique_template(
-        screen, template, threshold,
-        region=REGIONS["care_text"] if region is None else region,
-        reference_size=reference_size,
+        screen, template, threshold, region=search, reference_size=reference_size,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Care button: {scan.rejection}")
     match = scan.best if scan.best is not None and scan.best.score >= threshold else None
-    ratio = care_text_white_ratio(
-        screen,
-        box=box,
-        reference_size=reference_size,
-    )
+    if match is not None and legacy_dy:
+        x, y = match.center
+        match = replace(match, center=(x, y + legacy_dy))
+    ratio = care_text_white_ratio(screen, box=box, reference_size=reference_size)
     return CareProbe(match=match, white_ratio=ratio, white_min=white_min)
+
+
+def probe_care_content(render: np.ndarray, template: np.ndarray) -> CareProbe:
+    """Measure the same physical care control and return the route's reference point."""
+    region = REGIONS["care_text"]
+    left, top = region[:2]
+    bx, by, bw, bh = CARE_BOX
+    with trace_reference_window(render, render, region) as patch:
+        size = (patch.shape[1], patch.shape[0])
+        result = probe_care(patch, template, region=(0, 0, *size), reference_size=size,
+                            box=(bx - left, by - top, bw, bh))
+    if result.match is None:
+        return result
+    x, y = result.match.center
+    return replace(result, match=replace(result.match, center=(left + x, top + y)))

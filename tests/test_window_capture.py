@@ -4,6 +4,7 @@
 ADB 设备发现及命令协议由 test_emulator_adb.py 覆盖。
 """
 
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -60,17 +61,6 @@ class WindowGeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "游戏窗口宽高比发生变化"):
             viewport.scale_for((1982, 1132))
 
-    def test_render_frame_is_embedded_in_the_legacy_canvas(self):
-        render = np.full((1080, 1920, 3), 127, dtype=np.uint8)
-        canvas = Epic7Window._legacy_canvas(render)
-        self.assertEqual((1132, 1982, 3), canvas.shape)
-        self.assertTrue(np.all(canvas[52:, :1920] == 127))
-        self.assertTrue(np.all(canvas[:52] == 0))
-        self.assertTrue(np.all(canvas[:, 1920:] == 0))
-
-    def test_render_frame_rejects_an_unexpected_size(self):
-        with self.assertRaisesRegex(RuntimeError, "1920x1080"):
-            Epic7Window._legacy_canvas(np.zeros((720, 1280, 3), dtype=np.uint8))
 
 
 class WindowInputSafetyTests(unittest.TestCase):
@@ -97,6 +87,50 @@ class WindowInputSafetyTests(unittest.TestCase):
         swipe.assert_called_once_with(1300, 798, 1300, 168, 500)
         with self.assertRaisesRegex(RuntimeError, "渲染区外滑动"):
             self.window.swipe((1300, 20), (1300, 220), 500)
+
+    def test_content_dispatches_raw_adb_pixels_including_both_corners(self):
+        with patch.object(self.client, "_runner") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+            self.window.click_content((0, 0))
+            self.window.wake_content((1919, 1079))
+            self.window.swipe_content((0, 0), (1919, 1079), 400)
+        self.assertEqual(
+            [call.args[1] for call in run.call_args_list],
+            [
+                ["-s", "emulator-5554", "shell", "input", "tap", "0", "0"],
+                ["-s", "emulator-5554", "shell", "input", "tap", "1919", "1079"],
+                ["-s", "emulator-5554", "shell", "input", "swipe", "0", "0", "1919", "1079", "400"],
+            ],
+        )
+
+    def test_content_rejects_invalid_input_before_adb_and_does_not_retry_failure(self):
+        with patch.object(self.client, "_runner") as run:
+            for point in ((1920, 0), (0, 1080), (-1, 0), (0, -1), (0, 0, 0), (False, 0)):
+                with self.subTest(point=point):
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外点击"):
+                        self.window.click_content(point)
+                    with self.assertRaisesRegex(RuntimeError, "渲染区外滑动"):
+                        self.window.swipe_content((0, 0), point, 400)
+            with self.assertRaises(ValueError):
+                self.window.swipe_content((0, 0), (0, 100), 0)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 1, b"", b"device offline")
+            with self.assertRaises(RuntimeError):
+                self.window.click_content((0, 0))
+            run.assert_called_once()
+
+    def test_content_action_respects_runtime_stop_before_adb_dispatch(self):
+        from auto_game_unified.core.runtime import ManualStop, Runtime
+
+        stop_checks = iter((False, True))
+        runtime = Runtime(
+            self.window.capture, self.window.click_content,
+            stop_requested=lambda: next(stop_checks),
+        )
+        with patch.object(self.client, "_runner") as run:
+            with self.assertRaises(ManualStop):
+                runtime.click((0, 0), "content")
+            run.assert_not_called()
 
     def test_back_never_waits_for_foreground_focus(self):
         # ADB 注入不依赖前台；activate 是空操作，返回键不受焦点影响。
@@ -132,7 +166,7 @@ class WindowCaptureTests(unittest.TestCase):
         with patch.object(self.client, "capture_render", return_value=black) as capture:
             canvas = self.window.capture()
         capture.assert_called_once_with()
-        self.assertEqual((1132, 1982, 3), canvas.shape)
+        self.assertEqual((1080, 1920, 3), canvas.shape)
         self.assertTrue(np.all(canvas == 0))
 
     def test_capture_returns_rgb_not_bgr(self):
@@ -151,6 +185,28 @@ class WindowCaptureTests(unittest.TestCase):
             canvas = self.window.capture()
         # 换回 RGB 之后，画布上这一点的三元组应为 (R, G, B) = (30, 20, 10)
         self.assertEqual((30, 20, 10), tuple(int(channel) for channel in canvas[100, 100]))
+
+    def test_native_capture_changes_channel_order_once_and_does_not_write_padding(self):
+        bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        bgr[0, 0], bgr[-1, -1] = (10, 15, 25), (50, 60, 70)
+        with (
+            patch.object(self.client, "capture_render", return_value=bgr) as capture,
+        ):
+            raw = self.window.capture_content()
+        capture.assert_called_once_with()
+        self.assertEqual(raw.shape, bgr.shape)
+        np.testing.assert_array_equal(raw, bgr[:, :, ::-1])
+        with patch.object(self.client, "capture_render", return_value=bgr):
+            canvas = self.window.capture()
+        np.testing.assert_array_equal(raw, canvas)
+
+    def test_native_capture_rejects_unexpected_geometry(self):
+        bgr = np.zeros((1024, 1920, 3), dtype=np.uint8)
+        with (
+            patch.object(self.client, "capture_render", return_value=bgr),
+            self.assertRaisesRegex(ValueError, "raw game RGB frame"),
+        ):
+            self.window.capture_content()
 
     def test_capture_surfaces_failure_instead_of_guessing(self):
         with (

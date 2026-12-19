@@ -6,6 +6,11 @@ from enum import Enum
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import (
+    REFERENCE_SIZE,
+    render_roi_for_legacy_region,
+)
+
 
 class MotionPhase(Enum):
     WAITING_DEPARTURE = "waiting_departure"
@@ -45,9 +50,9 @@ class CardSwitchMotionObserver:
     departure_difference: float = 6.0
     settle_difference: float = 2.5
     required_settle_frames: int = 3
+    content_pixels: bool = False
 
     _LIST_ZONE = (1450, 200, 532, 780)
-    _REFERENCE_SIZE = (1982, 1132)
 
     def __post_init__(self) -> None:
         self.phase = MotionPhase.WAITING_DEPARTURE
@@ -64,16 +69,26 @@ class CardSwitchMotionObserver:
         self._peak_score = -1.0
 
     def _gray(self, screen: np.ndarray) -> np.ndarray:
+        if self.content_pixels:
+            # Keep the original measurement window (including its blank right
+            # edge) without constructing a padded frame.
+            window = render_roi_for_legacy_region(screen, self._LIST_ZONE)
+            if window is None:
+                raise ValueError("hero card list is outside game content")
+            return self._blur_gray(window.pixels)
         x, y, w, h = self._LIST_ZONE
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
+        scale_x = screen.shape[1] / REFERENCE_SIZE[0]
+        scale_y = screen.shape[0] / REFERENCE_SIZE[1]
         x, y, w, h = (
             round(x * scale_x),
             round(y * scale_y),
             round(w * scale_x),
             round(h * scale_y),
         )
-        crop = screen[y : y + h, x : x + w]
+        return self._blur_gray(screen[y : y + h, x : x + w])
+
+    @staticmethod
+    def _blur_gray(crop: np.ndarray) -> np.ndarray:
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         return cv2.GaussianBlur(gray, (5, 5), 0)
 

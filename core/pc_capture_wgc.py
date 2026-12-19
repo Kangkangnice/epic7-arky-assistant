@@ -69,8 +69,14 @@ class WgcSession:
         self._latest: WgcFrame | None = None
         self._error: str | None = None
         self._minimum_timespan = -1
+        self._requested_at_ns = 0
         self._last_timespan = -1
         self._sequence = 0
+
+    @property
+    def active(self) -> bool:
+        with self._condition:
+            return not self._closed and self._control is not None
 
     def start(self) -> None:
         if self._closed or self._capture is not None:
@@ -91,7 +97,8 @@ class WgcSession:
                     return
                 self._last_timespan = timespan
                 self._sequence += 1
-                if not self._pending or timespan <= self._minimum_timespan:
+                if (not self._pending or arrived < self._requested_at_ns
+                        or timespan <= self._minimum_timespan):
                     return
                 source = frame.frame_buffer
                 if (
@@ -135,6 +142,7 @@ class WgcSession:
             if self._reading:
                 raise WgcCaptureError("SESSION_STATE: concurrent reader")
             self._reading = True
+            self._requested_at_ns = perf_counter_ns()
             self._pending = True
             self._latest = None
             self._error = None

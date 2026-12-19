@@ -8,11 +8,12 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from auto_game_unified import main as main_module
 from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPENID_ENV
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import ManualStop
+from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.main import RunResult
 from auto_game_unified.games.epic7 import modes as modes_module
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_refresh_evidence
@@ -43,7 +44,7 @@ def fake_return_home(*, returns=None, on_call=None):
             on_call()
         probe = kwargs.get("stop_probe")
         if probe is not None:
-            probe(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            probe(np.zeros((1080, 1920, 3), dtype=np.uint8))
         return returns
 
     return return_home
@@ -354,7 +355,7 @@ class MainStoryTests(unittest.TestCase):
                     )
 
                 runtime.set_capture_guard.assert_called_once_with(
-                    guard_type.return_value
+                    guard_type.return_value.handle_original
                 )
                 guard_type.assert_called_once_with(
                     network_templates,
@@ -446,8 +447,10 @@ class MainStoryTests(unittest.TestCase):
         runtime.click((1000, 600), "wake-campfire-ui")
         runtime.click((1062, 1045), "public-recruit")
 
-        window.wake.assert_called_once_with((1000, 600))
-        window.click.assert_called_once_with((1062, 1045))
+        window.wake_content.assert_called_once_with((1000, 548))
+        window.click_content.assert_called_once_with((1062, 993))
+        window.wake.assert_not_called()
+        window.click.assert_not_called()
 
     def test_runtime_checks_the_emulator_input_channel_only_when_live(self):
         """干跑不点击，不该去动 adb 服务；实跑必须先自检一次通道。
@@ -478,7 +481,8 @@ class MainStoryTests(unittest.TestCase):
             "shop-scroll-bottom",
         )
 
-        window.swipe.assert_called_once_with((1300, 850), (1300, 220), 500)
+        window.swipe_content.assert_called_once_with((1300, 798), (1300, 168), 500)
+        window.swipe.assert_not_called()
 
     def test_shop_refresh_live_is_blocked_before_runtime_until_current_evidence_exists(self):
         # ⚠️ 打到 ``evidence.shop_refresh`` 的模块属性上，不是 ``main_module`` 上：
@@ -552,6 +556,7 @@ class MainStoryTests(unittest.TestCase):
             default_state="x",
             states=frozenset({"x"}),
             build_machine=lambda *_a, **_k: object(),
+            build_content_machine=lambda *_a, **_k: object(),
             runner_type=_SpyRunner,
             # 钩子拿到的必须是**主线的运行时产物根**，不是 modes 自己猜的一个。
             # 源码运行时它就是包目录；打包安装后是 %LOCALAPPDATA%\ArkyAssistant
@@ -604,7 +609,6 @@ class MainStoryTests(unittest.TestCase):
 
         window.ensure_render_size.assert_called_once_with()
         window.set_event_sink.assert_called_once_with(runtime.log)
-        self.assertIs(runtime._capture, window.capture)
         self.assertIn("调整前=1280x720", output.getvalue())
         self.assertIn("调整后=1920x1080", output.getvalue())
         # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
@@ -621,7 +625,7 @@ class MainStoryTests(unittest.TestCase):
         runner_type.return_value.run.return_value = 0
         spec = replace(
             get_mode("story"),
-            build_machine=build_machine,
+            build_content_machine=build_machine,
             runner_type=runner_type,
         )
         with patch.object(main_module, "_build_runtime", return_value=runtime):
@@ -656,6 +660,7 @@ class MainStoryTests(unittest.TestCase):
 
             with self.assertRaises(ManualStop):
                 runtime.capture()
+            window.capture_content.assert_not_called()
             window.capture.assert_not_called()
 
     def test_live_run_returns_home_and_navigates_before_runner(self):
@@ -1044,3 +1049,109 @@ def test_cli_session_failure_does_not_enable_legacy_image_writes(tmp_path, monke
     assert not list(tmp_path.rglob("*.png"))
     assert not list(tmp_path.rglob("*.zip"))
     assert FAILURE_WINDOW_ENV not in os.environ
+
+
+@pytest.mark.parametrize(("backend", "factory"), [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")])
+def test_default_runtime_capture_reads_physical_frame_once_before_original_guard(monkeypatch, tmp_path, backend, factory):
+    window = unittest.mock.MagicMock()
+    physical = np.full((1080, 1920, 3), 20, dtype=np.uint8)
+    physical[0, 0] = (1, 2, 3)
+    physical[-1, -1] = (4, 5, 6)
+    physical.flags.writeable = False
+    window.capture_content.return_value = physical
+    window.capture.side_effect = AssertionError("default route backend must acquire physical pixels")
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, factory, lambda: window)
+    runtime = main_module._build_runtime("story", dry_run=False, window_backend=backend)
+
+    def guard(calling_runtime, frame):
+        assert calling_runtime is runtime
+        assert frame.shape == (1080, 1920, 3)
+        np.testing.assert_array_equal(frame, physical)
+        return frame, False
+
+    check_guard = unittest.mock.Mock(side_effect=guard)
+    runtime.set_capture_guard(check_guard)
+    frame = runtime.capture()
+    check_guard.assert_called_once()
+    assert runtime.last_frame() is frame
+    assert check_guard.call_args.args[1] is frame
+    window.capture_content.assert_called_once_with()
+    window.capture.assert_not_called()
+    window.click.assert_not_called()
+
+
+def test_default_runtime_does_not_reinterpret_invalid_physical_capture(monkeypatch, tmp_path):
+    window = unittest.mock.MagicMock()
+    window.capture_content.return_value = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    runtime = main_module._build_runtime("story", dry_run=True, window_backend="emulator")
+    guard = unittest.mock.Mock()
+    runtime.set_capture_guard(guard)
+
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道收到不兼容画面"):
+        runtime.capture()
+    assert runtime.last_frame() is None
+    guard.assert_not_called()
+    window.capture.assert_not_called()
+    window.click.assert_not_called()
+
+
+@pytest.mark.parametrize(("backend", "factory"), [("pc", "Epic7PcWindow"), ("emulator", "Epic7Window")])
+def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_path, backend, factory):
+    window = unittest.mock.MagicMock()
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, factory, lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    runtime = main_module._build_runtime("story", dry_run=False, window_backend=backend)
+
+    runtime.click((1919, 1131), "test-bottom-right")
+    runtime.click((0, 52), "wake-campfire-ui")
+    runtime.swipe((0, 52), (1919, 1131), 300, "test-drag")
+    runtime.back()
+    window.click_content.assert_called_once_with((1919, 1079))
+    window.wake_content.assert_called_once_with((0, 0))
+    window.swipe_content.assert_called_once_with((0, 0), (1919, 1079), 300)
+    window.back.assert_called_once_with()
+
+    with pytest.raises(RuntimeError, match="游戏内容外"):
+        runtime.click((0, 51), "reject-top-padding")
+    with pytest.raises(RuntimeError, match="游戏内容外"):
+        runtime.swipe((0, 52), (1920, 52), 300, "reject-right-padding")
+    assert window.click_content.call_count == window.swipe_content.call_count == 1
+    window.click.assert_not_called()
+    window.wake.assert_not_called()
+    window.swipe.assert_not_called()
+
+
+def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_path):
+    from auto_game_unified.games.epic7.community import attach_dual_channel
+
+    window = unittest.mock.MagicMock()
+    portrait = unittest.mock.MagicMock()
+    portrait.is_portrait.return_value = True
+    portrait.capture.return_value = np.zeros((1920, 1080, 3), dtype=np.uint8)
+    window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    runtime = main_module._build_runtime("community", dry_run=False)
+
+    switch = attach_dual_channel(runtime, portrait)
+    switch.expect("portrait")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="尚未取得本次通道有效画面"):
+        runtime.click((100, 24), "unproved-portrait-tap")
+    runtime.capture()
+    runtime.click((100, 24), "portrait-tap")
+    runtime.swipe((100, 1600), (100, 1100), 300, "portrait-scroll")
+    portrait.click.assert_called_once_with((100, 24))
+    portrait.swipe.assert_called_once_with((100, 1600), (100, 1100), 300)
+    window.click_content.assert_not_called()
+    window.swipe_content.assert_not_called()
+
+    portrait.is_portrait.return_value = False
+    switch.demote_to_landscape()
+    runtime.capture()
+    runtime.click((100, 80), "landscape-tap")
+    window.click_content.assert_called_once_with((100, 28))

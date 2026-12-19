@@ -172,3 +172,37 @@ def test_literal_ocr_bounds_details_without_hiding_accepted_line(monkeypatch):
     assert details["retained_line_count"] == len(details["lines"]) == 32
     assert details["lines"][0]["text_truncated"]
     assert details["accepted_count"] == 1
+
+
+def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_requirement(monkeypatch):
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
+    screen = read_rgb_fixture(root / "lobby_battle_event_badge_pc_live_20261203.png", crop_to_reference=False)
+    expected = cv2.resize(screen[85:155, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    monkeypatch.setattr(account_profile, "_engine", lambda: object())
+    content = []
+    results = iter((
+        [([[1, 3]], "测试账号", 0.99), ([[1, 10]], "S.Rank.20", 0.99)],
+        [([[1, 3]], "测试账号", 0.99)],
+        [([[1, 3]], "测试账号", 0.99), ([[1, 10]], "S.Rank.20", 0.99)],
+    ))
+
+    def infer(_engine, crop):
+        np.testing.assert_array_equal(crop, expected)
+        content.append(crop.shape)
+        return next(results), 0
+
+    monkeypatch.setattr(account_profile, "run_ocr", infer)
+    assert account_profile.read_account(screen) == {"name": "测试账号", "rank": "S.Rank.20"}
+    assert account_profile.read_account(screen) is None
+    assert account_profile.read_account_content(frame_geometry.render_view(screen)) == {
+        "name": "测试账号", "rank": "S.Rank.20",
+    }
+    with pytest.raises(ValueError, match="raw game RGB"):
+        account_profile.read_account_content(screen)
+    assert content == [(210, 1410, 3)] * 3

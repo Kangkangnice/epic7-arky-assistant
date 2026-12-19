@@ -40,7 +40,13 @@ def evidence_entries(
     conclusion: str,
     source_region: tuple[int, int, int, int] | None = None,
     target_region: tuple[int, int, int, int] | None = None,
+    image_coordinate_space: str | None = None,
+    evidence_coordinate_space: str | None = None,
 ) -> dict[str, bytes]:
+    if image_coordinate_space != evidence_coordinate_space and (
+        source_region is not None or target_region is not None
+    ):
+        raise ValueError("cannot crop a diagnostic image with a different evidence coordinate space")
     entries = {"screen.png": encode_rgb_png(screen)}
     if source_region is not None:
         entries["source.png"] = encode_rgb_png(_crop(screen, source_region))
@@ -56,6 +62,9 @@ def evidence_entries(
         "evidence": evidence,
         "conclusion": conclusion,
     }
+    if image_coordinate_space is not None or evidence_coordinate_space is not None:
+        payload["image_coordinate_space"] = image_coordinate_space
+        payload["evidence_coordinate_space"] = evidence_coordinate_space
     entries["evidence.json"] = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
     return entries
 

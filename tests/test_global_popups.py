@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
 from auto_game_unified.games.epic7 import global_popups as popups_module
 from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
@@ -222,6 +224,21 @@ def test_shared_network_retry_prefers_the_visible_pc_retry_button():
     assert find_network_retry(screen_without_retry, templates) is None
 
 
+def test_original_default_pc_network_observation_distinguishes_lobby():
+    from auto_game_unified.core import frame_geometry
+
+    templates = load_network_reconnect_templates(resolve_template_dir(TEMPLATES, "pc"))
+    guard = Epic7GlobalPopupGuard(templates)
+    disconnected = frame_geometry.render_view(load_screen("network_reconnect_pc_live_20261101.png"))
+    observation = guard.inspect_original(disconnected)
+    assert (observation.status, observation.name) == ("confirmed", "network")
+
+    lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+    lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+    observation = guard.inspect_original(lobby)
+    assert (observation.status, observation.reason) == ("not_covered", "unverified-foreground")
+
+
 def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
     from auto_game_unified.games.epic7.global_popups_pc import (
         find_relationship_unlock_ok,
@@ -361,6 +378,47 @@ def test_friend_request_requires_title_and_cancel_anchor():
     assert 790 <= match.center[1] <= 900
     assert find_friend_request_cancel(without_title, templates.title, templates.cancel) is None
     assert find_friend_request_cancel(without_cancel, templates.title, templates.cancel) is None
+
+
+@pytest.mark.parametrize("backend, name", [
+    ("pc", "friend_request_pc_live_20261101.png"),
+    ("emulator", "friend_request.png"),
+])
+def test_original_friend_request_blocks_without_legacy_canvas(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    screen = np.asarray(Image.open(STORY_FIXTURES / name).convert("RGB"))
+    other_popup = load_screen("friendship_points_pc_20260830.png")
+    guard = _foreground_reader(backend)
+    with matching_backend(backend):
+        original, legacy_name, *_ = guard._find_popup(screen)
+        assert original is not None and legacy_name == "friend_request"
+        render = frame_geometry.render_view(screen)
+
+        def no_legacy_canvas(*args, **kwargs):
+            pytest.fail("original foreground inspection reconstructed a legacy frame")
+
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
+            "confirmed", "friend_request",
+        )
+        title, cancel = popups_module._read_friend_request(
+            render, guard.friend_request_templates.title, guard.friend_request_templates.cancel,
+            content_render=render,
+        )
+        assert title is not None and cancel.center == original.center
+        assert min(title.score, cancel.score) == pytest.approx(original.score, abs=1e-5)
+        without_cancel = screen.copy()
+        without_cancel[720:950, 550:1050] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_cancel)) == (
+            popups_module.OriginalPopupEvidence("unsafe", "friend_request", "close-not-confirmed")
+        )
+        without_title = screen.copy()
+        without_title[240:400, 650:1350] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "friend_request"
+        assert guard.inspect_original(frame_geometry.render_view(other_popup)).name != "friend_request"
 
 
 def test_global_guard_dismisses_friendship_and_friend_request_popups():
@@ -1094,8 +1152,19 @@ def test_global_guard_dismisses_pet_gift_badge():
     assert any("动作=claim-pet-gift" in line for line in logs)
 
 
-def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame():
-    popup = load_screen("intimacy_level_up_live_20260815.png")
+@pytest.mark.parametrize(
+    ("fixture_name", "legacy_point", "game_point"),
+    [
+        ("intimacy_level_up_live_20260815.png", (1135, 475), (1135, 423)),
+        ("intimacy_level_up_short_live_20261216.png", (1135, 552), (1135, 500)),
+    ],
+)
+def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame(
+    fixture_name, legacy_point, game_point,
+):
+    from auto_game_unified.core.frame_geometry import to_render_point
+
+    popup = load_screen(fixture_name)
     normal = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png").convert("RGB")
     )[:1132, :1982]
@@ -1122,7 +1191,8 @@ def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame():
 
     assert np.array_equal(received, normal)
     assert len(clicks) == 1
-    assert clicks[0] == (1135, 475)
+    assert clicks == [legacy_point]
+    assert to_render_point(clicks[0]) == game_point
     assert any("动作=dismiss-intimacy-level-up" in line for line in logs)
 
 
@@ -1584,6 +1654,39 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
             for other in ("emu_13_challenge_confirm_01.png", "emu_16_challenge_win_01.png",
                           "emu_09_skill_panel_01.png", "emu_05_storage_list_01.png"):
                 assert guard._find_popup(_smith_screen(other))[0] is None
+
+
+@pytest.mark.parametrize(("backend", "popup_name", "normal_name"), [
+    ("emulator", "emu_08_levelup_01.png", "emu_01_home_02.png"),
+    ("emulator", "emu_03_after_sell_02.png", "emu_09_skill_panel_01.png"),
+    ("emulator", "emu_16_after_confirm_01.png", "emu_16_challenge_win_01.png"),
+    ("pc", "pc_smith_upgrade_20261214.png", "pc_skill_panel_20261213.png"),
+])
+def test_original_smith_upgrade_observation_matches_legacy(backend, popup_name, normal_name):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    templates = popups_module.load_smith_upgrade_templates(TEMPLATES)
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
+    )
+    with matching_backend(backend):
+        legacy = _smith_screen(popup_name)
+        original = frame_geometry.render_view(legacy)
+        expected = popups_module.find_smith_upgrade_close(legacy, templates)
+        observed = popups_module.find_smith_upgrade_close(original, templates, content_render=original)
+        assert expected is not None and observed is not None
+        assert observed.center == expected.center
+        assert observed.score == pytest.approx(expected.score)
+        evidence = guard.inspect_original(original)
+        assert (evidence.status, evidence.name) == ("confirmed", "smith_upgrade")
+
+        normal = frame_geometry.render_view(_smith_screen(normal_name))
+        assert guard.inspect_original(normal).name != "smith_upgrade"
+        for top, bottom in [(200, 340), (1040, 1130)]:
+            partial = legacy.copy()
+            partial[top:bottom] = 0
+            assert guard.inspect_original(frame_geometry.render_view(partial)).name != "smith_upgrade"
 
 
 def test_guard_dismisses_the_arena_rank_reward_popup():
@@ -2444,6 +2547,29 @@ EXPEDITION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_expedition"
 BATTLE_START_CONFIRM_FIXTURE = "battle_start_confirm_emulator_live_20261129.png"
 
 
+def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
+    guard = _foreground_reader("emulator")
+    assert guard._find_popup(screen)[1] == "battle_start_confirm"
+    assert guard._find_popup(screen, allow_battle_start=False)[1] != "battle_start_confirm"
+
+    def no_padding(*args, **kwargs):
+        pytest.fail("original foreground inspection rebuilt the old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
+    assert guard.inspect_original(frame_geometry.render_view(screen)) == (
+        popups_module.OriginalPopupEvidence("confirmed", "battle_start_confirm")
+    )
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[:1132, :1982]
+    assert guard.inspect_original(frame_geometry.render_view(team)).name != "battle_start_confirm"
+    missing_choice = screen.copy()
+    missing_choice[780:930, 1090:1490] = 0
+    assert guard.inspect_original(frame_geometry.render_view(missing_choice)).name != "battle_start_confirm"
+
+
 def test_battle_start_confirm_is_dismissed_from_the_never_again_button():
     """点「不再显示」那一颗：三颗按钮结果不同，这是用户拍板的业务口径。"""
     screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
@@ -2827,6 +2953,81 @@ def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, 
     assert recognize(without_title, templates) is None
 
 
+def test_original_gift_claim_distinguishes_other_shared_notice():
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    templates = popups_module.load_gift_claim_templates(root)
+    assert templates is not None
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root), gift_claim_templates=templates,
+    )
+    screen = load_screen("gift_claim_pc_live_20261102.png")
+    other = load_screen("reward_notice_pc_live_20261101.png")
+    with matching_backend("pc"):
+        render = frame_geometry.render_view(screen)
+        old, name, *_ = guard._find_popup(screen)
+        raw = popups_module.find_gift_claim_close(render, templates, content_render=render)
+        assert name == "gift_claim" and old is not None and raw is not None
+        assert raw.center == old.center
+        assert raw.score == pytest.approx(old.score, abs=1e-5)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", "gift_claim")
+
+        render_other = frame_geometry.render_view(other)
+        assert guard.inspect_original(render_other).name != "gift_claim"
+        assert guard._find_popup(other)[1] != "gift_claim"
+        without_title = screen.copy()
+        without_title[240:370, 760:1300] = 0
+        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "gift_claim"
+
+
+@pytest.mark.parametrize("key,filename", [
+    ("side_story_notice", "side_story_notice_pc_live_20261101.png"),
+    ("reward_notice", "reward_notice_pc_live_20261101.png"),
+])
+def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, filename, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
+
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+
+    guard = _foreground_reader("pc")
+    recognize = getattr(popups_module, f"find_{key}_close")
+    templates = getattr(guard, key + "_templates")
+    screen = load_screen(filename)
+    render = frame_geometry.render_view(screen)
+    other_filename = next(archive for name, archive, _ in _SHARED_NOTICE_CASES
+                          if name != key and name != "gift_claim")
+    with matching_backend("pc"):
+        old, name, *_ = guard._find_popup(screen)
+        assert old is not None and name == key
+
+        def no_legacy_canvas(*args, **kwargs):
+            pytest.fail("shared notice inspection reconstructed the old canvas")
+
+        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
+        raw = recognize(render, templates, content_render=render)
+        assert raw is not None and raw.center == old.center
+        assert raw.score == pytest.approx(old.score, abs=1e-5)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", key)
+        other = frame_geometry.render_view(load_screen(other_filename))
+        assert recognize(other, templates, content_render=other) is None
+        # On the real expedition first hop, a blocked first frame exits before
+        # rebuilding the canvas or considering a click on the second frame.
+        navigator = _read_only_navigator("pc", battle_content_pilot=False)
+        step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+        lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
+        lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+        assert navigator.observe_lobby_anchors_content(lobby) is not None
+        assert make_lobby_battle_review(navigator, guard, step)(render, lobby) is None
+        # A route that owns its reward receipt does not configure the global rule.
+        setattr(guard, key + "_templates", None)
+        assert guard.inspect_original(render).name != key
+
+
 def test_shared_reward_notice_preserves_route_receipt_ownership():
     from auto_game_unified.games.epic7.modes import get_mode
 
@@ -2912,3 +3113,240 @@ def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
     with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="已提交一次"):
         runtime.capture()
     assert len(clicks) == 1, clicks
+
+
+def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    original = frame_geometry.crop_at_legacy_region
+    boxes = []
+    intimacy = load_intimacy_level_up_templates(TEMPLATES)
+    friendship = load_friendship_points_templates(TEMPLATES)
+    weekly = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+    frames = (
+        load_screen("intimacy_level_up_live_20260815.png"),
+        load_screen("friendship_points_pc_20260830.png"),
+        _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png"),
+        _arena_screen("result.png"),
+    )
+
+    def checked(frame, box):
+        boxes.append(box)
+        return original(frame, box)
+
+    def legacy(frame, box):
+        x, y, w, h = box
+        return frame[y:y+h, x:x+w]
+
+    def decide():
+        return (
+            find_intimacy_level_up_dismiss(frames[0], intimacy),
+            find_friendship_points_popup_close(frames[1], friendship.title, friendship.close),
+            find_weekly_rank_select_action(frames[2], weekly),
+            find_weekly_rank_select_action(frames[3], weekly),
+        )
+
+    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", checked)
+    actual = decide()
+    assert boxes and actual[0] and actual[1]
+    assert actual[2][1] == "claim-weekly-rank-select" and actual[3] is None
+    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
+    assert actual == decide()
+
+
+@pytest.mark.parametrize(("name", "load_screen", "filename", "prefix"), [
+    ("battle_record", _global_screen, "battle_record_live_20261030.png", "_BATTLE_RECORD"),
+    ("weekly_rank_start", _arena_screen, "weekly_rank_start_popup.png", "_WEEKLY_RANK_START"),
+    ("knights_growth_rank", _global_screen, "knights_growth_rank_live_20261030.png", "_KNIGHTS_GROWTH"),
+])
+def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen, filename, prefix, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+
+    def forbid(*_):
+        pytest.fail("original notice evidence must not rebuild an old canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    load = getattr(popups_module, f"load_{name}_templates")
+    find = getattr(popups_module, f"find_{name}_close")
+    templates = load(NAVIGATION_TEMPLATES)
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), **{f"{name}_templates": templates})
+    legacy = load_screen(filename)
+    render = frame_geometry.render_view(legacy)
+    expected = find(legacy, templates.title, templates.close)
+    actual = find(render, templates.title, templates.close, content_render=render)
+    assert expected is not None and actual is not None
+    assert actual.center == expected.center
+    assert actual.score == pytest.approx(expected.score)
+    evidence = guard.inspect_original(render)
+    assert (evidence.status, evidence.name) == ("confirmed", name)
+    assert not hasattr(evidence, "action") and not hasattr(evidence, "center")
+
+    for suffix in ("_TITLE_REGION", "_CLOSE_REGION"):
+        x, y, width, height = getattr(popups_module, prefix + suffix)
+        incomplete = legacy.copy()
+        incomplete[y:y + height, x:x + width] = 0
+        assert guard.inspect_original(frame_geometry.render_view(incomplete)).name != name
+
+
+@pytest.mark.parametrize(("backend", "name"), [
+    ("emulator", "weekly_rank_select_popup.png"),
+    ("pc", "weekly_rank_choice_pc_live_20261203.png"),
+    ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
+])
+def test_original_weekly_rank_choice_only_reads_the_title(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+
+    def forbid(*_, **__):
+        pytest.fail("original reward-title veto must not choose or claim a reward")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
+    templates = popups_module.load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(TEMPLATES), weekly_rank_select_templates=templates,
+    )
+    with matching_backend(backend):
+        legacy = _arena_screen(name)
+        assert popups_module.find_weekly_rank_select_action(legacy, templates) is not None
+        render = frame_geometry.render_view(legacy)
+        monkeypatch.setattr(popups_module, "find_weekly_rank_select_action", forbid)
+        assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
+            "unsafe", "weekly_rank_select", "reward-choice-unchecked",
+        )
+        cleared_title = legacy.copy()
+        cleared_title[:370] = 0
+        assert guard.inspect_original(frame_geometry.render_view(cleared_title)).name != "weekly_rank_select"
+
+
+def test_original_pet_gift_badge_does_not_supply_a_click():
+    from auto_game_unified.core import frame_geometry
+
+    legacy = load_screen("pet_gift_live_20260928.png")
+    render = frame_geometry.render_view(legacy)
+    pet = popups_module.load_pet_gift_templates(TEMPLATES)
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), pet_gift_templates=pet)
+    old = popups_module.find_pet_gift_badge(legacy, pet.badge)
+    raw = popups_module.find_pet_gift_badge(render, pet.badge, content_render=render)
+    assert old is not None and raw is not None
+    assert old.center == raw.center and old.score == pytest.approx(raw.score)
+    result = guard.inspect_original(render)
+    assert (result.status, result.name) == ("confirmed", "pet_gift")
+    assert not hasattr(result, "center") and not hasattr(result, "action")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected_popup", "option", "loader"),
+    [
+        ("date_change_pc_live_20261103.png", "date_change", "date_change_templates", "load_date_change_templates"),
+        ("login_reward_pc_live_20261103.png", "login_reward", "login_reward_templates", "load_login_reward_templates"),
+    ],
+)
+def test_production_shared_notice_content_roi_keeps_legacy_evidence(
+    fixture, expected_popup, option, loader, monkeypatch,
+):
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = load_screen(fixture)
+    templates = resolve_template_dir(TEMPLATES, "pc")
+    setup = {option: getattr(popups_module, loader)(templates)}
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(templates), **setup)
+    used = []
+    crop = popups_module.frame_geometry.crop_at_content_region
+
+    def note_crop(frame, region):
+        view, origin = crop(frame, region)
+        assert frame is screen and np.shares_memory(view, frame)
+        used.append(origin)
+        return view, origin
+
+    monkeypatch.setattr(popups_module.frame_geometry, "crop_at_content_region", note_crop)
+    with matching_backend("pc"), recognition_scope() as actual_trace:
+        note_frame(screen)
+        actual = guard._find_popup(screen)
+    assert actual[1] == expected_popup
+    expected_regions = {
+        "date_change": [(800, 320), (800, 720)],
+        "login_reward": [(760, 190), (860, 1040)],
+    }
+    assert used[-2:] == expected_regions[expected_popup]
+
+    def original_exact(self, region, literal, *, white_text=False):
+        return popups_module.find_exact_text(
+            self.screen, region, literal, popups_module._REFERENCE_SIZE, white_text=white_text,
+        )
+
+    monkeypatch.setattr(popups_module._PopupRegionReader, "exact", original_exact)
+    with matching_backend("pc"), recognition_scope() as legacy_trace:
+        note_frame(screen)
+        assert guard._find_popup(screen) == actual
+
+    literal_events = [event for event in actual_trace.events if event["method"] == "ocr"]
+    assert literal_events == [event for event in legacy_trace.events if event["method"] == "ocr"]
+    assert any(event["result"] == "unique" and event["frame"] == 1 for event in literal_events)
+
+
+def test_production_notice_does_not_crop_partial_or_scaled_frame(monkeypatch):
+    monkeypatch.setattr(
+        popups_module.frame_geometry, "crop_at_content_region",
+        lambda *_: pytest.fail("partial or scaled frames must keep legacy OCR"),
+    )
+    calls = []
+    monkeypatch.setattr(popups_module, "find_exact_text", lambda *args, **kw: calls.append((args, kw)))
+    screen = load_screen("date_change_pc_live_20261103.png")
+    clipped = (800, 20, 400, 120)
+    interior = (800, 320, 400, 120)
+    popups_module._PopupRegionReader(screen, None).exact(clipped, "变更日期")
+    popups_module._PopupRegionReader(screen[::2, ::2], None).exact(interior, "变更日期")
+    assert len(calls) == 2
+    assert calls[0][0][1] == clipped
+    assert calls[1][0][1] == interior
+
+
+def test_production_content_date_notice_with_unreadable_close_still_blocks():
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = load_screen("date_change_pc_live_20261103.png").copy()
+    x, y, w, h = popups_module._DATE_CHANGE_CLOSE_REGION
+    screen[y:y + h, x:x + w] = 0
+    templates = resolve_template_dir(TEMPLATES, "pc")
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(templates),
+        date_change_templates=popups_module.load_date_change_templates(templates),
+    )
+    with matching_backend("pc"), pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
+        guard._find_popup(screen, allow_unknown_popup=True)
+
+
+@pytest.mark.parametrize(("backend", "name"), [
+    ("emulator", "weekly_rank_select_popup.png"),
+    ("pc", "weekly_rank_choice_pc_live_20261203.png"),
+    ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
+])
+def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, name, monkeypatch):
+    from auto_game_unified.core import frame_geometry, matcher
+    legacy = _arena_screen(name)
+    assert legacy.shape[:2] == (1132, 1982)
+    original = frame_geometry.render_view(legacy)
+    templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+
+    def forbid_full_canvas(_render):
+        raise AssertionError("weekly rank choice should use complete local windows")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
+    with matcher.matching_backend(backend):
+        for reward in ("diamond", "mystic"):
+            expected = find_weekly_rank_select_action(legacy, templates, reward=reward)
+            assert expected is not None
+            assert find_weekly_rank_select_action(
+                original, templates, reward=reward, content_render=original,
+            ) == expected
+        # An unreadable target reward card cannot silently fall back to the other one.
+        if "selected" not in name:
+            missing_card = legacy.copy()
+            missing_card[535:735, 995:1170] = 0
+            missing_original = frame_geometry.render_view(missing_card)
+            assert find_weekly_rank_select_action(missing_card, templates, reward="mystic") is None
+            assert find_weekly_rank_select_action(
+                missing_original, templates, reward="mystic", content_render=missing_original,
+            ) is None

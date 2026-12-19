@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.unknown_screen import (
@@ -180,4 +181,74 @@ def test_unsafe_intermediate_frame_does_not_change_the_verdict():
     assert wake.handle(screen, context="fodder:results") is UnknownWakeResult.WAITING
     assert wake.handle(screen, context="fodder:results") is UnknownWakeResult.EXHAUSTED
 
+    assert clicks == []
+
+
+def test_raw_unknown_matches_legacy_wait_using_real_page_archives(monkeypatch):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = ROOT / "tests" / "fixtures"
+    # Historically recorded battle and non-battle pages; no claim of adjacency.
+    lobby = read_rgb_fixture(root / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png", crop_to_reference=False)
+    battle = battle_screen()
+    raw_lobby = frame_geometry.render_view(lobby)
+    raw_battle = frame_geometry.render_view(battle)
+    sent = []
+    legacy = UnknownScreenWake(Runtime(lambda: lobby, sent.append, emit=lambda _: None))
+    content = UnknownScreenWake(Runtime(lambda: raw_lobby, sent.append, emit=lambda _: None))
+
+    def forbid_pad(_render):
+        raise AssertionError("Raw observer must not construct the legacy canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_pad)
+    for frame in (lobby, lobby, battle, lobby):
+        context = "未知页面"
+        assert legacy.handle(frame, context=context) is content.handle_content(
+            frame_geometry.render_view(frame), context=context,
+        )
+    assert content.handle_content(raw_battle, context="battle") is UnknownWakeResult.SKIPPED
+    assert sent == []
+
+
+def test_raw_unknown_does_not_mix_domains_or_accept_a_canonical_legacy_frame():
+    from auto_game_unified.core import frame_geometry
+
+    legacy = static_game_screen()
+    original = frame_geometry.render_view(legacy)
+    clicks = []
+    wake = UnknownScreenWake(Runtime(lambda: legacy, clicks.append, emit=lambda _: None))
+    assert wake.handle(legacy, context="page") is UnknownWakeResult.WAITING
+    assert wake.handle_content(original, context="page") is UnknownWakeResult.WAITING
+    assert wake.handle_content(legacy, context="page") is UnknownWakeResult.SKIPPED
+    assert wake.handle_content(original.astype(np.float32), context="page") is UnknownWakeResult.SKIPPED
+    assert wake.handle_content(original, context="page") is UnknownWakeResult.WAITING
+    assert wake.handle_content(original, context="page") is UnknownWakeResult.EXHAUSTED
+    assert wake.handle(legacy, context="page") is UnknownWakeResult.WAITING
+    assert clicks == []
+
+
+def test_declared_raw_runtime_waits_on_unknown_and_never_uses_legacy_geometry(monkeypatch, tmp_path):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    origin = ROOT / "tests" / "fixtures" / "epic7_navigation" / "lobby_spectator_live_20261122.png"
+    archived = read_rgb_fixture(origin, crop_to_reference=False)
+    raw = frame_geometry.render_view(archived).copy()
+    clicks = []
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("original-path unknown observation may not use the legacy canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
+    runtime = Runtime(
+        lambda: raw.copy(), clicks.append, raw_landscape_capture=True,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    wake = UnknownScreenWake(runtime)
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
+    assert wake.handle(archived, context="等待导航") is UnknownWakeResult.SKIPPED
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
+    assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.EXHAUSTED
+    assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1
     assert clicks == []

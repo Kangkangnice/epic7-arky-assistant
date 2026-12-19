@@ -10,14 +10,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from auto_game_unified.core.recognition_trace import recognition_active, recognition_scope, record_observation
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
 import math
 
 import numpy as np
 
-from . import matcher
+from . import frame_geometry, matcher
 from .visual_evidence import AtomEvidence, EvidenceTruth, VisualKind
 
 Region = tuple[int, int, int, int]
@@ -598,18 +598,56 @@ def current_session() -> VisionSession:
     return tracker.session if tracker is not None else VisionSession()
 
 
+def _profile_measurement(
+    screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
+) -> NativeAtomReading:
+    frame, region, reference_size = screen, atom.region, atom.reference_size
+    legacy_offset = (0, 0)
+    if atom.prefer_content_view and reference_size == frame_geometry.REFERENCE_SIZE:
+        converted = frame_geometry.clip_legacy_region_to_render(region)
+        if converted is not None and converted[2:] == region[2:]:
+            try:
+                frame = frame_geometry.render_view(screen)
+            except ValueError:
+                pass
+            else:
+                legacy_offset = (0, region[1] - converted[1])
+                region, reference_size = converted, frame_geometry.RENDER_SIZE
+        elif converted is not None:
+            # Keep the full search rectangle even when it crosses padding.
+            patch = frame_geometry.compatible_render_roi(screen, region)
+            if patch is not None:
+                x, y, width, height = region
+                frame, region, reference_size = patch.pixels, (0, 0, width, height), (width, height)
+                legacy_offset = (x, y)
+    reading = current_session().read_native_atom(
+        frame, Anchor(template, region, atom.threshold, reference_size, atom.match_mode),
+        cardinality=atom.cardinality,
+        # Smooth matching must not collapse distinct variants onto one template.
+        text_fallback=atom.text_fallback and not atom.alt_template_paths,
+    )
+    if legacy_offset == (0, 0):
+        return reading
+
+    def legacy_match(match: matcher.Match | None) -> matcher.Match | None:
+        if match is None:
+            return None
+        x, y = match.center
+        dx, dy = legacy_offset
+        return replace(match, center=(x + dx, y + dy))
+
+    attempt = reading.attempt
+    return replace(reading, candidate=legacy_match(reading.candidate), attempt=replace(
+        attempt, match=legacy_match(attempt.match), alternative=legacy_match(attempt.alternative),
+    ))
+
+
 def read_profile_atom(
     screen: np.ndarray, atom: AtomEvidence, template: np.ndarray, *,
     template_path: str | None = None,
 ) -> NativeAtomReading:
     """One strict native declaration adapter shared by routes and diagnostics."""
-    reading = current_session().read_native_atom(
-        screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
-        cardinality=atom.cardinality,
-        # Variant groups distinguish near-identical renderings by their native
-        # peak; a smooth retry would collapse every variant onto the primary.
-        text_fallback=atom.text_fallback and not atom.alt_template_paths,
-    )
+    reading = _profile_measurement(screen, atom, template)
     if not recognition_active():
         return reading
     attempt = reading.attempt

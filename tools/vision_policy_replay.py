@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter, OrderedDict
+from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import math
 from pathlib import Path
 from time import perf_counter
 
+import numpy as np
 import pytest
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher, recognition_trace
 from auto_game_unified.core.vision_policy import geometry_candidate
 from auto_game_unified.core.vision_session import Anchor, current_tracker
 from auto_game_unified.tools.vision_shadow_replay import _fingerprint
@@ -36,11 +38,54 @@ class Trial:
         self.max_details = max_details
         self.difference_details = []
         self.fixture_origins: dict[str, set[str]] = {}
+        self.fixture_frames: dict[str, np.ndarray] = {}
         self.detail_budget_skipped = 0
+        self.active_window = None
 
     def register_fixture(self, group, name, screen):
         digest = _fingerprint(screen)
-        self.fixture_origins.setdefault(digest, set()).add(f"{group}/{name}.png")
+        origin = f"{group}/{name}.png"
+        self.fixture_origins.setdefault(digest, set()).add(origin)
+        self.fixture_frames[origin] = screen
+
+    def fixture_regions(self, screen):
+        """Attribute only rectangular views with a provable offset in a decoded frame."""
+        matches = []
+        for origin, frame in sorted(self.fixture_frames.items()):
+            if (screen.ndim != 3 or frame.ndim != 3 or screen.dtype != frame.dtype
+                    or screen.shape[2] != frame.shape[2] or screen.strides != frame.strides
+                    or not frame.flags.c_contiguous or not np.shares_memory(screen, frame)):
+                continue
+            delta = screen.ctypes.data - frame.ctypes.data
+            if delta < 0:
+                continue
+            y, remaining = divmod(delta, frame.strides[0])
+            x, extra = divmod(remaining, frame.strides[1])
+            height, width = screen.shape[:2]
+            if extra or x + width > frame.shape[1] or y + height > frame.shape[0]:
+                continue
+            matches.append({"origin": origin, "region": [x, y, width, height]})
+        return matches
+
+    def projected_fixture_regions(self, screen):
+        """Resolve a checked trace window to bytes of its complete archived source."""
+        if self.active_window is None or self.active_window[0] is not screen:
+            return []
+        _, source, (x, y), size = self.active_window
+        identities = self.fixture_origins.get(_fingerprint(source), ())
+        if not identities and source.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
+            # Replay acquisition may copy original pixels. Prove provenance by
+            # exact image equality, not filenames, dimensions or similar patches.
+            identities = {
+                origin for origin, frame in self.fixture_frames.items()
+                if frame.shape[:2] == frame_geometry.REFERENCE_SIZE[::-1]
+                and np.array_equal(frame_geometry.render_view(frame), source)
+            }
+        height, width = screen.shape[:2]
+        return [
+            {"origin": origin, "region": [x, y, width, height], "source_size": list(size)}
+            for origin in sorted(identities)
+        ]
 
     def record_difference(self, name, status, screen, key, observed, legacy, profile):
         self.differences[(name, status, observed.reason)] += 1
@@ -48,6 +93,7 @@ class Trial:
             self.detail_budget_skipped += 1
             return
         digest = _fingerprint(screen)
+        fixture_regions = self.projected_fixture_regions(screen) or self.fixture_regions(screen)
 
         def match_data(value):
             return asdict(value) if value is not None and math.isfinite(value.score) else None
@@ -57,7 +103,9 @@ class Trial:
             "backend": key[1], "mode": key[2], "threshold": key[3],
             "roi": key[4], "reference_size": key[5], "frame_shape": key[6],
             "frame_sha256": digest, "patch_sha256": key[-2], "template_sha256": key[-1],
-            "fixture_origins": sorted(self.fixture_origins.get(digest, ())),
+            "fixture_origins": sorted(set(self.fixture_origins.get(digest, ()))
+                                      | {item["origin"] for item in fixture_regions}),
+            "fixture_regions": fixture_regions,
             "profile": None if profile is None else asdict(profile),
             "legacy": match_data(legacy), "native": match_data(observed.native),
             "candidate": match_data(observed.candidate),
@@ -127,7 +175,6 @@ class Trial:
         return observed.compatibility_score
 
     def report(self):
-        import numpy as np
         return {
             "counts": dict(self.counts),
             "profile_counts": dict(self.profile_counts),
@@ -162,8 +209,21 @@ class TrialPlugin:
             trial.register_fixture(group, name, screen)
             return screen
 
+        original_window = recognition_trace._trace_window
+
+        @contextmanager
+        def track_window(source, patch, origin, size, content):
+            with original_window(source, patch, origin, size, content) as pixels:
+                previous = trial.active_window
+                trial.active_window = (pixels, source, origin, size)
+                try:
+                    yield pixels
+                finally:
+                    trial.active_window = previous
+
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(item.module, "_frame", track_frame)
+            patch.setattr(recognition_trace, "_trace_window", track_window)
             with matcher.experimental_match_policy(trial.match):
                 yield
         self.reports[item.nodeid] = trial.report()
@@ -220,7 +280,7 @@ def main(argv=None):
     }
     args.report.write_text(json.dumps({
         "schema": 2, "scope": "offline experimental action replay, not production approval",
-        "detail_note": "Distinct computations only, not all calls. Fixture provenance is decoded image identity; candidate differences are not ground truth.",
+        "detail_note": "Distinct computations only, not all calls. Origins require decoded image identity or a verified rectangular view; candidate differences are not ground truth.",
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))

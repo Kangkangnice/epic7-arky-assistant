@@ -119,7 +119,14 @@ def test_a_held_out_route_gets_the_same_assets_on_both_backends():
             continue
         expected = getattr(emulator, field.name)
         actual = getattr(pc, field.name)
-        assert np.array_equal(expected, actual), field.name
+        if field.name == "hunt_icons":
+            # Each entry is a tab identifier plus its own image array.
+            assert len(actual) == len(expected), field.name
+            for (expected_key, expected_icon), (actual_key, actual_icon) in zip(expected, actual, strict=True):
+                assert actual_key == expected_key, field.name
+                assert np.array_equal(expected_icon, actual_icon), f"{field.name}:{expected_key}"
+        else:
+            assert np.array_equal(expected, actual), field.name
 
     def atoms(bundle):
         return {

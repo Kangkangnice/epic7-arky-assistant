@@ -101,3 +101,31 @@ def test_wgc_client_crop_uses_visible_frame_origin_and_preserves_rgb():
         client_rgb(frame, (425, 164, 2363, 1291), (434, 202), (1920, 1080))
     with pytest.raises(WgcCaptureError):
         client_rgb(frame, bounds, (435, 205), (1920, 1080))
+
+
+def test_wgc_rejects_queued_callback_but_accepts_identical_pixels_from_new_frame(monkeypatch):
+    from auto_game_unified.core import pc_capture_wgc
+
+    # Timestamps in the callback's queue and the native frame are separate:
+    # an event which entered before the second request may still have a new
+    # native timestamp, but cannot attest to that second capture.
+    ticks = iter((100, 110, 200, 190, 210))
+    monkeypatch.setattr(pc_capture_wgc, "perf_counter_ns", lambda: next(ticks))
+    session, native, _factory = _session()
+    pixels = np.full((2, 2, 4), 7, dtype=np.uint8)
+    with session, ThreadPoolExecutor(max_workers=1) as executor:
+        assert session.active
+        first = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.emit(10, pixels)
+        first_frame = first.result(timeout=2)
+        second = executor.submit(session.read_after, -1, 2)
+        _wait_pending(session)
+        native.emit(11, pixels)
+        assert not second.done()
+        native.emit(12, pixels)
+        second_frame = second.result(timeout=2)
+        assert second_frame.native_timespan == 12
+        assert second_frame.sequence > first_frame.sequence
+        assert np.array_equal(first_frame.bgra, second_frame.bgra)
+    assert not session.active

@@ -107,7 +107,7 @@ flowchart TD
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- 两端使用共享徽章分档。原样分数达到 SSS 阈值时跳过，缺失或非有限评分记为 UNKNOWN，普通英雄还需英雄信息页和按钮饱和度证据。灰区只有明确读到 D 级印记才归入非 SSS。D 字样采用已验证限区证据；同区满 SSS 及同名副本反例均未命中。材料和传送实机闭环待验。
+- 两端使用共享 SSS 字形模板分档，模板只包含 SSS 字形，不含菱形；菱形点亮数量变化不参与判定。原样分数达到 SSS 阈值时跳过，缺失或非有限评分记为 UNKNOWN，普通英雄还需英雄信息页和按钮饱和度证据。灰区只有明确读到 D 级印记才归入非 SSS。D 字样采用已验证限区证据；同区满 SSS 及同名副本反例均未命中。材料和传送实机闭环待验。
 - 必需判据及候选模板加载、构造、证据、护栏测试四道 fail-closed；可选的最高献身提示仅为补充，不进入必需证据。SSS 徽记多候选逐尺度全面匹配，不能只在死区展开；传送只验当前高亮行。筛选及徽章分档使用只返回有限分数的评分接口，不将多峰或低分误作唯一点击候选。
 - 筛选面板右侧级别排序项使用两张 STATE 模板（`filter_sort_grade_selected`、`filter_sort_grade_unselected`，登记在公共证据映射）：未选模板命中判其他排序，选中模板命中后以命中位置为基准读取方向开关两侧亮度判升/降序；两张都未命中或同时命中判未知。级别项与降序方向点击坐标由模板命中中心加标定偏移计算，不写死绝对坐标。选择级别项后面板自动关闭，下次打开面板确认三星已选且方向为降序（右侧高亮）才允许关闭筛选并提交。切换同名副本时选中行可能固定。点击产生明确转场并稳定后，核对选中行下方的邻卡区域是否有持续变化。局部换卡沿用原有变化门槛；同帧、仅立绘动画和闪动后回原页不能确认切换。
 - 传送回列表可能清空筛选，级别排序保留；进刻印前仍以名称行星条跨度复核三星，不靠筛选或连通域数。材料沿用列表当前及后续卡片范围，不新增材料卡星级识别或素材；红点统一使用共享 HSV 与紧凑几何判据；部分裁切圆点需通过英雄信息页证据及形状复核，不使用平台专属模板。
@@ -126,7 +126,7 @@ flowchart TD
 <a id="已知缺口"></a>
 ### 验收证据
 
-相邻同名副本、退出 SSS 材料、筛选清空后四星跳过与级别排序材料范围仍需专项验收。筛选排序实机帧 `tests/fixtures/epic7_hero/filter_open_star3_grade_sort.png`、`filter_open_star3_unselected_grade_sort.png`、`list_grade_sort.png` 与公共模板 `games/epic7/templates/hero/filter_sort_grade_selected.png`、`filter_sort_grade_unselected.png` 为正向固件；升序方向点击沿用同屏方向开关坐标，实机升序帧未采集。结果覆盖层现有 PC 实跑帧 `tests/fixtures/epic7_hero_pc/imprint_result_pc_live_20261210.png` 作正向固件；满 SSS 材料警告层在 PC 上的实际分数未测。
+相邻同名副本、退出 SSS 材料、筛选清空后四星跳过与级别排序材料范围仍需专项验收。SSS 字形模板（不含菱形）已按模拟器现场部分点亮徽章帧与 PC 满 SSS 帧核对，回归覆盖部分点亮菱形反例；筛选排序实机帧 `tests/fixtures/epic7_hero/filter_open_star3_grade_sort.png`、`filter_open_star3_unselected_grade_sort.png`、`list_grade_sort.png` 与公共模板 `games/epic7/templates/hero/filter_sort_grade_selected.png`、`filter_sort_grade_unselected.png` 为正向固件；升序方向点击沿用同屏方向开关坐标，实机升序帧未采集。结果覆盖层现有 PC 实跑帧 `tests/fixtures/epic7_hero_pc/imprint_result_pc_live_20261210.png` 作正向固件；满 SSS 材料警告层在 PC 上的实际分数未测。
 
 ### 源码与回归
 

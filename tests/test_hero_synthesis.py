@@ -59,6 +59,18 @@ def machine(verify_filter: bool = False) -> HeroSynthStateMachine:
     return m
 
 
+def partially_lit_sss(screen: np.ndarray, region, emblem_topleft) -> np.ndarray:
+    """模拟 SSS 徽章右侧与左下菱形未点亮、SSS 字形完整的画面。"""
+    x, y, _, _ = region
+    ox, oy = emblem_topleft
+    result = screen.copy()
+    for left, top, width, height in ((63, 23, 39, 28), (37, 44, 30, 30)):
+        area = result[y + oy + top : y + oy + top + height, x + ox + left : x + ox + left + width]
+        lit = (area[:, :, 0] > 230) & (area[:, :, 1] < 80) & (area[:, :, 2] < 80)
+        area[lit] = (77, 12, 11)
+    return result
+
+
 def settled_next(m: HeroSynthStateMachine, screen):
     """模拟动画稳定：连续两次签名相同才返回动作；首次返回 None 用于首帧记录。"""
     first = m.next_action(screen)
@@ -552,6 +564,14 @@ class HeroSafetyClassificationTests(unittest.TestCase):
             SafetyClass.SSS,
         )
 
+    def test_partially_lit_sss_badge_is_positive_sss(self):
+        m = machine(verify_filter=True)
+        screen = partially_lit_sss(
+            fixture("list_grey_3s"), m._RATING_REGION, (16, 17)
+        )
+
+        self.assertIs(m._classify_current_hero(screen), SafetyClass.SSS)
+
     def test_blue_imprint_button_is_positive_non_sss(self):
         self.assertIs(
             machine(verify_filter=True)._classify_current_hero(
@@ -1043,7 +1063,8 @@ class TemplateTests(unittest.TestCase):
 
     def test_sss_templates_use_tight_user_crops_and_strict_rating_threshold(self):
         templates = build_hero_templates(TEMPLATES)
-        self.assertEqual((90, 124), templates.rating_sss.shape[:2])
+        # 只保留 SSS 字形，菱形点亮数量不参与判定。
+        self.assertEqual((37, 64), templates.rating_sss.shape[:2])
         # 「SSS 材料」徽记两张候选：前排展开的大卡按 100% 画、后排被压暗的小卡约 90%。
         self.assertEqual((38, 64), templates.sss_material[0].shape[:2])
         self.assertEqual((34, 58), templates.sss_material[1].shape[:2])
@@ -3951,6 +3972,13 @@ class PcVisibleRatingTests(unittest.TestCase):
     def test_full_sss_still_short_circuits_as_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.SSS)
+
+    def test_partially_lit_sss_badge_is_positive_sss(self):
+        screen = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")
+        partial = partially_lit_sss(
+            screen, self.machine._region("rating_sss"), (116, 72)
+        )
+        self.assertIs(self.machine._classify_current_hero(partial), SafetyClass.SSS)
 
     def test_same_name_ordinary_duplicate_stays_non_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")

@@ -200,6 +200,11 @@ ALIASES = {
         "story_clear": ("story", "clear"),
         "moonlight_free": ("moonlight_theater", "entry_free"),
     },
+    # 主线结算后场景页复用支线重开与离开模板；只登记类别，不重复采样。
+    "story": {
+        "scene_page": ("side_story", "replay"),
+        "scene_leave": ("side_story", "outpost_leave"),
+    },
     "tower": {key: ("story", key) for key in ("stamina_popup", "stamina_material", "stamina_confirm")},
     "world_boss": {
         "knights_entry": ("navigation", "worldboss_entry"),

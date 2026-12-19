@@ -24,6 +24,12 @@ def fixture(name: str) -> np.ndarray:
     return image[:1132, :1982]
 
 
+def repeat_fixture(name: str) -> np.ndarray:
+    path = ROOT / "tests" / "fixtures" / "epic7_repeat" / f"{name}.png"
+    image = np.asarray(Image.open(path).convert("RGB"))
+    return image[:1132, :1982]
+
+
 class StoryRunnerTests(unittest.TestCase):
     def test_results_confirmation_can_finish_directly_at_a_story_stage(self):
         results = fixture("results")
@@ -43,6 +49,33 @@ class StoryRunnerTests(unittest.TestCase):
         self.assertEqual(1, len(clicks))
         self.assertTrue(any(
             "完成=results_confirm" in line and "目标页面=剧情关卡入口" in line
+            for line in logs
+        ), logs)
+
+    def test_results_confirmation_on_scene_page_leaves_before_counting_cycle(self):
+        results = fixture("results")
+        scene = repeat_fixture("main_story_replay")
+        stage = fixture("stage")
+        screens = iter([results, results, scene, scene, stage, stage])
+        clicks = []
+        logs = []
+        machine = StoryStateMachine(
+            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_RESULTS,
+        )
+        runner = StoryRunner(
+            machine, Runtime(lambda: next(screens), clicks.append, emit=logs.append),
+            sleep=lambda _: None,
+        )
+
+        self.assertEqual(1, runner.run(max_cycles=1))
+        self.assertEqual(2, len(clicks))
+        self.assertEqual((170, 1047), clicks[1])
+        self.assertTrue(any(
+            "完成=results_confirm" in line and "目标页面=主线场景页" in line
+            for line in logs
+        ), logs)
+        self.assertTrue(any(
+            "完成=scene_leave" in line and "目标页面=关卡入口" in line
             for line in logs
         ), logs)
 

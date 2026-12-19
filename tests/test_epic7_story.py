@@ -28,6 +28,12 @@ def load_fixture(name: str) -> np.ndarray:
     return image[:1132, :1982]
 
 
+def load_repeat_fixture(name: str) -> np.ndarray:
+    path = ROOT / "tests" / "fixtures" / "epic7_repeat" / f"{name}.png"
+    image = np.asarray(Image.open(path).convert("RGB"))
+    return image[:1132, :1982]
+
+
 class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_shared_failed_result_stops_without_retry_and_resumes_terminal(self):
         # Independent simulator tower fixture: identical shared FAILED glyph
@@ -863,6 +869,50 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 self.assertIsNotNone(action)
                 self.assertEqual(name, action.name)
                 self.assertIn("剧情播放", action.target_pages)
+
+    def test_results_confirmation_may_land_on_main_story_scene_page_and_leave(self):
+        """结算确认可落到带离开/重新进行的主线场景页；场景页须是合法目标，只点离开。"""
+        frame = load_repeat_fixture("main_story_replay")
+        machine = StoryStateMachine(
+            build_story_templates(TEMPLATES),
+            initial_state=StoryState.WAIT_RESULTS,
+        )
+
+        results = machine.next_action(load_fixture("results"))
+        self.assertIn(story_module.STORY_SCENE_PAGE, results.target_pages)
+
+        action = machine.next_action(frame)
+        self.assertIsNotNone(action)
+        self.assertEqual("scene_leave", action.name)
+        self.assertEqual((170, 1047), action.point)
+        self.assertEqual(story_module.STORY_SCENE_PAGE, action.source_page)
+        self.assertEqual(story_module.STORY_SCENE_PAGE, machine._confirmed_page)
+        self.assertIn("关卡入口", action.target_pages)
+        self.assertIn(StoryState.STAGE, action.target_states)
+
+    def test_main_story_scene_page_resumes_before_battle_layout(self):
+        frame = load_repeat_fixture("main_story_replay")
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
+
+        point = story_module.detect_resume_point(machine, frame)
+
+        self.assertIsNotNone(point)
+        self.assertEqual(story_module.STORY_SCENE_PAGE, point.page)
+        self.assertEqual(StoryState.WAIT_RESULTS, point.state)
+
+    def test_scene_page_requires_both_replay_and_leave_and_never_clicks_replay(self):
+        frame = load_repeat_fixture("main_story_replay")
+        machine = StoryStateMachine(
+            build_story_templates(TEMPLATES),
+            initial_state=StoryState.WAIT_RESULTS,
+        )
+        without_leave = frame.copy()
+        without_leave[960:1132, 40:360] = 0
+
+        self.assertIsNone(machine._scene_leave(without_leave))
+        for name in ("stage", "results", "team_live_20260809", "battle_auto_on_live_20260809"):
+            with self.subTest(negative=name):
+                self.assertIsNone(machine._scene_leave(load_fixture(name)), name)
 
 
 if __name__ == "__main__":

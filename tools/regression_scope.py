@@ -80,7 +80,8 @@ SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
-    "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
+    "tools/gen_route_icons.py": "desktop_v65_assets arky_packaging",
+    "tools/icon_forge.py": "desktop_v65_assets arky_packaging",
     "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
     "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
@@ -407,6 +408,8 @@ def select(files, contents=None):
                 result.unknown.append(path)
         elif path.startswith(("tests/fixtures/", "games/epic7/templates/")) and p.suffix == ".png":
             _asset(result, path)
+        elif path.startswith("desktop/icons/") and p.suffix == ".png":
+            result.add("desktop_v65_assets arky_packaging")
         elif path in EXECUTION or path in {"requirements-dev.txt", "requirements.txt", "pyproject.toml"}:
             result.add(GATE)
             if execution_changed(path, contents):

@@ -53,6 +53,13 @@ def desktop_window(tmp_path, monkeypatch, request):
                 ),
             ),
         )
+    elif getattr(request, "param", None) == "foreground-session":
+        from auto_game_unified.desktop import session
+
+        session.save(
+            session.session_path(tmp_path),
+            session.SessionState(backend="pc", pc_input_mode="foreground"),
+        )
     worker = WorkerController(repo_parent=tmp_path, data_root=tmp_path)
     window = QtDesktopWindow(
         controller=DesktopController(worker=worker), worker=worker,
@@ -649,19 +656,20 @@ def test_preflight_keeps_the_autoclicker_and_worker_exclusive(desktop_window, mo
     assert not window._checking and window.isVisible()
 
 
-def test_pc_mode_is_explicit_and_invalidates_preflight(desktop_window):
-    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+def test_pc_mode_option_is_gone_and_ui_stays_background(desktop_window):
+    from PySide6.QtWidgets import QWidget
 
     window = desktop_window
-    assert window.foreground_check.isHidden()
+    assert not any(widget.accessibleName() == "前台模式" for widget in window.findChildren(QWidget))
+    assert not hasattr(window, "foreground_check")
     window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
-    assert window.foreground_check.isVisible()
-    assert not window.foreground_check.isChecked()
-    window.controller.preflight_report = PreflightReport(PreflightStatus.PASS, "检测通过")
-    window.foreground_check.click()
-    assert window.controller.pc_input_mode == "foreground"
-    assert window.controller.preflight_report is None
-    window.foreground_check.click()
+    assert window.controller.pc_input_mode == "background"
+
+
+@pytest.mark.parametrize("desktop_window", ["foreground-session"], indirect=True)
+def test_saved_foreground_mode_is_ignored_by_ui(desktop_window):
+    window = desktop_window
+    assert window.controller.selected_backend == "pc"
     assert window.controller.pc_input_mode == "background"
 
 

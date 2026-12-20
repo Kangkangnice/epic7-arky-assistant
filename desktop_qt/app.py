@@ -87,7 +87,7 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.core.pc_window import PC_INPUT_BACKGROUND, PC_INPUT_FOREGROUND
+from auto_game_unified.core.pc_window import PC_INPUT_BACKGROUND
 from auto_game_unified.desktop.diagnostics import (
     append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
 )
@@ -441,6 +441,9 @@ class QtDesktopWindow(FluentWindow):
         )
         if previous is not None:
             controller.apply_session(previous)
+        # 界面已不提供前台模式选项；旧存档里的显式前台选择不再生效，界面启动恒为后台。
+        # 命令行与 EPIC7_PC_INPUT_MODE 环境变量的前台通道不受影响。
+        controller.pc_input_mode = PC_INPUT_BACKGROUND
         # QQ 通知凭证存在独立的加密文件里。未保存本机配置时，子进程沿用系统环境变量。
         self._qqbot_config = qqbot_config.load(self.data_root)
         controller.qqbot_env = self._qqbot_config.environ()
@@ -600,9 +603,6 @@ class QtDesktopWindow(FluentWindow):
             self.backend_combo.addItem(BACKEND_LABELS[backend], userData=backend)
         self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
         layout.addWidget(self.backend_combo)
-        self.foreground_check = CheckBox("前台模式", card)
-        self.foreground_check.toggled.connect(self._on_foreground_changed)
-        layout.addWidget(self.foreground_check)
         self.status_icon = _icon_label("pending", card, 16)
         self.status_label = BodyLabel("等待环境检测", card)
         self.status_label.setWordWrap(False)
@@ -1492,8 +1492,6 @@ class QtDesktopWindow(FluentWindow):
             target = self.backend_combo.findData(backend)
             if target >= 0:
                 self.backend_combo.setCurrentIndex(target)
-            self.foreground_check.setVisible(backend == "pc")
-            self.foreground_check.setChecked(self.controller.pc_input_mode == PC_INPUT_FOREGROUND)
             self.hint_label.setToolTip(STARTUP_HINTS.get(backend, ""))
             if self._detail_usage:
                 self._show_usage_detail()
@@ -1533,7 +1531,6 @@ class QtDesktopWindow(FluentWindow):
         self.backend_combo.setEnabled(editable)
         self.adb_settings_button.setVisible(self.controller.selected_backend == "emulator")
         self.adb_settings_button.setEnabled(editable)
-        self.foreground_check.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1899,15 +1896,6 @@ class QtDesktopWindow(FluentWindow):
             self.controller.options[mode],
             save,
         ).exec()
-
-    def _on_foreground_changed(self, enabled: bool) -> None:
-        if self._suspend_events:
-            return
-        self.controller.pc_input_mode = PC_INPUT_FOREGROUND if enabled else PC_INPUT_BACKGROUND
-        self.controller.preflight_report = None
-        self._set_environment_status("pending", "等待环境检测")
-        self._refresh_actions()
-        self._save_session()
 
     def _on_backend_changed(self, index: int) -> None:
         if self._suspend_events or index < 0:

@@ -224,24 +224,12 @@ def _build_runtime(
         game_window.activate()
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
-    def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
-        # Only this landscape boundary takes old points. Community's portrait
-        # channel has its own callbacks and must not use this projection.
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
-            raise RuntimeError(f"拒绝在游戏内容外{action}：{point}")
-        return physical
-
-    def swipe_legacy(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        first = physical_point(start, "滑动")
-        last = physical_point(end, "滑动")
-        game_window.swipe_content(first, last, duration_ms)
-
     runtime = Runtime(
         capture=game_window.capture_content,
-        click=lambda point: game_window.click_content(physical_point(point, "点击")),
-        swipe=swipe_legacy,
-        wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
+        landscape_input_is_content=True,
+        click=game_window.click_content,
+        swipe=game_window.swipe_content,
+        wake=game_window.wake_content,
         back=game_window.back,
         dry_run=dry_run,
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",

@@ -6,8 +6,19 @@
   "scale": "smooth",
   "states": {
     "running": {
-      "frames": ["idle.png"],
-      "duration_ms": [1080],
+      "frames": [
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/07.png", "running/08.png", "running/09.png", "running/10.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png",
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/18.png", "running/19.png", "running/20.png", "running/21.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png",
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/07.png", "running/08.png", "running/09.png", "running/10.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png"
+      ],
+      "frame_ms": 60,
+      "float_ms": 1080,
       "loop": true
     },
     "success": {
@@ -20,12 +31,12 @@
         "success/05.png"
       ],
       "duration_ms": [
-        210,
-        210,
-        230,
-        260,
-        210,
-        240
+        110,
+        120,
+        160,
+        125,
+        120,
+        220
       ],
       "loop": false,
       "hold_frame": 5
@@ -40,12 +51,12 @@
         "failure/05.png"
       ],
       "duration_ms": [
-        230,
-        240,
-        260,
-        280,
-        300,
-        650
+        140,
+        130,
+        155,
+        160,
+        180,
+        350
       ],
       "loop": false,
       "hold_frame": 5

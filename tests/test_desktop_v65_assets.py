@@ -84,6 +84,27 @@ def test_running_mascot_floats_continuously_on_the_original_cycle(qt_app, monkey
         animation.stop()
 
 
+def test_running_pose_moves_feet_and_blinks_independently_of_drift(qt_app, monkeypatch):
+    from auto_game_unified.desktop_qt import brand, mascot
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    animation = mascot.ArkyAnimation()
+    animation.set_state("running")
+    try:
+        def pose(ms):
+            animation._drift.setCurrentTime(ms)
+            return animation.pixmap().toImage()
+
+        # 比较漂浮位移之前的原帧，避免仅平移同一张图也能通过。
+        first = pose(0)
+        assert first.copy(138, 269, 100, 32) != pose(270).copy(138, 269, 100, 32)
+        assert pose(480).copy(190, 145, 80, 32) != pose(1560).copy(190, 145, 80, 32)
+        assert pose(480) == pose(2640)
+        assert pose(3240) == first
+    finally:
+        animation.stop()
+
+
 def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
     from PySide6.QtTest import QSignalSpy
 
@@ -100,7 +121,7 @@ def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
         assert animation.frame_index == 0
         assert frames.wait(500)
         assert first.animation is second.animation is animation
-        assert animation.pixmap().cacheKey() == brand.artwork(brand.HERO_ART).cacheKey()
+        assert animation.pixmap().cacheKey() != brand.artwork(brand.HERO_ART).cacheKey()
         offset = animation.offset(122)
         assert not offset.isNull()
         count = frames.count()

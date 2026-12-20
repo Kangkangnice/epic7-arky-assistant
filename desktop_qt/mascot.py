@@ -37,7 +37,7 @@ class ArkyAnimation(QObject):
         self._frame_index = 0
         self._timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
         self._timer.timeout.connect(self._advance)
-        self._drift = QVariantAnimation(self, duration=_ANIMATIONS["running"]["duration_ms"][0])
+        self._drift = QVariantAnimation(self, duration=_ANIMATIONS["running"]["float_ms"])
         self._drift.setStartValue(0.0)
         self._drift.setEndValue(1.0)
         self._drift.setLoopCount(-1)
@@ -49,6 +49,9 @@ class ArkyAnimation(QObject):
 
     @property
     def frame_index(self) -> int:
+        if self._drift.state() == QVariantAnimation.Running:
+            running = _ANIMATIONS["running"]
+            return self._drift.currentTime() // running["frame_ms"] % len(running["frames"])
         return self._frame_index
 
     @property

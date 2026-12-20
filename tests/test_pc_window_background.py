@@ -133,7 +133,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
-            patch.object(self.game, "_ensure_windowed"),
+            patch.object(self.game, "_check_display_mode", return_value=None),
             patch.object(self.game, "_rect", return_value=self.rect),
             patch.object(self.game, "_capture_client_wgc", return_value=frame),
             patch.object(self.game, "_sleep"),
@@ -164,7 +164,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
         with (
             patch.object(self.game, "_find_window", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
-            patch.object(self.game, "_ensure_windowed"),
+            patch.object(self.game, "_check_display_mode", return_value=None),
             patch.object(self.game, "_rect", return_value=self.rect),
             patch.object(self.game, "activate") as activate,
         ):

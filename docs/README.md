@@ -93,7 +93,7 @@
 | --- | --- | --- |
 | 1 | 共享视觉与行为回归 | [0009 共享视觉证据](decisions/0009-universal-vision-contract.md) → [0002 视觉判据必须能证伪](decisions/0002-criteria-must-be-falsifiable.md) → [0020 测试与回归规范](decisions/0020-cloud-regression.md) → [0015 战斗入口接棒与开自动战斗归属](decisions/0015-battle-entry-and-auto-battle-ownership.md) → [0017 单条证据不足只停本条](decisions/0017-single-route-evidence-stops-only-itself.md) |
 | 2 | 背景、菜单与图标变体 | [0012 背景变体补同锚点候选](decisions/0012-background-proof-candidate-not-mode-switch.md) → [0014 图标与文字锚点](decisions/0014-icon-vs-text-anchors.md) → [0019 大厅左栏图标与文字](decisions/0019-left-menu-icon-label.md) → [0021 大厅右侧文字入口背景候选](decisions/0021-lobby-text-evidence-fallback.md) |
-| 3 | PC 输入与路线专项决策 | [0022 PC 抓帧与后台输入通道](decisions/0022-pc-window-io-channels.md) → [0023 后台最小化窗口自动还原](decisions/0023-background-minimized-window-auto-restore.md) → [0003 竞技场结算画面保存规则](decisions/0003-arena-outcome-frames-not-saved.md) → [0007 逐分类确认成就领取](decisions/0007-achievement-done-per-class.md) |
+| 3 | PC 输入与路线专项决策 | [0022 PC 抓帧与后台输入通道](decisions/0022-pc-window-io-channels.md) → [0023 后台最小化窗口自动还原](decisions/0023-background-minimized-window-auto-restore.md) → [0024 STOVE 独立端 1080P 原生全屏后台](decisions/0024-stove-1080p-native-fullscreen-background.md) → [0003 竞技场结算画面保存规则](decisions/0003-arena-outcome-frames-not-saved.md) → [0007 逐分类确认成就领取](decisions/0007-achievement-done-per-class.md) |
 | 4 | 更新、打包与发布安全 | [0016 一键更新的信任模型与边界](decisions/0016-one-click-update-trust-model.md) |
 
 | 用在哪里 | 模板和材料 |

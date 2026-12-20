@@ -14,6 +14,7 @@ from typing import Callable, Mapping
 
 from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
+from auto_game_unified.core.pc_window_recovery import apply_worker_session
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
 from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.logging_service import (
@@ -221,6 +222,7 @@ class WorkerController:
             *cli_args,
         ]
         environment = os.environ.copy()
+        apply_worker_session(environment, pc=request.backend == "pc")
         environment.pop(CONNECTION_ENV, None)
         if request.backend == "emulator" and request.adb_connection is not None:
             environment[CONNECTION_ENV] = request.adb_connection.encode()

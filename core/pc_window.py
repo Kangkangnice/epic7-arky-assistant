@@ -1231,8 +1231,9 @@ class Epic7PcWindow:
 
     def close(self) -> None:
         cleanup = getattr(self, "_wgc_cleanup", None)
-        if cleanup is not None or self._bound_content.task_bound:
-            self._bound_content.clear()
+        slot = getattr(self, "_bound_content", None)
+        if slot is not None:
+            slot.clear()
         if cleanup is not None:
             cleanup()
             self._wgc_cleanup = None
@@ -1260,7 +1261,8 @@ class Epic7PcWindow:
             raise RuntimeError("WGC 无法获取物理像素坐标")
         try:
             if self._wgc is None or self._wgc.hwnd != hwnd:
-                self.close()
+                if self._wgc is not None:
+                    self.close()
                 session = WgcSession(hwnd)
                 session.start()
                 self._wgc = session

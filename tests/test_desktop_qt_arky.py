@@ -45,14 +45,16 @@ def test_task_page_shows_brand_art_and_every_route_icon(qt_app, tmp_path, monkey
         qt_app.processEvents()
         assert window.windowTitle().startswith("亚卡助手")
         assert not window.windowIcon().isNull()
+        assert window.titleBar.iconLabel.isHidden()
+        assert window.sidebar_mascot.isVisible()
         assert QImage(str(brand.HERO_ART)).size().toTuple() == (384, 384)
         assert QImage(str(brand.COMPLETE_ART)).size().toTuple() == (384, 384)
         assert not QImage(str(brand.BADGE_ART)).isNull()
         icons = window.findChildren(QLabel, "routeEmblem")
         visible = {route.mode for route in ROUTES if not route.hidden}
         assert {icon.property("routeMode") for icon in icons} == visible
-        assert set(brand.ROUTE_ICONS) == {route.mode for route in ROUTES}
-        assert len(set(brand.ROUTE_ICONS.values())) == len(ROUTES)
+        assert set(brand.ROUTE_ICONS) == visible
+        assert len(set(brand.ROUTE_ICONS.values())) == len(visible)
         assert len({icon.pixmap().cacheKey() for icon in icons}) == len(visible)
         assert all(not icon.pixmap().isNull() for icon in icons)
         tabs = window.findChild(SegmentedWidget)

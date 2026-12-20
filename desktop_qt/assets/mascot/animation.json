@@ -7,23 +7,19 @@
   "states": {
     "running": {
       "frames": [
-        "running/00.png",
-        "running/01.png",
-        "running/02.png",
-        "running/03.png",
-        "running/04.png",
-        "running/05.png"
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/07.png", "running/08.png", "running/09.png", "running/10.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png",
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/18.png", "running/19.png", "running/20.png", "running/21.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png",
+        "running/00.png", "running/01.png", "running/02.png", "running/03.png", "running/04.png", "running/05.png",
+        "running/06.png", "running/07.png", "running/08.png", "running/09.png", "running/10.png", "running/11.png",
+        "running/12.png", "running/13.png", "running/14.png", "running/15.png", "running/16.png", "running/17.png"
       ],
-      "duration_ms": [
-        180,
-        180,
-        180,
-        180,
-        180,
-        180
-      ],
-      "loop": true,
-      "preview_gif": "running.gif"
+      "frame_ms": 60,
+      "float_ms": 1080,
+      "loop": true
     },
     "success": {
       "frames": [
@@ -35,16 +31,15 @@
         "success/05.png"
       ],
       "duration_ms": [
+        110,
+        120,
         160,
-        160,
-        160,
-        160,
-        160,
-        160
+        125,
+        120,
+        220
       ],
       "loop": false,
-      "preview_gif": "success.gif",
-      "hold_frame": 3
+      "hold_frame": 5
     },
     "failure": {
       "frames": [
@@ -56,20 +51,18 @@
         "failure/05.png"
       ],
       "duration_ms": [
-        150,
+        140,
+        130,
+        155,
+        160,
         180,
-        220,
-        250,
-        300,
-        650
+        350
       ],
       "loop": false,
-      "preview_gif": "failure.gif",
       "hold_frame": 5
     }
   },
   "idle": "idle.png",
   "stopped": "idle.png",
-  "note": "V6.9 原版素材基线；运行、成功及待机与交接包逐字节相同；失败只对耳部做局部像素形变、整体轻微下沉，保留原旋涡和原始眼睛。",
-  "master": "master.original.png"
+  "note": "待机和停止共用静态帧。运行时循环播放，完成和失败播放一轮后停在指定帧。"
 }

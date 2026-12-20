@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QLabel, QWidget
 
 from auto_game_unified.desktop_qt import design_tokens as t
@@ -19,13 +19,12 @@ ASSETS = Path(__file__).with_name("assets")
 ICONS = ASSETS / "icons"
 MASCOT_ART = ASSETS / "mascot"
 HERO_ART = MASCOT_ART / "idle.png"
-COMPLETE_ART = MASCOT_ART / "success" / "03.png"
+COMPLETE_ART = MASCOT_ART / "success" / "05.png"
 BADGE_ART = HERO_ART
 LANDSCAPE_ART = ASSETS / "backgrounds" / "adventure-v67.png"
 APP_ICON = Path(__file__).with_name("app.ico")
 BRAND_ART = ASSETS / "brand"
 LOGO_256 = BRAND_ART / "arky-logo-256.png"
-LOGO_64 = BRAND_ART / "arky-logo-64.png"
 
 BLUE = "#3979b6"
 INK = t.INK
@@ -35,8 +34,8 @@ ROUTE_ICONS = {
     for mode in (
         "arena", "shop_refresh", "world_boss", "knights_donation", "labyrinth_stone",
         "sanctuary", "community", "achievement", "pet_adoption", "hero_synthesis",
-        "story", "repeat", "side_story", "moonlight_theater", "story_star",
-        "penguin_purchase", "craft_equipment", "expedition", "tower", "survivor",
+        "story", "repeat", "side_story", "moonlight_theater",
+        "penguin_purchase", "craft_equipment", "expedition", "tower",
         "activity_story", "blacksmith",
     )
 }
@@ -44,7 +43,14 @@ ROUTE_ICONS = {
 
 @cache
 def artwork(path: Path) -> QPixmap:
-    return QPixmap(str(path))
+    pixmap = QPixmap(str(path))
+    if path == LOGO_256 or MASCOT_ART in path.parents:
+        # 深色界面中压低白色高光，保留轮廓透明度和原始应用图标。
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+        painter.fillRect(pixmap.rect(), QColor(25, 61, 110, 30))
+        painter.end()
+    return pixmap
 
 
 def app_icon() -> QIcon:
@@ -52,11 +58,12 @@ def app_icon() -> QIcon:
 
 
 @cache
-def logo_pixmap(size: int = 64) -> QPixmap:
+def logo_pixmap(size: int = 64, *, device_pixel_ratio: float = 1.0) -> QPixmap:
     """品牌 Logo 原样等比缩放，不裁切、不加边框或留白。"""
-    source = LOGO_64 if size <= 64 else LOGO_256
-    return artwork(source).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                                  Qt.TransformationMode.SmoothTransformation)
+    pixels = round(size * device_pixel_ratio)
+    logo = artwork(LOGO_256).scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    logo.setDevicePixelRatio(device_pixel_ratio)
+    return logo
 
 
 def motion_enabled() -> bool:
@@ -74,7 +81,7 @@ def icon_pixmap(name: str, size: int = 24, *, device_pixel_ratio: float = 1.0) -
     path = ICONS / f"{name}.png"
     pixmap = artwork(path if path.is_file() else ICONS / "pending.png")
     pixels = round(size * device_pixel_ratio)
-    scaled = pixmap.scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.FastTransformation)
+    scaled = pixmap.scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     scaled.setDevicePixelRatio(device_pixel_ratio)
     return scaled
 

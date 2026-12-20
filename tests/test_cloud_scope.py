@@ -241,6 +241,17 @@ def test_cloud_selection_never_reruns_governance_when_already_done(monkeypatch):
     assert not any("docs_index" in t for t in run.call_args.args[0])
 
 
+def test_desktop_artwork_selects_ui_and_packaging_checks():
+    result = scope.select([
+        "desktop/icons/arena.png", "desktop_qt/assets/icons/settings.png",
+        "desktop_qt/assets/mascot/travel.png", "desktop_qt/assets/backgrounds/adventure-v67.png",
+        "desktop_qt/assets/brand/arky-logo-256.png", "desktop_qt/app.ico", "desktop_qt/style.py",
+    ])
+    assert not result.unknown
+    assert {"desktop_v65_assets", "desktop_qt_arky", "ui_c1_rendering",
+            "v65_desktop_window", "arky_packaging"} <= result.tests
+
+
 def test_blacksmith_route_assets_and_tooling_select_real_checks():
     result = scope.select([
         "games/epic7/blacksmith.py", "games/epic7/evidence/blacksmith.py",

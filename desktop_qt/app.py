@@ -48,6 +48,7 @@ from qfluentwidgets import (
     PushButton,
     SegmentedWidget,
     SwitchButton,
+    ToolButton,
     getFont,
     setTheme,
     setThemeColor,
@@ -488,9 +489,11 @@ class QtDesktopWindow(FluentWindow):
         self.navigationInterface.setMenuButtonVisible(False)
         self.navigationInterface.setReturnButtonVisible(False)
         self.navigationInterface.setIndicatorAnimationEnabled(False)
-        self.navigationInterface.panel.layout().setContentsMargins(6, 47, 6, 9)
+        self.navigationInterface.panel.layout().setContentsMargins(6, 22, 6, 9)
         self.widgetLayout.setContentsMargins(0, 36, 0, 0)
         self.titleBar.setFixedHeight(36)
+        self.titleBar.iconLabel.hide()
+        self.titleBar.titleLabel.hide()
         self.stackedWidget.setAnimationEnabled(False)
         # 首屏默认只占可用屏幕的一半左右，用户自己拖大；不要一开就铺满。
         # ⚠️ 不能写死像素：4K 与 1080p 上「1180x800」的含义完全不同。
@@ -517,9 +520,9 @@ class QtDesktopWindow(FluentWindow):
         panel = self.navigationInterface.panel
         header = QWidget(panel)
         header_layout = QVBoxLayout(header)
-        header_layout.setContentsMargins(0, 2, 0, 22)
+        header_layout.setContentsMargins(0, 0, 0, 16)
         header_layout.setSpacing(1)
-        self.sidebar_mascot = ArkyMascot(header, height=94)
+        self.sidebar_mascot = ArkyMascot(header, height=112)
         header_layout.addWidget(self.sidebar_mascot)
         name = SubtitleLabel(brand.APP_NAME, header)
         name.setAlignment(Qt.AlignCenter)
@@ -616,15 +619,16 @@ class QtDesktopWindow(FluentWindow):
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
-        self.adb_settings_button = PushButton(brand.icon("settings"), "", card)
+        self.adb_settings_button = ToolButton(brand.icon("settings", 20), card)
         self.adb_settings_button.setAccessibleName("模拟器连接助手")
         self.adb_settings_button.setToolTip("模拟器连接助手")
-        self.adb_settings_button.setFixedWidth(30)
         self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
         layout.addWidget(self.adb_settings_button)
-        self.hint_label = PushButton("ⓘ", card)
+        self.hint_label = ToolButton(brand.icon("nav-about", 20), card)
         self.hint_label.setAccessibleName("运行环境提示")
-        self.hint_label.setFixedWidth(30)
+        for button in (self.adb_settings_button, self.hint_label):
+            button.setFixedSize(32, 32)
+            button.setIconSize(QSize(20, 20))
         self.hint_label.clicked.connect(self._show_environment_hint)
         layout.addWidget(self.hint_label)
         return card
@@ -1361,7 +1365,7 @@ class QtDesktopWindow(FluentWindow):
         identity_layout.setContentsMargins(13, 6, 13, 6)
         identity_layout.setSpacing(12)
         logo = QLabel(identity)
-        logo.setPixmap(brand.logo_pixmap(64))
+        logo.setPixmap(brand.logo_pixmap(64, device_pixel_ratio=logo.devicePixelRatioF()))
         logo.setFixedSize(64, 64)
         logo.setScaledContents(False)
         logo.setAccessibleName("亚卡助手 Logo")
@@ -2718,7 +2722,7 @@ class QtDesktopWindow(FluentWindow):
             for layout in (self.task_content_layout, self.logs_content_layout, self.about_content_layout):
                 layout.setContentsMargins(margin, 8, margin, 12)
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
-            self.sidebar_mascot.setFixedHeight(74 if short else 94)
+            self.sidebar_mascot.setFixedHeight(102 if short else 112)
             self.sidebar_landscape.setFixedHeight(70 if short else 94)
             self._log_min_height = 162 if short else 250
             self._log_max_height = 205 if short else 285

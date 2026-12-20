@@ -80,8 +80,10 @@ SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
-    "desktop/icons/blacksmith.png": "desktop_catalog desktop_v65_assets",
-    "desktop_qt/assets/icons/blacksmith.png": "desktop_v65_assets v65_desktop_window",
+    "desktop_qt/autoclicker.py": "autoclicker v65_desktop_window ui_c1_rendering",
+    "desktop_qt/assets/mascot/animation.json": "desktop_v65_assets desktop_qt_arky v65_run_strip",
+    "desktop_qt/floating.py": "v65_run_strip run_progress desktop_qt_arky ui_copy_style",
+    "desktop_qt/mascot.py": "desktop_v65_assets desktop_qt_arky v65_run_strip",
     "desktop_qt/brand.py": "desktop_qt_arky desktop_v65_assets v65_desktop_window",
     "tools/check.py": GATE, "tools/githooks/pre-commit": GATE,
     "tools/githooks/commit-msg": "doc_review governance_selfcheck",
@@ -436,6 +438,12 @@ def select(files, contents=None):
             picked, _, warnings = check.plan_tests([path], suite)
             result.tests.update(t[5:-3] for t in picked)
             result.unknown.extend(warnings)
+        elif path.startswith("desktop/icons/") and p.suffix == ".png":
+            result.add("desktop_catalog desktop_v65_assets")
+        elif path in {"desktop_qt/app.ico", "desktop_qt/style.py"} or (
+            path.startswith("desktop_qt/assets/") and p.suffix == ".png"
+        ):
+            result.add("desktop_v65_assets desktop_qt_arky v65_desktop_window ui_c1_rendering arky_packaging")
         elif path.startswith(("docs/images/", "docs/flowcharts/")) and p.suffix in {".png", ".svg", ".mjs"}:
             result.add("docs_index governance_selfcheck")
         elif p.parent == PurePosixPath("tests") and p.match("test_*.py"):

@@ -43,7 +43,6 @@ _LOG_ROWS = 5
 _LOG_TIMESTAMP = re.compile(r"^(?:\d{4}-\d{2}-\d{2}[ T])?(\d{2}:\d{2}:\d{2})\s+(.+)$")
 _ART_SIZE = 122
 _ART_TOP = -24
-_ART_LIFT = 6
 _ART_X = (STRIP_WIDTH - _ART_SIZE) // 2
 _WINDOW_FLAGS = (
     Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
@@ -56,36 +55,51 @@ _PALETTES = {
     STOPPED: ("#b2917b", "#e4b485", "#f0bd88", "#d4a569", "#ffe1aa"),
 }
 
-# The embedded outlines use the approved prototype's coordinates and layered pixel edges.
-_PLAQUE_ART = """
-<path fill="#09172b" d="M29 3H97V7H105V12H113V18H119V26H124V71H119V79H113V85H105V90H97V93H29V90H21V85H13V79H7V71H2V26H7V18H13V12H21V7H29Z"/>
-<path fill="#09182f" d="M29 0H97V4H105V9H113V15H119V23H124V68H119V76H113V82H105V87H97V90H29V87H21V82H13V76H7V68H2V23H7V15H13V9H21V4H29Z"/>
-<path fill="{rim}" d="M29 2H97V6H105V11H112V17H117V25H122V66H117V74H112V80H104V85H97V88H29V85H22V80H14V74H9V66H4V25H9V17H14V11H22V6H29Z"/>
-<path fill="#375a84" d="M30 5H96V9H104V14H110V20H115V27H119V65H115V72H110V78H103V83H96V86H30V83H23V78H16V72H11V65H7V27H11V20H16V14H23V9H30Z"/>
-<path fill="#1a3052" d="M31 8H95V12H103V17H108V23H112V29H116V64H112V71H107V76H102V80H95V83H31V80H24V76H19V71H14V64H10V29H14V23H18V17H24V12H31Z"/>
-<path fill="{accent}" d="M9 23H13V30H9ZM113 23H117V30H113ZM9 64H13V70H17V75H23V78H17V76H13V72H9ZM113 64H117V72H113V76H109V78H103V75H109V70H113Z"/>
-<path fill="#ffdf9b" d="M10 24H12V28H10ZM114 24H116V28H114ZM10 65H12V70H10ZM114 65H116V70H114Z"/>
+_FRAME_ART = """
+<defs>
+  <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#f1f8ff"/>
+    <stop offset=".18" stop-color="{rim}"/>
+    <stop offset=".52" stop-color="#d3e6fc"/>
+    <stop offset=".84" stop-color="{rim}"/>
+    <stop offset="1" stop-color="#537299"/>
+  </linearGradient>
+  <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#354e76"/>
+    <stop offset=".45" stop-color="#223b60"/>
+    <stop offset="1" stop-color="#142742"/>
+  </linearGradient>
+</defs>
+<g stroke-linejoin="round" fill="none">
+  <path d="{outline}" stroke="#09172f" stroke-width="8"/>
+  <path d="{outline}" stroke="url(#edge)" stroke-width="5.5"/>
+  <path d="{outline}" stroke="#355074" stroke-width="2.5"/>
+  <path d="{outline}" stroke="{rim}" stroke-width=".8" fill="url(#face)"/>
+</g>
 """
-_BUBBLE_ART = """
-<path fill="#0a192e" d="M29 0H70V3H79V7H85V13H90V21H94V50H90V58H85V64H79V69H70V72H29V69H22V65H16V59H12V48L0 37L12 27V15H16V9H22V4H29Z"/>
-<path fill="#91b4d4" d="M29 2H70V5H78V9H83V15H88V22H92V49H88V57H83V62H78V67H70V70H29V67H23V63H18V57H14V47L3 37L14 28V16H18V11H23V6H29Z"/>
-<path fill="#40658a" d="M30 5H69V8H77V12H81V17H85V24H89V48H85V55H81V60H76V64H69V67H30V64H24V61H21V55H17V46L7 37L17 29V18H21V13H24V9H30Z"/>
-<path fill="#213b60" d="M31 8H68V11H76V15H79V20H82V26H86V47H82V53H79V58H75V61H68V64H31V61H26V58H23V53H20V45L11 37L20 31V20H23V16H26V12H31Z"/>
+_PLAQUE_OUTLINE = "M31 5H95Q120 5 120 30V62Q120 87 95 87H31Q6 87 6 62V30Q6 5 31 5Z"
+_PLAQUE_TRIM = """
+<g fill="{accent}" stroke="#604c40" stroke-width=".65">
+  <path d="M6 24L10 30L6 36L2 30Z M120 24L124 30L120 36L116 30Z"/>
+  <path d="M42 87H57L63 83L69 87H84L69 88L63 91L57 88Z"/>
+</g>
+<path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M120 26L121 30L120 32L118 30Z M60 87L63 85L66 87L63 88Z"/>
+<path fill="none" stroke="{accent}" stroke-width="1" d="M11 65Q13 80 29 82M115 65Q113 80 97 82"/>
 """
 _BUBBLE_QSS = """
 QPushButton {
-    background: #e3b866; color: #182a45; border: 1px solid;
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #fff0be,stop:1 #e6b363); color: #182a45; border: 1px solid;
     border-color: #ffe2a0 #9b7438 #9b7438 #ffe2a0;
-    border-radius: 6px; padding: 0; font-size: 10px; font-weight: 600;
+    border-radius: 8px; padding: 0; font-size: 11px; font-weight: 600;
 }
 QPushButton:hover { background: #ffe3a4; border-color: #fff0bf; }
 QPushButton#runStripStop {
-    background: #9a5a60; color: #fff0e6;
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #aa5c68,stop:1 #7c394d); color: #fff8f1;
     border-color: #e0a2a0 #6b3948 #6b3948 #e0a2a0;
 }
 QPushButton#runStripStop:hover:enabled { background: #bd6b70; }
 QPushButton#runStripStop:disabled {
-    background: #544354; color: #a38c94; border-color: #6c5769 #403548 #403548 #6c5769;
+    background: #382f41; color: #d8c9ce; border-color: #6c5769 #403548 #403548 #6c5769;
 }
 """
 
@@ -118,14 +132,13 @@ class _HoverBubble(QWidget):
         self._animation.valueChanged.connect(self._set_frame)
         self._animation.finished.connect(self._finish_motion)
 
-    def open(self) -> bool:
+    def open(self) -> None:
         if self._opening:
-            return False
+            return
         start_frame = self._frame if self.isVisible() else None
         self._opening = True
         self.show()
         self._play_motion(start_frame)
-        return True
 
     def dismiss(self, *, immediate: bool = False) -> None:
         if immediate:
@@ -141,18 +154,13 @@ class _HoverBubble(QWidget):
         if not brand.motion_enabled():
             self._finish_motion()
             return
-        self._animation.setDuration(370 if self._opening else 190)
+        self._animation.setDuration(210 if self._opening else 140)
         self._show_content(0)
+        folded = QRectF(0, 2, .97, .97)
         if self._opening:
-            frames = [
-                (0.0, start_frame if start_frame is not None else QRectF(0, 9, .10, .24)),
-                (.37, QRectF(0, -2, 1.10, .86)),
-                (.62, QRectF(0, 1, .96, 1.08)),
-                (.82, QRectF(0, 0, 1.025, .98)),
-                (1.0, self._settled),
-            ]
+            frames = [(0.0, start_frame if start_frame is not None else folded), (1.0, self._settled)]
         else:
-            frames = [(0.0, self._frame), (1.0, QRectF(-8, 9, .15, .28))]
+            frames = [(0.0, self._frame), (1.0, folded)]
         self._animation.setKeyValues(frames)
         self._animation.setCurrentTime(0)
         self._frame = frames[0][1]
@@ -167,7 +175,7 @@ class _HoverBubble(QWidget):
     def _finish_motion(self) -> None:
         if self._opening:
             self._frame = self._settled
-            self._show_content(370)
+            self._show_content(210)
             self.update()
         else:
             self.hide()
@@ -201,7 +209,8 @@ class _ActionBubble(_HoverBubble):
         self.setObjectName("runStripBubble")
         self.setFixedSize(_BUBBLE_WIDTH, _BUBBLE_HEIGHT)
         self.setStyleSheet(_BUBBLE_QSS)
-        self._art = _svg("0 0 94 72", _BUBBLE_ART)
+        body = self.rect().adjusted(9, 0, 0, 0)
+        self._art = _svg("0 0 96 76", _bubble_art(body, "left", 38))
         self._left = False
         self.restore_button = self._button("runStripRestore", "回到主页", "nav-logs")
         self.stop_button = self._button("runStripStop", "安全停止", "stop")
@@ -214,7 +223,7 @@ class _ActionBubble(_HoverBubble):
         button.setIconSize(QSize(12, 12))
         return button
 
-    def open_at(self, plaque: QRect, area: QRect) -> bool:
+    def open_at(self, plaque: QRect, area: QRect) -> None:
         left = plaque.x() + plaque.width() - 20
         self._left = left + self.width() > area.right() + 1
         if self._left:
@@ -224,14 +233,14 @@ class _ActionBubble(_HoverBubble):
             max(area.left(), min(left, area.right() - self.width() + 1)),
             max(area.top(), min(top, area.bottom() - self.height() + 1)),
         )
-        return self.open()
+        self.open()
 
     def _show_content(self, elapsed: int) -> None:
         x = 10 if self._left else 18
         self.restore_button.setGeometry(x, 11, 68, 25)
         self.stop_button.setGeometry(x, 40, 68, 25)
         self.restore_button.setVisible(elapsed >= 120)
-        self.stop_button.setVisible(elapsed >= 170)
+        self.stop_button.setVisible(elapsed >= 120)
 
     def _paint_frame(self, painter: QPainter, frame: QRectF) -> None:
         if self._left:
@@ -241,38 +250,21 @@ class _ActionBubble(_HoverBubble):
         self._art.render(painter, QRectF(0, 0, self.width(), self.height()))
 
 
-def _log_outline(body: QRect, side: str, tail: int) -> str:
-    layers = []
-    for inset, color in ((0, "#0a192e"), (2, "#91b4d4"), (5, "#40658a"), (8, "#213b60")):
-        inner = body.adjusted(inset, inset, -inset, -inset)
-        left, top, right, bottom = inner.getCoords()
-        depth, half = _LOG_TAIL - inset, 15 - inset
-        tips = {
-            "top": ((tail - half, top), (tail, top - depth), (tail + half, top)),
-            "right": ((right, tail - half), (right + depth, tail), (right, tail + half)),
-            "bottom": ((tail + half, bottom), (tail, bottom + depth), (tail - half, bottom)),
-            "left": ((left, tail + half), (left - depth, tail), (left, tail - half)),
-        }
-        points = (
-            (left + 16, top), *(tips["top"] if side == "top" else ()),
-            (right - 16, top), (right - 16, top + 3), (right - 9, top + 3),
-            (right - 9, top + 7), (right - 4, top + 7), (right - 4, top + 13),
-            (right, top + 13),
-            *(tips["right"] if side == "right" else ()),
-            (right, bottom - 13), (right - 4, bottom - 13), (right - 4, bottom - 7),
-            (right - 9, bottom - 7), (right - 9, bottom - 3), (right - 16, bottom - 3),
-            (right - 16, bottom),
-            *(tips["bottom"] if side == "bottom" else ()),
-            (left + 16, bottom), (left + 16, bottom - 3), (left + 9, bottom - 3),
-            (left + 9, bottom - 7), (left + 4, bottom - 7), (left + 4, bottom - 13),
-            (left, bottom - 13),
-            *(tips["left"] if side == "left" else ()),
-            (left, top + 13), (left + 4, top + 13), (left + 4, top + 7),
-            (left + 9, top + 7), (left + 9, top + 3), (left + 16, top + 3),
-        )
-        outline = " ".join(f"{x},{y}" for x, y in points)
-        layers.append(f'<polygon fill="{color}" points="{outline}"/>')
-    return "".join(layers)
+def _bubble_art(body: QRect, side: str, tail: int) -> str:
+    left, top, right, bottom = body.adjusted(5, 5, -5, -5).getCoords()
+    top_tip = f"H{tail - 10} l10 -11 10 11" if side == "top" else ""
+    right_tip = f"V{tail - 10} l11 10 -11 10" if side == "right" else ""
+    bottom_tip = f"H{tail + 10} l-10 11 -10 -11" if side == "bottom" else ""
+    left_tip = f"V{tail + 10} l-10 -10 10 -10" if side == "left" else ""
+    radius = 14
+    outline = (
+        f"M{left+radius} {top} {top_tip}"
+        f"H{right-radius} Q{right} {top} {right} {top+radius} {right_tip}"
+        f"V{bottom-radius} Q{right} {bottom} {right-radius} {bottom} {bottom_tip}"
+        f"H{left+radius} Q{left} {bottom} {left} {bottom-radius} {left_tip}"
+        f"V{top+radius} Q{left} {top} {left+radius} {top}Z"
+    )
+    return _FRAME_ART.format(outline=outline, rim=_DEFAULT_PALETTE[0])
 
 
 class _LogBubble(_HoverBubble):
@@ -347,7 +339,7 @@ class _LogBubble(_HoverBubble):
             -_LOG_TAIL if side == "right" else 0,
             -_LOG_TAIL if side == "bottom" else 0,
         )
-        self._art = _svg(f"0 0 {self.width()} {self.height()}", _log_outline(body, side, tail))
+        self._art = _svg(f"0 0 {self.width()} {self.height()}", _bubble_art(body, side, tail))
         self._anchor = {
             "top": QPointF(tail, 5),
             "bottom": QPointF(tail, self.height() - 6),
@@ -378,7 +370,7 @@ class _LogBubble(_HoverBubble):
         self._render_rows()
 
     def _show_content(self, elapsed: int) -> None:
-        visible = elapsed >= 170
+        visible = elapsed >= 120
         self._heading.setVisible(visible)
         for row in self._rows:
             row.setVisible(visible)
@@ -396,19 +388,14 @@ class _MascotOverhang(QWidget):
         _prepare_window(self)
         self.setObjectName("runStripMascotOverhang")
         self._animation = animation
-        self._sprite_top = _ART_TOP
         animation.frame_changed.connect(self.update)
 
-    def set_sprite_top(self, top: int) -> None:
-        self._sprite_top = top
-        self.update()
-
     def paintEvent(self, event) -> None:  # noqa: N802
-        art = self._animation.pixmap()
+        art = self._animation.pixmap(round(_ART_SIZE * self.devicePixelRatioF()))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        target = QRectF(0, self.height() + self._sprite_top, _ART_SIZE, _ART_SIZE)
-        painter.drawPixmap(target, art, QRectF(art.rect()))
+        target = QRectF(0, self.height() + _ART_TOP, _ART_SIZE, _ART_SIZE)
+        painter.drawPixmap(target.translated(self._animation.offset(_ART_SIZE)), art, QRectF(art.rect()))
 
 
 class RunPanel(QWidget):
@@ -432,14 +419,8 @@ class RunPanel(QWidget):
         self._offset = QPoint()
         self._dragged = False
         self._route_mode = "pending"
-        self._outcome = IDLE
         self._palette = None
         self._plaque = QSvgRenderer(self)
-        self._spark = _svg(
-            "0 0 12 12", '<path fill="#eac272" d="M1 1H3V5H1ZM6 2H8V4H6V6H4V4H6ZM8 8H12V10H8Z"/>'
-        )
-        self._hover_motion = QVariantAnimation(self, duration=550, startValue=0.0, endValue=1.0)
-        self._hover_motion.valueChanged.connect(self._animate_mascot)
         self._close_timer = QTimer(self, interval=160, singleShot=True)
         self._close_timer.timeout.connect(self._dismiss_when_clear)
 
@@ -468,19 +449,18 @@ class RunPanel(QWidget):
         self._log_bubble.pointer_left.connect(self._close_timer.start)
 
     def set_presentation(self, progress: RunProgress, outcome: str, notice: str = "") -> None:
-        self._outcome = outcome
         palette = _PALETTES.get(STOPPED if outcome == STOPPING else outcome, _DEFAULT_PALETTE)
         rim, accent, title, bar, highlight = palette
         if palette != self._palette:
             self._palette = palette
-            paths = _PLAQUE_ART.format(rim=rim, accent=accent)
+            paths = _FRAME_ART.format(outline=_PLAQUE_OUTLINE, rim=rim) + _PLAQUE_TRIM.format(accent=accent)
             self._plaque = _svg("0 0 126 93", paths)
             self._title.setStyleSheet(f"color: {title}; font-size: 12px; font-weight: 700;")
             self._percent.setStyleSheet(f"color: {title}; font-size: 11px; font-weight: 700;")
             self._bar.setStyleSheet(
                 "QProgressBar { background: #101e34; border: 1px solid #7199bc; "
-                "border-radius: 3px; padding: 1px; } "
-                f"QProgressBar::chunk {{ background: {bar}; border-top: 1px solid {highlight}; }}"
+                "border-radius: 5px; padding: 1px; } "
+                f"QProgressBar::chunk {{ border-radius: 3px; background: {bar}; border-top: 1px solid {highlight}; }}"
             )
 
         if progress.active_mode:
@@ -518,11 +498,9 @@ class RunPanel(QWidget):
             plaque = self.frameGeometry()
             screen = QApplication.screenAt(plaque.center()) or self.screen()
             area = screen.availableGeometry()
-            opened = self._bubble.open_at(plaque, area)
+            self._bubble.open_at(plaque, area)
             overhang = self._overhang.frameGeometry() if self._overhang.isVisible() else QRect()
             self._log_bubble.open_at(plaque, overhang, self._bubble.frameGeometry(), area)
-            if opened and brand.motion_enabled():
-                self._hover_motion.start()
 
     def _dismiss_when_clear(self) -> None:
         if not self._bubble.isVisible():
@@ -541,17 +519,10 @@ class RunPanel(QWidget):
         self._bubble.dismiss(immediate=immediate)
         self._log_bubble.dismiss(immediate=immediate)
 
-    def _animate_mascot(self, value: float) -> None:
-        step = min(5, int(value * 550 / 68))
-        top = _ART_TOP + (0, -3, -_ART_LIFT, -2, 1, 0)[step]
-        self._mascot.move(_ART_X, top)
-        self._overhang.set_sprite_top(top)
-        self.update()
-
     def _place_overhang(self) -> None:
         bounds = self.frameGeometry()
         screen = QApplication.screenAt(bounds.center()) or self.screen()
-        height = min(-_ART_TOP + _ART_LIFT, bounds.top() - screen.availableGeometry().top())
+        height = min(-_ART_TOP, bounds.top() - screen.availableGeometry().top())
         if height <= 0:
             self._overhang.hide()
             return
@@ -560,12 +531,7 @@ class RunPanel(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        self._plaque.render(painter, QRectF(0, 32, self.width(), 99))
-        if self._outcome == RUNNING and self._hover_motion.state() == QVariantAnimation.Running:
-            phase = self._hover_motion.currentTime() / self._hover_motion.duration()
-            painter.setOpacity(min(phase / .35, 1, (1 - phase) / .25))
-            x = 11 if self._bubble._left else self.width() - 23
-            self._spark.render(painter, QRectF(x, 5 - phase * 3, 12, 12))
+        self._plaque.render(painter, QRectF(0, 32, self.width(), self.height() - 32))
 
     def enterEvent(self, event) -> None:  # noqa: N802
         self._show_actions()
@@ -589,8 +555,6 @@ class RunPanel(QWidget):
         self._dismiss_bubbles(immediate=True)
         self._overhang.hide()
         self._close_timer.stop()
-        self._hover_motion.stop()
-        self._animate_mascot(1.0)
         super().hideEvent(event)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -612,8 +576,6 @@ class RunPanel(QWidget):
             self._dragged = True
             self._dismiss_bubbles(immediate=True)
             self._close_timer.stop()
-            self._hover_motion.stop()
-            self._animate_mascot(1.0)
         if self._dragged:
             self.drag_moved.emit(point - self._offset, point)
         event.accept()

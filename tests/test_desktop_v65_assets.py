@@ -25,9 +25,11 @@ def test_approved_static_art_and_pixel_route_emblems(qt_app):
     assert QImage(str(brand.HERO_ART)).size().toTuple() == (384, 384)
     assert QImage(str(brand.COMPLETE_ART)).size().toTuple() == (384, 384)
     assert not brand.app_icon().isNull()
-    assert set(brand.ROUTE_ICONS) == {route.mode for route in ROUTES}
+    assert set(brand.ROUTE_ICONS) == {route.mode for route in ROUTES if not route.hidden}
     parent = QWidget()
     for route in ROUTES:
+        if route.hidden:
+            continue
         icon = brand.route_emblem(route.mode, parent, size=48)
         assert icon.property("routeMode") == route.mode
         assert not icon.pixmap().isNull()
@@ -45,14 +47,66 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
     from auto_game_unified.desktop_qt import brand
 
     paths = list(brand.ICONS.glob("*.png"))
-    assert set(brand.ROUTE_ICONS.values()) <= set(paths)
-    assert len({path.read_bytes() for path in paths}) == 50
+    controls = {
+        "check", "chevron", "close", "collapse", "copy", "crosshair", "error", "export",
+        "nav-about", "nav-logs", "nav-tasks", "nav-tools", "pending", "play", "refresh",
+        "running", "settings", "stop", "warning",
+    }
+    assert {path.stem for path in paths} == set(brand.ROUTE_ICONS) | controls
+    assert len({path.read_bytes() for path in paths}) == len(paths)
     for path in paths:
         image = QImage(str(path))
-        side = 40 if path.stem in brand.ROUTE_ICONS else 32
-        assert image.size().toTuple() == (side, side)
+        assert image.size().toTuple() == (192, 192)
         assert image.hasAlphaChannel()
         assert image.pixelColor(0, 0).alpha() == 0
+
+
+def test_running_mascot_floats_continuously_on_the_original_cycle(qt_app, monkeypatch):
+    from auto_game_unified.desktop_qt import brand, mascot
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    animation = mascot.ArkyAnimation()
+    animation.set_state("running")
+    try:
+        assert animation._drift.duration() == 1080
+        positions = []
+        for ms in range(0, 1081, 20):
+            animation._drift.setCurrentTime(ms)
+            positions.append(animation.offset(122))
+        assert positions[0] == positions[-1]
+        assert 2 < max(p.y() for p in positions) - min(p.y() for p in positions) < 4
+        steps = [(a - b).manhattanLength() for a, b in zip(positions[:-1], positions[1:], strict=True)]
+        assert 0 < min(steps) <= max(steps) < .3
+        animation.set_state("success")
+        assert animation._drift.state() == animation._drift.State.Stopped
+        assert animation.offset(122).isNull()
+    finally:
+        animation.stop()
+
+
+def test_flight_trail_and_blink_animate_while_feet_stay_tucked(qt_app, monkeypatch):
+    from auto_game_unified.desktop_qt import brand, mascot
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    animation = mascot.ArkyAnimation()
+    animation.set_state("running")
+    try:
+        def pose(ms):
+            animation._drift.setCurrentTime(ms)
+            return animation.pixmap().toImage()
+
+        # 比较漂浮位移之前的原帧，避免仅平移同一张图也能通过。
+        first = pose(0)
+        trail = first.copy(0, 160, 100, 88)
+        assert any(trail.pixelColor(x, y).alpha() > 128 for x in range(100) for y in range(88))
+        assert trail != pose(270).copy(0, 160, 100, 88)
+        feet = first.copy(140, 249, 92, 40)
+        assert all(pose(ms).copy(140, 249, 92, 40) == feet for ms in range(60, 3240, 60))
+        assert pose(480).copy(225, 145, 75, 42) != pose(1560).copy(225, 145, 75, 42)
+        assert pose(480) == pose(2640)
+        assert pose(3240) == first
+    finally:
+        animation.stop()
 
 
 def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
@@ -70,14 +124,14 @@ def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
         animation.set_state("running")
         assert animation.frame_index == 0
         assert frames.wait(500)
-        assert animation.frame_index == 1
         assert first.animation is second.animation is animation
-        assert animation.pixmap().cacheKey() == brand.artwork(
-            brand.ASSETS / "mascot" / "running" / "01.png"
-        ).cacheKey()
+        assert animation.pixmap().cacheKey() != brand.artwork(brand.HERO_ART).cacheKey()
+        offset = animation.offset(122)
+        assert not offset.isNull()
+        count = frames.count()
         animation.set_state("running")
-        assert animation.frame_index == 1
-        assert frames.count() == 2
+        assert animation.offset(122) == offset
+        assert frames.count() == count
         animation.set_state("idle")
         animation.set_state("running")
         assert animation.frame_index == 0
@@ -85,7 +139,7 @@ def test_repeat_state_does_not_restart_a_shared_animation(qt_app, monkeypatch):
         animation.stop()
 
 
-@pytest.mark.parametrize(("state", "duration", "hold"), [("success", 160, 3), ("failure", 650, 5)])
+@pytest.mark.parametrize(("state", "duration", "hold"), [("success", 260, 5), ("failure", 650, 5)])
 def test_terminal_animation_shows_all_frames_then_holds_the_approved_pose(
     qt_app, monkeypatch, state, duration, hold
 ):
@@ -121,7 +175,8 @@ def test_reduced_motion_shows_approved_key_frames(qt_app, monkeypatch):
     frames = QSignalSpy(animation.frame_changed)
     idle_key = animation.pixmap().cacheKey()
     animation.set_state("running")
-    assert animation.frame_index == 0
+    assert animation.offset(122).isNull()
+    assert not animation.is_animating
     animation.set_state("failure")
     assert animation.frame_index == 5
     assert not frames.wait(260)
@@ -135,11 +190,11 @@ def test_static_poses_and_running_frames_share_the_same_canvas(qt_app, monkeypat
     from auto_game_unified.desktop_qt import brand, mascot
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
-    poses = ("waiting", "reading", "tools", "about", "settings", "travel")
+    poses = ("reading", "tools", "settings", "travel")
     paths = [brand.MASCOT_ART / f"{pose}.png" for pose in poses]
+    assert set(brand.MASCOT_ART.glob("*.png")) == {*paths, brand.HERO_ART}
     assert len({path.read_bytes() for path in paths}) == len(poses)
-    assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths[:-1])
-    assert QImage(str(paths[-1])).size().toTuple() == (96, 96)
+    assert all(QImage(str(path)).size().toTuple() == (384, 384) for path in paths)
     animation = mascot.ArkyAnimation()
     plain = mascot.ArkyMascot(height=96, animation=animation)
     travel = mascot.ArkyMascot(height=96, animation=animation, pose="travel")

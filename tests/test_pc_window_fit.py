@@ -159,6 +159,7 @@ def managed_window(tmp_path, monkeypatch):
     monkeypatch.setattr(game, "_physical_pixels", nullcontext)
     monkeypatch.setattr(game, "_find_window", lambda: 123)
     monkeypatch.setattr(game, "_binding", lambda _: binding)
+    monkeypatch.setattr(game, "_content_owner", lambda _: (binding.pid, binding.thread, binding.started))
     monkeypatch.setattr(game, "_rect", measure)
     monkeypatch.setattr(game, "_outer_rect", lambda _: fitted.outer)
     monkeypatch.setattr(game, "_placement", lambda _: placement)
@@ -260,6 +261,7 @@ def test_child_cannot_use_provisional_geometry_or_restore_on_close(managed_windo
     game._user32.PostMessageW.assert_not_called()
     configure_desktop_session(parent)
     game.finish_window_probe(passed=True)
+    child.approved = parent.approved
     configure_desktop_session(child)
     assert game.ensure_render_size().after == _DISPLAY
     game.close()
@@ -267,3 +269,147 @@ def test_child_cannot_use_provisional_geometry_or_restore_on_close(managed_windo
     assert parent.read().phase == "ready"
     assert not window.zoomed
     game._user32.SetWindowPlacement.assert_not_called()
+
+
+@pytest.mark.parametrize("replacement_hwnd", [456, 123], ids=["new-hwnd", "reused-hwnd"])
+def test_manual_check_after_game_restart_does_not_apply_old_placement(
+    managed_window, monkeypatch, replacement_hwnd,
+):
+    from dataclasses import replace
+
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, owner, state = managed_window
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    old = owner.read()
+    old_placement = old.placement
+    new_placement = replace(old_placement, show=1, normal=(-1700, 210, -800, 800))
+    api = game._user32
+    state.marker = None
+    state.style, state.exstyle, state.zoomed = 0x16CF0000, 0x40110, False
+    state.outer = Rect(-1700, 210, 900, 590)
+    monkeypatch.setattr(game, "_find_window", lambda: replacement_hwnd)
+    monkeypatch.setattr(game, "_binding", lambda hwnd: replace(old.binding, hwnd=hwnd, started=2.0))
+    monkeypatch.setattr(game, "_placement", lambda _: new_placement)
+
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                           platform_name="Windows", pc_manual_check=True)
+    assert result.can_start, result.message
+    assert owner.read().binding.hwnd == replacement_hwnd
+    assert owner.read().placement == new_placement
+    api.SetWindowPlacement.assert_not_called()
+
+
+def test_manual_check_reuses_the_users_new_windowed_placement(managed_window, monkeypatch):
+    from dataclasses import replace
+
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, owner, state = managed_window
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    old = owner.read()
+    new_placement = replace(old.placement, show=1, normal=(-1810, 190, -600, 940))
+    state.style, state.exstyle, state.zoomed = 0x16CF0000, 0x40110, False
+    state.outer = Rect(-1810, 190, 1210, 750)
+    monkeypatch.setattr(game, "_placement", lambda _: new_placement)
+
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                           platform_name="Windows", pc_manual_check=True)
+    assert result.can_start, result.message
+    assert owner.read().marker != old.marker
+    assert owner.read().placement == new_placement
+    game._user32.SetWindowPlacement.assert_not_called()
+
+
+def test_manual_check_does_not_adopt_an_external_fullscreen_after_restart(managed_window):
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, owner, state = managed_window
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    state.marker = None
+    game._user32.SetWindowPos.reset_mock()
+
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                           platform_name="Windows", pc_manual_check=True)
+    assert not result.can_start and "全屏" in result.message
+    assert owner.read() is None
+    game._user32.SetWindowPos.assert_not_called()
+    game._user32.SetWindowPlacement.assert_not_called()
+
+
+def test_start_recheck_does_not_take_over_restarted_game(managed_window, monkeypatch):
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, owner, state = managed_window
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    old = owner.read()
+    state.marker = None
+    monkeypatch.setattr(game, "_find_window", lambda: 456)
+    game._user32.SetWindowPos.reset_mock()
+
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                           platform_name="Windows", pc_manual_check=False)
+    assert not result.can_start
+    assert owner.read() == old
+    game._user32.SetWindowPos.assert_not_called()
+    game._user32.SetWindowPlacement.assert_not_called()
+
+
+def test_running_worker_never_rebinds_after_window_replacement(managed_window, monkeypatch):
+    from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session
+
+    game, owner, _ = managed_window
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    child = WindowSession(owner.path.parent, owner.token)
+    child.approved = owner.approved
+    monkeypatch.setattr(child, "parent_alive", lambda: True)
+    configure_desktop_session(child)
+    game.ensure_render_size()
+    fresh = 456
+    game._user32.PostMessageW.reset_mock()
+    monkeypatch.setattr(game, "_find_window", lambda: fresh)
+    with pytest.raises(RuntimeError, match="窗口已变化"):
+        game.click_content((100, 200))
+    fresh = 123
+    with pytest.raises(RuntimeError, match="窗口已变化"):
+        game.back()
+    game._user32.PostMessageW.assert_not_called()
+    assert owner.read().binding.hwnd == 123
+
+
+def test_worker_preserves_approved_binding_for_an_ordinary_window(managed_window, monkeypatch):
+    from dataclasses import replace
+
+    from auto_game_unified.core.pc_window_recovery import (
+        WINDOW_APPROVAL_ENV, apply_worker_session, configure_desktop_session, current_session,
+    )
+
+    game, owner, state = managed_window
+    # A big monitor can contain a normal, already-sized client.
+    state.style, state.zoomed = 0x16CF0000, False
+    state.outer = Rect(0, 0, 1938, 1127)
+    binding = replace(game._binding(123), monitor=Rect(0, 0, 2560, 1440))
+    monkeypatch.setattr(game, "_binding", lambda _: binding)
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    assert owner.read() is None and owner.approved.marker is None
+    env = {}
+    apply_worker_session(env, pc=True)
+    assert WINDOW_APPROVAL_ENV in env
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    configure_desktop_session(None)
+    child = current_session()
+    assert child is not None and not child.owns_window and child.approved == owner.approved
+    configure_desktop_session(child)
+    monkeypatch.setattr(child, "parent_alive", lambda: True)
+    game.ensure_render_size()
+    monkeypatch.setattr(game, "_binding", lambda _: replace(binding, started=88.0))
+    with pytest.raises(RuntimeError, match="窗口已变化"):
+        game.back()
+    game._user32.PostMessageW.assert_not_called()

@@ -1931,14 +1931,7 @@ class QtDesktopWindow(FluentWindow):
     def _pc_window_for_check(self) -> Epic7PcWindow:
         if self._pc_session_error is not None:
             raise RuntimeError(self._pc_session_error)
-        window = Epic7PcWindow()
-        # Retry a failed startup recovery before allowing a new PC calibration.
-        ownership = current_session()
-        if ownership is not None and ownership.owns_window:
-            record = ownership.read()
-            if record is not None and (record.owner != ownership.token or record.phase != "ready"):
-                window.restore_desktop_window()
-        return window
+        return Epic7PcWindow()
 
     def _on_check_clicked(self) -> None:
         if self._checking or self.worker.running:
@@ -1959,6 +1952,7 @@ class QtDesktopWindow(FluentWindow):
                 lambda: run_preflight(
                     window_backend=target, adb_connection=connection if target == "emulator" else None,
                     pc_input_mode=input_mode, pc_window_factory=self._pc_window_for_check,
+                    pc_manual_check=True,
                 ),
             )
 
@@ -2091,6 +2085,7 @@ class QtDesktopWindow(FluentWindow):
                         window_backend=backend, adb_connection=connection,
                         pc_input_mode=self.controller.pc_input_mode,
                         pc_window_factory=self._pc_window_for_check,
+                        pc_manual_check=False,
                     ),
                 )
                 if report.can_start:

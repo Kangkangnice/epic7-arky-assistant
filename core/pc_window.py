@@ -37,7 +37,7 @@ from .pc_window_fit import (
     Binding, Placement, Recovery, Rect as WindowRect, WindowState, can_convert_window,
     remove_decorations, stable_geometry,
 )
-from .pc_window_recovery import WindowSession, current_session
+from .pc_window_recovery import WindowApproval, WindowSession, current_session
 
 
 RENDER_SIZE = frame_geometry.RENDER_SIZE
@@ -224,6 +224,8 @@ class Epic7PcWindow:
         self._user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowPlacement)]
         self._user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowPlacement)]
         self._new_fit = False
+        self._pending_binding: Binding | None = None
+        self._task_approval: WindowApproval | None = None
         self._managed_target_lost = False
         self._input_mode = PC_INPUT_BACKGROUND
 
@@ -321,10 +323,16 @@ class Epic7PcWindow:
             matches.append(hwnd)
         note("pc_window_match_count", count=len(matches), candidate_count=candidate_count)
         if len(matches) != 1:
+            if getattr(self, "_task_approval", None) is not None:
+                self._managed_target_lost = True
             code = "ENV-GAME-003" if matches else "ENV-PC-002" if candidate_count else "ENV-PC-001"
             raise ProbeError(
                 f"应恰好找到一个 Epic Seven PC 窗口，实际找到 {len(matches)} 个", code,
             )
+        approval = getattr(self, "_task_approval", None)
+        if approval is not None and matches[0] != approval.binding.hwnd:
+            self._managed_target_lost = True
+            raise SceneEvidenceUnconfirmed("当前任务的 PC 游戏窗口已变化，须重新检测环境")
         return matches[0]
 
     def _observe_candidate_geometry(self, hwnd, candidate: int) -> None:
@@ -550,10 +558,70 @@ class Epic7PcWindow:
                 self._sleep(_RESIZE_CHECK_DELAY)
             raise RuntimeError("PC 窗口恢复未通过样式与原始位置复核，已保留恢复记录")
 
+    def prepare_desktop_probe(self, *, manual: bool) -> None:
+        """Only an explicit desktop check may discard a retired window and take a new one."""
+        session = current_session()
+        if session is None or not session.owns_window:
+            return
+        if not manual:
+            if session.approved is None:
+                raise RuntimeError("PC 游戏窗口尚未授权，需要重新检测环境")
+            self._task_approval = session.approved
+            return
+        self._task_approval = None
+        self._pending_binding = None
+        self._managed_target_lost = False
+        session.approved = None
+        record = session.read()
+        if record is None:
+            return
+        hwnd = record.binding.hwnd
+        if not self._owned(record):
+            # The old HWND's property is gone; never restore a newly discovered HWND.
+            session.clear()
+            return
+        with self._physical_pixels():
+            pid, thread, started = self._content_owner(hwnd)
+            if (pid, thread, started) != (
+                record.binding.pid, record.binding.thread, record.binding.started,
+            ):
+                session.clear()
+                return
+            if record.phase == "ready" and self._style(hwnd, _GWL_STYLE) & _WS_CAPTION == _WS_CAPTION:
+                # The user has already restored their own window. Keep the current placement.
+                self._clear_record(session, record)
+                return
+        if record.owner != session.token or record.phase != "ready":
+            self.restore_desktop_window()
+
+    def _assert_task_binding(self, hwnd: int) -> Binding | None:
+        approval = getattr(self, "_task_approval", None)
+        binding = approval.binding if approval is not None else getattr(self, "_pending_binding", None)
+        if binding is None:
+            return None
+        if getattr(self, "_managed_target_lost", False):
+            raise SceneEvidenceUnconfirmed("当前任务的 PC 游戏窗口已变化，须重新检测环境")
+        try:
+            if hwnd != binding.hwnd:
+                raise SceneEvidenceUnconfirmed("当前任务的 PC 游戏窗口已变化，须重新检测环境")
+            with self._physical_pixels():
+                current = self._binding(hwnd)
+                if current != binding:
+                    raise SceneEvidenceUnconfirmed("当前任务的 PC 游戏窗口已变化，须重新检测环境")
+                return current
+        except (RuntimeError, OSError):
+            self._managed_target_lost = True
+            raise
+
     def _check_display_mode(self, hwnd) -> WindowRect | None:
         """Return a verified managed client, never accept an external fullscreen window."""
         session = current_session()
         record = session.read() if session is not None else None
+        pinned = self._assert_task_binding(hwnd)
+        approval = getattr(self, "_task_approval", None)
+        if approval is not None and (record.marker if record is not None else None) != approval.marker:
+            self._managed_target_lost = True
+            raise SceneEvidenceUnconfirmed("当前任务的 PC 窗口授权已变化，须重新检测环境")
         if session is not None and not session.owns_window and (
             getattr(self, "_managed_target_lost", False) or not session.parent_alive()
         ):
@@ -563,14 +631,14 @@ class Epic7PcWindow:
                 raise RuntimeError("PC 窗口恢复记录尚未处理，已停止操作")
             if record.phase == "ready" or (record.phase == "verify" and session.owns_window and self._new_fit):
                 with self._physical_pixels():
-                    binding = self._binding(hwnd)
+                    binding = pinned or self._binding(hwnd)
                     geometry = self._geometry(hwnd, binding.monitor)
                     if (self._input_mode == PC_INPUT_BACKGROUND
                             and replace(record, phase="ready").accepts(
                                 binding, geometry, marker_present=self._owned(record)
                             )):
                         return geometry.client
-                if not session.owns_window:
+                if not session.owns_window or approval is not None:
                     self._managed_target_lost = True
                 raise RuntimeError("PC 游戏显示模式或目标窗口已变化，已停止操作")
             if not session.owns_window or record.binding.hwnd != hwnd:
@@ -578,6 +646,8 @@ class Epic7PcWindow:
         style = self._user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_STYLE)
         if style & _WS_CAPTION == _WS_CAPTION:
             return None
+        if approval is not None:
+            self._managed_target_lost = True
         raise RuntimeError("PC 游戏处于全屏模式或窗口来源无法确认，切换为游戏窗口模式后可重新检测")
 
     def _convert_window(self, session: WindowSession, record: Recovery,
@@ -668,9 +738,14 @@ class Epic7PcWindow:
             )
 
     def ensure_render_size(self) -> WindowCalibration:
-        hwnd = self._find_window()
-        self._ensure_input_allowed(hwnd)
         session = current_session()
+        if session is not None and not session.owns_window:
+            if session.approved is None or not session.parent_alive():
+                raise RuntimeError("PC 任务进程无法确认桌面窗口授权，须重新检测环境")
+            self._task_approval = session.approved
+        hwnd = self._find_window()
+        self._assert_task_binding(hwnd)
+        self._ensure_input_allowed(hwnd)
         if session is None:
             self._check_display_mode(hwnd)
             self._restore_if_minimized(hwnd)
@@ -683,6 +758,8 @@ class Epic7PcWindow:
                 self._restore_if_minimized(hwnd)
                 ready = self._check_display_mode(hwnd)
                 if ready is not None:
+                    if session.owns_window:
+                        self._pending_binding = record.binding
                     return WindowCalibration(ready, ready, False)
             if record is not None:
                 raise RuntimeError("PC 窗口恢复记录尚未处理，已停止调整")
@@ -698,6 +775,7 @@ class Epic7PcWindow:
                     raise RuntimeError("PC 任务进程无法确认桌面窗口会话")
                 rect = self._validated_rect(hwnd)
                 return WindowCalibration(rect, rect, False)
+            self._pending_binding = binding
             if not self._user32.IsIconic(hwnd) and not self._user32.IsZoomed(hwnd):
                 rect = self._rect(hwnd, require_projection=True)
                 if rect.size == RENDER_SIZE:
@@ -724,26 +802,36 @@ class Epic7PcWindow:
                 raise
 
     def finish_window_probe(self, *, passed: bool) -> None:
-        if not getattr(self, "_new_fit", False):
-            return
+        new_fit = getattr(self, "_new_fit", False)
         self._new_fit = False
-        if not passed:
-            self.restore_desktop_window()
-            return
         session = current_session()
-        record = session.read() if session is not None else None
+        binding = getattr(self, "_pending_binding", None)
+        if session is None or not session.owns_window or binding is None:
+            return
+        if not passed:
+            session.approved = None
+            if new_fit:
+                self.restore_desktop_window()
+            return
         try:
-            if session is None or record is None or record.phase != "verify":
-                raise RuntimeError("PC 窗口检测记录已变化")
+            record = session.read()
             with self._physical_pixels():
-                binding = self._binding(record.binding.hwnd)
-                ready = replace(record, phase="ready")
-                if not ready.accepts(binding, self._geometry(binding.hwnd, binding.monitor),
-                                     marker_present=self._owned(ready)):
-                    raise RuntimeError("PC 游戏窗口在截图检测期间发生变化")
-                session.write(ready)
+                self._assert_task_binding(self._find_window())
+                if new_fit:
+                    if record is None or record.phase != "verify":
+                        raise RuntimeError("PC 窗口检测记录已变化")
+                    ready = replace(record, phase="ready")
+                    if not ready.accepts(binding, self._geometry(binding.hwnd, binding.monitor),
+                                         marker_present=self._owned(ready)):
+                        raise RuntimeError("PC 游戏窗口在截图检测期间发生变化")
+                    session.write(ready)
+                else:
+                    self._check_display_mode(binding.hwnd)
+                session.approved = WindowApproval(binding, record.marker if record is not None else None)
         except Exception:
-            self.restore_desktop_window()
+            session.approved = None
+            if new_fit:
+                self.restore_desktop_window()
             raise
 
     def _calibrate_windowed(self, hwnd: int, *, session: WindowSession | None = None,

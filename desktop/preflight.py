@@ -236,11 +236,14 @@ def _probe_content_frame(
     return size if content_capture else frame_geometry.REFERENCE_SIZE
 
 
-def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> PreflightReport:
+def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
+              manual_check: bool | None = None) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
 
     stage("pc_calibration")
     try:
+        if manual_check is not None:
+            window.prepare_desktop_probe(manual=manual_check)
         calibration = window.ensure_render_size()
     except Exception as error:
         return _blocked(f"PC 客户端检查未通过：{error}", "ENV-PC-004", error)
@@ -282,6 +285,7 @@ def run_preflight(
     window_factory: Callable[[], Epic7Window] = Epic7Window,
     pc_input_mode: str = PC_INPUT_BACKGROUND,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
+    pc_manual_check: bool | None = None,
     platform_name: str | None = None,
     adb_connection: AdbConnection | None = None,
     content_capture: bool = False,
@@ -312,7 +316,7 @@ def run_preflight(
         try:
             if pc_input_mode != PC_INPUT_BACKGROUND:
                 window.set_input_mode(pc_input_mode)
-            return _probe_pc(window, content_capture=content_capture)
+            return _probe_pc(window, content_capture=content_capture, manual_check=pc_manual_check)
         finally:
             close = getattr(window, "close", None)
             if close is not None:

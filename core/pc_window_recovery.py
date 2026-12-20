@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import BinaryIO
@@ -15,7 +15,21 @@ from .pc_window_fit import Binding, Placement, Recovery, Rect
 
 WINDOW_SESSION_ENV = "ARKY_PC_WINDOW_SESSION"
 WINDOW_SESSION_ROOT_ENV = "ARKY_PC_WINDOW_SESSION_ROOT"
+WINDOW_APPROVAL_ENV = "ARKY_PC_WINDOW_APPROVAL"
 _session: WindowSession | None = None
+
+
+@dataclass(frozen=True)
+class WindowApproval:
+    binding: Binding
+    marker: str | None
+
+    @classmethod
+    def decode(cls, encoded: str) -> WindowApproval:
+        raw = json.loads(encoded)
+        binding = raw["binding"]
+        binding["monitor"] = Rect(**binding["monitor"])
+        return cls(Binding(**binding), raw["marker"])
 
 
 class WindowSession:
@@ -23,6 +37,7 @@ class WindowSession:
         self.path = root / "pc_window_recovery.json"
         self.token = token
         self.lock = lock
+        self.approved: WindowApproval | None = None
 
     @property
     def owns_window(self) -> bool:
@@ -104,12 +119,24 @@ def current_session() -> WindowSession | None:
         return _session
     token = os.environ.get(WINDOW_SESSION_ENV)
     root = os.environ.get(WINDOW_SESSION_ROOT_ENV)
-    return WindowSession(Path(root), token) if root and token else None
+    if not root or not token:
+        return None
+    child = WindowSession(Path(root), token)
+    approved = os.environ.get(WINDOW_APPROVAL_ENV)
+    if approved:
+        try:
+            child.approved = WindowApproval.decode(approved)
+        except (KeyError, TypeError, ValueError) as error:
+            raise RuntimeError("无效的 PC 任务窗口授权") from error
+    return child
 
 
 def apply_worker_session(environment: dict[str, str], *, pc: bool) -> None:
     environment.pop(WINDOW_SESSION_ENV, None)
     environment.pop(WINDOW_SESSION_ROOT_ENV, None)
+    environment.pop(WINDOW_APPROVAL_ENV, None)
     if pc and _session is not None and _session.owns_window:
         environment[WINDOW_SESSION_ENV] = _session.token
         environment[WINDOW_SESSION_ROOT_ENV] = str(_session.path.parent.resolve())
+        if _session.approved is not None:
+            environment[WINDOW_APPROVAL_ENV] = json.dumps(asdict(_session.approved))

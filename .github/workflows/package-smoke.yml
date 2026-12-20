@@ -74,8 +74,8 @@ jobs:
         working-directory: auto_game_unified
         run: python packaging/verify_release.py
 
-      - name: Build and exercise a private two-version Windows update pair
-        if: (github.event_name == 'pull_request' && github.head_ref == 'release/160-v0.1.6-updater-candidate') || (github.event_name == 'workflow_dispatch' && inputs.verify_update_pair)
+      - name: Verify the Windows update and rollback pair
+        if: (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')) || (github.event_name == 'workflow_dispatch' && inputs.verify_update_pair)
         working-directory: auto_game_unified
         run: |
           $source = 'desktop/catalog.py'
@@ -83,9 +83,14 @@ jobs:
           $version = [regex]::Match($original, '(?m)^PRODUCT_VERSION\s*=\s*"(\d+\.\d+\.\d+)"')
           if (-not $version.Success) { throw 'Missing updater candidate product version' }
           $old = $version.Groups[1].Value
-          $pieces = $old.Split('.')
-          $new = "$($pieces[0]).$($pieces[1]).$([int]$pieces[2]+1)"
+          $fromPublished = '${{ github.event_name == 'pull_request' && github.head_ref != 'release/160-v0.1.6-updater-candidate' }}' -eq 'true'
           $candidate = Join-Path $PWD "packaging/dist/ArkyAssistant-v$old-win-x64.zip"
+          if ($fromPublished) {
+            $new = $old
+          } else {
+            $pieces = $old.Split('.')
+            $new = "$($pieces[0]).$($pieces[1]).$([int]$pieces[2]+1)"
+          }
           $private = Join-Path $env:RUNNER_TEMP 'arky-update-pair'
           New-Item -ItemType Directory -Force -Path $private | Out-Null
           # Isolate the test version's source and outputs from the release candidate.
@@ -109,7 +114,11 @@ jobs:
             Pop-Location
           }
           $evidence = Join-Path $env:GITHUB_WORKSPACE 'ci-evidence/updater-frozen-pair.json'
-          python packaging/verify_update_pair.py $candidate $testArchive $old $new --evidence $evidence
+          if ($fromPublished) {
+            python packaging/verify_update_pair.py $candidate $candidate $old $new --published-base --rollback-zip $testArchive --evidence $evidence
+          } else {
+            python packaging/verify_update_pair.py $candidate $testArchive $old $new --evidence $evidence
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload evidence (not the ZIP)
@@ -139,7 +148,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           QT_QPA_PLATFORM: offscreen
-          QT_SCALE_FACTOR: "1"
+          QT_SCALE_FACTOR: "2"
         run: |
           # Noto Sans CJK SC, SIL OFL; pinned upstream source, used only by the screenshot process.
           $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'

@@ -8,7 +8,7 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES, PC_O
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.1.6"
+PRODUCT_VERSION = "0.1.7"
 
 # 每日任务面板的四个展示分组。
 #

@@ -1,3 +1,11 @@
+---
+route: STOVE 独立端 1080P 原生全屏后台兼容
+status: in-progress
+owner: 维护者（发布后实机复核）
+started: 2026-12-20
+next_step: 维护者在已发布版本用 STOVE 独立端 1080P 显示器复核全屏后台长时间挂机；Steam、前台模式及其他分辨率按第五节边界另行评估
+---
+
 # 2026-12-20 STOVE 独立端 1080P 原生全屏兼容交接
 
 对应 Issue #163。codex 于 2026-12-20 上午在 `D:\AI\codex\auto_game_work\pc-163\auto_game_unified`（worktree，分支 `fix/163-pc-1080p`）完成实现与实机验证，因用量上限中断在收尾；本文件补齐交接与提交信息。

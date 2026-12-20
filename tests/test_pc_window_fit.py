@@ -301,7 +301,10 @@ def test_manual_check_after_game_restart_does_not_apply_old_placement(
     api.SetWindowPlacement.assert_not_called()
 
 
-def test_manual_check_reuses_the_users_new_windowed_placement(managed_window, monkeypatch):
+@pytest.mark.parametrize("previous_phase", ["ready", "restore"])
+def test_manual_check_reuses_the_users_new_windowed_placement(
+    managed_window, monkeypatch, previous_phase,
+):
     from dataclasses import replace
 
     from auto_game_unified.desktop.preflight import run_preflight
@@ -310,6 +313,7 @@ def test_manual_check_reuses_the_users_new_windowed_placement(managed_window, mo
     game.ensure_render_size()
     game.finish_window_probe(passed=True)
     old = owner.read()
+    owner.write(replace(old, phase=previous_phase))
     new_placement = replace(old.placement, show=1, normal=(-1810, 190, -600, 940))
     state.style, state.exstyle, state.zoomed = 0x16CF0000, 0x40110, False
     state.outer = Rect(-1810, 190, 1210, 750)

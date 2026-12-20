@@ -587,8 +587,8 @@ class Epic7PcWindow:
             ):
                 session.clear()
                 return
-            if record.phase == "ready" and self._style(hwnd, _GWL_STYLE) & _WS_CAPTION == _WS_CAPTION:
-                # The user has already restored their own window. Keep the current placement.
+            if self._style(hwnd, _GWL_STYLE) & _WS_CAPTION == _WS_CAPTION:
+                # A fresh manual check starts from the visible windowed state, including after a partial restore.
                 self._clear_record(session, record)
                 return
         if record.owner != session.token or record.phase != "ready":

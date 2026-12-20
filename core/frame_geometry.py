@@ -69,6 +69,17 @@ class ContentROI:
     pixels: np.ndarray
     origin: tuple[int, int]
 
+    def content_point(self, local: tuple[int, int]) -> tuple[int, int]:
+        """Translate one ROI-local hit, rejecting points outside the crop or game."""
+        x, y = local
+        if (type(x) is not int or type(y) is not int
+                or not 0 <= x < self.pixels.shape[1] or not 0 <= y < self.pixels.shape[0]):
+            raise ValueError("point outside search region")
+        point = (self.origin[0] + x, self.origin[1] + y)
+        if not is_content_point(point):
+            raise ValueError("point outside game content")
+        return point
+
 
 def crop_at_content_region(
     legacy_frame: np.ndarray, region: tuple[int, int, int, int],
@@ -211,3 +222,12 @@ def require_content_search(frame: np.ndarray, region: ContentSearchRegion) -> No
     require_render_frame(frame)
     if not isinstance(region, ContentSearchRegion):
         raise TypeError("content search requires an explicit ContentSearchRegion")
+
+
+def read_content_roi(render: np.ndarray, region: ContentSearchRegion) -> ContentROI:
+    """Read a fully visible window in original pixels, without scaling or padding."""
+    require_content_search(render, region)
+    x, y, width, height = region.rect
+    pixels = render[y:y + height, x:x + width]
+    pixels.setflags(write=False)
+    return ContentROI(pixels, (x, y))

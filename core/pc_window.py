@@ -9,10 +9,13 @@ real client area.
 import ctypes
 import ctypes.wintypes as wintypes
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 import weakref
 from dataclasses import dataclass, replace
 from time import perf_counter, sleep
 from typing import Callable
+from uuid import uuid4
 
 import numpy as np
 import psutil
@@ -28,6 +31,13 @@ from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from .pc_client_rules import admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
+
+
+from .pc_window_fit import (
+    Binding, Placement, Recovery, Rect as WindowRect, WindowState, can_convert_window,
+    remove_decorations, stable_geometry,
+)
+from .pc_window_recovery import WindowSession, current_session
 
 
 RENDER_SIZE = frame_geometry.RENDER_SIZE
@@ -48,7 +58,10 @@ _GW_HWNDPREV = 3
 _GWL_STYLE = -16
 _WS_CAPTION = 0x00C00000
 _WS_MAXIMIZE = 0x01000000
-_STOVE_FULLSCREEN_STYLE = 0x16000000  # WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+_WS_MINIMIZE = 0x20000000
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_FRAMECHANGED = 0x0020
 _MONITOR_DEFAULTTONEAREST = 2
 _RESIZE_CHECKS = 10
 _RESIZE_CHECK_DELAY = 0.1
@@ -89,6 +102,17 @@ class _MonitorInfo(ctypes.Structure):
         ("monitor", wintypes.RECT),
         ("work_area", wintypes.RECT),
         ("flags", wintypes.DWORD),
+    ]
+
+
+class _MonitorInfoEx(ctypes.Structure):
+    _fields_ = [("base", _MonitorInfo), ("device", wintypes.WCHAR * 32)]
+
+
+class _WindowPlacement(ctypes.Structure):
+    _fields_ = [
+        ("length", wintypes.UINT), ("flags", wintypes.UINT), ("show", wintypes.UINT),
+        ("minimum", wintypes.POINT), ("maximum", wintypes.POINT), ("normal", wintypes.RECT),
     ]
 
 
@@ -140,14 +164,6 @@ def _is_process_elevated(pid: int) -> bool:
 
 
 @dataclass(frozen=True)
-class WindowRect:
-    left: int
-    top: int
-    width: int
-    height: int
-
-
-@dataclass(frozen=True)
 class WindowCalibration:
     before: WindowRect
     after: WindowRect
@@ -161,7 +177,7 @@ class _PcContentTarget:
     thread_id: int
     process_started_at: float
     rect: WindowRect
-    fullscreen: bool
+    managed_borderless: bool
     session: WgcSession | None
 
 
@@ -195,6 +211,20 @@ class Epic7PcWindow:
         self._user32.MonitorFromWindow.restype = wintypes.HANDLE
         self._user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
         self._user32.GetMonitorInfoW.restype = wintypes.BOOL
+        self._user32.SetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
+        self._user32.GetPropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self._user32.GetPropW.restype = wintypes.HANDLE
+        self._user32.RemovePropW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self._user32.RemovePropW.restype = wintypes.HANDLE
+        self._user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        self._user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        self._user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        self._user32.GetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowPlacement)]
+        self._user32.SetWindowPlacement.argtypes = [wintypes.HWND, ctypes.POINTER(_WindowPlacement)]
+        self._new_fit = False
+        self._managed_target_lost = False
         self._input_mode = PC_INPUT_BACKGROUND
 
     def set_event_sink(self, sink: Callable[[str], None] | None) -> None:
@@ -398,61 +428,225 @@ class Epic7PcWindow:
                 self._sleep(0.05)
         raise RuntimeError("PC 游戏窗口处于最小化状态，且自动还原未生效")
 
-    def _monitor_bounds(self, hwnd) -> WindowRect:
-        monitor = self._user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
-        info = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
-        if not monitor or not self._user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            raise RuntimeError(
-                f"无法确认 PC 游戏窗口所在的显示器：Win32错误码={ctypes.get_last_error()}"
-            )
-        bounds = info.monitor
-        return WindowRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top)
-
-    def _is_stove_1080p(self, hwnd, monitor: WindowRect) -> bool:
-        if self._input_mode != PC_INPUT_BACKGROUND or (monitor.width, monitor.height) != RENDER_SIZE:
-            return False
-        name = ctypes.create_unicode_buffer(256)
-        if not self._user32.GetClassNameW(hwnd, name, len(name)) or name.value != "GLFW30":
-            return False
-        pid = wintypes.DWORD()
-        if not self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
-            return False
+    @contextmanager
+    def _physical_pixels(self) -> Iterator[None]:
+        dpi = self._user32.SetThreadDpiAwarenessContext
+        dpi.argtypes = [ctypes.c_void_p]
+        dpi.restype = ctypes.c_void_p
+        previous = dpi(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        if not previous:
+            raise RuntimeError("无法确认 PC 窗口的物理像素")
         try:
-            return psutil.Process(pid.value).name().casefold() == self._PROCESS_NAME
-        except psutil.Error:
-            return False
+            yield
+        finally:
+            dpi(previous)
+
+    def _style(self, hwnd: int, index: int) -> int:
+        ctypes.set_last_error(0)
+        value = self._user32.GetWindowLongW(wintypes.HWND(hwnd), index)
+        if value == 0 and ctypes.get_last_error():
+            raise RuntimeError(f"无法读取 PC 窗口样式：Win32错误码={ctypes.get_last_error()}")
+        return int(value) & 0xFFFFFFFF
+
+    def _binding(self, hwnd: int) -> Binding:
+        pid, thread, started = self._content_owner(hwnd)
+        try:
+            rule = client_rule(psutil.Process(pid).name())
+        except psutil.Error as error:
+            raise RuntimeError("无法确认 PC 游戏客户端身份") from error
+        if rule is None:
+            raise RuntimeError("PC 游戏客户端已变化")
+        monitor = self._user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
+        info = _MonitorInfoEx()
+        info.base.size = ctypes.sizeof(_MonitorInfoEx)
+        if not monitor or not self._user32.GetMonitorInfoW(monitor, ctypes.byref(info.base)):
+            raise RuntimeError("无法确认 PC 游戏窗口所在的显示器")
+        r = info.base.monitor
+        return Binding(hwnd, pid, thread, started, rule.key,
+                       WindowRect(r.left, r.top, r.right - r.left, r.bottom - r.top), info.device)
+
+    def _geometry(self, hwnd: int, monitor: WindowRect) -> WindowState:
+        return WindowState(self._style(hwnd, _GWL_STYLE), self._style(hwnd, _GWL_EXSTYLE),
+                           self._outer_rect(hwnd), self._rect(hwnd, require_projection=True), monitor)
+
+    def _placement(self, hwnd: int) -> Placement:
+        value = _WindowPlacement(length=ctypes.sizeof(_WindowPlacement))
+        if not self._user32.GetWindowPlacement(hwnd, ctypes.byref(value)):
+            raise RuntimeError(f"无法记录 PC 游戏窗口位置：Win32错误码={ctypes.get_last_error()}")
+        lo, hi, r = value.minimum, value.maximum, value.normal
+        return Placement(value.flags, value.show, (lo.x, lo.y), (hi.x, hi.y),
+                         (r.left, r.top, r.right, r.bottom))
+
+    def _change_style(self, hwnd: int, index: int, style: int) -> None:
+        if self._style(hwnd, index) == style:
+            return
+        ctypes.set_last_error(0)
+        old = self._user32.SetWindowLongW(hwnd, index, ctypes.c_long(style))
+        if not old and ctypes.get_last_error():
+            raise RuntimeError(f"PC 游戏窗口调整失败：修改边框被拒绝，Win32错误码={ctypes.get_last_error()}")
+        if self._style(hwnd, index) != style:
+            raise RuntimeError("PC 游戏窗口调整失败：未读回所请求的样式")
+
+    def _owned(self, record: Recovery) -> bool:
+        hwnd = record.binding.hwnd
+        return bool(self._user32.IsWindow(hwnd) and self._user32.GetPropW(hwnd, record.marker))
+
+    def _clear_record(self, session: WindowSession, record: Recovery) -> None:
+        if self._owned(record):
+            if not self._user32.RemovePropW(record.binding.hwnd, record.marker):
+                raise RuntimeError("无法清除 PC 窗口接管标记")
+        session.clear()
+
+    def restore_desktop_window(self) -> None:
+        """Revoke access and restore only the original, still-marked game window."""
+        session = current_session()
+        if session is None or not session.owns_window:
+            return
+        record = session.read()
+        if record is None:
+            return
+        if not self._owned(record):
+            session.clear()
+            return
+        hwnd = record.binding.hwnd
+        with self._physical_pixels():
+            if self._binding(hwnd) != record.binding:
+                raise RuntimeError("游戏窗口或显示器已变化，未覆盖当前窗口设置")
+            self._ensure_input_allowed(hwnd)
+            style, exstyle = self._style(hwnd, _GWL_STYLE), self._style(hwnd, _GWL_EXSTYLE)
+            dynamic = _WS_MAXIMIZE | _WS_MINIMIZE
+            styles = {s & ~dynamic for s in (record.style, record.fitted_style) if s is not None}
+            if style & ~dynamic not in styles or exstyle not in {record.exstyle, record.fitted_exstyle}:
+                raise RuntimeError("游戏窗口样式已被修改，未覆盖当前窗口设置")
+            if record.phase == "ready":
+                if style & _WS_CAPTION == _WS_CAPTION:
+                    # The game has restored window decorations since takeover; keep the user's placement.
+                    self._clear_record(session, record)
+                    return
+                if not self._user32.IsIconic(hwnd) and self._outer_rect(hwnd) != record.binding.monitor:
+                    raise RuntimeError("游戏窗口位置或尺寸已被修改，未覆盖当前窗口设置")
+            session.write(replace(record, phase="restore"))
+            self._change_style(hwnd, _GWL_STYLE, (record.style & ~dynamic) | (style & dynamic))
+            self._change_style(hwnd, _GWL_EXSTYLE, record.exstyle)
+            if not self._user32.SetWindowPos(
+                hwnd, 0, 0, 0, 0, 0,
+                _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_NOSIZE | _SWP_NOMOVE | _SWP_FRAMECHANGED,
+            ):
+                raise RuntimeError(f"PC 窗口边框恢复失败：Win32错误码={ctypes.get_last_error()}")
+            p = record.placement
+            placement = _WindowPlacement(
+                ctypes.sizeof(_WindowPlacement), p.flags, p.show,
+                wintypes.POINT(*p.minimized), wintypes.POINT(*p.maximized), wintypes.RECT(*p.normal),
+            )
+            if not self._user32.SetWindowPlacement(hwnd, ctypes.byref(placement)):
+                raise RuntimeError(f"PC 窗口位置恢复失败：Win32错误码={ctypes.get_last_error()}")
+            for _ in range(_RESIZE_CHECKS):
+                if (self._owned(record) and self._binding(hwnd) == record.binding
+                        and self._style(hwnd, _GWL_STYLE) == record.style
+                        and self._style(hwnd, _GWL_EXSTYLE) == record.exstyle
+                        and self._placement(hwnd) == p):
+                    self._clear_record(session, record)
+                    return
+                self._sleep(_RESIZE_CHECK_DELAY)
+            raise RuntimeError("PC 窗口恢复未通过样式与原始位置复核，已保留恢复记录")
 
     def _check_display_mode(self, hwnd) -> WindowRect | None:
-        """普通窗口返回 None；仅对已核实的后台全屏返回原生客户区。"""
+        """Return a verified managed client, never accept an external fullscreen window."""
+        session = current_session()
+        record = session.read() if session is not None else None
+        if session is not None and not session.owns_window and (
+            getattr(self, "_managed_target_lost", False) or not session.parent_alive()
+        ):
+            raise RuntimeError("PC 窗口会话已结束，已停止操作")
+        if record is not None:
+            if session is None or record.owner != session.token or record.phase == "restore":
+                raise RuntimeError("PC 窗口恢复记录尚未处理，已停止操作")
+            if record.phase == "ready" or (record.phase == "verify" and session.owns_window and self._new_fit):
+                with self._physical_pixels():
+                    binding = self._binding(hwnd)
+                    geometry = self._geometry(hwnd, binding.monitor)
+                    if (self._input_mode == PC_INPUT_BACKGROUND
+                            and replace(record, phase="ready").accepts(
+                                binding, geometry, marker_present=self._owned(record)
+                            )):
+                        return geometry.client
+                if not session.owns_window:
+                    self._managed_target_lost = True
+                raise RuntimeError("PC 游戏显示模式或目标窗口已变化，已停止操作")
+            if not session.owns_window or record.binding.hwnd != hwnd:
+                raise RuntimeError("PC 游戏窗口调整尚未验证，已停止操作")
         style = self._user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_STYLE)
         if style & _WS_CAPTION == _WS_CAPTION:
             return None
-        outer = self._outer_rect(hwnd)
-        bounds = self._monitor_bounds(hwnd)
-        if (
-            outer.left <= bounds.left
-            and outer.top <= bounds.top
-            and outer.left + outer.width >= bounds.left + bounds.width
-            and outer.top + outer.height >= bounds.top + bounds.height
-        ):
-            # 独立端从最大化窗口切入全屏后可能保留 WS_MAXIMIZE，不能再调用还原。
-            if (
-                style & ~_WS_MAXIMIZE == _STOVE_FULLSCREEN_STYLE
-                and outer == bounds
-                and self._is_stove_1080p(hwnd, bounds)
-                and self._rect(hwnd, require_projection=True) == bounds
-            ):
-                return bounds
-            raise RuntimeError(
-                f"PC 游戏处于全屏模式：窗口={outer.width}x{outer.height}、"
-                f"显示器={bounds.width}x{bounds.height}。"
-                "关闭游戏内全屏后可使用窗口模式运行"
+        raise RuntimeError("PC 游戏处于全屏模式或窗口来源无法确认，切换为游戏窗口模式后可重新检测")
+
+    def _convert_window(self, session: WindowSession, record: Recovery,
+                        before: WindowRect, state: WindowState) -> WindowCalibration:
+        hwnd = record.binding.hwnd
+        name = ctypes.create_unicode_buffer(256)
+        if (self._input_mode != PC_INPUT_BACKGROUND or record.binding.client != "stove"
+                or not self._user32.GetClassNameW(hwnd, name, len(name)) or name.value != "GLFW30"):
+            raise RuntimeError("当前 PC 客户端尚不支持自动去边框，未修改边框")
+        if not self._owned(record) or self._binding(hwnd) != record.binding:
+            raise RuntimeError("PC 游戏窗口身份或显示器已变化，未修改边框")
+        style, exstyle = remove_decorations(state)
+        record = replace(record, fitted_style=style, fitted_exstyle=exstyle)
+        session.write(record)
+        self._change_style(hwnd, _GWL_STYLE, style)
+        self._change_style(hwnd, _GWL_EXSTYLE, exstyle)
+        target = record.binding.monitor
+        flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED
+
+        def observe() -> WindowState:
+            self._check_capture_stop()
+            if not self._owned(record) or self._binding(hwnd) != record.binding:
+                raise RuntimeError("PC 游戏窗口身份或显示器已变化，已停止调整")
+            return self._geometry(hwnd, target)
+
+        def move(width: int, height: int) -> None:
+            self._check_capture_stop()
+            if not self._owned(record) or self._binding(hwnd) != record.binding:
+                raise RuntimeError("PC 游戏窗口身份或显示器已变化，已停止调整")
+            if not self._user32.SetWindowPos(hwnd, 0, target.left, target.top, width, height, flags):
+                raise RuntimeError(f"PC 游戏窗口调整失败：Win32错误码={ctypes.get_last_error()}")
+
+        def fit() -> WindowState | None:
+            move(*target.size)
+            return stable_geometry(
+                observe, self._sleep,
+                lambda g: g.outer == g.client == target and g.style == style and g.exstyle == exstyle,
+                attempts=_RESIZE_CHECKS,
             )
-        return None
+
+        fitted = fit()
+        if fitted is None:
+            move(target.width * 5 // 6, target.height * 5 // 6)
+            smaller = stable_geometry(
+                observe, self._sleep,
+                lambda g: target.covers(g.outer) and 0 < g.outer.width < target.width
+                and 0 < g.outer.height < target.height and g.style == style and g.exstyle == exstyle,
+                attempts=_RESIZE_CHECKS,
+            )
+            if smaller is not None:
+                fitted = fit()
+        if fitted is None:
+            raise RuntimeError("PC 游戏窗口调整失败：无边框窗口未稳定达到 1920x1080")
+        # Only the detecting desktop process may use this provisional geometry until its first screenshot passes.
+        session.write(replace(record, phase="verify"))
+        self._new_fit = True
+        return WindowCalibration(before, fitted.client, True)
 
     def _validated_rect(self, hwnd) -> WindowRect:
         # 抓帧与输入共用窗口状态及客户区校验。
-        self._restore_if_minimized(hwnd)
+        if self._user32.IsIconic(hwnd):
+            session = current_session()
+            record = session.read() if session is not None else None
+            if record is None:
+                self._check_display_mode(hwnd)
+            elif (session is None or record.owner != session.token or record.phase != "ready"
+                  or record.binding.hwnd != hwnd or not self._owned(record) or not session.parent_alive()):
+                raise RuntimeError("PC 最小化窗口身份或会话无法确认，已停止操作")
+            self._restore_if_minimized(hwnd)
         rect = self._check_display_mode(hwnd) or self._rect(hwnd)
         if rect.width <= 0 or rect.height <= 0:
             raise RuntimeError(f"PC 游戏窗口客户区无效：{rect.width}x{rect.height}")
@@ -476,12 +670,87 @@ class Epic7PcWindow:
     def ensure_render_size(self) -> WindowCalibration:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
-        self._restore_if_minimized(hwnd)
-        native = self._check_display_mode(hwnd)
-        if native is not None:
-            note("pc_native_fullscreen", client="stove", width=native.width, height=native.height)
-            return WindowCalibration(native, native, False)
+        session = current_session()
+        if session is None:
+            self._check_display_mode(hwnd)
+            self._restore_if_minimized(hwnd)
+            return self._calibrate_windowed(hwnd)
+        with self._physical_pixels():
+            record = session.read()
+            if record is not None and record.phase == "ready":
+                if record.owner != session.token or record.binding.hwnd != hwnd or not self._owned(record):
+                    raise RuntimeError("PC 游戏窗口会话已变化，已停止调整")
+                self._restore_if_minimized(hwnd)
+                ready = self._check_display_mode(hwnd)
+                if ready is not None:
+                    return WindowCalibration(ready, ready, False)
+            if record is not None:
+                raise RuntimeError("PC 窗口恢复记录尚未处理，已停止调整")
+            self._check_display_mode(hwnd)
+            binding = self._binding(hwnd)
+            if (binding.monitor.width < RENDER_SIZE[0] or binding.monitor.height < RENDER_SIZE[1]):
+                raise RuntimeError(
+                    f"游戏所在显示器分辨率不足：{binding.monitor.width}x{binding.monitor.height}，"
+                    "需要至少 1920x1080"
+                )
+            if not session.owns_window:
+                if not session.parent_alive() or self._user32.IsIconic(hwnd):
+                    raise RuntimeError("PC 任务进程无法确认桌面窗口会话")
+                rect = self._validated_rect(hwnd)
+                return WindowCalibration(rect, rect, False)
+            if not self._user32.IsIconic(hwnd) and not self._user32.IsZoomed(hwnd):
+                rect = self._rect(hwnd, require_projection=True)
+                if rect.size == RENDER_SIZE:
+                    return WindowCalibration(rect, rect, False)
+            record = Recovery(
+                session.token, f"ArkyAssistant.PcFit.{uuid4().hex}", binding, self._placement(hwnd),
+                self._style(hwnd, _GWL_STYLE), self._style(hwnd, _GWL_EXSTYLE),
+            )
+            session.write(record)
+            if not self._user32.SetPropW(hwnd, record.marker, 1):
+                session.clear()
+                raise RuntimeError(f"无法接管 PC 游戏窗口：Win32错误码={ctypes.get_last_error()}")
+            try:
+                self._restore_if_minimized(hwnd)
+                result = self._calibrate_windowed(hwnd, session=session, record=record)
+                if not self._new_fit:
+                    self._clear_record(session, record)
+                return result
+            except BaseException as error:
+                try:
+                    self.restore_desktop_window()
+                except Exception as recovery:
+                    raise RuntimeError(f"{error}。恢复原窗口失败：{recovery}") from error
+                raise
+
+    def finish_window_probe(self, *, passed: bool) -> None:
+        if not getattr(self, "_new_fit", False):
+            return
+        self._new_fit = False
+        if not passed:
+            self.restore_desktop_window()
+            return
+        session = current_session()
+        record = session.read() if session is not None else None
+        try:
+            if session is None or record is None or record.phase != "verify":
+                raise RuntimeError("PC 窗口检测记录已变化")
+            with self._physical_pixels():
+                binding = self._binding(record.binding.hwnd)
+                ready = replace(record, phase="ready")
+                if not ready.accepts(binding, self._geometry(binding.hwnd, binding.monitor),
+                                     marker_present=self._owned(ready)):
+                    raise RuntimeError("PC 游戏窗口在截图检测期间发生变化")
+                session.write(ready)
+        except Exception:
+            self.restore_desktop_window()
+            raise
+
+    def _calibrate_windowed(self, hwnd: int, *, session: WindowSession | None = None,
+                            record: Recovery | None = None) -> WindowCalibration:
         if self._user32.IsZoomed(hwnd):
+            if record is not None and (not self._owned(record) or self._binding(hwnd) != record.binding):
+                raise RuntimeError("PC 游戏窗口身份已变化，未还原最大化状态")
             self._user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
             for _ in range(_RESIZE_CHECKS):
                 if not self._user32.IsZoomed(hwnd):
@@ -505,10 +774,18 @@ class Epic7PcWindow:
                 RENDER_SIZE[0] + outer.width - after.width,
                 RENDER_SIZE[1] + outer.height - after.height,
             )
+            x, y = outer.left, outer.top
+            if record is not None:
+                monitor = record.binding.monitor
+                if not self._owned(record) or self._binding(hwnd) != record.binding:
+                    raise RuntimeError("PC 游戏窗口身份或显示器已变化，已停止调整")
+                target = (min(target[0], monitor.width), min(target[1], monitor.height))
+                x = max(monitor.left, min(x, monitor.left + monitor.width - target[0]))
+                y = max(monitor.top, min(y, monitor.top + monitor.height - target[1]))
             if target == previous_target:
                 break
             previous_target = target
-            if not self._user32.SetWindowPos(hwnd, 0, outer.left, outer.top, *target, flags):
+            if not self._user32.SetWindowPos(hwnd, 0, x, y, *target, flags):
                 failure = (
                     f"PC 游戏窗口调整失败：当前={after.width}x{after.height} "
                     f"目标={RENDER_SIZE[0]}x{RENDER_SIZE[1]} "
@@ -524,6 +801,7 @@ class Epic7PcWindow:
                     return WindowCalibration(before, after, True)
             self._check_display_mode(hwnd)
             outer = self._outer_rect(hwnd)
+        resize_denied = failure is not None
         if failure is None:
             failure = (
                 f"PC 游戏窗口调整未生效：调整前={before.width}x{before.height} "
@@ -531,6 +809,16 @@ class Epic7PcWindow:
                 f"调整后实际仍为 {after.width}x{after.height} "
                 f"最终外框={outer.width}x{outer.height}"
             )
+        if session is not None and record is not None:
+            monitor = record.binding.monitor
+            if not resize_denied and previous_target == RENDER_SIZE:
+                state = stable_geometry(
+                    lambda: self._geometry(hwnd, monitor), self._sleep, can_convert_window,
+                    attempts=_RESIZE_CHECKS,
+                )
+                if state is not None:
+                    return self._convert_window(session, record, before, state)
+            raise RuntimeError(failure or "PC 游戏窗口调整未达到目标尺寸")
         if outer != original_outer:
             self._check_display_mode(hwnd)
             if self._user32.SetWindowPos(
@@ -540,12 +828,6 @@ class Epic7PcWindow:
                 failure += "。已请求恢复调整前的窗口大小和位置"
             else:
                 failure += f"。恢复原窗口失败：Win32错误码={ctypes.get_last_error()}"
-        if (
-            (outer.width, outer.height) == RENDER_SIZE
-            and (after.width, after.height) != RENDER_SIZE
-            and self._is_stove_1080p(hwnd, self._monitor_bounds(hwnd))
-        ):
-            failure += "。在游戏内按 Alt+Enter 开启全屏，保持助手后台模式后重新检测"
         raise RuntimeError(failure)
 
     # ---- capture / input --------------------------------------------------
@@ -589,7 +871,7 @@ class Epic7PcWindow:
         ):
             raise SceneEvidenceUnconfirmed("原 PC 后台抓帧会话已变化")
         current = self._content_target(target.hwnd, target.session)
-        if current.fullscreen != target.fullscreen:
+        if current.managed_borderless != target.managed_borderless:
             raise SceneEvidenceUnconfirmed("原 PC 游戏显示模式已变化")
         if current != target:
             raise SceneEvidenceUnconfirmed("原 PC 客户区位置或进程已变化")

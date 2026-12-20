@@ -126,8 +126,8 @@ def preflight_failure_hint(
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
     if "PC 游戏处于全屏模式" in detail:
-        return "当前全屏模式未通过检测。请按 Alt+Enter 切回普通窗口模式后重新检测。"
-    if "Alt+Enter 开启全屏" in detail:
+        return "将游戏切换为窗口模式并进入大厅后，再执行环境检测。"
+    if "游戏所在显示器分辨率不足" in detail or "恢复原窗口失败" in detail:
         return detail
     if "PC 游戏窗口调整未生效" in detail:
         return f"{detail}。显示分辨率需能容纳 1920 × 1080 客户区和窗口边框。"
@@ -249,12 +249,19 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> Prefli
                  after=[calibration.after.width, calibration.after.height],
                  before_reference="after_window_restore_before_resize")
     stage("capture")
+    finish = getattr(window, "finish_window_probe", None)
     try:
         screen = window.capture_content()
+        checked = _probe_content_frame(screen, content_capture=content_capture)
+        if finish is not None:
+            finish(passed=not isinstance(checked, PreflightReport))
     except Exception as error:
+        if finish is not None:
+            try:
+                finish(passed=False)
+            except Exception as recovery:
+                error = RuntimeError(f"{error}。恢复原窗口失败：{recovery}")
         return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
-
-    checked = _probe_content_frame(screen, content_capture=content_capture)
     if isinstance(checked, PreflightReport):
         return checked
 

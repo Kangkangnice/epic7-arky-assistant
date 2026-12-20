@@ -1349,3 +1349,24 @@ def test_result_card_does_not_hide_purchase_when_route_is_incomplete(desktop_win
     detail = row.findChild(CaptionLabel, "routeResultDetail")
     for part in ("购入 1 件", "神秘命中率 50.00%", "金币 280,000", "金币不足"):
         assert part in detail.text()
+
+
+def test_pc_recovery_runs_on_actual_close_not_while_detection_is_pending(desktop_window, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from auto_game_unified.desktop_qt import app as module
+
+    window = desktop_window
+    restore = Mock()
+    with monkeypatch.context() as patches:
+        patches.setattr(module, "current_session", lambda: SimpleNamespace(owns_window=True))
+        patches.setattr(module, "Epic7PcWindow", lambda: SimpleNamespace(restore_desktop_window=restore))
+        patches.setattr(window, "_notify", lambda *_: None)
+        window._checking = True
+        assert not window.close()
+        assert window._close_after_check
+        restore.assert_not_called()
+        window._on_check_done(None)
+        restore.assert_called_once()
+        assert window._closing

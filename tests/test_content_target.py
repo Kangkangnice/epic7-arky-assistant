@@ -146,6 +146,35 @@ def pc(monkeypatch):
     return game, state, raw
 
 
+@pytest.mark.parametrize("message", [pc_window._WM_LBUTTONDOWN, 0x0100])
+def test_task_input_never_releases_to_a_recycled_window(pc, message):
+    game, state, _ = pc
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    game.bind_task_input(lambda: None)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        game.back()
+    game.capture_content()
+
+    def post(hwnd, msg, key, point):
+        if msg == message:
+            state["started"] += 1
+        return True
+
+    game._user32.PostMessageW.side_effect = post
+    with pytest.raises((PurchaseReceiptUnclear, SceneEvidenceUnconfirmed)):
+        if message == 0x0100:
+            game.back()
+        else:
+            game.click_content((100, 100))
+    posts = game._user32.PostMessageW.call_args_list
+    assert posts[-1].args[1] == message
+    state["started"] -= 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        game.back()
+    assert len(posts) == (1 if message == 0x0100 else 2)
+
+
 def test_pc_bound_click_sends_to_the_capture_hwnd_without_reselecting(pc):
     game, _, raw = pc
     frame = game.capture_bound_content()

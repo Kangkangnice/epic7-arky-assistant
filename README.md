@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/arky-logo-light.png" alt="亚卡助手图标" width="112">
+<img src="desktop_qt/assets/brand/arky-logo-256.png" alt="亚卡助手图标" width="112">
 
 # 亚卡助手
 

@@ -42,7 +42,7 @@ from auto_game_unified.core.supervisor import (
     meaningful_change,
     screens_are_identical,
 )
-from auto_game_unified.games.epic7.route_action import click_action, same_point_space
+from auto_game_unified.games.epic7.route_action import coordinate_kwargs, same_point_space
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownScreenWake,
@@ -448,7 +448,7 @@ class TransactionalRunnerBase:
             else self.poll_seconds
         )
         self._log_transition_start(action)
-        click_action(self.runtime, action)
+        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
         # 点完先静置一轮，跳过「下一屏还没渲染出来」那一帧。
         # ⚠️ 睡在**这里**（不是循环头上），下面重试分支才能各自睡够同样的时长。
         self.sleep(settle)
@@ -509,7 +509,7 @@ class TransactionalRunnerBase:
                             f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
                         )
                         with operation_basis(self.runtime, screen):
-                            click_action(self.runtime, action, point=point)
+                            self.runtime.click(point, action.name, **coordinate_kwargs(action))
                         self.sleep(settle)
                         continue
             elif retry.source_left and not source_left_before:

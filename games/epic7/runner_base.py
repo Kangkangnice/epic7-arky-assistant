@@ -29,7 +29,7 @@ from auto_game_unified.core.supervisor import (
     ConclusionGate,
     StableObservation,
 )
-from auto_game_unified.games.epic7.route_action import click_action, same_point_space
+from auto_game_unified.games.epic7.route_action import coordinate_kwargs, same_point_space
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownScreenWake,
@@ -252,7 +252,7 @@ class ModeRunnerBase:
 
         需要滑动等不同输入方式的路线覆写此钩子，不能将滑动误发为起点点击。
         """
-        click_action(self.runtime, action)
+        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
 
     def _transition_completed(
         self, previous_action: Any, current_action: Any, confirmed_page: str
@@ -460,7 +460,9 @@ class ModeRunnerBase:
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
             with operation_basis(self.runtime, screen):
-                click_action(self.runtime, committed_action)
+                self.runtime.click(
+                    committed_action.point, committed_action.name, **coordinate_kwargs(committed_action)
+                )
             self._reset_observation(stable)
             # 状态由真正 next_action 提交；下一帧重新观察点击结果。
             return self._dispatch(NOT_STABLE)

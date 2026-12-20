@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from auto_game_unified.core.runtime import Runtime
-
 
 @dataclass(frozen=True)
 class RouteAction:
@@ -44,11 +42,7 @@ def same_point_space(first: RouteAction, second: RouteAction) -> bool:
     return getattr(first, "content_pixels", False) is getattr(second, "content_pixels", False)
 
 
-def click_action(runtime: Runtime, action: RouteAction, *, point: tuple[int, int] | None = None) -> None:
-    """Keep the action's coordinate space when retrying at a freshly observed point."""
-    target = action.point if point is None else point
+def coordinate_kwargs(action: RouteAction) -> dict[str, bool]:
+    """Forward the explicit source without changing the call shape for legacy runners."""
     content_pixels = getattr(action, "content_pixels", False)
-    if content_pixels is False:
-        runtime.click(target, action.name)
-    else:
-        runtime.click(target, action.name, content_pixels=content_pixels)
+    return {} if content_pixels is False else {"content_pixels": content_pixels}

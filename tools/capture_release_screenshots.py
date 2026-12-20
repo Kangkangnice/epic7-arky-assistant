@@ -90,15 +90,16 @@ def capture(output: Path) -> None:
             )
             try:
                 print('[preview] Show desktop window', flush=True)
-                window.resize(1560, 1024)
+                window.resize(1060, 700)
                 window.show()
                 app.processEvents()
                 if PRODUCT_VERSION not in window.windowTitle():
                     raise RuntimeError("标题栏版本与候选版本不一致")
-                for mode in ("arena", "world_boss", "sanctuary"):
+                for mode in ("arena", "world_boss", "sanctuary", "knights_donation", "labyrinth_stone"):
                     window._route_checks[mode].click()
-                if tuple(window.controller.selection) != ("arena", "world_boss", "sanctuary"):
+                if tuple(window.controller.selection) != ("arena", "world_boss", "sanctuary", "knights_donation", "labyrinth_stone"):
                     raise RuntimeError("任务预览选择不一致")
+                window._show_usage_detail()
                 save(window, "app-preview.png")
 
                 dialog = AdbConnectionDialog(window, AdbConnection.guided("mumu"))
@@ -115,13 +116,15 @@ def capture(output: Path) -> None:
                 if not window.log_page.isVisible():
                     raise RuntimeError("运行日志页面未打开")
                 details = "\n".join((
-                    "任务 3/3 · 总用时 8分30秒",
-                    "竞技场 · 完成 · 10/10 · 胜 8 负 2 · 6分20秒",
-                    "世界首领战 · 完成 · 1/1 · 50秒",
-                    "圣域收菜 · 完成 · 1/1 · 1分20秒",
+                    "任务 5/5 · 总用时 10分20秒",
+                    "竞技场 · 完成 · 8 胜 2 负 · 6分20秒",
+                    "世界首领战 · 完成 · 完成 2 场 · 50秒",
+                    "圣域收菜 · 完成 · 已领取：精灵之泉 · 1分20秒",
+                    "骑士团捐赠 · 完成 · 支援与每周任务巡检结束 · 40秒",
+                    "迷宫强化石 · 完成 · 购入强化石 3 件 · 1分10秒",
                 ))
                 window._show_run_result("演示数据", "演示数据", details, 0)
-                if len(window._detail_rows) != 3:
+                if len(window._detail_rows) != 5:
                     raise RuntimeError("演示结果未按逐条结果渲染")
                 save(window, "run-results.png")
             finally:

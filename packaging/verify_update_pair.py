@@ -1,4 +1,4 @@
-"""Drive the real frozen Windows helper with two private CI bundles, without network/game."""
+"""Exercise the frozen Windows helper with real bundles and no game process."""
 from __future__ import annotations
 
 import argparse
@@ -178,17 +178,35 @@ def main() -> None:
     parser.add_argument("old")
     parser.add_argument("new")
     parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--published-base", action="store_true",
+                        help="Download and verify the official latest release for the old version")
+    parser.add_argument("--rollback-zip", type=Path,
+                        help="Private fault-injected ZIP of the same new version")
     args = parser.parse_args()
     # Prevent Windows Error Reporting dialogs on intentional Qt startup failure.
     ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
     base = Path(tempfile.mkdtemp(prefix="arky-pair-")).resolve()
     try:
+        old, old_zip = args.old, args.old_zip
+        release_tag = None
+        if args.published_base:
+            released = updater.fetch_release("0.0.0")
+            if released is None or not (
+                tuple(map(int, released.version.split("."))) < tuple(map(int, args.new.split(".")))
+            ):
+                raise RuntimeError("The official updater-compatible release must predate the candidate")
+            old, release_tag = released.version, released.tag
+            old_zip = base / "official-old.zip"
+            updater.download(released, old_zip, lambda *_: None)
+        rollback_zip = args.rollback_zip or args.new_zip
         results = {
-            "old_zip_sha256": digest(args.old_zip),
+            "old_release_tag": release_tag,
+            "old_zip_sha256": digest(old_zip),
             "new_zip_sha256": digest(args.new_zip),
+            "fault_injected_zip_sha256": digest(rollback_zip),
             "cases": [
-                exercise(base / name, args.old_zip, args.new_zip, args.old, args.new, fail=fail)
-                for name, fail in (("正常升级", False), ("启动失败回滚", True))
+                exercise(base / "正常升级", old_zip, args.new_zip, old, args.new, fail=False),
+                exercise(base / "启动失败回滚", old_zip, rollback_zip, old, args.new, fail=True),
             ],
         }
         args.evidence.write_text(json.dumps(results, indent=2), encoding="utf-8")

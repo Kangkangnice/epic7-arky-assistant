@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     hwnd = window._find_window()
     if window._user32.IsIconic(hwnd):
         raise RuntimeError("请保持游戏非最小化；探针不自动还原")
-    window._ensure_windowed(hwnd)
+    window._check_display_mode(hwnd)
     rect = window._rect(hwnd)
     if (rect.width, rect.height) != RENDER_SIZE:
         raise RuntimeError("请先手工设置 1920x1080 客户区；探针不调整窗口")

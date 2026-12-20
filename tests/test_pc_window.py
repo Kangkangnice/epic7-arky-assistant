@@ -205,6 +205,82 @@ class PcWindowSafetyTests(unittest.TestCase):
             [(1940, 1120), (1948, 1130)],
         )
 
+    def test_1080p_clamp_restores_window_and_suggests_stove_fullscreen(self):
+        before = WindowRect(10, 39, 1900, 1033)
+        clamped = WindowRect(10, 39, 1902, 1033)
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
+        api = self.game._user32 = MagicMock()
+        api.IsIconic.return_value = api.IsZoomed.return_value = False
+        api.GetWindowLongW.return_value = 0x00C00000
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_sleep"),
+            patch.object(self.game, "_rect", side_effect=[before] + [clamped] * 10),
+            patch.object(self.game, "_outer_rect", side_effect=[
+                WindowRect(1, 1, 1918, 1080), WindowRect(1, 1, 1920, 1080),
+            ]),
+            patch.object(self.game, "_is_stove_1080p", return_value=True),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "1902x1033.*Alt\\+Enter"):
+                self.game.ensure_render_size()
+        api.SetWindowPos.assert_called_with(123, 0, 1, 1, 1918, 1080, 0x0014)
+        api.SetForegroundWindow.assert_not_called()
+
+    def test_stove_fullscreen_background_preserves_native_window_and_coordinates(self):
+        self.game.set_input_mode(pc_window.PC_INPUT_BACKGROUND)
+        api = self.game._user32 = MagicMock()
+        api.IsIconic.return_value = False
+        api.IsZoomed.return_value = True
+        api.GetWindowLongW.return_value = 0x17000000
+        fullscreen = WindowRect(-1920, 0, 1920, 1080)
+
+        def get_monitor_info(_monitor, info):
+            info._obj.monitor = RECT(-1920, 0, 0, 1080)
+            return True
+
+        def get_class(_hwnd, buf, _length):
+            buf.value = "GLFW30"
+            return len(buf.value)
+
+        api.GetMonitorInfoW.side_effect = get_monitor_info
+        api.GetClassNameW.side_effect = get_class
+        api.GetWindowThreadProcessId.side_effect = lambda _, pid: setattr(pid._obj, "value", 42) or 1
+        with (
+            patch.object(self.game, "_find_window", return_value=123),
+            patch.object(self.game, "_ensure_input_allowed"),
+            patch.object(self.game, "_rect", return_value=fullscreen) as client,
+            patch.object(self.game, "_outer_rect", return_value=fullscreen) as outer,
+            patch.object(pc_window.psutil, "Process") as process,
+            patch.object(self.game, "_sleep"),
+            patch.object(self.game, "_capture_client_wgc", return_value=np.ones((1080, 1920, 3), dtype=np.uint8)),
+        ):
+            process.return_value.name.return_value = "EpicSeven.exe"
+            self.assertEqual(self.game.ensure_render_size(), pc_window.WindowCalibration(fullscreen, fullscreen, False))
+            self.assertEqual(self.game.capture_content().shape, (1080, 1920, 3))
+            self.game.click_content((1919, 1079))
+            api.PostMessageW.assert_called_with(123, pc_window._WM_LBUTTONUP, 0, (1079 << 16) | 1919)
+            api.PostMessageW.reset_mock()
+            client.return_value = WindowRect(-1920, 0, 1902, 1033)
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.click_content((1, 1))
+            client.return_value = fullscreen
+            outer.return_value = WindowRect(-1921, 0, 1921, 1080)
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.capture_content()
+            outer.return_value = fullscreen
+            api.GetWindowLongW.return_value = 0x90000000
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.ensure_render_size()
+            api.GetWindowLongW.return_value = 0x17000000
+            process.return_value.name.return_value = "EpicSeven_Steam.exe"
+            with self.assertRaisesRegex(RuntimeError, "全屏"):
+                self.game.ensure_render_size()
+        api.ShowWindow.assert_not_called()
+        api.SetWindowPos.assert_not_called()
+        api.SetForegroundWindow.assert_not_called()
+        api.PostMessageW.assert_not_called()
+
     def test_resize_restores_original_outer_frame_after_windows_clamps_client(self):
         from unittest.mock import call
 

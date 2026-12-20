@@ -10,7 +10,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import os
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import perf_counter, sleep
 from typing import Callable
 
@@ -47,6 +47,8 @@ _WS_EX_CLICK_THROUGH_LAYER = 0x00080000 | 0x00000020
 _GW_HWNDPREV = 3
 _GWL_STYLE = -16
 _WS_CAPTION = 0x00C00000
+_WS_MAXIMIZE = 0x01000000
+_STOVE_FULLSCREEN_STYLE = 0x16000000  # WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
 _MONITOR_DEFAULTTONEAREST = 2
 _RESIZE_CHECKS = 10
 _RESIZE_CHECK_DELAY = 0.1
@@ -159,6 +161,7 @@ class _PcContentTarget:
     thread_id: int
     process_started_at: float
     rect: WindowRect
+    fullscreen: bool
     session: WgcSession | None
 
 
@@ -351,7 +354,7 @@ class Epic7PcWindow:
         if self._input_mode == PC_INPUT_BACKGROUND:
             raise SceneEvidenceUnconfirmed("后台模式禁止激活游戏窗口")
         hwnd = self._find_window()
-        self._ensure_windowed(hwnd)
+        self._check_display_mode(hwnd)
         if self._user32.GetForegroundWindow() == hwnd:
             return hwnd
         for attempt in range(1, ACTIVATE_ATTEMPTS + 1):
@@ -395,11 +398,7 @@ class Epic7PcWindow:
                 self._sleep(0.05)
         raise RuntimeError("PC 游戏窗口处于最小化状态，且自动还原未生效")
 
-    def _ensure_windowed(self, hwnd) -> None:
-        style = self._user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_STYLE)
-        if style & _WS_CAPTION == _WS_CAPTION:
-            return
-        outer = self._outer_rect(hwnd)
+    def _monitor_bounds(self, hwnd) -> WindowRect:
         monitor = self._user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULTTONEAREST)
         info = _MonitorInfo(size=ctypes.sizeof(_MonitorInfo))
         if not monitor or not self._user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
@@ -407,23 +406,54 @@ class Epic7PcWindow:
                 f"无法确认 PC 游戏窗口所在的显示器：Win32错误码={ctypes.get_last_error()}"
             )
         bounds = info.monitor
+        return WindowRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top)
+
+    def _is_stove_1080p(self, hwnd, monitor: WindowRect) -> bool:
+        if self._input_mode != PC_INPUT_BACKGROUND or (monitor.width, monitor.height) != RENDER_SIZE:
+            return False
+        name = ctypes.create_unicode_buffer(256)
+        if not self._user32.GetClassNameW(hwnd, name, len(name)) or name.value != "GLFW30":
+            return False
+        pid = wintypes.DWORD()
+        if not self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)):
+            return False
+        try:
+            return psutil.Process(pid.value).name().casefold() == self._PROCESS_NAME
+        except psutil.Error:
+            return False
+
+    def _check_display_mode(self, hwnd) -> WindowRect | None:
+        """普通窗口返回 None；仅对已核实的后台全屏返回原生客户区。"""
+        style = self._user32.GetWindowLongW(wintypes.HWND(hwnd), _GWL_STYLE)
+        if style & _WS_CAPTION == _WS_CAPTION:
+            return None
+        outer = self._outer_rect(hwnd)
+        bounds = self._monitor_bounds(hwnd)
         if (
             outer.left <= bounds.left
             and outer.top <= bounds.top
-            and outer.left + outer.width >= bounds.right
-            and outer.top + outer.height >= bounds.bottom
+            and outer.left + outer.width >= bounds.left + bounds.width
+            and outer.top + outer.height >= bounds.top + bounds.height
         ):
+            # 独立端从最大化窗口切入全屏后可能保留 WS_MAXIMIZE，不能再调用还原。
+            if (
+                style & ~_WS_MAXIMIZE == _STOVE_FULLSCREEN_STYLE
+                and outer == bounds
+                and self._is_stove_1080p(hwnd, bounds)
+                and self._rect(hwnd, require_projection=True) == bounds
+            ):
+                return bounds
             raise RuntimeError(
                 f"PC 游戏处于全屏模式：窗口={outer.width}x{outer.height}、"
-                f"显示器={bounds.right - bounds.left}x{bounds.bottom - bounds.top}。"
+                f"显示器={bounds.width}x{bounds.height}。"
                 "关闭游戏内全屏后可使用窗口模式运行"
             )
+        return None
 
     def _validated_rect(self, hwnd) -> WindowRect:
         # 抓帧与输入共用窗口状态及客户区校验。
         self._restore_if_minimized(hwnd)
-        self._ensure_windowed(hwnd)
-        rect = self._rect(hwnd)
+        rect = self._check_display_mode(hwnd) or self._rect(hwnd)
         if rect.width <= 0 or rect.height <= 0:
             raise RuntimeError(f"PC 游戏窗口客户区无效：{rect.width}x{rect.height}")
         if (rect.width, rect.height) != RENDER_SIZE:
@@ -447,7 +477,10 @@ class Epic7PcWindow:
         hwnd = self._find_window()
         self._ensure_input_allowed(hwnd)
         self._restore_if_minimized(hwnd)
-        self._ensure_windowed(hwnd)
+        native = self._check_display_mode(hwnd)
+        if native is not None:
+            note("pc_native_fullscreen", client="stove", width=native.width, height=native.height)
+            return WindowCalibration(native, native, False)
         if self._user32.IsZoomed(hwnd):
             self._user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
             for _ in range(_RESIZE_CHECKS):
@@ -456,7 +489,7 @@ class Epic7PcWindow:
                 self._sleep(_RESIZE_CHECK_DELAY)
             else:
                 raise RuntimeError("PC 游戏窗口调整失败：无法从最大化还原到普通窗口")
-            self._ensure_windowed(hwnd)
+            self._check_display_mode(hwnd)
         before = self._rect(hwnd)
         if (before.width, before.height) == RENDER_SIZE:
             return WindowCalibration(before, before, False)
@@ -487,9 +520,9 @@ class Epic7PcWindow:
                 self._sleep(_RESIZE_CHECK_DELAY)
                 after = self._rect(hwnd)
                 if (after.width, after.height) == RENDER_SIZE:
-                    self._ensure_windowed(hwnd)
+                    self._check_display_mode(hwnd)
                     return WindowCalibration(before, after, True)
-            self._ensure_windowed(hwnd)
+            self._check_display_mode(hwnd)
             outer = self._outer_rect(hwnd)
         if failure is None:
             failure = (
@@ -499,7 +532,7 @@ class Epic7PcWindow:
                 f"最终外框={outer.width}x{outer.height}"
             )
         if outer != original_outer:
-            self._ensure_windowed(hwnd)
+            self._check_display_mode(hwnd)
             if self._user32.SetWindowPos(
                 hwnd, 0, original_outer.left, original_outer.top,
                 original_outer.width, original_outer.height, flags,
@@ -507,6 +540,12 @@ class Epic7PcWindow:
                 failure += "。已请求恢复调整前的窗口大小和位置"
             else:
                 failure += f"。恢复原窗口失败：Win32错误码={ctypes.get_last_error()}"
+        if (
+            (outer.width, outer.height) == RENDER_SIZE
+            and (after.width, after.height) != RENDER_SIZE
+            and self._is_stove_1080p(hwnd, self._monitor_bounds(hwnd))
+        ):
+            failure += "。请在游戏内按 Alt+Enter 开启全屏，保持助手后台模式后重新检测"
         raise RuntimeError(failure)
 
     # ---- capture / input --------------------------------------------------
@@ -537,10 +576,11 @@ class Epic7PcWindow:
         if self._user32.IsIconic(hwnd):
             raise SceneEvidenceUnconfirmed("原 PC 客户区窗口已最小化")
         owner = self._content_owner(hwnd)
-        rect = self._rect(hwnd, require_projection=True)
+        native = self._check_display_mode(hwnd)
+        rect = native or self._rect(hwnd, require_projection=True)
         if (rect.width, rect.height) != RENDER_SIZE:
             raise SceneEvidenceUnconfirmed("原 PC 客户区尺寸已变化")
-        return _PcContentTarget(hwnd, *owner, rect, session)
+        return _PcContentTarget(hwnd, *owner, rect, native is not None, session)
 
     def _assert_content_target(self, target: _PcContentTarget) -> None:
         self._check_capture_stop()
@@ -548,7 +588,10 @@ class Epic7PcWindow:
             self._wgc is not target.session or not target.session.active
         ):
             raise SceneEvidenceUnconfirmed("原 PC 后台抓帧会话已变化")
-        if self._content_target(target.hwnd, target.session) != target:
+        current = self._content_target(target.hwnd, target.session)
+        if current.fullscreen != target.fullscreen:
+            raise SceneEvidenceUnconfirmed("原 PC 游戏显示模式已变化")
+        if current != target:
             raise SceneEvidenceUnconfirmed("原 PC 客户区位置或进程已变化")
 
     def capture_bound_content(self) -> BoundContentFrame:
@@ -611,9 +654,7 @@ class Epic7PcWindow:
         if sample is None:
             raise SceneEvidenceUnconfirmed("PC 未取得新的后台画面")
         frame, session = sample
-        target = _PcContentTarget(
-            target.hwnd, target.pid, target.thread_id, target.process_started_at, target.rect, session,
-        )
+        target = replace(target, session=session)
         self._assert_content_target(target)
         return frame, target, started
 

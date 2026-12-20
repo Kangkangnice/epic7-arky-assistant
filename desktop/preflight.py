@@ -126,7 +126,9 @@ def preflight_failure_hint(
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
     if "PC 游戏处于全屏模式" in detail:
-        return "PC 客户端仅支持窗口模式。关闭游戏内全屏（Alt+Enter）后重新检测。"
+        return "当前全屏模式未通过检测。请按 Alt+Enter 切回普通窗口模式后重新检测。"
+    if "Alt+Enter 开启全屏" in detail:
+        return detail
     if "PC 游戏窗口调整未生效" in detail:
         return f"{detail}。显示分辨率需能容纳 1920 × 1080 客户区和窗口边框。"
     if "PC 游戏窗口调整失败" in detail:

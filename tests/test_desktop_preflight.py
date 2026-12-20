@@ -146,6 +146,15 @@ def test_preflight_blocks_non_windows_without_touching_window():
     assert report.message == "当前仅支持 64 位 Windows"
 
 
+def test_fullscreen_hint_does_not_require_room_for_extra_borders():
+    hint = preflight_module.preflight_failure_hint(
+        "PC 游戏窗口调整未生效：调整后实际仍为 1902x1033。请在游戏内按 Alt+Enter 开启全屏，保持助手后台模式后重新检测",
+        error_code="ENV-PC-004",
+    )
+    assert "Alt+Enter" in hint and "后台模式" in hint
+    assert "窗口边框" not in hint
+
+
 def test_pc_preflight_passes_for_calibrated_client_and_compatible_canvas():
     report = run_preflight(
         window_backend="pc",

@@ -1,6 +1,7 @@
 """Offline safety expectations for the default runtime. Red cases are release blockers."""
 import subprocess
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,11 +9,14 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import pc_window as win
-from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
+from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session
+from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
+from auto_game_unified.tests import test_pc_window_fit as fit
 from auto_game_unified.tests import test_content_target as bound
 
 adb_channel = bound.adb
 pc_channel = bound.pc
+managed_window = fit.managed_window
 
 
 @pytest.fixture
@@ -21,7 +25,7 @@ def rig(monkeypatch, tmp_path, request):
     adb, _, device = request.getfixturevalue("adb_channel")
     sent = []
     state = SimpleNamespace(stop=False, hwnd=123, pc=pc, owner=owner, adb=adb,
-                            device=device, sent=sent, portrait=False)
+                            device=device, sent=sent, display=raw, reads=[], commands=[])
     pc._find_window.side_effect = lambda: state.hwnd
     pc.ensure_render_size = Mock(return_value=None)
     pc.activate = Mock(side_effect=lambda: state.hwnd)
@@ -31,14 +35,19 @@ def rig(monkeypatch, tmp_path, request):
                                              78: 3840, 79: 1080}.get
     adb.activate = Mock()
 
+    def read_render():
+        state.reads.append(state.display.shape)
+        return state.display.copy()
+
     def runner(_, args):
+        state.commands.append(list(args))
         assert args[:3] == ["-s", "emulator-5554", "shell"]
         if args[3] == "input":
-            sent.append((device["transport"], state.portrait, args[4:]))
+            sent.append((device["transport"], state.display.shape[0] > state.display.shape[1], args[4:]))
         return subprocess.CompletedProcess(args, 0, b"ping", b"")
 
     monkeypatch.setattr(adb._client, "_runner", runner)
-    monkeypatch.setattr(adb._client, "capture_render", lambda: raw.copy())
+    monkeypatch.setattr(adb._client, "capture_render", read_render)
     monkeypatch.setattr(main, "Epic7Window", lambda: adb)
     monkeypatch.setattr(main, "Epic7PcWindow", lambda: pc)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
@@ -109,6 +118,9 @@ def test_invalidated_capture_must_not_click(rig, change):
     if change == "fullscreen":
         rig.owner["rect"] = win.WindowRect(0, 0, 1920, 1080)
     rt = rig.build(backend)
+    if backend == "emulator":
+        assert rig.reads == [(1080, 1920, 3)]
+        rig.commands.clear()
     pc = rig.pc
     if change in ("same-size-window", "same-process-window"):
         rig.hwnd = 456
@@ -128,13 +140,17 @@ def test_invalidated_capture_must_not_click(rig, change):
     elif change == "reconnect":
         rig.device["transport"] += 1
     elif change == "portrait":
-        rig.portrait = True
+        rig.display = rig.display.transpose(1, 0, 2).copy()
+        assert rig.display.shape == (1920, 1080, 3)
     else:
         time.sleep(5.05)
     try:
         rt.click((100, 152), "stale")
     except SceneEvidenceUnconfirmed:
         pass
+    if backend == "emulator":
+        print("display", rig.display.shape, "additional reads", rig.reads[1:],
+              "fixture transport", rig.device["transport"], "queries and commands", rig.commands)
     print(change, rig.owner, rig.posts.call_args_list, rig.sent)
     assert not rig.posts.called and not rig.sent
 
@@ -167,11 +183,9 @@ def test_background_interruption(rig, change):
     if change == "stop":
         expected.append((123, win._WM_LBUTTONUP, 123.0, 1000, first))
     elif change == "stable":
-        for step in range(1, 6):
-            point = (round(100 + 28 * step / 5) << 16) | (100 + 6 * step)
-            expected.append((123, win._WM_MOUSEMOVE, 123.0, 1000, point))
-        expected.append((123, win._WM_LBUTTONUP, 123.0, 1000, (128 << 16) | 130))
-    assert events == expected
+        assert_drag(events, 123.0, 1000)
+    if change != "stable":
+        assert events == expected
     assert not rig.pc._user32.SendInput.called and not rig.sent
 
 
@@ -220,3 +234,82 @@ def test_foreground_desktop_mapping(rig, left):
         assert events[0][0] == round(100 * 65535 / 3839)
     else:
         assert events[0][:2] == (round(200 * 65535 / 1919), round(180 * 65535 / 1079))
+
+
+def assert_drag(events, started, pid):
+    """Check the recipient and trajectory without prescribing interpolation frequency."""
+    origin, end = (100 << 16) | 100, (128 << 16) | 130
+    assert events[:2] == [(123, message, started, pid, origin)
+                          for message in (win._WM_MOUSEMOVE, win._WM_LBUTTONDOWN)]
+    assert events[-1] == (123, win._WM_LBUTTONUP, started, pid, end)
+    previous = (100, 100)
+    for hwnd, message, time_started, process, point in events[2:-1]:
+        assert (hwnd, message, time_started, process) == (123, win._WM_MOUSEMOVE, started, pid)
+        x, y = point & 0xffff, point >> 16
+        assert previous[0] <= x <= 130 and previous[1] <= y <= 128
+        previous = (x, y)
+    assert previous == (130, 128)
+
+
+@pytest.mark.parametrize("mode", ["ordinary", "managed"])
+@pytest.mark.parametrize("action", ["click", "drag"])
+@pytest.mark.parametrize("when", ["stable", "before", "during"])
+def test_approved_owner(managed_window, monkeypatch, mode, action, when):
+    game, parent, state = managed_window
+    binding = game._binding(123)
+    if mode == "ordinary":
+        state.style, state.zoomed = 0x16CF0000, False
+        state.outer = fit.Rect(0, 0, 1938, 1127)
+        binding = replace(binding, monitor=fit.Rect(0, 0, 2560, 1440))
+    current = binding
+    monkeypatch.setattr(game, "_binding", lambda _: current)
+    monkeypatch.setattr(game, "_content_owner", lambda _: (current.pid, current.thread, current.started))
+    game.ensure_render_size()
+    game.finish_window_probe(passed=True)
+    assert (parent.read() is not None) == (mode == "managed")
+    assert (parent.approved.marker is not None) == (mode == "managed")
+    child = WindowSession(parent.path.parent, parent.token)
+    child.approved = parent.approved
+    monkeypatch.setattr(child, "parent_alive", lambda: True)
+    configure_desktop_session(child)
+    game.ensure_render_size()
+    changed = replace(binding, started=binding.started + 1)
+    events = []
+
+    def post(hwnd, message, key, point):
+        nonlocal current
+        events.append((hwnd, message, current.started, current.pid, point))
+        if when == "during" and message == win._WM_LBUTTONDOWN:
+            current = changed
+        return True
+
+    game._user32.PostMessageW.side_effect = post
+    if when == "before":
+        current = changed
+    try:
+        if action == "click":
+            game.click_content((100, 100))
+        else:
+            game.swipe_content((100, 100), (130, 128), 80)
+    except (SceneEvidenceUnconfirmed, PurchaseReceiptUnclear) as error:
+        print("refused", error)
+        if when == "stable":
+            raise
+    print(mode, action, when, events)
+    game._user32.SendInput.assert_not_called()
+    if when == "stable" and action == "drag":
+        assert_drag(events, binding.started, binding.pid)
+        return
+    expected = [] if when == "before" else [win._WM_MOUSEMOVE, win._WM_LBUTTONDOWN]
+    if when == "stable":
+        expected.append(win._WM_LBUTTONUP)
+    assert events == [(123, msg, binding.started, binding.pid, (100 << 16) | 100) for msg in expected]
+
+
+def test_emulator_unchanged_display(rig):
+    rt = rig.build("emulator")
+    assert rig.reads == [(1080, 1920, 3)]
+    rt.click((100, 152), "unchanged")
+    print("landscape", rig.reads, rig.commands, rig.sent)
+    assert rig.sent == [(11, False, ["tap", "100", "100"])]
+    assert not rig.posts.called

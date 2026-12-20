@@ -383,11 +383,9 @@ class Epic7PcWindow:
             pass
 
     def _restore_if_minimized(self, hwnd) -> None:
-        """后台拒绝最小化窗口；前台在有界时间内还原窗口。"""
+        """发现最小化时有界还原：先不抢前台，必要时再 SW_RESTORE。"""
         if not self._user32.IsIconic(hwnd):
             return
-        if self._input_mode == PC_INPUT_BACKGROUND:
-            raise SceneEvidenceUnconfirmed("后台游戏窗口已最小化，原地停止")
         self._emit("模式=PC窗口 事件=已最小化 动作=自动还原")
         for flags in (_SW_SHOWNOACTIVATE, _SW_RESTORE):
             self._user32.ShowWindow(hwnd, flags)

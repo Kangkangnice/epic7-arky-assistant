@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-17
 deciders: 项目维护者
 supersedes: 0006
-superseded_by:
+superseded_by: 0023（仅「最小化时后台停止」一条，其余仍有效）
 ---
 
 # 0022. PC 抓帧与输入按所选通道执行

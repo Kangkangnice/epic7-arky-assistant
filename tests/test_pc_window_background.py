@@ -40,12 +40,20 @@ class InputModeSwitchTests(unittest.TestCase):
         self.assertEqual(self.game.input_mode, PC_INPUT_BACKGROUND)
         self.assertTrue(any("通道=background" in line for line in messages))
 
-    def test_minimized_game_stops_without_touching_window(self):
+    def test_minimized_window_is_restored_before_touching_it(self):
+        """最小化导致客户区 0×0 时需还原；先 SW_SHOWNOACTIVATE，失败再 SW_RESTORE。"""
+        messages: list[str] = []
+        self.game.set_event_sink(messages.append)
         self.game._user32 = MagicMock()
-        self.game._user32.IsIconic.return_value = True
-        with self.assertRaisesRegex(RuntimeError, "最小化"):
-            self.game._restore_if_minimized(123)
-        self.game._user32.ShowWindow.assert_not_called()
+        states = [True, False]  # 第一次问：最小化；ShowWindow 之后再问：已还原
+
+        def iconic(_hwnd):
+            return states.pop(0) if states else False
+
+        self.game._user32.IsIconic.side_effect = iconic
+        self.game._restore_if_minimized(123)
+        self.game._user32.ShowWindow.assert_called_once_with(123, 0x0004)
+        self.assertTrue(any("已最小化" in line for line in messages))
 
     def test_click_dispatches_to_background_when_selected(self):
         self.game.set_input_mode(PC_INPUT_BACKGROUND)

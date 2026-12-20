@@ -1302,7 +1302,7 @@ class Epic7PcWindow:
     def drag_background(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._drag_background(start, end, duration_ms)
 
     def _drag_background(
@@ -1405,7 +1405,7 @@ class Epic7PcWindow:
         duration_ms: int,
     ) -> None:
         """按所选通道发送手势，后台只向游戏窗口投递消息。"""
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         if self._input_mode == PC_INPUT_BACKGROUND:
             return self._drag_background(start, end, duration_ms)
         with self._physical_pixels():
@@ -1505,7 +1505,7 @@ class Epic7PcWindow:
             self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0))
 
     def click(self, point: tuple[int, int]) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         if self._input_mode == PC_INPUT_BACKGROUND:
             self._background_click(point)
             return

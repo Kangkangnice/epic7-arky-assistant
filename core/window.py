@@ -280,7 +280,7 @@ class Epic7Window:
         return render_point
 
     def click(self, point: tuple[int, int]) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._client.tap(*self._to_render(point, "点击"))
 
     def _require_content(self, point: tuple[int, int], action: str) -> None:
@@ -303,7 +303,7 @@ class Epic7Window:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._swipe_render(
             self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
         )

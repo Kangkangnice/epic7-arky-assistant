@@ -444,6 +444,12 @@ class Runtime:
             self._stop_if_requested()
             self._back()
 
+    def check_landscape_input(self) -> None:
+        """The platform may have captured pixels that a later page check rejected."""
+        self._stop_if_requested()
+        if self._input_capture_space != CONTENT_PIXELS:
+            raise SceneEvidenceUnconfirmed("横屏截图未通过检查，须重新判页")
+
     def check_stop(self) -> None:
         """Expose the same stop/report mechanism to interruptible platform waits."""
         self._stop_if_requested()

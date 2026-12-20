@@ -249,6 +249,52 @@ def test_pc_invalidated_target_cannot_be_reused(rig, change, action):
     assert rig.posts.call_count == 3
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("change", ["guard", "legacy-click", "legacy-drag"])
+def test_task_cannot_bypass_rejected_source(rig, backend, change):
+    rt = rig.build(backend)
+    window = rig.pc if backend == "pc" else rig.adb
+
+    def reject(runtime, frame):
+        raise SceneEvidenceUnconfirmed("rejected by guard")
+
+    if change == "guard":
+        rt.set_capture_guard(reject)
+        with pytest.raises(SceneEvidenceUnconfirmed, match="rejected by guard"):
+            rt.capture()
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            rt.click((100, 152), "stale")
+    elif change == "legacy-click":
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            window.click((100, 152))
+    else:
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            window.swipe((100, 152), (130, 180), 80)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.back()
+    assert not rig.sent and not rig.posts.called and not rig.pc._user32.SendInput.called
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypatch):
+    from auto_game_unified.core import content_target
+
+    rt = rig.build(backend)
+    now = content_target.perf_counter()
+    monkeypatch.setattr(content_target, "perf_counter", lambda: now)
+    rt.click((100, 152), "node")
+    now += 0.15
+    rt.click((100, 100), "node_2", content_pixels=True)
+    now += 4.90
+    with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
+        rt.click((100, 152), "expired")
+    if backend == "pc":
+        assert rig.posts.call_count == 6 and rig.pc._test_capture.call_count == 1
+    else:
+        assert rig.sent == [(11, False, ["tap", "100", "100"])] * 2 and len(rig.reads) == 1
+    print("double tap", backend, rig.sent, rig.posts.call_args_list)
+
+
 def test_emulator_swipe_received_once(rig):
     rt = rig.build("emulator")
     rt.swipe((100, 152), (130, 180), 80, "scroll")

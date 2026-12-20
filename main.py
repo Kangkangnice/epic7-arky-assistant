@@ -249,7 +249,7 @@ def _build_runtime(
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
     if not dry_run:
-        game_window.bind_task_input(runtime.check_stop)
+        game_window.bind_task_input(runtime.check_landscape_input)
     if not dry_run and window_backend == "emulator":
         # 实跑模拟器需确认 adb 输入通道，画面可读不代表输入可用。
         # 在日志出口装配后执行自检，以保留探测及恢复过程。

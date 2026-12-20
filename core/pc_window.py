@@ -8,7 +8,7 @@ import ctypes
 import ctypes.wintypes as wintypes
 import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import weakref
 from dataclasses import dataclass, replace
 from time import perf_counter, sleep
@@ -48,6 +48,11 @@ _MOUSEEVENTF_MOVE = 0x0001
 _MOUSEEVENTF_LEFTDOWN = 0x0002
 _MOUSEEVENTF_LEFTUP = 0x0004
 _MOUSEEVENTF_ABSOLUTE = 0x8000
+_MOUSEEVENTF_VIRTUALDESK = 0x4000
+_SM_XVIRTUALSCREEN = 76
+_SM_YVIRTUALSCREEN = 77
+_SM_CXVIRTUALSCREEN = 78
+_SM_CYVIRTUALSCREEN = 79
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _GWL_EXSTYLE = -20
@@ -177,6 +182,7 @@ class _PcContentTarget:
     rect: WindowRect
     managed_borderless: bool
     session: WgcSession | None
+    desktop: WindowRect | None
 
 
 class Epic7PcWindow:
@@ -951,7 +957,8 @@ class Epic7PcWindow:
         rect = native or self._rect(hwnd, require_projection=True)
         if (rect.width, rect.height) != RENDER_SIZE:
             raise SceneEvidenceUnconfirmed("原 PC 客户区尺寸已变化")
-        return _PcContentTarget(hwnd, *owner, rect, native is not None, session)
+        desktop = self._virtual_desktop() if self._input_mode == PC_INPUT_FOREGROUND else None
+        return _PcContentTarget(hwnd, *owner, rect, native is not None, session, desktop)
 
     def _assert_content_target(self, target: _PcContentTarget) -> None:
         self._check_capture_stop()
@@ -967,8 +974,9 @@ class Epic7PcWindow:
 
     @contextmanager
     def _input_target(self) -> Iterator[tuple[_PcContentTarget | None, Callable[[], None]]]:
-        with self._bound_content.task_action() as source:
-            mode = self._input_mode
+        mode = self._input_mode
+        pixels = self._physical_pixels() if mode == PC_INPUT_FOREGROUND else nullcontext()
+        with self._bound_content.task_action() as source, pixels:
             if source is not None:
                 target, check = source
                 if self._find_window() != target.hwnd:
@@ -1400,7 +1408,8 @@ class Epic7PcWindow:
         self._bound_content.clear()
         if self._input_mode == PC_INPUT_BACKGROUND:
             return self._drag_background(start, end, duration_ms)
-        self._swipe_foreground(start, end, duration_ms)
+        with self._physical_pixels():
+            self._swipe_foreground(start, end, duration_ms)
 
     def _swipe_foreground(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
@@ -1440,6 +1449,25 @@ class Epic7PcWindow:
                 f"前台已还原={'是' if restored else '否'}"
             )
 
+    def _virtual_desktop(self) -> WindowRect:
+        metric = self._user32.GetSystemMetrics
+        rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
+                          metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
+        if rect.width <= 1 or rect.height <= 1:
+            raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
+        return rect
+
+    @staticmethod
+    def _desktop_move(point: tuple[int, int], desktop: WindowRect) -> _MouseInput:
+        x, y = point[0] - desktop.left, point[1] - desktop.top
+        if not (0 <= x < desktop.width and 0 <= y < desktop.height):
+            raise SceneEvidenceUnconfirmed("拒绝在虚拟桌面外输入")
+        return _MouseInput(
+            round(x * 65535 / (desktop.width - 1)),
+            round(y * 65535 / (desktop.height - 1)),
+            0, _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK, 0, 0,
+        )
+
     def _send_swipe(
         self,
         start: tuple[int, int],
@@ -1449,26 +1477,16 @@ class Epic7PcWindow:
         check_stop: Callable[[], None] | None = None,
     ) -> None:
         """按下 → 分步移动 → 抬起。步数与间隔照 ``duration_ms`` 均分（约 16ms 一步）。"""
-        desktop_width = self._user32.GetSystemMetrics(0)
-        desktop_height = self._user32.GetSystemMetrics(1)
+        desktop = self._virtual_desktop()
+        first = self._desktop_move(start, desktop)
+        self._desktop_move(end, desktop)  # Validate both endpoints before pressing.
         total = max(int(duration_ms), 16)
         steps = max(int(total / 16), 2)
         delay = total / steps / 1000.0
 
-        def absolute(point: tuple[int, int]) -> _MouseInput:
-            x, y = point
-            return _MouseInput(
-                round(x * 65535 / (desktop_width - 1)),
-                round(y * 65535 / (desktop_height - 1)),
-                0,
-                _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE,
-                0,
-                0,
-            )
-
         if check_stop is not None:
             check_stop()
-        self._send_mouse_input(absolute(start))
+        self._send_mouse_input(first)
         if check_stop is not None:
             check_stop()
         self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0))
@@ -1481,7 +1499,7 @@ class Epic7PcWindow:
                     round(start[0] + (end[0] - start[0]) * ratio),
                     round(start[1] + (end[1] - start[1]) * ratio),
                 )
-                self._send_mouse_input(absolute(point))
+                self._send_mouse_input(self._desktop_move(point, desktop))
                 self._sleep(delay)
         finally:
             self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0))
@@ -1491,7 +1509,8 @@ class Epic7PcWindow:
         if self._input_mode == PC_INPUT_BACKGROUND:
             self._background_click(point)
             return
-        self._foreground_click(point)
+        with self._physical_pixels():
+            self._foreground_click(point)
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Click a raw client pixel through the configured input channel."""
@@ -1600,17 +1619,7 @@ class Epic7PcWindow:
         self, point: tuple[int, int], *, check_stop: Callable[[], None] | None = None,
     ) -> None:
         """用 SendInput 注入 PC 点击，避免 mouse_event 在高 DPI 客户端错位。"""
-        desktop_width = self._user32.GetSystemMetrics(0)
-        desktop_height = self._user32.GetSystemMetrics(1)
-        x, y = point
-        move = _MouseInput(
-            round(x * 65535 / (desktop_width - 1)),
-            round(y * 65535 / (desktop_height - 1)),
-            0,
-            _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE,
-            0,
-            0,
-        )
+        move = self._desktop_move(point, self._virtual_desktop())
         down = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0)
         up = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0)
         if check_stop is not None:

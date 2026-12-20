@@ -3434,6 +3434,8 @@ class RunnerFlowTests(unittest.TestCase):
         incomplete_target = fixture("transmit_select").copy()
         x, y, w, _ = HeroSynthStateMachine._TRANSMIT_HIGHLIGHT_ZONE
         incomplete_target[y + 285 : y + 310, x : x + w] = 0
+        gx, gy, gw, gh = HeroSynthStateMachine._TRANSMIT_GRID_ZONE
+        incomplete_target[gy : gy + gh, gx : gx + gw] = 0
         captures = iter([source, source])
         logs = []
         m = machine(verify_filter=True)
@@ -3464,7 +3466,7 @@ class RunnerFlowTests(unittest.TestCase):
             output,
         )
         self.assertIn(
-            "传送页证据 自动选择=1.000 高亮卡=未识别 格子=1 绿色按钮=1",
+            "传送页证据 自动选择=1.000 高亮卡=未识别 格子=0 绿色按钮=1",
             output,
         )
 
@@ -4090,3 +4092,22 @@ def test_original_hero_sss_material_is_not_clicked(backend):
     assert action is not None
     assert action.name == "abort_imprint_to_transmit"
     assert native.state is HeroSynthState.IMPRINT_ABORTING
+
+
+def test_transmit_grid_filled_without_target_highlight_reaches_transmit():
+    """点击后目标已入传送格且高亮消失：页面仍应就绪并允许开始传送。"""
+    raw = cv2.cvtColor(
+        cv2.imread(str(FIXTURES / "transmit_filled_no_highlight_live_20261219.png")),
+        cv2.COLOR_BGR2RGB,
+    )
+    with matching_backend("emulator"):
+        native = HeroSynthStateMachine(machine().templates, content_pixels=True)
+        native.transmit_phase = TransmitPhase.OPENING
+        native.transmit_target_observation = "saved-card"
+        native.transmit_continuity_intact = True
+        assert native._transmit_target_card(raw) is None
+        assert native._transmit_grid_filled(raw)
+        action = native.next_action(raw)
+    assert action is not None
+    assert action.name == "start_transmit"
+    assert action.in_page_evidence == "grid=1"

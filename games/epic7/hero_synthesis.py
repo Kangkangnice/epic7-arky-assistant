@@ -911,10 +911,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.state = HeroSynthState.TRANSMIT_SELECT
             self.transmit_phase = TransmitPhase.SELECTING
             card = self._transmit_target_card(screen)
-            if card is not None and (
-                self._transmit_green_present(screen)
-                and self._transmit_grid_filled(screen)
-            ):
+            if self._transmit_green_present(screen) and self._transmit_grid_filled(screen):
                 self.state = HeroSynthState.TRANSMIT_CONFIRM
                 return self._simulator_transition_action(
                     "start_transmit",

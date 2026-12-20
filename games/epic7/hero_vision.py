@@ -834,7 +834,10 @@ class HeroVisionMixin:
     def _transmit_page_ready(self, screen: np.ndarray) -> bool:
         return bool(
             self._auto_select_visible(screen)
-            and self._transmit_target_card(screen) is not None
+            and (
+                self._transmit_target_card(screen) is not None
+                or self._transmit_grid_filled(screen)
+            )
             and self._transmit_grid_present(screen)
             and self._transmit_green_present(screen)
         )

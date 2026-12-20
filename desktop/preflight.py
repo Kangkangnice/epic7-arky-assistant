@@ -94,7 +94,7 @@ def preflight_failure_hint(
         "ENV-ADB-001": "未找到模拟器连接工具。可启动模拟器后重试，或在模拟器连接助手中选择品牌、安装目录。",
         "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
         "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
-        "ENV-PC-INIT": "PC 窗口检测初始化失败。请确认游戏已启动并切到窗口模式。仍失败请到日志页导出诊断包。",
+        "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
         "ENV-DPI-001": "无法读取模拟器的 DPI。请确认模拟器连接正常后重新检测。",
@@ -126,7 +126,9 @@ def preflight_failure_hint(
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
     if "PC 游戏处于全屏模式" in detail:
-        return "PC 客户端仅支持窗口模式。关闭游戏内全屏（Alt+Enter）后重新检测。"
+        return "当前全屏模式未通过检测。请按 Alt+Enter 切回普通窗口模式后重新检测。"
+    if "Alt+Enter 开启全屏" in detail:
+        return detail
     if "PC 游戏窗口调整未生效" in detail:
         return f"{detail}。显示分辨率需能容纳 1920 × 1080 客户区和窗口边框。"
     if "PC 游戏窗口调整失败" in detail:

@@ -104,6 +104,7 @@ FILES = {
     ".github/workflows/research-performance.yml": "research_full_tests",
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
+    "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
     "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
     "core/recognition_trace.py": "recognition_trace desktop_report runtime_logging",
     "core/failure_history.py": "desktop_report diagnostic_spool runtime_evidence_diagnostics",

@@ -124,6 +124,7 @@ def pc(monkeypatch):
         return tid
 
     game._user32.IsWindow.side_effect = lambda _: state["exists"]
+    game._user32.GetWindowLongW.return_value = 0x00C00000
     game._user32.IsIconic.return_value = False
     game._user32.GetWindowThreadProcessId.side_effect = process_id
     game._user32.GetForegroundWindow.return_value = 999
@@ -170,6 +171,16 @@ def test_pc_restart_or_rect_change_refuses_input(pc, key, value):
     with pytest.raises(SceneEvidenceUnconfirmed):
         game.click_bound_content(frame, (0, 0))
     game._user32.SetCursorPos.assert_not_called()
+    game._user32.PostMessageW.assert_not_called()
+
+
+def test_pc_display_mode_change_invalidates_bound_click_at_same_origin(pc, monkeypatch):
+    game, state, _ = pc
+    monkeypatch.setattr(game, "_check_display_mode", MagicMock(return_value=state["rect"]))
+    frame = game.capture_bound_content()
+    game._check_display_mode.return_value = None
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        game.click_bound_content(frame, (100, 100))
     game._user32.PostMessageW.assert_not_called()
 
 
@@ -929,6 +940,7 @@ def pc_lobby_os(monkeypatch):
     )
     os_calls.EnumWindows.side_effect = lambda cb, data: cb(state["hwnd"], data)
     os_calls.IsWindow.side_effect = lambda hwnd: hwnd == state["hwnd"]
+    os_calls.GetWindowLongW.return_value = 0x00C00000
     os_calls.IsIconic.return_value = False
     os_calls.GetWindowTextLengthW.return_value = len(window._TITLE)
 

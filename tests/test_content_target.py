@@ -68,6 +68,16 @@ def adb():
     return Epic7Window(client=client), calls, state
 
 
+def test_task_preview_does_not_authorize_or_keep_an_old_action(adb):
+    window, calls, _ = adb
+    window.bind_task_input(lambda: None)
+    window.capture_content()
+    assert window.capture_task_preview().shape == (1080, 1920, 3)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.back()
+    assert not any("exec input" in " ".join(command) for command in calls)
+
+
 def test_adb_bound_playback_has_same_transport_and_one_dispatch(adb):
     window, calls, _ = adb
     frame = window.capture_bound_content()

@@ -3,8 +3,8 @@
 实际使用要求 ADB 可发现、唯一运行中的游戏实例及符合路线的画面与输入口径；
 兼容和放行范围以 docs/STATUS.md 与用户手册为准。
 对上层提供 capture / click / swipe / wake / back / activate / process_id /
-ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982x1132 基准画布，
-顶部 52px 黑边；输入按同一坐标换算。竖屏由 PortraitChannel 处理。
+ensure_input_channel / set_event_sink 等接口。横屏任务截图与输入共用 1920x1080
+游戏内容坐标。竖屏由 PortraitChannel 处理。
 """
 
 from __future__ import annotations
@@ -152,9 +152,23 @@ class Epic7Window:
         """Capture native game RGB; equivalent to capture_content()."""
         return self.capture_content()
 
+    def bind_task_input(self, check_stop: Callable[[], None]) -> None:
+        self._bound_content.bind_task(check_stop)
+
+    def capture_task_preview(self) -> np.ndarray:
+        """Probe the task's display and process without authorizing an action."""
+        self._bound_content.clear()
+        render, _, _ = self._read_bound_content()
+        return render
+
     def capture_content(self) -> np.ndarray:
         """Capture native game RGB without adding borders."""
         self._bound_content.clear()
+        if self._bound_content.task_bound:
+            render, target, started = self._read_bound_content()
+            frame_geometry.require_render_frame(render)
+            self._bound_content.record_source(target, started)
+            return render
         render = self._capture_rgb()
         frame_geometry.require_render_frame(render)
         return render
@@ -275,9 +289,13 @@ class Epic7Window:
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Tap an integer pixel in the raw 1920×1080 game image."""
-        self._bound_content.clear()
         self._require_content(point, "点击")
-        self._client.tap(*point)
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._client.tap(*point)
+                return
+            target, check = source
+            self._client.click_content_target(target, point, after_validation=check)
 
     def swipe(
         self,
@@ -294,12 +312,16 @@ class Epic7Window:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between two raw game pixels without a legacy coordinate transform."""
-        self._bound_content.clear()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
             raise ValueError("滑动时长必须为正整数")
-        self._swipe_render(start, end, duration_ms)
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._swipe_render(start, end, duration_ms)
+                return
+            target, check = source
+            self._client.swipe_content_target(target, start, end, duration_ms, after_validation=check)
 
     def _swipe_render(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
@@ -317,8 +339,12 @@ class Epic7Window:
 
     def back(self) -> None:
         """安卓标准返回键。"""
-        self._bound_content.clear()
-        self._client.back()
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._client.back()
+                return
+            target, check = source
+            self._client.back_content_target(target, after_validation=check)
 
     def activate(self) -> None:
         """ADB 是安卓内部注入，不依赖前台焦点，无需激活窗口。"""

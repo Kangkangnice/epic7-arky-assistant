@@ -545,7 +545,7 @@ class Epic7PcWindow:
             and (after.width, after.height) != RENDER_SIZE
             and self._is_stove_1080p(hwnd, self._monitor_bounds(hwnd))
         ):
-            failure += "。请在游戏内按 Alt+Enter 开启全屏，保持助手后台模式后重新检测"
+            failure += "。在游戏内按 Alt+Enter 开启全屏，保持助手后台模式后重新检测"
         raise RuntimeError(failure)
 
     # ---- capture / input --------------------------------------------------

@@ -86,7 +86,7 @@ BACKENDS: tuple[str, str] = ("emulator", "pc")
 STARTUP_ORDER_HINT = "启动模拟器并进入游戏大厅，确认分辨率为 1920 × 1080（横屏）后检测环境。"
 STARTUP_HINTS: dict[str, str] = {
     "emulator": STARTUP_ORDER_HINT,
-    "pc": "进入大厅后检测。1080P 独立端可用全屏后台模式，其他环境请用普通窗口。",
+    "pc": "进入大厅后检测。1080P 独立端可用全屏后台模式，其他环境使用普通窗口。",
 }
 BACKEND_LABELS: dict[str, str] = {
     "emulator": "安卓模拟器",

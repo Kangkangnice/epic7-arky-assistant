@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -87,7 +88,8 @@ from auto_game_unified.desktop.catalog import (
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
-from auto_game_unified.core.pc_window import PC_INPUT_BACKGROUND
+from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
+from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session, current_session
 from auto_game_unified.desktop.diagnostics import (
     append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
 )
@@ -407,6 +409,8 @@ class QtDesktopWindow(FluentWindow):
         self._checking = False
         self._closing = False
         self._close_after_report = False
+        self._close_after_check = False
+        self._pc_session_error: str | None = None
         self._last_running = False
         # 「使用须知」确认状态。判定与落盘都在 desktop/onboarding.py（产品条款），
         # 这里只管「没同意就别让开始任务亮起来」。
@@ -1912,6 +1916,11 @@ class QtDesktopWindow(FluentWindow):
         self._sync_from_controller()
         self._save_session()
 
+    def _pc_window_for_check(self) -> Epic7PcWindow:
+        if self._pc_session_error is not None:
+            raise RuntimeError(self._pc_session_error)
+        return Epic7PcWindow()
+
     def _on_check_clicked(self) -> None:
         if self._checking or self.worker.running:
             return
@@ -1930,7 +1939,8 @@ class QtDesktopWindow(FluentWindow):
                 self.data_root, target, "manual",
                 lambda: run_preflight(
                     window_backend=target, adb_connection=connection if target == "emulator" else None,
-                    pc_input_mode=input_mode,
+                    pc_input_mode=input_mode, pc_window_factory=self._pc_window_for_check,
+                    pc_manual_check=True,
                 ),
             )
 
@@ -1945,6 +1955,9 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_check_done(self, result: object) -> None:
         self._checking = False
+        if self._close_after_check:
+            self.close()
+            return
         if isinstance(result, tuple):
             backend, result = result
             if backend != self.controller.selected_backend:
@@ -2059,6 +2072,8 @@ class QtDesktopWindow(FluentWindow):
                     lambda: run_preflight(
                         window_backend=backend, adb_connection=connection,
                         pc_input_mode=self.controller.pc_input_mode,
+                        pc_window_factory=self._pc_window_for_check,
+                        pc_manual_check=False,
                     ),
                 )
                 if report.can_start:
@@ -2072,7 +2087,7 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_start_done(self, report: object, error: object) -> None:
         try:
-            if self._closing or self._close_after_report:
+            if self._closing or self._close_after_report or self._close_after_check:
                 return
             if error is not None:
                 if report is not None and report.can_start:
@@ -2105,7 +2120,9 @@ class QtDesktopWindow(FluentWindow):
             self._notify("error", "无法启动", str(caught))
         finally:
             self._checking = False
-            if not self._closing:
+            if self._close_after_check:
+                self.close()
+            elif not self._closing:
                 self._refresh_actions()
 
     def _enter_floating_mode(self, routes: tuple[tuple[str, str], ...]) -> None:
@@ -2790,12 +2807,25 @@ class QtDesktopWindow(FluentWindow):
                 self._refresh_actions()
                 self._notify("info", "本次运行正在收尾", "收尾结束后会自动关闭窗口。")
             return
+        if self._checking:
+            event.ignore()
+            self._close_after_check = True
+            self._notify("info", "环境检测正在收尾", "检测结束后将恢复游戏窗口并退出。")
+            return
+        self._close_after_check = False
         self._close_after_report = False
         # The reader can finish between timer ticks; persist its queued result before quitting.
         self._poll_worker()
         self.floating.hide_all()
         self.run_animation.stop()
         self._closing = True
+        ownership = current_session()
+        if ownership is not None and ownership.owns_window:
+            try:
+                Epic7PcWindow().restore_desktop_window()
+            except Exception as error:
+                self._append_log(f"游戏窗口恢复未完成：{error}")
+                QMessageBox.warning(self, "游戏窗口未恢复", f"{error}\n恢复记录已保留。")
         self._save_session()
         geometry = self.geometry()
         previous = session.load(self._session_path) or session.SessionState()
@@ -2871,6 +2901,18 @@ def main() -> int:
         data_root=DATA_ROOT,
         template_root=TEMPLATE_ROOT,
     )
+    ownership = None
+    if sys.platform == "win32":
+        try:
+            ownership = WindowSession.open_desktop(DATA_ROOT)
+            configure_desktop_session(ownership)
+        except Exception as error:
+            window._pc_session_error = str(error)
+        if ownership is not None:
+            try:
+                Epic7PcWindow().restore_desktop_window()
+            except Exception as error:
+                window._append_log(f"上次游戏窗口未恢复：{error}")
     window.show()
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
@@ -2880,4 +2922,10 @@ def main() -> int:
             window.setEnabled(True)
 
         QTimer.singleShot(500, confirm_update_start)
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        if ownership is not None:
+            # Abnormal process termination leaves the verified recovery record for the next start.
+            configure_desktop_session(None)
+            ownership.close()

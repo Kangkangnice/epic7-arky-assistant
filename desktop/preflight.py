@@ -126,8 +126,8 @@ def preflight_failure_hint(
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
     if "PC 游戏处于全屏模式" in detail:
-        return "当前全屏模式未通过检测。请按 Alt+Enter 切回普通窗口模式后重新检测。"
-    if "Alt+Enter 开启全屏" in detail:
+        return "将游戏切换为窗口模式并进入大厅后，再执行环境检测。"
+    if "游戏所在显示器分辨率不足" in detail or "恢复原窗口失败" in detail:
         return detail
     if "PC 游戏窗口调整未生效" in detail:
         return f"{detail}。显示分辨率需能容纳 1920 × 1080 客户区和窗口边框。"
@@ -236,11 +236,14 @@ def _probe_content_frame(
     return size if content_capture else frame_geometry.REFERENCE_SIZE
 
 
-def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> PreflightReport:
+def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
+              manual_check: bool | None = None) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
 
     stage("pc_calibration")
     try:
+        if manual_check is not None:
+            window.prepare_desktop_probe(manual=manual_check)
         calibration = window.ensure_render_size()
     except Exception as error:
         return _blocked(f"PC 客户端检查未通过：{error}", "ENV-PC-004", error)
@@ -249,12 +252,19 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False) -> Prefli
                  after=[calibration.after.width, calibration.after.height],
                  before_reference="after_window_restore_before_resize")
     stage("capture")
+    finish = getattr(window, "finish_window_probe", None)
     try:
         screen = window.capture_content()
+        checked = _probe_content_frame(screen, content_capture=content_capture)
+        if finish is not None:
+            finish(passed=not isinstance(checked, PreflightReport))
     except Exception as error:
+        if finish is not None:
+            try:
+                finish(passed=False)
+            except Exception as recovery:
+                error = RuntimeError(f"{error}。恢复原窗口失败：{recovery}")
         return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
-
-    checked = _probe_content_frame(screen, content_capture=content_capture)
     if isinstance(checked, PreflightReport):
         return checked
 
@@ -275,6 +285,7 @@ def run_preflight(
     window_factory: Callable[[], Epic7Window] = Epic7Window,
     pc_input_mode: str = PC_INPUT_BACKGROUND,
     pc_window_factory: Callable[[], Epic7PcWindow] = Epic7PcWindow,
+    pc_manual_check: bool | None = None,
     platform_name: str | None = None,
     adb_connection: AdbConnection | None = None,
     content_capture: bool = False,
@@ -305,7 +316,7 @@ def run_preflight(
         try:
             if pc_input_mode != PC_INPUT_BACKGROUND:
                 window.set_input_mode(pc_input_mode)
-            return _probe_pc(window, content_capture=content_capture)
+            return _probe_pc(window, content_capture=content_capture, manual_check=pc_manual_check)
         finally:
             close = getattr(window, "close", None)
             if close is not None:

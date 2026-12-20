@@ -44,6 +44,8 @@
 
 窗口候选只采集相关进程名、标题、客户区、窗口类及状态；不采集无关窗口，不对未验证身份的候选执行输入或校准。
 
+仅接受窗口模式和当前桌面会话确认的无边框窗口。普通校准不足时，STOVE 独立端的 1080P 去边框路径进入正式包实机验收；Steam 不使用该回退。没有授权或游戏所在显示器物理像素不足时停止，而非切到别的显示器或开启游戏原生全屏。退出恢复和未决项见 [0025](decisions/0025-pc-windowed-fit-and-recovery.md)。
+
 ## 来源与持续维护
 
 - [MaaFramework Windows 发现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)

@@ -246,6 +246,16 @@ def validate(data):
                 if (row["status"] == "hit") != bool(row["candidates"]):
                     raise ValueError(f"{device}/{key}/candidates")
                 check_lobby(row, path, device)
+                # B027 has no center correction. One match must prove both facts.
+                if key == "B027" and row["status"] == "hit":
+                    left, top, width, height = row["visible"]
+                    if not any(
+                        item["score"] >= row["threshold"]
+                        and left <= item["point"][0] < left + width
+                        and top <= item["point"][1] < top + height
+                        for item in row["candidates"]
+                    ):
+                        raise ValueError(f"{path}/candidates: no qualifying visible hit")
         shop_row = rows["shop"]
         if not shop_row["templates"] or not shop_row["frames"]:
             raise ValueError(f"{device}/shop/missing evidence")
@@ -259,7 +269,11 @@ def validate(data):
                 raise ValueError(f"{device}/shop/{field}")
         pages = []
         for index, frame in enumerate(shop_row["frames"], 1):
-            check_frame(frame, f"{device}/shop/frames/{index}")
+            frame_path = f"{device}/shop/frames/{index}"
+            for field in ("source", "padding", "archive", "sha256", "frame", "device", "page"):
+                if field not in frame:
+                    raise ValueError(f"{frame_path}/{field}")
+            check_frame(frame, frame_path)
             source = frame["source"]
             if not isinstance(source, list) or len(source) != 2 or not all(
                 isinstance(item, str) and item.strip() for item in source

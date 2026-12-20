@@ -160,3 +160,49 @@ def test_valid_upper_bound(baseline):
     report = deepcopy(baseline)
     report["pc"]["B027"]["candidates"][0]["score"] = 1.0
     assert replay.compare(report, deepcopy(report))[0] == 0
+
+@pytest.mark.parametrize(("point", "delta", "extra", "code"), [
+    ([0, 0], 0, None, 1),
+    ([1650, 378], -0.01, None, 1),
+    ([1650, 378], 0, None, 0),
+    ([1919, 597], 0, ([0, 0], -0.01), 0),
+    ([1649, 378], 0, None, 1),
+    ([1650, 377], 0, None, 1),
+    ([1650, 598], 0, None, 1),
+    ([1920, 378], 0, None, 1),
+    ([0, 0], 0, ([1650, 378], -0.01), 1),
+    ([0, 0], -0.01, ([1650, 378], 0), 0),
+])
+def test_b027_hit_witness(baseline, point, delta, extra, code):
+    report = deepcopy(baseline)
+    row = report["pc"]["B027"]
+    assert row["visible"] == [1650, 378, 270, 220]
+    row["candidates"] = [{"point": point, "score": row["threshold"] + delta}]
+    if extra:
+        row["candidates"].append({"point": extra[0], "score": row["threshold"] + extra[1]})
+    assert replay.compare(report, deepcopy(report))[0] == code
+
+
+@pytest.mark.parametrize("device", replay.DEVICES)
+@pytest.mark.parametrize("field", ["source", "padding"])
+def test_shop_frame_error_location(baseline, device, field):
+    report = deepcopy(baseline)
+    del report[device]["shop"]["frames"][1][field]
+    code, errors = replay.compare(report, deepcopy(report))
+    assert code == 1
+    for side in ("baseline", "candidate"):
+        assert any(side in error and f"{device}/shop/frames/2/{field}" in error for error in errors)
+
+
+def test_backend_restored_on_observation_failure(monkeypatch):
+    from auto_game_unified.core import matcher
+
+    def fail(device):
+        assert matcher.active_backend() == device
+        raise RuntimeError("probe failed")
+
+    monkeypatch.setattr(replay, "_observe", fail)
+    with matcher.matching_backend("pc"):
+        with pytest.raises(RuntimeError, match="probe failed"):
+            replay.observe("emulator")
+        assert matcher.active_backend() == "pc"

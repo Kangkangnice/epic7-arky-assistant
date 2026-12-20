@@ -54,9 +54,9 @@
 
 ## 界面预览
 
-<a href="docs/images/app-preview.png"><img src="docs/images/app-preview.png" alt="任务中心：选择运行环境、勾选任务并查看执行顺序" width="820"></a>
+[![任务中心：选择运行环境、勾选任务并查看执行顺序](docs/images/app-preview.png)](docs/images/app-preview.png)
 
-*任务中心（点击查看原图）。*
+*任务中心（点击查看高清原图）。*
 
 完整任务清单及各客户端的支持情况见[现状速查](docs/STATUS.md)。模拟器连接和运行日志的界面示例见[使用手册](docs/USER_GUIDE.md)。
 

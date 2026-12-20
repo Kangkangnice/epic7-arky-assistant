@@ -148,7 +148,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           QT_QPA_PLATFORM: offscreen
-          QT_SCALE_FACTOR: "1"
+          QT_SCALE_FACTOR: "2"
         run: |
           # Noto Sans CJK SC, SIL OFL; pinned upstream source, used only by the screenshot process.
           $font = Join-Path $env:RUNNER_TEMP 'NotoSansCJKsc-Regular.otf'

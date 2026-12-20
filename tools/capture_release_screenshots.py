@@ -90,7 +90,7 @@ def capture(output: Path) -> None:
             )
             try:
                 print('[preview] Show desktop window', flush=True)
-                window.resize(1060, 700)
+                window.resize(1160, 740)
                 window.show()
                 app.processEvents()
                 if PRODUCT_VERSION not in window.windowTitle():

@@ -84,7 +84,7 @@ def test_running_mascot_floats_continuously_on_the_original_cycle(qt_app, monkey
         animation.stop()
 
 
-def test_running_pose_moves_feet_and_blinks_independently_of_drift(qt_app, monkeypatch):
+def test_flight_trail_and_blink_animate_while_feet_stay_tucked(qt_app, monkeypatch):
     from auto_game_unified.desktop_qt import brand, mascot
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: True)
@@ -97,8 +97,12 @@ def test_running_pose_moves_feet_and_blinks_independently_of_drift(qt_app, monke
 
         # 比较漂浮位移之前的原帧，避免仅平移同一张图也能通过。
         first = pose(0)
-        assert first.copy(138, 269, 100, 32) != pose(270).copy(138, 269, 100, 32)
-        assert pose(480).copy(190, 145, 80, 32) != pose(1560).copy(190, 145, 80, 32)
+        trail = first.copy(0, 160, 100, 88)
+        assert any(trail.pixelColor(x, y).alpha() > 128 for x in range(100) for y in range(88))
+        assert trail != pose(270).copy(0, 160, 100, 88)
+        feet = first.copy(140, 249, 92, 40)
+        assert all(pose(ms).copy(140, 249, 92, 40) == feet for ms in range(60, 3240, 60))
+        assert pose(480).copy(225, 145, 75, 42) != pose(1560).copy(225, 145, 75, 42)
         assert pose(480) == pose(2640)
         assert pose(3240) == first
     finally:

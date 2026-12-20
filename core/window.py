@@ -289,6 +289,7 @@ class Epic7Window:
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Tap an integer pixel in the raw 1920×1080 game image."""
+        self._bound_content.discard_review()
         self._require_content(point, "点击")
         with self._bound_content.task_action() as source:
             if source is None:
@@ -312,6 +313,7 @@ class Epic7Window:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between two raw game pixels without a legacy coordinate transform."""
+        self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:

@@ -77,9 +77,13 @@ class ContentFrameSlot(Generic[_Target]):
         self._source: tuple[_Target, float] | None = None
 
     def clear(self) -> None:
+        self.discard_review()
+        self._source = None
+
+    def discard_review(self) -> None:
+        """Even an invalid input attempt supersedes any explicit one-use review."""
         self._generation += 1
         self._pending = None
-        self._source = None
 
     def bind_task(self, check_stop: Callable[[], None]) -> None:
         self.clear()

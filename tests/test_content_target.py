@@ -68,6 +68,24 @@ def adb():
     return Epic7Window(client=client), calls, state
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("attempt", ["click", "swipe", "duration"])
+def test_invalid_default_attempt_still_cancels_a_pending_bound_frame(pc, adb, backend, attempt):
+    window = pc[0] if backend == "pc" else adb[0]
+    frame = window.capture_bound_content()
+    with pytest.raises((RuntimeError, ValueError)):
+        if attempt == "click":
+            window.click_content((-1, 0))
+        elif attempt == "swipe":
+            window.swipe_content((0, 0), (0, 1080), 100)
+        else:
+            window.swipe_content((0, 0), (0, 10), 0)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
+        window.click_bound_content(frame, (0, 0))
+    pc[0]._user32.PostMessageW.assert_not_called()
+    assert not any("exec input" in " ".join(command) for command in adb[1])
+
+
 def test_task_preview_does_not_authorize_or_keep_an_old_action(adb):
     window, calls, _ = adb
     window.bind_task_input(lambda: None)

@@ -156,7 +156,7 @@ GLOBAL = {
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
-    "core/content_target.py": ("F2", "task_action bind_task record_source begin_legacy_input clear _check_frame_age "
+    "core/content_target.py": ("F2", "task_action bind_task record_source begin_legacy_input clear discard_review _check_frame_age "
                                "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
     "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
                         "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),

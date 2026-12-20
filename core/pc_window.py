@@ -1385,6 +1385,7 @@ class Epic7PcWindow:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between raw client pixels using the configured PC channel."""
+        self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
@@ -1514,6 +1515,7 @@ class Epic7PcWindow:
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Click a raw client pixel through the configured input channel."""
+        self._bound_content.discard_review()
         self._require_content(point, "点击")
         self._check_capture_stop()
         with self._input_target() as (target, check):

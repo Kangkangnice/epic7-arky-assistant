@@ -62,15 +62,22 @@ jobs:
           family=$(git ls-tree -r HEAD | grep -Ev $'\t(README[.]md|docs/maintenance/[^/]+[.]md)$' | sha256sum | cut -d' ' -f1)
           echo "family=$family" >> "$GITHUB_OUTPUT"
 
-  pytest:
+  plan:
     needs: candidate
     if: always() && !cancelled() && needs.candidate.outputs.covered != 'true'
-    name: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft-checks' || 'pytest') || (github.ref_type == 'tag' || inputs.release || inputs.force_full) && 'release-regression' || 'quick-checks' }}
+    name: Prepare checks
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      reused: ${{ steps.prior.outputs.reused }}
+      selection: ${{ steps.prior.outputs.selection }}
+      key: ${{ steps.prior.outputs.key }}
+      business: ${{ steps.prior.outputs.business }}
+      targeted: ${{ steps.targeted.outcome }}
     concurrency:
       group: verify-${{ needs.candidate.outputs.family || github.run_id }}
       queue: max
     runs-on: windows-latest
-    # 整项时限包含依赖安装、前置检查和最终通过记录的登记。
+    # 含依赖安装、前置检查和定向验证。
     timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
@@ -131,7 +138,7 @@ jobs:
         run: |
           python -m pytest -q auto_game_unified/tests/test_status_doc.py auto_game_unified/tests/test_docs_index.py auto_game_unified/tests/test_doc_review.py auto_game_unified/tests/test_new_decision.py auto_game_unified/tests/test_governance_selfcheck.py auto_game_unified/tests/test_core_dependencies.py auto_game_unified/tests/test_route_acceptance.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_cloud_scope.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py
+          python -m pytest -q auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_cloud_scope.py auto_game_unified/tests/test_hero_roster_check.py auto_game_unified/tests/test_full_regression.py auto_game_unified/tests/test_full_regression_shards.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q auto_game_unified/tests/test_unicode_path_guard.py
 
@@ -195,14 +202,6 @@ jobs:
           Write-Output '候选已改变。修改完成后退回草稿再转待审，本轮不自动启动全量。'
           exit 1
 
-      - name: Run test suite (full)
-        id: release_full
-        if: steps.scope.outputs.mode == 'full' && steps.prior.outputs.reused != 'true'
-        working-directory: ${{ github.workspace }}
-        env:
-          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
-        run: python -m pytest -q --durations=10 auto_game_unified/tests
-
       - name: Upload Qt layout evidence when captured
         if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
@@ -212,14 +211,106 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Targeted regression passed (${{ steps.prior.outputs.selection }})
-        if: steps.targeted.outcome == 'success' && steps.prior.outputs.selection != ''
-        run: Write-Output '定向测试通过'
+  full-shards:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.reused != 'true'
+    name: Full regression shard ${{ matrix.shard }}/4
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: auto_game_unified/.python-version
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Run full regression shard
+        env:
+          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
+          SHARD: ${{ matrix.shard }}
+        run: python -m auto_game_unified.tools.full_regression_shards run --shard $env:SHARD --manifest "shards/shard-$env:SHARD.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Qt layout evidence when captured
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt-layout-evidence-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/arky-ui-v3/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
-      - name: Full regression passed (${{ steps.prior.outputs.key }})
-        if: steps.release_full.outcome == 'success' && steps.prior.outputs.key != ''
-        run: Write-Output '完整离线回归通过'
+  pytest:
+    needs: [candidate, plan, full-shards]
+    if: always() && needs.candidate.outputs.covered != 'true'
+    name: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft-checks' || 'pytest') || (github.ref_type == 'tag' || inputs.release || inputs.force_full) && 'release-regression' || 'quick-checks' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require successful checks and exact plan
+        env:
+          CANDIDATE: ${{ needs.candidate.result }}
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          REUSED: ${{ needs.plan.outputs.reused }}
+          SHARDS: ${{ needs.full-shards.result }}
+          KEY: ${{ needs.plan.outputs.key }}
+        run: |
+          set -euo pipefail
+          if [[ "$CANDIDATE" != success || "$PLAN" != success ]]; then
+            echo "::error::候选准备或前置验证未通过"
+            exit 1
+          fi
+          if [[ "$MODE" == full && "$REUSED" != true ]]; then
+            if [[ "$SHARDS" != success || ! "$KEY" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::全量回归缺少同一候选的四组成功结果"
+              exit 1
+            fi
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.reused != 'true'
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.reused != 'true'
+        with:
+          pattern: full-shard-${{ github.run_attempt }}-*
+          path: shard-manifests
+      - name: Verify complete full-suite coverage
+        id: full_coverage
+        if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.reused != 'true'
+        env:
+          PLANNED_KEY: ${{ needs.plan.outputs.key }}
+        run: python3 -m auto_game_unified.tools.full_regression_shards verify --directory shard-manifests --expected-key "$PLANNED_KEY"
 
-      - name: Business regression passed (${{ steps.prior.outputs.business }})
-        if: steps.release_full.outcome == 'success' && steps.prior.outputs.business != ''
-        run: Write-Output '仅供同一 PR 补充说明时核对'
+      - name: Targeted regression passed (${{ needs.plan.outputs.selection }})
+        if: needs.plan.outputs.targeted == 'success' && needs.plan.outputs.selection != ''
+        run: echo '定向测试通过'
+
+      - name: Full regression passed (${{ needs.plan.outputs.key }})
+        if: steps.full_coverage.outcome == 'success' && needs.plan.outputs.key != ''
+        run: echo '完整离线回归通过'
+
+      - name: Business regression passed (${{ needs.plan.outputs.business }})
+        if: steps.full_coverage.outcome == 'success' && needs.plan.outputs.business != ''
+        run: echo '仅供同一 PR 补充说明时核对'

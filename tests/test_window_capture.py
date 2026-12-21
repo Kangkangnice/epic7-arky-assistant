@@ -10,12 +10,54 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
+from auto_game_unified.core.adb_connection import AdbConnection
+from auto_game_unified.core.emulator_adb import GAME_PACKAGES, EmulatorNotFound
 from auto_game_unified.core.window import (
     Epic7Window,
     WindowRect,
     WindowViewport,
 )
+
+
+@pytest.mark.parametrize("title", ["第七史诗", "第七史詩", "MuMu 模擬器"])
+@pytest.mark.parametrize("game_running", [True, False])
+def test_emulator_device_discovery_does_not_depend_on_window_title(monkeypatch, title, game_running):
+    from auto_game_unified.core import window
+
+    serial = "emulator-5554"
+    package = GAME_PACKAGES[0]
+    commands = []
+
+    def runner(_adb, args, **_kwargs):
+        commands.append(args)
+        if args == ["devices"]:
+            stdout = f"{serial}\tdevice\n".encode()
+        elif args[:4] == ["-s", serial, "shell", "dumpsys"]:
+            foreground = package if game_running else "com.example.notagame"
+            stdout = f"topResumedActivity: ActivityRecord{{abc u0 {foreground}/.Main t42}}\n".encode()
+        elif args == ["-s", serial, "shell", "pidof", package]:
+            stdout = b"4321\n"
+        elif args == ["-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
+            stdout = b"12345678-1234-1234-1234-123456789abc\n"
+        else:
+            raise AssertionError(args)
+        return subprocess.CompletedProcess(args, 0, stdout, b"")
+
+    monkeypatch.setattr(window, "_adb_version", lambda _: "1.0.41")
+    monkeypatch.setattr(window, "_run", runner)
+    adb = Path("adb.exe").resolve()
+    connection = AdbConnection(adb_path=str(adb), serial=serial)
+    if not game_running:
+        with pytest.raises(EmulatorNotFound, match="未找到正在运行第七史诗"):
+            Epic7Window(title, adb_path=adb, connection=connection)
+        assert not any("pidof" in args for args in commands)
+        return
+    emulator = Epic7Window(title, adb_path=adb, connection=connection)
+    assert emulator.connection.serial == serial
+    assert emulator.connection.expected_package == package
+    assert emulator.connection.expected_boot_identity
 
 
 def _client(adb_path="D:/epic7/adb.exe", serial="emulator-5554", pid=4321):

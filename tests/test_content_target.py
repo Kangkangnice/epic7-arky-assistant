@@ -942,10 +942,11 @@ def pc_lobby_os(monkeypatch):
     os_calls.IsWindow.side_effect = lambda hwnd: hwnd == state["hwnd"]
     os_calls.GetWindowLongW.return_value = 0x00C00000
     os_calls.IsIconic.return_value = False
-    os_calls.GetWindowTextLengthW.return_value = len(window._TITLE)
+    title = "第七史詩"
+    os_calls.GetWindowTextLengthW.return_value = len(title)
 
     def read_title(_hwnd, out, _size):
-        out.value = window._TITLE
+        out.value = title
         return len(out.value)
 
     def read_process(hwnd, pointer):

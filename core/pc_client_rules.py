@@ -9,9 +9,11 @@ class PcClientRule:
     window_titles: tuple[str, ...]
 
 
+CHINESE_WINDOW_TITLES = ("第七史诗", "第七史詩")
+
 PC_CLIENTS = (
-    PcClientRule("stove", "epicseven.exe", ("第七史诗",)),
-    PcClientRule("steam", "epicseven_steam.exe", ("第七史诗", "Epic Seven")),
+    PcClientRule("stove", "epicseven.exe", CHINESE_WINDOW_TITLES),
+    PcClientRule("steam", "epicseven_steam.exe", (*CHINESE_WINDOW_TITLES, "Epic Seven")),
 )
 
 

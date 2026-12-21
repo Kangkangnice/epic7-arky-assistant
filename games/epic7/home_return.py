@@ -37,10 +37,6 @@ from auto_game_unified.core.failure_history import freeze_before_retry, operatio
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
-from auto_game_unified.games.epic7.unknown_screen import (
-    LobbySpectatorWake,
-    SpectatorWakeResult,
-)
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     REFERENCE_SIZE,
     REGIONS as LABYRINTH_REGIONS,
@@ -182,7 +178,6 @@ def return_home_v2(
     stop_probe: Optional[Callable[[np.ndarray], bool]] = None,
     sleep: Callable[[float], None] = default_sleep,
     poll_seconds: float = 0.5,
-    spectator_wake: Optional[LobbySpectatorWake] = None,
 ) -> np.ndarray:
     """把游戏送回大厅（v2）。
 
@@ -211,8 +206,7 @@ def return_home_v2(
     就问一次，返回 True 就当场停下、把这一帧交还调用方）。它必须排在**所有动作之前**
     —— 排在后面的话，一个认不出页面的接力点会被 ESC 先按掉。
 
-    ``spectator_wake`` 用于回大厅路径中身份未知的有效帧；由注入的有界唤醒器确认条件，
-    输入后重新判页。未装配时跳过。
+    画面有效且连续判页稳定后，若没有可用的点击动作，按一次 ESC 并重新观察。
 
     返回「到家」的那一帧（或者接力命中的那一帧）。
     """
@@ -460,22 +454,7 @@ def return_home_v2(
                 sleep(poll_seconds)
                 continue
 
-        # 身份未知时询问有界大厅观赏模式唤醒器；输入后交回主循环重新识别。
-        if observed == "unknown" and spectator_wake is not None:
-            spectator = spectator_wake.handle(screen, context="等大厅")
-            if spectator is SpectatorWakeResult.CLICKED:
-                runtime.log("模式=导航 流程=v2 状态=观赏模式点中心已发出 验收=下一帧认页面")
-                stable.reset()
-                sleep(poll_seconds)
-                continue
-
-            if content_pixels and spectator is SpectatorWakeResult.WAITING:
-                sleep(poll_seconds)
-                continue
-        if observed == "unknown" and content_pixels:
-            raise SceneEvidenceUnconfirmed("原图未确认回大厅路径，未发送未知页返回操作")
-
-        # ⑧ 都不是 ⇒ 按 ESC 退一层。
+        # 未找到可用返回动作：按一次 ESC，重新观察后再决定下一步。
         back_count = verifier.press_esc(back_count, observed, screen, "兜底")
         stable.reset()
 

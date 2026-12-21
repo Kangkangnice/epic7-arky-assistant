@@ -648,7 +648,8 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
     expected = ShopPhase.SCAN_BOTTOM if path == "ordered" else ShopPhase.STOPPED
     # SCAN_BOTTOM is the runner's next phase, not proof of the physical bottom.
     planned = [((1300, 798), (1300, 168), 500)] * (1 if path == "ordered" else 2)
-    assert replay(raw, original, native=True) == replay(legacy, measured, native=False) == (expected, planned)
+    assert replay(legacy, measured, native=False) == (expected, planned)
+    assert replay(raw, original, native=True) == (expected, planned[:1])
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
@@ -1248,7 +1249,7 @@ def test_resumed_run_returns_the_list_to_the_top_before_scanning():
     assert swipes == [((1300, 220), (1300, 850), 500)], "回顶只滑一次，方向是往下拖"
     assert scans and scans[0] == 1, "第一次扫描时回顶滑动必须已经发生过"
     assert machine.resumed_at_shop
-    assert any("接力准备=列表回到顶部" in log for log in logs)
+    assert any("接力准备=尝试回顶" in log for log in logs)
     assert any("接力准备=列表已静止" in log for log in logs)
 
 
@@ -1416,3 +1417,66 @@ def test_shelf_swipe_endpoints_are_equivalent_and_reverse_without_second_offset(
     runner._swipe_shelf(toward_bottom=False)
     first, last = ((1300, 798), (1300, 168)) if raw else ((1300, 850), (1300, 220))
     assert inputs == [(first, last, 500), (last, first, 500)]
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("case", "should_complete"), [
+    ("top-to-bottom", True), ("bottom-to-top", True),
+    ("reversed-order", False), ("replaced-list", False),
+    ("reverse-no-motion", False), ("popup-last-only", False),
+    ("return-then-retry", False), ("already-top-unproven", False),
+])
+def test_native_shelf_roll_requires_order_continuity_and_no_resend(backend, case, should_complete):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    top, bottom, popup, other = [
+        frame_geometry.render_view(_fixture(name)).copy() for name in (
+            "shop_scroll_top_live_20260914_a", "shop_scroll_bottom_live_20260914_a",
+            "refresh_confirm_live", "refresh_after_20261106",
+        )
+    ]
+    reverse = case in {"bottom-to-top", "reverse-no-motion", "already-top-unproven"}
+    source = bottom if case in {"reversed-order", "bottom-to-top", "reverse-no-motion"} else top
+    after = {
+        "top-to-bottom": [bottom, bottom],
+        "bottom-to-top": [top, top, top],
+        "reversed-order": [top, top],
+        "replaced-list": [other, other],
+        "reverse-no-motion": [bottom] * 3,
+        "popup-last-only": [popup] * 5 + [top, bottom, bottom],
+        "return-then-retry": [bottom, top, bottom, top],
+        "already-top-unproven": [top] * 3,
+    }[case]
+    frames = iter([source] * (2 if reverse else 1) + after)
+    clock, clicks, swipes = _Clock(), [], []
+    runtime = Runtime(
+        lambda: next(frames, after[-1]), clicks.append,
+        swipe=lambda a, b, ms: swipes.append((a, b, ms)),
+        emit=lambda _: None, monotonic=clock.now,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+    machine = ShopRefreshStateMachine(1)
+    runner = ShopRefreshRunner(
+        machine, runtime, observer=observer, sleep=clock.sleep,
+        poll_seconds=.1, transaction_timeout=.6,
+    )
+
+    def roll():
+        if reverse:
+            runner._reset_list_to_top_after_resume()
+        else:
+            machine.complete_top_scan()
+            before = runtime.capture()
+            runner._scroll_to_bottom(before, runner._observe(before))
+
+    if should_complete:
+        roll()
+        assert machine.phase is (ShopPhase.SCAN_TOP if reverse else ShopPhase.SCAN_BOTTOM)
+    else:
+        with pytest.raises(RuntimeError, match="回顶结果不明确|滚动到底部结果不明确"):
+            roll()
+        assert machine.phase is ShopPhase.STOPPED
+    start, end = (1300, 798), (1300, 168)
+    assert swipes == ([(end, start, 500)] if reverse else [(start, end, 500)])
+    assert clicks == []

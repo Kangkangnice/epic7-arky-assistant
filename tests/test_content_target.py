@@ -1378,3 +1378,68 @@ def test_adb_bound_click_stop_rechecked_after_revalidating_device(adb):
     assert not any("input touchscreen" in " ".join(call) for call in calls)
     with pytest.raises(SceneEvidenceUnconfirmed):
         window.click_bound_content(frame, (0, 0), check_stop=check_stop)
+
+
+def test_exact_measurements_reuse_only_the_same_frame_inputs():
+    from auto_game_unified.core import matcher
+
+    search = np.arange(8 * 8 * 3, dtype=np.uint8).reshape((8, 8, 3))
+    template = search[:3, :3].copy()
+    changed = search.copy()
+    changed[1, 2, 0] ^= 1
+    with patch.object(matcher, "_compute_best_match", wraps=matcher._compute_best_match) as compute:
+        with matcher.FrameTemplateMeasurements().use():
+            best = matcher.best_match(search, template)
+            assert matcher.best_match(search.copy(), template.copy()) == best
+            assert compute.call_count == 1
+            matcher.best_match(changed, template)
+            matcher.best_match(search, template, mode=matcher.MATCH_MODE_SMOOTH)
+            assert compute.call_count == 3
+        with matcher.FrameTemplateMeasurements().use():
+            assert matcher.best_match(search, template) == best
+        assert compute.call_count == 4
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, monkeypatch, actual_lobby_render):
+    from contextlib import nullcontext
+    from threading import get_ident
+    from types import SimpleNamespace
+
+    from auto_game_unified.core import matcher
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools import lobby_battle_acceptance
+
+    first, second = actual_lobby_render.copy(), actual_lobby_render.copy()
+    first[0, 0, 0] = 17
+    second[0, 0, 0] = 42
+    first.flags.writeable = second.flags.writeable = False
+    observed_native = []
+    observed_legacy = []
+    main_thread = get_ident()
+
+    def observe_original(frame):
+        observed_native.append((int(frame[0, 0, 0]), matcher.active_backend(), get_ident()))
+        return SimpleNamespace(status="not_covered", reason="unverified-foreground")
+
+    def observe_legacy(frame):
+        assert len(observed_native) == 2
+        native = frame_geometry.render_view(frame)
+        observed_legacy.append((int(native[0, 0, 0]), matcher.active_backend(), get_ident()))
+        return False
+
+    guard = MagicMock(inspect_original=observe_original, legacy_navigation_is_blocked=observe_legacy)
+    navigator = MagicMock()
+    navigator.observe_navigation_blocker_content.return_value = None
+    navigator.observe_lobby_anchors_content.return_value = 1
+    navigator._locate.return_value = matcher.Match((1818, 538), 1.0)
+    navigator._observe_page.return_value = SimpleNamespace(name="lobby")
+    navigator._click_offset.return_value = (0, 0)
+    monkeypatch.setattr(lobby_battle_acceptance, "prepare_literal_ocr", lambda: None)
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    with matcher.matching_backend("emulator"), (matcher.observe_match_entries() if tracked else nullcontext()):
+        assert make_lobby_battle_review(navigator, guard, step)(first, second) == (1818, 486)
+
+    for recorded in (observed_native, observed_legacy):
+        assert sorted((value, backend) for value, backend, _ in recorded) == [(17, "emulator"), (42, "emulator")]
+        assert all((thread == main_thread) is tracked for _, _, thread in recorded)

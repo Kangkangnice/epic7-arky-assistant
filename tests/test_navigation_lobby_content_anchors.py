@@ -9,8 +9,8 @@ from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
-from auto_game_unified.games.epic7.navigation_plan import NavigationPlan, NavigationStep
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tools.frame_geometry_check import inspect_native_lobby_battle
@@ -105,12 +105,12 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize("name", [
-    "lobby_bright_illustration_live_20261215",
-    "lobby_dark_portrait_live_20261121",
-    "lobby_battle_event_badge_pc_live_20261203",
+@pytest.mark.parametrize(("name", "evidence"), [
+    ("lobby_bright_illustration_live_20261215", "aligned_text"),
+    ("lobby_dark_portrait_live_20261121", "ordinary_template"),
+    ("lobby_battle_event_badge_pc_live_20261203", "event_badge"),
 ])
-def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, monkeypatch):
+def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, evidence, monkeypatch):
     lobby = frame_geometry.render_view(_archive(name)).copy()
     # Different scenes are archived independently; the mock dispatch moves
     # from the real lobby image to a real accepted Battle menu image.
@@ -123,10 +123,9 @@ def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, monkeypatch)
         raw_landscape_capture=True, landscape_input_is_content=True,
     )
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
-    plan = NavigationPlan(
-        "battle_probe", (NavigationStep("lobby", ("season_menu", "battle_menu"),
-                                       "lobby_battle", "进入战斗"),),
-    )
+    declared = MODE_SPECS["labyrinth_stone"].navigation_plan
+    assert declared is not None and declared.steps[0].anchor == "lobby_battle"
+    plan = replace(declared, steps=declared.steps[:1], resume_entries=frozenset())
 
     def no_legacy_rebuild(*_args, **_kwargs):
         pytest.fail("native Battle entry must not rebuild the full compatibility canvas")
@@ -144,10 +143,36 @@ def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, monkeypatch)
     with matching_backend(backend):
         nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
         assert nav.observe(lobby).name == "lobby"
-        nav.navigate("battle_probe", plan=plan)
-    assert len(points) == 1
-    assert abs(points[0][0] - 1818) <= 8
-    assert abs(points[0][1] - 486) <= 8
+        event_reads = []
+        fallback_reads = []
+        event_reader = navigation.find_exact_text
+        fallback_reader = navigation.locate_battle_in_unpadded_render
+
+        def read_event(screen, region, expected, reference_size, **kwargs):
+            match = event_reader(screen, region, expected, reference_size, **kwargs)
+            if expected == "EVENT":
+                event_reads.append(match)
+            return match
+
+        def read_fallback(screen, template):
+            match = fallback_reader(screen, template)
+            fallback_reads.append(match)
+            return match
+
+        monkeypatch.setattr(navigation, "find_exact_text", read_event)
+        monkeypatch.setattr(navigation, "locate_battle_in_unpadded_render", read_fallback)
+        nav.navigate(declared.mode, plan=plan)
+    assert points == [(1818, 486)]
+    if evidence == "ordinary_template":
+        assert event_reads == fallback_reads == []
+    elif evidence == "event_badge":
+        # The EVENT ROI begins at x=1750; check the actual badge alignment.
+        assert any(match is not None and abs(1750 + match.center[0] - 1818) <= 20
+                   for match in event_reads)
+        assert fallback_reads == []
+    else:
+        assert any(match is not None and match.center == (1818, 486)
+                   for match in fallback_reads)
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

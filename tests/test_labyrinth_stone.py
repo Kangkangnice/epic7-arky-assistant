@@ -1007,9 +1007,15 @@ def test_runner_fails_loudly_when_the_pass_was_blocked(monkeypatch):
     with pytest.raises(RuntimeError) as caught:
         runner.run(max_cycles=1)
 
-    assert "没做成" in str(caught.value)
-    assert "找不到通往流浪商人的出口" in str(caught.value)
-    assert any("这一趟没做成" in message for message in runtime.messages)
+    expected = "未识别到通往流浪商人的出口；未购入目标商品，已返回大厅"
+    assert str(caught.value) == expected
+    assert any("停止=未识别到通往流浪商人的出口" in message for message in runtime.messages)
+
+    from auto_game_unified.games.epic7.daily_tasks import DailyOutcome, DailyReport
+
+    report = DailyReport([DailyOutcome("labyrinth_stone", "迷宫强化石", "failed", detail=str(caught.value))])
+    assert report.result_lines()[-1] == f"迷宫强化石 · 失败 · {expected}"
+    assert f"• 迷宫强化石\n失败 · {expected}" in report.notification_text()
     # **先回家，随后报错**：人必须真的走完退出链路，不能把人丢在迷宫里。
     assert [name for _, name in runtime.clicks] == [
         "open-labyrinth",

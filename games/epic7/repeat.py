@@ -541,7 +541,7 @@ class RepeatRunner(ModeRunnerBase):
     def _on_action_exhausted(self, action: RepeatAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
-            self.resource_reason = "生命之叶确认多次后未见动作出口证据"
-            self.runtime.log("模式=重复刷图 停止=生命之叶确认多次后未见动作出口证据")
+            self.resource_reason = "多次确认补充体力后，仍未确认体力补充结果"
+            self.runtime.log("模式=重复刷图 停止=多次确认补充体力后，仍未确认体力补充结果")
             return True
         return False

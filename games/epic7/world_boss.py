@@ -97,10 +97,16 @@ class AttemptsExhausted(ResourceExhausted):
     实际结算场次由 battles_done 单独记录。
     """
 
-    stop_label = "今日次数已用完"
+    stop_label = "本次无法进入首领战"
     # 今日次数打完（或进场前就已用完）是内容到底的自然终点：结果词写「完成」，
     # 实际打了几场由 ``battles_done`` 如实报在轮次里，不用资源限制口径吓人。
     natural_end = True
+
+
+class ConfirmedAttemptsExhausted(AttemptsExhausted):
+    """按钮次数读数明确为零。"""
+
+    stop_label = "今日次数已用完"
 
 
 class WorldBossState(Enum):
@@ -1133,7 +1139,7 @@ class WorldBossStateMachine:
             if self._locate(screen, "manage_support_team") is not None:
                 self.stop_basis = "主页按钮为「管理辅助队伍」"
                 raise AttemptsExhausted(
-                    "主页按钮为「管理辅助队伍」（今日次数已用完或未开放）"
+                    "主页按钮为「管理辅助队伍」，未提供出战入口"
                     + (f"；{note}" if note else "")
                 )
             # 优先读次数；仅 OCR 未知时使用颜色判据。
@@ -1143,14 +1149,14 @@ class WorldBossStateMachine:
             if attempts is not None:
                 if attempts <= 0:
                     self.stop_basis = f"主页按钮读到 {attempts}/2"
-                    raise AttemptsExhausted(
+                    raise ConfirmedAttemptsExhausted(
                         f"主页按钮读到 {attempts}/2（今天次数已用完）"
                         + (f"；{note}" if note else "")
                     )
             elif not select_team_enabled(screen, content_pixels=self.content_pixels):
-                self.stop_basis = "主页「选择队伍」已变灰（次数读不出，按颜色判断）"
+                self.stop_basis = "主页「选择队伍」显示为灰色，剩余次数未确认"
                 raise AttemptsExhausted(
-                    "主页「选择队伍」已变灰（按钮上的次数没读出来，按颜色判断）"
+                    "主页「选择队伍」显示为灰色，剩余次数未确认"
                     + (f"；{note}" if note else "")
                 )
             return self._action(
@@ -1350,7 +1356,7 @@ class WorldBossRunner(ModeRunnerBase):
         if self.runtime.dry_run:
             return ""
         if not self.battles_done:
-            basis = self.machine.stop_basis or "未记录收工依据"
+            basis = self.machine.stop_basis or "未记录结束依据"
             return f"{basis}，本轮未记录首领战结算"
         return f"完成首领战 {self.battles_done} 场"
 
@@ -1466,7 +1472,7 @@ class WorldBossRunner(ModeRunnerBase):
     def _on_action_exhausted(self, action: WorldBossAction, screen) -> bool:
         if action.name == "stamina_confirm":
             self.resource_exhausted = True
-            self.resource_reason = "生命之叶确认多次后未见动作出口证据"
-            self.runtime.log("模式=世界首领战 停止=生命之叶确认多次后未见动作出口证据")
+            self.resource_reason = "多次确认补充体力后，仍未确认体力补充结果"
+            self.runtime.log("模式=世界首领战 停止=多次确认补充体力后，仍未确认体力补充结果")
             return True
         return False

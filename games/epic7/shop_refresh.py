@@ -778,7 +778,7 @@ class ShopRefreshRunner:
         if source_screen is not None:
             purchase_evidence["purchase_source"] = source_screen
         raise self._failure(
-            "购买结果不明确，未取得购买回执",
+            "购买结果待确认：未取得购买回执",
             last_screen,
             evidence=purchase_evidence,
         )

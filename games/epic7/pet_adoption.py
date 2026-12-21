@@ -320,8 +320,8 @@ class PetAdoptionStateMachine:
         match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
-                f"宠物领养画面[{state_label(self.state)}]里找不到锚点 {name}；"
-                "为避免点到不知名的位置，已安全停止"
+                f"宠物领养画面[{state_label(self.state)}]未识别到所需控件：{name}；"
+                "已停止，未点击目标控件"
             )
         return match
 
@@ -463,8 +463,8 @@ class PetAdoptionStateMachine:
                 source_page=state_label(PetAdoptionState.ADOPT_POPUP),
                 target_pages=(state_label(PetAdoptionState.HOUSE),),
                 reason=(
-                    f"免费标记与免费提示都没出现、只剩付费券@{paid.center}，"
-                    f"今日免费额度已用完；只点底部「点击关闭」@{close.center}"
+                    f"未识别到免费标记或免费提示，已识别到付费券@{paid.center}，"
+                    f"不执行付费领养；选择底部「点击关闭」@{close.center}"
                 ),
             )
         raise UnrecognizedScreen(
@@ -697,7 +697,7 @@ class PetAdoptionStateMachine:
             self._confirmed_page = ""
             raise UnrecognizedScreen(
                 f"宠物领养画面[{state_label(self.state)}]未识别；"
-                "未登记页面已安全停止并留证，不猜测坐标"
+                "已停止并保留诊断证据"
             )
         self.state = page
         self._confirmed_page = state_label(page)

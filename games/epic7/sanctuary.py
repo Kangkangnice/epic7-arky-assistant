@@ -178,8 +178,8 @@ class SanctuaryStateMachine:
         match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
-                f"圣域收菜画面[{state_label(self.state)}]里找不到锚点 {name}；"
-                "为避免点到不知名的位置，已安全停止"
+                f"圣域收菜画面[{state_label(self.state)}]未识别到所需控件：{name}；"
+                "已停止，未点击目标控件"
             )
         return match
 
@@ -409,7 +409,7 @@ class SanctuaryRunner(ModeRunnerBase):
             sources = "、".join(dict.fromkeys(self._claimed_sources))
             return f"已确认领取：{sources}；奖励种类和数量未读取"
         if self.machine.completed_cycles >= 1:
-            return "本次没有确认到领取记录；检查结束时没看到可领产出"
+            return "未确认领取结果；巡检结束时未识别到可领取产出"
         return ""
 
     def __init__(

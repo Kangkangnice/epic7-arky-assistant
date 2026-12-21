@@ -252,7 +252,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
-                f"{ROUTE_LABEL}画面里找不到锚点 {name}；为避免点到不知名的位置，已安全停止"
+                f"{ROUTE_LABEL}未识别到所需控件：{name}；已停止，未点击目标控件"
             )
         return match
 

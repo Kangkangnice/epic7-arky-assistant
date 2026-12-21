@@ -64,6 +64,12 @@ class ActivityStoryCleared(StaminaExhausted):
     stop_label = "本期活动剧情已看完"
 
 
+class ActivityStoryProgressUnconfirmed(ActivityStoryCleared):
+    """章节画面未确认推进，保留原退出类型。"""
+
+    stop_label = "未确认活动剧情推进"
+
+
 # ── 观看故事页 ────────────────────────────────────────────────────────────────
 # 左上角标题。区域刻意只罩住那一行：主线的关卡入口也有一颗白字「观看故事」按钮，
 # 但它在右下角 (1450,930,470,202)，两边靠区域互不打扰。
@@ -436,9 +442,8 @@ class ActivityStoryStateMachine(StoryStateMachine):
             else:
                 self._progress_misses += 1
                 if self._progress_misses >= _PROGRESS_MISS_LIMIT:
-                    raise ActivityStoryCleared(
-                        "本期活动剧情已看完：连续"
-                        f"{self._progress_misses} 次点完后画面没有往前走"
+                    raise ActivityStoryProgressUnconfirmed(
+                        f"连续 {self._progress_misses} 次返回后，未确认剧情推进"
                         f"（变化像素={pixels}，阈值={_PROGRESS_CHANGED_PIXELS}）"
                     )
 

@@ -555,6 +555,9 @@ class BlacksmithStateMachine:
     def _center(self, screen: np.ndarray, key: str) -> tuple[int, int]:
         match = self._locate(screen, key)
         if match is None:
+            button = {"storage_sell_all": "全部出售", "challenge_bar": "挑战"}.get(key)
+            if button is not None:
+                raise UnrecognizedScreen(f"铁匠之路未识别到「{button}」按钮")
             raise UnrecognizedScreen(f"铁匠之路无法确认按钮位置：{key}")
         return match.center
 

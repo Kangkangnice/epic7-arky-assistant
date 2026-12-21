@@ -243,7 +243,7 @@ class UnknownOutcomeEvidenceTests(unittest.TestCase):
 
         self.assertEqual(1, runner.outcome_tally[ArenaOutcome.UNKNOWN])
         logged = " ".join(str(call.args[0]) for call in runtime.log.call_args_list)
-        self.assertIn("战绩认不出 锚点分数", logged)
+        self.assertIn("胜负未确认 锚点分数", logged)
         self.assertIn("result_victory=", logged)
         self.assertIn("result_defeat=", logged)
         runtime.save_diagnostic.assert_called_once()
@@ -354,7 +354,7 @@ class OutcomeNotificationTests(unittest.TestCase):
             main_module._notify_live(live=True, report=report)
 
         _title, content = send.call_args.args
-        self.assertIn("• 主线\n失败 · 操作后没看到预期页面", content)
+        self.assertIn("• 主线\n失败 · 操作后未确认进入预期页面", content)
         self.assertNotIn("enter_shop", content)
         self.assertNotIn("诊断目录", content)
         self.assertIn("enter_shop", report.summary_line())

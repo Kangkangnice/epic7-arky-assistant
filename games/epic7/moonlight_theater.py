@@ -353,8 +353,8 @@ class MoonlightStateMachine:
         match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
-                f"月光剧场画面[{state_label(self.state)}]里找不到锚点 {name}；"
-                "为避免点到不知名的位置，已安全停止"
+                f"月光剧场画面[{state_label(self.state)}]未识别到所需控件：{name}；"
+                "已停止，未点击目标控件"
             )
         return match
 
@@ -631,7 +631,7 @@ class MoonlightStateMachine:
             point=card.center,
             source_page=state_label(MoonlightState.ENTRY),
             target_pages=(state_label(MoonlightState.LIST),),
-            reason="点进剧场选择页（有免费先打免费，没有就看看有没有门票）",
+            reason="进入剧场选择页，优先检查免费观览资格",
         )
 
     def _at_list(self, screen: np.ndarray) -> Optional[MoonlightAction]:

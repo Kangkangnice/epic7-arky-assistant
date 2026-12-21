@@ -1004,7 +1004,7 @@ class SideStoryStateMachine(StoryStateMachine):
             return (
                 f"已连续 {self._arrow_misses} 帧没看到「下一关」箭头，"
                 f"这一段已经可以认定打完了，但左下角「离开」这一帧没认出来；"
-                f"在等它出现，认不出就不点"
+                f"等待确认目标控件，未发送点击"
             )
         return (
             f"这一页是打完一关后停留的场景页，右下角「下一关」箭头没出现"

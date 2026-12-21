@@ -439,7 +439,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         )
         if match is None:
             raise UnrecognizedScreen(
-                f"装备制作画面里找不到锚点 {name}；为避免点到不知名的位置，已安全停止"
+                f"装备制作未识别到所需控件：{name}；已停止，未点击目标控件"
             )
         return match
 

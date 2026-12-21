@@ -863,7 +863,7 @@ class ExpeditionStateMachine:
         # 动画中未就位：不报错，返回 None 让主循环重新轮询，等按钮就位后再点。
         if self._on_posters_list(screen):
             return None
-        raise RuntimeError("传单卡片区域内未找到远征队出发按钮")
+        raise RuntimeError("未识别到远征队出发按钮（传单区域）")
 
     def next_action(self, screen: np.ndarray) -> Optional[ExpeditionAction]:
         if self.state == ExpeditionState.HOME:

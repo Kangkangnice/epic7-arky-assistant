@@ -129,7 +129,7 @@ STATE_LABELS = {
 _PAGE_STATES = (
     ("labyrinth_stone.buy_confirm", LabyrinthStoneState.BUY_CONFIRM),
     ("labyrinth_stone.teleport_confirm", LabyrinthStoneState.TELEPORT_CONFIRM),
-    # 认不出标题的双按钮弹窗：必须排在传送弹窗**后面**（传送框也有这两个按钮）。
+    # 标题未识别的双按钮弹窗：必须排在传送弹窗**后面**（传送框也有这两个按钮）。
     ("labyrinth_stone.unknown_dialog", LabyrinthStoneState.UNKNOWN_DIALOG),
     ("labyrinth_stone.giveup_confirm", LabyrinthStoneState.GIVEUP),
     ("labyrinth_stone.pause", LabyrinthStoneState.PAUSE),
@@ -609,8 +609,8 @@ class LabyrinthStoneStateMachine:
         match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
-                f"迷宫强化石画面[{state_label(self.state)}]里找不到锚点 {name}；"
-                "为避免点到不知名的位置，已安全停止"
+                f"迷宫强化石画面[{state_label(self.state)}]未识别到所需控件：{name}；"
+                "已停止，未点击目标控件"
             )
         return match
 
@@ -633,8 +633,8 @@ class LabyrinthStoneStateMachine:
         best = self._locate_any(screen, names)
         if best is None:
             raise UnrecognizedScreen(
-                f"迷宫强化石画面[{state_label(self.state)}]里找不到锚点 "
-                f"{'/'.join(names)}；为避免点到不知名的位置，已安全停止"
+                f"迷宫强化石画面[{state_label(self.state)}]未识别到所需控件："
+                f"{'/'.join(names)}；已停止，未点击目标控件"
             )
         return best
 
@@ -853,12 +853,12 @@ class LabyrinthStoneStateMachine:
                     "scroll-labyrinth-list",
                     point=header.center if header is not None else LIST_SCROLL_POINT,
                     source_page=page,
-                    in_page_evidence="列表页固定标题栏「进行中的迷宫」仍在（目标条目可能在视口外）",
+                    in_page_evidence="仍处于「进行中的迷宫」列表页",
                     reason=f"列表里没看到「混乱的提雷尔城」，向下拖（列表回顶部）"
                            f"第 {self.list_scrolls + 1}/{MAX_LIST_SCROLLS} 次",
                 )
             raise UnrecognizedScreen(
-                "迷宫列表拖到上界仍找不到「混乱的提雷尔城」；为避免点到不知名的位置，已安全停止"
+                "未识别到「混乱的提雷尔城」入口，已停止"
             )
         return self._action(
             "open-labyrinth-entry",
@@ -896,7 +896,7 @@ class LabyrinthStoneStateMachine:
                     source_page=page,
                     in_page_evidence=(
                         "「1 区域」那一行出现金色选中框（region_selected_box 与 "
-                        "region_row1_label 的纵向落差 ≤90 像素；实测选中时落差 69）"
+                        "region_row1_label 的纵向落差 ≤90 像素）"
                     ),
                     reason=f"区域列表已拖到上界但仍未选中 1 区域，点「1 区域」@{label.center}",
                 )
@@ -1051,25 +1051,24 @@ class LabyrinthStoneStateMachine:
                 point=MAP_PAN_TAP,
                 source_page=page,
                 in_page_evidence=(
-                    "地图内容整体往右下移（实测一次位移 +376/+297）："
-                    "流浪商人 pin 进入视口"
+                    "预期地图内容向右下方移动，再检查流浪商人出口是否可见"
                 ),
                 reason=(
-                    f"视口里还没有流浪商人 pin，把地图往左上拖"
+                    f"当前画面未识别到流浪商人标记，尝试向左上拖动地图"
                     f"（第 {self.map_drags}/{MAX_MAP_DRAGS} 次）"
                 ),
             )
         # 拖到上限还找不到出口 ⇒ 这一趟真做不成了：关掉地图回去撤。
         # ⚠️ 走的是「记真实原因 + 回家后报错」那条路，**不是**「当作买完了正常收工」。
         self.map_done = True
-        self.blocked_reason = f"地图拖了 {MAX_MAP_DRAGS} 次仍找不到通往流浪商人的出口"
+        self.blocked_reason = "未识别到通往流浪商人的出口"
         close = self._required(screen, "map_close_button")
         return self._action(
             "close-map",
             point=close.center,
             source_page=page,
             target_pages=(state_label(LabyrinthStoneState.ROOM),),
-            reason=f"{self.blocked_reason}，先关地图（关闭@{close.center}）",
+            reason=f"地图拖动已达 {MAX_MAP_DRAGS} 次尝试上限；{self.blocked_reason}；关闭地图（关闭@{close.center}）",
         )
 
     def _at_teleport_confirm(self, screen: np.ndarray):
@@ -1101,7 +1100,7 @@ class LabyrinthStoneStateMachine:
         )
 
     def _at_unknown_dialog(self, screen: np.ndarray):
-        """认不出标题的双按钮弹窗：底下是谁不知道，一律按取消。"""
+        """标题未识别的双按钮弹窗：底下是谁不知道，一律按取消。"""
         page = state_label(LabyrinthStoneState.UNKNOWN_DIALOG)
         cancel = self._required(screen, "teleport_cancel_button")
         return self._action(
@@ -1114,7 +1113,7 @@ class LabyrinthStoneStateMachine:
                 state_label(LabyrinthStoneState.MERCHANT_ROOM),
                 state_label(LabyrinthStoneState.SHOP),
             ),
-            reason=f"认不出标题的双按钮弹窗，一律按取消，不猜「确定」会干什么（中心={cancel.center}）",
+            reason=f"标题未识别的双按钮弹窗，选择取消（中心={cancel.center}）",
         )
 
     def _at_merchant_room(self, screen: np.ndarray):
@@ -1403,7 +1402,7 @@ class LabyrinthStoneStateMachine:
         if self.blocked_reason:
             # ⚠️ 这一趟**没做成**，只是平安回家了。Runner 会拿 ``blocked_reason``
             # 报错（退出码 1），绝不写「已完成一遍」。
-            self._finish(f"已回到大厅，但这一趟没做成：{self.blocked_reason}")
+            self._finish(f"已返回大厅；巡检中止原因：{self.blocked_reason}")
             return None
         tally = self._purchase_tally()
         self._finish(f"已回到大厅，本轮结束{tally}")
@@ -1730,13 +1729,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     def _check_cycle_completed(
         self, cycles_before: int, max_cycles: Optional[int]
     ) -> bool:
-        """回大厅之后对账：**这一趟有没有真的做成**。
-
-        ⚠️ 翻车那次的症状是「刚进迷宫就放弃，日志却写『已完成一遍』」。根因是
-        「放弃」这个不可逆动作被**没看见某个锚点**触发了。现在放弃只有三种由头，
-        每一种都会把**真实原因**写进 ``blocked_reason``（见 ``_open_pause`` 的规矩），
-        这里只要发现它非空就直接报错 —— **回家不等于完成**。
-        """
+        """区分已返回大厅和巡检完成；未确认的购买仍按交易分支处理。"""
         if self.machine.shop_scan_unproven:
             last_frame = getattr(self.runtime, "last_frame", None)
             screen = last_frame() if callable(last_frame) else None
@@ -1753,13 +1746,14 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         # 那时候报错等于把人丢在迷宫里不管（``_close_out`` 也不会跑）。
         if blocked and self.machine.state is LabyrinthStoneState.FINISHED:
             self.runtime.log(
-                f"模式={self._MODE_LABEL} 状态=这一趟没做成 原因={blocked} "
-                f"已买={self.machine.bought} 处理=报错退出（不算完成）"
+                f"模式={self._MODE_LABEL} 停止={blocked} "
+                f"返回大厅=已确认 已购入={self.machine.bought} 件"
             )
-            raise RuntimeError(
-                f"迷宫强化石这一趟没做成：{blocked}"
-                f"（人已回到大厅，买到 {self.machine.bought} 件目标商品）"
+            purchase = (
+                f"已确认购入目标商品 {self.machine.bought} 件"
+                if self.machine.bought else "未购入目标商品"
             )
+            raise RuntimeError(f"{blocked}；{purchase}，已返回大厅")
         return super()._check_cycle_completed(cycles_before, max_cycles)
 
     def route_note(self) -> str:

@@ -2187,14 +2187,14 @@ class ArenaStateMachine:
             purchase = self._locate(screen, "ticket_purchase_button")
             if offer is None or purchase is None:
                 if offer is not None:
-                    detail = "友情点报价已确认，但购买键认不出"
+                    detail = "已确认友情点报价，未识别到购买按钮"
                 elif purchase is not None:
                     detail = (
                         "未识别到可购买的友情点报价"
-                        "（应为 100 友情点换 5 旗帜；今日已购买时会显示冷却倒计时）"
+                        "（预期报价：100 友情点兑换 5 旗帜）"
                     )
                 else:
-                    detail = "友情点报价与购买键都认不出（应为 100 友情点换 5 旗帜）"
+                    detail = "未确认友情点报价，未识别到购买按钮（预期报价：100 友情点兑换 5 旗帜）"
                 raise TicketExhausted(f"旗帜已用尽：{detail}；未做任何购买")
             return Action(
                 name="purchase-friendship-ticket",
@@ -2287,7 +2287,7 @@ class ArenaStateMachine:
                         switch = self._locate(screen, "quick_switch_off")
                         if switch is None:
                             raise UnrecognizedScreen(
-                                "已开启快速战斗，但队伍页既没有快速按钮也认不出切换入口"
+                                "已开启快速战斗，未识别到快速战斗按钮或切换入口"
                             )
                         return Action(
                             name="switch-to-quick-battle",
@@ -2765,7 +2765,7 @@ class ArenaRunner(TransactionalRunnerBase):
         self._hero_matcher = matcher
         if matcher.missing_names:
             self.runtime.log(
-                "模式=竞技场 英雄名单 图鉴缺图（认不出，未生效）="
+                "模式=竞技场 英雄名单 图鉴缺少对应头像（本次未纳入识别）="
                 + "、".join(matcher.missing_names)
             )
         if matcher.loaded_count == 0:
@@ -3218,7 +3218,7 @@ class ArenaRunner(TransactionalRunnerBase):
 
         scores = self.machine.outcome_scores(screen, quick=quick)
         detail = " ".join(f"{name}={value:.4f}" for name, value in scores.items())
-        self.runtime.log(f"模式=竞技场 轮次={cycle} 战绩认不出 锚点分数 {detail}")
+        self.runtime.log(f"模式=竞技场 轮次={cycle} 胜负未确认 锚点分数 {detail}")
         try:
             self.runtime.save_diagnostic(f"outcome_unknown_round{cycle}", screen)
         except RuntimeError:

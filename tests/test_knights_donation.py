@@ -1819,7 +1819,7 @@ class KnightsDonationClosedSupportTests(unittest.TestCase):
         self.assertEqual(
             (state_label(KnightsDonationState.WEEKLY_TASKS),), action.target_pages
         )
-        self.assertIn("支援这一节收工", action.reason)
+        self.assertIn("资源支援环节结束", action.reason)
 
     def test_an_open_support_section_still_clicks_the_green_button(self):
         """反向守门：没收工的时候不许提前跳到每周任务（原有行为不回退）。"""
@@ -1911,8 +1911,8 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
         symptom_reason = by_symptom.next_action(screen(SUP_TWO)).reason
 
         self.assertIn("200/200", picture_reason)
-        self.assertNotIn("连点 4 次", picture_reason)
-        self.assertIn("连点 4 次", symptom_reason)
+        self.assertNotIn("未确认支援结果", picture_reason)
+        self.assertIn("达到重试上限，未确认支援结果", symptom_reason)
         self.assertNotIn("200/200", symptom_reason)
 
 
@@ -2160,7 +2160,7 @@ def test_unreadable_support_rows_reach_the_route_note():
         SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
     )
 
-    assert "读不出文字" in note
+    assert "未确认文字" in note
     assert "未点击" in note
 
 
@@ -2173,4 +2173,4 @@ def test_route_note_stays_clean_when_every_row_was_identified():
         SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
     )
 
-    assert "读不出文字" not in note
+    assert "未确认文字" not in note

@@ -441,7 +441,7 @@ STATE_LABELS = {
     CommunityState.REFRESHING: "已下拉刷新，等 H5 活过来",
     CommunityState.RECOVERING: "陌生页，正在按返回键退出它",
     CommunityState.BLOCKED: "网络异常（拉活没成功）",
-    CommunityState.DONE: "已收工",
+    CommunityState.DONE: "已结束",
 }
 
 
@@ -876,7 +876,7 @@ class CommunityStateMachine:
 
     def next_action(self, screen: np.ndarray) -> Optional[CommunityAction]:
         if self.state is CommunityState.DONE:
-            self.last_reason = "已收工，不再出手"
+            self.last_reason = "本次社区巡检已结束，未发送输入"
             return None
         portrait = is_portrait_frame(screen)
         if self.state is CommunityState.CLOSING:
@@ -1080,7 +1080,8 @@ class CommunityStateMachine:
         """
         if self.stop_reason:
             self.state = CommunityState.DONE
-            raise RedeemBudgetExhausted(self.stop_reason)
+            stop = RedeemUnavailable if self.redeem_failed else RedeemBudgetExhausted
+            raise stop(self.stop_reason)
         self._finish("社区页已关闭、画面转回横屏" + self._stuck_note())
         return None
 
@@ -1279,7 +1280,7 @@ class CommunityStateMachine:
                 # 未识别到按钮不等于已经证实余额不足。
                 self.redeem_failed = True
                 self.stop_reason = (
-                    "兑换失败：订单确认页未识别到可用的「确认兑换」按钮"
+                    "订单确认页未识别到可用的「确认兑换」按钮，未提交兑换"
                 )
                 # 此处仍在订单确认页，退出社区后才进入 CLOSING。
                 return CommunityAction(
@@ -1288,14 +1289,14 @@ class CommunityStateMachine:
                     source_page=page.name,
                     target_pages=("item_detail",),
                     press_back=True,
-                    reason="兑换点不动 —— 先退回商品详情；失败现场已在发出前存图",
+                    reason="未识别到可用的确认兑换按钮，返回商品详情",
                 )
             # ⚠️ 点过「确认兑换」之后按钮会变禁用暗绿（颜色定位找不到），而结果要
             # **>7 秒**（实测 3~40 秒）才弹。这**不是**故障，是正常的「等结果」——
             # 所以这里返回 None（不出手、等下一帧），**不要**报错：
             # 报错会被主循环当成「画面认不出」去重试，白等一轮还容易误判。
             # 状态超时（`_TIMEOUT_SECONDS` 里给得比最长等待更宽）才是这条等待的上限。
-            self.last_reason = "订单确认页按钮已是禁用态，等兑换结果（实测 3~40 秒）"
+            self.last_reason = "订单确认页按钮处于禁用状态，等待兑换结果"
             return None
         # 这里只产生候选动作；在执行器实际开始发送时登记在途事务。
         return CommunityAction(
@@ -1385,7 +1386,7 @@ class CommunityStateMachine:
                 EXCHANGE_GAIN_POINTS_CARD,
                 source_page=page.name,
                 target_pages=("tasks_page",),
-                reason="路过兑换中心，点「获取积分卡」进我的任务（这一帧不做兑换决策）",
+                reason="从兑换中心进入「我的任务」，未执行兑换",
             )
         if self.progress.signed_in is None and page.name in (
             "exchange_center",
@@ -1398,12 +1399,12 @@ class CommunityStateMachine:
                 source_page=page.name,
                 target_pages=("tasks_page",),
                 reason=(
-                    f"进社区落在「{page.label}」、签到还没做 ⇒ 点「获取积分卡」"
+                    f"进社区落在「{page.label}」，签到状态未确认；选择「获取积分卡」"
                     "进我的任务，在签到日历上就地签到"
                 ),
             )
         if self.redeem_failed:
-            # 上一次兑换没成（多半是积分不够）⇒ 不再试，直接退社区收工。
+            # 未提交兑换，按已记录原因退出。
             # 失败现场已经在 ``back_from_redeem_failed`` 那一下存过图。
             self.state = CommunityState.CLOSING
             return CommunityAction(
@@ -1412,8 +1413,7 @@ class CommunityStateMachine:
                 source_page=page.name,
                 target_pages=("web_activity_list",),
                 reason=(
-                    f"{self.stop_reason}；点兑换中心右上角 ✕ 退出社区"
-                    "（真机实测：这一下关的是**整个社区**，一步回到横屏）"
+                    f"{self.stop_reason}；选择兑换中心右上角关闭按钮，等待返回游戏横屏"
                 ),
             )
         if readout is None:
@@ -1431,13 +1431,13 @@ class CommunityStateMachine:
                 # 到 ``EXCHANGE`` 超时才收尾，这段静默期里心跳日志得说清在等什么。
                 self.last_reason = (
                     f"兑换中心连点 {REDEEM_OPEN_ATTEMPT_LIMIT} 次都没判出商品详情，"
-                    "判定这一层反复认不出，准备停止并留证据"
+                    "多次未识别到当前页面，准备停止并保留诊断证据"
                 )
                 raise UnrecognizedCommunityScreen(
                     f"兑换中心连点 {REDEEM_OPEN_ATTEMPT_LIMIT} 次「商品卡」都没能判出商品详情"
                     f"（这一圈最近落点={self.last_page.name if self.last_page else '未知'}，"
                     f"判页依据={self.last_page.describe() if self.last_page else '无'}）；"
-                    "判定为「兑换中心这一层反复认不出」，停止并留诊断"
+                    "多次未识别到兑换中心页面，已停止并保留诊断证据"
                 )
             self.redeem_card = step.card
             return CommunityAction(
@@ -1464,8 +1464,7 @@ class CommunityStateMachine:
                 source_page=page.name,
                 target_pages=("web_activity_list",),
                 reason=(
-                    f"{step.reason}；点兑换中心右上角 ✕ 退出社区"
-                    "（真机实测：这一下关的是**整个社区**，一步回到横屏）"
+                    f"{step.reason}；选择兑换中心右上角关闭按钮，等待返回游戏横屏"
                 ),
             )
         if step.kind == "done":
@@ -1524,7 +1523,7 @@ class CommunityStateMachine:
         unknown = [row.label for row in rows if row.state == "unknown"]
         if unknown:
             raise CommunityDataMissing(
-                "「我的任务」有任务行认不出做没做：" + "、".join(unknown)
+                "未确认下列任务的完成状态：" + "、".join(unknown)
             )
         if self.active_task is not None:
             key = self.active_task
@@ -1542,8 +1541,7 @@ class CommunityStateMachine:
                 # 而每次点击都会刷新 ``absolute_started``、绝对超时也兜不住。
                 # 项目红线：绝不死循环。
                 why = (
-                    f"任务「{TASK_LABELS.get(key, key)}」这一轮没跑完就回来了"
-                    "（中途那一下没生效）"
+                    f"任务「{TASK_LABELS.get(key, key)}」已返回任务列表，尚未确认任务流程完成"
                 )
             retry = self._reconcile_task(rows, page, why=why)
             if retry is not None:
@@ -1645,20 +1643,19 @@ class CommunityStateMachine:
         lead = f"{why}；" if why else ""
         if row is not None and row.is_done:
             self.task_attempts.pop(key, None)
-            self.last_reason = f"{lead}任务「{label}」做成了，计数已推进"
+            self.last_reason = f"{lead}任务「{label}」已显示完成"
             return None
         attempts = self.task_attempts.get(key, 0) + 1
         self.task_attempts[key] = attempts
         if attempts >= TASK_ATTEMPT_LIMIT:
             self.stuck_tasks.add(key)
             self.last_reason = (
-                f"{lead}任务「{label}」连着 {attempts} 轮都没让这一行变成「已完成」，"
-                "判定今天做不成，跳过它继续跑别的"
+                f"{lead}任务「{label}」达到 {attempts} 轮尝试上限，尚未确认完成；"
+                "本次跳过该任务"
             )
             return None
         self.last_reason = (
-            f"{lead}任务「{label}」第 {attempts} 轮结束，这一行还没变成「已完成」，"
-            "再来一轮"
+            f"{lead}任务「{label}」第 {attempts} 轮未确认完成，准备重试"
         )
         return self._start_task(key, page, row.point if row is not None else None)
 
@@ -1694,8 +1691,8 @@ class CommunityStateMachine:
             return self._return_to_tasks(
                 screen,
                 page,
-                f"任务「{label}」第 {self.task_step + 1} 步该在「{step.page}」动手，"
-                f"实际停在「{page.name}」——中间那一下没点中",
+                f"任务「{label}」第 {self.task_step + 1} 步预期页面为「{step.page}」，"
+                f"实际识别到「{page.name}」",
             )
         # 「位置运行时现找」那一步找出来的点；别的步保持 ``None``（用脚本里写的）。
         located: Optional[tuple[int, int]] = None
@@ -1997,10 +1994,10 @@ class CommunityStateMachine:
             return self._drive_task(screen, page)
         if self.stop_reason or self._finishing():
             # 两条路都走「关掉社区 → 转回横屏 → 再收工」：
-            # ① 清单兑满（正常完成）；② 积分不够（资源耗尽，退出码 2）。
+            # ① 清单兑满；② 按已记录的兑换停止原因退出。
             # 后者要在横屏那一帧才抛（见 ``_on_landscape``），所以在竖屏页面上
             # 两条路的动作完全一样。
-            again = "积分不够，不再兑换" if self.stop_reason else "任务与兑换都完成"
+            again = self.stop_reason or "任务与兑换流程结束"
             again += self._stuck_note()
             self.state = CommunityState.CLOSING
             return CommunityAction(
@@ -2027,11 +2024,10 @@ class CommunityStateMachine:
                 return None
             self.last_reason = (
                 "信息流上「每日签到」那块连续 "
-                f"{self.signin_unknown_frames} 帧读不出颜色（出界，或画面被弹窗压暗）"
+                f"{self.signin_unknown_frames} 帧未确认签到入口颜色"
             )
             raise CommunityDataMissing(
-                "信息流上「每日签到」图标那块读不出颜色，说不出今天签没签。"
-                "**不猜**：猜「已签」会漏签，猜「未签」会白点一下。"
+                "未确认信息流「每日签到」入口的状态，未执行签到操作。"
             )
         self.signin_unknown_frames = 0
         if state == "todo":
@@ -2188,6 +2184,12 @@ class RedeemBudgetExhausted(ResourceExhausted):
     """
 
     stop_label = "积分不足"
+
+
+class RedeemUnavailable(RedeemBudgetExhausted):
+    """未识别到提交入口，未执行兑换；不是积分不足。"""
+
+    stop_label = "未提交兑换"
 
 
 # ── 实跑许可 ──────────────────────────────────────────────────────────────────
@@ -2879,7 +2881,7 @@ class CommunityRunner(ModeRunnerBase):
         if getattr(current_action, "name", "") in STRANGER_ACTIONS:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 转场作废={previous_action.name} "
-                "原因=落点上是个认不出的陌生页，先按返回把它退掉再重来"
+                "原因=未识别到转场后的页面，尝试返回"
             )
             return True
         # 其他转场委托公共验收。
@@ -2895,7 +2897,7 @@ class CommunityRunner(ModeRunnerBase):
         if getattr(current_action, "source_page", "") == "image_viewer":
             return "（实为帖子图片被放大成查看器：这个转场作废，改走按返回键）"
         if getattr(current_action, "name", "") in STRANGER_ACTIONS:
-            return "（实为落到了一个认不出的陌生页：这个转场作废，改走返回键退出它）"
+            return "（未识别到转场后的页面，改为尝试返回）"
         return super()._transition_success_detail(previous_action, current_action)
 
     def _stable_next_action(self, screen: np.ndarray, stable: Any):

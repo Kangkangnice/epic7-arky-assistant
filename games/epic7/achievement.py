@@ -280,7 +280,7 @@ class AchievementStateMachine:
         if page is AchievementState.REWARD_POPUP:
             match = self._locate(screen, "popup_close_reward")
             if match is None:  # pragma: no cover - observe_page 已经保证命中
-                raise UnrecognizedScreen("奖励弹窗认到了但关闭键定位失败")
+                raise UnrecognizedScreen("已识别到奖励弹窗，未识别到关闭按钮")
             return RouteAction(
                 "close-reward-popup",
                 match.center,
@@ -292,7 +292,7 @@ class AchievementStateMachine:
         if page is AchievementState.EFFECT_POPUP:
             match = self._locate(screen, "popup_close_effect")
             if match is None:  # pragma: no cover
-                raise UnrecognizedScreen("升级弹窗认到了但关闭键定位失败")
+                raise UnrecognizedScreen("已识别到升级弹窗，未识别到关闭按钮")
             return RouteAction(
                 "close-effect-popup",
                 match.center,
@@ -304,7 +304,7 @@ class AchievementStateMachine:
         if page is AchievementState.STORY:
             match = self._story_skip(screen, confirm=False)
             if match is None:  # pragma: no cover
-                raise UnrecognizedScreen("剧情页认到了但跳过键定位失败")
+                raise UnrecognizedScreen("已识别到剧情页面，未识别到跳过按钮")
             return RouteAction(
                 "skip-story",
                 match.center,
@@ -316,7 +316,7 @@ class AchievementStateMachine:
         if page is AchievementState.STORY_CONFIRM:
             match = self._story_skip(screen, confirm=True)
             if match is None:  # pragma: no cover
-                raise UnrecognizedScreen("跳过确认认到了但确认键定位失败")
+                raise UnrecognizedScreen("已识别到跳过确认弹窗，未识别到确认按钮")
             return RouteAction(
                 "confirm-skip-story",
                 match.center,

@@ -289,7 +289,7 @@ def test_scroll_that_moves_nothing_stops_instead_of_spinning(
 
     # 同一张画面回来 = 列表一个像素都没动
     machine._team_last_action = "team_scroll"
-    with pytest.raises(RuntimeError, match="指纹未变化"):
+    with pytest.raises(RuntimeError, match="滑动后未确认列表移动"):
         machine._configure_team(frame)
 
 
@@ -308,7 +308,7 @@ def test_reaching_list_bottom_with_rings_left_refuses_to_start(
     assert machine._configure_team(frame).name == "team_scroll"
 
     machine._team_last_action = "team_scroll"
-    with pytest.raises(RuntimeError, match="拒绝开打"):
+    with pytest.raises(RuntimeError, match="未开始战斗"):
         machine._configure_team(frame)
 
 
@@ -319,7 +319,7 @@ def test_unchanged_team_list_with_an_empty_slot_blocks_the_start_button():
     machine._team_list_fp = machine._team_list_fingerprint(frame)
 
     for _ in range(2):
-        with pytest.raises(RuntimeError, match="指纹未变化.*拒绝开打"):
+        with pytest.raises(RuntimeError, match="滑动后未确认列表移动.*未开始战斗"):
             machine.next_action(frame)
 
 

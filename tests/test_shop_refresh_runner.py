@@ -529,7 +529,7 @@ def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, ex
         open_retry_seconds=1.0,
     )
 
-    with pytest.raises(RuntimeError, match="购买结果不明确"):
+    with pytest.raises(RuntimeError, match="购买结果待确认"):
         runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]

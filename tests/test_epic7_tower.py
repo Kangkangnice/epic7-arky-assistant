@@ -640,7 +640,7 @@ class TowerStateMachineTests(unittest.TestCase):
         with self.assertRaises(FloorTooHard) as caught:
             machine.next_action(recorded_screen("battle_failed"))
 
-        self.assertEqual("月塔这一层打不过", caught.exception.stop_label)
+        self.assertEqual("本层挑战失败", caught.exception.stop_label)
 
     def test_the_failed_screen_is_reachable_from_the_battle_state_too(self):
         """成对的另一半：``BATTLE`` 状态也要接得住 FAILED 屏（同征服屏那对）。

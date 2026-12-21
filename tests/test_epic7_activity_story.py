@@ -261,8 +261,11 @@ class ActivityStoryFinishTests(unittest.TestCase):
         machine.next_action(select)      # 回来，画面没变 ⇒ 第 1 次 miss，继续点
         self.assertEqual(1, machine._progress_misses)
         machine.next_action(story)       # 又离开
-        with self.assertRaises(ActivityStoryCleared):
-            machine.next_action(select)  # 第 2 次 miss ⇒ 收工
+        with self.assertRaises(ActivityStoryCleared) as caught:
+            machine.next_action(select)
+        assert caught.exception.stop_label == "未确认活动剧情推进"
+        assert "连续 2 次返回后，未确认剧情推进" in str(caught.exception)
+        assert "已看完" not in str(caught.exception)
 
     def test_a_changed_page_keeps_going(self):
         machine = ActivityStoryStateMachine(templates())

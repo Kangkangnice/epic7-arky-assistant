@@ -3351,7 +3351,7 @@ class RunnerFlowTests(unittest.TestCase):
             "这张画面本该判不出结果（死区），素材已经不是卡死形态了",
         )
 
-        heartbeat = [log for log in logs if "刻印页等待" in log]
+        heartbeat = [log for log in logs if "等待刻印页面的操作条件" in log]
         self.assertTrue(heartbeat, "\n".join(logs))
         self.assertIn("SSS页评级=unknown", heartbeat[0])
         self.assertIn("SSS最高分=0.59", heartbeat[0])
@@ -3361,7 +3361,7 @@ class RunnerFlowTests(unittest.TestCase):
         runner._stable_next_action(screen, stable)
         self.assertEqual(
             settled,
-            len([log for log in logs if "刻印页等待" in log]),
+            len([log for log in logs if "等待刻印页面的操作条件" in log]),
             "10 秒内重复打了心跳",
         )
 
@@ -3369,7 +3369,7 @@ class RunnerFlowTests(unittest.TestCase):
         runner._stable_next_action(screen, stable)
         self.assertEqual(
             settled + 1,
-            len([log for log in logs if "刻印页等待" in log]),
+            len([log for log in logs if "等待刻印页面的操作条件" in log]),
             "过了 10 秒却不再打心跳",
         )
 

@@ -448,7 +448,7 @@ class StoryState(Enum):
 class StageTooHard(StaminaExhausted):
     """FAILED 结算页代表正常业务停止；不重打，按公共收尾处理。"""
 
-    stop_label = "主线这一关打不过"
+    stop_label = "本关挑战失败"
 
 
 # 日志用画面名：state.value -> 中文画面描述
@@ -984,8 +984,7 @@ class StoryStateMachine:
         if self._team_list_fp is not None:
             if self._team_list_fingerprint(screen) == self._team_list_fp:
                 raise RuntimeError(
-                    "滑动后列表指纹未变化（已到底），但阵型区仍有黄圈，"
-                    "没有更多英雄可换，拒绝开打"
+                    "滑动后未确认列表移动，阵型区仍显示待调整标记；未开始战斗"
                 )
             self._team_list_fp = None
 
@@ -1236,7 +1235,7 @@ class StoryStateMachine:
     def next_action(self, screen: np.ndarray) -> Optional[StoryAction]:
         # 战败优先于状态分派；正常退出，不重打，由公共安全收尾处理。
         if self._battle_failed(screen) is not None:
-            raise StageTooHard("主线这一关打不过（战斗 FAILED 结算页）")
+            raise StageTooHard("本关挑战失败（识别到战败结算）")
         stamina_action = self._handle_stamina(screen)
         if stamina_action is not None:
             return stamina_action
@@ -1784,7 +1783,7 @@ class StoryRunner(ModeRunnerBase):
             self.machine.state = StoryState.WAIT_BATTLE
             return
         if outcome is not BattleOutcome.RESULT_REACHED:
-            raise RuntimeError(f"主线战斗出现意外结果：{outcome.value}")
+            raise RuntimeError(f"主线未确认战斗结算：{outcome.value}")
         self.machine.state = StoryState.WAIT_RESULTS
 
     def _log_cycle_completed(self) -> None:

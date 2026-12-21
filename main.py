@@ -1215,6 +1215,11 @@ def _notify_daily(
         title = "第七史诗：每日任务中途中止"
     elif report.any_failed:
         title = "第七史诗：每日任务完成（有失败）"
+    elif any(outcome.status == "awaiting_confirmation" or outcome.closeout_warning
+             for outcome in report.outcomes):
+        title = "第七史诗：每日任务有结果待确认"
+    elif any(outcome.status in {"not_supported", "skipped"} for outcome in report.outcomes):
+        title = "第七史诗：每日任务有未执行"
     elif report.any_incomplete:
         title = "第七史诗：每日任务有未完成"
     elif report.any_normal_end:

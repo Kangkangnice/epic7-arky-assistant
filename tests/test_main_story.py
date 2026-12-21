@@ -912,7 +912,7 @@ class MainStoryTests(unittest.TestCase):
         title, content = send.call_args.args
         self.assertIn("竞技场运行结果", title)
         self.assertIn("• 竞技场\n失败", content)
-        self.assertIn("操作后没看到预期页面", content)
+        self.assertIn("操作后未确认进入预期页面", content)
         self.assertNotIn("enter_shop", content)
         self.assertNotIn("runtime_diagnostics", content)
         # 跑挂了要推到 QQ：这正是「有问题就报错」那条路径。

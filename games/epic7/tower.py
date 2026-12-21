@@ -142,15 +142,9 @@ class FloorsConquered(StaminaExhausted):
 
 
 class FloorTooHard(StaminaExhausted):
-    """这一层**打不过**（战斗 FAILED）。
+    """已识别到本层战败结算，沿用业务停止状态，不计作任务完成。"""
 
-    ⚠️ 和「打满」是两件事，别混：打满是任务完成；打不过是**队伍强度不够**，
-    得用户自己去练。但两者对主循环的语义一样 —— **正常业务退出**（退出码 2），
-    不是故障。所以继承 ``StaminaExhausted`` 借它的退出码，
-    只把 ``stop_label`` 换成实情（否则用户看到「生命之叶耗尽」会去买叶子）。
-    """
-
-    stop_label = "月塔这一层打不过"
+    stop_label = "本层挑战失败"
 
 
 class StaminaShortage(StaminaExhausted):
@@ -1077,7 +1071,7 @@ class TowerStateMachine:
             # `UnrecognizedScreen` 把「打不过」报成故障。
             if self._locate(screen, "battle_failed") is not None:
                 self._required(screen, "battle_failed")
-                raise FloorTooHard("月塔这一层打不过（战斗 FAILED 结算页）")
+                raise FloorTooHard("本层挑战失败（识别到战败结算）")
             # Raw auto-off hints alone do not authorize input. The existing
             # original-frame battle supervisor decides which evidence is usable.
             if self._content_pixels:
@@ -1103,7 +1097,7 @@ class TowerStateMachine:
             # FAILED 优先于三选一判据：战斗监督统一移交到 CARD，失败应走正常业务退出。
             if self._locate(screen, "battle_failed") is not None:
                 self._required(screen, "battle_failed")
-                raise FloorTooHard("月塔这一层打不过（战斗 FAILED 结算页）")
+                raise FloorTooHard("本层挑战失败（识别到战败结算）")
             # 顶层直接 CLEAR 时，以 result_clear 正证据转 RESULT，不能凭卡面缺失推断。
             # 标定：CLEAR 0.8913，card_decide 0.31、card_hint 0.27、conquer_title 0.23。
             if self._locate(screen, "result_clear") is not None:

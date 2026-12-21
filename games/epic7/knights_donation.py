@@ -476,8 +476,8 @@ class KnightsDonationStateMachine:
             match = self._reference_match(self._exact_text(screen, atom.region, text))
         if match is None:
             raise UnrecognizedScreen(
-                f"骑士团捐赠画面[{state_label(self.state)}]里找不到锚点 {name}；"
-                "为避免点到不知名的位置，已安全停止"
+                f"骑士团捐赠画面[{state_label(self.state)}]未识别到所需控件：{name}；"
+                "已停止，未点击目标控件"
             )
         return match
 
@@ -673,7 +673,7 @@ class KnightsDonationStateMachine:
         return ratio >= REQUEST_BUTTON_ALIVE_RATIO
 
     def _open_weekly_tab(self, screen: np.ndarray, evidence: str):
-        """支援这一节收工：不再点任何支援按钮，切到「每周任务」。
+        """资源支援环节结束：不再点任何支援按钮，切到「每周任务」。
 
         三条来路共用（支援上限满了 / 连点四次推不动 / 提交过但没等到回执），
         只有 ``evidence`` 不同 —— 日志里要能分清是哪一种。
@@ -685,7 +685,7 @@ class KnightsDonationStateMachine:
             source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
             target_pages=(state_label(KnightsDonationState.WEEKLY_TASKS),),
             reason=(
-                f"支援这一节收工：{evidence} -> 不再点任何支援按钮，直接去做每周任务"
+                f"资源支援环节结束：{evidence} -> 不再点任何支援按钮，直接去做每周任务"
             ),
         )
 
@@ -743,11 +743,11 @@ class KnightsDonationStateMachine:
             elif used > SUPPORT_LIMIT_STOP_AT:
                 evidence = (
                     f"右上角「今日支援上限」已用 {used}/{SUPPORT_LIMIT_TOTAL}，"
-                    f"超过临界值 {SUPPORT_LIMIT_STOP_AT}（再支援一次 +30 会溢出），"
+                    f"超过临界值 {SUPPORT_LIMIT_STOP_AT}（单次支援按 30 点计），"
                     "不点任何支援按钮，直接去做每周任务"
                 )
             else:
-                evidence = "本轮的支援按钮连点 4 次都没推进过（当时没读到上限点数）"
+                evidence = "资源支援操作达到重试上限，未确认支援结果"
             return self._open_weekly_tab(screen, evidence)
         # 每日请求一次；相对亮度确认可用性，灰态不得点击。
         # 请求额度用完不影响支援其他成员。
@@ -1085,7 +1085,7 @@ class KnightsDonationRunner(ModeRunnerBase):
         unseen = getattr(self.machine, "_support_unlabelled_seen", ())
         if unseen:
             where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in unseen[:3])
-            note += f"；另有 {len(unseen)} 处像支援按钮但读不出文字（{where}），未点击"
+            note += f"；另有 {len(unseen)} 处支援候选未确认文字（{where}），未点击"
         return note
 
     def __init__(
@@ -1139,8 +1139,8 @@ class KnightsDonationRunner(ModeRunnerBase):
         if action.name == "support-one":
             self.machine.support_closed = True
             self.runtime.log(
-                f"模式={self._MODE_LABEL} 支援=连点 4 次没能推进"
-                " -> 结束支援这一节，接下来直接去做每周任务（不再点任何支援按钮）"
+                f"模式={self._MODE_LABEL} 支援=达到重试上限，未确认支援结果"
+                " 后续步骤=检查每周任务"
             )
             return False
         diagnostic = self.runtime.save_diagnostic(f"knights_{action.name}_stuck", screen)

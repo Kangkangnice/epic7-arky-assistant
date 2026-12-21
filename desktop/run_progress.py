@@ -200,6 +200,7 @@ class RunProgress:
                 # 纯 ✓ 为成功；兼容既有汇总的 ✓(无剩余内容)，映射为资源耗尽。
                 status = {
                     "": SUCCESS,
+                    "(正常结束)": SUCCESS,
                     "(无剩余内容)": RESOURCE_EXHAUSTED,
                 }.get(detail, AWAITING_CONFIRMATION)
             elif mark == "✗":

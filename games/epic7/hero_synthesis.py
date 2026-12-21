@@ -1644,7 +1644,7 @@ class HeroSynthRunner(ModeRunnerBase):
                 self._save_wait_frame("imprint_add_judgement_silent", screen)
             if self._last_imprint_add_wait_log_at is None or now - self._last_imprint_add_wait_log_at >= 10:
                 self._log_imprint_add_evidence(
-                    screen, prefix="刻印页等待（判据没出货）"
+                    screen, prefix="等待刻印页面的操作条件"
                 )
                 self._last_imprint_add_wait_log_at = now
         else:

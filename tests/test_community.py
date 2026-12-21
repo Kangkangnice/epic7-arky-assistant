@@ -292,7 +292,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertTrue(action.press_back, "退这一步走系统返回，不猜坐标")
         self.assertTrue(machine.redeem_failed)
         self.assertEqual(
-            "兑换失败：订单确认页未识别到可用的「确认兑换」按钮", machine.stop_reason
+            "订单确认页未识别到可用的「确认兑换」按钮，未提交兑换", machine.stop_reason
         )
         # 退场这一下必须有出口标志，否则被强制契约拦在发出之前
         self.assertEqual(action.target_pages, ("item_detail",))
@@ -303,7 +303,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         #    等把退场链走完、真的关掉社区才收工（见下一条端到端用例）。
         landscape = np.zeros((1132, 1982, 3), np.uint8)
         self.assertIsNone(machine.next_action(landscape))
-        self.assertEqual(cm.RedeemBudgetExhausted.stop_label, "积分不足")
+        self.assertEqual(cm.RedeemUnavailable.stop_label, "未提交兑换")
 
     def test_redeem_failure_retreats_page_by_page_then_exits(self):
         """资源类退场逐页验证来源和出口；实际横屏后才报告结束。"""
@@ -339,10 +339,12 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertEqual(machine.state, cm.CommunityState.CLOSING)
         runner._require_transition_contract(third)
 
-        # ④ 横屏那一帧才抛「积分不足」
+        # ④ 横屏确认后才结束，不从按钮状态推断积分。
         landscape = np.zeros((1132, 1982, 3), np.uint8)
-        with self.assertRaises(cm.RedeemBudgetExhausted):
+        with self.assertRaises(cm.RedeemUnavailable) as stopped:
             machine.next_action(landscape)
+        self.assertEqual(stopped.exception.stop_label, "未提交兑换")
+        self.assertNotIn("积分不足", str(stopped.exception))
 
     def test_the_finished_exchange_closes_the_community_in_one_click(self):
         """兑换完成后点独立关闭控件，直接回横屏网页活动列表。
@@ -604,11 +606,11 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine.next_action(tasks)  # 排上「浏览帖子」
         for _ in range(cm.TASK_ATTEMPT_LIMIT - 1):
             self.assertEqual(run_one_round(), "start_task")   # 这一行还没变成「已完成」⇒ 原地再来
-            self.assertIn("再来一轮", machine.last_reason)
+            self.assertIn("准备重试", machine.last_reason)
         # 最后一轮：到上限 ⇒ 记一笔「今天做不成」，挑下一条待办（这一帧里是「分享帖子」）
         self.assertEqual(run_one_round(), "start_task")
         self.assertIn("browse", machine.stuck_tasks)
-        self.assertIn("做不成", machine.last_reason)
+        self.assertIn("本次跳过该任务", machine.last_reason)
         self.assertEqual(machine.active_task, "share")
         self.assertEqual(
             machine.task_attempts["browse"], cm.TASK_ATTEMPT_LIMIT
@@ -640,8 +642,8 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine.next_action(exchange)       # 路过兑换中心
         machine.next_action(tasks)          # 回来对账
         self.assertEqual(machine.task_attempts.get("browse"), 1, "没跑完的一轮必须记账")
-        self.assertIn("没跑完", machine.last_reason)
-        self.assertIn("再来一轮", machine.last_reason)
+        self.assertIn("尚未确认任务流程完成", machine.last_reason)
+        self.assertIn("准备重试", machine.last_reason)
 
     def test_stuck_task_still_lets_the_route_finish(self):
         """有一条今天做不成 ⇒ 路线照样要能收工（否则会永远在信息流/任务页之间打转）。"""
@@ -1055,7 +1057,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         # 最后一轮：这一行终于变成「已完成」⇒ 成了（不许被「跑满轮数」抢先判死）。
         self.assertNotEqual(run_one_round(all_done), "start_task")
         self.assertNotIn("browse", machine.stuck_tasks)
-        self.assertIn("做成了", machine.last_reason)
+        self.assertIn("已显示完成", machine.last_reason)
 
     def test_retry_log_does_not_claim_the_counter_did_not_move(self):
         """任务对账日志描述已完成按钮状态，不声称读取了计数变化。"""
@@ -1066,7 +1068,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         machine.next_action(fixture("exchange_before_redeem_live_20261007"))
         machine.next_action(fixture("tasks_one_browse_done_live_20261006"))
         self.assertNotIn("计数没动", machine.last_reason)
-        self.assertIn("还没变成", machine.last_reason)
+        self.assertIn("未确认完成", machine.last_reason)
 
     # ---- 信息流 / 签到 ----
 
@@ -1747,7 +1749,7 @@ class CommunityEntryAndCloseTests(unittest.TestCase):
         x, y, width, height = cm.GREEN_BUTTON_BAND
         frame[y : y + height, x : x + width] = 0
         self.assertIsNone(machine.next_action(frame))
-        self.assertIn("等兑换结果", machine.last_reason)
+        self.assertIn("等待兑换结果", machine.last_reason)
         self.assertEqual(machine.state, cm.CommunityState.ORDER_CONFIRM)
 
     def test_finished_route_leaves_the_community_before_finishing(self):

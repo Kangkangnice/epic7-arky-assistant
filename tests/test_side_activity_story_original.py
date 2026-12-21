@@ -57,7 +57,8 @@ def replay_activity_manual_selector(monkeypatch, tmp_path, backend, *, raw):
     assert result.completed_cycles == 1
     assert result.resource_exhausted is True and result.closeout_warning is None
     assert [action for _, action in observed] == ["start_activity_story", "skip", "skip_confirm"] * 2
-    assert any("本期活动剧情已看完" in line for line in logs)
+    assert any("未确认活动剧情推进" in line for line in logs)
+    assert not any("本期活动剧情已看完" in line for line in logs)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

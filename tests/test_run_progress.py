@@ -299,11 +299,11 @@ def test_processed_progress_advances_at_each_real_outcome_including_a_failure() 
     progress = RunProgress(ROUTES)
     observed = []
 
-    def run_mode(*, spec, **_kwargs):
+    def run_mode(*, spec, max_cycles, **_kwargs):
         observed.append(progress.processed_count)
         if spec.label == "刷书签":
             raise ValueError("验证单条失败后继续执行")
-        return SimpleNamespace(completed_cycles=1)
+        return SimpleNamespace(completed_cycles=max_cycles)
 
     def deliver(outcome):
         progress.note_line(outcome.progress_line())

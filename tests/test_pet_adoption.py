@@ -246,7 +246,7 @@ def test_paid_state_never_clicks_a_ticket_button(templates):
     action = m.next_action(load("adopt_popup_paid"))
     assert action.name == "close-adopt"
     assert action.point == (992, 1090)
-    assert "只点底部「点击关闭」" in action.reason
+    assert "不执行付费领养；选择底部「点击关闭」" in action.reason
 
 
 def test_free_state_adopts_without_spending_anything(templates):

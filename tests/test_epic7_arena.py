@@ -518,7 +518,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
         screen[760:1020, 900:1400] = 0
 
-        with self.assertRaisesRegex(TicketExhausted, "友情点报价已确认，但购买键认不出"):
+        with self.assertRaisesRegex(TicketExhausted, "已确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
 
     def test_ticket_purchase_rejects_both_offer_and_button_evidence(self):
@@ -527,7 +527,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         screen[508:660, 568:920] = 0
         screen[760:1020, 900:1400] = 0
 
-        with self.assertRaisesRegex(TicketExhausted, "友情点报价与购买键都认不出"):
+        with self.assertRaisesRegex(TicketExhausted, "未确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
 
 

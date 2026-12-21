@@ -292,7 +292,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         return
     assert exit_code == 0
     assert "成就领取 ✓ / 圣域收菜 ✓" in output
-    assert "成就领取 · 完成 · 判断可领取成就 1 次" in output
+    assert "成就领取 · 完成 · 识别到成就领取选项 1 次" in output
     assert "圣域收菜 · 完成 · 已确认领取：企鹅巢穴、精灵之泉" in output
     assert "奖励种类和数量未读取" not in output
     assert "成就领取决策" not in output

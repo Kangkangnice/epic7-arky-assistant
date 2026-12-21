@@ -184,7 +184,6 @@ class _PcContentTarget:
 class Epic7PcWindow:
     """Capture and click the uniquely titled Epic Seven PC client window."""
 
-    _PROCESS_NAME = "epicseven.exe"
     # Sub-windows owned by the engine that must NOT be treated as the game canvas.
     _SUBWINDOW_MARKERS = ("_thread_", "GLFW message window", "GDI+ Window")
 
@@ -653,7 +652,7 @@ class Epic7PcWindow:
                         before: WindowRect, state: WindowState) -> WindowCalibration:
         hwnd = record.binding.hwnd
         name = ctypes.create_unicode_buffer(256)
-        if (self._input_mode != PC_INPUT_BACKGROUND or record.binding.client != "stove"
+        if (self._input_mode != PC_INPUT_BACKGROUND
                 or not self._user32.GetClassNameW(hwnd, name, len(name)) or name.value != "GLFW30"):
             raise RuntimeError("当前 PC 客户端尚不支持自动去边框，未修改边框")
         if not self._owned(record) or self._binding(hwnd) != record.binding:

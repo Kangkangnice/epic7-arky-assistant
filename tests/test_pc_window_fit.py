@@ -84,14 +84,15 @@ def test_binding_rejects_process_or_display_change_and_pending_recovery():
     assert not replace(record, phase="restore").accepts(binding, frame, marker_present=True)
 
 
-@pytest.fixture
-def managed_window(tmp_path, monkeypatch):
+@pytest.fixture(params=["stove", "steam"])
+def managed_window(request, tmp_path, monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
     import numpy as np
 
+    from auto_game_unified.core.pc_client_rules import PC_CLIENTS
     from auto_game_unified.core.pc_window import Epic7PcWindow
     from auto_game_unified.core.pc_window_fit import Binding, Placement
     from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session
@@ -102,7 +103,8 @@ def managed_window(tmp_path, monkeypatch):
     placement = Placement(0, 3, (0, 0), (0, 0), (-1910, 150, -560, 950))
     fitted = SimpleNamespace(outer=normal, style=0x17CF0000, exstyle=0x40110, marker=None,
                              zoomed=True, denied=False, closed=False, rebound=False)
-    binding = Binding(123, 45, 67, 1.0, "stove", _DISPLAY, "display-test")
+    rule = next(rule for rule in PC_CLIENTS if rule.key == request.param)
+    binding = Binding(123, 45, 67, 1.0, rule.key, _DISPLAY, "display-test")
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[10:200, 20:500] = 255
 
@@ -157,7 +159,7 @@ def managed_window(tmp_path, monkeypatch):
     api.SetWindowPlacement.side_effect = restore_state
     api.PostMessageW.return_value = 1
     monkeypatch.setattr(game, "_physical_pixels", nullcontext)
-    monkeypatch.setattr(game, "_find_window", lambda: 123)
+    monkeypatch.setattr(game, "_all_windows", lambda: [(123, rule.window_titles[-1], rule.executable)])
     monkeypatch.setattr(game, "_binding", lambda _: binding)
     monkeypatch.setattr(game, "_content_owner", lambda _: (binding.pid, binding.thread, binding.started))
     monkeypatch.setattr(game, "_rect", measure)
@@ -195,6 +197,20 @@ def test_managed_fit_preflight_recheck_and_restoration(managed_window):
     assert window.marker is None
     game.restore_desktop_window()
     game._user32.SetWindowPlacement.assert_called_once()
+
+
+def test_unverified_window_class_is_not_converted(managed_window):
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, session, window = managed_window
+    game._user32.GetClassNameW.side_effect = None
+    game._user32.GetClassNameW.return_value = 0
+    report = run_preflight(window_backend="pc", pc_window_factory=lambda: game, platform_name="Windows")
+    assert not report.can_start
+    assert session.read() is None and window.zoomed
+    assert window.style == 0x17CF0000 and window.exstyle == 0x40110
+    game._user32.SetWindowLongW.assert_not_called()
+    game._user32.PostMessageW.assert_not_called()
 
 
 def test_first_background_capture_failure_rolls_back(managed_window, monkeypatch):

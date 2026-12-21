@@ -8,7 +8,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import to_legacy_point
+from auto_game_unified.core.frame_geometry import require_render_frame, to_legacy_point
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
@@ -43,6 +43,35 @@ REFRESH_PRICE = 3
 # 友情点数购买上限按整轮计算（包含初始批次及所有刷新批次）。
 # 计数口径见 `ShopRunStats.friendship_bought`。
 FRIENDSHIP_PURCHASE_LIMIT = 10
+
+
+def _native_shelf_displacement(before: np.ndarray, after: np.ndarray) -> int | None:
+    """Verify one relative product-list displacement, not a physical endpoint."""
+    require_render_frame(before)
+    require_render_frame(after)
+    # Use the icon/name side of the shelf. Price buttons and NPC chat do not
+    # participate. Compare real overlap, never wrap or repeat edge pixels.
+    first, second = [
+        cv2.cvtColor(frame[108:1048, 650:1200:10], cv2.COLOR_RGB2GRAY).astype(np.float32)
+        for frame in (before, after)
+    ]
+    scores: list[tuple[float, int]] = []
+    for shift in range(-480, 481):
+        start, end = max(0, -shift), min(len(first), len(first) - shift)
+        a = first[start:end:4]
+        b = second[start + shift:end + shift:4]
+        a = a - a.mean(axis=0)
+        b = b - b.mean(axis=0)
+        denominator = float(np.sqrt(np.sum(a * a) * np.sum(b * b)))
+        if denominator > 1.0:
+            scores.append((float(np.sum(a * b) / denominator), shift))
+    if not scores:
+        return None
+    score, shift = max(scores)
+    alternative = max((value for value, y in scores if abs(y - shift) > 8), default=-1.0)
+    # Replay calibration: real A/B/C ~.92, unrelated refresh substitute ~.68,
+    # other plausible peaks ~.69. Unknown/ambiguous shifts must not advance.
+    return shift if score >= .86 and score - alternative >= .10 else None
 
 
 class ShopPhase(Enum):
@@ -804,6 +833,8 @@ class ShopRefreshRunner:
         source_screen: np.ndarray,
         source: ShopObservation,
     ) -> None:
+        native = self._uses_original_capture()
+        popup_count = self.runtime.network_popup_clicks if native else 0
         peak_screen = source_screen
         peak_difference = 0.0
         input_screen = source_screen
@@ -821,6 +852,11 @@ class ShopRefreshRunner:
                 screen = self.runtime.capture()
                 last_screen = screen
                 observation = self._observe(screen)
+                if native and (
+                    observation.page is not ShopPage.SHOP
+                    or self.runtime.network_popup_clicks != popup_count
+                ):
+                    raise self._failure("滚动到底部结果不明确：滚动期间商店货架失去确认", screen)
                 difference_from_source = self._frame_difference(
                     source_screen, screen
                 )
@@ -838,19 +874,34 @@ class ShopRefreshRunner:
                     )
                     >= LIST_FINGERPRINT_CHANGE_BITS
                 )
+                if native and motion_seen and not different_list and difference_from_source < 2.0:
+                    raise self._failure("滚动到底部结果不明确：货架位移后回到原位置", screen)
                 if motion_seen and different_list:
                     if stable.update(self._observation_signature(observation)):
+                        if native:
+                            shift = _native_shelf_displacement(source_screen, screen)
+                            if shift is None or shift >= -8:
+                                raise self._failure(
+                                    "滚动到底部结果不明确：未确认同批货架向上位移", screen,
+                                )
                         self.machine.complete_scroll()
-                        self.runtime.log(
-                            "模式=刷书签 转场确认 动作=scroll_bottom "
-                            f"目标=商店底部 画面差={difference_from_source:.3f}"
-                        )
+                        if native:
+                            self.runtime.log(
+                                "模式=刷书签 转场确认 动作=scroll_bottom "
+                                "证据=同批货架向上位移后稳定 "
+                                f"位移={shift}px 画面差={difference_from_source:.3f}"
+                            )
+                        else:
+                            self.runtime.log(
+                                "模式=刷书签 转场确认 动作=scroll_bottom "
+                                f"目标=商店底部 画面差={difference_from_source:.3f}"
+                            )
                         return
                 else:
                     stable.reset()
                 self.sleep(self.poll_seconds)
             final = self._observe(last_screen)
-            if attempt == 1:
+            if not native and attempt == 1:
                 if (
                     final.page is ShopPage.SHOP
                     and shop_fingerprint_distance(
@@ -1034,18 +1085,21 @@ class ShopRefreshRunner:
         扫，接着的 `_scroll_to_bottom` 会发现列表根本没动，整轮以「滚动到底部结果
         不明确」失败 —— 所以接力开头补一次回顶滑动。
 
-        这里**不判定滑动是否真的产生位移**：本来就在顶部时它是空操作，动没动都只等
-        「列表静止」这一个条件 —— 要求**连续三帧列表指纹一致**（比主循环的两帧更保守，
-        滑动的惯性尾巴会让指纹短暂停顿）。回顶与下探共用原图端点，方向相反（往下拖＝回到顶部）。
+        原图路径同时核对同批次和有向位移，静止本身不作为回顶依据。
+        兼容回放仍保留原先的静止规则。原图的绝对顶部证明还需独立边界证据。
         """
         def drag_to_top() -> None:
-            self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
+            self.runtime.log("模式=刷书签 接力准备=尝试回顶")
             self._swipe_shelf(toward_bottom=False)
 
-        if self._uses_original_capture():
+        native = self._uses_original_capture()
+        source_screen = None
+        popup_count = 0
+        if native:
             # The resume probe identified an earlier frame. Recheck the current
             # foreground shelf before authorizing coordinates from that route.
             source_screen, _source = self._stable_shop()
+            popup_count = self.runtime.network_popup_clicks
             with operation_basis(self.runtime, source_screen):
                 drag_to_top()
         else:
@@ -1058,6 +1112,11 @@ class ShopRefreshRunner:
             screen = self.runtime.capture()
             last_screen = screen
             observation = self._observe(screen)
+            if native and (
+                observation.page is not ShopPage.SHOP
+                or self.runtime.network_popup_clicks != popup_count
+            ):
+                raise self._failure("接力回顶结果不明确：滚动期间商店货架失去确认", screen)
             if observation.page is not ShopPage.SHOP:
                 previous = None
                 settled = 0
@@ -1067,9 +1126,21 @@ class ShopRefreshRunner:
             settled = settled + 1 if fingerprint and fingerprint == previous else 0
             previous = fingerprint
             if settled >= 2:
-                self.runtime.log(
-                    "模式=刷书签 接力准备=列表已静止 动作=从顶部批次开始扫描"
-                )
+                if native:
+                    assert source_screen is not None
+                    shift = _native_shelf_displacement(source_screen, screen)
+                    if shift is None or shift <= 8:
+                        raise self._failure(
+                            "接力回顶结果不明确：未确认同批货架向下位移", screen,
+                        )
+                    self.runtime.log(
+                        "模式=刷书签 接力回顶=同批货架向下位移后稳定 "
+                        f"位移={shift}px"
+                    )
+                else:
+                    self.runtime.log(
+                        "模式=刷书签 接力准备=列表已静止 动作=从顶部批次开始扫描"
+                    )
                 return
             self.sleep(self.poll_seconds)
         raise self._failure("接力回顶后商店列表未静止", last_screen)

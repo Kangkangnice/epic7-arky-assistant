@@ -148,21 +148,24 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
     assert machine.stats.skystone_spent == 3
 
 
-def test_original_resume_rechecks_foreground_before_sending_reset():
+def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf():
     # A real purchase dialog appeared after the original shelf observation.
-    # Do not reuse that earlier shelf to swipe through the dialog.
+    # Even after a successful probe, the shared runner must not act on the old shelf.
     popup = frame_geometry.render_view(_fixture("covenant_purchase_confirm_live_20260831")).copy()
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime([popup] * 12, clock=clock, clicks=clicks, swipes=swipes, logs=[])
     runtime.raw_landscape_capture = True
     machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
-    machine.mark_resumed_at_shop()
+    from auto_game_unified.games.epic7.modes import get_mode
+
+    shelf = frame_geometry.render_view(_fixture("shop_top_live")).copy()
+    assert get_mode("shop_refresh").resume_probe(machine, shelf, None) is not None
     runner = ShopRefreshRunner(
         machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
     )
     with pytest.raises(RuntimeError, match="shop"):
-        runner._reset_list_to_top_after_resume()
+        runner.run(max_cycles=0)
     assert clicks == swipes == []
 
 
@@ -183,4 +186,4 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
         machine = spec.build_content_machine(root, spec.default_state)
         point = spec.resume_probe(machine, frame, None)
         assert (point is not None) is should_resume
-        assert machine.resumed_at_shop is should_resume
+        assert machine.phase is ShopPhase.SCAN_TOP

@@ -1933,7 +1933,7 @@ class Epic7Navigator:
                 self._template_root, self.templates
             )
         story_recovery = _StoryRecoveryAttempts()
-        self.lobby_spectator_wake.reset()
+
         def observe(screen: np.ndarray) -> str:
             name = self.observe(screen).name
             if name == "unknown" and original_closeout_page is not None:
@@ -1950,7 +1950,6 @@ class Epic7Navigator:
             invalid_frame_limit=self.transition_frames,
             sleep=self.sleep,
             poll_seconds=self.poll_seconds,
-            spectator_wake=self.lobby_spectator_wake,
         )
 
     def _dismiss_roadblock(

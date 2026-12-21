@@ -1,4 +1,4 @@
-"""Simulator-only secret-shop refresh state and transaction runner."""
+"""Secret-shop refresh state and transaction runner."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -8,6 +8,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import to_legacy_point
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
@@ -407,8 +408,9 @@ def detect_resume_point(
 
 
 class ShopRefreshRunner:
-    _SCROLL_START = (1300, 850)
-    _SCROLL_END = (1300, 220)
+    # Game-content coordinates. Both backends use the same path at the device boundary.
+    _SHELF_SCROLL_LOWER = (1300, 798)
+    _SHELF_SCROLL_UPPER = (1300, 168)
     _SCROLL_DURATION_MS = 500
 
     def __init__(
@@ -783,6 +785,20 @@ class ShopRefreshRunner:
             evidence=purchase_evidence,
         )
 
+    def _swipe_shelf(self, *, toward_bottom: bool) -> None:
+        first, last = self._SHELF_SCROLL_LOWER, self._SHELF_SCROLL_UPPER
+        if not toward_bottom:
+            first, last = last, first
+        action = "shop-scroll-bottom" if toward_bottom else "shop-scroll-top"
+        if self._uses_original_capture():
+            self.runtime.swipe(first, last, self._SCROLL_DURATION_MS, action, content_pixels=True)
+            return
+        # Old replay adapters still receive archived reference coordinates.
+        legacy_first, legacy_last = to_legacy_point(first), to_legacy_point(last)
+        if legacy_first is None or legacy_last is None:
+            raise ValueError("货架滑动端点不在游戏原图内")
+        self.runtime.swipe(legacy_first, legacy_last, self._SCROLL_DURATION_MS, action)
+
     def _scroll_to_bottom(
         self,
         source_screen: np.ndarray,
@@ -796,12 +812,7 @@ class ShopRefreshRunner:
                 f"模式=刷书签 动作候选=scroll_bottom 尝试={attempt}/2"
             )
             with operation_basis(self.runtime, input_screen):
-                self.runtime.swipe(
-                    self._SCROLL_START,
-                    self._SCROLL_END,
-                    self._SCROLL_DURATION_MS,
-                    "shop-scroll-bottom",
-                )
+                self._swipe_shelf(toward_bottom=True)
             deadline = self.now() + self.transaction_timeout
             motion_seen = False
             stable = StableObservation(required=2)
@@ -1025,16 +1036,11 @@ class ShopRefreshRunner:
 
         这里**不判定滑动是否真的产生位移**：本来就在顶部时它是空操作，动没动都只等
         「列表静止」这一个条件 —— 要求**连续三帧列表指纹一致**（比主循环的两帧更保守，
-        滑动的惯性尾巴会让指纹短暂停顿）。回顶方向与 `_SCROLL_*` 相反（往下拖＝回到顶部）。
+        滑动的惯性尾巴会让指纹短暂停顿）。回顶与下探共用原图端点，方向相反（往下拖＝回到顶部）。
         """
         def drag_to_top() -> None:
             self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
-            self.runtime.swipe(
-                self._SCROLL_END,
-                self._SCROLL_START,
-                self._SCROLL_DURATION_MS,
-                "shop-scroll-top",
-            )
+            self._swipe_shelf(toward_bottom=False)
 
         if self._uses_original_capture():
             # The resume probe identified an earlier frame. Recheck the current

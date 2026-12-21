@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind,
     ShopObservation,
@@ -15,7 +15,6 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     SHOP_LIST_CONTENT_REGION,
     build_shop_refresh_observer,
     raw_list_fingerprint,
-    raw_shop_scroll_difference,
 )
 from auto_game_unified.games.epic7.shop_refresh import (
     COVENANT_PRICE,
@@ -617,24 +616,32 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         by_frame = {id(frame): result for frame, result in zip(frames, readings, strict=True)}
 
         class RecordedObservation:
-            def observe(self, screen):
+            def observe(self, screen, *, content_pixels=False):
+                assert content_pixels is native
                 return by_frame[id(screen)]
 
-        runner = ShopRefreshRunner(
-            machine, _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
-                              swipes=swipes, logs=[]),
-            observer=RecordedObservation(), sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
+        stream = iter([frames[0], *(frames[i] for i in sequence)])
+        runtime = Runtime(
+            lambda: next(stream), clicks.append,
+            swipe=lambda a, b, ms: swipes.append((a, b, ms)),
+            emit=lambda _: None, monotonic=clock.now,
+            raw_landscape_capture=native, landscape_input_is_content=native,
         )
-        if native:
-            runner._visual_difference = raw_shop_scroll_difference
+        runner = ShopRefreshRunner(
+            machine, runtime, observer=RecordedObservation(),
+            sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
+        )
+        assert runtime.capture() is frames[0]
         if path == "ordered":
             runner._scroll_to_bottom(frames[0], readings[0])
         else:
             with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
                 runner._scroll_to_bottom(frames[0], readings[0])
         assert clicks == []
-        return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
-                               for a, b, ms in swipes]
+        if not native:
+            swipes = [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
+                      for a, b, ms in swipes]
+        return machine.phase, swipes
 
     original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
                 for result, image in zip(measured, raw, strict=True)]
@@ -1383,3 +1390,29 @@ def test_the_friendship_limit_is_ten():
 
     assert FRIENDSHIP_PURCHASE_LIMIT == 10
 
+
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_shelf_swipe_endpoints_are_equivalent_and_reverse_without_second_offset(raw, tmp_path):
+    legacy = _fixture("shop_scroll_top_live_20260914_a")
+    screen = frame_geometry.render_view(legacy) if raw else legacy
+    inputs = []
+    runtime = Runtime(
+        lambda: screen, lambda _point: pytest.fail("unexpected click"),
+        swipe=lambda a, b, ms: inputs.append((a, b, ms)),
+        raw_landscape_capture=raw, landscape_input_is_content=raw,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    runner = ShopRefreshRunner(
+        ShopRefreshStateMachine(0), runtime, observer=_Observer({}),
+    )
+    if raw:
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            runner._swipe_shelf(toward_bottom=True)
+        assert inputs == []
+    runtime.capture()
+    runner._swipe_shelf(toward_bottom=True)
+    runner._swipe_shelf(toward_bottom=False)
+    first, last = ((1300, 798), (1300, 168)) if raw else ((1300, 850), (1300, 220))
+    assert inputs == [(first, last, 500), (last, first, 500)]

@@ -4169,3 +4169,58 @@ def test_original_navigation_waits_for_a_known_page_without_input(monkeypatch, t
         np.testing.assert_array_equal(navigation._wait_for_page("arena_mode"), known)
     assert not clicks
     assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1
+
+# #207 retains only the reported screen's public UI label strip in the fixture.
+# The rest of the viewport in this regression is the existing archived hub.
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_arena_entry_label_completes_both_navigation_hops(backend):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    lobby = frame_geometry.render_view(fixture("lobby"))
+    mode = frame_geometry.render_view(fixture("arena_mode_regular_rank_20261005")).copy()
+    strip = fixture("arena_entry_spring_label_20261221")
+    mode[971:1048, 505:905] = strip
+    ready = frame_geometry.render_view(arena_fixture("list"))
+    clicks = []
+
+    def capture():
+        return (lobby if not clicks else mode if len(clicks) == 1 else ready).copy()
+
+    runtime = Runtime(capture, clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    templates = resolve_template_dir(TEMPLATES, backend)
+    with matcher.matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(templates), runtime,
+                             template_root=templates, sleep=lambda _: None, transition_frames=8)
+        nav.navigate("arena", lobby_screen=lobby)
+        assert nav.observe(ready).name == "arena_ready"
+    assert len(clicks) == 2
+    # Runtime's established API takes reference coordinates, 52 px below content Y.
+    x, y = clicks[1]
+    assert 685 <= x <= 725 and 1030 <= y <= 1075
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_original_arena_label_rejects_other_modes_and_preserves_old_labels(backend):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    def raw(name):
+        return frame_geometry.render_view(fixture(name))
+
+    mode = raw("arena_mode_regular_rank_20261005").copy()
+    retry_slot = mode[975:1043, 505:901]
+    retry_slot[:] = mode[975:1043, 1010:1406]
+    clicks = []
+    runtime = Runtime(lambda: mode, clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    templates = resolve_template_dir(TEMPLATES, backend)
+    with matcher.matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(templates), runtime, template_root=templates)
+        for name in ("arena_mode", "arena_mode_regular_20261005", "arena_mode_regular_rank_20261005"):
+            screen = raw(name)
+            assert nav.observe(screen).name == "arena_mode", name
+            assert nav._locate(screen, "novice_arena") is not None, name
+        for screen in (mode, raw("lobby"), frame_geometry.render_view(arena_fixture("weekly_rank_start_popup"))):
+            assert nav.observe(screen).name != "arena_mode"
+            assert nav._locate(screen, "novice_arena") is None
+    assert not clicks

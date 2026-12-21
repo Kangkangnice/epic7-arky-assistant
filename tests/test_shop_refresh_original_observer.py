@@ -104,7 +104,7 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     raw = tuple(frame_geometry.render_view(frame).copy() for frame in old)
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
-    frames = iter((raw[1], raw[2], raw[2]))
+    frames = iter((raw[0], raw[1], raw[2], raw[2]))
     runtime = Runtime(
         lambda: next(frames), clicks.append,
         swipe=lambda start, end, duration: swipes.append((start, end, duration)),
@@ -113,7 +113,8 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     )
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=observer, sleep=clock.sleep)
     runner.machine.complete_top_scan()
-    runner._scroll_to_bottom(raw[0], runner._observe(raw[0]))
+    source = runtime.capture()
+    runner._scroll_to_bottom(source, runner._observe(source))
     assert runner.machine.phase is ShopPhase.SCAN_BOTTOM
     assert swipes == [((1300, 798), (1300, 168), 500)]
     assert clicks == []

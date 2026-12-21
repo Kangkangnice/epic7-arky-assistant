@@ -2160,7 +2160,7 @@ def test_unreadable_support_rows_reach_the_route_note():
         SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
     )
 
-    assert "读不出文字" in note
+    assert "未确认文字" in note
     assert "未点击" in note
 
 
@@ -2173,4 +2173,4 @@ def test_route_note_stays_clean_when_every_row_was_identified():
         SimpleNamespace(runtime=SimpleNamespace(dry_run=False), machine=subject)
     )
 
-    assert "读不出文字" not in note
+    assert "未确认文字" not in note

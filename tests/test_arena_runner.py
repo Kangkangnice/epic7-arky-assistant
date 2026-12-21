@@ -1013,7 +1013,7 @@ class ArenaRunnerTests(unittest.TestCase):
         runner._TIMEOUT_SECONDS = {**runner._TIMEOUT_SECONDS, ArenaState.LIST: 0}
         runner._wait_until_safe_list = MagicMock(return_value=False)
 
-        with self.assertRaisesRegex(RuntimeError, "刷新对手后未出现安全对手列表"):
+        with self.assertRaisesRegex(RuntimeError, "未确认刷新后的对手列表可挑战"):
             runner.run(max_cycles=1)
 
         runtime.save_diagnostic.assert_called_once()

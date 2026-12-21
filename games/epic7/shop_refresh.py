@@ -216,9 +216,6 @@ class ShopRefreshStateMachine:
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
         self.content_pixels = content_pixels
-        # 接力记号：探针认出「人已经把游戏停在商店页」时置位。Runner 看到它就先把
-        # 列表拨回顶部再开扫（人停下时列表可能停在半截甚至底部）。
-        self.resumed_at_shop = False
 
     @property
     def completed_cycles(self) -> int:
@@ -354,16 +351,6 @@ class ShopRefreshStateMachine:
         self.stats.stop_reason = reason
         self.phase = ShopPhase.STOPPED
 
-    def mark_resumed_at_shop(self) -> None:
-        """记号：本轮是「人已经停在秘密商店页」接上来的。
-
-        这条路线的 phase 是内部阶段、不是页面，所以接力**不拨 phase**（起始恒为
-        SCAN_TOP）；这个记号只让 Runner 多做一次「列表回到顶部」的准备动作。
-        """
-        self.resumed_at_shop = True
-
-
-
 
 
 def detect_resume_point(
@@ -382,10 +369,8 @@ def detect_resume_point(
     都要求「商店标题 + 立即更新(3 空窗) + 购买按钮」三个锚点同时过阈，所以不会各认
     一套、也不会出现「导航说在商店、接力说不在」。
 
-    接力**不拨状态机状态**（返回的 ``state`` 恒为 None）：phase 没法从中间接，
-    起始恒为 SCAN_TOP。命中后由调用方给状态机打 ``mark_resumed_at_shop()`` 记号，
-    Runner 会把列表先拨回顶部 —— 人停下时列表可能停在半截，直接当「顶部批次」扫会
-    因为滚不动而以「滚动到底部结果不明确」整轮失败。
+    接力只跳过进店导航。从货架顶部开始是两种入口的共同前提；不拨内部阶段，
+    也不执行额外的滑动。
 
     弹窗（刷新确认 / 购买确认）**故意不接力**：``return_home`` 的那一下 Back 会先把
     弹窗关掉，下一帧扫到商店页就地接管，没必要为弹窗单独建判据。
@@ -1016,58 +1001,6 @@ class ShopRefreshRunner:
     def _stable_shop(self) -> tuple[np.ndarray, ShopObservation]:
         return self._wait_stable(ShopPage.SHOP)
 
-    def _reset_list_to_top_after_resume(self) -> None:
-        """接力专用：先把列表拨回顶部，再按「顶部批次」开始扫描。
-
-        人停在商店页时列表可能停在半截甚至底部。接力如果直接把当前视口当成顶部批次
-        扫，接着的 `_scroll_to_bottom` 会发现列表根本没动，整轮以「滚动到底部结果
-        不明确」失败 —— 所以接力开头补一次回顶滑动。
-
-        这里**不判定滑动是否真的产生位移**：本来就在顶部时它是空操作，动没动都只等
-        「列表静止」这一个条件 —— 要求**连续三帧列表指纹一致**（比主循环的两帧更保守，
-        滑动的惯性尾巴会让指纹短暂停顿）。回顶方向与 `_SCROLL_*` 相反（往下拖＝回到顶部）。
-        """
-        def drag_to_top() -> None:
-            self.runtime.log("模式=刷书签 接力准备=列表回到顶部")
-            self.runtime.swipe(
-                self._SCROLL_END,
-                self._SCROLL_START,
-                self._SCROLL_DURATION_MS,
-                "shop-scroll-top",
-            )
-
-        if self._uses_original_capture():
-            # The resume probe identified an earlier frame. Recheck the current
-            # foreground shelf before authorizing coordinates from that route.
-            source_screen, _source = self._stable_shop()
-            with operation_basis(self.runtime, source_screen):
-                drag_to_top()
-        else:
-            drag_to_top()
-        deadline = self.now() + self.transaction_timeout
-        previous: str | None = None
-        settled = 0
-        last_screen: np.ndarray | None = None
-        while self.now() < deadline:
-            screen = self.runtime.capture()
-            last_screen = screen
-            observation = self._observe(screen)
-            if observation.page is not ShopPage.SHOP:
-                previous = None
-                settled = 0
-                self.sleep(self.poll_seconds)
-                continue
-            fingerprint = observation.list_fingerprint
-            settled = settled + 1 if fingerprint and fingerprint == previous else 0
-            previous = fingerprint
-            if settled >= 2:
-                self.runtime.log(
-                    "模式=刷书签 接力准备=列表已静止 动作=从顶部批次开始扫描"
-                )
-                return
-            self.sleep(self.poll_seconds)
-        raise self._failure("接力回顶后商店列表未静止", last_screen)
-
     def _close_out(self) -> None:
         """收尾回首页（刷书签自己的那一份，语义同 ``ModeRunnerBase._close_out``）。
 
@@ -1132,8 +1065,6 @@ class ShopRefreshRunner:
                 raise RuntimeError(
                     f"{reason}，已禁止实跑消费；请先完成誓约和神秘的当前客户端截图验收"
                 )
-            if self.machine.resumed_at_shop:
-                self._reset_list_to_top_after_resume()
             friendship_cap_logged = False
             while self.machine.phase not in {
                 ShopPhase.COMPLETE,

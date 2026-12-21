@@ -4,15 +4,12 @@
 
 1. **判据** —— 商店页（顶部 / 滚动中 / 底部）命中；大厅入口、刷新弹窗、购买弹窗，
    以及别条路线的页面都不命中。
-2. **接线** —— ModeSpec 挂上探针；命中后给状态机打 ``resumed_at_shop()`` 记号，
-   而且**不拨 phase**（这条路线的 phase 是内部阶段，起始恒为 SCAN_TOP）。
+2. **接线** —— ModeSpec 命中后只跳过导航，不改变以 SCAN_TOP 开始的扫描顺序。
 3. **失败关闭** —— 没有观察器就认不出来，退回「回大厅 → 重新导航」。
 
 全库夹具的跨路线负例扫描单独放 `runtime_logs/_audit_shop_resume.py`（只读脚本）：
 单测只留每种页面的代表帧，免得每次跑测试都读几百张大图跟实跑抢内存。
 
-接力准备（列表回到顶部）在 `tests/test_shop_refresh_runner.py` 里测，那边有现成的
-假 Runtime / 假观察器脚手架。
 """
 
 from pathlib import Path
@@ -69,7 +66,7 @@ def test_shop_page_is_a_resume_point():
         assert found.page == "秘密商店"
         assert found.state is None, "phase 是内部阶段，接力不能拨状态"
         assert found.entry is None, "已经在业务入口，不需要再走导航"
-        assert machine.resumed_at_shop is False, "判据本身不该动状态机（打记号是探针的事）"
+        assert machine.phase is ShopPhase.SCAN_TOP
 
 
 def test_lobby_entry_and_popups_are_not_resume_points():
@@ -138,7 +135,7 @@ def test_shop_page_judgement_is_the_same_three_anchors_as_navigation():
         )
 
 
-def test_mode_probe_marks_the_machine_without_touching_the_phase():
+def test_mode_probe_skips_navigation_without_touching_the_phase():
     machine = _machine()
 
     point = get_mode("shop_refresh").resume_probe(
@@ -151,7 +148,6 @@ def test_mode_probe_marks_the_machine_without_touching_the_phase():
     assert point.page == "秘密商店"
     assert point.state is None
     assert point.entry is None
-    assert machine.resumed_at_shop is True
     assert machine.phase is ShopPhase.SCAN_TOP
 
 
@@ -165,7 +161,7 @@ def test_mode_probe_misses_on_a_foreign_page():
     )
 
     assert point is None
-    assert machine.resumed_at_shop is False
+    assert machine.phase is ShopPhase.SCAN_TOP
 
 
 def test_shop_refresh_exposes_a_resume_probe():

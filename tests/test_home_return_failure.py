@@ -12,7 +12,6 @@ from PIL import Image
 
 from auto_game_unified import main as main_module
 from auto_game_unified.tools import legacy_frame_archive
-from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
     ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed, ShopScanUnconfirmed,
@@ -22,7 +21,6 @@ from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
     build_navigation_templates,
 )
-from auto_game_unified.games.epic7.unknown_screen import SpectatorWakeResult
 import auto_game_unified.games.epic7.home_return as home_return_module
 
 
@@ -115,32 +113,6 @@ def _sequence_runtime(
         monotonic=clock,
     )
     return runtime, sleep
-
-
-def test_original_unknown_return_asks_bounded_wake_then_stops_without_escape():
-    legacy = np.asarray(Image.open(
-        ROOT / "tests" / "fixtures" / "epic7_arena" / "ticket_purchase_popup_pc_live_20261101.png"
-    ).convert("RGB"))
-    screen = frame_geometry.render_view(legacy)
-    templates = home_return_module.build_home_return_templates(
-        TEMPLATES, build_navigation_templates(TEMPLATES),
-    )
-    click, back = mock.Mock(), mock.Mock()
-    wake = mock.Mock()
-    wake.handle.return_value = SpectatorWakeResult.SKIPPED
-    clock = _FakeClock()
-    runtime = Runtime(
-        lambda: screen, click, back=back, raw_landscape_capture=True,
-        monotonic=clock, emit=lambda _line: None,
-    )
-    with pytest.raises(SceneEvidenceUnconfirmed, match="原图未确认回大厅路径，未发送未知页返回操作"):
-        home_return_module.return_home_v2(
-            templates=templates, runtime=runtime, observe=lambda _screen: "unknown",
-            spectator_wake=wake, sleep=clock.advance,
-        )
-    wake.handle.assert_called_once_with(screen, context="等大厅")
-    click.assert_not_called()
-    back.assert_not_called()
 
 
 @pytest.mark.parametrize(

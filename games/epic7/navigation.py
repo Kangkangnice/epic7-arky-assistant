@@ -237,6 +237,8 @@ _STRICT_CONTENT_SHADOW_ANCHORS = frozenset({
     "craft_home_tab", "arena_ready", "worldboss_entry",
 })
 _TOWER_HOME_TITLE_REGION = (0, 230, 500, 125)
+# Full bottom label of the normal/novice entry card in the shared game-content view.
+_ARENA_ENTRY_LABEL_REGION = frame_geometry.ContentSearchRegion((505, 971, 400, 77))
 
 
 @dataclass(frozen=True)
@@ -1032,6 +1034,8 @@ class Epic7Navigator:
             if content_render is not None and content_render is not screen:
                 raise ValueError("raw navigation requires the same source frame")
             content_render = screen
+        if raw_capture and name == "novice_arena":
+            return self._locate_arena_entry_label(screen)
         if content_render is not None and not raw_capture and name not in _CONTENT_SHADOW_ANCHORS:
             raise ValueError("anchor does not support content shadow inspection")
 
@@ -1167,6 +1171,26 @@ class Epic7Navigator:
         if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
             return self._locate_lobby_text(screen, name)
         return None
+
+    def _locate_arena_entry_label(self, screen: np.ndarray) -> Match | None:
+        """Read the centered, complete entry label on the foreground arena hub."""
+        if self._locate(screen, "arena_mode_title") is None:
+            return None
+        region = _ARENA_ENTRY_LABEL_REGION
+        x, _, width, _ = region.rect
+        middle = x + width / 2
+        # A split OCR result for the suffix of a longer label is off-center.
+        # The region is for reading only; input uses the text's measured center.
+        hits = []
+        for label in ("竞技场", "新手竞技场"):
+            match = find_exact_content_text(screen, region, label)
+            if match is not None and abs(match.center[0] - middle) <= width / 20:
+                hits.append(match)
+        if len(hits) != 1:
+            return None
+        match = hits[0]
+        point = frame_geometry.to_legacy_point(match.center)
+        return Match(point, match.score, match.scale) if point is not None else None
 
     def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
         if self._battle_content_pilot and anchor == "lobby_battle":
@@ -1909,7 +1933,7 @@ class Epic7Navigator:
                 self._template_root, self.templates
             )
         story_recovery = _StoryRecoveryAttempts()
-        self.lobby_spectator_wake.reset()
+
         def observe(screen: np.ndarray) -> str:
             name = self.observe(screen).name
             if name == "unknown" and original_closeout_page is not None:
@@ -1926,7 +1950,6 @@ class Epic7Navigator:
             invalid_frame_limit=self.transition_frames,
             sleep=self.sleep,
             poll_seconds=self.poll_seconds,
-            spectator_wake=self.lobby_spectator_wake,
         )
 
     def _dismiss_roadblock(

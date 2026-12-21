@@ -7,6 +7,7 @@ import pytest
 
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind, ShopPage, build_shop_refresh_observer,
 )
@@ -103,13 +104,18 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     raw = tuple(frame_geometry.render_view(frame).copy() for frame in old)
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
-    runtime = _runtime([raw[1], raw[2], raw[2]], clock=clock, clicks=clicks, swipes=swipes, logs=[])
-    runtime.raw_landscape_capture = True
+    frames = iter((raw[1], raw[2], raw[2]))
+    runtime = Runtime(
+        lambda: next(frames), clicks.append,
+        swipe=lambda start, end, duration: swipes.append((start, end, duration)),
+        emit=lambda _message: None, monotonic=clock.now,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=observer, sleep=clock.sleep)
     runner.machine.complete_top_scan()
     runner._scroll_to_bottom(raw[0], runner._observe(raw[0]))
     assert runner.machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1300, 850), (1300, 220), 500)]
+    assert swipes == [((1300, 798), (1300, 168), 500)]
     assert clicks == []
 
 

@@ -2,12 +2,15 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
+    REGIONS,
     ShopPage,
+    _SHOP_ANCHORS_CONTENT,
     build_shop_refresh_observer,
 )
 
@@ -62,3 +65,33 @@ def test_synthetic_modal_over_visible_shelf_still_requires_foreground_check(obse
 def test_rejects_legacy_canvas(observer):
     with pytest.raises(ValueError):
         observer.observe_shop_anchors_content(frame("shop_refresh/shop_top_live"))
+
+@pytest.mark.parametrize("name", [
+    "shop_refresh/shop_top_live",
+    "shop_refresh/shop_scroll_bottom_live_20260914_c",
+    "shop_refresh_pc/secret_shop_page_pc_20261104_072013",
+    "shop_refresh/shop_frame_blackout_pc_live_20261126",
+    "shop_refresh/friendship_purchase_confirm_pc_live_20261203",
+])
+def test_native_shelf_anchors_and_title_preserve_legacy_visible_pixels(observer, name):
+    legacy = frame(name)
+    render = render_view(legacy)
+    for key, region in _SHOP_ANCHORS_CONTENT.items():
+        x, y, width, height = region.rect
+        lx, ly, lw, lh = REGIONS[key]
+        assert np.array_equal(render[y:y + height, x:x + width], legacy[ly:ly + lh, lx:lx + lw])
+    assert observer.frame_readable(render, content_pixels=True) is observer.frame_readable(legacy)
+
+
+def test_native_title_readability_never_uses_legacy_window(observer, monkeypatch):
+    def refuse_legacy_window(*args, **kwargs):
+        raise AssertionError("original title readability invoked a legacy window")
+
+    monkeypatch.setattr(
+        "auto_game_unified.games.epic7.evidence.shop_refresh.trace_reference_window",
+        refuse_legacy_window,
+    )
+    assert observer.frame_readable(render_view(frame("shop_refresh/shop_top_live")), content_pixels=True)
+    assert not observer.frame_readable(
+        render_view(frame("shop_refresh/shop_frame_blackout_pc_live_20261126")), content_pixels=True,
+    )

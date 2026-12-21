@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind,
     ShopObservation,
@@ -15,7 +15,6 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     SHOP_LIST_CONTENT_REGION,
     build_shop_refresh_observer,
     raw_list_fingerprint,
-    raw_shop_scroll_difference,
 )
 from auto_game_unified.games.epic7.shop_refresh import (
     COVENANT_PRICE,
@@ -617,31 +616,40 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         by_frame = {id(frame): result for frame, result in zip(frames, readings, strict=True)}
 
         class RecordedObservation:
-            def observe(self, screen):
+            def observe(self, screen, *, content_pixels=False):
+                assert content_pixels is native
                 return by_frame[id(screen)]
 
-        runner = ShopRefreshRunner(
-            machine, _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
-                              swipes=swipes, logs=[]),
-            observer=RecordedObservation(), sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
+        stream = iter([frames[0], *(frames[i] for i in sequence)])
+        runtime = Runtime(
+            lambda: next(stream), clicks.append,
+            swipe=lambda a, b, ms: swipes.append((a, b, ms)),
+            emit=lambda _: None, monotonic=clock.now,
+            raw_landscape_capture=native, landscape_input_is_content=native,
         )
-        if native:
-            runner._visual_difference = raw_shop_scroll_difference
+        runner = ShopRefreshRunner(
+            machine, runtime, observer=RecordedObservation(),
+            sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
+        )
+        assert runtime.capture() is frames[0]
         if path == "ordered":
             runner._scroll_to_bottom(frames[0], readings[0])
         else:
             with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
                 runner._scroll_to_bottom(frames[0], readings[0])
         assert clicks == []
-        return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
-                               for a, b, ms in swipes]
+        if not native:
+            swipes = [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
+                      for a, b, ms in swipes]
+        return machine.phase, swipes
 
     original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
                 for result, image in zip(measured, raw, strict=True)]
     expected = ShopPhase.SCAN_BOTTOM if path == "ordered" else ShopPhase.STOPPED
     # SCAN_BOTTOM is the runner's next phase, not proof of the physical bottom.
     planned = [((1300, 798), (1300, 168), 500)] * (1 if path == "ordered" else 2)
-    assert replay(raw, original, native=True) == replay(legacy, measured, native=False) == (expected, planned)
+    assert replay(legacy, measured, native=False) == (expected, planned)
+    assert replay(raw, original, native=True) == (expected, planned[:1])
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
@@ -1241,7 +1249,7 @@ def test_resumed_run_returns_the_list_to_the_top_before_scanning():
     assert swipes == [((1300, 220), (1300, 850), 500)], "回顶只滑一次，方向是往下拖"
     assert scans and scans[0] == 1, "第一次扫描时回顶滑动必须已经发生过"
     assert machine.resumed_at_shop
-    assert any("接力准备=列表回到顶部" in log for log in logs)
+    assert any("接力准备=尝试回顶" in log for log in logs)
     assert any("接力准备=列表已静止" in log for log in logs)
 
 
@@ -1383,3 +1391,92 @@ def test_the_friendship_limit_is_ten():
 
     assert FRIENDSHIP_PURCHASE_LIMIT == 10
 
+
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_shelf_swipe_endpoints_are_equivalent_and_reverse_without_second_offset(raw, tmp_path):
+    legacy = _fixture("shop_scroll_top_live_20260914_a")
+    screen = frame_geometry.render_view(legacy) if raw else legacy
+    inputs = []
+    runtime = Runtime(
+        lambda: screen, lambda _point: pytest.fail("unexpected click"),
+        swipe=lambda a, b, ms: inputs.append((a, b, ms)),
+        raw_landscape_capture=raw, landscape_input_is_content=raw,
+        diagnostic_dir=tmp_path, emit=lambda _: None,
+    )
+    runner = ShopRefreshRunner(
+        ShopRefreshStateMachine(0), runtime, observer=_Observer({}),
+    )
+    if raw:
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            runner._swipe_shelf(toward_bottom=True)
+        assert inputs == []
+    runtime.capture()
+    runner._swipe_shelf(toward_bottom=True)
+    runner._swipe_shelf(toward_bottom=False)
+    first, last = ((1300, 798), (1300, 168)) if raw else ((1300, 850), (1300, 220))
+    assert inputs == [(first, last, 500), (last, first, 500)]
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("case", "should_complete"), [
+    ("top-to-bottom", True), ("bottom-to-top", True),
+    ("reversed-order", False), ("replaced-list", False),
+    ("reverse-no-motion", False), ("popup-last-only", False),
+    ("return-then-retry", False), ("already-top-unproven", False),
+])
+def test_native_shelf_roll_requires_order_continuity_and_no_resend(backend, case, should_complete):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    top, bottom, popup, other = [
+        frame_geometry.render_view(_fixture(name)).copy() for name in (
+            "shop_scroll_top_live_20260914_a", "shop_scroll_bottom_live_20260914_a",
+            "refresh_confirm_live", "refresh_after_20261106",
+        )
+    ]
+    reverse = case in {"bottom-to-top", "reverse-no-motion", "already-top-unproven"}
+    source = bottom if case in {"reversed-order", "bottom-to-top", "reverse-no-motion"} else top
+    after = {
+        "top-to-bottom": [bottom, bottom],
+        "bottom-to-top": [top, top, top],
+        "reversed-order": [top, top],
+        "replaced-list": [other, other],
+        "reverse-no-motion": [bottom] * 3,
+        "popup-last-only": [popup] * 5 + [top, bottom, bottom],
+        "return-then-retry": [bottom, top, bottom, top],
+        "already-top-unproven": [top] * 3,
+    }[case]
+    frames = iter([source] * (2 if reverse else 1) + after)
+    clock, clicks, swipes = _Clock(), [], []
+    runtime = Runtime(
+        lambda: next(frames, after[-1]), clicks.append,
+        swipe=lambda a, b, ms: swipes.append((a, b, ms)),
+        emit=lambda _: None, monotonic=clock.now,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+    machine = ShopRefreshStateMachine(1)
+    runner = ShopRefreshRunner(
+        machine, runtime, observer=observer, sleep=clock.sleep,
+        poll_seconds=.1, transaction_timeout=.6,
+    )
+
+    def roll():
+        if reverse:
+            runner._reset_list_to_top_after_resume()
+        else:
+            machine.complete_top_scan()
+            before = runtime.capture()
+            runner._scroll_to_bottom(before, runner._observe(before))
+
+    if should_complete:
+        roll()
+        assert machine.phase is (ShopPhase.SCAN_TOP if reverse else ShopPhase.SCAN_BOTTOM)
+    else:
+        with pytest.raises(RuntimeError, match="回顶结果不明确|滚动到底部结果不明确"):
+            roll()
+        assert machine.phase is ShopPhase.STOPPED
+    start, end = (1300, 798), (1300, 168)
+    assert swipes == ([(end, start, 500)] if reverse else [(start, end, 500)])
+    assert clicks == []

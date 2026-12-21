@@ -28,7 +28,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     scan_competing_templates,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.shared_text import find_exact_content_text, find_exact_text
 
@@ -212,6 +212,14 @@ REGIONS = {
     # 友情点数与书签价格条共用位置和金币图标，按完整报价区分。
     "friendship_price_current": (850, 720, 400, 180),
     "sold_out_0_of_1_current": (1500, 140, 420, 992),
+}
+
+# Original-image rectangles used solely to establish shelf page/readability.
+# The legacy atom definitions remain for archived callers and transaction evidence.
+_SHOP_ANCHORS_CONTENT = {
+    "shop_title": ContentSearchRegion((0, 0, 500, 130)),
+    "refresh_button_3": ContentSearchRegion((0, 878, 650, 202)),
+    "buy_button": ContentSearchRegion((1500, 88, 420, 992)),
 }
 
 THRESHOLDS = {
@@ -555,7 +563,7 @@ class ShopRefreshObserver:
         require_render_frame(render)
 
         def locate(key: str, mode: str = MATCH_MODE_RAW) -> Match | None:
-            region = ContentSearchRegion.from_legacy(REGIONS[key])
+            region = _SHOP_ANCHORS_CONTENT[key]
             return find_best_template(
                 render, self.templates[key], region.rect, RENDER_SIZE, mode=mode,
             )
@@ -578,7 +586,7 @@ class ShopRefreshObserver:
                 return None
             scores = [buy.score]
             for key, literal in (("shop_title", "秘密商店"), ("refresh_button_3", "立即更新")):
-                region = ContentSearchRegion.from_legacy(REGIONS[key])
+                region = _SHOP_ANCHORS_CONTENT[key]
                 match = find_exact_content_text(render, region, literal)
                 if match is None:
                     return None
@@ -595,13 +603,22 @@ class ShopRefreshObserver:
         黑帧照样被认成「秘密商店」，随后「找不到购买按钮」被当成「这一行没有按钮」。
         实测数据见 ``READABLE_TITLE_SCORE`` 的注释。
         """
-        match = _reference_match(
-            screen,
-            self.templates["shop_title"],
-            region=REGIONS["shop_title"],
-            reference_size=REFERENCE_SIZE,
-            mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
-        )
+        if content_pixels:
+            region = _SHOP_ANCHORS_CONTENT["shop_title"]
+            with trace_content_search(screen, region) as patch:
+                _, _, width, height = region.rect
+                match = find_best_template(
+                    patch, self.templates["shop_title"], (0, 0, width, height),
+                    (width, height), mode=MATCH_MODE_WHITE_MASK,
+                )
+        else:
+            match = _reference_match(
+                screen,
+                self.templates["shop_title"],
+                region=REGIONS["shop_title"],
+                reference_size=REFERENCE_SIZE,
+                mode=MATCH_MODE_WHITE_MASK,
+            )
         return bool(match is not None and match.score >= READABLE_TITLE_SCORE)
 
     @staticmethod

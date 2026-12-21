@@ -1642,20 +1642,19 @@ class CommunityStateMachine:
         lead = f"{why}；" if why else ""
         if row is not None and row.is_done:
             self.task_attempts.pop(key, None)
-            self.last_reason = f"{lead}任务「{label}」做成了，计数已推进"
+            self.last_reason = f"{lead}任务「{label}」已显示完成"
             return None
         attempts = self.task_attempts.get(key, 0) + 1
         self.task_attempts[key] = attempts
         if attempts >= TASK_ATTEMPT_LIMIT:
             self.stuck_tasks.add(key)
             self.last_reason = (
-                f"{lead}任务「{label}」连着 {attempts} 轮都没让这一行变成「已完成」，"
-                "判定今天做不成，跳过它继续跑别的"
+                f"{lead}任务「{label}」达到 {attempts} 轮尝试上限，尚未确认完成；"
+                "本次跳过该任务"
             )
             return None
         self.last_reason = (
-            f"{lead}任务「{label}」第 {attempts} 轮结束，这一行还没变成「已完成」，"
-            "再来一轮"
+            f"{lead}任务「{label}」第 {attempts} 轮未确认完成，准备重试"
         )
         return self._start_task(key, page, row.point if row is not None else None)
 

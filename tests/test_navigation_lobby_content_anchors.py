@@ -1,4 +1,5 @@
 """Real archives for the lobby anchor reader, without a full legacy canvas."""
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -71,3 +72,32 @@ def test_lobby_probe_withholds_the_point_if_independent_anchor_reader_disagrees(
     blocked = inspect_native_lobby_battle(original, backend="pc")
     assert blocked["status"] == "native_lobby_anchors_disagree"
     assert blocked["verified_point_in_content"] is None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("fault", ["miss", "different_center"])
+def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend, fault, monkeypatch):
+    from auto_game_unified.games.epic7 import lobby_text_evidence
+
+    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    baseline = inspect_native_lobby_battle(original, backend=backend)
+    assert baseline["status"] == "same_fallback_and_point"
+    assert baseline["verified_point_in_content"] is not None
+    locate = lobby_text_evidence.locate_battle_in_render
+
+    def divergent_trial(render, template):
+        if fault == "miss":
+            return None
+        candidate = locate(render, template)
+        assert candidate is not None
+        x, y = candidate.center
+        return replace(candidate, center=(x, y - 52))
+
+    monkeypatch.setattr(lobby_text_evidence, "locate_battle_in_render", divergent_trial)
+    report = inspect_native_lobby_battle(original, backend=backend)
+    assert report["mode"] == "read_only"
+    assert report["legacy_page"] == report["shadow_page"] == "lobby"
+    assert report["legacy_candidate"] == baseline["legacy_candidate"]
+    assert report["status"] == "native_disagrees"
+    assert report["verified_point_in_content"] is None
+    assert report["standard_comparison_point"] is None

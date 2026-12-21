@@ -10,7 +10,7 @@
 |---|---|
 | `README.txt` | 提交方式与隐私处理说明 |
 | `report.json` | 版本、后端、输入通道、退出码、失败路线、失败动作、Top 分数、日志与画面清单 |
-| `investigate.md` | 包内分析提示词、五列时间线及范例；只交付一份独立可读报告，可关联截图内嵌在时间线，不依赖原 ZIP 或图片目录 |
+| `investigate.md` | 包内分析提示词、五列时间线及范例；只交付一份独立可读报告，可关联截图按原像素内嵌在时间线，能在同一报告放大，不依赖原 ZIP 或图片目录 |
 | `logs/` | 失败路线的日志（本体与一份轮转）、外层进程日志 |
 | `operations/` | 最近 5 次输入尝试的无损图，引用见 report.json 的 operations；相同像素复用同一文件 |
 | `frames/` | 失败画面；证据目录（名称见 `report.json` 的 `failure.evidence_dir`）内为 `evidence.json`、`screen.png`、`source.png`、`target.png` |

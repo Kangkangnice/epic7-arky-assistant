@@ -441,7 +441,7 @@ STATE_LABELS = {
     CommunityState.REFRESHING: "已下拉刷新，等 H5 活过来",
     CommunityState.RECOVERING: "陌生页，正在按返回键退出它",
     CommunityState.BLOCKED: "网络异常（拉活没成功）",
-    CommunityState.DONE: "已收工",
+    CommunityState.DONE: "已结束",
 }
 
 
@@ -1080,7 +1080,8 @@ class CommunityStateMachine:
         """
         if self.stop_reason:
             self.state = CommunityState.DONE
-            raise RedeemBudgetExhausted(self.stop_reason)
+            stop = RedeemUnavailable if self.redeem_failed else RedeemBudgetExhausted
+            raise stop(self.stop_reason)
         self._finish("社区页已关闭、画面转回横屏" + self._stuck_note())
         return None
 
@@ -1279,7 +1280,7 @@ class CommunityStateMachine:
                 # 未识别到按钮不等于已经证实余额不足。
                 self.redeem_failed = True
                 self.stop_reason = (
-                    "兑换失败：订单确认页未识别到可用的「确认兑换」按钮"
+                    "订单确认页未识别到可用的「确认兑换」按钮，未提交兑换"
                 )
                 # 此处仍在订单确认页，退出社区后才进入 CLOSING。
                 return CommunityAction(
@@ -1288,7 +1289,7 @@ class CommunityStateMachine:
                     source_page=page.name,
                     target_pages=("item_detail",),
                     press_back=True,
-                    reason="兑换点不动 —— 先退回商品详情；失败现场已在发出前存图",
+                    reason="未识别到可用的确认兑换按钮，返回商品详情",
                 )
             # ⚠️ 点过「确认兑换」之后按钮会变禁用暗绿（颜色定位找不到），而结果要
             # **>7 秒**（实测 3~40 秒）才弹。这**不是**故障，是正常的「等结果」——
@@ -1385,7 +1386,7 @@ class CommunityStateMachine:
                 EXCHANGE_GAIN_POINTS_CARD,
                 source_page=page.name,
                 target_pages=("tasks_page",),
-                reason="路过兑换中心，点「获取积分卡」进我的任务（这一帧不做兑换决策）",
+                reason="从兑换中心进入「我的任务」，未执行兑换",
             )
         if self.progress.signed_in is None and page.name in (
             "exchange_center",
@@ -1398,12 +1399,12 @@ class CommunityStateMachine:
                 source_page=page.name,
                 target_pages=("tasks_page",),
                 reason=(
-                    f"进社区落在「{page.label}」、签到还没做 ⇒ 点「获取积分卡」"
+                    f"进社区落在「{page.label}」，签到状态未确认；选择「获取积分卡」"
                     "进我的任务，在签到日历上就地签到"
                 ),
             )
         if self.redeem_failed:
-            # 上一次兑换没成（多半是积分不够）⇒ 不再试，直接退社区收工。
+            # 未提交兑换，按已记录原因退出。
             # 失败现场已经在 ``back_from_redeem_failed`` 那一下存过图。
             self.state = CommunityState.CLOSING
             return CommunityAction(
@@ -1993,10 +1994,10 @@ class CommunityStateMachine:
             return self._drive_task(screen, page)
         if self.stop_reason or self._finishing():
             # 两条路都走「关掉社区 → 转回横屏 → 再收工」：
-            # ① 清单兑满（正常完成）；② 积分不够（资源耗尽，退出码 2）。
+            # ① 清单兑满；② 按已记录的兑换停止原因退出。
             # 后者要在横屏那一帧才抛（见 ``_on_landscape``），所以在竖屏页面上
             # 两条路的动作完全一样。
-            again = "积分不够，不再兑换" if self.stop_reason else "任务与兑换都完成"
+            again = self.stop_reason or "任务与兑换流程结束"
             again += self._stuck_note()
             self.state = CommunityState.CLOSING
             return CommunityAction(
@@ -2183,6 +2184,12 @@ class RedeemBudgetExhausted(ResourceExhausted):
     """
 
     stop_label = "积分不足"
+
+
+class RedeemUnavailable(RedeemBudgetExhausted):
+    """未识别到提交入口，未执行兑换；不是积分不足。"""
+
+    stop_label = "未提交兑换"
 
 
 # ── 实跑许可 ──────────────────────────────────────────────────────────────────

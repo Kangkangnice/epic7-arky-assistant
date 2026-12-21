@@ -292,7 +292,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertTrue(action.press_back, "退这一步走系统返回，不猜坐标")
         self.assertTrue(machine.redeem_failed)
         self.assertEqual(
-            "兑换失败：订单确认页未识别到可用的「确认兑换」按钮", machine.stop_reason
+            "订单确认页未识别到可用的「确认兑换」按钮，未提交兑换", machine.stop_reason
         )
         # 退场这一下必须有出口标志，否则被强制契约拦在发出之前
         self.assertEqual(action.target_pages, ("item_detail",))
@@ -303,7 +303,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         #    等把退场链走完、真的关掉社区才收工（见下一条端到端用例）。
         landscape = np.zeros((1132, 1982, 3), np.uint8)
         self.assertIsNone(machine.next_action(landscape))
-        self.assertEqual(cm.RedeemBudgetExhausted.stop_label, "积分不足")
+        self.assertEqual(cm.RedeemUnavailable.stop_label, "未提交兑换")
 
     def test_redeem_failure_retreats_page_by_page_then_exits(self):
         """资源类退场逐页验证来源和出口；实际横屏后才报告结束。"""
@@ -339,10 +339,12 @@ class CommunityStateMachineTests(unittest.TestCase):
         self.assertEqual(machine.state, cm.CommunityState.CLOSING)
         runner._require_transition_contract(third)
 
-        # ④ 横屏那一帧才抛「积分不足」
+        # ④ 横屏确认后才结束，不从按钮状态推断积分。
         landscape = np.zeros((1132, 1982, 3), np.uint8)
-        with self.assertRaises(cm.RedeemBudgetExhausted):
+        with self.assertRaises(cm.RedeemUnavailable) as stopped:
             machine.next_action(landscape)
+        self.assertEqual(stopped.exception.stop_label, "未提交兑换")
+        self.assertNotIn("积分不足", str(stopped.exception))
 
     def test_the_finished_exchange_closes_the_community_in_one_click(self):
         """兑换完成后点独立关闭控件，直接回横屏网页活动列表。

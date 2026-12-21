@@ -109,6 +109,11 @@ class ConfirmedAttemptsExhausted(AttemptsExhausted):
     stop_label = "今日次数已用完"
 
 
+class AttemptsUnconfirmed(AttemptsExhausted):
+    stop_label = "未确认首领战剩余次数"
+    natural_end = False
+
+
 class WorldBossState(Enum):
     HOME = "home"
     TEAM_SELECT = "team_select"
@@ -1154,9 +1159,9 @@ class WorldBossStateMachine:
                         + (f"；{note}" if note else "")
                     )
             elif not select_team_enabled(screen, content_pixels=self.content_pixels):
-                self.stop_basis = "主页「选择队伍」显示为灰色，剩余次数未确认"
-                raise AttemptsExhausted(
-                    "主页「选择队伍」显示为灰色，剩余次数未确认"
+                self.stop_basis = "未确认「选择队伍」按钮可用，剩余次数未确认"
+                raise AttemptsUnconfirmed(
+                    self.stop_basis
                     + (f"；{note}" if note else "")
                 )
             return self._action(

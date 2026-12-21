@@ -1085,7 +1085,7 @@ class KnightsDonationRunner(ModeRunnerBase):
         unseen = getattr(self.machine, "_support_unlabelled_seen", ())
         if unseen:
             where = "、".join(f"{match.center} 分 {match.score:.2f}" for match in unseen[:3])
-            note += f"；另有 {len(unseen)} 处像支援按钮但读不出文字（{where}），未点击"
+            note += f"；另有 {len(unseen)} 处支援候选未确认文字（{where}），未点击"
         return note
 
     def __init__(

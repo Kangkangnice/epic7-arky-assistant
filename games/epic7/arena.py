@@ -3555,14 +3555,14 @@ class ArenaRunner(TransactionalRunnerBase):
                         failure_screen,
                         action=action,
                         attempt=1,
-                        conclusion="刷新后未出现可安全挑战的对手列表",
+                        conclusion="未确认刷新后的对手列表可挑战",
                     )
                     self.runtime.log(
                         "模式=竞技场 页面=对手列表 动作=刷新对手 "
-                        f"停止=刷新后没有安全对手 现场={diagnostic}"
+                        f"停止=未确认刷新后的对手列表可挑战 现场={diagnostic}"
                     )
                     raise RuntimeError(
-                        f"刷新对手后未出现安全对手列表；已保存诊断 {diagnostic}"
+                        f"未确认刷新后的对手列表可挑战；已保存诊断 {diagnostic}"
                     )
                 self.machine.state = ArenaState.LIST
                 state_started = self.now()

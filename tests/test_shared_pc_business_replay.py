@@ -426,7 +426,8 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
         "start_activity_story", "skip", "skip_confirm",
         "start_activity_story", "skip", "skip_confirm",
     ]
-    assert any("本期活动剧情已看完" in line for line in logs)
+    assert any("未确认活动剧情推进" in line for line in logs)
+    assert not any("本期活动剧情已看完" in line for line in logs)
     assert result.closeout_warning is None
 
 

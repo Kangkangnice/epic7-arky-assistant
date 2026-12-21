@@ -1257,7 +1257,7 @@ def test_list_scroll_is_bounded_and_fails_closed():
     machine = build_machine()
     machine.list_scrolls = labyrinth_stone.MAX_LIST_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="拖到上界仍找不到"):
+    with pytest.raises(UnrecognizedScreen, match="未识别到「混乱的提雷尔城」入口"):
         machine.next_action(list_without_entry())
 
 

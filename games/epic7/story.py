@@ -1783,7 +1783,7 @@ class StoryRunner(ModeRunnerBase):
             self.machine.state = StoryState.WAIT_BATTLE
             return
         if outcome is not BattleOutcome.RESULT_REACHED:
-            raise RuntimeError(f"主线战斗出现意外结果：{outcome.value}")
+            raise RuntimeError(f"主线未确认战斗结算：{outcome.value}")
         self.machine.state = StoryState.WAIT_RESULTS
 
     def _log_cycle_completed(self) -> None:

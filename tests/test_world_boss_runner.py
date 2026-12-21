@@ -190,7 +190,7 @@ class WorldBossCountTests(unittest.TestCase):
         with self.assertRaises(AttemptsExhausted):
             machine.next_action(fixture("worldboss_home_exhausted"))
 
-    def test_manage_support_team_button_is_a_normal_exhausted_stop(self):
+    def test_manage_support_team_button_stops_without_claiming_a_zero_count(self):
         """右下角换成「管理辅助队伍」时也是正常次数耗尽，不是认不出页面。
 
         2026-11-23 早上用户明确提出两者的区分：次数用完是正常终点，
@@ -208,7 +208,7 @@ class WorldBossCountTests(unittest.TestCase):
         self.assertIs(WorldBossState.HOME, machine.observe_page(screen))
         with self.assertRaises(AttemptsExhausted) as caught:
             machine.next_action(screen)
-        self.assertEqual("今日次数已用完", caught.exception.stop_label)
+        self.assertEqual("本次无法进入首领战", caught.exception.stop_label)
         self.assertIn("管理辅助队伍", str(caught.exception))
 
     def test_faded_home_with_attempts_left_is_still_asked_for_the_team_button(self):

@@ -1278,7 +1278,7 @@ def test_live_run_aborts_the_rest_when_it_cannot_get_back_home():
     assert calls == ["world_boss"]  # 第二条起全部放弃
     assert report.aborted_reason is not None
     assert "骑士团捐赠" in report.aborted_reason
-    assert report.outcomes[-1].status == "skipped"
+    assert [outcome.status for outcome in report.outcomes] == ["completed", *["skipped"] * 8]
     assert report.any_failed is True
 
 
@@ -2401,9 +2401,9 @@ def test_player_results_keep_confirmed_shop_count_and_hide_internal_positions():
         ),
     ])
     lines = report.result_lines()
-    assert "购入目标商品 2 件" in lines[1] and "未购买" not in lines[1]
+    assert "购入目标商品 2 件" in lines[1] and "另有 1 行商品未能识别，未购买" in lines[1]
     assert "y=130" not in lines[1]
-    assert "判断可领取成就 3 次" in lines[2] and "已领取" not in lines[2]
+    assert "识别到成就领取选项 3 次" in lines[2] and "已领取" not in lines[2]
 
 
 def test_player_results_keep_mixed_status_and_note_separate_from_reason():
@@ -2548,7 +2548,7 @@ def test_player_result_uses_known_stop_detail_and_keeps_raw_summary_protocol():
     assert "快速战斗" in rows[3].reason and "已安全停止" in rows[3].reason
     assert "D:/" not in rows[3].reason
     assert "强化石 3 件、友情点数 1 件" in rows[4].text
-    assert rows[4].text == "购入强化石 3 件、友情点数 1 件"
+    assert rows[4].text == "购入强化石 3 件、友情点数 1 件；另有 3 行商品未能识别，未购买"
     assert not rows[5].meta and "观览进度 1 幕" in rows[5].text
     assert "中间海报未见变化" in rows[5].text
     assert not rows[6].meta
@@ -2907,7 +2907,7 @@ def test_player_report_replays_arena_world_boss_and_tower_from_user_feedback(mon
     _, lines = extract_run_result(capsys.readouterr().out.splitlines())
     (arena, boss, tower), headline, _ = parse_result_details(lines)
     assert (arena.status, arena.meta, arena.text) == (
-        "正常结束", "5/10 轮 · 28分45秒", "玩家对战；4 胜 1 负；旗帜用完，未能补充",
+        "正常结束", "5/10 轮 · 28分45秒", "玩家对战；4 胜 1 负；旗帜已用完，未识别到可用的友情点补充选项",
     )
     assert (boss.status, boss.meta, boss.text) == (
         "正常结束", "1分03秒", "今日次数已用完，未记录首领战结算",
@@ -2920,6 +2920,7 @@ def test_player_report_replays_arena_world_boss_and_tower_from_user_feedback(mon
         f"• {name}\n{rest}" for name, _, rest in (line.partition(" · ") for line in lines[1:])
     )
     assert [outcome.status for outcome in report.outcomes] == ["resource", "resource", "failed"]
+    assert "竞技场 ✓(正常结束)" in report.summary_line()
     assert "enter-tower" in report.summary_line()
     assert "100 友情点" not in body and "未记录结算" not in body
 
@@ -2963,3 +2964,34 @@ def test_boss_unread_attempts_stays_unknown_in_both_player_channels():
         assert "今日次数已用完" not in output
         assert "未记录首领战结算" in output
         assert "本次未出战" not in output
+
+
+
+@pytest.mark.parametrize(
+    ("status", "closeout", "title_word"),
+    [
+        ("awaiting_confirmation", None, "有结果待确认"),
+        ("completed", "未确认返回大厅", "有结果待确认"),
+        ("not_supported", None, "有未执行"),
+    ],
+)
+def test_qq_title_cannot_hide_pending_or_unexecuted(monkeypatch, status, closeout, title_word):
+    from auto_game_unified import main as main_module
+
+    sent = []
+    monkeypatch.setattr(main_module, "send_qqbot_c2c", lambda title, body: sent.append((title, body)))
+    report = DailyReport([DailyOutcome("shop_refresh", "刷书签", status, closeout_warning=closeout)])
+    main_module._notify_daily(live=True, report=report, elapsed_seconds=1)
+    assert sent[0][0] == f"第七史诗：每日任务{title_word}"
+    assert "已完成" not in sent[0][0]
+
+
+def test_world_boss_missing_count_is_not_a_successful_summary():
+    report = DailyReport([DailyOutcome(
+        "world_boss", "世界首领战", "resource", cycles=0, target_cycles=2,
+        resource_reason="未确认「选择队伍」按钮可用，剩余次数未确认",
+    )])
+    assert "世界首领战 —(未完成)" in report.summary_line()
+    assert "世界首领战 · 未完成" in report.result_lines()[1]
+    assert "剩余次数未确认" in report.notification_text()
+    assert "次数已用完" not in report.notification_text()

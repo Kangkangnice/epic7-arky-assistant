@@ -133,7 +133,8 @@ class DailyOutcome:
     failure_stack: list[StackFrame] = field(default_factory=list, repr=False, compare=False)
 
     def progress_line(self) -> str:
-        status = "completed" if self.is_natural_end() else self.status
+        word = _player_result_word(self)
+        status = {"完成": "completed", "正常结束": "completed", "未完成": "resource"}.get(word, self.status)
         if status == "awaiting_confirmation":
             status = "purchase_pending"
         elif self.closeout_warning and status in {"completed", "resource"}:
@@ -214,7 +215,13 @@ def _arena_flag_stop(outcome: DailyOutcome) -> str:
         return ""
     reason = outcome.resource_reason or ""
     if reason.startswith("旗帜已用尽："):
-        return "旗帜用完，未能补充"
+        if "未确认友情点报价，未识别到购买按钮" in reason:
+            return "旗帜已用完，未确认友情点报价和购买入口"
+        if "已确认友情点报价，未识别到购买按钮" in reason:
+            return "旗帜已用完，已确认友情点报价，未识别到购买按钮"
+        if "未识别到可购买的友情点报价" in reason:
+            return "旗帜已用完，未识别到可用的友情点补充选项"
+        return "旗帜已用完，未能补充"
     if reason == "天空石购旗次数已达上限":
         return "旗帜用完，天空石补充次数已达上限"
     return ""
@@ -235,15 +242,17 @@ def _boss_entry_stop(outcome: DailyOutcome) -> str:
     if reason in {
         "主页「选择队伍」已变灰（按钮上的次数没读出来，按颜色判断）",
         "主页「选择队伍」显示为灰色，剩余次数未确认",
+        "未确认「选择队伍」按钮可用，剩余次数未确认",
     }:
-        return "选择队伍按钮不可用，剩余次数未确认"
+        return "未确认选择队伍按钮可用，剩余次数未确认"
     return ""
 
 
 def _player_result_word(outcome: DailyOutcome) -> str:
     if outcome.mode == "world_boss" and outcome.is_natural_end():
         if outcome.cycles == 0:
-            return "正常结束" if _boss_entry_stop(outcome) else "未完成"
+            entry = _boss_entry_stop(outcome)
+            return "正常结束" if entry and "未确认" not in entry else "未完成"
         if (
             outcome.cycles is not None and outcome.target_cycles is not None
             and outcome.cycles < outcome.target_cycles
@@ -263,6 +272,7 @@ _PLAYER_STOP_REASONS = {
     "合成结果覆盖层未完整识别，禁止点击底层返回": "未确认合成结果，已停止",
     "骑士团请求支援亮度未知，不能判可点或已请求": "未确认请求支援状态，已停止",
     "宠物用品区判据未知，停止并留证": "未确认宠物用品状态，已停止",
+    "主线未确认战斗结算：unknown": "未确认主线战斗结算",
     "月光剧场战斗出现意外结果：unknown": "未确认月光剧场战斗结果",
     "奖励弹窗认到了但关闭键定位失败": "未识别到奖励弹窗的关闭按钮",
     "已识别到奖励弹窗，未识别到关闭按钮": "未识别到奖励弹窗的关闭按钮",
@@ -326,8 +336,11 @@ def _player_note(outcome: DailyOutcome) -> str:
         note = re.sub(rf"（{position}(?:、{position})*）", "", note)
         return note.replace("请求支援环节已结束（含开局灰态）", "已检查请求支援")
     if mode == "labyrinth_stone":
-        if outcome.is_natural_end():
-            note = re.sub(r"；另有 \d+ 行(?:可买按钮)?没认出商品类别(?:（[^）]*）)?，未购买$", "", note)
+        note = re.sub(
+            r"另有 (\d+) 行(?:可买按钮)?没认出商品类别(?:（[^）]*）)?，未购买",
+            r"另有 \1 行商品未能识别，未购买",
+            note,
+        )
         return re.sub(r"（y=\d+(?:、y=\d+)*）", "", note).replace(
             "行按钮白字与配额都没读出", "行商品的购买状态未确认"
         )
@@ -343,7 +356,7 @@ def _player_note(outcome: DailyOutcome) -> str:
         ).replace("（同一行一轮只买一次）", "")
     if mode == "achievement":
         note = note.replace("本轮未记录成就领取或持续效果升级决策", "未记录要领取的成就或要升级的持续效果")
-        return note.replace("成就领取决策", "判断可领取成就").replace("持续效果升级决策", "判断可升级持续效果")
+        return re.sub(r"(成就领取|持续效果升级)决策 (\d+) 次", r"识别到\1选项 \2 次", note)
     if mode == "moonlight_theater":
         return note.replace("本轮观览处理记账", "本轮记录观览进度").replace(
             "本轮未记入观览处理进度", "本轮未记录观览进度"
@@ -353,7 +366,7 @@ def _player_note(outcome: DailyOutcome) -> str:
             "；奖励种类和数量未读取", ""
         )
     if mode == "world_boss":
-        if outcome.cycles == 0 and outcome.is_natural_end():
+        if outcome.cycles == 0 and (outcome.is_natural_end() or _boss_entry_stop(outcome)):
             return ""
         if re.fullmatch(r"完成首领战 \d+ 场", note) and outcome.cycles:
             return ""
@@ -468,14 +481,17 @@ class DailyReport:
         }
         parts = []
         for outcome in self.outcomes:
-            if outcome.status == "resource":
-                mark = "✓" if outcome.is_natural_end() else "—(未完成)"
-                text = f"{outcome.label} {mark}"
+            word = _player_result_word(outcome)
+            if word == "正常结束":
+                mark = "✓(正常结束)"
+            elif word == "未完成":
+                mark = "—(未完成)"
             else:
-                text = f"{outcome.label} {marks.get(outcome.status, '?')}"
+                mark = "✓" if word == "完成" else marks.get(outcome.status, "?")
+            text = f"{outcome.label} {mark}"
             if outcome.status == "failed" and outcome.detail:
                 text += f"[{_short_failure(outcome.detail)}]"
-            if outcome.status == "resource" and not outcome.is_natural_end() and outcome.resource_reason:
+            if word == "未完成" and outcome.resource_reason:
                 text += f"[{_short_failure(outcome.resource_reason)}]"
             if outcome.closeout_warning:
                 text += "[收尾待确认]"
@@ -514,7 +530,8 @@ class DailyReport:
         spec = MODE_SPECS.get(outcome.mode)
         unit = spec.player_result_unit if spec is not None else None
         if outcome.cycles is not None and unit and not (
-            outcome.mode == "world_boss" and outcome.cycles == 0 and outcome.is_natural_end()
+            outcome.mode == "world_boss" and outcome.cycles == 0
+            and (outcome.is_natural_end() or _boss_entry_stop(outcome))
         ) and not (
             outcome.mode == "side_story"
             and outcome.target_cycles == 99
@@ -772,7 +789,7 @@ def run_daily_tasks(
                         mode=mode,
                         label=label,
                         status="skipped",
-                        detail="上一段之后回不到首页，为避免连锁失败未执行",
+                        detail="上一条路线结束后未确认返回大厅，本路线未执行",
                         elapsed_seconds=_elapsed_since(segment_started),
                     )
                 )
@@ -874,6 +891,15 @@ def run_daily_tasks(
             break
         # 收尾被前景弹窗阻断同样是这一条自己的事：结论已记成「收尾待确认」，
         # 下一条照常跑；真回不到大厅由段间检查拦下。
+
+    if report.aborted_reason:
+        finished_modes = {outcome.mode for outcome in report.outcomes}
+        for mode in modes:
+            if mode not in finished_modes:
+                record(DailyOutcome(
+                    mode=mode, label=get_mode(mode).label, status="skipped",
+                    detail="整轮运行已中止，本路线未执行",
+                ))
 
     if "blacksmith" not in modes and inspect is not None and _should_inspect(report, dry_run=dry_run):
         report.countdown_note = _run_inspect(inspect, report)

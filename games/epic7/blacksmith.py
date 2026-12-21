@@ -397,7 +397,7 @@ class BlacksmithStateMachine:
         self._confirmed_page = label
         if expired:
             # 到点只报告在途动作的最后画面，不补点，也不把点击计作成功。
-            raise BlacksmithTimeUp(f"运行时长已到，最后动作={self.pending}，当前画面={label}")
+            raise BlacksmithTimeUp(f"运行时长已到，当前画面为「{label}」，不再发起新动作")
         if self.pending in _HOME_NAVIGATION and label == _HOME_NAVIGATION[self.pending]:
             self.pending = ""
         if self.pending == "sell_all" and state is not BlacksmithState.STORAGE:

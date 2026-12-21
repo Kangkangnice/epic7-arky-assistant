@@ -29,7 +29,7 @@ from .content_target import (
 from .pc_capture_wgc import WgcCaptureError, WgcSession, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
-from .pc_client_rules import admitted_window, client_rule
+from .pc_client_rules import CHINESE_WINDOW_TITLES, admitted_window, client_rule
 from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 
@@ -184,7 +184,6 @@ class _PcContentTarget:
 class Epic7PcWindow:
     """Capture and click the uniquely titled Epic Seven PC client window."""
 
-    _TITLE = "第七史诗"
     _PROCESS_NAME = "epicseven.exe"
     # Sub-windows owned by the engine that must NOT be treated as the game canvas.
     _SUBWINDOW_MARKERS = ("_thread_", "GLFW message window", "GDI+ Window")
@@ -310,9 +309,9 @@ class Epic7PcWindow:
         for hwnd, title, name in self._all_windows():
             rule = client_rule(name)
             allowed = admitted_window(name, title)
-            if rule is not None or title == self._TITLE:
+            if rule is not None or title in CHINESE_WINDOW_TITLES:
                 candidate_count += 1
-                note("pc_window_candidate", candidate=candidate_count, process=name, title=title[:120] if rule else self._TITLE,
+                note("pc_window_candidate", candidate=candidate_count, process=name, title=title[:120],
                      client=rule.key if rule else "unknown",
                      process_matches=rule is not None, title_matches=allowed,
                      identity_admitted=allowed)

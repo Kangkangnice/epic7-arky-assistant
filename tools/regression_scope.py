@@ -73,7 +73,7 @@ CONTROLS.update({
         ("arena story side_story activity_story repeat tower expedition world_boss", "battle_start confirm"),
     ) for key in keys.split()
 })
-GATE = "check_gate cloud_scope full_regression governance_selfcheck"
+GATE = "check_gate cloud_scope full_regression full_regression_shards governance_selfcheck"
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
@@ -168,7 +168,7 @@ GLOBAL = {
 }
 # 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
 EXECUTION = {
-    "tools/pr_tests.py", "tools/full_regression.py", "tests/conftest.py",
+    "tools/pr_tests.py", "tools/full_regression.py", "tools/full_regression_shards.py", "tests/conftest.py",
     ".github/workflows/tests.yml", ".python-version",
 }
 

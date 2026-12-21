@@ -97,16 +97,25 @@ def test_ci_has_one_owner_for_full_regression():
     assert "HEAD^1" in src and "merge-base origin/main HEAD" in src
     assert "schedule:" not in src
     assert "queue: max" in src
-    job = src.split("\n  pytest:\n", 1)[1].split("    steps:", 1)[0]
-    assert "    timeout-minutes: 45" in job.splitlines()
-    assert "draft-checks" in src and "'pytest'" in src
-    assert "quick-checks" in src and "release-regression" in src
-    assert src.count("python -m pytest -q --durations=10 auto_game_unified/tests") == 1
-    full = src.split("- name: Run test suite (full)", 1)[1].split("- name:", 1)[0]
-    assert "outputs.reused != 'true'" in full
-    assert "outputs.mode == 'full'" in full
-    assert "resubmit" in src and "exit 1" in src
-    assert "steps.release_full.outcome == 'success'" in src
+    plan = src.split("\n  plan:\n", 1)[1].split("\n  full-shards:\n", 1)[0]
+    full = src.split("\n  full-shards:\n", 1)[1].split("\n  pytest:\n", 1)[0]
+    gate = src.split("\n  pytest:\n", 1)[1]
+    assert "timeout-minutes: 45" in full
+    assert "runs-on: windows-latest" in full
+    assert "max-parallel: 4" in full and "shard: [1, 2, 3, 4]" in full
+    assert "fail-fast: false" in full and "if-no-files-found: error" in full
+    assert "outputs.reused != 'true'" in full and "outputs.mode == 'full'" in full
+    assert src.count("tools.full_regression_shards run --shard") == 1
+    assert "resubmit" in plan and "exit 1" in plan
+
+    assert "needs: [candidate, plan, full-shards]" in gate
+    assert "draft-checks" in gate and "'pytest'" in gate
+    assert "quick-checks" in gate and "release-regression" in gate
+    assert "needs.full-shards.result" in gate
+    assert ' "$SHARDS" != success' in gate
+    assert "tools.full_regression_shards verify" in gate
+    proof = gate.split("- name: Full regression passed", 1)[1]
+    assert "if: steps.full_coverage.outcome == 'success'" in proof
     assert _text("tools/githooks/pre-commit").count("tools/check.py --commit") == 2
 
     vision = _text(".github/workflows/vision-baseline.yml")

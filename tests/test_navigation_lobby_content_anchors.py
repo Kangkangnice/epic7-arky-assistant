@@ -10,6 +10,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+from auto_game_unified.games.epic7.navigation_plan import NavigationPlan, NavigationStep
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tools.frame_geometry_check import inspect_native_lobby_battle
@@ -101,3 +102,84 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
     assert report["status"] == "native_disagrees"
     assert report["verified_point_in_content"] is None
     assert report["standard_comparison_point"] is None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("name", [
+    "lobby_bright_illustration_live_20261215",
+    "lobby_dark_portrait_live_20261121",
+    "lobby_battle_event_badge_pc_live_20261203",
+])
+def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, monkeypatch):
+    lobby = frame_geometry.render_view(_archive(name)).copy()
+    # Different scenes are archived independently; the mock dispatch moves
+    # from the real lobby image to a real accepted Battle menu image.
+    menu = frame_geometry.render_view(read_rgb_fixture(
+        ROOT / "tests/fixtures/epic7_navigation/battle_menu_season_tab_glow_live_20261210.png",
+    )).copy()
+    points = []
+    runtime = Runtime(
+        lambda: menu.copy() if points else lobby.copy(), points.append,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
+    plan = NavigationPlan(
+        "battle_probe", (NavigationStep("lobby", ("season_menu", "battle_menu"),
+                                       "lobby_battle", "进入战斗"),),
+    )
+
+    def no_legacy_rebuild(*_args, **_kwargs):
+        pytest.fail("native Battle entry must not rebuild the full compatibility canvas")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_rebuild)
+    from auto_game_unified.games.epic7 import navigation
+    trace = navigation.trace_reference_window
+
+    def require_unpadded_battle(source, render, region):
+        if region == (1650, 430, 332, 220):
+            pytest.fail("native Battle entry requested the padded local search window")
+        return trace(source, render, region)
+
+    monkeypatch.setattr(navigation, "trace_reference_window", require_unpadded_battle)
+    with matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+        assert nav.observe(lobby).name == "lobby"
+        nav.navigate("battle_probe", plan=plan)
+    assert len(points) == 1
+    assert abs(points[0][0] - 1818) <= 8
+    assert abs(points[0][1] - 486) <= 8
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_raw_battle_foreground_menu_is_not_a_lobby_source(backend):
+    original = frame_geometry.render_view(_archive("quick_menu_over_lobby")).copy()
+    root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
+    runtime = Runtime(
+        lambda: original, lambda _point: pytest.fail("read-only probe attempted input"),
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    with matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+        assert nav.observe(original).name != "lobby"
+        assert nav._locate(original, "lobby_battle", lobby_text_fallback=True) is None
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_unpadded_battle_rejects_ocr_center_from_different_control(backend, monkeypatch):
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.games.epic7 import shared_text
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_unpadded_render
+
+    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
+    template = build_navigation_templates(root).lobby_battle
+    seen = []
+
+    def misleading_text(_screen, _region, expected, _size, **_kwargs):
+        seen.append(expected)
+        return Match((1782, 393), 0.95)  # OCR's center is the unrelated upper label.
+
+    monkeypatch.setattr(shared_text, "find_exact_text", misleading_text)
+    with matching_backend(backend):
+        assert locate_battle_in_unpadded_render(original, template) is None
+    assert seen and set(seen) == {"战斗"}

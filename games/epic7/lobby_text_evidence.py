@@ -36,6 +36,7 @@ LOBBY_TEXT_ANCHORS: frozenset[str] = frozenset(
 # 与模板同为 1982×1132 参考画布；调用方传入，便于随现有导航口径复用。
 _ARENA_REGION = (1600, 520, 330, 220)
 _BATTLE_REGION = (1650, 430, 332, 220)
+BATTLE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1650, 378, 270, 220))
 _SIDE_STORY_REGION = (1600, 350, 400, 220)
 
 _ARENA_GLYPH_PAD = 4
@@ -136,6 +137,20 @@ def _match_battle_window(
         return None
     x, y = roi.origin
     return Match((match.center[0] + x, match.center[1] + y), match.score, match.scale)
+
+
+def locate_battle_in_unpadded_render(render: np.ndarray, template: np.ndarray) -> Match | None:
+    """Native Battle fallback: a visual position corroborated by exact text.
+
+    The existing white-text reader retries the real region at a smaller scale
+    if 2x misses a literal. It keeps uniqueness, confidence and alignment
+    checks at every scale without injecting any pixels into the frame.
+    """
+    frame_geometry.require_content_search(render, BATTLE_CONTENT_REGION)
+    return confirm_text_template(
+        render, template, BATTLE_CONTENT_REGION.rect, "战斗",
+        frame_geometry.RENDER_SIZE, threshold=_BATTLE_THRESHOLD, white_text=True,
+    )
 
 
 def locate_battle_in_render(render: np.ndarray, template: np.ndarray) -> Match | None:

@@ -125,9 +125,9 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
     ):
         assert f"{suffix}/{expected}" in names
     prompt = _read(output, "investigate.md").decode("utf-8")
-    assert "截图要直接显示，不只写路径或链接" in prompt
-    assert "原生图片附件" in prompt
-    assert "![截图 1：动作前](images/01.png)" in prompt
+    assert "只交付一份可独立打开的报告" in prompt
+    assert "不得交付依赖解压目录、相对路径或外链" in prompt
+    assert "离开原 ZIP 和图片目录仍能看到每张图" in prompt
     assert prompt.count("| 时间 | 日志原文 | 业务逻辑 | 识别证据 | 对应截图 |") == 2
     assert "根因未确认" in prompt and "合成示例" in prompt
     assert "实际留存且可关联" in prompt and "最后成功抓图不一定是报错瞬间" in prompt

@@ -38,6 +38,7 @@ from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
 )
 from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
+from auto_game_unified.games.epic7.shared_text import prepare_literal_ocr
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
@@ -399,6 +400,7 @@ def _enter_mode(
     落在别的支线页面上就照旧一路返回，而且**每返回一页都再看一眼**，中途扫到接力点就地接管，
     否则一直返回到大厅再走老流程。
     """
+    _prepare_navigation_ocr(runtime)
     if spec.resume_probe is None:
         lobby_screen = home_return()
         navigator.navigate(spec.name, lobby_screen=lobby_screen)
@@ -430,6 +432,12 @@ def _enter_mode(
             lobby_screen=resume_screen,
             already_at=point.entry,
         )
+
+
+def _prepare_navigation_ocr(runtime: Runtime) -> None:
+    runtime.check_stop()
+    prepare_literal_ocr()
+    runtime.check_stop()
 
 
 def _install_finish_home(
@@ -988,6 +996,7 @@ def _build_daily_probe(
         # 段间回大厅也走同一个 `sleep`：回放里它是空函数，生产里是 `time.sleep`。
         sleep=time.sleep if sleep is None else sleep,
     )
+    _prepare_navigation_ocr(runtime)
     return runtime, navigator
 
 

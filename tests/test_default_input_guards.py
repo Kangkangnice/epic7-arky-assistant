@@ -5,17 +5,23 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import cv2
 import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import pc_window as win
+from auto_game_unified.core import content_target, window, vision_ocr
 from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
+from auto_game_unified.games.epic7 import shared_text
+from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+from auto_game_unified.games.epic7.navigation_plan import NavigationPlan, NavigationStep
 from auto_game_unified.tests import test_pc_window_fit as fit
 from auto_game_unified.tests import test_content_target as bound
 
 adb_channel = bound.adb
 pc_channel = bound.pc
+actual_lobby_render = bound.actual_lobby_render
 managed_window = fit.managed_window
 
 
@@ -25,7 +31,8 @@ def rig(monkeypatch, tmp_path, request):
     adb, _, device = request.getfixturevalue("adb_channel")
     sent = []
     state = SimpleNamespace(stop=False, hwnd=123, pc=pc, owner=owner, adb=adb,
-                            device=device, sent=sent, display=raw, reads=[], commands=[])
+                            device=device, sent=sent, display=raw, reads=[], commands=[],
+                            after_dispatch=lambda: None)
     pc._find_window.side_effect = lambda: state.hwnd
     pc.ensure_render_size = Mock(return_value=None)
     pc.activate = Mock(side_effect=lambda: state.hwnd)
@@ -70,6 +77,7 @@ def rig(monkeypatch, tmp_path, request):
         command = script.split("exec input ")[-1].split()
         assert command[:3] in (["touchscreen", "-d", "0"], ["keyboard", "-d", "0"])
         sent.append((device["transport"], False, command[3:]))
+        state.after_dispatch()
         return subprocess.CompletedProcess(args, 0, b"", b"")
 
     monkeypatch.setattr(adb._client, "_runner", runner)
@@ -277,8 +285,6 @@ def test_task_cannot_bypass_rejected_source(rig, backend, change):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypatch):
-    from auto_game_unified.core import content_target
-
     rt = rig.build(backend)
     now = content_target.perf_counter()
     monkeypatch.setattr(content_target, "perf_counter", lambda: now)
@@ -293,6 +299,106 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
     else:
         assert rig.sent == [(11, False, ["tap", "100", "100"])] * 2 and len(rig.reads) == 1
     print("double tap", backend, rig.sent, rig.posts.call_args_list)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("delay", ["constructor", "recognition"])
+def test_default_lobby_hop_preserves_frame_freshness(
+    rig, backend, delay, actual_lobby_render, monkeypatch,
+):
+    # Advance the bound backends' clock deterministically; retain real OCR,
+    # navigation, target checks, and two distinct archived frames.
+    now = 50.0
+    for module in (content_target, win, window):
+        monkeypatch.setattr(module, "perf_counter", lambda: now)
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    shared_text._read_region.cache_clear()
+    engine = shared_text._engine
+    initializations = []
+
+    def engine_with_delay():
+        nonlocal now
+        if not initializations:
+            initializations.append(now)
+            if delay == "constructor":
+                now += 5.1
+        return engine()
+
+    monkeypatch.setattr(shared_text, "_engine", engine_with_delay)
+
+    destination = bound._battle_menu_capture()
+
+    def show(rgb):
+        rig.pc._test_capture.return_value = rgb
+        ok, png = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        assert ok
+        rig.device["png"] = png.tobytes()
+
+    show(actual_lobby_render)
+    rt = rig.build(backend)
+    navigator = Epic7Navigator(
+        build_navigation_templates(main.ROOT / "games/epic7/templates"), rt,
+        sleep=lambda _: None, transition_frames=3,
+    )
+    plan = NavigationPlan("arena", (
+        NavigationStep("lobby", ("battle_menu", "season_menu"), "lobby_battle", "进入战斗"),
+    ))
+    navigate = navigator.navigate
+    monkeypatch.setattr(navigator, "navigate", lambda mode, **kw: navigate(mode, plan=plan, **kw))
+    spec = replace(main.MODE_SPECS["arena"], resume_probe=None)
+    if backend == "pc":
+        def post(_hwnd, message, *_args):
+            if message == win._WM_LBUTTONUP:
+                show(destination)
+            return 1
+        rig.posts.side_effect = post
+    else:
+        rig.after_dispatch = lambda: show(destination)
+
+    def home():
+        nonlocal now
+        screen = rt.capture()
+        assert navigator.observe(screen).name == "lobby"
+        if delay == "recognition":
+            now += 5.1
+        return screen
+
+    try:
+        if delay == "recognition":
+            with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
+                main._enter_mode(spec, None, navigator, rt, home)
+            assert not rig.posts.called and not rig.sent
+            return
+        main._enter_mode(spec, None, navigator, rt, home)
+        packed = (486 << 16) | 1818
+        if backend == "pc":
+            assert [call.args[1:] for call in rig.posts.call_args_list] == [
+                (win._WM_MOUSEMOVE, 0, packed),
+                (win._WM_LBUTTONDOWN, win._MK_LBUTTON, packed),
+                (win._WM_LBUTTONUP, 0, packed),
+            ]
+            rig.pc._user32.SendInput.assert_not_called()
+        else:
+            assert rig.sent == [(11, False, ["tap", "1818", "486"])]
+        assert navigator.observe(rt.last_frame()).name in plan.steps[0].targets
+    finally:
+        shared_text._read_region.cache_clear()
+
+
+@pytest.mark.parametrize("already_stopped", [False, True])
+def test_navigation_preparation_honors_stop_without_capture(rig, monkeypatch, already_stopped):
+    rt = rig.build("pc")
+    rig.pc._test_capture.reset_mock()
+    rig.stop = already_stopped
+    warm = Mock(side_effect=lambda: setattr(rig, "stop", True))
+    monkeypatch.setattr(main, "prepare_literal_ocr", warm)
+    home = Mock()
+    with pytest.raises(ManualStop):
+        main._enter_mode(main.MODE_SPECS["arena"], None, Mock(), rt, home)
+    assert warm.call_count == (0 if already_stopped else 1)
+    home.assert_not_called()
+    rig.pc._test_capture.assert_not_called()
+    rig.posts.assert_not_called()
 
 
 def test_emulator_swipe_received_once(rig):

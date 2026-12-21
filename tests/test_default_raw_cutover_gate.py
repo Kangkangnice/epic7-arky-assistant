@@ -158,7 +158,7 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
 
 def test_default_shop_drag_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
-    _replay_shop(monkeypatch, tmp_path, backend, raw=None)
+    _replay_shop(monkeypatch, tmp_path, backend, raw=None, resumed=False)
 
 
 def test_default_craft_sells_and_returns_without_old_canvas(monkeypatch, tmp_path, backend):

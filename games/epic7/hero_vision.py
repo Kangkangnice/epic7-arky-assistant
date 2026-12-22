@@ -69,6 +69,10 @@ _GRADE_SORT_TEMPLATE_CENTER = (1490, 290)
 _GRADE_SORT_TOGGLE_LEFT_ZONE = (1712, 266, 40, 33)
 _GRADE_SORT_TOGGLE_RIGHT_ZONE = (1754, 266, 40, 33)
 _GRADE_SORT_DIRECTION_DIFF_MIN = 50.0
+# 「级别（★）」两张模板文字相同，仅底色相反（已选白底黑字 / 未选黑底白字）。
+# 模板只负责召回位置，选中态由命中框内亮像素占比判定；模拟器与 PC 共用同一口径与阈值。
+_GRADE_SORT_RECALL_THRESHOLD = 0.50
+_GRADE_SORT_BRIGHT_RATIO = 0.45
 
 
 def imprint_button_saturation(screen: np.ndarray, *, content_pixels: bool = False) -> float:
@@ -982,27 +986,58 @@ class HeroVisionMixin:
             return FilterObservation.HERO_LIST_FILTER_CLOSED
         return FilterObservation.UNKNOWN
 
-    def _observe_grade_sort(self, screen: np.ndarray) -> GradeSortObservation:
-        """读取筛选面板右侧「级别（★）」排序状态；模板互相排斥且灰区判未知。
+    def _grade_sort_row(
+        self, screen: np.ndarray
+    ) -> tuple[bool, Match, float] | None:
+        """召回「级别（★）」排序行，返回 (是否选中, 命中, 亮像素占比)。
 
-        只用公共证据映射中的两张 STATE 模板判定是否选中级别排序：
-        未选模板命中判其他排序，选中模板命中再按方向开关两侧亮度判断升/降序；
-        两张都未命中或同时命中均判未知，等待而不是猜测。
+        两张 STATE 模板文字相同、只用来召回位置；选中态按命中框内亮像素占比
+        判定（>= _GRADE_SORT_BRIGHT_RATIO 为白底已选，否则为黑底未选）。
+        两张都过召回线或都不过线时返回 None，交由调用方判未知，不猜测。
         """
-        selected = self._locate(screen, "filter_sort_grade_selected")
-        unselected = self._locate(screen, "filter_sort_grade_unselected")
-        if selected is not None and unselected is not None:
-            return GradeSortObservation.UNKNOWN
-        if unselected is not None:
-            return GradeSortObservation.OTHER
-        if selected is None:
-            return GradeSortObservation.UNKNOWN
+        selected = self._locate(
+            screen, "filter_sort_grade_selected", _GRADE_SORT_RECALL_THRESHOLD
+        )
+        unselected = self._locate(
+            screen, "filter_sort_grade_unselected", _GRADE_SORT_RECALL_THRESHOLD
+        )
+        if (selected is None) == (unselected is None):
+            return None
+        hit = selected if selected is not None else unselected
+        template = (
+            self.templates.filter_sort_grade_selected
+            if selected is not None
+            else self.templates.filter_sort_grade_unselected
+        )
         if self._content_pixels:
-            center_x, center_y = selected.center
+            center_x, center_y = hit.center
         else:
             reference_width, reference_height = self._REFERENCE_SIZE
-            center_x = round(selected.center[0] * reference_width / screen.shape[1])
-            center_y = round(selected.center[1] * reference_height / screen.shape[0])
+            center_x = round(hit.center[0] * reference_width / screen.shape[1])
+            center_y = round(hit.center[1] * reference_height / screen.shape[0])
+        tw, th = template.shape[1], template.shape[0]
+        gray = self._zone_gray(screen, (center_x - tw // 2, center_y - th // 2, tw, th))
+        bright_ratio = float((gray > 180).mean())
+        return bright_ratio >= _GRADE_SORT_BRIGHT_RATIO, hit, bright_ratio
+
+    def _observe_grade_sort(self, screen: np.ndarray) -> GradeSortObservation:
+        """读取筛选面板右侧「级别（★）」排序状态；模板召回、底色判选中、方向开关判升降序。
+
+        召回不到或两张模板同时过召回线均判未知；未选中判其他排序；
+        选中后再按方向开关两侧亮度判断升/降序，等待而不是猜测。
+        """
+        row = self._grade_sort_row(screen)
+        if row is None:
+            return GradeSortObservation.UNKNOWN
+        selected, hit, _ = row
+        if not selected:
+            return GradeSortObservation.OTHER
+        if self._content_pixels:
+            center_x, center_y = hit.center
+        else:
+            reference_width, reference_height = self._REFERENCE_SIZE
+            center_x = round(hit.center[0] * reference_width / screen.shape[1])
+            center_y = round(hit.center[1] * reference_height / screen.shape[0])
         shift_x = center_x - _GRADE_SORT_TEMPLATE_CENTER[0]
         shift_y = center_y - _GRADE_SORT_TEMPLATE_CENTER[1]
 

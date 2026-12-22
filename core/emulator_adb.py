@@ -26,6 +26,8 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import is_loopback_serial
+from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
+from .capture_timing import capture_part
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
 from .emulator_rules import (
@@ -84,6 +86,9 @@ _ADB_TIMEOUT = 20.0
 #: 截图调用失败重试次数（调用失败≠黑屏；黑屏是正常画面，原样交判据）。
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
+_RAW_TRIAL_TIMEOUT = 3.0
+_RAW_TRIAL_MAX_PNG_RATIO = 0.85
+SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
 
 #: 模拟器显示密度要求（dpi）。社区等竖屏 H5 画布与点击坐标按 1920x1080 / 280 dpi 标定，
 #: 密度变化会缩放网页布局而原生横屏画面保持不变，环境检测须在排查前拦住。
@@ -688,6 +693,8 @@ class AdbEmulatorClient:
         self._runner = runner
         self._sleep = sleep_fn
         self.boot_identity = ""
+        self._render_trial: str | None = None
+        self._render_trial_target: AdbContentTarget | None = None
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -721,16 +728,18 @@ class AdbEmulatorClient:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""
         last_error: RuntimeError | None = None
         for attempt in range(_CAPTURE_ATTEMPTS):
-            result = self._runner(
-                self.adb,
-                [*self._base(), "exec-out", "screencap", "-p"],
-                timeout=_ADB_TIMEOUT,
-            )
+            with capture_part("adb_png", transport="PNG"):
+                result = self._runner(
+                    self.adb,
+                    [*self._base(), "exec-out", "screencap", "-p"],
+                    timeout=_ADB_TIMEOUT,
+                )
             if result.returncode == 0:
                 data = bytes(result.stdout)
                 # exec-out PNG 头包含合法 CRLF，直接解码原始字节，禁止换行替换。
                 try:
-                    frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    with capture_part("decode"):
+                        frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
                 except Exception:  # noqa: BLE001 —— 解码失败按「调用失败」重试
                     frame = None
                 if frame is not None:
@@ -756,6 +765,103 @@ class AdbEmulatorClient:
                 f"应为 {frame_geometry.RENDER_SIZE[0]}x{frame_geometry.RENDER_SIZE[1]}；"
                 "请在模拟器设置里把分辨率调为 1920x1080（横屏）", "ENV-CAP-003"
             )
+        return frame
+
+    def capture_render_trial(
+        self, *, check_stop: Callable[[], None], report: Callable[[str], None],
+    ) -> np.ndarray:
+        """One-session opt-in; compare pixels and latency before using raw frames."""
+        check_stop()
+        if self._render_trial == "png":
+            return self.capture_render()
+        if self._render_trial == "guarded-png":
+            return self._trial_render_frame(raw=False)
+        if self._render_trial == "raw":
+            try:
+                return self._trial_render_frame(raw=True)
+            except (RawFrameError, cv2.error):
+                # A raw failure is never a frame. Re-read using the same guarded
+                # source; a lost boot/process must fail rather than handing off.
+                self._render_trial = "guarded-png"
+                report("模式=刷书签 模拟器取图=PNG 原因=无损取图失败，重新取图")
+                check_stop()
+                return self._trial_render_frame(raw=False)
+
+        # No rewiring of the default capture API, portrait or bound-content I/O.
+        self._render_trial = "png"
+        if not self.boot_identity or self.device.game_package not in GAME_PACKAGES:
+            report("模式=刷书签 模拟器取图=PNG 原因=缺少已确认的模拟器身份")
+            return self.capture_render()
+        started = perf_counter()
+        default_png = self.capture_render()
+        default_png_time = perf_counter() - started
+        check_stop()
+        self._render_trial_target = self.content_target()
+        self._render_trial = "guarded-png"
+        started = perf_counter()
+        before = self._trial_render_frame(raw=False)
+        png_first = perf_counter() - started
+        check_stop()
+        started = perf_counter()
+        try:
+            candidate = self._trial_render_frame(raw=True)
+        except (RawFrameError, cv2.error):
+            report("模式=刷书签 模拟器取图=PNG 原因=无损对照未取得完整画面")
+            check_stop()
+            return self._trial_render_frame(raw=False)
+        raw_time = perf_counter() - started
+        check_stop()
+        started = perf_counter()
+        after = self._trial_render_frame(raw=False)
+        png_last = perf_counter() - started
+
+        same = (
+            np.array_equal(default_png, after)
+            and np.array_equal(before, after)
+            and np.array_equal(candidate, after)
+        )
+        faster = raw_time <= min(default_png_time, png_first, png_last) * _RAW_TRIAL_MAX_PNG_RATIO
+        if same and faster:
+            self._render_trial = "raw"
+        report(
+            "模式=刷书签 "
+            f"模拟器取图={'原始无损帧' if self._render_trial == 'raw' else 'PNG'} "
+            f"对照像素一致={'是' if same else '否'} "
+            f"原通道PNG毫秒={default_png_time * 1000:.1f} "
+            f"同显示器PNG首尾毫秒={png_first * 1000:.1f}/{png_last * 1000:.1f} "
+            f"原始帧毫秒={raw_time * 1000:.1f}"
+        )
+        return after
+
+    def _trial_render_frame(self, *, raw: bool) -> np.ndarray:
+        target = self._render_trial_target
+        if target is None:
+            raise RuntimeError("缺少已确认的模拟器身份")
+        try:
+            with capture_part("adb_guarded", transport="同会话原始帧" if raw else "同会话PNG"):
+                result = self._run_content_target(
+                    target, 'screencap -d "$physical"' + ("" if raw else " -p"),
+                    read=True, timeout=_RAW_TRIAL_TIMEOUT if raw else None,
+                )
+        except (OSError, subprocess.SubprocessError):
+            # An exception from the local runner may contain the entire guard.
+            raise RawFrameError("模拟器同会话取图调用失败") from None
+        display, _, payload = (result.stdout or b"").partition(b"\n")
+        if result.stderr or not re.fullmatch(rb"[0-9]+", display):
+            raise RuntimeError("模拟器取图未确认物理显示器")
+        selected = display.decode("ascii")
+        if target.physical_display and selected != target.physical_display:
+            raise RuntimeError("模拟器取图的物理显示器已变化")
+        if raw:
+            with capture_part("decode"):
+                return decode_opaque_rgba_bgr(payload, frame_geometry.RENDER_SIZE)
+        if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RawFrameError("模拟器取图未返回 PNG")
+        with capture_part("decode"):
+            frame = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
+            raise RawFrameError("模拟器 PNG 画面尺寸异常")
+        self._render_trial_target = replace(target, physical_display=selected)
         return frame
 
     def _content_transport(self) -> int:
@@ -791,6 +897,7 @@ class AdbEmulatorClient:
     def _run_content_target(
         self, target: AdbContentTarget, command: str, *, read: bool = False,
         after_validation: Callable[[], None] | None = None,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess:
         if (
             (target.serial, target.package, target.pid)
@@ -830,7 +937,7 @@ class AdbEmulatorClient:
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
         )
-        if not read:
+        if not read or target.physical_display:
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
             guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
@@ -841,6 +948,7 @@ class AdbEmulatorClient:
         result = self._runner(
             self.adb, ["-t", str(target.transport_id), "exec-out" if read else "shell",
                        f"{guard}exec {command}"],
+            **({"timeout": timeout} if timeout is not None else {}),
         )
         # Do not leak boot identity, script text, or client stderr from this path.
         if result.returncode != 0 or (not read and any(

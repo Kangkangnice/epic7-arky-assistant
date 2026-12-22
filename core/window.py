@@ -159,6 +159,14 @@ class Epic7Window:
         frame_geometry.require_render_frame(render)
         return render
 
+    def capture_shop_trial(self, check_stop: Callable[[], None]) -> np.ndarray:
+        """Opt-in landscape capture; the caller still runs the normal frame guard."""
+        self._bound_content.clear()
+        bgr = self._client.capture_render_trial(check_stop=check_stop, report=self._emit)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(rgb)
+        return rgb
+
     def capture_bound_content(self) -> BoundContentFrame:
         """Acquire content from one installed ADB transport and process."""
         self._bound_content.clear()

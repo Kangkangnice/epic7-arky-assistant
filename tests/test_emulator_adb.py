@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+from struct import pack
 import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import cv2
 import numpy as np
+import pytest
 
 from auto_game_unified.core.emulator_adb import (
     CN_GAME_PACKAGES,
@@ -398,8 +402,14 @@ class AdbEmulatorClientTests(unittest.TestCase):
         def runner(_adb, args, **_kwargs):
             return responses.pop(0)
 
-        frame = self._client(runner).screencap_bgr()
+        from auto_game_unified.core.capture_timing import CaptureTiming
+
+        timing = CaptureTiming()
+        with timing.collect():
+            frame = self._client(runner).screencap_bgr()
         self.assertEqual((1080, 1920, 3), frame.shape)
+        self.assertEqual({"adb_png": 2, "decode": 2}, timing.calls)
+        self.assertEqual({"PNG": 2}, timing.transports)
 
     def test_capture_fails_loudly_after_all_attempts(self):
         with self.assertRaisesRegex(RuntimeError, "连续 3 次取不到画面"):
@@ -738,3 +748,132 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
     monkeypatch.setattr(mod, "_adb_version", lambda *_: pytest.fail("unrelated executable must not run"))
     with pytest.raises(EmulatorNotFound):
         find_adb(directory=str(root))
+
+
+@pytest.mark.parametrize("outcome", ["fast", "animated", "slow", "malformed", "aborted", "lost-source", "lost-on-probe", "wrong-display", "raw-identity", "guard-overhead", "raw-timeout"])
+def test_shop_trial_checks_pixels_before_fast_path_and_falls_back_fresh(monkeypatch, outcome):
+    from auto_game_unified.core import emulator_adb
+
+    clock = 0.0
+    monkeypatch.setattr(emulator_adb, "perf_counter", lambda: clock)
+    marker = b"8\n"
+    commands = []
+    default_calls = []
+    messages = []
+    stops = []
+    raw_header = pack("<IIII", 1920, 1080, 1, 1)
+
+    def png(bgr):
+        ok, image = cv2.imencode(".png", np.full((1080, 1920, 3), bgr, dtype=np.uint8))
+        assert ok
+        return image.tobytes()
+
+    def runner(adb, args, *, timeout=None):
+        nonlocal clock
+        assert adb == Path("adb.exe")
+        if args == ["-s", "emulator-5554", "exec-out", "screencap", "-p"]:
+            default_calls.append(args)
+            clock += .3 if outcome == "guard-overhead" else 1
+            return _result(png((7, 17, 47)))
+        if args == ["devices", "-l"]:
+            return _result(b"emulator-5554 device transport_id:19\n")
+        if args == ["-t", "19", "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
+            return _result(b"12345678-1234-1234-1234-123456789abc\n")
+        assert args[:3] == ["-t", "19", "exec-out"]
+        commands.append(args[3:])
+        n = len(commands)
+        command = args[-1]
+        assert 'pidof com.stove.epic7.google' in command
+        assert "/proc/sys/kernel/random/boot_id" in command
+        assert 'screencap -d "$physical"' in command
+        assert "Viewport INTERNAL" in command
+        if n > 1:
+            assert '[ "$physical" = "8" ]' in command
+        if command.endswith('screencap -d "$physical" -p'):
+            clock += 1
+            if (n == 6 and outcome == "lost-source") or outcome == "lost-on-probe":
+                return _result(returncode=42)
+            if outcome == "wrong-display" and n >= 5:
+                return _result(b"9\n" + png((9, 10, 11)))
+            pixel = (8, 18, 48) if n == 3 and outcome == "animated" else (
+                (9, 10, 11) if n >= 4 or (n == 3 and outcome in {"malformed", "raw-timeout"}) else (7, 17, 47)
+            )
+            return _result(marker + png(pixel))
+        assert command.endswith('screencap -d "$physical"') and timeout == 3
+        clock += 1 if outcome == "slow" else .4
+        if n == 2 and outcome == "raw-identity":
+            return _result(returncode=42)
+        if n == 2 and outcome == "raw-timeout":
+            raise subprocess.TimeoutExpired(command, timeout)
+        if n >= 5 or outcome == "malformed":
+            return _result(marker + b"short")
+        pixel = (47, 17, 7, 255) if n == 2 else (99, 98, 97, 255)
+        return _result(marker + raw_header + bytes(pixel) * (1920 * 1080))
+
+    def stop():
+        stops.append(len(commands))
+        if outcome == "aborted" and len(commands) == 1:
+            raise InterruptedError("stop")
+
+    client = AdbEmulatorClient(
+        Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"),
+        runner=runner,
+    )
+    client.boot_identity = sha256(b"12345678-1234-1234-1234-123456789abc").hexdigest()
+    def capture():
+        return client.capture_render_trial(check_stop=stop, report=messages.append)
+
+    if outcome == "aborted":
+        with pytest.raises(InterruptedError):
+            capture()
+        assert len(commands) == 1 and not messages
+        return
+    if outcome == "raw-identity":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
+            capture()
+        assert len(commands) == 2
+        return
+    if outcome == "lost-on-probe":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
+            capture()
+        assert len(commands) == 1
+        return
+    first = capture()
+    assert len(default_calls) == 1
+    if outcome in {"animated", "slow", "malformed", "guard-overhead", "raw-timeout"}:
+        assert "模拟器取图=PNG" in messages[0]
+        expected = {"animated": (8, 18, 48), "slow": (7, 17, 47), "malformed": (9, 10, 11), "guard-overhead": (7, 17, 47), "raw-timeout": (9, 10, 11)}
+        assert tuple(first[0, 0]) == expected[outcome]
+        assert tuple(capture()[0, 0]) == (9, 10, 11)
+        assert commands[-1][-1].endswith('screencap -d "$physical" -p')
+        return
+    assert "原始无损帧" in messages[0]
+    assert tuple(first[0, 0]) == (7, 17, 47)
+    assert tuple(capture()[0, 0]) == (97, 98, 99)
+    if outcome == "wrong-display":
+        with pytest.raises(RuntimeError, match="物理显示器已变化"):
+            capture()
+    elif outcome == "lost-source":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
+            capture()
+    else:
+        assert tuple(capture()[0, 0]) == (9, 10, 11)
+        assert tuple(capture()[0, 0]) == (9, 10, 11)
+    assert commands[4][-1].endswith('screencap -d "$physical"')
+    assert all(call[-1].endswith('screencap -d "$physical" -p') for call in commands[5:])
+
+
+@pytest.mark.parametrize("stage", ["top", "peak", "bottom"])
+def test_raw_decoder_preserves_all_pixels_of_recorded_shop_frame(stage):
+    from auto_game_unified.core.adb_raw_frame import decode_opaque_rgba_bgr
+    from auto_game_unified.core.frame_geometry import RENDER_SIZE, render_view
+    from auto_game_unified.core.image_io import imread
+
+    fixture = (Path(__file__).parent / "fixtures" / "epic7_shop_refresh"
+               / f"shop_scroll_{stage}_live_20260914_a.png")
+    archived = imread(fixture)
+    assert archived is not None
+    bgr = render_view(archived)
+    rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
+    encoded = pack("<IIII", *RENDER_SIZE, 1, 1) + rgba.tobytes()
+    np.testing.assert_array_equal(decode_opaque_rgba_bgr(encoded, RENDER_SIZE), bgr)

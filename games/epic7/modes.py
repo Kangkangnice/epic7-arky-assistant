@@ -6,6 +6,8 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from auto_game_unified.core.emulator_adb import SHOP_ADB_RAW_TRIAL_ENV
+
 from auto_game_unified.games.epic7.arena import (
     ARENA_ENTRY_PAGE,
     ArenaRunner,
@@ -257,6 +259,8 @@ class ModeSpec:
     # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
     build_content_machine: MachineFactory | None = None
     original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
+    # 模拟器实跑的可选取图试验，仅在路线入场后启用。
+    emulator_raw_capture_trial_env: str | None = None
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -1223,6 +1227,7 @@ MODE_SPECS = {
         # 这条路线会真花钱 ⇒ 目标商品与购买价格没在当前客户端实证过就不许实跑
         # （干跑不受影响）。闸门本体见 ``_preflight_shop_refresh``。
         preflight=_preflight_shop_refresh,
+        emulator_raw_capture_trial_env=SHOP_ADB_RAW_TRIAL_ENV,
         navigation_plan=NavigationPlan(
             mode="shop_refresh",
             steps=(

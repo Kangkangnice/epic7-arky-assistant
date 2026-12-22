@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.failure_history import (
     DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
 )
@@ -150,6 +151,7 @@ class Runtime:
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
         self._last_screen: np.ndarray | None = None
+        self._capture_returned_at: float | None = None
         self._last_screen_space: str | None = None
         self._input_capture_space: str | None = None
         self._portrait_input: PortraitInput | None = None
@@ -192,14 +194,19 @@ class Runtime:
             return screen
         started = self._monotonic()
         try:
-            screen, paused = self._capture_guard(self, screen)
+            with capture_part("runtime_guard"):
+                screen, paused = self._capture_guard(self, screen)
             if self.raw_landscape_capture:
                 self._require_original_landscape(screen)
                 if self._input_capture_space != CONTENT_PIXELS:
                     raise SceneEvidenceUnconfirmed("横屏弹窗复查期间取图通道发生变化，未允许后续输入")
         except BaseException:
             self._input_capture_space = None
+            self._capture_returned_at = None
             raise
+        # Do not credit elapsed time from another image or during popup handling.
+        if paused or screen is not self._last_screen:
+            self._capture_returned_at = None
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         self._last_screen = screen
@@ -208,9 +215,12 @@ class Runtime:
         return screen
 
     def capture_unguarded(self) -> np.ndarray:
+        self._capture_returned_at = None
         self._stop_if_requested()
         self._input_capture_space = None
-        captured = self._capture()
+        with capture_part("callback"):
+            captured = self._capture()
+        returned_at = self._monotonic()
         image_space = None
         if isinstance(captured, PortraitCapture):
             if not self.raw_landscape_capture or self._portrait_input is None:
@@ -235,7 +245,12 @@ class Runtime:
             )
         self._last_screen = screen
         self._last_screen_space = self._input_capture_space = image_space
+        self._capture_returned_at = returned_at
         return screen
+
+    def capture_returned_at(self, screen: np.ndarray) -> float | None:
+        """Timing only: upper bound on sampling time of the current verified image."""
+        return self._capture_returned_at if screen is self._last_screen else None
 
     @staticmethod
     def _require_original_landscape(screen: np.ndarray) -> None:

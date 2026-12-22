@@ -114,7 +114,7 @@ def preflight_failure_hint(
     if error_code == "ENV-ADB-003":
         step = _ADB_STEPS.get(brand, "请先启动游戏，再打开「模拟器连接助手」选择品牌或安装目录。")
         return f"未连上模拟器。{step}之后点击「检测环境」。"
-    if detail.startswith("连续两帧的非黑边界为"):
+    if detail.startswith(("本帧的非黑边界为", "连续两帧的非黑边界为")):
         return detail
     if error_code in hints:
         return hints[error_code]
@@ -246,6 +246,10 @@ def _pc_layout_check(
     first = pc_canvas_evidence.observe_layout(screen)
     if first is None or first.native:
         return None, None
+    if not first.shifted:
+        width, height = first.extent
+        note("pc_layout_evidence", width=width, height=height, shifted=[], first_scores=first.scores)
+        return None, f"本帧的非黑边界为 {width}×{height}，未取得公共控件错位证据。"
 
     def read():
         frame = window.capture_content()

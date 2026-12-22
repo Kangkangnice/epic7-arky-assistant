@@ -88,7 +88,28 @@ _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
 _RAW_TRIAL_TIMEOUT = 3.0
 _RAW_TRIAL_MAX_PNG_RATIO = 0.85
+_RAW_TRIAL_MAX_ATTEMPTS = 3
 SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
+# The decisive part of the right-side shelf (prices/buttons) never animates.
+# Top strip y<130 holds a small animated widget; keep it out of the comparison.
+_SHELF_COMPARE_REGION = (960, 130, 960, 950)
+
+
+def _shelf_pixels_equivalent(
+    before: np.ndarray, candidate: np.ndarray, after: np.ndarray,
+) -> bool:
+    """Accept raw pixels that match PNG on the still part of the shelf."""
+    if not (before.shape == after.shape == candidate.shape):
+        return False
+    if before.ndim != 3 or before.shape[2] != 3:
+        return False
+    x, y, width, height = _SHELF_COMPARE_REGION
+    if y + height > before.shape[0] or x + width > before.shape[1]:
+        return False
+    a = before[y:y + height, x:x + width]
+    b = after[y:y + height, x:x + width]
+    c = candidate[y:y + height, x:x + width]
+    return bool(np.array_equal(a, b) and np.array_equal(c, b))
 
 #: 模拟器显示密度要求（dpi）。社区等竖屏 H5 画布与点击坐标按 1920x1080 / 280 dpi 标定，
 #: 密度变化会缩放网页布局而原生横屏画面保持不变，环境检测须在排查前拦住。
@@ -695,6 +716,7 @@ class AdbEmulatorClient:
         self.boot_identity = ""
         self._render_trial: str | None = None
         self._render_trial_target: AdbContentTarget | None = None
+        self._render_trial_attempts = 0
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -770,99 +792,93 @@ class AdbEmulatorClient:
     def capture_render_trial(
         self, *, check_stop: Callable[[], None], report: Callable[[str], None],
     ) -> np.ndarray:
-        """One-session opt-in; compare pixels and latency before using raw frames."""
+        """One-session opt-in; validate once, then compare raw frames with PNG.
+
+        A still shelf usually appears a few frames after entering the shop, so a
+        moving frame defers the comparison to the next capture instead of giving
+        up; at most ``_RAW_TRIAL_MAX_ATTEMPTS`` comparisons run per session.
+        """
         check_stop()
         if self._render_trial == "png":
             return self.capture_render()
-        if self._render_trial == "guarded-png":
-            return self._trial_render_frame(raw=False)
         if self._render_trial == "raw":
             try:
-                return self._trial_render_frame(raw=True)
+                target = self._render_trial_target
+                if target is None:
+                    raise RawFrameError("缺少已确认的模拟器身份")
+                return self._raw_trial_frame(target)
             except (RawFrameError, cv2.error):
-                # A raw failure is never a frame. Re-read using the same guarded
-                # source; a lost boot/process must fail rather than handing off.
-                self._render_trial = "guarded-png"
+                # A raw failure is never a frame. Re-read through the ordinary
+                # PNG path; the session was already validated at trial entry.
+                self._render_trial = "png"
                 report("模式=刷书签 模拟器取图=PNG 原因=无损取图失败，重新取图")
                 check_stop()
-                return self._trial_render_frame(raw=False)
+                return self.capture_render()
 
         # No rewiring of the default capture API, portrait or bound-content I/O.
         self._render_trial = "png"
         if not self.boot_identity or self.device.game_package not in GAME_PACKAGES:
             report("模式=刷书签 模拟器取图=PNG 原因=缺少已确认的模拟器身份")
             return self.capture_render()
+        target = self._render_trial_target
         started = perf_counter()
-        default_png = self.capture_render()
-        default_png_time = perf_counter() - started
-        check_stop()
-        self._render_trial_target = self.content_target()
-        self._render_trial = "guarded-png"
-        started = perf_counter()
-        before = self._trial_render_frame(raw=False)
-        png_first = perf_counter() - started
+        if target is None:
+            self.capture_render()
+            png_times = [perf_counter() - started]
+            check_stop()
+            before, target = self.capture_content_target(self.content_target())
+            self._render_trial_target = target
+        else:
+            before = self.capture_render()
+            png_times = [perf_counter() - started]
         check_stop()
         started = perf_counter()
         try:
-            candidate = self._trial_render_frame(raw=True)
+            candidate = self._raw_trial_frame(target)
         except (RawFrameError, cv2.error):
             report("模式=刷书签 模拟器取图=PNG 原因=无损对照未取得完整画面")
             check_stop()
-            return self._trial_render_frame(raw=False)
+            return self.capture_render()
         raw_time = perf_counter() - started
         check_stop()
         started = perf_counter()
-        after = self._trial_render_frame(raw=False)
-        png_last = perf_counter() - started
+        after = self.capture_render()
+        png_times.append(perf_counter() - started)
+        self._render_trial_attempts += 1
 
-        same = (
-            np.array_equal(default_png, after)
-            and np.array_equal(before, after)
-            and np.array_equal(candidate, after)
-        )
-        faster = raw_time <= min(default_png_time, png_first, png_last) * _RAW_TRIAL_MAX_PNG_RATIO
+        same = _shelf_pixels_equivalent(before, candidate, after)
+        faster = raw_time <= min(png_times) * _RAW_TRIAL_MAX_PNG_RATIO
         if same and faster:
             self._render_trial = "raw"
+        elif not same and self._render_trial_attempts < _RAW_TRIAL_MAX_ATTEMPTS:
+            self._render_trial = "retry"
         report(
             "模式=刷书签 "
             f"模拟器取图={'原始无损帧' if self._render_trial == 'raw' else 'PNG'} "
             f"对照像素一致={'是' if same else '否'} "
-            f"原通道PNG毫秒={default_png_time * 1000:.1f} "
-            f"同显示器PNG首尾毫秒={png_first * 1000:.1f}/{png_last * 1000:.1f} "
+            f"原通道PNG毫秒={png_times[0] * 1000:.1f} "
+            f"同显示器PNG首尾毫秒={png_times[0] * 1000:.1f}/{png_times[-1] * 1000:.1f} "
             f"原始帧毫秒={raw_time * 1000:.1f}"
         )
         return after
 
-    def _trial_render_frame(self, *, raw: bool) -> np.ndarray:
-        target = self._render_trial_target
-        if target is None:
-            raise RuntimeError("缺少已确认的模拟器身份")
+    def _raw_trial_frame(self, target: AdbContentTarget) -> np.ndarray:
+        display = target.physical_display
+        if not re.fullmatch(r"[0-9]+", display):
+            raise RawFrameError("缺少已确认的物理显示器")
         try:
-            with capture_part("adb_guarded", transport="同会话原始帧" if raw else "同会话PNG"):
-                result = self._run_content_target(
-                    target, 'screencap -d "$physical"' + ("" if raw else " -p"),
-                    read=True, timeout=_RAW_TRIAL_TIMEOUT if raw else None,
+            with capture_part("adb_guarded", transport="同会话原始帧"):
+                result = self._runner(
+                    self.adb,
+                    ["-t", str(target.transport_id), "exec-out", "screencap", "-d", display],
+                    timeout=_RAW_TRIAL_TIMEOUT,
                 )
         except (OSError, subprocess.SubprocessError):
-            # An exception from the local runner may contain the entire guard.
             raise RawFrameError("模拟器同会话取图调用失败") from None
-        display, _, payload = (result.stdout or b"").partition(b"\n")
-        if result.stderr or not re.fullmatch(rb"[0-9]+", display):
-            raise RuntimeError("模拟器取图未确认物理显示器")
-        selected = display.decode("ascii")
-        if target.physical_display and selected != target.physical_display:
-            raise RuntimeError("模拟器取图的物理显示器已变化")
-        if raw:
-            with capture_part("decode"):
-                return decode_opaque_rgba_bgr(payload, frame_geometry.RENDER_SIZE)
-        if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise RawFrameError("模拟器取图未返回 PNG")
+        if result.returncode != 0 or result.stderr:
+            raise RawFrameError("模拟器同会话取图失败")
         with capture_part("decode"):
-            frame = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
-            raise RawFrameError("模拟器 PNG 画面尺寸异常")
-        self._render_trial_target = replace(target, physical_display=selected)
-        return frame
+            return decode_opaque_rgba_bgr(result.stdout or b"", frame_geometry.RENDER_SIZE)
 
     def _content_transport(self) -> int:
         result = self._runner(self.adb, ["devices", "-l"])
@@ -928,11 +944,14 @@ class AdbEmulatorClient:
             '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || exit 44; '
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
-            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
+            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
+            'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '
             '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+            'vp_ok=0; for o in 0 1 3; do '
             'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
-            '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
-            '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+            '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
+            '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
+            'done; [ "$vp_ok" = 1 ] || exit 45; '
             'case "$viewports" in *"uniqueId=local:"*) ;; *) exit 45;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '

@@ -591,12 +591,12 @@ class ShopRefreshRunner:
     def _wait_for_candidate_poll(
         self, timing: _ShopTiming | None, screen: np.ndarray,
     ) -> None:
-        # Only on qualifying observations. The next poll still starts at least
-        # a full interval after the backend returned this independent frame.
-        # If the guard handled a popup or replaced the frame, credit no guard time.
-        returned_at = self.runtime.capture_returned_at(screen)
-        elapsed = self.now() - returned_at if returned_at is not None else 0.0
-        self._poll_wait(timing, after_frame_work_seconds=elapsed)
+        # 合格画面（守卫未处理弹窗、未替换图像的独立新帧）观察完成后直接进入
+        # 下一次取图：下一次取图本身约 0.65 秒，前后两张仍是独立新帧。
+        # 守卫处理过弹窗或替换了图像时拿不到回调返回时刻，保留完整间隔让画面落定。
+        if self.runtime.capture_returned_at(screen) is not None:
+            return
+        self._poll_wait(timing)
 
     def _uses_original_capture(self) -> bool:
         return getattr(self.runtime, "raw_landscape_capture", False) is True
@@ -1318,6 +1318,10 @@ class ShopRefreshRunner:
                 )
             friendship_cap_logged = False
             handoff: tuple[np.ndarray, ShopObservation] | None = None
+            # In-shop frames check only the notices that can newly cover the
+            # shop; the first in-shop frame runs the full popup list once.
+            self.runtime.popup_guard_light = True
+            self.runtime.popup_full_check_pending = True
             while self.machine.phase not in {
                 ShopPhase.COMPLETE,
                 ShopPhase.STOPPED,
@@ -1441,6 +1445,8 @@ class ShopRefreshRunner:
                 self.machine.stop(str(error))
             raise
         finally:
+            self.runtime.popup_guard_light = False
+            self.runtime.popup_full_check_pending = False
             self.runtime.log(
                 f"模式=刷书签 本轮汇总 {self.machine.stats.summary()}"
             )

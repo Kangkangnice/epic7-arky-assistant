@@ -291,7 +291,10 @@ def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(
     assert (wrong_pid.returncode, wrong_pid.stdout) == (43, "")
     wrong_app = run(focus="com.example.other")
     assert (wrong_app.returncode, wrong_app.stdout) == (44, "")
-    for kwargs, code in (({"display": "2"}, 44), ({"multi": "1"}, 44), ({"rotation": "1"}, 45), ({"physical": "519"}, 45)):
+    for rotation in ("1", "3"):
+        accepted = run(rotation=rotation)
+        assert (accepted.returncode, accepted.stdout) == (0, expected)
+    for kwargs, code in (({"display": "2"}, 44), ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45)):
         rejected = run(**kwargs)
         assert (rejected.returncode, rejected.stdout) == (code, "")
     boot.write_bytes(b"aaaaaaaa-9be6-4332-a53b-829be93e2ec5\n")

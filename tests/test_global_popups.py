@@ -3368,3 +3368,68 @@ def test_shop_guard_timing_counts_only_the_checks_actually_reached():
         assert costs.calls == {"date_change": 1}
         assert guard._find_popup(_arena_screen("list.png"))[0] is None
     assert costs.calls == {"date_change": 2, "login_reward": 1, "weekly_rank": 1}
+
+
+def test_shop_light_guard_only_runs_always_possible_popups():
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        date_change_templates=popups_module.load_date_change_templates(root),
+        login_reward_templates=popups_module.load_login_reward_templates(root),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+        friendship_templates=load_friendship_points_templates(TEMPLATES),
+    )
+    date_change = load_screen("date_change_pc_live_20261103.png")[:1132, :1982]
+    friendship = np.asarray(
+        Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
+    )[:1132, :1982]
+    assert guard._find_popup(date_change, light=True)[1] == "date_change"
+    assert guard._find_popup(date_change)[1] == "date_change"
+    assert guard._find_popup(friendship, light=True)[0] is None
+    assert guard._find_popup(friendship)[1] == "friendship_points"
+
+
+def test_shop_guard_spends_full_check_once_and_keeps_light_frames_unchecked():
+    from auto_game_unified.core.runtime import Runtime
+
+    friendship = np.asarray(
+        Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
+    )[:1132, :1982]
+    normal = np.asarray(
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
+    )[:1132, :1982]
+    clock = FakeClock()
+    screens = iter([friendship, friendship, normal])
+    clicks: list[tuple[int, int]] = []
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=lambda _m: None,
+    )
+    runtime.popup_guard_light = True
+    runtime.popup_full_check_pending = False
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            friendship_templates=load_friendship_points_templates(TEMPLATES),
+            sleep=clock.sleep, now=clock.now,
+        )
+    )
+    assert np.array_equal(runtime.capture(), friendship)
+    assert clicks == [] and runtime.popup_full_check_pending is False
+
+    clock2 = FakeClock()
+    screens2 = iter([friendship, friendship, normal])
+    clicks2: list[tuple[int, int]] = []
+    runtime2 = Runtime(
+        lambda: next(screens2), clicks2.append, monotonic=clock2.now, emit=lambda _m: None,
+    )
+    runtime2.popup_guard_light = True
+    runtime2.popup_full_check_pending = True
+    runtime2.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            friendship_templates=load_friendship_points_templates(TEMPLATES),
+            sleep=clock2.sleep, now=clock2.now,
+        )
+    )
+    assert np.array_equal(runtime2.capture(), normal)
+    assert clicks2 and runtime2.popup_full_check_pending is False

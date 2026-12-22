@@ -1,5 +1,7 @@
 """Visual evidence for the simulator secret-shop refresh route."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from enum import Enum
 from hashlib import sha1
@@ -821,11 +823,31 @@ class ShopRefreshObserver:
     def _observe(self, screen: np.ndarray, *, content_pixels: bool) -> ShopObservation:
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
+        # 页面判据用到的锚点互不依赖，并行匹配；结果与顺序逐个匹配完全一致，
+        # 只减少串行模板匹配的等待。scores 仍只在分支真正用到该锚点时写入。
+        anchor_keys = (
+            "refresh_cancel", "refresh_confirm", "refresh_prompt",
+            "purchase_cancel", "purchase_action", "purchase_title",
+            "shop_title", "refresh_button_3", "buy_button",
+        )
+        prefetched: dict[str, Match | None] = {}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {
+                key: pool.submit(
+                    copy_context().run, self._locate, screen, key,
+                    content_pixels=content_pixels,
+                )
+                for key in anchor_keys
+            }
+            for key, future in futures.items():
+                prefetched[key] = future.result()
+
         def locate(key: str) -> Match | None:
             # Evaluate each anchor at most once for this screen. An omitted
             # score means the branch did not need that anchor, not a miss.
             if key not in matches:
-                match = self._locate(screen, key, content_pixels=content_pixels)
+                match = prefetched[key] if key in prefetched else self._locate(
+                    screen, key, content_pixels=content_pixels)
                 matches[key] = match
                 scores[key] = match.score if match is not None else -1.0
             return matches[key]

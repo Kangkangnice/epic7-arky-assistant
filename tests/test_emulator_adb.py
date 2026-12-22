@@ -750,17 +750,17 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
         find_adb(directory=str(root))
 
 
-@pytest.mark.parametrize("outcome", ["fast", "animated", "slow", "malformed", "aborted", "lost-source", "lost-on-probe", "wrong-display", "raw-identity", "guard-overhead", "raw-timeout"])
-def test_shop_trial_checks_pixels_before_fast_path_and_falls_back_fresh(monkeypatch, outcome):
+@pytest.mark.parametrize("outcome", ["fast", "animated", "animated-retry", "slow", "malformed", "aborted", "lost-source", "raw-timeout", "raw-fallback"])
+def test_shop_trial_validates_once_and_plain_raw_frames_fall_back_cleanly(monkeypatch, outcome):
     from auto_game_unified.core import emulator_adb
 
     clock = 0.0
     monkeypatch.setattr(emulator_adb, "perf_counter", lambda: clock)
     marker = b"8\n"
-    commands = []
+    guarded = []
+    raw_calls = []
     default_calls = []
     messages = []
-    stops = []
     raw_header = pack("<IIII", 1920, 1080, 1, 1)
 
     def png(bgr):
@@ -768,51 +768,44 @@ def test_shop_trial_checks_pixels_before_fast_path_and_falls_back_fresh(monkeypa
         assert ok
         return image.tobytes()
 
+    def raw(pixel):
+        return raw_header + bytes(pixel) * (1920 * 1080)
+
     def runner(adb, args, *, timeout=None):
         nonlocal clock
         assert adb == Path("adb.exe")
         if args == ["-s", "emulator-5554", "exec-out", "screencap", "-p"]:
             default_calls.append(args)
-            clock += .3 if outcome == "guard-overhead" else 1
+            clock += 1
             return _result(png((7, 17, 47)))
         if args == ["devices", "-l"]:
             return _result(b"emulator-5554 device transport_id:19\n")
         if args == ["-t", "19", "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
             return _result(b"12345678-1234-1234-1234-123456789abc\n")
+        if args == ["-t", "19", "exec-out", "screencap", "-d", "8"]:
+            raw_calls.append(args)
+            assert all("dumpsys" not in token for token in args)
+            clock += 1 if outcome == "slow" else .4
+            if outcome == "raw-timeout":
+                raise subprocess.TimeoutExpired("adb", timeout)
+            n = len(raw_calls)
+            if outcome == "malformed" or (outcome == "raw-fallback" and n == 2):
+                return _result(raw_header + b"short")
+            moving = outcome == "animated" or (outcome == "animated-retry" and n <= 1)
+            return _result(raw((97, 98, 97, 255) if moving else (47, 17, 7, 255)))
         assert args[:3] == ["-t", "19", "exec-out"]
-        commands.append(args[3:])
-        n = len(commands)
         command = args[-1]
-        assert 'pidof com.stove.epic7.google' in command
+        guarded.append(args)
         assert "/proc/sys/kernel/random/boot_id" in command
-        assert 'screencap -d "$physical"' in command
         assert "Viewport INTERNAL" in command
-        if n > 1:
-            assert '[ "$physical" = "8" ]' in command
-        if command.endswith('screencap -d "$physical" -p'):
-            clock += 1
-            if (n == 6 and outcome == "lost-source") or outcome == "lost-on-probe":
-                return _result(returncode=42)
-            if outcome == "wrong-display" and n >= 5:
-                return _result(b"9\n" + png((9, 10, 11)))
-            pixel = (8, 18, 48) if n == 3 and outcome == "animated" else (
-                (9, 10, 11) if n >= 4 or (n == 3 and outcome in {"malformed", "raw-timeout"}) else (7, 17, 47)
-            )
-            return _result(marker + png(pixel))
-        assert command.endswith('screencap -d "$physical"') and timeout == 3
-        clock += 1 if outcome == "slow" else .4
-        if n == 2 and outcome == "raw-identity":
+        assert command.endswith('screencap -d "$physical" -p')
+        clock += 1
+        if outcome == "lost-source":
             return _result(returncode=42)
-        if n == 2 and outcome == "raw-timeout":
-            raise subprocess.TimeoutExpired(command, timeout)
-        if n >= 5 or outcome == "malformed":
-            return _result(marker + b"short")
-        pixel = (47, 17, 7, 255) if n == 2 else (99, 98, 97, 255)
-        return _result(marker + raw_header + bytes(pixel) * (1920 * 1080))
+        return _result(marker + png((7, 17, 47)))
 
     def stop():
-        stops.append(len(commands))
-        if outcome == "aborted" and len(commands) == 1:
+        if outcome == "aborted" and not guarded:
             raise InterruptedError("stop")
 
     client = AdbEmulatorClient(
@@ -820,47 +813,65 @@ def test_shop_trial_checks_pixels_before_fast_path_and_falls_back_fresh(monkeypa
         runner=runner,
     )
     client.boot_identity = sha256(b"12345678-1234-1234-1234-123456789abc").hexdigest()
+
     def capture():
         return client.capture_render_trial(check_stop=stop, report=messages.append)
 
     if outcome == "aborted":
         with pytest.raises(InterruptedError):
             capture()
-        assert len(commands) == 1 and not messages
+        assert not guarded and not raw_calls and not messages
         return
-    if outcome == "raw-identity":
+    if outcome == "lost-source":
         with pytest.raises(RuntimeError, match="同会话操作失败"):
             capture()
-        assert len(commands) == 2
-        return
-    if outcome == "lost-on-probe":
-        with pytest.raises(RuntimeError, match="同会话操作失败"):
-            capture()
-        assert len(commands) == 1
+        assert len(guarded) == 1 and not raw_calls
         return
     first = capture()
-    assert len(default_calls) == 1
-    if outcome in {"animated", "slow", "malformed", "guard-overhead", "raw-timeout"}:
-        assert "模拟器取图=PNG" in messages[0]
-        expected = {"animated": (8, 18, 48), "slow": (7, 17, 47), "malformed": (9, 10, 11), "guard-overhead": (7, 17, 47), "raw-timeout": (9, 10, 11)}
-        assert tuple(first[0, 0]) == expected[outcome]
-        assert tuple(capture()[0, 0]) == (9, 10, 11)
-        assert commands[-1][-1].endswith('screencap -d "$physical" -p')
+    assert len(guarded) == 1
+    if outcome == "fast" or outcome == "raw-fallback":
+        assert "原始无损帧" in messages[0]
+        assert "对照像素一致=是" in messages[0]
+        assert tuple(first[0, 0]) == (7, 17, 47)
+        second = capture()
+        assert tuple(second[0, 0]) == (7, 17, 47)
+        assert len(guarded) == 1
+        if outcome == "raw-fallback":
+            assert "无损取图失败" in messages[-1] and "模拟器取图=PNG" in messages[-1]
+            assert client._render_trial == "png"
+            assert len(raw_calls) == 2
+            capture()
+            assert len(guarded) == 1 and len(raw_calls) == 2
+        else:
+            assert client._render_trial == "raw"
+            assert all(call == ["-t", "19", "exec-out", "screencap", "-d", "8"] for call in raw_calls)
         return
-    assert "原始无损帧" in messages[0]
+    if outcome == "animated-retry":
+        assert "对照像素一致=否" in messages[0] and client._render_trial == "retry"
+        second = capture()
+        assert "对照像素一致=是" in messages[1] and "原始无损帧" in messages[1]
+        assert client._render_trial == "raw" and len(guarded) == 1
+        capture()
+        assert all(call == ["-t", "19", "exec-out", "screencap", "-d", "8"] for call in raw_calls)
+        return
+    if outcome == "animated":
+        assert client._render_trial == "retry"
+        capture()
+        capture()
+        assert client._render_trial == "png" and len(raw_calls) == 3 and len(guarded) == 1
+        assert all("对照像素一致=否" in message for message in messages)
+        assert tuple(capture()[0, 0]) == (7, 17, 47)
+        assert len(raw_calls) == 3 and len(guarded) == 1
+        return
+    assert "模拟器取图=PNG" in messages[0]
     assert tuple(first[0, 0]) == (7, 17, 47)
-    assert tuple(capture()[0, 0]) == (97, 98, 99)
-    if outcome == "wrong-display":
-        with pytest.raises(RuntimeError, match="物理显示器已变化"):
-            capture()
-    elif outcome == "lost-source":
-        with pytest.raises(RuntimeError, match="同会话操作失败"):
-            capture()
+    assert client._render_trial == "png"
+    assert tuple(capture()[0, 0]) == (7, 17, 47)
+    assert len(guarded) == 1
+    if outcome == "slow":
+        assert "对照像素一致=是" in messages[0]
     else:
-        assert tuple(capture()[0, 0]) == (9, 10, 11)
-        assert tuple(capture()[0, 0]) == (9, 10, 11)
-    assert commands[4][-1].endswith('screencap -d "$physical"')
-    assert all(call[-1].endswith('screencap -d "$physical" -p') for call in commands[5:])
+        assert "无损对照未取得完整画面" in messages[0]
 
 
 @pytest.mark.parametrize("stage", ["top", "peak", "bottom"])

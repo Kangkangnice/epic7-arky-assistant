@@ -2001,6 +2001,69 @@ class Epic7GlobalPopupGuard:
             return True
         return match is not None
 
+    def _find_light_popup(
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
+        """In-shop frames: only popups that can newly appear while sitting in the shop.
+
+        Network notices and day-change/login notices can overlay any page. Other
+        registered popups cannot appear without leaving the shop, so the full list
+        runs once on the first in-shop frame.
+        """
+        if content_render is not None:
+            require_reference_window_source(screen, content_render)
+        options = {} if content_render is None else {"content_render": content_render}
+        native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
+        if self.templates.retry_button is not None:
+            if native_only:
+                raise ValueError("custom network retry requires legacy full-frame evidence")
+            match = find_network_retry(screen, self.templates)
+        else:
+            match = find_network_retry(screen, self.templates, **options)
+        if match is not None:
+            return (
+                match,
+                "network",
+                "retry-network",
+                "network_retry_failed",
+                f"网络异常提示重试操作{_MAX_POPUP_CLICKS}次后仍未消失",
+            )
+        if self.web_network_error_templates is not None:
+            match = find_web_network_error_close(
+                screen, self.web_network_error_templates, **options,
+            )
+            if match is not None:
+                return (
+                    match,
+                    "web_network_error",
+                    "dismiss-web-network-error",
+                    "web_network_error_failed",
+                    f"网页「网络错误」右上角的 X 点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        if self.date_change_templates is not None:
+            with capture_part("date_change"):
+                match = find_date_change_close(screen, self.date_change_templates, **options)
+            if match is not None:
+                return (
+                    match,
+                    "date_change",
+                    "dismiss-date-change",
+                    "date_change_failed",
+                    f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        if self.login_reward_templates is not None:
+            with capture_part("login_reward"):
+                match = find_login_reward_close(screen, self.login_reward_templates, **options)
+            if match is not None:
+                return (
+                    match,
+                    "login_reward",
+                    "dismiss-login-reward",
+                    "login_reward_failed",
+                    f"「获得登录奖励」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        return None, None, None, None, None
+
     def _find_popup(
         self,
         screen: np.ndarray,
@@ -2008,6 +2071,7 @@ class Epic7GlobalPopupGuard:
         allow_battle_start: bool = True,
         allow_unknown_popup: bool = False,
         content_render: np.ndarray | None = None,
+        light: bool = False,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
         """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。
 
@@ -2020,7 +2084,12 @@ class Epic7GlobalPopupGuard:
 
         ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
         门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
+
+        ``light`` restricts this call to the four notices that can newly appear
+        while a route stays inside the secret shop.
         """
+        if light:
+            return self._find_light_popup(screen, content_render=content_render)
         if content_render is not None:
             require_reference_window_source(screen, content_render)
         options = {} if content_render is None else {"content_render": content_render}
@@ -2467,6 +2536,12 @@ class Epic7GlobalPopupGuard:
         if original_pixels and (allow_unknown_popup or self.templates.retry_button is not None):
             # No unsupported whole-image fallback can silently become a miss.
             raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
+        # Shop rounds check only the always-possible notices per frame; the first
+        # frame of each round spends the pending flag on the full list.
+        light = bool(getattr(runtime, "popup_guard_light", False))
+        if light and bool(getattr(runtime, "popup_full_check_pending", False)):
+            runtime.popup_full_check_pending = False
+            light = False
         while True:
             # Bind each retry to its own capture. Historical inputs with real
             # margin pixels cannot use a view that treats those pixels as zeros.
@@ -2483,6 +2558,7 @@ class Epic7GlobalPopupGuard:
                 allow_battle_start=allow_battle_start,
                 allow_unknown_popup=allow_unknown_popup,
                 content_render=content_render,
+                light=light,
             )
             if match is None:
                 if active_popup is not None:

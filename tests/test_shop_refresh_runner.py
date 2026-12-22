@@ -1158,20 +1158,20 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     assert machine.phase is ShopPhase.SCAN_BOTTOM
     assert swipes == [((1300, 850), (1300, 220), 500)]
     assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds + .5)
-    assert capture_starts[2] - capture_returns[1] == pytest.approx(max(work_seconds, .5))
+    assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
 
 
 @pytest.mark.parametrize(
     ("capture_seconds", "guard_seconds", "observation_seconds", "click_seconds", "expected"),
     [
-        pytest.param(1.1, 0, .20, .12, 9.44, id="slow-capture-assumptions"),
-        pytest.param(.70, 0, .13, .15, 6.89, id="emulator-budget-example"),
-        pytest.param(.25, 0, .18, .15, 4.34, id="pc-budget-example"),
-        pytest.param(1.1, .25, .20, .12, 10.19, id="overlap-clean-guard-and-evidence"),
+        pytest.param(1.1, 0, .20, .12, 8.54, id="slow-capture-assumptions"),
+        pytest.param(.70, 0, .13, .15, 5.78, id="emulator-budget-example"),
+        pytest.param(.25, 0, .18, .15, 3.38, id="pc-budget-example"),
+        pytest.param(1.1, .25, .20, .12, 10.04, id="overlap-clean-guard-and-evidence"),
     ],
 )
 @pytest.mark.parametrize("timing_enabled", [False, True])
-def test_steady_shop_round_has_six_fresh_captures_and_three_poll_intervals(
+def test_steady_shop_round_has_six_fresh_captures_without_extra_poll_waits(
     capture_seconds, guard_seconds, observation_seconds, click_seconds, expected, timing_enabled, monkeypatch,
 ):
     """Costs are injected, not measured performance. Use the runner to verify the equation."""
@@ -1255,7 +1255,7 @@ def test_steady_shop_round_has_six_fresh_captures_and_three_poll_intervals(
     assert machine.stats.total_gold == 0
     assert len(receipts) == 2
     before, after = receipts
-    assert (after[1] - before[1], after[2] - before[2]) == (6, 3)
+    assert (after[1] - before[1], after[2] - before[2]) == (6, 0)
     assert after[0] - before[0] == pytest.approx(expected)
     assert actions[3:6] == [((1300, 850), (1300, 220), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
@@ -1277,7 +1277,7 @@ def test_steady_shop_round_has_six_fresh_captures_and_three_poll_intervals(
             input_seconds = .5 if index == 0 else click_seconds
             candidate = input_seconds + capture_seconds + guard_seconds + observation_seconds
             assert f"输入尝试数=1 输入调用毫秒={input_seconds * 1000:.1f}" in line
-            sleep_seconds = .5 - guard_seconds - observation_seconds
+            sleep_seconds = 0.0
             assert f"轮询休眠毫秒={sleep_seconds * 1000:.1f} 其他毫秒=0.0" in line
             assert f"首帧满足转场候选毫秒={candidate * 1000:.1f}" in line
             assert f"总毫秒={(input_seconds + 2 * (capture_seconds + guard_seconds + observation_seconds) + sleep_seconds) * 1000:.1f}" in line
@@ -1778,10 +1778,10 @@ def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
     assert optimized == baseline
     assert len(optimized[2]) == 1
     assert optimized[1] == []
-    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (4, 2))
+    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (5, 2))
 
 
-@pytest.mark.parametrize("work,interval,expected", [(.4, .5, .1), (.62, .5, 0), (.4, .8, .4)])
+@pytest.mark.parametrize("work,interval,expected", [(.4, .5, 0), (.62, .5, 0), (.4, .8, 0)])
 @pytest.mark.parametrize("guard", ["clear", "popup", "replace", "input"])
 def test_candidate_poll_after_prior_pause(work, interval, expected, guard):
     clock = _Clock()

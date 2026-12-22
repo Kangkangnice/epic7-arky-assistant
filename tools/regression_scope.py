@@ -129,6 +129,7 @@ FILES = {
     "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
     "core/frame_geometry.py": "frame_geometry pc_window pc_window_background window_capture emulator_adb "
                               "desktop_preflight shared_pc_business_replay manual_stop_propagation",
+    "games/epic7/pc_canvas_evidence.py": "pc_window_fit desktop_preflight pc_capture_wgc",
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target",

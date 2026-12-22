@@ -3271,9 +3271,10 @@ def test_production_shared_notice_content_roi_keeps_legacy_evidence(
     }
     assert used[-2:] == expected_regions[expected_popup]
 
-    def original_exact(self, region, literal, *, white_text=False):
+    def original_exact(self, region, literal, *, white_text=False, prefer_white_mask=False):
         return popups_module.find_exact_text(
             self.screen, region, literal, popups_module._REFERENCE_SIZE, white_text=white_text,
+            prefer_white_mask=prefer_white_mask,
         )
 
     monkeypatch.setattr(popups_module._PopupRegionReader, "exact", original_exact)

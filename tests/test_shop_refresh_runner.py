@@ -1157,7 +1157,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     assert frame is frames[2] and frame is not frames[1]
     assert machine.phase is ShopPhase.SCAN_BOTTOM
     assert swipes == [((1300, 850), (1300, 220), 500)]
-    assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds + .5)
+    assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
     assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
 
 
@@ -1166,7 +1166,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     [
         pytest.param(1.1, 0, .20, .12, 8.54, id="slow-capture-assumptions"),
         pytest.param(.70, 0, .13, .15, 5.78, id="emulator-budget-example"),
-        pytest.param(.25, 0, .18, .15, 4.13, id="pc-budget-example"),
+        pytest.param(.25, 0, .18, .15, 3.59, id="pc-budget-example"),
         pytest.param(1.1, .25, .20, .12, 10.04, id="overlap-clean-guard-and-evidence"),
     ],
 )
@@ -1255,7 +1255,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
     assert machine.stats.total_gold == 0
     assert len(receipts) == 2
     before, after = receipts
-    stage_wait = max(0.0, 0.5 - capture_seconds)
+    stage_wait = max(0.0, 0.5 - (capture_seconds + guard_seconds + observation_seconds))
     round_waits = 3 if stage_wait > 0 else 0
     assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
     assert after[0] - before[0] == pytest.approx(expected)
@@ -1783,9 +1783,9 @@ def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
     assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (4, 2))
 
 
-@pytest.mark.parametrize("capture,interval,expected", [(.05, .5, .45), (.3, .5, .2), (.62, .5, 0), (.3, .8, .5)])
+@pytest.mark.parametrize("capture,interval,expected", [(.05, .5, .15), (.3, .5, 0), (.62, .5, 0), (.3, .8, .2)])
 @pytest.mark.parametrize("guard", ["clear", "popup", "replace", "input"])
-def test_candidate_poll_credits_measured_capture_time_and_prior_pause(
+def test_candidate_poll_credits_frame_work_and_prior_pause(
     capture, interval, expected, guard,
 ):
     clock = _Clock()
@@ -1806,7 +1806,7 @@ def test_candidate_poll_credits_measured_capture_time_and_prior_pause(
     runtime.capture()
 
     def check(rt, frame):
-        # Guard time is not part of the capture elapsed credited to the poll interval.
+        # Guard processing is part of the credited work for a clean frame.
         clock.sleep(.3)
         if guard == "input":
             rt.click((1, 1), "fixture")

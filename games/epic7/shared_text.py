@@ -62,11 +62,13 @@ def find_exact_text(
     reference_size: tuple[int, int],
     *,
     white_text: bool = False,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
     """A unique literal in a reference ROI. The caller supplies page and action guards."""
     return _find_literal(screen, region, expected, reference_size,
-                         white_text=white_text, trace_source=trace_source)
+                         white_text=white_text, prefer_white_mask=prefer_white_mask,
+                         trace_source=trace_source)
 
 
 def _find_literal(
@@ -76,6 +78,7 @@ def _find_literal(
     reference_size: tuple[int, int],
     *,
     white_text: bool,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
     content_pixels: bool = False,
 ) -> Match | None:
@@ -147,8 +150,20 @@ def _find_literal(
         return hits
 
     try:
-        hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
-        if not hits and white_text:
+        hits = []
+        white_only = prefer_white_mask
+        if white_only:
+            # White UI lettering: OCR only the bright-pixel mask. This skips
+            # detector work over busy animated backgrounds and is the sole
+            # representation for these callers; sparse white pixels cannot
+            # hold the expected bright literal.
+            mask = white_mask(image)
+            if int(np.count_nonzero(mask)) >= 16:
+                masked = cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
+                hits = matches(_read_region(masked.tobytes(), masked.shape), "white_mask_2x")
+        else:
+            hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
+        if not hits and white_text and not white_only:
             # The bundled model may join a nearby icon to white lettering.
             # Keep the same literal and bounds when changing its input.
             masked = cv2.cvtColor(white_mask(image), cv2.COLOR_GRAY2RGB)

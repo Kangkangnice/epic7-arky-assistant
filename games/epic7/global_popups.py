@@ -815,8 +815,11 @@ class _PopupRegionReader:
 
     def exact(
         self, region: tuple[int, int, int, int], literal: str, *, white_text: bool = False,
+        prefer_white_mask: bool = False,
     ) -> Match | None:
         options = {"white_text": True} if white_text else {}
+        if prefer_white_mask:
+            options["prefer_white_mask"] = True
         width, height = _REFERENCE_SIZE
         if (self.content_render is None and self.screen.shape == (height, width, 3)
                 and self.screen.dtype == np.uint8):
@@ -2940,7 +2943,7 @@ def _find_shared_notice_close(
     content_render: np.ndarray | None = None,
 ) -> Match | None:
     reader = _PopupRegionReader(screen, content_render)
-    title = reader.exact(title_region, title_text)
+    title = reader.exact(title_region, title_text, prefer_white_mask=True)
     if title is None:
         return None
     close = reader.exact(close_region, close_text)

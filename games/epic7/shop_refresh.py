@@ -588,18 +588,23 @@ class ShopRefreshRunner:
                 timing.initial_wait_ns = timing.poll_sleep_ns
             self.runtime.check_stop()
 
+    def _wait_after_frame(self, timing: _ShopTiming | None, screen: np.ndarray) -> None:
+        # 把这张图从取图回调开始到当前观察完成的全部耗时抵扣轮询间隔：
+        # 模拟器原始帧/PNG 取图本身已占满间隔时不再补等；PC 后台取图虽快，
+        # 守卫与识别合计仍是真实处理时间，只补足剩余部分到整拍间隔。守卫处理
+        # 过弹窗、替换图像或刚发过输入（时间戳已清空）时保留完整等待。
+        returned = self.runtime.capture_returned_at(screen)
+        capture_elapsed = self.runtime.capture_elapsed(screen)
+        if returned is None or capture_elapsed is None:
+            self._poll_wait(timing)
+            return
+        work = capture_elapsed + max(0.0, self.now() - returned)
+        self._poll_wait(timing, after_frame_work_seconds=work)
+
     def _wait_for_candidate_poll(
         self, timing: _ShopTiming | None, screen: np.ndarray,
     ) -> None:
-        # 合格画面（守卫未处理弹窗、未换图）观察完成后，把产生这张图的取图耗时
-        # 抵扣下一次轮询间隔：模拟器原始帧/PNG 取图较慢时几乎无需再等；PC 后台取图
-        # 只有数十毫秒时仍补足剩余等待。守卫处理过弹窗或替换了图像时拿不到本次
-        # 取图耗时，保留完整间隔让画面落定。
-        elapsed = self.runtime.capture_elapsed(screen)
-        if elapsed is None:
-            self._poll_wait(timing)
-            return
-        self._poll_wait(timing, after_frame_work_seconds=elapsed)
+        self._wait_after_frame(timing, screen)
 
     def _uses_original_capture(self) -> bool:
         return getattr(self.runtime, "raw_landscape_capture", False) is True
@@ -806,7 +811,7 @@ class ShopRefreshRunner:
             if not retried and observation.page is target_page is ShopPage.REFRESH_CONFIRM:
                 self._wait_for_candidate_poll(timing, screen)
             else:
-                self._poll_wait(timing)
+                self._wait_after_frame(timing, screen)
         if timing:
             timing.report(self.runtime, action, "超时")
         raise self._failure(
@@ -1022,7 +1027,7 @@ class ShopRefreshRunner:
                         timing.frame_costs[-1] += "/0/" + ("变化不足" if motion_seen else "未动")
                     final = None
                     stable.reset()
-                    self._poll_wait(timing)
+                    self._wait_after_frame(timing, screen)
                     continue
                 final = observation = observe(screen)
                 different_list = bool(
@@ -1049,7 +1054,7 @@ class ShopRefreshRunner:
                     self._wait_for_candidate_poll(timing, screen)
                 else:
                     stable.reset()
-                    self._poll_wait(timing)
+                    self._wait_after_frame(timing, screen)
             if final is None:
                 final = observe(last_screen)
             if attempt == 1:
@@ -1156,7 +1161,7 @@ class ShopRefreshRunner:
                 if timing:
                     timing.note_receipt_frame("仍在确认框")
                 stable.reset()
-                self._poll_wait(timing)
+                self._wait_after_frame(timing, screen)
                 continue
             popup_exited = True
             if observation.page is ShopPage.SKYSTONE_SHORTAGE:
@@ -1228,7 +1233,7 @@ class ShopRefreshRunner:
                     else:
                         timing.note_receipt_frame("未确认位移")
                 stable.reset()
-                self._poll_wait(timing)
+                self._wait_after_frame(timing, screen)
         final_fingerprint = (
             final_observation.list_fingerprint
             if final_observation is not None

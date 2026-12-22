@@ -495,6 +495,7 @@ def _reference_match(
 def _reference_text(
     screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
     reference_size: tuple[int, int], *, content_pixels: bool,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     if not content_pixels:
         return find_exact_text(screen, region, literal, reference_size)
@@ -502,7 +503,10 @@ def _reference_text(
         raise ValueError("original shop observation requires its declared region references")
     x, y, width, height = _bounded_search(region)
     with trace_reference_window(screen, screen, (x, y, width, height)) as patch:
-        match = find_exact_text(patch, (0, 0, width, height), literal, (width, height))
+        match = find_exact_text(
+            patch, (0, 0, width, height), literal, (width, height),
+            prefer_white_mask=prefer_white_mask,
+        )
     if match is None:
         return None
     return replace(match, center=(x + match.center[0], y + match.center[1]))
@@ -782,9 +786,16 @@ class ShopRefreshObserver:
         )
         if buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD:
             return ShopObservation(page=ShopPage.UNKNOWN)
-        title = _reference_text(screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE, content_pixels=content_pixels)
+        # PC shared-only has no template title; white-mask OCR avoids running
+        # the detector over busy animated background in both label regions.
+        fast_white = content_pixels and self.shared_only
+        title = _reference_text(
+            screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE,
+            content_pixels=content_pixels, prefer_white_mask=fast_white,
+        )
         refresh = _reference_text(
-            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE, content_pixels=content_pixels,
+            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE,
+            content_pixels=content_pixels, prefer_white_mask=fast_white,
         )
         if title is None or refresh is None:
             return ShopObservation(page=ShopPage.UNKNOWN)

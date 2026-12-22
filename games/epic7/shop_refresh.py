@@ -16,7 +16,6 @@ from auto_game_unified.core.supervisor import (
     StableObservation,
 )
 
-from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
     PURCHASE_PRICES,
@@ -351,44 +350,6 @@ class ShopRefreshStateMachine:
         self.stats.stop_reason = reason
         self.phase = ShopPhase.STOPPED
 
-
-
-def detect_resume_point(
-    machine: ShopRefreshStateMachine,
-    screen: np.ndarray,
-    *,
-    observed_page: Optional[str] = None,
-) -> Optional[ResumePoint]:
-    """刷书签开局接力：认出「人已经把游戏停在秘密商店页」就就地接管。
-
-    这条路线的 10 个 phase（SCAN_TOP / WAIT_SCROLL_RESULT / … / STOPPED）**不是
-    10 个页面** —— 整轮都待在同一张秘密商店页上，它们是内部阶段、不是可停靠画面。
-    所以接力的判据只有一个：**这一帧就是秘密商店**。
-
-    判据与导航器的「秘密商店」页面识别**同源**：两边都调 `ShopRefreshObserver`，
-    都要求「商店标题 + 立即更新(3 空窗) + 购买按钮」三个锚点同时过阈，所以不会各认
-    一套、也不会出现「导航说在商店、接力说不在」。
-
-    接力只跳过进店导航。从货架顶部开始是两种入口的共同前提；不拨内部阶段，
-    也不执行额外的滑动。
-
-    弹窗（刷新确认 / 购买确认）**故意不接力**：``return_home`` 的那一下 Back 会先把
-    弹窗关掉，下一帧扫到商店页就地接管，没必要为弹窗单独建判据。
-
-    ``observed_page`` 是导航器认出来的页面名；本路线判据自带观察器，用不上它，
-    保留形参只为与其它路线的探针签名保持一致。
-    """
-    del observed_page
-    observer = machine.observer
-    if observer is None:
-        return None
-    observation = (
-        observer.observe(screen, content_pixels=True) if machine.content_pixels
-        else observer.observe(screen)
-    )
-    if observation.page is not ShopPage.SHOP:
-        return None
-    return ResumePoint("秘密商店")
 
 
 class ShopRefreshRunner:

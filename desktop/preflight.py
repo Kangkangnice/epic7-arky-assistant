@@ -14,7 +14,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
-from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, region_for_package
+from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, DisplayDensity, region_for_package
 from auto_game_unified.core.pc_capture_wgc import WgcStartupError
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
@@ -88,6 +88,22 @@ _ADB_STEPS = {
 }
 
 
+_DENSITY_FACTS_PREFIX = "所选模拟器实例：基础 DPI "
+
+
+def _density_mismatch(density: DisplayDensity) -> str:
+    required = REQUIRED_DISPLAY_DENSITY
+    override = str(density.override) if density.override is not None else "未报告"
+    facts = (f"{_DENSITY_FACTS_PREFIX}{density.physical}，Android 覆盖 DPI {override}，"
+             f"实际生效 {density.effective}，要求 {required}。")
+    steps = []
+    if density.physical != required:
+        steps.append(f"在模拟器设置中将该实例的基础 DPI 调整为 {required}")
+    if density.override is not None:
+        steps.append("将该实例 Android 设置中的「显示大小」恢复为默认")
+    return facts + "请" + "，再".join(steps) + "，然后重新检测。"
+
+
 def preflight_failure_hint(
     detail: str, *, recheck: bool = False, error_code: str | None = None, brand: str = "",
 ) -> str:
@@ -101,8 +117,8 @@ def preflight_failure_hint(
         "ENV-PC-005": "可在游戏内先切到全屏，再切回普通窗口。确认大厅画面铺满后重新检测；仍失败请导出诊断包。",
         "ENV-CAP-005": "PC 后台截图会话未能启动。请在运行日志页导出环境诊断包，并保留本次检测编号。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
-        "ENV-DPI-001": "无法读取模拟器的 DPI。请确认模拟器连接正常后重新检测。",
-        "ENV-DPI-002": f"模拟器 DPI 不符合要求，请把模拟器 DPI 设置为 {REQUIRED_DISPLAY_DENSITY}（MuMu 的 1920 × 1080 平板预设即 {REQUIRED_DISPLAY_DENSITY} DPI），并保持显示大小与网页缩放默认后重新检测。",
+        "ENV-DPI-001": "未能确认所选模拟器实例的实际 DPI。请核对连接后重新检测；仍无法读取时，请导出本次环境诊断包。",
+        "ENV-DPI-002": f"所选模拟器实例的实际 DPI 须为 {REQUIRED_DISPLAY_DENSITY}。请核对该实例的基础 DPI 和 Android 显示大小后重新检测。",
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
@@ -111,6 +127,8 @@ def preflight_failure_hint(
         "ENV-GAME-002": "检测到的游戏与指定连接不一致，请核对高级连接设置并重新检测。",
         "ENV-PC-002": "发现相关 PC 窗口，但未满足已验证的客户端身份。请导出环境诊断包反馈客户端版本。",
     }
+    if error_code == "ENV-DPI-002" and detail.startswith(_DENSITY_FACTS_PREFIX):
+        return detail
     if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
         return "指定设备未连接，请核对高级连接设置中的设备地址并重新检测。"
     if error_code == "ENV-ADB-003":
@@ -400,11 +418,7 @@ def run_preflight(
     note("display_density", physical=density.physical, override=density.override,
          effective=density.effective, expected=REQUIRED_DISPLAY_DENSITY)
     if density.effective != REQUIRED_DISPLAY_DENSITY:
-        return _blocked(
-            f"模拟器 DPI 不符合要求：当前 {density.effective}，应为 {REQUIRED_DISPLAY_DENSITY}；"
-            f"请在模拟器设置中把 DPI 调整为 {REQUIRED_DISPLAY_DENSITY} 后重新检测。",
-            "ENV-DPI-002",
-        )
+        return _blocked(_density_mismatch(density), "ENV-DPI-002")
     finish_stage(effective=density.effective)
     stage("capture")
     try:

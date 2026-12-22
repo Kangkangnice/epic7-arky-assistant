@@ -104,19 +104,21 @@ class DisplayDensity:
 
 def parse_wm_density(output: str) -> DisplayDensity:
     """解析 ``wm density`` 输出；缺少物理密度时抛 ValueError，不猜默认值。"""
-    physical: int | None = None
-    override: int | None = None
+    values: dict[str, int] = {}
     for line in output.splitlines():
-        match = re.match(r"\s*(Physical|Override) density:\s*(\d+)\s*$", line)
-        if match is None:
+        if not line.strip():
             continue
-        if match.group(1) == "Physical":
-            physical = int(match.group(2))
-        else:
-            override = int(match.group(2))
-    if physical is None:
-        raise ValueError(f"无法解析 wm density 输出：{output.strip()[:80] or '空'}")
-    return DisplayDensity(physical=physical, override=override)
+        match = re.fullmatch(r"[ \t]*(Physical|Override) density:[ \t]*([0-9]{1,10})[ \t]*", line)
+        if match is None or match[1] in values:
+            raise ValueError("密度输出格式无法确认")
+        value = int(match[2])
+        if not 0 < value <= 2**31 - 1:
+            raise ValueError("密度数值无效")
+        values[match[1]] = value
+    if "Physical" not in values:
+        raise ValueError("未读到基础 DPI")
+    return DisplayDensity(physical=values["Physical"], override=values.get("Override"))
+
 
 #: 输入失败标记：模拟器控制台/adbd 出错时**退出码仍是 0**，失败只写在输出里。
 _INPUT_FAILURE_MARKERS = (
@@ -185,7 +187,7 @@ def _command_kind(args: list[str]) -> str:
         return "shell pidof"
     if command[:2] == ["shell", "cat"]:
         return "shell boot identity"
-    if command[:2] == ["shell", "wm"]:
+    if command in (["shell", "wm density"], ["shell", "wm", "density"]):
         return "shell wm density"
     if command[:2] == ["exec-out", "screencap"]:
         return "screencap"
@@ -713,9 +715,16 @@ class AdbEmulatorClient:
         """读取设备显示密度；查询或解析失败按 ENV-DPI-001 报出。"""
         try:
             output = self.run_shell("wm density").decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+            note("display_density_query_failed", device=device_alias(self.device.serial),
+                 reason="query_failed", exception_type=type(error).__name__)
+            raise ProbeError("读取模拟器 DPI 失败：所选实例的 ADB 查询未成功。", "ENV-DPI-001") from error
+        try:
             return parse_wm_density(output)
-        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as error:
-            raise ProbeError(f"读取模拟器 DPI 失败：{error}", "ENV-DPI-001") from error
+        except ValueError as error:
+            note("display_density_query_failed", device=device_alias(self.device.serial),
+                 reason="unrecognized_output")
+            raise ProbeError("读取模拟器 DPI 失败：所选实例返回的密度格式无法确认。", "ENV-DPI-001") from error
 
     def screencap_bgr(self) -> np.ndarray:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""

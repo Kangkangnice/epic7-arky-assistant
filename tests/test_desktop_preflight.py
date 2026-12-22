@@ -696,3 +696,122 @@ def test_visible_native_hud_overrides_a_shifted_candidate(pc_layout_frames):
     screen[34:34+h, 1836:1836+w] = menu
     result = evidence.observe_layout(screen)
     assert result is not None and result.native and "story_back" in result.shifted
+
+
+@pytest.mark.parametrize("physical,override,ok,advice", [
+    (280, None, True, ()),
+    (280, 320, False, ("显示大小",)),
+    (320, None, False, ("基础 DPI 调整为 280",)),
+    (320, 280, True, ()),
+    (240, 320, False, ("基础 DPI 调整为 280", "显示大小")),
+])
+def test_density_preflight_evidence_and_visible_guidance(physical, override, ok, advice):
+    from auto_game_unified.core.emulator_adb import parse_wm_density
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    output = f"Physical density: {physical}\r\n"
+    if override is not None:
+        output += f"Override density: {override}\r\n"
+    calls = []
+
+    class Window(FakeWindow):
+        def display_density(self):
+            return parse_wm_density(output)
+
+        def capture_content(self):
+            calls.append("capture")
+            return super().capture_content()
+
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_factory=Window, platform_name="Windows")
+    event = next(e for e in trace.events if e["event"] == "display_density")
+    assert (event["physical"], event["override"], event["effective"], event["expected"]) == (
+        physical, override, override or physical, 280)
+    assert report.can_start is ok
+    assert calls == (["capture"] if ok else [])
+    if not ok:
+        assert report.error_code == "ENV-DPI-002"
+        for recheck in (True, False):
+            hint = preflight_module.preflight_failure_hint(
+                report.message, recheck=recheck, error_code=report.error_code)
+            for part in (f"基础 DPI {physical}", f"覆盖 DPI {override or '未报告'}",
+                         f"实际生效 {override or physical}", "所选", *advice):
+                assert part in hint
+            if physical == 280:
+                assert "基础 DPI 调整为" not in hint
+            if override is None:
+                assert "显示大小" not in hint
+
+
+@pytest.mark.parametrize("response,exitcode", [
+    (b"Physical density: 280\nOverride density: private-value\n", 0),
+    (b"Physical density: 280\nOverride density: 320\nOverride density: 280", 0),
+    (b"Physical density: 320\nPhysical density: 280", 0),
+    (b"Override density: 280", 0), (b"", 0),
+    (b"Physical density: 280\nprivate-value", 0),
+    (b"Physical density: 280\nOverride density: 0", 0),
+    (b"Physical density: 280", 1),
+    (b"adb.exe: private-value", 1),
+])
+def test_unconfirmed_density_never_uses_partial_or_private_output(response, exitcode):
+    import subprocess
+    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    commands = []
+
+    def runner(_adb, args):
+        commands.append(args)
+        return subprocess.CompletedProcess(args, exitcode, stdout=response, stderr=b"")
+
+    device = AdbDeviceSpec("emulator-5566", 10, "com.stove.epic7.google")
+    client = AdbEmulatorClient(Path("adb"), device, runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_factory=lambda: client, platform_name="Windows")
+    assert report.error_code == "ENV-DPI-001"
+    assert not report.can_start
+    assert commands == [["-s", "emulator-5566", "shell", "wm density"]]
+    assert "private-value" not in (report.message + str(trace.events))
+    assert not any(e["event"] == "display_density" for e in trace.events)
+    assert not any(e["stage"] == "capture" for e in trace.events)
+    failure = next(e for e in trace.events if e["event"] == "display_density_query_failed")
+    assert failure["reason"] == ("query_failed" if exitcode else "unrecognized_output")
+    assert "emulator-5566" not in str(failure)
+
+
+def test_manual_density_recheck_reads_only_selected_instance_and_never_changes_settings(monkeypatch):
+    import subprocess
+    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    readings = {
+        "emulator-5554": b"Physical density: 280\n",
+        "emulator-5566": b" Physical density: 280 \r\n\tOverride density: 320  \r\n",
+    }
+    commands = []
+
+    def adb(args, **kwargs):
+        commands.append(args)
+        assert args[:2] == ["adb", "-s"] and args[3:] == ["shell", "wm density"]
+        return subprocess.CompletedProcess(args, 0, stdout=readings[args[2]], stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", adb)
+    device = AdbDeviceSpec("emulator-5566", 10, "com.stove.epic7.google")
+
+    class Window(FakeWindow):
+        def display_density(self):
+            return AdbEmulatorClient(Path("adb"), device).display_density()
+
+    for expected_code in ("ENV-DPI-002", None):
+        trace = EnvironmentTrace("emulator", "manual")
+        with collect_environment(trace):
+            report = run_preflight(window_factory=Window, platform_name="Windows")
+        assert report.error_code == expected_code
+        assert report.can_start == (expected_code is None)
+        adb_event = next(e for e in trace.events if e["event"] == "adb_command_result")
+        assert (adb_event["command"], adb_event["returncode"]) == ("shell wm density", 0)
+        # Simulate the owner clearing Android display-size override outside the assistant.
+        readings["emulator-5566"] = b"\r\n  Physical density: 280\t\r\n"
+    assert commands == [["adb", "-s", "emulator-5566", "shell", "wm density"]] * 2

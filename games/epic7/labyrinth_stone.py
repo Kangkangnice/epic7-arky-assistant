@@ -45,6 +45,7 @@ from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
+    SceneEvidenceUnconfirmed,
     ShopScanUnconfirmed,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -78,9 +79,15 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     shop_fingerprint_distance,
     yellow_mask,
 )
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    confirm_text_template, find_exact_content_text, find_exact_text,
+)
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+
+
+class LabyrinthMapTitleUnconfirmed(SceneEvidenceUnconfirmed):
+    """准备战斗页地图名未确认，禁止进场并保留当前画面。"""
 
 
 class LabyrinthStoneState(Enum):
@@ -192,9 +199,18 @@ _AFTER_ENTRY_STATES = frozenset(
     }
 )
 
-# 区域 1 是否被选中：金色选中框中心 y 与「1 区域」标签中心 y 的落差上限。
-# 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
+# 详情页以「1 区域」标签模板与金色选中框的纵向落差判断候选。
+# 位置接近不能排除标签模板误识别，入场前仍须在准备战斗页确认地图名。
 REGION_ROW_TOLERANCE = 90
+# Gold match is the lower-left ornament; OCR both selected and candidate row labels.
+_REGION_SELECTED_LABEL_OFFSET = (-46, -94, 125, 47)
+_REGION_CANDIDATE_LABEL_OFFSET = (-65, -25, 125, 47)
+_REGION_ONE_TEXT = "1区域"
+
+# 准备战斗页右侧地图名独占一行，不包含上方迷宫名或下方目标。
+_TEAM_MAP_TITLE = "寂静回廊"
+_TEAM_MAP_TITLE_REGION = (1384, 225, 258, 58)
+_TEAM_MAP_TITLE_CONTENT = frame_geometry.ContentSearchRegion.from_legacy(_TEAM_MAP_TITLE_REGION)
 
 # 「选择 1 区域」使用同一坐标双击；是否选中仍由页内判据复核。
 _REGION_DOUBLE_TAP_GAP_SECONDS = 0.12
@@ -667,7 +683,29 @@ class LabyrinthStoneStateMachine:
         label = self._locate(screen, "region_row1_label")
         if box is None or label is None:
             return False
-        return abs(box.center[1] - label.center[1]) <= REGION_ROW_TOLERANCE
+        if abs(box.center[1] - label.center[1]) > REGION_ROW_TOLERANCE:
+            return False
+        return self._region_one_label_at(screen, box.center, _REGION_SELECTED_LABEL_OFFSET)
+
+    def _region_one_label_at(
+        self, screen: np.ndarray, center: tuple[int, int],
+        offset: tuple[int, int, int, int],
+    ) -> bool:
+        dx, dy, width, height = offset
+        region = (center[0] + dx, center[1] + dy, width, height)
+        clipped = frame_geometry.clip_legacy_region_to_render(region)
+        if clipped is None or clipped[2:] != region[2:]:
+            return False
+        if self._content_pixels:
+            match = find_exact_content_text(
+                screen, frame_geometry.ContentSearchRegion.from_legacy(region),
+                _REGION_ONE_TEXT, white_text=True,
+            )
+        else:
+            match = find_exact_text(
+                screen, region, _REGION_ONE_TEXT, self._REFERENCE_SIZE, white_text=True,
+            )
+        return match is not None
 
     # ---- 商店：哪一行还能买 -----------------------------------------------------
 
@@ -882,23 +920,24 @@ class LabyrinthStoneStateMachine:
                         "scroll-regions",
                         point=label.center if label is not None else REGION_SCROLL_POINT,
                         source_page=page,
-                        in_page_evidence="「1 区域」尚未进入固定选中槽（选中框与首行标签落差 >90）",
-                        reason=f"区域列表不在顶部，向下拖（列表回顶部并逐行选过去）"
+                        in_page_evidence="尚未确认金色选中框所在行为1区域",
+                        reason=f"未确认选中1区域，向下拖（列表回顶部并逐行选过去）"
                                f"第 {self.region_scrolls + 1}/{MAX_REGION_SCROLLS} 次",
                     )
-                if label is None:
+                if label is None or not self._region_one_label_at(
+                    screen, label.center, _REGION_CANDIDATE_LABEL_OFFSET,
+                ):
                     raise UnrecognizedScreen(
-                        "迷宫详情页区域列表拖到上界仍看不到「1 区域」；已安全停止"
+                        "迷宫详情页区域列表拖到上界仍未确认「1 区域」；已停止"
                     )
                 return self._action(
                     "select-region-1",
                     point=label.center,
                     source_page=page,
                     in_page_evidence=(
-                        "「1 区域」那一行出现金色选中框（region_selected_box 与 "
-                        "region_row1_label 的纵向落差 ≤90 像素）"
+                        "候选标签所在行读到1区域，选中框与该行对应"
                     ),
-                    reason=f"区域列表已拖到上界但仍未选中 1 区域，点「1 区域」@{label.center}",
+                    reason=f"已识别候选行1区域，点击该行@{label.center}",
                 )
             button = self._required(screen, "select_team_button")
             return self._action(
@@ -920,6 +959,19 @@ class LabyrinthStoneStateMachine:
 
     def _at_team(self, screen: np.ndarray):
         button = self._required(screen, "battle_start_button")
+        if self._content_pixels:
+            title = find_exact_content_text(
+                screen, _TEAM_MAP_TITLE_CONTENT, _TEAM_MAP_TITLE, white_text=True,
+            )
+        else:
+            title = find_exact_text(
+                screen, _TEAM_MAP_TITLE_REGION, _TEAM_MAP_TITLE, self._REFERENCE_SIZE,
+                white_text=True,
+            )
+        if title is None:
+            raise LabyrinthMapTitleUnconfirmed(
+                f"准备战斗页未确认地图名称「{_TEAM_MAP_TITLE}」，未发出战斗开始操作"
+            )
         # ⚠️ 进迷宫是一次性的：**点下去的这一帧就把 entered 记上**。
         # 放在这里而不是等看到房间，是因为详情页会来两次 —— 等看到房间再记，
         # 中途一旦被恢复打断就会把「放弃后落回详情页」读成「还没进场」。
@@ -933,7 +985,8 @@ class LabyrinthStoneStateMachine:
                 state_label(LabyrinthStoneState.STORY),
                 state_label(LabyrinthStoneState.BATTLE),
             ),
-            reason=f"准备战斗页右下绿色「战斗开始」（中心={button.center}）",
+            reason=(f"准备战斗页已识别地图「{_TEAM_MAP_TITLE}」，"
+                    f"点击「战斗开始」（中心={button.center}）"),
         )
 
     def _at_story(self, screen: np.ndarray):
@@ -1569,6 +1622,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     """迷宫强化石 Runner（主循环协议见 ``ModeRunnerBase``）。"""
 
     _MODE_LABEL = "迷宫强化石"
+    _PRESERVE_SCENE_ERRORS = (LabyrinthMapTitleUnconfirmed,)
     # 新路线准入：动作缺声明直接拒发（含空跑）。
     _REQUIRE_TRANSITION_CONTRACT = True
     _SHOP_PURCHASE_ACTIONS = frozenset({"buy-stone", "confirm-buy"})

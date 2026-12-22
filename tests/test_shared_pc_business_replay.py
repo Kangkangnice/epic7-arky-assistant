@@ -1375,7 +1375,51 @@ def test_labyrinth_original_purchase_scroll_and_return(monkeypatch, tmp_path, ba
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=True, receipt=receipt)
 
 
-def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt):
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("resumed", [False, True], ids=["from-lobby", "from-team"])
+@pytest.mark.parametrize("title_state", ["missing", "other-map"])
+def test_labyrinth_default_entry_refuses_unconfirmed_map_title(
+    monkeypatch, tmp_path, backend, resumed, title_state,
+):
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    group = "epic7_labyrinth_stone"
+    team = _frame(group, "team_ready").copy()
+    # Keep the prepare page and its enabled start button intact. Paint out
+    # only the title line, or substitute pixels from a real other-map detail
+    # screen. The latter is a composite, not an archived team-screen negative.
+    team[225:283, 1384:1642] = team[229, 1600]
+    if title_state == "other-map":
+        detail = _frame("epic7_labyrinth_stone_pc", "region1_completed_pc_20261104")
+        team[225:274, 1384:1642] = detail[219:268, 1507:1765]
+
+    stages = ()
+    if not resumed:
+        stages = (
+            Stage("lobby", _frame("epic7_navigation", "lobby"),
+                  (_click("进入战斗菜单", (1790, 500, 1850, 580)),)),
+            Stage("battle_menu", _frame(group, "battle_menu"),
+                  (_click("open-labyrinth", (1035, 320, 1090, 380)),)),
+            Stage("labyrinth_list", _frame(group, "labyrinth_list"),
+                  (_click("open-labyrinth-entry", (1640, 450, 1690, 520)),)),
+            Stage("labyrinth_detail", _frame(group, "labyrinth_detail"),
+                  (_click("open-team", (1590, 1015, 1660, 1100)),)),
+        )
+    # An unexpected start (or any other device input at this stage) fails the
+    # replay before the intended exception assertion can succeed.
+    with pytest.raises(SceneEvidenceUnconfirmed, match="未确认地图名称「寂静回廊」"):
+        _run_replay(
+            monkeypatch, tmp_path, "labyrinth_stone", stages + (Stage("team_unconfirmed", team),),
+            backend=backend, runtime_content_capture=True, raw_landscape_capture=None,
+        )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_labyrinth_default_entry_from_team_with_verified_title(monkeypatch, tmp_path, backend):
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=None, receipt=True, resumed=True)
+
+
+def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, resumed=False):
     from auto_game_unified.games.epic7 import labyrinth_stone as maze
     from auto_game_unified.tests.test_labyrinth_stone import sold_row
 
@@ -1422,6 +1466,8 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt):
         Stage("shop", shop, (_click("buy-stone", (1775, 715, 1810, 752)),)),
         stage("buy_confirm", "confirm-buy", (1090, 790, 1160, 855)),
     )
+    if resumed:
+        stages = stages[4:]
     if not receipt:
         # Returning to an unchanged shelf cannot confirm a debit or authorize
         # another input, including a second purchase or premature closeout.
@@ -1450,6 +1496,7 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt):
     )
     assert result.completed_cycles == 1
     assert result.closeout_warning is None
+    assert sum(action == "start-battle" for _, action in observed) == 1
     assert sum(action == "confirm-buy" for _, action in observed) == 1
     assert "强化石 1 件" in result.note
     assert ("shop_receipt", "labyrinth-shop-scroll") in observed

@@ -22,6 +22,7 @@ from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
+    SceneEvidenceUnconfirmed,
     ShopScanUnconfirmed,
 )
 from auto_game_unified.core.supervisor import (
@@ -77,6 +78,8 @@ class ModeRunnerBase:
     _BLACK_SCREEN_TIMEOUT_SECONDS: Optional[float] = None
     _BLACK_SCREEN_LOG_INTERVAL_SECONDS = 10.0
     _ALLOW_UNKNOWN_SCREEN_WAKE = True
+    # 明确登记的证据不足，会在公共结论门槛通过后原样交给入口保留现场。
+    _PRESERVE_SCENE_ERRORS: tuple[type[SceneEvidenceUnconfirmed], ...] = ()
     # True=每个动作必须声明「来源 + 去处/页内证据」，缺声明直接拒绝发出。
     # 默认 False：现有路线行为完全不变。新路线子类打开，见
     # docs/TRANSITION_CONTRACTS.md「新路线准入（强制）」。
@@ -119,6 +122,7 @@ class ModeRunnerBase:
         # 「下结论」的门槛：收工 / 认不出画面这类终止性结论同样要连续两帧一致，
         # 否则一帧就能结束整条路线（详见 core.supervisor.ConclusionGate）。
         self.conclusion_gate = ConclusionGate()
+        self._preserve_scene_observation_pending = False
         # 运行时标记：基类 ``_stable_next_action`` 每次进入都会置真。主循环据此
         # 判定子类覆写有没有把基类实现调回去，无需读取源码文本。
         self._conclusion_gate_entered = False
@@ -402,6 +406,7 @@ class ModeRunnerBase:
 
         stable.reset()
         self.conclusion_gate.reset()
+        self._preserve_scene_observation_pending = False
 
     def _dispatch(self, result: Any) -> Any:
         """记下基类这一帧派发的结果，供主循环核对子类有没有改写。
@@ -432,6 +437,12 @@ class ModeRunnerBase:
             # 用户按了停止键：不是程序下的结论，不受门槛约束。
             raise
         except RuntimeError as error:
+            self._preserve_scene_observation_pending = isinstance(
+                error, self._PRESERVE_SCENE_ERRORS,
+            )
+            if self._preserve_scene_observation_pending:
+                # 证据缺失的帧打断此前的动作确认；不可跨过它累计命中。
+                stable.reset()
             if not self.conclusion_gate.admit(error):
                 self._rejected_conclusion = error
                 self.runtime.log(
@@ -443,6 +454,10 @@ class ModeRunnerBase:
             # 对账，防止子类把被拒的结论换个位置再抛一次。
             self._admitted_conclusion = error
             raise
+        if self._preserve_scene_observation_pending:
+            # 重新观察到正常决策，前一帧的现场保留结论不再连续。
+            self.conclusion_gate.reset()
+            self._preserve_scene_observation_pending = False
         self.unknown_screen_wake.reset()
         signature = self._stable_action_signature(preview_action, outcome)
         # 一次性副作用动作：直接 click 跳过 stable——这种动作的副作用必须
@@ -783,6 +798,8 @@ class ModeRunnerBase:
                 raise
             except ConclusionGateBypassed:
                 # 结构性问题：不是「这页认不出」，等超时没有意义，立刻判失败。
+                raise
+            except self._PRESERVE_SCENE_ERRORS:
                 raise
             except RuntimeError as error:
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")

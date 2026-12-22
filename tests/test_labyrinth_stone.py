@@ -682,6 +682,42 @@ def shifted_shop(screen):
     return shifted
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("allow_entry", [True, False], ids=["recovered", "unconfirmed"])
+def test_team_title_requires_consecutive_observations(backend, allow_entry):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.supervisor import StableObservation
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.runner_base import NOT_STABLE
+
+    confirmed = frame("team_ready")
+    unconfirmed = confirmed.copy()
+    # Hide only the title, leaving the prepare-page and start anchors intact.
+    unconfirmed[225:283, 1384:1642] = unconfirmed[229, 1600]
+    first, second = (confirmed, unconfirmed) if allow_entry else (unconfirmed, confirmed)
+
+    with matching_backend(backend):
+        spec = get_mode("labyrinth_stone")
+        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        runtime = FakeRuntime([])
+        runner = LabyrinthStoneRunner(machine, runtime)
+        stable = StableObservation(required=2)
+
+        def review(screen):
+            return runner._stable_next_action_checked(frame_geometry.render_view(screen), stable)
+
+        for screen in (first, second, first):
+            assert review(screen) is NOT_STABLE
+            assert not machine.entered
+        if allow_entry:
+            assert review(first).name == "start-battle"
+        else:
+            with pytest.raises(labyrinth_stone.LabyrinthMapTitleUnconfirmed):
+                review(first)
+            assert not machine.entered
+        assert runtime.clicks == []
+
+
 def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     machine, runtime, runner = replay_shop(
         *_script("shop", "shop_mostly_bought", *FULL_CHAIN[15:])
@@ -1272,7 +1308,7 @@ def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
     )
     machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="拖到上界仍看不到"):
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍未确认"):
         machine._at_labyrinth_detail(frame("labyrinth_detail"))
 
 
@@ -1579,3 +1615,35 @@ def test_original_maze_signature_uses_reference_y_at_screen_bottom(monkeypatch):
     measured, = native._shop_signature(original)
     assert reference[0] == measured[0] == 1086
     np.testing.assert_array_equal(measured[1], reference[1])
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("raw", [True, False])
+@pytest.mark.parametrize("case", ["region1", "actual_pc_region2", "synthetic_region4"])
+def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, raw, case):
+    from auto_game_unified.core.matcher import Match, matching_backend
+
+    screen = (pc_lab_frame("region1_completed_pc_20261104")
+              if case == "actual_pc_region2" else frame("labyrinth_detail"))
+    if case == "synthetic_region4":
+        screen = screen.copy()
+        # Explicit synthetic counterexample: copy actual row-4 glyph pixels into the selected row.
+        screen[602:638, 1020:1110] = screen[1064:1100, 1020:1110]
+    if raw:
+        screen = frame_geometry.render_view(screen).copy()
+    with matching_backend(backend):
+        machine = build_machine(_content_pixels=raw)
+        locate = machine._locate
+        if case != "region1":
+            # Inject only the documented false region-1 template reading; real gold and OCR stay live.
+            monkeypatch.setattr(machine, "_locate", lambda pixels, name, **kwargs:
+                Match((1080, 621), .8913) if name == "region_row1_label"
+                else locate(pixels, name, **kwargs))
+        assert machine._region1_selected(screen) == (case == "region1")
+        assert machine._at_labyrinth_detail(screen).name == (
+            "open-team" if case == "region1" else "scroll-regions"
+        )
+        if case != "region1":
+            machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
+            with pytest.raises(UnrecognizedScreen, match="仍未确认"):
+                machine._at_labyrinth_detail(screen)

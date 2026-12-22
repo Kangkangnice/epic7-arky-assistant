@@ -1308,7 +1308,7 @@ def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
     )
     machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
 
-    with pytest.raises(UnrecognizedScreen, match="拖到上界仍看不到"):
+    with pytest.raises(UnrecognizedScreen, match="拖到上界仍未确认"):
         machine._at_labyrinth_detail(frame("labyrinth_detail"))
 
 
@@ -1615,3 +1615,35 @@ def test_original_maze_signature_uses_reference_y_at_screen_bottom(monkeypatch):
     measured, = native._shop_signature(original)
     assert reference[0] == measured[0] == 1086
     np.testing.assert_array_equal(measured[1], reference[1])
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("raw", [True, False])
+@pytest.mark.parametrize("case", ["region1", "actual_pc_region2", "synthetic_region4"])
+def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, raw, case):
+    from auto_game_unified.core.matcher import Match, matching_backend
+
+    screen = (pc_lab_frame("region1_completed_pc_20261104")
+              if case == "actual_pc_region2" else frame("labyrinth_detail"))
+    if case == "synthetic_region4":
+        screen = screen.copy()
+        # Explicit synthetic counterexample: copy actual row-4 glyph pixels into the selected row.
+        screen[602:638, 1020:1110] = screen[1064:1100, 1020:1110]
+    if raw:
+        screen = frame_geometry.render_view(screen).copy()
+    with matching_backend(backend):
+        machine = build_machine(_content_pixels=raw)
+        locate = machine._locate
+        if case != "region1":
+            # Inject only the documented false region-1 template reading; real gold and OCR stay live.
+            monkeypatch.setattr(machine, "_locate", lambda pixels, name, **kwargs:
+                Match((1080, 621), .8913) if name == "region_row1_label"
+                else locate(pixels, name, **kwargs))
+        assert machine._region1_selected(screen) == (case == "region1")
+        assert machine._at_labyrinth_detail(screen).name == (
+            "open-team" if case == "region1" else "scroll-regions"
+        )
+        if case != "region1":
+            machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
+            with pytest.raises(UnrecognizedScreen, match="仍未确认"):
+                machine._at_labyrinth_detail(screen)

@@ -9,6 +9,7 @@ real client area.
 import ctypes
 import ctypes.wintypes as wintypes
 import os
+import platform
 from collections.abc import Iterator
 from contextlib import contextmanager
 import weakref
@@ -26,7 +27,7 @@ from . import frame_geometry
 from .content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
-from .pc_capture_wgc import WgcCaptureError, WgcSession, client_rgb
+from .pc_capture_wgc import WgcCaptureError, WgcSession, WgcStartupError, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from .pc_client_rules import CHINESE_WINDOW_TITLES, admitted_window, client_rule
@@ -1201,9 +1202,9 @@ class Epic7PcWindow:
         cleanup = getattr(self, "_wgc_cleanup", None)
         if cleanup is not None:
             self._bound_content.clear()
-            cleanup()
             self._wgc_cleanup = None
             self._wgc = None
+            cleanup()
 
     def _wgc_bounds(self, hwnd):
         rect = wintypes.RECT()
@@ -1218,6 +1219,43 @@ class Epic7PcWindow:
         sample = self._read_client_wgc(hwnd)
         return sample[0] if sample is not None else None
 
+    def _start_wgc(self, hwnd: int) -> WgcSession:
+        # Take a process-lifetime witness before the first start, not after a failure.
+        owner = self._content_owner(hwnd)
+        for attempt in (1, 2):
+            self._check_capture_stop()
+            if attempt > 1:
+                if self._find_window() != hwnd or self._content_owner(hwnd) != owner:
+                    raise SceneEvidenceUnconfirmed("WGC 重建前原游戏窗口身份已变化")
+                self._validated_rect(hwnd)
+            session = WgcSession(hwnd)
+            try:
+                session.start()
+            except WgcStartupError as error:
+                retry = attempt == 1 and error.may_recreate_device
+                note("pc_wgc_start", attempt=attempt, channel="WGC", result="failed",
+                     phase=error.phase, native_status=error.native_status, native_type=error.native_type,
+                     retry_planned=retry, target="window_hwnd", cursor_capture=False,
+                     native_source=error.native_source, required_backend="windows-capture==2.0.1",
+                     draw_border="default", os_version=platform.version())
+                if not retry:
+                    raise
+                self._wait_capture_retry(CAPTURE_RETRY_DELAY)
+                continue
+            try:
+                self._check_capture_stop()
+                if self._content_owner(hwnd) != owner or not session.active:
+                    raise SceneEvidenceUnconfirmed("WGC 启动后原游戏窗口或会话已变化")
+                self._wgc_cleanup = weakref.finalize(self, session.close)
+                self._wgc = session
+            except BaseException:
+                session.close()
+                raise
+            note("pc_wgc_start", attempt=attempt, channel="WGC", result="started")
+            self._emit("模式=PC截图 通道=WGC 目标=游戏客户区")
+            return session
+        raise AssertionError("unreachable")
+
     def _read_client_wgc(self, hwnd: int) -> tuple[np.ndarray, WgcSession] | None:
         dpi = self._user32.SetThreadDpiAwarenessContext
         dpi.argtypes = [ctypes.c_void_p]
@@ -1228,12 +1266,9 @@ class Epic7PcWindow:
         try:
             if self._wgc is None or self._wgc.hwnd != hwnd:
                 self.close()
-                session = WgcSession(hwnd)
-                session.start()
-                self._wgc = session
-                self._wgc_cleanup = weakref.finalize(self, session.close)
-                self._emit("模式=PC截图 通道=WGC 目标=游戏客户区")
-            session = self._wgc
+                session = self._start_wgc(hwnd)
+            else:
+                session = self._wgc
             bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
             frame = session.read_after(-1, 0.45)
             if self._wgc is not session or not session.active:

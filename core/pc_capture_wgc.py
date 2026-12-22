@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import importlib
 import importlib.metadata
+import re
+from pathlib import Path
 from threading import Condition
 from time import monotonic, perf_counter_ns
 from typing import Any, Callable
@@ -17,6 +19,52 @@ import numpy as np
 
 class WgcCaptureError(RuntimeError):
     pass
+
+
+class WgcStartupError(WgcCaptureError):
+    """A startup phase and native status, not a diagnosis of the underlying device."""
+
+    def __init__(self, phase: str, cause: Exception) -> None:
+        self.phase = phase
+        code = getattr(cause, "hresult", None)
+        if not isinstance(code, int):
+            code = getattr(cause, "winerror", None)
+        # The pinned binding raises plain Exception with the Win32 status at the end.
+        tail = re.search(r"\((0x[0-9a-fA-F]{8})\)\s*$", str(cause))
+        self.native_status = (f"0x{code & 0xffffffff:08X}" if isinstance(code, int)
+                              else f"0x{int(tail[1], 16):08X}" if tail else None)
+        self.native_type = type(cause).__name__
+        frame = cause.__traceback__
+        while frame is not None and frame.tb_next is not None:
+            frame = frame.tb_next
+        self.native_source = None
+        if frame is not None:
+            origin = frame.tb_frame.f_code
+            self.native_source = f"{Path(origin.co_filename).name}:{frame.tb_lineno} {origin.co_name}"
+        super().__init__(f"无法启动 WGC 后台截图会话（{phase}）：{cause}")
+
+    @property
+    def may_recreate_device(self) -> bool:
+        # DXGI_ERROR_DEVICE_REMOVED and DXGI_ERROR_DEVICE_RESET.
+        return self.phase == "native_start" and self.native_status in {"0x887A0005", "0x887A0007"}
+
+
+class _OwnedCapture:
+    """Own the pinned wrapper, whose native callbacks hold bound methods of that wrapper."""
+
+    def __init__(self, backend: Any) -> None:
+        self.backend = backend
+
+    def event(self, callback: Callable[..., Any]) -> Any:
+        return self.backend.event(callback)
+
+    def start_free_threaded(self) -> Any:
+        return self.backend.start_free_threaded()
+
+    def release(self) -> None:
+        # Drop Python -> native ownership after stop, or a start that returned no control.
+        # Leaving handlers callable lets a late callback observe the closed session.
+        self.backend.capture = None
 
 
 def client_rgb(
@@ -47,7 +95,7 @@ def _candidate_factory(**kwargs: Any) -> Any:
         if version != "2.0.1":
             raise WgcCaptureError(f"BACKEND_UNSUPPORTED: windows-capture {version}")
         module = importlib.import_module("windows_capture")
-        return module.WindowsCapture(**kwargs)
+        return _OwnedCapture(module.WindowsCapture(**kwargs))
     except (ImportError, importlib.metadata.PackageNotFoundError) as error:
         raise WgcCaptureError("BACKEND_UNSUPPORTED: windows-capture 2.0.1") from error
 
@@ -63,6 +111,7 @@ class WgcSession:
         self._condition = Condition()
         self._control: Any = None
         self._capture: Any = None
+        self._started = False
         self._closed = False
         self._reading = False
         self._pending = False
@@ -79,13 +128,34 @@ class WgcSession:
             return not self._closed and self._control is not None
 
     def start(self) -> None:
-        if self._closed or self._capture is not None:
-            raise WgcCaptureError("SESSION_STATE: cannot restart the same session")
-        # Leave OS capture-border behavior unchanged. Never capture a monitor
-        # or choose a window by ambiguous title.
-        capture = self._factory(window_hwnd=self.hwnd, cursor_capture=False)
-        self._capture = capture
+        with self._condition:
+            if self._closed or self._started:
+                raise WgcCaptureError("SESSION_STATE: cannot restart the same session")
+            self._started = True
+        capture = None
+        control = None
+        phase = "construct"
+        try:
+            capture = self._factory(window_hwnd=self.hwnd, cursor_capture=False)
+            phase = "register"
+            self._register_handlers(capture)
+            phase = "native_start"
+            control = capture.start_free_threaded()
+            if control is None:
+                raise RuntimeError("WGC 未返回会话控制器")
+        except Exception as error:
+            self.close()
+            self._release(capture, control)
+            raise WgcStartupError(phase, error) from error
+        with self._condition:
+            if not self._closed:
+                self._capture, self._control = capture, control
+                return
+        # on_closed or close() may run before the native start returns a control.
+        self._release(capture, control)
+        raise WgcCaptureError("SESSION_LOST")
 
+    def _register_handlers(self, capture: Any) -> None:
         @capture.event
         def on_frame_arrived(frame: Any, _control: Any) -> None:
             arrived = perf_counter_ns()
@@ -124,8 +194,6 @@ class WgcSession:
                 self._pending = False
                 self._latest = None
                 self._condition.notify_all()
-
-        self._control = capture.start_free_threaded()
 
     def read_after(self, minimum_timespan: int, timeout: float) -> WgcFrame:
         """Wait for an event newer than the supplied native timestamp.
@@ -171,14 +239,20 @@ class WgcSession:
             self._pending = False
             self._latest = None
             self._condition.notify_all()
-        control = self._control
-        if control is not None:
-            # Do not hold the callback lock when calling the native control.
-            # Native stop behavior is a mandatory real-Windows probe criterion.
-            if not control.is_finished():
+            capture, control = self._capture, self._control
+            self._capture = self._control = None
+        self._release(capture, control)
+
+    @staticmethod
+    def _release(capture: Any, control: Any) -> None:
+        # Never wait for the native worker while holding the callback condition.
+        try:
+            if control is not None and not control.is_finished():
                 control.stop()
-            self._control = None
-        self._capture = None
+        finally:
+            release = getattr(capture, "release", None)
+            if release is not None:
+                release()
 
     def __enter__(self) -> WgcSession:
         self.start()

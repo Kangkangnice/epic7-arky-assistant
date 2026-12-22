@@ -1260,7 +1260,7 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
-@pytest.mark.parametrize("resumed", [False, True], ids=["from_lobby", "resume_in_shop"])
+@pytest.mark.parametrize("resumed", [False, True], ids=["from_lobby", "from_shop_bottom"])
 def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
     monkeypatch, tmp_path, backend, raw, resumed,
 ):
@@ -1272,9 +1272,12 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
         _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
         for stage in ("top", "peak", "bottom")
     )
-    entry = () if resumed else (
-        Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
-    )
+    entry = (
+        Stage("initial_bottom", bottom, (_click("open-quick-menu", QUICK_MENU_BUTTON),)),
+        Stage("initial_menu", _frame("epic7_navigation", "quick_menu_over_lobby"),
+              (_click("go-tavern", TAVERN),)),
+    ) if resumed else ()
+    entry += (Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),)
     stages = entry + (
         Stage("top", top, (
             InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
@@ -1297,7 +1300,7 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     )
     assert result.completed_cycles == 0
     assert result.closeout_warning is None
-    expected = [] if resumed else ["进入秘密商店"]
+    expected = (["open-quick-menu", "go-tavern"] if resumed else []) + ["进入秘密商店"]
     assert [name for _stage, name in inputs] == expected + [
         "shop-scroll-bottom", "open-quick-menu", "go-tavern",
     ]

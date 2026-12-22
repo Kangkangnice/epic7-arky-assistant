@@ -402,7 +402,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         self.assertEqual(0, machine.completed_cycles)
 
     def test_resume_enabled_routes_expose_a_probe(self):
-        """竞技场/主线/远征/刷书签各有一个接力探针，其余路线保持「一律回大厅」不变。
+        """核对竞技场、主线、远征的接力注册及明确豁免的路线。
 
         探针 2026-09-27 起由工厂 ``modes._resume_probe`` 在注册处现造 ⇒ 改断言
         「注册的那个是用**本路线的判据**造的」（抄注册行最容易漏改这个参数）。
@@ -410,7 +410,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         self.assertIs(detect_resume_point, get_mode("arena").resume_probe.__wrapped__)
         self.assertIsNotNone(get_mode("story").resume_probe)
         self.assertIsNotNone(get_mode("expedition").resume_probe)
-        self.assertIsNotNone(get_mode("shop_refresh").resume_probe)
+        self.assertIsNone(get_mode("shop_refresh").resume_probe)
         for name in (
             "repeat",
             "hero_synthesis",

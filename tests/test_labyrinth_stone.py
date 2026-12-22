@@ -258,6 +258,7 @@ def test_map_pans_until_the_merchant_pin_shows_up():
 def test_map_closes_itself_after_three_pans():
     """拖到上限仍看不到目标 pin ⇒ 关地图收工，绝不在地图上原地打转。"""
     machine = build_machine(entered=True)
+
     screen = frame("map")
     runtime = FakeRuntime([])
     runner = LabyrinthStoneRunner(machine, runtime)

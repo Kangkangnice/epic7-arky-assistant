@@ -84,12 +84,12 @@ def observe_layout(rgb: np.ndarray) -> LayoutEvidence | None:
             shifted.append(name)
     return LayoutEvidence(extent, tuple(shifted), bool(native), tuple(scores))
 
-def native_layout_restored(rgb: np.ndarray, names: tuple[str, ...]) -> bool:
+def restored_anchors(rgb: np.ndarray, names: tuple[str, ...]) -> frozenset[str]:
     """An unknown new scene or an all-dark redraw is not recovery evidence."""
     if not rgb[0].any() or not rgb[:, -1].any():
-        return False
-    return any(
-        name in names and (score := _local_score(rgb, load_template(str(_NAV / f"{name}.png")), x, y)) is not None
+        return frozenset()
+    return frozenset(
+        name for name, x, y, _right in _ANCHORS
+        if name in names and (score := _local_score(rgb, load_template(str(_NAV / f"{name}.png")), x, y)) is not None
         and score >= .94
-        for name, x, y, _right in _ANCHORS
     )

@@ -192,6 +192,7 @@ class Runtime:
         screen = self.capture_unguarded()
         if self._capture_guard is None or self._input_capture_space == PORTRAIT_PIXELS:
             return screen
+        original = screen
         started = self._monotonic()
         try:
             with capture_part("runtime_guard"):
@@ -205,7 +206,7 @@ class Runtime:
             self._capture_returned_at = None
             raise
         # Do not credit elapsed time from another image or during popup handling.
-        if paused or screen is not self._last_screen:
+        if paused or screen is not original or screen is not self._last_screen:
             self._capture_returned_at = None
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
@@ -220,7 +221,7 @@ class Runtime:
         self._input_capture_space = None
         with capture_part("callback"):
             captured = self._capture()
-        returned_at = self._monotonic()
+        returned_at = self.now()
         image_space = None
         if isinstance(captured, PortraitCapture):
             if not self.raw_landscape_capture or self._portrait_input is None:
@@ -357,6 +358,7 @@ class Runtime:
         return self._monotonic() - self._paused_seconds
 
     def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
+        self._capture_returned_at = None
         if self.failure_history is not None:
             try:
                 self.failure_history.record_operation(

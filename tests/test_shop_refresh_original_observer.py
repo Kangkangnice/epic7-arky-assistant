@@ -52,6 +52,7 @@ def test_original_shop_exact_business_evidence(backend, name, page, monkeypatch)
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_canvas)
     actual = build_shop_refresh_observer(template_root).observe(original, content_pixels=True)
     assert actual.page is reference.page is page
+    assert actual.shelf_readability_verified is (page is ShopPage.SHOP)
     # OpenCV may sum in a different order for a non-contiguous archival ROI.
     assert actual.scores == pytest.approx(reference.scores, abs=1e-6)
     assert len(actual.rows) == len(reference.rows)

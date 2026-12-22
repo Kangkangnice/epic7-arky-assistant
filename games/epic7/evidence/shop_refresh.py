@@ -156,6 +156,8 @@ class ShopObservation:
     # 逐行指纹补足整体指纹对相同布局商品变化的识别盲区。
     row_fingerprints: tuple[str, ...] = ()
     scores: Mapping[str, float] | None = None
+    # Only true if the bright-title check passed on the very same shelf image.
+    shelf_readability_verified: bool = False
 
 
 # 同行购买按钮采用白掩膜与独立阈值，不复用原样模板阈值 0.86。
@@ -443,7 +445,8 @@ def raw_shop_scroll_difference(before: np.ndarray, after: np.ndarray) -> float:
     """
     a = _raw_content_crop(before, SHOP_SCROLL_MOTION_REGION)
     b = _raw_content_crop(after, SHOP_SCROLL_MOTION_REGION)
-    return float(cv2.absdiff(a, b).mean())
+    # Raw RGB is uint8: sum absolute channel differences without a full ROI buffer.
+    return cv2.norm(a, b, cv2.NORM_L1) / a.size
 
 
 def changed_shop_rows(
@@ -798,6 +801,7 @@ class ShopRefreshObserver:
             refresh_price=3 if price_verified else None,
             list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
             row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
+            shelf_readability_verified=True,
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
@@ -817,26 +821,17 @@ class ShopRefreshObserver:
     def _observe(self, screen: np.ndarray, *, content_pixels: bool) -> ShopObservation:
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
-        for key in (
-            "refresh_prompt",
-            "refresh_cancel",
-            "refresh_confirm",
-            "purchase_title",
-            "purchase_cancel",
-            "purchase_action",
-            "mystic_price_current",
-            "covenant_price_current",
-            "friendship_price_current",
-            "shop_title",
-            "refresh_button_3",
-            "buy_button",
-        ):
-            match = self._locate(screen, key, content_pixels=content_pixels)
-            matches[key] = match
-            scores[key] = match.score if match is not None else -1.0
+        def locate(key: str) -> Match | None:
+            # Evaluate each anchor at most once for this screen. An omitted
+            # score means the branch did not need that anchor, not a miss.
+            if key not in matches:
+                match = self._locate(screen, key, content_pixels=content_pixels)
+                matches[key] = match
+                scores[key] = match.score if match is not None else -1.0
+            return matches[key]
 
         def seen(key: str) -> bool:
-            match = matches[key]
+            match = locate(key)
             return bool(
                 match is not None
                 and match.score >= self.profile.atom(key).threshold
@@ -882,7 +877,11 @@ class ShopRefreshObserver:
         # A visible modal title without its complete controls is not a shelf.
         if seen("purchase_title") or refresh_prompt:
             return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen, content_pixels=content_pixels):
+        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button"):
+            if not self.frame_readable(screen, content_pixels=content_pixels):
+                # The shared fallback requires this same readability check.
+                # Preserve its UNKNOWN result without running the check twice.
+                return ShopObservation(page=ShopPage.UNKNOWN)
             return ShopObservation(
                 page=ShopPage.SHOP,
                 rows=self._rows(screen, content_pixels=content_pixels),
@@ -890,11 +889,12 @@ class ShopRefreshObserver:
                 refresh_price=3,
                 list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
                 row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
+                shelf_readability_verified=True,
                 scores=scores,
             )
         # Both clients use the same semantic fallback after the native page and
         # modal contracts. Never promote an OCR-only label to a priced action.
-        return self._observe_shared_shop(screen, matches["refresh_button_3"], content_pixels=content_pixels)
+        return self._observe_shared_shop(screen, locate("refresh_button_3"), content_pixels=content_pixels)
 
 
 def build_shop_refresh_observer(template_root: Path) -> ShopRefreshObserver:

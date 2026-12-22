@@ -258,15 +258,94 @@ def test_map_pans_until_the_merchant_pin_shows_up():
 def test_map_closes_itself_after_three_pans():
     """拖到上限仍看不到目标 pin ⇒ 关地图收工，绝不在地图上原地打转。"""
     machine = build_machine(entered=True)
+    screen = frame("map")
+    runtime = FakeRuntime([])
+    runner = LabyrinthStoneRunner(machine, runtime)
+    for _ in range(6):
+        assert machine.next_action(screen).name == "pan-map"
+    assert machine.map_drags == 0
 
-    names = [machine.next_action(frame("map")).name for _ in range(4)]
+    for _ in range(labyrinth_stone.MAX_MAP_DRAGS):
+        action = machine.next_action(screen)
+        assert action.name == "pan-map"
+        runner._perform_action(action)
 
-    assert names == ["pan-map"] * 3 + ["close-map"]
+    assert machine.next_action(screen).name == "close-map"
     assert machine.map_done is True
+    assert machine.map_drags == len(runtime.swipes) == labyrinth_stone.MAX_MAP_DRAGS
+    assert not runtime.clicks
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
+    """Repeated observation during the 8s retry wait cannot consume a gesture."""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.runtime import ManualStop
+    from auto_game_unified.games.epic7.modes import get_mode
+
+    class StopAtMapClose(FakeRuntime):
+        def click(self, point, name):
+            super().click(point, name)
+            if name == "close-map":
+                raise ManualStop("test stop after observing close request")
+
+    screen = frame_geometry.render_view(frame("map"))
+    with matching_backend(backend):
+        spec = get_mode("labyrinth_stone")
+        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine.mark_entered()
+        runtime = StopAtMapClose([screen], step=1.0)
+        runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+        with pytest.raises(ManualStop, match="test stop"):
+            runner.run(max_cycles=1)
+
+    assert runtime.swipes == [
+        (
+            labyrinth_stone.MAP_PAN_START,
+            labyrinth_stone.MAP_PAN_END,
+            labyrinth_stone.MAP_PAN_DURATION_MS,
+            "labyrinth-map-pan",
+        )
+    ] * labyrinth_stone.MAX_MAP_DRAGS
+    assert machine.map_drags == len(runtime.swipes)
+    assert [name for _, name in runtime.clicks] == ["close-map"]
+    assert sum("地图拖动=输入调用返回" in line for line in runtime.messages) == labyrinth_stone.MAX_MAP_DRAGS
+    assert not any("地图位移=已确认" in line for line in runtime.messages)
+
+
+def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
+    machine = build_machine(entered=True)
+    runtime = FakeRuntime([frame("map")], step=1.0)
+    runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+
+    def partial_input(*args):
+        runtime.swipes.append(args)
+        raise RuntimeError("uncertain input dispatch")
+
+    monkeypatch.setattr(runtime, "swipe", partial_input)
+    with pytest.raises(RuntimeError, match="uncertain input dispatch"):
+        runner.run(max_cycles=1)
+
+    assert len(runtime.swipes) == 1  # transport call attempted; outcome is uncertain
+    assert machine.map_drags == 0
+    assert not runtime.clicks
+    assert not any("地图拖动=输入调用返回" in line for line in runtime.messages)
+
+
+def test_map_pan_dry_run_does_not_consume_the_real_budget():
+    machine = build_machine(entered=True)
+    runtime = FakeRuntime([])
+    runtime.dry_run = True
+    runner = LabyrinthStoneRunner(machine, runtime)
+    runner._perform_action(machine.next_action(frame("map")))
+
+    assert machine.map_drags == 0
+    assert not runtime.clicks
+    assert not any("地图拖动=输入调用返回" in line for line in runtime.messages)
 
 
 def test_teleport_dialog_is_cancelled_when_the_route_did_not_ask_for_it():
-    """拖地图那一下是空点，万一戳到别的 pin 弹出传送框 ⇒ 按取消，绝不替它确认。"""
+    """地图上未取得传送授权的确认框只允许取消。"""
     machine = build_machine(entered=True)
 
     action = machine.next_action(frame("teleport_confirm"))

@@ -634,7 +634,7 @@ def test_darkness_and_duplicate_controls_are_not_displaced_hud(pc_layout_frames,
 
 
 @pytest.mark.parametrize("case,count,allowed,warning", [
-    ("transient", 2, True, False), ("unknown", 2, True, True),
+    ("transient", 2, True, False), ("unknown", 1, True, True), ("anchor_lost", 2, True, True),
     ("already_ready", 2, False, False), ("fresh_recovered", 4, True, False),
     ("still_wrong", 5, False, False), ("new_scene", 5, False, False),
     ("rebound", 5, False, False), ("redraw", 5, True, False),
@@ -645,10 +645,10 @@ def test_layout_verdict_precedes_window_approval(pc_layout_frames, case, count, 
     before = shifted()
     other = np.full_like(normal, 50)
     other[::12] = 120
-    if case == "unknown":
-        before[40:165, 3:130] = 45
+    without_hud = before.copy()
+    without_hud[40:165, 3:130] = 45
     frames = {
-        "transient": [before, normal], "unknown": [before, before],
+        "transient": [before, normal], "unknown": [without_hud], "anchor_lost": [before, without_hud],
         "already_ready": [before, before], "fresh_recovered": [before, before, normal, normal],
         "still_wrong": [before]*5, "new_scene": [before, before, other, other, other],
         "rebound": [before, before, normal, before, normal],
@@ -663,13 +663,14 @@ def test_layout_verdict_precedes_window_approval(pc_layout_frames, case, count, 
                            platform_name="Windows", pc_manual_check=case != "already_ready")
     assert result.can_start is allowed and bool(result.warning) is warning
     assert window.capture_content.call_count == count
-    assert window.retry_new_layout.call_count == int(case not in {"transient", "unknown"})
+    assert window.retry_new_layout.call_count == int(case not in {"transient", "unknown", "anchor_lost"})
     window.finish_window_probe.assert_called_once_with(passed=allowed)
     if not allowed:
         assert result.error_code == "ENV-PC-005"
 
-def test_canvas_warning_shown_as_observation_not_a_capture_failure():
-    warning = "连续两帧的非黑边界为 1902×1033，未取得公共控件错位证据。"
+@pytest.mark.parametrize("subject", ["本帧", "连续两帧"])
+def test_canvas_warning_shown_as_observation_not_a_capture_failure(subject):
+    warning = f"{subject}的非黑边界为 1902×1033，未取得公共控件错位证据。"
     assert preflight_module.preflight_failure_hint(warning) == warning
 
 

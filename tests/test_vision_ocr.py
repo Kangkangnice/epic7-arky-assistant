@@ -206,3 +206,34 @@ def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_req
     with pytest.raises(ValueError, match="raw game RGB"):
         account_profile.read_account_content(screen)
     assert content == [(210, 1410, 3)] * 3
+
+
+def test_real_literal_sessions_are_single_threaded(monkeypatch):
+    pytest.importorskip("rapidocr_onnxruntime")
+    from rapidocr_onnxruntime import utils
+    from onnxruntime import SessionOptions
+
+    # Undo the test suite's own thread override for this production check.
+    monkeypatch.setattr(utils, "SessionOptions", SessionOptions)
+    engine = vision_ocr.get_ocr_engine(single_threaded=True, fresh=True, strict=True)
+    assert utils.SessionOptions is SessionOptions
+    for holder in (engine.text_detector.infer, engine.text_cls.infer, engine.text_recognizer.session):
+        options = holder.session.get_session_options()
+        assert (options.intra_op_num_threads, options.inter_op_num_threads) == (1, 1)
+
+
+def test_literal_failure_restores_options_and_does_not_cache(monkeypatch):
+    original = object()
+    utils = SimpleNamespace(SessionOptions=original)
+
+    def fail(**options):
+        raise RuntimeError("init failed")
+
+    module = SimpleNamespace(RapidOCR=fail, utils=utils)
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", module)
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    assert vision_ocr.get_ocr_engine(single_threaded=True) is None
+    assert utils.SessionOptions is original
+    del utils.SessionOptions
+    module.RapidOCR = lambda **options: original
+    assert vision_ocr.get_ocr_engine(single_threaded=True) is original

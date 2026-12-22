@@ -587,3 +587,111 @@ def test_unallocated_legacy_contrast_preserves_exact_threshold(adjustment):
     padded = legacy_frame_archive.embed_render_frame(raw)
     assert bool(padded.std() >= 1.0) is (adjustment == 0)
     assert preflight_module._has_legacy_contrast(raw) is (adjustment == 0)
+
+@pytest.fixture
+def pc_layout_frames():
+    import cv2
+    from auto_game_unified.core.image_io import imread
+    path = Path(__file__).parent / "fixtures/epic7_blacksmith/pc_home_full_20261213.png"
+    image = imread(path)
+    assert image is not None
+    normal = cv2.cvtColor(image[52:, :1920], cv2.COLOR_BGR2RGB)
+
+    def shifted(width=1904, height=1041):
+        frame = np.zeros_like(normal)
+        frame[-height:, :width] = cv2.resize(normal, (width, height))
+        return frame
+    return normal, shifted
+
+
+@pytest.mark.parametrize("size", [(1904, 1041), (1902, 1033), (1892, 1010)])
+def test_displaced_hud_needs_measured_position_not_one_fixed_border(pc_layout_frames, size):
+    from auto_game_unified.games.epic7.pc_canvas_evidence import observe_layout
+    normal, shifted = pc_layout_frames
+    assert observe_layout(normal) is None
+    found = observe_layout(shifted(*size))
+    assert found.extent == size and not found.native and "story_back" in found.shifted
+
+
+@pytest.mark.parametrize("mode", ["normal", "black", "cinematic", "no_anchor", "duplicate"])
+def test_darkness_and_duplicate_controls_are_not_displaced_hud(pc_layout_frames, mode):
+    from auto_game_unified.games.epic7.pc_canvas_evidence import observe_layout
+    normal, shifted = pc_layout_frames
+    frame = shifted()
+    if mode == "normal":
+        frame = normal
+    elif mode == "black":
+        frame[:] = 0
+    elif mode == "cinematic":
+        frame = normal.copy()
+        frame[:47] = frame[-47:] = 0
+    elif mode == "no_anchor":
+        frame[40:165, 3:130] = 45
+    else:
+        frame[40:155, 450:570] = frame[40:155, 3:123]
+    result = observe_layout(frame)
+    assert result is None or not result.shifted
+
+
+@pytest.mark.parametrize("case,count,allowed,warning", [
+    ("transient", 2, True, False), ("unknown", 2, True, True),
+    ("already_ready", 2, False, False), ("fresh_recovered", 4, True, False),
+    ("still_wrong", 5, False, False), ("new_scene", 5, False, False),
+    ("rebound", 5, False, False), ("redraw", 5, True, False),
+])
+def test_layout_verdict_precedes_window_approval(pc_layout_frames, case, count, allowed, warning):
+    from unittest.mock import Mock
+    normal, shifted = pc_layout_frames
+    before = shifted()
+    other = np.full_like(normal, 50)
+    other[::12] = 120
+    if case == "unknown":
+        before[40:165, 3:130] = 45
+    frames = {
+        "transient": [before, normal], "unknown": [before, before],
+        "already_ready": [before, before], "fresh_recovered": [before, before, normal, normal],
+        "still_wrong": [before]*5, "new_scene": [before, before, other, other, other],
+        "rebound": [before, before, normal, before, normal],
+        "redraw": [before, before, other, normal, normal],
+    }
+    window = Mock()
+    rect = WindowRect(0, 0, 1920, 1080)
+    window.ensure_render_size.return_value = WindowCalibration(rect, rect, False)
+    window.capture_content.side_effect = frames[case]
+    window.retry_new_layout.return_value = case != "already_ready"
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: window,
+                           platform_name="Windows", pc_manual_check=case != "already_ready")
+    assert result.can_start is allowed and bool(result.warning) is warning
+    assert window.capture_content.call_count == count
+    assert window.retry_new_layout.call_count == int(case not in {"transient", "unknown"})
+    window.finish_window_probe.assert_called_once_with(passed=allowed)
+    if not allowed:
+        assert result.error_code == "ENV-PC-005"
+
+def test_canvas_warning_shown_as_observation_not_a_capture_failure():
+    warning = "连续两帧的非黑边界为 1902×1033，未取得公共控件错位证据。"
+    assert preflight_module.preflight_failure_hint(warning) == warning
+
+
+def test_nonfinite_match_does_not_authorize_displaced_hud(pc_layout_frames, monkeypatch):
+    import cv2
+    from auto_game_unified.games.epic7 import pc_canvas_evidence as evidence
+    _, shifted = pc_layout_frames
+
+    def invalid(source, template, method):
+        return np.full((source.shape[0]-template.shape[0]+1, source.shape[1]-template.shape[1]+1),
+                       np.nan, np.float32)
+    monkeypatch.setattr(cv2, "matchTemplate", invalid)
+    result = evidence.observe_layout(shifted())
+    assert result is not None and not result.shifted and not result.native
+
+def test_visible_native_hud_overrides_a_shifted_candidate(pc_layout_frames):
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7 import pc_canvas_evidence as evidence
+    _, shifted = pc_layout_frames
+    screen = shifted(1904, 1064)
+    menu = load_template(str(evidence._NAV / "lobby_quick_menu_button.png"))
+    h, w = menu.shape[:2]
+    screen[34:34+h, 1836:1836+w] = menu
+    result = evidence.observe_layout(screen)
+    assert result is not None and result.native and "story_back" in result.shifted

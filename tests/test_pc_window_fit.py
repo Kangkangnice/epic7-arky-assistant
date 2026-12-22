@@ -433,3 +433,28 @@ def test_worker_preserves_approved_binding_for_an_ordinary_window(managed_window
     with pytest.raises(RuntimeError, match="窗口已变化"):
         game.back()
     game._user32.PostMessageW.assert_not_called()
+
+def test_visual_fit_pulse_only_mutates_current_provisional_window(managed_window):
+    game, owner, _ = managed_window
+    api = game._user32
+    game.ensure_render_size()
+    api.SetWindowPos.reset_mock()
+    assert game.retry_new_layout()
+    assert [c.args[4:6] for c in api.SetWindowPos.call_args_list] == [(1600, 900), (1920, 1080)]
+    assert owner.approved is None and owner.read().phase == "verify"
+    game.finish_window_probe(passed=True)
+    api.SetWindowPos.reset_mock()
+    assert not game.retry_new_layout()
+    api.SetWindowPos.assert_not_called()
+    api.SetForegroundWindow.assert_not_called()
+    api.PostMessageW.assert_not_called()
+
+
+def test_visual_fit_does_not_move_replaced_window(managed_window):
+    game, _, state = managed_window
+    game.ensure_render_size()
+    state.marker = None
+    game._user32.SetWindowPos.reset_mock()
+    with pytest.raises(RuntimeError):
+        game.retry_new_layout()
+    game._user32.SetWindowPos.assert_not_called()

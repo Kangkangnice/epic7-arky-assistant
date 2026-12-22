@@ -15,6 +15,7 @@ from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, region_for_package
+from auto_game_unified.core.pc_capture_wgc import WgcStartupError
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import pc_canvas_evidence
@@ -98,6 +99,7 @@ def preflight_failure_hint(
         "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
         "ENV-PC-005": "可在游戏内先切到全屏，再切回普通窗口。确认大厅画面铺满后重新检测；仍失败请导出诊断包。",
+        "ENV-CAP-005": "PC 后台截图会话未能启动。请在运行日志页导出环境诊断包，并保留本次检测编号。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
         "ENV-DPI-001": "无法读取模拟器的 DPI。请确认模拟器连接正常后重新检测。",
         "ENV-DPI-002": f"模拟器 DPI 不符合要求，请把模拟器 DPI 设置为 {REQUIRED_DISPLAY_DENSITY}（MuMu 的 1920 × 1080 平板预设即 {REQUIRED_DISPLAY_DENSITY} DPI），并保持显示大小与网页缩放默认后重新检测。",
@@ -317,12 +319,13 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
         if finish is not None:
             finish(passed=not isinstance(checked, PreflightReport))
     except Exception as error:
+        code = "ENV-CAP-005" if isinstance(error, WgcStartupError) else "ENV-CAP-001"
         if finish is not None:
             try:
                 finish(passed=False)
             except Exception as recovery:
                 error = RuntimeError(f"{error}。恢复原窗口失败：{recovery}")
-        return _blocked(f"PC 截图失败：{error}", "ENV-CAP-001", error)
+        return _blocked(f"PC 截图失败：{error}", code, error)
     if isinstance(checked, PreflightReport):
         return checked
 

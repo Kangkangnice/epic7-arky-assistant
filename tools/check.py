@@ -145,7 +145,11 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "frame_geometry", "pc_window", "pc_window_background", "window_capture", "emulator_adb",
         "desktop_preflight", "shared_pc_business_replay", "manual_stop_propagation",
     ),
-    "core/runtime.py": ("runtime", "unicode_paths"),
+    "core/runtime.py": ("runtime", "unicode_paths", "default_input_guards"),
+    "core/content_target.py": ("content_target", "default_input_guards", "manual_stop_propagation"),
+    "core/pc_window.py": ("pc_window", "content_target", "default_input_guards"),
+    "core/window.py": ("window", "content_target", "default_input_guards"),
+    "core/emulator_adb.py": ("emulator_adb", "content_target", "default_input_guards"),
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
@@ -182,7 +186,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "main.py": (
         "main_story", "desktop_worker", "desktop_session", "daily_tasks",
         "navigation", "modes", "route_metadata", "public_flow_verification",
-        "manual_stop_propagation", "ticket_exhaustion", "resume",
+        "manual_stop_propagation", "ticket_exhaustion", "resume", "default_input_guards",
     ),
 }
 

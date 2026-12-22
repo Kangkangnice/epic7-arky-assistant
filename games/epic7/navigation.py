@@ -106,7 +106,9 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
+    BATTLE_CONTENT_REGION,
     LOBBY_TEXT_ANCHORS,
+    locate_battle_in_unpadded_render,
     locate_battle_on_content,
     locate_lobby_text_anchor,
 )
@@ -1044,6 +1046,12 @@ class Epic7Navigator:
             if content_render is None:
                 yield screen, region, REFERENCE_SIZE, (0, 0)
                 return
+            if raw_capture and name == "lobby_battle" and region == self._REGIONS[name]:
+                physical = BATTLE_CONTENT_REGION
+                x, y, w, h = physical.rect
+                with trace_content_search(content_render, physical) as pixels:
+                    yield pixels, (0, 0, w, h), (w, h), (x, y + frame_geometry.LEGACY_TOP)
+                return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
                 physical = frame_geometry.ContentSearchRegion.from_legacy(region)
                 x, y, w, h = physical.rect
@@ -1161,6 +1169,12 @@ class Epic7Navigator:
             return search((145, 210, 115, 45), lambda pixels, box, size: find_exact_text(
                 pixels, box, "一般", size,
             ))
+        if raw_capture and lobby_text_fallback and name == "lobby_battle":
+            match = locate_battle_in_unpadded_render(screen, self.templates.lobby_battle)
+            if match is None:
+                return None
+            point = frame_geometry.to_legacy_point(match.center)
+            return Match(point, match.score, match.scale) if point is not None else None
         if content_render is not None:
             if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
                 return locate_lobby_text_anchor(

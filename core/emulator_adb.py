@@ -4,7 +4,7 @@ ADB 发现使用有限的厂商安装线索，抓图与输入统一走标准协�
 游戏包名匹配及受支持的画面尺寸。按游戏 PID 和安卓启动标识去重后仍有多个实例则报错。
 既有 MuMu 实测：渲染区 1920x1080、screencap 与 tap 坐标一致、同一实例可暴露多个
 设备号；抓帧约 1.1 秒。品牌无关的协议不等于所有模拟器都已实机验收。
-基准画布与 Epic7Window 一致（1982x1132 / 顶部 52px 偏移）。
+横屏任务使用原始游戏像素，截图和输入须对应同一设备、游戏进程与显示区域。
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import numpy as np
 import psutil
 
 from . import frame_geometry
+from .runtime import SceneEvidenceUnconfirmed
 from .adb_connection import is_loopback_serial
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
@@ -801,7 +802,7 @@ class AdbEmulatorClient:
             or target.package not in GAME_PACKAGES
             or type(target.pid) is not int or target.pid <= 0
         ):
-            raise RuntimeError("模拟器的内容目标已变化，已拒绝抓图或输入")
+            raise SceneEvidenceUnconfirmed("模拟器的内容目标已变化，已拒绝抓图或输入")
         # Check boot and process on the same shell and -t transport as the
         # operation; a stale transport must not fall back to a serial or reconnect.
         guard = (
@@ -810,7 +811,7 @@ class AdbEmulatorClient:
             f'[ "${{sum%% *}}" = "{target.boot}" ] || exit 42; '
             f'[ "$(pidof {target.package})" = "{target.pid}" ] || exit 43; '
         )
-        # This pilot only understands one unscaled landscape default display.
+        # Task input requires one unscaled landscape default display.
         # Refuse absent or multiple display/focus records rather than guessing
         # which display was captured or allowing Android to choose the tap target.
         guard += (
@@ -843,6 +844,8 @@ class AdbEmulatorClient:
                        f"{guard}exec {command}"],
         )
         # Do not leak boot identity, script text, or client stderr from this path.
+        if result.returncode in (41, 42, 43, 44, 45):
+            raise SceneEvidenceUnconfirmed("无法确认原模拟器、游戏进程或横屏显示区域，未重试")
         if result.returncode != 0 or (not read and any(
             marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS
         )):

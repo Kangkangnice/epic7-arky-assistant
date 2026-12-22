@@ -38,6 +38,7 @@ from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
 )
 from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
+from auto_game_unified.games.epic7.shared_text import prepare_literal_ocr
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
@@ -224,24 +225,12 @@ def _build_runtime(
         game_window.activate()
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
-    def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
-        # Only this landscape boundary takes old points. Community's portrait
-        # channel has its own callbacks and must not use this projection.
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
-            raise RuntimeError(f"拒绝在游戏内容外{action}：{point}")
-        return physical
-
-    def swipe_legacy(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        first = physical_point(start, "滑动")
-        last = physical_point(end, "滑动")
-        game_window.swipe_content(first, last, duration_ms)
-
     runtime = Runtime(
         capture=game_window.capture_content,
-        click=lambda point: game_window.click_content(physical_point(point, "点击")),
-        swipe=swipe_legacy,
-        wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
+        landscape_input_is_content=True,
+        click=game_window.click_content,
+        swipe=game_window.swipe_content,
+        wake=game_window.wake_content,
         back=game_window.back,
         dry_run=dry_run,
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
@@ -260,6 +249,8 @@ def _build_runtime(
     game_window.set_event_sink(runtime.log)
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
+    if not dry_run:
+        game_window.bind_task_input(runtime.check_landscape_input)
     if not dry_run and window_backend == "emulator":
         # 实跑模拟器需确认 adb 输入通道，画面可读不代表输入可用。
         # 在日志出口装配后执行自检，以保留探测及恢复过程。
@@ -409,6 +400,7 @@ def _enter_mode(
     落在别的支线页面上就照旧一路返回，而且**每返回一页都再看一眼**，中途扫到接力点就地接管，
     否则一直返回到大厅再走老流程。
     """
+    _prepare_navigation_ocr(runtime)
     if spec.resume_probe is None:
         lobby_screen = home_return()
         navigator.navigate(spec.name, lobby_screen=lobby_screen)
@@ -440,6 +432,12 @@ def _enter_mode(
             lobby_screen=resume_screen,
             already_at=point.entry,
         )
+
+
+def _prepare_navigation_ocr(runtime: Runtime) -> None:
+    runtime.check_stop()
+    prepare_literal_ocr()
+    runtime.check_stop()
 
 
 def _install_finish_home(
@@ -998,6 +996,7 @@ def _build_daily_probe(
         # 段间回大厅也走同一个 `sleep`：回放里它是空函数，生产里是 `time.sleep`。
         sleep=time.sleep if sleep is None else sleep,
     )
+    _prepare_navigation_ocr(runtime)
     return runtime, navigator
 
 

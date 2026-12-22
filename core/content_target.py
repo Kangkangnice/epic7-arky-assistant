@@ -1,5 +1,7 @@
 """Fresh, one-use content snapshots; backend identity is checked again at dispatch."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Callable, Generic, TypeVar
@@ -71,10 +73,59 @@ class ContentFrameSlot(Generic[_Target]):
     def __init__(self) -> None:
         self._pending: tuple[BoundContentFrame, _Target, float] | None = None
         self._generation = 0
+        self._task_stop: Callable[[], None] | None = None
+        self._source: tuple[_Target, float] | None = None
 
     def clear(self) -> None:
+        self.discard_review()
+        self._source = None
+
+    def discard_review(self) -> None:
+        """Even an invalid input attempt supersedes any explicit one-use review."""
         self._generation += 1
         self._pending = None
+
+    def bind_task(self, check_stop: Callable[[], None]) -> None:
+        self.clear()
+        self._task_stop = check_stop
+
+    @property
+    def task_bound(self) -> bool:
+        return self._task_stop is not None
+
+    def begin_legacy_input(self) -> None:
+        self.clear()
+        if self.task_bound:
+            raise SceneEvidenceUnconfirmed("任务输入必须经过原图目标核验")
+
+    def record_source(self, target: _Target, started: float) -> None:
+        self._source = (target, started)
+
+    @contextmanager
+    def task_action(self) -> Iterator[tuple[_Target, Callable[[], None]] | None]:
+        """Each action rechecks the source. A double tap shares only identity and age."""
+        source = self._source
+        self.clear()
+        stop = self._task_stop
+        if stop is None:
+            yield None
+            return
+        if source is None:
+            raise SceneEvidenceUnconfirmed("没有可用的任务截图，请重新判页")
+        target, started = source
+        generation = self._generation
+
+        def check() -> None:
+            stop()
+            if generation != self._generation:
+                raise SceneEvidenceUnconfirmed("输入期间已有其他取图或输入操作")
+            self.check_age(started)
+
+        check()
+        yield target, check
+        # Do not rearm after a partial send, failed check or intervening capture.
+        if generation == self._generation:
+            self._source = source
 
     def capture(self, rgb: np.ndarray, target: _Target, captured_at: float) -> BoundContentFrame:
         frame = _freeze_content(rgb)

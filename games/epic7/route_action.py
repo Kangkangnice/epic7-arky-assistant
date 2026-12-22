@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -34,3 +34,15 @@ class RouteAction:
     # 仅实际开战点击才声明此字段，并在发出前授权全局守卫处理开战确认。
     # 不从目标页含战斗中推断授权，避免队伍等中间页误确认残留弹窗。
     starts_battle: bool = False
+    # Only migrated landscape actions opt in. One route may also handle legacy popups.
+    content_pixels: bool = field(default=False, kw_only=True)
+
+
+def same_point_space(first: RouteAction, second: RouteAction) -> bool:
+    return getattr(first, "content_pixels", False) is getattr(second, "content_pixels", False)
+
+
+def coordinate_kwargs(action: RouteAction) -> dict[str, bool]:
+    """Forward the explicit source without changing the call shape for legacy runners."""
+    content_pixels = getattr(action, "content_pixels", False)
+    return {} if content_pixels is False else {"content_pixels": content_pixels}

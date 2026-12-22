@@ -45,6 +45,7 @@ from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
+    SceneEvidenceUnconfirmed,
     ShopScanUnconfirmed,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -78,9 +79,15 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     shop_fingerprint_distance,
     yellow_mask,
 )
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    confirm_text_template, find_exact_content_text, find_exact_text,
+)
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+
+
+class LabyrinthMapTitleUnconfirmed(SceneEvidenceUnconfirmed):
+    """准备战斗页地图名未确认，禁止进场并保留当前画面。"""
 
 
 class LabyrinthStoneState(Enum):
@@ -192,9 +199,14 @@ _AFTER_ENTRY_STATES = frozenset(
     }
 )
 
-# 区域 1 是否被选中：金色选中框中心 y 与「1 区域」标签中心 y 的落差上限。
-# 实测选中时落差 69，而一行本身就有 141 高 ⇒ 选中别的区时落差必然 ≥210。
+# 详情页以「1 区域」标签模板与金色选中框的纵向落差判断候选。
+# 位置接近不能排除标签模板误识别，入场前仍须在准备战斗页确认地图名。
 REGION_ROW_TOLERANCE = 90
+
+# 准备战斗页右侧地图名独占一行，不包含上方迷宫名或下方目标。
+_TEAM_MAP_TITLE = "寂静回廊"
+_TEAM_MAP_TITLE_REGION = (1384, 225, 258, 58)
+_TEAM_MAP_TITLE_CONTENT = frame_geometry.ContentSearchRegion.from_legacy(_TEAM_MAP_TITLE_REGION)
 
 # 「选择 1 区域」使用同一坐标双击；是否选中仍由页内判据复核。
 _REGION_DOUBLE_TAP_GAP_SECONDS = 0.12
@@ -920,6 +932,19 @@ class LabyrinthStoneStateMachine:
 
     def _at_team(self, screen: np.ndarray):
         button = self._required(screen, "battle_start_button")
+        if self._content_pixels:
+            title = find_exact_content_text(
+                screen, _TEAM_MAP_TITLE_CONTENT, _TEAM_MAP_TITLE, white_text=True,
+            )
+        else:
+            title = find_exact_text(
+                screen, _TEAM_MAP_TITLE_REGION, _TEAM_MAP_TITLE, self._REFERENCE_SIZE,
+                white_text=True,
+            )
+        if title is None:
+            raise LabyrinthMapTitleUnconfirmed(
+                f"准备战斗页未确认地图名称「{_TEAM_MAP_TITLE}」，未发出战斗开始操作"
+            )
         # ⚠️ 进迷宫是一次性的：**点下去的这一帧就把 entered 记上**。
         # 放在这里而不是等看到房间，是因为详情页会来两次 —— 等看到房间再记，
         # 中途一旦被恢复打断就会把「放弃后落回详情页」读成「还没进场」。
@@ -933,7 +958,8 @@ class LabyrinthStoneStateMachine:
                 state_label(LabyrinthStoneState.STORY),
                 state_label(LabyrinthStoneState.BATTLE),
             ),
-            reason=f"准备战斗页右下绿色「战斗开始」（中心={button.center}）",
+            reason=(f"准备战斗页已识别地图「{_TEAM_MAP_TITLE}」，"
+                    f"点击「战斗开始」（中心={button.center}）"),
         )
 
     def _at_story(self, screen: np.ndarray):
@@ -1569,6 +1595,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
     """迷宫强化石 Runner（主循环协议见 ``ModeRunnerBase``）。"""
 
     _MODE_LABEL = "迷宫强化石"
+    _PRESERVE_SCENE_ERRORS = (LabyrinthMapTitleUnconfirmed,)
     # 新路线准入：动作缺声明直接拒发（含空跑）。
     _REQUIRE_TRANSITION_CONTRACT = True
     _SHOP_PURCHASE_ACTIONS = frozenset({"buy-stone", "confirm-buy"})

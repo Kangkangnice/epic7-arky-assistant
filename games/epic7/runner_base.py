@@ -22,6 +22,7 @@ from auto_game_unified.core.runtime import (
     PurchaseReceiptUnclear,
     ResourceExhausted,
     Runtime,
+    SceneEvidenceUnconfirmed,
     ShopScanUnconfirmed,
 )
 from auto_game_unified.core.supervisor import (
@@ -77,6 +78,8 @@ class ModeRunnerBase:
     _BLACK_SCREEN_TIMEOUT_SECONDS: Optional[float] = None
     _BLACK_SCREEN_LOG_INTERVAL_SECONDS = 10.0
     _ALLOW_UNKNOWN_SCREEN_WAKE = True
+    # 明确登记的证据不足，会在公共结论门槛通过后原样交给入口保留现场。
+    _PRESERVE_SCENE_ERRORS: tuple[type[SceneEvidenceUnconfirmed], ...] = ()
     # True=每个动作必须声明「来源 + 去处/页内证据」，缺声明直接拒绝发出。
     # 默认 False：现有路线行为完全不变。新路线子类打开，见
     # docs/TRANSITION_CONTRACTS.md「新路线准入（强制）」。
@@ -783,6 +786,8 @@ class ModeRunnerBase:
                 raise
             except ConclusionGateBypassed:
                 # 结构性问题：不是「这页认不出」，等超时没有意义，立刻判失败。
+                raise
+            except self._PRESERVE_SCENE_ERRORS:
                 raise
             except RuntimeError as error:
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")

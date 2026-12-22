@@ -156,7 +156,6 @@ class WgcSession:
         raise WgcCaptureError("SESSION_LOST")
 
     def _register_handlers(self, capture: Any) -> None:
-
         @capture.event
         def on_frame_arrived(frame: Any, _control: Any) -> None:
             arrived = perf_counter_ns()

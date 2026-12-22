@@ -152,6 +152,7 @@ class Runtime:
         self._input_channel_probe = input_channel_probe
         self._last_screen: np.ndarray | None = None
         self._capture_returned_at: float | None = None
+        self._capture_elapsed: float | None = None
         self._last_screen_space: str | None = None
         self._input_capture_space: str | None = None
         self._portrait_input: PortraitInput | None = None
@@ -204,10 +205,12 @@ class Runtime:
         except BaseException:
             self._input_capture_space = None
             self._capture_returned_at = None
+            self._capture_elapsed = None
             raise
         # Do not credit elapsed time from another image or during popup handling.
         if paused or screen is not original or screen is not self._last_screen:
             self._capture_returned_at = None
+            self._capture_elapsed = None
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
         self._last_screen = screen
@@ -217,8 +220,10 @@ class Runtime:
 
     def capture_unguarded(self) -> np.ndarray:
         self._capture_returned_at = None
+        self._capture_elapsed = None
         self._stop_if_requested()
         self._input_capture_space = None
+        started_at = self.now()
         with capture_part("callback"):
             captured = self._capture()
         returned_at = self.now()
@@ -247,11 +252,20 @@ class Runtime:
         self._last_screen = screen
         self._last_screen_space = self._input_capture_space = image_space
         self._capture_returned_at = returned_at
+        self._capture_elapsed = returned_at - started_at
         return screen
 
     def capture_returned_at(self, screen: np.ndarray) -> float | None:
         """Timing only: upper bound on sampling time of the current verified image."""
         return self._capture_returned_at if screen is self._last_screen else None
+
+    def capture_elapsed(self, screen: np.ndarray) -> float | None:
+        """Timing only: elapsed time of the capture callback that produced this image.
+
+        Popup handling or a replaced image clears it, so callers never credit time
+        spent outside the one capture that produced the current frame.
+        """
+        return self._capture_elapsed if screen is self._last_screen else None
 
     @staticmethod
     def _require_original_landscape(screen: np.ndarray) -> None:
@@ -359,6 +373,7 @@ class Runtime:
 
     def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
         self._capture_returned_at = None
+        self._capture_elapsed = None
         if self.failure_history is not None:
             try:
                 self.failure_history.record_operation(

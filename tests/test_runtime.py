@@ -25,8 +25,10 @@ class RuntimeTests(unittest.TestCase):
         runtime.set_capture_guard(clear_guard)
         first = runtime.capture()
         self.assertEqual(runtime.capture_returned_at(first), 1.0)
+        self.assertEqual(runtime.capture_elapsed(first), 1.0)
         self.assertEqual(now, 1.25)
         self.assertIsNone(runtime.capture_returned_at(first.copy()))
+        self.assertIsNone(runtime.capture_elapsed(first.copy()))
 
         def recapture(_runtime, _frame):
             return runtime.capture_unguarded(), True
@@ -35,10 +37,12 @@ class RuntimeTests(unittest.TestCase):
         second = runtime.capture()
         self.assertIsNone(runtime.capture_returned_at(first))
         self.assertIsNone(runtime.capture_returned_at(second))
+        self.assertIsNone(runtime.capture_elapsed(second))
 
         runtime.set_capture_guard(lambda _runtime, frame: (frame.copy(), False))
         third = runtime.capture()
         self.assertIsNone(runtime.capture_returned_at(third))
+        self.assertIsNone(runtime.capture_elapsed(third))
 
     def test_swipe_is_logged_and_sent_once(self):
         swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []

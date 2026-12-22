@@ -1166,12 +1166,12 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     [
         pytest.param(1.1, 0, .20, .12, 8.54, id="slow-capture-assumptions"),
         pytest.param(.70, 0, .13, .15, 5.78, id="emulator-budget-example"),
-        pytest.param(.25, 0, .18, .15, 3.38, id="pc-budget-example"),
+        pytest.param(.25, 0, .18, .15, 4.13, id="pc-budget-example"),
         pytest.param(1.1, .25, .20, .12, 10.04, id="overlap-clean-guard-and-evidence"),
     ],
 )
 @pytest.mark.parametrize("timing_enabled", [False, True])
-def test_steady_shop_round_has_six_fresh_captures_without_extra_poll_waits(
+def test_steady_shop_round_credits_capture_time_against_poll_waits(
     capture_seconds, guard_seconds, observation_seconds, click_seconds, expected, timing_enabled, monkeypatch,
 ):
     """Costs are injected, not measured performance. Use the runner to verify the equation."""
@@ -1255,7 +1255,9 @@ def test_steady_shop_round_has_six_fresh_captures_without_extra_poll_waits(
     assert machine.stats.total_gold == 0
     assert len(receipts) == 2
     before, after = receipts
-    assert (after[1] - before[1], after[2] - before[2]) == (6, 0)
+    stage_wait = max(0.0, 0.5 - capture_seconds)
+    round_waits = 3 if stage_wait > 0 else 0
+    assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
     assert after[0] - before[0] == pytest.approx(expected)
     assert actions[3:6] == [((1300, 850), (1300, 220), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
@@ -1277,7 +1279,7 @@ def test_steady_shop_round_has_six_fresh_captures_without_extra_poll_waits(
             input_seconds = .5 if index == 0 else click_seconds
             candidate = input_seconds + capture_seconds + guard_seconds + observation_seconds
             assert f"输入尝试数=1 输入调用毫秒={input_seconds * 1000:.1f}" in line
-            sleep_seconds = 0.0
+            sleep_seconds = stage_wait
             assert f"轮询休眠毫秒={sleep_seconds * 1000:.1f} 其他毫秒=0.0" in line
             assert f"首帧满足转场候选毫秒={candidate * 1000:.1f}" in line
             assert f"总毫秒={(input_seconds + 2 * (capture_seconds + guard_seconds + observation_seconds) + sleep_seconds) * 1000:.1f}" in line
@@ -1778,14 +1780,21 @@ def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
     assert optimized == baseline
     assert len(optimized[2]) == 1
     assert optimized[1] == []
-    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (5, 2))
+    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (4, 2))
 
 
-@pytest.mark.parametrize("work,interval,expected", [(.4, .5, 0), (.62, .5, 0), (.4, .8, 0)])
+@pytest.mark.parametrize("capture,interval,expected", [(.05, .5, .45), (.3, .5, .2), (.62, .5, 0), (.3, .8, .5)])
 @pytest.mark.parametrize("guard", ["clear", "popup", "replace", "input"])
-def test_candidate_poll_after_prior_pause(work, interval, expected, guard):
+def test_candidate_poll_credits_measured_capture_time_and_prior_pause(
+    capture, interval, expected, guard,
+):
     clock = _Clock()
-    runtime = Runtime(lambda: _frame(1), lambda point: None, monotonic=clock.now)
+
+    def grab():
+        clock.sleep(capture)
+        return _frame(1)
+
+    runtime = Runtime(grab, lambda point: None, monotonic=clock.now)
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=_Observer({}),
                                sleep=clock.sleep, poll_seconds=interval)
 
@@ -1797,7 +1806,8 @@ def test_candidate_poll_after_prior_pause(work, interval, expected, guard):
     runtime.capture()
 
     def check(rt, frame):
-        clock.sleep(work)
+        # Guard time is not part of the capture elapsed credited to the poll interval.
+        clock.sleep(.3)
         if guard == "input":
             rt.click((1, 1), "fixture")
         return (frame.copy() if guard == "replace" else frame), guard == "popup"
@@ -1806,7 +1816,8 @@ def test_candidate_poll_after_prior_pause(work, interval, expected, guard):
     frame = runtime.capture()
     before = clock.now()
     runner._wait_for_candidate_poll(None, frame)
-    assert clock.now() - before == pytest.approx(expected if guard == "clear" else interval)
+    wait = expected if guard == "clear" else interval
+    assert clock.now() - before == pytest.approx(wait)
 
 
 @pytest.mark.parametrize("slow_open,slow_confirm", [(True, False), (False, True), (True, True), (False, False)])

@@ -591,12 +591,15 @@ class ShopRefreshRunner:
     def _wait_for_candidate_poll(
         self, timing: _ShopTiming | None, screen: np.ndarray,
     ) -> None:
-        # 合格画面（守卫未处理弹窗、未替换图像的独立新帧）观察完成后直接进入
-        # 下一次取图：下一次取图本身约 0.65 秒，前后两张仍是独立新帧。
-        # 守卫处理过弹窗或替换了图像时拿不到回调返回时刻，保留完整间隔让画面落定。
-        if self.runtime.capture_returned_at(screen) is not None:
+        # 合格画面（守卫未处理弹窗、未换图）观察完成后，把产生这张图的取图耗时
+        # 抵扣下一次轮询间隔：模拟器原始帧/PNG 取图较慢时几乎无需再等；PC 后台取图
+        # 只有数十毫秒时仍补足剩余等待。守卫处理过弹窗或替换了图像时拿不到本次
+        # 取图耗时，保留完整间隔让画面落定。
+        elapsed = self.runtime.capture_elapsed(screen)
+        if elapsed is None:
+            self._poll_wait(timing)
             return
-        self._poll_wait(timing)
+        self._poll_wait(timing, after_frame_work_seconds=elapsed)
 
     def _uses_original_capture(self) -> bool:
         return getattr(self.runtime, "raw_landscape_capture", False) is True

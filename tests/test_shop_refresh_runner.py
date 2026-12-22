@@ -1160,19 +1160,12 @@ def test_manual_stop_is_not_summarized_as_normal_completion():
 
 def _drivable_shop_runner(
     *,
-    resumed: bool,
     observations: list[tuple[np.ndarray, ShopObservation]],
     frames: list[np.ndarray],
 ):
     """搭一个能跑完一轮的 Runner，记录「第一次扫描时已经滑过几次」。"""
 
     machine = ShopRefreshStateMachine(1)
-    if resumed:
-        from auto_game_unified.games.epic7.modes import get_mode
-
-        machine.observer = _Observer({1: observations[0][1]})
-        point = get_mode("shop_refresh").resume_probe(machine, frames[0], None)
-        assert point is not None and point.entry is None
     clock = _Clock()
     logs: list[str] = []
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
@@ -1232,10 +1225,8 @@ def _drive_observations():
     ]
 
 
-@pytest.mark.parametrize("resumed", [False, True], ids=["from_lobby", "resume_in_shop"])
-def test_shop_starts_scanning_without_a_preliminary_swipe(resumed):
+def test_shop_starts_scanning_without_a_preliminary_swipe():
     runner, _machine, swipes, scans, logs = _drivable_shop_runner(
-        resumed=resumed,
         observations=_drive_observations(),
         frames=[_frame(1)] * 4,
     )

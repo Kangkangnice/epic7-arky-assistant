@@ -682,6 +682,42 @@ def shifted_shop(screen):
     return shifted
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("allow_entry", [True, False], ids=["recovered", "unconfirmed"])
+def test_team_title_requires_consecutive_observations(backend, allow_entry):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.core.supervisor import StableObservation
+    from auto_game_unified.games.epic7.modes import get_mode
+    from auto_game_unified.games.epic7.runner_base import NOT_STABLE
+
+    confirmed = frame("team_ready")
+    unconfirmed = confirmed.copy()
+    # Hide only the title, leaving the prepare-page and start anchors intact.
+    unconfirmed[225:283, 1384:1642] = unconfirmed[229, 1600]
+    first, second = (confirmed, unconfirmed) if allow_entry else (unconfirmed, confirmed)
+
+    with matching_backend(backend):
+        spec = get_mode("labyrinth_stone")
+        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        runtime = FakeRuntime([])
+        runner = LabyrinthStoneRunner(machine, runtime)
+        stable = StableObservation(required=2)
+
+        def review(screen):
+            return runner._stable_next_action_checked(frame_geometry.render_view(screen), stable)
+
+        for screen in (first, second, first):
+            assert review(screen) is NOT_STABLE
+            assert not machine.entered
+        if allow_entry:
+            assert review(first).name == "start-battle"
+        else:
+            with pytest.raises(labyrinth_stone.LabyrinthMapTitleUnconfirmed):
+                review(first)
+            assert not machine.entered
+        assert runtime.clicks == []
+
+
 def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     machine, runtime, runner = replay_shop(
         *_script("shop", "shop_mostly_bought", *FULL_CHAIN[15:])

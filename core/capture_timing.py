@@ -8,6 +8,7 @@ from time import perf_counter_ns
 from typing import Iterator, Literal
 
 CapturePart = Literal[
+    "weekly_rank", "date_change", "login_reward",
     "wgc_start", "wgc_wait", "wgc_validate", "wgc_convert", "wgc_retry",
     "callback", "runtime_guard", "adb_png", "adb_guarded", "decode",
 ]

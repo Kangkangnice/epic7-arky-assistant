@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
     find_template, load_template, locate_with_fallback, scan_unique_template,
@@ -2117,7 +2118,8 @@ class Epic7GlobalPopupGuard:
                     f"「战斗开始」确认弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.date_change_templates is not None:
-            match = find_date_change_close(screen, self.date_change_templates, **options)
+            with capture_part("date_change"):
+                match = find_date_change_close(screen, self.date_change_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2127,7 +2129,8 @@ class Epic7GlobalPopupGuard:
                     f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.login_reward_templates is not None:
-            match = find_login_reward_close(screen, self.login_reward_templates, **options)
+            with capture_part("login_reward"):
+                match = find_login_reward_close(screen, self.login_reward_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2356,23 +2359,24 @@ class Epic7GlobalPopupGuard:
                     f"新的每周排名弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.weekly_rank_select_templates is not None:
-            choice = find_weekly_rank_select_action(
-                screen,
-                self.weekly_rank_select_templates,
-                reward=self.weekly_reward,
-                **options,
-            )
-            if choice is not None:
-                match, action = choice
-                return (
-                    match,
-                    "weekly_rank_select",
-                    action,
-                    "weekly_rank_select_failed",
-                    f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+            with capture_part("weekly_rank"):
+                choice = find_weekly_rank_select_action(
+                    screen,
+                    self.weekly_rank_select_templates,
+                    reward=self.weekly_reward,
+                    **options,
                 )
-            if _find_weekly_rank_choice_title(screen, **options) is not None:
-                raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
+                if choice is not None:
+                    match, action = choice
+                    return (
+                        match,
+                        "weekly_rank_select",
+                        action,
+                        "weekly_rank_select_failed",
+                        f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                    )
+                if _find_weekly_rank_choice_title(screen, **options) is not None:
+                    raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
         if self.knights_growth_rank_templates is not None:
             match = find_knights_growth_rank_close(
                 screen,

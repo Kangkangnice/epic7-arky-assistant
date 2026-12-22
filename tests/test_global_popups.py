@@ -3350,3 +3350,21 @@ def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, n
             assert find_weekly_rank_select_action(
                 missing_original, templates, reward="mystic", content_render=missing_original,
             ) is None
+
+
+def test_shop_guard_timing_counts_only_the_checks_actually_reached():
+    from auto_game_unified.core.capture_timing import CaptureTiming
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        date_change_templates=popups_module.load_date_change_templates(root),
+        login_reward_templates=popups_module.load_login_reward_templates(root),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+    )
+    costs = CaptureTiming()
+    with costs.collect():
+        assert guard._find_popup(load_screen("date_change_pc_live_20261103.png")[:1132, :1982])[1] == "date_change"
+        assert costs.calls == {"date_change": 1}
+        assert guard._find_popup(_arena_screen("list.png"))[0] is None
+    assert costs.calls == {"date_change": 2, "login_reward": 1, "weekly_rank": 1}

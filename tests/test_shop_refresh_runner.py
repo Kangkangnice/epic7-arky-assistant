@@ -1807,3 +1807,72 @@ def test_candidate_poll_after_prior_pause(work, interval, expected, guard):
     before = clock.now()
     runner._wait_for_candidate_poll(None, frame)
     assert clock.now() - before == pytest.approx(expected if guard == "clear" else interval)
+
+
+@pytest.mark.parametrize("slow_open,slow_confirm", [(True, False), (False, True), (True, True), (False, False)])
+@pytest.mark.parametrize("timing", ["0", "1"])
+def test_refresh_samples_after_observed_transition_only(slow_open, slow_confirm, timing, monkeypatch):
+    monkeypatch.setenv("EPIC7_SHOP_TIMING", timing)
+    clock = _Clock()
+    machine = ShopRefreshStateMachine(3)
+    clicks, samples = [], []
+    source = ShopObservation(page=ShopPage.SHOP, refresh_point=(330, 1045),
+                             refresh_price=3, list_fingerprint="0" * 16)
+    views = {
+        1: ShopObservation(page=ShopPage.UNKNOWN),
+        2: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 742)),
+        3: replace(source, list_fingerprint="f" * 16),
+    }
+
+    def grab():
+        opening = len(clicks) % 2 == 1
+        late = slow_open if opening else slow_confirm
+        early = late and clock.now() - clicks[-1][1] < .35
+        value = 1 if early else (2 if opening else 3)
+        samples.append(value)
+        clock.sleep(.25)
+        return _frame(value)
+
+    logs = []
+    runtime = Runtime(grab, lambda point: clicks.append((point, clock.now())), monotonic=clock.now,
+                      emit=logs.append)
+    monkeypatch.setattr(shop_refresh_module, "perf_counter_ns", lambda: round(clock.now() * 1e9))
+    runner = ShopRefreshRunner(machine, runtime, observer=_Observer(views), sleep=clock.sleep)
+    for cycle in range(3):
+        machine.complete_top_scan()
+        machine.complete_scroll()
+        machine.complete_bottom_scan()
+        samples.clear()
+        logs.clear()
+        runner._refresh_transaction(_frame(10), source)
+        assert machine.stats.skystone_spent == 3 * (cycle + 1)
+        assert [p for p, _ in clicks] == [(330, 1045), (1120, 742)] * (cycle + 1)
+        details = [line for line in logs if "取图明细阶段=" in line]
+        if timing == "1":
+            assert len(details) == 2
+            for line, slow in zip(details, (slow_open, slow_confirm), strict=True):
+                assert f"首次取图前休眠毫秒={500 if cycle and slow else 0}.0" in line
+        else:
+            assert not details
+        assert samples == ([1] if slow_open and not cycle else []) + [2, 2] + (
+            [1] if slow_confirm and not cycle else []
+        ) + [3, 3]
+
+
+def test_stop_during_initial_sample_delay_prevents_next_capture():
+    clock = _Clock()
+    clicks = []
+    runtime = Runtime(lambda: pytest.fail("capture after stop"), clicks.append,
+                      stop_requested=lambda: clock.now() >= .5, monotonic=clock.now)
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    machine.complete_scroll()
+    machine.complete_bottom_scan()
+    runner = ShopRefreshRunner(machine, runtime, observer=_Observer({}), sleep=clock.sleep)
+    runner._delay_open_sample = True
+    with pytest.raises(ManualStop):
+        runner._refresh_transaction(_frame(1), ShopObservation(
+            page=ShopPage.SHOP, refresh_point=(330, 1045), refresh_price=3, list_fingerprint="old",
+        ))
+    assert clicks == [(330, 1045)]
+    assert machine.stats.skystone_spent == 0

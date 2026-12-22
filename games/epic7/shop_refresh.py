@@ -407,6 +407,7 @@ class _ShopTiming:
     dispatch_ns: int = 0
     dispatch_attempts: int = 0
     poll_sleep_ns: int = 0
+    initial_wait_ns: int = 0
     first_candidate_ns: int | None = None
     capture_breakdown: CaptureTiming = field(default_factory=CaptureTiming)
     frame_costs: list[str] = field(default_factory=list)
@@ -498,6 +499,9 @@ class _ShopTiming:
             f"ADB普通PNG毫秒/次数={self._part('adb_png')} "
             f"ADB同会话校验与取图毫秒/次数={self._part('adb_guarded')} "
             f"解码毫秒/次数={self._part('decode')} "
+            f"首次取图前休眠毫秒={self.initial_wait_ns / 1e6:.1f} "
+            f"周排名毫秒/次数={self._part('weekly_rank')} 日期毫秒/次数={self._part('date_change')} "
+            f"登录毫秒/次数={self._part('login_reward')} "
             f"WGC建立毫秒/次数={self._part('wgc_start')} WGC等帧毫秒/次数={self._part('wgc_wait')} "
             f"WGC校验毫秒/次数={self._part('wgc_validate')} WGC转换毫秒/次数={self._part('wgc_convert')} "
             f"WGC重试等待毫秒/次数={self._part('wgc_retry')} "
@@ -542,6 +546,9 @@ class ShopRefreshRunner:
         self.friendship_limit = friendship_limit
         self.now = runtime.now
         self._shop_timing = environ.get("EPIC7_SHOP_TIMING") == "1"
+        # Scheduling hints only. Never carry a frame or a transaction decision forward.
+        self._delay_open_sample = False
+        self._delay_refresh_sample = False
         self.resource_exhausted = False
         self._sold_slots: set[tuple[int, ShopPhase, ShopItemKind, int]] = set()
         self._sold_rows: set[tuple[int, ShopItemKind, str]] = set()
@@ -570,6 +577,16 @@ class ShopRefreshRunner:
             self.sleep(interval_remaining)
         else:
             timing.wait(self.sleep, interval_remaining)
+
+    def _wait_before_sample(self, timing: _ShopTiming | None) -> None:
+        # The first immediate sample previously caught a transition. Allow at
+        # most one normal poll before sampling, inside the existing deadline.
+        if 0 < self.poll_seconds <= 0.5 and self.poll_seconds < self.transaction_timeout:
+            self.runtime.check_stop()
+            self._poll_wait(timing)
+            if timing is not None:
+                timing.initial_wait_ns = timing.poll_sleep_ns
+            self.runtime.check_stop()
 
     def _wait_for_candidate_poll(
         self, timing: _ShopTiming | None, screen: np.ndarray,
@@ -758,10 +775,15 @@ class ShopRefreshRunner:
         last_screen: np.ndarray | None = None
         # 记录等待期间连续去重的页面序列，供转场超时诊断。
         seen_pages: list[str] = []
+        opening_refresh = target_page is ShopPage.REFRESH_CONFIRM
+        if opening_refresh and self._delay_open_sample:
+            self._wait_before_sample(timing)
         while self.now() < deadline:
             screen = timing.capture(self.runtime) if timing else self.runtime.capture()
             last_screen = screen
             observation = timing.observe(self._observe, screen) if timing else self._observe(screen)
+            if opening_refresh and not seen_pages and observation.page in (source_page, ShopPage.UNKNOWN):
+                self._delay_open_sample = not self._delay_open_sample
             if not seen_pages or seen_pages[-1] != observation.page.value:
                 seen_pages.append(observation.page.value)
             signature = self._observation_signature(observation)
@@ -1108,10 +1130,14 @@ class ShopRefreshRunner:
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         final_observation: ShopObservation | None = None
+        if self._delay_refresh_sample:
+            self._wait_before_sample(timing)
         while self.now() < deadline:
             screen = timing.capture(self.runtime) if timing else self.runtime.capture()
             last_screen = screen
             observation = timing.observe(self._observe, screen) if timing else self._observe(screen)
+            if final_observation is None and observation.page in (ShopPage.REFRESH_CONFIRM, ShopPage.UNKNOWN):
+                self._delay_refresh_sample = not self._delay_refresh_sample
             final_observation = observation
             self._retry_input(
                 retry, observation, action="confirm_refresh", screen=screen,

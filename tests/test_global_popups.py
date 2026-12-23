@@ -3434,3 +3434,25 @@ def test_shop_guard_spends_full_check_once_and_keeps_light_frames_unchecked():
     )
     assert np.array_equal(runtime2.capture(), normal)
     assert clicks2 and runtime2.popup_full_check_pending is False
+
+
+def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    flags = []
+    def exact(_self, _region, literal, *, white_text=False, prefer_white_mask=False):
+        flags.append((literal, prefer_white_mask))
+        return Match((100, 100), 0.99)
+
+    monkeypatch.setattr(popups_module._PopupRegionReader, "exact", exact)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    date = popups_module.DateChangeTemplates(None, None, shared_only=True)
+    reward = popups_module.LoginRewardTemplates(None, None, shared_only=True)
+    for find, template in [(popups_module.find_date_change_close, date),
+                           (popups_module.find_login_reward_close, reward)]:
+        flags.clear()
+        assert find(screen, template) is not None
+        assert [flag for _, flag in flags] == [False, False]
+        flags.clear()
+        assert find(screen, template, prefer_white_mask=True) is not None
+        assert [flag for _, flag in flags] == [True, False]

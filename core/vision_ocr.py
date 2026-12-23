@@ -14,7 +14,7 @@ import numpy as np
 
 
 _LOCK = RLock()
-_ENGINES: dict[tuple[bool, bool], tuple[Any, Any]] = {}
+_ENGINES: dict[tuple[bool, bool, bool], tuple[Any, Any]] = {}
 
 
 def _literal_engine(factory: Any, options: dict[str, Any]) -> Any:
@@ -44,12 +44,14 @@ def _literal_engine(factory: Any, options: dict[str, Any]) -> Any:
 
 def get_ocr_engine(
     *, single_threaded: bool = False, account_defaults: bool = False,
-    fresh: bool = False, strict: bool = False,
+    fresh: bool = False, strict: bool = False, shop_fast_literal: bool = False,
 ) -> Any:
     """Reuse the same profile; never cache a failed or self-check construction."""
     if account_defaults and single_threaded:
         raise ValueError("Conflicting OCR profiles")
-    key = (single_threaded, account_defaults)
+    if shop_fast_literal and not single_threaded:
+        raise ValueError("Shop literal profile requires single_threaded")
+    key = (single_threaded, account_defaults, shop_fast_literal)
     with _LOCK:
         try:
             from rapidocr_onnxruntime import RapidOCR
@@ -62,7 +64,7 @@ def get_ocr_engine(
                 options.update(det_limit_type="max", det_model_path=None)
             if single_threaded:
                 options.update(intra_op_num_threads=1, inter_op_num_threads=1)
-            engine = _literal_engine(RapidOCR, options) if single_threaded else RapidOCR(**options)
+            engine = _literal_engine(RapidOCR, options) if shop_fast_literal else RapidOCR(**options)
         except Exception:  # noqa: BLE001 - unavailable OCR is not readable evidence
             if strict:
                 raise

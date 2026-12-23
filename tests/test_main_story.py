@@ -1089,6 +1089,7 @@ def test_emulator_shop_trial_stays_under_runtime_guard(monkeypatch, tmp_path):
     window.capture_shop_trial.return_value = trial
     monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
     active = False
     runtime = main_module._build_runtime(
         "shop_refresh", dry_run=False, capture_trial_active=lambda: active,
@@ -1097,10 +1098,17 @@ def test_emulator_shop_trial_stays_under_runtime_guard(monkeypatch, tmp_path):
     runtime.set_capture_guard(guard)
     assert runtime.capture()[0, 0, 0] == 0
     active = True
+    runtime.popup_guard_light = True
     assert runtime.capture()[0, 0, 0] == 1
-    window.capture_content.assert_called_once_with()
+    runtime.click((100, 80), "shop-test")
+    window.click_shop_trial.assert_called_once_with((100, 28), runtime.check_stop)
+    runtime.popup_guard_light = False
+    assert runtime.capture()[0, 0, 0] == 0
+    runtime.click((100, 80), "normal-test")
+    window.click_content.assert_called_once_with((100, 28))
+    assert window.capture_content.call_count == 2
     window.capture_shop_trial.assert_called_once_with(runtime.check_stop)
-    assert guard.call_count == 2
+    assert guard.call_count == 3
     window.click.assert_not_called()
 
 
@@ -1182,7 +1190,8 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
 
 @pytest.mark.parametrize(
     ("registered", "backend", "dry_run", "enabled", "expected"),
-    [(True, "emulator", False, True, 1), (False, "emulator", False, True, 0),
+    [(True, "emulator", False, None, 1), (False, "emulator", False, None, 0),
+     (True, "emulator", False, True, 1), (False, "emulator", False, True, 0),
      (True, "pc", False, True, 0), (True, "emulator", True, True, 0),
      (True, "emulator", False, False, 0)],
 )
@@ -1196,7 +1205,10 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     window.capture_content.return_value = frame
     window.capture_shop_trial.return_value = np.ones_like(frame)
-    monkeypatch.setenv(SHOP_ADB_RAW_TRIAL_ENV, "1" if enabled else "0")
+    if enabled is None:
+        monkeypatch.delenv(SHOP_ADB_RAW_TRIAL_ENV, raising=False)
+    else:
+        monkeypatch.setenv(SHOP_ADB_RAW_TRIAL_ENV, "1" if enabled else "0")
     monkeypatch.delenv(main_module.FAILURE_WINDOW_ENV, raising=False)
     monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
@@ -1219,6 +1231,9 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
             self.runtime = runtime
 
         def run(self, max_cycles=None):
+            self.runtime.popup_guard_light = True
+            observed.append(int(self.runtime.capture()[0, 0, 0]))
+            self.runtime.popup_guard_light = False
             observed.append(int(self.runtime.capture()[0, 0, 0]))
             return 1
 
@@ -1229,7 +1244,7 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
     result = main_module.run_mode(spec=spec, start_state=spec.default_state,
                                   dry_run=dry_run, max_cycles=1, window_backend=backend)
     assert result.completed_cycles == 1
-    assert observed == ([expected] if dry_run else [0, expected])
+    assert observed == ([expected, 0] if dry_run else [0, expected, 0])
     assert window.capture_shop_trial.call_count == expected
-    assert guard.call_count == (0 if dry_run else 2)
+    assert guard.call_count == (0 if dry_run else 3)
     window.click_content.assert_not_called()

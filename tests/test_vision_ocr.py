@@ -215,7 +215,7 @@ def test_real_literal_sessions_are_single_threaded(monkeypatch):
 
     # Undo the test suite's own thread override for this production check.
     monkeypatch.setattr(utils, "SessionOptions", SessionOptions)
-    engine = vision_ocr.get_ocr_engine(single_threaded=True, fresh=True, strict=True)
+    engine = vision_ocr.get_ocr_engine(single_threaded=True, fresh=True, strict=True, shop_fast_literal=True)
     assert utils.SessionOptions is SessionOptions
     for holder in (engine.text_detector.infer, engine.text_cls.infer, engine.text_recognizer.session):
         options = holder.session.get_session_options()
@@ -232,8 +232,24 @@ def test_literal_failure_restores_options_and_does_not_cache(monkeypatch):
     module = SimpleNamespace(RapidOCR=fail, utils=utils)
     monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", module)
     monkeypatch.setattr(vision_ocr, "_ENGINES", {})
-    assert vision_ocr.get_ocr_engine(single_threaded=True) is None
+    assert vision_ocr.get_ocr_engine(single_threaded=True, shop_fast_literal=True) is None
     assert utils.SessionOptions is original
     del utils.SessionOptions
     module.RapidOCR = lambda **options: original
     assert vision_ocr.get_ocr_engine(single_threaded=True) is original
+
+
+def test_shop_fast_literal_profile_does_not_replace_public_engine(monkeypatch):
+    created = []
+    def construct(**kwargs):
+        obj = object()
+        created.append(obj)
+        return obj
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=construct))
+    monkeypatch.setattr(vision_ocr, "_ENGINES", {})
+    original = vision_ocr.get_ocr_engine(single_threaded=True)
+    fast = vision_ocr.get_ocr_engine(single_threaded=True, shop_fast_literal=True)
+    assert original is not fast
+    assert vision_ocr.get_ocr_engine(single_threaded=True) is original
+    assert vision_ocr.get_ocr_engine(single_threaded=True, shop_fast_literal=True) is fast
+    assert len(created) == 2

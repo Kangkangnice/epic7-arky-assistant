@@ -2045,7 +2045,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.date_change_templates is not None:
             with capture_part("date_change"):
-                match = find_date_change_close(screen, self.date_change_templates, **options)
+                match = find_date_change_close(screen, self.date_change_templates, prefer_white_mask=True, **options)
             if match is not None:
                 return (
                     match,
@@ -2056,7 +2056,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.login_reward_templates is not None:
             with capture_part("login_reward"):
-                match = find_login_reward_close(screen, self.login_reward_templates, **options)
+                match = find_login_reward_close(screen, self.login_reward_templates, prefer_white_mask=True, **options)
             if match is not None:
                 return (
                     match,
@@ -2941,9 +2941,10 @@ def _find_shared_notice_close(
     close_text: str,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     reader = _PopupRegionReader(screen, content_render)
-    title = reader.exact(title_region, title_text, prefer_white_mask=True)
+    title = reader.exact(title_region, title_text, prefer_white_mask=prefer_white_mask)
     if title is None:
         return None
     close = reader.exact(close_region, close_text)
@@ -2967,13 +2968,14 @@ def find_date_change_close(
     templates: DateChangeTemplates,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
             _DATE_CHANGE_CLOSE_REGION, "点击关闭",
-            content_render=content_render,
+            content_render=content_render, prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -2992,13 +2994,14 @@ def find_login_reward_close(
     templates: LoginRewardTemplates,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
             _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
-            content_render=content_render,
+            content_render=content_render, prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None

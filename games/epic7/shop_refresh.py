@@ -1516,6 +1516,9 @@ class ShopRefreshRunner:
                 if self.machine.phase is ShopPhase.COMPLETE:
                     break
                 handoff = self._refresh_transaction(screen, observation)
+            # Return-home navigation must use the original complete popup guard.
+            self.runtime.popup_guard_light = False
+            self.runtime.popup_full_check_pending = False
             self._close_out()
             return self.machine.completed_cycles
         except ManualStop:

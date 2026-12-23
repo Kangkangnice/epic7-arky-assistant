@@ -750,128 +750,92 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
         find_adb(directory=str(root))
 
 
-@pytest.mark.parametrize("outcome", ["fast", "animated", "animated-retry", "slow", "malformed", "aborted", "lost-source", "raw-timeout", "raw-fallback"])
-def test_shop_trial_validates_once_and_plain_raw_frames_fall_back_cleanly(monkeypatch, outcome):
-    from auto_game_unified.core import emulator_adb
-
+@pytest.mark.parametrize("outcome", ["fast", "slow", "animated", "raw-fallback", "lost-source", "lost-after", "raw-timeout"])
+def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
+    from auto_game_unified.core import emulator_adb as mod
     clock = 0.0
-    monkeypatch.setattr(emulator_adb, "perf_counter", lambda: clock)
-    marker = b"8\n"
-    guarded = []
-    raw_calls = []
-    default_calls = []
-    messages = []
-    raw_header = pack("<IIII", 1920, 1080, 1, 1)
-
-    def png(bgr):
-        ok, image = cv2.imencode(".png", np.full((1080, 1920, 3), bgr, dtype=np.uint8))
-        assert ok
-        return image.tobytes()
-
-    def raw(pixel):
-        return raw_header + bytes(pixel) * (1920 * 1080)
+    monkeypatch.setattr(mod, "perf_counter", lambda: clock)
+    png_calls, raw_calls, messages = [], [], []
+    header = pack("<IIII", 1920, 1080, 1, 1)
+    image = np.full((1080, 1920, 3), (7, 17, 47), dtype=np.uint8)
+    ok, png = cv2.imencode(".png", image)
+    assert ok
+    raw = header + bytes((47, 17, 7, 255)) * (1920 * 1080)
+    boot = b"12345678-1234-1234-1234-123456789abc"
 
     def runner(adb, args, *, timeout=None):
         nonlocal clock
-        assert adb == Path("adb.exe")
-        if args == ["-s", "emulator-5554", "exec-out", "screencap", "-p"]:
-            default_calls.append(args)
-            clock += 1
-            return _result(png((7, 17, 47)))
         if args == ["devices", "-l"]:
             return _result(b"emulator-5554 device transport_id:19\n")
         if args == ["-t", "19", "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
-            return _result(b"12345678-1234-1234-1234-123456789abc\n")
-        if args == ["-t", "19", "exec-out", "screencap", "-d", "8"]:
-            raw_calls.append(args)
-            assert all("dumpsys" not in token for token in args)
-            clock += 1 if outcome == "slow" else .4
-            if outcome == "raw-timeout":
-                raise subprocess.TimeoutExpired("adb", timeout)
-            n = len(raw_calls)
-            if outcome == "malformed" or (outcome == "raw-fallback" and n == 2):
-                return _result(raw_header + b"short")
-            moving = outcome == "animated" or (outcome == "animated-retry" and n <= 1)
-            return _result(raw((97, 98, 97, 255) if moving else (47, 17, 7, 255)))
+            return _result(boot + b"\n")
         assert args[:3] == ["-t", "19", "exec-out"]
         command = args[-1]
-        guarded.append(args)
         assert "/proc/sys/kernel/random/boot_id" in command
         assert "Viewport INTERNAL" in command
-        assert command.endswith('screencap -d "$physical" -p')
-        clock += 1
-        if outcome == "lost-source":
+        if command.endswith('screencap -d "$physical" -p'):
+            png_calls.append(command)
+            clock += 1
+            if outcome == "lost-source":
+                return _result(returncode=42)
+            return _result(b"8\n" + png.tobytes())
+        assert 'screencap -d "$1"' in command
+        assert '[ "$physical" = "8" ]' in command
+        raw_calls.append(command)
+        clock += 1 if outcome == "slow" else .4
+        if outcome == "raw-timeout":
+            raise subprocess.TimeoutExpired("adb", timeout)
+        if outcome == "lost-after" and len(raw_calls) == 2:
             return _result(returncode=42)
-        return _result(marker + png((7, 17, 47)))
+        if outcome == "raw-fallback" and len(raw_calls) == 2:
+            return _result(b"8\n" + header + b"short")
+        if outcome == "animated":
+            return _result(b"8\n" + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
+        return _result(b"8\n" + raw)
 
-    def stop():
-        if outcome == "aborted" and not guarded:
-            raise InterruptedError("stop")
-
-    client = AdbEmulatorClient(
-        Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"),
-        runner=runner,
-    )
-    client.boot_identity = sha256(b"12345678-1234-1234-1234-123456789abc").hexdigest()
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"), runner=runner)
+    client.boot_identity = sha256(boot).hexdigest()
 
     def capture():
-        return client.capture_render_trial(check_stop=stop, report=messages.append)
+        return client.capture_render_trial(check_stop=lambda: None, report=messages.append)
 
-    if outcome == "aborted":
-        with pytest.raises(InterruptedError):
-            capture()
-        assert not guarded and not raw_calls and not messages
-        return
     if outcome == "lost-source":
         with pytest.raises(RuntimeError, match="同会话操作失败"):
             capture()
-        assert len(guarded) == 1 and not raw_calls
+        assert not raw_calls
         return
-    first = capture()
-    assert len(guarded) == 1
-    if outcome == "fast" or outcome == "raw-fallback":
-        assert "原始无损帧" in messages[0]
-        assert "对照像素一致=是" in messages[0]
-        assert tuple(first[0, 0]) == (7, 17, 47)
-        second = capture()
-        assert tuple(second[0, 0]) == (7, 17, 47)
-        assert len(guarded) == 1
-        if outcome == "raw-fallback":
-            assert "无损取图失败" in messages[-1] and "模拟器取图=PNG" in messages[-1]
-            assert client._render_trial == "png"
-            assert len(raw_calls) == 2
+    assert np.array_equal(capture(), image)
+    assert client.shop_trial_target().physical_display == "8"
+    if outcome == "lost-after":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
             capture()
-            assert len(guarded) == 1 and len(raw_calls) == 2
-        else:
-            assert client._render_trial == "raw"
-            assert all(call == ["-t", "19", "exec-out", "screencap", "-d", "8"] for call in raw_calls)
+        assert len(png_calls) == 2  # Never fallback on identity failure.
         return
-    if outcome == "animated-retry":
-        assert "对照像素一致=否" in messages[0] and client._render_trial == "retry"
-        second = capture()
-        assert "对照像素一致=是" in messages[1] and "原始无损帧" in messages[1]
-        assert client._render_trial == "raw" and len(guarded) == 1
-        capture()
-        assert all(call == ["-t", "19", "exec-out", "screencap", "-d", "8"] for call in raw_calls)
-        return
-    if outcome == "animated":
+    assert np.array_equal(capture(), image)
+    if outcome == "fast":
+        assert client._render_trial == "raw" and len(raw_calls) == 2 and len(png_calls) == 2
+    elif outcome == "animated":
         assert client._render_trial == "retry"
         capture()
-        capture()
-        assert client._render_trial == "png" and len(raw_calls) == 3 and len(guarded) == 1
-        assert all("对照像素一致=否" in message for message in messages)
-        assert tuple(capture()[0, 0]) == (7, 17, 47)
-        assert len(raw_calls) == 3 and len(guarded) == 1
-        return
-    assert "模拟器取图=PNG" in messages[0]
-    assert tuple(first[0, 0]) == (7, 17, 47)
-    assert client._render_trial == "png"
-    assert tuple(capture()[0, 0]) == (7, 17, 47)
-    assert len(guarded) == 1
-    if outcome == "slow":
-        assert "对照像素一致=是" in messages[0]
+        assert client._render_trial == "png" and len(raw_calls) == 3
     else:
-        assert "无损对照未取得完整画面" in messages[0]
+        assert client._render_trial == "png"
+        assert len(png_calls) >= 3
+    if outcome == "raw-fallback":
+        assert len(raw_calls) == 2
+        count = len(png_calls)
+        capture()
+        assert len(png_calls) == count + 1 and len(raw_calls) == 2
+
+
+def test_shop_raw_qualification_checks_entire_item_shelf_title_and_refresh_price():
+    from auto_game_unified.core.emulator_adb import _shelf_pixels_equivalent
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    for y, x in [(200, 700), (20, 40), (900, 300), (900, 1600)]:
+        candidate = screen.copy()
+        candidate[y, x] = (1, 2, 3)
+        assert not _shelf_pixels_equivalent(screen, candidate, screen)
+    assert _shelf_pixels_equivalent(screen, screen.copy(), screen)
 
 
 @pytest.mark.parametrize("stage", ["top", "peak", "bottom"])
@@ -888,3 +852,20 @@ def test_raw_decoder_preserves_all_pixels_of_recorded_shop_frame(stage):
     rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
     encoded = pack("<IIII", *RENDER_SIZE, 1, 1) + rgba.tobytes()
     np.testing.assert_array_equal(decode_opaque_rgba_bgr(encoded, RENDER_SIZE), bgr)
+
+
+def test_shop_wrapper_identity_failure_prevents_generic_return_home():
+    from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
+    from auto_game_unified.core.window import Epic7Window
+
+    def lost():
+        raise RuntimeError("模拟器同会话操作失败")
+
+    with pytest.raises(SceneEvidenceUnconfirmed, match="模拟器同会话操作失败"):
+        Epic7Window._shop_target_operation(lost)
+
+    def stopped():
+        raise ManualStop("stop")
+
+    with pytest.raises(ManualStop):
+        Epic7Window._shop_target_operation(stopped)

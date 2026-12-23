@@ -28,13 +28,15 @@ from auto_game_unified.core.vision_session import NativeAtomReading, read_profil
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
 
 
-def _engine():
+def _engine(*, shop_fast_literal: bool = False):
+    if shop_fast_literal:
+        return get_ocr_engine(single_threaded=True, shop_fast_literal=True)
     return get_ocr_engine(single_threaded=True)
 
 
 @lru_cache(maxsize=48)
-def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
-    engine = _engine()
+def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0, *, shop_fast_literal: bool = False):
+    engine = _engine(shop_fast_literal=True) if shop_fast_literal else _engine()
     if engine is None:
         raise RuntimeError("OCR unavailable")
     image = np.frombuffer(pixels, dtype=np.uint8).reshape(shape)
@@ -160,7 +162,10 @@ def _find_literal(
             mask = white_mask(image)
             if int(np.count_nonzero(mask)) >= 16:
                 masked = cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
-                hits = matches(_read_region(masked.tobytes(), masked.shape), "white_mask_2x")
+                hits = matches(
+                    _read_region(masked.tobytes(), masked.shape, shop_fast_literal=True),
+                    "white_mask_2x",
+                )
         else:
             hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
         if not hits and white_text and not white_only:

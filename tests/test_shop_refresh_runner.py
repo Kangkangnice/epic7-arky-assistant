@@ -1351,6 +1351,11 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
     runner._stable_shop = stable_shop
     runner._scroll_to_bottom = scroll_to_bottom
     runner._refresh_transaction = refresh_transaction
+    def finish_home():
+        assert runner.runtime.popup_guard_light is False
+        assert runner.runtime.popup_full_check_pending is False
+        return None
+    runner.finish_home = finish_home
 
     assert runner.run(max_cycles=0) == 0
 

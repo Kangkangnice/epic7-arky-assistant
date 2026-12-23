@@ -727,3 +727,29 @@ def test_reference_roi_preserves_pixels_scores_and_coordinates(monkeypatch):
     ]
     assert actual == before
     assert actual[0].center == (1876, 88) and actual[0].score > 0.99
+
+
+
+def test_raw_template_peaks_preserve_diagnostic_suppression_and_scores():
+    rng = np.random.default_rng(220)
+    template = rng.integers(0, 256, (9, 11, 3), dtype=np.uint8)
+    screen = rng.integers(0, 256, (80, 100, 3), dtype=np.uint8)
+    screen[5:14, 8:19] = template
+    screen[40:49, 60:71] = template
+    h, w = template.shape[:2]
+    original = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
+    _, peak, _, (x, y) = cv2.minMaxLoc(original)
+    original[max(0, y-h//2):y+h//2+1, max(0, x-w//2):x+w//2+1] = -1
+    result = matcher.measure_raw_template_peaks(screen, template)
+    assert result == (float(peak), (x, y), float(original.max()))
+    assert result is not None and result[0] >= .99 and result[2] >= .99
+
+
+def test_raw_template_peaks_rejects_unmeasurable_input(monkeypatch):
+    image = np.zeros((30, 40, 3), dtype=np.uint8)
+    constant = np.zeros((3, 5, 3), dtype=np.uint8)
+    assert matcher.measure_raw_template_peaks(image, constant) is None
+    template = np.arange(45, dtype=np.uint8).reshape(3, 5, 3)
+    assert matcher.measure_raw_template_peaks(template[:1], template) is None
+    monkeypatch.setattr(cv2, "matchTemplate", lambda *args: np.array([[np.nan]], dtype=np.float32))
+    assert matcher.measure_raw_template_peaks(image, template) is None

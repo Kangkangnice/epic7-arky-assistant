@@ -504,6 +504,35 @@ def test_0533_emulator_live_frames_are_read_by_ocr_on_both_backends(
         assert inspection.pages[page_key] is EvidenceState.SAFE
 
 
+@pytest.mark.parametrize("mode", ["ambiguous", "exception"])
+def test_ocr_ambiguity_or_failure_stays_unknown_and_blocks_the_page(
+    templates, monkeypatch, mode
+):
+    """公共 OCR 歧义或异常返回 None 时，严格页面契约须留 UNKNOWN，不放行也不发输入。"""
+    from auto_game_unified.games.epic7 import shared_text as st
+
+    original = st._read_region
+    # 成长祭坛标题 (260x110) 与企鹅巢穴标签 (260x90) 都是森林页的排除项。
+    exclusion_shapes = {(110, 260), (90, 260)}
+
+    def injected(pixels, shape, scale=2.0, **kwargs):
+        if shape[:2] in exclusion_shapes:
+            if mode == "exception":
+                raise RuntimeError("injected OCR failure")
+            lines = original(pixels, shape, scale=scale, **kwargs)
+            return lines + lines[:1] if lines else lines
+        return original(pixels, shape, scale=scale, **kwargs)
+
+    monkeypatch.setattr(st, "_read_region", injected)
+    m = machine(templates)
+    frame = load("altar_popup")
+    assert m._read_atom(frame, "altar_title").truth is EvidenceTruth.UNKNOWN
+    assert m._read_atom(frame, "nest_tab_label").truth is EvidenceTruth.UNKNOWN
+    assert m.observe_page(frame) is None
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(frame)
+
+
 def test_0533_forest_frame_gives_a_valid_open_altar_point(templates):
     """OCR 读出的「成长祭坛」中心落在按钮区域内，点击落点不漂移。"""
     frame = load("emulator_forest_0533_live_20261223")

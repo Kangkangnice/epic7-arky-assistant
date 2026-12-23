@@ -617,7 +617,7 @@ class NewRouteRunner(ModeRunnerBase):
 | `docs/RESUME_COVERAGE.md` | 登记这条路线**每个**环节的接力状况（能/不能 + 为什么） |
 
 （`detect_resume_point` 的签名各路线略有差别 —— 主线/远征/竞技场要看导航器认出来的页面名，
-所以多一个 `observed_page` 参数；世界首领战/骑士团捐赠只用状态机自己的判据，用不到。
+所以多一个 `observed_page` 参数；世界首领战/骑士团捐赠/刷书签只用状态机自己的判据，用不到。
 **由 `modes.py` 的探针去适配**，对外统一成 `(machine, screen, navigator)`。）
 
 ⚠️ **落点顺序即优先级**，顺序表必须自带注释写清「为什么这么排」——

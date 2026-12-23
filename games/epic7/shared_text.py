@@ -24,7 +24,7 @@ from auto_game_unified.core.recognition_trace import (
     CONTENT_PIXELS, frame_id, recognition_active, record_observation, trace_reference_window,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
-from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
+from auto_game_unified.core.vision_session import Attempt, NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
 
 
@@ -197,6 +197,30 @@ def find_exact_content_text(
                          white_text=white_text, content_pixels=True)
 
 
+def read_literal_atom(
+    screen: np.ndarray, atom: AtomEvidence, *, content_pixels: bool = False,
+) -> NativeAtomReading:
+    """Read a declared OCR-only atom through the same literal reader as other routes.
+
+    Both the route state machine and evidence diagnostics call this single
+    function so their truth and click center never diverge.
+    """
+    match = (
+        find_exact_content_text(
+            screen, frame_geometry.ContentSearchRegion.from_legacy(atom.region),
+            atom.ocr_literal,
+        )
+        if content_pixels
+        else find_exact_text(screen, atom.region, atom.ocr_literal, atom.reference_size)
+    )
+    truth = EvidenceTruth.PRESENT if match is not None else EvidenceTruth.ABSENT
+    return NativeAtomReading(
+        truth,
+        Attempt(mode="ocr", scale=2.0, match=match, threshold=0.62),
+        match if truth is EvidenceTruth.PRESENT else None,
+    )
+
+
 def find_foreground_white_text(
     screen: np.ndarray,
     region: tuple[int, int, int, int],
@@ -234,7 +258,11 @@ def button_highlight_visible(
     strip = screen[y + round(17 * sy):y + round(38 * sy), max(0, x - dx):x + dx]
     if not strip.size:
         return False
-    mask = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (0, 60, 70), (179, 255, 255))
+    mask = cv2.inRange(
+        cv2.cvtColor(strip, cv2.COLOR_RGB2HSV),
+        np.array((0, 60, 70), dtype=np.uint8),
+        np.array((179, 255, 255), dtype=np.uint8),
+    )
     ratio = cv2.countNonZero(mask) / mask.size
     result = ratio >= 0.25
     record_observation("button_highlight", "color", "hit" if result else "below_threshold",

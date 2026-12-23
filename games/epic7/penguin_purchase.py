@@ -17,7 +17,11 @@ import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
-from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
+from auto_game_unified.games.epic7.shared_text import (
+    read_literal_atom,
+    read_text_backed_atom,
+    read_text_backed_atom_content,
+)
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
@@ -242,8 +246,11 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
+        atom = self.templates.evidence.atom(name)
+        if atom.ocr_literal:
+            return read_literal_atom(screen, atom, content_pixels=self._content_pixels)
         read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
-        return read(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+        return read(screen, atom, getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate

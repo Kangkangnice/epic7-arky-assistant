@@ -485,6 +485,10 @@ _TEXT_FALLBACK_EXCEPTIONS = {
     # 队伍准备页与关卡入口页是同一颗金色按钮、只有文字不同（「进行任务」/「准备战斗」），
     # 整片低通会让两者互相串页（实测 stage.png 的首个动作会变错），改走限区精确文字佐证。
     "story": frozenset({"start_mission", "start_mission_updated"}),
+    # 纯文字锚点改为限区 OCR 唯一读字，不再走模板近失补测。
+    "penguin_purchase": frozenset({
+        "forest_title", "altar_button", "altar_title", "nest_tab_label",
+    }),
 }
 
 

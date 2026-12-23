@@ -147,7 +147,7 @@ def test_both_pc_live_failure_frames_walk_home_forest_altar(templates, fixture):
 
 
 def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
-    """两条路线必须共用同一份森林标题证据：素材、ROI、阈值、读法都一致。"""
+    """两条路线共用森林标题的素材、ROI 与阈值；企鹅侧按纯文字 OCR 判读。"""
     from auto_game_unified.games.epic7.evidence.sanctuary import (
         SANCTUARY_FOREST_TITLE,
         build_sanctuary_evidence,
@@ -163,7 +163,9 @@ def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
     assert penguin_atom.threshold == sanctuary_atom.threshold
     assert penguin_atom.reference_size == sanctuary_atom.reference_size
     assert penguin_atom.visual_kind is sanctuary_atom.visual_kind
-    assert penguin_atom.text_fallback is sanctuary_atom.text_fallback
+    assert penguin_atom.ocr_literal == "精灵之森"
+    assert penguin_atom.text_fallback is False
+    assert sanctuary_atom.ocr_literal == ""
     # 比对的关键是「解析到同一张图」：企鹅侧用的是 ../sanctuary/forest_title.png。
     penguin_path = (
         TEMPLATES / "penguin_purchase" / penguin_atom.template_path
@@ -381,10 +383,20 @@ def test_machine_keeps_buying_past_the_default_ten_rounds(templates):
     assert m.completed_cycles == 10
     assert m.total_penguins == 500
 
-def test_unknown_forbidden_overlay_is_not_proven_absent(templates):
+def test_unknown_forbidden_overlay_is_not_proven_absent(templates, monkeypatch):
+    """OCR 读不到禁止态弹窗时留 UNKNOWN，不许当成确认缺席而放行页面。"""
+    from auto_game_unified.core.vision_session import Attempt, NativeAtomReading
+    from auto_game_unified.games.epic7 import penguin_purchase as pp_module
+
     frame = load("forest_with_altar")
-    broken = replace(templates, altar_title=np.full_like(templates.altar_title, 255))
-    m = machine(broken)
+    def unavailable(screen, atom, *, content_pixels=False):
+        return NativeAtomReading(
+            EvidenceTruth.UNKNOWN,
+            Attempt(mode="ocr", scale=2.0, match=None, rejection="ocr_unavailable"),
+        )
+
+    monkeypatch.setattr(pp_module, "read_literal_atom", unavailable)
+    m = machine(templates)
     assert m._read_atom(frame, "altar_title").truth is EvidenceTruth.UNKNOWN
     assert m.observe_page(frame) is None
     with pytest.raises(UnrecognizedScreen):
@@ -463,3 +475,40 @@ def test_penguin_content_matching_preserves_all_evidence_on_archived_frames(temp
                 assert after._read_atom(frame, key) == before._read_atom(frame, key), (path.name, key)
             assert decision(after, frame) == decision(before, frame), path.name
     assert backends == {"pc", "emulator"}
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("name, expected, page_key", [
+    ("emulator_forest_0533_live_20261223", PenguinPage.FOREST, "penguin_purchase.forest"),
+    ("emulator_altar_0533_live_20261223", PenguinPage.ALTAR, "penguin_purchase.altar"),
+])
+def test_0533_emulator_live_frames_are_read_by_ocr_on_both_backends(
+    templates, name, expected, page_key, backend
+):
+    """0533 现场：文字模板原样失分，按限区 OCR 唯一读字两端一致认出，诊断同源。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    frame = load(name)
+    assert frame.shape == (1080, 1920, 3)
+    with matching_backend(backend):
+        root = resolve_template_dir(TEMPLATES, backend)
+        m = PenguinPurchaseStateMachine(
+            build_penguin_purchase_templates(root), content_pixels=True
+        )
+        assert m.observe_page(frame) is expected
+        inspection = inspect_profile(
+            frame, m.templates.evidence, m.templates.evidence.template_root,
+            content_pixels=True,
+        )
+        assert inspection.pages[page_key] is EvidenceState.SAFE
+
+
+def test_0533_forest_frame_gives_a_valid_open_altar_point(templates):
+    """OCR 读出的「成长祭坛」中心落在按钮区域内，点击落点不漂移。"""
+    frame = load("emulator_forest_0533_live_20261223")
+    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    action = m.next_action(frame)
+    assert action.name == "open-altar"
+    x, y = action.point
+    assert 1380 <= x <= 1880 and 910 <= y <= 1080

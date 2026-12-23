@@ -27,6 +27,7 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     EvidenceState,
 )
+from auto_game_unified.games.epic7.shared_text import read_literal_atom
 
 
 @dataclass(frozen=True)
@@ -71,11 +72,37 @@ def inspect_profile(
     candidate_details: dict[str, list[dict[str, Any]]] = {}
     unsupported: set[str] = set()
     for key, atom in profile.atoms.items():
+        if atom.ocr_literal:
+            reading = read_literal_atom(screen, atom, content_pixels=content_pixels)
+            match = reading.attempt.match
+            if content_pixels:
+                origin = atom.region[:2]
+                reading = replace(reading, candidate=_in_reference(reading.candidate, origin),
+                                  attempt=replace(reading.attempt, match=_in_reference(match, origin)))
+                match = reading.attempt.match
+            details: list[dict[str, Any]] = [{
+                "template": str(template_root / atom.template_path), "mode": "ocr",
+                "cardinality": atom.cardinality, "status": reading.truth.value,
+                "attempt": asdict(reading.attempt),
+                "match": asdict(match) if match is not None else None,
+            }]
+            candidate_details[key] = details
+            truths[key] = reading.truth
+            observations[key] = AtomObservation(
+                key=key, template=str(template_root / atom.template_path),
+                config=profile.config_path, region=atom.region,
+                reference_size=atom.reference_size, threshold=atom.threshold,
+                observed=reading.truth is EvidenceTruth.PRESENT,
+                score=match.score if match is not None else None,
+                center=match.center if match is not None else None,
+                scale=2.0,
+            )
+            continue
         strict_atom = profile.strict_native or atom.strict_native
         template_path = template_root / atom.template_path
         best: Match | None = None
         best_path = template_path
-        details: list[dict[str, Any]] = []
+        details = []
         complete = True
         strict_readings: list[NativeAtomReading | None] = []
         variant_paths: list[Path] = []

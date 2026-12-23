@@ -16,6 +16,7 @@ from auto_game_unified.core.supervisor import (
     StableObservation,
 )
 
+from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
     PURCHASE_PRICES,
@@ -29,6 +30,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     changed_shop_rows,
     raw_shop_scroll_difference,
     shop_fingerprint_distance,
+    stable_shop_shelf,
 )
 
 
@@ -215,6 +217,9 @@ class ShopRefreshStateMachine:
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
         self.content_pixels = content_pixels
+        # 接力记号：探针认出「人已经把游戏停在商店页」时置位。Runner 看到它就先把
+        # 列表拨回顶部再开扫（人停下时列表可能停在半截甚至底部）。
+        self.resumed_at_shop = False
 
     @property
     def completed_cycles(self) -> int:
@@ -350,6 +355,56 @@ class ShopRefreshStateMachine:
         self.stats.stop_reason = reason
         self.phase = ShopPhase.STOPPED
 
+    def mark_resumed_at_shop(self) -> None:
+        """记号：本轮是「人已经停在秘密商店页」接上来的。
+
+        这条路线的 phase 是内部阶段、不是页面，所以接力**不拨 phase**（起始恒为
+        SCAN_TOP）；这个记号只让 Runner 多做一次「列表回到顶部」的准备动作。
+        """
+        self.resumed_at_shop = True
+
+
+
+
+
+def detect_resume_point(
+    machine: ShopRefreshStateMachine,
+    screen: np.ndarray,
+    *,
+    observed_page: Optional[str] = None,
+) -> Optional[ResumePoint]:
+    """刷书签开局接力：认出「人已经把游戏停在秘密商店页」就就地接管。
+
+    这条路线的 10 个 phase（SCAN_TOP / WAIT_SCROLL_RESULT / … / STOPPED）**不是
+    10 个页面** —— 整轮都待在同一张秘密商店页上，它们是内部阶段、不是可停靠画面。
+    所以接力的判据只有一个：**这一帧就是秘密商店**。
+
+    判据与导航器的「秘密商店」页面识别**同源**：两边都调 `ShopRefreshObserver`，
+    都要求「商店标题 + 立即更新(3 空窗) + 购买按钮」三个锚点同时过阈，所以不会各认
+    一套、也不会出现「导航说在商店、接力说不在」。
+
+    接力**不拨状态机状态**（返回的 ``state`` 恒为 None）：phase 没法从中间接，
+    起始恒为 SCAN_TOP。命中后由调用方给状态机打 ``mark_resumed_at_shop()`` 记号，
+    Runner 会把列表先拨回顶部 —— 人停下时列表可能停在半截，直接当「顶部批次」扫会
+    因为滚不动而以「滚动到底部结果不明确」整轮失败。
+
+    弹窗（刷新确认 / 购买确认）**故意不接力**：``return_home`` 的那一下 Back 会先把
+    弹窗关掉，下一帧扫到商店页就地接管，没必要为弹窗单独建判据。
+
+    ``observed_page`` 是导航器认出来的页面名；本路线判据自带观察器，用不上它，
+    保留形参只为与其它路线的探针签名保持一致。
+    """
+    del observed_page
+    observer = machine.observer
+    if observer is None:
+        return None
+    observation = (
+        observer.observe(screen, content_pixels=True) if machine.content_pixels
+        else observer.observe(screen)
+    )
+    if observation.page is not ShopPage.SHOP:
+        return None
+    return ResumePoint("秘密商店")
 
 
 class ShopRefreshRunner:
@@ -962,6 +1017,56 @@ class ShopRefreshRunner:
     def _stable_shop(self) -> tuple[np.ndarray, ShopObservation]:
         return self._wait_stable(ShopPage.SHOP)
 
+    def _reset_list_to_top_after_resume(self) -> None:
+        """Restore the first-screen layout after the existing reverse gesture."""
+        source_screen, _source = self._wait_stable(ShopPage.SHOP)
+        with operation_basis(self.runtime, source_screen):
+            self.runtime.log("模式=刷书签 接力准备=发起货架回顶滑动")
+            self.runtime.swipe(
+                self._SCROLL_END, self._SCROLL_START, self._SCROLL_DURATION_MS,
+                "shop-scroll-top",
+            )
+
+        deadline = self.now() + self.transaction_timeout
+        anchor: ShopObservation | None = None
+        common_rows: set[int] = set()
+        stable = StableObservation(required=3)
+        last_screen: np.ndarray | None = None
+        while self.now() < deadline:
+            screen = self.runtime.capture()
+            last_screen = screen
+            observation = self._observe(screen)
+            if observation.page is not ShopPage.SHOP or not self._frame_readable(screen):
+                anchor = None
+                common_rows.clear()
+                stable.reset()
+                self.sleep(self.poll_seconds)
+                continue
+            rows = set(self.observer.resume_top_layout(
+                screen, content_pixels=self._uses_original_capture(),
+            ))
+            signature = self._observation_signature(observation)
+            if len(rows) < 2:
+                anchor = None
+                common_rows.clear()
+                stable.reset()
+            else:
+                # Keep the first frame as a fixed witness: slow cumulative drift must
+                # not pass merely because adjacent frames differ only slightly.
+                if (anchor is None or not stable_shop_shelf(anchor, observation)
+                        or self._observation_signature(anchor) != signature
+                        or len(common_rows & rows) < 2):
+                    anchor = observation
+                    common_rows = rows
+                    stable.reset()
+                else:
+                    common_rows &= rows
+                if stable.update(signature):
+                    self.runtime.log("模式=刷书签 接力准备=连续三帧货架布局稳定 动作=开始扫描")
+                    return
+            self.sleep(self.poll_seconds)
+        raise self._failure("接力回顶后未确认货架布局稳定", last_screen)
+
     def _close_out(self) -> None:
         """收尾回首页（刷书签自己的那一份，语义同 ``ModeRunnerBase._close_out``）。
 
@@ -1026,6 +1131,8 @@ class ShopRefreshRunner:
                 raise RuntimeError(
                     f"{reason}，已禁止实跑消费；请先完成誓约和神秘的当前客户端截图验收"
                 )
+            if self.machine.resumed_at_shop:
+                self._reset_list_to_top_after_resume()
             friendship_cap_logged = False
             while self.machine.phase not in {
                 ShopPhase.COMPLETE,

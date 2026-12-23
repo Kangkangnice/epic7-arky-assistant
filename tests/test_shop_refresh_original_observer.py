@@ -148,34 +148,32 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
     assert machine.stats.skystone_spent == 3
 
 
-def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf():
+def test_original_resume_rechecks_foreground_before_sending_reset():
     # A real purchase dialog appeared after the original shelf observation.
-    # After entry, the shared runner must not act on an outdated shelf observation.
+    # Do not reuse that earlier shelf to swipe through the dialog.
     popup = frame_geometry.render_view(_fixture("covenant_purchase_confirm_live_20260831")).copy()
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime([popup] * 12, clock=clock, clicks=clicks, swipes=swipes, logs=[])
     runtime.raw_landscape_capture = True
     machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
-
-    shelf = frame_geometry.render_view(_fixture("shop_top_live")).copy()
-    assert observer.observe(shelf, content_pixels=True).page is ShopPage.SHOP
+    machine.mark_resumed_at_shop()
     runner = ShopRefreshRunner(
         machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
     )
     with pytest.raises(RuntimeError, match="shop"):
-        runner.run(max_cycles=0)
+        runner._reset_list_to_top_after_resume()
     assert clicks == swipes == []
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_registered_original_shop_observer_keeps_page_evidence_separate_from_entry(backend):
+def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(backend):
     from auto_game_unified.games.epic7.modes import get_mode
 
     spec = get_mode("shop_refresh")
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    assert spec.build_content_machine is not None and spec.resume_probe is None
-    for name, is_shop in (
+    assert spec.build_content_machine is not None and spec.resume_probe is not None
+    for name, should_resume in (
         ("shop_scroll_bottom_live_20260914_a", True),
         ("covenant_purchase_confirm_live_20260831", False),
         ("refresh_confirm_live", False),
@@ -183,5 +181,57 @@ def test_registered_original_shop_observer_keeps_page_evidence_separate_from_ent
     ):
         frame = frame_geometry.render_view(_fixture(name)).copy()
         machine = spec.build_content_machine(root, spec.default_state)
-        assert (machine.observer.observe(frame, content_pixels=True).page is ShopPage.SHOP) is is_shop
+        point = spec.resume_probe(machine, frame, None)
+        assert (point is not None) is should_resume
+        assert machine.resumed_at_shop is should_resume
+
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_resume_pc_archives_with_animated_shelf_fingerprints(raw):
+    # Three actual PC captures of the same first-screen layout: fingerprints
+    # differ, although the general row positions are unchanged.
+    path = ROOT / "tests" / "fixtures" / "epic7_shop_refresh_pc"
+    frames = [read_rgb_fixture(p) for p in sorted(path.glob("secret_shop_page_pc_*.png"))]
+    assert len(frames) == 3
+    if raw:
+        frames = [frame_geometry.render_view(frame).copy() for frame in frames]
+    observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", "pc"))
+    clock, swipes, clicks = _Clock(), [], []
+    runtime = _runtime([frames[0]] * 2 + frames, clock=clock, clicks=clicks, swipes=swipes, logs=[])
+    runtime.raw_landscape_capture = raw
+    machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=raw)
+    runner = ShopRefreshRunner(machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.5)
+    observations = [runner._observe(frame) for frame in frames]
+    assert len({item.list_fingerprint for item in observations}) == 3
+    runner._reset_list_to_top_after_resume()
+    assert swipes == [((1300, 220), (1300, 850), 500)]
+    assert not clicks and machine.phase is ShopPhase.SCAN_TOP
+    assert machine.stats.total_gold == machine.stats.skystone_spent == 0
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("returns_top", [True, False])
+def test_resume_replay_same_batch_return_or_failed_swipe(backend, raw, returns_top):
+    # These are recorded endpoint frames, replayed in reverse order for the
+    # return case; this is not a recording of a physical reverse swipe.
+    top, bottom = (_fixture(f"shop_scroll_{stage}_live_20260914_a") for stage in ("top", "bottom"))
+    if raw:
+        top, bottom = (frame_geometry.render_view(f).copy() for f in (top, bottom))
+    observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend))
+    machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=raw)
+    clock, swipes, clicks = _Clock(), [], []
+    runtime = _runtime([bottom] * 2 + ([top] * 4 if returns_top else [bottom] * 10),
+                       clock=clock, clicks=clicks, swipes=swipes, logs=[])
+    runtime.raw_landscape_capture = raw
+    runner = ShopRefreshRunner(machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.5)
+    if returns_top:
+        runner._reset_list_to_top_after_resume()
         assert machine.phase is ShopPhase.SCAN_TOP
+    else:
+        with pytest.raises(RuntimeError, match="接力回顶后未确认货架布局稳定"):
+            runner._reset_list_to_top_after_resume()
+        assert machine.phase is ShopPhase.STOPPED
+    assert swipes == [((1300, 220), (1300, 850), 500)]
+    assert not clicks and machine.stats.total_gold == machine.stats.skystone_spent == 0

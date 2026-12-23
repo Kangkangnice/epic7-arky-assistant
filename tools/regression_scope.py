@@ -129,12 +129,17 @@ FILES = {
     "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
     "core/frame_geometry.py": "frame_geometry pc_window pc_window_background window_capture emulator_adb "
                               "desktop_preflight shared_pc_business_replay manual_stop_propagation",
+    "games/epic7/pc_canvas_evidence.py": "pc_window_fit desktop_preflight pc_capture_wgc",
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target",
     "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
+    "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
+    "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
+    "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
+    "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
@@ -254,6 +259,8 @@ def _module(result, path, symbols):
                 result.add("frame_geometry vision_backend_parity")
             elif symbol == "scan_unique_content_template":
                 result.add("content_search")
+            elif symbol == "measure_raw_template_peaks":
+                result.add("desktop_preflight pc_window_fit pc_capture_wgc vision_baseline")
             elif symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")

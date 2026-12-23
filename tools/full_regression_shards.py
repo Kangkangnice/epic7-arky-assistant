@@ -1,4 +1,4 @@
-"""以四个 Windows runner 并行执行完整 pytest 收集。"""
+"""以四个 Windows runner 并行执行完整或指定范围的 pytest 收集。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def inventory_digest(ids):
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
-def partition(nodeids, timings):
+def partition(nodeids, timings, *, targeted=False):
     """按文件保留 fixture 局部性，优先分配预计耗时最长的文件。"""
     groups = defaultdict(list)
     seen = set()
@@ -35,8 +35,16 @@ def partition(nodeids, timings):
             raise ValueError(f"重复收集用例：{nodeid}")
         seen.add(nodeid)
         groups[nodeid.split("::", 1)[0]].append(nodeid)
-    if len(groups) < SHARDS:
+    if len(groups) < SHARDS and not targeted:
         raise ValueError("测试文件不足四组")
+    if not seen:
+        raise ValueError("未收集到指定测试")
+    if targeted and len(groups) < SHARDS:
+        # 小范围定向测试按用例均分，使单测试文件也可使用四个 runner。
+        assignments = [set() for _ in range(SHARDS)]
+        for index, nodeid in enumerate(sorted(seen)):
+            assignments[index % SHARDS].add(nodeid)
+        return tuple(assignments)
 
     def observed(path):
         val = timings.get(path, timings.get(Path(path).name))
@@ -61,16 +69,17 @@ def partition(nodeids, timings):
 
 
 class Shard:
-    def __init__(self, index, timings):
+    def __init__(self, index, timings, *, targeted=False):
         self.index = index
         self.timings = timings
+        self.targeted = targeted
         self.all_ids = []
         self.selected = set()
         self.finished = set()
 
     def pytest_collection_modifyitems(self, config, items):
         self.all_ids = [item.nodeid for item in items]
-        self.selected = partition(self.all_ids, self.timings)[self.index - 1]
+        self.selected = partition(self.all_ids, self.timings, targeted=self.targeted)[self.index - 1]
         excluded = [item for item in items if item.nodeid not in self.selected]
         config.hook.pytest_deselected(items=excluded)
         items[:] = [item for item in items if item.nodeid in self.selected]
@@ -80,7 +89,7 @@ class Shard:
             self.finished.add(report.nodeid)
 
 
-def run(index, manifest):
+def run(index, manifest, *, targets=None, target_hash=None):
     import pytest
 
     revision, key = current_identity()
@@ -90,24 +99,38 @@ def run(index, manifest):
         raise ValueError("必须使用本轮专用的 shard-N.json 路径")
     if os.environ.get("GITHUB_SHA") and revision != os.environ["GITHUB_SHA"]:
         raise ValueError("分片检出的提交与事件候选不一致")
+    targeted = targets is not None
+    if targeted:
+        payload = json.dumps(targets, ensure_ascii=True, separators=(",", ":"))
+        if not targets or not target_hash or hashlib.sha256(payload.encode("ascii")).hexdigest() != target_hash:
+            raise ValueError("定向范围与计划不一致")
+        if len(set(targets)) != len(targets) or any(not isinstance(t, str) or not t.startswith("auto_game_unified/tests/test_") or "\\n" in t or "\\r" in t for t in targets):
+            raise ValueError("无效定向测试范围")
     timing = ROOT / "tools" / "test_timing" / "per_file_seconds.json"
     timings = json.loads(timing.read_text(encoding="utf-8"))
-    shard = Shard(index, timings.get("timings", timings))
-    result = pytest.main(["-q", "--durations=10", str(ROOT / "tests")], plugins=[shard])
-    if result != pytest.ExitCode.OK:
+    shard = Shard(index, timings.get("timings", timings), targeted=targeted)
+    result = pytest.main(["-q", "--durations=10", *(targets if targeted else [str(ROOT / "tests")])], plugins=[shard])
+    # 定向小于四个用例时允许合法空片；必须确实收集到非空的整体范围。
+    empty_targeted = targeted and shard.all_ids and not shard.selected and result == pytest.ExitCode.NO_TESTS_COLLECTED
+    if result != pytest.ExitCode.OK and not empty_targeted:
         return int(result)
-    if not shard.selected or shard.selected != shard.finished:
+    if not shard.all_ids or (not targeted and not shard.selected) or shard.selected != shard.finished:
         raise ValueError("分片未实际结束全部预定用例")
     record = {"shard": index, "revision": revision, "key": key,
               "all_count": len(shard.all_ids), "all_digest": inventory_digest(shard.all_ids),
               "nodeids": sorted(shard.finished)}
+    if targeted:
+        record["target_hash"] = target_hash
     manifest.parent.mkdir(parents=True, exist_ok=True)
     with manifest.open("x", encoding="utf-8") as output:
         json.dump(record, output, ensure_ascii=True)
     return 0
 
 
-def verify(directory, expected_key=None, expected_revision=None):
+def verify(directory, expected_key=None, expected_revision=None, *, expected_target_hash=None):
+    targeted = expected_target_hash is not None
+    if targeted and not DIGEST.fullmatch(expected_target_hash):
+        raise ValueError("无效定向计划指纹")
     indices, combined = set(), set()
     reference = None
     for path in sorted(directory.rglob("shard-*.json")):
@@ -118,18 +141,20 @@ def verify(directory, expected_key=None, expected_revision=None):
             raise ValueError("无效分片清单")
         index, revision, key = row.get("shard"), row.get("revision"), row.get("key")
         count, digest, nodeids = row.get("all_count"), row.get("all_digest"), row.get("nodeids")
+        if row.get("target_hash") != expected_target_hash:
+            raise ValueError("分片类型或定向计划指纹不一致")
         if (type(index) is not int or not 1 <= index <= SHARDS or index in indices
                 or path.name != f"shard-{index}.json"):
             raise ValueError(f"无效或重复的分片编号：{path.name}")
         if (not isinstance(revision, str) or not SHA.fullmatch(revision)
                 or not isinstance(key, str) or not DIGEST.fullmatch(key)
                 or not isinstance(digest, str) or not DIGEST.fullmatch(digest)
-                or type(count) is not int or count < SHARDS):
+                or type(count) is not int or count < (1 if targeted else SHARDS)):
             raise ValueError(f"无效的候选身份或收集指纹：{path.name}")
         if ((expected_revision is not None and revision != expected_revision)
                 or (expected_key is not None and key != expected_key)):
             raise ValueError(f"分片与工作流候选或环境不一致：{path.name}")
-        if not isinstance(nodeids, list) or not nodeids or any(not isinstance(n, str) or not n for n in nodeids):
+        if not isinstance(nodeids, list) or (not targeted and not nodeids) or any(not isinstance(n, str) or not n for n in nodeids):
             raise ValueError(f"缺少通过的用例清单：{path.name}")
         selected = set(nodeids)
         if len(selected) != len(nodeids) or combined & selected:
@@ -153,18 +178,27 @@ def main():
     run_cmd = commands.add_parser("run")
     run_cmd.add_argument("--shard", type=int, choices=range(1, SHARDS + 1), required=True)
     run_cmd.add_argument("--manifest", type=Path, required=True)
+    targeted_cmd = commands.add_parser("run-targeted")
+    targeted_cmd.add_argument("--shard", type=int, choices=range(1, SHARDS + 1), required=True)
+    targeted_cmd.add_argument("--manifest", type=Path, required=True)
     verify_cmd = commands.add_parser("verify")
     verify_cmd.add_argument("--directory", type=Path, required=True)
     verify_cmd.add_argument("--expected-key")
+    verify_cmd.add_argument("--expected-target-hash")
     args = parser.parse_args()
     try:
         if args.command == "run":
             return run(args.shard, args.manifest)
-        count = verify(args.directory, args.expected_key, os.environ.get("GITHUB_SHA"))
+        if args.command == "run-targeted":
+            targets = json.loads(os.environ["ARKY_TARGETED_PLAN"])
+            if not isinstance(targets, list) or any(not isinstance(t, str) for t in targets):
+                raise ValueError("无效定向计划")
+            return run(args.shard, args.manifest, targets=targets, target_hash=os.environ["ARKY_TARGETED_HASH"])
+        count = verify(args.directory, args.expected_key, os.environ.get("GITHUB_SHA"), expected_target_hash=args.expected_target_hash)
         print(f"四组覆盖完整：共 {count} 个用例，无重复")
         return 0
-    except (OSError, ValueError) as error:
-        print(f"全量分片校验失败：{error}", file=sys.stderr)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"回归分片校验失败：{error}", file=sys.stderr)
         return 1
 
 

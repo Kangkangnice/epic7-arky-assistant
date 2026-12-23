@@ -15,6 +15,7 @@ from auto_game_unified.core.frame_geometry import (
     RENDER_SIZE,
     crop_at_content_region,
     crop_at_legacy_region,
+    render_view,
     require_render_frame,
     render_roi_for_legacy_region,
     to_legacy_point,
@@ -156,6 +157,10 @@ class ShopObservation:
     # 逐行指纹补足整体指纹对相同布局商品变化的识别盲区。
     row_fingerprints: tuple[str, ...] = ()
     scores: Mapping[str, float] | None = None
+    # Only true if the bright-title check passed on the very same shelf image.
+    shelf_readability_verified: bool = False
+    # 商店版面相位：top/bottom 为已标定的两种排列；None 表示无法确认排列。
+    layout: str | None = None
 
 
 # 同行购买按钮采用白掩膜与独立阈值，不复用原样模板阈值 0.86。
@@ -170,6 +175,69 @@ ROW_BUY_WHITE_THRESHOLD = 0.70
 # 近黑帧灰度中位数 8、均值 15.8，按钮区最高 77、纯白像素 0。
 # 阈值 0.60；低于阈值时不对商品或购买按钮作业务结论。
 READABLE_TITLE_SCORE = 0.60
+
+# 双端秘密商店专用：右侧绿色按钮纵向相位区分已标定的顶/底版面。
+# 标定（1920x1080 原图坐标，绿色按钮带中心）：顶部 274/490/708/926
+# （PC 280/492/704/916），底部 166/382/600/818/1036；行距 217，两组相差 108。
+# 只看通用按钮背景，不依赖目标商品，也不新增素材。
+SHELF_ROW_PITCH = 217
+SHELF_TOP_PHASE = 274 % SHELF_ROW_PITCH
+SHELF_BOTTOM_PHASE = 166 % SHELF_ROW_PITCH
+SHELF_PHASE_TOLERANCE = 22
+
+
+def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | None:
+    """返回与秘密商店顶/底版面一致的按钮排列相位，不是绝对滚动坐标。
+
+    无法匹配相位、遮挡或按钮不足时返回 None。中段可能重现端点相位；
+    此判据须结合正常流程的位移/回执，接力适用已停稳的顶/底位置。
+    """
+    if content_pixels:
+        require_render_frame(screen)
+        content = screen
+    elif screen.shape[:2] == (RENDER_SIZE[1], RENDER_SIZE[0]):
+        content = screen
+    else:
+        try:
+            content = render_view(screen)
+        except ValueError:
+            return None
+    roi = content[0:RENDER_SIZE[1], 1500:RENDER_SIZE[0]]
+    r = roi[:, :, 0].astype(np.int16)
+    g = roi[:, :, 1].astype(np.int16)
+    b = roi[:, :, 2].astype(np.int16)
+    green = (g > r + 18) & (g > b + 18) & (g > 80)
+    counts = green.sum(axis=1)
+    centers: list[int] = []
+    start: int | None = None
+    for y, count in enumerate(counts):
+        if count >= 40 and start is None:
+            start = y
+        elif count < 40 and start is not None:
+            if y - start >= 15:
+                centers.append((start + y - 1) // 2)
+            start = None
+    if start is not None and len(counts) - start >= 15:
+        centers.append((start + len(counts) - 1) // 2)
+    if len(centers) < 2 or any(
+        b - a < SHELF_ROW_PITCH // 2
+        for a, b in zip(centers, centers[1:], strict=False)
+    ):
+        return None
+    # 售罄行没有绿色按钮，允许缺行；只要求所有可见按钮落在同一行相位上。
+    phases = [y % SHELF_ROW_PITCH for y in centers]
+    phase = round(float(np.median(phases)))
+    if any(
+        min(abs(value - phase), SHELF_ROW_PITCH - abs(value - phase))
+        > SHELF_PHASE_TOLERANCE
+        for value in phases
+    ):
+        return None
+    if abs(phase - SHELF_TOP_PHASE) <= SHELF_PHASE_TOLERANCE:
+        return "top"
+    if abs(phase - SHELF_BOTTOM_PHASE) <= SHELF_PHASE_TOLERANCE:
+        return "bottom"
+    return None
 
 
 def yellow_mask(image: np.ndarray) -> np.ndarray:
@@ -334,8 +402,17 @@ def classify_item_scores(
     return best_kind
 
 
-def same_shop_row(item_y: int, buy_y: int, *, max_delta: int = 90) -> bool:
-    return abs(item_y - buy_y) <= max_delta
+def same_shop_row(
+    item_y: int, buy_y: int, *, min_delta: int = 15, max_delta: int = 75,
+) -> bool:
+    """购买按钮或 0/1 售罄标记必须位于图标下方固定间距内才算同行。
+
+    实测 PC 与模拟器真实行：友情点数按钮 +33，誓约/神秘按钮 +50~51，售罄标记 +32；
+    行距约 217 像素，上一行/下一行的控件不会落入 +15~+75。按钮在图标上方或
+    间距 88 像素（购买完成提示层图标与首行按钮的错配）都不算同行。
+    """
+    delta = buy_y - item_y
+    return min_delta <= delta <= max_delta
 
 
 def shop_fingerprint_distance(left: str, right: str) -> int:
@@ -443,7 +520,8 @@ def raw_shop_scroll_difference(before: np.ndarray, after: np.ndarray) -> float:
     """
     a = _raw_content_crop(before, SHOP_SCROLL_MOTION_REGION)
     b = _raw_content_crop(after, SHOP_SCROLL_MOTION_REGION)
-    return float(cv2.absdiff(a, b).mean())
+    # Raw RGB is uint8: sum absolute channel differences without a full ROI buffer.
+    return cv2.norm(a, b, cv2.NORM_L1) / a.size
 
 
 def changed_shop_rows(
@@ -492,6 +570,7 @@ def _reference_match(
 def _reference_text(
     screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
     reference_size: tuple[int, int], *, content_pixels: bool,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     if not content_pixels:
         return find_exact_text(screen, region, literal, reference_size)
@@ -499,7 +578,10 @@ def _reference_text(
         raise ValueError("original shop observation requires its declared region references")
     x, y, width, height = _bounded_search(region)
     with trace_reference_window(screen, screen, (x, y, width, height)) as patch:
-        match = find_exact_text(patch, (0, 0, width, height), literal, (width, height))
+        match = find_exact_text(
+            patch, (0, 0, width, height), literal, (width, height),
+            prefer_white_mask=prefer_white_mask,
+        )
     if match is None:
         return None
     return replace(match, center=(x + match.center[0], y + match.center[1]))
@@ -779,9 +861,16 @@ class ShopRefreshObserver:
         )
         if buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD:
             return ShopObservation(page=ShopPage.UNKNOWN)
-        title = _reference_text(screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE, content_pixels=content_pixels)
+        # PC shared-only has no template title; white-mask OCR avoids running
+        # the detector over busy animated background in both label regions.
+        fast_white = content_pixels and self.shared_only
+        title = _reference_text(
+            screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE,
+            content_pixels=content_pixels, prefer_white_mask=fast_white,
+        )
         refresh = _reference_text(
-            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE, content_pixels=content_pixels,
+            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE,
+            content_pixels=content_pixels, prefer_white_mask=fast_white,
         )
         if title is None or refresh is None:
             return ShopObservation(page=ShopPage.UNKNOWN)
@@ -798,6 +887,8 @@ class ShopRefreshObserver:
             refresh_price=3 if price_verified else None,
             list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
             row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
+            shelf_readability_verified=True,
+            layout=shelf_layout(screen, content_pixels=content_pixels),
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
@@ -817,26 +908,20 @@ class ShopRefreshObserver:
     def _observe(self, screen: np.ndarray, *, content_pixels: bool) -> ShopObservation:
         scores: dict[str, float] = {}
         matches: dict[str, Match | None] = {}
-        for key in (
-            "refresh_prompt",
-            "refresh_cancel",
-            "refresh_confirm",
-            "purchase_title",
-            "purchase_cancel",
-            "purchase_action",
-            "mystic_price_current",
-            "covenant_price_current",
-            "friendship_price_current",
-            "shop_title",
-            "refresh_button_3",
-            "buy_button",
-        ):
-            match = self._locate(screen, key, content_pixels=content_pixels)
-            matches[key] = match
-            scores[key] = match.score if match is not None else -1.0
+        # 页面判据用到的锚点互不依赖，按分支需要逐个匹配一次：提前并行预取
+        # 全部锚点在 PC 上并不更快，还会在弹窗分支比对不会用到的按钮。scores
+        # 只记录分支实际用到的锚点，未执行不代表未命中。
+        def locate(key: str) -> Match | None:
+            # Evaluate each anchor at most once for this screen. An omitted
+            # score means the branch did not need that anchor, not a miss.
+            if key not in matches:
+                match = self._locate(screen, key, content_pixels=content_pixels)
+                matches[key] = match
+                scores[key] = match.score if match is not None else -1.0
+            return matches[key]
 
         def seen(key: str) -> bool:
-            match = matches[key]
+            match = locate(key)
             return bool(
                 match is not None
                 and match.score >= self.profile.atom(key).threshold
@@ -882,7 +967,11 @@ class ShopRefreshObserver:
         # A visible modal title without its complete controls is not a shelf.
         if seen("purchase_title") or refresh_prompt:
             return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button") and self.frame_readable(screen, content_pixels=content_pixels):
+        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button"):
+            if not self.frame_readable(screen, content_pixels=content_pixels):
+                # The shared fallback requires this same readability check.
+                # Preserve its UNKNOWN result without running the check twice.
+                return ShopObservation(page=ShopPage.UNKNOWN)
             return ShopObservation(
                 page=ShopPage.SHOP,
                 rows=self._rows(screen, content_pixels=content_pixels),
@@ -890,11 +979,13 @@ class ShopRefreshObserver:
                 refresh_price=3,
                 list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
                 row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
+                shelf_readability_verified=True,
+                layout=shelf_layout(screen, content_pixels=content_pixels),
                 scores=scores,
             )
         # Both clients use the same semantic fallback after the native page and
         # modal contracts. Never promote an OCR-only label to a priced action.
-        return self._observe_shared_shop(screen, matches["refresh_button_3"], content_pixels=content_pixels)
+        return self._observe_shared_shop(screen, locate("refresh_button_3"), content_pixels=content_pixels)
 
 
 def build_shop_refresh_observer(template_root: Path) -> ShopRefreshObserver:

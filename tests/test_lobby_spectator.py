@@ -206,3 +206,105 @@ def test_original_lobby_recovery_vetoes_dark_manual_battle():
     assert wake.handle(physical, context="等大厅") is SpectatorWakeResult.SKIPPED
     assert wake.handle(moved, context="等大厅") is SpectatorWakeResult.SKIPPED
     assert not clicks
+
+
+# ---- 导航层集成：从大厅出发的转场等待也能唤醒观赏模式（2026-12-23 现场）--------
+
+
+class _FakeClock:
+    def __init__(self):
+        self.time = 0.0
+
+    def __call__(self):
+        return self.time
+
+    def advance(self, seconds):
+        self.time += seconds
+
+
+@pytest.mark.parametrize("original", [False, True])
+def test_transition_from_lobby_wakes_spectator_then_retries(original):
+    """点秘密商店后落入观赏模式：转场等待中唤醒恢复大厅，再重试进店。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+
+    templates = ROOT / "games" / "epic7" / "templates"
+    lobby = fixture("lobby")
+    shop = fixture("shop_top_live", "epic7_shop_refresh")
+    spectator = [spectator_frame(), moving_frame(1)]
+    if original:
+        lobby = frame_geometry.render_view(lobby)
+        shop = frame_geometry.render_view(shop)
+        spectator = [frame_geometry.render_view(frame) for frame in spectator]
+
+    clicks: list[tuple[int, int]] = []
+    logs: list[str] = []
+    clock = _FakeClock()
+    state = {"stage": "lobby", "spectator_i": 0, "shop_clicks": 0}
+
+    def capture():
+        if state["stage"] == "lobby":
+            return lobby
+        if state["stage"] == "spectator":
+            frame = spectator[state["spectator_i"] % len(spectator)]
+            state["spectator_i"] += 1
+            return frame
+        return shop
+
+    def click(point):
+        clicks.append(point)
+        if point == LobbySpectatorWake.CENTER:
+            state["stage"] = "lobby"
+        else:
+            state["shop_clicks"] += 1
+            state["stage"] = "spectator" if state["shop_clicks"] == 1 else "shop"
+
+    runtime = Runtime(
+        capture, click, monotonic=clock, emit=logs.append,
+        raw_landscape_capture=original,
+    )
+    with matching_backend("emulator"):
+        nav = Epic7Navigator(
+            build_navigation_templates(templates), runtime,
+            sleep=clock.advance, template_root=templates,
+        )
+        result = nav._transition(
+            "lobby", ("shop_refresh",), "lobby_shop_entry", "进入秘密商店",
+            source_screen=lobby,
+        )
+
+    assert np.array_equal(result, shop)
+    assert LobbySpectatorWake.CENTER in clicks
+    assert state["shop_clicks"] == 2
+    assert any("观赏模式" in line for line in logs)
+
+
+def test_transition_from_other_page_never_wakes_spectator():
+    """非大厅出发的转场遇观赏模式画面也不许点中心。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.navigation import (
+        Epic7Navigator,
+        build_navigation_templates,
+    )
+
+    templates = ROOT / "games" / "epic7" / "templates"
+    clicks: list[tuple[int, int]] = []
+    clock = _FakeClock()
+    runtime = Runtime(
+        lambda: moving_frame(1), clicks.append, monotonic=clock,
+        raw_landscape_capture=False,
+    )
+    with matching_backend("emulator"):
+        nav = Epic7Navigator(
+            build_navigation_templates(templates), runtime,
+            sleep=clock.advance, transition_frames=4, template_root=templates,
+        )
+        with pytest.raises(RuntimeError):
+            nav._transition(
+                "arena_mode", ("shop_refresh",), "lobby_shop_entry", "进入秘密商店",
+                source_screen=fixture("arena_mode"),
+            )
+    assert LobbySpectatorWake.CENTER not in clicks

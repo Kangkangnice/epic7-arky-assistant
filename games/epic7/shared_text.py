@@ -24,17 +24,19 @@ from auto_game_unified.core.recognition_trace import (
     CONTENT_PIXELS, frame_id, recognition_active, record_observation, trace_reference_window,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
-from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
+from auto_game_unified.core.vision_session import Attempt, NativeAtomReading, read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
 
 
-def _engine():
+def _engine(*, shop_fast_literal: bool = False):
+    if shop_fast_literal:
+        return get_ocr_engine(single_threaded=True, shop_fast_literal=True)
     return get_ocr_engine(single_threaded=True)
 
 
 @lru_cache(maxsize=48)
-def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
-    engine = _engine()
+def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0, *, shop_fast_literal: bool = False):
+    engine = _engine(shop_fast_literal=True) if shop_fast_literal else _engine()
     if engine is None:
         raise RuntimeError("OCR unavailable")
     image = np.frombuffer(pixels, dtype=np.uint8).reshape(shape)
@@ -62,11 +64,13 @@ def find_exact_text(
     reference_size: tuple[int, int],
     *,
     white_text: bool = False,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
-    """A unique literal in a reference ROI. The caller supplies page and action guards."""
+    """精确区域内唯一字面；调用方提供页面/动作保护。prefer_white_mask 仅商店专用。"""
     return _find_literal(screen, region, expected, reference_size,
-                         white_text=white_text, trace_source=trace_source)
+                         white_text=white_text, prefer_white_mask=prefer_white_mask,
+                         trace_source=trace_source)
 
 
 def _find_literal(
@@ -76,20 +80,40 @@ def _find_literal(
     reference_size: tuple[int, int],
     *,
     white_text: bool,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
     content_pixels: bool = False,
 ) -> Match | None:
+    """Existing callers keep the Match | None contract; status is for strict atoms."""
+    return _find_literal_outcome(
+        screen, region, expected, reference_size, white_text=white_text,
+        prefer_white_mask=prefer_white_mask, trace_source=trace_source,
+        content_pixels=content_pixels,
+    )[0]
+
+
+def _find_literal_outcome(
+    screen: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    *,
+    white_text: bool,
+    prefer_white_mask: bool = False,
+    trace_source: ExactTextTraceSource | None = None,
+    content_pixels: bool = False,
+) -> tuple[Match | None, str]:
     if screen.ndim != 3 or screen.shape[2] != 3 or not screen.size or min(reference_size) <= 0:
-        return None
+        return None, "invalid_frame"
     sx = screen.shape[1] / reference_size[0]
     sy = screen.shape[0] / reference_size[1]
     x, y, width, height = region
     if min(x, y) < 0 or min(width, height) <= 0:
-        return None
+        return None, "invalid_frame"
     left, top = round(x * sx), round(y * sy)
     image = screen[top:round((y + height) * sy), left:round((x + width) * sx)]
     if image.size == 0:
-        return None
+        return None, "invalid_frame"
     trace_frame, trace_region, trace_reference = screen, region, reference_size
     dx = dy = 0
     if trace_source is not None:
@@ -147,8 +171,23 @@ def _find_literal(
         return hits
 
     try:
-        hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
-        if not hits and white_text:
+        hits = []
+        white_only = prefer_white_mask
+        if white_only:
+            # White UI lettering: OCR only the bright-pixel mask. This skips
+            # detector work over busy animated backgrounds and is the sole
+            # representation for these callers; sparse white pixels cannot
+            # hold the expected bright literal.
+            mask = white_mask(image)
+            if int(np.count_nonzero(mask)) >= 16:
+                masked = cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
+                hits = matches(
+                    _read_region(masked.tobytes(), masked.shape, shop_fast_literal=True),
+                    "white_mask_2x",
+                )
+        else:
+            hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
+        if not hits and white_text and not white_only:
             # The bundled model may join a nearby icon to white lettering.
             # Keep the same literal and bounds when changing its input.
             masked = cv2.cvtColor(white_mask(image), cv2.COLOR_GRAY2RGB)
@@ -160,8 +199,9 @@ def _find_literal(
             record_observation("literal_text", "ocr", "unavailable", frame=trace_frame,
                                region=trace_region, coordinate_space=trace_space,
                                details={"expected": expected, "error_type": type(error).__name__})
-        return None
-    return hits[0] if len(hits) == 1 else None
+        return None, "unavailable"
+    status = "unique" if len(hits) == 1 else "ambiguous" if hits else "not_accepted"
+    return (hits[0] if len(hits) == 1 else None), status
 
 
 def find_exact_content_text(
@@ -175,6 +215,44 @@ def find_exact_content_text(
     frame_geometry.require_content_search(screen, region)
     return _find_literal(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
                          white_text=white_text, content_pixels=True)
+
+
+def read_literal_atom(
+    screen: np.ndarray, atom: AtomEvidence, *, content_pixels: bool = False,
+) -> NativeAtomReading:
+    """Read a declared OCR-only atom through the same literal reader as other routes.
+
+    Both the route state machine and evidence diagnostics call this single
+    function so their truth and click center never diverge.
+    """
+    if content_pixels:
+        region = frame_geometry.ContentSearchRegion.from_legacy(atom.region)
+        frame_geometry.require_content_search(screen, region)
+        match, status = _find_literal_outcome(
+            screen, region.rect, atom.ocr_literal, frame_geometry.RENDER_SIZE,
+            white_text=False, content_pixels=True,
+        )
+    else:
+        match, status = _find_literal_outcome(
+            screen, atom.region, atom.ocr_literal, atom.reference_size,
+            white_text=False,
+        )
+    if status == "unique":
+        truth = EvidenceTruth.PRESENT
+    elif status == "not_accepted":
+        truth = EvidenceTruth.ABSENT
+    else:
+        # Ambiguity or an OCR failure is not an independently observed absence;
+        # strict page contracts must not treat it as a confirmed exclusion.
+        truth = EvidenceTruth.UNKNOWN
+    return NativeAtomReading(
+        truth,
+        Attempt(
+            mode="ocr", scale=2.0, match=match, threshold=0.62,
+            rejection=None if truth is not EvidenceTruth.UNKNOWN else status,
+        ),
+        match if truth is EvidenceTruth.PRESENT else None,
+    )
 
 
 def find_foreground_white_text(
@@ -214,7 +292,11 @@ def button_highlight_visible(
     strip = screen[y + round(17 * sy):y + round(38 * sy), max(0, x - dx):x + dx]
     if not strip.size:
         return False
-    mask = cv2.inRange(cv2.cvtColor(strip, cv2.COLOR_RGB2HSV), (0, 60, 70), (179, 255, 255))
+    mask = cv2.inRange(
+        cv2.cvtColor(strip, cv2.COLOR_RGB2HSV),
+        np.array((0, 60, 70), dtype=np.uint8),
+        np.array((179, 255, 255), dtype=np.uint8),
+    )
     ratio = cv2.countNonZero(mask) / mask.size
     result = ratio >= 0.25
     record_observation("button_highlight", "color", "hit" if result else "below_threshold",

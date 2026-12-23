@@ -227,10 +227,7 @@ MAX_SHOP_SCROLLS = 3  # 商店最多下滑几次
 # 实测（``runtime_logs/_lab_probe2_out.txt``）：一次 ``(376, +297)`` 的拖动把商人 pin
 # 从视口外拖进来了。地图开图时视野停在**右下角** ⇒ 内容要往右下拖（= 视角往左上移）。
 #
-# ⚠️ 手势只能放在 Runner 的 ``_after_action_click`` 里：主循环的动作通道只有
-# ``runtime.click``，而状态机每帧都会被 ``preview()`` 重放一遍（放这儿会连发几十次）。
-# 于是动作自己带一个**没有副作用的落点**，真正的手势由 Runner 补发。
-MAP_PAN_TAP = (300, 620)  # 空点：拖动起点，落在地图内容区里（实测内容区 x0~1150 / y56~1060）
+# 地图拖动起点位于地图内容区（实测 x0~1150 / y56~1060）；Runner 直接发手势。
 MAP_PAN_START = (300, 620)
 MAP_PAN_END = (676, 917)
 MAP_PAN_DURATION_MS = 600
@@ -469,6 +466,7 @@ class LabyrinthStoneStateMachine:
         # 收尾时如实报出去 —— 少买一行不能没人知道。
         self.unrecognised_buyable_rows: list[int] = []
         # 有界重试账本（上限见模块常量）。
+        # 已完成输入调用的地图拖动次数；候选观察和游戏位移均不据此入账。
         self.map_drags = 0
         self.pin_clicks = 0
         self.walks = 0
@@ -1098,17 +1096,16 @@ class LabyrinthStoneStateMachine:
                     ),
                 )
         if self.map_drags < MAX_MAP_DRAGS:
-            self.map_drags += 1
             return self._action(
                 "pan-map",
-                point=MAP_PAN_TAP,
+                point=MAP_PAN_START,
                 source_page=page,
                 in_page_evidence=(
                     "预期地图内容向右下方移动，再检查流浪商人出口是否可见"
                 ),
                 reason=(
-                    f"当前画面未识别到流浪商人标记，尝试向左上拖动地图"
-                    f"（第 {self.map_drags}/{MAX_MAP_DRAGS} 次）"
+                    f"当前画面未识别到可用流浪商人出口；"
+                    f"已发出地图拖动 {self.map_drags}/{MAX_MAP_DRAGS} 次"
                 ),
             )
         # 拖到上限还找不到出口 ⇒ 这一趟真做不成了：关掉地图回去撤。
@@ -1708,7 +1705,23 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
-        """滚动类动作只发手势；select-region-1 按双击发。"""
+        """滚动、地图拖动只发手势；select-region-1 按双击发。"""
+        if action.name == "pan-map":
+            if self.machine.map_drags >= MAX_MAP_DRAGS:
+                raise RuntimeError("地图拖动已达尝试上限")
+            self.runtime.swipe(
+                MAP_PAN_START,
+                MAP_PAN_END,
+                MAP_PAN_DURATION_MS,
+                "labyrinth-map-pan",
+            )
+            if not self.runtime.dry_run:
+                self.machine.map_drags += 1
+                self.runtime.log(
+                    f"模式={self._MODE_LABEL} 地图拖动=输入调用返回 "
+                    f"次数={self.machine.map_drags}/{MAX_MAP_DRAGS} 地图位移=未核验"
+                )
+            return
         if action.name == "scroll-shop":
             self.runtime.swipe(
                 SHOP_SCROLL_START,
@@ -1743,12 +1756,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
         super()._perform_action(action)
 
     def _after_action_click(self, action: LabyrinthStoneAction) -> None:
-        """``pan-map`` 的点击是**空点**，真正的手势在这里补发。
-
-        为什么不让状态机直接滑：主循环的动作通道只有 ``runtime.click``，
-        状态机里做 I/O 又会被 ``preview()`` 每帧重放一遍（滑动会连发几十次）。
-        所以走「动作带一个没有副作用的落点 + 这里补手势」。
-        """
+        """记录已执行的购买提交与列表滑动。"""
         if action.name == "confirm-buy":
             row_y, kind = self.machine.pending_row, self.machine.pending_kind
             assert row_y is not None and kind is not None
@@ -1772,13 +1780,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             self.machine.list_scrolls += 1
         if action.name == "scroll-regions":
             self.machine.region_scrolls += 1
-        if action.name == "pan-map":
-            self.runtime.swipe(
-                MAP_PAN_START,
-                MAP_PAN_END,
-                MAP_PAN_DURATION_MS,
-                "labyrinth-map-pan",
-            )
 
     def _check_cycle_completed(
         self, cycles_before: int, max_cycles: Optional[int]

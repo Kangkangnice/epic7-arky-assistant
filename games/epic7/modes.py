@@ -6,6 +6,8 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
+from auto_game_unified.core.emulator_adb import SHOP_ADB_RAW_TRIAL_ENV
+
 from auto_game_unified.games.epic7.arena import (
     ARENA_ENTRY_PAGE,
     ArenaRunner,
@@ -257,6 +259,8 @@ class ModeSpec:
     # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
     build_content_machine: MachineFactory | None = None
     original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
+    # 商店专用 Raw 注册；None 保持普通 PNG。注册路线入场后默认尝试，环境变量 0 关闭。
+    emulator_raw_capture_trial_env: str | None = None
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -417,7 +421,7 @@ def _resume_probe(
       「导航链中间站」），所以这个开关同时决定「要不要问导航器」和「怎么调用判据」。
 
     落点状态一律**归一成字符串**再放进 ``ResumePoint.state``（判据那边给的可能是 Enum）；
-    ``state is None`` 表示「这个落点不需要拨状态」（如刷书签/骑士团捐赠/迷宫的落点）。
+    ``state is None`` 表示「这个落点不需要拨状态」（如骑士团捐赠/迷宫的落点）。
     """
     def probe(
         machine: Any,
@@ -1215,14 +1219,14 @@ MODE_SPECS = {
         # ⚠️ 这也是唯一 ``min_cycles=0`` 的路线，见 ``ModeSpec.min_cycles``。
         default_cycles=0,
         min_cycles=0,
-        # 开局不无脑回大厅：先看一眼是不是已经站在秘密商店页上 —— 是的话就地接管
-        # （回大厅会白走一趟「大厅 → 秘密商店」导航，中间还可能被别的弹窗截住）。
-        # 判据是三个锚点（商店标题 + 立即更新 + 购买按钮）同时过阈，不是「像商店」。
-        # 命中商店只跳过导航；状态机和普通入口共用 SCAN_TOP 起始阶段。
+        # 先按商店页面证据和货架版面确定接力落点；复用顶部或底部扫描阶段，
+        # 未确认时走公共导航。Runner 首次扫描前重新验证新鲜静止帧，不额外回顶。
         resume_probe=_resume_probe(detect_shop_resume_point),
         # 这条路线会真花钱 ⇒ 目标商品与购买价格没在当前客户端实证过就不许实跑
         # （干跑不受影响）。闸门本体见 ``_preflight_shop_refresh``。
         preflight=_preflight_shop_refresh,
+        # 仅注册本路线；PC 仍走公共 WGC，其他模拟器路线仍走 PNG。
+        emulator_raw_capture_trial_env=SHOP_ADB_RAW_TRIAL_ENV,
         navigation_plan=NavigationPlan(
             mode="shop_refresh",
             steps=(
@@ -1232,8 +1236,8 @@ MODE_SPECS = {
             ),
             ready_note="秘密商店顶部已就绪",
         ),
-        # route_finish_points.md 表第 6 行：一批扫完停在商店页；本路线状态集合
-        # 只有 scan_top（其余 phase 是页内阶段），金币/钻石不足也停在这一页。
+        # 手动启动默认 scan_top；接力可进入 scan_bottom，其他阶段由商店事务推进。
+        # 正常完成或资源耗尽停在商店页，再执行公共返回大厅。
         contract=RouteContract(
             mode="shop_refresh",
             terminal=ShopPhase.SCAN_TOP.value,

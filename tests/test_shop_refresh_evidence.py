@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core.frame_geometry import render_view
-
+from auto_game_unified.core.matcher import Match
+from auto_game_unified.games.epic7.evidence import shop_refresh as shop_evidence
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     LIST_FINGERPRINT_CHANGE_BITS,
@@ -25,6 +26,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     raw_list_fingerprint,
     raw_shop_scroll_difference,
     same_shop_row,
+    shelf_layout,
     shop_fingerprint_distance,
     shop_row_fingerprints,
 )
@@ -157,6 +159,19 @@ def test_raw_scroll_matches_legacy_fingerprint_and_motion_on_real_trajectory(suf
         assert motion == ShopRefreshRunner._visual_difference(legacy[first], legacy[last])
     assert raw_shop_scroll_difference(raw[0], raw[2]) >= 2.0
     assert raw_shop_scroll_difference(raw[2], raw[2]) == 0.0
+
+
+@pytest.mark.parametrize("channels", [(0, 2, 3), (1, 2, 3), (1, 3, 3)])
+def test_raw_scroll_motion_keeps_exact_threshold_scale(channels):
+    before = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    after = before.copy()
+    x, y, w, h = shop_evidence.SHOP_SCROLL_MOTION_REGION
+    after[y:y + h, x:x + w] = channels
+    # A change outside the motion ROI must not be counted.
+    after[0, 0] = 255
+    expected = sum(channels) / len(channels)
+    assert raw_shop_scroll_difference(before, after) == expected
+    assert raw_shop_scroll_difference(after, before) == expected
 
 
 def test_raw_scroll_requires_explicit_native_frames_and_valid_roi():
@@ -432,6 +447,10 @@ def test_close_target_scores_fail_closed():
 
 def test_item_and_buy_button_must_be_in_the_same_row():
     assert same_shop_row(item_y=300, buy_y=320)
+    assert same_shop_row(item_y=300, buy_y=333)
+    assert same_shop_row(item_y=300, buy_y=351)
+    assert not same_shop_row(item_y=300, buy_y=280)
+    assert not same_shop_row(item_y=300, buy_y=388)
     assert not same_shop_row(item_y=300, buy_y=530)
 
 
@@ -645,3 +664,180 @@ def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
     assert result.rows == ()
     assert result.refresh_point is None and result.refresh_price is None
     assert result.scores == {"item_competition_invalid": -1.0}
+
+
+@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
+@pytest.mark.parametrize(
+    ("hits", "ocr_hit", "kind", "expected_page", "expected_keys"),
+    [
+        (
+            {"shop_title", "refresh_button_3", "buy_button"},
+            False,
+            ShopItemKind.UNKNOWN,
+            ShopPage.SHOP,
+            {
+                "refresh_cancel", "refresh_prompt", "purchase_cancel", "purchase_title",
+                "shop_title", "refresh_button_3", "buy_button",
+            },
+        ),
+        (
+            {"refresh_prompt", "shop_title", "refresh_button_3", "buy_button"},
+            False,
+            ShopItemKind.UNKNOWN,
+            ShopPage.UNKNOWN,
+            {"refresh_cancel", "refresh_prompt", "purchase_cancel", "purchase_title"},
+        ),
+        (
+            {"purchase_title", "shop_title", "refresh_button_3", "buy_button"},
+            False,
+            ShopItemKind.UNKNOWN,
+            ShopPage.UNKNOWN,
+            {"refresh_cancel", "refresh_prompt", "purchase_cancel", "purchase_title"},
+        ),
+        (
+            {"refresh_cancel", "refresh_confirm", "purchase_title", "purchase_cancel", "purchase_action"},
+            True,
+            ShopItemKind.COVENANT,
+            ShopPage.REFRESH_CONFIRM,
+            {"refresh_cancel", "refresh_confirm", "refresh_prompt"},
+        ),
+        (
+            {"purchase_cancel", "purchase_action", "covenant_price_current"},
+            True,
+            ShopItemKind.COVENANT,
+            ShopPage.PURCHASE_CONFIRM,
+            {
+                "refresh_cancel", "refresh_prompt", "purchase_cancel", "purchase_action",
+                "purchase_title", "covenant_price_current",
+            },
+        ),
+        (
+            {"purchase_title", "purchase_cancel", "purchase_action", "mystic_price_current"},
+            False,
+            ShopItemKind.COVENANT,
+            ShopPage.PURCHASE_CONFIRM,
+            {
+                "refresh_cancel", "refresh_prompt", "purchase_cancel", "purchase_action",
+                "purchase_title", "covenant_price_current",
+            },
+        ),
+    ],
+    ids=["shelf", "incomplete-refresh", "incomplete-purchase", "refresh-ocr-first", "purchase-ocr", "wrong-price"],
+)
+def test_observe_only_matches_anchors_needed_for_the_page(
+    monkeypatch, content_pixels, hits, ocr_hit, kind, expected_page, expected_keys
+):
+    observer = build_shop_refresh_observer(TEMPLATES)
+    calls = []
+    ocr_calls = []
+
+    def locate(_screen, key, *, content_pixels):
+        calls.append((key, content_pixels))
+        return Match((123, 456), 1.0) if key in hits else None
+
+    def reference_text(*args, **kwargs):
+        ocr_calls.append((args, kwargs))
+        return Match((123, 456), 1.0) if ocr_hit else None
+
+    def no_fallback(*args, **kwargs):
+        pytest.fail("An incomplete modal or a validated shelf must not reach shared fallback")
+
+    monkeypatch.setattr(observer, "_locate", locate)
+    monkeypatch.setattr(observer, "_popup_kind", lambda *a, **k: kind)
+    monkeypatch.setattr(observer, "_rows", lambda *a, **k: ())
+    monkeypatch.setattr(observer, "frame_readable", lambda *a, **k: True)
+    monkeypatch.setattr(observer, "_observe_shared_shop", no_fallback)
+    monkeypatch.setattr(shop_evidence, "_reference_text", reference_text)
+    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+
+    result = observer.observe(screen, content_pixels=content_pixels)
+
+    assert result.page is expected_page
+    assert len(calls) == len(expected_keys)
+    assert set(calls) == {(key, content_pixels) for key in expected_keys}
+    assert result.scores == {key: (1.0 if key in hits else -1.0) for key in expected_keys}
+    assert bool(ocr_calls) is ocr_hit
+    if expected_page is ShopPage.PURCHASE_CONFIRM:
+        expected_price = PURCHASE_PRICES[kind] if "covenant_price_current" in hits else None
+        assert result.purchase_price == expected_price
+
+
+@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
+def test_shared_shop_fallback_receives_native_price_after_shelf_short_circuit(
+    monkeypatch, content_pixels
+):
+    observer = build_shop_refresh_observer(TEMPLATES)
+    calls = []
+    priced_refresh = Match((250, 1000), 1.0)
+    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+
+    def locate(_screen, key, *, content_pixels):
+        calls.append(key)
+        return priced_refresh if key == "refresh_button_3" else None
+
+    def fallback(actual_screen, native, *, content_pixels):
+        assert actual_screen is screen
+        assert native is priced_refresh
+        assert content_pixels == (screen.shape[0] == 1080)
+        return shop_evidence.ShopObservation(page=ShopPage.UNKNOWN)
+
+    monkeypatch.setattr(observer, "_locate", locate)
+    monkeypatch.setattr(observer, "_observe_shared_shop", fallback)
+
+    assert observer.observe(screen, content_pixels=content_pixels).page is ShopPage.UNKNOWN
+    assert calls.count("refresh_button_3") == 1
+    assert "buy_button" not in calls
+
+
+@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
+def test_shop_anchors_pass_but_unreadable_shelf_checks_readability_only_once(
+    monkeypatch, content_pixels,
+):
+    observer = build_shop_refresh_observer(TEMPLATES)
+    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+    readability_checks = []
+
+    def locate(_screen, key, *, content_pixels):
+        assert content_pixels == (screen.shape[0] == 1080)
+        return Match((123, 456), 1.0) if key in {"shop_title", "refresh_button_3", "buy_button"} else None
+
+    def unreadable(actual_screen, *, content_pixels):
+        assert actual_screen is screen
+        readability_checks.append(content_pixels)
+        return False
+
+    def must_not_match(_screen, **_kwargs):
+        pytest.fail("Neither native nor shared recognition may scan an unreadable shelf")
+
+    monkeypatch.setattr(observer, "_locate", locate)
+    monkeypatch.setattr(observer, "frame_readable", unreadable)
+    monkeypatch.setattr(observer, "_rows", must_not_match)
+
+    assert observer.observe(screen, content_pixels=content_pixels) == shop_evidence.ShopObservation(
+        page=ShopPage.UNKNOWN,
+    )
+    assert readability_checks == [content_pixels]
+
+
+@pytest.mark.parametrize(
+    ("fixture_dir", "name", "expected"),
+    [
+        ("epic7_shop_refresh", "shop_top_live", "top"),
+        ("epic7_shop_refresh", "shop_bottom_live", "bottom"),
+        ("epic7_shop_refresh", "shop_scroll_top_live_20260914_a", "top"),
+        ("epic7_shop_refresh", "shop_scroll_bottom_live_20260914_a", "bottom"),
+        ("epic7_shop_refresh", "covenant_purchased_row_live_20260831", "top"),
+        ("epic7_shop_refresh_pc", "secret_shop_page_pc_20261104_072013", "top"),
+        ("epic7_shop_refresh", "refresh_confirm_live", None),
+    ],
+)
+def test_shelf_layout_uses_fixed_green_button_phase_on_both_backends(
+    fixture_dir, name, expected,
+):
+    legacy = _screen(name) if fixture_dir == "epic7_shop_refresh" else cv2.cvtColor(
+        cv2.imread(str(ROOT / "tests" / "fixtures" / fixture_dir / f"{name}.png")),
+        cv2.COLOR_BGR2RGB,
+    )
+    assert shelf_layout(legacy) == expected
+    assert shelf_layout(render_view(legacy), content_pixels=True) == expected
+

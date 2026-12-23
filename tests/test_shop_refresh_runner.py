@@ -7,6 +7,7 @@ import pytest
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.games.epic7 import shop_refresh as shop_refresh_module
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind,
     ShopObservation,
@@ -117,8 +118,8 @@ def test_initial_purchases_do_not_enter_paid_hit_rate():
 
 
 def test_shop_stability_signature_does_not_use_exact_animated_fingerprint():
-    first = ShopObservation(page=ShopPage.SHOP, list_fingerprint="0000000000000000")
-    second = ShopObservation(page=ShopPage.SHOP, list_fingerprint="0000000000000003")
+    first = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="0000000000000000")
+    second = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="0000000000000003")
 
     assert (
         ShopRefreshRunner._observation_signature(first)
@@ -323,11 +324,43 @@ def test_route_note_stays_empty_on_a_dry_run():
     assert runner.route_note() == ""
 
 
+@pytest.mark.parametrize("terminal_page", [ShopPage.SHOP, ShopPage.UNKNOWN])
+def test_scroll_low_motion_does_not_accept_hash_or_skip_terminal_review(terminal_page):
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    top = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="0" * 16)
+    apparent_bottom = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="f" * 16)
+    terminal = ShopObservation(page=terminal_page, list_fingerprint=top.list_fingerprint)
+    swipes, seen = [], []
+    clock = _Clock()
+
+    class CountedObserver(_Observer):
+        def observe(self, screen):
+            seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
+    runner = ShopRefreshRunner(
+        machine,
+        _runtime(
+            [_frame(9), _frame(11)] * 2, clock=clock, clicks=[], swipes=swipes, logs=[],
+        ),
+        observer=CountedObserver({9: apparent_bottom, 11: terminal}),
+        sleep=clock.sleep,
+        poll_seconds=.1,
+        transaction_timeout=.2,
+    )
+    with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
+        runner._scroll_to_bottom(_frame(10), top)
+    assert len(swipes) == (2 if terminal_page is ShopPage.SHOP else 1)
+    assert seen == [11] * len(swipes)
+    assert machine.phase is ShopPhase.STOPPED
+
+
 @pytest.mark.parametrize("dropped_input", [False, True])
 def test_purchase_transaction_retries_only_if_needed_and_commits_once(dropped_input):
     row = _row(ShopItemKind.COVENANT)
     source = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         rows=(row,),
         refresh_point=(330, 1045),
         list_fingerprint="source",
@@ -348,7 +381,7 @@ def test_purchase_transaction_retries_only_if_needed_and_commits_once(dropped_in
         row_key="row-sold",
     )
     returned = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         rows=(sold_row,),
         refresh_point=(330, 1045),
         list_fingerprint="sold",
@@ -490,7 +523,7 @@ def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
 )
 def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, expected_attempts):
     row = _row(ShopItemKind.MYSTIC)
-    source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
+    source = ShopObservation(page=ShopPage.SHOP, layout="top", rows=(row,))
     confirm = ShopObservation(
         page=ShopPage.PURCHASE_CONFIRM,
         confirm_point=(1220, 815),
@@ -539,7 +572,7 @@ def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, ex
 
 def test_open_purchase_retries_when_the_same_source_row_remains():
     row = _row(ShopItemKind.COVENANT)
-    source = ShopObservation(page=ShopPage.SHOP, rows=(row,))
+    source = ShopObservation(page=ShopPage.SHOP, layout="top", rows=(row,))
     confirm = ShopObservation(
         page=ShopPage.PURCHASE_CONFIRM,
         confirm_point=(1220, 815),
@@ -547,7 +580,7 @@ def test_open_purchase_retries_when_the_same_source_row_remains():
         purchase_kind=ShopItemKind.COVENANT,
         purchase_price=COVENANT_PRICE,
     )
-    returned = ShopObservation(page=ShopPage.SHOP, rows=(), list_fingerprint="sold")
+    returned = ShopObservation(page=ShopPage.SHOP, layout="top", rows=(), list_fingerprint="sold")
     clock = _Clock()
     clicks: list[tuple[tuple[int, int], str]] = []
     runner = ShopRefreshRunner(
@@ -575,8 +608,8 @@ def test_open_purchase_retries_when_the_same_source_row_remains():
 def test_scroll_requires_motion_then_two_stable_shop_frames():
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
-    top = ShopObservation(page=ShopPage.SHOP, list_fingerprint="top")
-    bottom = ShopObservation(page=ShopPage.SHOP, list_fingerprint="bottom")
+    top = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="top")
+    bottom = ShopObservation(page=ShopPage.SHOP, layout="bottom", list_fingerprint="bottom")
     clock = _Clock()
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
     runner = ShopRefreshRunner(
@@ -607,7 +640,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
     raw = [frame_geometry.render_view(image) for image in legacy]
     observer = build_shop_refresh_observer(TEMPLATES)
     measured = [observer.observe(image) for image in legacy]
-    sequence = {"ordered": (1, 2, 2), "unchanged": (0,) * 12,
+    sequence = {"ordered": (0, 1, 2, 2), "unchanged": (0,) * 12,
                 "bounced": (1,) + (0,) * 11}[path]
 
     def replay(frames, readings, *, native):
@@ -616,13 +649,26 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         clock, clicks, swipes = _Clock(), [], []
         by_frame = {id(frame): result for frame, result in zip(frames, readings, strict=True)}
 
+        capture_count = 0
+        observations = []
+
         class RecordedObservation:
             def observe(self, screen):
+                observations.append(id(screen))
                 return by_frame[id(screen)]
 
+        runtime = _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
+                           swipes=swipes, logs=[])
+        capture = runtime.capture
+
+        def counted_capture():
+            nonlocal capture_count
+            capture_count += 1
+            return capture()
+
+        runtime.capture = counted_capture
         runner = ShopRefreshRunner(
-            machine, _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
-                              swipes=swipes, logs=[]),
+            machine, runtime,
             observer=RecordedObservation(), sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
         )
         if native:
@@ -633,6 +679,15 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
             with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
                 runner._scroll_to_bottom(frames[0], readings[0])
         assert clicks == []
+        if path == "ordered":
+            assert capture_count == 3
+            assert len(observations) == 2
+        elif path == "unchanged":
+            assert capture_count > len(observations) == 2
+            assert observations == [id(frames[0]), id(frames[0])]
+        else:
+            assert 2 < len(observations) < capture_count
+            assert observations[-1] == id(frames[0])
         return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
                                for a, b, ms in swipes]
 
@@ -645,13 +700,16 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
-def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_input):
+@pytest.mark.parametrize("timing_enabled", [False, True])
+def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_input, timing_enabled, monkeypatch):
+    monkeypatch.setenv("EPIC7_SHOP_TIMING", "1" if timing_enabled else "0")
+    logs = []
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
     machine.complete_scroll()
     machine.complete_bottom_scan()
     source = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="old",
         refresh_price=3,
@@ -663,7 +721,7 @@ def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_inp
     )
     unknown = ShopObservation(page=ShopPage.UNKNOWN)
     new_shop = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="new",
         refresh_price=3,
@@ -679,7 +737,7 @@ def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_inp
             clock=clock,
             clicks=clicks,
             swipes=[],
-            logs=[],
+            logs=logs,
         ),
         observer=_Observer({1: confirm, 90: unknown, 20: new_shop}),
         sleep=clock.sleep,
@@ -692,6 +750,19 @@ def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_inp
     actions = [action for _point, action in clicks]
     assert actions.count("open_refresh_confirm") == 1
     assert actions.count("confirm_refresh") == (2 if dropped_input else 1)
+    stage = [line for line in logs if "性能阶段=confirm_refresh " in line]
+    detail = [line for line in logs if "取图明细阶段=confirm_refresh " in line]
+    if timing_enabled:
+        assert len(stage) == len(detail) == 1
+        assert f"输入尝试数={2 if dropped_input else 1} " in stage[0]
+        sequence = "仍在确认框→仍在确认框→" if dropped_input else ""
+        assert (
+            f"刷新回执帧序={sequence}非货架:unknown→货架变化达标待稳定→回执已确认"
+            in detail[0]
+        )
+        assert "ADB普通PNG毫秒/次数=未记录" in detail[0]
+    else:
+        assert stage == detail == []
     assert machine.stats.completed_refreshes == 1
     assert machine.phase is ShopPhase.SCAN_TOP
 
@@ -702,7 +773,7 @@ def test_refresh_without_motion_or_fingerprint_change_stops_without_commit():
     machine.complete_scroll()
     machine.complete_bottom_scan()
     source = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="same",
         refresh_price=3,
@@ -713,13 +784,20 @@ def test_refresh_without_motion_or_fingerprint_change_stops_without_commit():
         cancel_point=(800, 742),
     )
     unchanged = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="same",
         refresh_price=3,
     )
     clock = _Clock()
     clicks: list[tuple[tuple[int, int], str]] = []
+    observations = []
+
+    class CountingObserver(_Observer):
+        def observe(self, screen):
+            observations.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
     runner = ShopRefreshRunner(
         machine,
         _runtime(
@@ -729,7 +807,7 @@ def test_refresh_without_motion_or_fingerprint_change_stops_without_commit():
             swipes=[],
             logs=[],
         ),
-        observer=_Observer({1: confirm, 10: unchanged}),
+        observer=CountingObserver({1: confirm, 10: unchanged}),
         sleep=clock.sleep,
         poll_seconds=1.0,
         transaction_timeout=5.0,
@@ -738,6 +816,7 @@ def test_refresh_without_motion_or_fingerprint_change_stops_without_commit():
     with pytest.raises(RuntimeError, match="刷新结果不明确"):
         runner._refresh_transaction(_frame(10), source)
 
+    assert observations == [1, 1, 10, 10, 10, 10, 10]
     actions = [action for _point, action in clicks]
     assert actions.count("confirm_refresh") == 1
     assert machine.stats.completed_refreshes == 0
@@ -749,7 +828,7 @@ def test_refresh_popup_itself_is_not_counted_as_list_motion():
     machine.complete_scroll()
     machine.complete_bottom_scan()
     source = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="same",
         refresh_price=3,
@@ -760,7 +839,7 @@ def test_refresh_popup_itself_is_not_counted_as_list_motion():
         cancel_point=(800, 742),
     )
     unchanged = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="same",
         refresh_price=3,
@@ -796,7 +875,7 @@ def test_open_refresh_retries_when_the_shop_source_remains():
     machine.complete_scroll()
     machine.complete_bottom_scan()
     source = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="old",
         refresh_price=3,
@@ -807,7 +886,7 @@ def test_open_refresh_retries_when_the_shop_source_remains():
         cancel_point=(800, 742),
     )
     new_shop = ShopObservation(
-        page=ShopPage.SHOP,
+        page=ShopPage.SHOP, layout="top",
         refresh_point=(330, 1045),
         list_fingerprint="new",
         refresh_price=3,
@@ -854,7 +933,7 @@ def test_runner_scans_initial_and_last_refreshed_batch_end_to_end():
     )
     observations = iter(
         [
-            (_frame(10), ShopObservation(page=ShopPage.SHOP, list_fingerprint="initial-top")),
+            (_frame(10), ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="initial-top")),
             (
                 _frame(20),
                 ShopObservation(
@@ -864,8 +943,8 @@ def test_runner_scans_initial_and_last_refreshed_batch_end_to_end():
                     refresh_price=3,
                 ),
             ),
-            (_frame(30), ShopObservation(page=ShopPage.SHOP, list_fingerprint="paid-top")),
-            (_frame(40), ShopObservation(page=ShopPage.SHOP, list_fingerprint="paid-bottom")),
+            (_frame(30), ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="paid-top")),
+            (_frame(40), ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="paid-bottom")),
         ]
     )
     calls = {"stable": 0, "scroll": 0, "refresh": 0}
@@ -895,6 +974,319 @@ def test_runner_scans_initial_and_last_refreshed_batch_end_to_end():
     assert calls == {"stable": 4, "scroll": 2, "refresh": 1}
     assert machine.phase is ShopPhase.COMPLETE
     assert any("本轮汇总" in log for log in logs)
+
+
+@pytest.mark.parametrize(
+    ("unreadable_bottom", "stop_after_scroll", "expected_reads", "replace_frame"),
+    [(False, False, 10, False), (True, False, 12, False), (False, True, 4, False),
+     (False, False, 12, True)],
+)
+def test_runner_hands_off_stable_transaction_frames_to_next_scan(
+    unreadable_bottom, stop_after_scroll, expected_reads, replace_frame
+):
+    def shelf(fingerprint: str, layout: str = "top") -> ShopObservation:
+        return ShopObservation(
+            page=ShopPage.SHOP, layout=layout, list_fingerprint=fingerprint,
+            refresh_point=(330, 1045), refresh_price=3,
+        )
+
+    top = shelf("0000000000000000")
+    bottom = shelf("ffffffffffffffff", "bottom")
+    observations = {
+        10: top, 30: bottom, 31: bottom,
+        40: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 742)),
+        50: top, 70: bottom,
+    }
+    frames = {value: np.full((1080, 1920, 3), value, dtype=np.uint8) for value in observations}
+
+    class CountingObserver(_Observer):
+        def observe(self, screen, *, content_pixels=False):
+            assert content_pixels
+            return super().observe(screen)
+
+        def frame_readable(self, screen, *, content_pixels=False):
+            assert content_pixels
+            return not unreadable_bottom or int(screen[0, 0, 0]) != 30
+
+    clock = _Clock()
+    sent_clicks, swipes, reads, logs = [], [], [], []
+    current = 10
+    reads_at_current = 0
+
+    def capture():
+        nonlocal reads_at_current
+        value = 31 if current == 30 and unreadable_bottom and reads_at_current >= 2 else current
+        reads_at_current += 1
+        reads.append(value)
+        return frames[value]
+
+    def click(point):
+        nonlocal current
+        sent_clicks.append(point)
+        current = {30: 40, 40: 50}[current]
+
+    def swipe(*args):
+        nonlocal current, reads_at_current
+        swipes.append(args)
+        current = {10: 30, 50: 70}[current]
+        reads_at_current = 0
+
+    runtime = Runtime(
+        capture,
+        click,
+        swipe=swipe,
+        emit=logs.append,
+        monotonic=clock.now,
+        raw_landscape_capture=True,
+        stop_requested=lambda: stop_after_scroll and any(
+            "目标=商店底部" in line for line in logs
+        ),
+    )
+    if replace_frame:
+        runtime.set_capture_guard(lambda rt, frame: (frame.copy() if len(reads) == 4 else frame, False))
+    machine = ShopRefreshStateMachine(1)
+    runner = ShopRefreshRunner(
+        machine, runtime,
+        observer=CountingObserver(observations),
+        sleep=clock.sleep,
+    )
+
+    if stop_after_scroll:
+        with pytest.raises(ManualStop):
+            runner.run(max_cycles=1)
+        assert machine.phase is ShopPhase.STOPPED
+        assert not sent_clicks
+        assert len(swipes) == 1
+    else:
+        assert runner.run(max_cycles=1) == 1
+        assert machine.phase is ShopPhase.COMPLETE
+        assert sent_clicks == [(330, 1045), (1120, 742)]
+        assert len(swipes) == 2
+        assert sum("批次底部=扫描完成" in line for line in logs) == 2
+    assert len(reads) == expected_reads
+
+
+@pytest.mark.parametrize("second_row", [False, True], ids=["single", "same-item-second-row"])
+def test_runner_reuses_purchase_receipt_without_rebuying(second_row):
+    row = _row(ShopItemKind.COVENANT)
+    remaining = (_row(ShopItemKind.COVENANT, row_key="row-b", y=520),) if second_row else ()
+    source = ShopObservation(
+        page=ShopPage.SHOP, layout="top", rows=(row, *remaining), list_fingerprint="0000000000000000",
+    )
+    receipt = replace(source, rows=remaining)
+    final_shelf = replace(source, rows=())
+    bottom = replace(final_shelf, layout="bottom", list_fingerprint="ffffffffffffffff")
+    popup = ShopObservation(
+        page=ShopPage.PURCHASE_CONFIRM, confirm_point=(1120, 742),
+        purchase_kind=ShopItemKind.COVENANT, purchase_price=COVENANT_PRICE,
+    )
+    reads: list[int] = []
+
+    class CountingObserver(_Observer):
+        def observe(self, screen):
+            reads.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
+        def frame_readable(self, screen):
+            return True
+
+    frames = [10, 10, 20, 20, 30, 30]
+    if second_row:
+        frames.extend([20, 20, 40, 40])
+    frames.extend([50, 50])
+    clicks, swipes = [], []
+    clock = _Clock()
+    machine = ShopRefreshStateMachine(0)
+    runner = ShopRefreshRunner(
+        machine,
+        _runtime([_frame(v) for v in frames], clock=clock, clicks=clicks, swipes=swipes, logs=[]),
+        observer=CountingObserver({10: source, 20: popup, 30: receipt, 40: final_shelf, 50: bottom}),
+        sleep=clock.sleep,
+    )
+
+    assert runner.run(max_cycles=0) == 0
+    expected_purchases = 2 if second_row else 1
+    assert machine.stats.initial_covenant == expected_purchases
+    assert machine.stats.paid_covenant == 0
+    assert [a for _, a in clicks if a != "backend"] == [
+        "open_purchase_confirm", "confirm_purchase",
+    ] * expected_purchases
+    assert [p for p, action in clicks if action == "open_purchase_confirm"] == (
+        [target.buy_point for target in source.rows]
+    )
+    assert len(swipes) == 1
+    assert reads == frames
+
+
+@pytest.mark.parametrize("invalid_page", [ShopPage.REFRESH_CONFIRM, ShopPage.UNKNOWN])
+@pytest.mark.parametrize("work_seconds", [0.2, 0.8])
+def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, work_seconds):
+    top = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="0000000000000000")
+    bottom = ShopObservation(page=ShopPage.SHOP, layout="bottom", list_fingerprint="ffffffffffffffff")
+    clock, swipes = _Clock(), []
+    frames = [_frame(value) for value in (20, 30, 30)]
+    captured, capture_starts, capture_returns = [], [], []
+
+    class TimedObserver(_Observer):
+        def observe(self, screen):
+            clock.sleep(work_seconds)
+            return super().observe(screen)
+
+    def grab():
+        capture_starts.append(clock.now())
+        clock.sleep(1.2)
+        capture_returns.append(clock.now())
+        frame = frames[len(captured)]
+        captured.append(frame)
+        return frame
+
+    def swipe(*args):
+        swipes.append(args)
+        clock.sleep(.5)
+
+    runtime = Runtime(grab, lambda _: pytest.fail("scroll must not click"),
+                      swipe=swipe, monotonic=clock.now)
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    runner = ShopRefreshRunner(
+        machine, runtime, observer=TimedObserver({20: ShopObservation(page=invalid_page), 30: bottom}),
+        sleep=clock.sleep, poll_seconds=.5,
+    )
+    frame, result = runner._scroll_to_bottom(_frame(10), top)
+    assert result is bottom
+    assert frame is frames[2] and frame is not frames[1]
+    assert machine.phase is ShopPhase.SCAN_BOTTOM
+    assert swipes == [((1300, 850), (1300, 220), 500)]
+    assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
+    assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
+
+
+@pytest.mark.parametrize(
+    ("capture_seconds", "guard_seconds", "observation_seconds", "click_seconds", "expected"),
+    [
+        pytest.param(1.1, 0, .20, .12, 8.54, id="slow-capture-assumptions"),
+        pytest.param(.70, 0, .13, .15, 5.78, id="emulator-budget-example"),
+        pytest.param(.25, 0, .18, .15, 3.59, id="pc-budget-example"),
+        pytest.param(1.1, .25, .20, .12, 10.04, id="overlap-clean-guard-and-evidence"),
+    ],
+)
+@pytest.mark.parametrize("timing_enabled", [False, True])
+def test_steady_shop_round_credits_capture_time_against_poll_waits(
+    capture_seconds, guard_seconds, observation_seconds, click_seconds, expected, timing_enabled, monkeypatch,
+):
+    """Costs are injected, not measured performance. Use the runner to verify the equation."""
+    from auto_game_unified.core.logging_service import format_log_line
+    from auto_game_unified.tools.analyze_shop_timing import analyze
+
+    def shelf(fingerprint, layout="top"):
+        return ShopObservation(
+            page=ShopPage.SHOP, layout=layout, list_fingerprint=fingerprint,
+            refresh_point=(330, 1045), refresh_price=3,
+            shelf_readability_verified=True,
+        )
+
+    views = {
+        10: shelf("0000000000000000"),
+        30: shelf("ffffffffffffffff", "bottom"),
+        40: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 742)),
+        50: shelf("0000000000000000"),
+    }
+    clock = _Clock()
+    current = 10
+    receipts = []
+    timings = []
+    log_lines = []
+    captures = 0
+    sleeps = 0
+    actions = []
+    monkeypatch.setenv("EPIC7_SHOP_TIMING", "1" if timing_enabled else "0")
+    monkeypatch.setattr(shop_refresh_module, "perf_counter_ns", lambda: round(clock.now() * 1e9))
+
+    class TimedObserver(_Observer):
+        def observe(self, screen):
+            clock.sleep(observation_seconds)
+            return super().observe(screen)
+
+        def frame_readable(self, screen):
+            pytest.fail("A verified shelf observation must not re-check the same image")
+
+    def grab():
+        nonlocal captures
+        captures += 1
+        clock.sleep(capture_seconds)
+        return _frame(current)
+
+    def click(point):
+        nonlocal current
+        clock.sleep(click_seconds)
+        actions.append(point)
+        current = {30: 40, 40: 50}[current]
+
+    def swipe(*args):
+        nonlocal current
+        actions.append(args)
+        clock.sleep(args[2] / 1000)
+        assert current in {10, 50}
+        current = 30
+
+    def sleep(seconds):
+        nonlocal sleeps
+        sleeps += 1
+        clock.sleep(seconds)
+
+    def record(message):
+        log_lines.append(format_log_line(message))
+        if "业务成功=刷新 " in message:
+            receipts.append((clock.now(), captures, sleeps))
+        if "性能阶段=" in message:
+            timings.append(message)
+
+    runtime = Runtime(grab, click, swipe=swipe, monotonic=clock.now, emit=record)
+
+    def guard(_runtime, screen):
+        clock.sleep(guard_seconds)
+        return screen, False
+
+    runtime.set_capture_guard(guard)
+    machine = ShopRefreshStateMachine(2)
+    runner = ShopRefreshRunner(machine, runtime, observer=TimedObserver(views), sleep=sleep)
+    assert runner.run(max_cycles=2) == 2
+    assert machine.stats.skystone_spent == 6
+    assert machine.stats.total_gold == 0
+    assert len(receipts) == 2
+    before, after = receipts
+    stage_wait = max(0.0, 0.5 - (capture_seconds + guard_seconds + observation_seconds))
+    round_waits = 3 if stage_wait > 0 else 0
+    assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
+    assert after[0] - before[0] == pytest.approx(expected)
+    assert actions[3:6] == [((1300, 850), (1300, 220), 500), (330, 1045), (1120, 742)]
+    if timing_enabled:
+        parsed = analyze(log_lines)
+        assert parsed["rounds"] == 1
+        assert not parsed["rejected"]
+        assert parsed["median_stages_ms"]["confirm_refresh"]["取图与守卫毫秒"] == pytest.approx(
+            (capture_seconds + guard_seconds) * 2000
+        )
+        assert len(timings) == 7  # Two transactions plus the final scan.
+        assert [line.split("性能阶段=")[1].split()[0] for line in timings[:3]] == [
+            "scroll_bottom", "open_refresh_confirm", "confirm_refresh",
+        ]
+        for line in timings:
+            assert "取图帧数=2 识别帧数=2" in line
+            assert f"取图与守卫毫秒={(capture_seconds + guard_seconds) * 2000:.1f}" in line
+            assert f"商店识别毫秒={observation_seconds * 2000:.1f}" in line
+        for index, line in enumerate(timings[:3]):
+            input_seconds = .5 if index == 0 else click_seconds
+            candidate = input_seconds + capture_seconds + guard_seconds + observation_seconds
+            assert f"输入尝试数=1 输入调用毫秒={input_seconds * 1000:.1f}" in line
+            sleep_seconds = stage_wait
+            assert f"轮询休眠毫秒={sleep_seconds * 1000:.1f} 其他毫秒=0.0" in line
+            assert f"首帧满足转场候选毫秒={candidate * 1000:.1f}" in line
+            assert f"总毫秒={(input_seconds + 2 * (capture_seconds + guard_seconds + observation_seconds) + sleep_seconds) * 1000:.1f}" in line
+    else:
+        assert timings == []
+        assert analyze(log_lines)["rounds"] == 0
+
 
 
 def test_state_machine_accepts_zero_refreshes_but_not_negative():
@@ -930,12 +1322,12 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
         [
             (
                 _frame(10),
-                ShopObservation(page=ShopPage.SHOP, list_fingerprint="initial-top"),
+                ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="initial-top"),
             ),
             (
                 _frame(20),
                 ShopObservation(
-                    page=ShopPage.SHOP,
+                    page=ShopPage.SHOP, layout="top",
                     list_fingerprint="initial-bottom",
                     refresh_point=(330, 1045),
                     refresh_price=3,
@@ -959,6 +1351,11 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
     runner._stable_shop = stable_shop
     runner._scroll_to_bottom = scroll_to_bottom
     runner._refresh_transaction = refresh_transaction
+    def finish_home():
+        assert runner.runtime.popup_guard_light is False
+        assert runner.runtime.popup_full_check_pending is False
+        return None
+    runner.finish_home = finish_home
 
     assert runner.run(max_cycles=0) == 0
 
@@ -973,41 +1370,52 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
     assert runner.resource_exhausted is False
 
 
-def test_runner_stops_when_unbought_target_has_no_same_row_buy_button():
+def test_target_icon_without_same_row_buy_button_or_sold_mark_is_ignored():
+    """只有目标图标、既无同行购买按钮也无 0/1 售罄标记的候选不是货架行。
+
+    PC 购买完成提示层里的商品图标即此形态：忽略该候选，不终止本轮，
+    不改用等待去区分它是否为瞬时元素。
+    """
     machine = ShopRefreshStateMachine(1)
     clock = _Clock()
+    logs: list[str] = []
     runner = ShopRefreshRunner(
         machine,
-        _runtime(
-            [],
-            clock=clock,
-            clicks=[],
-            swipes=[],
-            logs=[],
-        ),
+        _runtime([], clock=clock, clicks=[], swipes=[], logs=logs),
         observer=_Observer({}),
         sleep=clock.sleep,
     )
-    unavailable = ShopRowObservation(
+    non_shelf = ShopRowObservation(
         kind=ShopItemKind.COVENANT,
         item_center=(850, 305),
         buy_point=None,
         item_score=0.91,
         alternate_score=0.20,
-        row_key="unavailable",
+        row_key="non-shelf",
     )
     observation = ShopObservation(
-        page=ShopPage.SHOP,
-        rows=(unavailable,),
+        page=ShopPage.SHOP, layout="top",
+        rows=(non_shelf,),
         list_fingerprint="source",
     )
-    runner._stable_shop = lambda: (_frame(10), observation)
+    calls = {"stable": 0, "scroll": 0}
 
-    with pytest.raises(RuntimeError, match="目标商品缺少同行购买按钮"):
-        runner.run(max_cycles=1)
+    def stable_shop():
+        calls["stable"] += 1
+        return _frame(10), observation
 
-    assert machine.phase is ShopPhase.STOPPED
-    assert "目标商品缺少同行购买按钮" in machine.stats.stop_reason
+    def scroll_to_bottom(_screen, _observation):
+        calls["scroll"] += 1
+        machine.complete_scroll()
+
+    runner._stable_shop = stable_shop
+    runner._scroll_to_bottom = scroll_to_bottom
+
+    assert runner.run(max_cycles=0) == 0
+
+    assert calls == {"stable": 2, "scroll": 1}
+    assert machine.phase is ShopPhase.COMPLETE
+    assert any("忽略非货架行" in line and "non-shelf" in line for line in logs)
 
 
 def test_known_sold_row_remains_known_after_scrolling_to_a_new_y_position():
@@ -1033,7 +1441,7 @@ def test_known_sold_row_remains_known_after_scrolling_to_a_new_y_position():
         alternate_score=0.20,
         row_key="same-item-content",
     )
-    runner._remember_sold(original, ShopObservation(page=ShopPage.SHOP, rows=(original,)))
+    runner._remember_sold(original, ShopObservation(page=ShopPage.SHOP, layout="top", rows=(original,)))
     machine.complete_top_scan()
     machine.complete_scroll()
     moved = ShopRowObservation(
@@ -1079,7 +1487,7 @@ def test_explicit_zero_of_one_row_is_known_sold_before_this_run():
 def test_scroll_does_not_accept_motion_that_returns_to_the_same_top_list():
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
-    top = ShopObservation(page=ShopPage.SHOP, list_fingerprint="top")
+    top = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="top")
     clock = _Clock()
     runner = ShopRefreshRunner(
         machine,
@@ -1210,7 +1618,7 @@ def _drive_observations():
     return [
         (
             _frame(10),
-            ShopObservation(page=ShopPage.SHOP, list_fingerprint="initial-top"),
+            ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="initial-top"),
         ),
         (
             _frame(20),
@@ -1223,11 +1631,11 @@ def _drive_observations():
         ),
         (
             _frame(30),
-            ShopObservation(page=ShopPage.SHOP, list_fingerprint="paid-top"),
+            ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="paid-top"),
         ),
         (
             _frame(40),
-            ShopObservation(page=ShopPage.SHOP, list_fingerprint="paid-bottom"),
+            ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="paid-bottom"),
         ),
     ]
 
@@ -1286,7 +1694,7 @@ def test_friendship_purchases_stop_at_the_per_run_limit():
         list_fingerprint="same-list",
         rows=[_row(ShopItemKind.COVENANT)],
     )
-    empty = ShopObservation(page=ShopPage.SHOP, list_fingerprint="same-list")
+    empty = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="same-list")
     # ⚠️ 这里写死 11 而不是 ``FRIENDSHIP_PURCHASE_LIMIT + 1``：跟着常量走的话，
     # 常量改大测试也跟着改大，就永远「买满常量个」而不是「买满 10 个」——
     # 那是一条自己证明自己的假护栏。
@@ -1321,3 +1729,450 @@ def test_the_friendship_limit_is_ten():
 
     assert FRIENDSHIP_PURCHASE_LIMIT == 10
 
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("case", ["bounce_then_settle", "unreadable_at_timeout"])
+def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    raw = [
+        frame_geometry.render_view(_fixture(f"shop_scroll_{name}_live_20260914_c")).copy()
+        for name in ("top", "peak", "bottom")
+    ]
+    top, peak, bottom = raw
+    covered = top.copy()
+    # Simulate an unreadable title without touching the list fingerprint.
+    covered[:130, :500] = 0
+    assert raw_list_fingerprint(covered, SHOP_LIST_CONTENT_REGION) == raw_list_fingerprint(
+        top, SHOP_LIST_CONTENT_REGION,
+    )
+
+    def replay(*, use_prefilter):
+        source, peak_frame, final = (top, peak, bottom)
+        frames = (
+            [peak_frame, source, source, final, source, final, final]
+            if case == "bounce_then_settle"
+            else [peak_frame, source, source, covered, covered] + [covered] * 8
+        )
+        clock, clicks, swipes, logs = _Clock(), [], [], []
+        runtime = _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs)
+        runtime.raw_landscape_capture = True
+        observations = []
+        observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+        source_observation = observer.observe(source, content_pixels=True)
+        assert source_observation.page is ShopPage.SHOP
+        machine = ShopRefreshStateMachine(1)
+        machine.complete_top_scan()
+        runner = ShopRefreshRunner(
+            machine, runtime, observer=observer, sleep=clock.sleep, poll_seconds=.1,
+            transaction_timeout=.9 if case == "bounce_then_settle" else .4,
+        )
+        observe = runner._observe
+
+        def counted(screen):
+            observations.append(screen)
+            return observe(screen)
+
+        runner._observe = counted
+        if not use_prefilter:
+            runner._scroll_frame_cannot_confirm = lambda _frame, _source: False
+        if case == "bounce_then_settle":
+            screen, observed = runner._scroll_to_bottom(source, source_observation)
+            assert screen is final
+            outcome = observed
+        else:
+            with pytest.raises(RuntimeError, match="最终=unknown"):
+                runner._scroll_to_bottom(source, source_observation)
+            assert observations[-1] is covered
+            outcome = None
+        return (outcome, clicks, swipes, machine.phase, clock.now()), len(observations)
+
+    baseline, old_reads = replay(use_prefilter=False)
+    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
+
+    with recognition_scope():
+        optimized, new_reads = replay(use_prefilter=True)
+        assert any(event["name"] == "shop_scroll_reject" for event in recognition_snapshot())
+    assert optimized == baseline
+    assert len(optimized[2]) == 1
+    assert optimized[1] == []
+    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (4, 2))
+
+
+@pytest.mark.parametrize("capture,interval,expected", [(.05, .5, .15), (.3, .5, 0), (.62, .5, 0), (.3, .8, .2)])
+@pytest.mark.parametrize("guard", ["clear", "popup", "replace", "input"])
+def test_candidate_poll_credits_frame_work_and_prior_pause(
+    capture, interval, expected, guard,
+):
+    clock = _Clock()
+
+    def grab():
+        clock.sleep(capture)
+        return _frame(1)
+
+    runtime = Runtime(grab, lambda point: None, monotonic=clock.now)
+    runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=_Observer({}),
+                               sleep=clock.sleep, poll_seconds=interval)
+
+    def pause(rt, frame):
+        clock.sleep(2)
+        return frame, True
+
+    runtime.set_capture_guard(pause)
+    runtime.capture()
+
+    def check(rt, frame):
+        # Guard processing is part of the credited work for a clean frame.
+        clock.sleep(.3)
+        if guard == "input":
+            rt.click((1, 1), "fixture")
+        return (frame.copy() if guard == "replace" else frame), guard == "popup"
+
+    runtime.set_capture_guard(check)
+    frame = runtime.capture()
+    before = clock.now()
+    runner._wait_for_candidate_poll(None, frame)
+    wait = expected if guard == "clear" else interval
+    assert clock.now() - before == pytest.approx(wait)
+
+
+@pytest.mark.parametrize("slow_open,slow_confirm", [(True, False), (False, True), (True, True), (False, False)])
+@pytest.mark.parametrize("timing", ["0", "1"])
+def test_refresh_samples_after_observed_transition_only(slow_open, slow_confirm, timing, monkeypatch):
+    monkeypatch.setenv("EPIC7_SHOP_TIMING", timing)
+    clock = _Clock()
+    machine = ShopRefreshStateMachine(3)
+    clicks, samples = [], []
+    source = ShopObservation(page=ShopPage.SHOP, layout="top", refresh_point=(330, 1045),
+                             refresh_price=3, list_fingerprint="0" * 16)
+    views = {
+        1: ShopObservation(page=ShopPage.UNKNOWN),
+        2: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 742)),
+        3: replace(source, list_fingerprint="f" * 16),
+    }
+
+    def grab():
+        opening = len(clicks) % 2 == 1
+        late = slow_open if opening else slow_confirm
+        early = late and clock.now() - clicks[-1][1] < .35
+        value = 1 if early else (2 if opening else 3)
+        samples.append(value)
+        clock.sleep(.25)
+        return _frame(value)
+
+    logs = []
+    runtime = Runtime(grab, lambda point: clicks.append((point, clock.now())), monotonic=clock.now,
+                      emit=logs.append)
+    monkeypatch.setattr(shop_refresh_module, "perf_counter_ns", lambda: round(clock.now() * 1e9))
+    runner = ShopRefreshRunner(machine, runtime, observer=_Observer(views), sleep=clock.sleep)
+    for cycle in range(3):
+        machine.complete_top_scan()
+        machine.complete_scroll()
+        machine.complete_bottom_scan()
+        samples.clear()
+        logs.clear()
+        runner._refresh_transaction(_frame(10), source)
+        assert machine.stats.skystone_spent == 3 * (cycle + 1)
+        assert [p for p, _ in clicks] == [(330, 1045), (1120, 742)] * (cycle + 1)
+        details = [line for line in logs if "取图明细阶段=" in line]
+        if timing == "1":
+            assert len(details) == 2
+            for line, slow in zip(details, (slow_open, slow_confirm), strict=True):
+                assert f"首次取图前休眠毫秒={500 if cycle and slow else 0}.0" in line
+        else:
+            assert not details
+        assert samples == ([1] if slow_open and not cycle else []) + [2, 2] + (
+            [1] if slow_confirm and not cycle else []
+        ) + [3, 3]
+
+
+def test_stop_during_initial_sample_delay_prevents_next_capture():
+    clock = _Clock()
+    clicks = []
+    runtime = Runtime(lambda: pytest.fail("capture after stop"), clicks.append,
+                      stop_requested=lambda: clock.now() >= .5, monotonic=clock.now)
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    machine.complete_scroll()
+    machine.complete_bottom_scan()
+    runner = ShopRefreshRunner(machine, runtime, observer=_Observer({}), sleep=clock.sleep)
+    runner._delay_open_sample = True
+    with pytest.raises(ManualStop):
+        runner._refresh_transaction(_frame(1), ShopObservation(
+            page=ShopPage.SHOP, layout="top", refresh_point=(330, 1045), refresh_price=3, list_fingerprint="old",
+        ))
+    assert clicks == [(330, 1045)]
+    assert machine.stats.skystone_spent == 0
+
+
+def test_pending_target_row_without_buy_button_changes_shop_signature():
+    """刷新逐行动画中目标行可能已有图标但按钮未就绪，稳定签名必须保留该行。
+
+    若把缺同行按钮的目标行从观察结果中过滤掉，动画早期连续两帧可能都是空签名，
+    会被“连续两帧相同”误判为稳定并提前确认刷新。
+    """
+    empty = ShopObservation(page=ShopPage.SHOP, layout="top", rows=())
+    pending_row = ShopRowObservation(
+        kind=ShopItemKind.COVENANT,
+        item_center=(850, 305),
+        buy_point=None,
+        item_score=0.91,
+        alternate_score=0.20,
+        row_key="pending-row",
+    )
+    pending = ShopObservation(page=ShopPage.SHOP, layout="top", rows=(pending_row,))
+
+    assert (
+        ShopRefreshRunner._observation_signature(empty)
+        != ShopRefreshRunner._observation_signature(pending)
+    )
+
+
+def _refresh_runner_for_stability(observer_cls, screens):
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    machine.complete_scroll()
+    machine.complete_bottom_scan()
+    clock = _Clock()
+    clicks: list[tuple[tuple[int, int], str]] = []
+    logs: list[str] = []
+    runner = ShopRefreshRunner(
+        machine,
+        _runtime(screens, clock=clock, clicks=clicks, swipes=[], logs=logs),
+        observer=observer_cls(),
+        sleep=clock.sleep,
+        poll_seconds=0.1,
+        open_retry_seconds=0.1,
+    )
+    return machine, runner, logs
+
+
+def test_refresh_waits_for_visually_static_shelf_not_only_target_signature():
+    """动画/滑动中连续帧画面仍在变，即使目标行签名相同也不能确认刷新。"""
+    class CountingObserver(_Observer):
+        def __init__(self):
+            super().__init__({1: ShopObservation(
+                page=ShopPage.REFRESH_CONFIRM,
+                confirm_point=(1120, 742),
+                cancel_point=(800, 742),
+            ), 30: new_shop, 80: new_shop, 90: new_shop})
+            self.seen: list[int] = []
+
+        def observe(self, screen):
+            self.seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
+    source = ShopObservation(
+        page=ShopPage.SHOP, layout="top",
+        refresh_point=(330, 1045),
+        refresh_price=3,
+        list_fingerprint="old",
+    )
+    new_shop = ShopObservation(
+        page=ShopPage.SHOP, layout="top",
+        refresh_point=(330, 1045),
+        refresh_price=3,
+        list_fingerprint="new",
+    )
+    machine, runner, _ = _refresh_runner_for_stability(
+        CountingObserver,
+        [_frame(1), _frame(1), _frame(30), _frame(80), _frame(90), _frame(90)],
+    )
+    observer = runner.observer
+
+    runner._refresh_transaction(_frame(10), source)
+
+    assert observer.seen == [1, 1, 30, 80, 90, 90]
+    assert machine.stats.completed_refreshes == 1
+
+
+def test_refresh_rejects_dark_transition_frames_until_bright_shelf_is_static():
+    """弹窗关闭/换货过渡的整体压暗帧不能当成新货架。"""
+    class CountingObserver(_Observer):
+        def __init__(self):
+            super().__init__({1: ShopObservation(
+                page=ShopPage.REFRESH_CONFIRM,
+                confirm_point=(1120, 742),
+                cancel_point=(800, 742),
+            ), 50: new_shop, 120: new_shop})
+            self.seen: list[int] = []
+
+        def observe(self, screen):
+            self.seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
+    source = ShopObservation(
+        page=ShopPage.SHOP, layout="top",
+        refresh_point=(330, 1045),
+        refresh_price=3,
+        list_fingerprint="old",
+    )
+    new_shop = ShopObservation(
+        page=ShopPage.SHOP, layout="top",
+        refresh_point=(330, 1045),
+        refresh_price=3,
+        list_fingerprint="new",
+    )
+    machine, runner, _ = _refresh_runner_for_stability(
+        CountingObserver,
+        [_frame(1), _frame(1), _frame(50), _frame(50), _frame(120), _frame(120)],
+    )
+    observer = runner.observer
+
+    runner._refresh_transaction(_frame(100), source)
+
+    assert observer.seen == [1, 1, 50, 50, 120, 120]
+    assert machine.stats.completed_refreshes == 1
+
+
+def test_refresh_rejects_bottom_layout_until_new_top_shelf():
+    """刷新后仍是底部版面的旧货架不得确认；必须等新货架回到顶部版面。"""
+    class CountingObserver(_Observer):
+        def __init__(self):
+            super().__init__({
+                1: ShopObservation(
+                    page=ShopPage.REFRESH_CONFIRM,
+                    confirm_point=(1120, 742),
+                    cancel_point=(800, 742),
+                ),
+                30: stale_bottom,
+                80: new_top,
+            })
+            self.seen: list[int] = []
+
+        def observe(self, screen):
+            self.seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+
+    source = ShopObservation(
+        page=ShopPage.SHOP, layout="bottom",
+        refresh_point=(330, 1045), refresh_price=3,
+        list_fingerprint="old",
+    )
+    stale_bottom = replace(source, layout="bottom", list_fingerprint="new")
+    new_top = replace(source, layout="top", list_fingerprint="new")
+    machine, runner, _ = _refresh_runner_for_stability(
+        CountingObserver,
+        [_frame(1), _frame(1), _frame(30), _frame(30), _frame(80), _frame(80)],
+    )
+    observer = runner.observer
+
+    runner._refresh_transaction(_frame(10), source)
+
+    assert observer.seen == [1, 1, 30, 30, 80, 80]
+    assert machine.stats.completed_refreshes == 1
+
+
+def test_scroll_to_bottom_requires_bottom_layout():
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    top = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="top")
+    apparent_bottom = ShopObservation(page=ShopPage.SHOP, layout="top", list_fingerprint="bottom")
+    bottom = ShopObservation(page=ShopPage.SHOP, layout="bottom", list_fingerprint="bottom")
+    clock = _Clock()
+    swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
+    runner = ShopRefreshRunner(
+        machine,
+        _runtime(
+            [_frame(70), _frame(70), _frame(30), _frame(30)],
+            clock=clock, clicks=[], swipes=swipes, logs=[],
+        ),
+        observer=_Observer({70: apparent_bottom, 30: bottom}),
+        sleep=clock.sleep,
+        poll_seconds=0.1,
+        transaction_timeout=1.0,
+    )
+
+    runner._scroll_to_bottom(_frame(10), top)
+
+    assert len(swipes) == 1
+    assert machine.phase is ShopPhase.SCAN_BOTTOM
+
+
+def test_bottom_relay_zero_refresh_scans_bottom_without_extra_swipe():
+    machine = ShopRefreshStateMachine(0)
+    machine.resume_from(ShopPhase.SCAN_BOTTOM)
+    bottom = ShopObservation(
+        page=ShopPage.SHOP, layout="bottom", shelf_readability_verified=True,
+        list_fingerprint="bottom", refresh_price=3, refresh_point=(330, 1045),
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    runner = ShopRefreshRunner(
+        machine, _runtime([_frame(10), _frame(10)], clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=_Observer({10: bottom}), sleep=clock.sleep, poll_seconds=.1,
+    )
+    assert runner.run(max_cycles=0) == 0
+    assert machine.phase is ShopPhase.COMPLETE
+    assert machine.resume_pending is None
+    assert not clicks and not swipes
+    assert not machine.stats.skystone_spent and not machine.stats.total_gold
+    assert not any("批次顶部=扫描完成" in log for log in logs)
+    assert any("批次底部=扫描完成" in log for log in logs)
+
+
+def test_bottom_relay_after_first_refresh_scans_new_top_and_bottom():
+    observations = _drive_observations()
+    observations[1] = (observations[1][0], replace(observations[1][1], layout="bottom"))
+    runner, machine, swipes, scans, logs = _drivable_shop_runner(
+        resumed=True, observations=observations[1:], frames=[_frame(1)] * 3,
+    )
+    assert machine.phase is ShopPhase.SCAN_BOTTOM
+    assert runner.run(max_cycles=1) == 1
+    assert len(scans) == 3
+    assert not swipes
+    assert machine.stats.skystone_spent == 3
+    assert sum("批次顶部=扫描完成" in log for log in logs) == 1
+    assert sum("批次底部=扫描完成" in log for log in logs) == 2
+
+
+@pytest.mark.parametrize("probe_phase,layout", [
+    (ShopPhase.SCAN_TOP, "bottom"), (ShopPhase.SCAN_BOTTOM, "top"),
+])
+def test_relay_changed_layout_stops_before_any_business_input(probe_phase, layout):
+    machine = ShopRefreshStateMachine(1)
+    machine.resume_from(probe_phase)
+    shelf = ShopObservation(
+        page=ShopPage.SHOP, layout=layout, shelf_readability_verified=True,
+        rows=(_row(ShopItemKind.COVENANT),), refresh_point=(330, 1045), refresh_price=3,
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    runner = ShopRefreshRunner(
+        machine, _runtime([_frame(10), _frame(10)], clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=_Observer({10: shelf}), sleep=clock.sleep, poll_seconds=.1,
+    )
+    with pytest.raises(RuntimeError, match="接力货架版面变化"):
+        runner.run(max_cycles=1)
+    assert not clicks and not swipes
+    assert machine.stats.completed_refreshes == 0 and machine.stats.total_gold == 0
+
+
+def test_relay_requires_static_frames_even_if_layout_and_target_signature_agree():
+    machine = ShopRefreshStateMachine(0)
+    machine.resume_from(ShopPhase.SCAN_BOTTOM)
+    shelf = ShopObservation(
+        page=ShopPage.SHOP, layout="bottom", shelf_readability_verified=True,
+        list_fingerprint="same",
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    frames = [_frame(10), _frame(30), _frame(50), _frame(50)]
+    seen = []
+    class Observer(_Observer):
+        def observe(self, screen):
+            seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+    runner = ShopRefreshRunner(
+        machine, _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=Observer({i: shelf for i in (10, 30, 50)}),
+        sleep=clock.sleep, poll_seconds=.1,
+    )
+    assert runner.run(max_cycles=0) == 0
+    assert seen == [10, 30, 50, 50]
+    assert not clicks and not swipes
+
+
+@pytest.mark.parametrize("phase", [ShopPhase.WAIT_PURCHASE_CONFIRM, ShopPhase.READY_REFRESH, ShopPhase.COMPLETE])
+def test_relay_cannot_enter_transaction_or_terminal_phase(phase):
+    machine = ShopRefreshStateMachine(0)
+    with pytest.raises(ValueError, match="接力阶段无效"):
+        machine.resume_from(phase)
+    assert machine.phase is ShopPhase.SCAN_TOP

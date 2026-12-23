@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
     find_template, load_template, locate_with_fallback, scan_unique_template,
@@ -814,8 +815,11 @@ class _PopupRegionReader:
 
     def exact(
         self, region: tuple[int, int, int, int], literal: str, *, white_text: bool = False,
+        prefer_white_mask: bool = False,
     ) -> Match | None:
         options = {"white_text": True} if white_text else {}
+        if prefer_white_mask:
+            options["prefer_white_mask"] = True
         width, height = _REFERENCE_SIZE
         if (self.content_render is None and self.screen.shape == (height, width, 3)
                 and self.screen.dtype == np.uint8):
@@ -2000,6 +2004,68 @@ class Epic7GlobalPopupGuard:
             return True
         return match is not None
 
+    def _find_light_popup(
+        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
+        """秘密商店专用快速检查：网络重连、网页网络错误、日期变更、登录奖励。
+
+        由商店 Runner 显式启用；首次完整检查和离店公共守卫由运行作用域控制。
+        这四类之外的通知不在此分支检查，不能把它当成其他路线的完整守卫。
+        """
+        if content_render is not None:
+            require_reference_window_source(screen, content_render)
+        options = {} if content_render is None else {"content_render": content_render}
+        native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
+        if self.templates.retry_button is not None:
+            if native_only:
+                raise ValueError("custom network retry requires legacy full-frame evidence")
+            match = find_network_retry(screen, self.templates)
+        else:
+            match = find_network_retry(screen, self.templates, **options)
+        if match is not None:
+            return (
+                match,
+                "network",
+                "retry-network",
+                "network_retry_failed",
+                f"网络异常提示重试操作{_MAX_POPUP_CLICKS}次后仍未消失",
+            )
+        if self.web_network_error_templates is not None:
+            match = find_web_network_error_close(
+                screen, self.web_network_error_templates, **options,
+            )
+            if match is not None:
+                return (
+                    match,
+                    "web_network_error",
+                    "dismiss-web-network-error",
+                    "web_network_error_failed",
+                    f"网页「网络错误」右上角的 X 点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        if self.date_change_templates is not None:
+            with capture_part("date_change"):
+                match = find_date_change_close(screen, self.date_change_templates, prefer_white_mask=True, **options)
+            if match is not None:
+                return (
+                    match,
+                    "date_change",
+                    "dismiss-date-change",
+                    "date_change_failed",
+                    f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        if self.login_reward_templates is not None:
+            with capture_part("login_reward"):
+                match = find_login_reward_close(screen, self.login_reward_templates, prefer_white_mask=True, **options)
+            if match is not None:
+                return (
+                    match,
+                    "login_reward",
+                    "dismiss-login-reward",
+                    "login_reward_failed",
+                    f"「获得登录奖励」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                )
+        return None, None, None, None, None
+
     def _find_popup(
         self,
         screen: np.ndarray,
@@ -2007,6 +2073,7 @@ class Epic7GlobalPopupGuard:
         allow_battle_start: bool = True,
         allow_unknown_popup: bool = False,
         content_render: np.ndarray | None = None,
+        light: bool = False,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
         """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。
 
@@ -2019,7 +2086,12 @@ class Epic7GlobalPopupGuard:
 
         ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
         门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
+
+        ``light`` 仅用于秘密商店作用域，限制为该路线登记的四类通知；
+        默认 False 保持公共完整检查。
         """
+        if light:
+            return self._find_light_popup(screen, content_render=content_render)
         if content_render is not None:
             require_reference_window_source(screen, content_render)
         options = {} if content_render is None else {"content_render": content_render}
@@ -2117,7 +2189,8 @@ class Epic7GlobalPopupGuard:
                     f"「战斗开始」确认弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.date_change_templates is not None:
-            match = find_date_change_close(screen, self.date_change_templates, **options)
+            with capture_part("date_change"):
+                match = find_date_change_close(screen, self.date_change_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2127,7 +2200,8 @@ class Epic7GlobalPopupGuard:
                     f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.login_reward_templates is not None:
-            match = find_login_reward_close(screen, self.login_reward_templates, **options)
+            with capture_part("login_reward"):
+                match = find_login_reward_close(screen, self.login_reward_templates, **options)
             if match is not None:
                 return (
                     match,
@@ -2356,23 +2430,24 @@ class Epic7GlobalPopupGuard:
                     f"新的每周排名弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.weekly_rank_select_templates is not None:
-            choice = find_weekly_rank_select_action(
-                screen,
-                self.weekly_rank_select_templates,
-                reward=self.weekly_reward,
-                **options,
-            )
-            if choice is not None:
-                match, action = choice
-                return (
-                    match,
-                    "weekly_rank_select",
-                    action,
-                    "weekly_rank_select_failed",
-                    f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+            with capture_part("weekly_rank"):
+                choice = find_weekly_rank_select_action(
+                    screen,
+                    self.weekly_rank_select_templates,
+                    reward=self.weekly_reward,
+                    **options,
                 )
-            if _find_weekly_rank_choice_title(screen, **options) is not None:
-                raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
+                if choice is not None:
+                    match, action = choice
+                    return (
+                        match,
+                        "weekly_rank_select",
+                        action,
+                        "weekly_rank_select_failed",
+                        f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
+                    )
+                if _find_weekly_rank_choice_title(screen, **options) is not None:
+                    raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
         if self.knights_growth_rank_templates is not None:
             match = find_knights_growth_rank_close(
                 screen,
@@ -2463,6 +2538,12 @@ class Epic7GlobalPopupGuard:
         if original_pixels and (allow_unknown_popup or self.templates.retry_button is not None):
             # No unsupported whole-image fallback can silently become a miss.
             raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
+        # 只有秘密商店 Runner 设置轻量标志；首次商店抓帧消耗完整检查标志。
+        # 离店、异常或其他路线默认使用原公共完整守卫。
+        light = bool(getattr(runtime, "popup_guard_light", False))
+        if light and bool(getattr(runtime, "popup_full_check_pending", False)):
+            runtime.popup_full_check_pending = False
+            light = False
         while True:
             # Bind each retry to its own capture. Historical inputs with real
             # margin pixels cannot use a view that treats those pixels as zeros.
@@ -2479,6 +2560,7 @@ class Epic7GlobalPopupGuard:
                 allow_battle_start=allow_battle_start,
                 allow_unknown_popup=allow_unknown_popup,
                 content_render=content_render,
+                light=light,
             )
             if match is None:
                 if active_popup is not None:
@@ -2858,9 +2940,10 @@ def _find_shared_notice_close(
     close_text: str,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     reader = _PopupRegionReader(screen, content_render)
-    title = reader.exact(title_region, title_text)
+    title = reader.exact(title_region, title_text, prefer_white_mask=prefer_white_mask)
     if title is None:
         return None
     close = reader.exact(close_region, close_text)
@@ -2884,13 +2967,14 @@ def find_date_change_close(
     templates: DateChangeTemplates,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
             _DATE_CHANGE_CLOSE_REGION, "点击关闭",
-            content_render=content_render,
+            content_render=content_render, prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -2909,13 +2993,14 @@ def find_login_reward_close(
     templates: LoginRewardTemplates,
     *,
     content_render: np.ndarray | None = None,
+    prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
     if templates.shared_only:
         return _find_shared_notice_close(
             screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
             _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
-            content_render=content_render,
+            content_render=content_render, prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None

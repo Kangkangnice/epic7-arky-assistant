@@ -1,13 +1,17 @@
-"""Simulator-only secret-shop refresh state and transaction runner."""
+"""双端秘密商店专用事务执行器；不改变其他路线的公共转场与识别契约。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from os import environ
+from time import perf_counter_ns
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
 import cv2
 import numpy as np
 
+from auto_game_unified.core.capture_timing import CapturePart, CaptureTiming
+from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
@@ -22,12 +26,14 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     PURCHASE_PRICES,
     ROW_FINGERPRINT_CHANGED_ROWS,
     ROW_FINGERPRINT_TOTAL_BITS,
+    SHOP_LIST_CONTENT_REGION,
     ShopItemKind,
     ShopObservation,
     ShopPage,
     ShopRefreshObserver,
     ShopRowObservation,
     changed_shop_rows,
+    raw_list_fingerprint,
     raw_shop_scroll_difference,
     shop_fingerprint_distance,
 )
@@ -216,6 +222,28 @@ class ShopRefreshStateMachine:
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
         self.content_pixels = content_pixels
+        self.resume_pending: ShopPhase | None = None
+
+    @property
+    def state(self) -> ShopPhase:
+        """公开接力落点状态，与现有扫描阶段一致。"""
+        return self.phase
+
+    def resume_from(self, state: ShopPhase) -> None:
+        """仅选择本次启动的扫描阶段，不补记扫描、购买或刷新。"""
+        self._require(ShopPhase.SCAN_TOP)
+        if state not in {ShopPhase.SCAN_TOP, ShopPhase.SCAN_BOTTOM}:
+            raise ValueError("刷书签接力阶段无效")
+        if (
+            self.resume_pending is not None
+            or self.stats.completed_refreshes
+            or self.stats.total_gold
+            or self.pending_purchase is not None
+            or self.pending_refresh is not None
+        ):
+            raise RuntimeError("刷书签接力仅允许在本次任务开始时")
+        self.phase = state
+        self.resume_pending = state
 
     @property
     def completed_cycles(self) -> int:
@@ -359,24 +387,10 @@ def detect_resume_point(
     *,
     observed_page: Optional[str] = None,
 ) -> Optional[ResumePoint]:
-    """刷书签开局接力：认出「人已经把游戏停在秘密商店页」就就地接管。
+    """识别稳定货架的顶部或底部，选择已有扫描阶段。
 
-    这条路线的 10 个 phase（SCAN_TOP / WAIT_SCROLL_RESULT / … / STOPPED）**不是
-    10 个页面** —— 整轮都待在同一张秘密商店页上，它们是内部阶段、不是可停靠画面。
-    所以接力的判据只有一个：**这一帧就是秘密商店**。
-
-    判据与导航器的「秘密商店」页面识别**同源**：两边都调 `ShopRefreshObserver`，
-    都要求「商店标题 + 立即更新(3 空窗) + 购买按钮」三个锚点同时过阈，所以不会各认
-    一套、也不会出现「导航说在商店、接力说不在」。
-
-    接力只跳过进店导航。从货架顶部开始是两种入口的共同前提；不拨内部阶段，
-    也不执行额外的滑动。
-
-    弹窗（刷新确认 / 购买确认）**故意不接力**：``return_home`` 的那一下 Back 会先把
-    弹窗关掉，下一帧扫到商店页就地接管，没必要为弹窗单独建判据。
-
-    ``observed_page`` 是导航器认出来的页面名；本路线判据自带观察器，用不上它，
-    保留形参只为与其它路线的探针签名保持一致。
+    接力只选择落点，不执行额外滑动或交易。版面未知及确认弹窗均交回公共导航；
+    真正扫描前由 Runner 重新取帧核对该落点。
     """
     del observed_page
     observer = machine.observer
@@ -388,7 +402,125 @@ def detect_resume_point(
     )
     if observation.page is not ShopPage.SHOP:
         return None
-    return ResumePoint("秘密商店")
+    if observation.layout == "top":
+        return ResumePoint("秘密商店", ShopPhase.SCAN_TOP)
+    if observation.layout == "bottom":
+        return ResumePoint("秘密商店", ShopPhase.SCAN_BOTTOM)
+    return None
+
+
+@dataclass
+class _ShopTiming:
+    started: int
+    capture_ns: int = 0
+    observation_ns: int = 0
+    frames: int = 0
+    observations: int = 0
+    dispatch_ns: int = 0
+    dispatch_attempts: int = 0
+    poll_sleep_ns: int = 0
+    initial_wait_ns: int = 0
+    first_candidate_ns: int | None = None
+    capture_breakdown: CaptureTiming = field(default_factory=CaptureTiming)
+    frame_costs: list[str] = field(default_factory=list)
+    receipt_frames: list[str] = field(default_factory=list)
+
+    def note_receipt_frame(self, label: str) -> None:
+        if len(self.receipt_frames) < 20:
+            self.receipt_frames.append(label)
+        elif len(self.receipt_frames) == 20:
+            self.receipt_frames.append("更多帧省略")
+
+    def _part(self, part: CapturePart) -> str:
+        n = self.capture_breakdown.calls[part]
+        return f"{self.capture_breakdown.elapsed_ns[part] / 1e6:.1f}/{n}" if n else "未记录"
+
+    def click(self, runtime: Runtime, point: tuple[int, int], action: str) -> None:
+        started = perf_counter_ns()
+        self.dispatch_attempts += 1
+        try:
+            runtime.click(point, action)
+        finally:
+            self.dispatch_ns += perf_counter_ns() - started
+
+    def swipe(
+        self, runtime: Runtime, start: tuple[int, int], end: tuple[int, int],
+        duration_ms: int, action: str,
+    ) -> None:
+        started = perf_counter_ns()
+        self.dispatch_attempts += 1
+        try:
+            runtime.swipe(start, end, duration_ms, action)
+        finally:
+            self.dispatch_ns += perf_counter_ns() - started
+
+    def wait(self, sleep: Callable[[float], None], duration: float) -> None:
+        started = perf_counter_ns()
+        try:
+            sleep(duration)
+        finally:
+            self.poll_sleep_ns += perf_counter_ns() - started
+
+    def note_candidate(self) -> None:
+        if self.first_candidate_ns is None:
+            self.first_candidate_ns = perf_counter_ns() - self.started
+
+    def capture(self, runtime: Runtime) -> np.ndarray:
+        started = perf_counter_ns()
+        parts = self.capture_breakdown.elapsed_ns
+        callback, guard = parts["callback"], parts["runtime_guard"]
+        with self.capture_breakdown.collect():
+            screen = runtime.capture()
+        self.capture_ns += perf_counter_ns() - started
+        self.frame_costs.append(
+            f"{(parts['callback'] - callback) / 1e6:.1f}/{(parts['runtime_guard'] - guard) / 1e6:.1f}"
+        )
+        self.frames += 1
+        return screen
+
+    def observe(
+        self, observe: Callable[[np.ndarray], ShopObservation], screen: np.ndarray,
+    ) -> ShopObservation:
+        started = perf_counter_ns()
+        observation = observe(screen)
+        elapsed = perf_counter_ns() - started
+        self.observation_ns += elapsed
+        self.frame_costs[-1] += f"/{elapsed / 1e6:.1f}/{observation.page.value}"
+        self.observations += 1
+        return observation
+
+    def report(self, runtime: Runtime, stage: str, result: str) -> None:
+        total_ns = perf_counter_ns() - self.started
+        other_ns = total_ns - self.capture_ns - self.observation_ns - self.dispatch_ns - self.poll_sleep_ns
+        candidate_ms = (
+            "未记录" if self.first_candidate_ns is None else f"{self.first_candidate_ns / 1e6:.1f}"
+        )
+        runtime.log(
+            f"模式=刷书签 性能阶段={stage} 结果={result} 取图帧数={self.frames} "
+            f"识别帧数={self.observations} 取图与守卫毫秒={self.capture_ns / 1e6:.1f} "
+            f"商店识别毫秒={self.observation_ns / 1e6:.1f} "
+            f"输入尝试数={self.dispatch_attempts} 输入调用毫秒={self.dispatch_ns / 1e6:.1f} "
+            f"轮询休眠毫秒={self.poll_sleep_ns / 1e6:.1f} 其他毫秒={other_ns / 1e6:.1f} "
+            f"首帧满足转场候选毫秒={candidate_ms} 总毫秒={total_ns / 1e6:.1f}"
+        )
+        transports = ",".join(f"{name}:{n}" for name, n in self.capture_breakdown.transports.items())
+        runtime.log(
+            f"模式=刷书签 取图明细阶段={stage} "
+            f"回调毫秒/次数={self._part('callback')} "
+            f"运行守卫含补图毫秒/次数={self._part('runtime_guard')} "
+            f"ADB普通PNG毫秒/次数={self._part('adb_png')} "
+            f"ADB同会话校验与取图毫秒/次数={self._part('adb_guarded')} "
+            f"解码毫秒/次数={self._part('decode')} "
+            f"首次取图前休眠毫秒={self.initial_wait_ns / 1e6:.1f} "
+            f"周排名毫秒/次数={self._part('weekly_rank')} 日期毫秒/次数={self._part('date_change')} "
+            f"登录毫秒/次数={self._part('login_reward')} "
+            f"WGC建立毫秒/次数={self._part('wgc_start')} WGC等帧毫秒/次数={self._part('wgc_wait')} "
+            f"WGC校验毫秒/次数={self._part('wgc_validate')} WGC转换毫秒/次数={self._part('wgc_convert')} "
+            f"WGC重试等待毫秒/次数={self._part('wgc_retry')} "
+            f"逐帧回调/守卫/识别毫秒/页面={','.join(self.frame_costs)} "
+            f"底层取图尝试={transports or '未记录'}"
+            + (" 刷新回执帧序=" + "→".join(self.receipt_frames) if self.receipt_frames else "")
+        )
 
 
 class ShopRefreshRunner:
@@ -425,6 +557,10 @@ class ShopRefreshRunner:
         self.friendship_enabled = friendship_enabled
         self.friendship_limit = friendship_limit
         self.now = runtime.now
+        self._shop_timing = environ.get("EPIC7_SHOP_TIMING") == "1"
+        # Scheduling hints only. Never carry a frame or a transaction decision forward.
+        self._delay_open_sample = False
+        self._delay_refresh_sample = False
         self.resource_exhausted = False
         self._sold_slots: set[tuple[int, ShopPhase, ShopItemKind, int]] = set()
         self._sold_rows: set[tuple[int, ShopItemKind, str]] = set()
@@ -433,6 +569,54 @@ class ShopRefreshRunner:
         # `ModeRunnerBase._close_out`，所以这里必须自己声明、自己调用。
         # 契约同基类：**绝不抛异常**，失败返回原因字符串（退出码不变）。
         self.finish_home: Callable[[], Optional[str]] | None = None
+
+    def _start_timing(self) -> _ShopTiming | None:
+        return _ShopTiming(perf_counter_ns()) if self._shop_timing else None
+
+    def _timed_click(self, timing: _ShopTiming | None, point: tuple[int, int], action: str) -> None:
+        if timing is None:
+            self.runtime.click(point, action)
+        else:
+            timing.click(self.runtime, point, action)
+
+    def _poll_wait(
+        self, timing: _ShopTiming | None, *, after_frame_work_seconds: float = 0.0,
+    ) -> None:
+        interval_remaining = self.poll_seconds - max(0.0, after_frame_work_seconds)
+        if interval_remaining <= 0.0:
+            return
+        if timing is None:
+            self.sleep(interval_remaining)
+        else:
+            timing.wait(self.sleep, interval_remaining)
+
+    def _wait_before_sample(self, timing: _ShopTiming | None) -> None:
+        # The first immediate sample previously caught a transition. Allow at
+        # most one normal poll before sampling, inside the existing deadline.
+        if 0 < self.poll_seconds <= 0.5 and self.poll_seconds < self.transaction_timeout:
+            self.runtime.check_stop()
+            self._poll_wait(timing)
+            if timing is not None:
+                timing.initial_wait_ns = timing.poll_sleep_ns
+            self.runtime.check_stop()
+
+    def _wait_after_frame(self, timing: _ShopTiming | None, screen: np.ndarray) -> None:
+        # 秘密商店专用轮询：取图、守卫和当前观察耗时抵扣本路线轮询间隔；
+        # 取图本身占满间隔时不再补等。PC 后台取图虽快，
+        # 守卫与识别合计仍是真实处理时间，只补足剩余部分到整拍间隔。守卫处理
+        # 过弹窗、替换图像或刚发过输入（时间戳已清空）时保留完整等待。
+        returned = self.runtime.capture_returned_at(screen)
+        capture_elapsed = self.runtime.capture_elapsed(screen)
+        if returned is None or capture_elapsed is None:
+            self._poll_wait(timing)
+            return
+        work = capture_elapsed + max(0.0, self.now() - returned)
+        self._poll_wait(timing, after_frame_work_seconds=work)
+
+    def _wait_for_candidate_poll(
+        self, timing: _ShopTiming | None, screen: np.ndarray,
+    ) -> None:
+        self._wait_after_frame(timing, screen)
 
     def _uses_original_capture(self) -> bool:
         return getattr(self.runtime, "raw_landscape_capture", False) is True
@@ -447,6 +631,18 @@ class ShopRefreshRunner:
             return self.observer.frame_readable(screen, content_pixels=True)
         return self.observer.frame_readable(screen)
 
+    def _shelf_readable(self, screen: np.ndarray, observation: ShopObservation) -> bool:
+        return observation.page is ShopPage.SHOP and (
+            observation.shelf_readability_verified or self._frame_readable(screen)
+        )
+
+    @staticmethod
+    def _shelf_brightness(screen: np.ndarray) -> float:
+        """货架区域平均亮度，用于识别弹窗关闭/换货过渡时的整体压暗画面。"""
+        if screen.ndim == 3 and screen.shape[0] >= 1080 and screen.shape[1] >= 1920:
+            return float(screen[140:1080, 650:1920].mean())
+        return float(screen.mean())
+
     def _frame_difference(self, before: np.ndarray, after: np.ndarray) -> float:
         if self._uses_original_capture():
             return raw_shop_scroll_difference(before, after)
@@ -460,7 +656,8 @@ class ShopRefreshRunner:
                 f"{bool(row.buy_point)}:{row.sold_out}"
                 for row in observation.rows
             )
-            return f"shop:{rows}"
+            # 版面未停稳时签名单独标出，调用方还须拒绝它参与稳定确认。
+            return f"shop:{observation.layout or 'unsettled'}:{rows}"
         if observation.page is ShopPage.PURCHASE_CONFIRM:
             return (
                 f"purchase:{observation.purchase_kind.value}:"
@@ -506,6 +703,8 @@ class ShopRefreshRunner:
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         last_observation: ShopObservation | None = None
+        relay = page is ShopPage.SHOP and self.machine.resume_pending is not None
+        previous_relay_screen: np.ndarray | None = None
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
@@ -514,11 +713,33 @@ class ShopRefreshRunner:
             signature = self._observation_signature(observation)
             # 页面签名稳定之外，还须确认画面可读；黑帧不能用于推断商品或购买按钮缺失。
             # 不可读帧继续等待，超时保留诊断帧。
-            if (
+            ready = (
                 stable.update(signature)
                 and observation.page is page
-                and self._frame_readable(screen)
-            ):
+                and (page is not ShopPage.SHOP or observation.layout is not None)
+            )
+            if relay:
+                # 接力首次扫描必须看到连续两张可读且静止的货架帧；
+                # 版面相同不等于货架停止移动。常规循环仍沿用原判据。
+                readable = (
+                    observation.page is ShopPage.SHOP
+                    and observation.layout is not None
+                    and self._shelf_readable(screen, observation)
+                )
+                if not readable:
+                    stable.reset()
+                    previous_relay_screen = None
+                    ready = False
+                else:
+                    visually_static = (
+                        previous_relay_screen is not None
+                        and self._frame_difference(previous_relay_screen, screen) < 2.0
+                    )
+                    previous_relay_screen = screen
+                    ready = ready and visually_static
+            elif ready:
+                ready = self._shelf_readable(screen, observation)
+            if ready:
                 return screen, observation
             self.sleep(self.poll_seconds)
         scores = dict(last_observation.scores or {}) if last_observation else {}
@@ -594,33 +815,49 @@ class ShopRefreshRunner:
         source_point: Callable[[ShopObservation], tuple[int, int] | None],
         source_screen: np.ndarray | None = None,
     ) -> tuple[np.ndarray, ShopObservation]:
+        timing = self._start_timing() if target_page is ShopPage.REFRESH_CONFIRM else None
         retry = SourceRetryGate(retry_seconds=self.open_retry_seconds, now=self.now)
         self.runtime.log(
             f"模式=刷书签 执行动作={action} 尝试=1/{retry.max_attempts}"
         )
         with operation_basis(self.runtime, source_screen):
-            self.runtime.click(point, action)
+            self._timed_click(timing, point, action)
         deadline = self.now() + self.transaction_timeout
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         # 记录等待期间连续去重的页面序列，供转场超时诊断。
         seen_pages: list[str] = []
+        opening_refresh = target_page is ShopPage.REFRESH_CONFIRM
+        if opening_refresh and self._delay_open_sample:
+            self._wait_before_sample(timing)
         while self.now() < deadline:
-            screen = self.runtime.capture()
+            screen = timing.capture(self.runtime) if timing else self.runtime.capture()
             last_screen = screen
-            observation = self._observe(screen)
+            observation = timing.observe(self._observe, screen) if timing else self._observe(screen)
+            if opening_refresh and not seen_pages and observation.page in (source_page, ShopPage.UNKNOWN):
+                self._delay_open_sample = not self._delay_open_sample
             if not seen_pages or seen_pages[-1] != observation.page.value:
                 seen_pages.append(observation.page.value)
             signature = self._observation_signature(observation)
+            if timing is not None and observation.page is target_page:
+                timing.note_candidate()
             if stable.update(signature) and observation.page is target_page:
                 retry_recovered(self.runtime, f"商店重试 {action}")
+                if timing:
+                    timing.report(self.runtime, action, "已确认")
                 return screen, observation
-            if self._retry_input(
-                retry, observation, action=action, screen=screen, source_page=source_page,
+            retried = self._retry_input(
+                retry, observation, action=action, screen=screen, source_page=source_page, timing=timing,
                 point=source_point(observation) if observation.page is source_page else None,
-            ):
+            )
+            if retried:
                 stable.reset()
-            self.sleep(self.poll_seconds)
+            if not retried and observation.page is target_page is ShopPage.REFRESH_CONFIRM:
+                self._wait_for_candidate_poll(timing, screen)
+            else:
+                self._wait_after_frame(timing, screen)
+        if timing:
+            timing.report(self.runtime, action, "超时")
         raise self._failure(
             f"等待页面[{target_page.value}]超时，来源重试已耗尽 "
             f"点击={retry.attempts}次 期间页面={'→'.join(seen_pages) or '无'}",
@@ -636,6 +873,7 @@ class ShopRefreshRunner:
         source_page: ShopPage,
         point: tuple[int, int] | None,
         screen: np.ndarray | None = None,
+        timing: _ShopTiming | None = None,
     ) -> bool:
         """来源页仍在、当前控件可操作且预算尚在时补点。
 
@@ -654,7 +892,7 @@ class ShopRefreshRunner:
             f"尝试={retry.attempts}/{retry.max_attempts}"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(point, action)
+            self._timed_click(timing, point, action)
         return True
 
     def _purchase_transaction(
@@ -662,7 +900,7 @@ class ShopRefreshRunner:
         row: ShopRowObservation,
         source: ShopObservation,
         source_screen: np.ndarray | None = None,
-    ) -> None:
+    ) -> tuple[np.ndarray, ShopObservation] | None:
         del source
         self.machine.begin_purchase(row)
         self.runtime.log(
@@ -742,8 +980,10 @@ class ShopRefreshRunner:
             )
             if observation.page is ShopPage.SHOP:
                 signature = self._observation_signature(observation)
-                if stable.update(signature) and not self._pending_row_visible(
-                    observation
+                if (
+                    observation.layout is not None
+                    and stable.update(signature)
+                    and not self._pending_row_visible(observation)
                 ):
                     self.machine.complete_purchase(
                         target_row_still_visible=False
@@ -755,7 +995,7 @@ class ShopRefreshRunner:
                         "判定依据=货架稳定且未识别到原可买货位 "
                         f"本轮统计={self.machine.stats.summary()}"
                     )
-                    return
+                    return screen, observation
             else:
                 stable.reset()
             self.sleep(self.poll_seconds)
@@ -768,11 +1008,31 @@ class ShopRefreshRunner:
             evidence=purchase_evidence,
         )
 
+    def _scroll_frame_cannot_confirm(self, screen: np.ndarray, source: ShopObservation) -> bool:
+        # A failed cheap check never proves where the list is. The timeout
+        # path still observes the final guarded frame before allowing a retry.
+        if (
+            not self._uses_original_capture() or type(self.observer) is not ShopRefreshObserver
+            or not source.list_fingerprint
+        ):
+            return False
+        fingerprint = raw_list_fingerprint(screen, SHOP_LIST_CONTENT_REGION)
+        distance = shop_fingerprint_distance(fingerprint, source.list_fingerprint)
+        if distance >= LIST_FINGERPRINT_CHANGE_BITS:
+            return False
+        record_observation(
+            "shop_scroll_reject", "fingerprint", "insufficient_change",
+            frame=screen, details={"distance": distance, "required": LIST_FINGERPRINT_CHANGE_BITS},
+        )
+        return True
+
     def _scroll_to_bottom(
         self,
         source_screen: np.ndarray,
         source: ShopObservation,
-    ) -> None:
+    ) -> tuple[np.ndarray, ShopObservation]:
+        timing = self._start_timing()
+        observe = (lambda screen: timing.observe(self._observe, screen)) if timing else self._observe
         peak_screen = source_screen
         peak_difference = 0.0
         input_screen = source_screen
@@ -781,20 +1041,23 @@ class ShopRefreshRunner:
                 f"模式=刷书签 动作候选=scroll_bottom 尝试={attempt}/2"
             )
             with operation_basis(self.runtime, input_screen):
-                self.runtime.swipe(
-                    self._SCROLL_START,
-                    self._SCROLL_END,
-                    self._SCROLL_DURATION_MS,
-                    "shop-scroll-bottom",
-                )
+                if timing is None:
+                    self.runtime.swipe(
+                        self._SCROLL_START, self._SCROLL_END, self._SCROLL_DURATION_MS, "shop-scroll-bottom",
+                    )
+                else:
+                    timing.swipe(
+                        self.runtime, self._SCROLL_START, self._SCROLL_END,
+                        self._SCROLL_DURATION_MS, "shop-scroll-bottom",
+                    )
             deadline = self.now() + self.transaction_timeout
             motion_seen = False
             stable = StableObservation(required=2)
             last_screen = source_screen
+            final: ShopObservation | None = None
             while self.now() < deadline:
-                screen = self.runtime.capture()
+                screen = timing.capture(self.runtime) if timing else self.runtime.capture()
                 last_screen = screen
-                observation = self._observe(screen)
                 difference_from_source = self._frame_difference(
                     source_screen, screen
                 )
@@ -803,8 +1066,19 @@ class ShopRefreshRunner:
                     peak_screen = screen
                 if difference_from_source >= 2.0:
                     motion_seen = True
+                if not motion_seen or self._scroll_frame_cannot_confirm(screen, source):
+                    # This poll cannot contribute to stability. Preserve the exact
+                    # last frame for the timeout/retry decision, if needed.
+                    if timing:
+                        timing.frame_costs[-1] += "/0/" + ("变化不足" if motion_seen else "未动")
+                    final = None
+                    stable.reset()
+                    self._wait_after_frame(timing, screen)
+                    continue
+                final = observation = observe(screen)
                 different_list = bool(
                     observation.page is ShopPage.SHOP
+                    and observation.layout == "bottom"
                     and observation.list_fingerprint
                     and shop_fingerprint_distance(
                         observation.list_fingerprint,
@@ -812,18 +1086,24 @@ class ShopRefreshRunner:
                     )
                     >= LIST_FINGERPRINT_CHANGE_BITS
                 )
-                if motion_seen and different_list:
+                if different_list:
+                    if timing is not None:
+                        timing.note_candidate()
                     if stable.update(self._observation_signature(observation)):
                         self.machine.complete_scroll()
                         self.runtime.log(
                             "模式=刷书签 转场确认 动作=scroll_bottom "
                             f"目标=商店底部 画面差={difference_from_source:.3f}"
                         )
-                        return
+                        if timing:
+                            timing.report(self.runtime, "scroll_bottom", "已确认")
+                        return screen, observation
+                    self._wait_for_candidate_poll(timing, screen)
                 else:
                     stable.reset()
-                self.sleep(self.poll_seconds)
-            final = self._observe(last_screen)
+                    self._wait_after_frame(timing, screen)
+            if final is None:
+                final = observe(last_screen)
             if attempt == 1:
                 if (
                     final.page is ShopPage.SHOP
@@ -840,6 +1120,8 @@ class ShopRefreshRunner:
                 if final.page is ShopPage.SHOP
                 else final.page.value
             )
+            if timing:
+                timing.report(self.runtime, "scroll_bottom", "超时")
             raise self._failure(
                 "滚动到底部结果不明确 "
                 f"来源指纹={source.list_fingerprint} "
@@ -856,7 +1138,7 @@ class ShopRefreshRunner:
         self,
         source_screen: np.ndarray,
         source: ShopObservation,
-    ) -> None:
+    ) -> tuple[np.ndarray, ShopObservation] | None:
         if source.refresh_point is None:
             raise self._failure("商店页缺少立即更新按钮", source_screen)
         self.machine.begin_refresh(
@@ -887,12 +1169,13 @@ class ShopRefreshRunner:
             raise self._failure("刷新弹窗缺少确认按钮", popup_screen)
         if not self.machine.mark_refresh_confirm_clicked():
             raise self._failure("刷新确认闩锁未能建立", popup_screen)
+        timing = self._start_timing()
         retry = SourceRetryGate(retry_seconds=self.open_retry_seconds, now=self.now)
         self.runtime.log(
             f"模式=刷书签 执行动作=confirm_refresh 尝试=1/{retry.max_attempts} 价格=3"
         )
         with operation_basis(self.runtime, popup_screen):
-            self.runtime.click(popup.confirm_point, "confirm_refresh")
+            self._timed_click(timing, popup.confirm_point, "confirm_refresh")
 
         deadline = self.now() + self.transaction_timeout
         motion_seen = False
@@ -901,13 +1184,21 @@ class ShopRefreshRunner:
         peak_difference = 0.0
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
+        final_observation: ShopObservation | None = None
+        last_receipt_screen: np.ndarray | None = None
+        source_brightness = self._shelf_brightness(source_screen)
+        if self._delay_refresh_sample:
+            self._wait_before_sample(timing)
         while self.now() < deadline:
-            screen = self.runtime.capture()
+            screen = timing.capture(self.runtime) if timing else self.runtime.capture()
             last_screen = screen
-            observation = self._observe(screen)
+            observation = timing.observe(self._observe, screen) if timing else self._observe(screen)
+            if final_observation is None and observation.page in (ShopPage.REFRESH_CONFIRM, ShopPage.UNKNOWN):
+                self._delay_refresh_sample = not self._delay_refresh_sample
+            final_observation = observation
             self._retry_input(
                 retry, observation, action="confirm_refresh", screen=screen,
-                source_page=ShopPage.REFRESH_CONFIRM,
+                source_page=ShopPage.REFRESH_CONFIRM, timing=timing,
                 point=(
                     observation.confirm_point
                     if observation.page is ShopPage.REFRESH_CONFIRM
@@ -916,8 +1207,10 @@ class ShopRefreshRunner:
                 ),
             )
             if observation.page is ShopPage.REFRESH_CONFIRM:
+                if timing:
+                    timing.note_receipt_frame("仍在确认框")
                 stable.reset()
-                self.sleep(self.poll_seconds)
+                self._wait_after_frame(timing, screen)
                 continue
             popup_exited = True
             if observation.page is ShopPage.SKYSTONE_SHORTAGE:
@@ -925,6 +1218,9 @@ class ShopRefreshRunner:
                 self.resource_reason = "钻石不足"
                 self.machine.stop("钻石不足")
                 self.runtime.log("模式=刷书签 停止=钻石不足")
+                if timing:
+                    timing.note_receipt_frame("钻石不足")
+                    timing.report(self.runtime, "confirm_refresh", "钻石不足")
                 return
             difference = self._frame_difference(source_screen, screen)
             if difference > peak_difference:
@@ -952,12 +1248,37 @@ class ShopRefreshRunner:
             )
             if popup_exited and (difference >= 2.0 or fingerprint_changed):
                 motion_seen = True
-            if (
+            ready = (
                 observation.page is ShopPage.SHOP
+                # 刷新前停在底部版面，新货架必然停在顶部版面；旧货架底部帧不得确认。
+                and observation.layout == "top"
                 and motion_seen
                 and fingerprint_changed
-            ):
-                if stable.update(self._observation_signature(observation)):
+                # 指纹对渲染噪声敏感；必须同时看到实际画面变化且亮度没有明显变暗，
+                # 避免把弹窗关闭/换货过渡的压暗画面当成新货架。
+                and difference >= 2.0
+                and (
+                    source_brightness <= 20.0
+                    or self._shelf_brightness(screen) >= source_brightness * 0.8
+                )
+            )
+            if ready:
+                if timing is not None:
+                    timing.note_candidate()
+                # 新货架必须连续两帧画面也静止：逐行动画/滑动中只有目标行签名
+                # 不含未出现的目标行时容易相同，不能只靠观察签名判稳。
+                visually_static = (
+                    last_receipt_screen is not None
+                    and self._frame_difference(last_receipt_screen, screen) < 2.0
+                )
+                last_receipt_screen = screen
+                receipt_confirmed = (
+                    stable.update(self._observation_signature(observation))
+                    and visually_static
+                )
+                if timing:
+                    timing.note_receipt_frame("回执已确认" if receipt_confirmed else "货架变化达标待稳定")
+                if receipt_confirmed:
                     self.machine.complete_refresh()
                     retry_recovered(self.runtime, "商店重试 confirm_refresh")
                     self.runtime.log(
@@ -968,15 +1289,21 @@ class ShopRefreshRunner:
                         f"逐行变化={changed_rows}/{len(observation.row_fingerprints)} "
                         f"总和={row_distance}"
                     )
-                    return
+                    if timing:
+                        timing.report(self.runtime, "confirm_refresh", "已确认")
+                    return screen, observation
+                self._wait_for_candidate_poll(timing, screen)
             else:
+                last_receipt_screen = None
+                if timing:
+                    if observation.page is not ShopPage.SHOP:
+                        timing.note_receipt_frame(f"非货架:{observation.page.value}")
+                    elif not fingerprint_changed:
+                        timing.note_receipt_frame("货架变化未达标")
+                    else:
+                        timing.note_receipt_frame("未确认位移")
                 stable.reset()
-            self.sleep(self.poll_seconds)
-        final_observation = (
-            self._observe(last_screen)
-            if last_screen is not None
-            else None
-        )
+                self._wait_after_frame(timing, screen)
         final_fingerprint = (
             final_observation.list_fingerprint
             if final_observation is not None
@@ -985,6 +1312,8 @@ class ShopRefreshRunner:
             if final_observation is not None
             else "none"
         )
+        if timing:
+            timing.report(self.runtime, "confirm_refresh", "超时")
         raise self._failure(
             "刷新结果不明确，未取得刷新回执 "
             f"来源指纹={source.list_fingerprint} "
@@ -1012,8 +1341,7 @@ class ShopRefreshRunner:
         以及实跑未验收那条 ``RuntimeError`` —— 它们都在 ``run()`` 的 ``except``
         分支里直接 ``raise``。
 
-        ⚠️ **干跑也不接**：干跑在 ``try`` 里第 877 行就 ``return 0`` 了，
-        根本到不了这里（那是「只观察一帧」的诊断路径，不该动游戏）。
+        干跑只读取一帧并返回，不执行交易或回大厅输入。
         """
         if self.finish_home is None:
             return
@@ -1066,6 +1394,11 @@ class ShopRefreshRunner:
                     f"{reason}，已禁止实跑消费；请先完成誓约和神秘的当前客户端截图验收"
                 )
             friendship_cap_logged = False
+            handoff: tuple[np.ndarray, ShopObservation] | None = None
+            # 商店专用作用域：首帧完整守卫，此后检查商店登记的四类通知。
+            # 模拟器 Raw 及其绑定输入共用这个作用域；离店前/异常 finally 均关闭。
+            self.runtime.popup_guard_light = True
+            self.runtime.popup_full_check_pending = True
             while self.machine.phase not in {
                 ShopPhase.COMPLETE,
                 ShopPhase.STOPPED,
@@ -1077,7 +1410,32 @@ class ShopRefreshRunner:
                     raise self._failure(
                         f"主循环遇到未处理阶段={self.machine.phase.value}"
                     )
-                screen, observation = self._stable_shop()
+                # Only the next scan may reuse the second stable frame from
+                # the immediately preceding transaction. No input occurred
+                # between that guarded capture and this scan.
+                accepted, handoff = handoff, None
+                if accepted is not None:
+                    self.runtime.check_stop()
+                if (
+                    accepted is not None
+                    and self.runtime.capture_returned_at(accepted[0]) is not None
+                    and self._shelf_readable(*accepted)
+                ):
+                    screen, observation = accepted
+                else:
+                    screen, observation = self._stable_shop()
+                if self.machine.resume_pending is not None:
+                    expected = (
+                        "top" if self.machine.resume_pending is ShopPhase.SCAN_TOP
+                        else "bottom"
+                    )
+                    if observation.layout != expected:
+                        raise self._failure(
+                            f"接力货架版面变化 预期={expected} "
+                            f"实际={observation.layout or 'unknown'}",
+                            screen,
+                        )
+                    self.machine.resume_pending = None
                 uncertain = [
                     row for row in observation.rows
                     if row.kind is ShopItemKind.UNKNOWN
@@ -1090,9 +1448,7 @@ class ShopRefreshRunner:
                         f"备选={row.alternate_score:.3f}",
                         screen,
                     )
-                # 友情点数买到上限之后，**两种名单都不再收它**：
-                # 收进 targets 会继续买；收进 unavailable_targets 会因为「目标商品
-                # 缺少同行购买按钮」把整轮判死 —— 可我们已经不打算买它了。
+                # 友情点数买到上限之后，不再收进购买目标。
                 friendship_stopped = (
                     not self.friendship_enabled
                     or self.machine.stats.friendship_bought
@@ -1121,29 +1477,29 @@ class ShopRefreshRunner:
                         friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
                     )
                 ]
-                unavailable_targets = [
-                    row
-                    for row in observation.rows
-                    if row.kind in {
-                        ShopItemKind.COVENANT,
-                        ShopItemKind.MYSTIC,
-                        ShopItemKind.FRIENDSHIP,
-                    }
-                    and row.buy_point is None
-                    and not self._is_known_sold(row)
-                    and not (
-                        friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
-                    )
-                ]
-                if unavailable_targets:
-                    row = unavailable_targets[0]
-                    raise self._failure(
-                        f"目标商品缺少同行购买按钮且并非本轮已购槽位 "
-                        f"行={row.row_key} 目标={row.kind.value}",
-                        screen,
-                    )
+                # 结构性判据：货架上的目标商品行必须同时具备同行购买按钮（可买）
+                # 或 0/1 售罄/本轮已购标记（不可买）。只有目标图标、两项都没有的
+                # 候选不属于货架商品行（例如购买完成提示层中的商品图标），仅忽略，
+                # 不进入购买目标，也不终止本轮。
+                for row in observation.rows:
+                    if (
+                        row.kind in {
+                            ShopItemKind.COVENANT,
+                            ShopItemKind.MYSTIC,
+                            ShopItemKind.FRIENDSHIP,
+                        }
+                        and row.buy_point is None
+                        and not self._is_known_sold(row)
+                        and not (
+                            friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
+                        )
+                    ):
+                        self.runtime.log(
+                            f"模式=刷书签 忽略非货架行 行={row.row_key} "
+                            f"目标={row.kind.value}"
+                        )
                 if targets:
-                    self._purchase_transaction(
+                    handoff = self._purchase_transaction(
                         targets[0],
                         observation,
                         source_screen=screen,
@@ -1152,13 +1508,16 @@ class ShopRefreshRunner:
                 if self.machine.phase is ShopPhase.SCAN_TOP:
                     self.runtime.log("模式=刷书签 批次顶部=扫描完成")
                     self.machine.complete_top_scan()
-                    self._scroll_to_bottom(screen, observation)
+                    handoff = self._scroll_to_bottom(screen, observation)
                     continue
                 self.runtime.log("模式=刷书签 批次底部=扫描完成")
                 self.machine.complete_bottom_scan()
                 if self.machine.phase is ShopPhase.COMPLETE:
                     break
-                self._refresh_transaction(screen, observation)
+                handoff = self._refresh_transaction(screen, observation)
+            # 离店前恢复公共完整守卫和原取图/输入路径，不将专项逻辑带入大厅。
+            self.runtime.popup_guard_light = False
+            self.runtime.popup_full_check_pending = False
             self._close_out()
             return self.machine.completed_cycles
         except ManualStop:
@@ -1176,6 +1535,8 @@ class ShopRefreshRunner:
                 self.machine.stop(str(error))
             raise
         finally:
+            self.runtime.popup_guard_light = False
+            self.runtime.popup_full_check_pending = False
             self.runtime.log(
                 f"模式=刷书签 本轮汇总 {self.machine.stats.summary()}"
             )

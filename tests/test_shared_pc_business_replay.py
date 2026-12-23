@@ -176,6 +176,7 @@ def _run_replay(
     logs: list[str] = []
     observed: list[tuple[str, str]] = []
     reads: list[Path] = []
+    shop_capture_stages: list[str] = []
     ticks = 0
     stage_index = 0
     event_index = 0
@@ -272,6 +273,30 @@ def _run_replay(
         window.click_content.side_effect = lambda point: click(reference(point))
         window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
         window.back.side_effect = back
+        # Archived frames model the same original RGB content for both capture
+        # paths. Raw transport qualification and bound inputs are tested separately.
+        def shop_capture(check_stop):
+            check_stop()
+            if stage_index < len(stages):
+                shop_capture_stages.append(stages[stage_index].name)
+            return frame_geometry.render_view(capture())
+
+        def shop_click(point, check_stop):
+            check_stop()
+            click(reference(point))
+
+        def shop_swipe(a, b, ms, check_stop):
+            check_stop()
+            swipe(reference(a), reference(b), ms)
+
+        def shop_back(check_stop):
+            check_stop()
+            back()
+
+        window.capture_shop_trial.side_effect = shop_capture
+        window.click_shop_trial.side_effect = shop_click
+        window.swipe_shop_trial.side_effect = shop_swipe
+        window.back_shop_trial.side_effect = shop_back
         for name in ("click", "swipe", "wake", "wake_content"):
             getattr(window, name).side_effect = AssertionError(f"unexpected backend dispatch: {name}")
         monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
@@ -325,6 +350,8 @@ def _run_replay(
     monkeypatch.setattr(main, "_build_runtime", build_replay_runtime)
 
     spec = get_mode(route)
+    if spec.emulator_raw_capture_trial_env is not None:
+        monkeypatch.delenv(spec.emulator_raw_capture_trial_env, raising=False)
     result = main.run_mode(
         spec=spec,
         dry_run=False,
@@ -337,7 +364,15 @@ def _run_replay(
         sleep=lambda _seconds: None,
     )
     if runtime_content_capture:
-        assert window.capture_content.call_count == ticks
+        assert window.capture_content.call_count + window.capture_shop_trial.call_count == ticks
+        # None omits the option and exercises the production original-frame default.
+        # False explicitly selects the historical archive path.
+        if route == "shop_refresh" and backend == "emulator" and raw_landscape_capture is not False:
+            assert window.capture_shop_trial.call_count > 0
+            assert set(shop_capture_stages) <= {"top", "moving", "bottom"}
+            assert window.capture_content.call_count > 0
+        else:
+            window.capture_shop_trial.assert_not_called()
         window.capture.assert_not_called()
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (
@@ -1260,9 +1295,9 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
-@pytest.mark.parametrize("resumed", [False, True], ids=["from_lobby", "resume_in_shop"])
+@pytest.mark.parametrize("start", ["lobby", "top", "bottom"])
 def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
-    monkeypatch, tmp_path, backend, raw, resumed,
+    monkeypatch, tmp_path, backend, raw, start,
 ):
     # The three shelf frames are one recorded top/peak/bottom sequence. The
     # lobby is an independent archive. Friendship is off; neither endpoint
@@ -1272,14 +1307,16 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
         _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
         for stage in ("top", "peak", "bottom")
     )
-    entry = () if resumed else (
+    entry = () if start != "lobby" else (
         Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
     )
-    stages = entry + (
+    scroll = () if start == "bottom" else (
         Stage("top", top, (
             InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
         )),
         Stage("moving", peak, wait_captures=1),
+    )
+    stages = entry + scroll + (
         Stage("bottom", bottom, (_click("open-quick-menu", QUICK_MENU_BUTTON),)),
         Stage("menu", _frame("epic7_navigation", "quick_menu_over_lobby"), (
             _click("go-tavern", TAVERN),
@@ -1297,10 +1334,12 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     )
     assert result.completed_cycles == 0
     assert result.closeout_warning is None
-    expected = [] if resumed else ["进入秘密商店"]
-    assert [name for _stage, name in inputs] == expected + [
-        "shop-scroll-bottom", "open-quick-menu", "go-tavern",
-    ]
+    expected = ["进入秘密商店"] if start == "lobby" else []
+    if start != "bottom":
+        expected.append("shop-scroll-bottom")
+    assert [name for _stage, name in inputs] == expected + ["open-quick-menu", "go-tavern"]
+    if start == "bottom":
+        assert not any("批次顶部=扫描完成" in line for line in logs)
     assert any("批次底部=扫描完成" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 
@@ -1458,7 +1497,7 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, 
         stage("team_ready", "start-battle", (1590, 1015, 1660, 1100)),
         stage("story", "skip-story", (1780, 80, 1850, 135)),
         stage("room", "open-map", (75, 100, 125, 160)),
-        Stage("map", frame("map"), (_click("pan-map", (290, 610, 310, 630)), map_drag)),
+        Stage("map", frame("map"), (map_drag,)),
         stage("map_pinned", "use-exit-pin", (675, 105, 725, 155)),
         stage("teleport_confirm", "confirm-teleport", (1080, 750, 1160, 845)),
         stage("room_west", "walk-west", (145, 805, 200, 875)),

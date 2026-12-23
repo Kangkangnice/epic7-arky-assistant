@@ -1081,6 +1081,37 @@ def test_default_runtime_capture_reads_physical_frame_once_before_original_guard
     window.click.assert_not_called()
 
 
+def test_emulator_shop_trial_stays_under_runtime_guard(monkeypatch, tmp_path):
+    window = unittest.mock.MagicMock()
+    regular = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    trial = np.ones_like(regular)
+    window.capture_content.return_value = regular
+    window.capture_shop_trial.return_value = trial
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    active = False
+    runtime = main_module._build_runtime(
+        "shop_refresh", dry_run=False, capture_trial_active=lambda: active,
+    )
+    guard = unittest.mock.Mock(side_effect=lambda _, frame: (frame, False))
+    runtime.set_capture_guard(guard)
+    assert runtime.capture()[0, 0, 0] == 0
+    active = True
+    runtime.popup_guard_light = True
+    assert runtime.capture()[0, 0, 0] == 1
+    runtime.click((100, 80), "shop-test")
+    window.click_shop_trial.assert_called_once_with((100, 28), runtime.check_stop)
+    runtime.popup_guard_light = False
+    assert runtime.capture()[0, 0, 0] == 0
+    runtime.click((100, 80), "normal-test")
+    window.click_content.assert_called_once_with((100, 28))
+    assert window.capture_content.call_count == 2
+    window.capture_shop_trial.assert_called_once_with(runtime.check_stop)
+    assert guard.call_count == 3
+    window.click.assert_not_called()
+
+
 def test_default_runtime_does_not_reinterpret_invalid_physical_capture(monkeypatch, tmp_path):
     window = unittest.mock.MagicMock()
     window.capture_content.return_value = np.zeros((1132, 1982, 3), dtype=np.uint8)
@@ -1155,3 +1186,65 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
     runtime.capture()
     runtime.click((100, 80), "landscape-tap")
     window.click_content.assert_called_once_with((100, 28))
+
+
+@pytest.mark.parametrize(
+    ("registered", "backend", "dry_run", "enabled", "expected"),
+    [(True, "emulator", False, None, 1), (False, "emulator", False, None, 0),
+     (True, "emulator", False, True, 1), (False, "emulator", False, True, 0),
+     (True, "pc", False, True, 0), (True, "emulator", True, True, 0),
+     (True, "emulator", False, False, 0)],
+)
+def test_run_mode_uses_declared_capture_trial_only_after_navigation(
+    monkeypatch, tmp_path, registered, backend, dry_run, enabled, expected,
+):
+    from auto_game_unified.core.emulator_adb import SHOP_ADB_RAW_TRIAL_ENV
+
+    window = unittest.mock.MagicMock()
+    window.ensure_render_size.return_value = None
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    window.capture_content.return_value = frame
+    window.capture_shop_trial.return_value = np.ones_like(frame)
+    if enabled is None:
+        monkeypatch.delenv(SHOP_ADB_RAW_TRIAL_ENV, raising=False)
+    else:
+        monkeypatch.setenv(SHOP_ADB_RAW_TRIAL_ENV, "1" if enabled else "0")
+    monkeypatch.delenv(main_module.FAILURE_WINDOW_ENV, raising=False)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main_module, "Epic7PcWindow", lambda: window)
+    monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
+    monkeypatch.setattr(main_module, "validate_production_resources", lambda *_: None)
+    monkeypatch.setattr(main_module, "build_navigation_templates", lambda *_: None)
+    monkeypatch.setattr(main_module, "Epic7Navigator", unittest.mock.MagicMock())
+    guard = unittest.mock.Mock(side_effect=lambda _, captured: (captured, False))
+    monkeypatch.setattr(main_module, "build_route_popup_guard",
+                        lambda *_a, **_k: unittest.mock.Mock(handle_original=guard))
+    observed = []
+
+    def enter(_spec, _machine, _navigator, runtime, _home_return):
+        observed.append(int(runtime.capture()[0, 0, 0]))
+        window.capture_shop_trial.assert_not_called()
+
+    class Runner:
+        def __init__(self, _machine, runtime, **_options):
+            self.runtime = runtime
+
+        def run(self, max_cycles=None):
+            self.runtime.popup_guard_light = True
+            observed.append(int(self.runtime.capture()[0, 0, 0]))
+            self.runtime.popup_guard_light = False
+            observed.append(int(self.runtime.capture()[0, 0, 0]))
+            return 1
+
+    monkeypatch.setattr(main_module, "_enter_mode", enter)
+    spec = replace(get_mode("shop_refresh" if registered else "story"),
+                   name="test_registered_trial", preflight=None, runner_options=None,
+                   build_content_machine=lambda *_: object(), runner_type=Runner)
+    result = main_module.run_mode(spec=spec, start_state=spec.default_state,
+                                  dry_run=dry_run, max_cycles=1, window_backend=backend)
+    assert result.completed_cycles == 1
+    assert observed == ([expected, 0] if dry_run else [0, expected, 0])
+    assert window.capture_shop_trial.call_count == expected
+    assert guard.call_count == (0 if dry_run else 3)
+    window.click_content.assert_not_called()

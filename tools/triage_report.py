@@ -204,6 +204,12 @@ def _render_environment(archive: ZipFile, metadata: dict | None = None, prefix: 
                         "available", "expected", "matches", "server_port", "duration_ms",
                         "numeric_pid_count", "reason", "version", "confirmed", "fallback_count",
                     ) if key in event}
+                    if event.get("event") == "pc_wgc_start":
+                        fields.update({key: event[key] for key in (
+                            "phase", "attempt", "result", "native_status", "native_source",
+                            "native_type", "retry_planned", "required_backend", "target",
+                            "cursor_capture", "draw_border", "os_version",
+                        ) if key in event})
                     lines.append("  " + _clip(json.dumps(fields, ensure_ascii=False), 500))
             if report.get("omitted_events"):
                 lines.append("证据有截断；未记录步骤不能当作已通过。")

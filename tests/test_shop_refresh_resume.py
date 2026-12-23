@@ -1,21 +1,17 @@
-"""刷书签开局接力：认出「人已经停在秘密商店页」就就地接管。
-
-覆盖三件事：
-
-1. **判据** —— 商店页（顶部 / 滚动中 / 底部）命中；大厅入口、刷新弹窗、购买弹窗，
-   以及别条路线的页面都不命中。
-2. **接线** —— ModeSpec 命中后只跳过导航，不改变以 SCAN_TOP 开始的扫描顺序。
-3. **失败关闭** —— 没有观察器就认不出来，退回「回大厅 → 重新导航」。
-
-全库夹具的跨路线负例扫描单独放 `runtime_logs/_audit_shop_resume.py`（只读脚本）：
-单测只留每种页面的代表帧，免得每次跑测试都读几百张大图跟实跑抢内存。
-
-"""
+"""秘密商店开局接力：使用公共货架版面选择现有扫描阶段。"""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
+import pytest
+
+from auto_game_unified import main
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.runtime import ManualStop
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_observer,
@@ -50,23 +46,19 @@ def _probe(machine: ShopRefreshStateMachine, group: str, name: str):
     return detect_resume_point(machine, _screen(group, name))
 
 
-def test_shop_page_is_a_resume_point():
-    """人停在秘密商店页（顶部 / 滚动中 / 底部 / 某一行在售）都能接上。"""
-
-    for name in (
-        "shop_top_live",
-        "shop_scroll_peak_live_20260914_a",
-        "shop_scroll_bottom_live_20260914_c",
-        "mystic_row_live_20260831",
-    ):
-        machine = _machine()
-        found = _probe(machine, "epic7_shop_refresh", name)
-
-        assert found is not None, f"{name} 认不出是秘密商店页"
-        assert found.page == "秘密商店"
-        assert found.state is None, "phase 是内部阶段，接力不能拨状态"
-        assert found.entry is None, "已经在业务入口，不需要再走导航"
-        assert machine.phase is ShopPhase.SCAN_TOP
+@pytest.mark.parametrize("group,name,phase", [
+    ("epic7_shop_refresh", "shop_top_live", ShopPhase.SCAN_TOP),
+    ("epic7_shop_refresh", "shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
+    ("epic7_shop_refresh", "mystic_row_live_20260831", ShopPhase.SCAN_BOTTOM),
+    ("epic7_shop_refresh", "covenant_purchased_row_live_20260831", ShopPhase.SCAN_TOP),
+])
+def test_shop_page_is_a_resume_point(group, name, phase):
+    machine = _machine()
+    found = _probe(machine, group, name)
+    assert found is not None and found.page == "秘密商店"
+    assert found.state is phase
+    assert found.entry is None
+    assert machine.phase is ShopPhase.SCAN_TOP  # 探针只判断，工厂负责拨阶段。
 
 
 def test_lobby_entry_and_popups_are_not_resume_points():
@@ -135,20 +127,26 @@ def test_shop_page_judgement_is_the_same_three_anchors_as_navigation():
         )
 
 
-def test_mode_probe_skips_navigation_without_touching_the_phase():
+@pytest.mark.parametrize("name,phase", [
+    ("shop_top_live", ShopPhase.SCAN_TOP),
+    ("shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
+])
+def test_mode_probe_skips_navigation_and_selects_existing_phase(name, phase):
     machine = _machine()
 
     point = get_mode("shop_refresh").resume_probe(
         machine,
-        _screen("epic7_shop_refresh", "shop_top_live"),
+        _screen("epic7_shop_refresh", name),
         None,
     )
 
     assert point is not None
     assert point.page == "秘密商店"
-    assert point.state is None
+    assert point.state == phase.value
     assert point.entry is None
-    assert machine.phase is ShopPhase.SCAN_TOP
+    assert machine.phase is phase
+    assert machine.stats.completed_refreshes == 0
+    assert machine.stats.total_gold == 0
 
 
 def test_mode_probe_misses_on_a_foreign_page():
@@ -187,3 +185,61 @@ def test_probe_without_an_observer_fails_closed():
         detect_resume_point(machine, _screen("epic7_shop_refresh", "shop_top_live"))
         is None
     )
+
+
+def test_shop_identity_without_known_layout_does_not_resume(monkeypatch):
+    from auto_game_unified.games.epic7.evidence.shop_refresh import ShopObservation, ShopPage
+
+    machine = _machine()
+    monkeypatch.setattr(machine.observer, "observe", lambda _screen: ShopObservation(
+        page=ShopPage.SHOP, layout=None, shelf_readability_verified=True,
+    ))
+    assert get_mode("shop_refresh").resume_probe(
+        machine, np.zeros((1132, 1982, 3), dtype=np.uint8), None,
+    ) is None
+    assert machine.phase is ShopPhase.SCAN_TOP
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("fixture", [
+    "purchase_confirm_other_live", "refresh_confirm_live", "lobby_shop_entry",
+    "shop_frame_blackout_pc_live_20261126",
+])
+def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
+    spec = get_mode("shop_refresh")
+    screen = frame_geometry.render_view(_screen("epic7_shop_refresh", fixture))
+    lobby = frame_geometry.render_view(_screen("epic7_navigation", "lobby"))
+
+    def public_return(*, stop_probe=None):
+        assert stop_probe is not None
+        assert not stop_probe(screen)
+        assert not stop_probe(lobby)
+        return lobby
+
+    home_return, navigator, runtime = Mock(side_effect=public_return), Mock(), Mock()
+    with matching_backend(backend):
+        root = resolve_template_dir(TEMPLATES, backend)
+        machine = spec.build_content_machine(root, spec.default_state)
+        main._enter_mode(spec, machine, navigator, runtime, home_return)
+    navigator.navigate.assert_called_once_with("shop_refresh", lobby_screen=lobby)
+    assert machine.phase is ShopPhase.SCAN_TOP
+    assert machine.stats.completed_refreshes == 0
+    assert machine.pending_purchase is machine.pending_refresh is None
+    runtime.click.assert_not_called()
+    runtime.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("返回大厅失败"), ManualStop("用户停止")])
+def test_shop_return_failure_never_enters_or_spends(error):
+    spec = get_mode("shop_refresh")
+    machine = spec.build_machine(TEMPLATES, spec.default_state)
+    home_return, navigator, runtime = Mock(side_effect=error), Mock(), Mock()
+    with pytest.raises(type(error), match=str(error)):
+        main._enter_mode(spec, machine, navigator, runtime, home_return)
+    assert home_return.call_count == 1
+    navigator.navigate.assert_not_called()
+    runtime.click.assert_not_called()
+    runtime.swipe.assert_not_called()
+    assert machine.phase is ShopPhase.SCAN_TOP
+    assert machine.completed_cycles == 0
+    assert machine.pending_purchase is machine.pending_refresh is None

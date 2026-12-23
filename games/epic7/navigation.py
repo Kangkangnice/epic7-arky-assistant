@@ -2124,6 +2124,7 @@ class Epic7Navigator:
         scroll_before_retry: Optional[str] = None,
     ) -> np.ndarray:
         self.unknown_screen_wake.reset()
+        self.lobby_spectator_wake.reset()
         # 等待来源页身份；仅已确认页面内允许对缺失点击目标扫描。
         source_screen = (
             source_screen if source_screen is not None else self._wait_for_page(source)
@@ -2306,6 +2307,17 @@ class Epic7Navigator:
                     self.sleep(self.poll_seconds)
                     continue
                 if is_stable and observation.name == "unknown":
+                    # 2026-12-23 现场（E7-20261223-1952-5596）：大厅点秘密商店
+                    # （lobby_shop_entry 0.9946 / 阈 0.82）后落入观赏模式，原转场等待
+                    # 只观察不唤醒 ⇒ 15 帧后超时。仅「从大厅出发」的转场复用同一套
+                    # 有界唤醒；点中心退出展示后由既有「提前重试」重新点原动作。
+                    if source == "lobby":
+                        spectator = self.lobby_spectator_wake.handle(
+                            screen, context="等大厅"
+                        )
+                        if spectator is SpectatorWakeResult.CLICKED:
+                            self.sleep(self.poll_seconds)
+                            continue
                     wake_result = self.unknown_screen_wake.handle(
                         screen,
                         context=f"导航:{page_label(source)}→{target_label}",

@@ -3271,9 +3271,10 @@ def test_production_shared_notice_content_roi_keeps_legacy_evidence(
     }
     assert used[-2:] == expected_regions[expected_popup]
 
-    def original_exact(self, region, literal, *, white_text=False):
+    def original_exact(self, region, literal, *, white_text=False, prefer_white_mask=False):
         return popups_module.find_exact_text(
             self.screen, region, literal, popups_module._REFERENCE_SIZE, white_text=white_text,
+            prefer_white_mask=prefer_white_mask,
         )
 
     monkeypatch.setattr(popups_module._PopupRegionReader, "exact", original_exact)
@@ -3350,3 +3351,108 @@ def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, n
             assert find_weekly_rank_select_action(
                 missing_original, templates, reward="mystic", content_render=missing_original,
             ) is None
+
+
+def test_shop_guard_timing_counts_only_the_checks_actually_reached():
+    from auto_game_unified.core.capture_timing import CaptureTiming
+
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        date_change_templates=popups_module.load_date_change_templates(root),
+        login_reward_templates=popups_module.load_login_reward_templates(root),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+    )
+    costs = CaptureTiming()
+    with costs.collect():
+        assert guard._find_popup(load_screen("date_change_pc_live_20261103.png")[:1132, :1982])[1] == "date_change"
+        assert costs.calls == {"date_change": 1}
+        assert guard._find_popup(_arena_screen("list.png"))[0] is None
+    assert costs.calls == {"date_change": 2, "login_reward": 1, "weekly_rank": 1}
+
+
+def test_shop_light_guard_only_runs_always_possible_popups():
+    root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(root),
+        date_change_templates=popups_module.load_date_change_templates(root),
+        login_reward_templates=popups_module.load_login_reward_templates(root),
+        weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
+        friendship_templates=load_friendship_points_templates(TEMPLATES),
+    )
+    date_change = load_screen("date_change_pc_live_20261103.png")[:1132, :1982]
+    friendship = np.asarray(
+        Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
+    )[:1132, :1982]
+    assert guard._find_popup(date_change, light=True)[1] == "date_change"
+    assert guard._find_popup(date_change)[1] == "date_change"
+    assert guard._find_popup(friendship, light=True)[0] is None
+    assert guard._find_popup(friendship)[1] == "friendship_points"
+
+
+def test_shop_guard_spends_full_check_once_and_keeps_light_frames_unchecked():
+    from auto_game_unified.core.runtime import Runtime
+
+    friendship = np.asarray(
+        Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
+    )[:1132, :1982]
+    normal = np.asarray(
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
+    )[:1132, :1982]
+    clock = FakeClock()
+    screens = iter([friendship, friendship, normal])
+    clicks: list[tuple[int, int]] = []
+    runtime = Runtime(
+        lambda: next(screens), clicks.append, monotonic=clock.now, emit=lambda _m: None,
+    )
+    runtime.popup_guard_light = True
+    runtime.popup_full_check_pending = False
+    runtime.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            friendship_templates=load_friendship_points_templates(TEMPLATES),
+            sleep=clock.sleep, now=clock.now,
+        )
+    )
+    assert np.array_equal(runtime.capture(), friendship)
+    assert clicks == [] and runtime.popup_full_check_pending is False
+
+    clock2 = FakeClock()
+    screens2 = iter([friendship, friendship, normal])
+    clicks2: list[tuple[int, int]] = []
+    runtime2 = Runtime(
+        lambda: next(screens2), clicks2.append, monotonic=clock2.now, emit=lambda _m: None,
+    )
+    runtime2.popup_guard_light = True
+    runtime2.popup_full_check_pending = True
+    runtime2.set_capture_guard(
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(TEMPLATES),
+            friendship_templates=load_friendship_points_templates(TEMPLATES),
+            sleep=clock2.sleep, now=clock2.now,
+        )
+    )
+    assert np.array_equal(runtime2.capture(), normal)
+    assert clicks2 and runtime2.popup_full_check_pending is False
+
+
+def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    flags = []
+    def exact(_self, _region, literal, *, white_text=False, prefer_white_mask=False):
+        flags.append((literal, prefer_white_mask))
+        return Match((100, 100), 0.99)
+
+    monkeypatch.setattr(popups_module._PopupRegionReader, "exact", exact)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    date = popups_module.DateChangeTemplates(None, None, shared_only=True)
+    reward = popups_module.LoginRewardTemplates(None, None, shared_only=True)
+    for find, template in [(popups_module.find_date_change_close, date),
+                           (popups_module.find_login_reward_close, reward)]:
+        flags.clear()
+        assert find(screen, template) is not None
+        assert [flag for _, flag in flags] == [False, False]
+        flags.clear()
+        assert find(screen, template, prefer_white_mask=True) is not None
+        assert [flag for _, flag in flags] == [True, False]

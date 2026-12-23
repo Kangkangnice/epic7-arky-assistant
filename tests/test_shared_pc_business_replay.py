@@ -272,6 +272,28 @@ def _run_replay(
         window.click_content.side_effect = lambda point: click(reference(point))
         window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
         window.back.side_effect = back
+        # Archived frames model the same original RGB content for both capture
+        # paths. Raw transport qualification and bound inputs are tested separately.
+        def shop_capture(check_stop):
+            check_stop()
+            return frame_geometry.render_view(capture())
+
+        def shop_click(point, check_stop):
+            check_stop()
+            click(reference(point))
+
+        def shop_swipe(a, b, ms, check_stop):
+            check_stop()
+            swipe(reference(a), reference(b), ms)
+
+        def shop_back(check_stop):
+            check_stop()
+            back()
+
+        window.capture_shop_trial.side_effect = shop_capture
+        window.click_shop_trial.side_effect = shop_click
+        window.swipe_shop_trial.side_effect = shop_swipe
+        window.back_shop_trial.side_effect = shop_back
         for name in ("click", "swipe", "wake", "wake_content"):
             getattr(window, name).side_effect = AssertionError(f"unexpected backend dispatch: {name}")
         monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
@@ -337,7 +359,9 @@ def _run_replay(
         sleep=lambda _seconds: None,
     )
     if runtime_content_capture:
-        assert window.capture_content.call_count == ticks
+        assert window.capture_content.call_count + window.capture_shop_trial.call_count == ticks
+        if route != "shop_refresh" or backend != "emulator" or not raw_landscape_capture:
+            window.capture_shop_trial.assert_not_called()
         window.capture.assert_not_called()
     expected_index = len(stages) - (0 if stages[-1].events else 1)
     assert stage_index == expected_index, (
@@ -1462,7 +1486,7 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, 
         stage("team_ready", "start-battle", (1590, 1015, 1660, 1100)),
         stage("story", "skip-story", (1780, 80, 1850, 135)),
         stage("room", "open-map", (75, 100, 125, 160)),
-        Stage("map", frame("map"), (_click("pan-map", (290, 610, 310, 630)), map_drag)),
+        Stage("map", frame("map"), (map_drag,)),
         stage("map_pinned", "use-exit-pin", (675, 105, 725, 155)),
         stage("teleport_confirm", "confirm-teleport", (1080, 750, 1160, 845)),
         stage("room_west", "walk-west", (145, 805, 200, 875)),

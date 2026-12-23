@@ -587,3 +587,231 @@ def test_unallocated_legacy_contrast_preserves_exact_threshold(adjustment):
     padded = legacy_frame_archive.embed_render_frame(raw)
     assert bool(padded.std() >= 1.0) is (adjustment == 0)
     assert preflight_module._has_legacy_contrast(raw) is (adjustment == 0)
+
+@pytest.fixture
+def pc_layout_frames():
+    import cv2
+    from auto_game_unified.core.image_io import imread
+    path = Path(__file__).parent / "fixtures/epic7_blacksmith/pc_home_full_20261213.png"
+    image = imread(path)
+    assert image is not None
+    normal = cv2.cvtColor(image[52:, :1920], cv2.COLOR_BGR2RGB)
+
+    def shifted(width=1904, height=1041):
+        frame = np.zeros_like(normal)
+        frame[-height:, :width] = cv2.resize(normal, (width, height))
+        return frame
+    return normal, shifted
+
+
+@pytest.mark.parametrize("size", [(1904, 1041), (1902, 1033), (1892, 1010)])
+def test_displaced_hud_needs_measured_position_not_one_fixed_border(pc_layout_frames, size):
+    from auto_game_unified.games.epic7.pc_canvas_evidence import observe_layout
+    normal, shifted = pc_layout_frames
+    assert observe_layout(normal) is None
+    found = observe_layout(shifted(*size))
+    assert found.extent == size and not found.native and "story_back" in found.shifted
+
+
+@pytest.mark.parametrize("mode", ["normal", "black", "cinematic", "no_anchor", "duplicate"])
+def test_darkness_and_duplicate_controls_are_not_displaced_hud(pc_layout_frames, mode):
+    from auto_game_unified.games.epic7.pc_canvas_evidence import observe_layout
+    normal, shifted = pc_layout_frames
+    frame = shifted()
+    if mode == "normal":
+        frame = normal
+    elif mode == "black":
+        frame[:] = 0
+    elif mode == "cinematic":
+        frame = normal.copy()
+        frame[:47] = frame[-47:] = 0
+    elif mode == "no_anchor":
+        frame[40:165, 3:130] = 45
+    else:
+        frame[40:155, 450:570] = frame[40:155, 3:123]
+    result = observe_layout(frame)
+    assert result is None or not result.shifted
+
+
+@pytest.mark.parametrize("case,count,allowed,warning", [
+    ("transient", 2, True, False), ("unknown", 1, True, True), ("anchor_lost", 2, True, True),
+    ("already_ready", 2, False, False), ("fresh_recovered", 4, True, False),
+    ("still_wrong", 5, False, False), ("new_scene", 5, False, False),
+    ("rebound", 5, False, False), ("redraw", 5, True, False),
+])
+def test_layout_verdict_precedes_window_approval(pc_layout_frames, case, count, allowed, warning):
+    from unittest.mock import Mock
+    normal, shifted = pc_layout_frames
+    before = shifted()
+    other = np.full_like(normal, 50)
+    other[::12] = 120
+    without_hud = before.copy()
+    without_hud[40:165, 3:130] = 45
+    frames = {
+        "transient": [before, normal], "unknown": [without_hud], "anchor_lost": [before, without_hud],
+        "already_ready": [before, before], "fresh_recovered": [before, before, normal, normal],
+        "still_wrong": [before]*5, "new_scene": [before, before, other, other, other],
+        "rebound": [before, before, normal, before, normal],
+        "redraw": [before, before, other, normal, normal],
+    }
+    window = Mock()
+    rect = WindowRect(0, 0, 1920, 1080)
+    window.ensure_render_size.return_value = WindowCalibration(rect, rect, False)
+    window.capture_content.side_effect = frames[case]
+    window.retry_new_layout.return_value = case != "already_ready"
+    result = run_preflight(window_backend="pc", pc_window_factory=lambda: window,
+                           platform_name="Windows", pc_manual_check=case != "already_ready")
+    assert result.can_start is allowed and bool(result.warning) is warning
+    assert window.capture_content.call_count == count
+    assert window.retry_new_layout.call_count == int(case not in {"transient", "unknown", "anchor_lost"})
+    window.finish_window_probe.assert_called_once_with(passed=allowed)
+    if not allowed:
+        assert result.error_code == "ENV-PC-005"
+
+@pytest.mark.parametrize("subject", ["本帧", "连续两帧"])
+def test_canvas_warning_shown_as_observation_not_a_capture_failure(subject):
+    warning = f"{subject}的非黑边界为 1902×1033，未取得公共控件错位证据。"
+    assert preflight_module.preflight_failure_hint(warning) == warning
+
+
+def test_nonfinite_match_does_not_authorize_displaced_hud(pc_layout_frames, monkeypatch):
+    import cv2
+    from auto_game_unified.games.epic7 import pc_canvas_evidence as evidence
+    _, shifted = pc_layout_frames
+
+    def invalid(source, template, method):
+        return np.full((source.shape[0]-template.shape[0]+1, source.shape[1]-template.shape[1]+1),
+                       np.nan, np.float32)
+    monkeypatch.setattr(cv2, "matchTemplate", invalid)
+    result = evidence.observe_layout(shifted())
+    assert result is not None and not result.shifted and not result.native
+
+def test_visible_native_hud_overrides_a_shifted_candidate(pc_layout_frames):
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7 import pc_canvas_evidence as evidence
+    _, shifted = pc_layout_frames
+    screen = shifted(1904, 1064)
+    menu = load_template(str(evidence._NAV / "lobby_quick_menu_button.png"))
+    h, w = menu.shape[:2]
+    screen[34:34+h, 1836:1836+w] = menu
+    result = evidence.observe_layout(screen)
+    assert result is not None and result.native and "story_back" in result.shifted
+
+
+@pytest.mark.parametrize("physical,override,ok,advice", [
+    (280, None, True, ()),
+    (280, 320, False, ("显示大小",)),
+    (320, None, False, ("基础 DPI 调整为 280",)),
+    (320, 280, True, ()),
+    (240, 320, False, ("基础 DPI 调整为 280", "显示大小")),
+])
+def test_density_preflight_evidence_and_visible_guidance(physical, override, ok, advice):
+    from auto_game_unified.core.emulator_adb import parse_wm_density
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    output = f"Physical density: {physical}\r\n"
+    if override is not None:
+        output += f"Override density: {override}\r\n"
+    calls = []
+
+    class Window(FakeWindow):
+        def display_density(self):
+            return parse_wm_density(output)
+
+        def capture_content(self):
+            calls.append("capture")
+            return super().capture_content()
+
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_factory=Window, platform_name="Windows")
+    event = next(e for e in trace.events if e["event"] == "display_density")
+    assert (event["physical"], event["override"], event["effective"], event["expected"]) == (
+        physical, override, override or physical, 280)
+    assert report.can_start is ok
+    assert calls == (["capture"] if ok else [])
+    if not ok:
+        assert report.error_code == "ENV-DPI-002"
+        for recheck in (True, False):
+            hint = preflight_module.preflight_failure_hint(
+                report.message, recheck=recheck, error_code=report.error_code)
+            for part in (f"基础 DPI {physical}", f"覆盖 DPI {override or '未报告'}",
+                         f"实际生效 {override or physical}", "所选", *advice):
+                assert part in hint
+            if physical == 280:
+                assert "基础 DPI 调整为" not in hint
+            if override is None:
+                assert "显示大小" not in hint
+
+
+@pytest.mark.parametrize("response,exitcode", [
+    (b"Physical density: 280\nOverride density: private-value\n", 0),
+    (b"Physical density: 280\nOverride density: 320\nOverride density: 280", 0),
+    (b"Physical density: 320\nPhysical density: 280", 0),
+    (b"Override density: 280", 0), (b"", 0),
+    (b"Physical density: 280\nprivate-value", 0),
+    (b"Physical density: 280\nOverride density: 0", 0),
+    (b"Physical density: 280", 1),
+    (b"adb.exe: private-value", 1),
+])
+def test_unconfirmed_density_never_uses_partial_or_private_output(response, exitcode):
+    import subprocess
+    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    commands = []
+
+    def runner(_adb, args):
+        commands.append(args)
+        return subprocess.CompletedProcess(args, exitcode, stdout=response, stderr=b"")
+
+    device = AdbDeviceSpec("emulator-5566", 10, "com.stove.epic7.google")
+    client = AdbEmulatorClient(Path("adb"), device, runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        report = run_preflight(window_factory=lambda: client, platform_name="Windows")
+    assert report.error_code == "ENV-DPI-001"
+    assert not report.can_start
+    assert commands == [["-s", "emulator-5566", "shell", "wm density"]]
+    assert "private-value" not in (report.message + str(trace.events))
+    assert not any(e["event"] == "display_density" for e in trace.events)
+    assert not any(e["stage"] == "capture" for e in trace.events)
+    failure = next(e for e in trace.events if e["event"] == "display_density_query_failed")
+    assert failure["reason"] == ("query_failed" if exitcode else "unrecognized_output")
+    assert "emulator-5566" not in str(failure)
+
+
+def test_manual_density_recheck_reads_only_selected_instance_and_never_changes_settings(monkeypatch):
+    import subprocess
+    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    readings = {
+        "emulator-5554": b"Physical density: 280\n",
+        "emulator-5566": b" Physical density: 280 \r\n\tOverride density: 320  \r\n",
+    }
+    commands = []
+
+    def adb(args, **kwargs):
+        commands.append(args)
+        assert args[:2] == ["adb", "-s"] and args[3:] == ["shell", "wm density"]
+        return subprocess.CompletedProcess(args, 0, stdout=readings[args[2]], stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", adb)
+    device = AdbDeviceSpec("emulator-5566", 10, "com.stove.epic7.google")
+
+    class Window(FakeWindow):
+        def display_density(self):
+            return AdbEmulatorClient(Path("adb"), device).display_density()
+
+    for expected_code in ("ENV-DPI-002", None):
+        trace = EnvironmentTrace("emulator", "manual")
+        with collect_environment(trace):
+            report = run_preflight(window_factory=Window, platform_name="Windows")
+        assert report.error_code == expected_code
+        assert report.can_start == (expected_code is None)
+        adb_event = next(e for e in trace.events if e["event"] == "adb_command_result")
+        assert (adb_event["command"], adb_event["returncode"]) == ("shell wm density", 0)
+        # Simulate the owner clearing Android display-size override outside the assistant.
+        readings["emulator-5566"] = b"\r\n  Physical density: 280\t\r\n"
+    assert commands == [["adb", "-s", "emulator-5566", "shell", "wm density"]] * 2

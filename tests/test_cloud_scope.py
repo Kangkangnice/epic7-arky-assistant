@@ -80,6 +80,13 @@ def test_raw_content_unique_scan_selects_its_dedicated_coordinate_tests():
     assert not result.unknown and not result.full
 
 
+def test_canvas_peak_measurement_selects_its_actual_consumers():
+    result = source("core/matcher.py", "", "def measure_raw_template_peaks(): pass")
+    assert {"matcher", "desktop_preflight", "pc_window_fit", "pc_capture_wgc", "vision_baseline"} <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+
+
 def test_season_tab_and_repeat_are_not_global():
     result = scope.select(["games/epic7/navigation.py",
                            "games/epic7/templates/navigation/expedition_season_tab.png"],

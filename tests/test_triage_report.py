@@ -246,3 +246,17 @@ def test_explicit_unknown_overrides_score_relation_and_legacy_boolean(tmp_path, 
     rows = capsys.readouterr().out.splitlines()
     assert "unknown" in next(row for row in rows if "ambiguous" in row)
     assert "miss" in next(row for row in rows if "measured_absent" in row)
+
+
+def test_wgc_start_report_retains_recorded_stage_status_and_attempt(tmp_path, capsys):
+    path = tmp_path / "environment.zip"
+    event = {"event": "pc_wgc_start", "phase": "native_start", "attempt": 1,
+             "result": "failed", "native_status": "0xC000000D", "retry_planned": False}
+    report = {"schema_version": 1, "detection_id": "sample", "status": "blocked",
+              "error_code": "ENV-CAP-005", "events": [event]}
+    with ZipFile(path, "w") as archive:
+        archive.writestr("metadata.json", "{}")
+        archive.writestr("environment/environment-pc-failure.json", json.dumps(report))
+    assert main([str(path)]) == 0
+    output = capsys.readouterr().out
+    assert all(value in output for value in ("native_start", "0xC000000D", '"attempt": 1', '"retry_planned": false'))

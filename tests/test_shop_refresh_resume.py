@@ -1,10 +1,17 @@
 """秘密商店开局接力：使用公共货架版面选择现有扫描阶段。"""
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
+
+from auto_game_unified import main
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.runtime import ManualStop
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_observer,
@@ -191,3 +198,48 @@ def test_shop_identity_without_known_layout_does_not_resume(monkeypatch):
         machine, np.zeros((1132, 1982, 3), dtype=np.uint8), None,
     ) is None
     assert machine.phase is ShopPhase.SCAN_TOP
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("fixture", [
+    "purchase_confirm_other_live", "refresh_confirm_live", "lobby_shop_entry",
+    "shop_frame_blackout_pc_live_20261126",
+])
+def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
+    spec = get_mode("shop_refresh")
+    screen = frame_geometry.render_view(_screen("epic7_shop_refresh", fixture))
+    lobby = frame_geometry.render_view(_screen("epic7_navigation", "lobby"))
+
+    def public_return(*, stop_probe=None):
+        assert stop_probe is not None
+        assert not stop_probe(screen)
+        assert not stop_probe(lobby)
+        return lobby
+
+    home_return, navigator, runtime = Mock(side_effect=public_return), Mock(), Mock()
+    with matching_backend(backend):
+        root = resolve_template_dir(TEMPLATES, backend)
+        machine = spec.build_content_machine(root, spec.default_state)
+        main._enter_mode(spec, machine, navigator, runtime, home_return)
+    navigator.navigate.assert_called_once_with("shop_refresh", lobby_screen=lobby)
+    assert machine.phase is ShopPhase.SCAN_TOP
+    assert machine.stats.completed_refreshes == 0
+    assert machine.pending_purchase is machine.pending_refresh is None
+    runtime.click.assert_not_called()
+    runtime.swipe.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("返回大厅失败"), ManualStop("用户停止")])
+def test_shop_return_failure_never_enters_or_spends(error):
+    spec = get_mode("shop_refresh")
+    machine = spec.build_machine(TEMPLATES, spec.default_state)
+    home_return, navigator, runtime = Mock(side_effect=error), Mock(), Mock()
+    with pytest.raises(type(error), match=str(error)):
+        main._enter_mode(spec, machine, navigator, runtime, home_return)
+    assert home_return.call_count == 1
+    navigator.navigate.assert_not_called()
+    runtime.click.assert_not_called()
+    runtime.swipe.assert_not_called()
+    assert machine.phase is ShopPhase.SCAN_TOP
+    assert machine.completed_cycles == 0
+    assert machine.pending_purchase is machine.pending_refresh is None

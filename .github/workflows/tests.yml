@@ -72,12 +72,13 @@ jobs:
       selection: ${{ steps.prior.outputs.selection }}
       key: ${{ steps.prior.outputs.key }}
       business: ${{ steps.prior.outputs.business }}
-      targeted: ${{ steps.targeted.outcome }}
+      targeted_plan: ${{ steps.scope.outputs.targeted_plan }}
+      targeted_hash: ${{ steps.scope.outputs.targeted_hash }}
     concurrency:
       group: verify-${{ needs.candidate.outputs.family || github.run_id }}
       queue: max
     runs-on: windows-latest
-    # 含依赖安装、前置检查和定向验证。
+    # 含依赖安装和前置检查；业务回归由四个分片执行。
     timeout-minutes: 45
     env:
       PYTHONUTF8: "1"
@@ -182,26 +183,6 @@ jobs:
           SELECTION: ${{ steps.scope.outputs.selection }}
         run: python -m auto_game_unified.tools.full_regression ${{ inputs.force_full && ' ' || '--reuse' }}
 
-      - name: Run targeted checks
-        id: targeted
-        if: contains(fromJSON('["targeted","blocked","resubmit"]'), steps.scope.outputs.mode) && steps.prior.outputs.reused != 'true'
-        working-directory: ${{ github.workspace }}
-        env:
-          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
-        run: |
-          $base = 'HEAD^1'
-          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') {
-            $base = git -C auto_game_unified merge-base origin/main HEAD
-            if ($LASTEXITCODE -ne 0) { throw '无法核对主线差异' }
-          }
-          python -m auto_game_unified.tools.pr_tests --base $base --stage $env:STAGE --after-governance
-
-      - name: Require a fresh submission for an updated global change
-        if: steps.scope.outputs.mode == 'resubmit' && steps.prior.outputs.reused != 'true'
-        run: |
-          Write-Output '候选已改变。修改完成后退回草稿再转待审，本轮不自动启动全量。'
-          exit 1
-
       - name: Upload Qt layout evidence when captured
         if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
@@ -259,8 +240,58 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  targeted-shards:
+    needs: plan
+    if: contains(fromJSON('["targeted","blocked","resubmit"]'), needs.plan.outputs.mode) && needs.plan.outputs.reused != 'true' && needs.plan.outputs.targeted_plan != '[]'
+    name: Targeted regression shard ${{ matrix.shard }}/4
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: auto_game_unified/.python-version
+          cache: pip
+          cache-dependency-path: auto_game_unified/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r auto_game_unified/requirements-dev.txt
+      - name: Run targeted regression shard
+        env:
+          ARKY_UI_SCREENSHOT_DIR: ${{ runner.temp }}/arky-ui-v3
+          SHARD: ${{ matrix.shard }}
+          ARKY_TARGETED_PLAN: ${{ needs.plan.outputs.targeted_plan }}
+          ARKY_TARGETED_HASH: ${{ needs.plan.outputs.targeted_hash }}
+        run: python -m auto_game_unified.tools.full_regression_shards run-targeted --shard $env:SHARD --manifest "shards/shard-$env:SHARD.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: targeted-shard-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Qt layout evidence when captured
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt-layout-evidence-targeted-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/arky-ui-v3/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   pytest:
-    needs: [candidate, plan, full-shards]
+    needs: [candidate, plan, full-shards, targeted-shards]
     if: always() && needs.candidate.outputs.covered != 'true'
     name: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft-checks' || 'pytest') || (github.ref_type == 'tag' || inputs.release || inputs.force_full) && 'release-regression' || 'quick-checks' }}
     runs-on: ubuntu-latest
@@ -273,6 +304,9 @@ jobs:
           MODE: ${{ needs.plan.outputs.mode }}
           REUSED: ${{ needs.plan.outputs.reused }}
           SHARDS: ${{ needs.full-shards.result }}
+          TARGETED_SHARDS: ${{ needs.targeted-shards.result }}
+          TARGETED_PLAN: ${{ needs.plan.outputs.targeted_plan }}
+          TARGETED_HASH: ${{ needs.plan.outputs.targeted_hash }}
           KEY: ${{ needs.plan.outputs.key }}
         run: |
           set -euo pipefail
@@ -286,8 +320,15 @@ jobs:
               exit 1
             fi
           fi
+          if [[ "$MODE" == targeted || "$MODE" == blocked || "$MODE" == resubmit ]]; then
+            ACTUAL_HASH=$(printf '%s' "$TARGETED_PLAN" | sha256sum | cut -d' ' -f1)
+            if [[ "$REUSED" != true && ( "$ACTUAL_HASH" != "$TARGETED_HASH" || ( "$TARGETED_PLAN" != '[]' && ( "$TARGETED_SHARDS" != success || ! "$KEY" =~ ^[0-9a-f]{64}$ ) ) ) ]]; then
+              echo "::error::定向回归缺少同一候选的四组成功结果或有效计划"
+              exit 1
+            fi
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: needs.plan.outputs.mode == 'full' && needs.plan.outputs.reused != 'true'
+        if: needs.plan.outputs.reused != 'true' && (needs.plan.outputs.mode == 'full' || contains(fromJSON('["targeted","blocked","resubmit"]'), needs.plan.outputs.mode) && needs.plan.outputs.targeted_plan != '[]')
         with:
           path: auto_game_unified
           persist-credentials: false
@@ -303,8 +344,31 @@ jobs:
           PLANNED_KEY: ${{ needs.plan.outputs.key }}
         run: python3 -m auto_game_unified.tools.full_regression_shards verify --directory shard-manifests --expected-key "$PLANNED_KEY"
 
+      - uses: actions/download-artifact@v4
+        if: contains(fromJSON('["targeted","blocked","resubmit"]'), needs.plan.outputs.mode) && needs.plan.outputs.reused != 'true' && needs.plan.outputs.targeted_plan != '[]'
+        with:
+          pattern: targeted-shard-${{ github.run_attempt }}-*
+          path: targeted-manifests
+      - name: Verify complete targeted-suite coverage
+        id: targeted_coverage
+        if: contains(fromJSON('["targeted","blocked","resubmit"]'), needs.plan.outputs.mode) && needs.plan.outputs.reused != 'true' && needs.plan.outputs.targeted_plan != '[]'
+        env:
+          PLANNED_KEY: ${{ needs.plan.outputs.key }}
+          PLANNED_TARGET_HASH: ${{ needs.plan.outputs.targeted_hash }}
+        run: python3 -m auto_game_unified.tools.full_regression_shards verify --directory targeted-manifests --expected-key "$PLANNED_KEY" --expected-target-hash "$PLANNED_TARGET_HASH"
+
+      - name: Require a valid and fresh submission
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          REUSED: ${{ needs.plan.outputs.reused }}
+        run: |
+          if [[ "$MODE" == blocked || ( "$MODE" == resubmit && "$REUSED" != true ) ]]; then
+            echo "::error::范围未映射或候选已改变：补齐选测或重新送审，不得合并。"
+            exit 1
+          fi
+
       - name: Targeted regression passed (${{ needs.plan.outputs.selection }})
-        if: needs.plan.outputs.targeted == 'success' && needs.plan.outputs.selection != ''
+        if: needs.plan.outputs.mode == 'targeted' && needs.plan.outputs.reused != 'true' && needs.plan.outputs.selection != '' && (steps.targeted_coverage.outcome == 'success' || needs.plan.outputs.targeted_plan == '[]')
         run: echo '定向测试通过'
 
       - name: Full regression passed (${{ needs.plan.outputs.key }})

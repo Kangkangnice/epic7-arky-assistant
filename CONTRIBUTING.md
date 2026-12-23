@@ -80,7 +80,7 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 只创建父目录，由 pytest 创建本次目录。临时文件留在 Git 忽略的 `runtime_logs/`。保留完整测试汇总和 Python 的实际退出码。历史日志若只有汇总后的 `cleanup_numbered_dir` 删除拦截，记录为退出清理受阻。用例内的 `FAILED` 或 `ERROR` 分开处理。
 
-全量在 `tools/check.py --full`、手动命令和 CI 里都是**一个 pytest 进程**跑完整个 `auto_game_unified/tests`：不按文件分片、不并行。手工本地定向验证仍可按文件分片。`360 秒 / 400 MiB` 是本机约定验收环境的工程目标，只在那里判定；其他机器上的功能 CI 只判用例结果，不按这条内存线报错。
+本地 `tools/check.py --full` 为单 pytest 进程跑完整个 `auto_game_unified/tests`。GitHub 正式定向和全量回归均使用四台四核 Windows runner 并行，按实际选测范围分片，四组覆盖齐全且无重复才允许通过；小范围用例不足四个时允许明确空片。手工本地定向验证可按文件分片。`360 秒 / 400 MiB` 是本机约定验收环境的工程目标，只在那里判定；其他机器上的功能 CI 只判用例结果，不按这条内存线报错。
 
 本机性能验收使用 `python -m auto_game_unified.tools.check --full`。Windows 门禁按执行 pytest 的进程自报的工作集峰值核对 400 MiB，并单独记录 pytest 墙钟。进程指标、JUnit 和日志可用同一轮临时目录名对应。回放使用 OpenCV 和 ONNX 单线程，真实 OCR 输入和判据沿用现有用例。
 

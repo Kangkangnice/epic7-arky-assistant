@@ -25,6 +25,12 @@ def test_desktop_window_io_consumer_mapping(path, expected):
     assert not warnings
 
 
+def test_opt_in_capture_timing_selects_producer_and_consumer_tests():
+    result = source("core/capture_timing.py", "", "class CaptureTiming: pass")
+    assert {"runtime", "emulator_adb", "shop_refresh_runner", "analyze_shop_timing"} <= result.tests
+    assert not result.full and not result.unknown
+
+
 def test_same_file_different_outcomes():
     for name, targets in [
         ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),

@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+from struct import pack
 import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import cv2
 import numpy as np
+import pytest
 
 from auto_game_unified.core.emulator_adb import (
     CN_GAME_PACKAGES,
@@ -398,8 +402,14 @@ class AdbEmulatorClientTests(unittest.TestCase):
         def runner(_adb, args, **_kwargs):
             return responses.pop(0)
 
-        frame = self._client(runner).screencap_bgr()
+        from auto_game_unified.core.capture_timing import CaptureTiming
+
+        timing = CaptureTiming()
+        with timing.collect():
+            frame = self._client(runner).screencap_bgr()
         self.assertEqual((1080, 1920, 3), frame.shape)
+        self.assertEqual({"adb_png": 2, "decode": 2}, timing.calls)
+        self.assertEqual({"PNG": 2}, timing.transports)
 
     def test_capture_fails_loudly_after_all_attempts(self):
         with self.assertRaisesRegex(RuntimeError, "连续 3 次取不到画面"):
@@ -738,3 +748,151 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
     monkeypatch.setattr(mod, "_adb_version", lambda *_: pytest.fail("unrelated executable must not run"))
     with pytest.raises(EmulatorNotFound):
         find_adb(directory=str(root))
+
+
+@pytest.mark.parametrize("outcome", ["fast", "slow", "animated", "raw-fallback", "lost-source", "lost-after", "raw-timeout"])
+def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
+    from auto_game_unified.core import emulator_adb as mod
+    clock = 0.0
+    monkeypatch.setattr(mod, "perf_counter", lambda: clock)
+    png_calls, raw_calls, messages = [], [], []
+    header = pack("<IIII", 1920, 1080, 1, 1)
+    image = np.full((1080, 1920, 3), (7, 17, 47), dtype=np.uint8)
+    ok, png = cv2.imencode(".png", image)
+    assert ok
+    raw = header + bytes((47, 17, 7, 255)) * (1920 * 1080)
+    boot = b"12345678-1234-1234-1234-123456789abc"
+
+    def runner(adb, args, *, timeout=None):
+        nonlocal clock
+        if args == ["devices", "-l"]:
+            return _result(b"emulator-5554 device transport_id:19\n")
+        if args == ["-t", "19", "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
+            return _result(boot + b"\n")
+        assert args[:3] == ["-t", "19", "exec-out"]
+        command = args[-1]
+        assert "/proc/sys/kernel/random/boot_id" in command
+        assert "Viewport INTERNAL" in command
+        if command.endswith('screencap -d "$physical" -p'):
+            png_calls.append(command)
+            clock += 1
+            if outcome == "lost-source":
+                return _result(returncode=42)
+            return _result(b"8\n" + png.tobytes())
+        assert 'screencap -d "$1"' in command
+        assert '[ "$physical" = "8" ]' in command
+        raw_calls.append(command)
+        clock += 1 if outcome == "slow" else .4
+        if outcome == "raw-timeout":
+            raise subprocess.TimeoutExpired("adb", timeout)
+        if outcome == "lost-after" and len(raw_calls) == 2:
+            return _result(returncode=42)
+        if outcome == "raw-fallback" and len(raw_calls) == 2:
+            return _result(b"8\n" + header + b"short")
+        if outcome == "animated":
+            return _result(b"8\n" + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
+        return _result(b"8\n" + raw)
+
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"), runner=runner)
+    client.boot_identity = sha256(boot).hexdigest()
+
+    def capture():
+        return client.capture_render_trial(check_stop=lambda: None, report=messages.append)
+
+    if outcome == "lost-source":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
+            capture()
+        assert not raw_calls
+        return
+    assert np.array_equal(capture(), image)
+    assert client.shop_trial_target().physical_display == "8"
+    if outcome == "lost-after":
+        with pytest.raises(RuntimeError, match="同会话操作失败"):
+            capture()
+        assert len(png_calls) == 2  # Never fallback on identity failure.
+        return
+    assert np.array_equal(capture(), image)
+    if outcome == "fast":
+        assert client._render_trial == "raw" and len(raw_calls) == 2 and len(png_calls) == 2
+    elif outcome == "animated":
+        assert client._render_trial == "retry"
+        capture()
+        assert client._render_trial == "png" and len(raw_calls) == 3
+    else:
+        assert client._render_trial == "png"
+        assert len(png_calls) >= 3
+    if outcome == "raw-fallback":
+        assert len(raw_calls) == 2
+        count = len(png_calls)
+        capture()
+        assert len(png_calls) == count + 1 and len(raw_calls) == 2
+
+
+def test_shop_raw_qualification_checks_entire_item_shelf_title_and_refresh_price():
+    from auto_game_unified.core.emulator_adb import _shelf_pixels_equivalent
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    for y, x in [(200, 700), (20, 40), (900, 300), (900, 1600)]:
+        candidate = screen.copy()
+        candidate[y, x] = (1, 2, 3)
+        assert not _shelf_pixels_equivalent(screen, candidate, screen)
+    assert _shelf_pixels_equivalent(screen, screen.copy(), screen)
+
+
+@pytest.mark.parametrize("stage", ["top", "peak", "bottom"])
+def test_raw_decoder_preserves_all_pixels_of_recorded_shop_frame(stage):
+    from auto_game_unified.core.adb_raw_frame import decode_opaque_rgba_bgr
+    from auto_game_unified.core.frame_geometry import RENDER_SIZE, render_view
+    from auto_game_unified.core.image_io import imread
+
+    fixture = (Path(__file__).parent / "fixtures" / "epic7_shop_refresh"
+               / f"shop_scroll_{stage}_live_20260914_a.png")
+    archived = imread(fixture)
+    assert archived is not None
+    bgr = render_view(archived)
+    rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
+    encoded = pack("<IIII", *RENDER_SIZE, 1, 1) + rgba.tobytes()
+    np.testing.assert_array_equal(decode_opaque_rgba_bgr(encoded, RENDER_SIZE), bgr)
+
+
+def test_shop_wrapper_identity_failure_prevents_generic_return_home():
+    from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
+    from auto_game_unified.core.window import Epic7Window
+
+    def lost():
+        raise RuntimeError("模拟器同会话操作失败")
+
+    with pytest.raises(SceneEvidenceUnconfirmed, match="模拟器同会话操作失败"):
+        Epic7Window._shop_target_operation(lost)
+
+    def stopped():
+        raise ManualStop("stop")
+
+    with pytest.raises(ManualStop):
+        Epic7Window._shop_target_operation(stopped)
+
+
+def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget
+
+    boot = "a" * 64
+    commands = []
+    def runner(_adb, args, **kwargs):
+        commands.append(args[-1])
+        return _result(b"8\n")
+
+    client = AdbEmulatorClient(
+        Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"),
+        runner=runner,
+    )
+    client.boot_identity = boot
+    monkeypatch.setattr(client, "_content_transport", lambda: 19)
+    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
+    client._run_content_target(target, "true", read=True)
+    client._run_content_target(target, "true", read=True, shop_trial=True)
+    public, shop = commands
+    assert 'orientation=0, logicalFrame=' in public
+    assert 'sort -u' not in public
+    assert '[ "$physical" = "8" ]' not in public
+    assert 'for o in 0 1 3' in shop
+    assert 'sort -u' in shop
+    assert '[ "$physical" = "8" ]' in shop

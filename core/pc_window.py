@@ -27,6 +27,7 @@ from . import frame_geometry
 from .content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
+from .capture_timing import capture_part
 from .pc_capture_wgc import WgcCaptureError, WgcSession, WgcStartupError, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
@@ -1117,7 +1118,8 @@ class Epic7PcWindow:
                         f"模式=PC截图 事件=后台抓帧失败 第={attempt}/{CAPTURE_ATTEMPTS}次 "
                         f"原因={reason} 动作=稍后重试 等待={delay:.2f}秒"
                     )
-                self._wait_capture_retry(delay)
+                with capture_part("wgc_retry"):
+                    self._wait_capture_retry(delay)
                 # 指数退避降低长时间无有效帧时的重复取图频率。
                 delay = min(delay * CAPTURE_BACKOFF_FACTOR, CAPTURE_MAX_DELAY)
         raise RuntimeError(
@@ -1236,6 +1238,8 @@ class Epic7PcWindow:
         raise AssertionError("unreachable")
 
     def _read_client_wgc(self, hwnd: int) -> tuple[np.ndarray, WgcSession] | None:
+        # 所有 PC 路线共用 WGC。capture_part 仅在性能采集上下文内记录耗时，
+        # 不改变窗口身份、帧有效性、等待或重试判据。
         dpi = self._user32.SetThreadDpiAwarenessContext
         dpi.argtypes = [ctypes.c_void_p]
         dpi.restype = ctypes.c_void_p
@@ -1244,23 +1248,28 @@ class Epic7PcWindow:
             raise RuntimeError("WGC 无法获取物理像素坐标")
         try:
             if self._wgc is None or self._wgc.hwnd != hwnd:
-                self.close()
-                session = self._start_wgc(hwnd)
+                with capture_part("wgc_start"):
+                    self.close()
+                    session = self._start_wgc(hwnd)
             else:
                 session = self._wgc
-            bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
-            frame = session.read_after(-1, 0.45)
-            if self._wgc is not session or not session.active:
-                self._last_capture_reason = "SESSION_LOST"
-                return None
-            if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
-                self._last_capture_reason = "WINDOW_MOVED"
-                return None
-            rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
-            if is_invalid_rgb(rgb):
-                self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
-                return None
-            return rgb, session
+            with capture_part("wgc_validate"):
+                bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
+            with capture_part("wgc_wait"):
+                frame = session.read_after(-1, 0.45)
+            with capture_part("wgc_validate"):
+                if self._wgc is not session or not session.active:
+                    self._last_capture_reason = "SESSION_LOST"
+                    return None
+                if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
+                    self._last_capture_reason = "WINDOW_MOVED"
+                    return None
+            with capture_part("wgc_convert"):
+                rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
+                if is_invalid_rgb(rgb):
+                    self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
+                    return None
+                return rgb, session
         except WgcCaptureError as error:
             if str(error) != "NO_NEW_FRAME":
                 self.close()

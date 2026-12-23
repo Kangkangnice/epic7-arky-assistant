@@ -28,13 +28,15 @@ from auto_game_unified.core.vision_session import NativeAtomReading, read_profil
 from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
 
 
-def _engine():
+def _engine(*, shop_fast_literal: bool = False):
+    if shop_fast_literal:
+        return get_ocr_engine(single_threaded=True, shop_fast_literal=True)
     return get_ocr_engine(single_threaded=True)
 
 
 @lru_cache(maxsize=48)
-def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0):
-    engine = _engine()
+def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0, *, shop_fast_literal: bool = False):
+    engine = _engine(shop_fast_literal=True) if shop_fast_literal else _engine()
     if engine is None:
         raise RuntimeError("OCR unavailable")
     image = np.frombuffer(pixels, dtype=np.uint8).reshape(shape)
@@ -62,11 +64,13 @@ def find_exact_text(
     reference_size: tuple[int, int],
     *,
     white_text: bool = False,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
-    """A unique literal in a reference ROI. The caller supplies page and action guards."""
+    """精确区域内唯一字面；调用方提供页面/动作保护。prefer_white_mask 仅商店专用。"""
     return _find_literal(screen, region, expected, reference_size,
-                         white_text=white_text, trace_source=trace_source)
+                         white_text=white_text, prefer_white_mask=prefer_white_mask,
+                         trace_source=trace_source)
 
 
 def _find_literal(
@@ -76,6 +80,7 @@ def _find_literal(
     reference_size: tuple[int, int],
     *,
     white_text: bool,
+    prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
     content_pixels: bool = False,
 ) -> Match | None:
@@ -147,8 +152,23 @@ def _find_literal(
         return hits
 
     try:
-        hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
-        if not hits and white_text:
+        hits = []
+        white_only = prefer_white_mask
+        if white_only:
+            # White UI lettering: OCR only the bright-pixel mask. This skips
+            # detector work over busy animated backgrounds and is the sole
+            # representation for these callers; sparse white pixels cannot
+            # hold the expected bright literal.
+            mask = white_mask(image)
+            if int(np.count_nonzero(mask)) >= 16:
+                masked = cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
+                hits = matches(
+                    _read_region(masked.tobytes(), masked.shape, shop_fast_literal=True),
+                    "white_mask_2x",
+                )
+        else:
+            hits = matches(_read_region(image.tobytes(), image.shape), "raw_2x")
+        if not hits and white_text and not white_only:
             # The bundled model may join a nearby icon to white lettering.
             # Keep the same literal and bounds when changing its input.
             masked = cv2.cvtColor(white_mask(image), cv2.COLOR_GRAY2RGB)

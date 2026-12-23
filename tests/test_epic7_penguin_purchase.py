@@ -533,11 +533,25 @@ def test_ocr_ambiguity_or_failure_stays_unknown_and_blocks_the_page(
         m.next_action(frame)
 
 
-def test_0533_forest_frame_gives_a_valid_open_altar_point(templates):
-    """OCR 读出的「成长祭坛」中心落在按钮区域内，点击落点不漂移。"""
+def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
+    """OCR 原图中心 → 动作 legacy 坐标 → Runtime 输入落点 → 诊断坐标，精确一致。"""
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7 import shared_text as st
+
     frame = load("emulator_forest_0533_live_20261223")
     m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    atom = m.templates.evidence.atom("altar_button")
+    ocr = st.find_exact_content_text(
+        frame, frame_geometry.ContentSearchRegion.from_legacy(atom.region), atom.ocr_literal
+    )
+    assert ocr is not None
     action = m.next_action(frame)
     assert action.name == "open-altar"
-    x, y = action.point
-    assert 1380 <= x <= 1880 and 910 <= y <= 1080
+    assert action.point == (ocr.center[0], ocr.center[1] + frame_geometry.LEGACY_TOP)
+    # main.py::click_landscape -> physical_point -> to_render_point(-52)
+    assert frame_geometry.to_render_point(action.point) == ocr.center
+    inspection = inspect_profile(
+        frame, m.templates.evidence, m.templates.evidence.template_root, content_pixels=True
+    )
+    assert inspection.atoms["altar_button"].center == action.point
+    assert frame_geometry.to_render_point(inspection.atoms["altar_button"].center) == ocr.center

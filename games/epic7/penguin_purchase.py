@@ -8,13 +8,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
 from auto_game_unified.games.epic7.shared_text import (
@@ -253,7 +254,13 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         return read(screen, atom, getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
-        return self._read_atom(screen, name).candidate
+        candidate = self._read_atom(screen, name).candidate
+        if candidate is None or not self._content_pixels:
+            return candidate
+        # Original-frame measurements use content pixels; action points stay in
+        # legacy canvas coordinates for the shared Runtime to_render_point(-52).
+        x, y = candidate.center
+        return replace(candidate, center=(x, y + frame_geometry.LEGACY_TOP))
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)

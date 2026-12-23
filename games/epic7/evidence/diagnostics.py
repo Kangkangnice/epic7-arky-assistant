@@ -76,10 +76,18 @@ def inspect_profile(
             reading = read_literal_atom(screen, atom, content_pixels=content_pixels)
             match = reading.attempt.match
             if content_pixels:
-                origin = atom.region[:2]
-                reading = replace(reading, candidate=_in_reference(reading.candidate, origin),
-                                  attempt=replace(reading.attempt, match=_in_reference(match, origin)))
-                match = reading.attempt.match
+                # Literal OCR returns original content pixels; diagnostics stay
+                # in legacy canvas coordinates like the rest of this profile.
+                match = None if match is None else replace(
+                    match, center=(match.center[0], match.center[1] + frame_geometry.LEGACY_TOP)
+                )
+                candidate = None if reading.candidate is None else replace(
+                    reading.candidate,
+                    center=(reading.candidate.center[0],
+                            reading.candidate.center[1] + frame_geometry.LEGACY_TOP),
+                )
+                reading = replace(reading, candidate=candidate,
+                                  attempt=replace(reading.attempt, match=match))
             details: list[dict[str, Any]] = [{
                 "template": str(template_root / atom.template_path), "mode": "ocr",
                 "cardinality": atom.cardinality, "status": reading.truth.value,

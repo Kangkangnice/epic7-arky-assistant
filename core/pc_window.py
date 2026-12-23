@@ -663,30 +663,6 @@ class Epic7PcWindow:
         session.write(record)
         self._change_style(hwnd, _GWL_STYLE, style)
         self._change_style(hwnd, _GWL_EXSTYLE, exstyle)
-        fitted = self._fit_geometry(record)
-        session.write(replace(record, phase="verify"))
-        self._new_fit = True
-        return WindowCalibration(before, fitted.client, True)
-
-    def retry_new_layout(self) -> bool:
-        """Only the current detector may re-fit its still-provisional ordinary window."""
-        session = current_session()
-        if not self._new_fit or session is None or not session.owns_window:
-            return False
-        record = session.read()
-        if (record is None or record.owner != session.token or record.phase != "verify"
-                or self._pending_binding != record.binding):
-            raise RuntimeError("PC 窗口待验证记录已变化，已停止调整")
-        with self._physical_pixels():
-            self._ensure_input_allowed(record.binding.hwnd)
-            if self._check_display_mode(record.binding.hwnd) != record.binding.monitor:
-                raise RuntimeError("PC 游戏窗口已变化，未重新调整尺寸")
-            self._fit_geometry(record, cycle=True)
-        return True
-
-    def _fit_geometry(self, record: Recovery, *, cycle: bool = False) -> WindowState:
-        hwnd = record.binding.hwnd
-        style, exstyle = record.fitted_style, record.fitted_exstyle
         target = record.binding.monitor
         flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED
 
@@ -711,12 +687,12 @@ class Epic7PcWindow:
                 attempts=_RESIZE_CHECKS,
             )
 
-        fitted = None if cycle else fit()
+        fitted = fit()
         if fitted is None:
             move(target.width * 5 // 6, target.height * 5 // 6)
             smaller = stable_geometry(
                 observe, self._sleep,
-                lambda g: target.covers(g.outer) and g.client == g.outer and 0 < g.outer.width < target.width
+                lambda g: target.covers(g.outer) and 0 < g.outer.width < target.width
                 and 0 < g.outer.height < target.height and g.style == style and g.exstyle == exstyle,
                 attempts=_RESIZE_CHECKS,
             )
@@ -724,7 +700,10 @@ class Epic7PcWindow:
                 fitted = fit()
         if fitted is None:
             raise RuntimeError("PC 游戏窗口调整失败：无边框窗口未稳定达到 1920x1080")
-        return fitted
+        # Only the detecting desktop process may use this provisional geometry until its first screenshot passes.
+        session.write(replace(record, phase="verify"))
+        self._new_fit = True
+        return WindowCalibration(before, fitted.client, True)
 
     def _validated_rect(self, hwnd) -> WindowRect:
         # 抓帧与输入共用窗口状态及客户区校验。

@@ -8,16 +8,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
-from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
+from auto_game_unified.games.epic7.shared_text import (
+    read_literal_atom,
+    read_text_backed_atom,
+    read_text_backed_atom_content,
+)
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.penguin_purchase import (
@@ -242,11 +247,25 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
+        atom = self.templates.evidence.atom(name)
+        if atom.ocr_literal:
+            return read_literal_atom(screen, atom, content_pixels=self._content_pixels)
         read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
-        return read(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+        return read(screen, atom, getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
-        return self._read_atom(screen, name).candidate
+        candidate = self._read_atom(screen, name).candidate
+        if (
+            candidate is None
+            or not self._content_pixels
+            or not self.templates.evidence.atom(name).ocr_literal
+        ):
+            return candidate
+        # Literal OCR returns original content pixels; template reads already
+        # return legacy canvas coordinates. Action points stay in the legacy
+        # canvas for the shared Runtime to_render_point(-52).
+        x, y = candidate.center
+        return replace(candidate, center=(x, y + frame_geometry.LEGACY_TOP))
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         match = self._locate(screen, name)

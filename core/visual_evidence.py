@@ -73,6 +73,9 @@ class AtomEvidence:
     # 也不会让别的锚点继承。默认空 ⇒ 绝大多数锚点的行为与从前逐字节一致。
     # 可用于页面标题，也可为已核对前景页面和启用态的按钮提供文字佐证。
     title_literal: str = ""
+    # 纯文字锚点可直接按限区 OCR 读字，不依赖模板像素；默认空 ⇒ 绝大多数锚点不变。
+    # 与 title_literal 的区别：title_literal 是模板口径失败后的文字佐证，本字段是唯一读法。
+    ocr_literal: str = ""
     # Opt in to the same legacy search pixels through a content view or exact local window.
     prefer_content_view: bool = False
 

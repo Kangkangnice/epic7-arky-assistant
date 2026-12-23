@@ -168,6 +168,15 @@ _VISUAL_KINDS = {
     "complete_close": VisualKind.TEXT,
 }
 
+# 纯文字锚点：与其他路线一样直接限区放大 2 倍 OCR 唯一读字，不依赖模板像素、
+# 不走模板近失补测；两端共用同一份声明和读法。
+_OCR_LITERALS = {
+    "forest_title": "精灵之森",
+    "altar_button": "成长祭坛",
+    "altar_title": "成长祭坛",
+    "nest_tab_label": "企鹅巢穴",
+}
+
 _TEXT_FALLBACK_ATOMS = frozenset({
     "forest_title",
     "altar_button",
@@ -192,16 +201,19 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             threshold=THRESHOLDS[key],
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
-            text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            text_fallback=key in _TEXT_FALLBACK_ATOMS and key not in _OCR_LITERALS,
+            ocr_literal=_OCR_LITERALS.get(key, ""),
             prefer_content_view=True,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
-    # 精灵之森标题：整体复用圣域的共享证据（素材/ROI/阈值/读法），只换本路线的相对路径。
+    # 精灵之森标题：复用圣域的共享区域与阈值，本路线按纯文字 OCR 判读。
     atoms["forest_title"] = replace(
         SANCTUARY_FOREST_TITLE,
         key="forest_title",
         template_path=_TEMPLATE_PATHS["forest_title"],
+        text_fallback=False,
+        ocr_literal=_OCR_LITERALS["forest_title"],
     )
     return EvidenceProfile(
         atoms=atoms,

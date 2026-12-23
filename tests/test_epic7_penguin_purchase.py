@@ -147,7 +147,7 @@ def test_both_pc_live_failure_frames_walk_home_forest_altar(templates, fixture):
 
 
 def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
-    """两条路线必须共用同一份森林标题证据：素材、ROI、阈值、读法都一致。"""
+    """两条路线共用森林标题的素材、ROI 与阈值；企鹅侧按纯文字 OCR 判读。"""
     from auto_game_unified.games.epic7.evidence.sanctuary import (
         SANCTUARY_FOREST_TITLE,
         build_sanctuary_evidence,
@@ -163,7 +163,9 @@ def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
     assert penguin_atom.threshold == sanctuary_atom.threshold
     assert penguin_atom.reference_size == sanctuary_atom.reference_size
     assert penguin_atom.visual_kind is sanctuary_atom.visual_kind
-    assert penguin_atom.text_fallback is sanctuary_atom.text_fallback
+    assert penguin_atom.ocr_literal == "精灵之森"
+    assert penguin_atom.text_fallback is False
+    assert sanctuary_atom.ocr_literal == ""
     # 比对的关键是「解析到同一张图」：企鹅侧用的是 ../sanctuary/forest_title.png。
     penguin_path = (
         TEMPLATES / "penguin_purchase" / penguin_atom.template_path
@@ -381,10 +383,20 @@ def test_machine_keeps_buying_past_the_default_ten_rounds(templates):
     assert m.completed_cycles == 10
     assert m.total_penguins == 500
 
-def test_unknown_forbidden_overlay_is_not_proven_absent(templates):
+def test_unknown_forbidden_overlay_is_not_proven_absent(templates, monkeypatch):
+    """OCR 读不到禁止态弹窗时留 UNKNOWN，不许当成确认缺席而放行页面。"""
+    from auto_game_unified.core.vision_session import Attempt, NativeAtomReading
+    from auto_game_unified.games.epic7 import penguin_purchase as pp_module
+
     frame = load("forest_with_altar")
-    broken = replace(templates, altar_title=np.full_like(templates.altar_title, 255))
-    m = machine(broken)
+    def unavailable(screen, atom, *, content_pixels=False):
+        return NativeAtomReading(
+            EvidenceTruth.UNKNOWN,
+            Attempt(mode="ocr", scale=2.0, match=None, rejection="ocr_unavailable"),
+        )
+
+    monkeypatch.setattr(pp_module, "read_literal_atom", unavailable)
+    m = machine(templates)
     assert m._read_atom(frame, "altar_title").truth is EvidenceTruth.UNKNOWN
     assert m.observe_page(frame) is None
     with pytest.raises(UnrecognizedScreen):
@@ -463,3 +475,112 @@ def test_penguin_content_matching_preserves_all_evidence_on_archived_frames(temp
                 assert after._read_atom(frame, key) == before._read_atom(frame, key), (path.name, key)
             assert decision(after, frame) == decision(before, frame), path.name
     assert backends == {"pc", "emulator"}
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("name, expected, page_key", [
+    ("emulator_forest_0533_live_20261223", PenguinPage.FOREST, "penguin_purchase.forest"),
+    ("emulator_altar_0533_live_20261223", PenguinPage.ALTAR, "penguin_purchase.altar"),
+])
+def test_0533_emulator_live_frames_are_read_by_ocr_on_both_backends(
+    templates, name, expected, page_key, backend
+):
+    """0533 现场：文字模板原样失分，按限区 OCR 唯一读字两端一致认出，诊断同源。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    frame = load(name)
+    assert frame.shape == (1080, 1920, 3)
+    with matching_backend(backend):
+        root = resolve_template_dir(TEMPLATES, backend)
+        m = PenguinPurchaseStateMachine(
+            build_penguin_purchase_templates(root), content_pixels=True
+        )
+        assert m.observe_page(frame) is expected
+        inspection = inspect_profile(
+            frame, m.templates.evidence, m.templates.evidence.template_root,
+            content_pixels=True,
+        )
+        assert inspection.pages[page_key] is EvidenceState.SAFE
+
+
+@pytest.mark.parametrize("mode", ["ambiguous", "exception"])
+def test_ocr_ambiguity_or_failure_stays_unknown_and_blocks_the_page(
+    templates, monkeypatch, mode
+):
+    """公共 OCR 歧义或异常返回 None 时，严格页面契约须留 UNKNOWN，不放行也不发输入。"""
+    from auto_game_unified.games.epic7 import shared_text as st
+
+    original = st._read_region
+    # 成长祭坛标题 (260x110) 与企鹅巢穴标签 (260x90) 都是森林页的排除项。
+    exclusion_shapes = {(110, 260), (90, 260)}
+
+    def injected(pixels, shape, scale=2.0, **kwargs):
+        if shape[:2] in exclusion_shapes:
+            if mode == "exception":
+                raise RuntimeError("injected OCR failure")
+            lines = original(pixels, shape, scale=scale, **kwargs)
+            return lines + lines[:1] if lines else lines
+        return original(pixels, shape, scale=scale, **kwargs)
+
+    monkeypatch.setattr(st, "_read_region", injected)
+    m = machine(templates)
+    frame = load("altar_popup")
+    assert m._read_atom(frame, "altar_title").truth is EvidenceTruth.UNKNOWN
+    assert m._read_atom(frame, "nest_tab_label").truth is EvidenceTruth.UNKNOWN
+    assert m.observe_page(frame) is None
+    with pytest.raises(UnrecognizedScreen):
+        m.next_action(frame)
+
+
+def test_0533_altar_template_anchor_click_point_matches_content_center(templates):
+    """模板锚点返回的已是旧画布坐标，不得再叠加 52；最终落点等于原图按钮中心。"""
+    from auto_game_unified.core import frame_geometry
+
+    frame = load("emulator_altar_0533_live_20261223")
+    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    action = m.next_action(frame)
+    assert action.name == "open-quantity"
+    raw = m._read_atom(frame, "nest_buy_button").candidate.center
+    assert action.point == raw
+    sent = frame_geometry.to_render_point(action.point)
+    assert sent == (raw[0], raw[1] - frame_geometry.LEGACY_TOP)
+    assert 100 <= sent[0] <= 500 and 738 <= sent[1] <= 868
+
+
+def test_quantity_buy_button_click_point_matches_content_center(templates):
+    from auto_game_unified.core import frame_geometry
+
+    frame = frame_geometry.render_view(load("quantity_max"))
+    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    action = m.next_action(frame)
+    assert action.name == "buy"
+    raw = m._read_atom(frame, "quantity_buy_text").candidate.center
+    assert action.point == raw
+    assert frame_geometry.to_render_point(action.point) == (
+        raw[0], raw[1] - frame_geometry.LEGACY_TOP
+    )
+
+
+def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
+    """OCR 原图中心 → 动作 legacy 坐标 → Runtime 输入落点 → 诊断坐标，精确一致。"""
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7 import shared_text as st
+
+    frame = load("emulator_forest_0533_live_20261223")
+    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    atom = m.templates.evidence.atom("altar_button")
+    ocr = st.find_exact_content_text(
+        frame, frame_geometry.ContentSearchRegion.from_legacy(atom.region), atom.ocr_literal
+    )
+    assert ocr is not None
+    action = m.next_action(frame)
+    assert action.name == "open-altar"
+    assert action.point == (ocr.center[0], ocr.center[1] + frame_geometry.LEGACY_TOP)
+    # main.py::click_landscape -> physical_point -> to_render_point(-52)
+    assert frame_geometry.to_render_point(action.point) == ocr.center
+    inspection = inspect_profile(
+        frame, m.templates.evidence, m.templates.evidence.template_root, content_pixels=True
+    )
+    assert inspection.atoms["altar_button"].center == action.point
+    assert frame_geometry.to_render_point(inspection.atoms["altar_button"].center) == ocr.center

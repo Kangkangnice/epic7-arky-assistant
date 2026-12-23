@@ -255,10 +255,15 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         candidate = self._read_atom(screen, name).candidate
-        if candidate is None or not self._content_pixels:
+        if (
+            candidate is None
+            or not self._content_pixels
+            or not self.templates.evidence.atom(name).ocr_literal
+        ):
             return candidate
-        # Original-frame measurements use content pixels; action points stay in
-        # legacy canvas coordinates for the shared Runtime to_render_point(-52).
+        # Literal OCR returns original content pixels; template reads already
+        # return legacy canvas coordinates. Action points stay in the legacy
+        # canvas for the shared Runtime to_render_point(-52).
         x, y = candidate.center
         return replace(candidate, center=(x, y + frame_geometry.LEGACY_TOP))
 

@@ -876,6 +876,27 @@ def _strict_scan_response(
     return (response, offset_x, offset_y, width, height), None
 
 
+def measure_raw_template_peaks(
+    screen: np.ndarray, template: np.ndarray,
+) -> tuple[float, tuple[int, int], float] | None:
+    """Measure the raw peak and the strongest peak outside a half-template radius.
+
+    The response map stays inside the matcher. The returned position is the
+    template's top-left in the supplied image, not an input coordinate.
+    """
+    _note_match_entry("measure_raw_template_peaks")
+    prepared, _ = _strict_scan_response(
+        screen, template, None, None, 1.0, MATCH_MODE_RAW,
+    )
+    if prepared is None:
+        return None
+    response, _, _, width, height = prepared
+    _, peak, _, (x, y) = cv2.minMaxLoc(response)
+    response[max(0, y-height//2):y+height//2+1,
+             max(0, x-width//2):x+width//2+1] = -1
+    return float(peak), (int(x), int(y)), float(response.max())
+
+
 def scan_unique_template(
     screen: np.ndarray,
     template: np.ndarray,

@@ -446,6 +446,10 @@ def test_close_target_scores_fail_closed():
 
 def test_item_and_buy_button_must_be_in_the_same_row():
     assert same_shop_row(item_y=300, buy_y=320)
+    assert same_shop_row(item_y=300, buy_y=333)
+    assert same_shop_row(item_y=300, buy_y=351)
+    assert not same_shop_row(item_y=300, buy_y=280)
+    assert not same_shop_row(item_y=300, buy_y=388)
     assert not same_shop_row(item_y=300, buy_y=530)
 
 

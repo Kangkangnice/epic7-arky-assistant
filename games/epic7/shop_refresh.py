@@ -1367,9 +1367,7 @@ class ShopRefreshRunner:
                         f"备选={row.alternate_score:.3f}",
                         screen,
                     )
-                # 友情点数买到上限之后，**两种名单都不再收它**：
-                # 收进 targets 会继续买；收进 unavailable_targets 会因为「目标商品
-                # 缺少同行购买按钮」把整轮判死 —— 可我们已经不打算买它了。
+                # 友情点数买到上限之后，不再收进购买目标。
                 friendship_stopped = (
                     not self.friendship_enabled
                     or self.machine.stats.friendship_bought
@@ -1398,27 +1396,27 @@ class ShopRefreshRunner:
                         friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
                     )
                 ]
-                unavailable_targets = [
-                    row
-                    for row in observation.rows
-                    if row.kind in {
-                        ShopItemKind.COVENANT,
-                        ShopItemKind.MYSTIC,
-                        ShopItemKind.FRIENDSHIP,
-                    }
-                    and row.buy_point is None
-                    and not self._is_known_sold(row)
-                    and not (
-                        friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
-                    )
-                ]
-                if unavailable_targets:
-                    row = unavailable_targets[0]
-                    raise self._failure(
-                        f"目标商品缺少同行购买按钮且并非本轮已购槽位 "
-                        f"行={row.row_key} 目标={row.kind.value}",
-                        screen,
-                    )
+                # 结构性判据：货架上的目标商品行必须同时具备同行购买按钮（可买）
+                # 或 0/1 售罄/本轮已购标记（不可买）。只有目标图标、两项都没有的
+                # 候选不属于货架商品行（例如购买完成提示层中的商品图标），仅忽略，
+                # 不进入购买目标，也不终止本轮。
+                for row in observation.rows:
+                    if (
+                        row.kind in {
+                            ShopItemKind.COVENANT,
+                            ShopItemKind.MYSTIC,
+                            ShopItemKind.FRIENDSHIP,
+                        }
+                        and row.buy_point is None
+                        and not self._is_known_sold(row)
+                        and not (
+                            friendship_stopped and row.kind is ShopItemKind.FRIENDSHIP
+                        )
+                    ):
+                        self.runtime.log(
+                            f"模式=刷书签 忽略非货架行 行={row.row_key} "
+                            f"目标={row.kind.value}"
+                        )
                 if targets:
                     handoff = self._purchase_transaction(
                         targets[0],

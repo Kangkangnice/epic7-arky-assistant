@@ -1365,41 +1365,52 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
     assert runner.resource_exhausted is False
 
 
-def test_runner_stops_when_unbought_target_has_no_same_row_buy_button():
+def test_target_icon_without_same_row_buy_button_or_sold_mark_is_ignored():
+    """只有目标图标、既无同行购买按钮也无 0/1 售罄标记的候选不是货架行。
+
+    PC 购买完成提示层里的商品图标即此形态：忽略该候选，不终止本轮，
+    不改用等待去区分它是否为瞬时元素。
+    """
     machine = ShopRefreshStateMachine(1)
     clock = _Clock()
+    logs: list[str] = []
     runner = ShopRefreshRunner(
         machine,
-        _runtime(
-            [],
-            clock=clock,
-            clicks=[],
-            swipes=[],
-            logs=[],
-        ),
+        _runtime([], clock=clock, clicks=[], swipes=[], logs=logs),
         observer=_Observer({}),
         sleep=clock.sleep,
     )
-    unavailable = ShopRowObservation(
+    non_shelf = ShopRowObservation(
         kind=ShopItemKind.COVENANT,
         item_center=(850, 305),
         buy_point=None,
         item_score=0.91,
         alternate_score=0.20,
-        row_key="unavailable",
+        row_key="non-shelf",
     )
     observation = ShopObservation(
         page=ShopPage.SHOP,
-        rows=(unavailable,),
+        rows=(non_shelf,),
         list_fingerprint="source",
     )
-    runner._stable_shop = lambda: (_frame(10), observation)
+    calls = {"stable": 0, "scroll": 0}
 
-    with pytest.raises(RuntimeError, match="目标商品缺少同行购买按钮"):
-        runner.run(max_cycles=1)
+    def stable_shop():
+        calls["stable"] += 1
+        return _frame(10), observation
 
-    assert machine.phase is ShopPhase.STOPPED
-    assert "目标商品缺少同行购买按钮" in machine.stats.stop_reason
+    def scroll_to_bottom(_screen, _observation):
+        calls["scroll"] += 1
+        machine.complete_scroll()
+
+    runner._stable_shop = stable_shop
+    runner._scroll_to_bottom = scroll_to_bottom
+
+    assert runner.run(max_cycles=0) == 0
+
+    assert calls == {"stable": 2, "scroll": 1}
+    assert machine.phase is ShopPhase.COMPLETE
+    assert any("忽略非货架行" in line and "non-shelf" in line for line in logs)
 
 
 def test_known_sold_row_remains_known_after_scrolling_to_a_new_y_position():
@@ -1887,3 +1898,26 @@ def test_stop_during_initial_sample_delay_prevents_next_capture():
         ))
     assert clicks == [(330, 1045)]
     assert machine.stats.skystone_spent == 0
+
+
+def test_pending_target_row_without_buy_button_changes_shop_signature():
+    """刷新逐行动画中目标行可能已有图标但按钮未就绪，稳定签名必须保留该行。
+
+    若把缺同行按钮的目标行从观察结果中过滤掉，动画早期连续两帧可能都是空签名，
+    会被“连续两帧相同”误判为稳定并提前确认刷新。
+    """
+    empty = ShopObservation(page=ShopPage.SHOP, rows=())
+    pending_row = ShopRowObservation(
+        kind=ShopItemKind.COVENANT,
+        item_center=(850, 305),
+        buy_point=None,
+        item_score=0.91,
+        alternate_score=0.20,
+        row_key="pending-row",
+    )
+    pending = ShopObservation(page=ShopPage.SHOP, rows=(pending_row,))
+
+    assert (
+        ShopRefreshRunner._observation_signature(empty)
+        != ShopRefreshRunner._observation_signature(pending)
+    )

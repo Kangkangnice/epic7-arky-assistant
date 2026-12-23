@@ -336,8 +336,17 @@ def classify_item_scores(
     return best_kind
 
 
-def same_shop_row(item_y: int, buy_y: int, *, max_delta: int = 90) -> bool:
-    return abs(item_y - buy_y) <= max_delta
+def same_shop_row(
+    item_y: int, buy_y: int, *, min_delta: int = 15, max_delta: int = 75,
+) -> bool:
+    """购买按钮或 0/1 售罄标记必须位于图标下方固定间距内才算同行。
+
+    实测 PC 与模拟器真实行：友情点数按钮 +33，誓约/神秘按钮 +50~51，售罄标记 +32；
+    行距约 217 像素，上一行/下一行的控件不会落入 +15~+75。按钮在图标上方或
+    间距 88 像素（购买完成提示层图标与首行按钮的错配）都不算同行。
+    """
+    delta = buy_y - item_y
+    return min_delta <= delta <= max_delta
 
 
 def shop_fingerprint_distance(left: str, right: str) -> int:

@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter, sleep
-from typing import Callable, Iterator
+from typing import Callable, Iterator, TypedDict
 
 import cv2
 import numpy as np
@@ -91,6 +91,16 @@ _RAW_TRIAL_MAX_PNG_RATIO = 0.85
 _RAW_TRIAL_MAX_ATTEMPTS = 3
 # 秘密商店实跑默认尝试无损 Raw；0 显式关闭。其他模拟器路线仍用公开 PNG。
 SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
+
+class _ShopBindingOptions(TypedDict, total=False):
+    shop_trial: bool
+
+
+def _shop_binding_options(shop_trial: bool) -> _ShopBindingOptions:
+    """仅店内显式传入兼容配置；公共调用保留原参数集合。"""
+    return {"shop_trial": True} if shop_trial else {}
+
+
 # Qualify all fixed shop evidence, including the title, left refresh price,
 # and the complete item/price/button shelf; exclude the animated shopkeeper.
 _SHELF_COMPARE_REGIONS = ((650, 88, 1270, 992), (0, 0, 500, 130), (0, 878, 650, 202))
@@ -1003,7 +1013,7 @@ class AdbEmulatorClient:
     ) -> tuple[np.ndarray, AdbContentTarget]:
         result = self._run_content_target(
             target, 'screencap -d "$physical" -p', read=True,
-            **({"shop_trial": True} if shop_trial else {}),
+            **_shop_binding_options(shop_trial),
         )
         display, _, raw = (result.stdout or b"").partition(b"\n")
         # Some older exec-out implementations don't propagate a remote exit
@@ -1023,7 +1033,7 @@ class AdbEmulatorClient:
             raise RuntimeError("拒绝在安卓渲染区外点击")
         self._run_content_target(
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
-            **({"shop_trial": True} if shop_trial else {}),
+            **_shop_binding_options(shop_trial),
         )
 
     def back_content_target(
@@ -1032,7 +1042,7 @@ class AdbEmulatorClient:
         """Send Android Back on the routed logical display, never via serial fallback."""
         self._run_content_target(
             target, "input keyboard -d 0 keyevent 4", after_validation=after_validation,
-            **({"shop_trial": True} if shop_trial else {}),
+            **_shop_binding_options(shop_trial),
         )
 
     def swipe_content_target(
@@ -1048,7 +1058,7 @@ class AdbEmulatorClient:
             target,
             f"input touchscreen -d 0 swipe {start[0]} {start[1]} {end[0]} {end[1]} {duration_ms}",
             after_validation=after_validation,
-            **({"shop_trial": True} if shop_trial else {}),
+            **_shop_binding_options(shop_trial),
         )
 
     def tap(self, x: int, y: int) -> None:

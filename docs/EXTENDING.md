@@ -138,7 +138,7 @@ tests/test_hunt_runner.py
     # 拨状态机 → 回填 ResumePoint」一次做对；手抄最容易漏掉拨状态，而漏了之后
     # 接力看起来是命中的，Runner 却会原地干等到超时）。
     #   落点包含**导航链中间站**（判据要看导航器认出的页名）时：加 use_navigator=True；
-    #   命中后跳过已完成的导航，继续路线已有流程，不在探针中发送输入。
+    #   命中后仅登记路线准备状态时用 on_hit=（刷书签登记回顶准备）；探针不发送输入。
     resume_probe=_resume_probe(detect_hunt_resume_point),
     # 导航链：大厅 → 本路线入口的每一步。**必填**（有导航却漏声明，加载期直接报错）。
     # 声明之后 navigation.py 就再也不用改了 —— 它是执行器，只认这份数据。

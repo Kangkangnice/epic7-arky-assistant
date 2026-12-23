@@ -222,6 +222,28 @@ class ShopRefreshStateMachine:
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
         self.content_pixels = content_pixels
+        self.resume_pending: ShopPhase | None = None
+
+    @property
+    def state(self) -> ShopPhase:
+        """公开接力落点状态，与现有扫描阶段一致。"""
+        return self.phase
+
+    def resume_from(self, state: ShopPhase) -> None:
+        """仅选择本次启动的扫描阶段，不补记扫描、购买或刷新。"""
+        self._require(ShopPhase.SCAN_TOP)
+        if state not in {ShopPhase.SCAN_TOP, ShopPhase.SCAN_BOTTOM}:
+            raise ValueError("刷书签接力阶段无效")
+        if (
+            self.resume_pending is not None
+            or self.stats.completed_refreshes
+            or self.stats.total_gold
+            or self.pending_purchase is not None
+            or self.pending_refresh is not None
+        ):
+            raise RuntimeError("刷书签接力仅允许在本次任务开始时")
+        self.phase = state
+        self.resume_pending = state
 
     @property
     def completed_cycles(self) -> int:
@@ -365,24 +387,10 @@ def detect_resume_point(
     *,
     observed_page: Optional[str] = None,
 ) -> Optional[ResumePoint]:
-    """刷书签开局接力：认出「人已经把游戏停在秘密商店页」就就地接管。
+    """识别稳定货架的顶部或底部，选择已有扫描阶段。
 
-    这条路线的 10 个 phase（SCAN_TOP / WAIT_SCROLL_RESULT / … / STOPPED）**不是
-    10 个页面** —— 整轮都待在同一张秘密商店页上，它们是内部阶段、不是可停靠画面。
-    所以接力的判据只有一个：**这一帧就是秘密商店**。
-
-    判据与导航器的「秘密商店」页面识别**同源**：两边都调 `ShopRefreshObserver`，
-    都要求「商店标题 + 立即更新(3 空窗) + 购买按钮」三个锚点同时过阈，所以不会各认
-    一套、也不会出现「导航说在商店、接力说不在」。
-
-    接力只跳过进店导航。从货架顶部开始是两种入口的共同前提；不拨内部阶段，
-    也不执行额外的滑动。
-
-    弹窗（刷新确认 / 购买确认）**故意不接力**：``return_home`` 的那一下 Back 会先把
-    弹窗关掉，下一帧扫到商店页就地接管，没必要为弹窗单独建判据。
-
-    ``observed_page`` 是导航器认出来的页面名；本路线判据自带观察器，用不上它，
-    保留形参只为与其它路线的探针签名保持一致。
+    接力只选择落点，不执行额外滑动或交易。版面未知及确认弹窗均交回公共导航；
+    真正扫描前由 Runner 重新取帧核对该落点。
     """
     del observed_page
     observer = machine.observer
@@ -394,7 +402,11 @@ def detect_resume_point(
     )
     if observation.page is not ShopPage.SHOP:
         return None
-    return ResumePoint("秘密商店")
+    if observation.layout == "top":
+        return ResumePoint("秘密商店", ShopPhase.SCAN_TOP)
+    if observation.layout == "bottom":
+        return ResumePoint("秘密商店", ShopPhase.SCAN_BOTTOM)
+    return None
 
 
 @dataclass
@@ -691,6 +703,8 @@ class ShopRefreshRunner:
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         last_observation: ShopObservation | None = None
+        relay = page is ShopPage.SHOP and self.machine.resume_pending is not None
+        previous_relay_screen: np.ndarray | None = None
         while self.now() < deadline:
             screen = self.runtime.capture()
             last_screen = screen
@@ -699,12 +713,33 @@ class ShopRefreshRunner:
             signature = self._observation_signature(observation)
             # 页面签名稳定之外，还须确认画面可读；黑帧不能用于推断商品或购买按钮缺失。
             # 不可读帧继续等待，超时保留诊断帧。
-            if (
+            ready = (
                 stable.update(signature)
                 and observation.page is page
                 and (page is not ShopPage.SHOP or observation.layout is not None)
-                and self._shelf_readable(screen, observation)
-            ):
+            )
+            if relay:
+                # 接力首次扫描必须看到连续两张可读且静止的货架帧；
+                # 版面相同不等于货架停止移动。常规循环仍沿用原判据。
+                readable = (
+                    observation.page is ShopPage.SHOP
+                    and observation.layout is not None
+                    and self._shelf_readable(screen, observation)
+                )
+                if not readable:
+                    stable.reset()
+                    previous_relay_screen = None
+                    ready = False
+                else:
+                    visually_static = (
+                        previous_relay_screen is not None
+                        and self._frame_difference(previous_relay_screen, screen) < 2.0
+                    )
+                    previous_relay_screen = screen
+                    ready = ready and visually_static
+            elif ready:
+                ready = self._shelf_readable(screen, observation)
+            if ready:
                 return screen, observation
             self.sleep(self.poll_seconds)
         scores = dict(last_observation.scores or {}) if last_observation else {}
@@ -1390,6 +1425,18 @@ class ShopRefreshRunner:
                     screen, observation = accepted
                 else:
                     screen, observation = self._stable_shop()
+                if self.machine.resume_pending is not None:
+                    expected = (
+                        "top" if self.machine.resume_pending is ShopPhase.SCAN_TOP
+                        else "bottom"
+                    )
+                    if observation.layout != expected:
+                        raise self._failure(
+                            f"接力货架版面变化 预期={expected} "
+                            f"实际={observation.layout or 'unknown'}",
+                            screen,
+                        )
+                    self.machine.resume_pending = None
                 uncertain = [
                     row for row in observation.rows
                     if row.kind is ShopItemKind.UNKNOWN

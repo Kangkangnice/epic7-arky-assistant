@@ -2082,3 +2082,92 @@ def test_scroll_to_bottom_requires_bottom_layout():
 
     assert len(swipes) == 1
     assert machine.phase is ShopPhase.SCAN_BOTTOM
+
+
+def test_bottom_relay_zero_refresh_scans_bottom_without_extra_swipe():
+    machine = ShopRefreshStateMachine(0)
+    machine.resume_from(ShopPhase.SCAN_BOTTOM)
+    bottom = ShopObservation(
+        page=ShopPage.SHOP, layout="bottom", shelf_readability_verified=True,
+        list_fingerprint="bottom", refresh_price=3, refresh_point=(330, 1045),
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    runner = ShopRefreshRunner(
+        machine, _runtime([_frame(10), _frame(10)], clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=_Observer({10: bottom}), sleep=clock.sleep, poll_seconds=.1,
+    )
+    assert runner.run(max_cycles=0) == 0
+    assert machine.phase is ShopPhase.COMPLETE
+    assert machine.resume_pending is None
+    assert not clicks and not swipes
+    assert not machine.stats.skystone_spent and not machine.stats.total_gold
+    assert not any("批次顶部=扫描完成" in log for log in logs)
+    assert any("批次底部=扫描完成" in log for log in logs)
+
+
+def test_bottom_relay_after_first_refresh_scans_new_top_and_bottom():
+    observations = _drive_observations()
+    observations[1] = (observations[1][0], replace(observations[1][1], layout="bottom"))
+    runner, machine, swipes, scans, logs = _drivable_shop_runner(
+        resumed=True, observations=observations[1:], frames=[_frame(1)] * 3,
+    )
+    assert machine.phase is ShopPhase.SCAN_BOTTOM
+    assert runner.run(max_cycles=1) == 1
+    assert len(scans) == 3
+    assert not swipes
+    assert machine.stats.skystone_spent == 3
+    assert sum("批次顶部=扫描完成" in log for log in logs) == 1
+    assert sum("批次底部=扫描完成" in log for log in logs) == 2
+
+
+@pytest.mark.parametrize("probe_phase,layout", [
+    (ShopPhase.SCAN_TOP, "bottom"), (ShopPhase.SCAN_BOTTOM, "top"),
+])
+def test_relay_changed_layout_stops_before_any_business_input(probe_phase, layout):
+    machine = ShopRefreshStateMachine(1)
+    machine.resume_from(probe_phase)
+    shelf = ShopObservation(
+        page=ShopPage.SHOP, layout=layout, shelf_readability_verified=True,
+        rows=(_row(ShopItemKind.COVENANT),), refresh_point=(330, 1045), refresh_price=3,
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    runner = ShopRefreshRunner(
+        machine, _runtime([_frame(10), _frame(10)], clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=_Observer({10: shelf}), sleep=clock.sleep, poll_seconds=.1,
+    )
+    with pytest.raises(RuntimeError, match="接力货架版面变化"):
+        runner.run(max_cycles=1)
+    assert not clicks and not swipes
+    assert machine.stats.completed_refreshes == 0 and machine.stats.total_gold == 0
+
+
+def test_relay_requires_static_frames_even_if_layout_and_target_signature_agree():
+    machine = ShopRefreshStateMachine(0)
+    machine.resume_from(ShopPhase.SCAN_BOTTOM)
+    shelf = ShopObservation(
+        page=ShopPage.SHOP, layout="bottom", shelf_readability_verified=True,
+        list_fingerprint="same",
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    frames = [_frame(10), _frame(30), _frame(50), _frame(50)]
+    seen = []
+    class Observer(_Observer):
+        def observe(self, screen):
+            seen.append(int(screen[0, 0, 0]))
+            return super().observe(screen)
+    runner = ShopRefreshRunner(
+        machine, _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs),
+        observer=Observer({i: shelf for i in (10, 30, 50)}),
+        sleep=clock.sleep, poll_seconds=.1,
+    )
+    assert runner.run(max_cycles=0) == 0
+    assert seen == [10, 30, 50, 50]
+    assert not clicks and not swipes
+
+
+@pytest.mark.parametrize("phase", [ShopPhase.WAIT_PURCHASE_CONFIRM, ShopPhase.READY_REFRESH, ShopPhase.COMPLETE])
+def test_relay_cannot_enter_transaction_or_terminal_phase(phase):
+    machine = ShopRefreshStateMachine(0)
+    with pytest.raises(ValueError, match="接力阶段无效"):
+        machine.resume_from(phase)
+    assert machine.phase is ShopPhase.SCAN_TOP

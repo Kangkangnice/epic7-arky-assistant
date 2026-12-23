@@ -1260,9 +1260,9 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
-@pytest.mark.parametrize("resumed", [False, True], ids=["from_lobby", "resume_in_shop"])
+@pytest.mark.parametrize("start", ["lobby", "top", "bottom"])
 def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
-    monkeypatch, tmp_path, backend, raw, resumed,
+    monkeypatch, tmp_path, backend, raw, start,
 ):
     # The three shelf frames are one recorded top/peak/bottom sequence. The
     # lobby is an independent archive. Friendship is off; neither endpoint
@@ -1272,14 +1272,16 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
         _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
         for stage in ("top", "peak", "bottom")
     )
-    entry = () if resumed else (
+    entry = () if start != "lobby" else (
         Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
     )
-    stages = entry + (
+    scroll = () if start == "bottom" else (
         Stage("top", top, (
             InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
         )),
         Stage("moving", peak, wait_captures=1),
+    )
+    stages = entry + scroll + (
         Stage("bottom", bottom, (_click("open-quick-menu", QUICK_MENU_BUTTON),)),
         Stage("menu", _frame("epic7_navigation", "quick_menu_over_lobby"), (
             _click("go-tavern", TAVERN),
@@ -1297,10 +1299,12 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     )
     assert result.completed_cycles == 0
     assert result.closeout_warning is None
-    expected = [] if resumed else ["进入秘密商店"]
-    assert [name for _stage, name in inputs] == expected + [
-        "shop-scroll-bottom", "open-quick-menu", "go-tavern",
-    ]
+    expected = ["进入秘密商店"] if start == "lobby" else []
+    if start != "bottom":
+        expected.append("shop-scroll-bottom")
+    assert [name for _stage, name in inputs] == expected + ["open-quick-menu", "go-tavern"]
+    if start == "bottom":
+        assert not any("批次顶部=扫描完成" in line for line in logs)
     assert any("批次底部=扫描完成" in line for line in logs)
     assert any("收尾=已回到首页" in line for line in logs)
 

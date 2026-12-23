@@ -177,14 +177,17 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
     spec = get_mode("shop_refresh")
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
     assert spec.build_content_machine is not None and spec.resume_probe is not None
-    for name, should_resume in (
-        ("shop_scroll_bottom_live_20260914_a", True),
-        ("covenant_purchase_confirm_live_20260831", False),
-        ("refresh_confirm_live", False),
-        ("lobby_shop_entry", False),
+    for name, expected in (
+        ("shop_top_live", ShopPhase.SCAN_TOP),
+        ("shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
+        ("covenant_purchase_confirm_live_20260831", None),
+        ("refresh_confirm_live", None),
+        ("lobby_shop_entry", None),
     ):
         frame = frame_geometry.render_view(_fixture(name)).copy()
         machine = spec.build_content_machine(root, spec.default_state)
         point = spec.resume_probe(machine, frame, None)
-        assert (point is not None) is should_resume
-        assert machine.phase is ShopPhase.SCAN_TOP
+        assert (point is not None) is (expected is not None)
+        assert machine.phase is (expected or ShopPhase.SCAN_TOP)
+        if point is not None:
+            assert point.state == expected.value

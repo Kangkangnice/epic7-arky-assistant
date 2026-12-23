@@ -233,7 +233,7 @@ RESUME_WITNESSES = {
         ('home.png', None, '圣域主页'),
     ),
     'shop_refresh': (
-        ('covenant_purchased_row_live_20260831.png', None, '秘密商店'),
+        ('covenant_purchased_row_live_20260831.png', 'scan_top', '秘密商店'),
     ),
     'side_story': (
         ('battle_clear.png', 'wait_results', '通关结算'),

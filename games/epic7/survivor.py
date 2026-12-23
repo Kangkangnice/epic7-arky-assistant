@@ -16,6 +16,7 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation
 
@@ -377,6 +378,7 @@ class SurvivorRunner:
             self._open_with_first_card()
             survived = self._play_battle()
             self._restart()
+            report_confirmed_units(self.runtime, self.machine.completed_cycles)
             self.runtime.log(
                 f"模式=幸存者 第 {self.machine.completed_cycles} 轮完成 "
                 f"局内={survived:.1f}s"

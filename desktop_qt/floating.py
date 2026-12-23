@@ -9,9 +9,9 @@ from collections.abc import Iterable, Sequence
 from PySide6.QtCore import (
     QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTime, QTimer, QVariantAnimation, Signal,
 )
-from PySide6.QtGui import QCursor, QPainter, QScreen
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QScreen
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from auto_game_unified.desktop.run_progress import (
     FAILURE,
@@ -26,15 +26,15 @@ from auto_game_unified.desktop.run_progress import (
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 
-STRIP_WIDTH = 126
-STRIP_HEIGHT = 128
+STRIP_WIDTH = 140
+STRIP_HEIGHT = 164
 _RIGHT_GAP = 88
 _BOTTOM_GAP = 26
-_BUBBLE_WIDTH = 96
-_BUBBLE_HEIGHT = 76
+_BUBBLE_WIDTH = 102
+_BUBBLE_HEIGHT = 105
 _LOG_WIDTH = 328
 # 固定高度：5 行各占一行时的高度（28 标题区 + 5×16 行 + 12 内边距 + 12 尖角）。
-# 高度不随日志内容变化；超宽的行在行内用中间省略显示。
+# 高度固定，完整文本换行，必要时在气泡内滚动。
 _LOG_HEIGHT = 132
 _LOG_ROW_HEIGHT = 16
 _LOG_TAIL = 12
@@ -77,22 +77,28 @@ _FRAME_ART = """
   <path d="{outline}" stroke="{rim}" stroke-width=".8" fill="url(#face)"/>
 </g>
 """
-_PLAQUE_OUTLINE = "M31 5H95Q120 5 120 30V62Q120 87 95 87H31Q6 87 6 62V30Q6 5 31 5Z"
+_PLAQUE_OUTLINE = "M31 5H109Q134 5 134 30V101Q134 126 109 126H31Q6 126 6 101V30Q6 5 31 5Z"
 _PLAQUE_TRIM = """
 <g fill="{accent}" stroke="#604c40" stroke-width=".65">
-  <path d="M6 24L10 30L6 36L2 30Z M120 24L124 30L120 36L116 30Z"/>
-  <path d="M42 87H57L63 83L69 87H84L69 88L63 91L57 88Z"/>
+  <path d="M6 24L10 30L6 36L2 30Z M134 24L138 30L134 36L130 30Z"/>
+  <path d="M49 126H64L70 122L76 126H91L76 127L70 130L64 127Z"/>
 </g>
-<path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M120 26L121 30L120 32L118 30Z M60 87L63 85L66 87L63 88Z"/>
-<path fill="none" stroke="{accent}" stroke-width="1" d="M11 65Q13 80 29 82M115 65Q113 80 97 82"/>
+<path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M134 26L135 30L134 32L132 30Z"/>
+<path fill="none" stroke="#e8f4ff" stroke-width="2" stroke-linecap="round" d="M111 13Q126 15 126 28"/>
+<circle cx="126" cy="33" r="1.55" fill="#e8f4ff"/>
 """
 _BUBBLE_QSS = """
 QPushButton {
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #fff0be,stop:1 #e6b363); color: #182a45; border: 1px solid;
     border-color: #ffe2a0 #9b7438 #9b7438 #ffe2a0;
-    border-radius: 8px; padding: 0; font-size: 11px; font-weight: 600;
+    border-radius: 8px; padding-left: 6px; text-align: left; font-size: 11px; font-weight: 600;
 }
 QPushButton:hover { background: #ffe3a4; border-color: #fff0bf; }
+QPushButton#runStripMinimize {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #c8edce,stop:1 #80bd93); color: #22452d;
+    border-color: #e0f6e4 #4b875e #4b875e #e0f6e4;
+}
+QPushButton#runStripMinimize:hover { background: #d2f1d7; }
 QPushButton#runStripStop {
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #aa5c68,stop:1 #7c394d); color: #fff8f1;
     border-color: #e0a2a0 #6b3948 #6b3948 #e0a2a0;
@@ -210,9 +216,10 @@ class _ActionBubble(_HoverBubble):
         self.setFixedSize(_BUBBLE_WIDTH, _BUBBLE_HEIGHT)
         self.setStyleSheet(_BUBBLE_QSS)
         body = self.rect().adjusted(9, 0, 0, 0)
-        self._art = _svg("0 0 96 76", _bubble_art(body, "left", 38))
+        self._art = _svg(f"0 0 {_BUBBLE_WIDTH} {_BUBBLE_HEIGHT}", _bubble_art(body, "left", 48))
         self._left = False
-        self.restore_button = self._button("runStripRestore", "回到主页", "nav-logs")
+        self.minimize_button = self._button("runStripMinimize", "最小化", "collapse")
+        self.restore_button = self._button("runStripRestore", "返回主窗", "nav-logs")
         self.stop_button = self._button("runStripStop", "安全停止", "stop")
 
     def _button(self, name: str, label: str, icon: str) -> QPushButton:
@@ -237,10 +244,9 @@ class _ActionBubble(_HoverBubble):
 
     def _show_content(self, elapsed: int) -> None:
         x = 10 if self._left else 18
-        self.restore_button.setGeometry(x, 11, 68, 25)
-        self.stop_button.setGeometry(x, 40, 68, 25)
-        self.restore_button.setVisible(elapsed >= 120)
-        self.stop_button.setVisible(elapsed >= 120)
+        for index, button in enumerate((self.minimize_button, self.restore_button, self.stop_button)):
+            button.setGeometry(x, 11 + index * 29, 74, 25)
+            button.setVisible(elapsed >= 120)
 
     def _paint_frame(self, painter: QPainter, frame: QRectF) -> None:
         if self._left:
@@ -274,27 +280,52 @@ class _LogBubble(_HoverBubble):
         self.setAccessibleName("实时日志")
         self._heading = QLabel("实时日志", self)
         self._heading.setStyleSheet("color: #ffe2a0; font-size: 12px; font-weight: 700;")
+        self._scroll = QScrollArea(self)
+        self._scroll.setFrameShape(QScrollArea.NoFrame)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet("QScrollArea, QWidget { background: transparent; }")
+        content = QWidget(self._scroll)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         self._rows = [
-            QLabel(self, objectName="runStripLogLine", textFormat=Qt.PlainText)
+            QLabel(content, objectName="runStripLogLine", textFormat=Qt.PlainText)
             for _ in range(_LOG_ROWS)
         ]
-        for label in (self._heading, *self._rows):
-            label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._heading.setAttribute(Qt.WA_TransparentForMouseEvents)
         for label in self._rows:
+            label.setWordWrap(True)
             label.setStyleSheet("color: #eef4ff; font-size: 11px;")
+            layout.addWidget(label)
+        layout.addStretch()
+        self._scroll.setWidget(content)
         self._lines: tuple[str, ...] = ()
         self._shape: tuple[str, int, int, int] | None = None
         self._placement: tuple[QRect, QRect, QRect, QRect] | None = None
 
     def _render_rows(self) -> None:
-        """固定行高内单行显示：超宽的行用中间省略，气泡高度不随内容变化。"""
-        width = self._shape[2] if self._shape is not None else _LOG_WIDTH
-        text_width = max(1, width - 32 - _LOG_TAIL)
-        metrics = self._rows[0].fontMetrics()
-        for index, row in enumerate(self._rows):
-            line = self._lines[index] if index < len(self._lines) else ""
+        """Keep newest whole records that fit; a single long record remains scrollable."""
+        lines = self._lines[-_LOG_ROWS:]
+        # Geometry is already assigned even before the first show/layout event.
+        width = max(1, self._scroll.width() - 14) if self._shape else _LOG_WIDTH - 58
+        height = self._scroll.height() if self._shape else _LOG_HEIGHT - 50
+        chosen: list[str] = []
+        used = 0
+        for line in reversed(lines):
+            probe = self._rows[0]
+            probe.setText(line)
+            needed = max(_LOG_ROW_HEIGHT, probe.heightForWidth(width))
+            if chosen and used + needed > height:
+                break
+            chosen.append(line)
+            used += needed
+        chosen.reverse()
+        for i, row in enumerate(self._rows):
+            line = chosen[i] if i < len(chosen) else ""
+            row.setText(line)
             row.setAccessibleName(line)
-            row.setText(metrics.elidedText(line, Qt.ElideMiddle, text_width))
+            row.setVisible(bool(line))
 
     def open_at(self, plaque: QRect, overhang: QRect, action: QRect, area: QRect) -> None:
         self._placement = (plaque, overhang, action, area)
@@ -359,10 +390,8 @@ class _LogBubble(_HoverBubble):
             -_LOG_TAIL if side == "right" else 0,
             -_LOG_TAIL if side == "bottom" else 0,
         )
-        y = body.y() + 28
-        for row in self._rows:
-            row.setGeometry(body.x() + 16, y, body.width() - 32, _LOG_ROW_HEIGHT)
-            y += _LOG_ROW_HEIGHT
+        self._scroll.setGeometry(body.x() + 16, body.y() + 28, body.width() - 32,
+                                 body.height() - 38)
         self._render_rows()
 
     def set_lines(self, lines: Iterable[str]) -> None:
@@ -372,8 +401,7 @@ class _LogBubble(_HoverBubble):
     def _show_content(self, elapsed: int) -> None:
         visible = elapsed >= 120
         self._heading.setVisible(visible)
-        for row in self._rows:
-            row.setVisible(visible)
+        self._scroll.setVisible(visible)
 
     def _paint_frame(self, painter: QPainter, frame: QRectF) -> None:
         self._scale_frame(painter, frame, self._anchor)
@@ -398,10 +426,70 @@ class _MascotOverhang(QWidget):
         painter.drawPixmap(target.translated(self._animation.offset(_ART_SIZE)), art, QRectF(art.rect()))
 
 
+class _ProgressRing(QWidget):
+    """A fixed-size gauge. Unknown progress is rendered as an indeterminate arc."""
+    def __init__(self, parent: QWidget, diameter: int, name: str) -> None:
+        super().__init__(parent)
+        self.setFixedSize(diameter, diameter)
+        self.setAccessibleName(name)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._fraction: float | None = 0
+        self._label = ""
+        self._color = QColor("#eac272")
+        self._angle = 0
+        self._timer = QTimer(self, interval=65)
+        self._timer.timeout.connect(self._advance)
+
+    def set_value(self, label: str, fraction: float | None, color: str, *, moving: bool = False) -> None:
+        self._label, self._fraction, self._color = label, fraction, QColor(color)
+        self.setAccessibleDescription(label)
+        if moving and fraction is None:
+            if not self._timer.isActive() and self.isVisible():
+                self._timer.start()
+        else:
+            self._timer.stop()
+        self.update()
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + 18) % 360
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if self._fraction is None and self._label == "运行":
+            self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        pen = QPen(QColor("#13253b"), 4)
+        pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(pen)
+        painter.drawEllipse(rect)
+        pen.setColor(self._color)
+        painter.setPen(pen)
+        if self._fraction is None:
+            painter.drawArc(rect, (90 - self._angle) * 16, -108 * 16)
+        elif self._fraction > 0:
+            painter.drawArc(rect, 90 * 16, -round(min(1, self._fraction) * 5760))
+        font = self.font()
+        font.setPixelSize(10 if self.width() < 45 else 12)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor("#f3f6ff"))
+        painter.drawText(self.rect(), Qt.AlignCenter, self._label)
+
+
 class RunPanel(QWidget):
     """Always-on-top plaque with a shared mascot, route progress and hover bubbles."""
 
     open_main_requested = Signal()
+    minimize_requested = Signal()
     stop_clicked = Signal()
     drag_moved = Signal(QPoint, QPoint)
     drag_finished = Signal()
@@ -430,18 +518,17 @@ class RunPanel(QWidget):
         self._icon = QLabel(self, objectName="runStripIcon")
         self._icon.setFixedSize(22, 22)
         self._title = QLabel(self, objectName="runStripTitle", textFormat=Qt.PlainText)
-        self._percent = QLabel(self, objectName="runStripPercent")
-        self._percent.setGeometry(81, 98, 27, 17)
-        self._percent.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._bar = QProgressBar(self, objectName="runStripProgress", textVisible=False)
-        self._bar.setGeometry(19, 103, 57, 10)
-        self._bar.setAccessibleName("路线处理进度")
-        for widget in (self._mascot, self._icon, self._title, self._percent, self._bar):
+        self._current_ring = _ProgressRing(self, 38, "当前任务进度")
+        self._current_ring.move(19, 109)
+        self._total_ring = _ProgressRing(self, 50, "总路线处理进度")
+        self._total_ring.move(76, 101)
+        for widget in (self._mascot, self._icon, self._title):
             widget.setAttribute(Qt.WA_TransparentForMouseEvents)
 
         self._bubble = _ActionBubble(self)
         self._bubble.pointer_entered.connect(self._show_actions)
         self._bubble.pointer_left.connect(self._close_timer.start)
+        self._bubble.minimize_button.clicked.connect(self.minimize_requested.emit)
         self._bubble.restore_button.clicked.connect(self.open_main_requested.emit)
         self._bubble.stop_button.clicked.connect(self.stop_clicked.emit)
         self._log_bubble = _LogBubble(self)
@@ -454,14 +541,8 @@ class RunPanel(QWidget):
         if palette != self._palette:
             self._palette = palette
             paths = _FRAME_ART.format(outline=_PLAQUE_OUTLINE, rim=rim) + _PLAQUE_TRIM.format(accent=accent)
-            self._plaque = _svg("0 0 126 93", paths)
+            self._plaque = _svg("0 0 140 132", paths)
             self._title.setStyleSheet(f"color: {title}; font-size: 12px; font-weight: 700;")
-            self._percent.setStyleSheet(f"color: {title}; font-size: 11px; font-weight: 700;")
-            self._bar.setStyleSheet(
-                "QProgressBar { background: #101e34; border: 1px solid #7199bc; "
-                "border-radius: 5px; padding: 1px; } "
-                f"QProgressBar::chunk {{ border-radius: 3px; background: {bar}; border-top: 1px solid {highlight}; }}"
-            )
 
         if progress.active_mode:
             self._route_mode = progress.active_mode
@@ -476,16 +557,22 @@ class RunPanel(QWidget):
         self._title.setToolTip(notice)
         self._icon.setVisible(not notice)
         icon_width = 0 if notice else 26
-        line = self._title.fontMetrics().elidedText(line, Qt.ElideLeft if notice else Qt.ElideRight, 108 - icon_width)
+        line = self._title.fontMetrics().elidedText(line, Qt.ElideLeft if notice else Qt.ElideRight, 124 - icon_width)
         label_width = self._title.fontMetrics().horizontalAdvance(line)
         x = (STRIP_WIDTH - icon_width - label_width) // 2
-        self._icon.move(x, 76)
-        self._title.setGeometry(x + icon_width, 76, label_width + 2, 22)
+        self._icon.move(x, 73)
+        self._title.setGeometry(x + icon_width, 73, label_width + 2, 22)
         self._title.setText(line)
         count, total = progress.processed_count, progress.total_count
-        percent = round(count * 100 / total) if total else 0
-        self._percent.setText(f"{percent}%")
-        self._bar.setValue(percent)
+        fraction = progress.current_fraction
+        current_label = "运行" if fraction is None and outcome == RUNNING else (
+            "—" if fraction is None else f"{int(fraction * 100 + 1e-8)}%"
+        )
+        self._current_ring.setAccessibleName("当前任务时间进度" if progress.current_is_elapsed else "当前任务进度")
+        self._current_ring.setToolTip("已用时间 / 设定时长（非业务完成量）" if progress.current_is_elapsed else "已确认完成量 / 目标量")
+        self._current_ring.set_value(current_label, fraction if fraction is not None else (None if outcome == RUNNING else 0),
+                                     bar, moving=outcome == RUNNING)
+        self._total_ring.set_value(f"{count}/{total}", count / total if total else 0, rim)
         self._bubble.stop_button.setEnabled(outcome == RUNNING)
         self.update()
 
@@ -598,6 +685,7 @@ class FloatingRunner(QObject):
     presentation_changed = Signal()
     stop_clicked = Signal()
     open_main_requested = Signal()
+    minimize_requested = Signal()
     position_changed = Signal(object)
 
     def __init__(
@@ -610,6 +698,7 @@ class FloatingRunner(QObject):
         self.animation = animation if animation is not None else ArkyAnimation(self)
         self.panel = RunPanel(self.animation)
         self.panel.open_main_requested.connect(self.open_main_requested.emit)
+        self.panel.minimize_requested.connect(self.minimize_requested.emit)
         self.panel.stop_clicked.connect(self.stop_clicked.emit)
         self.panel.drag_moved.connect(self._move_on_drag)
         self.panel.drag_finished.connect(self._remember_position)

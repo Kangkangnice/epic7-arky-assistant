@@ -10,6 +10,7 @@
 from time import sleep as default_sleep
 from typing import Any, Callable, Optional
 
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
@@ -207,6 +208,7 @@ class ModeRunnerBase:
             # 真的完成了一轮业务 ⇒ 自救机会重新给一次。
             self._self_heal_used = False
             self._log_cycle_completed()
+            report_confirmed_units(self.runtime, self.machine.completed_cycles)
             if max_cycles is not None and self.machine.completed_cycles >= max_cycles:
                 return True
         return False

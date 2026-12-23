@@ -645,3 +645,36 @@ def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
     assert result.rows == ()
     assert result.refresh_point is None and result.refresh_price is None
     assert result.scores == {"item_competition_invalid": -1.0}
+
+
+def test_resume_stability_uses_all_shelf_rows_even_without_target_goods():
+    from auto_game_unified.games.epic7.evidence.shop_refresh import (
+        ShopObservation, ShopPage, stable_shop_shelf,
+    )
+    from dataclasses import replace
+
+    def fingerprint(bits: int) -> str:
+        return format((1 << bits) - 1, "064x")
+
+    source = ShopObservation(
+        page=ShopPage.SHOP, rows=(), list_fingerprint=fingerprint(0),
+        row_fingerprints=(fingerprint(0),) * 7,
+    )
+    # Actual observations may have no targets; mild changes in other items
+    # are permitted but substantial change in even one full shelf band is not.
+    still = replace(source, list_fingerprint=fingerprint(28),
+                    row_fingerprints=(fingerprint(44),) * 7)
+    assert stable_shop_shelf(source, still)
+    moving = replace(source, list_fingerprint=fingerprint(16),
+                     row_fingerprints=(fingerprint(48),) + source.row_fingerprints[1:])
+    assert not stable_shop_shelf(source, moving)
+    assert not stable_shop_shelf(source, replace(source, row_fingerprints=()))
+    assert not stable_shop_shelf(source, replace(source, list_fingerprint="0"))
+    assert not stable_shop_shelf(source, replace(source, page=ShopPage.UNKNOWN))
+    # Comparisons are relative to the original anchor, so accumulated drift
+    # cannot be accepted just because adjacent steps are small.
+    middle = replace(source, list_fingerprint=fingerprint(24))
+    later = replace(source, list_fingerprint=fingerprint(48))
+    assert stable_shop_shelf(source, middle)
+    assert stable_shop_shelf(middle, later)
+    assert not stable_shop_shelf(source, later)

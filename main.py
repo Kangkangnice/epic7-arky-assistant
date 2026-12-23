@@ -208,6 +208,7 @@ def _build_runtime(
     stop_file: Path | None = None,
     *,
     raw_landscape_capture: bool = True,
+    capture_trial_active: Callable[[], bool] | None = None,
 ) -> Runtime:
     if raw_landscape_capture is not True:
         raise ValueError("实时运行只支持游戏原图；旧画布仅用于离线回放")
@@ -235,14 +236,49 @@ def _build_runtime(
     def swipe_legacy(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
         first = physical_point(start, "滑动")
         last = physical_point(end, "滑动")
-        game_window.swipe_content(first, last, duration_ms)
+        if shop_channel_active():
+            game_window.swipe_shop_trial(first, last, duration_ms, runtime.check_stop)
+        else:
+            game_window.swipe_content(first, last, duration_ms)
+
+    def shop_channel_active() -> bool:
+        # 路线注册、实跑模拟器、进店且商店作用域启用四者同时成立；离店恢复公共路径。
+        return (
+            capture_trial_active is not None and window_backend == "emulator"
+            and not dry_run and capture_trial_active()
+            and bool(getattr(runtime, "popup_guard_light", False))
+        )
+
+    def click_landscape(point: tuple[int, int]) -> None:
+        physical = physical_point(point, "点击")
+        if shop_channel_active():
+            game_window.click_shop_trial(physical, runtime.check_stop)
+        else:
+            game_window.click_content(physical)
+
+    def back_landscape() -> None:
+        if shop_channel_active():
+            game_window.back_shop_trial(runtime.check_stop)
+        else:
+            game_window.back()
+
+    capture = game_window.capture_content
+    if capture_trial_active is not None and window_backend == "emulator" and not dry_run:
+        normal_capture = capture
+
+        def trial_capture() -> np.ndarray:
+            if capture_trial_active() and getattr(runtime, "popup_guard_light", False):
+                return game_window.capture_shop_trial(runtime.check_stop)
+            return normal_capture()
+
+        capture = trial_capture
 
     runtime = Runtime(
-        capture=game_window.capture_content,
-        click=lambda point: game_window.click_content(physical_point(point, "点击")),
+        capture=capture,
+        click=click_landscape,
         swipe=swipe_legacy,
         wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
-        back=game_window.back,
+        back=back_landscape,
         dry_run=dry_run,
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
         log_path=DATA_ROOT / "runtime_logs" / f"epic7_{mode}.log",
@@ -694,13 +730,23 @@ def run_mode(
         if blocked is not None:
             raise RuntimeError(blocked)
     machine_factory = spec.build_machine
+    trial_active = False
+    capture_options: dict[str, Callable[[], bool]] = {}
+    # 目前仅秘密商店登记 Raw 资格开关。默认尝试且 0 可退出；未登记路线无需选择。
+    trial_env = spec.emulator_raw_capture_trial_env
+    if (
+        trial_env is not None and window_backend == "emulator"
+        and not dry_run and raw_landscape_capture
+        and os.environ.get(trial_env, "1") == "1"
+    ):
+        capture_options["capture_trial_active"] = lambda: trial_active
     if raw_landscape_capture:
         if spec.build_content_machine is None:
             raise SceneEvidenceUnconfirmed(f"{spec.label}没有登记原图状态机，未启动路线")
         machine_factory = spec.build_content_machine
         runtime = _build_runtime(
             spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
-            raw_landscape_capture=True,
+            raw_landscape_capture=True, **capture_options,
         )
     else:
         runtime = _build_runtime(
@@ -758,6 +804,7 @@ def run_mode(
                 )
                 runtime.record_failure(error)
                 raise
+    trial_active = True
     runner_options: dict[str, Any] = {}
     # RecoveryGate 仅约束已承诺战斗期间的打断；不提供重新导航恢复。
     runner_options["recovery_gate"] = RecoveryGate()

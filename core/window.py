@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 import subprocess
 from time import perf_counter
-from typing import Callable
+from typing import Callable, TypeVar
 
 import cv2
 import numpy as np
@@ -25,6 +25,7 @@ from auto_game_unified.core.content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
 from auto_game_unified.core.environment_trace import note
+from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.core.emulator_adb import (
     _adb_version, _run,
     AdbContentTarget, AdbDeviceSpec,
@@ -34,6 +35,9 @@ from auto_game_unified.core.emulator_adb import (
     find_adb,
     discover_game_device,
 )
+
+
+_ShopResult = TypeVar("_ShopResult")
 
 
 @dataclass(frozen=True)
@@ -158,6 +162,61 @@ class Epic7Window:
         render = self._capture_rgb()
         frame_geometry.require_render_frame(render)
         return render
+
+    @staticmethod
+    def _shop_target_operation(operation: Callable[[], _ShopResult]) -> _ShopResult:
+        # Identity/input failures must not trigger the generic return-home path
+        # against an unconfirmed instance. Manual stop retains its own semantics.
+        try:
+            return operation()
+        except (ManualStop, SceneEvidenceUnconfirmed):
+            raise
+        except (RuntimeError, OSError, subprocess.SubprocessError, cv2.error) as error:
+            raise SceneEvidenceUnconfirmed(f"秘密商店同会话操作未确认：{error}") from error
+
+    def capture_shop_trial(self, check_stop: Callable[[], None]) -> np.ndarray:
+        """秘密商店专用 Raw/同源 PNG 取图，返回 RGB；仍由 Runtime 执行当前守卫。"""
+        self._bound_content.clear()
+        def capture() -> np.ndarray:
+            bgr = self._client.capture_render_trial(check_stop=check_stop, report=self._emit)
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            frame_geometry.require_render_frame(rgb)
+            return rgb
+        return self._shop_target_operation(capture)
+
+    def click_shop_trial(self, point: tuple[int, int], check_stop: Callable[[], None]) -> None:
+        self._bound_content.clear()
+        target = self._client.shop_trial_target()
+        if target is None:
+            check_stop()
+            self.click_content(point)
+        else:
+            self._shop_target_operation(lambda: self._client.click_content_target(
+                target, point, after_validation=check_stop, shop_trial=True,
+            ))
+
+    def swipe_shop_trial(self, start: tuple[int, int], end: tuple[int, int],
+                         duration_ms: int, check_stop: Callable[[], None]) -> None:
+        self._bound_content.clear()
+        target = self._client.shop_trial_target()
+        if target is None:
+            check_stop()
+            self.swipe_content(start, end, duration_ms)
+        else:
+            self._shop_target_operation(lambda: self._client.swipe_content_target(
+                target, start, end, duration_ms, after_validation=check_stop, shop_trial=True,
+            ))
+
+    def back_shop_trial(self, check_stop: Callable[[], None]) -> None:
+        self._bound_content.clear()
+        target = self._client.shop_trial_target()
+        if target is None:
+            check_stop()
+            self.back()
+        else:
+            self._shop_target_operation(lambda: self._client.back_content_target(
+                target, after_validation=check_stop, shop_trial=True,
+            ))
 
     def capture_bound_content(self) -> BoundContentFrame:
         """Acquire content from one installed ADB transport and process."""

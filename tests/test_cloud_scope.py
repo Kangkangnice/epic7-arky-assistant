@@ -25,6 +25,12 @@ def test_desktop_window_io_consumer_mapping(path, expected):
     assert not warnings
 
 
+def test_opt_in_capture_timing_selects_producer_and_consumer_tests():
+    result = source("core/capture_timing.py", "", "class CaptureTiming: pass")
+    assert {"runtime", "emulator_adb", "shop_refresh_runner", "analyze_shop_timing"} <= result.tests
+    assert not result.full and not result.unknown
+
+
 def test_same_file_different_outcomes():
     for name, targets in [
         ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),
@@ -74,8 +80,8 @@ def test_raw_content_unique_scan_selects_its_dedicated_coordinate_tests():
     assert not result.unknown and not result.full
 
 
-def test_canvas_peak_measurement_selects_its_actual_consumers():
-    result = source("core/matcher.py", "", "def measure_raw_template_peaks(): pass")
+def test_removed_canvas_probe_selects_its_previous_consumers():
+    result = source("core/matcher.py", "def measure_raw_template_peaks(): pass", "")
     assert {"matcher", "desktop_preflight", "pc_window_fit", "pc_capture_wgc", "vision_baseline"} <= result.tests
     assert not result.unknown and not result.full
     assert ci.decision(result, "submit") == "targeted"
@@ -288,3 +294,20 @@ def test_original_lobby_blockers_select_navigation_and_route_replay(module, symb
     result = source(f"games/epic7/evidence/{module}.py", "", f"{symbol} = 1")
     assert {replay, "navigation"} <= result.tests
     assert not result.full and not result.unknown
+
+def test_export_targeted_plan_binds_exact_post_governance_paths(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    result = scope.Scope(tests={"navigation", "docs_index", "full_regression_shards", "arena::test_selected"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--export"])
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    assert ci.main() == 0
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert values["mode"] == "targeted"
+    planned = json.loads(values["targeted_plan"])
+    assert planned == ["auto_game_unified/tests/test_arena.py::test_selected", "auto_game_unified/tests/test_navigation.py"]
+    assert hashlib.sha256(values["targeted_plan"].encode("ascii")).hexdigest() == values["targeted_hash"]

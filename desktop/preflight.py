@@ -18,7 +18,6 @@ from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, Displa
 from auto_game_unified.core.pc_capture_wgc import WgcStartupError
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.window import Epic7Window
-from auto_game_unified.games.epic7 import pc_canvas_evidence
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import (
     TemplateDir,
@@ -114,7 +113,6 @@ def preflight_failure_hint(
         "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
         "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
-        "ENV-PC-005": "可在游戏内先切到全屏，再切回普通窗口。确认大厅画面铺满后重新检测；仍失败请导出诊断包。",
         "ENV-CAP-005": "PC 后台截图会话未能启动。请在运行日志页导出环境诊断包，并保留本次检测编号。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
         "ENV-DPI-001": "未能确认所选模拟器实例的实际 DPI。请核对连接后重新检测；仍无法读取时，请导出本次环境诊断包。",
@@ -134,8 +132,6 @@ def preflight_failure_hint(
     if error_code == "ENV-ADB-003":
         step = _ADB_STEPS.get(brand, "请先启动游戏，再打开「模拟器连接助手」选择品牌或安装目录。")
         return f"未连上模拟器。{step}之后点击「检测环境」。"
-    if detail.startswith(("本帧的非黑边界为", "连续两帧的非黑边界为")):
-        return detail
     if error_code in hints:
         return hints[error_code]
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
@@ -260,55 +256,6 @@ def _probe_content_frame(
     return size if content_capture else frame_geometry.REFERENCE_SIZE
 
 
-def _pc_layout_check(
-    window: Epic7PcWindow, screen: np.ndarray, *, content_capture: bool,
-) -> tuple[PreflightReport | None, str | None]:
-    first = pc_canvas_evidence.observe_layout(screen)
-    if first is None or first.native:
-        return None, None
-    if not first.shifted:
-        width, height = first.extent
-        note("pc_layout_evidence", width=width, height=height, shifted=[], first_scores=first.scores)
-        return None, f"本帧的非黑边界为 {width}×{height}，未取得公共控件错位证据。"
-
-    def read():
-        frame = window.capture_content()
-        valid = _probe_content_frame(frame, content_capture=content_capture)
-        return frame, valid if isinstance(valid, PreflightReport) else None
-
-    next_frame, failed = read()
-    if failed is not None:
-        return failed, None
-    second = pc_canvas_evidence.observe_layout(next_frame)
-    if second is None or second.native or second.extent != first.extent:
-        return None, None
-    names = tuple(name for name in first.shifted if name in second.shifted)
-    width, height = first.extent
-    note("pc_layout_evidence", width=width, height=height, shifted=list(names),
-         first_scores=first.scores, second_scores=second.scores)
-    if not names:
-        return None, (f"连续两帧的非黑边界为 {width}×{height}，"
-                      "未取得公共控件错位证据。")
-    text = f"PC 截图为 1920×1080，连续两帧的公共控件与 {width}×{height} 的画面位置一致"
-    retry = getattr(window, "retry_new_layout", None)
-    if retry is not None and retry():
-        note("pc_layout_resize", result="smaller_and_target_confirmed")
-        previous = frozenset()
-        for attempt in range(1, 4):
-            frame, failed = read()
-            if failed is not None:
-                return failed, None
-            current = pc_canvas_evidence.restored_anchors(frame, names)
-            confirmed = previous & current
-            if confirmed:
-                note("pc_layout_rechecked", result="native_anchor_confirmed",
-                     frames=attempt, anchors=sorted(confirmed))
-                return None, None
-            previous = current
-        return _blocked(text + "；调整后未连续确认控件恢复到标准位置。", "ENV-PC-005"), None
-    return _blocked(text + "，环境检测未通过。", "ENV-PC-005"), None
-
-
 def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
               manual_check: bool | None = None) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
@@ -325,15 +272,10 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
                  after=[calibration.after.width, calibration.after.height],
                  before_reference="after_window_restore_before_resize")
     stage("capture")
-    warning = None
     finish = getattr(window, "finish_window_probe", None)
     try:
         screen = window.capture_content()
         checked = _probe_content_frame(screen, content_capture=content_capture)
-        if not isinstance(checked, PreflightReport):
-            failure, warning = _pc_layout_check(window, screen, content_capture=content_capture)
-            if failure is not None:
-                checked = failure
         if finish is not None:
             finish(passed=not isinstance(checked, PreflightReport))
     except Exception as error:
@@ -354,7 +296,7 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
         PreflightStatus.PASS,
         f"PC 客户端检查通过：客户区 {calibration.before.width}x{calibration.before.height}"
         f" → {calibration.after.width}x{calibration.after.height}",
-        checked, warning=warning,
+        checked,
     )
 
 

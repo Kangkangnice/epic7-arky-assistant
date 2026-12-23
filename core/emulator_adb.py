@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter, sleep
-from typing import Callable, Iterator
+from typing import Callable, Iterator, TypedDict
 
 import cv2
 import numpy as np
@@ -26,6 +26,8 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import is_loopback_serial
+from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
+from .capture_timing import capture_part
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
 from .emulator_rules import (
@@ -84,6 +86,43 @@ _ADB_TIMEOUT = 20.0
 #: 截图调用失败重试次数（调用失败≠黑屏；黑屏是正常画面，原样交判据）。
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
+_RAW_TRIAL_TIMEOUT = 3.0
+_RAW_TRIAL_MAX_PNG_RATIO = 0.85
+_RAW_TRIAL_MAX_ATTEMPTS = 3
+# 秘密商店实跑默认尝试无损 Raw；0 显式关闭。其他模拟器路线仍用公开 PNG。
+SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
+
+class _ShopBindingOptions(TypedDict, total=False):
+    shop_trial: bool
+
+
+def _shop_binding_options(shop_trial: bool) -> _ShopBindingOptions:
+    """仅店内显式传入兼容配置；公共调用保留原参数集合。"""
+    return {"shop_trial": True} if shop_trial else {}
+
+
+# Qualify all fixed shop evidence, including the title, left refresh price,
+# and the complete item/price/button shelf; exclude the animated shopkeeper.
+_SHELF_COMPARE_REGIONS = ((650, 88, 1270, 992), (0, 0, 500, 130), (0, 878, 650, 202))
+
+
+def _shelf_pixels_equivalent(
+    before: np.ndarray, candidate: np.ndarray, after: np.ndarray,
+) -> bool:
+    """Check lossless representation over static shop action regions."""
+    if not (before.shape == after.shape == candidate.shape):
+        return False
+    if before.ndim != 3 or before.shape[2] != 3:
+        return False
+    for x, y, width, height in _SHELF_COMPARE_REGIONS:
+        if y + height > before.shape[0] or x + width > before.shape[1]:
+            return False
+        a = before[y:y + height, x:x + width]
+        b = after[y:y + height, x:x + width]
+        c = candidate[y:y + height, x:x + width]
+        if not (np.array_equal(a, b) and np.array_equal(c, b)):
+            return False
+    return True
 
 #: 模拟器显示密度要求（dpi）。社区等竖屏 H5 画布与点击坐标按 1920x1080 / 280 dpi 标定，
 #: 密度变化会缩放网页布局而原生横屏画面保持不变，环境检测须在排查前拦住。
@@ -690,6 +729,9 @@ class AdbEmulatorClient:
         self._runner = runner
         self._sleep = sleep_fn
         self.boot_identity = ""
+        self._render_trial: str | None = None
+        self._render_trial_target: AdbContentTarget | None = None
+        self._render_trial_attempts = 0
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -730,16 +772,18 @@ class AdbEmulatorClient:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""
         last_error: RuntimeError | None = None
         for attempt in range(_CAPTURE_ATTEMPTS):
-            result = self._runner(
-                self.adb,
-                [*self._base(), "exec-out", "screencap", "-p"],
-                timeout=_ADB_TIMEOUT,
-            )
+            with capture_part("adb_png", transport="PNG"):
+                result = self._runner(
+                    self.adb,
+                    [*self._base(), "exec-out", "screencap", "-p"],
+                    timeout=_ADB_TIMEOUT,
+                )
             if result.returncode == 0:
                 data = bytes(result.stdout)
                 # exec-out PNG 头包含合法 CRLF，直接解码原始字节，禁止换行替换。
                 try:
-                    frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    with capture_part("decode"):
+                        frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
                 except Exception:  # noqa: BLE001 —— 解码失败按「调用失败」重试
                     frame = None
                 if frame is not None:
@@ -766,6 +810,100 @@ class AdbEmulatorClient:
                 "请在模拟器设置里把分辨率调为 1920x1080（横屏）", "ENV-CAP-003"
             )
         return frame
+
+    def shop_trial_target(self) -> AdbContentTarget | None:
+        """The shop-only capture and input target; never used by other routes."""
+        return self._render_trial_target
+
+    def _shop_png(self, target: AdbContentTarget) -> np.ndarray:
+        frame, actual = self.capture_content_target(target, shop_trial=True)
+        if actual != target:
+            raise RuntimeError("秘密商店取图目标变化，停止运行")
+        return frame
+
+    def capture_render_trial(
+        self, *, check_stop: Callable[[], None], report: Callable[[str], None],
+    ) -> np.ndarray:
+        """Shop-only default raw candidate, with bound PNG fallback and stop checks."""
+        check_stop()
+        target = self._render_trial_target
+        if self._render_trial == "png":
+            return self._shop_png(target) if target is not None else self.capture_render()
+        if self._render_trial == "raw":
+            if target is None:
+                raise RuntimeError("秘密商店缺少已确认的模拟器身份")
+            try:
+                return self._raw_trial_frame(target)
+            except (RawFrameError, cv2.error):
+                # A decode/unsupported raw failure supplies no evidence. The
+                # replacement PNG must prove the same session before use.
+                self._render_trial = "png"
+                report("模式=刷书签 模拟器取图=PNG 原因=无损取图失败，重新取图")
+                check_stop()
+                return self._shop_png(target)
+
+        self._render_trial = "png"
+        if not self.boot_identity or self.device.game_package not in GAME_PACKAGES:
+            report("模式=刷书签 模拟器取图=PNG 原因=缺少已确认的模拟器身份")
+            return self.capture_render()
+        started = perf_counter()
+        if target is None:
+            before, target = self.capture_content_target(self.content_target(), shop_trial=True)
+            self._render_trial_target = target
+        else:
+            before = self._shop_png(target)
+        png_times = [perf_counter() - started]
+        check_stop()
+        started = perf_counter()
+        try:
+            candidate = self._raw_trial_frame(target)
+        except (RawFrameError, cv2.error):
+            report("模式=刷书签 模拟器取图=PNG 原因=无损对照未取得完整画面")
+            check_stop()
+            return self._shop_png(target)
+        raw_time = perf_counter() - started
+        check_stop()
+        started = perf_counter()
+        after = self._shop_png(target)
+        png_times.append(perf_counter() - started)
+        self._render_trial_attempts += 1
+
+        same = _shelf_pixels_equivalent(before, candidate, after)
+        faster = raw_time <= min(png_times) * _RAW_TRIAL_MAX_PNG_RATIO
+        if same and faster:
+            self._render_trial = "raw"
+        elif not same and self._render_trial_attempts < _RAW_TRIAL_MAX_ATTEMPTS:
+            self._render_trial = "retry"
+        report(
+            "模式=刷书签 "
+            f"模拟器取图={'原始无损帧' if self._render_trial == 'raw' else 'PNG'} "
+            f"商店证据区域像素一致={'是' if same else '否'} "
+            f"同显示器PNG首尾毫秒={png_times[0] * 1000:.1f}/{png_times[-1] * 1000:.1f} "
+            f"同会话原始帧毫秒={raw_time * 1000:.1f}"
+        )
+        return after
+
+    def _raw_trial_frame(self, target: AdbContentTarget) -> np.ndarray:
+        display = target.physical_display
+        if not re.fullmatch(r"[0-9]+", display):
+            raise RuntimeError("缺少已确认的物理显示器")
+        try:
+            with capture_part("adb_guarded", transport="同会话原始帧"):
+                result = self._run_content_target(
+                    target, 'sh -c \'screencap -d "$1" || true\' sh "$physical"',
+                    read=True, timeout=_RAW_TRIAL_TIMEOUT, shop_trial=True,
+                )
+        except (OSError, subprocess.SubprocessError):
+            raise RawFrameError("模拟器同会话取图调用失败") from None
+        returned_display, _, raw = (result.stdout or b"").partition(b"\n")
+        # Old ADB servers may not propagate remote exit status. A missing or
+        # different identity marker is not a format failure and may not fall back.
+        if returned_display != display.encode("ascii"):
+            raise RuntimeError("秘密商店取图目标变化，停止运行")
+        if result.stderr:
+            raise RawFrameError("模拟器同会话取图失败")
+        with capture_part("decode"):
+            return decode_opaque_rgba_bgr(raw, frame_geometry.RENDER_SIZE)
 
     def _content_transport(self) -> int:
         result = self._runner(self.adb, ["devices", "-l"])
@@ -800,7 +938,9 @@ class AdbEmulatorClient:
     def _run_content_target(
         self, target: AdbContentTarget, command: str, *, read: bool = False,
         after_validation: Callable[[], None] | None = None,
+        timeout: float | None = None, shop_trial: bool = False,
     ) -> subprocess.CompletedProcess:
+        """公共同会话契约；shop_trial 只改变商店显式选用的视口兼容与显示器复核。"""
         if (
             (target.serial, target.package, target.pid)
             != (self.device.serial, self.device.game_package, self.device.game_pid)
@@ -830,16 +970,34 @@ class AdbEmulatorClient:
             '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || exit 44; '
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
-            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
-            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
-            'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
-            '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
-            '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+        )
+        if shop_trial:
+            # 商店专用视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
+            # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
+            guard += (
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
+                'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'vp_ok=0; for o in 0 1 3; do '
+                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+                '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
+                '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
+                'done; [ "$vp_ok" = 1 ] || exit 45; '
+            )
+        else:
+            guard += (
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+                '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
+                '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+            )
+        guard += (
             'case "$viewports" in *"uniqueId=local:"*) ;; *) exit 45;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
         )
-        if not read:
+        if not read or (shop_trial and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
             guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
@@ -850,6 +1008,7 @@ class AdbEmulatorClient:
         result = self._runner(
             self.adb, ["-t", str(target.transport_id), "exec-out" if read else "shell",
                        f"{guard}exec {command}"],
+            **({"timeout": timeout} if timeout is not None else {}),
         )
         # Do not leak boot identity, script text, or client stderr from this path.
         if result.returncode != 0 or (not read and any(
@@ -858,9 +1017,12 @@ class AdbEmulatorClient:
             raise RuntimeError("模拟器同会话操作失败，未重试")
         return result
 
-    def capture_content_target(self, target: AdbContentTarget) -> tuple[np.ndarray, AdbContentTarget]:
+    def capture_content_target(
+        self, target: AdbContentTarget, *, shop_trial: bool = False,
+    ) -> tuple[np.ndarray, AdbContentTarget]:
         result = self._run_content_target(
             target, 'screencap -d "$physical" -p', read=True,
+            **_shop_binding_options(shop_trial),
         )
         display, _, raw = (result.stdout or b"").partition(b"\n")
         # Some older exec-out implementations don't propagate a remote exit
@@ -874,25 +1036,27 @@ class AdbEmulatorClient:
 
     def click_content_target(
         self, target: AdbContentTarget, point: tuple[int, int], *,
-        after_validation: Callable[[], None],
+        after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         if not frame_geometry.is_content_point(point):
             raise RuntimeError("拒绝在安卓渲染区外点击")
         self._run_content_target(
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
+            **_shop_binding_options(shop_trial),
         )
 
     def back_content_target(
-        self, target: AdbContentTarget, *, after_validation: Callable[[], None],
+        self, target: AdbContentTarget, *, after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         """Send Android Back on the routed logical display, never via serial fallback."""
         self._run_content_target(
             target, "input keyboard -d 0 keyevent 4", after_validation=after_validation,
+            **_shop_binding_options(shop_trial),
         )
 
     def swipe_content_target(
         self, target: AdbContentTarget, start: tuple[int, int], end: tuple[int, int],
-        duration_ms: int, *, after_validation: Callable[[], None],
+        duration_ms: int, *, after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         """Send one raw gesture to the bound transport's primary game display."""
         if not frame_geometry.is_content_point(start) or not frame_geometry.is_content_point(end):
@@ -903,6 +1067,7 @@ class AdbEmulatorClient:
             target,
             f"input touchscreen -d 0 swipe {start[0]} {start[1]} {end[0]} {end[1]} {duration_ms}",
             after_validation=after_validation,
+            **_shop_binding_options(shop_trial),
         )
 
     def tap(self, x: int, y: int) -> None:

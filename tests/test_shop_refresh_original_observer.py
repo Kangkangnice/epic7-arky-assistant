@@ -52,6 +52,7 @@ def test_original_shop_exact_business_evidence(backend, name, page, monkeypatch)
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_canvas)
     actual = build_shop_refresh_observer(template_root).observe(original, content_pixels=True)
     assert actual.page is reference.page is page
+    assert actual.shelf_readability_verified is (page is ShopPage.SHOP)
     # OpenCV may sum in a different order for a non-contiguous archival ROI.
     assert actual.scores == pytest.approx(reference.scores, abs=1e-6)
     assert len(actual.rows) == len(reference.rows)
@@ -150,16 +151,17 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
 
 def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf():
     # A real purchase dialog appeared after the original shelf observation.
-    # After entry, the shared runner must not act on an outdated shelf observation.
+    # Even after a successful probe, the shared runner must not act on the old shelf.
     popup = frame_geometry.render_view(_fixture("covenant_purchase_confirm_live_20260831")).copy()
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime([popup] * 12, clock=clock, clicks=clicks, swipes=swipes, logs=[])
     runtime.raw_landscape_capture = True
     machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+    from auto_game_unified.games.epic7.modes import get_mode
 
     shelf = frame_geometry.render_view(_fixture("shop_top_live")).copy()
-    assert observer.observe(shelf, content_pixels=True).page is ShopPage.SHOP
+    assert get_mode("shop_refresh").resume_probe(machine, shelf, None) is not None
     runner = ShopRefreshRunner(
         machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
     )
@@ -169,19 +171,23 @@ def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_registered_original_shop_observer_keeps_page_evidence_separate_from_entry(backend):
+def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(backend):
     from auto_game_unified.games.epic7.modes import get_mode
 
     spec = get_mode("shop_refresh")
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    assert spec.build_content_machine is not None and spec.resume_probe is None
-    for name, is_shop in (
-        ("shop_scroll_bottom_live_20260914_a", True),
-        ("covenant_purchase_confirm_live_20260831", False),
-        ("refresh_confirm_live", False),
-        ("lobby_shop_entry", False),
+    assert spec.build_content_machine is not None and spec.resume_probe is not None
+    for name, expected in (
+        ("shop_top_live", ShopPhase.SCAN_TOP),
+        ("shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
+        ("covenant_purchase_confirm_live_20260831", None),
+        ("refresh_confirm_live", None),
+        ("lobby_shop_entry", None),
     ):
         frame = frame_geometry.render_view(_fixture(name)).copy()
         machine = spec.build_content_machine(root, spec.default_state)
-        assert (machine.observer.observe(frame, content_pixels=True).page is ShopPage.SHOP) is is_shop
-        assert machine.phase is ShopPhase.SCAN_TOP
+        point = spec.resume_probe(machine, frame, None)
+        assert (point is not None) is (expected is not None)
+        assert machine.phase is (expected or ShopPhase.SCAN_TOP)
+        if point is not None:
+            assert point.state == expected.value

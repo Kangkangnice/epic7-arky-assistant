@@ -688,13 +688,18 @@ class PcCaptureRetryTests(unittest.TestCase):
         self.assertEqual((1080, 1920, 3), result.shape)
 
     def test_raw_capture_uses_the_same_wgc_retry_without_embedding_or_input(self):
+        from auto_game_unified.core.capture_timing import CaptureTiming
+
+        timing = CaptureTiming()
         find, rect, bitblt, sleep = self._patch([None, self.frame])
         with (
             find, rect, bitblt as grab, sleep as wait,
             patch.object(self.game, "activate") as activate,
             patch("auto_game_unified.core.pc_window.pyautogui.screenshot") as screenshot,
         ):
-            result = self.game.capture_content()
+            with timing.collect():
+                result = self.game.capture_content()
+        self.assertEqual(timing.calls["wgc_retry"], 1)
         self.assertIs(result, self.frame)
         self.assertEqual(grab.call_count, 2)
         wait.assert_called_once()

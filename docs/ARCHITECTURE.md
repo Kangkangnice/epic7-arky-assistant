@@ -239,7 +239,7 @@ auto_game_unified/
 竞技场仍复用该基类的转场执行；冻结闸门由路线配置启用，不由是否重写主循环决定。
 
 **完全自带主循环**的是两条：刷书签 `ShopRefreshRunner` 与活动小游戏 `SurvivorRunner`。
-它们各自用 `_wait_stable` / `_observe_stable(page, timeout)` 验收，不经过两类 Runner 基类。事务执行器与刷书签购买/刷新确认共用 `core/supervisor.py::SourceRetryGate` 管理来源稳定、退出与尝试预算。独立执行器、全局弹窗、导航和战斗监督也受[公共动作重试契约](TRANSITION_CONTRACTS.md#点击后的观测决策)约束；已登记的现行差异不能视为新的公共规则。
+它们各自用 `_wait_stable` / `_observe_stable(page, timeout)` 验收，不经过两类 Runner 基类。事务执行器与刷书签购买/刷新确认共用 `core/supervisor.py::SourceRetryGate` 管理来源稳定、退出与尝试预算。独立执行器、全局弹窗、导航和战斗监督也受[公共动作重试契约](TRANSITION_CONTRACTS.md#点击后的观测决策)约束；已登记的现行差异不能视为新的公共规则。 刷书签高频循环的专用取图、OCR、弹窗与轮询例外见[路线专项边界](maintenance/shop_refresh.md#专用开关调用边界与验收入口)；公共 WGC、PNG、重试与 OCR 默认为其他路线原行为。共享计时钩子只在指定诊断采集上下文记录耗时，不参与业务判断。
 
 ## 全局弹窗守卫
 

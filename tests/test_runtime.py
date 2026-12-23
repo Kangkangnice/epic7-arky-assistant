@@ -8,6 +8,42 @@ from auto_game_unified.core.runtime import ManualStop, Runtime
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_poll_clock_belongs_to_current_capture_and_does_not_credit_popup_handling(self):
+        now = 0.0
+
+        def grab():
+            nonlocal now
+            now += 1.0
+            return np.zeros((10, 10, 3), dtype=np.uint8)
+
+        def clear_guard(_runtime, frame):
+            nonlocal now
+            now += .25
+            return frame, False
+
+        runtime = Runtime(grab, lambda _: None, monotonic=lambda: now)
+        runtime.set_capture_guard(clear_guard)
+        first = runtime.capture()
+        self.assertEqual(runtime.capture_returned_at(first), 1.0)
+        self.assertEqual(runtime.capture_elapsed(first), 1.0)
+        self.assertEqual(now, 1.25)
+        self.assertIsNone(runtime.capture_returned_at(first.copy()))
+        self.assertIsNone(runtime.capture_elapsed(first.copy()))
+
+        def recapture(_runtime, _frame):
+            return runtime.capture_unguarded(), True
+
+        runtime.set_capture_guard(recapture)
+        second = runtime.capture()
+        self.assertIsNone(runtime.capture_returned_at(first))
+        self.assertIsNone(runtime.capture_returned_at(second))
+        self.assertIsNone(runtime.capture_elapsed(second))
+
+        runtime.set_capture_guard(lambda _runtime, frame: (frame.copy(), False))
+        third = runtime.capture()
+        self.assertIsNone(runtime.capture_returned_at(third))
+        self.assertIsNone(runtime.capture_elapsed(third))
+
     def test_swipe_is_logged_and_sent_once(self):
         swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
         lines: list[str] = []
@@ -64,6 +100,25 @@ class RuntimeTests(unittest.TestCase):
 
         assert np.array_equal(runtime.capture(), guarded)
         assert runtime.now() == before
+
+    def test_capture_breakdown_names_nested_guard_recapture_and_does_not_leak(self):
+        from auto_game_unified.core.capture_timing import CaptureTiming
+
+        captured = []
+        def grab():
+            captured.append(len(captured) + 1)
+            return np.full((3, 4, 3), captured[-1], dtype=np.uint8)
+
+        runtime = Runtime(grab, lambda _: self.fail("measurement must not send input"))
+        runtime.set_capture_guard(lambda rt, _: (rt.capture_unguarded(), False))
+        timing = CaptureTiming()
+        with timing.collect():
+            frame = runtime.capture()
+        self.assertTrue(np.all(frame == 2))
+        self.assertEqual({"callback": 2, "runtime_guard": 1}, timing.calls)
+        runtime.capture()
+        self.assertEqual([1, 2, 3, 4], captured)
+        self.assertEqual({"callback": 2, "runtime_guard": 1}, timing.calls)
 
     def test_p_stop_saves_last_frame_and_prevents_the_next_click(self):
         stop_states = iter([False, True])

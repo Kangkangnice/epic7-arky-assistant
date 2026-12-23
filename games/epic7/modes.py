@@ -80,6 +80,7 @@ from auto_game_unified.games.epic7.shop_refresh import (
     ShopPhase,
     ShopRefreshRunner,
     ShopRefreshStateMachine,
+    detect_resume_point as detect_shop_resume_point,
 )
 from auto_game_unified.games.epic7.survivor import (
     SurvivorRunner,
@@ -399,6 +400,7 @@ def _resume_probe(
     detect: Callable[..., Any],
     *,
     use_navigator: bool = False,
+    on_hit: Optional[Callable[[Any], None]] = None,
 ) -> ResumeProbe:
     """接力探针工厂：把「认出落点 → 拨状态机 → 交回落点」这套固定流程写死一次。
 
@@ -414,6 +416,8 @@ def _resume_probe(
     - ``use_navigator``：判据要用导航器认出的页面名。**只有三条路线的判据接受
       ``observed_page=`` 参数**（arena / story / expedition —— 它们的接力点里有
       「导航链中间站」），所以这个开关同时决定「要不要问导航器」和「怎么调用判据」。
+    - ``on_hit``：命中后的路线专属动作（目前只有刷书签用：打一个
+      ``mark_resumed_at_shop()`` 记号，让 Runner 先把列表拨回顶部再开扫）。
 
     落点状态一律**归一成字符串**再放进 ``ResumePoint.state``（判据那边给的可能是 Enum）；
     ``state is None`` 表示「这个落点不需要拨状态」（如刷书签/骑士团捐赠/迷宫的落点）。
@@ -436,6 +440,8 @@ def _resume_probe(
         if state is not None:
             # 命中即接管：必须把状态一起拨好，否则 Runner 会原地干等到超时。
             machine.resume_from(state)
+        if on_hit is not None:
+            on_hit(machine)
         return ResumePoint(
             page=found.page,
             # Enum ⇒ ``.value``；判据直接给字符串（或恒为 None）时原样带出。
@@ -722,10 +728,6 @@ def _community_runner_options(
 # ``needs_navigation=False`` 的路线自动豁免，不用进这张表 —— 它的起点本来就是人工把
 # 游戏推进到活动内部再启动，连「回大厅」这条路径都没有，谈不上接力。
 RESUME_EXEMPT = {
-    "shop_refresh": (
-        "秘密商店页面身份不能证明货架绝对顶部；开局从公共大厅入口重新进入，"
-        "不将当前货架位置当作顶部，也不额外执行回顶滑动。"
-    ),
     "hero_synthesis": (
         "传送选择、确认与奖励页的 auto_select_label 均可达1.000；"
         "运行期需要状态上下文区分这些页面。开局缺少该上下文，"
@@ -1218,7 +1220,16 @@ MODE_SPECS = {
         # ⚠️ 这也是唯一 ``min_cycles=0`` 的路线，见 ``ModeSpec.min_cycles``。
         default_cycles=0,
         min_cycles=0,
-        # 从公共大厅入口重新进店，确保与 SCAN_TOP 的入口条件一致；见 RESUME_EXEMPT。
+        # 开局不无脑回大厅：先看一眼是不是已经站在秘密商店页上 —— 是的话就地接管
+        # （回大厅会白走一趟「大厅 → 秘密商店」导航，中间还可能被别的弹窗截住）。
+        # 判据是三个锚点（商店标题 + 立即更新 + 购买按钮）同时过阈，不是「像商店」。
+        # 落点**不拨状态**（phase 是内部阶段、起始恒为 SCAN_TOP），只打一个
+        # ``mark_resumed_at_shop`` 记号：Runner 据此先把列表拨回顶部再开扫，
+        # 免得人停在列表半截时被当成「顶部批次」。判据自带走观察器，用不到导航器。
+        resume_probe=_resume_probe(
+            detect_shop_resume_point,
+            on_hit=lambda machine: machine.mark_resumed_at_shop(),
+        ),
         # 这条路线会真花钱 ⇒ 目标商品与购买价格没在当前客户端实证过就不许实跑
         # （干跑不受影响）。闸门本体见 ``_preflight_shop_refresh``。
         preflight=_preflight_shop_refresh,

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ...core.frame_geometry import RENDER_SIZE
-from ...core.matcher import load_template
+from ...core.matcher import load_template, measure_raw_template_peaks
 
 
 @dataclass(frozen=True)
@@ -47,8 +47,8 @@ def _local_score(rgb, template, x, y):
     crop = rgb[max(0, y-radius):y+h+radius+1, max(0, x-radius):x+w+radius+1]
     if crop.shape[0] < h or crop.shape[1] < w:
         return 0.
-    response = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED)
-    return float(response.max()) if np.isfinite(response).all() else None
+    measured = measure_raw_template_peaks(crop, template)
+    return measured[0] if measured is not None else None
 
 
 def observe_layout(rgb: np.ndarray) -> LayoutEvidence | None:
@@ -67,17 +67,15 @@ def observe_layout(rgb: np.ndarray) -> LayoutEvidence | None:
         native |= standard >= 0.82
         # Scale the diagnostic template only, never the frame or task coordinates.
         t = cv2.resize(original, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
-        th, tw = t.shape[:2]
+        th = t.shape[0]
         px = round(width - (w-x)*scale if right_aligned else x*scale)
         py = h-height + round(y*scale)
         band = rgb[:min(h, py + th + 20)]
-        response = cv2.matchTemplate(band, t, cv2.TM_CCOEFF_NORMED)
-        if not np.isfinite(response).all():
+        measured = measure_raw_template_peaks(band, t)
+        if measured is None:
             return LayoutEvidence(extent, (), False, ())
-        _, peak, _, (ax, ay) = cv2.minMaxLoc(response)
         # Do not accept a second distinct glyph at another location in the HUD band.
-        response[max(0, ay-th//2):ay+th//2+1, max(0, ax-tw//2):ax+tw//2+1] = -1
-        other = float(response.max())
+        peak, (ax, ay), other = measured
         scores.append((name, round(standard, 3), round(peak, 3), round(other, 3)))
         if (abs(ax-px) <= 3 and abs(ay-py) <= 3
                 and peak >= 0.94 and peak - other >= 0.08):

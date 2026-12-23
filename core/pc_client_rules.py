@@ -10,7 +10,7 @@ class PcClientRule:
 
 
 CHINESE_WINDOW_TITLES = ("第七史诗", "第七史詩")
-GAME_WINDOW_TITLES = (*CHINESE_WINDOW_TITLES, "Epic Seven")
+GAME_WINDOW_TITLES = (*CHINESE_WINDOW_TITLES, "Epic Seven", "EpicSeven", "에픽세븐", "エピックセブン")
 
 PC_CLIENTS = (
     PcClientRule("stove", "epicseven.exe", GAME_WINDOW_TITLES),

@@ -15,6 +15,7 @@ from auto_game_unified.core.frame_geometry import (
     RENDER_SIZE,
     crop_at_content_region,
     crop_at_legacy_region,
+    render_view,
     require_render_frame,
     render_roi_for_legacy_region,
     to_legacy_point,
@@ -158,6 +159,8 @@ class ShopObservation:
     scores: Mapping[str, float] | None = None
     # Only true if the bright-title check passed on the very same shelf image.
     shelf_readability_verified: bool = False
+    # 货架版面相位：顶部四整行加底半行，或顶半行加四整行；None 表示未停稳。
+    layout: str | None = None
 
 
 # 同行购买按钮采用白掩膜与独立阈值，不复用原样模板阈值 0.86。
@@ -172,6 +175,68 @@ ROW_BUY_WHITE_THRESHOLD = 0.70
 # 近黑帧灰度中位数 8、均值 15.8，按钮区最高 77、纯白像素 0。
 # 阈值 0.60；低于阈值时不对商品或购买按钮作业务结论。
 READABLE_TITLE_SCORE = 0.60
+
+# 双端横屏货架版面固定：右侧绿色购买按钮的纵向相位区分顶部与底部。
+# 标定（1920x1080 原图坐标，绿色按钮带中心）：顶部 274/490/708/926
+# （PC 280/492/704/916），底部 166/382/600/818/1036；行距 217，两组相差 108。
+# 只看通用按钮背景，不依赖目标商品，也不新增素材。
+SHELF_ROW_PITCH = 217
+SHELF_TOP_PHASE = 274 % SHELF_ROW_PITCH
+SHELF_BOTTOM_PHASE = 166 % SHELF_ROW_PITCH
+SHELF_PHASE_TOLERANCE = 22
+
+
+def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | None:
+    """按右侧绿色购买按钮的纵向相位判断货架停在顶部还是底部版面。
+
+    中间态、遮挡或按钮不足时返回 None，不猜测版面。
+    """
+    if content_pixels:
+        require_render_frame(screen)
+        content = screen
+    elif screen.shape[:2] == (RENDER_SIZE[1], RENDER_SIZE[0]):
+        content = screen
+    else:
+        try:
+            content = render_view(screen)
+        except ValueError:
+            return None
+    roi = content[0:RENDER_SIZE[1], 1500:RENDER_SIZE[0]]
+    r = roi[:, :, 0].astype(np.int16)
+    g = roi[:, :, 1].astype(np.int16)
+    b = roi[:, :, 2].astype(np.int16)
+    green = (g > r + 18) & (g > b + 18) & (g > 80)
+    counts = green.sum(axis=1)
+    centers: list[int] = []
+    start: int | None = None
+    for y, count in enumerate(counts):
+        if count >= 40 and start is None:
+            start = y
+        elif count < 40 and start is not None:
+            if y - start >= 15:
+                centers.append((start + y - 1) // 2)
+            start = None
+    if start is not None and len(counts) - start >= 15:
+        centers.append((start + len(counts) - 1) // 2)
+    if len(centers) < 2 or any(
+        b - a < SHELF_ROW_PITCH // 2
+        for a, b in zip(centers, centers[1:], strict=False)
+    ):
+        return None
+    # 售罄行没有绿色按钮，允许缺行；只要求所有可见按钮落在同一行相位上。
+    phases = [y % SHELF_ROW_PITCH for y in centers]
+    phase = round(float(np.median(phases)))
+    if any(
+        min(abs(value - phase), SHELF_ROW_PITCH - abs(value - phase))
+        > SHELF_PHASE_TOLERANCE
+        for value in phases
+    ):
+        return None
+    if abs(phase - SHELF_TOP_PHASE) <= SHELF_PHASE_TOLERANCE:
+        return "top"
+    if abs(phase - SHELF_BOTTOM_PHASE) <= SHELF_PHASE_TOLERANCE:
+        return "bottom"
+    return None
 
 
 def yellow_mask(image: np.ndarray) -> np.ndarray:
@@ -822,6 +887,7 @@ class ShopRefreshObserver:
             list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
             row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
             shelf_readability_verified=True,
+            layout=shelf_layout(screen, content_pixels=content_pixels),
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
@@ -913,6 +979,7 @@ class ShopRefreshObserver:
                 list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
                 row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
                 shelf_readability_verified=True,
+                layout=shelf_layout(screen, content_pixels=content_pixels),
                 scores=scores,
             )
         # Both clients use the same semantic fallback after the native page and

@@ -624,6 +624,13 @@ class ShopRefreshRunner:
             observation.shelf_readability_verified or self._frame_readable(screen)
         )
 
+    @staticmethod
+    def _shelf_brightness(screen: np.ndarray) -> float:
+        """货架区域平均亮度，用于识别弹窗关闭/换货过渡时的整体压暗画面。"""
+        if screen.ndim == 3 and screen.shape[0] >= 1080 and screen.shape[1] >= 1920:
+            return float(screen[140:1080, 650:1920].mean())
+        return float(screen.mean())
+
     def _frame_difference(self, before: np.ndarray, after: np.ndarray) -> float:
         if self._uses_original_capture():
             return raw_shop_scroll_difference(before, after)
@@ -637,7 +644,8 @@ class ShopRefreshRunner:
                 f"{bool(row.buy_point)}:{row.sold_out}"
                 for row in observation.rows
             )
-            return f"shop:{rows}"
+            # 版面未停稳时签名单独标出，调用方还须拒绝它参与稳定确认。
+            return f"shop:{observation.layout or 'unsettled'}:{rows}"
         if observation.page is ShopPage.PURCHASE_CONFIRM:
             return (
                 f"purchase:{observation.purchase_kind.value}:"
@@ -694,6 +702,7 @@ class ShopRefreshRunner:
             if (
                 stable.update(signature)
                 and observation.page is page
+                and (page is not ShopPage.SHOP or observation.layout is not None)
                 and self._shelf_readable(screen, observation)
             ):
                 return screen, observation
@@ -936,8 +945,10 @@ class ShopRefreshRunner:
             )
             if observation.page is ShopPage.SHOP:
                 signature = self._observation_signature(observation)
-                if stable.update(signature) and not self._pending_row_visible(
-                    observation
+                if (
+                    observation.layout is not None
+                    and stable.update(signature)
+                    and not self._pending_row_visible(observation)
                 ):
                     self.machine.complete_purchase(
                         target_row_still_visible=False
@@ -1032,6 +1043,7 @@ class ShopRefreshRunner:
                 final = observation = observe(screen)
                 different_list = bool(
                     observation.page is ShopPage.SHOP
+                    and observation.layout == "bottom"
                     and observation.list_fingerprint
                     and shop_fingerprint_distance(
                         observation.list_fingerprint,
@@ -1138,6 +1150,8 @@ class ShopRefreshRunner:
         stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         final_observation: ShopObservation | None = None
+        last_receipt_screen: np.ndarray | None = None
+        source_brightness = self._shelf_brightness(source_screen)
         if self._delay_refresh_sample:
             self._wait_before_sample(timing)
         while self.now() < deadline:
@@ -1199,14 +1213,34 @@ class ShopRefreshRunner:
             )
             if popup_exited and (difference >= 2.0 or fingerprint_changed):
                 motion_seen = True
-            if (
+            ready = (
                 observation.page is ShopPage.SHOP
+                # 刷新前停在底部版面，新货架必然停在顶部版面；旧货架底部帧不得确认。
+                and observation.layout == "top"
                 and motion_seen
                 and fingerprint_changed
-            ):
+                # 指纹对渲染噪声敏感；必须同时看到实际画面变化且亮度没有明显变暗，
+                # 避免把弹窗关闭/换货过渡的压暗画面当成新货架。
+                and difference >= 2.0
+                and (
+                    source_brightness <= 20.0
+                    or self._shelf_brightness(screen) >= source_brightness * 0.8
+                )
+            )
+            if ready:
                 if timing is not None:
                     timing.note_candidate()
-                receipt_confirmed = stable.update(self._observation_signature(observation))
+                # 新货架必须连续两帧画面也静止：逐行动画/滑动中只有目标行签名
+                # 不含未出现的目标行时容易相同，不能只靠观察签名判稳。
+                visually_static = (
+                    last_receipt_screen is not None
+                    and self._frame_difference(last_receipt_screen, screen) < 2.0
+                )
+                last_receipt_screen = screen
+                receipt_confirmed = (
+                    stable.update(self._observation_signature(observation))
+                    and visually_static
+                )
                 if timing:
                     timing.note_receipt_frame("回执已确认" if receipt_confirmed else "货架变化达标待稳定")
                 if receipt_confirmed:
@@ -1225,6 +1259,7 @@ class ShopRefreshRunner:
                     return screen, observation
                 self._wait_for_candidate_poll(timing, screen)
             else:
+                last_receipt_screen = None
                 if timing:
                     if observation.page is not ShopPage.SHOP:
                         timing.note_receipt_frame(f"非货架:{observation.page.value}")

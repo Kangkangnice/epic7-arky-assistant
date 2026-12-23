@@ -26,6 +26,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     raw_list_fingerprint,
     raw_shop_scroll_difference,
     same_shop_row,
+    shelf_layout,
     shop_fingerprint_distance,
     shop_row_fingerprints,
 )
@@ -816,3 +817,27 @@ def test_shop_anchors_pass_but_unreadable_shelf_checks_readability_only_once(
         page=ShopPage.UNKNOWN,
     )
     assert readability_checks == [content_pixels]
+
+
+@pytest.mark.parametrize(
+    ("fixture_dir", "name", "expected"),
+    [
+        ("epic7_shop_refresh", "shop_top_live", "top"),
+        ("epic7_shop_refresh", "shop_bottom_live", "bottom"),
+        ("epic7_shop_refresh", "shop_scroll_top_live_20260914_a", "top"),
+        ("epic7_shop_refresh", "shop_scroll_bottom_live_20260914_a", "bottom"),
+        ("epic7_shop_refresh", "covenant_purchased_row_live_20260831", "top"),
+        ("epic7_shop_refresh_pc", "secret_shop_page_pc_20261104_072013", "top"),
+        ("epic7_shop_refresh", "refresh_confirm_live", None),
+    ],
+)
+def test_shelf_layout_uses_fixed_green_button_phase_on_both_backends(
+    fixture_dir, name, expected,
+):
+    legacy = _screen(name) if fixture_dir == "epic7_shop_refresh" else cv2.cvtColor(
+        cv2.imread(str(ROOT / "tests" / "fixtures" / fixture_dir / f"{name}.png")),
+        cv2.COLOR_BGR2RGB,
+    )
+    assert shelf_layout(legacy) == expected
+    assert shelf_layout(render_view(legacy), content_pixels=True) == expected
+

@@ -526,11 +526,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.state = HeroSynthState.FILTER
             if sort_observation is GradeSortObservation.OTHER:
                 self._filter_close_pending = False
-                unselected = self._locate(
-                    screen, "filter_sort_grade_unselected"
-                )
-                if unselected is None:
+                row = self._grade_sort_row(screen)
+                if row is None or row[0]:
                     return True, None
+                unselected = row[1]
                 return True, HeroAction(
                     "select_grade_sort",
                     self._offset_point(
@@ -547,9 +546,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 )
             if sort_observation is GradeSortObservation.GRADE_ASCENDING:
                 self._filter_close_pending = False
-                selected = self._locate(screen, "filter_sort_grade_selected")
-                if selected is None:
+                row = self._grade_sort_row(screen)
+                if row is None or not row[0]:
                     return True, None
+                selected = row[1]
                 return True, HeroAction(
                     "set_grade_sort_desc",
                     self._offset_point(

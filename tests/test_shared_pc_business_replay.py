@@ -176,6 +176,7 @@ def _run_replay(
     logs: list[str] = []
     observed: list[tuple[str, str]] = []
     reads: list[Path] = []
+    shop_capture_stages: list[str] = []
     ticks = 0
     stage_index = 0
     event_index = 0
@@ -276,6 +277,8 @@ def _run_replay(
         # paths. Raw transport qualification and bound inputs are tested separately.
         def shop_capture(check_stop):
             check_stop()
+            if stage_index < len(stages):
+                shop_capture_stages.append(stages[stage_index].name)
             return frame_geometry.render_view(capture())
 
         def shop_click(point, check_stop):
@@ -347,6 +350,8 @@ def _run_replay(
     monkeypatch.setattr(main, "_build_runtime", build_replay_runtime)
 
     spec = get_mode(route)
+    if spec.emulator_raw_capture_trial_env is not None:
+        monkeypatch.delenv(spec.emulator_raw_capture_trial_env, raising=False)
     result = main.run_mode(
         spec=spec,
         dry_run=False,
@@ -360,7 +365,13 @@ def _run_replay(
     )
     if runtime_content_capture:
         assert window.capture_content.call_count + window.capture_shop_trial.call_count == ticks
-        if route != "shop_refresh" or backend != "emulator" or not raw_landscape_capture:
+        # None omits the option and exercises the production original-frame default.
+        # False explicitly selects the historical archive path.
+        if route == "shop_refresh" and backend == "emulator" and raw_landscape_capture is not False:
+            assert window.capture_shop_trial.call_count > 0
+            assert set(shop_capture_stages) <= {"top", "moving", "bottom"}
+            assert window.capture_content.call_count > 0
+        else:
             window.capture_shop_trial.assert_not_called()
         window.capture.assert_not_called()
     expected_index = len(stages) - (0 if stages[-1].events else 1)

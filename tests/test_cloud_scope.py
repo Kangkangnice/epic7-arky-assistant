@@ -80,8 +80,8 @@ def test_raw_content_unique_scan_selects_its_dedicated_coordinate_tests():
     assert not result.unknown and not result.full
 
 
-def test_canvas_peak_measurement_selects_its_actual_consumers():
-    result = source("core/matcher.py", "", "def measure_raw_template_peaks(): pass")
+def test_removed_canvas_probe_selects_its_previous_consumers():
+    result = source("core/matcher.py", "def measure_raw_template_peaks(): pass", "")
     assert {"matcher", "desktop_preflight", "pc_window_fit", "pc_capture_wgc", "vision_baseline"} <= result.tests
     assert not result.unknown and not result.full
     assert ci.decision(result, "submit") == "targeted"

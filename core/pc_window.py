@@ -1200,6 +1200,8 @@ class Epic7PcWindow:
         return sample[0] if sample is not None else None
 
     def _read_client_wgc(self, hwnd: int) -> tuple[np.ndarray, WgcSession] | None:
+        # 所有 PC 路线共用 WGC。capture_part 仅在性能采集上下文内记录耗时，
+        # 不改变窗口身份、帧有效性、等待或重试判据。
         dpi = self._user32.SetThreadDpiAwarenessContext
         dpi.argtypes = [ctypes.c_void_p]
         dpi.restype = ctypes.c_void_p

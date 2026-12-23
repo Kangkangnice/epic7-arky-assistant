@@ -159,7 +159,7 @@ class ShopObservation:
     scores: Mapping[str, float] | None = None
     # Only true if the bright-title check passed on the very same shelf image.
     shelf_readability_verified: bool = False
-    # 货架版面相位：顶部四整行加底半行，或顶半行加四整行；None 表示未停稳。
+    # 商店版面相位：top/bottom 为已标定的两种排列；None 表示无法确认排列。
     layout: str | None = None
 
 
@@ -176,7 +176,7 @@ ROW_BUY_WHITE_THRESHOLD = 0.70
 # 阈值 0.60；低于阈值时不对商品或购买按钮作业务结论。
 READABLE_TITLE_SCORE = 0.60
 
-# 双端横屏货架版面固定：右侧绿色购买按钮的纵向相位区分顶部与底部。
+# 双端秘密商店专用：右侧绿色按钮纵向相位区分已标定的顶/底版面。
 # 标定（1920x1080 原图坐标，绿色按钮带中心）：顶部 274/490/708/926
 # （PC 280/492/704/916），底部 166/382/600/818/1036；行距 217，两组相差 108。
 # 只看通用按钮背景，不依赖目标商品，也不新增素材。
@@ -187,9 +187,10 @@ SHELF_PHASE_TOLERANCE = 22
 
 
 def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | None:
-    """按右侧绿色购买按钮的纵向相位判断货架停在顶部还是底部版面。
+    """返回与秘密商店顶/底版面一致的按钮排列相位，不是绝对滚动坐标。
 
-    中间态、遮挡或按钮不足时返回 None，不猜测版面。
+    无法匹配相位、遮挡或按钮不足时返回 None。中段可能重现端点相位；
+    此判据须结合正常流程的位移/回执，接力适用已停稳的顶/底位置。
     """
     if content_pixels:
         require_render_frame(screen)

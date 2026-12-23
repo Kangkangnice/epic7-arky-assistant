@@ -256,7 +256,7 @@ class Runtime:
         return screen
 
     def capture_returned_at(self, screen: np.ndarray) -> float | None:
-        """Timing only: upper bound on sampling time of the current verified image."""
+        """计时专用：当前已确认画面的取图结束时点，供商店抵扣轮询间隔。"""
         return self._capture_returned_at if screen is self._last_screen else None
 
     def capture_elapsed(self, screen: np.ndarray) -> float | None:

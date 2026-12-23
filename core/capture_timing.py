@@ -1,4 +1,4 @@
-"""Opt-in, per-capture telemetry. A measurement never changes frame acceptance."""
+"""公共可选分段计时：仅被显式采集上下文激活（刷书签性能诊断）。不参与画面或动作判定。"""
 
 from collections import Counter
 from contextlib import contextmanager

@@ -2007,11 +2007,10 @@ class Epic7GlobalPopupGuard:
     def _find_light_popup(
         self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
-        """In-shop frames: only popups that can newly appear while sitting in the shop.
+        """秘密商店专用快速检查：网络重连、网页网络错误、日期变更、登录奖励。
 
-        Network notices and day-change/login notices can overlay any page. Other
-        registered popups cannot appear without leaving the shop, so the full list
-        runs once on the first in-shop frame.
+        由商店 Runner 显式启用；首次完整检查和离店公共守卫由运行作用域控制。
+        这四类之外的通知不在此分支检查，不能把它当成其他路线的完整守卫。
         """
         if content_render is not None:
             require_reference_window_source(screen, content_render)
@@ -2088,8 +2087,8 @@ class Epic7GlobalPopupGuard:
         ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
         门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
 
-        ``light`` restricts this call to the four notices that can newly appear
-        while a route stays inside the secret shop.
+        ``light`` 仅用于秘密商店作用域，限制为该路线登记的四类通知；
+        默认 False 保持公共完整检查。
         """
         if light:
             return self._find_light_popup(screen, content_render=content_render)
@@ -2539,8 +2538,8 @@ class Epic7GlobalPopupGuard:
         if original_pixels and (allow_unknown_popup or self.templates.retry_button is not None):
             # No unsupported whole-image fallback can silently become a miss.
             raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
-        # Shop rounds check only the always-possible notices per frame; the first
-        # frame of each round spends the pending flag on the full list.
+        # 只有秘密商店 Runner 设置轻量标志；首次商店抓帧消耗完整检查标志。
+        # 离店、异常或其他路线默认使用原公共完整守卫。
         light = bool(getattr(runtime, "popup_guard_light", False))
         if light and bool(getattr(runtime, "popup_full_check_pending", False)):
             runtime.popup_full_check_pending = False

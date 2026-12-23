@@ -242,6 +242,7 @@ def _build_runtime(
             game_window.swipe_content(first, last, duration_ms)
 
     def shop_channel_active() -> bool:
+        # 路线注册、实跑模拟器、进店且商店作用域启用四者同时成立；离店恢复公共路径。
         return (
             capture_trial_active is not None and window_backend == "emulator"
             and not dry_run and capture_trial_active()
@@ -731,6 +732,7 @@ def run_mode(
     machine_factory = spec.build_machine
     trial_active = False
     capture_options: dict[str, Callable[[], bool]] = {}
+    # 目前仅秘密商店登记 Raw 资格开关。默认尝试且 0 可退出；未登记路线无需选择。
     trial_env = spec.emulator_raw_capture_trial_env
     if (
         trial_env is not None and window_backend == "emulator"

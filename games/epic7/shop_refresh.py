@@ -1,4 +1,4 @@
-"""Simulator-only secret-shop refresh state and transaction runner."""
+"""双端秘密商店专用事务执行器；不改变其他路线的公共转场与识别契约。"""
 
 from dataclasses import dataclass, field
 from enum import Enum
@@ -601,8 +601,8 @@ class ShopRefreshRunner:
             self.runtime.check_stop()
 
     def _wait_after_frame(self, timing: _ShopTiming | None, screen: np.ndarray) -> None:
-        # 把这张图从取图回调开始到当前观察完成的全部耗时抵扣轮询间隔：
-        # 模拟器原始帧/PNG 取图本身已占满间隔时不再补等；PC 后台取图虽快，
+        # 秘密商店专用轮询：取图、守卫和当前观察耗时抵扣本路线轮询间隔；
+        # 取图本身占满间隔时不再补等。PC 后台取图虽快，
         # 守卫与识别合计仍是真实处理时间，只补足剩余部分到整拍间隔。守卫处理
         # 过弹窗、替换图像或刚发过输入（时间戳已清空）时保留完整等待。
         returned = self.runtime.capture_returned_at(screen)
@@ -1341,8 +1341,7 @@ class ShopRefreshRunner:
         以及实跑未验收那条 ``RuntimeError`` —— 它们都在 ``run()`` 的 ``except``
         分支里直接 ``raise``。
 
-        ⚠️ **干跑也不接**：干跑在 ``try`` 里第 877 行就 ``return 0`` 了，
-        根本到不了这里（那是「只观察一帧」的诊断路径，不该动游戏）。
+        干跑只读取一帧并返回，不执行交易或回大厅输入。
         """
         if self.finish_home is None:
             return
@@ -1396,8 +1395,8 @@ class ShopRefreshRunner:
                 )
             friendship_cap_logged = False
             handoff: tuple[np.ndarray, ShopObservation] | None = None
-            # In-shop frames check only the notices that can newly cover the
-            # shop; the first in-shop frame runs the full popup list once.
+            # 商店专用作用域：首帧完整守卫，此后检查商店登记的四类通知。
+            # 模拟器 Raw 及其绑定输入共用这个作用域；离店前/异常 finally 均关闭。
             self.runtime.popup_guard_light = True
             self.runtime.popup_full_check_pending = True
             while self.machine.phase not in {
@@ -1516,7 +1515,7 @@ class ShopRefreshRunner:
                 if self.machine.phase is ShopPhase.COMPLETE:
                     break
                 handoff = self._refresh_transaction(screen, observation)
-            # Return-home navigation must use the original complete popup guard.
+            # 离店前恢复公共完整守卫和原取图/输入路径，不将专项逻辑带入大厅。
             self.runtime.popup_guard_light = False
             self.runtime.popup_full_check_pending = False
             self._close_out()

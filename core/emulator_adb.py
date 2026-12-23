@@ -89,6 +89,7 @@ _CAPTURE_RETRY_SECONDS = 0.12
 _RAW_TRIAL_TIMEOUT = 3.0
 _RAW_TRIAL_MAX_PNG_RATIO = 0.85
 _RAW_TRIAL_MAX_ATTEMPTS = 3
+# 秘密商店实跑默认尝试无损 Raw；0 显式关闭。其他模拟器路线仍用公开 PNG。
 SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
 # Qualify all fixed shop evidence, including the title, left refresh price,
 # and the complete item/price/button shelf; exclude the animated shopkeeper.
@@ -920,6 +921,7 @@ class AdbEmulatorClient:
         after_validation: Callable[[], None] | None = None,
         timeout: float | None = None, shop_trial: bool = False,
     ) -> subprocess.CompletedProcess:
+        """公共同会话契约；shop_trial 只改变商店显式选用的视口兼容与显示器复核。"""
         if (
             (target.serial, target.package, target.pid)
             != (self.device.serial, self.device.game_package, self.device.game_pid)
@@ -951,8 +953,8 @@ class AdbEmulatorClient:
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
         )
         if shop_trial:
-            # Shop-specific MuMu viewport normalization; other bound-content
-            # callers keep the existing display policy.
+            # 商店专用视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
+            # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
             guard += (
                 'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
                 'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '

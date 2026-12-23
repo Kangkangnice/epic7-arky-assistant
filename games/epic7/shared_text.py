@@ -67,7 +67,7 @@ def find_exact_text(
     prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
 ) -> Match | None:
-    """A unique literal in a reference ROI. The caller supplies page and action guards."""
+    """精确区域内唯一字面；调用方提供页面/动作保护。prefer_white_mask 仅商店专用。"""
     return _find_literal(screen, region, expected, reference_size,
                          white_text=white_text, prefer_white_mask=prefer_white_mask,
                          trace_source=trace_source)

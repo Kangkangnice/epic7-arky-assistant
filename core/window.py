@@ -175,7 +175,7 @@ class Epic7Window:
             raise SceneEvidenceUnconfirmed(f"秘密商店同会话操作未确认：{error}") from error
 
     def capture_shop_trial(self, check_stop: Callable[[], None]) -> np.ndarray:
-        """Shop-only landscape capture; caller still runs the normal frame guard."""
+        """秘密商店专用 Raw/同源 PNG 取图，返回 RGB；仍由 Runtime 执行当前守卫。"""
         self._bound_content.clear()
         def capture() -> np.ndarray:
             bgr = self._client.capture_render_trial(check_stop=check_stop, report=self._emit)

@@ -414,3 +414,26 @@ def test_future_reading_timestamp_does_not_skip(monkeypatch):
     )
 
     assert countdown.recent_reading_note(now=now) is None
+
+
+@pytest.mark.parametrize("days, hours, minutes, expected_raw, expected_text, expected_compact", [
+    (13, 12, None, "剩余 13天 12小时", "剩余 13 天 12 小时", "支线 13天12时"),
+    (11, None, 51, "剩余 11天 51分", "剩余 11 天 51 分", "支线 11天51分"),
+    (0, 15, 9, "剩余 15小时 9分", "剩余 15 小时 9 分", "支线 15时9分"),
+    (0, 15, None, "剩余 15小时", "剩余 15 小时", "支线 15时"),
+    (0, None, 9, "剩余 9分", "剩余 9 分", "支线 9分"),
+])
+def test_every_countdown_unit_combination_round_trips(
+    days, hours, minutes, expected_raw, expected_text, expected_compact
+):
+    """天/小时/分任意组合都按原文落盘与展示；不足一天不写「0天」、不丢分钟。"""
+
+    countdown.save_countdown(days, hours=hours, minutes=minutes)
+    stored = countdown.load_countdown()
+    assert stored["raw"] == expected_raw
+    assert countdown.remaining_text(stored) == expected_text
+    assert countdown.countdown_text().startswith(f"支线刷新倒计时：{expected_text}（")
+    assert countdown.compact_reminder() == (expected_compact, False)
+    assert countdown.recent_reading_note(now=_twelve_hours_after()).startswith(
+        expected_text
+    )

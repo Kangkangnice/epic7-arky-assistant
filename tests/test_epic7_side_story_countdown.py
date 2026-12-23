@@ -277,6 +277,47 @@ def test_ocr_abstains_on_other_real_pages(name, countdown_ocr_model):
     assert read_period_countdown(_load(FIXTURES / name)) is None
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("剩余 13天 12小时", {"days": 13, "hours": 12}),
+    ("剩余 11天 51分", {"days": 11, "minutes": 51}),
+    ("剩余15小时 9分", {"days": 0, "hours": 15, "minutes": 9}),
+    ("剩余 15小时", {"days": 0, "hours": 15}),
+    ("剩余 9分", {"days": 0, "minutes": 9}),
+    ("剩余 2天3小时40分", {"days": 2, "hours": 3, "minutes": 40}),
+])
+def test_countdown_pattern_reads_every_unit_combination(monkeypatch, text, expected):
+    """游戏左下角可显示天/小时/分任意组合（不足一天没有「天」），按原文保留不折算。"""
+
+    def engine(image, **options):
+        return [[None, text, 0.9]], 0.0
+
+    monkeypatch.setattr(side_story_module, "_ocr_engine", lambda: engine)
+
+    payload = read_period_countdown(episode_page())
+    assert payload is not None
+    assert payload["raw"] == text
+    assert set(payload) == set(expected) | {"raw"}
+    for key, value in expected.items():
+        assert payload[key] == value
+
+
+@pytest.mark.parametrize("text", [
+    "距可开启其他支线故事",
+    "开启其他支线故事",
+    "剩余 3天",
+    "剩余 30秒",
+])
+def test_countdown_pattern_abstains_without_hours_or_minutes(monkeypatch, text):
+    """没有小时或分钟读数时不伪造倒计时（天数单独出现不是有效读数）。"""
+
+    def engine(image, **options):
+        return [[None, text, 0.9]], 0.0
+
+    monkeypatch.setattr(side_story_module, "_ocr_engine", lambda: engine)
+
+    assert read_period_countdown(episode_page()) is None
+
+
 @_NEEDS_OCR
 def test_countdown_detector_does_not_upscale_the_short_edge(monkeypatch):
     import rapidocr_onnxruntime
@@ -593,6 +634,21 @@ def test_inspect_persists_minutes_without_losing_them(monkeypatch, tmp_path):
     assert stored["minutes"] == 51
     assert "hours" not in stored
     assert stored["raw"] == "剩余 11天 51分"
+
+
+def test_inspect_persists_hours_and_minutes_together(monkeypatch, tmp_path):
+    reported, countdown = _inspect_with_payload(
+        monkeypatch, tmp_path,
+        {"days": 0, "hours": 15, "minutes": 9, "raw": "剩余15小时 9分"},
+    )
+
+    assert reported["hours"] == 15
+    assert reported["minutes"] == 9
+    stored = countdown.load_countdown()
+    assert stored["days"] == 0
+    assert stored["hours"] == 15
+    assert stored["minutes"] == 9
+    assert stored["raw"] == "剩余15小时 9分"
 
 
 def test_inspect_persists_the_old_hours_format_unchanged(monkeypatch, tmp_path):

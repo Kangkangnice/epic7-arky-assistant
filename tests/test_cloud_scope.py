@@ -288,3 +288,20 @@ def test_original_lobby_blockers_select_navigation_and_route_replay(module, symb
     result = source(f"games/epic7/evidence/{module}.py", "", f"{symbol} = 1")
     assert {replay, "navigation"} <= result.tests
     assert not result.full and not result.unknown
+
+def test_export_targeted_plan_binds_exact_post_governance_paths(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    result = scope.Scope(tests={"navigation", "docs_index", "full_regression_shards", "arena::test_selected"})
+    monkeypatch.setattr(ci, "plan", lambda base: (["README.md"], result))
+    monkeypatch.setattr(ci.sys, "argv", ["pr_tests", "--base", "HEAD^1", "--export"])
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    assert ci.main() == 0
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert values["mode"] == "targeted"
+    planned = json.loads(values["targeted_plan"])
+    assert planned == ["auto_game_unified/tests/test_arena.py::test_selected", "auto_game_unified/tests/test_navigation.py"]
+    assert hashlib.sha256(values["targeted_plan"].encode("ascii")).hexdigest() == values["targeted_hash"]

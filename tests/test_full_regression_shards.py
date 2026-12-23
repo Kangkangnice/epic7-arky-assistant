@@ -1,5 +1,6 @@
 """完整回归分片须不漏、不重，且一致绑定候选和环境。"""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -92,3 +93,45 @@ def test_real_pytest_shards_include_selected_skips_and_reject_failures(tmp_path,
     rejected = tmp_path / "failed" / "shard-1.json"
     assert shards.run(1, rejected) != 0
     assert not rejected.exists()
+
+@pytest.mark.parametrize("count", [1, 3, 7])
+def test_targeted_single_file_executes_every_selected_case_once(tmp_path, monkeypatch, count):
+    tree = tmp_path / "auto_game_unified"
+    tests = tree / "tests"
+    tests.mkdir(parents=True)
+    timing = tree / "tools" / "test_timing" / "per_file_seconds.json"
+    timing.parent.mkdir(parents=True)
+    timing.write_text("{}", encoding="utf-8")
+    (tests / f"test_selected_{count}.py").write_text(
+        "\n".join(f"def test_case_{n}(): pass" for n in range(count))
+        + "\ndef test_not_selected(): assert False\n", encoding="utf-8",
+    )
+    (tests / "test_unselected.py").write_text("def test_bad(): assert False\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(shards, "ROOT", tree)
+    monkeypatch.setattr(shards, "current_identity", lambda: (REVISION, KEY))
+    monkeypatch.setenv("GITHUB_SHA", REVISION)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    targets = [f"auto_game_unified/tests/test_selected_{count}.py::test_case_{n}" for n in range(count)]
+    signature = hashlib.sha256(json.dumps(targets, ensure_ascii=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    output = tmp_path / "manifests"
+    for index in range(1, 5):
+        assert shards.run(index, output / f"shard-{index}.json", targets=targets, target_hash=signature) == 0
+    assert shards.verify(output, KEY, REVISION, expected_target_hash=signature) == count
+    with pytest.raises(ValueError, match="分片类型"):
+        shards.verify(output, KEY, REVISION)
+    with pytest.raises(ValueError, match="分片类型"):
+        shards.verify(output, KEY, REVISION, expected_target_hash="d" * 64)
+    (output / "shard-4.json").unlink()
+    with pytest.raises(ValueError, match="缺少完整四组"):
+        shards.verify(output, KEY, REVISION, expected_target_hash=signature)
+
+
+def test_targeted_wrong_plan_and_empty_inventory_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(shards, "current_identity", lambda: (REVISION, KEY))
+    monkeypatch.setenv("GITHUB_SHA", REVISION)
+    targets = ["auto_game_unified/tests/test_unknown.py"]
+    with pytest.raises(ValueError, match="定向范围"):
+        shards.run(1, tmp_path / "shard-1.json", targets=targets, target_hash="a" * 64)
+    with pytest.raises(ValueError, match="未收集到"):
+        shards.partition([], {}, targeted=True)

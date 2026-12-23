@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +14,7 @@ from auto_game_unified.tools import check, regression_scope
 GOVERNANCE = {
     "status_doc", "docs_index", "doc_review", "new_decision", "governance_selfcheck",
     "core_dependencies", "route_acceptance", "check_gate", "cloud_scope", "hero_roster_check",
-    "full_regression", "unicode_path_guard",
+    "full_regression", "full_regression_shards", "unicode_path_guard",
 }
 
 
@@ -56,10 +57,14 @@ def main():
         print(f"差异读取失败，不启动回归。{error}")
         return 2
     mode = decision(scope, args.stage)
-    targets = []
-    for item in sorted(scope.tests - GOVERNANCE if args.after_governance else scope.tests):
-        file, sep, node = item.partition("::")
-        targets.append(f"{check.PACKAGE}/tests/test_{file}.py{sep}{node}")
+    def test_paths(items):
+        targets = []
+        for item in sorted(items):
+            file, sep, node = item.partition("::")
+            targets.append(f"{check.PACKAGE}/tests/test_{file}.py{sep}{node}")
+        return targets
+
+    targets = test_paths(scope.tests - GOVERNANCE if args.after_governance else scope.tests)
     reason = "、".join(scope.full) or "未命中全局行为"
     details = [
         f"阶段 {args.stage} · {mode} · {os.getenv('GITHUB_SHA', '本地预览')}",
@@ -77,7 +82,9 @@ def main():
             output.write(summary + "\n")
         signature = hashlib.sha256("\n".join(targets).encode()).hexdigest()
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            output.write(f"mode={mode}\nselection={signature}\n")
+            target_plan = json.dumps(test_paths(scope.tests - GOVERNANCE), ensure_ascii=True, separators=(",", ":"))
+            target_hash = hashlib.sha256(target_plan.encode("ascii")).hexdigest()
+            output.write(f"mode={mode}\nselection={signature}\ntargeted_plan={target_plan}\ntargeted_hash={target_hash}\n")
         return 0
     if not args.plan and mode == "full":
         print("本入口仅选测。全量只由正式工作流核验后执行。")

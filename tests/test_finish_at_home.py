@@ -425,6 +425,7 @@ class ShopRefreshFinishHomeTests(unittest.TestCase):
         hook = _Hooked()
         machine = MagicMock()
         machine.completed_cycles = 0
+        machine.resumed_at_shop = False
         runtime = Runtime(blank, lambda _: None, emit=lambda _: None)
         runner = ShopRefreshRunner(machine, runtime, sleep=lambda _: None)
         hook.install(runner)
@@ -453,6 +454,7 @@ class ShopRefreshFinishHomeTests(unittest.TestCase):
         hook = _Hooked()
         machine = MagicMock()
         machine.completed_cycles = 0
+        machine.resumed_at_shop = False
         observer = MagicMock()
         observer.observe.return_value = MagicMock(page=MagicMock(value="shop"), rows=[])
         runtime = Runtime(blank, lambda _: None, emit=lambda _: None, dry_run=True)

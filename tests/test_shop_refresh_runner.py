@@ -78,6 +78,12 @@ class _Observer:
     def observe(self, screen: np.ndarray) -> ShopObservation:
         return self.observations[int(screen[0, 0, 0])]
 
+    def frame_readable(self, _screen: np.ndarray) -> bool:
+        return True
+
+    def resume_top_layout(self, _screen: np.ndarray, *, content_pixels=False):
+        return (0, 1, 2, 3)
+
 
 def _runtime(
     screens: list[np.ndarray],
@@ -930,7 +936,7 @@ def test_zero_refresh_run_scans_the_initial_list_and_never_refreshes():
         [
             (
                 _frame(10),
-                ShopObservation(page=ShopPage.SHOP, list_fingerprint="initial-top"),
+                ShopObservation(page=ShopPage.SHOP, list_fingerprint="0"*64, row_fingerprints=("0"*64,)*7),
             ),
             (
                 _frame(20),
@@ -1158,14 +1164,17 @@ def test_manual_stop_is_not_summarized_as_normal_completion():
     assert any("停止原因=用户手动停止" in log for log in logs)
 
 
-def _drivable_shop_runner(
+def _drivable_resumed_runner(
     *,
+    resumed: bool,
     observations: list[tuple[np.ndarray, ShopObservation]],
     frames: list[np.ndarray],
 ):
     """搭一个能跑完一轮的 Runner，记录「第一次扫描时已经滑过几次」。"""
 
     machine = ShopRefreshStateMachine(1)
+    if resumed:
+        machine.mark_resumed_at_shop()
     clock = _Clock()
     logs: list[str] = []
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
@@ -1194,6 +1203,7 @@ def _drivable_shop_runner(
         machine.complete_refresh()
 
     runner._stable_shop = stable_shop
+    runner._wait_stable = lambda _page: observations[0]
     runner._scroll_to_bottom = scroll_to_bottom
     runner._refresh_transaction = refresh_transaction
     return runner, machine, swipes, scans, logs
@@ -1203,7 +1213,7 @@ def _drive_observations():
     return [
         (
             _frame(10),
-            ShopObservation(page=ShopPage.SHOP, list_fingerprint="initial-top"),
+            ShopObservation(page=ShopPage.SHOP, list_fingerprint="0"*64, row_fingerprints=("0"*64,)*7),
         ),
         (
             _frame(20),
@@ -1225,16 +1235,92 @@ def _drive_observations():
     ]
 
 
-def test_shop_starts_scanning_without_a_preliminary_swipe():
-    runner, _machine, swipes, scans, logs = _drivable_shop_runner(
+def test_resumed_run_returns_the_list_to_the_top_before_scanning():
+    """人停在列表半截时，接力要先回顶再按「顶部批次」扫，否则滚不动会整轮失败。"""
+
+    runner, machine, swipes, scans, logs = _drivable_resumed_runner(
+        resumed=True,
         observations=_drive_observations(),
         frames=[_frame(1)] * 4,
     )
 
     assert runner.run(max_cycles=1) == 1
-    assert scans == [0, 0, 0, 0]
+    assert swipes == [((1300, 220), (1300, 850), 500)], "回顶只滑一次，方向是往下拖"
+    assert scans and scans[0] == 1, "第一次扫描时回顶滑动必须已经发生过"
+    assert machine.resumed_at_shop
+    assert any("接力准备=发起货架回顶滑动" in log for log in logs)
+    assert any("接力准备=连续三帧货架布局稳定" in log for log in logs)
+
+
+def test_plain_run_does_not_scroll_to_the_top():
+    """没打接力记号时不许多滑那一下（正常开局本来就停在列表顶部）。"""
+
+    runner, _machine, swipes, _scans, logs = _drivable_resumed_runner(
+        resumed=False,
+        observations=_drive_observations(),
+        frames=[_frame(1)] * 4,
+    )
+
+    assert runner.run(max_cycles=1) == 1
     assert swipes == []
     assert not any("接力准备" in log for log in logs)
+
+
+class _ForeverMovingObserver:
+    """永远在变的列表：模拟「回顶后还在滚」。"""
+
+    live_transactions_verified = True
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def frame_readable(self, _screen):
+        return True
+
+    def resume_top_layout(self, _screen, *, content_pixels=False):
+        return (0, 1, 2, 3)
+
+    def observe(self, _screen: np.ndarray) -> ShopObservation:
+        self.count += 1
+        return ShopObservation(
+            page=ShopPage.SHOP,
+            list_fingerprint=("f" if self.count % 2 else "0") * 64,
+            row_fingerprints=(("f" if self.count % 2 else "0") * 64,) * 7,
+        )
+
+
+def test_resumed_run_fails_closed_when_the_list_never_settles():
+    """回顶后列表一直变（还在滚动）→ 失败关闭，不带着不确定的列表往下扫。"""
+
+    machine = ShopRefreshStateMachine(1)
+    machine.mark_resumed_at_shop()
+    clock = _Clock()
+    logs: list[str] = []
+    swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
+    runner = ShopRefreshRunner(
+        machine,
+        _runtime(
+            [_frame(1)] * 100,
+            clock=clock,
+            clicks=[],
+            swipes=swipes,
+            logs=logs,
+        ),
+        observer=_ForeverMovingObserver(),
+        sleep=clock.sleep,
+    )
+
+    def unexpected_scan():
+        raise AssertionError("列表没静止就不该进入扫描")
+
+    runner._stable_shop = unexpected_scan
+    runner._wait_stable = lambda _page: (_frame(1), ShopObservation(page=ShopPage.SHOP))
+
+    with pytest.raises(RuntimeError, match="接力回顶后未确认货架布局稳定"):
+        runner.run(max_cycles=1)
+
+    assert len(swipes) == 1
+    assert machine.phase is ShopPhase.STOPPED
 
 
 def test_friendship_total_counts_the_initial_batch_as_well():

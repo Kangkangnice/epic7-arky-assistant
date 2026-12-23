@@ -2123,8 +2123,11 @@ _SIDE_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
 # Episode详情页倒计时OCR。标定ROI(40,1020)-(520,1110)放大2倍，
 # 读得剩余13天12小时，置信度0.81，耗时约1.1秒。
 _COUNTDOWN_REGION = (40, 1020, 480, 90)
-# 保留游戏显示的实际单位（小时或分钟），不折算或猜测。
-_COUNTDOWN_PATTERN = re.compile(r"剩余\s*(\d+)\s*天\s*(\d+)\s*(小时|分)")
+# 保留游戏显示的实际单位（天/小时/分可任意组合，不足一天时没有「天」），
+# 不折算、不补零；小时与分至少出现一个（只有天数不算有效倒计时读数）。
+_COUNTDOWN_PATTERN = re.compile(
+    r"剩余\s*(?=\d)(?:(\d+)\s*天\s*)?(?:(\d+)\s*小时\s*)?(?:(\d+)\s*分\s*)?"
+)
 _OCR_ENGINE: Any = None
 
 
@@ -2145,8 +2148,10 @@ def read_period_countdown(
 ) -> Optional[dict[str, Any]]:
     """从 Episode 详情页左下角读出普通支线的刷新倒计时。
 
-    返回 ``{"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}``；剩余不足一天时
-    游戏写「N分」，返回 ``{"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}``。
+    按游戏原文保留实际单位，不折算、不补零：
+    ``{"days": 13, "hours": 12, "raw": "剩余 13天 12小时"}``、
+    ``{"days": 11, "minutes": 51, "raw": "剩余 11天 51分"}``，
+    不足一天时 ``{"days": 0, "hours": 15, "minutes": 9, "raw": "剩余15小时 9分"}``。
     读不到（没装 OCR / 不在这一页 / 文字换了）返回 ``None`` —— **绝不猜**。
     """
 
@@ -2171,14 +2176,20 @@ def read_period_countdown(
     for item in result or []:
         text = str(item[1])
         match = _COUNTDOWN_PATTERN.search(text)
-        if match is not None:
-            payload: dict[str, Any] = {
-                "days": int(match.group(1)),
-                "raw": text.strip(),
-            }
-            unit = "hours" if match.group(3) == "小时" else "minutes"
-            payload[unit] = int(match.group(2))
-            return payload
+        if match is None:
+            continue
+        days, hours, minutes = match.groups()
+        if hours is None and minutes is None:
+            continue
+        payload: dict[str, Any] = {
+            "days": int(days or 0),
+            "raw": text.strip(),
+        }
+        if hours is not None:
+            payload["hours"] = int(hours)
+        if minutes is not None:
+            payload["minutes"] = int(minutes)
+        return payload
     return None
 
 

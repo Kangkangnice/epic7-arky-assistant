@@ -85,11 +85,17 @@ def save_countdown(
         payload["hours"] = int(hours)
     if minutes is not None:
         payload["minutes"] = int(minutes)
-    payload["raw"] = raw or (
-        f"剩余 {days}天 {hours}小时"
-        if hours is not None
-        else f"剩余 {days}天 {minutes}分"
-    )
+    if raw:
+        payload["raw"] = raw
+    else:
+        parts = []
+        if days:
+            parts.append(f"{days}天")
+        if hours is not None:
+            parts.append(f"{hours}小时")
+        if minutes is not None:
+            parts.append(f"{minutes}分")
+        payload["raw"] = "剩余 " + " ".join(parts)
     payload["moonlight_free"] = moonlight_free
     payload["read_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     if account:
@@ -166,15 +172,18 @@ def compact_reminder() -> tuple[str, bool]:
     if ended:
         side = "支线已到期"
     else:
-        days = payload.get("days")
-        hours = payload.get("hours")
-        minutes = payload.get("minutes")
-        if isinstance(days, int) and isinstance(hours, int):
-            side = f"支线 {days}天{hours}时"
-        elif isinstance(days, int) and isinstance(minutes, int):
-            side = f"支线 {days}天{minutes}分"
-        else:
+        parts = _reading_parts(payload)
+        if parts is None:
             return "支线读数异常", False
+        days, hours, minutes = parts
+        units = []
+        if days:
+            units.append(f"{days}天")
+        if hours is not None:
+            units.append(f"{hours}时")
+        if minutes is not None:
+            units.append(f"{minutes}分")
+        side = "支线 " + "".join(units)
     if payload.get("moonlight_free") is True:
         side = f"{side} · 月光有免费次数"
     elif payload.get("moonlight_free") is False:
@@ -257,18 +266,39 @@ def remaining_text(payload: dict[str, Any] | None) -> str | None:
     只有 hours 的缓存仍按小时显示。
     """
 
+    parts = _reading_parts(payload)
+    if parts is None:
+        return None
+    days, hours, minutes = parts
+    units = []
+    if days:
+        units.append(f"{days} 天")
+    if hours is not None:
+        units.append(f"{hours} 小时")
+    if minutes is not None:
+        units.append(f"{minutes} 分")
+    return "剩余 " + " ".join(units)
+
+
+def _reading_parts(
+    payload: dict[str, Any] | None,
+) -> tuple[int, int | None, int | None] | None:
+    """取出 (days, hours, minutes)；缺天数或小时/分钟都缺 ⇒ None（读数异常）。"""
+
     if not isinstance(payload, dict):
         return None
     days = payload.get("days")
+    hours = payload.get("hours")
+    minutes = payload.get("minutes")
     if not isinstance(days, int):
         return None
-    hours = payload.get("hours")
-    if isinstance(hours, int):
-        return f"剩余 {days} 天 {hours} 小时"
-    minutes = payload.get("minutes")
-    if isinstance(minutes, int):
-        return f"剩余 {days} 天 {minutes} 分"
-    return None
+    if hours is not None and not isinstance(hours, int):
+        return None
+    if minutes is not None and not isinstance(minutes, int):
+        return None
+    if hours is None and minutes is None:
+        return None
+    return days, hours, minutes
 
 
 def _owner_prefix(account: str, rank: str) -> str:

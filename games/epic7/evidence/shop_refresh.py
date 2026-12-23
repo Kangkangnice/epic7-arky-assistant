@@ -446,6 +446,31 @@ def raw_shop_scroll_difference(before: np.ndarray, after: np.ndarray) -> float:
     return float(cv2.absdiff(a, b).mean())
 
 
+def stable_shop_shelf(first: ShopObservation, second: ShopObservation) -> bool:
+    """Require valid fingerprints and no substantial change in any shelf band."""
+    if first.page is not ShopPage.SHOP or second.page is not ShopPage.SHOP:
+        return False
+    # 静止存档整体距离 8–28；正常翻页 104–130。32 保留余量，
+    # 并比既有翻页变化阈值64更严格。逐行采用既有变化阈值48。
+    def valid(value: str) -> bool:
+        return len(value) == LIST_FINGERPRINT_BITS // 4 and all(
+            char in "0123456789abcdef" for char in value
+        )
+    if not all(valid(value) for value in (first.list_fingerprint, second.list_fingerprint)):
+        return False
+    if len(first.row_fingerprints) != LIST_ROW_COUNT or len(second.row_fingerprints) != LIST_ROW_COUNT:
+        return False
+    if not all(valid(value) for value in (*first.row_fingerprints, *second.row_fingerprints)):
+        return False
+    return (
+        shop_fingerprint_distance(first.list_fingerprint, second.list_fingerprint) <= 32
+        and all(
+            shop_fingerprint_distance(a, b) < ROW_FINGERPRINT_CHANGE_BITS
+            for a, b in zip(first.row_fingerprints, second.row_fingerprints, strict=True)
+        )
+    )
+
+
 def changed_shop_rows(
     left: tuple[str, ...], right: tuple[str, ...]
 ) -> tuple[int, int]:
@@ -684,6 +709,34 @@ class ShopRefreshObserver:
         if best is None or best.score < ROW_BUY_WHITE_THRESHOLD:
             return None
         return best.center if same_shop_row(item_y, best.center[1]) else None
+
+    def resume_top_layout(self, screen: np.ndarray, *, content_pixels: bool = False) -> tuple[int, ...]:
+        """Find general purchase controls at the archived first-screen row positions.
+
+        This witnesses row alignment, not an absolute scrollbar endpoint by itself.
+        """
+        # 原兼容坐标：模拟器顶部为 299/516/734/951，PC 为 307/519/731/943。
+        # 沿用已有购买控件白掩膜与阈值，仅局部核对位置；不点击、不依赖商品种类。
+        rows = []
+        for index, y in enumerate((299, 516, 734, 951)):
+            region = (1500, y - 58, 420, 116)
+            for template in self._buy_candidates():
+                match = _reference_match(
+                    screen, template, region, REFERENCE_SIZE,
+                    mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
+                )
+                if match is not None and match.score >= ROW_BUY_WHITE_THRESHOLD and abs(match.center[1] - y) <= 12:
+                    rows.append(index)
+                    break
+            else:
+                pixels = screen if content_pixels else yellow_mask(screen)
+                sold = _reference_match(
+                    pixels, self._sold_template_mask, region, REFERENCE_SIZE,
+                    content_pixels=content_pixels, sold_mask=True,
+                )
+                if sold is not None and sold.score >= SOLD_OUT_THRESHOLD and abs(sold.center[1] - y) <= 12:
+                    rows.append(index)
+        return tuple(rows)
 
     def _buy_candidates(self) -> tuple[np.ndarray, ...]:
         """「购买」按钮的候选图：主图 + PC 备选（模拟器没有备选，就只有主图）。"""

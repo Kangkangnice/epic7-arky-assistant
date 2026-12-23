@@ -869,3 +869,30 @@ def test_shop_wrapper_identity_failure_prevents_generic_return_home():
 
     with pytest.raises(ManualStop):
         Epic7Window._shop_target_operation(stopped)
+
+
+def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget
+
+    boot = "a" * 64
+    commands = []
+    def runner(_adb, args, **kwargs):
+        commands.append(args[-1])
+        return _result(b"8\n")
+
+    client = AdbEmulatorClient(
+        Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"),
+        runner=runner,
+    )
+    client.boot_identity = boot
+    monkeypatch.setattr(client, "_content_transport", lambda: 19)
+    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
+    client._run_content_target(target, "true", read=True)
+    client._run_content_target(target, "true", read=True, shop_trial=True)
+    public, shop = commands
+    assert 'orientation=0, logicalFrame=' in public
+    assert 'sort -u' not in public
+    assert '[ "$physical" = "8" ]' not in public
+    assert 'for o in 0 1 3' in shop
+    assert 'sort -u' in shop
+    assert '[ "$physical" = "8" ]' in shop

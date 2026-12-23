@@ -192,7 +192,7 @@ class Epic7Window:
             self.click_content(point)
         else:
             self._shop_target_operation(lambda: self._client.click_content_target(
-                target, point, after_validation=check_stop,
+                target, point, after_validation=check_stop, shop_trial=True,
             ))
 
     def swipe_shop_trial(self, start: tuple[int, int], end: tuple[int, int],
@@ -204,7 +204,7 @@ class Epic7Window:
             self.swipe_content(start, end, duration_ms)
         else:
             self._shop_target_operation(lambda: self._client.swipe_content_target(
-                target, start, end, duration_ms, after_validation=check_stop,
+                target, start, end, duration_ms, after_validation=check_stop, shop_trial=True,
             ))
 
     def back_shop_trial(self, check_stop: Callable[[], None]) -> None:
@@ -215,7 +215,7 @@ class Epic7Window:
             self.back()
         else:
             self._shop_target_operation(lambda: self._client.back_content_target(
-                target, after_validation=check_stop,
+                target, after_validation=check_stop, shop_trial=True,
             ))
 
     def capture_bound_content(self) -> BoundContentFrame:

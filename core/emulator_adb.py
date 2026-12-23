@@ -796,7 +796,7 @@ class AdbEmulatorClient:
         return self._render_trial_target
 
     def _shop_png(self, target: AdbContentTarget) -> np.ndarray:
-        frame, actual = self.capture_content_target(target)
+        frame, actual = self.capture_content_target(target, shop_trial=True)
         if actual != target:
             raise RuntimeError("秘密商店取图目标变化，停止运行")
         return frame
@@ -828,7 +828,7 @@ class AdbEmulatorClient:
             return self.capture_render()
         started = perf_counter()
         if target is None:
-            before, target = self.capture_content_target(self.content_target())
+            before, target = self.capture_content_target(self.content_target(), shop_trial=True)
             self._render_trial_target = target
         else:
             before = self._shop_png(target)
@@ -871,7 +871,7 @@ class AdbEmulatorClient:
             with capture_part("adb_guarded", transport="同会话原始帧"):
                 result = self._run_content_target(
                     target, 'sh -c \'screencap -d "$1" || true\' sh "$physical"',
-                    read=True, timeout=_RAW_TRIAL_TIMEOUT,
+                    read=True, timeout=_RAW_TRIAL_TIMEOUT, shop_trial=True,
                 )
         except (OSError, subprocess.SubprocessError):
             raise RawFrameError("模拟器同会话取图调用失败") from None
@@ -918,7 +918,7 @@ class AdbEmulatorClient:
     def _run_content_target(
         self, target: AdbContentTarget, command: str, *, read: bool = False,
         after_validation: Callable[[], None] | None = None,
-        timeout: float | None = None,
+        timeout: float | None = None, shop_trial: bool = False,
     ) -> subprocess.CompletedProcess:
         if (
             (target.serial, target.package, target.pid)
@@ -949,19 +949,34 @@ class AdbEmulatorClient:
             '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || exit 44; '
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
-            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
-            'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '
-            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
-            'vp_ok=0; for o in 0 1 3; do '
-            'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
-            '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
-            '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
-            'done; [ "$vp_ok" = 1 ] || exit 45; '
+        )
+        if shop_trial:
+            # Shop-specific MuMu viewport normalization; other bound-content
+            # callers keep the existing display policy.
+            guard += (
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
+                'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'vp_ok=0; for o in 0 1 3; do '
+                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+                '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
+                '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
+                'done; [ "$vp_ok" = 1 ] || exit 45; '
+            )
+        else:
+            guard += (
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+                '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
+                '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+            )
+        guard += (
             'case "$viewports" in *"uniqueId=local:"*) ;; *) exit 45;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
         )
-        if not read or target.physical_display:
+        if not read or (shop_trial and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
             guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
@@ -981,9 +996,12 @@ class AdbEmulatorClient:
             raise RuntimeError("模拟器同会话操作失败，未重试")
         return result
 
-    def capture_content_target(self, target: AdbContentTarget) -> tuple[np.ndarray, AdbContentTarget]:
+    def capture_content_target(
+        self, target: AdbContentTarget, *, shop_trial: bool = False,
+    ) -> tuple[np.ndarray, AdbContentTarget]:
         result = self._run_content_target(
             target, 'screencap -d "$physical" -p', read=True,
+            **({"shop_trial": True} if shop_trial else {}),
         )
         display, _, raw = (result.stdout or b"").partition(b"\n")
         # Some older exec-out implementations don't propagate a remote exit
@@ -997,25 +1015,27 @@ class AdbEmulatorClient:
 
     def click_content_target(
         self, target: AdbContentTarget, point: tuple[int, int], *,
-        after_validation: Callable[[], None],
+        after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         if not frame_geometry.is_content_point(point):
             raise RuntimeError("拒绝在安卓渲染区外点击")
         self._run_content_target(
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
+            **({"shop_trial": True} if shop_trial else {}),
         )
 
     def back_content_target(
-        self, target: AdbContentTarget, *, after_validation: Callable[[], None],
+        self, target: AdbContentTarget, *, after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         """Send Android Back on the routed logical display, never via serial fallback."""
         self._run_content_target(
             target, "input keyboard -d 0 keyevent 4", after_validation=after_validation,
+            **({"shop_trial": True} if shop_trial else {}),
         )
 
     def swipe_content_target(
         self, target: AdbContentTarget, start: tuple[int, int], end: tuple[int, int],
-        duration_ms: int, *, after_validation: Callable[[], None],
+        duration_ms: int, *, after_validation: Callable[[], None], shop_trial: bool = False,
     ) -> None:
         """Send one raw gesture to the bound transport's primary game display."""
         if not frame_geometry.is_content_point(start) or not frame_geometry.is_content_point(end):
@@ -1026,6 +1046,7 @@ class AdbEmulatorClient:
             target,
             f"input touchscreen -d 0 swipe {start[0]} {start[1]} {end[0]} {end[1]} {duration_ms}",
             after_validation=after_validation,
+            **({"shop_trial": True} if shop_trial else {}),
         )
 
     def tap(self, x: int, y: int) -> None:

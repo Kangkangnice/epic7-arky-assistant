@@ -98,7 +98,8 @@ def test_ci_has_one_owner_for_full_regression():
     assert "schedule:" not in src
     assert "queue: max" in src
     plan = src.split("\n  plan:\n", 1)[1].split("\n  full-shards:\n", 1)[0]
-    full = src.split("\n  full-shards:\n", 1)[1].split("\n  pytest:\n", 1)[0]
+    full = src.split("\n  full-shards:\n", 1)[1].split("\n  targeted-shards:\n", 1)[0]
+    targeted = src.split("\n  targeted-shards:\n", 1)[1].split("\n  pytest:\n", 1)[0]
     gate = src.split("\n  pytest:\n", 1)[1]
     assert "timeout-minutes: 45" in full
     assert "runs-on: windows-latest" in full
@@ -106,9 +107,23 @@ def test_ci_has_one_owner_for_full_regression():
     assert "fail-fast: false" in full and "if-no-files-found: error" in full
     assert "outputs.reused != 'true'" in full and "outputs.mode == 'full'" in full
     assert src.count("tools.full_regression_shards run --shard") == 1
-    assert "resubmit" in plan and "exit 1" in plan
+    assert "resubmit" in plan and "Require a valid plan" in plan
+    assert "throw '缺少有效的验证范围'" in plan
+    # 拒绝未重新送审的候选现在由聚合门禁执行；分片结束不等于允许合并。
+    fresh = gate.split("- name: Require a valid and fresh submission", 1)[1].split("- name:", 1)[0]
+    assert '"$MODE" == blocked' in fresh
+    assert '"$MODE" == resubmit && "$REUSED" != true' in fresh
+    assert "exit 1" in fresh
 
-    assert "needs: [candidate, plan, full-shards]" in gate
+    assert "needs: [candidate, plan, full-shards, targeted-shards]" in gate
+    assert "max-parallel: 4" in targeted and "shard: [1, 2, 3, 4]" in targeted
+    assert "outputs.reused != 'true'" in targeted
+    assert "if-no-files-found: error" in targeted
+    assert "tools.full_regression_shards run-targeted" in targeted
+    assert "needs.targeted-shards.result" in gate
+    assert '"$TARGETED_SHARDS" != success' in gate
+    assert "Verify complete targeted-suite coverage" in gate
+    assert '--expected-target-hash "$PLANNED_TARGET_HASH"' in gate
     assert "draft-checks" in gate and "'pytest'" in gate
     assert "quick-checks" in gate and "release-regression" in gate
     assert "needs.full-shards.result" in gate

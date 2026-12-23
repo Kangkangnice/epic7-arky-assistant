@@ -125,14 +125,22 @@ def test_report_contains_the_five_sections_and_redacts(tmp_path, monkeypatch):
     ):
         assert f"{suffix}/{expected}" in names
     prompt = _read(output, "investigate.md").decode("utf-8")
-    assert "只交付一份可独立打开的报告" in prompt
-    assert "不得交付依赖解压目录、相对路径或外链" in prompt
-    assert "离开原 ZIP 和图片目录仍能看到每张图" in prompt
-    assert "截图按包内原像素嵌入" in prompt
+    assert "唯一一份自包含中文 HTML 完整分析报告" in prompt
+    assert "不另交 PDF、Word、Markdown 或图片文件" in prompt
+    assert "全部原始日志完整保留，展示允许折叠，分析不得跳过" in prompt
+    assert "首张图前、最后一张图后、两张图之间" in prompt
+    assert "重复轮询及未能解析时间的记录" in prompt
+    assert "展开全部日志／折叠技术日志" in prompt
+    assert "每条原文、来源" in prompt
+    assert "不能用摘要替代" in prompt
     assert "逐张放大核对" in prompt
-    assert prompt.count("| 时间 | 日志原文 | 业务逻辑 | 识别证据 | 对应截图 |") == 2
-    assert "根因未确认" in prompt and "合成示例" in prompt
-    assert "实际留存且可关联" in prompt and "最后成功抓图不一定是报错瞬间" in prompt
+    assert prompt.count("| 时间 | 日志原文 | 业务逻辑 | 识别证据 |") == 2
+    assert "实际整屏截图" in prompt and "原始模板" in prompt
+    assert "现场局部截图对照" in prompt and "实际搜索区域" in prompt
+    assert "故障实际运行版本" in prompt and "不另交 PDF" in prompt
+    assert "根因未确认" in prompt and "合成" in prompt
+    assert "最后成功抓图不一定是报错瞬间" in prompt
+    assert "不能生成完整报告时注明未完成" in prompt
     assert not any(name.endswith("/timeline.md") for name in names)
     assert not any("epic7_arena.log" in name for name in names)
     assert any(name.endswith("failure.png") for name in names)

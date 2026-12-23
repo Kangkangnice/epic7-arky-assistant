@@ -255,6 +255,8 @@ def _module(result, path, symbols):
                 result.add("frame_geometry vision_backend_parity")
             elif symbol == "scan_unique_content_template":
                 result.add("content_search")
+            elif symbol == "measure_raw_template_peaks":
+                result.add("desktop_preflight pc_window_fit pc_capture_wgc vision_baseline")
             elif symbol == "scan_competing_templates":
                 _routes(result, "shop_refresh")
                 result.add("navigation")

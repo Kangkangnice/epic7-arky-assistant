@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
@@ -3627,6 +3628,7 @@ class ArenaRunner(TransactionalRunnerBase):
             ):
                 self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
             if self.machine.completed_cycles > cycles_before:
+                report_confirmed_units(self.runtime, self.machine.completed_cycles)
                 self.runtime.log(
                     f"模式=竞技场 轮次={self.machine.completed_cycles} "
                     "业务完成=结算返回对手列表 目标连续=2"

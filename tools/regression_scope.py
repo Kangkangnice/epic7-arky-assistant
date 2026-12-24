@@ -106,6 +106,7 @@ FILES = {
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
     "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
+    "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
     "core/recognition_trace.py": "recognition_trace desktop_report runtime_logging",
     "core/failure_history.py": "desktop_report diagnostic_spool runtime_evidence_diagnostics",
     "desktop/report.py": "desktop_report triage_report",

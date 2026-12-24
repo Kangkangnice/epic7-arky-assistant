@@ -74,11 +74,17 @@ class RunProgress:
         self._statuses = [PENDING] * len(self._routes)
         self._current = -1
         self._current_observed = False
+        self._current_fraction: float | None = None
+        self._current_is_elapsed = False
+        self._current_goal: int | None = None
+        self._current_units = 0
         self._legacy_mode_lines = legacy_mode_lines
         self._finished = False
         self._aborted = False
         self._receipt_pending = False
         self._reported: dict[str, str] = {}
+        self._started_modes: set[str] = set()
+        self._explicit_skips: set[str] = set()
         if self._routes:
             self._statuses[0] = RUNNING
             self._current = 0
@@ -110,13 +116,23 @@ class RunProgress:
         )
 
     @property
+    def current_fraction(self) -> float | None:
+        """Real confirmed route units divided by its known goal, or indeterminate."""
+        return self._current_fraction
+
+    @property
+    def current_is_elapsed(self) -> bool:
+        return self._current_is_elapsed
+
+    @property
     def completed_count(self) -> int:
         return sum(status == SUCCESS for status in self._reported.values())
 
     @property
     def processed_count(self) -> int:
         """有结论的执行路线数，失败和资源耗尽也占一条。"""
-        return sum(status != SKIPPED for status in self._reported.values())
+        return sum(status != SKIPPED or mode in self._explicit_skips
+                   for mode, status in self._reported.items())
 
     @property
     def total_count(self) -> int:
@@ -147,10 +163,29 @@ class RunProgress:
                 if index is not None:
                     self._note_started(index)
                 return
+            if outcome.startswith(("units ", "elapsed ")) and index == self._current and mode not in self._reported:
+                fields = outcome.split()
+                if len(fields) == 3 and all(
+                    field.isascii() and field.isdecimal() and len(field) <= 12 for field in fields[1:]
+                ):
+                    completed, goal = map(int, fields[1:])
+                    elapsed = fields[0] == "elapsed"
+                    new_goal = self._current_goal is None
+                    if (
+                        0 <= completed <= goal and goal > 0
+                        and (new_goal or (goal == self._current_goal and elapsed == self._current_is_elapsed))
+                        and completed >= self._current_units
+                    ):
+                        self._current_goal, self._current_units = goal, completed
+                        self._current_fraction = completed / goal
+                        self._current_is_elapsed = elapsed
+                return
             status = _LIVE_OUTCOMES.get(outcome)
             if index is not None and status is not None:
                 if outcome == "purchase_pending":
                     self._receipt_pending = True
+                if outcome == "not_supported" or (outcome == "skipped" and mode in self._started_modes):
+                    self._explicit_skips.add(mode)
                 self._record_result(index, status)
             return
         if line.startswith(SUMMARY_PREFIX):
@@ -174,8 +209,12 @@ class RunProgress:
         if index > self._current:
             self._close_current()
             self._current = index
+            self._current_fraction = None
+            self._current_is_elapsed = False
+            self._current_goal, self._current_units = None, 0
             self._statuses[index] = RUNNING
         self._current_observed = True
+        self._started_modes.add(self._routes[index].mode)
 
     def _note_summary(self, summary: str) -> None:
         body, aborted, _reason = summary.partition(" ｜ 已中止：")
@@ -210,6 +249,8 @@ class RunProgress:
                 status = RESOURCE_EXHAUSTED
             else:
                 status = STOPPED if detail == "(已停止)" else SKIPPED
+                if status == SKIPPED and (detail == "(当前环境不支持)" or self._routes[index].mode in self._started_modes):
+                    self._explicit_skips.add(self._routes[index].mode)
             self._record_result(index, status)
         self._finished = True
 

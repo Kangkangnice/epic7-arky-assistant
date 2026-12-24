@@ -682,7 +682,16 @@ class BlacksmithRunner(ModeRunnerBase):
         if self.now() >= self._summary_at:
             self.runtime.log(f"模式=铁匠之路 监控汇总 页面={self._state_label(self.machine.state)}")
             self._summary_at = self.now() + 60
-        return super()._capture_frame()
+        frame = super()._capture_frame()
+        deadline = self.machine._deadline
+        duration = self.machine._duration_seconds
+        sink = getattr(self.runtime, "elapsed_units_sink", None)
+        if deadline is not None and duration is not None and callable(sink):
+            import math
+
+            remaining = deadline - self.machine._now()
+            sink(math.ceil(duration) if remaining <= 0 else max(0, math.floor(duration - remaining)))
+        return frame
 
     def _record_submission(self, action: RouteAction) -> None:
         self.poll_seconds = self._active_poll

@@ -14,10 +14,11 @@ import html
 import os
 from pathlib import Path
 import sys
+import subprocess
 import threading
 import time
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -93,7 +94,6 @@ from auto_game_unified.core.pc_window_recovery import WindowSession, configure_d
 from auto_game_unified.desktop.diagnostics import (
     append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
 )
-from auto_game_unified.desktop.report import short_code_of
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
 from auto_game_unified.desktop.preflight import (
@@ -398,8 +398,8 @@ class QtDesktopWindow(FluentWindow):
         self._detail_by_label: dict[str, object] = {}
         # 日志卡的展开状态与高度上下限（上下限由窗口高度决定，见 _apply_compact_layout）。
         self._log_expanded = True
-        self._log_min_height = 250
-        self._log_max_height = 285
+        self._float_return_page: QWidget | None = None
+        self._minimize_from_float = False
         # 说明卡当前显示的是哪条路线（None = 显示分组说明或全局使用说明）。
         # 切窗口后端时要靠它重算标题下面那行「这条能不能跑」。
         self._detail_mode: str | None = None
@@ -430,7 +430,7 @@ class QtDesktopWindow(FluentWindow):
         self._stop_requested_by_user = False
         self._stopped_route = ""
         # 本次失败生成的诊断包路径。失败卡片的两个动作都从这里取，避免再解析文本。
-        self._report_path: Path | None = None
+        self._last_result_exit_code: int | None = None
         # 关机倒计时的收尾计时器（到点就把「取消关机」按钮收起来）。第一次排定才建。
         self._shutdown_timer: QTimer | None = None
         # 等模拟器退出的轮询计时器（每秒问一次）。第一次用到才建。
@@ -467,6 +467,7 @@ class QtDesktopWindow(FluentWindow):
         self._build_sidebar()
         self.floating.position_changed.connect(self._save_strip_position)
         self.floating.open_main_requested.connect(self._return_to_main_window)
+        self.floating.minimize_requested.connect(self._minimize_floating_to_taskbar)
         self.floating.stop_clicked.connect(self._on_stop_clicked)
         self.floating.presentation_changed.connect(self._render_run)
         self._sync_from_controller()
@@ -1162,12 +1163,6 @@ class QtDesktopWindow(FluentWindow):
         self.log_cancel_shutdown_button.clicked.connect(self._on_cancel_shutdown_clicked)
         self.log_cancel_shutdown_button.hide()
         heading.addWidget(self.log_cancel_shutdown_button)
-        self.export_button = PushButton(brand.icon("export"), "导出诊断包", page)
-        self.export_button.clicked.connect(self._on_export_clicked)
-        heading.addWidget(self.export_button)
-        self.floating_button = PushButton(brand.icon("collapse"), "缩为浮窗", page)
-        self.floating_button.clicked.connect(self._enter_floating_mode_again)
-        heading.addWidget(self.floating_button)
         self.log_stop_button = PushButton(brand.icon("stop"), "安全停止", page)
         self.log_stop_button.setProperty("pixelRole", "danger")
         self.log_stop_button.clicked.connect(self._on_stop_clicked)
@@ -1209,6 +1204,10 @@ class QtDesktopWindow(FluentWindow):
         self.run_progress_bar.setAccessibleName("路线处理进度")
         status_text.addWidget(self.run_progress_bar)
         status_layout.addLayout(status_text, 1)
+        self.export_button = PushButton(brand.icon("export"), "导出环境诊断", status)
+        self.export_button.setMinimumWidth(136)
+        self.export_button.clicked.connect(self._on_export_clicked)
+        status_layout.addWidget(self.export_button, 0, Qt.AlignVCenter)
         layout.addWidget(status)
 
         # ── 块二：结果明细 ──────────────────────────────────────────────────
@@ -1242,44 +1241,10 @@ class QtDesktopWindow(FluentWindow):
         self.run_routes.setAccessibleName("本次路线进度")
         result_layout.addWidget(self.run_routes, 1)
 
-        # 诊断包操作条位于结果卡底部，保留诊断操作入口。
-        self.report_strip = QFrame(self.result_card)
-        self.report_strip.setObjectName("reportStrip")
-        self.report_strip.setStyleSheet(
-            "QFrame#reportStrip { background: #192f4a; border: 1px solid #4b6d91; }"
-        )
-        strip_layout = QVBoxLayout(self.report_strip)
-        strip_layout.setContentsMargins(9, 6, 9, 6)
-        strip_layout.setSpacing(3)
-        strip_row = QHBoxLayout()
-        strip_row.setSpacing(7)
-        strip_row.addWidget(_icon_label("export", self.report_strip, 16))
-        self.report_file = BodyLabel("", self.report_strip)
-        strip_row.addWidget(self.report_file)
-        self.report_code = CaptionLabel("", self.report_strip)
-        strip_row.addWidget(self.report_code)
-        strip_row.addStretch(1)
-        self.report_open_button = PushButton(
-            brand.icon("export"), "打开文件夹", self.report_strip
-        )
-        self.report_open_button.clicked.connect(self._open_report_folder)
-        strip_row.addWidget(self.report_open_button)
-        self.report_copy_button = PushButton(brand.icon("copy"), "复制提交说明", self.report_strip)
-        self.report_copy_button.clicked.connect(self._copy_report_note)
-        strip_row.addWidget(self.report_copy_button)
-        strip_layout.addLayout(strip_row)
-        self.report_note = CaptionLabel(
-            "提交时附上这个文件，并写明失败前的操作与界面最后显示的内容。",
-            self.report_strip,
-        )
-        self.report_note.setWordWrap(True)
-        strip_layout.addWidget(self.report_note)
-        self.report_strip.setVisible(False)
-        result_layout.addWidget(self.report_strip)
         layout.addWidget(self.result_card, 1)
 
         # ── 块三：实时日志（可收起）─────────────────────────────────────────
-        # 运行中默认展开（过程有用），完结后收起：日志是档案，不该跟结论抢版面。
+        # 日志默认展开，固定占用约三分之一页高，内容在卡片内滚动。
         log_card = self.live_log_card = PixelPanel(page)
         log_layout = self.log_content_layout = QVBoxLayout(log_card)
         log_layout.setContentsMargins(11, 8, 11, 8)
@@ -1529,7 +1494,7 @@ class QtDesktopWindow(FluentWindow):
         # 完结后把这颗红色按钮从标题栏撤掉：留着只能点（实为灰）的「安全停止」，
         # 等于让读者先去找它、再去读日志。
         self.log_stop_button.setVisible(running)
-        self.floating_button.setEnabled(bool(self.floating.progress.total_count))
+        self._refresh_diagnostic_button()
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
@@ -2126,6 +2091,7 @@ class QtDesktopWindow(FluentWindow):
                 self._refresh_actions()
 
     def _enter_floating_mode(self, routes: tuple[tuple[str, str], ...]) -> None:
+        self._float_return_page = self.log_page
         self.switchTo(self.log_page)
         self._stopped_route = ""
         self.floating.start_run(routes)
@@ -2134,7 +2100,9 @@ class QtDesktopWindow(FluentWindow):
 
     def _return_to_main_window(self) -> None:
         self.floating.hide_all()
-        self.switchTo(self.log_page)
+        if self._float_return_page is not None:
+            self.switchTo(self._float_return_page)
+        self._float_return_page = None
         self.show()
         if self.isMinimized():
             self.showNormal()
@@ -2144,9 +2112,38 @@ class QtDesktopWindow(FluentWindow):
     def _enter_floating_mode_again(self) -> None:
         if not self.floating.progress.total_count:
             return
-        self.switchTo(self.log_page)
+        self._float_return_page = self.stackedWidget.currentWidget()
         self.hide()
         self.floating.show_strip()
+
+    def _minimize_floating_to_taskbar(self) -> None:
+        """Hide the companion without stopping the run; retain its return page."""
+        self._minimize_from_float = True
+        try:
+            self.floating.hide_all()
+            if self._float_return_page is not None:
+                self.switchTo(self._float_return_page)
+            self._float_return_page = None
+            self.showMinimized()
+        finally:
+            self._minimize_from_float = False
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.WindowStateChange
+            and self.isMinimized()
+            and not getattr(self, "_minimize_from_float", False)
+            and getattr(self, "worker", None) is not None
+            and self.worker.running
+            and hasattr(self, "floating")
+        ):
+            # Defer to the event loop so native minimization can settle before hiding.
+            QTimer.singleShot(0, self._after_manual_minimize)
+
+    def _after_manual_minimize(self) -> None:
+        if self.isMinimized() and self.worker.running and self.isVisible():
+            self._enter_floating_mode_again()
 
     def _save_strip_position(self, pos: object) -> None:
         """沿用已有会话的位置字段，使升级后仍能找到窗口。"""
@@ -2207,45 +2204,50 @@ class QtDesktopWindow(FluentWindow):
         # 所以这里必须自己把按钮状态收回来，不能等 finished 事件。
         self._refresh_actions()
 
+    def _available_run_report(self) -> Path | None:
+        """Resolve only the current run or explicitly restored run archive."""
+        latest = self.worker.latest_report
+        if latest is None and self._restored_report_name is not None:
+            latest = self.data_root / "reports" / self._restored_report_name
+        if latest is not None and latest.is_file():
+            return latest
+        return None
+
+    def _refresh_diagnostic_button(self) -> None:
+        path = self._available_run_report()
+        button = self.export_button
+        button.setText("查看诊断包" if path else "导出环境诊断")
+        button.setToolTip(str(path) if path else "仅导出当前环境信息，不包含运行现场")
+        button.setEnabled(not (self.worker.running or self.worker.finalizing))
+        if path is not None and self._verdict_style(self._last_result_exit_code)[0] == OUTCOME_LABELS["failure"]:
+            style = """QPushButton:enabled {
+                background: #e2b75f; color: #152640;
+                border: 1px solid #ffdfa0; border-radius: 6px;
+                padding: 7px 12px 7px 30px;
+            } QPushButton:hover:enabled { background-color: #efc674; }"""
+        else:
+            style = ""
+        if button.styleSheet() != style:
+            button.setStyleSheet(style)
+
     def _show_report_card(self, path: str) -> None:
-        """失败后展示诊断包：文件名、短码、两个动作，贴在结果卡底部。
-
-        文件名必须露出来 —— 用户要提交的是**这个压缩包**，短码只是给维护者对暗号用。
-        """
-
-        self._report_path = Path(path)
-        self.report_file.setText(self._report_path.name)
-        self.report_file.setToolTip(str(self._report_path))
-        self.report_code.setText(f"短码 {short_code_of(self._report_path)}")
-        self.report_strip.setVisible(True)
+        """Record the worker's generated diagnostic archive."""
         self._append_log(f"诊断包已生成：{path}")
+        self._refresh_diagnostic_button()
 
     def _hide_report_card(self) -> None:
-        self.report_strip.setVisible(False)
-        self._report_path = None
+        self._refresh_diagnostic_button()
 
-    def _open_report_folder(self) -> None:
-        if self._report_path is None:
-            return
-        QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self._report_path.parent))
-        )
-
-    def _copy_report_note(self) -> None:
-        path = self._report_path
-        if path is None:
-            return
-        QApplication.clipboard().setText(
-            "\n".join(
-                (
-                    f"诊断包：{path.name}",
-                    f"短码：{short_code_of(path)}",
-                    f"版本：{PRODUCT_VERSION}",
-                    "现象：",
-                )
-            )
-        )
-        self._notify("success", "提交说明已复制", "含包名、短码与版本。")
+    @staticmethod
+    def _select_report_file(path: Path) -> bool:
+        """Select the exact archive rather than opening an ambiguous folder."""
+        if sys.platform == "win32":
+            try:
+                subprocess.Popen(["explorer.exe", f"/select,{path}"])
+            except OSError:
+                return False
+            return True
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
     def _clear_run_report_for_preflight(self) -> None:
         """Keep the newer environment failure as the export target after restart."""
@@ -2267,13 +2269,12 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "本次运行正在收尾", "收尾结束后再导出诊断包。")
             return
         # Run evidence is tied to that run, never to the current task selection.
-        latest = self.worker.latest_report
-        if latest is None and self._restored_report_name is not None:
-            latest = self.data_root / "reports" / self._restored_report_name
-        if latest is not None and latest.is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(latest.parent)))
+        latest = self._available_run_report()
+        self._refresh_diagnostic_button()
+        if latest is not None:
+            selected = self._select_report_file(latest)
             self._append_log(f"运行诊断包：{latest}")
-            self._notify("success", "运行诊断包", str(latest))
+            self._notify("success" if selected else "warning", "运行诊断包", str(latest))
             return
         try:
             path = export_diagnostics(
@@ -2355,6 +2356,7 @@ class QtDesktopWindow(FluentWindow):
                 self.floating.note_line(event.message)
             elif event.kind == "started":
                 self._restored_report_name = None
+                self._last_result_exit_code = None
                 # 新一轮开跑：先把上一次的结果收起来，免得两轮结论叠在一起。
                 self.result_title.setText("本次运行进度")
                 self.result_text.clear()
@@ -2392,6 +2394,7 @@ class QtDesktopWindow(FluentWindow):
         if running != self._last_running:
             self._last_running = running
             self._refresh_actions()
+        self._refresh_diagnostic_button()
         if self._close_after_report and not running and not self.worker.finalizing:
             self._close_after_report = False
             self.close()
@@ -2486,8 +2489,7 @@ class QtDesktopWindow(FluentWindow):
         self._shown_rows = ()
         self._render_run()
         self._show_verdict(at, headline, extra, exit_code)
-        # 完结后日志收起：它是档案，不该跟结论抢版面。
-        self._set_log_expanded(False)
+        self._refresh_diagnostic_button()
 
     def _show_verdict(
         self,
@@ -2497,12 +2499,12 @@ class QtDesktopWindow(FluentWindow):
         exit_code: int | None,
     ) -> None:
         """结论带只写两件事：这轮成没成、第一处卡在哪。"""
+        self._last_result_exit_code = exit_code
         text, color = self._verdict_style(exit_code)
         self.run_title.setText(text)
         set_label_color(self.run_title, color)
-        clock = at.split(" ")[-1] if at else ""
         elapsed = elapsed_of(headline)
-        parts = [part for part in (clock, f"用时 {elapsed}" if elapsed else "") if part]
+        parts = [f"用时 {elapsed}"] if elapsed else []
         self.run_meta.setText(" · ".join(parts))
         self.run_meta.setVisible(bool(parts))
         culprit = next(
@@ -2557,13 +2559,13 @@ class QtDesktopWindow(FluentWindow):
         self._apply_log_height()
 
     def _apply_log_height(self) -> None:
-        """收起时撤掉卡片的高度上下限，否则它仍按展开时的 250~285 占着位置。"""
+        """展开时固定为可用页面高度的约三分之一；手动收起时释放空间。"""
         if self._log_expanded:
-            self.live_log_card.setMinimumHeight(self._log_min_height)
-            self.live_log_card.setMaximumHeight(self._log_max_height)
-            return
-        self.live_log_card.setMinimumHeight(0)
-        self.live_log_card.setMaximumHeight(16777215)
+            height = max(132, round(self.stackedWidget.height() / 3))
+            self.live_log_card.setFixedHeight(height)
+        else:
+            self.live_log_card.setMinimumHeight(0)
+            self.live_log_card.setMaximumHeight(16777215)
 
     # ── 跑完自动关机 ────────────────────────────────────────────────────────
 
@@ -2729,8 +2731,6 @@ class QtDesktopWindow(FluentWindow):
             self.detail_art.setFixedSize(42 if short else 58, 42 if short else 58)
             self.sidebar_mascot.setFixedHeight(102 if short else 112)
             self.sidebar_landscape.setFixedHeight(70 if short else 94)
-            self._log_min_height = 162 if short else 250
-            self._log_max_height = 205 if short else 285
             self._apply_log_height()
 
     def _restore_geometry(self, previous: session.SessionState | None) -> None:

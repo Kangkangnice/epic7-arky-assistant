@@ -26,7 +26,7 @@ from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.run_events import (
-    RESULT_PREFIX, STARTED, SUMMARY_PREFIX, progress_line,
+    RESULT_PREFIX, STARTED, SUMMARY_PREFIX, elapsed_units_line, progress_line, units_line,
 )
 from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
@@ -753,6 +753,18 @@ def run_mode(
             spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
             raw_landscape_capture=False,
         )
+    if not dry_run and stop_file and spec.progress_uses_cycles and max_cycles is not None and max_cycles > 0:
+        goal = max_cycles
+        last_reported = -1
+
+        def publish_units(completed: int) -> None:
+            nonlocal last_reported
+            if last_reported < completed <= goal:
+                print(units_line(spec.name, completed, goal), flush=True)
+                last_reported = completed
+
+        runtime.confirmed_units_sink = publish_units
+        publish_units(0)
     if not dry_run:
         runtime.vision_tracker = current_tracker()
     # 路线、导航和全局弹窗从同一共享模板根取图。
@@ -814,6 +826,23 @@ def run_mode(
     # 这里不认具名路线 —— 新增路线需要专属参数时，在 ``modes.py`` 注册项旁边写。
     if spec.runner_options is not None:
         runner_options.update(spec.runner_options(DATA_ROOT, dry_run, params or {}))
+    if not dry_run and stop_file and spec.progress_uses_elapsed_time:
+        duration = runner_options.get("duration_seconds")
+        if isinstance(duration, (int, float)) and duration > 0:
+            import math
+
+            time_goal = math.ceil(duration)
+            last_percent = -1
+
+            def publish_elapsed(elapsed: int) -> None:
+                nonlocal last_percent
+                elapsed = max(0, min(elapsed, time_goal))
+                percent = elapsed * 100 // time_goal
+                if percent > last_percent:
+                    print(elapsed_units_line(spec.name, elapsed, time_goal), flush=True)
+                    last_percent = percent
+
+            runtime.elapsed_units_sink = publish_elapsed
     runner = spec.runner_type(machine, runtime, **runner_options)
     closeout_warning: str | None = None
     stopped_during_closeout = False

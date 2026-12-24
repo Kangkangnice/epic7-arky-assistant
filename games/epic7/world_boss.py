@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -1432,6 +1433,7 @@ class WorldBossRunner(ModeRunnerBase):
         if outcome is not BattleOutcome.RESULT_REACHED:
             raise RuntimeError(f"世界首领战战斗出现意外结果：{outcome.value}")
         self.battles_done += 1
+        report_confirmed_units(self.runtime, self.battles_done)
         self.machine.state = WorldBossState.RESULT
         return outcome
 

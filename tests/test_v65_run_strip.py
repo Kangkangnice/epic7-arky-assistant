@@ -19,7 +19,7 @@ def qt_app(monkeypatch):
 
 def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QLabel, QProgressBar
+    from PySide6.QtWidgets import QLabel
 
     from auto_game_unified.desktop_qt.floating import FloatingRunner
     from auto_game_unified.desktop_qt.mascot import ArkyMascot
@@ -31,7 +31,7 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
         qt_app.processEvents()
         panel = runner.panel
         available = qt_app.primaryScreen().availableGeometry()
-        assert panel.size().toTuple() == (126, 128)
+        assert panel.size().toTuple() == (140, 164)
         assert panel.frameGeometry().bottomRight().toTuple() == (
             available.right() - 88, available.bottom() - 26,
         )
@@ -53,16 +53,18 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
         assert emblem.property("routeMode") == "world_boss"
         assert not emblem.pixmap().isNull()
         assert panel.findChild(QLabel, "runStripCount") is None
-        bar = panel.findChild(QProgressBar, "runStripProgress")
-        assert bar.size().toTuple() == (57, 10)
-        assert bar.value() == 50
+        assert panel._current_ring.size().toTuple() == (38, 38)
+        assert panel._total_ring.size().toTuple() == (50, 50)
+        assert panel._total_ring.accessibleDescription() == "1/2"
+        runner.note_line("每日任务进度：world_boss units 1 2")
+        assert panel._current_ring.accessibleDescription() == "50%"
         runner.note_line("每日任务汇总：竞技场 ✗[运行异常] / 世界首领战 ✓")
         runner.finish(1)
         assert runner.progress.completed_count == 1
         assert runner.status_text == "任务失败"
         assert title.text() == "任务失败"
-        assert panel.findChild(QLabel, "runStripPercent").text() == "100%"
-        assert bar.value() == 100
+        assert panel._total_ring.accessibleDescription() == "2/2"
+        assert panel._current_ring.accessibleDescription() == "50%"
     finally:
         runner.hide_all()
         runner.animation.stop()
@@ -80,7 +82,7 @@ def test_companion_actions_appear_on_hover_and_drag_persists(qt_app, monkeypatch
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
     screen = qt_app.primaryScreen().availableGeometry()
     origin = screen.topLeft() + QPoint(30, 60)
-    if QRect(origin, QSize(126, 128)).contains(QCursor.pos()):
+    if QRect(origin, QSize(140, 164)).contains(QCursor.pos()):
         origin += QPoint(160, 0)
     runner = FloatingRunner(origin.toTuple())
     actions = []
@@ -102,7 +104,7 @@ def test_companion_actions_appear_on_hover_and_drag_persists(qt_app, monkeypatch
         qt_app.processEvents()
         assert bubble.isVisible()
         assert button.isVisible()
-        assert bubble.pos() == origin + QPoint(106, -18)
+        assert bubble.pos() == origin + QPoint(120, -18)
         QTest.mouseMove(bubble, QPoint(30, 26))
         QTest.qWait(200)
         assert bubble.isVisible()
@@ -166,12 +168,12 @@ def test_drag_clamps_to_the_target_screens_work_area(qt_app, monkeypatch):
         runner.show_strip()
         runner.panel.drag_moved.emit(QPoint(-100, 440), QPoint(-25, 450))
         runner.panel.drag_finished.emit()
-        assert runner.panel.pos() == QPoint(-126, 352)
+        assert runner.panel.pos() == QPoint(-140, 316)
         assert screen.availableGeometry().contains(runner.panel.frameGeometry())
 
         runner.hide_all()
         runner.show_strip()
-        assert runner.panel.pos() == QPoint(-126, 352)
+        assert runner.panel.pos() == QPoint(-140, 316)
     finally:
         runner.hide_all()
         runner.animation.stop()
@@ -231,7 +233,7 @@ def test_hover_bubble_falls_back_inside_the_available_screen(qt_app, monkeypatch
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
     available = qt_app.primaryScreen().availableGeometry()
-    position = QPoint(available.right() - 125, available.top())
+    position = QPoint(available.right() - 139, available.top())
     runner = FloatingRunner(position.toTuple())
     try:
         runner.start_run(ROUTES)
@@ -240,7 +242,7 @@ def test_hover_bubble_falls_back_inside_the_available_screen(qt_app, monkeypatch
         QTest.mouseMove(runner.panel, QPoint(60, 40))
         bubble = runner.panel.findChild(QWidget, "runStripBubble")
         assert bubble is not None and bubble.isVisible()
-        assert bubble.pos() == position + QPoint(-76, 7)
+        assert bubble.pos() == position + QPoint(-82, 7)
         assert available.contains(bubble.frameGeometry())
         runner.hide_all()
         assert not bubble.isVisible()
@@ -413,7 +415,7 @@ def test_hover_log_fits_by_the_plaque_and_stays_open_across_the_gap(qt_app, monk
         monkeypatch.setattr(QApplication, "screenAt", lambda point: screen)
         start = available.topLeft() + QPoint(available.width() // 2 - 63, 66)
     elif placement == "above":
-        start = available.bottomRight() - QPoint(125, 127)
+        start = available.bottomRight() - QPoint(139, 163)
     else:
         start = available.topLeft() + QPoint(18, 62)
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
@@ -461,7 +463,7 @@ def test_hover_log_fits_by_the_plaque_and_stays_open_across_the_gap(qt_app, monk
         runner.animation.stop()
 
 
-def test_hover_log_keeps_fixed_height_and_elides_long_lines(qt_app, monkeypatch):
+def test_hover_log_keeps_fixed_height_and_wraps_long_lines(qt_app, monkeypatch):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLabel, QWidget
@@ -488,9 +490,9 @@ def test_hover_log_keeps_fixed_height_and_elides_long_lines(qt_app, monkeypatch)
         qt_app.processEvents()
         assert logs.height() == _LOG_HEIGHT
         long_row = next(row for row in rows if row.accessibleName() == long_line)
-        assert not long_row.wordWrap()
-        assert "…" in long_row.text()
-        assert long_row.height() == 16
+        assert long_row.wordWrap()
+        assert long_row.text() == long_line
+        assert long_row.heightForWidth(long_row.width()) > 16
     finally:
         runner.hide_all()
         runner.animation.stop()

@@ -46,7 +46,7 @@ flowchart TD
 - [公共日志基础设施](../core/logging_service.py)统一秒级格式、UTF-8 写入、按大小轮转；路线与桌面工作进程使用独立写入器，连续写入失败只提示一次，恢复后提示恢复。环境检测批量文本记录沿用上层异常处理。
 - [Runtime](../core/runtime.py)负责路线和窗口 I/O 事件的实时输出及分路线文件；[Worker](../desktop/worker.py)接收子进程输出并记录进程生命周期；[环境检测](../desktop/diagnostics.py)保留独立文本日志和结构化检测快照。
 - 路线及桌面日志默认 5 MiB、4 份备份；环境文本日志 256 KiB、1 份备份。保留文件名、实时输出顺序、任务进度协议及诊断包读取契约。日志不决定业务结果。
-- [任务事件协议](../core/run_events.py)集中管理进度、汇总和明细前缀。编排层在段间准入后、调用路线前发出 started，结果仍由原业务回执生成。桌面实时进度只消费协议消息，普通 `模式=` 日志不推进路线；历史文本兼容解析独立保留。
+- [任务事件协议](../core/run_events.py)集中管理进度、汇总和明细前缀。编排层在段间准入后、调用路线前发出 started，结果仍由原业务回执生成。桌面实时进度只消费协议消息，普通 `模式=` 日志不推进路线；历史文本兼容解析独立保留。当前任务的有限目标进度由路线已有业务确认点向 Runtime 可选事件接收器报告，`ModeSpec.progress_uses_cycles` 声明完成计数与计划同单位；未知目标不发布比例。铁匠之路限时计时使用独立 elapsed 事件。事件不改变判据、游戏输入或结算。
 
 - 故障调用位置随 [FailureHistory](../core/failure_history.py) 的首个失败现场保存，导出到 `report.json` 的 `exception_stack`。最多32帧，不记录源码文本、局部变量或绝对文件路径；不增加正常运行日志。
 
@@ -303,6 +303,7 @@ auto_game_unified/
 
 | 生产位置 | 固定格式 | 消费位置 |
 | --- | --- | --- |
+| `core.run_events.units_line()` / `elapsed_units_line()` | `每日任务进度：<mode> units <已确认> <目标>` 或 `elapsed <已用秒数> <设定秒数>`；只采纳当前路线、有效固定目标及单调计数 | `desktop/run_progress.py::RunProgress.note_line` |
 | `DailyOutcome.progress_line()` | `每日任务进度：<mode> <status>`；交易回执待确认使用 `purchase_pending`，收尾待确认使用 `awaiting_confirmation` | `desktop/run_progress.py::RunProgress.note_line` |
 | `main._print_run_report()` / `DailyReport` | `每日任务汇总：`；路线名、✓/✗/—、括号状态、方括号原因、`[收尾待确认]`、` / ` 与 ` ｜ 已中止：` | 桌面进度及会话结算 |
 | `main._print_run_report()` / `DailyReport.result_lines()` | `每日任务结果：`；名称、状态、轮次、业务文字、用时与原因按 ` · ` 分隔 | `extract_run_result`、`parse_result_details`、Worker 与界面结果卡 |

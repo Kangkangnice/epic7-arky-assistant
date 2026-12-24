@@ -10,6 +10,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.capture_timing import CapturePart, CaptureTiming
 from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.core.runtime import ManualStop, Runtime
@@ -1280,6 +1281,7 @@ class ShopRefreshRunner:
                     timing.note_receipt_frame("回执已确认" if receipt_confirmed else "货架变化达标待稳定")
                 if receipt_confirmed:
                     self.machine.complete_refresh()
+                    report_confirmed_units(self.runtime, self.machine.completed_cycles)
                     retry_recovered(self.runtime, "商店重试 confirm_refresh")
                     self.runtime.log(
                         "模式=刷书签 业务成功=刷新 "

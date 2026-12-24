@@ -113,6 +113,9 @@ class PortraitInput:
 class Runtime:
     """One coordinate system for capture, clicks, dry-run logging and diagnostics."""
 
+    confirmed_units_sink: Callable[[int], None] | None = None
+    elapsed_units_sink: Callable[[int], None] | None = None
+
     def __init__(
         self,
         capture: Callable[[], np.ndarray],

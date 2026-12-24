@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.battle_supervisor import (
     BattleConfig,
     BattleOutcome,
@@ -717,6 +718,7 @@ class TransactionalRunnerBase:
                 if battle_entry:
                     self._note_battle_window(False)
             if self.machine.completed_cycles > cycles_before:
+                report_confirmed_units(self.runtime, self.machine.completed_cycles)
                 self.runtime.log(
                     f"模式={self._MODE_LABEL} 业务完成 cycles={self.machine.completed_cycles}"
                 )

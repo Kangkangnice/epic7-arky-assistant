@@ -388,3 +388,54 @@ def test_live_progress_ignores_ordinary_mode_logs():
     progress.note_line("每日任务进度：world_boss started")
     assert progress.active_mode == "shop_refresh"
     assert progress.completed_count == 1
+
+
+def test_current_units_are_monotonic_scoped_and_frozen_on_failure():
+    progress = RunProgress(ROUTES, legacy_mode_lines=False)
+    progress.note_line("每日任务进度：world_boss started")
+    progress.note_line("每日任务进度：world_boss units 1 2")
+    assert progress.current_fraction == 0.5
+    progress.note_line("每日任务进度：world_boss units 0 2")
+    progress.note_line("每日任务进度：arena units 2 2")
+    progress.note_line("每日任务进度：world_boss units 3 4")
+    progress.note_line("每日任务进度：world_boss elapsed 2 2")
+    assert progress.current_fraction == 0.5
+    progress.note_line("每日任务进度：world_boss failed")
+    assert progress.current_fraction == 0.5
+    progress.note_line("每日任务进度：shop_refresh started")
+    assert progress.current_fraction is None
+    progress.note_line("每日任务进度：shop_refresh units 230 1000")
+    assert progress.current_fraction == 0.23
+    progress.finish(complete_current=False)
+    assert progress.current_fraction == 0.23
+
+
+def test_processed_counts_explicit_skips_but_not_unexecuted_routes():
+    progress = RunProgress(ROUTES, legacy_mode_lines=False)
+    progress.note_line("每日任务进度：world_boss not_supported")
+    progress.note_line("每日任务进度：shop_refresh skipped")
+    assert progress.processed_count == 1
+    assert progress.completed_count == 0
+
+
+def test_explicit_elapsed_progress_is_distinct_from_units():
+    progress = RunProgress((("blacksmith", "铁匠之路"), ("arena", "竞技场")))
+    progress.note_line("每日任务进度：blacksmith started")
+    progress.note_line("每日任务进度：blacksmith elapsed 45 60")
+    assert progress.current_is_elapsed
+    assert progress.current_fraction == .75
+    progress.note_line("每日任务进度：blacksmith stopped")
+    progress.note_line("每日任务进度：arena started")
+    assert not progress.current_is_elapsed
+    assert progress.current_fraction is None
+
+def test_confirmed_units_transport_is_optional_and_route_scoped():
+    from types import SimpleNamespace
+    from auto_game_unified.core.run_events import report_confirmed_units, units_line, elapsed_units_line
+
+    sent = []
+    report_confirmed_units(SimpleNamespace(), 1)
+    runtime = SimpleNamespace(confirmed_units_sink=lambda n: sent.append(units_line("arena", n, 5)))
+    report_confirmed_units(runtime, 2)
+    assert sent == ["每日任务进度：arena units 2 5"]
+    assert elapsed_units_line("blacksmith", 1, 2) == "每日任务进度：blacksmith elapsed 1 2"

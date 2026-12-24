@@ -395,27 +395,37 @@ def test_legacy_result_words_are_normalized_on_restore(desktop_window):
     assert "无剩余内容" not in metrics
 
 
-def test_finished_run_collapses_the_log_and_the_next_start_expands_it(desktop_window):
+def test_finished_run_keeps_the_log_open_unless_user_collapses_it(desktop_window):
     window = desktop_window
     assert not window.log_text.isHidden()
     window._show_run_result(
         "2026-11-28 12:01", "竞技场 ✓", "竞技场 · 完成 · 1/1 轮 · 4分20秒", 0
     )
-    assert window._log_expanded is False
+    assert window._log_expanded is True
+    assert not window.log_text.isHidden()
+    assert window.log_toggle_button.text() == "收起"
+    window._set_log_expanded(False)
     assert window.log_text.isHidden()
-    assert window.log_toggle_button.text() == "展开"
     window._set_log_expanded(True)
     assert window._log_expanded is True
     assert not window.log_text.isHidden()
     assert window.log_toggle_button.text() == "收起"
 
 
-def test_failure_report_strip_shows_the_archive_name_and_code(desktop_window):
+def test_single_diagnostic_button_in_verdict_card(desktop_window):
     window = desktop_window
-    window._show_report_card("D:/tmp/reports/E7-20261128-1201-9D38.zip")
-    assert window.report_file.text() == "E7-20261128-1201-9D38.zip"
-    assert window.report_code.text() == "短码 9D38"
-    assert not window.report_strip.isHidden()
+    archive = window.data_root / "reports" / "E7-20261128-1201-9D38.zip"
+    archive.parent.mkdir(exist_ok=True)
+    archive.touch()
+    window.worker.latest_report = archive
+    window._show_report_card(str(archive))
+    assert window.export_button.text() == "查看诊断包"
+    assert window.export_button.parent() is window.verdict_panel
+    assert window.export_button.toolTip() == str(archive)
+    assert not hasattr(window, "report_strip")
+    archive.unlink()
+    window._refresh_diagnostic_button()
+    assert window.export_button.text() == "导出环境诊断"
 
 
 def test_worker_finishing_keeps_the_strip_until_user_restores_log(desktop_window, monkeypatch):
@@ -1058,7 +1068,7 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
     archive = reports / _SAVED_REPORT
     notices = []
     monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
-    monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda _: True)
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file", staticmethod(lambda _: True))
     assert tuple(window.controller.selection) == ("world_boss",)
     assert window.worker.latest_report is None
 
@@ -1148,7 +1158,7 @@ def test_close_preserves_the_new_run_export(desktop_window, monkeypatch, phase):
         assert tuple(restarted.controller.selection) == ("world_boss",)
         notices = []
         monkeypatch.setattr(restarted, "_notify", lambda *args: notices.append(args))
-        monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda _: True)
+        monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file", staticmethod(lambda _: True))
         restarted._on_export_clicked()
         if report is not None:
             assert notices[-1] == ("success", "运行诊断包", str(report))
@@ -1378,3 +1388,71 @@ def test_pc_recovery_runs_on_actual_close_not_while_detection_is_pending(desktop
         window._on_check_done(None)
         restore.assert_called_once()
         assert window._closing
+
+
+def _use_qt_window_state_on_windows_offscreen(window, monkeypatch):
+    """Offscreen Qt has synthetic winIds, not native HWNDs.
+
+    Substitute only the third-party native placement query, using the real Qt
+    state. Keep application event dispatch and minimize/restore assertions.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    if os.name == "nt" and QApplication.platformName() == "offscreen":
+        from qframelesswindow.utils import win32_utils
+
+        monkeypatch.setattr(
+            win32_utils, "isMaximized", lambda _hwnd: window.isMaximized()
+        )
+
+
+def test_manual_minimize_return_restores_previous_page(desktop_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from auto_game_unified.desktop.worker import WorkerController
+
+    window = desktop_window
+    _use_qt_window_state_on_windows_offscreen(window, monkeypatch)
+    initial = window.stackedWidget.currentWidget()
+    window._enter_floating_mode((("arena", "竞技场"),))
+    window._return_to_main_window()
+    assert window.stackedWidget.currentWidget() is window.log_page
+    window.switchTo(initial)
+    with monkeypatch.context() as active:
+        active.setattr(WorkerController, "running", property(lambda _self: True))
+        window.showMinimized()
+        QApplication.processEvents()
+        assert window.floating.panel.isVisible()
+        assert not window.isVisible()
+        window._return_to_main_window()
+        assert window.stackedWidget.currentWidget() is initial
+        assert window.isVisible() and not window.isMinimized()
+
+
+def test_floating_minimize_uses_taskbar_without_stopping(desktop_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from auto_game_unified.desktop.worker import WorkerController
+
+    window = desktop_window
+    _use_qt_window_state_on_windows_offscreen(window, monkeypatch)
+    window._enter_floating_mode((("arena", "竞技场"),))
+    with monkeypatch.context() as active:
+        active.setattr(WorkerController, "running", property(lambda _self: True))
+        window.floating.minimize_requested.emit()
+        QApplication.processEvents()
+        assert window.isMinimized() and window.isVisible()
+        assert not window.floating.panel.isVisible()
+        assert window.worker.running
+        window.showNormal()
+        QApplication.processEvents()
+        assert window.stackedWidget.currentWidget() is window.log_page
+        assert window.isVisible() and not window.floating.panel.isVisible()
+
+
+def test_diagnostic_selects_exact_windows_archive(monkeypatch, tmp_path):
+    from auto_game_unified.desktop_qt import app
+    calls = []
+    path = tmp_path / "含空格 的诊断包.zip"
+    monkeypatch.setattr(app.sys, "platform", "win32")
+    monkeypatch.setattr(app.subprocess, "Popen", lambda args: calls.append(args))
+    assert app.QtDesktopWindow._select_report_file(path)
+    assert calls == [["explorer.exe", f"/select,{path}"]]

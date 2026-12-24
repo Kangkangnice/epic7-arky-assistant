@@ -218,6 +218,24 @@ class Epic7Window:
                 target, after_validation=check_stop, shop_trial=True,
             ))
 
+    def bind_fixed_point(self):
+        """Select a display by read-only capture and pin every later ADB click."""
+        from auto_game_unified.core.autoclicker import FixedPointBinding
+
+        bgr, target = self._client.capture_content_target(
+            self._client.content_target(), fixed_point=True,
+        )
+        pixels = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(pixels)
+
+        def dispatch(point: tuple[int, int], check_stop: Callable[[], None]) -> None:
+            check_stop()
+            self._client.click_content_target(
+                target, point, after_validation=check_stop, fixed_point=True,
+            )
+
+        return FixedPointBinding(self.description(), pixels, dispatch)
+
     def capture_bound_content(self) -> BoundContentFrame:
         """Acquire content from one installed ADB transport and process."""
         self._bound_content.clear()

@@ -618,6 +618,7 @@ def test_tool_dialog_is_single_modeless_instance_and_cancels_pick_on_close(deskt
     pick = dialog.tool.pick_button
     assert pick.height() >= 32
     assert dialog.tool.y_spin.geometry().bottom() < pick.y()
+    dialog.tool.target_mode.setCurrentIndex(1)  # Explicit legacy foreground mode.
     dialog.tool._begin_pick()
     assert dialog.tool._pick_timer.isActive()
     dialog.close()
@@ -1456,3 +1457,32 @@ def test_diagnostic_selects_exact_windows_archive(monkeypatch, tmp_path):
     monkeypatch.setattr(app.subprocess, "Popen", lambda args: calls.append(args))
     assert app.QtDesktopWindow._select_report_file(path)
     assert calls == [["explorer.exe", f"/select,{path}"]]
+
+
+def test_background_clicker_requires_bound_game_and_hotkey_cannot_start_foreground(desktop_window, monkeypatch):
+    from auto_game_unified.core.autoclicker import FixedPointBinding
+    from auto_game_unified.desktop_qt import autoclicker as ui
+    import numpy as np
+
+    window = desktop_window
+    window._open_autoclicker()
+    dialog = window._autoclicker_dialog
+    tool = dialog.tool
+    starts = []
+    monkeypatch.setattr(tool._clicker, "start", lambda plan, *, binding=None: starts.append((plan, binding)))
+    monkeypatch.setattr(tool, "_warn", lambda *args: None)
+    monkeypatch.setattr(ui, "_pick_content", lambda _, binding: (300, 400))
+    binding = FixedPointBinding("test", np.zeros((1080, 1920, 3), dtype=np.uint8), lambda *_: None)
+    tool._start(from_hotkey=True)
+    assert not starts
+    tool._complete_binding(binding, tool._binding_generation)
+    assert tool._binding is binding
+    tool._start(from_hotkey=True)
+    assert len(starts) == 1 and starts[0][0].x == 300 and starts[0][1] is binding
+    tool.target_mode.setCurrentIndex(1)
+    tool.x_spin.setValue(10)
+    tool._start(from_hotkey=True)
+    assert len(starts) == 1
+    dialog.close()
+    tool._start(from_hotkey=True)
+    assert len(starts) == 1

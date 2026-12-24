@@ -889,10 +889,39 @@ def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monke
     target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
     client._run_content_target(target, "true", read=True)
     client._run_content_target(target, "true", read=True, shop_trial=True)
-    public, shop = commands
+    client._run_content_target(target, "true", read=True, fixed_point=True)
+    public, shop, fixed = commands
     assert 'orientation=0, logicalFrame=' in public
     assert 'sort -u' not in public
     assert '[ "$physical" = "8" ]' not in public
     assert 'for o in 0 1 3' in shop
     assert 'sort -u' in shop
     assert '[ "$physical" = "8" ]' in shop
+    assert 'for o in 0 1 3' in fixed
+    assert '[ "$physical" = "8" ]' in fixed
+    assert 'wm density' in fixed and '280' in fixed
+    assert 'wm density' not in public and 'wm density' not in shop
+
+
+def test_fixed_point_requires_positive_adb_dispatch_receipt(monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget
+
+    boot = "b" * 64
+    outputs = [b"", b"ARKY_FIXED_POINT_SENT\n"]
+    commands = []
+    def runner(_adb, args, **kwargs):
+        commands.append(args[-1])
+        return _result(outputs.pop(0))
+
+    client = AdbEmulatorClient(
+        Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"),
+        runner=runner,
+    )
+    client.boot_identity = boot
+    monkeypatch.setattr(client, "_content_transport", lambda: 19)
+    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
+    with pytest.raises(RuntimeError, match="未重试"):
+        client.click_content_target(target, (10, 20), after_validation=lambda: None, fixed_point=True)
+    client.click_content_target(target, (10, 20), after_validation=lambda: None, fixed_point=True)
+    assert len(commands) == 2
+    assert all("input touchscreen -d 0 tap 10 20" in cmd and "ARKY_FIXED_POINT_SENT" in cmd for cmd in commands)

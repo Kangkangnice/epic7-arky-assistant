@@ -53,3 +53,33 @@ class WindowsPStopHotkeyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_clicker_start_hotkey_register_unregister_and_conflict():
+    from auto_game_unified.core.hotkey import (
+        START_HOTKEY_ID, START_HOTKEY_MODIFIERS, START_HOTKEY_VK, WindowsClickerStartHotkey,
+    )
+    calls = []
+
+    class FakeUser32:
+        allow = False
+        def RegisterHotKey(self, *args):
+            calls.append(args)
+            return self.allow
+        def UnregisterHotKey(self, *args):
+            calls.append(args)
+            return True
+
+    api = FakeUser32()
+    hotkey = WindowsClickerStartHotkey(api)
+    assert not hotkey.register(99)
+    assert not hotkey.matches(99, 0x0312, START_HOTKEY_ID)
+    api.allow = True
+    assert hotkey.register(99)
+    assert calls[-1] == (99, START_HOTKEY_ID, START_HOTKEY_MODIFIERS, START_HOTKEY_VK)
+    assert START_HOTKEY_MODIFIERS & 0x4000
+    assert hotkey.matches(99, 0x0312, START_HOTKEY_ID)
+    assert not hotkey.matches(100, 0x0312, START_HOTKEY_ID)
+    hotkey.unregister()
+    assert calls[-1] == (99, START_HOTKEY_ID)
+    assert not hotkey.matches(99, 0x0312, START_HOTKEY_ID)

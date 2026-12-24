@@ -641,6 +641,9 @@ class QtDesktopWindow(FluentWindow):
     def _on_adb_settings_clicked(self) -> None:
         if self._checking or self.worker.running or self.controller.selected_backend != "emulator":
             return
+        if self.autoclicker.running:
+            self._notify("warning", "连点器正在运行", "先停止连点器，再修改模拟器连接。")
+            return
         dialog = AdbConnectionDialog(self, self.controller.adb_connection)
         if dialog.exec():
             self.controller.set_adb_connection(dialog.connection)
@@ -1285,7 +1288,7 @@ class QtDesktopWindow(FluentWindow):
         launch = PushButton(brand.icon("crosshair"), "固定点连点器", card)
         launch.clicked.connect(self._open_autoclicker)
         card_layout.addWidget(launch)
-        description = CaptionLabel("指定屏幕坐标与间隔，持续点击。", card)
+        description = CaptionLabel("绑定所选游戏客户端，按固定游戏坐标后台连点。", card)
         description.setWordWrap(True)
         card_layout.addWidget(description)
         grid.addWidget(card, 0, 0)
@@ -1300,11 +1303,43 @@ class QtDesktopWindow(FluentWindow):
         if self._autoclicker_dialog is None:
             from auto_game_unified.desktop_qt.autoclicker import AutoClickerDialog
             self._autoclicker_dialog = AutoClickerDialog(
-                clicker=self.autoclicker, busy_reason=self._autoclick_block_reason, parent=self,
+                clicker=self.autoclicker, busy_reason=self._autoclick_block_reason,
+                bind_target=self._bind_autoclick_target, parent=self,
             )
         self._autoclicker_dialog.show()
         self._autoclicker_dialog.raise_()
         self._autoclicker_dialog.activateWindow()
+
+    def _bind_autoclick_target(self):
+        """Use the exact environment admitted by the existing desktop check."""
+        from auto_game_unified.core.autoclicker import FixedPointBinding
+        from auto_game_unified.core.window import Epic7Window
+
+        report = self.controller.preflight_report
+        backend = self.controller.selected_backend
+        if report is None or not report.can_start:
+            raise RuntimeError("所选游戏环境尚未通过任务中心检测")
+        if backend == "pc":
+            binding = self._pc_window_for_check().bind_fixed_point()
+        else:
+            connection = report.adb_connection
+            if connection is None or not connection.serial:
+                raise RuntimeError("未确认所选模拟器实例，需重新检测环境")
+            binding = Epic7Window(connection=connection).bind_fixed_point()
+
+        def dispatch(point, check_stop):
+            def verify():
+                check_stop()
+                if self.controller.selected_backend != backend or self.controller.preflight_report is not report:
+                    raise RuntimeError("所选游戏环境已变化，需重新拾取位置")
+                reason = self._autoclick_block_reason()
+                if reason:
+                    raise RuntimeError(reason)
+
+            verify()
+            binding.dispatch(point, verify)
+
+        return FixedPointBinding(binding.description, binding.pixels, dispatch)
 
     def _autoclick_block_reason(self) -> str | None:
         """现在能不能开连点器：不能就返回一句人话，能就返回 ``None``。
@@ -1312,8 +1347,8 @@ class QtDesktopWindow(FluentWindow):
         ⚠️ 两套点击同时发会互相干扰 —— 每日任务的点击是「认画面 → 点这一个点」，
         中间被连点器抢走鼠标就会点到别的地方。宁可直接拒绝，也不要「大概能跑」。
         """
-        if self.worker.running:
-            return "每日任务正在运行。先停下它再开连点器，两套点击同时发会互相干扰。"
+        if self.worker.running or self.worker.finalizing:
+            return "每日任务正在运行或收尾，先等任务结束再开连点器。"
         if self._checking:
             return "环境检测或启动复检期间，连点器暂不可用。"
         return None
@@ -1870,6 +1905,10 @@ class QtDesktopWindow(FluentWindow):
         if self._suspend_events or index < 0:
             return
         backend = self.backend_combo.itemData(index)
+        if self.autoclicker.running:
+            self._notify("warning", "连点器正在运行", "先停止连点器，再切换游戏环境。")
+            self._sync_from_controller()
+            return
         try:
             self.controller.select_backend(backend)
         except Exception as error:
@@ -1888,6 +1927,9 @@ class QtDesktopWindow(FluentWindow):
 
     def _on_check_clicked(self) -> None:
         if self._checking or self.worker.running:
+            return
+        if self.autoclicker.running:
+            self._notify("warning", "连点器正在运行", "先停止连点器，再检测环境。")
             return
         self._checking = True
         self._set_environment_status("running", "正在检测游戏环境……")

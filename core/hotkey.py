@@ -46,3 +46,41 @@ class WindowsPStopHotkey:
             self._fired = True
             return True
         return False
+
+
+START_HOTKEY_LABEL = "Ctrl+Alt+F8"
+START_HOTKEY_ID = 0x4152
+START_HOTKEY_MODIFIERS = 0x0001 | 0x0002 | 0x4000  # Alt | Ctrl | MOD_NOREPEAT
+START_HOTKEY_VK = 0x77  # F8, deliberately separate from the P emergency stop.
+
+
+class WindowsClickerStartHotkey:
+    """Register one non-repeating, conflict-checked key only for the open tool."""
+
+    def __init__(self, user32=None) -> None:
+        self._api = user32
+        self.hwnd: int | None = None
+
+    def register(self, hwnd: int) -> bool:
+        self.unregister()
+        if self._api is None:
+            if not hasattr(ctypes, "WinDLL"):
+                return False
+            self._api = ctypes.WinDLL("user32", use_last_error=True)
+            from ctypes import wintypes
+            self._api.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+            self._api.RegisterHotKey.restype = wintypes.BOOL
+            self._api.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+            self._api.UnregisterHotKey.restype = wintypes.BOOL
+        if not self._api.RegisterHotKey(hwnd, START_HOTKEY_ID, START_HOTKEY_MODIFIERS, START_HOTKEY_VK):
+            return False
+        self.hwnd = hwnd
+        return True
+
+    def matches(self, hwnd: int, message: int, identifier: int) -> bool:
+        return self.hwnd is not None and hwnd == self.hwnd and message == 0x0312 and identifier == START_HOTKEY_ID
+
+    def unregister(self) -> None:
+        if self.hwnd is not None:
+            self._api.UnregisterHotKey(self.hwnd, START_HOTKEY_ID)
+            self.hwnd = None

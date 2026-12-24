@@ -964,6 +964,55 @@ class Epic7PcWindow:
         if current != target:
             raise SceneEvidenceUnconfirmed("原 PC 客户区位置或进程已变化")
 
+    def bind_fixed_point(self):
+        """Read a preview of the approved target, then send only to that HWND.
+
+        Unlike a vision-driven action, the player selects a fixed content pixel.
+        No frame age is assumed to establish a new business action. Recheck the
+        target and client dimensions before every dispatch, including after a
+        window move. Never restore a minimized window or rediscover another owner.
+        """
+        from auto_game_unified.core.autoclicker import FixedPointBinding
+
+        session = current_session()
+        approval = session.approved if session is not None else None
+        if approval is None:
+            raise SceneEvidenceUnconfirmed("PC 环境检测尚未完成")
+        self._task_approval = approval
+        self.set_input_mode(PC_INPUT_BACKGROUND)
+        try:
+            with self._physical_pixels():
+                pixels, observed, _ = self._read_bound_content()
+        finally:
+            self.close()
+        target = replace(observed, session=None)
+
+        def dispatch(point: tuple[int, int], check_stop: Callable[[], None]) -> None:
+            self._require_content(point, "点击")
+
+            def verify() -> None:
+                check_stop()
+                current_session_state = current_session()
+                if (current_session_state is not session or current_session_state is None
+                        or current_session_state.approved != approval):
+                    raise SceneEvidenceUnconfirmed("原 PC 环境授权已变化，需重新拾取位置")
+                if self._find_window() != target.hwnd:
+                    raise SceneEvidenceUnconfirmed("原 PC 游戏窗口已变化")
+                with self._physical_pixels():
+                    current = self._content_target(target.hwnd)
+                # Win32 message coordinates are client-relative; translation does
+                # not alter the point, but display-mode and owner changes do.
+                if current.rect.size != target.rect.size or replace(current, rect=target.rect) != target:
+                    raise SceneEvidenceUnconfirmed("原 PC 游戏窗口或显示模式已变化")
+                check_stop()
+
+            verify()
+            self._background_click(
+                point, content_coordinates=True, target=target, check_target=verify,
+            )
+
+        return FixedPointBinding("PC 客户端（后台）", pixels, dispatch)
+
     def capture_bound_content(self) -> BoundContentFrame:
         """Read raw pixels and bind them to the one HWND used for capture."""
         self._bound_content.clear()

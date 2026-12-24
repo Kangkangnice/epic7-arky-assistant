@@ -101,6 +101,14 @@ def _shop_binding_options(shop_trial: bool) -> _ShopBindingOptions:
     return {"shop_trial": True} if shop_trial else {}
 
 
+class _FixedPointBindingOptions(TypedDict, total=False):
+    fixed_point: bool
+
+
+def _fixed_point_binding_options(fixed_point: bool) -> _FixedPointBindingOptions:
+    return {"fixed_point": True} if fixed_point else {}
+
+
 # Qualify all fixed shop evidence, including the title, left refresh price,
 # and the complete item/price/button shelf; exclude the animated shopkeeper.
 _SHELF_COMPARE_REGIONS = ((650, 88, 1270, 992), (0, 0, 500, 130), (0, 878, 650, 202))
@@ -938,9 +946,9 @@ class AdbEmulatorClient:
     def _run_content_target(
         self, target: AdbContentTarget, command: str, *, read: bool = False,
         after_validation: Callable[[], None] | None = None,
-        timeout: float | None = None, shop_trial: bool = False,
+        timeout: float | None = None, shop_trial: bool = False, fixed_point: bool = False,
     ) -> subprocess.CompletedProcess:
-        """公共同会话契约；shop_trial 只改变商店显式选用的视口兼容与显示器复核。"""
+        """公共同会话契约；商店与固定点工具仅显式选用横屏视口兼容，其他调用不变。"""
         if (
             (target.serial, target.package, target.pid)
             != (self.device.serial, self.device.game_package, self.device.game_pid)
@@ -971,8 +979,8 @@ class AdbEmulatorClient:
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
         )
-        if shop_trial:
-            # 商店专用视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
+        if shop_trial or fixed_point:
+            # 显式选用的横屏视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
             # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
             guard += (
                 'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
@@ -997,32 +1005,53 @@ class AdbEmulatorClient:
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
         )
-        if not read or (shop_trial and target.physical_display):
+        if not read or ((shop_trial or fixed_point) and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
             guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
+        if fixed_point:
+            # The user picks from the approved 280-DPI image. Reject a later
+            # Android density change before sending to that fixed pixel.
+            guard += (
+                'density=$(wm density) || exit 45; '
+                'base=$(printf "%s\\n" "$density" | sed -n "s/^Physical density: //p"); '
+                'over=$(printf "%s\\n" "$density" | sed -n "s/^Override density: //p"); '
+                'case "$base" in ""|*[!0-9]*) exit 45;; esac; '
+                'case "$over" in *[!0-9]*) exit 45;; esac; '
+                f'[ "${{over:-$base}}" = "{REQUIRED_DISPLAY_DENSITY}" ] || exit 45; '
+            )
         if read:
             guard += 'printf "%s\\n" "$physical"; '
         if after_validation is not None:
             after_validation()
+        # A positive shell receipt avoids counting a rejected guard as a click
+        # on older ADB servers that fail to propagate the remote exit status.
+        fixed_receipt = "ARKY_FIXED_POINT_SENT"
+        guarded_command = (
+            f"{guard}{command} && printf '%s\\n' '{fixed_receipt}'"
+            if fixed_point and not read else f"{guard}exec {command}"
+        )
         result = self._runner(
             self.adb, ["-t", str(target.transport_id), "exec-out" if read else "shell",
-                       f"{guard}exec {command}"],
+                       guarded_command],
             **({"timeout": timeout} if timeout is not None else {}),
         )
         # Do not leak boot identity, script text, or client stderr from this path.
         if result.returncode != 0 or (not read and any(
             marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS
-        )):
+        )) or (
+            fixed_point and not read and fixed_receipt.encode("ascii") not in _output_bytes(result).splitlines()
+        ):
             raise RuntimeError("模拟器同会话操作失败，未重试")
         return result
 
     def capture_content_target(
-        self, target: AdbContentTarget, *, shop_trial: bool = False,
+        self, target: AdbContentTarget, *, shop_trial: bool = False, fixed_point: bool = False,
     ) -> tuple[np.ndarray, AdbContentTarget]:
         result = self._run_content_target(
             target, 'screencap -d "$physical" -p', read=True,
             **_shop_binding_options(shop_trial),
+            **_fixed_point_binding_options(fixed_point),
         )
         display, _, raw = (result.stdout or b"").partition(b"\n")
         # Some older exec-out implementations don't propagate a remote exit
@@ -1036,13 +1065,14 @@ class AdbEmulatorClient:
 
     def click_content_target(
         self, target: AdbContentTarget, point: tuple[int, int], *,
-        after_validation: Callable[[], None], shop_trial: bool = False,
+        after_validation: Callable[[], None], shop_trial: bool = False, fixed_point: bool = False,
     ) -> None:
         if not frame_geometry.is_content_point(point):
             raise RuntimeError("拒绝在安卓渲染区外点击")
         self._run_content_target(
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
             **_shop_binding_options(shop_trial),
+            **_fixed_point_binding_options(fixed_point),
         )
 
     def back_content_target(

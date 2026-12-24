@@ -14,6 +14,9 @@ from typing import Any, Mapping
 # 封顶同时也防止存档被写成几千项。
 ROSTER_MAX = 60
 
+# 用户可设置的业务次数/数量统一上限；游戏固定额度、运行时长及重试不适用。
+CUSTOM_COUNT_MAX = 9999
+
 
 @dataclass(frozen=True)
 class RouteOption:
@@ -52,7 +55,7 @@ _STAMINA_OPTIONS = (
         kind="count",
         default=0,
         minimum=0,
-        maximum=99,
+        maximum=CUSTOM_COUNT_MAX,
         note="本次任务最多使用的生命之叶数量；0 表示不限。",
         depends_on=("stamina_enabled", "yes"),
     ),
@@ -158,7 +161,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             kind="count",
             default=0,
             minimum=0,
-            maximum=30,
+            maximum=CUSTOM_COUNT_MAX,
             note="本次任务最多使用金币刷新的次数；0 表示不额外消费。",
             depends_on=("refresh_mode", "gold"),
             group="资源设置",
@@ -181,7 +184,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             kind="count",
             default=0,
             minimum=0,
-            maximum=10,
+            maximum=CUSTOM_COUNT_MAX,
             note="本次任务最多使用天空石购买旗帜的次数；0 表示不额外消费。",
             depends_on=("ticket_mode", "skystone"),
             group="资源设置",
@@ -208,7 +211,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             kind="count",
             default=10,
             minimum=0,
-            maximum=99,
+            maximum=CUSTOM_COUNT_MAX,
             note="整次任务累计购买的友情点数商品数量，包括刷新前后的商品；0 表示不购买。",
             depends_on=("friendship_enabled", "yes"),
         ),

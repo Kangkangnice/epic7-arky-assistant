@@ -136,6 +136,27 @@ def test_task_list_is_default_and_keeps_the_settings_column_aligned(desktop_wind
     assert window.layout_button.text() == "列表视图"
 
 
+def test_custom_cycle_fields_fit_four_digits_in_both_layouts(desktop_window):
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    window = desktop_window
+    for size in ((1180, 800), (860, 560)):
+        window.resize(*size)
+        QApplication.processEvents()
+        for list_view in (True, False):
+            window._set_route_view(list_view)
+            QApplication.processEvents()
+            for mode, spin in window._route_spins.items():
+                assert spin.maximum() == 9999
+                spin.setValue(9999)
+                editor = spin.findChild(QLineEdit)
+                assert editor.text() == "9999"
+                assert editor.contentsRect().width() >= editor.fontMetrics().horizontalAdvance("9999") + 6
+                assert window.controller.cycles[mode] == 9999
+    assert "world_boss" not in window._route_spins
+    assert "tower" not in window._route_spins
+
+
 def test_log_has_two_independent_vertical_scroll_regions(desktop_window):
     from PySide6.QtWidgets import QApplication, QListWidgetItem
 
@@ -303,7 +324,8 @@ def test_finished_run_shows_one_row_per_route_and_puts_the_reason_on_top(desktop
     assert "完成" in metrics and "失败" in metrics
     # 结论带直接给出第一处卡点，读者不用往下找。
     assert window.run_reason.text() == "世界首领战：入口按钮连点 3 次仍无响应"
-    assert "用时 6分30秒" in window.run_meta.text()
+    assert window.run_meta.text() == "总用时 6分30秒"
+    assert window.run_meta.parent() is window.result_card
     # 解析成功时不该再出现整段文本。
     assert window.result_scroll.isHidden()
 
@@ -421,6 +443,10 @@ def test_single_diagnostic_button_in_verdict_card(desktop_window):
     window._show_report_card(str(archive))
     assert window.export_button.text() == "查看诊断包"
     assert window.export_button.parent() is window.verdict_panel
+    from PySide6.QtWidgets import QPushButton
+    assert type(window.export_button) is QPushButton
+    assert not window.export_button.icon().isNull()
+    assert window.export_button.iconSize().toTuple() == (18, 18)
     assert window.export_button.toolTip() == str(archive)
     assert not hasattr(window, "report_strip")
     archive.unlink()

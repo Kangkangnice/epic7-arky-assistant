@@ -565,11 +565,18 @@ class RunPanel(QWidget):
         self._title.setText(line)
         count, total = progress.processed_count, progress.total_count
         fraction = progress.current_fraction
+        # 无固定目标量的路线只在确认正常完成后显示满环，不能猜测运行中的比例。
+        terminal_completion = fraction is None and progress.current_completed
+        if terminal_completion:
+            fraction = 1.0
         current_label = "运行" if fraction is None and outcome == RUNNING else (
             "—" if fraction is None else f"{int(fraction * 100 + 1e-8)}%"
         )
         self._current_ring.setAccessibleName("当前任务时间进度" if progress.current_is_elapsed else "当前任务进度")
-        self._current_ring.setToolTip("已用时间 / 设定时长（非业务完成量）" if progress.current_is_elapsed else "已确认完成量 / 目标量")
+        tooltip = "当前路线已确认完成（无固定总量）" if terminal_completion else (
+            "已用时间 / 设定时长（非业务完成量）" if progress.current_is_elapsed else "已确认完成量 / 目标量"
+        )
+        self._current_ring.setToolTip(tooltip)
         self._current_ring.set_value(current_label, fraction if fraction is not None else (None if outcome == RUNNING else 0),
                                      bar, moving=outcome == RUNNING)
         self._total_ring.set_value(f"{count}/{total}", count / total if total else 0, rim)

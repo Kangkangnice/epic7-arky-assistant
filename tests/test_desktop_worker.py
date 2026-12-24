@@ -488,6 +488,12 @@ def test_worker_rejects_non_positive_cycles(tmp_path):
         worker.start(RunRequest(("arena",), {"arena": 0}))
 
 
+def test_worker_rejects_cycles_above_custom_maximum(tmp_path):
+    worker = WorkerController(repo_parent=tmp_path)
+    with pytest.raises(ValueError, match="9999"):
+        worker.start(RunRequest(("shop_refresh",), {"shop_refresh": 10000}))
+
+
 def test_worker_evidence_labels_the_run(tmp_path):
     log_path = tmp_path / "desktop_worker.log"
     worker = WorkerController(

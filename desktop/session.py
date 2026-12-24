@@ -18,6 +18,8 @@ from auto_game_unified.core.pc_window import (
     PC_INPUT_MODES,
 )
 
+from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
+
 SESSION_FILENAME = "session.json"
 SESSION_VERSION = 2
 
@@ -91,7 +93,7 @@ def _clean_cycles(raw: object, specs: Mapping[str, Any]) -> dict[str, int]:
             spec = specs.get(name) if isinstance(name, str) else None
             if spec is None or isinstance(value, bool) or not isinstance(value, int):
                 continue
-            if not spec.cycles_editable or value < spec.min_cycles:
+            if not spec.cycles_editable or not spec.min_cycles <= value <= CUSTOM_COUNT_MAX:
                 cycles[name] = spec.default_cycles
             else:
                 cycles[name] = value

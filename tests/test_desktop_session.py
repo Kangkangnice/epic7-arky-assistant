@@ -118,6 +118,18 @@ def test_cycles_out_of_range_fall_back_to_default(tmp_path: Path) -> None:
     assert loaded.cycles[fixed.name] == fixed.default_cycles
 
 
+def test_custom_cycle_limit_round_trip_and_fixed_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "session.json"
+    for count in (999, 9999, 10000):
+        state = session.SessionState(cycles={name: count for name in MODE_SPECS})
+        session.save(path, state)
+        loaded = session.load(path)
+        assert loaded is not None
+        for name, spec in MODE_SPECS.items():
+            expected = count if spec.cycles_editable and count <= 9999 else spec.default_cycles
+            assert loaded.cycles[name] == expected
+
+
 def test_non_int_cycles_ignored(tmp_path: Path) -> None:
     editable = next(spec for spec in MODE_SPECS.values() if spec.cycles_editable)
     path = _write(tmp_path / "session.json", {"cycles": {editable.name: "3"}})

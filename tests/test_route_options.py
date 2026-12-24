@@ -80,9 +80,24 @@ class OptionDeclarationTests(unittest.TestCase):
 
     def test_count_is_clamped_to_declared_range(self):
         values = clean(
-            "arena", {"refresh_mode": "gold", "max_gold_refreshes": 999}
+            "arena", {"refresh_mode": "gold", "max_gold_refreshes": 10000}
         )
-        self.assertEqual(30, values["max_gold_refreshes"])
+        self.assertEqual(9999, values["max_gold_refreshes"])
+
+    def test_user_quantity_limits_cover_all_count_settings(self):
+        for mode, options in ROUTE_OPTIONS.items():
+            for option in options:
+                if option.kind != "count":
+                    continue
+                with self.subTest(mode=mode, key=option.key):
+                    if option.key == "hours":
+                        self.assertEqual(99, option.maximum)
+                        continue
+                    self.assertEqual(9999, option.maximum)
+                    enabled = dict([option.depends_on]) if option.depends_on else {}
+                    for requested, expected in ((0, 0), (99, 99), (999, 999), (9999, 9999), (10000, 9999)):
+                        values = clean(mode, {**enabled, option.key: requested})
+                        self.assertEqual(expected, values[option.key])
 
     def test_old_session_without_params_gets_defaults(self):
         expected = {mode: defaults_for(mode) for mode in ROUTE_OPTIONS}

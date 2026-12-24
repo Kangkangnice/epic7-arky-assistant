@@ -31,7 +31,7 @@ from auto_game_unified.desktop.worker import (
     WorkerEvent,
 )
 from auto_game_unified.games.epic7.modes import MODE_SPECS
-from auto_game_unified.games.epic7.route_options import ROUTE_OPTIONS, clean, clean_all, defaults_for
+from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX, ROUTE_OPTIONS, clean, clean_all, defaults_for
 
 class DesktopController:
     """维护路线选择、执行顺序、次数与界面配置。
@@ -235,6 +235,8 @@ class DesktopController:
                 if route.min_cycles == 0
                 else "运行次数必须是正整数"
             )
+        if cycles > CUSTOM_COUNT_MAX:
+            raise ValueError(f"运行次数不能超过 {CUSTOM_COUNT_MAX}")
         self.cycles[mode] = cycles
 
     def plan(self) -> tuple[tuple[str, int], ...]:

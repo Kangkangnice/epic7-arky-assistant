@@ -749,6 +749,11 @@ class MainStoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "--max-cycles 为正数"):
                     main_module.main(arguments)
 
+    def test_live_run_rejects_above_custom_cycle_limit(self):
+        with self.assertRaisesRegex(SystemExit, "9999"):
+            main_module.main(["--mode", "shop_refresh", "--live", "--confirm", "RUN",
+                              "--max-cycles", "10000"])
+
     def test_live_run_rejects_manual_start_state(self):
         with self.assertRaisesRegex(SystemExit, "空跑诊断模式"):
             main_module.main(

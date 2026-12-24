@@ -70,6 +70,29 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
         runner.animation.stop()
 
 
+@pytest.mark.parametrize(("result", "exit_code", "expected"), (
+    ("completed", 0, "100%"),
+    ("failed", 1, "—"),
+    ("stopped", 130, "—"),
+    ("resource", 2, "—"),
+    ("awaiting_confirmation", 1, "—"),
+))
+def test_unknown_goal_only_shows_full_ring_on_confirmed_completion(qt_app, result, exit_code, expected):
+    from auto_game_unified.desktop_qt.floating import FloatingRunner
+
+    runner = FloatingRunner()
+    try:
+        runner.start_run((("sanctuary", "圣域收菜"),))
+        runner.note_line("每日任务进度：sanctuary started")
+        assert runner.panel._current_ring.accessibleDescription() == "运行"
+        runner.note_line(f"每日任务进度：sanctuary {result}")
+        runner.finish(exit_code)
+        assert runner.panel._current_ring.accessibleDescription() == expected
+    finally:
+        runner.hide_all()
+        runner.animation.stop()
+
+
 def test_companion_actions_appear_on_hover_and_drag_persists(qt_app, monkeypatch):
     from PySide6.QtCore import QPoint, QRect, QSize, Qt
     from PySide6.QtGui import QCursor

@@ -101,6 +101,14 @@ def _shop_binding_options(shop_trial: bool) -> _ShopBindingOptions:
     return {"shop_trial": True} if shop_trial else {}
 
 
+class _FixedPointBindingOptions(TypedDict, total=False):
+    fixed_point: bool
+
+
+def _fixed_point_binding_options(fixed_point: bool) -> _FixedPointBindingOptions:
+    return {"fixed_point": True} if fixed_point else {}
+
+
 # Qualify all fixed shop evidence, including the title, left refresh price,
 # and the complete item/price/button shelf; exclude the animated shopkeeper.
 _SHELF_COMPARE_REGIONS = ((650, 88, 1270, 992), (0, 0, 500, 130), (0, 878, 650, 202))
@@ -1043,7 +1051,7 @@ class AdbEmulatorClient:
         result = self._run_content_target(
             target, 'screencap -d "$physical" -p', read=True,
             **_shop_binding_options(shop_trial),
-            **({"fixed_point": True} if fixed_point else {}),
+            **_fixed_point_binding_options(fixed_point),
         )
         display, _, raw = (result.stdout or b"").partition(b"\n")
         # Some older exec-out implementations don't propagate a remote exit
@@ -1064,7 +1072,7 @@ class AdbEmulatorClient:
         self._run_content_target(
             target, f"input touchscreen -d 0 tap {point[0]} {point[1]}", after_validation=after_validation,
             **_shop_binding_options(shop_trial),
-            **({"fixed_point": True} if fixed_point else {}),
+            **_fixed_point_binding_options(fixed_point),
         )
 
     def back_content_target(

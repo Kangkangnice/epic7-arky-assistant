@@ -977,7 +977,7 @@ class Epic7PcWindow:
         session = current_session()
         approval = session.approved if session is not None else None
         if approval is None:
-            raise SceneEvidenceUnconfirmed("请先完成 PC 环境检测")
+            raise SceneEvidenceUnconfirmed("PC 环境检测尚未完成")
         self._task_approval = approval
         self.set_input_mode(PC_INPUT_BACKGROUND)
         try:
@@ -995,7 +995,7 @@ class Epic7PcWindow:
                 current_session_state = current_session()
                 if (current_session_state is not session or current_session_state is None
                         or current_session_state.approved != approval):
-                    raise SceneEvidenceUnconfirmed("原 PC 环境授权已变化，请重新拾取位置")
+                    raise SceneEvidenceUnconfirmed("原 PC 环境授权已变化，需重新拾取位置")
                 if self._find_window() != target.hwnd:
                     raise SceneEvidenceUnconfirmed("原 PC 游戏窗口已变化")
                 with self._physical_pixels():

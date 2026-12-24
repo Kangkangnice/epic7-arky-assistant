@@ -1318,20 +1318,20 @@ class QtDesktopWindow(FluentWindow):
         report = self.controller.preflight_report
         backend = self.controller.selected_backend
         if report is None or not report.can_start:
-            raise RuntimeError("请先在任务中心检测所选游戏环境")
+            raise RuntimeError("所选游戏环境尚未通过任务中心检测")
         if backend == "pc":
             binding = self._pc_window_for_check().bind_fixed_point()
         else:
             connection = report.adb_connection
             if connection is None or not connection.serial:
-                raise RuntimeError("未确认所选模拟器实例，请重新检测环境")
+                raise RuntimeError("未确认所选模拟器实例，需重新检测环境")
             binding = Epic7Window(connection=connection).bind_fixed_point()
 
         def dispatch(point, check_stop):
             def verify():
                 check_stop()
                 if self.controller.selected_backend != backend or self.controller.preflight_report is not report:
-                    raise RuntimeError("所选游戏环境已变化，请重新拾取位置")
+                    raise RuntimeError("所选游戏环境已变化，需重新拾取位置")
                 reason = self._autoclick_block_reason()
                 if reason:
                     raise RuntimeError(reason)

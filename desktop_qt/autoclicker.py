@@ -169,7 +169,7 @@ class AutoClickerPage(QWidget):
         outer.addWidget(self._build_control_card())
         note = CaptionLabel(
             f"后台模式可按 {START_HOTKEY_LABEL} 启动，长按 P 或点击停止结束。"
-            "固定点不会识别页面或判断点击结果，启动前请确认目标及资源安全。",
+            "固定点不会识别页面或判断点击结果，启动前需确认目标及资源安全。",
             self,
         )
         note.setWordWrap(True)
@@ -240,7 +240,7 @@ class AutoClickerPage(QWidget):
         self.pick_button.clicked.connect(self._begin_pick)
         layout.addWidget(self.pick_button)
 
-        self.position_note = CaptionLabel("尚未绑定：请先检测游戏环境，再拾取游戏位置。", card)
+        self.position_note = CaptionLabel("尚未绑定：需完成环境检测并拾取游戏位置。", card)
         self.position_note.setWordWrap(True)
         self.position_note.setStyleSheet(f"color: {MUTED};")
         layout.addWidget(self.position_note)
@@ -336,7 +336,7 @@ class AutoClickerPage(QWidget):
             spin.setValue(0)
             spin.blockSignals(False)
         self.pick_button.setText("拾取游戏位置" if background else "拾取位置（3 秒）")
-        self.position_note.setText("尚未绑定：请拾取游戏位置。" if background else "尚未拾取桌面位置。")
+        self.position_note.setText("尚未绑定：需拾取游戏位置。" if background else "尚未拾取桌面位置。")
         self._refresh()
 
     def invalidate_binding(self) -> None:
@@ -348,7 +348,7 @@ class AutoClickerPage(QWidget):
     def _begin_binding(self) -> None:
         bind_target = self._bind_target
         if bind_target is None:
-            self._warn("无法绑定游戏", "请先检测游戏环境")
+            self._warn("无法绑定游戏", "游戏环境尚未检测")
             return
         self.invalidate_binding()
         self._binding_pending = True
@@ -469,7 +469,7 @@ class AutoClickerPage(QWidget):
         if not running and self._clicker.last_error and self._binding is not None and not self._binding_error_handled:
             self._binding_error_handled = True
             self.invalidate_binding()
-            self.position_note.setText("后台输入已停止，请重新检测或拾取目标。")
+            self.position_note.setText("后台输入已停止，需重新检测或拾取目标。")
         self.count_label.setText(str(self._clicker.count))
         background = self.target_mode.currentData() == "background"
         ready = not background or self._binding is not None

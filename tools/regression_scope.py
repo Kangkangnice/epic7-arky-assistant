@@ -111,6 +111,7 @@ FILES = {
     "core/failure_history.py": "desktop_report diagnostic_spool runtime_evidence_diagnostics unknown_popup_recovery",
     "desktop/report.py": "desktop_report triage_report",
     "desktop/report_storage.py": "desktop_report desktop_diagnostics",
+    "desktop/diagnostics.py": "desktop_diagnostics desktop_report",
     "core/evidence_diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics unicode_paths",
     "games/epic7/evidence/diagnostics.py": "evidence_diagnostics runtime_evidence_diagnostics desktop_report",
     "games/epic7/evidence/moonlight_receipt_content.py": "moonlight_receipt_content global_popups",

@@ -1023,6 +1023,8 @@ def _parse_daily_cycles(raw: str) -> dict[str, int]:
     不付费刷新）。界面所有启动都走 ``--daily --daily-tasks``（见 ``desktop/worker.py``），
     所以这条解析**必须**放行 ``shop_refresh:0``，否则界面上那个默认的 0 一按开始就报错。
     """
+    from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
+
     overrides: dict[str, int] = {}
     for name, count in _daily_pieces(raw):
         if not count:
@@ -1040,6 +1042,9 @@ def _parse_daily_cycles(raw: str) -> dict[str, int]:
                 if minimum == 0
                 else f"每日任务的次数必须是正整数：{name}:{count}"
             )
+        spec = MODE_SPECS.get(name)
+        if spec is not None and spec.cycles_editable and name not in OFFLINE_ROUTES and value > CUSTOM_COUNT_MAX:
+            raise SystemExit(f"每日任务的次数不能超过 {CUSTOM_COUNT_MAX}：{name}:{count}")
         overrides[name] = value
     return overrides
 
@@ -1522,6 +1527,11 @@ def _validate_live_args(args: argparse.Namespace) -> None:
             if minimum > 0
             else "实跑模式的 --max-cycles 不能为负数"
         )
+    from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
+
+    spec = MODE_SPECS.get(args.mode)
+    if spec is not None and spec.cycles_editable and args.mode not in OFFLINE_ROUTES and args.max_cycles > CUSTOM_COUNT_MAX:
+        raise SystemExit(f"实跑模式的 --max-cycles 不能超过 {CUSTOM_COUNT_MAX}")
     if args.start_state is not None:
         raise SystemExit("--start-state 仅在空跑诊断模式可用")
 

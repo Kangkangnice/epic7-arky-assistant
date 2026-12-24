@@ -153,6 +153,18 @@ class DesktopControllerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.controller.set_cycles("expedition", 0)
 
+    def test_custom_cycle_maximum(self) -> None:
+        for mode in ("arena", "expedition", "repeat", "shop_refresh",
+                     "penguin_purchase", "craft_equipment"):
+            self.controller.set_cycles(mode, 9999)
+            self.assertEqual(9999, self.controller.cycles[mode])
+            with self.assertRaisesRegex(ValueError, "9999"):
+                self.controller.set_cycles(mode, 10000)
+        self.controller.set_cycles("shop_refresh", 0)
+        self.assertEqual(0, self.controller.cycles["shop_refresh"])
+        self.controller.set_cycles("world_boss", 9999)
+        self.assertEqual(2, self.controller.cycles["world_boss"])
+
     def test_pc_launch_uses_explicit_foreground_selection(self) -> None:
         worker = _RecordingWorker()
         controller = DesktopController(worker=worker)

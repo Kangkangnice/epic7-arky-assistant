@@ -121,6 +121,11 @@ class RunProgress:
         return self._current_fraction
 
     @property
+    def current_completed(self) -> bool:
+        """Whether the current route has a confirmed successful terminal result."""
+        return self._current >= 0 and self._reported.get(self._routes[self._current].mode) == SUCCESS
+
+    @property
     def current_is_elapsed(self) -> bool:
         return self._current_is_elapsed
 
